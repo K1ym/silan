@@ -488,15 +488,10 @@ kbd {
   }
 }
 
-/* Native offscreen layout/paint skipping for coarse document chunks & long memory lists */
+/* Native offscreen layout/paint skipping for coarse document chunks */
 .cv-section {
   content-visibility: auto;
   contain-intrinsic-size: auto 520px;
-}
-
-.cv-mem-group {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 960px;
 }
 
 /* ── Tablet / Android Gesture-Bar Safe Dock ─────────────── */

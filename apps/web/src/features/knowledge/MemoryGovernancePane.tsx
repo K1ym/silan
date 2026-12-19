@@ -52,13 +52,21 @@ export function MemoryGovernancePane({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [visibleLimit, setVisibleLimit] = useState(MEMORY_PAGE_SIZE);
   const loadMoreRef = useRef<HTMLDivElement>(null);
+  const handledJumpNonceRef = useRef<number | null>(null);
+  const skipNextResetRef = useRef(false);
 
   const { activeList, archivedList } = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const active: WhiteBoxMemory[] = [];
     const archived: WhiteBoxMemory[] = [];
     for (const m of memories) {
-      if (spaceFilter && m.spaceId !== spaceFilter) continue;
+      if (spaceFilter === "__global__") {
+        if (m.group !== "global") continue;
+      } else if (spaceFilter === "__bot__") {
+        if (m.group !== "bot") continue;
+      } else if (spaceFilter && m.spaceId !== spaceFilter) {
+        continue;
+      }
       if (
         q &&
         !m.title.toLowerCase().includes(q) &&
@@ -77,21 +85,29 @@ export function MemoryGovernancePane({
   const pagedList = shownList.slice(0, visibleLimit);
 
   useEffect(() => {
+    if (skipNextResetRef.current) {
+      skipNextResetRef.current = false;
+      return;
+    }
     setVisibleLimit(MEMORY_PAGE_SIZE);
   }, [subTab, searchQuery, spaceFilter]);
 
+  // B-5: Consume each jump nonce strictly once; never hijack user tab on later scroll/edit/archive.
   useEffect(() => {
-    if (!highlightedJump) return;
+    if (!highlightedJump || handledJumpNonceRef.current === highlightedJump.nonce) return;
     const hit = memories.find((m) => m.id === highlightedJump.id);
     if (!hit) return;
+    handledJumpNonceRef.current = highlightedJump.nonce;
     const nextTab: MemFilter = hit.status === "archived" ? "archived" : "active";
-    setSubTab(nextTab);
     const targetList = nextTab === "active" ? activeList : archivedList;
     const idx = targetList.findIndex((m) => m.id === highlightedJump.id);
-    if (idx >= visibleLimit) {
-      setVisibleLimit(idx + MEMORY_PAGE_SIZE);
+    const needed = idx >= 0 ? Math.max(MEMORY_PAGE_SIZE, idx + MEMORY_PAGE_SIZE) : MEMORY_PAGE_SIZE;
+    if (nextTab !== subTab) {
+      skipNextResetRef.current = true;
+      setSubTab(nextTab);
     }
-  }, [highlightedJump, memories, activeList, archivedList, visibleLimit]);
+    setVisibleLimit((cur) => Math.max(cur, needed));
+  }, [highlightedJump, memories, activeList, archivedList, subTab]);
 
   useEffect(() => {
     if (subTab === "conflicts" || visibleLimit >= shownList.length || typeof IntersectionObserver === "undefined") {

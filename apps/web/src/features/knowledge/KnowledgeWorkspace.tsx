@@ -53,6 +53,7 @@ export function KnowledgeWorkspace({
   onOpenSpace,
   onOpenWorkbenchNote,
   onAskCompare,
+  onEnsureSpaceLoaded,
   onNotify,
 }: {
   spaces: SpaceItem[];
@@ -68,6 +69,7 @@ export function KnowledgeWorkspace({
   onOpenSpace: (spaceId: string) => void;
   onOpenWorkbenchNote: (spaceId: string, noteId: string) => void;
   onAskCompare: (docs: [CompareDocInput, CompareDocInput]) => void;
+  onEnsureSpaceLoaded?: (spaceId: string) => Promise<void> | void;
   onNotify: (msg: string) => void;
 }) {
   const [tab, setTab] = useState<"docs" | "memory">("docs");
@@ -95,6 +97,17 @@ export function KnowledgeWorkspace({
     }
     return out;
   }, [spaces, notesBySpace]);
+
+  useEffect(() => {
+    if (!spaceFilter || spaceFilter === "__global__" || spaceFilter === "__bot__") return;
+    void onEnsureSpaceLoaded?.(spaceFilter);
+  }, [spaceFilter, onEnsureSpaceLoaded]);
+
+  useEffect(() => {
+    if (tab === "docs" && (spaceFilter === "__global__" || spaceFilter === "__bot__")) {
+      setSpaceFilter(null);
+    }
+  }, [tab, spaceFilter]);
 
   useEffect(() => {
     if (!jumpTarget) return;
@@ -188,9 +201,15 @@ export function KnowledgeWorkspace({
             className="h-8 rounded-control border border-line bg-surface px-2 text-meta text-ink-2 outline-none focus:border-line-strong"
           >
             <option value="">全部空间</option>
+            {tab === "memory" && (
+              <>
+                <option value="__global__">仅全局记忆</option>
+                <option value="__bot__">仅协作者私有舱</option>
+              </>
+            )}
             {spaces.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name}
+                {s.name}{s.lifecycleState === "archived" ? "（已归档）" : ""}
               </option>
             ))}
           </select>

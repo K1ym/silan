@@ -63,6 +63,12 @@ export class SilanHttpBase {
     return this.cursor;
   }
 
+  setCursor(nextCursor: number): void {
+    if (Number.isSafeInteger(nextCursor) && nextCursor >= 0) {
+      this.cursor = nextCursor;
+    }
+  }
+
   resetCursor(): void {
     this.cursor = 0;
   }

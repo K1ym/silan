@@ -12,6 +12,7 @@ import type {
   BulkLifecycleResult,
   ConversationSummary,
   DaemonBot,
+  DaemonEventFrame,
   DaemonHealth,
   DaemonSpace,
   DaemonSpaceBot,
@@ -28,6 +29,29 @@ import type {
 export class SilanCoreClient extends SilanHttpBase {
   health() {
     return this.request<DaemonHealth>("GET", "/health");
+  }
+
+  listEvents(afterCursor = 0, limit = 500) {
+    return this.request<{ cursor: number; events: DaemonEventFrame[]; hasMore: boolean }>(
+      "GET",
+      `/api/events?afterCursor=${Math.max(0, Math.floor(afterCursor))}&limit=${Math.min(500, Math.max(1, Math.floor(limit)))}`,
+    );
+  }
+
+  /**
+   * Reads the daemon's true current latest event cursor cleanly from `GET /api/events`
+   * (bounded walk from 0 so cursor rollbacks after `backup.restored` are always detected).
+   */
+  async getLatestEventCursor(): Promise<number | null> {
+    let cursor = 0;
+    for (let page = 0; page < 20; page += 1) {
+      const batch = await this.listEvents(cursor, 500);
+      cursor = batch.cursor;
+      if (!batch.hasMore || batch.events.length === 0) {
+        return cursor;
+      }
+    }
+    return null;
   }
 
   // --- Spaces & Formalized Forgetting ---

@@ -103,13 +103,22 @@ export function DocumentSurface({
   const [mountInput, setMountInput] = useState("");
   const [mountOpen, setMountOpen] = useState(false);
 
+  const mountedKey = space?.mountedFolders.join("|") ?? "";
   const dirSpaceIdRef = useRef<string | null>(space?.id ?? null);
+  const mountedKeyRef = useRef<string>(mountedKey);
   const dirReqSeqRef = useRef(0);
   const fileReqSeqRef = useRef(0);
 
   const isNoteStage = target.kind === "note";
   const isFileStage = target.kind === "file" && Boolean(target.path);
   const activeNote = isNoteStage ? notes.find((n) => n.id === target.noteId) ?? null : null;
+
+  useEffect(() => {
+    return () => {
+      dirReqSeqRef.current += 1;
+      fileReqSeqRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     setSubMode(derivedSubMode);
@@ -146,6 +155,7 @@ export function DocumentSurface({
 
   const loadFilePreview = async (spaceId: string, filePath: string) => {
     const seq = ++fileReqSeqRef.current;
+    setPreviewFile((cur) => (cur?.path === filePath ? cur : null));
     setFileLoading(true);
     setDirError(null);
     try {
@@ -162,11 +172,26 @@ export function DocumentSurface({
   };
 
   useEffect(() => {
-    if (!space) return;
-    const spaceChanged = dirSpaceIdRef.current !== space.id;
-    if (spaceChanged) {
-      dirSpaceIdRef.current = space.id;
+    if (!space) {
       dirReqSeqRef.current += 1;
+      fileReqSeqRef.current += 1;
+      dirSpaceIdRef.current = null;
+      mountedKeyRef.current = "";
+      setPreviewFile(null);
+      setDirPath(null);
+      setEntries([]);
+      setMounts([]);
+      setMultiMountRoot(false);
+      setDirError(null);
+      return;
+    }
+    const spaceChanged = dirSpaceIdRef.current !== space.id;
+    const mountsChanged = mountedKeyRef.current !== mountedKey;
+    if (spaceChanged || mountsChanged) {
+      dirSpaceIdRef.current = space.id;
+      mountedKeyRef.current = mountedKey;
+      dirReqSeqRef.current += 1;
+      if (spaceChanged) fileReqSeqRef.current += 1;
       setDirPath(null);
       setEntries([]);
       setMounts([]);
@@ -177,6 +202,7 @@ export function DocumentSurface({
       void loadFilePreview(space.id, target.path);
       return;
     }
+    fileReqSeqRef.current += 1;
     setPreviewFile(null);
     if (subMode !== "files") return;
     if (space.mountedFolders.length === 0) {
@@ -187,10 +213,10 @@ export function DocumentSurface({
       setDirError(null);
       return;
     }
-    void loadDirectory(space.id, spaceChanged ? null : dirPath);
+    void loadDirectory(space.id, spaceChanged || mountsChanged ? null : dirPath);
   }, [
     space?.id,
-    space?.mountedFolders.join("|"),
+    mountedKey,
     subMode,
     isFileStage,
     target.kind === "file" ? target.path : "",

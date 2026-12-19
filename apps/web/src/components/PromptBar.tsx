@@ -160,15 +160,28 @@ export function PromptBar({
     if (SUPPORTS_FIELD_SIZING) return;
     const el = textareaRef.current;
     if (!el) return;
-    if (!draft) {
-      el.style.height = "";
-      return;
+    let raf = 0;
+    const syncHeight = () => {
+      if (raf) window.cancelAnimationFrame(raf);
+      if (!el.value) {
+        el.style.height = "";
+        return;
+      }
+      raf = window.requestAnimationFrame(() => {
+        el.style.height = "auto";
+        el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
+      });
+    };
+    syncHeight();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(syncHeight);
+      ro.observe(el);
     }
-    const raf = window.requestAnimationFrame(() => {
-      el.style.height = "auto";
-      el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
-    });
-    return () => window.cancelAnimationFrame(raf);
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf);
+      ro?.disconnect();
+    };
   }, [draft, mode]);
 
   useEffect(() => {

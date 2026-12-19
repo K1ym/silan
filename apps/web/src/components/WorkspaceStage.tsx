@@ -144,6 +144,7 @@ export function WorkspaceStage({
         onOpenSpace={onOpenSpaceStudio}
         onOpenWorkbenchNote={(spId, noteId) => onOpenWorkbenchNote(spId, noteId)}
         onAskCompare={onLaunchCompare}
+        onEnsureSpaceLoaded={store.ensureSpaceLoaded}
         onNotify={onNotify}
       />
     );

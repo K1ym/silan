@@ -172,6 +172,8 @@ export const WorkbenchHost = memo(function WorkbenchHost({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [open, topModalOpen, onClose]);
 
+  if (!open) return null;
+
   const startResize = (e: React.PointerEvent) => {
     e.preventDefault();
     draggingRef.current = true;
@@ -330,8 +332,6 @@ export const WorkbenchHost = memo(function WorkbenchHost({
       )}
     </div>
   );
-
-  if (!open) return null;
 
   if (isDesktop) {
     return (

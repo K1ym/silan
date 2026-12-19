@@ -43,13 +43,19 @@ import {
 } from "@/hooks/daemonHydrate";
 import {
   accumulateDaemonEvent,
+  addSlicesToBatch,
   createEmptyBatch,
-  fetchIncrementalSlices,
-  keepIfSame,
-  mergeMapIfChanged,
   type IncrementalRefreshBatch,
   type RefreshSlice,
 } from "@/hooks/daemonIncremental";
+import { mapDaemonDeliberation, mapDaemonNote } from "@/hooks/daemonMappers";
+import {
+  clearSectionErrorKeys,
+  fetchIncrementalSlices,
+  keepIfSame,
+  mergeMapIfChanged,
+  mergePinnedSpaces,
+} from "@/hooks/daemonSlices";
 import { applyPolicyToBot, buildFullDisclosurePolicy, mergeHydratedBots } from "@/hooks/storeDefaults";
 import {
   MAIN_BRAIN_BOT,
@@ -101,6 +107,10 @@ export function useSilanStore() {
   spacesRef.current = spaces;
   const botsRef = useRef(bots);
   botsRef.current = bots;
+  const privacyAuditRef = useRef(privacyAudit);
+  privacyAuditRef.current = privacyAudit;
+  const loadedArchivedSpacesRef = useRef<Set<string>>(new Set());
+  const inflightArchivedRef = useRef<Map<string, Promise<void>>>(new Map());
   const botPolicyLatestRef = useRef<Record<string, BotDisclosurePolicy>>({});
   const botPolicyChainRef = useRef<Record<string, Promise<unknown>>>({});
   const botWriteEpochRef = useRef<Record<string, { epoch: number; policy: BotDisclosurePolicy }>>({});
@@ -109,30 +119,14 @@ export function useSilanStore() {
   const refreshInFlightRef = useRef(0);
 
   const clearAuthenticatedData = useCallback(() => {
-    setAuthSession(null);
-    setSpaces([]);
-    setPinnedSpaceIds({});
-    setNotesBySpace({});
-    setDelibsBySpace({});
-    setSpaceBotsBySpace({});
-    setWorkstreamsBySpace({});
-    botWriteEpochRef.current = {};
-    botPolicyLatestRef.current = {};
-    botPolicyChainRef.current = {};
-    botsRef.current = [MAIN_BRAIN_BOT];
-    setBots([MAIN_BRAIN_BOT]);
-    setMemories([]);
-    setConflicts([]);
-    setCommitments([]);
-    setEffects([]);
-    setPersistedThreads([]);
-    setVaultKeys([]);
-    setPairedDevices([]);
-    setPrivacyAudit(null);
-    setSpendSummary(null);
-    setProviderOverview(null);
-    setModelSettings(null);
-    setSectionErrors({});
+    setAuthSession(null); setSpaces([]); setPinnedSpaceIds({});
+    setNotesBySpace({}); setDelibsBySpace({}); setSpaceBotsBySpace({}); setWorkstreamsBySpace({});
+    loadedArchivedSpacesRef.current.clear(); inflightArchivedRef.current.clear();
+    botWriteEpochRef.current = {}; botPolicyLatestRef.current = {}; botPolicyChainRef.current = {};
+    botsRef.current = [MAIN_BRAIN_BOT]; setBots([MAIN_BRAIN_BOT]);
+    setMemories([]); setConflicts([]); setCommitments([]); setEffects([]); setPersistedThreads([]);
+    setVaultKeys([]); setPairedDevices([]); setPrivacyAudit(null); setSpendSummary(null);
+    setProviderOverview(null); setModelSettings(null); setSectionErrors({});
     silanClient.resetCursor();
   }, []);
 
@@ -172,6 +166,7 @@ export function useSilanStore() {
       setDaemonVersion(snap.version);
       setAuthSession(snap.authSession);
       setLastSyncedAt(Date.now());
+      loadedArchivedSpacesRef.current.clear();
       setSpaces(keepIfSame(snap.spaces));
       setNotesBySpace(keepIfSame(snap.notesBySpace));
       setDelibsBySpace(keepIfSame(snap.delibsBySpace));
@@ -190,17 +185,7 @@ export function useSilanStore() {
       setProviderOverview(keepIfSame(snap.providerOverview));
       setModelSettings(keepIfSame(snap.modelSettings));
       setSectionErrors(keepIfSame(snap.sectionErrors));
-      setPinnedSpaceIds((cur) => {
-        let changed = false;
-        const next = { ...cur };
-        for (const s of snap.spaces) {
-          if (next[s.id] === undefined) {
-            next[s.id] = s.lifecycleState !== "archived";
-            changed = true;
-          }
-        }
-        return changed ? next : cur;
-      });
+      setPinnedSpaceIds(mergePinnedSpaces(snap.spaces));
       return true;
     } finally {
       refreshInFlightRef.current = Math.max(0, refreshInFlightRef.current - 1);
@@ -216,6 +201,8 @@ export function useSilanStore() {
       const patch = await fetchIncrementalSlices(silanClient, batch, {
         spaces: spacesRef.current,
         bots: botsRef.current,
+        privacyAudit: privacyAuditRef.current,
+        loadedArchivedSpaceIds: loadedArchivedSpacesRef.current,
       });
       if (mySeq < refreshSeqRef.current) return true;
       setLastSyncedAt(Date.now());
@@ -223,6 +210,7 @@ export function useSilanStore() {
       if (patch.conflicts) setConflicts(keepIfSame(patch.conflicts));
       if (patch.notesPatch) setNotesBySpace(mergeMapIfChanged(patch.notesPatch));
       if (patch.delibsPatch) setDelibsBySpace(mergeMapIfChanged(patch.delibsPatch));
+      if (patch.workstreamsPatch) setWorkstreamsBySpace(mergeMapIfChanged(patch.workstreamsPatch));
       if (patch.commitments) setCommitments(keepIfSame(patch.commitments));
       if (patch.effects) setEffects(keepIfSame(patch.effects));
       if (patch.persistedThreads) setPersistedThreads(keepIfSame(patch.persistedThreads));
@@ -232,6 +220,7 @@ export function useSilanStore() {
       if (patch.spendSummary !== undefined) setSpendSummary(keepIfSame(patch.spendSummary));
       if (patch.providerOverview !== undefined) setProviderOverview(keepIfSame(patch.providerOverview));
       if (patch.modelSettings !== undefined) setModelSettings(keepIfSame(patch.modelSettings));
+      if (patch.clearedErrors.length > 0) setSectionErrors(clearSectionErrorKeys(patch.clearedErrors));
       return true;
     } catch {
       return false;
@@ -241,12 +230,33 @@ export function useSilanStore() {
   const refreshSlices = useCallback(
     (slices: RefreshSlice[], spaceIds?: string[]): Promise<boolean> => {
       const batch = createEmptyBatch();
-      for (const sl of slices) batch.slices.add(sl);
-      if (spaceIds) for (const id of spaceIds) batch.spaceIds.add(id);
+      addSlicesToBatch(batch, slices, spaceIds);
       return refreshIncremental(batch);
     },
     [refreshIncremental],
   );
+
+  /** B-4: On-demand lazy load of notes & deliberations for an archived space. */
+  const ensureSpaceLoaded = useCallback(async (spaceId: string): Promise<void> => {
+    const sp = spacesRef.current.find((s) => s.id === spaceId);
+    if (!sp || sp.lifecycleState !== "archived") return;
+    if (loadedArchivedSpacesRef.current.has(spaceId)) return;
+    const existing = inflightArchivedRef.current.get(spaceId);
+    if (existing) return existing;
+    const task = (async () => {
+      const [notesR, delibsR] = await Promise.all([
+        silanClient.listNotes(spaceId).catch(() => null),
+        silanClient.listDeliberations(spaceId).catch(() => null),
+      ]);
+      if (notesR) setNotesBySpace(mergeMapIfChanged({ [spaceId]: notesR.notes.map(mapDaemonNote) }));
+      if (delibsR) setDelibsBySpace(mergeMapIfChanged({ [spaceId]: delibsR.deliberations.map(mapDaemonDeliberation) }));
+      if (notesR || delibsR) loadedArchivedSpacesRef.current.add(spaceId);
+    })().finally(() => {
+      inflightArchivedRef.current.delete(spaceId);
+    });
+    inflightArchivedRef.current.set(spaceId, task);
+    return task;
+  }, []);
 
   useEffect(() => {
     void refreshFromDaemon();
@@ -268,11 +278,9 @@ export function useSilanStore() {
     let disposed = false;
     let refreshTimer: number | null = null;
     let pendingBatch = createEmptyBatch();
-    let skipInitialReplay = silanClient.getCursor() === 0;
 
     const unsubscribe = silanClient.subscribeEvents(
       (ev) => {
-        if (skipInitialReplay) return;
         accumulateDaemonEvent(pendingBatch, ev);
         if (pendingBatch.slices.size === 0) return;
         if (refreshTimer) window.clearTimeout(refreshTimer);
@@ -284,9 +292,6 @@ export function useSilanStore() {
         }, 260);
       },
       {
-        onSynced: () => {
-          skipInitialReplay = false;
-        },
         onStatus: (s) => {
           if (!disposed) setDaemonStatus(s);
         },
@@ -571,7 +576,7 @@ export function useSilanStore() {
 
   return {
     daemonState, daemonError, daemonStatus, daemonVersion, authSession, lastSyncedAt,
-    refreshFromDaemon, refreshSlices, loginSession, logoutSession,
+    refreshFromDaemon, refreshSlices, ensureSpaceLoaded, loginSession, logoutSession,
     spaces, activeSpaces, sidebarSpaces, pinnedSpaceIds,
     notesBySpace, delibsBySpace, spaceBotsBySpace, workstreamsBySpace,
     bots, memories, conflicts, commitments, effects, pendingEffectsCount,

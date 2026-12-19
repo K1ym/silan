@@ -7,8 +7,12 @@ import { WorkspaceStage } from "@/components/WorkspaceStage";
 import { WorkbenchHost } from "@/components/workbench/WorkbenchHost";
 import { useSilanSession } from "@/hooks/useSilanSession";
 import { useViewportAndShortcuts } from "@/hooks/useViewportAndShortcuts";
+import type { DaemonWorkstream } from "@/api/silanTypes";
 import { OverlaySheet } from "@/ui/OverlaySheet";
-import type { ActiveAppView } from "@/types/domain";
+import type { Persona, SpaceNote } from "@/types/domain";
+
+const EMPTY_NOTES: SpaceNote[] = [];
+const EMPTY_WORKSTREAMS: DaemonWorkstream[] = [];
 
 export function App() {
   const s = useSilanSession();
@@ -75,6 +79,39 @@ export function App() {
     [s.handleDeleteSessionThread],
   );
 
+  const onOpenMobileMenu = useCallback(() => s.setNavSheetOpen(true), [s.setNavSheetOpen]);
+  const onOpenActiveSpaceStudio = useCallback(() => {
+    if (s.activeSpace) s.handleOpenSpaceStudio(s.activeSpace.id);
+  }, [s.activeSpace, s.handleOpenSpaceStudio]);
+  const onOpenCitations = useCallback(
+    () => s.openWorkbench({ kind: "context" }),
+    [s.openWorkbench],
+  );
+  const onRetryDaemon = useCallback(() => {
+    void s.store.refreshFromDaemon().then((ok) =>
+      s.setToast(ok ? "已重新连接本地宿主" : "仍无法连接本地宿主"),
+    );
+  }, [s.store.refreshFromDaemon, s.setToast]);
+  const onExpandRail = useCallback(() => {
+    if (tier === "tablet") s.setNavSheetOpen(true);
+    else s.setDesktopCollapsed(false);
+  }, [tier, s.setNavSheetOpen, s.setDesktopCollapsed]);
+  const onCollapseDesktop = useCallback(() => s.setDesktopCollapsed(true), [s.setDesktopCollapsed]);
+  const onOpenSettingsWorkbench = useCallback(() => {
+    s.navigateView("settings");
+    if (!isDesktop) closeWorkbench();
+  }, [s.navigateView, isDesktop, closeWorkbench]);
+  const onCloseCommand = useCallback(() => s.setCommandOpen(false), [s.setCommandOpen]);
+  const onCloseAllSpaces = useCallback(() => s.setAllSpacesOpen(false), [s.setAllSpacesOpen]);
+  const onSelectSpaceOverlay = useCallback(
+    (id: string | null) => (id ? s.handleOpenSpaceStudio(id) : s.handleSelectSpaceFromChin(null)),
+    [s.handleOpenSpaceStudio, s.handleSelectSpaceFromChin],
+  );
+  const onSelectPersonaOverlay = useCallback(
+    (p: Persona) => s.startFreshSession({ nextPersona: p, preserveSpace: true }),
+    [s.startFreshSession],
+  );
+
   const sharedNav = useMemo<SidebarSharedProps>(
     () => ({
       activeView: s.activeView,
@@ -87,7 +124,7 @@ export function App() {
       dark,
       onToggleDark: toggleDark,
       onNewChat,
-      onNavigateView: (v: ActiveAppView) => s.navigateView(v),
+      onNavigateView: s.navigateView,
       onSelectSpace: s.handleOpenSpaceStudio,
       onOpenAllSpaces: onOpenAllSpacesNav,
       onSelectSessionThread: onSelectSessionThreadNav,
@@ -174,15 +211,12 @@ export function App() {
             <NavigationRail
               {...sharedNav}
               expandBtnRef={railExpandBtnRef}
-              onExpand={() => {
-                if (tier === "tablet") s.setNavSheetOpen(true);
-                else s.setDesktopCollapsed(false);
-              }}
+              onExpand={onExpandRail}
             />
           ) : (
             <ExpandedNavigation
               {...sharedNav}
-              onCollapse={() => s.setDesktopCollapsed(true)}
+              onCollapse={onCollapseDesktop}
             />
           )}
         </div>
@@ -202,17 +236,11 @@ export function App() {
             workbenchOpen={s.workbenchOpen}
             mobileMenuBtnRef={mobileMenuBtnRef}
             workbenchBtnRef={workbenchBtnRef}
-            onOpenMobileMenu={() => s.setNavSheetOpen(true)}
-            onOpenSpaceStudio={() => {
-              if (s.activeSpace) s.handleOpenSpaceStudio(s.activeSpace.id);
-            }}
-            onOpenCitations={() => s.openWorkbench({ kind: "context" })}
+            onOpenMobileMenu={onOpenMobileMenu}
+            onOpenSpaceStudio={onOpenActiveSpaceStudio}
+            onOpenCitations={onOpenCitations}
             onToggleWorkbench={s.toggleWorkbench}
-            onRetryDaemon={() => {
-              void s.store.refreshFromDaemon().then((ok) =>
-                s.setToast(ok ? "已重新连接本地宿主" : "仍无法连接本地宿主"),
-              );
-            }}
+            onRetryDaemon={onRetryDaemon}
           />
 
           <WorkspaceStage
@@ -294,13 +322,13 @@ export function App() {
           onClose={closeWorkbench}
           documentSpace={documentSpace}
           contextSpace={contextSpace}
-          notes={documentSpace ? (s.store.notesBySpace[documentSpace.id] ?? []) : []}
+          notes={documentSpace ? (s.store.notesBySpace[documentSpace.id] ?? EMPTY_NOTES) : EMPTY_NOTES}
           persona={s.persona}
           bots={s.store.bots}
           inFlight={s.inFlight}
           turns={s.turns}
           memories={s.store.memories}
-          workstreams={contextSpace ? (s.store.workstreamsBySpace[contextSpace.id] ?? []) : []}
+          workstreams={contextSpace ? (s.store.workstreamsBySpace[contextSpace.id] ?? EMPTY_WORKSTREAMS) : EMPTY_WORKSTREAMS}
           effects={s.store.effects}
           spendSummary={s.store.spendSummary}
           providerOverview={s.store.providerOverview}
@@ -310,10 +338,7 @@ export function App() {
           onDeleteNote={s.store.deleteSpaceNote}
           onUpdateMountedFolders={s.store.updateSpaceMountedFolders}
           onDecideEffect={s.store.decideEffect}
-          onOpenSettings={() => {
-            s.navigateView("settings");
-            if (!isDesktop) closeWorkbench();
-          }}
+          onOpenSettings={onOpenSettingsWorkbench}
           onNotify={s.setToast}
         />
       </div>
@@ -330,15 +355,15 @@ export function App() {
         delibsBySpace={s.store.delibsBySpace}
         commitments={s.store.commitments}
         dark={dark}
-        onCloseCommand={() => s.setCommandOpen(false)}
-        onCloseAllSpaces={() => s.setAllSpacesOpen(false)}
-        onSelectSpace={(id) => (id ? s.handleOpenSpaceStudio(id) : s.handleSelectSpaceFromChin(null))}
+        onCloseCommand={onCloseCommand}
+        onCloseAllSpaces={onCloseAllSpaces}
+        onSelectSpace={onSelectSpaceOverlay}
         onCreateSpace={s.store.createSpaceRecord}
         onTogglePinSpace={s.store.togglePinSpace}
         onArchiveOrWakeSpace={s.store.archiveOrWakeSpace}
-        onSelectPersona={(p) => s.startFreshSession({ nextPersona: p, preserveSpace: true })}
+        onSelectPersona={onSelectPersonaOverlay}
         onJumpEntity={s.handleJumpEntity}
-        onNewChat={() => s.startFreshSession({ preserveSpace: true })}
+        onNewChat={onNewChat}
         onToggleDark={toggleDark}
         onNotify={s.setToast}
       />

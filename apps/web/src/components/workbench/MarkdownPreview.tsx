@@ -281,7 +281,7 @@ export const CodeFilePreview = memo(function CodeFilePreview({ content }: { cont
             onClick={() => setVisibleCount((c) => Math.min(lines.length, c + CODE_BATCH_SIZE))}
             className="rounded-control border border-line bg-surface px-3 py-1.5 font-sans text-meta text-ink-2 transition-colors hover:bg-hover hover:text-ink"
           >
-            继续显示剩余 {remaining} 行代码
+            继续显示剩余 {remaining} 行
           </button>
         </div>
       )}
