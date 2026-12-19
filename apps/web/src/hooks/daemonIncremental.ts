@@ -29,7 +29,7 @@ export function mapSlicesToQueryKeys(
     if (s === "full") keys.push(queryKeys.workspaceBootstrap);
     else if (s === "memories") keys.push(queryKeys.memories);
     else if (s === "commitments") keys.push(queryKeys.commitments);
-    else if (s === "effects") keys.push(queryKeys.effects);
+    else if (s === "effects") keys.push(queryKeys.effects, queryKeys.workspaceBootstrap);
     else if (s === "threads" || s === "secrets") keys.push(queryKeys.workspaceBootstrap);
     else if (s === "privacy") keys.push(queryKeys.privacyAudit);
     else if (s === "spend") keys.push(queryKeys.spend);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
 import { ArrowLeft } from "@/ui/icons";
 import type {
@@ -71,23 +71,33 @@ export type SpaceWorkspaceProps = {
   onNotify: (msg: string) => void;
 };
 
+let lastConsumedRulingNonce: number | null = null;
+
 /**
  * Unified Space Workspace v3:
  * Space Home <-> Editorial Conversation <-> Full-Width Note inside `react-resizable-panels` v4.
  */
 export function SpaceWorkspace(p: SpaceWorkspaceProps) {
   const [openNoteId, setOpenNoteId] = useState<string | null>(null);
+  const [highlightedRulingId, setHighlightedRulingId] = useState<string | null>(null);
+  const handledRulingNonceRef = useRef<number | null>(lastConsumedRulingNonce);
   const wbPanelRef = usePanelRef();
   const spaceBots = p.spaceBots ?? [];
   const workstreams = p.workstreams ?? [];
 
-  useEffect(() => { setOpenNoteId(null); }, [p.space.id]);
   useEffect(() => {
-    if (p.rulingJump && p.rulingJump.nonce > 0) {
-      setOpenNoteId(null);
-      p.onSelectWorkbenchTab("commitments");
-      p.onSetWorkbenchOpen(true);
-    }
+    setOpenNoteId(null);
+    setHighlightedRulingId(null);
+  }, [p.space.id]);
+  useEffect(() => {
+    if (!p.rulingJump || p.rulingJump.nonce <= 0) return;
+    if (handledRulingNonceRef.current === p.rulingJump.nonce || lastConsumedRulingNonce === p.rulingJump.nonce) return;
+    handledRulingNonceRef.current = p.rulingJump.nonce;
+    lastConsumedRulingNonce = p.rulingJump.nonce;
+    setOpenNoteId(null);
+    setHighlightedRulingId(p.rulingJump.id);
+    p.onSelectWorkbenchTab("commitments");
+    p.onSetWorkbenchOpen(true);
   }, [p.rulingJump, p.onSelectWorkbenchTab, p.onSetWorkbenchOpen]);
 
   const openNote = openNoteId ? p.notes.find((n) => n.id === openNoteId) ?? null : null;
@@ -176,6 +186,7 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
     </div>
   ) : (
     <SpaceHomeView
+      key={p.space.id}
       sessionKey={p.sessionKey}
       space={p.space}
       spaces={p.spaces}
@@ -229,6 +240,7 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
       spendSummary={p.spendSummary}
       providerOverview={p.providerOverview}
       sectionErrors={p.sectionErrors}
+      highlightedRulingId={highlightedRulingId}
       onSelectTab={handleOpenTab}
       onSelectTarget={p.onSelectWorkbenchTarget}
       onCreateNote={p.onCreateNote}
@@ -243,26 +255,26 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
     />
   );
 
-  if (p.isDesktop && p.workbenchOpen) {
-    return (
-      <Group orientation="horizontal" className="min-h-0 flex-1 overflow-hidden">
-        <Panel id="space-main" minSize="45%" className="flex min-h-0 min-w-0 flex-col">{mainStage}</Panel>
-        <Separator aria-label="调整右侧工作面宽度" onDoubleClick={() => wbPanelRef.current?.resize(372)} className="silan-resize-sep shrink-0" />
-        <Panel id="space-workbench" panelRef={wbPanelRef} defaultSize={372} minSize={296} maxSize={560} groupResizeBehavior="preserve-pixel-size" className="flex min-h-0 min-w-0 flex-col border-l border-line-soft">
-          {workbenchNode}
-        </Panel>
-      </Group>
-    );
-  }
-
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-      {mainStage}
+    <>
+      <Group orientation="horizontal" className="min-h-0 flex-1 overflow-hidden">
+        <Panel id="space-main" minSize="45%" className="flex min-h-0 min-w-0 flex-col">
+          {mainStage}
+        </Panel>
+        {p.isDesktop && p.workbenchOpen && (
+          <>
+            <Separator aria-label="调整右侧工作面宽度" onDoubleClick={() => wbPanelRef.current?.resize(372)} className="silan-resize-sep shrink-0" />
+            <Panel id="space-workbench" panelRef={wbPanelRef} defaultSize={372} minSize={296} maxSize={560} groupResizeBehavior="preserve-pixel-size" className="flex min-h-0 min-w-0 flex-col border-l border-line-soft">
+              {workbenchNode}
+            </Panel>
+          </>
+        )}
+      </Group>
       {!p.isDesktop && (
         <OverlaySheet open={p.workbenchOpen} side="right" label="右侧工作面" className="w-[356px] max-w-[90vw]" onClose={() => p.onSetWorkbenchOpen(false)}>
           <div className="mat-sheet h-full overflow-hidden rounded-sheet">{workbenchNode}</div>
         </OverlaySheet>
       )}
-    </div>
+    </>
   );
 }

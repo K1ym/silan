@@ -6,17 +6,11 @@ import { SilanLogo } from "@/ui/SilanLogo";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
 import { AgentTotem } from "@/ui/AgentTotem";
 import { redactAllSecrets } from "@/lib/promptHelpers";
+import { prefersReducedMotion } from "@/hooks/storeDefaults";
 import type { ConversationTurn, Persona, TurnSaveMeta } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
 export type { ConversationTurn, TurnSaveMeta };
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
-  );
-}
 
 function AgentTurnView({
   turn,

@@ -15,6 +15,7 @@ import {
   prefersReducedMotion,
   readInitialQuery,
   resolveChatMemoryTarget,
+  scrubSettingsViewFromUrl,
   scrubStaleSpaceFromUrl,
   upsertLocalThreadEntry,
 } from "@/hooks/storeDefaults";
@@ -127,6 +128,10 @@ export function useSilanSession() {
   useEffect(() => {
     setUiWorkbenchOpen(wb.workbenchOpen);
   }, [wb.workbenchOpen, setUiWorkbenchOpen]);
+
+  useEffect(() => {
+    if (!settingsModalOpen) scrubSettingsViewFromUrl();
+  }, [settingsModalOpen]);
 
   const flowerMotionState: SilanMotionState = inFlight
     ? "thinking"

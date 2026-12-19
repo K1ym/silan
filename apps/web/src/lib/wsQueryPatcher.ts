@@ -25,7 +25,7 @@ export function planDaemonEventInvalidation(ev: DaemonEventFrame): QueryInvalida
   if (t.startsWith("commitment.")) {
     return plan(ev.spaceId ? [queryKeys.commitments, queryKeys.spaceSnapshot(ev.spaceId)] : [queryKeys.commitments]);
   }
-  if (t.startsWith("effect.")) return plan([queryKeys.effects]);
+  if (t.startsWith("effect.")) return plan([queryKeys.effects, queryKeys.workspaceBootstrap]);
   if (t === "runtime.turn") {
     if (ev.payload?.autoAttachedBot) {
       return plan(ev.spaceId ? [queryKeys.workspaceBootstrap, queryKeys.spaceSnapshot(ev.spaceId)] : [queryKeys.workspaceBootstrap]);

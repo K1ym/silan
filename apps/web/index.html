@@ -15,11 +15,18 @@
         try {
           var saved = localStorage.getItem("silan-theme");
           var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-          if (saved === "dark" || (!saved && prefersDark)) {
+          if (saved === "dark" || ((!saved || saved === "system") && prefersDark)) {
             document.documentElement.classList.add("dark");
           }
           if (localStorage.getItem("silan-transparency") === "reduced") {
             document.documentElement.setAttribute("data-transparency", "reduced");
+          }
+          var perf = localStorage.getItem("silan-perf-mode");
+          if (perf === "smooth" || perf === "balanced") {
+            document.documentElement.setAttribute("data-perf-mode", perf);
+          }
+          if (localStorage.getItem("silan-reduced-motion") === "true") {
+            document.documentElement.setAttribute("data-reduced-motion", "true");
           }
         } catch (e) {}
       })();

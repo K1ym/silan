@@ -281,23 +281,23 @@ export function App() {
           onRetryDaemon={onRetryDaemon}
         />
 
-        {!isSpaceOwnedWorkbench && isDesktop && s.workbenchOpen ? (
-          <Group orientation="horizontal" className="min-h-0 flex-1 overflow-hidden">
-            <Panel id="global-main" minSize="45%" className="flex min-h-0 min-w-0 flex-col">{stageEl}</Panel>
-            <Separator aria-label="调整右侧工作面宽度" onDoubleClick={() => globalWbPanelRef.current?.resize(372)} className="silan-resize-sep shrink-0" />
-            <Panel id="global-workbench" panelRef={globalWbPanelRef} defaultSize={372} minSize={296} maxSize={560} groupResizeBehavior="preserve-pixel-size" className="flex min-h-0 min-w-0 flex-col border-l border-line-soft">
-              {globalWorkbenchNode}
-            </Panel>
-          </Group>
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <Group orientation="horizontal" className="min-h-0 flex-1 overflow-hidden">
+          <Panel id="global-main" minSize="45%" className="flex min-h-0 min-w-0 flex-col">
             {stageEl}
-            {!isSpaceOwnedWorkbench && !isDesktop && (
-              <OverlaySheet open={s.workbenchOpen} side="right" label="右侧工作面" className="w-[356px] max-w-[90vw]" onClose={closeWorkbench}>
-                <div className="mat-sheet h-full overflow-hidden rounded-sheet">{globalWorkbenchNode}</div>
-              </OverlaySheet>
-            )}
-          </div>
+          </Panel>
+          {!isSpaceOwnedWorkbench && isDesktop && s.workbenchOpen && (
+            <>
+              <Separator aria-label="调整右侧工作面宽度" onDoubleClick={() => globalWbPanelRef.current?.resize(372)} className="silan-resize-sep shrink-0" />
+              <Panel id="global-workbench" panelRef={globalWbPanelRef} defaultSize={372} minSize={296} maxSize={560} groupResizeBehavior="preserve-pixel-size" className="flex min-h-0 min-w-0 flex-col border-l border-line-soft">
+                {globalWorkbenchNode}
+              </Panel>
+            </>
+          )}
+        </Group>
+        {!isSpaceOwnedWorkbench && !isDesktop && (
+          <OverlaySheet open={s.workbenchOpen} side="right" label="右侧工作面" className="w-[356px] max-w-[90vw]" onClose={closeWorkbench}>
+            <div className="mat-sheet h-full overflow-hidden rounded-sheet">{globalWorkbenchNode}</div>
+          </OverlaySheet>
         )}
       </main>
 

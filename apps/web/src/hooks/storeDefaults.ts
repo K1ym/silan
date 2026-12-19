@@ -32,6 +32,9 @@ export function botRecordToPersona(bot: BotRecord): Persona {
 }
 
 export function prefersReducedMotion(): boolean {
+  if (typeof document !== "undefined" && document.documentElement.getAttribute("data-reduced-motion") === "true") {
+    return true;
+  }
   return (
     typeof window !== "undefined" &&
     window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
@@ -85,6 +88,35 @@ export function scrubStaleSpaceFromUrl(
       const hashParams = new URLSearchParams(url.hash.replace(/^#/, ""));
       if (hashParams.has("space")) {
         hashParams.delete("space");
+        const rest = hashParams.toString();
+        url.hash = rest ? `#${rest}` : "";
+        changed = true;
+      }
+    }
+    if (changed) {
+      win.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+    return changed;
+  } catch {
+    return false;
+  }
+}
+
+export function scrubSettingsViewFromUrl(
+  win: Pick<Window, "location" | "history"> | undefined = typeof window !== "undefined" ? window : undefined,
+): boolean {
+  if (!win?.location || !win.history?.replaceState) return false;
+  try {
+    const url = new URL(win.location.href);
+    let changed = false;
+    if (url.searchParams.get("view") === "settings") {
+      url.searchParams.delete("view");
+      changed = true;
+    }
+    if (!url.search && url.hash.includes("view=settings")) {
+      const hashParams = new URLSearchParams(url.hash.replace(/^#/, ""));
+      if (hashParams.get("view") === "settings") {
+        hashParams.delete("view");
         const rest = hashParams.toString();
         url.hash = rest ? `#${rest}` : "";
         changed = true;

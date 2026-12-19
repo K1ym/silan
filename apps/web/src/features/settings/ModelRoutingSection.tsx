@@ -135,7 +135,26 @@ export function ModelRoutingSection({
 
   const handleDeriveCustomGateway = async (spec: ProviderSpec) => {
     if (!daemonReady) return;
-    const baseUrl = customUrlDraft.trim() || spec.endpoint;
+    const isBuiltin = BUILTIN_IDS.has(spec.id);
+    const rawUrl = customUrlDraft.trim();
+    const baseUrl = isBuiltin ? rawUrl : (rawUrl || spec.endpoint);
+    let parsedUrl: URL | null = null;
+    try {
+      parsedUrl = baseUrl ? new URL(baseUrl) : null;
+    } catch {
+      parsedUrl = null;
+    }
+    if (!parsedUrl || (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:")) {
+      setFeedback((cur) => ({ ...cur, [spec.id]: { ok: false, text: "请输入有效的自定义网关 Base URL（需以 http:// 或 https:// 开头）。" } }));
+      onNotify("请输入有效的自定义网关 Base URL");
+      return;
+    }
+    const normalizeUrl = (u: string) => u.replace(/\/+$/, "").toLowerCase();
+    if (isBuiltin && normalizeUrl(baseUrl) === normalizeUrl(spec.endpoint)) {
+      setFeedback((cur) => ({ ...cur, [spec.id]: { ok: false, text: "内置官方端点不可直接覆写，请输入区别于官方地址的自定义代理或私有兼容网关地址。" } }));
+      onNotify("自定义代理地址需区别于官方内置端点");
+      return;
+    }
     const modelIds = (customModelsDraft.trim() ? customModelsDraft.split(/[,\n]/) : spec.models.map((m) => m.id)).map((s) => s.trim()).filter(Boolean);
     if (redactAllSecrets(`${baseUrl}\n${modelIds.join(",")}`).redactedCount > 0) {
       onNotify("检测到疑似明文密钥，请仅在密钥栏粘贴密钥原文");
@@ -144,6 +163,7 @@ export function ModelRoutingSection({
     const baseSlug = spec.kind === "local" ? `${spec.id}-local` : `${spec.id}-custom`;
     const suffix = gateways.some((g) => g.providerId === baseSlug) ? `-${Date.now().toString(36).slice(-3)}` : "";
     const providerId = `${baseSlug}${suffix}`;
+    if (BUILTIN_IDS.has(providerId)) return;
     const entry: ModelGatewayConfig = {
       id: `gw-${providerId}-${Date.now().toString(36).slice(-4)}`,
       providerId,
@@ -209,7 +229,7 @@ export function ModelRoutingSection({
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   {ready && <Button variant="ghost" size="sm" disabled={!daemonReady || isBusy} onClick={() => void handleProbeProvider(spec)}>{isBusy ? "检测中…" : "测试"}</Button>}
-                  <Button variant="secondary" size="sm" onClick={() => { setKeyDraft(""); setCustomUrlDraft(spec.endpoint); setCustomModelsDraft(spec.models.map((m) => m.id).join(", ")); setExpandedId(isExpanded ? null : spec.id); }}>
+                  <Button variant="secondary" size="sm" onClick={() => { setKeyDraft(""); setCustomUrlDraft(isBuiltin ? "" : spec.endpoint); setCustomModelsDraft(spec.models.map((m) => m.id).join(", ")); setExpandedId(isExpanded ? null : spec.id); }}>
                     {isExpanded ? "收起" : "配置"}
                   </Button>
                 </div>
@@ -254,10 +274,24 @@ export function ModelRoutingSection({
 
                   {advOpen[spec.id] && (
                     <div className="flex flex-col gap-2.5 border-t border-line-soft pt-2.5">
+                      {isBuiltin && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-micro text-ink-3">
+                          <span>官方内置端点（只读，不可直接覆写）：</span>
+                          <code className="font-mono text-ink-2">{spec.endpoint}</code>
+                        </div>
+                      )}
                       <div className="grid gap-2.5 sm:grid-cols-2">
                         <div>
-                          <label className="mb-1 block text-micro text-ink-3">Base URL{isBuiltin ? "（官方内置只读）" : ""}</label>
-                          <Input uiSize="sm" tone="surface" mono readOnly={isBuiltin} value={isBuiltin ? spec.endpoint : customUrlDraft} onChange={(e) => setCustomUrlDraft(e.target.value)} className={isBuiltin ? "bg-inset text-ink-3" : undefined} />
+                          <label className="mb-1 block text-micro text-ink-3">{isBuiltin ? "自定义代理 Base URL" : "Base URL"}</label>
+                          <Input
+                            uiSize="sm"
+                            tone="surface"
+                            mono
+                            value={customUrlDraft}
+                            onChange={(e) => setCustomUrlDraft(e.target.value)}
+                            placeholder={isBuiltin ? "https://your-proxy.example.com/v1" : spec.endpoint}
+                            aria-label={isBuiltin ? `${spec.name} 自定义代理 Base URL` : `${spec.name} Base URL`}
+                          />
                         </div>
                         <div>
                           <label className="mb-1 block text-micro text-ink-3">派生兼容网关模型列表</label>
@@ -265,7 +299,7 @@ export function ModelRoutingSection({
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-micro text-ink-3">{isBuiltin ? "内置官方地址不可覆写；如需代理或私有端点请派生自定义网关。" : "免密钥直连本机 OpenAI 兼容服务。"}</span>
+                        <span className="text-micro text-ink-3">{isBuiltin ? `内置 ${spec.id} 通道保持官方直连；保存将派生 ${spec.id}-custom 自定义兼容网关。` : "免密钥直连本机 OpenAI 兼容服务。"}</span>
                         <Button variant="secondary" size="sm" disabled={!daemonReady || isBusy} onClick={() => void handleDeriveCustomGateway(spec)}>另存为自定义兼容网关</Button>
                       </div>
                     </div>

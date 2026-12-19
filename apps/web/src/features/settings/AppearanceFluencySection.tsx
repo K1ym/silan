@@ -9,13 +9,15 @@ import { Switch } from "@/ui/Switch";
 import { cn } from "@/lib/cn";
 
 function playPorcelainCue(): void {
+  let ctx: AudioContext | null = null;
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+    ctx = new AudioCtx();
+    const activeCtx = ctx;
+    const now = activeCtx.currentTime;
+    const osc = activeCtx.createOscillator();
+    const gain = activeCtx.createGain();
     osc.type = "sine";
     osc.frequency.setValueAtTime(520, now);
     osc.frequency.exponentialRampToValueAtTime(880, now + 0.18);
@@ -23,10 +25,17 @@ function playPorcelainCue(): void {
     gain.gain.linearRampToValueAtTime(0.08, now + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(activeCtx.destination);
+    osc.onended = () => {
+      try { osc.disconnect(); } catch { /* ignore */ }
+      try { gain.disconnect(); } catch { /* ignore */ }
+      void activeCtx.close().catch(() => {});
+    };
     osc.start(now);
     osc.stop(now + 0.24);
-  } catch { /* ignore blocked audio context */ }
+  } catch {
+    if (ctx) void ctx.close().catch(() => {});
+  }
 }
 
 function readBoolPref(key: string): boolean {

@@ -44,11 +44,17 @@ const {
   selectSpacesToWarm,
 } = await import("../src/hooks/daemonSlices.ts");
 const { hydrateFromDaemon } = await import("../src/hooks/daemonHydrate.ts");
-const { readInitialQuery, resolveMemoryJumpTarget, scrubStaleSpaceFromUrl } = await import("../src/hooks/storeDefaults.ts");
+const {
+  prefersReducedMotion,
+  readInitialQuery,
+  resolveMemoryJumpTarget,
+  scrubSettingsViewFromUrl,
+  scrubStaleSpaceFromUrl,
+} = await import("../src/hooks/storeDefaults.ts");
 const { translateModelError } = await import("../src/lib/modelErrorTranslator.ts");
 const { consumeSseStream, SilanDaemonClient } = await import("../src/api/silanClient.ts");
 const { useStreamStore } = await import("../src/stores/useStreamStore.ts");
-const { useUiStore } = await import("../src/stores/useUiStore.ts");
+const { hydrateUiDomPreferences, useUiStore } = await import("../src/stores/useUiStore.ts");
 const { MAIN_BRAIN_BOT } = await import("../src/types/domain.ts");
 
 function makeBootstrapFixture(overrides?: Partial<Record<string, unknown>>) {
@@ -137,11 +143,11 @@ test("B-1 & Step1-WS: Exhaustive 1-to-1 check across ALL 79 backend DAEMON_EVENT
     "contract.changed": { keys: [spKey] },
     "commitment.created": { keys: [queryKeys.commitments, spKey] },
     "commitment.updated": { keys: [queryKeys.commitments, spKey] },
-    "effect.prepared": { keys: [queryKeys.effects] },
-    "effect.authorized": { keys: [queryKeys.effects] },
-    "effect.dispatched": { keys: [queryKeys.effects] },
-    "effect.cancelled": { keys: [queryKeys.effects] },
-    "effect.reconciled": { keys: [queryKeys.effects] },
+    "effect.prepared": { keys: [queryKeys.effects, queryKeys.workspaceBootstrap] },
+    "effect.authorized": { keys: [queryKeys.effects, queryKeys.workspaceBootstrap] },
+    "effect.dispatched": { keys: [queryKeys.effects, queryKeys.workspaceBootstrap] },
+    "effect.cancelled": { keys: [queryKeys.effects, queryKeys.workspaceBootstrap] },
+    "effect.reconciled": { keys: [queryKeys.effects, queryKeys.workspaceBootstrap] },
     "runtime.turn": { keys: [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories, spKey] },
     "runtime.reflected": { keys: [queryKeys.commitments, queryKeys.memories, spKey] },
     "playbook.executed": { keys: [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories, spKey] },
@@ -1115,4 +1121,94 @@ test("Phase2A: modelErrorTranslator <= 85 LOC, error translations, ?view=setting
   const backupSrc = fs.readFileSync(path.join(srcRoot, "features/settings/BackupDownloadSection.tsx"), "utf8");
   assert.match(backupSrc, /activeLegalHolds\s*>\s*0/, "must enforce activeLegalHolds freeze protection");
   assert.match(backupSrc, /<OverlayModal\b/, "forget confirm must compose child OverlayModal (NB-1)");
+});
+
+test("Phase2A R1 Fixes (FE2A-B3, FE2A-B5, FE2A-NB1): effect.* invalidation, startup DOM hydration + prefersReducedMotion & scrubSettingsViewFromUrl", () => {
+  // 1. FE2A-B3: effect.* WS events and refreshSlices(["effects"]) invalidate both effects and workspaceBootstrap
+  for (const evType of ["effect.proposed", "effect.prepared", "effect.authorized", "effect.cancelled"]) {
+    assert.deepEqual(
+      planDaemonEventInvalidation({
+        cursor: 9,
+        type: evType,
+        spaceId: "sp-1",
+        authorityEpoch: 1,
+        timestampMs: Date.now(),
+        payload: {},
+      }),
+      { fullReset: false, keys: [queryKeys.effects, queryKeys.workspaceBootstrap] },
+      `${evType} must invalidate both effects and workspaceBootstrap so TuckedTray updates when workbench is closed`,
+    );
+  }
+  assert.deepEqual(mapSlicesToQueryKeys(["effects"]), [queryKeys.effects, queryKeys.workspaceBootstrap]);
+
+  // 2. FE2A-B5: hydrateUiDomPreferences hydrates data-perf-mode, data-reduced-motion, and system dark mode at startup
+  const attrs = new Map<string, string>();
+  const classes = new Set<string>();
+  const fakeDoc = {
+    documentElement: {
+      getAttribute: (k: string) => attrs.get(k) ?? null,
+      setAttribute: (k: string, v: string) => { attrs.set(k, v); },
+      classList: {
+        add: (...names: string[]) => { for (const n of names) classes.add(n); },
+        remove: (...names: string[]) => { for (const n of names) classes.delete(n); },
+        toggle: (name: string, force?: boolean) => {
+          const next = force === undefined ? !classes.has(name) : force;
+          if (next) classes.add(name); else classes.delete(name);
+          return next;
+        },
+      } as unknown as DOMTokenList,
+    },
+  };
+  const storageMap = new Map<string, string>([
+    ["silan-perf-mode", "smooth"],
+    ["silan-reduced-motion", "true"],
+    ["silan-theme", "system"],
+  ]);
+  const fakeWin = {
+    localStorage: { getItem: (k: string) => storageMap.get(k) ?? null },
+    matchMedia: ((q: string) => ({ matches: q === "(prefers-color-scheme: dark)" })) as Window["matchMedia"],
+  };
+  const hydrated = hydrateUiDomPreferences(fakeDoc, fakeWin);
+  assert.deepEqual(hydrated, { perfMode: "smooth", reducedMotion: true, dark: true });
+  assert.equal(attrs.get("data-perf-mode"), "smooth");
+  assert.equal(attrs.get("data-reduced-motion"), "true");
+  assert.equal(classes.has("dark"), true);
+
+  // prefersReducedMotion respects data-reduced-motion="true" even when OS matchMedia is false
+  const origDoc = globalThis.document;
+  const origWin = globalThis.window;
+  try {
+    (globalThis as { document?: unknown }).document = fakeDoc;
+    (globalThis as { window?: unknown }).window = {
+      matchMedia: () => ({ matches: false }),
+    };
+    assert.equal(prefersReducedMotion(), true, "prefersReducedMotion must honor data-reduced-motion=\"true\"");
+    attrs.set("data-reduced-motion", "false");
+    assert.equal(prefersReducedMotion(), false);
+  } finally {
+    (globalThis as { document?: unknown }).document = origDoc;
+    (globalThis as { window?: unknown }).window = origWin;
+  }
+
+  // index.html startup script also hydrates silan-perf-mode, silan-reduced-motion, and system theme
+  const indexHtml = fs.readFileSync(path.resolve(srcRoot, "../index.html"), "utf8");
+  assert.match(indexHtml, /silan-perf-mode/);
+  assert.match(indexHtml, /silan-reduced-motion/);
+  assert.match(indexHtml, /saved\s*===\s*"system"/);
+
+  // 3. FE2A-NB1: scrubSettingsViewFromUrl removes ?view=settings & #view=settings while preserving other params
+  const replaced: string[] = [];
+  const makeUrlWin = (href: string) => ({
+    location: { href } as Location,
+    history: {
+      replaceState: (_state: unknown, _title: string, url?: string | URL | null) => {
+        replaced.push(String(url));
+      },
+    } as History,
+  });
+  assert.equal(scrubSettingsViewFromUrl(makeUrlWin("http://127.0.0.1:4731/?view=settings")), true);
+  assert.equal(scrubSettingsViewFromUrl(makeUrlWin("http://127.0.0.1:4731/?view=settings&space=sp-42")), true);
+  assert.equal(scrubSettingsViewFromUrl(makeUrlWin("http://127.0.0.1:4731/#view=settings&space=sp-42")), true);
+  assert.equal(scrubSettingsViewFromUrl(makeUrlWin("http://127.0.0.1:4731/?view=knowledge&space=sp-42")), false);
+  assert.deepEqual(replaced, ["/", "/?space=sp-42", "/#space=sp-42"]);
 });

@@ -35,6 +35,7 @@ export type FolderWorkbenchProps = {
   spendSummary: SpendSummaryResponse | null;
   providerOverview: ProviderProbeOverview | null;
   sectionErrors: DaemonSectionErrors;
+  highlightedRulingId?: string | null;
   onSelectTab: (tab: FolderWorkbenchTab) => void;
   onSelectTarget: (target: WorkbenchTarget) => void;
   onCreateNote: (spaceId: string) => Promise<ActionOutcome<SpaceNote>>;
@@ -195,12 +196,22 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
                 <div>
                   <div className="mb-1.5 text-micro font-medium tracking-caps text-ink-4">生效裁决</div>
                   <div className="divide-y divide-line-soft border-t border-line-soft">
-                    {p.deliberations.map((d) => (
-                      <div key={d.id} className="py-2.5">
-                        <div className="text-ui font-medium text-ink">{d.chosen}</div>
-                        <div className="mt-1 border-l-2 border-line-strong pl-2 text-meta text-ink-3">翻案前提：{d.flipCondition}</div>
-                      </div>
-                    ))}
+                    {p.deliberations.map((d) => {
+                      const highlighted = Boolean(p.highlightedRulingId && d.id === p.highlightedRulingId);
+                      return (
+                        <div
+                          key={d.id}
+                          data-highlighted={highlighted || undefined}
+                          className={cn(
+                            "py-2.5 transition-colors",
+                            highlighted && "-mx-2 rounded-row bg-accent-tint px-2",
+                          )}
+                        >
+                          <div className="text-ui font-medium text-ink">{d.chosen}</div>
+                          <div className="mt-1 border-l-2 border-line-strong pl-2 text-meta text-ink-3">翻案前提：{d.flipCondition}</div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

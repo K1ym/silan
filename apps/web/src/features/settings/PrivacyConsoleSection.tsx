@@ -8,6 +8,10 @@ import type { ActionOutcome, PairedDeviceRecord, SpaceItem, VaultKeyRecord } fro
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
 
+const SLIDER_COMMIT_KEYS = new Set([
+  "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown",
+]);
+
 function looksLikeSecretInName(name: string): boolean {
   const trimmed = name.trim();
   if (!trimmed) return false;
@@ -222,6 +226,11 @@ export function PrivacyConsoleSection({
               onChange={(e) => setBudgetVal(Number(e.target.value))}
               onMouseUp={(e) => void commitBudget(Number((e.target as HTMLInputElement).value))}
               onTouchEnd={(e) => void commitBudget(Number((e.target as HTMLInputElement).value))}
+              onKeyUp={(e) => {
+                if (SLIDER_COMMIT_KEYS.has(e.key)) {
+                  void commitBudget(Number((e.currentTarget as HTMLInputElement).value));
+                }
+              }}
               aria-label="每日花费上限"
               className="silan-range w-28"
             />

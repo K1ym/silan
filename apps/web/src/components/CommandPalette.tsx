@@ -86,8 +86,24 @@ function CommandPaletteDialog(p: CommandPaletteProps) {
       if (b.lifecycleState === "archived") continue;
       rows.push({ id: `bot-${b.id}`, group: "协作者", label: `${b.name} (${b.handle})`, hint: b.disclosureLabel, icon: b.isMainBrain ? <SilanLogo size={15} variant="cobalt" /> : <AgentTotem seed={b.id} size={16} />, run: () => p.onSelectPersona(botRecordToPersona(b)) });
     }
-    const seen = new Set<string>();
-    const addUnique = (row: PaletteRow) => { if (!seen.has(row.id)) { seen.add(row.id); rows.push(row); } };
+    const rowById = new Map<string, PaletteRow>();
+    const addUnique = (row: PaletteRow) => {
+      if (!rowById.has(row.id)) {
+        rowById.set(row.id, row);
+        rows.push(row);
+      }
+    };
+    const upsertServerHit = (row: PaletteRow) => {
+      const existing = rowById.get(row.id);
+      if (existing) {
+        const merged = new Set([...(existing.keywords ?? []), ...(row.keywords ?? [])]);
+        existing.keywords = [...merged];
+        existing.hint = row.hint;
+        return;
+      }
+      rowById.set(row.id, row);
+      rows.push(row);
+    };
     for (const [spId, notes] of Object.entries(p.notesBySpace)) {
       for (const n of notes) addUnique({ id: `doc-${n.id}`, group: "动态笔记", label: n.title, hint: `${spaceMap[spId] ?? spId} · v${n.revision}`, icon: <SilanUiIcon name="dynamic-note" size={14.5} className="text-ink-3" />, run: () => p.onJumpEntity({ kind: "doc", docId: n.id, spaceId: spId, nonce: Date.now() }) });
     }
@@ -102,18 +118,22 @@ function CommandPaletteDialog(p: CommandPaletteProps) {
       addUnique({ id: `cm-${c.id}`, group: "裁决与承诺", label: c.title, hint: `${spaceMap[c.spaceId] ?? c.spaceId} · ${c.direction === "owed_by_me" ? "我承诺" : "待跟进"}`, icon: <SilanUiIcon name="commitment" size={14.5} className="text-ink-3" />, run: () => p.onJumpEntity({ kind: "commitment", commitmentId: c.id, nonce: Date.now() }) });
     }
     const q = query.trim();
-    for (const hit of serverHits) {
-      const snippet = hit.snippet.replace(/\[\[|\]\]/g, "").slice(0, 36);
-      const spLabel = hit.spaceId ? (spaceMap[hit.spaceId] ?? hit.spaceId) : "全局";
-      const kw = [q, hit.title, snippet, spLabel].filter(Boolean);
-      if (hit.entityKind === "note" && hit.spaceId) {
-        addUnique({ id: `doc-${hit.entityId}`, group: "动态笔记", label: hit.title, hint: `${spLabel} · ${snippet}`, keywords: kw, icon: <SilanUiIcon name="dynamic-note" size={14.5} className="text-ink-3" />, run: () => p.onJumpEntity({ kind: "doc", docId: hit.entityId, spaceId: hit.spaceId!, nonce: Date.now() }) });
-      } else if (hit.entityKind === "memory") {
-        addUnique({ id: `mem-${hit.entityId}`, group: "记忆", label: hit.title, hint: `${spLabel} · ${snippet}`, keywords: kw, icon: <SilanUiIcon name="memory" size={14.5} className="text-ink-3" />, run: () => p.onJumpEntity({ kind: "memory", memoryId: hit.entityId, nonce: Date.now() }) });
-      } else if (hit.entityKind === "deliberation" && hit.spaceId) {
-        addUnique({ id: `dl-${hit.entityId}`, group: "裁决与承诺", label: hit.title, hint: `空间裁决 · ${spLabel}`, keywords: kw, icon: <SilanUiIcon name="deliberate" size={14.5} className="text-ink-3" />, run: () => p.onJumpEntity({ kind: "ruling", spaceId: hit.spaceId!, rulingId: hit.entityId, nonce: Date.now() }) });
-      } else if (hit.entityKind === "commitment") {
-        addUnique({ id: `cm-${hit.entityId}`, group: "裁决与承诺", label: hit.title, hint: `${spLabel} · 承诺`, keywords: kw, icon: <SilanUiIcon name="commitment" size={14.5} className="text-ink-3" />, run: () => p.onJumpEntity({ kind: "commitment", commitmentId: hit.entityId, nonce: Date.now() }) });
+    const liveSpaceIds = new Set(p.spaces.map((s) => s.id));
+    if (q.length >= 2) {
+      for (const hit of serverHits) {
+        if (hit.spaceId && !liveSpaceIds.has(hit.spaceId)) continue;
+        const snippet = hit.snippet.replace(/\[\[|\]\]/g, "").slice(0, 36);
+        const spLabel = hit.spaceId ? (spaceMap[hit.spaceId] ?? hit.spaceId) : "全局";
+        const kw = [q, hit.title, snippet, spLabel].filter(Boolean);
+        if (hit.entityKind === "note" && hit.spaceId) {
+          upsertServerHit({ id: `doc-${hit.entityId}`, group: "动态笔记", label: hit.title, hint: snippet ? `${spLabel} · ${snippet}` : spLabel, keywords: kw, icon: <SilanUiIcon name="dynamic-note" size={14.5} className="text-ink-3" />, run: () => p.onJumpEntity({ kind: "doc", docId: hit.entityId, spaceId: hit.spaceId!, nonce: Date.now() }) });
+        } else if (hit.entityKind === "memory") {
+          upsertServerHit({ id: `mem-${hit.entityId}`, group: "记忆", label: hit.title, hint: snippet ? `${spLabel} · ${snippet}` : spLabel, keywords: kw, icon: <SilanUiIcon name="memory" size={14.5} className="text-ink-3" />, run: () => p.onJumpEntity({ kind: "memory", memoryId: hit.entityId, nonce: Date.now() }) });
+        } else if (hit.entityKind === "deliberation" && hit.spaceId) {
+          upsertServerHit({ id: `dl-${hit.entityId}`, group: "裁决与承诺", label: hit.title, hint: snippet ? `空间裁决 · ${spLabel} · ${snippet}` : `空间裁决 · ${spLabel}`, keywords: kw, icon: <SilanUiIcon name="deliberate" size={14.5} className="text-ink-3" />, run: () => p.onJumpEntity({ kind: "ruling", spaceId: hit.spaceId!, rulingId: hit.entityId, nonce: Date.now() }) });
+        } else if (hit.entityKind === "commitment") {
+          upsertServerHit({ id: `cm-${hit.entityId}`, group: "裁决与承诺", label: hit.title, hint: snippet ? `${spLabel} · ${snippet}` : `${spLabel} · 承诺`, keywords: kw, icon: <SilanUiIcon name="commitment" size={14.5} className="text-ink-3" />, run: () => p.onJumpEntity({ kind: "commitment", commitmentId: hit.entityId, nonce: Date.now() }) });
+        }
       }
     }
     const byGroup = new Map<GroupName, PaletteRow[]>();
@@ -147,10 +167,10 @@ function CommandPaletteDialog(p: CommandPaletteProps) {
           </Command.Empty>
           {grouped.map(([groupName, items]) => (
             <Command.Group key={groupName} heading={groupName}>
-              {items.slice(0, query.trim() ? 12 : 6).map((item) => (
+              {(query.trim() ? items : items.slice(0, 6)).map((item) => (
                 <Command.Item
                   key={item.id}
-                  value={`${item.label} ${item.hint} ${item.group}`}
+                  value={`${item.label} ${item.hint} ${item.group} ${item.id}`}
                   keywords={item.keywords}
                   onSelect={() => { item.run(); p.onClose(); }}
                 >

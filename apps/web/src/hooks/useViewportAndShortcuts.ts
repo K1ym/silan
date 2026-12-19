@@ -118,6 +118,10 @@ export function useViewportAndShortcuts({
 
       if (mod && e.key === ",") {
         e.preventDefault();
+        if (!settingsModalOpen) {
+          setCommandOpen(() => false);
+          setNavSheetOpen(false);
+        }
         setSettingsModalOpen((o) => !o);
         return;
       }
@@ -159,6 +163,7 @@ export function useViewportAndShortcuts({
     isOverlayWorkbench,
     extraModalOpen,
     setCommandOpen,
+    setNavSheetOpen,
     setSettingsModalOpen,
     setFocusTrigger,
     toggleWorkbench,
