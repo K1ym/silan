@@ -3,7 +3,15 @@
  * Split cleanly from `silanClient.ts` to keep every client module well below 600 LOC.
  */
 
-import { SilanHttpBase } from "./silanTransport.ts";
+import { SilanHttpBase, type DaemonSseEvent } from "./silanTransport.ts";
+import {
+  fetchSpaceSnapshot,
+  fetchWorkspaceBootstrap,
+  type SpaceSnapshotOptions,
+  type SpaceSnapshotResponse,
+  type WorkspaceBootstrapOptions,
+  type WorkspaceBootstrapResult,
+} from "./workspaceApi.ts";
 import type {
   BotCapPreset,
   BotDirectTurnResponse,
@@ -29,6 +37,14 @@ import type {
 export class SilanCoreClient extends SilanHttpBase {
   health() {
     return this.request<DaemonHealth>("GET", "/health");
+  }
+
+  getWorkspaceBootstrap(opts?: WorkspaceBootstrapOptions): Promise<WorkspaceBootstrapResult> {
+    return fetchWorkspaceBootstrap(this, opts);
+  }
+
+  getSpaceSnapshot(spaceId: string, opts?: SpaceSnapshotOptions): Promise<SpaceSnapshotResponse> {
+    return fetchSpaceSnapshot(this, spaceId, opts);
   }
 
   listEvents(afterCursor = 0, limit = 500) {
@@ -260,6 +276,20 @@ export class SilanCoreClient extends SilanHttpBase {
     );
   }
 
+  streamBotDirectTurn(
+    botId: string,
+    payload: { prompt: string; conversationId?: string; includeArchived?: boolean; locale?: "zh" | "en" },
+    onEvent: (ev: DaemonSseEvent) => void,
+    signal?: AbortSignal,
+  ) {
+    return this.streamSse(
+      `/api/bots/${encodeURIComponent(botId)}/turn`,
+      { ...payload, stream: true },
+      onEvent,
+      signal,
+    );
+  }
+
   // --- Persisted Conversations & Turns (Space & Bot 1v1) ---
   listSpaceConversations(spaceId: string) {
     return this.request<{ spaceId: string; conversations: ConversationSummary[] }>(
@@ -394,5 +424,25 @@ export class SilanCoreClient extends SilanHttpBase {
       ...payload,
       stream: false,
     });
+  }
+
+  streamRuntimeTurn(
+    payload: {
+      spaceId: string;
+      prompt: string;
+      conversationId?: string;
+      targetBotId?: string;
+      allowCrossSpace?: boolean;
+      includeArchived?: boolean;
+      hasAttachments?: boolean;
+      attachments?: RuntimeTextAttachmentInput[];
+      disclosedMemoryIds?: string[];
+      disclosedCompartmentIds?: string[];
+      locale?: "zh" | "en";
+    },
+    onEvent: (ev: DaemonSseEvent) => void,
+    signal?: AbortSignal,
+  ) {
+    return this.streamSse("/api/runtime/turn", { ...payload, stream: true }, onEvent, signal);
   }
 }

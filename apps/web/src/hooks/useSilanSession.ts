@@ -13,10 +13,12 @@ import {
   prefersReducedMotion,
   readInitialQuery,
   resolveChatMemoryTarget,
+  scrubStaleSpaceFromUrl,
   upsertLocalThreadEntry,
 } from "@/hooks/storeDefaults";
 import { useSilanStore } from "@/hooks/useSilanStore";
 import { useWorkbenchState } from "@/hooks/useWorkbenchState";
+import { useUiStore } from "@/stores/useUiStore";
 import { redactAllSecrets } from "@/lib/promptHelpers";
 import {
   MAIN_BRAIN_PERSONA,
@@ -38,14 +40,33 @@ export type CommandJumpTarget =
 
 export function useSilanSession() {
   const initial = useMemo(readInitialQuery, []);
-  const store = useSilanStore();
-
-  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
-  const [navSheetOpen, setNavSheetOpen] = useState(false);
-  const [persona, setPersonaState] = useState<Persona>(MAIN_BRAIN_PERSONA);
   const [activeSpaceId, setActiveSpaceId] = useState<string | null>(initial.spaceId);
   const [threadSpaceId, setThreadSpaceId] = useState<string | null>(initial.spaceId);
   const [activeView, setActiveView] = useState<ActiveAppView>(initial.view);
+  const [commandOpen, setCommandOpen] = useState(initial.cmdk);
+  const [persona, setPersonaState] = useState<Persona>(MAIN_BRAIN_PERSONA);
+  const uiWorkbenchOpen = useUiStore((s) => s.workbenchOpen);
+  const setUiWorkbenchOpen = useUiStore((s) => s.setWorkbenchOpen);
+
+  const onStaleSpaceCleared = useCallback(() => {
+    setActiveSpaceId(null);
+    setThreadSpaceId(null);
+    scrubStaleSpaceFromUrl();
+  }, []);
+
+  const store = useSilanStore({
+    activeSpaceId,
+    activeView,
+    commandOpen,
+    uiWorkbenchOpen,
+    activeBotId: persona.isRole ? (persona.botId ?? persona.id) : null,
+    loadMemories: activeView === "knowledge" || activeView === "now" || commandOpen || uiWorkbenchOpen,
+    loadSettingsSlices: activeView === "settings" || uiWorkbenchOpen,
+    onStaleSpaceCleared,
+  });
+
+  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
+  const [navSheetOpen, setNavSheetOpen] = useState(false);
   const [knowledgeJump, setKnowledgeJump] = useState<KnowledgeJump>(null);
   const [rulingJump, setRulingJump] = useState<{ id: string; nonce: number } | null>(null);
   const [commitJump, setCommitJump] = useState<{ id: string; nonce: number } | null>(null);
@@ -62,7 +83,6 @@ export function useSilanSession() {
   } | null>(null);
   const [justDonePulse, setJustDonePulse] = useState(false);
 
-  const [commandOpen, setCommandOpen] = useState(initial.cmdk);
   const [allSpacesOpen, setAllSpacesOpen] = useState(false);
   const [heroOverlayOpen, setHeroOverlayOpen] = useState(false);
   const [focusTrigger, setFocusTrigger] = useState(0);
@@ -98,6 +118,10 @@ export function useSilanSession() {
     onBeforeOpen: dismissHeroOverlays,
   });
 
+  useEffect(() => {
+    setUiWorkbenchOpen(wb.workbenchOpen);
+  }, [wb.workbenchOpen, setUiWorkbenchOpen]);
+
   const flowerMotionState: SilanMotionState = inFlight
     ? "thinking"
     : justDonePulse
@@ -111,23 +135,11 @@ export function useSilanSession() {
     conversationIdRef.current = undefined;
     initialSpaceAppliedRef.current = false;
     prevActiveSpaceIdsRef.current = new Set();
-    setInFlight(null);
-    setTurns([]);
-    setLocalThreads([]);
-    setActiveSessionId(null);
-    setActiveSpaceId(null);
-    setThreadSpaceId(null);
-    setDraftRestore(null);
-    setPersonaState(MAIN_BRAIN_PERSONA);
-    setActiveView("home");
-    setNavSheetOpen(false);
-    setCommandOpen(false);
-    setAllSpacesOpen(false);
-    setHeroOverlayOpen(false);
-    setKnowledgeJump(null);
-    setRulingJump(null);
-    setCommitJump(null);
-    setToast(null);
+    setInFlight(null); setTurns([]); setLocalThreads([]); setActiveSessionId(null);
+    setActiveSpaceId(null); setThreadSpaceId(null); setDraftRestore(null);
+    setPersonaState(MAIN_BRAIN_PERSONA); setActiveView("home");
+    setNavSheetOpen(false); setCommandOpen(false); setAllSpacesOpen(false); setHeroOverlayOpen(false);
+    setKnowledgeJump(null); setRulingJump(null); setCommitJump(null); setToast(null);
     wb.setWorkbenchTarget({ kind: "context" });
     wb.setWorkbenchOpen(false);
     setSessionKey((k) => k + 1);
@@ -157,13 +169,9 @@ export function useSilanSession() {
       sessionGenRef.current += 1;
       inFlightRef.current = false;
       conversationIdRef.current = undefined;
-      setInFlight(null);
-      setTurns([]);
-      setActiveSessionId(null);
-      setActiveSpaceId(nextSpace);
-      setThreadSpaceId(nextSpace);
-      setDraftRestore(null);
-      setPersonaState(MAIN_BRAIN_PERSONA);
+      setInFlight(null); setTurns([]); setActiveSessionId(null);
+      setActiveSpaceId(nextSpace); setThreadSpaceId(nextSpace);
+      setDraftRestore(null); setPersonaState(MAIN_BRAIN_PERSONA);
       setSessionKey((k) => k + 1);
       if (activeView === "space") setActiveView("home");
     }
@@ -366,16 +374,9 @@ export function useSilanSession() {
       sessionGenRef.current += 1;
       inFlightRef.current = false;
       conversationIdRef.current = undefined;
-      setInFlight(null);
-      setDraftRestore(null);
-      setTurns([]);
-      setActiveSessionId(null);
-      setActiveView("home");
-      setNavSheetOpen(false);
-      setHeroOverlayOpen(false);
-      setPersonaState(candidatePersona);
-      setActiveSpaceId(resolvedSpace);
-      setThreadSpaceId(resolvedSpace);
+      setInFlight(null); setDraftRestore(null); setTurns([]); setActiveSessionId(null);
+      setActiveView("home"); setNavSheetOpen(false); setHeroOverlayOpen(false);
+      setPersonaState(candidatePersona); setActiveSpaceId(resolvedSpace); setThreadSpaceId(resolvedSpace);
       setSessionKey((k) => k + 1);
     },
     [activeSpaceId, store.isPersonaAllowedInSpace],

@@ -32,8 +32,10 @@ import type {
   UpsertMemoryPayload,
 } from "./silanTypes.ts";
 
-export { parseDaemonWsMessage, SilanApiError } from "./silanTransport.ts";
+export { consumeSseStream, parseDaemonWsMessage, SilanApiError } from "./silanTransport.ts";
+export type { DaemonSseEvent, SubscribeEventsOptions } from "./silanTransport.ts";
 export type * from "./silanTypes.ts";
+export type * from "./workspaceApi.ts";
 
 export class SilanDaemonClient extends SilanCoreClient {
   // --- Unified 5-Scope Memory, Paginated CRUD & Formalized Forgetting ---

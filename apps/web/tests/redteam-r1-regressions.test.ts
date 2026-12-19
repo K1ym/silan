@@ -29,6 +29,9 @@ const {
 } = await import("../src/hooks/daemonTurnDispatch.ts");
 const { applyPolicyToBot, mergeHydratedBots } = await import("../src/hooks/storeDefaults.ts");
 const { hydrateFromDaemon } = await import("../src/hooks/daemonHydrate.ts");
+const { buildDaemonSectionErrors } = await import("../src/hooks/daemonSlices.ts");
+const { fetchWorkspaceBootstrapData } = await import("../src/hooks/useWorkspaceQueries.ts");
+const { createSilanQueryClient } = await import("../src/lib/queryClient.ts");
 const { buildLiveAgentTurn } = await import("../src/hooks/daemonMappers.ts");
 const { SilanApiError, SilanDaemonClient } = await import("../src/api/silanClient.ts");
 const { MAIN_BRAIN_BOT, MAIN_BRAIN_PERSONA } = await import("../src/types/domain.ts");
@@ -77,7 +80,7 @@ test("RT-1: multiline PEM private key (closed & unclosed) & direct dispatchLiveT
   }
 });
 
-test("RT-2: stale hydration snapshot cannot overwrite newer Bot disclosure opt-out", () => {
+test("RT-2 & FE1-B4: stale/failed bootstrap preserves Bot disclosure opt-out AND newer WS bot.updated takes effect", async () => {
   const botStart = {
     id: "bot-red",
     name: "红队",
@@ -111,73 +114,158 @@ test("RT-2: stale hydration snapshot cannot overwrite newer Bot disclosure opt-o
   assert.equal(merged[0].discloseToBrain, false, "stale snapshot must not flip shareWithBrain back to true");
   assert.equal(merged[0].maxDisclosureBits, 73, "maxDisclosureBits must stay 73");
   assert.equal(merged[0].crossSpaceFacts, true, "crossSpaceFacts must stay preserved");
+
+  // FE1-B4 Direction 1: failed bootstrap refetch after local opt-out MUST NOT advance committedBootstrapStartEpoch
+  const qc = createSilanQueryClient();
+  let epochCounter = 0;
+  let committedStartEpoch = 0;
+  const writeMeta: Record<string, { epoch: number; policy: typeof optedOutPolicy }> = {};
+
+  const makeMinimalBootstrap = (shareWithBrain: boolean) => ({
+    clearedStaleSpaceId: false,
+    data: {
+      generatedAtMs: Date.now(), includeArchived: true, cursor: 10,
+      health: { ok: true, status: "ready", version: "0.4.0", chainValid: true, authorityEpoch: 1, latestCursor: 10 },
+      session: { authenticated: true as const, principal: "human", isHuman: true, spaceId: null },
+      counts: { activeSpaces: 0, archivedSpaces: 0, activeBots: 1, archivedBots: 0, pendingApprovals: 0, openCommitments: 0, overdueCommitments: 0, pendingConflicts: 0, unackedDriftAlerts: 0, activeMarginNotes: 0, activePairedDevices: 0 },
+      spaces: [],
+      bots: [{
+        id: "bot-red", name: "红队", handle: "red", personaPrompt: "audit", compartmentId: "cb1",
+        lifecycleState: "active" as const, archivedAtMs: null, tags: [],
+        disclosurePolicy: { shareWithBrain, shareOwnPrivateInSpaces: true, allowCrossSpaceRecall: false, maxDisclosureBits: 73 },
+        createdAtMs: 1, updatedAtMs: 1, mountedSpaceIds: ["product"],
+      }],
+      approvals: { pendingCount: 0, items: [] },
+      commitments: { openCount: 0, overdueCount: 0, dueSoonCount: 0, items: [] },
+      notifications: { pendingConflictCount: 0, unackedDriftAlertCount: 0, activeMarginNoteCount: 0, pendingConflicts: [], unackedDriftAlerts: [] },
+      recentThreads: [],
+      spend: { utcDay: "2026-12-19", dailySpentUsd: 0, remainingDailyUsd: 10, totalSpentUsd: 0, budget: { dailyLimitUsd: 10, perTaskLimitUsd: 2 } },
+      modelSettings: null,
+      vaultSummary: { globalSecretCount: 0, activeSecrets: [] },
+      activeSpaceSnapshot: null,
+    },
+  });
+
+  try {
+    // Local updateBotPolicy writes epoch 1 (shareWithBrain: false)
+    epochCounter += 1;
+    writeMeta["bot-red"] = { epoch: epochCounter, policy: optedOutPolicy };
+
+    // Post-write refresh fails (network error) -> committedStartEpoch MUST stay 0
+    await assert.rejects(() =>
+      fetchWorkspaceBootstrapData({
+        queryClient: qc,
+        client: {
+          getWorkspaceBootstrap: async () => { throw new Error("network down"); },
+          getCursor: () => 0,
+          setCursor: () => {},
+        },
+        onFetchStart: () => epochCounter,
+        onFetchSuccess: (startEpoch) => { committedStartEpoch = Math.max(committedStartEpoch, startEpoch); },
+      }),
+    );
+    assert.equal(committedStartEpoch, 0, "failed refetch must not advance committedBootstrapStartEpoch");
+    const afterFailedRefetch = mergeHydratedBots([botStart], writeMeta, committedStartEpoch, {});
+    assert.equal(afterFailedRefetch[0].discloseToBrain, false, "failed refetch must keep opt-out protected");
+
+    // FE1-B4 Direction 2: later WS bot.updated triggers fresh bootstrap started at epoch=1 -> succeeds with CLI change (shareWithBrain: true)
+    await fetchWorkspaceBootstrapData({
+      queryClient: qc,
+      client: {
+        getWorkspaceBootstrap: async () => makeMinimalBootstrap(true),
+        getCursor: () => 0,
+        setCursor: () => {},
+      },
+      onFetchStart: () => epochCounter,
+      onFetchSuccess: (startEpoch) => { committedStartEpoch = Math.max(committedStartEpoch, startEpoch); },
+    });
+    assert.equal(committedStartEpoch, 1, "successful WS refetch must advance committedBootstrapStartEpoch to 1");
+    const afterWsUpdate = mergeHydratedBots([botStart], writeMeta, committedStartEpoch, {});
+    assert.equal(afterWsUpdate[0].discloseToBrain, true, "WS bot.updated must not be permanently overridden by older local writeMeta");
+  } finally {
+    qc.clear();
+  }
 });
 
-test("RT-6 & Web-Live Hydration: unauthenticated short-circuit, conflict entryA/B, secret revoked boolean & explicit sectionErrors", async () => {
-  // 1. Unauthenticated browser session returns clean `unauthenticated` without hitting protected endpoints
+test("RT-6 & Web-Live Hydration: unauthenticated short-circuit, conflict entryA/B, secret revoked boolean & usage mapping", async () => {
+  // 1. Unauthenticated browser session returns clean `unauthenticated` on 401 bootstrap
+  let cursorRead = 0;
   const unauthOutcome = await hydrateFromDaemon(
     {
-      health: async () => ({ ok: true, version: "0.4.0-web-live" }),
-      getAuthSession: async () => ({ authenticated: false }),
-      listSpaces: async () => {
-        throw new Error("must not call listSpaces when unauthenticated");
+      getWorkspaceBootstrap: async () => {
+        throw new SilanApiError(401, "Unauthorized", "Authentication required");
       },
-    } as never,
+      health: async () => ({ ok: true, version: "0.4.0-web-live" }),
+      getCursor: () => cursorRead,
+      setCursor: (c: number) => { cursorRead = c; },
+    },
     MAIN_BRAIN_BOT,
   );
   assert.equal(unauthOutcome.state, "unauthenticated");
+  if (unauthOutcome.state === "unauthenticated") {
+    assert.equal(unauthOutcome.version, "0.4.0-web-live");
+  }
 
-  // 2. Partial section failures surface explicit errors; revoked secrets excluded; entryAId/entryBId conflicts mapped
-  const fakeClient = {
-    health: async () => ({ ok: true, version: "0.4.0-web-live" }),
-    getAuthSession: async () => ({ authenticated: true, principal: "human", isHuman: true, spaceId: null }),
-    listSpaces: async () => ({ spaces: [] }),
-    listBots: async () => ({ bots: [] }),
-    listMemories: async () => {
-      throw new SilanApiError(403, "Forbidden", "memory forbidden");
-    },
-    listMemoryConflicts: async () => ({
-      conflicts: [
-        {
-          id: "cf-1",
-          compartmentId: "cmp_global",
-          spaceId: null,
-          entryAId: "mem-a",
-          entryBId: "mem-b",
-          topicKey: "editor-theme",
-          reason: "contradictory preference",
-          status: "pending",
-          createdAtMs: Date.now(),
+  // 2. Single-round-trip bootstrap excludes revoked secrets & maps entryAId/entryBId conflicts
+  const fakeBootstrapClient = {
+    getWorkspaceBootstrap: async () => ({
+      clearedStaleSpaceId: false,
+      data: {
+        generatedAtMs: Date.now(),
+        includeArchived: true,
+        cursor: 7,
+        health: { ok: true, status: "ready", version: "0.4.0-web-live", chainValid: true, authorityEpoch: 1, latestCursor: 7 },
+        session: { authenticated: true as const, principal: "human", isHuman: true, spaceId: null },
+        counts: {
+          activeSpaces: 0, archivedSpaces: 0, activeBots: 0, archivedBots: 0,
+          pendingApprovals: 0, openCommitments: 0, overdueCommitments: 0,
+          pendingConflicts: 1, unackedDriftAlerts: 0, activeMarginNotes: 0, activePairedDevices: 0,
         },
-      ],
+        spaces: [],
+        bots: [],
+        approvals: { pendingCount: 0, items: [] },
+        commitments: { openCount: 0, overdueCount: 0, dueSoonCount: 0, items: [] },
+        notifications: {
+          pendingConflictCount: 1,
+          unackedDriftAlertCount: 0,
+          activeMarginNoteCount: 0,
+          pendingConflicts: [
+            {
+              id: "cf-1",
+              compartmentId: "cmp_global",
+              spaceId: null,
+              entryAId: "mem-a",
+              entryBId: "mem-b",
+              topicKey: "editor-theme",
+              reason: "contradictory preference",
+              status: "pending" as const,
+              createdAtMs: Date.now(),
+            },
+          ],
+          unackedDriftAlerts: [],
+        },
+        recentThreads: [],
+        spend: { utcDay: "2026-12-19", dailySpentUsd: 0, remainingDailyUsd: 10, totalSpentUsd: 0, budget: { dailyLimitUsd: 10, perTaskLimitUsd: 2 } },
+        modelSettings: { settings: { defaultProvider: null, defaultModelId: null, customGateways: [] }, activeDefaultModel: null },
+        vaultSummary: {
+          globalSecretCount: 1,
+          activeSecrets: [
+            { id: "s-active", name: "OPENAI_API_KEY", kind: "api_key", spaceId: null, version: 1, revoked: false, updatedAtMs: Date.now() },
+            { id: "s-revoked", name: "OLD_KEY", kind: "api_key", spaceId: null, version: 1, revoked: true, updatedAtMs: Date.now() },
+          ],
+        },
+        activeSpaceSnapshot: null,
+      },
     }),
-    listCommitments: async () => ({ commitments: [] }),
-    listEffects: async () => {
-      throw new SilanApiError(403, "Forbidden", "effects forbidden");
-    },
-    listSecrets: async () => ({
-      secrets: [
-        { id: "s-active", name: "OPENAI_API_KEY", kind: "api_key", spaceId: null, version: 1, revoked: false, updatedAtMs: Date.now() },
-        { id: "s-revoked", name: "OLD_KEY", kind: "api_key", spaceId: null, version: 1, revoked: true, updatedAtMs: Date.now() },
-      ],
-    }),
-    getPrivacyAudit: async () => {
-      throw new SilanApiError(403, "Forbidden", "audit forbidden");
-    },
-    getSpendSummary: async () => null,
-    probeProviders: async () => {
-      throw new SilanApiError(500, "InternalError", "probe failed");
-    },
-    getModelSettings: async () => ({ settings: { defaultProvider: null, defaultModelId: null, customGateways: [] }, activeDefaultModel: null }),
+    health: async () => ({ ok: true, version: "0.4.0-web-live" }),
+    getCursor: () => cursorRead,
+    setCursor: (c: number) => { cursorRead = c; },
   };
 
-  const outcome = await hydrateFromDaemon(fakeClient as never, MAIN_BRAIN_BOT);
+  const outcome = await hydrateFromDaemon(fakeBootstrapClient, MAIN_BRAIN_BOT);
   assert.equal(outcome.state, "ready");
+  assert.equal(cursorRead, 7);
   if (outcome.state === "ready") {
-    assert.match(outcome.snapshot.sectionErrors.memories ?? "", /403/);
-    assert.match(outcome.snapshot.sectionErrors.privacy ?? "", /403/);
-    assert.match(outcome.snapshot.sectionErrors.effects ?? "", /403/);
-    assert.match(outcome.snapshot.sectionErrors.providers ?? "", /500/);
     assert.equal(outcome.snapshot.vaultKeys.length, 1, "revoked: true secret must be excluded");
     assert.equal(outcome.snapshot.vaultKeys[0].id, "s-active");
     assert.equal(outcome.snapshot.conflicts.length, 1);
@@ -185,6 +273,24 @@ test("RT-6 & Web-Live Hydration: unauthenticated short-circuit, conflict entryA/
     assert.equal(outcome.snapshot.conflicts[0].existingMemoryId, "mem-a");
     assert.equal(outcome.snapshot.conflicts[0].incomingMemoryId, "mem-b");
   }
+
+  // 2b. RT-6 & FE1-NB4: route-lazy sectionErrors explicitly format 403 / 500 slice failures
+  const sectionErrors = buildDaemonSectionErrors({
+    memories: new SilanApiError(403, "Forbidden", "memory forbidden"),
+    privacy: new SilanApiError(403, "Forbidden", "audit forbidden"),
+    effects: new SilanApiError(403, "Forbidden", "effects forbidden"),
+    providers: new SilanApiError(500, "InternalError", "probe failed"),
+    commitments: new SilanApiError(500, "InternalError", "commitments failed"),
+    spend: undefined,
+    modelSettings: null,
+  });
+  assert.match(sectionErrors.memories ?? "", /403/);
+  assert.match(sectionErrors.privacy ?? "", /403/);
+  assert.match(sectionErrors.effects ?? "", /403/);
+  assert.match(sectionErrors.providers ?? "", /500/);
+  assert.match(sectionErrors.commitments ?? "", /500/);
+  assert.equal(sectionErrors.spend, undefined);
+  assert.equal(sectionErrors.modelSettings, undefined);
 
   // 3. Turn usage reads strictly from `modelResult.usage`
   const agentTurn = buildLiveAgentTurn({

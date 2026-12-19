@@ -63,6 +63,35 @@ export function readInitialQuery(): {
   };
 }
 
+export function scrubStaleSpaceFromUrl(
+  win: Pick<Window, "location" | "history"> | undefined = typeof window !== "undefined" ? window : undefined,
+): boolean {
+  if (!win?.location || !win.history?.replaceState) return false;
+  try {
+    const url = new URL(win.location.href);
+    let changed = false;
+    if (url.searchParams.has("space")) {
+      url.searchParams.delete("space");
+      changed = true;
+    }
+    if (!url.search && url.hash.includes("space=")) {
+      const hashParams = new URLSearchParams(url.hash.replace(/^#/, ""));
+      if (hashParams.has("space")) {
+        hashParams.delete("space");
+        const rest = hashParams.toString();
+        url.hash = rest ? `#${rest}` : "";
+        changed = true;
+      }
+    }
+    if (changed) {
+      win.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+    return changed;
+  } catch {
+    return false;
+  }
+}
+
 export function buildFullDisclosurePolicy(
   target: BotRecord,
   patch: {
