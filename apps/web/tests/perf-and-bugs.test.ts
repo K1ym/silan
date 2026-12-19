@@ -37,8 +37,10 @@ const { mapSlicesToQueryKeys } = await import("../src/hooks/daemonIncremental.ts
 const { runLoginSession } = await import("../src/hooks/daemonActions.ts");
 const {
   clearSectionErrorKeys,
+  matchesPaletteQuery,
   mergeMapIfChanged,
   mergeWorkspaceCommitments,
+  mergeWorkspaceEffects,
   pruneMapByKeys,
   sameJsonValue,
   selectSpacesToWarm,
@@ -1211,4 +1213,64 @@ test("Phase2A R1 Fixes (FE2A-B3, FE2A-B5, FE2A-NB1): effect.* invalidation, star
   assert.equal(scrubSettingsViewFromUrl(makeUrlWin("http://127.0.0.1:4731/#view=settings&space=sp-42")), true);
   assert.equal(scrubSettingsViewFromUrl(makeUrlWin("http://127.0.0.1:4731/?view=knowledge&space=sp-42")), false);
   assert.deepEqual(replaced, ["/", "/?space=sp-42", "/#space=sp-42"]);
+});
+
+test("Phase2A R2 Fixes (FE2A-R2-B1, FE2A-B4, FE2A-R2-NB1/NB2): mergeWorkspaceEffects cache-shadowing, shouldFilter=false palette filtering & StrictMode ruling highlight", () => {
+  const mkEff = (effectId: string, state: string) => ({
+    effectId,
+    spaceId: "sp-1",
+    tool: "files.write",
+    kind: "file_write",
+    state,
+    summary: effectId,
+    createdAtMs: 1_000,
+    updatedAtMs: 1_000,
+  }) as unknown as Parameters<typeof mergeWorkspaceEffects>[0] extends readonly (infer T)[] | undefined ? T : never;
+
+  const pendingA = mkEff("eff-a", "Proposed");
+  const doneB = mkEff("eff-b", "Authorized");
+  const newPendingC = mkEff("eff-c", "Prepared");
+
+  // 1. Cold boot (no effectsQuery yet) returns bootstrap pending items
+  assert.deepEqual(
+    mergeWorkspaceEffects(undefined, [pendingA], { fullUpdatedAt: 0, bootstrapUpdatedAt: 1000, effectsEnabled: false }).map((e) => e.effectId),
+    ["eff-a"],
+  );
+
+  // 2. Warm -> Workbench closed: user resolves eff-a so bootstrap approvals becomes empty while effectsQuery stays stale
+  const afterResolve = mergeWorkspaceEffects([pendingA, doneB], [], {
+    fullUpdatedAt: 1000,
+    bootstrapUpdatedAt: 2000,
+    effectsEnabled: false,
+  });
+  assert.deepEqual(afterResolve.map((e) => `${e.effectId}:${e.state}`), ["eff-b:Authorized"]);
+
+  // 3. Warm -> Workbench closed: new WS effect.prepared arrives in bootstrap (even on same-ms timestamp)
+  const afterNewArrival = mergeWorkspaceEffects([doneB], [newPendingC], {
+    fullUpdatedAt: 2000,
+    bootstrapUpdatedAt: 2000,
+    effectsEnabled: false,
+  });
+  assert.deepEqual(afterNewArrival.map((e) => `${e.effectId}:${e.state}`), ["eff-b:Authorized", "eff-c:Prepared"]);
+
+  // 4. Active effectsQuery strictly newer than bootstrap wins cleanly
+  const activeFull = mergeWorkspaceEffects([pendingA, doneB], [], {
+    fullUpdatedAt: 3000,
+    bootstrapUpdatedAt: 2000,
+    effectsEnabled: true,
+  });
+  assert.deepEqual(activeFull.map((e) => `${e.effectId}:${e.state}`), ["eff-a:Proposed", "eff-b:Authorized"]);
+
+  // 5. FE2A-B4 & FE2A-R2-NB2: deterministic multi-token matcher + shouldFilter={false} + matchedQuery gate
+  assert.equal(matchesPaletteQuery("", ["Generic Title"]), true);
+  assert.equal(matchesPaletteQuery("generic 笔记", ["Generic Title", "动态笔记"]), true);
+  assert.equal(matchesPaletteQuery("ZEBRA_FTS_BODY_9911", ["Generic Title", "Alpha · v1"]), false);
+  const paletteSrc = fs.readFileSync(path.join(srcRoot, "components/CommandPalette.tsx"), "utf8");
+  assert.match(paletteSrc, /shouldFilter=\{false\}/);
+  assert.match(paletteSrc, /serverResult\.matchedQuery\s*===\s*q/);
+  assert.match(paletteSrc, /serverMatchedIds\.has\(r\.id\)/);
+
+  // 6. FE2A-R2-NB1: SpaceWorkspace guards [p.space.id] reset with prevSpaceIdRef so StrictMode keeps highlight
+  const wsSrc = fs.readFileSync(path.join(srcRoot, "features/space/SpaceWorkspace.tsx"), "utf8");
+  assert.match(wsSrc, /prevSpaceIdRef\.current\s*===\s*p\.space\.id/);
 });

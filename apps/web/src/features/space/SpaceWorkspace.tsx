@@ -80,12 +80,15 @@ let lastConsumedRulingNonce: number | null = null;
 export function SpaceWorkspace(p: SpaceWorkspaceProps) {
   const [openNoteId, setOpenNoteId] = useState<string | null>(null);
   const [highlightedRulingId, setHighlightedRulingId] = useState<string | null>(null);
+  const prevSpaceIdRef = useRef(p.space.id);
   const handledRulingNonceRef = useRef<number | null>(lastConsumedRulingNonce);
   const wbPanelRef = usePanelRef();
   const spaceBots = p.spaceBots ?? [];
   const workstreams = p.workstreams ?? [];
 
   useEffect(() => {
+    if (prevSpaceIdRef.current === p.space.id) return;
+    prevSpaceIdRef.current = p.space.id;
     setOpenNoteId(null);
     setHighlightedRulingId(null);
   }, [p.space.id]);

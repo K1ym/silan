@@ -28,6 +28,7 @@ import {
   mergeMapIfChanged,
   mergePinnedSpaces,
   mergeWorkspaceCommitments,
+  mergeWorkspaceEffects,
   pruneMapByKeys,
   selectSpacesToWarm,
 } from "@/hooks/daemonSlices";
@@ -392,7 +393,15 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
       ).map(mapDaemonCommitment),
     [commitmentsQuery.data, commitmentsQuery.dataUpdatedAt, bootstrap, activeSnapshotQuery.data, activeSnapshotQuery.dataUpdatedAt],
   );
-  const effects = useMemo(() => effectsQuery.data ?? bootstrap?.approvals.items ?? [], [effectsQuery.data, bootstrap]);
+  const effects = useMemo(
+    () =>
+      mergeWorkspaceEffects(effectsQuery.data, bootstrap?.approvals.items, {
+        fullUpdatedAt: effectsQuery.dataUpdatedAt,
+        bootstrapUpdatedAt: bootstrapQuery.dataUpdatedAt,
+        effectsEnabled: loadEffects,
+      }),
+    [effectsQuery.data, effectsQuery.dataUpdatedAt, bootstrap, bootstrapQuery.dataUpdatedAt, loadEffects],
+  );
   const persistedThreads = useMemo(() => mapWorkspaceThreads(bootstrap?.recentThreads ?? [], botsById), [bootstrap, botsById]);
   const vaultKeys = useMemo(() => mapVaultKeys(bootstrap?.vaultSummary.activeSecrets ?? [], spaceNames), [bootstrap, spaceNames]);
   const privacyAudit = privacyAuditQuery.data ?? null;
