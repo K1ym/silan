@@ -76,14 +76,18 @@ test("BOUNDARY-1: Every source file under packages/*/src and apps/*/src (.ts/.ts
 
 const FORBIDDEN_PACKAGE_EXACT = new Set([
   "@anthropic-ai/claude-agent-sdk",
+  "arctic",
   "ical.js",
+  "trufflehog",
   "vaul",
 ]);
 const FORBIDDEN_PACKAGE_PREFIXES = [
   "@t3tools/",
   "@blocknote/",
   "@anthropic-ai/claude-agent-sdk/",
+  "arctic/",
   "ical.js/",
+  "trufflehog/",
   "vaul/",
 ] as const;
 
