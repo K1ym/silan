@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createConnection } from "@playwright/mcp";
@@ -7,19 +8,39 @@ import type { BotCapPreset, BrowserActionBody, BrowserActionRisk, DomWitness } f
 import type { Microkernel } from "../../../kernel/src/index.ts";
 import { scrubSecretPatterns, type CredentialVault, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
-import { LocalPinningProxy, SsrfBlockedError, type NetDnsLookupFn } from "../net/index.ts";
-import { extractLiveDomWitness, inspectTargetMetadata, resolveTargetLocator, type TargetLocatorSpec } from "./dom-witness.ts";
+import {
+  assertValidLocalAllowlist,
+  isDaemonSelfTarget,
+  isPublicUnicastIp,
+  isStrictLoopbackHost,
+  LocalPinningProxy,
+  matchesExactLocalAllowlist,
+  normalizeOriginTuple,
+  SsrfBlockedError,
+  type NetDnsLookupFn,
+} from "../net/index.ts";
+import {
+  DomWitnessError,
+  extractLiveDomWitness,
+  inspectTargetMetadata,
+  resolveTargetLocator,
+  SENSITIVE_SCREENSHOT_MASK_SELECTOR,
+  type TargetLocatorSpec,
+} from "./dom-witness.ts";
 import { classifyBrowserAction } from "./risk-gate.ts";
 import {
   assertAllowedNavigationScheme,
   BLOCKED_BROWSER_SCHEMES,
   BROWSER_EXTERNAL_SINK_ID,
   BrowserPortError,
+  buildUploadWitnessFields,
   MANAGED_BROWSER_PORT_ID,
   mintBrowserEffectCap,
   performBrowserDomMutation,
   resolveChromiumExecutablePath,
   sha256Hex,
+  validateAndHashUploadFiles,
+  type ValidatedUploadFile,
 } from "./session-helpers.ts";
 
 export * from "./risk-gate.ts";
@@ -30,6 +51,9 @@ export interface ManagedBrowserPortOptions {
   kernel: Microkernel;
   envelopeStore: CompartmentEnvelopeStore;
   vault: CredentialVault;
+  dataDir?: string;
+  secretsDir?: string;
+  preimageDir?: string;
   redactor?: OutputRedactor;
   scanner?: PreSendSecretScanner;
   getDaemonHost: () => string;
@@ -46,6 +70,7 @@ interface ManagedBrowserSession {
   spaceId: string;
   compartmentId: string;
   authorityEpoch: number;
+  localAllowlist: string[];
   proxy: LocalPinningProxy;
   context: BrowserContext;
   page: Page;
@@ -109,16 +134,80 @@ export class ManagedBrowserPort {
     return this.browserPromise;
   }
 
+  private resolvePathGuardDirs(): { dataDir: string; secretsDir: string; preimageDir: string } {
+    const dataDir = this.opts.dataDir ?? path.dirname(this.opts.kernel.dbPath);
+    const secretsDir = this.opts.secretsDir ?? this.opts.vault.secretsDir;
+    const preimageDir = this.opts.preimageDir ?? path.join(dataDir, "preimages");
+    return { dataDir, secretsDir, preimageDir };
+  }
+
+  private refreshActivePage(session: ManagedBrowserSession): Page {
+    const livePages = session.context.pages().filter((p) => !p.isClosed());
+    const latest = livePages.at(-1);
+    if (latest) session.page = latest;
+    return session.page;
+  }
+
+  private handleWebSocketRoute(session: ManagedBrowserSession, ws: WebSocketRoute, initiatingPage: Page): void {
+    if (session.closed || this.opts.kernel.getAuthorityEpoch() !== session.authorityEpoch) {
+      void ws.close({ code: 1008, reason: "AuthorityRevoked" });
+      return;
+    }
+    const wsNorm = normalizeOriginTuple(ws.url());
+    if (!wsNorm) {
+      void ws.close({ code: 1008, reason: "InvalidWebSocketUrl" });
+      return;
+    }
+    if (isDaemonSelfTarget(wsNorm.hostname, wsNorm.port, [], this.opts.getDaemonHost(), this.opts.getDaemonPort())) {
+      if (session.blockedRequests.length < 64) session.blockedRequests.push({ target: `${wsNorm.hostname}:${wsNorm.port}`, reason: "daemon_self_port" });
+      void ws.close({ code: 1008, reason: "DaemonSelfPortBlocked" });
+      return;
+    }
+    const isIpLiteral = wsNorm.hostname.includes(":") || /^\d+(?:\.\d+){3}$/.test(wsNorm.hostname);
+    const isAllowlisted = matchesExactLocalAllowlist({
+      scheme: wsNorm.scheme,
+      hostname: wsNorm.hostname,
+      port: wsNorm.port,
+      allowlist: session.localAllowlist,
+    });
+    const isLocalOrNonPublic =
+      isStrictLoopbackHost(wsNorm.hostname) ||
+      wsNorm.hostname.endsWith(".localhost") ||
+      (isIpLiteral && !isPublicUnicastIp(wsNorm.hostname)) ||
+      isAllowlisted;
+    if (isLocalOrNonPublic) {
+      const pageNorm = normalizeOriginTuple(initiatingPage.url());
+      if (!isAllowlisted || !pageNorm || pageNorm.origin !== wsNorm.origin) {
+        if (session.blockedRequests.length < 64) session.blockedRequests.push({ target: `${wsNorm.hostname}:${wsNorm.port}`, reason: "cross_origin_local_ws" });
+        void ws.close({ code: 1008, reason: "CrossOriginLocalWebSocketBlocked" });
+        return;
+      }
+    }
+    try {
+      const u = new URL(ws.url());
+      if (session.wsAuditOrigins.length < 64) session.wsAuditOrigins.push(`${u.protocol}//${u.host}`);
+    } catch { /* ignore */ }
+    session.wsRoutes.add(ws);
+    ws.connectToServer();
+  }
+
+  private async attachPageGuards(session: ManagedBrowserSession, page: Page): Promise<void> {
+    page.on("close", () => { this.refreshActivePage(session); });
+    await page.routeWebSocket("**/*", (ws) => { this.handleWebSocketRoute(session, ws, page); });
+  }
+
   async createSession(params: {
     spaceId: string;
     compartmentId: string;
     localAllowlist?: readonly string[];
     viewport?: { width: number; height: number };
   }): Promise<{ sessionId: string; proxyPort: number; authorityEpoch: number }> {
+    const localAllowlist = [...(params.localAllowlist ?? [])];
+    assertValidLocalAllowlist(localAllowlist, { daemonHost: this.opts.getDaemonHost(), daemonPort: this.opts.getDaemonPort() });
     const blockedRequests: Array<{ target: string; reason: string }> = [];
     const proxy = new LocalPinningProxy({
       daemonHost: this.opts.getDaemonHost(), daemonPort: this.opts.getDaemonPort(),
-      localAllowlist: params.localAllowlist ?? [], dnsLookup: this.opts.dnsLookup,
+      localAllowlist, dnsLookup: this.opts.dnsLookup,
       onBlocked: (ev) => { if (blockedRequests.length < 64) blockedRequests.push(ev); },
     });
     const proxyInfo = await proxy.start();
@@ -150,18 +239,15 @@ export class ManagedBrowserPort {
 
       const session: ManagedBrowserSession = {
         id: sessionId, spaceId: params.spaceId, compartmentId: params.compartmentId, authorityEpoch,
-        proxy, context, page, mcpServer, mcpClient, wsRoutes, wsAuditOrigins, blockedRequests, closed: false,
+        localAllowlist, proxy, context, page, mcpServer, mcpClient, wsRoutes, wsAuditOrigins, blockedRequests, closed: false,
       };
       await context.routeWebSocket("**/*", (ws) => {
-        if (session.closed || this.opts.kernel.getAuthorityEpoch() !== session.authorityEpoch) {
-          void ws.close({ code: 1008, reason: "AuthorityRevoked" }); return;
-        }
-        try {
-          const u = new URL(ws.url());
-          if (wsAuditOrigins.length < 64) wsAuditOrigins.push(`${u.protocol}//${u.host}`);
-        } catch { /* ignore */ }
-        wsRoutes.add(ws);
-        ws.connectToServer();
+        this.handleWebSocketRoute(session, ws, this.refreshActivePage(session));
+      });
+      await this.attachPageGuards(session, page);
+      context.on("page", (newPage) => {
+        session.page = newPage;
+        void this.attachPageGuards(session, newPage).catch(() => {});
       });
       this.sessions.set(sessionId, session);
       return { sessionId, proxyPort: proxyInfo.port, authorityEpoch };
@@ -198,15 +284,43 @@ export class ManagedBrowserPort {
     return this.redact(text);
   }
 
-  async executeAction(params: { spaceId: string; compartmentId: string; body: BrowserActionBody; capCeiling?: BotCapPreset }): Promise<Record<string, unknown>> {
+  async executeAction(params: {
+    spaceId: string;
+    compartmentId: string;
+    body: BrowserActionBody;
+    capCeiling?: BotCapPreset;
+    mountedFolders?: readonly string[];
+  }): Promise<Record<string, unknown>> {
     const { spaceId, compartmentId, body, capCeiling } = params;
+    const mountedFolders = params.mountedFolders ?? [];
     if (capCeiling && !capCeiling.allowBrowser) throw new BrowserPortError("CapCeilingDenied", "Browser access denied by capCeiling.allowBrowser", 403);
     const session = this.requireSession(body.sessionId, spaceId);
+    if (session.page.isClosed()) this.refreshActivePage(session);
+
+    if (this.opts.scanner) {
+      if (body.url && !this.opts.scanner.scan(body.url).clean) {
+        throw new BrowserPortError("OutboundSecretBlocked", "Outbound browser URL contains a detected secret", 403);
+      }
+      if (body.text && !this.opts.scanner.scan(body.text).clean) {
+        throw new BrowserPortError("OutboundSecretBlocked", "Outbound browser text contains a detected secret", 403);
+      }
+    }
 
     if (body.action === "navigate") {
       if (!body.url) throw new BrowserPortError("MissingUrl", "navigate requires url", 400);
       const navUrl = assertAllowedNavigationScheme(body.url);
       const navPort = navUrl.port ? Number(navUrl.port) : navUrl.protocol === "https:" ? 443 : 80;
+      if (capCeiling && !capCeiling.allowExternalEgress) {
+        const isAllowlistedNav = matchesExactLocalAllowlist({
+          scheme: navUrl.protocol,
+          hostname: navUrl.hostname,
+          port: navPort,
+          allowlist: session.localAllowlist,
+        });
+        if (!isAllowlistedNav) {
+          throw new BrowserPortError("CapCeilingDenied", "External browser navigation denied by capCeiling.allowExternalEgress", 403);
+        }
+      }
       const expectedTarget = `${navUrl.hostname}:${navPort}`.toLowerCase();
       const blockedBefore = session.blockedRequests.length;
       const findMatchingBlock = () =>
@@ -221,7 +335,7 @@ export class ManagedBrowserPort {
       }
       const hit = findMatchingBlock();
       if (hit) throw new SsrfBlockedError(hit.reason, hit.target);
-      session.page = session.context.pages()[0] ?? session.page;
+      this.refreshActivePage(session);
       return { executed: true, risk: "pure_read" as BrowserActionRisk, url: this.redact(session.page.url()), output: output.slice(0, 8000) };
     }
     if (body.action === "snapshot") return { executed: true, risk: "pure_read" as BrowserActionRisk, snapshot: (await this.callMcpTool(session, "browser_snapshot", {})).slice(0, 16_000) };
@@ -231,7 +345,7 @@ export class ManagedBrowserPort {
       return { executed: true, risk: "pure_read" as BrowserActionRisk, text: this.redact(raw).slice(0, 16_000) };
     }
     if (body.action === "screenshot") {
-      const mask = session.page.locator('input[type="password"], input[autocomplete^="cc-"], input[autocomplete$="-password"], input[autocomplete="one-time-code"]');
+      const mask = session.page.locator(SENSITIVE_SCREENSHOT_MASK_SELECTOR);
       const png = await session.page.screenshot({ fullPage: body.fullPage === true, animations: "disabled", caret: "hide", mask: [mask] });
       return { executed: true, risk: "pure_read" as BrowserActionRisk, screenshotSha256: crypto.createHash("sha256").update(png).digest("hex"), byteLength: png.byteLength };
     }
@@ -243,20 +357,30 @@ export class ManagedBrowserPort {
       return { executed: true, risk: "pure_read" as BrowserActionRisk, output: await this.callMcpTool(session, "browser_wait_for", args) };
     }
     if (body.action === "list_tabs") return { executed: true, risk: "pure_read" as BrowserActionRisk, output: await this.callMcpTool(session, "browser_tabs", { action: "list" }) };
-    if (body.action === "close_tab") return { executed: true, risk: "pure_read" as BrowserActionRisk, output: await this.callMcpTool(session, "browser_tabs", { action: "close" }) };
+    if (body.action === "close_tab") {
+      const output = await this.callMcpTool(session, "browser_tabs", { action: "close" });
+      this.refreshActivePage(session);
+      return { executed: true, risk: "pure_read" as BrowserActionRisk, output };
+    }
 
-    const targetSpec: TargetLocatorSpec = { selector: body.selector, elementLabel: body.elementLabel, ref: body.ref };
+    const hasExplicitTarget = Boolean(body.selector || body.elementLabel || body.ref);
+    const targetSpec: TargetLocatorSpec = {
+      selector: body.selector,
+      elementLabel: body.elementLabel,
+      ref: body.ref,
+      ...(body.action === "press_key" && !hasExplicitTarget ? { preferFocused: true } : {}),
+    };
     const meta = await inspectTargetMetadata(session.page, targetSpec);
     const verdict = classifyBrowserAction({
       action: body.action, targetRole: meta.ariaRole, targetName: meta.accessibleName || body.elementLabel,
       targetType: meta.targetType, targetAutocomplete: meta.targetAutocomplete, targetFieldName: meta.targetFieldName,
       formAction: meta.formAction, formMethod: meta.formMethod, pageOrigin: meta.pageOrigin,
-      isFormSubmit: meta.isFormSubmit, key: body.key, submit: body.submit,
+      isFormSubmit: meta.isFormSubmit, inForm: meta.inForm, key: body.key, submit: body.submit,
     });
 
     if (verdict.risk === "irreversible") {
       if (capCeiling && !capCeiling.allowExternalEgress) throw new BrowserPortError("CapCeilingDenied", "External browser action denied by capCeiling.allowExternalEgress", 403);
-      return this.stageIrreversibleAction(session, spaceId, compartmentId, body, targetSpec, verdict.reason);
+      return this.stageIrreversibleAction(session, spaceId, compartmentId, body, targetSpec, verdict.reason, mountedFolders);
     }
 
     await performBrowserDomMutation({
@@ -269,10 +393,33 @@ export class ManagedBrowserPort {
   private async stageIrreversibleAction(
     session: ManagedBrowserSession, spaceId: string, compartmentId: string,
     body: BrowserActionBody, targetSpec: TargetLocatorSpec, reason: string,
+    mountedFolders: readonly string[],
   ): Promise<Record<string, unknown>> {
-    const { witness, reviewScreenshotBase64 } = await extractLiveDomWitness(session.page, targetSpec, {
-      redactor: this.opts.redactor, scanner: this.opts.scanner, includeReviewScreenshot: true,
-    });
+    let validatedUploads: ValidatedUploadFile[] = [];
+    if (body.action === "file_upload") {
+      validatedUploads = validateAndHashUploadFiles({
+        rawPaths: body.paths,
+        mountedFolders,
+        ...this.resolvePathGuardDirs(),
+        scanner: this.opts.scanner,
+      });
+    }
+    const extraWitnessFields = validatedUploads.length > 0 ? buildUploadWitnessFields(validatedUploads) : undefined;
+    let witness: DomWitness;
+    let reviewScreenshotBase64: string | undefined;
+    try {
+      const extracted = await extractLiveDomWitness(session.page, targetSpec, {
+        redactor: this.opts.redactor,
+        scanner: this.opts.scanner,
+        includeReviewScreenshot: true,
+        extraWitnessFields,
+      });
+      witness = extracted.witness;
+      reviewScreenshotBase64 = extracted.reviewScreenshotBase64;
+    } catch (err) {
+      if (err instanceof DomWitnessError) throw new BrowserPortError(err.code, err.message, err.status);
+      throw err;
+    }
     const effectId = `eff_brw_${crypto.randomUUID().slice(0, 12)}`;
     const reviewArtifactId = `browser_${effectId}_review`;
     if (reviewScreenshotBase64) {
@@ -285,13 +432,19 @@ export class ManagedBrowserPort {
       preWatermark: `sha256:${witness.domWitnessSha256}`, payload: { witnessSha256: witness.domWitnessSha256 },
       cap: mintBrowserEffectCap(this.opts.kernel, spaceId, compartmentId), cost: { money: 0 }, taintLabels: ["space_context"], authorizedByHuman: false,
     });
-    const safeSummary = this.redact(`Browser ${body.action} on ${witness.canonicalUrl} (${witness.accessibleName || witness.ariaRole})`).slice(0, 500);
+    const uploadDesc = validatedUploads.length > 0 ? ` [${validatedUploads.map((u) => u.mountRelativePath).join(", ")}]` : "";
+    const safeSummary = this.redact(`Browser ${body.action}${uploadDesc} on ${witness.canonicalUrl} (${witness.accessibleName || witness.ariaRole})`).slice(0, 500);
     this.opts.envelopeStore.saveEffectEnvelope({
       version: 1, effectId, spaceId, compartmentId, portId: MANAGED_BROWSER_PORT_ID, sinkId: BROWSER_EXTERNAL_SINK_ID,
       effectClass: "irreversible", summary: safeSummary, witnessSha256: witness.domWitnessSha256,
       payload: {
         sessionId: session.id, action: body.action, targetSpec, reason,
-        key: body.key ?? null, values: body.values ?? null, paths: body.paths ?? null,
+        text: body.text ?? null, submit: body.submit ?? null,
+        key: body.key ?? null, values: body.values ?? null,
+        paths: validatedUploads.length > 0 ? validatedUploads.map((u) => u.canonicalPath) : null,
+        uploadDigests: validatedUploads.length > 0
+          ? validatedUploads.map((u) => ({ canonicalPath: u.canonicalPath, mountRelativePath: u.mountRelativePath, sha256: u.sha256 }))
+          : null,
         secretRef: body.secretRef ?? null, reviewArtifactId, witness,
       },
       createdAtMs: this.nowMs(),
@@ -300,8 +453,15 @@ export class ManagedBrowserPort {
     return { staged: true, effectId, state: "Prepared", risk: "irreversible" as BrowserActionRisk, reason, summary: safeSummary, witnessSha256: witness.domWitnessSha256, witness };
   }
 
-  async dispatchStagedAction(params: { spaceId: string; compartmentId: string; effectId: string; sessionId: string }): Promise<{ effectId: string; state: string; witnessSha256: string; outcomeDetail?: string }> {
+  async dispatchStagedAction(params: {
+    spaceId: string;
+    compartmentId: string;
+    effectId: string;
+    sessionId: string;
+    mountedFolders?: readonly string[];
+  }): Promise<{ effectId: string; state: string; witnessSha256: string; outcomeDetail?: string }> {
     const { spaceId, compartmentId, effectId, sessionId } = params;
+    const mountedFolders = params.mountedFolders ?? [];
     const effect = this.opts.kernel.getEffect(effectId);
     if (!effect) throw new BrowserPortError("EffectNotFound", `Effect '${effectId}' not found`, 404);
     if (effect.port_id !== MANAGED_BROWSER_PORT_ID) throw new BrowserPortError("EffectPortMismatch", "Effect port mismatch", 409);
@@ -311,14 +471,55 @@ export class ManagedBrowserPort {
       throw new BrowserPortError("RevokedPreDispatch", `Effect revoked: ${revoked.outcomeDetail ?? "authority_epoch changed"}`, 409);
     }
     const session = this.requireSession(sessionId, spaceId);
+    if (session.page.isClosed()) this.refreshActivePage(session);
     const envelope = this.opts.envelopeStore.loadEffectEnvelope(spaceId, compartmentId, effectId);
-    const payload = envelope.payload as { action: string; targetSpec: TargetLocatorSpec; key?: string | null; values?: string[] | null; paths?: string[] | null; secretRef?: string | null };
+    const payload = envelope.payload as {
+      sessionId?: string;
+      action: string;
+      targetSpec: TargetLocatorSpec;
+      text?: string | null;
+      submit?: boolean | null;
+      key?: string | null;
+      values?: string[] | null;
+      paths?: string[] | null;
+      uploadDigests?: Array<{ canonicalPath: string; mountRelativePath: string; sha256: string }> | null;
+      secretRef?: string | null;
+    };
+    if (payload.sessionId !== sessionId) {
+      throw new BrowserPortError("SessionMismatch", `Staged effect '${effectId}' belongs to another browser session`, 409);
+    }
+    let validatedUploads: ValidatedUploadFile[] = [];
+    if (payload.action === "file_upload") {
+      try {
+        validatedUploads = validateAndHashUploadFiles({
+          rawPaths: payload.paths,
+          mountedFolders,
+          ...this.resolvePathGuardDirs(),
+          scanner: this.opts.scanner,
+        });
+      } catch (err) {
+        this.opts.kernel.cancelEffect(effectId);
+        throw new BrowserPortError("PreDispatchStateDrifted", `Upload file validation drifted before dispatch: ${err instanceof Error ? err.message : "invalid"}`, 409);
+      }
+      const expected = payload.uploadDigests ?? [];
+      const digestsMatch =
+        expected.length === validatedUploads.length &&
+        validatedUploads.every((u, i) => u.canonicalPath === expected[i]?.canonicalPath && u.sha256 === expected[i]?.sha256);
+      if (!digestsMatch) {
+        this.opts.kernel.cancelEffect(effectId);
+        throw new BrowserPortError("PreDispatchStateDrifted", "Upload file path or SHA-256 drifted before dispatch; Ring-0 effect cancelled", 409);
+      }
+    }
     let liveWitness: DomWitness;
     try {
-      liveWitness = (await extractLiveDomWitness(session.page, payload.targetSpec, { redactor: this.opts.redactor, scanner: this.opts.scanner })).witness;
+      liveWitness = (await extractLiveDomWitness(session.page, payload.targetSpec, {
+        redactor: this.opts.redactor,
+        scanner: this.opts.scanner,
+        extraWitnessFields: validatedUploads.length > 0 ? buildUploadWitnessFields(validatedUploads) : undefined,
+      })).witness;
     } catch {
       this.opts.kernel.cancelEffect(effectId);
-      throw new BrowserPortError("PreDispatchStateDrifted", "Target element missing or hidden before dispatch", 409);
+      throw new BrowserPortError("PreDispatchStateDrifted", "Target element missing, hidden, or occluded before dispatch", 409);
     }
     if (liveWitness.domWitnessSha256 !== envelope.witnessSha256) {
       this.opts.kernel.cancelEffect(effectId);
@@ -327,7 +528,10 @@ export class ManagedBrowserPort {
     const disp = await this.opts.kernel.dispatchExternalEffect(effectId, async () => {
       await performBrowserDomMutation({
         page: session.page, vault: this.opts.vault, spaceId, action: payload.action, targetSpec: payload.targetSpec,
-        key: payload.key ?? undefined, values: payload.values ?? undefined, paths: payload.paths ?? undefined, secretRef: payload.secretRef ?? undefined,
+        text: payload.text ?? undefined, submit: payload.submit ?? undefined,
+        key: payload.key ?? undefined, values: payload.values ?? undefined,
+        paths: validatedUploads.length > 0 ? validatedUploads.map((u) => u.canonicalPath) : (payload.paths ?? undefined),
+        secretRef: payload.secretRef ?? undefined,
       });
       return { ok: true, witness: { witnessSha256: liveWitness.domWitnessSha256, statusCode: 200 } };
     });

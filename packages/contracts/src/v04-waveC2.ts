@@ -280,7 +280,7 @@ export const BrowserActionBodySchema = z
     elementLabel: z.string().trim().min(1).max(512).optional(),
     text: z.string().max(20_000).optional(),
     secretRef: z.string().trim().min(1).max(128).optional(),
-    key: z.string().trim().min(1).max(64).optional(),
+    key: z.string().min(1).max(64).refine((v) => v === " " || v.trim().length > 0, "key must be non-empty").optional(),
     values: z.array(z.string().max(512)).max(32).optional(),
     paths: z.array(z.string().trim().min(1).max(1024)).max(16).optional(),
     submit: z.boolean().optional(),

@@ -37,16 +37,58 @@ const stripBrackets = (raw: string): string => {
 
 const defaultPortForScheme = (scheme: string): number => (scheme === "https:" || scheme === "wss:" ? 443 : 80);
 
-function normalizeOriginTuple(raw: string): { scheme: string; hostname: string; port: number; origin: string } | null {
+export function normalizeOriginTuple(raw: string): { scheme: string; hostname: string; port: number; origin: string } | null {
   try {
     const u = new URL(raw);
-    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    const scheme = u.protocol === "wss:" ? "https:" : u.protocol === "ws:" ? "http:" : u.protocol;
+    if (scheme !== "http:" && scheme !== "https:") return null;
     const hostname = stripBrackets(u.hostname).toLowerCase();
-    const port = u.port ? Number(u.port) : defaultPortForScheme(u.protocol);
+    const port = u.port ? Number(u.port) : defaultPortForScheme(scheme);
     if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
-    return { scheme: u.protocol, hostname, port, origin: `${u.protocol}//${hostname.includes(":") ? `[${hostname}]` : hostname}:${port}` };
+    return { scheme, hostname, port, origin: `${scheme}//${hostname.includes(":") ? `[${hostname}]` : hostname}:${port}` };
   } catch {
     return null;
+  }
+}
+
+/** Strict loopback-only check for human-configured `localAllowlist` entries (`127.0.0.1`, `[::1]`, `localhost`). */
+export function isStrictLoopbackHost(hostname: string): boolean {
+  const h = stripBrackets(hostname).toLowerCase();
+  return h === "127.0.0.1" || h === "::1" || h === "localhost";
+}
+
+/** Validates human-supplied `localAllowlist` entries strictly to loopback hosts on unblocked non-daemon ports. */
+export function assertValidLocalAllowlist(
+  entries: readonly string[] | undefined,
+  opts?: { daemonHost?: string; daemonPort?: number },
+): void {
+  if (!entries || entries.length === 0) return;
+  for (const raw of entries) {
+    let parsedScheme: string;
+    try {
+      parsedScheme = new URL(raw).protocol;
+    } catch {
+      throw new SsrfBlockedError("invalid_local_allowlist", `invalid allowlist origin '${raw}'`);
+    }
+    if (parsedScheme !== "http:" && parsedScheme !== "https:") {
+      throw new SsrfBlockedError("invalid_local_allowlist", `allowlist origin must use http: or https: ('${raw}')`);
+    }
+    const norm = normalizeOriginTuple(raw);
+    if (!norm) {
+      throw new SsrfBlockedError("invalid_local_allowlist", `invalid allowlist origin '${raw}'`);
+    }
+    if (!isStrictLoopbackHost(norm.hostname)) {
+      throw new SsrfBlockedError(
+        "non_loopback_allowlist",
+        `localAllowlist entry '${raw}' must target loopback (127.0.0.1, [::1], or localhost)`,
+      );
+    }
+    if (BLOCKED_NON_WEB_PORTS.has(norm.port)) {
+      throw new SsrfBlockedError("blocked_port", `localAllowlist port ${norm.port} is blocked`);
+    }
+    if (isDaemonSelfTarget(norm.hostname, norm.port, [], opts?.daemonHost, opts?.daemonPort)) {
+      throw new SsrfBlockedError("daemon_self_port", `localAllowlist cannot target Silan daemon port ${norm.port}`);
+    }
   }
 }
 
@@ -101,6 +143,7 @@ export function matchesExactLocalAllowlist(params: {
   originHeader?: string;
   refererHeader?: string;
   secFetchMode?: string;
+  secFetchSite?: string;
 }): boolean {
   if (!params.allowlist || params.allowlist.length === 0) return false;
   const reqHost = stripBrackets(params.hostname).toLowerCase();
@@ -108,26 +151,59 @@ export function matchesExactLocalAllowlist(params: {
   let matchedOrigin: string | null = null;
   for (const entry of params.allowlist) {
     const norm = normalizeOriginTuple(entry);
-    if (norm && (reqScheme === "connect:" || norm.scheme === reqScheme) && norm.hostname === reqHost && norm.port === params.port) {
+    if (
+      norm &&
+      isStrictLoopbackHost(norm.hostname) &&
+      !BLOCKED_NON_WEB_PORTS.has(norm.port) &&
+      (reqScheme === "connect:" || norm.scheme === reqScheme) &&
+      norm.hostname === reqHost &&
+      norm.port === params.port
+    ) {
       matchedOrigin = norm.origin;
       break;
     }
   }
   if (!matchedOrigin) return false;
-  const isTopLevelNav = params.secFetchMode === "navigate";
+  const sfs = params.secFetchSite?.trim().toLowerCase();
+  const sfm = params.secFetchMode?.trim().toLowerCase();
+  if (sfs && sfs !== "same-origin" && sfs !== "none") {
+    throw new SsrfBlockedError("cross_origin_local_subresource", `cross-origin Sec-Fetch-Site '${sfs}' to allowlisted local origin blocked`);
+  }
+  const isTopLevelNav = sfm === "navigate";
   const checks = isTopLevelNav ? [params.originHeader] : [params.originHeader, params.refererHeader];
+  let hasVerifiedSameOriginHeader = false;
   for (const hdr of checks) {
-    if (!hdr || hdr === "null") continue;
-    const hdrNorm = normalizeOriginTuple(hdr);
+    if (hdr === undefined) continue;
+    const trimmed = hdr.trim();
+    if (!trimmed || trimmed.toLowerCase() === "null") {
+      throw new SsrfBlockedError("cross_origin_local_subresource", "opaque null origin/referer to allowlisted local origin blocked");
+    }
+    const hdrNorm = normalizeOriginTuple(trimmed);
     if (!hdrNorm || hdrNorm.origin !== matchedOrigin) {
       throw new SsrfBlockedError("cross_origin_local_subresource", "cross-origin fetch to allowlisted local origin blocked");
+    }
+    hasVerifiedSameOriginHeader = true;
+  }
+  if (sfm || sfs) {
+    const allowedNav = isTopLevelNav && (sfs === "none" || sfs === "same-origin");
+    const allowedSubresource = !isTopLevelNav && ((hasVerifiedSameOriginHeader && (!sfs || sfs === "same-origin")) || sfs === "same-origin");
+    if (!allowedNav && !allowedSubresource) {
+      throw new SsrfBlockedError("cross_origin_local_subresource", "unverified cross-origin request to allowlisted local origin blocked");
     }
   }
   return true;
 }
 
 export async function resolveAndValidateHost(
-  params: { scheme: string; hostname: string; port: number; originHeader?: string; refererHeader?: string; secFetchMode?: string } & SsrfPolicyOptions,
+  params: {
+    scheme: string;
+    hostname: string;
+    port: number;
+    originHeader?: string;
+    refererHeader?: string;
+    secFetchMode?: string;
+    secFetchSite?: string;
+  } & SsrfPolicyOptions,
 ): Promise<ValidatedHostTarget> {
   const cleanHost = stripBrackets(params.hostname).toLowerCase();
   if (!cleanHost) throw new SsrfBlockedError("empty_host");
@@ -135,7 +211,16 @@ export async function resolveAndValidateHost(
   if (isDaemonSelfTarget(cleanHost, params.port, [], params.daemonHost, params.daemonPort)) {
     throw new SsrfBlockedError("daemon_self_port", "Silan daemon port is permanently blocked");
   }
-  const allowlisted = matchesExactLocalAllowlist({ scheme: params.scheme, hostname: cleanHost, port: params.port, allowlist: params.localAllowlist, originHeader: params.originHeader, refererHeader: params.refererHeader, secFetchMode: params.secFetchMode });
+  const allowlisted = matchesExactLocalAllowlist({
+    scheme: params.scheme,
+    hostname: cleanHost,
+    port: params.port,
+    allowlist: params.localAllowlist,
+    originHeader: params.originHeader,
+    refererHeader: params.refererHeader,
+    secFetchMode: params.secFetchMode,
+    secFetchSite: params.secFetchSite,
+  });
   const records = ipaddr.isValid(cleanHost)
     ? [{ address: cleanHost, family: ipaddr.parse(cleanHost).kind() === "ipv6" ? 6 : 4 }]
     : await (params.dnsLookup ?? ((h: string) => dns.promises.lookup(h, { all: true, verbatim: true })))(cleanHost);

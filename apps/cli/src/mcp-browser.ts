@@ -20,7 +20,7 @@ const MCP_USAGE = [
 const BROWSER_USAGE = [
   "Usage:",
   "  silan browser open <spaceId> [--allow-local <origin>]... [--width <n>] [--height <n>]",
-  "  silan browser act <spaceId> --session <sid> --action <kind> [--target <url>] [--selector <s>] [--label <l>] [--text <t>] [--secret-ref <name>] [--key <k>] [--submit] [--full-page]",
+  "  silan browser act <spaceId> --session <sid> --action <kind> [--target <url>] [--selector <s>] [--label <l>] [--text <t>] [--secret-ref <name>] [--press-key <k>] [--submit] [--full-page]",
   "  silan browser dispatch <spaceId> --session <sid> --effect <effectId>",
   "  silan browser close <spaceId> --session <sid>",
 ].join("\n");
@@ -200,7 +200,7 @@ export async function handleBrowserCommand(ctx: CommandContext, rawAfterBrowser:
         label: { type: "string" },
         text: { type: "string" },
         "secret-ref": { type: "string" },
-        key: { type: "string" },
+        "press-key": { type: "string" },
         effect: { type: "string" },
         width: { type: "string" },
         height: { type: "string" },
@@ -243,7 +243,7 @@ export async function handleBrowserCommand(ctx: CommandContext, rawAfterBrowser:
     if (values.label) body.elementLabel = values.label;
     if (values.text !== undefined) body.text = values.text;
     if (values["secret-ref"]) body.secretRef = values["secret-ref"];
-    if (values.key) body.key = values.key;
+    if (values["press-key"]) body.key = values["press-key"];
     if (values.submit) body.submit = true;
     if (values["full-page"]) body.fullPage = true;
     const res = await client.requestJson<Record<string, unknown>>("POST", `/api/spaces/${encodeURIComponent(spaceId)}/browser/action`, body);

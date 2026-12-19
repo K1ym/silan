@@ -30,6 +30,18 @@ function revokeSpaceSecretIfExists(vault: CredentialVault, spaceId: string, name
   if (existing) { vault.revokeSecret(existing.id, spaceId); onVaultChange?.(); }
 }
 
+/** Revokes all persisted MCP OAuth Space Vault entries (`access`, `refresh`, `client_secret`) for a `(connectorId, spaceId)`. */
+export function revokeMcpOAuthSpaceSecrets(
+  vault: CredentialVault,
+  connectorId: string,
+  spaceId: string,
+  onVaultChange?: () => void,
+): void {
+  revokeSpaceSecretIfExists(vault, spaceId, mcpAccessSecretName(connectorId), onVaultChange);
+  revokeSpaceSecretIfExists(vault, spaceId, mcpRefreshSecretName(connectorId), onVaultChange);
+  revokeSpaceSecretIfExists(vault, spaceId, mcpClientSecretName(connectorId), onVaultChange);
+}
+
 /** Validates OAuth `authorization_endpoint` (`https:` for remote, blocks `javascript:`/`data:`/`file:`/loopback/LAN/IMDS). */
 export async function validateAuthorizationEndpointUrl(url: URL, policy: SsrfPolicyOptions): Promise<void> {
   const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
@@ -67,7 +79,7 @@ export class SpaceVaultOAuthClientProvider implements OAuthClientProvider {
   private readonly nowMs: () => number;
 
   private clientInfoMeta: Omit<OAuthClientInformationMixed, "client_secret"> | undefined;
-  private tokenMeta: { token_type: string; expires_in?: number; scope?: string } = { token_type: "Bearer" };
+  private tokenMeta: { token_type: string; expires_in?: number; scope?: string; issuer?: string } = { token_type: "Bearer" };
   private cachedCodeVerifier = "";
   private cachedDiscovery: OAuthDiscoveryState | undefined;
   private pendingAuthUrl: URL | null = null;
@@ -153,6 +165,7 @@ export class SpaceVaultOAuthClientProvider implements OAuthClientProvider {
       ...(refreshToken ? { refresh_token: refreshToken } : {}),
       ...(this.tokenMeta.expires_in !== undefined ? { expires_in: this.tokenMeta.expires_in } : {}),
       ...(this.tokenMeta.scope ? { scope: this.tokenMeta.scope } : {}),
+      ...(this.tokenMeta.issuer ? { issuer: this.tokenMeta.issuer } : {}),
     };
   }
 
@@ -161,6 +174,7 @@ export class SpaceVaultOAuthClientProvider implements OAuthClientProvider {
       token_type: tokens.token_type || "Bearer",
       expires_in: tokens.expires_in,
       scope: tokens.scope,
+      issuer: tokens.issuer,
     };
     upsertSpaceSecret(this.vault, this.spaceId, mcpAccessSecretName(this.connectorId), tokens.access_token, "token", this.onVaultChange);
     if (tokens.refresh_token) {
@@ -191,6 +205,7 @@ export class SpaceVaultOAuthClientProvider implements OAuthClientProvider {
 
   invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier" | "discovery"): void {
     if (scope === "all" || scope === "tokens") {
+      this.tokenMeta = { token_type: "Bearer" };
       revokeSpaceSecretIfExists(this.vault, this.spaceId, mcpAccessSecretName(this.connectorId), this.onVaultChange);
       revokeSpaceSecretIfExists(this.vault, this.spaceId, mcpRefreshSecretName(this.connectorId), this.onVaultChange);
     }

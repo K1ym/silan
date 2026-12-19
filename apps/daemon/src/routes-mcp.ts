@@ -8,12 +8,18 @@ import {
   McpOAuthCallbackBodySchema,
   McpOAuthStartBodySchema,
   UpdateMcpConnectorBodySchema,
-  type BotCapPreset,
 } from "../../../packages/contracts/src/index.ts";
-import { createSsrfSafeFetch, McpPortError, searchMcpCatalog, SsrfBlockedError } from "../../../packages/ports/src/index.ts";
+import {
+  assertValidLocalAllowlist,
+  createSsrfSafeFetch,
+  McpPortError,
+  searchMcpCatalog,
+  SsrfBlockedError,
+} from "../../../packages/ports/src/index.ts";
 import { isUnrestrictedHuman, parseJsonBody, resolveAuthorizedSpaceId } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import { resolveVerifiedSpaceBotCapCeiling } from "./wavec2-bootstrap.ts";
 
 function mapMcpError(err: unknown): { status: 400 | 403 | 404 | 409 | 500; body: { error: string; message?: string } } {
   if (err instanceof SsrfBlockedError) return { status: 403, body: { error: "SsrfBlocked", message: err.message } };
@@ -25,22 +31,6 @@ function mapMcpError(err: unknown): { status: 400 | 403 | 404 | 409 | 500; body:
   if (msg.includes("CrossSpace")) return { status: 403, body: { error: "CrossSpaceCredentialAccessDenied", message: msg } };
   if (msg.includes("UNIQUE")) return { status: 409, body: { error: "ConnectorAlreadyExists", message: msg } };
   return { status: 400, body: { error: msg } };
-}
-
-function resolveMcpCapCeiling(deps: DaemonRouterDeps, spaceId: string, botId?: string, override?: BotCapPreset): BotCapPreset | undefined {
-  if (!botId) return override;
-  const binding = deps.store.bots.listSpaceBots(spaceId).find((b) => b.botId === botId);
-  const bot = deps.store.bots.getBot(botId);
-  const base = binding?.capCeiling ?? bot?.capPreset;
-  if (!base) return override;
-  if (!override) return base;
-  return {
-    allowedRights: base.allowedRights.filter((r) => override.allowedRights.includes(r)),
-    allowFileWrite: base.allowFileWrite && override.allowFileWrite,
-    allowBrowser: base.allowBrowser && override.allowBrowser,
-    allowExternalEgress: base.allowExternalEgress && override.allowExternalEgress,
-    maxSpendUsdPerTurn: Math.min(base.maxSpendUsdPerTurn, override.maxSpendUsdPerTurn),
-  };
 }
 
 /**
@@ -108,10 +98,35 @@ export function registerMcpRoutes(
     if (!McpConnectorIdSchema.safeParse(id).success) return c.json({ error: "InvalidConnectorId" }, 400);
     const parsed = await parseJsonBody(c.req.raw, UpdateMcpConnectorBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-    const updated = deps.store.mcp.updateConnector(id, parsed.data);
+    const prev = deps.store.mcp.getConnector(id);
+    if (!prev) return c.json({ error: "ConnectorNotFound" }, 404);
+    let updated;
+    try {
+      updated = deps.store.mcp.updateConnector(id, parsed.data);
+    } catch (err) {
+      const mapped = mapMcpError(err);
+      return c.json(mapped.body, mapped.status);
+    }
     if (!updated) return c.json({ error: "ConnectorNotFound" }, 404);
-    if (updated.lifecycleState !== "active") {
+
+    const endpointChanged = prev.endpointUrl !== updated.endpointUrl;
+    const configChanged =
+      prev.command !== updated.command ||
+      JSON.stringify(prev.args) !== JSON.stringify(updated.args) ||
+      endpointChanged ||
+      JSON.stringify(prev.envSecretRefs) !== JSON.stringify(updated.envSecretRefs) ||
+      JSON.stringify(prev.oauthConfig) !== JSON.stringify(updated.oauthConfig);
+
+    if (endpointChanged) {
+      deps.mcpManager.invalidateCredentialsForConnector(id, [...new Set([...prev.allowedSpaceIds, ...updated.allowedSpaceIds])]);
+    }
+    if (updated.lifecycleState !== "active" || configChanged) {
       await deps.mcpManager.disconnectAllForConnector(id);
+    } else {
+      const removedSpaceIds = prev.allowedSpaceIds.filter((sid) => !updated.allowedSpaceIds.includes(sid));
+      for (const sid of removedSpaceIds) {
+        await deps.mcpManager.disconnect(id, sid);
+      }
     }
     return c.json({ connector: updated });
   });
@@ -121,6 +136,9 @@ export function registerMcpRoutes(
       return c.json({ error: "SovereignGateDenied: deleting MCP connectors requires unrestricted human authority" }, 403);
     }
     const id = c.req.param("id");
+    const existing = deps.store.mcp.getConnector(id);
+    if (!existing) return c.json({ error: "ConnectorNotFound" }, 404);
+    deps.mcpManager.invalidateCredentialsForConnector(id, existing.allowedSpaceIds);
     await deps.mcpManager.disconnectAllForConnector(id);
     const deleted = deps.store.mcp.deleteConnector(id);
     if (!deleted) return c.json({ error: "ConnectorNotFound" }, 404);
@@ -140,6 +158,7 @@ export function registerMcpRoutes(
     if (isSpaceCompartmentShredded(deps, space)) return c.json({ error: "CompartmentShredded" }, 410);
     if (space.lifecycleState === "archived") return c.json({ error: "SpaceArchived" }, 409);
     try {
+      assertValidLocalAllowlist(parsed.data.localAllowlist, { daemonHost: deps.daemonHost, daemonPort: deps.getDaemonPort() });
       const res = await deps.mcpManager.connect(connector, space.id, { localAllowlist: parsed.data.localAllowlist });
       return c.json(res);
     } catch (err) {
@@ -170,7 +189,15 @@ export function registerMcpRoutes(
     const space = deps.store.getSpace(parsed.data.spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     if (isSpaceCompartmentShredded(deps, space)) return c.json({ error: "CompartmentShredded" }, 410);
+    if (space.lifecycleState === "archived") return c.json({ error: "SpaceArchived" }, 409);
+    if (connector.lifecycleState !== "active") {
+      return c.json({ error: `ConnectorInactive: '${connector.id}' is '${connector.lifecycleState}'` }, 409);
+    }
+    if (!connector.allowedSpaceIds.includes(space.id)) {
+      return c.json({ error: "ConnectorNotAttachedToSpace" }, 403);
+    }
     try {
+      assertValidLocalAllowlist(parsed.data.localAllowlist, { daemonHost: deps.daemonHost, daemonPort: deps.getDaemonPort() });
       const res = await deps.mcpManager.startOAuth({
         connector,
         spaceId: space.id,
@@ -196,7 +223,15 @@ export function registerMcpRoutes(
     const space = deps.store.getSpace(parsed.data.spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     if (isSpaceCompartmentShredded(deps, space)) return c.json({ error: "CompartmentShredded" }, 410);
+    if (space.lifecycleState === "archived") return c.json({ error: "SpaceArchived" }, 409);
+    if (connector.lifecycleState !== "active") {
+      return c.json({ error: `ConnectorInactive: '${connector.id}' is '${connector.lifecycleState}'` }, 409);
+    }
+    if (!connector.allowedSpaceIds.includes(space.id)) {
+      return c.json({ error: "ConnectorNotAttachedToSpace" }, 403);
+    }
     try {
+      assertValidLocalAllowlist(parsed.data.localAllowlist, { daemonHost: deps.daemonHost, daemonPort: deps.getDaemonPort() });
       const res = await deps.mcpManager.completeOAuthCallback({
         connector,
         spaceId: space.id,
@@ -248,11 +283,12 @@ export function registerMcpRoutes(
 
     const parsed = await parseJsonBody(c.req.raw, McpInvokeBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-    const capCeiling = resolveMcpCapCeiling(deps, spaceId, parsed.data.botId, parsed.data.capCeiling);
+    const capRes = resolveVerifiedSpaceBotCapCeiling(deps, auth, spaceId, parsed.data.botId, parsed.data.capCeiling);
+    if (!capRes.ok) return c.json({ error: capRes.error }, capRes.status);
     try {
       const res = await deps.mcpManager.invokeTool({
         connector, spaceId: space.id, compartmentId: space.compartmentId,
-        toolName: parsed.data.toolName, args: parsed.data.arguments, capCeiling,
+        toolName: parsed.data.toolName, args: parsed.data.arguments, capCeiling: capRes.capCeiling,
       });
       return c.json(res, res.staged ? 202 : 200);
     } catch (err) {

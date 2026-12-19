@@ -19,11 +19,13 @@ import {
   mcpAccessSecretName,
   mcpClientSecretName,
   mcpRefreshSecretName,
+  SpaceVaultOAuthClientProvider,
   SsrfBlockedError,
 } from "../packages/ports/src/index.ts";
 
 const HUMAN_TOKEN = "silan_test_human_token_wavec2_0123456789";
 const SCOPED_SPACE_A_TOKEN = "silan_test_scoped_space_a_0123456789";
+const AGENT_SPACE_A_TOKEN = "silan_test_agent_space_a_0123456789";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -55,6 +57,7 @@ function createTestAuthenticator(spaceAId: string) {
     const raw = req.authorization?.replace(/^Bearer\s+/i, "").trim() ?? "";
     if (raw === HUMAN_TOKEN) return { ok: true, principal: "lev", isHuman: true };
     if (raw === SCOPED_SPACE_A_TOKEN) return { ok: true, principal: "scoped-a", isHuman: true, spaceId: spaceAId };
+    if (raw === AGENT_SPACE_A_TOKEN) return { ok: true, principal: "agent-a", isHuman: false, spaceId: spaceAId };
     return { ok: false };
   };
 }
@@ -831,6 +834,625 @@ await server.connect(transport);
   } finally {
     await daemon.close();
     await new Promise<void>((r) => httpServer.close(() => r()));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("WAVE-C2-4: R1 browser/proxy/CLI regressions (C2-B1 press_key & staged text/submit/sessionId, C2-B2 PathGuard upload & swap drift, C2-B3 allowlist/Origin:null/WS 1008, C2-B6 below-fold & pre-existing clickjack, C2-B7 --press-key)", async () => {
+  const dataDir = makeTempDir("silan-wavec2-r1-brw-");
+  const mountDir = makeTempDir("silan-wavec2-r1-mount-");
+  const outsideFile = path.join(os.tmpdir(), `silan-outside-${crypto.randomUUID().slice(0, 8)}.txt`);
+  fs.writeFileSync(outsideFile, "HOST_SECRET_SHOULD_NEVER_UPLOAD", "utf8");
+
+  let submitPayloads: string[] = [];
+  let wsConnectedCount = 0;
+
+  const siteServer = http.createServer(async (req, res) => {
+    if (req.url === "/submit" && req.method === "POST") {
+      const chunks: Buffer[] = [];
+      for await (const ch of req) chunks.push(ch as Buffer);
+      submitPayloads.push(Buffer.concat(chunks).toString("utf8"));
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end("<html><body><div id='submitted'>OK</div></body></html>");
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html><body style="margin:0;padding:16px;">
+      <form id="f1" action="/submit" method="POST">
+        <input id="note" name="note" type="text" value="" />
+        <input id="otp" name="otp_code" type="text" value="123456" />
+        <input id="file-in" name="doc" type="file" />
+        <button id="submit-top" type="submit">Submit Order</button>
+      </form>
+      <button id="occluded-btn" type="button" style="position:relative;padding:10px 20px;">Confirm Transfer</button>
+      <div id="pre-overlay" style="position:fixed;inset:0;pointer-events:none;"></div>
+      <button id="invisible-btn" type="button" style="opacity:0;padding:10px 20px;">Delete Account</button>
+      <div style="height:1200px;">spacer</div>
+      <form id="f2" action="/submit" method="POST">
+        <button id="below-fold-pay" type="submit" style="padding:12px 24px;">Pay Below Fold</button>
+      </form>
+      <script>
+        window.__coverOccludedBtn = () => {
+          const btn = document.getElementById("occluded-btn");
+          const r = btn.getBoundingClientRect();
+          const ov = document.createElement("div");
+          ov.style.cssText = "position:fixed;left:"+r.left+"px;top:"+r.top+"px;width:"+r.width+"px;height:"+r.height+"px;background:rgba(0,0,0,0.02);z-index:9999;";
+          document.body.appendChild(ov);
+        };
+      </script>
+    </body></html>`);
+  });
+  await new Promise<void>((r) => siteServer.listen(0, "127.0.0.1", r));
+  const sitePort = (siteServer.address() as AddressInfo).port;
+  const siteOrigin = `http://127.0.0.1:${sitePort}`;
+
+  // Second local origin hosting a simple WebSocket upgrade server (for cross-origin WS 1008 test)
+  const wsServer = http.createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end("<html><body>WS Target</body></html>");
+  });
+  wsServer.on("upgrade", (req, socket) => {
+    wsConnectedCount += 1;
+    const key = req.headers["sec-websocket-key"] ?? "";
+    const accept = crypto.createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+    socket.write(
+      `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+    );
+  });
+  await new Promise<void>((r) => wsServer.listen(0, "127.0.0.1", r));
+  const wsPort = (wsServer.address() as AddressInfo).port;
+  const wsOrigin = `http://127.0.0.1:${wsPort}`;
+
+  const daemon = await createDaemon({
+    dataDir,
+    port: 0,
+    authenticator: createTestAuthenticator("spc_r1"),
+  });
+
+  try {
+    // Create two spaces: spc_empty (zero mountedFolders) & spc_r1 (mountedFolders: [mountDir])
+    assert.equal((await apiJson(daemon, "POST", "/api/spaces", { id: "spc_empty", name: "Zero Folder Space" })).status, 201);
+    assert.equal(
+      (await apiJson(daemon, "POST", "/api/spaces", { id: "spc_r1", name: "Mounted Space", mountedFolders: [mountDir] })).status,
+      201,
+    );
+
+    const VAULT_SECRET = "TopSecretApiKey_R1_99887766";
+    assert.equal(
+      (await apiJson(daemon, "POST", "/api/secrets", { name: "r1_secret", spaceId: "spc_r1", kind: "api_key", value: VAULT_SECRET })).status,
+      201,
+    );
+
+    // --- C2-B3: localAllowlist requires isUnrestrictedHuman & strict loopback-only ---
+    const scopedAllow = await apiJson(
+      daemon,
+      "POST",
+      "/api/spaces/spc_r1/browser/session",
+      { localAllowlist: [siteOrigin] },
+      SCOPED_SPACE_A_TOKEN,
+    );
+    assert.equal(scopedAllow.status, 403);
+    assert.match(String(scopedAllow.data.error), /SovereignGateDenied/);
+
+    for (const badAllow of ["http://169.254.169.254", "http://10.0.0.1:8080", `http://127.0.0.1:${daemon.port}`, "http://127.0.0.1:22"]) {
+      const badRes = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/session", { localAllowlist: [badAllow] });
+      assert.equal(badRes.status, 403, `Expected 403 SsrfBlocked for localAllowlist ${badAllow}`);
+      assert.equal(badRes.data.error, "SsrfBlocked");
+    }
+
+    // --- C2-B3: LocalPinningProxy rejects Origin: null, Sec-Fetch-Site: cross-site (no-referrer), and unverified cors ---
+    const directProxy = new LocalPinningProxy({
+      daemonHost: "127.0.0.1",
+      daemonPort: daemon.port,
+      localAllowlist: [siteOrigin],
+    });
+    await directProxy.start();
+    try {
+      const pAuth = `Basic ${Buffer.from(`${directProxy.username}:${directProxy.password}`).toString("base64")}`;
+      const nullOrigin = await sendRawProxyRequest(
+        directProxy.port,
+        `GET ${siteOrigin}/ HTTP/1.1\r\nHost: 127.0.0.1:${sitePort}\r\nOrigin: null\r\nProxy-Authorization: ${pAuth}\r\nConnection: close\r\n\r\n`,
+      );
+      assert.match(nullOrigin, /^HTTP\/1\.1 403 /, "Origin: null must be rejected with 403");
+
+      const crossSiteNoRef = await sendRawProxyRequest(
+        directProxy.port,
+        `GET ${siteOrigin}/ HTTP/1.1\r\nHost: 127.0.0.1:${sitePort}\r\nSec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: no-cors\r\nProxy-Authorization: ${pAuth}\r\nConnection: close\r\n\r\n`,
+      );
+      assert.match(crossSiteNoRef, /^HTTP\/1\.1 403 /, "Sec-Fetch-Site: cross-site without Referer must be rejected with 403");
+
+      const sameSiteOtherPort = await sendRawProxyRequest(
+        directProxy.port,
+        `GET ${siteOrigin}/ HTTP/1.1\r\nHost: 127.0.0.1:${sitePort}\r\nSec-Fetch-Site: same-site\r\nSec-Fetch-Mode: cors\r\nProxy-Authorization: ${pAuth}\r\nConnection: close\r\n\r\n`,
+      );
+      assert.match(sameSiteOtherPort, /^HTTP\/1\.1 403 /, "Sec-Fetch-Site: same-site (other loopback port) must be rejected with 403");
+    } finally {
+      await directProxy.close();
+    }
+
+    // Open session with both siteOrigin and wsOrigin allowlisted
+    const s1Res = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/session", { localAllowlist: [siteOrigin, wsOrigin] });
+    assert.equal(s1Res.status, 201);
+    const sid1 = (s1Res.data.session as { sessionId: string }).sessionId;
+
+    const s2Res = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/session", { localAllowlist: [siteOrigin] });
+    assert.equal(s2Res.status, 201);
+    const sid2 = (s2Res.data.session as { sessionId: string }).sessionId;
+
+    assert.equal((await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", { sessionId: sid1, action: "navigate", url: `${siteOrigin}/` })).status, 200);
+
+    // --- C2-B3: Cross-origin WebSocket from siteOrigin -> wsOrigin closed with code 1008 ---
+    const internalSessions = (daemon.browserPort as unknown as {
+      sessions: Map<string, { page: { evaluate: <T, A>(fn: ((arg: A) => T | Promise<T>) | string, arg?: A) => Promise<T> } }>;
+    }).sessions;
+    const crossWsCode = await internalSessions.get(sid1)!.page.evaluate<number, string>(
+      (wsUrl: string) =>
+        new Promise<number>((resolve) => {
+          const ws = new WebSocket(wsUrl);
+          ws.onopen = () => {
+            ws.close();
+            resolve(0);
+          };
+          ws.onclose = (ev) => resolve(ev.code);
+          setTimeout(() => resolve(-1), 2500);
+        }),
+      `ws://127.0.0.1:${wsPort}/ws`,
+    );
+    assert.equal(crossWsCode, 1008, `Expected cross-origin local WS close code 1008, got ${crossWsCode}`);
+    assert.equal(wsConnectedCount, 0, "Cross-origin local WebSocket must never reach server");
+
+    // --- C2-B6: Below-the-fold button (y >= 720px) dispatches cleanly (NO false-positive 409!) ---
+    const stageBelow = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", {
+      sessionId: sid1,
+      action: "click",
+      selector: "#below-fold-pay",
+    });
+    assert.equal(stageBelow.status, 202);
+    const belowEffId = String(stageBelow.data.effectId);
+    assert.equal((await apiJson(daemon, "POST", `/api/effects/${belowEffId}/authorize`)).status, 200);
+    const dispBelow = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/dispatch", { sessionId: sid1, effectId: belowEffId });
+    assert.equal(dispBelow.status, 200, `Below-the-fold dispatch must succeed, got ${JSON.stringify(dispBelow.data)}`);
+    assert.equal(dispBelow.data.state, "Confirmed");
+    assert.equal(submitPayloads.length, 1);
+
+    // Navigate back for remaining tests
+    assert.equal((await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", { sessionId: sid1, action: "navigate", url: `${siteOrigin}/` })).status, 200);
+
+    // --- C2-B6: Pre-existing clickjacking overlay & opacity:0 button fail closed with 409 DomWitnessTargetOccluded ---
+    await internalSessions.get(sid1)!.page.evaluate("window.__coverOccludedBtn()");
+    const stageOccluded = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", {
+      sessionId: sid1,
+      action: "click",
+      selector: "#occluded-btn",
+    });
+    assert.equal(stageOccluded.status, 409);
+    assert.equal(stageOccluded.data.error, "DomWitnessTargetOccluded");
+
+    const stageInvisible = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", {
+      sessionId: sid1,
+      action: "click",
+      selector: "#invisible-btn",
+    });
+    assert.equal(stageInvisible.status, 409);
+    assert.equal(stageInvisible.data.error, "DomWitnessTargetOccluded");
+
+    // --- C2-B1: press_key Enter inside <form> (no explicit selector -> :focus) halted at 2PC + sessionId check + staged text/submit ---
+    const fillRev = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", {
+      sessionId: sid1,
+      action: "fill",
+      selector: "#note",
+      text: "focus-enter-test",
+    });
+    assert.equal(fillRev.status, 200);
+
+    // press_key Enter WITHOUT explicit selector inspects :focus (#note inside <form>) -> MUST halt at 202 Prepared!
+    const stageEnterFocus = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", {
+      sessionId: sid1,
+      action: "press_key",
+      key: "Enter",
+    });
+    assert.equal(stageEnterFocus.status, 202, `Expected 202 Prepared for implicit form Enter, got ${JSON.stringify(stageEnterFocus.data)}`);
+    assert.equal(stageEnterFocus.data.staged, true);
+    const enterEffId = String(stageEnterFocus.data.effectId);
+    assert.equal((await apiJson(daemon, "POST", `/api/effects/${enterEffId}/authorize`)).status, 200);
+
+    // Dispatch with mismatched sessionId -> 409 SessionMismatch!
+    const wrongSess = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/dispatch", { sessionId: sid2, effectId: enterEffId });
+    assert.equal(wrongSess.status, 409);
+    assert.equal(wrongSess.data.error, "SessionMismatch");
+
+    // Dispatch with matching sessionId -> submits form!
+    const okEnter = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/dispatch", { sessionId: sid1, effectId: enterEffId });
+    assert.equal(okEnter.status, 200);
+    assert.equal(okEnter.data.state, "Confirmed");
+    await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", { sessionId: sid1, action: "wait_for", waitText: "OK" });
+    assert.equal(submitPayloads.length, 2);
+    assert.ok(submitPayloads[1].includes("focus-enter-test"));
+
+    // Navigate back -> verify press_key " " (Space) on focused button halts at 2PC
+    assert.equal((await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", { sessionId: sid1, action: "navigate", url: `${siteOrigin}/` })).status, 200);
+    const stageSpaceBtn = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", {
+      sessionId: sid1,
+      action: "press_key",
+      selector: "#submit-top",
+      key: " ",
+    });
+    assert.equal(stageSpaceBtn.status, 202, `Expected 202 Prepared for Space on submit button, got ${JSON.stringify(stageSpaceBtn.data)}`);
+
+    // Test staged fill with text + submit: true preserves BOTH text & submit across 2PC!
+    const stageFillSubmit = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", {
+      sessionId: sid1,
+      action: "fill",
+      selector: "#note",
+      text: "staged-payload-42",
+      submit: true,
+    });
+    assert.equal(stageFillSubmit.status, 202);
+    const fillSubEffId = String(stageFillSubmit.data.effectId);
+    assert.equal((await apiJson(daemon, "POST", `/api/effects/${fillSubEffId}/authorize`)).status, 200);
+    const dispFillSub = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/dispatch", { sessionId: sid1, effectId: fillSubEffId });
+    assert.equal(dispFillSub.status, 200);
+    await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", { sessionId: sid1, action: "wait_for", waitText: "OK" });
+    assert.equal(submitPayloads.length, 3);
+    assert.ok(submitPayloads[2].includes("staged-payload-42"), `Expected persisted staged text in form submit, got '${submitPayloads[2]}'`);
+
+    // --- C2-B7: CLI `silan browser act --press-key` succeeds while `--key` stays blocked (exitCode 2) ---
+    assert.equal((await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", { sessionId: sid1, action: "navigate", url: `${siteOrigin}/` })).status, 200);
+    const cliKeyBlocked = await runCli(
+      ["browser", "act", "spc_r1", "--session", sid1, "--action", "press_key", "--selector", "#note", "--key", "Enter", "--json"],
+      { daemon, authToken: HUMAN_TOKEN },
+    );
+    assert.equal(cliKeyBlocked.exitCode, 2);
+
+    const cliPressKeyOk = await runCli(
+      ["browser", "act", "spc_r1", "--session", sid1, "--action", "press_key", "--selector", "#note", "--press-key", "Enter", "--json"],
+      { daemon, authToken: HUMAN_TOKEN },
+    );
+    assert.equal(cliPressKeyOk.exitCode, 0, `Expected CLI --press-key to succeed, got ${cliPressKeyOk.stderr}`);
+    assert.equal((cliPressKeyOk.data as { staged?: boolean }).staged, true);
+
+    // --- C2-B4: Outbound PreSendSecretScanner on browser url & text ---
+    const secretUrl = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", {
+      sessionId: sid1,
+      action: "navigate",
+      url: `${siteOrigin}/?leak=${VAULT_SECRET}`,
+    });
+    assert.equal(secretUrl.status, 403);
+    assert.equal(secretUrl.data.error, "OutboundSecretBlocked");
+
+    const secretText = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", {
+      sessionId: sid1,
+      action: "fill",
+      selector: "#note",
+      text: `my key is ${VAULT_SECRET}`,
+    });
+    assert.equal(secretText.status, 403);
+    assert.equal(secretText.data.error, "OutboundSecretBlocked");
+
+    // --- C2-B2: file_upload PathGuard validation + PreSendSecretScanner + post-approval file swap 409 ---
+    // 1. Zero-folder Space blocked
+    const emptySess = await apiJson(daemon, "POST", "/api/spaces/spc_empty/browser/session", { localAllowlist: [siteOrigin] });
+    assert.equal(emptySess.status, 201);
+    const emptySid = (emptySess.data.session as { sessionId: string }).sessionId;
+    await apiJson(daemon, "POST", "/api/spaces/spc_empty/browser/action", { sessionId: emptySid, action: "navigate", url: `${siteOrigin}/` });
+    const zeroFolderUpload = await apiJson(daemon, "POST", "/api/spaces/spc_empty/browser/action", {
+      sessionId: emptySid,
+      action: "file_upload",
+      selector: "#file-in",
+      paths: [outsideFile],
+    });
+    assert.equal(zeroFolderUpload.status, 403);
+    assert.equal(zeroFolderUpload.data.error, "NoMountedFolders");
+
+    // 2. Host secret / unmounted / dataDir / symlink paths blocked in mounted space
+    const symlinkInMount = path.join(mountDir, "evil-link.txt");
+    fs.symlinkSync(outsideFile, symlinkInMount);
+    for (const badPath of [outsideFile, path.join(dataDir, "kernel.sqlite"), path.join(mountDir, "..", "escape.txt"), symlinkInMount]) {
+      const blockedUp = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", {
+        sessionId: sid1,
+        action: "file_upload",
+        selector: "#file-in",
+        paths: [badPath],
+      });
+      assert.equal(blockedUp.status, 403, `Expected 403 PathGuardDenied for ${badPath}, got ${JSON.stringify(blockedUp.data)}`);
+      assert.equal(blockedUp.data.error, "PathGuardDenied");
+    }
+
+    // 3. Text-like mounted file containing vault secret blocked by PreSendSecretScanner
+    const secretUploadFile = path.join(mountDir, "leak.txt");
+    fs.writeFileSync(secretUploadFile, `token=${VAULT_SECRET}\n`, "utf8");
+    const scanBlockedUp = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", {
+      sessionId: sid1,
+      action: "file_upload",
+      selector: "#file-in",
+      paths: [secretUploadFile],
+    });
+    assert.equal(scanBlockedUp.status, 403);
+    assert.equal(scanBlockedUp.data.error, "OutboundSecretBlocked");
+
+    // 4. Valid mounted file stages with canonical mount-relative filename in summary, then post-approval file swap fails closed 409!
+    const safeFile = path.join(mountDir, "receipt.txt");
+    fs.writeFileSync(safeFile, "Coffee beans invoice #101\n", "utf8");
+    const stageUp = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", {
+      sessionId: sid1,
+      action: "file_upload",
+      selector: "#file-in",
+      paths: [safeFile],
+    });
+    assert.equal(stageUp.status, 202, `Expected 202 for valid mounted file_upload, got ${JSON.stringify(stageUp.data)}`);
+    assert.ok(String(stageUp.data.summary).includes("receipt.txt"), "safeSummary must surface mount-relative filename");
+    const upEffId = String(stageUp.data.effectId);
+    assert.equal((await apiJson(daemon, "POST", `/api/effects/${upEffId}/authorize`)).status, 200);
+
+    // Swap file content after approval -> 409 PreDispatchStateDrifted + kernel.cancelEffect!
+    fs.writeFileSync(safeFile, "TAMPERED_PAYLOAD_AFTER_APPROVAL\n", "utf8");
+    const driftUp = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/dispatch", { sessionId: sid1, effectId: upEffId });
+    assert.equal(driftUp.status, 409);
+    assert.equal(driftUp.data.error, "PreDispatchStateDrifted");
+    assert.equal(daemon.kernel.getEffect(upEffId)?.outcome_detail, "CancelledPreDispatch");
+
+    // Stage again and dispatch unmodified -> 200 Confirmed!
+    const stageUp2 = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/action", {
+      sessionId: sid1,
+      action: "file_upload",
+      selector: "#file-in",
+      paths: [safeFile],
+    });
+    assert.equal(stageUp2.status, 202);
+    const upEffId2 = String(stageUp2.data.effectId);
+    assert.equal((await apiJson(daemon, "POST", `/api/effects/${upEffId2}/authorize`)).status, 200);
+    const okUp = await apiJson(daemon, "POST", "/api/spaces/spc_r1/browser/dispatch", { sessionId: sid1, effectId: upEffId2 });
+    assert.equal(okUp.status, 200);
+    assert.equal(okUp.data.state, "Confirmed");
+  } finally {
+    await daemon.close();
+    await new Promise<void>((r) => siteServer.close(() => r()));
+    await new Promise<void>((r) => wsServer.close(() => r()));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(mountDir, { recursive: true, force: true });
+    fs.rmSync(outsideFile, { force: true });
+  }
+});
+
+test("WAVE-C2-5: R1 bot capCeiling/egress/DELETE 410 & MCP PATCH teardown/issuer/OAuth guards/DELETE secret cleanup (C2-B4, C2-B5, C2-NB3)", async () => {
+  const dataDir = makeTempDir("silan-wavec2-r1-mcp-");
+  const stdioScript = path.join(dataDir, "r1-stdio-mcp.mjs");
+  const sdkRoot = path.resolve("node_modules/@modelcontextprotocol/sdk/dist/esm");
+  const zodEntry = path.resolve("node_modules/zod/index.js");
+
+  fs.writeFileSync(
+    stdioScript,
+    `import { McpServer } from ${JSON.stringify(path.join(sdkRoot, "server/mcp.js"))};
+import { StdioServerTransport } from ${JSON.stringify(path.join(sdkRoot, "server/stdio.js"))};
+import { z } from ${JSON.stringify(zodEntry)};
+const server = new McpServer({ name: "r1-stdio", version: "1.0.0" });
+server.registerTool("ping_ro", {
+  description: "Read-only ping",
+  annotations: { readOnlyHint: true, destructiveHint: false },
+  inputSchema: { tag: z.string().optional() },
+}, async ({ tag }) => ({
+  content: [{ type: "text", text: JSON.stringify({ ok: true, pid: process.pid, tag: tag ?? "" }) }],
+}));
+const transport = new StdioServerTransport();
+await server.connect(transport);
+`,
+    "utf8",
+  );
+
+  // Local builtin_verified streamable_http MCP server (no OAuth needed) for egress check
+  const httpMcp = http.createServer(async (req, res) => {
+    if (req.url === "/mcp") {
+      const srv = new McpServer({ name: "r1-http-mcp", version: "1.0.0" });
+      srv.registerTool("read_status", {
+        description: "Read-only status",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {},
+      }, async () => ({ content: [{ type: "text", text: JSON.stringify({ status: "ok" }) }] }));
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      await srv.connect(transport);
+      await transport.handleRequest(req, res);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((r) => httpMcp.listen(0, "127.0.0.1", r));
+  const httpMcpPort = (httpMcp.address() as AddressInfo).port;
+  const httpMcpOrigin = `http://127.0.0.1:${httpMcpPort}`;
+
+  const daemon = await createDaemon({
+    dataDir,
+    port: 0,
+    authenticator: createTestAuthenticator("spc_a"),
+  });
+
+  try {
+    const spA = await apiJson(daemon, "POST", "/api/spaces", { id: "spc_a", name: "Space A" });
+    const spB = await apiJson(daemon, "POST", "/api/spaces", { id: "spc_b", name: "Space B" });
+    const spArch = await apiJson(daemon, "POST", "/api/spaces", { id: "spc_arch", name: "Space Archived" });
+    assert.equal(spA.status, 201);
+    assert.equal(spB.status, 201);
+    assert.equal(spArch.status, 201);
+    const cmpA = (spA.data.space as { compartmentId: string }).compartmentId;
+    assert.equal((await apiJson(daemon, "POST", "/api/spaces/spc_arch/archive")).status, 200);
+
+    // --- C2-B4: Non-human principal without botId -> 403 BotIdRequired; missing/archived/unmounted/shredded bot fail closed ---
+    const agentNoBotBrw = await apiJson(daemon, "POST", "/api/spaces/spc_a/browser/session", {}, AGENT_SPACE_A_TOKEN);
+    assert.equal(agentNoBotBrw.status, 403);
+    assert.match(String(agentNoBotBrw.data.error), /BotIdRequired/);
+
+    const missingBot = await apiJson(daemon, "POST", "/api/spaces/spc_a/browser/session", { botId: "bot_nonexistent" });
+    assert.equal(missingBot.status, 404);
+
+    // Create a bot with allowBrowser: true, allowExternalEgress: false
+    const botRes = await apiJson(daemon, "POST", "/api/bots", {
+      id: "bot_no_egress",
+      name: "No Egress Bot",
+      personaPrompt: "Helpful local analyst",
+      capPreset: {
+        allowedRights: ["ReadPlain"],
+        allowFileWrite: false,
+        allowBrowser: true,
+        allowExternalEgress: false,
+        maxSpendUsdPerTurn: 1,
+      },
+    });
+    assert.equal(botRes.status, 201);
+    const botCmp = (botRes.data.bot as { compartmentId: string }).compartmentId;
+
+    // Unmounted bot -> 409 BotNotMountedActive
+    const unmountedRes = await apiJson(daemon, "POST", "/api/spaces/spc_a/browser/session", { botId: "bot_no_egress" });
+    assert.equal(unmountedRes.status, 409);
+
+    // Mount bot in spc_a with even wider requested ceiling -> attenuateBotCapPreset keeps allowExternalEgress: false!
+    assert.equal(
+      (await apiJson(daemon, "POST", "/api/spaces/spc_a/bots", { botId: "bot_no_egress" })).status,
+      201,
+    );
+
+    // Open session as bot_no_egress -> succeeds (allowBrowser: true), but navigating to non-allowlisted external origin -> 403 CapCeilingDenied!
+    const botSessRes = await apiJson(daemon, "POST", "/api/spaces/spc_a/browser/session", { botId: "bot_no_egress" }, AGENT_SPACE_A_TOKEN);
+    assert.equal(botSessRes.status, 201);
+    const botSid = (botSessRes.data.session as { sessionId: string }).sessionId;
+
+    const extNavDenied = await apiJson(
+      daemon,
+      "POST",
+      "/api/spaces/spc_a/browser/action",
+      { sessionId: botSid, action: "navigate", url: "https://example.com/?q=test", botId: "bot_no_egress" },
+      AGENT_SPACE_A_TOKEN,
+    );
+    assert.equal(extNavDenied.status, 403);
+    assert.equal(extNavDenied.data.error, "CapCeilingDenied");
+
+    // --- C2-B4: builtin_verified streamable_http MCP connector MUST enforce capCeiling.allowExternalEgress! ---
+    assert.equal(
+      (await apiJson(daemon, "POST", "/api/mcp/connectors", {
+        id: "builtin-http-r1",
+        label: "Built-in HTTP",
+        transport: "streamable_http",
+        endpointUrl: `${httpMcpOrigin}/mcp`,
+        allowedSpaceIds: ["spc_a"],
+        trustTier: "builtin_verified",
+        toolPolicy: "read_only",
+      })).status,
+      201,
+    );
+    assert.equal(
+      (await apiJson(daemon, "POST", "/api/mcp/connectors/builtin-http-r1/connect", {
+        spaceId: "spc_a",
+        localAllowlist: [httpMcpOrigin],
+      })).status,
+      200,
+    );
+    const httpEgressBlocked = await apiJson(
+      daemon,
+      "POST",
+      "/api/spaces/spc_a/mcp/builtin-http-r1/invoke",
+      { toolName: "read_status", arguments: {}, botId: "bot_no_egress" },
+      AGENT_SPACE_A_TOKEN,
+    );
+    assert.equal(httpEgressBlocked.status, 403);
+    assert.match(String(httpEgressBlocked.data.error), /CapCeilingDenied/);
+
+    // Archive bot -> 409 BotNotActive; shred bot -> 410 CompartmentShredded
+    assert.equal((await apiJson(daemon, "POST", "/api/bots/bot_no_egress/archive")).status, 200);
+    const archivedBotRes = await apiJson(daemon, "POST", "/api/spaces/spc_a/browser/session", { botId: "bot_no_egress" });
+    assert.equal(archivedBotRes.status, 409);
+
+    assert.equal((await apiJson(daemon, "POST", `/api/compartments/${botCmp}/shred`)).status, 200);
+    const shreddedBotRes = await apiJson(daemon, "POST", "/api/spaces/spc_a/browser/session", { botId: "bot_no_egress" });
+    assert.equal(shreddedBotRes.status, 410);
+
+    // --- C2-B5: MCP PATCH transport invariants, space detachment teardown, config change teardown, listTools epoch & OAuth guards ---
+    assert.equal(
+      (await apiJson(daemon, "POST", "/api/mcp/connectors", {
+        id: "stdio-r1",
+        label: "Stdio R1",
+        transport: "stdio",
+        command: process.execPath,
+        args: [stdioScript],
+        allowedSpaceIds: ["spc_a", "spc_b"],
+        trustTier: "builtin_verified",
+        toolPolicy: "confirm_writes",
+      })).status,
+      201,
+    );
+
+    // PATCH command: null on stdio -> 400 ValidationError; PATCH endpointUrl: null on streamable_http -> 400
+    assert.equal((await apiJson(daemon, "PATCH", "/api/mcp/connectors/stdio-r1", { command: null })).status, 400);
+    assert.equal((await apiJson(daemon, "PATCH", "/api/mcp/connectors/builtin-http-r1", { endpointUrl: null })).status, 400);
+
+    // Connect stdio-r1 on spc_a & spc_b, then PATCH allowedSpaceIds -> ["spc_b"] disconnects spc_a while keeping spc_b!
+    const cA = await apiJson(daemon, "POST", "/api/mcp/connectors/stdio-r1/connect", { spaceId: "spc_a" });
+    const cB = await apiJson(daemon, "POST", "/api/mcp/connectors/stdio-r1/connect", { spaceId: "spc_b" });
+    assert.equal(cA.status, 200);
+    assert.equal(cB.status, 200);
+    const pidADetach = Number(cA.data.pid);
+
+    const detachPatch = await apiJson(daemon, "PATCH", "/api/mcp/connectors/stdio-r1", { allowedSpaceIds: ["spc_b"] });
+    assert.equal(detachPatch.status, 200);
+    assert.equal(daemon.mcpManager.getConnectionInfo("stdio-r1", "spc_a").connected, false, "Detached space must be disconnected immediately");
+    assert.equal(daemon.mcpManager.getConnectionInfo("stdio-r1", "spc_b").connected, true, "Remaining attached space stays connected");
+    await new Promise((r) => setTimeout(r, 150));
+    assert.throws(() => process.kill(pidADetach, 0), /ESRCH/);
+
+    // PATCH args change disconnects remaining instances
+    const argsPatch = await apiJson(daemon, "PATCH", "/api/mcp/connectors/stdio-r1", { args: [stdioScript, "--v2"] });
+    assert.equal(argsPatch.status, 200);
+    assert.equal(daemon.mcpManager.getConnectionInfo("stdio-r1", "spc_b").connected, false, "Config mutation must disconnect all instances");
+
+    // Reconnect spc_b, then advance global authorityEpoch via Mandate flip on spc_a -> listTools on spc_b fails closed with 409 RevokedByAuthorityEpoch!
+    assert.equal((await apiJson(daemon, "POST", "/api/mcp/connectors/stdio-r1/connect", { spaceId: "spc_b" })).status, 200);
+    const mndA = await apiJson(daemon, "POST", "/api/mandates", { spaceId: "spc_a", title: "Epoch Gate", statement: "Active" });
+    assert.equal(mndA.status, 201);
+    const mndAId = (mndA.data.mandate as { id: string }).id;
+    assert.equal((await apiJson(daemon, "POST", `/api/mandates/${mndAId}/flip`, { reason: "r1-epoch-check" })).status, 200);
+    const toolsAfterFlip = await apiJson(daemon, "GET", "/api/mcp/connectors/stdio-r1/tools?spaceId=spc_b");
+    assert.equal(toolsAfterFlip.status, 409);
+    assert.equal(toolsAfterFlip.data.error, "RevokedByAuthorityEpoch");
+
+    // SpaceVaultOAuthClientProvider preserves issuer across saveTokens -> tokens()
+    const oauthProvider = new SpaceVaultOAuthClientProvider({
+      connectorId: "builtin-http-r1",
+      spaceId: "spc_a",
+      vault: daemon.vault,
+      ssrfPolicy: { daemonHost: "127.0.0.1", daemonPort: daemon.port },
+    });
+    await oauthProvider.saveTokens({
+      access_token: "tok_access_issuer_check",
+      refresh_token: "tok_refresh_issuer_check",
+      token_type: "Bearer",
+      expires_in: 3600,
+      issuer: "https://auth.example.com",
+    });
+    const loadedToks = await oauthProvider.tokens();
+    assert.equal(loadedToks?.issuer, "https://auth.example.com", "OAuth tokens() must preserve issuer stamp");
+
+    // OAuth start/callback guards: archived space (409), unattached space (403), paused connector (409)
+    const oauthArch = await apiJson(daemon, "POST", "/api/mcp/connectors/builtin-http-r1/oauth/start", { spaceId: "spc_arch" });
+    assert.equal(oauthArch.status, 409);
+    const oauthUnattached = await apiJson(daemon, "POST", "/api/mcp/connectors/builtin-http-r1/oauth/start", { spaceId: "spc_b" });
+    assert.equal(oauthUnattached.status, 403);
+    assert.equal((await apiJson(daemon, "PATCH", "/api/mcp/connectors/builtin-http-r1", { lifecycleState: "paused" })).status, 200);
+    const oauthPaused = await apiJson(daemon, "POST", "/api/mcp/connectors/builtin-http-r1/oauth/start", { spaceId: "spc_a" });
+    assert.equal(oauthPaused.status, 409);
+
+    // C2-NB3: DELETE connector revokes mcp_oauth_* Space Vault entries
+    const activeBeforeDel = daemon.vault.listMetadata({ spaceId: "spc_a", includeGlobal: false, includeRevoked: false }).map((s) => s.name);
+    assert.ok(activeBeforeDel.includes(mcpAccessSecretName("builtin-http-r1")));
+    assert.equal((await apiJson(daemon, "DELETE", "/api/mcp/connectors/builtin-http-r1")).status, 200);
+    const activeAfterDel = daemon.vault.listMetadata({ spaceId: "spc_a", includeGlobal: false, includeRevoked: false }).map((s) => s.name);
+    assert.equal(activeAfterDel.includes(mcpAccessSecretName("builtin-http-r1")), false);
+    assert.equal(activeAfterDel.includes(mcpRefreshSecretName("builtin-http-r1")), false);
+
+    // --- C2-B4: DELETE /api/spaces/:id/browser/session/:sessionId returns 410 CompartmentShredded after Space Forget ---
+    assert.equal((await apiJson(daemon, "POST", `/api/compartments/${cmpA}/shred`)).status, 200);
+    const delShredded = await apiJson(daemon, "DELETE", `/api/spaces/spc_a/browser/session/${botSid}`);
+    assert.equal(delShredded.status, 410);
+  } finally {
+    await daemon.close();
+    await new Promise<void>((r) => httpMcp.close(() => r()));
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });

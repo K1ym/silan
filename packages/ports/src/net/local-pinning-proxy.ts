@@ -91,6 +91,7 @@ export class LocalPinningProxy {
         originHeader: typeof req.headers.origin === "string" ? req.headers.origin : undefined,
         refererHeader: typeof req.headers.referer === "string" ? req.headers.referer : undefined,
         secFetchMode: typeof req.headers["sec-fetch-mode"] === "string" ? req.headers["sec-fetch-mode"] : undefined,
+        secFetchSite: typeof req.headers["sec-fetch-site"] === "string" ? req.headers["sec-fetch-site"] : undefined,
         ...this.policy,
       });
     } catch (err) {
@@ -142,6 +143,8 @@ export class LocalPinningProxy {
         scheme: "connect:", hostname, port,
         originHeader: typeof req.headers.origin === "string" ? req.headers.origin : undefined,
         refererHeader: typeof req.headers.referer === "string" ? req.headers.referer : undefined,
+        secFetchMode: typeof req.headers["sec-fetch-mode"] === "string" ? req.headers["sec-fetch-mode"] : undefined,
+        secFetchSite: typeof req.headers["sec-fetch-site"] === "string" ? req.headers["sec-fetch-site"] : undefined,
         ...this.policy,
       });
     } catch (err) {

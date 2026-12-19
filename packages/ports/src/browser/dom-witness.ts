@@ -4,10 +4,37 @@ import type { DomWitness, DomWitnessField } from "../../../contracts/src/index.t
 import { scrubSecretPatterns, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import { canonicalizeDomWitness } from "./risk-gate.ts";
 
+export const SENSITIVE_SCREENSHOT_MASK_SELECTOR = [
+  'input[type="password"]',
+  'input[autocomplete^="cc-"]',
+  'input[autocomplete$="-password"]',
+  'input[autocomplete="one-time-code"]',
+  ...["otp", "totp", "cvv", "cvc", "pin", "card", "pass"].flatMap((kw) => [
+    `input[name*="${kw}" i]`,
+    `input[id*="${kw}" i]`,
+    `input[aria-label*="${kw}" i]`,
+    `textarea[name*="${kw}" i]`,
+    `textarea[id*="${kw}" i]`,
+    `textarea[aria-label*="${kw}" i]`,
+  ]),
+].join(", ");
+
+export class DomWitnessError extends Error {
+  readonly code: string;
+  readonly status: number;
+  constructor(code: string, message: string, status = 409) {
+    super(message);
+    this.name = "DomWitnessError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
 export interface TargetLocatorSpec {
   selector?: string;
   elementLabel?: string;
   ref?: string;
+  preferFocused?: boolean;
 }
 
 export interface InspectedTargetMeta {
@@ -22,6 +49,7 @@ export interface InspectedTargetMeta {
   formAction: string;
   formMethod: string;
   isFormSubmit: boolean;
+  inForm: boolean;
 }
 
 export function resolveTargetLocator(page: Page, spec: TargetLocatorSpec): Locator {
@@ -30,6 +58,15 @@ export function resolveTargetLocator(page: Page, spec: TargetLocatorSpec): Locat
     return page.getByRole("button", { name: spec.elementLabel }).or(page.getByText(spec.elementLabel)).first();
   }
   if (spec.ref) return page.locator(`[data-silan-ref="${spec.ref}"], [aria-label="${spec.ref}"]`).first();
+  return page.locator("body");
+}
+
+export async function resolveActiveTargetLocator(page: Page, spec: TargetLocatorSpec): Promise<Locator> {
+  if (spec.selector || spec.elementLabel || spec.ref) return resolveTargetLocator(page, spec);
+  if (spec.preferFocused) {
+    const focused = page.locator(":focus").first();
+    if ((await focused.count()) > 0) return focused;
+  }
   return page.locator("body");
 }
 
@@ -45,7 +82,7 @@ function scrubFieldValue(value: string, redactor?: OutputRedactor, scanner?: Pre
  * Never extracts raw password/OTP/card values.
  */
 export async function inspectTargetMetadata(page: Page, spec: TargetLocatorSpec): Promise<InspectedTargetMeta> {
-  const locator = resolveTargetLocator(page, spec);
+  const locator = await resolveActiveTargetLocator(page, spec);
   const count = await locator.count();
   const pageUrl = new URL(page.url() || "about:blank");
   const canonicalUrl = `${pageUrl.origin}${pageUrl.pathname}`;
@@ -62,6 +99,7 @@ export async function inspectTargetMetadata(page: Page, spec: TargetLocatorSpec)
       formAction: "none",
       formMethod: "none",
       isFormSubmit: false,
+      inForm: false,
     };
   }
 
@@ -81,16 +119,17 @@ export async function inspectTargetMetadata(page: Page, spec: TargetLocatorSpec)
     const formEl = el.closest("form") || (el.getAttribute("form") ? document.getElementById(el.getAttribute("form")!) : null);
     let formAction = "none";
     let formMethod = "none";
-    if (formEl && formEl.tagName.toLowerCase() === "form") {
+    const inForm = Boolean(formEl && formEl.tagName.toLowerCase() === "form");
+    if (inForm) {
       const f = formEl as HTMLFormElement;
       const resolvedAction = f.getAttribute("action") ? new URL(f.getAttribute("action")!, window.location.href) : new URL(window.location.href);
       formAction = `${resolvedAction.origin}${resolvedAction.pathname}`;
       formMethod = (f.getAttribute("method") || "GET").toUpperCase();
     }
     const isFormSubmit =
-      (tag === "button" && (!typeAttr || typeAttr === "submit") && Boolean(formEl)) ||
+      (tag === "button" && (!typeAttr || typeAttr === "submit") && inForm) ||
       (tag === "input" && typeAttr === "submit") ||
-      Boolean(formEl && el.hasAttribute("data-submit"));
+      Boolean(inForm && el.hasAttribute("data-submit"));
     const locatorSignature = [tag, role, stableId ? `#${stableId}` : "", nameAttr ? `[name=${nameAttr}]` : ""].filter(Boolean).join("|");
     return {
       ariaRole: role,
@@ -102,6 +141,7 @@ export async function inspectTargetMetadata(page: Page, spec: TargetLocatorSpec)
       formAction,
       formMethod,
       isFormSubmit,
+      inForm,
     };
   });
   return { canonicalUrl, pageOrigin: pageUrl.origin, ...raw };
@@ -112,6 +152,8 @@ export async function inspectTargetMetadata(page: Page, spec: TargetLocatorSpec)
  * - Structurally excludes `input[type="hidden"]` & volatile CSRF/nonce/timestamp fields
  * - Unconditionally masks sensitive inputs (`password`, `cc-*`, `*-password`, `one-time-code`, `otp`/`cvv`/`card`/`pin`)
  *   as `"[MASKED_SENSITIVE_INPUT]"` INSIDE the DOM before returning (zero raw chars ever leave DOM!)
+ * - Scrolls target into view BEFORE `boundingBox()` & `elementFromPoint()`, failing closed (`DomWitnessTargetOccluded`)
+ *   if occluded, invisible (`opacity < 0.05` / `visibility: hidden`), or `pointer-events: none`
  * - Computes Dim 5 strictly from `targetLocator.screenshot({ animations: "disabled", caret: "hide" })` SHA-256
  *   + click-center `elementFromPoint` top-hit identity & visibility signature
  * - Captures masked full-viewport review screenshot SEPARATELY (not hashed into `domWitnessSha256`)
@@ -119,16 +161,22 @@ export async function inspectTargetMetadata(page: Page, spec: TargetLocatorSpec)
 export async function extractLiveDomWitness(
   page: Page,
   spec: TargetLocatorSpec,
-  opts: { redactor?: OutputRedactor; scanner?: PreSendSecretScanner; includeReviewScreenshot?: boolean } = {},
+  opts: {
+    redactor?: OutputRedactor;
+    scanner?: PreSendSecretScanner;
+    includeReviewScreenshot?: boolean;
+    extraWitnessFields?: readonly DomWitnessField[];
+  } = {},
 ): Promise<{ witness: DomWitness; reviewScreenshotBase64?: string }> {
-  const locator = resolveTargetLocator(page, spec);
+  const locator = await resolveActiveTargetLocator(page, spec);
   const count = await locator.count();
-  if (count === 0) throw new Error("DomWitnessTargetNotFound: target interactive element is no longer present");
+  if (count === 0) throw new DomWitnessError("DomWitnessTargetNotFound", "Target interactive element is no longer present", 409);
 
   const meta = await inspectTargetMetadata(page, spec);
+  await locator.scrollIntoViewIfNeeded({ timeout: 5_000 });
   const box = await locator.boundingBox();
   if (!box || box.width <= 0 || box.height <= 0) {
-    throw new Error("DomWitnessTargetHidden: target interactive element has zero visible bounding box");
+    throw new DomWitnessError("DomWitnessTargetHidden", "Target interactive element has zero visible bounding box", 409);
   }
 
   const domExtract = await locator.evaluate((el, coords) => {
@@ -181,7 +229,19 @@ export async function extractLiveDomWitness(
     // Click-center elementFromPoint top-hit & visibility anti-clickjacking signature
     const topHit = document.elementFromPoint(coords.cx, coords.cy);
     const style = window.getComputedStyle(el);
-    const topIsSelfOrChild = Boolean(topHit && (topHit === el || el.contains(topHit)));
+    const topLabel = topHit?.closest?.("label") as HTMLLabelElement | null;
+    const isAssociatedLabel = Boolean(
+      topLabel && (topLabel.control === el || (el.id && topLabel.htmlFor === el.id) || topLabel.contains(el)),
+    );
+    const topIsSelfOrChild = Boolean(topHit && (topHit === el || el.contains(topHit) || isAssociatedLabel));
+    const opacityNum = Number.parseFloat(style.opacity || "1");
+    const isOccludedOrInvisible =
+      !topIsSelfOrChild ||
+      !Number.isFinite(opacityNum) ||
+      opacityNum < 0.05 ||
+      style.visibility === "hidden" ||
+      style.visibility === "collapse" ||
+      style.pointerEvents === "none";
     const topTag = topHit ? topHit.tagName.toLowerCase() : "none";
     const topRole = topHit ? topHit.getAttribute("role") || "" : "";
     const topText = topHit ? (topHit.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80) : "";
@@ -194,14 +254,25 @@ export async function extractLiveDomWitness(
       `pe=${style.pointerEvents}`,
     ].join("|");
 
-    return { fields, topHitSignature };
+    return { fields, topHitSignature, isOccludedOrInvisible };
   }, { cx: box.x + box.width / 2, cy: box.y + box.height / 2 });
 
-  const maskedFields: DomWitnessField[] = domExtract.fields.map((f) =>
-    f.sensitiveMasked
-      ? { key: f.key, value: "[MASKED_SENSITIVE_INPUT]", sensitiveMasked: true }
-      : { key: f.key, value: scrubFieldValue(f.value, opts.redactor, opts.scanner), sensitiveMasked: false },
-  );
+  if (domExtract.isOccludedOrInvisible) {
+    throw new DomWitnessError(
+      "DomWitnessTargetOccluded",
+      `Target control is occluded, invisible, or non-interactive (${domExtract.topHitSignature})`,
+      409,
+    );
+  }
+
+  const maskedFields: DomWitnessField[] = [
+    ...domExtract.fields.map((f) =>
+      f.sensitiveMasked
+        ? { key: f.key, value: "[MASKED_SENSITIVE_INPUT]", sensitiveMasked: true }
+        : { key: f.key, value: scrubFieldValue(f.value, opts.redactor, opts.scanner), sensitiveMasked: false },
+    ),
+    ...(opts.extraWitnessFields ?? []),
+  ];
 
   const cropPng = await locator.screenshot({ animations: "disabled", caret: "hide" });
   const controlCropSha256 = crypto.createHash("sha256").update(cropPng).digest("hex");
@@ -220,9 +291,7 @@ export async function extractLiveDomWitness(
 
   let reviewScreenshotBase64: string | undefined;
   if (opts.includeReviewScreenshot) {
-    const sensitiveMask = page.locator(
-      'input[type="password"], input[autocomplete^="cc-"], input[autocomplete$="-password"], input[autocomplete="one-time-code"]',
-    );
+    const sensitiveMask = page.locator(SENSITIVE_SCREENSHOT_MASK_SELECTOR);
     const reviewPng = await page.screenshot({ animations: "disabled", caret: "hide", mask: [sensitiveMask] });
     reviewScreenshotBase64 = reviewPng.toString("base64");
   }

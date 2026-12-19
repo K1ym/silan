@@ -9,7 +9,7 @@ import type { Microkernel } from "../../../kernel/src/index.ts";
 import { scrubSecretPatterns, type CredentialVault, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
 import { createSsrfSafeFetch, type NetDnsLookupFn } from "../net/index.ts";
-import { runMcpOAuthStep, SpaceVaultOAuthClientProvider } from "./oauth-provider.ts";
+import { revokeMcpOAuthSpaceSecrets, runMcpOAuthStep, SpaceVaultOAuthClientProvider } from "./oauth-provider.ts";
 import { classifyMcpToolCall, computeMcpArgsWitnessSha256, type McpToolAnnotationsHint } from "./policy-mapper.ts";
 import {
   buildScopedMcpTransport,
@@ -195,6 +195,10 @@ export class McpConnectorManager {
   async listTools(connectorId: string, spaceId: string): Promise<McpTool[]> {
     const inst = this.instances.get(instanceKey(connectorId, spaceId));
     if (!inst) throw new McpPortError("ConnectorNotConnected", `Connector '${connectorId}' is not connected for space '${spaceId}'`, 409);
+    if (this.opts.kernel.getAuthorityEpoch() !== inst.authorityEpoch) {
+      await this.disconnect(connectorId, spaceId);
+      throw new McpPortError("RevokedByAuthorityEpoch", "MCP session revoked after authority epoch change", 409);
+    }
     const listed = await inst.client.listTools();
     inst.tools = listed.tools;
     return listed.tools;
@@ -223,6 +227,11 @@ export class McpConnectorManager {
       await this.disconnect(connector.id, spaceId);
       throw new McpPortError("RevokedByAuthorityEpoch", "MCP session revoked after authority epoch change", 409);
     }
+    const targetDigest = computeConnectorTargetDigest(connector);
+    if (inst.targetDigest !== targetDigest) {
+      await this.disconnect(connector.id, spaceId);
+      throw new McpPortError("ConnectorConfigChanged", "MCP connector configuration changed; reconnect required", 409);
+    }
     if (this.opts.scanner && !this.opts.scanner.scan(JSON.stringify(args)).clean) {
       throw new McpPortError("OutboundSecretBlocked", "Outbound MCP tool arguments contain a detected secret", 403);
     }
@@ -230,11 +239,11 @@ export class McpConnectorManager {
     const toolMeta = inst.tools.find((t) => t.name === toolName);
     const decision = classifyMcpToolCall({
       toolName, annotations: toolMeta?.annotations as McpToolAnnotationsHint | undefined,
+      transport: connector.transport,
       trustTier: connector.trustTier, toolPolicy: connector.toolPolicy, allowedTools: connector.allowedTools, capCeiling,
     });
     if (!decision.allowed) throw new McpPortError(decision.reason, `MCP tool '${toolName}' blocked: ${decision.reason}`, 403);
 
-    const targetDigest = computeConnectorTargetDigest(connector);
     if (decision.requires2PC) {
       const witnessSha256 = computeMcpArgsWitnessSha256({ connectorId: connector.id, spaceId, toolName, args, targetDigest });
       const effectId = `eff_mcp_${crypto.randomUUID().slice(0, 12)}`;
@@ -280,17 +289,19 @@ export class McpConnectorManager {
     const envelope = this.opts.envelopeStore.loadEffectEnvelope(spaceId, compartmentId, effectId);
     const payload = envelope.payload as { connectorId: string; toolName: string; args: Record<string, unknown> };
     const effectiveArgs = overrideArgs ?? payload.args;
+    const liveTargetDigest = computeConnectorTargetDigest(connector);
     const liveWitnessSha256 = computeMcpArgsWitnessSha256({
-      connectorId: connector.id, spaceId, toolName: payload.toolName, args: effectiveArgs, targetDigest: computeConnectorTargetDigest(connector),
+      connectorId: connector.id, spaceId, toolName: payload.toolName, args: effectiveArgs, targetDigest: liveTargetDigest,
     });
     if (payload.connectorId !== connector.id || liveWitnessSha256 !== envelope.witnessSha256) {
       this.opts.kernel.cancelEffect(effectId);
       throw new McpPortError("PreDispatchStateDrifted", "MCP tool arguments or connector config drifted before dispatch; Ring-0 effect cancelled", 409);
     }
     const inst = this.instances.get(instanceKey(connector.id, spaceId));
-    if (!inst) {
+    if (!inst || inst.targetDigest !== liveTargetDigest) {
+      if (inst) await this.disconnect(connector.id, spaceId);
       this.opts.kernel.cancelEffect(effectId);
-      throw new McpPortError("ConnectorNotConnected", `Connector '${connector.id}' disconnected before dispatch`, 409);
+      throw new McpPortError("ConnectorNotConnected", `Connector '${connector.id}' disconnected or config drifted before dispatch`, 409);
     }
 
     let formatted = { content: null as unknown, resultSha256: sha256Hex("") };
@@ -329,6 +340,20 @@ export class McpConnectorManager {
     for (const [k] of [...this.oauthProviders.entries()]) if (k.startsWith(`${connectorId}::`)) this.oauthProviders.delete(k);
     for (const inst of matching) await this.disconnect(inst.connectorId, inst.spaceId);
     return matching.length;
+  }
+
+  invalidateCredentialsForConnector(connectorId: string, spaceIds: readonly string[]): void {
+    const seenSpaces = new Set<string>(spaceIds);
+    for (const [k, provider] of [...this.oauthProviders.entries()]) {
+      if (k.startsWith(`${connectorId}::`)) {
+        seenSpaces.add(provider.spaceId);
+        provider.invalidateCredentials("all");
+        this.oauthProviders.delete(k);
+      }
+    }
+    for (const spaceId of seenSpaces) {
+      revokeMcpOAuthSpaceSecrets(this.opts.vault, connectorId, spaceId, this.opts.onVaultChange);
+    }
   }
 
   async closeAll(): Promise<void> {

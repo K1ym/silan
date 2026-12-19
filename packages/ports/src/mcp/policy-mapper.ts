@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { BotCapPreset, EffectClassContract, McpToolPolicy, McpTrustTier } from "../../../contracts/src/index.ts";
+import type { BotCapPreset, EffectClassContract, McpToolPolicy, McpTransport, McpTrustTier } from "../../../contracts/src/index.ts";
 
 export interface McpToolAnnotationsHint {
   readOnlyHint?: boolean;
@@ -18,23 +18,24 @@ export interface McpPolicyDecision {
 /**
  * Untrusted `ToolAnnotations` + `trustTier` -> fail-closed Ring-0 `EffectClass` mapper (`<= 100 LOC` glue).
  * - Any tool lacking explicit `readOnlyHint === true && destructiveHint !== true` defaults strictly to `irreversible`.
- * - `third_party` connectors are ALWAYS bounded by `capCeiling.allowExternalEgress` and fail closed under `confirm_writes`
- *   unless explicitly allowlisted in `allowedTools`.
+ * - ALL `streamable_http` calls (regardless of `trustTier`) and all `third_party` connectors are ALWAYS bounded by
+ *   `capCeiling.allowExternalEgress`; `third_party` fails closed under `confirm_writes` unless in `allowedTools`.
  */
 export function classifyMcpToolCall(params: {
   toolName: string;
   annotations?: McpToolAnnotationsHint;
+  transport?: McpTransport;
   trustTier: McpTrustTier;
   toolPolicy: McpToolPolicy;
   allowedTools: readonly string[];
   capCeiling?: BotCapPreset;
 }): McpPolicyDecision {
-  const { toolName, annotations, trustTier, toolPolicy, allowedTools, capCeiling } = params;
+  const { toolName, annotations, transport, trustTier, toolPolicy, allowedTools, capCeiling } = params;
   const inAllowlist = allowedTools.includes(toolName);
   if (toolPolicy === "allowlist" && !inAllowlist) {
     return { allowed: false, effectClass: "irreversible", requires2PC: true, reason: "ToolNotInAllowlist" };
   }
-  if (trustTier === "third_party" && capCeiling && !capCeiling.allowExternalEgress) {
+  if (capCeiling && !capCeiling.allowExternalEgress && (transport === "streamable_http" || trustTier === "third_party")) {
     return { allowed: false, effectClass: "irreversible", requires2PC: true, reason: "CapCeilingDenied:allowExternalEgress" };
   }
   const declaredReadOnly = annotations?.readOnlyHint === true && annotations?.destructiveHint !== true;

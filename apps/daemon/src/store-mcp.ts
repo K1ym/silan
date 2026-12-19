@@ -161,6 +161,14 @@ export class McpConnectorStore {
     return this.h.runInTx(() => {
       const existing = this.h.db.prepare(`SELECT * FROM mcp_connectors WHERE id = ?`).get(id) as McpConnectorRow | undefined;
       if (!existing) return { result: undefined, events: [] };
+      const nextCommand = input.command === undefined ? existing.command : input.command;
+      const nextEndpointUrl = input.endpointUrl === undefined ? existing.endpoint_url : input.endpointUrl;
+      if (existing.transport === "stdio" && !nextCommand) {
+        throw new Error("ValidationError: stdio transport requires non-null command");
+      }
+      if (existing.transport === "streamable_http" && !nextEndpointUrl) {
+        throw new Error("ValidationError: streamable_http transport requires non-null endpointUrl");
+      }
       const now = this.h.nowMs();
       this.h.db
         .prepare(
@@ -173,9 +181,9 @@ export class McpConnectorStore {
         .run(
           input.label ?? existing.label,
           input.description === undefined ? existing.description : input.description,
-          input.command === undefined ? existing.command : input.command,
+          nextCommand,
           input.args ? JSON.stringify(input.args) : existing.args_json,
-          input.endpointUrl === undefined ? existing.endpoint_url : input.endpointUrl,
+          nextEndpointUrl,
           input.oauthConfig === undefined ? existing.oauth_config_json : input.oauthConfig ? JSON.stringify(input.oauthConfig) : null,
           input.envSecretRefs ? JSON.stringify(input.envSecretRefs) : existing.env_secret_refs_json,
           input.allowedSpaceIds ? JSON.stringify([...new Set(input.allowedSpaceIds)]) : existing.allowed_space_ids_json,

@@ -27,12 +27,18 @@ export class McpPortError extends Error {
 }
 
 export function computeConnectorTargetDigest(connector: McpConnectorConfig): string {
+  const sortedEnvRefs: Record<string, string> = {};
+  for (const k of Object.keys(connector.envSecretRefs).sort()) {
+    sortedEnvRefs[k] = connector.envSecretRefs[k];
+  }
   return sha256Hex(
     JSON.stringify({
       transport: connector.transport,
       command: connector.command,
       args: connector.args,
       endpointUrl: connector.endpointUrl,
+      envSecretRefs: sortedEnvRefs,
+      oauthConfig: connector.oauthConfig,
     }),
   );
 }

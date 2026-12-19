@@ -21,6 +21,7 @@ export interface BrowserRiskInput {
   formMethod?: string;
   pageOrigin?: string;
   isFormSubmit?: boolean;
+  inForm?: boolean;
   downloadFilename?: string;
   key?: string;
   submit?: boolean;
@@ -33,6 +34,7 @@ export function classifyBrowserAction(input: BrowserRiskInput): { risk: BrowserA
   if (input.downloadFilename && EXEC_EXT_RX.test(input.downloadFilename)) return { risk: "irreversible", reason: "executable_download" };
   const typeLow = (input.targetType ?? "").toLowerCase();
   const acLow = (input.targetAutocomplete ?? "").toLowerCase();
+  const roleLow = (input.targetRole ?? "").toLowerCase();
   const fieldHint = `${input.targetFieldName ?? ""} ${input.targetName ?? ""}`;
   if (typeLow === "password" || SENSITIVE_AC_RX.test(acLow) || SENSITIVE_FIELD_RX.test(fieldHint)) {
     return { risk: "irreversible", reason: "sensitive_credential_or_consent_field" };
@@ -44,10 +46,19 @@ export function classifyBrowserAction(input: BrowserRiskInput): { risk: BrowserA
       }
     } catch { /* ignore malformed formAction */ }
   }
-  const isEnterSubmit = input.action === "press_key" && (input.key ?? "").toLowerCase() === "enter" && input.isFormSubmit;
-  if (input.action === "click" || input.submit === true || isEnterSubmit) {
-    if (typeLow === "submit" || input.isFormSubmit || input.submit === true) return { risk: "irreversible", reason: "form_submit_trigger" };
-    if (IRREVERSIBLE_LABEL_RX.test(`${input.targetName ?? ""} ${input.targetRole ?? ""}`)) return { risk: "irreversible", reason: "last_inch_irreversible_control" };
+  const keyLow = (input.key ?? "").toLowerCase();
+  const isEnterKey = keyLow === "enter" || keyLow === "numpadenter";
+  const isSpaceKey = keyLow === " " || keyLow === "space" || keyLow === "spacebar";
+  const isActivatableControl = roleLow === "button" || roleLow === "link" || typeLow === "submit" || typeLow === "button" || input.isFormSubmit === true;
+  const implicitFormSubmit = input.action === "press_key" && isEnterKey && (input.isFormSubmit === true || input.inForm === true);
+  const keyActivatesControl = input.action === "press_key" && (isEnterKey || isSpaceKey) && isActivatableControl;
+  if (input.action === "click" || input.submit === true || implicitFormSubmit || keyActivatesControl) {
+    if (typeLow === "submit" || input.isFormSubmit || input.submit === true || implicitFormSubmit) {
+      return { risk: "irreversible", reason: "form_submit_trigger" };
+    }
+    if (IRREVERSIBLE_LABEL_RX.test(`${input.targetName ?? ""} ${input.targetRole ?? ""}`)) {
+      return { risk: "irreversible", reason: "last_inch_irreversible_control" };
+    }
   }
   return { risk: "reversible", reason: `reversible_action:${input.action}` };
 }

@@ -3,28 +3,12 @@ import {
   BrowserActionBodySchema,
   BrowserDispatchBodySchema,
   BrowserSessionCreateBodySchema,
-  type BotCapPreset,
 } from "../../../packages/contracts/src/index.ts";
-import { BrowserPortError, SsrfBlockedError } from "../../../packages/ports/src/index.ts";
-import { parseJsonBody, resolveAuthorizedSpaceId } from "./route-helpers.ts";
+import { assertValidLocalAllowlist, BrowserPortError, SsrfBlockedError } from "../../../packages/ports/src/index.ts";
+import { isUnrestrictedHuman, parseJsonBody, resolveAuthorizedSpaceId } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
-
-function resolveSpaceCapCeiling(deps: DaemonRouterDeps, spaceId: string, botId?: string, override?: BotCapPreset): BotCapPreset | undefined {
-  if (!botId) return override;
-  const binding = deps.store.bots.listSpaceBots(spaceId).find((b) => b.botId === botId);
-  const bot = deps.store.bots.getBot(botId);
-  const base = binding?.capCeiling ?? bot?.capPreset;
-  if (!base) return override;
-  if (!override) return base;
-  return {
-    allowedRights: base.allowedRights.filter((r) => override.allowedRights.includes(r)),
-    allowFileWrite: base.allowFileWrite && override.allowFileWrite,
-    allowBrowser: base.allowBrowser && override.allowBrowser,
-    allowExternalEgress: base.allowExternalEgress && override.allowExternalEgress,
-    maxSpendUsdPerTurn: Math.min(base.maxSpendUsdPerTurn, override.maxSpendUsdPerTurn),
-  };
-}
+import { resolveVerifiedSpaceBotCapCeiling } from "./wavec2-bootstrap.ts";
 
 function mapBrowserError(err: unknown): { status: 400 | 403 | 404 | 409 | 500; body: { error: string; message?: string } } {
   if (err instanceof SsrfBlockedError) {
@@ -65,14 +49,24 @@ export function registerBrowserRoutes(
 
     const parsed = await parseJsonBody(c.req.raw, BrowserSessionCreateBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-    if (parsed.data.localAllowlist.length > 0 && !auth.isHuman) {
-      return c.json({ error: "SovereignGateDenied: local preview allowlist requires human authority" }, 403);
-    }
-    if (parsed.data.botId) {
-      const cap = resolveSpaceCapCeiling(deps, spaceId, parsed.data.botId);
-      if (cap && !cap.allowBrowser) {
-        return c.json({ error: "CapCeilingDenied: bot does not have allowBrowser permission" }, 403);
+    if (parsed.data.localAllowlist.length > 0) {
+      if (!isUnrestrictedHuman(auth)) {
+        return c.json({ error: "SovereignGateDenied: local preview allowlist requires unrestricted human authority" }, 403);
       }
+      try {
+        assertValidLocalAllowlist(parsed.data.localAllowlist, {
+          daemonHost: deps.daemonHost,
+          daemonPort: deps.getDaemonPort(),
+        });
+      } catch (err) {
+        const mapped = mapBrowserError(err);
+        return c.json(mapped.body, mapped.status);
+      }
+    }
+    const capRes = resolveVerifiedSpaceBotCapCeiling(deps, auth, spaceId, parsed.data.botId);
+    if (!capRes.ok) return c.json({ error: capRes.error }, capRes.status);
+    if (capRes.capCeiling && !capRes.capCeiling.allowBrowser) {
+      return c.json({ error: "CapCeilingDenied: bot does not have allowBrowser permission" }, 403);
     }
 
     try {
@@ -105,13 +99,15 @@ export function registerBrowserRoutes(
 
     const parsed = await parseJsonBody(c.req.raw, BrowserActionBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-    const capCeiling = resolveSpaceCapCeiling(deps, spaceId, parsed.data.botId, parsed.data.capCeiling);
+    const capRes = resolveVerifiedSpaceBotCapCeiling(deps, auth, spaceId, parsed.data.botId, parsed.data.capCeiling);
+    if (!capRes.ok) return c.json({ error: capRes.error }, capRes.status);
     try {
       const result = await deps.browserPort.executeAction({
         spaceId: space.id,
         compartmentId: space.compartmentId,
         body: parsed.data,
-        capCeiling,
+        capCeiling: capRes.capCeiling,
+        mountedFolders: space.mountedFolders,
       });
       return c.json(result, result.staged ? 202 : 200);
     } catch (err) {
@@ -145,6 +141,7 @@ export function registerBrowserRoutes(
         compartmentId: space.compartmentId,
         effectId: parsed.data.effectId,
         sessionId: parsed.data.sessionId,
+        mountedFolders: space.mountedFolders,
       });
       return c.json(result);
     } catch (err) {
@@ -158,6 +155,11 @@ export function registerBrowserRoutes(
     const spaceId = c.req.param("id");
     const scope = resolveAuthorizedSpaceId(auth, spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
+    const space = deps.store.getSpace(spaceId);
+    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    if (isSpaceCompartmentShredded(deps, space)) {
+      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+    }
     const sessionId = c.req.param("sessionId");
     const diag = deps.browserPort.getSessionDiagnostics(sessionId, spaceId);
     if (!diag) return c.json({ error: "BrowserSessionNotFound" }, 404);
