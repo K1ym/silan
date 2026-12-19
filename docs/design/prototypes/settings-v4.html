@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Silan v0.4 · 设置中心易用性交互原型（v2）</title>
+  <title>Silan v0.4 · 浮动设置弹窗交互原型（v3）</title>
   <style>
     @font-face {
       font-family: "Outfit";
@@ -33,107 +33,93 @@
       --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
       --page: #ffffff;
-      --canvas: #fbfbfb;
+      --canvas: #fafafa;
+      --rail: #fbfbfb;
       --surface: #ffffff;
       --inset: #f4f4f6;
-      --field: #f5f5f6;
-      --hover: rgba(17, 17, 19, 0.042);
-      --hover-2: rgba(17, 17, 19, 0.074);
+      --hover: rgba(17, 17, 19, 0.04);
+      --hover-2: rgba(17, 17, 19, 0.072);
 
       --ink: #111113;
-      --ink-2: #4a4a50;
-      --ink-3: #616169;
-      --ink-4: #767680;
+      --ink-2: #4a4a52;
+      --ink-3: #6c6c75;
+      --ink-4: #8e8e98;
 
-      --line: #e9e9ee;
-      --line-strong: #d6d6de;
-      --line-soft: #f1f1f5;
+      --line: #e9e9ef;
+      --line-strong: #d8d8e0;
+      --line-subtle: #f1f1f5;
 
       /* Single signature brand color: Forget-Me-Not Cobalt */
       --accent: #2f5fa8;
       --accent-ink: #254c88;
-      --accent-tint: rgba(47, 95, 168, 0.085);
-      --accent-line: rgba(47, 95, 168, 0.34);
+      --accent-tint: rgba(47, 95, 168, 0.08);
+      --accent-line: rgba(47, 95, 168, 0.36);
 
       /* Restrained mineral status hues */
       --ochre: #c8963e;
-      --ochre-ink: #745002;
-      --ochre-tint: rgba(200, 150, 62, 0.11);
-      --ochre-line: rgba(200, 150, 62, 0.36);
-
+      --ochre-ink: #8a5f08;
       --moss: #437746;
-      --moss-tint: rgba(67, 119, 70, 0.10);
-
       --brick: #ab4235;
-      --brick-tint: rgba(171, 66, 53, 0.085);
+      --brick-tint: rgba(171, 66, 53, 0.07);
       --brick-line: rgba(171, 66, 53, 0.28);
 
-      --card-subtle: #fcfcfd;
-      --glass-fill: rgba(255, 255, 255, 0.84);
-      --glass-blur: 9px;
-      --scrim: rgba(17, 17, 19, 0.28);
+      --scrim: rgba(14, 14, 15, 0.28);
+      --scrim-blur: 3px;
+      --dialog-shadow: 0 24px 64px -12px rgba(17, 17, 19, 0.22), 0 4px 16px rgba(17, 17, 19, 0.07);
 
-      --r-badge: 4px;
-      --r-control: 6px;
+      --r-control: 7px;
       --r-row: 8px;
-      --r-card: 12px;
+      --r-dialog: 16px;
 
-      --dur-fast: 150ms;
-      --dur-base: 210ms;
+      --dur-fast: 140ms;
+      --dur-base: 200ms;
       --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
     }
 
-    html.dark {
+    html.dark,
+    html[data-theme="dark"] {
       color-scheme: dark;
       --page: #0e0e0f;
-      --canvas: #121214;
-      --surface: #18181b;
-      --inset: #151519;
-      --field: #202025;
-      --hover: rgba(255, 255, 255, 0.055);
-      --hover-2: rgba(255, 255, 255, 0.095);
+      --canvas: #131315;
+      --rail: #141416;
+      --surface: #19191c;
+      --inset: #222227;
+      --hover: rgba(255, 255, 255, 0.052);
+      --hover-2: rgba(255, 255, 255, 0.09);
 
       --ink: #f4f4f5;
-      --ink-2: #b0b0ba;
-      --ink-3: #8f8f9a;
-      --ink-4: #767682;
+      --ink-2: #b4b4be;
+      --ink-3: #8c8c96;
+      --ink-4: #6d6d78;
 
       --line: rgba(255, 255, 255, 0.085);
-      --line-strong: rgba(255, 255, 255, 0.16);
-      --line-soft: rgba(255, 255, 255, 0.05);
+      --line-strong: rgba(255, 255, 255, 0.15);
+      --line-subtle: rgba(255, 255, 255, 0.06);
 
       --accent: #76b4fa;
       --accent-ink: #93c5fd;
       --accent-tint: rgba(118, 180, 250, 0.13);
-      --accent-line: rgba(118, 180, 250, 0.36);
+      --accent-line: rgba(118, 180, 250, 0.38);
 
       --ochre: #e2b66d;
       --ochre-ink: #e2b66d;
-      --ochre-tint: rgba(226, 182, 109, 0.12);
-      --ochre-line: rgba(226, 182, 109, 0.32);
-
       --moss: #72b676;
-      --moss-tint: rgba(114, 182, 118, 0.13);
-
       --brick: #df7a6e;
-      --brick-tint: rgba(223, 122, 110, 0.12);
+      --brick-tint: rgba(223, 122, 110, 0.11);
       --brick-line: rgba(223, 122, 110, 0.30);
 
-      --card-subtle: #141417;
-      --glass-fill: rgba(24, 24, 27, 0.86);
       --scrim: rgba(0, 0, 0, 0.56);
+      --dialog-shadow: 0 28px 72px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.06);
     }
 
     html[data-perf-mode="smooth"] {
-      --glass-blur: 0px;
-      --glass-fill: var(--surface);
-      --dur-fast: 50ms;
-      --dur-base: 80ms;
+      --scrim-blur: 0px;
+      --dur-fast: 40ms;
+      --dur-base: 60ms;
     }
-    html[data-perf-mode="smooth"] .fluency-glass-bar {
+    html[data-perf-mode="smooth"] .settings-overlay {
       backdrop-filter: none;
       -webkit-backdrop-filter: none;
-      background: var(--surface);
     }
 
     html[data-reduced-motion="true"] *,
@@ -154,7 +140,7 @@
       color: var(--ink);
       font-family: var(--font-sans);
       font-size: 14px;
-      line-height: 1.56;
+      line-height: 1.54;
       -webkit-font-smoothing: antialiased;
       font-variant-numeric: tabular-nums;
     }
@@ -167,72 +153,64 @@
     }
     .mono, code, kbd { font-family: var(--font-mono); font-weight: 400 !important; }
 
-    /* ── Prototype Review Strip ── */
+    /* ── Ultra-Quiet Prototype Evaluation Strip (strictly outside product modal) ── */
     .proto-bar {
-      height: 40px;
-      background: var(--canvas);
-      border-bottom: 1px solid var(--line);
+      height: 32px;
+      background: var(--page);
+      border-bottom: 1px solid var(--line-subtle);
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 0 12px;
+      padding: 0 14px;
       flex-shrink: 0;
-      z-index: 40;
+      z-index: 60;
       min-width: 0;
     }
     .proto-left, .proto-right {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       min-width: 0;
     }
     .proto-tag {
       font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--ink-3);
+      font-size: 10.5px;
+      color: var(--ink-4);
       white-space: nowrap;
+      margin-right: 4px;
     }
-    .proto-pill {
+    .proto-sep {
+      width: 1px;
+      height: 12px;
+      background: var(--line);
+      margin: 0 3px;
+      flex-shrink: 0;
+    }
+    .proto-btn {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 5px;
       font-size: 11.5px;
       color: var(--ink-3);
-      background: var(--inset);
-      border: 1px solid var(--line-soft);
-      border-radius: 5px;
-      padding: 2px 8px;
       white-space: nowrap;
+      transition: background var(--dur-fast), color var(--dur-fast);
     }
+    .proto-btn:hover { color: var(--ink); background: var(--hover); }
+    .proto-btn.active { background: var(--inset); color: var(--ink); font-weight: 500; }
 
-    .seg {
-      display: inline-flex;
-      align-items: center;
-      background: var(--inset);
-      border: 1px solid var(--line-soft);
-      border-radius: 7px;
-      padding: 2px;
-      gap: 1px;
-    }
-    .seg-btn {
-      height: 24px;
-      padding: 0 8px;
+    .proto-select {
+      height: 22px;
+      padding: 0 6px;
       border-radius: 5px;
-      font-size: 12px;
-      font-weight: 500;
+      border: 1px solid var(--line);
+      background: var(--page);
+      font-size: 11px;
       color: var(--ink-3);
-      white-space: nowrap;
-      transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
-    }
-    .seg-btn:hover { color: var(--ink); }
-    .seg-btn.active {
-      background: var(--surface);
-      color: var(--ink);
-      box-shadow: 0 1px 2px rgba(17, 17, 19, 0.08), 0 0 0 1px var(--line);
-    }
-    html.dark .seg-btn.active {
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px var(--line-strong);
+      cursor: pointer;
     }
 
-    /* ── Fixed-height Stage (780px, zero viewport-height units) ── */
+    /* ── Fixed-height Stage (780px, zero vh units) ── */
     .stage-root {
       display: flex;
       flex-direction: column;
@@ -253,54 +231,215 @@
       background: var(--inset);
       padding: 12px 0;
     }
-    .settings-shell {
+
+    .app-stage {
+      position: relative;
       display: flex;
       width: 100%;
       height: 100%;
       min-width: 0;
       min-height: 0;
       background: var(--page);
-      position: relative;
       overflow: hidden;
     }
-    .viewport-host.frame-mobile .settings-shell {
+    .viewport-host.frame-mobile .app-stage {
       width: 390px;
       max-width: 100%;
       border-radius: 22px;
       border: 1px solid var(--line-strong);
-      box-shadow: 0 22px 54px -16px rgba(17, 17, 19, 0.18);
+      box-shadow: 0 20px 50px -16px rgba(17, 17, 19, 0.16);
     }
 
-    /* ── Left Navigation (Desktop) ── */
-    .settings-nav {
-      width: 224px;
+    /* ── Serene Background Silan Workspace (visible behind translucent scrim & when modal closes) ── */
+    .bg-sidebar {
+      width: 220px;
       flex-shrink: 0;
       background: var(--canvas);
-      border-right: 1px solid var(--line-soft);
+      border-right: 1px solid var(--line-subtle);
       display: flex;
       flex-direction: column;
-      padding: 12px 9px;
-      gap: 4px;
+      min-height: 0;
     }
-    .nav-brand {
+    .bg-sidebar-head {
+      height: 46px;
+      padding: 0 12px;
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 4px 10px 14px;
+      flex-shrink: 0;
     }
-    .nav-brand-title {
+    .bg-wordmark {
       font-family: var(--font-display);
-      font-size: 16px;
-      font-weight: 400;
+      font-size: 15.5px;
       color: var(--ink);
     }
-    .nav-brand-sub {
-      font-size: 12px;
-      color: var(--ink-3);
-      margin-left: auto;
+    .bg-sidebar-nav {
+      flex: 1;
+      padding: 6px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      overflow: hidden;
     }
-    .cat-btn {
-      height: 35px;
+    .bg-nav-group { display: flex; flex-direction: column; gap: 1px; }
+    .bg-nav-label {
+      padding: 0 10px 4px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-4);
+    }
+    .bg-nav-item {
+      height: 31px;
+      padding: 0 10px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--ink-2);
+      width: 100%;
+      text-align: left;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .bg-nav-item:hover { background: var(--hover); color: var(--ink); }
+    .bg-nav-item.active { background: var(--hover-2); color: var(--ink); font-weight: 500; }
+    .bg-space-mark {
+      width: 17px;
+      height: 17px;
+      border-radius: 4px;
+      background: var(--inset);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      color: var(--ink-3);
+    }
+    .bg-nav-item.active .bg-space-mark { background: var(--ink); color: var(--page); }
+    .bg-sidebar-foot {
+      border-top: 1px solid var(--line-subtle);
+      padding: 8px;
+    }
+
+    .bg-workspace {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--page);
+      position: relative;
+      overflow: hidden;
+    }
+    .bg-topbar {
+      height: 44px;
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .bg-mobile-open-btn { display: none; }
+    .bg-home {
+      width: 100%;
+      max-width: 660px;
+      margin: 0 auto;
+      padding: 52px 28px 40px;
+    }
+    .bg-h1 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 27px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+    .bg-whisper {
+      margin-top: 9px;
+      font-size: 13px;
+      color: var(--ink-3);
+    }
+    .bg-composer {
+      margin-top: 30px;
+      border: 1px solid var(--line-strong);
+      border-radius: 16px;
+      background: var(--surface);
+      padding: 14px 16px 12px;
+      min-height: 92px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      color: var(--ink-4);
+      font-size: 14px;
+    }
+    .bg-list {
+      margin-top: 38px;
+      border-top: 1px solid var(--line-subtle);
+    }
+    .bg-list-row {
+      padding: 13px 2px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    /* ── Translucent Scrim & Centered Floating Settings Modal ── */
+    .settings-overlay {
+      position: absolute;
+      inset: 0;
+      background: var(--scrim);
+      backdrop-filter: blur(var(--scrim-blur));
+      -webkit-backdrop-filter: blur(var(--scrim-blur));
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 40;
+      animation: fadeIn var(--dur-fast) ease;
+    }
+    .settings-overlay.open { display: flex; }
+
+    .settings-dialog {
+      width: min(780px, 100%);
+      height: min(600px, 100%);
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-dialog);
+      box-shadow: var(--dialog-shadow);
+      display: flex;
+      overflow: hidden;
+      min-width: 0;
+      min-height: 0;
+      animation: dialogIn var(--dur-base) var(--ease-out);
+    }
+
+    /* Left Rail (188px desktop, ultra-clean) */
+    .dialog-rail {
+      width: 188px;
+      flex-shrink: 0;
+      background: var(--rail);
+      border-right: 1px solid var(--line-subtle);
+      padding: 14px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .rail-head {
+      height: 30px;
+      padding: 0 8px;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .rail-title {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .rail-item {
+      height: 33px;
       padding: 0 10px;
       border-radius: var(--r-row);
       display: flex;
@@ -312,44 +451,36 @@
       width: 100%;
       transition: background var(--dur-fast), color var(--dur-fast);
     }
-    .cat-btn:hover { background: var(--hover); color: var(--ink); }
-    .cat-btn.active { background: var(--hover-2); color: var(--ink); font-weight: 500; }
-    .cat-btn.active .silan-ui-duotone { opacity: 0.18; }
-    .cat-btn.active .cat-icon { color: var(--accent); }
-    .cat-icon { color: var(--ink-3); display: inline-flex; flex-shrink: 0; }
-
-    .nav-host-foot {
-      margin-top: auto;
-      padding: 10px 10px 4px;
-      border-top: 1px solid var(--line-soft);
-      display: flex;
-      flex-direction: column;
-      gap: 3px;
+    .rail-item:hover { background: var(--hover); color: var(--ink); }
+    .rail-item.active {
+      background: var(--hover-2);
+      color: var(--ink);
+      font-weight: 500;
     }
-    .host-status-row {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      color: var(--ink-2);
-    }
-    .dot-moss { width: 7px; height: 7px; border-radius: 50%; background: var(--moss); flex-shrink: 0; }
+    .rail-item svg { color: var(--ink-3); flex-shrink: 0; }
+    .rail-item.active svg { color: var(--ink); }
 
-    /* Mobile Segmented Bar */
-    .mobile-seg-bar {
+    /* Mobile Sheet Header & Compact Pill Tabs */
+    .mobile-sheet-head {
       display: none;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px 8px;
       flex-shrink: 0;
-      border-bottom: 1px solid var(--line-soft);
-      background: var(--canvas);
-      padding: 9px 12px;
+    }
+    .mobile-tabs {
+      display: none;
       gap: 6px;
+      padding: 0 14px 10px;
+      border-bottom: 1px solid var(--line-subtle);
       overflow-x: auto;
       scrollbar-width: none;
+      flex-shrink: 0;
     }
-    .mobile-seg-bar::-webkit-scrollbar { display: none; }
-    .m-tab-pill {
-      height: 29px;
-      padding: 0 10px;
+    .mobile-tabs::-webkit-scrollbar { display: none; }
+    .mobile-pill {
+      height: 28px;
+      padding: 0 11px;
       border-radius: 999px;
       font-size: 12px;
       color: var(--ink-2);
@@ -357,225 +488,168 @@
       white-space: nowrap;
       flex-shrink: 0;
     }
-    .m-tab-pill.active { background: var(--ink); color: var(--page); font-weight: 500; }
+    .mobile-pill.active {
+      background: var(--ink);
+      color: var(--page);
+      font-weight: 500;
+    }
 
-    /* ── Main Content Area ── */
-    .settings-main {
+    /* Right Content Pane (Pure Single-Column Hairline Rows) */
+    .dialog-pane {
       flex: 1;
       min-width: 0;
       min-height: 0;
       display: flex;
       flex-direction: column;
-      overflow: hidden;
-      background: var(--page);
+      background: var(--surface);
     }
-    .settings-scroll {
-      flex: 1;
-      min-height: 0;
-      overflow-y: auto;
-      padding: 32px 32px 64px;
-    }
-    .settings-col {
-      width: 100%;
-      max-width: 664px;
-      margin: 0 auto;
+    .pane-header {
+      height: 52px;
+      padding: 0 22px 0 24px;
+      border-bottom: 1px solid var(--line-subtle);
       display: flex;
-      flex-direction: column;
-      gap: 24px;
-      animation: fadeUp var(--dur-base) var(--ease-out);
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
     }
-
-    @keyframes fadeUp {
-      from { opacity: 0; transform: translateY(4px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    .page-head h1 {
+    .pane-title {
       margin: 0;
-      font-family: var(--font-display);
-      font-size: 24px;
-      font-weight: 500;
-      letter-spacing: -0.012em;
-      color: var(--ink);
-    }
-    .page-head p {
-      margin: 5px 0 0;
-      font-size: 13.5px;
-      color: var(--ink-3);
-      line-height: 1.6;
-    }
-
-    .group-label {
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--ink-3);
-      margin-bottom: 8px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-
-    /* Cards & Rows */
-    .card {
-      background: var(--card-subtle);
-      border: 1px solid var(--line);
-      border-radius: var(--r-card);
-      overflow: hidden;
-    }
-    .card-padded {
-      background: var(--card-subtle);
-      border: 1px solid var(--line);
-      border-radius: var(--r-card);
-      padding: 16px;
-    }
-    .card-danger {
-      background: var(--brick-tint);
-      border: 1px solid var(--brick-line);
-      border-radius: var(--r-card);
-      padding: 16px;
-    }
-
-    .row-item {
-      padding: 13px 16px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      border-bottom: 1px solid var(--line-soft);
-    }
-    .row-item:last-child { border-bottom: 0; }
-    .row-info { min-width: 0; flex: 1; }
-    .row-title {
-      font-size: 13.5px;
+      font-size: 15px;
       font-weight: 500;
       color: var(--ink);
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      flex-wrap: wrap;
+      letter-spacing: -0.01em;
     }
-    .row-desc {
-      margin-top: 2px;
-      font-size: 12.5px;
-      color: var(--ink-3);
-      line-height: 1.5;
-    }
-
-    /* ── Provider Preset Grid (7 Popular Cloud + Local Presets) ── */
-    .preset-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
-      gap: 8px;
-    }
-    .preset-card {
-      background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: var(--r-card);
-      padding: 11px 12px;
-      text-align: left;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      transition: border-color var(--dur-fast), background var(--dur-fast), box-shadow var(--dur-fast);
-    }
-    .preset-card:hover { border-color: var(--line-strong); background: var(--hover); }
-    .preset-card.selected {
-      border-color: var(--accent);
-      background: var(--accent-tint);
-      box-shadow: 0 0 0 1px var(--accent-line);
-    }
-    .preset-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-    }
-    .preset-name { font-size: 13px; font-weight: 500; color: var(--ink); }
-    .preset-desc { font-size: 11.5px; color: var(--ink-3); line-height: 1.42; }
-
-    /* Badges */
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      padding: 1px 6px;
-      border-radius: var(--r-badge);
-      font-size: 11px;
-      font-weight: 500;
-      white-space: nowrap;
-    }
-    .badge-moss { background: var(--moss-tint); color: var(--moss); }
-    .badge-ochre { background: var(--ochre-tint); color: var(--ochre-ink); }
-    .badge-accent { background: var(--accent-tint); color: var(--accent-ink); }
-    .badge-neutral { background: var(--inset); color: var(--ink-3); }
-    .badge-brick { background: var(--brick-tint); color: var(--brick); }
-
-    /* Local Discovery List (Ollama / LM Studio) */
-    .local-model-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 9px 11px;
-      border-radius: var(--r-row);
-      border: 1px solid var(--line);
-      background: var(--surface);
-      flex-wrap: wrap;
-    }
-    .local-model-check {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      min-width: 0;
-      flex: 1;
-      text-align: left;
-    }
-    .check-sq {
-      width: 16px;
-      height: 16px;
-      border-radius: 4px;
-      border: 1.5px solid var(--line-strong);
+    .close-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: var(--r-control);
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      flex-shrink: 0;
+      color: var(--ink-3);
+      transition: background var(--dur-fast), color var(--dur-fast);
     }
-    .check-sq.checked {
-      background: var(--ink);
-      border-color: var(--ink);
-      color: var(--page);
+    .close-btn:hover { background: var(--hover); color: var(--ink); }
+
+    .pane-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 4px 24px 28px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--line-strong) transparent;
     }
-    html.dark .check-sq.checked {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #0e0e0f;
+    .pane-body::-webkit-scrollbar { width: 6px; }
+    .pane-body::-webkit-scrollbar-track { background: transparent; }
+    .pane-body::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 999px; }
+
+    /* ── Pure Single-Column Hairline Setting Rows (ChatGPT / macOS / Linear Craft) ── */
+    .section-cap {
+      padding: 20px 0 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-4);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .section-cap.danger-cap {
+      margin-top: 22px;
+      padding-top: 18px;
+      border-top: 1px solid var(--line-subtle);
+      color: var(--brick);
     }
 
-    /* Collapsible Advanced Disclosure */
-    .adv-toggle {
-      margin-top: 12px;
-      padding: 6px 0;
+    .s-row {
+      padding: 14px 0;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-width: 0;
+    }
+    .s-row.no-border { border-bottom: 0; }
+    .s-row-info { min-width: 0; flex: 1; }
+    .s-row-title {
+      font-size: 14px;
+      font-weight: 450;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .s-row-desc {
+      margin-top: 2px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+      line-height: 1.48;
+    }
+    .s-row-control {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+    .dot-moss { background: var(--moss); }
+    .dot-ochre { background: var(--ochre); }
+    .dot-muted { background: var(--line-strong); }
+
+    .status-whisper {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--ink-3);
+    }
+    .status-whisper.ok { color: var(--moss); }
+    .status-whisper.warn { color: var(--ochre-ink); }
+    .status-whisper.err { color: var(--brick); }
+
+    /* Inline Disclosure Panel (inside provider row / backup / add key) */
+    .inline-disclosure {
+      margin: 0 0 12px;
+      padding: 13px 14px;
+      border-radius: 10px;
+      background: var(--canvas);
+      border: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      animation: fadeIn var(--dur-fast) ease;
+    }
+
+    .disclosure-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .adv-link {
       font-size: 12px;
       color: var(--ink-3);
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
+      align-self: flex-start;
+      padding: 2px 0;
     }
-    .adv-toggle:hover { color: var(--ink); }
-    .adv-panel {
-      margin-top: 8px;
-      padding: 12px;
-      border-radius: var(--r-row);
-      border: 1px solid var(--line);
-      background: var(--surface);
+    .adv-link:hover { color: var(--ink); }
+
+    .adv-fields {
+      padding-top: 8px;
+      border-top: 1px solid var(--line-subtle);
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 9px;
     }
 
-    /* Forms & Controls */
     .field-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -583,58 +657,95 @@
     }
     .field-label {
       display: block;
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--ink-2);
+      font-size: 11.5px;
+      color: var(--ink-3);
       margin-bottom: 4px;
     }
+
+    /* Controls: Crisp, Minimalist */
     .input, .select {
-      width: 100%;
-      height: 35px;
+      height: 32px;
       padding: 0 10px;
       border-radius: var(--r-control);
       border: 1px solid var(--line-strong);
       background: var(--surface);
       font-size: 13px;
       color: var(--ink);
+      min-width: 0;
       transition: border-color var(--dur-fast);
     }
+    .input { width: 100%; }
     .input:focus, .select:focus { border-color: var(--accent); outline: none; }
-    .input[readonly] {
+    .input[readonly] { background: var(--inset); color: var(--ink-3); }
+
+    .seg {
+      display: inline-flex;
+      align-items: center;
       background: var(--inset);
+      border-radius: 8px;
+      padding: 2px;
+      gap: 1px;
+    }
+    .seg-btn {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 6px;
+      font-size: 12.5px;
       color: var(--ink-3);
-      cursor: default;
+      white-space: nowrap;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .seg-btn:hover { color: var(--ink); }
+    .seg-btn.active {
+      background: var(--surface);
+      color: var(--ink);
+      font-weight: 500;
+      box-shadow: 0 1px 2px rgba(17, 17, 19, 0.08);
+    }
+    html.dark .seg-btn.active,
+    html[data-theme="dark"] .seg-btn.active {
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
     }
 
     .btn {
-      height: 32px;
-      padding: 0 12px;
+      height: 30px;
+      padding: 0 11px;
       border-radius: var(--r-control);
       font-size: 12.5px;
       font-weight: 500;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
+      gap: 5px;
       white-space: nowrap;
-      transition: background var(--dur-fast), border-color var(--dur-fast), opacity var(--dur-fast);
+      transition: background var(--dur-fast), border-color var(--dur-fast), opacity var(--dur-fast), color var(--dur-fast);
     }
     .btn-sm { height: 27px; padding: 0 9px; font-size: 12px; }
     .btn-primary { background: var(--ink); color: var(--page); }
-    .btn-primary:hover { opacity: 0.9; }
-    .btn-primary:disabled { opacity: 0.42; cursor: not-allowed; }
-    .btn-secondary { background: var(--surface); border: 1px solid var(--line-strong); color: var(--ink); }
-    .btn-secondary:hover { background: var(--hover); }
+    .btn-primary:hover { opacity: 0.88; }
+    .btn-primary:disabled { opacity: 0.38; cursor: not-allowed; }
+    .btn-outline { background: var(--surface); border: 1px solid var(--line-strong); color: var(--ink); }
+    .btn-outline:hover { background: var(--hover); }
+    .btn-outline:disabled { opacity: 0.42; cursor: not-allowed; }
+    .btn-ghost { color: var(--ink-3); font-weight: 450; }
+    .btn-ghost:hover { background: var(--hover); color: var(--ink); }
     .btn-danger { background: var(--brick); color: #ffffff; }
     .btn-danger:disabled { opacity: 0.4; cursor: not-allowed; }
-    .btn-danger-ghost { border: 1px solid var(--brick-line); color: var(--brick); background: var(--surface); }
-    .btn-danger-ghost:hover { background: var(--brick-tint); }
-    .btn-danger-ghost:disabled { opacity: 0.45; cursor: not-allowed; background: var(--inset); color: var(--ink-4); border-color: var(--line); }
+    .btn-danger-outline { border: 1px solid var(--brick-line); color: var(--brick); background: transparent; }
+    .btn-danger-outline:hover { background: var(--brick-tint); }
+    .btn-danger-outline:disabled { opacity: 0.42; cursor: not-allowed; border-color: var(--line); color: var(--ink-4); }
 
-    /* Switch */
+    .text-link {
+      font-size: 12.5px;
+      color: var(--accent-ink);
+      transition: opacity var(--dur-fast);
+    }
+    .text-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+    /* Native-Style Toggle Switch */
     .switch {
-      width: 38px;
-      height: 22px;
+      width: 36px;
+      height: 20px;
       border-radius: 999px;
       background: var(--line-strong);
       position: relative;
@@ -646,198 +757,121 @@
       position: absolute;
       top: 2px;
       left: 2px;
-      width: 18px;
-      height: 18px;
+      width: 16px;
+      height: 16px;
       border-radius: 50%;
       background: #ffffff;
       box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
       transition: transform var(--dur-fast) var(--ease-out);
     }
     .switch[aria-checked="true"] { background: var(--ink); }
-    html.dark .switch[aria-checked="true"] { background: var(--accent); }
+    html.dark .switch[aria-checked="true"],
+    html[data-theme="dark"] .switch[aria-checked="true"] { background: var(--accent); }
     .switch[aria-checked="true"]::after { transform: translateX(16px); }
 
-    /* Status Banners (Human-readable TTFT & Error Translator) */
-    .status-banner {
-      margin-top: 12px;
-      padding: 10px 12px;
-      border-radius: var(--r-row);
-      border: 1px solid var(--line);
-      background: var(--surface);
+    /* Local model compact checklist */
+    .local-check-item {
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       justify-content: space-between;
       gap: 10px;
-      flex-wrap: wrap;
-      font-size: 12.5px;
-      line-height: 1.5;
-    }
-    .status-banner.ok { border-color: rgba(67, 119, 70, 0.30); background: var(--moss-tint); color: var(--moss); }
-    .status-banner.warn { border-color: var(--ochre-line); background: var(--ochre-tint); color: var(--ochre-ink); }
-    .status-banner.err { border-color: var(--brick-line); background: var(--brick-tint); color: var(--brick); }
-
-    /* Fluency Live Demo */
-    .choice-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-    }
-    .choice-card {
-      background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: var(--r-card);
-      padding: 13px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--line-subtle);
+      width: 100%;
       text-align: left;
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
     }
-    .choice-card:hover { border-color: var(--line-strong); }
-    .choice-card.selected { border-color: var(--accent); background: var(--accent-tint); }
-
-    .fluency-demo {
-      margin-top: 12px;
-      position: relative;
-      height: 74px;
-      border-radius: var(--r-row);
-      border: 1px solid var(--line);
-      overflow: hidden;
-      background:
-        radial-gradient(circle at 18% 50%, rgba(47, 95, 168, 0.24), transparent 46%),
-        radial-gradient(circle at 82% 44%, rgba(200, 150, 62, 0.18), transparent 44%),
-        repeating-linear-gradient(135deg, var(--inset) 0 10px, var(--page) 10px 20px);
-      display: flex;
+    .local-check-item:last-child { border-bottom: 0; }
+    .check-sq {
+      width: 15px;
+      height: 15px;
+      border-radius: 4px;
+      border: 1.5px solid var(--line-strong);
+      display: inline-flex;
       align-items: center;
       justify-content: center;
-      padding: 10px;
+      font-size: 10px;
+      flex-shrink: 0;
     }
-    .fluency-glass-bar {
-      width: 100%;
-      max-width: 440px;
-      padding: 10px 14px;
-      border-radius: 10px;
-      border: 1px solid var(--line-strong);
-      background: var(--glass-fill);
-      backdrop-filter: blur(var(--glass-blur));
-      -webkit-backdrop-filter: blur(var(--glass-blur));
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      font-size: 12.5px;
-    }
+    .check-sq.checked { background: var(--ink); border-color: var(--ink); color: var(--page); }
+    html.dark .check-sq.checked,
+    html[data-theme="dark"] .check-sq.checked { background: var(--accent); border-color: var(--accent); color: #0e0e0f; }
 
-    /* Progress & Slider */
-    .progress-track {
-      width: 100%;
-      height: 7px;
-      border-radius: 999px;
-      background: var(--inset);
-      overflow: hidden;
+    /* Inline feedback text */
+    .feedback-line {
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--ink-3);
     }
-    .progress-fill {
-      height: 100%;
-      border-radius: 999px;
-      background: var(--accent);
-      transition: width var(--dur-base) var(--ease-out);
-    }
-    .range-slider {
-      width: 100%;
+    .feedback-line.ok { color: var(--moss); }
+    .feedback-line.err { color: var(--brick); }
+
+    /* Range slider */
+    .range-inline {
+      width: 128px;
       accent-color: var(--accent);
       cursor: pointer;
     }
 
-    /* Asset Count Overview Grid */
-    .asset-grid {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 8px;
-      margin-top: 12px;
-    }
-    .asset-cell {
-      padding: 10px 12px;
-      border-radius: var(--r-row);
-      border: 1px solid var(--line);
-      background: var(--surface);
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-    .asset-num {
-      font-family: var(--font-mono);
-      font-size: 18px;
-      color: var(--ink);
-      line-height: 1.25;
-    }
-    .asset-label {
-      font-size: 12px;
-      color: var(--ink-3);
-    }
-
-    /* Pairing QR Box (100% offline SVG) */
-    .pair-qr-wrap {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      padding: 12px;
-      border-radius: var(--r-row);
-      border: 1px solid var(--line);
-      background: var(--card-subtle);
-      flex-wrap: wrap;
-    }
-    .pair-qr-box {
-      width: 96px;
-      height: 96px;
-      padding: 8px;
-      border-radius: 8px;
-      background: #ffffff;
-      border: 1px solid var(--line-strong);
-      flex-shrink: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-
     /* Keycaps */
-    .kbd-row { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .kbd-group { display: inline-flex; align-items: center; gap: 4px; }
     .keycap {
       min-width: 24px;
       height: 23px;
       padding: 0 6px;
       border-radius: 5px;
       border: 1px solid var(--line-strong);
-      background: var(--surface);
-      box-shadow: 0 1px 0 var(--line-strong);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
+      background: var(--canvas);
       font-family: var(--font-mono);
       font-size: 11px;
       color: var(--ink-2);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
     }
 
-    /* Modal */
-    .modal-backdrop {
-      position: fixed;
+    /* Nested Confirmation / Pairing Dialog */
+    .nested-backdrop {
+      position: absolute;
       inset: 0;
-      background: var(--scrim);
+      background: rgba(14, 14, 15, 0.36);
       display: none;
       align-items: center;
       justify-content: center;
       padding: 16px;
-      z-index: 80;
+      z-index: 55;
     }
-    .modal-backdrop.open { display: flex; }
-    .modal-card {
-      width: min(440px, 100%);
+    .nested-backdrop.open { display: flex; }
+    .nested-card {
+      width: min(410px, 100%);
       background: var(--surface);
       border: 1px solid var(--line-strong);
       border-radius: 14px;
       padding: 18px 20px;
-      box-shadow: 0 20px 50px rgba(17, 17, 19, 0.22);
+      box-shadow: var(--dialog-shadow);
       display: flex;
       flex-direction: column;
       gap: 12px;
+    }
+    .pair-qr-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 10px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--canvas);
+    }
+    .pair-qr-box {
+      width: 84px;
+      height: 84px;
+      padding: 6px;
+      border-radius: 8px;
+      background: #ffffff;
+      border: 1px solid var(--line);
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
 
     .toast {
@@ -853,40 +887,74 @@
       opacity: 0;
       pointer-events: none;
       transition: opacity 160ms ease, transform 160ms ease;
-      z-index: 95;
+      z-index: 90;
       max-width: min(440px, calc(100% - 24px));
       text-align: center;
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-    /* Responsive: T3 Inline (728px) & Mobile (390px) */
-    @media (max-width: 780px) {
-      .proto-tag, .proto-pill { display: none; }
-      .settings-nav { width: 188px; }
-      .settings-scroll { padding: 22px 20px 56px; }
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    @keyframes dialogIn {
+      from { opacity: 0; transform: scale(0.975) translateY(6px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
     }
 
-    .viewport-host.frame-mobile .settings-shell,
-    .settings-shell.is-mobile { flex-direction: column; }
+    /* ── Responsive: T3 Inline (728px) & Mobile (390px) ── */
+    @media (max-width: 780px) {
+      .proto-tag { display: none; }
+      .bg-sidebar { width: 184px; }
+      .dialog-rail { width: 164px; }
+      .pane-header { padding: 0 18px; }
+      .pane-body { padding: 4px 18px 24px; }
+    }
 
-    .viewport-host.frame-mobile .settings-nav,
-    .settings-shell.is-mobile .settings-nav { display: none; }
+    /* Mobile Morph: Full-Width Floating Sheet + Top Pill Tabs */
+    .viewport-host.frame-mobile .bg-sidebar,
+    .app-stage.is-mobile .bg-sidebar { display: none; }
 
-    .viewport-host.frame-mobile .mobile-seg-bar,
-    .settings-shell.is-mobile .mobile-seg-bar { display: flex; }
+    .viewport-host.frame-mobile .bg-mobile-open-btn,
+    .app-stage.is-mobile .bg-mobile-open-btn { display: inline-flex; }
 
-    .viewport-host.frame-mobile .settings-scroll,
-    .settings-shell.is-mobile .settings-scroll { padding: 18px 14px 48px; }
+    .viewport-host.frame-mobile .bg-home,
+    .app-stage.is-mobile .bg-home { padding: 28px 18px; }
+
+    .viewport-host.frame-mobile .settings-overlay,
+    .app-stage.is-mobile .settings-overlay { padding: 10px 8px; }
+
+    .viewport-host.frame-mobile .settings-dialog,
+    .app-stage.is-mobile .settings-dialog {
+      width: 100%;
+      height: 100%;
+      flex-direction: column;
+      border-radius: 16px;
+    }
+
+    .viewport-host.frame-mobile .dialog-rail,
+    .app-stage.is-mobile .dialog-rail { display: none; }
+
+    .viewport-host.frame-mobile .pane-header,
+    .app-stage.is-mobile .pane-header { display: none; }
+
+    .viewport-host.frame-mobile .mobile-sheet-head,
+    .app-stage.is-mobile .mobile-sheet-head { display: flex; }
+
+    .viewport-host.frame-mobile .mobile-tabs,
+    .app-stage.is-mobile .mobile-tabs { display: flex; }
+
+    .viewport-host.frame-mobile .pane-body,
+    .app-stage.is-mobile .pane-body { padding: 4px 16px 24px; }
+
+    .viewport-host.frame-mobile .s-row,
+    .app-stage.is-mobile .s-row { flex-wrap: wrap; gap: 10px; }
 
     .viewport-host.frame-mobile .field-grid,
-    .settings-shell.is-mobile .field-grid,
-    .viewport-host.frame-mobile .choice-grid,
-    .settings-shell.is-mobile .choice-grid { grid-template-columns: 1fr; }
+    .app-stage.is-mobile .field-grid { grid-template-columns: 1fr; }
 
-    .viewport-host.frame-mobile .row-item,
-    .settings-shell.is-mobile .row-item { flex-wrap: wrap; }
-    .viewport-host.frame-mobile .asset-grid,
-    .settings-shell.is-mobile .asset-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .viewport-host.frame-mobile .pair-qr-row,
+    .app-stage.is-mobile .pair-qr-row { flex-direction: column; align-items: flex-start; }
 
     @media (max-width: 560px) {
       .hide-on-small { display: none !important; }
@@ -895,29 +963,35 @@
 </head>
 <body>
   <div class="stage-root">
-    <!-- Prototype Evaluation Strip -->
+    <!-- Quiet Prototype Strip (strictly outside the floating modal) -->
     <header class="proto-bar" aria-label="原型检视工具栏">
       <div class="proto-left">
-        <span class="proto-tag">SETTINGS v2</span>
-        <span id="fluencyBadge" class="proto-pill">流畅度：标准</span>
+        <span class="proto-tag">SETTINGS v3</span>
+        <button type="button" class="proto-btn active" id="protoToggleModalBtn">设置浮层：已展开</button>
+        <span class="proto-sep hide-on-small"></span>
+        <select id="protoSimErrorSelect" class="proto-select hide-on-small" aria-label="连接测试反馈预览">
+          <option value="ok">测试模拟：正常 (TTFT)</option>
+          <option value="401">测试模拟：401 密钥无效</option>
+          <option value="402">测试模拟：402 余额不足</option>
+          <option value="429">测试模拟：429 临时限流</option>
+          <option value="ECONNREFUSED">测试模拟：ECONNREFUSED</option>
+        </select>
       </div>
       <div class="proto-right">
-        <div class="seg hide-on-small" role="group" aria-label="切换视口预览">
-          <button type="button" class="seg-btn active" data-vp="desktop">1280</button>
-          <button type="button" class="seg-btn" data-vp="mobile">390</button>
-        </div>
-        <div class="seg" role="group" aria-label="切换外观主题">
-          <button type="button" class="seg-btn active" data-theme-quick="light">浅色</button>
-          <button type="button" class="seg-btn" data-theme-quick="dark">深色</button>
-        </div>
+        <button type="button" class="proto-btn active hide-on-small" data-vp="desktop">1280</button>
+        <button type="button" class="proto-btn hide-on-small" data-vp="mobile">390</button>
+        <span class="proto-sep hide-on-small"></span>
+        <button type="button" class="proto-btn active" data-theme="light" data-theme-quick="light">浅色</button>
+        <button type="button" class="proto-btn" data-theme="dark" data-theme-quick="dark">深色</button>
       </div>
     </header>
 
     <div id="viewportHost" class="viewport-host">
-      <div id="settingsShell" class="settings-shell">
-        <nav class="settings-nav" aria-label="设置分组">
-          <div class="nav-brand">
-            <svg width="22" height="22" viewBox="0 0 1024 1024" aria-hidden="true">
+      <div id="appStage" class="app-stage">
+        <!-- Serene Silan Workspace Behind the Floating Settings Modal -->
+        <aside class="bg-sidebar" aria-label="背景空间导航">
+          <div class="bg-sidebar-head">
+            <svg width="20" height="20" viewBox="0 0 1024 1024" aria-hidden="true">
               <defs>
                 <clipPath id="sl-set-sq"><rect width="1024" height="1024" rx="225.28"/></clipPath>
                 <linearGradient id="sl-set-bg" x1="0.1" y1="0" x2="0.9" y2="1">
@@ -928,36 +1002,96 @@
                 <rect width="1024" height="1024" fill="url(#sl-set-bg)"/>
                 <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
                 <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
-                <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.72"/>
-                <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.95"/>
               </g>
             </svg>
-            <span class="nav-brand-title">Silan</span>
-            <span class="nav-brand-sub">设置</span>
+            <span class="bg-wordmark">Silan</span>
           </div>
-          <div id="desktopNavItems" style="display:flex;flex-direction:column;gap:2px;"></div>
-          <div class="nav-host-foot">
-            <div class="host-status-row">
-              <span class="dot-moss"></span>
-              <span>本机服务运行中</span>
+          <div class="bg-sidebar-nav">
+            <div class="bg-nav-group">
+              <div class="bg-nav-item">新对话</div>
+              <div class="bg-nav-item">此刻</div>
+              <div class="bg-nav-item">知识</div>
+              <div class="bg-nav-item">协作者</div>
             </div>
-            <div class="mono" style="font-size:11px;color:var(--ink-4);padding-left:13px;">v0.4 · 本地数据已保护</div>
+            <div class="bg-nav-group">
+              <div class="bg-nav-label">空间</div>
+              <div class="bg-nav-item active"><span class="bg-space-mark">S</span><span>Silan 应用项目</span></div>
+              <div class="bg-nav-item"><span class="bg-space-mark">公</span><span>公众号长期运营</span></div>
+              <div class="bg-nav-item"><span class="bg-space-mark">记</span><span>日常备忘录</span></div>
+            </div>
           </div>
-        </nav>
+          <div class="bg-sidebar-foot">
+            <button type="button" class="bg-nav-item" id="openSettingsSidebarBtn" title="打开浮动设置 (⌘,)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+              <span>设置</span>
+            </button>
+          </div>
+        </aside>
 
-        <main class="settings-main">
-          <div id="mobileSegBar" class="mobile-seg-bar" role="tablist" aria-label="设置分组"></div>
-          <div class="settings-scroll">
-            <div id="settingsCol" class="settings-col"></div>
+        <main class="bg-workspace" aria-label="背景空间画布">
+          <div class="bg-topbar">
+            <div><button type="button" class="btn btn-outline btn-sm bg-mobile-open-btn" id="openSettingsTopBtn">打开设置</button></div>
+            <span style="font-size:12.5px;color:var(--ink-3);">工作面</span>
+          </div>
+          <div class="bg-home">
+            <h1 class="bg-h1">Silan 应用项目</h1>
+            <div class="bg-whisper"><span class="mono">~/workspace/silan</span> · 2 篇动态笔记 · 2 位协作者 · 2 项承诺</div>
+            <div class="bg-composer">
+              <span>在「Silan 应用项目」中发问、整理笔记，或输入 @ / 唤起协作…</span>
+              <div style="display:flex;justify-content:flex-end;font-size:12px;color:var(--ink-3);">Silan ▾</div>
+            </div>
+            <div class="bg-list">
+              <div class="bg-list-row">
+                <span style="font-size:14px;color:var(--ink);">空间主页减密度与单一动线收敛</span>
+                <span style="font-size:12px;color:var(--ink-4);">8 分钟前</span>
+              </div>
+              <div class="bg-list-row">
+                <span style="font-size:14px;color:var(--ink);">深色黑曜主题细线对比度复核</span>
+                <span style="font-size:12px;color:var(--ink-4);">昨天</span>
+              </div>
+            </div>
           </div>
         </main>
+
+        <!-- Floating Settings Modal (1:1 Flagship Dialog Over Dimmed Workspace) -->
+        <div id="settingsOverlay" class="settings-overlay open" role="dialog" aria-modal="true" aria-label="设置">
+          <div id="settingsDialog" class="settings-dialog">
+            <!-- Mobile Sheet Header & Compact Pill Tabs -->
+            <div class="mobile-sheet-head">
+              <span style="font-size:15px;font-weight:500;color:var(--ink);">设置</span>
+              <button type="button" class="close-btn" data-close-settings="1" aria-label="关闭设置">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>
+            <div id="mobileTabs" class="mobile-tabs" role="tablist" aria-label="设置分类"></div>
+
+            <!-- Desktop Left Rail (188px, zero decorative clutter) -->
+            <nav class="dialog-rail" aria-label="设置导航">
+              <div class="rail-head">
+                <span class="rail-title">设置</span>
+              </div>
+              <div id="railItems" style="display:flex;flex-direction:column;gap:2px;"></div>
+            </nav>
+
+            <!-- Right Content Area (Pure Single-Column Hairline Rows) -->
+            <section class="dialog-pane">
+              <header class="pane-header">
+                <h2 id="paneTitle" class="pane-title">常规</h2>
+                <button type="button" class="close-btn" data-close-settings="1" aria-label="关闭设置 (Esc)" title="关闭 (Esc)">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+              </header>
+              <div id="paneBody" class="pane-body"></div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Nested Confirmation / 60s Pairing Dialog -->
+        <div id="nestedBackdrop" class="nested-backdrop" role="dialog" aria-modal="true" aria-labelledby="nestedTitle">
+          <div id="nestedCard" class="nested-card"></div>
+        </div>
       </div>
     </div>
-  </div>
-
-  <!-- Explicit Confirmation Modal (Device Revoke / Replace Key / Irreversible Forget) -->
-  <div id="modalBackdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-    <div class="modal-card" id="modalCard"></div>
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -966,277 +1100,211 @@
     (function () {
       "use strict";
 
-      const NAV_GROUPS = [
+      const NAV_ITEMS = [
         {
-          id: "models",
-          label: "模型路由",
-          icon: '<circle class="silan-ui-duotone" cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" opacity="0"/><circle cx="12" cy="12" r="3.0"/><path d="M4.2 12H9M15 12H19.8"/><path d="M14.2 9.8L18.4 6.2M14.2 14.2L18.4 17.8"/><circle cx="19.2" cy="5.6" r="1.1" fill="currentColor" stroke="none"/><circle cx="19.2" cy="18.4" r="1.1" fill="currentColor" stroke="none"/>'
+          id: "general",
+          label: "常规",
+          icon: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>'
         },
         {
-          id: "appearance",
-          label: "外观与流畅度",
-          icon: '<rect class="silan-ui-duotone" x="4.5" y="5" width="15" height="14" rx="3.2" fill="currentColor" stroke="none" opacity="0"/><rect x="4.5" y="5" width="15" height="14" rx="3.2"/><path d="M12 5v14"/>'
+          id: "models",
+          label: "模型",
+          icon: '<circle cx="12" cy="12" r="3"/><path d="M4.2 12H9M15 12H19.8"/><path d="M14.2 9.8L18.4 6.2M14.2 14.2L18.4 17.8"/>'
         },
         {
           id: "privacy",
           label: "隐私与权限",
-          icon: '<path class="silan-ui-duotone" d="M12 4L18.8 6.8V11.6C18.8 15.8 15.9 18.8 12 20C8.1 18.8 5.2 15.8 5.2 11.6V6.8L12 4Z" fill="currentColor" stroke="none" opacity="0"/><path d="M12 4L18.8 6.8V11.6C18.8 15.8 15.9 18.8 12 20C8.1 18.8 5.2 15.8 5.2 11.6V6.8L12 4Z"/><circle cx="12" cy="11.5" r="2.4"/>'
+          icon: '<path d="M12 4L18.5 6.8V11.6C18.5 15.6 15.7 18.6 12 19.8C8.3 18.6 5.5 15.6 5.5 11.6V6.8L12 4Z"/><circle cx="12" cy="11.5" r="2.1"/>'
         },
         {
           id: "backup",
           label: "数据与备份",
-          icon: '<rect class="silan-ui-duotone" x="4.5" y="6" width="15" height="12" rx="2.8" fill="currentColor" stroke="none" opacity="0"/><rect x="4.5" y="6" width="15" height="12" rx="2.8"/><path d="M4.5 13h15"/><circle cx="8" cy="15.5" r="0.8" fill="currentColor" stroke="none"/>'
+          icon: '<rect x="4.5" y="5.5" width="15" height="13" rx="2.6"/><path d="M4.5 13h15"/><circle cx="8" cy="15.7" r="0.8" fill="currentColor" stroke="none"/>'
         },
         {
           id: "shortcuts",
           label: "快捷键",
-          icon: '<rect class="silan-ui-duotone" x="4" y="6" width="16" height="12" rx="3.2" fill="currentColor" stroke="none" opacity="0"/><rect x="4" y="6" width="16" height="12" rx="3.2"/><path d="M8.5 10.5L10.8 12.2L8.5 13.9"/><path d="M13 13.9H15.8"/>'
+          icon: '<rect x="4" y="6" width="16" height="12" rx="3"/><path d="M8.5 10.5L10.8 12.2L8.5 13.9"/><path d="M13 13.9H15.8"/>'
         }
       ];
 
-      function navIconSvg(inner) {
-        return `<svg class="cat-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+      function iconSvg(inner) {
+        return `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
       }
 
-      /* ── Human-Readable Error Translator (Cherry Studio / Jan Benchmark) ── */
+      const BUILTIN_PROVIDER_IDS = new Set(["openai", "anthropic", "google", "deepseek", "openrouter", "xai"]);
+
       const ERROR_TRANSLATIONS = {
-        ok: null,
-        "401": {
-          code: "401",
-          summary: "密钥无效或已过期（HTTP 401）",
-          action: "请检查是否复制漏了开头前缀，或在服务商后台重新生成密钥后点右侧「更换密钥」。"
-        },
-        "402": {
-          code: "402",
-          summary: "账户余额不足或额度已用完（HTTP 402）",
-          action: "请在服务商账单页补充余额，或先切换为本机 Ollama / 其他已就绪服务。"
-        },
-        "429": {
-          code: "429",
-          summary: "当前请求过于频繁，已被服务商临时限流（HTTP 429）",
-          action: "等待约 20–30 秒后重试即可，或将轻量整理任务分配给本机模型分流。"
-        },
-        "ECONNREFUSED": {
-          code: "ECONNREFUSED",
-          summary: "无法连接到服务地址（ECONNREFUSED）",
-          action: "本地模型请确认应用已启动且端口一致；云端服务请检查网络或代理设置。"
-        }
+        "401": "密钥无效或已过期（HTTP 401）· 请核对前缀或重新生成后保存。",
+        "402": "账户余额不足（HTTP 402）· 请补充额度或切换为本机模型。",
+        "429": "请求过于频繁被临时限流（HTTP 429）· 稍候约 20 秒后重试。",
+        "ECONNREFUSED": "无法连接服务地址（ECONNREFUSED）· 请确认本机服务已启动或检查网络。"
       };
 
-      /* ── 7 Zero-Friction Model Routing Presets ── */
-      const PRESETS = {
-        openai: {
+      const PROVIDERS = [
+        {
           id: "openai",
           name: "OpenAI",
           kind: "cloud",
-          desc: "日常综合问答、资料整理与多步骤规划。",
           endpoint: "https://api.openai.com/v1",
           contextWindow: 128000,
-          needsKey: true,
           hasKey: true,
-          enabled: true,
           keyMask: "sk-••••9c2a",
           ttftMs: 184,
-          customModel: "",
           models: [
-            { id: "gpt-5", tier: "深度思考", enabled: true },
-            { id: "gpt-4.1-mini", tier: "轻量快速", enabled: true }
+            { id: "GPT-5.4", tier: "深度思考", enabled: true },
+            { id: "GPT-4.1 mini", tier: "轻量快速", enabled: true }
           ]
         },
-        anthropic: {
+        {
           id: "anthropic",
           name: "Anthropic",
           kind: "cloud",
-          desc: "细腻中文长文写作、审校与复杂代码协作。",
           endpoint: "https://api.anthropic.com/v1",
           contextWindow: 200000,
-          needsKey: true,
           hasKey: true,
-          enabled: true,
           keyMask: "sk-ant-••••7e4b",
-          ttftMs: 215,
-          customModel: "",
+          ttftMs: 210,
           models: [
-            { id: "claude-sonnet-4.5", tier: "日常推荐", enabled: true },
-            { id: "claude-haiku-4.5", tier: "轻量快速", enabled: true }
+            { id: "Claude Sonnet 4.6", tier: "日常推荐", enabled: true },
+            { id: "Claude Haiku 4.5", tier: "轻量快速", enabled: true }
           ]
         },
-        gemini: {
-          id: "gemini",
+        {
+          id: "google",
           name: "Google Gemini",
           kind: "cloud",
-          desc: "超长文档对照、多模态笔记整理与快速摘要。",
           endpoint: "https://generativelanguage.googleapis.com/v1beta/openai",
           contextWindow: 1000000,
-          needsKey: true,
           hasKey: false,
-          enabled: false,
           keyMask: null,
           ttftMs: 162,
-          customModel: "",
           models: [
-            { id: "gemini-2.5-pro", tier: "深度思考", enabled: true },
-            { id: "gemini-2.5-flash", tier: "轻量快速", enabled: true }
+            { id: "Gemini 2.5 Pro", tier: "深度思考", enabled: true },
+            { id: "Gemini 2.5 Flash", tier: "轻量快速", enabled: true }
           ]
         },
-        deepseek: {
+        {
           id: "deepseek",
           name: "DeepSeek",
           kind: "cloud",
-          desc: "高性价比中文问答与逻辑推演。",
           endpoint: "https://api.deepseek.com/v1",
           contextWindow: 128000,
-          needsKey: true,
           hasKey: true,
-          enabled: true,
           keyMask: "sk-••••31d8",
           ttftMs: 148,
-          customModel: "",
           models: [
-            { id: "deepseek-chat", tier: "日常推荐", enabled: true },
-            { id: "deepseek-reasoner", tier: "深度思考", enabled: true }
+            { id: "DeepSeek-V3", tier: "日常推荐", enabled: true },
+            { id: "DeepSeek-R1", tier: "深度思考", enabled: true }
           ]
         },
-        openrouter: {
+        {
           id: "openrouter",
           name: "OpenRouter",
           kind: "cloud",
-          desc: "一把密钥按需调用多家模型，免去逐一注册。",
           endpoint: "https://openrouter.ai/api/v1",
           contextWindow: 128000,
-          needsKey: true,
           hasKey: false,
-          enabled: false,
           keyMask: null,
-          ttftMs: 240,
-          customModel: "",
+          ttftMs: 235,
           models: [
-            { id: "anthropic/claude-sonnet-4.5", tier: "日常推荐", enabled: true },
-            { id: "google/gemini-2.5-flash", tier: "轻量快速", enabled: true }
+            { id: "anthropic/claude-sonnet-4.6", tier: "日常推荐", enabled: true }
           ]
         },
-        ollama: {
+        {
           id: "ollama",
-          name: "本机 Ollama",
+          name: "本机 Ollama (11434)",
           kind: "local",
           port: 11434,
-          desc: "自动探测 11434 端口已下载模型，内容完全留在本机。",
           endpoint: "http://127.0.0.1:11434/v1",
           contextWindow: 32768,
-          needsKey: false,
-          hasKey: true,
-          enabled: true,
           running: true,
-          offlineHint: "未检测到本机 Ollama（11434 端口），请先打开 Ollama 应用或在终端运行 ollama serve 后重新探测。",
           ttftMs: 42,
-          customModel: "",
+          offlineHint: "未检测到 11434 端口服务，请先打开 Ollama 或运行 ollama serve。",
           models: [
+            { id: "Qwen 3 (本机 Ollama)", size: "5.2 GB", tier: "日常推荐", enabled: true },
             { id: "qwen2.5:7b", size: "4.7 GB", tier: "轻量快速", enabled: true },
-            { id: "qwen2.5:14b", size: "9.0 GB", tier: "日常推荐", enabled: true },
             { id: "deepseek-r1:32b", size: "19.8 GB", tier: "深度思考", enabled: false }
           ]
         },
-        lmstudio: {
+        {
           id: "lmstudio",
-          name: "LM Studio",
+          name: "LM Studio (1234)",
           kind: "local",
           port: 1234,
-          desc: "自动探测 1234 端口本机服务，适合图形化管理本地模型。",
           endpoint: "http://127.0.0.1:1234/v1",
           contextWindow: 32768,
-          needsKey: false,
-          hasKey: true,
-          enabled: false,
           running: false,
-          offlineHint: "未检测到 LM Studio 本机服务（1234 端口），请在 LM Studio 左侧打开「Local Server」并点 Start Server 后重新探测。",
-          ttftMs: 56,
-          customModel: "",
+          ttftMs: 54,
+          offlineHint: "未检测到 1234 端口服务，请在 LM Studio 开启 Local Server 后重新探测。",
           models: [
-            { id: "qwen2.5-7b-instruct", size: "4.6 GB", tier: "轻量快速", enabled: true },
             { id: "gemma-3-12b-it", size: "7.8 GB", tier: "日常推荐", enabled: true }
           ]
         }
-      };
+      ];
 
       const state = {
-        tab: "models",
+        modalOpen: true,
+        tab: "general", // "general" | "models" | "privacy" | "backup" | "shortcuts"
         viewport: "desktop",
         themeMode: "light", // "light" | "dark" | "system"
         perfMode: "standard", // "standard" | "smooth"
         reducedMotion: false,
         soundEnabled: false,
-        selectedPreset: "ollama",
-        advancedOpen: false,
-        secretFormOpen: false,
+        defaultModel: "Claude Sonnet 4.6",
+        expandedProviderId: null,
+        advancedOpenFor: {},
+        providerFeedback: {}, // { [id]: { ok: boolean, text: string } }
+        testingProviderId: null,
+        simErrorMode: "ok",
         vaultAddOpen: false,
         vaultDraftName: "",
         vaultDraftScope: "global",
         vaultDraftValue: "",
-        testingPreset: false,
-        probingLocal: false,
-        simulatedTestMode: "ok", // "ok" | "401" | "402" | "429" | "ECONNREFUSED"
-        testResult: null,
-        defaultModel: "Anthropic · claude-sonnet-4.5",
-        dailySpent: 1.42,
-        dailyBudget: 5.00,
-        devices: [
-          {
-            id: "dev-ime",
-            name: "iPhone · Silan 输入法",
-            type: "窄权限配对设备",
-            scope: "仅可向「日常备忘录」发送随手记录；无法读取本地文件、其他空间或密钥库",
-            lastSeen: "14 分钟前活跃",
-            canRevoke: true
-          }
-        ],
-        vaultKeys: [
-          { id: "vk-openai", name: "OPENAI_API_KEY", presetId: "openai", scope: "global", scopeLabel: "全局可用", purpose: "用于 OpenAI 模型路由", mask: "sk-••••9c2a", updated: "3 天前录入" },
-          { id: "vk-ant", name: "ANTHROPIC_API_KEY", presetId: "anthropic", scope: "global", scopeLabel: "全局可用", purpose: "用于 Anthropic 长文写作与审校", mask: "sk-ant-••••7e4b", updated: "上周录入" },
-          { id: "vk-ds", name: "DEEPSEEK_API_KEY", presetId: "deepseek", scope: "space-app", scopeLabel: "仅限「Silan 应用项目」", purpose: "用于 DeepSeek 推演", mask: "sk-••••31d8", updated: "2 周前录入" }
-        ],
-        forgetSpaces: [
-          { id: "space-app", name: "Silan 应用项目", notesCount: 2, memoriesCount: 2, threadsCount: 2, count: "2 篇动态笔记 · 2 条记忆 · 2 条对话" },
-          { id: "space-ed", name: "公众号长期运营", notesCount: 3, memoriesCount: 2, threadsCount: 1, count: "3 篇动态笔记 · 2 条记忆 · 1 条对话" },
-          { id: "space-memo", name: "日常备忘录", notesCount: 2, memoriesCount: 1, threadsCount: 0, count: "2 篇动态笔记 · 1 条记忆" }
-        ],
-        forgetBots: [
-          { id: "bot-editor", name: "主笔编辑", handle: "@主笔编辑", count: "独立协作者隔离舱 · 14 条工作记忆", activeLegalHolds: 0 },
-          { id: "bot-arch", name: "架构审校", handle: "@架构审校", count: "独立协作者隔离舱 · 9 条审校记忆", activeLegalHolds: 1, legalHoldReason: "当前存在 1 项活跃保全冻结，解除前禁止彻底遗忘" }
-        ],
+        backupFormOpen: false,
         backupIncludeSecrets: false,
         backupPass: "",
         backupConfirm: "",
         lastBackupInfo: null,
         lastOpenZipInfo: null,
         lastAuditExportInfo: null,
-        modal: null
+        dailySpent: 1.42,
+        dailyBudget: 5.0,
+        devices: [
+          {
+            id: "dev-ime",
+            name: "iPhone · Silan 输入法",
+            scope: "仅可向「日常备忘录」发送随手记录 · 14 分钟前活跃"
+          }
+        ],
+        vaultKeys: [
+          { id: "vk-openai", name: "OPENAI_API_KEY", providerId: "openai", scope: "global", scopeLabel: "全局可用", mask: "sk-••••9c2a" },
+          { id: "vk-ant", name: "ANTHROPIC_API_KEY", providerId: "anthropic", scope: "global", scopeLabel: "全局可用", mask: "sk-ant-••••7e4b" },
+          { id: "vk-ds", name: "DEEPSEEK_API_KEY", providerId: "deepseek", scope: "space-app", scopeLabel: "仅限「Silan 应用项目」", mask: "sk-••••31d8" }
+        ],
+        forgetSpaces: [
+          { id: "space-app", name: "Silan 应用项目", notesCount: 2, memoriesCount: 2, count: "2 篇动态笔记 · 2 条记忆 · 2 条对话" },
+          { id: "space-ed", name: "公众号长期运营", notesCount: 3, memoriesCount: 2, count: "3 篇动态笔记 · 2 条记忆 · 1 条对话" },
+          { id: "space-memo", name: "日常备忘录", notesCount: 2, memoriesCount: 1, count: "2 篇动态笔记 · 1 条记忆" }
+        ],
+        forgetBots: [
+          { id: "bot-editor", name: "主笔编辑", handle: "@主笔编辑", count: "独立协作者隔离舱 · 14 条工作记忆", activeLegalHolds: 0 },
+          { id: "bot-arch", name: "架构审校", handle: "@架构审校", count: "存在 1 项活跃保全冻结，解除前禁止彻底遗忘", activeLegalHolds: 1 }
+        ],
+        nestedModal: null
       };
 
-      const BUILTIN_PROVIDER_IDS = new Set(["openai", "anthropic", "gemini", "google", "deepseek", "openrouter", "xai"]);
-
-      function looksLikeSecretInName(name) {
-        const trimmed = (name || "").trim();
-        if (!trimmed) return false;
-        if (/^(?:sk-|sk-ant-|AIza|ghp_|gho_|xoxb-|xoxp-|Bearer\s)/i.test(trimmed)) return true;
-        if (trimmed.length >= 28 && !/^[A-Z0-9_]+$/.test(trimmed)) return true;
-        return false;
-      }
-
-      function offlineQrSvg() {
-        return `<svg width="78" height="78" viewBox="0 0 21 21" aria-hidden="true">
-          <rect width="21" height="21" fill="#ffffff"/>
-          <path fill="#111113" d="M1 1h6v6H1V1zm1 1v4h4V2H2zm1 1h2v2H3V3zM14 1h6v6h-6V1zm1 1v4h4V2h-4zm1 1h2v2h-2V3zM1 14h6v6H1v-6zm1 1v4h4v-4H2zm1 1h2v2H3v-2zM9 2h2v2H9V2zm0 4h1v2H9V6zm2 1h2v1h-2V7zM2 9h2v2H2V9zm3 1h3v1H5v-1zm4-1h2v3H9V9zm3 0h2v2h-2V9zm4 0h3v1h-3V9zm-1 2h2v2h-2v-2zm3 1h2v2h-2v-2zM9 13h2v2H9v-2zm3 1h2v2h-2v-2zm-3 3h3v2H9v-2zm5 0h2v3h-2v-3zm3-1h3v2h-3v-2zm1 3h2v1h-2v-1z"/>
-        </svg>`;
-      }
-
       const elViewportHost = document.getElementById("viewportHost");
-      const elSettingsShell = document.getElementById("settingsShell");
-      const elDesktopNavItems = document.getElementById("desktopNavItems");
-      const elMobileSegBar = document.getElementById("mobileSegBar");
-      const elSettingsCol = document.getElementById("settingsCol");
-      const elFluencyBadge = document.getElementById("fluencyBadge");
-      const elModalBackdrop = document.getElementById("modalBackdrop");
-      const elModalCard = document.getElementById("modalCard");
+      const elAppStage = document.getElementById("appStage");
+      const elSettingsOverlay = document.getElementById("settingsOverlay");
+      const elRailItems = document.getElementById("railItems");
+      const elMobileTabs = document.getElementById("mobileTabs");
+      const elPaneTitle = document.getElementById("paneTitle");
+      const elPaneBody = document.getElementById("paneBody");
+      const elNestedBackdrop = document.getElementById("nestedBackdrop");
+      const elNestedCard = document.getElementById("nestedCard");
+      const elProtoToggleModalBtn = document.getElementById("protoToggleModalBtn");
+      const elProtoSimErrorSelect = document.getElementById("protoSimErrorSelect");
       const elToast = document.getElementById("toast");
 
       let toastTimer = null;
@@ -1244,7 +1312,7 @@
         elToast.textContent = msg;
         elToast.classList.add("show");
         clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => elToast.classList.remove("show"), 2600);
+        toastTimer = setTimeout(() => elToast.classList.remove("show"), 2500);
       }
 
       function escapeHtml(str) {
@@ -1255,61 +1323,46 @@
           .replace(/"/g, "&quot;");
       }
 
-      /* Pure offline Web Audio API "Water & Porcelain" micro-sounds (peak <= 0.14) */
-      function playSoundCue(kind) {
+      function looksLikeSecretInName(name) {
+        const trimmed = (name || "").trim();
+        if (!trimmed) return false;
+        if (/^(?:sk-|sk-ant-|AIza|ghp_|gho_|xoxb-|xoxp-|Bearer\s)/i.test(trimmed)) return true;
+        if (trimmed.length >= 28 && !/^[A-Z0-9_]+$/.test(trimmed)) return true;
+        return false;
+      }
+
+      function offlineQrSvg() {
+        return `<svg width="68" height="68" viewBox="0 0 21 21" aria-hidden="true">
+          <rect width="21" height="21" fill="#ffffff"/>
+          <path fill="#111113" d="M1 1h6v6H1V1zm1 1v4h4V2H2zm1 1h2v2H3V3zM14 1h6v6h-6V1zm1 1v4h4V2h-4zm1 1h2v2h-2V3zM1 14h6v6H1v-6zm1 1v4h4v-4H2zm1 1h2v2H3v-2zM9 2h2v2H9V2zm0 4h1v2H9V6zm2 1h2v1h-2V7zM2 9h2v2H2V9zm3 1h3v1H5v-1zm4-1h2v3H9V9zm3 0h2v2h-2V9zm4 0h3v1h-3V9zm-1 2h2v2h-2v-2zm3 1h2v2h-2v-2zM9 13h2v2H9v-2zm3 1h2v2h-2v-2zm-3 3h3v2H9v-2zm5 0h2v3h-2v-3zm3-1h3v2h-3v-2zm1 3h2v1h-2v-1z"/>
+        </svg>`;
+      }
+
+      function playPorcelainCue() {
         try {
           const AudioCtx = window.AudioContext || window.webkitAudioContext;
           if (!AudioCtx) return;
           const ctx = new AudioCtx();
           const now = ctx.currentTime;
-          if (kind === "done") {
-            const osc = ctx.createOscillator();
-            const g = ctx.createGain();
-            osc.type = "sine";
-            osc.frequency.setValueAtTime(510, now);
-            osc.frequency.exponentialRampToValueAtTime(890, now + 0.22);
-            g.gain.setValueAtTime(0.0001, now);
-            g.gain.linearRampToValueAtTime(0.11, now + 0.025);
-            g.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
-            osc.connect(g); g.connect(ctx.destination);
-            osc.start(now); osc.stop(now + 0.27);
-          } else if (kind === "waiting") {
-            [0, 0.11].forEach((offset, idx) => {
-              const osc = ctx.createOscillator();
-              const g = ctx.createGain();
-              osc.type = "triangle";
-              osc.frequency.setValueAtTime(idx === 0 ? 440 : 520, now + offset);
-              g.gain.setValueAtTime(0.0001, now + offset);
-              g.gain.linearRampToValueAtTime(0.09, now + offset + 0.012);
-              g.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.10);
-              osc.connect(g); g.connect(ctx.destination);
-              osc.start(now + offset); osc.stop(now + offset + 0.11);
-            });
-          } else {
-            const osc = ctx.createOscillator();
-            const g = ctx.createGain();
-            osc.type = "sine";
-            osc.frequency.setValueAtTime(1420, now);
-            osc.frequency.exponentialRampToValueAtTime(340, now + 0.26);
-            g.gain.setValueAtTime(0.0001, now);
-            g.gain.linearRampToValueAtTime(0.08, now + 0.02);
-            g.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
-            osc.connect(g); g.connect(ctx.destination);
-            osc.start(now); osc.stop(now + 0.29);
-          }
-        } catch (_) { /* ignore in headless mode */ }
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(520, now);
+          osc.frequency.exponentialRampToValueAtTime(880, now + 0.2);
+          g.gain.setValueAtTime(0.0001, now);
+          g.gain.linearRampToValueAtTime(0.1, now + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+          osc.connect(g); g.connect(ctx.destination);
+          osc.start(now); osc.stop(now + 0.25);
+        } catch (_) { /* ignore */ }
       }
 
-      function tierBadgeClass(tier) {
-        if (tier === "轻量快速") return "badge-moss";
-        if (tier === "日常推荐") return "badge-accent";
-        return "badge-neutral";
-      }
-
-      function applyGlobalPreferences() {
+      function applyPreferences() {
         const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
         const isDark = state.themeMode === "dark" || (state.themeMode === "system" && prefersDark);
         document.documentElement.classList.toggle("dark", isDark);
+        document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
+
         if (state.perfMode === "smooth") {
           document.documentElement.setAttribute("data-perf-mode", "smooth");
         } else {
@@ -1317,1243 +1370,919 @@
         }
         document.documentElement.setAttribute("data-reduced-motion", String(state.reducedMotion));
 
-        elFluencyBadge.textContent = state.perfMode === "smooth" ? "流畅度：高帧率轻量" : "流畅度：标准";
         elViewportHost.classList.toggle("frame-mobile", state.viewport === "mobile");
-        elSettingsShell.classList.toggle("is-mobile", window.innerWidth <= 680);
+        elAppStage.classList.toggle("is-mobile", window.innerWidth <= 640);
+        elSettingsOverlay.classList.toggle("open", state.modalOpen);
+
+        elProtoToggleModalBtn.textContent = state.modalOpen ? "设置浮层：已展开" : "打开设置浮层";
+        elProtoToggleModalBtn.classList.toggle("active", state.modalOpen);
 
         document.querySelectorAll("[data-vp]").forEach((b) => b.classList.toggle("active", b.dataset.vp === state.viewport));
-        document.querySelectorAll("[data-theme-quick]").forEach((b) => {
-          b.classList.toggle("active", b.dataset.themeQuick === (isDark ? "dark" : "light"));
-        });
+        document.querySelectorAll("[data-theme-quick]").forEach((b) => b.classList.toggle("active", b.dataset.themeQuick === (isDark ? "dark" : "light")));
       }
 
-      function renderNavigation() {
-        elDesktopNavItems.innerHTML = NAV_GROUPS.map((g) => `
-          <button type="button" class="cat-btn ${state.tab === g.id ? "active" : ""}" data-tab="${g.id}">
-            ${navIconSvg(g.icon)}
-            <span>${escapeHtml(g.label)}</span>
+      function renderNav() {
+        elRailItems.innerHTML = NAV_ITEMS.map((item) => `
+          <button type="button" class="rail-item ${state.tab === item.id ? "active" : ""}" data-tab="${item.id}">
+            ${iconSvg(item.icon)}
+            <span>${escapeHtml(item.label)}</span>
           </button>
         `).join("");
 
-        elMobileSegBar.innerHTML = NAV_GROUPS.map((g) => `
-          <button type="button" class="m-tab-pill ${state.tab === g.id ? "active" : ""}" data-tab="${g.id}">
-            ${escapeHtml(g.label)}
+        elMobileTabs.innerHTML = NAV_ITEMS.map((item) => `
+          <button type="button" class="mobile-pill ${state.tab === item.id ? "active" : ""}" data-tab="${item.id}">
+            ${escapeHtml(item.label)}
           </button>
         `).join("");
+
+        const active = NAV_ITEMS.find((i) => i.id === state.tab);
+        elPaneTitle.textContent = active ? active.label : "设置";
       }
 
-      /* ── Section 1: Model Routing (Zero-Friction Presets + Local Discovery + Error Translator) ── */
-      function renderModelsSection() {
-        const preset = PRESETS[state.selectedPreset];
-        const readyModels = [];
-        Object.values(PRESETS).forEach((p) => {
-          const available = p.kind === "local" ? p.running : p.hasKey;
-          if (!available) return;
-          p.models.filter((m) => m.enabled).forEach((m) => {
-            readyModels.push(`${p.name} · ${m.id}`);
-          });
+      /* ── Tab 1: General (常规) — 4 Razor-Sharp Hairline Rows ── */
+      function renderGeneralTab() {
+        return `
+          <div class="s-row">
+            <div class="s-row-info">
+              <div class="s-row-title">外观</div>
+              <div class="s-row-desc">纯白、黑曜或跟随系统外观自动切换</div>
+            </div>
+            <div class="s-row-control">
+              <div class="seg" role="group" aria-label="外观模式">
+                <button type="button" class="seg-btn ${state.themeMode === "light" ? "active" : ""}" data-theme-mode="light">浅色</button>
+                <button type="button" class="seg-btn ${state.themeMode === "dark" ? "active" : ""}" data-theme-mode="dark">深色</button>
+                <button type="button" class="seg-btn ${state.themeMode === "system" ? "active" : ""}" data-theme-mode="system">跟随系统</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="s-row">
+            <div class="s-row-info">
+              <div class="s-row-title">界面流畅度</div>
+              <div class="s-row-desc">高帧率轻量模式关闭背景模糊，适合低功耗设备保持 60fps 滚动</div>
+            </div>
+            <div class="s-row-control">
+              <div class="seg" role="group" aria-label="界面流畅度">
+                <button type="button" class="seg-btn ${state.perfMode === "standard" ? "active" : ""}" data-perf-mode="standard">标准</button>
+                <button type="button" class="seg-btn ${state.perfMode === "smooth" ? "active" : ""}" data-perf-mode="smooth">高帧率轻量</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="s-row">
+            <div class="s-row-info">
+              <div class="s-row-title">减弱动态效果</div>
+              <div class="s-row-desc">关闭浮层与视图切换过渡动画</div>
+            </div>
+            <div class="s-row-control">
+              <button type="button" class="switch" role="switch" aria-checked="${state.reducedMotion}" aria-label="减弱动态效果" id="toggleMotionSwitch"></button>
+            </div>
+          </div>
+
+          <div class="s-row no-border">
+            <div class="s-row-info">
+              <div class="s-row-title">微提示音（水与瓷）</div>
+              <div class="s-row-desc">
+                任务完成或等待确认时发出极轻提示音
+                <button type="button" class="text-link" id="previewSoundBtn" style="margin-left:8px;">试听</button>
+              </div>
+            </div>
+            <div class="s-row-control">
+              <button type="button" class="switch" role="switch" aria-checked="${state.soundEnabled}" aria-label="微提示音" id="toggleSoundSwitch"></button>
+            </div>
+          </div>
+        `;
+      }
+
+      /* ── Tab 2: Models (模型) — Single Dropdown + Clean Hairline Providers + Inline Disclosure ── */
+      function renderModelsTab() {
+        const availableModels = [];
+        PROVIDERS.forEach((p) => {
+          const ready = p.kind === "local" ? p.running : p.hasKey;
+          if (!ready) return;
+          p.models.filter((m) => m.enabled).forEach((m) => availableModels.push(m.id));
         });
-
-        let statusCls = "ok";
-        let statusTitle = "";
-        let statusSub = "";
-
-        if (state.testingPreset) {
-          statusCls = "";
-          statusTitle = "处理中 · 正在测量首字延迟（TTFT）与模型可用性…";
-        } else if (state.testResult) {
-          statusCls = state.testResult.ok ? "ok" : "err";
-          statusTitle = state.testResult.title;
-          statusSub = state.testResult.sub || "";
-        } else if (preset.kind === "local") {
-          if (preset.running) {
-            const enabledCount = preset.models.filter((m) => m.enabled).length;
-            statusCls = "ok";
-            statusTitle = `已自动检测到本机服务（端口 ${preset.port}）· 首字延迟约 ${preset.ttftMs}ms`;
-            statusSub = `共发现 ${preset.models.length} 个已下载模型，已勾选启用 ${enabledCount} 个。`;
-          } else {
-            statusCls = "warn";
-            statusTitle = `本机 ${preset.name} 当前未运行（端口 ${preset.port}）`;
-            statusSub = preset.offlineHint;
-          }
-        } else if (preset.hasKey) {
-          statusCls = "ok";
-          statusTitle = `连接已就绪 · 最近首字延迟（TTFT）${preset.ttftMs}ms`;
-          statusSub = "密钥已安全存入本机密钥库，不会以明文出现在日志或对话中。";
-        } else {
-          statusCls = "warn";
-          statusTitle = `尚未录入 ${preset.name} 密钥`;
-          statusSub = "粘贴密钥后自动加密保存并收折，无需手动填写接口地址。";
+        if (!availableModels.includes(state.defaultModel) && availableModels.length > 0) {
+          state.defaultModel = availableModels[0];
         }
 
         return `
-          <div class="page-head">
-            <h1>模型路由</h1>
-            <p>点选常用服务商填入密钥或一键启用本机模型；接口地址与上下文窗口等高级参数默认折起。</p>
-          </div>
-
-          <div>
-            <div class="group-label">
-              <span>预设服务商（云端与本机）</span>
-              <span style="font-size:11.5px;color:var(--ink-4);">点击切换配置</span>
+          <div class="s-row">
+            <div class="s-row-info">
+              <div class="s-row-title">默认对话模型</div>
+              <div class="s-row-desc">单个协作者可在协作者名录指定专属模型</div>
             </div>
-            <div class="preset-grid">
-              ${Object.values(PRESETS).map((p) => {
-                let badgeCls = "badge-ochre";
-                let badgeLabel = "待填密钥";
-                if (p.kind === "local") {
-                  badgeCls = p.running ? "badge-moss" : "badge-neutral";
-                  badgeLabel = p.running ? `本机 ${p.port}` : "未启动";
-                } else if (p.hasKey) {
-                  badgeCls = "badge-moss";
-                  badgeLabel = "已就绪";
-                }
-                return `
-                  <button type="button" class="preset-card ${state.selectedPreset === p.id ? "selected" : ""}" data-select-preset="${p.id}">
-                    <div class="preset-top">
-                      <span class="preset-name">${escapeHtml(p.name)}</span>
-                      <span class="badge ${badgeCls}">${escapeHtml(badgeLabel)}</span>
-                    </div>
-                    <div class="preset-desc">${escapeHtml(p.desc)}</div>
-                  </button>
-                `;
-              }).join("")}
+            <div class="s-row-control">
+              <select id="defaultModelSelect" class="select" aria-label="默认对话模型" style="min-width:190px;max-width:220px;">
+                ${availableModels.map((m) => `<option value="${escapeHtml(m)}" ${state.defaultModel === m ? "selected" : ""}>${escapeHtml(m)}</option>`).join("")}
+              </select>
             </div>
           </div>
 
-          <div class="card-padded">
-            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-              <div>
-                <div class="row-title">
-                  <span>${escapeHtml(preset.name)}</span>
-                  ${preset.keyMask ? `<span class="badge badge-neutral mono">${escapeHtml(preset.keyMask)}</span>` : ""}
-                  ${preset.kind === "local" ? `<span class="badge badge-neutral mono">127.0.0.1:${preset.port}</span>` : ""}
+          <div class="section-cap">
+            <span>服务商与连接</span>
+          </div>
+
+          ${PROVIDERS.map((p, idx) => {
+            const isExpanded = state.expandedProviderId === p.id;
+            const isReady = p.kind === "local" ? p.running : p.hasKey;
+            const isTesting = state.testingProviderId === p.id;
+            const fb = state.providerFeedback[p.id];
+            const isBuiltin = BUILTIN_PROVIDER_IDS.has(p.id);
+            const advOpen = !!state.advancedOpenFor[p.id];
+
+            let statusText = "未配置";
+            let dotCls = "dot-muted";
+            if (p.kind === "local") {
+              if (p.running) {
+                statusText = `已探测 ${p.models.length} 个模型`;
+                dotCls = "dot-moss";
+              } else {
+                statusText = "未运行";
+              }
+            } else if (p.hasKey) {
+              statusText = "已就绪";
+              dotCls = "dot-moss";
+            }
+
+            return `
+              <div class="s-row ${!isExpanded && idx === PROVIDERS.length - 1 ? "no-border" : ""}">
+                <div class="s-row-info">
+                  <div class="s-row-title">
+                    <span>${escapeHtml(p.name)}</span>
+                    <span class="status-whisper"><span class="dot ${dotCls}"></span>${escapeHtml(statusText)}</span>
+                  </div>
                 </div>
-                <div class="row-desc">${escapeHtml(preset.desc)}</div>
-              </div>
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                ${preset.kind === "local" ? `
-                  <button type="button" class="btn btn-secondary btn-sm" id="toggleLocalRunningBtn">
-                    ${preset.running ? "模拟停止服务" : "模拟启动服务"}
-                  </button>
-                  <button type="button" class="btn btn-secondary btn-sm" id="probeLocalBtn" ${state.probingLocal ? "disabled" : ""}>
-                    ${state.probingLocal ? "探测中…" : "重新探测"}
-                  </button>
-                ` : ""}
-                <button type="button" class="btn btn-primary btn-sm" id="testConnectionBtn" ${state.testingPreset ? "disabled" : ""}>
-                  ${state.testingPreset ? "处理中…" : "一键测试连接"}
-                </button>
-              </div>
-            </div>
-
-            <!-- Live Status Banner with TTFT & Human-Readable Error Translation -->
-            <div class="status-banner ${statusCls}">
-              <div style="min-width:0;flex:1;">
-                <div style="font-weight:500;">${escapeHtml(statusTitle)}</div>
-                ${statusSub ? `<div style="margin-top:2px;opacity:0.9;">${escapeHtml(statusSub)}</div>` : ""}
-              </div>
-              ${preset.needsKey ? `
-                <button type="button" class="btn btn-secondary btn-sm" id="toggleSecretFormBtn">
-                  ${state.secretFormOpen ? "收起" : (preset.hasKey ? "更换密钥" : "填入密钥")}
-                </button>
-              ` : ""}
-            </div>
-
-            <!-- Interactive Error-Code Translation Evaluator -->
-            <div style="margin-top:10px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span style="font-size:11.5px;color:var(--ink-4);">测试反馈体验：</span>
-              ${[
-                { id: "ok", label: "正常 (TTFT)" },
-                { id: "401", label: "401 密钥无效" },
-                { id: "402", label: "402 余额不足" },
-                { id: "429", label: "429 限流" },
-                { id: "ECONNREFUSED", label: "ECONNREFUSED" }
-              ].map((m) => `
-                <button type="button" class="btn btn-secondary btn-sm" style="height:24px;font-size:11px;${state.simulatedTestMode === m.id ? "border-color:var(--accent);color:var(--accent-ink);background:var(--accent-tint);" : ""}" data-sim-test="${m.id}">
-                  ${escapeHtml(m.label)}
-                </button>
-              `).join("")}
-            </div>
-
-            ${state.secretFormOpen && preset.needsKey ? `
-              <div style="margin-top:12px;padding:12px;border-radius:10px;border:1px solid var(--line-strong);background:var(--surface);">
-                <div style="font-size:12.5px;font-weight:500;color:var(--ink);">安全录入 ${escapeHtml(preset.name)} 密钥</div>
-                <div style="font-size:12px;color:var(--ink-3);margin-top:2px;">仅加密写入本机密钥库，保存后立即掩码收折。</div>
-                <div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap;">
-                  <input id="newSecretInput" type="password" class="input mono" style="flex:1;min-width:190px;" placeholder="粘贴密钥，例如 sk-... 或 AIza..." autocomplete="off" />
-                  <button type="button" class="btn btn-primary btn-sm" style="height:35px;" id="saveSecretBtn">加密保存</button>
-                </div>
-              </div>
-            ` : ""}
-
-            <!-- Local Auto-Discovered Models OR Cloud Recommended Models with Jan-style Hardware Tier Tags -->
-            <div style="margin-top:14px;">
-              <div class="group-label" style="margin-bottom:6px;">
-                <span>${preset.kind === "local" ? (preset.running ? "已自动拉取的本机模型（勾选启用）" : "本机模型列表（启动后自动拉取）") : "推荐模型（勾选启用）"}</span>
-                <span style="font-size:11px;color:var(--ink-4);">硬件与用途标签</span>
-              </div>
-              <div style="display:flex;flex-direction:column;gap:6px;">
-                ${preset.models.map((m) => `
-                  <div class="local-model-row" style="${preset.kind === "local" && !preset.running ? "opacity:0.52;" : ""}">
-                    <button type="button" class="local-model-check" data-toggle-model="${preset.id}::${m.id}">
-                      <span class="check-sq ${m.enabled ? "checked" : ""}">${m.enabled ? "✓" : ""}</span>
-                      <span class="mono" style="font-size:12.5px;color:var(--ink);">${escapeHtml(m.id)}</span>
-                      ${m.size ? `<span class="mono" style="font-size:11px;color:var(--ink-4);">${escapeHtml(m.size)}</span>` : ""}
+                <div class="s-row-control">
+                  ${isReady ? `
+                    <button type="button" class="btn btn-ghost btn-sm" data-test-provider="${p.id}" ${isTesting ? "disabled" : ""}>
+                      ${isTesting ? "测试中…" : "测试"}
                     </button>
-                    <span class="badge ${tierBadgeClass(m.tier)}">${escapeHtml(m.tier)}</span>
-                  </div>
-                `).join("")}
+                  ` : ""}
+                  <button type="button" class="btn btn-outline btn-sm" data-expand-provider="${p.id}">
+                    ${isExpanded ? "收起" : "配置"}
+                  </button>
+                </div>
               </div>
-            </div>
 
-            <!-- Collapsible Advanced Settings (Base URL, Context Window, Custom Model) -->
-            <button type="button" class="adv-toggle" id="toggleAdvancedBtn" aria-expanded="${state.advancedOpen}">
-              <span>${state.advancedOpen ? "▾" : "▸"} 高级设置（Base URL、上下文窗口、自定义模型）</span>
-            </button>
-            ${state.advancedOpen ? `
-              <div class="adv-panel">
-                <div class="field-grid">
-                  <div>
-                    <label class="field-label" for="advEndpointInput">
-                      接口地址（Base URL）${BUILTIN_PROVIDER_IDS.has(preset.id) ? " · 官方默认（只读）" : ""}
-                    </label>
-                    <input id="advEndpointInput" class="input mono" value="${escapeHtml(preset.endpoint)}" ${BUILTIN_PROVIDER_IDS.has(preset.id) ? "readonly" : ""} />
-                  </div>
-                  <div>
-                    <label class="field-label" for="advContextInput">上下文窗口（tokens）</label>
-                    <input id="advContextInput" type="number" class="input mono" value="${preset.contextWindow}" />
-                  </div>
-                </div>
-                ${BUILTIN_PROVIDER_IDS.has(preset.id) ? `
-                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;border-radius:8px;background:var(--card-subtle);border:1px solid var(--line);">
-                    <span style="font-size:12px;color:var(--ink-3);">内置云预设使用官方接口地址；如需自定义代理或企业网关，请派生为独立自定义兼容网关。</span>
-                    <button type="button" class="btn btn-secondary btn-sm" id="saveAsCustomGatewayBtn">另存为自定义兼容网关</button>
-                  </div>
-                ` : ""}
-                <div>
-                  <label class="field-label" for="advCustomModelInput">自定义模型 ID（可选）</label>
-                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <input id="advCustomModelInput" class="input mono" style="flex:1;min-width:180px;" placeholder="例如 openai/gpt-4.1 或自定义网关模型名" value="${escapeHtml(preset.customModel)}" />
-                    <button type="button" class="btn btn-secondary btn-sm" style="height:35px;" id="addCustomModelBtn">添加到列表</button>
-                  </div>
-                </div>
-              </div>
-            ` : ""}
-          </div>
+              ${isExpanded ? `
+                <div class="inline-disclosure">
+                  ${p.kind === "local" ? `
+                    <div class="disclosure-row" style="justify-content:space-between;">
+                      <span style="font-size:12.5px;color:var(--ink-2);">
+                        ${p.running ? `本机端口 ${p.port} 已连接，勾选要加入可选列表的模型：` : p.offlineHint}
+                      </span>
+                      <div style="display:flex;gap:6px;">
+                        <button type="button" class="btn btn-outline btn-sm" data-toggle-local="${p.id}">${p.running ? "模拟离线" : "探测并启动"}</button>
+                        <button type="button" class="btn btn-outline btn-sm" data-test-provider="${p.id}" ${isTesting ? "disabled" : ""}>测试连接</button>
+                      </div>
+                    </div>
+                    <div>
+                      ${p.models.map((m) => `
+                        <button type="button" class="local-check-item" data-toggle-model="${p.id}::${m.id}" style="${!p.running ? "opacity:0.48;" : ""}">
+                          <span style="display:inline-flex;align-items:center;gap:8px;min-width:0;">
+                            <span class="check-sq ${m.enabled ? "checked" : ""}">${m.enabled ? "✓" : ""}</span>
+                            <span class="mono" style="font-size:12.5px;color:var(--ink);">${escapeHtml(m.id)}</span>
+                            ${m.size ? `<span class="mono" style="font-size:11px;color:var(--ink-4);">${escapeHtml(m.size)}</span>` : ""}
+                          </span>
+                          <span style="font-size:11.5px;color:var(--ink-3);">${escapeHtml(m.tier)}</span>
+                        </button>
+                      `).join("")}
+                    </div>
+                  ` : `
+                    <div class="disclosure-row">
+                      <input id="providerKeyInput" type="password" class="input mono" style="flex:1;min-width:180px;" placeholder="${p.keyMask ? `当前已保存 ${p.keyMask}，输入新密钥替换…` : `粘贴 ${p.name} API 密钥…`}" autocomplete="off" />
+                      <button type="button" class="btn btn-primary btn-sm" style="height:32px;" data-save-key="${p.id}">保存</button>
+                      <button type="button" class="btn btn-outline btn-sm" style="height:32px;" data-test-provider="${p.id}" ${isTesting ? "disabled" : ""}>测试连接</button>
+                    </div>
+                  `}
 
-          <div>
-            <div class="group-label"><span>默认对话模型</span></div>
-            <div class="card">
-              <div class="row-item">
-                <div class="row-info">
-                  <div class="row-title">默认对话模型</div>
-                  <div class="row-desc">用于所有空间的日常对话、动态笔记协作与记忆引用整理。</div>
-                  <div class="row-desc" style="color:var(--ink-4);margin-top:4px;">如需为单个协作者指定专属模型，可在协作者名录单独设置。</div>
+                  ${fb ? `<div class="feedback-line ${fb.ok ? "ok" : "err"}">${escapeHtml(fb.text)}</div>` : ""}
+
+                  <button type="button" class="adv-link" data-toggle-adv="${p.id}">
+                    <span>${advOpen ? "▾" : "▸"} 高级：自定义兼容网关</span>
+                  </button>
+
+                  ${advOpen ? `
+                    <div class="adv-fields">
+                      <div class="field-grid">
+                        <div>
+                          <label class="field-label" for="advBaseUrl">Base URL${isBuiltin ? "（内置只读）" : ""}</label>
+                          <input id="advBaseUrl" class="input mono" value="${escapeHtml(p.endpoint)}" ${isBuiltin ? "readonly" : ""} data-edit-endpoint="${p.id}" />
+                        </div>
+                        <div>
+                          <label class="field-label" for="advCtx">上下文窗口（tokens）</label>
+                          <input id="advCtx" type="number" class="input mono" value="${p.contextWindow}" />
+                        </div>
+                      </div>
+                      ${isBuiltin ? `
+                        <div class="disclosure-row" style="justify-content:space-between;">
+                          <span style="font-size:11.5px;color:var(--ink-3);">内置官方地址不可直接覆写；如需私有代理请派生自定义网关。</span>
+                          <button type="button" class="btn btn-outline btn-sm" data-derive-custom="${p.id}">另存为自定义兼容网关</button>
+                        </div>
+                      ` : ""}
+                    </div>
+                  ` : ""}
                 </div>
-                <select id="defaultModelSelect" class="select" style="width:min(280px, 100%);" aria-label="选择默认对话模型">
-                  ${readyModels.map((opt) => `<option value="${escapeHtml(opt)}" ${state.defaultModel === opt ? "selected" : ""}>${escapeHtml(opt)}</option>`).join("")}
-                </select>
-              </div>
-            </div>
-          </div>
+              ` : (fb ? `<div class="feedback-line ${fb.ok ? "ok" : "err"}" style="padding:0 0 10px;">${escapeHtml(fb.text)}</div>` : "")}
+            `;
+          }).join("")}
         `;
       }
 
-      /* ── Section 2: Appearance & Fluency ── */
-      function renderAppearanceSection() {
-        return `
-          <div class="page-head">
-            <h1>外观与流畅度</h1>
-            <p>保持纯白与黑曜 95% 纯中性灰阶；如需更轻盈的 60fps 滚动体验，可一键切换高帧率轻量档位。</p>
-          </div>
-
-          <div>
-            <div class="group-label"><span>界面主题</span></div>
-            <div class="card-padded">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-                <div>
-                  <div class="row-title">色彩外观</div>
-                  <div class="row-desc">纯白（#FFFFFF）、黑曜（#0E0E0F）或跟随系统自动切换。</div>
-                </div>
-                <div class="seg" role="group" aria-label="选择界面主题">
-                  <button type="button" class="seg-btn ${state.themeMode === "light" ? "active" : ""}" data-theme-mode="light">纯白</button>
-                  <button type="button" class="seg-btn ${state.themeMode === "dark" ? "active" : ""}" data-theme-mode="dark">黑曜</button>
-                  <button type="button" class="seg-btn ${state.themeMode === "system" ? "active" : ""}" data-theme-mode="system">跟随系统</button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <div class="group-label"><span>渲染与流畅度档位</span></div>
-            <div class="choice-grid">
-              <button type="button" class="choice-card ${state.perfMode === "standard" ? "selected" : ""}" data-perf-mode-choice="standard">
-                <div class="preset-top">
-                  <span class="preset-name">标准</span>
-                  ${state.perfMode === "standard" ? '<span class="badge badge-moss">当前使用</span>' : ""}
-                </div>
-                <div class="preset-desc">保留克制的液态玻璃通透质感（模糊 8–10px）与柔和过渡，适合现代桌面与移动设备。</div>
-              </button>
-              <button type="button" class="choice-card ${state.perfMode === "smooth" ? "selected" : ""}" data-perf-mode-choice="smooth">
-                <div class="preset-top">
-                  <span class="preset-name">高帧率轻量</span>
-                  ${state.perfMode === "smooth" ? '<span class="badge badge-moss">当前使用</span>' : ""}
-                </div>
-                <div class="preset-desc">写入 data-perf-mode="smooth" 关闭背景模糊（backdrop-filter: none），优先保证 60fps 流畅滚动。</div>
-              </button>
-            </div>
-
-            <div class="fluency-demo" aria-label="流畅度实时预览">
-              <div class="fluency-glass-bar">
-                <span>实时效果：<strong>${state.perfMode === "smooth" ? "轻量态关闭模糊 · 高帧率轻量" : "标准态模糊 8–10px · 标准"}</strong></span>
-                <span class="mono" style="font-size:11px;color:var(--ink-3);">${state.perfMode === "smooth" ? "backdrop-filter: none" : "blur 8–10px · 150ms"}</span>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <div class="group-label"><span>动效与「水与瓷」微音效</span></div>
-            <div class="card">
-              <div class="row-item">
-                <div class="row-info">
-                  <div class="row-title">减弱动效</div>
-                  <div class="row-desc">关闭面板滑入与界面过渡动画，切换更干脆直接。</div>
-                </div>
-                <button type="button" class="switch" role="switch" aria-checked="${state.reducedMotion}" aria-label="减弱动效" id="toggleMotionSwitch"></button>
-              </div>
-              <div class="row-item">
-                <div class="row-info">
-                  <div class="row-title">「水与瓷」微音效（可选）</div>
-                  <div class="row-desc">默认关闭。开启后在任务已完成、等待确认或彻底遗忘落定时发出极轻提示音。</div>
-                </div>
-                <button type="button" class="switch" role="switch" aria-checked="${state.soundEnabled}" aria-label="水与瓷微音效" id="toggleSoundSwitch"></button>
-              </div>
-              ${state.soundEnabled ? `
-                <div class="row-item" style="background:var(--surface);">
-                  <div class="row-info">
-                    <div class="row-desc" style="margin-top:0;">纯本地 Web Audio 合成，点击试听 3 枚微音效：</div>
-                  </div>
-                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                    <button type="button" class="btn btn-secondary btn-sm" data-play-cue="done">晨露落瓣 · 已完成</button>
-                    <button type="button" class="btn btn-secondary btn-sm" data-play-cue="waiting">瓷石轻叩 · 等待确认</button>
-                    <button type="button" class="btn btn-secondary btn-sm" data-play-cue="forget">光学消散 · 彻底遗忘</button>
-                  </div>
-                </div>
-              ` : ""}
-            </div>
-          </div>
-        `;
-      }
-
-      /* ── Section 3: Privacy & Access ── */
-      function renderPrivacySection() {
-        const pct = Math.min(100, Math.round((state.dailySpent / state.dailyBudget) * 100));
+      /* ── Tab 3: Privacy & Access (隐私与权限) ── */
+      function renderPrivacyTab() {
         const nameHasSecret = looksLikeSecretInName(state.vaultDraftName);
         const canSaveVault = state.vaultDraftName.trim().length > 0 && state.vaultDraftValue.trim().length >= 8 && !nameHasSecret;
 
         return `
-          <div class="page-head">
-            <h1>隐私与权限</h1>
-            <p>管理窄权限配对设备、空间级零明文密钥库、每日预算上限、隐私审计导出与当前安全会话。</p>
+          <div class="section-cap" style="padding-top:12px;">
+            <span>已配对设备</span>
+            <button type="button" class="btn btn-outline btn-sm" id="openPairImeBtn">+ 配对 Silan 输入法</button>
           </div>
 
-          <div>
-            <div class="group-label">
-              <span>已配对设备与 Silan 输入法（${state.devices.length} 台）</span>
-              <button type="button" class="btn btn-primary btn-sm" id="openPairImeBtn">+ 配对 Silan 输入法</button>
+          ${state.devices.length === 0 ? `
+            <div class="s-row">
+              <div class="s-row-desc">暂无外部配对设备，可点击右上角生成 60 秒一次性配对码。</div>
             </div>
-            <div class="card">
-              ${state.devices.length === 0 ? `
-                <div class="row-item"><div class="row-desc">当前无外部配对设备。点击右上角「+ 配对 Silan 输入法」可签发 60 秒一次性配对码。</div></div>
-              ` : state.devices.map((d) => `
-                <div class="row-item">
-                  <div class="row-info">
-                    <div class="row-title">
-                      <span>${escapeHtml(d.name)}</span>
-                      <span class="badge badge-neutral">${escapeHtml(d.type)}</span>
-                    </div>
-                    <div class="row-desc">${escapeHtml(d.scope)}</div>
-                    <div class="mono" style="font-size:11px;color:var(--ink-4);margin-top:3px;">${escapeHtml(d.lastSeen)}</div>
-                  </div>
-                  ${d.canRevoke ? `<button type="button" class="btn btn-danger-ghost btn-sm" data-revoke-device="${d.id}">停用设备</button>` : ""}
-                </div>
-              `).join("")}
-            </div>
-          </div>
-
-          <div>
-            <div class="group-label">
-              <span>零明文密钥库（${state.vaultKeys.length} 项）</span>
-              <button type="button" class="btn btn-secondary btn-sm" id="toggleVaultAddBtn">${state.vaultAddOpen ? "收起录入" : "+ 录入新密钥"}</button>
-            </div>
-            ${state.vaultAddOpen ? `
-              <div class="card-padded" style="margin-bottom:10px;">
-                <div class="row-title" style="margin-bottom:8px;">安全录入空间级或全局密钥</div>
-                <div class="field-grid">
-                  <div>
-                    <label class="field-label" for="vaultKeyNameInput">密钥名称（如 NOTION_TOKEN）</label>
-                    <input id="vaultKeyNameInput" class="input mono" placeholder="OPENAI_API_KEY" value="${escapeHtml(state.vaultDraftName)}" autocomplete="off" />
-                  </div>
-                  <div>
-                    <label class="field-label" for="vaultKeyScopeSelect">允许访问作用域</label>
-                    <select id="vaultKeyScopeSelect" class="select" aria-label="选择密钥作用域">
-                      <option value="global" ${state.vaultDraftScope === "global" ? "selected" : ""}>全局可用（所有空间）</option>
-                      ${state.forgetSpaces.map((sp) => `
-                        <option value="${sp.id}" ${state.vaultDraftScope === sp.id ? "selected" : ""}>仅限「${escapeHtml(sp.name)}」</option>
-                      `).join("")}
-                    </select>
-                  </div>
-                </div>
-                ${nameHasSecret ? `
-                  <div class="status-banner err" style="margin-top:8px;" id="vaultNameSecretWarning">
-                    <span>检测到名称栏疑似误贴密钥明文，请改为环境变量名并将密钥移至下方「密钥值」栏。</span>
-                  </div>
-                ` : ""}
-                <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
-                  <div style="flex:1;min-width:200px;">
-                    <label class="field-label" for="vaultKeyValueInput">密钥值（仅加密落盘，绝不回显）</label>
-                    <input id="vaultKeyValueInput" type="password" class="input mono" placeholder="粘贴密钥明文…" value="${escapeHtml(state.vaultDraftValue)}" autocomplete="off" />
-                  </div>
-                  <button type="button" class="btn btn-primary" style="height:35px;" id="saveVaultKeyBtn" ${canSaveVault ? "" : "disabled"}>加密存入密钥库</button>
-                </div>
+          ` : state.devices.map((d) => `
+            <div class="s-row">
+              <div class="s-row-info">
+                <div class="s-row-title">${escapeHtml(d.name)}</div>
+                <div class="s-row-desc">${escapeHtml(d.scope)}</div>
               </div>
-            ` : ""}
-            <div class="card">
-              ${state.vaultKeys.length === 0 ? `
-                <div class="row-item"><div class="row-desc">尚未录入外部云端密钥，当前可使用本机 Ollama 或点击右上角「+ 录入新密钥」。</div></div>
-              ` : state.vaultKeys.map((k) => `
-                <div class="row-item">
-                  <div class="row-info">
-                    <div class="row-title">
-                      <span class="mono">${escapeHtml(k.name)}</span>
-                      <span class="badge badge-neutral mono">${escapeHtml(k.mask)}</span>
-                      <span class="badge ${k.scope === "global" ? "badge-neutral" : "badge-accent"}">${escapeHtml(k.scopeLabel || "全局可用")}</span>
-                    </div>
-                    <div class="row-desc">${escapeHtml(k.purpose)} · ${escapeHtml(k.updated)}</div>
-                  </div>
-                  <div style="display:flex;gap:6px;">
-                    <button type="button" class="btn btn-secondary btn-sm" data-replace-key="${k.id}">替换</button>
-                    <button type="button" class="btn btn-danger-ghost btn-sm" data-remove-key="${k.id}">移除</button>
-                  </div>
-                </div>
-              `).join("")}
-            </div>
-          </div>
-
-          <div>
-            <div class="group-label"><span>每日预算上限</span></div>
-            <div class="card-padded">
-              <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-                <div class="row-title">今日已使用 <span class="mono">$${state.dailySpent.toFixed(2)}</span></div>
-                <div class="mono" style="font-size:12.5px;color:var(--ink-2);">每日上限 $${state.dailyBudget.toFixed(2)}（${pct}%）</div>
-              </div>
-              <div class="progress-track" style="margin-top:10px;">
-                <div class="progress-fill" style="width:${pct}%;"></div>
-              </div>
-              <div style="margin-top:13px;">
-                <input id="budgetSlider" type="range" min="1" max="30" step="0.5" value="${state.dailyBudget}" class="range-slider" aria-label="调整每日花费上限" />
-                <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                  <div style="display:flex;gap:6px;">
-                    ${[2, 5, 10, 20].map((v) => `
-                      <button type="button" class="btn btn-secondary btn-sm" style="height:25px;font-size:11.5px;${state.dailyBudget === v ? "border-color:var(--accent);color:var(--accent-ink);" : ""}" data-set-budget="${v}">$${v}</button>
-                    `).join("")}
-                  </div>
-                  <span style="font-size:12px;color:var(--ink-3);">达到上限后自动暂停后台调用并等待确认</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <div class="group-label"><span>隐私审计导出与安全会话</span></div>
-            <div class="card">
-              <div class="row-item">
-                <div class="row-info">
-                  <div class="row-title">隐私访问审计日志</div>
-                  <div class="row-desc">导出本机设备访问、密钥引用与隔离舱操作元数据（JSON，0 密钥明文）。</div>
-                  ${state.lastAuditExportInfo ? `<div class="mono" style="font-size:11.5px;color:var(--moss);margin-top:4px;">已导出：${escapeHtml(state.lastAuditExportInfo)}</div>` : ""}
-                </div>
-                <button type="button" class="btn btn-secondary btn-sm" id="exportPrivacyAuditBtn">导出隐私访问审计 JSON</button>
-              </div>
-              <div class="row-item">
-                <div class="row-info">
-                  <div class="row-title">当前安全会话</div>
-                  <div class="row-desc">清除当前浏览器登录会话（本机守护进程与本地数据保持运行与完整）。</div>
-                </div>
-                <button type="button" class="btn btn-danger-ghost btn-sm" id="signOutSessionBtn">退出当前会话</button>
-              </div>
-            </div>
-          </div>
-        `;
-      }
-
-      /* ── Section 4: Data, Backup & Isolated Forget Danger Zone ── */
-      function renderBackupSection() {
-        const passOk = state.backupPass.length >= 8 && state.backupPass === state.backupConfirm;
-        const totalSpaces = state.forgetSpaces.length;
-        const totalNotes = state.forgetSpaces.reduce((acc, s) => acc + (s.notesCount || 0), 0);
-        const totalMemories = state.forgetSpaces.reduce((acc, s) => acc + (s.memoriesCount || 0), 0);
-        return `
-          <div class="page-head">
-            <h1>数据与备份</h1>
-            <p>所有动态笔记、记忆引用与对话默认只存在你的本机，支持加密备份与随时开放格式带走。</p>
-          </div>
-
-          <div>
-            <div class="group-label">
-              <span>本地资产与审计链状态</span>
-              <span class="mono" style="font-size:11.5px;color:var(--ink-4);">~/.silan-data</span>
-            </div>
-            <div class="card-padded" id="localAssetOverview">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-                <div class="row-title">${totalSpaces} 个空间 · ${totalNotes} 篇动态笔记 · ${totalMemories} 条记忆</div>
-                <span class="badge badge-moss">本地审计链完整</span>
-              </div>
-              <div class="row-desc" style="margin-top:4px;">全部内容存于本机隔离 SQLite 数据库与 Ring-0 不可篡改审计链，零云端静默上传。</div>
-              <div class="asset-grid" aria-label="本机数据条目统计">
-                <div class="asset-cell">
-                  <span class="asset-num">${totalSpaces}</span>
-                  <span class="asset-label">活跃空间</span>
-                </div>
-                <div class="asset-cell">
-                  <span class="asset-num">${totalNotes}</span>
-                  <span class="asset-label">篇动态笔记</span>
-                </div>
-                <div class="asset-cell">
-                  <span class="asset-num">${totalMemories}</span>
-                  <span class="asset-label">条记忆与判断</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <div class="group-label"><span>一键加密备份（.slnbk）</span></div>
-            <div class="card-padded">
-              <div class="row-title">下载加密备份包</div>
-              <div class="row-desc">使用你设定的口令做端到端加密，适合存到网盘、移动硬盘或换机恢复。</div>
-
-              <div class="field-grid" style="margin-top:12px;">
-                <div>
-                  <label class="field-label" for="backupPassInput">设置备份口令（至少 8 位）</label>
-                  <input id="backupPassInput" type="password" class="input" placeholder="输入备份口令" value="${escapeHtml(state.backupPass)}" />
-                </div>
-                <div>
-                  <label class="field-label" for="backupConfirmInput">确认备份口令</label>
-                  <input id="backupConfirmInput" type="password" class="input" placeholder="再次输入口令" value="${escapeHtml(state.backupConfirm)}" />
-                </div>
-              </div>
-
-              <div style="margin-top:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-                <div style="display:flex;align-items:center;gap:8px;">
-                  <button type="button" class="switch" role="switch" aria-checked="${state.backupIncludeSecrets}" aria-label="包含密钥库" id="toggleBackupSecretsSwitch"></button>
-                  <span style="font-size:12.5px;color:var(--ink-2);">备份中包含加密密钥库</span>
-                </div>
-                <button type="button" class="btn btn-primary" id="downloadBackupBtn" ${passOk ? "" : "disabled"}>一键下载 .slnbk</button>
-              </div>
-
-              ${state.lastBackupInfo ? `
-                <div class="status-banner ok">
-                  <span>已完成加密打包：<strong class="mono">${escapeHtml(state.lastBackupInfo.file)}</strong> · SHA-256 <span class="mono">${escapeHtml(state.lastBackupInfo.sha)}</span></span>
-                </div>
-              ` : ""}
-            </div>
-          </div>
-
-          <div>
-            <div class="group-label"><span>Web 端一键开放格式导出（零厂商锁定）</span></div>
-            <div class="card-padded">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-                <div style="min-width:0;flex:1;">
-                  <div class="row-title">导出 Markdown + JSON 压缩包（.zip）</div>
-                  <div class="row-desc">将所有动态笔记（标准 Markdown）、记忆与承诺（JSON）直接打包下载到浏览器，自动剔除一切密钥与凭据。</div>
-                </div>
-                <button type="button" class="btn btn-secondary" id="downloadOpenZipBtn">一键导出 ZIP</button>
-              </div>
-              ${state.lastOpenZipInfo ? `
-                <div class="status-banner ok">
-                  <span>已生成开放格式归档：<strong class="mono">${escapeHtml(state.lastOpenZipInfo)}</strong>（0 密钥泄漏，可用任意文本编辑器打开）</span>
-                </div>
-              ` : ""}
-            </div>
-          </div>
-
-          <!-- Isolated Danger Zone -->
-          <div>
-            <div class="group-label"><span style="color:var(--brick);">危险区 · 彻底遗忘（不可恢复）</span></div>
-            <div class="card-danger">
-              <div class="row-title" style="color:var(--brick);">彻底遗忘指定空间</div>
-              <p class="row-desc" style="color:var(--ink-2);margin-top:4px;">
-                日常收起建议使用「归档」，随时可以找回。仅在需要永久抹除某空间的全部动态笔记、对话与记忆引用时使用「彻底遗忘」，将直接销毁加密密钥并回收磁盘空间，无法恢复。
-              </p>
-              <div style="margin-top:12px;display:flex;flex-direction:column;gap:8px;">
-                ${state.forgetSpaces.map((sp) => `
-                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:9px 12px;flex-wrap:wrap;">
-                    <div>
-                      <div style="font-size:13px;font-weight:500;color:var(--ink);">${escapeHtml(sp.name)}</div>
-                      <div style="font-size:11.5px;color:var(--ink-3);">${escapeHtml(sp.count)}</div>
-                    </div>
-                    <button type="button" class="btn btn-danger-ghost btn-sm" data-open-forget="${sp.id}">彻底遗忘…</button>
-                  </div>
-                `).join("")}
-              </div>
-
-              <div class="row-title" style="color:var(--brick);margin-top:18px;padding-top:14px;border-top:1px solid var(--brick-line);">彻底遗忘协作者隔离舱</div>
-              <p class="row-desc" style="color:var(--ink-2);margin-top:4px;">
-                销毁指定协作者（Bot）的独立隔离舱密钥与专属记忆；存在活跃保全冻结（Legal Hold）时系统强制锁定禁止遗忘。
-              </p>
-              <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
-                ${state.forgetBots.map((bot) => {
-                  const held = bot.activeLegalHolds > 0;
-                  return `
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:9px 12px;flex-wrap:wrap;">
-                      <div style="min-width:0;flex:1;">
-                        <div style="font-size:13px;font-weight:500;color:var(--ink);display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                          <span>${escapeHtml(bot.name)}</span>
-                          <span class="mono" style="font-size:11.5px;color:var(--ink-3);">${escapeHtml(bot.handle)}</span>
-                          ${held ? `<span class="badge badge-ochre">保全冻结中 (${bot.activeLegalHolds})</span>` : ""}
-                        </div>
-                        <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px;">${escapeHtml(held ? bot.legalHoldReason : bot.count)}</div>
-                      </div>
-                      <button type="button" class="btn btn-danger-ghost btn-sm" data-open-forget-bot="${bot.id}" ${held ? 'disabled aria-disabled="true" title="存在活跃保全冻结，解除前禁止彻底遗忘"' : ""}>
-                        ${held ? "保全锁定中" : "彻底遗忘…"}
-                      </button>
-                    </div>
-                  `;
-                }).join("")}
-              </div>
-            </div>
-          </div>
-        `;
-      }
-
-      /* ── Section 5: Shortcuts ── */
-      function renderShortcutsSection() {
-        const groups = [
-          {
-            title: "全局导航与瞬切",
-            rows: [
-              { label: "打开全域瞬切面板（空间 / 笔记 / 记忆）", keys: ["⌘", "K"] },
-              { label: "展开或收起右侧文件夹工作面", keys: ["⌘", "."] },
-              { label: "发起新对话或回到当前空间主页", keys: ["⌘", "N"] },
-              { label: "打开设置中心", keys: ["⌘", ","] }
-            ]
-          },
-          {
-            title: "对话与动态笔记",
-            rows: [
-              { label: "发送消息 / 确认待确认申请", keys: ["⏎"] },
-              { label: "输入框内换行", keys: ["⇧", "⏎"] },
-              { label: "在输入框引用协作者、动态笔记或文件", keys: ["@"] },
-              { label: "唤起空间流程或动态笔记插入块菜单", keys: ["/"] },
-              { label: "收起当前浮层或返回上一层", keys: ["Esc"] }
-            ]
-          }
-        ];
-
-        return `
-          <div class="page-head">
-            <h1>快捷键</h1>
-            <p>所有常用动线均支持纯键盘完成；在 Windows / Linux 上将 ⌘ 替换为 Ctrl 即可。</p>
-          </div>
-          ${groups.map((g) => `
-            <div>
-              <div class="group-label"><span>${escapeHtml(g.title)}</span></div>
-              <div class="card">
-                ${g.rows.map((r) => `
-                  <div class="row-item">
-                    <div class="row-title" style="font-weight:400;">${escapeHtml(r.label)}</div>
-                    <div class="kbd-row">${r.keys.map((k) => `<kbd class="keycap">${escapeHtml(k)}</kbd>`).join("")}</div>
-                  </div>
-                `).join("")}
+              <div class="s-row-control">
+                <button type="button" class="btn btn-ghost btn-sm" style="color:var(--brick);" data-revoke-device="${d.id}">停用</button>
               </div>
             </div>
           `).join("")}
+
+          <div class="section-cap">
+            <span>密钥库（零明文回显）</span>
+            <button type="button" class="btn btn-outline btn-sm" id="toggleVaultAddBtn">${state.vaultAddOpen ? "收起" : "+ 添加密钥"}</button>
+          </div>
+
+          ${state.vaultAddOpen ? `
+            <div class="inline-disclosure">
+              <div class="field-grid">
+                <div>
+                  <label class="field-label" for="vaultNameInput">密钥名称</label>
+                  <input id="vaultNameInput" class="input mono" placeholder="NOTION_TOKEN" value="${escapeHtml(state.vaultDraftName)}" autocomplete="off" />
+                </div>
+                <div>
+                  <label class="field-label" for="vaultScopeSelect">访问范围</label>
+                  <select id="vaultScopeSelect" class="select" style="width:100%;">
+                    <option value="global" ${state.vaultDraftScope === "global" ? "selected" : ""}>全局可用</option>
+                    ${state.forgetSpaces.map((sp) => `<option value="${sp.id}" ${state.vaultDraftScope === sp.id ? "selected" : ""}>仅限「${escapeHtml(sp.name)}」</option>`).join("")}
+                  </select>
+                </div>
+              </div>
+              ${nameHasSecret ? `<div class="feedback-line err" id="vaultNameSecretWarning">名称栏疑似误贴密钥明文，请改为变量名并将密钥填入下方密钥值栏。</div>` : ""}
+              <div class="disclosure-row">
+                <input id="vaultValInput" type="password" class="input mono" style="flex:1;min-width:180px;" placeholder="粘贴密钥值（仅加密落盘）" value="${escapeHtml(state.vaultDraftValue)}" autocomplete="off" />
+                <button type="button" class="btn btn-primary btn-sm" style="height:32px;" id="saveVaultKeyBtn" ${canSaveVault ? "" : "disabled"}>加密存入</button>
+              </div>
+            </div>
+          ` : ""}
+
+          ${state.vaultKeys.map((k) => `
+            <div class="s-row">
+              <div class="s-row-info">
+                <div class="s-row-title">
+                  <span class="mono" style="font-size:13px;">${escapeHtml(k.name)}</span>
+                  <span class="mono" style="font-size:12px;color:var(--ink-4);">${escapeHtml(k.mask)}</span>
+                </div>
+                <div class="s-row-desc">${escapeHtml(k.scopeLabel)}</div>
+              </div>
+              <div class="s-row-control">
+                <button type="button" class="btn btn-ghost btn-sm" data-replace-key="${k.id}">替换</button>
+                <button type="button" class="btn btn-ghost btn-sm" style="color:var(--brick);" data-remove-key="${k.id}">移除</button>
+              </div>
+            </div>
+          `).join("")}
+
+          <div class="s-row">
+            <div class="s-row-info">
+              <div class="s-row-title">每日花费上限</div>
+              <div class="s-row-desc">今日已用 <span class="mono">$${state.dailySpent.toFixed(2)}</span> · 达上限后暂停后台调用</div>
+            </div>
+            <div class="s-row-control">
+              <input id="budgetSlider" type="range" min="1" max="30" step="0.5" value="${state.dailyBudget}" class="range-inline" aria-label="每日花费上限" />
+              <span class="mono" style="font-size:13px;min-width:44px;text-align:right;">$${state.dailyBudget.toFixed(2)}</span>
+            </div>
+          </div>
+
+          <div class="s-row">
+            <div class="s-row-info">
+              <div class="s-row-title">访问审计日志</div>
+              <div class="s-row-desc">
+                ${state.lastAuditExportInfo ? `已导出 ${escapeHtml(state.lastAuditExportInfo)}（0 明文密钥）` : "导出设备访问与密钥引用元数据（JSON，0 明文密钥）"}
+              </div>
+            </div>
+            <div class="s-row-control">
+              <button type="button" class="btn btn-outline btn-sm" id="exportPrivacyAuditBtn">导出 JSON</button>
+            </div>
+          </div>
+
+          <div class="s-row no-border">
+            <div class="s-row-info">
+              <div class="s-row-title">当前会话</div>
+              <div class="s-row-desc">清除浏览器登录会话，本机服务与本地数据保持完整</div>
+            </div>
+            <div class="s-row-control">
+              <button type="button" class="btn btn-outline btn-sm" id="signOutSessionBtn">退出登录</button>
+            </div>
+          </div>
         `;
       }
 
-      /* ── Confirmation Modals ── */
-      function renderModal() {
-        if (!state.modal) {
-          elModalBackdrop.classList.remove("open");
+      /* ── Tab 4: Data & Backup (数据与备份) ── */
+      function renderBackupTab() {
+        const totalSpaces = state.forgetSpaces.length;
+        const totalNotes = state.forgetSpaces.reduce((acc, s) => acc + s.notesCount, 0);
+        const totalMemories = state.forgetSpaces.reduce((acc, s) => acc + s.memoriesCount, 0);
+        const passOk = state.backupPass.length >= 8 && state.backupPass === state.backupConfirm;
+
+        return `
+          <div class="s-row">
+            <div class="s-row-info">
+              <div class="s-row-title">本地数据概览</div>
+              <div class="s-row-desc">${totalSpaces} 个空间 · ${totalNotes} 篇动态笔记 · ${totalMemories} 条记忆 · 本地审计链完整</div>
+            </div>
+            <div class="s-row-control">
+              <span class="mono" style="font-size:12px;color:var(--ink-4);">~/.silan-data</span>
+            </div>
+          </div>
+
+          <div class="s-row ${state.backupFormOpen ? "no-border" : ""}">
+            <div class="s-row-info">
+              <div class="s-row-title">加密备份包（.slnbk）</div>
+              <div class="s-row-desc">
+                ${state.lastBackupInfo ? `已生成 ${escapeHtml(state.lastBackupInfo.file)} · SHA-256 ${escapeHtml(state.lastBackupInfo.sha)}` : "使用自定义口令端到端加密，适合换机恢复或离线保存"}
+              </div>
+            </div>
+            <div class="s-row-control">
+              <button type="button" class="btn btn-outline btn-sm" id="toggleBackupFormBtn">${state.backupFormOpen ? "收起" : "下载备份"}</button>
+            </div>
+          </div>
+
+          ${state.backupFormOpen ? `
+            <div class="inline-disclosure">
+              <div class="field-grid">
+                <div>
+                  <label class="field-label" for="backupPassInput">备份口令（至少 8 位）</label>
+                  <input id="backupPassInput" type="password" class="input" placeholder="输入备份口令" value="${escapeHtml(state.backupPass)}" />
+                </div>
+                <div>
+                  <label class="field-label" for="backupConfirmInput">确认口令</label>
+                  <input id="backupConfirmInput" type="password" class="input" placeholder="再次输入口令" value="${escapeHtml(state.backupConfirm)}" />
+                </div>
+              </div>
+              <div class="disclosure-row" style="justify-content:space-between;">
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button type="button" class="switch" role="switch" aria-checked="${state.backupIncludeSecrets}" aria-label="包含加密密钥库" id="toggleBackupSecretsSwitch"></button>
+                  <span style="font-size:12.5px;color:var(--ink-2);">包含加密密钥库</span>
+                </div>
+                <button type="button" class="btn btn-primary btn-sm" id="downloadBackupBtn" ${passOk ? "" : "disabled"}>下载 .slnbk</button>
+              </div>
+            </div>
+          ` : ""}
+
+          <div class="s-row no-border">
+            <div class="s-row-info">
+              <div class="s-row-title">开放格式导出（Markdown + JSON）</div>
+              <div class="s-row-desc">
+                ${state.lastOpenZipInfo ? `已导出 ${escapeHtml(state.lastOpenZipInfo)}（0 密钥）` : "将动态笔记与记忆打包为标准开放格式，自动剔除一切密钥"}
+              </div>
+            </div>
+            <div class="s-row-control">
+              <button type="button" class="btn btn-outline btn-sm" id="downloadOpenZipBtn">导出 ZIP</button>
+            </div>
+          </div>
+
+          <!-- Understated Bottom Danger Zone -->
+          <div class="section-cap danger-cap">
+            <span>彻底遗忘（不可恢复）</span>
+          </div>
+          <div class="s-row-desc" style="margin:0 0 8px;">日常收起建议使用归档；彻底遗忘将销毁隔离舱加密密钥并永久清除，无法找回。</div>
+
+          ${state.forgetSpaces.map((sp) => `
+            <div class="s-row">
+              <div class="s-row-info">
+                <div class="s-row-title">${escapeHtml(sp.name)}</div>
+                <div class="s-row-desc">${escapeHtml(sp.count)}</div>
+              </div>
+              <div class="s-row-control">
+                <button type="button" class="btn btn-danger-outline btn-sm" data-open-forget-space="${sp.id}">彻底遗忘…</button>
+              </div>
+            </div>
+          `).join("")}
+
+          ${state.forgetBots.map((bot, idx) => {
+            const held = bot.activeLegalHolds > 0;
+            return `
+              <div class="s-row ${idx === state.forgetBots.length - 1 ? "no-border" : ""}">
+                <div class="s-row-info">
+                  <div class="s-row-title">
+                    <span>${escapeHtml(bot.name)}</span>
+                    <span class="mono" style="font-size:12px;color:var(--ink-4);">${escapeHtml(bot.handle)}</span>
+                  </div>
+                  <div class="s-row-desc" style="${held ? "color:var(--ochre-ink);" : ""}">${escapeHtml(bot.count)}</div>
+                </div>
+                <div class="s-row-control">
+                  <button type="button" class="btn btn-danger-outline btn-sm" data-open-forget-bot="${bot.id}" ${held ? 'disabled aria-disabled="true" title="存在活跃保全冻结，解除前禁止彻底遗忘"' : ""}>
+                    ${held ? "保全锁定中" : "彻底遗忘…"}
+                  </button>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        `;
+      }
+
+      /* ── Tab 5: Shortcuts (快捷键) — Clean 2-Column Hairline Table ── */
+      function renderShortcutsTab() {
+        const rows = [
+          { label: "全域瞬切面板（空间 / 笔记 / 记忆）", keys: ["⌘", "K"] },
+          { label: "展开或收起右侧工作面", keys: ["⌘", "."] },
+          { label: "发起新对话 / 回到空间主页", keys: ["⌘", "N"] },
+          { label: "打开或关闭设置浮层", keys: ["⌘", ","] },
+          { label: "发送消息 / 确认待确认申请", keys: ["⏎"] },
+          { label: "输入框内换行", keys: ["⇧", "⏎"] },
+          { label: "引用协作者或动态笔记", keys: ["@"] },
+          { label: "唤起空间流程或动态笔记插入块", keys: ["/"] },
+          { label: "关闭当前浮层", keys: ["Esc"] }
+        ];
+        return rows.map((r, i) => `
+          <div class="s-row ${i === rows.length - 1 ? "no-border" : ""}">
+            <div class="s-row-info"><div class="s-row-title" style="font-weight:400;">${escapeHtml(r.label)}</div></div>
+            <div class="s-row-control">
+              <div class="kbd-group">${r.keys.map((k) => `<kbd class="keycap">${escapeHtml(k)}</kbd>`).join("")}</div>
+            </div>
+          </div>
+        `).join("");
+      }
+
+      /* ── Nested Confirmation & Pairing Sheets ── */
+      function renderNestedModal() {
+        if (!state.nestedModal) {
+          elNestedBackdrop.classList.remove("open");
           return;
         }
-        elModalBackdrop.classList.add("open");
+        elNestedBackdrop.classList.add("open");
+        const m = state.nestedModal;
 
-        if (state.modal.kind === "revoke-device") {
-          const d = state.modal.device;
-          elModalCard.innerHTML = `
-            <div id="modalTitle" style="font-size:16px;font-weight:500;color:var(--ink);">停用已连接设备？</div>
-            <div style="font-size:13px;color:var(--ink-2);line-height:1.6;">
-              停用 <strong>${escapeHtml(d.name)}</strong> 后，该设备的访问令牌将立即失效，无法再向你的空间发送随手记录。需要时可随时重新扫码配对。
-            </div>
-            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
-              <button type="button" class="btn btn-secondary" id="closeModalBtn">取消</button>
-              <button type="button" class="btn btn-danger" id="confirmRevokeDeviceBtn">确认停用</button>
-            </div>
-          `;
-          return;
-        }
-
-        if (state.modal.kind === "replace-key") {
-          const k = state.modal.keyItem;
-          elModalCard.innerHTML = `
-            <div id="modalTitle" style="font-size:16px;font-weight:500;color:var(--ink);">替换密钥 · <span class="mono">${escapeHtml(k.name)}</span></div>
-            <div style="font-size:12.5px;color:var(--ink-3);">旧密钥将立即被覆写，新密钥仅以掩码形式展示。</div>
-            <input id="modalNewKeyInput" type="password" class="input mono" placeholder="粘贴新密钥…" autocomplete="off" />
-            <div style="display:flex;justify-content:flex-end;gap:8px;">
-              <button type="button" class="btn btn-secondary" id="closeModalBtn">取消</button>
-              <button type="button" class="btn btn-primary" id="confirmReplaceKeyBtn">加密替换</button>
-            </div>
-          `;
-          return;
-        }
-
-        if (state.modal.kind === "pair-ime") {
-          const m = state.modal;
-          elModalCard.innerHTML = `
-            <div id="modalTitle" style="font-size:16px;font-weight:500;color:var(--ink);">配对 Silan 输入法（60 秒一次性令牌）</div>
-            <div style="font-size:12.5px;color:var(--ink-2);line-height:1.58;">
-              使用手机端「Silan 输入法」扫描下方二维码或粘贴一次性配对链接。配对设备仅获窄权限，无法读取本地目录或密钥库。
-            </div>
-            <div class="pair-qr-wrap">
-              <div class="pair-qr-box" aria-label="一次性配对二维码预览">${offlineQrSvg()}</div>
-              <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:6px;">
-                <span class="badge badge-ochre mono">有效期剩余 ${m.ttl}s · 仅限使用 1 次</span>
-                <div class="mono" style="font-size:11.5px;color:var(--ink-2);word-break:break-all;background:var(--surface);padding:6px 8px;border-radius:6px;border:1px solid var(--line);">${escapeHtml(m.link)}</div>
+        if (m.kind === "pair-ime") {
+          elNestedCard.innerHTML = `
+            <div id="nestedTitle" style="font-size:15px;font-weight:500;color:var(--ink);">配对 Silan 输入法</div>
+            <div style="font-size:12.5px;color:var(--ink-2);line-height:1.55;">60 秒一次性配对令牌。配对后仅可向「日常备忘录」发送随手记录，无法读取本地文件或密钥库。</div>
+            <div class="pair-qr-row">
+              <div class="pair-qr-box" aria-label="一次性配对二维码">${offlineQrSvg()}</div>
+              <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:7px;">
+                <span style="font-size:11.5px;color:var(--ochre-ink);">有效期剩余 ${m.ttl}s · 仅限 1 次</span>
+                <div class="mono" style="font-size:11px;color:var(--ink-2);word-break:break-all;">${escapeHtml(m.link)}</div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                  <button type="button" class="btn btn-secondary btn-sm" id="copyPairLinkBtn">复制配对链接</button>
+                  <button type="button" class="btn btn-outline btn-sm" id="copyPairLinkBtn">复制链接</button>
                   <button type="button" class="btn btn-primary btn-sm" id="simulatePairDoneBtn">模拟配对成功</button>
                 </div>
               </div>
             </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="button" class="btn btn-outline btn-sm" id="closeNestedBtn">关闭</button>
+            </div>
+          `;
+          return;
+        }
+
+        if (m.kind === "revoke-device") {
+          elNestedCard.innerHTML = `
+            <div id="nestedTitle" style="font-size:15px;font-weight:500;color:var(--ink);">停用「${escapeHtml(m.device.name)}」？</div>
+            <div style="font-size:13px;color:var(--ink-2);line-height:1.56;">停用后该设备令牌立即失效，可随时重新扫码配对。</div>
             <div style="display:flex;justify-content:flex-end;gap:8px;">
-              <button type="button" class="btn btn-secondary" id="closeModalBtn">关闭</button>
+              <button type="button" class="btn btn-outline btn-sm" id="closeNestedBtn">取消</button>
+              <button type="button" class="btn btn-danger btn-sm" id="confirmRevokeDeviceBtn">确认停用</button>
             </div>
           `;
           return;
         }
 
-        if (state.modal.kind === "sign-out") {
-          elModalCard.innerHTML = `
-            <div id="modalTitle" style="font-size:16px;font-weight:500;color:var(--ink);">退出当前安全会话？</div>
-            <div style="font-size:13px;color:var(--ink-2);line-height:1.6;">
-              将调用 <span class="mono">DELETE /api/auth/session</span> 注销当前浏览器会话 Cookie。本机服务与全部本地数据保持完整，下次访问重新校验即可。
-            </div>
-            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
-              <button type="button" class="btn btn-secondary" id="closeModalBtn">取消</button>
-              <button type="button" class="btn btn-danger" id="confirmSignOutBtn">确认退出会话</button>
+        if (m.kind === "replace-key") {
+          elNestedCard.innerHTML = `
+            <div id="nestedTitle" style="font-size:15px;font-weight:500;color:var(--ink);">替换密钥 · <span class="mono">${escapeHtml(m.keyItem.name)}</span></div>
+            <input id="nestedNewKeyInput" type="password" class="input mono" placeholder="粘贴新密钥（保存后掩码显示）" autocomplete="off" />
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" class="btn btn-outline btn-sm" id="closeNestedBtn">取消</button>
+              <button type="button" class="btn btn-primary btn-sm" id="confirmReplaceKeyBtn">加密替换</button>
             </div>
           `;
           return;
         }
 
-        if (state.modal.kind === "forget-bot") {
-          const bot = state.modal.bot;
-          const matched = (state.modal.typed || "").trim() === bot.name;
-          elModalCard.innerHTML = `
-            <div id="modalTitle" style="font-size:16px;font-weight:500;color:var(--brick);">确认彻底遗忘协作者「${escapeHtml(bot.name)}」？</div>
-            <div style="font-size:13px;color:var(--ink-2);line-height:1.6;">
-              此操作不可撤销。将销毁该协作者隔离舱的加密密钥并清除其全部专属记忆（${escapeHtml(bot.count)}）。
+        if (m.kind === "sign-out") {
+          elNestedCard.innerHTML = `
+            <div id="nestedTitle" style="font-size:15px;font-weight:500;color:var(--ink);">退出当前登录会话？</div>
+            <div style="font-size:13px;color:var(--ink-2);line-height:1.56;">将注销当前浏览器会话（<span class="mono">DELETE /api/auth/session</span>），本机数据保持完整。</div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" class="btn btn-outline btn-sm" id="closeNestedBtn">取消</button>
+              <button type="button" class="btn btn-danger btn-sm" id="confirmSignOutBtn">退出登录</button>
             </div>
+          `;
+          return;
+        }
+
+        if (m.kind === "forget-space" || m.kind === "forget-bot") {
+          const item = m.kind === "forget-space" ? m.space : m.bot;
+          const matched = (m.typed || "").trim() === item.name;
+          elNestedCard.innerHTML = `
+            <div id="nestedTitle" style="font-size:15px;font-weight:500;color:var(--brick);">彻底遗忘「${escapeHtml(item.name)}」？</div>
+            <div style="font-size:13px;color:var(--ink-2);line-height:1.56;">此操作不可撤销，将销毁隔离舱密钥并清除全部相关内容（${escapeHtml(item.count)}）。</div>
             <div>
-              <label class="field-label" for="forgetConfirmInput">请输入协作者名称「${escapeHtml(bot.name)}」以确认</label>
-              <input id="forgetConfirmInput" class="input" value="${escapeHtml(state.modal.typed || "")}" placeholder="${escapeHtml(bot.name)}" />
+              <label class="field-label" for="forgetConfirmInput">请输入「${escapeHtml(item.name)}」确认</label>
+              <input id="forgetConfirmInput" class="input" value="${escapeHtml(m.typed || "")}" placeholder="${escapeHtml(item.name)}" />
             </div>
             <div style="display:flex;justify-content:flex-end;gap:8px;">
-              <button type="button" class="btn btn-secondary" id="closeModalBtn">取消</button>
-              <button type="button" class="btn btn-danger" id="confirmForgetBotBtn" ${matched ? "" : "disabled"}>确认彻底遗忘</button>
-            </div>
-          `;
-          return;
-        }
-
-        if (state.modal.kind === "forget-space") {
-          const sp = state.modal.space;
-          const matched = (state.modal.typed || "").trim() === sp.name;
-          elModalCard.innerHTML = `
-            <div id="modalTitle" style="font-size:16px;font-weight:500;color:var(--brick);">确认彻底遗忘「${escapeHtml(sp.name)}」？</div>
-            <div style="font-size:13px;color:var(--ink-2);line-height:1.6;">
-              此操作不可撤销。将直接销毁该空间的加密密钥并清除全部动态笔记、对话与记忆引用（${escapeHtml(sp.count)}）。
-            </div>
-            <div>
-              <label class="field-label" for="forgetConfirmInput">请输入空间名称「${escapeHtml(sp.name)}」以确认</label>
-              <input id="forgetConfirmInput" class="input" value="${escapeHtml(state.modal.typed || "")}" placeholder="${escapeHtml(sp.name)}" />
-            </div>
-            <div style="display:flex;justify-content:flex-end;gap:8px;">
-              <button type="button" class="btn btn-secondary" id="closeModalBtn">取消</button>
-              <button type="button" class="btn btn-danger" id="confirmForgetSpaceBtn" ${matched ? "" : "disabled"}>确认彻底遗忘</button>
+              <button type="button" class="btn btn-outline btn-sm" id="closeNestedBtn">取消</button>
+              <button type="button" class="btn btn-danger btn-sm" id="confirmForgetBtn" ${matched ? "" : "disabled"}>确认彻底遗忘</button>
             </div>
           `;
         }
       }
 
       function render() {
-        applyGlobalPreferences();
-        renderNavigation();
-        if (state.tab === "models") elSettingsCol.innerHTML = renderModelsSection();
-        else if (state.tab === "appearance") elSettingsCol.innerHTML = renderAppearanceSection();
-        else if (state.tab === "privacy") elSettingsCol.innerHTML = renderPrivacySection();
-        else if (state.tab === "backup") elSettingsCol.innerHTML = renderBackupSection();
-        else elSettingsCol.innerHTML = renderShortcutsSection();
-        renderModal();
+        applyPreferences();
+        renderNav();
+        if (state.tab === "general") elPaneBody.innerHTML = renderGeneralTab();
+        else if (state.tab === "models") elPaneBody.innerHTML = renderModelsTab();
+        else if (state.tab === "privacy") elPaneBody.innerHTML = renderPrivacyTab();
+        else if (state.tab === "backup") elPaneBody.innerHTML = renderBackupTab();
+        else elPaneBody.innerHTML = renderShortcutsTab();
+        renderNestedModal();
       }
 
-      /* ── Delegated Events ── */
+      function runProviderTest(pid) {
+        const p = PROVIDERS.find((x) => x.id === pid);
+        if (!p) return;
+        state.testingProviderId = pid;
+        render();
+        setTimeout(() => {
+          state.testingProviderId = null;
+          if (state.simErrorMode !== "ok") {
+            state.providerFeedback[pid] = { ok: false, text: ERROR_TRANSLATIONS[state.simErrorMode] };
+          } else if (p.kind === "local" && !p.running) {
+            state.providerFeedback[pid] = { ok: false, text: `${ERROR_TRANSLATIONS.ECONNREFUSED}（127.0.0.1:${p.port}）` };
+          } else if (p.kind === "cloud" && !p.hasKey) {
+            state.providerFeedback[pid] = { ok: false, text: ERROR_TRANSLATIONS["401"] };
+          } else {
+            const ttft = Math.max(24, p.ttftMs + Math.floor(Math.random() * 16) - 8);
+            state.providerFeedback[pid] = { ok: true, text: `✓ 连接畅通 · 首字延迟 ${ttft}ms` };
+            if (state.soundEnabled) playPorcelainCue();
+          }
+          render();
+        }, 260);
+      }
+
       document.addEventListener("click", (e) => {
-        const target = e.target.closest("button");
-        if (!target) return;
-
-        if (target.dataset.vp) { state.viewport = target.dataset.vp; render(); return; }
-        if (target.dataset.themeQuick) { state.themeMode = target.dataset.themeQuick; render(); return; }
-        if (target.dataset.themeMode) { state.themeMode = target.dataset.themeMode; render(); return; }
-        if (target.dataset.tab) { state.tab = target.dataset.tab; render(); return; }
-
-        if (target.dataset.selectPreset) {
-          state.selectedPreset = target.dataset.selectPreset;
-          state.secretFormOpen = false;
-          state.testResult = null;
+        if (e.target === elSettingsOverlay) {
+          state.modalOpen = false;
+          render();
+          return;
+        }
+        if (e.target === elNestedBackdrop) {
+          state.nestedModal = null;
           render();
           return;
         }
 
-        if (target.dataset.simTest) {
-          state.simulatedTestMode = target.dataset.simTest;
-          state.testResult = null;
+        const btn = e.target.closest("button");
+        if (!btn) return;
+
+        if (btn.id === "protoToggleModalBtn") {
+          state.modalOpen = !state.modalOpen;
           render();
           return;
         }
-
-        if (target.id === "toggleLocalRunningBtn") {
-          const p = PRESETS[state.selectedPreset];
-          if (p && p.kind === "local") {
-            p.running = !p.running;
-            state.testResult = null;
-            showToast(p.running ? `已检测到本机 ${p.name}（端口 ${p.port}）` : `已模拟停止本机 ${p.name}`);
-            render();
-          }
-          return;
-        }
-
-        if (target.id === "probeLocalBtn") {
-          const p = PRESETS[state.selectedPreset];
-          if (!p || p.kind !== "local") return;
-          state.probingLocal = true;
-          render();
-          setTimeout(() => {
-            state.probingLocal = false;
-            if (p.running) {
-              showToast(`探测完成：端口 ${p.port} 共发现 ${p.models.length} 个已下载模型`);
-            } else {
-              showToast(`端口 ${p.port} 未响应，请按页面提示启动服务后再试`);
-            }
-            render();
-          }, 260);
-          return;
-        }
-
-        if (target.id === "testConnectionBtn") {
-          const p = PRESETS[state.selectedPreset];
-          state.testingPreset = true;
-          state.testResult = null;
-          render();
-          setTimeout(() => {
-            state.testingPreset = false;
-            if (state.simulatedTestMode !== "ok") {
-              const tr = ERROR_TRANSLATIONS[state.simulatedTestMode];
-              state.testResult = { ok: false, title: tr.summary, sub: tr.action };
-            } else if (p.kind === "local" && !p.running) {
-              const tr = ERROR_TRANSLATIONS.ECONNREFUSED;
-              state.testResult = { ok: false, title: `${tr.summary}（127.0.0.1:${p.port}）`, sub: p.offlineHint };
-            } else if (p.needsKey && !p.hasKey) {
-              const tr = ERROR_TRANSLATIONS["401"];
-              state.testResult = { ok: false, title: tr.summary, sub: "当前尚未录入密钥，请点击右侧「填入密钥」。" };
-            } else {
-              const jitter = Math.floor(Math.random() * 18) - 8;
-              const ttft = Math.max(24, p.ttftMs + jitter);
-              state.testResult = {
-                ok: true,
-                title: `连接畅通 · 首字延迟（TTFT）${ttft}ms`,
-                sub: `已验证 ${p.name} 返回正常流式响应，可作为默认对话模型或协作者专属模型使用。`
-              };
-              if (state.soundEnabled) playSoundCue("done");
-            }
-            render();
-          }, 300);
-          return;
-        }
-
-        if (target.id === "toggleSecretFormBtn") {
-          state.secretFormOpen = !state.secretFormOpen;
+        if (btn.id === "openSettingsSidebarBtn" || btn.id === "openSettingsTopBtn") {
+          state.modalOpen = true;
           render();
           return;
         }
+        if (btn.dataset.closeSettings) {
+          state.modalOpen = false;
+          render();
+          return;
+        }
+        if (btn.dataset.vp) { state.viewport = btn.dataset.vp; render(); return; }
+        if (btn.dataset.themeQuick) { state.themeMode = btn.dataset.themeQuick; render(); return; }
+        if (btn.dataset.themeMode) { state.themeMode = btn.dataset.themeMode; render(); return; }
+        if (btn.dataset.tab) { state.tab = btn.dataset.tab; render(); return; }
 
-        if (target.id === "saveSecretBtn") {
-          const p = PRESETS[state.selectedPreset];
-          const inp = document.getElementById("newSecretInput");
+        if (btn.dataset.perfMode) {
+          state.perfMode = btn.dataset.perfMode;
+          showToast(state.perfMode === "smooth" ? '已开启高帧率轻量模式（data-perf-mode="smooth"）' : "已恢复标准流畅度模式");
+          render();
+          return;
+        }
+        if (btn.id === "toggleMotionSwitch") { state.reducedMotion = !state.reducedMotion; render(); return; }
+        if (btn.id === "toggleSoundSwitch") {
+          state.soundEnabled = !state.soundEnabled;
+          if (state.soundEnabled) playPorcelainCue();
+          render();
+          return;
+        }
+        if (btn.id === "previewSoundBtn") {
+          playPorcelainCue();
+          showToast("已试听「水与瓷」微提示音");
+          return;
+        }
+
+        if (btn.dataset.expandProvider) {
+          const pid = btn.dataset.expandProvider;
+          state.expandedProviderId = state.expandedProviderId === pid ? null : pid;
+          render();
+          return;
+        }
+        if (btn.dataset.testProvider) { runProviderTest(btn.dataset.testProvider); return; }
+
+        if (btn.dataset.saveKey) {
+          const p = PROVIDERS.find((x) => x.id === btn.dataset.saveKey);
+          const inp = document.getElementById("providerKeyInput");
           const val = inp ? inp.value.trim() : "";
-          if (val.length < 8) { showToast("请输入完整的有效密钥"); return; }
-          const tail = val.slice(-4);
+          if (!p || val.length < 8) { showToast("请输入有效的完整密钥"); return; }
           p.hasKey = true;
-          p.enabled = true;
-          p.keyMask = `${val.slice(0, 3)}••••${tail}`;
-          state.secretFormOpen = false;
-          state.testResult = null;
-          const existing = state.vaultKeys.find((k) => k.presetId === p.id);
-          if (existing) { existing.mask = p.keyMask; existing.updated = "刚刚更新"; }
-          else {
-            state.vaultKeys.push({
-              id: "vk-" + p.id,
-              name: `${p.id.toUpperCase()}_API_KEY`,
-              presetId: p.id,
-              scope: "global",
-              scopeLabel: "全局可用",
-              purpose: `用于 ${p.name} 模型路由`,
-              mask: p.keyMask,
-              updated: "刚刚录入"
-            });
-          }
-          showToast(`已加密保存 ${p.name} 密钥并收折`);
+          p.keyMask = `${val.slice(0, 3)}••••${val.slice(-4)}`;
+          state.providerFeedback[p.id] = { ok: true, text: `✓ 密钥已加密存入密钥库（${p.keyMask}）` };
+          const existing = state.vaultKeys.find((k) => k.providerId === p.id);
+          if (existing) existing.mask = p.keyMask;
+          else state.vaultKeys.push({ id: "vk-" + p.id, name: `${p.id.toUpperCase()}_API_KEY`, providerId: p.id, scope: "global", scopeLabel: "全局可用", mask: p.keyMask });
+          showToast(`已加密保存 ${p.name} 密钥`);
           render();
           return;
         }
 
-        if (target.dataset.toggleModel) {
-          const [pid, mid] = target.dataset.toggleModel.split("::");
-          const p = PRESETS[pid];
-          const m = p && p.models.find((x) => x.id === mid);
-          if (m) {
-            m.enabled = !m.enabled;
+        if (btn.dataset.toggleLocal) {
+          const p = PROVIDERS.find((x) => x.id === btn.dataset.toggleLocal);
+          if (p) {
+            p.running = !p.running;
+            delete state.providerFeedback[p.id];
+            showToast(p.running ? `已探测到 ${p.name}` : `已模拟停止 ${p.name}`);
             render();
           }
           return;
         }
 
-        if (target.id === "toggleAdvancedBtn") {
-          state.advancedOpen = !state.advancedOpen;
+        if (btn.dataset.toggleModel) {
+          const [pid, mid] = btn.dataset.toggleModel.split("::");
+          const p = PROVIDERS.find((x) => x.id === pid);
+          const m = p && p.models.find((x) => x.id === mid);
+          if (m) { m.enabled = !m.enabled; render(); }
+          return;
+        }
+
+        if (btn.dataset.toggleAdv) {
+          const pid = btn.dataset.toggleAdv;
+          state.advancedOpenFor[pid] = !state.advancedOpenFor[pid];
           render();
           return;
         }
 
-        if (target.id === "addCustomModelBtn") {
-          const p = PRESETS[state.selectedPreset];
-          const inp = document.getElementById("advCustomModelInput");
-          const val = inp ? inp.value.trim() : "";
-          if (!val) { showToast("请输入自定义模型 ID"); return; }
-          if (!p.models.some((m) => m.id === val)) {
-            p.models.push({ id: val, tier: "日常推荐", enabled: true });
-          }
-          p.customModel = "";
-          showToast(`已添加自定义模型 ${val}`);
-          render();
-          return;
-        }
-
-        if (target.id === "saveAsCustomGatewayBtn") {
-          const base = PRESETS[state.selectedPreset];
+        if (btn.dataset.deriveCustom) {
+          const base = PROVIDERS.find((x) => x.id === btn.dataset.deriveCustom);
           if (!base) return;
           const customId = `${base.id}-custom`;
-          if (!PRESETS[customId]) {
-            PRESETS[customId] = {
+          if (!PROVIDERS.some((x) => x.id === customId)) {
+            PROVIDERS.push({
               id: customId,
               name: `${base.name} 自定义网关`,
-              kind: "custom",
-              desc: `基于 ${base.name} 协议派生的自定义兼容网关（独立 providerId：${customId}）。`,
+              kind: "cloud",
               endpoint: base.endpoint,
               contextWindow: base.contextWindow,
-              needsKey: true,
               hasKey: base.hasKey,
-              enabled: true,
               keyMask: base.keyMask,
               ttftMs: base.ttftMs,
-              customModel: "",
               models: base.models.map((m) => ({ ...m }))
-            };
+            });
           }
-          state.selectedPreset = customId;
-          state.advancedOpen = true;
-          state.testResult = null;
-          showToast(`已派生独立自定义网关「${customId}」，可安全修改 Base URL`);
+          state.expandedProviderId = customId;
+          state.advancedOpenFor[customId] = true;
+          showToast(`已派生独立自定义网关「${customId}」，可自由修改 Base URL`);
           render();
           return;
         }
 
-        if (target.dataset.perfModeChoice) {
-          state.perfMode = target.dataset.perfModeChoice;
-          showToast(state.perfMode === "smooth" ? '已切换为高帧率轻量档位（data-perf-mode="smooth"）' : "已恢复标准态液态玻璃档位（模糊 8–10px）");
-          render();
-          return;
-        }
-
-        if (target.id === "openPairImeBtn") {
+        if (btn.id === "openPairImeBtn") {
           const rand = Math.random().toString(36).slice(2, 10);
-          state.modal = {
-            kind: "pair-ime",
-            ttl: 60,
-            link: `silan://pair?token=pt_${rand}9k2m&scope=memo-only`
-          };
+          state.nestedModal = { kind: "pair-ime", ttl: 60, link: `silan://pair?token=pt_${rand}8x2k&scope=memo-only` };
+          render();
+          return;
+        }
+        if (btn.id === "copyPairLinkBtn" && state.nestedModal) {
+          if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(state.nestedModal.link).catch(() => {});
+          showToast("已复制一次性配对链接");
+          return;
+        }
+        if (btn.id === "simulatePairDoneBtn") {
+          state.devices.push({ id: "dev-" + Date.now(), name: "新配对手机 · Silan 输入法", scope: "仅可向「日常备忘录」发送随手记录 · 刚刚配对" });
+          state.nestedModal = null;
+          showToast("Silan 输入法已完成窄权限配对");
           render();
           return;
         }
 
-        if (target.id === "copyPairLinkBtn" && state.modal && state.modal.kind === "pair-ime") {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(state.modal.link).catch(() => {});
-          }
-          showToast("已复制 60 秒一次性配对链接");
+        if (btn.dataset.revokeDevice) {
+          const dev = state.devices.find((d) => d.id === btn.dataset.revokeDevice);
+          if (dev) { state.nestedModal = { kind: "revoke-device", device: dev }; render(); }
           return;
         }
-
-        if (target.id === "simulatePairDoneBtn" && state.modal && state.modal.kind === "pair-ime") {
-          state.devices.push({
-            id: "dev-ime-" + Date.now(),
-            name: "新配对手机 · Silan 输入法",
-            type: "窄权限配对设备",
-            scope: "仅可向「日常备忘录」发送随手记录；无法读取本地文件、其他空间或密钥库",
-            lastSeen: "刚刚配对",
-            canRevoke: true
-          });
-          state.modal = null;
-          showToast("新设备已完成窄权限配对，一次性令牌已作废");
+        if (btn.id === "confirmRevokeDeviceBtn" && state.nestedModal) {
+          state.devices = state.devices.filter((d) => d.id !== state.nestedModal.device.id);
+          state.nestedModal = null;
+          showToast("已停用该配对设备");
           render();
           return;
         }
 
-        if (target.id === "toggleVaultAddBtn") {
-          state.vaultAddOpen = !state.vaultAddOpen;
-          render();
-          return;
-        }
-
-        if (target.id === "saveVaultKeyBtn") {
+        if (btn.id === "toggleVaultAddBtn") { state.vaultAddOpen = !state.vaultAddOpen; render(); return; }
+        if (btn.id === "saveVaultKeyBtn") {
           const name = state.vaultDraftName.trim();
           const val = state.vaultDraftValue.trim();
           if (!name || val.length < 8 || looksLikeSecretInName(name)) return;
           const sp = state.forgetSpaces.find((s) => s.id === state.vaultDraftScope);
-          const scopeLabel = sp ? `仅限「${sp.name}」` : "全局可用";
           state.vaultKeys.push({
             id: "vk-" + Date.now(),
             name,
-            presetId: null,
+            providerId: null,
             scope: state.vaultDraftScope,
-            scopeLabel,
-            purpose: sp ? `空间专属凭据 · ${sp.name}` : "全局加密凭据",
-            mask: `${val.slice(0, 3)}••••${val.slice(-4)}`,
-            updated: "刚刚录入"
+            scopeLabel: sp ? `仅限「${sp.name}」` : "全局可用",
+            mask: `${val.slice(0, 3)}••••${val.slice(-4)}`
           });
           state.vaultDraftName = "";
           state.vaultDraftValue = "";
           state.vaultDraftScope = "global";
           state.vaultAddOpen = false;
-          showToast(`已加密存入 ${name}（${scopeLabel}）`);
+          showToast(`已加密存入 ${name}`);
           render();
           return;
         }
 
-        if (target.id === "exportPrivacyAuditBtn") {
-          state.lastAuditExportInfo = "silan-privacy-audit-2026-12-19.json";
-          showToast("已导出隐私访问审计日志 JSON（仅元数据，0 明文密钥）");
-          render();
+        if (btn.dataset.replaceKey) {
+          const k = state.vaultKeys.find((x) => x.id === btn.dataset.replaceKey);
+          if (k) { state.nestedModal = { kind: "replace-key", keyItem: k }; render(); }
           return;
         }
-
-        if (target.id === "signOutSessionBtn") {
-          state.modal = { kind: "sign-out" };
-          render();
-          return;
-        }
-
-        if (target.id === "confirmSignOutBtn" && state.modal && state.modal.kind === "sign-out") {
-          state.modal = null;
-          showToast("已注销当前安全会话（DELETE /api/auth/session）");
-          render();
-          return;
-        }
-
-        if (target.dataset.openForgetBot) {
-          const bot = state.forgetBots.find((b) => b.id === target.dataset.openForgetBot);
-          if (bot && bot.activeLegalHolds === 0) {
-            state.modal = { kind: "forget-bot", bot, typed: "" };
-            render();
-          }
-          return;
-        }
-
-        if (target.id === "confirmForgetBotBtn" && state.modal && state.modal.kind === "forget-bot") {
-          const bot = state.modal.bot;
-          state.forgetBots = state.forgetBots.filter((b) => b.id !== bot.id);
-          state.modal = null;
-          if (state.soundEnabled) playSoundCue("forget");
-          showToast(`已彻底遗忘协作者「${bot.name}」隔离舱并销毁加密密钥`);
-          render();
-          return;
-        }
-
-        if (target.id === "toggleMotionSwitch") {
-          state.reducedMotion = !state.reducedMotion;
-          render();
-          return;
-        }
-
-        if (target.id === "toggleSoundSwitch") {
-          state.soundEnabled = !state.soundEnabled;
-          if (state.soundEnabled) playSoundCue("done");
-          render();
-          return;
-        }
-
-        if (target.dataset.playCue) {
-          playSoundCue(target.dataset.playCue);
-          showToast("已试听微音效");
-          return;
-        }
-
-        if (target.dataset.setBudget) {
-          state.dailyBudget = Number(target.dataset.setBudget);
-          render();
-          return;
-        }
-
-        if (target.dataset.revokeDevice) {
-          const dev = state.devices.find((d) => d.id === target.dataset.revokeDevice);
-          if (dev) { state.modal = { kind: "revoke-device", device: dev }; render(); }
-          return;
-        }
-
-        if (target.id === "confirmRevokeDeviceBtn" && state.modal && state.modal.kind === "revoke-device") {
-          const dev = state.modal.device;
-          state.devices = state.devices.filter((d) => d.id !== dev.id);
-          state.modal = null;
-          showToast(`已停用「${dev.name}」，令牌即刻失效`);
-          render();
-          return;
-        }
-
-        if (target.dataset.replaceKey) {
-          const k = state.vaultKeys.find((x) => x.id === target.dataset.replaceKey);
-          if (k) { state.modal = { kind: "replace-key", keyItem: k }; render(); }
-          return;
-        }
-
-        if (target.id === "confirmReplaceKeyBtn" && state.modal && state.modal.kind === "replace-key") {
-          const inp = document.getElementById("modalNewKeyInput");
+        if (btn.id === "confirmReplaceKeyBtn" && state.nestedModal) {
+          const inp = document.getElementById("nestedNewKeyInput");
           const val = inp ? inp.value.trim() : "";
           if (val.length < 8) { showToast("请输入有效的新密钥"); return; }
-          const k = state.modal.keyItem;
-          k.mask = `${val.slice(0, 3)}••••${val.slice(-4)}`;
-          k.updated = "刚刚替换";
-          if (PRESETS[k.presetId]) PRESETS[k.presetId].keyMask = k.mask;
-          state.modal = null;
-          showToast(`已替换 ${k.name} 并掩码收折`);
+          state.nestedModal.keyItem.mask = `${val.slice(0, 3)}••••${val.slice(-4)}`;
+          state.nestedModal = null;
+          showToast("密钥已加密替换");
+          render();
+          return;
+        }
+        if (btn.dataset.removeKey) {
+          state.vaultKeys = state.vaultKeys.filter((x) => x.id !== btn.dataset.removeKey);
+          showToast("已从密钥库移除");
           render();
           return;
         }
 
-        if (target.dataset.removeKey) {
-          const k = state.vaultKeys.find((x) => x.id === target.dataset.removeKey);
-          state.vaultKeys = state.vaultKeys.filter((x) => x.id !== target.dataset.removeKey);
-          if (k && PRESETS[k.presetId]) { PRESETS[k.presetId].hasKey = false; PRESETS[k.presetId].keyMask = null; }
-          showToast("已从本机密钥库移除");
+        if (btn.id === "exportPrivacyAuditBtn") {
+          state.lastAuditExportInfo = "silan-privacy-audit-2026-12-19.json";
+          showToast("已导出隐私访问审计日志 JSON");
           render();
           return;
         }
+        if (btn.id === "signOutSessionBtn") { state.nestedModal = { kind: "sign-out" }; render(); return; }
+        if (btn.id === "confirmSignOutBtn") { state.nestedModal = null; showToast("已退出当前安全会话"); render(); return; }
 
-        if (target.id === "toggleBackupSecretsSwitch") {
-          state.backupIncludeSecrets = !state.backupIncludeSecrets;
-          render();
-          return;
-        }
-
-        if (target.id === "downloadBackupBtn") {
-          state.lastBackupInfo = {
-            file: "silan-backup-2026-12-19.slnbk",
-            sha: "8f3a…c91e"
-          };
+        if (btn.id === "toggleBackupFormBtn") { state.backupFormOpen = !state.backupFormOpen; render(); return; }
+        if (btn.id === "toggleBackupSecretsSwitch") { state.backupIncludeSecrets = !state.backupIncludeSecrets; render(); return; }
+        if (btn.id === "downloadBackupBtn") {
+          state.lastBackupInfo = { file: "silan-backup-2026-12-19.slnbk", sha: "9f2a4c…7d18" };
           state.backupPass = "";
           state.backupConfirm = "";
-          if (state.soundEnabled) playSoundCue("done");
-          showToast("已完成加密备份打包并开始下载");
+          state.backupFormOpen = false;
+          showToast("已生成并下载加密备份包 .slnbk");
           render();
           return;
         }
-
-        if (target.id === "downloadOpenZipBtn") {
+        if (btn.id === "downloadOpenZipBtn") {
           state.lastOpenZipInfo = "silan-open-export-2026-12-19.zip";
-          if (state.soundEnabled) playSoundCue("done");
-          showToast("已打包 Markdown + JSON ZIP 开放格式归档（零密钥）");
+          showToast("已导出 Markdown + JSON 开放格式归档");
           render();
           return;
         }
 
-        if (target.dataset.openForget) {
-          const sp = state.forgetSpaces.find((s) => s.id === target.dataset.openForget);
-          if (sp) { state.modal = { kind: "forget-space", space: sp, typed: "" }; render(); }
+        if (btn.dataset.openForgetSpace) {
+          const sp = state.forgetSpaces.find((s) => s.id === btn.dataset.openForgetSpace);
+          if (sp) { state.nestedModal = { kind: "forget-space", space: sp, typed: "" }; render(); }
           return;
         }
-
-        if (target.id === "confirmForgetSpaceBtn" && state.modal && state.modal.kind === "forget-space") {
-          const sp = state.modal.space;
-          state.forgetSpaces = state.forgetSpaces.filter((s) => s.id !== sp.id);
-          state.modal = null;
-          if (state.soundEnabled) playSoundCue("forget");
-          showToast(`已彻底遗忘「${sp.name}」并销毁隔离加密密钥`);
+        if (btn.dataset.openForgetBot) {
+          const bot = state.forgetBots.find((b) => b.id === btn.dataset.openForgetBot);
+          if (bot && bot.activeLegalHolds === 0) { state.nestedModal = { kind: "forget-bot", bot, typed: "" }; render(); }
+          return;
+        }
+        if (btn.id === "confirmForgetBtn" && state.nestedModal) {
+          if (state.nestedModal.kind === "forget-space") {
+            const name = state.nestedModal.space.name;
+            state.forgetSpaces = state.forgetSpaces.filter((s) => s.id !== state.nestedModal.space.id);
+            showToast(`已彻底遗忘空间「${name}」`);
+          } else if (state.nestedModal.kind === "forget-bot") {
+            const name = state.nestedModal.bot.name;
+            state.forgetBots = state.forgetBots.filter((b) => b.id !== state.nestedModal.bot.id);
+            showToast(`已彻底遗忘协作者「${name}」`);
+          }
+          state.nestedModal = null;
           render();
           return;
         }
 
-        if (target.id === "closeModalBtn") {
-          state.modal = null;
-          render();
+        if (btn.id === "closeNestedBtn") { state.nestedModal = null; render(); return; }
+      });
+
+      document.addEventListener("change", (e) => {
+        if (e.target.id === "defaultModelSelect") {
+          state.defaultModel = e.target.value;
+          showToast(`默认对话模型已切换为 ${state.defaultModel}`);
+          return;
+        }
+        if (e.target.id === "protoSimErrorSelect") {
+          state.simErrorMode = e.target.value;
+          return;
+        }
+        if (e.target.id === "vaultScopeSelect") {
+          state.vaultDraftScope = e.target.value;
+          return;
         }
       });
 
       document.addEventListener("input", (e) => {
-        const t = e.target;
-        if (!t) return;
-        if (t.id === "budgetSlider") { state.dailyBudget = Number(t.value); render(); return; }
-        if (t.id === "backupPassInput") { state.backupPass = t.value; render(); return; }
-        if (t.id === "backupConfirmInput") { state.backupConfirm = t.value; render(); return; }
-        if (t.id === "advEndpointInput" && !BUILTIN_PROVIDER_IDS.has(state.selectedPreset)) { PRESETS[state.selectedPreset].endpoint = t.value; return; }
-        if (t.id === "advContextInput") { PRESETS[state.selectedPreset].contextWindow = Number(t.value) || 32768; return; }
-        if (t.id === "advCustomModelInput") { PRESETS[state.selectedPreset].customModel = t.value; return; }
-        if (t.id === "vaultKeyNameInput") {
-          state.vaultDraftName = t.value;
-          const pos = t.selectionStart;
+        if (e.target.id === "budgetSlider") {
+          state.dailyBudget = parseFloat(e.target.value);
           render();
-          const el = document.getElementById("vaultKeyNameInput");
-          if (el) { el.focus(); if (pos != null) el.setSelectionRange(pos, pos); }
           return;
         }
-        if (t.id === "vaultKeyValueInput") {
-          state.vaultDraftValue = t.value;
-          const btn = document.getElementById("saveVaultKeyBtn");
-          if (btn) btn.disabled = !(state.vaultDraftName.trim().length > 0 && t.value.trim().length >= 8 && !looksLikeSecretInName(state.vaultDraftName));
+        if (e.target.id === "vaultNameInput") {
+          state.vaultDraftName = e.target.value;
+          const warn = document.getElementById("vaultNameSecretWarning");
+          const hasSecret = looksLikeSecretInName(state.vaultDraftName);
+          if (Boolean(warn) !== hasSecret) {
+            render();
+            const el = document.getElementById("vaultNameInput");
+            if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+            return;
+          }
+          const saveBtn = document.getElementById("saveVaultKeyBtn");
+          if (saveBtn) saveBtn.disabled = !(state.vaultDraftName.trim().length > 0 && state.vaultDraftValue.trim().length >= 8 && !hasSecret);
           return;
         }
-        if (t.id === "forgetConfirmInput" && state.modal && state.modal.kind === "forget-space") {
-          state.modal.typed = t.value;
-          const btn = document.getElementById("confirmForgetSpaceBtn");
-          if (btn) btn.disabled = t.value.trim() !== state.modal.space.name;
+        if (e.target.id === "vaultValInput") {
+          state.vaultDraftValue = e.target.value;
+          const saveBtn = document.getElementById("saveVaultKeyBtn");
+          if (saveBtn) saveBtn.disabled = !(state.vaultDraftName.trim().length > 0 && state.vaultDraftValue.trim().length >= 8 && !looksLikeSecretInName(state.vaultDraftName));
           return;
         }
-        if (t.id === "forgetConfirmInput" && state.modal && state.modal.kind === "forget-bot") {
-          state.modal.typed = t.value;
-          const btn = document.getElementById("confirmForgetBotBtn");
-          if (btn) btn.disabled = t.value.trim() !== state.modal.bot.name;
+        if (e.target.id === "backupPassInput" || e.target.id === "backupConfirmInput") {
+          if (e.target.id === "backupPassInput") state.backupPass = e.target.value;
+          else state.backupConfirm = e.target.value;
+          const dl = document.getElementById("downloadBackupBtn");
+          if (dl) dl.disabled = !(state.backupPass.length >= 8 && state.backupPass === state.backupConfirm);
+          return;
+        }
+        if (e.target.id === "forgetConfirmInput" && state.nestedModal) {
+          state.nestedModal.typed = e.target.value;
+          const targetName = state.nestedModal.kind === "forget-space" ? state.nestedModal.space.name : state.nestedModal.bot.name;
+          const confirmBtn = document.getElementById("confirmForgetBtn");
+          if (confirmBtn) confirmBtn.disabled = e.target.value.trim() !== targetName;
+          return;
+        }
+        if (e.target.dataset && e.target.dataset.editEndpoint) {
+          const p = PROVIDERS.find((x) => x.id === e.target.dataset.editEndpoint);
+          if (p && !BUILTIN_PROVIDER_IDS.has(p.id)) p.endpoint = e.target.value;
         }
       });
 
-      document.addEventListener("change", (e) => {
-        if (e.target && e.target.id === "defaultModelSelect") { state.defaultModel = e.target.value; showToast(`默认对话模型已切换为 ${state.defaultModel}`); }
-        if (e.target && e.target.id === "vaultKeyScopeSelect") { state.vaultDraftScope = e.target.value; }
+      document.addEventListener("keydown", (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+          e.preventDefault();
+          state.modalOpen = !state.modalOpen;
+          render();
+          return;
+        }
+        if (e.key === "Escape") {
+          if (state.nestedModal) {
+            state.nestedModal = null;
+            render();
+          } else if (state.modalOpen) {
+            state.modalOpen = false;
+            render();
+          }
+        }
       });
 
-      elModalBackdrop.addEventListener("click", (e) => {
-        if (e.target === elModalBackdrop) { state.modal = null; render(); }
-      });
+      window.addEventListener("resize", () => applyPreferences());
 
-      window.addEventListener("resize", () => applyGlobalPreferences());
       render();
     })();
   </script>
