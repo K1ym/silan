@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Silan v0.4 · 空间主页与动态笔记交互原型（v2）</title>
+  <title>Silan v0.4 · 空间主页与动态笔记交互原型（v3）</title>
   <style>
     /* Self-hosted / local font declarations with crisp host fallbacks (zero network calls) */
     @font-face {
@@ -34,113 +34,87 @@
       --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
       --page: #ffffff;
-      --canvas: #fbfbfb;
+      --canvas: #fafafa;
       --surface: #ffffff;
       --composer: #ffffff;
       --inset: #f4f4f6;
-      --field: #f5f5f6;
-      --hover: rgba(17, 17, 19, 0.042);
-      --hover-2: rgba(17, 17, 19, 0.075);
+      --hover: rgba(17, 17, 19, 0.038);
+      --hover-2: rgba(17, 17, 19, 0.068);
 
       --ink: #111113;
-      --ink-2: #4a4a50;
-      --ink-3: #616169;
-      --ink-4: #767680;
+      --ink-2: #4a4a52;
+      --ink-3: #6c6c75;
+      --ink-4: #8e8e98;
 
-      --line: #e9e9ee;
-      --line-strong: #d6d6de;
-      --line-soft: #f1f1f5;
+      --line: #eaeaf0;
+      --line-strong: #d8d8e0;
+      --line-subtle: #f1f1f5;
 
       /* Single signature brand color: Forget-Me-Not Cobalt */
       --accent: #2f5fa8;
       --accent-ink: #254c88;
-      --accent-tint: rgba(47, 95, 168, 0.085);
-      --accent-line: rgba(47, 95, 168, 0.34);
+      --accent-tint: rgba(47, 95, 168, 0.075);
+      --accent-line: rgba(47, 95, 168, 0.36);
 
       /* Restrained mineral status hues */
       --ochre: #c8963e;
-      --ochre-ink: #745002;
-      --ochre-tint: rgba(200, 150, 62, 0.11);
-      --ochre-line: rgba(200, 150, 62, 0.34);
-
+      --ochre-ink: #8a5f08;
       --moss: #437746;
-      --moss-tint: rgba(67, 119, 70, 0.10);
-
       --brick: #ab4235;
-      --brick-tint: rgba(171, 66, 53, 0.09);
-      --brick-line: rgba(171, 66, 53, 0.28);
 
-      --card-subtle: #fcfcfd;
-      --glass-fill: rgba(255, 255, 255, 0.90);
-      --glass-rim-idle: linear-gradient(145deg, rgba(47, 95, 168, 0.20) 0%, rgba(17, 17, 19, 0.08) 48%, rgba(47, 95, 168, 0.14) 100%);
-      --glass-rim-focus: linear-gradient(145deg, rgba(47, 95, 168, 0.42) 0%, rgba(47, 95, 168, 0.22) 50%, rgba(47, 95, 168, 0.30) 100%);
-      --scrim: rgba(17, 17, 19, 0.24);
+      --glass-fill: rgba(255, 255, 255, 0.94);
+      --scrim: rgba(14, 14, 15, 0.24);
 
-      --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 0 1px var(--line), 0 1px 2px rgba(17, 17, 19, 0.025);
-      --shadow-card-hover: inset 0 1px 0 rgba(255, 255, 255, 0.98), 0 0 0 1px var(--line-strong), 0 8px 22px -6px rgba(17, 17, 19, 0.07);
-      --shadow-composer: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 2px 8px rgba(17, 17, 19, 0.036), 0 14px 32px -10px rgba(47, 95, 168, 0.09);
-      --shadow-composer-focus: inset 0 1px 0 #ffffff, 0 6px 20px -2px rgba(47, 95, 168, 0.11), 0 18px 40px -10px rgba(17, 17, 19, 0.07);
-      --shadow-popover: 0 0 0 1px var(--line-strong), 0 14px 36px -8px rgba(17, 17, 19, 0.13);
+      --shadow-composer: 0 1px 3px rgba(17, 17, 19, 0.03), 0 8px 24px -12px rgba(17, 17, 19, 0.08);
+      --shadow-composer-focus: 0 0 0 3px rgba(47, 95, 168, 0.08), 0 10px 28px -12px rgba(17, 17, 19, 0.10);
+      --shadow-popover: 0 0 0 1px var(--line-strong), 0 12px 32px -8px rgba(17, 17, 19, 0.12);
 
-      --r-badge: 4px;
       --r-control: 6px;
       --r-row: 8px;
       --r-popover: 10px;
       --r-card: 12px;
-      --r-composer: 20px;
+      --r-composer: 16px;
 
       --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-      --dur-fast: 150ms;
+      --dur-fast: 140ms;
       --dur-base: 200ms;
     }
 
-    html.dark {
+    html.dark,
+    html[data-theme="dark"] {
       color-scheme: dark;
       --page: #0e0e0f;
-      --canvas: #121214;
+      --canvas: #131315;
       --surface: #18181b;
-      --composer: #1a1a1e;
-      --inset: #151519;
-      --field: #202025;
-      --hover: rgba(255, 255, 255, 0.055);
-      --hover-2: rgba(255, 255, 255, 0.095);
+      --composer: #17171a;
+      --inset: #1d1d21;
+      --hover: rgba(255, 255, 255, 0.048);
+      --hover-2: rgba(255, 255, 255, 0.085);
 
       --ink: #f4f4f5;
-      --ink-2: #b0b0ba;
-      --ink-3: #8f8f9a;
-      --ink-4: #767682;
+      --ink-2: #b4b4be;
+      --ink-3: #8c8c96;
+      --ink-4: #6d6d78;
 
       --line: rgba(255, 255, 255, 0.085);
-      --line-strong: rgba(255, 255, 255, 0.16);
-      --line-soft: rgba(255, 255, 255, 0.05);
+      --line-strong: rgba(255, 255, 255, 0.15);
+      --line-subtle: rgba(255, 255, 255, 0.055);
 
       --accent: #76b4fa;
       --accent-ink: #93c5fd;
-      --accent-tint: rgba(118, 180, 250, 0.13);
-      --accent-line: rgba(118, 180, 250, 0.36);
+      --accent-tint: rgba(118, 180, 250, 0.12);
+      --accent-line: rgba(118, 180, 250, 0.38);
 
       --ochre: #e2b66d;
       --ochre-ink: #e2b66d;
-      --ochre-tint: rgba(226, 182, 109, 0.12);
-      --ochre-line: rgba(226, 182, 109, 0.32);
-
       --moss: #72b676;
-      --moss-tint: rgba(114, 182, 118, 0.13);
-
       --brick: #df7a6e;
-      --brick-tint: rgba(223, 122, 110, 0.12);
-      --brick-line: rgba(223, 122, 110, 0.30);
 
-      --card-subtle: #141417;
-      --glass-fill: rgba(24, 24, 27, 0.92);
-      --glass-rim-idle: linear-gradient(145deg, rgba(118, 180, 250, 0.25) 0%, rgba(255, 255, 255, 0.09) 48%, rgba(118, 180, 250, 0.15) 100%);
-      --glass-rim-focus: linear-gradient(145deg, rgba(118, 180, 250, 0.45) 0%, rgba(255, 255, 255, 0.16) 50%, rgba(118, 180, 250, 0.28) 100%);
+      --glass-fill: rgba(24, 24, 27, 0.94);
       --scrim: rgba(0, 0, 0, 0.54);
 
-      --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1px var(--line), 0 2px 8px rgba(0, 0, 0, 0.24);
-      --shadow-card-hover: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 0 0 1px var(--line-strong), 0 8px 22px rgba(0, 0, 0, 0.42);
-      --shadow-composer: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 6px 24px rgba(0, 0, 0, 0.44);
-      --shadow-composer-focus: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 10px 32px rgba(0, 0, 0, 0.54);
+      --shadow-composer: 0 2px 12px rgba(0, 0, 0, 0.36);
+      --shadow-composer-focus: 0 0 0 3px rgba(118, 180, 250, 0.12), 0 8px 28px rgba(0, 0, 0, 0.48);
       --shadow-popover: 0 0 0 1px var(--line-strong), 0 16px 40px rgba(0, 0, 0, 0.56);
     }
 
@@ -168,16 +142,16 @@
     }
     .mono, code, kbd { font-family: var(--font-mono); font-weight: 400 !important; }
 
-    /* ── Prototype Review Strip (Zero rigid space-type labels, zero Mode A/B toggle) ── */
+    /* ── Ultra-Quiet Prototype Review Strip (minimal hairline, zero chunky pill clusters) ── */
     .proto-bar {
-      height: 40px;
-      background: var(--canvas);
-      border-bottom: 1px solid var(--line);
+      height: 32px;
+      background: var(--page);
+      border-bottom: 1px solid var(--line-subtle);
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 0 12px;
+      padding: 0 14px;
       flex-shrink: 0;
       z-index: 40;
       min-width: 0;
@@ -186,47 +160,41 @@
     .proto-left, .proto-right {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
       min-width: 0;
     }
 
     .proto-tag {
       font-family: var(--font-mono);
-      font-size: 11px;
-      color: var(--ink-3);
+      font-size: 10.5px;
+      color: var(--ink-4);
       white-space: nowrap;
+      margin-right: 6px;
       flex-shrink: 0;
     }
 
-    .seg {
-      display: inline-flex;
-      align-items: center;
-      background: var(--inset);
-      border: 1px solid var(--line-soft);
-      border-radius: 7px;
-      padding: 2px;
-      gap: 1px;
-      min-width: 0;
+    .proto-sep {
+      width: 1px;
+      height: 12px;
+      background: var(--line);
+      margin: 0 4px;
+      flex-shrink: 0;
     }
 
-    .seg-btn {
-      height: 24px;
-      padding: 0 8px;
+    .proto-btn {
+      height: 22px;
+      padding: 0 7px;
       border-radius: 5px;
-      font-size: 12px;
-      font-weight: 500;
+      font-size: 11.5px;
       color: var(--ink-3);
       white-space: nowrap;
-      transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+      transition: background var(--dur-fast), color var(--dur-fast);
     }
-    .seg-btn:hover { color: var(--ink); }
-    .seg-btn.active {
-      background: var(--surface);
+    .proto-btn:hover { color: var(--ink); background: var(--hover); }
+    .proto-btn.active {
+      background: var(--inset);
       color: var(--ink);
-      box-shadow: 0 1px 2px rgba(17, 17, 19, 0.08), 0 0 0 1px var(--line);
-    }
-    html.dark .seg-btn.active {
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px var(--line-strong);
+      font-weight: 500;
     }
 
     /* ── Fixed-height Stage (780px, zero viewport-height units) ── */
@@ -270,15 +238,15 @@
       height: 100%;
       border-radius: 22px;
       border: 1px solid var(--line-strong);
-      box-shadow: 0 22px 54px -16px rgba(17, 17, 19, 0.18);
+      box-shadow: 0 20px 50px -16px rgba(17, 17, 19, 0.16);
     }
 
-    /* ── Left Sidebar ── */
+    /* ── Left Sidebar (Quiet, Airy) ── */
     .sidebar {
-      width: 224px;
+      width: 220px;
       flex-shrink: 0;
       background: var(--canvas);
-      border-right: 1px solid var(--line-soft);
+      border-right: 1px solid var(--line-subtle);
       display: flex;
       flex-direction: column;
       min-height: 0;
@@ -286,7 +254,7 @@
     }
 
     .sidebar-head {
-      height: 50px;
+      height: 46px;
       padding: 0 12px;
       display: flex;
       align-items: center;
@@ -302,31 +270,31 @@
 
     .brand-wordmark {
       font-family: var(--font-display);
-      font-size: 16px;
+      font-size: 15.5px;
       font-weight: 400;
       color: var(--ink);
+      letter-spacing: -0.01em;
     }
 
     .sidebar-scroll {
       flex: 1;
       overflow-y: auto;
-      padding: 4px 9px 14px;
+      padding: 6px 8px 14px;
       display: flex;
       flex-direction: column;
-      gap: 18px;
+      gap: 20px;
     }
 
-    .nav-group { display: flex; flex-direction: column; gap: 2px; }
+    .nav-group { display: flex; flex-direction: column; gap: 1px; }
     .nav-section-title {
-      padding: 0 10px 4px;
+      padding: 0 10px 5px;
       font-size: 11px;
       font-weight: 500;
       color: var(--ink-4);
-      letter-spacing: 0.02em;
     }
 
     .nav-item {
-      height: 32px;
+      height: 31px;
       padding: 0 10px;
       border-radius: var(--r-row);
       display: flex;
@@ -337,37 +305,40 @@
       text-align: left;
       width: 100%;
       min-width: 0;
-      transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+      transition: background var(--dur-fast), color var(--dur-fast);
     }
     .nav-item:hover { background: var(--hover); color: var(--ink); }
     .nav-item.active { background: var(--hover-2); color: var(--ink); font-weight: 500; }
     .nav-item .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .nav-item svg { color: var(--ink-3); flex-shrink: 0; }
+    .nav-item.active svg { color: var(--ink); }
 
-    .dot-ochre { width: 6px; height: 6px; border-radius: 50%; background: var(--ochre); flex-shrink: 0; }
-    .dot-accent { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+    .dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+    .dot-ochre { background: var(--ochre); }
+    .dot-accent { background: var(--accent); }
+    .dot-moss { background: var(--moss); }
+    .dot-muted { background: var(--line-strong); }
 
-    .space-mono-badge {
-      width: 18px;
-      height: 18px;
-      border-radius: 5px;
+    .space-mark {
+      width: 17px;
+      height: 17px;
+      border-radius: 4px;
       background: var(--inset);
-      border: 1px solid var(--line);
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 500;
-      color: var(--ink-2);
+      color: var(--ink-3);
       flex-shrink: 0;
     }
-    .nav-item.active .space-mono-badge {
+    .nav-item.active .space-mark {
       background: var(--ink);
-      border-color: var(--ink);
       color: var(--page);
     }
 
     .space-sub-list {
-      margin: 2px 0 4px 18px;
+      margin: 2px 0 4px 17px;
       padding-left: 9px;
       border-left: 1px solid var(--line);
       display: flex;
@@ -375,8 +346,8 @@
       gap: 1px;
     }
     .space-sub-item {
-      height: 27px;
-      padding: 0 8px;
+      height: 26px;
+      padding: 0 7px;
       border-radius: 6px;
       display: flex;
       align-items: center;
@@ -388,11 +359,11 @@
       min-width: 0;
     }
     .space-sub-item:hover { background: var(--hover); color: var(--ink); }
-    .space-sub-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .space-sub-item .sub-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
     .sidebar-foot {
-      border-top: 1px solid var(--line-soft);
-      padding: 9px;
+      border-top: 1px solid var(--line-subtle);
+      padding: 8px;
       flex-shrink: 0;
     }
 
@@ -408,8 +379,9 @@
       overflow: hidden;
     }
 
+    /* Ultra-sparse Topbar: invisible chrome on Home, clean breadcrumb on Chat/Note */
     .topbar {
-      height: 50px;
+      height: 44px;
       padding: 0 18px;
       display: flex;
       align-items: center;
@@ -420,7 +392,7 @@
       background: var(--page);
       z-index: 12;
     }
-    .topbar.bordered { border-bottom-color: var(--line-soft); }
+    .topbar.bordered { border-bottom-color: var(--line-subtle); }
 
     .topbar-left, .topbar-right {
       display: flex;
@@ -432,16 +404,16 @@
     .topbar-right { flex-shrink: 0; }
 
     .icon-btn {
-      height: 29px;
-      min-width: 29px;
+      height: 28px;
+      min-width: 28px;
       padding: 0 8px;
       border-radius: var(--r-control);
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
+      gap: 5px;
       font-size: 12.5px;
-      color: var(--ink-2);
+      color: var(--ink-3);
       white-space: nowrap;
       transition: background var(--dur-fast), color var(--dur-fast);
     }
@@ -479,94 +451,89 @@
     /* Canon C-B Quarter Forget-Me-Not bottom-right anchor */
     .corner-anchor {
       position: absolute;
-      right: 18px;
-      bottom: 14px;
+      right: 20px;
+      bottom: 16px;
       pointer-events: none;
-      opacity: 0.12;
+      opacity: 0.11;
       transition: opacity var(--dur-base) var(--ease-out);
       z-index: 0;
     }
-    .corner-anchor.serene-empty { opacity: 0.36; }
+    .corner-anchor.serene-empty { opacity: 0.34; }
 
-    /* Generous breathing whitespace container */
+    /* Single Focal Plane: Generous breathing whitespace (680px editorial column) */
     .home-wrap {
       width: 100%;
       max-width: 680px;
       margin: 0 auto;
-      padding: 46px 28px 68px;
+      padding: 52px 28px 72px;
       position: relative;
       z-index: 1;
     }
     .home-wrap.minimal-space {
-      padding-top: 108px;
+      padding-top: 118px;
       padding-bottom: 96px;
     }
 
-    /* ── Space Header & Honest Factual Folder Scent Line ── */
-    .space-header { margin-bottom: 28px; }
+    /* ── Space Header & Typographic Whisper Line (ZERO Pill-Salad!) ── */
+    .space-header { margin-bottom: 30px; }
     .space-h1 {
       margin: 0;
       font-family: var(--font-display);
-      font-size: 28px;
+      font-size: 27px;
       font-weight: 500;
       line-height: 1.24;
-      letter-spacing: -0.015em;
+      letter-spacing: -0.02em;
       color: var(--ink);
     }
-    .space-sub {
-      margin: 6px 0 0;
-      font-size: 13.5px;
-      color: var(--ink-3);
-    }
 
-    .scent-line {
-      margin-top: 14px;
+    .whisper-line {
+      margin-top: 9px;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 6px;
+      gap: 0;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--ink-3);
     }
-    .scent-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      height: 24px;
-      padding: 0 8px;
-      border-radius: var(--r-badge);
-      border: 1px solid var(--line);
-      background: var(--surface);
-      font-size: 12px;
-      color: var(--ink-2);
-      transition: border-color var(--dur-fast), background var(--dur-fast), color var(--dur-fast);
+    .whisper-link {
+      font-size: 13px;
+      color: var(--ink-3);
+      padding: 1px 0;
+      border-radius: 3px;
+      transition: color var(--dur-fast);
     }
-    .scent-pill:hover {
-      border-color: var(--line-strong);
-      background: var(--hover);
+    .whisper-link:hover {
       color: var(--ink);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      text-decoration-color: var(--line-strong);
+    }
+    .whisper-sep {
+      margin: 0 7px;
+      color: var(--ink-4);
+      opacity: 0.65;
+      user-select: none;
     }
 
-    /* ── Unified Composer + Single Tucked Tray (P0 Approval > P1 Active Run) ── */
+    /* ── Unified Composer + Quiet Single-Line Tucked Tray ── */
     .composer-stack {
       position: relative;
-      margin-bottom: 42px;
+      margin-bottom: 40px;
     }
     .chat-dock .composer-stack { margin-bottom: 0; }
 
     .tucked-tray {
-      margin: 0 10px -1px;
+      margin: 0 12px -1px;
       border: 1px solid var(--line);
       border-bottom: 0;
-      border-radius: 12px 12px 0 0;
-      background: var(--card-subtle);
-      padding: 9px 12px;
+      border-radius: 11px 11px 0 0;
+      background: var(--canvas);
+      padding: 7px 12px;
       display: flex;
       flex-direction: column;
       gap: 8px;
-      animation: fadeUp 160ms var(--ease-out);
-    }
-    .tucked-tray.approval-tray {
-      border-color: var(--line);
-      background: var(--card-subtle);
+      animation: fadeUp 150ms var(--ease-out);
     }
 
     .tray-row {
@@ -579,29 +546,22 @@
     .tray-left {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
       min-width: 0;
       flex: 1;
     }
-    .tray-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      padding: 1px 6px;
-      border-radius: var(--r-badge);
-      font-size: 11px;
+    .tray-state {
+      font-size: 12px;
       font-weight: 500;
       white-space: nowrap;
       flex-shrink: 0;
     }
-    .tray-badge.ochre { background: rgba(200, 150, 62, 0.16); color: var(--ochre-ink); }
-    .tray-badge.accent { background: var(--accent-tint); color: var(--accent-ink); }
-    .tray-badge.moss { background: var(--moss-tint); color: var(--moss); }
+    .tray-state.ochre { color: var(--ochre-ink); }
+    .tray-state.accent { color: var(--accent-ink); }
 
     .tray-title {
       font-size: 12.5px;
-      font-weight: 500;
-      color: var(--ink);
+      color: var(--ink-2);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -609,38 +569,57 @@
     .tray-actions {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 10px;
       flex-shrink: 0;
     }
-    .tray-preview-box {
-      padding: 8px 10px;
-      border-radius: var(--r-row);
-      background: var(--surface);
-      border: 1px solid var(--line);
+    .tray-text-btn {
+      font-size: 12px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      transition: color var(--dur-fast);
+    }
+    .tray-text-btn:hover { color: var(--ink); }
+
+    .tray-confirm-btn {
+      height: 24px;
+      padding: 0 10px;
+      border-radius: 6px;
+      background: var(--ink);
+      color: var(--page);
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+      transition: opacity var(--dur-fast);
+    }
+    .tray-confirm-btn:hover { opacity: 0.88; }
+
+    .tray-preview-detail {
+      padding-top: 8px;
+      border-top: 1px solid var(--line-subtle);
       font-size: 12.5px;
-      color: var(--ink-2);
+      color: var(--ink-3);
       line-height: 1.55;
     }
-
-    .composer-rim {
-      padding: 1.5px;
-      border-radius: var(--r-composer);
-      background: var(--glass-rim-idle);
-      box-shadow: var(--shadow-composer);
-      transition: background var(--dur-base) ease, box-shadow var(--dur-base) ease;
-    }
-    .composer-rim:focus-within {
-      background: var(--glass-rim-focus);
-      box-shadow: var(--shadow-composer-focus);
+    .tray-preview-target {
+      color: var(--ink-2);
+      font-weight: 500;
+      margin-bottom: 2px;
     }
 
-    .composer-inner {
+    .composer-box {
       background: var(--composer);
-      border-radius: calc(var(--r-composer) - 1.5px);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-composer);
+      box-shadow: var(--shadow-composer);
       padding: 13px 15px 10px;
       display: flex;
       flex-direction: column;
       gap: 8px;
+      transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease;
+    }
+    .composer-box:focus-within {
+      border-color: var(--accent-line);
+      box-shadow: var(--shadow-composer-focus);
     }
 
     .composer-textarea {
@@ -663,31 +642,45 @@
       justify-content: space-between;
       gap: 8px;
     }
-    .composer-tools-left {
+    .composer-tools-left,
+    .composer-tools-right {
       display: flex;
       align-items: center;
       gap: 2px;
-      margin-left: -4px;
-      flex-wrap: wrap;
     }
+    .composer-tools-left { margin-left: -5px; }
 
-    .tool-chip {
-      height: 27px;
-      padding: 0 8px;
+    .tool-icon {
+      height: 26px;
+      min-width: 26px;
+      padding: 0 6px;
       border-radius: var(--r-control);
       display: inline-flex;
       align-items: center;
-      gap: 5px;
+      justify-content: center;
+      gap: 4px;
       font-size: 12px;
-      font-weight: 500;
-      color: var(--ink-3);
+      color: var(--ink-4);
       transition: background var(--dur-fast), color var(--dur-fast);
     }
-    .tool-chip:hover, .tool-chip.active { background: var(--hover); color: var(--ink); }
+    .tool-icon:hover, .tool-icon.active { background: var(--hover); color: var(--ink); }
+
+    .persona-btn {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: var(--r-control);
+      font-size: 12px;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .persona-btn:hover { background: var(--hover); color: var(--ink); }
 
     .send-btn {
-      width: 30px;
-      height: 30px;
+      width: 28px;
+      height: 28px;
       border-radius: 50%;
       display: inline-flex;
       align-items: center;
@@ -696,22 +689,23 @@
       color: var(--ink-4);
       transition: background var(--dur-fast), color var(--dur-fast), transform var(--dur-fast);
       flex-shrink: 0;
+      margin-left: 4px;
     }
     .send-btn.ready { background: var(--ink); color: var(--page); }
     .send-btn.ready:active { transform: scale(0.94); }
 
-    /* Popover for @ / / / + */
+    /* Popover for @ / / */
     .composer-popover {
       position: absolute;
       left: 0;
       bottom: calc(100% + 8px);
-      width: min(336px, 100%);
+      width: min(320px, 100%);
       background: var(--glass-fill);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
       border-radius: var(--r-popover);
       box-shadow: var(--shadow-popover);
-      padding: 6px;
+      padding: 5px;
       z-index: 30;
       display: none;
     }
@@ -740,9 +734,9 @@
     .pop-item-title { font-size: 12.5px; font-weight: 500; color: var(--ink); }
     .pop-item-sub { font-size: 11.5px; color: var(--ink-3); }
 
-    /* Buttons */
+    /* Shared Minimal Buttons */
     .btn {
-      height: 28px;
+      height: 27px;
       padding: 0 10px;
       border-radius: var(--r-control);
       font-size: 12px;
@@ -752,7 +746,7 @@
       justify-content: center;
       gap: 5px;
       white-space: nowrap;
-      transition: background var(--dur-fast), border-color var(--dur-fast), opacity var(--dur-fast);
+      transition: background var(--dur-fast), border-color var(--dur-fast), opacity var(--dur-fast), color var(--dur-fast);
     }
     .btn-primary { background: var(--ink); color: var(--page); }
     .btn-primary:hover { opacity: 0.9; }
@@ -761,173 +755,145 @@
     .btn-ghost { color: var(--ink-3); }
     .btn-ghost:hover { background: var(--hover); color: var(--ink); }
 
-    /* ── Single Natural Hero Section on Home ── */
+    /* ── Single Calm Hero Section: Pure Hairline Lists (ZERO Heavy Boxed Cards / Status Pills) ── */
     .hero-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
     .hero-label {
       font-size: 12px;
       font-weight: 500;
+      color: var(--ink-4);
+    }
+    .hero-link {
+      font-size: 12px;
       color: var(--ink-3);
-      letter-spacing: 0.01em;
+      transition: color var(--dur-fast);
     }
+    .hero-link:hover { color: var(--ink); }
 
-    /* Project Space Hero: Clean hairline thread rows */
-    .thread-list {
-      border-top: 1px solid var(--line-soft);
+    /* Pure Hairline List (Threads & Notes) */
+    .hairline-list {
+      border-top: 1px solid var(--line-subtle);
     }
-    .thread-row {
+    .hairline-row {
       width: 100%;
-      padding: 13px 6px;
-      border-bottom: 1px solid var(--line-soft);
+      padding: 13px 4px;
+      border-bottom: 1px solid var(--line-subtle);
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       justify-content: space-between;
-      gap: 14px;
+      gap: 16px;
       text-align: left;
       transition: background var(--dur-fast);
       border-radius: 6px;
     }
-    .thread-row:hover { background: var(--hover); }
-    .thread-main { min-width: 0; flex: 1; }
-    .thread-title-line {
-      display: flex;
-      align-items: center;
-      gap: 8px;
+    .hairline-row:hover { background: var(--hover); }
+    .hairline-row-main {
       min-width: 0;
+      flex: 1;
     }
-    .thread-title {
+    .hairline-row-title {
       font-size: 14px;
-      font-weight: 500;
+      font-weight: 450;
       color: var(--ink);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .thread-excerpt {
-      margin-top: 3px;
+    .hairline-row-sub {
+      margin-top: 2px;
       font-size: 12.5px;
       color: var(--ink-3);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .thread-time {
-      font-size: 11.5px;
+    .hairline-row-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
       color: var(--ink-4);
       white-space: nowrap;
       flex-shrink: 0;
-      padding-top: 2px;
     }
 
-    /* Editorial Space Hero: Featured Dynamic Note Reading Card + Hairline Index */
-    .featured-note-card {
-      background: var(--surface);
-      border-radius: var(--r-card);
-      box-shadow: var(--shadow-card);
-      padding: 20px 22px 18px;
-      transition: box-shadow var(--dur-fast);
-      position: relative;
+    /* Editorial Dynamic Note Lead (Calm Borderless Reading Block + Hairline Index) */
+    .note-lead {
+      border-top: 1px solid var(--line-subtle);
+      border-bottom: 1px solid var(--line-subtle);
+      padding: 18px 4px 16px;
     }
-    .featured-note-card:hover { box-shadow: var(--shadow-card-hover); }
-
-    .featured-note-top {
+    .note-lead-top {
       display: flex;
-      align-items: flex-start;
+      align-items: baseline;
       justify-content: space-between;
       gap: 12px;
     }
-    .featured-note-title {
+    .note-lead-title {
       margin: 0;
       font-family: var(--font-display);
-      font-size: 17px;
+      font-size: 16.5px;
       font-weight: 500;
       color: var(--ink);
-      line-height: 1.35;
+      line-height: 1.38;
+      text-align: left;
+      transition: color var(--dur-fast);
     }
-    .featured-note-meta {
-      margin-top: 5px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
+    .note-lead-title:hover { color: var(--accent-ink); }
+    .note-lead-margin {
       font-size: 12px;
-      color: var(--ink-3);
+      color: var(--accent-ink);
+      white-space: nowrap;
+      flex-shrink: 0;
     }
-    .featured-note-excerpt {
-      margin: 14px 0 0;
+    .note-lead-margin:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .note-lead-excerpt {
+      margin: 8px 0 0;
       font-size: 13.8px;
-      line-height: 1.72;
+      line-height: 1.7;
       color: var(--ink-2);
     }
-    .featured-note-foot {
-      margin-top: 16px;
-      padding-top: 12px;
-      border-top: 1px solid var(--line-soft);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-
-    .margin-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 2px 7px;
-      border-radius: var(--r-badge);
-      background: var(--accent-tint);
-      color: var(--accent-ink);
-      font-size: 11.5px;
-      font-weight: 500;
-    }
-
-    .note-index-list {
-      margin-top: 16px;
-      border-top: 1px solid var(--line-soft);
-    }
-    .note-index-row {
-      width: 100%;
-      padding: 10px 6px;
-      border-bottom: 1px solid var(--line-soft);
+    .note-lead-foot {
+      margin-top: 12px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      text-align: left;
-      border-radius: 6px;
-      transition: background var(--dur-fast);
+      font-size: 12px;
+      color: var(--ink-4);
     }
-    .note-index-row:hover { background: var(--hover); }
-    .note-index-title {
-      font-size: 13.5px;
-      color: var(--ink);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      flex: 1;
-      min-width: 0;
+    .note-lead-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
     }
+    .text-action {
+      font-size: 12.5px;
+      color: var(--ink-3);
+      transition: color var(--dur-fast);
+    }
+    .text-action:hover { color: var(--ink); }
+    .text-action.primary { color: var(--ink); font-weight: 500; }
+    .text-action.primary:hover { color: var(--accent-ink); }
 
     /* ── Frameless Editorial Conversation Stream ── */
     .stream-wrap {
       width: 100%;
       max-width: 680px;
       margin: 0 auto;
-      padding: 26px 28px 36px;
+      padding: 28px 28px 36px;
       display: flex;
       flex-direction: column;
-      gap: 24px;
+      gap: 26px;
     }
     .turn-user {
       align-self: flex-end;
       max-width: 82%;
       background: var(--inset);
-      border: 1px solid var(--line-soft);
       border-radius: 14px;
       padding: 11px 15px;
       font-size: 14.2px;
@@ -942,14 +908,14 @@
     .turn-head {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
       font-size: 12.5px;
-      color: var(--ink-3);
+      color: var(--ink-4);
     }
     .turn-speaker { font-weight: 500; color: var(--ink); }
 
     .process-disclosure {
-      border-left: 2px solid var(--line-strong);
+      border-left: 1.5px solid var(--line-strong);
       padding-left: 10px;
       font-size: 12px;
       color: var(--ink-3);
@@ -967,7 +933,7 @@
       padding: 8px 10px;
       border-radius: var(--r-row);
       background: var(--canvas);
-      border: 1px solid var(--line-soft);
+      border: 1px solid var(--line-subtle);
       font-size: 12px;
       color: var(--ink-2);
       line-height: 1.55;
@@ -975,7 +941,7 @@
 
     .turn-prose {
       font-size: 14.6px;
-      line-height: 1.72;
+      line-height: 1.74;
       color: var(--ink);
       display: flex;
       flex-direction: column;
@@ -989,7 +955,7 @@
       gap: 4px;
       padding: 1px 6px;
       margin: 0 2px;
-      border-radius: var(--r-badge);
+      border-radius: 4px;
       background: var(--accent-tint);
       color: var(--accent-ink);
       font-size: 12px;
@@ -1000,13 +966,13 @@
     .turn-foot {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 12px;
       flex-wrap: wrap;
       padding-top: 2px;
     }
     .turn-action {
-      height: 26px;
-      padding: 0 8px;
+      height: 25px;
+      padding: 0 6px;
       border-radius: var(--r-control);
       font-size: 12px;
       color: var(--ink-3);
@@ -1019,36 +985,37 @@
     .chat-dock {
       flex-shrink: 0;
       padding: 6px 24px 16px;
-      background: linear-gradient(to top, var(--page) 84%, transparent);
+      background: linear-gradient(to top, var(--page) 86%, transparent);
     }
     .chat-dock-inner { max-width: 680px; margin: 0 auto; }
 
     /* ── Full-Width Block-Based Dynamic Note View ── */
     .note-stage-wrap {
       width: 100%;
-      max-width: 720px;
+      max-width: 700px;
       margin: 0 auto;
-      padding: 30px 34px 80px;
+      padding: 32px 32px 80px;
       position: relative;
     }
     .note-doc-meta {
       display: flex;
       align-items: center;
+      justify-content: space-between;
       gap: 8px;
       flex-wrap: wrap;
       font-size: 12px;
       color: var(--ink-3);
-      margin-bottom: 12px;
+      margin-bottom: 14px;
     }
     .note-doc-title {
       width: 100%;
       border: 0;
       background: transparent;
       font-family: var(--font-display);
-      font-size: 27px;
+      font-size: 26px;
       font-weight: 500;
       line-height: 1.28;
-      letter-spacing: -0.015em;
+      letter-spacing: -0.018em;
       color: var(--ink);
       margin: 0 0 22px;
       padding: 0;
@@ -1062,23 +1029,15 @@
     }
     .note-block {
       position: relative;
-      padding: 8px 12px 8px 14px;
+      padding: 8px 10px 8px 14px;
       border-radius: var(--r-row);
       border-left: 2px solid transparent;
       transition: background var(--dur-fast), border-color var(--dur-fast);
     }
-    .note-block:hover, .note-block:focus-within {
-      background: var(--hover);
-    }
-    .note-block.author-user {
-      border-left-color: var(--line-strong);
-    }
-    .note-block.author-user:focus-within {
-      border-left-color: var(--accent);
-    }
-    .note-block.author-silan {
-      border-left-color: var(--accent-line);
-    }
+    .note-block:hover, .note-block:focus-within { background: var(--hover); }
+    .note-block.author-user { border-left-color: var(--line-strong); }
+    .note-block.author-user:focus-within { border-left-color: var(--accent); }
+    .note-block.author-silan { border-left-color: var(--accent-line); }
 
     .block-head-bar {
       display: flex;
@@ -1095,23 +1054,21 @@
       align-items: center;
       gap: 5px;
     }
-    .block-author-tag.protected { color: var(--ink-3); }
     .block-controls {
       display: inline-flex;
       align-items: center;
-      gap: 2px;
-      opacity: 0.72;
+      gap: 3px;
+      opacity: 0.65;
     }
     .note-block:hover .block-controls, .note-block:focus-within .block-controls { opacity: 1; }
     .block-mini-btn {
-      height: 22px;
+      height: 21px;
       padding: 0 6px;
       border-radius: 4px;
       font-size: 11px;
       color: var(--ink-3);
       display: inline-flex;
       align-items: center;
-      gap: 3px;
     }
     .block-mini-btn:hover { background: var(--hover-2); color: var(--ink); }
 
@@ -1151,14 +1108,13 @@
       margin: 8px 0;
     }
 
-    /* Margin Note Paper-Edge Marker & Popover */
     .margin-marker-btn {
       display: inline-flex;
       align-items: center;
       gap: 4px;
       height: 21px;
       padding: 0 7px;
-      border-radius: var(--r-badge);
+      border-radius: 4px;
       background: var(--accent-tint);
       color: var(--accent-ink);
       font-size: 11px;
@@ -1170,7 +1126,6 @@
       border-radius: var(--r-row);
       background: var(--surface);
       border: 1px solid var(--accent-line);
-      box-shadow: var(--shadow-card);
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -1181,15 +1136,15 @@
     .slash-menu-inline {
       margin-top: 8px;
       background: var(--glass-fill);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
       border-radius: var(--r-popover);
       box-shadow: var(--shadow-popover);
-      padding: 6px;
-      max-width: 280px;
+      padding: 5px;
+      max-width: 260px;
     }
 
-    /* ── Resizable Right Folder Workbench ── */
+    /* ── Resizable Right Folder Workbench (Hairline style) ── */
     .resize-handle {
       width: 6px;
       flex-shrink: 0;
@@ -1207,7 +1162,7 @@
       bottom: 0;
       left: 2px;
       width: 1px;
-      background: var(--line);
+      background: var(--line-subtle);
       transition: background var(--dur-fast), width var(--dur-fast);
     }
     .resize-handle:hover::after, .resize-handle.dragging::after {
@@ -1224,7 +1179,7 @@
     }
 
     .folder-drawer {
-      width: 372px;
+      width: 368px;
       flex-shrink: 0;
       background: var(--canvas);
       display: none;
@@ -1235,9 +1190,9 @@
     .folder-drawer.open { display: flex; }
 
     .drawer-head {
-      height: 50px;
+      height: 44px;
       padding: 0 14px;
-      border-bottom: 1px solid var(--line-soft);
+      border-bottom: 1px solid var(--line-subtle);
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -1248,13 +1203,13 @@
       font-size: 13px;
       font-weight: 500;
       color: var(--ink);
-      display: flex;
-      align-items: center;
-      gap: 6px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .drawer-tabs {
-      padding: 8px 12px;
-      border-bottom: 1px solid var(--line-soft);
+      padding: 6px 12px;
+      border-bottom: 1px solid var(--line-subtle);
       display: flex;
       gap: 4px;
       overflow-x: auto;
@@ -1263,8 +1218,8 @@
     }
     .drawer-tabs::-webkit-scrollbar { display: none; }
     .drawer-tab {
-      height: 26px;
-      padding: 0 9px;
+      height: 25px;
+      padding: 0 8px;
       border-radius: var(--r-control);
       font-size: 12px;
       color: var(--ink-3);
@@ -1273,49 +1228,47 @@
     }
     .drawer-tab:hover { background: var(--hover); color: var(--ink); }
     .drawer-tab.active {
-      background: var(--surface);
+      background: var(--hover-2);
       color: var(--ink);
       font-weight: 500;
-      box-shadow: 0 0 0 1px var(--line);
     }
 
     .drawer-body {
       flex: 1;
       min-height: 0;
       overflow-y: auto;
-      padding: 14px;
+      padding: 10px 14px 18px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
     }
 
-    .drawer-card {
-      background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: var(--r-card);
-      padding: 12px 13px;
+    .drawer-row {
+      padding: 12px 2px;
+      border-bottom: 1px solid var(--line-subtle);
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 5px;
+      text-align: left;
+      width: 100%;
     }
-    .drawer-card-title { font-size: 13px; font-weight: 500; color: var(--ink); }
-    .drawer-card-meta { font-size: 11.5px; color: var(--ink-3); }
-    .drawer-card-body { font-size: 12.5px; color: var(--ink-2); line-height: 1.56; }
+    .drawer-row:last-child { border-bottom: 0; }
+    .drawer-row-title { font-size: 13px; font-weight: 500; color: var(--ink); }
+    .drawer-row-meta { font-size: 11.5px; color: var(--ink-4); }
+    .drawer-row-body { font-size: 12.5px; color: var(--ink-2); line-height: 1.56; }
 
     .check-row {
       display: flex;
       align-items: flex-start;
       gap: 9px;
-      padding: 9px 10px;
-      border-radius: var(--r-row);
-      background: var(--surface);
-      border: 1px solid var(--line);
+      padding: 10px 2px;
+      border-bottom: 1px solid var(--line-subtle);
       text-align: left;
       width: 100%;
     }
+    .check-row:last-child { border-bottom: 0; }
     .check-box {
-      width: 16px;
-      height: 16px;
+      width: 15px;
+      height: 15px;
       border-radius: 4px;
       border: 1.5px solid var(--line-strong);
       margin-top: 2px;
@@ -1355,7 +1308,7 @@
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
     @keyframes fadeUp {
-      from { opacity: 0; transform: translateY(4px); }
+      from { opacity: 0; transform: translateY(3px); }
       to { opacity: 1; transform: translateY(0); }
     }
     @keyframes popIn {
@@ -1371,24 +1324,24 @@
         top: 0;
         right: 0;
         bottom: 0;
-        width: min(360px, 88%) !important;
-        border-left: 1px solid var(--line-strong);
-        box-shadow: -12px 0 36px rgba(17, 17, 19, 0.14);
+        width: min(352px, 88%) !important;
+        border-left: 1px solid var(--line);
+        box-shadow: -12px 0 32px rgba(17, 17, 19, 0.12);
       }
       .app-shell.drawer-is-open .drawer-scrim { display: block; }
     }
 
     @media (max-width: 780px) {
       .proto-tag { display: none; }
-      .sidebar { width: 196px; }
-      .home-wrap { padding: 30px 20px 56px; }
-      .home-wrap.minimal-space { padding-top: 76px; }
-      .note-stage-wrap { padding: 22px 20px 64px; }
+      .sidebar { width: 192px; }
+      .home-wrap { padding: 34px 20px 56px; }
+      .home-wrap.minimal-space { padding-top: 84px; }
+      .note-stage-wrap { padding: 24px 20px 64px; }
       .stream-wrap { padding: 20px 18px 28px; }
       .chat-dock { padding: 6px 16px 14px; }
     }
 
-    /* Mobile layout (both actual <= 620px viewport and 390px preview toggle) */
+    /* Mobile layout (actual <= 620px viewport OR 390px preview toggle) */
     .viewport-host.frame-mobile .mobile-menu-btn,
     .app-shell.is-mobile .mobile-menu-btn { display: inline-flex; }
 
@@ -1402,12 +1355,13 @@
       z-index: 32;
       transform: translateX(-100%);
       transition: transform 200ms var(--ease-out);
-      box-shadow: 12px 0 36px rgba(17, 17, 19, 0.16);
+      box-shadow: none;
     }
     .viewport-host.frame-mobile .sidebar.mobile-open,
     .app-shell.is-mobile .sidebar.mobile-open {
       z-index: 32;
       transform: translateX(0);
+      box-shadow: 12px 0 36px rgba(17, 17, 19, 0.16);
     }
 
     .viewport-host.frame-mobile .resize-handle.open,
@@ -1425,11 +1379,11 @@
     .app-shell.is-mobile.mobile-scrim-on .drawer-scrim { display: block; }
 
     .viewport-host.frame-mobile .home-wrap,
-    .app-shell.is-mobile .home-wrap { padding: 24px 16px 48px; }
+    .app-shell.is-mobile .home-wrap { padding: 26px 18px 52px; }
     .viewport-host.frame-mobile .home-wrap.minimal-space,
-    .app-shell.is-mobile .home-wrap.minimal-space { padding-top: 70px; }
+    .app-shell.is-mobile .home-wrap.minimal-space { padding-top: 76px; }
     .viewport-host.frame-mobile .space-h1,
-    .app-shell.is-mobile .space-h1 { font-size: 24px; }
+    .app-shell.is-mobile .space-h1 { font-size: 23px; }
     .viewport-host.frame-mobile .tray-row,
     .app-shell.is-mobile .tray-row { flex-wrap: wrap; }
     .viewport-host.frame-mobile .note-stage-wrap,
@@ -1441,31 +1395,26 @@
 
     @media (max-width: 560px) {
       .hide-on-small { display: none !important; }
-      .seg-btn { padding: 0 6px; font-size: 11.5px; }
+      .proto-btn { padding: 0 5px; font-size: 11px; }
     }
   </style>
 </head>
 <body>
   <div class="stage-root">
-    <!-- Quiet Prototype Evaluation Bar: 3 Real Spaces (zero category labels), Viewport, Theme -->
+    <!-- Minimalist Prototype Evaluation Strip (outside workspace canvas) -->
     <header class="proto-bar" aria-label="原型检视工具栏">
       <div class="proto-left">
-        <span class="proto-tag">SPACE HOME v2</span>
-        <div class="seg" role="group" aria-label="切换空间">
-          <button type="button" class="seg-btn active" data-switch-space="app">Silan 应用项目</button>
-          <button type="button" class="seg-btn" data-switch-space="editorial">公众号长期运营</button>
-          <button type="button" class="seg-btn" data-switch-space="memo">日常备忘录</button>
-        </div>
+        <span class="proto-tag">SPACE v3</span>
+        <button type="button" class="proto-btn active" data-switch-space="app">Silan 应用项目</button>
+        <button type="button" class="proto-btn" data-switch-space="editorial">公众号长期运营</button>
+        <button type="button" class="proto-btn" data-switch-space="memo">日常备忘录</button>
       </div>
       <div class="proto-right">
-        <div class="seg hide-on-small" role="group" aria-label="切换视口预览">
-          <button type="button" class="seg-btn active" data-switch-vp="desktop">1280</button>
-          <button type="button" class="seg-btn" data-switch-vp="mobile">390</button>
-        </div>
-        <div class="seg" role="group" aria-label="切换外观主题">
-          <button type="button" class="seg-btn active" data-switch-theme="light">浅色</button>
-          <button type="button" class="seg-btn" data-switch-theme="dark">深色</button>
-        </div>
+        <button type="button" class="proto-btn active hide-on-small" data-switch-vp="desktop">1280</button>
+        <button type="button" class="proto-btn hide-on-small" data-switch-vp="mobile">390</button>
+        <span class="proto-sep hide-on-small"></span>
+        <button type="button" class="proto-btn active" data-theme="light" data-switch-theme="light">浅色</button>
+        <button type="button" class="proto-btn" data-theme="dark" data-switch-theme="dark">深色</button>
       </div>
     </header>
 
@@ -1477,8 +1426,7 @@
         <aside id="sidebar" class="sidebar" aria-label="主导航">
           <div class="sidebar-head">
             <div class="brand-lockup">
-              <!-- Canon C-B 32px Squircle Icon (Single primary Cobalt mark) -->
-              <svg width="22" height="22" viewBox="0 0 1024 1024" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 1024 1024" aria-hidden="true">
                 <defs>
                   <clipPath id="sl-side-sq"><rect width="1024" height="1024" rx="225.28"/></clipPath>
                   <linearGradient id="sl-side-bg" x1="0.1" y1="0" x2="0.9" y2="1">
@@ -1496,27 +1444,27 @@
               <span class="brand-wordmark">Silan</span>
             </div>
             <button type="button" class="icon-btn" id="cmdKBtn" title="全域瞬切 (⌘K)" aria-label="搜索">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20L16.2 16.2"/></svg>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20L16.2 16.2"/></svg>
             </button>
           </div>
 
           <div class="sidebar-scroll">
             <div class="nav-group">
               <button type="button" class="nav-item" id="newChatSideBtn">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
                 <span class="nav-label">新对话</span>
               </button>
               <button type="button" class="nav-item" data-toast-hint="「此刻」聚合跨空间待确认与临期承诺">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.8"/></svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.8"/></svg>
                 <span class="nav-label">此刻</span>
-                <span id="sidebarNowDot" class="dot-ochre" aria-label="有待确认项"></span>
+                <span id="sidebarNowDot" class="dot dot-ochre" aria-label="有待确认项"></span>
               </button>
               <button type="button" class="nav-item" data-toast-hint="「知识」统一管理全部动态笔记、阅读与记忆引用">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19.8 16.0V5.8C16.0 5.6 13.3 8.4 13.3 11.8L16.9 16.8"/><path d="M16.0 19.8H4.6C4.6 14.2 8.2 10.6 12.8 11.5L16.9 16.8"/><path d="M16.0 19.8A3.8 3.8 0 0 1 19.8 16.0"/></svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19.8 16.0V5.8C16.0 5.6 13.3 8.4 13.3 11.8L16.9 16.8"/><path d="M16.0 19.8H4.6C4.6 14.2 8.2 10.6 12.8 11.5L16.9 16.8"/><path d="M16.0 19.8A3.8 3.8 0 0 1 19.8 16.0"/></svg>
                 <span class="nav-label">知识</span>
               </button>
               <button type="button" class="nav-item" data-toast-hint="「协作者」采用细线名录管理常驻代理与知识切片">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 11.2A5.8 5.8 0 0 1 17.8 11.2V16.8A2.7 2.7 0 0 1 15.1 19.5H8.9A2.7 2.7 0 0 1 6.2 16.8V11.2Z"/><path d="M10.2 11.4V12.8M13.8 11.4V12.8" stroke-width="1.8"/></svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 11.2A5.8 5.8 0 0 1 17.8 11.2V16.8A2.7 2.7 0 0 1 15.1 19.5H8.9A2.7 2.7 0 0 1 6.2 16.8V11.2Z"/><path d="M10.2 11.4V12.8M13.8 11.4V12.8" stroke-width="1.8"/></svg>
                 <span class="nav-label">协作者</span>
               </button>
             </div>
@@ -1528,9 +1476,9 @@
           </div>
 
           <div class="sidebar-foot">
-            <button type="button" class="nav-item" data-toast-hint="请打开 settings-v4.html 体验完整设置中心原型">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4L18.8 6.8V11.6C18.8 15.8 15.9 18.8 12 20C8.1 18.8 5.2 15.8 5.2 11.6V6.8L12 4Z"/><circle cx="12" cy="11.5" r="2.4"/></svg>
-              <span class="nav-label">设置 · 隐私与权限</span>
+            <button type="button" class="nav-item" data-toast-hint="点击「设置」将弹出浮动设置浮层（请打开 settings-v4.html 体验）">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+              <span class="nav-label">设置</span>
             </button>
           </div>
         </aside>
@@ -1546,7 +1494,7 @@
             </div>
             <div class="topbar-right">
               <button type="button" class="icon-btn" id="toggleDrawerBtn" title="展开右侧工作面 (⌘.)">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/></svg>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/></svg>
                 <span id="drawerBtnLabel">工作面</span>
               </button>
             </div>
@@ -1555,17 +1503,17 @@
           <div class="workspace-body">
             <div class="main-column" id="mainColumn"></div>
 
-            <!-- Interactive Resizable Panel Handle (simulates react-resizable-panels) -->
+            <!-- Interactive Resizable Panel Handle -->
             <div id="resizeHandle" class="resize-handle" role="separator" aria-orientation="vertical" aria-label="拖拽调整右侧工作面宽度" title="拖拽调宽 · 双击恢复默认宽度"></div>
 
             <!-- Right Resizable Folder Workbench -->
             <aside id="folderDrawer" class="folder-drawer" aria-label="空间文件夹工作面">
               <div class="drawer-head">
-                <div class="drawer-title" id="drawerHeaderTitle">文件夹工作面</div>
+                <div class="drawer-title" id="drawerHeaderTitle">工作面</div>
                 <div style="display:flex;align-items:center;gap:4px;">
                   <span id="drawerWidthHint" class="mono" style="font-size:10.5px;color:var(--ink-4);display:none;"></span>
                   <button type="button" class="icon-btn" id="closeDrawerBtn" aria-label="收起工作面">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
                   </button>
                 </div>
               </div>
@@ -1584,27 +1532,20 @@
     (function () {
       "use strict";
 
-      /* ── Canonical Silan Icons & Porcelain Agent Totems ── */
       const UI_ICONS = {
         "dynamic-note": '<path d="M14.2 19.5H8A2.5 2.5 0 0 1 5.5 17V6.5A2.5 2.5 0 0 1 8 4H16A2.5 2.5 0 0 1 18.5 6.5V14.8"/><path d="M9 8.8H15M9 12.2H13.2"/><path d="M14.2 19.5V16.2A1.8 1.8 0 0 1 16 14.4H18.8L14.2 19.5Z"/>',
-        "approval": '<rect x="4.5" y="4.5" width="15" height="15" rx="4.5"/><path d="M8.8 12.2L11.1 14.5L15.4 9.8"/>',
-        "commitment": '<path d="M6.5 5.8A2.3 2.3 0 0 1 8.8 3.5H15.2A2.3 2.3 0 0 1 17.5 5.8V19.5L12 16.0L6.5 19.5V5.8Z"/><circle cx="12" cy="9.5" r="1.4" fill="currentColor" stroke="none"/>',
         "agent": '<path d="M6.2 11.2A5.8 5.8 0 0 1 17.8 11.2V16.8A2.7 2.7 0 0 1 15.1 19.5H8.9A2.7 2.7 0 0 1 6.2 16.8V11.2Z"/><path d="M10.2 11.4V12.8M13.8 11.4V12.8" stroke-width="1.8"/>',
         "citation": '<circle cx="7.2" cy="16.8" r="2.7"/><path d="M9.6 15.2C12.2 13.4 13.8 10.6 14.5 6.8"/><path d="M11.6 7.8L14.6 5.5L17.2 8.2"/><path d="M14.5 16.8H19.2"/>',
         "playbook": '<rect x="4.5" y="4.5" width="15" height="15" rx="3.5"/><path d="M8.5 8.8H8.6M11.5 8.8H15.8M8.5 12H8.6M11.5 12H15.8M8.5 15.2H8.6M11.5 15.2H14.2"/>',
         "margin-note": '<path d="M4.5 6.5H11M4.5 11H11M4.5 15.5H9.2"/><rect x="14.5" y="7" width="5.5" height="8" rx="1.6"/><path d="M12.2 5V19" stroke-opacity="0.35"/>',
-        "folder": '<path d="M3.5 7.2A2.2 2.2 0 0 1 5.7 5H9.6L11.5 7.2H18.3A2.2 2.2 0 0 1 20.5 9.4V16.8A2.2 2.2 0 0 1 18.3 19H5.7A2.2 2.2 0 0 1 3.5 16.8V7.2Z"/>',
-        "file": '<path d="M7 4h7l4 4v11a1.5 1.5 0 0 1-1.5 1.5h-9.5A1.5 1.5 0 0 1 5.5 19V5.5A1.5 1.5 0 0 1 7 4Z"/><path d="M14 4v4h4"/>',
         "plus": '<path d="M12 5v14M5 12h14"/>',
         "arrow-up": '<path d="M12 18V6M6.5 11.5L12 6l5.5 5.5"/>',
         "back": '<path d="M15 6l-6 6 6 6"/>',
         "check": '<path d="M5.5 12.5l4.2 4.2L18.5 7.8"/>',
         "chev-right": '<path d="M9.5 6.5L15 12l-5.5 5.5"/>',
         "expand": '<path d="M14 5h5v5M10 19H5v-5M19 5l-6 6M5 19l6-6"/>',
-        "shield": '<path d="M12 4L18.5 6.8V11.6C18.5 15.6 15.7 18.6 12 19.8C8.3 18.6 5.5 15.6 5.5 11.6V6.8L12 4Z"/>',
         "at": '<circle cx="12" cy="12" r="3.2"/><path d="M15.2 12v1.2a2.3 2.3 0 0 0 4.6 0V12a7.8 7.8 0 1 0-3.1 6.2"/>',
-        "slash": '<path d="M15 5L9 19"/>',
-        "chat": '<path d="M5.5 6.8A2.3 2.3 0 0 1 7.8 4.5h8.4a2.3 2.3 0 0 1 2.3 2.3v6.4a2.3 2.3 0 0 1-2.3 2.3H11l-3.8 3v-3H7.8a2.3 2.3 0 0 1-2.3-2.3V6.8Z"/>'
+        "slash": '<path d="M15 5L9 19"/>'
       };
 
       function iconSvg(name, size) {
@@ -1614,7 +1555,7 @@
 
       /* Quarter Forget-Me-Not Liquid Glass Anchor (Canon C-B exact geometry) */
       function quarterFlowerAnchorSvg(size) {
-        const w = size || 104;
+        const w = size || 100;
         const h = Math.round(w * 244 / 256);
         return `<svg width="${w}" height="${h}" viewBox="296 324 608 580" aria-hidden="true">
           <defs>
@@ -1627,7 +1568,7 @@
         </svg>`;
       }
 
-      /* Porcelain Agent Totems (never clone Silan Cobalt flower) */
+      /* Porcelain Agent Totems */
       const TOTEM_PRESETS = {
         archCeladon: { path: '<path d="M12 31C12 17.5 20.5 9 32 9C43.5 9 52 17.5 52 31V44C52 50.6 46.6 55 40 55H24C17.4 55 12 50.6 12 44V31Z"/>', hi: "#E5EAE6", mid: "#C4CFC7", sh: "#8E9E93", eye: "#18241D", cy: 33.5 },
         pillowObsidian: { path: '<rect x="9" y="9" width="46" height="46" rx="15"/>', hi: "#525663", mid: "#2E313A", sh: "#17181E", eye: "#F4F7FC", cy: 32 },
@@ -1656,30 +1597,29 @@
         </svg>`;
       }
 
-      /* ── 3 Real Spaces — Form Emerges Strictly From Content (Zero Rigid Type Labels) ── */
+      /* ── 3 Real Spaces — Form Emerges Strictly From Content ── */
       const SPACES = {
         app: {
           id: "app",
           monogram: "S",
           name: "Silan 应用项目",
-          description: "v0.4 交互收敛、空间体验与桌面端交付",
           mountedPath: "~/workspace/silan",
           files: [
-            { id: "f1", name: "apps/web/src/features/space/SpaceWorkspace.tsx", meta: "12 分钟前改动", excerpt: "取消空状态双格占位，将所有待确认收口至输入框上方 Tucked Tray，主屏只留 1 组自然浮出的主角。" },
-            { id: "f2", name: "packages/contracts/src/v04-workspace-bootstrap.ts", meta: "今天更新", excerpt: "GET /api/workspace/bootstrap 与 /api/spaces/:id/snapshot 单次聚合，消除 54 次并发首屏请求风暴。" },
+            { id: "f1", name: "apps/web/src/features/space/SpaceWorkspace.tsx", meta: "12 分钟前改动", excerpt: "取消空状态双格占位，待确认收口至输入框上方极简横条，主屏只留单一焦点。" },
+            { id: "f2", name: "packages/contracts/src/v04-workspace-bootstrap.ts", meta: "今天更新", excerpt: "GET /api/workspace/bootstrap 与 /api/spaces/:id/snapshot 单次聚合，消除 54 次并发首屏请求。" },
             { id: "f3", name: "apps/web/src/styles/foundation.css", meta: "品牌基准", excerpt: "纯白 #FFFFFF / 黑曜 #0E0E0F，唯一品牌色勿忘我钴蓝 #2F5FA8。" }
           ],
           approvals: [
             {
               id: "ap1",
               title: "外发 v0.4 内部测试说明至团队消息群",
-              detail: "将在外部频道发布包含空间主页收敛与设置中心预设的变更摘要，发出后无法撤回。",
+              detail: "将在外部频道发布包含空间主页收敛与浮动设置的变更摘要，发出后无法撤回。",
               target: "产品内部同步群 · 草稿已就绪",
               state: "pending"
             }
           ],
           commitments: [
-            { id: "c1", text: "完成空间主页与设置中心 v2 原型验收", due: "今天 18:00", done: false },
+            { id: "c1", text: "完成空间主页与浮动设置 v3 原型验收", due: "今天 18:00", done: false },
             { id: "c2", text: "确认 728px 内联与 390px 移动端零横向溢出", due: "明天 11:00", done: false },
             { id: "c3", text: "冻结 v0.4 品牌术语与深浅色对比令牌", due: "昨天", done: true }
           ],
@@ -1696,8 +1636,8 @@
               blocks: [
                 { id: "b1", kind: "heading", author: "user", content: "单一动线与留白纪律" },
                 { id: "b2", kind: "paragraph", author: "user", content: "进入空间先看到安静的留白与清晰脉络；发问或点击进行中对话后，输入框平滑沉底过渡为无框编辑稿对话流，不再人为割裂两套模式。" },
-                { id: "b3", kind: "paragraph", author: "silan", content: "所有不可逆外发申请统一收口在输入框上方 Tucked Tray，确保全屏任何时刻最多只出现一处待确认入口，确认后立即退场。", marginNote: { id: "mn-b3", text: "实测表明：去掉中部重复待确认大卡后，首屏视觉组稳定在 2 组以内，扫描时间减半。", ignoreCount: 0, open: false, archived: false } },
-                { id: "b4", kind: "list", author: "user", content: "- 顶部脉络行只呈客观事实，零空框占位\n- 右侧工作面支持鼠标拖拽调宽与移动端全高抽屉\n- 动态笔记采用结构化块编辑，保留人类手写块保护" }
+                { id: "b3", kind: "paragraph", author: "silan", content: "所有不可逆外发申请统一收口在输入框上方极简横条，确保全屏任何时刻最多只出现一处待确认入口，确认后立即退场。", marginNote: { id: "mn-b3", text: "实测表明：移除胶囊标签墙与卡片重边框后，首屏扫描路径缩短一半以上。", ignoreCount: 0, open: false, archived: false } },
+                { id: "b4", kind: "list", author: "user", content: "- 顶部仅保留一行纯文字脉络线索，零胶囊堆叠\n- 右侧工作面支持鼠标拖拽调宽与移动端全高抽屉\n- 动态笔记采用结构化块编辑，保留人类手写块保护" }
               ]
             },
             {
@@ -1727,19 +1667,19 @@
               status: "waiting",
               statusLabel: "等待确认",
               updatedAt: "8 分钟前",
-              excerpt: "已统一待确认入口到 Tucked Tray，外发测试说明草稿正等待确认。",
+              excerpt: "外发测试说明草稿正等待确认，顶部已收口为单行文字脉络。",
               messages: [
-                { role: "user", text: "帮我把空间主页的重复待确认卡片收掉，让进入空间到展开对话是一条顺滑的动线。" },
+                { role: "user", text: "帮我把空间主页多余的标签框和重边框卡片收掉，让信息排布更安静顺眼。" },
                 {
                   role: "assistant",
                   speaker: "Silan",
                   process: "思考中 → 已完成 · 读取空间动态笔记与本地目录摘要",
                   processDetail: "1. 检索《v0.4 空间主页收敛笔记》（v6）\n2. 校验待确认外发队列（1 项待确认）\n3. 核对单屏 <= 2 视觉组约束",
                   paragraphs: [
-                    "参照本空间的 <cite:m1>，已将主屏收敛为单一流畅动线：",
-                    "• <strong>待确认唯一入口</strong>：外发申请只贴合在输入框上方 Tucked Tray，可原位展开正文预览、暂缓或一键确认执行，页面中部不再重复占位。",
-                    "• <strong>静默文件夹脉络</strong>：挂载目录 <span class='mono'>~/workspace/silan</span>、2 篇动态笔记与 2 位常驻协作者全部收作顶部一行事实线索，点任一项即在右侧可调宽工作面展开。",
-                    "• <strong>平滑进入对话</strong>：随时在主页发问或点开进行中线程，输入框自然沉底为无框编辑稿对话流，顶栏保留极简「← 返回空间」。"
+                    "参照本空间的 <cite:m1>，已将主屏进一步降噪为纯粹的单一焦点：",
+                    "• <strong>纯文字脉络行</strong>：去掉所有带框胶囊，将目录路径、动态笔记、协作者与承诺收为一行轻声细字，点任一项即在右侧工作面展开。",
+                    "• <strong>极简贴合横条</strong>：待确认外发申请只以极窄单行贴合在输入框上方，用 6px 暖琥珀圆点提示状态，确认后立即退场。",
+                    "• <strong>纯细线对话列表</strong>：去掉行内彩色状态胶囊，只保留清晰标题、相对时间与安静的状态微点。"
                   ],
                   noteId: "n1"
                 }
@@ -1772,7 +1712,6 @@
           id: "editorial",
           monogram: "公",
           name: "公众号长期运营",
-          description: "每周二、五持续更新 · 个人工具与数字生活随笔",
           mountedPath: null,
           files: [],
           approvals: [],
@@ -1833,7 +1772,7 @@
               status: "working",
               statusLabel: "处理中",
               updatedAt: "15 分钟前",
-              excerpt: "已结合读者关注焦点润色导语，正整理中段案例衔接，可随时续接。",
+              excerpt: "已结合读者关注焦点润色导语，正整理中段案例衔接。",
               messages: [
                 { role: "user", text: "帮我把第 42 期的导语收得更平实一点，去掉说教感，对照我们之前的专栏约定。" },
                 {
@@ -1857,7 +1796,6 @@
           id: "memo",
           monogram: "记",
           name: "日常备忘录",
-          description: "随手记下的生活备忘、书摘与零散想法",
           mountedPath: null,
           files: [],
           approvals: [],
@@ -1894,7 +1832,6 @@
         }
       };
 
-      /* ── Unified Interactive State (No Mode A / Mode B Split) ── */
       const state = {
         spaceId: "app",
         surface: "home", // "home" | "chat" | "note"
@@ -1902,7 +1839,7 @@
         activeNoteId: null,
         drawerOpen: false,
         drawerTab: "notes",
-        drawerWidth: 372,
+        drawerWidth: 368,
         drawerNotePreviewId: null,
         approvalPreviewOpen: false,
         expandedProcess: {},
@@ -1910,7 +1847,7 @@
         popoverType: null, // null | "at" | "slash"
         slashBlockId: null,
         mobileMenuOpen: false,
-        viewportMode: "desktop", // "desktop" | "mobile"
+        viewportMode: "desktop",
         theme: "light",
         drafts: { app: "", editorial: "", memo: "" }
       };
@@ -1950,22 +1887,12 @@
       }
 
       function currentSpace() { return SPACES[state.spaceId]; }
-
-      function getPendingApprovals(space) {
-        return space.approvals.filter((a) => a.state === "pending");
-      }
-
-      function getActiveThread(space) {
-        return space.threads.find((t) => t.status === "waiting" || t.status === "working") || null;
-      }
-
-      function countActiveMarginNotes(note) {
-        return note.blocks.filter((b) => b.marginNote && !b.marginNote.archived).length;
-      }
-
+      function getPendingApprovals(space) { return space.approvals.filter((a) => a.state === "pending"); }
+      function getActiveThread(space) { return space.threads.find((t) => t.status === "waiting" || t.status === "working") || null; }
+      function countActiveMarginNotes(note) { return note.blocks.filter((b) => b.marginNote && !b.marginNote.archived).length; }
       function noteExcerpt(note) {
         const para = note.blocks.find((b) => b.kind === "paragraph" || b.kind === "quote" || b.kind === "list");
-        return para ? para.content.replace(/\n+/g, " ").slice(0, 118) : "";
+        return para ? para.content.replace(/\n+/g, " ").slice(0, 114) : "";
       }
 
       function openDrawer(tab, notePreviewId) {
@@ -2004,16 +1931,16 @@
           return `
             <div>
               <button type="button" class="nav-item ${isActive ? "active" : ""}" data-select-space="${sp.id}">
-                <span class="space-mono-badge">${escapeHtml(sp.monogram)}</span>
+                <span class="space-mark">${escapeHtml(sp.monogram)}</span>
                 <span class="nav-label">${escapeHtml(sp.name)}</span>
-                ${getPendingApprovals(sp).length > 0 ? '<span class="dot-ochre" title="有待确认项"></span>' : ""}
+                ${getPendingApprovals(sp).length > 0 ? '<span class="dot dot-ochre" title="有待确认项"></span>' : ""}
               </button>
               ${activeThreads.length > 0 ? `
                 <div class="space-sub-list">
                   ${activeThreads.map((th) => `
                     <button type="button" class="space-sub-item" data-open-space-thread="${sp.id}::${th.id}">
-                      <span class="${th.status === "waiting" ? "dot-ochre" : "dot-accent"}"></span>
-                      <span>${escapeHtml(th.title)}</span>
+                      <span class="dot ${th.status === "waiting" ? "dot-ochre" : "dot-accent"}"></span>
+                      <span class="sub-text">${escapeHtml(th.title)}</span>
                     </button>
                   `).join("")}
                 </div>
@@ -2058,27 +1985,28 @@
         `;
       }
 
-      /* ── Single Unified Tucked Tray (Priority: P0 Pending Approval > P1 Active Thread Resume on Home) ── */
+      /* ── Quiet Single-Line Tucked Tray (P0 Approval > P1 Active Thread) ── */
       function renderTuckedTrayHtml(sp, context) {
         const pending = getPendingApprovals(sp);
         if (pending.length > 0) {
           const ap = pending[0];
           return `
-            <div class="tucked-tray approval-tray" role="region" aria-label="待确认申请">
+            <div class="tucked-tray" role="region" aria-label="待确认申请">
               <div class="tray-row">
                 <div class="tray-left">
-                  <span class="tray-badge ochre">${iconSvg("approval", 12)} 待确认</span>
+                  <span class="dot dot-ochre" aria-hidden="true"></span>
+                  <span class="tray-state ochre">待确认</span>
                   <span class="tray-title">${escapeHtml(ap.title)}</span>
                 </div>
                 <div class="tray-actions">
-                  <button type="button" class="btn btn-ghost" data-toggle-ap-preview="1">${state.approvalPreviewOpen ? "收起" : "预览"}</button>
-                  <button type="button" class="btn btn-secondary" data-defer-ap="${ap.id}">暂缓</button>
-                  <button type="button" class="btn btn-primary" data-confirm-ap="${ap.id}">确认执行 ⏎</button>
+                  <button type="button" class="tray-text-btn" data-toggle-ap-preview="1">${state.approvalPreviewOpen ? "收起" : "查看"}</button>
+                  <button type="button" class="tray-text-btn" data-defer-ap="${ap.id}">暂缓</button>
+                  <button type="button" class="tray-confirm-btn" data-confirm-ap="${ap.id}">确认</button>
                 </div>
               </div>
               ${state.approvalPreviewOpen ? `
-                <div class="tray-preview-box">
-                  <div style="font-weight:500;color:var(--ink);margin-bottom:2px;">${escapeHtml(ap.target)}</div>
+                <div class="tray-preview-detail">
+                  <div class="tray-preview-target">${escapeHtml(ap.target)}</div>
                   <div>${escapeHtml(ap.detail)}</div>
                 </div>
               ` : ""}
@@ -2093,11 +2021,12 @@
               <div class="tucked-tray" role="region" aria-label="进行中对话续接">
                 <div class="tray-row">
                   <div class="tray-left">
-                    <span class="tray-badge accent">${escapeHtml(active.statusLabel)}</span>
+                    <span class="dot dot-accent" aria-hidden="true"></span>
+                    <span class="tray-state accent">${escapeHtml(active.statusLabel)}</span>
                     <span class="tray-title">${escapeHtml(active.title)}</span>
                   </div>
                   <div class="tray-actions">
-                    <button type="button" class="btn btn-secondary" data-enter-thread="${active.id}">继续对话 ${iconSvg("chev-right", 12)}</button>
+                    <button type="button" class="tray-text-btn" data-enter-thread="${active.id}" style="color:var(--ink);font-weight:500;">继续对话 →</button>
                   </div>
                 </div>
               </div>
@@ -2111,7 +2040,7 @@
         const draft = state.drafts[sp.id] || "";
         const placeholder = sp.id === "memo"
           ? "随手记一段想法，或直接向 Silan 发问…"
-          : `在「${sp.name}」中直接发问、整理笔记，或输入 @ / 唤起协作…`;
+          : `在「${sp.name}」中发问、整理笔记，或输入 @ / 唤起协作…`;
 
         let popHtml = "";
         if (state.popoverType === "at") {
@@ -2124,7 +2053,7 @@
               <div class="pop-head"><span>引用空间对象</span><span class="mono">@</span></div>
               ${items.map((it) => `
                 <button type="button" class="pop-item" data-insert-token="${escapeHtml(it.insert)}">
-                  <span style="color:var(--ink-3);display:inline-flex;">${iconSvg(it.kind === "agent" ? "agent" : "dynamic-note", 15)}</span>
+                  <span style="color:var(--ink-3);display:inline-flex;">${iconSvg(it.kind === "agent" ? "agent" : "dynamic-note", 14)}</span>
                   <div style="min-width:0;">
                     <div class="pop-item-title">${escapeHtml(it.label)}</div>
                     <div class="pop-item-sub">${escapeHtml(it.sub)}</div>
@@ -2139,7 +2068,7 @@
               <div class="pop-head"><span>空间常用流程</span><span class="mono">/</span></div>
               ${sp.playbooks.map((pb) => `
                 <button type="button" class="pop-item" data-insert-token="${escapeHtml(pb.cmd)} ">
-                  <span style="color:var(--ink-3);display:inline-flex;">${iconSvg("playbook", 15)}</span>
+                  <span style="color:var(--ink-3);display:inline-flex;">${iconSvg("playbook", 14)}</span>
                   <div style="min-width:0;">
                     <div class="pop-item-title mono">${escapeHtml(pb.cmd)}</div>
                     <div class="pop-item-sub">${escapeHtml(pb.desc)}</div>
@@ -2154,21 +2083,21 @@
           <div class="composer-stack">
             ${popHtml}
             ${renderTuckedTrayHtml(sp, context)}
-            <div class="composer-rim">
-              <div class="composer-inner">
-                <textarea id="composerInput" class="composer-textarea" rows="2" placeholder="${escapeHtml(placeholder)}">${escapeHtml(draft)}</textarea>
-                <div class="composer-toolbar">
-                  <div class="composer-tools-left">
-                    <button type="button" class="tool-chip" data-toast-hint="支持拖拽或附加本地文件与动态笔记">${iconSvg("plus", 14)}</button>
-                    <button type="button" class="tool-chip ${state.popoverType === "at" ? "active" : ""}" data-toggle-pop="at">${iconSvg("at", 14)}<span>引用</span></button>
-                    <button type="button" class="tool-chip ${state.popoverType === "slash" ? "active" : ""}" data-toggle-pop="slash">${iconSvg("slash", 14)}<span>流程</span></button>
-                    <button type="button" class="tool-chip" id="cyclePersonaBtn" title="切换对话对象">
-                      <span>${escapeHtml(state.selectedPersona)}</span>
-                      <span style="opacity:0.6;">▾</span>
-                    </button>
-                  </div>
+            <div class="composer-box">
+              <textarea id="composerInput" class="composer-textarea" rows="2" placeholder="${escapeHtml(placeholder)}">${escapeHtml(draft)}</textarea>
+              <div class="composer-toolbar">
+                <div class="composer-tools-left">
+                  <button type="button" class="tool-icon" data-toast-hint="支持拖拽或附加本地文件与动态笔记" title="附加文件" aria-label="附加文件">${iconSvg("plus", 14)}</button>
+                  <button type="button" class="tool-icon ${state.popoverType === "at" ? "active" : ""}" data-toggle-pop="at" title="引用协作者或动态笔记 (@)" aria-label="引用">${iconSvg("at", 14)}</button>
+                  <button type="button" class="tool-icon ${state.popoverType === "slash" ? "active" : ""}" data-toggle-pop="slash" title="唤起空间流程 (/)" aria-label="流程">${iconSvg("slash", 14)}</button>
+                </div>
+                <div class="composer-tools-right">
+                  <button type="button" class="persona-btn" id="cyclePersonaBtn" title="切换对话对象">
+                    <span>${escapeHtml(state.selectedPersona)}</span>
+                    <span style="opacity:0.55;font-size:10px;">▾</span>
+                  </button>
                   <button type="button" id="sendBtn" class="send-btn ${draft.trim() ? "ready" : ""}" aria-label="发送">
-                    ${iconSvg("arrow-up", 15)}
+                    ${iconSvg("arrow-up", 14)}
                   </button>
                 </div>
               </div>
@@ -2177,7 +2106,7 @@
         `;
       }
 
-      /* ── Main View 1: Calm Space Home (<= 2 visual groups, content-shaped hero, zero mountedPath bias) ── */
+      /* ── Main View 1: Radically De-Cluttered Space Home ── */
       function renderSpaceHome(sp) {
         const isMinimal = sp.threads.length === 0 && !sp.mountedPath && sp.agents.length === 0 && sp.commitments.length === 0;
         const openCommitCount = sp.commitments.filter((c) => !c.done).length;
@@ -2187,68 +2116,70 @@
           sp.notes.length > 0 &&
           (sp.threads.length === 0 || (!sp.mountedPath && hasGrowingNotes && (sp.agents.length > 0 || sp.commitments.length > 0 || getActiveThread(sp) !== null)));
 
-        /* Honest factual folder scent line: zero empty placeholders */
-        const scents = [];
+        /* Single quiet typographic whisper line separated by middots (ZERO pill-salad!) */
+        const whispers = [];
         if (sp.mountedPath) {
-          scents.push(`<button type="button" class="scent-pill mono" data-open-drawer-tab="files">${iconSvg("folder", 13)}<span>${escapeHtml(sp.mountedPath)}</span></button>`);
+          whispers.push(`<button type="button" class="whisper-link mono" data-open-drawer-tab="files">${escapeHtml(sp.mountedPath)}</button>`);
         }
-        if (sp.notes.length > 0) {
-          scents.push(`<button type="button" class="scent-pill" data-open-drawer-tab="notes">${iconSvg("dynamic-note", 13)}<span>${sp.notes.length} 篇动态笔记</span></button>`);
+        if (sp.notes.length > 0 && !isMinimal) {
+          whispers.push(`<button type="button" class="whisper-link" data-open-drawer-tab="notes">${sp.notes.length} 篇动态笔记</button>`);
         }
         if (showNoteLeadHero && sp.threads.length > 0) {
           const threadActionAttr = sp.threads.length === 1
             ? `data-enter-thread="${sp.threads[0].id}"`
             : `data-open-drawer-tab="threads"`;
-          scents.push(`<button type="button" class="scent-pill" ${threadActionAttr}>${iconSvg("chat", 13)}<span>${sp.threads.length} 条对话</span></button>`);
+          whispers.push(`<button type="button" class="whisper-link" ${threadActionAttr}>${sp.threads.length} 条对话</button>`);
         }
         if (sp.agents.length > 0) {
-          scents.push(`<button type="button" class="scent-pill" data-open-drawer-tab="agents">${iconSvg("agent", 13)}<span>${sp.agents.length} 位协作者</span></button>`);
+          whispers.push(`<button type="button" class="whisper-link" data-open-drawer-tab="agents">${sp.agents.length} 位协作者</button>`);
         }
         if (openCommitCount > 0) {
-          scents.push(`<button type="button" class="scent-pill" data-open-drawer-tab="commitments">${iconSvg("commitment", 13)}<span>${openCommitCount} 项承诺</span></button>`);
+          whispers.push(`<button type="button" class="whisper-link" data-open-drawer-tab="commitments">${openCommitCount} 项承诺</button>`);
+        }
+        // In minimal zero-folder space (日常备忘录), keep only serene whisper if notes exist (or omit all empty items)
+        if (isMinimal && sp.notes.length > 0) {
+          whispers.push(`<button type="button" class="whisper-link" data-open-drawer-tab="notes">${sp.notes.length} 篇动态笔记</button>`);
         }
 
-        /* At most 1 natural hero section shaped by real content (zero mountedPath bias) */
+        const whisperHtml = whispers.length > 0
+          ? `<div class="whisper-line">${whispers.join('<span class="whisper-sep" aria-hidden="true">·</span>')}</div>`
+          : "";
+
+        /* Single natural hero section (pure hairline typography, zero boxed card noise) */
         let heroHtml = "";
         if (showNoteLeadHero) {
-          // Space led by growing Dynamic Notes (or zero-thread Space with notes) -> featured Dynamic Note card + hairline index
           const lead = sp.notes[0];
           const rest = sp.notes.slice(1);
           const marginCount = countActiveMarginNotes(lead);
           heroHtml = `
-            <section aria-label="最近生长的动态笔记">
+            <section aria-label="动态笔记">
               <div class="hero-head">
-                <span class="hero-label">最近生长的动态笔记</span>
-                <button type="button" class="btn btn-ghost" data-open-drawer-tab="notes">查看全部</button>
+                <span class="hero-label">动态笔记</span>
+                <button type="button" class="hero-link" data-open-drawer-tab="notes">全部 (${sp.notes.length})</button>
               </div>
-              <article class="featured-note-card">
-                <div class="featured-note-top">
-                  <div style="min-width:0;">
-                    <h2 class="featured-note-title">${escapeHtml(lead.title)}</h2>
-                    <div class="featured-note-meta">
-                      <span class="mono">v${lead.rev}</span>
-                      <span>·</span>
-                      <span>更新于 ${escapeHtml(lead.updatedAt)}</span>
-                      <span>·</span>
-                      <span>${lead.blocks.length} 个内容块</span>
-                    </div>
-                  </div>
-                  ${marginCount > 0 ? `<button type="button" class="margin-badge" data-open-full-note="${lead.id}">${iconSvg("margin-note", 12)}<span>${marginCount} 条边注</span></button>` : ""}
+              <article class="note-lead">
+                <div class="note-lead-top">
+                  <button type="button" class="note-lead-title" data-open-full-note="${lead.id}">${escapeHtml(lead.title)}</button>
+                  ${marginCount > 0 ? `<button type="button" class="note-lead-margin" data-open-full-note="${lead.id}">${marginCount} 条边注</button>` : ""}
                 </div>
-                <p class="featured-note-excerpt">${escapeHtml(noteExcerpt(lead))}</p>
-                <div class="featured-note-foot">
-                  <button type="button" class="btn btn-secondary" data-preview-note-drawer="${lead.id}">右侧对照</button>
-                  <button type="button" class="btn btn-primary" data-open-full-note="${lead.id}">${iconSvg("expand", 13)}<span>展开全幅动态笔记</span></button>
+                <p class="note-lead-excerpt">${escapeHtml(noteExcerpt(lead))}</p>
+                <div class="note-lead-foot">
+                  <span class="mono">v${lead.rev} · ${escapeHtml(lead.updatedAt)}</span>
+                  <div class="note-lead-actions">
+                    <button type="button" class="text-action" data-preview-note-drawer="${lead.id}">右侧对照</button>
+                    <button type="button" class="text-action primary" data-open-full-note="${lead.id}">展开编辑 →</button>
+                  </div>
                 </div>
               </article>
 
               ${rest.length > 0 ? `
-                <div class="note-index-list">
+                <div>
                   ${rest.map((n) => `
-                    <button type="button" class="note-index-row" data-open-full-note="${n.id}">
-                      <span style="color:var(--ink-3);display:inline-flex;">${iconSvg("dynamic-note", 14)}</span>
-                      <span class="note-index-title">${escapeHtml(n.title)}</span>
-                      <span class="mono" style="font-size:11.5px;color:var(--ink-4);flex-shrink:0;">v${n.rev} · ${escapeHtml(n.updatedAt)}</span>
+                    <button type="button" class="hairline-row" data-open-full-note="${n.id}">
+                      <div class="hairline-row-main">
+                        <div class="hairline-row-title">${escapeHtml(n.title)}</div>
+                      </div>
+                      <span class="hairline-row-meta mono">v${n.rev} · ${escapeHtml(n.updatedAt)}</span>
                     </button>
                   `).join("")}
                 </div>
@@ -2256,26 +2187,24 @@
             </section>
           `;
         } else if (sp.threads.length > 0) {
-          // Any Space with threads not led by a featured note card (including zero-folder memo spaces) -> hairline thread list
           heroHtml = `
-            <section aria-label="进行中与近期对话">
+            <section aria-label="近期对话">
               <div class="hero-head">
-                <span class="hero-label">进行中与近期对话</span>
-                <span class="mono" style="font-size:11px;color:var(--ink-4);">${sp.threads.length} 条</span>
+                <span class="hero-label">近期对话</span>
               </div>
-              <div class="thread-list">
+              <div class="hairline-list">
                 ${sp.threads.map((th) => {
-                  const badgeCls = th.status === "waiting" ? "ochre" : (th.status === "working" ? "accent" : "moss");
+                  const dotCls = th.status === "waiting" ? "dot-ochre" : (th.status === "working" ? "dot-accent" : "dot-muted");
                   return `
-                    <button type="button" class="thread-row" data-enter-thread="${th.id}">
-                      <div class="thread-main">
-                        <div class="thread-title-line">
-                          <span class="thread-title">${escapeHtml(th.title)}</span>
-                          <span class="tray-badge ${badgeCls}">${escapeHtml(th.statusLabel)}</span>
-                        </div>
-                        <div class="thread-excerpt">${escapeHtml(th.excerpt)}</div>
+                    <button type="button" class="hairline-row" data-enter-thread="${th.id}">
+                      <div class="hairline-row-main">
+                        <div class="hairline-row-title">${escapeHtml(th.title)}</div>
+                        <div class="hairline-row-sub">${escapeHtml(th.excerpt)}</div>
                       </div>
-                      <span class="thread-time mono">${escapeHtml(th.updatedAt)}</span>
+                      <span class="hairline-row-meta" title="${escapeHtml(th.statusLabel)}">
+                        <span>${escapeHtml(th.updatedAt)}</span>
+                        <span class="dot ${dotCls}" aria-label="${escapeHtml(th.statusLabel)}"></span>
+                      </span>
                     </button>
                   `;
                 }).join("")}
@@ -2283,21 +2212,19 @@
             </section>
           `;
         }
-        // For minimal memo space (no threads, no mounted folder, no agents, no commitments): ZERO cards below composer
 
         return `
           <div class="scroll-canvas">
             <div class="home-wrap ${isMinimal ? "minimal-space" : ""}">
               <header class="space-header">
                 <h1 class="space-h1">${escapeHtml(sp.name)}</h1>
-                <p class="space-sub">${escapeHtml(sp.description)}</p>
-                ${scents.length > 0 ? `<div class="scent-line">${scents.join("")}</div>` : ""}
+                ${whisperHtml}
               </header>
 
               ${renderComposerHtml(sp, "home")}
               ${heroHtml}
             </div>
-            <div class="corner-anchor ${isMinimal ? "serene-empty" : ""}">${quarterFlowerAnchorSvg(isMinimal ? 116 : 92)}</div>
+            <div class="corner-anchor ${isMinimal ? "serene-empty" : ""}">${quarterFlowerAnchorSvg(isMinimal ? 112 : 88)}</div>
           </div>
         `;
       }
@@ -2328,25 +2255,33 @@
                   <article class="turn-assistant">
                     <div class="turn-head">
                       <span class="turn-speaker">${escapeHtml(msg.speaker || "Silan")}</span>
-                      <span>·</span>
-                      <span>编辑稿流</span>
                     </div>
+
                     ${msg.process ? `
                       <div class="process-disclosure">
                         <button type="button" class="process-btn" data-toggle-proc="${procKey}">
+                          <span>${procOpen ? "▾" : "▸"}</span>
                           <span>${escapeHtml(msg.process)}</span>
-                          <span style="opacity:0.7;">${procOpen ? "▾" : "▸"}</span>
                         </button>
-                        ${procOpen && msg.processDetail ? `<div class="process-detail" style="white-space:pre-line;">${escapeHtml(msg.processDetail)}</div>` : ""}
+                        ${procOpen ? `<div class="process-detail" style="white-space:pre-line;">${escapeHtml(msg.processDetail)}</div>` : ""}
                       </div>
                     ` : ""}
+
                     <div class="turn-prose">
                       ${msg.paragraphs.map((p) => `<p>${formatParagraphWithCites(sp, p)}</p>`).join("")}
                     </div>
+
                     <div class="turn-foot">
-                      <button type="button" class="turn-action" data-deposit-turn="${idx}">${iconSvg("dynamic-note", 13)}<span>沉淀为动态笔记</span></button>
-                      ${msg.noteId ? `<button type="button" class="turn-action" data-open-full-note="${msg.noteId}">${iconSvg("expand", 13)}<span>展开全幅动态笔记</span></button>` : ""}
-                      <button type="button" class="turn-action" data-open-drawer-tab="memories">${iconSvg("citation", 13)}<span>记忆引用</span></button>
+                      <button type="button" class="turn-action" data-deposit-turn="${idx}">
+                        ${iconSvg("dynamic-note", 13)}
+                        <span>沉淀为动态笔记</span>
+                      </button>
+                      ${msg.noteId ? `
+                        <button type="button" class="turn-action" data-open-full-note="${msg.noteId}">
+                          ${iconSvg("expand", 13)}
+                          <span>展开全幅动态笔记</span>
+                        </button>
+                      ` : ""}
                     </div>
                   </article>
                 `;
@@ -2361,26 +2296,18 @@
         `;
       }
 
-      /* ── Main View 3: Full-Width Block-Based Dynamic Note Editor (Tiptap v3 Model Preview) ── */
+      /* ── Main View 3: Full-Width Block-Based Dynamic Note Editor ── */
       function renderFullNoteView(sp) {
         const note = sp.notes.find((n) => n.id === state.activeNoteId) || sp.notes[0];
-        if (!note) {
-          state.surface = "home";
-          return renderSpaceHome(sp);
-        }
-
-        const kindLabels = { heading: "标题", paragraph: "正文", quote: "引用", list: "清单", divider: "分隔线" };
+        if (!note) return renderSpaceHome(sp);
 
         return `
           <div class="scroll-canvas">
             <div class="note-stage-wrap">
               <div class="note-doc-meta">
-                <span class="badge mono" style="background:var(--inset);color:var(--ink-2);padding:2px 7px;border-radius:4px;">动态笔记 · v${note.rev}</span>
-                <span>更新于 ${escapeHtml(note.updatedAt)}</span>
-                <span>·</span>
-                <span>输入 <kbd class="mono" style="background:var(--inset);padding:0 5px;border-radius:3px;">/</kbd> 插入块 · 人类手写块受防覆盖保护</span>
-                <div style="margin-left:auto;display:flex;gap:6px;">
-                  <button type="button" class="btn btn-secondary" id="addBlockBtn">${iconSvg("plus", 12)}<span>插入块</span></button>
+                <span>动态笔记 · <span class="mono">v${note.rev}</span> · 更新于 ${escapeHtml(note.updatedAt)} · 人类手写块受保护</span>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn btn-ghost" id="addBlockBtn">+ 插入块</button>
                   <button type="button" class="btn btn-primary" id="saveFullNoteBtn">保存修订</button>
                 </div>
               </div>
@@ -2389,16 +2316,14 @@
 
               <div class="block-list">
                 ${note.blocks.map((blk, i) => {
-                  const isUser = blk.author === "user";
                   const mn = blk.marginNote && !blk.marginNote.archived ? blk.marginNote : null;
+                  const authorLabel = blk.provenanceLabel
+                    ? `你确认写入 · ${blk.provenanceLabel}`
+                    : (blk.author === "user" ? "你手写 · 受保护" : "Silan 协助块");
                   return `
-                    <div class="note-block ${isUser ? "author-user" : "author-silan"}" data-block-id="${blk.id}">
+                    <div class="note-block ${blk.author === "user" ? "author-user" : "author-silan"}" data-block-id="${blk.id}">
                       <div class="block-head-bar">
-                        <span class="block-author-tag ${isUser ? "protected" : ""}">
-                          ${isUser ? `${iconSvg("shield", 11)}<span>你手写 · 受保护</span>` : `<span>Silan 协助块</span>`}
-                          ${blk.provenanceLabel ? `<span style="padding:0 5px;border-radius:4px;background:var(--accent-tint);color:var(--accent-ink);font-size:10.5px;">${escapeHtml(blk.provenanceLabel)}</span>` : ""}
-                          <span style="opacity:0.55;">· ${kindLabels[blk.kind] || "段落"}</span>
-                        </span>
+                        <span class="block-author-tag">${escapeHtml(authorLabel)}</span>
                         <div class="block-controls">
                           ${mn ? `<button type="button" class="margin-marker-btn" data-toggle-margin="${blk.id}">${iconSvg("margin-note", 11)}<span>1 条边注</span></button>` : ""}
                           ${i > 0 ? `<button type="button" class="block-mini-btn" data-move-block="${blk.id}::up" title="上移块">↑</button>` : ""}
@@ -2414,7 +2339,7 @@
 
                       ${mn && mn.open ? `
                         <div class="margin-popover" role="region" aria-label="边注建议">
-                          <div style="font-weight:500;color:var(--ink);">边注建议（忽略 2 次将自动归档）</div>
+                          <div style="font-weight:500;color:var(--ink);">边注建议（忽略 2 次自动归档）</div>
                           <div>${escapeHtml(mn.text)}</div>
                           <div style="display:flex;align-items:center;gap:6px;">
                             <button type="button" class="btn btn-primary" data-accept-margin="${blk.id}">采纳并写入新段落</button>
@@ -2442,7 +2367,7 @@
         `;
       }
 
-      /* ── Right Resizable Folder Workbench ── */
+      /* ── Right Resizable Folder Workbench (Clean Hairline Rows) ── */
       function renderDrawer() {
         const sp = currentSpace();
         elFolderDrawer.classList.toggle("open", state.drawerOpen);
@@ -2456,11 +2381,11 @@
 
         if (!state.drawerOpen) return;
 
-        elDrawerHeaderTitle.textContent = `${sp.name} · 文件夹工作面`;
+        elDrawerHeaderTitle.textContent = `${sp.name} · 工作面`;
         const tabs = getDrawerTabs(sp);
         if (tabs.length === 0) {
           elDrawerTabs.innerHTML = "";
-          elDrawerBody.innerHTML = `<div class="drawer-card"><div class="drawer-card-body">当前空间暂无已保存的文件夹对象。</div></div>`;
+          elDrawerBody.innerHTML = `<div class="drawer-row"><div class="drawer-row-body">当前空间暂无已保存对象。</div></div>`;
           return;
         }
         if (!tabs.some((t) => t.id === state.drawerTab)) state.drawerTab = tabs[0].id;
@@ -2474,16 +2399,16 @@
             const note = sp.notes.find((n) => n.id === state.drawerNotePreviewId);
             if (note) {
               elDrawerBody.innerHTML = `
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--line-subtle);">
                   <button type="button" class="btn btn-ghost" data-clear-drawer-note="1">${iconSvg("back", 13)}<span>全部笔记</span></button>
-                  <button type="button" class="btn btn-primary" data-open-full-note="${note.id}">${iconSvg("expand", 12)}<span>全幅块编辑</span></button>
+                  <button type="button" class="btn btn-primary" data-open-full-note="${note.id}">${iconSvg("expand", 12)}<span>全幅编辑</span></button>
                 </div>
-                <div class="drawer-card">
-                  <div class="drawer-card-title">${escapeHtml(note.title)}</div>
-                  <div class="drawer-card-meta mono">v${note.rev} · ${escapeHtml(note.updatedAt)} · ${note.blocks.length} 块</div>
-                  <div style="margin-top:6px;display:flex;flex-direction:column;gap:8px;">
+                <div class="drawer-row">
+                  <div class="drawer-row-title">${escapeHtml(note.title)}</div>
+                  <div class="drawer-row-meta mono">v${note.rev} · ${escapeHtml(note.updatedAt)} · ${note.blocks.length} 块</div>
+                  <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px;">
                     ${note.blocks.map((b) => `
-                      <div style="padding-left:8px;border-left:2px solid ${b.author === "user" ? "var(--line-strong)" : "var(--accent-line)"};font-size:12.5px;color:var(--ink-2);white-space:pre-wrap;">${escapeHtml(b.content)}</div>
+                      <div style="padding-left:9px;border-left:2px solid ${b.author === "user" ? "var(--line-strong)" : "var(--accent-line)"};font-size:12.5px;color:var(--ink-2);white-space:pre-wrap;line-height:1.6;">${escapeHtml(b.content)}</div>
                     `).join("")}
                   </div>
                 </div>
@@ -2492,17 +2417,17 @@
             }
           }
           elDrawerBody.innerHTML = sp.notes.map((n) => `
-            <div class="drawer-card">
-              <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
-                <div class="drawer-card-title">${escapeHtml(n.title)}</div>
-                <span class="mono" style="font-size:11px;color:var(--ink-4);">v${n.rev}</span>
+            <div class="drawer-row">
+              <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;">
+                <div class="drawer-row-title">${escapeHtml(n.title)}</div>
+                <span class="mono drawer-row-meta">v${n.rev}</span>
               </div>
-              <div class="drawer-card-body">${escapeHtml(noteExcerpt(n))}</div>
+              <div class="drawer-row-body">${escapeHtml(noteExcerpt(n))}</div>
               <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;">
-                <span class="drawer-card-meta">${escapeHtml(n.updatedAt)}</span>
-                <div style="display:flex;gap:6px;">
-                  <button type="button" class="btn btn-secondary" data-preview-note-drawer="${n.id}">对照</button>
-                  <button type="button" class="btn btn-primary" data-open-full-note="${n.id}">全幅编辑</button>
+                <span class="drawer-row-meta">${escapeHtml(n.updatedAt)}</span>
+                <div style="display:flex;gap:12px;">
+                  <button type="button" class="text-action" data-preview-note-drawer="${n.id}">对照</button>
+                  <button type="button" class="text-action primary" data-open-full-note="${n.id}">全幅编辑</button>
                 </div>
               </div>
             </div>
@@ -2512,15 +2437,15 @@
 
         if (state.drawerTab === "threads") {
           elDrawerBody.innerHTML = sp.threads.map((th) => {
-            const badgeCls = th.status === "waiting" ? "ochre" : (th.status === "working" ? "accent" : "moss");
+            const dotCls = th.status === "waiting" ? "dot-ochre" : (th.status === "working" ? "dot-accent" : "dot-muted");
             return `
-              <button type="button" class="drawer-card" style="text-align:left;width:100%;" data-enter-thread="${th.id}">
+              <button type="button" class="drawer-row" data-enter-thread="${th.id}">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;">
-                  <div class="drawer-card-title">${escapeHtml(th.title)}</div>
-                  <span class="tray-badge ${badgeCls}">${escapeHtml(th.statusLabel)}</span>
+                  <div class="drawer-row-title">${escapeHtml(th.title)}</div>
+                  <span class="dot ${dotCls}" title="${escapeHtml(th.statusLabel)}"></span>
                 </div>
-                <div class="drawer-card-body">${escapeHtml(th.excerpt)}</div>
-                <div class="drawer-card-meta mono">${escapeHtml(th.updatedAt)}</div>
+                <div class="drawer-row-body">${escapeHtml(th.excerpt)}</div>
+                <div class="drawer-row-meta">${escapeHtml(th.updatedAt)} · ${escapeHtml(th.statusLabel)}</div>
               </button>
             `;
           }).join("");
@@ -2529,12 +2454,12 @@
 
         if (state.drawerTab === "files") {
           elDrawerBody.innerHTML = `
-            <div class="drawer-card-meta mono" style="padding:0 2px;">本地挂载目录：${escapeHtml(sp.mountedPath)}</div>
+            <div class="drawer-row-meta mono" style="padding:4px 2px 10px;border-bottom:1px solid var(--line-subtle);">${escapeHtml(sp.mountedPath)}</div>
             ${sp.files.map((f) => `
-              <div class="drawer-card">
-                <div class="drawer-card-title mono" style="font-size:12px;word-break:break-all;">${escapeHtml(f.name)}</div>
-                <div class="drawer-card-meta">${escapeHtml(f.meta)}</div>
-                <div class="drawer-card-body">${escapeHtml(f.excerpt)}</div>
+              <div class="drawer-row">
+                <div class="drawer-row-title mono" style="font-size:12px;word-break:break-all;">${escapeHtml(f.name)}</div>
+                <div class="drawer-row-meta">${escapeHtml(f.meta)}</div>
+                <div class="drawer-row-body">${escapeHtml(f.excerpt)}</div>
               </div>
             `).join("")}
           `;
@@ -2544,10 +2469,10 @@
         if (state.drawerTab === "commitments") {
           elDrawerBody.innerHTML = sp.commitments.map((c) => `
             <button type="button" class="check-row ${c.done ? "done" : ""}" data-toggle-commit="${c.id}">
-              <span class="check-box">${c.done ? iconSvg("check", 11) : ""}</span>
+              <span class="check-box">${c.done ? iconSvg("check", 10) : ""}</span>
               <div style="min-width:0;flex:1;">
                 <div class="check-text" style="font-size:13px;color:var(--ink);">${escapeHtml(c.text)}</div>
-                <div class="drawer-card-meta mono" style="margin-top:2px;">${escapeHtml(c.due)}</div>
+                <div class="drawer-row-meta mono" style="margin-top:2px;">${escapeHtml(c.due)}</div>
               </div>
             </button>
           `).join("");
@@ -2556,15 +2481,15 @@
 
         if (state.drawerTab === "agents") {
           elDrawerBody.innerHTML = sp.agents.map((ag) => `
-            <div class="drawer-card">
+            <div class="drawer-row">
               <div style="display:flex;align-items:center;gap:10px;">
-                ${totemSvg(ag.totem, 30)}
+                ${totemSvg(ag.totem, 28)}
                 <div style="min-width:0;flex:1;">
-                  <div class="drawer-card-title">${escapeHtml(ag.name)} <span class="mono" style="font-size:11.5px;color:var(--ink-3);">${escapeHtml(ag.handle)}</span></div>
-                  <div class="drawer-card-meta">${escapeHtml(ag.role)}</div>
+                  <div class="drawer-row-title">${escapeHtml(ag.name)} <span class="mono" style="font-size:11.5px;color:var(--ink-4);">${escapeHtml(ag.handle)}</span></div>
+                  <div class="drawer-row-meta">${escapeHtml(ag.role)}</div>
                 </div>
               </div>
-              <div class="drawer-card-meta" style="padding-top:4px;border-top:1px solid var(--line-soft);">知识切片范围：${escapeHtml(ag.scope)}</div>
+              <div class="drawer-row-meta">知识切片：${escapeHtml(ag.scope)}</div>
             </div>
           `).join("");
           return;
@@ -2572,10 +2497,10 @@
 
         if (state.drawerTab === "memories") {
           elDrawerBody.innerHTML = sp.memories.map((m) => `
-            <div class="drawer-card">
-              <div class="drawer-card-title">${escapeHtml(m.title)}</div>
-              <div class="drawer-card-body">${escapeHtml(m.detail)}</div>
-              <div class="drawer-card-meta">来源：${escapeHtml(m.source)}</div>
+            <div class="drawer-row">
+              <div class="drawer-row-title">${escapeHtml(m.title)}</div>
+              <div class="drawer-row-body">${escapeHtml(m.detail)}</div>
+              <div class="drawer-row-meta">来源：${escapeHtml(m.source)}</div>
             </div>
           `).join("");
         }
@@ -2583,6 +2508,7 @@
 
       function applyShellModes() {
         document.documentElement.classList.toggle("dark", state.theme === "dark");
+        document.documentElement.setAttribute("data-theme", state.theme);
         elViewportHost.classList.toggle("frame-mobile", state.viewportMode === "mobile");
         const isSmallWindow = window.innerWidth <= 620;
         elAppShell.classList.toggle("is-mobile", isSmallWindow);
@@ -2617,7 +2543,6 @@
         const raw = (inputEl ? inputEl.value : state.drafts[sp.id] || "").trim();
         if (!raw) return;
 
-        // Client-side secret paste guardrail demo
         if (/\b(?:sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9]{12,})\b/.test(raw)) {
           showToast("已拦截疑似密钥文本，请改在「设置 · 隐私与权限」密钥库中安全录入");
           return;
@@ -2648,7 +2573,7 @@
           process: "思考中 → 已完成 · 结合本空间上下文整理回复",
           processDetail: `读取空间「${sp.name}」的动态笔记与记忆引用，未触发外部不可逆操作。`,
           paragraphs: [
-            `已在「${escapeHtml(sp.name)}」中记录你的问题。输入框已平滑过渡至底部，便于连续推进；随时可点击右上角「工作面」对照文件夹内容，或点击下方一键沉淀为动态笔记。`
+            `已在「${escapeHtml(sp.name)}」中记录你的问题。输入框已平滑沉底，随时可点击右上角「工作面」对照文件夹内容，或点击下方一键沉淀为动态笔记。`
           ],
           noteId: sp.notes[0] ? sp.notes[0].id : null
         });
@@ -2663,10 +2588,10 @@
         if (scroller) scroller.scrollTop = scroller.scrollHeight;
       }
 
-      /* ── Resizable Panel Drag Interaction (simulates react-resizable-panels) ── */
+      /* ── Resizable Panel Drag Interaction ── */
       let dragging = false;
       let dragStartX = 0;
-      let dragStartWidth = 372;
+      let dragStartWidth = 368;
 
       elResizeHandle.addEventListener("pointerdown", (e) => {
         if (!state.drawerOpen) return;
@@ -2698,8 +2623,8 @@
       elResizeHandle.addEventListener("pointerup", endDrag);
       elResizeHandle.addEventListener("pointercancel", endDrag);
       elResizeHandle.addEventListener("dblclick", () => {
-        state.drawerWidth = 372;
-        elFolderDrawer.style.width = "372px";
+        state.drawerWidth = 368;
+        elFolderDrawer.style.width = "368px";
         showToast("右侧工作面已恢复默认宽度");
       });
 
@@ -2836,11 +2761,11 @@
             if (t.status === "waiting") {
               t.status = "done";
               t.statusLabel = "已完成";
-              t.excerpt = "已确认外发 v0.4 内部测试说明，Tucked Tray 已自动退场。";
+              t.excerpt = "已确认外发 v0.4 内部测试说明，待确认横条已自动退场。";
             }
           });
           state.approvalPreviewOpen = false;
-          showToast("已确认执行 · 外发待确认条已退场");
+          showToast("已确认执行 · 待确认横条已退场");
           render();
           return;
         }
@@ -2924,7 +2849,6 @@
           return;
         }
 
-        /* Full-Width Block-Based Dynamic Note Interactions */
         if (target.dataset.toggleMargin) {
           const sp = currentSpace();
           const note = sp.notes.find((n) => n.id === state.activeNoteId);
