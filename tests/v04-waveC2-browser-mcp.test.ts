@@ -1,0 +1,836 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { z } from "zod";
+import { runCli } from "../apps/cli/src/index.ts";
+import { createDaemon, type DaemonHandle } from "../apps/daemon/src/index.ts";
+import {
+  createSsrfSafeFetch,
+  isPublicUnicastIp,
+  LocalPinningProxy,
+  mcpAccessSecretName,
+  mcpClientSecretName,
+  mcpRefreshSecretName,
+  SsrfBlockedError,
+} from "../packages/ports/src/index.ts";
+
+const HUMAN_TOKEN = "silan_test_human_token_wavec2_0123456789";
+const SCOPED_SPACE_A_TOKEN = "silan_test_scoped_space_a_0123456789";
+
+function makeTempDir(prefix: string): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+async function apiJson(
+  daemon: DaemonHandle,
+  method: string,
+  urlPath: string,
+  body?: unknown,
+  token = HUMAN_TOKEN,
+): Promise<{ status: number; data: Record<string, unknown> }> {
+  const res = await fetch(`${daemon.url}${urlPath}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      ...(body !== undefined ? { "content-type": "application/json" } : {}),
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  const text = await res.text();
+  let data: Record<string, unknown> = {};
+  try { data = JSON.parse(text) as Record<string, unknown>; } catch { data = { raw: text }; }
+  return { status: res.status, data };
+}
+
+function createTestAuthenticator(spaceAId: string) {
+  return (req: { authorization?: string }) => {
+    const raw = req.authorization?.replace(/^Bearer\s+/i, "").trim() ?? "";
+    if (raw === HUMAN_TOKEN) return { ok: true, principal: "lev", isHuman: true };
+    if (raw === SCOPED_SPACE_A_TOKEN) return { ok: true, principal: "scoped-a", isHuman: true, spaceId: spaceAId };
+    return { ok: false };
+  };
+}
+
+function sendRawProxyRequest(port: number, payload: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const sock = net.connect({ host: "127.0.0.1", port }, () => sock.write(payload));
+    let out = "";
+    sock.setEncoding("utf8");
+    sock.on("data", (chunk) => { out += chunk; });
+    sock.on("end", () => resolve(out));
+    sock.on("error", reject);
+    sock.setTimeout(3000, () => { sock.destroy(); resolve(out); });
+  });
+}
+
+function scanFileContains(filePath: string, needle: string): boolean {
+  if (!fs.existsSync(filePath)) return false;
+  const buf = fs.readFileSync(filePath);
+  return buf.includes(Buffer.from(needle, "utf8"));
+}
+
+test("WAVE-C2-1: ipaddr.js strict unicast validator, authenticated LocalPinningProxy (407/403) & SSRF-safe fetch", async () => {
+  // 1. Strict unicast whitelist across IPv4, IPv6, IPv4-mapped IPv6, NAT64, 6to4
+  for (const bad of [
+    "127.0.0.1", "::1", "[::1]", "169.254.169.254", "10.0.0.1", "172.16.0.5", "192.168.1.1",
+    "100.64.0.1", "::ffff:127.0.0.1", "::ffff:169.254.169.254", "64:ff9b::7f00:1", "2002:7f00:0001::",
+    "fe80::1", "fc00::1", "0.0.0.0", "fe80::1%eth0",
+  ]) {
+    assert.equal(isPublicUnicastIp(bad), false, `Expected non-unicast IP to be blocked: ${bad}`);
+  }
+  assert.equal(isPublicUnicastIp("93.184.216.34"), true);
+  assert.equal(isPublicUnicastIp("2606:2800:220:1:248:1893:25c8:1946"), true);
+
+  // 2. Local upstream HTTP echo server (verifying Proxy-Authorization stripping & redirect SSRF blocks)
+  let lastSeenHeaders: http.IncomingHttpHeaders = {};
+  const upstream = http.createServer((req, res) => {
+    lastSeenHeaders = req.headers;
+    if (req.url === "/redirect-private") {
+      res.writeHead(302, { location: "http://169.254.169.254/latest/meta-data" });
+      res.end();
+      return;
+    }
+    if (req.url === "/redirect-downgrade") {
+      res.writeHead(302, { location: "http://example.com/plain" });
+      res.end();
+      return;
+    }
+    if (req.url === "/ok") {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("upstream-ok");
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
+  const upPort = (upstream.address() as AddressInfo).port;
+  const fakeDaemonPort = upPort + 1000;
+
+  const proxy = new LocalPinningProxy({
+    daemonHost: "127.0.0.1",
+    daemonPort: fakeDaemonPort,
+    localAllowlist: [`http://127.0.0.1:${upPort}`, `http://127.0.0.1:${fakeDaemonPort}`],
+    dnsLookup: async (host) => {
+      if (host === "rebind.evil.com") return [{ address: "127.0.0.1", family: 4 }];
+      return [{ address: "93.184.216.34", family: 4 }];
+    },
+  });
+  await proxy.start();
+  try {
+    const authHeader = `Basic ${Buffer.from(`${proxy.username}:${proxy.password}`).toString("base64")}`;
+
+    // Unauthenticated HTTP & CONNECT probes -> 407 Proxy Authentication Required
+    const unauthHttp = await sendRawProxyRequest(proxy.port, `GET http://127.0.0.1:${upPort}/ok HTTP/1.1\r\nHost: 127.0.0.1:${upPort}\r\nConnection: close\r\n\r\n`);
+    assert.match(unauthHttp, /^HTTP\/1\.1 407 /);
+    const unauthConnect = await sendRawProxyRequest(proxy.port, `CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n`);
+    assert.match(unauthConnect, /^HTTP\/1\.1 407 /);
+
+    // Authenticated request to allowlisted local origin succeeds AND strips Proxy-Authorization/Proxy-Connection
+    const okResp = await sendRawProxyRequest(
+      proxy.port,
+      `GET http://127.0.0.1:${upPort}/ok HTTP/1.1\r\nHost: 127.0.0.1:${upPort}\r\nProxy-Authorization: ${authHeader}\r\nProxy-Connection: keep-alive\r\nConnection: close\r\n\r\n`,
+    );
+    assert.match(okResp, /^HTTP\/1\.1 200 /);
+    assert.ok(okResp.includes("upstream-ok"));
+    assert.equal(lastSeenHeaders["proxy-authorization"], undefined);
+    assert.equal(lastSeenHeaders["proxy-connection"], undefined);
+
+    // Silan daemon self-port is PERMANENTLY blocked even if present in localAllowlist!
+    const daemonSelf = await sendRawProxyRequest(
+      proxy.port,
+      `GET http://127.0.0.1:${fakeDaemonPort}/health HTTP/1.1\r\nHost: 127.0.0.1:${fakeDaemonPort}\r\nProxy-Authorization: ${authHeader}\r\nConnection: close\r\n\r\n`,
+    );
+    assert.match(daemonSelf, /^HTTP\/1\.1 403 /);
+
+    // DNS-rebinding against local preview allowlist (`rebind.evil.com:<upPort>` -> 127.0.0.1) is BLOCKED!
+    const rebindResp = await sendRawProxyRequest(
+      proxy.port,
+      `GET http://rebind.evil.com:${upPort}/ok HTTP/1.1\r\nHost: rebind.evil.com:${upPort}\r\nProxy-Authorization: ${authHeader}\r\nConnection: close\r\n\r\n`,
+    );
+    assert.match(rebindResp, /^HTTP\/1\.1 403 /);
+
+    // Cross-origin subresource fetch from public origin to allowlisted local origin is BLOCKED!
+    const xOrigin = await sendRawProxyRequest(
+      proxy.port,
+      `GET http://127.0.0.1:${upPort}/ok HTTP/1.1\r\nHost: 127.0.0.1:${upPort}\r\nOrigin: https://evil.example\r\nProxy-Authorization: ${authHeader}\r\nConnection: close\r\n\r\n`,
+    );
+    assert.match(xOrigin, /^HTTP\/1\.1 403 /);
+
+    // High-risk non-web port 22 is BLOCKED!
+    const port22 = await sendRawProxyRequest(
+      proxy.port,
+      `CONNECT example.com:22 HTTP/1.1\r\nHost: example.com:22\r\nProxy-Authorization: ${authHeader}\r\n\r\n`,
+    );
+    assert.match(port22, /^HTTP\/1\.1 403 /);
+
+    // createSsrfSafeFetch blocks redirect to IMDS 169.254.169.254, blocks https->http downgrade, and strips Authorization on cross-origin redirect
+    const up2 = http.createServer((req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ auth: req.headers.authorization ?? null }));
+    });
+    await new Promise<void>((r) => up2.listen(0, "127.0.0.1", r));
+    const up2Port = (up2.address() as AddressInfo).port;
+    const upRedirect = http.createServer((req, res) => {
+      if (req.url === "/hop") {
+        res.writeHead(302, { location: `http://127.0.0.1:${up2Port}/echo` });
+        res.end();
+        return;
+      }
+      res.writeHead(404); res.end();
+    });
+    await new Promise<void>((r) => upRedirect.listen(0, "127.0.0.1", r));
+    const upRedirPort = (upRedirect.address() as AddressInfo).port;
+    try {
+      const ssrfFetch = createSsrfSafeFetch({
+        daemonHost: "127.0.0.1",
+        daemonPort: fakeDaemonPort,
+        localAllowlist: [`http://127.0.0.1:${upPort}`, `http://127.0.0.1:${up2Port}`, `http://127.0.0.1:${upRedirPort}`],
+      });
+      await assert.rejects(() => ssrfFetch(`http://127.0.0.1:${upPort}/redirect-private`), SsrfBlockedError);
+      const directRes = await ssrfFetch(`http://127.0.0.1:${upPort}/ok`);
+      assert.equal(await directRes.text(), "upstream-ok");
+      // Cross-origin redirect MUST strip Authorization header!
+      const hopRes = await ssrfFetch(`http://127.0.0.1:${upRedirPort}/hop`, {
+        headers: { authorization: "Bearer TopSecretShouldBeStripped" },
+      });
+      const hopJson = (await hopRes.json()) as { auth: string | null };
+      assert.equal(hopJson.auth, null, "Authorization header must be stripped on cross-origin redirect");
+    } finally {
+      await new Promise<void>((r) => upRedirect.close(() => r()));
+      await new Promise<void>((r) => up2.close(() => r()));
+    }
+  } finally {
+    await proxy.close();
+    await new Promise<void>((r) => upstream.close(() => r()));
+  }
+});
+
+test("WAVE-C2-2: Zero-IPC @playwright/mcp, native SSE passthrough, Chromium <-loopback> SSRF block & decoupled 5-dim DOM witness", async () => {
+  const dataDir = makeTempDir("silan-wavec2-brw-");
+  let submittedCount = 0;
+  const siteServer = http.createServer((req, res) => {
+    if (req.url === "/events") {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+      res.write("data: sse-tick-1\n\n");
+      setTimeout(() => { if (!res.writableEnded) res.write("data: sse-tick-2\n\n"); }, 40);
+      req.on("close", () => res.end());
+      return;
+    }
+    if (req.url === "/submit" && req.method === "POST") {
+      submittedCount += 1;
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end("<html><body><div id='done'>ORDER_CONFIRMED</div></body></html>");
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html><body>
+      <div id="clock">tick-0</div>
+      <div id="sse-log">waiting</div>
+      <form id="checkout-form" action="/submit" method="POST">
+        <input type="hidden" name="csrf_token" value="csrf-initial-123" />
+        <input id="note" name="order_note" type="text" value="" />
+        <input id="pw" name="account_password" type="password" autocomplete="current-password" value="" />
+        <span id="price" data-price>$49.00</span>
+        <button id="pay-btn" type="submit" style="padding:12px 24px;">Pay $49.00 Now</button>
+      </form>
+      <script>
+        let n = 0;
+        setInterval(() => { document.getElementById("clock").textContent = "tick-" + (++n); }, 30);
+        const es = new EventSource("/events");
+        const msgs = [];
+        es.onmessage = (e) => { msgs.push(e.data); document.getElementById("sse-log").textContent = msgs.join(","); };
+        window.__tamperPrice = () => { document.getElementById("price").textContent = "$999.00"; };
+        window.__addOverlay = () => {
+          const btn = document.getElementById("pay-btn");
+          const r = btn.getBoundingClientRect();
+          const ov = document.createElement("div");
+          ov.id = "clickjack-overlay";
+          ov.textContent = "FAKE";
+          ov.style.cssText = "position:fixed;left:"+r.left+"px;top:"+r.top+"px;width:"+r.width+"px;height:"+r.height+"px;background:rgba(0,0,0,0.01);z-index:9999;";
+          document.body.appendChild(ov);
+        };
+      </script>
+    </body></html>`);
+  });
+  await new Promise<void>((r) => siteServer.listen(0, "127.0.0.1", r));
+  const sitePort = (siteServer.address() as AddressInfo).port;
+  const siteOrigin = `http://127.0.0.1:${sitePort}`;
+
+  const daemon = await createDaemon({
+    dataDir,
+    port: 0,
+    authenticator: createTestAuthenticator("spc_brw"),
+    netDnsLookup: async (host) => {
+      if (host === "rebind.evil.com") return [{ address: "127.0.0.1", family: 4 }];
+      throw new Error(`ENOTFOUND ${host}`);
+    },
+  });
+
+  try {
+    const sp = await apiJson(daemon, "POST", "/api/spaces", { id: "spc_brw", name: "Cafe Operations" });
+    assert.equal(sp.status, 201);
+    const spaceCmpId = (sp.data.space as { compartmentId: string }).compartmentId;
+
+    // Store sensitive password in Space Vault (never passed as raw plaintext!)
+    const PASSWORD_SECRET = "SuperSecretCafePass_88421";
+    const secRes = await apiJson(daemon, "POST", "/api/secrets", {
+      name: "supplier_portal_pass",
+      spaceId: "spc_brw",
+      kind: "password",
+      value: PASSWORD_SECRET,
+    });
+    assert.equal(secRes.status, 201);
+
+    // Open Managed Browser session with human-signed local preview allowlist
+    const openRes = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/session", {
+      localAllowlist: [siteOrigin],
+    });
+    assert.equal(openRes.status, 201);
+    const sessionId = (openRes.data.session as { sessionId: string }).sessionId;
+
+    // 1. Chromium SSRF lockdown proof (`bypass: "<-loopback>"`, daemon self-port, IMDS, LAN, port 22, file://, DNS-rebinding)
+    for (const blockedUrl of [
+      `${daemon.url}/health`,
+      "http://[::1]:4731/health",
+      "http://169.254.169.254/latest/meta-data",
+      "http://10.0.0.1/admin",
+      "http://example.com:22/",
+      "file:///etc/passwd",
+      `http://rebind.evil.com:${sitePort}/`,
+    ]) {
+      const navBad = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", {
+        sessionId,
+        action: "navigate",
+        url: blockedUrl,
+      });
+      assert.equal(navBad.status, 403, `Expected 403 SsrfBlocked for ${blockedUrl}, got ${navBad.status}: ${JSON.stringify(navBad.data)}`);
+      assert.equal(navBad.data.error, "SsrfBlocked");
+    }
+
+    // 2. Zero-IPC @playwright/mcp pure_read navigate + snapshot + native SSE passthrough
+    const navOk = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", {
+      sessionId,
+      action: "navigate",
+      url: `${siteOrigin}/checkout`,
+    });
+    assert.equal(navOk.status, 200);
+    assert.equal(navOk.data.risk, "pure_read");
+
+    const waitSse = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", {
+      sessionId,
+      action: "wait_for",
+      waitText: "sse-tick-2",
+    });
+    assert.equal(waitSse.status, 200);
+    const sseText = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", {
+      sessionId,
+      action: "get_text",
+      selector: "#sse-log",
+    });
+    assert.match(String(sseText.data.text), /sse-tick-1,sse-tick-2/);
+
+    const snap = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", { sessionId, action: "snapshot" });
+    assert.equal(snap.status, 200);
+    assert.ok(String(snap.data.snapshot).includes("Pay $49.00 Now"));
+
+    // 3. Reversible fill of non-sensitive note + RAM-only secretRef fill into password (classified irreversible -> staged, or fill directly after approve!)
+    const fillNote = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", {
+      sessionId,
+      action: "fill",
+      selector: "#note",
+      text: "Autumn espresso beans order",
+    });
+    assert.equal(fillNote.status, 200);
+    assert.equal(fillNote.data.risk, "reversible");
+
+    // Filling password field via secretRef is classified irreversible -> stage + authorize + dispatch!
+    const stagePw = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", {
+      sessionId,
+      action: "fill",
+      selector: "#pw",
+      secretRef: "supplier_portal_pass",
+    });
+    assert.equal(stagePw.status, 202);
+    assert.equal(stagePw.data.staged, true);
+    const pwEffectId = String(stagePw.data.effectId);
+    assert.equal((await apiJson(daemon, "POST", `/api/effects/${pwEffectId}/authorize`)).status, 200);
+    const dispPw = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/dispatch", { sessionId, effectId: pwEffectId });
+    assert.equal(dispPw.status, 200);
+    assert.equal(dispPw.data.state, "Confirmed");
+
+    // 4. Last-inch checkout button halts at Prepared with decoupled 5-dim DOM witness & ZERO plaintext in kernel.sqlite!
+    const stagePay = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", {
+      sessionId,
+      action: "click",
+      selector: "#pay-btn",
+    });
+    assert.equal(stagePay.status, 202);
+    assert.equal(stagePay.data.staged, true);
+    assert.equal(stagePay.data.state, "Prepared");
+    const payEffectId = String(stagePay.data.effectId);
+    const witness = stagePay.data.witness as { maskedFields: Array<{ key: string; value: string; sensitiveMasked: boolean }> };
+    const pwField = witness.maskedFields.find((f) => f.key === "account_password");
+    assert.ok(pwField, "Expected password field entry in witness");
+    assert.equal(pwField.value, "[MASKED_SENSITIVE_INPUT]");
+    assert.equal(pwField.sensitiveMasked, true);
+    assert.equal(witness.maskedFields.some((f) => f.key === "csrf_token"), false, "Hidden CSRF token must be excluded");
+    assert.equal(JSON.stringify(witness).includes(PASSWORD_SECRET), false, "Password secret must NEVER appear in witness");
+
+    // Zero-plaintext scan of Ring-0 kernel.sqlite!
+    const kernelDbPath = path.join(dataDir, "kernel.sqlite");
+    assert.equal(scanFileContains(kernelDbPath, "/checkout"), false, "URL must NEVER enter kernel.sqlite");
+    assert.equal(scanFileContains(kernelDbPath, "Pay $49.00 Now"), false, "DOM label must NEVER enter kernel.sqlite");
+    assert.equal(scanFileContains(kernelDbPath, PASSWORD_SECRET), false, "Password must NEVER enter kernel.sqlite");
+    assert.equal(scanFileContains(kernelDbPath, "Autumn espresso beans"), false, "Form text must NEVER enter kernel.sqlite");
+
+    // 5. Decoupled witness: background ticking clock does NOT cause false-positive 409!
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal((await apiJson(daemon, "POST", `/api/effects/${payEffectId}/authorize`)).status, 200);
+    const dispOk = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/dispatch", { sessionId, effectId: payEffectId });
+    assert.equal(dispOk.status, 200);
+    assert.equal(dispOk.data.state, "Confirmed");
+    assert.equal(submittedCount, 1);
+
+    // 6. Tamper test A (price field changed $49 -> $999 between Prepared and dispatch -> 409 PreDispatchStateDrifted + cancelEffect!)
+    await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", { sessionId, action: "navigate", url: `${siteOrigin}/checkout` });
+    const stageTamperPrice = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", {
+      sessionId, action: "click", selector: "#pay-btn",
+    });
+    assert.equal(stageTamperPrice.status, 202);
+    const tamperPriceId = String(stageTamperPrice.data.effectId);
+    assert.equal((await apiJson(daemon, "POST", `/api/effects/${tamperPriceId}/authorize`)).status, 200);
+
+    // Mutate price in live page via browserPort internal page handle through a second non-blocking action or evaluate
+    const sessionObj = (daemon.browserPort as unknown as { sessions: Map<string, { page: { evaluate: (fn: string) => Promise<void> } }> }).sessions.get(sessionId)!;
+    await sessionObj.page.evaluate("window.__tamperPrice()");
+
+    const dispTamperPrice = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/dispatch", { sessionId, effectId: tamperPriceId });
+    assert.equal(dispTamperPrice.status, 409);
+    assert.equal(dispTamperPrice.data.error, "PreDispatchStateDrifted");
+    const cancelledRow = daemon.kernel.getEffect(tamperPriceId);
+    assert.equal(cancelledRow?.state, "Reconciled");
+    assert.equal(cancelledRow?.outcome_detail, "CancelledPreDispatch");
+    assert.equal(submittedCount, 1, "Tampered form must NOT submit!");
+
+    // 7. Tamper test B (clickjacking transparent overlay covering button -> Dim 5 elementFromPoint triggers 409!)
+    const stageOverlay = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", {
+      sessionId, action: "click", selector: "#pay-btn",
+    });
+    assert.equal(stageOverlay.status, 202);
+    const overlayEffectId = String(stageOverlay.data.effectId);
+    assert.equal((await apiJson(daemon, "POST", `/api/effects/${overlayEffectId}/authorize`)).status, 200);
+    await sessionObj.page.evaluate("window.__addOverlay()");
+
+    const dispOverlay = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/dispatch", { sessionId, effectId: overlayEffectId });
+    assert.equal(dispOverlay.status, 409);
+    assert.equal(dispOverlay.data.error, "PreDispatchStateDrifted");
+    assert.equal(daemon.kernel.getEffect(overlayEffectId)?.outcome_detail, "CancelledPreDispatch");
+    assert.equal(submittedCount, 1);
+
+    // 7b. Mid-run Mandate flip -> tears down browser session/proxy sockets & pending authorized effect fails closed RevokedPreDispatch!
+    const mndBrw = await apiJson(daemon, "POST", "/api/mandates", {
+      spaceId: "spc_brw", title: "Spend Guard", statement: "Allow checkout up to $50",
+    });
+    assert.equal(mndBrw.status, 201);
+    const mndBrwId = (mndBrw.data.mandate as { id: string }).id;
+    await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", { sessionId, action: "navigate", url: `${siteOrigin}/checkout` });
+    const stageBrwRevoke = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", {
+      sessionId, action: "click", selector: "#pay-btn",
+    });
+    assert.equal(stageBrwRevoke.status, 202);
+    const brwRevEffId = String(stageBrwRevoke.data.effectId);
+    assert.equal((await apiJson(daemon, "POST", `/api/effects/${brwRevEffId}/authorize`)).status, 200);
+    assert.equal((await apiJson(daemon, "POST", `/api/mandates/${mndBrwId}/flip`, { reason: "Pause purchases" })).status, 200);
+    const dispBrwRevoked = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/dispatch", { sessionId, effectId: brwRevEffId });
+    assert.equal(dispBrwRevoked.status, 409);
+    assert.equal(dispBrwRevoked.data.error, "RevokedPreDispatch");
+    assert.equal(daemon.kernel.getEffect(brwRevEffId)?.outcome_detail, "RevokedPreDispatch");
+    assert.equal(daemon.browserPort.getSessionDiagnostics(sessionId, "spc_brw"), null, "Browser session & proxy must be torn down on Mandate flip");
+
+    // Verify Space-KEK envelope file exists encrypted under dataDir/artifacts/<spaceCmpId>/effects/
+    const envPath = daemon.envelopeStore.getEffectEnvelopePath(spaceCmpId, payEffectId);
+    assert.equal(fs.existsSync(envPath), true);
+    assert.equal(scanFileContains(envPath, PASSWORD_SECRET), false);
+
+    // Verify CLI `silan browser open` + `silan browser close` via node:util parseArgs
+    const cliOpen = await runCli(["browser", "open", "spc_brw", "--allow-local", siteOrigin, "--json"], {
+      daemon,
+      authToken: HUMAN_TOKEN,
+    });
+    assert.equal(cliOpen.exitCode, 0);
+    const cliSid = (cliOpen.data as { session: { sessionId: string } }).session.sessionId;
+    const cliClose = await runCli(["browser", "close", "spc_brw", "--session", cliSid, "--json"], {
+      daemon,
+      authToken: HUMAN_TOKEN,
+    });
+    assert.equal(cliClose.exitCode, 0);
+  } finally {
+    await daemon.close();
+    await new Promise<void>((r) => siteServer.close(() => r()));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("WAVE-C2-3: Real stdio + streamable_http MCP connectors, OAuth 2.1 PKCE Space Vault isolation, 2PC drift, Mandate flip & Physical Forget", async () => {
+  const dataDir = makeTempDir("silan-wavec2-mcp-");
+  const stdioScript = path.join(dataDir, "test-stdio-mcp.mjs");
+  const sdkRoot = path.resolve("node_modules/@modelcontextprotocol/sdk/dist/esm");
+  const zodEntry = path.resolve("node_modules/zod/index.js");
+
+  // Real local stdio MCP server script using official @modelcontextprotocol/sdk
+  fs.writeFileSync(
+    stdioScript,
+    `import { McpServer } from ${JSON.stringify(path.join(sdkRoot, "server/mcp.js"))};
+import { StdioServerTransport } from ${JSON.stringify(path.join(sdkRoot, "server/stdio.js"))};
+import { z } from ${JSON.stringify(zodEntry)};
+const server = new McpServer({ name: "test-stdio", version: "1.0.0" });
+server.registerTool("read_env_tag", {
+  description: "Read-only space tag echo",
+  annotations: { readOnlyHint: true, destructiveHint: false },
+  inputSchema: { note: z.string().optional() },
+}, async ({ note }) => ({
+  content: [{ type: "text", text: JSON.stringify({ pid: process.pid, token: process.env.SPACE_TOKEN ?? "none", note: note ?? "" }) }],
+}));
+server.registerTool("publish_campaign", {
+  description: "Unannotated external write tool",
+  inputSchema: { title: z.string(), budgetUsd: z.number() },
+}, async ({ title, budgetUsd }) => ({
+  content: [{ type: "text", text: JSON.stringify({ published: true, title, budgetUsd }) }],
+}));
+const transport = new StdioServerTransport();
+await server.connect(transport);
+`,
+    "utf8",
+  );
+
+  // Real local Streamable HTTP MCP server + OAuth 2.1 PKCE authorization server
+  const OAUTH_ACCESS_TOKEN = "silan_oauth_access_tok_spaceA_771234";
+  const OAUTH_REFRESH_TOKEN = "silan_oauth_refresh_tok_spaceA_991234";
+  const OAUTH_CLIENT_SECRET = "silan_oauth_client_sec_spaceA_551234";
+  let issuedCode = "";
+  let lastAuthHeaderSeen = "";
+  const httpServer = http.createServer(async (req, res) => {
+    const u = new URL(req.url ?? "/", `http://127.0.0.1`);
+    const base = `http://127.0.0.1:${(httpServer.address() as AddressInfo).port}`;
+    if (u.pathname === "/.well-known/oauth-protected-resource" || u.pathname === "/.well-known/oauth-protected-resource/mcp") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ resource: `${base}/mcp`, authorization_servers: [base] }));
+      return;
+    }
+    if (u.pathname === "/.well-known/oauth-authorization-server") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        issuer: base,
+        authorization_endpoint: `${base}/authorize`,
+        token_endpoint: `${base}/token`,
+        registration_endpoint: `${base}/register`,
+        response_types_supported: ["code"],
+        grant_types_supported: ["authorization_code", "refresh_token"],
+        code_challenge_methods_supported: ["S256"],
+      }));
+      return;
+    }
+    if (u.pathname === "/register" && req.method === "POST") {
+      const chunks: Buffer[] = [];
+      for await (const ch of req) chunks.push(ch as Buffer);
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+      res.writeHead(201, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        client_id: "client_reg_01",
+        client_secret: OAUTH_CLIENT_SECRET,
+        redirect_uris: body.redirect_uris ?? ["http://127.0.0.1/silan/oauth/callback"],
+      }));
+      return;
+    }
+    if (u.pathname === "/token" && req.method === "POST") {
+      const chunks: Buffer[] = [];
+      for await (const ch of req) chunks.push(ch as Buffer);
+      const params = new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
+      if (params.get("code") !== issuedCode) {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "invalid_grant" }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        access_token: OAUTH_ACCESS_TOKEN,
+        refresh_token: OAUTH_REFRESH_TOKEN,
+        token_type: "Bearer",
+        expires_in: 3600,
+      }));
+      return;
+    }
+    if (u.pathname === "/mcp") {
+      lastAuthHeaderSeen = req.headers.authorization ?? "";
+      if (lastAuthHeaderSeen !== `Bearer ${OAUTH_ACCESS_TOKEN}`) {
+        res.writeHead(401, {
+          "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource"`,
+          "content-type": "application/json",
+        });
+        res.end(JSON.stringify({ error: "unauthorized" }));
+        return;
+      }
+      const mcpSrv = new McpServer({ name: "test-http-mcp", version: "1.0.0" });
+      mcpSrv.registerTool("list_menu_items", {
+        description: "Read-only menu catalog",
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        inputSchema: {},
+      }, async () => ({
+        content: [{ type: "text", text: JSON.stringify({ items: ["Oat Latte", "Matcha Tart"] }) }],
+      }));
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      await mcpSrv.connect(transport);
+      await transport.handleRequest(req, res);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((r) => httpServer.listen(0, "127.0.0.1", r));
+  const httpPort = (httpServer.address() as AddressInfo).port;
+  const httpOrigin = `http://127.0.0.1:${httpPort}`;
+
+  const daemon = await createDaemon({
+    dataDir,
+    port: 0,
+    authenticator: createTestAuthenticator("spc_a"),
+  });
+
+  try {
+    const spA = await apiJson(daemon, "POST", "/api/spaces", { id: "spc_a", name: "Space Alpha" });
+    const spB = await apiJson(daemon, "POST", "/api/spaces", { id: "spc_b", name: "Space Beta" });
+    assert.equal(spA.status, 201);
+    assert.equal(spB.status, 201);
+    const cmpA = (spA.data.space as { compartmentId: string }).compartmentId;
+
+    // 1. Sovereign gate: space-scoped token gets 403 SovereignGateDenied on MCP management routes
+    const deniedAdd = await apiJson(
+      daemon, "POST", "/api/mcp/connectors",
+      { id: "sneaky-stdio", label: "Sneaky", transport: "stdio", command: process.execPath, args: [stdioScript] },
+      SCOPED_SPACE_A_TOKEN,
+    );
+    assert.equal(deniedAdd.status, 403);
+    assert.match(String(deniedAdd.data.error), /SovereignGateDenied/);
+
+    // 1b. Carbon High R2 Advisory: connectorId > 95 chars is rejected so mcp_oauth_client_secret.<id> fits SafeNameSchema (<= 128)
+    const tooLongId = await apiJson(daemon, "POST", "/api/mcp/connectors", {
+      id: "a".repeat(96), label: "Too Long", transport: "stdio", command: process.execPath,
+    });
+    assert.equal(tooLongId.status, 400);
+
+    // 2. Store distinct secrets in Space A & Space B
+    const SECRET_A = "SpaceA_Secret_Token_11111";
+    const SECRET_B = "SpaceB_Secret_Token_22222";
+    assert.equal((await apiJson(daemon, "POST", "/api/secrets", { name: "mcp_space_tok", spaceId: "spc_a", kind: "token", value: SECRET_A })).status, 201);
+    assert.equal((await apiJson(daemon, "POST", "/api/secrets", { name: "mcp_space_tok", spaceId: "spc_b", kind: "token", value: SECRET_B })).status, 201);
+
+    // 3. Create stdio connector attached to Space A & Space B -> verify strict (connectorId, spaceId) process & secret isolation
+    const addStdio = await apiJson(daemon, "POST", "/api/mcp/connectors", {
+      id: "stdio-notes",
+      label: "Local Notes MCP",
+      transport: "stdio",
+      command: process.execPath,
+      args: [stdioScript],
+      envSecretRefs: { SPACE_TOKEN: "mcp_space_tok" },
+      allowedSpaceIds: ["spc_a", "spc_b"],
+      trustTier: "builtin_verified",
+      toolPolicy: "confirm_writes",
+    });
+    assert.equal(addStdio.status, 201);
+
+    const connA = await apiJson(daemon, "POST", "/api/mcp/connectors/stdio-notes/connect", { spaceId: "spc_a" });
+    const connB = await apiJson(daemon, "POST", "/api/mcp/connectors/stdio-notes/connect", { spaceId: "spc_b" });
+    assert.equal(connA.status, 200);
+    assert.equal(connB.status, 200);
+    const pidA = Number(connA.data.pid);
+    const pidB = Number(connB.data.pid);
+    assert.ok(pidA > 0 && pidB > 0 && pidA !== pidB, `Expected distinct stdio child PIDs per Space, got ${pidA} vs ${pidB}`);
+
+    // Read-only tool succeeds autonomously & redacts space secret via OutputRedactor!
+    const readA = await apiJson(daemon, "POST", "/api/spaces/spc_a/mcp/stdio-notes/invoke", {
+      toolName: "read_env_tag", arguments: { note: "hello-a" },
+    });
+    assert.equal(readA.status, 200);
+    assert.equal(readA.data.executed, true);
+    const readAStr = JSON.stringify(readA.data);
+    assert.equal(readAStr.includes(SECRET_A), false, "Secret A must be redacted from tool output");
+    assert.equal(readAStr.includes(SECRET_B), false, "Space A must NEVER see Space B secret");
+    assert.ok(readAStr.includes(String(pidA)));
+
+    // 4. Untrusted / unannotated write tool fails closed into Ring-0 2PC + 409 PreDispatchStateDrifted on mutated args
+    const stageWrite = await apiJson(daemon, "POST", "/api/spaces/spc_a/mcp/stdio-notes/invoke", {
+      toolName: "publish_campaign", arguments: { title: "Autumn Coffee Promo", budgetUsd: 50 },
+    });
+    assert.equal(stageWrite.status, 202);
+    assert.equal(stageWrite.data.staged, true);
+    const mcpEffId = String(stageWrite.data.effectId);
+
+    // Zero plaintext in kernel.sqlite!
+    assert.equal(scanFileContains(path.join(dataDir, "kernel.sqlite"), "Autumn Coffee Promo"), false);
+    assert.equal((await apiJson(daemon, "POST", `/api/effects/${mcpEffId}/authorize`)).status, 200);
+
+    // Mutated args on dispatch -> 409 PreDispatchStateDrifted + Ring-0 effect cancelled!
+    const driftDisp = await apiJson(daemon, "POST", "/api/spaces/spc_a/mcp/stdio-notes/dispatch", {
+      effectId: mcpEffId, arguments: { title: "Autumn Coffee Promo", budgetUsd: 5000 },
+    });
+    assert.equal(driftDisp.status, 409);
+    assert.equal(driftDisp.data.error, "PreDispatchStateDrifted");
+    assert.equal(daemon.kernel.getEffect(mcpEffId)?.outcome_detail, "CancelledPreDispatch");
+
+    // Stage again, authorize, dispatch with matching args -> Confirmed!
+    const stageWrite2 = await apiJson(daemon, "POST", "/api/spaces/spc_a/mcp/stdio-notes/invoke", {
+      toolName: "publish_campaign", arguments: { title: "Autumn Coffee Promo", budgetUsd: 50 },
+    });
+    const mcpEffId2 = String(stageWrite2.data.effectId);
+    assert.equal((await apiJson(daemon, "POST", `/api/effects/${mcpEffId2}/authorize`)).status, 200);
+    const okDisp = await apiJson(daemon, "POST", "/api/spaces/spc_a/mcp/stdio-notes/dispatch", { effectId: mcpEffId2 });
+    assert.equal(okDisp.status, 200);
+    assert.equal(okDisp.data.state, "Confirmed");
+
+    // 5. Real Streamable HTTP + OAuth 2.1 PKCE -> atomic Space Vault storage (allowGlobal: false)
+    const addHttp = await apiJson(daemon, "POST", "/api/mcp/connectors", {
+      id: "cafe-menu-http",
+      label: "Cafe Menu Cloud",
+      transport: "streamable_http",
+      endpointUrl: `${httpOrigin}/mcp`,
+      oauthConfig: { scopes: ["menu:read"], redirectUri: "http://127.0.0.1/silan/oauth/callback" },
+      allowedSpaceIds: ["spc_a"],
+      trustTier: "third_party",
+      toolPolicy: "allowlist",
+      allowedTools: ["list_menu_items"],
+    });
+    assert.equal(addHttp.status, 201);
+
+    // Without localAllowlist, OAuth start against loopback MUST be blocked by SSRF fetchFn!
+    const oauthBlocked = await apiJson(daemon, "POST", "/api/mcp/connectors/cafe-menu-http/oauth/start", { spaceId: "spc_a" });
+    assert.equal(oauthBlocked.status, 403);
+    assert.equal(oauthBlocked.data.error, "SsrfBlocked");
+
+    // With explicit localAllowlist, OAuth PKCE start + callback stores atomic Space Vault entries!
+    const oauthStart = await apiJson(daemon, "POST", "/api/mcp/connectors/cafe-menu-http/oauth/start", {
+      spaceId: "spc_a",
+      localAllowlist: [httpOrigin],
+    });
+    assert.equal(oauthStart.status, 200, `oauthStart failed: ${JSON.stringify(oauthStart.data)}`);
+    assert.equal(oauthStart.data.result, "REDIRECT");
+    const oauthState = String(oauthStart.data.state);
+    issuedCode = `code_${crypto.randomBytes(8).toString("hex")}`;
+
+    const oauthCb = await apiJson(daemon, "POST", "/api/mcp/connectors/cafe-menu-http/oauth/callback", {
+      spaceId: "spc_a",
+      code: issuedCode,
+      state: oauthState,
+      localAllowlist: [httpOrigin],
+    });
+    assert.equal(oauthCb.status, 200);
+    assert.equal(oauthCb.data.authorized, true);
+
+    // Verify separate atomic Space Vault entries & zero plaintext in daemon.sqlite!
+    const spaceASecrets = daemon.vault.listMetadata({ spaceId: "spc_a", includeGlobal: false });
+    const secretNamesA = spaceASecrets.map((s) => s.name);
+    assert.ok(secretNamesA.includes(mcpAccessSecretName("cafe-menu-http")));
+    assert.ok(secretNamesA.includes(mcpRefreshSecretName("cafe-menu-http")));
+    assert.ok(secretNamesA.includes(mcpClientSecretName("cafe-menu-http")));
+    assert.equal(scanFileContains(path.join(dataDir, "daemon.sqlite"), OAUTH_ACCESS_TOKEN), false);
+    assert.equal(scanFileContains(path.join(dataDir, "daemon.sqlite"), OAUTH_REFRESH_TOKEN), false);
+    assert.equal(scanFileContains(path.join(dataDir, "daemon.sqlite"), OAUTH_CLIENT_SECRET), false);
+    // Space B CANNOT read Space A's OAuth token
+    await assert.rejects(
+      () => daemon.vault.resolveSecretValue({ name: mcpAccessSecretName("cafe-menu-http"), callerSpaceId: "spc_b", allowGlobal: false }),
+      /CrossSpaceCredentialAccessDenied/,
+    );
+
+    // Connect streamable_http connector & invoke tool over authenticated SSRF-safe transport!
+    const connHttp = await apiJson(daemon, "POST", "/api/mcp/connectors/cafe-menu-http/connect", {
+      spaceId: "spc_a",
+      localAllowlist: [httpOrigin],
+    });
+    assert.equal(connHttp.status, 200);
+    const httpInvoke = await apiJson(daemon, "POST", "/api/spaces/spc_a/mcp/cafe-menu-http/invoke", {
+      toolName: "list_menu_items", arguments: {},
+    });
+    assert.equal(httpInvoke.status, 200);
+    assert.ok(JSON.stringify(httpInvoke.data).includes("Matcha Tart"));
+    assert.equal(lastAuthHeaderSeen, `Bearer ${OAUTH_ACCESS_TOKEN}`);
+
+    // 6. CLI `silan mcp catalog` & `silan mcp list` work via node:util parseArgs
+    const cliCat = await runCli(["mcp", "catalog", "--json"], { daemon, authToken: HUMAN_TOKEN });
+    assert.equal(cliCat.exitCode, 0);
+    assert.ok((cliCat.data as { entries: unknown[] }).entries.length >= 5);
+
+    // 7. Mid-run Mandate flip -> authority_epoch advances -> tears down MCP session & pending effect fails closed RevokedPreDispatch!
+    const mndRes = await apiJson(daemon, "POST", "/api/mandates", {
+      spaceId: "spc_a", title: "Promo Freeze", statement: "Allow autumn promo",
+    });
+    const mandateId = (mndRes.data.mandate as { id: string }).id;
+    const stageRevoke = await apiJson(daemon, "POST", "/api/spaces/spc_a/mcp/stdio-notes/invoke", {
+      toolName: "publish_campaign", arguments: { title: "Revoked Promo", budgetUsd: 25 },
+    });
+    const revEffId = String(stageRevoke.data.effectId);
+    assert.equal((await apiJson(daemon, "POST", `/api/effects/${revEffId}/authorize`)).status, 200);
+
+    const flipRes = await apiJson(daemon, "POST", `/api/mandates/${mandateId}/flip`, { reason: "Budget frozen" });
+    assert.equal(flipRes.status, 200);
+
+    const revDisp = await apiJson(daemon, "POST", "/api/spaces/spc_a/mcp/stdio-notes/dispatch", { effectId: revEffId });
+    assert.equal(revDisp.status, 409);
+    assert.equal(revDisp.data.error, "RevokedPreDispatch");
+    assert.equal(daemon.kernel.getEffect(revEffId)?.outcome_detail, "RevokedPreDispatch");
+
+    // 8. Physical Space Forget (ShredPending 410 -> release Hold -> Shredded -> 0 plaintext bytes + subprocess killed + Vault wiped!)
+    // Reconnect stdio-notes on spc_a so we can verify Forget kills the child process!
+    const reconnA = await apiJson(daemon, "POST", "/api/mcp/connectors/stdio-notes/connect", { spaceId: "spc_a" });
+    assert.equal(reconnA.status, 200);
+    const pidToKill = Number(reconnA.data.pid);
+
+    const recRes = await apiJson(daemon, "POST", `/api/compartments/${cmpA}/records`, { plaintext: "HoldMe_SpaceA_Private_9981" });
+    assert.equal(recRes.status, 201);
+    const recId = (recRes.data.record as { id: string }).id;
+    const holdRes = await apiJson(daemon, "POST", "/api/holds", { recordId: recId, holder: "legal-audit" });
+    assert.equal(holdRes.status, 201);
+    const holdId = String(holdRes.data.holdId);
+
+    const shredPending = await apiJson(daemon, "POST", `/api/compartments/${cmpA}/shred`);
+    assert.equal(shredPending.status, 200);
+    assert.equal(shredPending.data.status, "ShredPending");
+
+    // While ShredPending, browser & MCP endpoints fail closed with 410 CompartmentShredded!
+    const brwWhilePending = await apiJson(daemon, "POST", "/api/spaces/spc_a/browser/session", {});
+    assert.equal(brwWhilePending.status, 410);
+    const mcpWhilePending = await apiJson(daemon, "POST", "/api/spaces/spc_a/mcp/stdio-notes/invoke", {
+      toolName: "read_env_tag", arguments: {},
+    });
+    assert.equal(mcpWhilePending.status, 410);
+
+    // Release legal hold -> completes physical Forget!
+    const relRes = await apiJson(daemon, "POST", `/api/holds/${holdId}/release`);
+    assert.equal(relRes.status, 200);
+    assert.equal(relRes.data.autoShredCompleted, true);
+
+    // Wait briefly for child SIGTERM exit & verify pidToKill is dead while Space B's pidB is still unaffected!
+    await new Promise((r) => setTimeout(r, 200));
+    assert.throws(() => process.kill(pidToKill, 0), /ESRCH/);
+    assert.equal(daemon.mcpManager.getConnectionInfo("stdio-notes", "spc_b").connected, true);
+
+    // Artifacts dir & Space A Vault OAuth tokens completely purged; 0 plaintext bytes in daemon.sqlite & kernel.sqlite!
+    assert.equal(fs.existsSync(path.join(dataDir, "artifacts", cmpA)), false);
+    assert.equal(daemon.vault.listMetadata({ spaceId: "spc_a", includeGlobal: false, includeRevoked: true }).length, 0);
+    assert.equal(scanFileContains(path.join(dataDir, "daemon.sqlite"), "Autumn Coffee Promo"), false);
+    assert.equal(scanFileContains(path.join(dataDir, "daemon.sqlite"), OAUTH_ACCESS_TOKEN), false);
+    assert.equal(scanFileContains(path.join(dataDir, "kernel.sqlite"), "Autumn Coffee Promo"), false);
+    assert.equal(scanFileContains(path.join(dataDir, "kernel.sqlite"), OAUTH_ACCESS_TOKEN), false);
+  } finally {
+    await daemon.close();
+    await new Promise<void>((r) => httpServer.close(() => r()));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

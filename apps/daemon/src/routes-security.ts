@@ -368,6 +368,7 @@ export function registerSecurityRoutes(
         compartmentId,
         activeIsolatedRunAborts: deps.activeIsolatedRunAborts,
         activeCollaborationAborts: deps.activeCollaborationAborts,
+        onTeardownSpace: deps.teardownSpaceExternalPorts,
       });
       deps.store.emitEvent({
         type: "compartment.shredded",
@@ -461,6 +462,7 @@ export function registerSecurityRoutes(
           compartmentId: targetCmpId,
           activeIsolatedRunAborts: deps.activeIsolatedRunAborts,
           activeCollaborationAborts: deps.activeCollaborationAborts,
+          onTeardownSpace: deps.teardownSpaceExternalPorts,
         });
 
       const isoResume = resumeAfterIsolatedHoldRelease(
