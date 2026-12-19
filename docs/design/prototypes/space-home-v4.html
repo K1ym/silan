@@ -565,8 +565,8 @@
       animation: fadeUp 160ms var(--ease-out);
     }
     .tucked-tray.approval-tray {
-      border-color: var(--ochre-line);
-      background: var(--ochre-tint);
+      border-color: var(--line);
+      background: var(--card-subtle);
     }
 
     .tray-row {
@@ -1399,12 +1399,16 @@
       left: 0;
       bottom: 0;
       width: 248px;
+      z-index: 32;
       transform: translateX(-100%);
       transition: transform 200ms var(--ease-out);
       box-shadow: 12px 0 36px rgba(17, 17, 19, 0.16);
     }
     .viewport-host.frame-mobile .sidebar.mobile-open,
-    .app-shell.is-mobile .sidebar.mobile-open { transform: translateX(0); }
+    .app-shell.is-mobile .sidebar.mobile-open {
+      z-index: 32;
+      transform: translateX(0);
+    }
 
     .viewport-host.frame-mobile .resize-handle.open,
     .app-shell.is-mobile .resize-handle.open { display: none; }
@@ -1599,7 +1603,8 @@
         "expand": '<path d="M14 5h5v5M10 19H5v-5M19 5l-6 6M5 19l6-6"/>',
         "shield": '<path d="M12 4L18.5 6.8V11.6C18.5 15.6 15.7 18.6 12 19.8C8.3 18.6 5.5 15.6 5.5 11.6V6.8L12 4Z"/>',
         "at": '<circle cx="12" cy="12" r="3.2"/><path d="M15.2 12v1.2a2.3 2.3 0 0 0 4.6 0V12a7.8 7.8 0 1 0-3.1 6.2"/>',
-        "slash": '<path d="M15 5L9 19"/>'
+        "slash": '<path d="M15 5L9 19"/>',
+        "chat": '<path d="M5.5 6.8A2.3 2.3 0 0 1 7.8 4.5h8.4a2.3 2.3 0 0 1 2.3 2.3v6.4a2.3 2.3 0 0 1-2.3 2.3H11l-3.8 3v-3H7.8a2.3 2.3 0 0 1-2.3-2.3V6.8Z"/>'
       };
 
       function iconSvg(name, size) {
@@ -1981,6 +1986,7 @@
       function getDrawerTabs(sp) {
         const tabs = [];
         if (sp.notes.length > 0) tabs.push({ id: "notes", label: `动态笔记 (${sp.notes.length})` });
+        if (sp.threads.length > 0) tabs.push({ id: "threads", label: `对话 (${sp.threads.length})` });
         if (sp.files.length > 0) tabs.push({ id: "files", label: `目录文件 (${sp.files.length})` });
         if (sp.commitments.length > 0) tabs.push({ id: "commitments", label: `承诺 (${sp.commitments.filter((c) => !c.done).length})` });
         if (sp.agents.length > 0) tabs.push({ id: "agents", label: `协作者 (${sp.agents.length})` });
@@ -2171,10 +2177,15 @@
         `;
       }
 
-      /* ── Main View 1: Calm Space Home (<= 2 visual groups, content-shaped hero) ── */
+      /* ── Main View 1: Calm Space Home (<= 2 visual groups, content-shaped hero, zero mountedPath bias) ── */
       function renderSpaceHome(sp) {
         const isMinimal = sp.threads.length === 0 && !sp.mountedPath && sp.agents.length === 0 && sp.commitments.length === 0;
         const openCommitCount = sp.commitments.filter((c) => !c.done).length;
+        const hasGrowingNotes = sp.notes.some((n) => countActiveMarginNotes(n) > 0 || n.blocks.length >= 2);
+        const showNoteLeadHero =
+          !isMinimal &&
+          sp.notes.length > 0 &&
+          (sp.threads.length === 0 || (!sp.mountedPath && hasGrowingNotes && (sp.agents.length > 0 || sp.commitments.length > 0 || getActiveThread(sp) !== null)));
 
         /* Honest factual folder scent line: zero empty placeholders */
         const scents = [];
@@ -2184,6 +2195,12 @@
         if (sp.notes.length > 0) {
           scents.push(`<button type="button" class="scent-pill" data-open-drawer-tab="notes">${iconSvg("dynamic-note", 13)}<span>${sp.notes.length} 篇动态笔记</span></button>`);
         }
+        if (showNoteLeadHero && sp.threads.length > 0) {
+          const threadActionAttr = sp.threads.length === 1
+            ? `data-enter-thread="${sp.threads[0].id}"`
+            : `data-open-drawer-tab="threads"`;
+          scents.push(`<button type="button" class="scent-pill" ${threadActionAttr}>${iconSvg("chat", 13)}<span>${sp.threads.length} 条对话</span></button>`);
+        }
         if (sp.agents.length > 0) {
           scents.push(`<button type="button" class="scent-pill" data-open-drawer-tab="agents">${iconSvg("agent", 13)}<span>${sp.agents.length} 位协作者</span></button>`);
         }
@@ -2191,37 +2208,10 @@
           scents.push(`<button type="button" class="scent-pill" data-open-drawer-tab="commitments">${iconSvg("commitment", 13)}<span>${openCommitCount} 项承诺</span></button>`);
         }
 
-        /* At most 1 natural hero section shaped by real content */
+        /* At most 1 natural hero section shaped by real content (zero mountedPath bias) */
         let heroHtml = "";
-        if (sp.mountedPath && sp.threads.length > 0) {
-          // Content has active project threads + mounted directory -> surface recent/active threads cleanly
-          heroHtml = `
-            <section aria-label="进行中与近期对话">
-              <div class="hero-head">
-                <span class="hero-label">进行中与近期对话</span>
-                <span class="mono" style="font-size:11px;color:var(--ink-4);">${sp.threads.length} 条</span>
-              </div>
-              <div class="thread-list">
-                ${sp.threads.map((th) => {
-                  const badgeCls = th.status === "waiting" ? "ochre" : (th.status === "working" ? "accent" : "moss");
-                  return `
-                    <button type="button" class="thread-row" data-enter-thread="${th.id}">
-                      <div class="thread-main">
-                        <div class="thread-title-line">
-                          <span class="thread-title">${escapeHtml(th.title)}</span>
-                          <span class="tray-badge ${badgeCls}">${escapeHtml(th.statusLabel)}</span>
-                        </div>
-                        <div class="thread-excerpt">${escapeHtml(th.excerpt)}</div>
-                      </div>
-                      <span class="thread-time mono">${escapeHtml(th.updatedAt)}</span>
-                    </button>
-                  `;
-                }).join("")}
-              </div>
-            </section>
-          `;
-        } else if (!sp.mountedPath && sp.notes.length > 0 && !isMinimal) {
-          // Content is long-term editorial / growing knowledge -> surface featured Dynamic Note card + hairline index
+        if (showNoteLeadHero) {
+          // Space led by growing Dynamic Notes (or zero-thread Space with notes) -> featured Dynamic Note card + hairline index
           const lead = sp.notes[0];
           const rest = sp.notes.slice(1);
           const marginCount = countActiveMarginNotes(lead);
@@ -2265,8 +2255,35 @@
               ` : ""}
             </section>
           `;
+        } else if (sp.threads.length > 0) {
+          // Any Space with threads not led by a featured note card (including zero-folder memo spaces) -> hairline thread list
+          heroHtml = `
+            <section aria-label="进行中与近期对话">
+              <div class="hero-head">
+                <span class="hero-label">进行中与近期对话</span>
+                <span class="mono" style="font-size:11px;color:var(--ink-4);">${sp.threads.length} 条</span>
+              </div>
+              <div class="thread-list">
+                ${sp.threads.map((th) => {
+                  const badgeCls = th.status === "waiting" ? "ochre" : (th.status === "working" ? "accent" : "moss");
+                  return `
+                    <button type="button" class="thread-row" data-enter-thread="${th.id}">
+                      <div class="thread-main">
+                        <div class="thread-title-line">
+                          <span class="thread-title">${escapeHtml(th.title)}</span>
+                          <span class="tray-badge ${badgeCls}">${escapeHtml(th.statusLabel)}</span>
+                        </div>
+                        <div class="thread-excerpt">${escapeHtml(th.excerpt)}</div>
+                      </div>
+                      <span class="thread-time mono">${escapeHtml(th.updatedAt)}</span>
+                    </button>
+                  `;
+                }).join("")}
+              </div>
+            </section>
+          `;
         }
-        // For minimal memo space: ZERO cards or boxes below composer — pure breathing paper + quarter Forget-Me-Not
+        // For minimal memo space (no threads, no mounted folder, no agents, no commitments): ZERO cards below composer
 
         return `
           <div class="scroll-canvas">
@@ -2379,6 +2396,7 @@
                       <div class="block-head-bar">
                         <span class="block-author-tag ${isUser ? "protected" : ""}">
                           ${isUser ? `${iconSvg("shield", 11)}<span>你手写 · 受保护</span>` : `<span>Silan 协助块</span>`}
+                          ${blk.provenanceLabel ? `<span style="padding:0 5px;border-radius:4px;background:var(--accent-tint);color:var(--accent-ink);font-size:10.5px;">${escapeHtml(blk.provenanceLabel)}</span>` : ""}
                           <span style="opacity:0.55;">· ${kindLabels[blk.kind] || "段落"}</span>
                         </span>
                         <div class="block-controls">
@@ -2399,7 +2417,7 @@
                           <div style="font-weight:500;color:var(--ink);">边注建议（忽略 2 次将自动归档）</div>
                           <div>${escapeHtml(mn.text)}</div>
                           <div style="display:flex;align-items:center;gap:6px;">
-                            <button type="button" class="btn btn-primary" data-accept-margin="${blk.id}">采纳并新增协助块</button>
+                            <button type="button" class="btn btn-primary" data-accept-margin="${blk.id}">采纳并写入新段落</button>
                             <button type="button" class="btn btn-secondary" data-ignore-margin="${blk.id}">忽略${mn.ignoreCount > 0 ? ` (${mn.ignoreCount}/2)` : ""}</button>
                           </div>
                         </div>
@@ -2489,6 +2507,23 @@
               </div>
             </div>
           `).join("");
+          return;
+        }
+
+        if (state.drawerTab === "threads") {
+          elDrawerBody.innerHTML = sp.threads.map((th) => {
+            const badgeCls = th.status === "waiting" ? "ochre" : (th.status === "working" ? "accent" : "moss");
+            return `
+              <button type="button" class="drawer-card" style="text-align:left;width:100%;" data-enter-thread="${th.id}">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;">
+                  <div class="drawer-card-title">${escapeHtml(th.title)}</div>
+                  <span class="tray-badge ${badgeCls}">${escapeHtml(th.statusLabel)}</span>
+                </div>
+                <div class="drawer-card-body">${escapeHtml(th.excerpt)}</div>
+                <div class="drawer-card-meta mono">${escapeHtml(th.updatedAt)}</div>
+              </button>
+            `;
+          }).join("");
           return;
         }
 
@@ -2750,6 +2785,7 @@
           state.activeThreadId = target.dataset.enterThread;
           state.surface = "chat";
           state.popoverType = null;
+          if (state.viewportMode === "mobile" || window.innerWidth <= 960) state.drawerOpen = false;
           render();
           return;
         }
@@ -2864,12 +2900,14 @@
             note.blocks.push({
               id: "blk-" + Date.now(),
               kind: "paragraph",
-              author: "silan",
-              content: "【对话沉淀】已保留本轮关键结论，人类手写区块保持原样未改动。"
+              author: "user",
+              sourceRef: `turn:${state.activeThreadId || "latest"}`,
+              provenanceLabel: "来自对话沉淀",
+              content: "已将本轮对话关键结论确认为动态笔记段落，原有手写区块保持原样未改动。"
             });
             note.rev += 1;
             note.updatedAt = "刚刚";
-            showToast(`已作为 Silan 协助块沉淀至《${note.title}》（v${note.rev}）`);
+            showToast(`已沉淀至《${note.title}》（v${note.rev} · 标记为「来自对话沉淀」）`);
             render();
           }
           return;
@@ -2907,14 +2945,16 @@
             note.blocks.splice(idx + 1, 0, {
               id: "blk-" + Date.now(),
               kind: "paragraph",
-              author: "silan",
-              content: `【采纳边注】${mn.text}`
+              author: "user",
+              sourceRef: `margin_note:${mn.id}`,
+              provenanceLabel: "采纳边注",
+              content: mn.text
             });
             mn.archived = true;
             mn.open = false;
             note.rev += 1;
             note.updatedAt = "刚刚";
-            showToast("已采纳边注，作为新协助块写入（未改写你的手写块）");
+            showToast("已采纳边注并写入新段落（标记为「采纳边注」，未改写原手写块）");
             render();
           }
           return;
@@ -3022,6 +3062,7 @@
           return;
         }
         if (e.target && e.target.dataset && e.target.dataset.editBlock) {
+          if (e.isComposing) return;
           const sp = currentSpace();
           const note = sp.notes.find((n) => n.id === state.activeNoteId);
           const blk = note && note.blocks.find((b) => b.id === e.target.dataset.editBlock);

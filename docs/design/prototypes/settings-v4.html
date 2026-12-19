@@ -70,7 +70,7 @@
 
       --card-subtle: #fcfcfd;
       --glass-fill: rgba(255, 255, 255, 0.84);
-      --glass-blur: 14px;
+      --glass-blur: 9px;
       --scrim: rgba(17, 17, 19, 0.28);
 
       --r-badge: 4px;
@@ -124,11 +124,16 @@
       --scrim: rgba(0, 0, 0, 0.56);
     }
 
-    html[data-fluency="light"] {
+    html[data-perf-mode="smooth"] {
       --glass-blur: 0px;
       --glass-fill: var(--surface);
       --dur-fast: 50ms;
       --dur-base: 80ms;
+    }
+    html[data-perf-mode="smooth"] .fluency-glass-bar {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      background: var(--surface);
     }
 
     html[data-reduced-motion="true"] *,
@@ -595,6 +600,11 @@
       transition: border-color var(--dur-fast);
     }
     .input:focus, .select:focus { border-color: var(--accent); outline: none; }
+    .input[readonly] {
+      background: var(--inset);
+      color: var(--ink-3);
+      cursor: default;
+    }
 
     .btn {
       height: 32px;
@@ -619,6 +629,7 @@
     .btn-danger:disabled { opacity: 0.4; cursor: not-allowed; }
     .btn-danger-ghost { border: 1px solid var(--brick-line); color: var(--brick); background: var(--surface); }
     .btn-danger-ghost:hover { background: var(--brick-tint); }
+    .btn-danger-ghost:disabled { opacity: 0.45; cursor: not-allowed; background: var(--inset); color: var(--ink-4); border-color: var(--line); }
 
     /* Switch */
     .switch {
@@ -736,19 +747,56 @@
       cursor: pointer;
     }
 
-    /* Storage Breakdown Bar */
-    .storage-bar {
-      height: 8px;
-      border-radius: 999px;
-      background: var(--inset);
-      overflow: hidden;
-      display: flex;
-      gap: 2px;
-      margin-top: 10px;
+    /* Asset Count Overview Grid */
+    .asset-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 12px;
     }
-    .storage-seg-notes { background: var(--accent); }
-    .storage-seg-mem { background: var(--moss); }
-    .storage-seg-chat { background: var(--ink-3); }
+    .asset-cell {
+      padding: 10px 12px;
+      border-radius: var(--r-row);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .asset-num {
+      font-family: var(--font-mono);
+      font-size: 18px;
+      color: var(--ink);
+      line-height: 1.25;
+    }
+    .asset-label {
+      font-size: 12px;
+      color: var(--ink-3);
+    }
+
+    /* Pairing QR Box (100% offline SVG) */
+    .pair-qr-wrap {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 12px;
+      border-radius: var(--r-row);
+      border: 1px solid var(--line);
+      background: var(--card-subtle);
+      flex-wrap: wrap;
+    }
+    .pair-qr-box {
+      width: 96px;
+      height: 96px;
+      padding: 8px;
+      border-radius: 8px;
+      background: #ffffff;
+      border: 1px solid var(--line-strong);
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
 
     /* Keycaps */
     .kbd-row { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
@@ -837,6 +885,8 @@
 
     .viewport-host.frame-mobile .row-item,
     .settings-shell.is-mobile .row-item { flex-wrap: wrap; }
+    .viewport-host.frame-mobile .asset-grid,
+    .settings-shell.is-mobile .asset-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
     @media (max-width: 560px) {
       .hide-on-small { display: none !important; }
@@ -1112,29 +1162,24 @@
         tab: "models",
         viewport: "desktop",
         themeMode: "light", // "light" | "dark" | "system"
-        fluency: "standard", // "standard" | "light"
+        perfMode: "standard", // "standard" | "smooth"
         reducedMotion: false,
         soundEnabled: false,
         selectedPreset: "ollama",
         advancedOpen: false,
         secretFormOpen: false,
+        vaultAddOpen: false,
+        vaultDraftName: "",
+        vaultDraftScope: "global",
+        vaultDraftValue: "",
         testingPreset: false,
         probingLocal: false,
         simulatedTestMode: "ok", // "ok" | "401" | "402" | "429" | "ECONNREFUSED"
         testResult: null,
-        primaryModel: "Anthropic · claude-sonnet-4.5",
-        fastModel: "本机 Ollama · qwen2.5:7b",
+        defaultModel: "Anthropic · claude-sonnet-4.5",
         dailySpent: 1.42,
         dailyBudget: 5.00,
         devices: [
-          {
-            id: "dev-mac",
-            name: "MacBook Air（当前电脑）",
-            type: "主桌面端",
-            scope: "完整管理本地空间、动态笔记与备份",
-            lastSeen: "当前在线",
-            canRevoke: false
-          },
           {
             id: "dev-ime",
             name: "iPhone · Silan 输入法",
@@ -1145,22 +1190,44 @@
           }
         ],
         vaultKeys: [
-          { id: "vk-openai", name: "OPENAI_API_KEY", presetId: "openai", purpose: "用于 OpenAI 模型路由", mask: "sk-••••9c2a", updated: "3 天前录入" },
-          { id: "vk-ant", name: "ANTHROPIC_API_KEY", presetId: "anthropic", purpose: "用于 Anthropic 长文写作与审校", mask: "sk-ant-••••7e4b", updated: "上周录入" },
-          { id: "vk-ds", name: "DEEPSEEK_API_KEY", presetId: "deepseek", purpose: "用于 DeepSeek 推演", mask: "sk-••••31d8", updated: "2 周前录入" }
+          { id: "vk-openai", name: "OPENAI_API_KEY", presetId: "openai", scope: "global", scopeLabel: "全局可用", purpose: "用于 OpenAI 模型路由", mask: "sk-••••9c2a", updated: "3 天前录入" },
+          { id: "vk-ant", name: "ANTHROPIC_API_KEY", presetId: "anthropic", scope: "global", scopeLabel: "全局可用", purpose: "用于 Anthropic 长文写作与审校", mask: "sk-ant-••••7e4b", updated: "上周录入" },
+          { id: "vk-ds", name: "DEEPSEEK_API_KEY", presetId: "deepseek", scope: "space-app", scopeLabel: "仅限「Silan 应用项目」", purpose: "用于 DeepSeek 推演", mask: "sk-••••31d8", updated: "2 周前录入" }
         ],
         forgetSpaces: [
-          { id: "space-app", name: "Silan 应用项目", count: "2 篇动态笔记 · 2 条对话" },
-          { id: "space-ed", name: "公众号长期运营", count: "3 篇动态笔记 · 1 条对话" },
-          { id: "space-memo", name: "日常备忘录", count: "2 篇动态笔记" }
+          { id: "space-app", name: "Silan 应用项目", notesCount: 2, memoriesCount: 2, threadsCount: 2, count: "2 篇动态笔记 · 2 条记忆 · 2 条对话" },
+          { id: "space-ed", name: "公众号长期运营", notesCount: 3, memoriesCount: 2, threadsCount: 1, count: "3 篇动态笔记 · 2 条记忆 · 1 条对话" },
+          { id: "space-memo", name: "日常备忘录", notesCount: 2, memoriesCount: 1, threadsCount: 0, count: "2 篇动态笔记 · 1 条记忆" }
+        ],
+        forgetBots: [
+          { id: "bot-editor", name: "主笔编辑", handle: "@主笔编辑", count: "独立协作者隔离舱 · 14 条工作记忆", activeLegalHolds: 0 },
+          { id: "bot-arch", name: "架构审校", handle: "@架构审校", count: "独立协作者隔离舱 · 9 条审校记忆", activeLegalHolds: 1, legalHoldReason: "当前存在 1 项活跃保全冻结，解除前禁止彻底遗忘" }
         ],
         backupIncludeSecrets: false,
         backupPass: "",
         backupConfirm: "",
         lastBackupInfo: null,
         lastOpenZipInfo: null,
+        lastAuditExportInfo: null,
         modal: null
       };
+
+      const BUILTIN_PROVIDER_IDS = new Set(["openai", "anthropic", "gemini", "google", "deepseek", "openrouter", "xai"]);
+
+      function looksLikeSecretInName(name) {
+        const trimmed = (name || "").trim();
+        if (!trimmed) return false;
+        if (/^(?:sk-|sk-ant-|AIza|ghp_|gho_|xoxb-|xoxp-|Bearer\s)/i.test(trimmed)) return true;
+        if (trimmed.length >= 28 && !/^[A-Z0-9_]+$/.test(trimmed)) return true;
+        return false;
+      }
+
+      function offlineQrSvg() {
+        return `<svg width="78" height="78" viewBox="0 0 21 21" aria-hidden="true">
+          <rect width="21" height="21" fill="#ffffff"/>
+          <path fill="#111113" d="M1 1h6v6H1V1zm1 1v4h4V2H2zm1 1h2v2H3V3zM14 1h6v6h-6V1zm1 1v4h4V2h-4zm1 1h2v2h-2V3zM1 14h6v6H1v-6zm1 1v4h4v-4H2zm1 1h2v2H3v-2zM9 2h2v2H9V2zm0 4h1v2H9V6zm2 1h2v1h-2V7zM2 9h2v2H2V9zm3 1h3v1H5v-1zm4-1h2v3H9V9zm3 0h2v2h-2V9zm4 0h3v1h-3V9zm-1 2h2v2h-2v-2zm3 1h2v2h-2v-2zM9 13h2v2H9v-2zm3 1h2v2h-2v-2zm-3 3h3v2H9v-2zm5 0h2v3h-2v-3zm3-1h3v2h-3v-2zm1 3h2v1h-2v-1z"/>
+        </svg>`;
+      }
 
       const elViewportHost = document.getElementById("viewportHost");
       const elSettingsShell = document.getElementById("settingsShell");
@@ -1243,10 +1310,14 @@
         const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
         const isDark = state.themeMode === "dark" || (state.themeMode === "system" && prefersDark);
         document.documentElement.classList.toggle("dark", isDark);
-        document.documentElement.setAttribute("data-fluency", state.fluency);
+        if (state.perfMode === "smooth") {
+          document.documentElement.setAttribute("data-perf-mode", "smooth");
+        } else {
+          document.documentElement.removeAttribute("data-perf-mode");
+        }
         document.documentElement.setAttribute("data-reduced-motion", String(state.reducedMotion));
 
-        elFluencyBadge.textContent = state.fluency === "light" ? "流畅度：高帧率轻量" : "流畅度：标准";
+        elFluencyBadge.textContent = state.perfMode === "smooth" ? "流畅度：高帧率轻量" : "流畅度：标准";
         elViewportHost.classList.toggle("frame-mobile", state.viewport === "mobile");
         elSettingsShell.classList.toggle("is-mobile", window.innerWidth <= 680);
 
@@ -1443,14 +1514,22 @@
               <div class="adv-panel">
                 <div class="field-grid">
                   <div>
-                    <label class="field-label" for="advEndpointInput">接口地址（Base URL）</label>
-                    <input id="advEndpointInput" class="input mono" value="${escapeHtml(preset.endpoint)}" />
+                    <label class="field-label" for="advEndpointInput">
+                      接口地址（Base URL）${BUILTIN_PROVIDER_IDS.has(preset.id) ? " · 官方默认（只读）" : ""}
+                    </label>
+                    <input id="advEndpointInput" class="input mono" value="${escapeHtml(preset.endpoint)}" ${BUILTIN_PROVIDER_IDS.has(preset.id) ? "readonly" : ""} />
                   </div>
                   <div>
                     <label class="field-label" for="advContextInput">上下文窗口（tokens）</label>
                     <input id="advContextInput" type="number" class="input mono" value="${preset.contextWindow}" />
                   </div>
                 </div>
+                ${BUILTIN_PROVIDER_IDS.has(preset.id) ? `
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;border-radius:8px;background:var(--card-subtle);border:1px solid var(--line);">
+                    <span style="font-size:12px;color:var(--ink-3);">内置云预设使用官方接口地址；如需自定义代理或企业网关，请派生为独立自定义兼容网关。</span>
+                    <button type="button" class="btn btn-secondary btn-sm" id="saveAsCustomGatewayBtn">另存为自定义兼容网关</button>
+                  </div>
+                ` : ""}
                 <div>
                   <label class="field-label" for="advCustomModelInput">自定义模型 ID（可选）</label>
                   <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -1463,24 +1542,16 @@
           </div>
 
           <div>
-            <div class="group-label"><span>日常模型分工</span></div>
+            <div class="group-label"><span>默认对话模型</span></div>
             <div class="card">
               <div class="row-item">
                 <div class="row-info">
-                  <div class="row-title">主力模型</div>
-                  <div class="row-desc">用于深度思考、长文动态笔记润色与复杂整理。</div>
+                  <div class="row-title">默认对话模型</div>
+                  <div class="row-desc">用于所有空间的日常对话、动态笔记协作与记忆引用整理。</div>
+                  <div class="row-desc" style="color:var(--ink-4);margin-top:4px;">如需为单个协作者指定专属模型，可在协作者名录单独设置。</div>
                 </div>
-                <select id="primaryModelSelect" class="select" style="width:min(270px, 100%);" aria-label="选择主力模型">
-                  ${readyModels.map((opt) => `<option value="${escapeHtml(opt)}" ${state.primaryModel === opt ? "selected" : ""}>${escapeHtml(opt)}</option>`).join("")}
-                </select>
-              </div>
-              <div class="row-item">
-                <div class="row-info">
-                  <div class="row-title">轻量快速模型</div>
-                  <div class="row-desc">用于生成标题、随手归档与快速检索，优先省钱与响应速度。</div>
-                </div>
-                <select id="fastModelSelect" class="select" style="width:min(270px, 100%);" aria-label="选择轻量快速模型">
-                  ${readyModels.map((opt) => `<option value="${escapeHtml(opt)}" ${state.fastModel === opt ? "selected" : ""}>${escapeHtml(opt)}</option>`).join("")}
+                <select id="defaultModelSelect" class="select" style="width:min(280px, 100%);" aria-label="选择默认对话模型">
+                  ${readyModels.map((opt) => `<option value="${escapeHtml(opt)}" ${state.defaultModel === opt ? "selected" : ""}>${escapeHtml(opt)}</option>`).join("")}
                 </select>
               </div>
             </div>
@@ -1516,26 +1587,26 @@
           <div>
             <div class="group-label"><span>渲染与流畅度档位</span></div>
             <div class="choice-grid">
-              <button type="button" class="choice-card ${state.fluency === "standard" ? "selected" : ""}" data-fluency="standard">
+              <button type="button" class="choice-card ${state.perfMode === "standard" ? "selected" : ""}" data-perf-mode-choice="standard">
                 <div class="preset-top">
                   <span class="preset-name">标准</span>
-                  ${state.fluency === "standard" ? '<span class="badge badge-moss">当前使用</span>' : ""}
+                  ${state.perfMode === "standard" ? '<span class="badge badge-moss">当前使用</span>' : ""}
                 </div>
-                <div class="preset-desc">保留克制的液态玻璃通透质感与柔和过渡，适合现代桌面与移动设备。</div>
+                <div class="preset-desc">保留克制的液态玻璃通透质感（模糊 8–10px）与柔和过渡，适合现代桌面与移动设备。</div>
               </button>
-              <button type="button" class="choice-card ${state.fluency === "light" ? "selected" : ""}" data-fluency="light">
+              <button type="button" class="choice-card ${state.perfMode === "smooth" ? "selected" : ""}" data-perf-mode-choice="smooth">
                 <div class="preset-top">
                   <span class="preset-name">高帧率轻量</span>
-                  ${state.fluency === "light" ? '<span class="badge badge-moss">当前使用</span>' : ""}
+                  ${state.perfMode === "smooth" ? '<span class="badge badge-moss">当前使用</span>' : ""}
                 </div>
-                <div class="preset-desc">关闭背景模糊并缩短动效时长，优先保证 60fps 流畅滚动与低功耗。</div>
+                <div class="preset-desc">写入 data-perf-mode="smooth" 关闭背景模糊（backdrop-filter: none），优先保证 60fps 流畅滚动。</div>
               </button>
             </div>
 
             <div class="fluency-demo" aria-label="流畅度实时预览">
               <div class="fluency-glass-bar">
-                <span>实时效果：<strong>${state.fluency === "light" ? "纯实心零模糊 · 高帧率轻量" : "液态玻璃通透 · 标准"}</strong></span>
-                <span class="mono" style="font-size:11px;color:var(--ink-3);">${state.fluency === "light" ? "blur 0px · 50ms" : "blur 14px · 150ms"}</span>
+                <span>实时效果：<strong>${state.perfMode === "smooth" ? "轻量态关闭模糊 · 高帧率轻量" : "标准态模糊 8–10px · 标准"}</strong></span>
+                <span class="mono" style="font-size:11px;color:var(--ink-3);">${state.perfMode === "smooth" ? "backdrop-filter: none" : "blur 8–10px · 150ms"}</span>
               </div>
             </div>
           </div>
@@ -1577,24 +1648,29 @@
       /* ── Section 3: Privacy & Access ── */
       function renderPrivacySection() {
         const pct = Math.min(100, Math.round((state.dailySpent / state.dailyBudget) * 100));
+        const nameHasSecret = looksLikeSecretInName(state.vaultDraftName);
+        const canSaveVault = state.vaultDraftName.trim().length > 0 && state.vaultDraftValue.trim().length >= 8 && !nameHasSecret;
+
         return `
           <div class="page-head">
             <h1>隐私与权限</h1>
-            <p>随时查看已连接设备、零明文密钥库与每日花费上限，不透明的后台行为一律不存在。</p>
+            <p>管理窄权限配对设备、空间级零明文密钥库、每日预算上限、隐私审计导出与当前安全会话。</p>
           </div>
 
           <div>
             <div class="group-label">
-              <span>已连接设备与 Silan 输入法</span>
-              <span class="mono" style="font-size:11.5px;color:var(--ink-4);">${state.devices.length} 台设备</span>
+              <span>已配对设备与 Silan 输入法（${state.devices.length} 台）</span>
+              <button type="button" class="btn btn-primary btn-sm" id="openPairImeBtn">+ 配对 Silan 输入法</button>
             </div>
             <div class="card">
-              ${state.devices.map((d) => `
+              ${state.devices.length === 0 ? `
+                <div class="row-item"><div class="row-desc">当前无外部配对设备。点击右上角「+ 配对 Silan 输入法」可签发 60 秒一次性配对码。</div></div>
+              ` : state.devices.map((d) => `
                 <div class="row-item">
                   <div class="row-info">
                     <div class="row-title">
                       <span>${escapeHtml(d.name)}</span>
-                      <span class="badge ${d.canRevoke ? "badge-neutral" : "badge-moss"}">${escapeHtml(d.type)}</span>
+                      <span class="badge badge-neutral">${escapeHtml(d.type)}</span>
                     </div>
                     <div class="row-desc">${escapeHtml(d.scope)}</div>
                     <div class="mono" style="font-size:11px;color:var(--ink-4);margin-top:3px;">${escapeHtml(d.lastSeen)}</div>
@@ -1607,18 +1683,51 @@
 
           <div>
             <div class="group-label">
-              <span>零明文密钥库</span>
-              <span class="mono" style="font-size:11.5px;color:var(--ink-4);">${state.vaultKeys.length} 项</span>
+              <span>零明文密钥库（${state.vaultKeys.length} 项）</span>
+              <button type="button" class="btn btn-secondary btn-sm" id="toggleVaultAddBtn">${state.vaultAddOpen ? "收起录入" : "+ 录入新密钥"}</button>
             </div>
+            ${state.vaultAddOpen ? `
+              <div class="card-padded" style="margin-bottom:10px;">
+                <div class="row-title" style="margin-bottom:8px;">安全录入空间级或全局密钥</div>
+                <div class="field-grid">
+                  <div>
+                    <label class="field-label" for="vaultKeyNameInput">密钥名称（如 NOTION_TOKEN）</label>
+                    <input id="vaultKeyNameInput" class="input mono" placeholder="OPENAI_API_KEY" value="${escapeHtml(state.vaultDraftName)}" autocomplete="off" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="vaultKeyScopeSelect">允许访问作用域</label>
+                    <select id="vaultKeyScopeSelect" class="select" aria-label="选择密钥作用域">
+                      <option value="global" ${state.vaultDraftScope === "global" ? "selected" : ""}>全局可用（所有空间）</option>
+                      ${state.forgetSpaces.map((sp) => `
+                        <option value="${sp.id}" ${state.vaultDraftScope === sp.id ? "selected" : ""}>仅限「${escapeHtml(sp.name)}」</option>
+                      `).join("")}
+                    </select>
+                  </div>
+                </div>
+                ${nameHasSecret ? `
+                  <div class="status-banner err" style="margin-top:8px;" id="vaultNameSecretWarning">
+                    <span>检测到名称栏疑似误贴密钥明文，请改为环境变量名并将密钥移至下方「密钥值」栏。</span>
+                  </div>
+                ` : ""}
+                <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
+                  <div style="flex:1;min-width:200px;">
+                    <label class="field-label" for="vaultKeyValueInput">密钥值（仅加密落盘，绝不回显）</label>
+                    <input id="vaultKeyValueInput" type="password" class="input mono" placeholder="粘贴密钥明文…" value="${escapeHtml(state.vaultDraftValue)}" autocomplete="off" />
+                  </div>
+                  <button type="button" class="btn btn-primary" style="height:35px;" id="saveVaultKeyBtn" ${canSaveVault ? "" : "disabled"}>加密存入密钥库</button>
+                </div>
+              </div>
+            ` : ""}
             <div class="card">
               ${state.vaultKeys.length === 0 ? `
-                <div class="row-item"><div class="row-desc">尚未录入外部云端密钥，当前可使用本机 Ollama 或前往「模型路由」安全录入。</div></div>
+                <div class="row-item"><div class="row-desc">尚未录入外部云端密钥，当前可使用本机 Ollama 或点击右上角「+ 录入新密钥」。</div></div>
               ` : state.vaultKeys.map((k) => `
                 <div class="row-item">
                   <div class="row-info">
                     <div class="row-title">
                       <span class="mono">${escapeHtml(k.name)}</span>
                       <span class="badge badge-neutral mono">${escapeHtml(k.mask)}</span>
+                      <span class="badge ${k.scope === "global" ? "badge-neutral" : "badge-accent"}">${escapeHtml(k.scopeLabel || "全局可用")}</span>
                     </div>
                     <div class="row-desc">${escapeHtml(k.purpose)} · ${escapeHtml(k.updated)}</div>
                   </div>
@@ -1654,12 +1763,36 @@
               </div>
             </div>
           </div>
+
+          <div>
+            <div class="group-label"><span>隐私审计导出与安全会话</span></div>
+            <div class="card">
+              <div class="row-item">
+                <div class="row-info">
+                  <div class="row-title">隐私访问审计日志</div>
+                  <div class="row-desc">导出本机设备访问、密钥引用与隔离舱操作元数据（JSON，0 密钥明文）。</div>
+                  ${state.lastAuditExportInfo ? `<div class="mono" style="font-size:11.5px;color:var(--moss);margin-top:4px;">已导出：${escapeHtml(state.lastAuditExportInfo)}</div>` : ""}
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="exportPrivacyAuditBtn">导出隐私访问审计 JSON</button>
+              </div>
+              <div class="row-item">
+                <div class="row-info">
+                  <div class="row-title">当前安全会话</div>
+                  <div class="row-desc">清除当前浏览器登录会话（本机守护进程与本地数据保持运行与完整）。</div>
+                </div>
+                <button type="button" class="btn btn-danger-ghost btn-sm" id="signOutSessionBtn">退出当前会话</button>
+              </div>
+            </div>
+          </div>
         `;
       }
 
       /* ── Section 4: Data, Backup & Isolated Forget Danger Zone ── */
       function renderBackupSection() {
         const passOk = state.backupPass.length >= 8 && state.backupPass === state.backupConfirm;
+        const totalSpaces = state.forgetSpaces.length;
+        const totalNotes = state.forgetSpaces.reduce((acc, s) => acc + (s.notesCount || 0), 0);
+        const totalMemories = state.forgetSpaces.reduce((acc, s) => acc + (s.memoriesCount || 0), 0);
         return `
           <div class="page-head">
             <h1>数据与备份</h1>
@@ -1668,23 +1801,28 @@
 
           <div>
             <div class="group-label">
-              <span>本地存储概览</span>
+              <span>本地资产与审计链状态</span>
               <span class="mono" style="font-size:11.5px;color:var(--ink-4);">~/.silan-data</span>
             </div>
-            <div class="card-padded">
-              <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-                <div class="row-title">本机数据占用 <span class="mono">42.6 MB</span></div>
-                <span style="font-size:12px;color:var(--ink-3);">3 个空间 · 7 篇动态笔记 · 100% 本地 SQLite</span>
+            <div class="card-padded" id="localAssetOverview">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                <div class="row-title">${totalSpaces} 个空间 · ${totalNotes} 篇动态笔记 · ${totalMemories} 条记忆</div>
+                <span class="badge badge-moss">本地审计链完整</span>
               </div>
-              <div class="storage-bar" aria-label="本地存储占比">
-                <div class="storage-seg-notes" style="width:44%;"></div>
-                <div class="storage-seg-mem" style="width:32%;"></div>
-                <div class="storage-seg-chat" style="width:24%;"></div>
-              </div>
-              <div style="margin-top:10px;display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--ink-3);">
-                <span><strong style="color:var(--accent);">●</strong> 动态笔记 18.8 MB</span>
-                <span><strong style="color:var(--moss);">●</strong> 记忆与判断 13.6 MB</span>
-                <span><strong style="color:var(--ink-3);">●</strong> 对话与审计链 10.2 MB</span>
+              <div class="row-desc" style="margin-top:4px;">全部内容存于本机隔离 SQLite 数据库与 Ring-0 不可篡改审计链，零云端静默上传。</div>
+              <div class="asset-grid" aria-label="本机数据条目统计">
+                <div class="asset-cell">
+                  <span class="asset-num">${totalSpaces}</span>
+                  <span class="asset-label">活跃空间</span>
+                </div>
+                <div class="asset-cell">
+                  <span class="asset-num">${totalNotes}</span>
+                  <span class="asset-label">篇动态笔记</span>
+                </div>
+                <div class="asset-cell">
+                  <span class="asset-num">${totalMemories}</span>
+                  <span class="asset-label">条记忆与判断</span>
+                </div>
               </div>
             </div>
           </div>
@@ -1758,6 +1896,31 @@
                     <button type="button" class="btn btn-danger-ghost btn-sm" data-open-forget="${sp.id}">彻底遗忘…</button>
                   </div>
                 `).join("")}
+              </div>
+
+              <div class="row-title" style="color:var(--brick);margin-top:18px;padding-top:14px;border-top:1px solid var(--brick-line);">彻底遗忘协作者隔离舱</div>
+              <p class="row-desc" style="color:var(--ink-2);margin-top:4px;">
+                销毁指定协作者（Bot）的独立隔离舱密钥与专属记忆；存在活跃保全冻结（Legal Hold）时系统强制锁定禁止遗忘。
+              </p>
+              <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
+                ${state.forgetBots.map((bot) => {
+                  const held = bot.activeLegalHolds > 0;
+                  return `
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:9px 12px;flex-wrap:wrap;">
+                      <div style="min-width:0;flex:1;">
+                        <div style="font-size:13px;font-weight:500;color:var(--ink);display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                          <span>${escapeHtml(bot.name)}</span>
+                          <span class="mono" style="font-size:11.5px;color:var(--ink-3);">${escapeHtml(bot.handle)}</span>
+                          ${held ? `<span class="badge badge-ochre">保全冻结中 (${bot.activeLegalHolds})</span>` : ""}
+                        </div>
+                        <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px;">${escapeHtml(held ? bot.legalHoldReason : bot.count)}</div>
+                      </div>
+                      <button type="button" class="btn btn-danger-ghost btn-sm" data-open-forget-bot="${bot.id}" ${held ? 'disabled aria-disabled="true" title="存在活跃保全冻结，解除前禁止彻底遗忘"' : ""}>
+                        ${held ? "保全锁定中" : "彻底遗忘…"}
+                      </button>
+                    </div>
+                  `;
+                }).join("")}
               </div>
             </div>
           </div>
@@ -1841,6 +2004,65 @@
             <div style="display:flex;justify-content:flex-end;gap:8px;">
               <button type="button" class="btn btn-secondary" id="closeModalBtn">取消</button>
               <button type="button" class="btn btn-primary" id="confirmReplaceKeyBtn">加密替换</button>
+            </div>
+          `;
+          return;
+        }
+
+        if (state.modal.kind === "pair-ime") {
+          const m = state.modal;
+          elModalCard.innerHTML = `
+            <div id="modalTitle" style="font-size:16px;font-weight:500;color:var(--ink);">配对 Silan 输入法（60 秒一次性令牌）</div>
+            <div style="font-size:12.5px;color:var(--ink-2);line-height:1.58;">
+              使用手机端「Silan 输入法」扫描下方二维码或粘贴一次性配对链接。配对设备仅获窄权限，无法读取本地目录或密钥库。
+            </div>
+            <div class="pair-qr-wrap">
+              <div class="pair-qr-box" aria-label="一次性配对二维码预览">${offlineQrSvg()}</div>
+              <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:6px;">
+                <span class="badge badge-ochre mono">有效期剩余 ${m.ttl}s · 仅限使用 1 次</span>
+                <div class="mono" style="font-size:11.5px;color:var(--ink-2);word-break:break-all;background:var(--surface);padding:6px 8px;border-radius:6px;border:1px solid var(--line);">${escapeHtml(m.link)}</div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-secondary btn-sm" id="copyPairLinkBtn">复制配对链接</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="simulatePairDoneBtn">模拟配对成功</button>
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" class="btn btn-secondary" id="closeModalBtn">关闭</button>
+            </div>
+          `;
+          return;
+        }
+
+        if (state.modal.kind === "sign-out") {
+          elModalCard.innerHTML = `
+            <div id="modalTitle" style="font-size:16px;font-weight:500;color:var(--ink);">退出当前安全会话？</div>
+            <div style="font-size:13px;color:var(--ink-2);line-height:1.6;">
+              将调用 <span class="mono">DELETE /api/auth/session</span> 注销当前浏览器会话 Cookie。本机服务与全部本地数据保持完整，下次访问重新校验即可。
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+              <button type="button" class="btn btn-secondary" id="closeModalBtn">取消</button>
+              <button type="button" class="btn btn-danger" id="confirmSignOutBtn">确认退出会话</button>
+            </div>
+          `;
+          return;
+        }
+
+        if (state.modal.kind === "forget-bot") {
+          const bot = state.modal.bot;
+          const matched = (state.modal.typed || "").trim() === bot.name;
+          elModalCard.innerHTML = `
+            <div id="modalTitle" style="font-size:16px;font-weight:500;color:var(--brick);">确认彻底遗忘协作者「${escapeHtml(bot.name)}」？</div>
+            <div style="font-size:13px;color:var(--ink-2);line-height:1.6;">
+              此操作不可撤销。将销毁该协作者隔离舱的加密密钥并清除其全部专属记忆（${escapeHtml(bot.count)}）。
+            </div>
+            <div>
+              <label class="field-label" for="forgetConfirmInput">请输入协作者名称「${escapeHtml(bot.name)}」以确认</label>
+              <input id="forgetConfirmInput" class="input" value="${escapeHtml(state.modal.typed || "")}" placeholder="${escapeHtml(bot.name)}" />
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" class="btn btn-secondary" id="closeModalBtn">取消</button>
+              <button type="button" class="btn btn-danger" id="confirmForgetBotBtn" ${matched ? "" : "disabled"}>确认彻底遗忘</button>
             </div>
           `;
           return;
@@ -1952,7 +2174,7 @@
               state.testResult = {
                 ok: true,
                 title: `连接畅通 · 首字延迟（TTFT）${ttft}ms`,
-                sub: `已验证 ${p.name} 返回正常流式响应，可作为主力或轻量快速模型使用。`
+                sub: `已验证 ${p.name} 返回正常流式响应，可作为默认对话模型或协作者专属模型使用。`
               };
               if (state.soundEnabled) playSoundCue("done");
             }
@@ -1985,6 +2207,8 @@
               id: "vk-" + p.id,
               name: `${p.id.toUpperCase()}_API_KEY`,
               presetId: p.id,
+              scope: "global",
+              scopeLabel: "全局可用",
               purpose: `用于 ${p.name} 模型路由`,
               mask: p.keyMask,
               updated: "刚刚录入"
@@ -2026,9 +2250,142 @@
           return;
         }
 
-        if (target.dataset.fluency) {
-          state.fluency = target.dataset.fluency;
-          showToast(state.fluency === "light" ? "已切换为高帧率轻量档位（blur 0px）" : "已恢复标准液态玻璃档位");
+        if (target.id === "saveAsCustomGatewayBtn") {
+          const base = PRESETS[state.selectedPreset];
+          if (!base) return;
+          const customId = `${base.id}-custom`;
+          if (!PRESETS[customId]) {
+            PRESETS[customId] = {
+              id: customId,
+              name: `${base.name} 自定义网关`,
+              kind: "custom",
+              desc: `基于 ${base.name} 协议派生的自定义兼容网关（独立 providerId：${customId}）。`,
+              endpoint: base.endpoint,
+              contextWindow: base.contextWindow,
+              needsKey: true,
+              hasKey: base.hasKey,
+              enabled: true,
+              keyMask: base.keyMask,
+              ttftMs: base.ttftMs,
+              customModel: "",
+              models: base.models.map((m) => ({ ...m }))
+            };
+          }
+          state.selectedPreset = customId;
+          state.advancedOpen = true;
+          state.testResult = null;
+          showToast(`已派生独立自定义网关「${customId}」，可安全修改 Base URL`);
+          render();
+          return;
+        }
+
+        if (target.dataset.perfModeChoice) {
+          state.perfMode = target.dataset.perfModeChoice;
+          showToast(state.perfMode === "smooth" ? '已切换为高帧率轻量档位（data-perf-mode="smooth"）' : "已恢复标准态液态玻璃档位（模糊 8–10px）");
+          render();
+          return;
+        }
+
+        if (target.id === "openPairImeBtn") {
+          const rand = Math.random().toString(36).slice(2, 10);
+          state.modal = {
+            kind: "pair-ime",
+            ttl: 60,
+            link: `silan://pair?token=pt_${rand}9k2m&scope=memo-only`
+          };
+          render();
+          return;
+        }
+
+        if (target.id === "copyPairLinkBtn" && state.modal && state.modal.kind === "pair-ime") {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(state.modal.link).catch(() => {});
+          }
+          showToast("已复制 60 秒一次性配对链接");
+          return;
+        }
+
+        if (target.id === "simulatePairDoneBtn" && state.modal && state.modal.kind === "pair-ime") {
+          state.devices.push({
+            id: "dev-ime-" + Date.now(),
+            name: "新配对手机 · Silan 输入法",
+            type: "窄权限配对设备",
+            scope: "仅可向「日常备忘录」发送随手记录；无法读取本地文件、其他空间或密钥库",
+            lastSeen: "刚刚配对",
+            canRevoke: true
+          });
+          state.modal = null;
+          showToast("新设备已完成窄权限配对，一次性令牌已作废");
+          render();
+          return;
+        }
+
+        if (target.id === "toggleVaultAddBtn") {
+          state.vaultAddOpen = !state.vaultAddOpen;
+          render();
+          return;
+        }
+
+        if (target.id === "saveVaultKeyBtn") {
+          const name = state.vaultDraftName.trim();
+          const val = state.vaultDraftValue.trim();
+          if (!name || val.length < 8 || looksLikeSecretInName(name)) return;
+          const sp = state.forgetSpaces.find((s) => s.id === state.vaultDraftScope);
+          const scopeLabel = sp ? `仅限「${sp.name}」` : "全局可用";
+          state.vaultKeys.push({
+            id: "vk-" + Date.now(),
+            name,
+            presetId: null,
+            scope: state.vaultDraftScope,
+            scopeLabel,
+            purpose: sp ? `空间专属凭据 · ${sp.name}` : "全局加密凭据",
+            mask: `${val.slice(0, 3)}••••${val.slice(-4)}`,
+            updated: "刚刚录入"
+          });
+          state.vaultDraftName = "";
+          state.vaultDraftValue = "";
+          state.vaultDraftScope = "global";
+          state.vaultAddOpen = false;
+          showToast(`已加密存入 ${name}（${scopeLabel}）`);
+          render();
+          return;
+        }
+
+        if (target.id === "exportPrivacyAuditBtn") {
+          state.lastAuditExportInfo = "silan-privacy-audit-2026-12-19.json";
+          showToast("已导出隐私访问审计日志 JSON（仅元数据，0 明文密钥）");
+          render();
+          return;
+        }
+
+        if (target.id === "signOutSessionBtn") {
+          state.modal = { kind: "sign-out" };
+          render();
+          return;
+        }
+
+        if (target.id === "confirmSignOutBtn" && state.modal && state.modal.kind === "sign-out") {
+          state.modal = null;
+          showToast("已注销当前安全会话（DELETE /api/auth/session）");
+          render();
+          return;
+        }
+
+        if (target.dataset.openForgetBot) {
+          const bot = state.forgetBots.find((b) => b.id === target.dataset.openForgetBot);
+          if (bot && bot.activeLegalHolds === 0) {
+            state.modal = { kind: "forget-bot", bot, typed: "" };
+            render();
+          }
+          return;
+        }
+
+        if (target.id === "confirmForgetBotBtn" && state.modal && state.modal.kind === "forget-bot") {
+          const bot = state.modal.bot;
+          state.forgetBots = state.forgetBots.filter((b) => b.id !== bot.id);
+          state.modal = null;
+          if (state.soundEnabled) playSoundCue("forget");
+          showToast(`已彻底遗忘协作者「${bot.name}」隔离舱并销毁加密密钥`);
           render();
           return;
         }
@@ -2157,19 +2514,39 @@
         if (t.id === "budgetSlider") { state.dailyBudget = Number(t.value); render(); return; }
         if (t.id === "backupPassInput") { state.backupPass = t.value; render(); return; }
         if (t.id === "backupConfirmInput") { state.backupConfirm = t.value; render(); return; }
-        if (t.id === "advEndpointInput") { PRESETS[state.selectedPreset].endpoint = t.value; return; }
+        if (t.id === "advEndpointInput" && !BUILTIN_PROVIDER_IDS.has(state.selectedPreset)) { PRESETS[state.selectedPreset].endpoint = t.value; return; }
         if (t.id === "advContextInput") { PRESETS[state.selectedPreset].contextWindow = Number(t.value) || 32768; return; }
         if (t.id === "advCustomModelInput") { PRESETS[state.selectedPreset].customModel = t.value; return; }
+        if (t.id === "vaultKeyNameInput") {
+          state.vaultDraftName = t.value;
+          const pos = t.selectionStart;
+          render();
+          const el = document.getElementById("vaultKeyNameInput");
+          if (el) { el.focus(); if (pos != null) el.setSelectionRange(pos, pos); }
+          return;
+        }
+        if (t.id === "vaultKeyValueInput") {
+          state.vaultDraftValue = t.value;
+          const btn = document.getElementById("saveVaultKeyBtn");
+          if (btn) btn.disabled = !(state.vaultDraftName.trim().length > 0 && t.value.trim().length >= 8 && !looksLikeSecretInName(state.vaultDraftName));
+          return;
+        }
         if (t.id === "forgetConfirmInput" && state.modal && state.modal.kind === "forget-space") {
           state.modal.typed = t.value;
           const btn = document.getElementById("confirmForgetSpaceBtn");
           if (btn) btn.disabled = t.value.trim() !== state.modal.space.name;
+          return;
+        }
+        if (t.id === "forgetConfirmInput" && state.modal && state.modal.kind === "forget-bot") {
+          state.modal.typed = t.value;
+          const btn = document.getElementById("confirmForgetBotBtn");
+          if (btn) btn.disabled = t.value.trim() !== state.modal.bot.name;
         }
       });
 
       document.addEventListener("change", (e) => {
-        if (e.target && e.target.id === "primaryModelSelect") { state.primaryModel = e.target.value; showToast(`主力模型已切换为 ${state.primaryModel}`); }
-        if (e.target && e.target.id === "fastModelSelect") { state.fastModel = e.target.value; showToast(`轻量快速模型已切换为 ${state.fastModel}`); }
+        if (e.target && e.target.id === "defaultModelSelect") { state.defaultModel = e.target.value; showToast(`默认对话模型已切换为 ${state.defaultModel}`); }
+        if (e.target && e.target.id === "vaultKeyScopeSelect") { state.vaultDraftScope = e.target.value; }
       });
 
       elModalBackdrop.addEventListener("click", (e) => {
