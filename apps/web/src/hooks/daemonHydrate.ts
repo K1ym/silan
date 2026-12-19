@@ -12,7 +12,6 @@ import type {
 } from "@/api/silanTypes";
 import {
   buildMountedSpacesIndex,
-  formatRelativeTime,
   mapDaemonBot,
   mapDaemonCommitment,
   mapDaemonDeliberation,
@@ -20,31 +19,28 @@ import {
   mapDaemonNote,
   mapDaemonSpace,
 } from "@/hooks/daemonMappers";
-import { botRecordToPersona } from "@/hooks/storeDefaults";
 import {
-  MAIN_BRAIN_PERSONA,
-  type AuthSessionInfo,
-  type BotRecord,
-  type MemoryConflict,
-  type PairedDeviceRecord,
-  type SessionThreadSummary,
-  type SpaceCommitment,
-  type SpaceDeliberation,
-  type SpaceItem,
-  type SpaceNote,
-  type VaultKeyRecord,
-  type WhiteBoxMemory,
+  buildPersistedThreads,
+  mapMemoryConflicts,
+  mapPairedDevices,
+  mapVaultKeys,
+  type DaemonSectionErrors,
+} from "@/hooks/daemonSlices";
+import type {
+  AuthSessionInfo,
+  BotRecord,
+  MemoryConflict,
+  PairedDeviceRecord,
+  SessionThreadSummary,
+  SpaceCommitment,
+  SpaceDeliberation,
+  SpaceItem,
+  SpaceNote,
+  VaultKeyRecord,
+  WhiteBoxMemory,
 } from "@/types/domain";
 
-export type DaemonSectionErrors = {
-  memories?: string;
-  privacy?: string;
-  providers?: string;
-  spend?: string;
-  commitments?: string;
-  effects?: string;
-  modelSettings?: string;
-};
+export type { DaemonSectionErrors };
 
 export type HydratedDaemonSnapshot = {
   version: string;
@@ -76,57 +72,10 @@ export type HydrateOutcome =
   | { state: "offline"; error: string }
   | { state: "error"; error: string };
 
-function buildPersistedThreads(
-  spaceConvs: { spaceId: string; conversations: ConversationSummary[] }[],
-  botConvs: { bot: BotRecord; conversations: ConversationSummary[] }[],
-  botsById: Map<string, BotRecord>,
-): SessionThreadSummary[] {
-  const out: SessionThreadSummary[] = [];
-  for (const sc of spaceConvs) {
-    for (const c of sc.conversations) {
-      const botMatch = c.lastSpeaker?.botId ? botsById.get(c.lastSpeaker.botId) : undefined;
-      out.push({
-        id: `space:${sc.spaceId}:${c.conversationId}`,
-        title: c.preview || "未命名对话",
-        scopeKind: "space",
-        spaceId: sc.spaceId,
-        botId: botMatch?.id ?? null,
-        persona: botMatch ? botRecordToPersona(botMatch) : MAIN_BRAIN_PERSONA,
-        conversationId: c.conversationId,
-        turnCount: c.turnCount,
-        persisted: true,
-        turnsLoaded: false,
-        turns: [],
-        updatedAtMs: c.lastTurnAtMs,
-      });
-    }
-  }
-  for (const bc of botConvs) {
-    const persona = botRecordToPersona(bc.bot);
-    for (const c of bc.conversations) {
-      out.push({
-        id: `bot:${bc.bot.id}:${c.conversationId}`,
-        title: c.preview || `${bc.bot.name} 1v1`,
-        scopeKind: "bot",
-        spaceId: null,
-        botId: bc.bot.id,
-        persona,
-        conversationId: c.conversationId,
-        turnCount: c.turnCount,
-        persisted: true,
-        turnsLoaded: false,
-        turns: [],
-        updatedAtMs: c.lastTurnAtMs,
-      });
-    }
-  }
-  out.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-  return out.slice(0, 30);
-}
-
 export async function hydrateFromDaemon(
   client: SilanDaemonClient,
   mainBrainBot: BotRecord,
+  opts?: { loadedArchivedSpaceIds?: ReadonlySet<string> },
 ): Promise<HydrateOutcome> {
   let health;
   try {
@@ -153,6 +102,18 @@ export async function hydrateFromDaemon(
   } catch (err) {
     if (err instanceof SilanApiError && err.status !== 404) {
       return { state: "error", error: `会话检查失败（${err.status} ${err.code}）` };
+    }
+  }
+
+  // B-3: Read pre-hydrate event cursor BEFORE fetching slices so WS resumes without
+  // replaying old history, never misses mid-hydrate mutations, and heals cursor rollback after backup.restored.
+  if (typeof client.getLatestEventCursor === "function" && typeof client.setCursor === "function") {
+    const preHydrateCursor = await client.getLatestEventCursor().catch(() => null);
+    if (preHydrateCursor !== null) {
+      const currentCursor = typeof client.getCursor === "function" ? client.getCursor() : 0;
+      if (currentCursor === 0 || preHydrateCursor < currentCursor || preHydrateCursor > currentCursor) {
+        client.setCursor(preHydrateCursor);
+      }
     }
   }
 
@@ -211,15 +172,43 @@ export async function hydrateFromDaemon(
   const activeRawSpaces = spacesRes.spaces.filter((s) => s.lifecycleState !== "archived");
   const spaceDetails = await Promise.all(
     spacesRes.spaces.map(async (ds) => {
+      // B-4 / R2-B3: Keep archived spaces lazy unless already opened on demand;
+      // always fetch secrets so unshredded archived credentials stay visible & revocable in Vault.
+      if (ds.lifecycleState === "archived") {
+        if (opts?.loadedArchivedSpaceIds?.has(ds.id)) {
+          const [notesR, delibsR, spSecretsR] = await Promise.all([
+            client.listNotes(ds.id).catch(() => ({ notes: [] })),
+            client.listDeliberations(ds.id).catch(() => ({ deliberations: [] })),
+            client.listSecrets(ds.id).catch(() => ({ secrets: [] })),
+          ]);
+          return {
+            ds,
+            notes: notesR.notes.map(mapDaemonNote),
+            delibs: delibsR.deliberations.map(mapDaemonDeliberation),
+            spaceBots: [] as DaemonSpaceBot[],
+            workstreams: [] as DaemonWorkstream[],
+            secrets: spSecretsR.secrets,
+            conversations: [] as ConversationSummary[],
+          };
+        }
+        const spSecretsR = await client.listSecrets(ds.id).catch(() => ({ secrets: [] }));
+        return {
+          ds,
+          notes: [] as SpaceNote[],
+          delibs: [] as SpaceDeliberation[],
+          spaceBots: [] as DaemonSpaceBot[],
+          workstreams: [] as DaemonWorkstream[],
+          secrets: spSecretsR.secrets,
+          conversations: [] as ConversationSummary[],
+        };
+      }
       const [notesR, delibsR, sbR, wsR, spSecretsR, convsR] = await Promise.all([
         client.listNotes(ds.id).catch(() => ({ notes: [] })),
         client.listDeliberations(ds.id).catch(() => ({ deliberations: [] })),
         client.listSpaceBots(ds.id).catch(() => ({ spaceBots: [] })),
         client.listWorkstreams(ds.id, true).catch(() => ({ workstreams: [] })),
         client.listSecrets(ds.id).catch(() => ({ secrets: [] })),
-        ds.lifecycleState !== "archived"
-          ? client.listSpaceConversations(ds.id).catch(() => ({ spaceId: ds.id, conversations: [] }))
-          : Promise.resolve({ spaceId: ds.id, conversations: [] as ConversationSummary[] }),
+        client.listSpaceConversations(ds.id).catch(() => ({ spaceId: ds.id, conversations: [] })),
       ]);
       return {
         ds,
@@ -239,7 +228,6 @@ export async function hydrateFromDaemon(
   const delibsBySpace: Record<string, SpaceDeliberation[]> = {};
   const spaceBotsBySpace: Record<string, DaemonSpaceBot[]> = {};
   const workstreamsBySpace: Record<string, DaemonWorkstream[]> = {};
-  const secretMap = new Map<string, VaultKeyRecord>();
 
   for (const item of spaceDetails) {
     const sp = mapDaemonSpace(item.ds);
@@ -280,7 +268,6 @@ export async function hydrateFromDaemon(
     botsById,
   );
 
-  // Single paginated GET /api/memory covers L0 + L1 + L2 (eliminates N+1 /window + openMemory calls)
   const memMap = new Map<string, WhiteBoxMemory>();
   if (memPageRes) {
     for (const entry of memPageRes.entries) {
@@ -288,56 +275,12 @@ export async function hydrateFromDaemon(
     }
   }
 
-  for (const s of [...globalSecretsRes.secrets, ...spaceDetails.flatMap((d) => d.secrets)]) {
-    if (s.revoked) continue;
-    secretMap.set(s.id, {
-      id: s.id,
-      name: s.name,
-      provider: s.kind || "vault",
-      masked: `v${s.version} · 已加密托管`,
-      scope: s.spaceId ? (spaceNames[s.spaceId] ?? s.spaceId) : "全局安全箱",
-      spaceId: s.spaceId ?? null,
-      updatedAt: formatRelativeTime(s.updatedAtMs),
-    });
-  }
-
-  const pairedDevices: PairedDeviceRecord[] = (auditRes?.imeDevices ?? [])
-    .filter((d) => !d.revoked)
-    .map((d) => ({
-      id: d.deviceId,
-      name: d.deviceLabel || d.deviceId,
-      scope:
-        d.allowedSpaceIds.length > 0
-          ? `授权空间：${d.allowedSpaceIds.map((id) => spaceNames[id] ?? id).join("、")}`
-          : "未绑定空间",
-      active: `配对于 ${formatRelativeTime(d.createdAtMs)}`,
-    }));
-
-  // Align strictly with MemoryConflictCandidate (`entryAId`, `entryBId`, `topicKey`, `reason`)
-  const conflicts: MemoryConflict[] = conflictsRes.conflicts
-    .filter((c) => c.status === "pending")
-    .map((c) => {
-      const entryA = memMap.get(c.entryAId);
-      const entryB = memMap.get(c.entryBId);
-      const spName = c.spaceId ? (spaceNames[c.spaceId] ?? c.spaceId) : "全局";
-      return {
-        id: c.id,
-        topic: c.topicKey,
-        reason: c.reason,
-        existingMemoryId: c.entryAId,
-        incomingMemoryId: c.entryBId,
-        existing: {
-          text: entryA ? `${entryA.title}：${entryA.statement}` : `条目 ${c.entryAId}`,
-          source: entryA?.evidence ?? "本地宿主真源",
-          space: entryA?.scopeLabel ?? spName,
-        },
-        incoming: {
-          text: entryB ? `${entryB.title}：${entryB.statement}` : c.reason,
-          source: entryB?.evidence ?? formatRelativeTime(c.createdAtMs),
-          space: entryB?.scopeLabel ?? spName,
-        },
-      };
-    });
+  const vaultKeys = mapVaultKeys(
+    [...globalSecretsRes.secrets, ...spaceDetails.flatMap((d) => d.secrets)],
+    spaceNames,
+  );
+  const pairedDevices = mapPairedDevices(auditRes, spaceNames);
+  const conflicts = mapMemoryConflicts(conflictsRes.conflicts, memMap, spaceNames);
 
   return {
     state: "ready",
@@ -355,7 +298,7 @@ export async function hydrateFromDaemon(
       commitments: commitsRes.commitments.map(mapDaemonCommitment),
       effects: effectsRes.effects,
       persistedThreads,
-      vaultKeys: [...secretMap.values()],
+      vaultKeys,
       pairedDevices,
       audit: auditRes,
       spendSummary: spendRes ?? auditRes?.spend ?? null,

@@ -40,8 +40,9 @@
   50%      { transform: translateY(-1.2px) scale(1.022); }
 }
 
-.silan-agent-totem[data-agent-state="idle"] .silan-totem-blink {
-  animation: silan-totem-blink 5.4s ease-in-out infinite;
+/* Idle state stays completely still (0 idle compositor frames); blink plays once on explicit hover only. */
+.silan-agent-totem[data-agent-state="idle"]:hover .silan-totem-blink {
+  animation: silan-totem-blink 0.9s ease-in-out 1;
 }
 
 .silan-agent-totem[data-agent-state="thinking"] .silan-totem-gaze {
@@ -70,6 +71,7 @@
   }
 }
 
-.silan-agent-totem.silan-reduced * {
+.silan-agent-totem.silan-reduced *,
+[data-perf-mode="smooth"] .silan-agent-totem * {
   animation: none !important;
 }

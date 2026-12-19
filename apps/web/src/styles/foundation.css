@@ -481,6 +481,19 @@ kbd {
   outline: none;
 }
 
+@supports (field-sizing: content) {
+  .composer-textarea {
+    field-sizing: content;
+    max-height: 168px;
+  }
+}
+
+/* Native offscreen layout/paint skipping for coarse document chunks */
+.cv-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 520px;
+}
+
 /* ── Tablet / Android Gesture-Bar Safe Dock ─────────────── */
 .composer-dock {
   flex-shrink: 0;

@@ -53,6 +53,7 @@ export function KnowledgeWorkspace({
   onOpenSpace,
   onOpenWorkbenchNote,
   onAskCompare,
+  onEnsureSpaceLoaded,
   onNotify,
 }: {
   spaces: SpaceItem[];
@@ -68,6 +69,7 @@ export function KnowledgeWorkspace({
   onOpenSpace: (spaceId: string) => void;
   onOpenWorkbenchNote: (spaceId: string, noteId: string) => void;
   onAskCompare: (docs: [CompareDocInput, CompareDocInput]) => void;
+  onEnsureSpaceLoaded?: (spaceId: string) => Promise<void> | void;
   onNotify: (msg: string) => void;
 }) {
   const [tab, setTab] = useState<"docs" | "memory">("docs");
@@ -75,6 +77,21 @@ export function KnowledgeWorkspace({
   const [spaceFilter, setSpaceFilter] = useState<string | null>(null);
   const [primaryId, setPrimaryId] = useState<string | null>(null);
   const [compareId, setCompareId] = useState<string | null>(null);
+  const [lastJumpNonce, setLastJumpNonce] = useState<number | null>(null);
+
+  // R2-B4: Synchronously reset filters & tab during render before MemoryGovernancePane commits,
+  // preventing child useEffect from consuming jumpTarget.nonce against stale query/spaceFilter.
+  if (jumpTarget && jumpTarget.nonce !== lastJumpNonce) {
+    setLastJumpNonce(jumpTarget.nonce);
+    setQuery("");
+    setSpaceFilter(null);
+    if (jumpTarget.kind === "doc") {
+      setTab("docs");
+      setPrimaryId(jumpTarget.docId);
+    } else {
+      setTab("memory");
+    }
+  }
 
   const allDocs = useMemo<KnowledgeDocRow[]>(() => {
     const out: KnowledgeDocRow[] = [];
@@ -97,16 +114,15 @@ export function KnowledgeWorkspace({
   }, [spaces, notesBySpace]);
 
   useEffect(() => {
-    if (!jumpTarget) return;
-    setQuery("");
-    setSpaceFilter(null);
-    if (jumpTarget.kind === "doc") {
-      setTab("docs");
-      setPrimaryId(jumpTarget.docId);
-    } else {
-      setTab("memory");
+    if (!spaceFilter || spaceFilter === "__global__" || spaceFilter === "__bot__") return;
+    void onEnsureSpaceLoaded?.(spaceFilter);
+  }, [spaceFilter, onEnsureSpaceLoaded]);
+
+  useEffect(() => {
+    if (tab === "docs" && (spaceFilter === "__global__" || spaceFilter === "__bot__")) {
+      setSpaceFilter(null);
     }
-  }, [jumpTarget]);
+  }, [tab, spaceFilter]);
 
   const filteredDocs = allDocs.filter((d) => {
     if (spaceFilter && d.spaceId !== spaceFilter) return false;
@@ -188,9 +204,15 @@ export function KnowledgeWorkspace({
             className="h-8 rounded-control border border-line bg-surface px-2 text-meta text-ink-2 outline-none focus:border-line-strong"
           >
             <option value="">全部空间</option>
+            {tab === "memory" && (
+              <>
+                <option value="__global__">仅全局记忆</option>
+                <option value="__bot__">仅协作者私有舱</option>
+              </>
+            )}
             {spaces.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name}
+                {s.name}{s.lifecycleState === "archived" ? "（已归档）" : ""}
               </option>
             ))}
           </select>

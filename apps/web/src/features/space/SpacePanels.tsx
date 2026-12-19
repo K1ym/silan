@@ -229,7 +229,11 @@ export function SpaceMandatePanel({
                     className="inline-flex items-center gap-1.5 rounded-full border border-line bg-page px-2.5 py-1 text-meta text-ink"
                   >
                     <span className="font-medium">{sb.bot?.name ?? sb.botId}</span>
-                    {sb.bot?.handle && <span className="font-mono text-ink-3">@{sb.bot.handle}</span>}
+                    {sb.bot?.handle && (
+                      <span className="font-mono text-ink-3">
+                        {sb.bot.handle.startsWith("@") ? sb.bot.handle : `@${sb.bot.handle}`}
+                      </span>
+                    )}
                     {sb.autoAttached && <span className="text-micro text-accent-ink">自动挂载</span>}
                   </span>
                 ))}

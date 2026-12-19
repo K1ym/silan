@@ -34,7 +34,9 @@ const TOKEN_PATTERN_GLOBAL = new RegExp(
 );
 
 export function parseTokenAtCaret(value: string, caret: number): TokenMatch | null {
+  if (caret <= 0) return null;
   const before = value.slice(0, caret);
+  if (before.indexOf("@") === -1 && before.indexOf("/") === -1) return null;
   const match = /(^|\s)([@/])([\w\u4e00-\u9fa5-]*)$/.exec(before);
   if (!match) return null;
   return {
@@ -46,10 +48,37 @@ export function parseTokenAtCaret(value: string, caret: number): TokenMatch | nu
 }
 
 /**
+ * Exact O(1)-fast pre-filter covering every literal prefix required by PEM_PATTERN_GLOBAL
+ * and TOKEN_PATTERN_GLOBAL so ordinary keystrokes bypass global regex scans with zero false negatives.
+ */
+function mayContainSecret(input: string): boolean {
+  if (input.length < 15) return false;
+  return (
+    input.includes("BEGIN ") ||
+    input.includes("sk-") ||
+    input.includes("_live_") ||
+    input.includes("github_pat_") ||
+    input.includes("ghp_") ||
+    input.includes("gho_") ||
+    input.includes("ghu_") ||
+    input.includes("ghs_") ||
+    input.includes("ghr_") ||
+    input.includes("AKIA") ||
+    input.includes("ASIA") ||
+    input.includes("AIza") ||
+    input.includes("xox") ||
+    input.includes("://")
+  );
+}
+
+/**
  * Removes every matching credential while preserving multiline structure,
  * indentation, blank lines, and surrounding spacing.
  */
 export function redactAllSecrets(input: string): { cleaned: string; redactedCount: number } {
+  if (!mayContainSecret(input)) {
+    return { cleaned: input, redactedCount: 0 };
+  }
   const pemMatches = input.match(PEM_PATTERN_GLOBAL);
   const afterPem = pemMatches ? input.replace(PEM_PATTERN_GLOBAL, "") : input;
   const tokenMatches = afterPem.match(TOKEN_PATTERN_GLOBAL);

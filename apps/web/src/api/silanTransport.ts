@@ -38,6 +38,9 @@ export function parseDaemonWsMessage(raw: string): DaemonWsEnvelope | null {
     if (parsed.type === "synced" && typeof parsed.cursor === "number") {
       return { type: "synced", cursor: parsed.cursor };
     }
+    if (parsed.type === "pong" && typeof parsed.cursor === "number") {
+      return { type: "pong", cursor: parsed.cursor };
+    }
     return null;
   } catch {
     return null;
@@ -49,6 +52,7 @@ export class SilanHttpBase {
   protected token: string | null;
   protected cursor = 0;
   private onUnauthorized?: () => void;
+  private activeSockets = new Set<WebSocket>();
 
   constructor(opts?: { baseUrl?: string; token?: string | null }) {
     this.baseUrl = (opts?.baseUrl ?? "").replace(/\/$/, "");
@@ -59,8 +63,30 @@ export class SilanHttpBase {
     this.onUnauthorized = cb;
   }
 
+  private sendSubscribeToOpenSockets(afterCursor: number): void {
+    const frame = JSON.stringify({ type: "subscribe", afterCursor });
+    for (const ws of this.activeSockets) {
+      if (ws.readyState === 1 && typeof ws.send === "function") {
+        try {
+          ws.send(frame);
+        } catch {
+          /* ignore send failure on closing socket */
+        }
+      }
+    }
+  }
+
   getCursor(): number {
     return this.cursor;
+  }
+
+  setCursor(nextCursor: number): void {
+    if (!Number.isSafeInteger(nextCursor) || nextCursor < 0) return;
+    const prev = this.cursor;
+    this.cursor = nextCursor;
+    if (nextCursor < prev) {
+      this.sendSubscribeToOpenSockets(nextCursor);
+    }
   }
 
   resetCursor(): void {
@@ -181,6 +207,7 @@ export class SilanHttpBase {
     handlers: {
       onEvent: (ev: DaemonEventFrame) => void;
       onSynced?: (cursor: number) => void;
+      onCursorRollback?: (cursor: number) => void;
     },
   ): boolean {
     const msg = parseDaemonWsMessage(raw);
@@ -192,6 +219,13 @@ export class SilanHttpBase {
       }
       return true;
     }
+    if (msg.type === "pong") {
+      if (msg.cursor < this.cursor) {
+        this.setCursor(msg.cursor);
+        handlers.onCursorRollback?.(msg.cursor);
+      }
+      return true;
+    }
     this.cursor = Math.max(this.cursor, msg.cursor);
     handlers.onSynced?.(this.cursor);
     return true;
@@ -199,7 +233,7 @@ export class SilanHttpBase {
 
   /**
    * Subscribes to monotonic daemon events via single-use `POST /api/ws/ticket`.
-   * Automatically reconnects with backoff while active, stopping cleanly on auth denial or unsubscribe.
+   * Automatically reconnects with backoff while active, pinging on reconnect to heal cursor rollbacks.
    */
   subscribeEvents(
     onEvent: (ev: DaemonEventFrame) => void,
@@ -207,6 +241,7 @@ export class SilanHttpBase {
       onSynced?: (cursor: number) => void;
       onStatus?: (s: DaemonConnectionStatus) => void;
       onAuthExpired?: () => void;
+      onReconnect?: () => void;
       wsFactory?: (url: string, headers: Record<string, string>) => WebSocket;
     },
   ): () => void {
@@ -217,6 +252,7 @@ export class SilanHttpBase {
     let activeWs: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let attempt = 0;
+    let hasConnectedOnce = false;
 
     const scheduleReconnect = () => {
       if (closed) return;
@@ -253,22 +289,44 @@ export class SilanHttpBase {
       const headers = this.getAuthHeaders();
       const ws = opts?.wsFactory ? opts.wsFactory(url, headers) : new WebSocket(url);
       activeWs = ws;
+      this.activeSockets.add(ws);
 
       ws.onopen = () => {
         attempt = 0;
-        if (!closed) opts?.onStatus?.("connected");
+        const isReconnect = hasConnectedOnce;
+        hasConnectedOnce = true;
+        if (!closed) {
+          opts?.onStatus?.("connected");
+          if (isReconnect) {
+            if (ws.readyState === 1 && typeof ws.send === "function") {
+              try {
+                ws.send(JSON.stringify({ type: "ping" }));
+              } catch {
+                /* ignore */
+              }
+            }
+            opts?.onReconnect?.();
+          }
+        }
       };
       ws.onerror = () => {
         if (!closed) opts?.onStatus?.("degraded");
       };
       ws.onclose = () => {
+        this.activeSockets.delete(ws);
         if (activeWs === ws) activeWs = null;
         if (closed) return;
         opts?.onStatus?.("offline");
         if (!opts?.wsFactory) scheduleReconnect();
       };
       ws.onmessage = (evt) => {
-        this.handleWsRawFrame(String(evt.data), { onEvent, onSynced: opts?.onSynced });
+        this.handleWsRawFrame(String(evt.data), {
+          onEvent,
+          onSynced: opts?.onSynced,
+          onCursorRollback: () => {
+            if (!closed) opts?.onReconnect?.();
+          },
+        });
       };
     };
 
@@ -278,6 +336,7 @@ export class SilanHttpBase {
       closed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (activeWs) {
+        this.activeSockets.delete(activeWs);
         try {
           activeWs.close();
         } catch {

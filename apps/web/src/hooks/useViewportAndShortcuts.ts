@@ -4,6 +4,7 @@ const IS_MAC =
   typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform ?? "");
 
 export type ViewportTier = "phone" | "tablet" | "desktop";
+export type PerfMode = "balanced" | "smooth";
 
 function readViewportTier(): ViewportTier {
   if (typeof window === "undefined") return "desktop";
@@ -47,6 +48,16 @@ export function useViewportAndShortcuts({
       ? false
       : document.documentElement.getAttribute("data-transparency") === "reduced",
   );
+  const [perfMode, setPerfMode] = useState<PerfMode>(() => {
+    if (typeof document === "undefined") return "balanced";
+    const attr = document.documentElement.getAttribute("data-perf-mode");
+    if (attr === "smooth" || attr === "balanced") return attr;
+    try {
+      return localStorage.getItem("silan-perf-mode") === "smooth" ? "smooth" : "balanced";
+    } catch {
+      return "balanced";
+    }
+  });
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -80,6 +91,15 @@ export function useViewportAndShortcuts({
       /* ignore */
     }
   }, [reducedTransparency]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-perf-mode", perfMode);
+    try {
+      localStorage.setItem("silan-perf-mode", perfMode);
+    } catch {
+      /* ignore */
+    }
+  }, [perfMode]);
 
   const toggleDark = useCallback(() => {
     const root = document.documentElement;
@@ -179,6 +199,8 @@ export function useViewportAndShortcuts({
     toggleDark,
     reducedTransparency,
     setReducedTransparency,
+    perfMode,
+    setPerfMode,
     closeNavSheet,
   };
 }

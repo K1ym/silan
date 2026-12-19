@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { memo, type RefObject } from "react";
 import {
   ArrowsClockwise,
   BookOpen,
@@ -9,6 +9,9 @@ import {
 import type { ActiveAppView, DaemonSyncState, Persona, SpaceItem } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
+const IS_MAC =
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform ?? "");
+
 const VIEW_TITLES: Partial<Record<ActiveAppView, string>> = {
   now: "此刻",
   knowledge: "知识",
@@ -16,7 +19,7 @@ const VIEW_TITLES: Partial<Record<ActiveAppView, string>> = {
   settings: "设置",
 };
 
-export function AppTopbar({
+export const AppTopbar = memo(function AppTopbar({
   activeView,
   isFreshHome,
   persona,
@@ -131,7 +134,11 @@ export function AppTopbar({
           type="button"
           aria-label={workbenchOpen ? "收起右侧工作台" : "打开右侧工作台"}
           aria-expanded={workbenchOpen}
-          title={workbenchOpen ? "收起右侧工作台 (⌘⇧\\)" : "打开右侧工作台 (⌘⇧\\)"}
+          title={
+            workbenchOpen
+              ? `收起右侧工作台 (${IS_MAC ? "⌘⇧\\" : "Ctrl+Shift+\\"})`
+              : `打开右侧工作台 (${IS_MAC ? "⌘⇧\\" : "Ctrl+Shift+\\"})`
+          }
           onClick={onToggleWorkbench}
           className={cn(
             "inline-flex size-9 items-center justify-center rounded-control transition-colors pointer-coarse:size-10",
@@ -149,4 +156,4 @@ export function AppTopbar({
       </div>
     </header>
   );
-}
+});

@@ -16,18 +16,7 @@ import { redactAllSecrets } from "@/lib/promptHelpers";
 import type { ActionOutcome, SpaceItem } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
-export function AllSpacesModal({
-  open,
-  activeSpaceId,
-  spaces,
-  pinnedSpaceIds,
-  onSelectSpace,
-  onCreateSpace,
-  onTogglePin,
-  onArchiveOrWakeSpace,
-  onNotify,
-  onClose,
-}: {
+type AllSpacesModalProps = {
   open: boolean;
   activeSpaceId: string | null;
   spaces: SpaceItem[];
@@ -42,7 +31,26 @@ export function AllSpacesModal({
   onArchiveOrWakeSpace: (spaceId: string, next: "active" | "archived") => Promise<ActionOutcome>;
   onNotify: (msg: string) => void;
   onClose: () => void;
-}) {
+};
+
+/** Early-return wrapper: zero filter/list work while modal is closed. */
+export function AllSpacesModal(props: AllSpacesModalProps) {
+  if (!props.open) return null;
+  return <AllSpacesModalDialog {...props} />;
+}
+
+function AllSpacesModalDialog({
+  open,
+  activeSpaceId,
+  spaces,
+  pinnedSpaceIds,
+  onSelectSpace,
+  onCreateSpace,
+  onTogglePin,
+  onArchiveOrWakeSpace,
+  onNotify,
+  onClose,
+}: AllSpacesModalProps) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"active" | "archived">("active");
   const [creating, setCreating] = useState(false);

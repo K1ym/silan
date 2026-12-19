@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowsClockwise,
@@ -103,29 +103,39 @@ export function DocumentSurface({
   const [mountInput, setMountInput] = useState("");
   const [mountOpen, setMountOpen] = useState(false);
 
+  const mountedKey = space?.mountedFolders.join("|") ?? "";
+  const dirSpaceIdRef = useRef<string | null>(space?.id ?? null);
+  const mountedKeyRef = useRef<string>(mountedKey);
+  const canonicalRootsRef = useRef<string[]>([]);
+  const dirReqSeqRef = useRef(0);
+  const fileReqSeqRef = useRef(0);
+
   const isNoteStage = target.kind === "note";
   const isFileStage = target.kind === "file" && Boolean(target.path);
   const activeNote = isNoteStage ? notes.find((n) => n.id === target.noteId) ?? null : null;
 
   useEffect(() => {
+    return () => {
+      dirReqSeqRef.current += 1;
+      fileReqSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
     setSubMode(derivedSubMode);
   }, [derivedSubMode, space?.id]);
 
-  useEffect(() => {
-    setDirPath(null);
-    setEntries([]);
-    setMounts([]);
-    setMultiMountRoot(false);
-    setDirError(null);
-  }, [space?.id]);
-
   const loadDirectory = async (spaceId: string, nextDir?: string | null) => {
+    const seq = ++dirReqSeqRef.current;
+    dirSpaceIdRef.current = spaceId;
     setDirLoading(true);
     setDirError(null);
     try {
       const res = await silanClient.listSpaceFiles(spaceId, nextDir ?? undefined);
+      if (seq !== dirReqSeqRef.current) return;
       setDirPath(res.dirPath);
       if (res.multiMount && Array.isArray(res.mounts)) {
+        canonicalRootsRef.current = res.mounts.map((m) => m.path);
         setMultiMountRoot(true);
         setMounts(res.mounts);
         setEntries([]);
@@ -135,35 +145,71 @@ export function DocumentSurface({
         setEntries(res.entries);
       }
     } catch (err) {
+      if (seq !== dirReqSeqRef.current) return;
       setEntries([]);
       setMounts([]);
       setMultiMountRoot(false);
       setDirError(err instanceof Error ? err.message : "读取目录失败");
     } finally {
-      setDirLoading(false);
+      if (seq === dirReqSeqRef.current) setDirLoading(false);
     }
   };
 
   const loadFilePreview = async (spaceId: string, filePath: string) => {
+    const seq = ++fileReqSeqRef.current;
+    setPreviewFile((cur) => (cur?.path === filePath ? cur : null));
     setFileLoading(true);
     setDirError(null);
     try {
       const res = await silanClient.readSpaceFile(spaceId, filePath);
+      if (seq !== fileReqSeqRef.current) return;
       setPreviewFile(res);
     } catch (err) {
+      if (seq !== fileReqSeqRef.current) return;
       setPreviewFile(null);
       onNotify(`文件预览失败：${err instanceof Error ? err.message : "未知错误"}`);
     } finally {
-      setFileLoading(false);
+      if (seq === fileReqSeqRef.current) setFileLoading(false);
     }
   };
 
   useEffect(() => {
-    if (!space) return;
+    if (!space) {
+      dirReqSeqRef.current += 1;
+      fileReqSeqRef.current += 1;
+      dirSpaceIdRef.current = null;
+      mountedKeyRef.current = "";
+      canonicalRootsRef.current = [];
+      setPreviewFile(null);
+      setDirPath(null);
+      setEntries([]);
+      setMounts([]);
+      setMultiMountRoot(false);
+      setDirError(null);
+      return;
+    }
+    const spaceChanged = dirSpaceIdRef.current !== space.id;
+    const mountsChanged = mountedKeyRef.current !== mountedKey;
+    if (spaceChanged || mountsChanged) {
+      dirSpaceIdRef.current = space.id;
+      mountedKeyRef.current = mountedKey;
+      canonicalRootsRef.current = [];
+      dirReqSeqRef.current += 1;
+      if (spaceChanged) {
+        fileReqSeqRef.current += 1;
+        setPreviewFile(null);
+      }
+      setDirPath(null);
+      setEntries([]);
+      setMounts([]);
+      setMultiMountRoot(false);
+      setDirError(null);
+    }
     if (isFileStage && target.kind === "file" && target.path) {
       void loadFilePreview(space.id, target.path);
       return;
     }
+    fileReqSeqRef.current += 1;
     setPreviewFile(null);
     if (subMode !== "files") return;
     if (space.mountedFolders.length === 0) {
@@ -174,10 +220,10 @@ export function DocumentSurface({
       setDirError(null);
       return;
     }
-    void loadDirectory(space.id, dirPath);
+    void loadDirectory(space.id, spaceChanged || mountsChanged ? null : dirPath);
   }, [
     space?.id,
-    space?.mountedFolders.join("|"),
+    mountedKey,
     subMode,
     isFileStage,
     target.kind === "file" ? target.path : "",
@@ -320,10 +366,13 @@ export function DocumentSurface({
     );
   }
 
+  const effectiveRoots =
+    canonicalRootsRef.current.length > 0
+      ? [...space.mountedFolders, ...canonicalRootsRef.current]
+      : space.mountedFolders;
   const canGoUp = Boolean(
     dirPath &&
-      (space.mountedFolders.length >= 2 ||
-        parentDirectory(dirPath, space.mountedFolders) !== null),
+      (space.mountedFolders.length >= 2 || parentDirectory(dirPath, effectiveRoots) !== null),
   );
 
   // Inspector Index State: Flat, Borderless Notes & Multi-Mount Local Folders
@@ -464,7 +513,7 @@ export function DocumentSurface({
                       type="button"
                       aria-label="返回上级目录"
                       onClick={() => {
-                        const parent = dirPath ? parentDirectory(dirPath, space.mountedFolders) : null;
+                        const parent = dirPath ? parentDirectory(dirPath, effectiveRoots) : null;
                         void loadDirectory(space.id, parent);
                       }}
                       className="flex size-5.5 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink"

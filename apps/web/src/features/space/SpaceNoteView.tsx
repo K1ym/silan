@@ -204,6 +204,7 @@ export function SpaceNoteView({
               <span>{conflictMsg}（草稿已保留，未覆盖你的输入）</span>
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   setBlocks(note.blocks);
                   setRevision(note.revision);

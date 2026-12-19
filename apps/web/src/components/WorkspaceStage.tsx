@@ -40,6 +40,7 @@ export function WorkspaceStage({
   focusTrigger,
   dismissOverlaySignal,
   draftRestore = null,
+  onClearDraftRestore,
   heroOverlayOpen,
   streamScrollRef,
   onSelectPersona,
@@ -82,6 +83,7 @@ export function WorkspaceStage({
   focusTrigger: number;
   dismissOverlaySignal: number;
   draftRestore?: { text: string; chips: AttachedChip[]; nonce: number } | null;
+  onClearDraftRestore?: () => void;
   heroOverlayOpen: boolean;
   streamScrollRef: RefObject<HTMLDivElement | null>;
   onSelectPersona: (p: Persona) => void;
@@ -142,6 +144,7 @@ export function WorkspaceStage({
         onOpenSpace={onOpenSpaceStudio}
         onOpenWorkbenchNote={(spId, noteId) => onOpenWorkbenchNote(spId, noteId)}
         onAskCompare={onLaunchCompare}
+        onEnsureSpaceLoaded={store.ensureSpaceLoaded}
         onNotify={onNotify}
       />
     );
@@ -235,6 +238,7 @@ export function WorkspaceStage({
         focusTrigger={focusTrigger}
         dismissOverlaySignal={dismissOverlaySignal}
         draftRestore={draftRestore}
+        onClearDraftRestore={onClearDraftRestore}
         heroOverlayOpen={heroOverlayOpen}
         onSelectPersona={onSelectPersona}
         onSelectSpace={onSelectSpaceFromChin}
@@ -285,6 +289,7 @@ export function WorkspaceStage({
             focusTrigger={focusTrigger}
             dismissOverlaySignal={dismissOverlaySignal}
             draftRestore={draftRestore}
+            onClearDraftRestore={onClearDraftRestore}
             onSelectPersona={onSelectPersona}
             onSelectSpace={onSelectSpaceFromChin}
             onOpenDocuments={() => {

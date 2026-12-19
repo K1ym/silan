@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowsInSimple,
@@ -50,7 +50,7 @@ function targetToTab(target: WorkbenchTarget): WorkbenchTab {
  *   when opening a Living Note or Local File; header morphs into a serene `← 文件 / title` breadcrumb.
  * - Respects manual user drag or width toggle without layout jitter across tab switches.
  */
-export function WorkbenchHost({
+export const WorkbenchHost = memo(function WorkbenchHost({
   open,
   isDesktop,
   topModalOpen = false,
@@ -171,6 +171,8 @@ export function WorkbenchHost({
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [open, topModalOpen, onClose]);
+
+  if (!open) return null;
 
   const startResize = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -331,8 +333,6 @@ export function WorkbenchHost({
     </div>
   );
 
-  if (!open) return null;
-
   if (isDesktop) {
     return (
       <aside
@@ -340,7 +340,7 @@ export function WorkbenchHost({
         style={{ width: `${width}px` }}
         className={cn(
           "relative h-full shrink-0 py-2.5 pr-2.5 pl-1.5",
-          !dragging && "transition-[width] duration-sheet ease-rail",
+          !dragging && "anim-fade-in",
         )}
       >
         <div
@@ -363,7 +363,6 @@ export function WorkbenchHost({
       side="right"
       label="Silan 右侧工作台"
       className={cn(
-        "transition-[width] duration-sheet ease-rail",
         isWide ? "w-[88vw] max-w-[700px]" : "w-[320px] max-w-[86vw]",
       )}
       onClose={onClose}
@@ -371,4 +370,4 @@ export function WorkbenchHost({
       {sheetInner}
     </OverlaySheet>
   );
-}
+});

@@ -74,6 +74,7 @@ export function useSilanSession() {
   const dispatchGenRef = useRef(1);
   const conversationIdRef = useRef<string | undefined>(undefined);
   const initialSpaceAppliedRef = useRef(false);
+  const prevActiveSpaceIdsRef = useRef<Set<string>>(new Set());
 
   const sessionThreads = useMemo<SessionThreadSummary[]>(
     () => mergeSessionThreads(store.persistedThreads, localThreads),
@@ -88,6 +89,7 @@ export function useSilanSession() {
   const dismissHeroOverlays = useCallback(() => setDismissOverlaySignal((n) => n + 1), []);
   const wb = useWorkbenchState({
     effectiveSpaceId,
+    allSpaces: store.spaces,
     activeSpaces: store.activeSpaces,
     notesBySpace: store.notesBySpace,
     turns,
@@ -108,6 +110,7 @@ export function useSilanSession() {
     inFlightRef.current = false;
     conversationIdRef.current = undefined;
     initialSpaceAppliedRef.current = false;
+    prevActiveSpaceIdsRef.current = new Set();
     setInFlight(null);
     setTurns([]);
     setLocalThreads([]);
@@ -132,15 +135,24 @@ export function useSilanSession() {
 
   useEffect(() => {
     if (store.daemonState !== "ready") return;
+    const activeIdSet = new Set(store.activeSpaces.map((s) => s.id));
+    const allIdSet = new Set(store.spaces.map((s) => s.id));
     if (!initialSpaceAppliedRef.current) {
       initialSpaceAppliedRef.current = true;
-      if (activeSpaceId && store.activeSpaces.some((s) => s.id === activeSpaceId)) return;
+      prevActiveSpaceIdsRef.current = activeIdSet;
+      if (activeSpaceId && activeIdSet.has(activeSpaceId)) return;
       const firstActive = store.activeSpaces[0]?.id ?? null;
       setActiveSpaceId(firstActive);
       setThreadSpaceId(firstActive);
       return;
     }
-    if (activeSpaceId && !store.activeSpaces.some((s) => s.id === activeSpaceId)) {
+    const prevActive = prevActiveSpaceIdsRef.current;
+    prevActiveSpaceIdsRef.current = activeIdSet;
+    // R2-B3: Only evict if a space was deleted/shredded OR just transitioned active -> archived;
+    // do not evict an already-archived space explicitly opened from Knowledge / Cmd+K.
+    const shouldEvict = (id: string | null) =>
+      Boolean(id && (!allIdSet.has(id) || (prevActive.has(id) && !activeIdSet.has(id))));
+    if (shouldEvict(activeSpaceId) || shouldEvict(threadSpaceId)) {
       const nextSpace = store.activeSpaces[0]?.id ?? null;
       sessionGenRef.current += 1;
       inFlightRef.current = false;
@@ -155,7 +167,7 @@ export function useSilanSession() {
       setSessionKey((k) => k + 1);
       if (activeView === "space") setActiveView("home");
     }
-  }, [activeSpaceId, activeView, store.activeSpaces, store.daemonState]);
+  }, [activeSpaceId, threadSpaceId, activeView, store.spaces, store.activeSpaces, store.daemonState]);
 
   useEffect(() => {
     if (
@@ -327,147 +339,174 @@ export function useSilanSession() {
       return nextTurns;
     });
 
-    if (scopeId || botIdForScope) void store.refreshFromDaemon();
+    if (res.autoAttachedBot) {
+      void store.refreshFromDaemon();
+    } else if (scopeId || botIdForScope) {
+      void store.refreshSlices(["threads", "spend", "memories"], scopeId ? [scopeId] : undefined);
+    }
     if (opts?.restoreFocus) window.requestAnimationFrame(() => setFocusTrigger((n) => n + 1));
     return true;
   };
 
-  const startFreshSession = (opts?: {
-    nextPersona?: Persona;
-    nextSpaceId?: string | null;
-    preserveSpace?: boolean;
-  }) => {
-    const targetSpace =
-      !opts?.preserveSpace && opts && "nextSpaceId" in opts
-        ? (opts.nextSpaceId ?? null)
-        : activeSpaceId;
-    const candidatePersona = opts?.nextPersona ?? MAIN_BRAIN_PERSONA;
-    const resolvedSpace = store.isPersonaAllowedInSpace(candidatePersona.id, targetSpace)
-      ? targetSpace
-      : null;
+  const startFreshSession = useCallback(
+    (opts?: {
+      nextPersona?: Persona;
+      nextSpaceId?: string | null;
+      preserveSpace?: boolean;
+    }) => {
+      const targetSpace =
+        !opts?.preserveSpace && opts && "nextSpaceId" in opts
+          ? (opts.nextSpaceId ?? null)
+          : activeSpaceId;
+      const candidatePersona = opts?.nextPersona ?? MAIN_BRAIN_PERSONA;
+      const resolvedSpace = store.isPersonaAllowedInSpace(candidatePersona.id, targetSpace)
+        ? targetSpace
+        : null;
 
-    sessionGenRef.current += 1;
-    inFlightRef.current = false;
-    conversationIdRef.current = undefined;
-    setInFlight(null);
-    setDraftRestore(null);
-    setTurns([]);
-    setActiveSessionId(null);
-    setActiveView("home");
-    setNavSheetOpen(false);
-    setHeroOverlayOpen(false);
-    setPersonaState(candidatePersona);
-    setActiveSpaceId(resolvedSpace);
-    setThreadSpaceId(resolvedSpace);
-    setSessionKey((k) => k + 1);
-  };
+      sessionGenRef.current += 1;
+      inFlightRef.current = false;
+      conversationIdRef.current = undefined;
+      setInFlight(null);
+      setDraftRestore(null);
+      setTurns([]);
+      setActiveSessionId(null);
+      setActiveView("home");
+      setNavSheetOpen(false);
+      setHeroOverlayOpen(false);
+      setPersonaState(candidatePersona);
+      setActiveSpaceId(resolvedSpace);
+      setThreadSpaceId(resolvedSpace);
+      setSessionKey((k) => k + 1);
+    },
+    [activeSpaceId, store.isPersonaAllowedInSpace],
+  );
 
-  const navigateView = (view: ActiveAppView) => {
+  const navigateView = useCallback((view: ActiveAppView) => {
     sessionGenRef.current += 1;
     inFlightRef.current = false;
     setInFlight(null);
     setNavSheetOpen(false);
     setHeroOverlayOpen(false);
     setActiveView(view);
-  };
+  }, []);
 
-  const handleOpenSpaceStudio = (spaceId: string) => {
-    sessionGenRef.current += 1;
-    inFlightRef.current = false;
-    conversationIdRef.current = undefined;
-    setInFlight(null);
-    setDraftRestore(null);
-    setTurns([]);
-    setActiveSessionId(null);
-    setNavSheetOpen(false);
-    setHeroOverlayOpen(false);
-    if (spaceId !== effectiveSpaceId) {
-      setActiveSpaceId(spaceId);
-      setThreadSpaceId(spaceId);
-      setPersonaState(MAIN_BRAIN_PERSONA);
-      setSessionKey((k) => k + 1);
-    }
-    setActiveView("space");
-  };
-
-  const handleSelectSessionThread = async (thread: SessionThreadSummary) => {
-    const myGen = ++sessionGenRef.current;
-    inFlightRef.current = false;
-    conversationIdRef.current = thread.conversationId;
-    setInFlight(null);
-    setDraftRestore(null);
-    setActiveSpaceId(thread.spaceId);
-    setThreadSpaceId(thread.spaceId);
-    setPersonaState(thread.persona);
-    setActiveSessionId(thread.id);
-    setActiveView("home");
-    setNavSheetOpen(false);
-    setSessionKey((k) => k + 1);
-
-    if (!thread.persisted || !thread.conversationId) {
-      setTurns(thread.turns);
-      return;
-    }
-
-    setTurns([]);
-    try {
-      const loaded = await loadPersistedThreadTurns(thread, store.bots);
-      if (sessionGenRef.current !== myGen) return;
-      setTurns(loaded);
-    } catch (err) {
-      if (sessionGenRef.current !== myGen) return;
-      setToast(`加载历史对话失败：${err instanceof Error ? err.message : "未知错误"}`);
-    }
-  };
-
-  const handleDeleteSessionThread = async (thread: SessionThreadSummary) => {
-    if (!thread.persisted) {
-      setLocalThreads((cur) => cur.filter((x) => x.id !== thread.id));
-      if (activeSessionId === thread.id) startFreshSession({ preserveSpace: true });
-      return;
-    }
-    const res = await store.deleteConversation(thread);
-    setToast(res.message);
-    if (res.ok && activeSessionId === thread.id) startFreshSession({ preserveSpace: true });
-  };
-
-  const handleSelectSpaceFromChin = (spaceId: string | null) => {
-    if (spaceId === effectiveSpaceId) {
-      setNavSheetOpen(false);
-      return;
-    }
-    sessionGenRef.current += 1;
-    inFlightRef.current = false;
-    setInFlight(null);
-    setDraftRestore(null);
-    if (isFreshHome) {
-      setActiveSpaceId(spaceId);
-      setThreadSpaceId(spaceId);
+  const handleOpenSpaceStudio = useCallback(
+    (spaceId: string) => {
+      sessionGenRef.current += 1;
+      inFlightRef.current = false;
+      conversationIdRef.current = undefined;
+      setInFlight(null);
+      setDraftRestore(null);
+      setTurns([]);
       setActiveSessionId(null);
-      if (!store.isPersonaAllowedInSpace(persona.id, spaceId)) setPersonaState(MAIN_BRAIN_PERSONA);
-      setSessionKey((k) => k + 1);
-    } else {
-      startFreshSession({ nextSpaceId: spaceId, nextPersona: MAIN_BRAIN_PERSONA });
-    }
-    setNavSheetOpen(false);
-  };
+      setNavSheetOpen(false);
+      setHeroOverlayOpen(false);
+      void store.ensureSpaceLoaded(spaceId);
+      if (spaceId !== effectiveSpaceId) {
+        setActiveSpaceId(spaceId);
+        setThreadSpaceId(spaceId);
+        setPersonaState(MAIN_BRAIN_PERSONA);
+        setSessionKey((k) => k + 1);
+      }
+      setActiveView("space");
+    },
+    [effectiveSpaceId, store.ensureSpaceLoaded],
+  );
 
-  const handleJumpEntity = (target: CommandJumpTarget) => {
-    if (target.kind === "doc") {
-      wb.openWorkbench({ kind: "note", spaceId: target.spaceId, noteId: target.docId });
-      setKnowledgeJump({ kind: "doc", docId: target.docId, nonce: target.nonce });
-      navigateView("knowledge");
-    } else if (target.kind === "memory") {
-      setKnowledgeJump({ kind: "memory", memoryId: target.memoryId, nonce: target.nonce });
-      navigateView("knowledge");
-    } else if (target.kind === "ruling") {
-      handleOpenSpaceStudio(target.spaceId);
-      setRulingJump({ id: target.rulingId, nonce: target.nonce });
-    } else {
-      setCommitJump({ id: target.commitmentId, nonce: target.nonce });
-      navigateView("now");
-    }
-  };
+  const handleSelectSessionThread = useCallback(
+    async (thread: SessionThreadSummary) => {
+      const myGen = ++sessionGenRef.current;
+      inFlightRef.current = false;
+      conversationIdRef.current = thread.conversationId;
+      setInFlight(null);
+      setDraftRestore(null);
+      setActiveSpaceId(thread.spaceId);
+      setThreadSpaceId(thread.spaceId);
+      setPersonaState(thread.persona);
+      setActiveSessionId(thread.id);
+      setActiveView("home");
+      setNavSheetOpen(false);
+      setSessionKey((k) => k + 1);
+
+      if (!thread.persisted || !thread.conversationId) {
+        setTurns(thread.turns);
+        return;
+      }
+
+      setTurns([]);
+      try {
+        const loaded = await loadPersistedThreadTurns(thread, store.bots);
+        if (sessionGenRef.current !== myGen) return;
+        setTurns(loaded);
+      } catch (err) {
+        if (sessionGenRef.current !== myGen) return;
+        setToast(`加载历史对话失败：${err instanceof Error ? err.message : "未知错误"}`);
+      }
+    },
+    [store.bots],
+  );
+
+  const handleDeleteSessionThread = useCallback(
+    async (thread: SessionThreadSummary) => {
+      if (!thread.persisted) {
+        setLocalThreads((cur) => cur.filter((x) => x.id !== thread.id));
+        if (activeSessionId === thread.id) startFreshSession({ preserveSpace: true });
+        return;
+      }
+      const res = await store.deleteConversation(thread);
+      setToast(res.message);
+      if (res.ok && activeSessionId === thread.id) startFreshSession({ preserveSpace: true });
+    },
+    [activeSessionId, startFreshSession, store.deleteConversation],
+  );
+
+  const handleSelectSpaceFromChin = useCallback(
+    (spaceId: string | null) => {
+      if (spaceId === effectiveSpaceId) {
+        setNavSheetOpen(false);
+        return;
+      }
+      sessionGenRef.current += 1;
+      inFlightRef.current = false;
+      setInFlight(null);
+      setDraftRestore(null);
+      if (isFreshHome) {
+        setActiveSpaceId(spaceId);
+        setThreadSpaceId(spaceId);
+        setActiveSessionId(null);
+        if (!store.isPersonaAllowedInSpace(persona.id, spaceId)) setPersonaState(MAIN_BRAIN_PERSONA);
+        setSessionKey((k) => k + 1);
+      } else {
+        startFreshSession({ nextSpaceId: spaceId, nextPersona: MAIN_BRAIN_PERSONA });
+      }
+      setNavSheetOpen(false);
+    },
+    [effectiveSpaceId, isFreshHome, persona.id, startFreshSession, store.isPersonaAllowedInSpace],
+  );
+
+  const handleJumpEntity = useCallback(
+    (target: CommandJumpTarget) => {
+      if (target.kind === "doc") {
+        setKnowledgeJump({ kind: "doc", docId: target.docId, nonce: target.nonce });
+        navigateView("knowledge");
+        void store.ensureSpaceLoaded(target.spaceId).then(() => {
+          wb.openWorkbench({ kind: "note", spaceId: target.spaceId, noteId: target.docId });
+        });
+      } else if (target.kind === "memory") {
+        setKnowledgeJump({ kind: "memory", memoryId: target.memoryId, nonce: target.nonce });
+        navigateView("knowledge");
+      } else if (target.kind === "ruling") {
+        void store.ensureSpaceLoaded(target.spaceId).then(() => {
+          handleOpenSpaceStudio(target.spaceId);
+          setRulingJump({ id: target.rulingId, nonce: target.nonce });
+        });
+      } else {
+        setCommitJump({ id: target.commitmentId, nonce: target.nonce });
+        navigateView("now");
+      }
+    },
+    [handleOpenSpaceStudio, navigateView, store.ensureSpaceLoaded, wb.openWorkbench],
+  );
 
   const launchCompareSession = (docs: [CompareDocInput, CompareDocInput]) => {
     const prompt = buildCompareDocsPrompt(docs);
@@ -539,55 +578,18 @@ export function useSilanSession() {
     return res.ok;
   };
 
+  const clearDraftRestore = useCallback(() => setDraftRestore(null), []);
+
   return {
-    initial,
-    store,
-    desktopCollapsed,
-    setDesktopCollapsed,
-    navSheetOpen,
-    setNavSheetOpen,
-    persona,
-    setPersona,
-    activeSpaceId,
-    effectiveSpaceId,
-    activeSpace,
-    activeView,
-    knowledgeJump,
-    rulingJump,
-    commitJump,
-    sessionKey,
-    turns,
-    sessionThreads,
-    activeSessionId,
-    inFlight,
-    isFreshHome,
-    isBusy,
-    flowerMotionState,
-    ...wb,
-    commandOpen,
-    setCommandOpen,
-    allSpacesOpen,
-    setAllSpacesOpen,
-    heroOverlayOpen,
-    setHeroOverlayOpen,
-    focusTrigger,
-    setFocusTrigger,
-    dismissOverlaySignal,
-    setDismissOverlaySignal,
-    draftRestore,
-    toast,
-    setToast,
-    sendPrompt,
-    startFreshSession,
-    navigateView,
-    handleOpenSpaceStudio,
-    handleSelectSessionThread,
-    handleDeleteSessionThread,
-    handleSelectSpaceFromChin,
-    handleJumpEntity,
-    launchCompareSession,
-    saveTurnToNote,
-    recordChatRuling,
-    recordChatMemory,
+    initial, store, desktopCollapsed, setDesktopCollapsed, navSheetOpen, setNavSheetOpen,
+    persona, setPersona, activeSpaceId, effectiveSpaceId, activeSpace, activeView,
+    knowledgeJump, rulingJump, commitJump, sessionKey, turns, sessionThreads, activeSessionId,
+    inFlight, isFreshHome, isBusy, flowerMotionState, ...wb,
+    commandOpen, setCommandOpen, allSpacesOpen, setAllSpacesOpen, heroOverlayOpen, setHeroOverlayOpen,
+    focusTrigger, setFocusTrigger, dismissOverlaySignal, setDismissOverlaySignal,
+    draftRestore, clearDraftRestore, toast, setToast,
+    sendPrompt, startFreshSession, navigateView, handleOpenSpaceStudio,
+    handleSelectSessionThread, handleDeleteSessionThread, handleSelectSpaceFromChin,
+    handleJumpEntity, launchCompareSession, saveTurnToNote, recordChatRuling, recordChatMemory,
   };
 }

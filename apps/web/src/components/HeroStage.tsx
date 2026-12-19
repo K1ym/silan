@@ -31,6 +31,7 @@ export function HeroStage({
   focusTrigger,
   dismissOverlaySignal,
   draftRestore = null,
+  onClearDraftRestore,
   heroOverlayOpen,
   onSelectPersona,
   onSelectSpace,
@@ -54,6 +55,7 @@ export function HeroStage({
   focusTrigger: number;
   dismissOverlaySignal?: number;
   draftRestore?: { text: string; chips: AttachedChip[]; nonce: number } | null;
+  onClearDraftRestore?: () => void;
   heroOverlayOpen: boolean;
   onSelectPersona: (persona: Persona) => void;
   onSelectSpace: (spaceId: string | null) => void;
@@ -113,6 +115,7 @@ export function HeroStage({
             focusTrigger={focusTrigger}
             dismissOverlaySignal={dismissOverlaySignal}
             draftRestore={draftRestore}
+            onClearDraftRestore={onClearDraftRestore}
             onSelectPersona={onSelectPersona}
             onSelectSpace={onSelectSpace}
             onOpenDocuments={onOpenDocuments}
