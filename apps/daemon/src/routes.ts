@@ -40,6 +40,7 @@ import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
 import { registerSecurityRoutes } from "./routes-security.ts";
 import { registerSettingsRoutes } from "./routes-settings.ts";
 import { registerSovereigntyRoutes } from "./routes-sovereignty.ts";
+import { registerWorkspaceBootstrapRoutes } from "./routes-workspace-bootstrap.ts";
 import {
   authenticateAdminApiRequest,
   isPublicSessionAuthPath,
@@ -524,6 +525,7 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
   registerImeRoutes(app, deps);
   registerSovereigntyRoutes(app, deps);
   registerPrivacyAndBackupRoutes(app, deps);
+  registerWorkspaceBootstrapRoutes(app, deps);
   if (deps.webDistDir) registerStaticWebRoutes(app, { webDistDir: deps.webDistDir });
   return app;
 }

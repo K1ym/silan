@@ -33,7 +33,7 @@ import {
 } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
-import { collectLiveMemoryExclusions } from "./runtime-bot-turn.ts";
+import { collectExcludedTensionCompartmentIds, collectLiveMemoryExclusions } from "./runtime-bot-turn.ts";
 
 const SectionKeySchema = z.enum(LIVING_SYNTHESIS_SECTIONS);
 
@@ -559,6 +559,7 @@ export function registerCognitionRoutes(
       : body.excludeSpaceId;
 
     const discloseSourceAnchors = body.discloseSourceAnchors === true && isUnrestrictedHuman(auth);
+    const excludedCompartmentIds = collectExcludedTensionCompartmentIds(deps, { includeArchived: !crossSpace });
     const rawResult = deps.tensionStore.retrieve({
       text: body.text,
       predicate: body.predicate,
@@ -566,17 +567,13 @@ export function registerCognitionRoutes(
       excludeSpaceId,
       callerSpaceId,
       canonicalizeCrossSpaceScoring: !discloseSourceAnchors,
+      excludedCompartmentIds,
       minScore: body.minScore,
       limit: body.limit,
     });
 
-    const excludedCmps = new Set(collectLiveMemoryExclusions(deps).excludedCompartmentIds ?? []);
-    const liveHits = excludedCmps.size > 0
-      ? rawResult.hits.filter((h) => !excludedCmps.has(h.card.compartmentId))
-      : rawResult.hits;
-
     const hits = redactCrossSpaceTensionHits({
-      hits: liveHits,
+      hits: rawResult.hits,
       callerSpaceId,
       discloseSourceAnchors,
     });

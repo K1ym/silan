@@ -63,6 +63,8 @@ export interface RetrieveTensionCardsQuery {
   callerSpaceId?: string | null;
   /** When true, foreign-space cards are scored strictly via canonical ontology skeleton (zero lexical oracle). */
   canonicalizeCrossSpaceScoring?: boolean;
+  /** Compartments excluded from retrieval (shredded, pending-shred, archived, isolated, or unauthorized). */
+  excludedCompartmentIds?: readonly string[];
   /** Strict silence gate (default 0.72). Candidates below max(minScore, card.silenceThreshold) are dropped. */
   minScore?: number;
   limit?: number;
@@ -276,9 +278,15 @@ export function retrieveTensionCardsFromList(
   }
 
   const queryTokens = query.text ? tokenizeContentWords(query.text) : new Set<string>();
+  const excludedCompartments =
+    query.excludedCompartmentIds && query.excludedCompartmentIds.length > 0
+      ? new Set(query.excludedCompartmentIds)
+      : null;
   const hits: TensionCardHit[] = [];
 
   for (const card of cards) {
+    if (card.compartmentId.startsWith("cmp_isolated_") || card.compartmentId.startsWith("cmp_sys_")) continue;
+    if (excludedCompartments?.has(card.compartmentId)) continue;
     if (query.spaceId && card.spaceId !== query.spaceId) continue;
     if (query.excludeSpaceId && card.spaceId === query.excludeSpaceId) continue;
 

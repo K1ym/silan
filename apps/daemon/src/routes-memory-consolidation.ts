@@ -16,7 +16,7 @@ import {
   resolveAuthorizedSpaceId,
 } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
-import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import { isBotCompartmentShredded, isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "./runtime-basis.ts";
 import { collectLiveMemoryExclusions } from "./runtime-bot-turn.ts";
 
 const ConsolidateBodySchema = z
@@ -226,6 +226,29 @@ export function registerMemoryConsolidationRoutes(
     }
     if (isCompartmentShreddedAnywhere(deps, existing.compartmentId)) {
       return c.json({ error: `CompartmentShredded: compartment '${existing.compartmentId}' was crypto-shredded` }, 410);
+    }
+    const excl = collectLiveMemoryExclusions(deps);
+    const exclCmps = new Set(excl.excludedCompartmentIds ?? []);
+    const exclBots = new Set(excl.excludedBotIds ?? []);
+    if (exclCmps.has(existing.compartmentId)) {
+      return c.json({ error: `CompartmentShredded: compartment '${existing.compartmentId}' was crypto-shredded` }, 410);
+    }
+    const cogDb = deps.memoryStore.getDatabase();
+    for (const entryId of [existing.entryAId, existing.entryBId]) {
+      const entry = getMemoryEntryRawInDb(cogDb, entryId);
+      if (!entry) continue;
+      if (isCompartmentShreddedAnywhere(deps, entry.compartmentId) || exclCmps.has(entry.compartmentId)) {
+        return c.json({ error: `CompartmentShredded: compartment '${entry.compartmentId}' was crypto-shredded` }, 410);
+      }
+      if (entry.botId) {
+        const bot = deps.store.bots.getBot(entry.botId);
+        if ((bot && isBotCompartmentShredded(deps, bot)) || exclBots.has(entry.botId)) {
+          return c.json(
+            { error: `CompartmentShredded: bot '${entry.botId}' was crypto-shredded or pending shred` },
+            410,
+          );
+        }
+      }
     }
     const resolved = deps.memoryStore.resolveConflictCandidate(candidateId, parsed.data.status);
     if (!resolved) return c.json({ error: "ConflictCandidateNotFound" }, 404);
