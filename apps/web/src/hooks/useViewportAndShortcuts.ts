@@ -4,14 +4,29 @@ const IS_MAC =
   typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform ?? "");
 
 export type ViewportTier = "phone" | "tablet" | "desktop";
-export type PerfMode = "balanced" | "smooth";
+export type ThemeMode = "light" | "dark" | "system";
 
 function readViewportTier(): ViewportTier {
   if (typeof window === "undefined") return "desktop";
   const w = window.innerWidth;
   if (w < 640) return "phone";
-  if (w < 1024) return "tablet";
+  if (w <= 960) return "tablet";
   return "desktop";
+}
+
+function readInitialThemeMode(): ThemeMode {
+  if (typeof window === "undefined") return "light";
+  try {
+    const saved = window.localStorage?.getItem("silan-theme");
+    if (saved === "light" || saved === "dark" || saved === "system") return saved;
+  } catch { /* ignore */ }
+  return typeof document !== "undefined" && document.documentElement.classList.contains("dark")
+    ? "dark"
+    : "light";
+}
+
+function resolveSystemDark(): boolean {
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches === true;
 }
 
 export function useViewportAndShortcuts({
@@ -22,10 +37,11 @@ export function useViewportAndShortcuts({
   extraModalOpen = false,
   commandOpen,
   setCommandOpen,
+  settingsModalOpen,
+  setSettingsModalOpen,
   setFocusTrigger,
   mobileMenuBtnRef,
   railExpandBtnRef,
-  navSheetRef,
 }: {
   navSheetOpen: boolean;
   setNavSheetOpen: (open: boolean) => void;
@@ -34,30 +50,25 @@ export function useViewportAndShortcuts({
   extraModalOpen?: boolean;
   commandOpen: boolean;
   setCommandOpen: (fn: (cur: boolean) => boolean) => void;
+  settingsModalOpen: boolean;
+  setSettingsModalOpen: (fn: (cur: boolean) => boolean) => void;
   setFocusTrigger: (fn: (n: number) => number) => void;
   mobileMenuBtnRef: RefObject<HTMLButtonElement | null>;
   railExpandBtnRef: RefObject<HTMLButtonElement | null>;
-  navSheetRef: RefObject<HTMLDivElement | null>;
 }) {
   const [tier, setTier] = useState<ViewportTier>(readViewportTier);
-  const [dark, setDark] = useState(() =>
-    typeof document === "undefined" ? false : document.documentElement.classList.contains("dark"),
-  );
-  const [reducedTransparency, setReducedTransparency] = useState(() =>
-    typeof document === "undefined"
-      ? false
-      : document.documentElement.getAttribute("data-transparency") === "reduced",
-  );
-  const [perfMode, setPerfMode] = useState<PerfMode>(() => {
-    if (typeof document === "undefined") return "balanced";
-    const attr = document.documentElement.getAttribute("data-perf-mode");
-    if (attr === "smooth" || attr === "balanced") return attr;
-    try {
-      return localStorage.getItem("silan-perf-mode") === "smooth" ? "smooth" : "balanced";
-    } catch {
-      return "balanced";
-    }
-  });
+  const [themeMode, setThemeModeState] = useState<ThemeMode>(readInitialThemeMode);
+  const [systemDark, setSystemDark] = useState<boolean>(resolveSystemDark);
+
+  const dark = themeMode === "dark" || (themeMode === "system" && systemDark);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (ev: MediaQueryListEvent) => setSystemDark(ev.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -73,40 +84,20 @@ export function useViewportAndShortcuts({
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
     try {
-      localStorage.setItem("silan-theme", dark ? "dark" : "light");
-    } catch {
-      /* ignore */
-    }
-  }, [dark]);
+      window.localStorage?.setItem("silan-theme", themeMode);
+    } catch { /* ignore */ }
+  }, [dark, themeMode]);
 
-  useEffect(() => {
-    if (reducedTransparency) {
-      document.documentElement.setAttribute("data-transparency", "reduced");
-    } else {
-      document.documentElement.removeAttribute("data-transparency");
-    }
-    try {
-      localStorage.setItem("silan-transparency", reducedTransparency ? "reduced" : "default");
-    } catch {
-      /* ignore */
-    }
-  }, [reducedTransparency]);
-
-  useEffect(() => {
-    document.documentElement.setAttribute("data-perf-mode", perfMode);
-    try {
-      localStorage.setItem("silan-perf-mode", perfMode);
-    } catch {
-      /* ignore */
-    }
-  }, [perfMode]);
-
-  const toggleDark = useCallback(() => {
+  const setThemeMode = useCallback((next: ThemeMode) => {
     const root = document.documentElement;
     root.classList.add("theme-switching");
-    setDark((cur) => !cur);
+    setThemeModeState(next);
     window.requestAnimationFrame(() => root.classList.remove("theme-switching"));
   }, []);
+
+  const toggleDark = useCallback(() => {
+    setThemeMode(dark ? "light" : "dark");
+  }, [dark, setThemeMode]);
 
   const closeNavSheet = useCallback(() => {
     setNavSheetOpen(false);
@@ -116,56 +107,36 @@ export function useViewportAndShortcuts({
     });
   }, [setNavSheetOpen, tier, mobileMenuBtnRef, railExpandBtnRef]);
 
-  useEffect(() => {
-    if (!navSheetOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const raf = window.requestAnimationFrame(() => {
-      navSheetRef.current?.querySelector<HTMLElement>("button")?.focus();
-    });
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        closeNavSheet();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      document.body.style.overflow = prevOverflow;
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [navSheetOpen, closeNavSheet, navSheetRef]);
-
   const isDesktop = tier === "desktop";
   const isOverlayWorkbench = workbenchOpen && !isDesktop;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229) return;
+      const mod = IS_MAC ? e.metaKey && !e.ctrlKey && !e.altKey : e.ctrlKey && !e.metaKey && !e.altKey;
       const modalBlocking = navSheetOpen || isOverlayWorkbench || extraModalOpen;
 
-      const paletteTrigger = IS_MAC
-        ? e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "k"
-        : e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "k";
-      if (paletteTrigger && !modalBlocking) {
+      if (mod && e.key === ",") {
+        e.preventDefault();
+        setSettingsModalOpen((o) => !o);
+        return;
+      }
+
+      if (mod && e.key.toLowerCase() === "k" && !modalBlocking && !settingsModalOpen) {
         e.preventDefault();
         setCommandOpen((o) => !o);
         return;
       }
 
-      const isBackslashKey = e.key === "\\" || e.key === "|" || e.code === "Backslash";
-      const workbenchShortcut = IS_MAC
-        ? e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && isBackslashKey
-        : e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey && isBackslashKey;
-      if (workbenchShortcut && !extraModalOpen && !commandOpen && !navSheetOpen) {
+      const isBackslash = e.key === "\\" || e.key === "|" || e.code === "Backslash";
+      const wbShortcut = (mod && e.shiftKey && isBackslash) || (mod && !e.shiftKey && e.key === ".");
+      if (wbShortcut && !extraModalOpen && !commandOpen && !settingsModalOpen && !navSheetOpen) {
         e.preventDefault();
         toggleWorkbench();
         return;
       }
 
-      if (commandOpen || modalBlocking) return;
+      if (commandOpen || settingsModalOpen || modalBlocking) return;
 
       const target = e.target as HTMLElement | null;
       const isEditable =
@@ -183,10 +154,12 @@ export function useViewportAndShortcuts({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [
     commandOpen,
+    settingsModalOpen,
     navSheetOpen,
     isOverlayWorkbench,
     extraModalOpen,
     setCommandOpen,
+    setSettingsModalOpen,
     setFocusTrigger,
     toggleWorkbench,
   ]);
@@ -196,11 +169,9 @@ export function useViewportAndShortcuts({
     isDesktop,
     isOverlayWorkbench,
     dark,
+    themeMode,
+    setThemeMode,
     toggleDark,
-    reducedTransparency,
-    setReducedTransparency,
-    perfMode,
-    setPerfMode,
     closeNavSheet,
   };
 }

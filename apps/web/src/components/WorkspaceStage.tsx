@@ -2,20 +2,24 @@ import type { RefObject } from "react";
 import { ConversationStream } from "@/components/ConversationStream";
 import { HeroStage } from "@/components/HeroStage";
 import { PromptBar } from "@/components/PromptBar";
+import { TuckedTray } from "@/components/TuckedTray";
 import { BotStudioWorkspace } from "@/features/bots/BotStudioWorkspace";
 import { KnowledgeWorkspace, type KnowledgeJump } from "@/features/knowledge/KnowledgeWorkspace";
 import { NowWorkspace } from "@/features/now/NowWorkspace";
-import { SettingsWorkspace } from "@/features/settings/SettingsWorkspace";
+import type { FolderWorkbenchTab } from "@/features/space/SpaceHomeView";
 import { SpaceWorkspace } from "@/features/space/SpaceWorkspace";
 import type { useSilanStore } from "@/hooks/useSilanStore";
-import type {
-  ActiveAppView,
-  AttachedChip,
-  CompareDocInput,
-  ConversationTurn,
-  Persona,
-  SpaceItem,
-  TurnSaveMeta,
+import {
+  MAIN_BRAIN_PERSONA,
+  type ActiveAppView,
+  type AttachedChip,
+  type CompareDocInput,
+  type ConversationTurn,
+  type Persona,
+  type SessionThreadSummary,
+  type SpaceItem,
+  type TurnSaveMeta,
+  type WorkbenchTarget,
 } from "@/types/domain";
 import type { SilanMotionState } from "@/ui/SilanLogo";
 
@@ -29,11 +33,14 @@ export function WorkspaceStage({
   effectiveSpaceId,
   activeSpace,
   turns,
+  sessionThreads,
   inFlight,
   isBusy,
   flowerState,
-  dark,
-  reducedTransparency,
+  isDesktop,
+  workbenchOpen,
+  folderTab,
+  workbenchTarget,
   knowledgeJump,
   rulingJump,
   commitJump,
@@ -46,6 +53,11 @@ export function WorkspaceStage({
   onSelectPersona,
   onSelectSpaceFromChin,
   onOpenSpaceStudio,
+  onReturnToSpaceHome,
+  onSelectSessionThread,
+  onSetWorkbenchOpen,
+  onSelectFolderTab,
+  onSelectWorkbenchTarget,
   onOpenAllSpaces,
   onOpenWorkbenchNote,
   onOpenWorkbenchFiles,
@@ -59,8 +71,6 @@ export function WorkspaceStage({
   onRecordRuling,
   onRecordMemory,
   onOpenSettings,
-  onToggleDark,
-  onToggleReducedTransparency,
   onNotify,
 }: {
   store: ReturnType<typeof useSilanStore>;
@@ -72,11 +82,14 @@ export function WorkspaceStage({
   effectiveSpaceId: string | null;
   activeSpace: SpaceItem | null;
   turns: ConversationTurn[];
+  sessionThreads: SessionThreadSummary[];
   inFlight: { prompt: string; speaker: Persona; spaceId: string | null; startedAtMs: number } | null;
   isBusy: boolean;
   flowerState: SilanMotionState;
-  dark: boolean;
-  reducedTransparency: boolean;
+  isDesktop: boolean;
+  workbenchOpen: boolean;
+  folderTab: FolderWorkbenchTab;
+  workbenchTarget: WorkbenchTarget;
   knowledgeJump: KnowledgeJump;
   rulingJump: { id: string; nonce: number } | null;
   commitJump: { id: string; nonce: number } | null;
@@ -89,6 +102,11 @@ export function WorkspaceStage({
   onSelectPersona: (p: Persona) => void;
   onSelectSpaceFromChin: (id: string | null) => void;
   onOpenSpaceStudio: (id: string) => void;
+  onReturnToSpaceHome: () => void;
+  onSelectSessionThread: (t: SessionThreadSummary) => void;
+  onSetWorkbenchOpen: (open: boolean) => void;
+  onSelectFolderTab: (tab: FolderWorkbenchTab) => void;
+  onSelectWorkbenchTarget: (target: WorkbenchTarget) => void;
   onOpenAllSpaces: () => void;
   onOpenWorkbenchNote: (spaceId: string, noteId?: string) => void;
   onOpenWorkbenchFiles: (spaceId: string) => void;
@@ -106,8 +124,6 @@ export function WorkspaceStage({
   onRecordRuling: (chosen: string, flipCondition: string, meta?: TurnSaveMeta) => Promise<boolean>;
   onRecordMemory: (quote: string, meta?: TurnSaveMeta) => Promise<boolean>;
   onOpenSettings: () => void;
-  onToggleDark: () => void;
-  onToggleReducedTransparency: (reduced: boolean) => void;
   onNotify: (msg: string) => void;
 }) {
   if (activeView === "now") {
@@ -165,63 +181,69 @@ export function WorkspaceStage({
     );
   }
 
-  if (activeView === "settings") {
-    return (
-      <SettingsWorkspace
-        dark={dark}
-        reducedTransparency={reducedTransparency}
-        daemonState={store.daemonState}
-        daemonError={store.daemonError}
-        daemonStatus={store.daemonStatus}
-        daemonVersion={store.daemonVersion}
-        authSession={store.authSession}
-        spaces={store.spaces}
-        privacyAudit={store.privacyAudit}
-        spendSummary={store.spendSummary}
-        providerOverview={store.providerOverview}
-        modelSettings={store.modelSettings}
-        sectionErrors={store.sectionErrors}
-        vaultKeys={store.vaultKeys}
-        pairedDevices={store.pairedDevices}
-        onSaveModelSettings={store.saveModelSettings}
-        onShredCompartment={store.shredCompartment}
-        onRefreshDaemon={store.refreshFromDaemon}
-        onLogout={store.logoutSession}
-        onToggleDark={onToggleDark}
-        onToggleReducedTransparency={onToggleReducedTransparency}
-        onNotify={onNotify}
-      />
-    );
-  }
-
   if (activeView === "space" && activeSpace) {
     const spaceCommits = store.commitments.filter((c) => c.spaceId === activeSpace.id);
     return (
       <SpaceWorkspace
         space={activeSpace}
+        spaces={store.activeSpaces}
         notes={store.notesBySpace[activeSpace.id] ?? []}
         deliberations={store.delibsBySpace[activeSpace.id] ?? []}
         commitments={spaceCommits}
         spaceBots={store.spaceBotsBySpace[activeSpace.id] ?? []}
         workstreams={store.workstreamsBySpace[activeSpace.id] ?? []}
         bots={store.bots}
-        rulingJump={rulingJump}
+        threads={sessionThreads}
+        turns={turns}
+        inFlight={inFlight}
+        isBusy={isBusy}
         persona={persona}
+        sessionKey={sessionKey}
+        focusTrigger={focusTrigger}
+        dismissOverlaySignal={dismissOverlaySignal}
+        draftRestore={draftRestore}
+        streamScrollRef={streamScrollRef}
+        isDesktop={isDesktop}
+        workbenchOpen={workbenchOpen}
+        workbenchTab={folderTab}
+        workbenchTarget={workbenchTarget}
+        effects={store.effects}
+        memories={store.memories}
+        spendSummary={store.spendSummary}
+        providerOverview={store.providerOverview}
+        sectionErrors={store.sectionErrors}
+        rulingJump={rulingJump}
+        onClearDraftRestore={onClearDraftRestore}
         onSelectPersona={onSelectPersona}
+        onSelectSpace={onSelectSpaceFromChin}
+        onReturnToSpaceHome={onReturnToSpaceHome}
+        onSelectThread={onSelectSessionThread}
+        onSetWorkbenchOpen={onSetWorkbenchOpen}
+        onSelectWorkbenchTab={onSelectFolderTab}
+        onSelectWorkbenchTarget={onSelectWorkbenchTarget}
         onCreateNote={store.createSpaceNote}
         onUpdateNoteBlocks={store.updateNoteBlocks}
         onDeleteNote={store.deleteSpaceNote}
-        onAddDeliberation={store.addDeliberation}
+        onUpdateMountedFolders={store.updateSpaceMountedFolders}
         onToggleCommitment={store.toggleCommitmentDone}
-        onOpenWorkbenchNote={(spId, noteId) => onOpenWorkbenchNote(spId, noteId)}
-        onOpenWorkbenchFiles={onOpenWorkbenchFiles}
-        onSubmitPrompt={(text) => onSendPrompt(text, [], { restoreFocus: true })}
+        onDecideEffect={store.decideEffect}
+        onSubmitPrompt={({ text, chips }) => onSendPrompt(text, chips, { restoreFocus: true })}
+        onSaveTurnToNote={onSaveTurnToNote}
+        onRecordRuling={onRecordRuling}
+        onRecordMemory={onRecordMemory}
+        onOpenSettings={onOpenSettings}
         onNotify={onNotify}
       />
     );
   }
 
   const activeNotes = effectiveSpaceId ? (store.notesBySpace[effectiveSpaceId] ?? []) : [];
+  const pendingEffect =
+    store.effects.find(
+      (e) =>
+        (e.state === "Proposed" || e.state === "Prepared") &&
+        (!effectiveSpaceId || !e.spaceId || e.spaceId === effectiveSpaceId),
+    ) ?? null;
 
   if (isFreshHome) {
     return (
@@ -274,9 +296,15 @@ export function WorkspaceStage({
         />
       </div>
 
-      {/* Tablet / Android Gesture-Bar Safe Composer Dock */}
       <div className="composer-dock bg-page">
-        <div className="mx-auto w-full max-w-[708px] px-4 md:px-6" style={{ viewTransitionName: "composer" }}>
+        <div className="mx-auto w-full max-w-[680px] px-4 md:px-6" style={{ viewTransitionName: "composer" }}>
+          <TuckedTray
+            pendingEffect={pendingEffect}
+            persona={persona}
+            onDecideEffect={store.decideEffect}
+            onResetPersona={() => onSelectPersona(MAIN_BRAIN_PERSONA)}
+            onNotify={onNotify}
+          />
           <PromptBar
             key={sessionKey}
             mode="docked"

@@ -1,392 +1,268 @@
-import { useEffect, useState } from "react";
-import {
-  ArrowUp,
-  CaretDown,
-  CaretRight,
-  Code,
-  Folder,
-  Plus,
-  Scales,
-  SidebarSimple,
-  Sparkle,
-} from "@/ui/icons";
-import type { DaemonSpaceBot, DaemonWorkstream } from "@/api/silanTypes";
+import { useCallback, useEffect, useMemo, useState, type RefObject } from "react";
+import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
+import { ArrowLeft } from "@/ui/icons";
+import type {
+  DaemonEffectSummary, DaemonSpaceBot, DaemonWorkstream, ProviderProbeOverview, SpendSummaryResponse,
+} from "@/api/silanTypes";
+import { ConversationStream } from "@/components/ConversationStream";
+import { PromptBar } from "@/components/PromptBar";
+import { TuckedTray } from "@/components/TuckedTray";
+import { FolderWorkbench } from "@/features/space/FolderWorkbench";
+import { SpaceHomeView, type FolderWorkbenchTab } from "@/features/space/SpaceHomeView";
 import { SpaceNoteView } from "@/features/space/SpaceNoteView";
-import { SpaceMandatePanel } from "@/features/space/SpacePanels";
-import { botRecordToPersona } from "@/hooks/storeDefaults";
-import { redactAllSecrets } from "@/lib/promptHelpers";
+import type { DaemonSectionErrors } from "@/hooks/daemonHydrate";
+import { OverlaySheet } from "@/ui/OverlaySheet";
 import {
   MAIN_BRAIN_PERSONA,
-  type ActionOutcome,
-  type BotRecord,
-  type NoteBlock,
-  type Persona,
-  type SpaceCommitment,
-  type SpaceDeliberation,
-  type SpaceItem,
-  type SpaceNote,
+  type ActionOutcome, type AttachedChip, type BotRecord, type ConversationTurn,
+  type NoteBlock, type Persona, type SessionThreadSummary, type SpaceCommitment,
+  type SpaceDeliberation, type SpaceItem, type SpaceNote, type TurnSaveMeta,
+  type WhiteBoxMemory, type WorkbenchTarget,
 } from "@/types/domain";
-import { cn } from "@/lib/cn";
 
-/**
- * Calm Flagship Space Studio (100% Real Wave A Data — Zero Mock Fixtures):
- * - Centered 740px editorial column:
- *   1. Quiet Header (monogram + Outfit/CJK H1 + real description)
- *   2. Liquid Glass Rimmed Embedded Composer (isolated per-space drafts + secret guard)
- *   3. Two-Slot Hairline Strip: 本地文件与目录 (opens Right Workbench Files) | 空间裁决与约定
- *   4. Craft-style Miniature Living Note Gallery (click opens in-place or Right Workbench!)
- */
-export function SpaceWorkspace({
-  space,
-  notes,
-  deliberations,
-  commitments,
-  spaceBots = [],
-  workstreams = [],
-  bots,
-  rulingJump = null,
-  persona,
-  onSelectPersona,
-  onCreateNote,
-  onUpdateNoteBlocks,
-  onDeleteNote,
-  onAddDeliberation,
-  onToggleCommitment,
-  onOpenWorkbenchNote,
-  onOpenWorkbenchFiles,
-  onSubmitPrompt,
-  onNotify,
-}: {
+export type SpaceWorkspaceProps = {
   space: SpaceItem;
+  spaces: SpaceItem[];
   notes: SpaceNote[];
   deliberations: SpaceDeliberation[];
   commitments: SpaceCommitment[];
   spaceBots?: DaemonSpaceBot[];
   workstreams?: DaemonWorkstream[];
   bots: BotRecord[];
-  rulingJump?: { id: string; nonce: number } | null;
+  threads: SessionThreadSummary[];
+  turns: ConversationTurn[];
+  inFlight: { prompt: string; speaker: Persona; spaceId: string | null; startedAtMs: number } | null;
+  isBusy: boolean;
   persona: Persona;
+  sessionKey: number;
+  focusTrigger: number;
+  dismissOverlaySignal?: number;
+  draftRestore?: { text: string; chips: AttachedChip[]; nonce: number } | null;
+  streamScrollRef: RefObject<HTMLDivElement | null>;
+  isDesktop: boolean;
+  workbenchOpen: boolean;
+  workbenchTab: FolderWorkbenchTab;
+  workbenchTarget: WorkbenchTarget;
+  effects: DaemonEffectSummary[];
+  memories: WhiteBoxMemory[];
+  spendSummary: SpendSummaryResponse | null;
+  providerOverview: ProviderProbeOverview | null;
+  sectionErrors: DaemonSectionErrors;
+  rulingJump?: { id: string; nonce: number } | null;
+  onClearDraftRestore?: () => void;
   onSelectPersona: (persona: Persona) => void;
+  onSelectSpace: (spaceId: string | null) => void;
+  onReturnToSpaceHome: () => void;
+  onSelectThread: (thread: SessionThreadSummary) => void;
+  onSetWorkbenchOpen: (open: boolean) => void;
+  onSelectWorkbenchTab: (tab: FolderWorkbenchTab) => void;
+  onSelectWorkbenchTarget: (target: WorkbenchTarget) => void;
   onCreateNote: (spaceId: string) => Promise<ActionOutcome<SpaceNote>>;
-  onUpdateNoteBlocks: (
-    spaceId: string,
-    noteId: string,
-    blocks: NoteBlock[],
-    expectedBaseRevision?: number,
-  ) => Promise<ActionOutcome<{ revision: number }>>;
+  onUpdateNoteBlocks: (spaceId: string, noteId: string, blocks: NoteBlock[], expectedBaseRevision?: number) => Promise<ActionOutcome<{ revision: number }>>;
   onDeleteNote?: (spaceId: string, noteId: string) => Promise<ActionOutcome>;
-  onAddDeliberation: (
-    spaceId: string,
-    input: { chosen: string; flipCondition: string },
-  ) => Promise<ActionOutcome>;
+  onUpdateMountedFolders: (spaceId: string, folders: string[]) => Promise<ActionOutcome>;
   onToggleCommitment: (id: string) => Promise<ActionOutcome>;
-  onOpenWorkbenchNote: (spaceId: string, noteId: string) => void;
-  onOpenWorkbenchFiles: (spaceId: string) => void;
-  onSubmitPrompt: (text: string) => Promise<boolean> | boolean | void;
+  onDecideEffect?: (effectId: string, action: "authorize" | "cancel") => Promise<ActionOutcome>;
+  onSubmitPrompt: (payload: { text: string; chips: AttachedChip[] }) => Promise<boolean> | boolean | void;
+  onSaveTurnToNote: (turn: Extract<ConversationTurn, { role: "agent" }>) => Promise<boolean>;
+  onRecordRuling: (chosen: string, flipCondition: string, meta?: TurnSaveMeta) => Promise<boolean>;
+  onRecordMemory: (quote: string, meta?: TurnSaveMeta) => Promise<boolean>;
+  onOpenSettings: () => void;
   onNotify: (msg: string) => void;
-}) {
+};
+
+/**
+ * Unified Space Workspace v3:
+ * Space Home <-> Editorial Conversation <-> Full-Width Note inside `react-resizable-panels` v4.
+ */
+export function SpaceWorkspace(p: SpaceWorkspaceProps) {
   const [openNoteId, setOpenNoteId] = useState<string | null>(null);
-  const [mandateOpen, setMandateOpen] = useState(false);
-  const [draftsBySpace, setDraftsBySpace] = useState<Record<string, string>>({});
+  const wbPanelRef = usePanelRef();
+  const spaceBots = p.spaceBots ?? [];
+  const workstreams = p.workstreams ?? [];
 
-  const draft = draftsBySpace[space.id] ?? "";
-  const setDraft = (next: string) => setDraftsBySpace((cur) => ({ ...cur, [space.id]: next }));
-
+  useEffect(() => { setOpenNoteId(null); }, [p.space.id]);
   useEffect(() => {
-    setOpenNoteId(null);
-    setMandateOpen(false);
-  }, [space.id]);
-
-  useEffect(() => {
-    if (rulingJump && rulingJump.nonce > 0) {
+    if (p.rulingJump && p.rulingJump.nonce > 0) {
       setOpenNoteId(null);
-      setMandateOpen(true);
+      p.onSelectWorkbenchTab("commitments");
+      p.onSetWorkbenchOpen(true);
     }
-  }, [rulingJump]);
+  }, [p.rulingJump, p.onSelectWorkbenchTab, p.onSetWorkbenchOpen]);
 
-  const openNote = openNoteId ? notes.find((n) => n.id === openNoteId) ?? null : null;
+  const openNote = openNoteId ? p.notes.find((n) => n.id === openNoteId) ?? null : null;
+  const inConversation = !openNote && (p.turns.length > 0 || Boolean(p.inFlight));
+  const pendingEffect = useMemo(
+    () => p.effects.find((e) => (e.state === "Proposed" || e.state === "Prepared") && (!e.spaceId || e.spaceId === p.space.id)) ?? null,
+    [p.effects, p.space.id],
+  );
+  const spaceThreads = useMemo(() => p.threads.filter((t) => t.spaceId === p.space.id), [p.threads, p.space.id]);
 
-  if (openNote) {
+  const handleOpenTab = useCallback(
+    (tab: FolderWorkbenchTab) => {
+      p.onSelectWorkbenchTab(tab);
+      if (tab === "files") p.onSelectWorkbenchTarget({ kind: "file", spaceId: p.space.id });
+      else if (tab === "notes") p.onSelectWorkbenchTarget({ kind: "document-index", spaceId: p.space.id, subMode: "notes" });
+      p.onSetWorkbenchOpen(true);
+    },
+    [p.onSelectWorkbenchTab, p.onSelectWorkbenchTarget, p.onSetWorkbenchOpen, p.space.id],
+  );
+
+  const handleCreateNote = useCallback(async () => {
+    const res = await p.onCreateNote(p.space.id);
+    if (!res.ok || !res.data) { p.onNotify(res.message); return; }
+    setOpenNoteId(res.data.id);
+  }, [p.onCreateNote, p.onNotify, p.space.id]);
+
+  const mainStage = openNote ? (
+    <SpaceNoteView
+      key={openNote.id}
+      spaceName={p.space.name}
+      note={openNote}
+      onSaveBlocks={(blocks, rev) => p.onUpdateNoteBlocks(p.space.id, openNote.id, blocks, rev)}
+      onDeleteNote={p.onDeleteNote ? () => p.onDeleteNote!(p.space.id, openNote.id) : undefined}
+      onBack={() => setOpenNoteId(null)}
+      onNotify={p.onNotify}
+    />
+  ) : inConversation ? (
+    <div className="flex min-h-0 flex-1 flex-col bg-page">
+      <div className="flex h-10 shrink-0 items-center border-b border-line-soft px-4 md:px-6">
+        <button type="button" onClick={p.onReturnToSpaceHome} className="inline-flex h-7 items-center gap-1.5 rounded-control px-2 text-ui text-ink-3 transition-colors hover:bg-hover hover:text-ink">
+          <ArrowLeft size={13.5} />
+          <span>返回 {p.space.name}</span>
+        </button>
+      </div>
+      <div ref={p.streamScrollRef} className="min-h-0 flex-1 overflow-y-auto">
+        <ConversationStream
+          turns={p.turns}
+          inFlight={p.inFlight}
+          scrollContainerRef={p.streamScrollRef}
+          onSaveToNote={p.onSaveTurnToNote}
+          onRecordRuling={p.onRecordRuling}
+          onRecordMemory={p.onRecordMemory}
+          onInspectCitations={(turnId) => {
+            p.onSelectWorkbenchTarget({ kind: "context", turnId });
+            p.onSelectWorkbenchTab("context");
+            p.onSetWorkbenchOpen(true);
+          }}
+          onOpenSettings={p.onOpenSettings}
+          onNotify={p.onNotify}
+        />
+      </div>
+      <div className="composer-dock bg-page">
+        <div className="mx-auto w-full max-w-[680px] px-4 md:px-6" style={{ viewTransitionName: "composer" }}>
+          <TuckedTray pendingEffect={pendingEffect} persona={p.persona} onDecideEffect={p.onDecideEffect} onResetPersona={() => p.onSelectPersona(MAIN_BRAIN_PERSONA)} onNotify={p.onNotify} />
+          <PromptBar
+            key={p.sessionKey}
+            mode="docked"
+            persona={p.persona}
+            spaces={p.spaces}
+            activeSpaceId={p.space.id}
+            activeSpaceNotes={p.notes}
+            bots={p.bots}
+            busy={p.isBusy}
+            focusTrigger={p.focusTrigger}
+            dismissOverlaySignal={p.dismissOverlaySignal}
+            draftRestore={p.draftRestore}
+            onClearDraftRestore={p.onClearDraftRestore}
+            onSelectPersona={p.onSelectPersona}
+            onSelectSpace={p.onSelectSpace}
+            onOpenDocuments={() => handleOpenTab("notes")}
+            onNotify={p.onNotify}
+            onSubmit={p.onSubmitPrompt}
+          />
+        </div>
+      </div>
+    </div>
+  ) : (
+    <SpaceHomeView
+      sessionKey={p.sessionKey}
+      space={p.space}
+      spaces={p.spaces}
+      notes={p.notes}
+      threads={spaceThreads}
+      commitments={p.commitments}
+      spaceBots={spaceBots}
+      bots={p.bots}
+      pendingEffect={pendingEffect}
+      persona={p.persona}
+      busy={p.isBusy}
+      focusTrigger={p.focusTrigger}
+      dismissOverlaySignal={p.dismissOverlaySignal}
+      draftRestore={p.draftRestore}
+      onClearDraftRestore={p.onClearDraftRestore}
+      onSelectPersona={p.onSelectPersona}
+      onSelectSpace={p.onSelectSpace}
+      onOpenWorkbenchTab={handleOpenTab}
+      onOpenNoteFullWidth={setOpenNoteId}
+      onOpenNoteInWorkbench={(noteId) => {
+        p.onSelectWorkbenchTarget({ kind: "note", spaceId: p.space.id, noteId });
+        p.onSelectWorkbenchTab("notes");
+        p.onSetWorkbenchOpen(true);
+      }}
+      onCreateNote={() => void handleCreateNote()}
+      onSelectThread={p.onSelectThread}
+      onDecideEffect={p.onDecideEffect}
+      onSubmitPrompt={p.onSubmitPrompt}
+      onNotify={p.onNotify}
+    />
+  );
+
+  const workbenchNode = (
+    <FolderWorkbench
+      open={p.workbenchOpen}
+      activeTab={p.workbenchTab}
+      target={p.workbenchTarget}
+      documentSpace={p.space}
+      contextSpace={p.space}
+      notes={p.notes}
+      commitments={p.commitments}
+      deliberations={p.deliberations}
+      spaceBots={spaceBots}
+      workstreams={workstreams}
+      persona={p.persona}
+      bots={p.bots}
+      inFlight={p.inFlight}
+      turns={p.turns}
+      memories={p.memories}
+      effects={p.effects}
+      spendSummary={p.spendSummary}
+      providerOverview={p.providerOverview}
+      sectionErrors={p.sectionErrors}
+      onSelectTab={handleOpenTab}
+      onSelectTarget={p.onSelectWorkbenchTarget}
+      onCreateNote={p.onCreateNote}
+      onUpdateNoteBlocks={p.onUpdateNoteBlocks}
+      onDeleteNote={p.onDeleteNote}
+      onUpdateMountedFolders={p.onUpdateMountedFolders}
+      onToggleCommitment={p.onToggleCommitment}
+      onDecideEffect={p.onDecideEffect}
+      onOpenSettings={p.onOpenSettings}
+      onClose={() => p.onSetWorkbenchOpen(false)}
+      onNotify={p.onNotify}
+    />
+  );
+
+  if (p.isDesktop && p.workbenchOpen) {
     return (
-      <SpaceNoteView
-        key={openNote.id}
-        spaceName={space.name}
-        note={openNote}
-        onSaveBlocks={(blocks, expectedBaseRevision) =>
-          onUpdateNoteBlocks(space.id, openNote.id, blocks, expectedBaseRevision)
-        }
-        onDeleteNote={onDeleteNote ? () => onDeleteNote(space.id, openNote.id) : undefined}
-        onBack={() => setOpenNoteId(null)}
-        onNotify={onNotify}
-      />
+      <Group orientation="horizontal" className="min-h-0 flex-1 overflow-hidden">
+        <Panel id="space-main" minSize="45%" className="flex min-h-0 min-w-0 flex-col">{mainStage}</Panel>
+        <Separator aria-label="调整右侧工作面宽度" onDoubleClick={() => wbPanelRef.current?.resize(372)} className="silan-resize-sep shrink-0" />
+        <Panel id="space-workbench" panelRef={wbPanelRef} defaultSize={372} minSize={296} maxSize={560} groupResizeBehavior="preserve-pixel-size" className="flex min-h-0 min-w-0 flex-col border-l border-line-soft">
+          {workbenchNode}
+        </Panel>
+      </Group>
     );
   }
 
-  const openCommitCount = commitments.filter((c) => !c.done).length;
-  const availablePersonas: Persona[] = [
-    MAIN_BRAIN_PERSONA,
-    ...bots
-      .filter((b) => !b.isMainBrain && b.lifecycleState !== "archived" && b.activeSpaceIds.includes(space.id))
-      .map(botRecordToPersona),
-  ];
-
-  const handleDraftChange = (val: string) => {
-    const { cleaned, redactedCount } = redactAllSecrets(val);
-    if (redactedCount > 0) {
-      setDraft(cleaned);
-      onNotify("已拦截明文凭据，请勿在对话输入框中粘贴密钥原文");
-      return;
-    }
-    setDraft(val);
-  };
-
-  const submitSpacePrompt = async () => {
-    if (!draft.trim()) return;
-    const { cleaned, redactedCount } = redactAllSecrets(draft);
-    if (redactedCount > 0) {
-      setDraft(cleaned);
-      onNotify("已拦截明文凭据，已自动替换为占位符");
-      return;
-    }
-    const pendingText = draft;
-    const accepted = await onSubmitPrompt(pendingText);
-    if (accepted === false) return;
-    setDraft("");
-  };
-
-  const handleCreateNote = async () => {
-    const res = await onCreateNote(space.id);
-    if (!res.ok || !res.data) {
-      onNotify(res.message);
-      return;
-    }
-    setOpenNoteId(res.data.id);
-  };
-
-  const cyclePersona = () => {
-    if (availablePersonas.length <= 1) return;
-    const idx = availablePersonas.findIndex((p) => p.id === persona.id);
-    onSelectPersona(availablePersonas[(idx + 1) % availablePersonas.length]);
-  };
-
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto bg-page">
-      <div
-        key={space.id}
-        className="anim-fade-up mx-auto w-full max-w-[740px] px-5 pt-7 pb-20 md:px-8 md:pt-10"
-      >
-        {/* 1. Quiet Editorial Header */}
-        <div className="mb-6 flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2.5">
-              <span className="flex size-6.5 shrink-0 items-center justify-center rounded-row bg-ink text-meta font-medium text-surface">
-                {space.isCode ? <Code size={13} /> : space.monogram}
-              </span>
-              <h1 className="truncate font-display text-display font-title tracking-display leading-display text-ink md:text-display-lg">
-                {space.name}
-              </h1>
-            </div>
-            {space.description && (
-              <p className="mt-1.5 text-ui text-ink-3">{space.description}</p>
-            )}
-          </div>
-        </div>
-
-        {/* 2. Liquid Glass Rimmed Embedded Space Composer */}
-        <div className="mb-5">
-          <div className="mat-glass-rim shadow-composer focus-within:shadow-composer-focus">
-            <div className="flex flex-col rounded-composer-inner bg-composer px-4 pt-3.5 pb-2.5">
-              <textarea
-                rows={2}
-                value={draft}
-                onChange={(e) => handleDraftChange(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    submitSpacePrompt();
-                  }
-                }}
-                placeholder={`在「${space.name}」里开启对话，输入 @Bot 自动挂载助手…`}
-                aria-label={`在 ${space.name} 中发问`}
-                className="composer-textarea min-h-[46px] w-full resize-none bg-transparent text-base leading-composer text-ink placeholder:text-ink-3 max-sm:text-subhead"
-              />
-
-              <div className="mt-1.5 flex items-center justify-between gap-2">
-                <div className="-ml-1.5 flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={cyclePersona}
-                    disabled={availablePersonas.length <= 1}
-                    title={availablePersonas.length > 1 ? "切换本空间已挂载视角" : "当前仅 Silan 主脑"}
-                    className="inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-meta font-medium text-ink-2 transition-colors enabled:hover:bg-hover enabled:hover:text-ink disabled:cursor-default"
-                  >
-                    {persona.blindReview ? (
-                      <span className="size-1.5 rounded-full bg-amber" />
-                    ) : (
-                      <Sparkle size={12.5} className="text-ink-3" />
-                    )}
-                    <span>{persona.name}</span>
-                    {availablePersonas.length > 1 && (
-                      <CaretDown size={11.5} className="text-ink-3" />
-                    )}
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  aria-label="发送"
-                  disabled={!draft.trim()}
-                  onClick={submitSpacePrompt}
-                  className={cn(
-                    "flex size-8 items-center justify-center rounded-full transition-[background-color,color,transform] duration-fast enabled:active:scale-[0.94]",
-                    draft.trim() ? "bg-ink text-surface shadow-send" : "bg-inset text-ink-3",
-                  )}
-                >
-                  <ArrowUp size={15} weight="bold" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* 3. Two-Slot Hairline Strip: Mounted Local Files (opens Right Workbench) | Rulings & Team */}
-        <div className="mb-7 grid overflow-hidden rounded-drawer border border-line bg-surface sm:grid-cols-2">
-          <button
-            type="button"
-            onClick={() => onOpenWorkbenchFiles(space.id)}
-            className="flex items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-hover"
-          >
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-ui font-medium text-ink">
-                <Folder size={14} className="text-ink-3" />
-                <span>本地文件与目录</span>
-              </div>
-              <div
-                className="mt-0.5 truncate text-meta text-ink-3"
-                title={space.mountedFolders.join(" · ") || undefined}
-              >
-                {space.mountedFolders.length > 0 ? (
-                  <span className="font-mono">
-                    {space.mountedFolders[0].split("/").filter(Boolean).slice(-2).join("/")}
-                  </span>
-                ) : (
-                  <span>未挂载目录 · 点击在右侧工作台配置</span>
-                )}
-              </div>
-            </div>
-            <SidebarSimple size={14.5} className="shrink-0 scale-x-[-1] text-ink-4" />
-          </button>
-
-          <button
-            type="button"
-            aria-expanded={mandateOpen}
-            onClick={() => setMandateOpen((v) => !v)}
-            className={cn(
-              "flex items-center justify-between gap-3 border-t border-line px-4 py-3.5 text-left transition-colors hover:bg-hover sm:border-t-0 sm:border-l",
-              mandateOpen && "bg-hover-2",
-            )}
-          >
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-ui font-medium text-ink">
-                <Scales size={14} className="text-ink-3" />
-                <span>空间裁决与约定</span>
-              </div>
-              <div className="mt-0.5 truncate text-meta text-ink-3 tabular-nums">
-                {deliberations.length} 条裁决 · {openCommitCount} 项承诺 · {spaceBots.length} 位 Bot
-              </div>
-            </div>
-            <CaretRight
-              size={14}
-              className={cn(
-                "shrink-0 text-ink-4 transition-transform duration-fast",
-                mandateOpen && "rotate-90 text-ink",
-              )}
-            />
-          </button>
-        </div>
-
-        {mandateOpen && (
-          <SpaceMandatePanel
-            deliberations={deliberations}
-            commitments={commitments}
-            spaceBots={spaceBots}
-            workstreams={workstreams}
-            rulingJump={rulingJump}
-            onAddDeliberation={async (chosen, flipCondition) => {
-              const res = await onAddDeliberation(space.id, { chosen, flipCondition });
-              onNotify(res.message);
-              return res;
-            }}
-            onToggleCommitment={(id) => {
-              void onToggleCommitment(id).then((res) => {
-                if (!res.ok) onNotify(res.message);
-              });
-            }}
-            onNotify={onNotify}
-            onClose={() => setMandateOpen(false)}
-          />
-        )}
-
-        {/* 4. Craft-Grade Miniature Living Document Gallery */}
-        <section>
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-meta font-medium tracking-caps text-ink-3">动态笔记</h2>
-            <button
-              type="button"
-              onClick={() => void handleCreateNote()}
-              className="inline-flex items-center gap-1 rounded-control px-1.5 py-0.5 text-meta text-ink-3 transition-colors hover:bg-hover hover:text-ink"
-            >
-              <Plus size={12.5} />
-              <span>新建</span>
-            </button>
-          </div>
-
-          {notes.length === 0 ? (
-            <div className="mat-card-dashed rounded-drawer px-5 py-8 text-center">
-              <p className="text-ui font-medium text-ink">这里还没有动态笔记</p>
-              <p className="mt-1 text-meta text-ink-3">
-                新建一篇动态笔记沉淀空间思路，或直接在上方对话流中把结论存为笔记。
-              </p>
-            </div>
-          ) : (
-            <div className="grid gap-3.5 sm:grid-cols-3">
-              {notes.map((note) => (
-                <div
-                  key={note.id}
-                  className="group/paper relative flex h-[158px] flex-col justify-between overflow-hidden rounded-drawer bg-surface p-4 text-left shadow-card transition-[box-shadow,transform] duration-fast hover:-translate-y-0.5 hover:shadow-raised"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setOpenNoteId(note.id)}
-                    className="min-h-0 flex-1 overflow-hidden text-left"
-                  >
-                    <div className="line-clamp-1 text-base font-medium text-ink">
-                      {note.title}
-                    </div>
-                    <p className="mt-2 line-clamp-3 text-ui leading-composer text-ink-3">
-                      {note.blocks[0]?.body ?? note.summary}
-                    </p>
-                  </button>
-
-                  <div className="mt-2 flex items-center justify-between text-meta text-ink-3 tabular-nums">
-                    <span className="font-mono">v{note.revision} · {note.updatedAt}</span>
-                    <button
-                      type="button"
-                      title="在右侧工作台打开"
-                      aria-label={`在右侧工作台打开 ${note.title}`}
-                      onClick={() => onOpenWorkbenchNote(space.id, note.id)}
-                      className="rounded-control p-1 text-ink-3 opacity-80 transition-colors hover:bg-hover hover:text-ink"
-                    >
-                      <SidebarSimple size={13} className="scale-x-[-1]" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      {mainStage}
+      {!p.isDesktop && (
+        <OverlaySheet open={p.workbenchOpen} side="right" label="右侧工作面" className="w-[356px] max-w-[90vw]" onClose={() => p.onSetWorkbenchOpen(false)}>
+          <div className="mat-sheet h-full overflow-hidden rounded-sheet">{workbenchNode}</div>
+        </OverlaySheet>
+      )}
     </div>
   );
 }

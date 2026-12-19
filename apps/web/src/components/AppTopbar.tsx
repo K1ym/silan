@@ -15,8 +15,7 @@ const IS_MAC =
 const VIEW_TITLES: Partial<Record<ActiveAppView, string>> = {
   now: "此刻",
   knowledge: "知识",
-  bots: "Bot",
-  settings: "设置",
+  bots: "协作者",
 };
 
 export const AppTopbar = memo(function AppTopbar({

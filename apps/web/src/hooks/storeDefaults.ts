@@ -44,22 +44,29 @@ export function readInitialQuery(): {
   compare: boolean;
   onboarding: boolean;
   cmdk: boolean;
+  settingsOpen: boolean;
 } {
   if (typeof window === "undefined") {
-    return { view: "home", spaceId: null, compare: false, onboarding: false, cmdk: false };
+    return { view: "home", spaceId: null, compare: false, onboarding: false, cmdk: false, settingsOpen: false };
   }
   const raw = window.location.search || window.location.hash.replace(/^#/, "?");
   const params = new URLSearchParams(raw);
   const rawView = params.get("view");
-  const validViews: ActiveAppView[] = ["home", "space", "now", "knowledge", "bots", "settings"];
-  const view = validViews.includes(rawView as ActiveAppView) ? (rawView as ActiveAppView) : "home";
   const rawSpace = params.get("space")?.trim() || null;
+  const settingsOpen = rawView === "settings";
+  const validViews: ActiveAppView[] = ["home", "space", "now", "knowledge", "bots"];
+  const view: ActiveAppView = settingsOpen
+    ? (rawSpace ? "space" : "home")
+    : validViews.includes(rawView as ActiveAppView)
+      ? (rawView as ActiveAppView)
+      : "home";
   return {
     view,
     spaceId: rawSpace,
     compare: params.get("compare") === "1",
     onboarding: params.get("onboarding") === "1",
     cmdk: params.get("cmdk") === "1",
+    settingsOpen,
   };
 }
 

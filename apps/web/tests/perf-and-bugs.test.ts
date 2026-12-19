@@ -44,7 +44,8 @@ const {
   selectSpacesToWarm,
 } = await import("../src/hooks/daemonSlices.ts");
 const { hydrateFromDaemon } = await import("../src/hooks/daemonHydrate.ts");
-const { resolveMemoryJumpTarget, scrubStaleSpaceFromUrl } = await import("../src/hooks/storeDefaults.ts");
+const { readInitialQuery, resolveMemoryJumpTarget, scrubStaleSpaceFromUrl } = await import("../src/hooks/storeDefaults.ts");
+const { translateModelError } = await import("../src/lib/modelErrorTranslator.ts");
 const { consumeSseStream, SilanDaemonClient } = await import("../src/api/silanClient.ts");
 const { useStreamStore } = await import("../src/stores/useStreamStore.ts");
 const { useUiStore } = await import("../src/stores/useUiStore.ts");
@@ -373,10 +374,13 @@ test("B-5, B-6, B-7 & NB-1..5: LOC ratchets (wsQueryPatcher <= 100, daemonIncrem
   assert.match(docSrc, /mountedKeyRef/, "DocumentSurface must reset dirPath on mountedFolders change (B-6)");
   assert.match(docSrc, /fileReqSeqRef\.current \+= 1/, "DocumentSurface must invalidate in-flight file preview requests (B-6)");
 
-  const wbSrc = fs.readFileSync(path.join(srcRoot, "components/workbench/WorkbenchHost.tsx"), "utf8");
-  const earlyReturnPos = wbSrc.indexOf("if (!open) return null;");
-  const sheetInnerPos = wbSrc.indexOf("const sheetInner =");
-  assert.ok(earlyReturnPos > 0 && earlyReturnPos < sheetInnerPos, "WorkbenchHost must return null before building sheetInner (NB-1)");
+  const wbSrc = fs.readFileSync(path.join(srcRoot, "features/space/FolderWorkbench.tsx"), "utf8");
+  const earlyReturnPos = wbSrc.indexOf("if (!props.open) return null;");
+  const innerPos = wbSrc.indexOf("function FolderWorkbenchInner");
+  assert.ok(earlyReturnPos > 0 && earlyReturnPos < innerPos, "FolderWorkbench must return null before building inner JSX (NB-1)");
+  const spaceWsSrc = fs.readFileSync(path.join(srcRoot, "features/space/SpaceWorkspace.tsx"), "utf8");
+  assert.match(spaceWsSrc, /from\s+["']react-resizable-panels["']/, "SpaceWorkspace must use react-resizable-panels v4");
+  assert.doesNotMatch(spaceWsSrc, /transition-\[width\]/);
 
   const mdSrc = fs.readFileSync(path.join(srcRoot, "components/workbench/MarkdownPreview.tsx"), "utf8");
   assert.doesNotMatch(mdSrc, /行代码/, "MarkdownPreview must stay domain-neutral (NB-5)");
@@ -1036,4 +1040,79 @@ test("FE1-NB2 & FE1-NB4: scrubStaleSpaceFromUrl removes stale ?space= & consumeS
   assert.equal(streamCancelled, true, "aborting signal must cancel SSE ReadableStream reader");
   assert.deepEqual(events, [{ type: "text_delta", delta: "first" }]);
   assert.ok(controllerRef !== null);
+});
+
+test("Phase2A: modelErrorTranslator <= 85 LOC, error translations, ?view=settings modal mapping & structural invariants", () => {
+  const errLines = fs.readFileSync(path.join(srcRoot, "lib/modelErrorTranslator.ts"), "utf8").split("\n").length;
+  assert.ok(errLines <= 85, `modelErrorTranslator.ts must stay <= 85 LOC, got ${errLines}`);
+
+  const e401 = translateModelError({ status: 401, message: "Unauthorized" });
+  assert.equal(e401.code, "401");
+  assert.equal(e401.retryable, false);
+  assert.match(e401.message, /密钥无效或已过期/);
+
+  const e402 = translateModelError({ status: 402, message: "insufficient_quota" });
+  assert.equal(e402.code, "402");
+  assert.equal(e402.retryable, false);
+  assert.match(e402.message, /余额|额度/);
+
+  const e429 = translateModelError({ status: 429, message: "rate_limit" });
+  assert.equal(e429.code, "429");
+  assert.equal(e429.retryable, true);
+  assert.match(e429.message, /限流/);
+
+  const eConn = translateModelError(new Error("connect ECONNREFUSED 127.0.0.1:11434"));
+  assert.equal(eConn.code, "ECONNREFUSED");
+  assert.equal(eConn.retryable, true);
+  assert.match(eConn.message, /无法连接服务地址/);
+
+  const eTime = translateModelError({ name: "AbortError", message: "Request timed out" });
+  assert.equal(eTime.code, "TIMEOUT");
+  assert.equal(eTime.retryable, true);
+  assert.match(eTime.message, /超时/);
+
+  const eCol = translateModelError({ status: 400, message: "BuiltinProviderCollision: openai" });
+  assert.equal(eCol.code, "BUILTIN_COLLISION");
+  assert.equal(eCol.retryable, false);
+
+  const eFallback = translateModelError(new Error("Unexpected upstream error\nstack line 2"));
+  assert.equal(eFallback.code, "UNKNOWN");
+  assert.doesNotMatch(eFallback.message, /stack line 2/);
+
+  // Legacy ?view=settings maps cleanly to settingsModalOpen over active canvas (NB-2)
+  const origWin = globalThis.window;
+  try {
+    (globalThis as { window?: unknown }).window = { location: { search: "?view=settings", hash: "" } };
+    const q1 = readInitialQuery();
+    assert.equal(q1.settingsOpen, true);
+    assert.equal(q1.view, "home");
+
+    (globalThis as { window?: unknown }).window = { location: { search: "?view=settings&space=sp-42", hash: "" } };
+    const q2 = readInitialQuery();
+    assert.equal(q2.settingsOpen, true);
+    assert.equal(q2.view, "space");
+    assert.equal(q2.spaceId, "sp-42");
+  } finally {
+    (globalThis as { window?: unknown }).window = origWin;
+  }
+
+  // Structural checks: Base UI overlays, cmdk palette, Sidebar hover prefetch, zero raw HTTP route copy in settings
+  const modalSrc = fs.readFileSync(path.join(srcRoot, "ui/OverlayModal.tsx"), "utf8");
+  const sheetSrc = fs.readFileSync(path.join(srcRoot, "ui/OverlaySheet.tsx"), "utf8");
+  assert.match(modalSrc, /@base-ui\/react\/dialog/);
+  assert.match(sheetSrc, /@base-ui\/react\/drawer/);
+
+  const cmdkSrc = fs.readFileSync(path.join(srcRoot, "components/CommandPalette.tsx"), "utf8");
+  assert.match(cmdkSrc, /from\s+["']cmdk["']/);
+
+  const sideSrc = fs.readFileSync(path.join(srcRoot, "components/Sidebar.tsx"), "utf8");
+  assert.match(sideSrc, /onPointerEnter.*onPrefetchSpace/);
+
+  const privModalsSrc = fs.readFileSync(path.join(srcRoot, "features/settings/PrivacyModals.tsx"), "utf8");
+  assert.doesNotMatch(privModalsSrc, /DELETE\s+\/api\/auth\/session|POST\s+\/api\//, "no raw HTTP route paths in user copy (NB-3)");
+  assert.match(privModalsSrc, /<OverlayModal\b/, "nested dialogs must compose child OverlayModal (NB-1)");
+
+  const backupSrc = fs.readFileSync(path.join(srcRoot, "features/settings/BackupDownloadSection.tsx"), "utf8");
+  assert.match(backupSrc, /activeLegalHolds\s*>\s*0/, "must enforce activeLegalHolds freeze protection");
+  assert.match(backupSrc, /<OverlayModal\b/, "forget confirm must compose child OverlayModal (NB-1)");
 });
