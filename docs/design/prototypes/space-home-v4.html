@@ -1,0 +1,3469 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Silan v0.4 · 空间主页交互原型</title>
+  <style>
+    /* Local font-face declarations with graceful system fallbacks (zero network calls) */
+    @font-face {
+      font-family: "Outfit";
+      src: local("Outfit"), local("Outfit Regular");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Outfit";
+      src: local("Outfit Medium"), local("Outfit");
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "IBM Plex Mono";
+      src: local("IBM Plex Mono"), local("IBM Plex Mono Regular");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      --font-display: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+      --page: #ffffff;
+      --canvas: #fbfbfb;
+      --surface: #ffffff;
+      --composer: #ffffff;
+      --inset: #f4f4f6;
+      --field: #f5f5f6;
+      --hover: rgba(17, 17, 19, 0.042);
+      --hover-2: rgba(17, 17, 19, 0.074);
+
+      --ink: #111113;
+      --ink-2: #4a4a50;
+      --ink-3: #616169;
+      --ink-4: #767680;
+
+      --line: #e9e9ee;
+      --line-strong: #d6d6de;
+      --line-soft: #f1f1f5;
+
+      /* Single signature brand color: Forget-Me-Not Cobalt */
+      --accent: #2f5fa8;
+      --accent-ink: #254c88;
+      --accent-tint: rgba(47, 95, 168, 0.085);
+      --accent-line: rgba(47, 95, 168, 0.34);
+
+      /* Restrained mineral status hues */
+      --ochre: #c8963e;
+      --ochre-ink: #745002;
+      --ochre-tint: rgba(200, 150, 62, 0.11);
+      --ochre-line: rgba(200, 150, 62, 0.36);
+
+      --moss: #437746;
+      --moss-tint: rgba(67, 119, 70, 0.10);
+
+      --brick: #ab4235;
+      --brick-tint: rgba(171, 66, 53, 0.09);
+      --brick-line: rgba(171, 66, 53, 0.28);
+
+      --card-subtle: #fcfcfd;
+      --glass-fill: rgba(255, 255, 255, 0.88);
+      --glass-rim-idle: linear-gradient(145deg, rgba(47, 95, 168, 0.20) 0%, rgba(17, 17, 19, 0.08) 48%, rgba(47, 95, 168, 0.14) 100%);
+      --glass-rim-focus: linear-gradient(145deg, rgba(47, 95, 168, 0.42) 0%, rgba(47, 95, 168, 0.22) 50%, rgba(47, 95, 168, 0.30) 100%);
+      --scrim: rgba(17, 17, 19, 0.24);
+
+      --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.94), 0 0 0 1px var(--line), 0 1px 2px rgba(17, 17, 19, 0.03);
+      --shadow-card-hover: inset 0 1px 0 rgba(255, 255, 255, 0.98), 0 0 0 1px var(--line-strong), 0 6px 18px -4px rgba(17, 17, 19, 0.07);
+      --shadow-composer: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 2px 8px rgba(17, 17, 19, 0.036), 0 14px 32px -10px rgba(47, 95, 168, 0.09);
+      --shadow-composer-focus: inset 0 1px 0 #ffffff, 0 6px 20px -2px rgba(47, 95, 168, 0.11), 0 18px 40px -10px rgba(17, 17, 19, 0.07);
+      --shadow-popover: 0 0 0 1px var(--line-strong), 0 14px 36px -8px rgba(17, 17, 19, 0.13);
+
+      --r-badge: 4px;
+      --r-control: 6px;
+      --r-row: 8px;
+      --r-popover: 10px;
+      --r-card: 12px;
+      --r-composer: 20px;
+
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --dur-fast: 150ms;
+      --dur-base: 200ms;
+    }
+
+    html.dark {
+      color-scheme: dark;
+      --page: #0e0e0f;
+      --canvas: #121214;
+      --surface: #18181b;
+      --composer: #1a1a1e;
+      --inset: #151519;
+      --field: #202025;
+      --hover: rgba(255, 255, 255, 0.055);
+      --hover-2: rgba(255, 255, 255, 0.095);
+
+      --ink: #f4f4f5;
+      --ink-2: #b0b0ba;
+      --ink-3: #8f8f9a;
+      --ink-4: #767682;
+
+      --line: rgba(255, 255, 255, 0.085);
+      --line-strong: rgba(255, 255, 255, 0.16);
+      --line-soft: rgba(255, 255, 255, 0.05);
+
+      --accent: #76b4fa;
+      --accent-ink: #93c5fd;
+      --accent-tint: rgba(118, 180, 250, 0.13);
+      --accent-line: rgba(118, 180, 250, 0.36);
+
+      --ochre: #e2b66d;
+      --ochre-ink: #e2b66d;
+      --ochre-tint: rgba(226, 182, 109, 0.12);
+      --ochre-line: rgba(226, 182, 109, 0.32);
+
+      --moss: #72b676;
+      --moss-tint: rgba(114, 182, 118, 0.13);
+
+      --brick: #df7a6e;
+      --brick-tint: rgba(223, 122, 110, 0.12);
+      --brick-line: rgba(223, 122, 110, 0.30);
+
+      --card-subtle: #141417;
+      --glass-fill: rgba(24, 24, 27, 0.90);
+      --glass-rim-idle: linear-gradient(145deg, rgba(118, 180, 250, 0.25) 0%, rgba(255, 255, 255, 0.09) 48%, rgba(118, 180, 250, 0.15) 100%);
+      --glass-rim-focus: linear-gradient(145deg, rgba(118, 180, 250, 0.45) 0%, rgba(255, 255, 255, 0.16) 50%, rgba(118, 180, 250, 0.28) 100%);
+      --scrim: rgba(0, 0, 0, 0.52);
+
+      --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1px var(--line), 0 2px 8px rgba(0, 0, 0, 0.24);
+      --shadow-card-hover: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 0 0 1px var(--line-strong), 0 8px 22px rgba(0, 0, 0, 0.42);
+      --shadow-composer: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 6px 24px rgba(0, 0, 0, 0.44);
+      --shadow-composer-focus: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 10px 32px rgba(0, 0, 0, 0.54);
+      --shadow-popover: 0 0 0 1px var(--line-strong), 0 16px 40px rgba(0, 0, 0, 0.56);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow-x: hidden;
+      background: var(--page);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.56;
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+    }
+
+    button, input, textarea {
+      font-family: inherit;
+      color: inherit;
+    }
+
+    button {
+      border: 0;
+      background: none;
+      padding: 0;
+      cursor: pointer;
+    }
+
+    button:focus-visible, textarea:focus-visible, input:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 2px;
+    }
+
+    .mono, code, kbd {
+      font-family: var(--font-mono);
+      font-weight: 400 !important;
+    }
+
+    /* ── Prototype Review Strip (Quiet top bar for interactive evaluation) ── */
+    .proto-bar {
+      height: 40px;
+      background: var(--canvas);
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 0 14px;
+      flex-shrink: 0;
+      z-index: 40;
+    }
+
+    .proto-left, .proto-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .proto-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-3);
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .seg {
+      display: inline-flex;
+      align-items: center;
+      background: var(--inset);
+      border: 1px solid var(--line-soft);
+      border-radius: 7px;
+      padding: 2px;
+      gap: 1px;
+      min-width: 0;
+    }
+
+    .seg-btn {
+      height: 24px;
+      padding: 0 9px;
+      border-radius: 5px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-3);
+      white-space: nowrap;
+      transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+    }
+
+    .seg-btn:hover {
+      color: var(--ink);
+    }
+
+    .seg-btn.active {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 1px 2px rgba(17, 17, 19, 0.08), 0 0 0 1px var(--line);
+    }
+
+    html.dark .seg-btn.active {
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px var(--line-strong);
+    }
+
+    /* ── Outer Shell & Mobile Simulation Frame ── */
+    .stage-root {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      width: 100%;
+      overflow: hidden;
+    }
+
+    .viewport-host {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      justify-content: center;
+      align-items: stretch;
+      background: var(--page);
+      overflow: hidden;
+    }
+
+    .viewport-host.frame-mobile {
+      background: var(--inset);
+      padding: 16px 0;
+    }
+
+    .app-shell {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      background: var(--page);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .viewport-host.frame-mobile .app-shell {
+      width: 390px;
+      max-width: 100%;
+      height: 100%;
+      max-height: 844px;
+      border-radius: 24px;
+      border: 1px solid var(--line-strong);
+      box-shadow: 0 24px 60px -16px rgba(17, 17, 19, 0.18);
+    }
+
+    /* ── Left Sidebar ── */
+    .sidebar {
+      width: 236px;
+      flex-shrink: 0;
+      background: var(--canvas);
+      border-right: 1px solid var(--line-soft);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      z-index: 20;
+    }
+
+    .sidebar-head {
+      height: 52px;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    .brand-lockup {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      text-decoration: none;
+    }
+
+    .brand-wordmark {
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 400;
+      letter-spacing: 0;
+      color: var(--ink);
+    }
+
+    .sidebar-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .nav-group {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .nav-section-title {
+      padding: 0 10px 4px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-4);
+      letter-spacing: 0.02em;
+    }
+
+    .nav-item {
+      height: 33px;
+      padding: 0 10px;
+      border-radius: var(--r-row);
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      color: var(--ink-2);
+      text-align: left;
+      width: 100%;
+      min-width: 0;
+      transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+    }
+
+    .nav-item:hover {
+      background: var(--hover);
+      color: var(--ink);
+    }
+
+    .nav-item.active {
+      background: var(--hover-2);
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .nav-item .nav-label {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .nav-dot-amber {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ochre);
+      flex-shrink: 0;
+    }
+
+    .space-mono-badge {
+      width: 19px;
+      height: 19px;
+      border-radius: 5px;
+      background: var(--inset);
+      border: 1px solid var(--line);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-2);
+      flex-shrink: 0;
+    }
+
+    .nav-item.active .space-mono-badge {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: var(--page);
+    }
+
+    .space-sub-list {
+      margin: 2px 0 4px 19px;
+      padding-left: 10px;
+      border-left: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .space-sub-item {
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--ink-3);
+      text-align: left;
+      width: 100%;
+      min-width: 0;
+    }
+
+    .space-sub-item:hover {
+      background: var(--hover);
+      color: var(--ink);
+    }
+
+    .space-sub-item span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .sidebar-foot {
+      border-top: 1px solid var(--line-soft);
+      padding: 10px;
+      flex-shrink: 0;
+    }
+
+    /* ── Main Stage ── */
+    .main-stage {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      background: var(--page);
+      overflow: hidden;
+    }
+
+    .topbar {
+      height: 52px;
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
+      border-bottom: 1px solid transparent;
+      background: var(--page);
+      z-index: 10;
+    }
+
+    .topbar.bordered {
+      border-bottom-color: var(--line-soft);
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .icon-btn {
+      height: 30px;
+      min-width: 30px;
+      padding: 0 8px;
+      border-radius: var(--r-control);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+
+    .icon-btn:hover {
+      background: var(--hover);
+      color: var(--ink);
+    }
+
+    .icon-btn.active {
+      background: var(--accent-tint);
+      color: var(--accent-ink);
+    }
+
+    .mobile-menu-btn {
+      display: none;
+    }
+
+    /* ── Workspace Body (Main Column + Optional Right Folder Drawer) ── */
+    .workspace-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .main-column {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .scroll-canvas {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      position: relative;
+    }
+
+    /* Subtle Canon C-B Quarter Forget-Me-Not anchored bottom-right on quiet surfaces */
+    .corner-anchor {
+      position: absolute;
+      right: 18px;
+      bottom: 14px;
+      pointer-events: none;
+      opacity: 0.15;
+      transition: opacity var(--dur-base) var(--ease-out);
+      z-index: 0;
+    }
+
+    .corner-anchor.calm-empty {
+      opacity: 0.36;
+    }
+
+    .editorial-wrap {
+      width: 100%;
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 22px 28px 56px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .editorial-wrap.empty-space {
+      padding-top: 64px;
+      padding-bottom: 84px;
+    }
+
+    /* ── Mode A: Quiet Space Header & Honest Scent Line ── */
+    .space-header {
+      margin-bottom: 24px;
+    }
+
+    .space-title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .space-h1 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 27px;
+      font-weight: 500;
+      line-height: 1.24;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .space-sub {
+      margin: 5px 0 0;
+      font-size: 13.5px;
+      color: var(--ink-3);
+    }
+
+    /* Honest Scent Line: ONLY renders facts that actually exist */
+    .scent-line {
+      margin-top: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .scent-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 25px;
+      padding: 0 8px;
+      border-radius: var(--r-badge);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 12px;
+      color: var(--ink-2);
+      transition: border-color var(--dur-fast), background var(--dur-fast), color var(--dur-fast);
+    }
+
+    .scent-pill:hover {
+      border-color: var(--line-strong);
+      background: var(--hover);
+      color: var(--ink);
+    }
+
+    .scent-pill.warn {
+      border-color: var(--ochre-line);
+      background: var(--ochre-tint);
+      color: var(--ochre-ink);
+    }
+
+    .scent-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ochre);
+    }
+
+    /* ── Liquid Glass Rimmed Composer ── */
+    .composer-wrap {
+      position: relative;
+      margin-bottom: 22px;
+    }
+
+    .composer-rim {
+      padding: 1.5px;
+      border-radius: var(--r-composer);
+      background: var(--glass-rim-idle);
+      box-shadow: var(--shadow-composer);
+      transition: background var(--dur-base) ease, box-shadow var(--dur-base) ease;
+    }
+
+    .composer-rim:focus-within {
+      background: var(--glass-rim-focus);
+      box-shadow: var(--shadow-composer-focus);
+    }
+
+    .composer-inner {
+      background: var(--composer);
+      border-radius: calc(var(--r-composer) - 1.5px);
+      padding: 13px 15px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .composer-textarea {
+      width: 100%;
+      min-height: 46px;
+      max-height: 150px;
+      resize: none;
+      border: 0;
+      background: transparent;
+      font-size: 14.5px;
+      line-height: 1.58;
+      color: var(--ink);
+      outline: none;
+    }
+
+    .composer-textarea::placeholder {
+      color: var(--ink-4);
+    }
+
+    .composer-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .composer-tools-left {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      margin-left: -4px;
+      flex-wrap: wrap;
+    }
+
+    .tool-chip {
+      height: 28px;
+      padding: 0 8px;
+      border-radius: var(--r-control);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-3);
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+
+    .tool-chip:hover, .tool-chip.active {
+      background: var(--hover);
+      color: var(--ink);
+    }
+
+    .send-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--inset);
+      color: var(--ink-4);
+      transition: background var(--dur-fast), color var(--dur-fast), transform var(--dur-fast);
+      flex-shrink: 0;
+    }
+
+    .send-btn.ready {
+      background: var(--ink);
+      color: var(--page);
+    }
+
+    .send-btn.ready:active {
+      transform: scale(0.94);
+    }
+
+    /* ── Composer Popover (@ Mentions / / Playbooks) ── */
+    .composer-popover {
+      position: absolute;
+      left: 0;
+      bottom: calc(100% + 8px);
+      width: min(340px, 100%);
+      background: var(--glass-fill);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-radius: var(--r-popover);
+      box-shadow: var(--shadow-popover);
+      padding: 6px;
+      z-index: 30;
+      display: none;
+    }
+
+    .composer-popover.below {
+      bottom: auto;
+      top: calc(100% + 8px);
+    }
+
+    .composer-popover.open {
+      display: block;
+      animation: popIn 140ms var(--ease-out);
+    }
+
+    @keyframes popIn {
+      from { opacity: 0; transform: translateY(4px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .pop-head {
+      padding: 5px 8px 4px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-4);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .pop-item {
+      width: 100%;
+      padding: 7px 8px;
+      border-radius: 7px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      text-align: left;
+      transition: background var(--dur-fast);
+    }
+
+    .pop-item:hover {
+      background: var(--hover);
+    }
+
+    .pop-item-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .pop-item-desc {
+      font-size: 11.5px;
+      color: var(--ink-3);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* ── Mode A: Conversations List (Clean hairline rows, zero card clutter) ── */
+    .section-block {
+      margin-top: 26px;
+    }
+
+    .section-block.compact {
+      margin-top: 14px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+
+    .section-title {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-3);
+      letter-spacing: 0.015em;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .text-action {
+      font-size: 12px;
+      color: var(--ink-3);
+      padding: 3px 7px;
+      border-radius: var(--r-control);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+
+    .text-action:hover {
+      background: var(--hover);
+      color: var(--ink);
+    }
+
+    .thread-list {
+      border-top: 1px solid var(--line-soft);
+    }
+
+    .thread-row {
+      width: 100%;
+      padding: 11px 6px;
+      border-bottom: 1px solid var(--line-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      text-align: left;
+      border-radius: 0;
+      transition: background var(--dur-fast);
+    }
+
+    .thread-row:hover {
+      background: var(--hover);
+    }
+
+    .thread-main {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .thread-title {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .thread-title-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .thread-excerpt {
+      margin-top: 2px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .thread-meta {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--ink-4);
+    }
+
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border-radius: var(--r-badge);
+      font-size: 11px;
+      font-weight: 500;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink-2);
+      white-space: nowrap;
+    }
+
+    .status-chip.waiting {
+      border-color: var(--ochre-line);
+      background: var(--ochre-tint);
+      color: var(--ochre-ink);
+    }
+
+    .status-chip.working {
+      border-color: var(--accent-line);
+      background: var(--accent-tint);
+      color: var(--accent-ink);
+    }
+
+    .status-chip.done {
+      border-color: transparent;
+      background: var(--moss-tint);
+      color: var(--moss);
+    }
+
+    /* ── Pending Approval Inline Strip (Only shown when a real 待确认 exists) ── */
+    .approval-card {
+      border: 1px solid var(--ochre-line);
+      background: var(--surface);
+      border-radius: var(--r-card);
+      padding: 13px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .approval-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .approval-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ochre-ink);
+    }
+
+    .approval-title {
+      margin-top: 3px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .approval-detail {
+      font-size: 12.5px;
+      color: var(--ink-3);
+      line-height: 1.5;
+    }
+
+    .approval-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      height: 30px;
+      padding: 0 11px;
+      border-radius: var(--r-control);
+      font-size: 12.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
+      white-space: nowrap;
+    }
+
+    .btn-ghost {
+      color: var(--ink-2);
+      border: 1px solid var(--line);
+      background: var(--surface);
+    }
+
+    .btn-ghost:hover {
+      background: var(--hover);
+      border-color: var(--line-strong);
+      color: var(--ink);
+    }
+
+    .btn-primary {
+      background: var(--ink);
+      color: var(--page);
+    }
+
+    .btn-primary:hover {
+      opacity: 0.9;
+    }
+
+    .receipt-line {
+      padding: 8px 12px;
+      border-radius: var(--r-row);
+      border: 1px solid var(--line-soft);
+      background: var(--card-subtle);
+      font-size: 12px;
+      color: var(--ink-3);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* ── Dynamic Notes Editorial Grid ── */
+    .notes-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .notes-grid.two-col {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .note-card {
+      background: var(--surface);
+      border-radius: var(--r-card);
+      box-shadow: var(--shadow-card);
+      padding: 14px 15px 12px;
+      min-height: 142px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      text-align: left;
+      transition: transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+      position: relative;
+    }
+
+    .note-card:hover {
+      transform: translateY(-1.5px);
+      box-shadow: var(--shadow-card-hover);
+    }
+
+    .note-card-title {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink);
+      line-height: 1.4;
+      display: -webkit-box;
+      -webkit-line-clamp: 1;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .note-card-body {
+      margin-top: 7px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+      line-height: 1.56;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .note-card-foot {
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--ink-4);
+    }
+
+    .margin-tick {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--accent-ink);
+    }
+
+    /* ── Compact File Chips & Commitments / Collaborators Rows ── */
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .file-chip {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--r-control);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--ink-2);
+      transition: background var(--dur-fast), border-color var(--dur-fast);
+      max-width: 100%;
+    }
+
+    .file-chip:hover {
+      background: var(--hover);
+      border-color: var(--line-strong);
+      color: var(--ink);
+    }
+
+    .file-chip span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .split-two {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    .plain-list {
+      border-top: 1px solid var(--line-soft);
+    }
+
+    .commit-row {
+      padding: 9px 2px;
+      border-bottom: 1px solid var(--line-soft);
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      font-size: 13px;
+    }
+
+    .commit-check {
+      width: 16px;
+      height: 16px;
+      margin-top: 2px;
+      border-radius: 4px;
+      border: 1.5px solid var(--line-strong);
+      background: var(--surface);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: background var(--dur-fast), border-color var(--dur-fast);
+    }
+
+    .commit-check.done {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: var(--page);
+    }
+
+    .commit-text.done {
+      text-decoration: line-through;
+      color: var(--ink-4);
+    }
+
+    .commit-due {
+      font-size: 11.5px;
+      color: var(--ink-4);
+      margin-top: 1px;
+    }
+
+    .agent-row {
+      padding: 9px 6px;
+      border-bottom: 1px solid var(--line-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .agent-meta {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .agent-name {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .agent-role {
+      font-size: 11.5px;
+      color: var(--ink-3);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* ── Mode B: Direct Conversation Stream + Top Folder Pulse Strip ── */
+    .folder-pulse-bar {
+      padding: 8px 20px;
+      border-bottom: 1px solid var(--line-soft);
+      background: var(--canvas);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex-shrink: 0;
+    }
+
+    .folder-pulse-bar::-webkit-scrollbar {
+      display: none;
+    }
+
+    .pulse-pill {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: var(--r-badge);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 12px;
+      color: var(--ink-2);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: border-color var(--dur-fast), background var(--dur-fast), color var(--dur-fast);
+    }
+
+    .pulse-pill:hover {
+      border-color: var(--line-strong);
+      color: var(--ink);
+    }
+
+    .pulse-pill.active {
+      border-color: var(--accent-line);
+      background: var(--accent-tint);
+      color: var(--accent-ink);
+    }
+
+    .pulse-pill.warn {
+      border-color: var(--ochre-line);
+      background: var(--ochre-tint);
+      color: var(--ochre-ink);
+    }
+
+    /* ── Editorial Workstream Conversation ── */
+    .chat-wrap {
+      width: 100%;
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px 28px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+
+    .turn-user {
+      align-self: flex-end;
+      max-width: 82%;
+      background: var(--inset);
+      border: 1px solid var(--line-soft);
+      border-radius: 14px;
+      padding: 10px 14px;
+      font-size: 14px;
+      line-height: 1.6;
+      color: var(--ink);
+    }
+
+    .turn-assistant {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      position: relative;
+    }
+
+    .turn-speaker {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      color: var(--ink-3);
+    }
+
+    .turn-speaker strong {
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .process-disclosure {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--ink-3);
+      padding: 4px 8px;
+      border-radius: var(--r-control);
+      background: var(--card-subtle);
+      border: 1px solid var(--line-soft);
+      width: fit-content;
+    }
+
+    .process-disclosure:hover {
+      border-color: var(--line);
+      color: var(--ink-2);
+    }
+
+    .turn-prose {
+      font-size: 14.5px;
+      line-height: 1.72;
+      color: var(--ink);
+    }
+
+    .turn-prose p {
+      margin: 0 0 10px;
+    }
+
+    .turn-prose p:last-child {
+      margin-bottom: 0;
+    }
+
+    .turn-prose ul {
+      margin: 6px 0 10px;
+      padding-left: 18px;
+    }
+
+    .turn-prose li {
+      margin-bottom: 4px;
+    }
+
+    .cite-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 0 6px;
+      height: 20px;
+      vertical-align: 1px;
+      border-radius: var(--r-badge);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 11.5px;
+      color: var(--accent-ink);
+      transition: background var(--dur-fast), border-color var(--dur-fast);
+    }
+
+    .cite-chip:hover {
+      background: var(--accent-tint);
+      border-color: var(--accent-line);
+    }
+
+    .turn-foot {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding-top: 2px;
+    }
+
+    .turn-action {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: var(--r-control);
+      font-size: 12px;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+
+    .turn-action:hover {
+      background: var(--hover);
+      color: var(--ink);
+    }
+
+    .margin-pill {
+      margin-left: auto;
+      font-size: 11.5px;
+      color: var(--accent-ink);
+      background: var(--accent-tint);
+      border-radius: var(--r-badge);
+      padding: 2px 7px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .chat-dock {
+      flex-shrink: 0;
+      padding: 8px 28px 18px;
+      background: linear-gradient(to top, var(--page) 82%, transparent);
+    }
+
+    .chat-dock-inner {
+      max-width: 720px;
+      margin: 0 auto;
+    }
+
+    .chat-dock .composer-wrap {
+      margin-bottom: 0;
+    }
+
+    .empty-chat-hero {
+      max-width: 540px;
+      margin: 56px auto 24px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .empty-chat-hero h2 {
+      margin: 4px 0 0;
+      font-family: var(--font-display);
+      font-size: 22px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .empty-chat-hero p {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--ink-3);
+    }
+
+    .starter-row {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 7px;
+    }
+
+    .starter-btn {
+      height: 30px;
+      padding: 0 11px;
+      border-radius: var(--r-control);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 12.5px;
+      color: var(--ink-2);
+    }
+
+    .starter-btn:hover {
+      background: var(--hover);
+      border-color: var(--line-strong);
+      color: var(--ink);
+    }
+
+    /* ── Right Folder Drawer ── */
+    .drawer-scrim {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: var(--scrim);
+      z-index: 25;
+    }
+
+    .folder-drawer {
+      width: 368px;
+      flex-shrink: 0;
+      border-left: 1px solid var(--line);
+      background: var(--canvas);
+      display: none;
+      flex-direction: column;
+      min-height: 0;
+      z-index: 28;
+    }
+
+    .folder-drawer.open {
+      display: flex;
+      animation: slideInRight 180ms var(--ease-out);
+    }
+
+    @keyframes slideInRight {
+      from { opacity: 0; transform: translateX(18px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+
+    .drawer-head {
+      height: 52px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--line-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .drawer-title {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .drawer-tabs {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--line-soft);
+      display: flex;
+      gap: 4px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex-shrink: 0;
+    }
+
+    .drawer-tabs::-webkit-scrollbar {
+      display: none;
+    }
+
+    .drawer-tab {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: var(--r-control);
+      font-size: 12px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .drawer-tab:hover {
+      background: var(--hover);
+      color: var(--ink);
+    }
+
+    .drawer-tab.active {
+      background: var(--surface);
+      color: var(--ink);
+      font-weight: 500;
+      box-shadow: 0 0 0 1px var(--line);
+    }
+
+    .drawer-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .drawer-item-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--r-card);
+      padding: 12px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .note-editor-area {
+      width: 100%;
+      min-height: 180px;
+      border: 1px solid var(--line);
+      border-radius: var(--r-row);
+      background: var(--page);
+      padding: 10px 12px;
+      font-size: 13.5px;
+      line-height: 1.66;
+      resize: vertical;
+    }
+
+    .margin-note-box {
+      border-left: 2px solid var(--accent);
+      background: var(--accent-tint);
+      border-radius: 0 var(--r-row) var(--r-row) 0;
+      padding: 9px 11px;
+      font-size: 12px;
+      color: var(--ink-2);
+    }
+
+    /* ── Toast Feedback ── */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 22px;
+      transform: translateX(-50%) translateY(12px);
+      background: var(--ink);
+      color: var(--page);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 160ms ease, transform 180ms var(--ease-out);
+      z-index: 60;
+      max-width: calc(100vw - 32px);
+      text-align: center;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* ── Mobile Layout (both real <= 820px and simulated .frame-mobile) ── */
+    .viewport-host.frame-mobile .sidebar,
+    .is-mobile .sidebar {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      transform: translateX(-102%);
+      transition: transform 200ms var(--ease-out);
+      box-shadow: 8px 0 30px rgba(0, 0, 0, 0.14);
+    }
+
+    .viewport-host.frame-mobile .sidebar.mobile-open,
+    .is-mobile .sidebar.mobile-open {
+      transform: translateX(0);
+    }
+
+    .viewport-host.frame-mobile .mobile-menu-btn,
+    .is-mobile .mobile-menu-btn {
+      display: inline-flex;
+    }
+
+    .viewport-host.frame-mobile .folder-drawer,
+    .is-mobile .folder-drawer {
+      position: absolute;
+      right: 0;
+      top: 0;
+      bottom: 0;
+      width: min(340px, 92%);
+      box-shadow: -8px 0 30px rgba(0, 0, 0, 0.16);
+    }
+
+    .viewport-host.frame-mobile .drawer-scrim.open,
+    .is-mobile .drawer-scrim.open {
+      display: block;
+    }
+
+    .viewport-host.frame-mobile .editorial-wrap,
+    .is-mobile .editorial-wrap {
+      padding: 18px 16px 56px;
+    }
+
+    .viewport-host.frame-mobile .editorial-wrap.empty-space,
+    .is-mobile .editorial-wrap.empty-space {
+      padding-top: 34px;
+    }
+
+    .viewport-host.frame-mobile .chat-wrap,
+    .is-mobile .chat-wrap {
+      padding: 16px 16px 20px;
+    }
+
+    .viewport-host.frame-mobile .chat-dock,
+    .is-mobile .chat-dock {
+      padding: 8px 14px 14px;
+    }
+
+    .viewport-host.frame-mobile .notes-grid,
+    .viewport-host.frame-mobile .notes-grid.two-col,
+    .viewport-host.frame-mobile .split-two,
+    .is-mobile .notes-grid,
+    .is-mobile .notes-grid.two-col,
+    .is-mobile .split-two {
+      grid-template-columns: 1fr;
+    }
+
+    .viewport-host.frame-mobile .topbar,
+    .is-mobile .topbar {
+      padding: 0 12px;
+    }
+
+    .viewport-host.frame-mobile .folder-pulse-bar,
+    .is-mobile .folder-pulse-bar {
+      padding: 8px 12px;
+    }
+
+    .viewport-host.frame-mobile .space-h1,
+    .is-mobile .space-h1 {
+      font-size: 22px;
+    }
+
+    .viewport-host.frame-mobile .corner-anchor:not(.calm-empty),
+    .is-mobile .corner-anchor:not(.calm-empty) {
+      display: none;
+    }
+
+    @media (max-width: 820px) {
+      .proto-bar {
+        height: auto;
+        padding: 6px 10px;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .proto-tag, .hide-on-small {
+        display: none !important;
+      }
+      .seg-btn {
+        padding: 0 7px;
+        font-size: 11.5px;
+      }
+      .viewport-host.frame-mobile {
+        padding: 0;
+        background: var(--page);
+      }
+      .viewport-host.frame-mobile .app-shell {
+        width: 100%;
+        max-height: none;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-root">
+    <!-- Quiet Prototype Evaluation Switcher -->
+    <header class="proto-bar" aria-label="原型评审切换栏">
+      <div class="proto-left">
+        <span class="proto-tag">SPACE HOME v0.4</span>
+        <div class="seg" role="group" aria-label="切换示例空间">
+          <button type="button" class="seg-btn active" data-switch-space="app">Silan 应用项目</button>
+          <button type="button" class="seg-btn" data-switch-space="editorial">公众号长期运营</button>
+          <button type="button" class="seg-btn" data-switch-space="memo">日常备忘录</button>
+        </div>
+      </div>
+
+      <div class="proto-right">
+        <div class="seg" role="group" aria-label="切换落点模式">
+          <button type="button" class="seg-btn active" data-switch-mode="A">模式 A · 扉页</button>
+          <button type="button" class="seg-btn" data-switch-mode="B">模式 B · 直入对话</button>
+        </div>
+
+        <div class="seg hide-on-small" role="group" aria-label="切换视口预览">
+          <button type="button" class="seg-btn active" data-switch-vp="desktop">1280</button>
+          <button type="button" class="seg-btn" data-switch-vp="mobile">390</button>
+        </div>
+
+        <div class="seg" role="group" aria-label="切换外观主题">
+          <button type="button" class="seg-btn active" data-switch-theme="light">浅色</button>
+          <button type="button" class="seg-btn" data-switch-theme="dark">深色</button>
+        </div>
+      </div>
+    </header>
+
+    <div id="viewportHost" class="viewport-host">
+      <div id="appShell" class="app-shell">
+        <div id="drawerScrim" class="drawer-scrim"></div>
+
+        <!-- Left Navigation Sidebar -->
+        <aside id="sidebar" class="sidebar" aria-label="主导航">
+          <div class="sidebar-head">
+            <div class="brand-lockup">
+              <!-- Canon C-B 32px Squircle Icon (Single primary Cobalt mark) -->
+              <svg width="22" height="22" viewBox="0 0 1024 1024" aria-hidden="true">
+                <defs>
+                  <clipPath id="sl-side-sq"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+                  <linearGradient id="sl-side-bg" x1="0.1" y1="0" x2="0.9" y2="1">
+                    <stop offset="0%" stop-color="#356BC0"/>
+                    <stop offset="100%" stop-color="#244E91"/>
+                  </linearGradient>
+                </defs>
+                <g clip-path="url(#sl-side-sq)">
+                  <rect width="1024" height="1024" fill="url(#sl-side-bg)"/>
+                  <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+                  <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+                  <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.72"/>
+                  <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.95"/>
+                </g>
+              </svg>
+              <span class="brand-wordmark">Silan</span>
+            </div>
+            <button type="button" class="icon-btn" id="cmdKBtn" title="全域搜索 (⌘K)" aria-label="搜索">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20L16.2 16.2"/></svg>
+            </button>
+          </div>
+
+          <div class="sidebar-scroll">
+            <div class="nav-group">
+              <button type="button" class="nav-item" id="newChatSideBtn">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+                <span class="nav-label">新对话</span>
+              </button>
+              <button type="button" class="nav-item" data-toast-hint="「此刻」聚合跨空间待确认与临期承诺">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.8"/></svg>
+                <span class="nav-label">此刻</span>
+                <span class="nav-dot-amber" aria-label="有 1 项待确认"></span>
+              </button>
+              <button type="button" class="nav-item" data-toast-hint="「知识」统一管理全部动态笔记、阅读与记忆引用">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19.8 16.0V5.8C16.0 5.6 13.3 8.4 13.3 11.8L16.9 16.8"/><path d="M16.0 19.8H4.6C4.6 14.2 8.2 10.6 12.8 11.5L16.9 16.8"/><path d="M16.0 19.8A3.8 3.8 0 0 1 19.8 16.0"/></svg>
+                <span class="nav-label">知识与记忆</span>
+              </button>
+              <button type="button" class="nav-item" data-toast-hint="「协作者」管理各空间常驻代理与知识切片">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 11.2A5.8 5.8 0 0 1 17.8 11.2V16.8A2.7 2.7 0 0 1 15.1 19.5H8.9A2.7 2.7 0 0 1 6.2 16.8V11.2Z"/><path d="M10.2 11.4V12.8M13.8 11.4V12.8" stroke-width="1.8"/></svg>
+                <span class="nav-label">协作者</span>
+              </button>
+            </div>
+
+            <div class="nav-group">
+              <div class="nav-section-title">空间</div>
+              <div id="sidebarSpaceList"></div>
+            </div>
+          </div>
+
+          <div class="sidebar-foot">
+            <button type="button" class="nav-item" data-toast-hint="请打开 settings-v4.html 体验完整设置中心原型">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4L18.8 6.8V11.6C18.8 15.8 15.9 18.8 12 20C8.1 18.8 5.2 15.8 5.2 11.6V6.8L12 4Z"/><circle cx="12" cy="11.5" r="2.4"/></svg>
+              <span class="nav-label">设置 · 隐私与权限</span>
+            </button>
+          </div>
+        </aside>
+
+        <!-- Main Workspace Stage -->
+        <main class="main-stage">
+          <div id="topbar" class="topbar">
+            <div class="topbar-left">
+              <button type="button" class="icon-btn mobile-menu-btn" id="mobileMenuBtn" aria-label="展开导航">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h12"/></svg>
+              </button>
+              <div id="topbarBreadcrumb" style="display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;"></div>
+            </div>
+            <div class="topbar-right">
+              <button type="button" class="icon-btn" id="toggleDrawerBtn" title="打开文件夹抽屉 (⌘.)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/></svg>
+                <span id="drawerBtnLabel">文件夹</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Mode B Top Folder Pulse Strip (conditionally rendered) -->
+          <div id="folderPulseBar" class="folder-pulse-bar" style="display:none;"></div>
+
+          <div class="workspace-body">
+            <div class="main-column" id="mainColumn">
+              <!-- Dynamic Space Content (Mode A Cover OR Active Conversation Stream) -->
+            </div>
+
+            <!-- Right Quiet Folder Drawer -->
+            <aside id="folderDrawer" class="folder-drawer" aria-label="空间文件夹抽屉">
+              <div class="drawer-head">
+                <div class="drawer-title" id="drawerHeaderTitle">空间文件夹</div>
+                <button type="button" class="icon-btn" id="closeDrawerBtn" aria-label="关闭抽屉">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+              </div>
+              <div id="drawerTabs" class="drawer-tabs"></div>
+              <div id="drawerBody" class="drawer-body"></div>
+            </aside>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* ── Canonical Silan Icons & Porcelain Agent Totems ── */
+      const UI_ICONS = {
+        "dynamic-note": '<path d="M14.2 19.5H8A2.5 2.5 0 0 1 5.5 17V6.5A2.5 2.5 0 0 1 8 4H16A2.5 2.5 0 0 1 18.5 6.5V14.8"/><path d="M9 8.8H15M9 12.2H13.2"/><path d="M14.2 19.5V16.2A1.8 1.8 0 0 1 16 14.4H18.8L14.2 19.5Z"/>',
+        "approval": '<rect x="4.5" y="4.5" width="15" height="15" rx="4.5"/><path d="M8.8 12.2L11.1 14.5L15.4 9.8"/>',
+        "commitment": '<path d="M6.5 5.8A2.3 2.3 0 0 1 8.8 3.5H15.2A2.3 2.3 0 0 1 17.5 5.8V19.5L12 16.0L6.5 19.5V5.8Z"/><circle cx="12" cy="9.5" r="1.4" fill="currentColor" stroke="none"/>',
+        "agent": '<path d="M6.2 11.2A5.8 5.8 0 0 1 17.8 11.2V16.8A2.7 2.7 0 0 1 15.1 19.5H8.9A2.7 2.7 0 0 1 6.2 16.8V11.2Z"/><path d="M10.2 11.4V12.8M13.8 11.4V12.8" stroke-width="1.8"/>',
+        "citation": '<circle cx="7.2" cy="16.8" r="2.7"/><path d="M9.6 15.2C12.2 13.4 13.8 10.6 14.5 6.8"/><path d="M11.6 7.8L14.6 5.5L17.2 8.2"/><path d="M14.5 16.8H19.2"/>',
+        "playbook": '<rect x="4.5" y="4.5" width="15" height="15" rx="3.5"/><path d="M8.5 8.8H8.6M11.5 8.8H15.8M8.5 12H8.6M11.5 12H15.8M8.5 15.2H8.6M11.5 15.2H14.2"/>',
+        "margin-note": '<path d="M4.5 6.5H11M4.5 11H11M4.5 15.5H9.2"/><rect x="14.5" y="7" width="5.5" height="8" rx="1.6"/><path d="M12.2 5V19" stroke-opacity="0.35"/>',
+        "folder": '<path d="M3.5 7.2A2.2 2.2 0 0 1 5.7 5H9.6L11.5 7.2H18.3A2.2 2.2 0 0 1 20.5 9.4V16.8A2.2 2.2 0 0 1 18.3 19H5.7A2.2 2.2 0 0 1 3.5 16.8V7.2Z"/>',
+        "file": '<path d="M7 4h7l4 4v11a1.5 1.5 0 0 1-1.5 1.5h-9.5A1.5 1.5 0 0 1 5.5 19V5.5A1.5 1.5 0 0 1 7 4Z"/><path d="M14 4v4h4"/>',
+        "plus": '<path d="M12 5v14M5 12h14"/>',
+        "arrow-up": '<path d="M12 18V6M6.5 11.5L12 6l5.5 5.5"/>',
+        "back": '<path d="M15 6l-6 6 6 6"/>',
+        "check": '<path d="M5.5 12.5l4.2 4.2L18.5 7.8"/>',
+        "chev-right": '<path d="M9.5 6.5L15 12l-5.5 5.5"/>',
+        "at": '<circle cx="12" cy="12" r="3.2"/><path d="M15.2 12v1.2a2.3 2.3 0 0 0 4.6 0V12a7.8 7.8 0 1 0-3.1 6.2"/>',
+        "slash": '<path d="M15 5L9 19"/>'
+      };
+
+      function iconSvg(name, size) {
+        const s = size || 14;
+        return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${UI_ICONS[name] || ""}</svg>`;
+      }
+
+      /* Quarter Forget-Me-Not Liquid Glass Anchor (Canon C-B exact coordinates) */
+      function quarterFlowerAnchorSvg(size) {
+        const w = size || 92;
+        const h = Math.round(w * 244 / 256);
+        return `<svg width="${w}" height="${h}" viewBox="296 324 608 580" aria-hidden="true">
+          <defs>
+            <linearGradient id="anc-s" x1="0.15" y1="0" x2="0.85" y2="1"><stop offset="0%" stop-color="#5B98EE" stop-opacity="0.72"/><stop offset="100%" stop-color="#1D4487" stop-opacity="0.76"/></linearGradient>
+            <linearGradient id="anc-t" x1="0.10" y1="0" x2="0.90" y2="1"><stop offset="0%" stop-color="#76B4FA" stop-opacity="0.78"/><stop offset="100%" stop-color="#224D94" stop-opacity="0.78"/></linearGradient>
+          </defs>
+          <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="url(#anc-s)"/>
+          <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="url(#anc-t)"/>
+          <path d="M808.77 791.69A135.98 135.98 0 0 1 896 760.02" fill="none" stroke="#FFFFFF" stroke-width="10" stroke-opacity="0.72"/>
+        </svg>`;
+      }
+
+      /* Porcelain Agent Totems from brand kit (zero Cobalt cloning) */
+      const TOTEM_PRESETS = {
+        archCeladon: {
+          path: '<path d="M12 31C12 17.5 20.5 9 32 9C43.5 9 52 17.5 52 31V44C52 50.6 46.6 55 40 55H24C17.4 55 12 50.6 12 44V31Z"/>',
+          hi: "#E5EAE6", mid: "#C4CFC7", sh: "#8E9E93", eye: "#18241D", cy: 33.5
+        },
+        pillowObsidian: {
+          path: '<rect x="9" y="9" width="46" height="46" rx="15"/>',
+          hi: "#525663", mid: "#2E313A", sh: "#17181E", eye: "#F4F7FC", cy: 32
+        },
+        bellMist: {
+          path: '<path d="M32 9C42.2 9 47.4 16.5 50.0 27.2C52.5 37.2 54.4 45.8 49.4 51.2C45.6 55.2 39.2 56 32 56C24.8 56 18.4 55.2 14.6 51.2C9.6 45.8 11.5 37.2 14.0 27.2C16.6 16.5 21.8 9 32 9Z"/>',
+          hi: "#E6E4EC", mid: "#C5C0D2", sh: "#8E87A1", eye: "#1E1B2B", cy: 34.5
+        },
+        dropSlate: {
+          path: '<path d="M32 8.5C36.5 8.5 41.8 14.2 46.2 21.2C50.8 28.5 53 33.8 53 39.5C53 49.4 43.8 56 32 56C20.2 56 11 49.4 11 39.5C11 33.8 13.2 28.5 17.8 21.2C22.2 14.2 27.5 8.5 32 8.5Z"/>',
+          hi: "#E3EDF2", mid: "#BDD0DA", sh: "#839EAC", eye: "#15252E", cy: 36.5
+        }
+      };
+
+      function totemSvg(key, size) {
+        const t = TOTEM_PRESETS[key] || TOTEM_PRESETS.archCeladon;
+        const s = size || 24;
+        const uid = "tt-" + key + "-" + s;
+        return `<svg width="${s}" height="${s}" viewBox="0 0 64 64" aria-hidden="true" style="flex-shrink:0;">
+          <defs>
+            <clipPath id="${uid}-c">${t.path}</clipPath>
+            <radialGradient id="${uid}-g" cx="0.34" cy="0.26" r="0.78">
+              <stop offset="0%" stop-color="${t.hi}"/><stop offset="56%" stop-color="${t.mid}"/><stop offset="100%" stop-color="${t.sh}"/>
+            </radialGradient>
+          </defs>
+          <g clip-path="url(#${uid}-c)">
+            <rect width="64" height="64" fill="url(#${uid}-g)"/>
+            <rect x="23" y="${t.cy - 4.4}" width="4.4" height="8.8" rx="2.2" fill="${t.eye}"/>
+            <rect x="36.6" y="${t.cy - 4.4}" width="4.4" height="8.8" rx="2.2" fill="${t.eye}"/>
+            <circle cx="24.4" cy="${t.cy - 2.1}" r="1.1" fill="#FFFFFF" opacity="0.9"/>
+            <circle cx="38.0" cy="${t.cy - 2.1}" r="1.1" fill="#FFFFFF" opacity="0.9"/>
+          </g>
+        </svg>`;
+      }
+
+      /* ── Rich Realistic Data for 3 Contrasting Spaces ── */
+      const SPACES = {
+        app: {
+          id: "app",
+          kind: "project",
+          monogram: "S",
+          name: "Silan 应用项目",
+          description: "v0.4 交互收敛、空间体验与桌面端交付",
+          mountedPath: "~/workspace/silan",
+          files: [
+            { id: "f1", name: "apps/web/src/features/space/SpaceWorkspace.tsx", meta: "12 分钟前改动", excerpt: "重构空间主页信息层级：废除空状态占位格，以核心对话为主轴，按条件呈现文件夹事实。" },
+            { id: "f2", name: "apps/web/src/styles/foundation.css", meta: "昨天更新", excerpt: "主画布纯白 #FFFFFF / 黑曜 #0E0E0F；勿忘我钴蓝 #2F5FA8 作为唯一品牌主色，单屏克制呈现。" },
+            { id: "f3", name: "docs/brand/BRAND_GUIDELINES.md", meta: "品牌基准", excerpt: "视觉锚点：右下角四分之一液态玻璃勿忘我。术语统一使用动态笔记、待确认、记忆引用、彻底遗忘。" },
+            { id: "f4", name: "packages/kernel/src/erasure.ts", meta: "Ring-0 冻结", excerpt: "隔离舱物理碎钥与不可逆彻底遗忘原语，保持零外部业务词依赖。" }
+          ],
+          approvals: [
+            {
+              id: "ap1",
+              title: "外发 v0.4 内部测试说明至团队消息群",
+              detail: "将在外部频道发布包含 3 项空间改动与设置中心预设的变更摘要，发送后无法撤回。",
+              target: "产品内部同步群 · 草稿已就绪",
+              state: "pending"
+            }
+          ],
+          rulings: [
+            { id: "r1", title: "空间空项一律零占位", condition: "仅当空间实际存在挂载目录、裁决或待确认时才浮出对应线索，绝不画空框。" },
+            { id: "r2", title: "深浅双主题保持 95% 纯中性灰阶", condition: "除勿忘我钴蓝主锚点外，其余交互一律以细线与黑白灰对比分层。" }
+          ],
+          commitments: [
+            { id: "c1", text: "完成空间主页模式 A / B 交互对比并收集反馈", due: "今天 18:00", done: false },
+            { id: "c2", text: "验证 390px 移动端与深色模式零横向溢出", due: "明天 11:00", done: false },
+            { id: "c3", text: "冻结 v0.4 标准术语表与品牌色彩令牌", due: "昨天", done: true }
+          ],
+          agents: [
+            { id: "ag1", name: "架构审校", handle: "@架构审校", role: "检查 4 层边界与状态一致性", totem: "archCeladon", scope: "挂载目录只读 · 本空间动态笔记" },
+            { id: "ag2", name: "前端验收", handle: "@前端验收", role: "核对深浅主题对比度与响应式排布", totem: "pillowObsidian", scope: "样式令牌 · 移动端视口" }
+          ],
+          notes: [
+            {
+              id: "n1",
+              title: "v0.4 空间主页收敛方案",
+              rev: 5,
+              updatedAt: "18 分钟前",
+              body: "空间的底层心智是文件夹，但对话是现阶段的核心入口。\n\n1. 移除输入框下方固定横列的空状态双格，只呈现真实存在的文件夹脉络。\n2. 对比模式 A（扉页 + 进行中对话列表）与模式 B（直入主对话 + 顶部脉络条与右侧抽屉），由实际使用体感决定默认落点。\n3. 空白或轻量空间保持克制留白，右下角仅留轻盈的勿忘我视觉锚点。",
+              marginNote: {
+                text: "与「公众号长期运营」对比后发现：当无本地代码目录时，整行路径线索自动退场，页面呼吸感明显提升。",
+                dismissed: false
+              }
+            },
+            {
+              id: "n2",
+              title: "桌面端与移动端响应式检查单",
+              rev: 3,
+              updatedAt: "昨天 21:40",
+              body: "核心检验口径：\n- 1280px 桌面视口：左导航 + 居中 720px 编辑宽 + 可按需滑出的 368px 右侧文件夹抽屉。\n- 390px 手机视口：导航与文件夹均收为轻滑抽屉，单屏零横向溢出。\n- 减弱透明或高帧率轻量档位下，收敛大面积模糊以保证流畅滚动。",
+              marginNote: null
+            },
+            {
+              id: "n3",
+              title: "本轮里程碑与未决取舍",
+              rev: 2,
+              updatedAt: "3 天前",
+              body: "待决焦点：\n1. 进入空间默认停留在扉页（模式 A）还是直接落入最近一次对话（模式 B）。\n2. 长期运营类空间是否默认把最新动态笔记置顶于对话列表下方。",
+              marginNote: null
+            }
+          ],
+          memories: [
+            { id: "m1", title: "空间主页视觉边界约定", source: "v0.4 空间主页收敛方案", detail: "输入框下方严禁机械平铺空状态模块，一切文件夹信息按真实存在条件浮出。" },
+            { id: "m2", title: "移动端体验底线", source: "桌面端与移动端响应式检查单", detail: "390px 视口下所有操作单手可达，严禁出现横向滚动条。" }
+          ],
+          playbooks: [
+            { id: "p1", cmd: "/整理结论", desc: "把本轮对话收敛为空间动态笔记" },
+            { id: "p2", cmd: "/核对承诺", desc: "对照本周承诺清单检查未完成项" },
+            { id: "p3", cmd: "/发起审校", desc: "召唤 @架构审校 检查当前改动边界" }
+          ],
+          threads: [
+            {
+              id: "t1",
+              title: "空间主页模式 A / B 结构收敛",
+              status: "waiting",
+              statusLabel: "等待确认",
+              updatedAt: "8 分钟前",
+              excerpt: "已整理完两种落点结构与空状态留白方案，外发变更摘要草稿正在等待确认。",
+              messages: [
+                {
+                  role: "user",
+                  text: "帮我梳理一下空间主页去掉底部固定双格之后，怎么既让对话够突出，又能随时看到文件夹里的动态笔记和挂载目录？"
+                },
+                {
+                  role: "assistant",
+                  speaker: "Silan",
+                  process: "思考中 → 已完成 · 读取 2 篇动态笔记与本地目录摘要",
+                  paragraphs: [
+                    "结合本空间的既有约定 <cite:m1>，建议把「文件夹」从占屏模块转为按需展开的轻脉络：",
+                    "• <strong>主视口只留一个焦点</strong>：居中保留呼吸感充足的对话框与进行中对话，空项零占位，不强行展示未挂载目录或 0 条裁决。",
+                    "• <strong>真实事实一行诚实呈现</strong>：顶部只列出当前空间真实存在的线索（例如本地目录 <span class='mono'>~/workspace/silan</span>、3 篇动态笔记、1 项待确认），点任一项即可在右侧滑出文件夹抽屉对照。",
+                    "• <strong>移动端一致收敛</strong>：对照 <cite:m2>，390px 下文件夹抽屉转为全高浮层，不挤压对话正文。"
+                  ],
+                  approvalId: "ap1",
+                  marginHint: "1 条边注",
+                  noteId: "n1"
+                }
+              ]
+            },
+            {
+              id: "t2",
+              title: "深色黑曜主题细线对比度复核",
+              status: "done",
+              statusLabel: "已完成",
+              updatedAt: "昨天",
+              excerpt: "已确认 #0E0E0F 画布下 8.5% 细线与 #76B4FA 钴蓝主锚点均达到清晰对比度。",
+              messages: [
+                { role: "user", text: "帮我复核一下深色模式下细线边框和暖琥珀提示字的可读性。" },
+                {
+                  role: "assistant",
+                  speaker: "Silan",
+                  process: "思考中 → 已完成 · 校验 foundation.css 色彩令牌",
+                  paragraphs: [
+                    "已按品牌基准核对完毕：深色画布 <span class='mono'>#0E0E0F</span> 上，暖琥珀提示正文使用 <span class='mono'>#E2B66D</span>，钴蓝交互态使用 <span class='mono'>#76B4FA</span>，均符合清晰阅读对比要求。"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+
+        editorial: {
+          id: "editorial",
+          kind: "ongoing",
+          monogram: "公",
+          name: "公众号长期运营",
+          description: "每周二、五持续更新 · 个人工具与数字生活随笔",
+          mountedPath: null,
+          files: [],
+          approvals: [],
+          rulings: [
+            { id: "er1", title: "克制叙事口径", condition: "不用夸张标题党与感叹号堆叠；每篇只讲透一个真实观察，控制在 2400 字内。" },
+            { id: "er2", title: "读者隐私脱敏", condition: "引用读者留言或案例时一律隐去姓名与具体公司名。" }
+          ],
+          commitments: [
+            { id: "ec1", text: "周二 20:00 前定稿第 42 期《克制工具的长期留存》", due: "明天 20:00", done: false },
+            { id: "ec2", text: "周五 09:00 确认封面配图与首段导语", due: "本周五", done: false }
+          ],
+          agents: [
+            { id: "eag1", name: "主笔编辑", handle: "@主笔编辑", role: "打磨行文节奏、删去冗余修饰语", totem: "bellMist", scope: "历史成稿 · 风格约定" },
+            { id: "eag2", name: "事实审校", handle: "@事实审校", role: "核对数据年份、引用出处与错别字", totem: "dropSlate", scope: "选题池 · 审校清单" }
+          ],
+          notes: [
+            {
+              id: "en1",
+              title: "第 42 期：个人工具为什么越用越吵（草稿 v4）",
+              rev: 4,
+              updatedAt: "32 分钟前",
+              body: "导语备选：\n很多效率软件在第一天让人兴奋，却在第三个月让人疲惫。问题往往不在功能不够多，而在于它们把「还没发生的事」也画成了满屏等待填满的空格。\n\n中段结构：\n1. 文件夹为什么是最耐用的心智模型\n2. 真正的省心不是隐藏按钮，而是只在需要时浮现\n3. 留白是给人的思考留出呼吸余地",
+              marginNote: {
+                text: "@主笔编辑 建议：导语第二句很有画面感，可直接作为首屏金句，删去后半段过渡词。",
+                dismissed: false
+              }
+            },
+            {
+              id: "en2",
+              title: "选题池与读者高频问题",
+              rev: 9,
+              updatedAt: "2 天前",
+              body: "近期高共鸣线索：\n- 本地备份到底怎么定期做才不麻烦（14 位读者提及）\n- 普通人如何配置本地模型与日常预算上限\n- 长期写作的素材沉淀：何时留在备忘，何时升为专题",
+              marginNote: null
+            },
+            {
+              id: "en3",
+              title: "长期专栏风格与排版约定",
+              rev: 6,
+              updatedAt: "上周",
+              body: "段落不超过 4 行；中英文之间保留自然空格；每期结尾仅附 1 个温和的思考问题，不做模板化转发引导。",
+              marginNote: null
+            }
+          ],
+          memories: [
+            { id: "em1", title: "专栏字数与语气约定", source: "长期专栏风格与排版约定", detail: "每篇控制在 2400 字以内，保持平实温和，不使用夸张修辞。" },
+            { id: "em2", title: "读者近期关注焦点", source: "选题池与读者高频问题", detail: "读者对「本地文件自主权」和「降低界面噪音」讨论度最高。" }
+          ],
+          playbooks: [
+            { id: "ep1", cmd: "/润色导语", desc: "让 @主笔编辑 提供 3 版克制开篇" },
+            { id: "ep2", cmd: "/发前审校", desc: "核对数据、节奏与排版约定" },
+            { id: "ep3", cmd: "/归档灵感", desc: "将本轮对话拆条存入选题池" }
+          ],
+          threads: [
+            {
+              id: "et1",
+              title: "第 42 期导语重写与中段衔接",
+              status: "working",
+              statusLabel: "处理中",
+              updatedAt: "15 分钟前",
+              excerpt: "已结合读者高频问题调整第二小节案例，可直接写回草稿 v4。",
+              messages: [
+                { role: "user", text: "帮我把第 42 期的导语收得更平实一点，去掉说教感，顺便对照一下我们之前的专栏风格约定。" },
+                {
+                  role: "assistant",
+                  speaker: "Silan",
+                  process: "思考中 → 已完成 · 参照长期专栏风格与第 42 期草稿",
+                  paragraphs: [
+                    "参照本空间的 <cite:em1> 与近期 <cite:em2>，建议把开篇落在一个具体日常瞬间，而不是下判断：",
+                    "「打开一个新建的工作区时，最让人松一口气的往往不是摆满仪表盘，而是干净的一页空白。真正好用的个人工具，应当像一只顺手的文件夹——放进去的东西都在，没放进去的地方保持安静。」",
+                    "如果你认可这个语气，我可以直接把这段同步进《第 42 期：个人工具为什么越用越吵》的开头，并保留旧版在修订记录中。"
+                  ],
+                  marginHint: "主笔编辑有 1 条边注",
+                  noteId: "en1"
+                }
+              ]
+            },
+            {
+              id: "et2",
+              title: "四月读者留言主题归类",
+              status: "done",
+              statusLabel: "已完成",
+              updatedAt: "3 天前",
+              excerpt: "已将 38 条读者留言归为 3 个长期选题方向并写入选题池。",
+              messages: [
+                { role: "user", text: "把四月后台的 38 条留言按主题归纳，看看下个月最值得写哪两篇。" },
+                {
+                  role: "assistant",
+                  speaker: "Silan",
+                  process: "思考中 → 已完成 · 归类 38 条记录",
+                  paragraphs: [
+                    "已按脱敏约定完成整理，排在前两位的是「本地数据与备份安全感」以及「如何为普通人挑选顺手的日常模型」，已更新至《选题池与读者高频问题》。"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+
+        memo: {
+          id: "memo",
+          kind: "minimal",
+          monogram: "记",
+          name: "日常备忘录",
+          description: "随手记下的生活备忘、书摘与零散想法",
+          mountedPath: null,
+          files: [],
+          approvals: [],
+          rulings: [],
+          commitments: [],
+          agents: [],
+          notes: [
+            {
+              id: "mn1",
+              title: "周末书单与咖啡豆补货",
+              rev: 2,
+              updatedAt: "今天 09:15",
+              body: "- 埃塞俄比亚水洗豆 250g（中浅烘）\n- 《器物与日常》翻完第三章，记两段关于留白的摘录\n- 给书房台灯换暖白灯泡",
+              marginNote: null
+            },
+            {
+              id: "mn2",
+              title: "四月体检预约提醒",
+              rev: 1,
+              updatedAt: "3 天前",
+              body: "预约在周六上午 8:30，提前一晚 22:00 后空腹，记得带去年的报告对照。",
+              marginNote: null
+            }
+          ],
+          memories: [
+            { id: "mm1", title: "手冲咖啡偏好", source: "周末书单与咖啡豆补货", detail: "偏爱中浅烘水洗豆，不喜重烘苦味。" }
+          ],
+          playbooks: [
+            { id: "mp1", cmd: "/记一条笔记", desc: "把这段话直接保存为动态笔记" },
+            { id: "mp2", cmd: "/整理清单", desc: "把零散备忘整理成清晰待办" }
+          ],
+          threads: []
+        }
+      };
+
+      /* ── Application State ── */
+      const state = {
+        spaceId: "app",
+        mode: "A", // "A" (cover + chat entry) | "B" (direct chat + top folder pulse)
+        viewInModeA: "cover", // "cover" | "chat"
+        activeThreadId: "t1",
+        drawerOpen: false,
+        drawerTab: "notes",
+        editingNoteId: null,
+        selectedPersona: "Silan",
+        popoverType: null, // null | "at" | "slash"
+        mobileMenuOpen: false,
+        viewportMode: "desktop", // "desktop" | "mobile"
+        theme: "light",
+        drafts: { app: "", editorial: "", memo: "" }
+      };
+
+      const elViewportHost = document.getElementById("viewportHost");
+      const elAppShell = document.getElementById("appShell");
+      const elSidebar = document.getElementById("sidebar");
+      const elSidebarSpaceList = document.getElementById("sidebarSpaceList");
+      const elTopbar = document.getElementById("topbar");
+      const elTopbarBreadcrumb = document.getElementById("topbarBreadcrumb");
+      const elFolderPulseBar = document.getElementById("folderPulseBar");
+      const elMainColumn = document.getElementById("mainColumn");
+      const elFolderDrawer = document.getElementById("folderDrawer");
+      const elDrawerHeaderTitle = document.getElementById("drawerHeaderTitle");
+      const elDrawerTabs = document.getElementById("drawerTabs");
+      const elDrawerBody = document.getElementById("drawerBody");
+      const elDrawerScrim = document.getElementById("drawerScrim");
+      const elToggleDrawerBtn = document.getElementById("toggleDrawerBtn");
+      const elToast = document.getElementById("toast");
+
+      let toastTimer = null;
+      function showToast(msg) {
+        elToast.textContent = msg;
+        elToast.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => elToast.classList.remove("show"), 2400);
+      }
+
+      function currentSpace() {
+        return SPACES[state.spaceId];
+      }
+
+      function getActiveThread(space) {
+        if (!space.threads.length) return null;
+        return space.threads.find((t) => t.id === state.activeThreadId) || space.threads[0];
+      }
+
+      function getAvailableDrawerTabs(space) {
+        const tabs = [];
+        tabs.push({ id: "notes", label: "动态笔记", count: space.notes.length });
+        if (space.files.length > 0) tabs.push({ id: "files", label: "本地文件", count: space.files.length });
+        const pendingApprovals = space.approvals.filter((a) => a.state === "pending").length;
+        const mandateTotal = space.rulings.length + space.commitments.length + pendingApprovals;
+        if (mandateTotal > 0) tabs.push({ id: "mandate", label: "裁决与承诺", count: mandateTotal });
+        if (space.agents.length > 0) tabs.push({ id: "agents", label: "协作者", count: space.agents.length });
+        if (space.memories.length > 0) tabs.push({ id: "memories", label: "记忆引用", count: space.memories.length });
+        return tabs;
+      }
+
+      function formatProse(htmlText, space) {
+        return htmlText.replace(/<cite:([^>]+)>/g, (_, memId) => {
+          const m = space.memories.find((item) => item.id === memId);
+          if (!m) return "";
+          return `<button type="button" class="cite-chip" data-open-memory="${m.id}">${iconSvg("citation", 12)}<span>记忆引用 · ${escapeHtml(m.title)}</span></button>`;
+        });
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      /* ── Render Sidebar ── */
+      function renderSidebar() {
+        const order = ["app", "editorial", "memo"];
+        elSidebarSpaceList.innerHTML = order.map((id) => {
+          const sp = SPACES[id];
+          const active = state.spaceId === id;
+          const hasPending = sp.approvals.some((a) => a.state === "pending");
+          const runningThread = sp.threads.find((t) => t.status === "waiting" || t.status === "working");
+          return `
+            <div>
+              <button type="button" class="nav-item ${active ? "active" : ""}" data-select-space="${id}">
+                <span class="space-mono-badge">${sp.monogram}</span>
+                <span class="nav-label">${escapeHtml(sp.name)}</span>
+                ${hasPending ? '<span class="nav-dot-amber" title="有待确认事项"></span>' : ""}
+              </button>
+              ${runningThread ? `
+                <div class="space-sub-list">
+                  <button type="button" class="space-sub-item" data-jump-thread="${id}:${runningThread.id}">
+                    <span class="nav-dot-amber" style="background:${runningThread.status === "waiting" ? "var(--ochre)" : "var(--accent)"}"></span>
+                    <span>${escapeHtml(runningThread.title)}</span>
+                  </button>
+                </div>
+              ` : ""}
+            </div>
+          `;
+        }).join("");
+      }
+
+      /* ── Render Topbar & Mode B Folder Pulse Strip ── */
+      function renderTopbar(space) {
+        const inChat = state.mode === "B" || state.viewInModeA === "chat";
+        elTopbar.classList.toggle("bordered", inChat);
+
+        if (state.mode === "A" && state.viewInModeA === "chat") {
+          const thread = getActiveThread(space);
+          elTopbarBreadcrumb.innerHTML = `
+            <button type="button" class="icon-btn" id="backToCoverBtn" style="padding-left:4px;">
+              ${iconSvg("back", 14)}
+              <span>${escapeHtml(space.name)}</span>
+            </button>
+            <span style="color:var(--ink-4);font-size:12px;">/</span>
+            <span style="font-size:13px;font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(thread ? thread.title : "新对话")}</span>
+          `;
+        } else if (state.mode === "B") {
+          const thread = getActiveThread(space);
+          elTopbarBreadcrumb.innerHTML = `
+            <span class="space-mono-badge" style="background:var(--ink);color:var(--page);border-color:var(--ink);">${space.monogram}</span>
+            <span style="font-family:var(--font-display);font-size:15px;font-weight:500;color:var(--ink);white-space:nowrap;">${escapeHtml(space.name)}</span>
+            ${thread ? `<span style="color:var(--ink-4);font-size:12px;">·</span><span style="font-size:12.5px;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(thread.title)}</span>` : ""}
+          `;
+        } else {
+          elTopbarBreadcrumb.innerHTML = `
+            <span style="font-size:12.5px;color:var(--ink-3);">${space.kind === "project" ? "应用项目空间" : space.kind === "ongoing" ? "长期运营空间" : "轻量备忘空间"}</span>
+          `;
+        }
+
+        elToggleDrawerBtn.classList.toggle("active", state.drawerOpen);
+
+        /* Mode B top folder pulse strip: shows ONLY facts that exist in this space */
+        if (state.mode === "B") {
+          const pills = [];
+          if (space.notes.length > 0) {
+            pills.push(`<button type="button" class="pulse-pill ${state.drawerOpen && state.drawerTab === "notes" ? "active" : ""}" data-open-drawer="notes">${iconSvg("dynamic-note", 13)}<span>动态笔记 ${space.notes.length}</span></button>`);
+          }
+          if (space.files.length > 0) {
+            pills.push(`<button type="button" class="pulse-pill ${state.drawerOpen && state.drawerTab === "files" ? "active" : ""}" data-open-drawer="files">${iconSvg("folder", 13)}<span class="mono">${escapeHtml(space.mountedPath)}</span><span>· ${space.files.length}</span></button>`);
+          }
+          const openCommits = space.commitments.filter((c) => !c.done).length;
+          if (space.rulings.length + openCommits > 0) {
+            pills.push(`<button type="button" class="pulse-pill ${state.drawerOpen && state.drawerTab === "mandate" ? "active" : ""}" data-open-drawer="mandate">${iconSvg("commitment", 13)}<span>裁决与承诺 ${space.rulings.length + openCommits}</span></button>`);
+          }
+          if (space.agents.length > 0) {
+            pills.push(`<button type="button" class="pulse-pill ${state.drawerOpen && state.drawerTab === "agents" ? "active" : ""}" data-open-drawer="agents">${iconSvg("agent", 13)}<span>协作者 ${space.agents.length}</span></button>`);
+          }
+          const pendingAp = space.approvals.filter((a) => a.state === "pending").length;
+          if (pendingAp > 0) {
+            pills.push(`<button type="button" class="pulse-pill warn" data-open-drawer="mandate"><span class="scent-dot"></span><span>待确认 ${pendingAp}</span></button>`);
+          }
+          if (pills.length === 0) {
+            pills.push(`<button type="button" class="pulse-pill" data-open-drawer="notes">${iconSvg("plus", 12)}<span>记一条动态笔记</span></button>`);
+          }
+          elFolderPulseBar.innerHTML = pills.join("");
+          elFolderPulseBar.style.display = "flex";
+        } else {
+          elFolderPulseBar.style.display = "none";
+        }
+      }
+
+      /* ── Render Composer Component ── */
+      function renderComposerHtml(space, isDocked) {
+        const draft = state.drafts[space.id] || "";
+        const placeholder = space.kind === "minimal"
+          ? `在「${space.name}」随手记点什么，或直接向 Silan 提问…`
+          : `在「${space.name}」发问或推进工作，输入 @ 召唤协作者或引用动态笔记，输入 / 调用流程…`;
+
+        const popBelowClass = isDocked ? "" : "below";
+        let popContent = "";
+        if (state.popoverType === "at") {
+          const agentItems = space.agents.map((a) => `
+            <button type="button" class="pop-item" data-insert-token="${escapeHtml(a.handle)} ">
+              ${totemSvg(a.totem, 22)}
+              <div style="min-width:0;flex:1;">
+                <div class="pop-item-title">${escapeHtml(a.name)} <span class="mono" style="font-size:11px;color:var(--ink-4);">${escapeHtml(a.handle)}</span></div>
+                <div class="pop-item-desc">${escapeHtml(a.role)}</div>
+              </div>
+            </button>
+          `).join("");
+          const noteItems = space.notes.slice(0, 3).map((n) => `
+            <button type="button" class="pop-item" data-insert-token="@《${escapeHtml(n.title)}》 ">
+              <span style="width:22px;height:22px;border-radius:6px;background:var(--inset);display:inline-flex;align-items:center;justify-content:center;color:var(--ink-2);flex-shrink:0;">${iconSvg("dynamic-note", 13)}</span>
+              <div style="min-width:0;flex:1;">
+                <div class="pop-item-title">${escapeHtml(n.title)}</div>
+                <div class="pop-item-desc">引用动态笔记 · v${n.rev}</div>
+              </div>
+            </button>
+          `).join("");
+          popContent = `
+            <div class="pop-head"><span>召唤协作者 / 引用动态笔记</span><span class="mono">@</span></div>
+            ${agentItems}
+            ${noteItems}
+          `;
+        } else if (state.popoverType === "slash") {
+          popContent = `
+            <div class="pop-head"><span>本空间快捷流程</span><span class="mono">/</span></div>
+            ${space.playbooks.map((p) => `
+              <button type="button" class="pop-item" data-insert-token="${escapeHtml(p.cmd)} ">
+                <span style="width:22px;height:22px;border-radius:6px;background:var(--inset);display:inline-flex;align-items:center;justify-content:center;color:var(--ink-2);flex-shrink:0;">${iconSvg("playbook", 13)}</span>
+                <div style="min-width:0;flex:1;">
+                  <div class="pop-item-title mono">${escapeHtml(p.cmd)}</div>
+                  <div class="pop-item-desc">${escapeHtml(p.desc)}</div>
+                </div>
+              </button>
+            `).join("")}
+          `;
+        }
+
+        return `
+          <div class="composer-wrap">
+            <div class="composer-popover ${popBelowClass} ${state.popoverType ? "open" : ""}" id="composerPopover">
+              ${popContent}
+            </div>
+            <div class="composer-rim">
+              <div class="composer-inner">
+                <textarea id="spaceComposer" class="composer-textarea" rows="2" placeholder="${escapeHtml(placeholder)}" aria-label="在 ${escapeHtml(space.name)} 中输入">${escapeHtml(draft)}</textarea>
+                <div class="composer-toolbar">
+                  <div class="composer-tools-left">
+                    <button type="button" class="tool-chip ${state.popoverType === "at" ? "active" : ""}" id="triggerAtBtn" title="召唤协作者或引用动态笔记">
+                      ${iconSvg("at", 13.5)}<span>协作者与引用</span>
+                    </button>
+                    <button type="button" class="tool-chip ${state.popoverType === "slash" ? "active" : ""}" id="triggerSlashBtn" title="调用流程">
+                      ${iconSvg("slash", 13.5)}<span>流程</span>
+                    </button>
+                    ${space.agents.length > 0 ? `
+                      <button type="button" class="tool-chip" id="cyclePersonaBtn" title="切换当前对话视角">
+                        <span>视角：${escapeHtml(state.selectedPersona)}</span>
+                      </button>
+                    ` : ""}
+                  </div>
+                  <button type="button" class="send-btn ${draft.trim() ? "ready" : ""}" id="sendPromptBtn" aria-label="发送消息">
+                    ${iconSvg("arrow-up", 15)}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      /* ── Render Mode A: Restrained Space Cover + Adaptive Folder Content ── */
+      function renderModeACover(space) {
+        const scents = [];
+        if (space.mountedPath) {
+          scents.push(`<button type="button" class="scent-pill" data-open-drawer="files">${iconSvg("folder", 12.5)}<span class="mono">${escapeHtml(space.mountedPath)}</span></button>`);
+        }
+        const pendingApprovals = space.approvals.filter((a) => a.state === "pending");
+        if (pendingApprovals.length > 0) {
+          scents.push(`<button type="button" class="scent-pill warn" data-open-drawer="mandate"><span class="scent-dot"></span><span>${pendingApprovals.length} 项待确认</span></button>`);
+        }
+        const openCommits = space.commitments.filter((c) => !c.done).length;
+        if (openCommits > 0) {
+          scents.push(`<button type="button" class="scent-pill" data-open-drawer="mandate">${iconSvg("commitment", 12.5)}<span>${openCommits} 项待跟进承诺</span></button>`);
+        }
+        if (space.agents.length > 0) {
+          scents.push(`<button type="button" class="scent-pill" data-open-drawer="agents">${iconSvg("agent", 12.5)}<span>${space.agents.length} 位协作者</span></button>`);
+        }
+
+        /* Active / recent conversations right under the composer */
+        const threadsHtml = space.threads.length > 0 ? `
+          <section class="section-block compact">
+            <div class="section-head">
+              <div class="section-title">进行中与近期对话</div>
+              <button type="button" class="text-action" id="startBlankChatBtn">查看完整对话流 ${iconSvg("chev-right", 12)}</button>
+            </div>
+            <div class="thread-list">
+              ${space.threads.map((t) => `
+                <button type="button" class="thread-row" data-open-thread="${t.id}">
+                  <div class="thread-main">
+                    <div class="thread-title">
+                      <span class="thread-title-text">${escapeHtml(t.title)}</span>
+                      <span class="status-chip ${t.status}">${escapeHtml(t.statusLabel)}</span>
+                    </div>
+                    <div class="thread-excerpt">${escapeHtml(t.excerpt)}</div>
+                  </div>
+                  <div class="thread-meta">
+                    <span class="mono">${escapeHtml(t.updatedAt)}</span>
+                    ${iconSvg("chev-right", 13)}
+                  </div>
+                </button>
+              `).join("")}
+            </div>
+          </section>
+        ` : "";
+
+        /* Pending approval block (only when real 待确认 exists) */
+        const approvalsHtml = space.approvals.length > 0 ? `
+          <section class="section-block">
+            <div class="section-head">
+              <div class="section-title">${iconSvg("approval", 13)}<span>待确认</span></div>
+            </div>
+            ${space.approvals.map((ap) => {
+              if (ap.state === "approved") {
+                return `<div class="receipt-line"><span>已完成 · 已确认「${escapeHtml(ap.title)}」</span><span class="mono">刚刚</span></div>`;
+              }
+              if (ap.state === "deferred") {
+                return `<div class="receipt-line"><span>已暂缓 · 「${escapeHtml(ap.title)}」保留为本地草稿</span><button type="button" class="text-action" data-reset-approval="${ap.id}">重新审阅</button></div>`;
+              }
+              return `
+                <div class="approval-card">
+                  <div class="approval-top">
+                    <div>
+                      <div class="approval-badge"><span class="scent-dot"></span><span>等待确认 · 不可逆外发边界</span></div>
+                      <div class="approval-title">${escapeHtml(ap.title)}</div>
+                      <div class="approval-detail">${escapeHtml(ap.detail)}</div>
+                    </div>
+                  </div>
+                  <div class="approval-actions">
+                    <span class="mono" style="margin-right:auto;font-size:11.5px;color:var(--ink-4);">${escapeHtml(ap.target)}</span>
+                    <button type="button" class="btn btn-ghost" data-defer-approval="${ap.id}">暂缓</button>
+                    <button type="button" class="btn btn-primary" data-approve-approval="${ap.id}">确认发送</button>
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </section>
+        ` : "";
+
+        /* Dynamic Notes section (adapts cleanly for minimal memo space vs rich spaces) */
+        const notesGridClass = space.notes.length === 2 ? "notes-grid two-col" : "notes-grid";
+        const notesHtml = `
+          <section class="section-block">
+            <div class="section-head">
+              <div class="section-title">${iconSvg("dynamic-note", 13)}<span>动态笔记</span></div>
+              <button type="button" class="text-action" id="createNoteBtn">${iconSvg("plus", 12)}<span>新建</span></button>
+            </div>
+            <div class="${notesGridClass}">
+              ${space.notes.map((n) => `
+                <button type="button" class="note-card" data-open-note="${n.id}">
+                  <div>
+                    <div class="note-card-title">${escapeHtml(n.title)}</div>
+                    <div class="note-card-body">${escapeHtml(n.body.replace(/\n+/g, " "))}</div>
+                  </div>
+                  <div class="note-card-foot">
+                    <span class="mono">v${n.rev} · ${escapeHtml(n.updatedAt)}</span>
+                    ${n.marginNote && !n.marginNote.dismissed ? `<span class="margin-tick">${iconSvg("margin-note", 11.5)}<span>边注</span></span>` : ""}
+                  </div>
+                </button>
+              `).join("")}
+            </div>
+          </section>
+        `;
+
+        /* Adaptive Folder Tail:
+           - Project space: Mounted local files + Commitments & Collaborators
+           - Ongoing editorial space: Rhythm commitments + Resident editorial collaborators (ZERO local file widgets!)
+           - Minimal memo space: NOTHING extra — pure calm whitespace! */
+        let adaptiveTailHtml = "";
+
+        if (space.files.length > 0) {
+          adaptiveTailHtml += `
+            <section class="section-block">
+              <div class="section-head">
+                <div class="section-title">${iconSvg("folder", 13)}<span>本地挂载文件</span><span class="mono" style="color:var(--ink-4);">${escapeHtml(space.mountedPath)}</span></div>
+                <button type="button" class="text-action" data-open-drawer="files">在右侧查看 ${iconSvg("chev-right", 12)}</button>
+              </div>
+              <div class="chip-row">
+                ${space.files.map((f) => `
+                  <button type="button" class="file-chip" data-open-drawer="files">
+                    ${iconSvg("file", 13)}
+                    <span class="mono">${escapeHtml(f.name.split("/").slice(-2).join("/"))}</span>
+                  </button>
+                `).join("")}
+              </div>
+            </section>
+          `;
+        }
+
+        if (space.commitments.length > 0 || space.agents.length > 0) {
+          adaptiveTailHtml += `
+            <section class="section-block split-two">
+              ${space.commitments.length > 0 ? `
+                <div>
+                  <div class="section-head">
+                    <div class="section-title">${iconSvg("commitment", 13)}<span>${space.kind === "ongoing" ? "周期节奏与承诺" : "阶段承诺"}</span></div>
+                    <button type="button" class="text-action" data-open-drawer="mandate">全部</button>
+                  </div>
+                  <div class="plain-list">
+                    ${space.commitments.slice(0, 3).map((c) => `
+                      <div class="commit-row">
+                        <button type="button" class="commit-check ${c.done ? "done" : ""}" data-toggle-commit="${c.id}" aria-label="切换承诺状态">
+                          ${c.done ? iconSvg("check", 11) : ""}
+                        </button>
+                        <div style="min-width:0;flex:1;">
+                          <div class="commit-text ${c.done ? "done" : ""}">${escapeHtml(c.text)}</div>
+                          <div class="commit-due mono">${escapeHtml(c.due)}</div>
+                        </div>
+                      </div>
+                    `).join("")}
+                  </div>
+                </div>
+              ` : ""}
+              ${space.agents.length > 0 ? `
+                <div>
+                  <div class="section-head">
+                    <div class="section-title">${iconSvg("agent", 13)}<span>常驻协作者</span></div>
+                    <button type="button" class="text-action" data-open-drawer="agents">查看权限</button>
+                  </div>
+                  <div class="plain-list">
+                    ${space.agents.map((a) => `
+                      <div class="agent-row">
+                        <div class="agent-meta">
+                          ${totemSvg(a.totem, 26)}
+                          <div style="min-width:0;">
+                            <div class="agent-name">${escapeHtml(a.name)}</div>
+                            <div class="agent-role">${escapeHtml(a.role)}</div>
+                          </div>
+                        </div>
+                        <button type="button" class="text-action mono" data-summon-agent="${escapeHtml(a.handle)}">${escapeHtml(a.handle)}</button>
+                      </div>
+                    `).join("")}
+                  </div>
+                </div>
+              ` : ""}
+            </section>
+          `;
+        }
+
+        elMainColumn.innerHTML = `
+          <div class="scroll-canvas" id="mainScroll">
+            <div class="editorial-wrap ${space.kind === "minimal" ? "empty-space" : ""}">
+              <div class="space-header">
+                <div class="space-title-row">
+                  <span class="space-mono-badge" style="width:28px;height:28px;border-radius:8px;font-size:13px;background:var(--ink);color:var(--page);border-color:var(--ink);">${space.monogram}</span>
+                  <h1 class="space-h1">${escapeHtml(space.name)}</h1>
+                </div>
+                <p class="space-sub">${escapeHtml(space.description)}</p>
+                ${scents.length > 0 ? `<div class="scent-line">${scents.join("")}</div>` : ""}
+              </div>
+
+              ${renderComposerHtml(space, false)}
+              ${threadsHtml}
+              ${approvalsHtml}
+              ${notesHtml}
+              ${adaptiveTailHtml}
+            </div>
+          </div>
+          <div class="corner-anchor ${space.kind === "minimal" ? "calm-empty" : ""}">${quarterFlowerAnchorSvg(space.kind === "minimal" ? 112 : 78)}</div>
+        `;
+      }
+
+      /* ── Render Conversation Stream (Mode B default OR Mode A after clicking/sending) ── */
+      function renderConversationStream(space) {
+        const thread = getActiveThread(space);
+        let streamInner = "";
+
+        if (!thread || thread.messages.length === 0) {
+          streamInner = `
+            <div class="empty-chat-hero">
+              <div>${quarterFlowerAnchorSvg(56)}</div>
+              <h2>${escapeHtml(space.name)}</h2>
+              <p>${escapeHtml(space.description)}。随时开始一段新对话，或随手记下一条动态笔记。</p>
+              <div class="starter-row">
+                <button type="button" class="starter-btn" data-quick-send="帮我把今天的两条备忘整理成周末安排清单">整理成周末清单</button>
+                <button type="button" class="starter-btn" data-quick-send="记一条动态笔记：下周三下午约牙科复诊">随手记一条动态笔记</button>
+              </div>
+            </div>
+          `;
+        } else {
+          streamInner = `
+            <div class="chat-wrap">
+              ${thread.messages.map((msg, idx) => {
+                if (msg.role === "user") {
+                  return `<div class="turn-user">${escapeHtml(msg.text)}</div>`;
+                }
+                const linkedApproval = msg.approvalId ? space.approvals.find((a) => a.id === msg.approvalId) : null;
+                let apBlock = "";
+                if (linkedApproval) {
+                  if (linkedApproval.state === "approved") {
+                    apBlock = `<div class="receipt-line"><span>已完成 · 已确认「${escapeHtml(linkedApproval.title)}」</span><span class="mono">刚刚</span></div>`;
+                  } else if (linkedApproval.state === "deferred") {
+                    apBlock = `<div class="receipt-line"><span>已暂缓 · 保留本地草稿</span><button type="button" class="text-action" data-reset-approval="${linkedApproval.id}">重新审阅</button></div>`;
+                  } else {
+                    apBlock = `
+                      <div class="approval-card" style="max-width:560px;">
+                        <div>
+                          <div class="approval-badge"><span class="scent-dot"></span><span>等待确认 · 不可逆外发</span></div>
+                          <div class="approval-title">${escapeHtml(linkedApproval.title)}</div>
+                          <div class="approval-detail">${escapeHtml(linkedApproval.detail)}</div>
+                        </div>
+                        <div class="approval-actions">
+                          <button type="button" class="btn btn-ghost" data-defer-approval="${linkedApproval.id}">暂缓</button>
+                          <button type="button" class="btn btn-primary" data-approve-approval="${linkedApproval.id}">确认发送</button>
+                        </div>
+                      </div>
+                    `;
+                  }
+                }
+
+                return `
+                  <article class="turn-assistant">
+                    <div class="turn-speaker">
+                      <strong>${escapeHtml(msg.speaker || "Silan")}</strong>
+                      ${msg.streaming ? `<span class="status-chip working">${escapeHtml(msg.streamState || "处理中")}</span>` : ""}
+                    </div>
+                    ${msg.process ? `<div class="process-disclosure">${escapeHtml(msg.process)}</div>` : ""}
+                    <div class="turn-prose">
+                      ${msg.paragraphs.map((p) => `<p>${formatProse(p, space)}</p>`).join("")}
+                    </div>
+                    ${apBlock}
+                    ${!msg.streaming ? `
+                      <div class="turn-foot">
+                        <button type="button" class="turn-action" data-save-turn-note="${idx}">${iconSvg("dynamic-note", 12.5)}<span>沉淀为动态笔记</span></button>
+                        <button type="button" class="turn-action" data-open-drawer="memories">${iconSvg("citation", 12.5)}<span>查看记忆引用</span></button>
+                        ${msg.marginHint && msg.noteId ? `<button type="button" class="margin-pill" data-open-note="${msg.noteId}">${iconSvg("margin-note", 11.5)}<span>${escapeHtml(msg.marginHint)}</span></button>` : ""}
+                      </div>
+                    ` : ""}
+                  </article>
+                `;
+              }).join("")}
+            </div>
+          `;
+        }
+
+        elMainColumn.innerHTML = `
+          <div class="scroll-canvas" id="mainScroll">
+            ${streamInner}
+          </div>
+          <div class="chat-dock">
+            <div class="chat-dock-inner">
+              ${renderComposerHtml(space, true)}
+            </div>
+          </div>
+        `;
+      }
+
+      /* ── Render Right Folder Drawer ── */
+      function renderDrawer(space) {
+        elFolderDrawer.classList.toggle("open", state.drawerOpen);
+        const mobileLike = state.viewportMode === "mobile" || window.innerWidth <= 820;
+        elDrawerScrim.classList.toggle("open", mobileLike && (state.drawerOpen || state.mobileMenuOpen));
+
+        if (!state.drawerOpen) return;
+
+        const tabs = getAvailableDrawerTabs(space);
+        if (!tabs.some((t) => t.id === state.drawerTab)) {
+          state.drawerTab = tabs[0].id;
+        }
+
+        elDrawerHeaderTitle.innerHTML = `${iconSvg("folder", 14)}<span>${escapeHtml(space.name)} · 文件夹</span>`;
+        elDrawerTabs.innerHTML = tabs.map((t) => `
+          <button type="button" class="drawer-tab ${state.drawerTab === t.id ? "active" : ""}" data-drawer-tab="${t.id}">
+            ${escapeHtml(t.label)} <span class="mono" style="color:var(--ink-4);font-size:11px;">${t.count}</span>
+          </button>
+        `).join("");
+
+        if (state.drawerTab === "notes") {
+          const editingNote = state.editingNoteId ? space.notes.find((n) => n.id === state.editingNoteId) : null;
+          if (editingNote) {
+            elDrawerBody.innerHTML = `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <button type="button" class="text-action" id="drawerNoteBackBtn">${iconSvg("back", 12.5)}<span>返回列表</span></button>
+                <span class="mono" style="font-size:11px;color:var(--ink-4);">v${editingNote.rev} · ${escapeHtml(editingNote.updatedAt)}</span>
+              </div>
+              <div style="font-size:15px;font-weight:500;color:var(--ink);">${escapeHtml(editingNote.title)}</div>
+              <textarea id="drawerNoteTextarea" class="note-editor-area" aria-label="编辑动态笔记正文">${escapeHtml(editingNote.body)}</textarea>
+              <div style="display:flex;justify-content:flex-end;gap:8px;">
+                <button type="button" class="btn btn-primary" id="saveDrawerNoteBtn">保存修订</button>
+              </div>
+              ${editingNote.marginNote && !editingNote.marginNote.dismissed ? `
+                <div class="margin-note-box">
+                  <div style="font-weight:500;color:var(--accent-ink);margin-bottom:4px;display:flex;align-items:center;gap:5px;">${iconSvg("margin-note", 12.5)}<span>边注</span></div>
+                  <div>${escapeHtml(editingNote.marginNote.text)}</div>
+                  <div style="margin-top:8px;display:flex;gap:8px;">
+                    <button type="button" class="text-action" style="color:var(--accent-ink);" id="adoptMarginBtn">采纳写入</button>
+                    <button type="button" class="text-action" id="dismissMarginBtn">忽略</button>
+                  </div>
+                </div>
+              ` : ""}
+            `;
+          } else {
+            elDrawerBody.innerHTML = `
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span style="font-size:12px;color:var(--ink-3);">点击任意动态笔记查看或编辑</span>
+                <button type="button" class="text-action" id="drawerNewNoteBtn">${iconSvg("plus", 12)}<span>新建</span></button>
+              </div>
+              ${space.notes.map((n) => `
+                <button type="button" class="drawer-item-card" style="text-align:left;" data-open-note="${n.id}">
+                  <div style="font-size:13.5px;font-weight:500;color:var(--ink);">${escapeHtml(n.title)}</div>
+                  <div style="font-size:12px;color:var(--ink-3);line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${escapeHtml(n.body.replace(/\n+/g, " "))}</div>
+                  <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--ink-4);" class="mono">
+                    <span>v${n.rev} · ${escapeHtml(n.updatedAt)}</span>
+                    ${n.marginNote && !n.marginNote.dismissed ? '<span style="color:var(--accent-ink);">1 条边注</span>' : ""}
+                  </div>
+                </button>
+              `).join("")}
+            `;
+          }
+        } else if (state.drawerTab === "files") {
+          elDrawerBody.innerHTML = `
+            <div style="font-size:12px;color:var(--ink-3);">挂载目录：<span class="mono" style="color:var(--ink);">${escapeHtml(space.mountedPath)}</span></div>
+            ${space.files.map((f) => `
+              <div class="drawer-item-card">
+                <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink);" class="mono">
+                  ${iconSvg("file", 13)}
+                  <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(f.name)}</span>
+                </div>
+                <div style="font-size:12px;color:var(--ink-3);line-height:1.5;">${escapeHtml(f.excerpt)}</div>
+                <div style="font-size:11px;color:var(--ink-4);">${escapeHtml(f.meta)}</div>
+              </div>
+            `).join("")}
+          `;
+        } else if (state.drawerTab === "mandate") {
+          const apHtml = space.approvals.map((ap) => `
+            <div class="drawer-item-card" style="border-color:${ap.state === "pending" ? "var(--ochre-line)" : "var(--line)"};">
+              <div style="font-size:11.5px;font-weight:500;color:${ap.state === "pending" ? "var(--ochre-ink)" : "var(--ink-3)"};">
+                ${ap.state === "pending" ? "等待确认" : ap.state === "approved" ? "已完成 · 已确认" : "已暂缓"}
+              </div>
+              <div style="font-size:13px;font-weight:500;color:var(--ink);">${escapeHtml(ap.title)}</div>
+              <div style="font-size:12px;color:var(--ink-3);">${escapeHtml(ap.detail)}</div>
+              ${ap.state === "pending" ? `
+                <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:4px;">
+                  <button type="button" class="btn btn-ghost" data-defer-approval="${ap.id}">暂缓</button>
+                  <button type="button" class="btn btn-primary" data-approve-approval="${ap.id}">确认发送</button>
+                </div>
+              ` : ""}
+            </div>
+          `).join("");
+
+          const rulingsHtml = space.rulings.length ? `
+            <div style="font-size:11.5px;font-weight:500;color:var(--ink-3);margin-top:4px;">生效裁决 (${space.rulings.length})</div>
+            ${space.rulings.map((r) => `
+              <div class="drawer-item-card">
+                <div style="font-size:13px;font-weight:500;color:var(--ink);">${escapeHtml(r.title)}</div>
+                <div style="font-size:12px;color:var(--ink-3);line-height:1.5;">${escapeHtml(r.condition)}</div>
+              </div>
+            `).join("")}
+          ` : "";
+
+          const commitsHtml = space.commitments.length ? `
+            <div style="font-size:11.5px;font-weight:500;color:var(--ink-3);margin-top:4px;">承诺与节点 (${space.commitments.length})</div>
+            <div class="drawer-item-card" style="padding:4px 12px;">
+              ${space.commitments.map((c) => `
+                <div class="commit-row">
+                  <button type="button" class="commit-check ${c.done ? "done" : ""}" data-toggle-commit="${c.id}">
+                    ${c.done ? iconSvg("check", 11) : ""}
+                  </button>
+                  <div style="min-width:0;flex:1;">
+                    <div class="commit-text ${c.done ? "done" : ""}">${escapeHtml(c.text)}</div>
+                    <div class="commit-due mono">${escapeHtml(c.due)}</div>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          ` : "";
+
+          elDrawerBody.innerHTML = apHtml + rulingsHtml + commitsHtml;
+        } else if (state.drawerTab === "agents") {
+          elDrawerBody.innerHTML = space.agents.map((a) => `
+            <div class="drawer-item-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <div style="display:flex;align-items:center;gap:9px;">
+                  ${totemSvg(a.totem, 30)}
+                  <div>
+                    <div style="font-size:13.5px;font-weight:500;color:var(--ink);">${escapeHtml(a.name)}</div>
+                    <div style="font-size:11.5px;color:var(--ink-4);" class="mono">${escapeHtml(a.handle)}</div>
+                  </div>
+                </div>
+                <button type="button" class="btn btn-ghost" data-summon-agent="${escapeHtml(a.handle)}">在对话中召唤</button>
+              </div>
+              <div style="font-size:12.5px;color:var(--ink-2);">${escapeHtml(a.role)}</div>
+              <div style="font-size:11.5px;color:var(--ink-3);">可见范围：${escapeHtml(a.scope)}</div>
+            </div>
+          `).join("");
+        } else if (state.drawerTab === "memories") {
+          elDrawerBody.innerHTML = `
+            <div style="font-size:12px;color:var(--ink-3);">以下记忆仅在本空间内引用，可随时审阅来源。</div>
+            ${space.memories.map((m) => `
+              <div class="drawer-item-card">
+                <div style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:500;color:var(--ink);">
+                  ${iconSvg("citation", 13)}
+                  <span>${escapeHtml(m.title)}</span>
+                </div>
+                <div style="font-size:12.5px;color:var(--ink-2);line-height:1.5;">${escapeHtml(m.detail)}</div>
+                <div style="font-size:11px;color:var(--ink-4);">来源：${escapeHtml(m.source)}</div>
+              </div>
+            `).join("")}
+          `;
+        }
+      }
+
+      /* ── Master Render ── */
+      function renderAll() {
+        const space = currentSpace();
+        syncProtoBarState();
+        renderSidebar();
+        renderTopbar(space);
+
+        if (state.mode === "A" && state.viewInModeA === "cover") {
+          renderModeACover(space);
+        } else {
+          renderConversationStream(space);
+        }
+
+        renderDrawer(space);
+        bindComposerEvents();
+      }
+
+      function syncProtoBarState() {
+        document.querySelectorAll("[data-switch-space]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.switchSpace === state.spaceId);
+        });
+        document.querySelectorAll("[data-switch-mode]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.switchMode === state.mode);
+        });
+        document.querySelectorAll("[data-switch-vp]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.switchVp === state.viewportMode);
+        });
+        document.querySelectorAll("[data-switch-theme]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.switchTheme === state.theme);
+        });
+        elViewportHost.classList.toggle("frame-mobile", state.viewportMode === "mobile");
+        elAppShell.classList.toggle("is-mobile", window.innerWidth <= 820);
+        document.documentElement.classList.toggle("dark", state.theme === "dark");
+      }
+
+      /* ── Live Streaming Simulation when User Sends a Message ── */
+      function submitPrompt(explicitText) {
+        const space = currentSpace();
+        const text = (explicitText !== undefined ? explicitText : state.drafts[space.id] || "").trim();
+        if (!text) return;
+
+        state.drafts[space.id] = "";
+        state.popoverType = null;
+
+        let thread = getActiveThread(space);
+        if (!thread || (state.mode === "A" && state.viewInModeA === "cover")) {
+          const newId = "t-" + Date.now();
+          thread = {
+            id: newId,
+            title: text.slice(0, 20) + (text.length > 20 ? "…" : ""),
+            status: "working",
+            statusLabel: "处理中",
+            updatedAt: "刚刚",
+            excerpt: text,
+            messages: []
+          };
+          space.threads.unshift(thread);
+          state.activeThreadId = newId;
+        }
+
+        if (state.mode === "A") {
+          state.viewInModeA = "chat";
+        }
+
+        thread.messages.push({ role: "user", text: text });
+        const replyMsg = {
+          role: "assistant",
+          speaker: state.selectedPersona,
+          streaming: true,
+          streamState: "思考中",
+          process: "思考中 · 正在对照本空间动态笔记与记忆…",
+          paragraphs: [""]
+        };
+        thread.messages.push(replyMsg);
+        renderAll();
+        scrollMainToBottom();
+
+        const memRef = space.memories[0] ? ` <cite:${space.memories[0].id}>` : "";
+        const fullParagraphs = space.kind === "project"
+          ? [
+              `已结合「${space.name}」的近期动态笔记与目录结构整理回复${memRef}：`,
+              `关于「${text.slice(0, 26)}${text.length > 26 ? "…" : ""}」，建议优先保持主对话流与右侧文件夹抽屉职责清晰——具体文件与动态笔记可随时在右侧对照，不必长期占据主画面。`
+            ]
+          : space.kind === "ongoing"
+            ? [
+                `已参照本专栏的长期风格约定为你梳理${memRef}：`,
+                `针对「${text.slice(0, 26)}${text.length > 26 ? "…" : ""}」，我已按克制、平实的叙事节奏整理好初版要点，你可以直接点击下方按钮沉淀为动态笔记继续打磨。`
+              ]
+            : [
+                `已为你记下这段内容${memRef}：`,
+                `「${text}」——需要的话，点击下方「沉淀为动态笔记」即可直接归入本空间文件夹，保持界面干净。`
+              ];
+
+        setTimeout(() => {
+          replyMsg.streamState = "处理中";
+          replyMsg.process = "处理中 · 正在生成结构化回应…";
+          replyMsg.paragraphs = [fullParagraphs[0]];
+          renderAll();
+          scrollMainToBottom();
+        }, 420);
+
+        setTimeout(() => {
+          replyMsg.streaming = false;
+          replyMsg.process = "思考中 → 已完成 · 已结合本空间上下文回应";
+          replyMsg.paragraphs = fullParagraphs;
+          thread.status = "done";
+          thread.statusLabel = "已完成";
+          thread.excerpt = fullParagraphs[1].replace(/<[^>]+>/g, "").slice(0, 52) + "…";
+          renderAll();
+          scrollMainToBottom();
+        }, 1020);
+      }
+
+      function scrollMainToBottom() {
+        const sc = document.getElementById("mainScroll");
+        if (sc) sc.scrollTop = sc.scrollHeight;
+      }
+
+      function bindComposerEvents() {
+        const ta = document.getElementById("spaceComposer");
+        if (!ta) return;
+
+        ta.addEventListener("input", () => {
+          const space = currentSpace();
+          state.drafts[space.id] = ta.value;
+          const sendBtn = document.getElementById("sendPromptBtn");
+          if (sendBtn) sendBtn.classList.toggle("ready", Boolean(ta.value.trim()));
+
+          if (ta.value.endsWith("@")) {
+            state.popoverType = "at";
+            renderAll();
+            const refreshed = document.getElementById("spaceComposer");
+            if (refreshed) { refreshed.focus(); refreshed.selectionStart = refreshed.selectionEnd = refreshed.value.length; }
+          } else if (ta.value === "/" || ta.value.endsWith(" /")) {
+            state.popoverType = "slash";
+            renderAll();
+            const refreshed = document.getElementById("spaceComposer");
+            if (refreshed) { refreshed.focus(); refreshed.selectionStart = refreshed.selectionEnd = refreshed.value.length; }
+          }
+        });
+
+        ta.addEventListener("keydown", (e) => {
+          if (e.isComposing) return;
+          if (e.key === "Escape" && state.popoverType) {
+            state.popoverType = null;
+            renderAll();
+            return;
+          }
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            submitPrompt();
+          }
+        });
+      }
+
+      function switchSpace(id) {
+        if (!SPACES[id]) return;
+        state.spaceId = id;
+        state.viewInModeA = "cover";
+        state.activeThreadId = SPACES[id].threads[0] ? SPACES[id].threads[0].id : null;
+        state.editingNoteId = null;
+        state.selectedPersona = "Silan";
+        state.popoverType = null;
+        state.mobileMenuOpen = false;
+        elSidebar.classList.remove("mobile-open");
+        if (state.mode === "B" && id === "memo") {
+          state.drawerOpen = false;
+        }
+        renderAll();
+      }
+
+      /* ── Global Delegated Click Handling ── */
+      document.addEventListener("click", (e) => {
+        const target = e.target.closest("button");
+        if (!target) {
+          if (state.popoverType && !e.target.closest(".composer-wrap")) {
+            state.popoverType = null;
+            renderAll();
+          }
+          return;
+        }
+
+        /* Prototype bar switches */
+        if (target.dataset.switchSpace) {
+          switchSpace(target.dataset.switchSpace);
+          return;
+        }
+        if (target.dataset.switchMode) {
+          state.mode = target.dataset.switchMode;
+          state.viewInModeA = "cover";
+          state.popoverType = null;
+          if (state.mode === "B" && state.spaceId === "app" && window.innerWidth > 960 && state.viewportMode === "desktop") {
+            state.drawerOpen = false;
+          }
+          renderAll();
+          return;
+        }
+        if (target.dataset.switchVp) {
+          state.viewportMode = target.dataset.switchVp;
+          if (state.viewportMode === "mobile") {
+            state.drawerOpen = false;
+            state.mobileMenuOpen = false;
+            elSidebar.classList.remove("mobile-open");
+          }
+          renderAll();
+          return;
+        }
+        if (target.dataset.switchTheme) {
+          state.theme = target.dataset.switchTheme;
+          renderAll();
+          return;
+        }
+
+        /* Sidebar navigation */
+        if (target.dataset.selectSpace) {
+          switchSpace(target.dataset.selectSpace);
+          return;
+        }
+        if (target.dataset.jumpThread) {
+          const [spId, thId] = target.dataset.jumpThread.split(":");
+          state.spaceId = spId;
+          state.activeThreadId = thId;
+          state.viewInModeA = "chat";
+          state.mobileMenuOpen = false;
+          elSidebar.classList.remove("mobile-open");
+          renderAll();
+          return;
+        }
+        if (target.id === "newChatSideBtn") {
+          const sp = currentSpace();
+          state.activeThreadId = null;
+          if (state.mode === "A") state.viewInModeA = "cover";
+          state.mobileMenuOpen = false;
+          elSidebar.classList.remove("mobile-open");
+          renderAll();
+          const ta = document.getElementById("spaceComposer");
+          if (ta) ta.focus();
+          showToast(`已在「${sp.name}」准备好新对话`);
+          return;
+        }
+        if (target.dataset.toastHint) {
+          showToast(target.dataset.toastHint);
+          return;
+        }
+        if (target.id === "cmdKBtn") {
+          showToast("全域搜索 ⌘K：可跨空间检索动态笔记、对话与记忆");
+          return;
+        }
+
+        /* Topbar & Drawer controls */
+        if (target.id === "mobileMenuBtn") {
+          state.mobileMenuOpen = !state.mobileMenuOpen;
+          elSidebar.classList.toggle("mobile-open", state.mobileMenuOpen);
+          elDrawerScrim.classList.toggle("open", state.mobileMenuOpen || state.drawerOpen);
+          return;
+        }
+        if (target.id === "toggleDrawerBtn") {
+          state.drawerOpen = !state.drawerOpen;
+          renderAll();
+          return;
+        }
+        if (target.id === "closeDrawerBtn") {
+          state.drawerOpen = false;
+          state.editingNoteId = null;
+          renderAll();
+          return;
+        }
+        if (target.id === "backToCoverBtn") {
+          state.viewInModeA = "cover";
+          renderAll();
+          return;
+        }
+        if (target.dataset.openDrawer) {
+          state.drawerTab = target.dataset.openDrawer;
+          state.editingNoteId = null;
+          state.drawerOpen = true;
+          renderAll();
+          return;
+        }
+        if (target.dataset.drawerTab) {
+          state.drawerTab = target.dataset.drawerTab;
+          state.editingNoteId = null;
+          renderDrawer(currentSpace());
+          return;
+        }
+
+        /* Threads & Quick starters */
+        if (target.dataset.openThread) {
+          state.activeThreadId = target.dataset.openThread;
+          state.viewInModeA = "chat";
+          renderAll();
+          return;
+        }
+        if (target.id === "startBlankChatBtn") {
+          state.viewInModeA = "chat";
+          renderAll();
+          return;
+        }
+        if (target.dataset.quickSend) {
+          submitPrompt(target.dataset.quickSend);
+          return;
+        }
+
+        /* Composer triggers */
+        if (target.id === "triggerAtBtn") {
+          state.popoverType = state.popoverType === "at" ? null : "at";
+          renderAll();
+          return;
+        }
+        if (target.id === "triggerSlashBtn") {
+          state.popoverType = state.popoverType === "slash" ? null : "slash";
+          renderAll();
+          return;
+        }
+        if (target.id === "cyclePersonaBtn") {
+          const sp = currentSpace();
+          const list = ["Silan", ...sp.agents.map((a) => a.name)];
+          const idx = list.indexOf(state.selectedPersona);
+          state.selectedPersona = list[(idx + 1) % list.length];
+          renderAll();
+          showToast(`当前对话视角：${state.selectedPersona}`);
+          return;
+        }
+        if (target.id === "sendPromptBtn") {
+          submitPrompt();
+          return;
+        }
+        if (target.dataset.insertToken) {
+          const sp = currentSpace();
+          const cur = state.drafts[sp.id] || "";
+          const cleaned = cur.replace(/[@/]$/, "");
+          state.drafts[sp.id] = cleaned + target.dataset.insertToken;
+          state.popoverType = null;
+          renderAll();
+          const ta = document.getElementById("spaceComposer");
+          if (ta) { ta.focus(); ta.selectionStart = ta.selectionEnd = ta.value.length; }
+          return;
+        }
+        if (target.dataset.summonAgent) {
+          const sp = currentSpace();
+          const handle = target.dataset.summonAgent;
+          state.drafts[sp.id] = (state.drafts[sp.id] ? state.drafts[sp.id] + " " : "") + handle + " ";
+          renderAll();
+          const ta = document.getElementById("spaceComposer");
+          if (ta) { ta.focus(); ta.selectionStart = ta.selectionEnd = ta.value.length; }
+          showToast(`已在输入框中召唤 ${handle}`);
+          return;
+        }
+
+        /* Notes & Margin Notes */
+        if (target.dataset.openNote) {
+          state.drawerTab = "notes";
+          state.editingNoteId = target.dataset.openNote;
+          state.drawerOpen = true;
+          renderAll();
+          return;
+        }
+        if (target.id === "drawerNoteBackBtn") {
+          state.editingNoteId = null;
+          renderDrawer(currentSpace());
+          return;
+        }
+        if (target.id === "createNoteBtn" || target.id === "drawerNewNoteBtn") {
+          const sp = currentSpace();
+          const id = "n-" + Date.now();
+          sp.notes.unshift({
+            id,
+            title: "未命名动态笔记",
+            rev: 1,
+            updatedAt: "刚刚",
+            body: "在此记录思路、结论或随时补充的片段…",
+            marginNote: null
+          });
+          state.drawerTab = "notes";
+          state.editingNoteId = id;
+          state.drawerOpen = true;
+          renderAll();
+          showToast("已新建动态笔记");
+          return;
+        }
+        if (target.id === "saveDrawerNoteBtn") {
+          const sp = currentSpace();
+          const note = sp.notes.find((n) => n.id === state.editingNoteId);
+          const ta = document.getElementById("drawerNoteTextarea");
+          if (note && ta) {
+            note.body = ta.value;
+            note.rev += 1;
+            note.updatedAt = "刚刚";
+            renderAll();
+            showToast(`已保存动态笔记（v${note.rev}）`);
+          }
+          return;
+        }
+        if (target.id === "adoptMarginBtn") {
+          const sp = currentSpace();
+          const note = sp.notes.find((n) => n.id === state.editingNoteId);
+          if (note && note.marginNote) {
+            note.body = note.body + "\n\n" + note.marginNote.text;
+            note.marginNote.dismissed = true;
+            note.rev += 1;
+            note.updatedAt = "刚刚";
+            renderAll();
+            showToast("已采纳边注并更新动态笔记");
+          }
+          return;
+        }
+        if (target.id === "dismissMarginBtn") {
+          const sp = currentSpace();
+          const note = sp.notes.find((n) => n.id === state.editingNoteId);
+          if (note && note.marginNote) {
+            note.marginNote.dismissed = true;
+            renderAll();
+            showToast("已收起该条边注");
+          }
+          return;
+        }
+        if (target.dataset.saveTurnNote) {
+          const sp = currentSpace();
+          const thread = getActiveThread(sp);
+          const idx = Number(target.dataset.saveTurnNote);
+          const msg = thread && thread.messages[idx];
+          if (msg) {
+            const plain = msg.paragraphs.map((p) => p.replace(/<[^>]+>/g, "")).join("\n\n");
+            const id = "n-" + Date.now();
+            sp.notes.unshift({
+              id,
+              title: `${thread.title} · 结论沉淀`,
+              rev: 1,
+              updatedAt: "刚刚",
+              body: plain,
+              marginNote: null
+            });
+            state.drawerTab = "notes";
+            state.editingNoteId = id;
+            state.drawerOpen = true;
+            renderAll();
+            showToast("已沉淀为本空间动态笔记");
+          }
+          return;
+        }
+
+        /* Memory Citations */
+        if (target.dataset.openMemory) {
+          state.drawerTab = "memories";
+          state.drawerOpen = true;
+          renderAll();
+          return;
+        }
+
+        /* Approvals & Commitments */
+        if (target.dataset.approveApproval) {
+          const ap = currentSpace().approvals.find((a) => a.id === target.dataset.approveApproval);
+          if (ap) {
+            ap.state = "approved";
+            const th = currentSpace().threads.find((t) => t.status === "waiting");
+            if (th) { th.status = "done"; th.statusLabel = "已完成"; }
+            renderAll();
+            showToast("已确认执行，待确认卡片已收折为单行回执");
+          }
+          return;
+        }
+        if (target.dataset.deferApproval) {
+          const ap = currentSpace().approvals.find((a) => a.id === target.dataset.deferApproval);
+          if (ap) {
+            ap.state = "deferred";
+            renderAll();
+            showToast("已暂缓外发，草稿保留在本地");
+          }
+          return;
+        }
+        if (target.dataset.resetApproval) {
+          const ap = currentSpace().approvals.find((a) => a.id === target.dataset.resetApproval);
+          if (ap) {
+            ap.state = "pending";
+            renderAll();
+          }
+          return;
+        }
+        if (target.dataset.toggleCommit) {
+          const c = currentSpace().commitments.find((item) => item.id === target.dataset.toggleCommit);
+          if (c) {
+            c.done = !c.done;
+            renderAll();
+            showToast(c.done ? "已完成该项承诺" : "已恢复为待跟进");
+          }
+          return;
+        }
+      });
+
+      elDrawerScrim.addEventListener("click", () => {
+        state.drawerOpen = false;
+        state.mobileMenuOpen = false;
+        elSidebar.classList.remove("mobile-open");
+        renderAll();
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === ".") {
+          e.preventDefault();
+          state.drawerOpen = !state.drawerOpen;
+          renderAll();
+        }
+      });
+
+      window.addEventListener("resize", () => {
+        elAppShell.classList.toggle("is-mobile", window.innerWidth <= 820);
+      });
+
+      renderAll();
+    })();
+  </script>
+</body>
+</html>
