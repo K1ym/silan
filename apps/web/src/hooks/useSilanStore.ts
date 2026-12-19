@@ -20,16 +20,23 @@ import {
   mapDaemonSpace,
 } from "@/hooks/daemonMappers";
 import {
+  buildDaemonSectionErrors,
   mapMemoryConflicts,
   mapPairedDevices,
   mapVaultKeys,
   mapWorkspaceThreads,
   mergeMapIfChanged,
   mergePinnedSpaces,
+  mergeWorkspaceCommitments,
+  pruneMapByKeys,
+  selectSpacesToWarm,
 } from "@/hooks/daemonSlices";
 import { mergeHydratedBots } from "@/hooks/storeDefaults";
 import { useSilanStoreActions } from "@/hooks/useSilanStoreActions";
 import {
+  refetchLoadedSpaceSnapshots,
+  refreshWorkspaceBootstrap,
+  SNAPSHOT_STALE_MS,
   useCommitmentsQuery,
   useEffectsQuery,
   useMemoriesQuery,
@@ -37,10 +44,8 @@ import {
   useOnboardingProbeQuery,
   usePrefetchSpaceSnapshot,
   usePrivacyAuditQuery,
-  useSecretsQuery,
   useSpaceSnapshot,
   useSpendQuery,
-  useThreadsQuery,
   useWorkspaceBootstrap,
 } from "@/hooks/useWorkspaceQueries";
 import { queryKeys } from "@/lib/queryKeys";
@@ -48,6 +53,7 @@ import { applyDaemonEventToQueryClient } from "@/lib/wsQueryPatcher";
 import { useStreamStore } from "@/stores/useStreamStore";
 import {
   MAIN_BRAIN_BOT,
+  type ActiveAppView,
   type AuthSessionInfo,
   type BotRecord,
   type DaemonSyncState,
@@ -60,16 +66,14 @@ import {
 
 export type UseSilanStoreOptions = {
   activeSpaceId?: string | null;
+  activeView?: ActiveAppView;
+  commandOpen?: boolean;
+  uiWorkbenchOpen?: boolean;
+  activeBotId?: string | null;
   loadMemories?: boolean;
   loadSettingsSlices?: boolean;
   onStaleSpaceCleared?: (staleSpaceId: string) => void;
 };
-
-function formatQueryError(err: unknown): string | undefined {
-  if (!err) return undefined;
-  if (err instanceof SilanApiError) return `HTTP ${err.status} (${err.code})`;
-  return err instanceof Error ? err.message : "读取失败";
-}
 
 export function useSilanStore(opts?: UseSilanStoreOptions) {
   const queryClient = useQueryClient();
@@ -88,7 +92,21 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
   const botPolicyChainRef = useRef<Record<string, Promise<unknown>>>({});
   const botWriteEpochRef = useRef<Record<string, { epoch: number; policy: BotDisclosurePolicy }>>({});
   const epochCounterRef = useRef(0);
-  const bootstrapStartEpochRef = useRef(0);
+  const committedBootstrapStartEpochRef = useRef(0);
+  const loadedSpaceIdsRef = useRef<Set<string>>(new Set());
+  const validSpaceIdsRef = useRef<Set<string> | null>(null);
+  const activeSpaceIdRef = useRef<string | null>(opts?.activeSpaceId ?? null);
+  activeSpaceIdRef.current = opts?.activeSpaceId ?? null;
+  const onStaleSpaceClearedRef = useRef(opts?.onStaleSpaceCleared);
+  onStaleSpaceClearedRef.current = opts?.onStaleSpaceCleared;
+
+  const onBootstrapFetchStart = useCallback(() => epochCounterRef.current, []);
+  const onBootstrapFetchSuccess = useCallback((fetchStartEpoch: number) => {
+    if (fetchStartEpoch > committedBootstrapStartEpochRef.current) {
+      committedBootstrapStartEpochRef.current = fetchStartEpoch;
+      setBotEpochTick((n) => n + 1);
+    }
+  }, []);
 
   const bootstrapQuery = useWorkspaceBootstrap({
     activeSpaceId: opts?.activeSpaceId ?? null,
@@ -96,6 +114,8 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     includeFiles: false,
     enabled: !authLocked && typeof window !== "undefined" && typeof fetch !== "undefined",
     onStaleSpaceCleared: opts?.onStaleSpaceCleared,
+    onFetchStart: onBootstrapFetchStart,
+    onFetchSuccess: onBootstrapFetchSuccess,
   });
 
   const isAuthErr =
@@ -140,32 +160,96 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     if (spaces.length > 0) setPinnedSpaceIds(mergePinnedSpaces(spaces));
   }, [spaces]);
 
-  const targetSpaceId = opts?.activeSpaceId ?? activeSpaces[0]?.id ?? null;
-  const activeSnapshotQuery = useSpaceSnapshot(targetSpaceId, { includeFiles: false, enabled: isReady && Boolean(targetSpaceId) });
+  const requestedSpaceId = opts?.activeSpaceId ?? null;
+  const validRequestedSpaceId =
+    requestedSpaceId && (!isReady || spaces.some((s) => s.id === requestedSpaceId))
+      ? requestedSpaceId
+      : null;
+  const targetSpaceId = validRequestedSpaceId ?? activeSpaces[0]?.id ?? null;
+  const targetSpaceIdRef = useRef<string | null>(targetSpaceId);
+  targetSpaceIdRef.current = targetSpaceId;
+
+  const activeSnapshotQuery = useSpaceSnapshot(targetSpaceId, {
+    includeFiles: false,
+    includeArchived: true,
+    enabled: isReady && Boolean(targetSpaceId),
+  });
   const prefetchSpaceSnapshot = usePrefetchSpaceSnapshot();
 
-  const effectsQuery = useEffectsQuery(isReady);
-  const commitmentsQuery = useCommitmentsQuery(isReady);
+  // Route-lazy slices: cold Home stays <= 3 HTTP requests; partial bootstrap arrays stay fallback-only
+  const loadCommitments =
+    isReady && (opts?.activeView === "now" || opts?.activeView === "space" || Boolean(opts?.commandOpen));
+  const loadEffects = isReady && (opts?.activeView === "now" || Boolean(opts?.uiWorkbenchOpen));
+  const effectsQuery = useEffectsQuery(loadEffects);
+  const commitmentsQuery = useCommitmentsQuery(loadCommitments);
   const spendQuery = useSpendQuery(isReady);
   const modelSettingsQuery = useModelSettingsQuery(isReady);
-  const secretsQuery = useSecretsQuery(isReady);
-  const threadsQuery = useThreadsQuery(isReady);
 
-  // Route-lazy slices: disabled on cold Home load so cold boot stays <= 3 HTTP requests
   const memoriesQuery = useMemoriesQuery({ enabled: isReady && Boolean(opts?.loadMemories) });
   const privacyAuditQuery = usePrivacyAuditQuery({ enabled: isReady && Boolean(opts?.loadSettingsSlices) });
   const onboardingProbeQuery = useOnboardingProbeQuery({ enabled: isReady && Boolean(opts?.loadSettingsSlices) });
 
   const applySpaceSnapshot = useCallback((snap: SpaceSnapshotResponse) => {
     const sid = snap.space.id;
+    if (validSpaceIdsRef.current && !validSpaceIdsRef.current.has(sid)) return;
+    loadedSpaceIdsRef.current.add(sid);
     setNotesBySpace(mergeMapIfChanged({ [sid]: snap.notes.map(mapDaemonNote) }));
     setDelibsBySpace(mergeMapIfChanged({ [sid]: snap.deliberations.map(mapDaemonDeliberation) }));
     setSpaceBotsBySpace(mergeMapIfChanged({ [sid]: snap.spaceBots }));
     setWorkstreamsBySpace(mergeMapIfChanged({ [sid]: snap.workstreams }));
   }, []);
 
-  useEffect(() => { if (bootstrap?.activeSpaceSnapshot) applySpaceSnapshot(bootstrap.activeSpaceSnapshot); }, [bootstrap?.activeSpaceSnapshot, applySpaceSnapshot]);
+  const ensureSpaceLoaded = useCallback(async (spaceId: string): Promise<void> => {
+    if (!spaceId) return;
+    loadedSpaceIdsRef.current.add(spaceId);
+    try {
+      const snap = await queryClient.fetchQuery({
+        queryKey: queryKeys.spaceSnapshot(spaceId),
+        queryFn: () => silanClient.getSpaceSnapshot(spaceId, { includeFiles: false, includeArchived: true }),
+        staleTime: SNAPSHOT_STALE_MS,
+      });
+      applySpaceSnapshot(snap);
+    } catch { /* ignore unavailable space */ }
+  }, [queryClient, applySpaceSnapshot]);
+
+  useEffect(() => {
+    if (!bootstrap) return;
+    const validIds = new Set(bootstrap.spaces.map((s) => s.id));
+    validSpaceIdsRef.current = validIds;
+    setNotesBySpace(pruneMapByKeys(validIds));
+    setDelibsBySpace(pruneMapByKeys(validIds));
+    setSpaceBotsBySpace(pruneMapByKeys(validIds));
+    setWorkstreamsBySpace(pruneMapByKeys(validIds));
+    setPinnedSpaceIds(pruneMapByKeys(validIds));
+    for (const sid of Array.from(loadedSpaceIdsRef.current)) {
+      if (!validIds.has(sid)) {
+        loadedSpaceIdsRef.current.delete(sid);
+        queryClient.removeQueries({ queryKey: queryKeys.spaceSnapshot(sid), exact: true });
+      }
+    }
+    for (const q of queryClient.getQueryCache().findAll({ queryKey: queryKeys.allSpaceSnapshots })) {
+      const sid = q.queryKey[1];
+      if (typeof sid === "string" && sid !== "__none__" && !validIds.has(sid)) {
+        queryClient.removeQueries({ queryKey: queryKeys.spaceSnapshot(sid), exact: true });
+      }
+    }
+    if (bootstrap.activeSpaceSnapshot) applySpaceSnapshot(bootstrap.activeSpaceSnapshot);
+  }, [bootstrap, queryClient, applySpaceSnapshot]);
+
   useEffect(() => { if (activeSnapshotQuery.data) applySpaceSnapshot(activeSnapshotQuery.data); }, [activeSnapshotQuery.data, applySpaceSnapshot]);
+
+  useEffect(() => {
+    if (!isReady || !bootstrap) return;
+    const toWarm = selectSpacesToWarm({
+      spaces: bootstrap.spaces,
+      bots: bootstrap.bots,
+      activeView: opts?.activeView,
+      commandOpen: opts?.commandOpen,
+      activeBotId: opts?.activeBotId,
+      alreadyLoaded: loadedSpaceIdsRef.current,
+    });
+    for (const sid of toWarm) void ensureSpaceLoaded(sid);
+  }, [isReady, bootstrap, opts?.activeView, opts?.commandOpen, opts?.activeBotId, ensureSpaceLoaded]);
 
   useEffect(() => {
     return queryClient.getQueryCache().subscribe((event) => {
@@ -192,6 +276,10 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     botWriteEpochRef.current = {};
     botPolicyLatestRef.current = {};
     botPolicyChainRef.current = {};
+    epochCounterRef.current = 0;
+    committedBootstrapStartEpochRef.current = 0;
+    loadedSpaceIdsRef.current.clear();
+    validSpaceIdsRef.current = null;
     setPinnedSpaceIds({});
     setNotesBySpace({});
     setDelibsBySpace({});
@@ -215,7 +303,29 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
       (ev) => {
         if (disposed) return;
         setLastSyncedAt(Date.now());
-        applyDaemonEventToQueryClient(queryClient, ev, { onFullReset: () => silanClient.resetCursor() });
+        const invPlan = applyDaemonEventToQueryClient(queryClient, ev, { onFullReset: () => silanClient.resetCursor() });
+        const spaceIdsToRefetch: string[] = [];
+        if (invPlan.fullReset) {
+          spaceIdsToRefetch.push(...loadedSpaceIdsRef.current);
+        } else {
+          for (const k of invPlan.keys) {
+            if (k[0] !== queryKeys.allSpaceSnapshots[0]) continue;
+            if (typeof k[1] === "string") {
+              if (loadedSpaceIdsRef.current.has(k[1])) spaceIdsToRefetch.push(k[1]);
+            } else {
+              spaceIdsToRefetch.push(...loadedSpaceIdsRef.current);
+            }
+          }
+        }
+        if (spaceIdsToRefetch.length > 0) {
+          void refetchLoadedSpaceSnapshots({
+            queryClient,
+            spaceIds: spaceIdsToRefetch,
+            validSpaceIds: validSpaceIdsRef.current,
+            skipSpaceId: targetSpaceIdRef.current,
+            onSnapshot: applySpaceSnapshot,
+          });
+        }
       },
       {
         onStatus: (s) => { if (!disposed) setDaemonStatus(s); },
@@ -225,12 +335,21 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
           setAuthLocked(true);
           setDaemonStatus("offline");
         },
-        onCursorRollback: () => { if (!disposed) void queryClient.invalidateQueries(); },
-        onReconnect: () => { if (!disposed) void queryClient.invalidateQueries(); },
+        onCursorRollback: () => {
+          if (disposed) return;
+          void queryClient.invalidateQueries();
+          void refetchLoadedSpaceSnapshots({
+            queryClient,
+            spaceIds: loadedSpaceIdsRef.current,
+            validSpaceIds: validSpaceIdsRef.current,
+            skipSpaceId: targetSpaceIdRef.current,
+            onSnapshot: applySpaceSnapshot,
+          });
+        },
       },
     );
     return () => { disposed = true; unsubscribe(); };
-  }, [isReady, queryClient, clearAuthenticatedData]);
+  }, [isReady, queryClient, clearAuthenticatedData, applySpaceSnapshot]);
 
   const bots = useMemo<BotRecord[]>(() => {
     void botEpochTick;
@@ -240,7 +359,7 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     );
     const mapped = bootstrap.bots.map((db) => mapDaemonBot(db, mountedByBot));
     const full = [{ ...MAIN_BRAIN_BOT, activeSpaceIds: activeSpaces.map((s) => s.id) }, ...mapped];
-    return mergeHydratedBots(full, botWriteEpochRef.current, bootstrapStartEpochRef.current, botPolicyChainRef.current);
+    return mergeHydratedBots(full, botWriteEpochRef.current, committedBootstrapStartEpochRef.current, botPolicyChainRef.current);
   }, [bootstrap, activeSpaces, botEpochTick]);
 
   const botsRef = useRef(bots);
@@ -260,64 +379,90 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     };
   }, [memoriesQuery.data, activeSnapshotQuery.data, bootstrap, spaceNames, botNames]);
 
-  const commitments = useMemo(() => (commitmentsQuery.data ?? bootstrap?.commitments.items ?? []).map(mapDaemonCommitment), [commitmentsQuery.data, bootstrap]);
+  const commitments = useMemo(
+    () =>
+      mergeWorkspaceCommitments(
+        commitmentsQuery.data,
+        bootstrap?.commitments.items,
+        activeSnapshotQuery.data?.commitments ?? bootstrap?.activeSpaceSnapshot?.commitments,
+        {
+          fullUpdatedAt: commitmentsQuery.dataUpdatedAt,
+          snapshotUpdatedAt: activeSnapshotQuery.dataUpdatedAt,
+        },
+      ).map(mapDaemonCommitment),
+    [commitmentsQuery.data, commitmentsQuery.dataUpdatedAt, bootstrap, activeSnapshotQuery.data, activeSnapshotQuery.dataUpdatedAt],
+  );
   const effects = useMemo(() => effectsQuery.data ?? bootstrap?.approvals.items ?? [], [effectsQuery.data, bootstrap]);
-  const persistedThreads = useMemo(() => mapWorkspaceThreads(threadsQuery.data ?? bootstrap?.recentThreads ?? [], botsById), [threadsQuery.data, bootstrap, botsById]);
-  const vaultKeys = useMemo(() => mapVaultKeys(secretsQuery.data ?? bootstrap?.vaultSummary.activeSecrets ?? [], spaceNames), [secretsQuery.data, bootstrap, spaceNames]);
+  const persistedThreads = useMemo(() => mapWorkspaceThreads(bootstrap?.recentThreads ?? [], botsById), [bootstrap, botsById]);
+  const vaultKeys = useMemo(() => mapVaultKeys(bootstrap?.vaultSummary.activeSecrets ?? [], spaceNames), [bootstrap, spaceNames]);
   const privacyAudit = privacyAuditQuery.data ?? null;
   const pairedDevices = useMemo(() => mapPairedDevices(privacyAudit, spaceNames), [privacyAudit, spaceNames]);
   const spendSummary = spendQuery.data ?? bootstrap?.spend ?? privacyAudit?.spend ?? null;
   const providerOverview = onboardingProbeQuery.data ?? null;
   const modelSettings = modelSettingsQuery.data ?? bootstrap?.modelSettings ?? null;
 
-  const sectionErrors = useMemo<DaemonSectionErrors>(() => {
-    const errs: DaemonSectionErrors = {};
-    const m = formatQueryError(memoriesQuery.error); if (m) errs.memories = m;
-    const p = formatQueryError(privacyAuditQuery.error); if (p) errs.privacy = p;
-    const pr = formatQueryError(onboardingProbeQuery.error); if (pr) errs.providers = pr;
-    const sp = formatQueryError(spendQuery.error); if (sp) errs.spend = sp;
-    const cm = formatQueryError(commitmentsQuery.error); if (cm) errs.commitments = cm;
-    const ef = formatQueryError(effectsQuery.error); if (ef) errs.effects = ef;
-    const ms = formatQueryError(modelSettingsQuery.error); if (ms) errs.modelSettings = ms;
-    return errs;
-  }, [memoriesQuery.error, privacyAuditQuery.error, onboardingProbeQuery.error, spendQuery.error, commitmentsQuery.error, effectsQuery.error, modelSettingsQuery.error]);
+  const sectionErrors = useMemo<DaemonSectionErrors>(
+    () =>
+      buildDaemonSectionErrors({
+        memories: memoriesQuery.error,
+        privacy: privacyAuditQuery.error,
+        providers: onboardingProbeQuery.error,
+        spend: spendQuery.error,
+        commitments: commitmentsQuery.error,
+        effects: effectsQuery.error,
+        modelSettings: modelSettingsQuery.error,
+      }),
+    [memoriesQuery.error, privacyAuditQuery.error, onboardingProbeQuery.error, spendQuery.error, commitmentsQuery.error, effectsQuery.error, modelSettingsQuery.error],
+  );
 
   const refreshFromDaemon = useCallback(async (): Promise<boolean> => {
-    bootstrapStartEpochRef.current = epochCounterRef.current;
     setAuthLocked(false);
-    await queryClient.invalidateQueries();
     try {
-      await queryClient.refetchQueries({ queryKey: queryKeys.workspaceBootstrap, type: "active" });
-      return queryClient.getQueryData(queryKeys.workspaceBootstrap) !== undefined;
+      const data = await refreshWorkspaceBootstrap({
+        queryClient,
+        activeSpaceId: activeSpaceIdRef.current,
+        includeArchived: true,
+        includeFiles: false,
+        onStaleSpaceCleared: (sid) => onStaleSpaceClearedRef.current?.(sid),
+        onFetchStart: onBootstrapFetchStart,
+        onFetchSuccess: onBootstrapFetchSuccess,
+      });
+      const validIds = new Set(data.spaces.map((s) => s.id));
+      validSpaceIdsRef.current = validIds;
+      const seededSpaceId = data.activeSpaceSnapshot?.space.id ?? null;
+      await queryClient.invalidateQueries({
+        predicate: (q) => {
+          const [k0, k1] = q.queryKey;
+          if (k0 === queryKeys.workspaceBootstrap[0] && k1 === queryKeys.workspaceBootstrap[1]) return false;
+          if (k0 === queryKeys.spend[0] || k0 === queryKeys.modelSettings[0]) return false;
+          if (seededSpaceId && k0 === queryKeys.allSpaceSnapshots[0] && k1 === seededSpaceId) return false;
+          return true;
+        },
+      });
+      await refetchLoadedSpaceSnapshots({
+        queryClient,
+        spaceIds: loadedSpaceIdsRef.current,
+        validSpaceIds: validIds,
+        skipSpaceId: seededSpaceId ?? targetSpaceIdRef.current,
+        onSnapshot: applySpaceSnapshot,
+      });
+      return true;
     } catch { return false; }
-  }, [queryClient]);
+  }, [queryClient, onBootstrapFetchStart, onBootstrapFetchSuccess, applySpaceSnapshot]);
 
   const refreshSlices = useCallback(async (slices: RefreshSlice[], spaceIds?: string[]): Promise<boolean> => {
     const keys = mapSlicesToQueryKeys(slices, spaceIds);
     await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
-    if (spaceIds && spaceIds.length > 0 && slices.some((s) => s === "notes" || s === "deliberations" || s === "workstreams")) {
-      await Promise.all(
-        spaceIds.map((sid) =>
-          queryClient
-            .fetchQuery({ queryKey: queryKeys.spaceSnapshot(sid), queryFn: () => silanClient.getSpaceSnapshot(sid, { includeFiles: false }) })
-            .then(applySpaceSnapshot)
-            .catch(() => {}),
-        ),
-      );
+    if (slices.some((s) => s === "notes" || s === "deliberations" || s === "workstreams")) {
+      const targets = spaceIds && spaceIds.length > 0 ? spaceIds : Array.from(loadedSpaceIdsRef.current);
+      await refetchLoadedSpaceSnapshots({
+        queryClient,
+        spaceIds: targets,
+        validSpaceIds: validSpaceIdsRef.current,
+        onSnapshot: applySpaceSnapshot,
+      });
     }
     return true;
-  }, [queryClient, applySpaceSnapshot]);
-
-  const ensureSpaceLoaded = useCallback(async (spaceId: string): Promise<void> => {
-    if (!spaceId) return;
-    try {
-      const snap = await queryClient.fetchQuery({
-        queryKey: queryKeys.spaceSnapshot(spaceId),
-        queryFn: () => silanClient.getSpaceSnapshot(spaceId, { includeFiles: false, includeArchived: true }),
-        staleTime: 30_000,
-      });
-      applySpaceSnapshot(snap);
-    } catch { /* ignore unavailable space */ }
   }, [queryClient, applySpaceSnapshot]);
 
   const sidebarSpaces = useMemo(() => activeSpaces.filter((s) => pinnedSpaceIds[s.id] !== false), [activeSpaces, pinnedSpaceIds]);

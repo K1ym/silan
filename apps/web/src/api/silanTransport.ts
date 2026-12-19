@@ -133,7 +133,7 @@ export class SilanHttpBase {
       body: JSON.stringify(body), signal,
     });
     if (!res.ok) await this.throwResponseError(res, path);
-    await consumeSseStream(res, onEvent);
+    await consumeSseStream(res, onEvent, signal);
   }
 
   async requestBlob(method: string, path: string, body?: unknown): Promise<{ blob: Blob; filename: string; sha256: string | null }> {

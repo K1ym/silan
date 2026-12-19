@@ -13,6 +13,7 @@ import {
   prefersReducedMotion,
   readInitialQuery,
   resolveChatMemoryTarget,
+  scrubStaleSpaceFromUrl,
   upsertLocalThreadEntry,
 } from "@/hooks/storeDefaults";
 import { useSilanStore } from "@/hooks/useSilanStore";
@@ -43,16 +44,22 @@ export function useSilanSession() {
   const [threadSpaceId, setThreadSpaceId] = useState<string | null>(initial.spaceId);
   const [activeView, setActiveView] = useState<ActiveAppView>(initial.view);
   const [commandOpen, setCommandOpen] = useState(initial.cmdk);
+  const [persona, setPersonaState] = useState<Persona>(MAIN_BRAIN_PERSONA);
   const uiWorkbenchOpen = useUiStore((s) => s.workbenchOpen);
   const setUiWorkbenchOpen = useUiStore((s) => s.setWorkbenchOpen);
 
   const onStaleSpaceCleared = useCallback(() => {
     setActiveSpaceId(null);
     setThreadSpaceId(null);
+    scrubStaleSpaceFromUrl();
   }, []);
 
   const store = useSilanStore({
     activeSpaceId,
+    activeView,
+    commandOpen,
+    uiWorkbenchOpen,
+    activeBotId: persona.isRole ? (persona.botId ?? persona.id) : null,
     loadMemories: activeView === "knowledge" || activeView === "now" || commandOpen || uiWorkbenchOpen,
     loadSettingsSlices: activeView === "settings" || uiWorkbenchOpen,
     onStaleSpaceCleared,
@@ -60,7 +67,6 @@ export function useSilanSession() {
 
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [navSheetOpen, setNavSheetOpen] = useState(false);
-  const [persona, setPersonaState] = useState<Persona>(MAIN_BRAIN_PERSONA);
   const [knowledgeJump, setKnowledgeJump] = useState<KnowledgeJump>(null);
   const [rulingJump, setRulingJump] = useState<{ id: string; nonce: number } | null>(null);
   const [commitJump, setCommitJump] = useState<{ id: string; nonce: number } | null>(null);

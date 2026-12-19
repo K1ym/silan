@@ -96,11 +96,13 @@ export const useStreamStore = create<StreamStoreState>((set) => {
     buffers: {},
     startStream: (threadId, meta) => {
       pendingDeltas.delete(threadId);
+      if (pendingDeltas.size === 0) cancelScheduledFlush();
       set((s) => ({ buffers: { ...s.buffers, [threadId]: initBuffer(threadId, meta) } }));
     },
     appendTextDelta: (threadId, delta) => enqueueDelta(threadId, "text", delta),
     appendThinkingDelta: (threadId, delta) => enqueueDelta(threadId, "thinking", delta),
     pushToolCall: (threadId, toolCall) => {
+      cancelScheduledFlush();
       flushPending();
       set((s) => {
         const prev = s.buffers[threadId] ?? initBuffer(threadId);
@@ -108,6 +110,7 @@ export const useStreamStore = create<StreamStoreState>((set) => {
       });
     },
     completeStream: (threadId, finalText) => {
+      cancelScheduledFlush();
       flushPending();
       set((s) => {
         const prev = s.buffers[threadId];
@@ -116,6 +119,7 @@ export const useStreamStore = create<StreamStoreState>((set) => {
       });
     },
     failStream: (threadId, error) => {
+      cancelScheduledFlush();
       flushPending();
       set((s) => {
         const prev = s.buffers[threadId] ?? initBuffer(threadId);
@@ -124,6 +128,7 @@ export const useStreamStore = create<StreamStoreState>((set) => {
     },
     clearStream: (threadId) => {
       pendingDeltas.delete(threadId);
+      if (pendingDeltas.size === 0) cancelScheduledFlush();
       set((s) => {
         if (!(threadId in s.buffers)) return s;
         const next = { ...s.buffers };

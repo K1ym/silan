@@ -1,14 +1,19 @@
-import type {
-  ConversationSummary,
-  DaemonMemoryConflict,
-  DaemonSecretMetadata,
-  PrivacyAuditResponse,
-  WorkspaceThreadSummary,
+import {
+  SilanApiError,
+  type ConversationSummary,
+  type DaemonCommitment,
+  type DaemonMemoryConflict,
+  type DaemonSecretMetadata,
+  type PrivacyAuditResponse,
+  type WorkspaceBotSummary,
+  type WorkspaceSpaceSummary,
+  type WorkspaceThreadSummary,
 } from "@/api/silanClient";
 import { formatRelativeTime } from "@/hooks/daemonMappers";
 import { botRecordToPersona } from "@/hooks/storeDefaults";
 import {
   MAIN_BRAIN_PERSONA,
+  type ActiveAppView,
   type BotRecord,
   type MemoryConflict,
   type PairedDeviceRecord,
@@ -27,6 +32,30 @@ export type DaemonSectionErrors = {
   effects?: string;
   modelSettings?: string;
 };
+
+export function formatQueryError(err: unknown): string | undefined {
+  if (!err) return undefined;
+  if (err instanceof SilanApiError) return `HTTP ${err.status} (${err.code})`;
+  return err instanceof Error ? err.message : "读取失败";
+}
+
+export function buildDaemonSectionErrors(errors: {
+  memories?: unknown;
+  privacy?: unknown;
+  providers?: unknown;
+  spend?: unknown;
+  commitments?: unknown;
+  effects?: unknown;
+  modelSettings?: unknown;
+}): DaemonSectionErrors {
+  const out: DaemonSectionErrors = {};
+  const keys = ["memories", "privacy", "providers", "spend", "commitments", "effects", "modelSettings"] as const;
+  for (const key of keys) {
+    const formatted = formatQueryError(errors[key]);
+    if (formatted) out[key] = formatted;
+  }
+  return out;
+}
 
 export function clearSectionErrorKeys(
   keys: readonly (keyof DaemonSectionErrors)[],
@@ -91,6 +120,92 @@ export function mergeMapIfChanged<T>(
     }
     return next ?? cur;
   };
+}
+
+/**
+ * Removes keys no longer present in `validIds` (e.g. post-shred/delete space cleanup)
+ * while preserving exact reference identity when nothing changed.
+ */
+export function pruneMapByKeys<T>(
+  validIds: ReadonlySet<string>,
+): (cur: Record<string, T>) => Record<string, T> {
+  return (cur) => {
+    let next: Record<string, T> | null = null;
+    for (const k of Object.keys(cur)) {
+      if (!validIds.has(k)) {
+        if (!next) next = { ...cur };
+        delete next[k];
+      }
+    }
+    return next ?? cur;
+  };
+}
+
+/**
+ * Route-lazy space snapshot warming selector (FE1-B2):
+ * - Cold Home/Space returns `[]` so initial boot stays `<= 3` HTTP requests.
+ * - Knowledge / Now / CommandPalette warms active spaces with notes or deliberations.
+ * - Bot 1v1 warms the bot's non-archived mounted spaces for `@Note` resolution.
+ */
+export function selectSpacesToWarm(params: {
+  spaces: readonly WorkspaceSpaceSummary[];
+  bots: readonly WorkspaceBotSummary[];
+  activeView?: ActiveAppView;
+  commandOpen?: boolean;
+  activeBotId?: string | null;
+  alreadyLoaded?: ReadonlySet<string>;
+}): string[] {
+  const activeSpaceById = new Map<string, WorkspaceSpaceSummary>();
+  for (const sp of params.spaces) {
+    if (sp.lifecycleState !== "archived") activeSpaceById.set(sp.id, sp);
+  }
+  const toWarm = new Set<string>();
+  const shouldWarmCrossSpace =
+    params.activeView === "knowledge" ||
+    params.activeView === "now" ||
+    Boolean(params.commandOpen);
+  if (shouldWarmCrossSpace) {
+    for (const sp of activeSpaceById.values()) {
+      if (sp.counts.notes > 0 || sp.counts.deliberations > 0) toWarm.add(sp.id);
+    }
+  }
+  if (params.activeBotId) {
+    const bot = params.bots.find((b) => b.id === params.activeBotId);
+    for (const sid of bot?.mountedSpaceIds ?? []) {
+      if (activeSpaceById.has(sid)) toWarm.add(sid);
+    }
+  }
+  if (params.alreadyLoaded) {
+    for (const sid of params.alreadyLoaded) toWarm.delete(sid);
+  }
+  return [...toWarm];
+}
+
+/**
+ * Merges full workspace commitments (`GET /api/commitments`), cold-Home open fallback,
+ * and active space snapshot commitments without losing completed items (FE1-B3).
+ */
+export function mergeWorkspaceCommitments(
+  fullCommitments: readonly DaemonCommitment[] | undefined,
+  bootstrapOpenItems: readonly DaemonCommitment[] | undefined,
+  activeSnapshotCommitments: readonly DaemonCommitment[] | undefined,
+  opts?: { fullUpdatedAt?: number; snapshotUpdatedAt?: number },
+): DaemonCommitment[] {
+  if (fullCommitments) {
+    if (!activeSnapshotCommitments || activeSnapshotCommitments.length === 0) {
+      return [...fullCommitments];
+    }
+    const byId = new Map(fullCommitments.map((c) => [c.id, c]));
+    const preferSnapshot = (opts?.snapshotUpdatedAt ?? 0) > (opts?.fullUpdatedAt ?? 0);
+    for (const sc of activeSnapshotCommitments) {
+      if (!byId.has(sc.id) || preferSnapshot) byId.set(sc.id, sc);
+    }
+    return [...byId.values()];
+  }
+  const byId = new Map<string, DaemonCommitment>();
+  for (const item of bootstrapOpenItems ?? []) byId.set(item.id, item);
+  for (const sc of activeSnapshotCommitments ?? []) byId.set(sc.id, sc);
+  return [...byId.values()];
 }
 
 export function mapWorkspaceThreads(

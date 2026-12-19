@@ -1,9 +1,9 @@
 /**
  * React Query v5 Data Plumbing Hooks (`apps/web/src/hooks/useWorkspaceQueries.ts`):
  * - Cold load uses `GET /api/workspace/bootstrap?includeArchived=true&includeFiles=false`
- *   and seeds child caches so cold home load executes `<= 3` HTTP requests.
+ *   and seeds safe non-partial child caches so cold home load executes `<= 3` HTTP requests.
  * - Hover prefetch via `usePrefetchSpaceSnapshot` warms `['spaceSnapshot', spaceId]`.
- * - `memories`, `privacyAudit`, and `onboardingProbe` stay strictly route-lazy.
+ * - `commitments`, `effects`, `memories`, `privacyAudit`, and `onboardingProbe` stay route-lazy.
  */
 
 import { useCallback } from "react";
@@ -14,19 +14,37 @@ import type {
   DaemonEffectSummary,
   DaemonMemoryConflict,
   DaemonMemoryEntry,
-  DaemonSecretMetadata,
   PrivacyAuditResponse,
   ProviderProbeOverview,
   RuntimeModelSettingsResponse,
   SpaceSnapshotResponse,
   SpendSummaryResponse,
   WorkspaceBootstrapResponse,
-  WorkspaceThreadSummary,
 } from "@/api/silanClient";
 import { queryKeys } from "@/lib/queryKeys";
 
-const SNAPSHOT_STALE_MS = 30_000;
+export const SNAPSHOT_STALE_MS = 30_000;
 
+export type BootstrapClientLike = Pick<
+  typeof silanClient,
+  "getWorkspaceBootstrap" | "getCursor" | "setCursor"
+>;
+
+export type FetchWorkspaceBootstrapParams = {
+  queryClient: Pick<QueryClient, "setQueryData">;
+  client?: BootstrapClientLike;
+  activeSpaceId?: string | null;
+  includeArchived?: boolean;
+  includeFiles?: boolean;
+  onStaleSpaceCleared?: (staleSpaceId: string) => void;
+  onFetchStart?: () => number;
+  onFetchSuccess?: (fetchStartEpoch: number, data: WorkspaceBootstrapResponse) => void;
+};
+
+/**
+ * Seeds only complete (non-partial) child slices from bootstrap so cold Home stays <= 3 HTTP requests
+ * without clobbering full `commitments` or `effects` caches with partial subsets (FE1-B3).
+ */
 export function seedBootstrapChildCaches(
   queryClient: Pick<QueryClient, "setQueryData">,
   data: WorkspaceBootstrapResponse,
@@ -37,12 +55,85 @@ export function seedBootstrapChildCaches(
       data.activeSpaceSnapshot,
     );
   }
-  queryClient.setQueryData<DaemonEffectSummary[]>(queryKeys.effects, data.approvals.items);
-  queryClient.setQueryData<DaemonCommitment[]>(queryKeys.commitments, data.commitments.items);
   queryClient.setQueryData<SpendSummaryResponse>(queryKeys.spend, data.spend);
   queryClient.setQueryData<RuntimeModelSettingsResponse | null>(queryKeys.modelSettings, data.modelSettings);
-  queryClient.setQueryData<DaemonSecretMetadata[]>(queryKeys.secrets, data.vaultSummary.activeSecrets);
-  queryClient.setQueryData<WorkspaceThreadSummary[]>(queryKeys.threads, data.recentThreads);
+}
+
+export async function fetchWorkspaceBootstrapData(
+  params: FetchWorkspaceBootstrapParams,
+): Promise<WorkspaceBootstrapResponse> {
+  const client = params.client ?? silanClient;
+  const requestedSpaceId = params.activeSpaceId ?? null;
+  const fetchStartEpoch = params.onFetchStart?.() ?? 0;
+  const res = await client.getWorkspaceBootstrap({
+    includeArchived: params.includeArchived ?? true,
+    activeSpaceId: requestedSpaceId,
+    includeFiles: params.includeFiles ?? false,
+  });
+  if (res.clearedStaleSpaceId && requestedSpaceId) {
+    params.onStaleSpaceCleared?.(requestedSpaceId);
+  }
+  if (res.data.cursor !== client.getCursor()) {
+    client.setCursor(res.data.cursor);
+  }
+  seedBootstrapChildCaches(params.queryClient, res.data);
+  params.onFetchSuccess?.(fetchStartEpoch, res.data);
+  return res.data;
+}
+
+/**
+ * Imperative bootstrap fetch used by `refreshFromDaemon()` (FE1-B1):
+ * runs `queryClient.fetchQuery` directly so post-login sync always executes even while
+ * `useWorkspaceBootstrap`'s observer is still disabled (`authLocked = true` pre-rerender).
+ */
+export async function refreshWorkspaceBootstrap(
+  params: FetchWorkspaceBootstrapParams & {
+    queryClient: Pick<QueryClient, "setQueryData" | "cancelQueries" | "fetchQuery">;
+  },
+): Promise<WorkspaceBootstrapResponse> {
+  await params.queryClient.cancelQueries({ queryKey: queryKeys.workspaceBootstrap });
+  return params.queryClient.fetchQuery<WorkspaceBootstrapResponse>({
+    queryKey: queryKeys.workspaceBootstrap,
+    queryFn: () => fetchWorkspaceBootstrapData(params),
+    staleTime: 0,
+  });
+}
+
+export async function refetchLoadedSpaceSnapshots(params: {
+  queryClient: Pick<QueryClient, "fetchQuery">;
+  client?: Pick<typeof silanClient, "getSpaceSnapshot">;
+  spaceIds: Iterable<string>;
+  validSpaceIds?: ReadonlySet<string> | null;
+  skipSpaceId?: string | null;
+  onSnapshot?: (snap: SpaceSnapshotResponse) => void;
+}): Promise<SpaceSnapshotResponse[]> {
+  const client = params.client ?? silanClient;
+  const targets: string[] = [];
+  const seen = new Set<string>();
+  for (const sid of params.spaceIds) {
+    if (!sid || seen.has(sid) || sid === params.skipSpaceId) continue;
+    if (params.validSpaceIds && !params.validSpaceIds.has(sid)) continue;
+    seen.add(sid);
+    targets.push(sid);
+  }
+  if (targets.length === 0) return [];
+  const results = await Promise.allSettled(
+    targets.map((sid) =>
+      params.queryClient
+        .fetchQuery<SpaceSnapshotResponse>({
+          queryKey: queryKeys.spaceSnapshot(sid),
+          queryFn: () => client.getSpaceSnapshot(sid, { includeFiles: false, includeArchived: true }),
+          staleTime: 0,
+        })
+        .then((snap) => {
+          params.onSnapshot?.(snap);
+          return snap;
+        }),
+    ),
+  );
+  return results
+    .filter((r): r is PromiseFulfilledResult<SpaceSnapshotResponse> => r.status === "fulfilled")
+    .map((r) => r.value);
 }
 
 export function useWorkspaceBootstrap(opts?: {
@@ -51,32 +142,31 @@ export function useWorkspaceBootstrap(opts?: {
   includeFiles?: boolean;
   enabled?: boolean;
   onStaleSpaceCleared?: (staleSpaceId: string) => void;
+  onFetchStart?: () => number;
+  onFetchSuccess?: (fetchStartEpoch: number, data: WorkspaceBootstrapResponse) => void;
 }) {
   const queryClient = useQueryClient();
   const requestedSpaceId = opts?.activeSpaceId ?? null;
   const includeArchived = opts?.includeArchived ?? true;
   const includeFiles = opts?.includeFiles ?? false;
   const onStaleSpaceCleared = opts?.onStaleSpaceCleared;
+  const onFetchStart = opts?.onFetchStart;
+  const onFetchSuccess = opts?.onFetchSuccess;
 
   return useQuery<WorkspaceBootstrapResponse>({
     queryKey: queryKeys.workspaceBootstrap,
     enabled: opts?.enabled ?? true,
     staleTime: SNAPSHOT_STALE_MS,
-    queryFn: async () => {
-      const res = await silanClient.getWorkspaceBootstrap({
-        includeArchived,
+    queryFn: () =>
+      fetchWorkspaceBootstrapData({
+        queryClient,
         activeSpaceId: requestedSpaceId,
+        includeArchived,
         includeFiles,
-      });
-      if (res.clearedStaleSpaceId && requestedSpaceId) {
-        onStaleSpaceCleared?.(requestedSpaceId);
-      }
-      if (res.data.cursor !== silanClient.getCursor()) {
-        silanClient.setCursor(res.data.cursor);
-      }
-      seedBootstrapChildCaches(queryClient, res.data);
-      return res.data;
-    },
+        onStaleSpaceCleared,
+        onFetchStart,
+        onFetchSuccess,
+      }),
   });
 }
 
@@ -85,7 +175,7 @@ export function useSpaceSnapshot(
   opts?: { includeFiles?: boolean; includeArchived?: boolean; enabled?: boolean },
 ) {
   const includeFiles = opts?.includeFiles ?? false;
-  const includeArchived = opts?.includeArchived ?? false;
+  const includeArchived = opts?.includeArchived ?? true;
   return useQuery<SpaceSnapshotResponse>({
     queryKey: spaceId ? queryKeys.spaceSnapshot(spaceId) : ["spaceSnapshot", "__none__"],
     enabled: Boolean(spaceId) && (opts?.enabled ?? true),
@@ -101,7 +191,11 @@ export function usePrefetchSpaceSnapshot() {
       if (!spaceId) return;
       void queryClient.prefetchQuery({
         queryKey: queryKeys.spaceSnapshot(spaceId),
-        queryFn: () => silanClient.getSpaceSnapshot(spaceId, { includeFiles: opts?.includeFiles ?? true }),
+        queryFn: () =>
+          silanClient.getSpaceSnapshot(spaceId, {
+            includeFiles: opts?.includeFiles ?? true,
+            includeArchived: true,
+          }),
         staleTime: SNAPSHOT_STALE_MS,
       });
     },
@@ -158,7 +252,7 @@ export function useEffectsQuery(enabled: boolean) {
   return useQuery<DaemonEffectSummary[]>({
     queryKey: queryKeys.effects,
     enabled,
-    staleTime: Infinity,
+    staleTime: SNAPSHOT_STALE_MS,
     queryFn: async () => (await silanClient.listEffects({ limit: 50 })).effects,
   });
 }
@@ -167,7 +261,7 @@ export function useCommitmentsQuery(enabled: boolean) {
   return useQuery<DaemonCommitment[]>({
     queryKey: queryKeys.commitments,
     enabled,
-    staleTime: Infinity,
+    staleTime: SNAPSHOT_STALE_MS,
     queryFn: async () => (await silanClient.listCommitments()).commitments,
   });
 }
@@ -187,29 +281,5 @@ export function useModelSettingsQuery(enabled: boolean) {
     enabled,
     staleTime: Infinity,
     queryFn: () => silanClient.getModelSettings(),
-  });
-}
-
-export function useSecretsQuery(enabled: boolean) {
-  return useQuery<DaemonSecretMetadata[]>({
-    queryKey: queryKeys.secrets,
-    enabled,
-    staleTime: Infinity,
-    queryFn: async () => {
-      const res = await silanClient.getWorkspaceBootstrap({ includeArchived: true, includeFiles: false });
-      return res.data.vaultSummary.activeSecrets;
-    },
-  });
-}
-
-export function useThreadsQuery(enabled: boolean) {
-  return useQuery<WorkspaceThreadSummary[]>({
-    queryKey: queryKeys.threads,
-    enabled,
-    staleTime: Infinity,
-    queryFn: async () => {
-      const res = await silanClient.getWorkspaceBootstrap({ includeArchived: true, includeFiles: false });
-      return res.data.recentThreads;
-    },
   });
 }

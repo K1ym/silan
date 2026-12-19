@@ -48,11 +48,13 @@ function dispatchParsedSse(
 export async function consumeSseStream(
   res: Response,
   onEvent: (ev: DaemonSseEvent) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) return;
   const ct = (res.headers.get("content-type") ?? "").toLowerCase();
   if (ct.includes("application/json")) {
     const json = (await res.json()) as Record<string, unknown>;
-    onEvent({ type: "done", data: json });
+    if (!signal?.aborted) onEvent({ type: "done", data: json });
     return;
   }
   if (!res.body) return;
@@ -61,16 +63,27 @@ export async function consumeSseStream(
   });
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
+  const onAbort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
   try {
     while (true) {
+      if (signal?.aborted) break;
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done || signal?.aborted) break;
       if (value) parser.feed(decoder.decode(value, { stream: true }));
     }
-    const tail = decoder.decode();
-    if (tail) parser.feed(tail);
-    parser.reset({ consume: true });
+    if (!signal?.aborted) {
+      const tail = decoder.decode();
+      if (tail) parser.feed(tail);
+      parser.reset({ consume: true });
+    }
+  } catch (err) {
+    if (signal?.aborted) return;
+    throw err;
   } finally {
+    signal?.removeEventListener("abort", onAbort);
     reader.releaseLock();
   }
 }

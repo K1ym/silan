@@ -21,19 +21,31 @@ module.registerHooks({
   },
 });
 
+const { QueryObserver } = await import("@tanstack/react-query");
 const { DAEMON_EVENT_TYPES } = await import("../../../packages/contracts/src/runtime.ts");
 const { applyDaemonEventToQueryClient, planDaemonEventInvalidation } = await import(
   "../src/lib/wsQueryPatcher.ts"
 );
 const { queryKeys } = await import("../src/lib/queryKeys.ts");
 const { createSilanQueryClient } = await import("../src/lib/queryClient.ts");
-const { seedBootstrapChildCaches } = await import("../src/hooks/useWorkspaceQueries.ts");
-const { clearSectionErrorKeys, mergeMapIfChanged, sameJsonValue } = await import(
-  "../src/hooks/daemonSlices.ts"
-);
+const {
+  refetchLoadedSpaceSnapshots,
+  refreshWorkspaceBootstrap,
+  seedBootstrapChildCaches,
+} = await import("../src/hooks/useWorkspaceQueries.ts");
+const { mapSlicesToQueryKeys } = await import("../src/hooks/daemonIncremental.ts");
+const { runLoginSession } = await import("../src/hooks/daemonActions.ts");
+const {
+  clearSectionErrorKeys,
+  mergeMapIfChanged,
+  mergeWorkspaceCommitments,
+  pruneMapByKeys,
+  sameJsonValue,
+  selectSpacesToWarm,
+} = await import("../src/hooks/daemonSlices.ts");
 const { hydrateFromDaemon } = await import("../src/hooks/daemonHydrate.ts");
-const { resolveMemoryJumpTarget } = await import("../src/hooks/storeDefaults.ts");
-const { SilanDaemonClient } = await import("../src/api/silanClient.ts");
+const { resolveMemoryJumpTarget, scrubStaleSpaceFromUrl } = await import("../src/hooks/storeDefaults.ts");
+const { consumeSseStream, SilanDaemonClient } = await import("../src/api/silanClient.ts");
 const { useStreamStore } = await import("../src/stores/useStreamStore.ts");
 const { useUiStore } = await import("../src/stores/useUiStore.ts");
 const { MAIN_BRAIN_BOT } = await import("../src/types/domain.ts");
@@ -128,14 +140,14 @@ test("B-1 & Step1-WS: Exhaustive 1-to-1 check across ALL 70 backend DAEMON_EVENT
     "effect.dispatched": { keys: [queryKeys.effects] },
     "effect.cancelled": { keys: [queryKeys.effects] },
     "effect.reconciled": { keys: [queryKeys.effects] },
-    "runtime.turn": { keys: [queryKeys.threads, queryKeys.spend, queryKeys.memories] },
+    "runtime.turn": { keys: [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories, spKey] },
     "runtime.reflected": { keys: [queryKeys.commitments, queryKeys.memories, spKey] },
-    "playbook.executed": { keys: [queryKeys.threads, queryKeys.spend, queryKeys.memories] },
-    "conversation.deleted": { keys: [queryKeys.threads] },
+    "playbook.executed": { keys: [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories, spKey] },
+    "conversation.deleted": { keys: [queryKeys.workspaceBootstrap, spKey] },
     "settings.model_updated": { keys: [queryKeys.modelSettings, queryKeys.onboardingProbe] },
-    "secret.stored": { keys: [queryKeys.secrets, queryKeys.onboardingProbe] },
-    "secret.rotated": { keys: [queryKeys.secrets, queryKeys.onboardingProbe] },
-    "secret.revoked": { keys: [queryKeys.secrets, queryKeys.onboardingProbe] },
+    "secret.stored": { keys: [queryKeys.workspaceBootstrap, queryKeys.onboardingProbe] },
+    "secret.rotated": { keys: [queryKeys.workspaceBootstrap, queryKeys.onboardingProbe] },
+    "secret.revoked": { keys: [queryKeys.workspaceBootstrap, queryKeys.onboardingProbe] },
     "ime.paired": { keys: [queryKeys.privacyAudit] },
     "ime.device_revoked": { keys: [queryKeys.privacyAudit] },
     "ime.event_ingested": { keys: [queryKeys.privacyAudit, queryKeys.memories, queryKeys.commitments] },
@@ -191,13 +203,31 @@ test("B-1 & Step1-WS: Exhaustive 1-to-1 check across ALL 70 backend DAEMON_EVENT
     }),
     { fullReset: false, keys: [queryKeys.workspaceBootstrap, queryKeys.privacyAudit] },
   );
+  // Unscoped space thread events (spaceId === null) omit spaceSnapshot (FE1-NB3)
   assert.deepEqual(
     planDaemonEventInvalidation({
-      cursor: 4, type: "collaboration.run_completed", spaceId: "sp-1", authorityEpoch: 1, timestampMs: Date.now(),
+      cursor: 4, type: "conversation.deleted", spaceId: null, authorityEpoch: 1, timestampMs: Date.now(),
       payload: {},
     }),
-    { fullReset: false, keys: [queryKeys.collaboration("sp-1")] },
+    { fullReset: false, keys: [queryKeys.workspaceBootstrap] },
   );
+  assert.deepEqual(
+    planDaemonEventInvalidation({
+      cursor: 4, type: "runtime.turn", spaceId: null, authorityEpoch: 1, timestampMs: Date.now(),
+      payload: {},
+    }),
+    { fullReset: false, keys: [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories] },
+  );
+  // Collaboration events invalidate both collaboration(spaceId) and spend (FE1-NB3)
+  for (const colType of ["collaboration.round_completed", "collaboration.evidence_rejected", "collaboration.completed", "collaboration.run_completed"]) {
+    assert.deepEqual(
+      planDaemonEventInvalidation({
+        cursor: 4, type: colType, spaceId: "sp-1", authorityEpoch: 1, timestampMs: Date.now(),
+        payload: {},
+      }),
+      { fullReset: false, keys: [queryKeys.collaboration("sp-1"), queryKeys.spend] },
+    );
+  }
 
   // Verify applyDaemonEventToQueryClient triggers fullReset callback + invalidateQueries() on backup.restored
   const invalidated: unknown[] = [];
@@ -293,15 +323,17 @@ test("B-3, B-4 & Step1-Bootstrap: Single-request bootstrap?includeArchived=true 
     assert.equal(res2.state, "ready");
     assert.equal(client.getCursor(), 12);
 
-    // 5. seedBootstrapChildCaches populates child QueryClient caches so zero duplicate requests fire
+    // 5. seedBootstrapChildCaches populates only complete child caches (spend/modelSettings)
+    // and MUST NOT clobber full commitments/effects caches with partial bootstrap subsets (FE1-B3, FE1-NB1)
     const qc = createSilanQueryClient();
     try {
       seedBootstrapChildCaches(qc, recovered410.data);
       assert.ok(qc.getQueryData(queryKeys.spend));
-      assert.ok(qc.getQueryData(queryKeys.secrets));
-      assert.ok(qc.getQueryData(queryKeys.effects));
-      assert.ok(qc.getQueryData(queryKeys.commitments));
-      assert.ok(qc.getQueryData(queryKeys.threads));
+      assert.ok(qc.getQueryData(queryKeys.modelSettings));
+      assert.equal(qc.getQueryData(queryKeys.effects), undefined, "must not seed partial approvals into effects cache");
+      assert.equal(qc.getQueryData(queryKeys.commitments), undefined, "must not seed open-only commitments into commitments cache");
+      assert.equal(qc.getQueryData(queryKeys.secrets), undefined, "secrets derived from bootstrap directly");
+      assert.equal(qc.getQueryData(queryKeys.threads), undefined, "threads derived from bootstrap directly");
     } finally {
       qc.clear();
     }
@@ -319,6 +351,8 @@ test("B-5, B-6, B-7 & NB-1..5: LOC ratchets (wsQueryPatcher <= 100, daemonIncrem
 
   const storeSrc = fs.readFileSync(path.join(srcRoot, "hooks/useSilanStore.ts"), "utf8");
   assert.doesNotMatch(storeSrc, /skipInitialReplay/, "skipInitialReplay must be completely removed (B-3)");
+  assert.doesNotMatch(storeSrc, /useSecretsQuery|useThreadsQuery/, "duplicate bootstrap queries must be removed (FE1-NB1)");
+  assert.doesNotMatch(storeSrc, /onReconnect\s*:/, "must not fire unconditional full invalidateQueries on WS reconnect (FE1-NB1)");
 
   const memPaneSrc = fs.readFileSync(path.join(srcRoot, "features/knowledge/MemoryGovernancePane.tsx"), "utf8");
   assert.match(memPaneSrc, /handledJumpNonceRef/, "MemoryGovernancePane must consume jump nonce once (B-5)");
@@ -650,4 +684,346 @@ test("R2-B4 & R2-NB1..3: jump-with-filter deferred resolution & source hygiene c
   assert.match(memSrc, /协作者私有舱/);
   assert.match(memSrc, /协作者空间舱/);
   assert.doesNotMatch(memSrc, /Bot 私有舱|Bot 空间舱/);
+});
+
+test("FE1-B1: loginSession succeeds after cold-boot 401 (authLocked=true, disabled observer) via refreshWorkspaceBootstrap", async () => {
+  const origFetch = globalThis.fetch;
+  let authed = false;
+  const requestedPaths: string[] = [];
+
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const u = new URL(typeof input === "string" ? input : input.toString());
+    requestedPaths.push(`${init?.method ?? "GET"} ${u.pathname}`);
+    if (u.pathname === "/api/auth/session" && init?.method === "POST") {
+      authed = true;
+      return new Response(
+        JSON.stringify({ authenticated: true, principal: "human", isHuman: true, spaceId: null }),
+        { status: 200 },
+      );
+    }
+    if (u.pathname === "/api/workspace/bootstrap") {
+      if (!authed) {
+        return new Response(JSON.stringify({ error: "Unauthorized", message: "Auth required" }), { status: 401 });
+      }
+      return new Response(JSON.stringify(makeBootstrapFixture({ cursor: 77 })), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  }) as typeof fetch;
+
+  const qc = createSilanQueryClient();
+  const client = new SilanDaemonClient({ baseUrl: "http://127.0.0.1:4731" });
+  // Simulate disabled useWorkspaceBootstrap observer while authLocked === true after cold-boot 401
+  const observer = new QueryObserver(qc, {
+    queryKey: queryKeys.workspaceBootstrap,
+    enabled: false,
+    queryFn: async () => (await client.getWorkspaceBootstrap()).data,
+  });
+  const unsub = observer.subscribe(() => {});
+
+  try {
+    // Confirm refetchQueries({ type: "active" }) alone skips disabled observer (reproducing FE1-B1 root cause)
+    await qc.refetchQueries({ queryKey: queryKeys.workspaceBootstrap, type: "active" });
+    assert.equal(qc.getQueryData(queryKeys.workspaceBootstrap), undefined);
+
+    // runLoginSession calls refreshFromDaemon -> refreshWorkspaceBootstrap (queryClient.fetchQuery)
+    const outcome = await runLoginSession(client, "valid-daemon-token", async () => {
+      try {
+        await refreshWorkspaceBootstrap({ queryClient: qc, client });
+        return qc.getQueryData(queryKeys.workspaceBootstrap) !== undefined;
+      } catch {
+        return false;
+      }
+    });
+    assert.equal(outcome.ok, true, "loginSession must succeed even while observer is still disabled pre-rerender");
+    assert.ok(qc.getQueryData(queryKeys.workspaceBootstrap), "workspaceBootstrap cache must be populated");
+    assert.equal(client.getCursor(), 77, "WS cursor must align to bootstrap cursor after login");
+    assert.deepEqual(requestedPaths, ["POST /api/auth/session", "GET /api/workspace/bootstrap"]);
+  } finally {
+    unsub();
+    qc.clear();
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("FE1-B2 & R2-B3: post-shred residue prune, route-lazy cross-space & Bot 1v1 warming, and loaded archived space refetch", async () => {
+  // 1. Post-shred/delete space residue pruning preserves unaffected references
+  const noteA = [{ id: "n1" }];
+  const noteShredded = [{ id: "n2" }];
+  const mapBefore = { "sp-keep": noteA, "sp-shredded": noteShredded };
+  const pruned = pruneMapByKeys(new Set(["sp-keep"]))(mapBefore);
+  assert.deepEqual(Object.keys(pruned), ["sp-keep"]);
+  assert.equal(pruned["sp-keep"], noteA, "surviving space reference must stay unchanged");
+  assert.equal(pruneMapByKeys(new Set(["sp-keep"]))(pruned), pruned, "no-op prune must return exact map reference");
+
+  // 2. Route-lazy warming: cold Home => [], Knowledge/Now/Cmd+K => active spaces with notes/delibs, Bot 1v1 => mounted active spaces
+  const spaces = [
+    {
+      id: "sp-home", name: "Home", status: "active" as const, mountedFolders: [], compartmentId: "c1",
+      lifecycleState: "active" as const, archivedAtMs: null, isCodeSpace: false, tags: [], createdAtMs: 1, updatedAtMs: 1,
+      mountedBotIds: ["bot-red"],
+      counts: { notes: 0, deliberations: 0, mandates: 0, workstreams: 0, bots: 1, openCommitments: 0, conversations: 0, unackedDriftAlerts: 0 },
+    },
+    {
+      id: "sp-notes", name: "Notes", status: "active" as const, mountedFolders: [], compartmentId: "c2",
+      lifecycleState: "active" as const, archivedAtMs: null, isCodeSpace: false, tags: [], createdAtMs: 1, updatedAtMs: 1,
+      mountedBotIds: ["bot-red"],
+      counts: { notes: 3, deliberations: 0, mandates: 0, workstreams: 0, bots: 1, openCommitments: 0, conversations: 0, unackedDriftAlerts: 0 },
+    },
+    {
+      id: "sp-delib", name: "Delib", status: "active" as const, mountedFolders: [], compartmentId: "c3",
+      lifecycleState: "active" as const, archivedAtMs: null, isCodeSpace: false, tags: [], createdAtMs: 1, updatedAtMs: 1,
+      mountedBotIds: [],
+      counts: { notes: 0, deliberations: 2, mandates: 0, workstreams: 0, bots: 0, openCommitments: 0, conversations: 0, unackedDriftAlerts: 0 },
+    },
+    {
+      id: "sp-arch", name: "Archived", status: "active" as const, mountedFolders: [], compartmentId: "c4",
+      lifecycleState: "archived" as const, archivedAtMs: 1, isCodeSpace: false, tags: [], createdAtMs: 1, updatedAtMs: 1,
+      mountedBotIds: ["bot-red"],
+      counts: { notes: 9, deliberations: 4, mandates: 0, workstreams: 0, bots: 1, openCommitments: 0, conversations: 0, unackedDriftAlerts: 0 },
+    },
+  ];
+  const bots = [
+    {
+      id: "bot-red", name: "红队", handle: "red", personaPrompt: "audit", compartmentId: "cb1",
+      lifecycleState: "active" as const, archivedAtMs: null, tags: [],
+      disclosurePolicy: { shareWithBrain: false, shareOwnPrivateInSpaces: true, allowCrossSpaceRecall: false, maxDisclosureBits: 4096 },
+      createdAtMs: 1, updatedAtMs: 1,
+      mountedSpaceIds: ["sp-home", "sp-notes", "sp-arch"],
+    },
+  ];
+
+  assert.deepEqual(selectSpacesToWarm({ spaces, bots, activeView: "home", commandOpen: false }), []);
+  assert.deepEqual(selectSpacesToWarm({ spaces, bots, activeView: "space", commandOpen: false }), []);
+  assert.deepEqual(
+    selectSpacesToWarm({ spaces, bots, activeView: "knowledge", alreadyLoaded: new Set(["sp-home"]) }).sort(),
+    ["sp-delib", "sp-notes"],
+  );
+  assert.deepEqual(
+    selectSpacesToWarm({ spaces, bots, activeView: "now" }).sort(),
+    ["sp-delib", "sp-notes"],
+  );
+  assert.deepEqual(
+    selectSpacesToWarm({ spaces, bots, activeView: "home", commandOpen: true }).sort(),
+    ["sp-delib", "sp-notes"],
+  );
+  assert.deepEqual(
+    selectSpacesToWarm({ spaces, bots, activeView: "home", activeBotId: "bot-red" }).sort(),
+    ["sp-home", "sp-notes"],
+  );
+
+  // 3. R2-B3: refetchLoadedSpaceSnapshots refetches loaded archived space with includeArchived=true,
+  // skips unopened archived space, and skips shredded/removed spaces absent from validSpaceIds
+  const fetchedCalls: { spaceId: string; includeArchived?: boolean }[] = [];
+  const qc = createSilanQueryClient();
+  try {
+    const fakeClient = {
+      getSpaceSnapshot: async (spaceId: string, opts?: { includeFiles?: boolean; includeArchived?: boolean }) => {
+        fetchedCalls.push({ spaceId, includeArchived: opts?.includeArchived });
+        return {
+          cursor: 50, authorityEpoch: 1, includeArchived: true,
+          space: {
+            id: spaceId, name: spaceId, status: "active" as const, mountedFolders: [], compartmentId: `c-${spaceId}`,
+            lifecycleState: "archived" as const, archivedAtMs: 1, isCodeSpace: false, tags: [], createdAtMs: 1, updatedAtMs: 1,
+          },
+          notes: [], files: { mountedFolders: [], included: false, available: false, multiMount: false, mounts: [] },
+          memories: { entries: [], total: 0, limit: 50, offset: 0, hasMore: false },
+          synthesis: null, deliberations: [], mandates: [], commitments: [], marginNotes: [],
+          workstreams: [], driftAlerts: [], spaceBots: [], conversations: [], secrets: [],
+          counts: { notes: 0, memories: 0, deliberations: 0, mandates: 0, commitments: 0, openCommitments: 0, marginNotes: 0, workstreams: 0, unackedDriftAlerts: 0, spaceBots: 0, conversations: 0, secrets: 0 },
+        };
+      },
+    };
+    const applied: string[] = [];
+    await refetchLoadedSpaceSnapshots({
+      queryClient: qc,
+      client: fakeClient,
+      spaceIds: new Set(["sp-arch-loaded", "sp-shredded", "sp-active-seeded"]),
+      validSpaceIds: new Set(["sp-arch-loaded", "sp-arch-cold", "sp-active-seeded"]),
+      skipSpaceId: "sp-active-seeded",
+      onSnapshot: (snap) => applied.push(snap.space.id),
+    });
+    assert.deepEqual(fetchedCalls, [{ spaceId: "sp-arch-loaded", includeArchived: true }]);
+    assert.deepEqual(applied, ["sp-arch-loaded"]);
+  } finally {
+    qc.clear();
+  }
+
+  // 4. FE1-NB1: mapSlicesToQueryKeys routes threads & secrets to workspaceBootstrap (single deduplicated call)
+  assert.deepEqual(mapSlicesToQueryKeys(["threads", "secrets"]), [
+    queryKeys.workspaceBootstrap,
+    queryKeys.workspaceBootstrap,
+  ]);
+});
+
+test("FE1-B3: mergeWorkspaceCommitments preserves cold fallback + active snapshot completed items + full list without clobber", () => {
+  const openItem = {
+    id: "cm-open", spaceId: "sp-1", title: "Open task", direction: "owed_by_me" as const,
+    posture: "drive" as const, status: "accepted" as const, createdAtMs: 1, updatedAtMs: 1,
+  };
+  const doneItem = {
+    id: "cm-done", spaceId: "sp-1", title: "Completed task", direction: "owed_by_me" as const,
+    posture: "drive" as const, status: "fulfilled" as const, createdAtMs: 1, updatedAtMs: 2,
+  };
+  const releasedOtherSpace = {
+    id: "cm-rel", spaceId: "sp-2", title: "Released task", direction: "owed_to_me" as const,
+    posture: "watch" as const, status: "released" as const, createdAtMs: 1, updatedAtMs: 3,
+  };
+
+  // Cold fallback merges open bootstrap items with active space snapshot (including completed item)
+  const coldMerged = mergeWorkspaceCommitments(undefined, [openItem], [openItem, doneItem]);
+  assert.deepEqual(coldMerged.map((c) => c.id), ["cm-open", "cm-done"]);
+
+  // Full commitments query preserves completed/released items across all spaces
+  const fullMerged = mergeWorkspaceCommitments([openItem, doneItem, releasedOtherSpace], [openItem], [openItem], {
+    fullUpdatedAt: 200,
+    snapshotUpdatedAt: 100,
+  });
+  assert.deepEqual(fullMerged.map((c) => c.id), ["cm-open", "cm-done", "cm-rel"]);
+});
+
+test("FE1-B5: useStreamStore cancels scheduled RAF/timeout handles with zero leaks on immediate toolCall/complete/fail/clear/start", () => {
+  useStreamStore.getState().resetAll();
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+
+  // 1. RAF mode: track live uncancelled handles strictly
+  let nextId = 1;
+  const activeRafs = new Map<number, FrameRequestCallback>();
+  globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+    const id = nextId++;
+    activeRafs.set(id, cb);
+    return id;
+  }) as typeof requestAnimationFrame;
+  globalThis.cancelAnimationFrame = ((id: number) => {
+    activeRafs.delete(id);
+  }) as typeof cancelAnimationFrame;
+
+  try {
+    const store = useStreamStore.getState();
+
+    // pushToolCall cancels scheduled RAF before flushing, then subsequent delta in same frame coalesces cleanly into 1 RAF
+    store.startStream("t1");
+    store.appendTextDelta("t1", "hello ");
+    assert.equal(activeRafs.size, 1);
+    store.pushToolCall("t1", { name: "search" });
+    assert.equal(activeRafs.size, 0, "pushToolCall must cancel scheduled RAF handle");
+    assert.equal(useStreamStore.getState().buffers["t1"].text, "hello ");
+
+    store.appendTextDelta("t1", "world");
+    store.appendTextDelta("t1", "!");
+    assert.equal(activeRafs.size, 1, "subsequent deltas must coalesce cleanly into 1 RAF");
+
+    // completeStream cancels scheduled RAF before flushing
+    store.completeStream("t1");
+    assert.equal(activeRafs.size, 0, "completeStream must leave 0 dangling RAF callbacks");
+    assert.equal(useStreamStore.getState().buffers["t1"].text, "hello world!");
+    assert.equal(useStreamStore.getState().buffers["t1"].status, "done");
+
+    // failStream cancels scheduled RAF before flushing
+    store.startStream("t2");
+    store.appendTextDelta("t2", "partial");
+    assert.equal(activeRafs.size, 1);
+    store.failStream("t2", "boom");
+    assert.equal(activeRafs.size, 0, "failStream must leave 0 dangling RAF callbacks");
+    assert.equal(useStreamStore.getState().buffers["t2"].status, "error");
+
+    // clearStream cancels scheduled RAF when pendingDeltas becomes empty
+    store.startStream("t3");
+    store.appendTextDelta("t3", "discard");
+    assert.equal(activeRafs.size, 1);
+    store.clearStream("t3");
+    assert.equal(activeRafs.size, 0, "clearStream must cancel RAF when last pending delta is removed");
+
+    // startStream on same thread cancels scheduled RAF when pendingDeltas becomes empty
+    store.startStream("t4");
+    store.appendTextDelta("t4", "old");
+    assert.equal(activeRafs.size, 1);
+    store.startStream("t4");
+    assert.equal(activeRafs.size, 0, "startStream must cancel RAF when pendingDeltas becomes empty");
+  } finally {
+    useStreamStore.getState().resetAll();
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancelRaf;
+  }
+
+  // 2. Timeout fallback mode (no RAF): verify zero dangling timers after immediate completeStream/clearStream
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  let timerSeq = 1;
+  const activeTimers = new Set<number>();
+  globalThis.requestAnimationFrame = undefined as unknown as typeof requestAnimationFrame;
+  globalThis.cancelAnimationFrame = undefined as unknown as typeof cancelAnimationFrame;
+  globalThis.setTimeout = ((() => {
+    const id = timerSeq++;
+    activeTimers.add(id);
+    return id;
+  }) as unknown) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: number) => {
+    activeTimers.delete(id);
+  }) as typeof clearTimeout;
+
+  try {
+    useStreamStore.getState().startStream("t-node");
+    useStreamStore.getState().appendTextDelta("t-node", "chunk");
+    assert.equal(activeTimers.size, 1);
+    useStreamStore.getState().completeStream("t-node");
+    assert.equal(activeTimers.size, 0, "timeout fallback must cancel timer on completeStream");
+
+    useStreamStore.getState().startStream("t-node-2");
+    useStreamStore.getState().appendTextDelta("t-node-2", "chunk2");
+    assert.equal(activeTimers.size, 1);
+    useStreamStore.getState().clearStream("t-node-2");
+    assert.equal(activeTimers.size, 0, "timeout fallback must cancel timer on clearStream");
+  } finally {
+    useStreamStore.getState().resetAll();
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancelRaf;
+  }
+});
+
+test("FE1-NB2 & FE1-NB4: scrubStaleSpaceFromUrl removes stale ?space= & consumeSseStream aborts cleanly via AbortSignal", async () => {
+  // 1. scrubStaleSpaceFromUrl removes ?space= while preserving other params
+  const replaced: string[] = [];
+  const fakeWin = {
+    location: { href: "http://127.0.0.1:4731/?view=space&space=sp-shredded&cmdk=0" } as Location,
+    history: {
+      replaceState: (_state: unknown, _title: string, url?: string | URL | null) => {
+        replaced.push(String(url));
+      },
+    } as History,
+  };
+  assert.equal(scrubStaleSpaceFromUrl(fakeWin), true);
+  assert.deepEqual(replaced, ["/?view=space&cmdk=0"]);
+
+  // 2. consumeSseStream forwards AbortSignal and cancels underlying ReadableStream reader
+  let streamCancelled = false;
+  let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      controllerRef = c;
+      c.enqueue(new TextEncoder().encode('event: text_delta\ndata: {"delta":"first"}\n\n'));
+    },
+    cancel() {
+      streamCancelled = true;
+    },
+  });
+  const res = new Response(stream, {
+    status: 200,
+    headers: { "content-type": "text/event-stream; charset=utf-8" },
+  });
+  const ac = new AbortController();
+  const events: unknown[] = [];
+  await consumeSseStream(
+    res,
+    (ev) => {
+      events.push(ev);
+      if (events.length === 1) ac.abort();
+    },
+    ac.signal,
+  );
+  assert.equal(streamCancelled, true, "aborting signal must cancel SSE ReadableStream reader");
+  assert.deepEqual(events, [{ type: "text_delta", delta: "first" }]);
+  assert.ok(controllerRef !== null);
 });

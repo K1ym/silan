@@ -30,19 +30,31 @@ export function planDaemonEventInvalidation(ev: DaemonEventFrame): QueryInvalida
     if (ev.payload?.autoAttachedBot) {
       return plan(ev.spaceId ? [queryKeys.workspaceBootstrap, queryKeys.spaceSnapshot(ev.spaceId)] : [queryKeys.workspaceBootstrap]);
     }
-    return plan([queryKeys.threads, queryKeys.spend, queryKeys.memories]);
+    return plan(
+      ev.spaceId
+        ? [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories, queryKeys.spaceSnapshot(ev.spaceId)]
+        : [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories],
+    );
   }
   if (t === "runtime.reflected") return plan([queryKeys.commitments, queryKeys.memories, ...spaceOnly(ev.spaceId)]);
-  if (t === "playbook.executed") return plan([queryKeys.threads, queryKeys.spend, queryKeys.memories]);
-  if (t === "conversation.deleted") return plan([queryKeys.threads]);
+  if (t === "playbook.executed") {
+    return plan(
+      ev.spaceId
+        ? [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories, queryKeys.spaceSnapshot(ev.spaceId)]
+        : [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories],
+    );
+  }
+  if (t === "conversation.deleted") {
+    return plan(ev.spaceId ? [queryKeys.workspaceBootstrap, queryKeys.spaceSnapshot(ev.spaceId)] : [queryKeys.workspaceBootstrap]);
+  }
   if (t === "settings.model_updated") return plan([queryKeys.modelSettings, queryKeys.onboardingProbe]);
-  if (t.startsWith("secret.")) return plan([queryKeys.secrets, queryKeys.onboardingProbe]);
+  if (t.startsWith("secret.")) return plan([queryKeys.workspaceBootstrap, queryKeys.onboardingProbe]);
   if (t === "ime.paired") return plan([queryKeys.privacyAudit]);
   if (t === "ime.device_revoked") {
     return plan(ev.payload?.shredded ? [queryKeys.workspaceBootstrap, queryKeys.privacyAudit] : [queryKeys.privacyAudit]);
   }
   if (t === "ime.event_ingested") return plan([queryKeys.privacyAudit, queryKeys.memories, queryKeys.commitments]);
-  if (t.startsWith("collaboration.")) return plan([queryKeys.collaboration(ev.spaceId)]);
+  if (t.startsWith("collaboration.")) return plan([queryKeys.collaboration(ev.spaceId), queryKeys.spend]);
   if (t === "compartment.shredded" || t.startsWith("hold.")) {
     return plan(
       ev.spaceId
