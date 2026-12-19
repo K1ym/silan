@@ -79,6 +79,36 @@ export function collectLiveMemoryExclusions(
 }
 
 /**
+ * Collects all compartment IDs that must be excluded from TensionCard retrieval:
+ * - shredded & Hold-gated `ShredPending` compartments (spaces, bots, global)
+ * - archived or dropped spaces (formalized forgetting)
+ * - Bot private compartments (`cmp_bot_*`)
+ * - clean-room isolated run compartments (`cmp_isolated_*`)
+ */
+export function collectExcludedTensionCompartmentIds(
+  deps: DaemonRouterDeps,
+  opts?: { includeArchived?: boolean },
+): string[] {
+  const excluded = new Set<string>(collectLiveMemoryExclusions(deps).excludedCompartmentIds ?? []);
+  for (const sp of deps.store.listSpaces({ includeArchived: true })) {
+    if (sp.status === "dropped" || (!opts?.includeArchived && sp.lifecycleState === "archived")) {
+      excluded.add(sp.compartmentId);
+    }
+  }
+  for (const bot of deps.store.bots.listBots({ includeArchived: true })) {
+    excluded.add(bot.compartmentId);
+  }
+  const isolatedRows = deps.store
+    .getDatabase()
+    .prepare(`SELECT isolated_compartment_id FROM sealed_runs`)
+    .all() as Array<{ isolated_compartment_id: string }>;
+  for (const r of isolatedRows) {
+    if (r.isolated_compartment_id) excluded.add(r.isolated_compartment_id);
+  }
+  return [...excluded];
+}
+
+/**
  * Shared fail-closed authorization & disclosure builder for all memory read endpoints
  * (`GET/POST /api/memory/window`, `POST /api/memory/search`, `GET /api/memory/:id`, `/evidence`).
  */

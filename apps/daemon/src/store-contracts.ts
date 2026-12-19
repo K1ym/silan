@@ -441,15 +441,21 @@ export class ContractDriftStore {
   }
 
   /** Direct per-workstream unacked drift query backed by `workstream_drift_alerts` (zero cross-workstream clobbering). */
-  listUnackedDrift(spaceId: string, opts?: { workstreamId?: string }): ContractDriftAlert[] {
+  listUnackedDrift(
+    spaceId: string,
+    opts?: { workstreamId?: string; excludedBotIds?: Iterable<string> },
+  ): ContractDriftAlert[] {
     this.assertSpaceNotShreddedInDb(spaceId, "contract_list_drift");
+    const excludedBotArr = [...new Set(opts?.excludedBotIds ?? [])];
+    const excludedBotSet = new Set(excludedBotArr);
 
     if (opts?.workstreamId) {
       const binding = this.h.db
-        .prepare(`SELECT id, lifecycle_state FROM workstream_bindings WHERE id = ? AND space_id = ?`)
-        .get(opts.workstreamId, spaceId) as { id: string; lifecycle_state: string } | undefined;
+        .prepare(`SELECT id, lifecycle_state, bot_id FROM workstream_bindings WHERE id = ? AND space_id = ?`)
+        .get(opts.workstreamId, spaceId) as { id: string; lifecycle_state: string; bot_id: string | null } | undefined;
       if (!binding) throw new WorkstreamNotFoundError(opts.workstreamId);
       if (binding.lifecycle_state !== "active") return [];
+      if (binding.bot_id && excludedBotSet.has(binding.bot_id)) return [];
 
       const rows = this.h.db
         .prepare(
@@ -473,6 +479,10 @@ export class ContractDriftStore {
       );
     }
 
+    const botClause =
+      excludedBotArr.length > 0
+        ? ` AND (wb.bot_id IS NULL OR wb.bot_id NOT IN (${excludedBotArr.map(() => "?").join(", ")}))`
+        : "";
     const rows = this.h.db
       .prepare(
         `SELECT wda.event_cursor, wda.mount_id, wda.rel_path, wda.alert_json
@@ -481,10 +491,10 @@ export class ContractDriftStore {
            ON wb.space_id = wda.space_id AND wb.id = wda.workstream_id
          WHERE wda.space_id = ?
            AND wb.lifecycle_state = 'active'
-           AND wda.event_cursor > wb.ack_cursor
+           AND wda.event_cursor > wb.ack_cursor${botClause}
          ORDER BY wda.event_cursor DESC, wda.mount_id ASC, wda.rel_path ASC`,
       )
-      .all(spaceId) as unknown as Array<{
+      .all(spaceId, ...excludedBotArr) as unknown as Array<{
         event_cursor: number;
         mount_id: string;
         rel_path: string;

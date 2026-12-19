@@ -42,6 +42,7 @@ import {
 } from "./runtime-tools.ts";
 import {
   collectDisclosedCompartmentIds,
+  collectExcludedTensionCompartmentIds,
   createGuardedTurnSseResponse,
   createLinkedTurnAbort,
   filterToolsForPreparedSpeaker,
@@ -262,13 +263,16 @@ export function registerRuntimeRoutes(
     if (disclosedCmps.length > 0) runBasis.disclosedCompartmentIds = disclosedCmps;
     const synthesis = deps.synthesisStore.getLatest(space.id);
 
-    const shouldRetrieveTensions = body.includeTensions ?? turnWeight === "heavyweight";
+    const allowCrossSpaceTensions =
+      prepared.kind !== "bot" || prepared.effectiveDisclosure?.allowCrossSpaceRecall === true;
+    const shouldRetrieveTensions = allowCrossSpaceTensions && (body.includeTensions ?? turnWeight === "heavyweight");
     const rawTensions = shouldRetrieveTensions
       ? deps.tensionStore.retrieve({
           text: body.prompt,
           excludeSpaceId: space.id,
           callerSpaceId: space.id,
           canonicalizeCrossSpaceScoring: true,
+          excludedCompartmentIds: collectExcludedTensionCompartmentIds(deps),
           limit: 3,
         })
       : null;
