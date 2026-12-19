@@ -1,6 +1,12 @@
-import { SilanApiError, type SilanDaemonClient } from "@/api/silanClient";
+/**
+ * Slim v0.4 Bootstrap Hydration & Lifecycle Actions (`apps/web/src/hooks/daemonHydrate.ts`):
+ * - Retires the legacy 54-request fan-out in favor of single-round-trip
+ *   `GET /api/workspace/bootstrap?includeArchived=true&includeFiles=false`.
+ * - Preserves exported `DaemonSectionErrors` type for untouched Phase 1 UI components.
+ */
+
+import { SilanApiError, type SilanDaemonClient, type WorkspaceBootstrapResponse } from "@/api/silanClient";
 import type {
-  ConversationSummary,
   DaemonEffectSummary,
   DaemonSpaceBot,
   DaemonWorkstream,
@@ -11,7 +17,6 @@ import type {
   SpendSummaryResponse,
 } from "@/api/silanTypes";
 import {
-  buildMountedSpacesIndex,
   mapDaemonBot,
   mapDaemonCommitment,
   mapDaemonDeliberation,
@@ -20,10 +25,9 @@ import {
   mapDaemonSpace,
 } from "@/hooks/daemonMappers";
 import {
-  buildPersistedThreads,
   mapMemoryConflicts,
-  mapPairedDevices,
   mapVaultKeys,
+  mapWorkspaceThreads,
   type DaemonSectionErrors,
 } from "@/hooks/daemonSlices";
 import type {
@@ -66,247 +70,108 @@ export type HydratedDaemonSnapshot = {
 };
 
 export type HydrateOutcome =
-  | { state: "ready"; snapshot: HydratedDaemonSnapshot }
+  | { state: "ready"; snapshot: HydratedDaemonSnapshot; clearedStaleSpaceId: boolean }
   | { state: "unauthenticated"; version: string }
   | { state: "denied"; error: string }
   | { state: "offline"; error: string }
   | { state: "error"; error: string };
 
-export async function hydrateFromDaemon(
-  client: SilanDaemonClient,
+export function mapBootstrapToSnapshot(
+  bootstrap: WorkspaceBootstrapResponse,
   mainBrainBot: BotRecord,
-  opts?: { loadedArchivedSpaceIds?: ReadonlySet<string> },
+): HydratedDaemonSnapshot {
+  const spaces = bootstrap.spaces.map(mapDaemonSpace);
+  const spaceNames: Record<string, string> = Object.fromEntries(spaces.map((s) => [s.id, s.name]));
+  const mountedByBot: Record<string, string[]> = Object.fromEntries(
+    bootstrap.bots.map((b) => [b.id, b.mountedSpaceIds ?? []]),
+  );
+  const botNames: Record<string, string> = {};
+  const mappedBots = bootstrap.bots.map((db) => {
+    botNames[db.id] = db.name;
+    return mapDaemonBot(db, mountedByBot);
+  });
+  const activeSpaceIds = spaces.filter((s) => s.lifecycleState !== "archived").map((s) => s.id);
+  const bots: BotRecord[] = [{ ...mainBrainBot, activeSpaceIds }, ...mappedBots];
+  const botsById = new Map(bots.map((b) => [b.id, b]));
+
+  const notesBySpace: Record<string, SpaceNote[]> = {};
+  const delibsBySpace: Record<string, SpaceDeliberation[]> = {};
+  const spaceBotsBySpace: Record<string, DaemonSpaceBot[]> = {};
+  const workstreamsBySpace: Record<string, DaemonWorkstream[]> = {};
+  const memMap = new Map<string, WhiteBoxMemory>();
+
+  const snap = bootstrap.activeSpaceSnapshot;
+  if (snap) {
+    const sid = snap.space.id;
+    notesBySpace[sid] = snap.notes.map(mapDaemonNote);
+    delibsBySpace[sid] = snap.deliberations.map(mapDaemonDeliberation);
+    spaceBotsBySpace[sid] = snap.spaceBots;
+    workstreamsBySpace[sid] = snap.workstreams;
+    for (const entry of snap.memories.entries) {
+      memMap.set(entry.id, mapDaemonMemory(entry, spaceNames, botNames));
+    }
+  }
+
+  return {
+    version: bootstrap.health.version,
+    authSession: {
+      principal: bootstrap.session.principal,
+      isHuman: bootstrap.session.isHuman,
+      spaceId: bootstrap.session.spaceId,
+    },
+    spaces,
+    notesBySpace,
+    delibsBySpace,
+    spaceBotsBySpace,
+    workstreamsBySpace,
+    bots,
+    memories: [...memMap.values()],
+    conflicts: mapMemoryConflicts(bootstrap.notifications.pendingConflicts, memMap, spaceNames),
+    commitments: bootstrap.commitments.items.map(mapDaemonCommitment),
+    effects: bootstrap.approvals.items,
+    persistedThreads: mapWorkspaceThreads(bootstrap.recentThreads, botsById),
+    vaultKeys: mapVaultKeys(bootstrap.vaultSummary.activeSecrets, spaceNames),
+    pairedDevices: [],
+    audit: null,
+    spendSummary: bootstrap.spend,
+    providerOverview: null,
+    modelSettings: bootstrap.modelSettings,
+    sectionErrors: {},
+  };
+}
+
+export async function hydrateFromDaemon(
+  client: Pick<SilanDaemonClient, "getWorkspaceBootstrap" | "health" | "getCursor" | "setCursor">,
+  mainBrainBot: BotRecord,
+  opts?: { activeSpaceId?: string | null; includeFiles?: boolean },
 ): Promise<HydrateOutcome> {
-  let health;
   try {
-    health = await client.health();
-    if (!health.ok) return { state: "error", error: "本地宿主未就绪" };
+    const res = await client.getWorkspaceBootstrap({
+      includeArchived: true,
+      activeSpaceId: opts?.activeSpaceId ?? null,
+      includeFiles: opts?.includeFiles ?? false,
+    });
+    if (typeof client.setCursor === "function" && res.data.cursor !== client.getCursor?.()) {
+      client.setCursor(res.data.cursor);
+    }
+    return {
+      state: "ready",
+      snapshot: mapBootstrapToSnapshot(res.data, mainBrainBot),
+      clearedStaleSpaceId: res.clearedStaleSpaceId,
+    };
   } catch (err) {
+    if (err instanceof SilanApiError && (err.status === 401 || err.status === 403)) {
+      const health = await client.health().catch(() => null);
+      return { state: "unauthenticated", version: health?.version ?? "0.4.0" };
+    }
+    if (err instanceof SilanApiError) {
+      return { state: "error", error: `读取工作区失败（${err.status} ${err.code}）` };
+    }
     return {
       state: "offline",
       error: err instanceof Error ? err.message : "无法连接到本地 Silan 宿主",
     };
   }
-
-  let authSession: AuthSessionInfo = { principal: "human", isHuman: true, spaceId: null };
-  try {
-    const sess = await client.getAuthSession();
-    if (!sess.authenticated) {
-      return { state: "unauthenticated", version: health.version };
-    }
-    authSession = {
-      principal: sess.principal,
-      isHuman: sess.isHuman,
-      spaceId: sess.spaceId,
-    };
-  } catch (err) {
-    if (err instanceof SilanApiError && err.status !== 404) {
-      return { state: "error", error: `会话检查失败（${err.status} ${err.code}）` };
-    }
-  }
-
-  // B-3: Read pre-hydrate event cursor BEFORE fetching slices so WS resumes without
-  // replaying old history, never misses mid-hydrate mutations, and heals cursor rollback after backup.restored.
-  if (typeof client.getLatestEventCursor === "function" && typeof client.setCursor === "function") {
-    const preHydrateCursor = await client.getLatestEventCursor().catch(() => null);
-    if (preHydrateCursor !== null) {
-      const currentCursor = typeof client.getCursor === "function" ? client.getCursor() : 0;
-      if (currentCursor === 0 || preHydrateCursor < currentCursor || preHydrateCursor > currentCursor) {
-        client.setCursor(preHydrateCursor);
-      }
-    }
-  }
-
-  let spacesRes;
-  let botsRes;
-  try {
-    [spacesRes, botsRes] = await Promise.all([client.listSpaces(true), client.listBots(true)]);
-  } catch (err) {
-    if (err instanceof SilanApiError && (err.status === 401 || err.status === 403)) {
-      return { state: "unauthenticated", version: health.version };
-    }
-    return { state: "error", error: err instanceof Error ? err.message : "读取宿主基础数据失败" };
-  }
-
-  const sectionErrors: DaemonSectionErrors = {};
-  const captureErr = (key: keyof DaemonSectionErrors) => (err: unknown) => {
-    sectionErrors[key] =
-      err instanceof SilanApiError
-        ? `HTTP ${err.status} (${err.code})`
-        : err instanceof Error
-          ? err.message
-          : "读取失败";
-    return null;
-  };
-
-  const [
-    memPageRes,
-    conflictsRes,
-    commitsRes,
-    effectsRes,
-    globalSecretsRes,
-    auditRes,
-    spendRes,
-    providerRes,
-    modelSettingsRes,
-  ] = await Promise.all([
-    client
-      .listMemories({ callerMode: "silan_brain", allowCrossSpace: true, includeArchived: true, limit: 200 })
-      .catch(captureErr("memories")),
-    client.listMemoryConflicts().catch(() => ({ conflicts: [] })),
-    client.listCommitments().catch((err) => {
-      captureErr("commitments")(err);
-      return { commitments: [] };
-    }),
-    client.listEffects({ limit: 50 }).catch((err) => {
-      captureErr("effects")(err);
-      return { effects: [] };
-    }),
-    client.listSecrets().catch(() => ({ secrets: [] })),
-    client.getPrivacyAudit(40).catch(captureErr("privacy")),
-    client.getSpendSummary().catch(captureErr("spend")),
-    client.probeProviders().catch(captureErr("providers")),
-    client.getModelSettings().catch(captureErr("modelSettings")),
-  ]);
-
-  const activeRawSpaces = spacesRes.spaces.filter((s) => s.lifecycleState !== "archived");
-  const spaceDetails = await Promise.all(
-    spacesRes.spaces.map(async (ds) => {
-      // B-4 / R2-B3: Keep archived spaces lazy unless already opened on demand;
-      // always fetch secrets so unshredded archived credentials stay visible & revocable in Vault.
-      if (ds.lifecycleState === "archived") {
-        if (opts?.loadedArchivedSpaceIds?.has(ds.id)) {
-          const [notesR, delibsR, spSecretsR] = await Promise.all([
-            client.listNotes(ds.id).catch(() => ({ notes: [] })),
-            client.listDeliberations(ds.id).catch(() => ({ deliberations: [] })),
-            client.listSecrets(ds.id).catch(() => ({ secrets: [] })),
-          ]);
-          return {
-            ds,
-            notes: notesR.notes.map(mapDaemonNote),
-            delibs: delibsR.deliberations.map(mapDaemonDeliberation),
-            spaceBots: [] as DaemonSpaceBot[],
-            workstreams: [] as DaemonWorkstream[],
-            secrets: spSecretsR.secrets,
-            conversations: [] as ConversationSummary[],
-          };
-        }
-        const spSecretsR = await client.listSecrets(ds.id).catch(() => ({ secrets: [] }));
-        return {
-          ds,
-          notes: [] as SpaceNote[],
-          delibs: [] as SpaceDeliberation[],
-          spaceBots: [] as DaemonSpaceBot[],
-          workstreams: [] as DaemonWorkstream[],
-          secrets: spSecretsR.secrets,
-          conversations: [] as ConversationSummary[],
-        };
-      }
-      const [notesR, delibsR, sbR, wsR, spSecretsR, convsR] = await Promise.all([
-        client.listNotes(ds.id).catch(() => ({ notes: [] })),
-        client.listDeliberations(ds.id).catch(() => ({ deliberations: [] })),
-        client.listSpaceBots(ds.id).catch(() => ({ spaceBots: [] })),
-        client.listWorkstreams(ds.id, true).catch(() => ({ workstreams: [] })),
-        client.listSecrets(ds.id).catch(() => ({ secrets: [] })),
-        client.listSpaceConversations(ds.id).catch(() => ({ spaceId: ds.id, conversations: [] })),
-      ]);
-      return {
-        ds,
-        notes: notesR.notes.map(mapDaemonNote),
-        delibs: delibsR.deliberations.map(mapDaemonDeliberation),
-        spaceBots: sbR.spaceBots,
-        workstreams: wsR.workstreams,
-        secrets: spSecretsR.secrets,
-        conversations: convsR.conversations,
-      };
-    }),
-  );
-
-  const spaces: SpaceItem[] = [];
-  const spaceNames: Record<string, string> = {};
-  const notesBySpace: Record<string, SpaceNote[]> = {};
-  const delibsBySpace: Record<string, SpaceDeliberation[]> = {};
-  const spaceBotsBySpace: Record<string, DaemonSpaceBot[]> = {};
-  const workstreamsBySpace: Record<string, DaemonWorkstream[]> = {};
-
-  for (const item of spaceDetails) {
-    const sp = mapDaemonSpace(item.ds);
-    spaces.push(sp);
-    spaceNames[sp.id] = sp.name;
-    notesBySpace[sp.id] = item.notes;
-    delibsBySpace[sp.id] = item.delibs;
-    spaceBotsBySpace[sp.id] = item.spaceBots;
-    workstreamsBySpace[sp.id] = item.workstreams;
-  }
-
-  const mountedByBot = buildMountedSpacesIndex(spaceBotsBySpace);
-  const botNames: Record<string, string> = {};
-  const mappedBots = botsRes.bots.map((db) => {
-    botNames[db.id] = db.name;
-    return mapDaemonBot(db, mountedByBot);
-  });
-  const bots: BotRecord[] = [
-    { ...mainBrainBot, activeSpaceIds: activeRawSpaces.map((s) => s.id) },
-    ...mappedBots,
-  ];
-  const botsById = new Map(bots.map((b) => [b.id, b]));
-
-  const botConvs = await Promise.all(
-    mappedBots
-      .filter((b) => b.lifecycleState !== "archived")
-      .map(async (bot) => {
-        const res = await client
-          .listBotConversations(bot.id)
-          .catch(() => ({ botId: bot.id, conversations: [] as ConversationSummary[] }));
-        return { bot, conversations: res.conversations };
-      }),
-  );
-
-  const persistedThreads = buildPersistedThreads(
-    spaceDetails.map((d) => ({ spaceId: d.ds.id, conversations: d.conversations })),
-    botConvs,
-    botsById,
-  );
-
-  const memMap = new Map<string, WhiteBoxMemory>();
-  if (memPageRes) {
-    for (const entry of memPageRes.entries) {
-      memMap.set(entry.id, mapDaemonMemory(entry, spaceNames, botNames));
-    }
-  }
-
-  const vaultKeys = mapVaultKeys(
-    [...globalSecretsRes.secrets, ...spaceDetails.flatMap((d) => d.secrets)],
-    spaceNames,
-  );
-  const pairedDevices = mapPairedDevices(auditRes, spaceNames);
-  const conflicts = mapMemoryConflicts(conflictsRes.conflicts, memMap, spaceNames);
-
-  return {
-    state: "ready",
-    snapshot: {
-      version: health.version,
-      authSession,
-      spaces,
-      notesBySpace,
-      delibsBySpace,
-      spaceBotsBySpace,
-      workstreamsBySpace,
-      bots,
-      memories: [...memMap.values()],
-      conflicts,
-      commitments: commitsRes.commitments.map(mapDaemonCommitment),
-      effects: effectsRes.effects,
-      persistedThreads,
-      vaultKeys,
-      pairedDevices,
-      audit: auditRes,
-      spendSummary: spendRes ?? auditRes?.spend ?? null,
-      providerOverview: providerRes,
-      modelSettings: modelSettingsRes,
-      sectionErrors,
-    },
-  };
 }
 
 export async function submitLiveSpaceLifecycle(
@@ -319,13 +184,11 @@ export async function submitLiveSpaceLifecycle(
     if (next === "archived") {
       const res = await client.archiveSpace(spaceId, "用户从空间目录归档降权");
       await refresh();
-      const count = res.archivedMemories?.affectedCount ?? 0;
-      return { ok: true, message: `已归档降权空间（同步降权 ${count} 条记忆，随时可唤醒）` };
+      return { ok: true, message: `已归档降权空间（同步降权 ${res.archivedMemories?.affectedCount ?? 0} 条记忆，随时可唤醒）` };
     }
     const res = await client.wakeSpace(spaceId, "用户按需唤醒空间");
     await refresh();
-    const count = res.wokenMemories?.affectedCount ?? 0;
-    return { ok: true, message: `已唤醒空间（恢复 ${count} 条关联记忆）` };
+    return { ok: true, message: `已唤醒空间（恢复 ${res.wokenMemories?.affectedCount ?? 0} 条关联记忆）` };
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : "空间状态切换失败" };
   }
@@ -341,11 +204,9 @@ export async function submitLiveBotLifecycle(
     if (next === "archived") {
       const res = await client.archiveBot(botId, "用户归档降权 Bot");
       await refresh();
-      const privCount = res.archivedMemories?.affectedCount ?? 0;
-      const spCount = res.archivedBotInSpaceCount ?? 0;
       return {
         ok: true,
-        message: `已归档降权 Bot（私有舱 ${privCount} 条与空间舱 ${spCount} 条记忆同步降权，随时可唤醒）`,
+        message: `已归档降权 Bot（私有舱 ${res.archivedMemories?.affectedCount ?? 0} 条与空间舱 ${res.archivedBotInSpaceCount ?? 0} 条记忆同步降权，随时可唤醒）`,
       };
     }
     const res = await client.wakeBot(botId, "用户按需唤醒 Bot");

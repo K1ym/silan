@@ -1,0 +1,76 @@
+/**
+ * Spec-compliant SSE stream reader powered by `eventsource-parser` (`createParser`).
+ * Handles Silan turn events (`meta`, `thinking_delta`, `text_delta`, `tool_call`, `done`, `error`)
+ * and gracefully handles JSON fallback responses based on `Content-Type`.
+ */
+
+import { createParser } from "eventsource-parser";
+
+export type DaemonSseEvent =
+  | { type: "meta"; data: Record<string, unknown> }
+  | { type: "thinking_delta"; delta: string }
+  | { type: "text_delta"; delta: string }
+  | { type: "tool_call"; toolCall: Record<string, unknown> }
+  | { type: "done"; data: Record<string, unknown> }
+  | { type: "error"; data: Record<string, unknown> };
+
+function dispatchParsedSse(
+  eventName: string | undefined,
+  rawData: string,
+  onEvent: (ev: DaemonSseEvent) => void,
+): void {
+  let parsed: Record<string, unknown>;
+  try {
+    const val = JSON.parse(rawData) as unknown;
+    parsed = val && typeof val === "object" ? (val as Record<string, unknown>) : { value: val };
+  } catch {
+    parsed = { raw: rawData };
+  }
+  const kind = eventName ?? "message";
+  if (kind === "text_delta" && typeof parsed.delta === "string") {
+    onEvent({ type: "text_delta", delta: parsed.delta });
+  } else if (kind === "thinking_delta" && typeof parsed.delta === "string") {
+    onEvent({ type: "thinking_delta", delta: parsed.delta });
+  } else if (kind === "tool_call") {
+    const tc = (
+      parsed.toolCall && typeof parsed.toolCall === "object" ? parsed.toolCall : parsed
+    ) as Record<string, unknown>;
+    onEvent({ type: "tool_call", toolCall: tc });
+  } else if (kind === "meta") {
+    onEvent({ type: "meta", data: parsed });
+  } else if (kind === "done") {
+    onEvent({ type: "done", data: parsed });
+  } else if (kind === "error") {
+    onEvent({ type: "error", data: parsed });
+  }
+}
+
+export async function consumeSseStream(
+  res: Response,
+  onEvent: (ev: DaemonSseEvent) => void,
+): Promise<void> {
+  const ct = (res.headers.get("content-type") ?? "").toLowerCase();
+  if (ct.includes("application/json")) {
+    const json = (await res.json()) as Record<string, unknown>;
+    onEvent({ type: "done", data: json });
+    return;
+  }
+  if (!res.body) return;
+  const parser = createParser({
+    onEvent: (msg) => dispatchParsedSse(msg.event, msg.data, onEvent),
+  });
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value) parser.feed(decoder.decode(value, { stream: true }));
+    }
+    const tail = decoder.decode();
+    if (tail) parser.feed(tail);
+    parser.reset({ consume: true });
+  } finally {
+    reader.releaseLock();
+  }
+}
