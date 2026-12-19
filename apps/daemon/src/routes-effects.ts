@@ -191,8 +191,8 @@ export function listVisibleRing0Effects(
       if (mappedSpaceId !== auth.spaceId) continue;
     } else if (opts.spaceId) {
       if (mappedSpaceId !== opts.spaceId) continue;
-    } else if (mappedSpaceId === null && r.sink_id === "local_fs" && r.port_id === "plain-folder-port") {
-      // Unmapped PlainFolderPort local_fs effect belongs to a shredded or deleted Space: exclude to prevent path leaks!
+    } else if (mappedSpaceId === null) {
+      // Drop any unmapped Ring-0 effect (across ALL ports) so shredded/deleted Space effects never resurrect as spaceId: null.
       continue;
     }
 

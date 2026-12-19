@@ -1428,6 +1428,105 @@ test("V04B-CR-B1..B6: Red-Team fixes (ShredPending Bot workstream/drift, global 
       { method: "POST", token: HUMAN_TOK, body: { status: "resolved" } },
     );
     assert.equal(resMissingEntry.status, 404, `Expected 404 when entry missing, got ${resMissingEntry.status}: ${resMissingEntry.raw}`);
+
+    // === Verify CR-B1-R2 (ghost-alert kill on wsHuman ack while wsPend unacked) ===
+    const liveAlert = boot.notifications.unackedDriftAlerts[0];
+    const ackLive = await apiJson(
+      daemon.url,
+      `/api/spaces/${spMain.id}/workstreams/${wsHuman.json.workstream.id}/ack`,
+      {
+        method: "POST",
+        token: HUMAN_TOK,
+        body: { generation: liveAlert.generation, cursor: liveAlert.eventCursor },
+      },
+    );
+    assert.equal(ackLive.status, 200, ackLive.raw);
+
+    const bootAfterAck = await apiJson<WorkspaceBootstrapResponse>(
+      daemon.url,
+      `/api/workspace/bootstrap?activeSpaceId=${spMain.id}`,
+      { token: HUMAN_TOK },
+    );
+    assert.equal(bootAfterAck.status, 200);
+    assert.equal(bootAfterAck.json.counts.unackedDriftAlerts, 0, "ShredPending bot unacked alert must NOT remain as a ghost alert after wsHuman acks");
+    assert.equal(bootAfterAck.json.notifications.unackedDriftAlerts.length, 0);
+    assert.equal(bootAfterAck.json.activeSpaceSnapshot!.driftAlerts.length, 0);
+    assert.equal(bootAfterAck.json.activeSpaceSnapshot!.counts.unackedDriftAlerts, 0);
+
+    // Trigger a fresh drift alert on shared-spec.md while botPend is still ShredPending (embedding wsPendShared & botPend in alert_json)
+    assert.equal(
+      (
+        await apiJson(daemon.url, `/api/spaces/${spMain.id}/files/write`, {
+          method: "POST",
+          token: HUMAN_TOK,
+          body: {
+            path: path.join(mountGood, "shared-spec.md"),
+            content: "# Shared v3\n",
+            sourceWorkstreamId: wsPendShared.json.workstream.id,
+          },
+        })
+      ).status,
+      200,
+    );
+
+    // === Verify CR-B1-R2 & CR-B4-R2: release hold_cr_bot & hold_cr_sp -> final Shredded -> 0 resurrection ===
+    const relBot = await apiJson<{ autoShredCompleted: boolean }>(daemon.url, "/api/holds/hold_cr_bot/release", {
+      method: "POST",
+      token: HUMAN_TOK,
+      body: {},
+    });
+    assert.equal(relBot.status, 200, relBot.raw);
+    assert.equal(relBot.json.autoShredCompleted, true);
+
+    const relSp = await apiJson<{ autoShredCompleted: boolean }>(daemon.url, "/api/holds/hold_cr_sp/release", {
+      method: "POST",
+      token: HUMAN_TOK,
+      body: {},
+    });
+    assert.equal(relSp.status, 200, relSp.raw);
+    assert.equal(relSp.json.autoShredCompleted, true);
+
+    const bootAfterFinalShred = await apiJson<WorkspaceBootstrapResponse>(
+      daemon.url,
+      `/api/workspace/bootstrap?activeSpaceId=${spMain.id}`,
+      { token: HUMAN_TOK },
+    );
+    assert.equal(bootAfterFinalShred.status, 200, bootAfterFinalShred.raw);
+    assert.equal(bootAfterFinalShred.json.notifications.unackedDriftAlerts.length, 1);
+    const postShredAlert = bootAfterFinalShred.json.notifications.unackedDriftAlerts[0];
+    assert.equal(postShredAlert.sourceWorkstreamId, null, "Shredded bot sourceWorkstreamId must NOT resurrect");
+    assert.deepStrictEqual(postShredAlert.affectedWorkstreamIds, [wsHuman.json.workstream.id]);
+    assert.deepStrictEqual(postShredAlert.affectedBotIds, [botLive.id]);
+    assert.equal(bootAfterFinalShred.raw.includes(wsPendShared.json.workstream.id), false, "Shredded workstreamId resurrected in bootstrap");
+    assert.equal(bootAfterFinalShred.raw.includes(wsPendOnly.json.workstream.id), false);
+    assert.equal(bootAfterFinalShred.raw.includes(botPend.id), false, "Shredded botId resurrected in bootstrap");
+    assert.equal(
+      bootAfterFinalShred.json.approvals.items.some((e) => e.effectId === extEffectId),
+      false,
+      "Non-fs Shredded Space external effect must NOT resurrect as spaceId: null in bootstrap.approvals",
+    );
+
+    const snapAfterFinalShred = await apiJson<SpaceSnapshotResponse>(
+      daemon.url,
+      `/api/spaces/${spMain.id}/snapshot`,
+      { token: HUMAN_TOK },
+    );
+    assert.equal(snapAfterFinalShred.status, 200);
+    assert.equal(snapAfterFinalShred.json.driftAlerts.length, 1);
+    assert.equal(snapAfterFinalShred.raw.includes(wsPendShared.json.workstream.id), false, "Shredded workstreamId resurrected in snapshot");
+    assert.equal(snapAfterFinalShred.raw.includes(botPend.id), false, "Shredded botId resurrected in snapshot");
+
+    const effAfterFinalShred = await apiJson<{ effects: Array<{ effectId: string; spaceId: string | null }> }>(
+      daemon.url,
+      "/api/effects?limit=100",
+      { token: HUMAN_TOK },
+    );
+    assert.equal(effAfterFinalShred.status, 200);
+    assert.equal(
+      effAfterFinalShred.json.effects.some((e) => e.effectId === extEffectId),
+      false,
+      "Non-fs Shredded Space external effect must NOT resurrect as spaceId: null in GET /api/effects",
+    );
   } finally {
     await daemon.close();
     fs.rmSync(dataDir, { recursive: true, force: true });

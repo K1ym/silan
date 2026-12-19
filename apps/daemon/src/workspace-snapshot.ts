@@ -31,8 +31,8 @@ export function collectHistoryExclusions(deps: DaemonRouterDeps): {
 }
 
 /**
- * Strips `ShredPending` / shredded Bot references and their bound workstreams from drift alerts.
- * Drops any alert that has zero remaining live affected workstreams.
+ * Whitelist-sanitizes drift alerts against live, non-excluded workstreams and bots in `spaceId`.
+ * Prevents both `ShredPending` ghost alerts AND post-`Shredded` resurrection of deleted workstream/bot IDs.
  */
 export function filterLiveDriftAlerts(
   deps: DaemonRouterDeps,
@@ -40,30 +40,29 @@ export function filterLiveDriftAlerts(
   rawAlerts: readonly ContractDriftAlert[],
   excludedBotIds: ReadonlySet<string>,
 ): ContractDriftAlert[] {
-  if (rawAlerts.length === 0 || excludedBotIds.size === 0) return [...rawAlerts];
+  if (rawAlerts.length === 0) return [];
   const allWorkstreams = deps.store.bots.listWorkstreamBindings(spaceId, { includeArchived: true });
-  const excludedWsIds = new Set<string>();
+  const liveWsIds = new Set<string>();
+  const liveActiveWsIds = new Set<string>();
   for (const ws of allWorkstreams) {
-    if (ws.botId && excludedBotIds.has(ws.botId)) {
-      excludedWsIds.add(ws.id);
-    }
+    if (ws.botId && excludedBotIds.has(ws.botId)) continue;
+    liveWsIds.add(ws.id);
+    if (ws.lifecycleState === "active") liveActiveWsIds.add(ws.id);
   }
-  if (excludedWsIds.size === 0) {
-    return rawAlerts.map((alert) => ({
-      ...alert,
-      affectedBotIds: alert.affectedBotIds.filter((bid) => !excludedBotIds.has(bid)),
-    }));
-  }
+  const liveBotIds = new Set<string>(
+    deps.store.bots
+      .listBots({ includeArchived: true })
+      .filter((b) => !isBotCompartmentShredded(deps, b) && !excludedBotIds.has(b.id))
+      .map((b) => b.id),
+  );
 
   const out: ContractDriftAlert[] = [];
   for (const alert of rawAlerts) {
-    const affectedWorkstreamIds = alert.affectedWorkstreamIds.filter((wid) => !excludedWsIds.has(wid));
+    const affectedWorkstreamIds = alert.affectedWorkstreamIds.filter((wid) => liveActiveWsIds.has(wid));
     if (affectedWorkstreamIds.length === 0) continue;
-    const affectedBotIds = alert.affectedBotIds.filter((bid) => !excludedBotIds.has(bid));
+    const affectedBotIds = alert.affectedBotIds.filter((bid) => liveBotIds.has(bid));
     const sourceWorkstreamId =
-      alert.sourceWorkstreamId && excludedWsIds.has(alert.sourceWorkstreamId)
-        ? null
-        : alert.sourceWorkstreamId;
+      alert.sourceWorkstreamId && liveWsIds.has(alert.sourceWorkstreamId) ? alert.sourceWorkstreamId : null;
     out.push({
       ...alert,
       sourceWorkstreamId,
@@ -190,7 +189,7 @@ export function buildSpaceSnapshot(
   const driftAlerts = filterLiveDriftAlerts(
     deps,
     space.id,
-    deps.store.contracts.listUnackedDrift(space.id),
+    deps.store.contracts.listUnackedDrift(space.id, { excludedBotIds: historyExcl.excludedBotIds }),
     historyExcl.excludedBotIds,
   );
   const spaceBots = deps.store.bots

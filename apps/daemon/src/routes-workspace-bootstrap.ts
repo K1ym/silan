@@ -203,7 +203,12 @@ export function registerWorkspaceBootstrapRoutes(
     const driftBySpace = new Map<string, ReturnType<typeof deps.store.contracts.listUnackedDrift>>();
     const allUnackedDrift: ReturnType<typeof deps.store.contracts.listUnackedDrift> = [];
     for (const sp of activeSpaces) {
-      const alerts = filterLiveDriftAlerts(deps, sp.id, deps.store.contracts.listUnackedDrift(sp.id), exclBots);
+      const alerts = filterLiveDriftAlerts(
+        deps,
+        sp.id,
+        deps.store.contracts.listUnackedDrift(sp.id, { excludedBotIds: exclBots }),
+        exclBots,
+      );
       driftBySpace.set(sp.id, alerts);
       allUnackedDrift.push(...alerts);
     }
@@ -236,7 +241,7 @@ export function registerWorkspaceBootstrapRoutes(
     const pendingEffects = listVisibleRing0Effects(deps, auth, {
       states: [...PENDING_APPROVAL_STATES],
       limit: 50,
-    }).filter((ef) => ef.spaceId === null || visibleSpaceIds.has(ef.spaceId));
+    }).filter((ef) => ef.spaceId !== null && visibleSpaceIds.has(ef.spaceId));
 
     const openCommitments = deps.commitmentStore
       .listCommitments({ spaceId: unrestricted ? undefined : auth.spaceId!, openOnly: true })
