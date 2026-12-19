@@ -1,4 +1,8 @@
-import type { ReactNode } from "react";
+import { memo, startTransition, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+
+const MD_CHUNK_BLOCKS = 16;
+const MD_BATCH_CHUNKS = 5;
+const CODE_BATCH_SIZE = 160;
 
 function renderInlineSpans(line: string, keyPrefix: string): ReactNode[] {
   const parts: ReactNode[] = [];
@@ -42,11 +46,7 @@ function renderInlineSpans(line: string, keyPrefix: string): ReactNode[] {
   return parts;
 }
 
-/**
- * Pure-React Craft-grade Markdown Reader (100% safe React nodes, zero innerHTML).
- * Used for read-only `.md`/`.markdown` previews inside the Right Workbench Document surface.
- */
-export function MarkdownPreview({ content }: { content: string }) {
+function parseMarkdownNodes(content: string): ReactNode[] {
   const lines = content.replace(/\r\n/g, "\n").split("\n");
   const nodes: ReactNode[] = [];
   let inCodeFence = false;
@@ -161,20 +161,110 @@ export function MarkdownPreview({ content }: { content: string }) {
       </pre>,
     );
   }
-
-  return <div className="px-5 py-4">{nodes}</div>;
+  return nodes;
 }
+
+/**
+ * Pure-React Craft-grade Markdown Reader (100% safe React nodes, zero innerHTML).
+ * Groups blocks into coarse `content-visibility: auto` sections + transition-deferred progressive chunks.
+ */
+export const MarkdownPreview = memo(function MarkdownPreview({ content }: { content: string }) {
+  const chunks = useMemo(() => {
+    const all = parseMarkdownNodes(content);
+    const out: ReactNode[][] = [];
+    for (let i = 0; i < all.length; i += MD_CHUNK_BLOCKS) {
+      out.push(all.slice(i, i + MD_CHUNK_BLOCKS));
+    }
+    return out;
+  }, [content]);
+  const [visibleChunks, setVisibleChunks] = useState(MD_BATCH_CHUNKS);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setVisibleChunks(MD_BATCH_CHUNKS);
+  }, [content]);
+
+  useEffect(() => {
+    if (visibleChunks >= chunks.length || typeof IntersectionObserver === "undefined") return;
+    const el = sentinelRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          startTransition(() => {
+            setVisibleChunks((c) => Math.min(chunks.length, c + MD_BATCH_CHUNKS));
+          });
+        }
+      },
+      { rootMargin: "320px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [visibleChunks, chunks.length]);
+
+  const remainingBlocks = chunks
+    .slice(visibleChunks)
+    .reduce((sum, ch) => sum + ch.length, 0);
+  return (
+    <div className="px-5 py-4">
+      {chunks.slice(0, visibleChunks).map((chunk, idx) => (
+        <div key={idx} className="cv-section">
+          {chunk}
+        </div>
+      ))}
+      {remainingBlocks > 0 && (
+        <div ref={sentinelRef} className="mt-4 flex justify-center py-2">
+          <button
+            type="button"
+            onClick={() =>
+              startTransition(() => setVisibleChunks((c) => Math.min(chunks.length, c + MD_BATCH_CHUNKS)))
+            }
+            className="rounded-control border border-line bg-surface px-3 py-1.5 text-meta text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+          >
+            继续加载剩余 {remainingBlocks} 段内容
+          </button>
+        </div>
+      )}
+    </div>
+  );
+});
 
 /**
  * Codex-style Line-Numbered Read-Only Code Viewer (for `.ts`, `.json`, `.css`, etc.).
  */
-export function CodeFilePreview({ content }: { content: string }) {
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
+export const CodeFilePreview = memo(function CodeFilePreview({ content }: { content: string }) {
+  const lines = useMemo(() => content.replace(/\r\n/g, "\n").split("\n"), [content]);
+  const [visibleCount, setVisibleCount] = useState(CODE_BATCH_SIZE);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setVisibleCount(CODE_BATCH_SIZE);
+  }, [content]);
+
+  useEffect(() => {
+    if (visibleCount >= lines.length || typeof IntersectionObserver === "undefined") return;
+    const el = sentinelRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          startTransition(() => {
+            setVisibleCount((c) => Math.min(lines.length, c + CODE_BATCH_SIZE));
+          });
+        }
+      },
+      { rootMargin: "320px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [visibleCount, lines.length]);
+
+  const remaining = Math.max(0, lines.length - visibleCount);
   return (
     <div className="overflow-x-auto py-3 font-mono text-meta leading-prose">
       <table className="w-full border-collapse">
         <tbody>
-          {lines.map((line, idx) => (
+          {lines.slice(0, visibleCount).map((line, idx) => (
             <tr key={idx} className="hover:bg-hover">
               <td className="w-10 select-none pr-3 pl-3 text-right align-top text-micro text-ink-4 tabular-nums">
                 {idx + 1}
@@ -184,6 +274,17 @@ export function CodeFilePreview({ content }: { content: string }) {
           ))}
         </tbody>
       </table>
+      {remaining > 0 && (
+        <div ref={sentinelRef} className="mt-3 flex justify-center py-2">
+          <button
+            type="button"
+            onClick={() => setVisibleCount((c) => Math.min(lines.length, c + CODE_BATCH_SIZE))}
+            className="rounded-control border border-line bg-surface px-3 py-1.5 font-sans text-meta text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+          >
+            继续显示剩余 {remaining} 行代码
+          </button>
+        </div>
+      )}
     </div>
   );
-}
+});

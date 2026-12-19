@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { startTransition, useEffect, useMemo, useRef, useState } from "react";
+
+const MEMORY_PAGE_SIZE = 40;
 import { Archive, ArrowCounterClockwise, PencilSimple, Trash } from "@/ui/icons";
 import type { UpdateMemoryPayload } from "@/api/silanTypes";
 import { Button } from "@/ui/Button";
@@ -48,29 +50,68 @@ export function MemoryGovernancePane({
   const [editLayer, setEditLayer] = useState<"L0" | "L1" | "L2">("L0");
   const [savingEdit, setSavingEdit] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [visibleLimit, setVisibleLimit] = useState(MEMORY_PAGE_SIZE);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
+
+  const { activeList, archivedList } = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const active: WhiteBoxMemory[] = [];
+    const archived: WhiteBoxMemory[] = [];
+    for (const m of memories) {
+      if (spaceFilter && m.spaceId !== spaceFilter) continue;
+      if (
+        q &&
+        !m.title.toLowerCase().includes(q) &&
+        !m.statement.toLowerCase().includes(q) &&
+        !m.scopeLabel.toLowerCase().includes(q)
+      ) {
+        continue;
+      }
+      if (m.status === "archived") archived.push(m);
+      else active.push(m);
+    }
+    return { activeList: active, archivedList: archived };
+  }, [memories, searchQuery, spaceFilter]);
+
+  const shownList = subTab === "active" ? activeList : archivedList;
+  const pagedList = shownList.slice(0, visibleLimit);
+
+  useEffect(() => {
+    setVisibleLimit(MEMORY_PAGE_SIZE);
+  }, [subTab, searchQuery, spaceFilter]);
 
   useEffect(() => {
     if (!highlightedJump) return;
     const hit = memories.find((m) => m.id === highlightedJump.id);
-    if (hit) setSubTab(hit.status === "archived" ? "archived" : "active");
-  }, [highlightedJump, memories]);
-
-  const q = searchQuery.trim().toLowerCase();
-  const matches = (m: WhiteBoxMemory) => {
-    if (spaceFilter && (m.group === "space" || m.group === "botInSpace")) {
-      if (m.spaceId !== spaceFilter && !m.scopeLabel.includes(spaceFilter)) return false;
+    if (!hit) return;
+    const nextTab: MemFilter = hit.status === "archived" ? "archived" : "active";
+    setSubTab(nextTab);
+    const targetList = nextTab === "active" ? activeList : archivedList;
+    const idx = targetList.findIndex((m) => m.id === highlightedJump.id);
+    if (idx >= visibleLimit) {
+      setVisibleLimit(idx + MEMORY_PAGE_SIZE);
     }
-    if (!q) return true;
-    return (
-      m.title.toLowerCase().includes(q) ||
-      m.statement.toLowerCase().includes(q) ||
-      m.scopeLabel.toLowerCase().includes(q)
-    );
-  };
+  }, [highlightedJump, memories, activeList, archivedList, visibleLimit]);
 
-  const activeList = memories.filter((m) => m.status === "active" && matches(m));
-  const archivedList = memories.filter((m) => m.status === "archived" && matches(m));
-  const shownList = subTab === "active" ? activeList : archivedList;
+  useEffect(() => {
+    if (subTab === "conflicts" || visibleLimit >= shownList.length || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+    const el = loadMoreRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          startTransition(() => {
+            setVisibleLimit((cur) => Math.min(shownList.length, cur + MEMORY_PAGE_SIZE));
+          });
+        }
+      },
+      { rootMargin: "240px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [subTab, visibleLimit, shownList.length]);
 
   const startEdit = (m: WhiteBoxMemory) => {
     setEditingId(m.id);
@@ -179,7 +220,7 @@ export function MemoryGovernancePane({
         </div>
       ) : (
         <div className="mat-card divide-y divide-line-soft rounded-drawer px-4">
-          {shownList.map((m) => {
+          {pagedList.map((m) => {
             const highlighted = highlightedJump?.id === m.id;
             const isEditing = editingId === m.id;
             const confirmingDelete = confirmDeleteId === m.id;
@@ -329,6 +370,17 @@ export function MemoryGovernancePane({
               </div>
             );
           })}
+          {visibleLimit < shownList.length && (
+            <div ref={loadMoreRef} className="flex items-center justify-center py-3.5">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setVisibleLimit((cur) => Math.min(shownList.length, cur + MEMORY_PAGE_SIZE))}
+              >
+                加载更多记忆（已显示 {pagedList.length} / {shownList.length}）
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>

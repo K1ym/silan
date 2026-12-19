@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { AllSpacesModal } from "@/components/AllSpacesModal";
 import { CommandPalette } from "@/components/CommandPalette";
 import type { CommandJumpTarget } from "@/hooks/useSilanSession";
@@ -12,7 +13,7 @@ import type {
   WhiteBoxMemory,
 } from "@/types/domain";
 
-export function AppOverlays({
+export const AppOverlays = memo(function AppOverlays({
   commandOpen,
   allSpacesOpen,
   activeSpaceId,
@@ -96,4 +97,4 @@ export function AppOverlays({
       />
     </>
   );
-}
+});

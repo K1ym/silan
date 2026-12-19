@@ -41,6 +41,15 @@ import {
   submitLiveSpaceLifecycle,
   type DaemonSectionErrors,
 } from "@/hooks/daemonHydrate";
+import {
+  accumulateDaemonEvent,
+  createEmptyBatch,
+  fetchIncrementalSlices,
+  keepIfSame,
+  mergeMapIfChanged,
+  type IncrementalRefreshBatch,
+  type RefreshSlice,
+} from "@/hooks/daemonIncremental";
 import { applyPolicyToBot, buildFullDisclosurePolicy, mergeHydratedBots } from "@/hooks/storeDefaults";
 import {
   MAIN_BRAIN_BOT,
@@ -88,6 +97,8 @@ export function useSilanStore() {
   const [modelSettings, setModelSettings] = useState<RuntimeModelSettingsResponse | null>(null);
   const [sectionErrors, setSectionErrors] = useState<DaemonSectionErrors>({});
 
+  const spacesRef = useRef(spaces);
+  spacesRef.current = spaces;
   const botsRef = useRef(bots);
   botsRef.current = bots;
   const botPolicyLatestRef = useRef<Record<string, BotDisclosurePolicy>>({});
@@ -161,36 +172,81 @@ export function useSilanStore() {
       setDaemonVersion(snap.version);
       setAuthSession(snap.authSession);
       setLastSyncedAt(Date.now());
-      setSpaces(snap.spaces);
-      setNotesBySpace(snap.notesBySpace);
-      setDelibsBySpace(snap.delibsBySpace);
-      setSpaceBotsBySpace(snap.spaceBotsBySpace);
-      setWorkstreamsBySpace(snap.workstreamsBySpace);
-      setBots(mergedBots);
-      setMemories(snap.memories);
-      setConflicts(snap.conflicts);
-      setCommitments(snap.commitments);
-      setEffects(snap.effects);
-      setPersistedThreads(snap.persistedThreads);
-      setVaultKeys(snap.vaultKeys);
-      setPairedDevices(snap.pairedDevices);
-      setPrivacyAudit(snap.audit);
-      setSpendSummary(snap.spendSummary);
-      setProviderOverview(snap.providerOverview);
-      setModelSettings(snap.modelSettings);
-      setSectionErrors(snap.sectionErrors);
+      setSpaces(keepIfSame(snap.spaces));
+      setNotesBySpace(keepIfSame(snap.notesBySpace));
+      setDelibsBySpace(keepIfSame(snap.delibsBySpace));
+      setSpaceBotsBySpace(keepIfSame(snap.spaceBotsBySpace));
+      setWorkstreamsBySpace(keepIfSame(snap.workstreamsBySpace));
+      setBots(keepIfSame(mergedBots));
+      setMemories(keepIfSame(snap.memories));
+      setConflicts(keepIfSame(snap.conflicts));
+      setCommitments(keepIfSame(snap.commitments));
+      setEffects(keepIfSame(snap.effects));
+      setPersistedThreads(keepIfSame(snap.persistedThreads));
+      setVaultKeys(keepIfSame(snap.vaultKeys));
+      setPairedDevices(keepIfSame(snap.pairedDevices));
+      setPrivacyAudit(keepIfSame(snap.audit));
+      setSpendSummary(keepIfSame(snap.spendSummary));
+      setProviderOverview(keepIfSame(snap.providerOverview));
+      setModelSettings(keepIfSame(snap.modelSettings));
+      setSectionErrors(keepIfSame(snap.sectionErrors));
       setPinnedSpaceIds((cur) => {
+        let changed = false;
         const next = { ...cur };
         for (const s of snap.spaces) {
-          if (next[s.id] === undefined) next[s.id] = s.lifecycleState !== "archived";
+          if (next[s.id] === undefined) {
+            next[s.id] = s.lifecycleState !== "archived";
+            changed = true;
+          }
         }
-        return next;
+        return changed ? next : cur;
       });
       return true;
     } finally {
       refreshInFlightRef.current = Math.max(0, refreshInFlightRef.current - 1);
     }
   }, [clearAuthenticatedData]);
+
+  const refreshIncremental = useCallback(async (batch: IncrementalRefreshBatch): Promise<boolean> => {
+    if (typeof window === "undefined" || typeof fetch === "undefined") return false;
+    if (batch.slices.size === 0) return true;
+    if (batch.slices.has("full")) return refreshFromDaemon();
+    const mySeq = refreshSeqRef.current;
+    try {
+      const patch = await fetchIncrementalSlices(silanClient, batch, {
+        spaces: spacesRef.current,
+        bots: botsRef.current,
+      });
+      if (mySeq < refreshSeqRef.current) return true;
+      setLastSyncedAt(Date.now());
+      if (patch.memories) setMemories(keepIfSame(patch.memories));
+      if (patch.conflicts) setConflicts(keepIfSame(patch.conflicts));
+      if (patch.notesPatch) setNotesBySpace(mergeMapIfChanged(patch.notesPatch));
+      if (patch.delibsPatch) setDelibsBySpace(mergeMapIfChanged(patch.delibsPatch));
+      if (patch.commitments) setCommitments(keepIfSame(patch.commitments));
+      if (patch.effects) setEffects(keepIfSame(patch.effects));
+      if (patch.persistedThreads) setPersistedThreads(keepIfSame(patch.persistedThreads));
+      if (patch.vaultKeys) setVaultKeys(keepIfSame(patch.vaultKeys));
+      if (patch.pairedDevices) setPairedDevices(keepIfSame(patch.pairedDevices));
+      if (patch.privacyAudit !== undefined) setPrivacyAudit(keepIfSame(patch.privacyAudit));
+      if (patch.spendSummary !== undefined) setSpendSummary(keepIfSame(patch.spendSummary));
+      if (patch.providerOverview !== undefined) setProviderOverview(keepIfSame(patch.providerOverview));
+      if (patch.modelSettings !== undefined) setModelSettings(keepIfSame(patch.modelSettings));
+      return true;
+    } catch {
+      return false;
+    }
+  }, [refreshFromDaemon]);
+
+  const refreshSlices = useCallback(
+    (slices: RefreshSlice[], spaceIds?: string[]): Promise<boolean> => {
+      const batch = createEmptyBatch();
+      for (const sl of slices) batch.slices.add(sl);
+      if (spaceIds) for (const id of spaceIds) batch.spaceIds.add(id);
+      return refreshIncremental(batch);
+    },
+    [refreshIncremental],
+  );
 
   useEffect(() => {
     void refreshFromDaemon();
@@ -211,15 +267,26 @@ export function useSilanStore() {
     if (daemonState !== "ready") return;
     let disposed = false;
     let refreshTimer: number | null = null;
+    let pendingBatch = createEmptyBatch();
+    let skipInitialReplay = silanClient.getCursor() === 0;
 
     const unsubscribe = silanClient.subscribeEvents(
-      () => {
+      (ev) => {
+        if (skipInitialReplay) return;
+        accumulateDaemonEvent(pendingBatch, ev);
+        if (pendingBatch.slices.size === 0) return;
         if (refreshTimer) window.clearTimeout(refreshTimer);
         refreshTimer = window.setTimeout(() => {
-          if (!disposed) void refreshFromDaemon();
+          if (disposed) return;
+          const flush = pendingBatch;
+          pendingBatch = createEmptyBatch();
+          void refreshIncremental(flush);
         }, 260);
       },
       {
+        onSynced: () => {
+          skipInitialReplay = false;
+        },
         onStatus: (s) => {
           if (!disposed) setDaemonStatus(s);
         },
@@ -234,7 +301,7 @@ export function useSilanStore() {
       if (refreshTimer) window.clearTimeout(refreshTimer);
       unsubscribe();
     };
-  }, [daemonState, refreshFromDaemon]);
+  }, [daemonState, refreshFromDaemon, refreshIncremental]);
 
   const activeSpaces = useMemo(() => spaces.filter((s) => s.lifecycleState !== "archived"), [spaces]);
   const sidebarSpaces = useMemo(
@@ -246,9 +313,13 @@ export function useSilanStore() {
     () => effects.filter((e) => e.state === "Proposed" || e.state === "Prepared").length,
     [effects],
   );
+  const flippedDelibsCount = useMemo(
+    () => Object.values(delibsBySpace).reduce((acc, list) => acc + list.filter((d) => d.status === "flipped").length, 0),
+    [delibsBySpace],
+  );
   const pendingNowCount = useMemo(
-    () => activeCommitmentsCount + conflicts.length + pendingEffectsCount,
-    [activeCommitmentsCount, conflicts.length, pendingEffectsCount],
+    () => activeCommitmentsCount + conflicts.length + pendingEffectsCount + flippedDelibsCount,
+    [activeCommitmentsCount, conflicts.length, pendingEffectsCount, flippedDelibsCount],
   );
 
   const requireReady = (): { ok: false; message: string } | null =>
@@ -278,13 +349,18 @@ export function useSilanStore() {
       noteId: string,
       blocks: NoteBlock[],
       expectedBaseRevision?: number,
-    ): Promise<ActionOutcome<{ revision: number }>> => {
-      const blocked = requireReady();
-      if (blocked) return blocked;
-      const existing = (notesBySpace[spaceId] ?? []).find((n) => n.id === noteId);
-      return runUpdateNoteBlocks(silanClient, spaceId, noteId, existing, blocks, expectedBaseRevision, refreshFromDaemon);
-    },
-    [daemonState, daemonError, notesBySpace, refreshFromDaemon],
+    ): Promise<ActionOutcome<{ revision: number }>> =>
+      requireReady() ??
+      runUpdateNoteBlocks(
+        silanClient,
+        spaceId,
+        noteId,
+        (notesBySpace[spaceId] ?? []).find((n) => n.id === noteId),
+        blocks,
+        expectedBaseRevision,
+        () => refreshSlices(["notes"], [spaceId]),
+      ),
+    [daemonState, daemonError, notesBySpace, refreshSlices],
   );
 
   const createSpaceNote = useCallback(
@@ -292,10 +368,9 @@ export function useSilanStore() {
       spaceId: string,
       title = "未命名动态笔记",
       initialBody = "在此记录你的核心想法或结论。",
-    ): Promise<ActionOutcome<SpaceNote>> => {
-      const blocked = requireReady();
-      if (blocked) return blocked;
-      return runCreateSpaceNote(
+    ): Promise<ActionOutcome<SpaceNote>> =>
+      requireReady() ??
+      runCreateSpaceNote(
         silanClient,
         spaceId,
         title,
@@ -305,22 +380,23 @@ export function useSilanStore() {
             ...cur,
             [spaceId]: [mapped, ...(cur[spaceId] ?? []).filter((n) => n.id !== mapped.id)],
           })),
-        refreshFromDaemon,
-      );
-    },
-    [daemonState, daemonError, refreshFromDaemon],
+        () => refreshSlices(["notes"], [spaceId]),
+      ),
+    [daemonState, daemonError, refreshSlices],
   );
 
   const deleteSpaceNote = useCallback(
     async (spaceId: string, noteId: string) =>
-      requireReady() ?? runDeleteSpaceNote(silanClient, spaceId, noteId, refreshFromDaemon),
-    [daemonState, daemonError, refreshFromDaemon],
+      requireReady() ??
+      runDeleteSpaceNote(silanClient, spaceId, noteId, () => refreshSlices(["notes"], [spaceId])),
+    [daemonState, daemonError, refreshSlices],
   );
 
   const addDeliberation = useCallback(
     async (spaceId: string, input: { chosen: string; rejected?: string; flipCondition: string }) =>
-      requireReady() ?? runAddDeliberation(silanClient, spaceId, input, refreshFromDaemon),
-    [daemonState, daemonError, refreshFromDaemon],
+      requireReady() ??
+      runAddDeliberation(silanClient, spaceId, input, () => refreshSlices(["deliberations"], [spaceId])),
+    [daemonState, daemonError, refreshSlices],
   );
 
   const createSpaceRecord = useCallback(
@@ -423,58 +499,55 @@ export function useSilanStore() {
 
   const setMemoryStatus = useCallback(
     async (id: string, next: "active" | "archived") =>
-      requireReady() ?? runSetMemoryStatus(silanClient, id, next, refreshFromDaemon),
-    [daemonState, daemonError, refreshFromDaemon],
+      requireReady() ?? runSetMemoryStatus(silanClient, id, next, () => refreshSlices(["memories"])),
+    [daemonState, daemonError, refreshSlices],
   );
-
   const updateMemoryEntry = useCallback(
     async (id: string, patch: UpdateMemoryPayload) =>
-      requireReady() ?? runUpdateMemoryEntry(silanClient, id, patch, refreshFromDaemon),
-    [daemonState, daemonError, refreshFromDaemon],
+      requireReady() ?? runUpdateMemoryEntry(silanClient, id, patch, () => refreshSlices(["memories"])),
+    [daemonState, daemonError, refreshSlices],
   );
-
   const deleteMemoryEntry = useCallback(
-    async (id: string) => requireReady() ?? runDeleteMemoryEntry(silanClient, id, refreshFromDaemon),
-    [daemonState, daemonError, refreshFromDaemon],
+    async (id: string) =>
+      requireReady() ?? runDeleteMemoryEntry(silanClient, id, () => refreshSlices(["memories"])),
+    [daemonState, daemonError, refreshSlices],
   );
-
   const decideEffect = useCallback(
     async (effectId: string, action: "authorize" | "cancel") =>
-      requireReady() ?? runEffectDecision(silanClient, effectId, action, refreshFromDaemon),
-    [daemonState, daemonError, refreshFromDaemon],
+      requireReady() ?? runEffectDecision(silanClient, effectId, action, () => refreshSlices(["effects"])),
+    [daemonState, daemonError, refreshSlices],
   );
-
   const saveModelSettings = useCallback(
     async (settings: RuntimeModelSettings) =>
-      requireReady() ?? runSaveModelSettings(silanClient, settings, refreshFromDaemon),
-    [daemonState, daemonError, refreshFromDaemon],
+      requireReady() ??
+      runSaveModelSettings(silanClient, settings, () => refreshSlices(["modelSettings", "providers"])),
+    [daemonState, daemonError, refreshSlices],
   );
-
   const deleteConversation = useCallback(
     async (thread: SessionThreadSummary) =>
-      requireReady() ?? runDeleteConversation(silanClient, thread, refreshFromDaemon),
-    [daemonState, daemonError, refreshFromDaemon],
+      requireReady() ?? runDeleteConversation(silanClient, thread, () => refreshSlices(["threads"])),
+    [daemonState, daemonError, refreshSlices],
   );
-
   const shredCompartment = useCallback(
     async (compartmentId: string) =>
       requireReady() ?? runShredCompartment(silanClient, compartmentId, refreshFromDaemon),
     [daemonState, daemonError, refreshFromDaemon],
   );
-
   const toggleCommitmentDone = useCallback(
     async (id: string) =>
       requireReady() ??
-      runToggleCommitment(silanClient, commitments.find((c) => c.id === id), refreshFromDaemon),
-    [commitments, daemonState, daemonError, refreshFromDaemon],
+      runToggleCommitment(
+        silanClient,
+        commitments.find((c) => c.id === id),
+        () => refreshSlices(["commitments"]),
+      ),
+    [commitments, daemonState, daemonError, refreshSlices],
   );
-
   const resolveConflict = useCallback(
     async (conflict: MemoryConflict, action: "adopt" | "ignore") =>
-      requireReady() ?? runResolveConflict(silanClient, conflict, action, refreshFromDaemon),
-    [daemonState, daemonError, refreshFromDaemon],
+      requireReady() ?? runResolveConflict(silanClient, conflict, action, () => refreshSlices(["memories"])),
+    [daemonState, daemonError, refreshSlices],
   );
-
   const recordMemory = useCallback(
     async (params: {
       scope: MemoryScope;
@@ -482,79 +555,33 @@ export function useSilanStore() {
       quote: string;
       spaceId?: string | null;
       botId?: string | null;
-    }) => requireReady() ?? runRecordMemory(silanClient, params, refreshFromDaemon),
-    [daemonState, daemonError, refreshFromDaemon],
+    }) => requireReady() ?? runRecordMemory(silanClient, params, () => refreshSlices(["memories"])),
+    [daemonState, daemonError, refreshSlices],
   );
 
   const isPersonaAllowedInSpace = useCallback(
     (personaId: string, spaceId: string | null): boolean => {
       if (personaId === "silan" || personaId === "bot-silan") return true;
       const bot = bots.find((b) => b.id === personaId || b.personaId === personaId);
-      if (!bot) return false;
-      if (bot.isMainBrain) return true;
-      if (bot.lifecycleState === "archived") return false;
-      if (!spaceId) return true;
-      return bot.activeSpaceIds.includes(spaceId);
+      if (!bot || bot.lifecycleState === "archived") return false;
+      return bot.isMainBrain || !spaceId || bot.activeSpaceIds.includes(spaceId);
     },
     [bots],
   );
 
   return {
-    daemonState,
-    daemonError,
-    daemonStatus,
-    daemonVersion,
-    authSession,
-    lastSyncedAt,
-    refreshFromDaemon,
-    loginSession,
-    logoutSession,
-    spaces,
-    activeSpaces,
-    sidebarSpaces,
-    pinnedSpaceIds,
-    notesBySpace,
-    delibsBySpace,
-    spaceBotsBySpace,
-    workstreamsBySpace,
-    bots,
-    memories,
-    conflicts,
-    commitments,
-    effects,
-    pendingEffectsCount,
-    persistedThreads,
-    activeCommitmentsCount,
-    pendingNowCount,
-    vaultKeys,
-    pairedDevices,
-    privacyAudit,
-    spendSummary,
-    providerOverview,
-    modelSettings,
-    sectionErrors,
-    updateNoteBlocks,
-    createSpaceNote,
-    deleteSpaceNote,
-    addDeliberation,
-    createSpaceRecord,
-    updateSpaceMountedFolders,
-    archiveOrWakeSpace,
-    togglePinSpace,
-    createBotRecord,
-    updateBotPolicy,
-    toggleBotSpaceMount,
-    archiveOrWakeBot,
-    setMemoryStatus,
-    updateMemoryEntry,
-    deleteMemoryEntry,
-    decideEffect,
-    saveModelSettings,
-    deleteConversation,
-    shredCompartment,
-    toggleCommitmentDone,
-    resolveConflict,
-    recordMemory,
-    isPersonaAllowedInSpace,
+    daemonState, daemonError, daemonStatus, daemonVersion, authSession, lastSyncedAt,
+    refreshFromDaemon, refreshSlices, loginSession, logoutSession,
+    spaces, activeSpaces, sidebarSpaces, pinnedSpaceIds,
+    notesBySpace, delibsBySpace, spaceBotsBySpace, workstreamsBySpace,
+    bots, memories, conflicts, commitments, effects, pendingEffectsCount,
+    persistedThreads, activeCommitmentsCount, pendingNowCount,
+    vaultKeys, pairedDevices, privacyAudit, spendSummary, providerOverview, modelSettings, sectionErrors,
+    updateNoteBlocks, createSpaceNote, deleteSpaceNote, addDeliberation,
+    createSpaceRecord, updateSpaceMountedFolders, archiveOrWakeSpace, togglePinSpace,
+    createBotRecord, updateBotPolicy, toggleBotSpaceMount, archiveOrWakeBot,
+    setMemoryStatus, updateMemoryEntry, deleteMemoryEntry, decideEffect,
+    saveModelSettings, deleteConversation, shredCompartment, toggleCommitmentDone,
+    resolveConflict, recordMemory, isPersonaAllowedInSpace,
   };
 }

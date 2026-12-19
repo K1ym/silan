@@ -184,6 +184,7 @@ export function NoteArtifactStage({
               <span>{conflictMsg}（草稿已保留）</span>
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   setLocalBlocks(note.blocks);
                   setLocalRevision(note.revision);

@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { AppOverlays } from "@/components/AppOverlays";
 import { AppTopbar } from "@/components/AppTopbar";
 import { AuthGateScreen } from "@/components/AuthGateScreen";
@@ -53,30 +53,66 @@ export function App() {
     }
   }, [isDesktop, s.setWorkbenchOpen]);
 
-  const sharedNav: SidebarSharedProps = {
-    activeView: s.activeView,
-    spaces: s.store.sidebarSpaces,
-    activeSpaceId: s.effectiveSpaceId,
-    sessionThreads: s.sessionThreads,
-    activeSessionId: s.activeSessionId,
-    isFreshHome: s.isFreshHome,
-    pendingCount: s.store.pendingNowCount,
-    dark,
-    onToggleDark: toggleDark,
-    onNewChat: () => s.startFreshSession({ preserveSpace: true }),
-    onNavigateView: (v: ActiveAppView) => s.navigateView(v),
-    onSelectSpace: s.handleOpenSpaceStudio,
-    onOpenAllSpaces: () => {
-      s.setNavSheetOpen(false);
-      s.setAllSpacesOpen(true);
+  const onNewChat = useCallback(() => s.startFreshSession({ preserveSpace: true }), [s.startFreshSession]);
+  const onOpenAllSpacesNav = useCallback(() => {
+    s.setNavSheetOpen(false);
+    s.setAllSpacesOpen(true);
+  }, [s.setNavSheetOpen, s.setAllSpacesOpen]);
+  const onOpenCommandNav = useCallback(() => {
+    s.setNavSheetOpen(false);
+    s.setCommandOpen(true);
+  }, [s.setNavSheetOpen, s.setCommandOpen]);
+  const onSelectSessionThreadNav = useCallback(
+    (t: Parameters<typeof s.handleSelectSessionThread>[0]) => {
+      void s.handleSelectSessionThread(t);
     },
-    onSelectSessionThread: (t) => void s.handleSelectSessionThread(t),
-    onDeleteSessionThread: (t) => void s.handleDeleteSessionThread(t),
-    onOpenCommand: () => {
-      s.setNavSheetOpen(false);
-      s.setCommandOpen(true);
+    [s.handleSelectSessionThread],
+  );
+  const onDeleteSessionThreadNav = useCallback(
+    (t: Parameters<typeof s.handleDeleteSessionThread>[0]) => {
+      void s.handleDeleteSessionThread(t);
     },
-  };
+    [s.handleDeleteSessionThread],
+  );
+
+  const sharedNav = useMemo<SidebarSharedProps>(
+    () => ({
+      activeView: s.activeView,
+      spaces: s.store.sidebarSpaces,
+      activeSpaceId: s.effectiveSpaceId,
+      sessionThreads: s.sessionThreads,
+      activeSessionId: s.activeSessionId,
+      isFreshHome: s.isFreshHome,
+      pendingCount: s.store.pendingNowCount,
+      dark,
+      onToggleDark: toggleDark,
+      onNewChat,
+      onNavigateView: (v: ActiveAppView) => s.navigateView(v),
+      onSelectSpace: s.handleOpenSpaceStudio,
+      onOpenAllSpaces: onOpenAllSpacesNav,
+      onSelectSessionThread: onSelectSessionThreadNav,
+      onDeleteSessionThread: onDeleteSessionThreadNav,
+      onOpenCommand: onOpenCommandNav,
+    }),
+    [
+      s.activeView,
+      s.store.sidebarSpaces,
+      s.effectiveSpaceId,
+      s.sessionThreads,
+      s.activeSessionId,
+      s.isFreshHome,
+      s.store.pendingNowCount,
+      dark,
+      toggleDark,
+      onNewChat,
+      s.navigateView,
+      s.handleOpenSpaceStudio,
+      onOpenAllSpacesNav,
+      onSelectSessionThreadNav,
+      onDeleteSessionThreadNav,
+      onOpenCommandNav,
+    ],
+  );
 
   // Auto-collapse desktop sidebar to 72px rail when wide workbench leaves < 580px center
   const effectiveDesktopRail =
@@ -200,6 +236,7 @@ export function App() {
             focusTrigger={s.focusTrigger}
             dismissOverlaySignal={s.dismissOverlaySignal}
             draftRestore={s.draftRestore}
+            onClearDraftRestore={s.clearDraftRestore}
             heroOverlayOpen={s.heroOverlayOpen}
             streamScrollRef={streamScrollRef}
             onSelectPersona={s.setPersona}

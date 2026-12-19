@@ -1,7 +1,6 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -33,6 +32,9 @@ export type { AttachedChip };
 
 type OverlayKind = "at" | "slash" | "persona" | "space" | null;
 
+const SUPPORTS_FIELD_SIZING =
+  typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content");
+
 export function PromptBar({
   mode,
   persona,
@@ -44,6 +46,7 @@ export function PromptBar({
   focusTrigger,
   dismissOverlaySignal,
   draftRestore = null,
+  onClearDraftRestore,
   onSelectPersona,
   onSelectSpace,
   onOpenDocuments,
@@ -61,6 +64,7 @@ export function PromptBar({
   focusTrigger?: number;
   dismissOverlaySignal?: number;
   draftRestore?: { text: string; chips: AttachedChip[]; nonce: number } | null;
+  onClearDraftRestore?: () => void;
   onSelectPersona: (persona: Persona) => void;
   onSelectSpace: (spaceId: string | null) => void;
   onOpenDocuments: () => void;
@@ -152,11 +156,19 @@ export function PromptBar({
     setActiveIdx(0);
   }, [tokenKind, tokenQuery]);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
+    if (SUPPORTS_FIELD_SIZING) return;
     const el = textareaRef.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
+    if (!draft) {
+      el.style.height = "";
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => {
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
+    });
+    return () => window.cancelAnimationFrame(raf);
   }, [draft, mode]);
 
   useEffect(() => {
@@ -248,11 +260,21 @@ export function PromptBar({
     return { text: nextText, redacted: 0 };
   };
 
+  const lastRestoreNonceRef = useRef(0);
+  const restoredPendingEditRef = useRef(false);
+
+  const consumeDraftRestore = () => {
+    if (!restoredPendingEditRef.current) return;
+    restoredPendingEditRef.current = false;
+    onClearDraftRestore?.();
+  };
+
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const text = e.clipboardData.getData("text/plain");
     const { cleaned, redactedCount } = redactAllSecrets(text);
     if (redactedCount > 0) {
       e.preventDefault();
+      consumeDraftRestore();
       const el = e.currentTarget;
       const start = el.selectionStart ?? draft.length;
       const end = el.selectionEnd ?? draft.length;
@@ -271,16 +293,17 @@ export function PromptBar({
   };
 
   const handleChange = (val: string, nextCaret: number) => {
+    consumeDraftRestore();
     setTokenDismissed(false);
     const { text, redacted } = applySecretGuard(val);
     setDraft(text);
     setCaret(redacted > 0 ? text.length : nextCaret);
   };
 
-  const lastRestoreNonceRef = useRef(0);
   useEffect(() => {
     if (!draftRestore || draftRestore.nonce <= lastRestoreNonceRef.current) return;
     lastRestoreNonceRef.current = draftRestore.nonce;
+    restoredPendingEditRef.current = true;
     setDraft(draftRestore.text);
     setCaret(draftRestore.text.length);
     setChips(draftRestore.chips);
@@ -356,6 +379,7 @@ export function PromptBar({
             chips={chips}
             secretHintCount={secretHintCount}
             onRemoveChip={(chip) => {
+              consumeDraftRestore();
               setChips((cur) => cur.filter((x) => x.id !== chip.id));
               if (chip.secret) setSecretHintCount(0);
             }}
@@ -367,8 +391,14 @@ export function PromptBar({
             value={draft}
             onPaste={handlePaste}
             onChange={(e) => handleChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
-            onClick={(e) => setCaret(e.currentTarget.selectionStart ?? draft.length)}
-            onKeyUp={(e) => setCaret(e.currentTarget.selectionStart ?? draft.length)}
+            onClick={(e) => {
+              const next = e.currentTarget.selectionStart ?? draft.length;
+              setCaret((cur) => (cur === next ? cur : next));
+            }}
+            onKeyUp={(e) => {
+              const next = e.currentTarget.selectionStart ?? draft.length;
+              setCaret((cur) => (cur === next ? cur : next));
+            }}
             onKeyDown={handleKeyDown}
             role="combobox"
             aria-expanded={tokenKind !== null}

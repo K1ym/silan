@@ -89,12 +89,11 @@ export function SilanLogo({
             <stop offset="84%" stopColor="#1E468A" stopOpacity="0.24" />
             <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.86" />
           </radialGradient>
-          <filter id={`${q}-bv`} x="-30%" y="-30%" width="160%" height="160%">
-            <feGaussianBlur stdDeviation="14" />
-          </filter>
-          <filter id={`${q}-dsh`} x="-40%" y="-40%" width="180%" height="180%">
-            <feGaussianBlur stdDeviation="9" />
-          </filter>
+          <radialGradient id={`${q}-dsh-grad`} cx="0.5" cy="0.5" r="0.5">
+            <stop offset="0%" stopColor="#102754" stopOpacity="0.38" />
+            <stop offset="60%" stopColor="#102754" stopOpacity="0.16" />
+            <stop offset="100%" stopColor="#102754" stopOpacity="0" />
+          </radialGradient>
         </defs>
         <g clipPath={`url(#${q}-quad)`}>
           <g transform="translate(896 896)">
@@ -106,7 +105,7 @@ export function SilanLogo({
                   <g className="silan-petal-side-cup">
                     <g clipPath={`url(#${q}-cp)`}>
                       <path d={CANON_PETAL_LOCAL} fill={`url(#${q}-gs)`} />
-                      <path d={CANON_RIM_LOCAL} fill="none" stroke={`url(#${q}-spec-s)`} strokeWidth="36" filter={`url(#${q}-bv)`} opacity="0.62" />
+                      <path d={CANON_RIM_LOCAL} fill="none" stroke={`url(#${q}-spec-s)`} strokeWidth="22" opacity="0.22" />
                       <path d={CANON_RIM_LOCAL} fill="none" stroke={`url(#${q}-spec-s)`} strokeWidth="10" />
                       <path d="M-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31" fill="none" stroke={`url(#${q}-eye)`} strokeWidth="11" />
                     </g>
@@ -117,12 +116,12 @@ export function SilanLogo({
                 <g className="silan-petal-top-cup">
                   <g clipPath={`url(#${q}-cp)`}>
                     <path d={CANON_PETAL_LOCAL} fill={`url(#${q}-gt)`} />
-                    <path d={CANON_RIM_LOCAL} fill="none" stroke={`url(#${q}-spec-t)`} strokeWidth="40" filter={`url(#${q}-bv)`} opacity="0.62" />
+                    <path d={CANON_RIM_LOCAL} fill="none" stroke={`url(#${q}-spec-t)`} strokeWidth="24" opacity="0.24" />
                     <path d={CANON_RIM_LOCAL} fill="none" stroke={`url(#${q}-spec-t)`} strokeWidth="11" />
                     <path d="M-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31" fill="none" stroke={`url(#${q}-eye)`} strokeWidth="11" />
                   </g>
                   <g className="silan-dewdrop">
-                    <ellipse cx="7" cy="13" rx="40" ry="35" fill="#102754" opacity="0.42" filter={`url(#${q}-dsh)`} />
+                    <ellipse cx="7" cy="13" rx="46" ry="40" fill={`url(#${q}-dsh-grad)`} />
                     <circle cx="0" cy="0" r="40" fill={`url(#${q}-dew)`} stroke="rgba(255,255,255,0.88)" strokeWidth="4" />
                     <ellipse cx="-13" cy="-14" rx="11.5" ry="7.5" transform="rotate(-32 -13 -14)" fill="#FFFFFF" opacity="0.98" />
                     <circle cx="15" cy="16" r="6" fill="#C4EEFF" opacity="0.78" />

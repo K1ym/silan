@@ -277,6 +277,7 @@
   }
 }
 
-.silan-mark.silan-reduced * {
+.silan-mark.silan-reduced *,
+[data-perf-mode="smooth"] .silan-mark * {
   animation: none !important;
 }

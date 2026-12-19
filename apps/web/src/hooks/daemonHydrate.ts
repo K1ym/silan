@@ -211,15 +211,33 @@ export async function hydrateFromDaemon(
   const activeRawSpaces = spacesRes.spaces.filter((s) => s.lifecycleState !== "archived");
   const spaceDetails = await Promise.all(
     spacesRes.spaces.map(async (ds) => {
+      // Lazy-load archived spaces: skip per-space HTTP fan-out until woken
+      if (ds.lifecycleState === "archived") {
+        return {
+          ds,
+          notes: [] as SpaceNote[],
+          delibs: [] as SpaceDeliberation[],
+          spaceBots: [] as DaemonSpaceBot[],
+          workstreams: [] as DaemonWorkstream[],
+          secrets: [] as {
+            id: string;
+            name: string;
+            kind: string;
+            spaceId: string | null;
+            version: number;
+            revoked: boolean;
+            updatedAtMs: number;
+          }[],
+          conversations: [] as ConversationSummary[],
+        };
+      }
       const [notesR, delibsR, sbR, wsR, spSecretsR, convsR] = await Promise.all([
         client.listNotes(ds.id).catch(() => ({ notes: [] })),
         client.listDeliberations(ds.id).catch(() => ({ deliberations: [] })),
         client.listSpaceBots(ds.id).catch(() => ({ spaceBots: [] })),
         client.listWorkstreams(ds.id, true).catch(() => ({ workstreams: [] })),
         client.listSecrets(ds.id).catch(() => ({ secrets: [] })),
-        ds.lifecycleState !== "archived"
-          ? client.listSpaceConversations(ds.id).catch(() => ({ spaceId: ds.id, conversations: [] }))
-          : Promise.resolve({ spaceId: ds.id, conversations: [] as ConversationSummary[] }),
+        client.listSpaceConversations(ds.id).catch(() => ({ spaceId: ds.id, conversations: [] })),
       ]);
       return {
         ds,

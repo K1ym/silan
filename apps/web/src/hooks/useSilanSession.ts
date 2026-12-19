@@ -140,7 +140,9 @@ export function useSilanSession() {
       setThreadSpaceId(firstActive);
       return;
     }
-    if (activeSpaceId && !store.activeSpaces.some((s) => s.id === activeSpaceId)) {
+    const activeArchived = Boolean(activeSpaceId && !store.activeSpaces.some((s) => s.id === activeSpaceId));
+    const threadArchived = Boolean(threadSpaceId && !store.activeSpaces.some((s) => s.id === threadSpaceId));
+    if (activeArchived || threadArchived) {
       const nextSpace = store.activeSpaces[0]?.id ?? null;
       sessionGenRef.current += 1;
       inFlightRef.current = false;
@@ -155,7 +157,7 @@ export function useSilanSession() {
       setSessionKey((k) => k + 1);
       if (activeView === "space") setActiveView("home");
     }
-  }, [activeSpaceId, activeView, store.activeSpaces, store.daemonState]);
+  }, [activeSpaceId, threadSpaceId, activeView, store.activeSpaces, store.daemonState]);
 
   useEffect(() => {
     if (
@@ -327,7 +329,11 @@ export function useSilanSession() {
       return nextTurns;
     });
 
-    if (scopeId || botIdForScope) void store.refreshFromDaemon();
+    if (res.autoAttachedBot) {
+      void store.refreshFromDaemon();
+    } else if (scopeId || botIdForScope) {
+      void store.refreshSlices(["threads", "spend", "memories"], scopeId ? [scopeId] : undefined);
+    }
     if (opts?.restoreFocus) window.requestAnimationFrame(() => setFocusTrigger((n) => n + 1));
     return true;
   };
@@ -539,55 +545,18 @@ export function useSilanSession() {
     return res.ok;
   };
 
+  const clearDraftRestore = useCallback(() => setDraftRestore(null), []);
+
   return {
-    initial,
-    store,
-    desktopCollapsed,
-    setDesktopCollapsed,
-    navSheetOpen,
-    setNavSheetOpen,
-    persona,
-    setPersona,
-    activeSpaceId,
-    effectiveSpaceId,
-    activeSpace,
-    activeView,
-    knowledgeJump,
-    rulingJump,
-    commitJump,
-    sessionKey,
-    turns,
-    sessionThreads,
-    activeSessionId,
-    inFlight,
-    isFreshHome,
-    isBusy,
-    flowerMotionState,
-    ...wb,
-    commandOpen,
-    setCommandOpen,
-    allSpacesOpen,
-    setAllSpacesOpen,
-    heroOverlayOpen,
-    setHeroOverlayOpen,
-    focusTrigger,
-    setFocusTrigger,
-    dismissOverlaySignal,
-    setDismissOverlaySignal,
-    draftRestore,
-    toast,
-    setToast,
-    sendPrompt,
-    startFreshSession,
-    navigateView,
-    handleOpenSpaceStudio,
-    handleSelectSessionThread,
-    handleDeleteSessionThread,
-    handleSelectSpaceFromChin,
-    handleJumpEntity,
-    launchCompareSession,
-    saveTurnToNote,
-    recordChatRuling,
-    recordChatMemory,
+    initial, store, desktopCollapsed, setDesktopCollapsed, navSheetOpen, setNavSheetOpen,
+    persona, setPersona, activeSpaceId, effectiveSpaceId, activeSpace, activeView,
+    knowledgeJump, rulingJump, commitJump, sessionKey, turns, sessionThreads, activeSessionId,
+    inFlight, isFreshHome, isBusy, flowerMotionState, ...wb,
+    commandOpen, setCommandOpen, allSpacesOpen, setAllSpacesOpen, heroOverlayOpen, setHeroOverlayOpen,
+    focusTrigger, setFocusTrigger, dismissOverlaySignal, setDismissOverlaySignal,
+    draftRestore, clearDraftRestore, toast, setToast,
+    sendPrompt, startFreshSession, navigateView, handleOpenSpaceStudio,
+    handleSelectSessionThread, handleDeleteSessionThread, handleSelectSpaceFromChin,
+    handleJumpEntity, launchCompareSession, saveTurnToNote, recordChatRuling, recordChatMemory,
   };
 }

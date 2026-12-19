@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowsClockwise,
@@ -103,6 +103,10 @@ export function DocumentSurface({
   const [mountInput, setMountInput] = useState("");
   const [mountOpen, setMountOpen] = useState(false);
 
+  const dirSpaceIdRef = useRef<string | null>(space?.id ?? null);
+  const dirReqSeqRef = useRef(0);
+  const fileReqSeqRef = useRef(0);
+
   const isNoteStage = target.kind === "note";
   const isFileStage = target.kind === "file" && Boolean(target.path);
   const activeNote = isNoteStage ? notes.find((n) => n.id === target.noteId) ?? null : null;
@@ -111,19 +115,14 @@ export function DocumentSurface({
     setSubMode(derivedSubMode);
   }, [derivedSubMode, space?.id]);
 
-  useEffect(() => {
-    setDirPath(null);
-    setEntries([]);
-    setMounts([]);
-    setMultiMountRoot(false);
-    setDirError(null);
-  }, [space?.id]);
-
   const loadDirectory = async (spaceId: string, nextDir?: string | null) => {
+    const seq = ++dirReqSeqRef.current;
+    dirSpaceIdRef.current = spaceId;
     setDirLoading(true);
     setDirError(null);
     try {
       const res = await silanClient.listSpaceFiles(spaceId, nextDir ?? undefined);
+      if (seq !== dirReqSeqRef.current) return;
       setDirPath(res.dirPath);
       if (res.multiMount && Array.isArray(res.mounts)) {
         setMultiMountRoot(true);
@@ -135,31 +134,45 @@ export function DocumentSurface({
         setEntries(res.entries);
       }
     } catch (err) {
+      if (seq !== dirReqSeqRef.current) return;
       setEntries([]);
       setMounts([]);
       setMultiMountRoot(false);
       setDirError(err instanceof Error ? err.message : "读取目录失败");
     } finally {
-      setDirLoading(false);
+      if (seq === dirReqSeqRef.current) setDirLoading(false);
     }
   };
 
   const loadFilePreview = async (spaceId: string, filePath: string) => {
+    const seq = ++fileReqSeqRef.current;
     setFileLoading(true);
     setDirError(null);
     try {
       const res = await silanClient.readSpaceFile(spaceId, filePath);
+      if (seq !== fileReqSeqRef.current) return;
       setPreviewFile(res);
     } catch (err) {
+      if (seq !== fileReqSeqRef.current) return;
       setPreviewFile(null);
       onNotify(`文件预览失败：${err instanceof Error ? err.message : "未知错误"}`);
     } finally {
-      setFileLoading(false);
+      if (seq === fileReqSeqRef.current) setFileLoading(false);
     }
   };
 
   useEffect(() => {
     if (!space) return;
+    const spaceChanged = dirSpaceIdRef.current !== space.id;
+    if (spaceChanged) {
+      dirSpaceIdRef.current = space.id;
+      dirReqSeqRef.current += 1;
+      setDirPath(null);
+      setEntries([]);
+      setMounts([]);
+      setMultiMountRoot(false);
+      setDirError(null);
+    }
     if (isFileStage && target.kind === "file" && target.path) {
       void loadFilePreview(space.id, target.path);
       return;
@@ -174,7 +187,7 @@ export function DocumentSurface({
       setDirError(null);
       return;
     }
-    void loadDirectory(space.id, dirPath);
+    void loadDirectory(space.id, spaceChanged ? null : dirPath);
   }, [
     space?.id,
     space?.mountedFolders.join("|"),

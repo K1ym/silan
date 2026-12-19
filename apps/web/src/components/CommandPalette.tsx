@@ -28,22 +28,7 @@ type PaletteRow = {
   run: () => void;
 };
 
-export function CommandPalette({
-  open,
-  spaces,
-  bots,
-  memories,
-  notesBySpace,
-  delibsBySpace,
-  commitments,
-  dark,
-  onSelectSpace,
-  onSelectPersona,
-  onJumpEntity,
-  onNewChat,
-  onToggleDark,
-  onClose,
-}: {
+type CommandPaletteProps = {
   open: boolean;
   spaces: SpaceItem[];
   bots: BotRecord[];
@@ -58,7 +43,30 @@ export function CommandPalette({
   onNewChat: () => void;
   onToggleDark: () => void;
   onClose: () => void;
-}) {
+};
+
+/** Early-return wrapper: zero PaletteRow JSX allocation or memo work while closed. */
+export function CommandPalette(props: CommandPaletteProps) {
+  if (!props.open) return null;
+  return <CommandPaletteDialog {...props} />;
+}
+
+function CommandPaletteDialog({
+  open,
+  spaces,
+  bots,
+  memories,
+  notesBySpace,
+  delibsBySpace,
+  commitments,
+  dark,
+  onSelectSpace,
+  onSelectPersona,
+  onJumpEntity,
+  onNewChat,
+  onToggleDark,
+  onClose,
+}: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [idx, setIdx] = useState(0);
   const [serverHits, setServerHits] = useState<DaemonSearchHit[]>([]);

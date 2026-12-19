@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import {
   ArrowsInSimple,
   ArrowsOutSimple,
@@ -95,7 +95,7 @@ function RailIconButton({
  * - Zone 3 (Bottom-Left): Detached circular Liquid Glass Settings Orb.
  * - Multi-plane scale: 46px tablet portrait -> 52px landscape -> 56px desktop -> 60px wide.
  */
-export function NavigationRail({
+export const NavigationRail = memo(function NavigationRail({
   activeView,
   spaces,
   activeSpaceId,
@@ -233,7 +233,7 @@ export function NavigationRail({
       </button>
     </aside>
   );
-}
+});
 
 function ExpandedRow({
   icon,
@@ -283,7 +283,7 @@ function ExpandedRow({
  * - Desktop docked sheet: inset floating card (`236px <-> 292px`) with specular hairline & smooth width transition.
  * - Zero mock data: renders only real daemon Spaces and real current-session threads.
  */
-export function ExpandedNavigation({
+export const ExpandedNavigation = memo(function ExpandedNavigation({
   isOverlaySheet = false,
   onCollapse,
   activeView,
@@ -324,7 +324,7 @@ export function ExpandedNavigation({
   const panelInner = (
     <div
       className={cn(
-        "mat-sheet flex h-full flex-col overflow-hidden rounded-sheet transition-[width] duration-sheet ease-rail select-none",
+        "mat-sheet flex h-full flex-col overflow-hidden rounded-sheet select-none",
         widthClass,
       )}
     >
@@ -592,4 +592,4 @@ export function ExpandedNavigation({
       {panelInner}
     </aside>
   );
-}
+});
