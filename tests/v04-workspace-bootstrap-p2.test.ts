@@ -985,3 +985,452 @@ test("V04B-BOOTSTRAP-1: GET /api/workspace/bootstrap & GET /api/spaces/:id/snaps
     fs.rmSync(mountDir, { recursive: true, force: true });
   }
 });
+
+// ============================================================================
+// Red-Team Regression Suite: CR-B1..CR-B6 + NB-1/NB-2
+// ============================================================================
+test("V04B-CR-B1..B6: Red-Team fixes (ShredPending Bot workstream/drift, global tension archive/410, scoped bootstrap 410, >50 effects crowding & non-fs ShredPending effect, archived Bot mount hiding, conflict resolve fail-closed, conversation count & read-only mount isolation)", async () => {
+  const dataDir = makeTempDir("silan-cr-b-");
+  const mountGood = makeTempDir("silan-cr-mount-good-");
+  const mountMissing = path.join(os.tmpdir(), `silan-cr-mount-missing-${Date.now()}`);
+  fs.writeFileSync(path.join(mountGood, "shared-spec.md"), "# Shared v1\n", "utf8");
+  fs.writeFileSync(path.join(mountGood, "bot-only.md"), "# Bot-only v1\n", "utf8");
+  fs.writeFileSync(path.join(mountGood, "bulk.txt"), "0\n", "utf8");
+
+  const clock = makeMutableClock();
+  const HUMAN_TOK = "tok_cr_human";
+  const SCOPED_PEND_TOK = "tok_cr_scoped_pend";
+  const SCOPED_SHRED_TOK = "tok_cr_scoped_shred";
+
+  const daemon = await createDaemon({
+    dataDir,
+    port: 0,
+    clock,
+    authenticator: (ctx) => {
+      if (ctx.authorization === `Bearer ${HUMAN_TOK}`) {
+        return { ok: true, principal: "lev", isHuman: true };
+      }
+      if (ctx.authorization === `Bearer ${SCOPED_PEND_TOK}`) {
+        return { ok: true, principal: "scoped-pend", isHuman: true, spaceId: "spc_cr_pend" };
+      }
+      if (ctx.authorization === `Bearer ${SCOPED_SHRED_TOK}`) {
+        return { ok: true, principal: "scoped-shred", isHuman: true, spaceId: "spc_cr_shred" };
+      }
+      return { ok: false };
+    },
+  });
+
+  try {
+    const mkSpace = async (body: Record<string, unknown>) => {
+      const r = await apiJson<{ space: { id: string; compartmentId: string } }>(daemon.url, "/api/spaces", {
+        method: "POST",
+        token: HUMAN_TOK,
+        body,
+      });
+      assert.equal(r.status, 201, r.raw);
+      return r.json.space;
+    };
+
+    const spMain = await mkSpace({ id: "spc_cr_main", name: "Main Studio", mountedFolders: [mountMissing, mountGood] });
+    const spArch = await mkSpace({ id: "spc_cr_arch", name: "Archived Studio" });
+    const spPend = await mkSpace({ id: "spc_cr_pend", name: "Pending Shred Studio" });
+    const spShred = await mkSpace({ id: "spc_cr_shred", name: "Shredded Studio" });
+
+    // NB-2: Read-only snapshot with [missingMount, goodMount] MUST isolate missingMount error,
+    // return goodMount entries, AND NOT create dataDir/preimages before any file write!
+    const preimagesPath = path.join(dataDir, "preimages");
+    assert.equal(fs.existsSync(preimagesPath), false, "preimages dir should not exist before writes");
+    const roSnap = await apiJson<SpaceSnapshotResponse>(daemon.url, `/api/spaces/${spMain.id}/snapshot`, {
+      token: HUMAN_TOK,
+    });
+    assert.equal(roSnap.status, 200, roSnap.raw);
+    assert.equal(roSnap.json.files.available, true);
+    assert.equal(roSnap.json.files.mounts.length, 2);
+    assert.ok(roSnap.json.files.mounts[0].error, "Missing mount should report isolated error");
+    assert.equal(roSnap.json.files.mounts[1].error, undefined);
+    assert.equal(
+      roSnap.json.files.mounts[1].entries.some((e) => e.name === "shared-spec.md"),
+      true,
+    );
+    assert.equal(fs.existsSync(preimagesPath), false, "Read-only snapshot GET must NOT create preimages/ directory");
+
+    // Re-point spMain to healthy mountGood only so PlainFolderPort writes below work cleanly.
+    assert.equal(
+      (
+        await apiJson(daemon.url, `/api/spaces/${spMain.id}`, {
+          method: "PATCH",
+          token: HUMAN_TOK,
+          body: { mountedFolders: [mountGood] },
+        })
+      ).status,
+      200,
+    );
+
+    // Create 3 bots: live, archived (mounted into spMain before archiving!), and ShredPending
+    const mkBot = async (body: Record<string, unknown>) => {
+      const r = await apiJson<{ bot: { id: string; compartmentId: string } }>(daemon.url, "/api/bots", {
+        method: "POST",
+        token: HUMAN_TOK,
+        body,
+      });
+      assert.equal(r.status, 201, r.raw);
+      return r.json.bot;
+    };
+    const botLive = await mkBot({ id: "bot_cr_live", name: "Live Editor", handle: "cr-live", personaPrompt: "Live" });
+    const botArch = await mkBot({ id: "bot_cr_arch", name: "Archived Editor", handle: "cr-arch", personaPrompt: "Archived" });
+    const botPend = await mkBot({ id: "bot_cr_pend", name: "Pending Bot", handle: "cr-pend", personaPrompt: "Pend" });
+
+    for (const b of [botLive, botArch, botPend]) {
+      assert.equal(
+        (await apiJson(daemon.url, `/api/spaces/${spMain.id}/bots`, { method: "POST", token: HUMAN_TOK, body: { botId: b.id } })).status,
+        201,
+      );
+    }
+
+    // CR-B1 setup: workstream bound to botLive + workstream bound to botPend (shared file) + botPend-only file
+    const wsHuman = await apiJson<{ workstream: { id: string } }>(daemon.url, `/api/spaces/${spMain.id}/workstreams`, {
+      method: "POST",
+      token: HUMAN_TOK,
+      body: { label: "Live Shared Watcher", botId: botLive.id, contractGlobs: ["shared-spec.md"], watchGlobs: ["shared-spec.md"] },
+    });
+    assert.equal(wsHuman.status, 201);
+    const wsPendShared = await apiJson<{ workstream: { id: string } }>(daemon.url, `/api/spaces/${spMain.id}/workstreams`, {
+      method: "POST",
+      token: HUMAN_TOK,
+      body: { label: "Pending Shared Watcher", botId: botPend.id, contractGlobs: ["shared-spec.md"], watchGlobs: ["shared-spec.md"] },
+    });
+    assert.equal(wsPendShared.status, 201);
+    const wsPendOnly = await apiJson<{ workstream: { id: string } }>(daemon.url, `/api/spaces/${spMain.id}/workstreams`, {
+      method: "POST",
+      token: HUMAN_TOK,
+      body: { label: "Pending Only Watcher", botId: botPend.id, contractGlobs: ["bot-only.md"], watchGlobs: ["bot-only.md"] },
+    });
+    assert.equal(wsPendOnly.status, 201);
+
+    // Trigger drift on shared-spec.md (sourced by wsPendShared!) and bot-only.md (affects ONLY wsPendOnly!)
+    assert.equal(
+      (
+        await apiJson(daemon.url, `/api/spaces/${spMain.id}/files/write`, {
+          method: "POST",
+          token: HUMAN_TOK,
+          body: {
+            path: path.join(mountGood, "shared-spec.md"),
+            content: "# Shared v2\n",
+            sourceWorkstreamId: wsPendShared.json.workstream.id,
+          },
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await apiJson(daemon.url, `/api/spaces/${spMain.id}/files/write`, {
+          method: "POST",
+          token: HUMAN_TOK,
+          body: { path: path.join(mountGood, "bot-only.md"), content: "# Bot-only v2\n" },
+        })
+      ).status,
+      200,
+    );
+
+    // CR-B4 setup A: prepare 1 approval-gated effect, then perform 55 Confirmed writes on a separate file after it!
+    const oldPrep = await apiJson<{ effectId: string; state: string }>(daemon.url, `/api/spaces/${spMain.id}/files/write`, {
+      method: "POST",
+      token: HUMAN_TOK,
+      body: { path: path.join(mountGood, "bulk.txt"), content: "pending-approval\n", requireApproval: true },
+    });
+    assert.equal(oldPrep.status, 200);
+    assert.equal(oldPrep.json.state, "Prepared");
+    for (let i = 1; i <= 55; i++) {
+      const w = await apiJson(daemon.url, `/api/spaces/${spMain.id}/files/write`, {
+        method: "POST",
+        token: HUMAN_TOK,
+        body: { path: path.join(mountGood, "bulk-confirmed.txt"), content: `confirmed-${i}\n` },
+      });
+      assert.equal(w.status, 200, w.raw);
+    }
+
+    // CR-B4 setup B: register a NON-plain-folder-port external effect tied to spPend via daemon_events
+    daemon.kernel.registerPort({
+      id: "custom-webhook-port",
+      kind: "deterministic",
+      trusted: true,
+      externalEgress: true,
+      physicalCeiling: "irreversible",
+      allowedProvenance: ["stated"],
+    });
+    const capExt = {
+      id: "cap_cr_ext_1",
+      issuer: "human-port",
+      subject: spPend.id,
+      compartment: spPend.compartmentId,
+      allowedActions: [
+        { right: "Commit" as const, target: "webhook_sink", purpose: "external_effect", worldScope: "real" as const },
+        { right: "Export" as const, target: "webhook_sink", purpose: "external_effect", worldScope: "real" as const },
+      ],
+      issuedEpoch: daemon.kernel.getAuthorityEpoch(),
+      execExpiresBootMs: clock.bootNowMs() + 60_000,
+      kekExpiresBootMs: clock.bootNowMs() + 60_000,
+      worldScope: "real" as const,
+      maxDisclosureBits: 0,
+    };
+    const extEffectId = "eff_cr_pend_nonfs";
+    daemon.kernel.prepareExternalEffect({
+      effectId: extEffectId,
+      portId: "custom-webhook-port",
+      declaredClass: "irreversible",
+      sinkId: "webhook_sink",
+      idempotent: false,
+      probeMode: "monotonic_cursor",
+      preWatermark: "sha256:opaque_digest_01",
+      mutexTuple: "webhook_sink:cr_pend_1",
+      cap: capExt,
+      cost: {},
+      payload: {},
+    });
+    daemon.store.emitEvent({
+      type: "effect.prepared",
+      spaceId: spPend.id,
+      entityId: extEffectId,
+      authorityEpoch: daemon.kernel.getAuthorityEpoch(),
+      payload: { state: "Prepared", portId: "custom-webhook-port" },
+    });
+
+    // NB-1 setup: create 2 separate conversations in spMain so conversationLimit=1 truncates list while counts stays 2
+    assert.equal(
+      (
+        await apiJson(daemon.url, "/api/runtime/turn", {
+          method: "POST",
+          token: HUMAN_TOK,
+          body: { spaceId: spMain.id, conversationId: "conv_cr_1", prompt: "First thread", runReflect: false },
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await apiJson(daemon.url, "/api/runtime/turn", {
+          method: "POST",
+          token: HUMAN_TOK,
+          body: { spaceId: spMain.id, conversationId: "conv_cr_2", prompt: "Second thread", runReflect: false },
+        })
+      ).status,
+      200,
+    );
+
+    // CR-B2 setup: extract TensionCards on spArch & spPend
+    for (const [spId, anchor] of [
+      [spArch.id, "CR_ARCHIVED_TENSION_ANCHOR"],
+      [spPend.id, "CR_PENDING_TENSION_ANCHOR"],
+    ] as const) {
+      assert.equal(
+        (
+          await apiJson(daemon.url, `/api/spaces/${spId}/tensions/extract`, {
+            method: "POST",
+            token: HUMAN_TOK,
+            body: {
+              candidates: [{ predicate: "bottleneck_shift_after_optimization", anchor, evidenceQuote: anchor, confidence: 0.95 }],
+            },
+          })
+        ).status,
+        201,
+      );
+    }
+
+    // Put spArch & botArch into archived; put spPend & botPend into ShredPending; fully shred spShred
+    assert.equal((await apiJson(daemon.url, `/api/spaces/${spArch.id}/archive`, { method: "POST", token: HUMAN_TOK, body: {} })).status, 200);
+    assert.equal((await apiJson(daemon.url, `/api/bots/${botArch.id}/archive`, { method: "POST", token: HUMAN_TOK, body: {} })).status, 200);
+
+    const holdSpRec = await apiJson<{ record: { id: string } }>(daemon.url, `/api/compartments/${spPend.compartmentId}/records`, {
+      method: "POST",
+      token: HUMAN_TOK,
+      body: { plaintext: "hold sp pend" },
+    });
+    assert.equal(
+      (await apiJson(daemon.url, "/api/holds", { method: "POST", token: HUMAN_TOK, body: { holdId: "hold_cr_sp", recordId: holdSpRec.json.record.id, holder: "legal" } })).status,
+      201,
+    );
+    assert.equal(
+      (await apiJson<{ status: string }>(daemon.url, `/api/compartments/${spPend.compartmentId}/shred`, { method: "POST", token: HUMAN_TOK })).json.status,
+      "ShredPending",
+    );
+
+    const holdBotRec = await apiJson<{ record: { id: string } }>(daemon.url, `/api/compartments/${botPend.compartmentId}/records`, {
+      method: "POST",
+      token: HUMAN_TOK,
+      body: { plaintext: "hold bot pend" },
+    });
+    assert.equal(
+      (await apiJson(daemon.url, "/api/holds", { method: "POST", token: HUMAN_TOK, body: { holdId: "hold_cr_bot", recordId: holdBotRec.json.record.id, holder: "legal" } })).status,
+      201,
+    );
+    assert.equal(
+      (await apiJson<{ status: string }>(daemon.url, `/api/compartments/${botPend.compartmentId}/shred`, { method: "POST", token: HUMAN_TOK })).json.status,
+      "ShredPending",
+    );
+
+    assert.equal(
+      (await apiJson<{ status: string }>(daemon.url, `/api/compartments/${spShred.compartmentId}/shred`, { method: "POST", token: HUMAN_TOK })).json.status,
+      "Shredded",
+    );
+
+    // === Verify CR-B1, CR-B4, CR-B5 on GET /api/workspace/bootstrap ===
+    const bootRes = await apiJson<WorkspaceBootstrapResponse>(
+      daemon.url,
+      `/api/workspace/bootstrap?activeSpaceId=${spMain.id}`,
+      { token: HUMAN_TOK },
+    );
+    assert.equal(bootRes.status, 200, bootRes.raw);
+    const boot = WorkspaceBootstrapResponseSchema.parse(bootRes.json);
+    const mainSum = boot.spaces.find((s) => s.id === spMain.id)!;
+
+    // CR-B1 assertions: ShredPending bot's workstreams & bot-only drift alert are gone; shared alert stripped cleanly!
+    assert.equal(mainSum.counts.workstreams, 1, "ShredPending bot workstreams must not be counted");
+    assert.equal(mainSum.counts.unackedDriftAlerts, 1, "bot-only drift alert must be dropped");
+    assert.equal(boot.counts.unackedDriftAlerts, 1);
+    assert.equal(boot.notifications.unackedDriftAlerts.length, 1);
+    assert.equal(boot.notifications.unackedDriftAlerts[0].relPath, "shared-spec.md");
+    assert.equal(boot.notifications.unackedDriftAlerts[0].sourceWorkstreamId, null, "ShredPending sourceWorkstreamId must be stripped");
+    assert.deepStrictEqual(boot.notifications.unackedDriftAlerts[0].affectedWorkstreamIds, [wsHuman.json.workstream.id]);
+    assert.deepStrictEqual(boot.notifications.unackedDriftAlerts[0].affectedBotIds, [botLive.id]);
+    assert.equal(boot.activeSpaceSnapshot!.workstreams.length, 1);
+    assert.equal(boot.activeSpaceSnapshot!.driftAlerts.length, 1);
+    assert.equal(bootRes.raw.includes(botPend.id), false, "ShredPending bot ID must not leak anywhere in bootstrap");
+    assert.equal(bootRes.raw.includes(wsPendShared.json.workstream.id), false);
+    assert.equal(bootRes.raw.includes(wsPendOnly.json.workstream.id), false);
+
+    // CR-B4 assertions: old Prepared approval survives >55 Confirmed writes, AND non-fs ShredPending effect is excluded!
+    assert.equal(
+      boot.approvals.items.some((e) => e.effectId === oldPrep.json.effectId),
+      true,
+      "Old Prepared approval must NOT be crowded out by >50 Confirmed writes",
+    );
+    assert.equal(
+      boot.approvals.items.some((e) => e.effectId === extEffectId),
+      false,
+      "Non-plain-folder-port ShredPending effect must NOT leak into bootstrap.approvals",
+    );
+    const effApi = await apiJson<{ effects: Array<{ effectId: string }> }>(daemon.url, "/api/effects?limit=100", {
+      token: HUMAN_TOK,
+    });
+    assert.equal(effApi.status, 200);
+    assert.equal(
+      effApi.json.effects.some((e) => e.effectId === extEffectId),
+      false,
+      "Non-plain-folder-port ShredPending effect must NOT leak into GET /api/effects",
+    );
+
+    // CR-B5 assertions: archived Bot hidden from mountedBotIds, counts.bots & snapshot.spaceBots when includeArchived=false
+    assert.deepStrictEqual(mainSum.mountedBotIds, [botLive.id]);
+    assert.equal(mainSum.counts.bots, 1);
+    assert.deepStrictEqual(
+      boot.activeSpaceSnapshot!.spaceBots.map((sb) => sb.botId),
+      [botLive.id],
+    );
+    const snapArch = await apiJson<SpaceSnapshotResponse>(
+      daemon.url,
+      `/api/spaces/${spMain.id}/snapshot?includeArchived=true&conversationLimit=1`,
+      { token: HUMAN_TOK },
+    );
+    assert.equal(snapArch.status, 200);
+    assert.equal(snapArch.json.spaceBots.some((sb) => sb.botId === botArch.id), true, "includeArchived=true includes archived bot");
+    assert.equal(snapArch.json.spaceBots.some((sb) => sb.botId === botPend.id), false, "ShredPending bot stays hidden even with includeArchived=true");
+    // NB-1 assertion: counts.conversations reflects full count (2) even when conversationLimit=1 slices list to 1!
+    assert.equal(snapArch.json.conversations.length, 1);
+    assert.equal(snapArch.json.counts.conversations, 2);
+
+    // === Verify CR-B2: global POST /api/tensions/retrieve excludes archived Space & scoped ShredPending returns 410 ===
+    const globalTensions = await apiJson<{ hits: Array<{ card: { anchor: string } }> }>(
+      daemon.url,
+      "/api/tensions/retrieve",
+      {
+        method: "POST",
+        token: HUMAN_TOK,
+        body: { predicate: "bottleneck_shift_after_optimization", crossSpace: false },
+      },
+    );
+    assert.equal(globalTensions.status, 200);
+    assert.equal(globalTensions.raw.includes("CR_ARCHIVED_TENSION_ANCHOR"), false, "Global tension retrieve leaked archived space");
+    assert.equal(globalTensions.raw.includes("CR_PENDING_TENSION_ANCHOR"), false, "Global tension retrieve leaked ShredPending space");
+
+    const scopedPendTension = await apiJson(daemon.url, "/api/tensions/retrieve", {
+      method: "POST",
+      token: SCOPED_PEND_TOK,
+      body: { predicate: "bottleneck_shift_after_optimization" },
+    });
+    assert.equal(scopedPendTension.status, 410, `Scoped ShredPending tension retrieve must return 410, got ${scopedPendTension.status}`);
+
+    // === Verify CR-B3: scoped token bound to ShredPending or Shredded Space gets 410 on /api/workspace/bootstrap ===
+    const pendBoot = await apiJson<{ error: string }>(daemon.url, "/api/workspace/bootstrap", { token: SCOPED_PEND_TOK });
+    assert.equal(pendBoot.status, 410, `Scoped ShredPending bootstrap must return 410, got ${pendBoot.status}: ${pendBoot.raw}`);
+    assert.match(pendBoot.json.error, /CompartmentShredded/);
+    assert.equal(pendBoot.raw.includes("dailySpentUsd"), false, "Must not leak spend on 410");
+
+    const shredBoot = await apiJson<{ error: string }>(daemon.url, "/api/workspace/bootstrap", { token: SCOPED_SHRED_TOK });
+    assert.equal(shredBoot.status, 410, `Scoped Shredded bootstrap must return 410, got ${shredBoot.status}: ${shredBoot.raw}`);
+    assert.match(shredBoot.json.error, /CompartmentShredded/);
+
+    // === Verify CR-B6: POST /api/memory/conflicts/:id/resolve fails closed on !entry (404) and !bot (410) ===
+    const cm1 = await apiJson<{ entry: { id: string } }>(daemon.url, "/api/memory", {
+      method: "POST",
+      token: HUMAN_TOK,
+      body: {
+        scope: "botInSpace",
+        spaceId: spMain.id,
+        botId: botLive.id,
+        title: "CR-B6 policy",
+        content: "Always open shop at 7am sharp.",
+        evidenceQuote: "Always open shop at 7am",
+      },
+    });
+    const cm2 = await apiJson<{ entry: { id: string } }>(daemon.url, "/api/memory", {
+      method: "POST",
+      token: HUMAN_TOK,
+      body: {
+        scope: "botInSpace",
+        spaceId: spMain.id,
+        botId: botLive.id,
+        title: "CR-B6 policy",
+        content: "Never open shop at 7am; open at 9am.",
+        evidenceQuote: "Never open shop at 7am",
+      },
+    });
+    assert.equal(cm1.status, 201);
+    assert.equal(cm2.status, 201);
+    assert.equal(
+      (await apiJson(daemon.url, "/api/memory/consolidate", { method: "POST", token: HUMAN_TOK, body: { spaceId: spMain.id } })).status,
+      200,
+    );
+    const conflictsList = await apiJson<{ conflicts: Array<{ id: string }> }>(
+      daemon.url,
+      `/api/memory/conflicts?spaceId=${spMain.id}`,
+      { token: HUMAN_TOK },
+    );
+    assert.ok(conflictsList.json.conflicts.length >= 1);
+    const candId = conflictsList.json.conflicts[0].id;
+
+    // Test !bot -> 410 CompartmentShredded (simulate orphaned bot_id on entryA)
+    const cogDb = daemon.memoryStore.getDatabase();
+    cogDb.prepare(`UPDATE memory_entries SET bot_id = 'bot_deleted_ghost' WHERE id = ?`).run(cm1.json.entry.id);
+    const resMissingBot = await apiJson<{ error: string }>(
+      daemon.url,
+      `/api/memory/conflicts/${candId}/resolve`,
+      { method: "POST", token: HUMAN_TOK, body: { status: "resolved" } },
+    );
+    assert.equal(resMissingBot.status, 410, `Expected 410 when bot row missing, got ${resMissingBot.status}: ${resMissingBot.raw}`);
+    assert.match(resMissingBot.json.error, /CompartmentShredded/);
+
+    // Test !entry -> 404 ConflictCandidateNotFound (simulate missing entry row)
+    cogDb.prepare(`DELETE FROM memory_entries WHERE id = ?`).run(cm1.json.entry.id);
+    const resMissingEntry = await apiJson<{ error: string }>(
+      daemon.url,
+      `/api/memory/conflicts/${candId}/resolve`,
+      { method: "POST", token: HUMAN_TOK, body: { status: "resolved" } },
+    );
+    assert.equal(resMissingEntry.status, 404, `Expected 404 when entry missing, got ${resMissingEntry.status}: ${resMissingEntry.raw}`);
+  } finally {
+    await daemon.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(mountGood, { recursive: true, force: true });
+  }
+});

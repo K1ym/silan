@@ -236,13 +236,18 @@ export function registerMemoryConsolidationRoutes(
     const cogDb = deps.memoryStore.getDatabase();
     for (const entryId of [existing.entryAId, existing.entryBId]) {
       const entry = getMemoryEntryRawInDb(cogDb, entryId);
-      if (!entry) continue;
+      if (!entry) {
+        if (isCompartmentShreddedAnywhere(deps, existing.compartmentId) || exclCmps.has(existing.compartmentId)) {
+          return c.json({ error: `CompartmentShredded: compartment '${existing.compartmentId}' was crypto-shredded` }, 410);
+        }
+        return c.json({ error: "ConflictCandidateNotFound" }, 404);
+      }
       if (isCompartmentShreddedAnywhere(deps, entry.compartmentId) || exclCmps.has(entry.compartmentId)) {
         return c.json({ error: `CompartmentShredded: compartment '${entry.compartmentId}' was crypto-shredded` }, 410);
       }
       if (entry.botId) {
         const bot = deps.store.bots.getBot(entry.botId);
-        if ((bot && isBotCompartmentShredded(deps, bot)) || exclBots.has(entry.botId)) {
+        if (!bot || isBotCompartmentShredded(deps, bot) || exclBots.has(entry.botId)) {
           return c.json(
             { error: `CompartmentShredded: bot '${entry.botId}' was crypto-shredded or pending shred` },
             410,

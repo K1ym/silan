@@ -15,7 +15,11 @@ import {
 } from "./route-helpers.ts";
 import { listVisibleRing0Effects } from "./routes-effects.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
-import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import {
+  isBotCompartmentShredded,
+  isCompartmentShreddedAnywhere,
+  isSpaceCompartmentShredded,
+} from "./runtime-basis.ts";
 import {
   listBotConversationsInDb,
   listSpaceConversationsInDb,
@@ -25,6 +29,7 @@ import {
   buildSpaceSnapshot,
   collectHistoryExclusions,
   collectPerSpaceAggregateCounts,
+  filterLiveDriftAlerts,
 } from "./workspace-snapshot.ts";
 
 const DAEMON_VERSION = "0.4.0-waveB-backend";
@@ -99,6 +104,19 @@ export function registerWorkspaceBootstrapRoutes(
     const unrestricted = isUnrestrictedHuman(auth);
     if (!unrestricted && !auth.spaceId) {
       return c.json({ error: "SovereignGateDenied: principal lacks bound spaceId" }, 403);
+    }
+    if (!unrestricted && auth.spaceId) {
+      const boundSpace = deps.store.getSpace(auth.spaceId);
+      const fallbackCmp = auth.spaceId === "global" ? "cmp_space_global" : `cmp_${auth.spaceId}`;
+      if (
+        (boundSpace && isSpaceCompartmentShredded(deps, boundSpace)) ||
+        isCompartmentShreddedAnywhere(deps, boundSpace?.compartmentId ?? fallbackCmp)
+      ) {
+        return c.json(
+          { error: `CompartmentShredded: space '${auth.spaceId}' was crypto-shredded` },
+          410,
+        );
+      }
     }
 
     const includeArchived = c.req.query("includeArchived") === "true";
@@ -178,20 +196,21 @@ export function registerWorkspaceBootstrapRoutes(
     const activeBots = authorizedBots.filter((b) => b.lifecycleState !== "archived");
     const archivedBotsCount = authorizedBots.length - activeBots.length;
     const returnedBots = includeArchived ? authorizedBots : activeBots;
+    const visibleBotIds = new Set(returnedBots.map((b) => b.id));
 
     // 3. Lightweight O(1) aggregate counts & unacked drift alerts (active spaces only; archived spaces never expanded)
     const agg = collectPerSpaceAggregateCounts(deps, { includeArchived, excludedBotIds: exclBots });
     const driftBySpace = new Map<string, ReturnType<typeof deps.store.contracts.listUnackedDrift>>();
     const allUnackedDrift: ReturnType<typeof deps.store.contracts.listUnackedDrift> = [];
     for (const sp of activeSpaces) {
-      const alerts = deps.store.contracts.listUnackedDrift(sp.id);
+      const alerts = filterLiveDriftAlerts(deps, sp.id, deps.store.contracts.listUnackedDrift(sp.id), exclBots);
       driftBySpace.set(sp.id, alerts);
       allUnackedDrift.push(...alerts);
     }
     allUnackedDrift.sort((a, b) => b.eventCursor - a.eventCursor);
 
     const spacesSummary = returnedSpaces.map((sp) => {
-      const mountedBotIds = mountedBotsBySpace.get(sp.id) ?? [];
+      const mountedBotIds = (mountedBotsBySpace.get(sp.id) ?? []).filter((bid) => visibleBotIds.has(bid));
       return {
         ...sp,
         mountedBotIds,
@@ -214,9 +233,10 @@ export function registerWorkspaceBootstrapRoutes(
     }));
 
     // 4. Pending approvals, commitments, conflicts, margin notes, and recent threads
-    const pendingEffects = listVisibleRing0Effects(deps, auth, { limit: 50 }).filter(
-      (ef) => PENDING_APPROVAL_STATES.has(ef.state) && (ef.spaceId === null || visibleSpaceIds.has(ef.spaceId)),
-    );
+    const pendingEffects = listVisibleRing0Effects(deps, auth, {
+      states: [...PENDING_APPROVAL_STATES],
+      limit: 50,
+    }).filter((ef) => ef.spaceId === null || visibleSpaceIds.has(ef.spaceId));
 
     const openCommitments = deps.commitmentStore
       .listCommitments({ spaceId: unrestricted ? undefined : auth.spaceId!, openOnly: true })

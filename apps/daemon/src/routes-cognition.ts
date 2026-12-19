@@ -544,11 +544,11 @@ export function registerCognitionRoutes(
       }
     }
 
-    const explicitSpaceId = routeSpaceId ?? body.spaceId;
-    if (explicitSpaceId) {
-      const explicitSpace = deps.store.getSpace(explicitSpaceId);
-      if (explicitSpace && isSpaceCompartmentShredded(deps, explicitSpace)) {
-        return c.json({ error: `CompartmentShredded: space '${explicitSpace.id}' was crypto-shredded` }, 410);
+    const checkedSpaceId = routeSpaceId ?? body.spaceId ?? callerSpaceId;
+    if (checkedSpaceId) {
+      const checkedSpace = deps.store.getSpace(checkedSpaceId);
+      if (checkedSpace && isSpaceCompartmentShredded(deps, checkedSpace)) {
+        return c.json({ error: `CompartmentShredded: space '${checkedSpace.id}' was crypto-shredded` }, 410);
       }
     }
 
@@ -559,7 +559,9 @@ export function registerCognitionRoutes(
       : body.excludeSpaceId;
 
     const discloseSourceAnchors = body.discloseSourceAnchors === true && isUnrestrictedHuman(auth);
-    const excludedCompartmentIds = collectExcludedTensionCompartmentIds(deps, { includeArchived: !crossSpace });
+    const excludedCompartmentIds = collectExcludedTensionCompartmentIds(deps, {
+      includeArchived: !crossSpace && querySpaceId !== undefined,
+    });
     const rawResult = deps.tensionStore.retrieve({
       text: body.text,
       predicate: body.predicate,

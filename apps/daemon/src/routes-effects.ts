@@ -67,7 +67,7 @@ function buildActiveSpaceEffectMap(deps: DaemonRouterDeps): {
     )
     .all() as Array<{ entity_id: string; space_id: string }>;
   for (const r of eventRows) {
-    if (!effectToSpace.has(r.entity_id) && activeSpaceIds.has(r.space_id)) {
+    if (!effectToSpace.has(r.entity_id)) {
       effectToSpace.set(r.entity_id, r.space_id);
     }
   }
@@ -90,7 +90,6 @@ function buildActiveSpaceEffectMap(deps: DaemonRouterDeps): {
           if (
             typeof env.effectId === "string" &&
             typeof env.spaceId === "string" &&
-            activeSpaceIds.has(env.spaceId) &&
             !effectToSpace.has(env.effectId)
           ) {
             effectToSpace.set(env.effectId, env.spaceId);
@@ -141,7 +140,7 @@ export interface VisibleRing0Effect {
 export function listVisibleRing0Effects(
   deps: DaemonRouterDeps,
   auth: DaemonVariables["auth"],
-  opts: { limit?: number; state?: string; spaceId?: string } = {},
+  opts: { limit?: number; state?: string; states?: readonly string[]; spaceId?: string } = {},
 ): VisibleRing0Effect[] {
   if (!auth.isHuman) return [];
   const limit = Math.min(100, Math.max(1, Math.floor(opts.limit ?? 50)));
@@ -156,21 +155,25 @@ export function listVisibleRing0Effects(
     return [];
   }
 
+  const effectiveStates =
+    opts.states && opts.states.length > 0 ? [...new Set(opts.states)] : opts.state ? [opts.state] : null;
   const fetchLimit = Math.min(500, Math.max(limit * 5, 100));
   const roDb = new DatabaseSync(deps.kernel.dbPath, { readOnly: true });
   let rows: KernelEffectListRow[];
   try {
     // Strictly omit `tmp_path` from SQL projection and response!
-    const sql = opts.state
-      ? `SELECT effect_id, port_id, declared_class, effective_class, state, sink_id, target_path,
-                pre_hash, post_hash, authorize_epoch, exec_expires_wall_ms, outcome_detail
-         FROM effects WHERE state = ? ORDER BY rowid DESC LIMIT ?`
-      : `SELECT effect_id, port_id, declared_class, effective_class, state, sink_id, target_path,
-                pre_hash, post_hash, authorize_epoch, exec_expires_wall_ms, outcome_detail
-         FROM effects ORDER BY rowid DESC LIMIT ?`;
-    rows = (opts.state
-      ? roDb.prepare(sql).all(opts.state, fetchLimit)
-      : roDb.prepare(sql).all(fetchLimit)) as unknown as KernelEffectListRow[];
+    if (effectiveStates && effectiveStates.length > 0) {
+      const ph = effectiveStates.map(() => "?").join(", ");
+      const sql = `SELECT effect_id, port_id, declared_class, effective_class, state, sink_id, target_path,
+                          pre_hash, post_hash, authorize_epoch, exec_expires_wall_ms, outcome_detail
+                   FROM effects WHERE state IN (${ph}) ORDER BY rowid DESC LIMIT ?`;
+      rows = roDb.prepare(sql).all(...effectiveStates, fetchLimit) as unknown as KernelEffectListRow[];
+    } else {
+      const sql = `SELECT effect_id, port_id, declared_class, effective_class, state, sink_id, target_path,
+                          pre_hash, post_hash, authorize_epoch, exec_expires_wall_ms, outcome_detail
+                   FROM effects ORDER BY rowid DESC LIMIT ?`;
+      rows = roDb.prepare(sql).all(fetchLimit) as unknown as KernelEffectListRow[];
+    }
   } finally {
     roDb.close();
   }
@@ -179,6 +182,10 @@ export function listVisibleRing0Effects(
   for (const r of rows) {
     if (out.length >= limit) break;
     const mappedSpaceId = effectToSpace.get(r.effect_id) ?? matchMountPrefix(r.target_path, mountPrefixes);
+    if (mappedSpaceId !== null && !activeSpaceIds.has(mappedSpaceId)) {
+      // Drop effects belonging to shredded or ShredPending spaces across ALL ports (not just plain-folder-port).
+      continue;
+    }
 
     if (!unrestricted) {
       if (mappedSpaceId !== auth.spaceId) continue;

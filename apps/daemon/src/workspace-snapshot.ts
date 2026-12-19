@@ -1,13 +1,14 @@
 import path from "node:path";
 import {
   SpaceSnapshotResponseSchema,
+  type ContractDriftAlert,
   type Space,
   type SpaceFilesSnapshot,
   type SpaceMountSnapshot,
   type SpaceSnapshotResponse,
 } from "../../../packages/contracts/src/index.ts";
 import { listVisibleMemoriesPaginatedInDb } from "../../../packages/memory/src/index.ts";
-import { PlainFolderPort } from "../../../packages/ports/src/fs/index.ts";
+import { PathGuard, scanDirBoundedChecked } from "../../../packages/ports/src/fs/index.ts";
 import { isUnrestrictedHuman } from "./route-helpers.ts";
 import type { DaemonRouterDeps } from "./routes.ts";
 import { isBotCompartmentShredded } from "./runtime-basis.ts";
@@ -16,6 +17,7 @@ import { listSpaceConversationsInDb } from "./store-settings.ts";
 import type { DaemonAuthContext } from "./types.ts";
 
 const OPEN_COMMITMENT_STATUSES = new Set(["proposed", "acknowledged", "accepted", "disputed"]);
+const SNAPSHOT_FILES_MAX_DURATION_MS = 250;
 
 export function collectHistoryExclusions(deps: DaemonRouterDeps): {
   excludedBotIds: Set<string>;
@@ -28,6 +30,54 @@ export function collectHistoryExclusions(deps: DaemonRouterDeps): {
   };
 }
 
+/**
+ * Strips `ShredPending` / shredded Bot references and their bound workstreams from drift alerts.
+ * Drops any alert that has zero remaining live affected workstreams.
+ */
+export function filterLiveDriftAlerts(
+  deps: DaemonRouterDeps,
+  spaceId: string,
+  rawAlerts: readonly ContractDriftAlert[],
+  excludedBotIds: ReadonlySet<string>,
+): ContractDriftAlert[] {
+  if (rawAlerts.length === 0 || excludedBotIds.size === 0) return [...rawAlerts];
+  const allWorkstreams = deps.store.bots.listWorkstreamBindings(spaceId, { includeArchived: true });
+  const excludedWsIds = new Set<string>();
+  for (const ws of allWorkstreams) {
+    if (ws.botId && excludedBotIds.has(ws.botId)) {
+      excludedWsIds.add(ws.id);
+    }
+  }
+  if (excludedWsIds.size === 0) {
+    return rawAlerts.map((alert) => ({
+      ...alert,
+      affectedBotIds: alert.affectedBotIds.filter((bid) => !excludedBotIds.has(bid)),
+    }));
+  }
+
+  const out: ContractDriftAlert[] = [];
+  for (const alert of rawAlerts) {
+    const affectedWorkstreamIds = alert.affectedWorkstreamIds.filter((wid) => !excludedWsIds.has(wid));
+    if (affectedWorkstreamIds.length === 0) continue;
+    const affectedBotIds = alert.affectedBotIds.filter((bid) => !excludedBotIds.has(bid));
+    const sourceWorkstreamId =
+      alert.sourceWorkstreamId && excludedWsIds.has(alert.sourceWorkstreamId)
+        ? null
+        : alert.sourceWorkstreamId;
+    out.push({
+      ...alert,
+      sourceWorkstreamId,
+      affectedWorkstreamIds,
+      affectedBotIds,
+    });
+  }
+  return out;
+}
+
+/**
+ * Strictly read-only per-mount bounded directory scan using `PathGuard` directly
+ * (never creates `preimages/`, isolates single-mount failures, and shares a 250ms budget).
+ */
 export function buildSpaceFilesSnapshot(
   deps: DaemonRouterDeps,
   space: Space,
@@ -38,60 +88,47 @@ export function buildSpaceFilesSnapshot(
     return {
       mountedFolders,
       included: includeFiles,
-      available: mountedFolders.length > 0 && includeFiles,
+      available: false,
       multiMount: mountedFolders.length >= 2,
       mounts: [],
     };
   }
 
-  let port: PlainFolderPort;
-  try {
-    port = new PlainFolderPort({
-      kernel: deps.kernel,
-      spaceId: space.id,
-      compartmentId: space.compartmentId,
-      mountedFolders,
-      secretsDir: deps.kekManager.secretsDir,
-      nowMs: deps.nowMs,
-    });
-  } catch (err) {
-    return {
-      mountedFolders,
-      included: true,
-      available: false,
-      multiMount: mountedFolders.length >= 2,
-      mounts: mountedFolders.map((p, idx) => ({
-        mountId: `mnt_${idx}`,
-        name: path.basename(p) || p,
-        path: p,
-        entries: [],
-        truncated: false,
-        error: err instanceof Error ? err.message : "MountUnavailable",
-      })),
-    };
-  }
-
-  const canonicalMounts = port.getMountedFolders();
+  const preimageDir = path.join(deps.kernel.dir, "preimages");
+  const startedAtMs = deps.nowMs();
   let anyAvailable = false;
-  const mounts: SpaceMountSnapshot[] = canonicalMounts.map((mountPath, idx) => {
+
+  const mounts: SpaceMountSnapshot[] = mountedFolders.map((rawMountPath, idx) => {
     try {
-      const scanned = port.scanDirBounded(mountPath, { maxEntries: 100 });
+      const guard = new PathGuard({
+        mountedFolders: [rawMountPath],
+        secretsDir: deps.kekManager.secretsDir,
+        preimageDir,
+        kernelDir: deps.kernel.dir,
+      });
+      const canonicalMount = guard.getCanonicalMounts()[0] ?? rawMountPath;
+      const scanned = scanDirBoundedChecked(guard, canonicalMount, {
+        maxEntries: 100,
+        startedAtMs,
+        maxDurationMs: SNAPSHOT_FILES_MAX_DURATION_MS,
+        nowMs: deps.nowMs,
+      });
       anyAvailable = true;
       return {
         mountId: `mnt_${idx}`,
-        name: path.basename(mountPath) || mountPath,
-        path: mountPath,
+        name: path.basename(canonicalMount) || canonicalMount,
+        path: canonicalMount,
         entries: scanned.entries,
         truncated: scanned.truncated,
       };
     } catch (err) {
       return {
         mountId: `mnt_${idx}`,
-        name: path.basename(mountPath) || mountPath,
-        path: mountPath,
+        name: path.basename(rawMountPath) || rawMountPath,
+        path: rawMountPath,
         entries: [],
         truncated: false,
-        error: err instanceof Error ? err.message : "MountScanFailed",
+        error: err instanceof Error ? err.message : "MountUnavailable",
       };
     }
   });
@@ -100,7 +137,7 @@ export function buildSpaceFilesSnapshot(
     mountedFolders,
     included: true,
     available: anyAvailable,
-    multiMount: canonicalMounts.length >= 2,
+    multiMount: mountedFolders.length >= 2,
     mounts,
   };
 }
@@ -117,6 +154,7 @@ export function buildSpaceSnapshot(
   },
 ): SpaceSnapshotResponse {
   const unrestricted = isUnrestrictedHuman(auth);
+  const historyExcl = collectHistoryExclusions(deps);
   const notes = deps.noteStore.listNotes({ spaceId: space.id });
   const files = buildSpaceFilesSnapshot(deps, space, opts.includeFiles);
 
@@ -146,23 +184,29 @@ export function buildSpaceSnapshot(
     spaceId: space.id,
     includeClosed: opts.includeArchived,
   });
-  const workstreams = deps.store.bots.listWorkstreamBindings(space.id, {
-    includeArchived: opts.includeArchived,
-  });
-  const driftAlerts = deps.store.contracts.listUnackedDrift(space.id);
+  const workstreams = deps.store.bots
+    .listWorkstreamBindings(space.id, { includeArchived: opts.includeArchived })
+    .filter((w) => !(w.botId && historyExcl.excludedBotIds.has(w.botId)));
+  const driftAlerts = filterLiveDriftAlerts(
+    deps,
+    space.id,
+    deps.store.contracts.listUnackedDrift(space.id),
+    historyExcl.excludedBotIds,
+  );
   const spaceBots = deps.store.bots
     .listSpaceBots(space.id)
     .flatMap((sb) => {
       const rawBot = deps.store.bots.getBot(sb.botId);
       if (!rawBot || isBotCompartmentShredded(deps, rawBot)) return [];
+      if (!opts.includeArchived && rawBot.lifecycleState === "archived") return [];
       return [{ ...sb, bot: rawBot }];
     });
-  const historyExcl = collectHistoryExclusions(deps);
-  const conversations = listSpaceConversationsInDb(
+  const allConversations = listSpaceConversationsInDb(
     deps.store.getDatabase(),
     space.id,
     historyExcl,
-  ).slice(0, opts.conversationLimit);
+  );
+  const conversations = allConversations.slice(0, opts.conversationLimit);
   // Strictly metadata only — ZERO plaintext secrets!
   const secrets = deps.vault.listMetadata({
     spaceId: space.id,
@@ -200,7 +244,7 @@ export function buildSpaceSnapshot(
       workstreams: workstreams.length,
       unackedDriftAlerts: driftAlerts.length,
       spaceBots: spaceBots.length,
-      conversations: conversations.length,
+      conversations: allConversations.length,
       secrets: secrets.length,
     },
   });
@@ -234,6 +278,13 @@ export function collectPerSpaceAggregateCounts(
       ? ` WHERE (speaker_json IS NULL OR COALESCE(json_extract(speaker_json, '$.botId'), '') NOT IN (${excludedBotArr.map(() => "?").join(", ")}))`
       : "";
 
+  const wsWhereParts: string[] = [];
+  if (!opts.includeArchived) wsWhereParts.push(`lifecycle_state = 'active'`);
+  if (excludedBotArr.length > 0) {
+    wsWhereParts.push(`(bot_id IS NULL OR bot_id NOT IN (${excludedBotArr.map(() => "?").join(", ")}))`);
+  }
+  const wsWhereSql = wsWhereParts.length > 0 ? ` WHERE ${wsWhereParts.join(" AND ")}` : "";
+
   return {
     noteCounts: queryCountBySpace(
       cogDb.prepare(`SELECT space_id, COUNT(*) AS cnt FROM notes GROUP BY space_id`).all() as Array<{
@@ -255,12 +306,8 @@ export function collectPerSpaceAggregateCounts(
     ),
     wsCounts: queryCountBySpace(
       daemonDb
-        .prepare(
-          opts.includeArchived
-            ? `SELECT space_id, COUNT(*) AS cnt FROM workstream_bindings GROUP BY space_id`
-            : `SELECT space_id, COUNT(*) AS cnt FROM workstream_bindings WHERE lifecycle_state = 'active' GROUP BY space_id`,
-        )
-        .all() as Array<{ space_id: string | null; cnt: number }>,
+        .prepare(`SELECT space_id, COUNT(*) AS cnt FROM workstream_bindings${wsWhereSql} GROUP BY space_id`)
+        .all(...excludedBotArr) as Array<{ space_id: string | null; cnt: number }>,
     ),
     openCmtCounts: queryCountBySpace(
       cogDb
