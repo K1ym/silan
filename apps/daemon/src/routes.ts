@@ -22,6 +22,8 @@ import { hasActiveChildIsolatedHolds } from "./isolated-cascade.ts";
 import { registerIsolatedRunRoutes } from "./routes-isolated.ts";
 import { registerPrivacyAndBackupRoutes } from "./routes-backup.ts";
 import { registerBotRoutes } from "./routes-bots.ts";
+import { abortCollaborationsForSpace } from "./collaboration-runner.ts";
+import { registerCollaborationRoutes } from "./routes-collaborations.ts";
 import { registerWorkstreamDriftRoutes } from "./routes-workstreams-drift.ts";
 import { registerCognitionV03Routes } from "./routes-cognition-v03.ts";
 import { registerCognitionRoutes } from "./routes-cognition.ts";
@@ -293,6 +295,7 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
         purgeCountersRef: deps.purgeCountersRef,
         compartmentId: existing.compartmentId,
         activeIsolatedRunAborts: deps.activeIsolatedRunAborts,
+        activeCollaborationAborts: deps.activeCollaborationAborts,
       });
     } catch (err) {
       if (isBusyPurgeError(err)) {
@@ -370,6 +373,7 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
 
     const previousEpoch = deps.kernel.getAuthorityEpoch();
     const authorityEpoch = deps.kernel.bumpAuthorityEpoch(true);
+    abortCollaborationsForSpace(deps, existing.spaceId, "MandateFlipped");
     const flipped = deps.store.flipMandate(existing.id, parsed.data, authorityEpoch);
     return c.json({ mandate: flipped, previousEpoch, authorityEpoch });
   });
@@ -446,6 +450,7 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
 
     const previousEpoch = deps.kernel.getAuthorityEpoch();
     const authorityEpoch = deps.kernel.bumpAuthorityEpoch(true);
+    abortCollaborationsForSpace(deps, existing.spaceId, "DeliberationFlipped");
     const flipped = deps.store.flipDeliberation(existing.id, parsed.data, authorityEpoch);
     if (!flipped) {
       return c.json({ error: "DeliberationAlreadyFlipped" }, 409);
@@ -511,6 +516,7 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
   registerMemoryConsolidationRoutes(app, deps);
   registerMemoryCrudRoutes(app, deps);
   registerBotRoutes(app, deps);
+  registerCollaborationRoutes(app, deps);
   registerWorkstreamDriftRoutes(app, deps);
   registerLineageRoutes(app, deps);
   registerIsolatedRunRoutes(app, deps);

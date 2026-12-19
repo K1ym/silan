@@ -5,18 +5,15 @@ import type { CognitiveRuntime } from "../../../packages/cognition/src/index.ts"
 import type { HoldShredState, Microkernel } from "../../../packages/kernel/src/index.ts";
 import { IncompletePurgeError, type MemoryProjectionStore } from "../../../packages/memory/src/index.ts";
 import type { WebClipperPort } from "../../../packages/ports/src/clipper/index.ts";
+import { assertArtifactsDirIntegrity, purgeCompartmentArtifactsChecked } from "../../../packages/ports/src/effects/index.ts";
 import { assertPreimageDirIntegrity, purgeCompartmentPreimagesChecked } from "../../../packages/ports/src/fs/index.ts";
 import type { ImeEventInbox } from "../../../packages/ports/src/ime/index.ts";
 import type { CredentialVault, KekManager } from "../../../packages/secrets/src/index.ts";
+import { abortCollaborationsForTarget } from "./collaboration-bootstrap.ts";
 import { buildPendingChildrenShredOutcome, cascadeShredChildIsolatedRuns } from "./isolated-cascade.ts";
 import { collectBotShredTargets, inspectRing0RecordsByIds } from "./shred-bot-records.ts";
 import type { DaemonStore } from "./store.ts";
-import {
-  isIsolatedCompartmentId,
-  isReservedCompartmentId,
-  type DaemonAuthContext,
-  type UnifiedCompartmentShredOutcome,
-} from "./types.ts";
+import { isIsolatedCompartmentId, isReservedCompartmentId, type ActiveCollaborationAbort, type DaemonAuthContext, type UnifiedCompartmentShredOutcome } from "./types.ts";
 
 export { isIsolatedCompartmentId, isReservedCompartmentId };
 
@@ -306,27 +303,17 @@ export function executeCompartmentShred(params: {
   purgeCountersRef: CognitionPurgeCounters;
   compartmentId: string;
   activeIsolatedRunAborts?: Map<string, AbortController>;
+  activeCollaborationAborts?: Map<string, ActiveCollaborationAbort>;
 }): UnifiedCompartmentShredOutcome {
-  const {
-    kernel,
-    kekManager,
-    vault,
-    store,
-    memoryStore,
-    cognitiveRuntime,
-    imeInbox,
-    clipperPort,
-    purgeCountersRef,
-    compartmentId,
-    activeIsolatedRunAborts,
-  } = params;
+  const { kernel, kekManager, vault, store, memoryStore, cognitiveRuntime, imeInbox, clipperPort, purgeCountersRef, compartmentId, activeIsolatedRunAborts, activeCollaborationAborts } = params;
   const owningSpace = store.getSpaceByCompartment(compartmentId);
   const owningBot = owningSpace ? undefined : store.bots.getBotByCompartment(compartmentId);
   const deliberationIds = owningSpace ? store.listDeliberations(owningSpace.id).map((d) => d.id) : [];
-
-  const preimageDir = path.join(path.dirname(kernel.dbPath), "preimages");
-  // Pre-flight integrity checks BEFORE modifying Ring-0 records or destroying compartment KEK (B-1).
+  const dataDir = path.dirname(kernel.dbPath);
+  const preimageDir = path.join(dataDir, "preimages");
+  abortCollaborationsForTarget(activeCollaborationAborts, { spaceId: owningSpace?.id, botId: owningBot?.id }, "CompartmentShredded");
   assertPreimageDirIntegrity(preimageDir);
+  assertArtifactsDirIntegrity(dataDir, compartmentId);
   vault.assertPurgeReady();
 
   // P0-3: Cascade shred all child clean-room runs (`cmp_isolated_*`) FIRST; if ANY child is Hold-gated,
@@ -456,7 +443,7 @@ export function executeCompartmentShred(params: {
 
     const stageErrors: unknown[] = [];
 
-    // R3-NB-1: Hardened pre-image purge isolates foreign symlinks/tamper into alerts without aborting downstream purges.
+    // R3-NB-1: Hardened pre-image & Wave C artifact/envelope purge isolates foreign symlinks/tamper.
     try {
       const preRes = purgeCompartmentPreimagesChecked(preimageDir, compartmentId);
       purgedPreimageFiles = preRes.purgedCount;
@@ -468,6 +455,7 @@ export function executeCompartmentShred(params: {
     } catch (err) {
       stageErrors.push(err);
     }
+    try { purgeCompartmentArtifactsChecked(dataDir, compartmentId); } catch (err) { stageErrors.push(err); }
 
     // R3-NB-2: Scrub ALL space-scoped vault credentials (active + previously revoked metadata rows & .sec files).
     if (owningSpace) {

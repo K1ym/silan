@@ -17,6 +17,7 @@ import {
   parseIntFlag,
 } from "./argv.ts";
 import { DaemonApiError, readStdinText } from "./client.ts";
+import { collectBriefCollaborationSummaries } from "./collab.ts";
 import type { CommandContext, CommandOutput } from "./commands-core.ts";
 import { resolveTargetSpace } from "./commands-sec-fs.ts";
 import {
@@ -177,11 +178,9 @@ export async function handleBriefCommand(ctx: CommandContext, rest: readonly str
   }
 
   const contractDrift = await collectBriefContractDrift({
-    client,
-    spaceId: space.id,
-    workstreamId,
-    allSpaceEvents,
+    client, spaceId: space.id, workstreamId, allSpaceEvents,
   });
+  const collabBrief = await collectBriefCollaborationSummaries(client, space.id);
 
   // 1. Non-truncatable overturn, revocation & unacked contract-drift alerts
   const alertSet = new Set<string>();
@@ -285,6 +284,7 @@ export async function handleBriefCommand(ctx: CommandContext, rest: readonly str
     driftAlerts: contractDrift.alerts,
     ...(scanResult ? { scanResult } : {}),
     situationFrame,
+    collaborations: collabBrief.summaries,
     synthesisRevision,
     l0Count,
     changes,
@@ -310,6 +310,9 @@ export async function handleBriefCommand(ctx: CommandContext, rest: readonly str
   }
   if (synthesisRevision !== null) {
     lines.push(`  Living Synthesis: rev ${synthesisRevision} (L0 entries=${l0Count})`);
+  }
+  if (collabBrief.lines.length > 0) {
+    for (const cl of collabBrief.lines) lines.push(`  协作者协作: ${cl}`);
   }
   lines.push(`\n[HIGH-SIGNAL CHANGES (${changes.length})]`);
   if (changes.length === 0) {

@@ -2,15 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import {
-  CognitiveRuntime,
-  CommitmentStore,
-  createPreferenceRecorder,
-  DeliberationSearchStore,
-  LivingSynthesisStore,
-  MarginNoteStore,
-  TensionCardStore,
-} from "../../../packages/cognition/src/index.ts";
+import { CognitiveRuntime, CommitmentStore, createPreferenceRecorder, DeliberationSearchStore, LivingSynthesisStore, MarginNoteStore, TensionCardStore } from "../../../packages/cognition/src/index.ts";
 import { Microkernel } from "../../../packages/kernel/src/index.ts";
 import { MemoryProjectionStore } from "../../../packages/memory/src/index.ts";
 import { NoteStore } from "../../../packages/notes/src/index.ts";
@@ -18,13 +10,9 @@ import { AudioMemoPort } from "../../../packages/ports/src/audio/index.ts";
 import { WebClipperPort } from "../../../packages/ports/src/clipper/index.ts";
 import { ImeEventInbox, ImePairingService } from "../../../packages/ports/src/ime/index.ts";
 import { createModelPort, type ModelPort } from "../../../packages/ports/src/model/index.ts";
-import {
-  CredentialVault,
-  KekManager,
-  OutputRedactor,
-  PreSendSecretScanner,
-} from "../../../packages/secrets/src/index.ts";
+import { CredentialVault, KekManager, OutputRedactor, PreSendSecretScanner } from "../../../packages/secrets/src/index.ts";
 import { createAuthVerifier, createSessionAwareAuthenticator, isLoopbackHost, loadOrCreateLocalToken } from "./auth.ts";
+import { abortCollaborationsForTarget, createWaveC1Runtime, registerAcpExecutorPort } from "./collaboration-bootstrap.ts";
 import { createReadOnlyFolderSnapshotProvider } from "./folder-snapshot.ts";
 import { createNodeHonoHandler, normalizeOriginConfig } from "./http-bridge.ts";
 import type { DaemonLockHandle } from "./lock.ts";
@@ -39,7 +27,7 @@ import {
   readEffectiveRuntimeModelSettings,
 } from "./store-settings.ts";
 import { DaemonStore } from "./store.ts";
-import type { DaemonAuthContext, DaemonAuthRequest, DaemonConfig, DaemonHandle, DaemonRouterDeps, DaemonStartupReport, StartupPhase } from "./types.ts";
+import type { ActiveCollaborationAbort, DaemonAuthContext, DaemonAuthRequest, DaemonConfig, DaemonHandle, DaemonRouterDeps, DaemonStartupReport, StartupPhase } from "./types.ts";
 import { DAEMON_PORT_ID, HUMAN_PORT_ID, SYSTEM_AUDIT_COMPARTMENT } from "./types.ts";
 import { WsHub } from "./ws-hub.ts";
 
@@ -51,21 +39,14 @@ export * from "./types.ts";
 
 function registerDaemonPorts(kernel: Microkernel): void {
   kernel.registerPort({
-    id: HUMAN_PORT_ID,
-    kind: "human",
-    trusted: true,
-    externalEgress: false,
-    physicalCeiling: "pure_read",
-    allowedProvenance: ["stated", "verified"],
+    id: HUMAN_PORT_ID, kind: "human", trusted: true, externalEgress: false,
+    physicalCeiling: "pure_read", allowedProvenance: ["stated", "verified"],
   });
   kernel.registerPort({
-    id: DAEMON_PORT_ID,
-    kind: "deterministic",
-    trusted: true,
-    externalEgress: false,
-    physicalCeiling: "reversible",
-    allowedProvenance: ["stated", "verified", "claimed", "inferred"],
+    id: DAEMON_PORT_ID, kind: "deterministic", trusted: true, externalEgress: false,
+    physicalCeiling: "reversible", allowedProvenance: ["stated", "verified", "claimed", "inferred"],
   });
+  registerAcpExecutorPort(kernel);
 }
 
 /**
@@ -130,6 +111,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   const emptyRedactor = new OutputRedactor();
   const spaceRedactors = new Map<string, OutputRedactor>();
   const activeIsolatedRunAborts = new Map<string, AbortController>();
+  const activeCollaborationLocks = new Set<string>();
+  const activeCollaborationAborts = new Map<string, ActiveCollaborationAbort>();
   const scanner = new PreSendSecretScanner();
 
   const clearAllRedactors = () => {
@@ -161,6 +144,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   const cleanupOnAbort = async () => {
     for (const ctrl of activeIsolatedRunAborts.values()) ctrl.abort(new Error("DaemonShuttingDown"));
     activeIsolatedRunAborts.clear();
+    for (const entry of activeCollaborationAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
+    activeCollaborationAborts.clear();
     if (wsHub) await wsHub.closeAll().catch(() => {});
     if (server && server.listening) {
       await new Promise<void>((resolve) => server!.close(() => resolve()));
@@ -278,6 +263,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         const safeEv = rawEv.length <= 1000 ? rawEv : `${rawEv.slice(0, 997)}...`;
         if (!safeEv) return null;
         const newEpoch = activeKernelRef.bumpAuthorityEpoch(true);
+        abortCollaborationsForTarget(activeCollaborationAborts, { spaceId: currentDlb.spaceId }, "AuthorityFlipped");
         const flipped = activeStoreRef.flipDeliberation(
           event.deliberationId,
           { flipConditionId: event.flipConditionId, triggerEvidence: safeEv, flipLinkedMandate: true },
@@ -407,6 +393,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         purgeCountersRef,
         compartmentId: cmpId,
         activeIsolatedRunAborts,
+        activeCollaborationAborts,
       });
     imeInbox = new ImeEventInbox({
       db: imePairing.getDatabase(),
@@ -417,15 +404,13 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       onShredCompartment: (cmpId) => { runShredForCompartment(cmpId); },
     });
 
-    // R3-NB-3 + Wave B3 startup recovery: complete pending child `cmp_isolated_*` shreds FIRST, then parents.
+    const waveC1 = createWaveC1Runtime({
+      dataDir, kernel, store, modelPort, redactor, scanner, nowMs, extraExecutors: config.extraExecutors,
+    });
     const deferredPendingShreds = recoverPendingShredsOnStartup({ kernel, kekManager, store, activeIsolatedRunAborts, nowMs }, runShredForCompartment);
-
     const startupReport: DaemonStartupReport = {
-      phases,
-      chainValid: chainResult.valid,
-      chainCount: chainResult.count,
-      unlockedKekIds,
-      reconciledEffects,
+      phases, chainValid: chainResult.valid, chainCount: chainResult.count, unlockedKekIds, reconciledEffects,
+      ...(waveC1.reconciledCollaborations.length > 0 ? { reconciledCollaborations: waveC1.reconciledCollaborations } : {}),
       ...(deferredPendingShreds.length > 0 ? { deferredPendingShreds } : {}),
     };
 
@@ -479,6 +464,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       audioPort,
       folderSnapshotProvider,
       modelPort,
+      envelopeStore: waveC1.envelopeStore,
+      executorRegistry: waveC1.executorRegistry,
       hasInjectedModels: Boolean(config.models || config.modelPort),
       initialDefaultModel: config.defaultModel,
       defaultModel: config.defaultModel,
@@ -489,6 +476,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         }),
       purgeCountersRef,
       activeIsolatedRunAborts,
+      activeCollaborationLocks,
+      activeCollaborationAborts,
       authenticator,
       baseAuthenticator,
       sessionManager,
@@ -571,6 +560,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       clipperPort,
       audioPort,
       modelPort,
+      envelopeStore: waveC1.envelopeStore,
+      executorRegistry: waveC1.executorRegistry,
       createModelSpendStore() {
         return activeStoreRef.createSpendStore(() => activeKernelRef.getAuthorityEpoch());
       },
@@ -579,6 +570,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         closed = true;
         for (const ctrl of activeIsolatedRunAborts.values()) ctrl.abort(new Error("DaemonShuttingDown"));
         activeIsolatedRunAborts.clear();
+        for (const entry of activeCollaborationAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
+        activeCollaborationAborts.clear();
         await activeWs.closeAll();
         await new Promise<void>((resolve) => {
           activeServer.closeAllConnections?.();

@@ -233,6 +233,7 @@ export function registerPrivacyAndBackupRoutes(
           purgeCountersRef: deps.purgeCountersRef,
           compartmentId: revoked.compartmentId,
           activeIsolatedRunAborts: deps.activeIsolatedRunAborts,
+          activeCollaborationAborts: deps.activeCollaborationAborts,
         });
       }
       deps.store.emitEvent({

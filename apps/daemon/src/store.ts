@@ -31,6 +31,7 @@ import {
 } from "../../../packages/contracts/src/index.ts";
 import type { SpendPersistenceStore } from "../../../packages/ports/src/model/index.ts";
 import { BotStore } from "./store-bots.ts";
+import { CollaborationStore } from "./store-collaborations.ts";
 import { ContractDriftStore } from "./store-contracts.ts";
 import { IsolatedRunStore } from "./store-isolated.ts";
 import { ensureChatHistorySchema } from "./store-settings.ts";
@@ -75,6 +76,7 @@ export interface DaemonStoreOptions {
 export class DaemonStore {
   readonly dbPath: string;
   readonly bots: BotStore;
+  readonly collaborations: CollaborationStore;
   readonly contracts: ContractDriftStore;
   readonly isolated: IsolatedRunStore;
   private readonly db: DatabaseSync;
@@ -89,6 +91,7 @@ export class DaemonStore {
     this.onEventCommitted = opts.onEventCommitted;
     initDaemonSchema(this.db, opts.initialBudget);
     this.bots = new BotStore(this.txHelpers());
+    this.collaborations = new CollaborationStore(this.txHelpers());
     ensureChatHistorySchema(this.db);
     this.contracts = new ContractDriftStore(this.txHelpers());
     this.isolated = new IsolatedRunStore(this.txHelpers());

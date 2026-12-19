@@ -74,6 +74,24 @@ test("BOUNDARY-1: Every source file under packages/*/src and apps/*/src (.ts/.ts
   assert.deepStrictEqual(offenders, [], `Source file ratchet violated:\n${offenders.join("\n")}`);
 });
 
+const FORBIDDEN_PACKAGE_EXACT = new Set([
+  "@anthropic-ai/claude-agent-sdk",
+  "ical.js",
+  "vaul",
+]);
+const FORBIDDEN_PACKAGE_PREFIXES = [
+  "@t3tools/",
+  "@blocknote/",
+  "@anthropic-ai/claude-agent-sdk/",
+  "ical.js/",
+  "vaul/",
+] as const;
+
+function isForbiddenPackage(spec: string): boolean {
+  if (FORBIDDEN_PACKAGE_EXACT.has(spec)) return true;
+  return FORBIDDEN_PACKAGE_PREFIXES.some((prefix) => spec.startsWith(prefix));
+}
+
 test("BOUNDARY-2: Ring-0 (packages/kernel/src) contains ZERO business-domain vocabulary and workspace has ZERO legacy/prohibited deps", () => {
   const kernelFiles = walkTsFiles(path.join(ROOT, "packages", "kernel", "src"));
   assert.ok(kernelFiles.length > 0);
@@ -111,8 +129,21 @@ test("BOUNDARY-2: Ring-0 (packages/kernel/src) contains ZERO business-domain voc
     ...Object.keys(rootPkg.devDependencies ?? {}),
   ];
   for (const dep of allDeps) {
-    assert.equal(dep.startsWith("@t3tools/"), false, `Forbidden legacy dependency: ${dep}`);
-    assert.notEqual(dep, "@anthropic-ai/claude-agent-sdk", "Forbidden commercial-locked SDK in core deps");
+    assert.equal(isForbiddenPackage(dep), false, `Forbidden/excluded dependency per TECH_STACK.md §3.2: ${dep}`);
+  }
+  const webPkgPath = path.join(ROOT, "apps", "web", "package.json");
+  if (fs.existsSync(webPkgPath)) {
+    const webPkg = JSON.parse(fs.readFileSync(webPkgPath, "utf8")) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const webDeps = [
+      ...Object.keys(webPkg.dependencies ?? {}),
+      ...Object.keys(webPkg.devDependencies ?? {}),
+    ];
+    for (const dep of webDeps) {
+      assert.equal(isForbiddenPackage(dep), false, `Forbidden/excluded web dependency per TECH_STACK.md §3.2: ${dep}`);
+    }
   }
 });
 
@@ -129,8 +160,8 @@ test("BOUNDARY-3: Strict one-way DAG (kernel -> vm -> contracts -> secrets -> me
     const specs = extractModuleSpecifiers(src);
 
     for (const spec of specs) {
-      if (spec.startsWith("@t3tools/") || spec === "@anthropic-ai/claude-agent-sdk") {
-        violations.push(`${relFile} imported forbidden package '${spec}'`);
+      if (isForbiddenPackage(spec)) {
+        violations.push(`${relFile} imported forbidden/excluded package '${spec}'`);
         continue;
       }
 

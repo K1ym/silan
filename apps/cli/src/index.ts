@@ -2,6 +2,7 @@ import { OutputRedactor } from "../../../packages/secrets/src/index.ts";
 import { CliUsageError, extractGlobalOptions, parseArgv } from "./argv.ts";
 import { DaemonApiError, DaemonClient, resolveAuthToken } from "./client.ts";
 import { handleBotCommand, handleWorkstreamCommand } from "./commands-bots.ts";
+import { handleCollabCommand } from "./collab.ts";
 import { handleIsolateCommand } from "./commands-isolated.ts";
 import {
   handleChatCommand,
@@ -67,6 +68,7 @@ const HELP_TEXT = [
   "",
   "Commands:",
   "  bot list|create|show|archive|wake|attach|detach|members|chat  First-class Bots & 1v1 direct chat",
+  "  collab start|status|list|resume|cancel                        External-grounded multi-agent collaboration (协作者协作)",
   "  isolate create|list|show|run|reveal|shred                     Kernel-backed clean-room isolated context runs",
   "  workstream list|bind|scan|drift|ack|archive --space <id>    Engine-layer workstreams & deterministic contract drift (--verify-hint)",
   "  brief <space> [--workstream <id>] [--scan] [--verify-hint <text>] [--since <c>] [--cursor-file <p>] [--save-cursor]  Deterministic brief & drift alerts",
@@ -180,6 +182,11 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
       case "bot":
         out = await handleBotCommand(ctx, rest);
         break;
+      case "collab": {
+        const collabIdx = argv.indexOf("collab");
+        out = await handleCollabCommand(ctx, collabIdx >= 0 ? argv.slice(collabIdx + 1) : rest);
+        break;
+      }
       case "isolate":
         out = await handleIsolateCommand(ctx, rest);
         break;

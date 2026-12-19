@@ -367,6 +367,7 @@ export function registerSecurityRoutes(
         purgeCountersRef: deps.purgeCountersRef,
         compartmentId,
         activeIsolatedRunAborts: deps.activeIsolatedRunAborts,
+        activeCollaborationAborts: deps.activeCollaborationAborts,
       });
       deps.store.emitEvent({
         type: "compartment.shredded",
@@ -459,6 +460,7 @@ export function registerSecurityRoutes(
           purgeCountersRef: deps.purgeCountersRef,
           compartmentId: targetCmpId,
           activeIsolatedRunAborts: deps.activeIsolatedRunAborts,
+          activeCollaborationAborts: deps.activeCollaborationAborts,
         });
 
       const isoResume = resumeAfterIsolatedHoldRelease(
