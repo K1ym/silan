@@ -28,6 +28,8 @@ npm test
 
 - [AGENTS.md](./AGENTS.md) — Fixed one-page operating rules & automated CI gates.
 - [docs/DEV_WORKFLOW.md](./docs/DEV_WORKFLOW.md) — Roles, tiered verification gates, and Lev's Frontend Prototype-First mandate.
+- [docs/brand/BRAND_GUIDELINES.md](./docs/brand/BRAND_GUIDELINES.md) — Brand identity, visual tokens, canonical product terminology, and calm copy discipline.
+- [docs/design/DESIGN_PRINCIPLES.md](./docs/design/DESIGN_PRINCIPLES.md) — Conditional progressive disclosure, visual rhythm, and interaction design principles.
 - [docs/architecture/FEATURE_MAP.md](./docs/architecture/FEATURE_MAP.md) — Canonical 9-domain / 63-feature map (`F-01`–`F-09`) with milestones, priorities, status, and anti-feature list.
 - [docs/architecture/PRODUCT_CAPABILITIES.md](./docs/architecture/PRODUCT_CAPABILITIES.md) — 8 product pillars & daily user journeys.
 - [docs/architecture/ROADMAP.md](./docs/architecture/ROADMAP.md) — Unified 4-track product + engineering roadmap (`v0.1.1 → v1.0`).
