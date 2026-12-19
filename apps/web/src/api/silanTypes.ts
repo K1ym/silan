@@ -47,7 +47,8 @@ export type DaemonEventFrame = {
 
 export type DaemonWsEnvelope =
   | { type: "event"; event: DaemonEventFrame }
-  | { type: "synced"; cursor: number };
+  | { type: "synced"; cursor: number }
+  | { type: "pong"; cursor: number };
 
 export type EffectStateContract =
   | "Proposed"

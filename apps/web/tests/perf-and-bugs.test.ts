@@ -35,6 +35,7 @@ const {
   sameJsonValue,
 } = await import("../src/hooks/daemonSlices.ts");
 const { hydrateFromDaemon } = await import("../src/hooks/daemonHydrate.ts");
+const { resolveMemoryJumpTarget } = await import("../src/hooks/storeDefaults.ts");
 const { SilanDaemonClient } = await import("../src/api/silanClient.ts");
 const { MAIN_BRAIN_BOT } = await import("../src/types/domain.ts");
 
@@ -408,4 +409,211 @@ test("B-5, B-6, B-7 & NB-1..5: LOC ratchet (daemonIncremental <= 100), zero skip
   assert.match(materialsCss, /contain:\s*layout style paint/);
   const paletteSrc = fs.readFileSync(path.join(srcRoot, "components/CommandPalette.tsx"), "utf8");
   assert.match(paletteSrc, /if\s*\(!props\.open\)\s*return null;/);
+});
+
+test("R2-B1: getLatestEventCursor fast path (1 req), 15,000+ log, rollback (15,000->12,345), and space-scoped empty events", async () => {
+  const origFetch = globalThis.fetch;
+  let trueLatest = 15_432;
+  let filterAllEvents = false;
+  let reqCount = 0;
+
+  // Simulates exact daemon store.ts:170-180 + routes.ts:157-160 semantics
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    reqCount += 1;
+    const u = new URL(typeof input === "string" ? input : input.toString());
+    const after = Number(u.searchParams.get("afterCursor") ?? "0");
+    const limit = Number(u.searchParams.get("limit") ?? "100");
+    const remaining = Math.max(0, trueLatest - after);
+    const take = Math.min(limit, remaining);
+    const hasMore = remaining > limit;
+    const cursor = take > 0 ? after + take : Math.max(after, trueLatest);
+    const events = filterAllEvents
+      ? []
+      : Array.from({ length: take }, (_, i) => ({
+          cursor: after + i + 1,
+          type: "memory.upserted",
+          spaceId: "sp-other",
+          authorityEpoch: 1,
+          timestampMs: 1,
+          payload: {},
+        }));
+    return new Response(JSON.stringify({ cursor, events, hasMore }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const client = new SilanDaemonClient({ baseUrl: "http://127.0.0.1:4731" });
+
+    // 1. Fresh login on 15,432-event DB (previously failed > 10,000!)
+    reqCount = 0;
+    const c1 = await client.getLatestEventCursor();
+    assert.equal(c1, 15_432);
+    assert.ok(reqCount <= 14, `expected O(log N) <= 14 requests, got ${reqCount}`);
+
+    // 2. Fast path when cursor === 15,432 (must be strictly 1 request!)
+    client.setCursor(15_432);
+    reqCount = 0;
+    const c2 = await client.getLatestEventCursor();
+    assert.equal(c2, 15_432);
+    assert.equal(reqCount, 1, "session fast path must take strictly 1 request");
+
+    // 3. Rollback 15,432 -> 12,345 (e.g., backup.restored)
+    trueLatest = 12_345;
+    reqCount = 0;
+    const c3 = await client.getLatestEventCursor();
+    assert.equal(c3, 12_345);
+    assert.ok(reqCount <= 10, `rollback binary search should be fast, got ${reqCount}`);
+
+    // 4. Space-scoped session where events[] is always [] while hasMore is true
+    filterAllEvents = true;
+    trueLatest = 18_765;
+    client.resetCursor();
+    reqCount = 0;
+    const c4 = await client.getLatestEventCursor();
+    assert.equal(c4, 18_765, "must never stop early on space-filtered empty events[]");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("R2-B2: setCursor rollback sends subscribe frame & WS reconnect ping/pong heals lower cursor", () => {
+  const client = new SilanDaemonClient({ baseUrl: "http://127.0.0.1:4731" });
+  client.setCursor(120);
+
+  const sent: string[] = [];
+  let reconnects = 0;
+  let fakeWs: {
+    readyState: number;
+    send: (d: string) => void;
+    close: () => void;
+    onopen?: () => void;
+    onclose?: () => void;
+    onerror?: () => void;
+    onmessage?: (evt: { data: string }) => void;
+  } | null = null;
+
+  const unsub = client.subscribeEvents(() => {}, {
+    onReconnect: () => {
+      reconnects += 1;
+    },
+    wsFactory: () => {
+      fakeWs = {
+        readyState: 1,
+        send: (d: string) => sent.push(d),
+        close: () => {},
+      };
+      return fakeWs as unknown as WebSocket;
+    },
+  });
+
+  // Initial connect opens -> NOT a reconnect, no ping yet
+  fakeWs!.onopen?.();
+  assert.deepEqual(sent, []);
+  assert.equal(reconnects, 0);
+
+  // Explicit rollback via setCursor(15) sends subscribe { afterCursor: 15 } to open socket
+  client.setCursor(15);
+  assert.deepEqual(sent, [JSON.stringify({ type: "subscribe", afterCursor: 15 })]);
+
+  // Advance cursor back to 90, simulate reconnect onopen + server pong { cursor: 12 }
+  client.setCursor(90);
+  sent.length = 0;
+  fakeWs!.onopen?.();
+  assert.equal(sent[0], JSON.stringify({ type: "ping" }), "reconnect onopen must send ping");
+  assert.equal(reconnects, 1);
+
+  fakeWs!.onmessage?.({ data: JSON.stringify({ type: "pong", cursor: 12 }) });
+  assert.equal(client.getCursor(), 12, "pong with lower cursor must roll back local cursor");
+  assert.equal(
+    sent[1],
+    JSON.stringify({ type: "subscribe", afterCursor: 12 }),
+    "pong rollback must send subscribe to reset WsHub lastSentCursor",
+  );
+  assert.equal(reconnects, 2, "pong rollback must trigger snapshot heal callback");
+  unsub();
+});
+
+test("R2-B3, R2-B4 & R2-NB1..3: loadedArchivedSpaceIds preserved across hydrate, explicit archived refresh, spend catch fallback, jump-with-filter & copy checks", async () => {
+  // 1. hydrateFromDaemon preserves already-loaded archived space while keeping unopened archived space lazy
+  const noteCalls: string[] = [];
+  const fakeHydrateClient = {
+    health: async () => ({ ok: true, version: "0.4.0" }),
+    getAuthSession: async () => ({ authenticated: true, principal: "human", isHuman: true, spaceId: null }),
+    listSpaces: async () => ({
+      spaces: [
+        { id: "sp-arch-loaded", name: "LoadedArch", mountedFolders: [], compartmentId: "c1", lifecycleState: "archived", isCodeSpace: false, updatedAtMs: 1 },
+        { id: "sp-arch-cold", name: "ColdArch", mountedFolders: [], compartmentId: "c2", lifecycleState: "archived", isCodeSpace: false, updatedAtMs: 1 },
+      ],
+    }),
+    listBots: async () => ({ bots: [] }),
+    listMemories: async () => ({ entries: [], total: 0, limit: 200, offset: 0, hasMore: false }),
+    listMemoryConflicts: async () => ({ conflicts: [] }),
+    listCommitments: async () => ({ commitments: [] }),
+    listEffects: async () => ({ effects: [] }),
+    listSecrets: async () => ({ secrets: [] }),
+    getPrivacyAudit: async () => null,
+    getSpendSummary: async () => null,
+    probeProviders: async () => null,
+    getModelSettings: async () => null,
+    listNotes: async (id: string) => {
+      noteCalls.push(id);
+      return { notes: [] };
+    },
+    listDeliberations: async () => ({ deliberations: [] }),
+  };
+
+  const hydrated = await hydrateFromDaemon(fakeHydrateClient as never, MAIN_BRAIN_BOT, {
+    loadedArchivedSpaceIds: new Set(["sp-arch-loaded"]),
+  });
+  assert.equal(hydrated.state, "ready");
+  assert.deepEqual(noteCalls, ["sp-arch-loaded"]);
+
+  // 2. Explicit refreshSlices on archived space + spend catch fallback (R2-NB2)
+  const batch = createEmptyBatch();
+  addSlicesToBatch(batch, ["notes"], ["sp-arch-cold"], true);
+  addSlicesToBatch(batch, ["spend"]);
+  const incNoteCalls: string[] = [];
+  const fallbackSpend = { dailySpentUsd: 3.5, budget: { dailyLimitUsd: 10, perTaskLimitUsd: 2 } };
+  const patch = await fetchIncrementalSlices(
+    {
+      listNotes: async (id: string) => {
+        incNoteCalls.push(id);
+        return { notes: [] };
+      },
+      getSpendSummary: async () => {
+        throw new Error("spend endpoint unavailable");
+      },
+    } as never,
+    batch,
+    {
+      spaces: [
+        { id: "sp-arch-cold", name: "ColdArch", monogram: "C", mountedFolders: [], lifecycleState: "archived" },
+      ],
+      bots: [MAIN_BRAIN_BOT],
+      privacyAudit: { spend: fallbackSpend } as never,
+    },
+  );
+  assert.deepEqual(incNoteCalls, ["sp-arch-cold"]);
+  assert.deepEqual(patch.spendSummary, fallbackSpend);
+
+  // 3. R2-B4: Jump to memory #55 while filter active -> deferred until filters cleared, then expands page >= 94
+  const mems = Array.from({ length: 80 }, (_, i) => ({
+    id: `m-${i + 1}`,
+    status: "active" as const,
+  }));
+  const jump = { id: "m-55", nonce: 999 };
+  assert.equal(resolveMemoryJumpTarget(mems, jump, null, "stale-query", null), null);
+  assert.equal(resolveMemoryJumpTarget(mems, jump, null, "", "sp-other"), null);
+  const resolved = resolveMemoryJumpTarget(mems, jump, null, "", null);
+  assert.deepEqual(resolved, { nextTab: "active", neededLimit: 94, consumedNonce: 999 });
+  assert.equal(resolveMemoryJumpTarget(mems, jump, 999, "", null), null);
+
+  // 4. Source checks for R2-B4 render-phase reset, R2-NB1 canonicalRootsRef, R2-NB3 brand copy
+  const kwSrc = fs.readFileSync(path.join(srcRoot, "features/knowledge/KnowledgeWorkspace.tsx"), "utf8");
+  assert.match(kwSrc, /lastJumpNonce/, "KnowledgeWorkspace must reset filters synchronously in render via lastJumpNonce");
+  const docSrc = fs.readFileSync(path.join(srcRoot, "components/workbench/DocumentSurface.tsx"), "utf8");
+  assert.match(docSrc, /canonicalRootsRef/, "DocumentSurface must merge canonical mount roots into parentDirectory");
+  const memSrc = fs.readFileSync(path.join(srcRoot, "features/knowledge/MemoryGovernancePane.tsx"), "utf8");
+  assert.match(memSrc, /协作者私有舱/);
+  assert.match(memSrc, /协作者空间舱/);
+  assert.doesNotMatch(memSrc, /Bot 私有舱|Bot 空间舱/);
 });

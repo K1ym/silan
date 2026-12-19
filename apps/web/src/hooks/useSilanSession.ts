@@ -74,6 +74,7 @@ export function useSilanSession() {
   const dispatchGenRef = useRef(1);
   const conversationIdRef = useRef<string | undefined>(undefined);
   const initialSpaceAppliedRef = useRef(false);
+  const prevActiveSpaceIdsRef = useRef<Set<string>>(new Set());
 
   const sessionThreads = useMemo<SessionThreadSummary[]>(
     () => mergeSessionThreads(store.persistedThreads, localThreads),
@@ -88,6 +89,7 @@ export function useSilanSession() {
   const dismissHeroOverlays = useCallback(() => setDismissOverlaySignal((n) => n + 1), []);
   const wb = useWorkbenchState({
     effectiveSpaceId,
+    allSpaces: store.spaces,
     activeSpaces: store.activeSpaces,
     notesBySpace: store.notesBySpace,
     turns,
@@ -108,6 +110,7 @@ export function useSilanSession() {
     inFlightRef.current = false;
     conversationIdRef.current = undefined;
     initialSpaceAppliedRef.current = false;
+    prevActiveSpaceIdsRef.current = new Set();
     setInFlight(null);
     setTurns([]);
     setLocalThreads([]);
@@ -132,17 +135,24 @@ export function useSilanSession() {
 
   useEffect(() => {
     if (store.daemonState !== "ready") return;
+    const activeIdSet = new Set(store.activeSpaces.map((s) => s.id));
+    const allIdSet = new Set(store.spaces.map((s) => s.id));
     if (!initialSpaceAppliedRef.current) {
       initialSpaceAppliedRef.current = true;
-      if (activeSpaceId && store.activeSpaces.some((s) => s.id === activeSpaceId)) return;
+      prevActiveSpaceIdsRef.current = activeIdSet;
+      if (activeSpaceId && activeIdSet.has(activeSpaceId)) return;
       const firstActive = store.activeSpaces[0]?.id ?? null;
       setActiveSpaceId(firstActive);
       setThreadSpaceId(firstActive);
       return;
     }
-    const activeArchived = Boolean(activeSpaceId && !store.activeSpaces.some((s) => s.id === activeSpaceId));
-    const threadArchived = Boolean(threadSpaceId && !store.activeSpaces.some((s) => s.id === threadSpaceId));
-    if (activeArchived || threadArchived) {
+    const prevActive = prevActiveSpaceIdsRef.current;
+    prevActiveSpaceIdsRef.current = activeIdSet;
+    // R2-B3: Only evict if a space was deleted/shredded OR just transitioned active -> archived;
+    // do not evict an already-archived space explicitly opened from Knowledge / Cmd+K.
+    const shouldEvict = (id: string | null) =>
+      Boolean(id && (!allIdSet.has(id) || (prevActive.has(id) && !activeIdSet.has(id))));
+    if (shouldEvict(activeSpaceId) || shouldEvict(threadSpaceId)) {
       const nextSpace = store.activeSpaces[0]?.id ?? null;
       sessionGenRef.current += 1;
       inFlightRef.current = false;
@@ -157,7 +167,7 @@ export function useSilanSession() {
       setSessionKey((k) => k + 1);
       if (activeView === "space") setActiveView("home");
     }
-  }, [activeSpaceId, threadSpaceId, activeView, store.activeSpaces, store.daemonState]);
+  }, [activeSpaceId, threadSpaceId, activeView, store.spaces, store.activeSpaces, store.daemonState]);
 
   useEffect(() => {
     if (
@@ -477,17 +487,19 @@ export function useSilanSession() {
   const handleJumpEntity = useCallback(
     (target: CommandJumpTarget) => {
       if (target.kind === "doc") {
-        void store.ensureSpaceLoaded(target.spaceId);
-        wb.openWorkbench({ kind: "note", spaceId: target.spaceId, noteId: target.docId });
         setKnowledgeJump({ kind: "doc", docId: target.docId, nonce: target.nonce });
         navigateView("knowledge");
+        void store.ensureSpaceLoaded(target.spaceId).then(() => {
+          wb.openWorkbench({ kind: "note", spaceId: target.spaceId, noteId: target.docId });
+        });
       } else if (target.kind === "memory") {
         setKnowledgeJump({ kind: "memory", memoryId: target.memoryId, nonce: target.nonce });
         navigateView("knowledge");
       } else if (target.kind === "ruling") {
-        void store.ensureSpaceLoaded(target.spaceId);
-        handleOpenSpaceStudio(target.spaceId);
-        setRulingJump({ id: target.rulingId, nonce: target.nonce });
+        void store.ensureSpaceLoaded(target.spaceId).then(() => {
+          handleOpenSpaceStudio(target.spaceId);
+          setRulingJump({ id: target.rulingId, nonce: target.nonce });
+        });
       } else {
         setCommitJump({ id: target.commitmentId, nonce: target.nonce });
         navigateView("now");

@@ -268,3 +268,25 @@ export function extractTurnNoteDraft(
   });
   return { title: `对话摘录 · ${turn.speaker}（${timeLabel}）`, bodyText };
 }
+
+/** Pure jump resolution helper shared by MemoryGovernancePane & regression tests (B-5 / R2-B4). */
+export function resolveMemoryJumpTarget(
+  memories: readonly { id: string; status: "active" | "archived" }[],
+  jump: { id: string; nonce: number } | null,
+  handledNonce: number | null,
+  searchQuery: string,
+  spaceFilter: string | null,
+  pageSize = 40,
+): { nextTab: "active" | "archived"; neededLimit: number; consumedNonce: number } | null {
+  if (!jump || handledNonce === jump.nonce) return null;
+  if (searchQuery !== "" || spaceFilter !== null) return null;
+  const hit = memories.find((m) => m.id === jump.id);
+  if (!hit) return null;
+  const nextTab: "active" | "archived" = hit.status === "archived" ? "archived" : "active";
+  const targetList = memories.filter((m) =>
+    nextTab === "archived" ? m.status === "archived" : m.status !== "archived",
+  );
+  const idx = targetList.findIndex((m) => m.id === jump.id);
+  const neededLimit = idx >= 0 ? Math.max(pageSize, idx + pageSize) : pageSize;
+  return { nextTab, neededLimit, consumedNonce: jump.nonce };
+}

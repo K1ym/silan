@@ -14,6 +14,7 @@ import type {
  */
 export function useWorkbenchState(params: {
   effectiveSpaceId: string | null;
+  allSpaces?: SpaceItem[];
   activeSpaces: SpaceItem[];
   notesBySpace: Record<string, SpaceNote[]>;
   turns: ConversationTurn[];
@@ -23,6 +24,7 @@ export function useWorkbenchState(params: {
 }) {
   const {
     effectiveSpaceId,
+    allSpaces,
     activeSpaces,
     notesBySpace,
     turns,
@@ -30,6 +32,7 @@ export function useWorkbenchState(params: {
     pendingEffectsCount,
     onBeforeOpen,
   } = params;
+  const knownSpaces = allSpaces ?? activeSpaces;
 
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const [workbenchTarget, setWorkbenchTarget] = useState<WorkbenchTarget>({ kind: "context" });
@@ -49,11 +52,11 @@ export function useWorkbenchState(params: {
         setWorkbenchTarget({ kind: "document-index", spaceId: workbenchTarget.spaceId, subMode: "notes" });
       }
     } else if (workbenchTarget.kind === "file" || workbenchTarget.kind === "document-index") {
-      if (workbenchTarget.spaceId && !activeSpaces.some((s) => s.id === workbenchTarget.spaceId)) {
+      if (workbenchTarget.spaceId && !knownSpaces.some((s) => s.id === workbenchTarget.spaceId)) {
         setWorkbenchTarget({ kind: "context" });
       }
     }
-  }, [activeSpaces, notesBySpace, workbenchTarget]);
+  }, [knownSpaces, notesBySpace, workbenchTarget]);
 
   const openWorkbench = useCallback((target: WorkbenchTarget) => {
     setWorkbenchTarget(target);

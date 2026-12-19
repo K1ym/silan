@@ -75,6 +75,7 @@ export type HydrateOutcome =
 export async function hydrateFromDaemon(
   client: SilanDaemonClient,
   mainBrainBot: BotRecord,
+  opts?: { loadedArchivedSpaceIds?: ReadonlySet<string> },
 ): Promise<HydrateOutcome> {
   let health;
   try {
@@ -171,9 +172,25 @@ export async function hydrateFromDaemon(
   const activeRawSpaces = spacesRes.spaces.filter((s) => s.lifecycleState !== "archived");
   const spaceDetails = await Promise.all(
     spacesRes.spaces.map(async (ds) => {
-      // B-4: Lazy-load notes/delibs/bots/workstreams/convs for archived spaces on demand,
-      // but STILL fetch space secrets so unshredded archived secrets stay visible & revocable in Vault.
+      // B-4 / R2-B3: Keep archived spaces lazy unless already opened on demand;
+      // always fetch secrets so unshredded archived credentials stay visible & revocable in Vault.
       if (ds.lifecycleState === "archived") {
+        if (opts?.loadedArchivedSpaceIds?.has(ds.id)) {
+          const [notesR, delibsR, spSecretsR] = await Promise.all([
+            client.listNotes(ds.id).catch(() => ({ notes: [] })),
+            client.listDeliberations(ds.id).catch(() => ({ deliberations: [] })),
+            client.listSecrets(ds.id).catch(() => ({ secrets: [] })),
+          ]);
+          return {
+            ds,
+            notes: notesR.notes.map(mapDaemonNote),
+            delibs: delibsR.deliberations.map(mapDaemonDeliberation),
+            spaceBots: [] as DaemonSpaceBot[],
+            workstreams: [] as DaemonWorkstream[],
+            secrets: spSecretsR.secrets,
+            conversations: [] as ConversationSummary[],
+          };
+        }
         const spSecretsR = await client.listSecrets(ds.id).catch(() => ({ secrets: [] }));
         return {
           ds,

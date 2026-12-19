@@ -39,19 +39,71 @@ export class SilanCoreClient extends SilanHttpBase {
   }
 
   /**
-   * Reads the daemon's true current latest event cursor cleanly from `GET /api/events`
-   * (bounded walk from 0 so cursor rollbacks after `backup.restored` are always detected).
+   * Reads the daemon's true current latest event cursor in O(log N) minimal probes:
+   * - Fast path (1 request, limit=1) when `this.cursor > 0` and no rollback/burst happened.
+   * - Exponential doubling + binary search strictly using `batch.cursor` & `batch.hasMore`
+   *   (immune to >10,000 events, `backup.restored` cursor rollbacks, and space-scoped empty `events`).
    */
   async getLatestEventCursor(): Promise<number | null> {
-    let cursor = 0;
-    for (let page = 0; page < 20; page += 1) {
-      const batch = await this.listEvents(cursor, 500);
-      cursor = batch.cursor;
-      if (!batch.hasMore || batch.events.length === 0) {
-        return cursor;
+    let lo = 0;
+    let hi: number | null = null;
+
+    if (this.cursor > 0) {
+      const probe = this.cursor - 1;
+      const b = await this.listEvents(probe, 1);
+      if (b.cursor >= this.cursor && !b.hasMore) return b.cursor;
+      if (b.cursor === probe) {
+        // Cursor rolled back (e.g. after backup.restored): trueLatest <= probe
+        lo = 0;
+        hi = probe;
+      } else {
+        lo = b.cursor;
       }
     }
-    return null;
+
+    if (hi === null) {
+      if (lo === 0) {
+        const b0 = await this.listEvents(0, 1);
+        if (b0.cursor === 0) return 0;
+        if (!b0.hasMore) return b0.cursor;
+        lo = b0.cursor;
+      }
+      let step = 1000;
+      for (let i = 0; i < 32; i += 1) {
+        const probe = lo + step;
+        const b = await this.listEvents(probe, 1);
+        if (b.cursor === probe) {
+          hi = probe;
+          break;
+        }
+        if (!b.hasMore) return b.cursor;
+        lo = b.cursor;
+        step *= 2;
+      }
+      if (hi === null) return null;
+    }
+
+    while (hi - lo > 500) {
+      const mid = Math.floor((lo + hi) / 2);
+      const b = await this.listEvents(mid, 1);
+      if (b.cursor === mid) {
+        hi = mid;
+      } else if (!b.hasMore) {
+        return b.cursor;
+      } else {
+        lo = b.cursor;
+      }
+    }
+
+    let finalCursor = lo;
+    for (let i = 0; i < 4; i += 1) {
+      const finalBatch = await this.listEvents(finalCursor, 500);
+      if (!finalBatch.hasMore || finalBatch.cursor <= finalCursor) {
+        return finalBatch.cursor;
+      }
+      finalCursor = finalBatch.cursor;
+    }
+    return finalCursor;
   }
 
   // --- Spaces & Formalized Forgetting ---

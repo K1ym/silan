@@ -15,7 +15,7 @@ export type RefreshSlice =
   | "modelSettings"
   | "full";
 
-export type SpaceSliceScope = { spaceIds: Set<string>; allActive: boolean };
+export type SpaceSliceScope = { spaceIds: Set<string>; allActive: boolean; explicit: boolean };
 
 export type IncrementalRefreshBatch = {
   slices: Set<RefreshSlice>;
@@ -28,9 +28,9 @@ export function createEmptyBatch(): IncrementalRefreshBatch {
   return {
     slices: new Set(),
     spaceScopes: {
-      notes: { spaceIds: new Set(), allActive: false },
-      deliberations: { spaceIds: new Set(), allActive: false },
-      workstreams: { spaceIds: new Set(), allActive: false },
+      notes: { spaceIds: new Set(), allActive: false, explicit: false },
+      deliberations: { spaceIds: new Set(), allActive: false, explicit: false },
+      workstreams: { spaceIds: new Set(), allActive: false, explicit: false },
     },
   };
 }
@@ -75,6 +75,7 @@ export function addSlicesToBatch(
   batch: IncrementalRefreshBatch,
   slices: readonly RefreshSlice[],
   spaceIds?: readonly string[] | null,
+  explicit = false,
 ): void {
   for (const s of slices) {
     batch.slices.add(s);
@@ -82,6 +83,7 @@ export function addSlicesToBatch(
       const scope = batch.spaceScopes[s as SpaceScopedSlice];
       if (spaceIds && spaceIds.length > 0) {
         for (const id of spaceIds) scope.spaceIds.add(id);
+        if (explicit) scope.explicit = true;
       } else {
         scope.allActive = true;
       }

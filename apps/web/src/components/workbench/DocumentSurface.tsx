@@ -106,6 +106,7 @@ export function DocumentSurface({
   const mountedKey = space?.mountedFolders.join("|") ?? "";
   const dirSpaceIdRef = useRef<string | null>(space?.id ?? null);
   const mountedKeyRef = useRef<string>(mountedKey);
+  const canonicalRootsRef = useRef<string[]>([]);
   const dirReqSeqRef = useRef(0);
   const fileReqSeqRef = useRef(0);
 
@@ -134,6 +135,7 @@ export function DocumentSurface({
       if (seq !== dirReqSeqRef.current) return;
       setDirPath(res.dirPath);
       if (res.multiMount && Array.isArray(res.mounts)) {
+        canonicalRootsRef.current = res.mounts.map((m) => m.path);
         setMultiMountRoot(true);
         setMounts(res.mounts);
         setEntries([]);
@@ -177,6 +179,7 @@ export function DocumentSurface({
       fileReqSeqRef.current += 1;
       dirSpaceIdRef.current = null;
       mountedKeyRef.current = "";
+      canonicalRootsRef.current = [];
       setPreviewFile(null);
       setDirPath(null);
       setEntries([]);
@@ -190,8 +193,12 @@ export function DocumentSurface({
     if (spaceChanged || mountsChanged) {
       dirSpaceIdRef.current = space.id;
       mountedKeyRef.current = mountedKey;
+      canonicalRootsRef.current = [];
       dirReqSeqRef.current += 1;
-      if (spaceChanged) fileReqSeqRef.current += 1;
+      if (spaceChanged) {
+        fileReqSeqRef.current += 1;
+        setPreviewFile(null);
+      }
       setDirPath(null);
       setEntries([]);
       setMounts([]);
@@ -359,10 +366,13 @@ export function DocumentSurface({
     );
   }
 
+  const effectiveRoots =
+    canonicalRootsRef.current.length > 0
+      ? [...space.mountedFolders, ...canonicalRootsRef.current]
+      : space.mountedFolders;
   const canGoUp = Boolean(
     dirPath &&
-      (space.mountedFolders.length >= 2 ||
-        parentDirectory(dirPath, space.mountedFolders) !== null),
+      (space.mountedFolders.length >= 2 || parentDirectory(dirPath, effectiveRoots) !== null),
   );
 
   // Inspector Index State: Flat, Borderless Notes & Multi-Mount Local Folders
@@ -503,7 +513,7 @@ export function DocumentSurface({
                       type="button"
                       aria-label="返回上级目录"
                       onClick={() => {
-                        const parent = dirPath ? parentDirectory(dirPath, space.mountedFolders) : null;
+                        const parent = dirPath ? parentDirectory(dirPath, effectiveRoots) : null;
                         void loadDirectory(space.id, parent);
                       }}
                       className="flex size-5.5 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink"

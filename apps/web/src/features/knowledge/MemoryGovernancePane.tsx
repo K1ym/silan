@@ -3,6 +3,7 @@ import { startTransition, useEffect, useMemo, useRef, useState } from "react";
 const MEMORY_PAGE_SIZE = 40;
 import { Archive, ArrowCounterClockwise, PencilSimple, Trash } from "@/ui/icons";
 import type { UpdateMemoryPayload } from "@/api/silanTypes";
+import { resolveMemoryJumpTarget } from "@/hooks/storeDefaults";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
 import type { ActionOutcome, MemoryConflict, WhiteBoxMemory } from "@/types/domain";
@@ -14,8 +15,8 @@ const SCOPE_BADGE_LABEL: Record<WhiteBoxMemory["group"], string> = {
   global: "全局",
   space: "空间",
   conversation: "会话",
-  bot: "Bot 私有舱",
-  botInSpace: "Bot 空间舱",
+  bot: "协作者私有舱",
+  botInSpace: "协作者空间舱",
 };
 
 export function MemoryGovernancePane({
@@ -92,22 +93,24 @@ export function MemoryGovernancePane({
     setVisibleLimit(MEMORY_PAGE_SIZE);
   }, [subTab, searchQuery, spaceFilter]);
 
-  // B-5: Consume each jump nonce strictly once; never hijack user tab on later scroll/edit/archive.
+  // B-5 / R2-B4: Consume each jump nonce strictly once and ONLY after parent filters are cleared.
   useEffect(() => {
-    if (!highlightedJump || handledJumpNonceRef.current === highlightedJump.nonce) return;
-    const hit = memories.find((m) => m.id === highlightedJump.id);
-    if (!hit) return;
-    handledJumpNonceRef.current = highlightedJump.nonce;
-    const nextTab: MemFilter = hit.status === "archived" ? "archived" : "active";
-    const targetList = nextTab === "active" ? activeList : archivedList;
-    const idx = targetList.findIndex((m) => m.id === highlightedJump.id);
-    const needed = idx >= 0 ? Math.max(MEMORY_PAGE_SIZE, idx + MEMORY_PAGE_SIZE) : MEMORY_PAGE_SIZE;
-    if (nextTab !== subTab) {
+    const resolved = resolveMemoryJumpTarget(
+      memories,
+      highlightedJump,
+      handledJumpNonceRef.current,
+      searchQuery,
+      spaceFilter,
+      MEMORY_PAGE_SIZE,
+    );
+    if (!resolved) return;
+    handledJumpNonceRef.current = resolved.consumedNonce;
+    if (resolved.nextTab !== subTab) {
       skipNextResetRef.current = true;
-      setSubTab(nextTab);
+      setSubTab(resolved.nextTab);
     }
-    setVisibleLimit((cur) => Math.max(cur, needed));
-  }, [highlightedJump, memories, activeList, archivedList, subTab]);
+    setVisibleLimit((cur) => Math.max(cur, resolved.neededLimit));
+  }, [highlightedJump, memories, searchQuery, spaceFilter, subTab]);
 
   useEffect(() => {
     if (subTab === "conflicts" || visibleLimit >= shownList.length || typeof IntersectionObserver === "undefined") {

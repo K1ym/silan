@@ -77,6 +77,21 @@ export function KnowledgeWorkspace({
   const [spaceFilter, setSpaceFilter] = useState<string | null>(null);
   const [primaryId, setPrimaryId] = useState<string | null>(null);
   const [compareId, setCompareId] = useState<string | null>(null);
+  const [lastJumpNonce, setLastJumpNonce] = useState<number | null>(null);
+
+  // R2-B4: Synchronously reset filters & tab during render before MemoryGovernancePane commits,
+  // preventing child useEffect from consuming jumpTarget.nonce against stale query/spaceFilter.
+  if (jumpTarget && jumpTarget.nonce !== lastJumpNonce) {
+    setLastJumpNonce(jumpTarget.nonce);
+    setQuery("");
+    setSpaceFilter(null);
+    if (jumpTarget.kind === "doc") {
+      setTab("docs");
+      setPrimaryId(jumpTarget.docId);
+    } else {
+      setTab("memory");
+    }
+  }
 
   const allDocs = useMemo<KnowledgeDocRow[]>(() => {
     const out: KnowledgeDocRow[] = [];
@@ -108,18 +123,6 @@ export function KnowledgeWorkspace({
       setSpaceFilter(null);
     }
   }, [tab, spaceFilter]);
-
-  useEffect(() => {
-    if (!jumpTarget) return;
-    setQuery("");
-    setSpaceFilter(null);
-    if (jumpTarget.kind === "doc") {
-      setTab("docs");
-      setPrimaryId(jumpTarget.docId);
-    } else {
-      setTab("memory");
-    }
-  }, [jumpTarget]);
 
   const filteredDocs = allDocs.filter((d) => {
     if (spaceFilter && d.spaceId !== spaceFilter) return false;

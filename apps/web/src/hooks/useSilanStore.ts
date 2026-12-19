@@ -103,20 +103,15 @@ export function useSilanStore() {
   const [modelSettings, setModelSettings] = useState<RuntimeModelSettingsResponse | null>(null);
   const [sectionErrors, setSectionErrors] = useState<DaemonSectionErrors>({});
 
-  const spacesRef = useRef(spaces);
-  spacesRef.current = spaces;
-  const botsRef = useRef(bots);
-  botsRef.current = bots;
-  const privacyAuditRef = useRef(privacyAudit);
-  privacyAuditRef.current = privacyAudit;
+  const spacesRef = useRef(spaces); spacesRef.current = spaces;
+  const botsRef = useRef(bots); botsRef.current = bots;
+  const privacyAuditRef = useRef(privacyAudit); privacyAuditRef.current = privacyAudit;
   const loadedArchivedSpacesRef = useRef<Set<string>>(new Set());
   const inflightArchivedRef = useRef<Map<string, Promise<void>>>(new Map());
   const botPolicyLatestRef = useRef<Record<string, BotDisclosurePolicy>>({});
   const botPolicyChainRef = useRef<Record<string, Promise<unknown>>>({});
   const botWriteEpochRef = useRef<Record<string, { epoch: number; policy: BotDisclosurePolicy }>>({});
-  const epochCounterRef = useRef(0);
-  const refreshSeqRef = useRef(0);
-  const refreshInFlightRef = useRef(0);
+  const epochCounterRef = useRef(0); const refreshSeqRef = useRef(0); const refreshInFlightRef = useRef(0);
 
   const clearAuthenticatedData = useCallback(() => {
     setAuthSession(null); setSpaces([]); setPinnedSpaceIds({});
@@ -136,7 +131,9 @@ export function useSilanStore() {
     const startEpoch = epochCounterRef.current;
     refreshInFlightRef.current += 1;
     try {
-      const outcome = await hydrateFromDaemon(silanClient, MAIN_BRAIN_BOT);
+      const outcome = await hydrateFromDaemon(silanClient, MAIN_BRAIN_BOT, {
+        loadedArchivedSpaceIds: loadedArchivedSpacesRef.current,
+      });
       if (mySeq < refreshSeqRef.current) return outcome.state === "ready";
       if (outcome.state === "unauthenticated") {
         clearAuthenticatedData();
@@ -166,25 +163,22 @@ export function useSilanStore() {
       setDaemonVersion(snap.version);
       setAuthSession(snap.authSession);
       setLastSyncedAt(Date.now());
-      loadedArchivedSpacesRef.current.clear();
-      setSpaces(keepIfSame(snap.spaces));
-      setNotesBySpace(keepIfSame(snap.notesBySpace));
-      setDelibsBySpace(keepIfSame(snap.delibsBySpace));
-      setSpaceBotsBySpace(keepIfSame(snap.spaceBotsBySpace));
-      setWorkstreamsBySpace(keepIfSame(snap.workstreamsBySpace));
-      setBots(keepIfSame(mergedBots));
-      setMemories(keepIfSame(snap.memories));
-      setConflicts(keepIfSame(snap.conflicts));
-      setCommitments(keepIfSame(snap.commitments));
-      setEffects(keepIfSame(snap.effects));
-      setPersistedThreads(keepIfSame(snap.persistedThreads));
-      setVaultKeys(keepIfSame(snap.vaultKeys));
-      setPairedDevices(keepIfSame(snap.pairedDevices));
-      setPrivacyAudit(keepIfSame(snap.audit));
-      setSpendSummary(keepIfSame(snap.spendSummary));
-      setProviderOverview(keepIfSame(snap.providerOverview));
-      setModelSettings(keepIfSame(snap.modelSettings));
-      setSectionErrors(keepIfSame(snap.sectionErrors));
+      // R2-B3: Retain already-loaded archived spaces still archived; prune deleted/woken ones.
+      const stillArchived = new Set(
+        snap.spaces.filter((s) => s.lifecycleState === "archived").map((s) => s.id),
+      );
+      for (const id of [...loadedArchivedSpacesRef.current]) {
+        if (!stillArchived.has(id)) loadedArchivedSpacesRef.current.delete(id);
+      }
+      setSpaces(keepIfSame(snap.spaces)); setNotesBySpace(keepIfSame(snap.notesBySpace));
+      setDelibsBySpace(keepIfSame(snap.delibsBySpace)); setSpaceBotsBySpace(keepIfSame(snap.spaceBotsBySpace));
+      setWorkstreamsBySpace(keepIfSame(snap.workstreamsBySpace)); setBots(keepIfSame(mergedBots));
+      setMemories(keepIfSame(snap.memories)); setConflicts(keepIfSame(snap.conflicts));
+      setCommitments(keepIfSame(snap.commitments)); setEffects(keepIfSame(snap.effects));
+      setPersistedThreads(keepIfSame(snap.persistedThreads)); setVaultKeys(keepIfSame(snap.vaultKeys));
+      setPairedDevices(keepIfSame(snap.pairedDevices)); setPrivacyAudit(keepIfSame(snap.audit));
+      setSpendSummary(keepIfSame(snap.spendSummary)); setProviderOverview(keepIfSame(snap.providerOverview));
+      setModelSettings(keepIfSame(snap.modelSettings)); setSectionErrors(keepIfSame(snap.sectionErrors));
       setPinnedSpaceIds(mergePinnedSpaces(snap.spaces));
       return true;
     } finally {
@@ -230,27 +224,31 @@ export function useSilanStore() {
   const refreshSlices = useCallback(
     (slices: RefreshSlice[], spaceIds?: string[]): Promise<boolean> => {
       const batch = createEmptyBatch();
-      addSlicesToBatch(batch, slices, spaceIds);
+      addSlicesToBatch(batch, slices, spaceIds, Boolean(spaceIds && spaceIds.length > 0));
       return refreshIncremental(batch);
     },
     [refreshIncremental],
   );
 
-  /** B-4: On-demand lazy load of notes & deliberations for an archived space. */
+  /** B-4 / R2-B3: Generation-checked on-demand lazy load of notes & deliberations for an archived space. */
   const ensureSpaceLoaded = useCallback(async (spaceId: string): Promise<void> => {
     const sp = spacesRef.current.find((s) => s.id === spaceId);
     if (!sp || sp.lifecycleState !== "archived") return;
     if (loadedArchivedSpacesRef.current.has(spaceId)) return;
     const existing = inflightArchivedRef.current.get(spaceId);
     if (existing) return existing;
+    const mySeq = refreshSeqRef.current;
     const task = (async () => {
       const [notesR, delibsR] = await Promise.all([
         silanClient.listNotes(spaceId).catch(() => null),
         silanClient.listDeliberations(spaceId).catch(() => null),
       ]);
+      if (mySeq !== refreshSeqRef.current) return;
+      const latest = spacesRef.current.find((s) => s.id === spaceId);
+      if (!latest || latest.lifecycleState !== "archived") return;
       if (notesR) setNotesBySpace(mergeMapIfChanged({ [spaceId]: notesR.notes.map(mapDaemonNote) }));
       if (delibsR) setDelibsBySpace(mergeMapIfChanged({ [spaceId]: delibsR.deliberations.map(mapDaemonDeliberation) }));
-      if (notesR || delibsR) loadedArchivedSpacesRef.current.add(spaceId);
+      if (notesR && delibsR) loadedArchivedSpacesRef.current.add(spaceId);
     })().finally(() => {
       inflightArchivedRef.current.delete(spaceId);
     });
@@ -296,6 +294,9 @@ export function useSilanStore() {
           if (!disposed) setDaemonStatus(s);
         },
         onAuthExpired: () => {
+          if (!disposed && refreshInFlightRef.current === 0) void refreshFromDaemon();
+        },
+        onReconnect: () => {
           if (!disposed && refreshInFlightRef.current === 0) void refreshFromDaemon();
         },
       },

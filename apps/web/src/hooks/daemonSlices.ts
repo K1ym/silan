@@ -226,18 +226,22 @@ export function mapMemoryConflicts(
 
 function resolveTargetSpaceIds(
   scope: SpaceSliceScope,
+  allSpaces: readonly SpaceItem[],
   activeSpaces: readonly SpaceItem[],
   loadedArchivedIds: ReadonlySet<string>,
 ): string[] {
+  const knownSet = new Set(allSpaces.map((s) => s.id));
   if (scope.allActive) {
     const ids = new Set(activeSpaces.map((s) => s.id));
     for (const id of scope.spaceIds) {
-      if (loadedArchivedIds.has(id)) ids.add(id);
+      if (loadedArchivedIds.has(id) || (scope.explicit && knownSet.has(id))) ids.add(id);
     }
     return [...ids];
   }
   const activeSet = new Set(activeSpaces.map((s) => s.id));
-  return [...scope.spaceIds].filter((id) => activeSet.has(id) || loadedArchivedIds.has(id));
+  return [...scope.spaceIds].filter(
+    (id) => activeSet.has(id) || loadedArchivedIds.has(id) || (scope.explicit && knownSet.has(id)),
+  );
 }
 
 export type IncrementalPatchResult = {
@@ -301,7 +305,7 @@ export async function fetchIncrementalSlices(
   }
 
   if (batch.slices.has("notes")) {
-    const ids = resolveTargetSpaceIds(batch.spaceScopes.notes, activeSpaces, loadedArchived);
+    const ids = resolveTargetSpaceIds(batch.spaceScopes.notes, ctx.spaces, activeSpaces, loadedArchived);
     if (ids.length > 0) {
       tasks.push(
         Promise.all(
@@ -319,7 +323,7 @@ export async function fetchIncrementalSlices(
   }
 
   if (batch.slices.has("deliberations")) {
-    const ids = resolveTargetSpaceIds(batch.spaceScopes.deliberations, activeSpaces, loadedArchived);
+    const ids = resolveTargetSpaceIds(batch.spaceScopes.deliberations, ctx.spaces, activeSpaces, loadedArchived);
     if (ids.length > 0) {
       tasks.push(
         Promise.all(
@@ -337,7 +341,7 @@ export async function fetchIncrementalSlices(
   }
 
   if (batch.slices.has("workstreams")) {
-    const ids = resolveTargetSpaceIds(batch.spaceScopes.workstreams, activeSpaces, loadedArchived);
+    const ids = resolveTargetSpaceIds(batch.spaceScopes.workstreams, ctx.spaces, activeSpaces, loadedArchived);
     if (ids.length > 0) {
       tasks.push(
         Promise.all(
@@ -437,10 +441,13 @@ export async function fetchIncrementalSlices(
       client
         .getSpendSummary()
         .then((res) => {
-          out.spendSummary = res ?? ctx.privacyAudit?.spend ?? null;
+          out.spendSummary = res ?? (out.privacyAudit ?? ctx.privacyAudit)?.spend ?? null;
           out.clearedErrors.push("spend");
         })
-        .catch(() => {}),
+        .catch(() => {
+          const fallback = (out.privacyAudit ?? ctx.privacyAudit)?.spend;
+          if (fallback) out.spendSummary = fallback;
+        }),
     );
   }
 
