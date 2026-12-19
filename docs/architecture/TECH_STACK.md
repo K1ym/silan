@@ -1,6 +1,6 @@
 # Silan Clean-Room Tech Stack & Architecture Contracts
 
-> **Status**: Verified baseline (2026-12-17). Zero `@t3tools/*` imports; zero GPL/commercial-lock core dependencies; every external library wrapped behind a thin local Port.
+> **Status**: Verified baseline (updated 2026-12-19 for `v0.4` full-stack MIT / Apache-2.0 / BSD-3 production adoption). Zero `@t3tools/*` imports; zero GPL/AGPL/MPL-2.0/commercial-lock core dependencies; every external library wrapped behind a thin local Port.
 
 ---
 
@@ -13,7 +13,7 @@ silan/
 ├─ packages/
 │  ├─ kernel/      [Ring-0]   Frozen (v0.1 → v0.1.1). V/A/R/E/P microkernel. Zero npm deps, zero business terms.
 │  ├─ vm/          [Ring-1]   Frozen. 7+1 closed combinators + non-blocking taps. Depends ONLY on kernel.
-│  ├─ sandbox/     [Ring-2s]  bwrap/unshare read-only referee, env whitelist, harness closure hashing.
+│  ├─ sandbox/     [Ring-2s]  bwrap/unshare read-only referee, env whitelist, harness closure hashing. [v0.4 2H P0 hardening target: replace packages/sandbox/src/index.ts:128 `--ro-bind / /` + `spawnSync` with async `spawn` + `AbortSignal` + `--tmpfs /home` + minimal read-only allowlist `--ro-bind` to seal host `~/.silan-data` & `~/.ssh`.]
 │  ├─ contracts/   [Shared]   Canonical Zod v4 schemas (Space, Mandate, Deliberation, Memory, IME-M5, RPC).
 │  ├─ secrets/     [Ring-1.5] Persistent local 0600 KEK unlocker, CredentialVault, RAM RuntimeCredentialLease, OutputRedactor.
 │  ├─ memory/      [Ring-1.5] Rebuildable 5-scope memory projection, FTS5, L0/L1/L2 budgeter, note section index, access log, shred subscriber.
@@ -55,10 +55,13 @@ To prevent Ring-0 cryptographic erasure from conflicting with fast Ring-1.5 rela
 | Daemon HTTP + Realtime | `hono` + `ws` (MIT) | Thin, fast, zero-magic transport for web, mobile, IME, and Nodes | Routes stay thin adapters over `packages/*` |
 | Multi-Provider LLM (`S1/S2`) | `@earendil-works/pi-ai` (MIT) | Unified streaming, thinking effort, prompt-cache accounting, cost telemetry across providers | Wrapped in `ModelPort`; official `openai` / `@anthropic-ai/sdk` / `@google/genai` (Apache-2.0) kept as direct fallback |
 | Local Storage & Search | Node.js built-in `node:sqlite` + FTS5 (`sqlite-vec` MIT/Apache optional later) | Zero native C++ build fragility; clean WAL/VACUUM/secure_delete control | Phase 1 uses FTS5 + decay + structural predicates; reserve `memory_embeddings` table without bundling ONNX |
-| Heavy Executors (`v0.4–v0.5`) | `@openai/codex-sdk` (Apache-2.0), `@earendil-works/pi-coding-agent` (MIT), `@agentclientprotocol/sdk` (Apache-2.0), `@playwright/mcp` (Apache-2.0), `@modelcontextprotocol/sdk` (MIT) | Official/clean SDKs behind `ExecutorPort`; **note**: `@anthropic-ai/claude-agent-sdk` uses commercial terms—bridge via optional CLI subprocess, never hard-coupled core dep | External CLIs become optional heavy tools once `S2` ships in `v0.5` |
-| Frontend (`apps/web`, post-prototype approval) | `react` 19 + `vite` 8 + `tailwindcss` 4 + `@tiptap/core` (MIT) + `@codemirror/state` (MIT) | MIT-clean, lightweight, full visual craft control | Canonical note data stays in `packages/notes`; editor is a swappable view; create `apps/web/AGENTS.md` once prototypes are approved |
-| Frontend State & Server Cache (`apps/web`) | `@tanstack/react-query` (MIT) + `zustand` (MIT) | Eliminates hand-rolled `useEffect` fetch caches, ad-hoc pub/sub stores, and unnecessary heavy stream frameworks (e.g., RxJS) | All daemon calls still go through typed `packages/contracts`; no direct SQLite/executor access |
-| Frontend UI Primitives & Lists (`apps/web`) | `@base-ui/react` or `radix-ui` (MIT) + `@tanstack/react-virtual` (MIT) | Battle-tested accessible dialogs/popovers/menus/focus traps and high-density virtualized timelines | Headless primitives styled purely via Tailwind 4 tokens |
+| Heavy Executors, Managed Browser & MCP (`v0.4` Wave C) | `@openai/codex-sdk` (Apache-2.0), `@earendil-works/pi-coding-agent` (MIT), `@agentclientprotocol/sdk` (Apache-2.0), `@playwright/mcp` (`createConnection` + `InMemoryTransport`, Apache-2.0) + `playwright-core` (Apache-2.0), `@modelcontextprotocol/sdk` (`OAuthClientProvider`, `StreamableHTTPClientTransport`, MIT), `modelcontextprotocol/registry` `server.json` (MIT) | Official permissive SDKs behind streaming `ExecutorPort`, zero-IPC Managed Browser + `local-pinning-proxy.ts`, and 1-click OAuth MCP connectors; `@anthropic-ai/claude-agent-sdk` is strictly prohibited (`BOUNDARY-2`)—bridge `claude` CLI via isolated zero-SDK subprocess flags | External CLIs become optional heavy tools once `S2` ships in `v0.5` |
+| Email, Calendar & OAuth Connectors (`v0.4` Second-Half) | `imapflow` (MIT) + `mailparser` (MIT) + `nodemailer` (MIT-0); `tsdav` (MIT) + `node-ical` (MIT) + `rrule` (BSD-3-Clause) + `ical-generator` (MIT) + `arctic` (MIT) | Spec-complete `CONDSTORE`/`UIDVALIDITY`/`IDLE`, CalDAV `sync-token` (RFC 6578), recurrence rules, and lightweight PKCE OAuth without heavy cloud SDK bloat or MPL-2.0 `ical.js` | Outbound sends & calendar writes stay strictly gated behind Ring-0 2PC (`Needs Confirmation / 待确认`) |
+| Node Relay & E2EE Crypto (`v0.4` Second-Half) | Node.js built-in `node:crypto` + `@noble/curves` (MIT) + `@noble/ciphers` (MIT) | Audited pure-JS X25519/Ed25519/AEAD primitives for cross-device standby relay & E2EE envelopes without native C++ build fragility | Wrapped behind Ring-2 transport ports; never weakens Ring-0 KEK isolation |
+| Sandbox Hardening Reference (`packages/sandbox`, `v0.4` Second-Half P0) | `@anthropic-ai/sandbox-runtime` (verified **Apache-2.0**, reference architecture) + Linux `bwrap` / Landlock | Fixes verified P0 in `packages/sandbox/src/index.ts:128` where `--ro-bind / /` + blocking `spawnSync` exposes host `~/.silan-data` and `~/.ssh` read-only: migrate to async `spawn` + `AbortSignal`, `--tmpfs /home`, minimal allowlist `--ro-bind`, and optional Unix-socket proxy | Keeps `packages/sandbox` thin, non-blocking, and zero ambient host-home exposure |
+| Frontend Editor, Streaming Markdown & Code (`apps/web`, Phase 2) | `react` 19 + `vite` 8 + `tailwindcss` 4 + `@tiptap/core` v3 (`@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/extension-drag-handle-react`, `@tiptap/suggestion`, MIT) + `streamdown` (`@streamdown/code`, `@streamdown/cjk`, Apache-2.0) + `shiki` (`createJavaScriptRegexEngine` + Web Worker + `@shikijs/stream`, MIT) + lazy `@codemirror/state` / `@codemirror/view` (MIT) | 100% MIT/Apache-2.0 (avoids MPL-2.0 `BlockNote`); eliminates streaming Markdown flicker & CJK bold adhesion; zero WASM bloat; non-code Spaces pay `0 KB` code-editor cost | Canonical note data stays in `packages/notes` (`NoteBlock[]` + `baseRevision`); editor is a swappable view |
+| Frontend State & Server Cache (`apps/web`) | `@tanstack/react-query` v5 (MIT) + `zustand` v5 (MIT) | Eliminates hand-rolled `useEffect` fetch caches, ad-hoc pub/sub stores, and unnecessary heavy stream frameworks (e.g., RxJS); sidebar hover prefetch enables `0ms` Space switching | All daemon calls flow through typed `packages/contracts`; Zustand holds only transient UI & per-`threadId` stream buffers |
+| Frontend UI Primitives, Layout & Virtual Scroll (`apps/web`) | `@base-ui/react` v1+ (MIT, built-in `Drawer`/`Combobox` — replaces unmaintained `vaul`) + `cmdk` (MIT) + `react-resizable-panels` (MIT) + `sonner` (MIT) + `use-stick-to-bottom` (MIT) + `@tanstack/react-virtual` (MIT) | Battle-tested React 19 accessible dialogs/drawers/popovers, `⌘K` command palette, smooth resizable folder/note split panes, calm undoable toasts, smart stick-to-bottom chat scrolling, and virtualized lists | Headless primitives styled purely via Tailwind 4 & `docs/brand/tokens/tokens.css` |
 | Frontend Realtime & SSE (`apps/web`) | `partysocket` (MIT) + `eventsource-parser` (MIT) | Reliable WS reconnection/backoff and spec-compliant SSE framing | Paired with Silan's monotonic cursor catch-up protocol (`WsHub`) |
 | Desktop Thin Shell (`v1.0`) | Default **Electron** (MIT), decoupled over HTTP/WS | Daemon is Node.js; Electron avoids cross-OS WebView/IME bugs (Tauri 2) and dual sidecar signing | Shell `<= 300` LOC; replaceable without touching daemon or web |
 
@@ -71,9 +74,27 @@ To prevent Ring-0 cryptographic erasure from conflicting with fast Ring-1.5 rela
 | JWT / JWS / DPoP (`RFC 7515/9449`) | `jose` (MIT, zero-dep) | Avoid hand-rolled base64url/JWS parsers and signature plumbing |
 | HTML Extraction & HTML→Markdown | `@mozilla/readability` (Apache-2.0) + `linkedom` (ISC) + `turndown` (MIT) | Avoid hand-rolled entity decoders and tag scanners |
 | Markdown Parsing / AST | `marked` or `remark-parse` (MIT) | Prefer real AST/lexer over line-by-line regex parsers |
-| IP / CIDR Classification & Safe HTTP | `ipaddr.js` (MIT) + `undici` custom `Dispatcher` (MIT) | Avoid custom IPv4/IPv6 bitmask tables and redirect loops |
+| IP / CIDR Classification & Safe HTTP / Proxy | `ipaddr.js` (MIT) + `undici` custom `Dispatcher` (MIT) (+ shared `local-pinning-proxy.ts` for Chromium) | Avoid custom IPv4/IPv6 bitmask tables, redirect loops, and DNS-rebinding TOCTOU across both `streamable_http` MCP and Managed Browser |
 | CLI Argument Parsing | Node.js built-in `node:util` `parseArgs` (or `citty` / `commander`, MIT) | Avoid manually maintained flag sets |
 | Safe User Pattern Matching | Exact/prefix/FTS5 predicates first; `redos-detector` (MIT) or `re2` (BSD) if user regex is required | Avoid hand-rolled static ReDoS analyzers |
+| OAuth 2.0 / PKCE & Email / CalDAV Protocols | `arctic` (MIT), `imapflow` / `mailparser` (MIT), `nodemailer` (MIT-0), `tsdav` (MIT), `node-ical` (MIT), `rrule` (BSD-3-Clause), `ical-generator` (MIT) | Standard `v0.4` second-half connector stack; zero hand-rolled MIME/IMAP/iCalendar/OAuth parsers |
+| E2EE Primitives (`v0.4` Second-Half Relay) | Node.js built-in `node:crypto` + `@noble/curves` (MIT) + `@noble/ciphers` (MIT) | Audited pure-JS cryptography where built-in WebCrypto/Node APIs need portable curve/cipher helpers |
+
+### 3.2 Explicitly Excluded Packages & License Red Lines
+
+> The following packages/projects are **explicitly excluded** from `package.json` and core source code (verified via online license & maintenance audit, 2026-12-19):
+
+| Excluded Package / Project | Reason / Verified License Risk | Approved Silan Replacement |
+| :--- | :--- | :--- |
+| **`@anthropic-ai/claude-agent-sdk`** | Commercial-locked terms (enforced by `tests/boundary.test.ts` `BOUNDARY-2`) | Compliant zero-SDK `claude` CLI subprocess bridge (`ClaudeCliExecutorAdapter`, strict isolation flags) |
+| **`BlockNote`** | **MPL-2.0** (file-level copyleft avoided in core) | `@tiptap/core` v3 + `@tiptap/extension-drag-handle-react` + `@tiptap/suggestion` (MIT) |
+| **`ical.js`** | **MPL-2.0** (file-level copyleft avoided in core) | `node-ical` (MIT) + `rrule` (BSD-3-Clause) + `ical-generator` (MIT) |
+| **`Cherry Studio`** | **AGPL-3.0** (strong network copyleft; UX reference only, zero code copy) | Clean-room `apps/web` + `@earendil-works/pi-ai` (MIT) |
+| **`Skyvern`** | **AGPL-3.0** (strong network copyleft) | In-process `@playwright/mcp` + `playwright-core` (Apache-2.0) + `InMemoryTransport` (MIT) |
+| **`TruffleHog`** | **AGPL-3.0** (and online secret verification violates zero-egress invariant) | Local Gitleaks (MIT) rule patterns + linear Aho-Corasick scanning + Shannon entropy in `packages/secrets` |
+| **`Open WebUI`** | Commercial rebranding / non-permissive license clauses (UX reference only, zero code copy) | Clean-room `apps/web` + `apps/daemon` |
+| **`Anytype`** | **ASAL 1.0** (non-OSI source-available; IA reference only, zero code copy) | Clean-room Space/View projection over `packages/notes` & `packages/memory` |
+| **`vaul`** | **Unmaintained** (deprecated drawer library, React 19 friction) | `@base-ui/react` v1+ built-in `Drawer` (MIT) |
 
 ---
 
