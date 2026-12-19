@@ -15,6 +15,8 @@ import type { MemoryProjectionStore } from "../../../packages/memory/src/index.t
 import type { NoteStore } from "../../../packages/notes/src/index.ts";
 import type { AsrProvider, AudioMemoPort } from "../../../packages/ports/src/audio/index.ts";
 import type { ClipperHttpTransport, DnsLookupFn, WebClipperPort } from "../../../packages/ports/src/clipper/index.ts";
+import type { CompartmentEnvelopeStore } from "../../../packages/ports/src/effects/index.ts";
+import type { ExecutorPort, ExecutorRegistry } from "../../../packages/ports/src/executor/index.ts";
 import type { ImeAuthContext, ImeEventInbox, ImePairingService } from "../../../packages/ports/src/ime/index.ts";
 import type { ModelPort, SpendPersistenceStore } from "../../../packages/ports/src/model/index.ts";
 import type {
@@ -84,6 +86,8 @@ export interface DaemonConfig {
   models?: Models;
   /** Optional pre-configured ModelPort overriding default ModelPort creation. */
   modelPort?: ModelPort;
+  /** Optional extra or override ExecutorPort adapters registered into ExecutorRegistry. */
+  extraExecutors?: readonly ExecutorPort[];
   /** Optional default provider/model pair used by /api/runtime/turn and /api/ime/assist when caller omits them. */
   defaultModel?: DaemonDefaultModelConfig;
   /** Optional pluggable ASR provider for /api/spaces/:spaceId/audio/memo & /api/ime/voice/transcribe. */
@@ -114,6 +118,7 @@ export interface DaemonStartupReport {
   chainCount: number;
   unlockedKekIds: string[];
   reconciledEffects: Array<{ effectId: string; state: EffectState; outcomeDetail: string }>;
+  reconciledCollaborations?: string[];
   deferredPendingShreds?: Array<{ compartmentId: string; error: string }>;
   skippedGateways?: Array<{ id: string; providerId: string; code: string; reason: string }>;
 }
@@ -195,6 +200,8 @@ export interface DaemonHandle {
   readonly clipperPort: WebClipperPort;
   readonly audioPort: AudioMemoPort;
   readonly modelPort: ModelPort;
+  readonly envelopeStore: CompartmentEnvelopeStore;
+  readonly executorRegistry: ExecutorRegistry;
   /** Returns a SpendPersistenceStore adapter wiring ModelPort directly to daemon.sqlite across restarts. */
   createModelSpendStore(): SpendPersistenceStore;
   close(): Promise<void>;
@@ -203,6 +210,12 @@ export interface DaemonHandle {
 export interface DaemonVariables {
   auth: DaemonAuthContext;
   imeAuth?: ImeAuthContext;
+}
+
+export interface ActiveCollaborationAbort {
+  spaceId: string;
+  botIds: string[];
+  controller: AbortController;
 }
 
 export interface DaemonRouterDeps {
@@ -231,12 +244,16 @@ export interface DaemonRouterDeps {
   audioPort: AudioMemoPort;
   folderSnapshotProvider: FolderSnapshotProvider;
   modelPort: ModelPort;
+  envelopeStore: CompartmentEnvelopeStore;
+  executorRegistry: ExecutorRegistry;
   hasInjectedModels: boolean;
   initialDefaultModel?: DaemonDefaultModelConfig;
   defaultModel?: DaemonDefaultModelConfig;
   getRuntimeModelSettings: () => RuntimeModelSettings;
   purgeCountersRef: CognitionPurgeCounters;
   activeIsolatedRunAborts: Map<string, AbortController>;
+  activeCollaborationLocks: Set<string>;
+  activeCollaborationAborts: Map<string, ActiveCollaborationAbort>;
   authenticator: DaemonAuthenticator;
   baseAuthenticator: DaemonAuthenticator;
   sessionManager: BrowserSessionManager;

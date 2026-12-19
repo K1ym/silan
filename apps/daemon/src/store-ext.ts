@@ -11,6 +11,7 @@ import {
   SpaceIdSchema,
 } from "../../../packages/contracts/src/index.ts";
 import { CompartmentShreddedError, runStrictWalTruncateAndVacuum } from "../../../packages/memory/src/index.ts";
+import { purgeBotCollaborationsInTx, purgeSpaceCollaborationsInTx } from "./store-collaborations-schema.ts";
 import type { ChatTurnRecord, ChatTurnRow, CommitmentRow } from "./store-mappers.ts";
 import { mapChatTurnRow, mapCommitmentRow } from "./store-mappers.ts";
 import type { PendingShredCompartment } from "./types.ts";
@@ -350,10 +351,13 @@ export function purgeDaemonCompartmentData(
   let deletedCommitments = 0;
   let deletedChatTurns = 0;
   let deletedEvents = 0;
+  const collabEntityIds: string[] = [];
 
   db.exec("BEGIN IMMEDIATE");
   try {
     if (spaceId) {
+      const spCollab = purgeSpaceCollaborationsInTx(db, validCompartment, spaceId);
+      collabEntityIds.push(...spCollab.deletedRunIds, ...spCollab.deletedRoundIds);
       deletedMandates = Number(db.prepare(`DELETE FROM mandates WHERE space_id = ?`).run(spaceId).changes);
       deletedDeliberations = Number(db.prepare(`DELETE FROM deliberations WHERE space_id = ?`).run(spaceId).changes);
       deletedCommitments = Number(db.prepare(`DELETE FROM commitments WHERE space_id = ?`).run(spaceId).changes);
@@ -396,6 +400,8 @@ export function purgeDaemonCompartmentData(
         .prepare(`SELECT id, name, handle FROM bots WHERE compartment_id = ?`)
         .get(validCompartment) as { id: string; name: string; handle: string } | undefined;
       if (botRow) {
+        const botCollab = purgeBotCollaborationsInTx(db, validCompartment, botRow.id);
+        collabEntityIds.push(...botCollab.touchedRunIds, ...botCollab.deletedRoundIds);
         db.prepare(`DELETE FROM space_bots WHERE bot_id = ?`).run(botRow.id);
         db.prepare(
           `DELETE FROM workstream_drift_alerts
@@ -466,7 +472,7 @@ export function purgeDaemonCompartmentData(
         );
       }
     }
-    const extraIds = [...new Set((opts?.extraEntityIds ?? []).filter(Boolean))];
+    const extraIds = [...new Set([...(opts?.extraEntityIds ?? []), ...collabEntityIds].filter(Boolean))];
     for (let i = 0; i < extraIds.length; i += 400) {
       const chunk = extraIds.slice(i, i + 400);
       const ph = chunk.map(() => "?").join(", ");

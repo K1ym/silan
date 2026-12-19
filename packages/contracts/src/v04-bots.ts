@@ -22,14 +22,20 @@ export const BotIdSchema = IdSchema;
 const HARNESS_SLUG_RX = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
 
 /** Non-closed reference list of well-known harness identifiers (open slug schema accepts future harnesses). */
-export const WELL_KNOWN_BOT_HARNESSES = ["model", "codex", "claude", "pi", "antigravity", "browser"] as const;
+export const WELL_KNOWN_BOT_HARNESSES = ["model", "codex", "claude", "pi", "acp", "antigravity", "browser"] as const;
+
+export function normalizeBotHarness(harness: string): string {
+  const trimmed = harness.trim();
+  return trimmed === "pi-agent" ? "pi" : trimmed;
+}
 
 export const BotHarnessSchema = z
   .string()
   .trim()
   .min(1)
   .max(64)
-  .regex(HARNESS_SLUG_RX, "Harness identifier must match ^[a-z0-9][a-z0-9._:-]{0,63}$");
+  .regex(HARNESS_SLUG_RX, "Harness identifier must match ^[a-z0-9][a-z0-9._:-]{0,63}$")
+  .transform((v) => (v === "pi-agent" ? "pi" : v));
 export type BotHarness = z.infer<typeof BotHarnessSchema>;
 
 export const BotAllowedRightSchema = z.enum(["ReadPlain", "ReadTelemetry", "Propose", "Commit", "Export"]);

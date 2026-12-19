@@ -162,6 +162,15 @@ export const DAEMON_EVENT_TYPES = [
   "memory.suppression_deleted",
   "note.deleted",
   "conversation.deleted",
+  "collaboration.created",
+  "collaboration.round_completed",
+  "collaboration.evidence_rejected",
+  "collaboration.paused_recoverable",
+  "collaboration.resumed",
+  "collaboration.stalled",
+  "collaboration.completed",
+  "collaboration.revoked",
+  "collaboration.cancelled",
 ] as const;
 
 export const DaemonEventTypeSchema = z.enum(DAEMON_EVENT_TYPES);

@@ -16,7 +16,10 @@
     "eval:v02": "node evals/v0.2-brain-blind-eval/run.ts"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "^2.15.0",
     "@earendil-works/pi-ai": "^1.10.0",
+    "@earendil-works/pi-coding-agent": "^1.10.0",
+    "@openai/codex-sdk": "^0.179.0",
     "diff": "^9.0.0",
     "hono": "^5.0.3",
     "ws": "^8.23.3",

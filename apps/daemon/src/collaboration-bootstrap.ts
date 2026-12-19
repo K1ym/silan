@@ -1,0 +1,118 @@
+import type { Microkernel } from "../../../packages/kernel/src/index.ts";
+import {
+  ACP_EXECUTOR_PORT_ID,
+  AcpExecutorAdapter,
+  ClaudeCliExecutorAdapter,
+  CodexExecutorAdapter,
+  CompartmentEnvelopeStore,
+  ExecutorRegistry,
+  ModelExecutorAdapter,
+  PiCodingExecutorAdapter,
+  type ExecutorPort,
+} from "../../../packages/ports/src/index.ts";
+import type { ModelPort } from "../../../packages/ports/src/model/index.ts";
+import type { OutputRedactor, PreSendSecretScanner } from "../../../packages/secrets/src/index.ts";
+import type { DaemonStore } from "./store.ts";
+import type { ActiveCollaborationAbort } from "./types.ts";
+
+/** Registers the Ring-0 untrusted external-egress port for ACP executor permission staging (`PR-B1`). */
+export function registerAcpExecutorPort(kernel: Microkernel): void {
+  kernel.registerPort({
+    id: ACP_EXECUTOR_PORT_ID,
+    kind: "stochastic",
+    trusted: false,
+    externalEgress: true,
+    physicalCeiling: "irreversible",
+    allowedProvenance: ["claimed", "inferred", "peer"],
+  });
+}
+
+/** Instantiates Space-KEK envelope store and all 5 production ExecutorPort adapters. */
+export function createWaveC1Runtime(params: {
+  dataDir: string;
+  kernel: Microkernel;
+  store: DaemonStore;
+  modelPort: ModelPort;
+  redactor: OutputRedactor;
+  scanner: PreSendSecretScanner;
+  nowMs: () => number;
+  extraExecutors?: readonly ExecutorPort[];
+}): {
+  envelopeStore: CompartmentEnvelopeStore;
+  executorRegistry: ExecutorRegistry;
+  reconciledCollaborations: string[];
+} {
+  const envelopeStore = new CompartmentEnvelopeStore({ dataDir: params.dataDir, kernel: params.kernel });
+  const executorRegistry = new ExecutorRegistry([
+    new ModelExecutorAdapter({
+      modelPort: params.modelPort,
+      redactor: params.redactor,
+      scanner: params.scanner,
+      nowMs: params.nowMs,
+    }),
+    new CodexExecutorAdapter({
+      envelopeStore,
+      redactor: params.redactor,
+      scanner: params.scanner,
+      nowMs: params.nowMs,
+    }),
+    new PiCodingExecutorAdapter({
+      envelopeStore,
+      redactor: params.redactor,
+      scanner: params.scanner,
+      nowMs: params.nowMs,
+    }),
+    new AcpExecutorAdapter({
+      kernel: params.kernel,
+      envelopeStore,
+      redactor: params.redactor,
+      scanner: params.scanner,
+      nowMs: params.nowMs,
+      onEffectPrepared: (ev) => {
+        params.store.emitEvent({
+          type: "effect.prepared",
+          spaceId: ev.spaceId,
+          entityId: ev.effectId,
+          authorityEpoch: params.kernel.getAuthorityEpoch(),
+          payload: { portId: ev.portId, sinkId: ev.sinkId, witnessSha256: ev.witnessSha256 },
+        });
+      },
+      onEffectDispatched: (ev) => {
+        params.store.emitEvent({
+          type: "effect.dispatched",
+          spaceId: ev.spaceId,
+          entityId: ev.effectId,
+          authorityEpoch: params.kernel.getAuthorityEpoch(),
+          payload: { portId: ev.portId, sinkId: ev.sinkId, state: ev.state },
+        });
+      },
+    }),
+    new ClaudeCliExecutorAdapter({
+      redactor: params.redactor,
+      scanner: params.scanner,
+      nowMs: params.nowMs,
+    }),
+    ...(params.extraExecutors ?? []),
+  ]);
+  const reconciledCollaborations = params.store.collaborations.reconcileRunningOnStartup(
+    params.kernel.getAuthorityEpoch(),
+  );
+  return { envelopeStore, executorRegistry, reconciledCollaborations };
+}
+
+export function abortCollaborationsForTarget(
+  aborts: Map<string, ActiveCollaborationAbort> | undefined,
+  target: { spaceId?: string; botId?: string },
+  reason: string,
+): void {
+  if (!aborts) return;
+  const hasFilter = target.spaceId !== undefined || target.botId !== undefined;
+  if (!hasFilter) return;
+  for (const entry of aborts.values()) {
+    const matchSpace = target.spaceId === undefined || entry.spaceId === target.spaceId;
+    const matchBot = target.botId === undefined || entry.botIds.includes(target.botId);
+    if (matchSpace && matchBot && !entry.controller.signal.aborted) {
+      entry.controller.abort(new Error(reason));
+    }
+  }
+}

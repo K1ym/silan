@@ -68,6 +68,8 @@ const BOOLEAN_FLAGS = new Set([
   "no-mask-paths",
   "no-mask-identity",
   "no-seal-before-reveal",
+  "allow-homogeneous",
+  "auto-start",
 ]);
 
 export class CliUsageError extends Error {

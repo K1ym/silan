@@ -77,6 +77,7 @@ export interface RunBasisSnapshot {
   mandateVersions: Record<string, string>;
   botId?: string;
   botCompartmentId?: string;
+  participantBots?: Array<{ botId: string; botCompartmentId: string }>;
   disclosedCompartmentIds?: string[];
 }
 
@@ -190,6 +191,25 @@ export function validateRunBasis(deps: DaemonRouterDeps, basis: RunBasisSnapshot
     const mount = deps.store.bots.listSpaceBots(basis.spaceId).find((sb) => sb.botId === basis.botId);
     if (currentBot.lifecycleState === "archived" || !mount || mount.status === "muted") {
       return { ok: false, reason: "bot_changed", compartmentShredded: false, currentAuthorityEpoch };
+    }
+  }
+
+  if (basis.participantBots && basis.participantBots.length > 0) {
+    const spaceMounts = new Map(deps.store.bots.listSpaceBots(basis.spaceId).map((sb) => [sb.botId, sb]));
+    for (const pb of basis.participantBots) {
+      const currentBot = deps.store.bots.getBot(pb.botId);
+      if (
+        !currentBot ||
+        currentBot.compartmentId !== pb.botCompartmentId ||
+        isBotCompartmentShredded(deps, currentBot) ||
+        isCompartmentShreddedAnywhere(deps, pb.botCompartmentId)
+      ) {
+        return { ok: false, reason: "compartment_shredded", compartmentShredded: true, currentAuthorityEpoch };
+      }
+      const mount = spaceMounts.get(pb.botId);
+      if (currentBot.lifecycleState === "archived" || !mount || mount.status === "muted") {
+        return { ok: false, reason: "bot_changed", compartmentShredded: false, currentAuthorityEpoch };
+      }
     }
   }
 
