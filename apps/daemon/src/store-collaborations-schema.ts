@@ -292,12 +292,22 @@ export function purgeBotCollaborationsInTx(
 
   const touchedSet = new Set<string>();
   for (const p of partRuns) touchedSet.add(p.run_id);
-  const deletedRoundIds: string[] = [];
+  const deletedRoundIdSet = new Set<string>();
   for (const rd of roundRows) {
     touchedSet.add(rd.run_id);
-    deletedRoundIds.push(rd.id);
+    deletedRoundIdSet.add(rd.id);
   }
   const touchedRunIds = [...touchedSet];
+
+  for (const runId of touchedRunIds) {
+    const allRunRounds = db
+      .prepare(`SELECT id FROM collaboration_rounds WHERE run_id = ?`)
+      .all(runId) as Array<{ id: string }>;
+    for (const rd of allRunRounds) deletedRoundIdSet.add(rd.id);
+    db.prepare(`DELETE FROM collaboration_evidence_digests WHERE run_id = ?`).run(runId);
+    db.prepare(`DELETE FROM collaboration_rounds WHERE run_id = ?`).run(runId);
+  }
+  const deletedRoundIds = [...deletedRoundIdSet];
 
   db.prepare(`DELETE FROM collaboration_evidence_digests WHERE bot_compartment_id = ? OR bot_id = ?`).run(botCompartmentId, botId);
   db.prepare(`DELETE FROM collaboration_rounds WHERE bot_compartment_id = ? OR bot_id = ?`).run(botCompartmentId, botId);
@@ -339,8 +349,8 @@ export function purgeBotCollaborationsInTx(
     const nextStatus = nonTerminal ? "revoked_by_epoch" : runRow.status;
     db.prepare(
       `UPDATE collaboration_runs
-       SET status = ?, consensus_summary = NULL, disagreements_json = '[]', run_basis_json = ?,
-           updated_at_ms = ?, completed_at_ms = COALESCE(completed_at_ms, ?)
+       SET status = ?, goal = '[shredded]', consensus_summary = NULL, disagreements_json = '[]',
+           run_basis_json = ?, updated_at_ms = ?, completed_at_ms = COALESCE(completed_at_ms, ?)
        WHERE id = ?`,
     ).run(nextStatus, nextBasisJson, now, nonTerminal ? now : null, runId);
   }

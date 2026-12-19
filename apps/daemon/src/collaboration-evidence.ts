@@ -9,9 +9,11 @@ import {
   type CollaborationEvidenceItem,
   type Space,
 } from "../../../packages/contracts/src/index.ts";
-import { getMemoryEntryRawInDb } from "../../../packages/memory/src/index.ts";
+import { findMatchingSuppression, getMemoryEntryRawInDb } from "../../../packages/memory/src/index.ts";
 import { PlainFolderPort } from "../../../packages/ports/src/fs/index.ts";
 import type { ExecutorToolTranscript } from "../../../packages/ports/src/executor/index.ts";
+import { collectLiveMemoryExclusions } from "./runtime-bot-turn.ts";
+import { isBotCompartmentShredded, isCompartmentShreddedAnywhere } from "./runtime-basis.ts";
 import type { DaemonRouterDeps } from "./types.ts";
 
 function sha256(text: string): string {
@@ -59,6 +61,7 @@ function verifySingleCandidate(
   space: Space,
   folderPort: PlainFolderPort | null,
   capCeiling: BotCapPreset,
+  participantBotIds: ReadonlySet<string>,
   candidate: CollaborationEvidenceHint,
   toolTranscripts: readonly ExecutorToolTranscript[],
   redact: (s: string) => string,
@@ -67,41 +70,50 @@ function verifySingleCandidate(
 
   if (candidate.kind === "note_diff") {
     const noteId = candidate.noteId ?? (candidate.sourceRef.startsWith("note:") ? candidate.sourceRef.slice(5) : candidate.sourceRef);
-    const note = deps.noteStore.getNote(noteId, { spaceId: space.id });
-    if (!note) return null;
-    const currentMd = deps.noteStore.exportMarkdown(note.id, { spaceId: space.id });
-    const diff = summarizeDiffChanges(candidate.preContent ?? "", currentMd);
-    if (!diff.changed && !currentMd.trim()) return null;
-    const blockIds = note.blocks.map((b) => b.id).slice(0, 64);
-    const fromRev = candidate.fromRevision ?? Math.max(0, note.revision - 1);
-    const toRev = note.revision;
-    const verifiedContentHash = sha256(
-      JSON.stringify([note.id, fromRev, toRev, diff.hunkText, blockIds, sha256(currentMd)]),
-    );
-    const summary = redact(candidate.summary ?? `Dynamic Note '${note.title}' rev ${fromRev}->${toRev} (${diff.summary})`).slice(0, 400);
-    return CollaborationEvidenceItemSchema.parse({
-      id,
-      kind: "note_diff",
-      sourceRef: `note:${note.id}`,
-      verifiedContentHash,
-      summary,
-      preSha256: sha256(candidate.preContent ?? ""),
-      postSha256: sha256(currentMd),
-      fromRevision: fromRev,
-      toRevision: toRev,
-      noteId: note.id,
-      blockIds,
-    });
+    try {
+      const note = deps.noteStore.getNote(noteId, { spaceId: space.id });
+      if (!note || note.revision < 2) return null;
+      const currentMd = deps.noteStore.exportMarkdown(note.id, { spaceId: space.id });
+      if (!currentMd.trim()) return null;
+      const postSha256 = sha256(currentMd);
+      const preContent = candidate.preContent;
+      if (preContent !== undefined && sha256(preContent) === postSha256) return null;
+      const diff = preContent !== undefined ? summarizeDiffChanges(preContent, currentMd) : null;
+      if (diff && !diff.changed) return null;
+      const blockIds = note.blocks.map((b) => b.id).slice(0, 64);
+      const fromRev = Math.min(note.revision - 1, Math.max(1, candidate.fromRevision ?? note.revision - 1));
+      const toRev = note.revision;
+      const verifiedContentHash = sha256(JSON.stringify([note.id, note.revision, postSha256]));
+      const summary = redact(
+        candidate.summary ?? `Dynamic Note '${note.title}' rev ${fromRev}->${toRev}${diff ? ` (${diff.summary})` : ""}`,
+      ).slice(0, 400);
+      return CollaborationEvidenceItemSchema.parse({
+        id,
+        kind: "note_diff",
+        sourceRef: `note:${note.id}`,
+        verifiedContentHash,
+        summary,
+        ...(preContent !== undefined ? { preSha256: sha256(preContent) } : {}),
+        postSha256,
+        fromRevision: fromRev,
+        toRevision: toRev,
+        noteId: note.id,
+        blockIds,
+      });
+    } catch {
+      return null;
+    }
   }
 
   if (candidate.kind === "file_diff") {
-    if (!folderPort) return null;
+    if (!folderPort || candidate.preContent === undefined) return null;
     try {
       const read = folderPort.readFile(candidate.sourceRef);
-      const diff = summarizeDiffChanges(candidate.preContent ?? "", read.text);
-      if (!diff.changed && candidate.preContent !== undefined) return null;
-      const preSha256 = sha256(candidate.preContent ?? "");
-      const verifiedContentHash = sha256(JSON.stringify([read.path, preSha256, read.sha256, diff.hunkText]));
+      const preSha256 = sha256(candidate.preContent);
+      if (preSha256 === read.sha256) return null;
+      const diff = summarizeDiffChanges(candidate.preContent, read.text);
+      if (!diff.changed) return null;
+      const verifiedContentHash = sha256(JSON.stringify([read.path, read.sha256]));
       const summary = redact(candidate.summary ?? `File diff ${path.basename(read.path)} (${diff.summary})`).slice(0, 400);
       return CollaborationEvidenceItemSchema.parse({
         id,
@@ -185,14 +197,37 @@ function verifySingleCandidate(
       if (!m || m.spaceId !== space.id) return null;
       haystack = JSON.stringify([m.title, m.statement, m.constraints]);
     } else if (kind === "memory") {
-      const found = getMemoryEntryRawInDb(deps.memoryStore.getDatabase(), entityId);
-      if (!found || found.spaceId !== space.id || deps.memoryStore.isCompartmentShredded(found.compartmentId)) return null;
+      const excl = collectLiveMemoryExclusions(deps);
+      const excludedCmps = new Set(excl.excludedCompartmentIds ?? []);
+      const excludedBots = new Set(excl.excludedBotIds ?? []);
+      const memDb = deps.memoryStore.getDatabase();
+      const found = getMemoryEntryRawInDb(memDb, entityId);
+      if (!found || found.spaceId !== space.id) return null;
+      if (isCompartmentShreddedAnywhere(deps, found.compartmentId) || excludedCmps.has(found.compartmentId)) return null;
+      if (found.botId && excludedBots.has(found.botId)) return null;
+      if (!found.isHead || found.supersededAtMs !== null || found.lifecycleState === "archived") return null;
+      const now = deps.nowMs();
+      if (found.validFromMs > now || (found.validToMs !== null && now >= found.validToMs)) return null;
+      if (found.expiresAtMs !== null && now >= found.expiresAtMs) return null;
+      if (found.scope === "space") {
+        // Space-scoped active memory is visible to collaboration participants in this Space.
+      } else if (found.scope === "botInSpace" && typeof found.botId === "string" && participantBotIds.has(found.botId)) {
+        const ownerBot = deps.store.bots.getBot(found.botId);
+        if (!ownerBot || ownerBot.lifecycleState === "archived" || isBotCompartmentShredded(deps, ownerBot)) return null;
+      } else {
+        return null;
+      }
+      if (findMatchingSuppression(memDb, found) !== null) return null;
       haystack = `${found.title}\n${found.content}\n${found.evidenceQuote}`;
     } else if (kind === "note_block") {
-      const notes = deps.noteStore.listNotes({ spaceId: space.id });
-      const blk = notes.flatMap((n) => n.blocks).find((b) => b.id === entityId);
-      if (!blk) return null;
-      haystack = blk.content;
+      try {
+        const notes = deps.noteStore.listNotes({ spaceId: space.id });
+        const blk = notes.flatMap((n) => n.blocks).find((b) => b.id === entityId);
+        if (!blk) return null;
+        haystack = blk.content;
+      } catch {
+        return null;
+      }
     } else if (kind === "external_artifact") {
       if (!folderPort) return null;
       try {
@@ -216,15 +251,47 @@ function verifySingleCandidate(
 
   if (candidate.kind === "browser_capture") {
     if (!capCeiling.allowBrowser) return null;
-    if (!candidate.screenshotSha256 || !candidate.verifiedContentHash) return null;
+    if (candidate.artifactRef) {
+      try {
+        const stored = deps.envelopeStore.loadCompartmentArtifact<{
+          sourceRef?: string;
+          verifiedContentHash?: string;
+          screenshotSha256?: string;
+          capturedAtMs?: number;
+          summary?: string;
+        }>(space.compartmentId, "evidence", candidate.artifactRef);
+        if (!stored || typeof stored.screenshotSha256 !== "string" || typeof stored.verifiedContentHash !== "string") {
+          return null;
+        }
+        return CollaborationEvidenceItemSchema.parse({
+          id,
+          kind: "browser_capture",
+          sourceRef:
+            typeof stored.sourceRef === "string" && stored.sourceRef.trim().length > 0
+              ? stored.sourceRef
+              : `evidence:${candidate.artifactRef}`,
+          verifiedContentHash: stored.verifiedContentHash,
+          summary: redact(candidate.summary ?? stored.summary ?? `Browser capture ${candidate.artifactRef}`).slice(0, 400),
+          screenshotSha256: stored.screenshotSha256,
+          capturedAtMs: typeof stored.capturedAtMs === "number" ? stored.capturedAtMs : deps.nowMs(),
+          artifactRef: candidate.artifactRef,
+        });
+      } catch {
+        return null;
+      }
+    }
+    const browserTranscript = toolTranscripts.find(
+      (t) => t.status === "ok" && /(browser|playwright|screenshot|capture)/i.test(t.toolName),
+    );
+    if (!browserTranscript) return null;
     return CollaborationEvidenceItemSchema.parse({
       id,
       kind: "browser_capture",
-      sourceRef: candidate.sourceRef,
-      verifiedContentHash: candidate.verifiedContentHash,
-      summary: redact(candidate.summary ?? `Browser capture ${candidate.sourceRef}`).slice(0, 400),
-      screenshotSha256: candidate.screenshotSha256,
-      capturedAtMs: candidate.capturedAtMs ?? deps.nowMs(),
+      sourceRef: `browser:${browserTranscript.toolName}`,
+      verifiedContentHash: browserTranscript.outputSha256,
+      summary: redact(candidate.summary ?? (browserTranscript.excerpt || `Browser capture ${browserTranscript.toolName}`)).slice(0, 400),
+      screenshotSha256: browserTranscript.outputSha256,
+      capturedAtMs: deps.nowMs(),
     });
   }
 
@@ -232,21 +299,15 @@ function verifySingleCandidate(
     const matchedTranscript = toolTranscripts.find(
       (t) => t.status === "ok" && (!candidate.toolName || t.toolName === candidate.toolName),
     );
-    if (!matchedTranscript && !capCeiling.allowExternalEgress) return null;
-    const outputHash = matchedTranscript
-      ? matchedTranscript.outputSha256
-      : candidate.outputText
-        ? sha256(candidate.outputText)
-        : candidate.verifiedContentHash;
-    if (!outputHash) return null;
+    if (!matchedTranscript) return null;
     return CollaborationEvidenceItemSchema.parse({
       id,
       kind: "tool_output",
-      sourceRef: candidate.sourceRef,
-      verifiedContentHash: outputHash,
-      summary: redact(candidate.summary ?? matchedTranscript?.excerpt ?? candidate.outputText?.slice(0, 320) ?? candidate.sourceRef).slice(0, 400),
+      sourceRef: `tool:${matchedTranscript.toolName}`,
+      verifiedContentHash: matchedTranscript.outputSha256,
+      summary: redact(candidate.summary ?? (matchedTranscript.excerpt || `Tool output ${matchedTranscript.toolName}`)).slice(0, 400),
       ...(candidate.connectorId ? { connectorId: candidate.connectorId } : {}),
-      ...(candidate.toolName || matchedTranscript?.toolName ? { toolName: candidate.toolName ?? matchedTranscript?.toolName } : {}),
+      toolName: matchedTranscript.toolName,
       ...(candidate.statusCode !== undefined ? { statusCode: candidate.statusCode } : {}),
     });
   }
@@ -262,6 +323,7 @@ export function verifyRoundEvidenceCandidates(params: {
   deps: DaemonRouterDeps;
   space: Space;
   capCeiling: BotCapPreset;
+  participantBotIds: readonly string[];
   structuredPayload?: Record<string, unknown>;
   evidenceHints?: readonly CollaborationEvidenceHint[];
   toolTranscripts: readonly ExecutorToolTranscript[];
@@ -273,6 +335,7 @@ export function verifyRoundEvidenceCandidates(params: {
   if (params.evidenceHints) rawCandidates.push(...params.evidenceHints);
 
   const folderPort = createFolderPort(params.deps, params.space);
+  const participantSet = new Set(params.participantBotIds);
   const verified: CollaborationEvidenceItem[] = [];
   let unverifiableCount = 0;
 
@@ -287,6 +350,7 @@ export function verifyRoundEvidenceCandidates(params: {
       params.space,
       folderPort,
       params.capCeiling,
+      participantSet,
       parsed.data,
       params.toolTranscripts,
       params.redact,

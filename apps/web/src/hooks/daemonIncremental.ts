@@ -51,6 +51,8 @@ export function classifyDaemonEvent(ev: DaemonEventFrame): RefreshSlice[] {
     return [];
   }
   if (t === "spend.recorded" || t.startsWith("isolated_run.")) return ["spend"];
+  if (t === "collaboration.round_completed" || t === "collaboration.evidence_rejected" || t === "collaboration.completed") return ["spend"];
+  if (t.startsWith("collaboration.")) return [];
   if (t.startsWith("memory.") || t === "provenance.linked" || t === "preference.recorded") return ["memories"];
   if (t.startsWith("note.") || t.startsWith("margin_note.")) return ["notes"];
   if (t.startsWith("deliberation.") || t.startsWith("mandate.") || t.startsWith("synthesis.") || t.startsWith("tension.")) {

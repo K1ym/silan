@@ -13,8 +13,12 @@ export function assertSafeArtifactSegment(value: string, label: string): void {
 /** Pre-flight anti-symlink/tamper check for `dataDir/artifacts/<compartmentId>` BEFORE Ring-0 KEK destruction. */
 export function assertArtifactsDirIntegrity(dataDir: string, compartmentId?: string): void {
   const root = path.join(path.resolve(dataDir), "artifacts");
-  const targets = compartmentId ? [root, path.join(root, compartmentId)] : [root];
-  if (compartmentId) assertSafeArtifactSegment(compartmentId, "CompartmentId");
+  const targets = [root];
+  if (compartmentId) {
+    assertSafeArtifactSegment(compartmentId, "CompartmentId");
+    const cmpDir = path.join(root, compartmentId);
+    targets.push(cmpDir, path.join(cmpDir, "effects"), path.join(cmpDir, "sessions"), path.join(cmpDir, "evidence"));
+  }
   for (const dir of targets) {
     let st: fs.Stats;
     try {

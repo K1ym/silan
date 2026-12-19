@@ -22,7 +22,9 @@ import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
 import {
   assertOutboundPromptClean,
   buildWhitelistedEnv,
+  createIsolatedExecHome,
   emitRedactedExecutorEvent,
+  killAndWaitChildBounded,
   killChildBounded,
   parseStructuredPayload,
   prepareIsolatedCwd,
@@ -47,20 +49,49 @@ export interface AcpExecutorAdapterOptions {
   permissionTimeoutMs?: number;
   pollIntervalMs?: number;
   onEffectPrepared?: (ev: { effectId: string; spaceId: string; portId: string; sinkId: string; witnessSha256: string }) => void;
+  onEffectDispatched?: (ev: { effectId: string; spaceId: string; portId: string; sinkId: string; state: string }) => void;
   targetFactory?: (req: ExecutorStepRequest, cwd: string) => Stream | AgentApp;
   nowMs?: () => number;
 }
 
-function isPathInsideMounts(rawPath: string, mounts: readonly string[]): boolean {
-  if (mounts.length === 0) return false;
-  let candidate: string;
+function canonicalizeWithDeepestAncestor(absPath: string): string | null {
   try {
-    candidate = fs.existsSync(rawPath) ? fs.realpathSync(rawPath) : path.resolve(rawPath);
+    if (fs.existsSync(absPath)) {
+      const st = fs.lstatSync(absPath);
+      if (st.isSymbolicLink()) return null;
+      return fs.realpathSync(absPath);
+    }
   } catch {
-    return false;
+    return null;
   }
+  const tail: string[] = [];
+  let cur = absPath;
+  while (true) {
+    const parent = path.dirname(cur);
+    tail.unshift(path.basename(cur));
+    if (parent === cur) return null;
+    cur = parent;
+    try {
+      const st = fs.lstatSync(cur);
+      if (st.isSymbolicLink()) return null;
+      const realAncestor = fs.realpathSync(cur);
+      return path.join(realAncestor, ...tail);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+      return null;
+    }
+  }
+}
+
+function isPathInsideMounts(rawPath: string, sessionCwd: string, mounts: readonly string[]): boolean {
+  if (mounts.length === 0 || !rawPath.trim()) return false;
+  const abs = path.resolve(sessionCwd, rawPath);
+  const candidate = canonicalizeWithDeepestAncestor(abs);
+  if (!candidate) return false;
   return mounts.some((m) => {
     try {
+      const st = fs.lstatSync(m);
+      if (st.isSymbolicLink() || !st.isDirectory()) return false;
       const root = fs.realpathSync(m);
       return candidate === root || candidate.startsWith(`${root}${path.sep}`);
     } catch {
@@ -73,27 +104,53 @@ export function checkAcpPermissionAgainstCapCeiling(
   toolCall: ToolCallUpdate,
   cap: BotCapPreset,
   mountedFolders: readonly string[],
+  sessionCwd?: string,
 ): { allowed: boolean; requiresStaging: boolean; reason?: string } {
   const kind = toolCall.kind ?? "other";
-  const label = `${toolCall.name ?? ""} ${toolCall.title ?? ""}`.toLowerCase();
-  if (toolCall.locations && toolCall.locations.length > 0) {
-    for (const loc of toolCall.locations) {
-      if (loc.path && !isPathInsideMounts(loc.path, mountedFolders)) {
-        return { allowed: false, requiresStaging: false, reason: "UnmountedPathDenied" };
-      }
+  const baseCwd = sessionCwd ?? mountedFolders[0] ?? "";
+  const locs = (toolCall.locations ?? []).filter((l) => typeof l.path === "string" && l.path.trim().length > 0);
+  for (const loc of locs) {
+    if (!baseCwd || !isPathInsideMounts(loc.path, baseCwd, mountedFolders)) {
+      return { allowed: false, requiresStaging: false, reason: "UnmountedPathDenied" };
     }
   }
-  if ((kind === "edit" || kind === "delete" || kind === "move" || /(write|edit|delete|patch)/i.test(label)) && !cap.allowFileWrite) {
-    return { allowed: false, requiresStaging: false, reason: "CapCeilingDenied:allowFileWrite" };
+
+  if (kind === "think") {
+    return { allowed: true, requiresStaging: false };
   }
-  if (/(browser|playwright|navigate|click)/i.test(label) && !cap.allowBrowser) {
-    return { allowed: false, requiresStaging: false, reason: "CapCeilingDenied:allowBrowser" };
+
+  if (kind === "read" || kind === "search") {
+    if (mountedFolders.length === 0 || locs.length === 0) {
+      return { allowed: false, requiresStaging: false, reason: "UnmountedPathDenied" };
+    }
+    if (!cap.allowedRights.includes("ReadPlain")) {
+      return { allowed: false, requiresStaging: false, reason: "CapCeilingDenied:ReadPlain" };
+    }
+    return { allowed: true, requiresStaging: false };
   }
-  if ((kind === "fetch" || kind === "execute" || /(http|fetch|exec|bash|shell|network|publish)/i.test(label)) && !cap.allowExternalEgress) {
-    return { allowed: false, requiresStaging: false, reason: "CapCeilingDenied:allowExternalEgress" };
+
+  if (kind === "edit" || kind === "delete" || kind === "move") {
+    if (!cap.allowFileWrite || !cap.allowedRights.includes("Commit")) {
+      return { allowed: false, requiresStaging: false, reason: "CapCeilingDenied:allowFileWrite" };
+    }
+    if (mountedFolders.length === 0 || locs.length === 0) {
+      return { allowed: false, requiresStaging: false, reason: "UnmountedPathDenied" };
+    }
+    return { allowed: true, requiresStaging: true };
   }
-  const requiresStaging = kind !== "read" && kind !== "search" && kind !== "think";
-  return { allowed: true, requiresStaging };
+
+  if (kind === "fetch") {
+    if (!cap.allowExternalEgress || !cap.allowedRights.includes("Export")) {
+      return { allowed: false, requiresStaging: false, reason: "CapCeilingDenied:allowExternalEgress" };
+    }
+    return { allowed: true, requiresStaging: true };
+  }
+
+  // `execute` or any unknown / other kind: fail closed unless BOTH egress + write + Export are explicitly granted.
+  if (!cap.allowExternalEgress || !cap.allowFileWrite || !cap.allowedRights.includes("Export")) {
+    return { allowed: false, requiresStaging: false, reason: `CapCeilingDenied:${kind}` };
+  }
+  return { allowed: true, requiresStaging: true };
 }
 
 function mintAcpEffectCap(kernel: Microkernel, req: ExecutorStepRequest, sinkId: string, ttlMs: number): CapToken {
@@ -148,10 +205,17 @@ export class AcpExecutorAdapter implements ExecutorPort {
     const startMs = this.nowMs();
     const startEpoch = this.opts.kernel.getAuthorityEpoch();
     const isolatedCwd = prepareIsolatedCwd(req.mountedFolders);
+    const isolatedHome = this.opts.targetFactory ? null : createIsolatedExecHome("silan-exec-home-");
     const pendingEffects = new Set<string>();
     const toolTranscripts: ExecutorToolTranscript[] = [];
     const chunks: string[] = [];
     let child: ChildProcess | null = null;
+    let spawnError: Error | null = null;
+    let rejectSpawn: ((err: Error) => void) | null = null;
+    const spawnErrorPromise = new Promise<never>((_resolve, reject) => {
+      rejectSpawn = reject;
+    });
+    spawnErrorPromise.catch(() => {});
 
     const cancelAllPending = () => {
       for (const effId of pendingEffects) {
@@ -175,13 +239,19 @@ export class AcpExecutorAdapter implements ExecutorPort {
         target = this.opts.targetFactory(req, isolatedCwd.cwd);
       } else {
         if (!this.opts.command) throw new Error("AcpUnavailable: no ACP command configured");
-        const env = buildWhitelistedEnv({ HOME: isolatedCwd.cwd });
+        const env = buildWhitelistedEnv(isolatedHome!.envVars);
         child = spawn(this.opts.command, [...(this.opts.args ?? [])], {
           shell: false,
+          detached: process.platform !== "win32",
           cwd: isolatedCwd.cwd,
           env,
           stdio: ["pipe", "pipe", "pipe"],
         });
+        child.on("error", (err) => {
+          spawnError = err;
+          rejectSpawn?.(new Error(`AcpSpawnFailed: ${err.message}`));
+        });
+        child.stdin?.on("error", () => {});
         const stdin = Writable.toWeb(child.stdin!) as WritableStream<Uint8Array>;
         const stdout = Readable.toWeb(child.stdout!) as ReadableStream<Uint8Array>;
         target = ndJsonStream(stdin, stdout);
@@ -189,7 +259,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
 
       const app = createAcpClient({ name: "silan-acp-client" })
         .onRequest(CLIENT_METHODS.session_request_permission, async ({ params }): Promise<RequestPermissionResponse> => {
-          return this.handlePermissionRequest(params, req, startEpoch, pendingEffects);
+          return this.handlePermissionRequest(params, req, isolatedCwd.cwd, startEpoch, pendingEffects);
         })
         .onNotification(CLIENT_METHODS.session_update, ({ params }) => {
           const u = params.update;
@@ -221,12 +291,14 @@ export class AcpExecutorAdapter implements ExecutorPort {
         `\n[Task]\n${req.prompt}`,
       ].join("\n");
 
-      await app.connectWith(target, async (ctx) => {
+      const connectPromise = app.connectWith(target, async (ctx) => {
         await ctx.request(AGENT_METHODS.initialize, { protocolVersion: PROTOCOL_VERSION });
         await ctx.buildSession({ cwd: isolatedCwd.cwd, mcpServers: [] }).withSession(async (session) => {
           await session.prompt(fullPrompt, { cancellationSignal: req.signal, stopWaitingOnCancel: true });
         });
       });
+      await (child ? Promise.race([connectPromise, spawnErrorPromise]) : connectPromise);
+      if (spawnError) throw new Error(`AcpSpawnFailed: ${(spawnError as Error).message}`);
 
       if (req.signal.aborted) throw new Error("ExecutorAborted: ACP session aborted");
       const finalText = redactExecutorText(chunks.join("").trim(), this.opts.redactor);
@@ -245,6 +317,8 @@ export class AcpExecutorAdapter implements ExecutorPort {
     } finally {
       req.signal.removeEventListener("abort", onAbort);
       cancelAllPending();
+      if (child) await killAndWaitChildBounded(child);
+      isolatedHome?.cleanup();
       isolatedCwd.cleanup();
     }
   }
@@ -252,16 +326,20 @@ export class AcpExecutorAdapter implements ExecutorPort {
   private async handlePermissionRequest(
     params: RequestPermissionRequest,
     req: ExecutorStepRequest,
+    sessionCwd: string,
     startEpoch: number,
     pendingEffects: Set<string>,
   ): Promise<RequestPermissionResponse> {
-    const check = checkAcpPermissionAgainstCapCeiling(params.toolCall, req.capCeiling, req.mountedFolders ?? []);
+    const check = checkAcpPermissionAgainstCapCeiling(params.toolCall, req.capCeiling, req.mountedFolders ?? [], sessionCwd);
     if (!check.allowed) {
       return { outcome: { outcome: "cancelled" } };
     }
-    const allowOpt = params.options.find((o) => o.kind === "allow_once" || o.kind === "allow_always") ?? params.options[0];
+    const allowOpt = params.options.find((o) => o.kind === "allow_once");
+    if (!allowOpt) {
+      return { outcome: { outcome: "cancelled" } };
+    }
     if (!check.requiresStaging) {
-      return allowOpt ? { outcome: { outcome: "selected", optionId: allowOpt.optionId } } : { outcome: { outcome: "cancelled" } };
+      return { outcome: { outcome: "selected", optionId: allowOpt.optionId } };
     }
 
     const effectId = `eff_acp_${crypto.randomUUID().slice(0, 12)}`;
@@ -334,7 +412,21 @@ export class AcpExecutorAdapter implements ExecutorPort {
       }
       if (eff.state === "Authorized") {
         pendingEffects.delete(effectId);
-        return allowOpt ? { outcome: { outcome: "selected", optionId: allowOpt.optionId } } : { outcome: { outcome: "cancelled" } };
+        const disp = await this.opts.kernel.dispatchExternalEffect(effectId, async () => ({
+          ok: true,
+          witness: { witnessSha256 },
+        }));
+        this.opts.onEffectDispatched?.({
+          effectId,
+          spaceId: req.spaceId,
+          portId: ACP_EXECUTOR_PORT_ID,
+          sinkId,
+          state: disp.state,
+        });
+        if (disp.state === "Confirmed") {
+          return { outcome: { outcome: "selected", optionId: allowOpt.optionId } };
+        }
+        return { outcome: { outcome: "cancelled" } };
       }
       await new Promise((r) => setTimeout(r, pollMs));
     }

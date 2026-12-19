@@ -77,6 +77,15 @@ export function createWaveC1Runtime(params: {
           payload: { portId: ev.portId, sinkId: ev.sinkId, witnessSha256: ev.witnessSha256 },
         });
       },
+      onEffectDispatched: (ev) => {
+        params.store.emitEvent({
+          type: "effect.dispatched",
+          spaceId: ev.spaceId,
+          entityId: ev.effectId,
+          authorityEpoch: params.kernel.getAuthorityEpoch(),
+          payload: { portId: ev.portId, sinkId: ev.sinkId, state: ev.state },
+        });
+      },
     }),
     new ClaudeCliExecutorAdapter({
       redactor: params.redactor,
@@ -97,10 +106,12 @@ export function abortCollaborationsForTarget(
   reason: string,
 ): void {
   if (!aborts) return;
+  const hasFilter = target.spaceId !== undefined || target.botId !== undefined;
+  if (!hasFilter) return;
   for (const entry of aborts.values()) {
-    const matchSpace = target.spaceId !== undefined && entry.spaceId === target.spaceId;
-    const matchBot = target.botId !== undefined && entry.botIds.includes(target.botId);
-    if ((matchSpace || matchBot) && !entry.controller.signal.aborted) {
+    const matchSpace = target.spaceId === undefined || entry.spaceId === target.spaceId;
+    const matchBot = target.botId === undefined || entry.botIds.includes(target.botId);
+    if (matchSpace && matchBot && !entry.controller.signal.aborted) {
       entry.controller.abort(new Error(reason));
     }
   }

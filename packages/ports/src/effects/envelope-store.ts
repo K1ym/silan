@@ -87,11 +87,17 @@ export class CompartmentEnvelopeStore {
     ) {
       throw new Error("CorruptArtifactEnvelope: invalid header or compartment mismatch");
     }
-    const subkey = deriveKey(this.kernel.getActiveKekBuffer(compartmentId), Buffer.from(env.saltHex, "hex"));
+    const salt = Buffer.from(env.saltHex, "hex");
+    const iv = Buffer.from(env.ivHex, "hex");
+    const tag = Buffer.from(env.tagHex, "hex");
+    if (salt.byteLength !== 16 || iv.byteLength !== 12 || tag.byteLength !== 16) {
+      throw new Error("CorruptArtifactEnvelope: invalid cryptographic parameter length");
+    }
+    const subkey = deriveKey(this.kernel.getActiveKekBuffer(compartmentId), salt);
     try {
-      const decipher = crypto.createDecipheriv("aes-256-gcm", subkey, Buffer.from(env.ivHex, "hex"));
+      const decipher = crypto.createDecipheriv("aes-256-gcm", subkey, iv);
       decipher.setAAD(Buffer.from(aad, "utf8"));
-      decipher.setAuthTag(Buffer.from(env.tagHex, "hex"));
+      decipher.setAuthTag(tag);
       return Buffer.concat([decipher.update(Buffer.from(env.ctHex, "hex")), decipher.final()]);
     } finally {
       zeroBuffer(subkey);

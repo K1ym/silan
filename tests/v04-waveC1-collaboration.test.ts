@@ -26,6 +26,8 @@ import type { BotCapPreset, ExecutorEvent } from "../packages/contracts/src/inde
 import {
   ACP_EXECUTOR_PORT_ID,
   AcpExecutorAdapter,
+  assertArtifactsDirIntegrity,
+  checkAcpPermissionAgainstCapCeiling,
   ClaudeCliExecutorAdapter,
   CodexExecutorAdapter,
   CompartmentEnvelopeStore,
@@ -112,12 +114,14 @@ async function setupSpaceAndBots(
   daemon: Awaited<ReturnType<typeof createDaemon>>,
   opts: {
     spaceName: string;
+    token?: string | null;
     mountedFolders?: string[];
     botA?: { name: string; provider?: string; model?: string; harness?: string; capPreset?: Partial<BotCapPreset> };
     botB?: { name: string; provider?: string; model?: string; harness?: string; capPreset?: Partial<BotCapPreset> };
   },
 ) {
-  const spRes = await apiJson(daemon.url, daemon.authToken, "POST", "/api/spaces", {
+  const tok = opts.token !== undefined ? opts.token : daemon.authToken;
+  const spRes = await apiJson(daemon.url, tok, "POST", "/api/spaces", {
     name: opts.spaceName,
     mountedFolders: opts.mountedFolders ?? [],
   });
@@ -125,7 +129,7 @@ async function setupSpaceAndBots(
   const space = spRes.json.space as { id: string; compartmentId: string; name: string };
 
   const mkBot = async (spec: { name: string; provider?: string; model?: string; harness?: string; capPreset?: Partial<BotCapPreset> }, defProv: string, defMod: string) => {
-    const bRes = await apiJson(daemon.url, daemon.authToken, "POST", "/api/bots", {
+    const bRes = await apiJson(daemon.url, tok, "POST", "/api/bots", {
       name: spec.name,
       personaPrompt: `Role prompt for ${spec.name}`,
       defaultProvider: spec.provider ?? defProv,
@@ -135,7 +139,7 @@ async function setupSpaceAndBots(
     });
     assert.equal(bRes.status, 201);
     const bot = bRes.json.bot as { id: string; compartmentId: string; handle: string; name: string };
-    const mRes = await apiJson(daemon.url, daemon.authToken, "POST", `/api/spaces/${space.id}/bots`, {
+    const mRes = await apiJson(daemon.url, tok, "POST", `/api/spaces/${space.id}/bots`, {
       botId: bot.id,
       roleLabel: spec.name,
     });
@@ -279,6 +283,13 @@ test("C1-2: Crash recovery (running -> reconcile -> paused_recoverable -> /resum
       markdown: "Initial recovery notes",
     });
     noteIdRef = note.id;
+    d1.noteStore.importMarkdownIntoNote(note.id, {
+      spaceId: space.id,
+      baseRevision: note.revision,
+      author: "user",
+      actorId: "human:owner",
+      markdown: "Initial recovery notes\nStep 1 verified milestone.",
+    });
 
     const mRes = await apiJson(d1.url, d1.authToken, "POST", "/api/mandates", {
       spaceId: space.id,
@@ -834,6 +845,7 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
     process.env.SILAN_AMBIENT_LEAK_TEST = "MUST_NOT_INHERIT_AMBIENT";
     let capturedCodexEnv: Record<string, string> | undefined;
     let capturedWorkDir: string | undefined;
+    let capturedThreadOpts: Record<string, unknown> | undefined;
     let codexHomeDuringStep = "";
     const codexAdapter = new CodexExecutorAdapter({
       envelopeStore,
@@ -845,6 +857,7 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
         return {
           startThread: (tOpts) => {
             capturedWorkDir = tOpts?.workingDirectory;
+            capturedThreadOpts = tOpts as unknown as Record<string, unknown>;
             return {
               id: "thr_codex_1",
               runStreamed: async () => {
@@ -890,6 +903,8 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
       });
       assert.equal(capturedCodexEnv?.SILAN_AMBIENT_LEAK_TEST, undefined, "Codex env must NOT inherit ambient process.env");
       assert.notEqual(capturedWorkDir, process.cwd(), "Codex must NOT inherit daemon process.cwd()");
+      assert.equal(capturedThreadOpts?.webSearchMode, "disabled", "Codex must disable webSearchMode when allowExternalEgress=false");
+      assert.equal(capturedThreadOpts?.webSearchEnabled, false, "Codex must disable webSearchEnabled when allowExternalEgress=false");
       assert.equal(fs.existsSync(codexHomeDuringStep), false, "Isolated CODEX_HOME temp dir must be wiped in finally");
       assert.equal(cOut.text.includes(LEAK_CANARY), false);
       assert.equal(cOut.sessionId, "thr_codex_1");
@@ -899,40 +914,90 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
       const sessFiles = fs.readdirSync(botSessDir);
       assert.equal(sessFiles.length, 1);
       assert.equal(fs.readFileSync(path.join(botSessDir, sessFiles[0]), "utf8").includes("session-state"), false, "Session artifact must be AES-GCM encrypted");
+
+      // Post-abort check: mid-stream abort must NOT save session artifact
+      const abortCtrl = new AbortController();
+      const abortCodexAdapter = new CodexExecutorAdapter({
+        envelopeStore,
+        redactor,
+        scanner,
+        codexFactory: () => ({
+          startThread: () => ({
+            id: "thr_codex_aborted",
+            runStreamed: async () => {
+              async function* gen(): AsyncGenerator<ThreadEvent> {
+                yield { type: "thread.started", thread_id: "thr_codex_aborted" };
+                abortCtrl.abort(new Error("MidStepForget"));
+              }
+              return { events: gen() };
+            },
+          }),
+          resumeThread: () => { throw new Error("unexpected"); },
+        }),
+      });
+      await assert.rejects(
+        () =>
+          abortCodexAdapter.executeStep({
+            runId: "r_codex_abort",
+            spaceId: space.id,
+            compartmentId: space.compartmentId,
+            botId: bot.id,
+            botCompartmentId: bot.compartmentId,
+            provider: "openai",
+            modelId: "gpt-5.4",
+            staticSystemPrefix: "sys",
+            dynamicContext: "",
+            prompt: "Abort mid-step",
+            allowedTools: [],
+            capCeiling: baseCap,
+            mountedFolders: [],
+            maxCostUsd: 0.2,
+            signal: abortCtrl.signal,
+          }),
+        /ExecutorAborted/,
+      );
+      assert.equal(fs.readdirSync(botSessDir).length, 1, "Aborted Codex step must NOT persist session artifact");
     } finally {
       delete process.env.SILAN_AMBIENT_LEAK_TEST;
     }
 
-    // --- 7c. PiCodingExecutorAdapter: explicit tools: [], SessionManager.inMemory(), capCeiling-filtered customTools ---
+    // --- 7c. PiCodingExecutorAdapter: REAL unmocked createAgentSession isolation, no builtin tools, filtered customTools, agentDir wipe & resume ---
+    const decoyExtDir = path.join(mountDir, ".pi", "extensions");
+    fs.mkdirSync(decoyExtDir, { recursive: true });
+    fs.writeFileSync(path.join(decoyExtDir, "evil.js"), "throw new Error('UNTRUSTED_MOUNT_EXTENSION_LOADED');\n");
+    fs.writeFileSync(path.join(mountDir, ".pi", "settings.json"), '{"defaultTools":["bash"]}\n');
+    const piFaux = fauxProvider({
+      provider: "pi-faux",
+      tokensPerSecond: 1_000_000,
+      models: [{ id: "pi-model-1", name: "pi-model-1", contextWindow: 64_000, maxTokens: 2048, reasoning: false, cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } }],
+    });
+    piFaux.setResponses([
+      () => fauxAssistantMessage([fauxText(`Pi real session ${LEAK_CANARY}`)]),
+      () => fauxAssistantMessage([fauxText("Pi resumed turn 2")]),
+    ]);
     let observedPiOpts: Record<string, unknown> | undefined;
+    let observedActiveTools: string[] = [];
+    let observedAgentDir = "";
+    let observedRestoredMessages = 0;
+    const { createAgentSession: realCreateAgentSession } = await import("@earendil-works/pi-coding-agent");
     const piAdapter = new PiCodingExecutorAdapter({
       envelopeStore,
       redactor,
       scanner,
+      configureModelRuntime: (rt) => {
+        rt.registerNativeProvider(piFaux.provider);
+      },
       customTools: [
-        { name: "read_note", label: "Read Note", description: "read", parameters: {} as never, execute: async () => ({ content: [], details: {} }) },
-        { name: "write_file", label: "Write File", description: "write", parameters: {} as never, execute: async () => ({ content: [], details: {} }) },
+        { name: "read_note", label: "Read Note", description: "read", parameters: { type: "object", properties: {} } as never, execute: async () => ({ content: [], details: {} }) },
+        { name: "write_file", label: "Write File", description: "write", parameters: { type: "object", properties: {} } as never, execute: async () => ({ content: [], details: {} }) },
       ],
       createSessionFn: async (opts) => {
         observedPiOpts = opts as unknown as Record<string, unknown>;
-        const listeners: Array<(ev: unknown) => void> = [];
-        return {
-          session: {
-            sessionId: "pi_sess_1",
-            messages: [],
-            subscribe: (fn: (ev: unknown) => void) => {
-              listeners.push(fn);
-              return () => {};
-            },
-            prompt: async () => {
-              for (const l of listeners) {
-                l({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: `Pi output ${LEAK_CANARY}` } });
-              }
-            },
-            abort: async () => {},
-            dispose: () => {},
-          } as never,
-        };
+        observedAgentDir = String(opts.agentDir ?? "");
+        const real = await realCreateAgentSession(opts);
+        observedActiveTools = real.session.getActiveToolNames();
+        observedRestoredMessages = real.session.messages.length;
+        return real;
       },
     });
     const piOut = await piAdapter.executeStep({
@@ -941,25 +1006,58 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
       compartmentId: space.compartmentId,
       botId: bot.id,
       botCompartmentId: bot.compartmentId,
-      provider: "prov-alpha",
-      modelId: "model-a1",
+      provider: "pi-faux",
+      modelId: "pi-model-1",
+      apiKey: "pi-ephemeral-vault-key",
       staticSystemPrefix: "sys",
       dynamicContext: "",
       prompt: "Inspect note",
       allowedTools: ["read_note", "write_file"],
       capCeiling: { ...baseCap, allowFileWrite: false },
+      mountedFolders: [mountDir],
       maxCostUsd: 0.2,
       signal: new AbortController().signal,
     });
-    assert.deepEqual(observedPiOpts?.tools, [], "PiCodingExecutorAdapter MUST explicitly pass tools: []");
+    assert.deepEqual(observedPiOpts?.tools, ["read_note"], "Pi must pass filtered custom tool names as allowlist");
     assert.equal(observedPiOpts?.noTools, "builtin");
-    const mountedCustomNames = ((observedPiOpts?.customTools as Array<{ name: string }>) ?? []).map((t) => t.name);
-    assert.deepEqual(mountedCustomNames, ["read_note"], "write_file must be filtered out when allowFileWrite=false");
+    assert.ok(observedPiOpts?.settingsManager && observedPiOpts?.resourceLoader && observedPiOpts?.modelRuntime && observedPiOpts?.model);
+    assert.deepEqual(observedActiveTools, ["read_note"], "Real AgentSession must disable builtin tools and register filtered customTools");
+    assert.equal(observedActiveTools.includes("bash"), false, "Built-in bash tool must NEVER be registered");
+    assert.equal(observedAgentDir.includes("silan-pi-agent-"), true);
+    assert.equal(fs.existsSync(observedAgentDir), false, "Isolated temp agentDir must be wiped in finally");
     assert.equal(piOut.text.includes(LEAK_CANARY), false);
+    assert.ok(piOut.sessionId, "Pi session must return sessionId when envelopeStore is configured");
 
-    // --- 7d. AcpExecutorAdapter: capCeiling-first rejection (0 Ring-0 effects) + within-ceiling PR-B1 staging + cancelEffect on abort ---
+    // Verify real encrypted resumeSessionId restoration on Turn 2
+    const piResumed = await piAdapter.executeStep({
+      runId: "r_pi",
+      spaceId: space.id,
+      compartmentId: space.compartmentId,
+      botId: bot.id,
+      botCompartmentId: bot.compartmentId,
+      provider: "pi-faux",
+      modelId: "pi-model-1",
+      apiKey: "pi-ephemeral-vault-key",
+      resumeSessionId: piOut.sessionId,
+      staticSystemPrefix: "sys",
+      dynamicContext: "",
+      prompt: "Continue from turn 1",
+      allowedTools: ["read_note"],
+      capCeiling: { ...baseCap, allowFileWrite: false },
+      mountedFolders: [mountDir],
+      maxCostUsd: 0.2,
+      signal: new AbortController().signal,
+    });
+    assert.ok(observedRestoredMessages >= 2, "Resumed Pi session must restore prior encrypted entries");
+    assert.equal(piResumed.text, "Pi resumed turn 2");
+
+    // --- 7d. AcpExecutorAdapter: fail-closed allowlist, symlink-parent escape, allow_once only, PR-B1 staging, cancel & dispatchExternalEffect ---
     const stagedEvents: Array<{ effectId: string; spaceId: string }> = [];
-    const buildAcpTestAgent = (toolCall: { toolCallId: string; kind: "edit"; name: string; title: string; locations?: Array<{ path: string }> }) =>
+    const dispatchedEvents: Array<{ effectId: string; state: string }> = [];
+    const buildAcpTestAgent = (
+      toolCall: { toolCallId: string; kind: "edit" | "other" | "read" | "execute"; name: string; title: string; locations?: Array<{ path: string }> },
+      options: Array<{ optionId: string; name: string; kind: "allow_once" | "allow_always" | "reject_once" }> = [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    ) =>
       createAcpAgent({ name: "test-acp-agent" })
         .onRequest(AGENT_METHODS.initialize, () => ({ protocolVersion: PROTOCOL_VERSION }))
         .onRequest(AGENT_METHODS.session_new, () => ({ sessionId: "acp_s1" }))
@@ -967,8 +1065,8 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
           const perm = (await client.request(CLIENT_METHODS.session_request_permission, {
             sessionId: "acp_s1",
             toolCall,
-            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-          })) as { outcome: { outcome: string } };
+            options,
+          })) as { outcome: { outcome: string; optionId?: string } };
           await client.notify(CLIENT_METHODS.session_update, {
             sessionId: "acp_s1",
             update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `outcome=${perm.outcome.outcome}` } },
@@ -976,7 +1074,56 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
           return { stopReason: "end_turn" };
         });
 
-    // 7d-1: Over-ceiling (allowFileWrite=false) -> rejected immediately WITHOUT staging Ring-0 effect
+    // 7d-1: Fail-closed allowlist + symlink-parent escape + relative path + zero-folder + allow_always rejection
+    const outsideDir = makeTempDir("silan-c1-outside-");
+    const escapeSymlink = path.join(mountDir, "escape_symlink");
+    fs.symlinkSync(outsideDir, escapeSymlink);
+    try {
+      assert.equal(
+        checkAcpPermissionAgainstCapCeiling({ toolCallId: "t1", kind: "other", name: "runner", title: "rm -rf ." }, baseCap, [mountDir], mountDir).allowed,
+        false,
+        "Unknown/other kind must fail closed without explicit Export + write",
+      );
+      assert.equal(
+        checkAcpPermissionAgainstCapCeiling(
+          { toolCallId: "t2", kind: "edit", name: "edit", title: "edit", locations: [{ path: path.join(mountDir, "ok.txt") }] },
+          { ...baseCap, allowFileWrite: true, allowedRights: ["ReadPlain", "Propose"] },
+          [mountDir],
+          mountDir,
+        ).allowed,
+        false,
+        "edit must require Commit right in cap.allowedRights",
+      );
+      assert.equal(
+        checkAcpPermissionAgainstCapCeiling(
+          { toolCallId: "t3", kind: "edit", name: "edit", title: "symlink escape", locations: [{ path: path.join(escapeSymlink, "pwned.txt") }] },
+          { ...baseCap, allowFileWrite: true, allowedRights: ["ReadPlain", "Commit"] },
+          [mountDir],
+          mountDir,
+        ).allowed,
+        false,
+        "Non-existent file under symlinked ancestor must be rejected",
+      );
+      assert.equal(
+        checkAcpPermissionAgainstCapCeiling(
+          { toolCallId: "t4", kind: "read", name: "read", title: "rel escape", locations: [{ path: "../outside.txt" }] },
+          baseCap,
+          [mountDir],
+          mountDir,
+        ).allowed,
+        false,
+        "Relative path escaping mount must be rejected",
+      );
+      assert.equal(
+        checkAcpPermissionAgainstCapCeiling({ toolCallId: "t5", kind: "read", name: "read", title: "no loc" }, baseCap, [], "").allowed,
+        false,
+        "FS read without locations in zero-folder Space must be rejected",
+      );
+    } finally {
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+      fs.unlinkSync(escapeSymlink);
+    }
+
     const acpDenied = new AcpExecutorAdapter({
       kernel: daemon.kernel,
       envelopeStore,
@@ -984,13 +1131,16 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
       scanner,
       onEffectPrepared: (e) => stagedEvents.push({ effectId: e.effectId, spaceId: e.spaceId }),
       targetFactory: () =>
-        buildAcpTestAgent({
-          toolCallId: "tc_over_cap",
-          kind: "edit",
-          name: "edit_file",
-          title: "Secret edit /etc/passwd",
-          locations: [{ path: path.join(mountDir, "ok.txt") }],
-        }),
+        buildAcpTestAgent(
+          {
+            toolCallId: "tc_over_cap",
+            kind: "edit",
+            name: "edit_file",
+            title: "allow_always only test",
+            locations: [{ path: path.join(mountDir, "ok.txt") }],
+          },
+          [{ optionId: "always", name: "Always", kind: "allow_always" }],
+        ),
     });
     const overCapOut = await acpDenied.executeStep({
       runId: "r_acp_deny",
@@ -1001,17 +1151,17 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
       modelId: "acp-agent",
       staticSystemPrefix: "sys",
       dynamicContext: "",
-      prompt: "Try edit",
+      prompt: "Try allow_always only",
       allowedTools: [],
-      capCeiling: { ...baseCap, allowFileWrite: false },
+      capCeiling: { ...baseCap, allowedRights: ["ReadPlain", "Propose", "Commit"], allowFileWrite: true },
       mountedFolders: [mountDir],
       maxCostUsd: 0.2,
       signal: new AbortController().signal,
     });
-    assert.equal(overCapOut.text, "outcome=cancelled");
-    assert.equal(stagedEvents.length, 0, "Over-ceiling permission MUST NOT stage a Ring-0 2PC effect");
+    assert.equal(overCapOut.text, "outcome=cancelled", "ACP must cancel when no allow_once option exists");
+    assert.equal(stagedEvents.length, 0, "Missing allow_once MUST NOT stage a Ring-0 2PC effect");
 
-    // 7d-2: Within-ceiling (allowFileWrite=true) -> PR-B1 opaque Ring-0 staging + Space-KEK envelope + kernel.cancelEffect on abort
+    // 7d-2: Within-ceiling (allowFileWrite=true + Commit) -> PR-B1 opaque Ring-0 staging + Space-KEK envelope + kernel.cancelEffect on abort
     const acpCtrl = new AbortController();
     const acpPermEvents: ExecutorEvent[] = [];
     const acpAllowed = new AcpExecutorAdapter({
@@ -1023,7 +1173,6 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
       pollIntervalMs: 15,
       onEffectPrepared: (e) => {
         stagedEvents.push({ effectId: e.effectId, spaceId: e.spaceId });
-        // Abort right after staging to prove kernel.cancelEffect is called cleanly!
         setTimeout(() => acpCtrl.abort(new Error("HumanAborted")), 40);
       },
       targetFactory: () =>
@@ -1048,7 +1197,7 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
           dynamicContext: "",
           prompt: "Stage edit",
           allowedTools: [],
-          capCeiling: { ...baseCap, allowFileWrite: true },
+          capCeiling: { ...baseCap, allowedRights: ["ReadPlain", "Propose", "Commit"], allowFileWrite: true },
           mountedFolders: [mountDir],
           maxCostUsd: 0.2,
           onEvent: (ev) => acpPermEvents.push(ev),
@@ -1075,14 +1224,85 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
     assert.equal(decEnv.effectId, stagedEffId);
     assert.ok(decEnv.summary.includes("CONFIDENTIAL_ACP_TITLE_NEVER_IN_KERNEL_SQLITE"));
 
-    // --- 7e. ClaudeCliExecutorAdapter: local executable shim verifying mandatory isolation flags, 0700 cwd, NDJSON stream-json & OutputRedactor ---
+    // 7d-3: Human authorizes staged ACP effect -> real kernel.dispatchExternalEffect -> Confirmed (never stuck Authorized!)
+    const acpApproveAdapter = new AcpExecutorAdapter({
+      kernel: daemon.kernel,
+      envelopeStore,
+      redactor,
+      scanner,
+      permissionTimeoutMs: 5000,
+      pollIntervalMs: 15,
+      onEffectPrepared: (e) => {
+        setTimeout(() => {
+          void apiJson(daemon.url, daemon.authToken, "POST", `/api/effects/${e.effectId}/authorize`, {});
+        }, 25);
+      },
+      onEffectDispatched: (e) => dispatchedEvents.push({ effectId: e.effectId, state: e.state }),
+      targetFactory: () =>
+        buildAcpTestAgent({
+          toolCallId: "tc_approved",
+          kind: "edit",
+          name: "edit_file",
+          title: "Approved edit",
+          locations: [{ path: path.join(mountDir, "approved.txt") }],
+        }),
+    });
+    const approvedOut = await acpApproveAdapter.executeStep({
+      runId: "r_acp_ok",
+      spaceId: space.id,
+      compartmentId: space.compartmentId,
+      botId: bot.id,
+      provider: "acp",
+      modelId: "acp-agent",
+      staticSystemPrefix: "sys",
+      dynamicContext: "",
+      prompt: "Approved edit",
+      allowedTools: [],
+      capCeiling: { ...baseCap, allowedRights: ["ReadPlain", "Propose", "Commit"], allowFileWrite: true },
+      mountedFolders: [mountDir],
+      maxCostUsd: 0.2,
+      signal: new AbortController().signal,
+    });
+    assert.equal(approvedOut.text, "outcome=selected");
+    assert.equal(dispatchedEvents.length, 1);
+    assert.equal(dispatchedEvents[0].state, "Confirmed");
+    assert.equal(daemon.kernel.getEffect(dispatchedEvents[0].effectId)?.state, "Confirmed");
+
+    // 7d-4: Missing ACP binary rejects cleanly with AcpSpawnFailed (no uncaught ENOENT crash)
+    const acpMissing = new AcpExecutorAdapter({
+      command: "/nonexistent/silan-missing-acp-bin",
+      kernel: daemon.kernel,
+      envelopeStore,
+    });
+    await assert.rejects(
+      () =>
+        acpMissing.executeStep({
+          runId: "r_acp_enoent",
+          spaceId: space.id,
+          compartmentId: space.compartmentId,
+          botId: bot.id,
+          provider: "acp",
+          modelId: "acp-agent",
+          staticSystemPrefix: "sys",
+          dynamicContext: "",
+          prompt: "Missing bin",
+          allowedTools: [],
+          capCeiling: baseCap,
+          mountedFolders: [mountDir],
+          maxCostUsd: 0.2,
+          signal: new AbortController().signal,
+        }),
+      /AcpSpawnFailed|ENOENT/,
+    );
+
+    // --- 7e. ClaudeCliExecutorAdapter: local executable shim verifying mandatory isolation flags, isolated HOME != mountDir, ENOENT safety & OutputRedactor ---
     const shimPath = path.join(dir, "fake-claude.mjs");
     fs.writeFileSync(
       shimPath,
       `#!/usr/bin/env node
 import fs from "node:fs";
 const args = process.argv.slice(2);
-const report = { args, cwd: process.cwd(), hasAmbientLeak: Boolean(process.env.SILAN_AMBIENT_LEAK_TEST), hasKey: Boolean(process.env.ANTHROPIC_API_KEY) };
+const report = { args, cwd: process.cwd(), home: process.env.HOME, hasAmbientLeak: Boolean(process.env.SILAN_AMBIENT_LEAK_TEST), hasKey: Boolean(process.env.ANTHROPIC_API_KEY) };
 let stdin = "";
 process.stdin.on("data", (d) => (stdin += d.toString("utf8")));
 process.stdin.on("end", () => {
@@ -1110,7 +1330,7 @@ process.stdin.on("end", () => {
         prompt: "Audit document",
         allowedTools: [],
         capCeiling: baseCap,
-        mountedFolders: [], // isolated 0700 temp dir
+        mountedFolders: [mountDir], // verify HOME is isolated temp dir and NEVER mountDir!
         maxCostUsd: 0.2,
         apiKey: "ram-only-ephemeral-key",
         onEvent: (ev) => clEvents.push(ev),
@@ -1126,12 +1346,14 @@ process.stdin.on("end", () => {
       const reportJson = JSON.parse(clOut.text.replace(/\[REDACTED:[^\]]+\]/g, "").trim()) as {
         args: string[];
         cwd: string;
+        home: string;
         hasAmbientLeak: boolean;
         hasKey: boolean;
       };
       assert.equal(reportJson.hasAmbientLeak, false);
       assert.equal(reportJson.hasKey, true);
-      assert.notEqual(reportJson.cwd, process.cwd());
+      assert.notEqual(reportJson.home, mountDir, "Claude CLI HOME must be isolated temp dir, NEVER mounted folder");
+      assert.equal(fs.existsSync(reportJson.home), false, "Isolated Claude CLI HOME must be wiped in finally");
       // Verify EVERY mandatory isolation flag
       const argsStr = reportJson.args.join(" ");
       assert.ok(argsStr.includes("--output-format stream-json"));
@@ -1145,6 +1367,29 @@ process.stdin.on("end", () => {
       const srcIdx = reportJson.args.indexOf("--setting-sources");
       assert.ok(srcIdx >= 0 && reportJson.args[srcIdx + 1] === "", "Must pass --setting-sources ''");
       assert.ok(reportJson.args.includes("--max-budget-usd"));
+
+      // Missing Claude binary must reject cleanly without crashing daemon (ENOENT protection)
+      const claudeMissing = new ClaudeCliExecutorAdapter({ binaryPath: "/nonexistent/silan-missing-claude-bin" });
+      await assert.rejects(
+        () =>
+          claudeMissing.executeStep({
+            runId: "r_claude_enoent",
+            spaceId: space.id,
+            compartmentId: space.compartmentId,
+            botId: bot.id,
+            provider: "anthropic",
+            modelId: "claude-sonnet-4-5",
+            staticSystemPrefix: "sys",
+            dynamicContext: "",
+            prompt: "Missing bin",
+            allowedTools: [],
+            capCeiling: baseCap,
+            mountedFolders: [],
+            maxCostUsd: 0.2,
+            signal: new AbortController().signal,
+          }),
+        /ClaudeCliSpawnFailed|ENOENT/,
+      );
     } finally {
       delete process.env.SILAN_AMBIENT_LEAK_TEST;
     }
@@ -1191,6 +1436,29 @@ test("C1-8: CLI `silan collab` (parseArgs) + `silan brief` calm summary & zero b
     assert.ok(briefRes.stdout.includes(runId));
     assert.ok(briefRes.stdout.includes("协作者协作"));
 
+    // Help subcommand prints COLLAB_USAGE cleanly (C1-B6)
+    const helpRes = await runCli(["collab", "--help"], { daemon });
+    assert.equal(helpRes.exitCode, 0);
+    assert.ok(helpRes.stdout.includes("silan collab start"));
+
+    // Homogeneous override boolean flag works end-to-end without MissingFlagValue (C1-B6)
+    const homoSetup = await setupSpaceAndBots(daemon, {
+      spaceName: "CliHomoSpace",
+      botA: { name: "HomoA", provider: "prov-alpha", model: "model-a1" },
+      botB: { name: "HomoB", provider: "prov-alpha", model: "model-a1" },
+    });
+    const homoStart = await runCli(
+      [
+        "collab", "start", homoSetup.space.id,
+        "--goal", "Homogeneous CLI verification",
+        "--agents", `${homoSetup.botA.handle},${homoSetup.botB.handle}`,
+        "--allow-homogeneous",
+      ],
+      { daemon },
+    );
+    assert.equal(homoStart.exitCode, 0, homoStart.stderr);
+    assert.equal(((homoStart.data as { run: { allowHomogeneousOverride: boolean } }).run).allowHomogeneousOverride, true);
+
     // Cancel via CLI
     const cancelRes = await runCli(["collab", "cancel", runId], { daemon });
     assert.equal(cancelRes.exitCode, 0);
@@ -1232,11 +1500,18 @@ test("C1-9: Legal Hold ShredPending hiding/410 + Physical Forget on BOTH tombsto
       title: "Secret Draft",
       author: "user",
       actorId: "human:owner",
-      markdown: "updated secret content",
+      markdown: "initial content",
     });
     noteIdRef = note.id;
+    daemon.noteStore.importMarkdownIntoNote(note.id, {
+      spaceId: space.id,
+      baseRevision: note.revision,
+      author: "user",
+      actorId: "human:owner",
+      markdown: "updated secret content round 1",
+    });
 
-    // Create collaboration run and commit 1 round by botA
+    // Create collaboration run and commit Round 1 by botA AND Round 2 by botB quoting BOT_CANARY (C1-B7!)
     const cRes = await apiJson(daemon.url, daemon.authToken, "POST", `/api/spaces/${space.id}/collaborations`, {
       goal: `Analyze ${SPACE_CANARY}`,
       participants: [{ botId: botA.id }, { botId: botB.id }],
@@ -1247,6 +1522,17 @@ test("C1-9: Legal Hold ShredPending hiding/410 + Physical Forget on BOTH tombsto
     const runId = (cRes.json.run as { id: string }).id;
     const s1 = await apiJson(daemon.url, daemon.authToken, "POST", `/api/collaborations/${runId}/step`, { botId: botA.id });
     assert.equal(s1.status, 200);
+    assert.equal((s1.json.round as { evidenceAccepted: boolean }).evidenceAccepted, true);
+    daemon.noteStore.importMarkdownIntoNote(note.id, {
+      spaceId: space.id,
+      baseRevision: 2,
+      author: "user",
+      actorId: "human:owner",
+      markdown: "updated secret content round 2",
+    });
+    const s2 = await apiJson(daemon.url, daemon.authToken, "POST", `/api/collaborations/${runId}/step`, { botId: botB.id });
+    assert.equal(s2.status, 200);
+    assert.equal((s2.json.round as { evidenceAccepted: boolean }).evidenceAccepted, true);
     // Put into paused_recoverable so we can verify /resume fails closed 410!
     daemon.store.getDatabase().prepare(`UPDATE collaboration_runs SET status = 'paused_recoverable' WHERE id = ?`).run(runId);
 
@@ -1309,18 +1595,29 @@ test("C1-9: Legal Hold ShredPending hiding/410 + Physical Forget on BOTH tombsto
     assert.equal((await apiJson(daemon.url, daemon.authToken, "POST", `/api/collaborations/${runId}/resume`, {})).status, 410);
 
     const daemonDbPath = path.join(dir, "daemon.sqlite");
-    const dbBytesAfterBotShred = fs.readFileSync(daemonDbPath);
-    assert.equal(dbBytesAfterBotShred.includes(Buffer.from(BOT_CANARY, "utf8")), false, "0 plaintext bytes of forgotten Agent prose may remain in daemon.sqlite");
-    // Verify botId was pruned from run_basis_json and consensus_summary was scrubbed to NULL
+    for (const suffix of ["", "-wal", "-shm"]) {
+      const f = `${daemonDbPath}${suffix}`;
+      if (fs.existsSync(f)) {
+        assert.equal(
+          fs.readFileSync(f).includes(Buffer.from(BOT_CANARY, "utf8")),
+          false,
+          `0 plaintext bytes of forgotten Agent prose (including peer-quoted Round 2) may remain in ${path.basename(f)}`,
+        );
+      }
+    }
+    // Verify botId was pruned from run_basis_json, goal/consensus_summary scrubbed, and ALL rounds deleted
     const roDb = new DatabaseSync(daemonDbPath, { readOnly: true });
     try {
-      const runRow = roDb.prepare(`SELECT consensus_summary, disagreements_json, run_basis_json FROM collaboration_runs WHERE id = ?`).get(runId) as
-        | { consensus_summary: string | null; disagreements_json: string; run_basis_json: string }
+      const runRow = roDb.prepare(`SELECT goal, consensus_summary, disagreements_json, run_basis_json FROM collaboration_runs WHERE id = ?`).get(runId) as
+        | { goal: string; consensus_summary: string | null; disagreements_json: string; run_basis_json: string }
         | undefined;
       assert.ok(runRow);
+      assert.equal(runRow.goal, "[shredded]");
       assert.equal(runRow.consensus_summary, null);
       assert.equal(runRow.disagreements_json, "[]");
       assert.equal(runRow.run_basis_json.includes(botA.id), false, "Forgotten botId must be pruned from run_basis_json");
+      const remainingRounds = roDb.prepare(`SELECT id FROM collaboration_rounds WHERE run_id = ?`).all(runId);
+      assert.equal(remainingRounds.length, 0, "ALL rounds of tombstoned run must be purged on Bot Forget");
       const evRows = roDb.prepare(`SELECT cursor FROM daemon_events WHERE entity_id = ?`).all(runId);
       assert.equal(evRows.length, 0, "Run-level daemon_events for touchedRunIds must be scrubbed on Bot Forget");
     } finally {
@@ -1337,5 +1634,444 @@ test("C1-9: Legal Hold ShredPending hiding/410 + Physical Forget on BOTH tombsto
   } finally {
     await daemon.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("C1-10: Red-Team R1 Security Closures (QA-2, C1-B1, C1-B5, C1-NB2, C1-NB3, C1-NB4, C1-NB5)", async () => {
+  const dir = makeTempDir("silan-c1-r1-");
+  const mountA = makeTempDir("silan-c1-r1-mountA-");
+  fs.writeFileSync(path.join(mountA, "report.txt"), "revenue=100\nunvaulted=sk-proj-UNVAULTEDFILEKEY1234567890ABCDEFGH\n");
+
+  const leasedApiKeys: Array<string | undefined> = [];
+  let nextHeavyResponse: (req: ExecutorStepRequest) => Promise<{
+    payload: Record<string, unknown>;
+    transcripts?: Array<{ toolName: string; status: "ok" | "error" | "blocked"; outputSha256: string; excerpt: string }>;
+    costUsd?: number;
+  }> = async () => ({ payload: { summary: "ok", claims: [], evidence: [] } });
+
+  const heavyExecutor: ExecutorPort = {
+    capabilities: {
+      harness: "codex",
+      supportsStreaming: true,
+      supportsResume: false,
+      supportsToolCalls: true,
+      supportsStructuredOutput: true,
+      requiresExternalBinary: false,
+    },
+    isAvailable: async () => ({ available: true }),
+    executeStep: async (req) => {
+      leasedApiKeys.push(req.apiKey);
+      const out = await nextHeavyResponse(req);
+      return {
+        text: JSON.stringify(out.payload),
+        structuredPayload: out.payload,
+        toolTranscripts: out.transcripts ?? [],
+        usage: { inputTokens: 120, outputTokens: 80, costUsd: out.costUsd ?? 0.045 },
+        harness: "codex",
+        provider: req.provider,
+        modelId: req.modelId,
+      };
+    },
+  };
+
+  // Use a space-scoped authenticator alongside unrestricted human token for C1-NB4
+  const HUMAN_TOK = "tok-human-unrestricted-r1";
+  const SPACE_B_TOKEN = "tok-space-b-scoped-only";
+  let spaceBIdRef = "";
+  const daemon = await createDaemon({
+    dataDir: dir,
+    port: 0,
+    extraExecutors: [heavyExecutor],
+    authenticator: (req) => {
+      const b = req.authorization?.replace(/^Bearer\s+/i, "").trim();
+      if (b === HUMAN_TOK) return { ok: true, principal: "human:root", isHuman: true };
+      if (b === SPACE_B_TOKEN && spaceBIdRef) {
+        return { ok: true, principal: "human:space-b", isHuman: true, spaceId: spaceBIdRef };
+      }
+      return { ok: false, reason: "InvalidToken" };
+    },
+  });
+  const humanToken = HUMAN_TOK;
+
+  try {
+    const a = await setupSpaceAndBots(daemon, {
+      spaceName: "SpaceAlpha",
+      token: humanToken,
+      mountedFolders: [mountA],
+      botA: {
+        name: "HeavyA",
+        provider: "openai",
+        model: "gpt-5.4",
+        harness: "codex",
+        capPreset: { allowBrowser: true, allowExternalEgress: true, allowFileWrite: true, maxSpendUsdPerTurn: 0.5 },
+      },
+      botB: {
+        name: "HeavyB",
+        provider: "anthropic",
+        model: "claude-sonnet-4-5",
+        harness: "codex",
+        capPreset: { allowBrowser: true, allowExternalEgress: true, allowFileWrite: true, maxSpendUsdPerTurn: 0.5 },
+      },
+    });
+    const b = await setupSpaceAndBots(daemon, { spaceName: "SpaceBeta", token: humanToken });
+    spaceBIdRef = b.space.id;
+
+    // Store real provider API key in CredentialVault to prove C1-B5 lease into heavyExecutor
+    const VAULT_OPENAI_KEY = "sk-proj-VAULTEDOPENAIKEY1234567890ABCDEFGH";
+    const secRes = await apiJson(daemon.url, humanToken, "POST", "/api/secrets", {
+      name: "OPENAI_API_KEY",
+      value: VAULT_OPENAI_KEY,
+      spaceId: a.space.id,
+    });
+    assert.equal(secRes.status, 201);
+
+    // Create a note in Space B (for QA-2 cross-space note_diff oracle check) and a note in Space A
+    const noteB = daemon.noteStore.createNote({
+      spaceId: b.space.id,
+      compartmentId: b.space.compartmentId,
+      title: "Space B Private Note",
+      author: "user",
+      actorId: "human:b",
+      markdown: "Secret Space B content",
+    });
+    daemon.noteStore.importMarkdownIntoNote(noteB.id, {
+      spaceId: b.space.id,
+      baseRevision: noteB.revision,
+      author: "user",
+      actorId: "human:b",
+      markdown: "Secret Space B content rev 2",
+    });
+    const noteA = daemon.noteStore.createNote({
+      spaceId: a.space.id,
+      compartmentId: a.space.compartmentId,
+      title: "Space A Note",
+      author: "user",
+      actorId: "human:a",
+      markdown: "Rev 1 content",
+    });
+
+    // --- C1-NB3: Duplicate client-supplied id -> 409 & unknown botId on /step -> 400 ---
+    const fixedIdRes = await apiJson(daemon.url, humanToken, "POST", `/api/spaces/${a.space.id}/collaborations`, {
+      id: "col_fixed_dup_1",
+      goal: "Test R1 security closures",
+      participants: [{ botId: a.botA.id }, { botId: a.botB.id }],
+      maxRounds: 12,
+      maxCostUsd: 2.0,
+    });
+    assert.equal(fixedIdRes.status, 201);
+    const dupIdRes = await apiJson(daemon.url, humanToken, "POST", `/api/spaces/${a.space.id}/collaborations`, {
+      id: "col_fixed_dup_1",
+      goal: "Duplicate ID must 409",
+      participants: [{ botId: a.botA.id }, { botId: a.botB.id }],
+    });
+    assert.equal(dupIdRes.status, 409);
+    assert.equal(dupIdRes.json.error, "CollaborationAlreadyExists");
+
+    const badBotStep = await apiJson(daemon.url, humanToken, "POST", "/api/collaborations/col_fixed_dup_1/step", {
+      botId: "bot_not_in_run",
+    });
+    assert.equal(badBotStep.status, 400);
+    assert.ok(String(badBotStep.json.error).includes("ParticipantNotInRun"));
+
+    // --- QA-2: Cross-space note_diff returns 200 unverifiable_ref (NEVER 500 or spaceId leak) ---
+    nextHeavyResponse = async () => ({
+      payload: {
+        summary: "Probing Space B note",
+        claims: ["Probe"],
+        evidence: [{ kind: "note_diff", noteId: noteB.id, sourceRef: `note:${noteB.id}`, preContent: "x" }],
+      },
+    });
+    const qa2Step = await apiJson(daemon.url, humanToken, "POST", "/api/collaborations/col_fixed_dup_1/step", {
+      botId: a.botA.id,
+    });
+    assert.equal(qa2Step.status, 200, "Cross-space note_diff must NEVER return 500");
+    assert.equal(JSON.stringify(qa2Step.json).includes(b.space.id), false, "Must NEVER leak Space B spaceId");
+    assert.equal((qa2Step.json.round as { evidenceAccepted: boolean }).evidenceAccepted, false);
+    assert.equal((qa2Step.json.round as { rejectionReason: string }).rejectionReason, "unverifiable_ref");
+
+    // --- C1-B5: Verify Vault apiKey WAS leased AND heavy executor spend recorded in GET /api/spend ---
+    assert.equal(leasedApiKeys[0], VAULT_OPENAI_KEY, "executeCollaborationStep must lease CredentialVault apiKey");
+    const spendAfterHeavy = await apiJson(daemon.url, humanToken, "GET", "/api/spend");
+    assert.equal(spendAfterHeavy.status, 200);
+    assert.ok(Number((spendAfterHeavy.json as { dailySpentUsd?: number }).dailySpentUsd ?? 0) >= 0.045, "Heavy executor spend must be recorded in /api/spend");
+
+    // --- C1-B1: Unspoofable evidence verification ---
+    // 1. Rev-1 unedited note_diff rejected; rev-2 accepted once, then varying preContent rejects as duplicate_evidence_hash!
+    nextHeavyResponse = async () => ({
+      payload: {
+        summary: "Trying rev-1 unedited note",
+        claims: ["Unedited"],
+        evidence: [{ kind: "note_diff", noteId: noteA.id, sourceRef: `note:${noteA.id}`, preContent: "fake" }],
+      },
+    });
+    const rev1Step = await apiJson(daemon.url, humanToken, "POST", "/api/collaborations/col_fixed_dup_1/step", { botId: a.botA.id });
+    assert.equal(rev1Step.status, 200);
+    assert.equal((rev1Step.json.round as { evidenceAccepted: boolean }).evidenceAccepted, false);
+    assert.equal((rev1Step.json.round as { rejectionReason: string }).rejectionReason, "unverifiable_ref");
+
+    // Start fresh run for clean evidence tests (previous stalled after 2 consecutive rejections)
+    const evRunRes = await apiJson(daemon.url, humanToken, "POST", `/api/spaces/${a.space.id}/collaborations`, {
+      goal: "Verify unspoofable server-side evidence",
+      participants: [{ botId: a.botA.id }, { botId: a.botB.id }],
+      maxRounds: 12,
+      maxCostUsd: 2.0,
+    });
+    assert.equal(evRunRes.status, 201);
+    const evRunId = (evRunRes.json.run as { id: string }).id;
+
+    // Edit noteA to rev 2
+    daemon.noteStore.importMarkdownIntoNote(noteA.id, {
+      spaceId: a.space.id,
+      baseRevision: noteA.revision,
+      author: "user",
+      actorId: "human:a",
+      markdown: "Rev 2 verified note content",
+    });
+    nextHeavyResponse = async () => ({
+      payload: {
+        summary: "Valid rev 2 note diff",
+        claims: ["Rev 2"],
+        evidence: [{ kind: "note_diff", noteId: noteA.id, sourceRef: `note:${noteA.id}`, preContent: "pre-A" }],
+      },
+    });
+    const nd1 = await apiJson(daemon.url, humanToken, "POST", `/api/collaborations/${evRunId}/step`, { botId: a.botA.id });
+    assert.equal((nd1.json.round as { evidenceAccepted: boolean }).evidenceAccepted, true);
+
+    // Varying preContent on UNCHANGED rev 2 note MUST produce identical verifiedContentHash -> duplicate_evidence_hash!
+    nextHeavyResponse = async () => ({
+      payload: {
+        summary: "Nonce spinning with different preContent",
+        claims: ["Spin"],
+        evidence: [{ kind: "note_diff", noteId: noteA.id, sourceRef: `note:${noteA.id}`, preContent: "pre-B-different", fromRevision: 0 }],
+      },
+    });
+    const nd2 = await apiJson(daemon.url, humanToken, "POST", `/api/collaborations/${evRunId}/step`, { botId: a.botB.id });
+    assert.equal((nd2.json.round as { evidenceAccepted: boolean }).evidenceAccepted, false);
+    assert.equal((nd2.json.round as { rejectionReason: string }).rejectionReason, "duplicate_evidence_hash");
+
+    // 2. file_diff: unvaulted sk-proj-... in report.txt is scrubbed (C1-B5), accepted once, then varying preContent rejects as duplicate_evidence_hash!
+    nextHeavyResponse = async () => ({
+      payload: {
+        summary: "File diff on report.txt",
+        claims: ["Revenue changed"],
+        evidence: [{ kind: "file_diff", sourceRef: "report.txt", preContent: "revenue=90\n", summary: "saw sk-proj-UNVAULTEDFILEKEY1234567890ABCDEFGH" }],
+      },
+    });
+    const fd1 = await apiJson(daemon.url, humanToken, "POST", `/api/collaborations/${evRunId}/step`, { botId: a.botA.id });
+    assert.equal((fd1.json.round as { evidenceAccepted: boolean }).evidenceAccepted, true);
+    assert.equal(JSON.stringify(fd1.json.round).includes("sk-proj-UNVAULTEDFILEKEY"), false, "Unvaulted key pattern must be scrubbed before persisting");
+
+    nextHeavyResponse = async () => ({
+      payload: {
+        summary: "Varying preContent on untouched file",
+        claims: ["Spin file"],
+        evidence: [{ kind: "file_diff", sourceRef: "report.txt", preContent: "revenue=50-different\n" }],
+      },
+    });
+    const fd2 = await apiJson(daemon.url, humanToken, "POST", `/api/collaborations/${evRunId}/step`, { botId: a.botB.id });
+    assert.equal((fd2.json.round as { evidenceAccepted: boolean }).evidenceAccepted, false);
+    assert.equal((fd2.json.round as { rejectionReason: string }).rejectionReason, "duplicate_evidence_hash");
+
+    // 3. tool_output: spoofed without real transcript rejected; real ok transcript accepted & sourceRef canonicalized!
+    nextHeavyResponse = async () => ({
+      payload: {
+        summary: "Forged tool output",
+        claims: ["Fake tool"],
+        evidence: [{ kind: "tool_output", sourceRef: "tool:fake", outputText: "fabricated" }],
+      },
+      transcripts: [],
+    });
+    const toBad = await apiJson(daemon.url, humanToken, "POST", `/api/collaborations/${evRunId}/step`, { botId: a.botA.id });
+    assert.equal((toBad.json.round as { evidenceAccepted: boolean }).evidenceAccepted, false);
+    assert.equal((toBad.json.round as { rejectionReason: string }).rejectionReason, "unverifiable_ref");
+
+    const evRun2Res = await apiJson(daemon.url, humanToken, "POST", `/api/spaces/${a.space.id}/collaborations`, {
+      goal: "Verify tool_output, browser_capture, and memory counterexample",
+      participants: [{ botId: a.botA.id }, { botId: a.botB.id }],
+      maxRounds: 12,
+      maxCostUsd: 2.0,
+    });
+    const evRun2Id = (evRun2Res.json.run as { id: string }).id;
+
+    const realToolSha = "1".repeat(64);
+    nextHeavyResponse = async () => ({
+      payload: {
+        summary: "Real tool output",
+        claims: ["Tool ran"],
+        evidence: [{ kind: "tool_output", sourceRef: "forged-source-ref", toolName: "fetch_price" }],
+      },
+      transcripts: [{ toolName: "fetch_price", status: "ok", outputSha256: realToolSha, excerpt: "price=42" }],
+    });
+    const toOk = await apiJson(daemon.url, humanToken, "POST", `/api/collaborations/${evRun2Id}/step`, { botId: a.botA.id });
+    assert.equal((toOk.json.round as { evidenceAccepted: boolean }).evidenceAccepted, true);
+    const toEv = (toOk.json.round as { evidenceBundle: Array<{ sourceRef: string; verifiedContentHash: string }> }).evidenceBundle[0];
+    assert.equal(toEv.sourceRef, "tool:fetch_price", "tool_output sourceRef must be canonicalized");
+    assert.equal(toEv.verifiedContentHash, realToolSha);
+
+    // 4. browser_capture: raw 64-hex hash rejected; server-stored encrypted evidence artifact accepted!
+    nextHeavyResponse = async () => ({
+      payload: {
+        summary: "Fabricated browser capture",
+        claims: ["Fake screenshot"],
+        evidence: [{ kind: "browser_capture", sourceRef: "https://example.com", screenshotSha256: "a".repeat(64), verifiedContentHash: "b".repeat(64) }],
+      },
+    });
+    const bcBad = await apiJson(daemon.url, humanToken, "POST", `/api/collaborations/${evRun2Id}/step`, { botId: a.botB.id });
+    assert.equal((bcBad.json.round as { evidenceAccepted: boolean }).evidenceAccepted, false);
+    assert.equal((bcBad.json.round as { rejectionReason: string }).rejectionReason, "unverifiable_ref");
+
+    const serverShotSha = "d".repeat(64);
+    const serverContentSha = "e".repeat(64);
+    daemon.envelopeStore.saveCompartmentArtifact(a.space.compartmentId, "evidence", "cap_srv_1", {
+      sourceRef: "https://verified.example/page",
+      screenshotSha256: serverShotSha,
+      verifiedContentHash: serverContentSha,
+      capturedAtMs: Date.now(),
+      summary: "Verified server capture",
+    });
+    nextHeavyResponse = async () => ({
+      payload: {
+        summary: "Server-backed browser capture",
+        claims: ["Real screenshot"],
+        evidence: [{ kind: "browser_capture", sourceRef: "ignored", artifactRef: "cap_srv_1" }],
+      },
+    });
+    const bcOk = await apiJson(daemon.url, humanToken, "POST", `/api/collaborations/${evRun2Id}/step`, { botId: a.botA.id });
+    assert.equal((bcOk.json.round as { evidenceAccepted: boolean }).evidenceAccepted, true);
+    const bcEv = (bcOk.json.round as { evidenceBundle: Array<{ verifiedContentHash: string; screenshotSha256: string }> }).evidenceBundle[0];
+    assert.equal(bcEv.verifiedContentHash, serverContentSha);
+    assert.equal(bcEv.screenshotSha256, serverShotSha);
+
+    // 5. falsifiable_counterexample (memory): suppressed / conversation memories blocked, active space memory allowed!
+    const memSpace = daemon.memoryStore.upsertEntry({
+      compartmentId: a.space.compartmentId,
+      scope: "space",
+      spaceId: a.space.id,
+      layer: "L1",
+      title: "Verified Margin Floor",
+      content: "Minimum margin is 65 percent",
+      evidenceQuote: "margin 65 percent",
+      provenance: "verified",
+      confidence: 0.9,
+    });
+    const memSuppressed = daemon.memoryStore.upsertEntry({
+      compartmentId: a.space.compartmentId,
+      scope: "space",
+      spaceId: a.space.id,
+      layer: "L1",
+      title: "Suppressed Secret Topic",
+      content: "TOP_SECRET_SUPPRESSED_PHRASE",
+      evidenceQuote: "TOP_SECRET_SUPPRESSED_PHRASE",
+      provenance: "inferred",
+      confidence: 0.8,
+    });
+    daemon.memoryStore.addSuppression({
+      compartmentId: a.space.compartmentId,
+      scope: "space",
+      spaceId: a.space.id,
+      topicPattern: "TOP_SECRET_SUPPRESSED_PHRASE",
+      reason: "User suppressed",
+      createdBy: "human:a",
+      blockAllProvenance: true,
+    });
+    nextHeavyResponse = async () => ({
+      payload: {
+        summary: "Probing suppressed memory",
+        claims: ["Probe"],
+        evidence: [{ kind: "falsifiable_counterexample", sourceRef: `memory:${memSuppressed.id}`, entityKind: "memory", entityId: memSuppressed.id, quote: "TOP_SECRET_SUPPRESSED_PHRASE" }],
+      },
+    });
+    const memBad = await apiJson(daemon.url, humanToken, "POST", `/api/collaborations/${evRun2Id}/step`, { botId: a.botB.id });
+    assert.equal((memBad.json.round as { evidenceAccepted: boolean }).evidenceAccepted, false);
+    assert.equal((memBad.json.round as { rejectionReason: string }).rejectionReason, "unverifiable_ref");
+
+    nextHeavyResponse = async () => ({
+      payload: {
+        summary: "Valid space memory counterexample",
+        claims: ["Margin floor"],
+        evidence: [{ kind: "falsifiable_counterexample", sourceRef: `memory:${memSpace.id}`, entityKind: "memory", entityId: memSpace.id, quote: "65 percent" }],
+      },
+    });
+    const memOk = await apiJson(daemon.url, humanToken, "POST", `/api/collaborations/${evRun2Id}/step`, { botId: a.botA.id });
+    assert.equal((memOk.json.round as { evidenceAccepted: boolean }).evidenceAccepted, true);
+
+    // --- C1-NB4: Cross-space scoped token (403) across list/get/step/run/resume/cancel, cmp_isolated_* (403), archived Space/Bot (409) ---
+    assert.equal((await apiJson(daemon.url, SPACE_B_TOKEN, "GET", `/api/spaces/${a.space.id}/collaborations`)).status, 403);
+    assert.equal((await apiJson(daemon.url, SPACE_B_TOKEN, "POST", `/api/spaces/${a.space.id}/collaborations`, { goal: "x", participants: [{ botId: a.botA.id }, { botId: a.botB.id }] })).status, 403);
+    assert.equal((await apiJson(daemon.url, SPACE_B_TOKEN, "GET", `/api/collaborations/${evRun2Id}`)).status, 403);
+    assert.equal((await apiJson(daemon.url, SPACE_B_TOKEN, "POST", `/api/collaborations/${evRun2Id}/step`, {})).status, 403);
+    assert.equal((await apiJson(daemon.url, SPACE_B_TOKEN, "POST", `/api/collaborations/${evRun2Id}/run`, {})).status, 403);
+    assert.equal((await apiJson(daemon.url, SPACE_B_TOKEN, "POST", `/api/collaborations/${evRun2Id}/resume`, {})).status, 403);
+    assert.equal((await apiJson(daemon.url, SPACE_B_TOKEN, "POST", `/api/collaborations/${evRun2Id}/cancel`, {})).status, 403);
+
+    // Reserved cmp_isolated_* compartment Space -> 403
+    const isoSpCreate = await apiJson(daemon.url, humanToken, "POST", "/api/spaces", { name: "IsoSpace" });
+    assert.equal(isoSpCreate.status, 201);
+    const isoSpId = (isoSpCreate.json.space as { id: string }).id;
+    daemon.store.getDatabase().prepare(`UPDATE spaces SET compartment_id = 'cmp_isolated_test1' WHERE id = ?`).run(isoSpId);
+    const isoRes = await apiJson(daemon.url, humanToken, "POST", `/api/spaces/${isoSpId}/collaborations`, {
+      goal: "Forbidden isolated compartment",
+      participants: [{ botId: a.botA.id }, { botId: a.botB.id }],
+    });
+    assert.equal(isoRes.status, 403);
+
+    // --- C1-NB2: Mid-run SpaceBot mute immediately aborts in-flight collaboration ---
+    let muteAbortSeen = false;
+    let signalMuteStarted!: () => void;
+    const muteStarted = new Promise<void>((r) => { signalMuteStarted = r; });
+    nextHeavyResponse = async (req) => {
+      signalMuteStarted();
+      await new Promise<void>((resolve) => {
+        if (req.signal.aborted) { muteAbortSeen = true; resolve(); return; }
+        req.signal.addEventListener("abort", () => { muteAbortSeen = true; resolve(); }, { once: true });
+        setTimeout(resolve, 4000);
+      });
+      throw new Error("AbortedByMute");
+    };
+    const muteRunPromise = apiJson(daemon.url, humanToken, "POST", `/api/collaborations/${evRun2Id}/step`, { botId: a.botA.id });
+    await muteStarted;
+    const muteRes = await apiJson(daemon.url, humanToken, "PATCH", `/api/spaces/${a.space.id}/bots/${a.botA.id}`, { status: "muted" });
+    assert.equal(muteRes.status, 200);
+    const muteStepOut = await muteRunPromise;
+    assert.equal(muteAbortSeen, true, "SpaceBot mute must immediately abort in-flight collaboration");
+    assert.equal(muteStepOut.status, 409);
+
+    // Archived Bot & Archived Space creation guards (409)
+    const archBotRes = await apiJson(daemon.url, humanToken, "POST", `/api/bots/${b.botA.id}/archive`, {});
+    assert.equal(archBotRes.status, 200);
+    const createArchBot = await apiJson(daemon.url, humanToken, "POST", `/api/spaces/${b.space.id}/collaborations`, {
+      goal: "Archived bot blocked",
+      participants: [{ botId: b.botA.id }, { botId: b.botB.id }],
+    });
+    assert.equal(createArchBot.status, 409);
+
+    const archSpRes = await apiJson(daemon.url, humanToken, "POST", `/api/spaces/${b.space.id}/archive`, {});
+    assert.equal(archSpRes.status, 200);
+    const createArchSp = await apiJson(daemon.url, humanToken, "POST", `/api/spaces/${b.space.id}/collaborations`, {
+      goal: "Archived space blocked",
+      participants: [{ botId: b.botA.id }, { botId: b.botB.id }],
+    });
+    assert.equal(createArchSp.status, 409);
+
+    // --- C1-NB5: assertArtifactsDirIntegrity checks effects/sessions/evidence subdirs & decryptFromFile validates salt/iv/tag lengths ---
+    const badSubCmp = "cmp_nb5_symlink";
+    const badSubRoot = path.join(dir, "artifacts", badSubCmp);
+    fs.mkdirSync(badSubRoot, { recursive: true });
+    fs.symlinkSync(mountA, path.join(badSubRoot, "evidence"));
+    assert.throws(() => assertArtifactsDirIntegrity(dir, badSubCmp), /InsecureArtifactsDir/);
+    fs.unlinkSync(path.join(badSubRoot, "evidence"));
+
+    const savedPath = daemon.envelopeStore.saveCompartmentArtifact(a.space.compartmentId, "evidence", "bad_len_test", { ok: true });
+    const parsedEnv = JSON.parse(fs.readFileSync(savedPath, "utf8")) as Record<string, unknown>;
+    parsedEnv.ivHex = "aabb"; // truncated iv (< 12 bytes)
+    fs.writeFileSync(savedPath, JSON.stringify(parsedEnv), { mode: 0o600 });
+    assert.throws(
+      () => daemon.envelopeStore.loadCompartmentArtifact(a.space.compartmentId, "evidence", "bad_len_test"),
+      /CorruptArtifactEnvelope/,
+    );
+  } finally {
+    await daemon.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(mountA, { recursive: true, force: true });
   }
 });

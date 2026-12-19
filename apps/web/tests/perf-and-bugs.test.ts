@@ -39,7 +39,7 @@ const { resolveMemoryJumpTarget } = await import("../src/hooks/storeDefaults.ts"
 const { SilanDaemonClient } = await import("../src/api/silanClient.ts");
 const { MAIN_BRAIN_BOT } = await import("../src/types/domain.ts");
 
-test("B-1: Exhaustive table-driven check across ALL 70 backend DAEMON_EVENT_TYPES + payload variants", () => {
+test("B-1: Exhaustive table-driven check across ALL 79 backend DAEMON_EVENT_TYPES + payload variants", () => {
   const expectedByType: Record<string, string[]> = {
     "daemon.started": [],
     "secret.scan_blocked": [],
@@ -51,6 +51,15 @@ test("B-1: Exhaustive table-driven check across ALL 70 backend DAEMON_EVENT_TYPE
     "isolated_run.executed": ["spend"],
     "isolated_run.revealed": ["spend"],
     "isolated_run.shredded": ["spend"],
+    "collaboration.created": [],
+    "collaboration.round_completed": ["spend"],
+    "collaboration.evidence_rejected": ["spend"],
+    "collaboration.paused_recoverable": [],
+    "collaboration.resumed": [],
+    "collaboration.stalled": [],
+    "collaboration.completed": ["spend"],
+    "collaboration.revoked": [],
+    "collaboration.cancelled": [],
     "memory.upserted": ["memories"],
     "memory.suppressed": ["memories"],
     "memory.consolidated": ["memories"],

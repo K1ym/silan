@@ -138,6 +138,7 @@ export const CollaborationEvidenceHintSchema = z
     outputText: z.string().max(100_000).optional(),
     screenshotSha256: Sha256HexSchema.optional(),
     capturedAtMs: NonNegativeEpochMsSchema.optional(),
+    artifactRef: z.string().trim().min(1).max(256).optional(),
     verifiedContentHash: Sha256HexSchema.optional(),
   })
   .strict();

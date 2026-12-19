@@ -23,8 +23,9 @@ import {
   validateRunBasis,
   type RunBasisSnapshot,
 } from "./runtime-basis.ts";
+import { buildTurnRedactor, resolveProviderApiKey, scrubSecretPatterns } from "./runtime-tools.ts";
 import type { CollaborationRunBundle } from "./store-collaborations.ts";
-import type { DaemonRouterDeps } from "./types.ts";
+import type { DaemonAuthContext, DaemonRouterDeps } from "./types.ts";
 
 export function computeRoundIdempotencyKey(
   runId: string,
@@ -139,11 +140,16 @@ export function checkResumeBudgetAndRounds(
 function chooseParticipantAndPosition(
   bundle: CollaborationRunBundle,
   body: CollaborationStepBody,
-): { participant: CollaborationParticipant; position: CollaborationPosition } {
+): { participant: CollaborationParticipant; position: CollaborationPosition } | null {
   const nextIdx = bundle.run.currentRound;
-  const participant =
-    (body.botId ? bundle.participants.find((p) => p.botId === body.botId) : undefined) ??
-    bundle.participants[nextIdx % bundle.participants.length];
+  let participant: CollaborationParticipant | undefined;
+  if (body.botId) {
+    participant = bundle.participants.find((p) => p.botId === body.botId);
+    if (!participant) return null;
+  } else {
+    participant = bundle.participants[nextIdx % bundle.participants.length];
+  }
+  if (!participant) return null;
 
   const acceptedCount = bundle.rounds.filter((r) => r.evidenceAccepted).length;
   let position: CollaborationPosition = body.position ?? "propose";
@@ -183,11 +189,12 @@ export type StepCollaborationOutcome =
  */
 export async function executeCollaborationStep(params: {
   deps: DaemonRouterDeps;
+  auth: DaemonAuthContext;
   runId: string;
   body: CollaborationStepBody;
   onEvent?: (ev: ExecutorEvent) => void;
 }): Promise<StepCollaborationOutcome> {
-  const { deps, runId, body, onEvent } = params;
+  const { deps, auth, runId, body, onEvent } = params;
   if (deps.activeCollaborationLocks.has(runId)) {
     return { ok: false, status: 409, body: { error: "CollaborationStepInFlight" } };
   }
@@ -245,7 +252,11 @@ export async function executeCollaborationStep(params: {
   const space = deps.store.getSpace(bundle.run.spaceId);
   if (!space) return { ok: false, status: 404, body: { error: "SpaceNotFound" } };
 
-  const { participant, position } = chooseParticipantAndPosition(bundle, body);
+  const chosen = chooseParticipantAndPosition(bundle, body);
+  if (!chosen) {
+    return { ok: false, status: 400, body: { error: `ParticipantNotInRun: '${body.botId ?? ""}'` } };
+  }
+  const { participant, position } = chosen;
   const bot = deps.store.bots.getBot(participant.botId);
   if (!bot) return { ok: false, status: 410, body: { error: "CompartmentShredded" } };
 
@@ -268,6 +279,7 @@ export async function executeCollaborationStep(params: {
     controller: abortController,
   });
 
+  let turnRedactor: ReturnType<typeof buildTurnRedactor> | null = null;
   try {
     if (bundle.run.status === "planned") {
       deps.store.collaborations.transitionStatus({
@@ -278,7 +290,10 @@ export async function executeCollaborationStep(params: {
       });
     }
 
-    const redact = (s: string) => (deps.redactor.size() > 0 ? deps.redactor.redactText(s) : s);
+    const apiKey = await resolveProviderApiKey(deps, participant.provider, space.id, auth);
+    turnRedactor = buildTurnRedactor(deps.getRedactorForAuth(auth), apiKey);
+    const activeRedactor = turnRedactor;
+    const redact = (s: string) => scrubSecretPatterns(activeRedactor.redactText(s));
     const acceptedRounds = bundle.rounds.filter((r) => r.evidenceAccepted);
     const roleMap = new Map(bundle.participants.map((p) => [p.botId, p.roleLabel]));
     const { dynamicContext } = buildCollaborationPromptContext({
@@ -328,6 +343,7 @@ export async function executeCollaborationStep(params: {
       capCeiling: participant.capCeiling,
       mountedFolders: space.mountedFolders,
       maxCostUsd: clampedCostUsd,
+      ...(apiKey ? { apiKey } : {}),
       onEvent,
       signal: abortController.signal,
     });
@@ -358,6 +374,7 @@ export async function executeCollaborationStep(params: {
       deps,
       space,
       capCeiling: participant.capCeiling,
+      participantBotIds: bundle.participants.map((p) => p.botId),
       structuredPayload: stepResult.structuredPayload,
       evidenceHints: body.evidenceHints,
       toolTranscripts: stepResult.toolTranscripts,
@@ -390,7 +407,8 @@ export async function executeCollaborationStep(params: {
           ? summaryText
           : undefined;
 
-    const nextSpent = Number((bundle.run.spentUsd + stepResult.usage.costUsd).toFixed(6));
+    const committedCostUsd = Math.min(clampedCostUsd, stepResult.usage.costUsd);
+    const nextSpent = Number((bundle.run.spentUsd + committedCostUsd).toFixed(6));
     let nextStatus: CollaborationRun["status"] = "running";
     if (gate.suggestedStatus) nextStatus = gate.suggestedStatus;
     else if (nextSpent >= bundle.run.maxCostUsd) nextStatus = "budget_exhausted";
@@ -426,7 +444,7 @@ export async function executeCollaborationStep(params: {
       evidenceDigestSha256: gate.bundleDigest,
       evidenceAccepted: gate.evidenceAccepted,
       rejectionReason: gate.rejectionReason,
-      costUsd: Math.min(clampedCostUsd, stepResult.usage.costUsd),
+      costUsd: committedCostUsd,
       authorityEpoch: deps.kernel.getAuthorityEpoch(),
       nextConsecutiveRejections: gate.nextConsecutiveRejections,
       nextStatus,
@@ -456,6 +474,33 @@ export async function executeCollaborationStep(params: {
       return { ok: false, status: 409, body: { error: commitRes.code, reason: commitRes.reason } };
     }
 
+    if (
+      stepResult.harness !== "model" &&
+      (committedCostUsd > 0 || stepResult.usage.inputTokens > 0 || stepResult.usage.outputTokens > 0)
+    ) {
+      const totalIn = Math.max(0, Math.round(stepResult.usage.inputTokens));
+      const cacheRead = Math.max(0, Math.round(stepResult.usage.cacheReadTokens ?? 0));
+      deps.store.recordSpend(
+        {
+          id: `spd_col_${commitRes.round.id}`,
+          taskId: `collab:${runId}`,
+          spaceId: space.id,
+          provider: participant.provider,
+          model: participant.modelId,
+          inputTokens: totalIn,
+          outputTokens: Math.max(0, Math.round(stepResult.usage.outputTokens)),
+          cacheReadTokens: cacheRead,
+          cacheWriteTokens: Math.max(0, Math.round(stepResult.usage.cacheWriteTokens ?? 0)),
+          costUsd: committedCostUsd,
+          cachedRatio: totalIn > 0 ? Math.min(1, cacheRead / totalIn) : 0,
+          turnWeight: "heavyweight",
+          recordedAtMs: deps.nowMs(),
+        },
+        deps.kernel.getAuthorityEpoch(),
+        { enforceBudget: false },
+      );
+    }
+
     const refreshed = deps.store.collaborations.getRun(runId)!;
     return {
       ok: true,
@@ -479,9 +524,19 @@ export async function executeCollaborationStep(params: {
       });
       return { ok: false, status: 409, body: buildStaleRunBasisPayload(runBasis, check) };
     }
-    const msg = err instanceof Error ? err.message : "CollaborationStepFailed";
-    return { ok: false, status: msg.includes("PreSendSecretBlocked") ? 400 : 500, body: { error: msg } };
+    const rawMsg = err instanceof Error ? err.message : "CollaborationStepFailed";
+    if (rawMsg.includes("PreSendSecretBlocked")) {
+      return { ok: false, status: 400, body: { error: scrubSecretPatterns(rawMsg) } };
+    }
+    const isBoundaryLeak =
+      err?.constructor?.name === "NoteBoundaryError" ||
+      /NoteBoundary|BoundaryViolation/i.test(rawMsg);
+    const safeMsg = isBoundaryLeak
+      ? "CollaborationStepFailed"
+      : scrubSecretPatterns(turnRedactor ? turnRedactor.redactText(rawMsg) : rawMsg);
+    return { ok: false, status: 500, body: { error: safeMsg } };
   } finally {
+    turnRedactor?.clear();
     deps.activeCollaborationLocks.delete(runId);
     deps.activeCollaborationAborts.delete(runId);
   }

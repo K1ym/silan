@@ -15,6 +15,7 @@ import {
   getMemoryLifecycleTargetMetaInDb,
   wakeBotInSpaceMemoriesInDb,
 } from "../../../packages/memory/src/index.ts";
+import { abortCollaborationsForTarget } from "./collaboration-bootstrap.ts";
 import {
   isReservedCompartmentId,
   isUnrestrictedHuman,
@@ -174,6 +175,7 @@ export function registerBotRoutes(app: Hono<{ Variables: DaemonVariables }>, dep
         parsed.data.archiveWeight,
       );
       const bot = deps.store.bots.archiveBot(existing.id, deps.kernel.getAuthorityEpoch(), parsed.data.reason);
+      abortCollaborationsForTarget(deps.activeCollaborationAborts, { botId: existing.id }, "BotArchived");
       return c.json({ bot, archivedMemories, archivedBotInSpaceCount });
     } catch (err) {
       if (err instanceof CompartmentShreddedError) return c.json({ error: err.message }, 410);
@@ -233,6 +235,7 @@ export function registerBotRoutes(app: Hono<{ Variables: DaemonVariables }>, dep
         archiveWeight: parsed.data.archiveWeight,
       });
       const space = deps.store.bots.archiveSpace(spaceId, deps.kernel.getAuthorityEpoch(), parsed.data.reason);
+      abortCollaborationsForTarget(deps.activeCollaborationAborts, { spaceId }, "SpaceArchived");
       return c.json({ space, archivedMemories });
     } catch (err) {
       if (err instanceof CompartmentShreddedError) return c.json({ error: err.message }, 410);
@@ -408,6 +411,9 @@ export function registerBotRoutes(app: Hono<{ Variables: DaemonVariables }>, dep
         { tightenOnly: !isUnrestrictedHuman(auth) },
       );
       if (!updated) return c.json({ error: "SpaceBotNotFound" }, 404);
+      if (updated.status === "muted") {
+        abortCollaborationsForTarget(deps.activeCollaborationAborts, { spaceId, botId: updated.botId }, "SpaceBotMuted");
+      }
       return c.json({ spaceBot: updated });
     } catch (err) {
       if (err instanceof CompartmentShreddedError) return c.json({ error: err.message }, 410);
@@ -423,8 +429,10 @@ export function registerBotRoutes(app: Hono<{ Variables: DaemonVariables }>, dep
     const spaceId = c.req.param("id");
     const check = resolveAuthorizedSpaceId(auth, spaceId);
     if (!check.ok) return c.json({ error: check.error }, check.status);
-    const detached = deps.store.bots.detachBotFromSpace(spaceId, c.req.param("botId"), deps.kernel.getAuthorityEpoch());
+    const botId = c.req.param("botId");
+    const detached = deps.store.bots.detachBotFromSpace(spaceId, botId, deps.kernel.getAuthorityEpoch());
     if (!detached) return c.json({ error: "SpaceBotNotFound" }, 404);
+    abortCollaborationsForTarget(deps.activeCollaborationAborts, { spaceId, botId }, "SpaceBotDetached");
     return c.json({ detached: true });
   });
 

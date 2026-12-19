@@ -158,6 +158,8 @@ export class CodexExecutorAdapter implements ExecutorPort {
         skipGitRepoCheck: true,
         sandboxMode: req.capCeiling.allowFileWrite ? "workspace-write" : "read-only",
         networkAccessEnabled: req.capCeiling.allowExternalEgress,
+        webSearchMode: req.capCeiling.allowExternalEgress ? "cached" : "disabled",
+        webSearchEnabled: req.capCeiling.allowExternalEgress,
         approvalPolicy: "never",
       };
       const thread =
@@ -215,6 +217,7 @@ export class CodexExecutorAdapter implements ExecutorPort {
         }
       }
 
+      if (req.signal.aborted) throw new Error("ExecutorAborted: codex aborted");
       threadId = threadId ?? thread.id ?? undefined;
       if (canPersistSession && threadId) {
         const files = collectSessionFiles(codexHome);

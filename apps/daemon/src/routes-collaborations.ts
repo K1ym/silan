@@ -136,25 +136,35 @@ export function registerCollaborationRoutes(
     }
 
     const runBasis = captureCollaborationRunBasis(deps, space.id, resolvedParticipants);
-    const created = deps.store.collaborations.createRun({
-      id: parsed.data.id,
-      spaceId: space.id,
-      compartmentId: space.compartmentId,
-      goal: parsed.data.goal,
-      recipeTag: parsed.data.recipeTag ?? null,
-      initiatorActor: deriveActorId(auth),
-      authorityEpoch: runBasis.authorityEpoch,
-      runBasisJson: JSON.stringify(runBasis),
-      requireHeterogeneous: parsed.data.requireHeterogeneous,
-      allowHomogeneousOverride: parsed.data.allowHomogeneousOverride,
-      maxRounds: parsed.data.maxRounds,
-      maxCostUsd: parsed.data.maxCostUsd,
-      participants: resolvedParticipants,
-    });
+    let created: ReturnType<typeof deps.store.collaborations.createRun>;
+    try {
+      created = deps.store.collaborations.createRun({
+        id: parsed.data.id,
+        spaceId: space.id,
+        compartmentId: space.compartmentId,
+        goal: parsed.data.goal,
+        recipeTag: parsed.data.recipeTag ?? null,
+        initiatorActor: deriveActorId(auth),
+        authorityEpoch: runBasis.authorityEpoch,
+        runBasisJson: JSON.stringify(runBasis),
+        requireHeterogeneous: parsed.data.requireHeterogeneous,
+        allowHomogeneousOverride: parsed.data.allowHomogeneousOverride,
+        maxRounds: parsed.data.maxRounds,
+        maxCostUsd: parsed.data.maxCostUsd,
+        participants: resolvedParticipants,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("UNIQUE")) {
+        return c.json({ error: "CollaborationAlreadyExists" }, 409);
+      }
+      throw err;
+    }
 
     if (parsed.data.autoStart) {
       const firstStep = await executeCollaborationStep({
         deps,
+        auth,
         runId: created.run.id,
         body: { synthesize: false },
       });
@@ -254,6 +264,7 @@ export function registerCollaborationRoutes(
     const events: unknown[] = [];
     const res = await executeCollaborationStep({
       deps,
+      auth,
       runId,
       body: parsed.data,
       onEvent: (ev) => events.push(ev),
@@ -288,6 +299,7 @@ export function registerCollaborationRoutes(
             if (!cur || (cur.run.status !== "planned" && cur.run.status !== "running")) break;
             const res = await executeCollaborationStep({
               deps,
+              auth,
               runId,
               body: { synthesize: false },
               onEvent: (ev) => send("executor", ev),

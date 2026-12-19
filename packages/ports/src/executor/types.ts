@@ -165,23 +165,71 @@ export function createIsolatedTempDir(prefix: string): { dir: string; cleanup: (
   };
 }
 
-export function killChildBounded(child: ChildProcess, graceMs = 1500): void {
-  if (child.exitCode !== null || child.killed) return;
-  try {
-    child.kill("SIGTERM");
-  } catch {
-    return;
+export function createIsolatedExecHome(prefix = "silan-exec-home-"): {
+  dir: string;
+  envVars: Record<string, string>;
+  cleanup: () => void;
+} {
+  const tmp = createIsolatedTempDir(prefix);
+  return {
+    dir: tmp.dir,
+    envVars: {
+      HOME: tmp.dir,
+      XDG_CONFIG_HOME: path.join(tmp.dir, "config"),
+      XDG_DATA_HOME: path.join(tmp.dir, "data"),
+      XDG_CACHE_HOME: path.join(tmp.dir, "cache"),
+    },
+    cleanup: tmp.cleanup,
+  };
+}
+
+function signalProcessGroupOrChild(child: ChildProcess, sig: NodeJS.Signals): void {
+  if (process.platform !== "win32" && typeof child.pid === "number" && child.pid > 0) {
+    try {
+      process.kill(-child.pid, sig);
+      return;
+    } catch {
+      // Fallback to direct child signal if not a process group leader
+    }
   }
+  try {
+    child.kill(sig);
+  } catch {
+    // ignore
+  }
+}
+
+export function killChildBounded(child: ChildProcess, graceMs = 1500): void {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  signalProcessGroupOrChild(child, "SIGTERM");
   const timer = setTimeout(() => {
-    if (child.exitCode === null) {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // ignore
-      }
+    if (child.exitCode === null && child.signalCode === null) {
+      signalProcessGroupOrChild(child, "SIGKILL");
     }
   }, graceMs);
   timer.unref?.();
+}
+
+export function killAndWaitChildBounded(child: ChildProcess, graceMs = 1500): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  killChildBounded(child, graceMs);
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guard);
+      child.off("close", done);
+      child.off("exit", done);
+      child.off("error", done);
+      resolve();
+    };
+    const guard = setTimeout(done, graceMs + 250);
+    guard.unref?.();
+    child.once("close", done);
+    child.once("exit", done);
+    child.once("error", done);
+  });
 }
 
 export function sha256Text(text: string): string {

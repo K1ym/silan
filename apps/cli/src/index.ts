@@ -147,7 +147,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
     });
 
     const cmd = parsed.positionals[0];
-    if (globalOpts.help || !cmd || cmd === "help") {
+    if (!cmd || cmd === "help" || (globalOpts.help && cmd !== "collab")) {
       const data = { help: HELP_TEXT };
       writeOut(globalOpts.json ? formatJson(data) : HELP_TEXT);
       return { exitCode: 0, stdout: stdoutBuf, stderr: stderrBuf, data };

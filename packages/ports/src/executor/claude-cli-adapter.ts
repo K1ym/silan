@@ -3,8 +3,8 @@ import fs from "node:fs";
 import readline from "node:readline";
 import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import {
-  assertOutboundPromptClean, buildWhitelistedEnv, emitRedactedExecutorEvent,
-  killChildBounded, parseStructuredPayload, prepareIsolatedCwd, redactExecutorText, sha256Text,
+  assertOutboundPromptClean, buildWhitelistedEnv, createIsolatedExecHome, emitRedactedExecutorEvent,
+  killAndWaitChildBounded, killChildBounded, parseStructuredPayload, prepareIsolatedCwd, redactExecutorText, sha256Text,
   type ExecutorCapabilities, type ExecutorPort, type ExecutorStepRequest, type ExecutorStepResult, type ExecutorToolTranscript,
 } from "./types.ts";
 
@@ -68,17 +68,27 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
 
     const startMs = this.nowMs();
     const isolatedCwd = prepareIsolatedCwd(req.mountedFolders);
+    const isolatedHome = createIsolatedExecHome("silan-exec-home-");
     const keyBuf = req.apiKey ? Buffer.from(req.apiKey, "utf8") : null;
     const args = buildClaudeCliArgs(Math.min(req.maxCostUsd, req.capCeiling.maxSpendUsdPerTurn), {
       modelId: req.modelId, mcpConfigPath: this.mcpConfigPath,
     });
-    const env = buildWhitelistedEnv({ HOME: isolatedCwd.cwd });
+    const env = buildWhitelistedEnv(isolatedHome.envVars);
     if (keyBuf) env.ANTHROPIC_API_KEY = keyBuf.toString("utf8");
 
     emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "status", state: "thinking" });
-    const child = spawn(this.binaryPath, args, { shell: false, cwd: isolatedCwd.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(this.binaryPath, args, {
+      shell: false, detached: process.platform !== "win32", cwd: isolatedCwd.cwd, env, stdio: ["pipe", "pipe", "pipe"],
+    });
     delete env.ANTHROPIC_API_KEY;
     if (keyBuf) zeroBuffer(keyBuf);
+
+    let spawnError: Error | null = null;
+    const exitPromise = new Promise<number | null>((resolve) => {
+      child.on("error", (err) => { spawnError = err; resolve(null); });
+      child.once("close", (code) => resolve(code));
+    });
+    child.stdin?.on("error", () => {});
 
     const onAbort = () => killChildBounded(child);
     req.signal.addEventListener("abort", onAbort, { once: true });
@@ -142,11 +152,8 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
         }
       }
 
-      const exitCode = await new Promise<number | null>((resolve, reject) => {
-        if (child.exitCode !== null) return resolve(child.exitCode);
-        child.once("error", reject);
-        child.once("close", (code) => resolve(code));
-      });
+      const exitCode = await exitPromise;
+      if (spawnError) throw new Error(`ClaudeCliSpawnFailed: ${(spawnError as Error).message}`);
       if (req.signal.aborted) throw new Error("ExecutorAborted: claude CLI aborted");
       if (exitCode !== 0) {
         const errPreview = redactExecutorText(stderrChunks.join(" ").trim(), this.redactor).slice(0, 300);
@@ -168,7 +175,8 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
       };
     } finally {
       req.signal.removeEventListener("abort", onAbort);
-      killChildBounded(child);
+      await killAndWaitChildBounded(child);
+      isolatedHome.cleanup();
       isolatedCwd.cleanup();
     }
   }
