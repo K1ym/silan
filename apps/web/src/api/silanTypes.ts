@@ -7,7 +7,6 @@ import type { SpaceCapabilities } from "../lib/v04Contracts.ts";
 import type { McpMemoryClient, S2ExecutionTrace } from "../lib/v05Contracts.ts";
 import type {
   CustomGatewayProbeSummary,
-  DaemonEffectSummary,
   DaemonModelTurnResult,
   TurnMemoryCitation,
 } from "./silanWebLiveTypes.ts";
@@ -421,6 +420,16 @@ export type SpendSummaryResponse = {
   budget: { dailyLimitUsd: number; perTaskLimitUsd: number };
 };
 
+export type PrivacyAuditEffectSummary = {
+  effectId: string;
+  state: string;
+  effectiveClass: string;
+  sinkId: string;
+  targetPath: string | null;
+  authorizeEpoch: number | null;
+  outcomeDetail: string | null;
+};
+
 export type PrivacyAuditResponse = {
   auditedAtMs: number;
   ring0ChainValid: boolean;
@@ -457,7 +466,7 @@ export type PrivacyAuditResponse = {
     latencyMs?: number | null;
   }[];
   spend: SpendSummaryResponse;
-  fileEffects?: DaemonEffectSummary[];
+  fileEffects?: PrivacyAuditEffectSummary[];
   pendingShredCompartments?: Record<string, unknown>[];
   compartments: {
     spaceId: string;

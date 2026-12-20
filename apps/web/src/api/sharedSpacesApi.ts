@@ -130,12 +130,12 @@ export function pullSharedSpaceSync(
   return requester.request("POST", `/api/shared-spaces/${enc(spaceId)}/sync/pull`, {});
 }
 
-/** Sends a BARE `E2eeEnvelopeV1` body (NOT `{ envelope }`), matching `routes-shared-spaces.ts:375-380`. */
+/** Sends a BARE `E2eeEnvelopeV1` body (NOT `{ envelope }`), matching `routes-shared-spaces.ts:375-380`. Throws `SilanApiError` on 4xx. */
 export function ingestSharedSpaceSync(
   spaceId: string,
   envelope: E2eeEnvelopeV1,
   requester: JsonRequester = silanClient,
-): Promise<SharedIngestResult> {
+): Promise<Extract<SharedIngestResult, { ok: true }>> {
   return requester.request("POST", `/api/shared-spaces/${enc(spaceId)}/sync/ingest`, envelope);
 }
 

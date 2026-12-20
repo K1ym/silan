@@ -24,7 +24,9 @@ module.registerHooks({
 const { QueryObserver } = await import("@tanstack/react-query");
 const { createSilanQueryClient } = await import("../src/lib/queryClient.ts");
 const { queryKeys } = await import("../src/lib/queryKeys.ts");
-const { SilanApiError } = await import("../src/api/silanTransport.ts");
+const { SilanApiError, SilanHttpBase } = await import("../src/api/silanTransport.ts");
+const { parseArgv, extractGlobalOptions } = await import("../../../apps/cli/src/argv.ts");
+const { DAEMON_EVENT_TYPES } = await import("../../../packages/contracts/src/runtime.ts");
 const { WELL_KNOWN_BOT_HARNESSES } = await import("../src/api/silanTypes.ts");
 const { SilanCoreClient } = await import("../src/api/silanClientCore.ts");
 const { mapDaemonSpace } = await import("../src/hooks/daemonMappers.ts");
@@ -650,13 +652,79 @@ test("WaveE4-Lane2 B10: Executable Zod parity across all 5 v0.5 contract pillars
       responseBytes: 512, latencyMs: 7,
     }],
     spend: { dailySpentUsd: 0, totalSpentUsd: 0, budget: { dailyLimitUsd: 10, perTaskLimitUsd: 2 } },
-    fileEffects: [], pendingShredCompartments: [], compartments: [], botCompartments: [],
+    fileEffects: [
+      { effectId: "eff_1", state: "Prepared", effectiveClass: "reversible", sinkId: "local_fs", targetPath: "/tmp/a.md", authorizeEpoch: null, outcomeDetail: null },
+      { effectId: "eff_2", state: "Confirmed", effectiveClass: "irreversible", sinkId: "shared_space:sh_1", targetPath: null, authorizeEpoch: 4, outcomeDetail: "ok" },
+    ],
+    pendingShredCompartments: [], compartments: [], botCompartments: [],
   };
   assert.equal(auditFixture.memoryAccessLog[0].id, 42);
   assert.equal(auditFixture.memoryAccessLog[0].toolName, "memory_search");
+  assert.equal(auditFixture.fileEffects?.[0].authorizeEpoch, null);
+  assert.equal(auditFixture.fileEffects?.[1].authorizeEpoch, 4);
+
+  const conflictFixture: SharedSpaceConflictDraftCard = {
+    noteId: "note_1", spaceId: "sh_1", expectedRevision: 3, actualRevision: 4,
+    localProposedMarkdown: "local edit", remoteCurrentMarkdown: "remote edit",
+    conflicts: [{ reason: "RevisionMismatch" }], createdAtMs: NOW,
+  };
+  sharedZod.SharedSpaceConflictDraftCardSchema.parse(conflictFixture);
+  botsZod.AttachSpaceBotInputSchema.parse({
+    botId: "bot_1", roleLabel: "核对", harnessOverride: "s2",
+    capCeiling: { allowedRights: ["ReadPlain"], allowFileWrite: false, allowBrowser: false, allowExternalEgress: false, maxSpendUsdPerTurn: 1, allowedFallbackProviders: ["anthropic"] },
+  });
 });
 
-test("WaveE4-Lane2 WS: all 20 v0.5 DAEMON_EVENT_TYPES route accurately (including playbook.v2_* non-swallow & version_published prefix)", () => {
+test("WaveE4-Lane2 Real-Fetch 409 Extractors & CLI Argv/Loopback Snippet Parity (NB-3 & NB-4)", async () => {
+  const origFetch = globalThis.fetch;
+  const mockResponses: Response[] = [
+    new Response(JSON.stringify({ status: "wake_rejected", fiberId: "fib_real", wakeState: "StaleEpoch", reason: "epoch_bumped" }), { status: 409, headers: { "content-type": "application/json" } }),
+    new Response(JSON.stringify({ error: "NoteRevisionConflict", conflictCard: { noteId: "n1", spaceId: "sh_1", expectedRevision: 2, actualRevision: 3, localProposedMarkdown: "a", remoteCurrentMarkdown: "b", conflicts: [], createdAtMs: NOW } }), { status: 409, headers: { "content-type": "application/json" } }),
+    new Response(JSON.stringify({ error: "PlaybookVersionConflict: baseVersion 1 is stale (latest v2)" }), { status: 409, headers: { "content-type": "application/json" } }),
+  ];
+  let idx = 0;
+  globalThis.fetch = (async () => mockResponses[idx++]!) as typeof fetch;
+  try {
+    const http = new SilanHttpBase({ baseUrl: "http://127.0.0.1:4731" }) as unknown as {
+      request<T>(method: string, reqPath: string, body?: unknown): Promise<T>;
+    };
+    await assert.rejects(() => s2Api.resumeS2Fiber("sp_1", "fib_real", { approved: true }, http), (err: unknown) => {
+      const w = s2Api.extractS2WakeRejected(err);
+      assert.deepEqual(w, { status: "wake_rejected", fiberId: "fib_real", wakeState: "StaleEpoch", reason: "epoch_bumped" });
+      return true;
+    });
+    await assert.rejects(() => sharedSpacesApi.editSharedSpaceNote("sh_1", "n1", { baseRevision: 2, content: "a" }, http), (err: unknown) => {
+      const c = sharedSpacesApi.extractSharedConflictCard(err);
+      assert.equal(c?.noteId, "n1");
+      assert.equal(c?.actualRevision, 3);
+      return true;
+    });
+    await assert.rejects(() => playbooksV2Api.approvePlaybookV2Proposal("sp_1", "pb_1", "prop_1", http), (err: unknown) => {
+      assert.equal(playbooksV2Api.isPlaybookVersionConflictError(err), true);
+      return true;
+    });
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // Validate generated CLI stdio args against real apps/cli/src/argv.ts & loopback normalization
+  const loopSnip = mcpMemoryApi.buildMcpMemoryConnectionSnippets({ origin: "http://127.0.0.1:4731/extra/path/", token: "slnmcp_tok_abc", clientName: "Claude Desktop" });
+  assert.equal(loopSnip.isLoopbackOrigin, true);
+  assert.equal(loopSnip.streamableHttpUrl, "http://127.0.0.1:4731/mcp/memory");
+  const parsedStdio = JSON.parse(loopSnip.stdioConfigJson) as { mcpServers: Record<string, { args: string[]; env: Record<string, string> }> };
+  const entry = parsedStdio.mcpServers[loopSnip.serverKey]!;
+  const parsedArgv = parseArgv(entry.args);
+  const globalOpts = extractGlobalOptions(parsedArgv, entry.env);
+  assert.deepEqual(parsedArgv.positionals, ["mcp-memory", "serve"]);
+  assert.equal(globalOpts.url, "http://127.0.0.1:4731");
+  assert.equal(entry.env.SILAN_MCP_MEMORY_TOKEN, "slnmcp_tok_abc");
+
+  const lanSnip = mcpMemoryApi.buildMcpMemoryConnectionSnippets({ origin: "http://10.144.144.1:4731", token: "slnmcp_tok_abc" });
+  assert.equal(lanSnip.isLoopbackOrigin, false);
+  assert.equal(lanSnip.streamableHttpUrl, "http://127.0.0.1:4731/mcp/memory");
+});
+
+test("WaveE4-Lane2 WS: lockstep 20 v0.5 DAEMON_EVENT_TYPES + real QueryClient prefix/slug/shred/coedit invalidations (B-2 & B-3)", () => {
   const cases: {
     type: string;
     spaceId: string | null;
@@ -668,9 +736,9 @@ test("WaveE4-Lane2 WS: all 20 v0.5 DAEMON_EVENT_TYPES route accurately (includin
     { type: "s2.fiber_suspended", spaceId: "sp-1", entityId: "fib-1", payload: { batchId: "b-1" }, mustInclude: [queryKeys.effects, queryKeys.workspaceBootstrap, queryKeys.spaceSnapshot("sp-1"), queryKeys.s2Batches("sp-1"), queryKeys.s2Batch("sp-1", "b-1")] },
     { type: "s2.fiber_resumed", spaceId: "sp-1", entityId: "fib-1", payload: { batchId: "b-1" }, mustInclude: [queryKeys.effects, queryKeys.s2Batches("sp-1"), queryKeys.s2Batch("sp-1", "b-1")] },
     // Batch Co-Edit (3)
-    { type: "batch_coedit.committed", spaceId: "sp-1", entityId: "b-2", payload: { batchId: "b-2" }, mustInclude: [queryKeys.spaceSnapshot("sp-1"), queryKeys.s2Batches("sp-1"), queryKeys.s2Batch("sp-1", "b-2")] },
+    { type: "batch_coedit.committed", spaceId: "sp-1", entityId: "b-2", payload: { batchId: "b-2", trustCellId: "tc-1" }, mustInclude: [queryKeys.spaceSnapshot("sp-1"), queryKeys.s2Batches("sp-1"), queryKeys.s2Batch("sp-1", "b-2"), queryKeys.trustCells("sp-1"), queryKeys.trustCellEvents("tc-1")] },
     { type: "batch_coedit.rolled_back", spaceId: "sp-1", entityId: "b-3", payload: {}, mustInclude: [queryKeys.spaceSnapshot("sp-1"), queryKeys.s2Batches("sp-1"), queryKeys.s2Batch("sp-1", "b-3")] },
-    { type: "batch_coedit.undone", spaceId: "sp-1", entityId: "b-4", payload: { batchId: "b-4" }, mustInclude: [queryKeys.spaceSnapshot("sp-1"), queryKeys.s2Batches("sp-1"), queryKeys.s2Batch("sp-1", "b-4"), queryKeys.trustCells("sp-1")] },
+    { type: "batch_coedit.undone", spaceId: "sp-1", entityId: "b-4", payload: { batchId: "b-4" }, mustInclude: [queryKeys.spaceSnapshot("sp-1"), queryKeys.s2Batches("sp-1"), queryKeys.s2Batch("sp-1", "b-4"), queryKeys.trustCells("sp-1"), ["trustCellEvents"]] },
     // Executor Failover (1)
     { type: "executor.failover", spaceId: "sp-1", payload: {}, mustInclude: [queryKeys.spend, queryKeys.spaceSnapshot("sp-1")] },
     // MCP Memory (4)
@@ -679,37 +747,29 @@ test("WaveE4-Lane2 WS: all 20 v0.5 DAEMON_EVENT_TYPES route accurately (includin
     { type: "mcp_memory.proposal_created", spaceId: "sp-1", entityId: "pr-1", payload: {}, mustInclude: [queryKeys.privacyAudit, queryKeys.memories, queryKeys.mcpMemoryProposals(), queryKeys.mcpMemoryProposals("sp-1")] },
     { type: "mcp_memory.proposal_resolved", spaceId: "sp-1", entityId: "pr-1", payload: {}, mustInclude: [queryKeys.privacyAudit, queryKeys.memories, queryKeys.mcpMemoryProposals(), queryKeys.mcpMemoryProposals("sp-1")] },
     // Playbooks V2 (4)
-    { type: "playbook.v2_created", spaceId: "sp-1", entityId: "pb-1", payload: { playbookId: "pb-1" }, mustInclude: [queryKeys.spaceSnapshot("sp-1"), queryKeys.playbooks, queryKeys.playbooksV2("sp-1"), queryKeys.playbookV2Detail("sp-1", "pb-1")] },
-    { type: "playbook.v2_run_completed", spaceId: "sp-1", entityId: "run-1", payload: { playbookId: "pb-1" }, mustInclude: [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories, queryKeys.spaceSnapshot("sp-1"), queryKeys.playbooks, queryKeys.playbooksV2("sp-1"), queryKeys.playbookV2Detail("sp-1", "pb-1"), queryKeys.playbookV2Runs("sp-1", "pb-1")] },
-    { type: "playbook.proposal_created", spaceId: "sp-1", entityId: "prop-1", payload: { playbookId: "pb-1" }, mustInclude: [queryKeys.spaceSnapshot("sp-1"), queryKeys.playbooks, queryKeys.playbooksV2("sp-1"), queryKeys.playbookV2Detail("sp-1", "pb-1")] },
+    { type: "playbook.v2_created", spaceId: "sp-1", entityId: "pb-1", payload: { playbookId: "pb-1" }, mustInclude: [queryKeys.spaceSnapshot("sp-1"), queryKeys.playbooks, queryKeys.playbooksV2("sp-1"), ["playbookV2Detail", "sp-1"]] },
+    { type: "playbook.v2_run_completed", spaceId: "sp-1", entityId: "run-1", payload: { playbookId: "pb-1" }, mustInclude: [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories, queryKeys.spaceSnapshot("sp-1"), queryKeys.playbooks, queryKeys.playbooksV2("sp-1"), ["playbookV2Detail", "sp-1"], ["playbookV2Runs", "sp-1"]] },
+    { type: "playbook.proposal_created", spaceId: "sp-1", entityId: "prop-1", payload: { playbookId: "pb-1" }, mustInclude: [queryKeys.spaceSnapshot("sp-1"), queryKeys.playbooks, queryKeys.playbooksV2("sp-1"), ["playbookV2Detail", "sp-1"]] },
     { type: "playbook.version_published", spaceId: "sp-1", entityId: "pb-2", payload: { playbookId: "pb-2" }, mustInclude: [queryKeys.spaceSnapshot("sp-1"), queryKeys.playbooks, queryKeys.playbooksV2("sp-1"), ["playbookV2Detail", "sp-1"], ["playbookV2Runs", "sp-1"]] },
     // Shared Spaces (6)
     { type: "shared_space.created", spaceId: "sh-1", entityId: "sh-1", payload: {}, mustInclude: [queryKeys.workspaceBootstrap, queryKeys.spaceSnapshot("sh-1"), queryKeys.sharedSpaces, queryKeys.sharedSpaceDetail("sh-1")] },
     { type: "shared_space.member_updated", spaceId: "sh-1", payload: {}, mustInclude: [queryKeys.workspaceBootstrap, queryKeys.spaceSnapshot("sh-1"), queryKeys.sharedSpaces, queryKeys.sharedSpaceDetail("sh-1")] },
     { type: "shared_space.key_rotated", spaceId: "sh-1", payload: {}, mustInclude: [queryKeys.workspaceBootstrap, queryKeys.spaceSnapshot("sh-1"), queryKeys.sharedSpaces, queryKeys.sharedSpaceDetail("sh-1")] },
     { type: "shared_space.excerpt_published", spaceId: "sh-1", payload: {}, mustInclude: [queryKeys.workspaceBootstrap, queryKeys.privacyAudit, queryKeys.spaceSnapshot("sh-1"), queryKeys.sharedSpaces, queryKeys.sharedSpaceDetail("sh-1")] },
-    { type: "shared_space.tombstoned", spaceId: "sh-1", payload: {}, mustInclude: [queryKeys.workspaceBootstrap, queryKeys.privacyAudit, queryKeys.spaceSnapshot("sh-1"), queryKeys.sharedSpaces, queryKeys.sharedSpaceDetail("sh-1")] },
+    { type: "shared_space.tombstoned", spaceId: "sh-1", payload: {}, mustInclude: [queryKeys.workspaceBootstrap, queryKeys.privacyAudit, queryKeys.spaceSnapshot("sh-1"), queryKeys.sharedSpaces, queryKeys.sharedSpaceDetail("sh-1"), queryKeys.mcpMemoryClients, queryKeys.mcpMemoryProposals()] },
     { type: "shared_space.host_promoted", spaceId: "sh-1", payload: {}, mustInclude: [queryKeys.workspaceBootstrap, queryKeys.spaceSnapshot("sh-1"), queryKeys.sharedSpaces, queryKeys.sharedSpaceDetail("sh-1")] },
   ];
 
-  assert.equal(cases.length, 20, "must verify all 20 v0.5 WS events");
+  // Lockstep assertion with real backend DAEMON_EVENT_TYPES tail (all 20 v0.5 events)
+  assert.deepEqual(cases.map((c) => c.type), [...DAEMON_EVENT_TYPES.slice(-20)]);
 
   for (const tc of cases) {
     const ev = {
-      cursor: 100,
-      type: tc.type,
-      spaceId: tc.spaceId,
-      entityId: tc.entityId,
-      authorityEpoch: 1,
-      timestampMs: NOW,
-      payload: tc.payload ?? {},
+      cursor: 100, type: tc.type, spaceId: tc.spaceId, entityId: tc.entityId,
+      authorityEpoch: 1, timestampMs: NOW, payload: tc.payload ?? {},
     };
     const invalidated: (readonly unknown[])[] = [];
-    const fakeQc = {
-      invalidateQueries: async (arg?: { queryKey?: readonly unknown[] }) => {
-        if (arg?.queryKey) invalidated.push(arg.queryKey);
-      },
-    };
+    const fakeQc = { invalidateQueries: async (arg?: { queryKey?: readonly unknown[] }) => { if (arg?.queryKey) invalidated.push(arg.queryKey); } };
     const applied = applyDaemonEventToQueryClient(fakeQc, ev);
     const full = planFullDaemonEventInvalidation(ev);
     assert.deepEqual(applied, full);
@@ -719,6 +779,43 @@ test("WaveE4-Lane2 WS: all 20 v0.5 DAEMON_EVENT_TYPES route accurately (includin
         `Event '${tc.type}' missing expected key ${JSON.stringify(expectedKey)}; got ${JSON.stringify(invalidated)}`,
       );
     }
+    // Null spaceId safety check
+    const nullPlan = planFullDaemonEventInvalidation({ ...ev, spaceId: null });
+    assert.equal(nullPlan.fullReset, false);
+  }
+
+  // Real QueryClient verification for B-2 (slug & cross-version playbook invalidation) & B-3 (shred/delete/coedit side-effects)
+  const qc = createSilanQueryClient();
+  try {
+    const slugDetailKey = queryKeys.playbookV2Detail("sp-1", "invoice-audit");
+    const v2DetailKey = queryKeys.playbookV2Detail("sp-1", "pbv2_v2");
+    const slugRunsKey = queryKeys.playbookV2Runs("sp-1", "invoice-audit", { limit: 30 });
+    const v2RunsKey = queryKeys.playbookV2Runs("sp-1", "pbv2_v2", { limit: 30 });
+    const tcKey = queryKeys.trustCells("sp-1");
+    const tcEvKey = queryKeys.trustCellEvents("tc-1", { limit: 50 });
+    const mcpClientsKey = queryKeys.mcpMemoryClients;
+    const mcpPropKey = queryKeys.mcpMemoryProposals("sp-1", "pending", { limit: 20 });
+    const s2Key = queryKeys.s2Batches("sp-1");
+
+    for (const k of [slugDetailKey, v2DetailKey, slugRunsKey, v2RunsKey, tcKey, tcEvKey, mcpClientsKey, mcpPropKey, s2Key]) {
+      qc.setQueryData(k, { ok: true });
+    }
+    applyDaemonEventToQueryClient(qc, { cursor: 201, type: "playbook.v2_run_completed", spaceId: "sp-1", authorityEpoch: 1, timestampMs: NOW, payload: { playbookId: "pbv2_v1" } });
+    assert.equal(qc.getQueryState(slugDetailKey)?.isInvalidated, true);
+    assert.equal(qc.getQueryState(v2DetailKey)?.isInvalidated, true);
+    assert.equal(qc.getQueryState(slugRunsKey)?.isInvalidated, true);
+    assert.equal(qc.getQueryState(v2RunsKey)?.isInvalidated, true);
+
+    applyDaemonEventToQueryClient(qc, { cursor: 202, type: "batch_coedit.committed", spaceId: "sp-1", authorityEpoch: 1, timestampMs: NOW, payload: { batchId: "b1", trustCellId: "tc-1" } });
+    assert.equal(qc.getQueryState(tcKey)?.isInvalidated, true);
+    assert.equal(qc.getQueryState(tcEvKey)?.isInvalidated, true);
+
+    applyDaemonEventToQueryClient(qc, { cursor: 203, type: "compartment.shredded", spaceId: "sp-1", authorityEpoch: 1, timestampMs: NOW, payload: {} });
+    assert.equal(qc.getQueryState(mcpClientsKey)?.isInvalidated, true);
+    assert.equal(qc.getQueryState(mcpPropKey)?.isInvalidated, true);
+    assert.equal(qc.getQueryState(s2Key)?.isInvalidated, true);
+  } finally {
+    qc.clear();
   }
 
   // Verify legacy playbook.executed still maps cleanly without swallowing v2 events
@@ -729,7 +826,7 @@ test("WaveE4-Lane2 WS: all 20 v0.5 DAEMON_EVENT_TYPES route accurately (includin
   assert.equal(v1Plan.keys.some((k) => JSON.stringify(k) === JSON.stringify(queryKeys.playbooksV2("sp-1"))), false);
 });
 
-test("WaveE4-Lane2 LazyQueries: all 8 v0.5 domain hooks fire 0 requests when disabled/null and fetch 1 each when enabled", async () => {
+test("WaveE4-Lane2 LazyQueries: all 8 v0.5 domain hooks fire 0 requests when disabled/null and fetch via QueryObserver when enabled (NB-2 & NB-4)", async () => {
   const { calls, requester } = createSpyRequester((_m, reqPath) => {
     if (reqPath.includes("/s2/batches")) return { batches: [{ batchId: "b1" }] };
     if (reqPath.endsWith("/playbooks/v2")) return { playbooks: [{ id: "pb1" }] };
@@ -741,6 +838,12 @@ test("WaveE4-Lane2 LazyQueries: all 8 v0.5 domain hooks fire 0 requests when dis
     if (reqPath.startsWith("/api/mcp-memory/proposals")) return { proposals: [{ id: "pr1" }] };
     return {};
   });
+
+  // Verify limit separation in mcpMemoryProposals queryKey (NB-2)
+  assert.notDeepEqual(
+    v05Queries.mcpMemoryProposalsQueryOptions({ enabled: true, spaceId: "sp-1", limit: 10 }).queryKey,
+    v05Queries.mcpMemoryProposalsQueryOptions({ enabled: true, spaceId: "sp-1", limit: 50 }).queryKey,
+  );
 
   const qc = createSilanQueryClient();
   const unsubs: (() => void)[] = [];
@@ -760,6 +863,7 @@ test("WaveE4-Lane2 LazyQueries: all 8 v0.5 domain hooks fire 0 requests when dis
       v05Queries.playbookV2DetailQueryOptions("sp-1", null, { enabled: true, requester }),
       v05Queries.playbookV2DetailQueryOptions(null, "pb-1", { enabled: true, requester }),
       v05Queries.playbookV2RunsQueryOptions("sp-1", null, { enabled: true, requester }),
+      v05Queries.playbookV2RunsQueryOptions(null, "pb-1", { enabled: true, requester }),
       v05Queries.sharedSpaceDetailQueryOptions(null, { enabled: true, requester }),
     ];
 
@@ -778,12 +882,15 @@ test("WaveE4-Lane2 LazyQueries: all 8 v0.5 domain hooks fire 0 requests when dis
       v05Queries.sharedSpacesQueryOptions({ enabled: true, requester }),
       v05Queries.sharedSpaceDetailQueryOptions("sh-1", { enabled: true, requester }),
       v05Queries.mcpMemoryClientsQueryOptions({ enabled: true, requester }),
-      v05Queries.mcpMemoryProposalsQueryOptions({ enabled: true, spaceId: "sp-1", requester }),
+      v05Queries.mcpMemoryProposalsQueryOptions({ enabled: true, spaceId: "sp-1", limit: 25, requester }),
     ];
 
-    const results = await Promise.all(activeOptions.map((opt) => qc.fetchQuery(opt as never)));
-    assert.equal(calls.length, 8, "each of the 8 v0.5 lazy queries must execute exactly 1 request when enabled");
-    assert.equal(results.length, 8);
+    for (const opt of activeOptions) {
+      const obs = new QueryObserver(qc, opt as never);
+      unsubs.push(obs.subscribe(() => {}));
+    }
+    await new Promise((r) => setTimeout(r, 35));
+    assert.equal(calls.length, 8, "each of the 8 v0.5 lazy QueryObservers must execute exactly 1 request when enabled");
   } finally {
     for (const u of unsubs) u();
     qc.clear();

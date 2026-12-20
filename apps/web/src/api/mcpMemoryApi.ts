@@ -73,27 +73,35 @@ export function resolveMcpMemoryProposal(
 
 export interface McpMemoryConnectionSnippets {
   serverKey: string;
+  isLoopbackOrigin: boolean;
   streamableHttpUrl: string;
   streamableHttpConfigJson: string;
   stdioCommand: string;
   stdioConfigJson: string;
 }
 
-/**
- * Generates Streamable HTTP & `silan mcp-memory serve` stdio snippets cleanly.
- * Never places tokens in URLs, CLI argv, or server keys (strictly in headers/env).
- */
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+function normalizeLoopbackOrigin(raw?: string): { origin: string; isLoopbackOrigin: boolean } {
+  try {
+    const u = new URL(raw?.trim() || "http://127.0.0.1:4731");
+    if ((u.protocol === "http:" || u.protocol === "https:") && LOOPBACK_HOSTS.has(u.hostname.toLowerCase())) {
+      return { origin: u.origin, isLoopbackOrigin: true };
+    }
+    return { origin: `http://127.0.0.1:${u.port || "4731"}`, isLoopbackOrigin: false };
+  } catch {
+    return { origin: "http://127.0.0.1:4731", isLoopbackOrigin: false };
+  }
+}
+
+/** Generates loopback-safe Streamable HTTP & `silan mcp-memory serve` stdio snippets (tokens strictly in headers/env). */
 export function buildMcpMemoryConnectionSnippets(opts: {
   origin?: string;
   token?: string;
   clientName?: string;
 }): McpMemoryConnectionSnippets {
-  const cleanOrigin = (opts.origin?.trim() || "http://127.0.0.1:4731").replace(/\/+$/, "");
-  const slug = (opts.clientName ?? "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 32);
+  const { origin: cleanOrigin, isLoopbackOrigin } = normalizeLoopbackOrigin(opts.origin);
+  const slug = (opts.clientName ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
   const serverKey = slug ? `silan-memory-${slug}` : "silan-memory";
   const tokenVal = opts.token?.trim() || "<PASTE_SLNMCP_TOKEN>";
   const streamableHttpUrl = `${cleanOrigin}/mcp/memory`;
@@ -104,17 +112,9 @@ export function buildMcpMemoryConnectionSnippets(opts: {
     2,
   );
   const stdioConfigJson = JSON.stringify(
-    {
-      mcpServers: {
-        [serverKey]: {
-          command: "silan",
-          args: ["mcp-memory", "serve", "--url", cleanOrigin],
-          env: { SILAN_MCP_MEMORY_TOKEN: tokenVal },
-        },
-      },
-    },
+    { mcpServers: { [serverKey]: { command: "silan", args: ["mcp-memory", "serve", "--url", cleanOrigin], env: { SILAN_MCP_MEMORY_TOKEN: tokenVal } } } },
     null,
     2,
   );
-  return { serverKey, streamableHttpUrl, streamableHttpConfigJson, stdioCommand, stdioConfigJson };
+  return { serverKey, isLoopbackOrigin, streamableHttpUrl, streamableHttpConfigJson, stdioCommand, stdioConfigJson };
 }

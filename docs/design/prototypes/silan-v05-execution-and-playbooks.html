@@ -371,7 +371,7 @@
       gap: 10px;
       flex-shrink: 0;
       border-bottom: 1px solid var(--line-subtle);
-      z-index: 16;
+      z-index: 38;
       min-width: 0;
     }
     .topbar-left, .topbar-right {
@@ -1566,7 +1566,7 @@
         transform: translateX(0);
         box-shadow: 12px 0 36px rgba(17, 17, 19, 0.22);
       }
-      .app-shell.mobile-scrim-on .drawer-scrim { display: block; }
+      .app-shell.mobile-scrim-on .drawer-scrim { display: block; z-index: 41; }
       .cap-drawer.open {
         position: absolute;
         inset: 0;
@@ -1597,7 +1597,7 @@
       transform: translateX(0);
       box-shadow: 12px 0 36px rgba(17, 17, 19, 0.22);
     }
-    .viewport-host.frame-mobile .app-shell.mobile-scrim-on .drawer-scrim { display: block; }
+    .viewport-host.frame-mobile .app-shell.mobile-scrim-on .drawer-scrim { display: block; z-index: 41; }
     .viewport-host.frame-mobile .cap-drawer.open {
       position: absolute;
       inset: 0;
@@ -2422,7 +2422,7 @@
                     <span class="pill">记忆引用 · 3 处</span>
                   </div>
                   <div class="turn-meta-actions">
-                    <button type="button" class="btn btn-outline btn-sm" id="s2PauseBtn" ${state.s2Status === "paused" || state.s2Status === "committed" || state.s2Status === "undone" || state.s2Status === "undo_conflict" ? "disabled" : ""}>暂停 / 插话</button>
+                    <button type="button" class="btn btn-outline btn-sm" id="s2PauseBtn" ${state.s2Status === "paused" || state.s2Status === "committed" || state.s2Status === "rejected" || state.s2Status === "undone" || state.s2Status === "undo_conflict" ? "disabled" : ""}>暂停 / 插话</button>
                     <button type="button" class="btn btn-ghost btn-sm" id="simFailoverBtn">模拟额度耗尽切换</button>
                   </div>
                 </div>
@@ -2696,7 +2696,7 @@
                   <span>已发布流程新版本 <span class="mono">v${pb.version}</span></span>
                   <span class="pill pill-moss">已完成</span>
                 </div>
-                <button type="button" class="btn btn-ghost btn-sm" id="reflectBtn">再次发起反思优化</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="reflectAgainBtn" data-open-reflect="1">再次发起反思优化</button>
               </div>
             </div>
           `;
@@ -2711,7 +2711,7 @@
                   <p class="pb-sub">把常用的核对、复算与整理沉淀为稳定流程；每次运行都保留验收证据，并持续减少你的手工介入。</p>
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <button type="button" class="btn btn-outline" id="reflectBtn">发起反思优化</button>
+                  <button type="button" class="btn btn-outline" id="reflectBtn" data-open-reflect="1">发起反思优化</button>
                   <button type="button" class="btn btn-primary" id="openCrystallizeBtn">从本次成功沉淀为流程</button>
                 </div>
               </div>
@@ -2841,31 +2841,43 @@
                     <div class="pb-section-title">验收契约（4 类）</div>
                   </div>
                   <div class="contract-grid">
+                    ${(() => {
+                      const autoBadge = pb.runState === "idle"
+                        ? '<span class="pill">未运行</span>'
+                        : pb.runState === "running"
+                          ? '<span class="pill pill-accent">校验中</span>'
+                          : '<span class="pill pill-moss">已通过</span>';
+                      const signoffBadge = pb.signoffDone || pb.runState === "done"
+                        ? '<span class="pill pill-moss">已完成</span>'
+                        : pb.runState === "waiting"
+                          ? '<span class="pill pill-ochre">等待确认</span>'
+                          : '<span class="pill">待运行</span>';
+                      return `
                     <div class="contract-item" data-contract-kind="deterministic_assertion">
                       <div class="contract-top">
                         <span class="contract-name">确定性断言</span>
-                        <span class="pill pill-moss">已通过</span>
+                        ${autoBadge}
                       </div>
-                      <div class="contract-desc">12/12 项汇总与原表勾稽一致，误差在容差上限内。</div>
+                      <div class="contract-desc">${pb.runState === "idle" ? "运行后自动核验汇总指标与容差上限。" : "12/12 项汇总与原表勾稽一致，误差在容差上限内。"}</div>
                     </div>
                     <div class="contract-item" data-contract-kind="sandbox_recipe">
                       <div class="contract-top">
                         <span class="contract-name">沙箱配方</span>
-                        <span class="pill pill-moss">已通过</span>
+                        ${autoBadge}
                       </div>
-                      <div class="contract-desc">隔离沙箱退出码 0，零外部网络与越界目录写入。</div>
+                      <div class="contract-desc">${pb.runState === "idle" ? "运行后在无网隔离沙箱中执行确定性复算。" : "隔离沙箱退出码 0，零外部网络与越界目录写入。"}</div>
                     </div>
                     <div class="contract-item" data-contract-kind="isolated_rubric_review">
                       <div class="contract-top">
                         <span class="contract-name">洁净室盲审</span>
-                        <span class="pill pill-moss">已通过</span>
+                        ${autoBadge}
                       </div>
-                      <div class="contract-desc">独立审阅通过：换路说明与引用页码完整清晰。</div>
+                      <div class="contract-desc">${pb.runState === "idle" ? "运行后由独立视角复核引用与换路说明。" : "独立审阅通过：换路说明与引用页码完整清晰。"}</div>
                     </div>
                     <div class="contract-item${pb.runState === "waiting" ? " pending-signoff" : ""}" data-contract-kind="human_signoff">
                       <div class="contract-top">
                         <span class="contract-name">人工签收</span>
-                        ${pb.signoffDone || pb.runState === "done" ? '<span class="pill pill-moss">已完成</span>' : '<span class="pill pill-ochre">等待确认</span>'}
+                        ${signoffBadge}
                       </div>
                       <div class="contract-desc">关键归档前保留最终人工确认边界（<span class="mono">human_signoff</span>）。</div>
                       ${
@@ -2873,7 +2885,8 @@
                           ? `<div style="margin-top:4px;"><button type="button" class="btn btn-primary btn-sm" id="signoffBtn">确认签收</button></div>`
                           : ""
                       }
-                    </div>
+                    </div>`;
+                    })()}
                   </div>
 
                   <!-- Inline SVG Multi-Run Trendline (<= 60 LOC) -->
@@ -3083,6 +3096,7 @@
             state.s2Status = "waiting";
             state.steeringNotes = [];
             state.extraMessages = [];
+            state.failoverReceipt = null;
             state.worktreeConfirmPending = false;
             setMobileNav(false);
             render();
@@ -3145,6 +3159,7 @@
 
         // View 1: Pause / Interject
         if (btn.id === "s2PauseBtn") {
+          if (state.s2Status !== "waiting") return;
           state.s2Status = "paused";
           state.timelineExpanded = true;
           render();
@@ -3249,6 +3264,26 @@
 
         // View 2: Crystallize modal
         if (btn.id === "openCrystallizeBtn" || btn.id === "crystallizeFromChatBtn") {
+          const sp = currentSpace();
+          const presets = {
+            writing: {
+              title: "季度研报口径沙箱复算与双笔记同步",
+              desc: "分段核对 3 份参考资料，在沙箱内复算增速指标，确认后同步更新 2 份动态笔记。"
+            },
+            engineering: {
+              title: "阶梯费率沙箱复算与配置同步",
+              desc: "读取计费说明与样例数据，在沙箱内复算 12 档费率，确认后同步更新动态笔记与 rates.json。"
+            },
+            shop: {
+              title: "书店月度进货与毛利对账流程",
+              desc: "核对进货单与收银流水，在沙箱中复算 12 类图书毛利，确认后更新月度经营复盘与核算表。"
+            }
+          };
+          const preset = presets[sp.id] || presets.writing;
+          const nameEl = document.getElementById("crystNameInput");
+          const descEl = document.getElementById("crystDescInput");
+          if (nameEl) nameEl.value = preset.title;
+          if (descEl) descEl.value = preset.desc;
           state.crystallizeOpen = true;
           render();
           return;
@@ -3259,11 +3294,34 @@
           return;
         }
         if (btn.id === "saveCrystBtn") {
+          const sp = currentSpace();
           const nameEl = document.getElementById("crystNameInput");
           const descEl = document.getElementById("crystDescInput");
-          const title = (nameEl?.value || "").trim() || "新沉淀核对流程";
+          const title = (nameEl?.value || "").trim() || `${sp.name} · 新沉淀核对流程`;
           const desc = (descEl?.value || "").trim() || "由成功任务自动沉淀的可复用流程模板。";
           const newId = `pb-custom-${Date.now()}`;
+          const spaceSources = sp.id === "engineering"
+            ? [
+                { id: "c-1", label: "计费阶梯表与接口说明", selected: true },
+                { id: "c-2", label: "动态笔记 · 计费规则说明.md", selected: true },
+                { id: "c-3", label: "工作区文件 · config/rates.json", selected: true }
+              ]
+            : sp.id === "shop"
+              ? [
+                  { id: "c-1", label: "11 月进货单与收银流水", selected: true },
+                  { id: "c-2", label: "动态笔记 · 11 月经营复盘.md", selected: true },
+                  { id: "c-3", label: "动态笔记 · 税前核算表.md", selected: true }
+                ]
+              : [
+                  { id: "c-1", label: "3 份行业研报资料", selected: true },
+                  { id: "c-2", label: "动态笔记 · 季度行业研报", selected: true },
+                  { id: "c-3", label: "动态笔记 · 数据核对底稿", selected: true }
+                ];
+          const spaceRule = sp.id === "engineering"
+            ? { name: "阶梯舍入误差容差", expr: "<= 0.0001" }
+            : sp.id === "shop"
+              ? { name: "退货折让对账差额", expr: "<= 0.50 元" }
+              : { name: "同比增速复算容差", expr: "<= 0.01%" };
           state.playbooks.unshift({
             id: newId,
             slug: "custom-crystallized-v2",
@@ -3272,12 +3330,8 @@
             isV1: false,
             version: 1,
             runsCount: 10,
-            sources: [
-              { id: "c-1", label: "3 份行业研报资料", selected: true },
-              { id: "c-2", label: "动态笔记 · 季度行业研报", selected: true },
-              { id: "c-3", label: "动态笔记 · 数据核对底稿", selected: true }
-            ],
-            tableRules: [{ name: "同比增速复算容差", expr: "<= 0.01%" }],
+            sources: spaceSources,
+            tableRules: [spaceRule],
             archiveMode: "both",
             thresholdPct: 1.5,
             autoReplan: true,
@@ -3355,7 +3409,7 @@
         }
 
         // View 2: Reflect Optimization & CAS 409 Conflict
-        if (btn.id === "reflectBtn") {
+        if (btn.id === "reflectBtn" || btn.id === "reflectAgainBtn" || btn.hasAttribute("data-open-reflect")) {
           const pb = currentPlaybook();
           pb.reflectOpen = true;
           pb.reflectConflict409 = false;
@@ -3467,6 +3521,12 @@
         if (e.target && e.target.id === "composerInput" && e.key === "Enter" && !e.shiftKey) {
           e.preventDefault();
           submitComposer();
+        }
+        if ((e.key === "Enter" || e.key === " ") && e.target && e.target.hasAttribute && e.target.hasAttribute("data-select-pb")) {
+          e.preventDefault();
+          state.selectedPlaybookId = e.target.getAttribute("data-select-pb");
+          render();
+          return;
         }
         if (e.key === "Escape") {
           if (state.crystallizeOpen) {

@@ -97,12 +97,10 @@ export const queryKeys = {
   sharedSpaces: ["sharedSpaces"] as const,
   sharedSpaceDetail: (spaceId: string) => ["sharedSpaceDetail", spaceId] as const,
   mcpMemoryClients: ["mcpMemoryClients"] as const,
-  mcpMemoryProposals: (spaceId?: string | null, status?: "pending" | "approved" | "rejected") =>
-    spaceId
-      ? status
-        ? (["mcpMemoryProposals", spaceId, status] as const)
-        : (["mcpMemoryProposals", spaceId] as const)
-      : status
-        ? (["mcpMemoryProposals", null, status] as const)
-        : (["mcpMemoryProposals"] as const),
+  mcpMemoryProposals: (spaceId?: string | null, status?: "pending" | "approved" | "rejected", opts?: { limit?: number }) => {
+    const tail = opts?.limit !== undefined ? ([{ limit: opts.limit }] as const) : ([] as const);
+    if (spaceId) return status ? (["mcpMemoryProposals", spaceId, status, ...tail] as const) : (["mcpMemoryProposals", spaceId, ...tail] as const);
+    if (status) return ["mcpMemoryProposals", null, status, ...tail] as const;
+    return opts?.limit !== undefined ? (["mcpMemoryProposals", null, null, { limit: opts.limit }] as const) : (["mcpMemoryProposals"] as const);
+  },
 };

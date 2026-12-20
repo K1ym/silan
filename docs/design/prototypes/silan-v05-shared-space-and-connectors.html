@@ -136,6 +136,7 @@
       margin: 0;
       padding: 0;
       width: 100%;
+      height: 100%;
       overflow-x: hidden;
       background: var(--page);
       color: var(--ink);
@@ -215,11 +216,11 @@
     .proto-btn.active { background: var(--surface); color: var(--ink); font-weight: 500; box-shadow: 0 1px 2px rgba(17, 17, 19, 0.08); }
     .proto-right .proto-btn.active { background: var(--inset); box-shadow: none; }
 
-    /* ── Fixed-Height Stage (zero viewport-height units) ── */
+    /* ── Full-Height Flex Stage (100% height, zero viewport-height units) ── */
     .stage-root {
       display: flex;
       flex-direction: column;
-      height: 780px;
+      height: 100%;
       width: 100%;
       overflow: hidden;
     }
@@ -399,7 +400,7 @@
       flex-shrink: 0;
       border-bottom: 1px solid var(--line-subtle);
       background: var(--page);
-      z-index: 18;
+      z-index: 30;
     }
     .topbar-left, .topbar-right {
       display: flex;
@@ -490,8 +491,7 @@
     }
     .viewport-host.frame-mobile .seal-popover,
     .app-shell.is-mobile .seal-popover { width: 268px; right: -42px; }
-    .seal-popover.open,
-    .seal-anchor:hover .seal-popover { display: block; animation: fadeUp 120ms var(--ease-out); }
+    .seal-popover.open { display: block; animation: fadeUp 120ms var(--ease-out); }
     .seal-pop-head {
       display: flex;
       align-items: center;
@@ -1209,7 +1209,7 @@
     .modal-backdrop.open { display: flex; }
     .modal-card {
       width: min(560px, 100%);
-      max-height: 700px;
+      max-height: calc(100% - 16px);
       background: var(--surface);
       border-radius: var(--r-dialog);
       box-shadow: var(--shadow-dialog);
@@ -1569,7 +1569,7 @@
       box-shadow: 12px 0 36px rgba(17, 17, 19, 0.20);
     }
     .viewport-host.frame-mobile .app-shell.mobile-scrim-on .drawer-scrim,
-    .app-shell.is-mobile.mobile-scrim-on .drawer-scrim { display: block; }
+    .app-shell.is-mobile.mobile-scrim-on .drawer-scrim { display: block; z-index: 34; }
     .viewport-host.frame-mobile .member-drawer.open,
     .app-shell.is-mobile .member-drawer.open {
       position: absolute;
@@ -2409,11 +2409,15 @@
         const selfMember = activeMembers.find((m) => m.isSelf);
         const selfIsHost = selfMember && selfMember.role === "host" && !space.simHostOffline;
 
-        // When simulating long-term offline host, display Lin Xi / Zhou Ming as offline host and self as active member
-        const displayMembers = activeMembers.map((m, idx) => {
+        // When simulating long-term offline host, display the non-self host (or first non-self member) as offline host and self as active member
+        const offlineHostTarget = activeMembers.find((m) => m.role === "host" && !m.isSelf)
+          || activeMembers.find((m) => !m.isSelf);
+        const displayMembers = activeMembers.map((m) => {
           if (!space.simHostOffline) return m;
           if (m.isSelf) return { ...m, role: "member", sync: "online" };
-          if (idx === 1) return { ...m, role: "host", sync: "offline", offlineHours: 76 };
+          if (offlineHostTarget && m.pubId === offlineHostTarget.pubId) {
+            return { ...m, role: "host", sync: "offline", offlineHours: 76 };
+          }
           return m;
         });
 
@@ -2568,8 +2572,18 @@
           return;
         }
 
-        const targetSpace = state.sharedSpaces.find((s) => s.id === sm.inviteTargetId) || state.sharedSpaces[0];
-        if (sm.tab === "invite" && targetSpace) ensureInviteToken();
+        const sharedList = visibleSharedSpaces();
+        const targetSpace = sharedList.find((s) => s.id === sm.inviteTargetId) || sharedList[0] || null;
+        if (sm.tab === "invite" && targetSpace) {
+          if (sm.inviteTargetId !== targetSpace.id) {
+            sm.inviteTargetId = targetSpace.id;
+            sm.inviteToken = "";
+          }
+          ensureInviteToken();
+        } else {
+          clearInterval(sm.inviteTimer);
+          if (!targetSpace) sm.inviteToken = "";
+        }
 
         const inviteBundleObj = targetSpace ? {
           spaceId: targetSpace.id,
@@ -2636,7 +2650,7 @@
                   <div class="field">
                     <label class="field-label" for="inviteTargetSelect">目标共享空间</label>
                     <select id="inviteTargetSelect" class="select">
-                      ${state.sharedSpaces.map((s) => `<option value="${s.id}" ${s.id === targetSpace.id ? "selected" : ""}>${esc(s.name)}（${activeMembersOf(s).length}/${s.maxMembers}人）</option>`).join("")}
+                      ${sharedList.map((s) => `<option value="${s.id}" ${s.id === targetSpace.id ? "selected" : ""}>${esc(s.name)}（${activeMembersOf(s).length}/${s.maxMembers}人）</option>`).join("")}
                     </select>
                   </div>
                   <div class="field">
@@ -2718,6 +2732,11 @@
         if (!mb.open) return;
 
         const targetSpace = getActiveSpace();
+        if (targetSpace.kind !== "shared") {
+          mb.open = false;
+          backdrop.classList.remove("open");
+          return;
+        }
         const srcSpace = state.personalSpaces.find((s) => s.id === mb.sourceSpaceId) || state.personalSpaces[0];
         const leakDetected = hasSecretPattern(mb.excerptText);
         const afterUnits = Math.min(targetSpace.maxDisclosureUnits, targetSpace.usedDisclosureUnits + 1);
@@ -2846,6 +2865,11 @@
 
         if (fg.step === 1) {
           const space = getActiveSpace();
+          if (space.kind !== "shared") {
+            fg.open = false;
+            backdrop.classList.remove("open");
+            return;
+          }
           const d = buildForgetOutcomeData(space);
           card.innerHTML = `
             <div class="modal-head">
@@ -3034,6 +3058,13 @@
           state.sealPopoverOpen = false;
           state.confirmEvictPubId = null;
           state.confirmPromoteHost = false;
+          state.spaceModal.open = false;
+          state.spaceModal.inviteToken = "";
+          clearInterval(state.spaceModal.inviteTimer);
+          state.modeB.open = false;
+          state.modeB.step = 1;
+          state.forget.open = false;
+          state.forget.step = 1;
           if (next === "solo") {
             state.activeSpaceId = state.personalSpaces[0].id;
             showToast("已切换至纯个人模式（0 共享空间 · 零视觉噪音）");
@@ -3106,7 +3137,13 @@
           state.spaceModal.open = true;
           state.spaceModal.tab = tab;
           const active = getActiveSpace();
-          if (active.kind === "shared") state.spaceModal.inviteTargetId = active.id;
+          const sharedList = visibleSharedSpaces();
+          const nextTargetId = active.kind === "shared" ? active.id : (sharedList[0]?.id || "");
+          if (nextTargetId !== state.spaceModal.inviteTargetId) {
+            state.spaceModal.inviteTargetId = nextTargetId;
+            state.spaceModal.inviteToken = "";
+            clearInterval(state.spaceModal.inviteTimer);
+          }
           setMobileNav(false);
           renderSpaceModal();
           return;

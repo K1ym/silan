@@ -127,6 +127,7 @@
       margin: 0;
       padding: 0;
       width: 100%;
+      height: 100%;
       overflow-x: hidden;
       background: var(--page);
       color: var(--ink);
@@ -191,11 +192,11 @@
     .proto-btn:hover { color: var(--ink); background: var(--hover); }
     .proto-btn.active { background: var(--inset); color: var(--ink); font-weight: 500; }
 
-    /* ── Fixed-Height Stage (780px, zero viewport-height CSS units) ── */
+    /* ── Full-Height Flex Stage (100% height, zero viewport-height CSS units) ── */
     .stage-root {
       display: flex;
       flex-direction: column;
-      height: 780px;
+      height: 100%;
       width: 100%;
       overflow: hidden;
     }
@@ -611,6 +612,7 @@
       align-items: stretch;
       gap: 10px;
     }
+    [data-cell-notice]:empty { display: none; }
     .s-row.no-border { border-bottom: 0; }
     .s-row-top {
       display: flex;
@@ -1772,7 +1774,10 @@
             mcpServers: {
               "silan-memory": {
                 command: "silan",
-                args: ["mcp-memory", "serve", "--token", token]
+                args: ["mcp-memory", "serve", "--url", "http://127.0.0.1:4731"],
+                env: {
+                  SILAN_MCP_MEMORY_TOKEN: token
+                }
               }
             }
           },
@@ -1817,6 +1822,7 @@
 
       function setModalOpen(open) {
         state.modalOpen = open;
+        if (!open && state.nestedModal) closeNestedModal();
         document.getElementById("settingsOverlay").classList.toggle("open", open);
         const btn = document.getElementById("protoToggleModalBtn");
         if (btn) btn.textContent = open ? "关闭浮层" : "打开设置";
@@ -1942,7 +1948,12 @@
           ? `<div class="s-row no-border"><div class="s-row-desc">当前没有生效中的自动处理规则。所有多文件改动均在「待确认」中由你逐次核准。</div></div>`
           : state.trustCells.map((cell, idx) => {
               const changed = cell.draftMaxFiles !== cell.savedMaxFiles;
-              const widened = cell.draftMaxFiles > cell.savedMaxFiles || (cell.draftMaxFiles > 1 && changed);
+              const widened = cell.draftMaxFiles > cell.savedMaxFiles;
+              const noticeHtml = widened
+                ? `<div class="inline-notice ochre" data-widening-notice="${esc(cell.id)}">调高后该规则在单次批量改动 &lt;= ${cell.draftMaxFiles} 份文件时可免逐份确认；超出或涉及不可逆操作仍停在「待确认」，且随时支持一键撤回并自动降权。</div>`
+                : cell.lastSavedNote
+                  ? `<div class="inline-notice" data-saved-notice="${esc(cell.id)}">${esc(cell.lastSavedNote)}</div>`
+                  : "";
               return `
                 <div class="s-row col-stack ${idx === state.trustCells.length - 1 ? "no-border" : ""}" data-cell-id="${esc(cell.id)}">
                   <div class="s-row-top">
@@ -1975,13 +1986,7 @@
                     </div>
                   </div>
 
-                  ${widened ? `
-                    <div class="inline-notice ochre" data-widening-notice="${esc(cell.id)}">
-                      调高后该规则在单次批量改动 &lt;= ${cell.draftMaxFiles} 份文件时可免逐份确认；超出或涉及不可逆操作仍停在「待确认」，且随时支持一键撤回并自动降权。
-                    </div>
-                  ` : cell.lastSavedNote ? `
-                    <div class="inline-notice" data-saved-notice="${esc(cell.id)}">${esc(cell.lastSavedNote)}</div>
-                  ` : ""}
+                  <div data-cell-notice="${esc(cell.id)}">${noticeHtml}</div>
                 </div>
               `;
             }).join("");
@@ -2726,9 +2731,11 @@
         if (target.getAttribute("data-proto-action") === "reset") {
           const prevTheme = state.theme;
           const prevVp = state.vp;
+          closeNestedModal();
           state = createInitialState();
           state.theme = prevTheme;
           state.vp = prevVp;
+          setModalOpen(true);
           render();
           showToast("已重置隐私与 Memory MCP 演示状态");
           return;
@@ -3100,7 +3107,30 @@
           const cell = state.trustCells.find((c) => c.id === id);
           if (cell) {
             cell.draftMaxFiles = Math.min(10, Math.max(1, Number(t.value) || 1));
-            renderPane();
+            const row = t.closest("[data-cell-id]");
+            if (row) {
+              const valEl = row.querySelector(`[data-cell-val="${id}"]`);
+              if (valEl) valEl.textContent = `${cell.draftMaxFiles} 份`;
+              const decBtn = row.querySelector(`[data-cell-step="${id}"][data-delta="-1"]`);
+              if (decBtn) decBtn.disabled = cell.draftMaxFiles <= 1;
+              const incBtn = row.querySelector(`[data-cell-step="${id}"][data-delta="1"]`);
+              if (incBtn) incBtn.disabled = cell.draftMaxFiles >= 10;
+              const changed = cell.draftMaxFiles !== cell.savedMaxFiles;
+              const widened = cell.draftMaxFiles > cell.savedMaxFiles;
+              const saveBtn = row.querySelector(`[data-save-cell-envelope="${id}"]`);
+              if (saveBtn) {
+                saveBtn.disabled = !changed;
+                saveBtn.className = `btn ${changed ? "btn-primary" : "btn-outline"} btn-xs`;
+              }
+              const noticeWrap = row.querySelector(`[data-cell-notice="${id}"]`);
+              if (noticeWrap) {
+                noticeWrap.innerHTML = widened
+                  ? `<div class="inline-notice ochre" data-widening-notice="${esc(cell.id)}">调高后该规则在单次批量改动 &lt;= ${cell.draftMaxFiles} 份文件时可免逐份确认；超出或涉及不可逆操作仍停在「待确认」，且随时支持一键撤回并自动降权。</div>`
+                  : cell.lastSavedNote
+                    ? `<div class="inline-notice" data-saved-notice="${esc(cell.id)}">${esc(cell.lastSavedNote)}</div>`
+                    : "";
+              }
+            }
           }
           return;
         }

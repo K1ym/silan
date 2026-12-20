@@ -175,7 +175,11 @@ export function mcpMemoryProposalsQueryOptions(
   opts: V05LazyQueryOpts & { spaceId?: string | null; status?: ExternalProposalStatus; limit?: number },
 ) {
   return queryOptions<MemoryExternalProposal[]>({
-    queryKey: queryKeys.mcpMemoryProposals(opts.spaceId ?? null, opts.status),
+    queryKey: queryKeys.mcpMemoryProposals(
+      opts.spaceId ?? null,
+      opts.status,
+      opts.limit !== undefined ? { limit: opts.limit } : undefined,
+    ),
     enabled: opts.enabled,
     staleTime: V05_DOMAIN_STALE_MS,
     queryFn: async () =>

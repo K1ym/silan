@@ -60,8 +60,8 @@ export function resumeS2Fiber(
   fiberId: string,
   body: ResumeS2FiberBody,
   requester: JsonRequester = silanClient,
-): Promise<S2FiberResumeOutcome> {
-  return requester.request<S2FiberResumeOutcome>(
+): Promise<Exclude<S2FiberResumeOutcome, S2WakeRejectedOutcome>> {
+  return requester.request<Exclude<S2FiberResumeOutcome, S2WakeRejectedOutcome>>(
     "POST",
     `/api/spaces/${enc(spaceId)}/s2/fibers/${enc(fiberId)}/resume`,
     body,

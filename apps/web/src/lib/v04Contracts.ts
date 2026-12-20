@@ -163,7 +163,7 @@ export interface PlanAssumption {
 export interface PlanStep {
   id: string; planRunId: string; spaceId: string; compartmentId: string; botId: string | null;
   botCompartmentId: string | null; revision: number; reusedFromStepId: string | null; title: string;
-  actionKind: PlanStepActionKind; effectClass: PlanEffectClass; status: PlanStepStatus;
+  actionKind: PlanStepActionKind; effectClass: PlanEffectClass; executorBinding?: "deterministic" | BotHarness; status: PlanStepStatus;
   executionCount: number; inputDigest: string | null; outputDigest: string | null;
   outputRef: Record<string, unknown> | null; undoRef: Record<string, unknown> | null;
   kernelEffectId: string | null; authorityEpoch: number; createdAtMs: number; updatedAtMs: number;
@@ -177,14 +177,14 @@ export interface PlanRunBundle {
 export interface CreatePlanRunInput {
   id?: string; goal: string; maxReplans?: number; mandateIds?: string[]; deliberationIds?: string[];
   assumptions?: { id: string; statement: string; provenance?: PlanAssumptionProvenance; linkedDeliberationId?: string; linkedMandateId?: string }[];
-  steps: { id: string; title: string; actionKind: PlanStepActionKind; effectClass?: PlanEffectClass; botId?: string; assumptionIds?: string[]; kernelEffectId?: string }[];
+  steps: { id: string; title: string; actionKind: PlanStepActionKind; effectClass?: PlanEffectClass; executorBinding?: "deterministic" | BotHarness; botId?: string; assumptionIds?: string[]; kernelEffectId?: string }[];
   edges?: { fromStepId: string; toStepId: string; edgeKind?: PlanEdgeKind }[];
 }
 export interface DispatchPlanStepInput { kernelEffectId?: string; inputDigest?: string }
 export interface VerifyPlanStepInput { outputDigest?: string; outputRef?: Record<string, unknown>; undoRef?: Record<string, unknown>; kernelEffectId?: string }
 export interface FalsifyPlanAssumptionInput { reason: string; evidenceDigest?: string; falsifiedByStepId?: string }
 export interface ReplanInput {
-  replacementSteps: { id: string; replacesStepId?: string; title: string; actionKind: PlanStepActionKind; effectClass?: PlanEffectClass; botId?: string; assumptionIds?: string[] }[];
+  replacementSteps: { id: string; replacesStepId?: string; title: string; actionKind: PlanStepActionKind; effectClass?: PlanEffectClass; executorBinding?: "deterministic" | BotHarness; botId?: string; assumptionIds?: string[] }[];
   edges?: { fromStepId: string; toStepId: string; edgeKind?: PlanEdgeKind }[];
   newAssumptions?: { id: string; statement: string; provenance?: PlanAssumptionProvenance; linkedDeliberationId?: string; linkedMandateId?: string }[];
 }
