@@ -266,7 +266,7 @@ export function DynamicNoteEditor({
           {confirmLeaveDirty && onBack && (
             <div className="flex shrink-0 items-center gap-1">
               <button type="button" onClick={() => setConfirmLeaveDirty(false)} className="rounded-control px-2 py-0.5 text-micro text-ink-3 hover:bg-hover hover:text-ink">留在此页</button>
-              <button type="button" onClick={() => { coordRef.current.dirty = false; setConfirmLeaveDirty(false); onBack(); }} className="rounded-control bg-red-solid px-2 py-0.5 text-micro font-medium text-on-danger">放弃改动离开</button>
+              <button type="button" onClick={() => { coordRef.current.dirty = false; titleRef.current = serverTitleRef.current; setConfirmLeaveDirty(false); onBack(); }} className="rounded-control bg-red-solid px-2 py-0.5 text-micro font-medium text-on-danger">放弃改动离开</button>
             </div>
           )}
         </div>

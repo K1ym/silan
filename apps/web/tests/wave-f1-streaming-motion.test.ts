@@ -479,21 +479,32 @@ test("Codex Bug #1: In-flight draft edits are never wiped on submit completion o
   useDraftStore.getState().setDraft(key, "草稿 A");
   const verA = useDraftStore.getState().drafts[key].version;
   useDraftStore.getState().markSubmitted(key, verA);
+  // B-R2-1: markSubmitted clears composer immediately so Docked mounts clean ("") without A lingering
+  assert.equal(useDraftStore.getState().drafts[key].draft, "", "markSubmitted must clear draft immediately");
+  assert.equal(useDraftStore.getState().drafts[key].chips.length, 0);
+  assert.equal(useDraftStore.getState().drafts[key].version, verA);
 
-  // User types B while A is pending in Docked, then A fails & remounts back to Hero with draftRestore(A)
-  useDraftStore.getState().setDraft(key, "新草稿 B");
+  // User naturally appends B while A is pending in Docked, then A fails & remounts back to Hero with draftRestore(A)
+  useDraftStore.getState().setDraft(key, (cur) => `${cur}新草稿 B`);
   useDraftStore.getState().setChips(key, [{ id: "note-1", label: "会议纪要", noteId: "n-1" }]);
+  assert.equal(useDraftStore.getState().restoreIfUnchanged(key, verA, "草稿 A", []), false);
   const appliedOverB = useDraftStore.getState().applyRestore(key, { text: "草稿 A", chips: [], nonce: 1001 });
   assert.equal(appliedOverB, false, "failed submit A's draftRestore must NOT overwrite newer draft B after remount");
+  assert.equal(useDraftStore.getState().clearIfUnchanged(key, verA), false, "slow success must NOT wipe newer draft B");
   assert.equal(useDraftStore.getState().drafts[key].draft, "新草稿 B");
   assert.equal(useDraftStore.getState().drafts[key].chips.length, 1);
 
-  // Untouched draft restores cleanly on failure and clears cleanly on success
+  // Untouched draft restores cleanly on failure (via restoreIfUnchanged or applyRestore) and clears cleanly on success
   const key2 = draftScopeKey(null);
   useDraftStore.getState().setDraft(key2, "未改动草稿");
   const ver2 = useDraftStore.getState().drafts[key2].version;
   useDraftStore.getState().markSubmitted(key2, ver2);
+  assert.equal(useDraftStore.getState().drafts[key2].draft, "");
+  assert.equal(useDraftStore.getState().restoreIfUnchanged(key2, ver2, "未改动草稿", []), true);
+  assert.equal(useDraftStore.getState().drafts[key2].draft, "未改动草稿");
+  useDraftStore.getState().markSubmitted(key2, ver2);
   assert.equal(useDraftStore.getState().applyRestore(key2, { text: "未改动草稿", chips: [], nonce: 2001 }), true);
+  assert.equal(useDraftStore.getState().drafts[key2].draft, "未改动草稿");
   assert.equal(useDraftStore.getState().clearIfUnchanged(key2, ver2), true);
   assert.equal(useDraftStore.getState().drafts[key2].draft, "");
   useDraftStore.getState().resetAll();
@@ -699,6 +710,11 @@ test("B4, B5, B6, N4: History-load race guard, tool-chip secret redaction before
     assert.doesNotMatch(label, /_/);
   }
   assert.equal(resolveToolDisplayName("custom_unknown_tool"), "辅助操作");
+  // NB-R2-1: Pre-scrubbed bare extension remnant (e.g., "/workspace/keys/.txt") must omit orphan ".txt"
+  assert.equal(
+    formatToolLabel({ id: "t-ext", name: "read_mounted_file", arguments: { path: "/workspace/keys/.txt" }, status: "requested" }),
+    "读取挂载文件",
+  );
 
   // B6: ConversationStream emptyReplyHint maps all stopReason values without leaking raw protocol strings
   assert.equal(emptyReplyHint("toolUse"), "（模型请求了工具调用，未附带额外正文）");

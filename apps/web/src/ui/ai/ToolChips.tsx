@@ -37,7 +37,7 @@ export function formatToolLabel(tc: AgentToolCall): string {
   if (!rawPath) return base;
   const { cleaned, redactedCount } = scrubTextFull(rawPath);
   const leaf = cleaned.split(/[\\/]/).filter(Boolean).pop()?.trim() ?? "";
-  if (!leaf || (redactedCount > 0 && (leaf.startsWith(".") || leaf.length < 2))) return base;
+  if (!leaf || /^\.(?:txt|json|log|md|ya?ml|ini|cfg|conf|toml|csv|xml|pem|key)$/i.test(leaf) || (redactedCount > 0 && (leaf.startsWith(".") || leaf.length < 2))) return base;
   return `${base} ${leaf.length > 24 ? `${leaf.slice(0, 22)}…` : leaf}`;
 }
 export function formatToolDetail(raw: unknown): string | null {

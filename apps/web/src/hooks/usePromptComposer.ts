@@ -146,14 +146,20 @@ export function usePromptComposer({
     const store = useDraftStore.getState();
     const versionAtSubmit = (store.drafts[scopeKey] ?? EMPTY_DRAFT_ENTRY).version;
     store.markSubmitted(scopeKey, versionAtSubmit);
+    setCaret(0);
+    setSecretHintCount(0);
     submittingRef.current = true;
     try {
       const accepted = await onSubmit({ text: guardedText, chips: frozenChips });
-      if (accepted === false) return;
-      if (useDraftStore.getState().clearIfUnchanged(scopeKey, versionAtSubmit)) {
-        setCaret(0); setSecretHintCount(0);
+      if (accepted === false) {
+        useDraftStore.getState().restoreIfUnchanged(scopeKey, versionAtSubmit, guardedText, frozenChips);
+        return;
       }
+      useDraftStore.getState().clearIfUnchanged(scopeKey, versionAtSubmit);
       onSubmitted?.();
+    } catch (err) {
+      useDraftStore.getState().restoreIfUnchanged(scopeKey, versionAtSubmit, guardedText, frozenChips);
+      throw err;
     } finally {
       submittingRef.current = false;
     }

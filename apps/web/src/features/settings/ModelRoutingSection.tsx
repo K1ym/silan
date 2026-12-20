@@ -300,7 +300,7 @@ export function ModelRoutingSection({
       onNotify(rotated ? `已更新 ${spec.name} 密钥` : `已保存 ${spec.name} 密钥`);
     } catch (err) {
       setFeedback((cur) => ({ ...cur, [spec.id]: { ok: false, text: translateModelError(err).message } }));
-    } finally { setBusyId(null); }
+    } finally { setBusyId((cur) => (cur === spec.id ? null : cur)); }
   };
 
   const handleProbeProvider = async (spec: ProviderSpec) => {
@@ -343,7 +343,7 @@ export function ModelRoutingSection({
       if (!shouldAcceptProbeResult(startGen, configGenRef.current, nextNonce, probeNonceByKeyRef.current.get(probeKey) ?? 0)) return;
       setProbeStates((cur) => ({ ...cur, [probeKey]: "unreachable" }));
       setFeedback((cur) => ({ ...cur, [spec.id]: { ok: false, text: translateModelError(err).message } }));
-    } finally { setBusyId(null); }
+    } finally { setBusyId((cur) => (cur === spec.id ? null : cur)); }
   };
 
   const handleDeriveCustomGateway = async (spec: ProviderSpec) => {

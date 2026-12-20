@@ -27,6 +27,7 @@ type DraftStoreState = {
   setChips: (scopeKey: string, next: AttachedChip[] | ((cur: AttachedChip[]) => AttachedChip[])) => void;
   markSubmitted: (scopeKey: string, version: number) => void;
   clearIfUnchanged: (scopeKey: string, versionAtSubmit: number) => boolean;
+  restoreIfUnchanged: (scopeKey: string, versionAtSubmit: number, text: string, chips: AttachedChip[]) => boolean;
   applyRestore: (scopeKey: string, restore: { text: string; chips: AttachedChip[]; nonce: number }) => boolean;
   resetAll: () => void;
 };
@@ -44,12 +45,18 @@ export const useDraftStore = create<DraftStoreState>((set, get) => ({
     return { drafts: { ...s.drafts, [scopeKey]: { ...cur, chips, version: cur.version + 1 } } };
   }),
   markSubmitted: (scopeKey, version) => set((s) => ({
-    drafts: { ...s.drafts, [scopeKey]: { ...(s.drafts[scopeKey] ?? EMPTY_DRAFT_ENTRY), lastSubmitVersion: version } },
+    drafts: { ...s.drafts, [scopeKey]: { ...(s.drafts[scopeKey] ?? EMPTY_DRAFT_ENTRY), draft: "", chips: [], lastSubmitVersion: version } },
   })),
   clearIfUnchanged: (scopeKey, versionAtSubmit) => {
     const cur = get().drafts[scopeKey] ?? EMPTY_DRAFT_ENTRY;
     if (!shouldClearDraftAfterSubmit(versionAtSubmit, cur.version)) return false;
     set((s) => ({ drafts: { ...s.drafts, [scopeKey]: { ...cur, draft: "", chips: [], lastSubmitVersion: null } } }));
+    return true;
+  },
+  restoreIfUnchanged: (scopeKey, versionAtSubmit, text, chips) => {
+    const cur = get().drafts[scopeKey] ?? EMPTY_DRAFT_ENTRY;
+    if (!shouldClearDraftAfterSubmit(versionAtSubmit, cur.version)) return false;
+    set((s) => ({ drafts: { ...s.drafts, [scopeKey]: { ...cur, draft: text, chips, lastSubmitVersion: null } } }));
     return true;
   },
   applyRestore: (scopeKey, restore) => {
