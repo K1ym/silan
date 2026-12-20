@@ -28,7 +28,8 @@ import { deriveNoteAuthor } from "./routes-notes.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { parseRuntimeAttachments, RuntimeAttachmentInputSchema } from "./runtime-attachments.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
-import { collectLiveMemoryExclusions } from "./runtime-bot-turn.ts";
+import { collectLiveMemoryExclusions, createLinkedTurnAbort } from "./runtime-bot-turn.ts";
+import { createQuickSummonSseResponse } from "./runtime-single-turn-fallback.ts";
 import {
   buildTurnRedactor,
   canCallProviderModel,
@@ -66,6 +67,7 @@ const QuickSummonBodySchema = z
     provider: z.string().trim().min(1).max(64).optional(),
     modelId: z.string().trim().min(1).max(128).optional(),
     locale: z.enum(["zh", "en"]).optional(),
+    stream: z.boolean().default(false),
   })
   .strict();
 
@@ -91,10 +93,26 @@ export function registerSovereigntyRoutes(
     const checkReachability = c.req.query("checkReachability") === "true" && unrestricted;
     const probeProvider = c.req.query("provider")?.trim().toLowerCase();
     const probeModelId = c.req.query("modelId")?.trim();
-    const probeModels =
-      checkReachability && probeProvider && probeModelId ? { [probeProvider]: probeModelId } : undefined;
 
     const modelSettings = unrestricted ? deps.getRuntimeModelSettings() : null;
+    let probeModels: Record<string, string> | undefined;
+    if (checkReachability) {
+      if (probeProvider) {
+        const matchedGw = modelSettings?.customGateways.find(
+          (g) => g.enabled && g.providerId.toLowerCase() === probeProvider,
+        );
+        const effectiveModelId = probeModelId || matchedGw?.models[0]?.id;
+        if (effectiveModelId) probeModels = { [probeProvider]: effectiveModelId };
+      } else if (modelSettings) {
+        const keylessTargets: Record<string, string> = {};
+        for (const gw of modelSettings.customGateways) {
+          if (gw.enabled && gw.secretName === null && gw.models[0]?.id) {
+            keylessTargets[gw.providerId.toLowerCase()] = gw.models[0].id;
+          }
+        }
+        if (Object.keys(keylessTargets).length > 0) probeModels = keylessTargets;
+      }
+    }
     let descriptors: ProviderProbeDescriptor[] | undefined;
     if (modelSettings && modelSettings.customGateways.length > 0) {
       const byProvider = new Map<string, ProviderProbeDescriptor>(
@@ -138,7 +156,7 @@ export function registerSovereigntyRoutes(
         const probeStatus = gw.enabled ? statusByProvider.get(gw.providerId.toLowerCase()) : undefined;
         const configured =
           gw.secretName === null
-            ? true
+            ? gw.enabled
             : Boolean(
                 (gw.enabled && probeStatus?.configured) ||
                   activeVaultNamesLower.has(gw.secretName.toLowerCase()) ||
@@ -149,10 +167,15 @@ export function registerSovereigntyRoutes(
           providerId: gw.providerId,
           label: gw.label,
           baseUrl: gw.baseUrl,
+          apiFormat: gw.apiFormat,
           secretName: gw.secretName,
           configured,
           enabled: gw.enabled,
           modelIds: gw.models.map((m) => m.id),
+          ...(probeStatus?.reachable !== undefined ? { reachable: probeStatus.reachable } : {}),
+          ...(probeStatus?.latencyMs !== undefined ? { latencyMs: probeStatus.latencyMs } : {}),
+          ...(probeStatus?.errorCategory !== undefined ? { errorCategory: probeStatus.errorCategory } : {}),
+          ...(probeStatus?.plainMessage !== undefined ? { plainMessage: probeStatus.plainMessage } : {}),
         };
       });
     }
@@ -339,15 +362,16 @@ export function registerSovereigntyRoutes(
         blocks: [{ kind: "paragraph", content: body.text, author, actorId }],
         tags: ["quick-summon"],
       });
-      return c.json(
-        {
-          mode: body.mode,
-          status: "saved_locally",
-          note,
-          availability: classifyOperationAvailability("note_edit", effectiveLocale),
-        },
-        201,
-      );
+      const clipPayload = {
+        mode: body.mode,
+        status: "saved_locally",
+        note,
+        availability: classifyOperationAvailability("note_edit", effectiveLocale),
+      };
+      if (body.stream) {
+        return createQuickSummonSseResponse({ meta: clipPayload, staticReply: { donePayload: clipPayload } });
+      }
+      return c.json(clipPayload, 201);
     }
 
     const provider = body.provider ?? deps.defaultModel?.provider;
@@ -371,16 +395,24 @@ export function registerSovereigntyRoutes(
         : [];
 
     if (!canCallModel) {
-      return c.json({
+      const localReplyText =
+        effectiveLocale === "en"
+          ? "No cloud model API key is configured. Local notes, memory search, and capture remain fully available."
+          : "尚未配置云端模型 API Key。本地文档、记忆搜索与剪贴板归档均已就绪并可离线使用。";
+      const localPayload = {
         mode: body.mode,
         status: "local_context_only",
-        replyText:
-          effectiveLocale === "en"
-            ? "No cloud model API key is configured. Local notes, memory search, and capture remain fully available."
-            : "尚未配置云端模型 API Key。本地文档、记忆搜索与剪贴板归档均已就绪并可离线使用。",
+        replyText: localReplyText,
         citations: localCitations,
         availability: classifyOperationAvailability("cloud_llm_turn", effectiveLocale),
-      });
+      };
+      if (body.stream) {
+        return createQuickSummonSseResponse({
+          meta: localPayload,
+          staticReply: { text: localReplyText, donePayload: localPayload },
+        });
+      }
+      return c.json(localPayload);
     }
 
     const buildRewritePrompt = (): string => {
@@ -395,6 +427,24 @@ export function registerSovereigntyRoutes(
     };
 
     const turnRedactor = buildTurnRedactor(deps.getRedactorForAuth(auth), apiKey);
+    const summonAbort = createLinkedTurnAbort(c.req.raw.signal);
+    const formatSummonError = (err: unknown) => {
+      const errorInfo = turnRedactor.redactUnknown(
+        mapModelErrorToPlainInfo(err, {
+          provider,
+          redactor: deps.getRedactorForAuth(auth),
+          locale: effectiveLocale,
+        }),
+      );
+      return {
+        mode: body.mode,
+        status: "degraded",
+        degraded: true,
+        errorInfo,
+        citations: localCitations,
+        availability: classifyOperationAvailability("cloud_llm_turn", effectiveLocale),
+      };
+    };
     try {
       const handle = deps.modelPort.streamTurn({
         provider: provider!,
@@ -410,28 +460,39 @@ export function registerSovereigntyRoutes(
         thinkingEffort: "off",
         maxTokens: 512,
         apiKey,
-        signal: c.req.raw.signal,
+        signal: summonAbort.controller.signal,
       });
+      const safeCitations = turnRedactor.redactUnknown(localCitations);
+      if (body.stream) {
+        const meta = turnRedactor.redactUnknown({
+          mode: body.mode,
+          status: "model",
+          provider,
+          modelId,
+          citations: safeCitations,
+        });
+        return createQuickSummonSseResponse({
+          handle,
+          meta,
+          turnRedactor,
+          onAbort: () => summonAbort.controller.abort(),
+          onFinally: () => summonAbort.cleanup(),
+          formatError: (err) => formatSummonError(err),
+          buildDonePayload: (replyText) => ({ mode: body.mode, status: "model", replyText, citations: safeCitations }),
+        });
+      }
       const result = await handle.result();
       const safeText = turnRedactor.redactText(result.text);
       turnRedactor.clear();
-      return c.json({ mode: body.mode, status: "model", replyText: safeText, citations: localCitations });
+      summonAbort.cleanup();
+      return c.json({ mode: body.mode, status: "model", replyText: safeText, citations: safeCitations });
     } catch (err) {
+      const degradedPayload = formatSummonError(err);
       turnRedactor.clear();
-      const errorInfo = mapModelErrorToPlainInfo(err, {
-        provider,
-        redactor: deps.getRedactorForAuth(auth),
-        locale: effectiveLocale,
-      });
+      summonAbort.cleanup();
+      const errorInfo = degradedPayload.errorInfo;
       return c.json(
-        {
-          mode: body.mode,
-          status: "degraded",
-          degraded: true,
-          errorInfo,
-          citations: localCitations,
-          availability: classifyOperationAvailability("cloud_llm_turn", effectiveLocale),
-        },
+        degradedPayload,
         errorInfo.httpStatus && errorInfo.httpStatus >= 400 && errorInfo.httpStatus < 600
           ? (errorInfo.httpStatus as 400 | 401 | 402 | 403 | 404 | 429 | 502 | 503)
           : errorInfo.category === "budget_exceeded"

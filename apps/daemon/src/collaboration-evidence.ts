@@ -10,8 +10,13 @@ import {
   type Space,
 } from "../../../packages/contracts/src/index.ts";
 import { findMatchingSuppression, getMemoryEntryRawInDb } from "../../../packages/memory/src/index.ts";
-import { PlainFolderPort } from "../../../packages/ports/src/fs/index.ts";
+import { EncryptedPreimageStore, PlainFolderPort } from "../../../packages/ports/src/fs/index.ts";
 import type { ExecutorToolTranscript } from "../../../packages/ports/src/executor/index.ts";
+import { zeroBuffer } from "../../../packages/secrets/src/index.ts";
+import {
+  exportCanonicalNoteEvidenceMarkdown,
+  type CollaborationBaselineSnapshot,
+} from "./collaboration-baseline.ts";
 import { collectLiveMemoryExclusions } from "./runtime-bot-turn.ts";
 import { isBotCompartmentShredded, isCompartmentShreddedAnywhere } from "./runtime-basis.ts";
 import type { DaemonRouterDeps } from "./types.ts";
@@ -56,6 +61,36 @@ function createFolderPort(deps: DaemonRouterDeps, space: Space): PlainFolderPort
   });
 }
 
+function hasAuthorizedPreimagePreHash(
+  deps: DaemonRouterDeps,
+  space: Space,
+  canonicalTargetPath: string,
+  candidatePreSha256: string,
+): boolean {
+  try {
+    const store = new EncryptedPreimageStore({
+      dir: path.join(deps.dataDir, "preimages"),
+      kernel: deps.kernel,
+      spaceId: space.id,
+      compartmentId: space.compartmentId,
+    });
+    for (const meta of store.listSnapshots()) {
+      if (meta.targetPath !== canonicalTargetPath) continue;
+      try {
+        const loaded = store.loadSnapshot(meta.effectId);
+        const preHash = loaded.payload.preHash;
+        zeroBuffer(loaded.content);
+        if (preHash === candidatePreSha256) return true;
+      } catch {
+        // Skip unreadable or tampered preimage entries
+      }
+    }
+  } catch {
+    // Preimage directory unavailable
+  }
+  return false;
+}
+
 function verifySingleCandidate(
   deps: DaemonRouterDeps,
   space: Space,
@@ -65,6 +100,8 @@ function verifySingleCandidate(
   candidate: CollaborationEvidenceHint,
   toolTranscripts: readonly ExecutorToolTranscript[],
   redact: (s: string) => string,
+  stepBaseline?: CollaborationBaselineSnapshot | null,
+  runBaseline?: CollaborationBaselineSnapshot | null,
 ): CollaborationEvidenceItem | null {
   const id = `ev_${crypto.randomUUID().slice(0, 12)}`;
 
@@ -73,19 +110,33 @@ function verifySingleCandidate(
     try {
       const note = deps.noteStore.getNote(noteId, { spaceId: space.id });
       if (!note || note.revision < 2) return null;
-      const currentMd = deps.noteStore.exportMarkdown(note.id, { spaceId: space.id });
+      const currentMd = exportCanonicalNoteEvidenceMarkdown(deps.noteStore, note.id, space.id);
       if (!currentMd.trim()) return null;
       const postSha256 = sha256(currentMd);
-      const preContent = candidate.preContent;
-      if (preContent !== undefined && sha256(preContent) === postSha256) return null;
-      const diff = preContent !== undefined ? summarizeDiffChanges(preContent, currentMd) : null;
-      if (diff && !diff.changed) return null;
+      const candidatePreSha = candidate.preContent !== undefined ? sha256(candidate.preContent) : null;
+      if (candidatePreSha !== null && candidatePreSha === postSha256) return null;
+
+      // Verify strictly against daemon-owned stepBaseline or runBaseline (`C1-H6`).
+      const authorizedBaselines = [stepBaseline?.notes[note.id], runBaseline?.notes[note.id]].filter(
+        (b): b is NonNullable<typeof b> => Boolean(b),
+      );
+      const matched = authorizedBaselines.find((b) => {
+        if (b.revision >= note.revision) return false;
+        if (b.sha256 === postSha256) return false;
+        if (candidate.fromRevision !== undefined && candidate.fromRevision !== b.revision) return false;
+        if (candidatePreSha !== null && candidatePreSha !== b.sha256) return false;
+        return true;
+      });
+      if (!matched) return null;
+
+      const diff = summarizeDiffChanges(matched.markdown, currentMd);
+      if (!diff.changed) return null;
       const blockIds = note.blocks.map((b) => b.id).slice(0, 64);
-      const fromRev = Math.min(note.revision - 1, Math.max(1, candidate.fromRevision ?? note.revision - 1));
+      const fromRev = matched.revision;
       const toRev = note.revision;
-      const verifiedContentHash = sha256(JSON.stringify([note.id, note.revision, postSha256]));
+      const verifiedContentHash = sha256(JSON.stringify([note.id, fromRev, matched.sha256, toRev, postSha256]));
       const summary = redact(
-        candidate.summary ?? `Dynamic Note '${note.title}' rev ${fromRev}->${toRev}${diff ? ` (${diff.summary})` : ""}`,
+        candidate.summary ?? `Dynamic Note '${note.title}' rev ${fromRev}->${toRev} (${diff.summary})`,
       ).slice(0, 400);
       return CollaborationEvidenceItemSchema.parse({
         id,
@@ -93,7 +144,7 @@ function verifySingleCandidate(
         sourceRef: `note:${note.id}`,
         verifiedContentHash,
         summary,
-        ...(preContent !== undefined ? { preSha256: sha256(preContent) } : {}),
+        preSha256: matched.sha256,
         postSha256,
         fromRevision: fromRev,
         toRevision: toRev,
@@ -111,9 +162,13 @@ function verifySingleCandidate(
       const read = folderPort.readFile(candidate.sourceRef);
       const preSha256 = sha256(candidate.preContent);
       if (preSha256 === read.sha256) return null;
+      const matchesStep = stepBaseline?.files[read.path]?.sha256 === preSha256;
+      const matchesRun = runBaseline?.files[read.path]?.sha256 === preSha256;
+      const matchesPreimage = !matchesStep && !matchesRun && hasAuthorizedPreimagePreHash(deps, space, read.path, preSha256);
+      if (!matchesStep && !matchesRun && !matchesPreimage) return null;
       const diff = summarizeDiffChanges(candidate.preContent, read.text);
       if (!diff.changed) return null;
-      const verifiedContentHash = sha256(JSON.stringify([read.path, read.sha256]));
+      const verifiedContentHash = sha256(JSON.stringify([read.path, preSha256, read.sha256]));
       const summary = redact(candidate.summary ?? `File diff ${path.basename(read.path)} (${diff.summary})`).slice(0, 400);
       return CollaborationEvidenceItemSchema.parse({
         id,
@@ -328,6 +383,8 @@ export function verifyRoundEvidenceCandidates(params: {
   evidenceHints?: readonly CollaborationEvidenceHint[];
   toolTranscripts: readonly ExecutorToolTranscript[];
   redact: (s: string) => string;
+  stepBaseline?: CollaborationBaselineSnapshot | null;
+  runBaseline?: CollaborationBaselineSnapshot | null;
 }): { verified: CollaborationEvidenceItem[]; unverifiableCount: number } {
   const rawCandidates: unknown[] = [];
   const payloadEv = params.structuredPayload?.evidence;
@@ -354,6 +411,8 @@ export function verifyRoundEvidenceCandidates(params: {
       parsed.data,
       params.toolTranscripts,
       params.redact,
+      params.stepBaseline,
+      params.runBaseline,
     );
     if (item) verified.push(item);
     else unverifiableCount += 1;

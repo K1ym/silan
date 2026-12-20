@@ -1,16 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Codex, type CodexOptions, type ThreadEvent, type ThreadOptions } from "@openai/codex-sdk";
-import type { OutputRedactor, PreSendSecretScanner } from "../../../secrets/src/index.ts";
+import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
 import {
   assertOutboundPromptClean,
   buildWhitelistedEnv,
+  createExecutorStreamRedactors,
   createIsolatedTempDir,
   emitRedactedExecutorEvent,
   parseStructuredPayload,
   prepareIsolatedCwd,
   redactExecutorText,
+  resolveStepApiKeyBuffer,
   sha256Text,
   type ExecutorCapabilities,
   type ExecutorPort,
@@ -77,6 +79,7 @@ function restoreSessionFiles(rootDir: string, files: Record<string, string>): vo
  * wiped in `finally`, Bot-KEK encrypted session snapshots, and validated mount / isolated temp cwd.
  */
 export class CodexExecutorAdapter implements ExecutorPort {
+  readonly recordsSpendDirectly = false;
   readonly capabilities: ExecutorCapabilities;
   private readonly codexPathOverride?: string;
   private readonly envelopeStore?: CompartmentEnvelopeStore;
@@ -111,7 +114,9 @@ export class CodexExecutorAdapter implements ExecutorPort {
   }
 
   async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {
-    assertOutboundPromptClean(this.scanner, req);
+    const activeRedactor = req.redactor ?? this.redactor;
+    const activeScanner = req.scanner ?? this.scanner;
+    assertOutboundPromptClean(activeScanner, req);
     if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before codex dispatch");
 
     const startMs = this.nowMs();
@@ -133,25 +138,33 @@ export class CodexExecutorAdapter implements ExecutorPort {
     let restoredForResume = false;
     if (canPersistSession && req.resumeSessionId) {
       const artifactId = `codex_${sha256Text(req.resumeSessionId).slice(0, 24)}`;
-      const saved = this.envelopeStore!.loadCompartmentArtifact<{ files?: Record<string, string> }>(
-        botCmp!,
-        "sessions",
-        artifactId,
-      );
-      if (saved?.files) {
+      const saved = this.envelopeStore!.loadCompartmentArtifact<{
+        ownership?: { ownerSpaceId?: string | null; ownerBotId?: string; runId?: string | null };
+        files?: Record<string, string>;
+      }>(botCmp!, "sessions", artifactId);
+      const expectedSpaceId = req.spaceId ?? null;
+      const own = saved?.ownership;
+      const ownershipValid =
+        own && typeof own === "object"
+          ? own.ownerBotId === req.botId && (own.ownerSpaceId ?? null) === expectedSpaceId
+          : expectedSpaceId === null;
+      if (saved?.files && ownershipValid) {
         restoreSessionFiles(codexHome, saved.files);
         restoredForResume = true;
       }
     }
 
+    const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor);
+    const keyBuf = resolveStepApiKeyBuffer(req);
     let threadId: string | undefined;
     try {
-      emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "status", state: "thinking" });
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" });
       const client = this.codexFactory({
         env: whitelistedEnv,
-        ...(req.apiKey ? { apiKey: req.apiKey } : {}),
+        ...(keyBuf ? { apiKey: keyBuf.toString("utf8") } : {}),
         ...(this.codexPathOverride ? { codexPathOverride: this.codexPathOverride } : {}),
       });
+      if (keyBuf) zeroBuffer(keyBuf);
       const threadOpts: ThreadOptions = {
         model: req.modelId,
         workingDirectory: isolatedCwd.cwd,
@@ -184,6 +197,7 @@ export class CodexExecutorAdapter implements ExecutorPort {
       let outputTokens = 0;
       let cacheReadTokens = 0;
       let cacheWriteTokens = 0;
+      let hasUsage = false;
 
       for await (const ev of streamed.events) {
         if (ev.type === "thread.started") {
@@ -191,18 +205,17 @@ export class CodexExecutorAdapter implements ExecutorPort {
         } else if (ev.type === "item.completed") {
           const item = ev.item;
           if (item.type === "agent_message") {
-            const safe = redactExecutorText(item.text, this.redactor);
-            chunks.push(safe);
-            emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "delta", text: safe });
+            const safe = streamRedactors.pushDelta(item.text);
+            if (safe) chunks.push(safe);
           } else if (item.type === "reasoning") {
-            emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "thinking", text: item.text });
+            streamRedactors.pushThinking(item.text);
           } else if (item.type === "command_execution" || item.type === "mcp_tool_call" || item.type === "file_change") {
             const toolName = item.type === "mcp_tool_call" ? item.tool : item.type;
-            const excerpt = redactExecutorText(JSON.stringify(item), this.redactor).slice(0, 400);
+            const excerpt = redactExecutorText(JSON.stringify(item), activeRedactor).slice(0, 400);
             const outputSha256 = sha256Text(excerpt);
             const status = item.status === "failed" ? "error" : "ok";
-            emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "tool_start", toolName, callId: item.id });
-            emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "tool_end", toolName, callId: item.id, status, outputSha256 });
+            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_start", toolName, callId: item.id });
+            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName, callId: item.id, status, outputSha256 });
             toolTranscripts.push({ toolName, status, outputSha256, excerpt });
           }
         } else if (ev.type === "turn.completed") {
@@ -210,26 +223,62 @@ export class CodexExecutorAdapter implements ExecutorPort {
           outputTokens = ev.usage.output_tokens;
           cacheReadTokens = ev.usage.cached_input_tokens;
           cacheWriteTokens = ev.usage.cache_write_input_tokens;
+          hasUsage = true;
+          const observedCost = Number((((inputTokens * 2 + outputTokens * 8) / 1_000_000)).toFixed(6));
+          req.onUsageObserved?.({
+            inputTokens,
+            outputTokens,
+            cacheReadTokens,
+            cacheWriteTokens,
+            costUsd: observedCost,
+            usageOrigin: "estimated",
+          });
         } else if (ev.type === "turn.failed") {
-          throw new Error(`CodexTurnFailed: ${redactExecutorText(ev.error.message, this.redactor)}`);
+          throw new Error(`CodexTurnFailed: ${redactExecutorText(ev.error.message, activeRedactor)}`);
         } else if (ev.type === "error") {
-          throw new Error(`CodexStreamError: ${redactExecutorText(ev.message, this.redactor)}`);
+          throw new Error(`CodexStreamError: ${redactExecutorText(ev.message, activeRedactor)}`);
         }
       }
 
+      const tail = streamRedactors.flushAll();
+      if (tail.deltaTail) chunks.push(tail.deltaTail);
       if (req.signal.aborted) throw new Error("ExecutorAborted: codex aborted");
       threadId = threadId ?? thread.id ?? undefined;
       if (canPersistSession && threadId) {
         const files = collectSessionFiles(codexHome);
         const artifactId = `codex_${sha256Text(threadId).slice(0, 24)}`;
-        this.envelopeStore!.saveCompartmentArtifact(botCmp!, "sessions", artifactId, { threadId, files }, this.nowMs());
+        this.envelopeStore!.saveCompartmentArtifact(
+          botCmp!,
+          "sessions",
+          artifactId,
+          {
+            ownership: {
+              ownerSpaceId: req.spaceId ?? null,
+              ownerBotId: req.botId,
+              runId: req.runId ?? null,
+            },
+            threadId,
+            files,
+          },
+          this.nowMs(),
+        );
       }
 
-      const finalText = redactExecutorText(chunks.join("\n").trim(), this.redactor);
+      const finalText = redactExecutorText(chunks.join("\n").trim(), activeRedactor);
       const structuredPayload = parseStructuredPayload(finalText);
-      const costUsd = Math.min(req.maxCostUsd, Number((((inputTokens * 2 + outputTokens * 8) / 1_000_000)).toFixed(6)));
-      emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "usage", inputTokens, outputTokens, costUsd });
-      emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "status", state: "done" });
+      const costUsd = Number((((inputTokens * 2 + outputTokens * 8) / 1_000_000)).toFixed(6));
+      if (!hasUsage) {
+        req.onUsageObserved?.({
+          inputTokens,
+          outputTokens,
+          cacheReadTokens,
+          cacheWriteTokens,
+          costUsd,
+          usageOrigin: "unavailable",
+        });
+      }
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "usage", inputTokens, outputTokens, costUsd });
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "done" });
 
       return {
         text: finalText,
@@ -244,11 +293,14 @@ export class CodexExecutorAdapter implements ExecutorPort {
           costUsd,
           durationMs: Math.max(0, this.nowMs() - startMs),
         },
+        usageOrigin: hasUsage ? "estimated" : "unavailable",
         harness: "codex",
         provider: req.provider,
         modelId: req.modelId,
       };
     } finally {
+      if (keyBuf) zeroBuffer(keyBuf);
+      streamRedactors.flushAll();
       isolatedHome.cleanup();
       isolatedCwd.cleanup();
     }

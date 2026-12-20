@@ -1,17 +1,43 @@
 import type { Hono } from "hono";
 import {
+  FetchGatewayModelsInputSchema,
+  FetchGatewayModelsResultSchema,
   RuntimeModelSettingsSchema,
   type ModelGatewayConfig,
   type RuntimeModelSettings,
 } from "../../../packages/contracts/src/index.ts";
-import { GatewayUrlBlockedError, validateGatewayBaseUrl } from "../../../packages/ports/src/model/index.ts";
+import {
+  fetchUpstreamGatewayModels,
+  GatewayUrlBlockedError,
+  ModelCatalogFetchError,
+  validateGatewayBaseUrl,
+} from "../../../packages/ports/src/model/index.ts";
+import {
+  acquireEnvLease,
+  OutputRedactor,
+  scrubSecretPatterns,
+  type RuntimeCredentialLease,
+} from "../../../packages/secrets/src/index.ts";
 import { isUnrestrictedHuman, parseJsonBody } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
+import { acquireProviderCredentialLease } from "./runtime-tools.ts";
 import {
   collectBuiltinProviderIds,
   readRuntimeModelSettings,
   writeRuntimeModelSettings,
 } from "./store-settings.ts";
+import type { DaemonAuthContext } from "./types.ts";
+
+function scrubSettingsError(deps: DaemonRouterDeps, auth: DaemonAuthContext, msg: string, transientKey?: string): string {
+  let out = deps.getRedactorForAuth(auth).redactText(msg);
+  if (transientKey && transientKey.length >= 4) {
+    const tmp = new OutputRedactor();
+    tmp.register("transient_api_key", transientKey);
+    out = tmp.redactText(out);
+    tmp.clear();
+  }
+  return scrubSecretPatterns(out);
+}
 
 /**
  * Registers human-gated runtime model & multi-gateway settings routes
@@ -36,7 +62,8 @@ export function registerSettingsRoutes(
   });
 
   app.put("/api/settings/model", async (c) => {
-    if (!isUnrestrictedHuman(c.get("auth"))) {
+    const auth = c.get("auth");
+    if (!isUnrestrictedHuman(auth)) {
       return c.json(
         { error: "SovereignGateDenied: updating runtime model settings requires unrestricted human authority" },
         403,
@@ -85,12 +112,14 @@ export function registerSettingsRoutes(
         normalizedUrl = validateGatewayBaseUrl(gw.baseUrl, {
           daemonHost: deps.daemonHost,
           daemonPort,
+          apiFormat: gw.apiFormat,
         });
       } catch (err) {
         if (err instanceof GatewayUrlBlockedError) {
-          return c.json({ error: err.message, code: err.code }, 400);
+          return c.json({ error: scrubSettingsError(deps, auth, err.message), code: err.code }, 400);
         }
-        return c.json({ error: err instanceof Error ? err.message : "InvalidGatewayBaseUrl" }, 400);
+        const msg = err instanceof Error ? err.message : "InvalidGatewayBaseUrl";
+        return c.json({ error: scrubSettingsError(deps, auth, msg) }, 400);
       }
 
       normalizedGateways.push({
@@ -102,6 +131,7 @@ export function registerSettingsRoutes(
     const normalized: RuntimeModelSettings = {
       defaultProvider: body.defaultProvider,
       defaultModelId: body.defaultModelId,
+      defaultThinkingEffort: body.defaultThinkingEffort,
       customGateways: normalizedGateways,
     };
 
@@ -129,5 +159,80 @@ export function registerSettingsRoutes(
       settings: saved,
       activeDefaultModel: deps.defaultModel ?? null,
     });
+  });
+
+  // --- Upstream Model Catalog Proxy (E0-M1 — strictly unrestricted human, 0 plaintext key echo) ---
+  app.post("/api/settings/model/fetch-models", async (c) => {
+    const auth = c.get("auth");
+    if (!isUnrestrictedHuman(auth)) {
+      return c.json(
+        { error: "SovereignGateDenied: fetching upstream model catalogs requires unrestricted human authority" },
+        403,
+      );
+    }
+    const parsed = await parseJsonBody(c.req.raw, FetchGatewayModelsInputSchema);
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    const body = parsed.data;
+
+    let lease: RuntimeCredentialLease | null = null;
+    let resolvedApiKey: string | undefined = body.apiKey;
+    try {
+      if (!resolvedApiKey && body.secretName) {
+        try {
+          lease = await acquireEnvLease(deps.vault, {
+            callerSpaceId: null,
+            secretNames: [body.secretName],
+            allowGlobal: true,
+            caseInsensitive: true,
+            ttlMs: 15_000,
+            purpose: "settings.fetch_models",
+            signal: c.req.raw.signal,
+            getAuthorityEpoch: () => deps.kernel.getAuthorityEpoch(),
+          });
+          resolvedApiKey = lease.getBuffer(body.secretName).toString("utf8");
+        } catch {
+          const envVal = process.env[body.secretName]?.trim() || process.env[body.secretName.toUpperCase()]?.trim();
+          if (envVal) resolvedApiKey = envVal;
+        }
+      } else if (!resolvedApiKey && body.providerId) {
+        const provLease = await acquireProviderCredentialLease({
+          deps,
+          provider: body.providerId,
+          spaceId: null,
+          auth,
+          purpose: "settings.fetch_models",
+          signal: c.req.raw.signal,
+          ttlMs: 15_000,
+        });
+        if (provLease) {
+          lease = provLease.lease;
+          resolvedApiKey = lease.getBuffer(provLease.secretName).toString("utf8");
+        }
+      }
+
+      const result = await fetchUpstreamGatewayModels({
+        baseUrl: body.baseUrl,
+        apiFormat: body.apiFormat,
+        apiKey: resolvedApiKey,
+        daemonHost: deps.daemonHost,
+        daemonPort: deps.getDaemonPort(),
+        signal: c.req.raw.signal,
+        dnsLookup: deps.netDnsLookup,
+        nowMs: deps.nowMs,
+      });
+      return c.json(FetchGatewayModelsResultSchema.parse(result));
+    } catch (err) {
+      if (err instanceof GatewayUrlBlockedError) {
+        return c.json({ error: scrubSettingsError(deps, auth, err.message, resolvedApiKey), code: err.code }, 400);
+      }
+      if (err instanceof ModelCatalogFetchError) {
+        const status = err.httpStatus as 400 | 401 | 403 | 413 | 502 | 504;
+        return c.json({ error: scrubSettingsError(deps, auth, err.message, resolvedApiKey), code: err.code }, status);
+      }
+      return c.json({ error: "FetchModelsFailed", code: "fetch_failed" }, 502);
+    } finally {
+      resolvedApiKey = undefined;
+      lease?.dispose();
+    }
   });
 }

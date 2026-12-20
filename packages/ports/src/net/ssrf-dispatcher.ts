@@ -23,6 +23,8 @@ export interface SsrfPolicyOptions {
   daemonPort?: number;
   localAllowlist?: readonly string[];
   allowPrivateLan?: boolean;
+  allowGatewayCgnat?: boolean;
+  maxRedirects?: number;
   dnsLookup?: NetDnsLookupFn;
 }
 
@@ -112,10 +114,27 @@ export function isPublicUnicastIp(rawIp: string): boolean {
   }
 }
 
-/** Private RFC1918 / RFC4193 LAN check (strictly excludes loopback, linkLocal/IMDS 169.254.169.254, unspecified). */
+/** Permanently blocks cloud IMDS IPs (IPv4 169.254.169.254, Alibaba 100.100.100.200, AWS IPv6 fd00:ec2::254). */
+export function isBlockedCloudMetadataIp(rawIp: string): boolean {
+  const clean = stripBrackets(rawIp.split("%")[0] ?? "").toLowerCase();
+  if (!clean || !ipaddr.isValid(clean)) return false;
+  try {
+    const processed = ipaddr.process(clean);
+    if (processed.kind() === "ipv4") {
+      const s = processed.toString();
+      return s === "169.254.169.254" || s === "100.100.100.200";
+    }
+    const norm = processed.toNormalizedString();
+    return norm === "fd00:0ec2:0000:0000:0000:0000:0000:0254" || norm === "fd00:ec2:0:0:0:0:0:254";
+  } catch {
+    return false;
+  }
+}
+
+/** Private RFC1918 / RFC4193 LAN check (strictly excludes loopback, linkLocal/IMDS 169.254.169.254, fd00:ec2::254, unspecified). */
 export function isPrivateLanIp(rawIp: string): boolean {
   const clean = stripBrackets(rawIp);
-  if (!clean || clean.includes("%") || !ipaddr.isValid(clean)) return false;
+  if (!clean || clean.includes("%") || !ipaddr.isValid(clean) || isBlockedCloudMetadataIp(clean)) return false;
   try {
     const r = ipaddr.process(clean).range();
     return r === "private" || r === "uniqueLocal";
@@ -124,9 +143,21 @@ export function isPrivateLanIp(rawIp: string): boolean {
   }
 }
 
-export function isAllowedDestinationIp(rawIp: string, allowPrivateLan = false): boolean {
+export function isAllowedDestinationIp(rawIp: string, allowPrivateLan = false, allowGatewayCgnat = false): boolean {
+  if (isBlockedCloudMetadataIp(rawIp)) return false;
   if (isPublicUnicastIp(rawIp)) return true;
-  return allowPrivateLan && isPrivateLanIp(rawIp);
+  if (allowPrivateLan && isPrivateLanIp(rawIp)) return true;
+  if (allowGatewayCgnat) {
+    const clean = stripBrackets(rawIp);
+    if (clean && !clean.includes("%") && ipaddr.isValid(clean)) {
+      try {
+        return ipaddr.process(clean).range() === "carrierGradeNat";
+      } catch {
+        return false;
+      }
+    }
+  }
+  return false;
 }
 
 function getLocalInterfaceNormalizedIps(): Set<string> {
@@ -277,7 +308,14 @@ export async function resolveAndValidateHost(
   if (!records || records.length === 0) throw new SsrfBlockedError("dns_empty", cleanHost);
   const allIps = records.map((r) => stripBrackets(r.address));
   if (isDaemonSelfTarget(cleanHost, params.port, allIps, params.daemonHost, params.daemonPort)) throw new SsrfBlockedError("daemon_self_port", "resolved IP targets Silan daemon port");
-  if (!allowlisted && allIps.some((ip) => !isAllowedDestinationIp(ip, params.allowPrivateLan))) {
+  if (allIps.some((ip) => isBlockedCloudMetadataIp(ip))) {
+    throw new SsrfBlockedError("blocked_metadata_ip", `blocked cloud metadata IP (${allIps.join(",")})`);
+  }
+  if (allowlisted) {
+    if (allIps.some((ip) => !ipaddr.isValid(ip) || ipaddr.process(ip).range() !== "loopback")) {
+      throw new SsrfBlockedError("non_loopback_allowlist_resolution", `allowlisted loopback host resolved to non-loopback IP (${allIps.join(",")})`);
+    }
+  } else if (allIps.some((ip) => !isAllowedDestinationIp(ip, params.allowPrivateLan, params.allowGatewayCgnat))) {
     throw new SsrfBlockedError("non_unicast_ip", `blocked non-unicast destination (${allIps.join(",")})`);
   }
   return { pinnedIp: stripBrackets(records[0].address), family: records[0].family === 6 ? 6 : 4, allIps, isAllowlistedLocal: allowlisted };
@@ -318,7 +356,14 @@ export async function resolveAndPinTcpTarget(
   if (isDaemonSelfTarget(cleanHost, params.port, allIps, params.daemonHost, params.daemonPort)) {
     throw new SsrfBlockedError("daemon_self_port", "resolved IP targets Silan daemon port");
   }
-  if (!allowlistedLocal && allIps.some((ip) => !isAllowedDestinationIp(ip, params.allowPrivateLan))) {
+  if (allIps.some((ip) => isBlockedCloudMetadataIp(ip))) {
+    throw new SsrfBlockedError("blocked_metadata_ip", `blocked cloud metadata TCP destination (${allIps.join(",")})`);
+  }
+  if (allowlistedLocal) {
+    if (allIps.some((ip) => !ipaddr.isValid(ip) || ipaddr.process(ip).range() !== "loopback")) {
+      throw new SsrfBlockedError("non_loopback_allowlist_resolution", `allowlisted loopback TCP host resolved to non-loopback IP (${allIps.join(",")})`);
+    }
+  } else if (allIps.some((ip) => !isAllowedDestinationIp(ip, params.allowPrivateLan, params.allowGatewayCgnat))) {
     throw new SsrfBlockedError("non_unicast_ip", `blocked non-unicast TCP destination (${allIps.join(",")})`);
   }
   return {
@@ -338,7 +383,8 @@ export function createSsrfSafeFetch(
     let cur = new URL(typeof input === "string" ? input : input.toString());
     let headers = new Headers(init?.headers ?? {});
     let prevWasAllowlistedLocal = false;
-    for (let hop = 0; hop <= 3; hop++) {
+    const maxRedirects = policy.maxRedirects !== undefined ? Math.max(0, Math.min(3, Math.floor(policy.maxRedirects))) : 3;
+    for (let hop = 0; hop <= maxRedirects; hop++) {
       if (cur.protocol !== "http:" && cur.protocol !== "https:") throw new SsrfBlockedError("disallowed_scheme", cur.protocol);
       const port = cur.port ? Number(cur.port) : defaultPortForScheme(cur.protocol);
       const resolved = await resolveAndValidateHost({ scheme: cur.protocol, hostname: cur.hostname, port, originHeader: headers.get("origin") ?? undefined, refererHeader: headers.get("referer") ?? undefined, ...policy });
@@ -359,12 +405,13 @@ export function createSsrfSafeFetch(
       void agent.close().catch(() => {});
       if (res.status < 300 || res.status >= 400 || !res.headers.get("location")) return res as unknown as Response;
       await res.body?.cancel().catch(() => {});
-      if (hop === 3) throw new SsrfBlockedError("too_many_redirects", "exceeded 3 validated hops");
+      if (hop >= maxRedirects) throw new SsrfBlockedError("too_many_redirects", `exceeded ${maxRedirects} validated hops`);
       const next = new URL(res.headers.get("location")!, cur);
       if (cur.protocol === "https:" && next.protocol === "http:") throw new SsrfBlockedError("https_downgrade");
       if (next.origin !== cur.origin) {
         headers = new Headers(headers);
         headers.delete("authorization"); headers.delete("proxy-authorization"); headers.delete("cookie");
+        headers.delete("x-api-key"); headers.delete("x-goog-api-key"); headers.delete("api-key");
       }
       cur = next;
     }

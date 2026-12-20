@@ -348,6 +348,7 @@ export class ModelPort {
           recordedAtMs: Math.max(0, Math.floor(self.nowMs())),
         });
         spendSettledCleanly = true;
+        try { req.onSpendSettled?.(recorded); } catch { /* observer error never blocks spend settlement */ }
         return recorded;
       })();
       return spendRecordPromise;
@@ -408,9 +409,10 @@ export class ModelPort {
             return;
           } else if (ev.type === "error") {
             settled = true;
-            await recordTurnSpendOnce(ev.error, true).catch(() => {});
+            let spendErr: unknown = null;
+            await recordTurnSpendOnce(ev.error, true).catch((e) => { spendErr = e; });
             releaseOnce();
-            const msg = self.sanitizeError(ev.error.errorMessage ?? `ModelError:${ev.reason}`);
+            const msg = self.sanitizeError(spendErr ?? ev.error.errorMessage ?? `ModelError:${ev.reason}`);
             rejectResult(new Error(msg));
             yield { type: "error", errorMessage: msg };
             return;
@@ -423,9 +425,10 @@ export class ModelPort {
         const finalMsg = await piStream.result();
         if (finalMsg.stopReason === "error" || finalMsg.stopReason === "aborted") {
           settled = true;
-          await recordTurnSpendOnce(finalMsg, true).catch(() => {});
+          let spendErr: unknown = null;
+          await recordTurnSpendOnce(finalMsg, true).catch((e) => { spendErr = e; });
           releaseOnce();
-          const msg = self.sanitizeError(finalMsg.errorMessage ?? `ModelError:${finalMsg.stopReason}`);
+          const msg = self.sanitizeError(spendErr ?? finalMsg.errorMessage ?? `ModelError:${finalMsg.stopReason}`);
           rejectResult(new Error(msg));
           yield { type: "error", errorMessage: msg };
           return;

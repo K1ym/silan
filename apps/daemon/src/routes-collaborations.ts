@@ -7,6 +7,7 @@ import {
   CollaborationStepBodySchema,
   normalizeBotHarness,
 } from "../../../packages/contracts/src/index.ts";
+import { saveCollaborationRunBaseline } from "./collaboration-baseline.ts";
 import {
   buildCollaborationSummary,
   captureCollaborationRunBasis,
@@ -161,6 +162,8 @@ export function registerCollaborationRoutes(
       throw err;
     }
 
+    saveCollaborationRunBaseline(deps, space, created.run.id);
+
     if (parsed.data.autoStart) {
       const firstStep = await executeCollaborationStep({
         deps,
@@ -174,6 +177,18 @@ export function registerCollaborationRoutes(
           201,
         );
       }
+      const latest = deps.store.collaborations.getRun(created.run.id) ?? created;
+      return c.json(
+        {
+          run: latest.run,
+          participants: latest.participants,
+          summary: buildCollaborationSummary(latest),
+          autoStartFailed: true,
+          autoStartStatus: firstStep.status,
+          autoStartError: firstStep.body,
+        },
+        201,
+      );
     }
 
     return c.json(
@@ -288,13 +303,39 @@ export function registerCollaborationRoutes(
     }
 
     const enc = new TextEncoder();
+    const reqSignal = c.req.raw.signal;
+    let disconnected = false;
+    let closed = false;
+    const abortInflight = (reason: string) => {
+      disconnected = true;
+      const active = deps.activeCollaborationAborts.get(runId);
+      if (active && !active.controller.signal.aborted) {
+        active.controller.abort(new Error(reason));
+      }
+    };
+    const onReqAbort = () => abortInflight("CollaborationSseClientDisconnected");
+    if (reqSignal.aborted) abortInflight("CollaborationSseClientDisconnected");
+    else reqSignal.addEventListener("abort", onReqAbort, { once: true });
+
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
-        const send = (event: string, data: unknown) => {
-          controller.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        const safeSend = (event: string, data: unknown) => {
+          if (closed || disconnected) return;
+          try {
+            controller.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+          } catch {
+            closed = true;
+            abortInflight("CollaborationSseEnqueueClosed");
+          }
+        };
+        const safeClose = () => {
+          if (closed) return;
+          closed = true;
+          try { controller.close(); } catch { /* stream already closed/cancelled */ }
         };
         try {
           for (let i = 0; i < existing.run.maxRounds; i++) {
+            if (disconnected || reqSignal.aborted) break;
             const cur = deps.store.collaborations.getRun(runId);
             if (!cur || (cur.run.status !== "planned" && cur.run.status !== "running")) break;
             const res = await executeCollaborationStep({
@@ -302,20 +343,28 @@ export function registerCollaborationRoutes(
               auth,
               runId,
               body: { synthesize: false },
-              onEvent: (ev) => send("executor", ev),
+              onEvent: (ev) => safeSend("executor", ev),
             });
+            if (disconnected || reqSignal.aborted) break;
             if (!res.ok) {
-              send("error", { status: res.status, ...res.body });
+              safeSend("error", { status: res.status, ...res.body });
               break;
             }
-            send("round", { round: res.round, run: res.run, summary: res.summary });
+            safeSend("round", { round: res.round, run: res.run, summary: res.summary });
             if (res.run.status !== "running") break;
           }
-          const finalBundle = deps.store.collaborations.getRun(runId);
-          if (finalBundle) send("done", { run: finalBundle.run, summary: buildCollaborationSummary(finalBundle) });
+          if (!disconnected && !reqSignal.aborted) {
+            const finalBundle = deps.store.collaborations.getRun(runId);
+            if (finalBundle) safeSend("done", { run: finalBundle.run, summary: buildCollaborationSummary(finalBundle) });
+          }
         } finally {
-          controller.close();
+          reqSignal.removeEventListener("abort", onReqAbort);
+          safeClose();
         }
+      },
+      cancel() {
+        closed = true;
+        abortInflight("CollaborationSseStreamCancelled");
       },
     });
     return new Response(stream, {

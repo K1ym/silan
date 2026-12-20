@@ -1,6 +1,20 @@
 import { z } from "zod";
 import { MemoryLayerSchema } from "./cognition.ts";
-import { IdSchema, NonNegativeEpochMsSchema, SafeNameSchema } from "./common.ts";
+import {
+  IdSchema,
+  ModelErrorCategorySchema,
+  NonNegativeEpochMsSchema,
+  SafeNameSchema,
+  ThinkingEffortSchema,
+} from "./common.ts";
+
+export const GatewayApiFormatSchema = z.enum([
+  "openai-completions",
+  "openai-responses",
+  "anthropic-messages",
+  "google-generative-ai",
+]);
+export type GatewayApiFormat = z.infer<typeof GatewayApiFormatSchema>;
 
 // ============================================================================
 // v0.4 Web-Live Contracts (Batch W2: Model Gateways, Runtime Settings, Memory Update)
@@ -23,6 +37,7 @@ export const GatewayModelEntrySchema = z
     contextWindow: z.number().int().min(1_000).max(10_000_000).default(128_000),
     maxTokens: z.number().int().min(16).max(200_000).default(16_384),
     reasoning: z.boolean().default(false),
+    thinkingEfforts: z.array(ThinkingEffortSchema).max(7).optional(),
     cost: GatewayModelCostSchema.default({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }),
   })
   .strict();
@@ -39,6 +54,7 @@ export const ModelGatewayConfigSchema = z
       .regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "providerId must match ^[a-z0-9][a-z0-9._-]{0,63}$"),
     label: z.string().trim().min(1).max(120),
     baseUrl: z.string().trim().min(1).max(2048),
+    apiFormat: GatewayApiFormatSchema.default("openai-completions"),
     secretName: SafeNameSchema.nullable().default(null),
     models: z.array(GatewayModelEntrySchema).min(1).max(64),
     enabled: z.boolean().default(true),
@@ -50,6 +66,7 @@ export const RuntimeModelSettingsSchema = z
   .object({
     defaultProvider: z.string().trim().min(1).max(64).nullable().default(null),
     defaultModelId: z.string().trim().min(1).max(128).nullable().default(null),
+    defaultThinkingEffort: ThinkingEffortSchema.default("off"),
     customGateways: z.array(ModelGatewayConfigSchema).max(16).default([]),
   })
   .strict();
@@ -62,13 +79,49 @@ export const CustomGatewayProbeSummarySchema = z
     providerId: z.string().trim().min(1).max(64),
     label: z.string().trim().min(1).max(120),
     baseUrl: z.string().trim().min(1).max(2048),
+    apiFormat: GatewayApiFormatSchema.optional(),
     secretName: SafeNameSchema.nullable(),
     configured: z.boolean(),
     enabled: z.boolean(),
     modelIds: z.array(z.string().trim().min(1).max(128)).max(64),
+    reachable: z.boolean().optional(),
+    latencyMs: z.number().int().nonnegative().optional(),
+    errorCategory: ModelErrorCategorySchema.optional(),
+    plainMessage: z.string().trim().min(1).max(500).optional(),
   })
   .strict();
 export type CustomGatewayProbeSummary = z.infer<typeof CustomGatewayProbeSummarySchema>;
+
+export const FetchGatewayModelsInputSchema = z
+  .object({
+    baseUrl: z.string().trim().min(1).max(2048),
+    apiFormat: GatewayApiFormatSchema.default("openai-completions"),
+    apiKey: z.string().trim().min(1).max(1024).optional(),
+    secretName: SafeNameSchema.optional(),
+    providerId: z.string().trim().min(1).max(64).optional(),
+  })
+  .strict();
+export type FetchGatewayModelsInput = z.infer<typeof FetchGatewayModelsInputSchema>;
+
+export const FetchedGatewayModelEntrySchema = z
+  .object({
+    id: z.string().trim().min(1).max(128),
+    name: z.string().trim().min(1).max(160).optional(),
+    contextWindow: z.number().int().min(1_000).max(10_000_000).optional(),
+    maxTokens: z.number().int().min(16).max(200_000).optional(),
+    reasoning: z.boolean().optional(),
+    thinkingEfforts: z.array(ThinkingEffortSchema).max(7).optional(),
+  })
+  .strict();
+export type FetchedGatewayModelEntry = z.infer<typeof FetchedGatewayModelEntrySchema>;
+
+export const FetchGatewayModelsResultSchema = z
+  .object({
+    models: z.array(FetchedGatewayModelEntrySchema).max(2048),
+    fetchedAtMs: NonNegativeEpochMsSchema,
+  })
+  .strict();
+export type FetchGatewayModelsResult = z.infer<typeof FetchGatewayModelsResultSchema>;
 
 export const UpdateMemoryInputSchema = z
   .object({

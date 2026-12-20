@@ -229,8 +229,11 @@ export function registerSecurityRoutes(
       const result = executePostSendSecretScrub({
         deps,
         space,
+        auth,
         literalText: parsed.data.literalText,
         detectedKinds: parsed.data.detectedKinds,
+        includeMountedBotPrivateHistory: parsed.data.includeMountedBotPrivateHistory,
+        includeLegacyBotSessions: parsed.data.includeLegacyBotSessions,
       });
       deps.store.emitEvent({
         type: "secret.accident_scrubbed",
