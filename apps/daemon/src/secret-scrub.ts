@@ -1,11 +1,12 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { ScrubAccidentResult, Space } from "../../../packages/contracts/src/index.ts";
 import { runStrictWalTruncateAndVacuum } from "../../../packages/memory/src/index.ts";
 import { computeBlockContentHash, deriveNoteSections, type NoteBlock } from "../../../packages/notes/src/index.ts";
 import { EncryptedPreimageStore } from "../../../packages/ports/src/fs/index.ts";
-import { getPatternOnlyLeakFirewall, OutputRedactor } from "../../../packages/secrets/src/index.ts";
+import { getPatternOnlyLeakFirewall, OutputRedactor, secureDeleteFile } from "../../../packages/secrets/src/index.ts";
 import type { DaemonRouterDeps } from "./types.ts";
 
 const ROTATION_WARNING =
@@ -210,6 +211,121 @@ function scrubNotesInTx(db: DatabaseSync, compartmentId: string, scrub: (s: stri
   return scrubbedCount;
 }
 
+function scrubValueRecursive(val: unknown, scrub: (s: string) => string, depth = 0): { value: unknown; changed: boolean } {
+  if (depth > 32 || val === null || val === undefined) return { value: val, changed: false };
+  if (typeof val === "string") {
+    const next = scrub(val);
+    return { value: next, changed: next !== val };
+  }
+  if (Array.isArray(val)) {
+    let changed = false;
+    const out = val.map((item) => {
+      const res = scrubValueRecursive(item, scrub, depth + 1);
+      if (res.changed) changed = true;
+      return res.value;
+    });
+    return { value: out, changed };
+  }
+  if (typeof val === "object") {
+    let changed = false;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      const res = scrubValueRecursive(v, scrub, depth + 1);
+      if (res.changed) changed = true;
+      out[k] = res.value;
+    }
+    return { value: out, changed };
+  }
+  return { value: val, changed: false };
+}
+
+function scrubConnectorArtifacts(
+  deps: DaemonRouterDeps,
+  daemonDb: DatabaseSync,
+  space: Space,
+  scrub: (s: string) => string,
+): number {
+  let scrubbed = 0;
+  if (hasTable(daemonDb, "connector_items")) {
+    const items = daemonDb
+      .prepare(`SELECT id, body_artifact_rel FROM connector_items WHERE (space_id = ? OR compartment_id = ?) AND body_artifact_rel IS NOT NULL`)
+      .all(space.id, space.compartmentId) as Array<{ id: string; body_artifact_rel: string }>;
+    for (const item of items) {
+      const artId = path.basename(item.body_artifact_rel).replace(/\.enc\.json$/, "");
+      if (!artId) continue;
+      try {
+        const loaded = deps.envelopeStore.loadCompartmentArtifact(space.compartmentId, "connectors", artId);
+        if (loaded === null) continue;
+        const res = scrubValueRecursive(loaded, scrub);
+        if (res.changed) {
+          deps.envelopeStore.saveCompartmentArtifact(space.compartmentId, "connectors", artId, res.value, deps.nowMs());
+          scrubbed += 1;
+        }
+      } catch {
+        // Skip unreadable or already-shredded artifact
+      }
+    }
+  }
+
+  if (hasTable(daemonDb, "connector_drafts")) {
+    const drafts = daemonDb
+      .prepare(`SELECT id, status, envelope_rel_path, kernel_effect_id FROM connector_drafts WHERE space_id = ? OR compartment_id = ?`)
+      .all(space.id, space.compartmentId) as Array<{
+      id: string;
+      status: string;
+      envelope_rel_path: string;
+      kernel_effect_id: string | null;
+    }>;
+    for (const draft of drafts) {
+      if (draft.envelope_rel_path.includes("/connectors/") && draft.envelope_rel_path.endsWith(".enc.json")) {
+        const artId = path.basename(draft.envelope_rel_path).replace(/\.enc\.json$/, "");
+        if (artId) {
+          try {
+            const loaded = deps.envelopeStore.loadCompartmentArtifact(space.compartmentId, "connectors", artId);
+            if (loaded !== null) {
+              const res = scrubValueRecursive(loaded, scrub);
+              if (res.changed) {
+                deps.envelopeStore.saveCompartmentArtifact(space.compartmentId, "connectors", artId, res.value, deps.nowMs());
+                scrubbed += 1;
+              }
+            }
+          } catch {
+            // Skip unreadable draft artifact
+          }
+        }
+      }
+
+      if (draft.kernel_effect_id) {
+        const eff = deps.kernel.getEffect(draft.kernel_effect_id);
+        const isPendingCancelable =
+          eff && (eff.state === "Prepared" || eff.state === "Authorized") && Number(eff.request_out ?? 0) === 0;
+        if (isPendingCancelable) {
+          try {
+            const env = deps.envelopeStore.loadEffectEnvelope(space.id, space.compartmentId, draft.kernel_effect_id);
+            let matched = scrubValueRecursive(env, scrub).changed;
+            if (!matched && typeof env.payload.mimeBase64 === "string" && env.payload.mimeBase64) {
+              const decodedMime = Buffer.from(env.payload.mimeBase64, "base64").toString("utf8");
+              if (scrub(decodedMime) !== decodedMime) matched = true;
+            }
+            if (matched) {
+              deps.kernel.cancelEffect(draft.kernel_effect_id);
+              const envPath = deps.envelopeStore.getEffectEnvelopePath(space.compartmentId, draft.kernel_effect_id);
+              if (fs.existsSync(envPath)) secureDeleteFile(envPath);
+              daemonDb
+                .prepare(`UPDATE connector_drafts SET status = 'cancelled', updated_at_ms = ? WHERE id = ?`)
+                .run(deps.nowMs(), draft.id);
+              scrubbed += 1;
+            }
+          } catch {
+            // Skip missing or already-deleted effect envelope
+          }
+        }
+      }
+    }
+  }
+  return scrubbed;
+}
+
 /**
  * Atomic post-send local secret scrub (`F-08.03`):
  * Never logs or persists `literalText`; scrubs raw/encoded/zero-width occurrences across
@@ -268,6 +384,14 @@ export function executePostSendSecretScrub(params: {
     );
     counts.daemon_connectors += scrubRows(
       daemonDb, "connector_items", "id", ["summary_text"],
+      "space_id = ? OR compartment_id = ?", [space.id, space.compartmentId], scrub,
+    );
+    counts.daemon_connectors += scrubRows(
+      daemonDb, "connector_drafts", "id", ["target_etag"],
+      "space_id = ? OR compartment_id = ?", [space.id, space.compartmentId], scrub,
+    );
+    counts.daemon_connectors += scrubRows(
+      daemonDb, "connector_accounts", "id", ["label"],
       "space_id = ? OR compartment_id = ?", [space.id, space.compartmentId], scrub,
     );
     daemonDb.exec("COMMIT");
@@ -331,7 +455,7 @@ export function executePostSendSecretScrub(params: {
     throw err;
   }
 
-  // 3. Re-encrypt matching Space pre-images with recomputed `preHash`
+  // 3. Re-encrypt matching Space pre-images with recomputed `preHash` & scrub Space-KEK connector artifacts/staged envelopes
   const preimageDir = path.join(deps.dataDir, "preimages");
   const preStore = new EncryptedPreimageStore({
     kernel: deps.kernel,
@@ -344,6 +468,7 @@ export function executePostSendSecretScrub(params: {
       counts.preimages += 1;
     }
   }
+  counts.daemon_connectors += scrubConnectorArtifacts(deps, daemonDb, space, scrub);
 
   // 4. Strict WAL TRUNCATE + VACUUM on both DBs to ensure 0 raw bytes survive on disk
   runStrictWalTruncateAndVacuum(cogDb, `scrub:cognition:${space.compartmentId}`);

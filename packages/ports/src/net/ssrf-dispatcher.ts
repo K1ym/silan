@@ -1,5 +1,6 @@
 import dns from "node:dns";
 import type net from "node:net";
+import os from "node:os";
 import ipaddr from "ipaddr.js";
 import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from "undici";
 
@@ -21,6 +22,7 @@ export interface SsrfPolicyOptions {
   daemonHost?: string;
   daemonPort?: number;
   localAllowlist?: readonly string[];
+  allowPrivateLan?: boolean;
   dnsLookup?: NetDnsLookupFn;
 }
 
@@ -110,13 +112,60 @@ export function isPublicUnicastIp(rawIp: string): boolean {
   }
 }
 
-function isLoopbackOrDaemonIp(rawIp: string, daemonHost?: string): boolean {
-  const clean = stripBrackets(rawIp).toLowerCase();
-  if (daemonHost && clean === stripBrackets(daemonHost).toLowerCase()) return true;
-  if (!ipaddr.isValid(clean)) return false;
+/** Private RFC1918 / RFC4193 LAN check (strictly excludes loopback, linkLocal/IMDS 169.254.169.254, unspecified). */
+export function isPrivateLanIp(rawIp: string): boolean {
+  const clean = stripBrackets(rawIp);
+  if (!clean || clean.includes("%") || !ipaddr.isValid(clean)) return false;
   try {
     const r = ipaddr.process(clean).range();
-    return r === "loopback" || r === "unspecified";
+    return r === "private" || r === "uniqueLocal";
+  } catch {
+    return false;
+  }
+}
+
+export function isAllowedDestinationIp(rawIp: string, allowPrivateLan = false): boolean {
+  if (isPublicUnicastIp(rawIp)) return true;
+  return allowPrivateLan && isPrivateLanIp(rawIp);
+}
+
+function getLocalInterfaceNormalizedIps(): Set<string> {
+  const out = new Set<string>();
+  const ifaces = os.networkInterfaces();
+  for (const entries of Object.values(ifaces)) {
+    if (!entries) continue;
+    for (const entry of entries) {
+      const clean = stripBrackets(entry.address.split("%")[0] ?? "").toLowerCase();
+      if (!clean || !ipaddr.isValid(clean)) continue;
+      try {
+        out.add(ipaddr.parse(clean).toNormalizedString());
+        out.add(ipaddr.process(clean).toNormalizedString());
+      } catch {
+        // Ignore unparseable interface addresses
+      }
+    }
+  }
+  return out;
+}
+
+function isLoopbackOrDaemonIp(rawIp: string, daemonHost?: string): boolean {
+  const clean = stripBrackets(rawIp.split("%")[0] ?? "").toLowerCase();
+  const cleanDh = daemonHost ? stripBrackets(daemonHost.split("%")[0] ?? "").toLowerCase() : "";
+  if (cleanDh && clean === cleanDh) return true;
+  if (!ipaddr.isValid(clean)) return false;
+  try {
+    const parsed = ipaddr.parse(clean);
+    const processed = ipaddr.process(clean);
+    const r = processed.range();
+    if (r === "loopback" || r === "unspecified") return true;
+    const normParsed = parsed.toNormalizedString();
+    const normProcessed = processed.toNormalizedString();
+    if (cleanDh && ipaddr.isValid(cleanDh)) {
+      const dhProcessed = ipaddr.process(cleanDh).toNormalizedString();
+      if (normProcessed === dhProcessed) return true;
+    }
+    const localIps = getLocalInterfaceNormalizedIps();
+    return localIps.has(normParsed) || localIps.has(normProcessed);
   } catch {
     return false;
   }
@@ -223,13 +272,61 @@ export async function resolveAndValidateHost(
     secFetchSite: params.secFetchSite,
   });
   const records = ipaddr.isValid(cleanHost)
-    ? [{ address: cleanHost, family: ipaddr.parse(cleanHost).kind() === "ipv6" ? 6 : 4 }]
+    ? [{ address: ipaddr.parse(cleanHost).toNormalizedString(), family: ipaddr.parse(cleanHost).kind() === "ipv6" ? 6 : 4 }]
     : await (params.dnsLookup ?? ((h: string) => dns.promises.lookup(h, { all: true, verbatim: true })))(cleanHost);
   if (!records || records.length === 0) throw new SsrfBlockedError("dns_empty", cleanHost);
   const allIps = records.map((r) => stripBrackets(r.address));
   if (isDaemonSelfTarget(cleanHost, params.port, allIps, params.daemonHost, params.daemonPort)) throw new SsrfBlockedError("daemon_self_port", "resolved IP targets Silan daemon port");
-  if (!allowlisted && allIps.some((ip) => !isPublicUnicastIp(ip))) throw new SsrfBlockedError("non_unicast_ip", `blocked non-unicast destination (${allIps.join(",")})`);
+  if (!allowlisted && allIps.some((ip) => !isAllowedDestinationIp(ip, params.allowPrivateLan))) {
+    throw new SsrfBlockedError("non_unicast_ip", `blocked non-unicast destination (${allIps.join(",")})`);
+  }
   return { pinnedIp: stripBrackets(records[0].address), family: records[0].family === 6 ? 6 : 4, allIps, isAllowlistedLocal: allowlisted };
+}
+
+/**
+ * Single-lookup `ipaddr.js` strict unicast/LAN DNS-pinned resolver for raw TCP protocols (IMAP/SMTP).
+ * Permanently blocks Silan's own `daemonPort` even when `allowPrivateLan: true` or `localAllowlist` is set,
+ * permanently blocks IMDS `169.254.169.254` / `linkLocal`, and pins a single resolved IP so zero DNS-rebinding TOCTOU occurs.
+ */
+export async function resolveAndPinTcpTarget(
+  params: {
+    hostname: string;
+    port: number;
+  } & SsrfPolicyOptions,
+): Promise<ValidatedHostTarget> {
+  const cleanHost = stripBrackets(params.hostname).toLowerCase();
+  if (!cleanHost) throw new SsrfBlockedError("empty_host");
+  if (!Number.isInteger(params.port) || params.port < 1 || params.port > 65535) {
+    throw new SsrfBlockedError("invalid_port", `port ${params.port}`);
+  }
+  if (isDaemonSelfTarget(cleanHost, params.port, [], params.daemonHost, params.daemonPort)) {
+    throw new SsrfBlockedError("daemon_self_port", "Silan daemon port is permanently blocked");
+  }
+  let allowlistedLocal = false;
+  for (const entry of params.localAllowlist ?? []) {
+    const norm = normalizeOriginTuple(entry);
+    if (norm && isStrictLoopbackHost(norm.hostname) && norm.hostname === cleanHost && norm.port === params.port) {
+      allowlistedLocal = true;
+      break;
+    }
+  }
+  const records = ipaddr.isValid(cleanHost)
+    ? [{ address: ipaddr.parse(cleanHost).toNormalizedString(), family: ipaddr.parse(cleanHost).kind() === "ipv6" ? 6 : 4 }]
+    : await (params.dnsLookup ?? ((h: string) => dns.promises.lookup(h, { all: true, verbatim: true })))(cleanHost);
+  if (!records || records.length === 0) throw new SsrfBlockedError("dns_empty", cleanHost);
+  const allIps = records.map((r) => stripBrackets(r.address));
+  if (isDaemonSelfTarget(cleanHost, params.port, allIps, params.daemonHost, params.daemonPort)) {
+    throw new SsrfBlockedError("daemon_self_port", "resolved IP targets Silan daemon port");
+  }
+  if (!allowlistedLocal && allIps.some((ip) => !isAllowedDestinationIp(ip, params.allowPrivateLan))) {
+    throw new SsrfBlockedError("non_unicast_ip", `blocked non-unicast TCP destination (${allIps.join(",")})`);
+  }
+  return {
+    pinnedIp: stripBrackets(records[0].address),
+    family: records[0].family === 6 ? 6 : 4,
+    allIps,
+    isAllowlistedLocal: allowlistedLocal,
+  };
 }
 
 export function createSsrfSafeFetch(

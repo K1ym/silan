@@ -180,6 +180,13 @@ export const DAEMON_EVENT_TYPES = [
   "trust_cell.auto_executed",
   "trust_cell.revoked",
   "secret.accident_scrubbed",
+  "connector.synced",
+  "connector.draft_staged",
+  "connector.dispatched",
+  "node.paired",
+  "node.lease_dispatched",
+  "node.lease_revoked",
+  "node.revoked",
 ] as const;
 
 export const DaemonEventTypeSchema = z.enum(DAEMON_EVENT_TYPES);

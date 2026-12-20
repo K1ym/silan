@@ -7,8 +7,9 @@ import { Microkernel } from "../../../packages/kernel/src/index.ts";
 import { AudioMemoPort } from "../../../packages/ports/src/audio/index.ts";
 import { WebClipperPort } from "../../../packages/ports/src/clipper/index.ts";
 import { ImeEventInbox, ImePairingService } from "../../../packages/ports/src/ime/index.ts";
+import { ConnectorOAuthManager } from "../../../packages/ports/src/index.ts";
 import { createModelPort, type ModelPort } from "../../../packages/ports/src/model/index.ts";
-import { CredentialVault, KekManager, OutboundLeakFirewall, PreSendSecretScanner } from "../../../packages/secrets/src/index.ts";
+import { CredentialVault, KekManager, PreSendSecretScanner } from "../../../packages/secrets/src/index.ts";
 import { createAuthVerifier, createSessionAwareAuthenticator, isLoopbackHost, loadOrCreateLocalToken } from "./auth.ts";
 import {
   attachDaemonWsUpgrade,
@@ -24,6 +25,7 @@ import { createNodeHonoHandler, normalizeOriginConfig } from "./http-bridge.ts";
 import type { DaemonLockHandle } from "./lock.ts";
 import { acquireDaemonLock } from "./lock.ts";
 import { recoverPendingShredsOnStartup } from "./isolated-cascade.ts";
+import { PrimaryNodeHub, rehydrateExecutionNodePorts } from "./node-hub.ts";
 import { deriveActorId, executeCompartmentShred } from "./route-helpers.ts";
 import { createDaemonRouter } from "./routes.ts";
 import { pausePlansOnAuthorityFlip } from "./routes-plans.ts";
@@ -96,17 +98,16 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let clipperPort: WebClipperPort | null = null;
   let wsHub: WsHub | null = null;
   let waveC2: WaveC2Runtime | null = null;
+  let nodeHub: PrimaryNodeHub | null = null;
   let server: http.Server | null = null;
   const activeIsolatedRunAborts = new Map<string, AbortController>();
   const activeCollaborationLocks = new Set<string>();
   const activeCollaborationAborts = new Map<string, ActiveCollaborationAbort>();
+  const activeConnectorAborts = new Map<string, { spaceId: string; accountId: string; controller: AbortController }>();
   const pendingTrustEffectMeta = new Map<string, PendingTrustEffectMeta>();
   const scanner = new PreSendSecretScanner();
-  const leakFirewall = new OutboundLeakFirewall();
-  const redactorMgr = createRedactorManager(() => vault, scanner, (entries) => {
-    leakFirewall.setKnownSecrets(entries);
-  });
-  const { redactor, syncRedactor, getRedactorForAuth } = redactorMgr;
+  const redactorMgr = createRedactorManager(() => vault, scanner);
+  const { redactor, leakFirewall, syncRedactor, getRedactorForAuth, getRedactorForSpace, getLeakFirewallForAuth } = redactorMgr;
 
   const closeAllStores = () => {
     redactorMgr.clearAll();
@@ -129,6 +130,9 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     activeIsolatedRunAborts.clear();
     for (const entry of activeCollaborationAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
     activeCollaborationAborts.clear();
+    for (const entry of activeConnectorAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
+    activeConnectorAborts.clear();
+    if (nodeHub) await nodeHub.closeAll().catch(() => {});
     if (waveC2) await waveC2.closeAll().catch(() => {});
     if (wsHub) await wsHub.closeAll().catch(() => {});
     if (server && server.listening) {
@@ -181,6 +185,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       nowMs,
       initialBudget: config.spendBudget,
     });
+    rehydrateExecutionNodePorts(kernel, store);
 
     const purgeCountersRef = createInitialPurgeCounters();
     cogStores = initializeCognitionStores({
@@ -218,6 +223,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         vault?.invalidateOnEpochBump(currentDlb.spaceId, newEpoch);
         abortCollaborationsForTarget(activeCollaborationAborts, { spaceId: currentDlb.spaceId }, "AuthorityFlipped");
         void waveC2?.teardownSpace(currentDlb.spaceId);
+        nodeHub?.fenceSpaceLeases(currentDlb.spaceId, newEpoch, "AuthorityFlipped");
         pausePlansOnAuthorityFlip({ kernel: activeKernelRef, store: activeStoreRef, planStore, dataDir }, currentDlb.spaceId, newEpoch);
         revokeTrustCellsOnFlip({ store: activeStoreRef, trustCellStore }, currentDlb.spaceId, newEpoch, "Authority flipped via deliberation");
         const flipped = activeStoreRef.flipDeliberation(
@@ -311,6 +317,26 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     const activeVaultRef = vault;
     const activeMemRef = memoryStore;
     const activeClipperRef = clipperPort;
+    let boundPort = requestedPort;
+    const connectorOAuth = new ConnectorOAuthManager({
+      vault,
+      getDaemonHost: () => host,
+      getDaemonPort: () => boundPort,
+      dnsLookup: config.netDnsLookup,
+      onVaultChange: syncRedactor,
+      nowMs,
+    });
+    const teardownSpaceAll = (sid: string) => {
+      connectorOAuth.abortForSpace(sid);
+      for (const [k, entry] of activeConnectorAborts.entries()) {
+        if (entry.spaceId === sid) {
+          entry.controller.abort(new Error("SpaceTornDown"));
+          activeConnectorAborts.delete(k);
+        }
+      }
+      nodeHub?.fenceSpaceLeases(sid, activeKernelRef.getAuthorityEpoch(), "SpaceTeardownOrForget");
+      void waveC2?.teardownSpace(sid);
+    };
     const runShredForCompartment = (cmpId: string) =>
       executeCompartmentShred({
         kernel: activeKernelRef,
@@ -323,7 +349,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         clipperPort: activeClipperRef,
         purgeCountersRef,
         compartmentId: cmpId,
-        activeIsolatedRunAborts, activeCollaborationAborts, onTeardownSpace: (sid) => { void waveC2?.teardownSpace(sid); },
+        activeIsolatedRunAborts, activeCollaborationAborts, onTeardownSpace: teardownSpaceAll,
       });
     imeInbox = new ImeEventInbox({
       db: imePairing.getDatabase(),
@@ -367,12 +393,22 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     wsHub = new WsHub({ store, authenticator, getRedactorForAuth, sessionManager, bindHost: host, ...originConfig });
     store.setEventListener((ev) => wsHub?.broadcast(ev));
 
-    let boundPort = requestedPort;
     waveC2 = createWaveC2Runtime({
       kernel, store, vault, envelopeStore: waveC1.envelopeStore, redactor, scanner,
       getDaemonHost: () => host, getDaemonPort: () => boundPort,
       dnsLookup: config.netDnsLookup, browserExecutablePath: config.browserExecutablePath, syncRedactor, nowMs,
     });
+    nodeHub = new PrimaryNodeHub({
+      secretsDir: kekManager.secretsDir,
+      kernel,
+      store,
+      envelopeStore: waveC1.envelopeStore,
+      getDaemonHost: () => host,
+      getDaemonPort: () => boundPort,
+      dnsLookup: config.netDnsLookup,
+      nowMs,
+    });
+    const activeNodeHub = nodeHub;
     const activeWaveC2 = waveC2;
     const routerDeps: DaemonRouterDeps = {
       dataDir,
@@ -382,6 +418,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       kekManager,
       vault,
       getRedactorForAuth,
+      getRedactorForSpace,
+      getLeakFirewallForAuth,
       redactor,
       scanner,
       leakFirewall,
@@ -406,7 +444,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       modelPort,
       envelopeStore: waveC1.envelopeStore, executorRegistry: waveC1.executorRegistry,
       browserPort: activeWaveC2.browserPort, mcpManager: activeWaveC2.mcpManager,
-      netDnsLookup: config.netDnsLookup, teardownSpaceExternalPorts: (sid) => { void activeWaveC2.teardownSpace(sid); },
+      connectorOAuth, activeConnectorAborts, nodeHub: activeNodeHub,
+      netDnsLookup: config.netDnsLookup, teardownSpaceExternalPorts: teardownSpaceAll,
       hasInjectedModels: Boolean(config.models || config.modelPort),
       initialDefaultModel: config.defaultModel,
       defaultModel: config.defaultModel,
@@ -440,7 +479,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         ...originConfig,
       }),
     );
-    attachDaemonWsUpgrade(server, wsHub);
+    attachDaemonWsUpgrade(server, wsHub, activeNodeHub);
 
     await new Promise<void>((resolve, reject) => {
       const onError = (err: Error) => reject(err);
@@ -457,6 +496,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
           if (hydratedModel.skippedGateways.length > 0) {
             startupReport.skippedGateways = hydratedModel.skippedGateways;
           }
+          activeNodeHub.rehydrateRelaySubscriptions();
           resolve();
         } catch (err) {
           reject(err);
@@ -503,7 +543,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       audioPort,
       modelPort,
       envelopeStore: waveC1.envelopeStore, executorRegistry: waveC1.executorRegistry,
-      browserPort: activeWaveC2.browserPort, mcpManager: activeWaveC2.mcpManager,
+      browserPort: activeWaveC2.browserPort, mcpManager: activeWaveC2.mcpManager, nodeHub: activeNodeHub,
       createModelSpendStore() {
         return activeStoreRef.createSpendStore(() => activeKernelRef.getAuthorityEpoch());
       },
@@ -514,6 +554,9 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         activeIsolatedRunAborts.clear();
         for (const entry of activeCollaborationAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
         activeCollaborationAborts.clear();
+        for (const entry of activeConnectorAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
+        activeConnectorAborts.clear();
+        await activeNodeHub.closeAll();
         await activeWaveC2.closeAll();
         await activeWs.closeAll();
         await new Promise<void>((resolve) => {

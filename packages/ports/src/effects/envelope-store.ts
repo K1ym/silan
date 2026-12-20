@@ -135,7 +135,13 @@ export class CompartmentEnvelopeStore {
     }
   }
 
-  saveCompartmentArtifact(compartmentId: string, category: "sessions" | "evidence", artifactId: string, payload: unknown, nowMs = Date.now()): string {
+  saveCompartmentArtifact(
+    compartmentId: string,
+    category: "sessions" | "evidence" | "connectors" | "nodes",
+    artifactId: string,
+    payload: unknown,
+    nowMs = Date.now(),
+  ): string {
     assertSafeArtifactSegment(compartmentId, "CompartmentId");
     assertSafeArtifactSegment(artifactId, "ArtifactId");
     const filePath = path.join(this.artifactsRoot, compartmentId, category, `${artifactId}.enc.json`);
@@ -148,7 +154,11 @@ export class CompartmentEnvelopeStore {
     }
   }
 
-  loadCompartmentArtifact<T = unknown>(compartmentId: string, category: "sessions" | "evidence", artifactId: string): T | null {
+  loadCompartmentArtifact<T = unknown>(
+    compartmentId: string,
+    category: "sessions" | "evidence" | "connectors" | "nodes",
+    artifactId: string,
+  ): T | null {
     assertSafeArtifactSegment(compartmentId, "CompartmentId");
     assertSafeArtifactSegment(artifactId, "ArtifactId");
     const filePath = path.join(this.artifactsRoot, compartmentId, category, `${artifactId}.enc.json`);
