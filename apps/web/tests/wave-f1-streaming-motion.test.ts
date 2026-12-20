@@ -711,7 +711,23 @@ test("B4, B5, B6, N4: History-load race guard, tool-chip secret redaction before
   assert.doesNotMatch(unknownHint, /content_filter_xyz/);
   assert.equal(unknownHint, "（生成已提前结束）");
 
-  // N4: Strict unrecognized 'stream' key 400 detection rejects unrelated concatenated validation errors
+  // N4 + Red-Team R2 real-daemon format: daemon puts validation text in `error` -> mapped to `err.code`
+  assert.equal(
+    isUnsupportedQuickSummonStreamError(
+      new SilanApiError(400, 'ValidationError: body Unrecognized key: "stream"', "Bad Request", {
+        error: 'ValidationError: body Unrecognized key: "stream"',
+      }),
+    ),
+    true,
+    "real daemon parseJsonBody error mapped to err.code MUST trigger legacy JSON fallback",
+  );
+  assert.equal(
+    isUnsupportedQuickSummonStreamError(
+      new SilanApiError(400, 'ValidationError: body Unrecognized key: "thinkingEffort"', "stream context invalid"),
+    ),
+    false,
+    "err.code + err.message must be matched individually, never concatenated across fields",
+  );
   assert.equal(
     isUnsupportedQuickSummonStreamError(new SilanApiError(400, "ValidationError", "Unrecognized key(s) in object: 'stream'")),
     true,

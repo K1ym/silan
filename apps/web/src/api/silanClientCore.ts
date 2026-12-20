@@ -67,7 +67,12 @@ function hasStructuredUnrecognizedStreamKey(details: Record<string, unknown> | u
 export function isUnsupportedQuickSummonStreamError(err: SilanApiError): boolean {
   if (err.status !== 400) return false;
   if (hasStructuredUnrecognizedStreamKey(err.details)) return true;
-  return STRICT_UNRECOGNIZED_STREAM_KEY_RE.test(err.message);
+  const rawDetailError = typeof err.details?.error === "string" ? err.details.error : "";
+  return (
+    STRICT_UNRECOGNIZED_STREAM_KEY_RE.test(err.code) ||
+    STRICT_UNRECOGNIZED_STREAM_KEY_RE.test(err.message) ||
+    STRICT_UNRECOGNIZED_STREAM_KEY_RE.test(rawDetailError)
+  );
 }
 
 export class SilanCoreClient extends SilanHttpBase {
