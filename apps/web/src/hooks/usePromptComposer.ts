@@ -1,20 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type SetStateAction } from "react";
 import { redactAllSecrets } from "@/lib/promptHelpers";
-import {
-  EMPTY_DRAFT_ENTRY,
-  shouldApplyDraftRestore,
-  shouldClearDraftAfterSubmit,
-  useDraftStore,
-} from "@/stores/useDraftStore";
+import { EMPTY_DRAFT_ENTRY, shouldApplyDraftRestore, shouldClearDraftAfterSubmit, useDraftStore } from "@/stores/useDraftStore";
 import type { AttachedChip } from "@/types/domain";
 
 export { shouldApplyDraftRestore, shouldClearDraftAfterSubmit };
 
-const SUPPORTS_FIELD_SIZING =
-  typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content");
+const SUPPORTS_FIELD_SIZING = typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content");
+
+export type InterceptedSecretPaste = {
+  rawText: string; cleanedText: string; redactedCount: number; start: number; end: number; prevDraft: string;
+};
 
 export function usePromptComposer({
-  mode, scopeKey = "home", busy, focusTrigger, draftRestore, onClearDraftRestore, onNotify, onSubmit, onSubmitted,
+  mode, scopeKey = "home", busy, focusTrigger, draftRestore, onClearDraftRestore, onNotify, onInterceptSecretPaste, onSubmit, onSubmitted,
 }: {
   mode: "hero" | "docked";
   scopeKey?: string;
@@ -23,6 +21,7 @@ export function usePromptComposer({
   draftRestore?: { text: string; chips: AttachedChip[]; nonce: number } | null;
   onClearDraftRestore?: () => void;
   onNotify?: (message: string) => void;
+  onInterceptSecretPaste?: (payload: InterceptedSecretPaste) => void;
   onSubmit: (payload: { text: string; chips: AttachedChip[] }) => Promise<boolean> | boolean | void;
   onSubmitted?: () => void;
 }) {
@@ -38,12 +37,8 @@ export function usePromptComposer({
   const restoredPendingEditRef = useRef(false);
   const heightRafRef = useRef(0);
 
-  const setDraft = useCallback((next: SetStateAction<string>) => {
-    useDraftStore.getState().setDraft(scopeKey, next);
-  }, [scopeKey]);
-  const setChips = useCallback((next: SetStateAction<AttachedChip[]>) => {
-    useDraftStore.getState().setChips(scopeKey, next);
-  }, [scopeKey]);
+  const setDraft = useCallback((next: SetStateAction<string>) => { useDraftStore.getState().setDraft(scopeKey, next); }, [scopeKey]);
+  const setChips = useCallback((next: SetStateAction<AttachedChip[]>) => { useDraftStore.getState().setChips(scopeKey, next); }, [scopeKey]);
 
   const syncTextareaHeight = useCallback(() => {
     if (SUPPORTS_FIELD_SIZING) return;
@@ -87,18 +82,20 @@ export function usePromptComposer({
     onClearDraftRestore?.();
   }, [onClearDraftRestore]);
 
+  const markSecretRedacted = useCallback((count: number) => {
+    setSecretHintCount((c) => c + count);
+    setChips((cur) => cur.some((c) => c.secret) ? cur : [...cur, { id: "sec-placeholder", label: "凭据占位符 · 已拦截明文", secret: true }]);
+  }, [setChips]);
+
   const applySecretGuard = useCallback((nextText: string): { text: string; redacted: number } => {
     const { cleaned, redactedCount } = redactAllSecrets(nextText);
     if (redactedCount > 0) {
-      setSecretHintCount((c) => c + redactedCount);
-      setChips((cur) =>
-        cur.some((c) => c.secret) ? cur : [...cur, { id: "sec-placeholder", label: "凭据占位符 · 已拦截明文", secret: true }],
-      );
+      markSecretRedacted(redactedCount);
       onNotify?.("已自动拦截明文凭据并替换为占位符");
       return { text: cleaned, redacted: redactedCount };
     }
     return { text: nextText, redacted: 0 };
-  }, [onNotify, setChips]);
+  }, [markSecretRedacted, onNotify]);
 
   const handlePaste = useCallback((e: ClipboardEvent<HTMLTextAreaElement>, onResetDismissed: () => void) => {
     const text = e.clipboardData.getData("text/plain");
@@ -106,19 +103,19 @@ export function usePromptComposer({
     if (redactedCount > 0) {
       e.preventDefault();
       consumeDraftRestore();
-      const el = e.currentTarget;
-      const start = el.selectionStart ?? draft.length;
-      const end = el.selectionEnd ?? draft.length;
+      const start = e.currentTarget.selectionStart ?? draft.length;
+      const end = e.currentTarget.selectionEnd ?? draft.length;
+      onResetDismissed();
+      if (onInterceptSecretPaste) {
+        onInterceptSecretPaste({ rawText: text, cleanedText: cleaned, redactedCount, start, end, prevDraft: draft });
+        return;
+      }
       setDraft(`${draft.slice(0, start)}${cleaned}${draft.slice(end)}`);
       setCaret(start + cleaned.length);
-      onResetDismissed();
-      setSecretHintCount((c) => c + redactedCount);
-      setChips((cur) =>
-        cur.some((c) => c.secret) ? cur : [...cur, { id: "sec-placeholder", label: "凭据占位符 · 已拦截明文", secret: true }],
-      );
+      markSecretRedacted(redactedCount);
       onNotify?.("已于粘贴边界拦截明文凭据并替换为占位符");
     }
-  }, [consumeDraftRestore, draft, onNotify, setChips, setDraft]);
+  }, [consumeDraftRestore, draft, markSecretRedacted, onInterceptSecretPaste, onNotify, setDraft]);
 
   const handleChange = useCallback((val: string, nextCaret: number, onResetDismissed: () => void) => {
     consumeDraftRestore();
@@ -166,7 +163,7 @@ export function usePromptComposer({
   }, [applySecretGuard, canSend, chips, draft, noteChips.length, onSubmit, onSubmitted, scopeKey, setDraft]);
 
   return {
-    draft, setDraft, caret, setCaret, chips, setChips, secretHintCount,
+    draft, setDraft, caret, setCaret, chips, setChips, secretHintCount, markSecretRedacted,
     textareaRef, canSend, handlePaste, handleChange, removeChip, submitNow,
   };
 }

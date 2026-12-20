@@ -37,6 +37,7 @@ export interface UpstreamModelDescriptor {
   contextWindow?: number;
   maxTokens?: number;
   reasoning?: boolean;
+  thinkingEfforts?: ThinkingEffort[];
   ownedBy?: string;
 }
 

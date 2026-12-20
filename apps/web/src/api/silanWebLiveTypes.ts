@@ -7,6 +7,7 @@
  * - Multi-Mount Space File Listing
  */
 
+import type { ModelApiFormat, ThinkingEffort } from "../lib/v04Contracts.ts";
 import type {
   BotHarness,
   DaemonDirEntry,
@@ -177,6 +178,7 @@ export type GatewayModelEntry = {
   contextWindow: number;
   maxTokens: number;
   reasoning: boolean;
+  thinkingEfforts?: ThinkingEffort[];
   cost: GatewayModelCost;
 };
 
@@ -185,6 +187,7 @@ export type ModelGatewayConfig = {
   providerId: string;
   label: string;
   baseUrl: string;
+  apiFormat?: ModelApiFormat;
   secretName: string | null;
   models: GatewayModelEntry[];
   enabled: boolean;
@@ -193,6 +196,7 @@ export type ModelGatewayConfig = {
 export type RuntimeModelSettings = {
   defaultProvider: string | null;
   defaultModelId: string | null;
+  defaultThinkingEffort?: ThinkingEffort;
   customGateways: ModelGatewayConfig[];
 };
 

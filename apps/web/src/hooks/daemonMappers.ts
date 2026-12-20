@@ -158,6 +158,7 @@ export function mapDaemonNote(dn: DaemonNote): SpaceNote {
     summary: blocks.find((b) => b.body.trim())?.body.slice(0, 84) || blocks[0]?.heading || "空白文档",
     revision: dn.revision,
     updatedAt: formatRelativeTime(dn.updatedAtMs),
+    updatedAtMs: dn.updatedAtMs,
     wordCount: `${totalChars} 字`,
     blocks,
     rawBlocks: dn.blocks,

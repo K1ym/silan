@@ -8,7 +8,7 @@ import type {
   MemoryScope,
 } from "@/api/silanTypes";
 
-export type ActiveAppView = "home" | "space" | "now" | "knowledge" | "bots" | "settings";
+export type ActiveAppView = "home" | "space" | "now" | "knowledge" | "bots" | "playbooks" | "settings";
 
 export type DaemonSyncState =
   | "connecting"
@@ -87,6 +87,7 @@ export type SpaceNote = {
   summary: string;
   revision: number;
   updatedAt: string;
+  updatedAtMs?: number;
   wordCount: string;
   blocks: NoteBlock[];
   rawBlocks?: DaemonNoteBlock[];

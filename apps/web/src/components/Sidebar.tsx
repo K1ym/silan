@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowsInSimple, ArrowsOutSimple, ChatText, Code, GearSix, MagnifyingGlass, Moon,
   NotePencil, Plus, SidebarSimple, Sun, Trash, X,
@@ -10,6 +10,16 @@ import type { ActiveAppView, SessionThreadSummary, SpaceItem } from "@/types/dom
 import { cn } from "@/lib/cn";
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform ?? "");
+
+export type DeleteConfirmAction = "ask" | "cancel" | "confirm";
+
+export function nextDeleteConfirmId(
+  _currentId: string | null,
+  targetId: string | null,
+  action: DeleteConfirmAction,
+): string | null {
+  return action === "ask" ? targetId : null;
+}
 
 export type SidebarSharedProps = {
   activeView: ActiveAppView;
@@ -112,6 +122,7 @@ export const NavigationRail = memo(function NavigationRail(p: SidebarSharedProps
           <RailBtn icon={<SilanUiIcon name="commitment" size={18} active={p.activeView === "now"} />} label="此刻" active={p.activeView === "now"} dot={p.pendingCount > 0} onClick={() => p.onNavigateView("now")} />
           <RailBtn icon={<SilanUiIcon name="memory" size={18} active={p.activeView === "knowledge"} />} label="知识" active={p.activeView === "knowledge"} onClick={() => p.onNavigateView("knowledge")} />
           <RailBtn icon={<SilanUiIcon name="agent" size={18} active={p.activeView === "bots"} />} label="协作者" active={p.activeView === "bots"} onClick={() => p.onNavigateView("bots")} />
+          <RailBtn icon={<SilanUiIcon name="playbook" size={18} active={p.activeView === "playbooks"} />} label="流程" active={p.activeView === "playbooks"} onClick={() => p.onNavigateView("playbooks")} />
         </div>
 
         {currentSpace && (
@@ -179,17 +190,82 @@ function ExpandedRow({
   );
 }
 
+function ThreadItemRow({
+  thread, active, variant, confirming, confirmRef, onSelect, onAskDelete, onConfirmDelete, onCancelDelete, canDelete,
+}: {
+  thread: SessionThreadSummary; active: boolean; variant: "nested" | "standalone"; confirming: boolean;
+  confirmRef?: React.RefObject<HTMLDivElement | null>; canDelete: boolean;
+  onSelect: () => void; onAskDelete: () => void; onConfirmDelete: () => void; onCancelDelete: () => void;
+}) {
+  if (confirming) {
+    return (
+      <div
+        ref={confirmRef} role="group" aria-label={`确认删除对话 ${thread.title}`}
+        className={cn("flex items-center justify-between gap-1.5 bg-inset px-2 text-meta text-ink-2", variant === "nested" ? "h-7 rounded-control" : "h-8 rounded-row")}
+      >
+        <span className="truncate">删除？</span>
+        <div className="flex shrink-0 items-center gap-1">
+          <button type="button" aria-label={`确认删除对话 ${thread.title}`} onClick={onConfirmDelete} className="inline-flex h-5.5 items-center rounded-badge bg-red-solid px-2 text-micro font-medium text-on-danger transition-opacity hover:opacity-90">确认</button>
+          <button type="button" onClick={onCancelDelete} className="inline-flex h-5.5 items-center rounded-badge px-1.5 text-micro text-ink-3 transition-colors hover:bg-hover-2 hover:text-ink">取消</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className={cn("group/conv flex items-center transition-colors duration-micro", variant === "nested" ? "h-7 gap-1 rounded-control px-2" : "h-8 gap-1.5 rounded-row px-2.5", active ? "bg-hover-2 font-medium text-ink" : variant === "nested" ? "text-ink-3 hover:bg-hover hover:text-ink" : "text-ink-2 hover:bg-hover hover:text-ink")}>
+      <button type="button" onClick={onSelect} className={cn("min-w-0 flex-1 text-left", variant === "nested" ? "truncate text-meta" : "flex items-center gap-2 text-ui")}>
+        {variant === "standalone" && <ChatText size={13} className="shrink-0 text-ink-3" />}
+        <span className={variant === "standalone" ? "min-w-0 flex-1 truncate" : undefined}>{thread.title}</span>
+      </button>
+      {canDelete && (
+        <button
+          type="button" aria-label={`删除对话 ${thread.title}`} title="删除历史对话" onClick={onAskDelete}
+          className={cn("flex shrink-0 items-center justify-center rounded-badge text-ink-4 opacity-0 transition-opacity hover:bg-hover-2 hover:text-red group-hover/conv:opacity-100 focus:opacity-100 pointer-coarse:opacity-100", variant === "nested" ? "size-5" : "size-5.5")}
+        >
+          <Trash size={variant === "nested" ? 11 : 11.5} />
+        </button>
+      )}
+    </div>
+  );
+}
+
 /**
- * Sculpted Floating Expanded Navigation (Single-Source `.mat-sheet` + `.mat-sheet-header` + `GlideMenu`):
- * Mirrors Right Workbench architectural floating sheet language while keeping 0ms hover prefetch & Floating Settings modal trigger.
+ * Sculpted Floating Expanded Navigation (Single-Source `.mat-sheet` + `.mat-sheet-header` + `GlideMenu`).
  */
 export const ExpandedNavigation = memo(function ExpandedNavigation(p: SidebarSharedProps & {
   isOverlaySheet?: boolean;
   onCollapse: () => void;
 }) {
   const [expandedWide, setExpandedWide] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const confirmRowRef = useRef<HTMLDivElement>(null);
   const isSpaceView = p.activeView === "space";
   const freshActive = p.activeView === "home" && p.isFreshHome && p.activeSessionId === null;
+
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (confirmRowRef.current && !confirmRowRef.current.contains(e.target as Node)) setConfirmDeleteId((cur) => nextDeleteConfirmId(cur, null, "cancel"));
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); setConfirmDeleteId((cur) => nextDeleteConfirmId(cur, null, "cancel")); }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => { document.removeEventListener("pointerdown", onPointerDown); document.removeEventListener("keydown", onKeyDown); };
+  }, [confirmDeleteId]);
+
+  const renderThreadRow = (th: SessionThreadSummary, variant: "nested" | "standalone") => (
+    <ThreadItemRow
+      key={th.id} thread={th} active={p.activeSessionId === th.id} variant={variant}
+      confirming={confirmDeleteId === th.id} confirmRef={confirmDeleteId === th.id ? confirmRowRef : undefined}
+      canDelete={Boolean(p.onDeleteSessionThread)}
+      onSelect={() => { setConfirmDeleteId(null); p.onSelectSessionThread(th); }}
+      onAskDelete={() => setConfirmDeleteId((cur) => nextDeleteConfirmId(cur, th.id, "ask"))}
+      onCancelDelete={() => setConfirmDeleteId((cur) => nextDeleteConfirmId(cur, th.id, "cancel"))}
+      onConfirmDelete={() => { setConfirmDeleteId((cur) => nextDeleteConfirmId(cur, th.id, "confirm")); p.onDeleteSessionThread?.(th); }}
+    />
+  );
 
   const threadsBySpace = useMemo(() => {
     const map = new Map<string, SessionThreadSummary[]>();
@@ -281,6 +357,12 @@ export const ExpandedNavigation = memo(function ExpandedNavigation(p: SidebarSha
           active={p.activeView === "bots"}
           onClick={() => p.onNavigateView("bots")}
         />
+        <ExpandedRow
+          icon={<SilanUiIcon name="playbook" size={16.5} active={p.activeView === "playbooks"} />}
+          label="流程"
+          active={p.activeView === "playbooks"}
+          onClick={() => p.onNavigateView("playbooks")}
+        />
       </GlideMenu>
 
       <div className="mt-4 min-h-0 flex-1 overflow-y-auto">
@@ -327,16 +409,7 @@ export const ExpandedNavigation = memo(function ExpandedNavigation(p: SidebarSha
                   </button>
                   {nestedThreads.length > 0 && (
                     <div className="mt-0.5 mb-1 ml-6 mr-2 flex flex-col gap-0.5 border-l border-line pl-2">
-                      {nestedThreads.map((th) => (
-                        <div key={th.id} className={cn("group/conv flex h-7 items-center gap-1 rounded-control px-2 transition-colors duration-micro", p.activeSessionId === th.id ? "bg-hover-2 font-medium text-ink" : "text-ink-3 hover:bg-hover hover:text-ink")}>
-                          <button type="button" onClick={() => p.onSelectSessionThread(th)} className="min-w-0 flex-1 truncate text-left text-meta">{th.title}</button>
-                          {p.onDeleteSessionThread && (
-                            <button type="button" aria-label={`删除对话 ${th.title}`} title="删除历史对话" onClick={() => p.onDeleteSessionThread!(th)} className="flex size-5 shrink-0 items-center justify-center rounded-badge text-ink-4 opacity-0 transition-opacity hover:bg-hover-2 hover:text-red group-hover/conv:opacity-100 focus:opacity-100">
-                              <Trash size={11} />
-                            </button>
-                          )}
-                        </div>
-                      ))}
+                      {nestedThreads.map((th) => renderThreadRow(th, "nested"))}
                     </div>
                   )}
                 </div>
@@ -349,19 +422,7 @@ export const ExpandedNavigation = memo(function ExpandedNavigation(p: SidebarSha
           <div className="mt-4">
             <div className="mx-4 mb-1 text-meta font-medium tracking-caps text-ink-3">独立对话</div>
             <div className="flex flex-col gap-0.5 px-2">
-              {standaloneThreads.map((th) => (
-                <div key={th.id} className={cn("group/conv flex h-8 items-center gap-1.5 rounded-row px-2.5 transition-colors duration-micro", p.activeSessionId === th.id ? "bg-hover-2 font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink")}>
-                  <button type="button" onClick={() => p.onSelectSessionThread(th)} className="flex min-w-0 flex-1 items-center gap-2 text-left text-ui">
-                    <ChatText size={13} className="shrink-0 text-ink-3" />
-                    <span className="min-w-0 flex-1 truncate">{th.title}</span>
-                  </button>
-                  {p.onDeleteSessionThread && (
-                    <button type="button" aria-label={`删除对话 ${th.title}`} title="删除历史对话" onClick={() => p.onDeleteSessionThread!(th)} className="flex size-5.5 shrink-0 items-center justify-center rounded-badge text-ink-4 opacity-0 transition-opacity hover:bg-hover-2 hover:text-red group-hover/conv:opacity-100 focus:opacity-100">
-                      <Trash size={11.5} />
-                    </button>
-                  )}
-                </div>
-              ))}
+              {standaloneThreads.map((th) => renderThreadRow(th, "standalone"))}
             </div>
           </div>
         )}

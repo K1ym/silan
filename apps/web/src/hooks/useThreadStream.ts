@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { dispatchLiveTurn, loadPersistedThreadTurns, prepareLiveTurnInput } from "@/hooks/daemonTurnDispatch";
 import { buildCompareDocsPrompt, mergeSessionThreads, prefersReducedMotion, upsertLocalThreadEntry } from "@/hooks/storeDefaults";
+import { buildAbortedPartialTurn, findUserPromptForRetry } from "@/hooks/threadStreamHelpers";
 import type { useSilanStore } from "@/hooks/useSilanStore";
 import { redactAllSecrets } from "@/lib/promptHelpers";
 import { playSoundCue } from "@/lib/soundCues";
@@ -19,24 +20,11 @@ export function shouldCommitHistoryLoad(mySessionGen: number, curSessionGen: num
 }
 
 type UseThreadStreamParams = {
-  store: ReturnType<typeof useSilanStore>;
-  activeView: ActiveAppView;
-  activeSpaceId: string | null;
-  threadSpaceId: string | null;
-  persona: Persona;
-  setActiveView: (v: ActiveAppView) => void;
-  setActiveSpaceId: (id: string | null) => void;
-  setThreadSpaceId: (id: string | null) => void;
-  setPersonaState: (p: Persona) => void;
-  setNavSheetOpen: (open: boolean) => void;
-  setHeroOverlayOpen: (open: boolean) => void;
-  bumpSessionKey: () => void;
-  bumpFocusTrigger: () => void;
-  bumpSpaceResetNonce: () => void;
-  setToast: (msg: string | null) => void;
-  startFreshSessionRef: React.MutableRefObject<
-    (opts?: { nextPersona?: Persona; nextSpaceId?: string | null; preserveSpace?: boolean }) => void
-  >;
+  store: ReturnType<typeof useSilanStore>; activeView: ActiveAppView; activeSpaceId: string | null; threadSpaceId: string | null; persona: Persona;
+  setActiveView: (v: ActiveAppView) => void; setActiveSpaceId: (id: string | null) => void; setThreadSpaceId: (id: string | null) => void;
+  setPersonaState: (p: Persona) => void; setNavSheetOpen: (open: boolean) => void; setHeroOverlayOpen: (open: boolean) => void;
+  bumpSessionKey: () => void; bumpFocusTrigger: () => void; bumpSpaceResetNonce: () => void; setToast: (msg: string | null) => void;
+  startFreshSessionRef: React.MutableRefObject<(opts?: { nextPersona?: Persona; nextSpaceId?: string | null; preserveSpace?: boolean }) => void>;
 };
 
 export function useThreadStream(p: UseThreadStreamParams) {
@@ -111,10 +99,8 @@ export function useThreadStream(p: UseThreadStreamParams) {
     if (!prepared.ok) { cur.setToast(prepared.error); return false; }
 
     inFlightRef.current = true; historyLoadGenRef.current += 1;
-    const myGen = sessionGenRef.current; const myDispatch = ++dispatchGenRef.current;
-    const startedAtMs = Date.now();
-    const prevView = cur.activeView;
-    const prevSessionId = activeSessionId;
+    const myGen = sessionGenRef.current; const myDispatch = ++dispatchGenRef.current; const startedAtMs = Date.now();
+    const prevView = cur.activeView; const prevSessionId = activeSessionId;
     const streamKey = prevSessionId ?? `pending-${startedAtMs}`;
     streamAbortRef.current?.abort();
     const abortCtrl = new AbortController();
@@ -139,7 +125,7 @@ export function useThreadStream(p: UseThreadStreamParams) {
     const doc = document as Document & { startViewTransition?: (cb: () => void) => { updateCallbackDone?: Promise<void> } };
     if (wasFresh && !prefersReducedMotion() && typeof doc.startViewTransition === "function") {
       await doc.startViewTransition(() => flushSync(commitUserTurn))?.updateCallbackDone?.catch(() => {});
-    } else { commitUserTurn(); }
+    } else commitUserTurn();
     if (sessionGenRef.current !== myGen || dispatchGenRef.current !== myDispatch) { useStreamStore.getState().clearStream(streamKey); return false; }
 
     const res = await dispatchLiveTurn({
@@ -175,23 +161,35 @@ export function useThreadStream(p: UseThreadStreamParams) {
     const baseTurns = turnsRef.current.some((t) => t.id === userTurn.id) ? turnsRef.current : [...turnsRef.current, userTurn];
     const nextTurns = [...baseTurns, res.turn];
     setTurns(nextTurns);
-    if (!scopeId && !botIdForScope) {
-      setLocalThreads((prev) => upsertLocalThreadEntry(prev, { id: canonicalSessionId, promptText: prepared.effectivePrompt, speaker, turns: nextTurns }));
-    }
+    if (!scopeId && !botIdForScope) setLocalThreads((prev) => upsertLocalThreadEntry(prev, { id: canonicalSessionId, promptText: prepared.effectivePrompt, speaker, turns: nextTurns }));
     if (res.autoAttachedBot) void cur.store.refreshFromDaemon();
     else if (scopeId || botIdForScope) void cur.store.refreshSlices(["threads", "spend", "memories"], scopeId ? [scopeId] : undefined);
     if (opts?.restoreFocus) window.requestAnimationFrame(() => cur.bumpFocusTrigger());
     return true;
   }, [activeSessionId]);
 
-  const sendPromptRef = useRef(sendPrompt);
-  sendPromptRef.current = sendPrompt;
+  const sendPromptRef = useRef(sendPrompt); sendPromptRef.current = sendPrompt;
+
+  const stopGeneration = useCallback(() => {
+    if (!inFlightRef.current) return;
+    const key = activeStreamKeyRef.current;
+    const partial = key && inFlight ? buildAbortedPartialTurn(useStreamStore.getState().buffers[key], inFlight) : null;
+    dispatchGenRef.current += 1; inFlightRef.current = false;
+    clearActiveStream(); setInFlight(null);
+    if (partial) setTurns((prev) => [...prev, partial]);
+    stateRef.current.setToast("已停止生成");
+  }, [clearActiveStream, inFlight]);
+
+  const retryTurn = useCallback((agentTurnId: string) => {
+    if (inFlightRef.current) return;
+    const target = findUserPromptForRetry(turnsRef.current, agentTurnId);
+    if (!target) { stateRef.current.setToast("未找到可重新生成的对应提问"); return; }
+    void sendPromptRef.current(target.text, target.chips, { restoreFocus: true });
+  }, []);
 
   const handleSelectSessionThread = useCallback(async (thread: SessionThreadSummary) => {
-    const cur = stateRef.current;
-    clearActiveStream();
-    const myGen = ++sessionGenRef.current;
-    const myHistGen = ++historyLoadGenRef.current;
+    const cur = stateRef.current; clearActiveStream();
+    const myGen = ++sessionGenRef.current; const myHistGen = ++historyLoadGenRef.current;
     inFlightRef.current = false; conversationIdRef.current = thread.conversationId;
     setInFlight(null); setDraftRestore(null);
     cur.setActiveSpaceId(thread.spaceId); cur.setThreadSpaceId(thread.spaceId);
@@ -215,22 +213,19 @@ export function useThreadStream(p: UseThreadStreamParams) {
       if (activeSessionId === thread.id) cur.startFreshSessionRef.current({ preserveSpace: true });
       return;
     }
-    const res = await cur.store.deleteConversation(thread);
-    cur.setToast(res.message);
+    const res = await cur.store.deleteConversation(thread); cur.setToast(res.message);
     if (res.ok && activeSessionId === thread.id) cur.startFreshSessionRef.current({ preserveSpace: true });
   }, [activeSessionId]);
 
   const launchCompareSession = useCallback((docs: [CompareDocInput, CompareDocInput]) => {
     const prompt = buildCompareDocsPrompt(docs);
     stateRef.current.startFreshSessionRef.current({ nextSpaceId: docs[0].spaceId, nextPersona: MAIN_BRAIN_PERSONA });
-    window.requestAnimationFrame(() => {
-      void sendPromptRef.current(prompt, [], { overridePersona: MAIN_BRAIN_PERSONA, overrideSpaceId: docs[0].spaceId });
-    });
+    window.requestAnimationFrame(() => void sendPromptRef.current(prompt, [], { overridePersona: MAIN_BRAIN_PERSONA, overrideSpaceId: docs[0].spaceId }));
   }, []);
 
   return {
     turns, sessionThreads, activeSessionId, activeStreamKey, inFlight, loadingThread, justDonePulse,
     draftRestore, clearDraftRestore, clearActiveStream, resetThreadState,
-    sendPrompt, handleSelectSessionThread, handleDeleteSessionThread, launchCompareSession,
+    sendPrompt, stopGeneration, retryTurn, handleSelectSessionThread, handleDeleteSessionThread, launchCompareSession,
   };
 }

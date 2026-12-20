@@ -3,12 +3,14 @@ import type { DaemonEffectSummary, DaemonSpaceBot } from "@/api/silanTypes";
 import { PromptBar } from "@/components/PromptBar";
 import { TuckedTray } from "@/components/TuckedTray";
 import { formatRelativeTime } from "@/hooks/daemonMappers";
+import type { ResolvedThinkingCapability } from "@/lib/thinkingCatalog";
+import type { ThinkingEffort } from "@/lib/v04Contracts";
 import { useStreamStore, type StreamingTurnState } from "@/stores/useStreamStore";
 import { SilanLogo } from "@/ui/SilanLogo";
 import {
   MAIN_BRAIN_PERSONA,
   type ActionOutcome, type AttachedChip, type BotRecord, type Persona,
-  type SessionThreadSummary, type SpaceCommitment, type SpaceItem, type SpaceNote,
+  type SessionThreadSummary, type SpaceCommitment, type SpaceItem, type SpaceNote, type VaultKeyRecord,
 } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
@@ -30,6 +32,14 @@ export type SpaceHomeViewProps = {
   dismissOverlaySignal?: number;
   draftRestore?: { text: string; chips: AttachedChip[]; nonce: number } | null;
   onClearDraftRestore?: () => void;
+  thinkingCapability?: ResolvedThinkingCapability | null;
+  thinkingEffort?: ThinkingEffort;
+  onChangeThinkingEffort?: (effort: ThinkingEffort | undefined) => void;
+  onStopGeneration?: () => void;
+  selectionQuote?: string | null;
+  onClearSelectionQuote?: () => void;
+  vaultKeys?: VaultKeyRecord[];
+  onRefreshVault?: () => Promise<boolean>;
   onSelectPersona: (persona: Persona) => void;
   onSelectSpace: (spaceId: string | null) => void;
   onOpenWorkbenchTab: (tab: FolderWorkbenchTab) => void;
@@ -39,7 +49,7 @@ export type SpaceHomeViewProps = {
   onSelectThread: (thread: SessionThreadSummary) => void;
   onDecideEffect?: (effectId: string, action: "authorize" | "cancel") => Promise<ActionOutcome>;
   onSnoozeEffect?: (effectId: string) => void;
-  onSubmitPrompt: (payload: { text: string; chips: AttachedChip[] }) => Promise<boolean> | boolean | void;
+  onSubmitPrompt: (payload: { text: string; chips: AttachedChip[]; thinkingEffort?: ThinkingEffort }) => Promise<boolean> | boolean | void;
   onNotify: (msg: string) => void;
 };
 
@@ -176,6 +186,8 @@ export function SpaceHomeView(p: SpaceHomeViewProps) {
             persona={p.persona}
             runningThread={runningThreadState?.thread ?? null}
             runningThreadStatus={runningThreadState?.status}
+            selectionQuote={p.selectionQuote}
+            onClearSelectionQuote={p.onClearSelectionQuote}
             onDecideEffect={p.onDecideEffect}
             onSnoozeEffect={p.onSnoozeEffect}
             onResetPersona={() => p.onSelectPersona(MAIN_BRAIN_PERSONA)}
@@ -195,6 +207,12 @@ export function SpaceHomeView(p: SpaceHomeViewProps) {
             dismissOverlaySignal={p.dismissOverlaySignal}
             draftRestore={p.draftRestore}
             onClearDraftRestore={p.onClearDraftRestore}
+            thinkingCapability={p.thinkingCapability}
+            thinkingEffort={p.thinkingEffort}
+            onChangeThinkingEffort={p.onChangeThinkingEffort}
+            onStopGeneration={p.onStopGeneration}
+            vaultKeys={p.vaultKeys}
+            onRefreshVault={p.onRefreshVault}
             onSelectPersona={p.onSelectPersona}
             onSelectSpace={p.onSelectSpace}
             onOpenDocuments={() => p.onOpenWorkbenchTab("notes")}

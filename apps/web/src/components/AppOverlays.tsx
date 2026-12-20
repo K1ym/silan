@@ -9,6 +9,7 @@ import type {
   SpendSummaryResponse,
 } from "@/api/silanTypes";
 import { AllSpacesModal } from "@/components/AllSpacesModal";
+import { AutoRuleReceiptToast, type AutoRuleReceiptEvent } from "@/components/AutoRuleReceiptToast";
 import { CommandPalette } from "@/components/CommandPalette";
 import { SettingsModal } from "@/features/settings/SettingsModal";
 import type { DaemonSectionErrors } from "@/hooks/daemonHydrate";
@@ -54,6 +55,8 @@ export const AppOverlays = memo(function AppOverlays({
   sectionErrors,
   vaultKeys,
   pairedDevices,
+  autoRuleReceipt,
+  onDismissAutoRuleReceipt,
   onCloseCommand,
   onCloseAllSpaces,
   onOpenSettings,
@@ -97,6 +100,8 @@ export const AppOverlays = memo(function AppOverlays({
   sectionErrors: DaemonSectionErrors;
   vaultKeys: VaultKeyRecord[];
   pairedDevices: PairedDeviceRecord[];
+  autoRuleReceipt?: AutoRuleReceiptEvent | null;
+  onDismissAutoRuleReceipt?: () => void;
   onCloseCommand: () => void;
   onCloseAllSpaces: () => void;
   onOpenSettings: () => void;
@@ -119,12 +124,20 @@ export const AppOverlays = memo(function AppOverlays({
   return (
     <>
       <Toaster
-        position="bottom-center"
+        position="top-center"
         toastOptions={{
           unstyled: true,
           classNames: { toast: "silan-toast-item" },
         }}
       />
+
+      {autoRuleReceipt && onDismissAutoRuleReceipt && (
+        <AutoRuleReceiptToast
+          event={autoRuleReceipt}
+          onDismiss={onDismissAutoRuleReceipt}
+          onNotify={onNotify}
+        />
+      )}
 
       <CommandPalette
         open={commandOpen}
@@ -159,6 +172,8 @@ export const AppOverlays = memo(function AppOverlays({
 
       <SettingsModal
         open={settingsModalOpen}
+        activeSpaceId={activeSpaceId}
+        bots={bots}
         themeMode={themeMode}
         onChangeThemeMode={onChangeThemeMode}
         daemonState={daemonState}

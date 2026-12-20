@@ -33,6 +33,8 @@ import {
   selectSpacesToWarm,
 } from "@/hooks/daemonSlices";
 import { mergeHydratedBots } from "@/hooks/storeDefaults";
+import type { AutoRuleReceiptEvent } from "@/components/AutoRuleReceiptToast";
+import { extractAutoRuleReceipt } from "@/hooks/threadStreamHelpers";
 import { useSilanStoreActions } from "@/hooks/useSilanStoreActions";
 import {
   refetchLoadedSpaceSnapshots,
@@ -86,6 +88,7 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
   const [delibsBySpace, setDelibsBySpace] = useState<Record<string, SpaceDeliberation[]>>({});
   const [spaceBotsBySpace, setSpaceBotsBySpace] = useState<Record<string, DaemonSpaceBot[]>>({});
   const [workstreamsBySpace, setWorkstreamsBySpace] = useState<Record<string, DaemonWorkstream[]>>({});
+  const [autoRuleReceipt, setAutoRuleReceipt] = useState<AutoRuleReceiptEvent | null>(null);
   const [botEpochTick, setBotEpochTick] = useState(0);
 
   const botPolicyLatestRef = useRef<Record<string, BotDisclosurePolicy>>({});
@@ -296,6 +299,7 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     setDelibsBySpace({});
     setSpaceBotsBySpace({});
     setWorkstreamsBySpace({});
+    setAutoRuleReceipt(null);
   }, [queryClient]);
 
   useEffect(() => {
@@ -313,6 +317,8 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     const unsubscribe = silanClient.subscribeEvents(
       (ev) => {
         if (disposed) return;
+        const receipt = extractAutoRuleReceipt(ev);
+        if (receipt) setAutoRuleReceipt(receipt);
         const invPlan = applyDaemonEventToQueryClient(queryClient, ev, { onFullReset: () => silanClient.resetCursor() });
         const spaceIdsToRefetch: string[] = [];
         if (invPlan.fullReset) {
@@ -499,6 +505,7 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     setPinnedSpaceIds((cur) => ({ ...cur, [spaceId]: cur[spaceId] === false }));
   }, []);
 
+  const dismissAutoRuleReceipt = useCallback(() => setAutoRuleReceipt(null), []);
   const bumpBotEpochTick = useCallback(() => setBotEpochTick((n) => n + 1), []);
   const setDaemonOffline = useCallback(() => setDaemonStatus("offline"), []);
 
@@ -524,6 +531,7 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     bots, memories, conflicts, commitments, effects, pendingEffectsCount,
     persistedThreads, activeCommitmentsCount, pendingNowCount,
     vaultKeys, pairedDevices, privacyAudit, spendSummary, providerOverview, modelSettings, sectionErrors,
+    autoRuleReceipt, dismissAutoRuleReceipt,
     togglePinSpace, isPersonaAllowedInSpace,
     ...actions,
   };

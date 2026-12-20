@@ -1,25 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ArrowUp, CaretDown, Plus } from "@/ui/icons";
+import { ArrowUp, CaretDown, Plus, Stop } from "@/ui/icons";
 import { AttachedChipRow } from "@/components/AttachedChipRow";
 import { ComposerChin } from "@/components/ComposerChin";
+import { buildMaskedSecretPreview, formatRedactedPasteInsertion, PasteSecretCard, type PendingSecretMeta } from "@/components/PasteSecretCard";
 import { PersonaMenu, PROMPT_TEMPLATES, TokenPopover, type RealMentionItem } from "@/components/PromptMenus";
+import { ThinkingEffortPopover } from "@/components/ThinkingEffortPopover";
 import { botRecordToPersona } from "@/hooks/storeDefaults";
-import { usePromptComposer } from "@/hooks/usePromptComposer";
+import { usePromptComposer, type InterceptedSecretPaste } from "@/hooks/usePromptComposer";
 import { parseTokenAtCaret } from "@/lib/promptHelpers";
+import type { ResolvedThinkingCapability } from "@/lib/thinkingCatalog";
+import type { ThinkingEffort } from "@/lib/v04Contracts";
 import { draftScopeKey } from "@/stores/useDraftStore";
-import {
-  MAIN_BRAIN_PERSONA,
-  type AttachedChip, type BotRecord, type Persona, type SpaceItem, type SpaceNote,
-} from "@/types/domain";
+import { MAIN_BRAIN_PERSONA, type AttachedChip, type BotRecord, type Persona, type SpaceItem, type SpaceNote, type VaultKeyRecord } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
 export type { AttachedChip };
 
-type OverlayKind = "at" | "slash" | "persona" | "space" | null;
+type OverlayKind = "at" | "slash" | "persona" | "space" | "thinking" | null;
 
 export function PromptBar({
   mode, persona, spaces, activeSpaceId, activeSpaceNotes, bots, busy = false,
   focusTrigger, dismissOverlaySignal, draftRestore = null, onClearDraftRestore,
+  thinkingCapability = null, thinkingEffort, onChangeThinkingEffort, onStopGeneration, vaultKeys, onRefreshVault,
   onSelectPersona, onSelectSpace, onOpenDocuments, onOverlayChange, onNotify, onSubmit,
 }: {
   mode: "hero" | "docked";
@@ -33,26 +35,60 @@ export function PromptBar({
   dismissOverlaySignal?: number;
   draftRestore?: { text: string; chips: AttachedChip[]; nonce: number } | null;
   onClearDraftRestore?: () => void;
+  thinkingCapability?: ResolvedThinkingCapability | null;
+  thinkingEffort?: ThinkingEffort;
+  onChangeThinkingEffort?: (effort: ThinkingEffort | undefined) => void;
+  onStopGeneration?: () => void;
+  vaultKeys?: VaultKeyRecord[];
+  onRefreshVault?: () => Promise<boolean>;
   onSelectPersona: (persona: Persona) => void;
   onSelectSpace: (spaceId: string | null) => void;
   onOpenDocuments: () => void;
   onOverlayChange?: (open: boolean) => void;
   onNotify?: (message: string) => void;
-  onSubmit: (payload: { text: string; chips: AttachedChip[] }) => Promise<boolean> | boolean | void;
+  onSubmit: (payload: { text: string; chips: AttachedChip[]; thinkingEffort?: ThinkingEffort }) => Promise<boolean> | boolean | void;
 }) {
   const [overlay, setOverlay] = useState<OverlayKind>(null);
   const [tokenDismissed, setTokenDismissed] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
+  const [pendingSecret, setPendingSecret] = useState<PendingSecretMeta | null>(null);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const personaBtnRef = useRef<HTMLButtonElement>(null);
   const spaceBtnRef = useRef<HTMLButtonElement>(null);
+  const thinkingBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingSecretRawRef = useRef("");
 
-  const handleSubmitted = useCallback(() => { setOverlay(null); setTokenDismissed(false); }, []);
+  const clearPendingSecret = useCallback(() => { pendingSecretRawRef.current = ""; setPendingSecret(null); }, []);
+  const consumeRawSecret = useCallback(() => { const raw = pendingSecretRawRef.current; pendingSecretRawRef.current = ""; return raw; }, []);
+
+  useEffect(() => () => { pendingSecretRawRef.current = ""; }, []);
+  useEffect(() => { clearPendingSecret(); }, [activeSpaceId, clearPendingSecret]);
+
+  useEffect(() => {
+    if (!thinkingEffort || !onChangeThinkingEffort) return;
+    if (!thinkingCapability?.supportsThinking || (thinkingEffort !== "off" && !thinkingCapability.availableEfforts.includes(thinkingEffort))) {
+      onChangeThinkingEffort(undefined);
+    }
+  }, [onChangeThinkingEffort, thinkingCapability, thinkingEffort]);
+
+  const handleSubmitted = useCallback(() => { setOverlay(null); setTokenDismissed(false); clearPendingSecret(); }, [clearPendingSecret]);
   const resetDismissed = useCallback(() => setTokenDismissed(false), []);
+  const handleInterceptSecretPaste = useCallback((p: InterceptedSecretPaste) => {
+    pendingSecretRawRef.current = p.rawText;
+    setPendingSecret({ maskedHint: buildMaskedSecretPreview(p.rawText, p.cleanedText), redactedCount: p.redactedCount, cleanedText: p.cleanedText, start: p.start, end: p.end, prevDraft: p.prevDraft });
+  }, []);
+  const handleComposerSubmit = useCallback(
+    (payload: { text: string; chips: AttachedChip[] }) => {
+      const effort = thinkingCapability?.supportsThinking ? thinkingEffort : undefined;
+      return onSubmit(effort ? { ...payload, thinkingEffort: effort } : payload);
+    },
+    [onSubmit, thinkingCapability?.supportsThinking, thinkingEffort],
+  );
 
   const composer = usePromptComposer({
-    mode, scopeKey: draftScopeKey(activeSpaceId), busy, focusTrigger, draftRestore, onClearDraftRestore, onNotify, onSubmit, onSubmitted: handleSubmitted,
+    mode, scopeKey: draftScopeKey(activeSpaceId), busy, focusTrigger, draftRestore, onClearDraftRestore,
+    onNotify, onInterceptSecretPaste: handleInterceptSecretPaste, onSubmit: handleComposerSubmit, onSubmitted: handleSubmitted,
   });
 
   const activeSpace = spaces.find((s) => s.id === activeSpaceId) ?? null;
@@ -92,11 +128,12 @@ export function PromptBar({
   useEffect(() => { if (dismissOverlaySignal && dismissOverlaySignal > 0) { setOverlay(null); setTokenDismissed(true); } }, [dismissOverlaySignal]);
   useEffect(() => { setActiveIdx(0); }, [tokenKind, tokenQuery]);
 
-  const dismissOverlay = useCallback((restoreTo?: "persona" | "space" | "textarea") => {
+  const dismissOverlay = useCallback((restoreTo?: "persona" | "space" | "thinking" | "textarea") => {
     setOverlay(null);
     if (token) setTokenDismissed(true);
     if (restoreTo === "persona") personaBtnRef.current?.focus();
     else if (restoreTo === "space") spaceBtnRef.current?.focus();
+    else if (restoreTo === "thinking") thinkingBtnRef.current?.focus();
     else if (restoreTo === "textarea") composer.textareaRef.current?.focus();
   }, [composer.textareaRef, token]);
 
@@ -152,10 +189,31 @@ export function PromptBar({
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void composer.submitNow(); }
   };
 
+  const applyInterceptReplacement = (meta: PendingSecretMeta, replacement: string) => {
+    const next = `${meta.prevDraft.slice(0, meta.start)}${replacement}${meta.prevDraft.slice(meta.end)}`;
+    const nextCaret = meta.start + replacement.length;
+    clearPendingSecret();
+    composer.setDraft(next);
+    composer.setCaret(nextCaret);
+    requestAnimationFrame(() => { composer.textareaRef.current?.focus(); composer.textareaRef.current?.setSelectionRange(nextCaret, nextCaret); });
+  };
+
   const compact = mode === "docked";
 
   return (
     <div ref={rootRef} className="relative w-full">
+      <PasteSecretCard
+        intercept={pendingSecret} activeSpaceId={activeSpaceId} vaultKeys={vaultKeys}
+        consumeRawSecret={consumeRawSecret} onRefreshVault={onRefreshVault} onNotify={onNotify}
+        onInsertVaultRef={(name, meta) => applyInterceptReplacement(meta, `{{secret:${name}}}`)}
+        onInsertRedacted={(meta) => {
+          applyInterceptReplacement(meta, formatRedactedPasteInsertion(meta.cleanedText));
+          composer.markSecretRedacted(meta.redactedCount);
+          onNotify?.("已于粘贴边界脱敏明文凭据并替换为占位符");
+        }}
+        onCancel={() => { clearPendingSecret(); requestAnimationFrame(() => composer.textareaRef.current?.focus()); }}
+      />
+
       <div className={cn("mat-composer relative z-10 flex flex-col", compact ? "px-3.5 pt-3 pb-2.5" : "px-4 pt-3.5 pb-2.5")}>
           <AttachedChipRow chips={composer.chips} secretHintCount={composer.secretHintCount} onRemoveChip={composer.removeChip} />
 
@@ -223,52 +281,49 @@ export function PromptBar({
                   />
                 )}
               </div>
+
+              <ThinkingEffortPopover
+                capability={thinkingCapability} value={thinkingEffort} placement={placement} triggerRef={thinkingBtnRef}
+                open={overlay === "thinking"} onChange={(next) => onChangeThinkingEffort?.(next)}
+                onToggle={() => setOverlay((cur) => (cur === "thinking" ? null : "thinking"))} onClose={(restore) => dismissOverlay(restore ? "thinking" : undefined)}
+              />
             </div>
 
-            <button
-              type="button"
-              aria-label="发送"
-              disabled={!composer.canSend}
-              onClick={() => void composer.submitNow()}
-              className={cn(
-                "flex size-8 items-center justify-center rounded-full transition-[background-color,color,transform] duration-fast enabled:active:scale-[0.94] max-sm:size-9",
-                composer.canSend ? "bg-ink text-surface shadow-send" : "bg-inset text-ink-3",
-              )}
-            >
-              <ArrowUp size={15} weight="bold" />
-            </button>
+            {busy && onStopGeneration ? (
+              <button
+                type="button" aria-label="停止生成" title="停止生成" onClick={onStopGeneration}
+                className="flex size-8 items-center justify-center rounded-full bg-ink text-surface shadow-send transition-[background-color,color,transform] duration-fast active:scale-[0.94] max-sm:size-9"
+              >
+                <Stop size={13.5} weight="fill" />
+              </button>
+            ) : (
+              <button
+                type="button" aria-label="发送" disabled={!composer.canSend} onClick={() => void composer.submitNow()}
+                className={cn(
+                  "flex size-8 items-center justify-center rounded-full transition-[background-color,color,transform] duration-fast enabled:active:scale-[0.94] max-sm:size-9",
+                  composer.canSend ? "bg-ink text-surface shadow-send" : "bg-inset text-ink-3",
+                )}
+              >
+                <ArrowUp size={15} weight="bold" />
+              </button>
+            )}
           </div>
 
           {tokenKind && (
             <TokenPopover
-              placement={placement}
-              kind={tokenKind}
-              mentions={mentionRows}
-              commands={slashRows}
-              activeIdx={activeIdx}
-              onHoverIdx={setActiveIdx}
-              onPickMention={handlePickMention}
-              onPickSlash={spliceToken}
+              placement={placement} kind={tokenKind} mentions={mentionRows} commands={slashRows}
+              activeIdx={activeIdx} onHoverIdx={setActiveIdx} onPickMention={handlePickMention} onPickSlash={spliceToken}
             />
           )}
       </div>
 
       <ComposerChin
-        compact={compact}
-        placement={placement}
-        persona={persona}
-        spaces={spaces}
-        activeSpace={activeSpace}
-        activeSpaceId={activeSpaceId}
-        noteCount={activeSpaceNotes.length}
-        mountedFolderCount={activeSpace?.mountedFolders.length ?? 0}
-        spaceMenuOpen={overlay === "space"}
-        spaceBtnRef={spaceBtnRef}
-        onSelectPersona={onSelectPersona}
+        compact={compact} placement={placement} persona={persona} spaces={spaces} activeSpace={activeSpace}
+        activeSpaceId={activeSpaceId} noteCount={activeSpaceNotes.length} mountedFolderCount={activeSpace?.mountedFolders.length ?? 0}
+        spaceMenuOpen={overlay === "space"} spaceBtnRef={spaceBtnRef} onSelectPersona={onSelectPersona}
         onToggleSpaceMenu={() => setOverlay((cur) => (cur === "space" ? null : "space"))}
         onSelectSpace={(id) => { onSelectSpace(id); dismissOverlay("space"); }}
-        onCloseSpaceMenu={() => dismissOverlay("space")}
-        onOpenDocuments={onOpenDocuments}
+        onCloseSpaceMenu={() => dismissOverlay("space")} onOpenDocuments={onOpenDocuments}
       />
     </div>
   );

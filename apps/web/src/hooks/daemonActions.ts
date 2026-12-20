@@ -395,6 +395,35 @@ export async function runEffectDecision(
   }
 }
 
+const LEGACY_STRICT_MODEL_FIELD_RX =
+  /unrecognized key.*(?:apiFormat|thinkingEfforts|defaultThinkingEffort)|(?:apiFormat|thinkingEfforts|defaultThinkingEffort).*unrecognized/i;
+
+export function stripLegacyUnsupportedModelFields(settings: RuntimeModelSettings): RuntimeModelSettings {
+  return {
+    defaultProvider: settings.defaultProvider,
+    defaultModelId: settings.defaultModelId,
+    customGateways: settings.customGateways.map((gw) => {
+      const { apiFormat: _dropFormat, ...restGw } = gw;
+      return {
+        ...restGw,
+        models: gw.models.map((m) => {
+          const { thinkingEfforts: _dropEfforts, ...restModel } = m;
+          return restModel;
+        }),
+      };
+    }),
+  };
+}
+
+function isLegacyStrictModelFieldsError(err: unknown): boolean {
+  if (!(err instanceof SilanApiError) || err.status !== 400) return false;
+  const detailsErr =
+    err.details && typeof err.details === "object" && typeof (err.details as { error?: unknown }).error === "string"
+      ? (err.details as { error: string }).error
+      : "";
+  return [err.code, err.message, detailsErr].some((s) => LEGACY_STRICT_MODEL_FIELD_RX.test(s));
+}
+
 export async function runSaveModelSettings(
   client: SilanDaemonClient,
   settings: RuntimeModelSettings,
@@ -405,6 +434,19 @@ export async function runSaveModelSettings(
     await refresh();
     return { ok: true, message: "运行时模型配置已热更新，无需重启宿主" };
   } catch (err) {
+    if (isLegacyStrictModelFieldsError(err)) {
+      try {
+        await client.updateModelSettings(stripLegacyUnsupportedModelFields(settings));
+        await refresh();
+        return {
+          ok: true,
+          message: "运行时模型配置已保存（当前宿主版本暂未同步扩展格式字段，思考能力声明已保留在本地）",
+        };
+      } catch (retryErr) {
+        if (retryErr instanceof SilanApiError) return { ok: false, message: `${retryErr.code}：${retryErr.message}` };
+        return { ok: false, message: retryErr instanceof Error ? retryErr.message : "保存模型配置失败" };
+      }
+    }
     if (err instanceof SilanApiError) return { ok: false, message: `${err.code}：${err.message}` };
     return { ok: false, message: err instanceof Error ? err.message : "保存模型配置失败" };
   }
@@ -425,7 +467,7 @@ export async function runDeleteConversation(
     if (thread.scopeKind === "bot" && thread.botId) {
       const res = await client.deleteBotConversation(thread.botId, thread.conversationId);
       await refresh();
-      return { ok: true, message: `已删除 Bot 1v1 对话（清理 ${res.deletedTurns} 轮记录）` };
+      return { ok: true, message: `已删除协作者独立对话（清理 ${res.deletedTurns} 轮记录）` };
     }
     return { ok: true, message: "已移除会话" };
   } catch (err) {

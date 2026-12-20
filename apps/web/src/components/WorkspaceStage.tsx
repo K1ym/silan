@@ -6,9 +6,12 @@ import { pickVisibleTrayEffect, TuckedTray } from "@/components/TuckedTray";
 import { BotStudioWorkspace } from "@/features/bots/BotStudioWorkspace";
 import { KnowledgeWorkspace, type KnowledgeJump } from "@/features/knowledge/KnowledgeWorkspace";
 import { NowWorkspace } from "@/features/now/NowWorkspace";
+import { PlaybooksWorkspace } from "@/features/playbooks/PlaybooksWorkspace";
 import type { FolderWorkbenchTab } from "@/features/space/SpaceHomeView";
 import { SpaceWorkspace } from "@/features/space/SpaceWorkspace";
 import type { useSilanStore } from "@/hooks/useSilanStore";
+import type { ResolvedThinkingCapability } from "@/lib/thinkingCatalog";
+import type { ThinkingEffort } from "@/lib/v04Contracts";
 import type { DaemonSpaceBot } from "@/api/silanTypes";
 import {
   MAIN_BRAIN_PERSONA,
@@ -54,6 +57,14 @@ export function WorkspaceStage({
   dismissOverlaySignal,
   draftRestore = null,
   onClearDraftRestore,
+  thinkingCapability = null,
+  thinkingEffort,
+  onChangeThinkingEffort,
+  onStopGeneration,
+  onRetryTurn,
+  selectionQuote = null,
+  onClearSelectionQuote,
+  onQuoteSelection,
   heroOverlayOpen,
   streamScrollRef,
   onSelectPersona,
@@ -103,6 +114,14 @@ export function WorkspaceStage({
   dismissOverlaySignal: number;
   draftRestore?: { text: string; chips: AttachedChip[]; nonce: number } | null;
   onClearDraftRestore?: () => void;
+  thinkingCapability?: ResolvedThinkingCapability | null;
+  thinkingEffort?: ThinkingEffort;
+  onChangeThinkingEffort?: (effort: ThinkingEffort | undefined) => void;
+  onStopGeneration?: () => void;
+  onRetryTurn?: (turnId: string) => void;
+  selectionQuote?: string | null;
+  onClearSelectionQuote?: () => void;
+  onQuoteSelection?: (quote: string) => void;
   heroOverlayOpen: boolean;
   streamScrollRef: RefObject<HTMLDivElement | null>;
   onSelectPersona: (p: Persona) => void;
@@ -123,7 +142,7 @@ export function WorkspaceStage({
   onSendPrompt: (
     text: string,
     chips?: AttachedChip[],
-    opts?: { overridePersona?: Persona; restoreFocus?: boolean },
+    opts?: { overridePersona?: Persona; restoreFocus?: boolean; thinkingEffort?: ThinkingEffort },
   ) => Promise<boolean> | boolean;
   onLaunchCompare: (docs: [CompareDocInput, CompareDocInput]) => void;
   onStartFreshWithPersona: (p: Persona, preferredSpaceId?: string | null) => void;
@@ -134,7 +153,8 @@ export function WorkspaceStage({
   onNotify: (msg: string) => void;
 }) {
   const handleSubmitPrompt = useCallback(
-    ({ text, chips }: { text: string; chips: AttachedChip[] }) => onSendPrompt(text, chips, { restoreFocus: true }),
+    ({ text, chips, thinkingEffort: effort }: { text: string; chips: AttachedChip[]; thinkingEffort?: ThinkingEffort }) =>
+      onSendPrompt(text, chips, { restoreFocus: true, thinkingEffort: effort }),
     [onSendPrompt],
   );
   const handleResetPersona = useCallback(() => onSelectPersona(MAIN_BRAIN_PERSONA), [onSelectPersona]);
@@ -219,6 +239,19 @@ export function WorkspaceStage({
     );
   }
 
+  if (activeView === "playbooks") {
+    return (
+      <PlaybooksWorkspace
+        daemonReady={store.daemonState === "ready"}
+        spaces={store.activeSpaces}
+        activeSpaceId={effectiveSpaceId}
+        notesBySpace={store.notesBySpace}
+        onSelectSpace={onOpenSpaceStudio}
+        onNotify={onNotify}
+      />
+    );
+  }
+
   if (activeView === "space" && activeSpace) {
     return (
       <SpaceWorkspace
@@ -243,6 +276,16 @@ export function WorkspaceStage({
         streamScrollRef={streamScrollRef}
         effects={store.effects}
         rulingJump={rulingJump}
+        thinkingCapability={thinkingCapability}
+        thinkingEffort={thinkingEffort}
+        onChangeThinkingEffort={onChangeThinkingEffort}
+        onStopGeneration={onStopGeneration}
+        onRetryTurn={onRetryTurn}
+        selectionQuote={selectionQuote}
+        onClearSelectionQuote={onClearSelectionQuote}
+        onQuoteSelection={onQuoteSelection}
+        vaultKeys={store.vaultKeys}
+        onRefreshVault={store.refreshFromDaemon}
         onClearDraftRestore={onClearDraftRestore}
         onSelectPersona={onSelectPersona}
         onSelectSpace={onSelectSpaceFromChin}
@@ -282,6 +325,12 @@ export function WorkspaceStage({
         dismissOverlaySignal={dismissOverlaySignal}
         draftRestore={draftRestore}
         onClearDraftRestore={onClearDraftRestore}
+        thinkingCapability={thinkingCapability}
+        thinkingEffort={thinkingEffort}
+        onChangeThinkingEffort={onChangeThinkingEffort}
+        onStopGeneration={onStopGeneration}
+        vaultKeys={store.vaultKeys}
+        onRefreshVault={store.refreshFromDaemon}
         heroOverlayOpen={heroOverlayOpen}
         onSelectPersona={onSelectPersona}
         onSelectSpace={onSelectSpaceFromChin}
@@ -309,6 +358,8 @@ export function WorkspaceStage({
         onRecordMemory={onRecordMemory}
         onInspectCitations={onOpenWorkbenchCitations}
         onOpenSettings={onOpenSettings}
+        onRetryTurn={onRetryTurn}
+        onQuoteSelection={onQuoteSelection}
         onNotify={onNotify}
       />
 
@@ -317,6 +368,8 @@ export function WorkspaceStage({
           <TuckedTray
             pendingEffect={pendingEffect}
             persona={persona}
+            selectionQuote={selectionQuote}
+            onClearSelectionQuote={onClearSelectionQuote}
             onDecideEffect={store.decideEffect}
             onSnoozeEffect={handleSnoozeEffect}
             onResetPersona={handleResetPersona}
@@ -335,6 +388,12 @@ export function WorkspaceStage({
             dismissOverlaySignal={dismissOverlaySignal}
             draftRestore={draftRestore}
             onClearDraftRestore={onClearDraftRestore}
+            thinkingCapability={thinkingCapability}
+            thinkingEffort={thinkingEffort}
+            onChangeThinkingEffort={onChangeThinkingEffort}
+            onStopGeneration={onStopGeneration}
+            vaultKeys={store.vaultKeys}
+            onRefreshVault={store.refreshFromDaemon}
             onSelectPersona={onSelectPersona}
             onSelectSpace={onSelectSpaceFromChin}
             onOpenDocuments={handleOpenDockedDocs}

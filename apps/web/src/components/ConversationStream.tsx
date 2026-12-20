@@ -3,6 +3,8 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useStickToBottom } from "use-stick-to-bottom";
 import { ArrowDown, GearSix } from "@/ui/icons";
 import { AgentTurnBody, wasTurnRecentlyStreamed } from "@/components/stream/AgentTurnBody";
+import { EmptyReplyNotice, emptyReplyHint } from "@/components/stream/EmptyReplyNotice";
+import { SelectionActions } from "@/components/stream/SelectionActions";
 import { StreamingMarkdown } from "@/components/stream/StreamingMarkdown";
 import { StreamingTurnRow } from "@/components/stream/StreamingTurnRow";
 import { TurnActions } from "@/components/stream/TurnChrome";
@@ -14,29 +16,17 @@ import type { ConversationTurn, Persona, TurnSaveMeta } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
 export type { ConversationTurn, TurnSaveMeta };
-
-const STOP_REASON_HINTS: Record<string, string> = {
-  toolUse: "（模型请求了工具调用，未附带额外正文）",
-  length: "（输出已达长度上限）",
-  aborted: "（生成已中止）",
-  error: "（模型响应中断）",
-  stop: "",
-  end_turn: "",
-};
-
-export function emptyReplyHint(stopReason?: string): string {
-  if (!stopReason) return "";
-  return stopReason in STOP_REASON_HINTS ? STOP_REASON_HINTS[stopReason] : "（生成已提前结束）";
-}
+export { emptyReplyHint };
 
 const CommittedTurnRow = memo(function CommittedTurnRow({
-  turn, showSpeaker, animate, isLatestAgent, threadId, onSaveToNote, onRecordRuling, onRecordMemory,
-  onInspectCitations, onOpenSettings, onMenuOpenChange, onNotify,
+  turn, showSpeaker, animate, isLatestAgent, retryDisabled, threadId, onSaveToNote, onRecordRuling, onRecordMemory,
+  onInspectCitations, onOpenSettings, onMenuOpenChange, onRetryTurn, onNotify,
 }: {
   turn: ConversationTurn;
   showSpeaker: boolean;
   animate: boolean;
   isLatestAgent: boolean;
+  retryDisabled: boolean;
   threadId: string | null;
   onSaveToNote: (turn: Extract<ConversationTurn, { role: "agent" }>) => Promise<boolean>;
   onRecordRuling: (chosen: string, flipCondition: string, meta?: TurnSaveMeta) => Promise<boolean>;
@@ -44,6 +34,7 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
   onInspectCitations: (turnId: string) => void;
   onOpenSettings: () => void;
   onMenuOpenChange: (turnId: string, open: boolean) => void;
+  onRetryTurn?: (turnId: string) => void;
   onNotify?: (msg: string) => void;
 }) {
   const handleMenuChange = useCallback((open: boolean) => onMenuOpenChange(turn.id, open), [onMenuOpenChange, turn.id]);
@@ -138,25 +129,18 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
           </div>
         </div>
       ) : hasAnswerText ? (
-        <StreamingMarkdown content={answerText} onSelectCitation={handleSelectCitation} onNotify={onNotify} />
-      ) : (
-        <div className="rounded-row border border-line-soft bg-canvas px-3 py-2 text-meta text-ink-3">
-          本轮未返回正文回复{emptyReplyHint(turn.stopReason)}
+        <div data-agent-prose="true" data-turn-space-id={turn.turnSpaceId ?? ""} data-turn-bot-id={turn.speakerBotId ?? ""} data-turn-is-role={turn.isRole ? "true" : "false"} data-turn-speaker={turn.speaker}>
+          <StreamingMarkdown content={answerText} onSelectCitation={handleSelectCitation} onNotify={onNotify} />
         </div>
+      ) : (
+        <EmptyReplyNotice turnId={turn.id} stopReason={turn.stopReason} disabled={retryDisabled} onRetryTurn={onRetryTurn} />
       )}
 
       {!isLocalOnly && (hasAnswerText || turn.citations.length > 0) && (
         <TurnActions
-          turn={turn}
-          quoteSeed={quoteSeed}
-          hasAnswerText={hasAnswerText}
-          isLatest={isLatestAgent}
-          onSaveToNote={onSaveToNote}
-          onRecordRuling={onRecordRuling}
-          onRecordMemory={onRecordMemory}
-          onInspectCitations={onInspectCitations}
-          onMenuOpenChange={handleMenuChange}
-          onNotify={onNotify}
+          turn={turn} quoteSeed={quoteSeed} hasAnswerText={hasAnswerText} isLatest={isLatestAgent}
+          onSaveToNote={onSaveToNote} onRecordRuling={onRecordRuling} onRecordMemory={onRecordMemory}
+          onInspectCitations={onInspectCitations} onMenuOpenChange={handleMenuChange} onNotify={onNotify}
         />
       )}
     </AgentTurnBody>
@@ -165,7 +149,7 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
 
 export function ConversationStream({
   turns, inFlight, loadingThread = false, threadId = null, scrollContainerRef,
-  onSaveToNote, onRecordRuling, onRecordMemory, onInspectCitations, onOpenSettings, onNotify,
+  onSaveToNote, onRecordRuling, onRecordMemory, onInspectCitations, onOpenSettings, onRetryTurn, onQuoteSelection, onNotify,
 }: {
   turns: ConversationTurn[];
   inFlight: { prompt: string; speaker: Persona; spaceId: string | null; startedAtMs: number } | null;
@@ -177,6 +161,8 @@ export function ConversationStream({
   onRecordMemory: (quote: string, meta?: TurnSaveMeta) => Promise<boolean>;
   onInspectCitations: (turnId: string) => void;
   onOpenSettings: () => void;
+  onRetryTurn?: (turnId: string) => void;
+  onQuoteSelection?: (quote: string) => void;
   onNotify?: (msg: string) => void;
 }) {
   const reducedMotion = useSilanReducedMotion();
@@ -276,6 +262,7 @@ export function ConversationStream({
                       showSpeaker={turn.role === "agent" && (turn.isRole || multiSpeaker || Boolean(turn.speakerHandle))}
                       animate={!seenTurnIdsRef.current.has(turn.id)}
                       isLatestAgent={turn.role === "agent" && turn.id === latestAgentTurnId && !inFlight}
+                      retryDisabled={Boolean(inFlight)}
                       threadId={threadId}
                       onSaveToNote={onSaveToNote}
                       onRecordRuling={onRecordRuling}
@@ -283,6 +270,7 @@ export function ConversationStream({
                       onInspectCitations={onInspectCitations}
                       onOpenSettings={onOpenSettings}
                       onMenuOpenChange={handleRowMenuOpenChange}
+                      onRetryTurn={onRetryTurn}
                       onNotify={onNotify}
                     />
                   </div>
@@ -299,6 +287,8 @@ export function ConversationStream({
           />
         </div>
       </div>
+
+      <SelectionActions containerRef={scrollElRef} onQuoteSelection={onQuoteSelection} onRecordMemory={onRecordMemory} onNotify={onNotify} />
 
       {!isAtBottom && (turns.length > 0 || inFlight) && (
         <button

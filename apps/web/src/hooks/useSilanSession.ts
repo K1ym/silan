@@ -13,6 +13,8 @@ import { useSilanStore } from "@/hooks/useSilanStore";
 import { useThreadStream } from "@/hooks/useThreadStream";
 import { useWorkbenchState } from "@/hooks/useWorkbenchState";
 import { redactAllSecrets } from "@/lib/promptHelpers";
+import { resolveModelThinkingCapability, useModelThinkingCapsStore } from "@/lib/thinkingCatalog";
+import type { ThinkingEffort } from "@/lib/v04Contracts";
 import { useUiStore } from "@/stores/useUiStore";
 import {
   MAIN_BRAIN_PERSONA,
@@ -69,6 +71,9 @@ export function useSilanSession() {
   const [heroOverlayOpen, setHeroOverlayOpen] = useState(false);
   const [focusTrigger, setFocusTrigger] = useState(0);
   const [dismissOverlaySignal, setDismissOverlaySignal] = useState(0);
+  const [thinkingEffort, setThinkingEffort] = useState<ThinkingEffort | undefined>(undefined);
+  const [selectionQuote, setSelectionQuote] = useState<string | null>(null);
+  const localThinkingCaps = useModelThinkingCapsStore((st) => st.overrides);
 
   const setToast = useCallback((msg: string | null) => { if (msg) sonnerToast(msg); }, []);
   const bumpSessionKey = useCallback(() => setSessionKey((k) => k + 1), []);
@@ -105,6 +110,26 @@ export function useSilanSession() {
   const effectiveSpaceId = isFreshHome ? activeSpaceId : threadSpaceId;
   const activeSpace = useMemo(() => store.spaces.find((s) => s.id === effectiveSpaceId) ?? null, [store.spaces, effectiveSpaceId]);
   const isBusy = ts.inFlight !== null;
+  const thinkingCapability = useMemo(
+    () => resolveModelThinkingCapability({ modelSettings: store.modelSettings, providerOverview: store.providerOverview, localOverrides: localThinkingCaps }),
+    [localThinkingCaps, store.modelSettings, store.providerOverview],
+  );
+  const clearSelectionQuote = useCallback(() => setSelectionQuote(null), []);
+  const handleQuoteSelection = useCallback((quote: string) => {
+    const clean = quote.trim();
+    if (!clean) return;
+    setSelectionQuote(clean);
+    bumpFocusTrigger();
+  }, [bumpFocusTrigger]);
+  const sendPromptWithQuote = useCallback(
+    (rawText: string, chips: Parameters<typeof ts.sendPrompt>[1] = [], opts?: Parameters<typeof ts.sendPrompt>[2]) => {
+      const q = selectionQuote?.trim();
+      const merged = q ? `> ${q.replace(/\n+/g, "\n> ")}\n\n${rawText}` : rawText;
+      if (q) setSelectionQuote(null);
+      return ts.sendPrompt(merged, chips, opts);
+    },
+    [selectionQuote, ts.sendPrompt],
+  );
 
   const wb = useWorkbenchState({
     effectiveSpaceId,
@@ -313,7 +338,10 @@ export function useSilanSession() {
     folderTab, setFolderTab, allSpacesOpen, setAllSpacesOpen, heroOverlayOpen, setHeroOverlayOpen,
     focusTrigger, setFocusTrigger, dismissOverlaySignal, setDismissOverlaySignal,
     draftRestore: ts.draftRestore, clearDraftRestore: ts.clearDraftRestore, setToast,
-    sendPrompt: ts.sendPrompt, startFreshSession, navigateView, returnToSpaceHome, handleOpenSpaceStudio,
+    thinkingCapability, thinkingEffort, setThinkingEffort,
+    selectionQuote, clearSelectionQuote, handleQuoteSelection,
+    sendPrompt: sendPromptWithQuote, stopGeneration: ts.stopGeneration, retryTurn: ts.retryTurn,
+    startFreshSession, navigateView, returnToSpaceHome, handleOpenSpaceStudio,
     handleSelectSessionThread: ts.handleSelectSessionThread,
     handleDeleteSessionThread: ts.handleDeleteSessionThread,
     handleSelectSpaceFromChin, handleJumpEntity,

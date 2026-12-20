@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckCircle, DownloadSimple } from "@/ui/icons";
+import { CheckCircle, DownloadSimple, ShieldWarning } from "@/ui/icons";
+import { restoreEncryptedBackup } from "@/api/governanceApi";
 import { silanClient, type WorkspaceBootstrapResponse } from "@/api/silanClient";
 import type { PrivacyAuditResponse } from "@/api/silanTypes";
 import { queryKeys } from "@/lib/queryKeys";
+import type { BackupRestoreResult } from "@/lib/v04Contracts";
 import type { ActionOutcome, SpaceItem, SpaceNote } from "@/types/domain";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
@@ -18,11 +20,9 @@ type ForgetTarget = {
 };
 
 /**
- * Floating Settings Tab 4 (`数据与备份`):
- * - Honest local asset counts + Ring-0 audit chain integrity.
- * - `.slnbk` encrypted download (`POST /api/backup/download`) & open export (`POST /api/backup/open-export`).
- * - Understated Danger Zone for irreversible `彻底遗忘` covering BOTH Space & Agent compartments
- *   via nested `<OverlayModal>` name-typed confirmation + `activeLegalHolds > 0` freeze protection.
+ * Floating Settings Tab 5 (`数据与备份`):
+ * - Honest local asset counts + local audit chain integrity.
+ * - `.slnbk` encrypted download, encrypted restore, open export & 2-step `彻底遗忘`.
  */
 export function BackupDownloadSection({
   daemonReady,
@@ -48,6 +48,13 @@ export function BackupDownloadSection({
   const [downloading, setDownloading] = useState(false);
   const [lastSha, setLastSha] = useState<string | null>(null);
 
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [restoreArchive, setRestoreArchive] = useState("");
+  const [restoreTargetDir, setRestoreTargetDir] = useState("./silan-restored");
+  const [restorePass, setRestorePass] = useState("");
+  const [restoring, setRestoring] = useState(false);
+  const [lastRestore, setLastRestore] = useState<BackupRestoreResult | null>(null);
+
   const [openExportOpen, setOpenExportOpen] = useState(false);
   const [exportDir, setExportDir] = useState("./silan-open-export");
   const [exporting, setExporting] = useState(false);
@@ -57,7 +64,7 @@ export function BackupDownloadSection({
   const [typedName, setTypedName] = useState("");
   const [shredding, setShredding] = useState(false);
 
-  useEffect(() => () => { setPassphrase(""); setConfirmPass(""); }, []);
+  useEffect(() => () => { setPassphrase(""); setConfirmPass(""); setRestorePass(""); }, []);
 
   const queryClient = useQueryClient();
   const bootstrap = queryClient.getQueryData<WorkspaceBootstrapResponse>(queryKeys.workspaceBootstrap);
@@ -74,6 +81,7 @@ export function BackupDownloadSection({
   const spaceCompartments = audit?.compartments ?? [];
   const botCompartments = audit?.botCompartments ?? [];
   const passReady = passphrase.length >= 8 && passphrase === confirmPass;
+  const restoreReady = Boolean(restoreArchive.trim() && restoreTargetDir.trim() && restorePass.length >= 8);
 
   const handleDownloadBackup = async () => {
     if (!daemonReady || downloading || !passReady) return;
@@ -98,9 +106,23 @@ export function BackupDownloadSection({
       onNotify(`已下载加密备份 ${res.filename}`);
     } catch (err) {
       onNotify(`加密备份下载失败：${err instanceof Error ? err.message : "未知错误"}`);
-    } finally {
-      setDownloading(false);
-    }
+    } finally { setDownloading(false); }
+  };
+
+  const handleRestoreBackup = async () => {
+    if (!daemonReady || restoring || !restoreReady) return;
+    const passCopy = restorePass;
+    const archivePath = restoreArchive.trim();
+    const targetDir = restoreTargetDir.trim();
+    setRestorePass("");
+    setRestoring(true);
+    try {
+      const res = await restoreEncryptedBackup({ archivePath, targetDir, passphrase: passCopy });
+      setLastRestore(res.restore);
+      onNotify(`已恢复 ${res.restore.restoredEntries} 项数据至 ${res.restore.targetDir}`);
+    } catch (err) {
+      onNotify(`加密备份恢复失败：${err instanceof Error ? err.message : "未知错误"}`);
+    } finally { setRestoring(false); }
   };
 
   const handleOpenExport = async () => {
@@ -114,9 +136,7 @@ export function BackupDownloadSection({
       onNotify(`已导出开放格式至 ${res.export.outputDir || dir}（0 明文密钥）`);
     } catch (err) {
       onNotify(`开放格式导出失败：${err instanceof Error ? err.message : "未知错误"}`);
-    } finally {
-      setExporting(false);
-    }
+    } finally { setExporting(false); }
   };
 
   const handleConfirmForget = async () => {
@@ -154,9 +174,7 @@ export function BackupDownloadSection({
                   <CheckCircle size={12.5} weight="duotone" />
                   <span className="font-mono">SHA-256 {lastSha.slice(0, 16)}…</span>
                 </span>
-              ) : (
-                "使用自定义口令端到端加密并下载到浏览器，适合换机恢复"
-              )}
+              ) : "使用自定义口令端到端加密并下载到浏览器，适合换机恢复"}
             </div>
           </div>
           <Button variant="secondary" size="sm" disabled={!daemonReady} onClick={() => setBackupOpen((v) => !v)}>
@@ -184,7 +202,53 @@ export function BackupDownloadSection({
         )}
       </div>
 
-      {/* 3. Open Format Export (Markdown + JSON) */}
+      {/* 3. Restore From Encrypted Backup */}
+      <div className="border-b border-line-soft py-3.5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="text-base text-ink">从加密备份恢复</div>
+            <div className="mt-0.5 text-meta text-ink-3">
+              {lastRestore ? (
+                <span className="inline-flex items-center gap-1 text-green tabular-nums">
+                  <CheckCircle size={12.5} weight="duotone" />
+                  <span>已恢复 {lastRestore.restoredEntries} 项 · 校验通过 {lastRestore.verifiedChecksums} 项</span>
+                </span>
+              ) : "校验并解密本地 .slnbk 备份包至指定新目录，不覆盖当前活跃数据"}
+            </div>
+          </div>
+          <Button variant="secondary" size="sm" disabled={!daemonReady} onClick={() => { setRestorePass(""); setRestoreOpen((v) => !v); }}>
+            {restoreOpen ? "收起" : "恢复备份"}
+          </Button>
+        </div>
+
+        {restoreOpen && (
+          <div className="mat-card-subtle anim-fade-in mt-3 flex flex-col gap-2.5 rounded-card p-3.5">
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <Input uiSize="sm" tone="surface" mono value={restoreArchive} onChange={(e) => setRestoreArchive(e.target.value)} placeholder="备份文件路径（如 ./silan-backup.slnbk）" aria-label="加密备份文件路径" />
+              <Input uiSize="sm" tone="surface" mono value={restoreTargetDir} onChange={(e) => setRestoreTargetDir(e.target.value)} placeholder="恢复目标目录（如 ./silan-restored）" aria-label="恢复目标目录" />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input type="password" uiSize="sm" tone="surface" autoComplete="off" value={restorePass} onChange={(e) => setRestorePass(e.target.value)} placeholder="输入备份口令（至少 8 位，提交后立即清除）" aria-label="恢复口令" className="min-w-[180px] flex-1" />
+              <Button variant="primary" size="sm" disabled={!restoreReady || restoring} onClick={() => void handleRestoreBackup()}>
+                {restoring ? "校验恢复中…" : "开始恢复"}
+              </Button>
+            </div>
+            {lastRestore && (
+              <div className="flex flex-col gap-1 border-t border-line-soft pt-2 text-meta text-ink-2 tabular-nums">
+                <div>目标目录：<span className="font-mono text-ink">{lastRestore.targetDir}</span>（恢复 {lastRestore.restoredEntries} 项，校验 {lastRestore.verifiedChecksums} 项）</div>
+                {lastRestore.secretWarning && (
+                  <div className="flex items-start gap-1.5 text-micro text-amber">
+                    <ShieldWarning size={13} className="mt-0.5 shrink-0" />
+                    <span>{lastRestore.secretWarning}</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 4. Open Format Export (Markdown + JSON) */}
       <div className="py-3.5">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
@@ -208,7 +272,7 @@ export function BackupDownloadSection({
         )}
       </div>
 
-      {/* 4. Understated Bottom Danger Zone: Forget Space & Agent Compartments */}
+      {/* 5. Understated Bottom Danger Zone: Forget Space & Collaborator Compartments */}
       <div className="mt-4 border-t border-line-soft pt-4">
         <div className="text-meta font-medium text-red">彻底遗忘（不可恢复）</div>
         <p className="mt-1 mb-2 text-meta text-ink-3">
@@ -220,10 +284,10 @@ export function BackupDownloadSection({
         ) : (
           <div className="divide-y divide-line-soft">
             {[
-              ...spaceCompartments.map((c) => ({ compartmentId: c.compartmentId, name: c.spaceName, handle: null as string | null, kindLabel: "空间", lifecycle: c.lifecycleState, holds: c.activeLegalHolds })),
-              ...botCompartments.map((b) => ({ compartmentId: b.compartmentId, name: b.botName, handle: `@${b.handle.replace(/^@/, "")}`, kindLabel: "协作者", lifecycle: b.lifecycleState, holds: b.activeLegalHolds })),
+              ...spaceCompartments.map((c) => ({ compartmentId: c.compartmentId, name: c.spaceName, handle: null as string | null, kindLabel: "空间", lifecycle: c.lifecycleState, activeLegalHolds: c.activeLegalHolds })),
+              ...botCompartments.map((b) => ({ compartmentId: b.compartmentId, name: b.botName, handle: `@${b.handle.replace(/^@/, "")}`, kindLabel: "协作者", lifecycle: b.lifecycleState, activeLegalHolds: b.activeLegalHolds })),
             ].map((item) => {
-              const held = item.holds > 0;
+              const held = item.activeLegalHolds > 0;
               return (
                 <div key={item.compartmentId} className="flex items-center justify-between gap-3 py-3">
                   <div className="min-w-0 flex-1">
@@ -232,19 +296,10 @@ export function BackupDownloadSection({
                       {item.handle && <span className="font-mono text-meta text-ink-4">{item.handle}</span>}
                     </div>
                     <div className={held ? "mt-0.5 text-meta text-amber" : "mt-0.5 text-meta text-ink-3"}>
-                      {held ? `存在 ${item.holds} 项保全冻结，解除前禁止彻底遗忘` : `${item.kindLabel}隔离舱 · ${item.lifecycle === "archived" ? "已归档" : "活跃"}`}
+                      {held ? `存在 ${item.activeLegalHolds} 项保全冻结，解除前禁止彻底遗忘` : `${item.kindLabel}隔离舱 · ${item.lifecycle === "archived" ? "已归档" : "活跃"}`}
                     </div>
                   </div>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={held}
-                    onClick={() => {
-                      setTypedName("");
-                      setForgetTarget({ compartmentId: item.compartmentId, name: item.name, kindLabel: item.kindLabel, subtitle: item.compartmentId });
-                    }}
-                    className={held ? undefined : "border-line-danger text-red hover:bg-red-tint"}
-                  >
+                  <Button variant="secondary" size="sm" disabled={held} onClick={() => { setTypedName(""); setForgetTarget({ compartmentId: item.compartmentId, name: item.name, kindLabel: item.kindLabel, subtitle: item.compartmentId }); }} className={held ? undefined : "border-line-danger text-red hover:bg-red-tint"}>
                     {held ? "保全锁定中" : "彻底遗忘…"}
                   </Button>
                 </div>
@@ -263,9 +318,7 @@ export function BackupDownloadSection({
               此操作永久不可撤销，将销毁隔离舱（<span className="font-mono text-meta">{forgetTarget.subtitle}</span>）的加密密钥并清除全部内容。
             </p>
             <div>
-              <label className="mb-1 block text-micro text-ink-3" htmlFor="silan-forget-confirm">
-                请输入「{forgetTarget.name}」以确认
-              </label>
+              <label className="mb-1 block text-micro text-ink-3" htmlFor="silan-forget-confirm">请输入「{forgetTarget.name}」以确认</label>
               <Input id="silan-forget-confirm" uiSize="sm" tone="field" value={typedName} onChange={(e) => setTypedName(e.target.value)} placeholder={forgetTarget.name} />
             </div>
             <div className="flex justify-end gap-2">
