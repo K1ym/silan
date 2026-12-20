@@ -82,4 +82,27 @@ export const queryKeys = {
         : (["v04", "nodeLeases", spaceId] as const)
       : (["v04", "nodeLeases"] as const),
   relayStatus: ["relayStatus"] as const,
+  // v0.5 Domain Query Keys (strictly lazy / on-demand, prefix-invalidatable)
+  s2Batches: (spaceId: string) => ["s2Batches", spaceId] as const,
+  s2Batch: (spaceId: string, batchId: string) => ["s2Batch", spaceId, batchId] as const,
+  playbooksV2: (spaceId: string, opts?: { allVersions?: boolean; includeUpcastV1?: boolean }) =>
+    opts !== undefined
+      ? (["playbooksV2", spaceId, { allVersions: Boolean(opts.allVersions), includeUpcastV1: Boolean(opts.includeUpcastV1) }] as const)
+      : (["playbooksV2", spaceId] as const),
+  playbookV2Detail: (spaceId: string, idOrSlug: string) => ["playbookV2Detail", spaceId, idOrSlug] as const,
+  playbookV2Runs: (spaceId: string, idOrSlug: string, opts?: { limit?: number }) =>
+    opts?.limit !== undefined
+      ? (["playbookV2Runs", spaceId, idOrSlug, { limit: opts.limit }] as const)
+      : (["playbookV2Runs", spaceId, idOrSlug] as const),
+  sharedSpaces: ["sharedSpaces"] as const,
+  sharedSpaceDetail: (spaceId: string) => ["sharedSpaceDetail", spaceId] as const,
+  mcpMemoryClients: ["mcpMemoryClients"] as const,
+  mcpMemoryProposals: (spaceId?: string | null, status?: "pending" | "approved" | "rejected") =>
+    spaceId
+      ? status
+        ? (["mcpMemoryProposals", spaceId, status] as const)
+        : (["mcpMemoryProposals", spaceId] as const)
+      : status
+        ? (["mcpMemoryProposals", null, status] as const)
+        : (["mcpMemoryProposals"] as const),
 };

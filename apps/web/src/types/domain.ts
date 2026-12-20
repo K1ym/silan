@@ -34,6 +34,7 @@ export type SpaceItem = {
   compartmentId: string;
   lifecycleState: LifecycleState;
   isCode?: boolean;
+  spaceKind?: "personal" | "shared";
   capabilities?: SpaceCapabilities;
   updatedAtMs: number;
 };

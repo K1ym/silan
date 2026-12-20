@@ -4,8 +4,10 @@
  */
 
 import type { SpaceCapabilities } from "../lib/v04Contracts.ts";
+import type { McpMemoryClient, S2ExecutionTrace } from "../lib/v05Contracts.ts";
 import type {
   CustomGatewayProbeSummary,
+  DaemonEffectSummary,
   DaemonModelTurnResult,
   TurnMemoryCitation,
 } from "./silanWebLiveTypes.ts";
@@ -15,7 +17,7 @@ export type * from "./silanWebLiveTypes.ts";
 export type DaemonConnectionStatus = "preview" | "connected" | "degraded" | "offline";
 
 export type LifecycleState = "active" | "archived";
-export const WELL_KNOWN_BOT_HARNESSES = ["model", "codex", "claude", "pi", "acp", "antigravity", "browser"] as const;
+export const WELL_KNOWN_BOT_HARNESSES = ["s2", "model", "codex", "claude", "pi", "acp", "antigravity", "browser"] as const;
 export type WellKnownBotHarness = (typeof WELL_KNOWN_BOT_HARNESSES)[number];
 export const BOT_HARNESS_SLUG_RX = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
 /** Open validated harness slug matching daemon `BotHarnessSchema` (supports `"acp"` and future harnesses). */
@@ -71,6 +73,7 @@ export type BotCapPreset = {
   allowBrowser: boolean;
   allowExternalEgress: boolean;
   maxSpendUsdPerTurn: number;
+  allowedFallbackProviders?: string[];
 };
 
 export type BotDisclosurePolicy = {
@@ -88,6 +91,7 @@ export type DaemonSpace = {
   compartmentId: string;
   mountedFolders: string[];
   isCodeSpace: boolean;
+  spaceKind?: "personal" | "shared";
   capabilities?: SpaceCapabilities;
   tags: string[];
   lifecycleState: LifecycleState;
@@ -320,6 +324,11 @@ export type RuntimeTurnResponse = {
   replyText: string;
   assemblyLatencyMs?: number;
   modelResult?: DaemonModelTurnResult | null;
+  executedHarness?: string;
+  handoffIds?: string[];
+  s2Trace?: S2ExecutionTrace;
+  batchIds?: string[];
+  suspendedFiberId?: string | null;
 };
 
 export type BotDirectTurnResponse = {
@@ -334,6 +343,11 @@ export type BotDirectTurnResponse = {
   l1Count: number;
   replyText: string;
   modelResult?: DaemonModelTurnResult | null;
+  executedHarness?: string;
+  handoffIds?: string[];
+  s2Trace?: S2ExecutionTrace;
+  batchIds?: string[];
+  suspendedFiberId?: string | null;
 };
 
 export type DaemonDirEntry = {
@@ -419,19 +433,32 @@ export type PrivacyAuditResponse = {
     revoked: boolean;
     createdAtMs: number;
   }[];
+  mcpMemoryClients?: McpMemoryClient[];
   memoryAccessLog: {
-    id: string;
+    id: number | string;
+    tsMs?: number;
+    timestampMs?: number;
     actorId: string;
     operation: string;
     layer: string;
     callerSpaceId: string | null;
+    callerConversationId?: string | null;
+    targetMemoryId?: string | null;
     targetSpaceId: string | null;
+    targetCompartmentId?: string | null;
     crossSpace: boolean;
     allowed: boolean;
     resultCount: number;
-    timestampMs: number;
+    clientId?: string | null;
+    toolName?: string | null;
+    queryDigestSha256?: string | null;
+    returnedIds?: string[] | null;
+    responseBytes?: number | null;
+    latencyMs?: number | null;
   }[];
   spend: SpendSummaryResponse;
+  fileEffects?: DaemonEffectSummary[];
+  pendingShredCompartments?: Record<string, unknown>[];
   compartments: {
     spaceId: string;
     spaceName: string;

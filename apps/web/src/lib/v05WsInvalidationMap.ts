@@ -1,0 +1,68 @@
+/**
+ * Pure WS event -> v0.5 domain React Query key invalidation mapping (`<= 75 LOC`).
+ * Covers all 20 v0.5 `DAEMON_EVENT_TYPES`.
+ */
+
+import type { DaemonEventFrame } from "../api/silanTypes.ts";
+import { queryKeys } from "./queryKeys.ts";
+
+export type V05QueryKeyTuple = readonly unknown[];
+
+function strField(payload: Record<string, unknown> | undefined, key: string): string | null {
+  const val = payload?.[key];
+  return typeof val === "string" && val.length > 0 ? val : null;
+}
+
+export function getV05DomainInvalidationKeys(ev: DaemonEventFrame): readonly V05QueryKeyTuple[] {
+  const t = ev.type;
+  const sp = ev.spaceId;
+
+  if (t.startsWith("s2.") || t.startsWith("batch_coedit.")) {
+    const batchId = strField(ev.payload, "batchId") ?? (t.startsWith("batch_coedit.") ? (ev.entityId ?? null) : null);
+    const keys: V05QueryKeyTuple[] = sp
+      ? [queryKeys.s2Batches(sp), ...(batchId ? [queryKeys.s2Batch(sp, batchId)] : [])]
+      : [["s2Batches"] as const, ...(batchId ? [["s2Batch"] as const] : [])];
+    if (t === "batch_coedit.undone") keys.push(sp ? queryKeys.trustCells(sp) : (["trustCells"] as const));
+    return keys;
+  }
+
+  if (t === "executor.failover") return [];
+
+  if (t === "mcp_memory.client_created" || t === "mcp_memory.client_revoked") {
+    return [queryKeys.mcpMemoryClients];
+  }
+  if (t === "mcp_memory.proposal_created" || t === "mcp_memory.proposal_resolved") {
+    return sp ? [queryKeys.mcpMemoryProposals(), queryKeys.mcpMemoryProposals(sp)] : [queryKeys.mcpMemoryProposals()];
+  }
+
+  if (
+    t === "playbook.v2_created" ||
+    t === "playbook.v2_run_completed" ||
+    t === "playbook.proposal_created" ||
+    t === "playbook.version_published"
+  ) {
+    const listKey: V05QueryKeyTuple = sp ? queryKeys.playbooksV2(sp) : (["playbooksV2"] as const);
+    if (t === "playbook.version_published") {
+      return [
+        queryKeys.playbooks,
+        listKey,
+        sp ? (["playbookV2Detail", sp] as const) : (["playbookV2Detail"] as const),
+        sp ? (["playbookV2Runs", sp] as const) : (["playbookV2Runs"] as const),
+      ];
+    }
+    const pbId = strField(ev.payload, "playbookId") ?? (t === "playbook.v2_created" ? (ev.entityId ?? null) : null);
+    const detailKey: V05QueryKeyTuple =
+      sp && pbId ? queryKeys.playbookV2Detail(sp, pbId) : sp ? (["playbookV2Detail", sp] as const) : (["playbookV2Detail"] as const);
+    const runsKey: V05QueryKeyTuple =
+      sp && pbId ? queryKeys.playbookV2Runs(sp, pbId) : sp ? (["playbookV2Runs", sp] as const) : (["playbookV2Runs"] as const);
+    return t === "playbook.v2_run_completed"
+      ? [queryKeys.playbooks, listKey, detailKey, runsKey]
+      : [queryKeys.playbooks, listKey, detailKey];
+  }
+
+  if (t.startsWith("shared_space.")) {
+    return [queryKeys.sharedSpaces, sp ? queryKeys.sharedSpaceDetail(sp) : (["sharedSpaceDetail"] as const)];
+  }
+
+  return [];
+}

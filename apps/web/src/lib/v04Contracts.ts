@@ -195,8 +195,8 @@ export type VerificationRecipeKind = "checklist" | "sandbox_command" | "artifact
 export interface VerificationRecipe { id: string; label: string; description?: string; kind: VerificationRecipeKind; commandArgv?: string[]; assertions?: string[]; requireHardSandbox?: true; timeoutMs?: number }
 export interface ReviewRecipe { id: string; label: string; recipeTag: string; instructionTemplate: string; mask: IsolationMaskConfig; requiredBeforePublish: boolean }
 export interface RemoteComputeGate { id: string; label: string; nodeId: string; maxEffectClass: "pure_read" | "reversible"; maxCostUsdPerRun: number; requireOutboundLeakFirewall: boolean }
-export interface WorktreeIsolationConfig { enabled: boolean; strategy: "copy_on_write" | "vcs_worktree" | "temp_snapshot"; requireCleanDiffBeforeMerge: boolean; requireOutboundLeakFirewall: boolean }
-export interface SpaceCapabilities { verificationRecipes: VerificationRecipe[]; reviewRecipes: ReviewRecipe[]; remoteComputeGates: RemoteComputeGate[]; worktreeIsolation?: WorktreeIsolationConfig }
+export interface WorktreeIsolationConfig { enabled: boolean; allowNativeCliWorktreeWrite?: boolean; strategy: "copy_on_write" | "vcs_worktree" | "temp_snapshot"; requireCleanDiffBeforeMerge: boolean; requireOutboundLeakFirewall: boolean }
+export interface SpaceCapabilities { verificationRecipes: VerificationRecipe[]; reviewRecipes: ReviewRecipe[]; remoteComputeGates: RemoteComputeGate[]; worktreeIsolation?: WorktreeIsolationConfig; allowedFallbackProviders?: string[] }
 export interface StarterSpaceRecipeTemplate { id: string; label: string; audience: string; summary: string; capabilities: SpaceCapabilities }
 export interface RunVerificationRecipeBody { checkedAssertions?: string[]; artifactText?: string; worktreeDir?: string; diffText?: string; timeoutMs?: number }
 export interface RunVerificationRecipeResponse { spaceId: string; recipeId: string; kind: VerificationRecipeKind; passed: boolean; results?: { assertion: string; passed: boolean }[]; sandbox?: Record<string, unknown>; note?: string }
@@ -314,7 +314,7 @@ export interface McpToolDescriptor { name: string; description?: string; inputSc
 export type NodeTransportMode = "direct_private" | "standby_relay";
 export type ExecutionNodeStatus = "active" | "offline" | "revoked";
 export type NodeLeaseStatus = "leased" | "running" | "completed" | "fenced_revoked" | "expired" | "failed";
-export type E2eeMsgType = "TASK_DISPATCH" | "TASK_CHUNK" | "TASK_RESULT" | "HEARTBEAT" | "RESUME" | "REVOKE_LEASE";
+export type E2eeMsgType = "TASK_DISPATCH" | "TASK_CHUNK" | "TASK_RESULT" | "HEARTBEAT" | "RESUME" | "REVOKE_LEASE" | "SPACE_SYNC_DELTA" | "SPACE_SYNC_ACK" | "SPACE_KEY_ROTATE" | "SPACE_TOMBSTONE" | "SPACE_MEMBER_UPDATE";
 export interface NodeCapCeiling { maxEffectClass?: "pure_read" | "reversible"; maxCostUsdPerTask?: number; maxRuntimeMs?: number }
 export interface NodePublicIdentity { pubId: string; ed25519PubB64: string; x25519PubB64: string }
 export interface ExecutionNode { id: string; name: string; ed25519PubB64: string; x25519PubB64: string; transportMode: NodeTransportMode; endpointUrl: string | null; relayUrl: string | null; allowedSpaceIds: string[]; allowPrivateLan: boolean; localAllowlist: string[]; capCeiling: Required<NodeCapCeiling>; status: ExecutionNodeStatus; lastHeartbeatMs: number | null; lastSeenEpoch: number; createdAtMs: number; updatedAtMs: number }

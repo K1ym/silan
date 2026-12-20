@@ -1,0 +1,3489 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Silan v0.5 · S2 执行核、4-CLI 接续与自适应流程引擎 V2 交互原型</title>
+  <style>
+    @font-face {
+      font-family: "Outfit";
+      src: local("Outfit"), local("Outfit Regular");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Outfit";
+      src: local("Outfit Medium"), local("Outfit");
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "IBM Plex Mono";
+      src: local("IBM Plex Mono"), local("IBM Plex Mono Regular");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      --font-display: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+      /* Flagship Porcelain Neutral (95% pure achromatic) */
+      --page: #ffffff;
+      --canvas: #fbfbfb;
+      --surface: #ffffff;
+      --composer: #ffffff;
+      --inset: #f3f3f5;
+      --hover: rgba(17, 17, 19, 0.042);
+      --hover-2: rgba(17, 17, 19, 0.078);
+
+      /* High-contrast neutral inks (all >= 5.9:1 on #FFFFFF and #F3F3F5) */
+      --ink: #111113;
+      --ink-2: #383840;
+      --ink-3: #4f4f58;
+      --ink-4: #5a5a64;
+
+      --line: #e7e7ed;
+      --line-strong: #d3d3dc;
+      --line-subtle: #f0f0f4;
+
+      /* Single signature brand color: Forget-Me-Not Cobalt */
+      --accent: #2f5fa8;
+      --accent-ink: #234984;
+      --accent-tint: rgba(47, 95, 168, 0.085);
+      --accent-line: rgba(47, 95, 168, 0.36);
+
+      /* Restrained mineral status hues (>= 5.5:1 on light canvas & tint) */
+      --ochre: #c8963e;
+      --ochre-ink: #724e02;
+      --ochre-tint: rgba(200, 150, 62, 0.11);
+      --ochre-line: rgba(200, 150, 62, 0.36);
+
+      --moss: #306333;
+      --moss-tint: rgba(48, 99, 51, 0.09);
+      --moss-line: rgba(48, 99, 51, 0.3);
+
+      --brick: #9c382c;
+      --brick-tint: rgba(156, 56, 44, 0.08);
+      --brick-line: rgba(156, 56, 44, 0.32);
+
+      --scrim: rgba(14, 14, 15, 0.28);
+      --shadow-composer: 0 1px 3px rgba(17, 17, 19, 0.03), 0 10px 26px -12px rgba(17, 17, 19, 0.09);
+      --shadow-composer-focus: 0 0 0 3px rgba(47, 95, 168, 0.1), 0 12px 28px -12px rgba(17, 17, 19, 0.12);
+      --shadow-popover: 0 0 0 1px var(--line-strong), 0 14px 34px -8px rgba(17, 17, 19, 0.14);
+
+      --r-tag: 4px;
+      --r-control: 6px;
+      --r-row: 8px;
+      --r-card: 10px;
+      --r-composer: 18px;
+
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --dur-fast: 135ms;
+      --dur-base: 210ms;
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --page: #0e0e0f;
+      --canvas: #121214;
+      --surface: #18181b;
+      --composer: #17171a;
+      --inset: #222227;
+      --hover: rgba(255, 255, 255, 0.055);
+      --hover-2: rgba(255, 255, 255, 0.095);
+
+      /* High-contrast dark inks (all >= 5.8:1 on #0E0E0F, #18181B, #222227) */
+      --ink: #f4f4f5;
+      --ink-2: #d2d2db;
+      --ink-3: #b0b0bc;
+      --ink-4: #a2a2ae;
+
+      --line: rgba(255, 255, 255, 0.095);
+      --line-strong: rgba(255, 255, 255, 0.17);
+      --line-subtle: rgba(255, 255, 255, 0.065);
+
+      --accent: #76b4fa;
+      --accent-ink: #92c4fc;
+      --accent-tint: rgba(118, 180, 250, 0.14);
+      --accent-line: rgba(118, 180, 250, 0.42);
+
+      --ochre: #e2b66d;
+      --ochre-ink: #eac27c;
+      --ochre-tint: rgba(226, 182, 109, 0.14);
+      --ochre-line: rgba(226, 182, 109, 0.38);
+
+      --moss: #7cc981;
+      --moss-tint: rgba(124, 201, 129, 0.13);
+      --moss-line: rgba(124, 201, 129, 0.34);
+
+      --brick: #f0958a;
+      --brick-tint: rgba(240, 149, 138, 0.13);
+      --brick-line: rgba(240, 149, 138, 0.36);
+
+      --scrim: rgba(0, 0, 0, 0.56);
+      --shadow-composer: 0 2px 14px rgba(0, 0, 0, 0.44);
+      --shadow-composer-focus: 0 0 0 3px rgba(118, 180, 250, 0.14), 0 10px 30px rgba(0, 0, 0, 0.56);
+      --shadow-popover: 0 0 0 1px var(--line-strong), 0 16px 40px rgba(0, 0, 0, 0.62);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--page);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.56;
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+    }
+
+    button, input, textarea, select { font-family: inherit; color: inherit; }
+    button { border: 0; background: none; padding: 0; cursor: pointer; }
+    button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 2px;
+    }
+    .mono, code { font-family: var(--font-mono); font-weight: 400 !important; }
+
+    /* ── Prototype Inspect Strip ── */
+    .proto-bar {
+      height: 34px;
+      background: var(--page);
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 0 12px;
+      flex-shrink: 0;
+      z-index: 48;
+      min-width: 0;
+    }
+    .proto-left, .proto-right {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .proto-left::-webkit-scrollbar, .proto-right::-webkit-scrollbar { display: none; }
+    .proto-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-4);
+      white-space: nowrap;
+      margin-right: 4px;
+      flex-shrink: 0;
+    }
+    .proto-sep {
+      width: 1px;
+      height: 12px;
+      background: var(--line);
+      margin: 0 3px;
+      flex-shrink: 0;
+    }
+    .proto-btn {
+      height: 23px;
+      padding: 0 7px;
+      border-radius: 5px;
+      font-size: 11.5px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .proto-btn:hover { color: var(--ink); background: var(--hover); }
+    .proto-btn.active { background: var(--inset); color: var(--ink); font-weight: 500; }
+
+    /* ── Full-Height Flex Stage (100% height, zero viewport-height units) ── */
+    .stage-root {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+    }
+    .viewport-host {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      justify-content: center;
+      align-items: stretch;
+      background: var(--page);
+      overflow: hidden;
+    }
+    .viewport-host.frame-mobile {
+      background: var(--inset);
+      padding: 10px 0;
+    }
+    .app-shell {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      background: var(--page);
+      position: relative;
+      overflow: hidden;
+    }
+    .viewport-host.frame-mobile .app-shell {
+      width: 390px;
+      max-width: 100%;
+      border-radius: 20px;
+      border: 1px solid var(--line-strong);
+      box-shadow: 0 20px 50px -16px rgba(17, 17, 19, 0.16);
+    }
+
+    /* ── Left Sidebar ── */
+    .sidebar {
+      width: 224px;
+      flex-shrink: 0;
+      background: var(--canvas);
+      border-right: 1px solid var(--line-subtle);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      z-index: 40;
+    }
+    .sidebar-head {
+      height: 46px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .brand-lockup {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand-wordmark {
+      font-family: var(--font-display);
+      font-size: 15.5px;
+      font-weight: 400;
+      color: var(--ink);
+      letter-spacing: 0;
+    }
+    .sidebar-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 8px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .nav-group { display: flex; flex-direction: column; gap: 2px; }
+    .nav-section-title {
+      padding: 0 10px 4px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-4);
+    }
+    .nav-item {
+      height: 31px;
+      padding: 0 10px;
+      border-radius: var(--r-row);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--ink-2);
+      text-align: left;
+      width: 100%;
+      min-width: 0;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .nav-item:hover { background: var(--hover); color: var(--ink); }
+    .nav-item.active { background: var(--hover-2); color: var(--ink); font-weight: 500; }
+    .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .nav-item svg { color: var(--ink-3); flex-shrink: 0; }
+    .nav-item.active svg { color: var(--accent); }
+    .nav-item.active .duotone-fill { fill: var(--accent); fill-opacity: 0.18; }
+    .duotone-fill { fill: transparent; }
+
+    .space-mark {
+      width: 18px;
+      height: 18px;
+      border-radius: 4px;
+      background: var(--inset);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--ink-3);
+      flex-shrink: 0;
+    }
+    .nav-item.active .space-mark { background: var(--ink); color: var(--page); }
+    .space-kind-dot {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--ink-4);
+      flex-shrink: 0;
+    }
+    .sidebar-foot {
+      border-top: 1px solid var(--line-subtle);
+      padding: 8px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    /* Status dots */
+    .dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+    .dot-ochre { background: var(--ochre); }
+    .dot-accent { background: var(--accent); }
+    .dot-moss { background: var(--moss); }
+    .dot-brick { background: var(--brick); }
+    .dot-muted { background: var(--line-strong); }
+
+    /* ── Main Stage ── */
+    .main-stage {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      background: var(--page);
+      overflow: hidden;
+    }
+    .topbar {
+      height: 46px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+      border-bottom: 1px solid var(--line-subtle);
+      z-index: 16;
+      min-width: 0;
+    }
+    .topbar-left, .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .topbar-left { flex: 1; overflow: hidden; }
+    .topbar-right { flex-shrink: 0; position: relative; }
+    .topbar-title {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .icon-btn {
+      height: 28px;
+      min-width: 28px;
+      padding: 0 8px;
+      border-radius: var(--r-control);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .icon-btn:hover { background: var(--hover); color: var(--ink); }
+    .icon-btn.active { background: var(--accent-tint); color: var(--accent-ink); }
+    .mobile-menu-btn { display: none; }
+
+    .workspace-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
+    .main-column {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+    }
+    .scroll-canvas {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      position: relative;
+    }
+
+    /* ── Common Buttons & Pills ── */
+    .btn {
+      height: 29px;
+      padding: 0 11px;
+      border-radius: var(--r-control);
+      font-size: 12.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background var(--dur-fast), opacity var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
+    }
+    .btn-sm { height: 25px; padding: 0 9px; font-size: 12px; }
+    .btn-primary { background: var(--ink); color: var(--page); }
+    .btn-primary:hover { opacity: 0.88; }
+    .btn-accent { background: var(--accent); color: #ffffff; }
+    html[data-theme="dark"] .btn-accent { background: var(--accent); color: #0b1628; }
+    .btn-accent:hover { opacity: 0.9; }
+    .btn-outline { background: var(--surface); border: 1px solid var(--line-strong); color: var(--ink); }
+    .btn-outline:hover { background: var(--hover); }
+    .btn-ghost { color: var(--ink-3); font-weight: 450; }
+    .btn-ghost:hover { background: var(--hover); color: var(--ink); }
+    .btn-danger-outline { border: 1px solid var(--brick-line); color: var(--brick); background: transparent; }
+    .btn-danger-outline:hover { background: var(--brick-tint); }
+    .btn[disabled] { opacity: 0.45; cursor: not-allowed; }
+
+    .pill {
+      height: 21px;
+      padding: 0 7px;
+      border-radius: var(--r-tag);
+      font-size: 11.5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--inset);
+      color: var(--ink-3);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .pill-accent { color: var(--accent-ink); background: var(--accent-tint); }
+    .pill-ochre { color: var(--ochre-ink); background: var(--ochre-tint); }
+    .pill-moss { color: var(--moss); background: var(--moss-tint); }
+    .pill-brick { color: var(--brick); background: var(--brick-tint); }
+
+    /* Executor popover */
+    .exec-popover {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 6px);
+      width: 264px;
+      max-width: calc(100vw - 24px);
+      background: var(--surface);
+      border-radius: 10px;
+      box-shadow: var(--shadow-popover);
+      padding: 8px;
+      z-index: 45;
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .exec-popover.open { display: flex; animation: fadeUp 130ms var(--ease-out); }
+    .exec-pop-cap {
+      font-size: 11.5px;
+      color: var(--ink-4);
+      padding: 2px 6px;
+    }
+    .exec-option {
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      text-align: left;
+    }
+    .exec-option:hover { background: var(--hover); color: var(--ink); }
+    .exec-option.active { background: var(--accent-tint); color: var(--accent-ink); font-weight: 500; }
+    .exec-pop-div { height: 1px; background: var(--line-subtle); margin: 2px 0; }
+
+    /* ── View 1: Chat + S2 Execution Core + 4-CLI Failover ── */
+    .stream-wrap {
+      width: 100%;
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 22px 24px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .user-turn {
+      align-self: flex-end;
+      max-width: 84%;
+      padding: 10px 15px;
+      border-radius: 14px;
+      background: var(--inset);
+      color: var(--ink);
+      font-size: 14px;
+      line-height: 1.62;
+    }
+    .silan-turn {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 14.5px;
+      line-height: 1.7;
+      color: var(--ink);
+      min-width: 0;
+    }
+    .silan-turn p { margin: 0; }
+    .turn-meta-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .turn-meta-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+    .turn-meta-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* Failover Handoff Receipt */
+    .failover-receipt {
+      border: 1px solid var(--accent-line);
+      background: var(--accent-tint);
+      border-radius: var(--r-card);
+      padding: 10px 12px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      animation: fadeUp 160ms var(--ease-out);
+    }
+    .failover-main {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+      flex: 1;
+    }
+    .failover-title {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--accent-ink);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .failover-desc {
+      font-size: 12.5px;
+      color: var(--ink-2);
+      line-height: 1.5;
+    }
+
+    /* S2 Execution Timeline (1-line calm collapsible summary) */
+    .s2-timeline-box {
+      border: 1px solid var(--line);
+      border-radius: var(--r-card);
+      background: var(--canvas);
+      overflow: hidden;
+    }
+    .s2-summary-btn {
+      width: 100%;
+      min-height: 38px;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      text-align: left;
+      transition: background var(--dur-fast);
+    }
+    .s2-summary-btn:hover { background: var(--hover); }
+    .s2-summary-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+    .s2-summary-text {
+      font-size: 12.5px;
+      color: var(--ink-2);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .s2-chevron {
+      color: var(--ink-4);
+      flex-shrink: 0;
+      transition: transform var(--dur-fast) var(--ease-out);
+    }
+    .s2-summary-btn[aria-expanded="true"] .s2-chevron { transform: rotate(90deg); }
+
+    .s2-steps-panel {
+      border-top: 1px solid var(--line-subtle);
+      padding: 12px 14px;
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      background: var(--surface);
+    }
+    .s2-steps-panel.open { display: flex; animation: fadeUp 140ms var(--ease-out); }
+    .s2-step-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      border-left: 1px solid var(--line-strong);
+      margin-left: 5px;
+      padding-left: 14px;
+    }
+    .s2-step-item {
+      position: relative;
+      padding: 6px 0 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .s2-step-item:last-child { padding-bottom: 2px; }
+    .s2-step-dot {
+      position: absolute;
+      left: -18px;
+      top: 11px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--line-strong);
+      box-shadow: 0 0 0 3px var(--surface);
+    }
+    .s2-step-item.done .s2-step-dot { background: var(--moss); }
+    .s2-step-item.running .s2-step-dot { background: var(--accent); }
+    .s2-step-item.waiting .s2-step-dot { background: var(--ochre); }
+    .s2-step-item.error .s2-step-dot { background: var(--brick); }
+    .s2-step-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .s2-step-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .s2-tool-code {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-3);
+      background: var(--inset);
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+    .s2-step-meta {
+      font-size: 12px;
+      color: var(--ink-4);
+      white-space: nowrap;
+    }
+    .s2-step-detail {
+      font-size: 12.5px;
+      color: var(--ink-3);
+      line-height: 1.5;
+    }
+    .sandbox-disclosure {
+      margin-top: 4px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--canvas);
+      padding: 8px 10px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.55;
+      color: var(--ink-2);
+      overflow-x: auto;
+      white-space: pre;
+      max-width: 100%;
+    }
+    .steering-note {
+      border-left: 2px solid var(--accent);
+      background: var(--accent-tint);
+      padding: 6px 10px;
+      border-radius: 0 6px 6px 0;
+      font-size: 12.5px;
+      color: var(--ink);
+    }
+
+    /* Pause / Interject inline bar */
+    .interject-box {
+      border: 1px solid var(--accent-line);
+      border-radius: var(--r-card);
+      background: var(--surface);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      animation: fadeUp 140ms var(--ease-out);
+    }
+    .interject-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--accent-ink);
+      font-weight: 500;
+    }
+    .interject-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .text-input {
+      flex: 1;
+      min-width: 180px;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: var(--r-control);
+      border: 1px solid var(--line-strong);
+      background: var(--page);
+      color: var(--ink);
+      font-size: 13px;
+    }
+    .text-input::placeholder { color: var(--ink-4); }
+
+    /* Unified Diff Pending Confirmation Card */
+    .diff-card {
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-card);
+      background: var(--surface);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .diff-card.is-waiting { border-color: var(--ochre-line); }
+    .diff-card.is-committed { border-color: var(--moss-line); }
+    .diff-card.is-conflict { border-color: var(--ochre-line); }
+    .diff-card-head {
+      padding: 10px 14px;
+      background: var(--canvas);
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .diff-card-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+      flex-wrap: wrap;
+    }
+    .diff-file-tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 7px 14px;
+      border-bottom: 1px solid var(--line-subtle);
+      background: var(--page);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .diff-file-tabs::-webkit-scrollbar { display: none; }
+    .diff-tab {
+      height: 25px;
+      padding: 0 9px;
+      border-radius: 5px;
+      font-size: 12px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .diff-tab:hover { background: var(--hover); color: var(--ink); }
+    .diff-tab.active { background: var(--inset); color: var(--ink); font-weight: 500; }
+
+    .diff-body {
+      padding: 10px 14px;
+      background: var(--page);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.62;
+      overflow-x: auto;
+      max-width: 100%;
+    }
+    .diff-line {
+      display: flex;
+      gap: 10px;
+      padding: 1px 6px;
+      border-radius: 3px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .diff-line.ctx { color: var(--ink-3); }
+    .diff-line.add { background: var(--moss-tint); color: var(--moss); }
+    .diff-line.del { background: var(--brick-tint); color: var(--brick); }
+    .diff-sign { width: 12px; flex-shrink: 0; user-select: none; }
+
+    .diff-card-foot {
+      padding: 10px 14px;
+      border-top: 1px solid var(--line-subtle);
+      background: var(--canvas);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .diff-foot-hint {
+      font-size: 12px;
+      color: var(--ink-3);
+      line-height: 1.45;
+    }
+    .diff-foot-actions {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    .receipt-box {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: var(--surface);
+    }
+    .receipt-summary {
+      font-size: 13px;
+      color: var(--ink-2);
+      line-height: 1.58;
+    }
+    .conflict-callout {
+      border-left: 2px solid var(--ochre);
+      background: var(--ochre-tint);
+      padding: 8px 11px;
+      border-radius: 0 6px 6px 0;
+      font-size: 12.5px;
+      color: var(--ink);
+      line-height: 1.55;
+    }
+    .conflict-file-chip {
+      display: inline-block;
+      margin-top: 4px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ochre-ink);
+      background: var(--surface);
+      border: 1px solid var(--ochre-line);
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+
+    /* Sculpted PromptBar */
+    .chat-dock {
+      flex-shrink: 0;
+      padding: 6px 24px 14px;
+      background: linear-gradient(to top, var(--page) 86%, transparent);
+    }
+    .chat-dock-inner { max-width: 672px; margin: 0 auto; }
+    .composer-box {
+      background: var(--composer);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-composer);
+      box-shadow: var(--shadow-composer);
+      padding: 10px 14px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease;
+    }
+    .composer-box:focus-within {
+      border-color: var(--accent-line);
+      box-shadow: var(--shadow-composer-focus);
+    }
+    .composer-textarea {
+      width: 100%;
+      min-height: 36px;
+      max-height: 104px;
+      resize: none;
+      border: 0;
+      background: transparent;
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--ink);
+      outline: none;
+    }
+    .composer-textarea::placeholder { color: var(--ink-4); }
+    .composer-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .composer-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .send-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--inset);
+      color: var(--ink-4);
+      flex-shrink: 0;
+    }
+    .send-btn.ready { background: var(--ink); color: var(--page); }
+
+    /* ── View 2: Adaptive Playbook Engine V2 ── */
+    .pb-stage {
+      width: 100%;
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 22px 24px 48px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .pb-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .pb-h1 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 23px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+    .pb-sub {
+      margin: 3px 0 0;
+      font-size: 13px;
+      color: var(--ink-3);
+    }
+    .pb-cards-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .pb-card {
+      border: 1px solid var(--line);
+      border-radius: var(--r-card);
+      background: var(--surface);
+      padding: 12px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      text-align: left;
+      transition: border-color var(--dur-fast), background var(--dur-fast);
+      min-width: 0;
+    }
+    .pb-card:hover { border-color: var(--line-strong); background: var(--canvas); }
+    .pb-card.selected { border-color: var(--accent-line); background: var(--accent-tint); }
+    .pb-card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .pb-card-title {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink);
+      line-height: 1.38;
+    }
+    .pb-card-desc {
+      font-size: 12px;
+      color: var(--ink-3);
+      line-height: 1.48;
+    }
+    .pb-card-foot {
+      margin-top: auto;
+      padding-top: 6px;
+      border-top: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--ink-4);
+      flex-wrap: wrap;
+    }
+
+    .pb-workspace-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      gap: 16px;
+      align-items: start;
+    }
+    .pb-panel {
+      border: 1px solid var(--line);
+      border-radius: var(--r-card);
+      background: var(--surface);
+      padding: 15px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+    .pb-section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .pb-section-title {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Domain-Neutral Structured Form */
+    .slot-field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+    .slot-label-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--ink-2);
+      font-weight: 500;
+    }
+    .slot-type-hint {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-4);
+    }
+    .chip-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .source-chip {
+      height: 27px;
+      padding: 0 9px;
+      border-radius: 6px;
+      border: 1px solid var(--line-strong);
+      background: var(--page);
+      font-size: 12px;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
+    }
+    .source-chip:hover { background: var(--hover); color: var(--ink); }
+    .source-chip.selected {
+      border-color: var(--accent-line);
+      background: var(--accent-tint);
+      color: var(--accent-ink);
+      font-weight: 500;
+    }
+
+    .rules-table {
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      overflow: hidden;
+      background: var(--canvas);
+    }
+    .rules-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+      gap: 8px;
+      align-items: center;
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--line-subtle);
+      font-size: 12px;
+    }
+    .rules-row:last-child { border-bottom: 0; }
+    .rules-row.head {
+      font-size: 11.5px;
+      color: var(--ink-4);
+      background: var(--inset);
+      padding: 5px 10px;
+    }
+    .rule-input {
+      width: 100%;
+      min-width: 0;
+      height: 25px;
+      padding: 0 7px;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      background: var(--page);
+      font-size: 12px;
+      color: var(--ink);
+    }
+
+    .slot-inline-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 10px;
+    }
+    .select-control, .num-control {
+      width: 100%;
+      height: 31px;
+      padding: 0 9px;
+      border-radius: var(--r-control);
+      border: 1px solid var(--line-strong);
+      background: var(--page);
+      color: var(--ink);
+      font-size: 12.5px;
+    }
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--canvas);
+      font-size: 12.5px;
+      color: var(--ink-2);
+    }
+    .toggle-switch {
+      width: 34px;
+      height: 19px;
+      border-radius: 999px;
+      background: var(--line-strong);
+      position: relative;
+      flex-shrink: 0;
+      transition: background var(--dur-fast);
+    }
+    .toggle-switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: var(--page);
+      transition: transform var(--dur-fast) var(--ease-out);
+    }
+    .toggle-switch.on { background: var(--accent); }
+    .toggle-switch.on::after { transform: translateX(15px); }
+
+    /* Linear Playbook Steps + Inline Amber Replan Callout */
+    .linear-steps {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      border-left: 1px solid var(--line-strong);
+      margin-left: 6px;
+      padding-left: 15px;
+    }
+    .linear-step {
+      position: relative;
+      padding: 4px 0 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .linear-step:last-child { padding-bottom: 2px; }
+    .linear-step-node {
+      position: absolute;
+      left: -20px;
+      top: 8px;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      border: 2px solid var(--line-strong);
+      background: var(--surface);
+    }
+    .linear-step.done .linear-step-node { border-color: var(--moss); background: var(--moss); }
+    .linear-step.running .linear-step-node { border-color: var(--accent); background: var(--accent); }
+    .linear-step.waiting .linear-step-node { border-color: var(--ochre); background: var(--ochre); }
+    .linear-step-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .linear-step-name { font-size: 13px; font-weight: 500; color: var(--ink); }
+    .linear-step-sub { font-size: 12px; color: var(--ink-3); line-height: 1.48; }
+    .replan-callout {
+      margin-top: 6px;
+      padding: 8px 10px;
+      border-left: 2px solid var(--ochre);
+      background: var(--ochre-tint);
+      border-radius: 0 6px 6px 0;
+      font-size: 12px;
+      color: var(--ink);
+      line-height: 1.5;
+    }
+    .replan-callout strong { color: var(--ochre-ink); font-weight: 500; }
+
+    /* 4 Acceptance Contract Badges */
+    .contract-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .contract-item {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 9px 10px;
+      background: var(--canvas);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+    .contract-item.pending-signoff {
+      border-color: var(--ochre-line);
+      background: var(--ochre-tint);
+    }
+    .contract-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .contract-name {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+    .contract-desc {
+      font-size: 11.5px;
+      color: var(--ink-3);
+      line-height: 1.45;
+    }
+
+    /* Inline SVG Trendline Card */
+    .trend-figure {
+      margin: 0;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--canvas);
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .trend-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .trend-caption {
+      font-size: 12px;
+      color: var(--ink-3);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .trend-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    /* Reflection Optimization CAS Diff Card */
+    .reflect-card {
+      border: 1px solid var(--accent-line);
+      border-radius: var(--r-card);
+      background: var(--surface);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      animation: fadeUp 160ms var(--ease-out);
+    }
+    .reflect-ops {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .reflect-op {
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      padding: 9px 11px;
+      background: var(--canvas);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .reflect-op-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .reflect-op-diff {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--moss);
+      background: var(--moss-tint);
+      padding: 3px 7px;
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+    }
+
+    /* ── Right Space Capability Drawer ── */
+    .drawer-scrim {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: var(--scrim);
+      z-index: 30;
+    }
+    .cap-drawer {
+      width: 348px;
+      flex-shrink: 0;
+      background: var(--canvas);
+      border-left: 1px solid var(--line-subtle);
+      display: none;
+      flex-direction: column;
+      min-height: 0;
+      z-index: 34;
+    }
+    .cap-drawer.open { display: flex; }
+    .drawer-head {
+      height: 46px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .drawer-title { font-size: 13px; font-weight: 500; color: var(--ink); }
+    .drawer-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px 16px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .cap-group {
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--surface);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .cap-group-title {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .cap-desc {
+      font-size: 12px;
+      color: var(--ink-3);
+      line-height: 1.5;
+    }
+    .provider-check {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--line-subtle);
+      background: var(--canvas);
+      font-size: 12.5px;
+      color: var(--ink-2);
+      cursor: pointer;
+    }
+    .provider-check input { accent-color: var(--accent); cursor: pointer; }
+
+    /* ── Crystallize Modal ── */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: var(--scrim);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 80;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      width: min(500px, 100%);
+      max-height: calc(100% - 24px);
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 12px;
+      box-shadow: var(--shadow-popover);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+      animation: fadeUp 150ms var(--ease-out);
+    }
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .modal-title {
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+    .modal-foot {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--line-subtle);
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%) translateY(8px);
+      background: var(--ink);
+      color: var(--page);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 150ms ease, transform 150ms ease;
+      z-index: 95;
+      max-width: min(440px, calc(100% - 24px));
+      text-align: center;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(3px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* ── Responsive: Tablet (728px) & Mobile (390px) ── */
+    @media (max-width: 1024px) {
+      .cap-drawer.open {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: min(344px, 92%);
+        box-shadow: -12px 0 32px rgba(17, 17, 19, 0.16);
+      }
+      .app-shell.cap-open .drawer-scrim { display: block; }
+    }
+
+    @media (max-width: 860px) {
+      .pb-cards-grid { grid-template-columns: 1fr; }
+      .pb-workspace-grid { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 780px) {
+      .proto-tag { display: none; }
+      .sidebar { width: 192px; }
+      .stream-wrap { padding: 18px 16px 24px; }
+      .pb-stage { padding: 18px 16px 36px; }
+      .chat-dock { padding: 6px 14px 12px; }
+    }
+
+    /* Mobile layout (<= 600px or 390px frame toggle) */
+    @media (max-width: 600px) {
+      .hide-on-small { display: none !important; }
+      .proto-btn { padding: 0 5px; font-size: 11px; }
+      .mobile-menu-btn { display: inline-flex; }
+      .sidebar {
+        position: absolute;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: 244px;
+        z-index: 42;
+        transform: translateX(-100%);
+        transition: transform 180ms var(--ease-out);
+      }
+      .sidebar.mobile-open {
+        transform: translateX(0);
+        box-shadow: 12px 0 36px rgba(17, 17, 19, 0.22);
+      }
+      .app-shell.mobile-scrim-on .drawer-scrim { display: block; }
+      .cap-drawer.open {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        border-left: 0;
+      }
+      .slot-inline-grid { grid-template-columns: 1fr; }
+      .contract-grid { grid-template-columns: 1fr; }
+      .topbar { padding: 0 10px; }
+      .stream-wrap { padding: 14px 12px 20px; }
+      .pb-stage { padding: 14px 12px 28px; }
+      .chat-dock { padding: 6px 10px 10px; }
+    }
+
+    /* Frame-mobile preview toggle mirrors <=600px rules */
+    .viewport-host.frame-mobile .mobile-menu-btn { display: inline-flex; }
+    .viewport-host.frame-mobile .sidebar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 244px;
+      z-index: 42;
+      transform: translateX(-100%);
+      transition: transform 180ms var(--ease-out);
+    }
+    .viewport-host.frame-mobile .sidebar.mobile-open {
+      transform: translateX(0);
+      box-shadow: 12px 0 36px rgba(17, 17, 19, 0.22);
+    }
+    .viewport-host.frame-mobile .app-shell.mobile-scrim-on .drawer-scrim { display: block; }
+    .viewport-host.frame-mobile .cap-drawer.open {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      border-left: 0;
+    }
+    .viewport-host.frame-mobile .pb-cards-grid,
+    .viewport-host.frame-mobile .pb-workspace-grid,
+    .viewport-host.frame-mobile .slot-inline-grid,
+    .viewport-host.frame-mobile .contract-grid { grid-template-columns: 1fr; }
+    .viewport-host.frame-mobile .stream-wrap { padding: 14px 12px 20px; }
+    .viewport-host.frame-mobile .pb-stage { padding: 14px 12px 28px; }
+  </style>
+</head>
+<body>
+  <div class="stage-root">
+    <!-- Top Prototype Inspect Strip -->
+    <header class="proto-bar" aria-label="原型检视栏">
+      <div class="proto-left">
+        <span class="proto-tag">SILAN v0.5 · E4</span>
+        <button type="button" class="proto-btn active" data-view="chat">对话与 S2 执行</button>
+        <button type="button" class="proto-btn" data-view="playbooks">流程引擎 V2</button>
+        <span class="proto-sep hide-on-small"></span>
+        <button type="button" class="proto-btn active hide-on-small" data-space-preset="writing">写作与研报空间</button>
+        <button type="button" class="proto-btn hide-on-small" data-space-preset="engineering">全栈工程空间</button>
+      </div>
+      <div class="proto-right">
+        <button type="button" class="proto-btn active hide-on-small" data-vp="desktop">1280</button>
+        <button type="button" class="proto-btn hide-on-small" data-vp="mobile">390</button>
+        <span class="proto-sep hide-on-small"></span>
+        <button type="button" class="proto-btn active" data-theme="light">浅色</button>
+        <button type="button" class="proto-btn" data-theme="dark">深色</button>
+      </div>
+    </header>
+
+    <div id="viewportHost" class="viewport-host">
+      <div id="appShell" class="app-shell">
+        <div id="drawerScrim" class="drawer-scrim"></div>
+
+        <!-- Left Sidebar (5 quiet nav items + Space switcher) -->
+        <aside id="sidebar" class="sidebar" aria-label="主导航">
+          <div class="sidebar-head">
+            <div class="brand-lockup">
+              <!-- Canon C-B 20x20 Forget-Me-Not Cobalt Squircle -->
+              <svg width="20" height="20" viewBox="0 0 1024 1024" aria-hidden="true">
+                <defs>
+                  <clipPath id="sl-v05-sq"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+                  <linearGradient id="sl-v05-bg" x1="0.1" y1="0" x2="0.9" y2="1">
+                    <stop offset="0%" stop-color="#356BC0"/><stop offset="100%" stop-color="#244E91"/>
+                  </linearGradient>
+                </defs>
+                <g clip-path="url(#sl-v05-sq)">
+                  <rect width="1024" height="1024" fill="url(#sl-v05-bg)"/>
+                  <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+                  <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+                </g>
+              </svg>
+              <span class="brand-wordmark">Silan</span>
+            </div>
+          </div>
+
+          <div class="sidebar-scroll">
+            <div class="nav-group" role="navigation" aria-label="核心视图">
+              <button type="button" class="nav-item active" id="navChatBtn" data-view="chat">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                <span class="nav-label">新对话</span>
+              </button>
+              <button type="button" class="nav-item" data-nav="now">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.8"/></svg>
+                <span class="nav-label">此刻</span>
+              </button>
+              <button type="button" class="nav-item" data-nav="knowledge">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19.8 16.0V5.8C16.0 5.6 13.3 8.4 13.3 11.8L16.9 16.8"/><path d="M16.0 19.8H4.6C4.6 14.2 8.2 10.6 12.8 11.5L16.9 16.8"/><path d="M16.0 19.8A3.8 3.8 0 0 1 19.8 16.0"/></svg>
+                <span class="nav-label">知识</span>
+              </button>
+              <button type="button" class="nav-item" data-nav="agents">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 11.2A5.8 5.8 0 0 1 17.8 11.2V16.8A2.7 2.7 0 0 1 15.1 19.5H8.9A2.7 2.7 0 0 1 6.2 16.8V11.2Z"/><path d="M10.2 11.4V12.8M13.8 11.4V12.8" stroke-width="1.8"/></svg>
+                <span class="nav-label">协作者</span>
+              </button>
+              <!-- Bespoke 5th quiet sidebar entry: 流程 (playbook icon) -->
+              <button type="button" class="nav-item" id="navPlaybooksBtn" data-view="playbooks">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <rect class="duotone-fill" x="4.5" y="4.5" width="15" height="15" rx="3.5" stroke="none"/>
+                  <rect x="4.5" y="4.5" width="15" height="15" rx="3.5"/>
+                  <path d="M8.5 8.8H8.6M11.5 8.8H15.8M8.5 12H8.6M11.5 12H15.8M8.5 15.2H8.6M11.5 15.2H14.2"/>
+                </svg>
+                <span class="nav-label">流程</span>
+              </button>
+            </div>
+
+            <div class="nav-group" role="navigation" aria-label="空间列表">
+              <div class="nav-section-title">空间</div>
+              <button type="button" class="nav-item active" data-select-space="writing">
+                <span class="space-mark">写</span>
+                <span class="nav-label">写作与研报空间</span>
+              </button>
+              <button type="button" class="nav-item" data-select-space="engineering">
+                <span class="space-mark">工</span>
+                <span class="nav-label">全栈工程空间</span>
+                <span class="space-kind-dot">代码</span>
+              </button>
+              <button type="button" class="nav-item" data-select-space="shop">
+                <span class="space-mark">账</span>
+                <span class="nav-label">书店月度对账</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="sidebar-foot">
+            <button type="button" class="nav-item" id="openSpaceCapBtn">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+              <span class="nav-label">空间能力</span>
+            </button>
+          </div>
+        </aside>
+
+        <!-- Main Workspace Stage -->
+        <main class="main-stage">
+          <div class="topbar">
+            <div class="topbar-left">
+              <button type="button" class="icon-btn mobile-menu-btn" id="mobileMenuBtn" aria-label="展开导航">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h12"/></svg>
+              </button>
+              <span id="topbarTitle" class="topbar-title">写作与研报空间</span>
+              <span id="topbarSpacePill" class="pill hide-on-small">个人文档空间</span>
+            </div>
+
+            <div class="topbar-right">
+              <button type="button" class="icon-btn" id="executorBadgeBtn" aria-expanded="false" aria-haspopup="true" title="切换当前执行器或模拟额度耗尽切换">
+                <span id="execTopDot" class="dot dot-accent"></span>
+                <span id="execTopLabel" class="mono">S2</span>
+              </button>
+              <div id="executorPopover" class="exec-popover" role="menu" aria-label="执行器与模型路由"></div>
+
+              <button type="button" class="icon-btn" id="topbarCapBtn" title="按需展开空间能力抽屉">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/></svg>
+                <span>空间能力</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="workspace-body">
+            <div class="main-column" id="mainColumn"></div>
+
+            <!-- Space Capability Drawer (CLOSED by default; progressive disclosure by space kind) -->
+            <aside id="capDrawer" class="cap-drawer" aria-label="空间能力抽屉">
+              <div class="drawer-head">
+                <div class="drawer-title">空间能力与边界</div>
+                <button type="button" class="icon-btn" id="closeCapDrawerBtn" aria-label="关闭空间能力抽屉">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+              </div>
+              <div id="capDrawerBody" class="drawer-body"></div>
+            </aside>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <!-- Crystallize Modal: 从本次成功沉淀为流程 -->
+  <div id="crystallizeModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="crystModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div id="crystModalTitle" class="modal-title">从本次成功沉淀为流程</div>
+        <button type="button" class="icon-btn" id="closeCrystModalBtn" aria-label="关闭弹窗">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="slot-field">
+        <label class="slot-label-row" for="crystNameInput">
+          <span>流程名称</span>
+          <span class="slot-type-hint">V2 可复用模板</span>
+        </label>
+        <input id="crystNameInput" type="text" class="text-input" value="季度研报口径沙箱复算与双笔记同步" />
+      </div>
+      <div class="slot-field">
+        <label class="slot-label-row" for="crystDescInput">
+          <span>一句话用途</span>
+        </label>
+        <input id="crystDescInput" type="text" class="text-input" value="分段核对 3 份参考资料，在沙箱内复算增速指标，确认后同步更新 2 份动态笔记。" />
+      </div>
+      <div class="slot-field">
+        <div class="slot-label-row">
+          <span>自动提取的结构化输入与验收</span>
+          <span class="slot-type-hint">领域中性</span>
+        </div>
+        <div class="chip-wrap">
+          <span class="pill pill-accent">资料集合 (source_bundle)</span>
+          <span class="pill">容差规则表 (table_rules)</span>
+          <span class="pill pill-moss">确定性断言 + 沙箱配方</span>
+          <span class="pill pill-ochre">人工签收 (human_signoff)</span>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-outline" id="cancelCrystBtn">取消</button>
+        <button type="button" class="btn btn-primary" id="saveCrystBtn">保存为 V2 流程</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const EXECUTORS = [
+        { id: "S2", label: "S2", desc: "自有执行核 · 沙箱确定性复算" },
+        { id: "Codex", label: "Codex", desc: "受控代码与批量编辑执行器" },
+        { id: "Claude", label: "Claude", desc: "长文档研读与推理执行器" },
+        { id: "Pi", label: "Pi", desc: "轻量终端协作执行器" },
+        { id: "Antigravity", label: "Antigravity", desc: "多步骤自主协作执行器" }
+      ];
+
+      const SPACES = {
+        writing: {
+          id: "writing",
+          name: "写作与研报空间",
+          kind: "personal-doc",
+          kindLabel: "个人文档空间",
+          isCodeSpace: false,
+          userPrompt: "帮我核对这 3 份行业研报里的 2026 年市场规模口径，在沙箱里重新算一遍同比增速，把修订后的口径同步更新到「季度行业研报」和「数据核对底稿」两份动态笔记。",
+          assistantIntro: "已分段读完 3 份参考资料并在隔离沙箱内完成 12 项数字复算。由于本次将同时修订 2 份对象，超出单次 1 份的自动边界，我已暂停在待确认状态，请你核对统一差异后再落盘。",
+          summaryBase: "读取 3 份资料 → 沙箱复算 12 项数字 → 共改 2 份动态笔记",
+          sandboxOut: [
+            "$ sandbox_compute --verify-ratios 12 --inputs 3",
+            "  [OK] 2026E 个人知识工具规模: 418.6 亿元 (+18.4% YoY)",
+            "  [OK] 口径差异校正: 剔除重复计入的企业订阅项 (-14.2 亿元)",
+            "  [OK] 12/12 项复算误差 < 0.01%，已生成原子批量补丁"
+          ].join("\n"),
+          files: [
+            {
+              id: "f1",
+              label: "动态笔记 · 季度行业研报.md",
+              conflictBackup: "季度行业研报.silan-conflict-undo-20261220.md",
+              lines: [
+                { t: "ctx", text: "## 2026 年细分市场规模与增速（复核版）" },
+                { t: "del", text: "- 预计总规模 432.8 亿元，同比增速约 22.1%（初稿汇总）" },
+                { t: "add", text: "- 预计总规模 418.6 亿元，同比增速 18.4%（已剔除重复订阅口径）" },
+                { t: "ctx", text: "来源：3 份公开季报交叉核对 · 记忆引用已附页码" }
+              ]
+            },
+            {
+              id: "f2",
+              label: "动态笔记 · 数据核对底稿.md",
+              conflictBackup: "数据核对底稿.silan-conflict-undo-20261220.md",
+              lines: [
+                { t: "ctx", text: "| 指标项 | 初稿值 | 沙箱复算值 | 核对结论 |" },
+                { t: "del", text: "| 同比增速 | 22.1% | 待核对 | 未校验 |" },
+                { t: "add", text: "| 同比增速 | 22.1% | 18.4% | 已复算（12 项全通过） |" }
+              ]
+            }
+          ]
+        },
+        engineering: {
+          id: "engineering",
+          name: "全栈工程空间",
+          kind: "code-workspace",
+          kindLabel: "代码工作区",
+          isCodeSpace: true,
+          userPrompt: "读取计费阶梯表与两份接口说明，在沙箱里复算 12 档阶梯折扣，同步修订「计费规则说明」动态笔记和 rates.json 配置文件。",
+          assistantIntro: "已完成 3 份说明与样例数据读取并在沙箱复算 12 档费率。因同时涉及动态笔记与工作区文件共 2 份写入，已停在统一差异待确认边界，等待你批准执行。",
+          summaryBase: "读取 3 份资料 → 沙箱复算 12 项费率 → 共改 2 份笔记与配置",
+          sandboxOut: [
+            "$ sandbox_compute --tiers 12 --rounding half-up",
+            "  [OK] 阶梯 1..12 边际单调性校验通过",
+            "  [OK] 修正第 7 档舍入边界偏差 (+0.02)",
+            "  [OK] 待写入: 计费规则说明.md, config/rates.json"
+          ].join("\n"),
+          files: [
+            {
+              id: "e1",
+              label: "动态笔记 · 计费规则说明.md",
+              conflictBackup: "计费规则说明.silan-conflict-undo-20261220.md",
+              lines: [
+                { t: "ctx", text: "### 第 7 档阶梯折算规则" },
+                { t: "del", text: "- 超过 5,000 次按 0.0180 向下截断" },
+                { t: "add", text: "- 超过 5,000 次按 0.0182 四舍五入（沙箱 12 档复算一致）" }
+              ]
+            },
+            {
+              id: "e2",
+              label: "工作区文件 · config/rates.json",
+              conflictBackup: "rates.silan-conflict-undo-20261220.json",
+              lines: [
+                { t: "ctx", text: '  "tier7": {' },
+                { t: "del", text: '    "unitPrice": 0.0180, "rounding": "floor"' },
+                { t: "add", text: '    "unitPrice": 0.0182, "rounding": "half-up"' },
+                { t: "ctx", text: "  }" }
+              ]
+            }
+          ]
+        },
+        shop: {
+          id: "shop",
+          name: "书店月度对账",
+          kind: "personal-doc",
+          kindLabel: "门店经营空间",
+          isCodeSpace: false,
+          userPrompt: "核对 11 月进货单与收银流水，在沙箱里复算 12 类图书毛利，更新「11 月经营复盘」动态笔记和「税前核算表」底稿。",
+          assistantIntro: "已核对 3 份对账原始表并在沙箱中复算 12 项品类毛利。本次共改 2 份对象，已停在待确认状态，请你核对数字无误后再写入。",
+          summaryBase: "读取 3 份账单 → 沙箱复算 12 项毛利 → 共改 2 份动态笔记",
+          sandboxOut: [
+            "$ sandbox_compute --categories 12 --tax-check",
+            "  [OK] 11 月实收核对一致: ¥68,420.50",
+            "  [OK] 人文社科毛利率校正: 34.2% -> 35.6% (补计退货折让)",
+            "  [OK] 12/12 类目复算闭环"
+          ].join("\n"),
+          files: [
+            {
+              id: "s1",
+              label: "动态笔记 · 11 月经营复盘.md",
+              conflictBackup: "11月经营复盘.silan-conflict-undo-20261220.md",
+              lines: [
+                { t: "ctx", text: "## 11 月核心品类毛利复核" },
+                { t: "del", text: "- 人文社科毛利率：34.2%（未扣除退货折让）" },
+                { t: "add", text: "- 人文社科毛利率：35.6%（已计入出版社退货折让 ¥940）" }
+              ]
+            },
+            {
+              id: "s2",
+              label: "动态笔记 · 税前核算表.md",
+              conflictBackup: "税前核算表.silan-conflict-undo-20261220.md",
+              lines: [
+                { t: "ctx", text: "| 核算科目 | 复算前 | 复算后 |" },
+                { t: "del", text: "| 退货折让抵扣 | ¥0 | 待补 |" },
+                { t: "add", text: "| 退货折让抵扣 | ¥0 | ¥940.00 |" }
+              ]
+            }
+          ]
+        }
+      };
+
+      const INITIAL_PLAYBOOKS = [
+        {
+          id: "pb-finance",
+          slug: "monthly-invoice-recalc",
+          title: "月度收支与发票复算",
+          desc: "核对多份收支流水与发票 PDF，在沙箱中按容差表逐项复算并生成复盘笔记。",
+          isV1: false,
+          version: 1,
+          runsCount: 10,
+          sources: [
+            { id: "s-cash", label: "11 月收银流水.csv", selected: true },
+            { id: "s-inv", label: "供应商发票汇总.pdf", selected: true },
+            { id: "s-note", label: "动态笔记 · 经营复盘", selected: true },
+            { id: "s-base", label: "往期基准表.xlsx", selected: false }
+          ],
+          tableRules: [
+            { name: "税额容差上限", expr: "<= 0.50 元" },
+            { name: "缺失税率处理", expr: "按价税合计反推并标灰" }
+          ],
+          archiveMode: "both",
+          thresholdPct: 2.5,
+          autoReplan: true,
+          runState: "waiting", // 'idle' | 'running' | 'waiting' | 'done'
+          replanTriggered: true,
+          signoffDone: false,
+          trendSeconds: [240, 205, 178, 152, 134, 118, 102, 92, 83, 74],
+          trendCount: [6, 5, 4, 4, 3, 3, 2, 2, 1, 1],
+          reflectOpen: false,
+          reflectConflict409: false,
+          reflectResolved: null // null | 'published' | 'rejected'
+        },
+        {
+          id: "pb-research",
+          slug: "deep-report-crosscheck",
+          title: "深度研报交叉核对",
+          desc: "对照多份公开资料核对关键年份指标，在沙箱内复算增速并保留完整记忆引用。",
+          isV1: false,
+          version: 2,
+          runsCount: 11,
+          sources: [
+            { id: "r-q3", label: "Q3 行业季报.pdf", selected: true },
+            { id: "r-q4", label: "Q4 口径说明.md", selected: true },
+            { id: "r-note", label: "动态笔记 · 季度行业研报", selected: true },
+            { id: "r-old", label: "去年底稿.md", selected: false }
+          ],
+          tableRules: [
+            { name: "增速口径一致性", expr: "误差 <= 0.1%" },
+            { name: "引用页码校验", expr: "每条结论必填出处" }
+          ],
+          archiveMode: "note_only",
+          thresholdPct: 1.0,
+          autoReplan: true,
+          runState: "waiting",
+          replanTriggered: false,
+          signoffDone: false,
+          trendSeconds: [260, 224, 198, 170, 148, 132, 116, 104, 96, 88, 80],
+          trendCount: [7, 6, 5, 4, 4, 3, 3, 2, 2, 1, 1],
+          reflectOpen: false,
+          reflectConflict409: false,
+          reflectResolved: null
+        },
+        {
+          id: "pb-v1-legacy",
+          slug: "deep-read-recalc-v1",
+          title: "深度阅读与数据复算",
+          desc: "内置 V1 经典流程：长文分段研读 + 沙箱复算 + 单页摘要输出，可一键升格为 V2 自适应流程。",
+          isV1: true,
+          version: 1,
+          runsCount: 4,
+          sources: [
+            { id: "v1-doc", label: "长文档原稿.pdf", selected: true },
+            { id: "v1-tbl", label: "附表数据.csv", selected: true },
+            { id: "v1-note", label: "动态笔记 · 复算摘要", selected: true }
+          ],
+          tableRules: [
+            { name: "关键汇总复算", expr: "误差 <= 0.01%" }
+          ],
+          archiveMode: "note_only",
+          thresholdPct: 1.5,
+          autoReplan: true,
+          runState: "idle",
+          replanTriggered: false,
+          signoffDone: false,
+          trendSeconds: [210, 185, 162, 144, 128, 112, 102, 94, 86, 78],
+          trendCount: [5, 5, 4, 3, 3, 2, 2, 2, 1, 1],
+          reflectOpen: false,
+          reflectConflict409: false,
+          reflectResolved: null
+        }
+      ];
+
+      const state = {
+        theme: "light",
+        vp: "desktop",
+        view: "chat", // 'chat' | 'playbooks'
+        spaceId: "writing",
+        mobileNavOpen: false,
+        capDrawerOpen: false,
+        execMenuOpen: false,
+
+        // View 1: S2 + 4-CLI
+        executor: "S2",
+        failoverReceipt: null, // null | { from, to }
+        timelineExpanded: false,
+        sandboxOpen: false,
+        s2Status: "waiting", // 'running' | 'paused' | 'waiting' | 'committed' | 'rejected' | 'undone' | 'undo_conflict'
+        activeDiffFileIdx: 0,
+        steeringNotes: [],
+        undoConflictMode: false,
+        extraMessages: [],
+        composerText: "",
+
+        // Space capability drawer state (Engineering code space)
+        worktreeWriteEnabled: false,
+        worktreeConfirmPending: false,
+        allowedFallbackProviders: [], // Default DENY (empty)
+
+        // View 2: Playbooks V2
+        playbooks: JSON.parse(JSON.stringify(INITIAL_PLAYBOOKS)),
+        selectedPlaybookId: "pb-finance",
+        crystallizeOpen: false
+      };
+
+      function esc(str) {
+        return String(str ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => el.classList.remove("show"), 2600);
+      }
+
+      function currentSpace() {
+        return SPACES[state.spaceId] || SPACES.writing;
+      }
+
+      function currentPlaybook() {
+        return state.playbooks.find((p) => p.id === state.selectedPlaybookId) || state.playbooks[0];
+      }
+
+      function setTheme(theme) {
+        state.theme = theme === "dark" ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", state.theme);
+        document.querySelectorAll("[data-theme]").forEach((btn) => {
+          btn.classList.toggle("active", btn.getAttribute("data-theme") === state.theme);
+        });
+      }
+
+      function setMobileNav(open) {
+        state.mobileNavOpen = !!open;
+        const sidebar = document.getElementById("sidebar");
+        const shell = document.getElementById("appShell");
+        sidebar.classList.toggle("mobile-open", state.mobileNavOpen);
+        shell.classList.toggle("mobile-scrim-on", state.mobileNavOpen);
+      }
+
+      function setCapDrawer(open) {
+        state.capDrawerOpen = !!open;
+        const drawer = document.getElementById("capDrawer");
+        const shell = document.getElementById("appShell");
+        const topBtn = document.getElementById("topbarCapBtn");
+        drawer.classList.toggle("open", state.capDrawerOpen);
+        shell.classList.toggle("cap-open", state.capDrawerOpen);
+        topBtn.classList.toggle("active", state.capDrawerOpen);
+        if (state.capDrawerOpen) {
+          setMobileNav(false);
+          renderCapDrawer();
+        }
+      }
+
+      function setExecMenu(open) {
+        state.execMenuOpen = !!open;
+        const pop = document.getElementById("executorPopover");
+        const btn = document.getElementById("executorBadgeBtn");
+        pop.classList.toggle("open", state.execMenuOpen);
+        btn.setAttribute("aria-expanded", String(state.execMenuOpen));
+        if (state.execMenuOpen) renderExecPopover();
+      }
+
+      function s2StatusLabel() {
+        switch (state.s2Status) {
+          case "running": return { text: "处理中", dot: "dot-accent", pill: "pill-accent" };
+          case "paused": return { text: "等待确认", dot: "dot-ochre", pill: "pill-ochre" };
+          case "waiting": return { text: "等待确认", dot: "dot-ochre", pill: "pill-ochre" };
+          case "committed": return { text: "已完成", dot: "dot-moss", pill: "pill-moss" };
+          case "undone": return { text: "已完成", dot: "dot-moss", pill: "pill-moss" };
+          case "undo_conflict": return { text: "等待确认", dot: "dot-ochre", pill: "pill-ochre" };
+          case "rejected": return { text: "未完成", dot: "dot-brick", pill: "pill-brick" };
+          default: return { text: "思考中", dot: "dot-accent", pill: "pill-accent" };
+        }
+      }
+
+      function renderExecPopover() {
+        const pop = document.getElementById("executorPopover");
+        const opts = EXECUTORS.map((ex) => {
+          const active = state.executor === ex.id ? " active" : "";
+          return `
+            <button type="button" class="exec-option${active}" data-set-executor="${esc(ex.id)}" role="menuitem">
+              <span><strong class="mono">${esc(ex.label)}</strong> · ${esc(ex.desc)}</span>
+              ${state.executor === ex.id ? '<span class="dot dot-accent"></span>' : ""}
+            </button>
+          `;
+        }).join("");
+        pop.innerHTML = `
+          <div class="exec-pop-cap">当前对话执行器（4-CLI 与 S2 核）</div>
+          ${opts}
+          <div class="exec-pop-div"></div>
+          <button type="button" class="btn btn-outline btn-sm" style="width:100%;" data-sim-failover="1">模拟额度耗尽切换 (Codex → Claude)</button>
+        `;
+      }
+
+      function triggerFailoverDemo() {
+        state.executor = "Claude";
+        state.failoverReceipt = { from: "Codex", to: "Claude" };
+        setExecMenu(false);
+        showToast("已触发额度耗尽静默接续：Codex → Claude");
+        render();
+      }
+
+      function renderTopbarAndNav() {
+        const sp = currentSpace();
+        const st = s2StatusLabel();
+
+        document.getElementById("topbarTitle").textContent =
+          state.view === "playbooks" ? `${sp.name} · 流程` : sp.name;
+        const pill = document.getElementById("topbarSpacePill");
+        pill.textContent = sp.kindLabel;
+        pill.className = `pill hide-on-small ${sp.isCodeSpace ? "pill-accent" : ""}`;
+
+        document.getElementById("execTopLabel").textContent = state.executor;
+        document.getElementById("execTopDot").className = `dot ${st.dot}`;
+
+        // Sync proto-bar & sidebar active states
+        document.querySelectorAll("[data-view]").forEach((el) => {
+          el.classList.toggle("active", el.getAttribute("data-view") === state.view);
+        });
+        document.querySelectorAll("[data-select-space]").forEach((el) => {
+          el.classList.toggle("active", el.getAttribute("data-select-space") === state.spaceId);
+        });
+        document.querySelectorAll("[data-space-preset]").forEach((el) => {
+          el.classList.toggle("active", el.getAttribute("data-space-preset") === state.spaceId);
+        });
+        document.querySelectorAll("[data-vp]").forEach((el) => {
+          el.classList.toggle("active", el.getAttribute("data-vp") === state.vp);
+        });
+      }
+
+      function renderChatView() {
+        const sp = currentSpace();
+        const st = s2StatusLabel();
+        const diffIdx = Math.min(state.activeDiffFileIdx, sp.files.length - 1);
+        const activeFile = sp.files[diffIdx];
+
+        const summarySuffix =
+          state.s2Status === "paused"
+            ? "已暂停，等待你的插话指示"
+            : state.s2Status === "committed"
+              ? "已完成"
+              : state.s2Status === "undone"
+                ? "已安全撤回"
+                : state.s2Status === "undo_conflict"
+                  ? "撤回中发现手工冲突"
+                  : state.s2Status === "rejected"
+                    ? "未完成（已拒绝改动）"
+                    : state.s2Status === "running"
+                      ? "处理中"
+                      : "等待确认";
+
+        const step3Class =
+          state.s2Status === "committed" || state.s2Status === "undone"
+            ? "done"
+            : state.s2Status === "running"
+              ? "running"
+              : state.s2Status === "rejected"
+                ? "error"
+                : "waiting";
+
+        const step3Meta =
+          state.s2Status === "committed"
+            ? "已完成 · 2 份已原子写入"
+            : state.s2Status === "undone"
+              ? "已完成 · 2 份已撤回"
+              : state.s2Status === "undo_conflict"
+                ? "等待确认 · 已保留手工修改"
+                : state.s2Status === "running"
+                  ? "处理中…"
+                  : state.s2Status === "rejected"
+                    ? "未完成 · 已中止写入"
+                    : "等待确认 · 超出 1 份默认上限";
+
+        const failoverHtml = state.failoverReceipt
+          ? `
+            <div class="failover-receipt" id="failoverReceiptCard" role="status">
+              <div class="failover-main">
+                <div class="failover-title">
+                  <span class="dot dot-accent"></span>
+                  <span>模型路由静默接续</span>
+                  <span class="pill pill-accent mono">executor.failover</span>
+                </div>
+                <div class="failover-desc">
+                  <strong class="mono">${esc(state.failoverReceipt.from)} → ${esc(state.failoverReceipt.to)}</strong> · 上下文无损接续，个人约束已校验
+                </div>
+              </div>
+              <button type="button" class="btn btn-outline btn-sm" id="resetFailoverBtn">恢复 S2</button>
+            </div>
+          `
+          : "";
+
+        const steeringHtml = state.steeringNotes
+          .map(
+            (n) => `<div class="steering-note"><strong>人工插话已生效：</strong>${esc(n)}</div>`
+          )
+          .join("");
+
+        const interjectHtml =
+          state.s2Status === "paused"
+            ? `
+              <form class="interject-box" id="interjectForm">
+                <div class="interject-head">
+                  <span>执行已暂停 · 你可以直接插话调整方向</span>
+                  <span class="pill pill-ochre">等待确认</span>
+                </div>
+                <div class="interject-row">
+                  <input id="interjectInput" type="text" class="text-input" value="保留 2025 年调整前口径作为脚注，不要删除原注释" aria-label="插话指令" />
+                  <button type="submit" class="btn btn-primary btn-sm" id="interjectSubmitBtn">插入并继续执行</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="cancelPauseBtn">直接恢复</button>
+                </div>
+              </form>
+            `
+            : "";
+
+        let batchCardHtml = "";
+        if (state.s2Status === "waiting" || state.s2Status === "running" || state.s2Status === "paused") {
+          const tabsHtml = sp.files
+            .map(
+              (f, idx) => `
+                <button type="button" class="diff-tab${idx === diffIdx ? " active" : ""}" data-diff-tab="${idx}">
+                  <span>${esc(f.label)}</span>
+                </button>
+              `
+            )
+            .join("");
+
+          const extraSteerLine = state.steeringNotes.length
+            ? [{ t: "add", text: `+ 脚注：${state.steeringNotes[state.steeringNotes.length - 1]}` }]
+            : [];
+          const diffLinesHtml = [...activeFile.lines, ...extraSteerLine]
+            .map((line) => {
+              const sign = line.t === "add" ? "+" : line.t === "del" ? "-" : " ";
+              return `<div class="diff-line ${line.t}"><span class="diff-sign">${sign}</span><span>${esc(line.text)}</span></div>`;
+            })
+            .join("");
+
+          batchCardHtml = `
+            <section class="diff-card is-waiting" id="s2DiffCard" aria-label="S2 批量共改统一差异待确认卡">
+              <div class="diff-card-head">
+                <div class="diff-card-title">
+                  <span class="dot dot-ochre"></span>
+                  <span>待确认 · 批量共改 ${sp.files.length} 份对象</span>
+                  <span class="pill pill-ochre">${state.s2Status === "running" ? "处理中" : "等待确认"}</span>
+                </div>
+                <span class="mono" style="font-size:11.5px;color:var(--ink-4);">原子快照已就绪</span>
+              </div>
+              <div class="diff-file-tabs" role="tablist">${tabsHtml}</div>
+              <div class="diff-body" role="region" aria-label="统一差异预览">${diffLinesHtml}</div>
+              <div class="diff-card-foot">
+                <div class="diff-foot-hint">全部 ${sp.files.length} 份对象将作为一个原子批次写入，提交后仍支持一键撤回。</div>
+                <div class="diff-foot-actions">
+                  <button type="button" class="btn btn-danger-outline" id="rejectBatchBtn">拒绝改动</button>
+                  <button type="button" class="btn btn-primary" id="approveBatchBtn">批准执行</button>
+                </div>
+              </div>
+            </section>
+          `;
+        } else if (state.s2Status === "committed") {
+          batchCardHtml = `
+            <section class="diff-card is-committed" id="s2CommitReceiptCard" aria-label="批量共改回执与原子撤回">
+              <div class="diff-card-head">
+                <div class="diff-card-title">
+                  <span class="dot dot-moss"></span>
+                  <span>已完成 · 已原子写入 ${sp.files.length} 份对象</span>
+                  <span class="pill pill-moss">已完成</span>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" id="crystallizeFromChatBtn">从本次成功沉淀为流程</button>
+              </div>
+              <div class="receipt-box">
+                <div class="receipt-summary">
+                  已完成写入：${sp.files.map((f) => `「${esc(f.label)}」`).join("、")}。本次改动的完整前序快照已保留，若发现口径需重算，可随时一键撤回本轮全部改动。
+                </div>
+                <div class="diff-foot-actions" style="justify-content:space-between;">
+                  <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-3);cursor:pointer;">
+                    <input type="checkbox" id="toggleUndoConflictChk" ${state.undoConflictMode ? "checked" : ""} style="accent-color:var(--ochre);" />
+                    <span>演练分支：撤回前已有手工编辑冲突</span>
+                  </label>
+                  <div class="diff-foot-actions">
+                    <button type="button" class="btn btn-outline" id="atomicUndoBtn">一键撤回本轮全部改动</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="resetS2DemoBtn">重置演示</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          `;
+        } else if (state.s2Status === "undone") {
+          batchCardHtml = `
+            <section class="diff-card is-committed" id="s2UndoDoneCard" aria-label="原子撤回完成回执">
+              <div class="diff-card-head">
+                <div class="diff-card-title">
+                  <span class="dot dot-moss"></span>
+                  <span>全部已安全撤回</span>
+                  <span class="pill pill-moss">已完成</span>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm" id="resetS2DemoBtn">回到待确认状态</button>
+              </div>
+              <div class="receipt-box">
+                <div class="receipt-summary">
+                  本轮共改的 ${sp.files.length} 份对象已完整恢复至修改前内容，本次临时写入授权已同步回收，未遗留半截状态。
+                </div>
+              </div>
+            </section>
+          `;
+        } else if (state.s2Status === "undo_conflict") {
+          batchCardHtml = `
+            <section class="diff-card is-conflict" id="s2UndoConflictCard" aria-label="部分冲突保留回执">
+              <div class="diff-card-head">
+                <div class="diff-card-title">
+                  <span class="dot dot-ochre"></span>
+                  <span>部分冲突已保留你的手工修改</span>
+                  <span class="pill pill-ochre">已保护手工编辑</span>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm" id="resetS2DemoBtn">回到待确认状态</button>
+              </div>
+              <div class="receipt-box">
+                <div class="receipt-summary">
+                  「${esc(sp.files[0].label)}」已完整撤回；检测到你刚刚手工修改过「${esc(sp.files[1].label)}」，Silan 拒绝静默覆盖你的内容。
+                </div>
+                <div class="conflict-callout">
+                  你的手工修改已 100% 原地保留，自动改动前的对照快照已安全另存为独立副本，方便你按需合并：
+                  <div><span class="conflict-file-chip">${esc(sp.files[1].conflictBackup)}</span></div>
+                </div>
+              </div>
+            </section>
+          `;
+        } else if (state.s2Status === "rejected") {
+          batchCardHtml = `
+            <section class="diff-card" id="s2RejectedCard" aria-label="已拒绝改动回执">
+              <div class="diff-card-head">
+                <div class="diff-card-title">
+                  <span class="dot dot-brick"></span>
+                  <span>已拒绝本次批量改动 · 未写入任何文件</span>
+                  <span class="pill pill-brick">未完成</span>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm" id="resetS2DemoBtn">重新生成待确认方案</button>
+              </div>
+              <div class="receipt-box">
+                <div class="receipt-summary">
+                  你的原笔记与本地文件均未变动。你可以在下方继续补充口径要求，或重新核对方案。
+                </div>
+              </div>
+            </section>
+          `;
+        }
+
+        const extraMsgsHtml = state.extraMessages
+          .map((m) =>
+            m.role === "user"
+              ? `<div class="user-turn">${esc(m.text)}</div>`
+              : `<div class="silan-turn"><p>${esc(m.text)}</p></div>`
+          )
+          .join("");
+
+        return `
+          <div class="scroll-canvas" id="chatScrollCanvas">
+            <div class="stream-wrap">
+              <div class="user-turn">${esc(sp.userPrompt)}</div>
+
+              <div class="silan-turn">
+                <div class="turn-meta-bar">
+                  <div class="turn-meta-left">
+                    <span class="pill">执行器：<strong class="mono">${esc(state.executor)}</strong></span>
+                    <span class="pill ${st.pill}">${st.text}</span>
+                    <span class="pill">记忆引用 · 3 处</span>
+                  </div>
+                  <div class="turn-meta-actions">
+                    <button type="button" class="btn btn-outline btn-sm" id="s2PauseBtn" ${state.s2Status === "paused" || state.s2Status === "committed" || state.s2Status === "undone" || state.s2Status === "undo_conflict" ? "disabled" : ""}>暂停 / 插话</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="simFailoverBtn">模拟额度耗尽切换</button>
+                  </div>
+                </div>
+
+                ${failoverHtml}
+
+                <!-- S2 Execution Timeline (1-line calm collapsible summary by default) -->
+                <div class="s2-timeline-box">
+                  <button type="button" class="s2-summary-btn" id="s2TimelineToggle" aria-expanded="${state.timelineExpanded ? "true" : "false"}">
+                    <div class="s2-summary-left">
+                      <span class="dot ${st.dot}"></span>
+                      <span class="s2-summary-text">${esc(sp.summaryBase)} · ${esc(summarySuffix)}</span>
+                    </div>
+                    <svg class="s2-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+                  </button>
+
+                  <div class="s2-steps-panel${state.timelineExpanded ? " open" : ""}" id="s2TimelinePanel">
+                    <div class="s2-step-list">
+                      <div class="s2-step-item done">
+                        <span class="s2-step-dot"></span>
+                        <div class="s2-step-top">
+                          <span class="s2-step-title"><span>分段读取 3 份参考资料</span><span class="s2-tool-code">doc_read_window</span></span>
+                          <span class="s2-step-meta">已完成 · 0.42s</span>
+                        </div>
+                        <div class="s2-step-detail">按章节窗口定位关键口径段落，跳过无关封面与附录，零整篇盲灌。</div>
+                      </div>
+
+                      <div class="s2-step-item done">
+                        <span class="s2-step-dot"></span>
+                        <div class="s2-step-top">
+                          <span class="s2-step-title"><span>隔离沙箱复算 12 项数字</span><span class="s2-tool-code">sandbox_compute</span></span>
+                          <span class="s2-step-meta">已完成 · 1.18s</span>
+                        </div>
+                        <div class="s2-step-detail">
+                          12/12 项确定性校验通过，无网络访问。
+                          <button type="button" class="btn btn-ghost btn-sm" id="toggleSandboxBtn" style="margin-left:4px;">${state.sandboxOpen ? "收起沙箱输出" : "查看沙箱输出"}</button>
+                        </div>
+                        ${state.sandboxOpen ? `<pre class="sandbox-disclosure" id="sandboxOutputPre">${esc(sp.sandboxOut)}</pre>` : ""}
+                      </div>
+
+                      <div class="s2-step-item ${step3Class}">
+                        <span class="s2-step-dot"></span>
+                        <div class="s2-step-top">
+                          <span class="s2-step-title"><span>原子批量共改 ${sp.files.length} 份对象</span><span class="s2-tool-code">files_patch_batch</span></span>
+                          <span class="s2-step-meta">${esc(step3Meta)}</span>
+                        </div>
+                        <div class="s2-step-detail">已生成统一差异预览与前序回滚快照，等待你确认后再提交落盘。</div>
+                      </div>
+                    </div>
+                    ${steeringHtml}
+                  </div>
+                </div>
+
+                ${interjectHtml}
+
+                <p>${esc(sp.assistantIntro)}</p>
+
+                ${batchCardHtml}
+              </div>
+
+              ${extraMsgsHtml}
+            </div>
+          </div>
+
+          <div class="chat-dock">
+            <div class="chat-dock-inner">
+              <div class="composer-box">
+                <textarea id="composerInput" class="composer-textarea" rows="1" placeholder="继续追问、补充修订口径，或切换到左侧「流程」沉淀复用…">${esc(state.composerText)}</textarea>
+                <div class="composer-toolbar">
+                  <div class="composer-left">
+                    <button type="button" class="btn btn-ghost btn-sm" data-view="playbooks">打开流程引擎 V2</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="composerCapBtn">查看空间边界</button>
+                  </div>
+                  <button type="button" class="send-btn${state.composerText.trim() ? " ready" : ""}" id="sendBtn" aria-label="发送消息">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderTrendSparklineSvg(pb) {
+        const secs = pb.trendSeconds;
+        const counts = pb.trendCount;
+        const n = secs.length;
+        const maxS = Math.max(...secs, 260);
+        const minS = 40;
+        const maxC = Math.max(...counts, 7);
+        const w = 360;
+        const h = 92;
+        const padX = 14;
+        const padY = 12;
+        const usableW = w - padX * 2;
+        const usableH = h - padY * 2;
+
+        const secPts = secs.map((v, i) => {
+          const x = +(padX + (usableW * i) / Math.max(1, n - 1)).toFixed(1);
+          const y = +(padY + usableH * (1 - (v - minS) / Math.max(1, maxS - minS))).toFixed(1);
+          return { x, y, v };
+        });
+        const cntPts = counts.map((v, i) => {
+          const x = +(padX + (usableW * i) / Math.max(1, n - 1)).toFixed(1);
+          const y = +(padY + usableH * (1 - v / Math.max(1, maxC))).toFixed(1);
+          return { x, y, v };
+        });
+        const secPoly = secPts.map((p) => `${p.x},${p.y}`).join(" ");
+        const cntPoly = cntPts.map((p) => `${p.x},${p.y}`).join(" ");
+        const dots = secPts
+          .map((p, i) => `<circle cx="${p.x}" cy="${p.y}" r="${i === n - 1 ? 3.4 : 2.1}" fill="var(--accent)"/>`)
+          .join("");
+
+        return `<svg id="playbookTrendSvg" class="trend-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="近 ${n} 轮运行人工介入耗时与介入次数下降趋势图">
+  <line x1="${padX}" y1="${padY}" x2="${w - padX}" y2="${padY}" stroke="var(--line-subtle)" stroke-width="1"/>
+  <line x1="${padX}" y1="${(h / 2).toFixed(1)}" x2="${w - padX}" y2="${(h / 2).toFixed(1)}" stroke="var(--line-subtle)" stroke-width="1"/>
+  <line x1="${padX}" y1="${h - padY}" x2="${w - padX}" y2="${h - padY}" stroke="var(--line)" stroke-width="1"/>
+  <polyline fill="none" stroke="var(--ink-4)" stroke-width="1.3" stroke-dasharray="3 3" points="${cntPoly}"/>
+  <polyline fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${secPoly}"/>
+  ${dots}
+</svg>`;
+      }
+
+      function renderPlaybooksView() {
+        const pb = currentPlaybook();
+        const firstSec = pb.trendSeconds[0];
+        const lastSec = pb.trendSeconds[pb.trendSeconds.length - 1];
+        const dropPct = Math.round(((firstSec - lastSec) / firstSec) * 100);
+        const firstCnt = pb.trendCount[0];
+        const lastCnt = pb.trendCount[pb.trendCount.length - 1];
+
+        const cardsHtml = state.playbooks
+          .map((item) => {
+            const selected = item.id === pb.id ? " selected" : "";
+            const drop = Math.round(((item.trendSeconds[0] - item.trendSeconds[item.trendSeconds.length - 1]) / item.trendSeconds[0]) * 100);
+            const badge = item.isV1
+              ? `<span class="pill pill-ochre mono">${esc(item.slug)}</span>`
+              : `<span class="pill pill-accent mono">V2 · v${item.version}</span>`;
+            const upcastBtn = item.isV1
+              ? `<button type="button" class="btn btn-outline btn-sm" id="upcastV1Btn" data-upcast-pb="${esc(item.id)}">升格为 V2 流程</button>`
+              : `<span>人工耗时 -${drop}%</span>`;
+            return `
+              <div class="pb-card${selected}" data-select-pb="${esc(item.id)}" role="button" tabindex="0">
+                <div class="pb-card-top">
+                  <div class="pb-card-title">${esc(item.title)}</div>
+                  ${badge}
+                </div>
+                <div class="pb-card-desc">${esc(item.desc)}</div>
+                <div class="pb-card-foot">
+                  <span>${item.runsCount} 次运行</span>
+                  ${upcastBtn}
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+
+        const sourceChipsHtml = pb.sources
+          .map(
+            (s) => `
+              <button type="button" class="source-chip${s.selected ? " selected" : ""}" data-toggle-source="${esc(s.id)}">
+                <span>${s.selected ? "✓" : "+"}</span>
+                <span>${esc(s.label)}</span>
+              </button>
+            `
+          )
+          .join("");
+
+        const rulesRowsHtml = pb.tableRules
+          .map(
+            (r, i) => `
+              <div class="rules-row">
+                <input type="text" class="rule-input" data-rule-idx="${i}" data-rule-field="name" value="${esc(r.name)}" aria-label="规则名称 ${i + 1}" />
+                <input type="text" class="rule-input" data-rule-idx="${i}" data-rule-field="expr" value="${esc(r.expr)}" aria-label="规则条件 ${i + 1}" />
+                <button type="button" class="btn btn-ghost btn-sm" data-del-rule="${i}" aria-label="删除规则">移除</button>
+              </div>
+            `
+          )
+          .join("");
+
+        const stepStates =
+          pb.runState === "done"
+            ? ["done", "done", "done", "done"]
+            : pb.runState === "waiting"
+              ? ["done", "done", "done", "waiting"]
+              : pb.runState === "running"
+                ? ["done", "running", "idle", "idle"]
+                : ["idle", "idle", "idle", "idle"];
+
+        const runPill =
+          pb.runState === "done"
+            ? `<span class="pill pill-moss">已完成</span>`
+            : pb.runState === "waiting"
+              ? `<span class="pill pill-ochre">等待确认</span>`
+              : pb.runState === "running"
+                ? `<span class="pill pill-accent">处理中</span>`
+                : `<span class="pill">就绪</span>`;
+
+        const replanHtml =
+          pb.replanTriggered && pb.autoReplan && pb.runState !== "idle"
+            ? `
+              <div class="replan-callout" id="inlineReplanCallout">
+                <strong>内联换路提示：</strong>检测到「供应商发票汇总.pdf」第 4 栏税率字段缺失，已按规则表自动切换为「价税合计反推核验」子路径，无需中断整次运行。
+              </div>
+            `
+            : "";
+
+        let reflectHtml = "";
+        if (pb.reflectOpen) {
+          const nextVer = pb.version + 1;
+          const conflictBanner = pb.reflectConflict409
+            ? `
+              <div class="conflict-callout" id="conflict409Banner" style="margin:0 14px 10px;">
+                <div><strong>版本冲突（409 PlaybookVersionConflict）：</strong>你在审核期间，该流程已被另一会话更新为 <span class="mono">v${nextVer}</span>。为避免覆盖他人改动，本次提交未写入。</div>
+                <div style="margin-top:8px;">
+                  <button type="button" class="btn btn-outline btn-sm" id="reloadConflict409Btn">加载最新 v${nextVer} 并重新比对</button>
+                </div>
+              </div>
+            `
+            : "";
+
+          reflectHtml = `
+            <section class="reflect-card" id="reflectCard" aria-label="人类确认反思优化差异卡">
+              <div class="diff-card-head">
+                <div class="diff-card-title">
+                  <span class="dot dot-accent"></span>
+                  <span>反思优化提案 · 升版至 <span class="mono">v${nextVer}</span></span>
+                  <span class="pill pill-ochre">待确认</span>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" id="simConflict409Btn">${pb.reflectConflict409 ? "已触发 409 冲突" : "模拟 409 版本冲突"}</button>
+              </div>
+              <div class="reflect-ops">
+                <div class="reflect-op">
+                  <div class="reflect-op-head">
+                    <span style="font-size:12.5px;font-weight:500;">1. 添加前置校验</span>
+                    <span class="pill pill-accent">步骤结构优化</span>
+                  </div>
+                  <div class="reflect-op-diff">+ 在步骤 1 之后插入字段完整性预检，提前捕获缺失税率列</div>
+                </div>
+                <div class="reflect-op">
+                  <div class="reflect-op-head">
+                    <span style="font-size:12.5px;font-weight:500;">2. 收紧确定性步骤</span>
+                    <span class="pill pill-moss">减少人工介入</span>
+                  </div>
+                  <div class="reflect-op-diff">+ 将价税合计反推固化为沙箱配方，预计单轮人工耗时再降 18 秒</div>
+                </div>
+                <div class="reflect-op">
+                  <div class="reflect-op-head">
+                    <span style="font-size:12.5px;font-weight:500;">3. 补充验收断言</span>
+                    <span class="pill">确定性断言</span>
+                  </div>
+                  <div class="reflect-op-diff">+ 新增「跨月期初余额连续性」确定性校验，异常时停在等待确认</div>
+                </div>
+              </div>
+              ${conflictBanner}
+              <div class="diff-card-foot">
+                <div class="diff-foot-hint">采用乐观并发版本锁（基线 <span class="mono">v${pb.version}</span>），仅在你批准后发布新版本。</div>
+                <div class="diff-foot-actions">
+                  <button type="button" class="btn btn-danger-outline btn-sm" id="rejectReflectBtn">拒绝</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="approveReflectBtn" ${pb.reflectConflict409 ? "disabled" : ""}>批准并发布 v${nextVer}</button>
+                </div>
+              </div>
+            </section>
+          `;
+        } else if (pb.reflectResolved === "published") {
+          reflectHtml = `
+            <div class="diff-card is-committed" id="reflectPublishedBanner">
+              <div class="diff-card-head">
+                <div class="diff-card-title">
+                  <span class="dot dot-moss"></span>
+                  <span>已发布流程新版本 <span class="mono">v${pb.version}</span></span>
+                  <span class="pill pill-moss">已完成</span>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" id="reflectBtn">再次发起反思优化</button>
+              </div>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="scroll-canvas" id="playbooksScrollCanvas">
+            <div class="pb-stage">
+              <div class="pb-header">
+                <div>
+                  <h1 class="pb-h1">流程</h1>
+                  <p class="pb-sub">把常用的核对、复算与整理沉淀为稳定流程；每次运行都保留验收证据，并持续减少你的手工介入。</p>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-outline" id="reflectBtn">发起反思优化</button>
+                  <button type="button" class="btn btn-primary" id="openCrystallizeBtn">从本次成功沉淀为流程</button>
+                </div>
+              </div>
+
+              <!-- Playbook Cards -->
+              <div class="pb-cards-grid">${cardsHtml}</div>
+
+              ${reflectHtml}
+
+              <div class="pb-workspace-grid">
+                <!-- Left Column: Structured Domain-Neutral Input Form -->
+                <section class="pb-panel" aria-label="结构化输入表单">
+                  <div class="pb-section-head">
+                    <div class="pb-section-title">
+                      <span>结构化输入</span>
+                      <span class="pill mono">v${pb.version}</span>
+                    </div>
+                    <button type="button" class="btn btn-primary btn-sm" id="runPlaybookBtn">运行流程</button>
+                  </div>
+
+                  <div class="slot-field">
+                    <div class="slot-label-row">
+                      <span>参考资料与动态笔记</span>
+                      <span class="slot-type-hint">source_bundle</span>
+                    </div>
+                    <div class="chip-wrap">${sourceChipsHtml}</div>
+                  </div>
+
+                  <div class="slot-field">
+                    <div class="slot-label-row">
+                      <span>核对与容差规则</span>
+                      <span class="slot-type-hint">table_rules</span>
+                    </div>
+                    <div class="rules-table">
+                      <div class="rules-row head"><span>规则项</span><span>判断标准</span><span></span></div>
+                      ${rulesRowsHtml}
+                    </div>
+                    <div>
+                      <button type="button" class="btn btn-ghost btn-sm" id="addRuleRowBtn">+ 新增一条规则</button>
+                    </div>
+                  </div>
+
+                  <div class="slot-inline-grid">
+                    <div class="slot-field">
+                      <label class="slot-label-row" for="pbArchiveSelect">
+                        <span>归档方式</span>
+                        <span class="slot-type-hint">enum</span>
+                      </label>
+                      <select id="pbArchiveSelect" class="select-control">
+                        <option value="note_only" ${pb.archiveMode === "note_only" ? "selected" : ""}>仅更新动态笔记</option>
+                        <option value="report_file" ${pb.archiveMode === "report_file" ? "selected" : ""}>生成独立核对单</option>
+                        <option value="both" ${pb.archiveMode === "both" ? "selected" : ""}>动态笔记 + 核对单双份同步</option>
+                      </select>
+                    </div>
+                    <div class="slot-field">
+                      <label class="slot-label-row" for="pbThresholdInput">
+                        <span>差异预警阈值 (%)</span>
+                        <span class="slot-type-hint">number</span>
+                      </label>
+                      <input id="pbThresholdInput" type="number" step="0.5" min="0.1" max="50" class="num-control" value="${esc(pb.thresholdPct)}" />
+                    </div>
+                  </div>
+
+                  <div class="slot-field">
+                    <div class="slot-label-row">
+                      <span>缺列自动换路复核</span>
+                      <span class="slot-type-hint">boolean</span>
+                    </div>
+                    <div class="switch-row">
+                      <span>遇到字段缺失时自动切换沙箱反推路径并内联提示</span>
+                      <button type="button" class="toggle-switch${pb.autoReplan ? " on" : ""}" id="pbAutoReplanToggle" role="switch" aria-checked="${pb.autoReplan ? "true" : "false"}" aria-label="缺列自动换路复核"></button>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Right Column: Linear Steps + 4 Acceptance Contracts + SVG Trendline -->
+                <section class="pb-panel" aria-label="步骤执行、验收与趋势">
+                  <div class="pb-section-head">
+                    <div class="pb-section-title">
+                      <span>线性步骤执行</span>
+                      ${runPill}
+                    </div>
+                    <span style="font-size:12px;color:var(--ink-4);">已选 ${pb.sources.filter((s) => s.selected).length} 份资料</span>
+                  </div>
+
+                  <div class="linear-steps">
+                    <div class="linear-step ${stepStates[0]}">
+                      <span class="linear-step-node"></span>
+                      <div class="linear-step-head">
+                        <span class="linear-step-name">1. 资料读取与字段对齐</span>
+                        <span class="s2-step-meta">${stepStates[0] === "done" ? "已完成 · 0.5s" : "就绪"}</span>
+                      </div>
+                      <div class="linear-step-sub">校验已选文件与动态笔记可读性，建立记忆引用锚点。</div>
+                    </div>
+
+                    <div class="linear-step ${stepStates[1]}">
+                      <span class="linear-step-node"></span>
+                      <div class="linear-step-head">
+                        <span class="linear-step-name">2. 沙箱确定性复算</span>
+                        <span class="s2-step-meta">${stepStates[1] === "done" ? "已完成 · 1.2s" : stepStates[1] === "running" ? "处理中…" : "待执行"}</span>
+                      </div>
+                      <div class="linear-step-sub">按容差规则表逐项复算总额、税额与同比偏差。</div>
+                      ${replanHtml}
+                    </div>
+
+                    <div class="linear-step ${stepStates[2]}">
+                      <span class="linear-step-node"></span>
+                      <div class="linear-step-head">
+                        <span class="linear-step-name">3. 洁净室独立核验</span>
+                        <span class="s2-step-meta">${stepStates[2] === "done" ? "已完成 · 0.8s" : "待执行"}</span>
+                      </div>
+                      <div class="linear-step-sub">独立视角交叉复核口径说明与数字引用，未发现漏项。</div>
+                    </div>
+
+                    <div class="linear-step ${stepStates[3]}">
+                      <span class="linear-step-node"></span>
+                      <div class="linear-step-head">
+                        <span class="linear-step-name">4. 人类最终签收并归档</span>
+                        <span class="s2-step-meta">${stepStates[3] === "done" ? "已完成" : stepStates[3] === "waiting" ? "等待确认" : "待执行"}</span>
+                      </div>
+                      <div class="linear-step-sub">你确认签收后，按所选归档方式原子落盘并记录本次人工耗时。</div>
+                    </div>
+                  </div>
+
+                  <!-- 4 Acceptance Contract Badges -->
+                  <div class="pb-section-head" style="margin-top:2px;">
+                    <div class="pb-section-title">验收契约（4 类）</div>
+                  </div>
+                  <div class="contract-grid">
+                    <div class="contract-item" data-contract-kind="deterministic_assertion">
+                      <div class="contract-top">
+                        <span class="contract-name">确定性断言</span>
+                        <span class="pill pill-moss">已通过</span>
+                      </div>
+                      <div class="contract-desc">12/12 项汇总与原表勾稽一致，误差在容差上限内。</div>
+                    </div>
+                    <div class="contract-item" data-contract-kind="sandbox_recipe">
+                      <div class="contract-top">
+                        <span class="contract-name">沙箱配方</span>
+                        <span class="pill pill-moss">已通过</span>
+                      </div>
+                      <div class="contract-desc">隔离沙箱退出码 0，零外部网络与越界目录写入。</div>
+                    </div>
+                    <div class="contract-item" data-contract-kind="isolated_rubric_review">
+                      <div class="contract-top">
+                        <span class="contract-name">洁净室盲审</span>
+                        <span class="pill pill-moss">已通过</span>
+                      </div>
+                      <div class="contract-desc">独立审阅通过：换路说明与引用页码完整清晰。</div>
+                    </div>
+                    <div class="contract-item${pb.runState === "waiting" ? " pending-signoff" : ""}" data-contract-kind="human_signoff">
+                      <div class="contract-top">
+                        <span class="contract-name">人工签收</span>
+                        ${pb.signoffDone || pb.runState === "done" ? '<span class="pill pill-moss">已完成</span>' : '<span class="pill pill-ochre">等待确认</span>'}
+                      </div>
+                      <div class="contract-desc">关键归档前保留最终人工确认边界（<span class="mono">human_signoff</span>）。</div>
+                      ${
+                        pb.runState === "waiting" && !pb.signoffDone
+                          ? `<div style="margin-top:4px;"><button type="button" class="btn btn-primary btn-sm" id="signoffBtn">确认签收</button></div>`
+                          : ""
+                      }
+                    </div>
+                  </div>
+
+                  <!-- Inline SVG Multi-Run Trendline (<= 60 LOC) -->
+                  <figure class="trend-figure">
+                    <div class="trend-head">
+                      <span style="font-size:12.5px;font-weight:500;color:var(--ink);">人工介入耗时与次数趋势（近 ${pb.trendSeconds.length} 轮）</span>
+                      <span class="pill pill-accent">耗时下降 ${dropPct}%</span>
+                    </div>
+                    ${renderTrendSparklineSvg(pb)}
+                    <figcaption class="trend-caption">
+                      <span>实线：人工介入耗时 ${firstSec}秒 → ${lastSec}秒</span>
+                      <span>虚线：介入次数 ${firstCnt}次 → ${lastCnt}次</span>
+                    </figcaption>
+                  </figure>
+                </section>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderCapDrawer() {
+        const sp = currentSpace();
+        const body = document.getElementById("capDrawerBody");
+
+        const baseHtml = `
+          <div class="cap-group">
+            <div class="cap-group-title">
+              <span>${esc(sp.name)}</span>
+              <span class="pill ${sp.isCodeSpace ? "pill-accent" : ""}">${esc(sp.kindLabel)}</span>
+            </div>
+            <div class="cap-desc">
+              ${
+                sp.isCodeSpace
+                  ? "当前空间已绑定本地代码目录，按需开放代码工作区边界控制与故障切换服务商白名单。"
+                  : "当前为日常文档与经营空间，仅展示与写作、核对和隐私边界直接相关的选项，不暴露任何代码仓库设置。"
+              }
+            </div>
+          </div>
+
+          <div class="cap-group">
+            <div class="cap-group-title">
+              <span>默认自动写入边界</span>
+              <span class="pill">单次最多 1 份</span>
+            </div>
+            <div class="cap-desc">
+              单次涉及 2 份及以上动态笔记或文件改动时，自动停在统一差异待确认卡，写入后保留原子撤回快照。
+            </div>
+          </div>
+        `;
+
+        if (!sp.isCodeSpace) {
+          body.innerHTML = `
+            ${baseHtml}
+            <div class="cap-group">
+              <div class="cap-group-title">
+                <span>隐私与权限</span>
+                <span class="pill pill-moss">本地隔离</span>
+              </div>
+              <div class="cap-desc">
+                沙箱复算仅在当前空间只读副本中执行，绝不外发个人私密笔记；随时可一键切换到「全栈工程空间」对比代码空间能力边界。
+              </div>
+              <div>
+                <button type="button" class="btn btn-outline btn-sm" data-select-space="engineering">切换到全栈工程空间对比</button>
+              </div>
+            </div>
+          `;
+          return;
+        }
+
+        // Engineering Code Space: Progressive-disclosure worktree write & fallback providers
+        const confirmHtml = state.worktreeConfirmPending
+          ? `
+            <div class="conflict-callout" id="worktreeConfirmBox">
+              <div><strong>需明确人工确认：</strong>开启后，外部代码执行器将仅在隔离分支副本内写入，绝不直接覆盖当前工作目录。确认开启吗？</div>
+              <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary btn-sm" id="confirmWorktreeBtn">确认开启</button>
+                <button type="button" class="btn btn-outline btn-sm" id="cancelWorktreeBtn">保持关闭</button>
+              </div>
+            </div>
+          `
+          : "";
+
+        const providers = ["Claude", "Codex", "Pi", "Antigravity"];
+        const providersHtml = providers
+          .map((p) => {
+            const checked = state.allowedFallbackProviders.includes(p);
+            return `
+              <label class="provider-check">
+                <span><strong class="mono">${esc(p)}</strong></span>
+                <input type="checkbox" data-fallback-provider="${esc(p)}" ${checked ? "checked" : ""} />
+              </label>
+            `;
+          })
+          .join("");
+
+        body.innerHTML = `
+          ${baseHtml}
+          <div class="cap-group" id="codeWorktreeCapGroup">
+            <div class="cap-group-title">
+              <span>受控 Worktree 写入</span>
+              <span class="pill ${state.worktreeWriteEnabled ? "pill-ochre" : ""}">${state.worktreeWriteEnabled ? "已人工开启" : "默认关闭"}</span>
+            </div>
+            <div class="cap-desc">
+              默认关闭，需明确人工确认后方可启用（<span class="mono">allowNativeCliWorktreeWrite</span>）。
+            </div>
+            <div class="switch-row">
+              <span>允许受控隔离分支写入</span>
+              <button type="button" class="toggle-switch${state.worktreeWriteEnabled ? " on" : ""}" id="worktreeToggle" role="switch" aria-checked="${state.worktreeWriteEnabled ? "true" : "false"}" aria-label="受控 Worktree 写入"></button>
+            </div>
+            ${confirmHtml}
+          </div>
+
+          <div class="cap-group" id="fallbackProvidersCapGroup">
+            <div class="cap-group-title">
+              <span>允许故障切换服务商</span>
+              <span class="pill ${state.allowedFallbackProviders.length ? "pill-accent" : ""}">${state.allowedFallbackProviders.length ? `已允许 ${state.allowedFallbackProviders.length} 项` : "默认拒绝"}</span>
+            </div>
+            <div class="cap-desc">
+              额度耗尽或限流时的模型路由备选白名单（<span class="mono">allowedFallbackProviders</span>），空列表即默认拒绝自动切换。
+            </div>
+            <div style="display:flex;flex-direction:column;gap:5px;">
+              ${providersHtml}
+            </div>
+          </div>
+        `;
+      }
+
+      function render() {
+        renderTopbarAndNav();
+        const col = document.getElementById("mainColumn");
+        col.innerHTML = state.view === "playbooks" ? renderPlaybooksView() : renderChatView();
+        if (state.capDrawerOpen) renderCapDrawer();
+        if (state.execMenuOpen) renderExecPopover();
+        document.getElementById("crystallizeModal").classList.toggle("open", state.crystallizeOpen);
+      }
+
+      function submitComposer() {
+        const txt = state.composerText.trim();
+        if (!txt) return;
+        state.extraMessages.push({ role: "user", text: txt });
+        state.extraMessages.push({
+          role: "silan",
+          text: `已收到你的补充指令「${txt}」。我会继续在当前「${currentSpace().name}」内以 ${state.executor} 保持上下文连贯处理。`
+        });
+        state.composerText = "";
+        render();
+        const scroller = document.getElementById("chatScrollCanvas");
+        if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      }
+
+      // Unified event delegation
+      document.addEventListener("click", (e) => {
+        const target = e.target;
+
+        // Close executor popover if clicking outside
+        if (
+          state.execMenuOpen &&
+          !target.closest("#executorPopover") &&
+          !target.closest("#executorBadgeBtn")
+        ) {
+          setExecMenu(false);
+        }
+
+        const btn = target.closest("button, [data-select-pb]");
+        if (!btn) {
+          if (target.id === "drawerScrim") {
+            setMobileNav(false);
+            setCapDrawer(false);
+          }
+          if (target.id === "crystallizeModal") {
+            state.crystallizeOpen = false;
+            render();
+          }
+          return;
+        }
+
+        // Theme switch
+        if (btn.hasAttribute("data-theme")) {
+          setTheme(btn.getAttribute("data-theme"));
+          return;
+        }
+
+        // Viewport frame toggle
+        if (btn.hasAttribute("data-vp")) {
+          state.vp = btn.getAttribute("data-vp");
+          document.getElementById("viewportHost").classList.toggle("frame-mobile", state.vp === "mobile");
+          setMobileNav(false);
+          renderTopbarAndNav();
+          return;
+        }
+
+        // View switch (chat / playbooks)
+        if (btn.hasAttribute("data-view")) {
+          state.view = btn.getAttribute("data-view");
+          setMobileNav(false);
+          render();
+          return;
+        }
+
+        // Space selection
+        if (btn.hasAttribute("data-select-space") || btn.hasAttribute("data-space-preset")) {
+          const sid = btn.getAttribute("data-select-space") || btn.getAttribute("data-space-preset");
+          if (SPACES[sid]) {
+            state.spaceId = sid;
+            state.activeDiffFileIdx = 0;
+            state.s2Status = "waiting";
+            state.steeringNotes = [];
+            state.extraMessages = [];
+            state.worktreeConfirmPending = false;
+            setMobileNav(false);
+            render();
+            showToast(`已切换至「${SPACES[sid].name}」`);
+          }
+          return;
+        }
+
+        // Mobile nav drawer
+        if (btn.id === "mobileMenuBtn") {
+          setMobileNav(!state.mobileNavOpen);
+          return;
+        }
+
+        // Space Capability Drawer
+        if (btn.id === "topbarCapBtn" || btn.id === "openSpaceCapBtn" || btn.id === "composerCapBtn") {
+          setCapDrawer(!state.capDrawerOpen);
+          return;
+        }
+        if (btn.id === "closeCapDrawerBtn") {
+          setCapDrawer(false);
+          return;
+        }
+
+        // Executor badge popover & selection
+        if (btn.id === "executorBadgeBtn") {
+          setExecMenu(!state.execMenuOpen);
+          return;
+        }
+        if (btn.hasAttribute("data-set-executor")) {
+          state.executor = btn.getAttribute("data-set-executor");
+          state.failoverReceipt = null;
+          setExecMenu(false);
+          render();
+          showToast(`当前执行器已切换为 ${state.executor}`);
+          return;
+        }
+        if (btn.id === "simFailoverBtn" || btn.hasAttribute("data-sim-failover")) {
+          triggerFailoverDemo();
+          return;
+        }
+        if (btn.id === "resetFailoverBtn") {
+          state.executor = "S2";
+          state.failoverReceipt = null;
+          render();
+          return;
+        }
+
+        // View 1: S2 Timeline & Sandbox disclosure
+        if (btn.id === "s2TimelineToggle") {
+          state.timelineExpanded = !state.timelineExpanded;
+          render();
+          return;
+        }
+        if (btn.id === "toggleSandboxBtn") {
+          state.sandboxOpen = !state.sandboxOpen;
+          render();
+          return;
+        }
+
+        // View 1: Pause / Interject
+        if (btn.id === "s2PauseBtn") {
+          state.s2Status = "paused";
+          state.timelineExpanded = true;
+          render();
+          const inp = document.getElementById("interjectInput");
+          if (inp) inp.focus();
+          return;
+        }
+        if (btn.id === "cancelPauseBtn") {
+          state.s2Status = "waiting";
+          render();
+          return;
+        }
+
+        // View 1: Diff file tabs & Approve / Reject / Atomic Undo
+        if (btn.hasAttribute("data-diff-tab")) {
+          state.activeDiffFileIdx = Number(btn.getAttribute("data-diff-tab")) || 0;
+          render();
+          return;
+        }
+        if (btn.id === "approveBatchBtn") {
+          state.s2Status = "committed";
+          render();
+          showToast("已批准并原子提交本轮全部改动");
+          return;
+        }
+        if (btn.id === "rejectBatchBtn") {
+          state.s2Status = "rejected";
+          render();
+          showToast("已拒绝改动，原文件未做任何写入");
+          return;
+        }
+        if (btn.id === "atomicUndoBtn") {
+          state.s2Status = state.undoConflictMode ? "undo_conflict" : "undone";
+          render();
+          showToast(
+            state.undoConflictMode
+              ? "检测到手工冲突：已保留你的修改并另存对照副本"
+              : "全部已安全撤回"
+          );
+          return;
+        }
+        if (btn.id === "resetS2DemoBtn") {
+          state.s2Status = "waiting";
+          render();
+          return;
+        }
+
+        // Chat composer send
+        if (btn.id === "sendBtn") {
+          submitComposer();
+          return;
+        }
+
+        // Space Capability Drawer: Worktree explicit confirm toggle
+        if (btn.id === "worktreeToggle") {
+          if (state.worktreeWriteEnabled) {
+            state.worktreeWriteEnabled = false;
+            state.worktreeConfirmPending = false;
+            renderCapDrawer();
+            showToast("已关闭受控 Worktree 写入");
+          } else {
+            state.worktreeConfirmPending = true;
+            renderCapDrawer();
+          }
+          return;
+        }
+        if (btn.id === "confirmWorktreeBtn") {
+          state.worktreeWriteEnabled = true;
+          state.worktreeConfirmPending = false;
+          renderCapDrawer();
+          showToast("已人工确认开启受控 Worktree 写入");
+          return;
+        }
+        if (btn.id === "cancelWorktreeBtn") {
+          state.worktreeConfirmPending = false;
+          renderCapDrawer();
+          return;
+        }
+
+        // View 2: Upcast V1 -> V2
+        if (btn.hasAttribute("data-upcast-pb")) {
+          e.stopPropagation();
+          const id = btn.getAttribute("data-upcast-pb");
+          const item = state.playbooks.find((p) => p.id === id);
+          if (item && item.isV1) {
+            item.isV1 = false;
+            item.runState = "waiting";
+            item.desc = "已由 deep-read-recalc-v1 升格为 V2 自适应流程，支持结构化输入、4 类验收与反思优化。";
+            state.selectedPlaybookId = item.id;
+            render();
+            showToast("已将 deep-read-recalc-v1 升格为 V2 流程");
+          }
+          return;
+        }
+
+        // View 2: Select Playbook Card
+        if (btn.hasAttribute("data-select-pb")) {
+          state.selectedPlaybookId = btn.getAttribute("data-select-pb");
+          render();
+          return;
+        }
+
+        // View 2: Crystallize modal
+        if (btn.id === "openCrystallizeBtn" || btn.id === "crystallizeFromChatBtn") {
+          state.crystallizeOpen = true;
+          render();
+          return;
+        }
+        if (btn.id === "closeCrystModalBtn" || btn.id === "cancelCrystBtn") {
+          state.crystallizeOpen = false;
+          render();
+          return;
+        }
+        if (btn.id === "saveCrystBtn") {
+          const nameEl = document.getElementById("crystNameInput");
+          const descEl = document.getElementById("crystDescInput");
+          const title = (nameEl?.value || "").trim() || "新沉淀核对流程";
+          const desc = (descEl?.value || "").trim() || "由成功任务自动沉淀的可复用流程模板。";
+          const newId = `pb-custom-${Date.now()}`;
+          state.playbooks.unshift({
+            id: newId,
+            slug: "custom-crystallized-v2",
+            title,
+            desc,
+            isV1: false,
+            version: 1,
+            runsCount: 10,
+            sources: [
+              { id: "c-1", label: "3 份行业研报资料", selected: true },
+              { id: "c-2", label: "动态笔记 · 季度行业研报", selected: true },
+              { id: "c-3", label: "动态笔记 · 数据核对底稿", selected: true }
+            ],
+            tableRules: [{ name: "同比增速复算容差", expr: "<= 0.01%" }],
+            archiveMode: "both",
+            thresholdPct: 1.5,
+            autoReplan: true,
+            runState: "waiting",
+            replanTriggered: true,
+            signoffDone: false,
+            trendSeconds: [230, 198, 174, 150, 130, 115, 102, 92, 82, 72],
+            trendCount: [6, 5, 4, 4, 3, 2, 2, 2, 1, 1],
+            reflectOpen: false,
+            reflectConflict409: false,
+            reflectResolved: null
+          });
+          state.selectedPlaybookId = newId;
+          state.crystallizeOpen = false;
+          state.view = "playbooks";
+          render();
+          showToast(`已沉淀为 V2 流程「${title}」`);
+          return;
+        }
+
+        // View 2: Structured input interactions
+        if (btn.hasAttribute("data-toggle-source")) {
+          const sid = btn.getAttribute("data-toggle-source");
+          const pb = currentPlaybook();
+          const src = pb.sources.find((s) => s.id === sid);
+          if (src) src.selected = !src.selected;
+          render();
+          return;
+        }
+        if (btn.id === "addRuleRowBtn") {
+          const pb = currentPlaybook();
+          pb.tableRules.push({ name: "新增核对规则", expr: "<= 1.00 元" });
+          render();
+          return;
+        }
+        if (btn.hasAttribute("data-del-rule")) {
+          const idx = Number(btn.getAttribute("data-del-rule"));
+          const pb = currentPlaybook();
+          if (pb.tableRules.length > 1) pb.tableRules.splice(idx, 1);
+          render();
+          return;
+        }
+        if (btn.id === "pbAutoReplanToggle") {
+          const pb = currentPlaybook();
+          pb.autoReplan = !pb.autoReplan;
+          render();
+          return;
+        }
+
+        // View 2: Run playbook linear steps & Human Signoff
+        if (btn.id === "runPlaybookBtn") {
+          const pb = currentPlaybook();
+          pb.runState = "running";
+          pb.signoffDone = false;
+          pb.replanTriggered = pb.autoReplan;
+          render();
+          setTimeout(() => {
+            pb.runState = "waiting";
+            render();
+            showToast("流程步骤已推进至「等待确认」，请核对验收契约后签收");
+          }, 220);
+          return;
+        }
+        if (btn.id === "signoffBtn") {
+          const pb = currentPlaybook();
+          pb.signoffDone = true;
+          pb.runState = "done";
+          pb.runsCount += 1;
+          const lastS = pb.trendSeconds[pb.trendSeconds.length - 1];
+          pb.trendSeconds.push(Math.max(48, lastS - 6));
+          pb.trendCount.push(1);
+          render();
+          showToast("已完成人工签收，流程状态已更新为「已完成」");
+          return;
+        }
+
+        // View 2: Reflect Optimization & CAS 409 Conflict
+        if (btn.id === "reflectBtn") {
+          const pb = currentPlaybook();
+          pb.reflectOpen = true;
+          pb.reflectConflict409 = false;
+          pb.reflectResolved = null;
+          render();
+          return;
+        }
+        if (btn.id === "simConflict409Btn") {
+          const pb = currentPlaybook();
+          pb.reflectConflict409 = true;
+          render();
+          showToast("已模拟 409 PlaybookVersionConflict 并发冲突");
+          return;
+        }
+        if (btn.id === "reloadConflict409Btn") {
+          const pb = currentPlaybook();
+          pb.version += 1;
+          pb.reflectConflict409 = false;
+          render();
+          showToast(`已重新加载最新版本 v${pb.version}，可安全批准升版`);
+          return;
+        }
+        if (btn.id === "approveReflectBtn") {
+          const pb = currentPlaybook();
+          if (pb.reflectConflict409) return;
+          pb.version += 1;
+          pb.reflectOpen = false;
+          pb.reflectResolved = "published";
+          render();
+          showToast(`已批准并发布流程 v${pb.version}`);
+          return;
+        }
+        if (btn.id === "rejectReflectBtn") {
+          const pb = currentPlaybook();
+          pb.reflectOpen = false;
+          pb.reflectConflict409 = false;
+          pb.reflectResolved = "rejected";
+          render();
+          showToast("已拒绝本次反思提案，保留当前版本");
+          return;
+        }
+
+        // Quiet nav items
+        if (btn.hasAttribute("data-nav")) {
+          const nav = btn.getAttribute("data-nav");
+          setMobileNav(false);
+          const labels = { now: "此刻", knowledge: "知识", agents: "协作者" };
+          showToast(`当前原型聚焦「对话与 S2 执行」与「流程引擎 V2」（${labels[nav] || nav}为静默导航锚点）`);
+        }
+      });
+
+      // Form submissions & field changes
+      document.addEventListener("submit", (e) => {
+        if (e.target && e.target.id === "interjectForm") {
+          e.preventDefault();
+          const inp = document.getElementById("interjectInput");
+          const val = (inp?.value || "").trim();
+          if (val) state.steeringNotes.push(val);
+          state.s2Status = "waiting";
+          state.timelineExpanded = true;
+          render();
+          showToast("人工插话已注入执行轨迹，统一差异卡已同步更新");
+        }
+      });
+
+      document.addEventListener("change", (e) => {
+        const t = e.target;
+        if (t.id === "toggleUndoConflictChk") {
+          state.undoConflictMode = !!t.checked;
+          return;
+        }
+        if (t.hasAttribute("data-fallback-provider")) {
+          const p = t.getAttribute("data-fallback-provider");
+          if (t.checked) {
+            if (!state.allowedFallbackProviders.includes(p)) state.allowedFallbackProviders.push(p);
+          } else {
+            state.allowedFallbackProviders = state.allowedFallbackProviders.filter((x) => x !== p);
+          }
+          renderCapDrawer();
+          return;
+        }
+        if (t.id === "pbArchiveSelect") {
+          currentPlaybook().archiveMode = t.value;
+          return;
+        }
+        if (t.id === "pbThresholdInput") {
+          currentPlaybook().thresholdPct = Number(t.value) || 1;
+          return;
+        }
+      });
+
+      document.addEventListener("input", (e) => {
+        const t = e.target;
+        if (t.id === "composerInput") {
+          state.composerText = t.value;
+          const sendBtn = document.getElementById("sendBtn");
+          if (sendBtn) sendBtn.classList.toggle("ready", state.composerText.trim().length > 0);
+          return;
+        }
+        if (t.hasAttribute("data-rule-idx")) {
+          const idx = Number(t.getAttribute("data-rule-idx"));
+          const field = t.getAttribute("data-rule-field");
+          const pb = currentPlaybook();
+          if (pb.tableRules[idx]) pb.tableRules[idx][field] = t.value;
+        }
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.target && e.target.id === "composerInput" && e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          submitComposer();
+        }
+        if (e.key === "Escape") {
+          if (state.crystallizeOpen) {
+            state.crystallizeOpen = false;
+            render();
+          } else if (state.execMenuOpen) {
+            setExecMenu(false);
+          } else if (state.capDrawerOpen) {
+            setCapDrawer(false);
+          } else if (state.mobileNavOpen) {
+            setMobileNav(false);
+          }
+        }
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

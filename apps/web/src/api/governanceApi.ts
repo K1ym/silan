@@ -32,6 +32,7 @@ import type {
   ScrubAccidentInput,
   ScrubAccidentResult,
 } from "../lib/v04Contracts.ts";
+import type { UpdateTrustCellEnvelopeInput } from "../lib/v05Contracts.ts";
 
 const enc = encodeURIComponent;
 
@@ -109,6 +110,18 @@ export function resetTrustCell(
     "POST",
     `/api/trust-cells/${enc(cellId)}/reset`,
     {},
+  );
+}
+
+export function updateTrustCellEnvelope(
+  cellId: string,
+  body: UpdateTrustCellEnvelopeInput,
+  requester: JsonRequester = silanClient,
+): Promise<{ cell: CapabilityCell; widened: boolean }> {
+  return requester.request<{ cell: CapabilityCell; widened: boolean }>(
+    "PATCH",
+    `/api/trust-cells/${enc(cellId)}/envelope`,
+    body,
   );
 }
 

@@ -1,0 +1,3204 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Silan v0.5 · 隐私与权限、自动规则与 Memory MCP 交互原型</title>
+  <style>
+    @font-face {
+      font-family: "Outfit";
+      src: local("Outfit"), local("Outfit Regular");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Outfit";
+      src: local("Outfit Medium"), local("Outfit");
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "IBM Plex Mono";
+      src: local("IBM Plex Mono"), local("IBM Plex Mono Regular");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      --font-display: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+      --page: #ffffff;
+      --canvas: #fafafa;
+      --rail: #fbfbfb;
+      --surface: #ffffff;
+      --inset: #f3f3f5;
+      --hover: rgba(17, 17, 19, 0.042);
+      --hover-2: rgba(17, 17, 19, 0.078);
+
+      /* Accessible neutral ink ramp: >= 5.7:1 on white, rail & inset */
+      --ink: #111113;
+      --ink-2: #3d3d44;
+      --ink-3: #52525b;
+      --ink-4: #5f5f68;
+
+      --line: #e7e7ec;
+      --line-strong: #d4d4dc;
+      --line-subtle: #f0f0f4;
+
+      /* Single signature brand color: Forget-Me-Not Cobalt */
+      --accent: #2f5fa8;
+      --accent-ink: #254c88;
+      --accent-tint: rgba(47, 95, 168, 0.085);
+      --accent-line: rgba(47, 95, 168, 0.36);
+
+      /* Restrained mineral status hues */
+      --ochre: #c8963e;
+      --ochre-ink: #745002;
+      --ochre-tint: rgba(200, 150, 62, 0.105);
+      --ochre-line: rgba(180, 128, 34, 0.36);
+      --moss: #336036;
+      --moss-tint: rgba(51, 96, 54, 0.09);
+      --brick: #ab4235;
+      --brick-tint: rgba(171, 66, 53, 0.07);
+      --brick-line: rgba(171, 66, 53, 0.28);
+
+      --scrim: rgba(14, 14, 15, 0.26);
+      --dialog-shadow: 0 24px 64px -12px rgba(17, 17, 19, 0.20), 0 4px 16px rgba(17, 17, 19, 0.06);
+      --popover-shadow: 0 12px 32px -8px rgba(17, 17, 19, 0.14), 0 0 0 1px var(--line-strong);
+
+      --r-tag: 4px;
+      --r-control: 6px;
+      --r-row: 8px;
+      --r-dialog: 16px;
+
+      --dur-fast: 130ms;
+      --dur-base: 190ms;
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    html.dark,
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --page: #0e0e0f;
+      --canvas: #121214;
+      --rail: #141416;
+      --surface: #18181b;
+      --inset: #222226;
+      --hover: rgba(255, 255, 255, 0.055);
+      --hover-2: rgba(255, 255, 255, 0.095);
+
+      --ink: #f4f4f5;
+      --ink-2: #c8c8d2;
+      --ink-3: #a6a6b2;
+      --ink-4: #9a9aa6;
+
+      --line: rgba(255, 255, 255, 0.09);
+      --line-strong: rgba(255, 255, 255, 0.16);
+      --line-subtle: rgba(255, 255, 255, 0.06);
+
+      --accent: #76b4fa;
+      --accent-ink: #95b9f1;
+      --accent-tint: rgba(118, 180, 250, 0.13);
+      --accent-line: rgba(118, 180, 250, 0.42);
+
+      --ochre: #e2b66d;
+      --ochre-ink: #e2b66d;
+      --ochre-tint: rgba(226, 182, 109, 0.12);
+      --ochre-line: rgba(226, 182, 109, 0.34);
+      --moss: #7cc480;
+      --moss-tint: rgba(124, 196, 128, 0.12);
+      --brick: #f0958a;
+      --brick-tint: rgba(240, 149, 138, 0.12);
+      --brick-line: rgba(240, 149, 138, 0.34);
+
+      --scrim: rgba(0, 0, 0, 0.56);
+      --dialog-shadow: 0 28px 72px -12px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.07);
+      --popover-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--line-strong);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      overflow-x: hidden;
+      background: var(--page);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.54;
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+    }
+
+    button, input, select, textarea { font-family: inherit; color: inherit; }
+    button { border: 0; background: none; padding: 0; cursor: pointer; }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 2px;
+    }
+    .mono, code, kbd, pre { font-family: var(--font-mono); font-weight: 400 !important; }
+
+    /* ── Quiet Prototype Inspect Strip (outside product modal) ── */
+    .proto-bar {
+      height: 34px;
+      background: var(--page);
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 14px;
+      flex-shrink: 0;
+      z-index: 60;
+      min-width: 0;
+    }
+    .proto-left, .proto-right {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+    }
+    .proto-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-4);
+      white-space: nowrap;
+      margin-right: 6px;
+    }
+    .proto-sep {
+      width: 1px;
+      height: 12px;
+      background: var(--line);
+      margin: 0 4px;
+      flex-shrink: 0;
+    }
+    .proto-btn {
+      height: 23px;
+      padding: 0 8px;
+      border-radius: 5px;
+      font-size: 12px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .proto-btn:hover { color: var(--ink); background: var(--hover); }
+    .proto-btn.active { background: var(--inset); color: var(--ink); font-weight: 500; }
+
+    /* ── Fixed-Height Stage (780px, zero viewport-height CSS units) ── */
+    .stage-root {
+      display: flex;
+      flex-direction: column;
+      height: 780px;
+      width: 100%;
+      overflow: hidden;
+    }
+    .viewport-host {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      justify-content: center;
+      align-items: stretch;
+      background: var(--page);
+      overflow: hidden;
+    }
+    .viewport-host.frame-mobile {
+      background: var(--inset);
+      padding: 12px 0;
+    }
+    .app-stage {
+      position: relative;
+      display: flex;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      background: var(--page);
+      overflow: hidden;
+    }
+    .viewport-host.frame-mobile .app-stage {
+      width: 390px;
+      max-width: 100%;
+      border-radius: 22px;
+      border: 1px solid var(--line-strong);
+      box-shadow: 0 20px 50px -16px rgba(17, 17, 19, 0.16);
+    }
+
+    /* ── Serene Background Silan Workspace ── */
+    .bg-sidebar {
+      width: 220px;
+      flex-shrink: 0;
+      background: var(--rail);
+      border-right: 1px solid var(--line-subtle);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .bg-sidebar-head {
+      height: 46px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .bg-wordmark {
+      font-family: var(--font-display);
+      font-size: 15.5px;
+      color: var(--ink);
+    }
+    .bg-sidebar-nav {
+      flex: 1;
+      padding: 6px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      overflow: hidden;
+    }
+    .bg-nav-group { display: flex; flex-direction: column; gap: 1px; }
+    .bg-nav-label {
+      padding: 0 10px 4px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-4);
+    }
+    .bg-nav-item {
+      height: 31px;
+      padding: 0 10px;
+      border-radius: var(--r-row);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--ink-2);
+      width: 100%;
+      text-align: left;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .bg-nav-item:hover { background: var(--hover); color: var(--ink); }
+    .bg-nav-item.active { background: var(--hover-2); color: var(--ink); font-weight: 500; }
+    .bg-space-mark {
+      width: 17px;
+      height: 17px;
+      border-radius: 4px;
+      background: var(--inset);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10.5px;
+      color: var(--ink-3);
+      flex-shrink: 0;
+    }
+    .bg-nav-item.active .bg-space-mark { background: var(--ink); color: var(--page); }
+    .bg-sidebar-foot {
+      border-top: 1px solid var(--line-subtle);
+      padding: 8px;
+    }
+
+    .bg-workspace {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--page);
+      position: relative;
+      overflow: hidden;
+    }
+    .bg-topbar {
+      height: 44px;
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .bg-mobile-open-btn { display: none; }
+    .bg-home {
+      width: 100%;
+      max-width: 632px;
+      margin: 0 auto;
+      padding: 156px 24px 40px;
+    }
+    .bg-h1 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 25px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+    .bg-composer {
+      margin-top: 22px;
+      border: 1px solid var(--line-strong);
+      border-radius: 18px;
+      background: var(--surface);
+      padding: 14px 16px 12px;
+      min-height: 92px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      color: var(--ink-4);
+      font-size: 14px;
+    }
+
+    /* ── Floating 800×620 Dual-Pane 6-Tab Settings Modal ── */
+    .settings-overlay {
+      position: absolute;
+      inset: 0;
+      background: var(--scrim);
+      backdrop-filter: blur(3px);
+      -webkit-backdrop-filter: blur(3px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 40;
+      animation: fadeIn var(--dur-fast) ease;
+    }
+    .settings-overlay.open { display: flex; }
+
+    .settings-dialog {
+      width: min(800px, 100%);
+      height: min(620px, 100%);
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-dialog);
+      box-shadow: var(--dialog-shadow);
+      display: flex;
+      overflow: hidden;
+      min-width: 0;
+      min-height: 0;
+      animation: dialogIn var(--dur-base) var(--ease-out);
+    }
+
+    /* Left Rail (188px desktop, STRICTLY 6 TABS) */
+    .dialog-rail {
+      width: 188px;
+      flex-shrink: 0;
+      background: var(--rail);
+      border-right: 1px solid var(--line-subtle);
+      padding: 14px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .rail-head {
+      height: 30px;
+      padding: 0 10px;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+    }
+    .rail-title {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+    .rail-item {
+      height: 34px;
+      padding: 0 10px;
+      border-radius: var(--r-row);
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      color: var(--ink-2);
+      text-align: left;
+      width: 100%;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .rail-item:hover { background: var(--hover); color: var(--ink); }
+    .rail-item.active {
+      background: var(--hover-2);
+      color: var(--ink);
+      font-weight: 500;
+    }
+    .rail-item svg { color: var(--ink-3); flex-shrink: 0; }
+    .rail-item.active svg { color: var(--accent); }
+    .rail-badge {
+      margin-left: auto;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--ochre-tint);
+      color: var(--ochre-ink);
+      font-size: 11px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Mobile Sheet Header & Pill Tabs */
+    .mobile-sheet-head {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px 8px;
+      flex-shrink: 0;
+    }
+    .mobile-tabs {
+      display: none;
+      gap: 6px;
+      padding: 0 14px 10px;
+      border-bottom: 1px solid var(--line-subtle);
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex-shrink: 0;
+    }
+    .mobile-tabs::-webkit-scrollbar { display: none; }
+    .mobile-pill {
+      height: 28px;
+      padding: 0 11px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      background: var(--inset);
+      white-space: nowrap;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .mobile-pill.active {
+      background: var(--ink);
+      color: var(--page);
+      font-weight: 500;
+    }
+
+    /* Right Scrollable Pane */
+    .dialog-pane {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--surface);
+      position: relative;
+    }
+    .pane-header {
+      height: 52px;
+      padding: 0 22px 0 26px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .pane-header-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .pane-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--ink);
+      letter-spacing: -0.01em;
+    }
+    .pane-header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .close-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: var(--r-control);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink-3);
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .close-btn:hover { background: var(--hover); color: var(--ink); }
+
+    .pane-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 4px 26px 28px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--line-strong) transparent;
+    }
+    .pane-body::-webkit-scrollbar { width: 6px; }
+    .pane-body::-webkit-scrollbar-track { background: transparent; }
+    .pane-body::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 999px; }
+
+    /* Quiet Jump Anchor Strip inside Privacy Pane */
+    .privacy-anchors {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 12px 0 8px;
+      border-bottom: 1px solid var(--line-subtle);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .privacy-anchors::-webkit-scrollbar { display: none; }
+    .anchor-pill {
+      height: 25px;
+      padding: 0 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      color: var(--ink-3);
+      background: var(--inset);
+      white-space: nowrap;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .anchor-pill:hover { background: var(--hover-2); color: var(--ink); }
+    .anchor-pill.has-alert { color: var(--ochre-ink); background: var(--ochre-tint); }
+
+    /* ── Pure Single-Column Hairline Rhythm ── */
+    .section-cap {
+      padding: 20px 0 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-4);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .section-cap.first { padding-top: 14px; }
+    .section-cap.bordered {
+      margin-top: 10px;
+      padding-top: 18px;
+      border-top: 1px solid var(--line);
+    }
+    .section-cap-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      color: var(--ink-2);
+      font-size: 12.5px;
+      font-weight: 500;
+    }
+    .section-lead {
+      margin: 0 0 8px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+      line-height: 1.52;
+    }
+
+    .s-row {
+      padding: 14px 0;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-width: 0;
+    }
+    .s-row.col-stack {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+    }
+    .s-row.no-border { border-bottom: 0; }
+    .s-row-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      min-width: 0;
+    }
+    .s-row-info { min-width: 0; flex: 1; }
+    .s-row-title {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .s-row-desc {
+      margin-top: 2px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+      line-height: 1.5;
+    }
+    .s-row-control {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    /* Tags & Status Dots */
+    .tag {
+      height: 20px;
+      padding: 0 6px;
+      border-radius: var(--r-tag);
+      font-size: 11.5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--ink-3);
+      background: var(--inset);
+      white-space: nowrap;
+    }
+    .tag-accent { background: var(--accent-tint); color: var(--accent-ink); }
+    .tag-ochre { background: var(--ochre-tint); color: var(--ochre-ink); }
+    .tag-moss { background: var(--moss-tint); color: var(--moss); }
+    .tag-brick { background: var(--brick-tint); color: var(--brick); }
+    .tag-outline { background: transparent; border: 1px solid var(--line-strong); color: var(--ink-2); }
+
+    .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+    .dot-moss { background: var(--moss); }
+    .dot-ochre { background: var(--ochre); }
+    .dot-brick { background: var(--brick); }
+    .dot-muted { background: var(--line-strong); }
+
+    /* Trust Cell Bounded maxFilesPerAction Stepper + Slider */
+    .envelope-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 0 2px;
+      flex-wrap: wrap;
+    }
+    .envelope-label {
+      font-size: 12.5px;
+      color: var(--ink-2);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .envelope-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .stepper {
+      display: inline-flex;
+      align-items: center;
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-control);
+      background: var(--surface);
+      overflow: hidden;
+      height: 28px;
+    }
+    .stepper-btn {
+      width: 26px;
+      height: 26px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      color: var(--ink-2);
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .stepper-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+    .stepper-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .stepper-val {
+      min-width: 44px;
+      padding: 0 6px;
+      text-align: center;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--ink);
+      border-left: 1px solid var(--line-subtle);
+      border-right: 1px solid var(--line-subtle);
+    }
+    .range-slider {
+      width: 108px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    /* Hairline Notices (Calm Left Border, Zero Heavy Card Boxes) */
+    .inline-notice {
+      padding: 9px 12px;
+      border-left: 2px solid var(--accent-line);
+      background: var(--accent-tint);
+      border-radius: 0 6px 6px 0;
+      font-size: 12px;
+      color: var(--ink-2);
+      line-height: 1.52;
+    }
+    .inline-notice.ochre {
+      border-left-color: var(--ochre);
+      background: var(--ochre-tint);
+      color: var(--ink);
+    }
+    .inline-notice.brick {
+      border-left-color: var(--brick);
+      background: var(--brick-tint);
+      color: var(--ink);
+    }
+    .inline-notice.moss {
+      border-left-color: var(--moss);
+      background: var(--moss-tint);
+      color: var(--ink);
+    }
+
+    /* MCP Client Rows & Inline Space Editor */
+    .client-meta-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 5px;
+    }
+    .client-inline-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 4px;
+      flex-wrap: wrap;
+    }
+    .switch-pair {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+    }
+    .inline-disclosure {
+      margin-top: 4px;
+      padding: 10px 0 4px 12px;
+      border-left: 1px solid var(--line-strong);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      animation: fadeIn var(--dur-fast) ease;
+    }
+
+    /* Space Checkbox Matrix */
+    .space-matrix {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
+    }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 9px;
+      border: 1px solid var(--line);
+      border-radius: var(--r-control);
+      background: var(--surface);
+      font-size: 12.5px;
+      color: var(--ink);
+      cursor: pointer;
+      user-select: none;
+      transition: border-color var(--dur-fast), background var(--dur-fast);
+    }
+    .check-row:hover { border-color: var(--line-strong); background: var(--hover); }
+    .check-row.checked { border-color: var(--accent-line); background: var(--accent-tint); }
+    .check-row input[type="checkbox"] {
+      width: 14px;
+      height: 14px;
+      margin: 0;
+      accent-color: var(--accent);
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .check-row-sub {
+      margin-left: auto;
+      font-size: 11px;
+      color: var(--ink-4);
+      white-space: nowrap;
+    }
+
+    /* External Proposal Queue */
+    .proposal-quote {
+      margin-top: 6px;
+      padding: 7px 10px;
+      border-left: 2px solid var(--line-strong);
+      background: var(--canvas);
+      border-radius: 0 5px 5px 0;
+      font-size: 12px;
+      color: var(--ink-2);
+      line-height: 1.5;
+    }
+    .proposal-conflict-detail {
+      margin-top: 6px;
+      padding: 7px 10px;
+      border-left: 2px solid var(--ochre);
+      background: var(--ochre-tint);
+      border-radius: 0 5px 5px 0;
+      font-size: 12px;
+      color: var(--ink);
+      line-height: 1.48;
+    }
+
+    /* Virtualized Real-Time Audit Log */
+    .audit-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 6px 0 10px;
+    }
+    .audit-filters {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-width: 0;
+      flex: 1;
+    }
+    .filter-pill {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 999px;
+      border: 1px solid var(--line-strong);
+      font-size: 12px;
+      color: var(--ink-3);
+      background: var(--surface);
+      white-space: nowrap;
+      transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
+    }
+    .filter-pill:hover { color: var(--ink); border-color: var(--ink-3); }
+    .filter-pill.active {
+      border-color: var(--accent-line);
+      background: var(--accent-tint);
+      color: var(--accent-ink);
+      font-weight: 500;
+    }
+    .audit-select {
+      height: 26px;
+      padding: 0 7px;
+      border-radius: var(--r-control);
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      font-size: 12px;
+      color: var(--ink-2);
+      max-width: 132px;
+    }
+    .audit-search {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: var(--r-control);
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      font-size: 12px;
+      color: var(--ink);
+      width: 152px;
+      min-width: 110px;
+    }
+    .audit-privacy-note {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 6px 10px;
+      border-radius: 6px;
+      background: var(--canvas);
+      border: 1px solid var(--line-subtle);
+      font-size: 11.5px;
+      color: var(--ink-3);
+      margin-bottom: 8px;
+    }
+    .audit-viewport {
+      height: 236px;
+      overflow-y: auto;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      position: relative;
+      scrollbar-width: thin;
+      scrollbar-color: var(--line-strong) transparent;
+    }
+    .audit-viewport::-webkit-scrollbar { width: 5px; }
+    .audit-viewport::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 999px; }
+    .audit-spacer { position: relative; width: 100%; }
+    .audit-row {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 54px;
+      padding: 7px 4px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 3px;
+      background: var(--surface);
+    }
+    .audit-row:hover { background: var(--hover); }
+    .audit-row-line1, .audit-row-line2 {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .audit-row-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .audit-row-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .audit-time { font-size: 11.5px; color: var(--ink-4); white-space: nowrap; }
+    .audit-client {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .audit-meta {
+      font-size: 11.5px;
+      color: var(--ink-3);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Controls */
+    .btn {
+      height: 32px;
+      padding: 0 13px;
+      border-radius: var(--r-control);
+      font-size: 12.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: background var(--dur-fast), border-color var(--dur-fast), opacity var(--dur-fast), color var(--dur-fast);
+    }
+    .btn-sm { height: 27px; padding: 0 10px; font-size: 12px; }
+    .btn-xs { height: 24px; padding: 0 8px; font-size: 11.5px; }
+    .btn-primary { background: var(--ink); color: var(--page); }
+    .btn-primary:hover { opacity: 0.88; }
+    .btn-primary:disabled { opacity: 0.36; cursor: not-allowed; }
+    .btn-accent { background: var(--accent); color: #ffffff; }
+    html.dark .btn-accent, html[data-theme="dark"] .btn-accent { color: #0e0e0f; }
+    .btn-accent:hover { opacity: 0.9; }
+    .btn-outline { background: var(--surface); border: 1px solid var(--line-strong); color: var(--ink); }
+    .btn-outline:hover { background: var(--hover); }
+    .btn-ghost { color: var(--ink-3); font-weight: 450; }
+    .btn-ghost:hover { background: var(--hover); color: var(--ink); }
+    .btn-danger { background: var(--brick); color: #ffffff; }
+    html.dark .btn-danger, html[data-theme="dark"] .btn-danger { color: #161618; }
+    .btn-danger:disabled { opacity: 0.38; cursor: not-allowed; }
+    .btn-danger-outline { border: 1px solid var(--brick-line); color: var(--brick); background: transparent; }
+    .btn-danger-outline:hover { background: var(--brick-tint); }
+
+    .text-link {
+      font-size: 12.5px;
+      color: var(--accent-ink);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .text-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .quiet-link {
+      font-size: 12px;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .quiet-link:hover { color: var(--ink); }
+
+    .input, .select {
+      width: 100%;
+      height: 35px;
+      padding: 0 11px;
+      border-radius: var(--r-control);
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      font-size: 13px;
+      color: var(--ink);
+      min-width: 0;
+      transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+    }
+    .input:focus, .select:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-tint);
+      outline: none;
+    }
+    .input::placeholder { color: var(--ink-4); }
+
+    .field-group { display: flex; flex-direction: column; gap: 6px; }
+    .field-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .field-label { font-size: 12.5px; font-weight: 500; color: var(--ink-2); }
+    .field-hint { font-size: 11.5px; color: var(--ink-4); }
+
+    .seg {
+      display: inline-flex;
+      align-items: center;
+      background: var(--inset);
+      border-radius: 7px;
+      padding: 2px;
+      gap: 1px;
+    }
+    .seg-btn {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 5px;
+      font-size: 12px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .seg-btn:hover { color: var(--ink); }
+    .seg-btn.active {
+      background: var(--surface);
+      color: var(--ink);
+      font-weight: 500;
+      box-shadow: 0 1px 2px rgba(17, 17, 19, 0.08);
+    }
+
+    .switch {
+      width: 34px;
+      height: 19px;
+      border-radius: 999px;
+      background: var(--line-strong);
+      position: relative;
+      flex-shrink: 0;
+      transition: background var(--dur-fast);
+    }
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+      transition: transform var(--dur-fast) var(--ease-out);
+    }
+    .switch[aria-checked="true"] { background: var(--accent); }
+    .switch[aria-checked="true"]::after { transform: translateX(15px); }
+    .switch:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* Keycaps */
+    .kbd-group { display: inline-flex; align-items: center; gap: 4px; }
+    .keycap {
+      min-width: 24px;
+      height: 23px;
+      padding: 0 6px;
+      border-radius: 5px;
+      border: 1px solid var(--line-strong);
+      background: var(--canvas);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-2);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Nested Dialog (Create MCP Client / One-Time Reveal / Revoke / Forget Cascade / Cleanup) */
+    .nested-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(14, 14, 15, 0.42);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 55;
+    }
+    .nested-backdrop.open { display: flex; }
+    .nested-card {
+      width: min(500px, 100%);
+      max-height: 100%;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 14px;
+      padding: 20px 22px;
+      box-shadow: var(--dialog-shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+      animation: dialogIn 160ms var(--ease-out);
+    }
+    .nested-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+    .nested-desc {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      line-height: 1.54;
+    }
+    .nested-foot {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--line-subtle);
+    }
+
+    /* One-Time Token Reveal Box & Copyable Snippet */
+    .secret-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 11px;
+      border: 1px solid var(--ochre-line);
+      background: var(--canvas);
+      border-radius: var(--r-control);
+    }
+    .secret-token-text {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink);
+      word-break: break-all;
+      user-select: all;
+      flex: 1;
+      min-width: 0;
+    }
+    .snippet-tabs {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .snippet-pre {
+      margin: 0;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: var(--r-control);
+      background: var(--canvas);
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: var(--ink);
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    .cascade-list {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      line-height: 1.62;
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%) translateY(8px);
+      background: var(--ink);
+      color: var(--page);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 150ms ease, transform 150ms ease;
+      z-index: 90;
+      max-width: min(460px, calc(100% - 24px));
+      text-align: center;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes dialogIn {
+      from { opacity: 0; transform: scale(0.98) translateY(5px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    /* ── Responsive: 728px Inline & 390px Mobile Sheet ── */
+    @media (max-width: 780px) {
+      .proto-tag { display: none; }
+      .bg-sidebar { width: 176px; }
+      .dialog-rail { width: 162px; }
+      .pane-header { padding: 0 18px; }
+      .pane-body { padding: 4px 18px 24px; }
+    }
+
+    .viewport-host.frame-mobile .bg-sidebar,
+    .app-stage.is-mobile .bg-sidebar { display: none; }
+    .viewport-host.frame-mobile .bg-mobile-open-btn,
+    .app-stage.is-mobile .bg-mobile-open-btn { display: inline-flex; }
+    .viewport-host.frame-mobile .settings-overlay,
+    .app-stage.is-mobile .settings-overlay { padding: 8px; }
+    .viewport-host.frame-mobile .settings-dialog,
+    .app-stage.is-mobile .settings-dialog {
+      width: 100%;
+      height: 100%;
+      flex-direction: column;
+      border-radius: 14px;
+    }
+    .viewport-host.frame-mobile .dialog-rail,
+    .app-stage.is-mobile .dialog-rail { display: none; }
+    .viewport-host.frame-mobile .pane-header,
+    .app-stage.is-mobile .pane-header { display: none; }
+    .viewport-host.frame-mobile .mobile-sheet-head,
+    .app-stage.is-mobile .mobile-sheet-head { display: flex; }
+    .viewport-host.frame-mobile .mobile-tabs,
+    .app-stage.is-mobile .mobile-tabs { display: flex; }
+    .viewport-host.frame-mobile .pane-body,
+    .app-stage.is-mobile .pane-body { padding: 4px 15px 24px; }
+    .viewport-host.frame-mobile .s-row,
+    .app-stage.is-mobile .s-row { flex-wrap: wrap; gap: 10px; }
+    .viewport-host.frame-mobile .s-row-top,
+    .app-stage.is-mobile .s-row-top { flex-direction: column; gap: 8px; }
+    .viewport-host.frame-mobile .space-matrix,
+    .app-stage.is-mobile .space-matrix { grid-template-columns: 1fr; }
+    .viewport-host.frame-mobile .audit-search,
+    .app-stage.is-mobile .audit-search { width: 100%; }
+    .viewport-host.frame-mobile .range-slider,
+    .app-stage.is-mobile .range-slider { width: 88px; }
+    .viewport-host.frame-mobile .nested-card,
+    .app-stage.is-mobile .nested-card { padding: 16px; }
+
+    @media (max-width: 560px) {
+      .hide-on-small { display: none !important; }
+      .proto-bar { padding: 0 10px; }
+      .proto-btn { padding: 0 6px; font-size: 11.5px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-root">
+    <!-- Quiet Prototype Inspect Bar (outside product modal) -->
+    <header class="proto-bar" aria-label="原型检视栏">
+      <div class="proto-left">
+        <span class="proto-tag">PRIVACY · MCP · v0.5</span>
+        <button type="button" class="proto-btn" id="protoResetBtn" data-proto-action="reset">重置演示</button>
+        <button type="button" class="proto-btn hide-on-small" id="protoOpenCreateBtn" data-proto-action="quick-create">新建客户端</button>
+        <button type="button" class="proto-btn hide-on-small" id="protoToggleModalBtn">关闭浮层</button>
+      </div>
+      <div class="proto-right">
+        <button type="button" class="proto-btn active hide-on-small" data-vp="desktop">1280</button>
+        <button type="button" class="proto-btn hide-on-small" data-vp="mobile">390</button>
+        <span class="proto-sep hide-on-small"></span>
+        <button type="button" class="proto-btn active" data-theme="light">浅色</button>
+        <button type="button" class="proto-btn" data-theme="dark">深色</button>
+      </div>
+    </header>
+
+    <div id="viewportHost" class="viewport-host">
+      <div id="appStage" class="app-stage">
+        <!-- Serene Background Silan Workspace -->
+        <aside class="bg-sidebar" aria-label="背景导航">
+          <div class="bg-sidebar-head">
+            <svg width="20" height="20" viewBox="0 0 1024 1024" aria-hidden="true">
+              <defs>
+                <clipPath id="sl-v05-sq"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+                <linearGradient id="sl-v05-bg" x1="0.1" y1="0" x2="0.9" y2="1">
+                  <stop offset="0%" stop-color="#356BC0"/><stop offset="100%" stop-color="#244E91"/>
+                </linearGradient>
+              </defs>
+              <g clip-path="url(#sl-v05-sq)">
+                <rect width="1024" height="1024" fill="url(#sl-v05-bg)"/>
+                <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+                <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+              </g>
+            </svg>
+            <span class="bg-wordmark">Silan</span>
+          </div>
+          <div class="bg-sidebar-nav">
+            <div class="bg-nav-group">
+              <div class="bg-nav-item">新对话</div>
+              <div class="bg-nav-item">此刻</div>
+              <div class="bg-nav-item">知识</div>
+              <div class="bg-nav-item">协作者</div>
+              <div class="bg-nav-item">流程</div>
+            </div>
+            <div class="bg-nav-group">
+              <div class="bg-nav-label">空间</div>
+              <div id="bgSpaceList"></div>
+            </div>
+          </div>
+          <div class="bg-sidebar-foot">
+            <button type="button" class="bg-nav-item active" id="openSettingsSidebarBtn">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+              <span>设置</span>
+            </button>
+          </div>
+        </aside>
+
+        <main class="bg-workspace" aria-label="背景工作区">
+          <div class="bg-topbar">
+            <button type="button" class="btn btn-outline btn-sm bg-mobile-open-btn" id="openSettingsTopBtn">打开设置</button>
+          </div>
+          <div class="bg-home">
+            <h1 id="bgWorkspaceTitle" class="bg-h1">书稿写作</h1>
+            <div class="bg-composer">
+              <span id="bgComposerPlaceholder">在「书稿写作」中继续整理章节大纲与动态笔记…</span>
+            </div>
+          </div>
+        </main>
+
+        <!-- Floating 800×620 Dual-Pane 6-Tab Settings Modal -->
+        <div id="settingsOverlay" class="settings-overlay open" role="dialog" aria-modal="true" aria-label="设置">
+          <div id="settingsDialog" class="settings-dialog">
+            <!-- Mobile Sheet Header & Horizontal Pill Tabs -->
+            <div class="mobile-sheet-head">
+              <span style="font-size:15px;font-weight:500;color:var(--ink);">设置</span>
+              <button type="button" class="close-btn" data-close-settings="1" aria-label="关闭设置">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>
+            <div id="mobileTabs" class="mobile-tabs" role="tablist" aria-label="设置分类"></div>
+
+            <!-- Desktop Left Rail (188px, STRICTLY 6 TABS) -->
+            <nav class="dialog-rail" aria-label="设置导航">
+              <div class="rail-head">
+                <span class="rail-title">设置</span>
+              </div>
+              <div id="railItems" role="tablist" aria-orientation="vertical" style="display:flex;flex-direction:column;gap:2px;"></div>
+            </nav>
+
+            <!-- Right Unified Scrollable Pane -->
+            <section class="dialog-pane">
+              <header class="pane-header">
+                <div class="pane-header-left">
+                  <h2 id="paneTitle" class="pane-title">隐私与权限</h2>
+                </div>
+                <div class="pane-header-actions">
+                  <div id="paneHeaderExtra"></div>
+                  <button type="button" class="close-btn" data-close-settings="1" aria-label="关闭设置">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                  </button>
+                </div>
+              </header>
+              <div id="paneBody" class="pane-body"></div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Nested Modal (Create MCP Client / One-Time Reveal / Revoke / Forget Cascade / Cleanup) -->
+        <div id="nestedBackdrop" class="nested-backdrop" role="dialog" aria-modal="true" aria-labelledby="nestedTitle">
+          <div id="nestedCard" class="nested-card"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* STRICTLY 6 TABS — identical grammar to v0.4 SettingsModal, never a 7th tab */
+      const TABS = [
+        {
+          id: "general",
+          label: "常规",
+          icon: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>'
+        },
+        {
+          id: "models",
+          label: "模型",
+          icon: '<circle cx="12" cy="12" r="3"/><path d="M4.2 12H9M15 12H19.8"/><path d="M14.2 9.8L18.4 6.2M14.2 14.2L18.4 17.8"/>'
+        },
+        {
+          id: "connections",
+          label: "连接与设备",
+          icon: '<rect x="3.5" y="5" width="11" height="14" rx="2"/><path d="M14.5 9.5h4a2 2 0 0 1 2 2v5.5a2 2 0 0 1-2 2h-4"/><path d="M7.5 16h3"/>'
+        },
+        {
+          id: "privacy",
+          label: "隐私与权限",
+          icon: '<path d="M12 4L18.5 6.8V11.6C18.5 15.6 15.7 18.6 12 19.8C8.3 18.6 5.5 15.6 5.5 11.6V6.8L12 4Z"/><circle cx="12" cy="11.5" r="2.1"/>'
+        },
+        {
+          id: "backup",
+          label: "数据与备份",
+          icon: '<rect x="4.5" y="5.5" width="15" height="13" rx="2.6"/><path d="M4.5 13h15"/><circle cx="8" cy="15.7" r="0.8" fill="currentColor" stroke="none"/>'
+        },
+        {
+          id: "shortcuts",
+          label: "快捷键",
+          icon: '<rect x="4" y="6" width="16" height="12" rx="3"/><path d="M8.5 10.5L10.8 12.2L8.5 13.9"/><path d="M13 13.9H15.8"/>'
+        }
+      ];
+
+      const READ_SCOPES = [
+        { id: "memory:read", label: "记忆读取" },
+        { id: "notes:read", label: "笔记读取" },
+        { id: "synthesis:read", label: "综合摘要" },
+        { id: "commitments:read", label: "承诺列表" }
+      ];
+
+      const AUDIT_ROW_HEIGHT = 54;
+      const AUDIT_OVERSCAN = 4;
+
+      function hexHash(seed) {
+        let h1 = (seed * 2654435761) >>> 0;
+        let h2 = ((seed + 19) * 2246822519) >>> 0;
+        let out = "";
+        for (let i = 0; i < 8; i++) {
+          h1 = (Math.imul(h1 ^ (i * 131), 1664525) + 1013904223) >>> 0;
+          h2 = (Math.imul(h2 ^ (i * 197), 214013) + 2531011) >>> 0;
+          out += ((h1 ^ h2) >>> 0).toString(16).padStart(8, "0");
+        }
+        return out.slice(0, 64);
+      }
+
+      function buildInitialAuditLogs() {
+        const entries = [];
+        const templates = [
+          { clientId: "mcp-claude", clientName: "Claude Desktop", tool: "memory_search", spaceId: "sp-book", count: 4, bytes: 2480, ms: 18, allowed: true, reason: "" },
+          { clientId: "mcp-claude", clientName: "Claude Desktop", tool: "note_read_section", spaceId: "sp-book", count: 1, bytes: 3820, ms: 14, allowed: true, reason: "" },
+          { clientId: "mcp-cursor", clientName: "Cursor", tool: "commitments_list", spaceId: "sp-shop", count: 6, bytes: 1940, ms: 11, allowed: true, reason: "" },
+          { clientId: "mcp-polish", clientName: "书稿润色助手", tool: "synthesis_get", spaceId: "sp-book", count: 1, bytes: 2160, ms: 15, allowed: true, reason: "" },
+          { clientId: "mcp-cursor", clientName: "Cursor", tool: "memory_propose", spaceId: "sp-shop", count: 0, bytes: 142, ms: 4, allowed: false, reason: "提议权限默认关闭" },
+          { clientId: "mcp-claude", clientName: "Claude Desktop", tool: "memory_search", spaceId: "sp-tax", count: 0, bytes: 128, ms: 3, allowed: false, reason: "未授权空间（默认拒绝）" },
+          { clientId: "mcp-claude", clientName: "Claude Desktop", tool: "brief_get", spaceId: "sp-read", count: 1, bytes: 1620, ms: 12, allowed: true, reason: "" },
+          { clientId: "mcp-polish", clientName: "书稿润色助手", tool: "note_list", spaceId: "sp-book", count: 5, bytes: 1180, ms: 9, allowed: true, reason: "" },
+          { clientId: "mcp-claude", clientName: "Claude Desktop", tool: "memory_propose", spaceId: "sp-book", count: 1, bytes: 680, ms: 21, allowed: true, reason: "已进入待确认队列" },
+          { clientId: "mcp-legacy", clientName: "旧版写作脚本", tool: "memory_search", spaceId: "sp-book", count: 0, bytes: 116, ms: 2, allowed: false, reason: "客户端已吊销" },
+          { clientId: "mcp-cursor", clientName: "Cursor", tool: "note_read_section", spaceId: "sp-shop", count: 1, bytes: 2940, ms: 16, allowed: true, reason: "" },
+          { clientId: "mcp-claude", clientName: "Claude Desktop", tool: "memory_get", spaceId: "sp-read", count: 1, bytes: 920, ms: 8, allowed: true, reason: "" },
+          { clientId: "mcp-polish", clientName: "书稿润色助手", tool: "memory_search", spaceId: "sp-shop", count: 0, bytes: 132, ms: 3, allowed: false, reason: "未授权空间（默认拒绝）" },
+          { clientId: "mcp-claude", clientName: "Claude Desktop", tool: "spaces_list", spaceId: "sp-book", count: 2, bytes: 420, ms: 5, allowed: true, reason: "" }
+        ];
+
+        const baseMin = 20 * 60 + 41;
+        for (let i = 0; i < 56; i++) {
+          const tpl = templates[i % templates.length];
+          const totalMin = Math.max(0, baseMin - i * 3);
+          const hh = String(Math.floor(totalMin / 60) % 24).padStart(2, "0");
+          const mm = String(totalMin % 60).padStart(2, "0");
+          const ss = String((53 - ((i * 7) % 52)) % 60).padStart(2, "0");
+          entries.push({
+            id: 1000 + (56 - i),
+            time: `${hh}:${mm}:${ss}`,
+            clientId: tpl.clientId,
+            clientName: tpl.clientName,
+            toolName: tpl.tool,
+            spaceId: tpl.spaceId,
+            resultCount: tpl.count,
+            responseBytes: tpl.bytes + ((i * 37) % 240),
+            latencyMs: tpl.ms + (i % 7),
+            allowed: tpl.allowed,
+            reason: tpl.reason,
+            queryDigestSha256: hexHash(i + 71)
+          });
+        }
+        return entries;
+      }
+
+      function createInitialState() {
+        return {
+          theme: "light",
+          vp: "desktop",
+          modalOpen: true,
+          tab: "privacy",
+          tokenCounter: 1,
+          spaces: [
+            { id: "sp-book", mark: "书", name: "书稿写作", desc: "长篇书稿、试读笔记与编辑往来", forgotten: false },
+            { id: "sp-shop", mark: "店", name: "小店运营", desc: "月度对账、采购清单与排班记录", forgotten: false },
+            { id: "sp-read", mark: "读", name: "每周阅读", desc: "长期书摘、主题卡片与引用索引", forgotten: false },
+            { id: "sp-tax", mark: "档", name: "年度税务与合同", desc: "高度敏感个人票据（默认零外部授权）", forgotten: false }
+          ],
+          trustCells: [
+            {
+              id: "cell-book-docs",
+              spaceId: "sp-book",
+              title: "书稿写作 · 更新本地文档",
+              scope: "仅修改本地稿件与动态笔记 · 随时支持一键撤回",
+              savedMaxFiles: 1,
+              draftMaxFiles: 1,
+              frozen: false,
+              lastSavedNote: ""
+            },
+            {
+              id: "cell-shop-ledger",
+              spaceId: "sp-shop",
+              title: "小店运营 · 同步对账表",
+              scope: "仅在沙箱复算后写回月度对账表 · 绝不自动外发",
+              savedMaxFiles: 2,
+              draftMaxFiles: 2,
+              frozen: false,
+              lastSavedNote: ""
+            },
+            {
+              id: "cell-read-notes",
+              spaceId: "sp-read",
+              title: "每周阅读 · 归档摘录笔记",
+              scope: "仅追加与整理书摘索引 · 涉及删除仍停在待确认",
+              savedMaxFiles: 1,
+              draftMaxFiles: 1,
+              frozen: true,
+              lastSavedNote: ""
+            }
+          ],
+          mcpClients: [
+            {
+              id: "mcp-claude",
+              name: "Claude Desktop",
+              status: "active",
+              tokenPrefix: "slnmcp_9f3a81...",
+              allowedSpaceIds: ["sp-book", "sp-read"],
+              scopes: ["memory:read", "notes:read", "synthesis:read", "commitments:read", "memory:propose"],
+              allowPropose: true,
+              lastUsed: "2 分钟前",
+              revokeReason: ""
+            },
+            {
+              id: "mcp-cursor",
+              name: "Cursor",
+              status: "active",
+              tokenPrefix: "slnmcp_4c2b10...",
+              allowedSpaceIds: ["sp-shop"],
+              scopes: ["memory:read", "notes:read", "synthesis:read", "commitments:read"],
+              allowPropose: false,
+              lastUsed: "18 分钟前",
+              revokeReason: ""
+            },
+            {
+              id: "mcp-polish",
+              name: "书稿润色助手",
+              status: "active",
+              tokenPrefix: "slnmcp_7e8d04...",
+              allowedSpaceIds: ["sp-book"],
+              scopes: ["memory:read", "notes:read", "synthesis:read", "commitments:read"],
+              allowPropose: false,
+              lastUsed: "42 分钟前",
+              revokeReason: ""
+            },
+            {
+              id: "mcp-legacy",
+              name: "旧版写作脚本",
+              status: "revoked",
+              tokenPrefix: "slnmcp_1a0f52...",
+              allowedSpaceIds: [],
+              scopes: ["memory:read"],
+              allowPropose: false,
+              lastUsed: "昨天 16:40 已吊销",
+              revokeReason: "人工手动吊销"
+            }
+          ],
+          editingClientSpacesId: null,
+          editingClientSpaceDraft: [],
+          proposals: [
+            {
+              id: "prop-1",
+              clientId: "mcp-claude",
+              clientName: "Claude Desktop",
+              spaceId: "sp-book",
+              title: "第三章统一采用第一人称回溯视角",
+              content: "结合试读反馈，第三章保持第一人称回溯并精简时间跳转，确保全书叙事节奏一致。",
+              evidenceQuote: "试读记录 12/18：第三章改为第一人称独白后，与前两章的呼吸感更连贯。",
+              conflictCount: 1,
+              conflictSummary: "现有记忆（11/29）：第三章初稿暂定采用第三人称全知视角展开多线对话。",
+              conflictExpanded: false,
+              status: "pending",
+              createdAt: "今天 20:14"
+            },
+            {
+              id: "prop-2",
+              clientId: "mcp-claude",
+              clientName: "Claude Desktop",
+              spaceId: "sp-book",
+              title: "样章提交截止日顺延至 1 月 15 日",
+              content: "编辑确认样章提交时间由 1 月 8 日调整为 1 月 15 日 18:00，期间补充两段实地记录。",
+              evidenceQuote: "编辑来信摘录：样章提交日期顺延一周至 1 月 15 日前即可。",
+              conflictCount: 0,
+              conflictSummary: "",
+              conflictExpanded: false,
+              status: "pending",
+              createdAt: "今天 19:52"
+            },
+            {
+              id: "prop-3",
+              clientId: "mcp-claude",
+              clientName: "Claude Desktop",
+              spaceId: "sp-read",
+              title: "空间采光与过渡章节延伸书单",
+              content: "将《建筑模式语言》第 127、159、179 节与个人室内采光笔记建立双向记忆引用。",
+              evidenceQuote: "本周读书会纪要：优先精读自然光与半室外过渡三个模式。",
+              conflictCount: 0,
+              conflictSummary: "",
+              conflictExpanded: false,
+              status: "pending",
+              createdAt: "昨天 22:08"
+            }
+          ],
+          showResolvedProposals: false,
+          auditLogs: buildInitialAuditLogs(),
+          auditFilter: {
+            status: "all", // 'all' | 'allowed' | 'denied'
+            spaceId: "all",
+            clientId: "all",
+            search: ""
+          },
+          auditScrollTop: 0,
+          forgetReceipt: null,
+          vault: [
+            { id: "v-1", name: "OpenAI 主密钥", scope: "模型路由 · 本机加密", mask: "sk-proj-••••9a4f", updated: "昨天 19:20" },
+            { id: "v-2", name: "工作邮箱应用密码", scope: "连接器 · IMAP/SMTP", mask: "app-••••3c81", updated: "12 天前" }
+          ],
+          general: {
+            language: "简体中文",
+            soundCue: true,
+            perfMode: "standard"
+          },
+          modelsSummary: {
+            endpoint: "api.openai.com",
+            defaultModel: "GPT-5.4",
+            enabled: ["GPT-5.4", "GPT-5.4 Mini", "Claude Sonnet 4.6"]
+          },
+          connectionsSummary: {
+            accounts: [
+              { id: "c-1", title: "工作邮箱", detail: "lin@studio.example · IMAP/SMTP", status: "已连接" },
+              { id: "c-2", title: "本地文档目录", detail: "MCP 工具 · ~/Documents/BookDraft", status: "运行中" }
+            ],
+            devices: [
+              { id: "d-1", title: "MacBook Pro 14\"", detail: "本机 · macOS 15.4", isCurrent: true },
+              { id: "d-2", title: "Silan 输入法 · iPhone 16 Pro", detail: "局域网配对 · 4 分钟前同步", isCurrent: false }
+            ]
+          },
+          backup: {
+            autoSnap: "daily",
+            lastBackup: "今天 08:15 · 本地加密快照（46.2 MB）"
+          },
+          nestedModal: null
+        };
+      }
+
+      let state = createInitialState();
+
+      function iconSvg(inner, size = 15) {
+        return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+      }
+
+      function esc(str) {
+        return String(str ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => el.classList.remove("show"), 2800);
+      }
+
+      function getSpaceName(spaceId) {
+        const sp = state.spaces.find((s) => s.id === spaceId);
+        return sp ? sp.name : "未知空间";
+      }
+
+      function getActiveSpaces() {
+        return state.spaces.filter((s) => !s.forgotten);
+      }
+
+      function getPendingProposalCount() {
+        return state.proposals.filter((p) => p.status === "pending").length;
+      }
+
+      function formatBytes(b) {
+        if (b >= 1024) return `${(b / 1024).toFixed(1)} KB`;
+        return `${b} B`;
+      }
+
+      function nowTimeStr() {
+        const d = new Date();
+        return [d.getHours(), d.getMinutes(), d.getSeconds()]
+          .map((n) => String(n).padStart(2, "0"))
+          .join(":");
+      }
+
+      function mintOneTimeToken() {
+        state.tokenCounter += 1;
+        const h = hexHash(state.tokenCounter * 97 + Date.now() % 997).slice(0, 28);
+        const token = `slnmcp_${h}`;
+        return { token, tokenPrefix: `${token.slice(0, 13)}...` };
+      }
+
+      function buildHttpSnippet(token) {
+        return JSON.stringify(
+          {
+            mcpServers: {
+              "silan-memory": {
+                transport: "streamable-http",
+                url: "http://127.0.0.1:4731/mcp/memory",
+                headers: {
+                  Authorization: `Bearer ${token}`
+                }
+              }
+            }
+          },
+          null,
+          2
+        );
+      }
+
+      function buildStdioSnippet(token) {
+        return JSON.stringify(
+          {
+            mcpServers: {
+              "silan-memory": {
+                command: "silan",
+                args: ["mcp-memory", "serve", "--token", token]
+              }
+            }
+          },
+          null,
+          2
+        );
+      }
+
+      function copyToClipboard(text, label) {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          navigator.clipboard.writeText(text).catch(() => {});
+        }
+        showToast(`已复制${label}`);
+      }
+
+      function setTheme(theme) {
+        state.theme = theme;
+        const root = document.documentElement;
+        root.setAttribute("data-theme", theme);
+        root.classList.toggle("dark", theme === "dark");
+        document.querySelectorAll(".proto-btn[data-theme]").forEach((btn) => {
+          btn.classList.toggle("active", btn.getAttribute("data-theme") === theme);
+        });
+        if (state.tab === "general") renderPane();
+      }
+
+      function setViewportMode(vp) {
+        state.vp = vp;
+        const host = document.getElementById("viewportHost");
+        host.classList.toggle("frame-mobile", vp === "mobile");
+        document.querySelectorAll("[data-vp]").forEach((btn) => {
+          btn.classList.toggle("active", btn.getAttribute("data-vp") === vp);
+        });
+        syncResponsiveClass();
+      }
+
+      function syncResponsiveClass() {
+        const stage = document.getElementById("appStage");
+        const isNarrow = window.innerWidth <= 560 || state.vp === "mobile";
+        stage.classList.toggle("is-mobile", isNarrow);
+      }
+
+      function setModalOpen(open) {
+        state.modalOpen = open;
+        document.getElementById("settingsOverlay").classList.toggle("open", open);
+        const btn = document.getElementById("protoToggleModalBtn");
+        if (btn) btn.textContent = open ? "关闭浮层" : "打开设置";
+      }
+
+      function renderBackgroundWorkspace() {
+        const active = getActiveSpaces();
+        const listEl = document.getElementById("bgSpaceList");
+        listEl.innerHTML = active.map((sp, idx) => `
+          <div class="bg-nav-item ${idx === 0 ? "active" : ""}">
+            <span class="bg-space-mark">${esc(sp.mark)}</span>
+            <span>${esc(sp.name)}</span>
+          </div>
+        `).join("");
+        const primary = active[0];
+        document.getElementById("bgWorkspaceTitle").textContent = primary ? primary.name : "个人工作区";
+        document.getElementById("bgComposerPlaceholder").textContent = primary
+          ? `在「${primary.name}」中继续整理动态笔记与记忆…`
+          : "直接输入想法或新建空间…";
+      }
+
+      function renderNav() {
+        const rail = document.getElementById("railItems");
+        const mobile = document.getElementById("mobileTabs");
+        const pending = getPendingProposalCount();
+
+        rail.innerHTML = TABS.map((t) => `
+          <button type="button" class="rail-item ${state.tab === t.id ? "active" : ""}" data-tab="${t.id}" role="tab" aria-selected="${state.tab === t.id}">
+            ${iconSvg(t.icon, 15)}
+            <span>${t.label}</span>
+            ${t.id === "privacy" && pending > 0 ? `<span class="rail-badge" aria-label="${pending} 条待确认">${pending}</span>` : ""}
+          </button>
+        `).join("");
+
+        mobile.innerHTML = TABS.map((t) => `
+          <button type="button" class="mobile-pill ${state.tab === t.id ? "active" : ""}" data-tab="${t.id}" role="tab" aria-selected="${state.tab === t.id}">
+            <span>${t.label}</span>
+            ${t.id === "privacy" && pending > 0 ? `<span>(${pending})</span>` : ""}
+          </button>
+        `).join("");
+      }
+
+      function getFilteredAuditLogs() {
+        const f = state.auditFilter;
+        const q = (f.search || "").trim().toLowerCase();
+        return state.auditLogs.filter((entry) => {
+          if (f.status === "allowed" && !entry.allowed) return false;
+          if (f.status === "denied" && entry.allowed) return false;
+          if (f.spaceId !== "all" && entry.spaceId !== f.spaceId) return false;
+          if (f.clientId !== "all" && entry.clientId !== f.clientId) return false;
+          if (q) {
+            const hay = `${entry.clientName} ${entry.toolName} ${getSpaceName(entry.spaceId)} ${entry.queryDigestSha256} ${entry.reason}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+      }
+
+      function renderVirtualAuditRows() {
+        const viewport = document.getElementById("auditViewport");
+        const spacer = document.getElementById("auditSpacer");
+        const countEl = document.getElementById("auditCountLabel");
+        if (!viewport || !spacer) return;
+
+        const filtered = getFilteredAuditLogs();
+        if (countEl) countEl.textContent = `${filtered.length} / ${state.auditLogs.length} 条记录`;
+
+        if (filtered.length === 0) {
+          spacer.style.height = "92px";
+          spacer.innerHTML = `<div style="padding:32px 12px;text-align:center;font-size:12.5px;color:var(--ink-3);">当前筛选条件下没有访问审计记录</div>`;
+          return;
+        }
+
+        const totalHeight = filtered.length * AUDIT_ROW_HEIGHT;
+        spacer.style.height = `${totalHeight}px`;
+
+        const vpHeight = viewport.clientHeight || 236;
+        const scrollTop = Math.min(viewport.scrollTop, Math.max(0, totalHeight - vpHeight));
+        state.auditScrollTop = scrollTop;
+
+        const startIdx = Math.max(0, Math.floor(scrollTop / AUDIT_ROW_HEIGHT) - AUDIT_OVERSCAN);
+        const endIdx = Math.min(filtered.length, Math.ceil((scrollTop + vpHeight) / AUDIT_ROW_HEIGHT) + AUDIT_OVERSCAN);
+
+        let html = "";
+        for (let i = startIdx; i < endIdx; i++) {
+          const item = filtered[i];
+          const top = i * AUDIT_ROW_HEIGHT;
+          const digestShort = item.queryDigestSha256.slice(0, 10);
+          html += `
+            <div class="audit-row" style="top:${top}px;" data-audit-id="${item.id}">
+              <div class="audit-row-line1">
+                <div class="audit-row-left">
+                  <span class="audit-time mono">${esc(item.time)}</span>
+                  <span class="audit-client">${esc(item.clientName)}</span>
+                  <span class="tag mono">${esc(item.toolName)}</span>
+                </div>
+                <div class="audit-row-right">
+                  <span class="tag ${item.allowed ? "tag-moss" : "tag-brick"}">
+                    <span class="dot ${item.allowed ? "dot-moss" : "dot-brick"}"></span>
+                    <span>${item.allowed ? "允许" : "已拒绝"}</span>
+                  </span>
+                </div>
+              </div>
+              <div class="audit-row-line2">
+                <span class="audit-meta">
+                  空间：${esc(getSpaceName(item.spaceId))} · 返回 ${item.resultCount} 条 · ${formatBytes(item.responseBytes)} · ${item.latencyMs} ms${item.reason ? ` · ${esc(item.reason)}` : ""}
+                </span>
+                <span class="audit-time mono" title="查询摘要（SHA-256，不存明文查询词）">sha256:${esc(digestShort)}…</span>
+              </div>
+            </div>
+          `;
+        }
+        spacer.innerHTML = html;
+      }
+
+      function renderPrivacyTab() {
+        const pendingProposals = state.proposals.filter((p) => p.status === "pending");
+        const resolvedProposals = state.proposals.filter((p) => p.status !== "pending");
+        const activeSpaces = getActiveSpaces();
+        const activeClientCount = state.mcpClients.filter((c) => c.status === "active").length;
+
+        const trustCellsHtml = state.trustCells.length === 0
+          ? `<div class="s-row no-border"><div class="s-row-desc">当前没有生效中的自动处理规则。所有多文件改动均在「待确认」中由你逐次核准。</div></div>`
+          : state.trustCells.map((cell, idx) => {
+              const changed = cell.draftMaxFiles !== cell.savedMaxFiles;
+              const widened = cell.draftMaxFiles > cell.savedMaxFiles || (cell.draftMaxFiles > 1 && changed);
+              return `
+                <div class="s-row col-stack ${idx === state.trustCells.length - 1 ? "no-border" : ""}" data-cell-id="${esc(cell.id)}">
+                  <div class="s-row-top">
+                    <div class="s-row-info">
+                      <div class="s-row-title">
+                        <span>${esc(cell.title)}</span>
+                        <span class="tag ${cell.frozen ? "tag-ochre" : "tag-moss"}">
+                          <span class="dot ${cell.frozen ? "dot-ochre" : "dot-moss"}"></span>
+                          <span>${cell.frozen ? "已冻结" : "生效中"}</span>
+                        </span>
+                      </div>
+                      <div class="s-row-desc">${esc(cell.scope)}</div>
+                    </div>
+                    <div class="s-row-control">
+                      <button type="button" class="btn btn-outline btn-xs" data-freeze-cell="${esc(cell.id)}">${cell.frozen ? "恢复" : "冻结"}</button>
+                      <button type="button" class="btn btn-ghost btn-xs" data-revoke-cell="${esc(cell.id)}">撤销</button>
+                    </div>
+                  </div>
+
+                  <div class="envelope-bar">
+                    <span class="envelope-label">单次最多自动改动文件数（1–10）</span>
+                    <div class="envelope-controls">
+                      <div class="stepper" role="group" aria-label="${esc(cell.title)} 文件上限调节">
+                        <button type="button" class="stepper-btn" data-cell-step="${esc(cell.id)}" data-delta="-1" ${cell.draftMaxFiles <= 1 ? "disabled" : ""} aria-label="减少 1 份">−</button>
+                        <span class="stepper-val" data-cell-val="${esc(cell.id)}">${cell.draftMaxFiles} 份</span>
+                        <button type="button" class="stepper-btn" data-cell-step="${esc(cell.id)}" data-delta="1" ${cell.draftMaxFiles >= 10 ? "disabled" : ""} aria-label="增加 1 份">+</button>
+                      </div>
+                      <input type="range" class="range-slider" min="1" max="10" step="1" value="${cell.draftMaxFiles}" data-cell-range="${esc(cell.id)}" aria-label="单次最多自动改动文件数滑块" />
+                      <button type="button" class="btn ${changed ? "btn-primary" : "btn-outline"} btn-xs" data-save-cell-envelope="${esc(cell.id)}" ${changed ? "" : "disabled"}>保存上限</button>
+                    </div>
+                  </div>
+
+                  ${widened ? `
+                    <div class="inline-notice ochre" data-widening-notice="${esc(cell.id)}">
+                      调高后该规则在单次批量改动 &lt;= ${cell.draftMaxFiles} 份文件时可免逐份确认；超出或涉及不可逆操作仍停在「待确认」，且随时支持一键撤回并自动降权。
+                    </div>
+                  ` : cell.lastSavedNote ? `
+                    <div class="inline-notice" data-saved-notice="${esc(cell.id)}">${esc(cell.lastSavedNote)}</div>
+                  ` : ""}
+                </div>
+              `;
+            }).join("");
+
+        const clientsHtml = state.mcpClients.length === 0
+          ? `<div class="s-row no-border"><div class="s-row-desc">尚未授权任何外部客户端。点击右上角「+ 授权外部客户端」开始配置。</div></div>`
+          : state.mcpClients.map((cl, idx) => {
+              const isRevoked = cl.status === "revoked";
+              const isEditing = state.editingClientSpacesId === cl.id && !isRevoked;
+              return `
+                <div class="s-row col-stack ${idx === state.mcpClients.length - 1 ? "no-border" : ""}" data-mcp-client="${esc(cl.id)}">
+                  <div class="s-row-top">
+                    <div class="s-row-info">
+                      <div class="s-row-title">
+                        <span>${esc(cl.name)}</span>
+                        <span class="tag ${isRevoked ? "tag-brick" : "tag-moss"}" data-client-status="${esc(cl.id)}">
+                          <span class="dot ${isRevoked ? "dot-brick" : "dot-moss"}"></span>
+                          <span>${isRevoked ? "已吊销" : "生效中"}</span>
+                        </span>
+                        <span class="tag mono" data-client-prefix="${esc(cl.id)}">${esc(cl.tokenPrefix)}</span>
+                      </div>
+                      <div class="client-meta-line">
+                        ${isRevoked
+                          ? `<span class="s-row-desc" style="margin:0;">${esc(cl.revokeReason || "已吊销，后续所有访问均被拒绝")} · ${esc(cl.lastUsed)}</span>`
+                          : `
+                            <span style="font-size:12px;color:var(--ink-4);">授权空间：</span>
+                            ${cl.allowedSpaceIds.map((sid) => `<span class="tag tag-accent">${esc(getSpaceName(sid))}</span>`).join("")}
+                            <span style="font-size:12px;color:var(--ink-4);">· 最近访问 ${esc(cl.lastUsed)}</span>
+                          `
+                        }
+                      </div>
+                    </div>
+                    <div class="s-row-control">
+                      ${isRevoked
+                        ? `<button type="button" class="btn btn-ghost btn-xs" data-delete-client="${esc(cl.id)}">移除记录</button>`
+                        : `
+                          <button type="button" class="btn btn-outline btn-xs" data-edit-client-spaces="${esc(cl.id)}">${isEditing ? "收起空间" : "调整授权空间"}</button>
+                          <button type="button" class="btn btn-danger-outline btn-xs" data-revoke-client="${esc(cl.id)}">立即吊销</button>
+                        `
+                      }
+                    </div>
+                  </div>
+
+                  ${!isRevoked ? `
+                    <div class="client-inline-bar">
+                      <div class="switch-pair">
+                        <button type="button" class="switch" role="switch" aria-checked="${cl.allowPropose}" data-toggle-propose="${esc(cl.id)}" aria-label="切换 ${esc(cl.name)} 允许提交外部记忆提议"></button>
+                        <span>允许提交外部记忆提议（<span class="mono">memory:propose</span>）</span>
+                        <span class="tag ${cl.allowPropose ? "tag-ochre" : ""}">${cl.allowPropose ? "需人工待确认" : "默认关闭"}</span>
+                      </div>
+                      <span style="font-size:11.5px;color:var(--ink-4);">只读范围：记忆 · 笔记 · 摘要 · 承诺</span>
+                    </div>
+                  ` : ""}
+
+                  ${isEditing ? `
+                    <div class="inline-disclosure" data-space-editor="${esc(cl.id)}">
+                      <div style="font-size:12px;color:var(--ink-3);">勾选允许「${esc(cl.name)}」读取的空间；未勾选空间默认完全不可见：</div>
+                      <div class="space-matrix">
+                        ${activeSpaces.map((sp) => {
+                          const checked = state.editingClientSpaceDraft.includes(sp.id);
+                          return `
+                            <label class="check-row ${checked ? "checked" : ""}">
+                              <input type="checkbox" data-edit-space-cb="${esc(sp.id)}" ${checked ? "checked" : ""} />
+                              <span>${esc(sp.name)}</span>
+                              <span class="check-row-sub">${checked ? "可见" : "默认拒绝"}</span>
+                            </label>
+                          `;
+                        }).join("")}
+                      </div>
+                      ${state.editingClientSpaceDraft.length === 0 ? `<div class="inline-notice brick">清空全部授权空间后保存将立即自动吊销该客户端。</div>` : ""}
+                      <div style="display:flex;justify-content:flex-end;gap:8px;">
+                        <button type="button" class="btn btn-ghost btn-xs" data-cancel-edit-spaces="1">取消</button>
+                        <button type="button" class="btn btn-primary btn-xs" data-save-client-spaces="${esc(cl.id)}">保存空间权限</button>
+                      </div>
+                    </div>
+                  ` : ""}
+                </div>
+              `;
+            }).join("");
+
+        const proposalsHtml = pendingProposals.length === 0
+          ? `<div class="s-row no-border"><div class="s-row-desc">当前没有待确认的外部记忆提议。外部工具提交的新提议会停在这里等待你逐条核准。</div></div>`
+          : pendingProposals.map((prop, idx) => `
+              <div class="s-row col-stack ${idx === pendingProposals.length - 1 ? "no-border" : ""}" data-proposal-id="${esc(prop.id)}">
+                <div class="s-row-top">
+                  <div class="s-row-info">
+                    <div class="s-row-title">
+                      <span>${esc(prop.title)}</span>
+                      <span class="tag tag-accent">${esc(getSpaceName(prop.spaceId))}</span>
+                      <span class="tag">来自 ${esc(prop.clientName)}</span>
+                      ${prop.conflictCount > 0 ? `
+                        <button type="button" class="tag tag-ochre" data-toggle-conflict="${esc(prop.id)}" aria-expanded="${prop.conflictExpanded}">
+                          <span class="dot dot-ochre"></span>
+                          <span>与现有 ${prop.conflictCount} 条记忆可能冲突</span>
+                        </button>
+                      ` : ""}
+                    </div>
+                    <div class="s-row-desc" style="margin-top:4px;color:var(--ink-2);">${esc(prop.content)}</div>
+                    <div class="proposal-quote">
+                      <span style="color:var(--ink-4);">证据摘录：</span>${esc(prop.evidenceQuote)}
+                    </div>
+                    ${prop.conflictCount > 0 && prop.conflictExpanded ? `
+                      <div class="proposal-conflict-detail">
+                        <strong>可能冲突的现有记忆：</strong>${esc(prop.conflictSummary)}
+                      </div>
+                    ` : ""}
+                  </div>
+                  <div class="s-row-control">
+                    <button type="button" class="btn btn-primary btn-xs" data-resolve-proposal="${esc(prop.id)}" data-decision="approve">批准入库</button>
+                    <button type="button" class="btn btn-outline btn-xs" data-resolve-proposal="${esc(prop.id)}" data-decision="reject">拒绝</button>
+                  </div>
+                </div>
+              </div>
+            `).join("");
+
+        const resolvedHtml = state.showResolvedProposals && resolvedProposals.length > 0
+          ? `
+            <div style="padding-top:4px;">
+              ${resolvedProposals.map((p) => `
+                <div class="s-row" style="padding:9px 0;">
+                  <div class="s-row-info">
+                    <div class="s-row-title" style="font-size:13px;font-weight:450;">
+                      <span>${esc(p.title)}</span>
+                      <span class="tag ${p.status === "approved" ? "tag-moss" : "tag-brick"}">${p.status === "approved" ? "已批准入库" : "已拒绝"}</span>
+                    </div>
+                    <div class="s-row-desc">${esc(p.clientName)} → ${esc(getSpaceName(p.spaceId))} · ${esc(p.createdAt)}</div>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          `
+          : "";
+
+        const bookSpace = state.spaces.find((s) => s.id === "sp-book");
+        const bookClients = state.mcpClients.filter((c) => c.status === "active" && c.allowedSpaceIds.includes("sp-book")).length;
+        const bookProps = state.proposals.filter((p) => p.spaceId === "sp-book" && p.status === "pending").length;
+        const bookAudits = state.auditLogs.filter((a) => a.spaceId === "sp-book").length;
+
+        return `
+          <div class="privacy-anchors" aria-label="隐私分区快捷跳转">
+            <button type="button" class="anchor-pill" data-scroll-sec="sec-rules">自动处理规则 (${state.trustCells.length})</button>
+            <button type="button" class="anchor-pill" data-scroll-sec="sec-mcp">Memory MCP (${activeClientCount})</button>
+            <button type="button" class="anchor-pill ${pendingProposals.length > 0 ? "has-alert" : ""}" data-scroll-sec="sec-proposals">提议待确认 (${pendingProposals.length})</button>
+            <button type="button" class="anchor-pill" data-scroll-sec="sec-audit">实时审计 (${state.auditLogs.length})</button>
+            <button type="button" class="anchor-pill" data-scroll-sec="sec-forget">彻底遗忘与边界</button>
+          </div>
+
+          <!-- 1. 自动处理规则（Trust Cells）+ maxFilesPerAction (1..10) -->
+          <div id="sec-rules" class="section-cap first">
+            <span class="section-cap-title">自动处理规则</span>
+            <span style="font-size:11.5px;color:var(--ink-4);">默认单次上限 1 份 · 不可逆操作始终停在待确认</span>
+          </div>
+          <p class="section-lead">调节每个空间可逆规则的批量改动边界。调高上限后若发生异常，撤回本轮改动会自动恢复保守边界。</p>
+          ${trustCellsHtml}
+
+          <!-- 2. 对外可审计 Memory MCP -->
+          <div id="sec-mcp" class="section-cap bordered">
+            <span class="section-cap-title">对外可审计 Memory MCP</span>
+            <button type="button" class="btn btn-primary btn-xs" id="openCreateMcpBtn" data-action="open-create-mcp">+ 授权外部客户端</button>
+          </div>
+          <p class="section-lead">让本机外部工具按空间最小权限读取记忆，仅限本机回环访问；个人密钥库与洁净室记录永不暴露。</p>
+          ${clientsHtml}
+
+          <!-- 3. 外部记忆提议 待确认审批队列 -->
+          <div id="sec-proposals" class="section-cap bordered">
+            <span class="section-cap-title">
+              <span>外部记忆提议 · 待确认</span>
+              ${pendingProposals.length > 0 ? `<span class="tag tag-ochre" id="pendingProposalBadge">${pendingProposals.length} 条待确认</span>` : `<span class="tag">已清空</span>`}
+            </span>
+            ${resolvedProposals.length > 0 ? `<button type="button" class="quiet-link" data-action="toggle-resolved">${state.showResolvedProposals ? "隐藏已处理" : `查看已处理 (${resolvedProposals.length})`}</button>` : ""}
+          </div>
+          <p class="section-lead">外部客户端即使开启提议权限也无法直接写入记忆，所有提议均附带证据摘录在此逐条人工确认。</p>
+          ${proposalsHtml}
+          ${resolvedHtml}
+
+          <!-- 4. 实时访问审计（memory_access_log 虚拟滚动） -->
+          <div id="sec-audit" class="section-cap bordered">
+            <span class="section-cap-title">实时访问审计（<span class="mono">memory_access_log</span>）</span>
+            <span id="auditCountLabel" style="font-size:11.5px;color:var(--ink-4);">${state.auditLogs.length} 条记录</span>
+          </div>
+          <div class="audit-privacy-note">
+            <span>查询摘要（<span class="mono">SHA-256</span>，不存明文查询词）· 绝不记录密钥或令牌明文</span>
+            <span class="mono" style="color:var(--ink-4);">127.0.0.1:4731/mcp/memory</span>
+          </div>
+          <div class="audit-toolbar">
+            <div class="audit-filters">
+              <button type="button" class="filter-pill ${state.auditFilter.status === "all" ? "active" : ""}" data-audit-status="all">全部</button>
+              <button type="button" class="filter-pill ${state.auditFilter.status === "allowed" ? "active" : ""}" data-audit-status="allowed">允许</button>
+              <button type="button" class="filter-pill ${state.auditFilter.status === "denied" ? "active" : ""}" data-audit-status="denied">已拒绝</button>
+              <select id="auditSpaceFilter" class="audit-select" aria-label="按空间筛选审计日志">
+                <option value="all" ${state.auditFilter.spaceId === "all" ? "selected" : ""}>全部空间</option>
+                ${activeSpaces.map((sp) => `<option value="${esc(sp.id)}" ${state.auditFilter.spaceId === sp.id ? "selected" : ""}>${esc(sp.name)}</option>`).join("")}
+              </select>
+              <select id="auditClientFilter" class="audit-select" aria-label="按客户端筛选审计日志">
+                <option value="all" ${state.auditFilter.clientId === "all" ? "selected" : ""}>全部客户端</option>
+                ${state.mcpClients.map((c) => `<option value="${esc(c.id)}" ${state.auditFilter.clientId === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
+              </select>
+            </div>
+            <input id="auditSearchInput" class="audit-search" type="search" value="${esc(state.auditFilter.search)}" placeholder="筛选工具或摘要…" aria-label="筛选审计日志" />
+          </div>
+          <div id="auditViewport" class="audit-viewport" aria-label="实时访问审计列表">
+            <div id="auditSpacer" class="audit-spacer"></div>
+          </div>
+
+          <!-- 5. 空间彻底遗忘与数据边界 -->
+          <div id="sec-forget" class="section-cap bordered">
+            <span class="section-cap-title">空间彻底遗忘与数据边界</span>
+            <span style="font-size:11.5px;color:var(--ink-4);">密钥库与洁净室严格隔离</span>
+          </div>
+
+          ${state.forgetReceipt ? `
+            <div class="inline-notice moss" id="forgetCascadeReceipt" style="margin-bottom:8px;">
+              <strong>零残留联动已完成：</strong>${esc(state.forgetReceipt)}
+            </div>
+          ` : ""}
+
+          ${bookSpace && !bookSpace.forgotten ? `
+            <div class="s-row">
+              <div class="s-row-info">
+                <div class="s-row-title" style="color:var(--brick);">彻底遗忘「书稿写作」</div>
+                <div class="s-row-desc">将物理销毁该空间全部记忆，并联动移除 ${bookClients} 个外部客户端的该空间权限（空权限客户端自动吊销）、清除 ${bookProps} 条待确认提议及 ${bookAudits} 条审计索引。</div>
+              </div>
+              <div class="s-row-control">
+                <button type="button" class="btn btn-danger-outline btn-xs" id="forgetBookSpaceBtn" data-forget-space="sp-book">彻底遗忘「书稿写作」</button>
+              </div>
+            </div>
+          ` : `
+            <div class="s-row">
+              <div class="s-row-info">
+                <div class="s-row-title">「书稿写作」已完成彻底遗忘</div>
+                <div class="s-row-desc">所有外部客户端授权、待确认提议与访问审计索引均已清零，无任何残留引用。</div>
+              </div>
+              <div class="s-row-control">
+                <button type="button" class="btn btn-outline btn-xs" data-proto-action="reset">恢复演示空间</button>
+              </div>
+            </div>
+          `}
+
+          <div class="s-row">
+            <div class="s-row-info">
+              <div class="s-row-title">本机密钥库（${state.vault.length} 项）</div>
+              <div class="s-row-desc">仅保存在本机安全存储中，对外 Memory MCP 协议层完全不可见。</div>
+            </div>
+            <div class="s-row-control">
+              <span class="tag">默认隔离</span>
+            </div>
+          </div>
+
+          <div class="s-row no-border">
+            <div class="s-row-info">
+              <div class="s-row-title">应急清理误贴敏感文本</div>
+              <div class="s-row-desc">若曾误将密钥或私密原文粘贴至历史对话，可在此按指纹批量脱敏本地记录。</div>
+            </div>
+            <div class="s-row-control">
+              <button type="button" class="btn btn-outline btn-xs" data-action="open-cleanup">打开清理</button>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderGeneralTab() {
+        const g = state.general;
+        return `
+          <div class="section-cap first"><span class="section-cap-title">外观与交互</span></div>
+          <div class="s-row">
+            <div class="s-row-info">
+              <div class="s-row-title">主题外观</div>
+              <div class="s-row-desc">纯白浅色画布或纯中性黑曜深色画布</div>
+            </div>
+            <div class="s-row-control">
+              <div class="seg" role="radiogroup" aria-label="主题外观">
+                <button type="button" class="seg-btn ${state.theme === "light" ? "active" : ""}" data-set-theme="light">浅色</button>
+                <button type="button" class="seg-btn ${state.theme === "dark" ? "active" : ""}" data-set-theme="dark">深色</button>
+              </div>
+            </div>
+          </div>
+          <div class="s-row">
+            <div class="s-row-info">
+              <div class="s-row-title">界面语言</div>
+              <div class="s-row-desc">保持平实、自然的系统表达</div>
+            </div>
+            <div class="s-row-control">
+              <select class="select" style="width:128px;height:30px;font-size:12.5px;" data-gen-lang="1" aria-label="界面语言">
+                <option value="简体中文" ${g.language === "简体中文" ? "selected" : ""}>简体中文</option>
+                <option value="English" ${g.language === "English" ? "selected" : ""}>English</option>
+              </select>
+            </div>
+          </div>
+          <div class="s-row">
+            <div class="s-row-info">
+              <div class="s-row-title">水瓷微声提示</div>
+              <div class="s-row-desc">仅在已完成落定或等待确认边界时播放极轻声效</div>
+            </div>
+            <div class="s-row-control">
+              <button type="button" class="switch" role="switch" aria-checked="${g.soundCue}" data-gen-toggle="soundCue" aria-label="切换微声提示"></button>
+            </div>
+          </div>
+          <div class="s-row no-border">
+            <div class="s-row-info">
+              <div class="s-row-title">渲染流畅度</div>
+              <div class="s-row-desc">标准模式保留柔和过渡；轻量模式减少模糊开销</div>
+            </div>
+            <div class="s-row-control">
+              <div class="seg" role="radiogroup" aria-label="渲染流畅度">
+                <button type="button" class="seg-btn ${g.perfMode === "standard" ? "active" : ""}" data-gen-perf="standard">标准</button>
+                <button type="button" class="seg-btn ${g.perfMode === "light" ? "active" : ""}" data-gen-perf="light">轻量</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderModelsTab() {
+        const ms = state.modelsSummary;
+        return `
+          <div class="section-cap first"><span class="section-cap-title">已连接的模型路由</span></div>
+          <div class="s-row">
+            <div class="s-row-info">
+              <div class="s-row-title">
+                <span class="dot dot-moss"></span>
+                <span class="mono">${esc(ms.endpoint)}</span>
+                <span class="tag tag-outline">默认 ${esc(ms.defaultModel)}</span>
+              </div>
+              <div class="s-row-desc">已启用 ${ms.enabled.length} 个模型：${esc(ms.enabled.join(" · "))}</div>
+            </div>
+            <div class="s-row-control">
+              <span class="tag tag-moss">已完成连接</span>
+            </div>
+          </div>
+          <div class="s-row no-border">
+            <div class="s-row-info">
+              <div class="s-row-title">思考深度与切换</div>
+              <div class="s-row-desc">模型路由与思考深度支持在对话输入框按轮次实时切换，本机密钥仅存于密钥库。</div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderConnectionsTab() {
+        const cs = state.connectionsSummary;
+        return `
+          <div class="section-cap first"><span class="section-cap-title">已连接账号与本地工具</span></div>
+          ${cs.accounts.map((acc, i) => `
+            <div class="s-row ${i === cs.accounts.length - 1 ? "no-border" : ""}">
+              <div class="s-row-info">
+                <div class="s-row-title">
+                  <span>${esc(acc.title)}</span>
+                  <span class="dot dot-moss"></span>
+                  <span style="font-size:12px;color:var(--ink-3);font-weight:400;">${esc(acc.status)}</span>
+                </div>
+                <div class="s-row-desc">${esc(acc.detail)}</div>
+              </div>
+            </div>
+          `).join("")}
+
+          <div class="section-cap bordered"><span class="section-cap-title">已配对设备</span></div>
+          ${cs.devices.map((dev, i) => `
+            <div class="s-row ${i === cs.devices.length - 1 ? "no-border" : ""}">
+              <div class="s-row-info">
+                <div class="s-row-title">
+                  <span>${esc(dev.title)}</span>
+                  ${dev.isCurrent ? '<span class="tag tag-outline">本机</span>' : '<span class="tag">已配对</span>'}
+                </div>
+                <div class="s-row-desc">${esc(dev.detail)}</div>
+              </div>
+            </div>
+          `).join("")}
+
+          <div class="section-cap bordered"><span class="section-cap-title">对外 Memory MCP 权限</span></div>
+          <div class="s-row no-border">
+            <div class="s-row-info">
+              <div class="s-row-title">外部 AI 客户端访问本地记忆</div>
+              <div class="s-row-desc">按空间默认拒绝、一次性令牌颁发、提议待确认与实时访问审计统一收纳在「隐私与权限」中管理。</div>
+            </div>
+            <div class="s-row-control">
+              <button type="button" class="btn btn-outline btn-xs" data-tab="privacy">前往隐私与权限</button>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderBackupTab() {
+        const b = state.backup;
+        return `
+          <div class="section-cap first"><span class="section-cap-title">本机存储</span></div>
+          <div class="s-row">
+            <div class="s-row-info">
+              <div class="s-row-title">数据目录</div>
+              <div class="s-row-desc mono">~/Library/Application Support/Silan/vault</div>
+            </div>
+            <div class="s-row-control">
+              <button type="button" class="btn btn-outline btn-xs" data-action="copy-path">复制路径</button>
+            </div>
+          </div>
+          <div class="s-row">
+            <div class="s-row-info">
+              <div class="s-row-title">自动本地快照</div>
+              <div class="s-row-desc">${esc(b.lastBackup)}</div>
+            </div>
+            <div class="s-row-control">
+              <select class="select" style="width:118px;height:30px;font-size:12.5px;" data-backup-freq="1" aria-label="自动快照频率">
+                <option value="daily" ${b.autoSnap === "daily" ? "selected" : ""}>每天一次</option>
+                <option value="weekly" ${b.autoSnap === "weekly" ? "selected" : ""}>每周一次</option>
+                <option value="off" ${b.autoSnap === "off" ? "selected" : ""}>手动备份</option>
+              </select>
+            </div>
+          </div>
+          <div class="s-row no-border">
+            <div class="s-row-info">
+              <div class="s-row-title">导出加密备份包</div>
+              <div class="s-row-desc">包含全部动态笔记、记忆与空间结构，不含明文 API 密钥或外部客户端令牌。</div>
+            </div>
+            <div class="s-row-control">
+              <button type="button" class="btn btn-primary btn-xs" data-action="run-backup">立即导出</button>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderShortcutsTab() {
+        const rows = [
+          ["随处呼出 Silan", ["⌥", "Space"]],
+          ["新建对话", ["⌘", "N"]],
+          ["全域搜索与瞬切", ["⌘", "K"]],
+          ["展开 / 收起右侧工作面", ["⌘", "."]],
+          ["打开设置", ["⌘", ","]],
+          ["停止当前生成", ["Esc"]]
+        ];
+        return `
+          <div class="section-cap first"><span class="section-cap-title">键盘快捷键</span></div>
+          ${rows.map(([label, keys], i) => `
+            <div class="s-row ${i === rows.length - 1 ? "no-border" : ""}">
+              <div class="s-row-info"><div class="s-row-title">${label}</div></div>
+              <div class="s-row-control">
+                <span class="kbd-group">${keys.map((k) => `<kbd class="keycap">${k}</kbd>`).join("")}</span>
+              </div>
+            </div>
+          `).join("")}
+        `;
+      }
+
+      function renderPane() {
+        const tabMeta = TABS.find((t) => t.id === state.tab) || TABS[3];
+        document.getElementById("paneTitle").textContent = tabMeta.label;
+        document.getElementById("paneHeaderExtra").innerHTML = "";
+
+        const body = document.getElementById("paneBody");
+        if (state.tab === "privacy") body.innerHTML = renderPrivacyTab();
+        else if (state.tab === "general") body.innerHTML = renderGeneralTab();
+        else if (state.tab === "models") body.innerHTML = renderModelsTab();
+        else if (state.tab === "connections") body.innerHTML = renderConnectionsTab();
+        else if (state.tab === "backup") body.innerHTML = renderBackupTab();
+        else if (state.tab === "shortcuts") body.innerHTML = renderShortcutsTab();
+
+        if (state.tab === "privacy") {
+          const vp = document.getElementById("auditViewport");
+          if (vp) {
+            vp.scrollTop = state.auditScrollTop;
+            vp.addEventListener("scroll", () => {
+              renderVirtualAuditRows();
+            }, { passive: true });
+            renderVirtualAuditRows();
+          }
+        }
+      }
+
+      function closeNestedModal() {
+        // Explicitly wipe any one-time plaintext token from state on close
+        if (state.nestedModal && state.nestedModal.plaintextToken) {
+          state.nestedModal.plaintextToken = null;
+        }
+        state.nestedModal = null;
+        renderNestedModal();
+      }
+
+      function renderNestedModal() {
+        const bd = document.getElementById("nestedBackdrop");
+        const card = document.getElementById("nestedCard");
+        const nm = state.nestedModal;
+        if (!nm) {
+          bd.classList.remove("open");
+          card.innerHTML = "";
+          return;
+        }
+        bd.classList.add("open");
+
+        if (nm.kind === "create-mcp") {
+          const activeSpaces = getActiveSpaces();
+          const canCreate = nm.name.trim().length > 0 && nm.selectedSpaces.length > 0 && nm.readScopes.length > 0;
+          card.innerHTML = `
+            <h3 id="nestedTitle" class="nested-title">授权外部 Memory MCP 客户端</h3>
+            <p class="nested-desc">为本机外部工具颁发独立令牌。采用按空间默认拒绝策略，可随时在线调整空间或一键吊销。</p>
+
+            <div class="field-group">
+              <div class="field-label-row">
+                <label class="field-label" for="mcpClientNameInput">客户端名称</label>
+                <span class="field-hint">仅用于标识与审计记录</span>
+              </div>
+              <input id="mcpClientNameInput" class="input" type="text" value="${esc(nm.name)}" placeholder="例如：Claude Desktop、Cursor、外部写作助手" autocomplete="off" />
+            </div>
+
+            <div class="field-group">
+              <div class="field-label-row">
+                <span class="field-label">授权访问的空间（默认全部拒绝）</span>
+                <span class="field-hint">已选 ${nm.selectedSpaces.length} / ${activeSpaces.length}</span>
+              </div>
+              <div class="space-matrix">
+                ${activeSpaces.map((sp) => {
+                  const checked = nm.selectedSpaces.includes(sp.id);
+                  return `
+                    <label class="check-row ${checked ? "checked" : ""}">
+                      <input type="checkbox" data-create-space-cb="${esc(sp.id)}" ${checked ? "checked" : ""} />
+                      <span>${esc(sp.name)}</span>
+                      <span class="check-row-sub">${checked ? "允许读取" : "不可见"}</span>
+                    </label>
+                  `;
+                }).join("")}
+              </div>
+              <div class="inline-notice" style="margin-top:2px;">
+                未勾选的空间默认完全不可见，绝不暴露个人密钥库与洁净室记录。
+              </div>
+            </div>
+
+            <div class="field-group">
+              <div class="field-label-row">
+                <span class="field-label">只读权限范围</span>
+                <span class="field-hint">默认全选 4 项只读能力</span>
+              </div>
+              <div class="space-matrix">
+                ${READ_SCOPES.map((sc) => {
+                  const checked = nm.readScopes.includes(sc.id);
+                  return `
+                    <label class="check-row ${checked ? "checked" : ""}">
+                      <input type="checkbox" data-create-scope-cb="${esc(sc.id)}" ${checked ? "checked" : ""} />
+                      <span>${esc(sc.label)}</span>
+                    </label>
+                  `;
+                }).join("")}
+              </div>
+            </div>
+
+            <div class="s-row no-border" style="padding:8px 0 2px;border-top:1px solid var(--line-subtle);">
+              <div class="s-row-info">
+                <div class="s-row-title" style="font-size:13px;">允许提交外部记忆提议（<span class="mono">memory:propose</span>）</div>
+                <div class="s-row-desc">默认关闭。外部提议绝不直接改写记忆，始终进入「待确认」队列等待你批准。</div>
+              </div>
+              <div class="s-row-control">
+                <button type="button" class="switch" id="createProposeSwitch" role="switch" aria-checked="${nm.allowPropose}" data-create-toggle-propose="1" aria-label="允许提交外部记忆提议"></button>
+              </div>
+            </div>
+
+            <div class="nested-foot">
+              <button type="button" class="btn btn-ghost" data-close-nested="1">取消</button>
+              <button type="button" class="btn btn-primary" id="createMcpSubmitBtn" data-submit-create-mcp="1" ${canCreate ? "" : "disabled"}>创建授权</button>
+            </div>
+          `;
+          return;
+        }
+
+        if (nm.kind === "reveal-token") {
+          const snippet = nm.snippetTab === "stdio"
+            ? buildStdioSnippet(nm.plaintextToken)
+            : buildHttpSnippet(nm.plaintextToken);
+          card.innerHTML = `
+            <h3 id="nestedTitle" class="nested-title">已创建「${esc(nm.clientName)}」授权令牌</h3>
+            <div class="inline-notice ochre" id="oneTimeRevealWarning">
+              <strong>此令牌仅在此刻展示一次，关闭弹窗后永不再显示明文。</strong>若遗失令牌，请吊销此客户端并重新创建。
+            </div>
+
+            <div class="field-group">
+              <span class="field-label">一次性 Bearer 令牌</span>
+              <div class="secret-box">
+                <span id="oneTimeSecretToken" class="secret-token-text">${esc(nm.plaintextToken)}</span>
+                <button type="button" class="btn btn-outline btn-xs" id="copySecretTokenBtn" data-copy-token="1">复制令牌</button>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <div class="snippet-tabs">
+                <div class="seg" role="tablist" aria-label="客户端接入方式">
+                  <button type="button" class="seg-btn ${nm.snippetTab === "http" ? "active" : ""}" data-snippet-tab="http" role="tab" aria-selected="${nm.snippetTab === "http"}">Streamable HTTP</button>
+                  <button type="button" class="seg-btn ${nm.snippetTab === "stdio" ? "active" : ""}" data-snippet-tab="stdio" role="tab" aria-selected="${nm.snippetTab === "stdio"}">stdio 桥接</button>
+                </div>
+                <button type="button" class="btn btn-outline btn-xs" id="copySnippetBtn" data-copy-snippet="1">复制配置片段</button>
+              </div>
+              <pre id="mcpConfigSnippet" class="snippet-pre">${esc(snippet)}</pre>
+            </div>
+
+            <div class="nested-foot">
+              <button type="button" class="btn btn-primary" id="closeRevealTokenBtn" data-close-nested="1">我已妥善保存并关闭</button>
+            </div>
+          `;
+          return;
+        }
+
+        if (nm.kind === "confirm-revoke") {
+          card.innerHTML = `
+            <h3 id="nestedTitle" class="nested-title" style="color:var(--brick);">${esc(nm.title)}</h3>
+            <p class="nested-desc">${esc(nm.desc)}</p>
+            <div class="nested-foot">
+              <button type="button" class="btn btn-ghost" data-close-nested="1">取消</button>
+              <button type="button" class="btn btn-danger" id="confirmRevokeBtn" data-confirm-revoke="1">${esc(nm.confirmLabel)}</button>
+            </div>
+          `;
+          return;
+        }
+
+        if (nm.kind === "forget-space") {
+          const sp = state.spaces.find((s) => s.id === nm.spaceId);
+          const spName = sp ? sp.name : "";
+          const affectedClients = state.mcpClients.filter((c) => c.status === "active" && c.allowedSpaceIds.includes(nm.spaceId));
+          const autoRevokedClients = affectedClients.filter((c) => c.allowedSpaceIds.length === 1);
+          const trimmedClients = affectedClients.filter((c) => c.allowedSpaceIds.length > 1);
+          const pendingProps = state.proposals.filter((p) => p.spaceId === nm.spaceId && p.status === "pending").length;
+          const auditCount = state.auditLogs.filter((a) => a.spaceId === nm.spaceId).length;
+
+          card.innerHTML = `
+            <h3 id="nestedTitle" class="nested-title" style="color:var(--brick);">彻底遗忘「${esc(spName)}」</h3>
+            <p class="nested-desc">将物理销毁该空间的本地记忆与索引，并立即执行以下零残留联动：</p>
+            <ul class="cascade-list">
+              ${trimmedClients.length > 0 ? `<li>从 <strong>${esc(trimmedClients.map((c) => c.name).join("、"))}</strong> 中移除「${esc(spName)}」权限（保留其余空间）；</li>` : ""}
+              ${autoRevokedClients.length > 0 ? `<li><strong>${esc(autoRevokedClients.map((c) => c.name).join("、"))}</strong> 因剩余授权空间为空，将<strong>自动吊销</strong>；</li>` : ""}
+              <li>清除该空间下 <strong>${pendingProps}</strong> 条待确认外部提议与自动处理规则；</li>
+              <li>清除 <strong>${auditCount}</strong> 条关联的访问审计索引，确保零残留。</li>
+            </ul>
+            <label class="check-row ${nm.acked ? "checked" : ""}" style="margin-top:2px;">
+              <input type="checkbox" id="forgetSpaceAckCb" data-forget-ack="1" ${nm.acked ? "checked" : ""} />
+              <span>我确认彻底遗忘「${esc(spName)}」，且知晓操作不可恢复</span>
+            </label>
+            <div class="nested-foot">
+              <button type="button" class="btn btn-ghost" data-close-nested="1">取消</button>
+              <button type="button" class="btn btn-danger" id="confirmForgetSpaceBtn" data-confirm-forget-space="${esc(nm.spaceId)}" ${nm.acked ? "" : "disabled"}>确认彻底遗忘</button>
+            </div>
+          `;
+          return;
+        }
+
+        if (nm.kind === "cleanup") {
+          const val = nm.text || "";
+          const hits = val.trim().length >= 6 ? { turns: Math.min(8, Math.max(2, Math.floor(val.trim().length / 4))), notes: 1 } : null;
+          card.innerHTML = `
+            <h3 id="nestedTitle" class="nested-title">应急清理误贴敏感文本</h3>
+            <p class="nested-desc">粘贴需要清理的密钥或敏感片段，Silan 仅在内存中匹配并替换为脱敏占位，不会记录本次输入。</p>
+            <div class="field-group">
+              <label class="field-label" for="cleanupSecretInput">待清理原文（掩码显示）</label>
+              <input id="cleanupSecretInput" class="input mono" type="password" value="${esc(val)}" placeholder="粘贴误发过的密钥或私密串…" autocomplete="off" />
+            </div>
+            <div style="font-size:12.5px;color:${hits ? "var(--ink)" : "var(--ink-4)"};">
+              ${hits ? `预计脱敏命中：<strong>${hits.turns}</strong> 条历史对话记录、<strong>${hits.notes}</strong> 篇动态笔记` : "输入至少 6 位字符以预览本机命中范围"}
+            </div>
+            <div class="nested-foot">
+              <button type="button" class="btn btn-ghost" data-close-nested="1">取消</button>
+              <button type="button" class="btn btn-primary" data-confirm-cleanup="1" ${hits ? "" : "disabled"}>执行本地脱敏</button>
+            </div>
+          `;
+        }
+      }
+
+      function executeForgetSpaceCascade(spaceId) {
+        const sp = state.spaces.find((s) => s.id === spaceId);
+        if (!sp || sp.forgotten) return;
+
+        sp.forgotten = true;
+        let removedFromClients = 0;
+        let autoRevokedNames = [];
+
+        state.mcpClients.forEach((cl) => {
+          if (cl.allowedSpaceIds.includes(spaceId)) {
+            removedFromClients += 1;
+            cl.allowedSpaceIds = cl.allowedSpaceIds.filter((id) => id !== spaceId);
+            if (cl.status === "active" && cl.allowedSpaceIds.length === 0) {
+              cl.status = "revoked";
+              cl.allowPropose = false;
+              cl.lastUsed = `${nowTimeStr()} 自动吊销`;
+              cl.revokeReason = `「${sp.name}」彻底遗忘后空权限自动吊销`;
+              autoRevokedNames.push(cl.name);
+            }
+          }
+        });
+
+        const beforeProps = state.proposals.length;
+        state.proposals = state.proposals.filter((p) => p.spaceId !== spaceId);
+        const removedProps = beforeProps - state.proposals.length;
+
+        const beforeAudits = state.auditLogs.length;
+        state.auditLogs = state.auditLogs.filter((a) => a.spaceId !== spaceId);
+        const removedAudits = beforeAudits - state.auditLogs.length;
+
+        state.trustCells = state.trustCells.filter((c) => c.spaceId !== spaceId);
+
+        if (state.auditFilter.spaceId === spaceId) state.auditFilter.spaceId = "all";
+        if (state.editingClientSpacesId) {
+          state.editingClientSpaceDraft = state.editingClientSpaceDraft.filter((id) => id !== spaceId);
+        }
+
+        const autoRevokeText = autoRevokedNames.length > 0
+          ? `自动吊销 ${autoRevokedNames.length} 个空权限客户端（${autoRevokedNames.join("、")}）`
+          : "无空权限客户端需吊销";
+        state.forgetReceipt = `已彻底遗忘「${sp.name}」：已从 ${removedFromClients} 个客户端移除该空间权限，${autoRevokeText}，清除 ${removedProps} 条外部提议与 ${removedAudits} 条审计索引，零残留。`;
+        closeNestedModal();
+        render();
+        showToast(`已完成「${sp.name}」彻底遗忘与零残留联动`);
+      }
+
+      function render() {
+        renderBackgroundWorkspace();
+        renderNav();
+        renderPane();
+        renderNestedModal();
+      }
+
+      // ── Event Delegation ──
+      document.addEventListener("click", (e) => {
+        const target = e.target.closest("button");
+        if (!target) return;
+
+        // Inspect Bar Controls
+        if (target.hasAttribute("data-theme")) {
+          setTheme(target.getAttribute("data-theme"));
+          return;
+        }
+        if (target.hasAttribute("data-set-theme")) {
+          setTheme(target.getAttribute("data-set-theme"));
+          return;
+        }
+        if (target.hasAttribute("data-vp")) {
+          setViewportMode(target.getAttribute("data-vp"));
+          return;
+        }
+        if (target.id === "protoToggleModalBtn") {
+          setModalOpen(!state.modalOpen);
+          return;
+        }
+        if (target.id === "openSettingsSidebarBtn" || target.id === "openSettingsTopBtn") {
+          setModalOpen(true);
+          return;
+        }
+        if (target.hasAttribute("data-close-settings")) {
+          setModalOpen(false);
+          return;
+        }
+        if (target.getAttribute("data-proto-action") === "reset") {
+          const prevTheme = state.theme;
+          const prevVp = state.vp;
+          state = createInitialState();
+          state.theme = prevTheme;
+          state.vp = prevVp;
+          render();
+          showToast("已重置隐私与 Memory MCP 演示状态");
+          return;
+        }
+        if (target.getAttribute("data-proto-action") === "quick-create") {
+          setModalOpen(true);
+          state.tab = "privacy";
+          state.nestedModal = {
+            kind: "create-mcp",
+            name: "",
+            selectedSpaces: [],
+            readScopes: READ_SCOPES.map((s) => s.id),
+            allowPropose: false
+          };
+          render();
+          return;
+        }
+
+        // Strict 6-Tab Navigation
+        if (target.hasAttribute("data-tab")) {
+          state.tab = target.getAttribute("data-tab");
+          render();
+          return;
+        }
+
+        // Privacy Section Quick Anchors
+        if (target.hasAttribute("data-scroll-sec")) {
+          const secEl = document.getElementById(target.getAttribute("data-scroll-sec"));
+          if (secEl) secEl.scrollIntoView({ behavior: "smooth", block: "start" });
+          return;
+        }
+
+        // 1. Trust Cell Envelope (maxFilesPerAction 1..10)
+        if (target.hasAttribute("data-cell-step")) {
+          const id = target.getAttribute("data-cell-step");
+          const delta = Number(target.getAttribute("data-delta"));
+          const cell = state.trustCells.find((c) => c.id === id);
+          if (cell) {
+            cell.draftMaxFiles = Math.min(10, Math.max(1, cell.draftMaxFiles + delta));
+            renderPane();
+          }
+          return;
+        }
+        if (target.hasAttribute("data-save-cell-envelope")) {
+          const id = target.getAttribute("data-save-cell-envelope");
+          const cell = state.trustCells.find((c) => c.id === id);
+          if (cell) {
+            const widened = cell.draftMaxFiles > cell.savedMaxFiles;
+            cell.savedMaxFiles = cell.draftMaxFiles;
+            cell.lastSavedNote = widened
+              ? `已保存单次上限 ${cell.savedMaxFiles} 份（已记录包络放宽；若后续撤回改动将自动降回保守上限）。`
+              : `已保存单次上限 ${cell.savedMaxFiles} 份。`;
+            renderPane();
+            showToast(`已更新「${cell.title}」单次文件上限为 ${cell.savedMaxFiles} 份`);
+          }
+          return;
+        }
+        if (target.hasAttribute("data-freeze-cell")) {
+          const id = target.getAttribute("data-freeze-cell");
+          const cell = state.trustCells.find((c) => c.id === id);
+          if (cell) {
+            cell.frozen = !cell.frozen;
+            renderPane();
+            showToast(cell.frozen ? `已冻结「${cell.title}」` : `已恢复「${cell.title}」`);
+          }
+          return;
+        }
+        if (target.hasAttribute("data-revoke-cell")) {
+          const id = target.getAttribute("data-revoke-cell");
+          const cell = state.trustCells.find((c) => c.id === id);
+          if (cell) {
+            state.nestedModal = {
+              kind: "confirm-revoke",
+              title: `撤销规则「${cell.title}」？`,
+              desc: "撤销后该空间的同类本地改动将重新逐次进入「待确认」。",
+              confirmLabel: "确认撤销",
+              onConfirm: () => {
+                state.trustCells = state.trustCells.filter((c) => c.id !== id);
+                showToast(`已撤销「${cell.title}」`);
+              }
+            };
+            renderNestedModal();
+          }
+          return;
+        }
+
+        // 2. External Memory MCP Client Actions
+        const action = target.getAttribute("data-action");
+        if (action === "open-create-mcp") {
+          state.nestedModal = {
+            kind: "create-mcp",
+            name: "",
+            selectedSpaces: [],
+            readScopes: READ_SCOPES.map((s) => s.id),
+            allowPropose: false
+          };
+          renderNestedModal();
+          return;
+        }
+        if (target.hasAttribute("data-create-toggle-propose") && state.nestedModal?.kind === "create-mcp") {
+          state.nestedModal.allowPropose = !state.nestedModal.allowPropose;
+          renderNestedModal();
+          return;
+        }
+        if (target.hasAttribute("data-submit-create-mcp") && state.nestedModal?.kind === "create-mcp") {
+          const nm = state.nestedModal;
+          const cleanName = nm.name.trim();
+          if (!cleanName || nm.selectedSpaces.length === 0 || nm.readScopes.length === 0) return;
+          const { token, tokenPrefix } = mintOneTimeToken();
+          const newId = `mcp-client-${Date.now()}`;
+          const scopes = nm.allowPropose ? [...nm.readScopes, "memory:propose"] : [...nm.readScopes];
+          state.mcpClients.unshift({
+            id: newId,
+            name: cleanName,
+            status: "active",
+            tokenPrefix,
+            allowedSpaceIds: [...nm.selectedSpaces],
+            scopes,
+            allowPropose: nm.allowPropose,
+            lastUsed: "刚刚创建",
+            revokeReason: ""
+          });
+          // Store plaintext token ONLY inside ephemeral reveal modal state; NEVER on client object
+          state.nestedModal = {
+            kind: "reveal-token",
+            clientId: newId,
+            clientName: cleanName,
+            plaintextToken: token,
+            snippetTab: "http"
+          };
+          render();
+          showToast(`已授权「${cleanName}」，请立即保存一次性令牌`);
+          return;
+        }
+        if (target.hasAttribute("data-snippet-tab") && state.nestedModal?.kind === "reveal-token") {
+          state.nestedModal.snippetTab = target.getAttribute("data-snippet-tab");
+          renderNestedModal();
+          return;
+        }
+        if (target.hasAttribute("data-copy-token") && state.nestedModal?.kind === "reveal-token") {
+          copyToClipboard(state.nestedModal.plaintextToken, "一次性 Bearer 令牌");
+          return;
+        }
+        if (target.hasAttribute("data-copy-snippet") && state.nestedModal?.kind === "reveal-token") {
+          const nm = state.nestedModal;
+          const text = nm.snippetTab === "stdio"
+            ? buildStdioSnippet(nm.plaintextToken)
+            : buildHttpSnippet(nm.plaintextToken);
+          copyToClipboard(text, nm.snippetTab === "stdio" ? " stdio 桥接配置" : " Streamable HTTP 配置");
+          return;
+        }
+
+        if (target.hasAttribute("data-toggle-propose")) {
+          const id = target.getAttribute("data-toggle-propose");
+          const cl = state.mcpClients.find((c) => c.id === id && c.status === "active");
+          if (cl) {
+            cl.allowPropose = !cl.allowPropose;
+            if (cl.allowPropose && !cl.scopes.includes("memory:propose")) cl.scopes.push("memory:propose");
+            if (!cl.allowPropose) cl.scopes = cl.scopes.filter((s) => s !== "memory:propose");
+            renderPane();
+            showToast(cl.allowPropose
+              ? `已允许「${cl.name}」提交外部记忆提议（需人工待确认）`
+              : `已关闭「${cl.name}」的外部记忆提议权限`);
+          }
+          return;
+        }
+        if (target.hasAttribute("data-edit-client-spaces")) {
+          const id = target.getAttribute("data-edit-client-spaces");
+          if (state.editingClientSpacesId === id) {
+            state.editingClientSpacesId = null;
+            state.editingClientSpaceDraft = [];
+          } else {
+            const cl = state.mcpClients.find((c) => c.id === id);
+            if (cl) {
+              state.editingClientSpacesId = id;
+              state.editingClientSpaceDraft = [...cl.allowedSpaceIds];
+            }
+          }
+          renderPane();
+          return;
+        }
+        if (target.hasAttribute("data-cancel-edit-spaces")) {
+          state.editingClientSpacesId = null;
+          state.editingClientSpaceDraft = [];
+          renderPane();
+          return;
+        }
+        if (target.hasAttribute("data-save-client-spaces")) {
+          const id = target.getAttribute("data-save-client-spaces");
+          const cl = state.mcpClients.find((c) => c.id === id);
+          if (cl) {
+            cl.allowedSpaceIds = [...state.editingClientSpaceDraft];
+            state.editingClientSpacesId = null;
+            state.editingClientSpaceDraft = [];
+            if (cl.allowedSpaceIds.length === 0) {
+              cl.status = "revoked";
+              cl.allowPropose = false;
+              cl.lastUsed = `${nowTimeStr()} 自动吊销`;
+              cl.revokeReason = "已清空全部授权空间";
+              showToast(`「${cl.name}」已无授权空间，已自动吊销`);
+            } else {
+              showToast(`已更新「${cl.name}」的授权空间（${cl.allowedSpaceIds.length} 个）`);
+            }
+            renderPane();
+          }
+          return;
+        }
+        if (target.hasAttribute("data-revoke-client")) {
+          const id = target.getAttribute("data-revoke-client");
+          const cl = state.mcpClients.find((c) => c.id === id);
+          if (cl) {
+            state.nestedModal = {
+              kind: "confirm-revoke",
+              title: `立即吊销「${cl.name}」？`,
+              desc: `吊销后令牌 ${cl.tokenPrefix} 将立即失效，该客户端发起的所有后续读取与提议请求都会被实时拒绝。`,
+              confirmLabel: "确认吊销",
+              onConfirm: () => {
+                cl.status = "revoked";
+                cl.allowPropose = false;
+                cl.allowedSpaceIds = [];
+                cl.lastUsed = `${nowTimeStr()} 已吊销`;
+                cl.revokeReason = "人工立即吊销";
+                if (state.editingClientSpacesId === id) state.editingClientSpacesId = null;
+                state.auditLogs.unshift({
+                  id: Date.now(),
+                  time: nowTimeStr(),
+                  clientId: cl.id,
+                  clientName: cl.name,
+                  toolName: "memory_search",
+                  spaceId: getActiveSpaces()[0]?.id || "sp-book",
+                  resultCount: 0,
+                  responseBytes: 118,
+                  latencyMs: 2,
+                  allowed: false,
+                  reason: "客户端已吊销（拦截）",
+                  queryDigestSha256: hexHash(Date.now() % 10000)
+                });
+                showToast(`已立即吊销「${cl.name}」`);
+              }
+            };
+            renderNestedModal();
+          }
+          return;
+        }
+        if (target.hasAttribute("data-delete-client")) {
+          const id = target.getAttribute("data-delete-client");
+          const cl = state.mcpClients.find((c) => c.id === id);
+          if (cl) {
+            state.mcpClients = state.mcpClients.filter((c) => c.id !== id);
+            renderPane();
+            showToast(`已移除已吊销客户端「${cl.name}」记录`);
+          }
+          return;
+        }
+
+        // 3. External Proposal Queue Approve / Reject
+        if (target.hasAttribute("data-toggle-conflict")) {
+          const id = target.getAttribute("data-toggle-conflict");
+          const prop = state.proposals.find((p) => p.id === id);
+          if (prop) {
+            prop.conflictExpanded = !prop.conflictExpanded;
+            renderPane();
+          }
+          return;
+        }
+        if (target.hasAttribute("data-resolve-proposal")) {
+          const id = target.getAttribute("data-resolve-proposal");
+          const decision = target.getAttribute("data-decision");
+          const prop = state.proposals.find((p) => p.id === id);
+          if (prop && prop.status === "pending") {
+            prop.status = decision === "approve" ? "approved" : "rejected";
+            state.auditLogs.unshift({
+              id: Date.now(),
+              time: nowTimeStr(),
+              clientId: prop.clientId,
+              clientName: prop.clientName,
+              toolName: "memory_propose",
+              spaceId: prop.spaceId,
+              resultCount: decision === "approve" ? 1 : 0,
+              responseBytes: decision === "approve" ? 540 : 124,
+              latencyMs: 9,
+              allowed: decision === "approve",
+              reason: decision === "approve" ? "人工批准入库" : "人工已拒绝",
+              queryDigestSha256: hexHash(prop.title.length * 31 + Date.now() % 991)
+            });
+            render();
+            showToast(decision === "approve" ? `已批准入库：「${prop.title}」` : `已拒绝外部提议：「${prop.title}」`);
+          }
+          return;
+        }
+        if (action === "toggle-resolved") {
+          state.showResolvedProposals = !state.showResolvedProposals;
+          renderPane();
+          return;
+        }
+
+        // 4. Audit Status Filter Pills
+        if (target.hasAttribute("data-audit-status")) {
+          state.auditFilter.status = target.getAttribute("data-audit-status");
+          state.auditScrollTop = 0;
+          renderPane();
+          return;
+        }
+
+        // 5. Forget Space Cascade & Cleanup
+        if (target.hasAttribute("data-forget-space")) {
+          const spId = target.getAttribute("data-forget-space");
+          state.nestedModal = { kind: "forget-space", spaceId: spId, acked: false };
+          renderNestedModal();
+          return;
+        }
+        if (target.hasAttribute("data-confirm-forget-space")) {
+          executeForgetSpaceCascade(target.getAttribute("data-confirm-forget-space"));
+          return;
+        }
+        if (action === "open-cleanup") {
+          state.nestedModal = { kind: "cleanup", text: "" };
+          renderNestedModal();
+          return;
+        }
+
+        // General / Backup Actions
+        if (target.hasAttribute("data-gen-toggle")) {
+          const key = target.getAttribute("data-gen-toggle");
+          state.general[key] = !state.general[key];
+          renderPane();
+          return;
+        }
+        if (target.hasAttribute("data-gen-perf")) {
+          state.general.perfMode = target.getAttribute("data-gen-perf");
+          renderPane();
+          return;
+        }
+        if (action === "copy-path") {
+          copyToClipboard("~/Library/Application Support/Silan/vault", "本地数据目录路径");
+          return;
+        }
+        if (action === "run-backup") {
+          state.backup.lastBackup = "刚刚 · 本地加密快照（46.4 MB）";
+          renderPane();
+          showToast("已导出加密备份包");
+          return;
+        }
+
+        // Nested Modal Confirms & Close
+        if (target.hasAttribute("data-close-nested")) {
+          const wasReveal = state.nestedModal?.kind === "reveal-token";
+          closeNestedModal();
+          if (wasReveal) showToast("一次性令牌明文已永久销毁，列表仅保留掩码前缀");
+          return;
+        }
+        if (target.hasAttribute("data-confirm-revoke")) {
+          const fn = state.nestedModal?.onConfirm;
+          closeNestedModal();
+          if (fn) fn();
+          render();
+          return;
+        }
+        if (target.hasAttribute("data-confirm-cleanup")) {
+          closeNestedModal();
+          showToast("已完成本机历史脱敏，请记得同步在服务商后台轮换密钥");
+        }
+      });
+
+      document.addEventListener("input", (e) => {
+        const t = e.target;
+        if (t.hasAttribute("data-cell-range")) {
+          const id = t.getAttribute("data-cell-range");
+          const cell = state.trustCells.find((c) => c.id === id);
+          if (cell) {
+            cell.draftMaxFiles = Math.min(10, Math.max(1, Number(t.value) || 1));
+            renderPane();
+          }
+          return;
+        }
+        if (t.id === "auditSearchInput") {
+          state.auditFilter.search = t.value;
+          state.auditScrollTop = 0;
+          const vp = document.getElementById("auditViewport");
+          if (vp) vp.scrollTop = 0;
+          renderVirtualAuditRows();
+          return;
+        }
+        if (t.id === "mcpClientNameInput" && state.nestedModal?.kind === "create-mcp") {
+          state.nestedModal.name = t.value;
+          const btn = document.getElementById("createMcpSubmitBtn");
+          if (btn) {
+            btn.disabled = !(t.value.trim().length > 0 && state.nestedModal.selectedSpaces.length > 0 && state.nestedModal.readScopes.length > 0);
+          }
+          return;
+        }
+        if (t.id === "cleanupSecretInput" && state.nestedModal?.kind === "cleanup") {
+          state.nestedModal.text = t.value;
+          const pos = t.selectionStart;
+          renderNestedModal();
+          const el = document.getElementById("cleanupSecretInput");
+          if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+        }
+      });
+
+      document.addEventListener("change", (e) => {
+        const t = e.target;
+        if (t.hasAttribute("data-create-space-cb") && state.nestedModal?.kind === "create-mcp") {
+          const sid = t.getAttribute("data-create-space-cb");
+          const arr = state.nestedModal.selectedSpaces;
+          if (t.checked && !arr.includes(sid)) arr.push(sid);
+          if (!t.checked) state.nestedModal.selectedSpaces = arr.filter((x) => x !== sid);
+          renderNestedModal();
+          return;
+        }
+        if (t.hasAttribute("data-create-scope-cb") && state.nestedModal?.kind === "create-mcp") {
+          const sc = t.getAttribute("data-create-scope-cb");
+          const arr = state.nestedModal.readScopes;
+          if (t.checked && !arr.includes(sc)) arr.push(sc);
+          if (!t.checked) state.nestedModal.readScopes = arr.filter((x) => x !== sc);
+          renderNestedModal();
+          return;
+        }
+        if (t.hasAttribute("data-edit-space-cb")) {
+          const sid = t.getAttribute("data-edit-space-cb");
+          if (t.checked && !state.editingClientSpaceDraft.includes(sid)) {
+            state.editingClientSpaceDraft.push(sid);
+          } else if (!t.checked) {
+            state.editingClientSpaceDraft = state.editingClientSpaceDraft.filter((x) => x !== sid);
+          }
+          renderPane();
+          return;
+        }
+        if (t.hasAttribute("data-forget-ack") && state.nestedModal?.kind === "forget-space") {
+          state.nestedModal.acked = t.checked;
+          renderNestedModal();
+          return;
+        }
+        if (t.id === "auditSpaceFilter") {
+          state.auditFilter.spaceId = t.value;
+          state.auditScrollTop = 0;
+          const vp = document.getElementById("auditViewport");
+          if (vp) vp.scrollTop = 0;
+          renderVirtualAuditRows();
+          return;
+        }
+        if (t.id === "auditClientFilter") {
+          state.auditFilter.clientId = t.value;
+          state.auditScrollTop = 0;
+          const vp = document.getElementById("auditViewport");
+          if (vp) vp.scrollTop = 0;
+          renderVirtualAuditRows();
+          return;
+        }
+        if (t.hasAttribute("data-gen-lang")) {
+          state.general.language = t.value;
+          showToast(`界面语言已切换为 ${t.value}`);
+        } else if (t.hasAttribute("data-backup-freq")) {
+          state.backup.autoSnap = t.value;
+          showToast("已更新自动快照频率");
+        }
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && state.nestedModal) {
+          const wasReveal = state.nestedModal.kind === "reveal-token";
+          closeNestedModal();
+          if (wasReveal) showToast("一次性令牌明文已永久销毁，列表仅保留掩码前缀");
+        }
+      });
+
+      window.addEventListener("resize", syncResponsiveClass);
+      syncResponsiveClass();
+      render();
+    })();
+  </script>
+</body>
+</html>
