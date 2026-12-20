@@ -35,6 +35,7 @@ import {
   BrowserPortError,
   buildUploadWitnessFields,
   handleBrowserContextRoute,
+  isAllowlistedConnectAuthorized,
   MANAGED_BROWSER_PORT_ID,
   mintBrowserEffectCap,
   performBrowserDomMutation,
@@ -80,6 +81,7 @@ interface ManagedBrowserSession {
   wsRoutes: Set<WebSocketRoute>;
   wsAuditOrigins: string[];
   blockedRequests: Array<{ target: string; reason: string }>;
+  explicitNav: { origin: string | null };
   closed: boolean;
 }
 
@@ -211,13 +213,18 @@ export class ManagedBrowserPort {
     const localAllowlist = [...(params.localAllowlist ?? [])];
     assertValidLocalAllowlist(localAllowlist, { daemonHost: this.opts.getDaemonHost(), daemonPort: this.opts.getDaemonPort() });
     const blockedRequests: Array<{ target: string; reason: string }> = [];
+    const explicitNav: { origin: string | null } = { origin: null };
+    let context: BrowserContext | null = null;
     const proxy = new LocalPinningProxy({
       daemonHost: this.opts.getDaemonHost(), daemonPort: this.opts.getDaemonPort(),
       localAllowlist, dnsLookup: this.opts.dnsLookup,
       onBlocked: (ev) => { if (blockedRequests.length < 64) blockedRequests.push(ev); },
+      canConnectAllowlistedTarget: ({ hostname, port }) => isAllowlistedConnectAuthorized({
+        hostname, port, explicitNavOrigin: explicitNav.origin,
+        pageUrls: (context?.pages() ?? []).filter((p) => !p.isClosed()).map((p) => p.url()),
+      }),
     });
     const proxyInfo = await proxy.start();
-    let context: BrowserContext | null = null;
     try {
       const browser = await this.ensureBrowser();
       context = await browser.newContext({
@@ -227,7 +234,8 @@ export class ManagedBrowserPort {
       });
       await context.route("**/*", (route) => {
         handleBrowserContextRoute({
-          route, localAllowlist, daemonHost: this.opts.getDaemonHost(), daemonPort: this.opts.getDaemonPort(), blockedRequests,
+          route, localAllowlist, daemonHost: this.opts.getDaemonHost(), daemonPort: this.opts.getDaemonPort(),
+          blockedRequests, getExplicitNavigateOrigin: () => explicitNav.origin,
         });
       });
       const sessionId = `brw_${crypto.randomUUID().slice(0, 12)}`;
@@ -244,7 +252,7 @@ export class ManagedBrowserPort {
 
       const session: ManagedBrowserSession = {
         id: sessionId, spaceId: params.spaceId, compartmentId: params.compartmentId, authorityEpoch,
-        localAllowlist, proxy, context, page, mcpServer, mcpClient, wsRoutes, wsAuditOrigins, blockedRequests, closed: false,
+        localAllowlist, proxy, context, page, mcpServer, mcpClient, wsRoutes, wsAuditOrigins, blockedRequests, explicitNav, closed: false,
       };
       await context.routeWebSocket("**/*", (ws) => {
         this.handleWebSocketRoute(session, ws, this.refreshActivePage(session));
@@ -315,16 +323,11 @@ export class ManagedBrowserPort {
       if (!body.url) throw new BrowserPortError("MissingUrl", "navigate requires url", 400);
       const navUrl = assertAllowedNavigationScheme(body.url);
       const navPort = navUrl.port ? Number(navUrl.port) : navUrl.protocol === "https:" ? 443 : 80;
-      if (capCeiling && !capCeiling.allowExternalEgress) {
-        const isAllowlistedNav = matchesExactLocalAllowlist({
-          scheme: navUrl.protocol,
-          hostname: navUrl.hostname,
-          port: navPort,
-          allowlist: session.localAllowlist,
-        });
-        if (!isAllowlistedNav) {
-          throw new BrowserPortError("CapCeilingDenied", "External browser navigation denied by capCeiling.allowExternalEgress", 403);
-        }
+      const isAllowlistedNav = matchesExactLocalAllowlist({
+        scheme: navUrl.protocol, hostname: navUrl.hostname, port: navPort, allowlist: session.localAllowlist,
+      });
+      if (capCeiling && !capCeiling.allowExternalEgress && !isAllowlistedNav) {
+        throw new BrowserPortError("CapCeilingDenied", "External browser navigation denied by capCeiling.allowExternalEgress", 403);
       }
       const expectedTarget = `${navUrl.hostname}:${navPort}`.toLowerCase();
       const blockedBefore = session.blockedRequests.length;
@@ -333,6 +336,7 @@ export class ManagedBrowserPort {
           b.target.toLowerCase() === expectedTarget &&
           (!ignoreSubresource || (b.reason !== "cross_origin_local_ws" && b.reason !== "cross_origin_local_subresource")));
       let output: string;
+      session.explicitNav.origin = normalizeOriginTuple(body.url)?.origin ?? null;
       try {
         output = await this.callMcpTool(session, "browser_navigate", { url: body.url });
       } catch (err) {
@@ -342,7 +346,7 @@ export class ManagedBrowserPort {
           throw new SsrfBlockedError(hit.reason, hit.target);
         }
         throw err;
-      }
+      } finally { session.explicitNav.origin = null; }
       const hit = findMatchingBlock(true);
       if (hit) {
         await session.page.waitForLoadState("load", { timeout: 500 }).catch(() => {});
@@ -381,10 +385,8 @@ export class ManagedBrowserPort {
     }
     const hasExplicitTarget = Boolean(body.selector || body.elementLabel || body.ref);
     const targetSpec: TargetLocatorSpec = {
-      selector: body.selector,
-      elementLabel: body.elementLabel,
-      ref: body.ref,
-      ...(body.action === "press_key" && !hasExplicitTarget ? { preferFocused: true } : {}),
+      selector: body.selector, elementLabel: body.elementLabel, ref: body.ref,
+      ...((body.action === "press_key" || body.action === "type") && !hasExplicitTarget ? { preferFocused: true } : {}),
     };
     const meta = await inspectTargetMetadata(session.page, targetSpec);
     const verdict = classifyBrowserAction({
@@ -392,6 +394,7 @@ export class ManagedBrowserPort {
       targetType: meta.targetType, targetAutocomplete: meta.targetAutocomplete, targetFieldName: meta.targetFieldName,
       formAction: meta.formAction, formMethod: meta.formMethod, pageOrigin: meta.pageOrigin,
       isFormSubmit: meta.isFormSubmit, inForm: meta.inForm, key: body.key, text: body.text, submit: body.submit,
+      hasSecretRef: Boolean(body.secretRef),
     });
 
     if (verdict.risk === "irreversible") {

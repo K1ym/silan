@@ -26,6 +26,7 @@ export interface BrowserRiskInput {
   key?: string;
   text?: string;
   submit?: boolean;
+  hasSecretRef?: boolean;
 }
 
 /** Deterministic EN/ZH last-inch browser action classifier (`<= 100 LOC` Silan glue). */
@@ -37,7 +38,7 @@ export function classifyBrowserAction(input: BrowserRiskInput): { risk: BrowserA
   const acLow = (input.targetAutocomplete ?? "").toLowerCase();
   const roleLow = (input.targetRole ?? "").toLowerCase();
   const fieldHint = `${input.targetFieldName ?? ""} ${input.targetName ?? ""}`;
-  if (typeLow === "password" || SENSITIVE_AC_RX.test(acLow) || SENSITIVE_FIELD_RX.test(fieldHint)) {
+  if (input.hasSecretRef === true || typeLow === "password" || SENSITIVE_AC_RX.test(acLow) || SENSITIVE_FIELD_RX.test(fieldHint)) {
     return { risk: "irreversible", reason: "sensitive_credential_or_consent_field" };
   }
   if (input.formAction && input.formAction !== "none" && input.pageOrigin) {
@@ -52,10 +53,11 @@ export function classifyBrowserAction(input: BrowserRiskInput): { risk: BrowserA
   const baseKey = rawTail === " " ? " " : rawTail.trim();
   const isEnterKey = baseKey === "enter" || baseKey === "numpadenter";
   const isSpaceKey = baseKey === " " || baseKey === "space" || baseKey === "spacebar";
-  const isActivatableControl = roleLow === "button" || roleLow === "link" || typeLow === "submit" || typeLow === "button" || input.isFormSubmit === true;
+  const isActivatableControl = roleLow === "button" || roleLow === "link" || typeLow === "submit" || typeLow === "button" || typeLow === "image" || input.isFormSubmit === true;
   const typeHasNewline = input.action === "type" && /[\r\n]/.test(input.text ?? "") && roleLow !== "textarea" && (input.inForm === true || input.isFormSubmit === true);
+  const typeActivatesControl = input.action === "type" && /[\r\n ]/.test(input.text ?? "") && isActivatableControl;
   const implicitFormSubmit = (input.action === "press_key" && isEnterKey && (input.isFormSubmit === true || input.inForm === true)) || typeHasNewline;
-  const keyActivatesControl = input.action === "press_key" && (isEnterKey || isSpaceKey) && isActivatableControl;
+  const keyActivatesControl = (input.action === "press_key" && (isEnterKey || isSpaceKey) && isActivatableControl) || typeActivatesControl;
   if (input.action === "click" || input.submit === true || implicitFormSubmit || keyActivatesControl) {
     if (typeLow === "submit" || input.isFormSubmit || input.submit === true || implicitFormSubmit) {
       return { risk: "irreversible", reason: "form_submit_trigger" };

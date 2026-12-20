@@ -130,7 +130,7 @@ export async function inspectTargetMetadata(page: Page, spec: TargetLocatorSpec)
     }
     const isFormSubmit =
       (tag === "button" && (!typeAttr || typeAttr === "submit") && inForm) ||
-      (tag === "input" && typeAttr === "submit") ||
+      (tag === "input" && (typeAttr === "submit" || typeAttr === "image")) ||
       Boolean(inForm && el.hasAttribute("data-submit"));
     const anchorEl = el.closest("a[href]") as HTMLAnchorElement | null;
     const targetHref = anchorEl ? anchorEl.href : "";

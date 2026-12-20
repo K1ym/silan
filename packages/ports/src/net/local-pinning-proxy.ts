@@ -6,6 +6,7 @@ import { peekAllowlistedConnectTunnel, resolveAndValidateHost, SsrfBlockedError,
 
 export interface LocalPinningProxyOptions extends SsrfPolicyOptions {
   onBlocked?: (ev: { target: string; reason: string }) => void;
+  canConnectAllowlistedTarget?: (target: { hostname: string; port: number }) => boolean;
 }
 
 const sha256Buf = (text: string): Buffer => crypto.createHash("sha256").update(text, "utf8").digest();
@@ -154,6 +155,10 @@ export class LocalPinningProxy {
     let initialPayload = head;
     let establishedSent = false;
     if (validated.isAllowlistedLocal) {
+      if (this.policy.canConnectAllowlistedTarget && !this.policy.canConnectAllowlistedTarget({ hostname, port })) {
+        this.policy.onBlocked?.({ target: rawTarget, reason: "cross_origin_local_connect" });
+        return writeRawHttpError(clientSocket, 403, "Forbidden");
+      }
       if (this.closed || clientSocket.destroyed) return;
       clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       establishedSent = true;

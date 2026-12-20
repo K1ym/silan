@@ -1637,6 +1637,41 @@ test("WAVE-C2-6: R2 regressions (C2-R2-B1..B5, QA-C2R2-3 sandboxed iframe WS, C2
     const diagAfterCross = daemon.browserPort.getSessionDiagnostics(sid, "spc_r2")!;
     assert.ok(diagAfterCross.blockedCount > diagBeforeCross.blockedCount, "Blocked cross-origin local fetch must increment blockedRequests");
 
+    // --- C2-R3-B2: Cross-origin top-level <form method="POST"> & renderer no-referrer navigation into allowlisted https://127.0.0.1:<port> aborted BEFORE CONNECT! ---
+    const diagBeforeCrossPost = daemon.browserPort.getSessionDiagnostics(sid, "spc_r2")!;
+    await livePage.evaluate<void, string>((actionUrl: string) => {
+      const f = document.createElement("form");
+      f.method = "POST";
+      f.action = actionUrl;
+      document.body.appendChild(f);
+      f.submit();
+    }, `${fakeHttpsOrigin}/admin/reset`);
+    await new Promise((r) => setTimeout(r, 250));
+    assert.equal(httpsTcpConnections, 0, "Cross-origin top-level POST form into allowlisted https://127.0.0.1 must be aborted before CONNECT");
+    assert.ok(
+      daemon.browserPort.getSessionDiagnostics(sid, "spc_r2")!.blockedCount > diagBeforeCrossPost.blockedCount,
+      "Blocked cross-origin top-level POST must increment blockedRequests",
+    );
+
+    const diagBeforeNoRefNav = daemon.browserPort.getSessionDiagnostics(sid, "spc_r2")!;
+    await livePage.evaluate<void, string>((destUrl: string) => {
+      const a = document.createElement("a");
+      a.rel = "noreferrer";
+      a.href = destUrl;
+      document.body.appendChild(a);
+      a.click();
+    }, `${fakeHttpsOrigin}/admin/no-ref`);
+    await new Promise((r) => setTimeout(r, 250));
+    assert.equal(httpsTcpConnections, 0, "Cross-origin renderer no-referrer navigation into allowlisted https://127.0.0.1 must be aborted before CONNECT");
+    assert.ok(
+      daemon.browserPort.getSessionDiagnostics(sid, "spc_r2")!.blockedCount > diagBeforeNoRefNav.blockedCount,
+      "Blocked cross-origin renderer navigation must increment blockedRequests",
+    );
+    assert.equal(
+      (await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", { sessionId: sid, action: "navigate", url: `${siteOrigin}/` })).status,
+      200,
+    );
+
     // --- C2-R2-B3: Public-to-loopback 302 redirect in createSsrfSafeFetch rejected with cross_origin_local_redirect ---
     let fetchHops = 0;
     const ssrfSafeFetch = createSsrfSafeFetch(
@@ -1697,7 +1732,42 @@ test("WAVE-C2-6: R2 regressions (C2-R2-B1..B5, QA-C2R2-3 sandboxed iframe WS, C2
     assert.equal(typeNewline.status, 202, `Expected 202 Prepared for type with newline in form, got ${JSON.stringify(typeNewline.data)}`);
     assert.equal(typeNewline.data.staged, true);
     daemon.kernel.cancelEffect(String(typeNewline.data.effectId));
-    assert.equal(formSubmitCount, 0, "None of the C2-R2-B1 bypass vectors may submit the form autonomously");
+
+    // --- C2-R3-B1 & C2-R3-NB1: type Space on submit button -> 202, type \n / Space on ancestor opacity:0 -> 409, selector-less type \n on focused input -> 202, fill secretRef on text input -> 202 ---
+    const typeSpaceSubmit = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+      sessionId: sid, action: "type", selector: "#r2-submit", text: " ",
+    });
+    assert.equal(typeSpaceSubmit.status, 202, `Expected 202 Prepared for type Space on submit button, got ${JSON.stringify(typeSpaceSubmit.data)}`);
+    daemon.kernel.cancelEffect(String(typeSpaceSubmit.data.effectId));
+
+    const typeHiddenNewline = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+      sessionId: sid, action: "type", selector: "#ancestor-opacity-zero", text: "\n",
+    });
+    assert.equal(typeHiddenNewline.status, 409, `Expected 409 DomWitnessTargetOccluded for type \\n on hidden button, got ${JSON.stringify(typeHiddenNewline.data)}`);
+    assert.equal(typeHiddenNewline.data.error, "DomWitnessTargetOccluded");
+
+    const typeHiddenSpace = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+      sessionId: sid, action: "type", selector: "#ancestor-opacity-zero", text: " ",
+    });
+    assert.equal(typeHiddenSpace.status, 409, `Expected 409 DomWitnessTargetOccluded for type Space on hidden button, got ${JSON.stringify(typeHiddenSpace.data)}`);
+    assert.equal(typeHiddenSpace.data.error, "DomWitnessTargetOccluded");
+
+    assert.equal(
+      (await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", { sessionId: sid, action: "fill", selector: "#r2-note", text: "refocus" })).status,
+      200,
+    );
+    const selectorlessTypeNewline = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+      sessionId: sid, action: "type", text: "\n",
+    });
+    assert.equal(selectorlessTypeNewline.status, 202, `Expected 202 Prepared for selector-less type \\n on focused form input, got ${JSON.stringify(selectorlessTypeNewline.data)}`);
+    daemon.kernel.cancelEffect(String(selectorlessTypeNewline.data.effectId));
+
+    const fillSecretRefText = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+      sessionId: sid, action: "fill", selector: "#r2-note", secretRef: "r2_secret",
+    });
+    assert.equal(fillSecretRefText.status, 202, `Expected 202 Prepared for secretRef on non-password input (C2-R3-NB1), got ${JSON.stringify(fillSecretRefText.data)}`);
+    daemon.kernel.cancelEffect(String(fillSecretRefText.data.effectId));
+    assert.equal(formSubmitCount, 0, "None of the C2-R2-B1/C2-R3-B1 bypass vectors may submit the form autonomously");
 
     // --- C2-R2-B5: Ancestor opacity:0 wrapper fails closed 409 DomWitnessTargetOccluded ---
     const ancestorHidden = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {

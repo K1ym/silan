@@ -136,6 +136,7 @@ export function handleBrowserContextRoute(params: {
   daemonHost: string;
   daemonPort: number;
   blockedRequests: Array<{ target: string; reason: string }>;
+  getExplicitNavigateOrigin?: () => string | null;
 }): void {
   const { route, localAllowlist, daemonHost, daemonPort, blockedRequests } = params;
   const req = route.request();
@@ -189,7 +190,28 @@ export function handleBrowserContextRoute(params: {
           : false;
         if (!prevAllowlisted) return recordBlock("cross_origin_local_redirect");
       }
-      if (headers["origin"] === "null") return recordBlock("cross_origin_local_subresource");
+      const originHdr = headers["origin"]?.trim();
+      const refererHdr = headers["referer"]?.trim();
+      const sfs = (headers["sec-fetch-site"] ?? "").trim().toLowerCase();
+      const method = req.method().toUpperCase();
+      if (originHdr && (originHdr.toLowerCase() === "null" || normalizeOriginTuple(originHdr)?.origin !== targetNorm.origin)) {
+        return recordBlock("cross_origin_local_navigation");
+      }
+      if (refererHdr && (refererHdr.toLowerCase() === "null" || normalizeOriginTuple(refererHdr)?.origin !== targetNorm.origin)) {
+        return recordBlock("cross_origin_local_navigation");
+      }
+      if (sfs && sfs !== "same-origin" && sfs !== "none") {
+        return recordBlock("cross_origin_local_navigation");
+      }
+      if (method !== "GET" && method !== "HEAD" && (!originHdr || normalizeOriginTuple(originHdr)?.origin !== targetNorm.origin)) {
+        return recordBlock("cross_origin_local_navigation");
+      }
+      const curFrameUrl = frame.url();
+      const curFrameNorm = curFrameUrl && !/^(about:|data:|blob:)/i.test(curFrameUrl) ? normalizeOriginTuple(curFrameUrl) : null;
+      const explicitOrigin = params.getExplicitNavigateOrigin?.() ?? null;
+      if (!prevReq && curFrameNorm && curFrameNorm.origin !== targetNorm.origin && explicitOrigin !== targetNorm.origin) {
+        return recordBlock("cross_origin_local_navigation");
+      }
       return void route.continue();
     }
     const frameUrl = frame.url();
@@ -204,6 +226,21 @@ export function handleBrowserContextRoute(params: {
     if (!allowedSub) return recordBlock("cross_origin_local_subresource");
   }
   return void route.continue();
+}
+
+/** Verifies an allowlisted local `CONNECT` target matches either an active `browser_navigate` origin or an open same-host/port page. */
+export function isAllowlistedConnectAuthorized(params: {
+  hostname: string;
+  port: number;
+  explicitNavOrigin: string | null;
+  pageUrls: readonly string[];
+}): boolean {
+  const targetHost = params.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const matches = (raw: string | null): boolean => {
+    const norm = raw ? normalizeOriginTuple(raw) : null;
+    return Boolean(norm && norm.hostname === targetHost && norm.port === params.port);
+  };
+  return matches(params.explicitNavOrigin) || params.pageUrls.some((u) => matches(u));
 }
 
 /** Enforces `capCeiling.allowExternalEgress === false` on shared-session page URL and target `<a href>`. */
