@@ -428,6 +428,18 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
         hasTargetAdapter,
       });
       if (!decision.allowed || !nextCand || !decision.reason) {
+        if (fallbackKeyRedactor) {
+          if (err instanceof Error) {
+            const safeMsg = fallbackKeyRedactor.redactText(err.message);
+            if (safeMsg !== err.message) {
+              const redactedErr = new Error(safeMsg);
+              redactedErr.name = err.name;
+              throw redactedErr;
+            }
+          } else {
+            throw new Error(fallbackKeyRedactor.redactText(String(err ?? "")));
+          }
+        }
         throw err;
       }
 

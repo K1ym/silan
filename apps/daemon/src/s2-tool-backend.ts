@@ -48,22 +48,29 @@ export {
 
 export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBackend {
   const { deps, auth, space, bot, actorId, runId } = params;
-  const fallbackRedactor = auth.isHuman
-    ? deps.getRedactorForAuth(auth)
-    : space
+  const isShared = space?.spaceKind === "shared";
+  const fallbackRedactor =
+    isShared && space
       ? deps.getRedactorForSpace(space.id)
-      : deps.getRedactorForAuth(auth);
-  const redactor =
-    params.redactor && (params.redactor.size() > 0 || fallbackRedactor.size() === 0)
+      : auth.isHuman
+        ? deps.getRedactorForAuth(auth)
+        : space
+          ? deps.getRedactorForSpace(space.id)
+          : deps.getRedactorForAuth(auth);
+  const redactor = isShared
+    ? (params.redactor ?? fallbackRedactor)
+    : params.redactor && (params.redactor.size() > 0 || fallbackRedactor.size() === 0)
       ? params.redactor
       : fallbackRedactor;
   const firewall =
     params.leakFirewall ??
-    (auth.isHuman
-      ? deps.getLeakFirewallForAuth(auth)
-      : space
-        ? deps.getLeakFirewallForSpace(space.id)
-        : deps.getLeakFirewallForAuth(auth));
+    (isShared && space
+      ? deps.getLeakFirewallForSpace(space.id)
+      : auth.isHuman
+        ? deps.getLeakFirewallForAuth(auth)
+        : space
+          ? deps.getLeakFirewallForSpace(space.id)
+          : deps.getLeakFirewallForAuth(auth));
   const redactText = (s: string) => scrubSecretPatterns(redactor.size() > 0 ? redactor.redactText(s) : s);
   const sagaBackend = space ? createS2BatchSagaBackend({ ...params, space, redactor, leakFirewall: firewall }) : null;
   const noteAuthor: "silan" | "persona" = bot || !auth.isHuman ? "persona" : "silan";

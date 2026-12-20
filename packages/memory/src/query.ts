@@ -25,6 +25,7 @@ export interface NormalizedAccessContext {
   botId: string | null;
   allowCrossSpace: boolean;
   targetSpaceIds: string[] | null;
+  strictCompartmentId: string | null;
   validAtMs: number | null;
   asOfRecordedMs: number | null;
   disclosure: NormalizedDisclosureAccess;
@@ -36,6 +37,7 @@ export interface CompiledSuppression {
 }
 
 export interface SuppressionCandidate {
+  compartmentId?: string | null;
   scope: ProjectedMemoryEntry["scope"];
   spaceId?: string | null;
   conversationId?: string | null;
@@ -72,16 +74,24 @@ export function assertValidContext(ctx: MemoryAccessContext): NormalizedAccessCo
   }
   const spaceId = ctx.spaceId ?? null;
   const conversationId = ctx.conversationId ?? null;
-  const botId = ctx.botId ?? null;
-  const allowCrossSpace = ctx.allowCrossSpace === true;
+  const strictCompartmentId = ctx.strictCompartmentId?.trim() || null;
+  const botId = strictCompartmentId ? null : (ctx.botId ?? null);
+  const allowCrossSpace = strictCompartmentId ? false : ctx.allowCrossSpace === true;
   const targetSpaceIds =
-    ctx.targetSpaceIds && ctx.targetSpaceIds.length > 0
+    !strictCompartmentId && ctx.targetSpaceIds && ctx.targetSpaceIds.length > 0
       ? [...new Set(ctx.targetSpaceIds.map((s) => s.trim()).filter(Boolean))]
       : null;
-  const disclosure = normalizeDisclosureAccess(ctx);
+  const disclosure = strictCompartmentId
+    ? normalizeDisclosureAccess({
+        includeArchived: ctx.includeArchived,
+        includeAllBots: false,
+        excludedCompartmentIds: ctx.excludedCompartmentIds,
+        excludedBotIds: ctx.excludedBotIds,
+      })
+    : normalizeDisclosureAccess(ctx);
   const validAtMs = ctx.validAtMs ?? null;
   const asOfRecordedMs = ctx.asOfRecordedMs ?? null;
-  return { actorId, spaceId, conversationId, botId, allowCrossSpace, targetSpaceIds, validAtMs, asOfRecordedMs, disclosure };
+  return { actorId, spaceId, conversationId, botId, allowCrossSpace, targetSpaceIds, strictCompartmentId, validAtMs, asOfRecordedMs, disclosure };
 }
 
 export function isForeignSpaceEntry(entry: ProjectedMemoryEntry, callerSpaceId: string | null): boolean {
@@ -114,8 +124,14 @@ export function loadCompiledSuppressions(db: DatabaseSync): CompiledSuppression[
 
 function suppressionAppliesTo(
   sup: MemorySuppression,
-  candidate: { spaceId?: string | null; conversationId?: string | null; botId?: string | null },
+  candidate: { compartmentId?: string | null; spaceId?: string | null; conversationId?: string | null; botId?: string | null },
+  strictCompartmentIds?: ReadonlySet<string>,
 ): boolean {
+  const candCmp = candidate.compartmentId ?? null;
+  const isStrict = (cmp: string | null) => cmp !== null && strictCompartmentIds !== undefined && strictCompartmentIds.has(cmp);
+  if ((isStrict(candCmp) || isStrict(sup.compartmentId)) && candCmp !== sup.compartmentId) {
+    return false;
+  }
   const candSpace = candidate.spaceId ?? null;
   switch (sup.scope) {
     case "global":
@@ -147,6 +163,7 @@ function suppressionAppliesTo(
 export function matchesCompiledSuppression(
   compiled: readonly CompiledSuppression[],
   candidate: SuppressionCandidate,
+  strictCompartmentIds?: ReadonlySet<string>,
 ): MemorySuppression | null {
   if (compiled.length === 0) return null;
   const isUnverifiedOrAgent =
@@ -157,7 +174,7 @@ export function matchesCompiledSuppression(
   let applicable: CompiledSuppression[] | null = null;
   for (const item of compiled) {
     if (!isUnverifiedOrAgent && !item.suppression.blockAllProvenance) continue;
-    if (!suppressionAppliesTo(item.suppression, candidate)) continue;
+    if (!suppressionAppliesTo(item.suppression, candidate, strictCompartmentIds)) continue;
     if (!applicable) applicable = [];
     applicable.push(item);
   }
@@ -177,8 +194,9 @@ export function matchesCompiledSuppression(
 export function findMatchingSuppression(
   db: DatabaseSync,
   candidate: SuppressionCandidate,
+  strictCompartmentIds?: ReadonlySet<string>,
 ): MemorySuppression | null {
-  return matchesCompiledSuppression(loadCompiledSuppressions(db), candidate);
+  return matchesCompiledSuppression(loadCompiledSuppressions(db), candidate, strictCompartmentIds);
 }
 
 export function buildScopeVisibilitySql(
@@ -186,6 +204,13 @@ export function buildScopeVisibilitySql(
   tableAlias: string,
 ): { clause: string; params: Array<string | number> } {
   const p = (col: string) => `${tableAlias}.${col}`;
+  if (ctx.strictCompartmentId !== null) {
+    if (ctx.spaceId === null) return { clause: "1 = 0", params: [] };
+    return {
+      clause: `(${p("compartment_id")} = ? AND ${p("scope")} = 'space' AND ${p("space_id")} = ?)`,
+      params: [ctx.strictCompartmentId, ctx.spaceId],
+    };
+  }
   const clauses: string[] = [];
   const params: Array<string | number> = [];
 
@@ -332,12 +357,13 @@ export function queryVisibleEntries(
 ): ProjectedMemoryEntry[] {
   const { whereSql, params } = buildVisibilityWhere(ctx, asOfMs, opts);
   const compiledSuppressions = loadCompiledSuppressions(db);
+  const strictCmps = ctx.strictCompartmentId ? new Set([ctx.strictCompartmentId]) : new Set<string>();
   const sql = `SELECT e.* FROM memory_entries e WHERE ${whereSql} ORDER BY ${RANK_ORDER_SQL}`;
   const rows = db.prepare(sql).all(...params) as unknown as MemoryEntryRow[];
   const out: ProjectedMemoryEntry[] = [];
   for (const row of rows) {
     const entry = mapMemoryEntryRow(row);
-    if (matchesCompiledSuppression(compiledSuppressions, entry) === null) {
+    if (matchesCompiledSuppression(compiledSuppressions, entry, strictCmps) === null) {
       out.push(entry);
     }
   }
@@ -362,6 +388,7 @@ export function scanVisibleEntriesForBudget(
 ): { entries: ProjectedMemoryEntry[]; totalVisibleCount: number } {
   const { whereSql, params } = buildVisibilityWhere(ctx, asOfMs, { layers: [opts.layer] });
   const compiledSuppressions = loadCompiledSuppressions(db);
+  const strictCmps = ctx.strictCompartmentId ? new Set([ctx.strictCompartmentId]) : new Set<string>();
   const pageStmt = db.prepare(
     `SELECT e.* FROM memory_entries e WHERE ${whereSql} ORDER BY ${RANK_ORDER_SQL} LIMIT ? OFFSET ?`,
   );
@@ -380,7 +407,7 @@ export function scanVisibleEntriesForBudget(
     for (const row of batch) {
       scannedSqlRows += 1;
       const entry = mapMemoryEntryRow(row);
-      if (matchesCompiledSuppression(compiledSuppressions, entry) !== null) {
+      if (matchesCompiledSuppression(compiledSuppressions, entry, strictCmps) !== null) {
         continue;
       }
       accepted.push(entry);
@@ -416,11 +443,12 @@ export function scanVisibleEntriesForBudget(
   if (remainingSqlRows <= 500) {
     const tailRows = db
       .prepare(
-        `SELECT e.scope, e.space_id, e.conversation_id, e.bot_id, e.provenance,
+        `SELECT e.compartment_id, e.scope, e.space_id, e.conversation_id, e.bot_id, e.provenance,
                 e.title, e.content, e.evidence_quote, e.tags_json
          FROM memory_entries e WHERE ${whereSql} ORDER BY ${RANK_ORDER_SQL} LIMIT ? OFFSET ?`,
       )
       .all(...params, remainingSqlRows, scannedSqlRows) as unknown as Array<{
+      compartment_id: string;
       scope: ProjectedMemoryEntry["scope"];
       space_id: string | null;
       conversation_id: string | null;
@@ -434,6 +462,7 @@ export function scanVisibleEntriesForBudget(
     let extraVisible = 0;
     for (const r of tailRows) {
       const candidate: SuppressionCandidate = {
+        compartmentId: r.compartment_id,
         scope: r.scope,
         spaceId: r.space_id,
         conversationId: r.conversation_id,
@@ -444,7 +473,7 @@ export function scanVisibleEntriesForBudget(
         evidenceQuote: r.evidence_quote,
         tags: JSON.parse(r.tags_json) as string[],
       };
-      if (matchesCompiledSuppression(compiledSuppressions, candidate) === null) {
+      if (matchesCompiledSuppression(compiledSuppressions, candidate, strictCmps) === null) {
         extraVisible += 1;
       }
     }

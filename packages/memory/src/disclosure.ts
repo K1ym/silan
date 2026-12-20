@@ -94,6 +94,7 @@ export function buildDisclosureSqlClauses(
     botId: string | null;
     allowCrossSpace: boolean;
     targetSpaceIds: string[] | null;
+    strictCompartmentId?: string | null;
     disclosure: NormalizedDisclosureAccess;
   },
   alias: string,
@@ -104,6 +105,25 @@ export function buildDisclosureSqlClauses(
   const extraScopeParams: Array<string | number> = [];
   const extraAndClauses: string[] = [];
   const extraAndParams: Array<string | number> = [];
+
+  if (access.strictCompartmentId) {
+    extraAndClauses.push(`${p("compartment_id")} = ?`, `${p("scope")} = 'space'`);
+    extraAndParams.push(access.strictCompartmentId);
+    if (d.excludedCompartmentIds) {
+      const ph = d.excludedCompartmentIds.map(() => "?").join(", ");
+      extraAndClauses.push(`${p("compartment_id")} NOT IN (${ph})`);
+      extraAndParams.push(...d.excludedCompartmentIds);
+    }
+    if (d.excludedBotIds) {
+      const ph = d.excludedBotIds.map(() => "?").join(", ");
+      extraAndClauses.push(`(${p("bot_id")} IS NULL OR ${p("bot_id")} NOT IN (${ph}))`);
+      extraAndParams.push(...d.excludedBotIds);
+    }
+    if (!d.includeArchived) {
+      extraAndClauses.push(`${p("lifecycle_state")} = 'active'`);
+    }
+    return { extraScopeOrClauses, extraScopeParams, extraAndClauses, extraAndParams };
+  }
 
   if (d.includeAllBots) {
     extraScopeOrClauses.push(`(${p("scope")} = 'bot' AND ${p("space_id")} IS NULL)`);

@@ -200,10 +200,11 @@ export class DaemonStore {
     return DaemonEventBatchSchema.parse({ cursor: latestCursor, events, hasMore });
   }
 
-  createSpace(raw: CreateSpaceInput, authorityEpoch: number): Space {
+  createSpace(raw: CreateSpaceInput, authorityEpoch: number, opts?: { spaceKind?: Space["spaceKind"] }): Space {
     const input = CreateSpaceInputSchema.parse(raw);
     const now = this.nowMs();
     const id = input.id ?? `spc_${crypto.randomUUID()}`;
+    const spaceKind: Space["spaceKind"] = opts?.spaceKind ?? "personal";
     const compartmentId = input.compartmentId ?? (id === "global" ? "cmp_space_global" : `cmp_${id}`);
     if (isReservedCompartmentId(compartmentId) || compartmentId === "cmp_global") {
       throw new Error(`ReservedCompartmentId: '${compartmentId}' is reserved for system/global/isolated internals`);
@@ -214,11 +215,11 @@ export class DaemonStore {
       this.db
         .prepare(
           `INSERT INTO spaces(
-             id, name, description, status, compartment_id, mounted_folders_json, is_code_space, capabilities_json, tags_json, created_at_ms, updated_at_ms
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             id, name, description, status, space_kind, compartment_id, mounted_folders_json, is_code_space, capabilities_json, tags_json, created_at_ms, updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
-          id, input.name, input.description ?? null, input.status, compartmentId,
+          id, input.name, input.description ?? null, input.status, spaceKind, compartmentId,
           JSON.stringify(input.mountedFolders), resolvedCaps.isCodeSpace ? 1 : 0,
           resolvedCaps.capabilities ? JSON.stringify(resolvedCaps.capabilities) : null,
           JSON.stringify(input.tags), now, now,

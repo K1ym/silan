@@ -25,6 +25,7 @@ import { registerExecutionNodePort } from "./node-hub.ts";
 import { isUnrestrictedHuman, parseJsonBody, resolveAuthorizedSpaceId } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import { PRE_REDACTED_SENTINEL_SPACE_ID, redactByAllowedSpaceIds } from "./shared-space-policy.ts";
 
 const SubmitNodeEnvelopeBodySchema = z
   .object({
@@ -179,8 +180,11 @@ export function registerNodeRoutes(
     const includeRevoked = c.req.query("includeRevoked") === "true";
     const rawSpaceId = c.req.query("spaceId");
     if (isUnrestrictedHuman(auth)) {
+      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
       return c.json({
-        nodes: deps.store.nodes.listNodes({ spaceId: rawSpaceId || undefined, includeRevoked }),
+        nodes: deps.store.nodes
+          .listNodes({ spaceId: rawSpaceId || undefined, includeRevoked })
+          .map((n) => redactByAllowedSpaceIds(deps, auth, n, n.allowedSpaceIds)),
         primaryIdentity: deps.nodeHub.getPublicIdentity(),
       });
     }

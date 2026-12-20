@@ -32,6 +32,7 @@ import {
 import { isUnrestrictedHuman, parseJsonBody, resolveAuthorizedSpaceId } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import { PRE_REDACTED_SENTINEL_SPACE_ID, redactBySpaceScope } from "./shared-space-policy.ts";
 
 function unlinkAccountConnectorArtifacts(dataDir: string, compartmentId: string, relPaths: readonly string[]): void {
   const connectorsDir = path.resolve(dataDir, "artifacts", compartmentId, "connectors");
@@ -115,7 +116,12 @@ export function registerConnectorRoutes(
     const auth = c.get("auth");
     const rawSpaceId = c.req.query("spaceId");
     if (isUnrestrictedHuman(auth)) {
-      return c.json({ accounts: deps.store.connectors.listAccounts({ spaceId: rawSpaceId || undefined }) });
+      const accounts = deps.store.connectors.listAccounts({ spaceId: rawSpaceId || undefined });
+      if (!rawSpaceId) {
+        c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+        return c.json({ accounts: accounts.map((a) => redactBySpaceScope(deps, auth, a, a.spaceId)) });
+      }
+      return c.json({ accounts });
     }
     const scope = resolveAuthorizedSpaceId(auth, rawSpaceId || undefined);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);

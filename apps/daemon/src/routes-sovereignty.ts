@@ -30,6 +30,7 @@ import { parseRuntimeAttachments, RuntimeAttachmentInputSchema } from "./runtime
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
 import { collectLiveMemoryExclusions, createLinkedTurnAbort } from "./runtime-bot-turn.ts";
 import { createQuickSummonSseResponse } from "./runtime-single-turn-fallback.ts";
+import { markSharedSpaceResponse } from "./shared-space-policy.ts";
 import {
   buildTurnRedactor,
   canCallProviderModel,
@@ -325,6 +326,7 @@ export function registerSovereigntyRoutes(
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     const effectiveSpaceId = body.spaceId ?? scope.spaceId;
     const targetSpace = effectiveSpaceId ? deps.store.getSpace(effectiveSpaceId) : undefined;
+    markSharedSpaceResponse(c, deps, targetSpace?.id);
     if (targetSpace && isSpaceCompartmentShredded(deps, targetSpace)) {
       return c.json(
         { error: `CompartmentShredded: compartment '${targetSpace.compartmentId}' was crypto-shredded` },
@@ -333,7 +335,7 @@ export function registerSovereigntyRoutes(
     }
 
     const effectiveLocale = detectPreferredLocale(`${body.instruction ?? ""}\n${body.text}`, body.locale);
-    const scanner = getScannerForAuth(deps, auth);
+    const scanner = targetSpace?.spaceKind === "shared" ? deps.getScannerForSpace(targetSpace.id) : getScannerForAuth(deps, auth);
     const scanRes = scanner.scan(`${body.title ?? ""}\n${body.instruction ?? ""}\n${body.text}`);
     if (!scanRes.clean) {
       deps.store.emitEvent({
@@ -379,6 +381,7 @@ export function registerSovereigntyRoutes(
     const apiKey = provider ? await resolveProviderApiKey(deps, provider, effectiveSpaceId ?? null, auth) : undefined;
     const canCallModel = canCallProviderModel(deps, provider, modelId, apiKey);
 
+    const isSharedTarget = targetSpace?.spaceKind === "shared";
     const localCitations =
       body.mode === "ask" && effectiveSpaceId
         ? deps.memoryStore
@@ -388,6 +391,7 @@ export function registerSovereigntyRoutes(
                 actorId: deriveActorId(auth),
                 spaceId: effectiveSpaceId,
                 allowCrossSpace: false,
+                ...(isSharedTarget ? { strictCompartmentId: targetSpace!.compartmentId } : {}),
                 ...collectLiveMemoryExclusions(deps),
               },
             )
@@ -426,13 +430,14 @@ export function registerSovereigntyRoutes(
         : `Rewrite clearly and concisely while preserving the original meaning:\n${body.text}`;
     };
 
-    const turnRedactor = buildTurnRedactor(deps.getRedactorForAuth(auth), apiKey);
+    const baseSummonRedactor = isSharedTarget && targetSpace ? deps.getRedactorForSpace(targetSpace.id) : deps.getRedactorForAuth(auth);
+    const turnRedactor = buildTurnRedactor(baseSummonRedactor, apiKey);
     const summonAbort = createLinkedTurnAbort(c.req.raw.signal);
     const formatSummonError = (err: unknown) => {
       const errorInfo = turnRedactor.redactUnknown(
         mapModelErrorToPlainInfo(err, {
           provider,
-          redactor: deps.getRedactorForAuth(auth),
+          redactor: baseSummonRedactor,
           locale: effectiveLocale,
         }),
       );

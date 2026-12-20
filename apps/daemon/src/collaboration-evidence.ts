@@ -19,6 +19,7 @@ import {
 } from "./collaboration-baseline.ts";
 import { collectLiveMemoryExclusions } from "./runtime-bot-turn.ts";
 import { isBotCompartmentShredded, isCompartmentShreddedAnywhere } from "./runtime-basis.ts";
+import { listSharedSpaceCompartmentIds } from "./shared-space-policy.ts";
 import type { DaemonRouterDeps } from "./types.ts";
 
 function sha256(text: string): string {
@@ -272,7 +273,7 @@ function verifySingleCandidate(
       } else {
         return null;
       }
-      if (findMatchingSuppression(memDb, found) !== null) return null;
+      if (findMatchingSuppression(memDb, found, new Set(listSharedSpaceCompartmentIds(deps))) !== null) return null;
       haystack = `${found.title}\n${found.content}\n${found.evidenceQuote}`;
     } else if (kind === "note_block") {
       try {

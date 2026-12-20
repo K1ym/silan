@@ -127,9 +127,10 @@ export function executeHistoricalMemorySearch(
   const fetchLimit = Math.min(250, Math.max(limit * 3, 30));
   const hitByLineage = new Map<string, SearchMemoryHit>();
 
+  const strictCmps = ctx.strictCompartmentId ? new Set([ctx.strictCompartmentId]) : undefined;
   const addCandidate = (row: MemoryEntryRow) => {
     const entry = mapMemoryEntryRow(row);
-    if (matchesCompiledSuppression(compiledSuppressions, entry) !== null) return;
+    if (matchesCompiledSuppression(compiledSuppressions, entry, strictCmps) !== null) return;
     const weight = 0.65 + 0.35 * Math.min(1, entry.confidence * entry.decayScore);
     const score = scoreTextMatch(
       { title: entry.title, body: entry.content, extra: `${entry.tags.join(" ")} ${entry.evidenceQuote}` },

@@ -31,6 +31,7 @@ export interface SpaceRow {
   name: string;
   description: string | null;
   status: Space["status"];
+  space_kind?: Space["spaceKind"];
   compartment_id: string;
   mounted_folders_json: string;
   is_code_space: number;
@@ -176,6 +177,7 @@ export function mapSpaceRow(r: SpaceRow): Space {
     name: r.name,
     description: r.description ?? undefined,
     status: r.status,
+    spaceKind: r.space_kind ?? "personal",
     compartmentId: r.compartment_id,
     mountedFolders: JSON.parse(r.mounted_folders_json) as string[],
     isCodeSpace: r.is_code_space === 1,
@@ -361,6 +363,7 @@ export function initDaemonSchema(db: DatabaseSync, initialBudget?: Partial<Spend
       name TEXT NOT NULL,
       description TEXT,
       status TEXT NOT NULL,
+      space_kind TEXT NOT NULL DEFAULT 'personal',
       compartment_id TEXT NOT NULL UNIQUE,
       mounted_folders_json TEXT NOT NULL,
       is_code_space INTEGER NOT NULL DEFAULT 0,
@@ -484,6 +487,9 @@ export function initDaemonSchema(db: DatabaseSync, initialBudget?: Partial<Spend
   const spaceCols = db.prepare(`PRAGMA table_info(spaces)`).all() as Array<{ name: string }>;
   if (!spaceCols.some((col) => col.name === "capabilities_json")) {
     db.exec(`ALTER TABLE spaces ADD COLUMN capabilities_json TEXT`);
+  }
+  if (!spaceCols.some((col) => col.name === "space_kind")) {
+    db.exec(`ALTER TABLE spaces ADD COLUMN space_kind TEXT NOT NULL DEFAULT 'personal'`);
   }
 
   db.prepare(`INSERT OR IGNORE INTO daemon_meta(key, value) VALUES ('daily_limit_usd', ?)`).run(

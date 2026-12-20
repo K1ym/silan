@@ -343,6 +343,7 @@ export interface GlobalSearchAccessContext {
   callerMode?: "silan_brain" | "bot";
   excludedCompartmentIds?: readonly string[];
   excludedBotIds?: readonly string[];
+  strictCompartmentId?: string | null;
   asOfMs?: number;
 }
 
@@ -425,11 +426,14 @@ export function executeGlobalSearch(
     return { query: "", hits: [], totalMatched: 0, searchedKinds, durationMs: 0 };
   }
 
+  const strictCompartment = ctx.strictCompartmentId ? CompartmentIdSchema.parse(ctx.strictCompartmentId) : undefined;
   const callerSpaceId = ctx.callerSpaceId ? SpaceIdSchema.parse(ctx.callerSpaceId) : null;
-  const allowedSpaces = resolveAllowedSpacesForNonGlobal(ctx);
-  const compartmentFilter = ctx.compartmentId ? CompartmentIdSchema.parse(ctx.compartmentId) : undefined;
-  const allowCrossSpace = ctx.allowCrossSpace === true;
-  const discloseCrossSpace = ctx.discloseCrossSpace === true;
+  const allowedSpaces = strictCompartment
+    ? (callerSpaceId ? [callerSpaceId] : [])
+    : resolveAllowedSpacesForNonGlobal(ctx);
+  const compartmentFilter = strictCompartment ?? (ctx.compartmentId ? CompartmentIdSchema.parse(ctx.compartmentId) : undefined);
+  const allowCrossSpace = strictCompartment ? false : ctx.allowCrossSpace === true;
+  const discloseCrossSpace = strictCompartment ? false : ctx.discloseCrossSpace === true;
   const rawHits: Array<Omit<GlobalSearchHit, "crossSpace" | "redacted">> = [];
 
   if (searchedKinds.includes("note") && sources.noteStore && (allowedSpaces === undefined || allowedSpaces.length > 0)) {
@@ -472,10 +476,12 @@ export function executeGlobalSearch(
         includeArchived: ctx.includeArchived,
         excludedCompartmentIds: ctx.excludedCompartmentIds,
         excludedBotIds: ctx.excludedBotIds,
+        strictCompartmentId: strictCompartment ?? null,
         asOfMs: ctx.asOfMs,
       },
     );
     for (const h of memHits) {
+      if (strictCompartment && (h.entry.compartmentId !== strictCompartment || h.entry.scope !== "space")) continue;
       if (compartmentFilter && h.entry.compartmentId !== compartmentFilter) continue;
       if (allowedSpaces !== undefined && h.entry.spaceId && !allowedSpaces.includes(h.entry.spaceId)) continue;
       const entrySpaceId = h.entry.spaceId ?? null;

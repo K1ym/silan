@@ -10,13 +10,21 @@ import type {
   ReplanInput,
 } from "../../contracts/src/index.ts";
 import {
-  PlanAssumptionSchema,
-  PlanRunSchema,
+  CreatePlanRunInputSchema,
   PlanStepAssumptionSchema,
   PlanStepEdgeSchema,
-  PlanStepSchema,
+  ReplanInputSchema,
 } from "../../contracts/src/index.ts";
 import { computeInvalidationClosure, validatePlanDag, type InvalidationClosureResult } from "./plan-dag.ts";
+import {
+  initPlanStoreSchema,
+  mapPlanAssumptionRow,
+  mapPlanRunRow,
+  mapPlanStepRow,
+  type PlanAssumptionRow,
+  type PlanRunRow,
+  type PlanStepRow,
+} from "./plan-store-schema.ts";
 
 export interface PlanRunBundle {
   readonly run: PlanRun;
@@ -35,59 +43,6 @@ export class PlanStoreError extends Error {
   }
 }
 
-interface PlanRunRow {
-  id: string; space_id: string; compartment_id: string; goal: string; status: PlanRun["status"];
-  authority_epoch: number; run_basis_json: string; mandate_ids_json: string; deliberation_ids_json: string;
-  replan_count: number; max_replans: number; created_at_ms: number; updated_at_ms: number;
-}
-interface PlanAssumptionRow {
-  id: string; plan_run_id: string; space_id: string; compartment_id: string; statement: string;
-  provenance: PlanAssumption["provenance"]; linked_deliberation_id: string | null; linked_mandate_id: string | null;
-  status: PlanAssumption["status"]; evidence_digest: string | null; falsified_reason: string | null;
-  falsified_by_step_id: string | null; updated_at_ms: number;
-}
-interface PlanStepRow {
-  id: string; plan_run_id: string; space_id: string; compartment_id: string; bot_id: string | null;
-  bot_compartment_id: string | null; revision: number; reused_from_step_id: string | null; title: string;
-  action_kind: PlanStep["actionKind"]; effect_class: PlanStep["effectClass"]; status: PlanStep["status"];
-  execution_count: number; input_digest: string | null; output_digest: string | null; output_ref_json: string | null;
-  undo_ref_json: string | null; kernel_effect_id: string | null; authority_epoch: number;
-  created_at_ms: number; updated_at_ms: number;
-}
-
-function mapRun(r: PlanRunRow): PlanRun {
-  return PlanRunSchema.parse({
-    id: r.id, spaceId: r.space_id, compartmentId: r.compartment_id, goal: r.goal, status: r.status,
-    authorityEpoch: r.authority_epoch, runBasisJson: r.run_basis_json,
-    mandateIds: JSON.parse(r.mandate_ids_json) as string[],
-    deliberationIds: JSON.parse(r.deliberation_ids_json) as string[],
-    replanCount: r.replan_count, maxReplans: r.max_replans, createdAtMs: r.created_at_ms, updatedAtMs: r.updated_at_ms,
-  });
-}
-
-function mapAssumption(r: PlanAssumptionRow): PlanAssumption {
-  return PlanAssumptionSchema.parse({
-    id: r.id, planRunId: r.plan_run_id, spaceId: r.space_id, compartmentId: r.compartment_id,
-    statement: r.statement, provenance: r.provenance, linkedDeliberationId: r.linked_deliberation_id,
-    linkedMandateId: r.linked_mandate_id, status: r.status, evidenceDigest: r.evidence_digest,
-    falsifiedReason: r.falsified_reason, falsifiedByStepId: r.falsified_by_step_id, updatedAtMs: r.updated_at_ms,
-  });
-}
-
-function mapStep(r: PlanStepRow): PlanStep {
-  return PlanStepSchema.parse({
-    id: r.id, planRunId: r.plan_run_id, spaceId: r.space_id, compartmentId: r.compartment_id,
-    botId: r.bot_id, botCompartmentId: r.bot_compartment_id, revision: r.revision,
-    reusedFromStepId: r.reused_from_step_id, title: r.title, actionKind: r.action_kind,
-    effectClass: r.effect_class, status: r.status, executionCount: r.execution_count,
-    inputDigest: r.input_digest, outputDigest: r.output_digest,
-    outputRef: r.output_ref_json ? (JSON.parse(r.output_ref_json) as Record<string, unknown>) : null,
-    undoRef: r.undo_ref_json ? (JSON.parse(r.undo_ref_json) as Record<string, unknown>) : null,
-    kernelEffectId: r.kernel_effect_id, authorityEpoch: r.authority_epoch,
-    createdAtMs: r.created_at_ms, updatedAtMs: r.updated_at_ms,
-  });
-}
-
 export class PlanStore {
   private readonly db: DatabaseSync;
   private readonly nowMs: () => number;
@@ -95,101 +50,7 @@ export class PlanStore {
   constructor(opts: { db: DatabaseSync; nowMs?: () => number }) {
     this.db = opts.db;
     this.nowMs = opts.nowMs ?? (() => Date.now());
-    this.initSchema();
-  }
-
-  private initSchema(): void {
-    this.db.exec(`
-      PRAGMA foreign_keys = ON;
-
-      CREATE TABLE IF NOT EXISTS plan_runs (
-        id TEXT PRIMARY KEY,
-        space_id TEXT NOT NULL,
-        compartment_id TEXT NOT NULL,
-        goal TEXT NOT NULL,
-        status TEXT NOT NULL CHECK (status IN (
-          'draft', 'running', 'replanning', 'paused_epoch_flip', 'hysteresis_blocked', 'completed', 'abandoned'
-        )),
-        authority_epoch INTEGER NOT NULL,
-        run_basis_json TEXT NOT NULL,
-        mandate_ids_json TEXT NOT NULL DEFAULT '[]',
-        deliberation_ids_json TEXT NOT NULL DEFAULT '[]',
-        replan_count INTEGER NOT NULL DEFAULT 0,
-        max_replans INTEGER NOT NULL DEFAULT 5 CHECK (max_replans >= 1 AND max_replans <= 12),
-        created_at_ms INTEGER NOT NULL,
-        updated_at_ms INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_plan_runs_space ON plan_runs(space_id, updated_at_ms DESC);
-      CREATE INDEX IF NOT EXISTS idx_plan_runs_cmp ON plan_runs(compartment_id);
-
-      CREATE TABLE IF NOT EXISTS plan_assumptions (
-        id TEXT NOT NULL,
-        plan_run_id TEXT NOT NULL REFERENCES plan_runs(id) ON DELETE CASCADE,
-        space_id TEXT NOT NULL,
-        compartment_id TEXT NOT NULL,
-        statement TEXT NOT NULL,
-        provenance TEXT NOT NULL CHECK (provenance IN ('declared', 'observed', 'inferred')),
-        linked_deliberation_id TEXT,
-        linked_mandate_id TEXT,
-        status TEXT NOT NULL CHECK (status IN ('assumed', 'verified', 'falsified', 'superseded')),
-        evidence_digest TEXT,
-        falsified_reason TEXT,
-        falsified_by_step_id TEXT,
-        updated_at_ms INTEGER NOT NULL,
-        PRIMARY KEY (plan_run_id, id)
-      );
-      CREATE INDEX IF NOT EXISTS idx_plan_assumptions_run ON plan_assumptions(plan_run_id, status);
-      CREATE INDEX IF NOT EXISTS idx_plan_assumptions_cmp ON plan_assumptions(compartment_id);
-
-      CREATE TABLE IF NOT EXISTS plan_steps (
-        id TEXT NOT NULL,
-        plan_run_id TEXT NOT NULL REFERENCES plan_runs(id) ON DELETE CASCADE,
-        space_id TEXT NOT NULL,
-        compartment_id TEXT NOT NULL,
-        bot_id TEXT,
-        bot_compartment_id TEXT,
-        revision INTEGER NOT NULL DEFAULT 1,
-        reused_from_step_id TEXT,
-        title TEXT NOT NULL,
-        action_kind TEXT NOT NULL CHECK (action_kind IN ('inspect', 'compute', 'draft', 'verify', 'external_effect')),
-        effect_class TEXT NOT NULL CHECK (effect_class IN ('pure_read', 'reversible', 'compensatable', 'irreversible')),
-        status TEXT NOT NULL CHECK (status IN (
-          'pending', 'ready', 'running', 'verified', 'invalidated', 'superseded', 'failed', 'skipped'
-        )),
-        execution_count INTEGER NOT NULL DEFAULT 0,
-        input_digest TEXT,
-        output_digest TEXT,
-        output_ref_json TEXT,
-        undo_ref_json TEXT,
-        kernel_effect_id TEXT,
-        authority_epoch INTEGER NOT NULL,
-        created_at_ms INTEGER NOT NULL,
-        updated_at_ms INTEGER NOT NULL,
-        PRIMARY KEY (plan_run_id, id)
-      );
-      CREATE INDEX IF NOT EXISTS idx_plan_steps_run ON plan_steps(plan_run_id, status);
-      CREATE INDEX IF NOT EXISTS idx_plan_steps_cmp ON plan_steps(compartment_id);
-      CREATE INDEX IF NOT EXISTS idx_plan_steps_bot_cmp ON plan_steps(bot_compartment_id);
-
-      CREATE TABLE IF NOT EXISTS plan_step_edges (
-        plan_run_id TEXT NOT NULL REFERENCES plan_runs(id) ON DELETE CASCADE,
-        from_step_id TEXT NOT NULL,
-        to_step_id TEXT NOT NULL,
-        edge_kind TEXT NOT NULL CHECK (edge_kind IN ('causal', 'data')),
-        PRIMARY KEY (plan_run_id, from_step_id, to_step_id, edge_kind),
-        FOREIGN KEY (plan_run_id, from_step_id) REFERENCES plan_steps(plan_run_id, id) ON DELETE CASCADE,
-        FOREIGN KEY (plan_run_id, to_step_id) REFERENCES plan_steps(plan_run_id, id) ON DELETE CASCADE
-      );
-
-      CREATE TABLE IF NOT EXISTS plan_step_assumptions (
-        plan_run_id TEXT NOT NULL REFERENCES plan_runs(id) ON DELETE CASCADE,
-        step_id TEXT NOT NULL,
-        assumption_id TEXT NOT NULL,
-        PRIMARY KEY (plan_run_id, step_id, assumption_id),
-        FOREIGN KEY (plan_run_id, step_id) REFERENCES plan_steps(plan_run_id, id) ON DELETE CASCADE,
-        FOREIGN KEY (plan_run_id, assumption_id) REFERENCES plan_assumptions(plan_run_id, id) ON DELETE CASCADE
-      );
-    `);
+    initPlanStoreSchema(this.db);
   }
 
   private runInTx<T>(fn: () => T): T {
@@ -212,7 +73,8 @@ export class PlanStore {
     input: CreatePlanRunInput;
     botCompartments?: ReadonlyMap<string, string>;
   }): PlanRunBundle {
-    const { spaceId, compartmentId, authorityEpoch, runBasisJson, input } = params;
+    const { spaceId, compartmentId, authorityEpoch, runBasisJson } = params;
+    const input = CreatePlanRunInputSchema.parse(params.input);
     const stepAssumptions = input.steps.flatMap((s) => s.assumptionIds.map((assumptionId) => ({ stepId: s.id, assumptionId })));
     const dagCheck = validatePlanDag({
       stepIds: input.steps.map((s) => s.id),
@@ -252,13 +114,17 @@ export class PlanStore {
       const insStep = this.db.prepare(
         `INSERT INTO plan_steps(
            id, plan_run_id, space_id, compartment_id, bot_id, bot_compartment_id, revision, title,
-           action_kind, effect_class, status, execution_count, kernel_effect_id, authority_epoch, created_at_ms, updated_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+           action_kind, effect_class, executor_binding, status, execution_count, kernel_effect_id, authority_epoch, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
       );
       for (const s of input.steps) {
         const initStatus = incomingSet.has(s.id) ? "pending" : "ready";
         const botCmp = s.botId ? (params.botCompartments?.get(s.botId) ?? null) : null;
-        insStep.run(s.id, runId, spaceId, compartmentId, s.botId ?? null, botCmp, s.title, s.actionKind, s.effectClass, initStatus, s.kernelEffectId ?? null, authorityEpoch, now, now);
+        insStep.run(
+          s.id, runId, spaceId, compartmentId, s.botId ?? null, botCmp, s.title,
+          s.actionKind, s.effectClass, s.executorBinding ?? "s2", initStatus,
+          s.kernelEffectId ?? null, authorityEpoch, now, now,
+        );
       }
 
       const insEdge = this.db.prepare(`INSERT INTO plan_step_edges(plan_run_id, from_step_id, to_step_id, edge_kind) VALUES (?, ?, ?, ?)`);
@@ -275,21 +141,21 @@ export class PlanStore {
     const rows = this.db
       .prepare(`SELECT * FROM plan_runs WHERE space_id = ? ORDER BY updated_at_ms DESC`)
       .all(spaceId) as unknown as PlanRunRow[];
-    return rows.map(mapRun);
+    return rows.map(mapPlanRunRow);
   }
 
   getPlanRunBundle(runId: string): PlanRunBundle | undefined {
     const r = this.db.prepare(`SELECT * FROM plan_runs WHERE id = ?`).get(runId) as PlanRunRow | undefined;
     if (!r) return undefined;
-    const assumptions = (this.db.prepare(`SELECT * FROM plan_assumptions WHERE plan_run_id = ?`).all(runId) as unknown as PlanAssumptionRow[]).map(mapAssumption);
-    const steps = (this.db.prepare(`SELECT * FROM plan_steps WHERE plan_run_id = ? ORDER BY created_at_ms ASC, id ASC`).all(runId) as unknown as PlanStepRow[]).map(mapStep);
+    const assumptions = (this.db.prepare(`SELECT * FROM plan_assumptions WHERE plan_run_id = ?`).all(runId) as unknown as PlanAssumptionRow[]).map(mapPlanAssumptionRow);
+    const steps = (this.db.prepare(`SELECT * FROM plan_steps WHERE plan_run_id = ? ORDER BY created_at_ms ASC, id ASC`).all(runId) as unknown as PlanStepRow[]).map(mapPlanStepRow);
     const edges = (this.db.prepare(`SELECT * FROM plan_step_edges WHERE plan_run_id = ?`).all(runId) as Array<{ plan_run_id: string; from_step_id: string; to_step_id: string; edge_kind: PlanStepEdge["edgeKind"] }>).map((e) =>
       PlanStepEdgeSchema.parse({ planRunId: e.plan_run_id, fromStepId: e.from_step_id, toStepId: e.to_step_id, edgeKind: e.edge_kind }),
     );
     const stepAssumptions = (this.db.prepare(`SELECT * FROM plan_step_assumptions WHERE plan_run_id = ?`).all(runId) as Array<{ plan_run_id: string; step_id: string; assumption_id: string }>).map((sa) =>
       PlanStepAssumptionSchema.parse({ planRunId: sa.plan_run_id, stepId: sa.step_id, assumptionId: sa.assumption_id }),
     );
-    return { run: mapRun(r), assumptions, steps, edges, stepAssumptions };
+    return { run: mapPlanRunRow(r), assumptions, steps, edges, stepAssumptions };
   }
 
   dispatchStepCas(runId: string, stepId: string, opts?: { kernelEffectId?: string; inputDigest?: string }): PlanStep {
@@ -326,7 +192,7 @@ export class PlanStore {
         .run(opts?.kernelEffectId ?? null, opts?.inputDigest ?? null, now, stepId, runId);
       if (Number(upd.changes) === 0) throw new PlanStoreError("PlanDispatchCasConflict", stepId);
       this.db.prepare(`UPDATE plan_runs SET status = 'running', updated_at_ms = ? WHERE id = ?`).run(now, runId);
-      return mapStep(this.db.prepare(`SELECT * FROM plan_steps WHERE plan_run_id = ? AND id = ?`).get(runId, stepId) as unknown as PlanStepRow);
+      return mapPlanStepRow(this.db.prepare(`SELECT * FROM plan_steps WHERE plan_run_id = ? AND id = ?`).get(runId, stepId) as unknown as PlanStepRow);
     });
   }
 
@@ -369,7 +235,7 @@ export class PlanStore {
       this.db.prepare(`UPDATE plan_runs SET status = ?, updated_at_ms = ? WHERE id = ?`).run(nextRunStatus, now, runId);
 
       return {
-        step: mapStep(this.db.prepare(`SELECT * FROM plan_steps WHERE plan_run_id = ? AND id = ?`).get(runId, stepId) as unknown as PlanStepRow),
+        step: mapPlanStepRow(this.db.prepare(`SELECT * FROM plan_steps WHERE plan_run_id = ? AND id = ?`).get(runId, stepId) as unknown as PlanStepRow),
         promotedStepIds,
         runStatus: nextRunStatus,
       };
@@ -414,14 +280,15 @@ export class PlanStore {
       this.db.prepare(`UPDATE plan_runs SET status = ?, updated_at_ms = ? WHERE id = ?`).run(nextStatus, now, runId);
 
       return {
-        assumption: mapAssumption(this.db.prepare(`SELECT * FROM plan_assumptions WHERE plan_run_id = ? AND id = ?`).get(runId, assumptionId) as unknown as PlanAssumptionRow),
+        assumption: mapPlanAssumptionRow(this.db.prepare(`SELECT * FROM plan_assumptions WHERE plan_run_id = ? AND id = ?`).get(runId, assumptionId) as unknown as PlanAssumptionRow),
         closure,
         runStatus: nextStatus,
       };
     });
   }
 
-  replan(runId: string, input: ReplanInput, authorityEpoch: number, botCompartments?: ReadonlyMap<string, string>): PlanRunBundle {
+  replan(runId: string, rawInput: ReplanInput, authorityEpoch: number, botCompartments?: ReadonlyMap<string, string>): PlanRunBundle {
+    const input = ReplanInputSchema.parse(rawInput);
     const now = this.nowMs();
     return this.runInTx(() => {
       const bundle = this.getPlanRunBundle(runId);
@@ -493,8 +360,8 @@ export class PlanStore {
       const insStep = this.db.prepare(
         `INSERT INTO plan_steps(
            id, plan_run_id, space_id, compartment_id, bot_id, bot_compartment_id, revision, reused_from_step_id,
-           title, action_kind, effect_class, status, execution_count, input_digest, authority_epoch, created_at_ms, updated_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+           title, action_kind, effect_class, executor_binding, status, execution_count, input_digest, authority_epoch, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
       );
       for (const s of input.replacementSteps) {
         const incoming = mergedEdges.filter((e) => e.toStepId === s.id).map((e) => e.fromStepId);
@@ -506,7 +373,7 @@ export class PlanStore {
         const botCmp = s.botId ? (botCompartments?.get(s.botId) ?? null) : null;
         insStep.run(
           s.id, runId, bundle.run.spaceId, bundle.run.compartmentId, s.botId ?? null, botCmp,
-          nextRev, s.replacesStepId ?? null, s.title, s.actionKind, s.effectClass,
+          nextRev, s.replacesStepId ?? null, s.title, s.actionKind, s.effectClass, s.executorBinding ?? "s2",
           allParentsVerified ? "ready" : "pending", inputDigest, authorityEpoch, now, now,
         );
       }
@@ -551,7 +418,7 @@ export class PlanStore {
       this.db
         .prepare(`UPDATE plan_steps SET authority_epoch = ?, updated_at_ms = ? WHERE plan_run_id = ? AND status NOT IN ('verified', 'superseded', 'skipped')`)
         .run(newEpoch, now, runId);
-      return mapRun(this.db.prepare(`SELECT * FROM plan_runs WHERE id = ?`).get(runId) as unknown as PlanRunRow);
+      return mapPlanRunRow(this.db.prepare(`SELECT * FROM plan_runs WHERE id = ?`).get(runId) as unknown as PlanRunRow);
     });
   }
 

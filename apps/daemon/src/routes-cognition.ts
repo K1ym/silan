@@ -33,7 +33,8 @@ import {
 } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
-import { collectExcludedTensionCompartmentIds, collectLiveMemoryExclusions } from "./runtime-bot-turn.ts";
+import { collectExcludedTensionCompartmentIds, resolveMemoryReadAccess } from "./runtime-bot-turn.ts";
+import { markSharedSpaceResponse } from "./shared-space-policy.ts";
 
 const SectionKeySchema = z.enum(LIVING_SYNTHESIS_SECTIONS);
 
@@ -279,12 +280,9 @@ export function registerCognitionRoutes(
 
     const rawW = Number(c.req.query("contextWindowTokens") ?? "128000");
     const contextWindowTokens = Number.isFinite(rawW) && rawW >= 1000 ? Math.floor(rawW) : 128_000;
-    const l0 = deps.memoryStore.assembleL0(contextWindowTokens, {
-      actorId: deriveActorId(auth),
-      spaceId,
-      allowCrossSpace: false,
-      ...collectLiveMemoryExclusions(deps),
-    });
+    const access = resolveMemoryReadAccess(deps, auth, { spaceId, allowCrossSpace: false });
+    if (!access.ok) return c.json({ error: access.error }, access.status);
+    const l0 = deps.memoryStore.assembleL0(contextWindowTokens, access.ctx);
     const includeSituation = c.req.query("includeSituation") !== "false";
     const sit = includeSituation ? buildSpaceSituation(spaceId) : null;
     const resume = buildResumeContext({
@@ -545,22 +543,23 @@ export function registerCognitionRoutes(
     }
 
     const checkedSpaceId = routeSpaceId ?? body.spaceId ?? callerSpaceId;
-    if (checkedSpaceId) {
-      const checkedSpace = deps.store.getSpace(checkedSpaceId);
-      if (checkedSpace && isSpaceCompartmentShredded(deps, checkedSpace)) {
-        return c.json({ error: `CompartmentShredded: space '${checkedSpace.id}' was crypto-shredded` }, 410);
-      }
+    const checkedSpace = checkedSpaceId ? deps.store.getSpace(checkedSpaceId) : undefined;
+    markSharedSpaceResponse(c, deps, checkedSpace?.id);
+    if (checkedSpace && isSpaceCompartmentShredded(deps, checkedSpace)) {
+      return c.json({ error: `CompartmentShredded: space '${checkedSpace.id}' was crypto-shredded` }, 410);
     }
 
-    const crossSpace = body.crossSpace === true;
+    const isSharedTarget = checkedSpace?.spaceKind === "shared";
+    const crossSpace = isSharedTarget ? false : body.crossSpace === true;
     const querySpaceId = crossSpace ? undefined : (callerSpaceId ?? undefined);
     const excludeSpaceId = crossSpace
       ? (body.excludeSpaceId ?? callerSpaceId ?? undefined)
       : body.excludeSpaceId;
 
-    const discloseSourceAnchors = body.discloseSourceAnchors === true && isUnrestrictedHuman(auth);
+    const discloseSourceAnchors = !isSharedTarget && body.discloseSourceAnchors === true && isUnrestrictedHuman(auth);
     const excludedCompartmentIds = collectExcludedTensionCompartmentIds(deps, {
       includeArchived: !crossSpace && querySpaceId !== undefined,
+      includeSharedSpaceId: isSharedTarget ? checkedSpace!.id : null,
     });
     const rawResult = deps.tensionStore.retrieve({
       text: body.text,

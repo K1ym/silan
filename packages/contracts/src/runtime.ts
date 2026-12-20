@@ -197,6 +197,16 @@ export const DAEMON_EVENT_TYPES = [
   "mcp_memory.client_revoked",
   "mcp_memory.proposal_created",
   "mcp_memory.proposal_resolved",
+  "playbook.v2_created",
+  "playbook.v2_run_completed",
+  "playbook.proposal_created",
+  "playbook.version_published",
+  "shared_space.created",
+  "shared_space.member_updated",
+  "shared_space.key_rotated",
+  "shared_space.excerpt_published",
+  "shared_space.tombstoned",
+  "shared_space.host_promoted",
 ] as const;
 
 export const DaemonEventTypeSchema = z.enum(DAEMON_EVENT_TYPES);

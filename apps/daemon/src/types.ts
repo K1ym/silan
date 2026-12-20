@@ -7,6 +7,7 @@ import type {
   LivingSynthesisStore,
   MarginNoteStore,
   PlanStore,
+  PlaybookV2Store,
   PreferenceRecorder,
   TensionCardStore,
   TrustCellStore,
@@ -23,6 +24,8 @@ import type { ImeAuthContext, ImeEventInbox, ImePairingService } from "../../../
 import type { ConnectorOAuthManager, ManagedBrowserPort, McpConnectorManager, NetDnsLookupFn } from "../../../packages/ports/src/index.ts";
 import type { ModelPort, SpendPersistenceStore } from "../../../packages/ports/src/model/index.ts";
 import type { PrimaryNodeHub } from "./node-hub.ts";
+import type { SharedSpaceHub } from "./shared-space-hub.ts";
+import type { SharedSpaceStore } from "./store-shared-spaces.ts";
 import type {
   CredentialVault,
   KekManager,
@@ -219,6 +222,7 @@ export interface DaemonHandle {
   readonly marginNoteStore: MarginNoteStore;
   readonly deliberationSearchStore: DeliberationSearchStore;
   readonly planStore: PlanStore;
+  readonly playbookStore: PlaybookV2Store;
   readonly trustCellStore: TrustCellStore;
   readonly preferenceRecorder: PreferenceRecorder<DaemonAuthRequest>;
   readonly synthesisStore: LivingSynthesisStore;
@@ -234,6 +238,8 @@ export interface DaemonHandle {
   readonly browserPort: ManagedBrowserPort;
   readonly mcpManager: McpConnectorManager;
   readonly nodeHub: PrimaryNodeHub;
+  readonly sharedSpaces: SharedSpaceStore;
+  readonly sharedSpaceHub: SharedSpaceHub;
   /** Returns a SpendPersistenceStore adapter wiring ModelPort directly to daemon.sqlite across restarts. */
   createModelSpendStore(): SpendPersistenceStore;
   close(): Promise<void>;
@@ -242,6 +248,7 @@ export interface DaemonHandle {
 export interface DaemonVariables {
   auth: DaemonAuthContext;
   imeAuth?: ImeAuthContext;
+  sharedSpaceId?: string;
 }
 
 export interface ActiveCollaborationAbort {
@@ -282,6 +289,7 @@ export interface DaemonRouterDeps {
   getRedactorForSpace: (spaceId: string) => OutputRedactor;
   getLeakFirewallForAuth: (auth: DaemonAuthContext) => OutboundLeakFirewall;
   getLeakFirewallForSpace: (spaceId: string) => OutboundLeakFirewall;
+  getScannerForSpace: (spaceId: string) => PreSendSecretScanner;
   redactor: OutputRedactor;
   scanner: PreSendSecretScanner;
   leakFirewall: OutboundLeakFirewall;
@@ -292,6 +300,7 @@ export interface DaemonRouterDeps {
   marginNoteStore: MarginNoteStore;
   deliberationSearchStore: DeliberationSearchStore;
   planStore: PlanStore;
+  playbookStore: PlaybookV2Store;
   trustCellStore: TrustCellStore;
   pendingTrustEffectMeta: Map<string, PendingTrustEffectMeta>;
   preferenceRecorder: PreferenceRecorder<DaemonAuthRequest>;
@@ -313,6 +322,8 @@ export interface DaemonRouterDeps {
   connectorOAuth: ConnectorOAuthManager;
   activeConnectorAborts: Map<string, { spaceId: string; accountId: string; controller: AbortController }>;
   nodeHub: PrimaryNodeHub;
+  sharedSpaces: SharedSpaceStore;
+  sharedSpaceHub: SharedSpaceHub;
   netDnsLookup?: NetDnsLookupFn;
   teardownSpaceExternalPorts: (spaceId: string) => void;
   hasInjectedModels: boolean;
@@ -346,4 +357,9 @@ export function isIsolatedCompartmentId(compartmentId: string): boolean {
 export function isReservedCompartmentId(compartmentId: string): boolean {
   const lower = compartmentId.toLowerCase();
   return lower.startsWith("system:") || lower.startsWith("sys:") || isIsolatedCompartmentId(compartmentId);
+}
+
+/** Blocks `cmp_shared_*` strictly for newly created personal Spaces while preserving legacy pre-v0.5 personal Spaces (`R3-10`). */
+export function isReservedNewPersonalCompartmentId(compartmentId: string): boolean {
+  return isReservedCompartmentId(compartmentId) || compartmentId.toLowerCase().startsWith("cmp_shared_");
 }

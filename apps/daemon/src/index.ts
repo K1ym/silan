@@ -15,10 +15,14 @@ import {
   attachDaemonWsUpgrade,
   createInitialPurgeCounters,
   createRedactorManager,
+  createSharedSpaceStoreWithBootRecovery,
   initializeCognitionStores,
+  initializeSharedSpaceRuntime,
   registerDaemonPorts,
+  sweepShreddedSharedRecordsOnStartup,
   type DaemonCognitionStores,
 } from "./bootstrap-stores.ts";
+import type { SharedSpaceStore } from "./store-shared-spaces.ts";
 import { abortCollaborationsForTarget, createWaveC1Runtime } from "./collaboration-bootstrap.ts";
 import { abortS2RunsForTarget, createDaemonS2Factories, recoverIncompleteS2BatchesOnStartup } from "./s2-tool-backend.ts";
 import { createReadOnlyFolderSnapshotProvider } from "./folder-snapshot.ts";
@@ -100,6 +104,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let wsHub: WsHub | null = null;
   let waveC2: WaveC2Runtime | null = null;
   let nodeHub: PrimaryNodeHub | null = null;
+  let sharedSpaceHubClose: (() => void) | null = null;
   let server: http.Server | null = null;
   const activeIsolatedRunAborts = new Map<string, AbortController>();
   const activeCollaborationLocks = new Set<string>();
@@ -109,7 +114,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   const pendingTrustEffectMeta = new Map<string, PendingTrustEffectMeta>();
   const scanner = new PreSendSecretScanner();
   const redactorMgr = createRedactorManager(() => vault, scanner);
-  const { redactor, leakFirewall, syncRedactor, getRedactorForAuth, getRedactorForSpace, getLeakFirewallForAuth, getLeakFirewallForSpace } = redactorMgr;
+  const { redactor, leakFirewall, syncRedactor, getRedactorForAuth, getRedactorForSpace, getLeakFirewallForAuth, getLeakFirewallForSpace, getScannerForSpace } = redactorMgr;
 
   const closeAllStores = () => {
     redactorMgr.clearAll();
@@ -136,6 +141,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     activeS2RunAborts.clear();
     for (const entry of activeConnectorAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
     activeConnectorAborts.clear();
+    sharedSpaceHubClose?.();
     if (nodeHub) await nodeHub.closeAll().catch(() => {});
     if (waveC2) await waveC2.closeAll().catch(() => {});
     if (wsHub) await wsHub.closeAll().catch(() => {});
@@ -150,6 +156,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     recordPhase("open_kernel");
     kernel = new Microkernel({
       ...config.kernelConfig,
+      resourceLimits: { ...config.kernelConfig?.resourceLimits, disclosure: Math.max(4096, config.kernelConfig?.resourceLimits?.disclosure ?? 4096) },
       dir: dataDir,
       clock: config.clock,
     });
@@ -191,12 +198,14 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     });
     rehydrateExecutionNodePorts(kernel, store);
 
+    let sharedSpacesRef: SharedSpaceStore | undefined;
     const purgeCountersRef = createInitialPurgeCounters();
     cogStores = initializeCognitionStores({
       dataDir,
       store,
       nowMs,
       purgeCountersRef,
+      onExtraPurgeInTx: (cmpId) => sharedSpacesRef?.purgeCognitionInTx(cmpId, store?.getSpaceByCompartment(cmpId)?.id),
     });
     const {
       memoryStore,
@@ -207,6 +216,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       marginNoteStore,
       deliberationSearchStore,
       planStore,
+      playbookStore,
       trustCellStore,
     } = cogStores;
     const activeStoreRef = store;
@@ -351,6 +361,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         store: activeStoreRef,
         memoryStore: activeMemRef,
         cognitiveRuntime,
+        sharedSpaces: sharedSpacesRef,
         imeInbox: imeInbox ?? undefined,
         clipperPort: activeClipperRef,
         purgeCountersRef,
@@ -374,7 +385,9 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       antigravityArgs: config.antigravityArgs, antigravityAuthProfileDir: config.antigravityAuthProfileDir,
       ...createDaemonS2Factories(() => routerDepsRef),
     });
+    sharedSpacesRef = createSharedSpaceStoreWithBootRecovery({ kernel, store, memoryStore, envelopeStore: waveC1.envelopeStore, nowMs });
     const deferredPendingShreds = recoverPendingShredsOnStartup({ kernel, kekManager, store, activeIsolatedRunAborts, nowMs }, runShredForCompartment);
+    sweepShreddedSharedRecordsOnStartup({ kernel, store, memoryStore, sharedSpaces: sharedSpacesRef });
     const startupReport: DaemonStartupReport = {
       phases, chainValid: chainResult.valid, chainCount: chainResult.count, unlockedKekIds, reconciledEffects,
       ...(waveC1.reconciledCollaborations.length > 0 ? { reconciledCollaborations: waveC1.reconciledCollaborations } : {}),
@@ -420,6 +433,11 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       nowMs,
     });
     const activeNodeHub = nodeHub;
+    const waveE3 = initializeSharedSpaceRuntime({
+      kernel, store, memoryStore, envelopeStore: waveC1.envelopeStore, existingSharedSpaces: sharedSpacesRef, selfIdentity: activeNodeHub.primaryIdentity,
+      getDaemonHost: () => host, getDaemonPort: () => boundPort, dnsLookup: config.netDnsLookup, onWholeSpaceShred: runShredForCompartment, nowMs,
+    });
+    sharedSpaceHubClose = () => waveE3.sharedSpaceHub.close();
     const activeWaveC2 = waveC2;
     const routerDeps: DaemonRouterDeps = {
       dataDir,
@@ -433,6 +451,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       getRedactorForSpace,
       getLeakFirewallForAuth,
       getLeakFirewallForSpace,
+      getScannerForSpace,
       redactor,
       scanner,
       leakFirewall,
@@ -441,25 +460,15 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       noteStore,
       commitmentStore,
       marginNoteStore,
-      deliberationSearchStore,
-      planStore,
-      trustCellStore,
-      pendingTrustEffectMeta,
-      preferenceRecorder,
-      synthesisStore,
-      tensionStore,
-      cognitiveRuntime,
-      imePairing,
-      imeInbox,
-      clipperPort,
-      audioPort,
-      folderSnapshotProvider,
-      modelPort,
+      deliberationSearchStore, planStore, playbookStore, trustCellStore,
+      pendingTrustEffectMeta, preferenceRecorder, synthesisStore, tensionStore, cognitiveRuntime,
+      imePairing, imeInbox, clipperPort, audioPort, folderSnapshotProvider, modelPort,
       envelopeStore: waveC1.envelopeStore, executorRegistry: waveC1.executorRegistry,
       executorIsolationLauncher: waveC1.executorIsolationLauncher,
       disableExternalHarnesses: Boolean(config.disableExternalHarnesses),
       browserPort: activeWaveC2.browserPort, mcpManager: activeWaveC2.mcpManager,
       connectorOAuth, activeConnectorAborts, nodeHub: activeNodeHub,
+      sharedSpaces: waveE3.sharedSpaces, sharedSpaceHub: waveE3.sharedSpaceHub,
       netDnsLookup: config.netDnsLookup, teardownSpaceExternalPorts: teardownSpaceAll,
       hasInjectedModels: Boolean(config.models || config.modelPort),
       initialDefaultModel: config.defaultModel,
@@ -498,7 +507,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         ...originConfig,
       }),
     );
-    attachDaemonWsUpgrade(server, wsHub, activeNodeHub);
+    attachDaemonWsUpgrade(server, wsHub, activeNodeHub, waveE3.sharedSpaceHub);
 
     await new Promise<void>((resolve, reject) => {
       const onError = (err: Error) => reject(err);
@@ -516,6 +525,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
             startupReport.skippedGateways = hydratedModel.skippedGateways;
           }
           activeNodeHub.rehydrateRelaySubscriptions();
+          waveE3.rehydrateRelays();
           resolve();
         } catch (err) {
           reject(err);
@@ -550,19 +560,11 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       commitmentStore,
       marginNoteStore,
       deliberationSearchStore,
-      planStore,
-      trustCellStore,
-      preferenceRecorder,
-      synthesisStore,
-      tensionStore,
-      cognitiveRuntime,
-      imePairing,
-      imeInbox,
-      clipperPort,
-      audioPort,
-      modelPort,
+      planStore, playbookStore, trustCellStore, preferenceRecorder, synthesisStore, tensionStore, cognitiveRuntime,
+      imePairing, imeInbox, clipperPort, audioPort, modelPort,
       envelopeStore: waveC1.envelopeStore, executorRegistry: waveC1.executorRegistry,
-      browserPort: activeWaveC2.browserPort, mcpManager: activeWaveC2.mcpManager, nodeHub: activeNodeHub,
+      browserPort: activeWaveC2.browserPort, mcpManager: activeWaveC2.mcpManager,
+      nodeHub: activeNodeHub, sharedSpaces: waveE3.sharedSpaces, sharedSpaceHub: waveE3.sharedSpaceHub,
       createModelSpendStore() {
         return activeStoreRef.createSpendStore(() => activeKernelRef.getAuthorityEpoch());
       },
@@ -577,6 +579,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         activeS2RunAborts.clear();
         for (const entry of activeConnectorAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
         activeConnectorAborts.clear();
+        waveE3.sharedSpaceHub.close();
         await activeNodeHub.closeAll();
         await activeWaveC2.closeAll();
         await activeWs.closeAll();

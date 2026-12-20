@@ -19,3 +19,5 @@ export * from "./v04-workspace-bootstrap.ts";
 export * from "./v05-s2.ts";
 export * from "./v05-handoff.ts";
 export * from "./v05-mcp-memory.ts";
+export * from "./v05-playbook.ts";
+export * from "./v05-shared-space.ts";

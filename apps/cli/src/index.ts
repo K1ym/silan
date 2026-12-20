@@ -8,6 +8,7 @@ import { handleNodeCommand, handleRelayCommand } from "./commands-nodes.ts";
 import { handlePlanCommand, handleTrustCommand } from "./commands-plans-trust.ts";
 import { handleBrowserCommand, handleMcpCommand } from "./mcp-browser.ts";
 import { handleMcpMemoryCommand } from "./commands-mcp-memory.ts";
+import { handlePlaybookV2Command, handleSharedSpaceCommand } from "./commands-v05.ts";
 import { handleIsolateCommand } from "./commands-isolated.ts";
 import {
   handleChatCommand,
@@ -66,6 +67,32 @@ export * from "./client.ts";
 export * from "./format.ts";
 export * from "./types.ts";
 
+const VALUE_FLAGS_FOR_STRIP = new Set([
+  "--space", "-s", "--url", "--data-dir", "--token-file", "--playbook", "--proposal",
+  "--id", "--name", "--display-name", "--relay", "--pub-id", "--reason", "--ttl",
+]);
+
+function stripLeadingCommandTokens(argv: readonly string[], tokens: readonly string[]): string[] {
+  const out: string[] = [];
+  let matchIdx = 0;
+  for (let i = 0; i < argv.length; i++) {
+    const tok = argv[i]!;
+    if (tok.startsWith("-")) {
+      out.push(tok);
+      if (!tok.includes("=") && VALUE_FLAGS_FOR_STRIP.has(tok) && i + 1 < argv.length) {
+        out.push(argv[++i]!);
+      }
+      continue;
+    }
+    if (matchIdx < tokens.length && tok === tokens[matchIdx]) {
+      matchIdx += 1;
+      continue;
+    }
+    out.push(tok);
+  }
+  return out;
+}
+
 const HELP_TEXT = [
   "Silan Headless CLI (v0.4.0-waveB)",
   "",
@@ -107,7 +134,8 @@ const HELP_TEXT = [
   "  situation --space <id>                       Zero-LLM <=1.5KB SituationFrame snapshot",
   "  reflect [--space <id>] | reflect digest [--window weekly|project]  Reflection Beat & Periodic Digest",
   "  icebreak --space <id> [--save]               Minute-1 messy folder bootstrap proposal",
-  "  playbook list | run --space <id>             Run built-in playbooks (deep-read-recalc-v1)",
+  "  playbook list | run --space <id> | v2 list|runs|reflect|approve  Repeatable Playbooks V1 & V2",
+  "  shared-space list|create|show|invite|evict|promote-host|pull|forget  3-5 person E2EE Shared Spaces",
   "  clip <url> --space <id> | clip list          SSRF-safe web/article clipper",
   "  backup export|restore [--stdin]              Encrypted scrypt+AES-GCM backup (passphrase via env/stdin)",
   "  open-export --out <dir>                      Lossless open Markdown + JSON export (0 secrets)",
@@ -333,9 +361,18 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
       case "icebreak":
         out = await handleIcebreakCommand(ctx);
         break;
-      case "playbook":
-        out = await handlePlaybookCommand(ctx, rest);
+      case "playbook": {
+        if (rest[0] === "v2") {
+          out = await handlePlaybookV2Command(ctx, stripLeadingCommandTokens(argv, ["playbook", "v2"]));
+        } else {
+          out = await handlePlaybookCommand(ctx, rest);
+        }
         break;
+      }
+      case "shared-space": {
+        out = await handleSharedSpaceCommand(ctx, stripLeadingCommandTokens(argv, ["shared-space"]));
+        break;
+      }
       case "clip":
         out = await handleClipCommand(ctx, rest);
         break;

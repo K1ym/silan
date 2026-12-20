@@ -7,6 +7,7 @@ import { EffectStateSchema, SpaceIdSchema } from "../../../packages/contracts/sr
 import { isUnrestrictedHuman } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import { PRE_REDACTED_SENTINEL_SPACE_ID, redactBySpaceScope } from "./shared-space-policy.ts";
 
 interface MountPrefixEntry {
   spaceId: string;
@@ -321,6 +322,10 @@ export function registerEffectsRoutes(
     }
 
     const effects = listVisibleRing0Effects(deps, auth, { limit, state: stateFilter, spaceId: requestedSpaceId });
+    if (unrestricted && !requestedSpaceId) {
+      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+      return c.json({ effects: effects.map((ef) => redactBySpaceScope(deps, auth, ef, ef.spaceId)) });
+    }
     return c.json({ effects });
   });
 }

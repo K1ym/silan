@@ -18,6 +18,7 @@ import {
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isBotCompartmentShredded, isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "./runtime-basis.ts";
 import { collectLiveMemoryExclusions } from "./runtime-bot-turn.ts";
+import { markSharedSpaceResponse, PRE_REDACTED_SENTINEL_SPACE_ID, redactBySpaceScope } from "./shared-space-policy.ts";
 
 const ConsolidateBodySchema = z
   .object({
@@ -77,9 +78,13 @@ export function registerMemoryConsolidationRoutes(
       }
       effectiveCompartmentId = body.compartmentId ?? space.compartmentId;
     }
+    if (!effectiveSpaceId && effectiveCompartmentId) {
+      effectiveSpaceId = deps.store.getSpaceByCompartment(effectiveCompartmentId)?.id;
+    }
     if (effectiveCompartmentId && isCompartmentShreddedAnywhere(deps, effectiveCompartmentId)) {
       return c.json({ error: `CompartmentShredded: compartment '${effectiveCompartmentId}' was crypto-shredded` }, 410);
     }
+    markSharedSpaceResponse(c, deps, effectiveSpaceId);
 
     const dailyCapDefault = Math.min(
       100,
@@ -117,6 +122,15 @@ export function registerMemoryConsolidationRoutes(
           stoppedReason: result.batch.stoppedReason,
         },
       });
+      if (!effectiveSpaceId && isUnrestrictedHuman(auth)) {
+        c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+        return c.json({
+          ...result,
+          conflictCandidates: result.conflictCandidates.map((cf) =>
+            redactBySpaceScope(deps, auth, cf, cf.spaceId ?? deps.store.getSpaceByCompartment(cf.compartmentId)?.id),
+          ),
+        });
+      }
       return c.json(result);
     } catch (err) {
       if (err instanceof ConsolidationBatchError) return c.json({ error: err.message }, 409);
@@ -206,6 +220,14 @@ export function registerMemoryConsolidationRoutes(
         if (exclBots.size === 0) return true;
         return !(a.botId && exclBots.has(a.botId)) && !(b.botId && exclBots.has(b.botId));
       });
+    if (!filterSpaceId && isUnrestrictedHuman(auth)) {
+      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+      return c.json({
+        conflicts: conflicts.map((cf) =>
+          redactBySpaceScope(deps, auth, cf, cf.spaceId ?? deps.store.getSpaceByCompartment(cf.compartmentId)?.id),
+        ),
+      });
+    }
     return c.json({ conflicts });
   });
 

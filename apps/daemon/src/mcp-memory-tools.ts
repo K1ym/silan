@@ -13,6 +13,7 @@ import {
 import { createExternalMemoryProposal, recordAccessLogEntry } from "../../../packages/memory/src/index.ts";
 import { scrubSecretPatterns } from "../../../packages/secrets/src/index.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import { listSharedSpaceCompartmentIds } from "./shared-space-policy.ts";
 import type { VerifiedMcpMemoryToken } from "./store-mcp-memory.ts";
 import { isIsolatedCompartmentId, type DaemonRouterDeps } from "./types.ts";
 
@@ -258,6 +259,7 @@ export function registerExternalMcpMemoryTools(
             includeArchived: false,
             includeAllBots: false,
             excludedCompartmentIds: pendingShreds,
+            ...(sp.spaceKind === "shared" ? { strictCompartmentId: sp.compartmentId } : {}),
           },
         );
         const spaceHits = hits
@@ -294,6 +296,7 @@ export function registerExternalMcpMemoryTools(
         includeArchived: false,
         includeAllBots: false,
         excludedCompartmentIds: pendingShreds,
+        ...(check.space.spaceKind === "shared" ? { strictCompartmentId: check.space.compartmentId } : {}),
       });
       if (!entry || entry.scope !== "space" || entry.spaceId !== check.space.id || entry.compartmentId !== check.space.compartmentId) {
         return errRes("MemoryNotFound", `Memory '${args.memoryId}' not found in space '${check.space.id}'`);
@@ -403,6 +406,7 @@ export function registerExternalMcpMemoryTools(
           compartmentId: check.space.compartmentId,
           clientId: auth.client.id,
           nowMs: deps.nowMs(),
+          strictCompartmentIds: new Set(listSharedSpaceCompartmentIds(deps)),
           assertClientStillAuthorized: () => {
             const live = getActiveAuthorizedSpace(deps, auth, check.space.id, "memory:propose");
             if (!live.ok) throw new Error(`${live.code}: ${live.message}`);

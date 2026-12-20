@@ -20,6 +20,7 @@ export interface CognitionPurgeCounters {
   planRuns: number;
   planSteps: number;
   capabilityCells: number;
+  playbookEntityIds?: string[];
 }
 
 export function isBusyPurgeError(err: unknown): boolean {

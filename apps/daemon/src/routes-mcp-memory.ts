@@ -28,6 +28,12 @@ import { registerExternalMcpMemoryTools } from "./mcp-memory-tools.ts";
 import { authenticateAdminApiRequest } from "./routes-auth.ts";
 import { isUnrestrictedHuman, parseJsonBody } from "./route-helpers.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import {
+  listSharedSpaceCompartmentIds,
+  PRE_REDACTED_SENTINEL_SPACE_ID,
+  redactByAllowedSpaceIds,
+  redactBySpaceScope,
+} from "./shared-space-policy.ts";
 import { isIsolatedCompartmentId, type DaemonRouterDeps, type DaemonVariables } from "./types.ts";
 
 function extractBearerToken(header: string | undefined): string | null {
@@ -151,8 +157,12 @@ export function registerAdminMcpMemoryRoutes(
   deps: DaemonRouterDeps,
 ): void {
   app.get("/api/mcp-memory/clients", (c) => {
-    if (!isUnrestrictedHuman(c.get("auth"))) return c.json({ error: "SovereignGateDenied" }, 403);
-    return c.json({ clients: deps.store.mcpMemory.listClients() });
+    const auth = c.get("auth");
+    if (!isUnrestrictedHuman(auth)) return c.json({ error: "SovereignGateDenied" }, 403);
+    c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+    return c.json({
+      clients: deps.store.mcpMemory.listClients().map((cl) => redactByAllowedSpaceIds(deps, auth, cl, cl.allowedSpaceIds)),
+    });
   });
 
   app.post("/api/mcp-memory/clients", async (c) => {
@@ -222,13 +232,18 @@ export function registerAdminMcpMemoryRoutes(
   app.delete("/api/mcp-memory/clients/:id", (c) => handleRevoke(c as never));
 
   app.get("/api/mcp-memory/proposals", (c) => {
-    if (!isUnrestrictedHuman(c.get("auth"))) return c.json({ error: "SovereignGateDenied" }, 403);
+    const auth = c.get("auth");
+    if (!isUnrestrictedHuman(auth)) return c.json({ error: "SovereignGateDenied" }, 403);
     const spaceId = c.req.query("spaceId") || undefined;
     const rawStatus = c.req.query("status");
     const status = rawStatus === "pending" || rawStatus === "approved" || rawStatus === "rejected" ? rawStatus : undefined;
     const rawLimit = Number(c.req.query("limit") ?? "100");
     const limit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, Math.floor(rawLimit))) : 100;
     const proposals = listExternalMemoryProposals(deps.memoryStore.getDatabase(), { spaceId, status, limit });
+    if (!spaceId) {
+      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+      return c.json({ proposals: proposals.map((p) => redactBySpaceScope(deps, auth, p, p.spaceId)) });
+    }
     return c.json({ proposals });
   });
 
@@ -246,6 +261,7 @@ export function registerAdminMcpMemoryRoutes(
         decision: parsed.data.decision,
         resolvedBy: auth.principal ?? "human",
         nowMs: deps.nowMs(),
+        strictCompartmentIds: new Set(listSharedSpaceCompartmentIds(deps)),
       });
       deps.store.emitEvent({
         type: "mcp_memory.proposal_resolved",

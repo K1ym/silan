@@ -19,6 +19,10 @@ import {
 import { isUnrestrictedHuman, parseJsonBody, resolveAuthorizedSpaceId } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import {
+  PRE_REDACTED_SENTINEL_SPACE_ID,
+  redactByAllowedSpaceIds,
+} from "./shared-space-policy.ts";
 import { resolveVerifiedSpaceBotCapCeiling } from "./wavec2-bootstrap.ts";
 
 function mapMcpError(err: unknown): { status: 400 | 403 | 404 | 409 | 500; body: { error: string; message?: string } } {
@@ -67,7 +71,11 @@ export function registerMcpRoutes(
     const includeArchived = c.req.query("includeArchived") === "true";
     const rawSpaceId = c.req.query("spaceId");
     if (isUnrestrictedHuman(auth)) {
-      return c.json({ connectors: deps.store.mcp.listConnectors({ spaceId: rawSpaceId || undefined, includeArchived }) });
+      const connectors = deps.store.mcp.listConnectors({ spaceId: rawSpaceId || undefined, includeArchived });
+      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+      return c.json({
+        connectors: connectors.map((cn) => redactByAllowedSpaceIds(deps, auth, cn, cn.allowedSpaceIds)),
+      });
     }
     const scope = resolveAuthorizedSpaceId(auth, rawSpaceId || undefined);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
