@@ -304,14 +304,16 @@ export function executeCompartmentShred(params: {
   compartmentId: string;
   activeIsolatedRunAborts?: Map<string, AbortController>;
   activeCollaborationAborts?: Map<string, ActiveCollaborationAbort>;
+  onTeardownSpace?: (spaceId: string) => void;
 }): UnifiedCompartmentShredOutcome {
-  const { kernel, kekManager, vault, store, memoryStore, cognitiveRuntime, imeInbox, clipperPort, purgeCountersRef, compartmentId, activeIsolatedRunAborts, activeCollaborationAborts } = params;
+  const { kernel, kekManager, vault, store, memoryStore, cognitiveRuntime, imeInbox, clipperPort, purgeCountersRef, compartmentId, activeIsolatedRunAborts, activeCollaborationAborts, onTeardownSpace } = params;
   const owningSpace = store.getSpaceByCompartment(compartmentId);
   const owningBot = owningSpace ? undefined : store.bots.getBotByCompartment(compartmentId);
   const deliberationIds = owningSpace ? store.listDeliberations(owningSpace.id).map((d) => d.id) : [];
   const dataDir = path.dirname(kernel.dbPath);
   const preimageDir = path.join(dataDir, "preimages");
   abortCollaborationsForTarget(activeCollaborationAborts, { spaceId: owningSpace?.id, botId: owningBot?.id }, "CompartmentShredded");
+  if (owningSpace) onTeardownSpace?.(owningSpace.id);
   assertPreimageDirIntegrity(preimageDir);
   assertArtifactsDirIntegrity(dataDir, compartmentId);
   vault.assertPurgeReady();

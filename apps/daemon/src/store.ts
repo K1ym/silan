@@ -34,6 +34,7 @@ import { BotStore } from "./store-bots.ts";
 import { CollaborationStore } from "./store-collaborations.ts";
 import { ContractDriftStore } from "./store-contracts.ts";
 import { IsolatedRunStore } from "./store-isolated.ts";
+import { McpConnectorStore } from "./store-mcp.ts";
 import { ensureChatHistorySchema } from "./store-settings.ts";
 import { isReservedCompartmentId } from "./types.ts";
 import {
@@ -79,6 +80,7 @@ export class DaemonStore {
   readonly collaborations: CollaborationStore;
   readonly contracts: ContractDriftStore;
   readonly isolated: IsolatedRunStore;
+  readonly mcp: McpConnectorStore;
   private readonly db: DatabaseSync;
   private readonly nowMs: () => number;
   private onEventCommitted?: (event: DaemonEvent) => void;
@@ -95,6 +97,7 @@ export class DaemonStore {
     ensureChatHistorySchema(this.db);
     this.contracts = new ContractDriftStore(this.txHelpers());
     this.isolated = new IsolatedRunStore(this.txHelpers());
+    this.mcp = new McpConnectorStore(this.txHelpers());
   }
 
   getDatabase(): DatabaseSync { return this.db; }

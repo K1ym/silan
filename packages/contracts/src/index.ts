@@ -10,5 +10,6 @@ export * from "./v04-waveB.ts";
 export * from "./v04-waveB-isolated.ts";
 export * from "./v04-waveB-lineage.ts";
 export * from "./v04-waveC.ts";
+export * from "./v04-waveC2.ts";
 export * from "./v04-web-live.ts";
 export * from "./v04-workspace-bootstrap.ts";

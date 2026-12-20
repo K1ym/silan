@@ -18,6 +18,7 @@ import type { ClipperHttpTransport, DnsLookupFn, WebClipperPort } from "../../..
 import type { CompartmentEnvelopeStore } from "../../../packages/ports/src/effects/index.ts";
 import type { ExecutorPort, ExecutorRegistry } from "../../../packages/ports/src/executor/index.ts";
 import type { ImeAuthContext, ImeEventInbox, ImePairingService } from "../../../packages/ports/src/ime/index.ts";
+import type { ManagedBrowserPort, McpConnectorManager, NetDnsLookupFn } from "../../../packages/ports/src/index.ts";
 import type { ModelPort, SpendPersistenceStore } from "../../../packages/ports/src/model/index.ts";
 import type {
   CredentialVault,
@@ -95,6 +96,9 @@ export interface DaemonConfig {
   /** Optional DNS lookup & HTTP transport overrides for SSRF-safe WebClipperPort (used in deterministic tests). */
   clipperDnsLookup?: DnsLookupFn;
   clipperTransport?: ClipperHttpTransport;
+  /** Optional DNS lookup override & Chromium binary path for Managed Browser / MCP SSRF policy (tests). */
+  netDnsLookup?: NetDnsLookupFn;
+  browserExecutablePath?: string;
   /** Optional IME DPoP TTL overrides for deterministic testing. */
   imeAccessTokenTtlMs?: number;
   imeRollingRenewalTtlMs?: number;
@@ -202,6 +206,8 @@ export interface DaemonHandle {
   readonly modelPort: ModelPort;
   readonly envelopeStore: CompartmentEnvelopeStore;
   readonly executorRegistry: ExecutorRegistry;
+  readonly browserPort: ManagedBrowserPort;
+  readonly mcpManager: McpConnectorManager;
   /** Returns a SpendPersistenceStore adapter wiring ModelPort directly to daemon.sqlite across restarts. */
   createModelSpendStore(): SpendPersistenceStore;
   close(): Promise<void>;
@@ -246,6 +252,10 @@ export interface DaemonRouterDeps {
   modelPort: ModelPort;
   envelopeStore: CompartmentEnvelopeStore;
   executorRegistry: ExecutorRegistry;
+  browserPort: ManagedBrowserPort;
+  mcpManager: McpConnectorManager;
+  netDnsLookup?: NetDnsLookupFn;
+  teardownSpaceExternalPorts: (spaceId: string) => void;
   hasInjectedModels: boolean;
   initialDefaultModel?: DaemonDefaultModelConfig;
   defaultModel?: DaemonDefaultModelConfig;

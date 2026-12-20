@@ -29,6 +29,7 @@ import {
 import { DaemonStore } from "./store.ts";
 import type { ActiveCollaborationAbort, DaemonAuthContext, DaemonAuthRequest, DaemonConfig, DaemonHandle, DaemonRouterDeps, DaemonStartupReport, StartupPhase } from "./types.ts";
 import { DAEMON_PORT_ID, HUMAN_PORT_ID, SYSTEM_AUDIT_COMPARTMENT } from "./types.ts";
+import { createWaveC2Runtime, registerWaveC2Ports, type WaveC2Runtime } from "./wavec2-bootstrap.ts";
 import { WsHub } from "./ws-hub.ts";
 
 export * from "./auth.ts";
@@ -47,6 +48,7 @@ function registerDaemonPorts(kernel: Microkernel): void {
     physicalCeiling: "reversible", allowedProvenance: ["stated", "verified", "claimed", "inferred"],
   });
   registerAcpExecutorPort(kernel);
+  registerWaveC2Ports(kernel);
 }
 
 /**
@@ -105,6 +107,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let imeInbox: ImeEventInbox | null = null;
   let clipperPort: WebClipperPort | null = null;
   let wsHub: WsHub | null = null;
+  let waveC2: WaveC2Runtime | null = null;
   let server: http.Server | null = null;
   const redactor = new OutputRedactor();
   const globalRedactor = new OutputRedactor();
@@ -146,6 +149,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     activeIsolatedRunAborts.clear();
     for (const entry of activeCollaborationAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
     activeCollaborationAborts.clear();
+    if (waveC2) await waveC2.closeAll().catch(() => {});
     if (wsHub) await wsHub.closeAll().catch(() => {});
     if (server && server.listening) {
       await new Promise<void>((resolve) => server!.close(() => resolve()));
@@ -199,14 +203,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     });
 
     const purgeCountersRef: CognitionPurgeCounters = {
-      synthesisRows: 0,
-      tensionCards: 0,
-      notes: 0,
-      noteBlocks: 0,
-      ledgerCommitments: 0,
-      marginNotes: 0,
-      deliberationDocs: 0,
-      preferenceSampleSets: 0,
+      synthesisRows: 0, tensionCards: 0, notes: 0, noteBlocks: 0,
+      ledgerCommitments: 0, marginNotes: 0, deliberationDocs: 0, preferenceSampleSets: 0,
     };
     memoryStore = new MemoryProjectionStore({
       dbPath: path.join(dataDir, "cognition.sqlite"),
@@ -264,6 +262,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         if (!safeEv) return null;
         const newEpoch = activeKernelRef.bumpAuthorityEpoch(true);
         abortCollaborationsForTarget(activeCollaborationAborts, { spaceId: currentDlb.spaceId }, "AuthorityFlipped");
+        void waveC2?.teardownSpace(currentDlb.spaceId);
         const flipped = activeStoreRef.flipDeliberation(
           event.deliberationId,
           { flipConditionId: event.flipConditionId, triggerEvidence: safeEv, flipLinkedMandate: true },
@@ -392,8 +391,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         clipperPort: activeClipperRef,
         purgeCountersRef,
         compartmentId: cmpId,
-        activeIsolatedRunAborts,
-        activeCollaborationAborts,
+        activeIsolatedRunAborts, activeCollaborationAborts, onTeardownSpace: (sid) => { void waveC2?.teardownSpace(sid); },
       });
     imeInbox = new ImeEventInbox({
       db: imePairing.getDatabase(),
@@ -438,6 +436,12 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     store.setEventListener((ev) => wsHub?.broadcast(ev));
 
     let boundPort = requestedPort;
+    waveC2 = createWaveC2Runtime({
+      kernel, store, vault, envelopeStore: waveC1.envelopeStore, redactor, scanner,
+      getDaemonHost: () => host, getDaemonPort: () => boundPort,
+      dnsLookup: config.netDnsLookup, browserExecutablePath: config.browserExecutablePath, syncRedactor, nowMs,
+    });
+    const activeWaveC2 = waveC2;
     const routerDeps: DaemonRouterDeps = {
       dataDir,
       daemonHost: host,
@@ -464,8 +468,9 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       audioPort,
       folderSnapshotProvider,
       modelPort,
-      envelopeStore: waveC1.envelopeStore,
-      executorRegistry: waveC1.executorRegistry,
+      envelopeStore: waveC1.envelopeStore, executorRegistry: waveC1.executorRegistry,
+      browserPort: activeWaveC2.browserPort, mcpManager: activeWaveC2.mcpManager,
+      netDnsLookup: config.netDnsLookup, teardownSpaceExternalPorts: (sid) => { void activeWaveC2.teardownSpace(sid); },
       hasInjectedModels: Boolean(config.models || config.modelPort),
       initialDefaultModel: config.defaultModel,
       defaultModel: config.defaultModel,
@@ -560,8 +565,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       clipperPort,
       audioPort,
       modelPort,
-      envelopeStore: waveC1.envelopeStore,
-      executorRegistry: waveC1.executorRegistry,
+      envelopeStore: waveC1.envelopeStore, executorRegistry: waveC1.executorRegistry,
+      browserPort: activeWaveC2.browserPort, mcpManager: activeWaveC2.mcpManager,
       createModelSpendStore() {
         return activeStoreRef.createSpendStore(() => activeKernelRef.getAuthorityEpoch());
       },
@@ -572,6 +577,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         activeIsolatedRunAborts.clear();
         for (const entry of activeCollaborationAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
         activeCollaborationAborts.clear();
+        await activeWaveC2.closeAll();
         await activeWs.closeAll();
         await new Promise<void>((resolve) => {
           activeServer.closeAllConnections?.();

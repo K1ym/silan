@@ -3,6 +3,7 @@ import { CliUsageError, extractGlobalOptions, parseArgv } from "./argv.ts";
 import { DaemonApiError, DaemonClient, resolveAuthToken } from "./client.ts";
 import { handleBotCommand, handleWorkstreamCommand } from "./commands-bots.ts";
 import { handleCollabCommand } from "./collab.ts";
+import { handleBrowserCommand, handleMcpCommand } from "./mcp-browser.ts";
 import { handleIsolateCommand } from "./commands-isolated.ts";
 import {
   handleChatCommand,
@@ -69,6 +70,8 @@ const HELP_TEXT = [
   "Commands:",
   "  bot list|create|show|archive|wake|attach|detach|members|chat  First-class Bots & 1v1 direct chat",
   "  collab start|status|list|resume|cancel                        External-grounded multi-agent collaboration (协作者协作)",
+  "  mcp list|catalog|add|connect|disconnect|tools|invoke|dispatch|remove  Universal 1-Click MCP connectors",
+  "  browser open|act|dispatch|close                               Zero-IPC managed browser with last-inch 2PC confirmation",
   "  isolate create|list|show|run|reveal|shred                     Kernel-backed clean-room isolated context runs",
   "  workstream list|bind|scan|drift|ack|archive --space <id>    Engine-layer workstreams & deterministic contract drift (--verify-hint)",
   "  brief <space> [--workstream <id>] [--scan] [--verify-hint <text>] [--since <c>] [--cursor-file <p>] [--save-cursor]  Deterministic brief & drift alerts",
@@ -147,7 +150,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
     });
 
     const cmd = parsed.positionals[0];
-    if (!cmd || cmd === "help" || (globalOpts.help && cmd !== "collab")) {
+    if (!cmd || cmd === "help" || (globalOpts.help && cmd !== "collab" && cmd !== "mcp" && cmd !== "browser")) {
       const data = { help: HELP_TEXT };
       writeOut(globalOpts.json ? formatJson(data) : HELP_TEXT);
       return { exitCode: 0, stdout: stdoutBuf, stderr: stderrBuf, data };
@@ -185,6 +188,16 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
       case "collab": {
         const collabIdx = argv.indexOf("collab");
         out = await handleCollabCommand(ctx, collabIdx >= 0 ? argv.slice(collabIdx + 1) : rest);
+        break;
+      }
+      case "mcp": {
+        const mcpIdx = argv.indexOf("mcp");
+        out = await handleMcpCommand(ctx, mcpIdx >= 0 ? argv.slice(mcpIdx + 1) : rest);
+        break;
+      }
+      case "browser": {
+        const brwIdx = argv.indexOf("browser");
+        out = await handleBrowserCommand(ctx, brwIdx >= 0 ? argv.slice(brwIdx + 1) : rest);
         break;
       }
       case "isolate":

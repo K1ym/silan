@@ -70,6 +70,8 @@ const BOOLEAN_FLAGS = new Set([
   "no-seal-before-reveal",
   "allow-homogeneous",
   "auto-start",
+  "submit",
+  "full-page",
 ]);
 
 export class CliUsageError extends Error {

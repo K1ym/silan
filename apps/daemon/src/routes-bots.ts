@@ -236,6 +236,7 @@ export function registerBotRoutes(app: Hono<{ Variables: DaemonVariables }>, dep
       });
       const space = deps.store.bots.archiveSpace(spaceId, deps.kernel.getAuthorityEpoch(), parsed.data.reason);
       abortCollaborationsForTarget(deps.activeCollaborationAborts, { spaceId }, "SpaceArchived");
+      deps.teardownSpaceExternalPorts(spaceId);
       return c.json({ space, archivedMemories });
     } catch (err) {
       if (err instanceof CompartmentShreddedError) return c.json({ error: err.message }, 410);
