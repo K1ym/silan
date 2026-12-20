@@ -33,6 +33,7 @@ export function WorkspaceStage({
   effectiveSpaceId,
   activeSpace,
   turns,
+  activeThreadId = null,
   sessionThreads,
   inFlight,
   isBusy,
@@ -82,6 +83,7 @@ export function WorkspaceStage({
   effectiveSpaceId: string | null;
   activeSpace: SpaceItem | null;
   turns: ConversationTurn[];
+  activeThreadId?: string | null;
   sessionThreads: SessionThreadSummary[];
   inFlight: { prompt: string; speaker: Persona; spaceId: string | null; startedAtMs: number } | null;
   isBusy: boolean;
@@ -195,6 +197,7 @@ export function WorkspaceStage({
         bots={store.bots}
         threads={sessionThreads}
         turns={turns}
+        activeThreadId={activeThreadId}
         inFlight={inFlight}
         isBusy={isBusy}
         persona={persona}
@@ -282,19 +285,18 @@ export function WorkspaceStage({
 
   return (
     <>
-      <div ref={streamScrollRef} className="min-h-0 flex-1 overflow-y-auto">
-        <ConversationStream
-          turns={turns}
-          inFlight={inFlight}
-          scrollContainerRef={streamScrollRef}
-          onSaveToNote={onSaveTurnToNote}
-          onRecordRuling={onRecordRuling}
-          onRecordMemory={onRecordMemory}
-          onInspectCitations={onOpenWorkbenchCitations}
-          onOpenSettings={onOpenSettings}
-          onNotify={onNotify}
-        />
-      </div>
+      <ConversationStream
+        turns={turns}
+        inFlight={inFlight}
+        threadId={activeThreadId}
+        scrollContainerRef={streamScrollRef}
+        onSaveToNote={onSaveTurnToNote}
+        onRecordRuling={onRecordRuling}
+        onRecordMemory={onRecordMemory}
+        onInspectCitations={onOpenWorkbenchCitations}
+        onOpenSettings={onOpenSettings}
+        onNotify={onNotify}
+      />
 
       <div className="composer-dock bg-page">
         <div className="mx-auto w-full max-w-[680px] px-4 md:px-6" style={{ viewTransitionName: "composer" }}>

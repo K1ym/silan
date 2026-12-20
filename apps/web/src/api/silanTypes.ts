@@ -190,13 +190,27 @@ export type DaemonMemoryConflict = {
   resolvedAtMs?: number | null;
 };
 
+export type DaemonNoteBlockAttribution = {
+  author: "user" | "silan" | "persona";
+  actorId: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  revision: number;
+  sourceRef?: string;
+};
+
 export type DaemonNoteBlock = {
   id: string;
+  noteId?: string;
+  sectionId?: string | null;
+  position?: number;
   kind: DaemonNoteBlockKind;
   headingLevel?: number | null;
   content: string;
+  contentHash?: string;
   author: "user" | "silan" | "persona";
   actorId?: string;
+  attribution?: DaemonNoteBlockAttribution;
 };
 
 export type DaemonNote = {
@@ -207,6 +221,33 @@ export type DaemonNote = {
   revision: number;
   blocks: DaemonNoteBlock[];
   tags: string[];
+  createdAtMs: number;
+  updatedAtMs: number;
+};
+
+export type DaemonNoteConflictDiff = {
+  blockId: string;
+  kind: "modified" | "deleted" | "added" | "human_protected" | "revision_stale";
+  currentAuthor?: "user" | "silan" | "persona";
+  currentContent?: string;
+  attemptedContent?: string;
+  reason: string;
+};
+
+export type DaemonMarginNote = {
+  id: string;
+  spaceId: string;
+  compartmentId: string;
+  noteId: string;
+  sectionId: string | null;
+  blockId: string | null;
+  trigger: "draft_closed" | "folder_new_material" | "commitment_due_soon";
+  collisionFingerprint: string;
+  title: string;
+  body: string;
+  evidenceQuote: string;
+  status: "open" | "accepted" | "dismissed" | "archived";
+  ignoreCount: number;
   createdAtMs: number;
   updatedAtMs: number;
 };

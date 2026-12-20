@@ -518,7 +518,7 @@ export function useSilanSession() {
     if (!targetSpaceId) { setToast("该回复未绑定空间，无法直接存为空间动态笔记"); return false; }
     const draft = extractTurnNoteDraft(turn);
     if (!draft) { setToast("该回复暂无可沉淀的正文内容"); return false; }
-    const res = await store.createSpaceNote(targetSpaceId, draft.title, draft.bodyText);
+    const res = await store.createSpaceNote(targetSpaceId, draft.title, draft.bodyText, `turn:${turn.id}`);
     setToast(res.ok ? `已存入动态笔记《${res.data?.title ?? draft.title}》` : res.message);
     if (res.ok && res.data) wb.openWorkbench({ kind: "note", spaceId: targetSpaceId, noteId: res.data.id });
     return res.ok;

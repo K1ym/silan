@@ -11,6 +11,7 @@ import type {
   DaemonCommitment,
   DaemonDeliberation,
   DaemonEffectSummary,
+  DaemonMarginNote,
   DaemonMemoryConflict,
   DaemonMemoryEntry,
   DaemonNote,
@@ -177,11 +178,24 @@ export class SilanDaemonClient extends SilanCoreClient {
     );
   }
 
+  getNote(spaceId: string, noteId: string) {
+    return this.request<{ note: DaemonNote }>(
+      "GET",
+      `/api/spaces/${encodeURIComponent(spaceId)}/notes/${encodeURIComponent(noteId)}`,
+    );
+  }
+
   createNote(
     spaceId: string,
     payload: {
       title: string;
-      blocks: { id?: string; kind: DaemonNoteBlockKind; headingLevel?: number; content: string }[];
+      blocks: {
+        id?: string;
+        kind: DaemonNoteBlockKind;
+        headingLevel?: number | null;
+        content: string;
+        sourceRef?: string;
+      }[];
       tags?: string[];
     },
   ) {
@@ -198,17 +212,27 @@ export class SilanDaemonClient extends SilanCoreClient {
     payload: {
       baseRevision: number;
       title?: string;
+      tags?: string[];
       operations: (
-        | { op: "update"; blockId: string; content: string }
+        | {
+            op: "update";
+            blockId: string;
+            content: string;
+            kind?: DaemonNoteBlockKind;
+            headingLevel?: number | null;
+            sourceRef?: string;
+          }
         | {
             op: "insert";
             id?: string;
             afterBlockId?: string | null;
             kind: DaemonNoteBlockKind;
-            headingLevel?: number;
+            headingLevel?: number | null;
             content: string;
+            sourceRef?: string;
           }
         | { op: "delete"; blockId: string }
+        | { op: "move"; blockId: string; afterBlockId: string | null }
       )[];
     },
   ) {
@@ -216,6 +240,50 @@ export class SilanDaemonClient extends SilanCoreClient {
       "POST",
       `/api/spaces/${encodeURIComponent(spaceId)}/notes/${encodeURIComponent(noteId)}/edits`,
       payload,
+    );
+  }
+
+  importNoteMarkdown(
+    spaceId: string,
+    noteId: string,
+    payload: { baseRevision: number; markdown: string; title?: string; tags?: string[] },
+  ) {
+    return this.request<{ note: DaemonNote }>(
+      "POST",
+      `/api/spaces/${encodeURIComponent(spaceId)}/notes/${encodeURIComponent(noteId)}/import-markdown`,
+      payload,
+    );
+  }
+
+  listMarginNotes(spaceId: string, noteId?: string) {
+    const q = noteId ? `?noteId=${encodeURIComponent(noteId)}` : "";
+    return this.request<{ marginNotes: DaemonMarginNote[] }>(
+      "GET",
+      `/api/spaces/${encodeURIComponent(spaceId)}/margin-notes${q}`,
+    );
+  }
+
+  acceptMarginNote(marginNoteId: string) {
+    return this.request<{ marginNote: DaemonMarginNote }>(
+      "POST",
+      `/api/margin-notes/${encodeURIComponent(marginNoteId)}/accept`,
+      {},
+    );
+  }
+
+  dismissMarginNote(marginNoteId: string) {
+    return this.request<{ marginNote: DaemonMarginNote }>(
+      "POST",
+      `/api/margin-notes/${encodeURIComponent(marginNoteId)}/dismiss`,
+      {},
+    );
+  }
+
+  ignoreMarginNote(marginNoteId: string) {
+    return this.request<{ marginNote: DaemonMarginNote }>(
+      "POST",
+      `/api/margin-notes/${encodeURIComponent(marginNoteId)}/ignore`,
+      {},
     );
   }
 

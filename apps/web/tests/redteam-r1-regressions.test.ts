@@ -318,17 +318,34 @@ test("RT-6 & Web-Live Hydration: unauthenticated short-circuit, conflict entryA/
   assert.equal(agentTurn.costUsd, 0.0012);
 });
 
-test("RT-7 & MarkdownPreview safety: Vite dev proxy injects ZERO token files and MarkdownPreview has zero innerHTML", () => {
+test("RT-7 & StreamingMarkdown safety: Vite dev proxy injects ZERO token files and stream/note components have zero innerHTML", () => {
   const webRoot = path.resolve(import.meta.dirname, "..");
   const viteCfg = fs.readFileSync(path.join(webRoot, "vite.config.ts"), "utf8");
   assert.doesNotMatch(viteCfg, /daemon\.token|Authorization|SILAN_DAEMON_TOKEN|4739/, "dev proxy must never inject token files or hardcode 4739");
   assert.match(viteCfg, /xfwd:\s*true/, "dev proxy must forward canonical proxy headers cleanly");
 
-  const mdSrc = fs.readFileSync(
-    path.join(webRoot, "src/components/workbench/MarkdownPreview.tsx"),
-    "utf8",
-  );
-  assert.doesNotMatch(mdSrc, /dangerouslySetInnerHTML|\.innerHTML\b/, "MarkdownPreview must be pure React nodes");
+  const walkTs = (dir: string): string[] =>
+    fs.existsSync(dir)
+      ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((ent) => {
+          const full = path.join(dir, ent.name);
+          if (ent.isDirectory()) return walkTs(full);
+          return /\.(ts|tsx)$/.test(ent.name) ? [full] : [];
+        })
+      : [];
+
+  const targets = [
+    path.join(webRoot, "src/components/ConversationStream.tsx"),
+    path.join(webRoot, "src/workers/shikiWorker.ts"),
+    path.join(webRoot, "src/features/space/LazyCodeDiffSurface.tsx"),
+    ...walkTs(path.join(webRoot, "src/components/stream")),
+    ...walkTs(path.join(webRoot, "src/features/notes")),
+  ];
+  assert.ok(targets.length >= 6, "expected StreamingMarkdown, stream, and note files to be scanned");
+  for (const file of targets) {
+    const src = fs.readFileSync(file, "utf8");
+    const rel = path.relative(webRoot, file);
+    assert.doesNotMatch(src, /dangerouslySetInnerHTML|\.innerHTML\b/, `${rel} must be pure React nodes with zero innerHTML`);
+  }
 });
 
 test("P1-1: SilanDaemonClient triggers onUnauthorized on Silan 401 (request & requestBlob), skipping /api/auth/session and degraded upstream 401", async () => {

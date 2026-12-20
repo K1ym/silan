@@ -1,24 +1,19 @@
-import { startTransition, useEffect, useMemo, useRef, useState } from "react";
-
-const MEMORY_PAGE_SIZE = 40;
-import { Archive, ArrowCounterClockwise, PencilSimple, Trash } from "@/ui/icons";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import type { UpdateMemoryPayload } from "@/api/silanTypes";
+import { MemoryRowItem } from "@/features/knowledge/MemoryRowItem";
 import { resolveMemoryJumpTarget } from "@/hooks/storeDefaults";
 import { Button } from "@/ui/Button";
-import { Input } from "@/ui/Input";
 import type { ActionOutcome, MemoryConflict, WhiteBoxMemory } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
 type MemFilter = "active" | "conflicts" | "archived";
 
-const SCOPE_BADGE_LABEL: Record<WhiteBoxMemory["group"], string> = {
-  global: "全局",
-  space: "空间",
-  conversation: "会话",
-  bot: "协作者私有舱",
-  botInSpace: "协作者空间舱",
-};
-
+/**
+ * 60fps Virtualized Memory Governance Pane (`@tanstack/react-virtual`):
+ * Keeps DOM node count bounded for 500+ memories while preserving search,
+ * scope filters (`__global__`, `__bot__`, Space), conflict resolution, edit, archive & forget.
+ */
 export function MemoryGovernancePane({
   memories,
   conflicts,
@@ -45,16 +40,9 @@ export function MemoryGovernancePane({
   onNotify: (msg: string) => void;
 }) {
   const [subTab, setSubTab] = useState<MemFilter>("active");
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editTitle, setEditTitle] = useState("");
-  const [editContent, setEditContent] = useState("");
-  const [editLayer, setEditLayer] = useState<"L0" | "L1" | "L2">("L0");
-  const [savingEdit, setSavingEdit] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [visibleLimit, setVisibleLimit] = useState(MEMORY_PAGE_SIZE);
-  const loadMoreRef = useRef<HTMLDivElement>(null);
+  const scrollParentRef = useRef<HTMLDivElement>(null);
   const handledJumpNonceRef = useRef<number | null>(null);
-  const skipNextResetRef = useRef(false);
+  const pendingScrollIdRef = useRef<string | null>(null);
 
   const { activeList, archivedList } = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -83,15 +71,14 @@ export function MemoryGovernancePane({
   }, [memories, searchQuery, spaceFilter]);
 
   const shownList = subTab === "active" ? activeList : archivedList;
-  const pagedList = shownList.slice(0, visibleLimit);
 
-  useEffect(() => {
-    if (skipNextResetRef.current) {
-      skipNextResetRef.current = false;
-      return;
-    }
-    setVisibleLimit(MEMORY_PAGE_SIZE);
-  }, [subTab, searchQuery, spaceFilter]);
+  const virtualizer = useVirtualizer({
+    count: subTab === "conflicts" ? 0 : shownList.length,
+    getScrollElement: () => scrollParentRef.current,
+    estimateSize: () => 116,
+    overscan: 8,
+    getItemKey: (idx) => shownList[idx]?.id ?? idx,
+  });
 
   // B-5 / R2-B4: Consume each jump nonce strictly once and ONLY after parent filters are cleared.
   useEffect(() => {
@@ -101,307 +88,129 @@ export function MemoryGovernancePane({
       handledJumpNonceRef.current,
       searchQuery,
       spaceFilter,
-      MEMORY_PAGE_SIZE,
     );
     if (!resolved) return;
     handledJumpNonceRef.current = resolved.consumedNonce;
+    pendingScrollIdRef.current = highlightedJump?.id ?? null;
     if (resolved.nextTab !== subTab) {
-      skipNextResetRef.current = true;
       setSubTab(resolved.nextTab);
     }
-    setVisibleLimit((cur) => Math.max(cur, resolved.neededLimit));
   }, [highlightedJump, memories, searchQuery, spaceFilter, subTab]);
 
   useEffect(() => {
-    if (subTab === "conflicts" || visibleLimit >= shownList.length || typeof IntersectionObserver === "undefined") {
-      return;
+    const targetId = pendingScrollIdRef.current;
+    if (!targetId || subTab === "conflicts") return;
+    const idx = shownList.findIndex((m) => m.id === targetId);
+    if (idx >= 0) {
+      pendingScrollIdRef.current = null;
+      virtualizer.scrollToIndex(idx, { align: "center" });
     }
-    const el = loadMoreRef.current;
-    if (!el) return;
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          startTransition(() => {
-            setVisibleLimit((cur) => Math.min(shownList.length, cur + MEMORY_PAGE_SIZE));
-          });
-        }
-      },
-      { rootMargin: "240px" },
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, [subTab, visibleLimit, shownList.length]);
+  }, [shownList, subTab, virtualizer]);
 
-  const startEdit = (m: WhiteBoxMemory) => {
-    setEditingId(m.id);
-    setEditTitle(m.title);
-    setEditContent(m.statement);
-    setEditLayer(m.layer);
-    setConfirmDeleteId(null);
-  };
-
-  const commitEdit = async (m: WhiteBoxMemory) => {
-    if (!onUpdateMemory || savingEdit) return;
-    const title = editTitle.trim();
-    const content = editContent.trim();
-    if (!title || !content) {
-      onNotify("标题与正文不可为空");
-      return;
-    }
-    setSavingEdit(true);
-    const res = await onUpdateMemory(m.id, { title, content, layer: editLayer });
-    setSavingEdit(false);
-    onNotify(res.message);
-    if (res.ok) setEditingId(null);
-  };
+  const virtualItems = virtualizer.getVirtualItems();
 
   return (
-    <div className="mx-auto w-full max-w-[880px] px-5 py-6 md:px-8">
-      {memoriesError && (
-        <div className="mb-4 rounded-card border border-line-danger bg-red-tint px-4 py-3 text-ui text-ink">
-          记忆列表读取失败（{memoriesError}），当前视图不完整，请刷新或检查宿主授权。
-        </div>
-      )}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 text-meta">
-          {(
-            [
-              { id: "active", label: `活跃 ${activeList.length}` },
-              { id: "conflicts", label: `冲突待裁决 ${conflicts.length}`, dot: conflicts.length > 0 },
-              { id: "archived", label: `已归档 · 可唤醒 ${archivedList.length}` },
-            ] as const
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id)}
-              className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-full px-3 tabular-nums transition-colors",
-                subTab === t.id
-                  ? "bg-hover-2 font-medium text-ink"
-                  : "text-ink-3 hover:bg-hover hover:text-ink",
-              )}
-            >
-              {"dot" in t && t.dot && <span className="size-1.5 rounded-full bg-amber" />}
-              <span>{t.label}</span>
-            </button>
-          ))}
-        </div>
-        <span className="text-meta text-ink-3">
-          L0/L1/L2 全层白盒记忆 · 日常归档可随时唤醒 · 涉密碎钥位于「设置 → 隐私与权限」
-        </span>
-      </div>
+    <div ref={scrollParentRef} className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto w-full max-w-[880px] px-5 py-6 md:px-8">
+        {memoriesError && (
+          <div className="mb-4 rounded-card border border-line-danger bg-red-tint px-4 py-3 text-ui text-ink">
+            记忆列表读取失败（{memoriesError}），当前视图不完整，请刷新或检查宿主授权。
+          </div>
+        )}
 
-      {subTab === "conflicts" ? (
-        conflicts.length === 0 ? (
-          <div className="py-16 text-center text-ui text-ink-3">当前无待裁决记忆冲突</div>
-        ) : (
-          <div className="flex flex-col gap-3">
-            {conflicts.map((cf) => (
-              <div key={cf.id} className="mat-card rounded-card p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-ui font-medium text-ink">{cf.topic}</div>
-                  {cf.reason && <span className="text-meta text-ink-3">{cf.reason}</span>}
-                </div>
-                <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
-                  <div className="rounded-row bg-page p-3 text-meta shadow-hairline">
-                    <div className="text-ink-3">条目 A · {cf.existing.space}</div>
-                    <p className="mt-1 text-ink-2">{cf.existing.text}</p>
-                  </div>
-                  <div className="rounded-row bg-page p-3 text-meta shadow-hairline">
-                    <div className="text-ink-3">条目 B · {cf.incoming.space}</div>
-                    <p className="mt-1 text-ink">{cf.incoming.text}</p>
-                  </div>
-                </div>
-                <div className="mt-3 flex justify-end gap-2">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => void onResolveConflict(cf, "ignore").then((r) => onNotify(r.message))}
-                  >
-                    忽略
-                  </Button>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => void onResolveConflict(cf, "adopt").then((r) => onNotify(r.message))}
-                  >
-                    标记已裁决
-                  </Button>
-                </div>
-              </div>
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5 text-meta">
+            {(
+              [
+                { id: "active", label: `活跃 ${activeList.length}` },
+                { id: "conflicts", label: `冲突待裁决 ${conflicts.length}`, dot: conflicts.length > 0 },
+                { id: "archived", label: `已归档 · 可唤醒 ${archivedList.length}` },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSubTab(t.id)}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 rounded-full px-3 tabular-nums transition-colors",
+                  subTab === t.id ? "bg-hover-2 font-medium text-ink" : "text-ink-3 hover:bg-hover hover:text-ink",
+                )}
+              >
+                {"dot" in t && t.dot && <span className="size-1.5 rounded-full bg-amber" />}
+                <span>{t.label}</span>
+              </button>
             ))}
           </div>
-        )
-      ) : shownList.length === 0 ? (
-        <div className="py-16 text-center text-ui text-ink-3">
-          {subTab === "active" ? "当前范围内暂无活跃记忆" : "暂无已归档记忆"}
+          <span className="text-meta text-ink-3">
+            L0/L1/L2 全层白盒记忆 · 协作者私有舱 / 协作者空间舱严格隔离 · 涉密彻底遗忘位于「设置 → 隐私与权限」
+          </span>
         </div>
-      ) : (
-        <div className="mat-card divide-y divide-line-soft rounded-drawer px-4">
-          {pagedList.map((m) => {
-            const highlighted = highlightedJump?.id === m.id;
-            const isEditing = editingId === m.id;
-            const confirmingDelete = confirmDeleteId === m.id;
-            return (
-              <div
-                key={m.id}
-                className={cn(
-                  "flex flex-col gap-2 py-4 sm:flex-row sm:items-start sm:justify-between",
-                  highlighted && "-mx-2 rounded-row bg-accent-tint px-2",
-                )}
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-badge bg-inset px-1.5 py-0.5 font-mono text-micro text-ink-2">
-                      {m.layer}
-                    </span>
-                    <span className="rounded-badge bg-inset px-1.5 py-0.5 text-micro font-medium text-ink-2">
-                      {SCOPE_BADGE_LABEL[m.group]}
-                    </span>
-                    <span className="text-meta text-ink-3">{m.scopeLabel}</span>
-                    {m.revision !== undefined && (
-                      <span className="font-mono text-micro text-ink-4">v{m.revision}</span>
-                    )}
-                    <span className="text-meta text-ink-4">· {m.updatedAt}</span>
-                  </div>
 
-                  {isEditing ? (
-                    <div className="mt-2.5 flex flex-col gap-2">
-                      <div className="flex items-center gap-2">
-                        <Input
-                          uiSize="sm"
-                          tone="page"
-                          value={editTitle}
-                          onChange={(e) => setEditTitle(e.target.value)}
-                          aria-label="编辑记忆标题"
-                          className="min-w-0 flex-1"
-                        />
-                        <select
-                          aria-label="选择记忆层级"
-                          value={editLayer}
-                          onChange={(e) => setEditLayer(e.target.value as "L0" | "L1" | "L2")}
-                          className="h-8 rounded-control border border-line bg-page px-2 font-mono text-meta text-ink outline-none"
-                        >
-                          <option value="L0">L0</option>
-                          <option value="L1">L1</option>
-                          <option value="L2">L2</option>
-                        </select>
-                      </div>
-                      <textarea
-                        rows={3}
-                        value={editContent}
-                        onChange={(e) => setEditContent(e.target.value)}
-                        aria-label="编辑记忆内容"
-                        className="w-full resize-none rounded-popover border border-line bg-page px-3 py-2 text-ui leading-relaxed text-ink outline-none focus:border-line-strong"
-                      />
-                      <div className="flex items-center justify-end gap-1.5">
-                        <Button variant="ghost" size="sm" onClick={() => setEditingId(null)}>
-                          取消
-                        </Button>
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          disabled={savingEdit}
-                          onClick={() => void commitEdit(m)}
-                        >
-                          {savingEdit ? "保存中…" : "保存新版本"}
-                        </Button>
-                      </div>
+        {subTab === "conflicts" ? (
+          conflicts.length === 0 ? (
+            <div className="py-16 text-center text-ui text-ink-3">当前无待裁决记忆冲突</div>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {conflicts.map((cf) => (
+                <div key={cf.id} className="mat-card rounded-card p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-ui font-medium text-ink">{cf.topic}</div>
+                    {cf.reason && <span className="text-meta text-ink-3">{cf.reason}</span>}
+                  </div>
+                  <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
+                    <div className="rounded-row bg-page p-3 text-meta shadow-hairline">
+                      <div className="text-ink-3">条目 A · {cf.existing.space}</div>
+                      <p className="mt-1 text-ink-2">{cf.existing.text}</p>
                     </div>
-                  ) : (
-                    <>
-                      <div
-                        className={cn(
-                          "mt-1.5 text-read font-medium",
-                          m.status === "archived" ? "text-ink-3" : "text-ink",
-                        )}
-                      >
-                        {m.title}
-                      </div>
-                      <p className="mt-1 text-ui leading-relaxed text-ink-2">{m.statement}</p>
-                      {m.evidence && (
-                        <div className="mt-1.5 border-l-2 border-line-strong pl-2.5 text-meta text-ink-3">
-                          原句出处：{m.evidence}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-
-                {!isEditing && (
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                    {m.status === "active" && onUpdateMemory && (
-                      <Button variant="ghost" size="sm" onClick={() => startEdit(m)}>
-                        <PencilSimple size={13} />
-                        <span>编辑</span>
-                      </Button>
-                    )}
-                    {m.status === "active" ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => void onSetStatus(m.id, "archived").then((r) => onNotify(r.message))}
-                      >
-                        <Archive size={13} />
-                        <span>归档降权</span>
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => void onSetStatus(m.id, "active").then((r) => onNotify(r.message))}
-                      >
-                        <ArrowCounterClockwise size={13} />
-                        <span>唤醒</span>
-                      </Button>
-                    )}
-                    {onDeleteMemory &&
-                      (confirmingDelete ? (
-                        <div className="flex items-center gap-1">
-                          <Button variant="ghost" size="sm" onClick={() => setConfirmDeleteId(null)}>
-                            取消
-                          </Button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setConfirmDeleteId(null);
-                              void onDeleteMemory(m.id).then((r) => onNotify(r.message));
-                            }}
-                            className="inline-flex h-7.5 items-center rounded-control bg-red-solid px-2.5 text-meta font-medium text-on-danger"
-                          >
-                            确认删除
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          aria-label={`删除记忆 ${m.title}`}
-                          title="永久删除此记忆谱系"
-                          onClick={() => setConfirmDeleteId(m.id)}
-                          className="flex size-7.5 items-center justify-center rounded-control text-ink-3 transition-colors hover:bg-hover hover:text-red"
-                        >
-                          <Trash size={13.5} />
-                        </button>
-                      ))}
+                    <div className="rounded-row bg-page p-3 text-meta shadow-hairline">
+                      <div className="text-ink-3">条目 B · {cf.incoming.space}</div>
+                      <p className="mt-1 text-ink">{cf.incoming.text}</p>
+                    </div>
                   </div>
-                )}
-              </div>
-            );
-          })}
-          {visibleLimit < shownList.length && (
-            <div ref={loadMoreRef} className="flex items-center justify-center py-3.5">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setVisibleLimit((cur) => Math.min(shownList.length, cur + MEMORY_PAGE_SIZE))}
-              >
-                加载更多记忆（已显示 {pagedList.length} / {shownList.length}）
-              </Button>
+                  <div className="mt-3 flex justify-end gap-2">
+                    <Button variant="ghost" size="sm" onClick={() => void onResolveConflict(cf, "ignore").then((r) => onNotify(r.message))}>
+                      忽略
+                    </Button>
+                    <Button variant="primary" size="sm" onClick={() => void onResolveConflict(cf, "adopt").then((r) => onNotify(r.message))}>
+                      标记已裁决
+                    </Button>
+                  </div>
+                </div>
+              ))}
             </div>
-          )}
-        </div>
-      )}
+          )
+        ) : shownList.length === 0 ? (
+          <div className="py-16 text-center text-ui text-ink-3">
+            {subTab === "active" ? "当前范围内暂无活跃记忆" : "暂无已归档记忆"}
+          </div>
+        ) : (
+          <div className="mat-card rounded-drawer px-4">
+            <div style={{ height: `${virtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
+              {virtualItems.map((vRow) => {
+                const m = shownList[vRow.index];
+                if (!m) return null;
+                return (
+                  <div
+                    key={vRow.key}
+                    data-index={vRow.index}
+                    ref={virtualizer.measureElement}
+                    style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
+                  >
+                    <MemoryRowItem
+                      memory={m}
+                      highlighted={highlightedJump?.id === m.id}
+                      onSetStatus={onSetStatus}
+                      onUpdateMemory={onUpdateMemory}
+                      onDeleteMemory={onDeleteMemory}
+                      onNotify={onNotify}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

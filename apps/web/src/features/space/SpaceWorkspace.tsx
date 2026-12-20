@@ -31,6 +31,7 @@ export type SpaceWorkspaceProps = {
   bots: BotRecord[];
   threads: SessionThreadSummary[];
   turns: ConversationTurn[];
+  activeThreadId?: string | null;
   inFlight: { prompt: string; speaker: Persona; spaceId: string | null; startedAtMs: number } | null;
   isBusy: boolean;
   persona: Persona;
@@ -145,23 +146,22 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
           <span>返回 {p.space.name}</span>
         </button>
       </div>
-      <div ref={p.streamScrollRef} className="min-h-0 flex-1 overflow-y-auto">
-        <ConversationStream
-          turns={p.turns}
-          inFlight={p.inFlight}
-          scrollContainerRef={p.streamScrollRef}
-          onSaveToNote={p.onSaveTurnToNote}
-          onRecordRuling={p.onRecordRuling}
-          onRecordMemory={p.onRecordMemory}
-          onInspectCitations={(turnId) => {
-            p.onSelectWorkbenchTarget({ kind: "context", turnId });
-            p.onSelectWorkbenchTab("context");
-            p.onSetWorkbenchOpen(true);
-          }}
-          onOpenSettings={p.onOpenSettings}
-          onNotify={p.onNotify}
-        />
-      </div>
+      <ConversationStream
+        turns={p.turns}
+        inFlight={p.inFlight}
+        threadId={p.activeThreadId}
+        scrollContainerRef={p.streamScrollRef}
+        onSaveToNote={p.onSaveTurnToNote}
+        onRecordRuling={p.onRecordRuling}
+        onRecordMemory={p.onRecordMemory}
+        onInspectCitations={(turnId) => {
+          p.onSelectWorkbenchTarget({ kind: "context", turnId });
+          p.onSelectWorkbenchTab("context");
+          p.onSetWorkbenchOpen(true);
+        }}
+        onOpenSettings={p.onOpenSettings}
+        onNotify={p.onNotify}
+      />
       <div className="composer-dock bg-page">
         <div className="mx-auto w-full max-w-[680px] px-4 md:px-6" style={{ viewTransitionName: "composer" }}>
           <TuckedTray pendingEffect={pendingEffect} persona={p.persona} onDecideEffect={p.onDecideEffect} onResetPersona={() => p.onSelectPersona(MAIN_BRAIN_PERSONA)} onNotify={p.onNotify} />
