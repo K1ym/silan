@@ -35,10 +35,42 @@ html[data-reduced-motion="true"] .silan-mark[data-silan-state="working"] .silan-
 
 @media (prefers-reduced-motion: reduce) {
   [data-sd-animate],
-  [data-sd-animate-marker]::marker {
+  [data-sd-animate-marker]::marker,
+  .silan-stream-caret *::after {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* ── Unified Streaming Prose Spacing & Refined 2x15px Vertical Caret ────── */
+@keyframes silan-caret-breathe {
+  0%, 100% { opacity: 0.9; }
+  50% { opacity: 0.24; }
+}
+
+.silan-prose .silan-streamdown > :not(:last-child) {
+  margin-block-end: 0;
+}
+
+.silan-stream-caret > :last-child:not(ul):not(ol):not(blockquote):not(.silan-code-block):not(pre):not(table):not(hr)::after,
+.silan-stream-caret > ul:last-child > li:last-child::after,
+.silan-stream-caret > ol:last-child > li:last-child::after,
+.silan-stream-caret > blockquote:last-child > p:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 15px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  border-radius: 1px;
+  background: var(--accent);
+  animation: silan-caret-breathe 1.05s ease-in-out infinite;
+}
+
+html[data-reduced-motion="true"] .silan-stream-caret *::after,
+html[data-perf-mode="smooth"] .silan-stream-caret *::after {
+  animation: none !important;
+  opacity: 0.72;
 }
 
 /* ── Resizable Right Workbench Separator (Quiet Floating Pill Grip) ────── */

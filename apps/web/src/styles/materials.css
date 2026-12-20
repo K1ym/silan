@@ -70,17 +70,26 @@
   contain: layout style;
 }
 
-.mat-glass-rim {
-  padding: var(--glass-rim-width);
+.mat-composer {
   border-radius: var(--radius-composer);
-  background: var(--glass-rim-idle);
-  transition:
-    background var(--dur-base) ease,
-    box-shadow var(--dur-base) ease;
+  background: var(--composer);
+  box-shadow: var(--silan-shadow-composer);
+  transition: box-shadow var(--dur-base) var(--ease-out-strong);
+}
+
+.mat-composer:focus-within {
+  box-shadow: var(--silan-shadow-composer-focus);
+}
+
+.mat-glass-rim {
+  border-radius: var(--radius-composer);
+  background: var(--composer);
+  box-shadow: var(--silan-shadow-composer);
+  transition: box-shadow var(--dur-base) var(--ease-out-strong);
 }
 
 .mat-glass-rim:focus-within {
-  background: var(--glass-rim-focus);
+  box-shadow: var(--silan-shadow-composer-focus);
 }
 
 /* ── 5. Unified Overlay Scrim ───────────────────────────────────────────── */

@@ -155,8 +155,7 @@ export function PromptBar({
 
   return (
     <div ref={rootRef} className="relative w-full">
-      <div className="mat-glass-rim relative z-10 shadow-composer focus-within:shadow-composer-focus">
-        <div className={cn("relative flex flex-col rounded-composer-inner bg-composer", compact ? "px-3.5 pt-3 pb-2.5" : "px-4 pt-3.5 pb-2.5")}>
+      <div className={cn("mat-composer relative z-10 flex flex-col", compact ? "px-3.5 pt-3 pb-2.5" : "px-4 pt-3.5 pb-2.5")}>
           <AttachedChipRow chips={composer.chips} secretHintCount={composer.secretHintCount} onRemoveChip={composer.removeChip} />
 
           <textarea
@@ -182,7 +181,7 @@ export function PromptBar({
             }
             aria-label="输入给 Silan 的消息"
             className={cn(
-              "composer-textarea w-full resize-none bg-transparent text-base leading-composer text-ink placeholder:text-ink-3 max-sm:text-subhead",
+              "composer-textarea w-full resize-none bg-transparent text-read leading-6 text-ink placeholder:text-ink-3 max-sm:text-subhead",
               compact ? "min-h-[26px]" : "min-h-[54px]",
             )}
           />
@@ -251,7 +250,6 @@ export function PromptBar({
               onPickSlash={spliceToken}
             />
           )}
-        </div>
       </div>
 
       <ComposerChin

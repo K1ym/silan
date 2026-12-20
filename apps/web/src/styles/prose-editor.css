@@ -2,7 +2,7 @@
 :root {
   --shiki-bg: var(--canvas);
   --shiki-fg: var(--ink);
-  --shiki-border: var(--line-soft);
+  --shiki-border: var(--line);
   --shiki-comment: var(--ink-4);
   --shiki-keyword: var(--accent-ink);
   --shiki-string: var(--green);
@@ -53,15 +53,20 @@
   border: var(--border-hairline) solid var(--shiki-border);
   border-radius: var(--radius-popover);
   background: var(--shiki-bg);
+  box-shadow: none;
   overflow: hidden;
+}
+.silan-code-header {
+  display: flex; align-items: center; justify-content: space-between; height: 34px; padding: 0 12px;
+  border-bottom: var(--border-hairline) solid var(--line-soft); font-size: 12px; color: var(--ink-3);
 }
 .silan-code-pre {
   margin: 0;
   padding: 12px 14px;
   overflow-x: auto;
   font-family: var(--font-mono);
-  font-size: var(--text-meta);
-  line-height: var(--leading-prose);
+  font-size: 13px;
+  line-height: 21px;
   color: var(--shiki-fg);
 }
 

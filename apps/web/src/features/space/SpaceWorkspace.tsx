@@ -4,7 +4,7 @@ import { ArrowLeft } from "@/ui/icons";
 import type { DaemonEffectSummary, DaemonSpaceBot } from "@/api/silanTypes";
 import { ConversationStream } from "@/components/ConversationStream";
 import { PromptBar } from "@/components/PromptBar";
-import { TuckedTray } from "@/components/TuckedTray";
+import { pickVisibleTrayEffect, TuckedTray } from "@/components/TuckedTray";
 import { SpaceHomeView, type FolderWorkbenchTab } from "@/features/space/SpaceHomeView";
 import { SpaceNoteView } from "@/features/space/SpaceNoteView";
 import { useUiStore } from "@/stores/useUiStore";
@@ -146,6 +146,7 @@ let lastConsumedRulingNonce: number | null = null;
  */
 export function SpaceWorkspace(p: SpaceWorkspaceProps) {
   const [openNoteId, setOpenNoteId] = useState<string | null>(null);
+  const [snoozedEffectIds, setSnoozedEffectIds] = useState<Set<string>>(() => new Set());
   const prevSpaceIdRef = useRef(p.space.id);
   const prevResetNonceRef = useRef(p.spaceResetNonce ?? 0);
   const prevThreadIdRef = useRef(p.activeThreadId ?? null);
@@ -187,9 +188,12 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
   const openNote = openNoteId ? p.notes.find((n) => n.id === openNoteId) ?? null : null;
   const inConversation = !openNote && (p.turns.length > 0 || Boolean(p.inFlight) || Boolean(p.loadingThread));
   const pendingEffect = useMemo(
-    () => p.effects.find((e) => (e.state === "Proposed" || e.state === "Prepared") && (!e.spaceId || e.spaceId === p.space.id)) ?? null,
-    [p.effects, p.space.id],
+    () => pickVisibleTrayEffect(p.effects, p.space.id, snoozedEffectIds),
+    [p.effects, p.space.id, snoozedEffectIds],
   );
+  const handleSnoozeEffect = useCallback((effectId: string) => {
+    setSnoozedEffectIds((cur) => new Set(cur).add(effectId));
+  }, []);
   const spaceThreads = useMemo(() => p.threads.filter((t) => t.spaceId === p.space.id), [p.threads, p.space.id]);
 
   const handleOpenTab = useCallback(
@@ -267,8 +271,15 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
           onNotify={p.onNotify}
         />
         <div className="composer-dock bg-page">
-          <div className="mx-auto w-full max-w-[680px] px-4 md:px-6" style={{ viewTransitionName: "composer" }}>
-            <TuckedTray pendingEffect={pendingEffect} persona={p.persona} onDecideEffect={p.onDecideEffect} onResetPersona={handleResetPersona} onNotify={p.onNotify} />
+          <div className="mx-auto w-full max-w-[680px] px-6" style={{ viewTransitionName: "composer" }}>
+            <TuckedTray
+              pendingEffect={pendingEffect}
+              persona={p.persona}
+              onDecideEffect={p.onDecideEffect}
+              onSnoozeEffect={handleSnoozeEffect}
+              onResetPersona={handleResetPersona}
+              onNotify={p.onNotify}
+            />
             <PromptBar
               key={p.sessionKey}
               mode="docked"
@@ -320,6 +331,7 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
       onCreateNote={handleTriggerCreateNote}
       onSelectThread={p.onSelectThread}
       onDecideEffect={p.onDecideEffect}
+      onSnoozeEffect={handleSnoozeEffect}
       onSubmitPrompt={p.onSubmitPrompt}
       onNotify={p.onNotify}
     />

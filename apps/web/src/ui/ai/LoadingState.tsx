@@ -4,44 +4,38 @@ import { useSilanReducedMotion } from "@/ui/SilanMotionProvider";
 import { cn } from "@/lib/cn";
 
 /**
- * Calm neutral loading indicator honoring `useSilanReducedMotion()`.
- * Zero raw colors, zero inline `animation:` strings.
+ * Calm single-line waiting indicator honoring `useSilanReducedMotion()`.
+ * Never emits a nested `role="status"` live region by default (pass `announce` only for standalone loaders).
  */
 export const LoadingState = memo(function LoadingState({
   label = "正在加载…",
   compact = false,
+  announce = false,
   className,
 }: {
   label?: string;
   compact?: boolean;
+  announce?: boolean;
   className?: string;
 }) {
   const reducedMotion = useSilanReducedMotion();
 
   return (
     <div
-      role="status"
-      aria-live="polite"
+      role={announce ? "status" : undefined}
+      aria-live={announce ? "polite" : undefined}
       className={cn(
         "inline-flex items-center gap-2 text-meta text-ink-3",
-        compact ? "py-1" : "px-1 py-6",
+        compact ? "py-0.5" : "px-1 py-6",
         className,
       )}
     >
-      <span className="inline-flex items-center gap-1" aria-hidden>
-        {[0, 1, 2].map((i) => (
-          <motion.span
-            key={i}
-            className="size-1.5 rounded-full bg-ink-4"
-            animate={reducedMotion ? { opacity: 0.65 } : { opacity: [0.3, 0.9, 0.3] }}
-            transition={
-              reducedMotion
-                ? { duration: 0 }
-                : { duration: 1.2, repeat: Infinity, delay: i * 0.18, ease: "easeInOut" }
-            }
-          />
-        ))}
-      </span>
+      <motion.span
+        aria-hidden
+        className="size-1.5 shrink-0 rounded-full bg-ink-4"
+        animate={reducedMotion ? { opacity: 0.65 } : { opacity: [0.3, 0.9, 0.3] }}
+        transition={reducedMotion ? { duration: 0 } : { duration: 1.2, repeat: Infinity, ease: "easeInOut" }}
+      />
       <span>{label}</span>
     </div>
   );

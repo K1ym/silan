@@ -5,35 +5,74 @@ import { playSoundCue } from "@/lib/soundCues";
 import type { ActionOutcome, Persona, SessionThreadSummary } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
+const TRAY_EFFECT_PRIORITY: Readonly<Record<string, number>> = {
+  Proposed: 0,
+  Prepared: 0,
+  Authorized: 1,
+};
+
+export function pickVisibleTrayEffect(
+  effects: readonly DaemonEffectSummary[],
+  spaceId: string | null | undefined,
+  snoozedIds?: ReadonlySet<string> | null,
+): DaemonEffectSummary | null {
+  let best: DaemonEffectSummary | null = null;
+  let bestRank = Number.POSITIVE_INFINITY;
+
+  for (const eff of effects) {
+    const rank = TRAY_EFFECT_PRIORITY[eff.state];
+    if (rank === undefined) continue;
+    if (snoozedIds?.has(eff.effectId)) continue;
+    if (spaceId && eff.spaceId && eff.spaceId !== spaceId) continue;
+    if (rank < bestRank) {
+      best = eff;
+      bestRank = rank;
+      if (bestRank === 0) break;
+    }
+  }
+
+  return best;
+}
+
 /**
  * Ultra-Slim Single-Line Tucked Tray (Nested directly above PromptBar):
  * Priority order (at most 1 visible at any instant):
- *   P0 Pending Confirmation (`待确认` / `Authorized`) > P1 1v1 Isolated Collaborator > P2 Active Thread Resume
+ *   P0 Pending Confirmation (`Proposed` / `Prepared` > `Authorized`) > P1 1v1 Isolated Collaborator > P2 Running Thread
  */
 export function TuckedTray({
   pendingEffect = null,
   persona,
-  resumeThread = null,
+  runningThread = null,
+  runningThreadStatus = "working",
   onDecideEffect,
+  onSnoozeEffect,
   onResetPersona,
   onResumeThread,
   onNotify,
 }: {
   pendingEffect?: DaemonEffectSummary | null;
   persona?: Persona;
-  resumeThread?: SessionThreadSummary | null;
+  runningThread?: SessionThreadSummary | null;
+  runningThreadStatus?: "working" | "waiting";
   onDecideEffect?: (effectId: string, action: "authorize" | "cancel") => Promise<ActionOutcome>;
+  onSnoozeEffect?: (effectId: string) => void;
   onResetPersona?: () => void;
   onResumeThread?: (thread: SessionThreadSummary) => void;
   onNotify?: (msg: string) => void;
 }) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [snoozedIds, setSnoozedIds] = useState<Set<string>>(() => new Set());
+  const [localSnoozedIds, setLocalSnoozedIds] = useState<Set<string>>(() => new Set());
   const lastAlertedEffectIdRef = useRef<string | null>(null);
 
   const visibleEffect =
-    pendingEffect && !snoozedIds.has(pendingEffect.effectId) ? pendingEffect : null;
+    pendingEffect && (onSnoozeEffect || !localSnoozedIds.has(pendingEffect.effectId))
+      ? pendingEffect
+      : null;
+
+  useEffect(() => {
+    setPreviewOpen(false);
+  }, [visibleEffect?.effectId]);
 
   useEffect(() => {
     if (!visibleEffect) return;
@@ -66,7 +105,11 @@ export function TuckedTray({
     };
 
     const snoozeLocal = () => {
-      setSnoozedIds((cur) => new Set(cur).add(visibleEffect.effectId));
+      if (onSnoozeEffect) {
+        onSnoozeEffect(visibleEffect.effectId);
+      } else {
+        setLocalSnoozedIds((cur) => new Set(cur).add(visibleEffect.effectId));
+      }
       setPreviewOpen(false);
       onNotify?.("已暂缓提醒，动作仍保留在「此刻」待确认");
     };
@@ -179,18 +222,21 @@ export function TuckedTray({
     );
   }
 
-  // P2: Active Thread Resume Bar (when Dynamic Notes lead Space Home)
-  if (resumeThread && onResumeThread) {
+  // P2: Actively Running / Waiting Thread Bar (strictly honest: never shown for idle threads)
+  if (runningThread && onResumeThread) {
+    const isWaiting = runningThreadStatus === "waiting";
     return (
       <div className="silan-tucked-tray mat-card-subtle anim-fade-up flex items-center justify-between gap-2.5 px-3 py-1.5">
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent" />
-          <span className="shrink-0 text-meta font-medium text-accent-ink">近期对话</span>
-          <span className="min-w-0 truncate text-ui text-ink-2">{resumeThread.title}</span>
+          <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", isWaiting ? "bg-amber" : "bg-accent")} />
+          <span className={cn("shrink-0 text-meta font-medium", isWaiting ? "text-amber" : "text-accent-ink")}>
+            {isWaiting ? "等待确认" : "进行中"}
+          </span>
+          <span className="min-w-0 truncate text-ui text-ink-2">{runningThread.title}</span>
         </div>
         <button
           type="button"
-          onClick={() => onResumeThread(resumeThread)}
+          onClick={() => onResumeThread(runningThread)}
           className="shrink-0 text-meta font-medium text-ink transition-colors hover:text-accent-ink"
         >
           继续

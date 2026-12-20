@@ -103,41 +103,42 @@ export function normalizeAgentToolCall(
   return { id: typeof raw.id === "string" ? raw.id : undefined, name, arguments: args, status, resultPreview };
 }
 
+const TOOL_STATUS_RANK: Record<AgentToolCallStatus, number> = { requested: 0, running: 1, completed: 2, failed: 2 };
+
 function toStoreToolCall(tc: AgentToolCall): StreamingToolCall {
   const status: StreamingToolCall["status"] =
-    tc.status === "completed"
-      ? "done"
-      : tc.status === "failed"
-        ? "error"
-        : tc.status === "running"
-          ? "running"
-          : undefined;
-  return { id: tc.id, name: tc.name, args: tc.arguments, status };
+    tc.status === "completed" ? "done" : tc.status === "failed" ? "error" : tc.status === "running" ? "running" : "requested";
+  return { id: tc.id, name: tc.name, args: tc.arguments, status, resultPreview: tc.resultPreview };
+}
+
+function mergeToolCall(prev: AgentToolCall, incoming: AgentToolCall): AgentToolCall {
+  const status = TOOL_STATUS_RANK[incoming.status] >= TOOL_STATUS_RANK[prev.status] ? incoming.status : prev.status;
+  return {
+    ...prev,
+    ...incoming,
+    status,
+    arguments: incoming.arguments ?? prev.arguments,
+    resultPreview: incoming.resultPreview ?? prev.resultPreview,
+  };
 }
 
 function upsertToolCall(list: AgentToolCall[], incoming: AgentToolCall): void {
-  if (incoming.id) {
-    const idx = list.findIndex((t) => t.id === incoming.id);
-    if (idx >= 0) {
-      list[idx] = { ...list[idx], ...incoming, arguments: incoming.arguments ?? list[idx].arguments };
-      return;
-    }
-  }
+  const idx = incoming.id
+    ? list.findIndex((t) => t.id === incoming.id)
+    : list.findIndex((t) => !t.id && t.name === incoming.name);
+  if (idx >= 0) { list[idx] = mergeToolCall(list[idx], incoming); return; }
   list.push(incoming);
 }
 
-function reconcileDoneToolCalls(
+export function reconcileDoneToolCalls(
   streamed: readonly AgentToolCall[],
   rawModelTools: unknown,
 ): AgentToolCall[] | undefined {
-  const merged: AgentToolCall[] = [...streamed];
+  const merged: AgentToolCall[] = streamed.map((t) => ({ ...t }));
   if (Array.isArray(rawModelTools)) {
     for (const item of rawModelTools) {
       if (!item || typeof item !== "object") continue;
-      const normalized = normalizeAgentToolCall(item as Record<string, unknown>, "requested");
-      if (normalized.id && merged.some((m) => m.id === normalized.id)) continue;
-      if (!normalized.id && merged.some((m) => m.name === normalized.name)) continue;
-      merged.push(normalized);
+      upsertToolCall(merged, normalizeAgentToolCall(item as Record<string, unknown>, "requested"));
     }
   }
   return merged.length > 0 ? merged : undefined;
@@ -315,7 +316,7 @@ export async function dispatchLiveTurn(params: LiveTurnDispatchParams): Promise<
       params.signal,
       (onEvent) =>
         silanClient.quickSummonStream(
-          { mode: "ask", text: qsText, locale: "zh", ...thinkingOpt },
+          { mode: "ask", text: qsText, locale: "zh" },
           onEvent,
           params.signal,
         ),

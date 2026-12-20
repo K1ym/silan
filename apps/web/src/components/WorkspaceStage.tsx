@@ -1,8 +1,8 @@
-import { useCallback, useMemo, type RefObject } from "react";
+import { useCallback, useMemo, useState, type RefObject } from "react";
 import { ConversationStream } from "@/components/ConversationStream";
 import { HeroStage } from "@/components/HeroStage";
 import { PromptBar } from "@/components/PromptBar";
-import { TuckedTray } from "@/components/TuckedTray";
+import { pickVisibleTrayEffect, TuckedTray } from "@/components/TuckedTray";
 import { BotStudioWorkspace } from "@/features/bots/BotStudioWorkspace";
 import { KnowledgeWorkspace, type KnowledgeJump } from "@/features/knowledge/KnowledgeWorkspace";
 import { NowWorkspace } from "@/features/now/NowWorkspace";
@@ -155,14 +155,13 @@ export function WorkspaceStage({
     [activeSpace, store.commitments],
   );
   const activeNotes = effectiveSpaceId ? (store.notesBySpace[effectiveSpaceId] ?? EMPTY_NOTES) : EMPTY_NOTES;
+  const [snoozedEffectIds, setSnoozedEffectIds] = useState<Set<string>>(() => new Set());
+  const handleSnoozeEffect = useCallback((effectId: string) => {
+    setSnoozedEffectIds((cur) => new Set(cur).add(effectId));
+  }, []);
   const pendingEffect = useMemo(
-    () =>
-      store.effects.find(
-        (e) =>
-          (e.state === "Proposed" || e.state === "Prepared") &&
-          (!effectiveSpaceId || !e.spaceId || e.spaceId === effectiveSpaceId),
-      ) ?? null,
-    [store.effects, effectiveSpaceId],
+    () => pickVisibleTrayEffect(store.effects, effectiveSpaceId, snoozedEffectIds),
+    [store.effects, effectiveSpaceId, snoozedEffectIds],
   );
 
   if (activeView === "now") {
@@ -314,11 +313,12 @@ export function WorkspaceStage({
       />
 
       <div className="composer-dock bg-page">
-        <div className="mx-auto w-full max-w-[680px] px-4 md:px-6" style={{ viewTransitionName: "composer" }}>
+        <div className="mx-auto w-full max-w-[680px] px-6" style={{ viewTransitionName: "composer" }}>
           <TuckedTray
             pendingEffect={pendingEffect}
             persona={persona}
             onDecideEffect={store.decideEffect}
+            onSnoozeEffect={handleSnoozeEffect}
             onResetPersona={handleResetPersona}
             onNotify={onNotify}
           />

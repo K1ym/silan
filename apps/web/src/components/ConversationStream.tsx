@@ -2,13 +2,11 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useStickToBottom } from "use-stick-to-bottom";
 import { ArrowDown, GearSix } from "@/ui/icons";
+import { AgentTurnBody, wasTurnRecentlyStreamed } from "@/components/stream/AgentTurnBody";
 import { StreamingMarkdown } from "@/components/stream/StreamingMarkdown";
 import { StreamingTurnRow } from "@/components/stream/StreamingTurnRow";
 import { TurnActions } from "@/components/stream/TurnChrome";
 import { LoadingState } from "@/ui/ai/LoadingState";
-import { ThinkingState } from "@/ui/ai/ThinkingState";
-import { ToolChips } from "@/ui/ai/ToolChips";
-import { Badge } from "@/ui/Badge";
 import { SilanLogo } from "@/ui/SilanLogo";
 import { useSilanReducedMotion } from "@/ui/SilanMotionProvider";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
@@ -24,12 +22,14 @@ function emptyReplyHint(stopReason?: string): string {
 }
 
 const CommittedTurnRow = memo(function CommittedTurnRow({
-  turn, showSpeaker, animate, onSaveToNote, onRecordRuling, onRecordMemory,
+  turn, showSpeaker, animate, isLatestAgent, threadId, onSaveToNote, onRecordRuling, onRecordMemory,
   onInspectCitations, onOpenSettings, onMenuOpenChange, onNotify,
 }: {
   turn: ConversationTurn;
   showSpeaker: boolean;
   animate: boolean;
+  isLatestAgent: boolean;
+  threadId: string | null;
   onSaveToNote: (turn: Extract<ConversationTurn, { role: "agent" }>) => Promise<boolean>;
   onRecordRuling: (chosen: string, flipCondition: string, meta?: TurnSaveMeta) => Promise<boolean>;
   onRecordMemory: (quote: string, meta?: TurnSaveMeta) => Promise<boolean>;
@@ -40,6 +40,10 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
 }) {
   const handleMenuChange = useCallback((open: boolean) => onMenuOpenChange(turn.id, open), [onMenuOpenChange, turn.id]);
   const handleSelectCitation = useCallback(() => onInspectCitations(turn.id), [onInspectCitations, turn.id]);
+  const thinkingKeys = useMemo(
+    () => [turn.id, threadId ? `stream:${threadId}` : null],
+    [turn.id, threadId],
+  );
 
   if (turn.role === "user") {
     return (
@@ -54,7 +58,7 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
           </div>
         )}
         {turn.text && (
-          <div className="min-w-0 max-w-[88%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-drawer bg-bubble px-3.5 py-2.5 text-base leading-composer text-pretty text-ink">
+          <div className="min-w-0 max-w-[82%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-drawer bg-bubble px-3.5 py-2.5 text-read leading-composer text-pretty text-ink">
             {turn.text}
           </div>
         )}
@@ -68,23 +72,15 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
   const quoteSeed = hasAnswerText
     ? answerText
     : turn.citations.map((c) => `${c.title}：${c.evidenceQuote}`).join("；");
+  const shouldAnimate = animate && !wasTurnRecentlyStreamed([turn.id, threadId ? `thread:${threadId}` : null]);
 
   return (
-    <div className={cn(animate && "anim-fade-up", "flex flex-col", turn.isRole && "border-l-2 border-line-strong pl-4")}>
-      {showSpeaker && (
-        <div className="mb-1.5 flex flex-wrap items-center gap-2 text-ui">
-          <span className="font-medium text-ink">{turn.speaker}</span>
-          {turn.speakerHandle && <span className="font-mono text-meta text-ink-3">{turn.speakerHandle}</span>}
-          {turn.autoAttachedBot && <Badge tone="accent">已自动挂载</Badge>}
-        </div>
-      )}
-
-      {turn.thinking && (
-        <ThinkingState thinking={turn.thinking} isStreaming={false} hasAnswerText={hasAnswerText} />
-      )}
-
-      {turn.toolCalls && turn.toolCalls.length > 0 && <ToolChips toolCalls={turn.toolCalls} />}
-
+    <AgentTurnBody
+      isRole={turn.isRole} showHeader={showSpeaker} speakerName={turn.speaker}
+      speakerHandle={turn.speakerHandle} autoAttachedBot={turn.autoAttachedBot}
+      thinking={turn.thinking} isStreaming={false} hasAnswerText={hasAnswerText}
+      thinkingKeys={thinkingKeys} toolCalls={turn.toolCalls} animate={shouldAnimate}
+    >
       {isLocalOnly && turn.content.kind === "local-context" ? (
         <div className="mat-card rounded-card p-4">
           <div className="flex items-start justify-between gap-3">
@@ -134,17 +130,19 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
           </div>
         </div>
       ) : hasAnswerText ? (
-        <StreamingMarkdown content={answerText} onSelectCitation={handleSelectCitation} />
+        <StreamingMarkdown content={answerText} onSelectCitation={handleSelectCitation} onNotify={onNotify} />
       ) : (
         <div className="rounded-row border border-line-soft bg-canvas px-3 py-2 text-meta text-ink-3">
           本轮未返回正文回复{emptyReplyHint(turn.stopReason)}
         </div>
       )}
 
-      {!isLocalOnly && (
+      {!isLocalOnly && (hasAnswerText || turn.citations.length > 0) && (
         <TurnActions
           turn={turn}
           quoteSeed={quoteSeed}
+          hasAnswerText={hasAnswerText}
+          isLatest={isLatestAgent}
           onSaveToNote={onSaveToNote}
           onRecordRuling={onRecordRuling}
           onRecordMemory={onRecordMemory}
@@ -153,7 +151,7 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
           onNotify={onNotify}
         />
       )}
-    </div>
+    </AgentTurnBody>
   );
 });
 
@@ -205,10 +203,16 @@ export function ConversationStream({
     [scrollRef, scrollContainerRef],
   );
 
-  const multiSpeaker = useMemo(() => {
+  const { multiSpeaker, latestAgentTurnId } = useMemo(() => {
     const names = new Set<string>();
-    for (const t of turns) if (t.role === "agent") names.add(t.speaker);
-    return names.size > 1;
+    let lastAgentId: string | null = null;
+    for (const t of turns) {
+      if (t.role === "agent") {
+        names.add(t.speaker);
+        lastAgentId = t.id;
+      }
+    }
+    return { multiSpeaker: names.size > 1, latestAgentTurnId: lastAgentId };
   }, [turns]);
 
   const virtualizer = useVirtualizer({
@@ -230,10 +234,10 @@ export function ConversationStream({
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={attachScrollRef} className="min-h-0 flex-1 overflow-y-auto">
-        <div ref={contentRef} className="mx-auto flex w-full max-w-[708px] flex-col gap-6 px-5 pt-3 pb-6 md:px-6">
+        <div ref={contentRef} className="mx-auto flex w-full max-w-[680px] flex-col px-6 pt-3 pb-6">
           {loadingThread && turns.length === 0 && !inFlight && (
             <div className="flex justify-center py-8">
-              <LoadingState label="正在加载历史对话…" />
+              <LoadingState label="正在加载历史对话…" announce />
             </div>
           )}
 
@@ -242,6 +246,8 @@ export function ConversationStream({
               {virtualItems.map((vRow) => {
                 const turn = turns[vRow.index];
                 if (!turn) return null;
+                const isLast = vRow.index === turns.length - 1;
+                const spacingClass = turn.role === "user" ? "pb-5" : isLast && !inFlight ? "pb-2" : "pb-[34px]";
                 return (
                   <div
                     key={vRow.key}
@@ -255,12 +261,14 @@ export function ConversationStream({
                       transform: `translateY(${vRow.start}px)`,
                       zIndex: openMenuTurnId === turn.id ? 25 : undefined,
                     }}
-                    className="pb-6"
+                    className={spacingClass}
                   >
                     <CommittedTurnRow
                       turn={turn}
                       showSpeaker={turn.role === "agent" && (turn.isRole || multiSpeaker || Boolean(turn.speakerHandle))}
                       animate={!seenTurnIdsRef.current.has(turn.id)}
+                      isLatestAgent={turn.role === "agent" && turn.id === latestAgentTurnId && !inFlight}
+                      threadId={threadId}
                       onSaveToNote={onSaveToNote}
                       onRecordRuling={onRecordRuling}
                       onRecordMemory={onRecordMemory}
@@ -275,7 +283,12 @@ export function ConversationStream({
             </div>
           )}
 
-          <StreamingTurnRow threadId={threadId} inFlight={inFlight} onSelectCitation={handleLiveCitation} />
+          <StreamingTurnRow
+            threadId={threadId}
+            inFlight={inFlight}
+            multiSpeaker={multiSpeaker}
+            onSelectCitation={handleLiveCitation}
+          />
         </div>
       </div>
 

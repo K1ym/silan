@@ -83,7 +83,7 @@
   /* 6. Signature Accent & Mineral Status Hues (Change --accent to recolor globally) */
   --accent: #2f5fa8;
   --accent-ink: #254c88;
-  --amber: #85633a;
+  --amber: #745002;
   --green: #376139;
   --red: #a34743;
   --red-solid: #9e433f;
@@ -155,14 +155,14 @@
     var(--shadow-sm);
   --silan-shadow-composer:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 0 0 var(--border-hairline) color-mix(in oklab, var(--accent) 11%, transparent),
-    0 2px 8px rgba(17, 17, 19, 0.036),
-    0 14px 34px -8px color-mix(in oklab, var(--accent) 8%, transparent);
+    0 0 0 var(--border-hairline) var(--line-strong),
+    0 2px 6px rgba(17, 17, 19, 0.032),
+    0 10px 26px -10px rgba(17, 17, 19, 0.055);
   --silan-shadow-composer-focus:
     inset 0 1px 0 rgba(255, 255, 255, 1),
-    0 0 0 1.5px color-mix(in oklab, var(--accent) 34%, transparent),
-    0 6px 20px -2px color-mix(in oklab, var(--accent) 10%, transparent),
-    0 18px 40px -8px rgba(17, 17, 19, 0.06);
+    0 0 0 var(--border-hairline) color-mix(in oklab, var(--accent) 42%, var(--line-strong)),
+    0 0 0 3px color-mix(in oklab, var(--accent) 13%, transparent),
+    0 10px 28px -10px rgba(17, 17, 19, 0.065);
   --silan-shadow-raised:
     inset 0 1px 0 rgba(255, 255, 255, 0.92),
     0 0 0 var(--border-hairline) var(--line-strong),
@@ -206,9 +206,9 @@
   --line-strong: rgba(255, 255, 255, 0.16);
   --line-soft: rgba(255, 255, 255, 0.05);
 
-  --accent: #7da5e0;
-  --accent-ink: #95b9f1;
-  --amber: #c9a165;
+  --accent: #76b4fa;
+  --accent-ink: #9cc9fc;
+  --amber: #e2b66d;
   --green: #69a67d;
   --red: #c97974;
   --red-solid: #9e433f;
@@ -261,13 +261,13 @@
     0 0 0 var(--border-hairline) var(--line),
     0 2px 8px rgba(0, 0, 0, 0.28);
   --silan-shadow-composer:
-    inset 0 1px 0 rgba(255, 255, 255, 0.085),
-    0 0 0 var(--border-hairline) color-mix(in oklab, var(--accent) 16%, transparent),
-    0 6px 24px rgba(0, 0, 0, 0.44);
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 0 0 var(--border-hairline) var(--line-strong),
+    0 6px 22px rgba(0, 0, 0, 0.42);
   --silan-shadow-composer-focus:
-    inset 0 1px 0 rgba(255, 255, 255, 0.13),
-    0 0 0 1.5px color-mix(in oklab, var(--accent) 38%, transparent),
-    0 10px 32px rgba(0, 0, 0, 0.54);
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    0 0 0 var(--border-hairline) color-mix(in oklab, var(--accent) 48%, var(--line-strong)), 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent),
+    0 8px 26px rgba(0, 0, 0, 0.5);
   --silan-shadow-raised:
     inset 0 1px 0 rgba(255, 255, 255, 0.07),
     0 0 0 var(--border-hairline) var(--line-strong),
@@ -390,7 +390,7 @@
   --radius-drawer: calc(14px * var(--radius-scale));
   --radius-chin: calc(16px * var(--radius-scale));
   --radius-sheet: calc(20px * var(--radius-scale));
-  --radius-composer: calc(22px * var(--radius-scale));
+  --radius-composer: calc(18px * var(--radius-scale));
   --radius-composer-inner: max(0px, calc(var(--radius-composer) - var(--glass-rim-width)));
 
   /* Global Motion Curves & Default Transition */

@@ -1,43 +1,51 @@
 import { memo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { CaretDown, CaretRight } from "@/ui/icons";
-import { SilanUiIcon } from "@/ui/SilanUiIcon";
 import { disclosureVariants } from "@/lib/motionPresets";
 import { useSilanReducedMotion } from "@/ui/SilanMotionProvider";
 
 /**
- * Calm collapsible reasoning block:
- * - Expands automatically while thinking before answer text begins arriving.
- * - Auto-collapses once reply text starts streaming (unless manually toggled).
- * - Remains expandable in the live session after turn completion.
+ * De-cardified margin-note reasoning disclosure:
+ * - 1px `--line-strong` left hairline rail + 12px left padding (no boxed card)
+ * - Auto-expands while thinking before answer text arrives; auto-collapses once prose begins
+ * - Supports optional controlled `expanded` / `onToggle` for live -> committed handoff
  */
 export const ThinkingState = memo(function ThinkingState({
   thinking,
   isStreaming = false,
   hasAnswerText = false,
+  expanded,
+  onToggle,
 }: {
   thinking: string;
   isStreaming?: boolean;
   hasAnswerText?: boolean;
+  expanded?: boolean;
+  onToggle?: (next: boolean) => void;
 }) {
   const reducedMotion = useSilanReducedMotion();
-  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const [localOpen, setLocalOpen] = useState<boolean | null>(null);
 
   if (!thinking.trim()) return null;
 
   const isActiveThinking = isStreaming && !hasAnswerText;
-  const open = manualOpen ?? isActiveThinking;
+  const open = expanded !== undefined ? expanded : (localOpen ?? isActiveThinking);
+
+  const handleToggle = () => {
+    const next = !open;
+    setLocalOpen(next);
+    onToggle?.(next);
+  };
 
   return (
-    <div className="mb-2 rounded-row border border-line-soft bg-canvas">
+    <div className="border-l border-line-strong pl-3">
       <button
         type="button"
-        onClick={() => setManualOpen(!open)}
+        onClick={handleToggle}
         aria-expanded={open}
-        className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-meta text-ink-3 transition-colors hover:text-ink"
+        className="inline-flex items-center gap-1 py-0.5 text-left text-meta leading-ui text-ink-3 transition-colors hover:text-ink"
       >
-        {open ? <CaretDown size={12} /> : <CaretRight size={12} />}
-        <SilanUiIcon name="deliberate" size={12.5} />
+        {open ? <CaretDown size={11.5} /> : <CaretRight size={11.5} />}
         <span>{isActiveThinking ? "思考中" : "思考过程"}</span>
       </button>
       <AnimatePresence initial={false}>
@@ -48,7 +56,7 @@ export const ThinkingState = memo(function ThinkingState({
             initial={reducedMotion ? false : "hidden"}
             animate="visible"
             exit={reducedMotion ? undefined : "exit"}
-            className="border-t border-line-soft px-3 py-2 whitespace-pre-wrap text-meta leading-prose text-ink-3"
+            className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap text-ui leading-prose text-ink-3"
           >
             {thinking}
           </motion.div>

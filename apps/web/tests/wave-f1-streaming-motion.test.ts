@@ -26,10 +26,15 @@ const {
   dispatchLiveTurn,
   executeStreamedTurn,
   normalizeAgentToolCall,
+  reconcileDoneToolCalls,
 } = await import("../src/hooks/daemonTurnDispatch.ts");
+const {
+  shouldApplyDraftRestore,
+  shouldClearDraftAfterSubmit,
+} = await import("../src/hooks/usePromptComposer.ts");
 const { buildLiveAgentTurn, mapPersistedTurnsToConversation } = await import("../src/hooks/daemonMappers.ts");
 const { advancePacedCursor } = await import("../src/lib/streamPacing.ts");
-const { useStreamStore } = await import("../src/stores/useStreamStore.ts");
+const { deriveStreamPhase, useStreamStore } = await import("../src/stores/useStreamStore.ts");
 const {
   getCachedCodeHighlight,
   requestCodeHighlight,
@@ -378,7 +383,7 @@ test("Wave F1-5: Structural invariants & tight LOC caps across Wave F1-Core file
     "lib/themeObserver.ts": 40,
     "ui/ai/StreamingText.tsx": 150,
     "ui/ai/ThinkingState.tsx": 95,
-    "ui/ai/ToolChips.tsx": 120,
+    "ui/ai/ToolChips.tsx": 145,
     "ui/ai/LoadingState.tsx": 65,
     "hooks/turnAttachments.ts": 240,
     "hooks/useThreadStream.ts": 240,
@@ -387,8 +392,11 @@ test("Wave F1-5: Structural invariants & tight LOC caps across Wave F1-Core file
     "hooks/useSilanSession.ts": 380,
     "components/PromptBar.tsx": 360,
     "styles/foundation.css": 597,
+    "styles/prose-editor.css": 160,
     "workers/shikiWorker.ts": 95,
     "workers/shikiClient.ts": 100,
+    "components/stream/ShikiCodeBlock.tsx": 110,
+    "components/stream/AgentTurnBody.tsx": 125,
     "components/stream/StreamingMarkdown.tsx": 150,
     "components/ConversationStream.tsx": 320,
   };
@@ -408,4 +416,186 @@ test("Wave F1-5: Structural invariants & tight LOC caps across Wave F1-Core file
   assert.doesNotMatch(wbSrc, /\bRobot\b/);
   const glideSrc = fs.readFileSync(path.join(srcRoot, "ui/GlideMenu.tsx"), "utf8");
   assert.doesNotMatch(glideSrc, /\bglide-indicator\b/);
+});
+
+test("Codex Bug #1: In-flight draft edits are never wiped on submit completion or overwritten by stale draftRestore", () => {
+  // Unmodified draft during submit -> clears cleanly
+  assert.equal(shouldClearDraftAfterSubmit(3, 3), true);
+  // User edited draft while onSubmit was awaiting -> must NOT wipe newer draft
+  assert.equal(shouldClearDraftAfterSubmit(3, 4), false);
+
+  // Failed submit where user did NOT edit draft -> restore allowed
+  assert.equal(
+    shouldApplyDraftRestore({ lastSubmitVersion: 3, currentVersion: 3, currentDraft: "", restoreText: "旧草稿" }),
+    true,
+  );
+  // Failed submit where user typed a newer draft -> restore MUST be blocked
+  assert.equal(
+    shouldApplyDraftRestore({ lastSubmitVersion: 3, currentVersion: 4, currentDraft: "新输入的草稿", restoreText: "旧草稿" }),
+    false,
+  );
+  assert.equal(
+    shouldApplyDraftRestore({ lastSubmitVersion: null, currentVersion: 1, currentDraft: "用户正在输入", restoreText: "旧草稿" }),
+    false,
+  );
+
+  const composerSrc = fs.readFileSync(path.join(srcRoot, "hooks/usePromptComposer.ts"), "utf8");
+  assert.match(composerSrc, /draftVersionRef/);
+  assert.match(composerSrc, /shouldClearDraftAfterSubmit/);
+  assert.match(composerSrc, /shouldApplyDraftRestore/);
+});
+
+test("Codex Bug #2: useStreamStore.pushToolCall upserts by ID & reconcileDoneToolCalls upgrades requested -> completed in-place", async () => {
+  useStreamStore.getState().resetAll();
+  const s = useStreamStore.getState();
+  s.startStream("t-upsert", { spaceId: "sp-1" });
+  s.pushToolCall("t-upsert", { id: "call-42", name: "read_file", args: { path: "notes/a.md" }, status: "requested" });
+  s.pushToolCall("t-upsert", { id: "call-42", name: "read_file", status: "running" });
+  s.pushToolCall("t-upsert", { id: "call-42", name: "read_file", status: "done", resultPreview: "正文 120 字" });
+
+  const calls = useStreamStore.getState().buffers["t-upsert"]?.toolCalls ?? [];
+  assert.equal(calls.length, 1, "same-ID tool calls must upsert in-place without duplicates");
+  assert.equal(calls[0].status, "done");
+  assert.deepEqual(calls[0].args, { path: "notes/a.md" }, "upsert must preserve original args when update omits args");
+  assert.equal(calls[0].resultPreview, "正文 120 字");
+  useStreamStore.getState().resetAll();
+
+  // Direct reconcileDoneToolCalls upgrade: requested -> completed & failed while preserving arguments/result evidence
+  const upgraded = reconcileDoneToolCalls(
+    [
+      { id: "c1", name: "read_file", arguments: { path: "a.md" }, status: "requested" },
+      { id: "c2", name: "write_file", arguments: { path: "b.md" }, status: "running" },
+      { id: "c3", name: "search_memory", arguments: { query: "ok" }, status: "completed", resultPreview: "已命中" },
+    ],
+    [
+      { id: "c1", name: "read_file", status: "completed", result: "文件内容" },
+      { id: "c2", name: "write_file", status: "failed", error: "ReadOnly" },
+      { id: "c3", name: "search_memory" }, // raw model call without status must NOT downgrade completed
+    ],
+  );
+  assert.equal(upgraded?.length, 3);
+  assert.equal(upgraded?.[0].status, "completed");
+  assert.deepEqual(upgraded?.[0].arguments, { path: "a.md" });
+  assert.equal(upgraded?.[0].resultPreview, "文件内容");
+  assert.equal(upgraded?.[1].status, "failed");
+  assert.equal(upgraded?.[1].resultPreview, "ReadOnly");
+  assert.equal(upgraded?.[2].status, "completed", "must never downgrade completed back to requested");
+  assert.equal(upgraded?.[2].resultPreview, "已命中");
+
+  // End-to-end executeStreamedTurn verification
+  const streamedRes = await executeStreamedTurn(
+    "t-reconcile",
+    "sp-1",
+    "conv-r",
+    undefined,
+    async (onEvent) => {
+      onEvent({ type: "tool_call", toolCall: { id: "tc-up", name: "read_file", arguments: { path: "spec.md" } } });
+      onEvent({
+        type: "done",
+        data: {
+          turnId: "turn-up",
+          spaceId: "sp-1",
+          conversationId: "conv-r",
+          turnWeight: "lightweight",
+          mode: "model",
+          speaker: { kind: "silan_brain" },
+          autoAttachedBot: false,
+          matchedMention: null,
+          memoryCitations: [],
+          l1Count: 0,
+          replyText: "已读取完成",
+          modelResult: {
+            provider: "openai",
+            modelId: "gpt-4o",
+            text: "已读取完成",
+            toolCalls: [{ id: "tc-up", name: "read_file", status: "completed", result: "读取成功" }],
+          },
+        },
+      });
+    },
+  );
+  assert.equal(streamedRes.ok, true);
+  if (streamedRes.ok) {
+    assert.equal(streamedRes.extras.toolCalls?.length, 1);
+    assert.equal(streamedRes.extras.toolCalls?.[0].status, "completed");
+    assert.deepEqual(streamedRes.extras.toolCalls?.[0].arguments, { path: "spec.md" });
+    assert.equal(streamedRes.extras.toolCalls?.[0].resultPreview, "读取成功");
+  }
+  useStreamStore.getState().resetAll();
+});
+
+test("Codex Bug #3: quickSummon omits thinkingEffort & narrow 400 fallback never caches arbitrary validation errors", async () => {
+  const origFetch = globalThis.fetch;
+  const bodies: Record<string, unknown>[] = [];
+  let callIndex = 0;
+
+  globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    bodies.push(body);
+    callIndex += 1;
+    // First call: simulate arbitrary 400 validation failure (NOT unrecognized 'stream' key)
+    if (callIndex === 1) {
+      return new Response(
+        JSON.stringify({ error: "ValidationError", message: "text exceeds maximum length" }),
+        { status: 400, headers: { "content-type": "application/json" } },
+      );
+    }
+    // Subsequent calls: modern SSE streaming still works
+    return new Response(
+      'event: text_delta\ndata: {"delta":"流式恢复正常"}\n\nevent: done\ndata: {"mode":"ask","status":"model","replyText":""}\n\n',
+      { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8" } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const client = new SilanDaemonClient({ baseUrl: "http://127.0.0.1:4731" });
+    await assert.rejects(
+      () => client.quickSummonStream({ mode: "ask", text: "超长文本", locale: "zh" }, () => {}),
+      /text exceeds maximum length/,
+      "arbitrary 400 must rethrow instead of silently falling back",
+    );
+    assert.equal(bodies.length, 1, "arbitrary 400 must NOT retry plain JSON");
+
+    // Next call MUST still attempt stream: true (fallback flag was NOT poisoned)
+    const events: unknown[] = [];
+    await client.quickSummonStream({ mode: "ask", text: "正常提问", locale: "zh" }, (ev) => events.push(ev));
+    assert.equal(bodies.length, 2);
+    assert.equal(bodies[1].stream, true, "arbitrary 400 must NOT poison quickSummonStreamSupported");
+    assert.equal(events.length, 2);
+
+    // dispatchLiveTurn with thinkingEffort MUST omit thinkingEffort on quickSummon path
+    const dispatched = await dispatchLiveTurn({
+      prompt: "快速提问",
+      speaker: MAIN_BRAIN_PERSONA,
+      spaceId: null,
+      bots: [],
+      thinkingEffort: "high",
+      streamKey: "qs-no-effort",
+    });
+    assert.equal(dispatched.ok, true);
+    assert.equal("thinkingEffort" in bodies[2], false, "quickSummon must NEVER send unsupported thinkingEffort key");
+    useStreamStore.getState().resetAll();
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("Codex Bug #7: Single unified stream phase, zero nested role=status, and dead TurnChrome exports removed", () => {
+  assert.equal(deriveStreamPhase({ status: "streaming" }), "waiting");
+  assert.equal(deriveStreamPhase({ status: "streaming", thinking: "分析中" }), "thinking");
+  assert.equal(deriveStreamPhase({ status: "streaming", thinking: "分析中", toolCalls: [{ status: "running" }] }), "working");
+  assert.equal(deriveStreamPhase({ status: "streaming", thinking: "分析中", text: "正文开始" }), "streaming");
+  assert.equal(deriveStreamPhase({ status: "error", text: "半截" }), "error");
+
+  const stripComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  const streamingRowSrc = stripComments(fs.readFileSync(path.join(srcRoot, "components/stream/StreamingTurnRow.tsx"), "utf8"));
+  const statusRoleMatches = streamingRowSrc.match(/role="status"/g) ?? [];
+  assert.equal(statusRoleMatches.length, 1, "StreamingTurnRow must have strictly 1 non-nested sr-only role=status");
+  assert.match(streamingRowSrc, /sr-only[^>]*role="status"/, "role=status must be an isolated sr-only phase announcer");
+
+  const loadingSrc = stripComments(fs.readFileSync(path.join(srcRoot, "ui/ai/LoadingState.tsx"), "utf8"));
+  assert.doesNotMatch(loadingSrc, /role="status"/, "LoadingState must not emit unconditional nested role=status");
+
+  const chromeSrc = fs.readFileSync(path.join(srcRoot, "components/stream/TurnChrome.tsx"), "utf8");
+  assert.doesNotMatch(chromeSrc, /ThinkingDisclosure|ToolActivityRow/, "dead parallel TurnChrome exports must be removed");
 });

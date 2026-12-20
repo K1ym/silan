@@ -34,6 +34,15 @@ import type {
   SpaceFilesListResponse,
 } from "./silanTypes.ts";
 
+function isUnrecognizedStreamKeyError(err: SilanApiError): boolean {
+  if (err.status !== 400) return false;
+  const hay = `${err.code} ${err.message} ${err.details ? JSON.stringify(err.details) : ""}`;
+  return (
+    /(?:unrecognized[_ ]?key|unknown[_ ]?key|additional[_ ]?propert|unexpected[_ ]?key)[\s\S]*['"`]stream['"`]/i.test(hay) ||
+    /['"`]stream['"`][\s\S]*(?:unrecognized|unknown|not allowed|unexpected)/i.test(hay)
+  );
+}
+
 export class SilanCoreClient extends SilanHttpBase {
   private quickSummonStreamSupported: boolean | null = null;
 
@@ -214,7 +223,7 @@ export class SilanCoreClient extends SilanHttpBase {
       this.quickSummonStreamSupported = true;
     } catch (err) {
       if (signal?.aborted) return;
-      if (err instanceof SilanApiError && err.status === 400) {
+      if (err instanceof SilanApiError && isUnrecognizedStreamKeyError(err)) {
         this.quickSummonStreamSupported = false;
         const json = await this.quickSummon(payload);
         if (!signal?.aborted) onEvent({ type: "done", data: json as unknown as Record<string, unknown> });

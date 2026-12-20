@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Silan v0.4 · 对话流、输入框与单层工作面交互原型</title>
+  <title>Silan v0.4 · 流式对话与输入核心交互原型</title>
   <style>
     @font-face {
       font-family: "Outfit";
@@ -33,52 +33,50 @@
       --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
       --page: #ffffff;
-      --canvas: #fafafa;
+      --canvas: #fbfbfb;
       --surface: #ffffff;
       --composer: #ffffff;
       --inset: #f4f4f6;
+      --code-bg: #f8f8fa;
       --hover: rgba(17, 17, 19, 0.04);
-      --hover-2: rgba(17, 17, 19, 0.072);
+      --hover-2: rgba(17, 17, 19, 0.075);
 
       --ink: #111113;
-      --ink-2: #4a4a52;
-      --ink-3: #6c6c75;
-      --ink-4: #8e8e98;
+      --ink-2: #3d3d44;
+      --ink-3: #595962;
+      --ink-4: #6a6a73;
 
-      --line: #eaeaf0;
-      --line-strong: #d8d8e0;
+      --line: #e8e8ee;
+      --line-strong: #d4d4dc;
       --line-subtle: #f1f1f5;
 
       /* Single signature brand color: Forget-Me-Not Cobalt */
       --accent: #2f5fa8;
       --accent-ink: #254c88;
-      --accent-tint: rgba(47, 95, 168, 0.08);
+      --accent-tint: rgba(47, 95, 168, 0.09);
       --accent-line: rgba(47, 95, 168, 0.36);
 
       /* Restrained mineral status hues */
       --ochre: #c8963e;
       --ochre-ink: #745002;
-      --ochre-tint: rgba(200, 150, 62, 0.09);
-      --moss: #437746;
-      --moss-tint: rgba(67, 119, 70, 0.09);
+      --moss: #3b6c3e;
       --brick: #ab4235;
-      --brick-tint: rgba(171, 66, 53, 0.08);
-      --brick-line: rgba(171, 66, 53, 0.28);
 
-      --glass-fill: rgba(255, 255, 255, 0.96);
-      --scrim: rgba(14, 14, 15, 0.26);
+      --scrim: rgba(14, 14, 15, 0.24);
 
-      --shadow-composer: 0 1px 3px rgba(17, 17, 19, 0.03), 0 8px 24px -12px rgba(17, 17, 19, 0.08);
-      --shadow-composer-focus: 0 0 0 3px rgba(47, 95, 168, 0.08), 0 10px 28px -12px rgba(17, 17, 19, 0.10);
-      --shadow-popover: 0 0 0 1px var(--line-strong), 0 12px 32px -8px rgba(17, 17, 19, 0.14);
+      /* PromptBar is the ONLY noticeably elevated focus surface */
+      --shadow-composer: 0 1px 3px rgba(17, 17, 19, 0.035), 0 10px 28px -12px rgba(17, 17, 19, 0.10);
+      --shadow-composer-focus: 0 0 0 3px rgba(47, 95, 168, 0.09), 0 12px 30px -12px rgba(17, 17, 19, 0.11);
+      --shadow-popover: 0 0 0 1px var(--line-strong), 0 14px 34px -8px rgba(17, 17, 19, 0.14);
 
+      --r-tag: 4px;
       --r-control: 6px;
       --r-row: 8px;
-      --r-popover: 10px;
-      --r-composer: 16px;
+      --r-code: 10px;
+      --r-composer: 18px;
 
       --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-      --dur-fast: 140ms;
+      --dur-fast: 135ms;
       --dur-base: 200ms;
     }
 
@@ -86,41 +84,36 @@
     html[data-theme="dark"] {
       color-scheme: dark;
       --page: #0e0e0f;
-      --canvas: #131315;
+      --canvas: #121214;
       --surface: #18181b;
       --composer: #17171a;
       --inset: #1f1f24;
-      --hover: rgba(255, 255, 255, 0.05);
-      --hover-2: rgba(255, 255, 255, 0.088);
+      --code-bg: #141417;
+      --hover: rgba(255, 255, 255, 0.052);
+      --hover-2: rgba(255, 255, 255, 0.092);
 
       --ink: #f4f4f5;
-      --ink-2: #b4b4be;
-      --ink-3: #8c8c96;
-      --ink-4: #6d6d78;
+      --ink-2: #c4c4ce;
+      --ink-3: #9e9ea8;
+      --ink-4: #8a8a94;
 
-      --line: rgba(255, 255, 255, 0.085);
-      --line-strong: rgba(255, 255, 255, 0.15);
-      --line-subtle: rgba(255, 255, 255, 0.055);
+      --line: rgba(255, 255, 255, 0.09);
+      --line-strong: rgba(255, 255, 255, 0.16);
+      --line-subtle: rgba(255, 255, 255, 0.06);
 
-      --accent: #95b9f1;
+      --accent: #76b4fa;
       --accent-ink: #95b9f1;
-      --accent-tint: rgba(149, 185, 241, 0.13);
-      --accent-line: rgba(149, 185, 241, 0.42);
+      --accent-tint: rgba(118, 180, 250, 0.13);
+      --accent-line: rgba(118, 180, 250, 0.40);
 
       --ochre: #e2b66d;
       --ochre-ink: #e2b66d;
-      --ochre-tint: rgba(226, 182, 109, 0.12);
       --moss: #72b676;
-      --moss-tint: rgba(114, 182, 118, 0.12);
-      --brick: #df7a6e;
-      --brick-tint: rgba(223, 122, 110, 0.11);
-      --brick-line: rgba(223, 122, 110, 0.30);
+      --brick: #e48276;
 
-      --glass-fill: rgba(24, 24, 27, 0.96);
       --scrim: rgba(0, 0, 0, 0.56);
-
-      --shadow-composer: 0 2px 12px rgba(0, 0, 0, 0.36);
-      --shadow-composer-focus: 0 0 0 3px rgba(149, 185, 241, 0.14), 0 8px 28px rgba(0, 0, 0, 0.48);
+      --shadow-composer: 0 2px 14px rgba(0, 0, 0, 0.42);
+      --shadow-composer-focus: 0 0 0 3px rgba(118, 180, 250, 0.12), 0 10px 30px rgba(0, 0, 0, 0.54);
       --shadow-popover: 0 0 0 1px var(--line-strong), 0 16px 40px rgba(0, 0, 0, 0.58);
     }
 
@@ -130,8 +123,7 @@
       margin: 0;
       padding: 0;
       width: 100%;
-      height: 100%;
-      overflow: hidden;
+      overflow-x: hidden;
       background: var(--page);
       color: var(--ink);
       font-family: var(--font-sans);
@@ -149,9 +141,9 @@
     }
     .mono, code { font-family: var(--font-mono); font-weight: 400 !important; }
 
-    /* ── Prototype Evaluation Bar ── */
+    /* ── Quiet Prototype Inspect Strip ── */
     .proto-bar {
-      height: 32px;
+      height: 34px;
       background: var(--page);
       border-bottom: 1px solid var(--line-subtle);
       display: flex;
@@ -166,15 +158,19 @@
     .proto-left, .proto-right {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: 3px;
       min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
     }
+    .proto-left::-webkit-scrollbar, .proto-right::-webkit-scrollbar { display: none; }
     .proto-tag {
       font-family: var(--font-mono);
-      font-size: 10.5px;
+      font-size: 11px;
       color: var(--ink-4);
       white-space: nowrap;
       margin-right: 4px;
+      flex-shrink: 0;
     }
     .proto-sep {
       width: 1px;
@@ -184,22 +180,23 @@
       flex-shrink: 0;
     }
     .proto-btn {
-      height: 22px;
+      height: 23px;
       padding: 0 7px;
       border-radius: 5px;
       font-size: 11.5px;
       color: var(--ink-3);
       white-space: nowrap;
+      flex-shrink: 0;
       transition: background var(--dur-fast), color var(--dur-fast);
     }
     .proto-btn:hover { color: var(--ink); background: var(--hover); }
     .proto-btn.active { background: var(--inset); color: var(--ink); font-weight: 500; }
 
-    /* ── Stage Root (100% flex, zero viewport-height units) ── */
+    /* ── Fixed-Height Stage (780px, zero viewport-height units) ── */
     .stage-root {
       display: flex;
       flex-direction: column;
-      height: 100%;
+      height: 780px;
       width: 100%;
       overflow: hidden;
     }
@@ -234,16 +231,16 @@
       box-shadow: 0 20px 50px -16px rgba(17, 17, 19, 0.16);
     }
 
-    /* ── Left Sidebar with Touch-Visible Thread Delete Trigger ── */
+    /* ── Left Sidebar with Touch-Visible Delete Confirmation ── */
     .sidebar {
-      width: 232px;
+      width: 228px;
       flex-shrink: 0;
       background: var(--canvas);
       border-right: 1px solid var(--line-subtle);
       display: flex;
       flex-direction: column;
       min-height: 0;
-      z-index: 26;
+      z-index: 32;
     }
     .sidebar-head {
       height: 46px;
@@ -253,7 +250,11 @@
       justify-content: space-between;
       flex-shrink: 0;
     }
-    .brand-lockup { display: inline-flex; align-items: center; gap: 8px; }
+    .brand-lockup {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
     .brand-wordmark {
       font-family: var(--font-display);
       font-size: 15.5px;
@@ -266,12 +267,12 @@
       padding: 6px 8px 14px;
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 18px;
     }
-    .nav-group { display: flex; flex-direction: column; gap: 2px; }
+    .nav-group { display: flex; flex-direction: column; gap: 1px; }
     .nav-section-title {
-      padding: 0 10px 4px;
-      font-size: 11px;
+      padding: 0 10px 5px;
+      font-size: 11.5px;
       font-weight: 500;
       color: var(--ink-4);
     }
@@ -292,27 +293,27 @@
     .nav-item:hover { background: var(--hover); color: var(--ink); }
     .nav-item.active { background: var(--hover-2); color: var(--ink); font-weight: 500; }
     .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .nav-item svg { color: var(--ink-3); flex-shrink: 0; }
 
-    /* Thread Row with Touch-Visible Delete Button */
+    /* Thread Row with Safe 2-Step Delete Confirmation */
     .thread-row {
+      position: relative;
       display: flex;
       align-items: center;
-      gap: 4px;
       border-radius: var(--r-row);
-      padding: 0 4px 0 0;
+      min-height: 32px;
       transition: background var(--dur-fast);
     }
-    .thread-row:hover, .thread-row.active { background: var(--hover); }
+    .thread-row:hover { background: var(--hover); }
     .thread-row.active { background: var(--hover-2); }
     .thread-select-btn {
       flex: 1;
       min-width: 0;
-      height: 30px;
-      padding: 0 6px 0 10px;
+      height: 32px;
+      padding: 0 8px 0 10px;
       display: flex;
       align-items: center;
-      gap: 7px;
-      font-size: 12.5px;
+      font-size: 13px;
       color: var(--ink-2);
       text-align: left;
     }
@@ -320,38 +321,58 @@
     .thread-del-btn {
       width: 24px;
       height: 24px;
+      margin-right: 4px;
       border-radius: 5px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       color: var(--ink-4);
-      flex-shrink: 0;
       opacity: 0;
+      flex-shrink: 0;
       transition: opacity var(--dur-fast), background var(--dur-fast), color var(--dur-fast);
     }
     .thread-row:hover .thread-del-btn,
-    .thread-row:focus-within .thread-del-btn { opacity: 1; }
-    .thread-del-btn:hover { background: var(--brick-tint); color: var(--brick); }
-
-    /* ALWAYS visible on touch / mobile 390px (never hover-only!) */
-    @media (hover: none), (pointer: coarse) {
-      .thread-del-btn { opacity: 1; width: 28px; height: 28px; }
-    }
-    .viewport-host.frame-mobile .thread-del-btn,
-    .app-shell.is-mobile .thread-del-btn {
+    .thread-row:focus-within .thread-del-btn,
+    .thread-del-btn:focus-visible {
       opacity: 1;
-      width: 28px;
-      height: 28px;
-      color: var(--ink-3);
+    }
+    .thread-del-btn:hover { background: var(--hover-2); color: var(--brick); }
+
+    .thread-confirm-row {
+      padding: 6px 8px;
+      border-radius: var(--r-row);
+      background: var(--inset);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--ink-2);
+    }
+    .thread-confirm-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .mini-act {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 5px;
+      font-size: 11.5px;
+      font-weight: 500;
+    }
+    .mini-act-danger { background: var(--brick); color: #ffffff; }
+    .mini-act-ghost { color: var(--ink-3); }
+    .mini-act-ghost:hover { background: var(--hover-2); color: var(--ink); }
+
+    .sidebar-foot {
+      border-top: 1px solid var(--line-subtle);
+      padding: 8px;
+      flex-shrink: 0;
     }
 
-    .dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
-    .dot-moss { background: var(--moss); }
-    .dot-ochre { background: var(--ochre); }
-    .dot-accent { background: var(--accent); }
-    .dot-muted { background: var(--line-strong); }
-
-    /* ── Main Stage & Topbar ── */
+    /* ── Main Stage ── */
     .main-stage {
       flex: 1;
       min-width: 0;
@@ -363,8 +384,8 @@
       overflow: hidden;
     }
     .topbar {
-      height: 44px;
-      padding: 0 16px;
+      height: 46px;
+      padding: 0 18px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -372,7 +393,7 @@
       flex-shrink: 0;
       border-bottom: 1px solid var(--line-subtle);
       background: var(--page);
-      z-index: 12;
+      z-index: 15;
     }
     .topbar-left, .topbar-right {
       display: flex;
@@ -382,7 +403,6 @@
     }
     .topbar-left { flex: 1; }
     .topbar-right { flex-shrink: 0; }
-    .mobile-menu-btn { display: none; }
 
     .icon-btn {
       height: 28px;
@@ -400,8 +420,61 @@
     }
     .icon-btn:hover { background: var(--hover); color: var(--ink); }
     .icon-btn.active { background: var(--accent-tint); color: var(--accent-ink); }
+    .mobile-menu-btn { display: none; }
 
-    /* ── Workspace Body & Unified Single-Tier FolderWorkbench ── */
+    /* Topbar Model Switcher (clean, calm) */
+    .model-switch-anchor { position: relative; }
+    .model-switch-btn {
+      height: 28px;
+      padding: 0 9px;
+      border-radius: var(--r-control);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+      transition: background var(--dur-fast);
+    }
+    .model-switch-btn:hover { background: var(--hover); }
+    .model-switch-sub {
+      font-size: 12px;
+      font-weight: 400;
+      color: var(--ink-4);
+    }
+    .dropdown-menu {
+      position: absolute;
+      left: 0;
+      top: calc(100% + 6px);
+      width: 240px;
+      background: var(--surface);
+      border-radius: 10px;
+      box-shadow: var(--shadow-popover);
+      padding: 5px;
+      z-index: 40;
+      display: none;
+    }
+    .dropdown-menu.open { display: block; animation: fadeUp 120ms var(--ease-out); }
+    .dropdown-menu.align-right { left: auto; right: 0; }
+    .dropdown-menu.drop-up { top: auto; bottom: calc(100% + 6px); }
+    .drop-item {
+      width: 100%;
+      padding: 7px 9px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      font-size: 12.5px;
+      color: var(--ink);
+      transition: background var(--dur-fast);
+    }
+    .drop-item:hover { background: var(--hover); }
+    .drop-item.active { background: var(--accent-tint); color: var(--accent-ink); font-weight: 500; }
+    .drop-item-meta { font-size: 11.5px; color: var(--ink-4); }
+
+    /* ── Workspace Body & Single-Column Reading Flow ── */
     .workspace-body {
       flex: 1;
       min-height: 0;
@@ -418,157 +491,480 @@
       position: relative;
       overflow: hidden;
     }
-
-    .scroll-canvas {
+    .stream-scroll {
       flex: 1;
       min-height: 0;
       overflow-y: auto;
       position: relative;
     }
 
-    /* Frameless Editorial Conversation Stream */
-    .stream-wrap {
+    /* Unified 680px outer frame / 24px padding -> 632px inner reading measure */
+    .stream-container {
       width: 100%;
-      max-width: 660px;
+      max-width: 680px;
       margin: 0 auto;
-      padding: 24px 24px 36px;
+      padding: 26px 24px 36px;
       display: flex;
       flex-direction: column;
-      gap: 24px;
     }
-    .turn-user {
+
+    /* User Turn: compact quiet neutral pill (14px radius, 10px 15px, max 80%, zero shadow) */
+    .user-turn {
       align-self: flex-end;
-      max-width: 84%;
-      background: var(--inset);
+      max-width: 80%;
+      padding: 10px 15px;
       border-radius: 14px;
-      padding: 10px 14px;
-      font-size: 14px;
-      line-height: 1.6;
+      background: var(--inset);
+      color: var(--ink);
+      font-size: 14.5px;
+      line-height: 1.62;
+    }
+    .turn-block + .turn-block { margin-top: 34px; }
+
+    /* Silan Turn: completely borderless editorial prose (15px / 26px), 20px after user */
+    .silan-turn {
+      margin-top: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
       color: var(--ink);
     }
-    .turn-assistant {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
+    .prose {
+      font-size: 15px;
+      line-height: 26px;
+      color: var(--ink);
     }
-    .turn-head {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      font-size: 12.5px;
-      color: var(--ink-4);
-    }
-    .turn-speaker { font-weight: 500; color: var(--ink); }
+    .prose p { margin: 0 0 12px; }
+    .prose p:last-child { margin-bottom: 0; }
+    .prose ul { margin: 0 0 12px; padding-left: 18px; }
+    .prose li { margin: 4px 0; }
+    .prose strong { font-weight: 550; }
 
-    /* ThinkingState + ToolChips (distinguishing 已请求 vs 已完成) */
-    .thinking-fold {
-      border-left: 1.5px solid var(--line-strong);
-      padding-left: 10px;
+    /* Refined 2px × 15px Vertical Cobalt-Tinted Breathing Caret (NOT clunky block) */
+    .stream-caret {
+      display: inline-block;
+      width: 2px;
+      height: 15px;
+      margin-left: 2px;
+      border-radius: 1px;
+      background: var(--accent);
+      vertical-align: -2px;
+      animation: caretBreathe 1.05s ease-in-out infinite;
+    }
+    @keyframes caretBreathe {
+      0%, 100% { opacity: 0.92; }
+      50% { opacity: 0.22; }
+    }
+
+    .waiting-line {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--ink-3);
+      min-height: 24px;
+    }
+    .waiting-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      animation: caretBreathe 1.2s ease-in-out infinite;
+    }
+
+    /* Margin-Note ThinkingState: 1px left hairline + 12px left padding (NO boxed gray card!) */
+    .thinking-margin {
+      border-left: 1px solid var(--line-strong);
+      padding-left: 12px;
       display: flex;
       flex-direction: column;
       gap: 6px;
     }
-    .thinking-toggle {
+    .thinking-head {
       display: inline-flex;
       align-items: center;
       gap: 6px;
       font-size: 12px;
       color: var(--ink-3);
       align-self: flex-start;
+      padding: 1px 0;
     }
-    .thinking-toggle:hover { color: var(--ink); }
+    .thinking-head:hover { color: var(--ink); }
     .thinking-body {
-      padding: 8px 10px;
-      border-radius: var(--r-row);
-      background: var(--canvas);
-      border: 1px solid var(--line-subtle);
-      font-size: 12px;
-      color: var(--ink-2);
-      line-height: 1.56;
+      font-size: 13px;
+      line-height: 21px;
+      color: var(--ink-3);
       white-space: pre-line;
     }
+    .thinking-body.collapsed { display: none; }
 
+    /* Lightweight Inline-Flex ToolChips (26-28px height, 6px radius, 5px status dot) */
     .tool-chips {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 6px;
-      flex-wrap: wrap;
     }
     .tool-chip {
-      height: 24px;
-      padding: 0 8px;
+      height: 27px;
+      padding: 0 9px;
       border-radius: 6px;
       border: 1px solid var(--line);
-      background: var(--canvas);
-      font-size: 11.5px;
-      color: var(--ink-2);
+      background: transparent;
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      transition: border-color var(--dur-fast), background var(--dur-fast);
+      font-size: 12.5px;
+      color: var(--ink-2);
+      white-space: nowrap;
+      transition: background var(--dur-fast), border-color var(--dur-fast);
     }
-    .tool-chip:hover { border-color: var(--line-strong); background: var(--hover); }
-    .tool-chip.requested { border-style: dashed; color: var(--ink-3); }
-    .tool-chip-detail {
-      padding: 7px 10px;
-      border-radius: 7px;
-      background: var(--canvas);
-      border: 1px solid var(--line-subtle);
+    .tool-chip:hover { background: var(--hover); border-color: var(--line-strong); }
+    .chip-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .chip-dot.done { background: var(--moss); }
+    .chip-dot.requested { background: var(--accent); }
+    .chip-state {
       font-size: 11.5px;
-      color: var(--ink-3);
-      line-height: 1.5;
+      color: var(--ink-4);
     }
 
-    /* Empty-Reply Notice + Interactive Retry Button */
-    .empty-reply-box {
-      padding: 11px 13px;
-      border-radius: 10px;
+    /* Editorial Code Block (10px radius, hairline border, 34px header, 13px/21px code) */
+    .code-block {
       border: 1px solid var(--line);
-      background: var(--canvas);
+      border-radius: var(--r-code);
+      background: var(--code-bg);
+      overflow: hidden;
+      margin: 2px 0;
+    }
+    .code-head {
+      height: 34px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .code-lang {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-3);
+      text-transform: none; /* No forced uppercase */
+    }
+    .code-copy-btn {
+      width: 54px; /* Fixed width prevents jitter between 复制 / 已复制 */
+      height: 24px;
+      border-radius: 5px;
+      font-size: 12px;
+      color: var(--ink-3);
+      text-align: center;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .code-copy-btn:hover { background: var(--hover-2); color: var(--ink); }
+    .code-copy-btn.copied { color: var(--moss); }
+    .code-pre {
+      margin: 0;
+      padding: 12px 14px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 21px;
+      color: var(--ink);
+    }
+
+    /* Quiet TurnChrome Footer (记忆引用 2 left · hover/focus/latest 复制 / 沉淀 ▾ right) */
+    .turn-chrome {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      flex-wrap: wrap;
+      min-height: 26px;
+      padding-top: 2px;
+      position: relative;
     }
-    .empty-reply-text {
+    .turn-chrome-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .cite-link {
+      font-size: 12px;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 4px;
+      margin-left: -4px;
+      border-radius: 5px;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .cite-link:hover { background: var(--hover); color: var(--accent-ink); }
+
+    .turn-chrome-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      position: relative;
+      opacity: 0;
+      transition: opacity var(--dur-fast);
+    }
+    .silan-turn:hover .turn-chrome-right,
+    .silan-turn:focus-within .turn-chrome-right,
+    .silan-turn.is-latest .turn-chrome-right {
+      opacity: 1;
+    }
+    .chrome-btn {
+      height: 25px;
+      padding: 0 7px;
+      border-radius: 5px;
+      font-size: 12px;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .chrome-btn:hover { background: var(--hover); color: var(--ink); }
+
+    /* Honest Empty-Reply Notice + Retry (NO save actions!) */
+    .empty-reply-notice {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 13px;
+      border-left: 2px solid var(--line-strong);
+      background: var(--canvas);
       font-size: 13px;
       color: var(--ink-2);
-      line-height: 1.5;
     }
 
-    .turn-prose {
-      font-size: 14.4px;
-      line-height: 1.74;
-      color: var(--ink);
+    .stopped-note {
+      font-size: 12px;
+      color: var(--ink-4);
+    }
+
+    /* ── SelectionActions Floating Bar ── */
+    .selection-bar {
+      position: absolute;
+      left: 50%;
+      top: 16px;
+      transform: translateX(-50%);
+      background: var(--surface);
+      border-radius: 9px;
+      box-shadow: var(--shadow-popover);
+      padding: 4px;
+      display: none;
+      align-items: center;
+      gap: 2px;
+      z-index: 38;
+      animation: fadeUp 120ms var(--ease-out);
+    }
+    .selection-bar.open { display: inline-flex; }
+    .sel-btn {
+      height: 27px;
+      padding: 0 9px;
+      border-radius: 6px;
+      font-size: 12px;
+      color: var(--ink-2);
+      white-space: nowrap;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .sel-btn:hover { background: var(--hover); color: var(--ink); }
+
+    /* ── Sculpted PromptBar (ONLY elevated surface on screen, NO ComposerChin box) ── */
+    .chat-dock {
+      flex-shrink: 0;
+      padding: 6px 24px 18px;
+      background: linear-gradient(to top, var(--page) 86%, transparent);
+    }
+    .chat-dock-inner {
+      max-width: 632px;
+      margin: 0 auto;
+      position: relative;
+    }
+    .composer-box {
+      background: var(--composer);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-composer);
+      box-shadow: var(--shadow-composer);
+      padding: 13px 15px 10px;
       display: flex;
       flex-direction: column;
-      gap: 9px;
-      user-select: text;
+      gap: 8px;
+      transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease;
     }
-    .turn-prose p { margin: 0; }
-    .selectable-highlight {
+    .composer-box:focus-within {
+      border-color: var(--accent-line);
+      box-shadow: var(--shadow-composer-focus);
+    }
+    .composer-quote {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-left: 9px;
+      border-left: 2px solid var(--accent);
+      font-size: 12px;
+      color: var(--ink-3);
+    }
+    .composer-textarea {
+      width: 100%;
+      min-height: 40px;
+      max-height: 124px;
+      resize: none;
+      border: 0;
+      background: transparent;
+      font-size: 14.5px;
+      line-height: 1.56;
+      color: var(--ink);
+      outline: none;
+    }
+    .composer-textarea::placeholder { color: var(--ink-4); }
+    .composer-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .composer-left, .composer-right {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .composer-left { margin-left: -4px; }
+    .tool-btn {
+      height: 26px;
+      min-width: 26px;
+      padding: 0 6px;
+      border-radius: var(--r-control);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      font-size: 12px;
+      color: var(--ink-3);
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .tool-btn:hover, .tool-btn.active { background: var(--hover); color: var(--ink); }
+
+    /* Progressive-Disclosure Per-Turn Thinking Pill (26px tall, 6px radius, 0 placeholder when non-reasoning!) */
+    .thinking-pill-anchor { position: relative; }
+    .thinking-pill {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .thinking-pill:hover { background: var(--hover); color: var(--ink); }
+    .thinking-pill.custom {
       background: var(--accent-tint);
-      border-radius: 3px;
-      padding: 1px 2px;
+      color: var(--accent-ink);
+      font-weight: 500;
+    }
+    .thinking-turn-tag {
+      font-size: 11px;
+      opacity: 0.82;
     }
 
-    .stream-cursor {
-      display: inline-block;
-      width: 6px;
-      height: 14px;
-      border-radius: 2px;
-      background: var(--accent);
-      vertical-align: -2px;
-      margin-left: 3px;
-      animation: blinkCursor 900ms ease-in-out infinite;
+    .send-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--inset);
+      color: var(--ink-4);
+      transition: background var(--dur-fast), color var(--dur-fast);
+      flex-shrink: 0;
+      margin-left: 4px;
     }
-    @keyframes blinkCursor {
-      0%, 100% { opacity: 0.9; }
-      50% { opacity: 0.2; }
-    }
+    .send-btn.ready { background: var(--ink); color: var(--page); }
+    .send-btn.stopping { background: var(--ink); color: var(--page); }
 
-    /* Shared Buttons */
+    /* ── On-Demand Right FolderWorkbench Drawer (CLOSED by default, Unified Single-Tier Tabs) ── */
+    .drawer-scrim {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: var(--scrim);
+      z-index: 24;
+    }
+    .folder-drawer {
+      width: 360px;
+      flex-shrink: 0;
+      background: var(--canvas);
+      border-left: 1px solid var(--line-subtle);
+      display: none;
+      flex-direction: column;
+      min-height: 0;
+      z-index: 28;
+    }
+    .folder-drawer.open { display: flex; }
+    .drawer-head {
+      height: 46px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .drawer-title { font-size: 13px; font-weight: 500; color: var(--ink); }
+    .drawer-tabs {
+      padding: 6px 12px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      gap: 4px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex-shrink: 0;
+    }
+    .drawer-tabs::-webkit-scrollbar { display: none; }
+    .drawer-tab {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: var(--r-control);
+      font-size: 12px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .drawer-tab:hover { background: var(--hover); color: var(--ink); }
+    .drawer-tab.active { background: var(--hover-2); color: var(--ink); font-weight: 500; }
+    .drawer-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px 16px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .drawer-row {
+      padding: 11px 0;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .drawer-row:last-child { border-bottom: 0; }
+    .drawer-row-title { font-size: 13px; font-weight: 500; color: var(--ink); }
+    .drawer-row-desc { font-size: 12.5px; color: var(--ink-2); line-height: 1.54; }
+    .drawer-row-meta { font-size: 11.5px; color: var(--ink-4); }
+
     .btn {
       height: 27px;
       padding: 0 10px;
@@ -580,330 +976,14 @@
       justify-content: center;
       gap: 5px;
       white-space: nowrap;
-      transition: background var(--dur-fast), border-color var(--dur-fast), opacity var(--dur-fast), color var(--dur-fast);
     }
-    .btn-primary { background: var(--ink); color: var(--page); }
-    .btn-primary:hover { opacity: 0.88; }
     .btn-outline { background: var(--surface); border: 1px solid var(--line-strong); color: var(--ink); }
     .btn-outline:hover { background: var(--hover); }
-    .btn-ghost { color: var(--ink-3); font-weight: 450; }
-    .btn-ghost:hover { background: var(--hover); color: var(--ink); }
-    .btn-danger { background: var(--brick); color: #ffffff; }
-
-    /* ── SelectionActions Floating Light Action Bar ── */
-    .selection-bar {
-      position: absolute;
-      display: none;
-      align-items: center;
-      gap: 2px;
-      padding: 4px;
-      border-radius: 9px;
-      background: var(--glass-fill);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-      box-shadow: var(--shadow-popover);
-      z-index: 48;
-      max-width: calc(100% - 20px);
-      animation: popIn 130ms var(--ease-out);
-    }
-    .selection-bar.open { display: inline-flex; flex-wrap: nowrap; }
-    .sel-btn {
-      height: 27px;
-      padding: 0 9px;
-      border-radius: 6px;
-      font-size: 12px;
-      color: var(--ink);
-      white-space: nowrap;
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      transition: background var(--dur-fast), color var(--dur-fast);
-    }
-    .sel-btn:hover { background: var(--hover-2); }
-    .sel-btn.primary { color: var(--accent-ink); font-weight: 500; }
-    .sel-sep { width: 1px; height: 14px; background: var(--line); margin: 0 1px; flex-shrink: 0; }
-
-    /* ── Bottom PromptBar with Stop Button + Progressive Thinking-Depth Micro-Badge ── */
-    .chat-dock {
-      flex-shrink: 0;
-      padding: 6px 24px 15px;
-      background: linear-gradient(to top, var(--page) 88%, transparent);
-    }
-    .chat-dock-inner { max-width: 660px; margin: 0 auto; position: relative; }
-
-    .quote-chip-bar {
-      margin: 0 10px -1px;
-      padding: 7px 11px;
-      border: 1px solid var(--line);
-      border-bottom: 0;
-      border-radius: 10px 10px 0 0;
-      background: var(--canvas);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 12px;
-      color: var(--ink-2);
-    }
-
-    .composer-box {
-      background: var(--composer);
-      border: 1px solid var(--line-strong);
-      border-radius: var(--r-composer);
-      box-shadow: var(--shadow-composer);
-      padding: 12px 14px 9px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      transition: border-color var(--dur-base), box-shadow var(--dur-base);
-    }
-    .composer-box:focus-within {
-      border-color: var(--accent-line);
-      box-shadow: var(--shadow-composer-focus);
-    }
-    .composer-textarea {
-      width: 100%;
-      min-height: 40px;
-      max-height: 120px;
-      resize: none;
-      border: 0;
-      background: transparent;
-      font-size: 14px;
-      line-height: 1.56;
-      color: var(--ink);
-      outline: none;
-    }
-    .composer-textarea::placeholder { color: var(--ink-4); }
-
-    .composer-toolbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .composer-tools-left, .composer-tools-right {
-      display: flex;
-      align-items: center;
-      gap: 5px;
-      min-width: 0;
-    }
-
-    .model-switch-btn {
-      height: 26px;
-      padding: 0 8px;
-      border-radius: var(--r-control);
-      font-size: 12px;
-      color: var(--ink-2);
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      transition: background var(--dur-fast), color var(--dur-fast);
-    }
-    .model-switch-btn:hover { background: var(--hover); color: var(--ink); }
-
-    /* Progressive-Disclosure Per-Turn Thinking Depth Micro-Badge */
-    .thinking-micro-btn {
-      height: 24px;
-      padding: 0 8px;
-      border-radius: 999px;
-      border: 1px solid var(--accent-line);
-      background: var(--accent-tint);
-      color: var(--accent-ink);
-      font-size: 11.5px;
-      font-weight: 500;
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      white-space: nowrap;
-      transition: opacity var(--dur-fast), background var(--dur-fast);
-    }
-    .thinking-micro-btn:hover { opacity: 0.9; }
-
-    .thinking-popover {
-      position: absolute;
-      left: 0;
-      bottom: calc(100% + 8px);
-      width: min(268px, 100%);
-      background: var(--glass-fill);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-      border-radius: var(--r-popover);
-      box-shadow: var(--shadow-popover);
-      padding: 6px;
-      z-index: 46;
-      display: none;
-    }
-    .thinking-popover.open { display: block; animation: popIn 130ms var(--ease-out); }
-    .think-opt {
-      width: 100%;
-      padding: 7px 9px;
-      border-radius: 6px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      text-align: left;
-      font-size: 12.5px;
-      color: var(--ink-2);
-    }
-    .think-opt:hover { background: var(--hover); color: var(--ink); }
-    .think-opt.active { background: var(--accent-tint); color: var(--accent-ink); font-weight: 500; }
-
-    .send-btn, .stop-btn {
-      width: 28px;
-      height: 28px;
-      border-radius: 50%;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-      transition: background var(--dur-fast), transform var(--dur-fast);
-    }
-    .send-btn { background: var(--ink); color: var(--page); }
-    .send-btn:active, .stop-btn:active { transform: scale(0.94); }
-    .stop-btn {
-      background: var(--ink);
-      color: var(--page);
-      width: auto;
-      padding: 0 10px 0 8px;
-      border-radius: 999px;
-      gap: 5px;
-      font-size: 12px;
-      font-weight: 500;
-    }
-    .stop-square {
-      width: 8px;
-      height: 8px;
-      border-radius: 2px;
-      background: currentColor;
-      display: inline-block;
-    }
-
-    /* ── Unified Single-Tier Right FolderWorkbench (Zero Dual-Tier Sub-Tab Bar) ── */
-    .drawer-scrim {
-      display: none;
-      position: absolute;
-      inset: 0;
-      background: var(--scrim);
-      z-index: 24;
-    }
-
-    .folder-drawer {
-      width: 356px;
-      flex-shrink: 0;
-      background: var(--canvas);
-      border-left: 1px solid var(--line-subtle);
-      display: none;
-      flex-direction: column;
-      min-height: 0;
-      z-index: 28;
-    }
-    .folder-drawer.open { display: flex; }
-
-    .drawer-head {
-      height: 44px;
-      padding: 0 12px 0 14px;
-      border-bottom: 1px solid var(--line-subtle);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      flex-shrink: 0;
-    }
-    .drawer-title {
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--ink);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    /* Single-Tier Unified Tab Strip: 动态笔记 / 本地目录 / 承诺 / 协作者 / 执行 */
-    .workbench-tabs {
-      padding: 7px 10px;
-      border-bottom: 1px solid var(--line-subtle);
-      display: flex;
-      align-items: center;
-      gap: 3px;
-      overflow-x: auto;
-      scrollbar-width: none;
-      flex-shrink: 0;
-    }
-    .workbench-tabs::-webkit-scrollbar { display: none; }
-    .wb-tab {
-      height: 26px;
-      padding: 0 9px;
-      border-radius: var(--r-control);
-      font-size: 12px;
-      color: var(--ink-3);
-      white-space: nowrap;
-      flex-shrink: 0;
-      transition: background var(--dur-fast), color var(--dur-fast);
-    }
-    .wb-tab:hover { background: var(--hover); color: var(--ink); }
-    .wb-tab.active { background: var(--hover-2); color: var(--ink); font-weight: 500; }
-
-    .drawer-body {
-      flex: 1;
-      min-height: 0;
-      overflow-y: auto;
-      padding: 12px 14px 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .note-block {
-      padding: 9px 11px;
-      border-radius: var(--r-row);
-      border: 1px solid var(--line);
-      background: var(--surface);
-      font-size: 12.8px;
-      line-height: 1.66;
-      color: var(--ink);
-      user-select: text;
-    }
-    .note-block.fresh {
-      border-color: var(--accent-line);
-      background: var(--accent-tint);
-    }
-    .drawer-row {
-      padding: 10px 2px;
-      border-bottom: 1px solid var(--line-subtle);
-      display: flex;
-      flex-direction: column;
-      gap: 3px;
-    }
-    .drawer-row:last-child { border-bottom: 0; }
-
-    /* ── Delete Thread Confirmation Modal ── */
-    .confirm-backdrop {
-      position: absolute;
-      inset: 0;
-      background: rgba(14, 14, 15, 0.42);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-      z-index: 60;
-    }
-    .confirm-backdrop.open { display: flex; }
-    .confirm-card {
-      width: min(380px, 100%);
-      background: var(--surface);
-      border: 1px solid var(--line-strong);
-      border-radius: 14px;
-      padding: 18px 20px;
-      box-shadow: var(--shadow-popover);
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
 
     .toast {
       position: fixed;
       left: 50%;
-      bottom: 20px;
+      bottom: 18px;
       transform: translateX(-50%) translateY(8px);
       background: var(--ink);
       color: var(--page);
@@ -912,40 +992,47 @@
       font-size: 12.5px;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 160ms ease, transform 160ms ease;
-      z-index: 90;
+      transition: opacity 150ms ease, transform 150ms ease;
+      z-index: 95;
       max-width: min(440px, calc(100% - 24px));
       text-align: center;
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-    @keyframes popIn {
-      from { opacity: 0; transform: translateY(4px) scale(0.98); }
-      to { opacity: 1; transform: translateY(0) scale(1); }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(3px); }
+      to { opacity: 1; transform: translateY(0); }
     }
 
-    /* ── Responsive: 728px Inline & 390px Mobile ── */
-    @media (max-width: 980px) {
+    /* ── Responsive: 728px Inline & 390px Mobile + Touch Controls ── */
+    @media (hover: none), (max-width: 640px) {
+      .thread-del-btn { opacity: 1; }
+      .turn-chrome-right { opacity: 1; }
+    }
+    @media (max-width: 960px) {
       .folder-drawer.open {
         position: absolute;
         top: 0;
         right: 0;
         bottom: 0;
-        width: min(344px, 88%);
+        width: min(352px, 90%);
         box-shadow: -12px 0 32px rgba(17, 17, 19, 0.14);
       }
       .app-shell.drawer-is-open .drawer-scrim { display: block; }
     }
-
     @media (max-width: 780px) {
       .proto-tag { display: none; }
       .sidebar { width: 196px; }
-      .stream-wrap { padding: 18px 16px 28px; }
-      .chat-dock { padding: 6px 14px 12px; }
+      .stream-container { padding: 20px 18px 28px; }
+      .chat-dock { padding: 6px 16px 14px; }
     }
 
     .viewport-host.frame-mobile .mobile-menu-btn,
     .app-shell.is-mobile .mobile-menu-btn { display: inline-flex; }
+    .viewport-host.frame-mobile .thread-del-btn,
+    .app-shell.is-mobile .thread-del-btn { opacity: 1; }
+    .viewport-host.frame-mobile .turn-chrome-right,
+    .app-shell.is-mobile .turn-chrome-right { opacity: 1; }
 
     .viewport-host.frame-mobile .sidebar,
     .app-shell.is-mobile .sidebar {
@@ -953,16 +1040,20 @@
       top: 0;
       left: 0;
       bottom: 0;
-      width: 256px;
-      z-index: 32;
+      width: 248px;
+      z-index: 36;
       transform: translateX(-100%);
-      transition: transform 200ms var(--ease-out);
+      transition: transform 190ms var(--ease-out);
+      box-shadow: none;
     }
     .viewport-host.frame-mobile .sidebar.mobile-open,
     .app-shell.is-mobile .sidebar.mobile-open {
+      z-index: 36;
       transform: translateX(0);
       box-shadow: 12px 0 36px rgba(17, 17, 19, 0.18);
     }
+    .viewport-host.frame-mobile .app-shell.mobile-scrim-on .drawer-scrim,
+    .app-shell.is-mobile.mobile-scrim-on .drawer-scrim { display: block; }
     .viewport-host.frame-mobile .folder-drawer.open,
     .app-shell.is-mobile .folder-drawer.open {
       position: absolute;
@@ -970,13 +1061,12 @@
       width: 100%;
       border-left: 0;
     }
-    .viewport-host.frame-mobile .app-shell.mobile-scrim-on .drawer-scrim,
-    .app-shell.is-mobile.mobile-scrim-on .drawer-scrim { display: block; }
-
-    .viewport-host.frame-mobile .stream-wrap,
-    .app-shell.is-mobile .stream-wrap { padding: 14px 14px 24px; }
+    .viewport-host.frame-mobile .stream-container,
+    .app-shell.is-mobile .stream-container { padding: 18px 14px 26px; }
     .viewport-host.frame-mobile .chat-dock,
-    .app-shell.is-mobile .chat-dock { padding: 6px 10px 10px; }
+    .app-shell.is-mobile .chat-dock { padding: 6px 12px 12px; }
+    .viewport-host.frame-mobile .user-turn,
+    .app-shell.is-mobile .user-turn { max-width: 88%; }
 
     @media (max-width: 560px) {
       .hide-on-small { display: none !important; }
@@ -986,20 +1076,20 @@
 </head>
 <body>
   <div class="stage-root">
-    <!-- Quiet Prototype Bar -->
-    <header class="proto-bar" aria-label="原型检视工具栏">
+    <!-- Prototype Inspect Strip -->
+    <header class="proto-bar" aria-label="原型检视栏">
       <div class="proto-left">
-        <span class="proto-tag">CONVERSATION · v0.4</span>
-        <button type="button" class="proto-btn" id="protoStreamToggleBtn">演示流式生成</button>
-        <button type="button" class="proto-btn" id="protoSelectionDemoBtn">演示选区浮条</button>
-        <button type="button" class="proto-btn hide-on-small" id="protoModelToggleBtn">模型：支持思考</button>
+        <span class="proto-tag">STREAM · v0.4</span>
+        <button type="button" class="proto-btn" id="demoStreamBtn" data-proto-act="stream">演示流式输出</button>
+        <button type="button" class="proto-btn" id="demoEmptyBtn" data-proto-act="empty-reply">空回复演示</button>
+        <button type="button" class="proto-btn" id="demoSelectionBtn" data-proto-act="selection">选区浮条</button>
       </div>
       <div class="proto-right">
         <button type="button" class="proto-btn active hide-on-small" data-vp="desktop">1280</button>
         <button type="button" class="proto-btn hide-on-small" data-vp="mobile">390</button>
         <span class="proto-sep hide-on-small"></span>
-        <button type="button" class="proto-btn active" data-theme="light" data-theme-quick="light">浅色</button>
-        <button type="button" class="proto-btn" data-theme="dark" data-theme-quick="dark">深色</button>
+        <button type="button" class="proto-btn active" data-theme="light">浅色</button>
+        <button type="button" class="proto-btn" data-theme="dark">深色</button>
       </div>
     </header>
 
@@ -1007,8 +1097,8 @@
       <div id="appShell" class="app-shell">
         <div id="drawerScrim" class="drawer-scrim"></div>
 
-        <!-- Left Navigation Sidebar with Recent Threads & Touch-Visible Delete Trigger -->
-        <aside id="sidebar" class="sidebar" aria-label="主导航与对话列表">
+        <!-- Left Sidebar -->
+        <aside id="sidebar" class="sidebar" aria-label="对话导航">
           <div class="sidebar-head">
             <div class="brand-lockup">
               <svg width="20" height="20" viewBox="0 0 1024 1024" aria-hidden="true">
@@ -1026,96 +1116,114 @@
               </svg>
               <span class="brand-wordmark">Silan</span>
             </div>
+            <button type="button" class="icon-btn" data-new-thread="1" title="新建对话" aria-label="新建对话">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
           </div>
 
           <div class="sidebar-scroll">
             <div class="nav-group">
-              <div class="nav-section-title">当前空间 · 公众号长期运营</div>
-              <div id="sidebarThreads"></div>
+              <div class="nav-section-title">空间 · 秋季读写计划</div>
+              <div id="threadList"></div>
             </div>
+          </div>
 
-            <div class="nav-group">
-              <div class="nav-section-title">其他空间</div>
-              <button type="button" class="nav-item" data-toast-hint="已切换预览上下文至「街角花店日常」">
-                <span class="nav-label">街角花店日常</span>
-              </button>
-              <button type="button" class="nav-item" data-toast-hint="已切换预览上下文至「Silan 应用项目」">
-                <span class="nav-label">Silan 应用项目</span>
-              </button>
-            </div>
+          <div class="sidebar-foot">
+            <button type="button" class="nav-item" data-toast-msg="可在设置中声明模型能力，在此按轮次切换思考深度">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+              <span class="nav-label">设置</span>
+            </button>
           </div>
         </aside>
 
-        <!-- Main Conversation Stage + Unified Single-Tier FolderWorkbench -->
+        <!-- Main Conversation Stage (Single-Column by Default) -->
         <main class="main-stage">
-          <div class="topbar">
+          <header class="topbar">
             <div class="topbar-left">
               <button type="button" class="icon-btn mobile-menu-btn" id="mobileMenuBtn" aria-label="展开导航">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h12"/></svg>
               </button>
-              <span id="activeThreadTitle" style="font-size:13.5px;font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">第 42 期导语重写与中段衔接</span>
+
+              <!-- Topbar Model Switcher (switches reasoning vs non-reasoning -> controls PromptBar thinking pill!) -->
+              <div class="model-switch-anchor">
+                <button type="button" class="model-switch-btn" id="modelSwitchBtn" aria-expanded="false">
+                  <span id="modelSwitchLabel">GPT-5.4</span>
+                  <span class="model-switch-sub" id="modelSwitchMeta">支持思考</span>
+                  <span style="color:var(--ink-4);font-size:11px;">▾</span>
+                </button>
+                <div id="modelMenu" class="dropdown-menu" role="menu"></div>
+              </div>
             </div>
+
             <div class="topbar-right">
-              <button type="button" class="icon-btn" id="toggleWorkbenchBtn" aria-label="切换右侧工作面">
+              <button type="button" class="icon-btn" id="toggleDrawerBtn" title="展开右侧工作面">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/></svg>
                 <span>工作面</span>
               </button>
             </div>
-          </div>
+          </header>
 
           <div class="workspace-body">
-            <div class="main-column" id="mainColumn">
-              <div id="scrollCanvas" class="scroll-canvas">
-                <div id="streamWrap" class="stream-wrap"></div>
+            <div class="main-column">
+              <!-- SelectionActions Floating Bar (reuses exact same save/cite/memorize actions) -->
+              <div id="selectionBar" class="selection-bar" role="toolbar" aria-label="选区操作">
+                <button type="button" class="sel-btn" data-sel-act="copy">复制</button>
+                <button type="button" class="sel-btn" data-sel-act="quote">引用到输入</button>
+                <button type="button" class="sel-btn" data-sel-act="note">沉淀至笔记</button>
+                <button type="button" class="sel-btn" data-sel-act="memory">存为记忆</button>
               </div>
 
-              <!-- SelectionActions Floating Light Action Bar -->
-              <div id="selectionBar" class="selection-bar" role="toolbar" aria-label="选中文本快捷操作">
-                <button type="button" class="sel-btn primary" id="selToNoteBtn">沉淀到动态笔记</button>
-                <span class="sel-sep" aria-hidden="true"></span>
-                <button type="button" class="sel-btn" id="selQuoteReplyBtn">引用回复</button>
-                <span class="sel-sep" aria-hidden="true"></span>
-                <button type="button" class="sel-btn" id="selToMemoryBtn">记入记忆</button>
+              <!-- Reading Stream -->
+              <div class="stream-scroll" id="streamScroll">
+                <div class="stream-container" id="streamContainer"></div>
               </div>
 
-              <!-- Bottom PromptBar -->
+              <!-- Sculpted PromptBar (ONLY elevated surface on screen) -->
               <div class="chat-dock">
                 <div class="chat-dock-inner">
-                  <!-- Per-Turn Thinking Depth Popover (only when reasoning model is active) -->
-                  <div id="thinkingMenuPopover" class="thinking-popover" role="menu" aria-label="单轮思考深度"></div>
-
-                  <div id="quoteChipSlot"></div>
-
                   <div class="composer-box">
-                    <textarea id="composerTextarea" class="composer-textarea" rows="2" placeholder="继续追问、润色段落，或选中上方正文体验快捷操作条…"></textarea>
+                    <div id="composerQuoteSlot"></div>
+                    <textarea id="composerInput" class="composer-textarea" rows="2" placeholder="继续对话，或输入 @ 引用笔记与协作者…"></textarea>
                     <div class="composer-toolbar">
-                      <div class="composer-tools-left" id="composerToolsLeft"></div>
-                      <div class="composer-tools-right" id="composerActionSlot"></div>
+                      <div class="composer-left">
+                        <button type="button" class="tool-btn" data-toast-msg="可添加本地文档、图片或语音备忘" aria-label="添加附件">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                        </button>
+                        <button type="button" class="tool-btn" data-toast-msg="输入 @ 引用空间笔记、文件或协作者" aria-label="引用">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M15.2 12v1.2a2.3 2.3 0 0 0 4.6 0V12a7.8 7.8 0 1 0-3.1 6.2"/></svg>
+                        </button>
+                        <button type="button" class="tool-btn" data-toast-msg="输入 / 调用已沉淀的个人流程" aria-label="流程">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M15 5L9 19"/></svg>
+                        </button>
+                        <button type="button" class="tool-btn" data-toast-msg="当前由 Silan 主记忆回应，可切换至 1v1 协作者">
+                          <span>Silan ▾</span>
+                        </button>
+                      </div>
+
+                      <div class="composer-right">
+                        <!-- Progressive-disclosure thinking pill: 0 placeholder when non-reasoning model selected -->
+                        <div id="thinkingPillMount" class="thinking-pill-anchor"></div>
+                        <button type="button" class="send-btn" id="sendOrStopBtn" aria-label="发送"></button>
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
             </div>
 
-            <!-- Unified Single-Tier FolderWorkbench (Eliminates Dual-Tier DocumentSurface Bar) -->
+            <!-- Right FolderWorkbench Drawer (CLOSED by default, Unified Single-Tier Tabs) -->
             <aside id="folderDrawer" class="folder-drawer" aria-label="右侧工作面">
               <div class="drawer-head">
-                <div class="drawer-title">工作面 · 公众号长期运营</div>
-                <button type="button" class="icon-btn" id="closeWorkbenchBtn" aria-label="收起工作面">
+                <div class="drawer-title">工作面 · 秋季读写计划</div>
+                <button type="button" class="icon-btn" id="closeDrawerBtn" aria-label="收起工作面">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
                 </button>
               </div>
-              <!-- Single Unified Tab Strip -->
-              <div id="workbenchTabs" class="workbench-tabs" role="tablist" aria-label="工作面单层标签"></div>
+              <div id="drawerTabs" class="drawer-tabs" role="tablist"></div>
               <div id="drawerBody" class="drawer-body"></div>
             </aside>
           </div>
         </main>
-
-        <!-- Sidebar Thread Delete Confirmation Modal -->
-        <div id="deleteConfirmBackdrop" class="confirm-backdrop" role="dialog" aria-modal="true" aria-labelledby="deleteConfirmTitle">
-          <div id="deleteConfirmCard" class="confirm-card"></div>
-        </div>
       </div>
     </div>
   </div>
@@ -1126,679 +1234,932 @@
     (function () {
       "use strict";
 
-      const THINKING_LEVELS = [
-        { id: "off", label: "关闭", desc: "直接输出，不展开思考" },
-        { id: "light", label: "轻度", desc: "简要梳理要点，快速回复" },
-        { id: "standard", label: "标准", desc: "按需思考（跟随全局默认）" },
-        { id: "deep", label: "深度", desc: "多步推演与交叉核对" },
-        { id: "max", label: "极深", desc: "充分展开长链路推演" }
-      ];
-
       const MODELS = [
-        { id: "claude-sonnet-4.6", name: "Claude Sonnet 4.6", supportsThinking: true },
-        { id: "gpt-4.1-mini", name: "GPT-4.1 mini", supportsThinking: false }
+        { id: "gpt-5.4", name: "GPT-5.4", supportsThinking: true, levels: ["low", "medium", "high", "xhigh"] },
+        { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", supportsThinking: true, levels: ["low", "medium", "high"] },
+        { id: "gpt-4.1", name: "GPT-4.1", supportsThinking: false, levels: [] }
       ];
 
-      const WORKBENCH_TABS = [
+      const THINKING_LABELS = {
+        auto: "自动",
+        low: "轻度",
+        medium: "标准",
+        high: "深度",
+        xhigh: "极深"
+      };
+
+      const DRAWER_TABS = [
+        { id: "context", label: "语境" },
         { id: "notes", label: "动态笔记" },
-        { id: "files", label: "本地目录" },
-        { id: "commitments", label: "承诺" },
-        { id: "collaborators", label: "协作者" },
-        { id: "execution", label: "执行" }
+        { id: "files", label: "文件" },
+        { id: "memory", label: "记忆" }
       ];
 
-      const STREAM_DEMO_TEXT =
-        "已重新整理第 42 期导语并结合读者来信补齐中段衔接：\n\n" +
-        "「打开一个长期使用的工作区时，最让人松一口气的往往不是摆满仪表盘，而是干净的一页空白——无论在电脑前还是手机上续写，你记得的脉络都在原处等你。」\n\n" +
-        "如果你满意这版节奏，可直接划选上面任意一句，点击浮动操作条一键「沉淀到动态笔记」或「记入记忆」。";
+      const READ_SOURCES = [
+        "秋季书单候选.md",
+        "九月读书会反馈.md",
+        "场地预约记录.md",
+        "去年共读节奏复盘.md",
+        "参与者阅读偏好.md"
+      ];
 
       const state = {
-        viewport: "desktop",
         theme: "light",
+        vp: "desktop",
         mobileNavOpen: false,
-        workbenchOpen: true,
-        workbenchTab: "notes",
-
-        // Sidebar threads
+        drawerOpen: false, // CLOSED by default!
+        drawerTab: "context",
+        modelId: "gpt-5.4",
+        modelMenuOpen: false,
+        thinkingDepth: "auto", // per-turn override ('auto' | 'low' | 'medium' | 'high' | 'xhigh')
+        thinkingMenuOpen: false,
         threads: [
-          { id: "t1", title: "第 42 期导语重写与中段衔接", status: "done" },
-          { id: "t2", title: "读者高频问题归档与下月排期", status: "done" },
-          { id: "t3", title: "长期专栏风格与排版约定复核", status: "waiting" }
+          { id: "t1", title: "十月共读与写作工作坊节奏" },
+          { id: "t2", title: "三本非虚构书目交叉主题整理" },
+          { id: "t3", title: "周末线下沙龙场地与茶歇清单" }
         ],
         activeThreadId: "t1",
-        pendingDeleteThreadId: null,
-
-        // Model & Progressive-Disclosure Thinking Depth
-        currentModelId: "claude-sonnet-4.6",
-        thinkingEffort: "standard",
-        thinkingMenuOpen: false,
-
-        // SelectionActions state
-        selectionOpen: false,
+        confirmDeleteId: null,
+        selectedQuote: "",
         selectionText: "",
-        selectionPos: { left: 28, top: 150 },
-        quotedReply: null,
-
-        // Empty-reply turn state (retained folded ThinkingState + ToolChips 已请求 vs 已完成)
-        emptyTurnThinkingOpen: false,
-        emptyTurnToolOpenId: null,
-        emptyTurnRetried: false,
-        emptyTurnRetriedText: "",
-
-        // Live streaming state (Stop button replacing Send button)
-        isStreaming: false,
-        streamBuffer: "",
-        streamStoppedByUser: false,
-        streamCompletedText: "",
-
-        // Dynamic notes in unified workbench
-        notes: [
+        selectionBarOpen: false,
+        openSaveMenuTurnId: null,
+        expandedSourceGroupTurns: new Set(),
+        /* Active streaming state (real incremental text-node append, zero full-DOM wipe!) */
+        streaming: {
+          active: false,
+          timer: null,
+          turnId: null,
+          userToggledThinking: false
+        },
+        turns: [
           {
-            id: "nb-1",
-            title: "第 42 期：个人工具为什么越用越吵",
-            blocks: [
-              { id: "b1", text: "很多效率软件在第一天让人兴奋，却在第三个月让人疲惫。问题不在功能不够多，而在于把「还没发生的事」画成了满屏空格。", fresh: false },
-              { id: "b2", text: "真正顺手的个人工具，应当像一只干净的文件夹——放进去的东西井井有条，没放进去的地方保持安静。", fresh: false }
-            ]
+            id: "turn-1",
+            user: "帮我结合去年的复盘和这周的 5 份资料，定一份十月共读工作坊的节奏安排，并顺手给出一份可直接导入日历的 JSON 模板。",
+            thinking: {
+              duration: "3.4 秒",
+              text: "比对去年共读复盘中的参与率曲线：连续四周高密度讨论在第三周出现明显疲劳，改为「双周精读 + 中间一周自由写作与 1v1 答疑」更稳妥。\n同时保留 5 份来源的引用锚点，方便后续沉淀进动态笔记。",
+              expanded: false
+            },
+            sources: [...READ_SOURCES],
+            extraChips: [
+              { label: "核对日历空档", status: "done" }
+            ],
+            paragraphs: [
+              "结合去年的参与复盘与本次读取的 5 份资料，建议把十月工作坊拆成三段轻量节奏，避开第三周常见的倦怠期：",
+              "第一周集中导读与问题收集，不要求提交长评；第二周留白给各自精读与批注，仅开放 45 分钟午后交流；第三周汇总共性困惑并整理成一份可复用的动态笔记。"
+            ],
+            code: {
+              lang: "json",
+              body: `{\n  "title": "十月共读与写作工作坊",\n  "cadence": "3-week-light",\n  "sessions": [\n    { "week": 1, "date": "2026-10-10", "focus": "导读与议题收集" },\n    { "week": 2, "date": "2026-10-17", "focus": "午后自由答疑（45m）" },\n    { "week": 3, "date": "2026-10-24", "focus": "复盘与笔记沉淀" }\n  ]\n}`
+            },
+            citations: 2,
+            emptyReply: false,
+            stopped: false
           }
-        ],
-        memories: [
-          { id: "m1", text: "专栏单篇控制在 2400 字以内，保持平实克制语气。" }
         ]
       };
 
-      let streamTimer = null;
-
-      const elViewportHost = document.getElementById("viewportHost");
-      const elAppShell = document.getElementById("appShell");
-      const elSidebar = document.getElementById("sidebar");
-      const elSidebarThreads = document.getElementById("sidebarThreads");
-      const elActiveThreadTitle = document.getElementById("activeThreadTitle");
-      const elStreamWrap = document.getElementById("streamWrap");
-      const elMainColumn = document.getElementById("mainColumn");
-      const elSelectionBar = document.getElementById("selectionBar");
-      const elThinkingPopover = document.getElementById("thinkingMenuPopover");
-      const elQuoteChipSlot = document.getElementById("quoteChipSlot");
-      const elComposerTextarea = document.getElementById("composerTextarea");
-      const elComposerToolsLeft = document.getElementById("composerToolsLeft");
-      const elComposerActionSlot = document.getElementById("composerActionSlot");
-      const elFolderDrawer = document.getElementById("folderDrawer");
-      const elToggleWorkbenchBtn = document.getElementById("toggleWorkbenchBtn");
-      const elWorkbenchTabs = document.getElementById("workbenchTabs");
-      const elDrawerBody = document.getElementById("drawerBody");
-      const elDeleteConfirmBackdrop = document.getElementById("deleteConfirmBackdrop");
-      const elDeleteConfirmCard = document.getElementById("deleteConfirmCard");
-      const elProtoStreamToggleBtn = document.getElementById("protoStreamToggleBtn");
-      const elProtoModelToggleBtn = document.getElementById("protoModelToggleBtn");
-      const elToast = document.getElementById("toast");
-
-      let toastTimer = null;
-      function showToast(msg) {
-        elToast.textContent = msg;
-        elToast.classList.add("show");
-        clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => elToast.classList.remove("show"), 2600);
-      }
-
-      function escapeHtml(str) {
-        return String(str)
+      function esc(str) {
+        return String(str ?? "")
           .replace(/&/g, "&amp;")
           .replace(/</g, "&lt;")
           .replace(/>/g, "&gt;")
           .replace(/"/g, "&quot;");
       }
 
+      function showToast(msg) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => el.classList.remove("show"), 2500);
+      }
+
       function currentModel() {
-        return MODELS.find((m) => m.id === state.currentModelId) || MODELS[0];
+        return MODELS.find((m) => m.id === state.modelId) || MODELS[0];
       }
 
-      function syncShell() {
-        const isDark = state.theme === "dark";
-        document.documentElement.classList.toggle("dark", isDark);
-        document.documentElement.setAttribute("data-theme", state.theme);
-
-        const isNarrow = window.innerWidth <= 620;
-        const isTablet = window.innerWidth <= 980;
-        elViewportHost.classList.toggle("frame-mobile", state.viewport === "mobile");
-        elAppShell.classList.toggle("is-mobile", isNarrow);
-        elSidebar.classList.toggle("mobile-open", state.mobileNavOpen);
-        elFolderDrawer.classList.toggle("open", state.workbenchOpen);
-        elToggleWorkbenchBtn.classList.toggle("active", state.workbenchOpen);
-
-        const showScrim = state.mobileNavOpen || (state.workbenchOpen && (state.viewport === "mobile" || isNarrow || isTablet));
-        elAppShell.classList.toggle("mobile-scrim-on", state.mobileNavOpen);
-        elAppShell.classList.toggle("drawer-is-open", showScrim);
-
-        document.querySelectorAll("[data-vp]").forEach((b) => b.classList.toggle("active", b.dataset.vp === state.viewport));
-        document.querySelectorAll("[data-theme-quick]").forEach((b) => b.classList.toggle("active", b.dataset.themeQuick === state.theme));
-
-        elProtoStreamToggleBtn.textContent = state.isStreaming ? "停止流式演示" : "演示流式生成";
-        elProtoStreamToggleBtn.classList.toggle("active", state.isStreaming);
-        const m = currentModel();
-        elProtoModelToggleBtn.textContent = m.supportsThinking ? "模型：支持思考" : "模型：不支持思考（0 占位）";
-
-        const activeThread = state.threads.find((t) => t.id === state.activeThreadId);
-        elActiveThreadTitle.textContent = activeThread ? activeThread.title : "新对话";
-      }
-
-      function renderSidebar() {
-        if (state.threads.length === 0) {
-          elSidebarThreads.innerHTML = `<div style="padding:8px 10px;font-size:12px;color:var(--ink-4);">暂无历史对话</div>`;
-          return;
-        }
-        elSidebarThreads.innerHTML = state.threads.map((t) => `
-          <div class="thread-row ${t.id === state.activeThreadId ? "active" : ""}">
-            <button type="button" class="thread-select-btn" data-select-thread="${t.id}">
-              <span class="dot ${t.status === "waiting" ? "dot-ochre" : "dot-moss"}"></span>
-              <span class="nav-label">${escapeHtml(t.title)}</span>
-            </button>
-            <button type="button" class="thread-del-btn" data-delete-thread="${t.id}" aria-label="删除对话「${escapeHtml(t.title)}」" title="删除对话">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M5 7h14M10 11v6M14 11v6M7 7l1 12a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
-              </svg>
-            </button>
-          </div>
-        `).join("");
-      }
-
-      function renderStream() {
-        const toolDetails = {
-          "tc-done": "已读取《长期专栏风格与排版约定》（v6）与《选题池与读者高频问题》，共返回 2 条有效约束。",
-          "tc-req": "模型发起了外部链接可达性核验请求（已请求），但本轮未回传执行结果即结束。"
-        };
-
-        elStreamWrap.innerHTML = `
-          <!-- Turn 1: Selectable Editorial Reply -->
-          <div class="turn-user">帮我把第 42 期的导语收得更平实一些，并对照读者最近的高频来信给一句自然收束。</div>
-
-          <div class="turn-assistant">
-            <div class="turn-head">
-              <span class="turn-speaker">Silan</span>
-              <span>· 已完成</span>
-            </div>
-            <div class="turn-prose" data-selectable-surface="conversation">
-              <p>我保留了你原本的开篇观察，只在末尾补上一句更安静的收束，方便读者直接感受到长期留存的价值：</p>
-              <p><span id="demoSelectablePhrase" class="${state.selectionOpen ? "selectable-highlight" : ""}">「打开一个长期使用的工作区时，最让人松一口气的往往不是摆满仪表盘，而是干净的一页空白。」</span></p>
-              <p style="font-size:12.5px;color:var(--ink-3);">提示：直接划选上方任意文字，或点击顶部「演示选区浮条」，即可唤出轻操作条沉淀到动态笔记、引用回复或记入记忆。</p>
-            </div>
-          </div>
-
-          <!-- Turn 2: Empty-Reply with Retained Folded ThinkingState + ToolChips (已请求 vs 已完成) + Interactive Retry -->
-          <div class="turn-user">顺手核对一下草稿里那两条 2025 年工具调研链接是否还能正常访问。</div>
-
-          <div class="turn-assistant" id="emptyReplyTurn">
-            <div class="turn-head">
-              <span class="turn-speaker">Silan</span>
-              <span>· ${state.emptyTurnRetried ? "已完成（重试后）" : "未返回正文"}</span>
-            </div>
-
-            <!-- Retained Folded ThinkingState -->
-            <div class="thinking-fold">
-              <button type="button" class="thinking-toggle" id="toggleEmptyThinkingBtn" aria-expanded="${state.emptyTurnThinkingOpen}">
-                <span>${state.emptyTurnThinkingOpen ? "▾" : "▸"} 思考过程（已保留 · 1.4s）</span>
-              </button>
-              ${state.emptyTurnThinkingOpen ? `
-                <div class="thinking-body">1. 先读取《第 42 期》草稿中的外部链接列表。
-2. 发起只读链接核验请求；本轮模型在等待工具回填前提前终止，因此未输出正文。</div>
-              ` : ""}
-            </div>
-
-            <!-- Retained ToolChips: Clearly distinguishing 已完成 vs 已请求 -->
-            <div class="tool-chips">
-              <button type="button" class="tool-chip" data-inspect-tool="tc-done">
-                <span class="dot dot-moss"></span>
-                <span>读取动态笔记 · 已完成</span>
-              </button>
-              <button type="button" class="tool-chip requested" data-inspect-tool="tc-req">
-                <span class="dot dot-muted"></span>
-                <span>核验外部链接 · 已请求</span>
-              </button>
-            </div>
-            ${state.emptyTurnToolOpenId ? `
-              <div class="tool-chip-detail">${escapeHtml(toolDetails[state.emptyTurnToolOpenId] || "")}</div>
-            ` : ""}
-
-            ${state.emptyTurnRetried ? `
-              <div class="turn-prose" data-selectable-surface="conversation">
-                <p>${escapeHtml(state.emptyTurnRetriedText)}</p>
-              </div>
-            ` : `
-              <div class="empty-reply-box" id="emptyReplyNotice">
-                <div class="empty-reply-text">本轮未返回正文回复，已为你保留思考过程与工具调用状态。</div>
-                <button type="button" class="btn btn-primary" id="retryEmptyTurnBtn">重试</button>
-              </div>
-            `}
-          </div>
-
-          <!-- Turn 3: Interactive Live Streaming Turn (Stop Generation Demo) -->
-          ${(state.isStreaming || state.streamBuffer || state.streamCompletedText) ? `
-            <div class="turn-user">请再给我一版适合多端续写场景的导语承接段落。</div>
-            <div class="turn-assistant" id="liveStreamTurn">
-              <div class="turn-head">
-                <span class="turn-speaker">Silan</span>
-                <span>· ${state.isStreaming ? "处理中" : state.streamStoppedByUser ? "已由你停止生成" : "已完成"}</span>
-              </div>
-              <div class="turn-prose" data-selectable-surface="conversation">
-                <p style="white-space:pre-line;">${escapeHtml(state.isStreaming ? state.streamBuffer : (state.streamCompletedText || state.streamBuffer))}${state.isStreaming ? '<span class="stream-cursor" aria-hidden="true"></span>' : ""}</p>
-              </div>
-            </div>
-          ` : ""}
-        `;
-      }
-
-      function renderSelectionBar() {
-        if (!state.selectionOpen) {
-          elSelectionBar.classList.remove("open");
-          return;
-        }
-        elSelectionBar.classList.add("open");
-        const hostRect = elMainColumn.getBoundingClientRect();
-        const barW = 296;
-        const clampedLeft = Math.max(10, Math.min(state.selectionPos.left, Math.max(10, hostRect.width - barW - 10)));
-        const clampedTop = Math.max(10, Math.min(state.selectionPos.top, Math.max(10, hostRect.height - 170)));
-        elSelectionBar.style.left = clampedLeft + "px";
-        elSelectionBar.style.top = clampedTop + "px";
-      }
-
-      function renderComposer() {
-        const m = currentModel();
-        const lv = THINKING_LEVELS.find((x) => x.id === state.thinkingEffort) || THINKING_LEVELS[2];
-
-        // Quote bar when user clicked "引用回复"
-        elQuoteChipSlot.innerHTML = state.quotedReply ? `
-          <div class="quote-chip-bar" id="quotedReplyBar">
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">引用：${escapeHtml(state.quotedReply)}</span>
-            <button type="button" class="btn btn-ghost" id="clearQuoteBtn" style="height:20px;padding:0 5px;font-size:11px;">移除</button>
-          </div>
-        ` : "";
-
-        // Left toolbar: Model switcher + Progressive-disclosure Thinking Depth Micro-Badge (0-placeholder when unsupported!)
-        elComposerToolsLeft.innerHTML = `
-          <button type="button" class="model-switch-btn" id="switchModelInlineBtn" title="点击切换支持思考 / 非思考模型以验证 0 占位隐藏">
-            <span class="dot ${m.supportsThinking ? "dot-accent" : "dot-muted"}"></span>
-            <span>${escapeHtml(m.name)}</span>
-          </button>
-          ${m.supportsThinking ? `
-            <button type="button" class="thinking-micro-btn" id="thinkingMicroBadge" aria-haspopup="menu" aria-expanded="${state.thinkingMenuOpen}">
-              <span>思考 · ${escapeHtml(lv.label)}</span>
-              <span aria-hidden="true">▾</span>
-            </button>
-          ` : ""}
-        `;
-
-        // Thinking Depth Popover (only open when reasoning model supports it)
-        if (m.supportsThinking && state.thinkingMenuOpen) {
-          elThinkingPopover.classList.add("open");
-          elThinkingPopover.innerHTML = `
-            <div style="padding:4px 8px 5px;font-size:11px;font-weight:500;color:var(--ink-4);">本轮思考深度</div>
-            ${THINKING_LEVELS.map((opt) => `
-              <button type="button" class="think-opt ${state.thinkingEffort === opt.id ? "active" : ""}" data-select-thinking="${opt.id}" role="menuitemradio" aria-checked="${state.thinkingEffort === opt.id}">
-                <div>
-                  <div>${escapeHtml(opt.label)}</div>
-                  <div style="font-size:11px;color:var(--ink-3);font-weight:400;">${escapeHtml(opt.desc)}</div>
+      function renderThreads() {
+        const host = document.getElementById("threadList");
+        host.innerHTML = state.threads.map((t) => {
+          if (state.confirmDeleteId === t.id) {
+            return `
+              <div class="thread-confirm-row">
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">删除此对话？</span>
+                <div class="thread-confirm-actions">
+                  <button type="button" class="mini-act mini-act-ghost" data-del-cancel="1">取消</button>
+                  <button type="button" class="mini-act mini-act-danger" data-del-confirm="${t.id}">确认</button>
                 </div>
-                ${state.thinkingEffort === opt.id ? "<span>✓</span>" : ""}
+              </div>
+            `;
+          }
+          const active = t.id === state.activeThreadId;
+          return `
+            <div class="thread-row ${active ? "active" : ""}">
+              <button type="button" class="thread-select-btn" data-select-thread="${t.id}">
+                <span class="nav-label">${esc(t.title)}</span>
               </button>
-            `).join("")}
+              <button type="button" class="thread-del-btn" data-del-ask="${t.id}" aria-label="删除对话 ${esc(t.title)}" title="删除对话">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>
           `;
-        } else {
-          elThinkingPopover.classList.remove("open");
-        }
-
-        // Right action slot: Stop button replaces Send button while streaming!
-        if (state.isStreaming) {
-          elComposerActionSlot.innerHTML = `
-            <button type="button" class="stop-btn" id="composerStopBtn" aria-label="停止生成">
-              <span class="stop-square" aria-hidden="true"></span>
-              <span>停止生成</span>
-            </button>
-          `;
-        } else {
-          elComposerActionSlot.innerHTML = `
-            <button type="button" class="send-btn" id="composerSendBtn" aria-label="发送">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 18V6M6.5 11.5L12 6l5.5 5.5"/></svg>
-            </button>
-          `;
-        }
+        }).join("");
       }
 
-      function renderWorkbench() {
-        // Unified Single-Tier Tab Strip (5 items in ONE clean row)
-        elWorkbenchTabs.innerHTML = WORKBENCH_TABS.map((t) => `
-          <button type="button" class="wb-tab ${state.workbenchTab === t.id ? "active" : ""}" data-wb-tab="${t.id}" role="tab" aria-selected="${state.workbenchTab === t.id}">
-            ${escapeHtml(t.label)}
+      function renderModelSwitcher() {
+        const m = currentModel();
+        document.getElementById("modelSwitchLabel").textContent = m.name;
+        document.getElementById("modelSwitchMeta").textContent = m.supportsThinking ? "支持思考" : "标准模型";
+        const menu = document.getElementById("modelMenu");
+        menu.classList.toggle("open", state.modelMenuOpen);
+        document.getElementById("modelSwitchBtn").setAttribute("aria-expanded", String(state.modelMenuOpen));
+
+        menu.innerHTML = MODELS.map((item) => `
+          <button type="button" class="drop-item ${item.id === state.modelId ? "active" : ""}" data-pick-model="${item.id}" role="menuitem">
+            <span>${esc(item.name)}</span>
+            <span class="drop-item-meta">${item.supportsThinking ? "支持思考" : "无思考档位"}</span>
           </button>
         `).join("");
-
-        if (state.workbenchTab === "notes") {
-          const note = state.notes[0];
-          elDrawerBody.innerHTML = `
-            <div style="font-size:13.5px;font-weight:500;color:var(--ink);">${escapeHtml(note.title)}</div>
-            <div style="font-size:11.5px;color:var(--ink-4);">统一单层工作面 · 划选任意段落同样支持轻操作条</div>
-            ${note.blocks.map((b) => `
-              <div class="note-block ${b.fresh ? "fresh" : ""}" data-selectable-surface="note">${escapeHtml(b.text)}</div>
-            `).join("")}
-          `;
-          return;
-        }
-        if (state.workbenchTab === "files") {
-          elDrawerBody.innerHTML = `
-            <div class="drawer-row"><strong style="font-size:13px;">drafts/issue-42.md</strong><span style="font-size:12px;color:var(--ink-3);">12 分钟前更新 · 只读同步</span></div>
-            <div class="drawer-row"><strong style="font-size:13px;">style-guide.md</strong><span style="font-size:12px;color:var(--ink-3);">专栏语气与字数约定</span></div>
-            <div class="drawer-row"><strong style="font-size:13px;">reader-notes-2026.md</strong><span style="font-size:12px;color:var(--ink-3);">28 封读者来信摘要</span></div>
-          `;
-          return;
-        }
-        if (state.workbenchTab === "commitments") {
-          elDrawerBody.innerHTML = `
-            <div class="drawer-row"><strong style="font-size:13px;">周二 20:00 前定稿第 42 期导语</strong><span style="font-size:12px;color:var(--ochre-ink);">临期 · 待完成</span></div>
-            <div class="drawer-row"><strong style="font-size:13px;">周五 09:00 确认封面与摘要</strong><span style="font-size:12px;color:var(--ink-3);">本周五</span></div>
-          `;
-          return;
-        }
-        if (state.workbenchTab === "collaborators") {
-          elDrawerBody.innerHTML = `
-            <div class="drawer-row"><strong style="font-size:13px;">@主笔编辑</strong><span style="font-size:12px;color:var(--ink-3);">打磨行文节奏 · Claude Sonnet 4.6</span></div>
-            <div class="drawer-row"><strong style="font-size:13px;">@事实审校</strong><span style="font-size:12px;color:var(--ink-3);">核对年份与读者脱敏 · Gemini 2.5 Pro</span></div>
-          `;
-          return;
-        }
-        elDrawerBody.innerHTML = `
-          <div class="drawer-row"><strong style="font-size:13px;">多步计划 · 第 42 期核对（2/4）</strong><span style="font-size:12px;color:var(--accent-ink);">处理中 · 详细执行面见流程原型</span></div>
-          <div class="drawer-row"><strong style="font-size:13px;">本空间记忆条目（${state.memories.length}）</strong><span style="font-size:12px;color:var(--ink-3);">${escapeHtml(state.memories[state.memories.length - 1].text)}</span></div>
-        `;
       }
 
-      function renderDeleteModal() {
-        if (!state.pendingDeleteThreadId) {
-          elDeleteConfirmBackdrop.classList.remove("open");
+      function renderThinkingPill() {
+        const mount = document.getElementById("thinkingPillMount");
+        const m = currentModel();
+
+        // ZERO placeholder when top bar selects a non-reasoning model!
+        if (!m.supportsThinking) {
+          mount.innerHTML = "";
+          state.thinkingMenuOpen = false;
           return;
         }
-        const t = state.threads.find((x) => x.id === state.pendingDeleteThreadId);
-        if (!t) {
-          state.pendingDeleteThreadId = null;
-          elDeleteConfirmBackdrop.classList.remove("open");
-          return;
+
+        if (state.thinkingDepth !== "auto" && !m.levels.includes(state.thinkingDepth)) {
+          state.thinkingDepth = "auto";
         }
-        elDeleteConfirmBackdrop.classList.add("open");
-        elDeleteConfirmCard.innerHTML = `
-          <div id="deleteConfirmTitle" style="font-size:15px;font-weight:500;color:var(--ink);">删除对话「${escapeHtml(t.title)}」？</div>
-          <div style="font-size:13px;color:var(--ink-2);line-height:1.56;">将从当前空间移除此条对话记录；已沉淀至动态笔记与记忆库的内容保持完整不受影响。</div>
-          <div style="display:flex;justify-content:flex-end;gap:8px;">
-            <button type="button" class="btn btn-outline" id="cancelDeleteThreadBtn">取消</button>
-            <button type="button" class="btn btn-danger" id="confirmDeleteThreadBtn">确认删除</button>
+        const isCustom = state.thinkingDepth !== "auto";
+        const label = THINKING_LABELS[state.thinkingDepth] || "自动";
+
+        mount.innerHTML = `
+          <button type="button" class="thinking-pill ${isCustom ? "custom" : ""}" id="thinkingPillBtn" data-toggle-thinking-menu="1" aria-expanded="${state.thinkingMenuOpen}">
+            <span>思考 · ${label}</span>
+            ${isCustom ? '<span class="thinking-turn-tag">仅本轮</span>' : ""}
+            <span style="font-size:10px;opacity:0.75;">▾</span>
+          </button>
+          <div id="thinkingMenu" class="dropdown-menu align-right drop-up ${state.thinkingMenuOpen ? "open" : ""}" style="width:176px;" role="menu">
+            <button type="button" class="drop-item ${state.thinkingDepth === "auto" ? "active" : ""}" data-pick-depth="auto" role="menuitem">
+              <span>自动</span>
+              <span class="drop-item-meta">默认</span>
+            </button>
+            ${m.levels.map((lv) => `
+              <button type="button" class="drop-item ${state.thinkingDepth === lv ? "active" : ""}" data-pick-depth="${lv}" role="menuitem">
+                <span>${THINKING_LABELS[lv]}</span>
+                <span class="drop-item-meta mono">${lv}</span>
+              </button>
+            `).join("")}
           </div>
         `;
       }
 
-      function render() {
-        syncShell();
-        renderSidebar();
-        renderStream();
-        renderSelectionBar();
-        renderComposer();
-        renderWorkbench();
-        renderDeleteModal();
-      }
-
-      function startStreamingDemo() {
-        clearInterval(streamTimer);
-        state.isStreaming = true;
-        state.streamBuffer = "";
-        state.streamStoppedByUser = false;
-        state.streamCompletedText = "";
-        let idx = 0;
-        render();
-        streamTimer = setInterval(() => {
-          if (!state.isStreaming) { clearInterval(streamTimer); return; }
-          idx += 4;
-          state.streamBuffer = STREAM_DEMO_TEXT.slice(0, idx);
-          if (idx >= STREAM_DEMO_TEXT.length) {
-            state.isStreaming = false;
-            state.streamCompletedText = STREAM_DEMO_TEXT;
-            clearInterval(streamTimer);
-          }
-          renderStream();
-          renderComposer();
-          syncShell();
-        }, 45);
-      }
-
-      function stopStreamingDemo() {
-        clearInterval(streamTimer);
-        state.isStreaming = false;
-        state.streamStoppedByUser = true;
-        state.streamCompletedText = state.streamBuffer || "已收到停止指令，未输出后续片段。";
-        showToast("已停止生成，已保留已输出内容");
-        render();
-      }
-
-      function openSelectionDemoAtElement() {
-        const phrase = document.getElementById("demoSelectablePhrase");
-        const hostRect = elMainColumn.getBoundingClientRect();
-        if (phrase) {
-          const r = phrase.getBoundingClientRect();
-          state.selectionPos = {
-            left: Math.max(12, r.left - hostRect.left),
-            top: Math.max(12, r.top - hostRect.top - 42)
-          };
+      function renderSendOrStopButton() {
+        const btn = document.getElementById("sendOrStopBtn");
+        if (state.streaming.active) {
+          btn.className = "send-btn stopping";
+          btn.setAttribute("aria-label", "停止生成");
+          btn.setAttribute("title", "停止生成 (Esc)");
+          btn.innerHTML = '<svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="1.8"/></svg>';
         } else {
-          state.selectionPos = { left: 24, top: 110 };
+          const val = (document.getElementById("composerInput")?.value || "").trim();
+          btn.className = `send-btn ${val ? "ready" : ""}`;
+          btn.setAttribute("aria-label", "发送");
+          btn.setAttribute("title", "发送");
+          btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 18V6M6.5 11.5L12 6l5.5 5.5"/></svg>';
         }
-        state.selectionText = "打开一个长期使用的工作区时，最让人松一口气的往往不是摆满仪表盘，而是干净的一页空白。";
-        state.selectionOpen = true;
-        renderStream();
-        renderSelectionBar();
       }
 
-      document.addEventListener("mouseup", () => {
-        const sel = window.getSelection();
-        if (!sel || sel.isCollapsed) return;
-        const text = sel.toString().trim();
-        if (text.length < 4) return;
-        const anchorEl = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
-        if (!anchorEl || !anchorEl.closest("[data-selectable-surface]")) return;
-        const range = sel.getRangeAt(0);
-        const r = range.getBoundingClientRect();
-        const hostRect = elMainColumn.getBoundingClientRect();
-        state.selectionText = text.slice(0, 140);
-        state.selectionPos = {
-          left: r.left - hostRect.left,
-          top: r.top - hostRect.top - 42
-        };
-        state.selectionOpen = true;
-        renderSelectionBar();
-      });
+      function renderComposerQuote() {
+        const slot = document.getElementById("composerQuoteSlot");
+        if (!state.selectedQuote) {
+          slot.innerHTML = "";
+          return;
+        }
+        slot.innerHTML = `
+          <div class="composer-quote">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">引用：「${esc(state.selectedQuote)}」</span>
+            <button type="button" class="chrome-btn" data-clear-quote="1">移除</button>
+          </div>
+        `;
+      }
+
+      function renderToolChipsHtml(turn) {
+        const chips = [];
+        const sources = turn.sources || [];
+        const expanded = state.expandedSourceGroupTurns.has(turn.id);
+
+        if (sources.length > 3 && !expanded) {
+          chips.push(`
+            <button type="button" class="tool-chip" data-toggle-sources="${turn.id}">
+              <span class="chip-dot done"></span>
+              <span>已读取 ${sources.length} 份资料</span>
+              <span class="chip-state">展开</span>
+            </button>
+          `);
+        } else {
+          sources.forEach((src) => {
+            chips.push(`
+              <span class="tool-chip">
+                <span class="chip-dot done"></span>
+                <span>${esc(src)}</span>
+                <span class="chip-state">已完成</span>
+              </span>
+            `);
+          });
+          if (sources.length > 3 && expanded) {
+            chips.push(`<button type="button" class="tool-chip" data-toggle-sources="${turn.id}">收起资料</button>`);
+          }
+        }
+
+        (turn.extraChips || []).forEach((ch) => {
+          chips.push(`
+            <span class="tool-chip">
+              <span class="chip-dot ${ch.status === "done" ? "done" : "requested"}"></span>
+              <span>${esc(ch.label)}</span>
+              <span class="chip-state">${ch.status === "done" ? "已完成" : "已请求"}</span>
+            </span>
+          `);
+        });
+
+        return chips.length ? `<div class="tool-chips">${chips.join("")}</div>` : "";
+      }
+
+      function renderCommittedTurns() {
+        const container = document.getElementById("streamContainer");
+        container.innerHTML = state.turns.map((turn, idx) => {
+          const isLatest = idx === state.turns.length - 1;
+          const saveOpen = state.openSaveMenuTurnId === turn.id;
+          return `
+            <div class="turn-block" data-turn-id="${turn.id}">
+              <div class="user-turn">${esc(turn.user)}</div>
+              <article class="silan-turn ${isLatest ? "is-latest" : ""}">
+                ${turn.thinking ? `
+                  <div class="thinking-margin">
+                    <button type="button" class="thinking-head" data-toggle-thinking="${turn.id}" aria-expanded="${turn.thinking.expanded}">
+                      <span>已思考 ${esc(turn.thinking.duration)}</span>
+                      <span aria-hidden="true">${turn.thinking.expanded ? "▴" : "▾"}</span>
+                    </button>
+                    <div class="thinking-body ${turn.thinking.expanded ? "" : "collapsed"}">${esc(turn.thinking.text)}</div>
+                  </div>
+                ` : ""}
+
+                ${renderToolChipsHtml(turn)}
+
+                ${turn.emptyReply ? `
+                  <div class="empty-reply-notice" role="status">
+                    <span>模型返回了空内容，未生成正文。</span>
+                    <button type="button" class="btn btn-outline" data-retry-turn="${turn.id}">重试</button>
+                  </div>
+                ` : `
+                  <div class="prose" data-selectable-prose="${turn.id}">
+                    ${turn.paragraphs.map((p) => `<p>${esc(p)}</p>`).join("")}
+                  </div>
+                  ${turn.code ? `
+                    <div class="code-block">
+                      <div class="code-head">
+                        <span class="code-lang">${esc(turn.code.lang)}</span>
+                        <button type="button" class="code-copy-btn" data-copy-code="${turn.id}">复制</button>
+                      </div>
+                      <pre class="code-pre"><code>${esc(turn.code.body)}</code></pre>
+                    </div>
+                  ` : ""}
+                  ${turn.stopped ? `<div class="stopped-note">已停止生成 · 以上内容已保留</div>` : ""}
+                  <footer class="turn-chrome">
+                    <div class="turn-chrome-left">
+                      ${turn.citations ? `
+                        <button type="button" class="cite-link" data-open-cite="memory">
+                          <span>记忆引用 ${turn.citations}</span>
+                        </button>
+                      ` : ""}
+                    </div>
+                    <div class="turn-chrome-right">
+                      <button type="button" class="chrome-btn" data-copy-turn="${turn.id}">复制</button>
+                      <button type="button" class="chrome-btn" data-toggle-save-menu="${turn.id}" aria-expanded="${saveOpen}">沉淀 ▾</button>
+                      <div class="dropdown-menu align-right drop-up ${saveOpen ? "open" : ""}" style="width:152px;" role="menu">
+                        <button type="button" class="drop-item" data-save-act="note" role="menuitem">写入动态笔记</button>
+                        <button type="button" class="drop-item" data-save-act="memory" role="menuitem">存为记忆</button>
+                        <button type="button" class="drop-item" data-save-act="canvas" role="menuitem">贴成画布卡片</button>
+                      </div>
+                    </div>
+                  </footer>
+                `}
+              </article>
+            </div>
+          `;
+        }).join("");
+      }
+
+      /*
+       * Seamless Real Incremental DOM Text-Node Streaming
+       * Zero 45ms full-DOM wipe! Appends directly into a persistent TextNode before the 2px×15px caret.
+       */
+      function stopActiveStream(userInitiated) {
+        if (!state.streaming.active) return;
+        clearInterval(state.streaming.timer);
+        state.streaming.active = false;
+        state.streaming.timer = null;
+
+        const liveWrap = document.getElementById("liveTurnBlock");
+        if (liveWrap) {
+          const textSoFar = liveWrap.dataset.streamedText || "";
+          const userPrompt = liveWrap.dataset.userPrompt || "";
+          const thinkText = liveWrap.dataset.thinkText || "";
+          const thinkExpanded = liveWrap.dataset.thinkExpanded === "true";
+
+          state.turns.push({
+            id: `turn-${Date.now()}`,
+            user: userPrompt,
+            thinking: thinkText ? { duration: "2.1 秒", text: thinkText, expanded: thinkExpanded } : null,
+            sources: [],
+            extraChips: [{ label: "核对去年复盘记录", status: "done" }],
+            paragraphs: textSoFar ? textSoFar.split("\n\n") : ["（已在正文输出前停止）"],
+            code: null,
+            citations: 1,
+            emptyReply: false,
+            stopped: Boolean(userInitiated)
+          });
+        }
+
+        renderCommittedTurns();
+        renderSendOrStopButton();
+        if (userInitiated) showToast("已停止生成");
+      }
+
+      function startIncrementalStream(userText, replaceTurnId) {
+        if (state.streaming.active) stopActiveStream(false);
+
+        if (replaceTurnId) {
+          state.turns = state.turns.filter((t) => t.id !== replaceTurnId);
+          renderCommittedTurns();
+        }
+
+        const m = currentModel();
+        const depth = state.thinkingDepth;
+        const shouldThink = m.supportsThinking;
+        const thinkCopy = shouldThink
+          ? `本轮采用${depth === "auto" ? "自动" : THINKING_LABELS[depth]}深度推演：先核对参与者时间窗口与场地容量，再压缩为可直接执行的清单。`
+          : "";
+
+        const fullProse =
+          "已按你的节奏补充了第二周的午后答疑安排：建议将时长严格收口在 45 分钟内，前 15 分钟只处理大家提前标出的疑难段落，后 30 分钟留给自由延展。\n\n" +
+          "如果需要把这份时间表同步写回「十月共读动态笔记」，直接点下方「沉淀」即可，不会改动你先前手写的书单备注。";
+
+        state.streaming.active = true;
+        state.streaming.userToggledThinking = false;
+        renderSendOrStopButton();
+
+        const container = document.getElementById("streamContainer");
+        const block = document.createElement("div");
+        block.id = "liveTurnBlock";
+        block.className = "turn-block";
+        block.dataset.userPrompt = userText;
+        block.dataset.thinkText = thinkCopy;
+        block.dataset.thinkExpanded = "true";
+        block.dataset.streamedText = "";
+
+        block.innerHTML = `
+          <div class="user-turn">${esc(userText)}</div>
+          <article class="silan-turn is-latest">
+            ${shouldThink ? `
+              <div class="thinking-margin" id="liveThinkingMargin">
+                <button type="button" class="thinking-head" id="liveThinkingToggle" aria-expanded="true">
+                  <span id="liveThinkingLabel">思考中…</span>
+                  <span id="liveThinkingArrow" aria-hidden="true">▴</span>
+                </button>
+                <div class="thinking-body" id="liveThinkingBody"></div>
+              </div>
+            ` : ""}
+            <div class="tool-chips" id="liveChips">
+              <span class="tool-chip" id="liveChipItem">
+                <span class="chip-dot requested" id="liveChipDot"></span>
+                <span>核对去年复盘记录</span>
+                <span class="chip-state" id="liveChipState">已请求</span>
+              </span>
+            </div>
+            <div class="waiting-line" id="liveWaitingLine">
+              <span class="waiting-dot"></span>
+              <span>正在衔接资料并整理回答…</span>
+            </div>
+            <div class="prose" id="liveProse" style="display:none;"><p id="liveProseP"></p></div>
+          </article>
+        `;
+        container.appendChild(block);
+
+        const scrollEl = document.getElementById("streamScroll");
+        scrollEl.scrollTop = scrollEl.scrollHeight;
+
+        const thinkBodyEl = document.getElementById("liveThinkingBody");
+        const thinkLabelEl = document.getElementById("liveThinkingLabel");
+        const thinkArrowEl = document.getElementById("liveThinkingArrow");
+        const thinkToggleEl = document.getElementById("liveThinkingToggle");
+        if (thinkToggleEl) {
+          thinkToggleEl.addEventListener("click", () => {
+            state.streaming.userToggledThinking = true;
+            const collapsed = thinkBodyEl.classList.toggle("collapsed");
+            block.dataset.thinkExpanded = String(!collapsed);
+            thinkToggleEl.setAttribute("aria-expanded", String(!collapsed));
+            thinkArrowEl.textContent = collapsed ? "▾" : "▴";
+          });
+        }
+
+        // Persistent text node + refined 2px × 15px vertical caret
+        const proseWrap = document.getElementById("liveProse");
+        const proseP = document.getElementById("liveProseP");
+        const textNode = document.createTextNode("");
+        const caret = document.createElement("span");
+        caret.className = "stream-caret";
+        caret.setAttribute("aria-hidden", "true");
+        proseP.appendChild(textNode);
+        proseP.appendChild(caret);
+
+        let thinkIdx = 0;
+        let proseIdx = 0;
+        let phase = shouldThink ? "thinking" : "waiting";
+        let waitTicks = 0;
+
+        state.streaming.timer = setInterval(() => {
+          if (phase === "thinking") {
+            const chunk = thinkCopy.slice(thinkIdx, thinkIdx + 4);
+            thinkIdx += 4;
+            if (thinkBodyEl) thinkBodyEl.textContent += chunk;
+            if (thinkIdx >= thinkCopy.length) {
+              phase = "chip";
+              if (thinkLabelEl) thinkLabelEl.textContent = "已思考 2.1 秒";
+            }
+            scrollEl.scrollTop = scrollEl.scrollHeight;
+            return;
+          }
+
+          if (phase === "waiting" || phase === "chip") {
+            waitTicks += 1;
+            if (waitTicks === 3) {
+              const dot = document.getElementById("liveChipDot");
+              const st = document.getElementById("liveChipState");
+              if (dot) dot.className = "chip-dot done";
+              if (st) st.textContent = "已完成";
+            }
+            if (waitTicks >= 5) {
+              // Auto-collapse ThinkingState gently on first prose delta unless user manually toggled
+              if (shouldThink && !state.streaming.userToggledThinking && thinkBodyEl) {
+                thinkBodyEl.classList.add("collapsed");
+                block.dataset.thinkExpanded = "false";
+                if (thinkToggleEl) thinkToggleEl.setAttribute("aria-expanded", "false");
+                if (thinkArrowEl) thinkArrowEl.textContent = "▾";
+              }
+              const wl = document.getElementById("liveWaitingLine");
+              if (wl) wl.remove();
+              proseWrap.style.display = "block";
+              phase = "prose";
+            }
+            return;
+          }
+
+          // Incremental DOM TextNode append (zero full-DOM rebuild!)
+          const delta = fullProse.slice(proseIdx, proseIdx + 3);
+          proseIdx += 3;
+          textNode.data += delta;
+          block.dataset.streamedText = textNode.data;
+          scrollEl.scrollTop = scrollEl.scrollHeight;
+
+          if (proseIdx >= fullProse.length) {
+            clearInterval(state.streaming.timer);
+            state.streaming.active = false;
+            state.streaming.timer = null;
+
+            // Smooth handoff: remove caret & append quiet TurnChrome in place (ZERO layout jump!)
+            caret.remove();
+            const finalId = `turn-${Date.now()}`;
+            state.turns.push({
+              id: finalId,
+              user: userText,
+              thinking: shouldThink ? { duration: "2.1 秒", text: thinkCopy, expanded: block.dataset.thinkExpanded === "true" } : null,
+              sources: [],
+              extraChips: [{ label: "核对去年复盘记录", status: "done" }],
+              paragraphs: textNode.data.split("\n\n"),
+              code: null,
+              citations: 1,
+              emptyReply: false,
+              stopped: false
+            });
+            block.id = "";
+            block.dataset.turnId = finalId;
+            const art = block.querySelector(".silan-turn");
+            const footer = document.createElement("footer");
+            footer.className = "turn-chrome";
+            footer.innerHTML = `
+              <div class="turn-chrome-left">
+                <button type="button" class="cite-link" data-open-cite="memory"><span>记忆引用 1</span></button>
+              </div>
+              <div class="turn-chrome-right">
+                <button type="button" class="chrome-btn" data-copy-turn="${finalId}">复制</button>
+                <button type="button" class="chrome-btn" data-toggle-save-menu="${finalId}" aria-expanded="false">沉淀 ▾</button>
+                <div class="dropdown-menu align-right drop-up" style="width:152px;" role="menu">
+                  <button type="button" class="drop-item" data-save-act="note" role="menuitem">写入动态笔记</button>
+                  <button type="button" class="drop-item" data-save-act="memory" role="menuitem">存为记忆</button>
+                  <button type="button" class="drop-item" data-save-act="canvas" role="menuitem">贴成画布卡片</button>
+                </div>
+              </div>
+            `;
+            art.appendChild(footer);
+            renderSendOrStopButton();
+          }
+        }, 48);
+      }
+
+      function appendEmptyReplyDemo() {
+        if (state.streaming.active) stopActiveStream(false);
+        state.turns.push({
+          id: `turn-empty-${Date.now()}`,
+          user: "帮我把第三周的复盘提纲压成三句话。",
+          thinking: null,
+          sources: [],
+          extraChips: [],
+          paragraphs: [],
+          code: null,
+          citations: 0,
+          emptyReply: true,
+          stopped: false
+        });
+        renderCommittedTurns();
+        const sc = document.getElementById("streamScroll");
+        sc.scrollTop = sc.scrollHeight;
+      }
+
+      function renderDrawer() {
+        const drawer = document.getElementById("folderDrawer");
+        const shell = document.getElementById("appShell");
+        const btn = document.getElementById("toggleDrawerBtn");
+        drawer.classList.toggle("open", state.drawerOpen);
+        shell.classList.toggle("drawer-is-open", state.drawerOpen);
+        btn.classList.toggle("active", state.drawerOpen);
+
+        if (!state.drawerOpen) return;
+
+        // Unified single-tier FolderWorkbench tab strip
+        document.getElementById("drawerTabs").innerHTML = DRAWER_TABS.map((t) => `
+          <button type="button" class="drawer-tab ${state.drawerTab === t.id ? "active" : ""}" data-drawer-tab="${t.id}" role="tab" aria-selected="${state.drawerTab === t.id}">${t.label}</button>
+        `).join("");
+
+        const body = document.getElementById("drawerBody");
+        if (state.drawerTab === "context") {
+          body.innerHTML = `
+            <div class="drawer-row">
+              <div class="drawer-row-title">当前对话语境</div>
+              <div class="drawer-row-desc">已挂载 5 份空间资料与 2 条长期记忆，未接入外部邮箱。</div>
+              <div class="drawer-row-meta mono">约 4,820 tokens · 单一真源</div>
+            </div>
+            <div class="drawer-row">
+              <div class="drawer-row-title">模型能力</div>
+              <div class="drawer-row-desc">${esc(currentModel().name)} · ${currentModel().supportsThinking ? `支持思考（本轮：${THINKING_LABELS[state.thinkingDepth]}）` : "标准模型（不提供思考档位）"}</div>
+            </div>
+          `;
+        } else if (state.drawerTab === "notes") {
+          body.innerHTML = `
+            <div class="drawer-row">
+              <div class="drawer-row-title">十月共读动态笔记</div>
+              <div class="drawer-row-desc">记录书单投票结果、三周节奏表与每周答疑议题。</div>
+              <div class="drawer-row-meta">更新于 18 分钟前</div>
+            </div>
+            <div class="drawer-row">
+              <div class="drawer-row-title">去年共读节奏复盘</div>
+              <div class="drawer-row-desc">总结连续四周高强度作业导致的第三周流失现象。</div>
+              <div class="drawer-row-meta">更新于 去年 11 月</div>
+            </div>
+          `;
+        } else if (state.drawerTab === "files") {
+          body.innerHTML = READ_SOURCES.map((f) => `
+            <div class="drawer-row">
+              <div class="drawer-row-title mono">${esc(f)}</div>
+              <div class="drawer-row-meta">当前空间只读挂载</div>
+            </div>
+          `).join("");
+        } else {
+          body.innerHTML = `
+            <div class="drawer-row">
+              <div class="drawer-row-title">工作坊时长偏好</div>
+              <div class="drawer-row-desc">线下与线上答疑均以 45 分钟为上限，保留充足自由思考留白。</div>
+              <div class="drawer-row-meta">本轮引用 #1 · 来自去年复盘</div>
+            </div>
+            <div class="drawer-row">
+              <div class="drawer-row-title">导出格式习惯</div>
+              <div class="drawer-row-desc">日程类计划优先提供精简 JSON 便于一键导入日历。</div>
+              <div class="drawer-row-meta">本轮引用 #2 · 个人长期记忆</div>
+            </div>
+          `;
+        }
+      }
+
+      function setSelectionBar(open, sampleText) {
+        state.selectionBarOpen = open;
+        if (sampleText) state.selectionText = sampleText;
+        document.getElementById("selectionBar").classList.toggle("open", open);
+      }
+
+      function setTheme(theme) {
+        state.theme = theme;
+        document.documentElement.setAttribute("data-theme", theme);
+        document.documentElement.classList.toggle("dark", theme === "dark");
+        document.querySelectorAll(".proto-btn[data-theme]").forEach((btn) => {
+          btn.classList.toggle("active", btn.getAttribute("data-theme") === theme);
+        });
+      }
+
+      function setViewport(vp) {
+        state.vp = vp;
+        document.getElementById("viewportHost").classList.toggle("frame-mobile", vp === "mobile");
+        document.querySelectorAll("[data-vp]").forEach((btn) => {
+          btn.classList.toggle("active", btn.getAttribute("data-vp") === vp);
+        });
+        syncResponsive();
+      }
+
+      function syncResponsive() {
+        const isNarrow = window.innerWidth <= 560 || state.vp === "mobile";
+        const shell = document.getElementById("appShell");
+        shell.classList.toggle("is-mobile", isNarrow);
+        if (!isNarrow) {
+          state.mobileNavOpen = false;
+          document.getElementById("sidebar").classList.remove("mobile-open");
+          shell.classList.remove("mobile-scrim-on");
+        }
+      }
+
+      function setMobileNav(open) {
+        state.mobileNavOpen = open;
+        document.getElementById("sidebar").classList.toggle("mobile-open", open);
+        document.getElementById("appShell").classList.toggle("mobile-scrim-on", open);
+      }
+
+      function handleSendOrStop() {
+        if (state.streaming.active) {
+          stopActiveStream(true);
+          return;
+        }
+        const input = document.getElementById("composerInput");
+        const val = (input.value || "").trim();
+        if (!val) return;
+        input.value = "";
+        state.selectedQuote = "";
+        renderComposerQuote();
+        renderSendOrStopButton();
+        startIncrementalStream(val, null);
+      }
 
       document.addEventListener("click", (e) => {
-        if (e.target && e.target.id === "drawerScrim") {
-          state.mobileNavOpen = false;
-          if (window.innerWidth <= 980 || state.viewport === "mobile") state.workbenchOpen = false;
-          render();
-          return;
-        }
-        if (e.target === elDeleteConfirmBackdrop) {
-          state.pendingDeleteThreadId = null;
-          renderDeleteModal();
+        if (e.target.id === "drawerScrim") {
+          setMobileNav(false);
+          state.drawerOpen = false;
+          renderDrawer();
           return;
         }
 
         const btn = e.target.closest("button");
         if (!btn) {
-          if (state.thinkingMenuOpen && !e.target.closest("#thinkingMenuPopover")) {
+          if (state.modelMenuOpen && !e.target.closest(".model-switch-anchor")) {
+            state.modelMenuOpen = false;
+            renderModelSwitcher();
+          }
+          if (state.thinkingMenuOpen && !e.target.closest(".thinking-pill-anchor")) {
             state.thinkingMenuOpen = false;
-            renderComposer();
+            renderThinkingPill();
           }
-          if (state.selectionOpen && !e.target.closest("#selectionBar")) {
-            state.selectionOpen = false;
-            renderStream();
-            renderSelectionBar();
-          }
-          return;
-        }
-
-        if (btn.id === "mobileMenuBtn") { state.mobileNavOpen = !state.mobileNavOpen; render(); return; }
-        if (btn.id === "toggleWorkbenchBtn") { state.workbenchOpen = !state.workbenchOpen; render(); return; }
-        if (btn.id === "closeWorkbenchBtn") { state.workbenchOpen = false; render(); return; }
-        if (btn.dataset.vp) {
-          state.viewport = btn.dataset.vp;
-          state.mobileNavOpen = false;
-          if (state.viewport === "mobile") state.workbenchOpen = false;
-          else state.workbenchOpen = true;
-          render();
-          return;
-        }
-        if (btn.dataset.themeQuick) { state.theme = btn.dataset.themeQuick; render(); return; }
-        if (btn.dataset.toastHint) { showToast(btn.dataset.toastHint); state.mobileNavOpen = false; render(); return; }
-
-        // 1. Streaming Stop button toggle
-        if (btn.id === "protoStreamToggleBtn") {
-          if (state.isStreaming) stopStreamingDemo();
-          else startStreamingDemo();
-          return;
-        }
-        if (btn.id === "composerSendBtn") {
-          elComposerTextarea.value = "";
-          state.quotedReply = null;
-          startStreamingDemo();
-          return;
-        }
-        if (btn.id === "composerStopBtn") {
-          stopStreamingDemo();
-          return;
-        }
-
-        // 2. Empty-reply Retry + ThinkingState + ToolChips
-        if (btn.id === "toggleEmptyThinkingBtn") {
-          state.emptyTurnThinkingOpen = !state.emptyTurnThinkingOpen;
-          renderStream();
-          return;
-        }
-        if (btn.dataset.inspectTool) {
-          state.emptyTurnToolOpenId = state.emptyTurnToolOpenId === btn.dataset.inspectTool ? null : btn.dataset.inspectTool;
-          renderStream();
-          return;
-        }
-        if (btn.id === "retryEmptyTurnBtn") {
-          state.emptyTurnRetried = true;
-          state.emptyTurnRetriedText = "已完成重试并核验全部两条 2025 年工具调研链接：均返回 HTTP 200 且正文年份与草稿引述一致，无需修改。";
-          showToast("已重新发起本轮请求并补全正文回复");
-          renderStream();
-          return;
-        }
-
-        // 3. SelectionActions floating bar
-        if (btn.id === "protoSelectionDemoBtn") {
-          if (state.selectionOpen) {
-            state.selectionOpen = false;
-            renderStream();
-            renderSelectionBar();
-          } else {
-            openSelectionDemoAtElement();
+          if (state.openSaveMenuTurnId && !e.target.closest(".turn-chrome-right")) {
+            state.openSaveMenuTurnId = null;
+            renderCommittedTurns();
           }
           return;
         }
-        if (btn.id === "selToNoteBtn") {
-          state.notes[0].blocks.push({ id: "b-" + Date.now(), text: state.selectionText, fresh: true });
-          state.selectionOpen = false;
-          state.workbenchTab = "notes";
-          state.workbenchOpen = true;
-          showToast("已沉淀至当前空间动态笔记");
-          render();
-          return;
-        }
-        if (btn.id === "selQuoteReplyBtn") {
-          state.quotedReply = state.selectionText;
-          state.selectionOpen = false;
-          render();
-          elComposerTextarea.focus();
-          return;
-        }
-        if (btn.id === "selToMemoryBtn") {
-          state.memories.push({ id: "m-" + Date.now(), text: state.selectionText });
-          state.selectionOpen = false;
-          showToast("已记入当前空间长期记忆");
-          render();
-          return;
-        }
-        if (btn.id === "clearQuoteBtn") { state.quotedReply = null; renderComposer(); return; }
 
-        // 4. Progressive-disclosure Thinking Depth Micro-Badge & 0-placeholder model switch
-        if (btn.id === "protoModelToggleBtn" || btn.id === "switchModelInlineBtn") {
-          state.currentModelId = state.currentModelId === "claude-sonnet-4.6" ? "gpt-4.1-mini" : "claude-sonnet-4.6";
+        if (btn.hasAttribute("data-theme")) { setTheme(btn.getAttribute("data-theme")); return; }
+        if (btn.hasAttribute("data-vp")) { setViewport(btn.getAttribute("data-vp")); return; }
+
+        if (btn.id === "mobileMenuBtn") {
+          const next = !state.mobileNavOpen;
+          if (next && state.drawerOpen) { state.drawerOpen = false; renderDrawer(); }
+          setMobileNav(next);
+          return;
+        }
+        if (btn.id === "toggleDrawerBtn") {
+          state.drawerOpen = !state.drawerOpen;
+          if (state.drawerOpen) setMobileNav(false);
+          renderDrawer();
+          return;
+        }
+        if (btn.id === "closeDrawerBtn") { state.drawerOpen = false; renderDrawer(); return; }
+        if (btn.id === "sendOrStopBtn") { handleSendOrStop(); return; }
+
+        if (btn.id === "modelSwitchBtn") {
+          state.modelMenuOpen = !state.modelMenuOpen;
           state.thinkingMenuOpen = false;
+          renderModelSwitcher();
+          renderThinkingPill();
+          return;
+        }
+        if (btn.hasAttribute("data-pick-model")) {
+          state.modelId = btn.getAttribute("data-pick-model");
+          state.modelMenuOpen = false;
+          renderModelSwitcher();
+          renderThinkingPill();
+          if (state.drawerOpen) renderDrawer();
           const m = currentModel();
-          showToast(m.supportsThinking ? `已切换至 ${m.name}（显示思考深度微标）` : `已切换至 ${m.name}（不支持思考，微标 0 占位隐藏）`);
-          render();
+          showToast(m.supportsThinking ? `已切换至 ${m.name}（可按轮次调节思考深度）` : `已切换至 ${m.name}（非推理模型，输入栏不占空位）`);
           return;
         }
-        if (btn.id === "thinkingMicroBadge") {
+
+        if (btn.hasAttribute("data-toggle-thinking-menu")) {
           state.thinkingMenuOpen = !state.thinkingMenuOpen;
-          renderComposer();
+          state.modelMenuOpen = false;
+          renderThinkingPill();
+          renderModelSwitcher();
           return;
         }
-        if (btn.dataset.selectThinking) {
-          state.thinkingEffort = btn.dataset.selectThinking;
+        if (btn.hasAttribute("data-pick-depth")) {
+          state.thinkingDepth = btn.getAttribute("data-pick-depth");
           state.thinkingMenuOpen = false;
-          const lv = THINKING_LEVELS.find((x) => x.id === state.thinkingEffort);
-          showToast(`本轮思考深度已设为：${lv ? lv.label : state.thinkingEffort}`);
-          renderComposer();
+          renderThinkingPill();
+          if (state.drawerOpen) renderDrawer();
+          showToast(state.thinkingDepth === "auto" ? "已恢复自动思考深度" : `本轮思考深度：${THINKING_LABELS[state.thinkingDepth]}（仅影响本轮）`);
           return;
         }
 
-        // 5. Sidebar thread select & delete confirmation
-        if (btn.dataset.selectThread) {
-          state.activeThreadId = btn.dataset.selectThread;
-          state.mobileNavOpen = false;
-          render();
+        // Prototype quick demo triggers
+        const pa = btn.getAttribute("data-proto-act");
+        if (pa === "stream") {
+          startIncrementalStream("把第二周午后交流的 45 分钟细化一下，方便我发给大家。", null);
           return;
         }
-        if (btn.dataset.deleteThread) {
-          state.pendingDeleteThreadId = btn.dataset.deleteThread;
-          renderDeleteModal();
+        if (pa === "empty-reply") {
+          appendEmptyReplyDemo();
           return;
         }
-        if (btn.id === "cancelDeleteThreadBtn") {
-          state.pendingDeleteThreadId = null;
-          renderDeleteModal();
+        if (pa === "selection") {
+          setSelectionBar(!state.selectionBarOpen, "第二周留白给各自精读与批注，仅开放 45 分钟午后交流");
           return;
         }
-        if (btn.id === "confirmDeleteThreadBtn") {
-          const delId = state.pendingDeleteThreadId;
-          state.threads = state.threads.filter((t) => t.id !== delId);
-          if (state.activeThreadId === delId) {
-            state.activeThreadId = state.threads[0] ? state.threads[0].id : null;
+
+        // Sidebar thread selection & 2-step delete confirmation
+        if (btn.hasAttribute("data-select-thread")) {
+          state.activeThreadId = btn.getAttribute("data-select-thread");
+          state.confirmDeleteId = null;
+          setMobileNav(false);
+          renderThreads();
+          return;
+        }
+        if (btn.hasAttribute("data-del-ask")) {
+          state.confirmDeleteId = btn.getAttribute("data-del-ask");
+          renderThreads();
+          return;
+        }
+        if (btn.hasAttribute("data-del-cancel")) {
+          state.confirmDeleteId = null;
+          renderThreads();
+          return;
+        }
+        if (btn.hasAttribute("data-del-confirm")) {
+          const id = btn.getAttribute("data-del-confirm");
+          state.threads = state.threads.filter((t) => t.id !== id);
+          state.confirmDeleteId = null;
+          if (state.activeThreadId === id && state.threads[0]) state.activeThreadId = state.threads[0].id;
+          renderThreads();
+          showToast("已删除该对话");
+          return;
+        }
+        if (btn.hasAttribute("data-new-thread")) {
+          const nid = `t-${Date.now()}`;
+          state.threads.unshift({ id: nid, title: "新的读写对话" });
+          state.activeThreadId = nid;
+          renderThreads();
+          showToast("已新建对话");
+          return;
+        }
+
+        // Turn interactions
+        if (btn.hasAttribute("data-toggle-thinking")) {
+          const id = btn.getAttribute("data-toggle-thinking");
+          const turn = state.turns.find((t) => t.id === id);
+          if (turn?.thinking) {
+            turn.thinking.expanded = !turn.thinking.expanded;
+            renderCommittedTurns();
           }
-          state.pendingDeleteThreadId = null;
-          showToast("已删除该对话（动态笔记与记忆保持不变）");
-          render();
+          return;
+        }
+        if (btn.hasAttribute("data-toggle-sources")) {
+          const id = btn.getAttribute("data-toggle-sources");
+          if (state.expandedSourceGroupTurns.has(id)) state.expandedSourceGroupTurns.delete(id);
+          else state.expandedSourceGroupTurns.add(id);
+          renderCommittedTurns();
+          return;
+        }
+        if (btn.hasAttribute("data-copy-code")) {
+          btn.textContent = "已复制";
+          btn.classList.add("copied");
+          setTimeout(() => { btn.textContent = "复制"; btn.classList.remove("copied"); }, 1400);
+          return;
+        }
+        if (btn.hasAttribute("data-copy-turn")) {
+          showToast("已复制本轮回复");
+          return;
+        }
+        if (btn.hasAttribute("data-toggle-save-menu")) {
+          const id = btn.getAttribute("data-toggle-save-menu");
+          state.openSaveMenuTurnId = state.openSaveMenuTurnId === id ? null : id;
+          renderCommittedTurns();
+          return;
+        }
+        if (btn.hasAttribute("data-save-act")) {
+          const act = btn.getAttribute("data-save-act");
+          state.openSaveMenuTurnId = null;
+          renderCommittedTurns();
+          const map = { note: "已写入「十月共读动态笔记」", memory: "已存为当前空间长期记忆", canvas: "已贴成无边画布卡片" };
+          showToast(map[act] || "已沉淀");
+          return;
+        }
+        if (btn.hasAttribute("data-retry-turn")) {
+          const id = btn.getAttribute("data-retry-turn");
+          const turn = state.turns.find((t) => t.id === id);
+          startIncrementalStream(turn?.user || "帮我把第三周的复盘提纲压成三句话。", id);
+          return;
+        }
+        if (btn.hasAttribute("data-open-cite")) {
+          state.drawerTab = btn.getAttribute("data-open-cite");
+          state.drawerOpen = true;
+          renderDrawer();
+          return;
+        }
+        if (btn.hasAttribute("data-drawer-tab")) {
+          state.drawerTab = btn.getAttribute("data-drawer-tab");
+          renderDrawer();
           return;
         }
 
-        // 6. Unified single-tier FolderWorkbench tab switch
-        if (btn.dataset.wbTab) {
-          state.workbenchTab = btn.dataset.wbTab;
-          renderWorkbench();
+        // SelectionActions floating bar
+        if (btn.hasAttribute("data-sel-act")) {
+          const act = btn.getAttribute("data-sel-act");
+          const snippet = state.selectionText || "第二周留白给各自精读与批注，仅开放 45 分钟午后交流";
+          setSelectionBar(false);
+          if (act === "copy") showToast("已复制选中内容");
+          else if (act === "quote") { state.selectedQuote = snippet; renderComposerQuote(); document.getElementById("composerInput")?.focus(); }
+          else if (act === "note") showToast("已沉淀选区至「十月共读动态笔记」");
+          else if (act === "memory") showToast("已将选区存为当前空间记忆");
+          return;
+        }
+        if (btn.hasAttribute("data-clear-quote")) {
+          state.selectedQuote = "";
+          renderComposerQuote();
+          return;
+        }
+        if (btn.hasAttribute("data-toast-msg")) {
+          showToast(btn.getAttribute("data-toast-msg"));
+        }
+      });
+
+      // Real text selection inside Silan prose surfaces SelectionActions
+      document.addEventListener("mouseup", () => {
+        const sel = window.getSelection();
+        const text = sel ? sel.toString().trim() : "";
+        if (text.length >= 4 && sel.anchorNode?.parentElement?.closest("[data-selectable-prose]")) {
+          setSelectionBar(true, text.slice(0, 64));
+        }
+      });
+
+      document.getElementById("composerInput").addEventListener("input", renderSendOrStopButton);
+      document.getElementById("composerInput").addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          handleSendOrStop();
         }
       });
 
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
-          state.pendingDeleteThreadId = null;
-          state.thinkingMenuOpen = false;
-          state.selectionOpen = false;
-          render();
+          if (state.streaming.active) stopActiveStream(true);
+          else if (state.selectionBarOpen) setSelectionBar(false);
+          else if (state.modelMenuOpen || state.thinkingMenuOpen) {
+            state.modelMenuOpen = false;
+            state.thinkingMenuOpen = false;
+            renderModelSwitcher();
+            renderThinkingPill();
+          }
         }
       });
 
-      window.addEventListener("resize", () => {
-        if (window.innerWidth <= 980) state.workbenchOpen = false;
-        render();
-      });
-
-      // Default collapsed drawer on narrow viewport at initial load
-      if (window.innerWidth <= 980) state.workbenchOpen = false;
-      render();
+      window.addEventListener("resize", syncResponsive);
+      syncResponsive();
+      renderThreads();
+      renderModelSwitcher();
+      renderThinkingPill();
+      renderCommittedTurns();
+      renderSendOrStopButton();
+      renderDrawer();
     })();
   </script>
 </body>

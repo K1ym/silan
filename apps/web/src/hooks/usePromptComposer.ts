@@ -1,9 +1,20 @@
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type SetStateAction } from "react";
 import { redactAllSecrets } from "@/lib/promptHelpers";
 import type { AttachedChip } from "@/types/domain";
 
 const SUPPORTS_FIELD_SIZING =
   typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content");
+
+export function shouldClearDraftAfterSubmit(versionAtSubmit: number, currentVersion: number): boolean {
+  return versionAtSubmit === currentVersion;
+}
+
+export function shouldApplyDraftRestore(p: {
+  lastSubmitVersion: number | null; currentVersion: number; currentDraft: string; restoreText: string;
+}): boolean {
+  if (p.lastSubmitVersion !== null && p.currentVersion !== p.lastSubmitVersion) return false;
+  return !(p.currentDraft.trim().length > 0 && p.currentDraft !== p.restoreText);
+}
 
 export function usePromptComposer({
   mode, busy, focusTrigger, draftRestore, onClearDraftRestore, onNotify, onSubmit, onSubmitted,
@@ -17,16 +28,23 @@ export function usePromptComposer({
   onSubmit: (payload: { text: string; chips: AttachedChip[] }) => Promise<boolean> | boolean | void;
   onSubmitted?: () => void;
 }) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraftRaw] = useState("");
   const [caret, setCaret] = useState(0);
-  const [chips, setChips] = useState<AttachedChip[]>([]);
+  const [chips, setChipsRaw] = useState<AttachedChip[]>([]);
   const [secretHintCount, setSecretHintCount] = useState(0);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const submittingRef = useRef(false);
+  const draftVersionRef = useRef(0);
+  const lastSubmitVersionRef = useRef<number | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const lastRestoreNonceRef = useRef(0);
   const restoredPendingEditRef = useRef(false);
   const heightRafRef = useRef(0);
+
+  const setDraft = useCallback((next: SetStateAction<string>) => { draftVersionRef.current += 1; setDraftRaw(next); }, []);
+  const setChips = useCallback((next: SetStateAction<AttachedChip[]>) => { draftVersionRef.current += 1; setChipsRaw(next); }, []);
 
   const syncTextareaHeight = useCallback(() => {
     if (SUPPORTS_FIELD_SIZING) return;
@@ -47,10 +65,7 @@ export function usePromptComposer({
     if (!el) return;
     const ro = new ResizeObserver(() => syncTextareaHeight());
     ro.observe(el);
-    return () => {
-      ro.disconnect();
-      if (heightRafRef.current) window.cancelAnimationFrame(heightRafRef.current);
-    };
+    return () => { ro.disconnect(); if (heightRafRef.current) window.cancelAnimationFrame(heightRafRef.current); };
   }, [syncTextareaHeight]);
 
   useEffect(() => { syncTextareaHeight(); }, [draft, mode, syncTextareaHeight]);
@@ -59,11 +74,14 @@ export function usePromptComposer({
   useEffect(() => {
     if (!draftRestore || draftRestore.nonce <= lastRestoreNonceRef.current) return;
     lastRestoreNonceRef.current = draftRestore.nonce;
+    const ok = shouldApplyDraftRestore({
+      lastSubmitVersion: lastSubmitVersionRef.current, currentVersion: draftVersionRef.current,
+      currentDraft: draftRef.current, restoreText: draftRestore.text,
+    });
+    if (!ok) { onClearDraftRestore?.(); return; }
     restoredPendingEditRef.current = true;
-    setDraft(draftRestore.text);
-    setCaret(draftRestore.text.length);
-    setChips(draftRestore.chips);
-  }, [draftRestore]);
+    setDraftRaw(draftRestore.text); setCaret(draftRestore.text.length); setChipsRaw(draftRestore.chips);
+  }, [draftRestore, onClearDraftRestore]);
 
   const consumeDraftRestore = useCallback(() => {
     if (!restoredPendingEditRef.current) return;
@@ -82,7 +100,7 @@ export function usePromptComposer({
       return { text: cleaned, redacted: redactedCount };
     }
     return { text: nextText, redacted: 0 };
-  }, [onNotify]);
+  }, [onNotify, setChips]);
 
   const handlePaste = useCallback((e: ClipboardEvent<HTMLTextAreaElement>, onResetDismissed: () => void) => {
     const text = e.clipboardData.getData("text/plain");
@@ -102,7 +120,7 @@ export function usePromptComposer({
       );
       onNotify?.("已于粘贴边界拦截明文凭据并替换为占位符");
     }
-  }, [consumeDraftRestore, draft, onNotify]);
+  }, [consumeDraftRestore, draft, onNotify, setChips, setDraft]);
 
   const handleChange = useCallback((val: string, nextCaret: number, onResetDismissed: () => void) => {
     consumeDraftRestore();
@@ -110,13 +128,13 @@ export function usePromptComposer({
     const { text, redacted } = applySecretGuard(val);
     setDraft(text);
     setCaret(redacted > 0 ? text.length : nextCaret);
-  }, [applySecretGuard, consumeDraftRestore]);
+  }, [applySecretGuard, consumeDraftRestore, setDraft]);
 
   const removeChip = useCallback((chip: AttachedChip) => {
     consumeDraftRestore();
     setChips((cur) => cur.filter((x) => x.id !== chip.id));
     if (chip.secret) setSecretHintCount(0);
-  }, [consumeDraftRestore]);
+  }, [consumeDraftRestore, setChips]);
 
   const noteChips = chips.filter((c) => !c.secret);
   const canSend = (draft.trim().length > 0 || noteChips.length > 0) && !busy;
@@ -126,16 +144,21 @@ export function usePromptComposer({
     const { text: guardedText, redacted } = applySecretGuard(draft);
     if (redacted > 0) { setDraft(guardedText); setCaret(guardedText.length); return; }
     if (!guardedText.trim() && noteChips.length === 0) return;
+    const frozenChips = [...chips];
+    const versionAtSubmit = draftVersionRef.current;
+    lastSubmitVersionRef.current = versionAtSubmit;
     submittingRef.current = true;
     try {
-      const accepted = await onSubmit({ text: guardedText, chips });
+      const accepted = await onSubmit({ text: guardedText, chips: frozenChips });
       if (accepted === false) return;
-      setDraft(""); setCaret(0); setChips([]); setSecretHintCount(0);
+      if (shouldClearDraftAfterSubmit(versionAtSubmit, draftVersionRef.current)) {
+        setDraftRaw(""); setCaret(0); setChipsRaw([]); setSecretHintCount(0);
+      }
       onSubmitted?.();
     } finally {
       submittingRef.current = false;
     }
-  }, [applySecretGuard, canSend, chips, draft, noteChips.length, onSubmit, onSubmitted]);
+  }, [applySecretGuard, canSend, chips, draft, noteChips.length, onSubmit, onSubmitted, setDraft]);
 
   return {
     draft, setDraft, caret, setCaret, chips, setChips, secretHintCount,
