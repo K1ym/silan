@@ -1269,6 +1269,8 @@ test("Phase2A R2 Fixes (FE2A-R2-B1, FE2A-B4, FE2A-R2-NB1/NB2): mergeWorkspaceEff
   assert.match(paletteSrc, /shouldFilter=\{false\}/);
   assert.match(paletteSrc, /serverResult\.matchedQuery\s*===\s*q/);
   assert.match(paletteSrc, /serverMatchedIds\.has\(r\.id\)/);
+  assert.match(paletteSrc, /value=\{item\.id\}/, "Command.Item must use immutable item.id so 180ms FTS hint enrichment never drops aria-selected/Enter (FE2A-R3-B1)");
+  assert.match(paletteSrc, /value=\{activeValue\}/, "Command root must control activeValue with fallback to renderedIds[0] (FE2A-R3-B1)");
 
   // 6. FE2A-R2-NB1: SpaceWorkspace guards [p.space.id] reset with prevSpaceIdRef so StrictMode keeps highlight
   const wsSrc = fs.readFileSync(path.join(srcRoot, "features/space/SpaceWorkspace.tsx"), "utf8");

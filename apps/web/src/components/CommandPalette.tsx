@@ -51,6 +51,7 @@ export function CommandPalette(props: CommandPaletteProps) {
 
 function CommandPaletteDialog(p: CommandPaletteProps) {
   const [query, setQuery] = useState("");
+  const [selectedId, setSelectedId] = useState("");
   const [serverResult, setServerResult] = useState<{ matchedQuery: string; hits: DaemonSearchHit[] }>({
     matchedQuery: "",
     hits: [],
@@ -59,6 +60,7 @@ function CommandPaletteDialog(p: CommandPaletteProps) {
   useEffect(() => {
     if (p.open) {
       setQuery("");
+      setSelectedId("");
       setServerResult({ matchedQuery: "", hits: [] });
     }
   }, [p.open]);
@@ -168,12 +170,23 @@ function CommandPaletteDialog(p: CommandPaletteProps) {
       list.push(r);
       byGroup.set(r.group, list);
     }
-    return [...byGroup.entries()];
+    return [...byGroup.entries()].map(
+      ([groupName, items]): [GroupName, PaletteRow[]] => [groupName, q ? items : items.slice(0, 6)],
+    );
   }, [p.spaces, p.bots, p.notesBySpace, p.memories, p.delibsBySpace, p.commitments, serverResult, query, p.dark, p.onNewChat, p.onToggleDark, p.onOpenSettings, p.onSelectSpace, p.onSelectPersona, p.onJumpEntity]);
+
+  const renderedIds = useMemo(() => grouped.flatMap(([, items]) => items.map((item) => item.id)), [grouped]);
+  const activeValue = renderedIds.includes(selectedId) ? selectedId : (renderedIds[0] ?? "");
 
   return (
     <OverlayModal open={p.open} label="全局命令与搜索" align="top" maxWidthClass="max-w-[560px]" onClose={p.onClose}>
-      <Command label="全局命令与搜索" shouldFilter={false} className="silan-cmdk flex flex-col bg-surface">
+      <Command
+        label="全局命令与搜索"
+        shouldFilter={false}
+        value={activeValue}
+        onValueChange={setSelectedId}
+        className="silan-cmdk flex flex-col bg-surface"
+      >
         <div className="flex h-12 items-center gap-2.5 border-b border-line-soft px-4">
           <MagnifyingGlass size={15.5} className="shrink-0 text-ink-3" />
           <Command.Input
@@ -193,11 +206,10 @@ function CommandPaletteDialog(p: CommandPaletteProps) {
           </Command.Empty>
           {grouped.map(([groupName, items]) => (
             <Command.Group key={groupName} heading={groupName}>
-              {(query.trim() ? items : items.slice(0, 6)).map((item) => (
+              {items.map((item) => (
                 <Command.Item
                   key={item.id}
-                  value={`${item.label} ${item.hint} ${item.group} ${item.id}`}
-                  keywords={item.keywords}
+                  value={item.id}
                   onSelect={() => { item.run(); p.onClose(); }}
                 >
                   {item.icon}
