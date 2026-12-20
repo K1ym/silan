@@ -11,6 +11,7 @@ import {
   UpdateSpaceInputSchema,
 } from "../../../packages/contracts/src/index.ts";
 import {
+  assertSpacePrivilegedCapabilitiesAuth,
   executeCompartmentShred,
   inspectRing0CompartmentRecords,
   isBusyPurgeError,
@@ -28,6 +29,7 @@ import { abortCollaborationsForSpace } from "./collaboration-runner.ts";
 import { registerCollaborationRoutes } from "./routes-collaborations.ts";
 import { registerConnectorRoutes } from "./routes-connectors.ts";
 import { registerMcpRoutes } from "./routes-mcp.ts";
+import { registerAdminMcpMemoryRoutes, registerPublicMcpMemoryRoutes } from "./routes-mcp-memory.ts";
 import { registerNodeRoutes } from "./routes-nodes.ts";
 import { registerWorkstreamDriftRoutes } from "./routes-workstreams-drift.ts";
 import { registerCognitionV03Routes } from "./routes-cognition-v03.ts";
@@ -103,8 +105,9 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
     });
   });
 
-  // Public RFC 9449 DPoP OAuth & browser session endpoints (mounted OUTSIDE admin `/api/*`).
+  // Public RFC 9449 DPoP OAuth, RFC 9728/OAuth 2.1 Memory MCP & browser session endpoints (OUTSIDE `/api/*`).
   registerImeOAuthRoutes(app, deps);
+  registerPublicMcpMemoryRoutes(app, deps);
   registerPublicAuthRoutes(app, deps);
 
   app.use("/api/*", async (c, next) => {
@@ -191,6 +194,8 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
     }
     const parsed = await parseJsonBody(c.req.raw, CreateSpaceInputSchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    const privCap = assertSpacePrivilegedCapabilitiesAuth(c.get("auth"), null, parsed.data);
+    if (!privCap.ok) return c.json({ error: privCap.error }, 403);
     if (parsed.data.compartmentId === "cmp_global") {
       return c.json({ error: "ReservedCompartmentId: 'cmp_global' is reserved for unscoped global memory" }, 403);
     }
@@ -281,6 +286,8 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
     }
     const parsed = await parseJsonBody(c.req.raw, UpdateSpaceInputSchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    const privCap = assertSpacePrivilegedCapabilitiesAuth(auth, existing, parsed.data);
+    if (!privCap.ok) return c.json({ error: privCap.error }, 403);
     const updated = deps.store.updateSpace(targetId, parsed.data, deps.kernel.getAuthorityEpoch());
     if (!updated) return c.json({ error: "SpaceNotFound" }, 404);
     return c.json({ space: updated });
@@ -552,6 +559,7 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
   registerCollaborationRoutes(app, deps);
   registerBrowserRoutes(app, deps);
   registerMcpRoutes(app, deps);
+  registerAdminMcpMemoryRoutes(app, deps);
   registerConnectorRoutes(app, deps);
   registerNodeRoutes(app, deps);
   registerWorkstreamDriftRoutes(app, deps);

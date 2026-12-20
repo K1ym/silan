@@ -11,6 +11,7 @@ import {
   S2_TOOL_NAMES,
   type Bot,
   type BotCapPreset,
+  type FailoverCandidate,
   type Space,
   type SpaceBot,
   type ThinkingEffort,
@@ -33,19 +34,20 @@ import {
   type TurnToolDefinition,
 } from "../../../packages/ports/src/model/index.ts";
 import type { OutputRedactor, PreSendSecretScanner } from "../../../packages/secrets/src/index.ts";
+import { executeStepWithSafeFailover, EXTERNAL_CLI_HARNESSES } from "./executor-failover-runner.ts";
 import { createS2ToolBackend, mintSpaceS2Cap } from "./s2-tool-backend.ts";
 import { SILAN_TURN_TOOLS } from "./runtime-tools.ts";
 import { filterToolsForBot, filterToolsForPreparedSpeaker, type PreparedSpaceTurnSpeaker } from "./runtime-bot-turn.ts";
 import type { DaemonAuthContext, DaemonRouterDeps } from "./types.ts";
 
 const S2_TOOL_NAME_SET = new Set<string>(S2_TOOL_NAMES);
-const EXTERNAL_HARNESSES = new Set(["codex", "claude", "pi", "acp", "antigravity"]);
 
 export type StandaloneHarnessResolution =
   | {
       ok: true;
-      executedHarness: "s2" | "model";
+      executedHarness: string;
       speakerHarness: string;
+      isExternal: boolean;
     }
   | {
       ok: false;
@@ -54,44 +56,57 @@ export type StandaloneHarnessResolution =
     };
 
 /**
- * Wave E1 Standalone Routing Gate (`Plan §3.7`):
- * 1. Explicit per-turn external harness request (`body.harness` in external slugs) -> fail closed `501 ExternalHarnessConfinementPending`.
- * 2. Legacy stored Bot preference (`body.harness` omitted, stored harness is external slug e.g. `"claude"`) ->
- *    execute safely via `ModelExecutorAdapter`, keep `speaker.harness` as configured Bot preference, emit `executedHarness: "model"`.
- * 3. Built-in `"s2"` / `"model"` (Brain default `"s2"`, new Bots default `"s2"`, or explicit `body.harness: "s2" | "model"`) ->
- *    execute via `S2ExecutorAdapter` / `ModelExecutorAdapter`.
+ * Wave E2 Standalone Routing Gate (`Plan §3.7` + `§4.3`):
+ * 1. Explicit per-turn external harness (`body.harness` in `codex`/`claude`/`pi`/`acp`/`antigravity`):
+ *    - If `disableExternalHarnesses === true` (zero-CLI benchmark mode): fail closed `501 ExternalHarnessDisabled`.
+ *    - Otherwise route directly through Wave E2 `--unshare-all` OS confinement + Unix-socket MCP bridge!
+ * 2. Legacy stored Bot preference (`body.harness` omitted, stored harness is external slug e.g. `"claude"`):
+ *    - Preserve v0.4 compatibility (`executedHarness: "model"`, `speakerHarness: configuredHarness`).
+ * 3. Built-in `"s2"` / `"model"`: route directly to `S2ExecutorAdapter` / `ModelExecutorAdapter`.
  */
 export function resolveStandaloneTurnHarness(params: {
   requestedHarness?: string;
   configuredHarness?: string;
+  disableExternalHarnesses?: boolean;
 }): StandaloneHarnessResolution {
   if (params.requestedHarness !== undefined) {
     const norm = normalizeBotHarness(params.requestedHarness);
     if (norm === "s2" || norm === "model") {
-      return { ok: true, executedHarness: norm, speakerHarness: norm };
+      return { ok: true, executedHarness: norm, speakerHarness: norm, isExternal: false };
+    }
+    if (EXTERNAL_CLI_HARNESSES.has(norm)) {
+      if (params.disableExternalHarnesses) {
+        return {
+          ok: false,
+          status: 501,
+          error: `ExternalHarnessDisabled: harness '${params.requestedHarness}' is disabled in zero-CLI mode`,
+        };
+      }
+      return { ok: true, executedHarness: norm, speakerHarness: norm, isExternal: true };
     }
     return {
       ok: false,
       status: 501,
-      error: `ExternalHarnessConfinementPending: harness '${params.requestedHarness}' requires Wave E2 OS confinement`,
+      error: `ExternalHarnessUnsupported: unknown harness '${params.requestedHarness}'`,
     };
   }
 
   if (!params.configuredHarness) {
-    return { ok: true, executedHarness: "s2", speakerHarness: "s2" };
+    return { ok: true, executedHarness: "s2", speakerHarness: "s2", isExternal: false };
   }
   const normCfg = normalizeBotHarness(params.configuredHarness);
   if (normCfg === "s2" || normCfg === "model") {
-    return { ok: true, executedHarness: normCfg, speakerHarness: normCfg };
+    return { ok: true, executedHarness: normCfg, speakerHarness: normCfg, isExternal: false };
   }
-  if (EXTERNAL_HARNESSES.has(normCfg) || normCfg.length > 0) {
+  if (EXTERNAL_CLI_HARNESSES.has(normCfg) || normCfg.length > 0) {
     return {
       ok: true,
       executedHarness: "model",
       speakerHarness: params.configuredHarness,
+      isExternal: false,
     };
   }
-  return { ok: true, executedHarness: "s2", speakerHarness: "s2" };
+  return { ok: true, executedHarness: "s2", speakerHarness: "s2", isExternal: false };
 }
 
 function s2DescriptorsToTurnTools(
@@ -108,7 +123,7 @@ function s2DescriptorsToTurnTools(
 }
 
 export function selectStandaloneTurnTools(params: {
-  executedHarness: "s2" | "model";
+  executedHarness: string;
   turnWeight: TurnWeight;
   spaceId: string | null;
   isHuman?: boolean;
@@ -182,17 +197,18 @@ export interface BridgedTurnExecution {
   readonly handle: ModelStreamHandle;
   readonly ready: Promise<void>;
   getStepResult(): ExecutorStepResult | null;
+  getFailoverMeta(): { executedHarness: string; handoffIds: string[] };
 }
 
 /**
  * Bridges standalone `/api/runtime/turn` and `/api/bots/:id/turn` through `deps.executorRegistry`
- * (`S2ExecutorAdapter` / `ModelExecutorAdapter`) into a standard `ModelStreamHandle` for
- * `createGuardedTurnSseResponse`, while registering the run in `deps.activeS2RunAborts`.
+ * (`S2ExecutorAdapter`, `ModelExecutorAdapter`, and confined Wave E2 external CLI harnesses)
+ * with safe-checkpoint failover (`HandoffBundleV1` + `executor_attempts`).
  */
 export function startStandaloneExecutorTurn(params: {
   deps: DaemonRouterDeps;
   auth: DaemonAuthContext;
-  executedHarness: "s2" | "model";
+  executedHarness: string;
   turnKind: "space_runtime" | "bot_direct";
   turnId: string;
   space: Space | null;
@@ -203,6 +219,8 @@ export function startStandaloneExecutorTurn(params: {
   taskId?: string;
   provider: string;
   modelId: string;
+  fallbackCandidates?: readonly FailoverCandidate[];
+  sourceCompartmentIds?: readonly string[];
   staticSystemPrefix: string;
   dynamicContext: string;
   prompt: string;
@@ -222,11 +240,6 @@ export function startStandaloneExecutorTurn(params: {
   abortController: AbortController;
 }): BridgedTurnExecution {
   const { deps, executedHarness, space, bot } = params;
-  const adapter = deps.executorRegistry.getExact(executedHarness) ?? deps.executorRegistry.resolve(executedHarness);
-  if (!adapter) {
-    throw new Error(`ExecutorNotRegistered: '${executedHarness}'`);
-  }
-
   const runId = `run_${params.turnId}`;
   const compartmentId = space?.compartmentId ?? bot?.compartmentId ?? "system:audit";
   const capPreset: BotCapPreset = bot
@@ -258,6 +271,8 @@ export function startStandaloneExecutorTurn(params: {
   let streamEnded = false;
   let streamFailure: unknown = null;
   let stepResult: ExecutorStepResult | null = null;
+  let finalExecutedHarness = executedHarness;
+  let finalHandoffIds: string[] = [];
   let readySettled = false;
   let resolveReady!: () => void;
   let rejectReady!: (err: unknown) => void;
@@ -290,33 +305,38 @@ export function startStandaloneExecutorTurn(params: {
     controller: params.abortController,
   });
 
-  const s2Backend =
-    executedHarness === "s2"
-      ? createS2ToolBackend({
-          deps,
-          auth: params.auth,
-          space,
-          bot,
-          actorId: params.actorId,
-          actorScope: effectiveActorScope,
-          runId,
-          memoryCtx: params.memoryCtx,
-          redactor: params.redactor,
-          validateRunBasis: params.validateRunBasis,
-        })
-      : undefined;
+  const needsS2Backend =
+    executedHarness === "s2" ||
+    EXTERNAL_CLI_HARNESSES.has(executedHarness) ||
+    Boolean(params.fallbackCandidates?.some((c) => c.harness === "s2" || EXTERNAL_CLI_HARNESSES.has(c.harness)));
 
-  const s2Cap =
-    executedHarness === "s2"
-      ? mintSpaceS2Cap({
-          deps,
-          spaceId: space?.id ?? null,
-          compartmentId,
-          subject: bot ? `bot:${bot.id}` : params.auth.isHuman ? "brain" : nonHumanAgentScope,
-          allowedRights: effectiveCap.allowedRights as Right[],
-          allowFileWrite: effectiveCap.allowFileWrite && space !== null,
-        })
-      : undefined;
+  let activeOnBeforeMutation: ((effectRef: string) => void) | null = null;
+  const s2Backend = needsS2Backend
+    ? createS2ToolBackend({
+        deps,
+        auth: params.auth,
+        space,
+        bot,
+        actorId: params.actorId,
+        actorScope: effectiveActorScope,
+        runId,
+        memoryCtx: params.memoryCtx,
+        redactor: params.redactor,
+        validateRunBasis: params.validateRunBasis,
+        onBeforeMutatingEffect: (effectRef) => activeOnBeforeMutation?.(effectRef),
+      })
+    : undefined;
+
+  const s2Cap = needsS2Backend
+    ? mintSpaceS2Cap({
+        deps,
+        spaceId: space?.id ?? null,
+        compartmentId,
+        subject: bot ? `bot:${bot.id}` : params.auth.isHuman ? "brain" : nonHumanAgentScope,
+        allowedRights: effectiveCap.allowedRights as Right[],
+        allowFileWrite: effectiveCap.allowFileWrite && space !== null,
+      })
+    : undefined;
 
   const stepReq: ExecutorStepRequest = {
     runId,
@@ -349,20 +369,56 @@ export function startStandaloneExecutorTurn(params: {
     s2Kernel: deps.kernel,
     s2Cap,
     validateRunBasis: params.validateRunBasis,
-    onModelStreamEvent: (ev) => pushEvent(ev),
+    onModelStreamEvent: (ev) => {
+      if (ev.type === "done" || ev.type === "error") return;
+      pushEvent(ev);
+    },
     onStreamReady: () => resolveReady(),
     signal: params.abortController.signal,
   };
 
-  const resultPromise: Promise<ModelTurnResult> = adapter
-    .executeStep(stepReq)
-    .then((res) => {
+  const sourceCompartmentIds = [
+    ...new Set([
+      compartmentId,
+      ...(bot?.compartmentId ? [bot.compartmentId] : []),
+      ...(params.sourceCompartmentIds ?? []),
+    ]),
+  ];
+
+  const resultPromise: Promise<ModelTurnResult> = executeStepWithSafeFailover({
+    deps,
+    auth: params.auth,
+    space,
+    bot,
+    compartmentId,
+    sourceCompartmentIds,
+    primary: { harness: executedHarness, provider: params.provider, modelId: params.modelId },
+    fallbackCandidates: params.fallbackCandidates,
+    baseStepReq: stepReq,
+    s2Backend,
+    s2Cap,
+    effectiveCap,
+    turnWeight: params.turnWeight,
+    toolSelection: params.toolSelection,
+    redactor: params.redactor,
+    scanner: params.scanner,
+    validateRunBasis: params.validateRunBasis,
+    setMutationHook: (hook) => {
+      activeOnBeforeMutation = hook;
+    },
+    onModelStreamEvent: (ev) => {
+      if (ev.type === "done" || ev.type === "error") return;
+      pushEvent(ev);
+    },
+    onStreamReady: () => resolveReady(),
+  })
+    .then((outcome) => {
       resolveReady();
-      stepResult = res;
-      if (!res.modelTurnResult) {
-        throw new Error(`ExecutorMissingModelTurnResult: harness '${res.harness}' returned no ModelTurnResult`);
-      }
-      return res.modelTurnResult;
+      stepResult = outcome.stepResult;
+      finalExecutedHarness = outcome.executedHarness;
+      finalHandoffIds = outcome.handoffIds;
+      pushEvent({ type: "done", result: outcome.modelTurnResult });
+      return outcome.modelTurnResult;
     })
     .catch((err) => {
       streamFailure = err;
@@ -415,5 +471,6 @@ export function startStandaloneExecutorTurn(params: {
     },
     ready,
     getStepResult: () => stepResult,
+    getFailoverMeta: () => ({ executedHarness: finalExecutedHarness, handoffIds: [...finalHandoffIds] }),
   };
 }

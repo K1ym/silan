@@ -68,6 +68,52 @@ export function deriveActorId(auth: DaemonAuthContext): string {
   return `${role}:${principal}`;
 }
 
+/**
+ * Enforces unrestricted human authority for Wave E2 privileged Space capability mutations:
+ * 1. Any creation or `false -> true` transition of `allowNativeCliWorktreeWrite`.
+ * 2. Any creation or change to `allowedFallbackProviders`.
+ */
+export function assertSpacePrivilegedCapabilitiesAuth(
+  auth: DaemonAuthContext,
+  existing: { capabilities?: { worktreeIsolation?: { allowNativeCliWorktreeWrite?: boolean; requireOutboundLeakFirewall?: boolean }; allowedFallbackProviders?: string[] } } | null,
+  input: { capabilities?: { worktreeIsolation?: { allowNativeCliWorktreeWrite?: boolean; requireOutboundLeakFirewall?: boolean }; allowedFallbackProviders?: string[] } | null },
+): { ok: true } | { ok: false; error: string } {
+  const prevWorktreeWrite = Boolean(existing?.capabilities?.worktreeIsolation?.allowNativeCliWorktreeWrite);
+  const nextWorktreeWrite =
+    input.capabilities === undefined
+      ? prevWorktreeWrite
+      : Boolean(input.capabilities?.worktreeIsolation?.allowNativeCliWorktreeWrite);
+  if (nextWorktreeWrite && !prevWorktreeWrite && !isUnrestrictedHuman(auth)) {
+    return {
+      ok: false,
+      error: "SovereignGateDenied: enabling allowNativeCliWorktreeWrite requires unrestricted human consent",
+    };
+  }
+  const prevFwDisabled = existing?.capabilities?.worktreeIsolation?.requireOutboundLeakFirewall === false;
+  const nextFwDisabled =
+    input.capabilities === undefined
+      ? prevFwDisabled
+      : input.capabilities?.worktreeIsolation?.requireOutboundLeakFirewall === false;
+  if (nextFwDisabled && !prevFwDisabled && !isUnrestrictedHuman(auth)) {
+    return {
+      ok: false,
+      error: "SovereignGateDenied: modifying requireOutboundLeakFirewall requires unrestricted human authority",
+    };
+  }
+  const prevProviders = JSON.stringify(existing?.capabilities?.allowedFallbackProviders ?? []);
+  const nextProviders =
+    input.capabilities === undefined
+      ? prevProviders
+      : JSON.stringify(input.capabilities?.allowedFallbackProviders ?? []);
+  if (nextProviders !== prevProviders && !isUnrestrictedHuman(auth)) {
+    return {
+      ok: false,
+      error: "SovereignGateDenied: updating allowedFallbackProviders requires unrestricted human authority",
+    };
+  }
+  return { ok: true };
+}
+
 const FORBIDDEN_AUTH_BODY_FIELDS = new Set(["humanStated", "userStated", "explicitHumanOverride"]);
 
 /**

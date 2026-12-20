@@ -147,6 +147,7 @@ export async function runS2ThreeDomainBenchmark(): Promise<{
     port: 0,
     models,
     defaultModel: { provider: "faux-bench", modelId: "s2-bench" },
+    disableExternalHarnesses: true,
   });
   const tok = daemon.authToken!;
 

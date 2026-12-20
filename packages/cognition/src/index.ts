@@ -19,6 +19,7 @@ export * from "./s2-aci.ts";
 export * from "./s2-coedit-saga.ts";
 export * from "./s2-folding.ts";
 export * from "./s2-kernel.ts";
+export * from "./handoff-bundle.ts";
 export * from "./situation.ts";
 export * from "./synthesis.ts";
 export * from "./tension-ontology.ts";

@@ -8,6 +8,7 @@ import {
 } from "../../../packages/cognition/src/index.ts";
 import {
   BotHarnessSchema,
+  FailoverCandidateSchema,
   IdSchema,
   ThinkingEffortSchema,
   TurnWeightSchema,
@@ -51,6 +52,7 @@ const BotDirectTurnBodySchema = z
     provider: z.string().trim().min(1).max(64).optional(),
     modelId: z.string().trim().min(1).max(128).optional(),
     harness: BotHarnessSchema.optional(),
+    fallbackCandidates: z.array(FailoverCandidateSchema).max(4).optional(),
     thinkingEffort: ThinkingEffortSchema.optional(),
     maxTokens: z.number().int().min(16).max(32_000).optional(),
     contextWindowTokens: z.number().int().min(1000).max(10_000_000).default(128_000),
@@ -100,6 +102,7 @@ export function registerBotDirectTurnRoutes(
     const harnessRes = resolveStandaloneTurnHarness({
       requestedHarness: body.harness,
       configuredHarness: bot.defaultHarness,
+      disableExternalHarnesses: deps.disableExternalHarnesses,
     });
     if (!harnessRes.ok) return c.json({ error: harnessRes.error }, harnessRes.status);
 
@@ -146,7 +149,7 @@ export function registerBotDirectTurnRoutes(
     const provider = body.provider ?? bot.defaultProvider ?? deps.defaultModel?.provider;
     const modelId = body.modelId ?? bot.defaultModel ?? deps.defaultModel?.modelId;
     const apiKey = provider ? await resolveProviderApiKey(deps, provider, null, auth) : undefined;
-    const canCallModel = canCallProviderModel(deps, provider, modelId, apiKey);
+    const canCallModel = harnessRes.isExternal || canCallProviderModel(deps, provider, modelId, apiKey);
     const speaker = buildSpeakerAttribution({ bot, provider, model: modelId, harness: harnessRes.speakerHarness });
     const turnRedactor = buildTurnRedactor(deps.getRedactorForAuth(auth), apiKey);
     const memoryCitations = l0.entries.map((e) => ({
@@ -354,8 +357,10 @@ export function registerBotDirectTurnRoutes(
         bot,
         actorId,
         conversationId,
-        provider: provider!,
-        modelId: modelId!,
+        provider: provider ?? harnessRes.executedHarness,
+        modelId: modelId ?? harnessRes.executedHarness,
+        fallbackCandidates: body.fallbackCandidates,
+        sourceCompartmentIds: assembledCmps,
         staticSystemPrefix: STATIC_SILAN_SYSTEM_PREFIX,
         dynamicContext,
         prompt: body.prompt,
@@ -379,9 +384,14 @@ export function registerBotDirectTurnRoutes(
       const handle = bridged.handle;
       const attachS2Meta = () => {
         const sr = bridged.getStepResult();
-        return sr?.s2Trace
-          ? { s2Trace: sr.s2Trace, batchIds: sr.batchIds ?? [], suspendedFiberId: sr.suspendedFiberId ?? null }
-          : {};
+        const fm = bridged.getFailoverMeta();
+        const hasBatchMeta = Boolean(sr?.s2Trace || (sr?.batchIds && sr.batchIds.length > 0) || sr?.suspendedFiberId);
+        return {
+          executedHarness: fm.executedHarness,
+          ...(fm.handoffIds.length > 0 ? { handoffIds: fm.handoffIds } : {}),
+          ...(sr?.s2Trace ? { s2Trace: sr.s2Trace } : {}),
+          ...(hasBatchMeta ? { batchIds: sr?.batchIds ?? [], suspendedFiberId: sr?.suspendedFiberId ?? null } : {}),
+        };
       };
       if (!body.stream) {
         const result = await handle.result();
@@ -462,6 +472,8 @@ export function registerBotDirectTurnRoutes(
       const payload = formatBotTurnError(err, err instanceof Error ? err.message : "ModelExecutionFailed");
       turnRedactor.clear();
       if (err instanceof BudgetExceededError) return c.json(payload, 402);
+      if (payload.error.includes("ExternalHarnessDisabled")) return c.json(payload, 501);
+      if (payload.error.includes("HardSandboxUnavailable")) return c.json(payload, 503);
       if (payload.error.includes("ModelNotFound")) return c.json(payload, 404);
       const status =
         payload.errorInfo.httpStatus && payload.errorInfo.httpStatus >= 400 && payload.errorInfo.httpStatus < 600

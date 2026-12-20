@@ -1,12 +1,17 @@
+import fs from "node:fs";
 import path from "node:path";
 import type { CognitiveRuntime } from "../../../packages/cognition/src/index.ts";
 import type { HoldShredState, Microkernel } from "../../../packages/kernel/src/index.ts";
 import type { MemoryProjectionStore } from "../../../packages/memory/src/index.ts";
 import type { WebClipperPort } from "../../../packages/ports/src/clipper/index.ts";
-import { assertArtifactsDirIntegrity, purgeCompartmentArtifactsChecked } from "../../../packages/ports/src/effects/index.ts";
+import {
+  assertArtifactsDirIntegrity,
+  assertSafeArtifactSegment,
+  purgeCompartmentArtifactsChecked,
+} from "../../../packages/ports/src/effects/index.ts";
 import { assertPreimageDirIntegrity, purgeCompartmentPreimagesChecked } from "../../../packages/ports/src/fs/index.ts";
 import type { ImeEventInbox } from "../../../packages/ports/src/ime/index.ts";
-import type { CredentialVault, KekManager } from "../../../packages/secrets/src/index.ts";
+import { secureDeleteFile, type CredentialVault, type KekManager } from "../../../packages/secrets/src/index.ts";
 import { abortCollaborationsForTarget } from "./collaboration-bootstrap.ts";
 import { abortS2RunsForTarget, purgeBotOwnedSpaceS2Artifacts } from "./s2-saga-backend.ts";
 import { buildPendingChildrenShredOutcome, cascadeShredChildIsolatedRuns } from "./isolated-cascade.ts";
@@ -195,6 +200,10 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
   let purgedDaemonChatTurns = 0;
   let purgedDaemonEvents = 0;
   let purgedPendingEvidence = 0;
+  let purgedAttemptRows = 0;
+  let purgedHandoffFiles = 0;
+  let strippedMcpMemoryClients = 0;
+  let revokedMcpMemoryClients = 0;
 
   if (surviving.length > 0) {
     store.markPendingShredCompartment(compartmentId, owningSpace?.id ?? null, pendingHoldRecordIds);
@@ -305,9 +314,62 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
       }
     }
 
+    const extraAttemptEntityIds: string[] = [];
+    try {
+      if (owningSpace) {
+        const mcpStrip = store.mcpMemory.stripSpaceOnForget(owningSpace.id);
+        strippedMcpMemoryClients = mcpStrip.updatedClients;
+        revokedMcpMemoryClients = mcpStrip.autoRevokedClients;
+      }
+      const attemptPurge = store.attempts.purgeByCompartment(compartmentId, owningSpace?.id ?? null, owningBot?.id ?? null);
+      purgedAttemptRows = attemptPurge.attemptIds.length;
+      extraAttemptEntityIds.push(...attemptPurge.attemptIds);
+      for (const art of attemptPurge.handoffArtifacts) {
+        extraAttemptEntityIds.push(art.handoffArtifactId);
+        assertSafeArtifactSegment(art.handoffArtifactId, "ArtifactId");
+        const candidateCmps = new Set<string>([compartmentId, ...art.sourceCompartmentIds]);
+        for (const cmp of candidateCmps) {
+          assertSafeArtifactSegment(cmp, "CompartmentId");
+          assertArtifactsDirIntegrity(dataDir, cmp);
+          const hDir = path.join(path.resolve(dataDir), "artifacts", cmp, "handoffs");
+          let hDirStat: fs.Stats;
+          try {
+            hDirStat = fs.lstatSync(hDir);
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+            throw err;
+          }
+          if (hDirStat.isSymbolicLink() || !hDirStat.isDirectory()) {
+            throw new Error("InsecureArtifactsDir: handoffs directory is a symlink or non-directory");
+          }
+          for (const fname of [`${art.handoffArtifactId}.enc.json`, `handoff_${art.handoffArtifactId}.enc.json`]) {
+            const fp = path.join(hDir, fname);
+            let st: fs.Stats;
+            try {
+              st = fs.lstatSync(fp);
+            } catch (err) {
+              if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+              throw err;
+            }
+            if (st.isSymbolicLink()) {
+              fs.unlinkSync(fp);
+            } else if (st.isFile() && st.nlink === 1) {
+              if (process.platform !== "win32" && (st.mode & 0o077) !== 0) fs.chmodSync(fp, 0o600);
+              secureDeleteFile(fp);
+              purgedHandoffFiles += 1;
+            } else {
+              fs.unlinkSync(fp);
+            }
+          }
+        }
+      }
+    } catch (err) {
+      stageErrors.push(err);
+    }
+
     try {
       const daemonPurge = store.purgeCompartmentData(compartmentId, owningSpace?.id ?? null, {
-        extraEntityIds: [...botTargets.extraEntityIds, ...purgedS2EntityIds],
+        extraEntityIds: [...botTargets.extraEntityIds, ...purgedS2EntityIds, ...extraAttemptEntityIds],
       });
       purgedDaemonMandates = daemonPurge.deletedMandates;
       purgedDaemonDeliberations = daemonPurge.deletedDeliberations;
@@ -363,5 +425,9 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
     revokedSpaceSecrets,
     purgedSpaceSecretRows,
     tamperedSecretFiles,
+    purgedAttemptRows,
+    purgedHandoffFiles,
+    strippedMcpMemoryClients,
+    revokedMcpMemoryClients,
   };
 }

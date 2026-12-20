@@ -18,23 +18,11 @@ import {
 } from "../../../packages/contracts/src/index.ts";
 import type { ObservedUsageTelemetry } from "../../../packages/ports/src/executor/index.ts";
 import { zeroBuffer, type OutputRedactor, type RuntimeCredentialLease } from "../../../packages/secrets/src/index.ts";
-import {
-  captureCollaborationBaseline,
-  loadCollaborationRunBaseline,
-  settleCollaborationStepAttemptSpend,
-} from "./collaboration-baseline.ts";
+import { captureCollaborationBaseline, loadCollaborationRunBaseline, prepareCollaborationMcpBridge, settleCollaborationStepAttemptSpend } from "./collaboration-baseline.ts";
 import { verifyRoundEvidenceCandidates } from "./collaboration-evidence.ts";
-import {
-  buildStaleRunBasisPayload,
-  captureRunBasis,
-  validateRunBasis,
-  type RunBasisSnapshot,
-} from "./runtime-basis.ts";
-import {
-  acquireProviderCredentialLease,
-  getScannerForAuth,
-  scrubSecretPatterns,
-} from "./runtime-tools.ts";
+import { resolveCustomGatewayForProvider, resolveProviderEgressOrigins } from "./executor-failover-runner.ts";
+import { buildStaleRunBasisPayload, captureRunBasis, validateRunBasis, type RunBasisSnapshot } from "./runtime-basis.ts";
+import { acquireProviderCredentialLease, getScannerForAuth, scrubSecretPatterns } from "./runtime-tools.ts";
 import type { CollaborationRunBundle } from "./store-collaborations.ts";
 import type { DaemonAuthContext, DaemonRouterDeps } from "./types.ts";
 
@@ -292,6 +280,7 @@ export async function executeCollaborationStep(params: {
 
   let stepRedactor: OutputRedactor | null = null;
   let leasedCred: { lease: RuntimeCredentialLease; secretName: string } | null = null;
+  let collabBridge: Awaited<ReturnType<typeof prepareCollaborationMcpBridge>> = null;
   let attemptId: string | null = null;
   let latestObservedUsage: ObservedUsageTelemetry | null = null;
 
@@ -373,6 +362,12 @@ export async function executeCollaborationStep(params: {
     const runBaseline = loadCollaborationRunBaseline(deps, space, runId);
     const attemptSeq = deps.store.collaborations.allocateAttemptSeq(runId);
     attemptId = `${runId}_r${nextRoundIndex}_a${attemptSeq}`;
+    collabBridge = await prepareCollaborationMcpBridge({
+      deps, auth, space, bot, participant, runId, redactor: activeRedactor, signal: abortController.signal,
+      validateRunBasis: () => { const c = validateRunBasis(deps, runBasis); return c.ok ? { ok: true } : { ok: false, reason: c.reason }; },
+    });
+    const egress = resolveProviderEgressOrigins(deps, participant.provider);
+    const customGateway = resolveCustomGatewayForProvider(deps, participant.provider);
 
     const stepResult = await adapter.executeStep({
       runId,
@@ -396,6 +391,11 @@ export async function executeCollaborationStep(params: {
       redactor: activeRedactor,
       scanner: stepScanner,
       leakFirewall: stepLeakFirewall,
+      isolationLauncher: deps.executorIsolationLauncher,
+      allowedEgressOrigins: egress.allowedOrigins,
+      allowLocalGatewayOrigins: egress.localGatewayOrigins,
+      ...(customGateway ? { customGateway } : {}),
+      ...(collabBridge ? { mcpBridge: collabBridge.mcpBridge } : {}),
       ...(leasedCred ? { credentialLease: leasedCred.lease } : {}),
       onUsageObserved: (u) => {
         latestObservedUsage = u;
@@ -585,6 +585,7 @@ export async function executeCollaborationStep(params: {
       : scrubSecretPatterns(stepRedactor ? stepRedactor.redactText(rawMsg) : rawMsg);
     return { ok: false, status: 500, body: { error: safeMsg } };
   } finally {
+    await collabBridge?.cleanup().catch(() => {});
     leasedCred?.lease.dispose();
     stepRedactor?.clear();
     deps.activeCollaborationLocks.delete(runId);

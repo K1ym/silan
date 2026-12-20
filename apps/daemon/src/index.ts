@@ -369,6 +369,9 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     let routerDepsRef: DaemonRouterDeps | null = null;
     const waveC1 = createWaveC1Runtime({
       dataDir, kernel, store, modelPort, redactor, scanner, nowMs, extraExecutors: config.extraExecutors,
+      executorIsolationLauncher: config.executorIsolationLauncher, requireHardCliIsolation: config.requireHardCliIsolation,
+      daemonHost: host, getDaemonPort: () => boundPort, antigravityCommand: config.antigravityCommand,
+      antigravityArgs: config.antigravityArgs, antigravityAuthProfileDir: config.antigravityAuthProfileDir,
       ...createDaemonS2Factories(() => routerDepsRef),
     });
     const deferredPendingShreds = recoverPendingShredsOnStartup({ kernel, kekManager, store, activeIsolatedRunAborts, nowMs }, runShredForCompartment);
@@ -453,6 +456,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       folderSnapshotProvider,
       modelPort,
       envelopeStore: waveC1.envelopeStore, executorRegistry: waveC1.executorRegistry,
+      executorIsolationLauncher: waveC1.executorIsolationLauncher,
+      disableExternalHarnesses: Boolean(config.disableExternalHarnesses),
       browserPort: activeWaveC2.browserPort, mcpManager: activeWaveC2.mcpManager,
       connectorOAuth, activeConnectorAborts, nodeHub: activeNodeHub,
       netDnsLookup: config.netDnsLookup, teardownSpaceExternalPorts: teardownSpaceAll,

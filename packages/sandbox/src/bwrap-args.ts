@@ -10,6 +10,14 @@ export class SensitiveWorkspacePathError extends Error {
   }
 }
 
+export class AuthProfileIntegrityError extends Error {
+  readonly code = "AuthProfileIntegrityDenied";
+  constructor(message: string) {
+    super(message);
+    this.name = "AuthProfileIntegrityError";
+  }
+}
+
 const MERGED_USR = ["/bin", "/lib", "/lib64", "/sbin"] as const;
 const ETC_ALLOW = [
   "/etc/alternatives",
@@ -19,6 +27,7 @@ const ETC_ALLOW = [
   "/etc/localtime",
   "/etc/nsswitch.conf",
 ] as const;
+const CLI_TLS_ETC_ALLOW = ["/etc/ssl", "/etc/ca-certificates", "/etc/pki"] as const;
 
 function canonicalizeIfExists(targetPath: string): string {
   const resolved = path.resolve(targetPath);
@@ -149,5 +158,195 @@ export function buildHardenedBwrapSpec(params: {
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
   };
+  return { argv: args, env, workspaceReal, nodeRealPath };
+}
+
+/**
+ * Separate directory vs file integrity validation for read-only CLI auth profile directories
+ * (e.g. `~/.silan-data/runtime-auth/antigravity`): directories must be non-symlink & `0700`-compatible
+ * (`mode & 0o077 === 0`); every nested file must be regular, non-symlink, `nlink === 1`, `mode & 0o077 === 0`.
+ */
+export function assertAuthProfileDirIntegrity(authProfileDir: string): string {
+  const abs = path.resolve(authProfileDir);
+  let rootSt: fs.Stats;
+  try {
+    rootSt = fs.lstatSync(abs);
+  } catch {
+    throw new AuthProfileIntegrityError(`AuthProfileIntegrityDenied: auth profile directory does not exist`);
+  }
+  if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) {
+    throw new AuthProfileIntegrityError("AuthProfileIntegrityDenied: auth profile root must be a real directory");
+  }
+  if (process.platform !== "win32" && (rootSt.mode & 0o077) !== 0) {
+    throw new AuthProfileIntegrityError("AuthProfileIntegrityDenied: auth profile directory must be owner-only (0700)");
+  }
+  const realRoot = fs.realpathSync(abs);
+  let visited = 0;
+  const walk = (dir: string, depth: number) => {
+    if (depth > 8) throw new AuthProfileIntegrityError("AuthProfileIntegrityDenied: auth profile nesting too deep");
+    for (const name of fs.readdirSync(dir)) {
+      visited += 1;
+      if (visited > 512) throw new AuthProfileIntegrityError("AuthProfileIntegrityDenied: auth profile too many entries");
+      const full = path.join(dir, name);
+      const st = fs.lstatSync(full);
+      if (st.isSymbolicLink()) {
+        throw new AuthProfileIntegrityError(`AuthProfileIntegrityDenied: symlink forbidden in auth profile (${name})`);
+      }
+      if (process.platform !== "win32" && (st.mode & 0o077) !== 0) {
+        throw new AuthProfileIntegrityError(`AuthProfileIntegrityDenied: non-owner permissions on ${name}`);
+      }
+      if (st.isDirectory()) {
+        walk(full, depth + 1);
+      } else if (st.isFile()) {
+        if (st.nlink !== 1) {
+          throw new AuthProfileIntegrityError(`AuthProfileIntegrityDenied: hardlinked file forbidden (${name})`);
+        }
+      } else {
+        throw new AuthProfileIntegrityError(`AuthProfileIntegrityDenied: non-regular entry forbidden (${name})`);
+      }
+    }
+  };
+  walk(realRoot, 0);
+  return realRoot;
+}
+
+export interface CliIsolationBwrapParams {
+  scratchCwd: string;
+  privateHome: string;
+  silanDataDir?: string;
+  commandArgv: readonly string[];
+  nodeExecPath?: string;
+  roBindPaths?: ReadonlyArray<{ hostPath: string; sandboxPath?: string }>;
+  rwBindPaths?: ReadonlyArray<{ hostPath: string; sandboxPath: string }>;
+  mcpSocketPath?: string;
+  egressSocketPath?: string;
+  authProfileDir?: string;
+  authProfileMountTarget?: string;
+  extraEnv?: Record<string, string | undefined>;
+}
+
+function assertSafeCliBindEntry(
+  realHost: string,
+  target: string,
+  sensitiveRoots: readonly string[],
+  homeReal: string,
+): void {
+  const extraSensitive = [
+    "/etc",
+    path.join(homeReal, ".config"),
+    path.join(homeReal, ".claude"),
+    path.join(homeReal, ".codex"),
+  ];
+  if (
+    realHost === "/" ||
+    realHost === "/home" ||
+    realHost === homeReal ||
+    sensitiveRoots.some((r) => pathsOverlap(realHost, r)) ||
+    extraSensitive.some((r) => pathsOverlap(realHost, r))
+  ) {
+    throw new SensitiveWorkspacePathError("SensitiveWorkspacePathDenied: bind hostPath overlaps protected root");
+  }
+  if (
+    target === "/" ||
+    target === "/home" ||
+    target === "/home/sandbox" ||
+    pathsOverlap(target, "/run/silan") ||
+    pathsOverlap(target, "/etc") ||
+    pathsOverlap(target, "/proc") ||
+    pathsOverlap(target, "/dev")
+  ) {
+    throw new SensitiveWorkspacePathError("SensitiveWorkspacePathDenied: bind sandboxPath overlaps reserved mount");
+  }
+}
+
+/**
+ * Full `--unshare-all` (INCLUDING `--unshare-net`) minimal-root `bwrap` spec for external CLI harnesses
+ * (`codex`, `claude`, `pi` worker, `acp`/`antigravity`). Zero `--ro-bind / /`; mounts ONLY scratch/worktree
+ * cwd, read-only CLI binaries & Silan bridge, and step-scoped `/run/silan/{mcp,egress}.sock` Unix sockets.
+ */
+export function buildCliIsolationBwrapSpec(params: CliIsolationBwrapParams): HardenedBwrapSpec {
+  const sensitiveRoots = collectSensitiveRoots(params.silanDataDir);
+  const workspaceReal = assertWorkspaceNotSensitive(params.scratchCwd, params.silanDataDir);
+  const nodeRealPath = params.nodeExecPath ? canonicalizeIfExists(params.nodeExecPath) : fs.realpathSync(process.execPath);
+  const nodeBinDir = path.dirname(nodeRealPath);
+  const nodePrefixDir = path.dirname(nodeBinDir);
+  const homeReal = canonicalizeIfExists(os.homedir());
+  const localDir = path.join(homeReal, ".local");
+  const localShareDir = path.join(localDir, "share");
+  const configDir = path.join(homeReal, ".config");
+
+  const args: string[] = [];
+  appendSystemAllowlist(args);
+  for (const tlsEtc of CLI_TLS_ETC_ALLOW) {
+    try {
+      const st = fs.lstatSync(tlsEtc);
+      if (!st.isSymbolicLink() && (st.isDirectory() || st.isFile())) {
+        args.push("--ro-bind", tlsEtc, tlsEtc);
+      }
+    } catch {
+      // optional on distro
+    }
+  }
+  args.push("--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--unshare-all", "--new-session", "--die-with-parent", "--cap-drop", "ALL");
+  args.push("--tmpfs", "/home", "--dir", "/home/sandbox", "--bind", params.privateHome, "/home/sandbox");
+  args.push("--dir", "/run", "--dir", "/run/silan");
+
+  if (nodePrefixDir !== "/usr" && !nodePrefixDir.startsWith("/usr/")) {
+    const unsafe =
+      nodePrefixDir === "/" || nodePrefixDir === "/home" || nodePrefixDir === homeReal ||
+      nodePrefixDir === localDir || nodePrefixDir === localShareDir ||
+      pathsOverlap(nodePrefixDir, configDir) ||
+      sensitiveRoots.some((r) => pathsOverlap(nodePrefixDir, r));
+    args.push("--ro-bind", unsafe ? nodeRealPath : nodePrefixDir, unsafe ? nodeRealPath : nodePrefixDir);
+  }
+
+  const extraPathDirs: string[] = [nodeBinDir];
+  for (const entry of params.roBindPaths ?? []) {
+    const realHost = fs.realpathSync(entry.hostPath);
+    const target = entry.sandboxPath ? path.resolve(entry.sandboxPath) : realHost;
+    assertSafeCliBindEntry(realHost, target, sensitiveRoots, homeReal);
+    args.push("--ro-bind", realHost, target);
+    const st = fs.statSync(realHost);
+    const binCandidate = st.isDirectory() ? target : path.dirname(target);
+    if (!extraPathDirs.includes(binCandidate)) extraPathDirs.push(binCandidate);
+  }
+
+  for (const entry of params.rwBindPaths ?? []) {
+    const realHost = fs.realpathSync(entry.hostPath);
+    const target = path.resolve(entry.sandboxPath);
+    assertSafeCliBindEntry(realHost, target, sensitiveRoots, homeReal);
+    const st = fs.statSync(realHost);
+    if (st.isDirectory()) args.push("--dir", target);
+    args.push("--bind", realHost, target);
+  }
+
+  if (params.authProfileDir) {
+    const realAuth = assertAuthProfileDirIntegrity(params.authProfileDir);
+    const mountTarget = params.authProfileMountTarget ?? "/home/sandbox/.config/antigravity";
+    args.push("--ro-bind", realAuth, mountTarget);
+  }
+
+  args.push("--bind", workspaceReal, workspaceReal);
+  if (params.mcpSocketPath) args.push("--bind", params.mcpSocketPath, "/run/silan/mcp.sock");
+  if (params.egressSocketPath) args.push("--bind", params.egressSocketPath, "/run/silan/egress.sock");
+
+  args.push("--chdir", workspaceReal, "--");
+  params.commandArgv.forEach((tok, idx) => args.push(idx === 0 && tok === "node" ? nodeRealPath : tok));
+
+  const env: Record<string, string> = {
+    PATH: `${extraPathDirs.join(":")}:/usr/local/bin:/usr/bin:/bin`,
+    HOME: "/home/sandbox",
+    TMPDIR: "/tmp",
+    XDG_CONFIG_HOME: "/home/sandbox/.config",
+    XDG_DATA_HOME: "/home/sandbox/.local/share",
+    XDG_CACHE_HOME: "/home/sandbox/.cache",
+    NO_PROXY: "",
+    no_proxy: "",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+  };
+  for (const [k, v] of Object.entries(params.extraEnv ?? {})) {
+    if (typeof v === "string") env[k] = v;
+  }
   return { argv: args, env, workspaceReal, nodeRealPath };
 }

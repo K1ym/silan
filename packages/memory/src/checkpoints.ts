@@ -375,7 +375,15 @@ export function purgeCompartmentInTx(
     });
   }
 
-  db.prepare(`UPDATE memory_access_log SET target_memory_id = NULL WHERE target_compartment_id = ?`).run(validCompartment);
+  // Hard-delete External Memory MCP audit rows for forgotten compartment AFTER collecting affectedConvIds above,
+  // while preserving existing v0.4 internal row semantics (NULL out target_memory_id for client_id IS NULL).
+  db.prepare(`DELETE FROM memory_access_log WHERE client_id IS NOT NULL AND target_compartment_id = ?`).run(
+    validCompartment,
+  );
+  db.prepare(`DELETE FROM memory_external_proposals WHERE compartment_id = ?`).run(validCompartment);
+  db.prepare(`UPDATE memory_access_log SET target_memory_id = NULL WHERE client_id IS NULL AND target_compartment_id = ?`).run(
+    validCompartment,
+  );
   if (validBotId && targetEntryIds.length > 0) {
     for (const chunk of chunkArray(targetEntryIds)) {
       const ph = chunk.map(() => "?").join(", ");

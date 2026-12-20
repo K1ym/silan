@@ -14,6 +14,7 @@ import { CompartmentShreddedError, runStrictWalTruncateAndVacuum } from "../../.
 import { purgeBotCollaborationsInTx, purgeSpaceCollaborationsInTx } from "./store-collaborations-schema.ts";
 import { purgeSpaceConnectorsInTx } from "./store-connectors.ts";
 import { purgeSpaceMcpAttachmentsInTx } from "./store-mcp.ts";
+import { scrubSpaceFromMcpMemoryEventsInTx } from "./store-mcp-memory.ts";
 import { purgeSpaceNodesInTx } from "./store-nodes.ts";
 import type { ChatTurnRecord, ChatTurnRow, CommitmentRow } from "./store-mappers.ts";
 import { mapChatTurnRow, mapCommitmentRow } from "./store-mappers.ts";
@@ -386,12 +387,9 @@ export function purgeDaemonCompartmentData(
       scrubTableCitationsInDb(db, "bot_chat_turns", validCompartment);
       deletedEvents = Number(
         db
-          .prepare(
-            `DELETE FROM daemon_events
-             WHERE space_id = ? OR entity_id = ? OR json_extract(payload_json, '$.compartmentId') = ?`,
-          )
+          .prepare(`DELETE FROM daemon_events WHERE space_id = ? OR entity_id = ? OR json_extract(payload_json, '$.compartmentId') = ?`)
           .run(spaceId, validCompartment, validCompartment).changes,
-      );
+      ) + scrubSpaceFromMcpMemoryEventsInTx(db, spaceId);
       db.prepare(
         `UPDATE sealed_runs SET space_id = NULL, source_compartment_id = NULL WHERE space_id = ? OR source_compartment_id = ?`,
       ).run(spaceId, validCompartment);

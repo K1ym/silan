@@ -17,3 +17,5 @@ export * from "./v04-waveD2.ts";
 export * from "./v04-web-live.ts";
 export * from "./v04-workspace-bootstrap.ts";
 export * from "./v05-s2.ts";
+export * from "./v05-handoff.ts";
+export * from "./v05-mcp-memory.ts";

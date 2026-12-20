@@ -26,9 +26,11 @@ import {
   killChildBounded,
   parseStructuredPayload,
   prepareIsolatedCwd,
+  probeExecutableAvailable,
   redactExecutorText,
   sha256Text,
   type ExecutorCapabilities,
+  type ExecutorIsolationLaunchResult,
   type ExecutorPort,
   type ExecutorStepRequest,
   type ExecutorStepResult,
@@ -47,8 +49,12 @@ interface InflightAcpCompletion {
 }
 
 export interface AcpExecutorAdapterOptions {
+  /** Executor harness slug (`"acp"` default, or `"antigravity"` for `agy acp`). */
+  harness?: string;
   command?: string;
   args?: readonly string[];
+  /** Optional read-only auth profile dir (e.g. `~/.silan-data/runtime-auth/antigravity`). */
+  authProfileDir?: string;
   kernel: Microkernel;
   envelopeStore: CompartmentEnvelopeStore;
   redactor?: OutputRedactor;
@@ -84,14 +90,7 @@ function mintAcpEffectCap(kernel: Microkernel, req: ExecutorStepRequest, sinkId:
  */
 export class AcpExecutorAdapter implements ExecutorPort {
   readonly recordsSpendDirectly = false;
-  readonly capabilities: ExecutorCapabilities = {
-    harness: "acp",
-    supportsStreaming: true,
-    supportsResume: false,
-    supportsToolCalls: true,
-    supportsStructuredOutput: true,
-    requiresExternalBinary: true,
-  };
+  readonly capabilities: ExecutorCapabilities;
 
   private readonly opts: AcpExecutorAdapterOptions;
   private readonly nowMs: () => number;
@@ -99,12 +98,21 @@ export class AcpExecutorAdapter implements ExecutorPort {
   constructor(opts: AcpExecutorAdapterOptions) {
     this.opts = opts;
     this.nowMs = opts.nowMs ?? (() => Date.now());
+    this.capabilities = {
+      harness: opts.harness ?? "acp",
+      supportsStreaming: true,
+      supportsResume: false,
+      supportsToolCalls: true,
+      supportsStructuredOutput: true,
+      requiresExternalBinary: true,
+    };
   }
 
   async isAvailable(): Promise<{ available: boolean; reason?: string }> {
     if (this.opts.targetFactory) return { available: true };
     if (!this.opts.command) return { available: false, reason: "ACP command not configured" };
-    return { available: true };
+    const probed = probeExecutableAvailable(this.opts.command);
+    return probed.available ? { available: true } : { available: false, reason: probed.reason ?? "ACP command not found" };
   }
 
   async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {
@@ -115,14 +123,22 @@ export class AcpExecutorAdapter implements ExecutorPort {
 
     const startMs = this.nowMs();
     const startEpoch = this.opts.kernel.getAuthorityEpoch();
-    const isolatedCwd = prepareIsolatedCwd(req.mountedFolders);
+    const useWorktree = Boolean(req.worktreeDir && req.capCeiling.allowFileWrite);
+    const isolatedCwd = useWorktree
+      ? { cwd: req.worktreeDir!, isTemp: false, cleanup: () => {} }
+      : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
     const isolatedHome = this.opts.targetFactory ? null : createIsolatedExecHome("silan-exec-home-");
+    let launch: ExecutorIsolationLaunchResult | null = null;
     const pendingEffects = new Set<string>();
     const inflightCompletions = new Map<string, InflightAcpCompletion>();
     const inflightDispatches: Array<Promise<void>> = [];
     const toolTranscripts: ExecutorToolTranscript[] = [];
     const chunks: string[] = [];
     const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor);
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let costUsd = 0;
+    let hasReportedUsage = false;
     let stderrRing = Buffer.alloc(0);
     let child: ChildProcess | null = null;
     let spawnError: Error | null = null;
@@ -162,14 +178,35 @@ export class AcpExecutorAdapter implements ExecutorPort {
         target = this.opts.targetFactory(req, isolatedCwd.cwd);
       } else {
         if (!this.opts.command) throw new Error("AcpUnavailable: no ACP command configured");
-        const env = buildWhitelistedEnv(isolatedHome!.envVars);
-        child = spawn(this.opts.command, [...(this.opts.args ?? [])], {
-          shell: false,
-          detached: process.platform !== "win32",
-          cwd: isolatedCwd.cwd,
-          env,
-          stdio: ["pipe", "pipe", "pipe"],
-        });
+        if (req.isolationLauncher) {
+          launch = await req.isolationLauncher.prepareLaunch({
+            harness: this.capabilities.harness,
+            commandArgv: [this.opts.command, ...(this.opts.args ?? [])],
+            scratchCwd: isolatedCwd.cwd,
+            env: req.mcpBridge ? { SILAN_MCP_BRIDGE_TOKEN: req.mcpBridge.token } : undefined,
+            mcpSocketPath: req.mcpBridge?.socketPath,
+            allowedEgressOrigins: req.allowedEgressOrigins,
+            allowLocalGatewayOrigins: req.allowLocalGatewayOrigins,
+            authProfileDir: req.authProfileDir ?? this.opts.authProfileDir,
+            signal: req.signal,
+          });
+          child = spawn(launch.command, launch.args, {
+            shell: false,
+            detached: process.platform !== "win32",
+            cwd: launch.cwd,
+            env: launch.env,
+            stdio: ["pipe", "pipe", "pipe"],
+          });
+        } else {
+          const env = buildWhitelistedEnv(isolatedHome!.envVars);
+          child = spawn(this.opts.command, [...(this.opts.args ?? [])], {
+            shell: false,
+            detached: process.platform !== "win32",
+            cwd: isolatedCwd.cwd,
+            env,
+            stdio: ["pipe", "pipe", "pipe"],
+          });
+        }
         // Bounded 16 KiB stderr ring-buffer drain immediately after spawn (`C1-H3`) prevents OS pipe deadlock.
         child.stderr?.on("data", (d: Buffer) => {
           const buf = Buffer.isBuffer(d) ? d : Buffer.from(d);
@@ -234,6 +271,19 @@ export class AcpExecutorAdapter implements ExecutorPort {
                 inflight.settle({ ok: false });
               }
             }
+          } else if (u.sessionUpdate === "usage_update") {
+            const rawUsage = u as unknown as { used?: number; cost?: { amount?: number } };
+            if (typeof rawUsage.cost?.amount === "number" && Number.isFinite(rawUsage.cost.amount)) {
+              costUsd = Math.max(costUsd, rawUsage.cost.amount);
+              hasReportedUsage = true;
+            }
+            if (typeof rawUsage.used === "number" && Number.isFinite(rawUsage.used)) {
+              inputTokens = Math.max(inputTokens, rawUsage.used);
+              hasReportedUsage = true;
+            }
+            if (hasReportedUsage) {
+              req.onUsageObserved?.({ inputTokens, outputTokens, costUsd: Number(costUsd.toFixed(6)), usageOrigin: "reported" });
+            }
           }
         });
 
@@ -264,16 +314,17 @@ export class AcpExecutorAdapter implements ExecutorPort {
       if (req.signal.aborted) throw new Error("ExecutorAborted: ACP session aborted");
       const finalText = redactExecutorText(chunks.join("").trim(), activeRedactor);
       const structuredPayload = parseStructuredPayload(finalText);
-      req.onUsageObserved?.({ inputTokens: 0, outputTokens: 0, costUsd: 0, usageOrigin: "unavailable" });
+      const actualCost = Number(Math.max(0, costUsd).toFixed(6));
+      req.onUsageObserved?.({ inputTokens, outputTokens, costUsd: actualCost, usageOrigin: hasReportedUsage ? "reported" : "unavailable" });
       emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "done" });
 
       return {
         text: finalText,
         ...(structuredPayload ? { structuredPayload } : {}),
         toolTranscripts,
-        usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, durationMs: Math.max(0, this.nowMs() - startMs) },
-        usageOrigin: "unavailable",
-        harness: "acp",
+        usage: { inputTokens, outputTokens, costUsd: actualCost, durationMs: Math.max(0, this.nowMs() - startMs) },
+        usageOrigin: hasReportedUsage ? "reported" : "unavailable",
+        harness: this.capabilities.harness,
         provider: req.provider,
         modelId: req.modelId,
       };
@@ -283,6 +334,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
       if (inflightDispatches.length > 0) await Promise.allSettled(inflightDispatches);
       streamRedactors.flushAll();
       if (child) await killAndWaitChildBounded(child);
+      await launch?.cleanup().catch(() => {});
       isolatedHome?.cleanup();
       isolatedCwd.cleanup();
     }
@@ -327,10 +379,16 @@ export class AcpExecutorAdapter implements ExecutorPort {
     const timeoutMs = this.opts.permissionTimeoutMs ?? 30_000;
     const pollMs = this.opts.pollIntervalMs ?? 25;
     if (!req.spaceId) {
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, {
+        type: "status",
+        state: "error",
+        detail: "SpaceRequiredForEffectClass: staged ACP external effect is forbidden in Bot Home (spaceId=null)",
+      });
       return { outcome: { outcome: "cancelled" } };
     }
     const spaceId = req.spaceId;
 
+    req.onDispatchedEffect?.(effectId);
     this.opts.kernel.prepareExternalEffect({
       effectId,
       portId: ACP_EXECUTOR_PORT_ID,

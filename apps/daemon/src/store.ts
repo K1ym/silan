@@ -37,6 +37,8 @@ import { ConnectorStore } from "./store-connectors.ts";
 import { ContractDriftStore } from "./store-contracts.ts";
 import { IsolatedRunStore } from "./store-isolated.ts";
 import { McpConnectorStore } from "./store-mcp.ts";
+import { McpMemoryStore } from "./store-mcp-memory.ts";
+import { ExecutorAttemptStore } from "./store-attempts.ts";
 import { NodeStore } from "./store-nodes.ts";
 import { ensureChatHistorySchema } from "./store-settings.ts";
 import { isReservedCompartmentId } from "./types.ts";
@@ -86,6 +88,8 @@ export class DaemonStore {
   readonly contracts: ContractDriftStore;
   readonly isolated: IsolatedRunStore;
   readonly mcp: McpConnectorStore;
+  readonly mcpMemory: McpMemoryStore;
+  readonly attempts: ExecutorAttemptStore;
   readonly nodes: NodeStore;
   private readonly db: DatabaseSync;
   private readonly nowMs: () => number;
@@ -104,6 +108,8 @@ export class DaemonStore {
     this.contracts = new ContractDriftStore(this.txHelpers());
     this.isolated = new IsolatedRunStore(this.txHelpers());
     this.mcp = new McpConnectorStore(this.txHelpers());
+    this.mcpMemory = new McpMemoryStore(this.db, this.nowMs);
+    this.attempts = new ExecutorAttemptStore(this.db, this.nowMs);
     this.connectors = new ConnectorStore(this.txHelpers());
     this.nodes = new NodeStore(this.txHelpers());
   }

@@ -67,16 +67,16 @@ export async function stageOrExecuteCoEditBatch(params: {
 
     for (let i = 0; i < parsed.files.length; i++) {
       const patch = parsed.files[i]!;
+      const leak = backend.inspectOutboundLeak(`${patch.path}\n${patch.newContent}`, patch.path);
+      if (!leak.allowed) {
+        throw new Error(`SecretLeakBlocked: ${leak.reason ?? "secret detected in batch file patch"}`);
+      }
       const pre = await backend.preflightFile(patch);
       if (seenPaths.has(pre.canonicalPath)) {
         throw new Error(`DuplicateBatchTarget: file '${patch.path}' appears multiple times in one batch`);
       }
       seenPaths.add(pre.canonicalPath);
       mountRoots.add(pre.mountRoot);
-      const leak = backend.inspectOutboundLeak(`${patch.path}\n${patch.newContent}`, patch.path);
-      if (!leak.allowed) {
-        throw new Error(`SecretLeakBlocked: ${leak.reason ?? "secret detected in batch file patch"}`);
-      }
       const preBytes = Buffer.byteLength(pre.currentContent, "utf8");
       const newBytes = Buffer.byteLength(patch.newContent, "utf8");
       if (preBytes > budgetBytes || newBytes > budgetBytes || pre.bytesChanged > budgetBytes) {

@@ -18,7 +18,7 @@ import type { NoteStore } from "../../../packages/notes/src/index.ts";
 import type { AsrProvider, AudioMemoPort } from "../../../packages/ports/src/audio/index.ts";
 import type { ClipperHttpTransport, DnsLookupFn, WebClipperPort } from "../../../packages/ports/src/clipper/index.ts";
 import type { CompartmentEnvelopeStore } from "../../../packages/ports/src/effects/index.ts";
-import type { ExecutorPort, ExecutorRegistry } from "../../../packages/ports/src/executor/index.ts";
+import type { ExecutorIsolationLauncher, ExecutorPort, ExecutorRegistry } from "../../../packages/ports/src/executor/index.ts";
 import type { ImeAuthContext, ImeEventInbox, ImePairingService } from "../../../packages/ports/src/ime/index.ts";
 import type { ConnectorOAuthManager, ManagedBrowserPort, McpConnectorManager, NetDnsLookupFn } from "../../../packages/ports/src/index.ts";
 import type { ModelPort, SpendPersistenceStore } from "../../../packages/ports/src/model/index.ts";
@@ -93,6 +93,16 @@ export interface DaemonConfig {
   modelPort?: ModelPort;
   /** Optional extra or override ExecutorPort adapters registered into ExecutorRegistry. */
   extraExecutors?: readonly ExecutorPort[];
+  /** Optional custom CLI isolation launcher overriding default `DaemonExecutorIsolationLauncher`. */
+  executorIsolationLauncher?: ExecutorIsolationLauncher;
+  /** Require real `bwrap --unshare-all` for external CLI harnesses (default `true`). */
+  requireHardCliIsolation?: boolean;
+  /** Disable all external CLI harnesses (`codex`/`claude`/`pi`/`acp`/`antigravity`) returning 501 (used in zero-CLI benchmarks). */
+  disableExternalHarnesses?: boolean;
+  /** Optional command/args/authProfileDir for Antigravity (`agy acp`) executor harness. */
+  antigravityCommand?: string;
+  antigravityArgs?: readonly string[];
+  antigravityAuthProfileDir?: string;
   /** Optional default provider/model pair used by /api/runtime/turn and /api/ime/assist when caller omits them. */
   defaultModel?: DaemonDefaultModelConfig;
   /** Optional pluggable ASR provider for /api/spaces/:spaceId/audio/memo & /api/ime/voice/transcribe. */
@@ -183,6 +193,10 @@ export interface UnifiedCompartmentShredOutcome {
   revokedSpaceSecrets: number;
   purgedSpaceSecretRows: number;
   tamperedSecretFiles: string[];
+  purgedAttemptRows?: number;
+  purgedHandoffFiles?: number;
+  strippedMcpMemoryClients?: number;
+  revokedMcpMemoryClients?: number;
 }
 
 export interface DaemonHandle {
@@ -292,6 +306,8 @@ export interface DaemonRouterDeps {
   modelPort: ModelPort;
   envelopeStore: CompartmentEnvelopeStore;
   executorRegistry: ExecutorRegistry;
+  executorIsolationLauncher: ExecutorIsolationLauncher;
+  disableExternalHarnesses: boolean;
   browserPort: ManagedBrowserPort;
   mcpManager: McpConnectorManager;
   connectorOAuth: ConnectorOAuthManager;

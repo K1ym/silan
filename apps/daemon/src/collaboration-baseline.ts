@@ -1,10 +1,19 @@
 import crypto from "node:crypto";
 import path from "node:path";
-import type { CollaborationParticipant, CollaborationRunStatus, Space } from "../../../packages/contracts/src/index.ts";
+import type { Bot, CollaborationParticipant, CollaborationRunStatus, Space } from "../../../packages/contracts/src/index.ts";
+import type { Right } from "../../../packages/kernel/src/index.ts";
 import type { NoteStore } from "../../../packages/notes/src/index.ts";
-import type { ExecutorPort, ObservedUsageTelemetry } from "../../../packages/ports/src/executor/index.ts";
+import {
+  createIsolatedTempDir,
+  startEphemeralMcpBridge,
+  type ExecutorPort,
+  type ObservedUsageTelemetry,
+} from "../../../packages/ports/src/executor/index.ts";
 import { PlainFolderPort } from "../../../packages/ports/src/fs/index.ts";
-import type { DaemonRouterDeps } from "./types.ts";
+import type { OutputRedactor } from "../../../packages/secrets/src/index.ts";
+import { EXTERNAL_CLI_HARNESSES } from "./executor-failover-runner.ts";
+import { createS2ToolBackend, mintSpaceS2Cap } from "./s2-tool-backend.ts";
+import type { DaemonAuthContext, DaemonRouterDeps } from "./types.ts";
 
 export interface NoteEvidenceBaselineEntry {
   revision: number;
@@ -180,4 +189,66 @@ export function settleCollaborationStepAttemptSpend(params: {
     );
   }
   return settled;
+}
+
+/**
+ * Starts a step-scoped `/run/silan/mcp.sock` bridge for external CLI participants in `/api/collaborations/:id/step`
+ * so confined CLIs can call capability-filtered Silan tools (`doc_catalog`, `doc_read_window`, etc.) (`QA-E2-NB2`).
+ */
+export async function prepareCollaborationMcpBridge(params: {
+  deps: DaemonRouterDeps;
+  auth: DaemonAuthContext;
+  space: Space;
+  bot: Bot;
+  participant: CollaborationParticipant;
+  runId: string;
+  redactor: OutputRedactor;
+  signal: AbortSignal;
+  validateRunBasis: () => { ok: true } | { ok: false; reason: string };
+}): Promise<{ mcpBridge: { socketPath: string; token: string }; cleanup: () => Promise<void> } | null> {
+  if (!EXTERNAL_CLI_HARNESSES.has(params.participant.harness)) return null;
+  const sockDir = createIsolatedTempDir("silan-collab-mcp-");
+  try {
+    const actor = `bot:${params.bot.id}`;
+    const backend = createS2ToolBackend({
+      deps: params.deps,
+      auth: params.auth,
+      space: params.space,
+      bot: params.bot,
+      actorId: actor,
+      actorScope: actor,
+      runId: params.runId,
+      redactor: params.redactor,
+      validateRunBasis: params.validateRunBasis,
+    });
+    const cap = mintSpaceS2Cap({
+      deps: params.deps,
+      spaceId: params.space.id,
+      compartmentId: params.space.compartmentId,
+      subject: actor,
+      allowedRights: params.participant.capCeiling.allowedRights as Right[],
+      allowFileWrite: params.participant.capCeiling.allowFileWrite,
+    });
+    const bridge = await startEphemeralMcpBridge({
+      socketDir: sockDir.dir,
+      spaceId: params.space.id,
+      backend,
+      cap,
+      allowedRights: params.participant.capCeiling.allowedRights as Right[],
+      allowFileWrite: params.participant.capCeiling.allowFileWrite,
+      allowedToolNames: params.bot.toolWhitelist.length > 0 ? params.bot.toolWhitelist : undefined,
+      redactor: params.redactor,
+      signal: params.signal,
+    });
+    return {
+      mcpBridge: { socketPath: bridge.socketPath, token: bridge.token },
+      cleanup: async () => {
+        await bridge.close().catch(() => {});
+        sockDir.cleanup();
+      },
+    };
+  } catch (err) {
+    sockDir.cleanup();
+    throw err;
+  }
 }

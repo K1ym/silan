@@ -6,6 +6,10 @@ function isLoopbackHost(host: string): boolean {
   return LOOPBACK_HOSTS.has(host.trim().toLowerCase());
 }
 
+export function isMcpLoopbackAddress(host: string): boolean {
+  return isLoopbackHost(host);
+}
+
 export interface FetchApp {
   fetch(request: Request): Response | Promise<Response>;
 }
@@ -25,10 +29,65 @@ export interface NormalizedOriginConfig {
 }
 
 const DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024;
+const MCP_MEMORY_MAX_BODY_BYTES = 256 * 1024;
 const HOST_HEADER_RX = /^(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+)(?::(\d{1,5}))?$/;
 const STRICT_ORIGIN_RX = /^https?:\/\/[^/\s?#]+$/i;
 const NON_CANONICAL_PATH_RX = /(?:\/\/|\\|%2e|%2f|%5c|%00|\/\.\.?(?:\/|$))/i;
 const REQUEST_REMOTE_ADDR = new WeakMap<Request, string>();
+
+export function isMcpMemoryPerimeterPath(pathname: string): boolean {
+  return (
+    pathname === "/mcp/memory" ||
+    pathname.startsWith("/mcp/memory/") ||
+    pathname === "/.well-known/oauth-protected-resource" ||
+    pathname.startsWith("/.well-known/oauth-protected-resource/") ||
+    pathname === "/.well-known/oauth-authorization-server" ||
+    pathname.startsWith("/.well-known/oauth-authorization-server/") ||
+    pathname === "/oauth/mcp-memory" ||
+    pathname.startsWith("/oauth/mcp-memory/")
+  );
+}
+
+export function validateMcpMemoryHeaders(
+  rawHostHeader: string | string[] | undefined,
+  rawOriginHeader: string | string[] | undefined,
+): { ok: true } | { ok: false; status: number; error: string } {
+  if (Array.isArray(rawHostHeader) || typeof rawHostHeader !== "string") {
+    return { ok: false, status: 403, error: "DnsRebindingDenied: Host header is missing or invalid" };
+  }
+  const rawHost = rawHostHeader.trim();
+  const hostMatch = HOST_HEADER_RX.exec(rawHost);
+  if (!hostMatch) {
+    return { ok: false, status: 403, error: "DnsRebindingDenied: Host header is missing or invalid" };
+  }
+  const bareHost = stripIpv6MappedPrefix(hostMatch[1]);
+  if (!isLoopbackHost(bareHost)) {
+    return { ok: false, status: 403, error: "DnsRebindingDenied: Host header must target loopback" };
+  }
+  if (Array.isArray(rawOriginHeader)) {
+    return { ok: false, status: 403, error: "DnsRebindingDenied: Origin header is invalid" };
+  }
+  const rawOrigin = typeof rawOriginHeader === "string" ? rawOriginHeader.trim() : "";
+  if (rawOrigin) {
+    const parsedOrigin = parseStrictOrigin(rawOrigin);
+    if (!parsedOrigin) {
+      return { ok: false, status: 403, error: "DnsRebindingDenied: Origin header is invalid" };
+    }
+    const originHost = stripIpv6MappedPrefix(new URL(parsedOrigin).hostname);
+    if (!isLoopbackHost(originHost)) {
+      return { ok: false, status: 403, error: "DnsRebindingDenied: Origin header must target loopback" };
+    }
+  }
+  return { ok: true };
+}
+
+function validateMcpMemoryPerimeter(req: http.IncomingMessage): { ok: true } | { ok: false; status: number; error: string } {
+  const remoteAddr = stripIpv6MappedPrefix(req.socket?.remoteAddress);
+  if (!remoteAddr || !isLoopbackHost(remoteAddr)) {
+    return { ok: false, status: 403, error: "NonLoopbackMcpDenied: external memory MCP is strictly loopback-only" };
+  }
+  return validateMcpMemoryHeaders(req.headers.host, req.headers.origin);
+}
 
 export function getRequestRemoteAddress(req: Request): string | undefined {
   return REQUEST_REMOTE_ADDR.get(req);
@@ -345,23 +404,54 @@ export function createNodeHonoHandler(params: {
     void (async () => {
       const rawUrl = req.url ?? "/";
       const rawPathOnly = rawUrl.split("?", 1)[0] ?? rawUrl;
-      if (!rawUrl.startsWith("/") || NON_CANONICAL_PATH_RX.test(rawPathOnly)) {
+      let decodedPathOnly: string;
+      try {
+        decodedPathOnly = decodeURIComponent(rawPathOnly);
+      } catch {
+        res.statusCode = 400;
+        res.setHeader("content-type", "application/json; charset=utf-8");
+        res.end(JSON.stringify({ error: "BadRequest: malformed percent-encoding in request path" }));
+        return;
+      }
+      if (
+        !rawUrl.startsWith("/") ||
+        NON_CANONICAL_PATH_RX.test(rawPathOnly) ||
+        NON_CANONICAL_PATH_RX.test(decodedPathOnly) ||
+        /[\x00-\x1f\x7f]/.test(decodedPathOnly)
+      ) {
         res.statusCode = 400;
         res.setHeader("content-type", "application/json; charset=utf-8");
         res.end(JSON.stringify({ error: "BadRequest: invalid or non-canonical request path" }));
         return;
       }
 
+      const normDecodedPath = decodedPathOnly.split(/[?#]/, 1)[0] ?? decodedPathOnly;
+      const isMcpPerimeter =
+        isMcpMemoryPerimeterPath(rawPathOnly) ||
+        isMcpMemoryPerimeterPath(decodedPathOnly) ||
+        isMcpMemoryPerimeterPath(normDecodedPath);
+      if (isMcpPerimeter) {
+        const check = validateMcpMemoryPerimeter(req);
+        if (!check.ok) {
+          res.statusCode = check.status;
+          res.setHeader("connection", "close");
+          res.setHeader("content-type", "application/json; charset=utf-8");
+          res.end(JSON.stringify({ error: check.error }));
+          return;
+        }
+      }
+
+      const effectiveMaxBodyBytes = isMcpPerimeter ? Math.min(maxBodyBytes, MCP_MEMORY_MAX_BODY_BYTES) : maxBodyBytes;
       const method = (req.method ?? "GET").toUpperCase();
       const hasBody = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
       const contentLengthHeader = req.headers["content-length"];
       if (hasBody && contentLengthHeader !== undefined) {
         const declared = Number(contentLengthHeader);
-        if (Number.isFinite(declared) && declared > maxBodyBytes) {
+        if (Number.isFinite(declared) && declared > effectiveMaxBodyBytes) {
           res.statusCode = 413;
           res.setHeader("connection", "close");
           res.setHeader("content-type", "application/json; charset=utf-8");
-          res.end(JSON.stringify({ error: `PayloadTooLarge: limit is ${maxBodyBytes} bytes` }));
+          res.end(JSON.stringify({ error: `PayloadTooLarge: limit is ${effectiveMaxBodyBytes} bytes` }));
           return;
         }
       }
@@ -373,7 +463,7 @@ export function createNodeHonoHandler(params: {
       res.once("close", onClose);
 
       try {
-        const bodyBuf = hasBody ? await readRequestBody(req, maxBodyBytes) : undefined;
+        const bodyBuf = hasBody ? await readRequestBody(req, effectiveMaxBodyBytes) : undefined;
         const origin = resolveCanonicalOrigin(req, {
           bindHost: params.bindHost,
           localPort: req.socket?.localPort,
