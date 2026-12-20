@@ -210,10 +210,15 @@ export type CustomGatewayProbeSummary = {
   providerId: string;
   label: string;
   baseUrl: string;
+  apiFormat?: ModelApiFormat;
   secretName: string | null;
   configured: boolean;
   enabled: boolean;
   modelIds: string[];
+  reachable?: boolean;
+  latencyMs?: number;
+  errorCategory?: string;
+  plainMessage?: string;
 };
 
 export type RuntimeTextAttachmentInput = {

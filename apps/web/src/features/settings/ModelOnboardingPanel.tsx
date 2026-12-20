@@ -23,7 +23,7 @@ export type EndpointPreset = { id: string; name: string; url: string; apiFormat:
 export const ENDPOINT_PRESETS: readonly EndpointPreset[] = [
   { id: "openai", name: "OpenAI", url: "https://api.openai.com/v1", apiFormat: "openai-responses", keyless: false, secretName: "OPENAI_API_KEY", fallbackModels: [{ id: "gpt-5", ctx: 256000 }, { id: "gpt-4.1", ctx: 1000000 }, { id: "gpt-4.1-mini", ctx: 1000000 }] },
   { id: "anthropic", name: "Anthropic", url: "https://api.anthropic.com/v1", apiFormat: "anthropic-messages", keyless: false, secretName: "ANTHROPIC_API_KEY", fallbackModels: [{ id: "claude-sonnet-4-5", ctx: 200000 }, { id: "claude-opus-4", ctx: 200000 }, { id: "claude-haiku-4-5", ctx: 200000 }] },
-  { id: "google", name: "Google Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai", apiFormat: "google-generative-ai", keyless: false, secretName: "GEMINI_API_KEY", fallbackModels: [{ id: "gemini-2.5-pro", ctx: 1000000 }, { id: "gemini-2.5-flash", ctx: 1000000 }] },
+  { id: "google", name: "Google Gemini", url: "https://generativelanguage.googleapis.com/v1beta", apiFormat: "google-generative-ai", keyless: false, secretName: "GEMINI_API_KEY", fallbackModels: [{ id: "gemini-2.5-pro", ctx: 1000000 }, { id: "gemini-2.5-flash", ctx: 1000000 }] },
   { id: "deepseek", name: "DeepSeek", url: "https://api.deepseek.com/v1", apiFormat: "openai-completions", keyless: false, secretName: "DEEPSEEK_API_KEY", fallbackModels: [{ id: "deepseek-chat", ctx: 128000 }, { id: "deepseek-reasoner", ctx: 128000 }] },
   { id: "openrouter", name: "OpenRouter", url: "https://openrouter.ai/api/v1", apiFormat: "openai-completions", keyless: false, secretName: "OPENROUTER_API_KEY", fallbackModels: [{ id: "anthropic/claude-sonnet-4.5", ctx: 200000 }, { id: "openai/gpt-5", ctx: 256000 }] },
   { id: "ollama", name: "Ollama（本机免密）", url: "http://127.0.0.1:11434/v1", apiFormat: "openai-completions", keyless: true, secretName: null, fallbackModels: [{ id: "qwen3:14b", ctx: 32768 }, { id: "qwen2.5:14b", ctx: 32768 }, { id: "deepseek-r1:14b", ctx: 65536 }] },
@@ -52,7 +52,8 @@ export function inferEndpointProfile(url: string, currentFormat: ModelApiFormat 
   for (const [needle, id] of [["anthropic.com", "anthropic"], ["generativelanguage.googleapis.com", "google"], ["deepseek.com", "deepseek"], ["openrouter.ai", "openrouter"], ["openai.com", "openai"]] as const) {
     if (low.includes(needle)) {
       const preset = ENDPOINT_PRESETS.find((p) => p.id === id) ?? null;
-      return { preset, apiFormat: preset?.apiFormat ?? currentFormat, keyless: false, secretName: preset?.secretName ?? null, slug: id };
+      const inferredFormat = id === "google" && low.includes("/openai") ? ("openai-completions" as ModelApiFormat) : (preset?.apiFormat ?? currentFormat);
+      return { preset, apiFormat: inferredFormat, keyless: false, secretName: preset?.secretName ?? null, slug: id };
     }
   }
   const slug = hostFromEndpoint(url).replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase().slice(0, 18) || "custom";
