@@ -12,8 +12,15 @@ import {
   NodePairTokenBodySchema,
 } from "../../../packages/contracts/src/index.ts";
 import { attenuateCap, type CapToken } from "../../../packages/kernel/src/index.ts";
-import { isDaemonSelfTarget, normalizeOriginTuple } from "../../../packages/ports/src/index.ts";
-import { secureDeleteFile } from "../../../packages/secrets/src/index.ts";
+import {
+  assertValidLocalAllowlist,
+  decodeStrict32ByteKey,
+  normalizeOriginTuple,
+  resolveAndValidateHost,
+  SsrfBlockedError,
+  type NetDnsLookupFn,
+} from "../../../packages/ports/src/index.ts";
+import { secureDeleteFile, type OutputRedactor } from "../../../packages/secrets/src/index.ts";
 import { registerExecutionNodePort } from "./node-hub.ts";
 import { isUnrestrictedHuman, parseJsonBody, resolveAuthorizedSpaceId } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
@@ -25,14 +32,51 @@ const SubmitNodeEnvelopeBodySchema = z
   })
   .strict();
 
-function assertUrlNotDaemonSelf(rawUrl: string | null | undefined, daemonHost: string, daemonPort: number): string | null {
-  if (!rawUrl) return null;
+async function validateNodeUrlWithSsrf(
+  rawUrl: string | null | undefined,
+  policy: {
+    daemonHost: string;
+    daemonPort: number;
+    allowPrivateLan: boolean;
+    localAllowlist: readonly string[];
+    dnsLookup?: NetDnsLookupFn;
+  },
+): Promise<{ ok: true } | { ok: false; status: 400 | 403; error: string }> {
+  if (!rawUrl) return { ok: true };
   const norm = normalizeOriginTuple(rawUrl);
-  if (!norm) return "InvalidUrl: expected http(s):// or ws(s):// URL";
-  if (isDaemonSelfTarget(norm.hostname, norm.port, [], daemonHost, daemonPort)) {
-    return "SsrfBlocked: node endpoint/relay URL cannot target Silan daemon port";
+  if (!norm) return { ok: false, status: 400, error: "InvalidUrl: expected http(s):// or ws(s):// URL" };
+  try {
+    await resolveAndValidateHost({
+      scheme: norm.scheme,
+      hostname: norm.hostname,
+      port: norm.port,
+      daemonHost: policy.daemonHost,
+      daemonPort: policy.daemonPort,
+      allowPrivateLan: policy.allowPrivateLan,
+      localAllowlist: policy.localAllowlist,
+      dnsLookup: policy.dnsLookup,
+    });
+    return { ok: true };
+  } catch (err) {
+    if (err instanceof SsrfBlockedError) {
+      return { ok: false, status: 403, error: err.message };
+    }
+    return { ok: false, status: 400, error: err instanceof Error ? err.message : "InvalidUrl" };
   }
-  return null;
+}
+
+function redactJsonValue(val: unknown, redactor: OutputRedactor, depth = 0): unknown {
+  if (depth > 32) return val;
+  if (typeof val === "string") return redactor.redactText(val);
+  if (Array.isArray(val)) return val.map((item) => redactJsonValue(item, redactor, depth + 1));
+  if (val && typeof val === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      out[k] = redactJsonValue(v, redactor, depth + 1);
+    }
+    return out;
+  }
+  return val;
 }
 
 /**
@@ -57,10 +101,20 @@ export function registerNodeRoutes(
       if (!sp) return c.json({ error: `SpaceNotFound: '${sid}'` }, 404);
       if (isSpaceCompartmentShredded(deps, sp)) return c.json({ error: `CompartmentShredded: '${sid}'` }, 410);
     }
+    try {
+      assertValidLocalAllowlist(parsed.data.localAllowlist, {
+        daemonHost: deps.daemonHost,
+        daemonPort: deps.getDaemonPort(),
+      });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : "InvalidLocalAllowlist" }, err instanceof SsrfBlockedError ? 403 : 400);
+    }
     const issued = deps.store.nodes.issuePairingToken({
       allowedSpaceIds: parsed.data.allowedSpaceIds,
       capCeiling: NodeCapCeilingSchema.parse(parsed.data.capCeiling ?? {}),
       ttlSeconds: parsed.data.ttlSeconds,
+      allowPrivateLan: parsed.data.allowPrivateLan,
+      localAllowlist: parsed.data.localAllowlist,
     });
     return c.json({ ...issued, primaryIdentity: deps.nodeHub.getPublicIdentity() }, 201);
   });
@@ -68,12 +122,24 @@ export function registerNodeRoutes(
   app.post("/api/nodes/pair", async (c) => {
     const parsed = await parseJsonBody(c.req.raw, NodePairBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-    const epErr = assertUrlNotDaemonSelf(parsed.data.endpointUrl, deps.daemonHost, deps.getDaemonPort());
-    if (epErr) return c.json({ error: epErr }, epErr.startsWith("SsrfBlocked") ? 403 : 400);
-    const relayErr = assertUrlNotDaemonSelf(parsed.data.relayUrl, deps.daemonHost, deps.getDaemonPort());
-    if (relayErr) return c.json({ error: relayErr }, relayErr.startsWith("SsrfBlocked") ? 403 : 400);
+    if (!decodeStrict32ByteKey(parsed.data.ed25519PubB64) || !decodeStrict32ByteKey(parsed.data.x25519PubB64)) {
+      return c.json({ error: "InvalidPublicKey: ed25519PubB64 and x25519PubB64 must decode to 32 bytes" }, 400);
+    }
 
     try {
+      const tokPolicy = deps.store.nodes.peekPairingTokenPolicy(parsed.data.pairToken);
+      const urlPolicy = {
+        daemonHost: deps.daemonHost,
+        daemonPort: deps.getDaemonPort(),
+        allowPrivateLan: tokPolicy.allowPrivateLan,
+        localAllowlist: tokPolicy.localAllowlist,
+        dnsLookup: deps.netDnsLookup,
+      };
+      const epCheck = await validateNodeUrlWithSsrf(parsed.data.endpointUrl, urlPolicy);
+      if (!epCheck.ok) return c.json({ error: epCheck.error }, epCheck.status);
+      const relayCheck = await validateNodeUrlWithSsrf(parsed.data.relayUrl, urlPolicy);
+      if (!relayCheck.ok) return c.json({ error: relayCheck.error }, relayCheck.status);
+
       const epoch = deps.kernel.getAuthorityEpoch();
       const node = deps.store.nodes.consumePairingTokenAndRegisterNode({
         pairToken: parsed.data.pairToken,
@@ -87,7 +153,11 @@ export function registerNodeRoutes(
         authorityEpoch: epoch,
       });
       registerExecutionNodePort(deps.kernel, node.id);
-      if (node.relayUrl) deps.nodeHub.ensureRelaySubscription(node.relayUrl);
+      if (node.relayUrl) {
+        await deps.nodeHub
+          .ensureRelaySubscription(node.relayUrl, { allowPrivateLan: node.allowPrivateLan, localAllowlist: node.localAllowlist })
+          .catch(() => {});
+      }
       deps.store.emitEvent({
         type: "node.paired",
         spaceId: null,
@@ -139,6 +209,7 @@ export function registerNodeRoutes(
         payload: { nodeId: res.node.id, fencingToken: lease.fencingToken, reason: "NodeRevoked" },
       });
     }
+    deps.nodeHub.disconnectNode(res.node.id, "NodeRevoked");
     deps.store.emitEvent({
       type: "node.revoked",
       spaceId: null,
@@ -161,6 +232,7 @@ export function registerNodeRoutes(
     for (const lease of revoked.revokedLeases) {
       await deps.nodeHub.pushRevokeLease(revoked.node, lease, epoch, "NodeForgotten");
     }
+    deps.nodeHub.disconnectNode(nodeId, "NodeForgotten");
     const deleted = deps.store.nodes.deleteNodeAndVacuum(nodeId);
     let purgedArtifacts = 0;
     for (const lease of deleted?.deletedLeases ?? []) {
@@ -170,13 +242,6 @@ export function registerNodeRoutes(
         purgedArtifacts += 1;
       }
     }
-    deps.store.emitEvent({
-      type: "node.revoked",
-      spaceId: null,
-      entityId: nodeId,
-      authorityEpoch: epoch,
-      payload: { forgotten: true, purgedArtifacts },
-    });
     return c.json({ forgotten: true, nodeId, purgedLeases: deleted?.deletedLeases.length ?? 0, purgedArtifacts });
   });
 
@@ -213,9 +278,9 @@ export function registerNodeRoutes(
       return c.json({ error: "NodeEffectCeilingExceeded", maxEffectClass: "pure_read" }, 403);
     }
 
-    // Outbound Leak Firewall + OutputRedactor scan on task inputs BEFORE dispatch!
+    // Auth-scoped Outbound Leak Firewall + OutputRedactor scan on task inputs BEFORE dispatch!
     const serializedInput = JSON.stringify(parsed.data.payload);
-    const leakVerdict = deps.leakFirewall.inspect(serializedInput);
+    const leakVerdict = deps.getLeakFirewallForAuth(auth).inspect(serializedInput);
     if (leakVerdict.action === "block") {
       return c.json(
         {
@@ -286,7 +351,7 @@ export function registerNodeRoutes(
       leaseExpiresAtMs,
     });
 
-    const cleanPayload = JSON.parse(deps.redactor.redactText(serializedInput)) as Record<string, unknown>;
+    const cleanPayload = redactJsonValue(parsed.data.payload, deps.getRedactorForAuth(auth)) as Record<string, unknown>;
     const delivered = await deps.nodeHub.dispatchTask({
       node,
       lease,
@@ -323,8 +388,13 @@ export function registerNodeRoutes(
 
     const parsed = await parseJsonBody(c.req.raw, SubmitNodeEnvelopeBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-    if (parsed.data.envelope.leaseId !== c.req.param("leaseId")) {
+    const leaseId = c.req.param("leaseId");
+    if (parsed.data.envelope.leaseId !== leaseId) {
       return c.json({ error: "LeaseIdMismatch" }, 400);
+    }
+    const lease = deps.store.nodes.getLease(leaseId);
+    if (!lease || lease.spaceId !== space.id) {
+      return c.json({ error: "LeaseNotFound" }, 404);
     }
     const res = deps.nodeHub.ingestEnvelope(parsed.data.envelope);
     if (!res.ok) return c.json({ error: res.code, message: res.error }, res.status);

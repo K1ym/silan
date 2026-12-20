@@ -341,6 +341,7 @@ export async function sendStagedEmailSmtp(params: {
     port: params.port,
     secure: params.secure,
     ignoreTLS: !params.secure && pinned.isAllowlistedLocal,
+    requireTLS: !params.secure && !pinned.isAllowlistedLocal,
     name: params.host,
     tls: {
       servername: params.host,

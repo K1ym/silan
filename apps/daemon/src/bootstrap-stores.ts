@@ -17,6 +17,8 @@ import {
   EMAIL_SMTP_PORT_ID,
 } from "../../../packages/ports/src/index.ts";
 import {
+  getPatternOnlyLeakFirewall,
+  OutboundLeakFirewall,
   OutputRedactor,
   type CredentialVault,
   type PreSendSecretScanner,
@@ -183,8 +185,11 @@ export function initializeCognitionStores(params: {
 
 export interface RedactorManager {
   redactor: OutputRedactor;
+  leakFirewall: OutboundLeakFirewall;
   syncRedactor: () => void;
   getRedactorForAuth: (auth: DaemonAuthContext) => OutputRedactor;
+  getRedactorForSpace: (spaceId: string) => OutputRedactor;
+  getLeakFirewallForAuth: (auth: DaemonAuthContext) => OutboundLeakFirewall;
   clearAll: () => void;
 }
 
@@ -197,43 +202,73 @@ export function createRedactorManager(
   const globalRedactor = new OutputRedactor();
   const emptyRedactor = new OutputRedactor();
   const spaceRedactors = new Map<string, OutputRedactor>();
+  const leakFirewall = new OutboundLeakFirewall();
+  const globalFirewall = new OutboundLeakFirewall();
+  const spaceFirewalls = new Map<string, OutboundLeakFirewall>();
 
   const clearAll = () => {
     redactor.clear();
     globalRedactor.clear();
     for (const r of spaceRedactors.values()) r.clear();
     spaceRedactors.clear();
+    leakFirewall.clearKnownSecrets();
+    globalFirewall.clearKnownSecrets();
+    for (const fw of spaceFirewalls.values()) fw.clearKnownSecrets();
+    spaceFirewalls.clear();
   };
 
   const syncRedactor = () => {
     const vault = getVault();
     if (!vault) return;
     const entries = vault.exportActiveRedactionEntries();
+    const globalEntries = vault.exportActiveRedactionEntries({ spaceId: null });
     redactor.replaceAll(entries);
-    globalRedactor.replaceAll(vault.exportActiveRedactionEntries({ spaceId: null }));
+    globalRedactor.replaceAll(globalEntries);
+    leakFirewall.setKnownSecrets(entries);
+    globalFirewall.setKnownSecrets(globalEntries);
     scanner.setKnownSecrets(entries);
     onSync?.(entries);
     for (const r of spaceRedactors.values()) r.clear();
     spaceRedactors.clear();
+    for (const fw of spaceFirewalls.values()) fw.clearKnownSecrets();
+    spaceFirewalls.clear();
+  };
+
+  const getRedactorForSpace = (spaceId: string): OutputRedactor => {
+    let scoped = spaceRedactors.get(spaceId);
+    const vault = getVault();
+    if (!scoped && vault) {
+      scoped = new OutputRedactor();
+      scoped.replaceAll(vault.exportActiveRedactionEntries({ spaceId, includeGlobal: false }));
+      spaceRedactors.set(spaceId, scoped);
+    }
+    return scoped ?? emptyRedactor;
   };
 
   const getRedactorForAuth = (auth: DaemonAuthContext): OutputRedactor => {
     if (auth.isHuman && auth.spaceId === undefined) return redactor;
     if (auth.isHuman && auth.spaceId === null) return globalRedactor;
-    if (auth.isHuman && typeof auth.spaceId === "string") {
-      let scoped = spaceRedactors.get(auth.spaceId);
-      const vault = getVault();
-      if (!scoped && vault) {
-        scoped = new OutputRedactor();
-        scoped.replaceAll(vault.exportActiveRedactionEntries({ spaceId: auth.spaceId, includeGlobal: false }));
-        spaceRedactors.set(auth.spaceId, scoped);
-      }
-      return scoped ?? emptyRedactor;
-    }
+    if (auth.isHuman && typeof auth.spaceId === "string") return getRedactorForSpace(auth.spaceId);
     return emptyRedactor;
   };
 
-  return { redactor, syncRedactor, getRedactorForAuth, clearAll };
+  const getLeakFirewallForAuth = (auth: DaemonAuthContext): OutboundLeakFirewall => {
+    if (auth.isHuman && auth.spaceId === undefined) return leakFirewall;
+    if (auth.isHuman && auth.spaceId === null) return globalFirewall;
+    if (auth.isHuman && typeof auth.spaceId === "string") {
+      let scoped = spaceFirewalls.get(auth.spaceId);
+      const vault = getVault();
+      if (!scoped && vault) {
+        scoped = new OutboundLeakFirewall();
+        scoped.setKnownSecrets(vault.exportActiveRedactionEntries({ spaceId: auth.spaceId, includeGlobal: false }));
+        spaceFirewalls.set(auth.spaceId, scoped);
+      }
+      return scoped ?? getPatternOnlyLeakFirewall();
+    }
+    return getPatternOnlyLeakFirewall();
+  };
+
+  return { redactor, leakFirewall, syncRedactor, getRedactorForAuth, getRedactorForSpace, getLeakFirewallForAuth, clearAll };
 }
 
 export function attachDaemonWsUpgrade(server: http.Server, wsHub: WsHub, nodeHub?: PrimaryNodeHub): void {

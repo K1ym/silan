@@ -1,5 +1,6 @@
 import dns from "node:dns";
 import type net from "node:net";
+import os from "node:os";
 import ipaddr from "ipaddr.js";
 import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from "undici";
 
@@ -128,13 +129,43 @@ export function isAllowedDestinationIp(rawIp: string, allowPrivateLan = false): 
   return allowPrivateLan && isPrivateLanIp(rawIp);
 }
 
+function getLocalInterfaceNormalizedIps(): Set<string> {
+  const out = new Set<string>();
+  const ifaces = os.networkInterfaces();
+  for (const entries of Object.values(ifaces)) {
+    if (!entries) continue;
+    for (const entry of entries) {
+      const clean = stripBrackets(entry.address.split("%")[0] ?? "").toLowerCase();
+      if (!clean || !ipaddr.isValid(clean)) continue;
+      try {
+        out.add(ipaddr.parse(clean).toNormalizedString());
+        out.add(ipaddr.process(clean).toNormalizedString());
+      } catch {
+        // Ignore unparseable interface addresses
+      }
+    }
+  }
+  return out;
+}
+
 function isLoopbackOrDaemonIp(rawIp: string, daemonHost?: string): boolean {
-  const clean = stripBrackets(rawIp).toLowerCase();
-  if (daemonHost && clean === stripBrackets(daemonHost).toLowerCase()) return true;
+  const clean = stripBrackets(rawIp.split("%")[0] ?? "").toLowerCase();
+  const cleanDh = daemonHost ? stripBrackets(daemonHost.split("%")[0] ?? "").toLowerCase() : "";
+  if (cleanDh && clean === cleanDh) return true;
   if (!ipaddr.isValid(clean)) return false;
   try {
-    const r = ipaddr.process(clean).range();
-    return r === "loopback" || r === "unspecified";
+    const parsed = ipaddr.parse(clean);
+    const processed = ipaddr.process(clean);
+    const r = processed.range();
+    if (r === "loopback" || r === "unspecified") return true;
+    const normParsed = parsed.toNormalizedString();
+    const normProcessed = processed.toNormalizedString();
+    if (cleanDh && ipaddr.isValid(cleanDh)) {
+      const dhProcessed = ipaddr.process(cleanDh).toNormalizedString();
+      if (normProcessed === dhProcessed) return true;
+    }
+    const localIps = getLocalInterfaceNormalizedIps();
+    return localIps.has(normParsed) || localIps.has(normProcessed);
   } catch {
     return false;
   }
@@ -241,7 +272,7 @@ export async function resolveAndValidateHost(
     secFetchSite: params.secFetchSite,
   });
   const records = ipaddr.isValid(cleanHost)
-    ? [{ address: cleanHost, family: ipaddr.parse(cleanHost).kind() === "ipv6" ? 6 : 4 }]
+    ? [{ address: ipaddr.parse(cleanHost).toNormalizedString(), family: ipaddr.parse(cleanHost).kind() === "ipv6" ? 6 : 4 }]
     : await (params.dnsLookup ?? ((h: string) => dns.promises.lookup(h, { all: true, verbatim: true })))(cleanHost);
   if (!records || records.length === 0) throw new SsrfBlockedError("dns_empty", cleanHost);
   const allIps = records.map((r) => stripBrackets(r.address));
@@ -280,7 +311,7 @@ export async function resolveAndPinTcpTarget(
     }
   }
   const records = ipaddr.isValid(cleanHost)
-    ? [{ address: cleanHost, family: ipaddr.parse(cleanHost).kind() === "ipv6" ? 6 : 4 }]
+    ? [{ address: ipaddr.parse(cleanHost).toNormalizedString(), family: ipaddr.parse(cleanHost).kind() === "ipv6" ? 6 : 4 }]
     : await (params.dnsLookup ?? ((h: string) => dns.promises.lookup(h, { all: true, verbatim: true })))(cleanHost);
   if (!records || records.length === 0) throw new SsrfBlockedError("dns_empty", cleanHost);
   const allIps = records.map((r) => stripBrackets(r.address));

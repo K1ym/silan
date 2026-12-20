@@ -3,6 +3,13 @@ import type { AddressInfo } from "node:net";
 import { Hono } from "hono";
 import { WebSocketServer, type WebSocket } from "ws";
 import { E2eeEnvelopeV1Schema, type E2eeEnvelopeV1 } from "../../../contracts/src/index.ts";
+import {
+  extractRelayAuthFromRequest,
+  RELAY_HDR_ED25519,
+  RELAY_HDR_X25519,
+  verifyRelayAuthProof,
+  verifyRelayEnvelopeSender,
+} from "./relay-auth.ts";
 
 export interface OpaqueRelayRecord {
   envelopeId: string;
@@ -28,6 +35,8 @@ export interface StandbyRelayOptions {
   defaultTtlMs?: number;
   maxEnvelopesPerRecipient?: number;
   maxBytesPerRecipient?: number;
+  maxMailboxes?: number;
+  maxTotalBytes?: number;
   nowMs?: () => number;
 }
 
@@ -52,6 +61,8 @@ export interface StandbyRelayHandle {
 const DEFAULT_TTL_MS = 24 * 60 * 60_000;
 const DEFAULT_MAX_PER_RECIPIENT = 500;
 const DEFAULT_MAX_BYTES_PER_RECIPIENT = 16 * 1024 * 1024;
+const DEFAULT_MAX_MAILBOXES = 1024;
+const DEFAULT_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_ENVELOPE_BYTES = 2 * 1024 * 1024;
 
 /**
@@ -65,6 +76,8 @@ export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): 
   const defaultTtlMs = opts.defaultTtlMs ?? DEFAULT_TTL_MS;
   const maxPerRecipient = opts.maxEnvelopesPerRecipient ?? DEFAULT_MAX_PER_RECIPIENT;
   const maxBytesPerRecipient = opts.maxBytesPerRecipient ?? DEFAULT_MAX_BYTES_PER_RECIPIENT;
+  const maxMailboxes = opts.maxMailboxes ?? DEFAULT_MAX_MAILBOXES;
+  const maxTotalBytes = opts.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES;
   const nowMs = opts.nowMs ?? (() => Date.now());
 
   const mailboxes = new Map<string, OpaqueRelayRecord[]>();
@@ -84,10 +97,33 @@ export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): 
     for (const key of [...mailboxes.keys()]) pruneRecipient(key);
   };
 
-  const enqueueEnvelope = (raw: unknown): { ok: true; record: OpaqueRelayRecord } | { ok: false; status: 400 | 413 | 429; error: string } => {
-    const parsed = E2eeEnvelopeV1Schema.safeParse(raw);
+  const computeTotalBytes = (): number => {
+    let total = 0;
+    for (const list of mailboxes.values()) {
+      for (const r of list) total += r.storedBytes;
+    }
+    return total;
+  };
+
+  const enqueueEnvelope = (
+    raw: unknown,
+    senderAuth?: { ed25519PubB64?: string | null; x25519PubB64?: string | null },
+  ): { ok: true; record: OpaqueRelayRecord } | { ok: false; status: 400 | 401 | 403 | 413 | 429; error: string } => {
+    let candidateEnv: unknown = raw;
+    let edPub = senderAuth?.ed25519PubB64 ?? null;
+    let xPub = senderAuth?.x25519PubB64 ?? null;
+    if (raw && typeof raw === "object" && "envelope" in raw) {
+      const wrapped = raw as { envelope?: unknown; senderEd25519PubB64?: unknown; senderX25519PubB64?: unknown };
+      candidateEnv = wrapped.envelope;
+      if (typeof wrapped.senderEd25519PubB64 === "string") edPub = wrapped.senderEd25519PubB64;
+      if (typeof wrapped.senderX25519PubB64 === "string") xPub = wrapped.senderX25519PubB64;
+    }
+    const parsed = E2eeEnvelopeV1Schema.safeParse(candidateEnv);
     if (!parsed.success) return { ok: false, status: 400, error: "InvalidOpaqueEnvelope" };
     const env = parsed.data;
+    const senderCheck = verifyRelayEnvelopeSender(env, edPub, xPub);
+    if (!senderCheck.ok) return { ok: false, status: senderCheck.status, error: senderCheck.error };
+
     const now = nowMs();
     if (env.expiresAtMs <= now) return { ok: false, status: 400, error: "EnvelopeAlreadyExpired" };
     const cappedExpiry = Math.min(env.expiresAtMs, now + defaultTtlMs);
@@ -95,10 +131,18 @@ export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): 
     if (storedBytes > MAX_ENVELOPE_BYTES) return { ok: false, status: 413, error: "EnvelopeTooLarge" };
 
     pruneRecipient(env.recipientPubId);
+    if (!mailboxes.has(env.recipientPubId) && mailboxes.size >= maxMailboxes) {
+      pruneAll();
+      if (mailboxes.size >= maxMailboxes) return { ok: false, status: 429, error: "RelayMailboxLimitExceeded" };
+    }
     const queue = mailboxes.get(env.recipientPubId) ?? [];
     if (queue.length >= maxPerRecipient) return { ok: false, status: 429, error: "MailboxCountQuotaExceeded" };
     const currentBytes = queue.reduce((acc, r) => acc + r.storedBytes, 0);
     if (currentBytes + storedBytes > maxBytesPerRecipient) return { ok: false, status: 429, error: "MailboxByteQuotaExceeded" };
+    if (computeTotalBytes() + storedBytes > maxTotalBytes) {
+      pruneAll();
+      if (computeTotalBytes() + storedBytes > maxTotalBytes) return { ok: false, status: 429, error: "RelayByteQuotaExceeded" };
+    }
 
     globalCursor += 1;
     const record: OpaqueRelayRecord = {
@@ -161,12 +205,22 @@ export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): 
     } catch {
       return c.json({ error: "InvalidJson" }, 400);
     }
-    const res = enqueueEnvelope(body);
+    const res = enqueueEnvelope(body, {
+      ed25519PubB64: c.req.header(RELAY_HDR_ED25519) ?? null,
+      x25519PubB64: c.req.header(RELAY_HDR_X25519) ?? null,
+    });
     if (!res.ok) return c.json({ error: res.error }, res.status);
     return c.json({ queued: true, envelopeId: res.record.envelopeId, cursorSeq: res.record.cursorSeq }, 202);
   });
   app.get("/v1/mailbox/:pubId", (c) => {
     const pubId = c.req.param("pubId");
+    const authRes = verifyRelayAuthProof(extractRelayAuthFromRequest(c.req.raw.headers), {
+      action: "get",
+      pubId,
+      resource: pubId,
+      nowMs: nowMs(),
+    });
+    if (!authRes.ok) return c.json({ error: authRes.error }, authRes.status);
     const afterCursor = Number(c.req.query("afterCursor") ?? "0") || 0;
     pruneRecipient(pubId);
     const items = (mailboxes.get(pubId) ?? []).filter((r) => r.cursorSeq > afterCursor);
@@ -179,6 +233,13 @@ export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): 
   app.delete("/v1/mailbox/:pubId/:envelopeId", (c) => {
     const pubId = c.req.param("pubId");
     const envelopeId = c.req.param("envelopeId");
+    const authRes = verifyRelayAuthProof(extractRelayAuthFromRequest(c.req.raw.headers), {
+      action: "delete",
+      pubId,
+      resource: envelopeId,
+      nowMs: nowMs(),
+    });
+    if (!authRes.ok) return c.json({ error: authRes.error }, authRes.status);
     const list = mailboxes.get(pubId);
     if (!list) return c.json({ deleted: false });
     const next = list.filter((r) => r.envelopeId !== envelopeId);
@@ -234,6 +295,18 @@ export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): 
       socket.destroy();
       return;
     }
+    const wsAuth = verifyRelayAuthProof(extractRelayAuthFromRequest(req.headers, url.searchParams), {
+      action: "ws",
+      pubId,
+      resource: "/ws/relay",
+      nowMs: nowMs(),
+    });
+    if (!wsAuth.ok) {
+      const statusText = wsAuth.status === 401 ? "401 Unauthorized" : "403 Forbidden";
+      socket.write(`HTTP/1.1 ${statusText}\r\nConnection: close\r\n\r\n`);
+      socket.destroy();
+      return;
+    }
     const afterCursor = Number(url.searchParams.get("afterCursor") ?? "0") || 0;
     wss.handleUpgrade(req, socket, head, (ws) => {
       const set = subscribers.get(pubId) ?? new Set<WebSocket>();
@@ -249,13 +322,27 @@ export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): 
 
       ws.on("message", (raw) => {
         try {
-          const msg = JSON.parse(raw.toString("utf8")) as { type?: string; envelope?: unknown; envelopeId?: string; afterCursor?: number };
+          const msg = JSON.parse(raw.toString("utf8")) as {
+            type?: string;
+            envelope?: unknown;
+            senderEd25519PubB64?: string;
+            senderX25519PubB64?: string;
+            envelopeId?: string;
+            afterCursor?: number;
+          };
           if (msg.type === "push" && msg.envelope) {
-            const res = enqueueEnvelope(msg.envelope);
+            const res = enqueueEnvelope(msg.envelope, {
+              ed25519PubB64: msg.senderEd25519PubB64 ?? wsAuth.ed25519PubB64,
+              x25519PubB64: msg.senderX25519PubB64 ?? wsAuth.x25519PubB64,
+            });
             if (!res.ok && ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: "error", error: res.error }));
           } else if (msg.type === "ack" && typeof msg.envelopeId === "string") {
             const cur = mailboxes.get(pubId);
-            if (cur) mailboxes.set(pubId, cur.filter((r) => r.envelopeId !== msg.envelopeId));
+            if (cur) {
+              const next = cur.filter((r) => r.envelopeId !== msg.envelopeId);
+              if (next.length === 0) mailboxes.delete(pubId);
+              else mailboxes.set(pubId, next);
+            }
           } else if (msg.type === "pull") {
             pruneRecipient(pubId);
             const after = typeof msg.afterCursor === "number" ? msg.afterCursor : 0;

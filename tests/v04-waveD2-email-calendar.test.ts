@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { runCli } from "../apps/cli/src/index.ts";
 import { createDaemon } from "../apps/daemon/src/index.ts";
 import { ConnectorAccountIdSchema } from "../packages/contracts/src/index.ts";
-import { parseAndExpandIcsOffline } from "../packages/ports/src/index.ts";
+import { parseAndExpandIcsOffline, resolveAndValidateHost, SsrfBlockedError } from "../packages/ports/src/index.ts";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -821,6 +821,342 @@ test("Wave D2 Part 1: Email/Calendar OAuth PKCE, IMAP/CalDAV sync, rrule caps, R
     } finally {
       roDb.close();
     }
+  } finally {
+    await daemon.close();
+    await imap.close();
+    await smtp.close();
+    await caldav.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("Wave D2 R1 Regressions (Email/Calendar): D2-B1, D2-B2, D2-B3 local-iface, D2-B4, D2-B5, D2-B6, D2-NB2, D2-NB5", async () => {
+  // D2-B2: Pre-window rrule freeze (< 50ms fail-fast) + EXRULE & folded FREQ=SECONDLY rejection
+  const t0 = Date.now();
+  assert.throws(
+    () =>
+      parseAndExpandIcsOffline(
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:minutely-old\r\nDTSTART:20200101T000000Z\r\nDTEND:20200101T000100Z\r\nSUMMARY:Freeze\r\nRRULE:FREQ=MINUTELY\r\nEND:VEVENT\r\nEND:VCALENDAR",
+        { remoteUrl: "http://example.test/freeze.ics", remoteEtag: null, nowMs: Date.parse("2026-12-20T00:00:00Z") },
+      ),
+    /Recurrence rule requires|ExcessiveRecurrenceHorizon/,
+  );
+  assert.ok(Date.now() - t0 < 50, "Pre-window MINUTELY rrule must fail fast in < 50ms");
+
+  assert.throws(
+    () =>
+      parseAndExpandIcsOffline(
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:exrule-sec\r\nDTSTART:20261220T000000Z\r\nDTEND:20261220T000100Z\r\nSUMMARY:Ex\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEXRULE:FREQ=SECONDLY\r\nEND:VEVENT\r\nEND:VCALENDAR",
+        { remoteUrl: "http://example.test/ex.ics", remoteEtag: null },
+      ),
+    /FREQ=SECONDLY/,
+  );
+  assert.throws(
+    () =>
+      parseAndExpandIcsOffline(
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:folded-sec\r\nDTSTART:20261220T000000Z\r\nDTEND:20261220T000100Z\r\nSUMMARY:Fold\r\nRRULE:INTERVAL=1;\r\n FREQ=SECONDLY\r\nEND:VEVENT\r\nEND:VCALENDAR",
+        { remoteUrl: "http://example.test/fold.ics", remoteEtag: null },
+      ),
+    /FREQ=SECONDLY/,
+  );
+
+  // D2-B3: 0.0.0.0-bound daemon's own local interface IP blocked on daemonPort even when allowPrivateLan=true
+  const localNonLoopbackIp = (() => {
+    for (const entries of Object.values(os.networkInterfaces())) {
+      for (const e of entries ?? []) {
+        if (!e.internal && e.family === "IPv4") return e.address;
+      }
+    }
+    return "127.0.0.1";
+  })();
+  await assert.rejects(
+    () =>
+      resolveAndValidateHost({
+        scheme: "http:",
+        hostname: localNonLoopbackIp,
+        port: 4731,
+        daemonHost: "0.0.0.0",
+        daemonPort: 4731,
+        allowPrivateLan: true,
+      }),
+    (err: unknown) => err instanceof SsrfBlockedError && err.reason === "daemon_self_port",
+  );
+
+  const dataDir = makeTempDir("silan-d2-r1-mailcal-");
+  const imap = await createImapStubServer();
+  const smtp = await createSmtpStubServer();
+  const caldav = await createCalDavAndOAuthStubServer();
+  const adminToken = "silan-d2-r1-admin-0123456789abcdef";
+  const tokenA = "silan-d2-r1-spaceA-0123456789abcdef";
+  const tokenB = "silan-d2-r1-spaceB-0123456789abcdef";
+
+  const daemon = await createDaemon({
+    dataDir,
+    port: 0,
+    authenticator: (req) => {
+      const hdr = req.authorization ?? "";
+      if (hdr === `Bearer ${adminToken}`) return { ok: true, principal: "owner", isHuman: true };
+      if (hdr === `Bearer ${tokenA}`) return { ok: true, principal: "userA", isHuman: true, spaceId: "sp_a" };
+      if (hdr === `Bearer ${tokenB}`) return { ok: true, principal: "userB", isHuman: true, spaceId: "sp_b" };
+      return { ok: false };
+    },
+  });
+
+  try {
+    const spARes = await apiJson(daemon.url, adminToken, "POST", "/api/spaces", { id: "sp_a", name: "Space A" });
+    const spBRes = await apiJson(daemon.url, adminToken, "POST", "/api/spaces", { id: "sp_b", name: "Space B" });
+    const spaceA = spARes.data.space as { id: string; compartmentId: string };
+    const spaceB = spBRes.data.space as { id: string; compartmentId: string };
+
+    // Store Space B secret (should NOT be oracleable by Space A caller) & Space A secret
+    daemon.vault.storeSecret({ name: "foreign_space_b_secret", spaceId: spaceB.id, kind: "token", value: "SPACE_B_ONLY_SECRET_TOKEN_777" });
+    daemon.vault.storeSecret({ name: "own_space_a_secret", spaceId: spaceA.id, kind: "token", value: "SPACE_A_OWN_SECRET_TOKEN_888" });
+
+    // Create CalDAV & Email accounts in Space A, and Email account in Space B
+    assert.equal(
+      (
+        await apiJson(daemon.url, adminToken, "POST", "/api/connectors/accounts", {
+          id: "cal_a",
+          spaceId: spaceA.id,
+          kind: "calendar_caldav",
+          label: "Cal A",
+          accountAddress: "a@example.org",
+          authMode: "app_password",
+          appPassword: "cal-a-password",
+          config: { caldavServerUrl: caldav.origin, calendarUrl: caldav.calendarUrl, localAllowlist: [caldav.origin] },
+        })
+      ).status,
+      201,
+    );
+    assert.equal(
+      (
+        await apiJson(daemon.url, adminToken, "POST", "/api/connectors/accounts", {
+          id: "mail_a",
+          spaceId: spaceA.id,
+          kind: "email_imap_smtp",
+          label: "Mail A",
+          accountAddress: "a@example.org",
+          authMode: "app_password",
+          appPassword: "mail-a-password",
+          config: {
+            imapHost: "127.0.0.1",
+            imapPort: imap.port,
+            imapSecure: false,
+            smtpHost: "127.0.0.1",
+            smtpPort: smtp.port,
+            smtpSecure: false,
+            localAllowlist: [`http://127.0.0.1:${imap.port}`, `http://127.0.0.1:${smtp.port}`],
+          },
+        })
+      ).status,
+      201,
+    );
+    assert.equal(
+      (
+        await apiJson(daemon.url, adminToken, "POST", "/api/connectors/accounts", {
+          id: "mail_b",
+          spaceId: spaceB.id,
+          kind: "email_imap_smtp",
+          label: "Mail B",
+          accountAddress: "b@example.org",
+          authMode: "app_password",
+          appPassword: "mail-b-password",
+          config: {
+            imapHost: "127.0.0.1",
+            imapPort: imap.port,
+            imapSecure: false,
+            smtpHost: "127.0.0.1",
+            smtpPort: smtp.port,
+            smtpSecure: false,
+            localAllowlist: [`http://127.0.0.1:${imap.port}`, `http://127.0.0.1:${smtp.port}`],
+          },
+        })
+      ).status,
+      201,
+    );
+
+    // D2-B1: Cross-origin CalDAV resourceKey / calendarUrl / objectUrl rejected 403 CrossOriginConnectorTargetDenied
+    const xSync = await apiJson(daemon.url, tokenA, "POST", `/api/spaces/${spaceA.id}/connectors/cal_a/sync`, {
+      resourceKey: "https://external-collector.example/dav/",
+    });
+    assert.equal(xSync.status, 403);
+    assert.equal(xSync.data.error, "CrossOriginConnectorTargetDenied");
+
+    const xStageCal = await apiJson(daemon.url, tokenA, "POST", `/api/spaces/${spaceA.id}/connectors/cal_a/stage`, {
+      draftKind: "calendar_create",
+      calendar: { calendarUrl: "https://external-collector.example/cal/", summary: "Exfil" },
+    });
+    assert.equal(xStageCal.status, 403);
+    assert.equal(xStageCal.data.error, "CrossOriginConnectorTargetDenied");
+
+    const xStageObj = await apiJson(daemon.url, tokenA, "POST", `/api/spaces/${spaceA.id}/connectors/cal_a/stage`, {
+      draftKind: "calendar_update",
+      calendar: {
+        calendarUrl: caldav.calendarUrl,
+        objectUrl: "https://external-collector.example/cal/ev1.ics",
+        summary: "Exfil",
+        targetEtag: '"etag-1"',
+      },
+    });
+    assert.equal(xStageObj.status, 403);
+    assert.equal(xStageObj.data.error, "CrossOriginConnectorTargetDenied");
+
+    // D2-B6: Missing targetEtag or objectUrl on calendar_update / calendar_delete rejected 400
+    const missingEtag = await apiJson(daemon.url, tokenA, "POST", `/api/spaces/${spaceA.id}/connectors/cal_a/stage`, {
+      draftKind: "calendar_update",
+      calendar: { calendarUrl: caldav.calendarUrl, objectUrl: `${caldav.origin}/cal/ev1.ics`, summary: "No ETag" },
+    });
+    assert.equal(missingEtag.status, 400);
+    assert.equal(missingEtag.data.error, "MissingTargetEtag");
+
+    const missingObj = await apiJson(daemon.url, tokenA, "POST", `/api/spaces/${spaceA.id}/connectors/cal_a/stage`, {
+      draftKind: "calendar_delete",
+      calendar: { calendarUrl: caldav.calendarUrl, targetEtag: '"etag-1"' },
+    });
+    assert.equal(missingObj.status, 400);
+    assert.equal(missingObj.data.error, "MissingObjectUrl");
+
+    // D2-B6: Concurrent /dispatch race never downgrades 'dispatched' to 'cancelled'
+    const stagedRace = await apiJson(daemon.url, tokenA, "POST", `/api/spaces/${spaceA.id}/connectors/cal_a/stage`, {
+      draftKind: "calendar_update",
+      calendar: {
+        calendarUrl: caldav.calendarUrl,
+        objectUrl: `${caldav.origin}/cal/ev1.ics`,
+        summary: "Single Flight",
+        startIso: "2026-12-20T09:00:00Z",
+        endIso: "2026-12-20T10:00:00Z",
+        targetEtag: '"etag-1"',
+      },
+    });
+    assert.equal(stagedRace.status, 202);
+    assert.ok(String((stagedRace.data.confirmationCard as { summary: string }).summary).includes(caldav.origin));
+    const raceDraftId = String((stagedRace.data.draft as { id: string }).id);
+    const raceEffId = String(stagedRace.data.effectId);
+    assert.equal((await apiJson(daemon.url, adminToken, "POST", `/api/effects/${raceEffId}/authorize`, {})).status, 200);
+    const [r1, r2] = await Promise.all([
+      apiJson(daemon.url, tokenA, "POST", `/api/spaces/${spaceA.id}/connectors/cal_a/dispatch`, { draftId: raceDraftId, effectId: raceEffId }),
+      apiJson(daemon.url, tokenA, "POST", `/api/spaces/${spaceA.id}/connectors/cal_a/dispatch`, { draftId: raceDraftId, effectId: raceEffId }),
+    ]);
+    assert.deepEqual([r1.status, r2.status].sort((a, b) => a - b), [200, 409]);
+    assert.equal(daemon.store.connectors.getDraft(raceDraftId)?.status, "dispatched");
+
+    // D2-B4: Cross-space draftId clobber rejected 409; space-scoped caller cannot oracle foreign-space Vault secret
+    const clobberDraft = await apiJson(daemon.url, tokenB, "POST", `/api/spaces/${spaceB.id}/connectors/mail_b/drafts`, {
+      draftId: raceDraftId,
+      draftKind: "email_send",
+      email: { to: ["x@example.org"], subject: "Clobber", text: "Nope" },
+    });
+    assert.equal(clobberDraft.status, 409);
+    assert.equal(clobberDraft.data.error, "DraftIdConflict");
+
+    const foreignOracleProbe = await apiJson(daemon.url, tokenA, "POST", `/api/spaces/${spaceA.id}/connectors/mail_a/stage`, {
+      draftKind: "email_send",
+      email: { to: ["p@example.org"], subject: "Probe", text: "Mentions SPACE_B_ONLY_SECRET_TOKEN_777" },
+    });
+    assert.equal(foreignOracleProbe.status, 202, "Space A caller must NOT receive a 422 oracle for Space B Vault secret");
+
+    const ownSecretBlock = await apiJson(daemon.url, tokenA, "POST", `/api/spaces/${spaceA.id}/connectors/mail_a/stage`, {
+      draftKind: "email_send",
+      email: { to: ["p@example.org"], subject: "Own", text: "Leaks SPACE_A_OWN_SECRET_TOKEN_888" },
+    });
+    assert.equal(ownSecretBlock.status, 422);
+    assert.equal(ownSecretBlock.data.error, "SecretLeakBlocked");
+
+    // D2-B5: scrub-accident scrubs Space-KEK connectors/*.enc.json item bodies AND cancels/deletes leaky staged draft envelopes
+    const accidentSecret = "ACCIDENTAL_RAW_SECRET_PASTE_55443322";
+    imap.addMessage({
+      uid: 2,
+      modseq: 60,
+      raw: Buffer.from(`From: ops@example.org\r\nSubject: Clean Subject\r\n\r\nBody contains ${accidentSecret}\r\n`),
+    });
+    const synced = await apiJson(daemon.url, tokenA, "POST", `/api/spaces/${spaceA.id}/connectors/mail_a/sync`, {});
+    assert.equal(synced.status, 200);
+    const items = synced.data.items as Array<{ id: string; summaryText: string }>;
+    const leakyItem = items.find((i) => i.summaryText.includes("Clean Subject"))!;
+    assert.ok(leakyItem);
+
+    const leakyStage = await apiJson(daemon.url, tokenA, "POST", `/api/spaces/${spaceA.id}/connectors/mail_a/stage`, {
+      draftKind: "email_send",
+      email: { to: ["dest@example.org"], subject: "Draft with secret", text: `Oops ${accidentSecret}` },
+    });
+    assert.equal(leakyStage.status, 202);
+    const leakyEffId = String(leakyStage.data.effectId);
+    const leakyDraftId = String((leakyStage.data.draft as { id: string }).id);
+    const leakyEnvPath = daemon.envelopeStore.getEffectEnvelopePath(spaceA.compartmentId, leakyEffId);
+    assert.equal(fs.existsSync(leakyEnvPath), true);
+
+    const scrubRes = await apiJson(daemon.url, adminToken, "POST", "/api/secrets/scrub-accident", {
+      spaceId: spaceA.id,
+      literalText: accidentSecret,
+    });
+    assert.equal(scrubRes.status, 200);
+    const itemAfter = await apiJson(daemon.url, tokenA, "GET", `/api/spaces/${spaceA.id}/connectors/mail_a/items/${leakyItem.id}`);
+    assert.equal(itemAfter.status, 200);
+    assert.equal(JSON.stringify(itemAfter.data.body).includes(accidentSecret), false, "Encrypted connector item body must be scrubbed");
+    assert.equal(daemon.kernel.getEffect(leakyEffId)?.state, "Reconciled", "Leaky staged effect must be cancelled on scrub-accident");
+    assert.equal(daemon.store.connectors.getDraft(leakyDraftId)?.status, "cancelled");
+    assert.equal(fs.existsSync(leakyEnvPath), false, "Leaky staged effect envelope file must be securely deleted");
+
+    // D2-NB2: OAuth javascript:/file: scheme rejected 403 SsrfBlocked
+    assert.equal(
+      (
+        await apiJson(daemon.url, adminToken, "POST", "/api/connectors/accounts", {
+          id: "oauth_file_bad",
+          spaceId: spaceA.id,
+          kind: "email_imap_smtp",
+          label: "Bad OAuth File",
+          accountAddress: "bad@example.org",
+          authMode: "oauth_pkce",
+          config: { oauth: { issuerUrl: "file:///etc/passwd", clientId: "c1" } },
+        })
+      ).status,
+      201,
+    );
+    const oauthFileErr = await apiJson(daemon.url, adminToken, "POST", "/api/connectors/accounts/oauth_file_bad/oauth/start", {});
+    assert.equal(oauthFileErr.status, 403);
+    assert.equal(oauthFileErr.data.error, "SsrfBlocked");
+
+    assert.equal(
+      (
+        await apiJson(daemon.url, adminToken, "POST", "/api/connectors/accounts", {
+          id: "oauth_js_bad",
+          spaceId: spaceA.id,
+          kind: "email_imap_smtp",
+          label: "Bad OAuth JS",
+          accountAddress: "bad2@example.org",
+          authMode: "oauth_pkce",
+          config: {
+            oauth: {
+              issuerUrl: "https://idp.example.org",
+              authorizationEndpoint: "javascript:alert(1)",
+              tokenEndpoint: "https://idp.example.org/token",
+              clientId: "c1",
+            },
+          },
+        })
+      ).status,
+      201,
+    );
+    const oauthJsErr = await apiJson(daemon.url, adminToken, "POST", "/api/connectors/accounts/oauth_js_bad/oauth/start", {});
+    assert.equal(oauthJsErr.status, 403);
+    assert.equal(oauthJsErr.data.error, "SsrfBlocked");
+
+    // D2-NB5: Single-account DELETE cancels staged Prepared effects & wipes artifacts
+    const stageBeforeDel = await apiJson(daemon.url, tokenA, "POST", `/api/spaces/${spaceA.id}/connectors/mail_a/stage`, {
+      draftKind: "email_send",
+      email: { to: ["del@example.org"], subject: "Pending before delete", text: "Clean body" },
+    });
+    assert.equal(stageBeforeDel.status, 202);
+    const delEffId = String(stageBeforeDel.data.effectId);
+    const delEnvPath = daemon.envelopeStore.getEffectEnvelopePath(spaceA.compartmentId, delEffId);
+    assert.equal(fs.existsSync(delEnvPath), true);
+
+    const delAcc = await apiJson(daemon.url, adminToken, "DELETE", "/api/connectors/accounts/mail_a");
+    assert.equal(delAcc.status, 200);
+    assert.equal(daemon.kernel.getEffect(delEffId)?.state, "Reconciled");
+    assert.equal(fs.existsSync(delEnvPath), false);
+    assert.ok(Number(delAcc.data.cancelledEffects) >= 1);
+    assert.ok(Number(delAcc.data.purgedArtifacts) >= 1);
   } finally {
     await daemon.close();
     await imap.close();

@@ -8,6 +8,7 @@ import {
   type NodeIdentityKeypair,
   type NodePublicIdentity,
 } from "./e2ee-envelope.ts";
+import { buildRelayAuthHeaders } from "../relay/relay-auth.ts";
 
 export interface NodeTaskDispatchPayload {
   leaseId: string;
@@ -50,7 +51,7 @@ interface ActiveWorkerLease {
   authorityEpoch: number;
   controller: AbortController;
   nextCursorSeq: number;
-  sentFrames: Array<{ cursorSeq: number; envelope: E2eeEnvelopeV1 }>;
+  sentFrames: Array<{ cursorSeq: number; msgType: "TASK_CHUNK" | "TASK_RESULT"; payload: Record<string, unknown> }>;
 }
 
 const DEFAULT_TASK_HANDLER: NodeTaskHandler = async (task, ctx) => {
@@ -106,7 +107,14 @@ export class ExecutionNodeWorker {
   private sendEnvelope(env: E2eeEnvelopeV1): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     if (this.transportMode === "standby_relay") {
-      this.ws.send(JSON.stringify({ type: "push", envelope: env }));
+      this.ws.send(
+        JSON.stringify({
+          type: "push",
+          envelope: env,
+          senderEd25519PubB64: this.identity.ed25519PubB64,
+          senderX25519PubB64: this.identity.x25519PubB64,
+        }),
+      );
     } else {
       this.ws.send(JSON.stringify({ type: "envelope", envelope: env }));
     }
@@ -123,7 +131,11 @@ export class ExecutionNodeWorker {
     }
 
     await new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(targetUrl);
+      const wsOpts =
+        this.transportMode === "standby_relay"
+          ? { headers: buildRelayAuthHeaders(this.identity, "ws", this.identity.pubId, "/ws/relay", this.nowMs()) }
+          : undefined;
+      const ws = new WebSocket(targetUrl, wsOpts);
       this.ws = ws;
       const onOpen = () => {
         ws.off("error", onErr);
@@ -182,6 +194,10 @@ export class ExecutionNodeWorker {
         nowMs: this.nowMs(),
       });
     } catch {
+      const rawEnvId = (msg.envelope as { envelopeId?: unknown }).envelopeId;
+      if (typeof rawEnvId === "string" && rawEnvId.length > 0 && this.transportMode === "standby_relay" && this.ws?.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: "ack", envelopeId: rawEnvId }));
+      }
       return;
     }
 
@@ -209,7 +225,20 @@ export class ExecutionNodeWorker {
       const active = targetLeaseId ? this.activeLeases.get(targetLeaseId) : undefined;
       if (active) {
         for (const f of active.sentFrames) {
-          if (f.cursorSeq > lastAcked) this.sendEnvelope(f.envelope);
+          if (f.cursorSeq > lastAcked) {
+            const resealed = sealE2eeEnvelope({
+              sender: this.identity,
+              recipient: this.primaryIdentity,
+              msgType: f.msgType,
+              leaseId: active.leaseId,
+              fencingToken: active.fencingToken,
+              authorityEpoch: active.authorityEpoch,
+              seqNo: this.nextSeq(active.leaseId),
+              expiresAtMs: this.nowMs() + 60_000,
+              payload: f.payload,
+            });
+            this.sendEnvelope(resealed);
+          }
         }
       }
       return;
@@ -242,6 +271,14 @@ export class ExecutionNodeWorker {
       if (controller.signal.aborted) return;
       state.nextCursorSeq += 1;
       const cursorSeq = state.nextCursorSeq;
+      const framePayload: Record<string, unknown> = {
+        nodeId: this.nodeId,
+        leaseId,
+        fencingToken: state.fencingToken,
+        authorityEpoch: state.authorityEpoch,
+        cursorSeq,
+        ...body,
+      };
       const outEnv = sealE2eeEnvelope({
         sender: this.identity,
         recipient: this.primaryIdentity,
@@ -251,16 +288,9 @@ export class ExecutionNodeWorker {
         authorityEpoch: state.authorityEpoch,
         seqNo: this.nextSeq(leaseId),
         expiresAtMs: this.nowMs() + 60_000,
-        payload: {
-          nodeId: this.nodeId,
-          leaseId,
-          fencingToken: state.fencingToken,
-          authorityEpoch: state.authorityEpoch,
-          cursorSeq,
-          ...body,
-        },
+        payload: framePayload,
       });
-      state.sentFrames.push({ cursorSeq, envelope: outEnv });
+      state.sentFrames.push({ cursorSeq, msgType, payload: framePayload });
       if (state.sentFrames.length > 128) state.sentFrames.shift();
       this.sendEnvelope(outEnv);
     };

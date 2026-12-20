@@ -9,7 +9,7 @@ import { WebClipperPort } from "../../../packages/ports/src/clipper/index.ts";
 import { ImeEventInbox, ImePairingService } from "../../../packages/ports/src/ime/index.ts";
 import { ConnectorOAuthManager } from "../../../packages/ports/src/index.ts";
 import { createModelPort, type ModelPort } from "../../../packages/ports/src/model/index.ts";
-import { CredentialVault, KekManager, OutboundLeakFirewall, PreSendSecretScanner } from "../../../packages/secrets/src/index.ts";
+import { CredentialVault, KekManager, PreSendSecretScanner } from "../../../packages/secrets/src/index.ts";
 import { createAuthVerifier, createSessionAwareAuthenticator, isLoopbackHost, loadOrCreateLocalToken } from "./auth.ts";
 import {
   attachDaemonWsUpgrade,
@@ -103,14 +103,11 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   const activeIsolatedRunAborts = new Map<string, AbortController>();
   const activeCollaborationLocks = new Set<string>();
   const activeCollaborationAborts = new Map<string, ActiveCollaborationAbort>();
-  const activeConnectorAborts = new Map<string, { spaceId: string; controller: AbortController }>();
+  const activeConnectorAborts = new Map<string, { spaceId: string; accountId: string; controller: AbortController }>();
   const pendingTrustEffectMeta = new Map<string, PendingTrustEffectMeta>();
   const scanner = new PreSendSecretScanner();
-  const leakFirewall = new OutboundLeakFirewall();
-  const redactorMgr = createRedactorManager(() => vault, scanner, (entries) => {
-    leakFirewall.setKnownSecrets(entries);
-  });
-  const { redactor, syncRedactor, getRedactorForAuth } = redactorMgr;
+  const redactorMgr = createRedactorManager(() => vault, scanner);
+  const { redactor, leakFirewall, syncRedactor, getRedactorForAuth, getRedactorForSpace, getLeakFirewallForAuth } = redactorMgr;
 
   const closeAllStores = () => {
     redactorMgr.clearAll();
@@ -421,6 +418,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       kekManager,
       vault,
       getRedactorForAuth,
+      getRedactorForSpace,
+      getLeakFirewallForAuth,
       redactor,
       scanner,
       leakFirewall,
@@ -497,6 +496,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
           if (hydratedModel.skippedGateways.length > 0) {
             startupReport.skippedGateways = hydratedModel.skippedGateways;
           }
+          activeNodeHub.rehydrateRelaySubscriptions();
           resolve();
         } catch (err) {
           reject(err);

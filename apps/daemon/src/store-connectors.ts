@@ -413,6 +413,13 @@ export class ConnectorStore {
     return rows.map(mapItem);
   }
 
+  listAllItemArtifactRels(accountId: string): string[] {
+    const rows = this.h.db
+      .prepare(`SELECT body_artifact_rel FROM connector_items WHERE account_id = ? AND body_artifact_rel IS NOT NULL`)
+      .all(accountId) as Array<{ body_artifact_rel: string }>;
+    return rows.map((r) => r.body_artifact_rel);
+  }
+
   getItem(itemId: string): ConnectorItem | undefined {
     const row = this.h.db.prepare(`SELECT * FROM connector_items WHERE id = ?`).get(itemId) as ConnectorItemRow | undefined;
     return row ? mapItem(row) : undefined;
@@ -440,6 +447,17 @@ export class ConnectorStore {
   }): ConnectorDraft {
     const now = this.h.nowMs();
     return this.h.runInTx(() => {
+      const existing = this.h.db
+        .prepare(`SELECT * FROM connector_drafts WHERE id = ?`)
+        .get(input.id) as ConnectorDraftRow | undefined;
+      if (existing) {
+        if (existing.space_id !== input.spaceId || existing.account_id !== input.accountId) {
+          throw new Error("DraftIdConflict: draftId belongs to another space or connector account");
+        }
+        if (existing.status === "dispatched") {
+          throw new Error("DraftAlreadyDispatched: cannot overwrite an already dispatched draft");
+        }
+      }
       this.h.db
         .prepare(
           `INSERT INTO connector_drafts(
@@ -448,6 +466,7 @@ export class ConnectorStore {
              authority_epoch, created_at_ms, updated_at_ms
            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
+             draft_kind = excluded.draft_kind,
              status = excluded.status,
              target_etag = excluded.target_etag,
              payload_sha256 = excluded.payload_sha256,

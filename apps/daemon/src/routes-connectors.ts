@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import type { Hono } from "hono";
 import {
   ConnectorAccountIdSchema,
@@ -18,8 +20,9 @@ import {
   syncImapMailbox,
   upsertSpaceVaultSecret,
 } from "../../../packages/ports/src/index.ts";
-import { acquireEnvLease } from "../../../packages/secrets/src/index.ts";
+import { acquireEnvLease, secureDeleteFile } from "../../../packages/secrets/src/index.ts";
 import {
+  assertSameConfiguredCalDavOrigin,
   buildConnectorPolicy,
   dispatchConnectorDraft,
   mapConnectorError,
@@ -112,9 +115,50 @@ export function registerConnectorRoutes(
     if (!ConnectorAccountIdSchema.safeParse(id).success) return c.json({ error: "InvalidConnectorAccountId" }, 400);
     const existing = deps.store.connectors.getAccount(id);
     if (!existing) return c.json({ error: "ConnectorAccountNotFound" }, 404);
+
+    // Abort any active sync controllers for this account (`D2-NB5`)
+    for (const [k, entry] of deps.activeConnectorAborts.entries()) {
+      if (entry.accountId === existing.id) {
+        entry.controller.abort(new Error("ConnectorAccountDeleted"));
+        deps.activeConnectorAborts.delete(k);
+      }
+    }
+
+    const safeSecureUnlink = (relPath: string | null | undefined): boolean => {
+      if (!relPath) return false;
+      const root = path.resolve(deps.dataDir, "artifacts", existing.compartmentId);
+      const abs = path.resolve(deps.dataDir, relPath);
+      if (abs !== root && !abs.startsWith(`${root}${path.sep}`)) return false;
+      if (!fs.existsSync(abs)) return false;
+      secureDeleteFile(abs);
+      return true;
+    };
+
+    let cancelledEffects = 0;
+    let purgedArtifacts = 0;
+    for (const draft of deps.store.connectors.listDrafts(existing.id)) {
+      if (draft.kernelEffectId) {
+        const eff = deps.kernel.getEffect(draft.kernelEffectId);
+        if (eff && (eff.state === "Prepared" || eff.state === "Authorized") && Number(eff.request_out ?? 0) === 0) {
+          const cancelled = deps.kernel.cancelEffect(draft.kernelEffectId);
+          if (cancelled.released) cancelledEffects += 1;
+        }
+        const effPath = deps.envelopeStore.getEffectEnvelopePath(existing.compartmentId, draft.kernelEffectId);
+        if (fs.existsSync(effPath)) {
+          secureDeleteFile(effPath);
+          purgedArtifacts += 1;
+        }
+      }
+      if (safeSecureUnlink(draft.envelopeRelPath)) purgedArtifacts += 1;
+      if (safeSecureUnlink(`artifacts/${existing.compartmentId}/connectors/${draft.id}.enc.json`)) purgedArtifacts += 1;
+    }
+    for (const rel of deps.store.connectors.listAllItemArtifactRels(existing.id)) {
+      if (safeSecureUnlink(rel)) purgedArtifacts += 1;
+    }
+
     deps.connectorOAuth.purgeAccountSecrets(existing.id, existing.spaceId);
     const deleted = deps.store.connectors.deleteAccount(existing.id);
-    return c.json({ deleted: true, account: deleted });
+    return c.json({ deleted: true, account: deleted, cancelledEffects, purgedArtifacts });
   });
 
   app.post("/api/connectors/accounts/:id/oauth/start", async (c) => {
@@ -195,8 +239,9 @@ export function registerConnectorRoutes(
     const { space, account } = ctx;
     const abortCtrl = new AbortController();
     const abortKey = `${space.id}:${account.id}:${crypto.randomUUID().slice(0, 8)}`;
-    deps.activeConnectorAborts.set(abortKey, { spaceId: space.id, controller: abortCtrl });
+    deps.activeConnectorAborts.set(abortKey, { spaceId: space.id, accountId: account.id, controller: abortCtrl });
     const secretName = secretNameForAccount(account);
+    const spaceRedactor = deps.getRedactorForSpace(space.id);
 
     try {
       const lease = await acquireEnvLease(deps.vault, {
@@ -205,7 +250,7 @@ export function registerConnectorRoutes(
         allowGlobal: false,
         ttlMs: 60_000,
         purpose: `connector_sync:${account.id}`,
-        redactor: deps.redactor,
+        redactor: spaceRedactor,
         signal: abortCtrl.signal,
         getAuthorityEpoch: () => deps.kernel.getAuthorityEpoch(),
       });
@@ -243,7 +288,7 @@ export function registerConnectorRoutes(
               itemKind: "email_message",
               remoteUid: `${syncRes.uidValidity}:${m.uid}`,
               remoteEtag: m.modseq,
-              summaryText: deps.redactor.redactText(m.summaryText),
+              summaryText: spaceRedactor.redactText(m.summaryText),
               bodyArtifactRel: `artifacts/${space.compartmentId}/connectors/${artId}.enc.json`,
               occurredAtMs: m.dateMs,
             });
@@ -276,6 +321,9 @@ export function registerConnectorRoutes(
 
         const calendarUrl = parsed.data.resourceKey ?? account.config.calendarUrl ?? account.config.caldavServerUrl;
         if (!calendarUrl) return c.json({ error: "MissingCalDavUrl" }, 400);
+        if (parsed.data.resourceKey) {
+          assertSameConfiguredCalDavOrigin(calendarUrl, account.config);
+        }
         const prev = deps.store.connectors.getSyncState(account.id, calendarUrl);
         const syncRes = await syncCalDavCalendar({
           calendarUrl,
@@ -298,7 +346,7 @@ export function registerConnectorRoutes(
             itemKind: "calendar_event",
             remoteUid: ev.uid,
             remoteEtag: ev.remoteEtag,
-            summaryText: deps.redactor.redactText(ev.summaryText),
+            summaryText: spaceRedactor.redactText(ev.summaryText),
             bodyArtifactRel: `artifacts/${space.compartmentId}/connectors/${artId}.enc.json`,
             occurredAtMs: ev.startMs,
           });
@@ -369,22 +417,44 @@ export function registerConnectorRoutes(
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
     const { space, account } = ctx;
     const draftId = parsed.data.draftId ?? `cdraft_${crypto.randomUUID().slice(0, 12)}`;
+    const existingDraft = parsed.data.draftId ? deps.store.connectors.getDraft(draftId) : undefined;
+    if (existingDraft) {
+      if (existingDraft.spaceId !== space.id || existingDraft.accountId !== account.id) {
+        return c.json({ error: "DraftIdConflict" }, 409);
+      }
+      if (existingDraft.status === "dispatched") {
+        return c.json({ error: "DraftAlreadyDispatched" }, 409);
+      }
+      if (existingDraft.kernelEffectId) {
+        const eff = deps.kernel.getEffect(existingDraft.kernelEffectId);
+        if (eff && (eff.state === "Prepared" || eff.state === "Authorized") && Number(eff.request_out ?? 0) === 0) {
+          deps.kernel.cancelEffect(existingDraft.kernelEffectId);
+          const effPath = deps.envelopeStore.getEffectEnvelopePath(space.compartmentId, existingDraft.kernelEffectId);
+          if (fs.existsSync(effPath)) secureDeleteFile(effPath);
+        }
+      }
+    }
     const payloadSha = sha256Hex(JSON.stringify(parsed.data));
     deps.envelopeStore.saveCompartmentArtifact(space.compartmentId, "connectors", draftId, parsed.data, deps.nowMs());
-    const draft = deps.store.connectors.upsertDraft({
-      id: draftId,
-      accountId: account.id,
-      spaceId: space.id,
-      compartmentId: space.compartmentId,
-      draftKind: parsed.data.draftKind,
-      status: "draft",
-      targetEtag: parsed.data.calendar?.targetEtag ?? null,
-      payloadSha256: payloadSha,
-      envelopeRelPath: `artifacts/${space.compartmentId}/connectors/${draftId}.enc.json`,
-      kernelEffectId: null,
-      authorityEpoch: deps.kernel.getAuthorityEpoch(),
-    });
-    return c.json({ draft }, 201);
+    try {
+      const draft = deps.store.connectors.upsertDraft({
+        id: draftId,
+        accountId: account.id,
+        spaceId: space.id,
+        compartmentId: space.compartmentId,
+        draftKind: parsed.data.draftKind,
+        status: "draft",
+        targetEtag: parsed.data.calendar?.targetEtag ?? null,
+        payloadSha256: payloadSha,
+        envelopeRelPath: `artifacts/${space.compartmentId}/connectors/${draftId}.enc.json`,
+        kernelEffectId: null,
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+      });
+      return c.json({ draft }, 201);
+    } catch (err) {
+      const mapped = mapConnectorError(err);
+      return c.json(mapped.body, mapped.status);
+    }
   });
 
   app.post("/api/spaces/:id/connectors/:accountId/stage", async (c) => {
@@ -392,7 +462,7 @@ export function registerConnectorRoutes(
     if (!ctx.ok) return c.json({ error: ctx.error }, ctx.status);
     const parsed = await parseJsonBody(c.req.raw, StageConnectorDraftBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-    const res = await stageConnectorDraft({ deps, space: ctx.space, account: ctx.account, input: parsed.data });
+    const res = await stageConnectorDraft({ deps, auth: c.get("auth"), space: ctx.space, account: ctx.account, input: parsed.data });
     return c.json(res.body, res.status);
   });
 

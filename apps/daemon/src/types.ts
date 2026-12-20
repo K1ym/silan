@@ -257,6 +257,8 @@ export interface DaemonRouterDeps {
   kekManager: KekManager;
   vault: CredentialVault;
   getRedactorForAuth: (auth: DaemonAuthContext) => OutputRedactor;
+  getRedactorForSpace: (spaceId: string) => OutputRedactor;
+  getLeakFirewallForAuth: (auth: DaemonAuthContext) => OutboundLeakFirewall;
   redactor: OutputRedactor;
   scanner: PreSendSecretScanner;
   leakFirewall: OutboundLeakFirewall;
@@ -284,7 +286,7 @@ export interface DaemonRouterDeps {
   browserPort: ManagedBrowserPort;
   mcpManager: McpConnectorManager;
   connectorOAuth: ConnectorOAuthManager;
-  activeConnectorAborts: Map<string, { spaceId: string; controller: AbortController }>;
+  activeConnectorAborts: Map<string, { spaceId: string; accountId: string; controller: AbortController }>;
   nodeHub: PrimaryNodeHub;
   netDnsLookup?: NetDnsLookupFn;
   teardownSpaceExternalPorts: (spaceId: string) => void;

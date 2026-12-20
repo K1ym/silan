@@ -70,14 +70,14 @@ export function loadOrCreateNodeKeypair(filePath: string): NodeIdentityKeypair {
 
 type AadFields = Pick<E2eeEnvelopeV1, "senderPubId" | "recipientPubId" | "msgType" | "leaseId" | "fencingToken" | "authorityEpoch" | "seqNo" | "expiresAtMs">;
 
-function buildCanonicalAad(e: AadFields): Buffer {
+export function buildCanonicalAad(e: AadFields): Buffer {
   return Buffer.from(
     JSON.stringify(["silan-e2ee-v1", e.senderPubId, e.recipientPubId, e.msgType, e.leaseId ?? null, e.fencingToken, e.authorityEpoch, e.seqNo, e.expiresAtMs]),
     "utf8",
   );
 }
 
-function computeFramedDigest(aad: Buffer, ePub: Uint8Array, nonce24: Uint8Array, ct: Uint8Array): Uint8Array {
+export function computeFramedDigest(aad: Buffer, ePub: Uint8Array, nonce24: Uint8Array, ct: Uint8Array): Uint8Array {
   const lenPrefix = Buffer.alloc(4);
   lenPrefix.writeUInt32BE(aad.byteLength, 0);
   return crypto.createHash("sha256").update(lenPrefix).update(aad).update(ePub).update(nonce24).update(ct).digest();
@@ -109,8 +109,14 @@ export class E2eeReplayGuard {
 
   recordAccepted(senderPubId: string, leaseId: string | null, nonceB64: string, seqNo: number, expiresAtMs: number): void {
     this.seenNonces.set(`${senderPubId}:${nonceB64}`, expiresAtMs);
-    this.lastSeqByScope.set(this.scopeKey(senderPubId, leaseId), seqNo);
+    const sk = this.scopeKey(senderPubId, leaseId);
+    if (!this.lastSeqByScope.has(sk) && this.lastSeqByScope.size >= this.maxEntries) {
+      const oldest = this.lastSeqByScope.keys().next().value;
+      if (oldest !== undefined) this.lastSeqByScope.delete(oldest);
+    }
+    this.lastSeqByScope.set(sk, seqNo);
   }
+  getTrackedScopeCount(): number { return this.lastSeqByScope.size; }
 }
 
 export function sealE2eeEnvelope(params: {
@@ -151,17 +157,14 @@ export function sealE2eeEnvelope(params: {
       signatureB64: Buffer.from(sig).toString("base64"),
     });
   } finally {
-    zeroBuffer(eph.secretKey);
-    zeroBuffer(senderEdPriv);
-    zeroBuffer(plaintext);
-    if (ss) zeroBuffer(ss);
-    if (key) zeroBuffer(key);
+    zeroBuffer(eph.secretKey); zeroBuffer(senderEdPriv); zeroBuffer(plaintext);
+    if (ss) zeroBuffer(ss); if (key) zeroBuffer(key);
   }
 }
 
 export function openE2eeEnvelope<T = unknown>(
   rawEnvelope: unknown,
-  params: { recipient: NodeIdentityKeypair; expectedSender: NodePublicIdentity; replayGuard?: E2eeReplayGuard; nowMs?: number },
+  params: { recipient: NodeIdentityKeypair; expectedSender: NodePublicIdentity; replayGuard?: E2eeReplayGuard; nowMs?: number; deferReplayCommit?: boolean },
 ): { envelope: E2eeEnvelopeV1; payload: T } {
   const env = E2eeEnvelopeV1Schema.parse(rawEnvelope);
   const nowMs = params.nowMs ?? Date.now();
@@ -193,15 +196,14 @@ export function openE2eeEnvelope<T = unknown>(
     key = deriveAeadKey(ss, ePub, recipientXPub, env.senderPubId, env.recipientPubId);
     pt = xchacha20poly1305(key, nonce24, aad).decrypt(ct);
     const payload = JSON.parse(Buffer.from(pt).toString("utf8")) as T;
-    params.replayGuard?.recordAccepted(env.senderPubId, env.leaseId, env.nonceB64, env.seqNo, env.expiresAtMs);
+    if (!params.deferReplayCommit) {
+      params.replayGuard?.recordAccepted(env.senderPubId, env.leaseId, env.nonceB64, env.seqNo, env.expiresAtMs);
+    }
     return { envelope: env, payload };
   } catch (err) {
     if (err instanceof E2eeEnvelopeError) throw err;
     throw new E2eeEnvelopeError("AeadDecryptFailed", "XChaCha20-Poly1305 authentication or JSON parse failed");
   } finally {
-    zeroBuffer(recipientXPriv);
-    if (ss) zeroBuffer(ss);
-    if (key) zeroBuffer(key);
-    if (pt) zeroBuffer(pt);
+    zeroBuffer(recipientXPriv); if (ss) zeroBuffer(ss); if (key) zeroBuffer(key); if (pt) zeroBuffer(pt);
   }
 }

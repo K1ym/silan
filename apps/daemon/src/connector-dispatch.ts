@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import type { ConnectorAccount, StageConnectorDraftBody } from "../../../packages/contracts/src/index.ts";
+import fs from "node:fs";
+import type { ConnectorAccount, ConnectorAccountConfig, StageConnectorDraftBody } from "../../../packages/contracts/src/index.ts";
 import { sha256Hex, type CapToken } from "../../../packages/kernel/src/index.ts";
 import {
   buildCalendarIcs,
@@ -11,13 +12,36 @@ import {
   EMAIL_SMTP_PORT_ID,
   executeCalDavWrite,
   fetchRemoteCalendarEtag,
+  normalizeOriginTuple,
   sendStagedEmailSmtp,
   SsrfBlockedError,
 } from "../../../packages/ports/src/index.ts";
-import { acquireEnvLease } from "../../../packages/secrets/src/index.ts";
+import { acquireEnvLease, secureDeleteFile } from "../../../packages/secrets/src/index.ts";
 import type { DaemonRouterDeps } from "./routes.ts";
+import type { DaemonAuthContext } from "./types.ts";
 
 const CONNECTOR_STAGE_TTL_MS = 30 * 60_000;
+const inFlightDraftDispatches = new Set<string>();
+
+/**
+ * Enforces strict same-origin binding for CalDAV target URLs (`resourceKey`, `calendarUrl`, `objectUrl`)
+ * against the human-configured connector account origin (`calendarUrl ?? caldavServerUrl`), failing closed
+ * with `403 CrossOriginConnectorTargetDenied`.
+ */
+export function assertSameConfiguredCalDavOrigin(targetUrl: string, config: ConnectorAccountConfig): string {
+  const configured = config.calendarUrl ?? config.caldavServerUrl;
+  const baseNorm = configured ? normalizeOriginTuple(configured) : null;
+  const targetNorm = normalizeOriginTuple(targetUrl);
+  if (!baseNorm || !targetNorm || baseNorm.origin !== targetNorm.origin) {
+    throw new ConnectorPortError(
+      403,
+      "CrossOriginConnectorTargetDenied",
+      `Target CalDAV URL origin does not match configured connector origin`,
+    );
+  }
+  const u = new URL(targetUrl);
+  return `${targetNorm.origin}${u.pathname}`;
+}
 
 export function mapConnectorError(
   err: unknown,
@@ -30,6 +54,8 @@ export function mapConnectorError(
     return { status: st, body: { error: err.code, message: err.message } };
   }
   const msg = err instanceof Error ? err.message : "ConnectorOperationFailed";
+  if (msg.includes("DraftIdConflict")) return { status: 409, body: { error: "DraftIdConflict", message: msg } };
+  if (msg.includes("DraftAlreadyDispatched")) return { status: 409, body: { error: "DraftAlreadyDispatched", message: msg } };
   if (msg.includes("UNIQUE")) return { status: 409, body: { error: "ConnectorAccountAlreadyExists", message: msg } };
   if (msg.includes("CredentialNotFound") || msg.includes("NotFound")) {
     return { status: 400, body: { error: "MissingConnectorCredential", message: msg } };
@@ -72,16 +98,28 @@ export interface ConnectorHandlerResult {
   body: Record<string, unknown>;
 }
 
-/** Stages an outbound email or calendar write behind OutboundLeakFirewall + Space-KEK envelope + Ring-0 Prepared 2PC. */
+/** Stages an outbound email or calendar write behind auth-scoped OutboundLeakFirewall + Space-KEK envelope + Ring-0 Prepared 2PC. */
 export async function stageConnectorDraft(params: {
   deps: DaemonRouterDeps;
+  auth: DaemonAuthContext;
   space: { id: string; compartmentId: string };
   account: ConnectorAccount;
   input: StageConnectorDraftBody;
 }): Promise<ConnectorHandlerResult> {
-  const { deps, space, account, input } = params;
+  const { deps, auth, space, account, input } = params;
   const { draftKind } = input;
+  const firewall = deps.getLeakFirewallForAuth(auth);
   try {
+    const existingDraft = input.draftId ? deps.store.connectors.getDraft(input.draftId) : undefined;
+    if (existingDraft) {
+      if (existingDraft.spaceId !== space.id || existingDraft.accountId !== account.id) {
+        return { status: 409, body: { error: "DraftIdConflict" } };
+      }
+      if (existingDraft.status === "dispatched") {
+        return { status: 409, body: { error: "DraftAlreadyDispatched" } };
+      }
+    }
+
     let finalPayloadText = "";
     let targetEtag: string | null = null;
     let sinkId: string;
@@ -104,7 +142,7 @@ export async function stageConnectorDraft(params: {
         ...input.email.attachments.map((a) => `${a.filename}\n${a.content}`),
         finalPayloadText,
       ].join("\n");
-      const verdict = deps.leakFirewall.inspect(scanTarget);
+      const verdict = firewall.inspect(scanTarget);
       if (verdict.action === "block") {
         return {
           status: 422,
@@ -132,7 +170,20 @@ export async function stageConnectorDraft(params: {
       const calDraft = input.calendar;
       const calendarUrl = calDraft.calendarUrl ?? account.config.calendarUrl ?? account.config.caldavServerUrl;
       if (!calendarUrl) return { status: 400, body: { error: "MissingCalDavUrl" } };
-      targetEtag = calDraft.targetEtag ?? null;
+      const calOriginPath = assertSameConfiguredCalDavOrigin(calendarUrl, account.config);
+      let objOriginPath: string | null = null;
+      if (calDraft.objectUrl) {
+        objOriginPath = assertSameConfiguredCalDavOrigin(calDraft.objectUrl, account.config);
+      }
+      if (draftKind === "calendar_update" || draftKind === "calendar_delete") {
+        if (!calDraft.objectUrl?.trim()) {
+          return { status: 400, body: { error: "MissingObjectUrl", message: `${draftKind} requires objectUrl` } };
+        }
+        if (!calDraft.targetEtag?.trim()) {
+          return { status: 400, body: { error: "MissingTargetEtag", message: `${draftKind} requires targetEtag` } };
+        }
+      }
+      targetEtag = calDraft.targetEtag?.trim() || null;
       let icsString = "";
       let filename = calDraft.filename ?? "";
       if (draftKind !== "calendar_delete") {
@@ -143,7 +194,7 @@ export async function stageConnectorDraft(params: {
       } else {
         finalPayloadText = `DELETE ${calDraft.objectUrl ?? ""}`;
       }
-      const verdict = deps.leakFirewall.inspect(
+      const verdict = firewall.inspect(
         [calDraft.summary ?? "", calDraft.description ?? "", calDraft.location ?? "", finalPayloadText].join("\n"),
       );
       if (verdict.action === "block") {
@@ -158,7 +209,8 @@ export async function stageConnectorDraft(params: {
       }
       sinkId = "caldav_external_write";
       portId = CALDAV_WRITE_PORT_ID;
-      summaryCard = `待确认日程变更 (${draftKind}): ${calDraft.summary ?? calDraft.objectUrl ?? calendarUrl}`.slice(0, 900);
+      const targetDisplay = objOriginPath ?? calOriginPath;
+      summaryCard = `待确认日程变更 (${draftKind}) [${targetDisplay}]: ${calDraft.summary ?? targetDisplay}`.slice(0, 900);
       envelopePayload = {
         draftKind,
         calendarUrl,
@@ -167,6 +219,16 @@ export async function stageConnectorDraft(params: {
         icsString,
         targetEtag,
       };
+    }
+
+    // Cancel any prior Prepared/Authorized kernel effect when re-staging an existing draftId
+    if (existingDraft?.kernelEffectId) {
+      const priorEff = deps.kernel.getEffect(existingDraft.kernelEffectId);
+      if (priorEff && (priorEff.state === "Prepared" || priorEff.state === "Authorized") && Number(priorEff.request_out ?? 0) === 0) {
+        deps.kernel.cancelEffect(existingDraft.kernelEffectId);
+        const priorPath = deps.envelopeStore.getEffectEnvelopePath(space.compartmentId, existingDraft.kernelEffectId);
+        if (fs.existsSync(priorPath)) secureDeleteFile(priorPath);
+      }
     }
 
     const draftId = input.draftId ?? `cdraft_${crypto.randomUUID().slice(0, 12)}`;
@@ -258,9 +320,31 @@ export async function dispatchConnectorDraft(params: {
   effectId: string;
 }): Promise<ConnectorHandlerResult> {
   const { deps, space, account, draftId, effectId } = params;
+  if (inFlightDraftDispatches.has(draftId)) {
+    return { status: 409, body: { error: "DraftDispatchInProgress" } };
+  }
+  inFlightDraftDispatches.add(draftId);
+  try {
+    return await executeSingleFlightDispatch(params);
+  } finally {
+    inFlightDraftDispatches.delete(draftId);
+  }
+}
+
+async function executeSingleFlightDispatch(params: {
+  deps: DaemonRouterDeps;
+  space: { id: string; compartmentId: string };
+  account: ConnectorAccount;
+  draftId: string;
+  effectId: string;
+}): Promise<ConnectorHandlerResult> {
+  const { deps, space, account, draftId, effectId } = params;
   const draft = deps.store.connectors.getDraft(draftId);
   if (!draft || draft.accountId !== account.id || draft.spaceId !== space.id || draft.kernelEffectId !== effectId) {
     return { status: 404, body: { error: "DraftEffectBindingMismatch" } };
+  }
+  if (draft.status === "dispatched") {
+    return { status: 409, body: { error: "DraftAlreadyDispatched" } };
   }
   const effect = deps.kernel.getEffect(effectId);
   if (!effect) return { status: 404, body: { error: "EffectNotFound" } };
@@ -291,14 +375,31 @@ export async function dispatchConnectorDraft(params: {
   }
 
   const secretName = secretNameForAccount(account);
+  const spaceRedactor = deps.getRedactorForSpace(space.id);
   try {
+    if (draft.draftKind !== "email_send") {
+      if (typeof payload.calendarUrl === "string" && payload.calendarUrl) {
+        assertSameConfiguredCalDavOrigin(payload.calendarUrl, account.config);
+      }
+      if (typeof payload.objectUrl === "string" && payload.objectUrl) {
+        assertSameConfiguredCalDavOrigin(payload.objectUrl, account.config);
+      }
+      if (draft.draftKind === "calendar_update" || draft.draftKind === "calendar_delete") {
+        if (typeof payload.objectUrl !== "string" || !payload.objectUrl.trim()) {
+          return { status: 400, body: { error: "MissingObjectUrl" } };
+        }
+        if (!draft.targetEtag?.trim()) {
+          return { status: 400, body: { error: "MissingTargetEtag" } };
+        }
+      }
+    }
     const lease = await acquireEnvLease(deps.vault, {
       callerSpaceId: space.id,
       secretNames: [secretName],
       allowGlobal: false,
       ttlMs: 60_000,
       purpose: `connector_dispatch:${account.id}:${draft.id}`,
-      redactor: deps.redactor,
+      redactor: spaceRedactor,
       getAuthorityEpoch: () => deps.kernel.getAuthorityEpoch(),
     });
     try {
@@ -320,14 +421,16 @@ export async function dispatchConnectorDraft(params: {
         });
         if (!remote.exists || remote.etag !== draft.targetEtag) {
           const cancelled = deps.kernel.cancelEffect(effectId);
-          deps.store.connectors.updateDraftStatus(draft.id, "cancelled");
-          deps.store.emitEvent({
-            type: "effect.cancelled",
-            spaceId: space.id,
-            entityId: effectId,
-            authorityEpoch: currentEpoch,
-            payload: { released: cancelled.released, state: cancelled.state, reason: "PreDispatchStateDrifted" },
-          });
+          if (cancelled.released) {
+            deps.store.connectors.updateDraftStatus(draft.id, "cancelled");
+            deps.store.emitEvent({
+              type: "effect.cancelled",
+              spaceId: space.id,
+              entityId: effectId,
+              authorityEpoch: currentEpoch,
+              payload: { released: cancelled.released, state: cancelled.state, reason: "PreDispatchStateDrifted" },
+            });
+          }
           return {
             status: 409,
             body: {

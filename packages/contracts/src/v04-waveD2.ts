@@ -283,6 +283,8 @@ export const ExecutionNodeSchema = z
     endpointUrl: z.string().trim().min(1).max(1024).nullable().default(null),
     relayUrl: z.string().trim().min(1).max(1024).nullable().default(null),
     allowedSpaceIds: z.array(SpaceIdSchema).max(64).default([]),
+    allowPrivateLan: z.boolean().default(false),
+    localAllowlist: z.array(z.string().trim().min(1).max(512)).max(16).default([]),
     capCeiling: NodeCapCeilingSchema,
     status: ExecutionNodeStatusSchema,
     lastHeartbeatMs: NonNegativeEpochMsSchema.nullable().default(null),
@@ -298,6 +300,8 @@ export const NodePairTokenBodySchema = z
     allowedSpaceIds: z.array(SpaceIdSchema).min(1).max(64),
     capCeiling: NodeCapCeilingSchema.optional(),
     ttlSeconds: z.number().int().min(30).max(300).default(300),
+    allowPrivateLan: z.boolean().default(false),
+    localAllowlist: z.array(z.string().trim().min(1).max(512)).max(16).default([]),
   })
   .strict();
 export type NodePairTokenBody = z.infer<typeof NodePairTokenBodySchema>;

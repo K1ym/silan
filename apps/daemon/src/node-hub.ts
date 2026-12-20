@@ -6,12 +6,16 @@ import { WebSocket, WebSocketServer } from "ws";
 import type { E2eeEnvelopeV1, ExecutionNode } from "../../../packages/contracts/src/index.ts";
 import { capAllows, type ActionDescriptor, type Microkernel } from "../../../packages/kernel/src/index.ts";
 import {
+  buildRelayAuthHeaders,
+  buildRelaySenderHeaders,
   createSsrfSafeFetch,
   deriveNodePubId,
   E2eeEnvelopeError,
   E2eeReplayGuard,
   loadOrCreateNodeKeypair,
+  normalizeOriginTuple,
   openE2eeEnvelope,
+  resolveAndValidateHost,
   sealE2eeEnvelope,
   type CompartmentEnvelopeStore,
   type NetDnsLookupFn,
@@ -78,6 +82,7 @@ export class PrimaryNodeHub {
   private readonly wss: WebSocketServer;
   private readonly directSockets = new Map<string, WebSocket>();
   private readonly relaySockets = new Map<string, WebSocket>();
+  private readonly relayConnectInFlight = new Set<string>();
   private readonly replayGuard = new E2eeReplayGuard();
   private readonly outSeqByScope = new Map<string, number>();
   private closed = false;
@@ -111,22 +116,21 @@ export class PrimaryNodeHub {
     };
   }
 
-  private nextSeq(scope: string): number {
-    const next = (this.outSeqByScope.get(scope) ?? 0) + 1;
+  private nextLeaseSeq(nodeId: string, leaseId: string): number {
+    const scope = `${nodeId}:${leaseId}`;
+    const persisted = this.store.nodes.allocatePrimaryOutSeq(leaseId);
+    const prevMem = this.outSeqByScope.get(scope) ?? 0;
+    const next = persisted > prevMem ? persisted : prevMem + 1;
     this.outSeqByScope.set(scope, next);
     return next;
   }
 
-  private buildRelayFetch(relayUrl: string) {
-    const u = new URL(relayUrl);
-    const allowlist = u.hostname === "127.0.0.1" || u.hostname === "::1" || u.hostname === "localhost"
-      ? [u.origin]
-      : undefined;
+  private buildRelayFetch(policy: { allowPrivateLan: boolean; localAllowlist: readonly string[] }) {
     return createSsrfSafeFetch({
       daemonHost: this.getDaemonHost(),
       daemonPort: this.getDaemonPort(),
-      allowPrivateLan: true,
-      localAllowlist: allowlist,
+      allowPrivateLan: policy.allowPrivateLan,
+      localAllowlist: policy.localAllowlist,
       dnsLookup: this.dnsLookup,
     });
   }
@@ -139,34 +143,88 @@ export class PrimaryNodeHub {
     return u.toString();
   }
 
-  /** Ensures primary is subscribed to a standby relay's opaque mailbox to ingest node results. */
-  ensureRelaySubscription(relayUrl: string): void {
+  /** Ensures primary is subscribed to a standby relay's opaque mailbox via DNS-pinned, Ed25519-authenticated WS. */
+  async ensureRelaySubscription(
+    relayUrl: string,
+    policy: { allowPrivateLan: boolean; localAllowlist: readonly string[] },
+  ): Promise<void> {
     if (this.closed) return;
-    const norm = new URL(relayUrl).origin;
+    const normTuple = normalizeOriginTuple(relayUrl);
+    if (!normTuple) return;
+    const norm = normTuple.origin;
     const existing = this.relaySockets.get(norm);
     if (existing && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) return;
-    const ws = new WebSocket(this.toRelayWsUrl(relayUrl));
-    this.relaySockets.set(norm, ws);
-    ws.on("message", (raw) => {
-      try {
-        const msg = JSON.parse(raw.toString("utf8")) as { type?: string; envelope?: unknown };
-        if (msg.type === "envelope" && msg.envelope) {
-          const res = this.ingestEnvelope(msg.envelope);
-          const envId = (msg.envelope as { envelopeId?: string }).envelopeId;
-          if (envId && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: "ack", envelopeId: envId }));
+    if (this.relayConnectInFlight.has(norm)) return;
+    this.relayConnectInFlight.add(norm);
+    try {
+      const resolved = await resolveAndValidateHost({
+        scheme: normTuple.scheme,
+        hostname: normTuple.hostname,
+        port: normTuple.port,
+        daemonHost: this.getDaemonHost(),
+        daemonPort: this.getDaemonPort(),
+        allowPrivateLan: policy.allowPrivateLan,
+        localAllowlist: policy.localAllowlist,
+        dnsLookup: this.dnsLookup,
+      });
+      if (this.closed) return;
+      const ws = new WebSocket(this.toRelayWsUrl(relayUrl), {
+        headers: buildRelayAuthHeaders(this.primaryIdentity, "ws", this.primaryIdentity.pubId, "/ws/relay", this.nowMs()),
+        lookup: (_host, opts, cb) => {
+          if (opts && typeof opts === "object" && (opts as { all?: boolean }).all) {
+            (cb as (err: null, addrs: Array<{ address: string; family: number }>) => void)(null, [
+              { address: resolved.pinnedIp, family: resolved.family },
+            ]);
+          } else {
+            cb(null, resolved.pinnedIp, resolved.family);
           }
-          void res;
+        },
+      });
+      this.relaySockets.set(norm, ws);
+      ws.on("message", (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString("utf8")) as { type?: string; envelope?: unknown };
+          if (msg.type === "envelope" && msg.envelope) {
+            const res = this.ingestEnvelope(msg.envelope);
+            const envId = (msg.envelope as { envelopeId?: string }).envelopeId;
+            if (envId && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: "ack", envelopeId: envId }));
+            }
+            void res;
+          }
+        } catch {
+          // Ignore malformed relay frames
         }
-      } catch {
-        // Ignore malformed relay frames
+      });
+      const drop = () => {
+        if (this.relaySockets.get(norm) === ws) this.relaySockets.delete(norm);
+      };
+      ws.on("close", drop);
+      ws.on("error", drop);
+    } finally {
+      this.relayConnectInFlight.delete(norm);
+    }
+  }
+
+  /** Re-subscribes to standby relays for all non-revoked standby_relay nodes on daemon boot. */
+  rehydrateRelaySubscriptions(): void {
+    const activeNodes = this.store.nodes.listNonRevokedNodesForBootHydration();
+    for (const node of activeNodes) {
+      if (node.transportMode === "standby_relay" && node.relayUrl) {
+        void this.ensureRelaySubscription(node.relayUrl, {
+          allowPrivateLan: node.allowPrivateLan,
+          localAllowlist: node.localAllowlist,
+        }).catch(() => {});
       }
-    });
-    const drop = () => {
-      if (this.relaySockets.get(norm) === ws) this.relaySockets.delete(norm);
-    };
-    ws.on("close", drop);
-    ws.on("error", drop);
+    }
+  }
+
+  /** Closes and removes any live direct WS socket for a revoked or forgotten Execution Node. */
+  disconnectNode(nodeId: string, reason = "NodeRevoked"): void {
+    const ws = this.directSockets.get(nodeId);
+    if (!ws) return;
+    this.directSockets.delete(nodeId);
+    try { ws.close(1000, reason); } catch { ws.terminate(); }
   }
 
   /** Handles direct private WS upgrades strictly on `/ws/nodes`. */
@@ -228,12 +286,13 @@ export class PrimaryNodeHub {
       return "direct_ws";
     }
     if (node.relayUrl) {
-      this.ensureRelaySubscription(node.relayUrl);
-      const ssrfFetch = this.buildRelayFetch(node.relayUrl);
+      const relayPolicy = { allowPrivateLan: node.allowPrivateLan, localAllowlist: node.localAllowlist };
+      await this.ensureRelaySubscription(node.relayUrl, relayPolicy);
+      const ssrfFetch = this.buildRelayFetch(relayPolicy);
       const target = new URL("/v1/envelopes", node.relayUrl).toString();
       const res = await ssrfFetch(target, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...buildRelaySenderHeaders(this.primaryIdentity) },
         body: JSON.stringify(envelope),
       });
       await res.body?.cancel().catch(() => {});
@@ -256,7 +315,7 @@ export class PrimaryNodeHub {
       leaseId: params.lease.leaseId,
       fencingToken: params.lease.fencingToken,
       authorityEpoch: params.lease.authorityEpoch,
-      seqNo: this.nextSeq(`${params.node.id}:${params.lease.leaseId}`),
+      seqNo: this.nextLeaseSeq(params.node.id, params.lease.leaseId),
       expiresAtMs: params.lease.leaseExpiresAtMs,
       payload: params.taskPayload,
     });
@@ -273,7 +332,7 @@ export class PrimaryNodeHub {
       leaseId: lease.leaseId,
       fencingToken: lease.fencingToken,
       authorityEpoch: newEpoch,
-      seqNo: this.nextSeq(`${node.id}:revoke:${lease.leaseId}`),
+      seqNo: this.nextLeaseSeq(node.id, lease.leaseId),
       expiresAtMs: this.nowMs() + 60_000,
       payload: { leaseId: lease.leaseId, fencingToken: lease.fencingToken, newEpoch, reason },
     });
@@ -319,6 +378,7 @@ export class PrimaryNodeHub {
         expectedSender: nodeToPublicIdentity(node),
         replayGuard: this.replayGuard,
         nowMs: this.nowMs(),
+        deferReplayCommit: true,
       });
     } catch (err) {
       const code = err instanceof E2eeEnvelopeError ? err.code : "EnvelopeVerificationFailed";
@@ -330,6 +390,7 @@ export class PrimaryNodeHub {
       if (node.status !== "active") {
         return { ok: false, status: 409, code: "StaleFencingToken", error: "Node is revoked or inactive" };
       }
+      this.replayGuard.recordAccepted(envelope.senderPubId, envelope.leaseId, envelope.nonceB64, envelope.seqNo, envelope.expiresAtMs);
       this.store.nodes.recordHeartbeat(node.id, this.kernel.getAuthorityEpoch());
       return { ok: true, leaseId: null, status: "heartbeat_ok", cursorSeq: 0 };
     }
@@ -337,6 +398,11 @@ export class PrimaryNodeHub {
     const activeLease = this.store.nodes.getLease(envelope.leaseId);
     if (!activeLease || activeLease.nodeId !== node.id) {
       return { ok: false, status: 409, code: "StaleFencingToken", error: "Lease not found or bound to another node" };
+    }
+
+    // Fail closed with 410 if Space compartment is shredded / ShredPending BEFORE fencing status check (`D2-NB1`)
+    if (this.store.isCompartmentShredded(activeLease.compartmentId) || this.store.getPendingShredCompartment(activeLease.compartmentId)) {
+      return { ok: false, status: 410, code: "CompartmentShredded", error: "Owning space compartment was shredded" };
     }
 
     const nowMs = this.nowMs();
@@ -369,10 +435,7 @@ export class PrimaryNodeHub {
       };
     }
 
-    // Fail closed if Space compartment is shredded / ShredPending
-    if (this.store.isCompartmentShredded(activeLease.compartmentId) || this.store.getPendingShredCompartment(activeLease.compartmentId)) {
-      return { ok: false, status: 410, code: "CompartmentShredded", error: "Owning space compartment was shredded" };
-    }
+    this.replayGuard.recordAccepted(envelope.senderPubId, envelope.leaseId, envelope.nonceB64, envelope.seqNo, envelope.expiresAtMs);
 
     const cursorSeq = typeof payload.cursorSeq === "number" && Number.isInteger(payload.cursorSeq) && payload.cursorSeq >= 0
       ? payload.cursorSeq
@@ -427,6 +490,10 @@ export class PrimaryNodeHub {
       connectedDirectNodes: [...this.directSockets.keys()],
       primaryPubId: this.primaryIdentity.pubId,
     };
+  }
+
+  getReplayGuardTrackedScopeCount(): number {
+    return this.replayGuard.getTrackedScopeCount();
   }
 
   async closeAll(): Promise<void> {

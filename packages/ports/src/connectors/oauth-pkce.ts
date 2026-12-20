@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import * as oauth from "oauth4webapi";
 import type { ConnectorAccount, ConnectorOAuthConfig } from "../../../contracts/src/index.ts";
 import type { CredentialVault } from "../../../secrets/src/index.ts";
-import { createSsrfSafeFetch, normalizeOriginTuple, type NetDnsLookupFn } from "../net/ssrf-dispatcher.ts";
+import { createSsrfSafeFetch, normalizeOriginTuple, SsrfBlockedError, type NetDnsLookupFn } from "../net/ssrf-dispatcher.ts";
 
 const PENDING_STATE_TTL_MS = 10 * 60_000;
 
@@ -67,6 +67,22 @@ function isOriginInLocalAllowlist(urlStr: string, allowlist?: readonly string[])
   return false;
 }
 
+function assertValidOAuthEndpointUrl(rawUrl: string, localAllowlist: readonly string[], field: string): URL {
+  let u: URL;
+  try {
+    u = new URL(rawUrl);
+  } catch {
+    throw new ConnectorPortError(400, "InvalidOAuthUrl", `Invalid OAuth URL for ${field}`);
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new SsrfBlockedError("disallowed_scheme", `${field} uses disallowed scheme '${u.protocol}'`);
+  }
+  if (u.protocol === "http:" && !isOriginInLocalAllowlist(rawUrl, localAllowlist)) {
+    throw new SsrfBlockedError("disallowed_scheme", `${field} requires https: unless origin is in localAllowlist`);
+  }
+  return u;
+}
+
 /**
  * OAuth 2.0/2.1 PKCE (`S256`) manager powered by `oauth4webapi@3.8.9`.
  * Routes all discovery/token/refresh calls through Wave C2 `createSsrfSafeFetch`
@@ -115,15 +131,18 @@ export class ConnectorOAuthManager {
     cfg: ConnectorOAuthConfig,
     ssrfFetch: (input: string | URL, init?: RequestInit) => Promise<Response>,
     allowInsecureLocal: boolean,
+    localAllowlist: readonly string[],
   ): Promise<oauth.AuthorizationServer> {
+    const issuer = assertValidOAuthEndpointUrl(cfg.issuerUrl, localAllowlist, "issuerUrl");
     if (cfg.authorizationEndpoint && cfg.tokenEndpoint) {
+      assertValidOAuthEndpointUrl(cfg.authorizationEndpoint, localAllowlist, "authorization_endpoint");
+      assertValidOAuthEndpointUrl(cfg.tokenEndpoint, localAllowlist, "token_endpoint");
       return {
         issuer: cfg.issuerUrl,
         authorization_endpoint: cfg.authorizationEndpoint,
         token_endpoint: cfg.tokenEndpoint,
       };
     }
-    const issuer = new URL(cfg.issuerUrl);
     const res = await oauth.discoveryRequest(issuer, {
       algorithm: "oauth2",
       [oauth.customFetch]: (url, opts) => ssrfFetch(url, opts as unknown as RequestInit),
@@ -166,10 +185,12 @@ export class ConnectorOAuthManager {
     if (!cfg) throw new ConnectorPortError(400, "MissingOAuthConfig", "Connector account has no OAuth configuration");
     const { ssrfFetch, localAllowlist } = this.buildFetch(params.account, params.localAllowlist);
     const allowInsecureLocal = isOriginInLocalAllowlist(cfg.issuerUrl, localAllowlist);
-    const as = await this.resolveAuthorizationServer(cfg, ssrfFetch, allowInsecureLocal);
+    const as = await this.resolveAuthorizationServer(cfg, ssrfFetch, allowInsecureLocal, localAllowlist);
     if (!as.authorization_endpoint || !as.token_endpoint) {
       throw new ConnectorPortError(400, "InvalidOAuthMetadata", "Authorization server metadata lacks required endpoints");
     }
+    const authUrl = assertValidOAuthEndpointUrl(as.authorization_endpoint, localAllowlist, "authorization_endpoint");
+    assertValidOAuthEndpointUrl(as.token_endpoint, localAllowlist, "token_endpoint");
 
     const codeVerifier = oauth.generateRandomCodeVerifier();
     const codeChallenge = await oauth.calculatePKCECodeChallenge(codeVerifier);
@@ -177,7 +198,6 @@ export class ConnectorOAuthManager {
     const redirectUri = params.redirectUri ?? cfg.redirectUri ?? "http://127.0.0.1/silan/oauth/callback";
     const scopes = params.scopes && params.scopes.length > 0 ? params.scopes : cfg.scopes;
 
-    const authUrl = new URL(as.authorization_endpoint);
     authUrl.searchParams.set("client_id", cfg.clientId);
     authUrl.searchParams.set("redirect_uri", redirectUri);
     authUrl.searchParams.set("response_type", "code");
@@ -268,7 +288,8 @@ export class ConnectorOAuthManager {
     if (!cfg) throw new ConnectorPortError(400, "MissingOAuthConfig", "Connector account has no OAuth configuration");
     const { ssrfFetch, localAllowlist } = this.buildFetch(params.account, params.localAllowlist);
     const allowInsecure = isOriginInLocalAllowlist(cfg.issuerUrl, localAllowlist);
-    const as = await this.resolveAuthorizationServer(cfg, ssrfFetch, allowInsecure);
+    const as = await this.resolveAuthorizationServer(cfg, ssrfFetch, allowInsecure, localAllowlist);
+    if (as.token_endpoint) assertValidOAuthEndpointUrl(as.token_endpoint, localAllowlist, "token_endpoint");
     const refreshSecret = await this.vault.resolveSecretValue({
       name: connectorRefreshTokenKey(params.account.id),
       callerSpaceId: params.account.spaceId,

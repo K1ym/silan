@@ -24,6 +24,8 @@ interface ExecutionNodeRow {
   endpoint_url: string | null;
   relay_url: string | null;
   allowed_space_ids_json: string;
+  allow_private_lan: number;
+  local_allowlist_json: string;
   cap_ceiling_json: string;
   status: ExecutionNodeStatus;
   last_heartbeat_ms: number | null;
@@ -35,6 +37,8 @@ interface ExecutionNodeRow {
 interface PairingTokenRow {
   token_sha256: string;
   allowed_space_ids_json: string;
+  allow_private_lan: number;
+  local_allowlist_json: string;
   cap_ceiling_json: string;
   expires_at_ms: number;
   used_at_ms: number | null;
@@ -52,6 +56,7 @@ interface NodeTaskLeaseRow {
   status: NodeLeaseStatus;
   lease_expires_at_ms: number;
   last_cursor_seq: number;
+  primary_out_seq: number;
   result_digest_sha256: string | null;
   artifact_rel_path: string | null;
   created_at_ms: number;
@@ -60,6 +65,13 @@ interface NodeTaskLeaseRow {
 
 export interface StoredNodeTaskLease extends NodeTaskLease {
   attenuatedCap: CapToken;
+}
+
+function ensureColumn(db: DatabaseSync, table: string, col: string, ddl: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === col)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
+  }
 }
 
 export function ensureNodesSchema(db: DatabaseSync): void {
@@ -73,6 +85,8 @@ export function ensureNodesSchema(db: DatabaseSync): void {
       endpoint_url TEXT,
       relay_url TEXT,
       allowed_space_ids_json TEXT NOT NULL DEFAULT '[]',
+      allow_private_lan INTEGER NOT NULL DEFAULT 0,
+      local_allowlist_json TEXT NOT NULL DEFAULT '[]',
       cap_ceiling_json TEXT NOT NULL,
       status TEXT NOT NULL CHECK (status IN ('active', 'offline', 'revoked')),
       last_heartbeat_ms INTEGER,
@@ -84,6 +98,8 @@ export function ensureNodesSchema(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS node_pairing_tokens (
       token_sha256 TEXT PRIMARY KEY,
       allowed_space_ids_json TEXT NOT NULL,
+      allow_private_lan INTEGER NOT NULL DEFAULT 0,
+      local_allowlist_json TEXT NOT NULL DEFAULT '[]',
       cap_ceiling_json TEXT NOT NULL,
       expires_at_ms INTEGER NOT NULL,
       used_at_ms INTEGER,
@@ -101,6 +117,7 @@ export function ensureNodesSchema(db: DatabaseSync): void {
       status TEXT NOT NULL CHECK (status IN ('leased', 'running', 'completed', 'fenced_revoked', 'expired', 'failed')),
       lease_expires_at_ms INTEGER NOT NULL,
       last_cursor_seq INTEGER NOT NULL DEFAULT 0,
+      primary_out_seq INTEGER NOT NULL DEFAULT 0,
       result_digest_sha256 TEXT,
       artifact_rel_path TEXT,
       created_at_ms INTEGER NOT NULL,
@@ -110,6 +127,11 @@ export function ensureNodesSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_node_leases_cmp ON node_task_leases(compartment_id);
     CREATE INDEX IF NOT EXISTS idx_node_leases_node ON node_task_leases(node_id, status);
   `);
+  ensureColumn(db, "execution_nodes", "allow_private_lan", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "execution_nodes", "local_allowlist_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "node_pairing_tokens", "allow_private_lan", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "node_pairing_tokens", "local_allowlist_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "node_task_leases", "primary_out_seq", "INTEGER NOT NULL DEFAULT 0");
 }
 
 function mapNode(r: ExecutionNodeRow): ExecutionNode {
@@ -122,6 +144,8 @@ function mapNode(r: ExecutionNodeRow): ExecutionNode {
     endpointUrl: r.endpoint_url,
     relayUrl: r.relay_url,
     allowedSpaceIds: JSON.parse(r.allowed_space_ids_json) as string[],
+    allowPrivateLan: Number(r.allow_private_lan ?? 0) === 1,
+    localAllowlist: JSON.parse(r.local_allowlist_json || "[]") as string[],
     capCeiling: NodeCapCeilingSchema.parse(JSON.parse(r.cap_ceiling_json)),
     status: r.status,
     lastHeartbeatMs: r.last_heartbeat_ms !== null ? Number(r.last_heartbeat_ms) : null,
@@ -181,10 +205,18 @@ export class NodeStore {
     ensureNodesSchema(this.h.db);
   }
 
-  issuePairingToken(params: { allowedSpaceIds: readonly string[]; capCeiling: NodeCapCeiling; ttlSeconds: number }): {
+  issuePairingToken(params: {
+    allowedSpaceIds: readonly string[];
+    capCeiling: NodeCapCeiling;
+    ttlSeconds: number;
+    allowPrivateLan?: boolean;
+    localAllowlist?: readonly string[];
+  }): {
     pairToken: string;
     expiresAtMs: number;
     allowedSpaceIds: string[];
+    allowPrivateLan: boolean;
+    localAllowlist: string[];
     capCeiling: NodeCapCeiling;
   } {
     const rawToken = `snp_${crypto.randomBytes(24).toString("base64url")}`;
@@ -192,17 +224,36 @@ export class NodeStore {
     const now = this.h.nowMs();
     const expiresAtMs = now + params.ttlSeconds * 1_000;
     const spaces = [...new Set(params.allowedSpaceIds)];
+    const allowPrivateLan = params.allowPrivateLan === true;
+    const localAllowlist = [...new Set(params.localAllowlist ?? [])];
     const cap = NodeCapCeilingSchema.parse(params.capCeiling);
     this.h.runInTx(() => {
       this.h.db
         .prepare(
-          `INSERT INTO node_pairing_tokens(token_sha256, allowed_space_ids_json, cap_ceiling_json, expires_at_ms, used_at_ms, created_at_ms)
-           VALUES (?, ?, ?, ?, NULL, ?)`,
+          `INSERT INTO node_pairing_tokens(
+             token_sha256, allowed_space_ids_json, allow_private_lan, local_allowlist_json,
+             cap_ceiling_json, expires_at_ms, used_at_ms, created_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
         )
-        .run(tokenSha, JSON.stringify(spaces), JSON.stringify(cap), expiresAtMs, now);
+        .run(tokenSha, JSON.stringify(spaces), allowPrivateLan ? 1 : 0, JSON.stringify(localAllowlist), JSON.stringify(cap), expiresAtMs, now);
       return { result: undefined, events: [] };
     });
-    return { pairToken: rawToken, expiresAtMs, allowedSpaceIds: spaces, capCeiling: cap };
+    return { pairToken: rawToken, expiresAtMs, allowedSpaceIds: spaces, allowPrivateLan, localAllowlist, capCeiling: cap };
+  }
+
+  peekPairingTokenPolicy(pairToken: string): { allowPrivateLan: boolean; localAllowlist: string[] } {
+    const tokenSha = crypto.createHash("sha256").update(pairToken, "utf8").digest("hex");
+    const now = this.h.nowMs();
+    const tok = this.h.db
+      .prepare(`SELECT * FROM node_pairing_tokens WHERE token_sha256 = ?`)
+      .get(tokenSha) as PairingTokenRow | undefined;
+    if (!tok) throw new Error("InvalidPairingToken: pairing token not found");
+    if (tok.used_at_ms !== null) throw new Error("PairingTokenAlreadyUsed: one-time token was already redeemed");
+    if (now > Number(tok.expires_at_ms)) throw new Error("PairingTokenExpired: pairing token expired");
+    return {
+      allowPrivateLan: Number(tok.allow_private_lan ?? 0) === 1,
+      localAllowlist: JSON.parse(tok.local_allowlist_json || "[]") as string[],
+    };
   }
 
   consumePairingTokenAndRegisterNode(params: {
@@ -232,9 +283,9 @@ export class NodeStore {
         .prepare(
           `INSERT INTO execution_nodes(
              id, name, ed25519_pub_b64, x25519_pub_b64, transport_mode, endpoint_url, relay_url,
-             allowed_space_ids_json, cap_ceiling_json, status, last_heartbeat_ms, last_seen_epoch,
-             created_at_ms, updated_at_ms
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
+             allowed_space_ids_json, allow_private_lan, local_allowlist_json, cap_ceiling_json,
+             status, last_heartbeat_ms, last_seen_epoch, created_at_ms, updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -245,6 +296,8 @@ export class NodeStore {
           params.endpointUrl,
           params.relayUrl,
           tok.allowed_space_ids_json,
+          Number(tok.allow_private_lan ?? 0),
+          tok.local_allowlist_json || "[]",
           tok.cap_ceiling_json,
           now,
           params.authorityEpoch,
@@ -313,12 +366,33 @@ export class NodeStore {
       this.h.db.prepare(`SELECT * FROM node_task_leases WHERE node_id = ?`).all(nodeId) as unknown as NodeTaskLeaseRow[]
     ).map(mapLease);
     this.h.runInTx(() => {
+      const hasEvents = this.h.db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'daemon_events'`).get();
+      if (hasEvents) {
+        this.h.db
+          .prepare(`DELETE FROM daemon_events WHERE entity_id = ? OR json_extract(payload_json, '$.nodeId') = ?`)
+          .run(nodeId, nodeId);
+      }
       this.h.db.prepare(`DELETE FROM node_task_leases WHERE node_id = ?`).run(nodeId);
       this.h.db.prepare(`DELETE FROM execution_nodes WHERE id = ?`).run(nodeId);
       return { result: undefined, events: [] };
     });
     runStrictWalTruncateAndVacuum(this.h.db, `node_forget:${nodeId}`);
     return { node: existing, deletedLeases: leases };
+  }
+
+  /** Atomically increments and persists `primary_out_seq` on `node_task_leases` so primary->node seqNo is strictly monotonic across restarts. */
+  allocatePrimaryOutSeq(leaseId: string): number {
+    const now = this.h.nowMs();
+    return this.h.runInTx(() => {
+      const upd = this.h.db
+        .prepare(`UPDATE node_task_leases SET primary_out_seq = primary_out_seq + 1, updated_at_ms = ? WHERE lease_id = ?`)
+        .run(now, leaseId);
+      if (Number(upd.changes) === 0) return { result: 0, events: [] };
+      const row = this.h.db
+        .prepare(`SELECT primary_out_seq FROM node_task_leases WHERE lease_id = ?`)
+        .get(leaseId) as { primary_out_seq: number } | undefined;
+      return { result: Number(row?.primary_out_seq ?? 0), events: [] };
+    });
   }
 
   createLease(params: {

@@ -17,10 +17,71 @@ import { ConnectorPortError } from "./oauth-pkce.ts";
 export const CALDAV_WRITE_PORT_ID = "caldav-write-port";
 export const MAX_OCCURRENCES_PER_EVENT = 500;
 export const MAX_BATCH_EXPANDED_INSTANCES = 5_000;
+export const MAX_PRE_WINDOW_ITERATIONS = 10_000;
 const DAY_MS = 86_400_000;
-const SECONDLY_RRULE_RX = /^RRULE(?:;[^:\r\n]*)?:[^\r\n]*\bFREQ=SECONDLY\b/im;
+const SECONDLY_FREQ_RX = /\bFREQ=SECONDLY\b/i;
 
 const { RRule, rrulestr } = rrulePkg;
+
+function baseFreqStepMs(freq: number | undefined): number {
+  if (freq === RRule.YEARLY) return 365 * DAY_MS;
+  if (freq === RRule.MONTHLY) return 28 * DAY_MS;
+  if (freq === RRule.WEEKLY) return 7 * DAY_MS;
+  if (freq === RRule.DAILY) return DAY_MS;
+  if (freq === RRule.HOURLY) return 3_600_000;
+  if (freq === RRule.MINUTELY) return 60_000;
+  return 1_000;
+}
+
+function collectRuleComponents(rule: unknown): Array<{
+  options?: {
+    freq?: number;
+    interval?: number;
+    count?: number | null;
+    dtstart?: Date;
+    byhour?: number[] | null;
+    byminute?: number[] | null;
+    bysecond?: number[] | null;
+  };
+}> {
+  if (!rule || typeof rule !== "object") return [];
+  const maybeSet = rule as { rrules?: () => unknown[]; exrules?: () => unknown[] };
+  if (typeof maybeSet.rrules === "function" || typeof maybeSet.exrules === "function") {
+    return [
+      ...(typeof maybeSet.rrules === "function" ? maybeSet.rrules() : []),
+      ...(typeof maybeSet.exrules === "function" ? maybeSet.exrules() : []),
+    ] as Array<{ options?: { freq?: number; interval?: number; count?: number | null; dtstart?: Date } }>;
+  }
+  return [rule as { options?: { freq?: number; interval?: number; count?: number | null; dtstart?: Date } }];
+}
+
+function assertBoundedRecurrenceRule(parsedRule: unknown, startDate: Date, winStart: Date): void {
+  const components = collectRuleComponents(parsedRule);
+  for (const comp of components) {
+    const opt = comp.options;
+    if (!opt) continue;
+    if (opt.freq === RRule.SECONDLY) {
+      throw new ConnectorPortError(400, "UnsupportedRecurrenceFrequency", "RRULE/EXRULE FREQ=SECONDLY is rejected");
+    }
+    const ruleStart = opt.dtstart instanceof Date ? opt.dtstart : startDate;
+    if (ruleStart.getTime() < winStart.getTime()) {
+      const interval = Math.max(1, Number(opt.interval ?? 1));
+      const stepMs = baseFreqStepMs(opt.freq) * interval;
+      const subMul =
+        Math.max(1, opt.byhour?.length ?? 1) *
+        Math.max(1, opt.byminute?.length ?? 1) *
+        Math.max(1, opt.bysecond?.length ?? 1);
+      const estimatedSteps = ((winStart.getTime() - ruleStart.getTime()) / stepMs) * subMul;
+      if (estimatedSteps > MAX_PRE_WINDOW_ITERATIONS) {
+        throw new ConnectorPortError(
+          400,
+          "ExcessiveRecurrenceHorizon",
+          `Recurrence rule requires ~${Math.ceil(estimatedSteps)} pre-window iterations (max ${MAX_PRE_WINDOW_ITERATIONS})`,
+        );
+      }
+    }
+  }
+}
 
 export interface CalDavPolicy {
   allowPrivateLan?: boolean;
@@ -83,8 +144,9 @@ export function parseAndExpandIcsOffline(
     remainingBatchBudget?: number;
   },
 ): ParsedCalendarOccurrence[] {
-  if (SECONDLY_RRULE_RX.test(icsText)) {
-    throw new ConnectorPortError(400, "UnsupportedRecurrenceFrequency", "RRULE FREQ=SECONDLY is rejected");
+  const unfolded = icsText.replace(/\r?\n[ \t]/g, "");
+  if (SECONDLY_FREQ_RX.test(unfolded)) {
+    throw new ConnectorPortError(400, "UnsupportedRecurrenceFrequency", "FREQ=SECONDLY is rejected");
   }
   const parsed = nodeIcal.sync.parseICS(icsText);
   const now = opts.nowMs ?? Date.now();
@@ -117,13 +179,11 @@ export function parseAndExpandIcsOffline(
         throw new ConnectorPortError(400, "UnsupportedRecurrenceFrequency", "RRULE FREQ=SECONDLY is rejected");
       }
       const ruleText = ev.rrule.toString();
-      if (/\bFREQ=SECONDLY\b/i.test(ruleText)) {
+      if (SECONDLY_FREQ_RX.test(ruleText.replace(/\r?\n[ \t]/g, ""))) {
         throw new ConnectorPortError(400, "UnsupportedRecurrenceFrequency", "RRULE FREQ=SECONDLY is rejected");
       }
       const parsedRule = rrulestr(ruleText, { dtstart: startDate });
-      if ("options" in parsedRule && (parsedRule as { options?: { freq?: number } }).options?.freq === RRule.SECONDLY) {
-        throw new ConnectorPortError(400, "UnsupportedRecurrenceFrequency", "RRULE FREQ=SECONDLY is rejected");
-      }
+      assertBoundedRecurrenceRule(parsedRule, startDate, winStart);
       const dates = parsedRule.between(winStart, winEnd, true, (_d, count) => count < MAX_OCCURRENCES_PER_EVENT);
       for (const occ of dates) {
         if (out.length >= budget) return out;
