@@ -27,6 +27,9 @@ const getHighlighter = () =>
     themes: [githubLight, githubDark],
     langs: [],
     engine: createJavaScriptRegexEngine({ forgiving: true }),
+  }).catch((e) => {
+    highlighterPromise = null;
+    throw e;
   }));
 
 const plainLines = (code: string): ShikiTokenLines => ({

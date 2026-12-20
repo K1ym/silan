@@ -58,7 +58,7 @@ export function requestCodeHighlight(
   const id = nextId++;
   return new Promise<ShikiTokenLines | null>((resolve) => {
     pending.set(id, (result) => {
-      if (result) {
+      if (result && !stream) {
         if (tokenCache.size >= MAX_CACHE) {
           const oldest = tokenCache.keys().next().value;
           if (oldest !== undefined) tokenCache.delete(oldest);

@@ -157,7 +157,7 @@ export function App() {
       effectiveSpaceId={s.effectiveSpaceId}
       activeSpace={s.activeSpace}
       turns={s.turns}
-      activeThreadId={s.activeSessionId}
+      activeThreadId={s.activeThreadId}
       sessionThreads={s.sessionThreads}
       inFlight={s.inFlight}
       isBusy={s.isBusy}

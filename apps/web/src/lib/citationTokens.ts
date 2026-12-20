@@ -1,9 +1,9 @@
-export const CITATION_SCHEME = "silan-citation://";
+export const CITATION_SCHEME = "streamdown://silan-citation/";
 
-/** Rewrites `[记忆:id]` or `[记忆:id|title]` outside fenced code blocks into safe citation links. */
+/** Rewrites `[记忆:id]` or `[记忆:id|title]` outside fenced/open code blocks & inline code into safe citation links. */
 export function transformCitationTokens(markdown: string): string {
   return markdown
-    .split(/(```[\s\S]*?```)/g)
+    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]+`)/g)
     .map((part, idx) =>
       idx % 2 === 1
         ? part

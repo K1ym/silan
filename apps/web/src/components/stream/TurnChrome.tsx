@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CaretDown, CaretRight, Check, DotsThree, Wrench } from "@/ui/icons";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
 import { Input } from "@/ui/Input";
@@ -67,6 +67,7 @@ export function TurnActions({
   onRecordRuling,
   onRecordMemory,
   onInspectCitations,
+  onMenuOpenChange,
   onNotify,
 }: {
   turn: Extract<ConversationTurn, { role: "agent" }>;
@@ -75,6 +76,7 @@ export function TurnActions({
   onRecordRuling: (chosen: string, flipCondition: string, meta?: TurnSaveMeta) => Promise<boolean>;
   onRecordMemory: (quote: string, meta?: TurnSaveMeta) => Promise<boolean>;
   onInspectCitations: (turnId: string) => void;
+  onMenuOpenChange?: (open: boolean) => void;
   onNotify?: (msg: string) => void;
 }) {
   const [saved, setSaved] = useState(false);
@@ -85,6 +87,11 @@ export function TurnActions({
   const [flipText, setFlipText] = useState("");
   const [memDone, setMemDone] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+
+  useEffect(() => {
+    onMenuOpenChange?.(moreOpen);
+    return () => { if (moreOpen) onMenuOpenChange?.(false); };
+  }, [moreOpen, onMenuOpenChange]);
 
   const triggerSaveNote = async () => {
     if (savingNote || saved) return;

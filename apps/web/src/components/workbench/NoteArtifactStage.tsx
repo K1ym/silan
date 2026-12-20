@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import type { SpaceSnapshotResponse } from "@/api/silanClient";
 import { DynamicNoteEditor } from "@/features/notes/DynamicNoteEditor";
 import { queryKeys } from "@/lib/queryKeys";
 import type { ActionOutcome, NoteBlock, SpaceItem, SpaceNote } from "@/types/domain";
@@ -32,8 +33,11 @@ export function NoteArtifactStage({
       spaceName={space.name}
       note={note}
       compact
-      onNoteSaved={() => {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.spaceSnapshot(space.id) });
+      onNoteSaved={(updated) => {
+        queryClient.setQueryData<SpaceSnapshotResponse>(queryKeys.spaceSnapshot(space.id), (prev) =>
+          prev ? { ...prev, notes: prev.notes.map((n) => (n.id === updated.id ? updated : n)) } : prev,
+        );
+        void queryClient.invalidateQueries({ queryKey: queryKeys.spaceSnapshot(space.id), refetchType: "all" });
       }}
       onDeleteNote={onDeleteNote ? () => onDeleteNote(space.id, note.id) : undefined}
       onNotify={onNotify}

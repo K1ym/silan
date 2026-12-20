@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useStickToBottom } from "use-stick-to-bottom";
 import { ArrowDown, GearSix } from "@/ui/icons";
@@ -17,25 +17,31 @@ export type { ConversationTurn, TurnSaveMeta };
 const CommittedTurnRow = memo(function CommittedTurnRow({
   turn,
   showSpeaker,
+  animate,
   onSaveToNote,
   onRecordRuling,
   onRecordMemory,
   onInspectCitations,
   onOpenSettings,
+  onMenuOpenChange,
   onNotify,
 }: {
   turn: ConversationTurn;
   showSpeaker: boolean;
+  animate: boolean;
   onSaveToNote: (turn: Extract<ConversationTurn, { role: "agent" }>) => Promise<boolean>;
   onRecordRuling: (chosen: string, flipCondition: string, meta?: TurnSaveMeta) => Promise<boolean>;
   onRecordMemory: (quote: string, meta?: TurnSaveMeta) => Promise<boolean>;
   onInspectCitations: (turnId: string) => void;
   onOpenSettings: () => void;
+  onMenuOpenChange: (turnId: string, open: boolean) => void;
   onNotify?: (msg: string) => void;
 }) {
+  const handleMenuChange = useCallback((open: boolean) => onMenuOpenChange(turn.id, open), [onMenuOpenChange, turn.id]);
+
   if (turn.role === "user") {
     return (
-      <div className="anim-fade-up flex min-w-0 flex-col items-end gap-1.5 pl-12 max-sm:pl-4">
+      <div className={cn(animate && "anim-fade-up", "flex min-w-0 flex-col items-end gap-1.5 pl-12 max-sm:pl-4")}>
         {turn.chips && turn.chips.length > 0 && (
           <div className="flex flex-wrap justify-end gap-1.5">
             {turn.chips.map((c) => (
@@ -61,7 +67,7 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
       : turn.citations.map((c) => `${c.title}：${c.evidenceQuote}`).join("；");
 
   return (
-    <div className={cn("anim-fade-up flex flex-col", turn.isRole && "border-l-2 border-line-strong pl-4")}>
+    <div className={cn(animate && "anim-fade-up", "flex flex-col", turn.isRole && "border-l-2 border-line-strong pl-4")}>
       {showSpeaker && (
         <div className="mb-1.5 flex flex-wrap items-center gap-2 text-ui">
           <span className="font-medium text-ink">{turn.speaker}</span>
@@ -133,6 +139,7 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
           onRecordRuling={onRecordRuling}
           onRecordMemory={onRecordMemory}
           onInspectCitations={onInspectCitations}
+          onMenuOpenChange={handleMenuChange}
           onNotify={onNotify}
         />
       )}
@@ -168,6 +175,22 @@ export function ConversationStream({
     resize: prefersReducedMotion() ? "instant" : "smooth",
   });
   const scrollElRef = useRef<HTMLDivElement | null>(null);
+  const isAtBottomRef = useRef(isAtBottom);
+  isAtBottomRef.current = isAtBottom;
+  const seenTurnIdsRef = useRef<Set<string>>(new Set());
+  const [openMenuTurnId, setOpenMenuTurnId] = useState<string | null>(null);
+
+  const handleRowMenuOpenChange = useCallback((turnId: string, open: boolean) => {
+    setOpenMenuTurnId((cur) => (open ? turnId : cur === turnId ? null : cur));
+  }, []);
+
+  const handleLiveCitation = useCallback(() => {
+    onNotify?.("本轮回复生成完成后可在右侧工作面查看完整记忆引用");
+  }, [onNotify]);
+
+  useEffect(() => {
+    for (const t of turns) seenTurnIdsRef.current.add(t.id);
+  }, [turns]);
 
   const attachScrollRef = useCallback(
     (el: HTMLDivElement | null) => {
@@ -194,10 +217,10 @@ export function ConversationStream({
   });
 
   useEffect(() => {
-    if (isAtBottom && (turns.length > 0 || inFlight)) {
+    if (isAtBottomRef.current && (turns.length > 0 || inFlight)) {
       void scrollToBottom({ animation: prefersReducedMotion() ? "instant" : "smooth", preserveScrollPosition: true });
     }
-  }, [turns.length, inFlight, isAtBottom, scrollToBottom]);
+  }, [turns.length, inFlight, scrollToBottom]);
 
   const virtualItems = virtualizer.getVirtualItems();
 
@@ -215,17 +238,26 @@ export function ConversationStream({
                     key={vRow.key}
                     data-index={vRow.index}
                     ref={virtualizer.measureElement}
-                    style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${vRow.start}px)` }}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      transform: `translateY(${vRow.start}px)`,
+                      zIndex: openMenuTurnId === turn.id ? 25 : undefined,
+                    }}
                     className="pb-6"
                   >
                     <CommittedTurnRow
                       turn={turn}
                       showSpeaker={turn.role === "agent" && (turn.isRole || multiSpeaker || Boolean(turn.speakerHandle))}
+                      animate={!seenTurnIdsRef.current.has(turn.id)}
                       onSaveToNote={onSaveToNote}
                       onRecordRuling={onRecordRuling}
                       onRecordMemory={onRecordMemory}
                       onInspectCitations={onInspectCitations}
                       onOpenSettings={onOpenSettings}
+                      onMenuOpenChange={handleRowMenuOpenChange}
                       onNotify={onNotify}
                     />
                   </div>
@@ -238,7 +270,7 @@ export function ConversationStream({
           <StreamingTurnRow
             threadId={threadId}
             inFlight={inFlight}
-            onSelectCitation={onInspectCitations}
+            onSelectCitation={handleLiveCitation}
           />
         </div>
       </div>

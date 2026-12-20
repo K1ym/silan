@@ -35,13 +35,24 @@ export function MemoryCitationChip({ citationId, label, onSelect }: { citationId
 }
 
 const ShikiCodeBlock = memo(function ShikiCodeBlock({ code, lang, streaming }: { code: string; lang: string; streaming: boolean }) {
-  const dark = typeof document !== "undefined" && document.documentElement.classList.contains("dark");
+  const [dark, setDark] = useState(() => typeof document !== "undefined" && document.documentElement.classList.contains("dark"));
   const [tokens, setTokens] = useState<ShikiTokenLines | null>(() => getCachedCodeHighlight(code, lang, dark));
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+    const root = document.documentElement;
+    const sync = () => setDark(root.classList.contains("dark"));
+    sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(root, { attributes: true, attributeFilter: ["class"] });
+    return () => obs.disconnect();
+  }, []);
+
+  useEffect(() => {
     let active = true;
-    void requestCodeHighlight(code, lang, dark, streaming).then((res) => { if (active && res) setTokens(res); });
+    setTokens(getCachedCodeHighlight(code, lang, dark));
+    void requestCodeHighlight(code, lang, dark, streaming).then((res) => { if (active) setTokens(res); });
     return () => { active = false; };
   }, [code, lang, dark, streaming]);
 
@@ -109,6 +120,16 @@ export const StreamingMarkdown = memo(function StreamingMarkdown({
         ) : (
           <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>
         ),
+      img: ({ src, alt }) => {
+        const safeSrc = typeof src === "string" && /^https?:\/\//i.test(src.trim()) ? src.trim() : null;
+        return safeSrc ? (
+          <a href={safeSrc} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 rounded-badge bg-inset px-2 py-0.5 text-meta text-accent-ink underline">
+            {alt?.trim() ? `外链图片：${alt.trim()}（点击打开）` : "外链图片（点击打开）"}
+          </a>
+        ) : (
+          <span className="text-meta text-ink-3">{alt?.trim() || "图片已拦截"}</span>
+        );
+      },
     }),
     [isStreaming, onSelectCitation],
   );

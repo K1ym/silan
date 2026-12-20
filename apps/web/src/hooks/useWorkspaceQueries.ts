@@ -208,6 +208,46 @@ export type MemoriesBundle = {
   conflicts: DaemonMemoryConflict[];
 };
 
+export const MAX_PAGINATED_MEMORIES = 2000;
+
+export async function fetchAllPaginatedMemories(
+  client: Pick<typeof silanClient, "listMemories"> = silanClient,
+  pageSize = 200,
+  maxTotal = MAX_PAGINATED_MEMORIES,
+): Promise<DaemonMemoryEntry[]> {
+  const limit = Math.min(200, Math.max(1, Math.floor(pageSize)));
+  const all: DaemonMemoryEntry[] = [];
+  const seen = new Set<string>();
+  let offset = 0;
+
+  while (all.length < maxTotal) {
+    const page = await client.listMemories({
+      callerMode: "silan_brain",
+      allowCrossSpace: true,
+      includeArchived: true,
+      limit,
+      offset,
+    });
+    const batch = Array.isArray(page.entries) ? page.entries : [];
+    for (const entry of batch) {
+      if (!seen.has(entry.id) && all.length < maxTotal) {
+        seen.add(entry.id);
+        all.push(entry);
+      }
+    }
+    offset += batch.length;
+    const hasMore =
+      typeof page.hasMore === "boolean"
+        ? page.hasMore
+        : typeof page.total === "number"
+          ? offset < page.total
+          : batch.length === limit;
+    if (!hasMore || batch.length === 0) break;
+  }
+
+  return all;
+}
+
 export function useMemoriesQuery(opts?: { enabled?: boolean; limit?: number }) {
   const limit = opts?.limit ?? 200;
   return useQuery<MemoriesBundle>({
@@ -215,16 +255,11 @@ export function useMemoriesQuery(opts?: { enabled?: boolean; limit?: number }) {
     enabled: opts?.enabled ?? false,
     staleTime: SNAPSHOT_STALE_MS,
     queryFn: async () => {
-      const [memPage, conflictsRes] = await Promise.all([
-        silanClient.listMemories({
-          callerMode: "silan_brain",
-          allowCrossSpace: true,
-          includeArchived: true,
-          limit,
-        }),
+      const [entries, conflictsRes] = await Promise.all([
+        fetchAllPaginatedMemories(silanClient, limit, MAX_PAGINATED_MEMORIES),
         silanClient.listMemoryConflicts().catch(() => ({ conflicts: [] as DaemonMemoryConflict[] })),
       ]);
-      return { entries: memPage.entries, conflicts: conflictsRes.conflicts };
+      return { entries, conflicts: conflictsRes.conflicts };
     },
   });
 }

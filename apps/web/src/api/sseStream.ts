@@ -57,6 +57,26 @@ export async function consumeSseStream(
     if (!signal?.aborted) onEvent({ type: "done", data: json });
     return;
   }
+  if (!ct.includes("text/event-stream")) {
+    const text = await res.text();
+    if (signal?.aborted) return;
+    const trimmed = text.trim();
+    if (trimmed.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          onEvent({ type: "done", data: parsed as Record<string, unknown> });
+          return;
+        }
+      } catch {
+        /* fall through to SSE parser */
+      }
+    }
+    const parser = createParser({ onEvent: (msg) => dispatchParsedSse(msg.event, msg.data, onEvent) });
+    parser.feed(text);
+    parser.reset({ consume: true });
+    return;
+  }
   if (!res.body) return;
   const parser = createParser({
     onEvent: (msg) => dispatchParsedSse(msg.event, msg.data, onEvent),

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { JSONContent } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -10,20 +11,13 @@ import { SilanApiError, silanClient } from "@/api/silanClient";
 import type { DaemonMarginNote, DaemonNote, DaemonNoteConflictDiff } from "@/api/silanTypes";
 import { redactAllSecrets } from "@/lib/promptHelpers";
 import {
-  normalizeDaemonBlock,
-  noteBlocksToTiptapDoc,
-  SilanBlockMetaExtension,
-  SilanTableBlockNode,
-  tiptapDocToNoteBlocks,
-  type CanonicalNoteBlock,
+  normalizeDaemonBlock, noteBlocksToTiptapDoc, SilanBlockMetaExtension,
+  SilanTableBlockNode, tiptapDocToNoteBlocks, type CanonicalNoteBlock,
 } from "@/features/notes/noteBlockAdapter";
 import { buildEditNoteBatches, submitNoteEditBatches } from "@/features/notes/noteBlockDiff";
 import {
-  acceptMarginNoteAsNewBlock,
-  appendConflictAsNewBlocks,
-  fallbackCanonicalBlocks,
-  replayLocalNoteEdits,
-  serializeCanonicalNoteMarkdown,
+  acceptMarginNoteAsNewBlock, appendConflictAsNewBlocks, fallbackCanonicalBlocks,
+  replayLocalNoteEdits, serializeCanonicalNoteMarkdown,
 } from "@/features/notes/noteEditorActions";
 import { createSlashCommandExtension, NoteSlashMenuPopover, type SlashMenuState } from "@/features/notes/NoteSlashMenu";
 import { NoteConflictBanner, NoteMarginNotesPopover, type NoteConflictState } from "@/features/notes/NoteMarginAndConflict";
@@ -62,56 +56,64 @@ export function DynamicNoteEditor({
   const serverBlocksRef = useRef<CanonicalNoteBlock[]>(initialCanonical);
   const serverTitleRef = useRef<string>(note.title);
   const serverRevRef = useRef<number>(note.revision);
-  const titleRef = useRef<string>(note.title);
-  titleRef.current = title;
-  const isComposingRef = useRef(false);
-  const dirtyRef = useRef(false);
-  const savingRef = useRef(false);
+  const titleRef = useRef<string>(note.title); titleRef.current = title;
+  const conflictRef = useRef<NoteConflictState | null>(null); conflictRef.current = conflict;
+  const onNoteSavedRef = useRef(onNoteSaved); onNoteSavedRef.current = onNoteSaved;
+  const spaceIdRef = useRef(spaceId); const noteIdRef = useRef(note.id);
+  const isComposingRef = useRef(false); const dirtyRef = useRef(false);
+  const editGenRef = useRef(0); const inFlightFlushRef = useRef<Promise<void> | null>(null);
+  const latestDocJsonRef = useRef<JSONContent | null>(null);
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const noteIdRef = useRef(note.id);
-
+  const editorRef = useRef<ReturnType<typeof useEditor>>(null);
   const slashExtension = useMemo(() => createSlashCommandExtension(isComposingRef, setSlashState), []);
-
-  const clearTimer = () => {
-    if (flushTimerRef.current) { clearTimeout(flushTimerRef.current); flushTimerRef.current = null; }
-  };
+  const clearTimer = () => { if (flushTimerRef.current) { clearTimeout(flushTimerRef.current); flushTimerRef.current = null; } };
 
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ heading: { levels: [1, 2, 3, 4, 5, 6] } }),
       Placeholder.configure({ placeholder: "输入正文，或键入 / 插入标题、引用、待办清单…" }),
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      SilanBlockMetaExtension,
-      SilanTableBlockNode,
-      slashExtension,
+      TaskList, TaskItem.configure({ nested: true }), SilanBlockMetaExtension, SilanTableBlockNode, slashExtension,
     ],
     content: noteBlocksToTiptapDoc(initialCanonical),
-    onUpdate: () => {
-      dirtyRef.current = true;
+    onUpdate: ({ editor: ed }) => {
+      latestDocJsonRef.current = ed.getJSON();
+      editGenRef.current += 1; dirtyRef.current = true;
       if (!isComposingRef.current) scheduleFlush(800);
     },
   });
+  editorRef.current = editor;
 
-  const applyServerDoc = useCallback(
-    (doc: DaemonNote) => {
-      const canonical = doc.blocks.map(normalizeDaemonBlock);
-      serverBlocksRef.current = canonical;
-      serverTitleRef.current = doc.title;
-      serverRevRef.current = doc.revision;
-      setTitle(doc.title);
-      setRevision(doc.revision);
-      dirtyRef.current = false;
-      setConflict(null);
-      editor?.commands.setContent(noteBlocksToTiptapDoc(canonical), { emitUpdate: false });
-      onNoteSaved?.(doc);
-    },
-    [editor, onNoteSaved],
-  );
+  const applyServerDoc = useCallback((doc: DaemonNote) => {
+    const canonical = doc.blocks.map(normalizeDaemonBlock);
+    serverBlocksRef.current = canonical; serverTitleRef.current = doc.title; serverRevRef.current = doc.revision;
+    setTitle(doc.title); setRevision(doc.revision);
+    dirtyRef.current = false; conflictRef.current = null; setConflict(null);
+    const nextJson = noteBlocksToTiptapDoc(canonical);
+    latestDocJsonRef.current = nextJson;
+    editor?.commands.setContent(nextJson, { emitUpdate: false });
+    onNoteSaved?.(doc);
+  }, [editor, onNoteSaved]);
+
+  const flushOutgoingSnapshot = useCallback((outSpaceId: string, outNoteId: string, prevBlocks: CanonicalNoteBlock[], prevTitle: string, baseRev: number) => {
+    clearTimer();
+    if (!dirtyRef.current || isComposingRef.current) return;
+    const ed = editorRef.current;
+    const rawDoc = ed && !ed.isDestroyed ? ed.getJSON() : latestDocJsonRef.current;
+    if (!rawDoc) return;
+    const localBlocks = tiptapDocToNoteBlocks(rawDoc);
+    const nextTitle = titleRef.current.trim() || prevTitle;
+    if (redactAllSecrets(`${nextTitle}\n${localBlocks.map((b) => b.content).join("\n")}`).redactedCount > 0) return;
+    const batches = buildEditNoteBatches(prevBlocks, localBlocks, { baseRevision: baseRev, title: nextTitle, prevTitle });
+    if (batches.length === 0) return;
+    void submitNoteEditBatches((spId, nId, payload) => silanClient.editNote(spId, nId, payload), outSpaceId, outNoteId, batches)
+      .then((updated) => { if (updated) onNoteSavedRef.current?.(updated); }).catch(() => {});
+  }, []);
 
   const flushEdits = useCallback(async () => {
     clearTimer();
-    if (!editor || savingRef.current || isComposingRef.current || editor.view.composing) return;
+    if (inFlightFlushRef.current) await inFlightFlushRef.current;
+    if (!editor || editor.isDestroyed || isComposingRef.current || editor.view.composing) return;
+    const startGen = editGenRef.current;
     const localBlocks = tiptapDocToNoteBlocks(editor.getJSON());
     const nextTitle = titleRef.current.trim() || serverTitleRef.current;
     if (redactAllSecrets(`${nextTitle}\n${localBlocks.map((b) => b.content).join("\n")}`).redactedCount > 0) {
@@ -119,43 +121,39 @@ export function DynamicNoteEditor({
       return;
     }
     const batches = buildEditNoteBatches(serverBlocksRef.current, localBlocks, {
-      baseRevision: serverRevRef.current,
-      title: nextTitle,
-      prevTitle: serverTitleRef.current,
+      baseRevision: serverRevRef.current, title: nextTitle, prevTitle: serverTitleRef.current,
     });
-    if (batches.length === 0) { dirtyRef.current = false; return; }
-    savingRef.current = true;
+    if (batches.length === 0) { if (editGenRef.current === startGen) dirtyRef.current = false; return; }
     setSaveState("saving");
-    try {
-      const updated = await submitNoteEditBatches(
-        (spId, nId, payload) => silanClient.editNote(spId, nId, payload),
-        spaceId,
-        note.id,
-        batches,
-      );
-      if (updated) {
-        serverBlocksRef.current = updated.blocks.map(normalizeDaemonBlock);
-        serverTitleRef.current = updated.title;
-        serverRevRef.current = updated.revision;
-        setRevision(updated.revision);
-        dirtyRef.current = false;
-        setConflict(null);
-        setSaveState("saved");
-        onNoteSaved?.(updated);
+    let run: Promise<void> | null = null;
+    run = (async () => {
+      try {
+        const updated = await submitNoteEditBatches((spId, nId, payload) => silanClient.editNote(spId, nId, payload), spaceId, note.id, batches);
+        if (updated) {
+          serverBlocksRef.current = updated.blocks.map(normalizeDaemonBlock);
+          serverTitleRef.current = updated.title; serverRevRef.current = updated.revision;
+          setRevision(updated.revision);
+          if (editGenRef.current === startGen) dirtyRef.current = false;
+          conflictRef.current = null; setConflict(null); setSaveState("saved");
+          onNoteSaved?.(updated);
+        }
+      } catch (err) {
+        setSaveState("idle");
+        if (err instanceof SilanApiError && err.status === 409) {
+          const rawConflicts = Array.isArray(err.details?.conflicts) ? (err.details.conflicts as DaemonNoteConflictDiff[]) : [];
+          const actualRevision = typeof err.details?.actualRevision === "number" ? err.details.actualRevision : undefined;
+          const nextConflict = { message: err.message, actualRevision, conflicts: rawConflicts };
+          conflictRef.current = nextConflict; setConflict(nextConflict);
+          onNotify("检测到并发修订冲突，本地改动已保留");
+        } else {
+          onNotify(err instanceof Error ? err.message : "动态笔记保存失败");
+        }
+      } finally {
+        if (inFlightFlushRef.current === run) inFlightFlushRef.current = null;
       }
-    } catch (err) {
-      setSaveState("idle");
-      if (err instanceof SilanApiError && err.status === 409) {
-        const rawConflicts = Array.isArray(err.details?.conflicts) ? (err.details.conflicts as DaemonNoteConflictDiff[]) : [];
-        const actualRevision = typeof err.details?.actualRevision === "number" ? err.details.actualRevision : undefined;
-        setConflict({ message: err.message, actualRevision, conflicts: rawConflicts });
-        onNotify("检测到并发修订冲突，本地改动已保留");
-      } else {
-        onNotify(err instanceof Error ? err.message : "动态笔记保存失败");
-      }
-    } finally {
-      savingRef.current = false;
-    }
+    })();
+    inFlightFlushRef.current = run;
+    await run;
   }, [editor, spaceId, note.id, onNotify, onNoteSaved]);
 
   const scheduleFlush = useCallback((delayMs: number) => {
@@ -164,24 +162,28 @@ export function DynamicNoteEditor({
   }, [flushEdits]);
 
   useEffect(() => {
-    if (noteIdRef.current !== note.id) {
+    if (noteIdRef.current !== note.id || spaceIdRef.current !== spaceId) {
+      flushOutgoingSnapshot(spaceIdRef.current, noteIdRef.current, serverBlocksRef.current, serverTitleRef.current, serverRevRef.current);
+      spaceIdRef.current = spaceId;
       noteIdRef.current = note.id;
       const fresh = fallbackCanonicalBlocks(note);
-      serverBlocksRef.current = fresh;
-      serverTitleRef.current = note.title;
-      serverRevRef.current = note.revision;
-      setTitle(note.title);
-      setRevision(note.revision);
-      setConflict(null);
-      dirtyRef.current = false;
-      editor?.commands.setContent(noteBlocksToTiptapDoc(fresh), { emitUpdate: false });
+      serverBlocksRef.current = fresh; serverTitleRef.current = note.title; serverRevRef.current = note.revision;
+      setTitle(note.title); setRevision(note.revision);
+      conflictRef.current = null; setConflict(null); dirtyRef.current = false;
+      const freshJson = noteBlocksToTiptapDoc(fresh);
+      latestDocJsonRef.current = freshJson;
+      editor?.commands.setContent(freshJson, { emitUpdate: false });
     }
     let alive = true;
     void silanClient.listMarginNotes(spaceId, note.id).then((res) => {
       if (alive) setMarginNotes(res.marginNotes.filter((m) => m.status === "open"));
     }).catch(() => {});
     return () => { alive = false; };
-  }, [note.id, spaceId, editor]);
+  }, [note.id, spaceId, editor, flushOutgoingSnapshot]);
+
+  useEffect(() => () => {
+    flushOutgoingSnapshot(spaceIdRef.current, noteIdRef.current, serverBlocksRef.current, serverTitleRef.current, serverRevRef.current);
+  }, [flushOutgoingSnapshot]);
 
   // CJK IME Composition Guard + Cmd/Ctrl+S immediate save
   useEffect(() => {
@@ -224,7 +226,7 @@ export function DynamicNoteEditor({
         <div className="flex min-w-0 items-center gap-2 text-ui">
           {onBack && (
             <>
-              <button type="button" onClick={onBack} className="-ml-2 inline-flex h-7 items-center gap-1.5 rounded-control px-2 text-ink-3 transition-colors hover:bg-hover hover:text-ink">
+              <button type="button" onClick={() => void (async () => { if (dirtyRef.current || flushTimerRef.current) await flushEdits(); onBack(); })()} className="-ml-2 inline-flex h-7 items-center gap-1.5 rounded-control px-2 text-ink-3 transition-colors hover:bg-hover hover:text-ink">
                 <ArrowLeft size={14} />
                 <span className="truncate">{spaceName}</span>
               </button>
@@ -241,6 +243,11 @@ export function DynamicNoteEditor({
             marginNotes={marginNotes}
             busy={busy}
             onAccept={(mn) => runAction(async () => {
+              if (dirtyRef.current || flushTimerRef.current) await flushEdits();
+              if (dirtyRef.current || conflictRef.current) {
+                onNotify("请先处理当前未保存改动或修订冲突后再采纳边注");
+                return;
+              }
               const updated = await acceptMarginNoteAsNewBlock(spaceId, note.id, mn);
               setMarginNotes((cur) => cur.filter((x) => x.id !== mn.id));
               applyServerDoc(updated);
@@ -287,7 +294,7 @@ export function DynamicNoteEditor({
             type="text"
             value={title}
             aria-label="动态笔记标题"
-            onChange={(e) => { setTitle(e.target.value); dirtyRef.current = true; if (!isComposingRef.current) scheduleFlush(800); }}
+            onChange={(e) => { setTitle(e.target.value); editGenRef.current += 1; dirtyRef.current = true; if (!isComposingRef.current) scheduleFlush(800); }}
             onBlur={() => { if (dirtyRef.current) void flushEdits(); }}
             className="w-full bg-transparent font-display text-display font-title tracking-display leading-display text-ink outline-none"
           />

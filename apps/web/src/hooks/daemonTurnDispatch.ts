@@ -1,11 +1,17 @@
-import { silanClient } from "@/api/silanClient";
-import type { LifecycleState, RuntimeTextAttachmentInput } from "@/api/silanTypes";
+import { silanClient, type DaemonSseEvent } from "@/api/silanClient";
+import type {
+  BotDirectTurnResponse,
+  LifecycleState,
+  RuntimeTextAttachmentInput,
+  RuntimeTurnResponse,
+} from "@/api/silanTypes";
 import {
   buildLiveAgentTurn,
   buildQuickSummonTurn,
   mapPersistedTurnsToConversation,
 } from "@/hooks/daemonMappers";
 import { redactAllSecrets } from "@/lib/promptHelpers";
+import { useStreamStore } from "@/stores/useStreamStore";
 import type {
   AttachedChip,
   BotRecord,
@@ -39,6 +45,8 @@ export type LiveTurnDispatchParams = {
   notesBySpace?: Record<string, SpaceNote[]>;
   conversationId?: string;
   includeArchived?: boolean;
+  streamKey?: string;
+  signal?: AbortSignal;
 };
 
 export type LiveTurnDispatchResult =
@@ -361,11 +369,82 @@ function appendNoteExcerptsToPrompt(
   return `${basePrompt}\n\n${sections.join("\n\n")}`.slice(0, maxTotalChars);
 }
 
+async function executeStreamedTurn<T extends RuntimeTurnResponse | BotDirectTurnResponse>(
+  streamKey: string | undefined,
+  spaceId: string | null,
+  conversationId: string | undefined,
+  signal: AbortSignal | undefined,
+  run: (onEvent: (ev: DaemonSseEvent) => void) => Promise<void>,
+): Promise<{ ok: true; payload: T } | { ok: false; error: string }> {
+  const store = streamKey ? useStreamStore.getState() : null;
+  if (store && streamKey) {
+    store.startStream(streamKey, { spaceId, conversationId: conversationId ?? null });
+  }
+  let donePayload: T | null = null;
+  let streamError: string | null = null;
+  let accumulatedText = "";
+
+  const handleEvent = (ev: DaemonSseEvent) => {
+    if (ev.type === "meta") {
+      if (store && streamKey) {
+        const cur = useStreamStore.getState().buffers[streamKey];
+        if (!cur || (!cur.text && !cur.thinking && cur.toolCalls.length === 0)) {
+          store.startStream(streamKey, {
+            turnId: typeof ev.data.turnId === "string" ? ev.data.turnId : null,
+            spaceId: typeof ev.data.spaceId === "string" ? ev.data.spaceId : spaceId,
+            conversationId:
+              typeof ev.data.conversationId === "string" ? ev.data.conversationId : (conversationId ?? null),
+          });
+        }
+      }
+    } else if (ev.type === "thinking_delta") {
+      if (store && streamKey) store.appendThinkingDelta(streamKey, ev.delta);
+    } else if (ev.type === "text_delta") {
+      accumulatedText += ev.delta;
+      if (store && streamKey) store.appendTextDelta(streamKey, ev.delta);
+    } else if (ev.type === "tool_call") {
+      if (store && streamKey) {
+        const tc = ev.toolCall;
+        const name = typeof tc.name === "string" && tc.name ? tc.name : "tool";
+        const status =
+          tc.status === "done" || tc.status === "error" || tc.status === "running" ? tc.status : "running";
+        store.pushToolCall(streamKey, {
+          id: typeof tc.id === "string" ? tc.id : undefined,
+          name,
+          args: tc.args && typeof tc.args === "object" ? (tc.args as Record<string, unknown>) : undefined,
+          status,
+        });
+      }
+    } else if (ev.type === "done") {
+      donePayload = ev.data as T;
+      const finalText = typeof ev.data.replyText === "string" ? ev.data.replyText : accumulatedText;
+      if (store && streamKey) store.completeStream(streamKey, finalText);
+    } else if (ev.type === "error") {
+      const msg =
+        typeof ev.data.message === "string" && ev.data.message
+          ? ev.data.message
+          : typeof ev.data.error === "string" && ev.data.error
+            ? ev.data.error
+            : "流式响应中断";
+      streamError = msg;
+      if (store && streamKey) store.failStream(streamKey, msg);
+    }
+  };
+
+  await run(handleEvent);
+  if (signal?.aborted) return { ok: false, error: "已取消发送" };
+  if (streamError) return { ok: false, error: streamError };
+  if (donePayload) return { ok: true, payload: donePayload };
+  const incompleteMsg = "流式连接在完成前中断";
+  if (store && streamKey) store.failStream(streamKey, incompleteMsg);
+  return { ok: false, error: incompleteMsg };
+}
+
 /**
  * 100% Real Wave A Turn Dispatcher (Zero mock/fixture fallback):
  * - Role persona without registered active Bot -> fails CLOSED (never downgrades to silan_brain)
- * - Bot Home 1v1 (`spaceId === null && botId`) -> `POST /api/bots/:id/turn`
- * - Space turn (`spaceId !== null`) -> `POST /api/runtime/turn` (supports `@Bot` auto-attach & `@Note` attachments)
+ * - Bot Home 1v1 (`spaceId === null && botId`) -> `POST /api/bots/:id/turn` (live SSE + JSON fallback)
+ * - Space turn (`spaceId !== null`) -> `POST /api/runtime/turn` (live SSE + JSON fallback; `@Bot` & `@Note`)
  * - Unscoped Silan one-shot ask (`spaceId === null && !speaker.isRole`) -> `POST /api/quick-summon` (`mode: "ask"`)
  */
 export async function dispatchLiveTurn(
@@ -399,12 +478,26 @@ export async function dispatchLiveTurn(
         prepared.resolvedNotes,
         180_000,
       );
-      const res = await silanClient.botDirectTurn(botId, {
-        prompt: promptWithNotes,
-        conversationId: params.conversationId,
-        includeArchived: params.includeArchived,
-        locale: "zh",
-      });
+      const streamed = await executeStreamedTurn<BotDirectTurnResponse>(
+        params.streamKey,
+        null,
+        params.conversationId,
+        params.signal,
+        (onEvent) =>
+          silanClient.streamBotDirectTurn(
+            botId,
+            {
+              prompt: promptWithNotes,
+              conversationId: params.conversationId,
+              includeArchived: params.includeArchived,
+              locale: "zh",
+            },
+            onEvent,
+            params.signal,
+          ),
+      );
+      if (!streamed.ok) return streamed;
+      const res = streamed.payload;
       return {
         ok: true,
         turn: buildLiveAgentTurn(res),
@@ -415,15 +508,28 @@ export async function dispatchLiveTurn(
 
     if (params.spaceId) {
       const attachments = prepared.resolvedNotes.map((n) => n.attachment);
-      const res = await silanClient.runtimeTurn({
-        spaceId: params.spaceId,
-        prompt: prepared.effectivePrompt,
-        conversationId: params.conversationId,
-        targetBotId: botId,
-        includeArchived: params.includeArchived,
-        ...(attachments.length > 0 ? { attachments } : {}),
-        locale: "zh",
-      });
+      const streamed = await executeStreamedTurn<RuntimeTurnResponse>(
+        params.streamKey,
+        params.spaceId,
+        params.conversationId,
+        params.signal,
+        (onEvent) =>
+          silanClient.streamRuntimeTurn(
+            {
+              spaceId: params.spaceId!,
+              prompt: prepared.effectivePrompt,
+              conversationId: params.conversationId,
+              targetBotId: botId,
+              includeArchived: params.includeArchived,
+              ...(attachments.length > 0 ? { attachments } : {}),
+              locale: "zh",
+            },
+            onEvent,
+            params.signal,
+          ),
+      );
+      if (!streamed.ok) return streamed;
+      const res = streamed.payload;
       return {
         ok: true,
         turn: buildLiveAgentTurn(res),
@@ -449,10 +555,11 @@ export async function dispatchLiveTurn(
       autoAttachedBot: false,
     };
   } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : "本地宿主调用失败",
-    };
+    const msg = err instanceof Error ? err.message : "本地宿主调用失败";
+    if (params.streamKey && !params.signal?.aborted) {
+      useStreamStore.getState().failStream(params.streamKey, msg);
+    }
+    return { ok: false, error: msg };
   }
 }
 
