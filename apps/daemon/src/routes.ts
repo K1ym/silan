@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { Hono } from "hono";
 import {
   CreateDeliberationInputSchema,
@@ -63,6 +64,17 @@ export type { DaemonRouterDeps, DaemonVariables };
 
 const NON_CANONICAL_PATH_RX = /(?:\/\/|\\|%2e|%2f|%5c|%00|\/\.\.?(?:\/|$))/i;
 
+export const DAEMON_VERSION: string = (() => {
+  try {
+    const raw = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as {
+      version?: unknown;
+    };
+    return typeof raw.version === "string" && raw.version.length > 0 ? raw.version : "0.4.0";
+  } catch {
+    return "0.4.0";
+  }
+})();
+
 export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: DaemonVariables }> {
   const app = new Hono<{ Variables: DaemonVariables }>();
 
@@ -82,7 +94,7 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
     return c.json({
       ok: true,
       status: "ready",
-      version: "0.4.0-waveB-backend",
+      version: DAEMON_VERSION,
       chainValid: deps.startupReport.chainValid,
       startupPhases: deps.startupReport.phases,
       reconciledCount: deps.startupReport.reconciledEffects.length,

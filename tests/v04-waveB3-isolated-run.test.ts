@@ -223,7 +223,7 @@ test("V04B3-1: Zero-plaintext storage, hotBypass/FTS silence, and cmp_isolated_*
   try {
     const health = await apiJson(daemon.url, null, "GET", "/health");
     assert.equal(health.status, 200);
-    assert.equal(health.json.version, "0.4.0-waveB-backend");
+    assert.equal(health.json.version, "0.4.0");
 
     const spcRes = await apiJson(daemon.url, tok, "POST", "/api/spaces", {
       id: "spc_b3_one",

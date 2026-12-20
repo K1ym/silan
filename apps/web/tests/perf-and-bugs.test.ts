@@ -64,7 +64,7 @@ function makeBootstrapFixture(overrides?: Partial<Record<string, unknown>>) {
     generatedAtMs: Date.now(),
     includeArchived: true,
     cursor: 42,
-    health: { ok: true, status: "ready", version: "0.4.0-waveB-backend", chainValid: true, authorityEpoch: 1, latestCursor: 42 },
+    health: { ok: true, status: "ready", version: "0.4.0", chainValid: true, authorityEpoch: 1, latestCursor: 42 },
     session: { authenticated: true as const, principal: "human", isHuman: true, spaceId: null },
     counts: {
       activeSpaces: 1, archivedSpaces: 1, activeBots: 0, archivedBots: 0,

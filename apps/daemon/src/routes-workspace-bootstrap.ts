@@ -14,7 +14,7 @@ import {
   resolveAuthorizedSpaceId,
 } from "./route-helpers.ts";
 import { listVisibleRing0Effects } from "./routes-effects.ts";
-import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
+import { DAEMON_VERSION, type DaemonRouterDeps, type DaemonVariables } from "./routes.ts";
 import {
   isBotCompartmentShredded,
   isCompartmentShreddedAnywhere,
@@ -32,7 +32,6 @@ import {
   filterLiveDriftAlerts,
 } from "./workspace-snapshot.ts";
 
-const DAEMON_VERSION = "0.4.0-waveB-backend";
 const DUE_SOON_WINDOW_MS = 48 * 60 * 60 * 1000;
 const PENDING_APPROVAL_STATES = new Set(["Prepared", "Authorized"]);
 
