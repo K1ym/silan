@@ -27,6 +27,7 @@ import {
   DaemonEventSchema,
   FlipDeliberationInputSchema,
   FlipMandateInputSchema,
+  resolveSpaceCodeAndCapabilities,
   UpdateSpaceInputSchema,
 } from "../../../packages/contracts/src/index.ts";
 import type { SpendPersistenceStore } from "../../../packages/ports/src/model/index.ts";
@@ -195,24 +196,19 @@ export class DaemonStore {
       throw new Error(`ReservedCompartmentId: '${compartmentId}' is reserved for system/global/isolated internals`);
     }
 
+    const resolvedCaps = resolveSpaceCodeAndCapabilities({ isCodeSpace: input.isCodeSpace, capabilities: input.capabilities });
     return this.runInTx(() => {
       this.db
         .prepare(
           `INSERT INTO spaces(
-             id, name, description, status, compartment_id, mounted_folders_json, is_code_space, tags_json, created_at_ms, updated_at_ms
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             id, name, description, status, compartment_id, mounted_folders_json, is_code_space, capabilities_json, tags_json, created_at_ms, updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
-          id,
-          input.name,
-          input.description ?? null,
-          input.status,
-          compartmentId,
-          JSON.stringify(input.mountedFolders),
-          input.isCodeSpace ? 1 : 0,
-          JSON.stringify(input.tags),
-          now,
-          now,
+          id, input.name, input.description ?? null, input.status, compartmentId,
+          JSON.stringify(input.mountedFolders), resolvedCaps.isCodeSpace ? 1 : 0,
+          resolvedCaps.capabilities ? JSON.stringify(resolvedCaps.capabilities) : null,
+          JSON.stringify(input.tags), now, now,
         );
       const space = mapSpaceRow(this.db.prepare(`SELECT * FROM spaces WHERE id = ?`).get(id) as unknown as SpaceRow);
       const ev = this.insertEventInTx({
@@ -251,23 +247,29 @@ export class DaemonStore {
       const existing = this.db.prepare(`SELECT * FROM spaces WHERE id = ?`).get(id) as SpaceRow | undefined;
       if (!existing) return { result: undefined, events: [] };
       const now = this.nowMs();
-      const nextDesc =
-        input.description === undefined ? existing.description : input.description === null ? null : input.description;
+      const nextDesc = input.description === undefined ? existing.description : input.description;
+      const nextCapsJson =
+        input.capabilities === undefined
+          ? (existing.capabilities_json ?? null)
+          : input.capabilities === null
+            ? null
+            : JSON.stringify(input.capabilities);
+      const nextIsCode =
+        input.isCodeSpace !== undefined
+          ? (input.isCodeSpace ? 1 : 0)
+          : input.capabilities?.worktreeIsolation?.enabled !== undefined
+            ? (input.capabilities.worktreeIsolation.enabled ? 1 : 0)
+            : existing.is_code_space;
       this.db
         .prepare(
           `UPDATE spaces
-           SET name = ?, description = ?, status = ?, mounted_folders_json = ?, is_code_space = ?, tags_json = ?, updated_at_ms = ?
+           SET name = ?, description = ?, status = ?, mounted_folders_json = ?, is_code_space = ?, capabilities_json = ?, tags_json = ?, updated_at_ms = ?
            WHERE id = ?`,
         )
         .run(
-          input.name ?? existing.name,
-          nextDesc,
-          input.status ?? existing.status,
+          input.name ?? existing.name, nextDesc, input.status ?? existing.status,
           input.mountedFolders ? JSON.stringify(input.mountedFolders) : existing.mounted_folders_json,
-          input.isCodeSpace === undefined ? existing.is_code_space : input.isCodeSpace ? 1 : 0,
-          input.tags ? JSON.stringify(input.tags) : existing.tags_json,
-          now,
-          id,
+          nextIsCode, nextCapsJson, input.tags ? JSON.stringify(input.tags) : existing.tags_json, now, id,
         );
       const updated = mapSpaceRow(this.db.prepare(`SELECT * FROM spaces WHERE id = ?`).get(id) as unknown as SpaceRow);
       const ev = this.insertEventInTx({

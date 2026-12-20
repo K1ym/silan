@@ -5,3 +5,4 @@ export * from "./mcp/index.ts";
 export * from "./model/index.ts";
 export * from "./net/index.ts";
 export * from "./fs/index.ts";
+export * from "./templates/space-recipes.ts";

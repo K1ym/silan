@@ -30,6 +30,7 @@ export interface SpaceRow {
   compartment_id: string;
   mounted_folders_json: string;
   is_code_space: number;
+  capabilities_json?: string | null;
   tags_json: string;
   lifecycle_state?: Space["lifecycleState"];
   archived_at_ms?: number | null;
@@ -165,6 +166,7 @@ export function toUtcDay(ms: number): string {
 }
 
 export function mapSpaceRow(r: SpaceRow): Space {
+  const capabilities = r.capabilities_json ? safeParseJson<Space["capabilities"]>(r.capabilities_json, undefined) : undefined;
   return SpaceSchema.parse({
     id: r.id,
     name: r.name,
@@ -173,6 +175,7 @@ export function mapSpaceRow(r: SpaceRow): Space {
     compartmentId: r.compartment_id,
     mountedFolders: JSON.parse(r.mounted_folders_json) as string[],
     isCodeSpace: r.is_code_space === 1,
+    ...(capabilities !== undefined ? { capabilities } : {}),
     tags: JSON.parse(r.tags_json) as string[],
     lifecycleState: r.lifecycle_state ?? "active",
     archivedAtMs: r.archived_at_ms ?? null,
@@ -307,6 +310,7 @@ export function initDaemonSchema(db: DatabaseSync, initialBudget?: Partial<Spend
       compartment_id TEXT NOT NULL UNIQUE,
       mounted_folders_json TEXT NOT NULL,
       is_code_space INTEGER NOT NULL DEFAULT 0,
+      capabilities_json TEXT,
       tags_json TEXT NOT NULL,
       lifecycle_state TEXT NOT NULL DEFAULT 'active',
       archived_at_ms INTEGER,
@@ -422,6 +426,11 @@ export function initDaemonSchema(db: DatabaseSync, initialBudget?: Partial<Spend
       updated_at_ms INTEGER NOT NULL
     );
   `);
+
+  const spaceCols = db.prepare(`PRAGMA table_info(spaces)`).all() as Array<{ name: string }>;
+  if (!spaceCols.some((col) => col.name === "capabilities_json")) {
+    db.exec(`ALTER TABLE spaces ADD COLUMN capabilities_json TEXT`);
+  }
 
   db.prepare(`INSERT OR IGNORE INTO daemon_meta(key, value) VALUES ('daily_limit_usd', ?)`).run(
     String(budget.dailyLimitUsd),

@@ -394,7 +394,7 @@ export function purgeDaemonCompartmentData(
       db.prepare(
         `UPDATE spaces
          SET name = '[shredded]', description = NULL, status = 'dropped', lifecycle_state = 'archived',
-             archived_at_ms = COALESCE(archived_at_ms, ?), tags_json = '[]', mounted_folders_json = '[]'
+             archived_at_ms = COALESCE(archived_at_ms, ?), is_code_space = 0, capabilities_json = NULL, tags_json = '[]', mounted_folders_json = '[]'
          WHERE id = ?`,
       ).run(Date.now(), spaceId);
     } else {

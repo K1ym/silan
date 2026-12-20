@@ -6,10 +6,12 @@ import type {
   FolderSnapshotProvider,
   LivingSynthesisStore,
   MarginNoteStore,
+  PlanStore,
   PreferenceRecorder,
   TensionCardStore,
+  TrustCellStore,
 } from "../../../packages/cognition/src/index.ts";
-import type { RuntimeModelSettings, SpendBudgetConfig } from "../../../packages/contracts/src/index.ts";
+import type { RuntimeModelSettings, SpendBudgetConfig, TrustCellEnvelope } from "../../../packages/contracts/src/index.ts";
 import type { ClockSource, EffectState, KernelConfig, Microkernel } from "../../../packages/kernel/src/index.ts";
 import type { MemoryProjectionStore } from "../../../packages/memory/src/index.ts";
 import type { NoteStore } from "../../../packages/notes/src/index.ts";
@@ -23,6 +25,7 @@ import type { ModelPort, SpendPersistenceStore } from "../../../packages/ports/s
 import type {
   CredentialVault,
   KekManager,
+  OutboundLeakFirewall,
   OutputRedactor,
   PreSendSecretScanner,
 } from "../../../packages/secrets/src/index.ts";
@@ -161,6 +164,9 @@ export interface UnifiedCompartmentShredOutcome {
   purgedMarginNotes: number;
   purgedDeliberationDocs: number;
   purgedPreferenceSampleSets: number;
+  purgedPlanRuns?: number;
+  purgedPlanSteps?: number;
+  purgedCapabilityCells?: number;
   purgedImeEvents: number;
   purgedImeCommitments: number;
   purgedClippedSources: number;
@@ -189,12 +195,15 @@ export interface DaemonHandle {
   readonly vault: CredentialVault;
   readonly redactor: OutputRedactor;
   readonly scanner: PreSendSecretScanner;
+  readonly leakFirewall: OutboundLeakFirewall;
   readonly store: DaemonStore;
   readonly memoryStore: MemoryProjectionStore;
   readonly noteStore: NoteStore;
   readonly commitmentStore: CommitmentStore;
   readonly marginNoteStore: MarginNoteStore;
   readonly deliberationSearchStore: DeliberationSearchStore;
+  readonly planStore: PlanStore;
+  readonly trustCellStore: TrustCellStore;
   readonly preferenceRecorder: PreferenceRecorder<DaemonAuthRequest>;
   readonly synthesisStore: LivingSynthesisStore;
   readonly tensionStore: TensionCardStore;
@@ -224,6 +233,20 @@ export interface ActiveCollaborationAbort {
   controller: AbortController;
 }
 
+export interface PendingTrustEffectMeta {
+  spaceId: string;
+  compartmentId: string;
+  actorScope: string;
+  botId: string | null;
+  botCompartmentId: string | null;
+  actionClass: string;
+  targetScope: string;
+  bytesChanged: number;
+  filesCount: number;
+  envelope?: Partial<TrustCellEnvelope>;
+  requiredConfirmations?: number;
+}
+
 export interface DaemonRouterDeps {
   dataDir: string;
   daemonHost: string;
@@ -234,12 +257,16 @@ export interface DaemonRouterDeps {
   getRedactorForAuth: (auth: DaemonAuthContext) => OutputRedactor;
   redactor: OutputRedactor;
   scanner: PreSendSecretScanner;
+  leakFirewall: OutboundLeakFirewall;
   store: DaemonStore;
   memoryStore: MemoryProjectionStore;
   noteStore: NoteStore;
   commitmentStore: CommitmentStore;
   marginNoteStore: MarginNoteStore;
   deliberationSearchStore: DeliberationSearchStore;
+  planStore: PlanStore;
+  trustCellStore: TrustCellStore;
+  pendingTrustEffectMeta: Map<string, PendingTrustEffectMeta>;
   preferenceRecorder: PreferenceRecorder<DaemonAuthRequest>;
   synthesisStore: LivingSynthesisStore;
   tensionStore: TensionCardStore;

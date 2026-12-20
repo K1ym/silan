@@ -1,10 +1,23 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import {
+  buildBwrapProbeArgs,
+  buildHardenedBwrapSpec,
+  SensitiveWorkspacePathError,
+} from "./bwrap-args.ts";
+
+export { buildBwrapProbeArgs, buildHardenedBwrapSpec, SensitiveWorkspacePathError } from "./bwrap-args.ts";
+
+export type SandboxIsolationMode =
+  | "bwrap-minroot-seccomp"
+  | "bwrap-minroot-unshare-all"
+  | "degraded-audit-only";
 
 export interface SandboxResult {
-  isolationMode: "bwrap-ro-unshare-net" | "degraded-audit-only";
+  isolationMode: SandboxIsolationMode;
   exitCode: number | null;
   stdout: string;
   stderr: string;
@@ -12,6 +25,26 @@ export interface SandboxResult {
   verdict: "accept" | "reject";
   rejectReason?: string;
 }
+
+export interface RunSandboxedScriptParams {
+  workspaceDir: string;
+  scriptPath?: string;
+  commandArgv?: readonly string[];
+  args?: readonly string[];
+  maliciousEnvInjectAttempt?: Record<string, string>;
+  baselineHarnessHash?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  requireHardIsolation?: boolean;
+  silanDataDir?: string;
+  writableWorktree?: boolean;
+  bwrapBinary?: string;
+}
+
+const MAX_PIPE_BYTES = 64 * 1024;
+const DEFAULT_TIMEOUT_MS = 10_000;
+const MAX_TIMEOUT_MS = 300_000;
+const bwrapProbeCache = new Map<string, boolean>();
 
 function walkFilesSorted(dir: string, out: string[] = []): string[] {
   if (!fs.existsSync(dir)) return out;
@@ -74,30 +107,94 @@ export function computeHarnessClosureHash(workspaceDir: string): string {
   return hash.digest("hex");
 }
 
-export function probeBwrapAvailable(): boolean {
-  const r = spawnSync("bwrap", ["--ro-bind", "/", "/", "--unshare-net", "/bin/true"], {
-    stdio: "pipe",
+function resolveCommandArgv(params: RunSandboxedScriptParams, workspaceReal: string): string[] {
+  if (params.commandArgv && params.commandArgv.length > 0) {
+    return [...params.commandArgv];
+  }
+  if (!params.scriptPath) {
+    throw new Error("SandboxInvalidInput: either scriptPath or commandArgv is required");
+  }
+  const absScript = path.isAbsolute(params.scriptPath)
+    ? fs.realpathSync(params.scriptPath)
+    : path.resolve(workspaceReal, params.scriptPath);
+  return [fs.realpathSync(process.execPath), absScript, ...(params.args ?? [])];
+}
+
+export function probeBwrapAvailable(bwrapBinary = "bwrap"): boolean {
+  const cached = bwrapProbeCache.get(bwrapBinary);
+  if (cached !== undefined) return cached;
+  const r = spawnSync(bwrapBinary, buildBwrapProbeArgs(), {
+    stdio: "ignore",
     timeout: 5_000,
+    shell: false,
   });
-  return r.status === 0;
+  const ok = r.status === 0;
+  bwrapProbeCache.set(bwrapBinary, ok);
+  return ok;
+}
+
+export async function probeBwrapAvailableAsync(bwrapBinary = "bwrap"): Promise<boolean> {
+  const cached = bwrapProbeCache.get(bwrapBinary);
+  if (cached !== undefined) return cached;
+  const ok = await new Promise<boolean>((resolve) => {
+    const child = spawn(bwrapBinary, buildBwrapProbeArgs(), {
+      shell: false,
+      stdio: "ignore",
+      signal: AbortSignal.timeout(5_000),
+      killSignal: "SIGKILL",
+    });
+    child.once("error", () => resolve(false));
+    child.once("close", (code) => resolve(code === 0));
+  });
+  bwrapProbeCache.set(bwrapBinary, ok);
+  return ok;
+}
+
+function clampTimeout(timeoutMs?: number): number {
+  const raw = timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  return Math.max(100, Math.min(MAX_TIMEOUT_MS, Math.floor(raw)));
+}
+
+function attachCappedStream(stream: NodeJS.ReadableStream | null, maxBytes: number): { read(): string } {
+  const chunks: Buffer[] = [];
+  let collected = 0;
+  stream?.on("data", (chunk: Buffer) => {
+    if (collected >= maxBytes) return;
+    const remaining = maxBytes - collected;
+    const slice = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk;
+    chunks.push(slice);
+    collected += slice.byteLength;
+  });
+  return {
+    read: () => Buffer.concat(chunks).toString("utf8"),
+  };
 }
 
 /**
- * Zero-ambient-authority runner: bwrap --ro-bind + --unshare-net, whitelist env,
- * private 0700 HOME, pipe-only IPC, and pre/post node_modules SHA-256 verification.
+ * Non-blocking minimal-root async sandbox runner (`D-B1`, §7 Decision 2 Option A).
+ * Uses `child_process.spawn` + `AbortSignal`, `64 KiB` capped pipes, zero `--ro-bind / /`,
+ * and fails closed (`HardSandboxUnavailable`) when `requireHardIsolation: true` and `bwrap` is missing.
  */
-export function runSandboxedScript(params: {
-  workspaceDir: string;
-  scriptPath: string;
-  args?: string[];
-  maliciousEnvInjectAttempt?: Record<string, string>;
-  baselineHarnessHash?: string;
-}): SandboxResult {
+export async function runSandboxedScriptAsync(params: RunSandboxedScriptParams): Promise<SandboxResult> {
+  const bwrapBinary = params.bwrapBinary ?? "bwrap";
+  const requireHardIsolation = params.requireHardIsolation ?? true;
+  const hasBwrap = await probeBwrapAvailableAsync(bwrapBinary);
+  const mode: SandboxIsolationMode = hasBwrap ? "bwrap-minroot-unshare-all" : "degraded-audit-only";
+
+  if (!hasBwrap && requireHardIsolation) {
+    return {
+      isolationMode: "degraded-audit-only",
+      exitCode: null,
+      stdout: "",
+      stderr: "",
+      nodeModulesIntact: true,
+      verdict: "reject",
+      rejectReason: "HardSandboxUnavailable",
+    };
+  }
+
   const nmDir = path.join(params.workspaceDir, "node_modules");
   const preNmHash = fingerprintDirectory(nmDir);
-  const hasBwrap = probeBwrapAvailable();
-  const mode = hasBwrap ? "bwrap-ro-unshare-net" : "degraded-audit-only";
-
   if (params.baselineHarnessHash && computeHarnessClosureHash(params.workspaceDir) !== params.baselineHarnessHash) {
     return {
       isolationMode: mode,
@@ -110,71 +207,199 @@ export function runSandboxedScript(params: {
     };
   }
 
-  const privateHome = fs.mkdtempSync("/tmp/silan-sbx-home-");
+  const privateHome = fs.mkdtempSync(path.join(os.tmpdir(), "silan-sbx-home-"));
   fs.chmodSync(privateHome, 0o700);
-  const cleanEnv: Record<string, string> = {
-    PATH: "/usr/local/bin:/usr/bin:/bin",
-    HOME: privateHome,
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: "/dev/null",
-  };
-
-  let proc;
   try {
-    if (hasBwrap) {
-      proc = spawnSync(
-        "bwrap",
-        [
-          "--ro-bind", "/", "/",
-          "--dev", "/dev",
-          "--proc", "/proc",
-          "--tmpfs", "/tmp",
-          "--bind", privateHome, privateHome,
-          "--ro-bind", params.workspaceDir, params.workspaceDir,
-          "--unshare-net",
-          "--die-with-parent",
-          "--",
-          process.execPath,
-          params.scriptPath,
-          ...(params.args ?? []),
-        ],
-        { cwd: params.workspaceDir, env: cleanEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 10_000, encoding: "utf8" },
-      );
-    } else {
-      proc = spawnSync(process.execPath, [params.scriptPath, ...(params.args ?? [])], {
-        cwd: params.workspaceDir,
-        env: cleanEnv,
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 10_000,
-        encoding: "utf8",
+    const workspaceReal = fs.realpathSync(params.workspaceDir);
+    const cmdArgv = resolveCommandArgv(params, workspaceReal);
+    let spec;
+    try {
+      spec = buildHardenedBwrapSpec({
+        workspaceDir: params.workspaceDir,
+        privateHome,
+        silanDataDir: params.silanDataDir,
+        writableWorktree: params.writableWorktree,
+        commandArgv: cmdArgv,
       });
+    } catch (err) {
+      if (err instanceof SensitiveWorkspacePathError) {
+        return {
+          isolationMode: mode,
+          exitCode: null,
+          stdout: "",
+          stderr: "",
+          nodeModulesIntact: true,
+          verdict: "reject",
+          rejectReason: "SensitiveWorkspacePathDenied",
+        };
+      }
+      throw err;
     }
+
+    const timeoutSignal = AbortSignal.timeout(clampTimeout(params.timeoutMs));
+    const combinedSignal = params.signal ? AbortSignal.any([params.signal, timeoutSignal]) : timeoutSignal;
+    const spawnCmd = hasBwrap ? bwrapBinary : (cmdArgv[0] === "node" ? spec.nodeRealPath : cmdArgv[0]);
+    const spawnArgs = hasBwrap ? spec.argv : cmdArgv.slice(1);
+    const childEnv = hasBwrap ? spec.env : { ...spec.env, HOME: privateHome };
+
+    const outcome = await new Promise<{ code: number | null; stdout: string; stderr: string; aborted: boolean }>(
+      (resolve) => {
+        if (combinedSignal.aborted) {
+          resolve({ code: null, stdout: "", stderr: "", aborted: true });
+          return;
+        }
+        const child = spawn(spawnCmd, spawnArgs, {
+          cwd: spec.workspaceReal,
+          env: childEnv,
+          shell: false,
+          stdio: ["ignore", "pipe", "pipe"],
+          signal: combinedSignal,
+          killSignal: "SIGKILL",
+        });
+        const outCap = attachCappedStream(child.stdout, MAX_PIPE_BYTES);
+        const errCap = attachCappedStream(child.stderr, MAX_PIPE_BYTES);
+        let settled = false;
+        const finish = (code: number | null, aborted: boolean) => {
+          if (settled) return;
+          settled = true;
+          resolve({ code, stdout: outCap.read(), stderr: errCap.read(), aborted });
+        };
+        child.once("error", () => finish(null, combinedSignal.aborted));
+        child.once("close", (code) => finish(code, combinedSignal.aborted));
+      },
+    );
+
+    const nodeModulesIntact = preNmHash === fingerprintDirectory(nmDir);
+    if (!nodeModulesIntact) {
+      return {
+        isolationMode: mode,
+        exitCode: outcome.code,
+        stdout: outcome.stdout,
+        stderr: outcome.stderr,
+        nodeModulesIntact: false,
+        verdict: "reject",
+        rejectReason: "NodeModulesTampered",
+      };
+    }
+    if (outcome.aborted) {
+      return {
+        isolationMode: mode,
+        exitCode: outcome.code,
+        stdout: outcome.stdout,
+        stderr: outcome.stderr,
+        nodeModulesIntact: true,
+        verdict: "reject",
+        rejectReason: params.signal?.aborted ? "SandboxAborted" : "SandboxTimeout",
+      };
+    }
+    return {
+      isolationMode: mode,
+      exitCode: outcome.code,
+      stdout: outcome.stdout,
+      stderr: outcome.stderr,
+      nodeModulesIntact: true,
+      verdict: outcome.code === 0 ? "accept" : "reject",
+      rejectReason: outcome.code === 0 ? undefined : `NonZeroExit:${outcome.code}`,
+    };
   } finally {
     fs.rmSync(privateHome, { recursive: true, force: true });
   }
+}
 
-  const nodeModulesIntact = preNmHash === fingerprintDirectory(nmDir);
-  const stdout = (proc.stdout ?? "").slice(0, 64_000);
-  const stderr = (proc.stderr ?? "").slice(0, 64_000);
-
-  if (!nodeModulesIntact) {
+/**
+ * Legacy synchronous wrapper routed strictly through `bwrap-args.ts` (zero `--ro-bind / /`).
+ * Prefer `runSandboxedScriptAsync` in all daemon and recipe paths.
+ */
+export function runSandboxedScript(params: RunSandboxedScriptParams): SandboxResult {
+  const bwrapBinary = params.bwrapBinary ?? "bwrap";
+  const hasBwrap = probeBwrapAvailable(bwrapBinary);
+  const mode: SandboxIsolationMode = hasBwrap ? "bwrap-minroot-unshare-all" : "degraded-audit-only";
+  if (!hasBwrap && params.requireHardIsolation === true) {
+    return {
+      isolationMode: "degraded-audit-only",
+      exitCode: null,
+      stdout: "",
+      stderr: "",
+      nodeModulesIntact: true,
+      verdict: "reject",
+      rejectReason: "HardSandboxUnavailable",
+    };
+  }
+  const nmDir = path.join(params.workspaceDir, "node_modules");
+  const preNmHash = fingerprintDirectory(nmDir);
+  if (params.baselineHarnessHash && computeHarnessClosureHash(params.workspaceDir) !== params.baselineHarnessHash) {
+    return {
+      isolationMode: mode,
+      exitCode: 1,
+      stdout: "",
+      stderr: "",
+      nodeModulesIntact: true,
+      verdict: "reject",
+      rejectReason: "UntrustedHarness:HarnessClosureHashDrift",
+    };
+  }
+  const privateHome = fs.mkdtempSync(path.join(os.tmpdir(), "silan-sbx-home-"));
+  fs.chmodSync(privateHome, 0o700);
+  try {
+    const workspaceReal = fs.realpathSync(params.workspaceDir);
+    const cmdArgv = resolveCommandArgv(params, workspaceReal);
+    let spec;
+    try {
+      spec = buildHardenedBwrapSpec({
+        workspaceDir: params.workspaceDir,
+        privateHome,
+        silanDataDir: params.silanDataDir,
+        writableWorktree: params.writableWorktree,
+        commandArgv: cmdArgv,
+      });
+    } catch (err) {
+      if (err instanceof SensitiveWorkspacePathError) {
+        return {
+          isolationMode: mode,
+          exitCode: null,
+          stdout: "",
+          stderr: "",
+          nodeModulesIntact: true,
+          verdict: "reject",
+          rejectReason: "SensitiveWorkspacePathDenied",
+        };
+      }
+      throw err;
+    }
+    const spawnCmd = hasBwrap ? bwrapBinary : (cmdArgv[0] === "node" ? spec.nodeRealPath : cmdArgv[0]);
+    const spawnArgs = hasBwrap ? spec.argv : cmdArgv.slice(1);
+    const proc = spawnSync(spawnCmd, spawnArgs, {
+      cwd: spec.workspaceReal,
+      env: hasBwrap ? spec.env : { ...spec.env, HOME: privateHome },
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: clampTimeout(params.timeoutMs),
+      encoding: "utf8",
+      shell: false,
+    });
+    const nodeModulesIntact = preNmHash === fingerprintDirectory(nmDir);
+    const stdout = (proc.stdout ?? "").slice(0, MAX_PIPE_BYTES);
+    const stderr = (proc.stderr ?? "").slice(0, MAX_PIPE_BYTES);
+    if (!nodeModulesIntact) {
+      return {
+        isolationMode: mode,
+        exitCode: proc.status,
+        stdout,
+        stderr,
+        nodeModulesIntact: false,
+        verdict: "reject",
+        rejectReason: "NodeModulesTampered",
+      };
+    }
     return {
       isolationMode: mode,
       exitCode: proc.status,
       stdout,
       stderr,
-      nodeModulesIntact: false,
-      verdict: "reject",
-      rejectReason: "NodeModulesTampered",
+      nodeModulesIntact: true,
+      verdict: proc.status === 0 ? "accept" : "reject",
+      rejectReason: proc.status === 0 ? undefined : `NonZeroExit:${proc.status}`,
     };
+  } finally {
+    fs.rmSync(privateHome, { recursive: true, force: true });
   }
-  return {
-    isolationMode: mode,
-    exitCode: proc.status,
-    stdout,
-    stderr,
-    nodeModulesIntact: true,
-    verdict: proc.status === 0 ? "accept" : "reject",
-    rejectReason: proc.status === 0 ? undefined : `NonZeroExit:${proc.status}`,
-  };
 }

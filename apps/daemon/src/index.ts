@@ -2,34 +2,41 @@ import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { CognitiveRuntime, CommitmentStore, createPreferenceRecorder, DeliberationSearchStore, LivingSynthesisStore, MarginNoteStore, TensionCardStore } from "../../../packages/cognition/src/index.ts";
+import { CognitiveRuntime, createPreferenceRecorder } from "../../../packages/cognition/src/index.ts";
 import { Microkernel } from "../../../packages/kernel/src/index.ts";
-import { MemoryProjectionStore } from "../../../packages/memory/src/index.ts";
-import { NoteStore } from "../../../packages/notes/src/index.ts";
 import { AudioMemoPort } from "../../../packages/ports/src/audio/index.ts";
 import { WebClipperPort } from "../../../packages/ports/src/clipper/index.ts";
 import { ImeEventInbox, ImePairingService } from "../../../packages/ports/src/ime/index.ts";
 import { createModelPort, type ModelPort } from "../../../packages/ports/src/model/index.ts";
-import { CredentialVault, KekManager, OutputRedactor, PreSendSecretScanner } from "../../../packages/secrets/src/index.ts";
+import { CredentialVault, KekManager, OutboundLeakFirewall, PreSendSecretScanner } from "../../../packages/secrets/src/index.ts";
 import { createAuthVerifier, createSessionAwareAuthenticator, isLoopbackHost, loadOrCreateLocalToken } from "./auth.ts";
-import { abortCollaborationsForTarget, createWaveC1Runtime, registerAcpExecutorPort } from "./collaboration-bootstrap.ts";
+import {
+  attachDaemonWsUpgrade,
+  createInitialPurgeCounters,
+  createRedactorManager,
+  initializeCognitionStores,
+  registerDaemonPorts,
+  type DaemonCognitionStores,
+} from "./bootstrap-stores.ts";
+import { abortCollaborationsForTarget, createWaveC1Runtime } from "./collaboration-bootstrap.ts";
 import { createReadOnlyFolderSnapshotProvider } from "./folder-snapshot.ts";
 import { createNodeHonoHandler, normalizeOriginConfig } from "./http-bridge.ts";
 import type { DaemonLockHandle } from "./lock.ts";
 import { acquireDaemonLock } from "./lock.ts";
 import { recoverPendingShredsOnStartup } from "./isolated-cascade.ts";
-import { deriveActorId, executeCompartmentShred, type CognitionPurgeCounters } from "./route-helpers.ts";
-import { initPreferenceSampleSetsSchema, purgeCompartmentPreferenceSampleSetsInTx } from "./routes-cognition-v03.ts";
+import { deriveActorId, executeCompartmentShred } from "./route-helpers.ts";
 import { createDaemonRouter } from "./routes.ts";
+import { pausePlansOnAuthorityFlip } from "./routes-plans.ts";
+import { revokeTrustCellsOnFlip } from "./routes-trust-cells.ts";
 import { BrowserSessionManager } from "./session-auth.ts";
 import {
   hydrateRuntimeModelSettings,
   readEffectiveRuntimeModelSettings,
 } from "./store-settings.ts";
 import { DaemonStore } from "./store.ts";
-import type { ActiveCollaborationAbort, DaemonAuthContext, DaemonAuthRequest, DaemonConfig, DaemonHandle, DaemonRouterDeps, DaemonStartupReport, StartupPhase } from "./types.ts";
-import { DAEMON_PORT_ID, HUMAN_PORT_ID, SYSTEM_AUDIT_COMPARTMENT } from "./types.ts";
-import { createWaveC2Runtime, registerWaveC2Ports, type WaveC2Runtime } from "./wavec2-bootstrap.ts";
+import type { ActiveCollaborationAbort, DaemonAuthRequest, DaemonConfig, DaemonHandle, DaemonRouterDeps, DaemonStartupReport, PendingTrustEffectMeta, StartupPhase } from "./types.ts";
+import { DAEMON_PORT_ID, SYSTEM_AUDIT_COMPARTMENT } from "./types.ts";
+import { createWaveC2Runtime, type WaveC2Runtime } from "./wavec2-bootstrap.ts";
 import { WsHub } from "./ws-hub.ts";
 
 export * from "./auth.ts";
@@ -37,19 +44,6 @@ export * from "./http-bridge.ts";
 export * from "./session-auth.ts";
 export * from "./store.ts";
 export * from "./types.ts";
-
-function registerDaemonPorts(kernel: Microkernel): void {
-  kernel.registerPort({
-    id: HUMAN_PORT_ID, kind: "human", trusted: true, externalEgress: false,
-    physicalCeiling: "pure_read", allowedProvenance: ["stated", "verified"],
-  });
-  kernel.registerPort({
-    id: DAEMON_PORT_ID, kind: "deterministic", trusted: true, externalEgress: false,
-    physicalCeiling: "reversible", allowedProvenance: ["stated", "verified", "claimed", "inferred"],
-  });
-  registerAcpExecutorPort(kernel);
-  registerWaveC2Ports(kernel);
-}
 
 /**
  * Single-authoritative Silan Daemon host (Hono HTTP + ws).
@@ -96,47 +90,33 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let kekManager: KekManager | null = null;
   let vault: CredentialVault | null = null;
   let store: DaemonStore | null = null;
-  let memoryStore: MemoryProjectionStore | null = null;
-  let noteStore: NoteStore | null = null;
-  let commitmentStore: CommitmentStore | null = null;
-  let marginNoteStore: MarginNoteStore | null = null;
-  let deliberationSearchStore: DeliberationSearchStore | null = null;
-  let synthesisStore: LivingSynthesisStore | null = null;
-  let tensionStore: TensionCardStore | null = null;
+  let cogStores: DaemonCognitionStores | null = null;
   let imePairing: ImePairingService | null = null;
   let imeInbox: ImeEventInbox | null = null;
   let clipperPort: WebClipperPort | null = null;
   let wsHub: WsHub | null = null;
   let waveC2: WaveC2Runtime | null = null;
   let server: http.Server | null = null;
-  const redactor = new OutputRedactor();
-  const globalRedactor = new OutputRedactor();
-  const emptyRedactor = new OutputRedactor();
-  const spaceRedactors = new Map<string, OutputRedactor>();
   const activeIsolatedRunAborts = new Map<string, AbortController>();
   const activeCollaborationLocks = new Set<string>();
   const activeCollaborationAborts = new Map<string, ActiveCollaborationAbort>();
+  const pendingTrustEffectMeta = new Map<string, PendingTrustEffectMeta>();
   const scanner = new PreSendSecretScanner();
-
-  const clearAllRedactors = () => {
-    redactor.clear(); globalRedactor.clear();
-    for (const r of spaceRedactors.values()) r.clear();
-    spaceRedactors.clear();
-  };
+  const leakFirewall = new OutboundLeakFirewall();
+  const redactorMgr = createRedactorManager(() => vault, scanner, (entries) => {
+    leakFirewall.setKnownSecrets(entries);
+  });
+  const { redactor, syncRedactor, getRedactorForAuth } = redactorMgr;
 
   const closeAllStores = () => {
-    clearAllRedactors();
+    redactorMgr.clearAll();
+    leakFirewall.clearKnownSecrets();
+    pendingTrustEffectMeta.clear();
     sessionManager.clear();
     clipperPort?.close();
     imeInbox?.close();
     imePairing?.close();
-    deliberationSearchStore?.close();
-    marginNoteStore?.close();
-    commitmentStore?.close();
-    noteStore?.close();
-    tensionStore?.close();
-    synthesisStore?.close();
-    memoryStore?.close();
+    cogStores?.close();
     kekManager?.close();
     vault?.close();
     store?.close();
@@ -202,51 +182,25 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       initialBudget: config.spendBudget,
     });
 
-    const purgeCountersRef: CognitionPurgeCounters = {
-      synthesisRows: 0, tensionCards: 0, notes: 0, noteBlocks: 0,
-      ledgerCommitments: 0, marginNotes: 0, deliberationDocs: 0, preferenceSampleSets: 0,
-    };
-    memoryStore = new MemoryProjectionStore({
-      dbPath: path.join(dataDir, "cognition.sqlite"),
+    const purgeCountersRef = createInitialPurgeCounters();
+    cogStores = initializeCognitionStores({
+      dataDir,
+      store,
       nowMs,
-      onPurgeCompartmentInTx: (cmpId, db) => {
-        purgeCountersRef.synthesisRows = synthesisStore?.purgeCompartment(cmpId, { inExistingTx: true }) ?? 0;
-        purgeCountersRef.tensionCards = tensionStore?.purgeCompartment(cmpId, { inExistingTx: true }) ?? 0;
-        const nRes = noteStore?.purgeCompartmentNotes(cmpId, { inExistingTx: true });
-        purgeCountersRef.notes = nRes?.deletedNotes ?? 0;
-        purgeCountersRef.noteBlocks = nRes?.deletedBlocks ?? 0;
-        const cRes = commitmentStore?.purgeCompartmentCommitments(cmpId, { inExistingTx: true });
-        purgeCountersRef.ledgerCommitments = cRes?.deletedCommitments ?? 0;
-        const mRes = marginNoteStore?.purgeCompartmentMarginNotes(cmpId, { inExistingTx: true });
-        purgeCountersRef.marginNotes = mRes?.deletedMarginNotes ?? 0;
-        purgeCountersRef.deliberationDocs = deliberationSearchStore?.purgeCompartment(cmpId, { inExistingTx: true }) ?? 0;
-        purgeCountersRef.preferenceSampleSets = purgeCompartmentPreferenceSampleSetsInTx(db, cmpId);
-      },
+      purgeCountersRef,
     });
-    const cognitionDb = memoryStore.getDatabase();
-    initPreferenceSampleSetsSchema(cognitionDb);
-    synthesisStore = new LivingSynthesisStore({ db: cognitionDb });
-    tensionStore = new TensionCardStore({ db: cognitionDb });
-    noteStore = new NoteStore({ db: cognitionDb, nowMs });
-    commitmentStore = new CommitmentStore({ db: cognitionDb, nowMs });
+    const {
+      memoryStore,
+      synthesisStore,
+      tensionStore,
+      noteStore,
+      commitmentStore,
+      marginNoteStore,
+      deliberationSearchStore,
+      planStore,
+      trustCellStore,
+    } = cogStores;
     const activeStoreRef = store;
-    marginNoteStore = new MarginNoteStore({
-      db: cognitionDb,
-      nowMs,
-      dailyBudgetUsd: store.getSpendBudget().dailyLimitUsd,
-      getDailyBudgetUsd: () => activeStoreRef.getSpendBudget().dailyLimitUsd,
-    });
-    deliberationSearchStore = new DeliberationSearchStore({ db: cognitionDb });
-
-    // Backfill existing deliberations & legacy daemon commitments into Ring-1.5 FTS5 indexes
-    for (const sp of store.listSpaces({ includeArchived: true })) {
-      for (const dlb of store.listDeliberations(sp.id)) deliberationSearchStore.indexDeliberation(dlb, sp.compartmentId);
-      for (const c of store.listCommitments(sp.id)) {
-        if (!commitmentStore.getCommitment(c.id)) {
-          commitmentStore.createCommitment({ ...c, compartmentId: sp.compartmentId, nowMs: c.createdAtMs });
-        }
-      }
-    }
 
     const activeKernelRef = kernel;
     const activeDelibSearchRef = deliberationSearchStore;
@@ -263,6 +217,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         const newEpoch = activeKernelRef.bumpAuthorityEpoch(true);
         abortCollaborationsForTarget(activeCollaborationAborts, { spaceId: currentDlb.spaceId }, "AuthorityFlipped");
         void waveC2?.teardownSpace(currentDlb.spaceId);
+        pausePlansOnAuthorityFlip({ kernel: activeKernelRef, store: activeStoreRef, planStore }, currentDlb.spaceId, newEpoch);
+        revokeTrustCellsOnFlip({ store: activeStoreRef, trustCellStore }, currentDlb.spaceId, newEpoch, "Authority flipped via deliberation");
         const flipped = activeStoreRef.flipDeliberation(
           event.deliberationId,
           { flipConditionId: event.flipConditionId, triggerEvidence: safeEv, flipLinkedMandate: true },
@@ -280,31 +236,6 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       preimageDir: path.join(dataDir, "preimages"),
       kernelDir: dataDir,
     });
-
-    const syncRedactor = () => {
-      if (!vault) return;
-      const entries = vault.exportActiveRedactionEntries();
-      redactor.replaceAll(entries);
-      globalRedactor.replaceAll(vault.exportActiveRedactionEntries({ spaceId: null }));
-      scanner.setKnownSecrets(entries);
-      for (const r of spaceRedactors.values()) r.clear();
-      spaceRedactors.clear();
-    };
-
-    const getRedactorForAuth = (auth: DaemonAuthContext): OutputRedactor => {
-      if (auth.isHuman && auth.spaceId === undefined) return redactor;
-      if (auth.isHuman && auth.spaceId === null) return globalRedactor;
-      if (auth.isHuman && typeof auth.spaceId === "string") {
-        let scoped = spaceRedactors.get(auth.spaceId);
-        if (!scoped && vault) {
-          scoped = new OutputRedactor();
-          scoped.replaceAll(vault.exportActiveRedactionEntries({ spaceId: auth.spaceId, includeGlobal: false }));
-          spaceRedactors.set(auth.spaceId, scoped);
-        }
-        return scoped ?? emptyRedactor;
-      }
-      return emptyRedactor;
-    };
 
     vault = new CredentialVault({
       secretsDir: kekManager.secretsDir,
@@ -452,12 +383,16 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       getRedactorForAuth,
       redactor,
       scanner,
+      leakFirewall,
       store,
       memoryStore,
       noteStore,
       commitmentStore,
       marginNoteStore,
       deliberationSearchStore,
+      planStore,
+      trustCellStore,
+      pendingTrustEffectMeta,
       preferenceRecorder,
       synthesisStore,
       tensionStore,
@@ -504,9 +439,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         ...originConfig,
       }),
     );
-    server.on("upgrade", (req, socket, head) => {
-      wsHub!.handleUpgrade(req, socket, head);
-    });
+    attachDaemonWsUpgrade(server, wsHub);
 
     await new Promise<void>((resolve, reject) => {
       const onError = (err: Error) => reject(err);
@@ -550,12 +483,15 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       vault,
       redactor,
       scanner,
+      leakFirewall,
       store,
       memoryStore,
       noteStore,
       commitmentStore,
       marginNoteStore,
       deliberationSearchStore,
+      planStore,
+      trustCellStore,
       preferenceRecorder,
       synthesisStore,
       tensionStore,

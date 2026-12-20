@@ -39,11 +39,14 @@ import { registerMemoryConsolidationRoutes } from "./routes-memory-consolidation
 import { registerMemoryCrudRoutes } from "./routes-memory-crud.ts";
 import { registerMemoryRoutes } from "./routes-memory.ts";
 import { registerNoteRoutes } from "./routes-notes.ts";
+import { pausePlansOnAuthorityFlip, registerPlanRoutes } from "./routes-plans.ts";
+import { registerSpaceRecipeRoutes } from "./routes-recipes.ts";
 import { registerRuntimeRoutes } from "./routes-runtime.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
 import { registerSecurityRoutes } from "./routes-security.ts";
 import { registerSettingsRoutes } from "./routes-settings.ts";
 import { registerSovereigntyRoutes } from "./routes-sovereignty.ts";
+import { registerTrustCellRoutes, revokeTrustCellsOnFlip } from "./routes-trust-cells.ts";
 import { registerWorkspaceBootstrapRoutes } from "./routes-workspace-bootstrap.ts";
 import {
   authenticateAdminApiRequest,
@@ -378,6 +381,8 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
     const authorityEpoch = deps.kernel.bumpAuthorityEpoch(true);
     abortCollaborationsForSpace(deps, existing.spaceId, "MandateFlipped");
     deps.teardownSpaceExternalPorts(existing.spaceId);
+    pausePlansOnAuthorityFlip(deps, existing.spaceId, authorityEpoch);
+    revokeTrustCellsOnFlip(deps, existing.spaceId, authorityEpoch, `Mandate ${existing.id} flipped`);
     const flipped = deps.store.flipMandate(existing.id, parsed.data, authorityEpoch);
     return c.json({ mandate: flipped, previousEpoch, authorityEpoch });
   });
@@ -456,6 +461,8 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
     const authorityEpoch = deps.kernel.bumpAuthorityEpoch(true);
     abortCollaborationsForSpace(deps, existing.spaceId, "DeliberationFlipped");
     deps.teardownSpaceExternalPorts(existing.spaceId);
+    pausePlansOnAuthorityFlip(deps, existing.spaceId, authorityEpoch);
+    revokeTrustCellsOnFlip(deps, existing.spaceId, authorityEpoch, `Deliberation ${existing.id} flipped`);
     const flipped = deps.store.flipDeliberation(existing.id, parsed.data, authorityEpoch);
     if (!flipped) {
       return c.json({ error: "DeliberationAlreadyFlipped" }, 409);
@@ -533,6 +540,9 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
   registerCognitionRoutes(app, deps);
   registerCognitionV03Routes(app, deps);
   registerRuntimeRoutes(app, deps);
+  registerPlanRoutes(app, deps);
+  registerSpaceRecipeRoutes(app, deps);
+  registerTrustCellRoutes(app, deps);
   registerEffectsRoutes(app, deps);
   registerSecurityRoutes(app, deps);
   registerImeRoutes(app, deps);
