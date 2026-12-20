@@ -103,7 +103,7 @@ function makeBootstrapFixture(overrides?: Partial<Record<string, unknown>>) {
   };
 }
 
-test("B-1 & Step1-WS: Exhaustive 1-to-1 check across ALL 79 backend DAEMON_EVENT_TYPES + payload escalations", () => {
+test("B-1 & Step1-WS: Exhaustive 1-to-1 check across ALL 84 backend DAEMON_EVENT_TYPES + payload escalations", () => {
   const spKey = queryKeys.spaceSnapshot("sp-1");
   const colKeys = [queryKeys.collaboration("sp-1"), queryKeys.spend];
   const expectedByType: Record<string, { fullReset?: boolean; keys: readonly (readonly unknown[])[] }> = {
@@ -170,6 +170,11 @@ test("B-1 & Step1-WS: Exhaustive 1-to-1 check across ALL 79 backend DAEMON_EVENT
     "connector.synced": { keys: [spKey] },
     "connector.draft_staged": { keys: [spKey] },
     "connector.dispatched": { keys: [spKey] },
+    "s2.fiber_suspended": { keys: [queryKeys.effects, queryKeys.workspaceBootstrap, spKey] },
+    "s2.fiber_resumed": { keys: [queryKeys.effects, queryKeys.workspaceBootstrap, spKey] },
+    "batch_coedit.committed": { keys: [spKey] },
+    "batch_coedit.rolled_back": { keys: [spKey] },
+    "batch_coedit.undone": { keys: [spKey] },
     "node.paired": { keys: [queryKeys.workspaceBootstrap, spKey] },
     "node.lease_dispatched": { keys: [queryKeys.workspaceBootstrap, spKey] },
     "node.lease_revoked": { keys: [queryKeys.workspaceBootstrap, spKey] },

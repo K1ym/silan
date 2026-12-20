@@ -11,7 +11,7 @@ import { getV04DomainInvalidationKeys } from "@/lib/wsInvalidationMap";
 export type QueryInvalidationPlan = { fullReset: boolean; keys: readonly (readonly unknown[])[] };
 
 const NOOP = new Set(["daemon.started", "secret.scan_blocked", "backup.exported", "backup.open_exported", "clip.created"]);
-const SPACE_PREFIXES = ["note.", "margin_note.", "deliberation.", "mandate.", "synthesis.", "tension.", "workstream.", "plan.", "trust_cell.", "connector."];
+const SPACE_PREFIXES = ["note.", "margin_note.", "deliberation.", "mandate.", "synthesis.", "tension.", "workstream.", "plan.", "trust_cell.", "connector.", "batch_coedit."];
 
 const plan = (keys: readonly (readonly unknown[])[], fullReset = false): QueryInvalidationPlan => ({ fullReset, keys });
 const spaceOnly = (spaceId: string | null) => [spaceId ? queryKeys.spaceSnapshot(spaceId) : queryKeys.allSpaceSnapshots];
@@ -27,6 +27,7 @@ export function planDaemonEventInvalidation(ev: DaemonEventFrame): QueryInvalida
     return plan(ev.spaceId ? [queryKeys.commitments, queryKeys.spaceSnapshot(ev.spaceId)] : [queryKeys.commitments]);
   }
   if (t.startsWith("effect.")) return plan([queryKeys.effects, queryKeys.workspaceBootstrap]);
+  if (t.startsWith("s2.")) return plan([queryKeys.effects, queryKeys.workspaceBootstrap, ...spaceOnly(ev.spaceId)]);
   if (t === "runtime.turn") {
     if (ev.payload?.autoAttachedBot) {
       return plan(ev.spaceId ? [queryKeys.workspaceBootstrap, queryKeys.spaceSnapshot(ev.spaceId)] : [queryKeys.workspaceBootstrap]);
