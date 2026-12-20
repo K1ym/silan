@@ -1,4 +1,5 @@
 import dns from "node:dns";
+import type net from "node:net";
 import ipaddr from "ipaddr.js";
 import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from "undici";
 
@@ -231,14 +232,23 @@ export async function resolveAndValidateHost(
   return { pinnedIp: stripBrackets(records[0].address), family: records[0].family === 6 ? 6 : 4, allIps, isAllowlistedLocal: allowlisted };
 }
 
-export function createSsrfSafeFetch(policy: SsrfPolicyOptions = {}): (input: string | URL, init?: RequestInit) => Promise<Response> {
+export function createSsrfSafeFetch(
+  policy: SsrfPolicyOptions = {},
+  internalOpts?: { fetchImpl?: typeof undiciFetch },
+): (input: string | URL, init?: RequestInit) => Promise<Response> {
+  const doFetch = internalOpts?.fetchImpl ?? undiciFetch;
   return async (input: string | URL, init?: RequestInit): Promise<Response> => {
     let cur = new URL(typeof input === "string" ? input : input.toString());
     let headers = new Headers(init?.headers ?? {});
+    let prevWasAllowlistedLocal = false;
     for (let hop = 0; hop <= 3; hop++) {
       if (cur.protocol !== "http:" && cur.protocol !== "https:") throw new SsrfBlockedError("disallowed_scheme", cur.protocol);
       const port = cur.port ? Number(cur.port) : defaultPortForScheme(cur.protocol);
       const resolved = await resolveAndValidateHost({ scheme: cur.protocol, hostname: cur.hostname, port, originHeader: headers.get("origin") ?? undefined, refererHeader: headers.get("referer") ?? undefined, ...policy });
+      if (hop > 0 && !prevWasAllowlistedLocal && resolved.isAllowlistedLocal) {
+        throw new SsrfBlockedError("cross_origin_local_redirect", `redirect from non-local origin to allowlisted local origin (${cur.origin}) blocked`);
+      }
+      prevWasAllowlistedLocal = resolved.isAllowlistedLocal;
       const agent = new Agent({
         connect: {
           lookup: (_h, opts, cb) => {
@@ -248,7 +258,7 @@ export function createSsrfSafeFetch(policy: SsrfPolicyOptions = {}): (input: str
         },
       });
       let res: Awaited<ReturnType<typeof undiciFetch>>;
-      try { res = await undiciFetch(cur, { ...(init as unknown as UndiciRequestInit), headers: [...headers.entries()], redirect: "manual", dispatcher: agent }); } catch (err) { void agent.destroy().catch(() => {}); throw err; }
+      try { res = await doFetch(cur, { ...(init as unknown as UndiciRequestInit), headers: [...headers.entries()], redirect: "manual", dispatcher: agent }); } catch (err) { void agent.destroy().catch(() => {}); throw err; }
       void agent.close().catch(() => {});
       if (res.status < 300 || res.status >= 400 || !res.headers.get("location")) return res as unknown as Response;
       await res.body?.cancel().catch(() => {});
@@ -263,4 +273,96 @@ export function createSsrfSafeFetch(policy: SsrfPolicyOptions = {}): (input: str
     }
     throw new SsrfBlockedError("too_many_redirects");
   };
+}
+
+const MAX_CONNECT_PEEK_BYTES = 16 * 1024;
+const HTTP_METHOD_PREFIX_RX = /^(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|TRACE|CONNECT) /;
+const HTTP_METHOD_PARTIAL_RX = /^(?:G|GE|GET|P|PO|POS|POST|PU|PUT|PA|PAT|PATC|PATCH|D|DE|DEL|DELE|DELET|DELETE|H|HE|HEA|HEAD|O|OP|OPT|OPTI|OPTIO|OPTION|OPTIONS|T|TR|TRA|TRAC|TRACE|C|CO|CON|CONN|CONNE|CONNEC|CONNECT)$/;
+
+/**
+ * Peeks the first bytes sent inside an allowlisted local `CONNECT` tunnel after `200 Connection Established`:
+ * - Non-HTTP / TLS payloads (e.g., TLS ClientHello `0x16 ...`) pass through immediately.
+ * - Plaintext HTTP / WebSocket Upgrade requests are buffered up to `\r\n\r\n` (max 16 KB) and rejected if `Origin`
+ *   is missing, `"null"`, or does not match an allowlisted origin for `(hostname, port)`.
+ */
+export function peekAllowlistedConnectTunnel(params: {
+  clientSocket: net.Socket;
+  head: Buffer;
+  hostname: string;
+  port: number;
+  allowlist?: readonly string[];
+}): Promise<{ allowed: true; buffered: Buffer } | { allowed: false; reason: string }> {
+  const { clientSocket, head, hostname, port, allowlist } = params;
+  const cleanHost = stripBrackets(hostname).toLowerCase();
+  const allowedOrigins = new Set<string>();
+  for (const entry of allowlist ?? []) {
+    const norm = normalizeOriginTuple(entry);
+    if (norm && norm.hostname === cleanHost && norm.port === port) allowedOrigins.add(norm.origin);
+  }
+
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = head.byteLength > 0 ? [head] : [];
+    let totalBytes = head.byteLength;
+    let settled = false;
+
+    const finish = (res: { allowed: true; buffered: Buffer } | { allowed: false; reason: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clientSocket.off("data", onData);
+      clientSocket.off("end", onEndOrError);
+      clientSocket.off("close", onEndOrError);
+      clientSocket.off("error", onEndOrError);
+      if (res.allowed) clientSocket.pause();
+      resolve(res);
+    };
+
+    const evaluate = () => {
+      if (totalBytes === 0) return;
+      const buf = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, totalBytes);
+      if (buf[0] < 0x41 || buf[0] > 0x5a) return finish({ allowed: true, buffered: buf });
+      const headStr = buf.subarray(0, Math.min(buf.byteLength, 16)).toString("latin1");
+      if (!headStr.includes(" ")) {
+        if (buf.byteLength < 8 && HTTP_METHOD_PARTIAL_RX.test(headStr)) return;
+        return finish({ allowed: true, buffered: buf });
+      }
+      if (!HTTP_METHOD_PREFIX_RX.test(headStr)) return finish({ allowed: true, buffered: buf });
+      const headerEnd = buf.indexOf("\r\n\r\n");
+      if (headerEnd === -1) {
+        if (totalBytes > MAX_CONNECT_PEEK_BYTES) return finish({ allowed: false, reason: "connect_header_too_large" });
+        return;
+      }
+      const headerLines = buf.subarray(0, headerEnd).toString("latin1").split("\r\n").slice(1);
+      let originVal: string | undefined;
+      let secFetchSite: string | undefined;
+      for (const line of headerLines) {
+        const colon = line.indexOf(":");
+        if (colon <= 0) continue;
+        const name = line.slice(0, colon).trim().toLowerCase();
+        const val = line.slice(colon + 1).trim();
+        if (name === "origin") originVal = val;
+        else if (name === "sec-fetch-site") secFetchSite = val.toLowerCase();
+      }
+      if (!originVal || originVal.toLowerCase() === "null") return finish({ allowed: false, reason: "cross_origin_local_ws" });
+      const originNorm = normalizeOriginTuple(originVal);
+      if (!originNorm || !allowedOrigins.has(originNorm.origin)) return finish({ allowed: false, reason: "cross_origin_local_ws" });
+      if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") return finish({ allowed: false, reason: "cross_origin_local_ws" });
+      return finish({ allowed: true, buffered: buf });
+    };
+
+    const onData = (chunk: Buffer) => {
+      chunks.push(chunk);
+      totalBytes += chunk.byteLength;
+      evaluate();
+    };
+    const onEndOrError = () => finish({ allowed: false, reason: "connect_closed_before_headers" });
+    const timer = setTimeout(() => finish({ allowed: false, reason: "connect_peek_timeout" }), 5_000);
+    timer.unref?.();
+
+    clientSocket.on("data", onData);
+    clientSocket.once("end", onEndOrError);
+    clientSocket.once("close", onEndOrError);
+    clientSocket.once("error", onEndOrError);
+    if (head.byteLength > 0) evaluate();
+  });
 }

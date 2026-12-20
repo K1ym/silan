@@ -8,17 +8,25 @@ import { matchesExactLocalAllowlist, resolveAndValidateHost, SsrfBlockedError, t
 export const mcpAccessSecretName = (connectorId: string): string => `mcp_oauth_access.${connectorId}`;
 export const mcpRefreshSecretName = (connectorId: string): string => `mcp_oauth_refresh.${connectorId}`;
 export const mcpClientSecretName = (connectorId: string): string => `mcp_oauth_client_secret.${connectorId}`;
+export const mcpOAuthMetaSecretName = (connectorId: string): string => `mcp_oauth_meta.${connectorId}`;
+
+interface PersistedMcpOAuthMeta {
+  tokenMeta?: { token_type: string; expires_in?: number; scope?: string; issuer?: string };
+  clientInfoMeta?: Omit<OAuthClientInformationMixed, "client_secret">;
+}
 
 async function readSpaceSecret(vault: CredentialVault, spaceId: string, name: string): Promise<string | undefined> {
+  const existing = vault.listMetadata({ spaceId, includeGlobal: false, includeRevoked: false }).find((m) => m.name === name);
+  if (!existing) return undefined;
   try {
-    return (await vault.resolveSecretValue({ name, callerSpaceId: spaceId, allowGlobal: false })).value;
+    return (await vault.resolveSecretValue({ id: existing.id, callerSpaceId: spaceId, allowGlobal: false })).value;
   } catch (err) {
-    if (err instanceof Error && err.message.includes("CredentialNotFound")) return undefined;
+    if (err instanceof Error && (err.message.includes("CredentialNotFound") || err.message.includes("CredentialRevoked"))) return undefined;
     throw err;
   }
 }
 
-function upsertSpaceSecret(vault: CredentialVault, spaceId: string, name: string, value: string, kind: "token" | "api_key", onVaultChange?: () => void): void {
+function upsertSpaceSecret(vault: CredentialVault, spaceId: string, name: string, value: string, kind: "token" | "api_key" | "generic", onVaultChange?: () => void): void {
   const existing = vault.listMetadata({ spaceId, includeGlobal: false, includeRevoked: false }).find((m) => m.name === name);
   if (existing) vault.rotateSecret(existing.id, { callerSpaceId: spaceId, value });
   else vault.storeSecret({ name, spaceId, kind, value });
@@ -30,7 +38,7 @@ function revokeSpaceSecretIfExists(vault: CredentialVault, spaceId: string, name
   if (existing) { vault.revokeSecret(existing.id, spaceId); onVaultChange?.(); }
 }
 
-/** Revokes all persisted MCP OAuth Space Vault entries (`access`, `refresh`, `client_secret`) for a `(connectorId, spaceId)`. */
+/** Revokes all persisted MCP OAuth Space Vault entries (`access`, `refresh`, `client_secret`, `meta`) for a `(connectorId, spaceId)`. */
 export function revokeMcpOAuthSpaceSecrets(
   vault: CredentialVault,
   connectorId: string,
@@ -40,6 +48,7 @@ export function revokeMcpOAuthSpaceSecrets(
   revokeSpaceSecretIfExists(vault, spaceId, mcpAccessSecretName(connectorId), onVaultChange);
   revokeSpaceSecretIfExists(vault, spaceId, mcpRefreshSecretName(connectorId), onVaultChange);
   revokeSpaceSecretIfExists(vault, spaceId, mcpClientSecretName(connectorId), onVaultChange);
+  revokeSpaceSecretIfExists(vault, spaceId, mcpOAuthMetaSecretName(connectorId), onVaultChange);
 }
 
 /** Validates OAuth `authorization_endpoint` (`https:` for remote, blocks `javascript:`/`data:`/`file:`/loopback/LAN/IMDS). */
@@ -141,15 +150,33 @@ export class SpaceVaultOAuthClientProvider implements OAuthClientProvider {
     return crypto.timingSafeEqual(a, b);
   }
 
+  private async readPersistedMeta(): Promise<PersistedMcpOAuthMeta> {
+    const raw = await readSpaceSecret(this.vault, this.spaceId, mcpOAuthMetaSecretName(this.connectorId));
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw) as PersistedMcpOAuthMeta;
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
   async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {
-    if (!this.clientInfoMeta) return undefined;
+    const persisted = await this.readPersistedMeta();
+    const meta = persisted.clientInfoMeta ?? this.clientInfoMeta;
+    if (persisted.clientInfoMeta) this.clientInfoMeta = persisted.clientInfoMeta;
+    if (persisted.tokenMeta) this.tokenMeta = persisted.tokenMeta;
+    if (!meta) return undefined;
     const clientSecret = await readSpaceSecret(this.vault, this.spaceId, mcpClientSecretName(this.connectorId));
-    return clientSecret ? { ...this.clientInfoMeta, client_secret: clientSecret } : { ...this.clientInfoMeta };
+    return clientSecret ? { ...meta, client_secret: clientSecret } : { ...meta };
   }
 
   async saveClientInformation(info: OAuthClientInformationMixed): Promise<void> {
     const { client_secret, ...rest } = info as OAuthClientInformationMixed & { client_secret?: string };
+    const persisted = await this.readPersistedMeta();
     this.clientInfoMeta = rest;
+    const nextMeta: PersistedMcpOAuthMeta = { ...persisted, clientInfoMeta: rest };
+    upsertSpaceSecret(this.vault, this.spaceId, mcpOAuthMetaSecretName(this.connectorId), JSON.stringify(nextMeta), "generic", this.onVaultChange);
     if (typeof client_secret === "string" && client_secret.length > 0) {
       upsertSpaceSecret(this.vault, this.spaceId, mcpClientSecretName(this.connectorId), client_secret, "api_key", this.onVaultChange);
     }
@@ -158,24 +185,31 @@ export class SpaceVaultOAuthClientProvider implements OAuthClientProvider {
   async tokens(): Promise<OAuthTokens | undefined> {
     const accessToken = await readSpaceSecret(this.vault, this.spaceId, mcpAccessSecretName(this.connectorId));
     if (!accessToken) return undefined;
+    const persisted = await this.readPersistedMeta();
+    if (persisted.tokenMeta) this.tokenMeta = persisted.tokenMeta;
+    if (persisted.clientInfoMeta) this.clientInfoMeta = persisted.clientInfoMeta;
+    const tokenMeta = persisted.tokenMeta ?? this.tokenMeta;
     const refreshToken = await readSpaceSecret(this.vault, this.spaceId, mcpRefreshSecretName(this.connectorId));
     return {
       access_token: accessToken,
-      token_type: this.tokenMeta.token_type,
+      token_type: tokenMeta.token_type || "Bearer",
       ...(refreshToken ? { refresh_token: refreshToken } : {}),
-      ...(this.tokenMeta.expires_in !== undefined ? { expires_in: this.tokenMeta.expires_in } : {}),
-      ...(this.tokenMeta.scope ? { scope: this.tokenMeta.scope } : {}),
-      ...(this.tokenMeta.issuer ? { issuer: this.tokenMeta.issuer } : {}),
+      ...(tokenMeta.expires_in !== undefined ? { expires_in: tokenMeta.expires_in } : {}),
+      ...(tokenMeta.scope ? { scope: tokenMeta.scope } : {}),
+      ...(tokenMeta.issuer ? { issuer: tokenMeta.issuer } : {}),
     };
   }
 
   async saveTokens(tokens: OAuthTokens): Promise<void> {
+    const persisted = await this.readPersistedMeta();
     this.tokenMeta = {
       token_type: tokens.token_type || "Bearer",
       expires_in: tokens.expires_in,
       scope: tokens.scope,
       issuer: tokens.issuer,
     };
+    const nextMeta: PersistedMcpOAuthMeta = { ...persisted, tokenMeta: this.tokenMeta };
+    upsertSpaceSecret(this.vault, this.spaceId, mcpOAuthMetaSecretName(this.connectorId), JSON.stringify(nextMeta), "generic", this.onVaultChange);
     upsertSpaceSecret(this.vault, this.spaceId, mcpAccessSecretName(this.connectorId), tokens.access_token, "token", this.onVaultChange);
     if (tokens.refresh_token) {
       upsertSpaceSecret(this.vault, this.spaceId, mcpRefreshSecretName(this.connectorId), tokens.refresh_token, "token", this.onVaultChange);
@@ -204,14 +238,28 @@ export class SpaceVaultOAuthClientProvider implements OAuthClientProvider {
   }
 
   invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier" | "discovery"): void {
-    if (scope === "all" || scope === "tokens") {
+    if (scope === "all") {
+      this.tokenMeta = { token_type: "Bearer" };
+      this.clientInfoMeta = undefined;
+      revokeMcpOAuthSpaceSecrets(this.vault, this.connectorId, this.spaceId, this.onVaultChange);
+    } else if (scope === "tokens") {
       this.tokenMeta = { token_type: "Bearer" };
       revokeSpaceSecretIfExists(this.vault, this.spaceId, mcpAccessSecretName(this.connectorId), this.onVaultChange);
       revokeSpaceSecretIfExists(this.vault, this.spaceId, mcpRefreshSecretName(this.connectorId), this.onVaultChange);
-    }
-    if (scope === "all" || scope === "client") {
+      if (this.clientInfoMeta) {
+        upsertSpaceSecret(this.vault, this.spaceId, mcpOAuthMetaSecretName(this.connectorId), JSON.stringify({ clientInfoMeta: this.clientInfoMeta }), "generic", this.onVaultChange);
+      } else {
+        revokeSpaceSecretIfExists(this.vault, this.spaceId, mcpOAuthMetaSecretName(this.connectorId), this.onVaultChange);
+      }
+    } else if (scope === "client") {
       this.clientInfoMeta = undefined;
       revokeSpaceSecretIfExists(this.vault, this.spaceId, mcpClientSecretName(this.connectorId), this.onVaultChange);
+      const hasTokenMeta = Boolean(this.tokenMeta.issuer || this.tokenMeta.scope || this.tokenMeta.expires_in !== undefined);
+      if (hasTokenMeta) {
+        upsertSpaceSecret(this.vault, this.spaceId, mcpOAuthMetaSecretName(this.connectorId), JSON.stringify({ tokenMeta: this.tokenMeta }), "generic", this.onVaultChange);
+      } else {
+        revokeSpaceSecretIfExists(this.vault, this.spaceId, mcpOAuthMetaSecretName(this.connectorId), this.onVaultChange);
+      }
     }
     if (scope === "all" || scope === "verifier") this.cachedCodeVerifier = "";
     if (scope === "all" || scope === "discovery") this.cachedDiscovery = undefined;

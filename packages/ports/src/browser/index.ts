@@ -30,10 +30,11 @@ import {
 import { classifyBrowserAction } from "./risk-gate.ts";
 import {
   assertAllowedNavigationScheme,
-  BLOCKED_BROWSER_SCHEMES,
+  assertNoExternalEgressOnTarget,
   BROWSER_EXTERNAL_SINK_ID,
   BrowserPortError,
   buildUploadWitnessFields,
+  handleBrowserContextRoute,
   MANAGED_BROWSER_PORT_ID,
   mintBrowserEffectCap,
   performBrowserDomMutation,
@@ -177,7 +178,12 @@ export class ManagedBrowserPort {
       isAllowlisted;
     if (isLocalOrNonPublic) {
       const pageNorm = normalizeOriginTuple(initiatingPage.url());
-      if (!isAllowlisted || !pageNorm || pageNorm.origin !== wsNorm.origin) {
+      const hasUntrustedIframeForWss =
+        ws.url().toLowerCase().startsWith("wss:") &&
+        initiatingPage.frames().some(
+          (f) => f !== initiatingPage.mainFrame() && (/^(about:|data:|blob:)/i.test(f.url()) || normalizeOriginTuple(f.url())?.origin !== wsNorm.origin),
+        );
+      if (!isAllowlisted || !pageNorm || pageNorm.origin !== wsNorm.origin || hasUntrustedIframeForWss) {
         if (session.blockedRequests.length < 64) session.blockedRequests.push({ target: `${wsNorm.hostname}:${wsNorm.port}`, reason: "cross_origin_local_ws" });
         void ws.close({ code: 1008, reason: "CrossOriginLocalWebSocketBlocked" });
         return;
@@ -220,10 +226,9 @@ export class ManagedBrowserPort {
         acceptDownloads: false,
       });
       await context.route("**/*", (route) => {
-        try {
-          if (BLOCKED_BROWSER_SCHEMES.has(new URL(route.request().url()).protocol)) return void route.abort("blockedbyclient");
-        } catch { return void route.abort("blockedbyclient"); }
-        return void route.continue();
+        handleBrowserContextRoute({
+          route, localAllowlist, daemonHost: this.opts.getDaemonHost(), daemonPort: this.opts.getDaemonPort(), blockedRequests,
+        });
       });
       const sessionId = `brw_${crypto.randomUUID().slice(0, 12)}`;
       const authorityEpoch = this.opts.kernel.getAuthorityEpoch();
@@ -323,18 +328,26 @@ export class ManagedBrowserPort {
       }
       const expectedTarget = `${navUrl.hostname}:${navPort}`.toLowerCase();
       const blockedBefore = session.blockedRequests.length;
-      const findMatchingBlock = () =>
-        session.blockedRequests.slice(blockedBefore).find((b) => b.target.toLowerCase() === expectedTarget);
+      const findMatchingBlock = (ignoreSubresource: boolean) =>
+        session.blockedRequests.slice(blockedBefore).find((b) =>
+          b.target.toLowerCase() === expectedTarget &&
+          (!ignoreSubresource || (b.reason !== "cross_origin_local_ws" && b.reason !== "cross_origin_local_subresource")));
       let output: string;
       try {
         output = await this.callMcpTool(session, "browser_navigate", { url: body.url });
       } catch (err) {
-        const hit = findMatchingBlock();
-        if (hit) throw new SsrfBlockedError(hit.reason, hit.target);
+        const hit = findMatchingBlock(false);
+        if (hit) {
+          await session.page.waitForLoadState("load", { timeout: 500 }).catch(() => {});
+          throw new SsrfBlockedError(hit.reason, hit.target);
+        }
         throw err;
       }
-      const hit = findMatchingBlock();
-      if (hit) throw new SsrfBlockedError(hit.reason, hit.target);
+      const hit = findMatchingBlock(true);
+      if (hit) {
+        await session.page.waitForLoadState("load", { timeout: 500 }).catch(() => {});
+        throw new SsrfBlockedError(hit.reason, hit.target);
+      }
       this.refreshActivePage(session);
       return { executed: true, risk: "pure_read" as BrowserActionRisk, url: this.redact(session.page.url()), output: output.slice(0, 8000) };
     }
@@ -363,6 +376,9 @@ export class ManagedBrowserPort {
       return { executed: true, risk: "pure_read" as BrowserActionRisk, output };
     }
 
+    if (body.action === "press_key" && !body.key) {
+      throw new BrowserPortError("MissingKey", "press_key requires key", 400);
+    }
     const hasExplicitTarget = Boolean(body.selector || body.elementLabel || body.ref);
     const targetSpec: TargetLocatorSpec = {
       selector: body.selector,
@@ -375,17 +391,20 @@ export class ManagedBrowserPort {
       action: body.action, targetRole: meta.ariaRole, targetName: meta.accessibleName || body.elementLabel,
       targetType: meta.targetType, targetAutocomplete: meta.targetAutocomplete, targetFieldName: meta.targetFieldName,
       formAction: meta.formAction, formMethod: meta.formMethod, pageOrigin: meta.pageOrigin,
-      isFormSubmit: meta.isFormSubmit, inForm: meta.inForm, key: body.key, submit: body.submit,
+      isFormSubmit: meta.isFormSubmit, inForm: meta.inForm, key: body.key, text: body.text, submit: body.submit,
     });
 
     if (verdict.risk === "irreversible") {
       if (capCeiling && !capCeiling.allowExternalEgress) throw new BrowserPortError("CapCeilingDenied", "External browser action denied by capCeiling.allowExternalEgress", 403);
       return this.stageIrreversibleAction(session, spaceId, compartmentId, body, targetSpec, verdict.reason, mountedFolders);
     }
+    if (capCeiling && !capCeiling.allowExternalEgress) {
+      assertNoExternalEgressOnTarget({ pageUrl: session.page.url(), targetHref: meta.targetHref, localAllowlist: session.localAllowlist });
+    }
 
     await performBrowserDomMutation({
       page: session.page, vault: this.opts.vault, spaceId, action: body.action, targetSpec,
-      text: body.text, secretRef: body.secretRef, key: body.key, values: body.values, paths: body.paths, submit: body.submit,
+      text: body.text, secretRef: body.secretRef, key: body.key, values: body.values, submit: body.submit,
     });
     return { executed: true, risk: verdict.risk, reason: verdict.reason };
   }
@@ -530,7 +549,9 @@ export class ManagedBrowserPort {
         page: session.page, vault: this.opts.vault, spaceId, action: payload.action, targetSpec: payload.targetSpec,
         text: payload.text ?? undefined, submit: payload.submit ?? undefined,
         key: payload.key ?? undefined, values: payload.values ?? undefined,
-        paths: validatedUploads.length > 0 ? validatedUploads.map((u) => u.canonicalPath) : (payload.paths ?? undefined),
+        uploadFiles: validatedUploads.length > 0
+          ? validatedUploads.map((u) => ({ name: path.basename(u.mountRelativePath), mimeType: "application/octet-stream", buffer: u.bytes }))
+          : undefined,
         secretRef: payload.secretRef ?? undefined,
       });
       return { ok: true, witness: { witnessSha256: liveWitness.domWitnessSha256, statusCode: 200 } };

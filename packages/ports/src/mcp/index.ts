@@ -342,6 +342,16 @@ export class McpConnectorManager {
     return matching.length;
   }
 
+  invalidateCredentialsForSpace(connectorId: string, spaceId: string): void {
+    const key = instanceKey(connectorId, spaceId);
+    const provider = this.oauthProviders.get(key);
+    if (provider) {
+      provider.invalidateCredentials("all");
+      this.oauthProviders.delete(key);
+    }
+    revokeMcpOAuthSpaceSecrets(this.opts.vault, connectorId, spaceId, this.opts.onVaultChange);
+  }
+
   invalidateCredentialsForConnector(connectorId: string, spaceIds: readonly string[]): void {
     const seenSpaces = new Set<string>(spaceIds);
     for (const [k, provider] of [...this.oauthProviders.entries()]) {

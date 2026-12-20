@@ -24,6 +24,7 @@ export interface BrowserRiskInput {
   inForm?: boolean;
   downloadFilename?: string;
   key?: string;
+  text?: string;
   submit?: boolean;
 }
 
@@ -47,10 +48,13 @@ export function classifyBrowserAction(input: BrowserRiskInput): { risk: BrowserA
     } catch { /* ignore malformed formAction */ }
   }
   const keyLow = (input.key ?? "").toLowerCase();
-  const isEnterKey = keyLow === "enter" || keyLow === "numpadenter";
-  const isSpaceKey = keyLow === " " || keyLow === "space" || keyLow === "spacebar";
+  const rawTail = keyLow.includes("+") ? keyLow.slice(keyLow.lastIndexOf("+") + 1) : keyLow;
+  const baseKey = rawTail === " " ? " " : rawTail.trim();
+  const isEnterKey = baseKey === "enter" || baseKey === "numpadenter";
+  const isSpaceKey = baseKey === " " || baseKey === "space" || baseKey === "spacebar";
   const isActivatableControl = roleLow === "button" || roleLow === "link" || typeLow === "submit" || typeLow === "button" || input.isFormSubmit === true;
-  const implicitFormSubmit = input.action === "press_key" && isEnterKey && (input.isFormSubmit === true || input.inForm === true);
+  const typeHasNewline = input.action === "type" && /[\r\n]/.test(input.text ?? "") && roleLow !== "textarea" && (input.inForm === true || input.isFormSubmit === true);
+  const implicitFormSubmit = (input.action === "press_key" && isEnterKey && (input.isFormSubmit === true || input.inForm === true)) || typeHasNewline;
   const keyActivatesControl = input.action === "press_key" && (isEnterKey || isSpaceKey) && isActivatableControl;
   if (input.action === "click" || input.submit === true || implicitFormSubmit || keyActivatesControl) {
     if (typeLow === "submit" || input.isFormSubmit || input.submit === true || implicitFormSubmit) {

@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import http from "node:http";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
-import { resolveAndValidateHost, SsrfBlockedError, type SsrfPolicyOptions } from "./ssrf-dispatcher.ts";
+import { peekAllowlistedConnectTunnel, resolveAndValidateHost, SsrfBlockedError, type SsrfPolicyOptions } from "./ssrf-dispatcher.ts";
 
 export interface LocalPinningProxyOptions extends SsrfPolicyOptions {
   onBlocked?: (ev: { target: string; reason: string }) => void;
@@ -151,12 +151,28 @@ export class LocalPinningProxy {
       this.policy.onBlocked?.({ target: rawTarget, reason: err instanceof SsrfBlockedError ? err.reason : "resolve_failed" });
       return writeRawHttpError(clientSocket, 403, "Forbidden");
     }
+    let initialPayload = head;
+    let establishedSent = false;
+    if (validated.isAllowlistedLocal) {
+      if (this.closed || clientSocket.destroyed) return;
+      clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      establishedSent = true;
+      const peek = await peekAllowlistedConnectTunnel({ clientSocket, head, hostname, port, allowlist: this.policy.localAllowlist });
+      if (!peek.allowed) {
+        this.policy.onBlocked?.({ target: rawTarget, reason: peek.reason });
+        writeRawHttpError(clientSocket, 403, "Forbidden");
+        clientSocket.once("finish", () => clientSocket.destroy());
+        return;
+      }
+      initialPayload = peek.buffered;
+    }
     const upstream = net.connect({ host: validated.pinnedIp, port, family: validated.family }, () => {
       if (this.closed || clientSocket.destroyed) { upstream.destroy(); return; }
-      clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      if (head.byteLength > 0) upstream.write(head);
+      if (!establishedSent) clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (initialPayload.byteLength > 0) upstream.write(initialPayload);
       upstream.pipe(clientSocket);
       clientSocket.pipe(upstream);
+      if (establishedSent) clientSocket.resume();
     });
     this.trackSocket(upstream);
     upstream.on("error", () => { if (!clientSocket.destroyed) clientSocket.destroy(); });

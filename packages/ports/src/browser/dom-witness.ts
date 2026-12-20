@@ -50,6 +50,7 @@ export interface InspectedTargetMeta {
   formMethod: string;
   isFormSubmit: boolean;
   inForm: boolean;
+  targetHref: string;
 }
 
 export function resolveTargetLocator(page: Page, spec: TargetLocatorSpec): Locator {
@@ -100,6 +101,7 @@ export async function inspectTargetMetadata(page: Page, spec: TargetLocatorSpec)
       formMethod: "none",
       isFormSubmit: false,
       inForm: false,
+      targetHref: "",
     };
   }
 
@@ -130,6 +132,8 @@ export async function inspectTargetMetadata(page: Page, spec: TargetLocatorSpec)
       (tag === "button" && (!typeAttr || typeAttr === "submit") && inForm) ||
       (tag === "input" && typeAttr === "submit") ||
       Boolean(inForm && el.hasAttribute("data-submit"));
+    const anchorEl = el.closest("a[href]") as HTMLAnchorElement | null;
+    const targetHref = anchorEl ? anchorEl.href : "";
     const locatorSignature = [tag, role, stableId ? `#${stableId}` : "", nameAttr ? `[name=${nameAttr}]` : ""].filter(Boolean).join("|");
     return {
       ariaRole: role,
@@ -142,6 +146,7 @@ export async function inspectTargetMetadata(page: Page, spec: TargetLocatorSpec)
       formMethod,
       isFormSubmit,
       inForm,
+      targetHref,
     };
   });
   return { canonicalUrl, pageOrigin: pageUrl.origin, ...raw };
@@ -226,22 +231,33 @@ export async function extractLiveDomWitness(
       }
     }
 
-    // Click-center elementFromPoint top-hit & visibility anti-clickjacking signature
+    // Click-center elementFromPoint top-hit & effective ancestor visibility anti-clickjacking signature
     const topHit = document.elementFromPoint(coords.cx, coords.cy);
     const style = window.getComputedStyle(el);
+    let effectiveOpacity = 1;
+    let selfNoPointer = false;
+    for (let cur: Element | null = el; cur; ) {
+      const cs = window.getComputedStyle(cur);
+      effectiveOpacity *= Number.parseFloat(cs.opacity || "1");
+      if (cur === el && cs.pointerEvents === "none") selfNoPointer = true;
+      if (cur.parentElement) cur = cur.parentElement;
+      else {
+        const root = cur.getRootNode?.();
+        cur = root && "host" in root && (root as ShadowRoot).host instanceof Element ? (root as ShadowRoot).host : null;
+      }
+    }
     const topLabel = topHit?.closest?.("label") as HTMLLabelElement | null;
     const isAssociatedLabel = Boolean(
       topLabel && (topLabel.control === el || (el.id && topLabel.htmlFor === el.id) || topLabel.contains(el)),
     );
     const topIsSelfOrChild = Boolean(topHit && (topHit === el || el.contains(topHit) || isAssociatedLabel));
-    const opacityNum = Number.parseFloat(style.opacity || "1");
     const isOccludedOrInvisible =
       !topIsSelfOrChild ||
-      !Number.isFinite(opacityNum) ||
-      opacityNum < 0.05 ||
+      !Number.isFinite(effectiveOpacity) ||
+      effectiveOpacity < 0.05 ||
       style.visibility === "hidden" ||
       style.visibility === "collapse" ||
-      style.pointerEvents === "none";
+      selfNoPointer;
     const topTag = topHit ? topHit.tagName.toLowerCase() : "none";
     const topRole = topHit ? topHit.getAttribute("role") || "" : "";
     const topText = topHit ? (topHit.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80) : "";
@@ -250,7 +266,7 @@ export async function extractLiveDomWitness(
       `role=${topRole}`,
       `text=${topText}`,
       `vis=${style.visibility}`,
-      `op=${style.opacity}`,
+      `op=${effectiveOpacity}`,
       `pe=${style.pointerEvents}`,
     ].join("|");
 

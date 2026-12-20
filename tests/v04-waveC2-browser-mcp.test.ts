@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -9,15 +10,18 @@ import path from "node:path";
 import test from "node:test";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { fetch as undiciFetch } from "undici";
 import { z } from "zod";
 import { runCli } from "../apps/cli/src/index.ts";
 import { createDaemon, type DaemonHandle } from "../apps/daemon/src/index.ts";
+import { assertNoExternalEgressOnTarget } from "../packages/ports/src/browser/session-helpers.ts";
 import {
   createSsrfSafeFetch,
   isPublicUnicastIp,
   LocalPinningProxy,
   mcpAccessSecretName,
   mcpClientSecretName,
+  mcpOAuthMetaSecretName,
   mcpRefreshSecretName,
   SpaceVaultOAuthClientProvider,
   SsrfBlockedError,
@@ -325,7 +329,7 @@ test("WAVE-C2-2: Zero-IPC @playwright/mcp, native SSE passthrough, Chromium <-lo
       action: "navigate",
       url: `${siteOrigin}/checkout`,
     });
-    assert.equal(navOk.status, 200);
+    assert.equal(navOk.status, 200, `Expected 200 for navOk, got ${navOk.status}: ${JSON.stringify(navOk.data)}`);
     assert.equal(navOk.data.risk, "pure_read");
 
     const waitSse = await apiJson(daemon, "POST", "/api/spaces/spc_brw/browser/action", {
@@ -1454,5 +1458,441 @@ await server.connect(transport);
     await daemon.close();
     await new Promise<void>((r) => httpMcp.close(() => r()));
     fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("WAVE-C2-6: R2 regressions (C2-R2-B1..B5, QA-C2R2-3 sandboxed iframe WS, C2-R2-NB1 shared-session egress)", async () => {
+  const dataDir = makeTempDir("silan-wavec2-r2-");
+  const mountDir = makeTempDir("silan-wavec2-r2-mount-");
+  const outsideFile = path.join(os.tmpdir(), `silan-r2-outside-${crypto.randomUUID().slice(0, 8)}.txt`);
+  fs.writeFileSync(outsideFile, "HOST_SECRET_HARDLINK_TARGET\n", "utf8");
+
+  let formSubmitCount = 0;
+  let wsServerHits = 0;
+  const wsSeenOrigins: string[] = [];
+
+  // Local site server hosting BOTH HTML page and WebSocket endpoint on the SAME origin (for QA-C2R2-3 sandboxed iframe vs main-frame WS!)
+  const siteServer = http.createServer((req, res) => {
+    if (req.url === "/submit" && req.method === "POST") {
+      formSubmitCount += 1;
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end("<html><body><p>SUBMITTED</p></body></html>");
+      return;
+    }
+    const addr = siteServer.address() as AddressInfo;
+    const wsUrl = `ws://127.0.0.1:${addr.port}/ws`;
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html><body>
+      <form id="r2-form" method="POST" action="/submit">
+        <input id="r2-note" name="note" type="text" />
+        <input id="r2-file" name="doc" type="file" />
+        <button id="r2-submit" type="submit">Confirm Submit</button>
+      </form>
+      <div style="opacity:0"><button id="ancestor-opacity-zero" type="button">Delete Account</button></div>
+      <a id="ext-link" href="https://external.example/docs">Read docs</a>
+      <iframe id="sandboxed-ws-frame" sandbox="allow-scripts" srcdoc="<script>
+        window.__wsResult = 'pending';
+        const ws = new WebSocket('${wsUrl}');
+        ws.onopen = () => { parent.postMessage({ src: 'sandbox-ws', status: 'opened' }, '*'); ws.close(); };
+        ws.onerror = () => { parent.postMessage({ src: 'sandbox-ws', status: 'error' }, '*'); };
+        ws.onclose = (ev) => { parent.postMessage({ src: 'sandbox-ws', status: 'closed', code: ev.code }, '*'); };
+      </script>"></iframe>
+      <script>
+        window.__sandboxWsEvents = [];
+        window.addEventListener('message', (ev) => {
+          if (ev.data && ev.data.src === 'sandbox-ws') window.__sandboxWsEvents.push(ev.data);
+        });
+      </script>
+    </body></html>`);
+  });
+  const siteUpgradeSockets = new Set<net.Socket>();
+  siteServer.on("upgrade", (req, socket) => {
+    const netSock = socket as net.Socket;
+    siteUpgradeSockets.add(netSock);
+    netSock.once("close", () => siteUpgradeSockets.delete(netSock));
+    wsServerHits += 1;
+    wsSeenOrigins.push(String(req.headers.origin ?? ""));
+    const key = req.headers["sec-websocket-key"] ?? "";
+    const accept = crypto.createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+    netSock.write(
+      `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+    );
+    netSock.on("end", () => netSock.end());
+  });
+  await new Promise<void>((r) => siteServer.listen(0, "127.0.0.1", r));
+  const sitePort = (siteServer.address() as AddressInfo).port;
+  const siteOrigin = `http://127.0.0.1:${sitePort}`;
+
+  // Raw TCP listener simulating an allowlisted HTTPS local origin (`https://127.0.0.1:<tlsPort>`) to prove cross-origin subresource fetch is aborted BEFORE CONNECT!
+  let httpsTcpConnections = 0;
+  const fakeHttpsServer = net.createServer((sock) => {
+    httpsTcpConnections += 1;
+    sock.destroy();
+  });
+  await new Promise<void>((r) => fakeHttpsServer.listen(0, "127.0.0.1", r));
+  const fakeHttpsPort = (fakeHttpsServer.address() as AddressInfo).port;
+  const fakeHttpsOrigin = `https://127.0.0.1:${fakeHttpsPort}`;
+
+  // Public-to-loopback 302 redirector & local loopback target for createSsrfSafeFetch C2-R2-B3 check
+  let localRedirectTargetHits = 0;
+  const localRedirectTarget = http.createServer((_req, res) => {
+    localRedirectTargetHits += 1;
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end("LOCAL_INTERNAL_SECRET");
+  });
+  await new Promise<void>((r) => localRedirectTarget.listen(0, "127.0.0.1", r));
+  const localTargetPort = (localRedirectTarget.address() as AddressInfo).port;
+  const localTargetOrigin = `http://127.0.0.1:${localTargetPort}`;
+
+  const publicRedirector = http.createServer((_req, res) => {
+    res.writeHead(302, { location: `${localTargetOrigin}/internal` });
+    res.end();
+  });
+  await new Promise<void>((r) => publicRedirector.listen(0, "127.0.0.1", r));
+  const publicRedirPort = (publicRedirector.address() as AddressInfo).port;
+  const publicRedirOrigin = `http://127.0.0.1:${publicRedirPort}`;
+
+  const daemon = await createDaemon({
+    dataDir,
+    port: 0,
+    authenticator: createTestAuthenticator("spc_r2"),
+  });
+
+  try {
+    assert.equal(
+      (await apiJson(daemon, "POST", "/api/spaces", { id: "spc_r2", name: "R2 Space", mountedFolders: [mountDir] })).status,
+      201,
+    );
+    assert.equal(
+      (await apiJson(daemon, "POST", "/api/spaces", { id: "spc_r2_b", name: "R2 Space B" })).status,
+      201,
+    );
+
+    const VAULT_SECRET = "TopSecretVaultKey_R2_77665544";
+    assert.equal(
+      (await apiJson(daemon, "POST", "/api/secrets", { name: "r2_secret", spaceId: "spc_r2", kind: "api_key", value: VAULT_SECRET })).status,
+      201,
+    );
+
+    const sessRes = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/session", {
+      localAllowlist: [siteOrigin, fakeHttpsOrigin],
+    });
+    assert.equal(sessRes.status, 201);
+    const sid = (sessRes.data.session as { sessionId: string }).sessionId;
+
+    assert.equal(
+      (await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", { sessionId: sid, action: "navigate", url: `${siteOrigin}/` })).status,
+      200,
+    );
+
+    // --- QA-C2R2-3: Sandboxed Origin: null iframe ws:// MUST be blocked (0 server hits), while main-frame ws:// on SAME page succeeds! ---
+    const internalSessions = (daemon.browserPort as unknown as {
+      sessions: Map<string, { page: { evaluate: <T, A = undefined>(fn: ((arg: A) => T | Promise<T>) | string, arg?: A) => Promise<T> } }>;
+    }).sessions;
+    const livePage = internalSessions.get(sid)!.page;
+
+    const sandboxEvents = await livePage.evaluate<Array<{ status: string; code?: number }>>(async () => {
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline) {
+        const evs = (window as unknown as { __sandboxWsEvents: Array<{ status: string; code?: number }> }).__sandboxWsEvents;
+        if (evs.some((e) => e.status === "closed" || e.status === "opened")) return evs;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return (window as unknown as { __sandboxWsEvents: Array<{ status: string; code?: number }> }).__sandboxWsEvents;
+    });
+    assert.ok(sandboxEvents.length > 0, "Expected sandboxed iframe WebSocket to terminate");
+    assert.equal(sandboxEvents.some((e) => e.status === "opened"), false, "Sandboxed Origin: null iframe WebSocket MUST NOT open");
+    assert.equal(wsServerHits, 0, "Sandboxed Origin: null iframe WebSocket must NEVER hit upstream WS server");
+
+    // Legitimate main-frame WebSocket on the SAME page (with sandboxed iframe still present!) MUST succeed!
+    const mainWsStatus = await livePage.evaluate<string, string>(
+      (wsUrl: string) =>
+        new Promise<string>((resolve) => {
+          const ws = new WebSocket(wsUrl);
+          ws.onopen = () => { ws.close(); resolve("opened"); };
+          ws.onerror = () => resolve("error");
+          setTimeout(() => resolve("timeout"), 3000);
+        }),
+      `ws://127.0.0.1:${sitePort}/ws`,
+    );
+    assert.equal(mainWsStatus, "opened", `Main-frame same-origin WebSocket must succeed, got ${mainWsStatus}`);
+    assert.equal(wsServerHits, 1, "Main-frame WebSocket should hit upstream server exactly once");
+    assert.equal(wsSeenOrigins[0], siteOrigin);
+
+    // --- C2-R2-B3: Cross-origin subresource fetch to allowlisted https://127.0.0.1:<port> aborted BEFORE CONNECT! ---
+    const diagBeforeCross = daemon.browserPort.getSessionDiagnostics(sid, "spc_r2")!;
+    const crossHttpsResult = await livePage.evaluate<string, string>(
+      async (url: string) => {
+        try {
+          await fetch(url, { mode: "no-cors" });
+          return "resolved";
+        } catch {
+          return "blocked";
+        }
+      },
+      `${fakeHttpsOrigin}/secret`,
+    );
+    assert.equal(crossHttpsResult, "blocked", "Cross-origin subresource fetch to allowlisted https://127.0.0.1 must be aborted");
+    assert.equal(httpsTcpConnections, 0, "Cross-origin CONNECT must be aborted in context.route before touching upstream");
+    const diagAfterCross = daemon.browserPort.getSessionDiagnostics(sid, "spc_r2")!;
+    assert.ok(diagAfterCross.blockedCount > diagBeforeCross.blockedCount, "Blocked cross-origin local fetch must increment blockedRequests");
+
+    // --- C2-R2-B3: Public-to-loopback 302 redirect in createSsrfSafeFetch rejected with cross_origin_local_redirect ---
+    let fetchHops = 0;
+    const ssrfSafeFetch = createSsrfSafeFetch(
+      {
+        daemonHost: "127.0.0.1",
+        daemonPort: daemon.port,
+        localAllowlist: [localTargetOrigin],
+        dnsLookup: async (host) => {
+          if (host === "evil.example") return [{ address: "93.184.216.34", family: 4 }];
+          return [{ address: "127.0.0.1", family: 4 }];
+        },
+      },
+      {
+        fetchImpl: async (url, init) => {
+          fetchHops += 1;
+          const u = new URL(url.toString());
+          if (u.hostname === "evil.example") {
+            return undiciFetch(`${publicRedirOrigin}${u.pathname}`, { redirect: "manual" });
+          }
+          return undiciFetch(url, init);
+        },
+      },
+    );
+    await assert.rejects(
+      () => ssrfSafeFetch("http://evil.example/start"),
+      (err: unknown) => err instanceof SsrfBlockedError && err.reason === "cross_origin_local_redirect",
+    );
+    assert.equal(fetchHops, 1, "Public-to-loopback redirect must be blocked before hop 1 executes");
+    assert.equal(localRedirectTargetHits, 0, "Allowlisted loopback server must receive 0 hits from public 302 redirect");
+
+    // --- C2-R2-B1: press_key omitted key -> 400, Shift+Enter & Shift+Space -> 202, type with \n -> 202 ---
+    assert.equal(
+      (await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", { sessionId: sid, action: "fill", selector: "#r2-note", text: "focused" })).status,
+      200,
+    );
+    const missingKey = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", { sessionId: sid, action: "press_key" });
+    assert.equal(missingKey.status, 400);
+    assert.equal(missingKey.data.error, "MissingKey");
+    assert.equal(formSubmitCount, 0);
+
+    const shiftEnter = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+      sessionId: sid, action: "press_key", key: "Shift+Enter",
+    });
+    assert.equal(shiftEnter.status, 202, `Expected 202 Prepared for Shift+Enter in form, got ${JSON.stringify(shiftEnter.data)}`);
+    assert.equal(shiftEnter.data.staged, true);
+    daemon.kernel.cancelEffect(String(shiftEnter.data.effectId));
+
+    const shiftSpace = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+      sessionId: sid, action: "press_key", selector: "#r2-submit", key: "Shift+Space",
+    });
+    assert.equal(shiftSpace.status, 202, `Expected 202 Prepared for Shift+Space on submit button, got ${JSON.stringify(shiftSpace.data)}`);
+    assert.equal(shiftSpace.data.staged, true);
+    daemon.kernel.cancelEffect(String(shiftSpace.data.effectId));
+
+    const typeNewline = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+      sessionId: sid, action: "type", selector: "#r2-note", text: "hello\n",
+    });
+    assert.equal(typeNewline.status, 202, `Expected 202 Prepared for type with newline in form, got ${JSON.stringify(typeNewline.data)}`);
+    assert.equal(typeNewline.data.staged, true);
+    daemon.kernel.cancelEffect(String(typeNewline.data.effectId));
+    assert.equal(formSubmitCount, 0, "None of the C2-R2-B1 bypass vectors may submit the form autonomously");
+
+    // --- C2-R2-B5: Ancestor opacity:0 wrapper fails closed 409 DomWitnessTargetOccluded ---
+    const ancestorHidden = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+      sessionId: sid, action: "click", selector: "#ancestor-opacity-zero",
+    });
+    assert.equal(ancestorHidden.status, 409, `Expected 409 DomWitnessTargetOccluded, got ${JSON.stringify(ancestorHidden.data)}`);
+    assert.equal(ancestorHidden.data.error, "DomWitnessTargetOccluded");
+
+    // --- C2-R2-B2: Multi-hardlink (403), FIFO O_NONBLOCK (403), >2MB tail secret & \x00-prefixed/UTF-16LE secret (403), verified FilePayload dispatch ---
+    const hardlinkPath = path.join(mountDir, "hardlinked.txt");
+    fs.linkSync(outsideFile, hardlinkPath);
+    const hardlinkRes = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+      sessionId: sid, action: "file_upload", selector: "#r2-file", paths: [hardlinkPath],
+    });
+    assert.equal(hardlinkRes.status, 403, `Expected 403 PathGuardDenied for multi-hardlink, got ${JSON.stringify(hardlinkRes.data)}`);
+    assert.equal(hardlinkRes.data.error, "PathGuardDenied");
+    assert.match(String(hardlinkRes.data.message), /HardlinkDenied/);
+
+    const fifoPath = path.join(mountDir, "nonblock.fifo");
+    execFileSync("mkfifo", [fifoPath]);
+    const fifoRes = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+      sessionId: sid, action: "file_upload", selector: "#r2-file", paths: [fifoPath],
+    });
+    assert.equal(fifoRes.status, 403, `Expected 403 PathGuardDenied for FIFO without hang, got ${JSON.stringify(fifoRes.data)}`);
+    assert.equal(fifoRes.data.error, "PathGuardDenied");
+
+    const bigSecretFile = path.join(mountDir, "big-tail-secret.txt");
+    fs.writeFileSync(bigSecretFile, `${"A".repeat(2 * 1024 * 1024 + 64)}${VAULT_SECRET}\n`, "utf8");
+    const bigRes = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+      sessionId: sid, action: "file_upload", selector: "#r2-file", paths: [bigSecretFile],
+    });
+    assert.equal(bigRes.status, 403);
+    assert.equal(bigRes.data.error, "OutboundSecretBlocked");
+
+    const nulPrefixFile = path.join(mountDir, "nul-prefix.bin");
+    fs.writeFileSync(nulPrefixFile, Buffer.from(`\0secret=${VAULT_SECRET}`, "utf8"));
+    const nulRes = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+      sessionId: sid, action: "file_upload", selector: "#r2-file", paths: [nulPrefixFile],
+    });
+    assert.equal(nulRes.status, 403);
+    assert.equal(nulRes.data.error, "OutboundSecretBlocked");
+
+    const utf16File = path.join(mountDir, "utf16-secret.bin");
+    fs.writeFileSync(utf16File, Buffer.from(`api_key=${VAULT_SECRET}`, "utf16le"));
+    const utf16Res = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+      sessionId: sid, action: "file_upload", selector: "#r2-file", paths: [utf16File],
+    });
+    assert.equal(utf16Res.status, 403);
+    assert.equal(utf16Res.data.error, "OutboundSecretBlocked");
+
+    const validUploadFile = path.join(mountDir, "clean-report.txt");
+    fs.writeFileSync(validUploadFile, "Quarterly clean summary\n", "utf8");
+    const stageCleanUp = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/action", {
+      sessionId: sid, action: "file_upload", selector: "#r2-file", paths: [validUploadFile],
+    });
+    assert.equal(stageCleanUp.status, 202);
+    const cleanUpEffId = String(stageCleanUp.data.effectId);
+    assert.equal((await apiJson(daemon, "POST", `/api/effects/${cleanUpEffId}/authorize`)).status, 200);
+    const dispCleanUp = await apiJson(daemon, "POST", "/api/spaces/spc_r2/browser/dispatch", { sessionId: sid, effectId: cleanUpEffId });
+    assert.equal(dispCleanUp.status, 200);
+    const attachedName = await livePage.evaluate<string>(() => {
+      const inp = document.querySelector("#r2-file") as HTMLInputElement | null;
+      return inp?.files?.[0]?.name ?? "";
+    });
+    assert.equal(attachedName, "clean-report.txt");
+
+    // --- C2-R2-NB1: Shared-session reversible actions under capCeiling.allowExternalEgress: false ---
+    assert.equal(
+      (await apiJson(daemon, "POST", "/api/bots", {
+        id: "bot_r2_local",
+        name: "Local Only Bot",
+        personaPrompt: "Local helper",
+        capPreset: { allowedRights: ["ReadPlain"], allowFileWrite: false, allowBrowser: true, allowExternalEgress: false, maxSpendUsdPerTurn: 1 },
+      })).status,
+      201,
+    );
+    assert.equal((await apiJson(daemon, "POST", "/api/spaces/spc_r2/bots", { botId: "bot_r2_local" })).status, 201);
+    const extLinkClick = await apiJson(
+      daemon,
+      "POST",
+      "/api/spaces/spc_r2/browser/action",
+      { sessionId: sid, action: "click", selector: "#ext-link", botId: "bot_r2_local" },
+      AGENT_SPACE_A_TOKEN,
+    );
+    assert.equal(extLinkClick.status, 403, `Expected 403 CapCeilingDenied on external <a href> click, got ${JSON.stringify(extLinkClick.data)}`);
+    assert.equal(extLinkClick.data.error, "CapCeilingDenied");
+
+    // Local reversible fill on allowlisted origin still succeeds
+    const localFillOk = await apiJson(
+      daemon,
+      "POST",
+      "/api/spaces/spc_r2/browser/action",
+      { sessionId: sid, action: "fill", selector: "#r2-note", text: "local-ok", botId: "bot_r2_local" },
+      AGENT_SPACE_A_TOKEN,
+    );
+    assert.equal(localFillOk.status, 200);
+
+    // External pageUrl fails closed in assertNoExternalEgressOnTarget
+    assert.throws(
+      () => assertNoExternalEgressOnTarget({ pageUrl: "https://external.example/app", localAllowlist: [siteOrigin] }),
+      (err: unknown) => err instanceof Error && err.message.includes("allowExternalEgress"),
+    );
+
+    // --- C2-R2-B4: SpaceVaultOAuthClientProvider persists issuer & clientInformation across fresh instances + PATCH oauthConfig & removedSpaceIds revoke Vault secrets ---
+    assert.equal(
+      (await apiJson(daemon, "POST", "/api/mcp/connectors", {
+        id: "oauth-persist-r2",
+        label: "OAuth Persist R2",
+        transport: "streamable_http",
+        endpointUrl: "https://mcp.example.com/v1",
+        allowedSpaceIds: ["spc_r2", "spc_r2_b"],
+        trustTier: "third_party",
+        toolPolicy: "confirm_writes",
+        oauthConfig: { clientId: "cid-v1", scopes: ["read"] },
+      })).status,
+      201,
+    );
+
+    const p1A = new SpaceVaultOAuthClientProvider({
+      connectorId: "oauth-persist-r2",
+      spaceId: "spc_r2",
+      vault: daemon.vault,
+      ssrfPolicy: { daemonHost: "127.0.0.1", daemonPort: daemon.port },
+    });
+    await p1A.saveClientInformation({ client_id: "dcr-client-a", client_secret: "dcr-secret-a" });
+    await p1A.saveTokens({
+      access_token: "tok_acc_a_r2",
+      refresh_token: "tok_ref_a_r2",
+      token_type: "Bearer",
+      expires_in: 1800,
+      scope: "read",
+      issuer: "https://issuer-a.example",
+    });
+
+    const p1B = new SpaceVaultOAuthClientProvider({
+      connectorId: "oauth-persist-r2",
+      spaceId: "spc_r2_b",
+      vault: daemon.vault,
+      ssrfPolicy: { daemonHost: "127.0.0.1", daemonPort: daemon.port },
+    });
+    await p1B.saveTokens({
+      access_token: "tok_acc_b_r2",
+      refresh_token: "tok_ref_b_r2",
+      token_type: "Bearer",
+      issuer: "https://issuer-a.example",
+    });
+
+    // Fresh instance (simulating startOAuth forceRefresh / disconnect / daemon restart) MUST hydrate issuer & clientInformation!
+    const p2A = new SpaceVaultOAuthClientProvider({
+      connectorId: "oauth-persist-r2",
+      spaceId: "spc_r2",
+      vault: daemon.vault,
+      ssrfPolicy: { daemonHost: "127.0.0.1", daemonPort: daemon.port },
+    });
+    const hydratedToks = await p2A.tokens();
+    assert.equal(hydratedToks?.issuer, "https://issuer-a.example", "Fresh provider instance must preserve issuer from Space Vault");
+    assert.equal(hydratedToks?.expires_in, 1800);
+    assert.equal(hydratedToks?.scope, "read");
+    const hydratedClient = await p2A.clientInformation();
+    assert.equal(hydratedClient?.client_id, "dcr-client-a");
+    assert.equal((hydratedClient as { client_secret?: string })?.client_secret, "dcr-secret-a");
+
+    // PATCH removing spc_r2_b from allowedSpaceIds revokes spc_r2_b Vault OAuth entries while preserving spc_r2!
+    assert.equal(
+      (await apiJson(daemon, "PATCH", "/api/mcp/connectors/oauth-persist-r2", { allowedSpaceIds: ["spc_r2"] })).status,
+      200,
+    );
+    const activeB = daemon.vault.listMetadata({ spaceId: "spc_r2_b", includeGlobal: false, includeRevoked: false }).map((s) => s.name);
+    assert.equal(activeB.includes(mcpAccessSecretName("oauth-persist-r2")), false, "Detached space access token must be revoked");
+    assert.equal(activeB.includes(mcpOAuthMetaSecretName("oauth-persist-r2")), false, "Detached space OAuth meta must be revoked");
+    const activeABeforeOAuthPatch = daemon.vault.listMetadata({ spaceId: "spc_r2", includeGlobal: false, includeRevoked: false }).map((s) => s.name);
+    assert.ok(activeABeforeOAuthPatch.includes(mcpAccessSecretName("oauth-persist-r2")), "Still-attached space must retain OAuth tokens");
+
+    // PATCH updating oauthConfig revokes all remaining Vault OAuth credentials & meta!
+    assert.equal(
+      (await apiJson(daemon, "PATCH", "/api/mcp/connectors/oauth-persist-r2", { oauthConfig: { clientId: "cid-v2", scopes: ["read", "write"] } })).status,
+      200,
+    );
+    const activeAAfterOAuthPatch = daemon.vault.listMetadata({ spaceId: "spc_r2", includeGlobal: false, includeRevoked: false }).map((s) => s.name);
+    assert.equal(activeAAfterOAuthPatch.includes(mcpAccessSecretName("oauth-persist-r2")), false);
+    assert.equal(activeAAfterOAuthPatch.includes(mcpRefreshSecretName("oauth-persist-r2")), false);
+    assert.equal(activeAAfterOAuthPatch.includes(mcpClientSecretName("oauth-persist-r2")), false);
+    assert.equal(activeAAfterOAuthPatch.includes(mcpOAuthMetaSecretName("oauth-persist-r2")), false);
+  } finally {
+    await daemon.close();
+    for (const s of siteUpgradeSockets) s.destroy();
+    siteServer.closeAllConnections?.();
+    publicRedirector.closeAllConnections?.();
+    localRedirectTarget.closeAllConnections?.();
+    await new Promise<void>((r) => siteServer.close(() => r()));
+    await new Promise<void>((r) => fakeHttpsServer.close(() => r()));
+    await new Promise<void>((r) => localRedirectTarget.close(() => r()));
+    await new Promise<void>((r) => publicRedirector.close(() => r()));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(mountDir, { recursive: true, force: true });
+    fs.rmSync(outsideFile, { force: true });
   }
 });

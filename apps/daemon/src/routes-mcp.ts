@@ -110,20 +110,25 @@ export function registerMcpRoutes(
     if (!updated) return c.json({ error: "ConnectorNotFound" }, 404);
 
     const endpointChanged = prev.endpointUrl !== updated.endpointUrl;
+    const oauthChanged = JSON.stringify(prev.oauthConfig) !== JSON.stringify(updated.oauthConfig);
     const configChanged =
       prev.command !== updated.command ||
       JSON.stringify(prev.args) !== JSON.stringify(updated.args) ||
       endpointChanged ||
       JSON.stringify(prev.envSecretRefs) !== JSON.stringify(updated.envSecretRefs) ||
-      JSON.stringify(prev.oauthConfig) !== JSON.stringify(updated.oauthConfig);
+      oauthChanged;
+    const removedSpaceIds = prev.allowedSpaceIds.filter((sid) => !updated.allowedSpaceIds.includes(sid));
 
-    if (endpointChanged) {
+    if (endpointChanged || oauthChanged) {
       deps.mcpManager.invalidateCredentialsForConnector(id, [...new Set([...prev.allowedSpaceIds, ...updated.allowedSpaceIds])]);
+    } else if (removedSpaceIds.length > 0) {
+      for (const sid of removedSpaceIds) {
+        deps.mcpManager.invalidateCredentialsForSpace(id, sid);
+      }
     }
     if (updated.lifecycleState !== "active" || configChanged) {
       await deps.mcpManager.disconnectAllForConnector(id);
     } else {
-      const removedSpaceIds = prev.allowedSpaceIds.filter((sid) => !updated.allowedSpaceIds.includes(sid));
       for (const sid of removedSpaceIds) {
         await deps.mcpManager.disconnect(id, sid);
       }
