@@ -1,5 +1,7 @@
 import { Folder, Plus, SidebarSimple } from "@/ui/icons";
 import { PromptBar } from "@/components/PromptBar";
+import type { ResolvedThinkingCapability } from "@/lib/thinkingCatalog";
+import type { ThinkingEffort } from "@/lib/v04Contracts";
 import { SilanLogo, type SilanMotionState } from "@/ui/SilanLogo";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
 import type {
@@ -8,6 +10,7 @@ import type {
   Persona,
   SpaceItem,
   SpaceNote,
+  VaultKeyRecord,
 } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
@@ -32,6 +35,12 @@ export function HeroStage({
   dismissOverlaySignal,
   draftRestore = null,
   onClearDraftRestore,
+  thinkingCapability = null,
+  thinkingEffort,
+  onChangeThinkingEffort,
+  onStopGeneration,
+  vaultKeys,
+  onRefreshVault,
   heroOverlayOpen,
   onSelectPersona,
   onSelectSpace,
@@ -56,6 +65,12 @@ export function HeroStage({
   dismissOverlaySignal?: number;
   draftRestore?: { text: string; chips: AttachedChip[]; nonce: number } | null;
   onClearDraftRestore?: () => void;
+  thinkingCapability?: ResolvedThinkingCapability | null;
+  thinkingEffort?: ThinkingEffort;
+  onChangeThinkingEffort?: (effort: ThinkingEffort | undefined) => void;
+  onStopGeneration?: () => void;
+  vaultKeys?: VaultKeyRecord[];
+  onRefreshVault?: () => Promise<boolean>;
   heroOverlayOpen: boolean;
   onSelectPersona: (persona: Persona) => void;
   onSelectSpace: (spaceId: string | null) => void;
@@ -65,7 +80,7 @@ export function HeroStage({
   onOpenWorkbench: () => void;
   onOverlayChange: (open: boolean) => void;
   onNotify: (msg: string) => void;
-  onSubmitPrompt: (payload: { text: string; chips: AttachedChip[] }) => Promise<boolean> | boolean | void;
+  onSubmitPrompt: (payload: { text: string; chips: AttachedChip[]; thinkingEffort?: ThinkingEffort }) => Promise<boolean> | boolean | void;
 }) {
   const heading = persona.isRole
     ? `与 ${persona.name} 开始对话`
@@ -116,6 +131,12 @@ export function HeroStage({
             dismissOverlaySignal={dismissOverlaySignal}
             draftRestore={draftRestore}
             onClearDraftRestore={onClearDraftRestore}
+            thinkingCapability={thinkingCapability}
+            thinkingEffort={thinkingEffort}
+            onChangeThinkingEffort={onChangeThinkingEffort}
+            onStopGeneration={onStopGeneration}
+            vaultKeys={vaultKeys}
+            onRefreshVault={onRefreshVault}
             onSelectPersona={onSelectPersona}
             onSelectSpace={onSelectSpace}
             onOpenDocuments={onOpenDocuments}

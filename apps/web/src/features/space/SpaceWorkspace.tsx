@@ -7,13 +7,15 @@ import { PromptBar } from "@/components/PromptBar";
 import { pickVisibleTrayEffect, TuckedTray } from "@/components/TuckedTray";
 import { SpaceHomeView, type FolderWorkbenchTab } from "@/features/space/SpaceHomeView";
 import { SpaceNoteView } from "@/features/space/SpaceNoteView";
+import type { ResolvedThinkingCapability } from "@/lib/thinkingCatalog";
+import type { ThinkingEffort } from "@/lib/v04Contracts";
 import { useUiStore } from "@/stores/useUiStore";
 import { OverlaySheet } from "@/ui/OverlaySheet";
 import {
   MAIN_BRAIN_PERSONA,
   type ActionOutcome, type AttachedChip, type BotRecord, type ConversationTurn,
   type NoteBlock, type Persona, type SessionThreadSummary, type SpaceCommitment,
-  type SpaceItem, type SpaceNote, type TurnSaveMeta, type WorkbenchTarget,
+  type SpaceItem, type SpaceNote, type TurnSaveMeta, type VaultKeyRecord, type WorkbenchTarget,
 } from "@/types/domain";
 
 const EMPTY_SPACE_BOTS: DaemonSpaceBot[] = [];
@@ -116,6 +118,16 @@ export type SpaceWorkspaceProps = {
   streamScrollRef: RefObject<HTMLDivElement | null>;
   effects: DaemonEffectSummary[];
   rulingJump?: { id: string; nonce: number } | null;
+  thinkingCapability?: ResolvedThinkingCapability | null;
+  thinkingEffort?: ThinkingEffort;
+  onChangeThinkingEffort?: (effort: ThinkingEffort | undefined) => void;
+  onStopGeneration?: () => void;
+  onRetryTurn?: (turnId: string) => void;
+  selectionQuote?: string | null;
+  onClearSelectionQuote?: () => void;
+  onQuoteSelection?: (quote: string) => void;
+  vaultKeys?: VaultKeyRecord[];
+  onRefreshVault?: () => Promise<boolean>;
   onClearDraftRestore?: () => void;
   onSelectPersona: (persona: Persona) => void;
   onSelectSpace: (spaceId: string | null) => void;
@@ -129,7 +141,7 @@ export type SpaceWorkspaceProps = {
   onUpdateNoteBlocks: (spaceId: string, noteId: string, blocks: NoteBlock[], expectedBaseRevision?: number) => Promise<ActionOutcome<{ revision: number }>>;
   onDeleteNote?: (spaceId: string, noteId: string) => Promise<ActionOutcome>;
   onDecideEffect?: (effectId: string, action: "authorize" | "cancel") => Promise<ActionOutcome>;
-  onSubmitPrompt: (payload: { text: string; chips: AttachedChip[] }) => Promise<boolean> | boolean | void;
+  onSubmitPrompt: (payload: { text: string; chips: AttachedChip[]; thinkingEffort?: ThinkingEffort }) => Promise<boolean> | boolean | void;
   onSaveTurnToNote: (turn: Extract<ConversationTurn, { role: "agent" }>) => Promise<boolean>;
   onRecordRuling: (chosen: string, flipCondition: string, meta?: TurnSaveMeta) => Promise<boolean>;
   onRecordMemory: (quote: string, meta?: TurnSaveMeta) => Promise<boolean>;
@@ -268,6 +280,8 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
           onRecordMemory={p.onRecordMemory}
           onInspectCitations={handleInspectCitations}
           onOpenSettings={p.onOpenSettings}
+          onRetryTurn={p.onRetryTurn}
+          onQuoteSelection={p.onQuoteSelection}
           onNotify={p.onNotify}
         />
         <div className="composer-dock bg-page">
@@ -275,6 +289,8 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
             <TuckedTray
               pendingEffect={pendingEffect}
               persona={p.persona}
+              selectionQuote={p.selectionQuote}
+              onClearSelectionQuote={p.onClearSelectionQuote}
               onDecideEffect={p.onDecideEffect}
               onSnoozeEffect={handleSnoozeEffect}
               onResetPersona={handleResetPersona}
@@ -293,6 +309,12 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
               dismissOverlaySignal={p.dismissOverlaySignal}
               draftRestore={p.draftRestore}
               onClearDraftRestore={p.onClearDraftRestore}
+              thinkingCapability={p.thinkingCapability}
+              thinkingEffort={p.thinkingEffort}
+              onChangeThinkingEffort={p.onChangeThinkingEffort}
+              onStopGeneration={p.onStopGeneration}
+              vaultKeys={p.vaultKeys}
+              onRefreshVault={p.onRefreshVault}
               onSelectPersona={p.onSelectPersona}
               onSelectSpace={p.onSelectSpace}
               onOpenDocuments={handleOpenNotesTab}
@@ -323,6 +345,14 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
       dismissOverlaySignal={p.dismissOverlaySignal}
       draftRestore={p.draftRestore}
       onClearDraftRestore={p.onClearDraftRestore}
+      thinkingCapability={p.thinkingCapability}
+      thinkingEffort={p.thinkingEffort}
+      onChangeThinkingEffort={p.onChangeThinkingEffort}
+      onStopGeneration={p.onStopGeneration}
+      selectionQuote={p.selectionQuote}
+      onClearSelectionQuote={p.onClearSelectionQuote}
+      vaultKeys={p.vaultKeys}
+      onRefreshVault={p.onRefreshVault}
       onSelectPersona={p.onSelectPersona}
       onSelectSpace={p.onSelectSpace}
       onOpenWorkbenchTab={handleOpenTab}

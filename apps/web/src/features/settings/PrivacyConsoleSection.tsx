@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
-import { DownloadSimple, Plus, ShieldWarning } from "@/ui/icons";
+import { DownloadSimple, ShieldWarning } from "@/ui/icons";
 import { silanClient } from "@/api/silanClient";
 import type { PrivacyAuditResponse, SpendSummaryResponse } from "@/api/silanTypes";
+import { EmergencyScrubModal } from "@/features/settings/EmergencyScrubModal";
 import { findScopedVaultSecret, PrivacyNestedModals, type PrivacyNestedAction } from "@/features/settings/PrivacyModals";
+import { TrustCellsPanel } from "@/features/settings/TrustCellsPanel";
 import { redactAllSecrets } from "@/lib/promptHelpers";
 import type { ActionOutcome, PairedDeviceRecord, SpaceItem, VaultKeyRecord } from "@/types/domain";
 import { Button } from "@/ui/Button";
@@ -21,13 +23,14 @@ function looksLikeSecretInName(name: string): boolean {
 }
 
 /**
- * Floating Settings Tab 3 (`隐私与权限`):
- * Single-column 1px hairline rows with full Phase 1 security parity.
+ * Floating Settings Tab 4 (`隐私与权限`):
+ * Trust Cells, Secret Vault, Emergency Scrub, Daily Spend Cap, Audit Export & Current Session.
  */
 export function PrivacyConsoleSection({
   daemonReady,
   spaces,
-  pairedDevices,
+  activeSpaceId,
+  pairedDevices: _pairedDevices,
   vaultKeys,
   audit,
   spendSummary,
@@ -38,7 +41,8 @@ export function PrivacyConsoleSection({
 }: {
   daemonReady: boolean;
   spaces: SpaceItem[];
-  pairedDevices: PairedDeviceRecord[];
+  activeSpaceId?: string | null;
+  pairedDevices?: PairedDeviceRecord[];
   vaultKeys: VaultKeyRecord[];
   audit: PrivacyAuditResponse | null;
   spendSummary: SpendSummaryResponse | null;
@@ -48,6 +52,7 @@ export function PrivacyConsoleSection({
   onNotify: (msg: string) => void;
 }) {
   const [nested, setNested] = useState<PrivacyNestedAction>(null);
+  const [scrubOpen, setScrubOpen] = useState(false);
   const [vaultAddOpen, setVaultAddOpen] = useState(false);
   const [vaultName, setVaultName] = useState("");
   const [vaultScope, setVaultScope] = useState("");
@@ -133,34 +138,11 @@ export function PrivacyConsoleSection({
         </div>
       )}
 
-      {/* 1. Paired Devices */}
-      <div className="flex items-center justify-between pt-2 pb-1.5 text-meta font-medium text-ink-4">
-        <span>已配对设备</span>
-        <Button variant="secondary" size="sm" disabled={!daemonReady} onClick={() => setNested({ kind: "pair-ime" })}>
-          <Plus size={12.5} />
-          <span>配对 Silan 输入法</span>
-        </Button>
-      </div>
-      <div className="divide-y divide-line-soft">
-        {pairedDevices.length === 0 ? (
-          <div className="py-3 text-meta text-ink-3">暂无外部配对设备，可点击右上角生成 60 秒一次性配对链接。</div>
-        ) : (
-          pairedDevices.map((dev) => (
-            <div key={dev.id} className="flex items-center justify-between gap-3 py-3">
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-base text-ink">{dev.name}</div>
-                <div className="mt-0.5 text-meta text-ink-3">{dev.scope} · {dev.active}</div>
-              </div>
-              <Button variant="ghost" size="sm" disabled={!daemonReady} onClick={() => setNested({ kind: "revoke-device", device: dev })} className="text-red">
-                停用
-              </Button>
-            </div>
-          ))
-        )}
-      </div>
+      {/* 1. Trust Amortization Rules */}
+      <TrustCellsPanel daemonReady={daemonReady} spaces={spaces} activeSpaceId={activeSpaceId} onNotify={onNotify} />
 
       {/* 2. Secret Vault */}
-      <div className="flex items-center justify-between pt-5 pb-1.5 text-meta font-medium text-ink-4">
+      <div className="mt-2 flex items-center justify-between border-t border-line-soft pt-5 pb-1.5 text-meta font-medium text-ink-4">
         <span>密钥库（零明文回显）</span>
         <Button variant="secondary" size="sm" disabled={!daemonReady} onClick={() => setVaultAddOpen((v) => !v)}>
           {vaultAddOpen ? "收起" : "+ 添加密钥"}
@@ -212,8 +194,18 @@ export function PrivacyConsoleSection({
         )}
       </div>
 
-      {/* 3. Daily Spend Cap, Audit Export & Current Session */}
-      <div className="divide-y divide-line-soft border-t border-line-soft">
+      {/* 3. Emergency Scrub, Daily Spend Cap, Audit Export & Current Session */}
+      <div className="mt-2 divide-y divide-line-soft border-t border-line-soft">
+        <div className="flex items-center justify-between gap-3 py-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-base text-ink">应急清理</div>
+            <div className="mt-0.5 text-meta text-ink-3">若曾误将密钥或私密原文粘贴至历史对话，可按指纹批量脱敏本地记录</div>
+          </div>
+          <Button variant="secondary" size="sm" disabled={!daemonReady} onClick={() => setScrubOpen(true)}>
+            打开清理
+          </Button>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
           <div className="min-w-0 flex-1">
             <div className="text-base text-ink">每日花费上限</div>
@@ -266,6 +258,15 @@ export function PrivacyConsoleSection({
           </div>
         )}
       </div>
+
+      <EmergencyScrubModal
+        open={scrubOpen}
+        daemonReady={daemonReady}
+        spaces={spaces}
+        activeSpaceId={activeSpaceId}
+        onClose={() => setScrubOpen(false)}
+        onNotify={onNotify}
+      />
 
       <PrivacyNestedModals
         nested={nested}

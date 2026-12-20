@@ -26,9 +26,9 @@ export type ThinkingEffort = "off" | "minimal" | "low" | "medium" | "high" | "xh
 export interface FetchUpstreamModelsRequest {
   baseUrl: string;
   apiFormat?: ModelApiFormat;
-  secretName?: string | null;
+  secretName?: string;
   apiKey?: string;
-  gatewayId?: string;
+  providerId?: string;
 }
 
 export interface UpstreamModelDescriptor {
@@ -37,12 +37,14 @@ export interface UpstreamModelDescriptor {
   contextWindow?: number;
   maxTokens?: number;
   reasoning?: boolean;
+  thinkingEfforts?: ThinkingEffort[];
   ownedBy?: string;
 }
 
 export interface FetchUpstreamModelsResponse {
   supported: boolean;
   models: UpstreamModelDescriptor[];
+  fetchedAtMs?: number;
   apiFormat?: ModelApiFormat;
   reason?: string;
 }

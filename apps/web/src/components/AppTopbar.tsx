@@ -16,6 +16,7 @@ const VIEW_TITLES: Partial<Record<ActiveAppView, string>> = {
   now: "此刻",
   knowledge: "知识",
   bots: "协作者",
+  playbooks: "流程",
 };
 
 export const AppTopbar = memo(function AppTopbar({

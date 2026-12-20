@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { HardDrive, Keyboard, SlidersHorizontal, X } from "@/ui/icons";
 import { prefersReducedMotion } from "@/hooks/storeDefaults";
@@ -14,12 +14,14 @@ import type { DaemonSectionErrors } from "@/hooks/daemonHydrate";
 import type { ThemeMode } from "@/hooks/useViewportAndShortcuts";
 import { AppearanceFluencySection } from "@/features/settings/AppearanceFluencySection";
 import { BackupDownloadSection } from "@/features/settings/BackupDownloadSection";
+import { ConnectionsDevicesSection } from "@/features/settings/ConnectionsDevicesSection";
 import { ModelRoutingSection } from "@/features/settings/ModelRoutingSection";
 import { PrivacyConsoleSection } from "@/features/settings/PrivacyConsoleSection";
 import { ShortcutsSection } from "@/features/settings/ShortcutsSection";
 import type {
   ActionOutcome,
   AuthSessionInfo,
+  BotRecord,
   DaemonSyncState,
   PairedDeviceRecord,
   SpaceItem,
@@ -30,11 +32,12 @@ import { OverlayModal } from "@/ui/OverlayModal";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
 import { cn } from "@/lib/cn";
 
-export type SettingsTabId = "general" | "models" | "privacy" | "backup" | "shortcuts";
+export type SettingsTabId = "general" | "models" | "connections" | "privacy" | "backup" | "shortcuts";
 
-const NAV_TABS: { id: SettingsTabId; label: string; icon: (active: boolean) => ReactNode }[] = [
+export const SETTINGS_NAV_TABS: { id: SettingsTabId; label: string; icon: (active: boolean) => ReactNode }[] = [
   { id: "general", label: "常规", icon: (a) => <SlidersHorizontal size={15} weight={a ? "duotone" : "regular"} /> },
   { id: "models", label: "模型", icon: (a) => <SilanUiIcon name="model-routing" size={15} active={a} /> },
+  { id: "connections", label: "连接与设备", icon: (a) => <SilanUiIcon name="devices" size={15} active={a} /> },
   { id: "privacy", label: "隐私与权限", icon: (a) => <SilanUiIcon name="privacy" size={15} active={a} /> },
   { id: "backup", label: "数据与备份", icon: (a) => <HardDrive size={15} weight={a ? "duotone" : "regular"} /> },
   { id: "shortcuts", label: "快捷键", icon: (a) => <Keyboard size={15} weight={a ? "duotone" : "regular"} /> },
@@ -42,6 +45,9 @@ const NAV_TABS: { id: SettingsTabId; label: string; icon: (active: boolean) => R
 
 export type SettingsModalProps = {
   open: boolean;
+  initialTab?: SettingsTabId;
+  activeSpaceId?: string | null;
+  bots?: BotRecord[];
   themeMode: ThemeMode;
   onChangeThemeMode: (mode: ThemeMode) => void;
   daemonState: DaemonSyncState;
@@ -67,16 +73,18 @@ export type SettingsModalProps = {
 };
 
 /**
- * 1:1 Floating Settings Modal v3 (`settings-v4.html`):
- * - Centered `min(780px, 100%) x 600px` dialog inside `@base-ui/react` `<OverlayModal>`.
- * - Clean `188px` left rail (`常规 / 模型 / 隐私与权限 / 数据与备份 / 快捷键`) on desktop;
- *   full-width floating sheet with compact pill tabs on mobile.
+ * Floating 6-Tab Settings Modal (`silan-v04-settings-models-devices.html`):
+ * `常规 / 模型 / 连接与设备 / 隐私与权限 / 数据与备份 / 快捷键` inside `<OverlayModal>`.
  */
 export function SettingsModal(p: SettingsModalProps) {
-  const [tab, setTab] = useState<SettingsTabId>("general");
+  const [tab, setTab] = useState<SettingsTabId>(p.initialTab ?? "general");
   const daemonReady = p.daemonState === "ready";
-  const activeMeta = NAV_TABS.find((t) => t.id === tab) ?? NAV_TABS[0];
+  const activeMeta = SETTINGS_NAV_TABS.find((t) => t.id === tab) ?? SETTINGS_NAV_TABS[0];
   const reduced = prefersReducedMotion();
+
+  useEffect(() => {
+    if (p.open && p.initialTab) setTab(p.initialTab);
+  }, [p.initialTab, p.open]);
 
   if (!p.open) return null;
 
@@ -84,7 +92,7 @@ export function SettingsModal(p: SettingsModalProps) {
     <OverlayModal
       open={p.open}
       label="设置"
-      maxWidthClass="max-w-[780px]"
+      maxWidthClass="max-w-[800px]"
       panelClassName="settings-dialog-shell flex flex-col md:flex-row"
       onClose={p.onClose}
     >
@@ -96,7 +104,7 @@ export function SettingsModal(p: SettingsModalProps) {
         </button>
       </div>
       <div role="tablist" aria-label="设置分类" className="flex shrink-0 gap-1.5 overflow-x-auto border-b border-line-soft px-4 pb-2.5 [scrollbar-width:none] md:hidden">
-        {NAV_TABS.map((t) => (
+        {SETTINGS_NAV_TABS.map((t) => (
           <button
             key={t.id}
             role="tab"
@@ -116,7 +124,7 @@ export function SettingsModal(p: SettingsModalProps) {
       {/* Desktop Left Rail (188px, ultra-clean) */}
       <nav aria-label="设置导航" className="hidden w-[188px] shrink-0 flex-col gap-0.5 border-r border-line-soft bg-canvas px-2.5 py-3.5 md:flex">
         <div className="mb-2 px-2.5 text-ui font-medium text-ink">设置</div>
-        {NAV_TABS.map((t) => {
+        {SETTINGS_NAV_TABS.map((t) => {
           const active = tab === t.id;
           return (
             <button
@@ -129,7 +137,7 @@ export function SettingsModal(p: SettingsModalProps) {
                 active ? "bg-hover-2 font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
               )}
             >
-              <span className={active ? "text-ink" : "text-ink-3"}>{t.icon(active)}</span>
+              <span className={active ? "text-accent" : "text-ink-3"}>{t.icon(active)}</span>
               <span>{t.label}</span>
             </button>
           );
@@ -174,7 +182,19 @@ export function SettingsModal(p: SettingsModalProps) {
                   providerOverview={p.providerOverview}
                   vaultKeys={p.vaultKeys}
                   sectionError={p.sectionErrors.modelSettings}
+                  bots={p.bots}
                   onSaveModelSettings={p.onSaveModelSettings}
+                  onRefreshDaemon={p.onRefreshDaemon}
+                  onNotify={p.onNotify}
+                />
+              )}
+
+              {tab === "connections" && (
+                <ConnectionsDevicesSection
+                  daemonReady={daemonReady}
+                  spaces={p.spaces}
+                  activeSpaceId={p.activeSpaceId}
+                  pairedDevices={p.pairedDevices}
                   onRefreshDaemon={p.onRefreshDaemon}
                   onNotify={p.onNotify}
                 />
@@ -184,6 +204,7 @@ export function SettingsModal(p: SettingsModalProps) {
                 <PrivacyConsoleSection
                   daemonReady={daemonReady}
                   spaces={p.spaces}
+                  activeSpaceId={p.activeSpaceId}
                   pairedDevices={p.pairedDevices}
                   vaultKeys={p.vaultKeys}
                   audit={p.privacyAudit}

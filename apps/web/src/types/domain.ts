@@ -1,3 +1,4 @@
+import type { SpaceCapabilities } from "@/lib/v04Contracts";
 import type {
   BotCapPreset,
   BotHarness,
@@ -8,7 +9,7 @@ import type {
   MemoryScope,
 } from "@/api/silanTypes";
 
-export type ActiveAppView = "home" | "space" | "now" | "knowledge" | "bots" | "settings";
+export type ActiveAppView = "home" | "space" | "now" | "knowledge" | "bots" | "playbooks" | "settings";
 
 export type DaemonSyncState =
   | "connecting"
@@ -33,6 +34,7 @@ export type SpaceItem = {
   compartmentId: string;
   lifecycleState: LifecycleState;
   isCode?: boolean;
+  capabilities?: SpaceCapabilities;
   updatedAtMs: number;
 };
 
@@ -87,6 +89,7 @@ export type SpaceNote = {
   summary: string;
   revision: number;
   updatedAt: string;
+  updatedAtMs?: number;
   wordCount: string;
   blocks: NoteBlock[];
   rawBlocks?: DaemonNoteBlock[];

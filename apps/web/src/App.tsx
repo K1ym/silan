@@ -247,6 +247,14 @@ export function App() {
                   dismissOverlaySignal={s.dismissOverlaySignal}
                   draftRestore={s.draftRestore}
                   onClearDraftRestore={s.clearDraftRestore}
+                  thinkingCapability={s.thinkingCapability}
+                  thinkingEffort={s.thinkingEffort}
+                  onChangeThinkingEffort={s.setThinkingEffort}
+                  onStopGeneration={s.stopGeneration}
+                  onRetryTurn={s.retryTurn}
+                  selectionQuote={s.selectionQuote}
+                  onClearSelectionQuote={s.clearSelectionQuote}
+                  onQuoteSelection={s.handleQuoteSelection}
                   heroOverlayOpen={s.heroOverlayOpen}
                   streamScrollRef={streamScrollRef}
                   onSelectPersona={s.setPersona}
@@ -340,6 +348,8 @@ export function App() {
           sectionErrors={s.store.sectionErrors}
           vaultKeys={s.store.vaultKeys}
           pairedDevices={s.store.pairedDevices}
+          autoRuleReceipt={s.store.autoRuleReceipt}
+          onDismissAutoRuleReceipt={s.store.dismissAutoRuleReceipt}
           onCloseCommand={onCloseCommand}
           onCloseAllSpaces={onCloseAllSpaces}
           onOpenSettings={onOpenSettingsModal}

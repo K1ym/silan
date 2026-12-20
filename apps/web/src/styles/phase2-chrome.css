@@ -150,10 +150,15 @@ html[data-perf-mode="smooth"] .silan-stream-caret *::after {
   color: var(--ink-3);
 }
 
-/* ── Floating Settings Modal v3 Dimensions (Zero vh Units) ──────────────── */
+/* ── ViewTransition Pointer Pass-Through (NB-R3-2) ──────────────────────── */
+::view-transition {
+  pointer-events: none;
+}
+
+/* ── Floating Settings Modal v4 (800x620, Zero vh Units) ────────────────── */
 .settings-dialog-shell {
-  width: min(780px, 100%);
-  height: min(600px, calc(100% - 24px));
+  width: min(800px, 100%);
+  height: min(620px, calc(100% - 24px));
   max-height: 100%;
   background: var(--surface);
   border: var(--border-hairline) solid var(--line-strong);
@@ -176,6 +181,7 @@ html[data-perf-mode="smooth"] .silan-stream-caret *::after {
 
 /* ── Sonner Unstyled Toast Surface ──────────────────────────────────────── */
 .silan-toast-item {
+  pointer-events: none;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -186,5 +192,31 @@ html[data-perf-mode="smooth"] .silan-stream-caret *::after {
   color: var(--page);
   font-size: var(--text-ui);
   font-weight: var(--weight-ui);
+  box-shadow: var(--silan-shadow-raised);
+}
+
+/* ── Floating Selection Actions & 8s Auto-Rule Receipt ──────────────────── */
+.silan-selection-bar {
+  position: fixed;
+  z-index: 50;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-row);
+  background: var(--surface);
+  border: var(--border-hairline) solid var(--line-strong);
+  box-shadow: var(--silan-shadow-raised);
+}
+
+.silan-auto-receipt {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 45;
+  width: min(360px, calc(100% - 32px));
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  border: var(--border-hairline) solid var(--line-strong);
   box-shadow: var(--silan-shadow-raised);
 }

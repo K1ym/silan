@@ -8,7 +8,7 @@ import type {
 import type { DaemonSectionErrors } from "@/hooks/daemonHydrate";
 import { ContextSurface } from "@/components/workbench/ContextSurface";
 import { DocumentSurface } from "@/components/workbench/DocumentSurface";
-import { ExecutionSurface } from "@/components/workbench/ExecutionSurface";
+import { ExecutionSurface, type ExecutionSubTab } from "@/components/workbench/ExecutionSurface";
 import type { FolderWorkbenchTab } from "@/features/space/SpaceHomeView";
 import { IconButton } from "@/ui/IconButton";
 import type {
@@ -38,6 +38,7 @@ export type FolderWorkbenchProps = {
   providerOverview: ProviderProbeOverview | null;
   sectionErrors: DaemonSectionErrors;
   highlightedRulingId?: string | null;
+  initialExecutionSubTab?: ExecutionSubTab;
   onSelectTab: (tab: FolderWorkbenchTab) => void;
   onSelectTarget: (target: WorkbenchTarget) => void;
   onCreateNote: (spaceId: string) => Promise<ActionOutcome<SpaceNote>>;
@@ -88,7 +89,7 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
       { id: "commitments", label: "承诺", show: p.commitments.length > 0 || p.deliberations.length > 0 || p.activeTab === "commitments" },
       { id: "agents", label: "协作者", show: p.spaceBots.length > 0 || p.workstreams.length > 0 || p.activeTab === "agents" },
       { id: "context", label: "记忆引用", show: (activeAgentTurn?.citations.length ?? 0) > 0 || p.memories.length > 0 || p.activeTab === "context" },
-      { id: "execution", label: "执行", show: pendingEffectsCount > 0 || Boolean(p.inFlight) || p.activeTab === "execution" },
+      { id: "execution", label: pendingEffectsCount > 0 ? `执行 ${pendingEffectsCount}` : "执行", show: true },
     ];
     const filtered = all.filter((t) => t.show);
     return filtered.length > 0 ? filtered : [{ id: "notes", label: "动态笔记" }, { id: "files", label: "目录文件" }];
@@ -107,6 +108,7 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
         : p.target;
 
   const activeWorkstreams = p.workstreams.filter((w) => w.lifecycleState !== "archived");
+  const workbenchSpaceId = p.documentSpace?.id ?? p.contextSpace?.id ?? null;
 
   const renderLazyCodeFile = useCallback(
     (file: { content: string; fileName: string }) => (
@@ -119,7 +121,8 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
-      <div className="mat-sheet-header flex h-[52px] shrink-0 items-center justify-between gap-2 px-3.5">
+      {/* Unified Single-Tier Workbench Header (h-[52px]): Breadcrumb on artifact stage, compact scrollable tablist otherwise */}
+      <div className="mat-sheet-header flex h-[52px] shrink-0 items-center justify-between gap-2 px-3">
         {isArtifactStage ? (
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <button type="button" onClick={exitArtifactStage} className="inline-flex h-7 shrink-0 items-center gap-1 rounded-control px-1.5 text-meta text-ink-3 transition-colors hover:bg-hover hover:text-ink">
@@ -130,9 +133,27 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
             <span className={cn("min-w-0 truncate text-ui font-medium text-ink", isFileStage && "font-mono text-meta")}>{stageTitle}</span>
           </div>
         ) : (
-          <span className="truncate text-ui font-medium text-ink">
-            {p.documentSpace?.name ?? p.contextSpace?.name ?? "工作面"}
-          </span>
+          <div
+            role="tablist"
+            aria-label="右侧工作面视图"
+            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
+          >
+            {visibleTabs.map((tab) => (
+              <button
+                key={tab.id}
+                role="tab"
+                type="button"
+                aria-selected={p.activeTab === tab.id}
+                onClick={() => p.onSelectTab(tab.id)}
+                className={cn(
+                  "h-7 shrink-0 rounded-control px-2 text-meta transition-colors",
+                  p.activeTab === tab.id ? "bg-hover-2 font-medium text-ink" : "text-ink-3 hover:bg-hover hover:text-ink",
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         )}
         <div className="flex shrink-0 items-center gap-0.5">
           {p.onToggleWide && (
@@ -150,26 +171,6 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
           </IconButton>
         </div>
       </div>
-
-      {!isArtifactStage && (
-        <div role="tablist" aria-label="右侧工作面视图" className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line-soft px-3 py-1.5 [scrollbar-width:none]">
-          {visibleTabs.map((tab) => (
-            <button
-              key={tab.id}
-              role="tab"
-              type="button"
-              aria-selected={p.activeTab === tab.id}
-              onClick={() => p.onSelectTab(tab.id)}
-              className={cn(
-                "h-6.5 shrink-0 rounded-control px-2 text-meta transition-colors",
-                p.activeTab === tab.id ? "bg-hover-2 font-medium text-ink" : "text-ink-3 hover:bg-hover hover:text-ink",
-              )}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      )}
 
       {(p.activeTab === "notes" || p.activeTab === "files") && (
         <DocumentSurface
@@ -227,10 +228,7 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
                         <div
                           key={d.id}
                           data-highlighted={highlighted || undefined}
-                          className={cn(
-                            "py-2.5 transition-colors",
-                            highlighted && "-mx-2 rounded-row bg-accent-tint px-2",
-                          )}
+                          className={cn("py-2.5 transition-colors", highlighted && "-mx-2 rounded-row bg-accent-tint px-2")}
                         >
                           <div className="text-ui font-medium text-ink">{d.chosen}</div>
                           <div className="mt-1 border-l-2 border-line-strong pl-2 text-meta text-ink-3">翻案前提：{d.flipCondition}</div>
@@ -316,6 +314,10 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
           activeTurn={activeAgentTurn}
           effects={effects}
           effectsError={p.sectionErrors.effects}
+          spaceId={workbenchSpaceId}
+          space={p.documentSpace ?? p.contextSpace ?? null}
+          bots={p.bots}
+          initialSubTab={p.initialExecutionSubTab}
           onDecideEffect={p.onDecideEffect}
           onOpenSettings={p.onOpenSettings}
           onNotify={p.onNotify}

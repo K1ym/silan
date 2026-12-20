@@ -3,6 +3,7 @@
  * Split cleanly from `silanClient.ts` to keep every client module well below 600 LOC.
  */
 
+import type { SpaceCapabilities } from "../lib/v04Contracts.ts";
 import { SilanApiError, SilanHttpBase, type DaemonSseEvent } from "./silanTransport.ts";
 import {
   fetchSpaceSnapshot,
@@ -191,6 +192,7 @@ export class SilanCoreClient extends SilanHttpBase {
       description?: string;
       mountedFolders?: string[];
       isCodeSpace?: boolean;
+      capabilities?: SpaceCapabilities | null;
       tags?: string[];
     },
   ) {

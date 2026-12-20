@@ -57,7 +57,7 @@ export function readInitialQuery(): {
   const rawView = params.get("view");
   const rawSpace = params.get("space")?.trim() || null;
   const settingsOpen = rawView === "settings";
-  const validViews: ActiveAppView[] = ["home", "space", "now", "knowledge", "bots"];
+  const validViews: ActiveAppView[] = ["home", "space", "now", "knowledge", "bots", "playbooks"];
   const view: ActiveAppView = settingsOpen
     ? (rawSpace ? "space" : "home")
     : validViews.includes(rawView as ActiveAppView)

@@ -246,16 +246,25 @@ function legacyUnsupportedStatus(err: unknown): number | null {
 }
 
 export async function fetchUpstreamModels(body: FetchUpstreamModelsRequest, requester: JsonRequester = silanClient): Promise<FetchUpstreamModelsResponse> {
+  const payload: FetchUpstreamModelsRequest = {
+    baseUrl: body.baseUrl,
+    ...(body.apiFormat ? { apiFormat: body.apiFormat } : {}),
+    ...(body.apiKey ? { apiKey: body.apiKey } : {}),
+    ...(body.secretName ? { secretName: body.secretName } : {}),
+    ...(body.providerId ? { providerId: body.providerId } : {}),
+  };
   try {
     const res = await requester.request<{
       supported?: boolean;
       models?: UpstreamModelDescriptor[];
+      fetchedAtMs?: number;
       apiFormat?: FetchUpstreamModelsResponse["apiFormat"];
       reason?: string;
-    }>("POST", "/api/settings/model/fetch-models", body);
+    }>("POST", "/api/settings/model/fetch-models", payload);
     return {
       supported: res.supported ?? true,
       models: Array.isArray(res.models) ? res.models : [],
+      ...(typeof res.fetchedAtMs === "number" ? { fetchedAtMs: res.fetchedAtMs } : {}),
       ...(res.apiFormat ? { apiFormat: res.apiFormat } : {}),
       ...(res.reason ? { reason: res.reason } : {}),
     };

@@ -3,6 +3,7 @@
  * and `apps/daemon` (`v0.4.0-web-live-backend`) HTTP / WS envelopes.
  */
 
+import type { SpaceCapabilities } from "../lib/v04Contracts.ts";
 import type {
   CustomGatewayProbeSummary,
   DaemonModelTurnResult,
@@ -87,6 +88,7 @@ export type DaemonSpace = {
   compartmentId: string;
   mountedFolders: string[];
   isCodeSpace: boolean;
+  capabilities?: SpaceCapabilities;
   tags: string[];
   lifecycleState: LifecycleState;
   archivedAtMs: number | null;
