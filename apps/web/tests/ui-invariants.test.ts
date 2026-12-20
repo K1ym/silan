@@ -93,6 +93,15 @@ test("Design System Single-Source Material, Icon, Radius, Type & Overlay Gate ac
 
   const foundationCss = fs.readFileSync(path.join(srcRoot, "styles/foundation.css"), "utf8");
   const uiIconsCss = fs.readFileSync(path.join(srcRoot, "styles/silan-ui-icons.css"), "utf8");
+  for (const ent of fs.readdirSync(path.join(srcRoot, "styles"), { withFileTypes: true })) {
+    if (!ent.isFile() || !ent.name.endsWith(".css") || ent.name === "foundation.css") continue;
+    const css = fs.readFileSync(path.join(srcRoot, "styles", ent.name), "utf8");
+    assert.doesNotMatch(
+      css,
+      /@import\s+["']tailwindcss/,
+      `Secondary stylesheet styles/${ent.name} must NOT re-import tailwindcss (foundation.css is the single Tailwind entry point; secondary @import breaks responsive layers)`,
+    );
+  }
   assert.match(foundationCss, /font-weight:\s*100 900;/, "Outfit variable font must stay unlocked 100..900");
   for (const dial of [
     "--radius-scale:",

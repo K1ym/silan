@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { ConversationStream } from "@/components/ConversationStream";
 import { HeroStage } from "@/components/HeroStage";
 import { PromptBar } from "@/components/PromptBar";
@@ -39,6 +39,7 @@ export function WorkspaceStage({
   isBusy,
   flowerState,
   isDesktop,
+  topbarEl,
   workbenchOpen,
   folderTab,
   workbenchTarget,
@@ -89,6 +90,7 @@ export function WorkspaceStage({
   isBusy: boolean;
   flowerState: SilanMotionState;
   isDesktop: boolean;
+  topbarEl?: ReactNode;
   workbenchOpen: boolean;
   folderTab: FolderWorkbenchTab;
   workbenchTarget: WorkbenchTarget;
@@ -207,6 +209,7 @@ export function WorkspaceStage({
         draftRestore={draftRestore}
         streamScrollRef={streamScrollRef}
         isDesktop={isDesktop}
+        topbarEl={topbarEl}
         workbenchOpen={workbenchOpen}
         workbenchTab={folderTab}
         workbenchTarget={workbenchTarget}

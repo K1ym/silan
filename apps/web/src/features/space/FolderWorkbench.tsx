@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useMemo } from "react";
-import { ArrowLeft, Check, GitBranch, Plus, Robot, X } from "@/ui/icons";
+import { ArrowLeft, ArrowsInSimple, ArrowsOutSimple, Check, GitBranch, Plus, Robot, X } from "@/ui/icons";
 
 const LazyCodeDiffSurface = lazy(() => import("./LazyCodeDiffSurface"));
 import type {
@@ -47,6 +47,8 @@ export type FolderWorkbenchProps = {
   onToggleCommitment?: (id: string) => Promise<ActionOutcome>;
   onDecideEffect?: (effectId: string, action: "authorize" | "cancel") => Promise<ActionOutcome>;
   onOpenSettings: () => void;
+  isWide?: boolean;
+  onToggleWide?: () => void;
   onClose: () => void;
   onNotify: (msg: string) => void;
 };
@@ -116,8 +118,8 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
   );
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-canvas">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line-soft px-3.5">
+    <div className="flex h-full w-full flex-col overflow-hidden">
+      <div className="mat-sheet-header flex h-[52px] shrink-0 items-center justify-between gap-2 px-3.5">
         {isArtifactStage ? (
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <button type="button" onClick={exitArtifactStage} className="inline-flex h-7 shrink-0 items-center gap-1 rounded-control px-1.5 text-meta text-ink-3 transition-colors hover:bg-hover hover:text-ink">
@@ -132,9 +134,21 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
             {p.documentSpace?.name ?? p.contextSpace?.name ?? "工作面"}
           </span>
         )}
-        <IconButton size="xs" aria-label="关闭右侧工作面" title="关闭 (Esc)" onClick={p.onClose}>
-          <X size={14.5} />
-        </IconButton>
+        <div className="flex shrink-0 items-center gap-0.5">
+          {p.onToggleWide && (
+            <IconButton
+              size="xs"
+              aria-label={p.isWide ? "恢复标准工作面宽度" : "加宽右侧工作面"}
+              title={p.isWide ? "恢复标准宽度" : "加宽工作面"}
+              onClick={p.onToggleWide}
+            >
+              {p.isWide ? <ArrowsInSimple size={14} /> : <ArrowsOutSimple size={14} />}
+            </IconButton>
+          )}
+          <IconButton size="xs" aria-label="关闭右侧工作面" title="关闭 (Esc)" onClick={p.onClose}>
+            <X size={14.5} />
+          </IconButton>
+        </div>
       </div>
 
       {!isArtifactStage && (

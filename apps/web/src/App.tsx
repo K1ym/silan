@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
 import { AppOverlays } from "@/components/AppOverlays";
 import { AppTopbar } from "@/components/AppTopbar";
@@ -27,6 +27,14 @@ export function App() {
   const navSheetRef = useRef<HTMLDivElement>(null);
   const workbenchBtnRef = useRef<HTMLButtonElement>(null);
   const globalWbPanelRef = usePanelRef();
+  const [globalWbWide, setGlobalWbWide] = useState(false);
+  const toggleGlobalWbWide = useCallback(() => {
+    setGlobalWbWide((prev) => {
+      const next = !prev;
+      globalWbPanelRef.current?.resize(next ? 560 : 380);
+      return next;
+    });
+  }, [globalWbPanelRef]);
 
   const extraModalOpen = s.allSpacesOpen || s.settingsModalOpen;
   const topModalOpen = extraModalOpen || s.commandOpen;
@@ -146,6 +154,26 @@ export function App() {
     return <AuthGateScreen daemonVersion={s.store.daemonVersion} onLogin={s.store.loginSession} />;
   }
 
+  const topbarEl = (
+    <AppTopbar
+      activeView={s.activeView}
+      isFreshHome={s.isFreshHome}
+      persona={s.persona}
+      activeSpace={s.activeSpace}
+      daemonState={s.store.daemonState}
+      citationCount={latestAgentCitations}
+      navSheetOpen={s.navSheetOpen}
+      workbenchOpen={s.workbenchOpen}
+      mobileMenuBtnRef={mobileMenuBtnRef}
+      workbenchBtnRef={workbenchBtnRef}
+      onOpenMobileMenu={onOpenMobileMenu}
+      onOpenSpaceStudio={onOpenActiveSpaceStudio}
+      onOpenCitations={onOpenCitations}
+      onToggleWorkbench={s.toggleWorkbench}
+      onRetryDaemon={onRetryDaemon}
+    />
+  );
+
   const stageEl = (
     <WorkspaceStage
       store={s.store}
@@ -163,6 +191,7 @@ export function App() {
       isBusy={s.isBusy}
       flowerState={s.flowerMotionState}
       isDesktop={isDesktop}
+      topbarEl={isSpaceOwnedWorkbench ? topbarEl : undefined}
       workbenchOpen={s.workbenchOpen}
       folderTab={s.folderTab}
       workbenchTarget={s.workbenchTarget}
@@ -236,6 +265,8 @@ export function App() {
       onToggleCommitment={s.store.toggleCommitmentDone}
       onDecideEffect={s.store.decideEffect}
       onOpenSettings={onOpenSettingsModal}
+      isWide={globalWbWide}
+      onToggleWide={isDesktop ? toggleGlobalWbWide : undefined}
       onClose={closeWorkbench}
       onNotify={s.setToast}
     />
@@ -264,33 +295,28 @@ export function App() {
       )}
 
       <main className="relative flex min-w-0 flex-1 flex-col bg-page" inert={backgroundInert}>
-        <AppTopbar
-          activeView={s.activeView}
-          isFreshHome={s.isFreshHome}
-          persona={s.persona}
-          activeSpace={s.activeSpace}
-          daemonState={s.store.daemonState}
-          citationCount={latestAgentCitations}
-          navSheetOpen={s.navSheetOpen}
-          workbenchOpen={s.workbenchOpen}
-          mobileMenuBtnRef={mobileMenuBtnRef}
-          workbenchBtnRef={workbenchBtnRef}
-          onOpenMobileMenu={onOpenMobileMenu}
-          onOpenSpaceStudio={onOpenActiveSpaceStudio}
-          onOpenCitations={onOpenCitations}
-          onToggleWorkbench={s.toggleWorkbench}
-          onRetryDaemon={onRetryDaemon}
-        />
-
         <Group orientation="horizontal" className="min-h-0 flex-1 overflow-hidden">
           <Panel id="global-main" minSize="45%" className="flex min-h-0 min-w-0 flex-col">
+            {!isSpaceOwnedWorkbench && topbarEl}
             {stageEl}
           </Panel>
           {!isSpaceOwnedWorkbench && isDesktop && s.workbenchOpen && (
             <>
-              <Separator aria-label="调整右侧工作面宽度" onDoubleClick={() => globalWbPanelRef.current?.resize(372)} className="silan-resize-sep shrink-0" />
-              <Panel id="global-workbench" panelRef={globalWbPanelRef} defaultSize={372} minSize={296} maxSize={560} groupResizeBehavior="preserve-pixel-size" className="flex min-h-0 min-w-0 flex-col border-l border-line-soft">
-                {globalWorkbenchNode}
+              <Separator
+                aria-label="调整右侧工作面宽度"
+                onDoubleClick={() => { setGlobalWbWide(false); globalWbPanelRef.current?.resize(380); }}
+                className="silan-resize-sep shrink-0"
+              />
+              <Panel
+                id="global-workbench"
+                panelRef={globalWbPanelRef}
+                defaultSize={380}
+                minSize={304}
+                maxSize={620}
+                groupResizeBehavior="preserve-pixel-size"
+                className="flex min-h-0 min-w-0 flex-col py-2.5 pr-2.5 pl-0.5"
+              >
+                <div className="mat-sheet flex h-full min-h-0 flex-col overflow-hidden rounded-sheet">{globalWorkbenchNode}</div>
               </Panel>
             </>
           )}

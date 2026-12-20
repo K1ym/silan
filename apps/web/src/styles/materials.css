@@ -100,6 +100,12 @@
     backdrop-filter: blur(calc(10px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
     -webkit-backdrop-filter: blur(calc(10px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
   }
+
+  .mat-sheet-header {
+    background: var(--sheet-header-fill);
+    backdrop-filter: blur(calc(8px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+    -webkit-backdrop-filter: blur(calc(8px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+  }
 }
 
 /* Tablet / Phone GPU budget cap */
@@ -108,6 +114,11 @@
   .mat-glass-rail {
     backdrop-filter: blur(calc(6px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
     -webkit-backdrop-filter: blur(calc(6px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+  }
+
+  .mat-sheet-header {
+    backdrop-filter: blur(calc(6px * var(--glass-blur-scale)));
+    -webkit-backdrop-filter: blur(calc(6px * var(--glass-blur-scale)));
   }
 }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Group, Panel, Separator, usePanelRef } from "react-resizable-panels";
 import { ArrowLeft } from "@/ui/icons";
 import type {
@@ -41,6 +41,7 @@ export type SpaceWorkspaceProps = {
   draftRestore?: { text: string; chips: AttachedChip[]; nonce: number } | null;
   streamScrollRef: RefObject<HTMLDivElement | null>;
   isDesktop: boolean;
+  topbarEl?: ReactNode;
   workbenchOpen: boolean;
   workbenchTab: FolderWorkbenchTab;
   workbenchTarget: WorkbenchTarget;
@@ -81,9 +82,17 @@ let lastConsumedRulingNonce: number | null = null;
 export function SpaceWorkspace(p: SpaceWorkspaceProps) {
   const [openNoteId, setOpenNoteId] = useState<string | null>(null);
   const [highlightedRulingId, setHighlightedRulingId] = useState<string | null>(null);
+  const [wbWide, setWbWide] = useState(false);
   const prevSpaceIdRef = useRef(p.space.id);
   const handledRulingNonceRef = useRef<number | null>(lastConsumedRulingNonce);
   const wbPanelRef = usePanelRef();
+  const handleToggleWbWide = useCallback(() => {
+    setWbWide((prev) => {
+      const next = !prev;
+      wbPanelRef.current?.resize(next ? 560 : 380);
+      return next;
+    });
+  }, [wbPanelRef]);
   const spaceBots = p.spaceBots ?? [];
   const workstreams = p.workstreams ?? [];
 
@@ -253,6 +262,8 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
       onToggleCommitment={p.onToggleCommitment}
       onDecideEffect={p.onDecideEffect}
       onOpenSettings={p.onOpenSettings}
+      isWide={wbWide}
+      onToggleWide={p.isDesktop ? handleToggleWbWide : undefined}
       onClose={() => p.onSetWorkbenchOpen(false)}
       onNotify={p.onNotify}
     />
@@ -262,13 +273,26 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
     <>
       <Group orientation="horizontal" className="min-h-0 flex-1 overflow-hidden">
         <Panel id="space-main" minSize="45%" className="flex min-h-0 min-w-0 flex-col">
+          {p.topbarEl}
           {mainStage}
         </Panel>
         {p.isDesktop && p.workbenchOpen && (
           <>
-            <Separator aria-label="调整右侧工作面宽度" onDoubleClick={() => wbPanelRef.current?.resize(372)} className="silan-resize-sep shrink-0" />
-            <Panel id="space-workbench" panelRef={wbPanelRef} defaultSize={372} minSize={296} maxSize={560} groupResizeBehavior="preserve-pixel-size" className="flex min-h-0 min-w-0 flex-col border-l border-line-soft">
-              {workbenchNode}
+            <Separator
+              aria-label="调整右侧工作面宽度"
+              onDoubleClick={() => { setWbWide(false); wbPanelRef.current?.resize(380); }}
+              className="silan-resize-sep shrink-0"
+            />
+            <Panel
+              id="space-workbench"
+              panelRef={wbPanelRef}
+              defaultSize={380}
+              minSize={304}
+              maxSize={620}
+              groupResizeBehavior="preserve-pixel-size"
+              className="flex min-h-0 min-w-0 flex-col py-2.5 pr-2.5 pl-0.5"
+            >
+              <div className="mat-sheet flex h-full min-h-0 flex-col overflow-hidden rounded-sheet">{workbenchNode}</div>
             </Panel>
           </>
         )}
