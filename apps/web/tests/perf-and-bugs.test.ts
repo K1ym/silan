@@ -103,7 +103,7 @@ function makeBootstrapFixture(overrides?: Partial<Record<string, unknown>>) {
   };
 }
 
-test("B-1 & Step1-WS: Exhaustive 1-to-1 check across ALL 84 backend DAEMON_EVENT_TYPES + payload escalations", () => {
+test("B-1 & Step1-WS: Exhaustive 1-to-1 check across ALL 89 backend DAEMON_EVENT_TYPES + payload escalations", () => {
   const spKey = queryKeys.spaceSnapshot("sp-1");
   const colKeys = [queryKeys.collaboration("sp-1"), queryKeys.spend];
   const expectedByType: Record<string, { fullReset?: boolean; keys: readonly (readonly unknown[])[] }> = {
@@ -175,6 +175,11 @@ test("B-1 & Step1-WS: Exhaustive 1-to-1 check across ALL 84 backend DAEMON_EVENT
     "batch_coedit.committed": { keys: [spKey] },
     "batch_coedit.rolled_back": { keys: [spKey] },
     "batch_coedit.undone": { keys: [spKey] },
+    "executor.failover": { keys: [queryKeys.spend, spKey] },
+    "mcp_memory.client_created": { keys: [queryKeys.privacyAudit] },
+    "mcp_memory.client_revoked": { keys: [queryKeys.privacyAudit] },
+    "mcp_memory.proposal_created": { keys: [queryKeys.privacyAudit, queryKeys.memories] },
+    "mcp_memory.proposal_resolved": { keys: [queryKeys.privacyAudit, queryKeys.memories] },
     "node.paired": { keys: [queryKeys.workspaceBootstrap, spKey] },
     "node.lease_dispatched": { keys: [queryKeys.workspaceBootstrap, spKey] },
     "node.lease_revoked": { keys: [queryKeys.workspaceBootstrap, spKey] },
@@ -257,6 +262,13 @@ test("B-1 & Step1-WS: Exhaustive 1-to-1 check across ALL 84 backend DAEMON_EVENT
       payload: {},
     }),
     { fullReset: false, keys: [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories] },
+  );
+  assert.deepEqual(
+    planDaemonEventInvalidation({
+      cursor: 4, type: "executor.failover", spaceId: null, authorityEpoch: 1, timestampMs: Date.now(),
+      payload: {},
+    }),
+    { fullReset: false, keys: [queryKeys.spend] },
   );
   // Collaboration events invalidate both collaboration(spaceId) and spend (FE1-NB3)
   for (const colType of ["collaboration.round_completed", "collaboration.evidence_rejected", "collaboration.completed", "collaboration.run_completed"]) {

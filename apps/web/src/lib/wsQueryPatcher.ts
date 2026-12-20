@@ -56,6 +56,8 @@ export function planDaemonEventInvalidation(ev: DaemonEventFrame): QueryInvalida
     return plan(ev.payload?.shredded ? [queryKeys.workspaceBootstrap, queryKeys.privacyAudit] : [queryKeys.privacyAudit]);
   }
   if (t === "ime.event_ingested") return plan([queryKeys.privacyAudit, queryKeys.memories, queryKeys.commitments]);
+  if (t === "executor.failover") return plan(ev.spaceId ? [queryKeys.spend, queryKeys.spaceSnapshot(ev.spaceId)] : [queryKeys.spend]);
+  if (t.startsWith("mcp_memory.")) return plan(t.includes("proposal") ? [queryKeys.privacyAudit, queryKeys.memories] : [queryKeys.privacyAudit]);
   if (t.startsWith("collaboration.")) return plan([queryKeys.collaboration(ev.spaceId), queryKeys.spend]);
   if (t === "compartment.shredded" || t.startsWith("hold.")) {
     return plan(
