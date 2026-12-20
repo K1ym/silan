@@ -14,6 +14,10 @@ import {
 
 export type InFlightTurn = { prompt: string; speaker: Persona; spaceId: string | null; startedAtMs: number };
 
+export function shouldCommitHistoryLoad(mySessionGen: number, curSessionGen: number, myHistoryGen: number, curHistoryGen: number): boolean {
+  return mySessionGen === curSessionGen && myHistoryGen === curHistoryGen;
+}
+
 type UseThreadStreamParams = {
   store: ReturnType<typeof useSilanStore>;
   activeView: ActiveAppView;
@@ -45,16 +49,13 @@ export function useThreadStream(p: UseThreadStreamParams) {
   const [justDonePulse, setJustDonePulse] = useState(false);
   const [draftRestore, setDraftRestore] = useState<{ text: string; chips: AttachedChip[]; nonce: number } | null>(null);
 
-  const turnsRef = useRef<ConversationTurn[]>(turns);
-  turnsRef.current = turns;
+  const turnsRef = useRef<ConversationTurn[]>(turns); turnsRef.current = turns;
   const inFlightRef = useRef(false);
   const activeStreamKeyRef = useRef<string | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
-  const sessionGenRef = useRef(1);
-  const dispatchGenRef = useRef(1);
+  const sessionGenRef = useRef(1); const dispatchGenRef = useRef(1); const historyLoadGenRef = useRef(1);
   const conversationIdRef = useRef<string | undefined>(undefined);
-  const stateRef = useRef(p);
-  stateRef.current = p;
+  const stateRef = useRef(p); stateRef.current = p;
 
   const sessionThreads = useMemo<SessionThreadSummary[]>(
     () => mergeSessionThreads(p.store.persistedThreads, localThreads),
@@ -76,7 +77,7 @@ export function useThreadStream(p: UseThreadStreamParams) {
 
   const resetThreadState = useCallback((opts?: { clearLocalThreads?: boolean; keepTurns?: boolean }) => {
     clearActiveStream();
-    sessionGenRef.current += 1; inFlightRef.current = false;
+    sessionGenRef.current += 1; historyLoadGenRef.current += 1; inFlightRef.current = false;
     setInFlight(null); setLoadingThread(false);
     if (!opts?.keepTurns) { conversationIdRef.current = undefined; setDraftRestore(null); setTurns([]); setActiveSessionId(null); }
     if (opts?.clearLocalThreads) setLocalThreads([]);
@@ -109,9 +110,8 @@ export function useThreadStream(p: UseThreadStreamParams) {
     });
     if (!prepared.ok) { cur.setToast(prepared.error); return false; }
 
-    inFlightRef.current = true;
-    const myGen = sessionGenRef.current;
-    const myDispatch = ++dispatchGenRef.current;
+    inFlightRef.current = true; historyLoadGenRef.current += 1;
+    const myGen = sessionGenRef.current; const myDispatch = ++dispatchGenRef.current;
     const startedAtMs = Date.now();
     const prevView = cur.activeView;
     const prevSessionId = activeSessionId;
@@ -191,6 +191,7 @@ export function useThreadStream(p: UseThreadStreamParams) {
     const cur = stateRef.current;
     clearActiveStream();
     const myGen = ++sessionGenRef.current;
+    const myHistGen = ++historyLoadGenRef.current;
     inFlightRef.current = false; conversationIdRef.current = thread.conversationId;
     setInFlight(null); setDraftRestore(null);
     cur.setActiveSpaceId(thread.spaceId); cur.setThreadSpaceId(thread.spaceId);
@@ -201,9 +202,9 @@ export function useThreadStream(p: UseThreadStreamParams) {
     setTurns([]); setLoadingThread(true);
     try {
       const loaded = await loadPersistedThreadTurns(thread, cur.store.bots);
-      if (sessionGenRef.current === myGen) { setTurns(loaded); setLoadingThread(false); }
+      if (shouldCommitHistoryLoad(myGen, sessionGenRef.current, myHistGen, historyLoadGenRef.current)) { setTurns(loaded); setLoadingThread(false); }
     } catch (err) {
-      if (sessionGenRef.current === myGen) { setLoadingThread(false); cur.setToast(`加载历史对话失败：${err instanceof Error ? err.message : "未知错误"}`); }
+      if (shouldCommitHistoryLoad(myGen, sessionGenRef.current, myHistGen, historyLoadGenRef.current)) { setLoadingThread(false); cur.setToast(`加载历史对话失败：${err instanceof Error ? err.message : "未知错误"}`); }
     }
   }, [clearActiveStream]);
 

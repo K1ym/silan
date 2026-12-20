@@ -15,10 +15,18 @@ import { cn } from "@/lib/cn";
 
 export type { ConversationTurn, TurnSaveMeta };
 
-function emptyReplyHint(stopReason?: string): string {
-  if (stopReason === "toolUse") return "（模型请求了工具调用，未附带额外正文）";
-  if (stopReason && stopReason !== "stop" && stopReason !== "end_turn") return `（停止原因：${stopReason}）`;
-  return "";
+const STOP_REASON_HINTS: Record<string, string> = {
+  toolUse: "（模型请求了工具调用，未附带额外正文）",
+  length: "（输出已达长度上限）",
+  aborted: "（生成已中止）",
+  error: "（模型响应中断）",
+  stop: "",
+  end_turn: "",
+};
+
+export function emptyReplyHint(stopReason?: string): string {
+  if (!stopReason) return "";
+  return stopReason in STOP_REASON_HINTS ? STOP_REASON_HINTS[stopReason] : "（生成已提前结束）";
 }
 
 const CommittedTurnRow = memo(function CommittedTurnRow({

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CaretDown, CaretRight, Trash } from "@/ui/icons";
 import { SilanApiError, silanClient } from "@/api/silanClient";
 import type {
@@ -13,19 +13,9 @@ import { Input } from "@/ui/Input";
 import { Switch } from "@/ui/Switch";
 import { cn } from "@/lib/cn";
 
-type ProviderSpec = {
-  id: string;
-  name: string;
-  kind: "cloud" | "local";
-  secretName?: string;
-  endpoint: string;
-  contextWindow: number;
-  offlineHint?: string;
-  models: { id: string; tier: "轻量快速" | "日常推荐" | "深度思考" }[];
-};
+type ProviderSpec = { id: string; name: string; kind: "cloud" | "local"; secretName?: string; endpoint: string; contextWindow: number; offlineHint?: string; models: { id: string; tier: "轻量快速" | "日常推荐" | "深度思考" }[] };
 
 const BUILTIN_IDS = new Set(["openai", "anthropic", "google", "deepseek", "openrouter", "xai"]);
-
 const PROVIDERS: ProviderSpec[] = [
   { id: "openai", name: "OpenAI", kind: "cloud", secretName: "OPENAI_API_KEY", endpoint: "https://api.openai.com/v1", contextWindow: 128000, models: [{ id: "gpt-5", tier: "深度思考" }, { id: "gpt-4.1-mini", tier: "轻量快速" }] },
   { id: "anthropic", name: "Anthropic", kind: "cloud", secretName: "ANTHROPIC_API_KEY", endpoint: "https://api.anthropic.com/v1", contextWindow: 200000, models: [{ id: "claude-sonnet-4-5", tier: "日常推荐" }, { id: "claude-haiku-4-5", tier: "轻量快速" }] },
@@ -38,32 +28,76 @@ const PROVIDERS: ProviderSpec[] = [
 
 type ProviderProbeEntryWithReachability = ProviderProbeEntry & { reachable?: boolean; latencyMs?: number; plainMessage?: string };
 export type ProviderProbeStatus = "reachable" | "unreachable" | "unverified" | null | undefined;
-export type ProviderStatusBadge = {
-  state: "connected" | "failed" | "enabled" | "saved" | "unconfigured";
-  label: "已连接" | "连接失败" | "已启用" | "已保存" | "未配置";
-  dotClass: string;
-};
-export type DefaultModelResolution = {
-  defaultProvider: string | null;
-  defaultModelId: string | null;
-  changed: boolean;
-  fallbackLabel: string | null;
-};
+export type ProviderStatusBadge = { state: "connected" | "failed" | "enabled" | "saved" | "unconfigured"; label: "已连接" | "连接失败" | "已启用" | "已保存" | "未配置"; dotClass: string };
+export type DefaultModelResolution = { defaultProvider: string | null; defaultModelId: string | null; changed: boolean; fallbackLabel: string | null };
+export type ProbeTarget = { providerId: string; baseUrl: string; modelId: string };
+export type SerializedModelSettingsState = { defaultProvider: string | null; defaultModelId: string | null; customGateways: ModelGatewayConfig[] };
 
-const REASONING_MODEL_RX =
-  /(?:^|[/:_-])(o1|o3|o4|gpt-5|deepseek-r1|deepseek-reasoner|claude-sonnet-4|claude-opus|gemini-2\.5|qwq)(?:$|[/:._-])/i;
+const normalizeProbeUrl = (url: string) => url.trim().replace(/\/+$/, "").toLowerCase();
+const matchesLocalFamily = (providerId: string, specId: string) => providerId === specId || providerId.startsWith(`${specId}-`);
 
+export function makeProbeBindingKey(target: ProbeTarget): string {
+  return `${target.providerId.trim()}::${normalizeProbeUrl(target.baseUrl)}::${target.modelId.trim()}`;
+}
+
+export function invalidateProbeEntriesByProvider(
+  cache: Readonly<Record<string, ProviderProbeStatus>>,
+  providerIds: readonly string[],
+): Record<string, ProviderProbeStatus> {
+  const prefixes = providerIds.map((p) => `${p.trim()}::`).filter((p) => p.length > 2);
+  if (prefixes.length === 0) return { ...cache };
+  const next: Record<string, ProviderProbeStatus> = {};
+  for (const [key, val] of Object.entries(cache)) if (!prefixes.some((pre) => key.startsWith(pre))) next[key] = val;
+  return next;
+}
+
+export function shouldAcceptProbeResult(startGen: number, curGen: number, startNonce: number, curNonce: number): boolean {
+  return startGen === curGen && startNonce === curNonce;
+}
+
+export function resolveProviderProbeTarget(params: {
+  spec: Pick<ProviderSpec, "id" | "kind" | "endpoint" | "models">;
+  gateways: readonly ModelGatewayConfig[];
+  defaultProvider?: string | null;
+  defaultModelId?: string | null;
+}): { target: ProbeTarget; enabledLocalGateway: ModelGatewayConfig | null } {
+  const enabledLocalGateway = params.spec.kind === "local"
+    ? (params.gateways.find((g) => g.enabled && matchesLocalFamily(g.providerId, params.spec.id)) ?? null)
+    : null;
+  const providerId = enabledLocalGateway?.providerId ?? params.spec.id;
+  const baseUrl = enabledLocalGateway?.baseUrl ?? params.spec.endpoint;
+  const modelId = params.defaultProvider === providerId && params.defaultModelId
+    ? params.defaultModelId
+    : (enabledLocalGateway?.models[0]?.id ?? params.spec.models[0]?.id ?? "");
+  return { target: { providerId, baseUrl, modelId }, enabledLocalGateway };
+}
+
+export function createSerializedSettingsQueue(
+  getState: () => SerializedModelSettingsState,
+  setState: (next: SerializedModelSettingsState) => void,
+) {
+  let tail: Promise<unknown> = Promise.resolve();
+  return {
+    enqueue<T>(step: (cur: SerializedModelSettingsState) => Promise<{ nextState?: SerializedModelSettingsState; result: T }>): Promise<T> {
+      const run = tail.then(async () => {
+        const out = await step(getState());
+        if (out.nextState) setState(out.nextState);
+        return out.result;
+      });
+      tail = run.catch(() => {});
+      return run;
+    },
+  };
+}
+
+const REASONING_MODEL_RX = /(?:^|[/:_-])(o1|o3|o4|gpt-5|deepseek-r1|deepseek-reasoner|claude-sonnet-4|claude-opus|gemini-2\.5|qwq)(?:$|[/:._-])/i;
 export function inferModelReasoning(modelId: string): boolean {
   const normalized = modelId.trim().toLowerCase();
   return normalized.length > 0 && REASONING_MODEL_RX.test(normalized);
 }
 
 export function resolveProviderStatusBadge(params: {
-  kind: "cloud" | "local";
-  hasSavedKey?: boolean;
-  configured?: boolean;
-  localGatewayEnabled?: boolean;
-  probeStatus?: ProviderProbeStatus;
+  kind: "cloud" | "local"; hasSavedKey?: boolean; configured?: boolean; localGatewayEnabled?: boolean; probeStatus?: ProviderProbeStatus;
 }): ProviderStatusBadge {
   if (params.probeStatus === "reachable") return { state: "connected", label: "已连接", dotClass: "bg-green" };
   if (params.probeStatus === "unreachable") return { state: "failed", label: "连接失败", dotClass: "bg-red" };
@@ -72,10 +106,7 @@ export function resolveProviderStatusBadge(params: {
   return { state: "unconfigured", label: "未配置", dotClass: "bg-line-strong" };
 }
 
-function isProviderConfigured(
-  configuredProviders: ReadonlyMap<string, boolean> | ReadonlySet<string> | readonly string[] | undefined,
-  providerId: string,
-): boolean {
+function isProviderConfigured(configuredProviders: ReadonlyMap<string, boolean> | ReadonlySet<string> | readonly string[] | undefined, providerId: string): boolean {
   if (!configuredProviders) return false;
   if ("get" in configuredProviders) return Boolean(configuredProviders.get(providerId));
   if ("has" in configuredProviders) return configuredProviders.has(providerId);
@@ -83,11 +114,8 @@ function isProviderConfigured(
 }
 
 export function resolveNextDefaultAfterGatewayToggle(params: {
-  currentDefaultProvider: string | null | undefined;
-  currentDefaultModelId: string | null | undefined;
-  gateways: readonly ModelGatewayConfig[];
-  toggledGatewayId: string;
-  nextEnabled: boolean;
+  currentDefaultProvider: string | null | undefined; currentDefaultModelId: string | null | undefined;
+  gateways: readonly ModelGatewayConfig[]; toggledGatewayId: string; nextEnabled: boolean;
   configuredProviders?: ReadonlyMap<string, boolean> | ReadonlySet<string> | readonly string[];
 }): DefaultModelResolution {
   const curProvider = params.currentDefaultProvider ?? null;
@@ -96,23 +124,20 @@ export function resolveNextDefaultAfterGatewayToggle(params: {
   if (params.nextEnabled || !toggled || !curProvider || curProvider !== toggled.providerId) {
     return { defaultProvider: curProvider, defaultModelId: curModelId, changed: false, fallbackLabel: null };
   }
-
   const nextGateways = params.gateways.map((g) => (g.id === params.toggledGatewayId ? { ...g, enabled: false } : g));
   const disabledProviderIds = new Set(nextGateways.filter((g) => !g.enabled).map((g) => g.providerId));
   const hit = (defaultProvider: string, defaultModelId: string, label: string): DefaultModelResolution => ({
     defaultProvider, defaultModelId, changed: true, fallbackLabel: `${defaultModelId} (${label})`,
   });
-
   for (const sp of PROVIDERS) {
     if (sp.kind === "local") {
-      const localGw = nextGateways.find((g) => g.enabled && g.providerId.startsWith(sp.id) && g.models.length > 0);
+      const localGw = nextGateways.find((g) => g.enabled && matchesLocalFamily(g.providerId, sp.id) && g.models.length > 0);
       if (localGw) return hit(localGw.providerId, localGw.models[0].id, localGw.label);
     }
     if (isProviderConfigured(params.configuredProviders, sp.id) && !disabledProviderIds.has(sp.id) && sp.models[0]) {
       return hit(sp.id, sp.models[0].id, sp.name);
     }
   }
-
   const fallbackGw = nextGateways.find((g) => g.enabled && g.models.length > 0);
   if (fallbackGw) return hit(fallbackGw.providerId, fallbackGw.models[0].id, fallbackGw.label);
   return { defaultProvider: null, defaultModelId: null, changed: true, fallbackLabel: null };
@@ -140,6 +165,46 @@ export function ModelRoutingSection({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [probeStates, setProbeStates] = useState<Record<string, ProviderProbeStatus>>({});
+  const configGenRef = useRef(0);
+  const probeNonceByKeyRef = useRef(new Map<string, number>());
+  const pendingWritesRef = useRef(0);
+  const settingsStateRef = useRef<SerializedModelSettingsState>({
+    defaultProvider: persisted?.defaultProvider ?? null,
+    defaultModelId: persisted?.defaultModelId ?? null,
+    customGateways: gateways,
+  });
+  const settingsQueueRef = useRef(
+    createSerializedSettingsQueue(
+      () => settingsStateRef.current,
+      (next) => { settingsStateRef.current = next; },
+    ),
+  );
+  const configFingerprint = useMemo(
+    () => JSON.stringify({
+      p: persisted?.defaultProvider ?? null, m: persisted?.defaultModelId ?? null,
+      g: gateways.map((g) => [g.id, g.providerId, g.baseUrl, g.enabled, g.models.map((m) => m.id)]),
+    }),
+    [gateways, persisted?.defaultModelId, persisted?.defaultProvider],
+  );
+  const lastFingerprintRef = useRef(configFingerprint);
+  useEffect(() => {
+    if (pendingWritesRef.current === 0) {
+      settingsStateRef.current = { defaultProvider: persisted?.defaultProvider ?? null, defaultModelId: persisted?.defaultModelId ?? null, customGateways: gateways };
+    }
+    if (lastFingerprintRef.current !== configFingerprint) {
+      lastFingerprintRef.current = configFingerprint;
+      configGenRef.current += 1;
+    }
+  }, [configFingerprint, gateways, persisted?.defaultModelId, persisted?.defaultProvider]);
+
+  const bumpConfigAndInvalidate = (providerIds: readonly string[]) => {
+    configGenRef.current += 1;
+    setProbeStates((cur) => invalidateProbeEntriesByProvider(cur, providerIds));
+  };
+  const enqueueSettingsWrite = <T,>(step: (cur: SerializedModelSettingsState) => Promise<{ nextState?: SerializedModelSettingsState; result: T }>): Promise<T> => {
+    pendingWritesRef.current += 1;
+    return settingsQueueRef.current.enqueue(step).finally(() => { pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1); });
+  };
 
   const configuredMap = useMemo(() => {
     const map = new Map<string, boolean>();
@@ -170,7 +235,7 @@ export function ModelRoutingSection({
       if (!seen.has(value)) { seen.add(value); out.push({ value, label: `${mid} (${name})` }); }
     };
     for (const sp of PROVIDERS) {
-      const localGw = sp.kind === "local" ? gateways.find((g) => g.enabled && g.providerId.startsWith(sp.id)) : null;
+      const localGw = sp.kind === "local" ? gateways.find((g) => g.enabled && matchesLocalFamily(g.providerId, sp.id)) : null;
       const ready = sp.kind === "local"
         ? Boolean(localGw || (configuredMap.get(sp.id) && !disabledGatewayProviderIds.has(sp.id)))
         : Boolean(configuredMap.get(sp.id));
@@ -178,34 +243,25 @@ export function ModelRoutingSection({
       for (const m of localGw ? localGw.models : sp.models) addOpt(localGw?.providerId ?? sp.id, m.id, sp.name);
     }
     for (const gw of gateways) if (gw.enabled) for (const m of gw.models) addOpt(gw.providerId, m.id, gw.label);
-    if (
-      persisted?.defaultProvider &&
-      persisted?.defaultModelId &&
-      !disabledGatewayProviderIds.has(persisted.defaultProvider)
-    ) {
+    if (persisted?.defaultProvider && persisted?.defaultModelId && !disabledGatewayProviderIds.has(persisted.defaultProvider)) {
       addOpt(persisted.defaultProvider, persisted.defaultModelId, persisted.defaultProvider);
     }
     return out;
   }, [configuredMap, disabledGatewayProviderIds, gateways, persisted]);
 
-  const selectedValue =
-    persisted?.defaultProvider &&
-    persisted?.defaultModelId &&
-    !disabledGatewayProviderIds.has(persisted.defaultProvider)
-      ? `${persisted.defaultProvider}::${persisted.defaultModelId}`
-      : "";
-
-  const commit = async (next: RuntimeModelSettings) => {
-    const res = await onSaveModelSettings(next);
-    onNotify(res.message);
-    return res.ok;
-  };
+  const selectedValue = persisted?.defaultProvider && persisted?.defaultModelId && !disabledGatewayProviderIds.has(persisted.defaultProvider)
+    ? `${persisted.defaultProvider}::${persisted.defaultModelId}` : "";
 
   const handleDefaultSelect = async (val: string) => {
     if (!daemonReady) return;
-    if (!val) { await commit({ defaultProvider: null, defaultModelId: null, customGateways: gateways }); return; }
-    const [defaultProvider, defaultModelId] = val.split("::");
-    await commit({ defaultProvider, defaultModelId, customGateways: gateways });
+    await enqueueSettingsWrite(async (cur) => {
+      const [defaultProvider, defaultModelId] = val ? val.split("::") : [null, null];
+      const next: RuntimeModelSettings = { defaultProvider: defaultProvider ?? null, defaultModelId: defaultModelId ?? null, customGateways: cur.customGateways };
+      const res = await onSaveModelSettings(next);
+      onNotify(res.message);
+      if (res.ok) configGenRef.current += 1;
+      return { nextState: res.ok ? next : undefined, result: res.ok };
+    });
   };
 
   const handleSaveCloudKey = async (spec: ProviderSpec) => {
@@ -229,20 +285,16 @@ export function ModelRoutingSection({
             if (!liveGlobal) throw storeErr;
             await silanClient.rotateSecret(liveGlobal.id, { value: raw, callerSpaceId: null });
             rotated = true;
-          } else {
-            throw storeErr;
-          }
+          } else { throw storeErr; }
         }
       }
       await onRefreshDaemon();
-      setProbeStates((cur) => ({ ...cur, [spec.id]: "unverified" }));
+      bumpConfigAndInvalidate([spec.id, ...gateways.filter((g) => g.secretName === spec.secretName).map((g) => g.providerId)]);
       setFeedback((cur) => ({
         ...cur,
         [spec.id]: {
           ok: true,
-          text: rotated
-            ? `全局密钥已加密轮换（${spec.secretName}，永不回显明文）。`
-            : `密钥已加密存入本机安全箱（${spec.secretName}，永不回显明文）。`,
+          text: rotated ? `全局密钥已加密轮换（${spec.secretName}，永不回显明文）。` : `密钥已加密存入本机安全箱（${spec.secretName}，永不回显明文）。`,
         },
       }));
       onNotify(rotated ? `已更新 ${spec.name} 密钥` : `已保存 ${spec.name} 密钥`);
@@ -253,51 +305,43 @@ export function ModelRoutingSection({
 
   const handleProbeProvider = async (spec: ProviderSpec) => {
     if (!daemonReady) return;
-    const localGw = spec.kind === "local" ? gateways.find((g) => g.enabled && g.providerId.startsWith(spec.id)) : null;
-    const probeProvider = localGw?.providerId ?? spec.id;
-    const probeModelId =
-      (persisted?.defaultProvider === probeProvider && persisted?.defaultModelId)
-        ? persisted.defaultModelId
-        : (localGw?.models[0]?.id ?? spec.models[0]?.id);
+    const { target } = resolveProviderProbeTarget({
+      spec, gateways: settingsStateRef.current.customGateways,
+      defaultProvider: settingsStateRef.current.defaultProvider,
+      defaultModelId: settingsStateRef.current.defaultModelId,
+    });
+    const probeKey = makeProbeBindingKey(target);
+    const startGen = configGenRef.current;
+    const nextNonce = (probeNonceByKeyRef.current.get(probeKey) ?? 0) + 1;
+    probeNonceByKeyRef.current.set(probeKey, nextNonce);
     setBusyId(spec.id);
     try {
       const res = await silanClient.probeProviders({
         checkReachability: true,
-        provider: probeProvider,
-        modelId: probeModelId,
+        provider: target.providerId,
+        modelId: target.modelId,
       });
       await onRefreshDaemon();
-      const hit = (res.providers ?? []).find(
-        (p) => p.provider === probeProvider || p.provider === spec.id || p.provider.startsWith(`${spec.id}-`),
-      ) as ProviderProbeEntryWithReachability | undefined;
-      const gwHit = (res.customGateways ?? []).find((g) => g.providerId === probeProvider && g.enabled);
+      if (!shouldAcceptProbeResult(startGen, configGenRef.current, nextNonce, probeNonceByKeyRef.current.get(probeKey) ?? 0)) return;
+      const hit = (res.providers ?? []).find((p) => p.provider === target.providerId) as ProviderProbeEntryWithReachability | undefined;
+      const gwHit = (res.customGateways ?? []).find((g) => g.providerId === target.providerId && g.enabled);
       setProbeStates((cur) => ({
         ...cur,
-        [spec.id]:
-          hit?.reachable === true
-            ? "reachable"
-            : hit?.reachable === false
-              ? "unreachable"
-              : "unverified",
+        [probeKey]: hit?.reachable === true ? "reachable" : hit?.reachable === false ? "unreachable" : "unverified",
       }));
       setFeedback((cur) => ({
         ...cur,
         [spec.id]: hit?.reachable === true
-          ? {
-              ok: true,
-              text: `连接探活通过${typeof hit.latencyMs === "number" ? `（${hit.latencyMs}ms）` : ""}，模型 ${probeModelId} 可正常响应。`,
-            }
+          ? { ok: true, text: `连接探活通过${typeof hit.latencyMs === "number" ? `（${hit.latencyMs}ms）` : ""}，模型 ${target.modelId} 可正常响应。` }
           : hit?.reachable === false
-            ? {
-                ok: false,
-                text: hit.plainMessage || `连接探活失败：${probeProvider} / ${probeModelId} 当前不可达，请检查密钥、服务地址或模型名称。`,
-              }
+            ? { ok: false, text: hit.plainMessage || `连接探活失败：${target.providerId} / ${target.modelId} 当前不可达，请检查密钥、服务地址或模型名称。` }
             : hit?.configured || gwHit?.configured
               ? { ok: true, text: "凭据配置有效（宿主未返回实时连通回执，请确认上游服务可达）。" }
               : { ok: false, text: spec.kind === "local" ? (spec.offlineHint ?? "未检测到本机服务") : "尚未检测到有效密钥绑定，请先保存密钥后重试。" },
       }));
     } catch (err) {
-      setProbeStates((cur) => ({ ...cur, [spec.id]: "unreachable" }));
+      if (!shouldAcceptProbeResult(startGen, configGenRef.current, nextNonce, probeNonceByKeyRef.current.get(probeKey) ?? 0)) return;
+      setProbeStates((cur) => ({ ...cur, [probeKey]: "unreachable" }));
       setFeedback((cur) => ({ ...cur, [spec.id]: { ok: false, text: translateModelError(err).message } }));
     } finally { setBusyId(null); }
   };
@@ -308,18 +352,13 @@ export function ModelRoutingSection({
     const rawUrl = customUrlDraft.trim();
     const baseUrl = isBuiltin ? rawUrl : (rawUrl || spec.endpoint);
     let parsedUrl: URL | null = null;
-    try {
-      parsedUrl = baseUrl ? new URL(baseUrl) : null;
-    } catch {
-      parsedUrl = null;
-    }
+    try { parsedUrl = baseUrl ? new URL(baseUrl) : null; } catch { parsedUrl = null; }
     if (!parsedUrl || (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:")) {
       setFeedback((cur) => ({ ...cur, [spec.id]: { ok: false, text: "请输入有效的自定义网关 Base URL（需以 http:// 或 https:// 开头）。" } }));
       onNotify("请输入有效的自定义网关 Base URL");
       return;
     }
-    const normalizeUrl = (u: string) => u.replace(/\/+$/, "").toLowerCase();
-    if (isBuiltin && normalizeUrl(baseUrl) === normalizeUrl(spec.endpoint)) {
+    if (isBuiltin && normalizeProbeUrl(baseUrl) === normalizeProbeUrl(spec.endpoint)) {
       setFeedback((cur) => ({ ...cur, [spec.id]: { ok: false, text: "内置官方端点不可直接覆写，请输入区别于官方地址的自定义代理或私有兼容网关地址。" } }));
       onNotify("自定义代理地址需区别于官方内置端点");
       return;
@@ -330,65 +369,55 @@ export function ModelRoutingSection({
       return;
     }
     const baseSlug = spec.kind === "local" ? `${spec.id}-local` : `${spec.id}-custom`;
-    const suffix = gateways.some((g) => g.providerId === baseSlug) ? `-${Date.now().toString(36).slice(-3)}` : "";
-    const providerId = `${baseSlug}${suffix}`;
-    if (BUILTIN_IDS.has(providerId)) return;
-    const entry: ModelGatewayConfig = {
-      id: `gw-${providerId}-${Date.now().toString(36).slice(-4)}`,
-      providerId,
-      label: spec.kind === "local" ? spec.name : `${spec.name} 自定义网关`,
-      baseUrl,
-      secretName: spec.kind === "local" ? null : (spec.secretName ?? null),
-      enabled: true,
-      models: modelIds.map((id) => ({
-        id,
-        contextWindow: spec.contextWindow,
-        maxTokens: 16384,
-        reasoning: inferModelReasoning(id),
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      })),
-    };
     setBusyId(spec.id);
-    const ok = await commit({ defaultProvider: persisted?.defaultProvider ?? null, defaultModelId: persisted?.defaultModelId ?? null, customGateways: [...gateways, entry] });
-    setBusyId(null);
-    if (ok) {
-      setCustomUrlDraft("");
-      setCustomModelsDraft("");
-      setFeedback((cur) => ({ ...cur, [spec.id]: { ok: true, text: `已派生并挂载自定义网关 ${providerId}（费用按上游实际计费）。` } }));
-    }
-  };
-
-  const mutateGateway = async (gw: ModelGatewayConfig, nextGateways: ModelGatewayConfig[], nextEnabled: boolean, verb: "停用" | "删除") => {
-    const resolution = resolveNextDefaultAfterGatewayToggle({
-      currentDefaultProvider: persisted?.defaultProvider,
-      currentDefaultModelId: persisted?.defaultModelId,
-      gateways,
-      toggledGatewayId: gw.id,
-      nextEnabled,
-      configuredProviders: configuredMap,
-    });
-    const res = await onSaveModelSettings({
-      defaultProvider: resolution.defaultProvider,
-      defaultModelId: resolution.defaultModelId,
-      customGateways: nextGateways,
-    });
-    if (!res.ok) { onNotify(res.message); return; }
-    if (!nextEnabled && resolution.changed) {
-      onNotify(
-        resolution.fallbackLabel
-          ? `已${verb}网关「${gw.label}」，默认模型已切换为 ${resolution.fallbackLabel}`
-          : `已${verb}网关「${gw.label}」，默认模型已恢复自动选择`,
-      );
-    } else {
+    const derived = await enqueueSettingsWrite(async (cur) => {
+      const suffix = cur.customGateways.some((g) => g.providerId === baseSlug) ? `-${Date.now().toString(36).slice(-3)}` : "";
+      const providerId = `${baseSlug}${suffix}`;
+      if (BUILTIN_IDS.has(providerId)) return { result: null as string | null };
+      const entry: ModelGatewayConfig = {
+        id: `gw-${providerId}-${Date.now().toString(36).slice(-4)}`, providerId,
+        label: spec.kind === "local" ? spec.name : `${spec.name} 自定义网关`,
+        baseUrl, secretName: spec.kind === "local" ? null : (spec.secretName ?? null), enabled: true,
+        models: modelIds.map((id) => ({ id, contextWindow: spec.contextWindow, maxTokens: 16384, reasoning: inferModelReasoning(id), cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } })),
+      };
+      const next: RuntimeModelSettings = { defaultProvider: cur.defaultProvider, defaultModelId: cur.defaultModelId, customGateways: [...cur.customGateways, entry] };
+      const res = await onSaveModelSettings(next);
       onNotify(res.message);
+      if (res.ok) bumpConfigAndInvalidate([providerId, spec.id]);
+      return { nextState: res.ok ? next : undefined, result: res.ok ? providerId : null };
+    });
+    setBusyId(null);
+    if (derived) {
+      setCustomUrlDraft(""); setCustomModelsDraft("");
+      setFeedback((cur) => ({ ...cur, [spec.id]: { ok: true, text: `已派生并挂载自定义网关 ${derived}（费用按上游实际计费）。` } }));
     }
   };
 
-  const toggleGateway = (gw: ModelGatewayConfig, enabled: boolean) =>
-    void mutateGateway(gw, gateways.map((g) => (g.id === gw.id ? { ...g, enabled } : g)), enabled, "停用");
+  const mutateGateway = (gw: ModelGatewayConfig, kind: "toggle" | "delete", nextEnabled: boolean) => {
+    void enqueueSettingsWrite(async (cur) => {
+      const targetGw = cur.customGateways.find((g) => g.id === gw.id) ?? gw;
+      const nextGateways = kind === "delete"
+        ? cur.customGateways.filter((g) => g.id !== gw.id)
+        : cur.customGateways.map((g) => (g.id === gw.id ? { ...g, enabled: nextEnabled } : g));
+      const resolution = resolveNextDefaultAfterGatewayToggle({
+        currentDefaultProvider: cur.defaultProvider, currentDefaultModelId: cur.defaultModelId,
+        gateways: cur.customGateways, toggledGatewayId: gw.id, nextEnabled, configuredProviders: configuredMap,
+      });
+      const nextSettings: RuntimeModelSettings = { defaultProvider: resolution.defaultProvider, defaultModelId: resolution.defaultModelId, customGateways: nextGateways };
+      const res = await onSaveModelSettings(nextSettings);
+      if (!res.ok) { onNotify(res.message); return { result: false }; }
+      const localSpec = PROVIDERS.find((p) => p.kind === "local" && matchesLocalFamily(targetGw.providerId, p.id));
+      bumpConfigAndInvalidate(localSpec ? [targetGw.providerId, localSpec.id] : [targetGw.providerId]);
+      const verb = kind === "delete" ? "删除" : "停用";
+      if (!nextEnabled && resolution.changed) {
+        onNotify(resolution.fallbackLabel ? `已${verb}网关「${targetGw.label}」，默认模型已切换为 ${resolution.fallbackLabel}` : `已${verb}网关「${targetGw.label}」，默认模型已恢复自动选择`);
+      } else { onNotify(res.message); }
+      return { nextState: nextSettings, result: true };
+    });
+  };
 
-  const deleteGateway = (gw: ModelGatewayConfig) =>
-    void mutateGateway(gw, gateways.filter((g) => g.id !== gw.id), false, "删除");
+  const toggleGateway = (gw: ModelGatewayConfig, enabled: boolean) => mutateGateway(gw, "toggle", enabled);
+  const deleteGateway = (gw: ModelGatewayConfig) => mutateGateway(gw, "delete", false);
 
   return (
     <div>
@@ -410,16 +439,21 @@ export function ModelRoutingSection({
         {PROVIDERS.map((spec) => {
           const isExpanded = expandedId === spec.id;
           const isBuiltin = BUILTIN_IDS.has(spec.id);
-          const localGw = spec.kind === "local" ? gateways.find((g) => g.providerId.startsWith(spec.id)) : null;
+          const { target: probeTarget, enabledLocalGateway: localGw } = resolveProviderProbeTarget({
+            spec, gateways, defaultProvider: persisted?.defaultProvider, defaultModelId: persisted?.defaultModelId,
+          });
           const keyRec = spec.secretName ? findScopedVaultSecret(vaultKeys, spec.secretName, null) : null;
-          const probeStatus =
-            probeStates[spec.id] ??
-            (localGw ? overviewProbeMap.get(localGw.providerId) : undefined) ??
-            overviewProbeMap.get(spec.id);
+          const probeKey = makeProbeBindingKey(probeTarget);
+          const hasLocalDisabledOnly = spec.kind === "local" && !localGw && gateways.some((g) => !g.enabled && matchesLocalFamily(g.providerId, spec.id));
+          const probeStatus = Object.prototype.hasOwnProperty.call(probeStates, probeKey)
+            ? probeStates[probeKey]
+            : hasLocalDisabledOnly
+              ? undefined
+              : overviewProbeMap.get(probeTarget.providerId);
           const badge = resolveProviderStatusBadge({
             kind: spec.kind,
             hasSavedKey: Boolean(keyRec),
-            configured: Boolean(configuredMap.get(spec.id)),
+            configured: Boolean(configuredMap.get(spec.id)) && !hasLocalDisabledOnly,
             localGatewayEnabled: Boolean(localGw?.enabled),
             probeStatus,
           });
@@ -501,15 +535,7 @@ export function ModelRoutingSection({
                       <div className="grid gap-2.5 sm:grid-cols-2">
                         <div>
                           <label className="mb-1 block text-micro text-ink-3">{isBuiltin ? "自定义代理 Base URL" : "Base URL"}</label>
-                          <Input
-                            uiSize="sm"
-                            tone="surface"
-                            mono
-                            value={customUrlDraft}
-                            onChange={(e) => setCustomUrlDraft(e.target.value)}
-                            placeholder={isBuiltin ? "https://your-proxy.example.com/v1" : spec.endpoint}
-                            aria-label={isBuiltin ? `${spec.name} 自定义代理 Base URL` : `${spec.name} Base URL`}
-                          />
+                          <Input uiSize="sm" tone="surface" mono value={customUrlDraft} onChange={(e) => setCustomUrlDraft(e.target.value)} placeholder={isBuiltin ? "https://your-proxy.example.com/v1" : spec.endpoint} aria-label={isBuiltin ? `${spec.name} 自定义代理 Base URL` : `${spec.name} Base URL`} />
                         </div>
                         <div>
                           <label className="mb-1 block text-micro text-ink-3">派生兼容网关模型列表</label>

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import module from "node:module";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import ts from "typescript";
 
 const srcRoot = path.resolve(import.meta.dirname, "../src");
 
@@ -19,18 +20,58 @@ module.registerHooks({
     }
     return nextResolve(specifier, context);
   },
+  load(url, context, nextLoad) {
+    if (url.startsWith("file:") && url.endsWith(".tsx")) {
+      const filePath = fileURLToPath(url);
+      const raw = fs.readFileSync(filePath, "utf8");
+      const out = ts.transpileModule(raw, {
+        fileName: filePath,
+        compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+      });
+      return { format: "module", source: out.outputText, shortCircuit: true };
+    }
+    return nextLoad(url, context);
+  },
 });
 
 const { QueryObserver } = await import("@tanstack/react-query");
 const { createSilanQueryClient } = await import("../src/lib/queryClient.ts");
 const { queryKeys } = await import("../src/lib/queryKeys.ts");
-const { SilanApiError } = await import("../src/api/silanTransport.ts");
+const { consumeSseStream, SilanApiError } = await import("../src/api/silanTransport.ts");
+const { isValidBotHarness, WELL_KNOWN_BOT_HARNESSES } = await import("../src/api/silanTypes.ts");
 const executionApi = await import("../src/api/executionApi.ts");
 const governanceApi = await import("../src/api/governanceApi.ts");
 const connectorsNodesApi = await import("../src/api/connectorsNodesApi.ts");
 const { applyDaemonEventToQueryClient, planDaemonEventInvalidation, planFullDaemonEventInvalidation } =
   await import("../src/lib/wsQueryPatcher.ts");
 const domainQueries = await import("../src/hooks/useV04DomainQueries.ts");
+const {
+  createSerializedSettingsQueue,
+  invalidateProbeEntriesByProvider,
+  makeProbeBindingKey,
+  resolveProviderProbeTarget,
+  shouldAcceptProbeResult,
+} = await import("../src/features/settings/ModelRoutingSection.tsx");
+const { mergeRecentSpaceItems, resolveNoteUpdatedAtMs } = await import("../src/features/space/SpaceHomeView.tsx");
+const { PlaybookDefinitionSchema } = await import("../../../packages/contracts/src/v03-cognition.ts");
+const { OutboundLeakVerdictSchema } = await import("../../../packages/contracts/src/v04-waveD1.ts");
+const {
+  CollaborationCreateBodySchema,
+  CollaborationEvidenceItemSchema,
+  CollaborationStepBodySchema,
+} = await import("../../../packages/contracts/src/v04-waveC.ts");
+const { BotHarnessSchema } = await import("../../../packages/contracts/src/v04-bots.ts");
+const { STARTER_SPACE_RECIPES } = await import("../../../packages/ports/src/templates/space-recipes.ts");
+const { PreSendSecretScanner } = await import("../../../packages/secrets/src/scanner.ts");
+import type {
+  CollaborationCreateBody,
+  CollaborationEvidenceItem,
+  CollaborationStepBody,
+  OutboundLeakVerdict,
+  PlaybookDefinition,
+  ScanSecretResponse,
+  StarterSpaceRecipeTemplate,
+} from "../src/lib/v04Contracts.ts";
 
 type RecordedCall = { method: string; path: string; body: unknown };
 
@@ -602,4 +643,483 @@ test("Lane2-LazyQueries: all 12 domain hooks fire strictly ZERO requests when en
     for (const u of unsubs) u();
     qc.clear();
   }
+});
+
+test("B9: runCollaboration ALWAYS consumes SSE (meta/executor/round/done/error), works without onEvent, rejects non-SSE transport before dispatch, and honors AbortSignal", async () => {
+  const sseChunks = [
+    'event: meta\ndata: {"runId":"col-1"}\n\n',
+    'event: executor\ndata: {"type":"delta","botId":"bot-a","text":"step 1"}\n\n',
+    'event: round\ndata: {"round":{"id":"r1","roundIndex":1},"run":{"id":"col-1","status":"running"},"summary":{"runId":"col-1"}}\n\n',
+    'event: done\ndata: {"run":{"id":"col-1","status":"converged"},"summary":{"runId":"col-1","status":"converged"}}\n\n',
+  ];
+
+  const makeRealSseTransport = (chunks: readonly string[], onCancel?: () => void) => {
+    const jsonCalls: string[] = [];
+    const ssePaths: string[] = [];
+    const requester = {
+      async request<T>(_m: string, p: string): Promise<T> {
+        jsonCalls.push(p);
+        return {} as T;
+      },
+      async streamSse(
+        reqPath: string,
+        _body: unknown,
+        onEvent: (ev: Parameters<typeof consumeSseStream>[1] extends (e: infer E) => void ? E : never) => void,
+        signal?: AbortSignal,
+      ): Promise<void> {
+        ssePaths.push(reqPath);
+        const enc = new TextEncoder();
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const ch of chunks) controller.enqueue(enc.encode(ch));
+            controller.close();
+          },
+          cancel() {
+            onCancel?.();
+          },
+        });
+        const res = new Response(stream, {
+          status: 200,
+          headers: { "content-type": "text/event-stream; charset=utf-8" },
+        });
+        await consumeSseStream(res, onEvent, signal);
+      },
+    };
+    return { jsonCalls, ssePaths, requester };
+  };
+
+  // 1. With onEvent callback -> receives full collaboration vocabulary (meta, executor, round, done) + returns done payload
+  const t1 = makeRealSseTransport(sseChunks);
+  const seen: string[] = [];
+  const done1 = await executionApi.runCollaboration("col/1", (ev) => seen.push(ev.type), undefined, t1.requester);
+  assert.deepEqual(seen, ["meta", "executor", "round", "done"]);
+  assert.equal(t1.jsonCalls.length, 0, "must NEVER fall back to JSON request");
+  assert.deepEqual(t1.ssePaths, ["/api/collaborations/col%2F1/run"]);
+  assert.equal((done1?.run as { status?: string })?.status, "converged");
+
+  // 2. Without onEvent callback -> STILL consumes SSE (zero JSON fallback) and returns done payload cleanly
+  const t2 = makeRealSseTransport(sseChunks);
+  const done2 = await executionApi.runCollaboration("col/2", undefined, undefined, t2.requester);
+  assert.equal(t2.jsonCalls.length, 0, "omitting onEvent must NEVER fall back to JSON request");
+  assert.deepEqual(t2.ssePaths, ["/api/collaborations/col%2F2/run"]);
+  assert.equal((done2?.summary as { runId?: string })?.runId, "col-1");
+
+  // 3. SSE error event propagates as SilanApiError even when onEvent is omitted
+  const tErr = makeRealSseTransport([
+    'event: error\ndata: {"status":409,"error":"BudgetExhausted","message":"Run budget exceeded"}\n\n',
+    'event: done\ndata: {"run":{"id":"col-err","status":"budget_exhausted"},"summary":{"runId":"col-err"}}\n\n',
+  ]);
+  await assert.rejects(
+    () => executionApi.runCollaboration("col-err", undefined, undefined, tErr.requester),
+    (err: unknown) => err instanceof SilanApiError && err.status === 409 && err.code === "BudgetExhausted",
+  );
+
+  // 4. Rejects incompatible transport lacking streamSse BEFORE issuing ANY network call
+  let requestCalls = 0;
+  const jsonOnlyTransport = {
+    async request<T>(): Promise<T> {
+      requestCalls += 1;
+      return {} as T;
+    },
+  };
+  await assert.rejects(
+    () => executionApi.runCollaboration("col-bad", undefined, undefined, jsonOnlyTransport),
+    /IncompatibleExecutionTransport|streamSse/,
+  );
+  assert.equal(requestCalls, 0, "must reject non-SSE transport BEFORE any network request");
+
+  // 5. Honors AbortSignal (cancels underlying stream & stops dispatching further events)
+  let cancelled = false;
+  const ac = new AbortController();
+  const abortEvents: string[] = [];
+  const abortRequester = {
+    async request<T>(): Promise<T> {
+      throw new Error("should not call JSON request");
+    },
+    async streamSse(
+      _p: string,
+      _b: unknown,
+      onEvent: Parameters<typeof consumeSseStream>[1],
+      signal?: AbortSignal,
+    ): Promise<void> {
+      const enc = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(enc.encode('event: meta\ndata: {"runId":"col-abort"}\n\n'));
+          c.enqueue(enc.encode('event: round\ndata: {"round":{"id":"r2"}}\n\n'));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      await consumeSseStream(
+        new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } }),
+        onEvent,
+        signal,
+      );
+    },
+  };
+  const abortedResult = await executionApi.runCollaboration(
+    "col-abort",
+    (ev) => {
+      abortEvents.push(ev.type);
+      if (ev.type === "meta") ac.abort();
+    },
+    { signal: ac.signal },
+    abortRequester,
+  );
+  assert.equal(cancelled, true, "AbortSignal must cancel underlying SSE ReadableStream");
+  assert.deepEqual(abortEvents, ["meta"], "events after abort must not be dispatched");
+  assert.equal(abortedResult, null);
+});
+
+test("B10: Executable contract parity between v04Contracts/silanTypes fixtures and real daemon Zod schemas & scanner", () => {
+  // 1. Starter templates match packages/ports/src/templates/space-recipes.ts (audience, summary, capabilities.verificationRecipes)
+  assert.ok(STARTER_SPACE_RECIPES.length >= 4);
+  for (const tpl of STARTER_SPACE_RECIPES) {
+    const typed: StarterSpaceRecipeTemplate = tpl;
+    assert.equal(typeof typed.audience, "string");
+    assert.equal(typeof typed.summary, "string");
+    assert.ok(Array.isArray(typed.capabilities.verificationRecipes));
+    assert.equal("description" in typed, false);
+    assert.equal("recipes" in typed, false);
+  }
+
+  // 2. PlaybookDefinition fixture (steps[].title) validates strictly against PlaybookDefinitionSchema
+  const playbookFixture: PlaybookDefinition = {
+    id: "pb_deep_read_recalc",
+    version: "1.0.0",
+    name: "Deep Read & Recalc",
+    description: "Extract numeric claims and verify arithmetic consistency.",
+    inputs: [{ name: "sources", description: "Source documents", required: true }],
+    steps: [
+      {
+        id: "step_extract",
+        title: "Extract numeric claims",
+        description: "Collect all figures and units from source texts.",
+        kind: "extract",
+        requiredInputs: ["sources"],
+      },
+    ],
+    acceptanceChecklist: [{ id: "chk_1", label: "All totals reconcile", required: true }],
+    replanHints: ["Re-check unit conversions if mismatch > 1%"],
+  };
+  const parsedPlaybook = PlaybookDefinitionSchema.parse(playbookFixture);
+  assert.equal(parsedPlaybook.steps[0].title, "Extract numeric claims");
+
+  // 3. Secret scan findings (PreSendSecretScanner -> kind/start/end/maskedPreview) AND OutboundLeakVerdictSchema parity
+  const scanner = new PreSendSecretScanner();
+  const syntheticKey = ["sk", "proj", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"].join("-");
+  const scanRes: ScanSecretResponse = scanner.scan(`token=${syntheticKey}`);
+  assert.equal(scanRes.clean, false);
+  assert.equal(scanRes.findings.length, 1);
+  assert.equal(scanRes.findings[0].kind, "openai_api_key");
+  assert.equal(typeof scanRes.findings[0].start, "number");
+  assert.equal(typeof scanRes.findings[0].end, "number");
+  assert.equal(typeof scanRes.findings[0].maskedPreview, "string");
+  assert.equal("ruleId" in scanRes.findings[0], false);
+  assert.equal("view" in scanRes.findings[0], false);
+  assert.equal("confidence" in scanRes.findings[0], false);
+
+  const leakVerdictFixture: OutboundLeakVerdict = {
+    action: "block",
+    findings: [
+      {
+        ruleId: "openai-api-key",
+        kind: "openai_api_key",
+        view: "raw",
+        confidence: "high",
+        maskedPreview: "sk-proj-***",
+      },
+    ],
+    scrubbedText: "token=[REDACTED]",
+  };
+  assert.equal(OutboundLeakVerdictSchema.parse(leakVerdictFixture).action, "block");
+
+  // 4. Collaboration evidence, evidenceHints & open BotHarness ("acp" + future slug) parity
+  const evidenceFixture: CollaborationEvidenceItem = {
+    id: "ev_1",
+    kind: "file_diff",
+    sourceRef: "apps/web/src/api/executionApi.ts",
+    verifiedContentHash: "a".repeat(64),
+    summary: "Updated runCollaboration to consume SSE unconditionally",
+  };
+  assert.equal(CollaborationEvidenceItemSchema.parse(evidenceFixture).kind, "file_diff");
+
+  const stepFixture: CollaborationStepBody = {
+    position: "verify",
+    synthesize: false,
+    evidenceHints: [
+      { kind: "file_excerpt", sourceRef: "apps/web/src/api/sseStream.ts", lineStart: 1, lineEnd: 40 },
+    ],
+  };
+  assert.equal(CollaborationStepBodySchema.parse(stepFixture).evidenceHints?.[0].sourceRef, "apps/web/src/api/sseStream.ts");
+
+  const collabCreateFixture: CollaborationCreateBody = {
+    goal: "Review streaming protocol",
+    participants: [
+      { botId: "bot_a", harness: "acp", provider: "openai", modelId: "gpt-5" },
+      { botId: "bot_b", harness: "custom-harness:v2", provider: "anthropic", modelId: "claude-sonnet-4-5" },
+    ],
+  };
+  const parsedCollab = CollaborationCreateBodySchema.parse(collabCreateFixture);
+  assert.equal(parsedCollab.participants[0].harness, "acp");
+  assert.equal(parsedCollab.participants[1].harness, "custom-harness:v2");
+
+  // 5. BotHarness open slug helper & well-known list include "acp" and accept future slugs
+  assert.ok(WELL_KNOWN_BOT_HARNESSES.includes("acp"));
+  for (const h of ["acp", "model", "codex", "future-agent:2.0"]) {
+    assert.equal(isValidBotHarness(h), true);
+    assert.equal(BotHarnessSchema.parse(h), h);
+  }
+  assert.equal(isValidBotHarness("Invalid Harness!"), false);
+});
+
+test("B11: Parameterized React Query keys isolate filter variants (includeRevoked, registryUrl, includeArchived) AND prefix WS invalidation clears all variants", async () => {
+  const { calls, requester } = createSpyRequester((_m, reqPath) => {
+    if (reqPath.startsWith("/api/nodes")) {
+      const revoked = reqPath.includes("includeRevoked=true");
+      return { nodes: revoked ? [{ id: "n1" }, { id: "n-revoked" }] : [{ id: "n1" }] };
+    }
+    if (reqPath.startsWith("/api/mcp/catalog")) {
+      return { entries: [{ name: reqPath }] };
+    }
+    if (reqPath.startsWith("/api/mcp/connectors")) {
+      const archived = reqPath.includes("includeArchived=true");
+      return { connectors: archived ? [{ id: "mc1" }, { id: "mc-arch" }] : [{ id: "mc1" }] };
+    }
+    if (reqPath.startsWith("/api/isolated-runs")) {
+      return { runs: [{ id: "iso-1" }] };
+    }
+    return {};
+  });
+
+  const qc = createSilanQueryClient();
+  try {
+    // 1. nodes: includeRevoked=true then false (AND reverse order on sp-2) -> distinct keys & 2 distinct fetches
+    const nTrueOpts = domainQueries.nodesQueryOptions({ enabled: true, spaceId: "sp-1", includeRevoked: true, requester });
+    const nFalseOpts = domainQueries.nodesQueryOptions({ enabled: true, spaceId: "sp-1", includeRevoked: false, requester });
+    assert.notDeepEqual(nTrueOpts.queryKey, nFalseOpts.queryKey);
+    const rTrue = await qc.fetchQuery(nTrueOpts);
+    const rFalse = await qc.fetchQuery(nFalseOpts);
+    assert.equal(rTrue.nodes.length, 2);
+    assert.equal(rFalse.nodes.length, 1);
+
+    const nRevFalse = await qc.fetchQuery(domainQueries.nodesQueryOptions({ enabled: true, spaceId: "sp-2", includeRevoked: false, requester }));
+    const nRevTrue = await qc.fetchQuery(domainQueries.nodesQueryOptions({ enabled: true, spaceId: "sp-2", includeRevoked: true, requester }));
+    assert.equal(nRevFalse.nodes.length, 1);
+    assert.equal(nRevTrue.nodes.length, 2);
+
+    // 2. mcpCatalog: different registryUrl -> distinct keys & 2 distinct fetches
+    const catA = domainQueries.mcpCatalogQueryOptions({ enabled: true, q: "git", registryUrl: "https://reg-a.test", requester });
+    const catB = domainQueries.mcpCatalogQueryOptions({ enabled: true, q: "git", registryUrl: "https://reg-b.test", requester });
+    assert.notDeepEqual(catA.queryKey, catB.queryKey);
+    const resA = await qc.fetchQuery(catA);
+    const resB = await qc.fetchQuery(catB);
+    assert.notEqual(resA[0].name, resB[0].name);
+
+    // 3. mcpConnectors & isolatedRuns: includeArchived=true vs false -> distinct keys & distinct fetches
+    const mcTrue = domainQueries.mcpConnectorsQueryOptions({ enabled: true, spaceId: "sp-1", includeArchived: true, requester });
+    const mcFalse = domainQueries.mcpConnectorsQueryOptions({ enabled: true, spaceId: "sp-1", includeArchived: false, requester });
+    assert.notDeepEqual(mcTrue.queryKey, mcFalse.queryKey);
+    assert.equal((await qc.fetchQuery(mcTrue)).length, 2);
+    assert.equal((await qc.fetchQuery(mcFalse)).length, 1);
+
+    const isoTrue = domainQueries.isolatedRunsQueryOptions({ enabled: true, spaceId: "sp-1", includeArchived: true, requester });
+    const isoFalse = domainQueries.isolatedRunsQueryOptions({ enabled: true, spaceId: "sp-1", includeArchived: false, requester });
+    assert.notDeepEqual(isoTrue.queryKey, isoFalse.queryKey);
+    await qc.fetchQuery(isoTrue);
+    await qc.fetchQuery(isoFalse);
+    assert.equal(calls.length, 10, "each distinct filter variant must trigger its own fetch");
+
+    // 4. Prefix WS invalidation marks BOTH filter variants stale/invalidated simultaneously
+    applyDaemonEventToQueryClient(qc, {
+      cursor: 100,
+      type: "node.revoked",
+      spaceId: "sp-1",
+      authorityEpoch: 2,
+      timestampMs: Date.now(),
+      payload: {},
+    });
+    assert.equal(qc.getQueryState(nTrueOpts.queryKey)?.isInvalidated, true);
+    assert.equal(qc.getQueryState(nFalseOpts.queryKey)?.isInvalidated, true);
+
+    applyDaemonEventToQueryClient(qc, {
+      cursor: 101,
+      type: "mcp.updated",
+      spaceId: "sp-1",
+      authorityEpoch: 2,
+      timestampMs: Date.now(),
+      payload: {},
+    });
+    assert.equal(qc.getQueryState(catA.queryKey)?.isInvalidated, true);
+    assert.equal(qc.getQueryState(catB.queryKey)?.isInvalidated, true);
+    assert.equal(qc.getQueryState(mcTrue.queryKey)?.isInvalidated, true);
+    assert.equal(qc.getQueryState(mcFalse.queryKey)?.isInvalidated, true);
+
+    applyDaemonEventToQueryClient(qc, {
+      cursor: 102,
+      type: "isolated_run.executed",
+      spaceId: "sp-1",
+      authorityEpoch: 2,
+      timestampMs: Date.now(),
+      payload: {},
+    });
+    assert.equal(qc.getQueryState(isoTrue.queryKey)?.isInvalidated, true);
+    assert.equal(qc.getQueryState(isoFalse.queryKey)?.isInvalidated, true);
+  } finally {
+    qc.clear();
+  }
+});
+
+test("B12: ModelRoutingSection exact probe binding, enabled-only gateway selection, staleness guard & serialized gateway mutation queue", async () => {
+  const zeroCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const gwOllamaDisabled = {
+    id: "gw-1",
+    providerId: "ollama-local",
+    label: "Ollama A",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    secretName: null,
+    enabled: false,
+    models: [{ id: "qwen2.5:14b", contextWindow: 32768, maxTokens: 16384, reasoning: false, cost: zeroCost }],
+  };
+  const gwOllamaEnabled = {
+    id: "gw-2",
+    providerId: "ollama-local-2",
+    label: "Ollama B",
+    baseUrl: "http://127.0.0.1:11435/v1/",
+    secretName: null,
+    enabled: true,
+    models: [{ id: "deepseek-r1:14b", contextWindow: 32768, maxTokens: 16384, reasoning: true, cost: zeroCost }],
+  };
+  const ollamaSpec = {
+    id: "ollama",
+    kind: "local" as const,
+    endpoint: "http://127.0.0.1:11434/v1",
+    models: [{ id: "qwen2.5:14b", tier: "日常推荐" as const }],
+  };
+
+  // 1. Enabled-only gateway selection skips disabled gateway & resolves exact target
+  const resolved = resolveProviderProbeTarget({
+    spec: ollamaSpec,
+    gateways: [gwOllamaDisabled, gwOllamaEnabled],
+  });
+  assert.equal(resolved.enabledLocalGateway?.id, "gw-2");
+  assert.deepEqual(resolved.target, {
+    providerId: "ollama-local-2",
+    baseUrl: "http://127.0.0.1:11435/v1/",
+    modelId: "deepseek-r1:14b",
+  });
+
+  // Lone disabled gateway MUST NOT match enabledLocalGateway
+  const onlyDisabled = resolveProviderProbeTarget({ spec: ollamaSpec, gateways: [gwOllamaDisabled] });
+  assert.equal(onlyDisabled.enabledLocalGateway, null);
+
+  // 2. Exact (providerId, baseUrl, modelId) probe key binding & invalidation on mutation
+  const kA = makeProbeBindingKey({ providerId: "ollama-local", baseUrl: "http://127.0.0.1:11434/v1", modelId: "qwen2.5:14b" });
+  const kB = makeProbeBindingKey({ providerId: "ollama-local-2", baseUrl: "http://127.0.0.1:11435/v1/", modelId: "deepseek-r1:14b" });
+  const kOpenAi = makeProbeBindingKey({ providerId: "openai", baseUrl: "https://api.openai.com/v1", modelId: "gpt-5" });
+  assert.notEqual(kA, kB);
+  assert.equal(kB, "ollama-local-2::http://127.0.0.1:11435/v1::deepseek-r1:14b");
+
+  const evicted = invalidateProbeEntriesByProvider(
+    { [kA]: "reachable", [kB]: "reachable", [kOpenAi]: "reachable" },
+    ["ollama-local-2"],
+  );
+  assert.equal(evicted[kB], undefined, "mutated gateway probe entry must be evicted");
+  assert.equal(evicted[kA], "reachable");
+  assert.equal(evicted[kOpenAi], "reachable");
+
+  // 3. Stale in-flight probe completion rejected if config generation or probe nonce advanced
+  assert.equal(shouldAcceptProbeResult(1, 1, 2, 2), true);
+  assert.equal(shouldAcceptProbeResult(1, 2, 2, 2), false, "config change during probe must reject stale result");
+  assert.equal(shouldAcceptProbeResult(1, 1, 2, 3), false, "newer probe on same key must reject older completion");
+
+  // 4. Serialized gateway mutation queue: rapidly disabling A then B NEVER restores A
+  let state = {
+    defaultProvider: "gw-a-prov" as string | null,
+    defaultModelId: "m1" as string | null,
+    customGateways: [
+      { id: "gw-a", providerId: "gw-a-prov", label: "A", baseUrl: "https://a.test/v1", secretName: null, enabled: true, models: [{ id: "m1", contextWindow: 8192, maxTokens: 4096, reasoning: false, cost: zeroCost }] },
+      { id: "gw-b", providerId: "gw-b-prov", label: "B", baseUrl: "https://b.test/v1", secretName: null, enabled: true, models: [{ id: "m2", contextWindow: 8192, maxTokens: 4096, reasoning: false, cost: zeroCost }] },
+    ],
+  };
+  const queue = createSerializedSettingsQueue(() => state, (next) => { state = next; });
+  const submittedPayloads: boolean[][] = [];
+  const disableById = (id: string, delayMs: number) =>
+    queue.enqueue(async (cur) => {
+      const nextGateways = cur.customGateways.map((g) => (g.id === id ? { ...g, enabled: false } : g));
+      await new Promise((r) => setTimeout(r, delayMs));
+      submittedPayloads.push(nextGateways.map((g) => g.enabled));
+      return { nextState: { ...cur, customGateways: nextGateways }, result: true };
+    });
+
+  // Fire both rapid toggles concurrently (A takes longer than B!)
+  await Promise.all([disableById("gw-a", 30), disableById("gw-b", 5)]);
+  assert.deepEqual(submittedPayloads, [
+    [false, true],
+    [false, false],
+  ], "disabling B rapidly after A must read updated state and NEVER restore A");
+  assert.deepEqual(state.customGateways.map((g) => g.enabled), [false, false]);
+});
+
+test("B13: SpaceHomeView mergeRecentSpaceItems surfaces a newer note ahead of 3 older threads (by updatedAtMs, rawBlocks, or relative updatedAt)", () => {
+  const persona = { id: "silan", name: "Silan", roleLabel: "主脑", isRole: false };
+  const mkThread = (id: string, title: string, updatedAtMs: number) => ({
+    id,
+    title,
+    scopeKind: "space" as const,
+    spaceId: "sp-1",
+    persona,
+    turns: [],
+    updatedAtMs,
+  });
+  const now = 1_700_000_000_000;
+  const threads = [
+    mkThread("th-1", "旧对话 1", now - 300_000),
+    mkThread("th-2", "旧对话 2", now - 200_000),
+    mkThread("th-3", "旧对话 3", now - 100_000),
+  ];
+
+  // 1. Note with newer rawBlocks attribution timestamp beats all 3 older threads
+  const newerNote = {
+    id: "note-new",
+    spaceId: "sp-1",
+    title: "刚刚更新的动态笔记",
+    summary: "正文",
+    revision: 2,
+    updatedAt: "刚刚",
+    wordCount: "120 字",
+    blocks: [],
+    rawBlocks: [
+      {
+        id: "b1",
+        kind: "paragraph" as const,
+        content: "hello",
+        author: "user" as const,
+        attribution: { author: "user" as const, actorId: "u1", createdAtMs: now - 500_000, updatedAtMs: now - 10_000, revision: 2 },
+      },
+    ],
+  };
+  const merged1 = mergeRecentSpaceItems(threads, [newerNote], { limit: 3, nowMs: now });
+  assert.equal(merged1.length, 3);
+  assert.equal(merged1[0].kind, "note");
+  assert.equal(merged1[0].id, "note-new");
+  assert.deepEqual(merged1.map((i) => i.id), ["note-new", "th-3", "th-2"]);
+
+  // 2. Note with only relative updatedAt string ("刚刚") also sorts ahead of older threads
+  const relativeNote = {
+    id: "note-rel",
+    spaceId: "sp-1",
+    title: "相对时间笔记",
+    summary: "",
+    revision: 1,
+    updatedAt: "刚刚",
+    wordCount: "20 字",
+    blocks: [],
+  };
+  assert.equal(resolveNoteUpdatedAtMs(relativeNote, now), now);
+  const merged2 = mergeRecentSpaceItems(threads, [relativeNote], { limit: 3, nowMs: now });
+  assert.equal(merged2[0].kind, "note");
+  assert.equal(merged2[0].id, "note-rel");
 });

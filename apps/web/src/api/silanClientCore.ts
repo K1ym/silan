@@ -34,13 +34,40 @@ import type {
   SpaceFilesListResponse,
 } from "./silanTypes.ts";
 
-function isUnrecognizedStreamKeyError(err: SilanApiError): boolean {
+const STRICT_UNRECOGNIZED_STREAM_KEY_RE =
+  /(?:unrecognized_keys?|unrecognized key(?:\(s\))?|unknown[_ ]?key|additional[_ ]?propert(?:y|ies)|unexpected[_ ]?key|invalid[_ ]?key)[^\n.;]{0,40}['"`]?stream['"`]?(?![A-Za-z0-9_])|['"`]stream['"`][^\n.;]{0,30}\b(?:is\s+)?(?:unrecognized|unknown|not allowed|unexpected)\b/i;
+
+function hasStructuredUnrecognizedStreamKey(details: Record<string, unknown> | undefined): boolean {
+  if (!details) return false;
+  const directKeys = details.keys;
+  if (Array.isArray(directKeys) && directKeys.includes("stream")) {
+    const code = typeof details.code === "string" ? details.code : "";
+    if (!code || /unrecognized|unknown|additional|unexpected/i.test(code)) return true;
+  }
+  const issues = Array.isArray(details.issues)
+    ? details.issues
+    : Array.isArray(details.errors)
+      ? details.errors
+      : null;
+  if (!issues) return false;
+  for (const item of issues) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const code = typeof rec.code === "string" ? rec.code : "";
+    if (/unrecognized_keys?|unknown_key|additional_properties/i.test(code) && Array.isArray(rec.keys) && rec.keys.includes("stream")) {
+      return true;
+    }
+    if (typeof rec.message === "string" && STRICT_UNRECOGNIZED_STREAM_KEY_RE.test(rec.message)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isUnsupportedQuickSummonStreamError(err: SilanApiError): boolean {
   if (err.status !== 400) return false;
-  const hay = `${err.code} ${err.message} ${err.details ? JSON.stringify(err.details) : ""}`;
-  return (
-    /(?:unrecognized[_ ]?key|unknown[_ ]?key|additional[_ ]?propert|unexpected[_ ]?key)[\s\S]*['"`]stream['"`]/i.test(hay) ||
-    /['"`]stream['"`][\s\S]*(?:unrecognized|unknown|not allowed|unexpected)/i.test(hay)
-  );
+  if (hasStructuredUnrecognizedStreamKey(err.details)) return true;
+  return STRICT_UNRECOGNIZED_STREAM_KEY_RE.test(err.message);
 }
 
 export class SilanCoreClient extends SilanHttpBase {
@@ -223,7 +250,7 @@ export class SilanCoreClient extends SilanHttpBase {
       this.quickSummonStreamSupported = true;
     } catch (err) {
       if (signal?.aborted) return;
-      if (err instanceof SilanApiError && isUnrecognizedStreamKeyError(err)) {
+      if (err instanceof SilanApiError && isUnsupportedQuickSummonStreamError(err)) {
         this.quickSummonStreamSupported = false;
         const json = await this.quickSummon(payload);
         if (!signal?.aborted) onEvent({ type: "done", data: json as unknown as Record<string, unknown> });

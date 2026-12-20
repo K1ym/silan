@@ -6,6 +6,7 @@ import { PersonaMenu, PROMPT_TEMPLATES, TokenPopover, type RealMentionItem } fro
 import { botRecordToPersona } from "@/hooks/storeDefaults";
 import { usePromptComposer } from "@/hooks/usePromptComposer";
 import { parseTokenAtCaret } from "@/lib/promptHelpers";
+import { draftScopeKey } from "@/stores/useDraftStore";
 import {
   MAIN_BRAIN_PERSONA,
   type AttachedChip, type BotRecord, type Persona, type SpaceItem, type SpaceNote,
@@ -51,7 +52,7 @@ export function PromptBar({
   const resetDismissed = useCallback(() => setTokenDismissed(false), []);
 
   const composer = usePromptComposer({
-    mode, busy, focusTrigger, draftRestore, onClearDraftRestore, onNotify, onSubmit, onSubmitted: handleSubmitted,
+    mode, scopeKey: draftScopeKey(activeSpaceId), busy, focusTrigger, draftRestore, onClearDraftRestore, onNotify, onSubmit, onSubmitted: handleSubmitted,
   });
 
   const activeSpace = spaces.find((s) => s.id === activeSpaceId) ?? null;

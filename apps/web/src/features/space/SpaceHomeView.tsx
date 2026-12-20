@@ -43,12 +43,74 @@ export type SpaceHomeViewProps = {
   onNotify: (msg: string) => void;
 };
 
-type RecentSpaceItem = {
-  key: string;
-  title: string;
-  timeLabel: string;
-  onClick: () => void;
-};
+export type RecentSpaceEntry =
+  | { kind: "thread"; key: string; id: string; title: string; updatedAtMs: number; timeLabel: string; thread: SessionThreadSummary }
+  | { kind: "note"; key: string; id: string; title: string; updatedAtMs: number; timeLabel: string; note: SpaceNote };
+
+export function resolveNoteUpdatedAtMs(
+  note: SpaceNote & { updatedAtMs?: number },
+  nowMs = Date.now(),
+): number {
+  if (typeof note.updatedAtMs === "number" && Number.isFinite(note.updatedAtMs) && note.updatedAtMs > 0) {
+    return note.updatedAtMs;
+  }
+  if (Array.isArray(note.rawBlocks) && note.rawBlocks.length > 0) {
+    let maxBlockMs = 0;
+    for (const blk of note.rawBlocks) {
+      const ts = blk.attribution?.updatedAtMs ?? blk.attribution?.createdAtMs ?? 0;
+      if (typeof ts === "number" && Number.isFinite(ts) && ts > maxBlockMs) maxBlockMs = ts;
+    }
+    if (maxBlockMs > 0) return maxBlockMs;
+  }
+  const raw = note.updatedAt?.trim() ?? "";
+  if (!raw) return 0;
+  if (raw === "刚刚") return nowMs;
+  const secMatch = /^(\d+)\s*秒前$/.exec(raw);
+  if (secMatch) return nowMs - Number(secMatch[1]) * 1_000;
+  const minMatch = /^(\d+)\s*分钟前$/.exec(raw);
+  if (minMatch) return nowMs - Number(minMatch[1]) * 60_000;
+  const hourMatch = /^(\d+)\s*小时前$/.exec(raw);
+  if (hourMatch) return nowMs - Number(hourMatch[1]) * 3_600_000;
+  const dayMatch = /^(\d+)\s*天前$/.exec(raw);
+  if (dayMatch) return nowMs - Number(dayMatch[1]) * 86_400_000;
+  const parsed = Date.parse(raw);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+export function mergeRecentSpaceItems(
+  threads: readonly SessionThreadSummary[],
+  notes: readonly SpaceNote[],
+  opts?: { limit?: number; nowMs?: number },
+): RecentSpaceEntry[] {
+  const limit = opts?.limit ?? 3;
+  const nowMs = opts?.nowMs ?? Date.now();
+  const merged: RecentSpaceEntry[] = [
+    ...threads.map((thread) => ({
+      kind: "thread" as const,
+      key: `thread:${thread.id}`,
+      id: thread.id,
+      title: thread.title,
+      updatedAtMs: Number.isFinite(thread.updatedAtMs) ? thread.updatedAtMs : 0,
+      timeLabel: formatRelativeTime(thread.updatedAtMs),
+      thread,
+    })),
+    ...notes.map((note) => {
+      const noteWithMs = note as SpaceNote & { updatedAtMs?: number };
+      const updatedAtMs = resolveNoteUpdatedAtMs(noteWithMs, nowMs);
+      return {
+        kind: "note" as const,
+        key: `note:${note.id}`,
+        id: note.id,
+        title: note.title,
+        updatedAtMs,
+        timeLabel: note.updatedAt?.trim() ? note.updatedAt : formatRelativeTime(noteWithMs.updatedAtMs ?? updatedAtMs),
+        note,
+      };
+    }),
+  ];
+  merged.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  return merged.slice(0, limit);
+}
 
 export function findRunningSpaceThread(
   threads: readonly SessionThreadSummary[],
@@ -82,29 +144,19 @@ export function SpaceHomeView(p: SpaceHomeViewProps) {
     [p.threads, streamBuffers],
   );
 
-  const recentItems = useMemo<RecentSpaceItem[]>(() => {
-    const sortedThreads = [...p.threads].sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-    const items: RecentSpaceItem[] = sortedThreads.slice(0, 3).map((th) => ({
-      key: `thread:${th.id}`,
-      title: th.title,
-      timeLabel: formatRelativeTime(th.updatedAtMs),
-      onClick: () => p.onSelectThread(th),
-    }));
-    if (items.length < 3) {
-      for (const note of p.notes) {
-        if (items.length >= 3) break;
-        items.push({
-          key: `note:${note.id}`,
-          title: note.title,
-          timeLabel: note.updatedAt,
-          onClick: () => p.onOpenNoteFullWidth(note.id),
-        });
-      }
-    }
-    return items;
-  }, [p.threads, p.notes, p.onSelectThread, p.onOpenNoteFullWidth]);
+  const recentItems = useMemo(
+    () => mergeRecentSpaceItems(p.threads, p.notes, { limit: 3 }),
+    [p.threads, p.notes],
+  );
 
-  const isEmpty = recentItems.length === 0;
+  const expectedRecentCount = useMemo(() => {
+    if (recentItems.length > 0) return recentItems.length;
+    const counts = (p.space as SpaceItem & { counts?: { notes?: number; conversations?: number } }).counts;
+    if (!counts) return 0;
+    return Math.min(3, (counts.notes ?? 0) + (counts.conversations ?? 0));
+  }, [p.space, recentItems.length]);
+
+  const isEmpty = recentItems.length === 0 && expectedRecentCount === 0;
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto bg-page">
@@ -151,7 +203,7 @@ export function SpaceHomeView(p: SpaceHomeViewProps) {
           />
         </div>
 
-        {recentItems.length > 0 && (
+        {recentItems.length > 0 ? (
           <section aria-label="最近" className="mt-9">
             <h2 className="mb-1.5 px-2 text-meta font-medium text-ink-4">最近</h2>
             <div className="flex flex-col">
@@ -159,7 +211,11 @@ export function SpaceHomeView(p: SpaceHomeViewProps) {
                 <button
                   key={item.key}
                   type="button"
-                  onClick={item.onClick}
+                  onClick={() =>
+                    item.kind === "thread"
+                      ? p.onSelectThread(item.thread)
+                      : p.onOpenNoteFullWidth(item.note.id)
+                  }
                   className="flex h-11 w-full items-center justify-between gap-4 rounded-row px-2 text-left transition-colors hover:bg-hover"
                 >
                   <span className="min-w-0 flex-1 truncate text-base text-ink">{item.title}</span>
@@ -168,7 +224,16 @@ export function SpaceHomeView(p: SpaceHomeViewProps) {
               ))}
             </div>
           </section>
-        )}
+        ) : expectedRecentCount > 0 ? (
+          <div aria-hidden className="mt-9">
+            <div className="mb-1.5 h-5" />
+            <div className="flex flex-col">
+              {Array.from({ length: expectedRecentCount }, (_, idx) => (
+                <div key={idx} className="h-11" />
+              ))}
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <div

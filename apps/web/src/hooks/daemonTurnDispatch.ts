@@ -1,48 +1,20 @@
 import { silanClient, type DaemonSseEvent } from "@/api/silanClient";
-import type {
-  BotDirectTurnResponse,
-  QuickSummonResponse,
-  RuntimeTurnResponse,
-} from "@/api/silanTypes";
+import type { BotDirectTurnResponse, QuickSummonResponse, RuntimeTurnResponse } from "@/api/silanTypes";
+import { buildLiveAgentTurn, buildQuickSummonTurn, mapPersistedTurnsToConversation, type StreamedTurnExtras } from "@/hooks/daemonMappers";
 import {
-  buildLiveAgentTurn,
-  buildQuickSummonTurn,
-  mapPersistedTurnsToConversation,
-  type StreamedTurnExtras,
-} from "@/hooks/daemonMappers";
-import {
-  appendNoteExcerptsToPrompt,
-  MAX_TOTAL_ATTACHMENT_UTF8_BYTES,
-  prepareLiveTurnInput,
-  resolveActiveBot,
-  resolveNoteChipAttachments,
-  scrubSecretsFixpoint,
-  type NoteResolutionScope,
-  type PreparedLiveTurnInput,
-  type ResolvedNoteAttachment,
-  type SpaceScopeMeta,
+  appendNoteExcerptsToPrompt, MAX_TOTAL_ATTACHMENT_UTF8_BYTES, prepareLiveTurnInput, resolveActiveBot,
+  resolveNoteChipAttachments, scrubSecretsFixpoint, type NoteResolutionScope, type PreparedLiveTurnInput,
+  type ResolvedNoteAttachment, type SpaceScopeMeta,
 } from "@/hooks/turnAttachments";
 import { useStreamStore, type StreamingToolCall } from "@/stores/useStreamStore";
 import type {
-  AgentToolCall,
-  AgentToolCallStatus,
-  AttachedChip,
-  BotRecord,
-  ConversationTurn,
-  Persona,
-  SessionThreadSummary,
-  SpaceNote,
+  AgentToolCall, AgentToolCallStatus, AttachedChip, BotRecord,
+  ConversationTurn, Persona, SessionThreadSummary, SpaceNote,
 } from "@/types/domain";
 
 export {
-  MAX_TOTAL_ATTACHMENT_UTF8_BYTES,
-  prepareLiveTurnInput,
-  resolveNoteChipAttachments,
-  scrubSecretsFixpoint,
-  type NoteResolutionScope,
-  type PreparedLiveTurnInput,
-  type ResolvedNoteAttachment,
-  type SpaceScopeMeta,
+  MAX_TOTAL_ATTACHMENT_UTF8_BYTES, prepareLiveTurnInput, resolveNoteChipAttachments, scrubSecretsFixpoint,
+  type NoteResolutionScope, type PreparedLiveTurnInput, type ResolvedNoteAttachment, type SpaceScopeMeta,
 };
 
 export type LiveTurnDispatchParams = {
@@ -71,9 +43,18 @@ export type LiveTurnDispatchResult =
     }
   | { ok: false; error: string };
 
+function scrubToolValue(v: unknown, depth = 0): unknown {
+  if (typeof v === "string") return scrubSecretsFixpoint(v);
+  if (depth > 4 || !v || typeof v !== "object") return v;
+  if (Array.isArray(v)) return v.map((x) => scrubToolValue(x, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) out[k] = scrubToolValue(val, depth + 1);
+  return out;
+}
+
 /**
  * Normalizes tool calls across `pi-ai` (`arguments`) and legacy daemon (`args`).
- * Honestly separates model-requested unexecuted tools (`requested`) from verified execution (`completed`/`failed`).
+ * Redacts secret-bearing args and full result previews BEFORE truncation (B5).
  */
 export function normalizeAgentToolCall(
   raw: Record<string, unknown>,
@@ -83,7 +64,7 @@ export function normalizeAgentToolCall(
   const rawArgs = raw.arguments ?? raw.args;
   const args =
     rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
-      ? (rawArgs as Record<string, unknown>)
+      ? (scrubToolValue(rawArgs) as Record<string, unknown>)
       : undefined;
 
   let status: AgentToolCallStatus = defaultStatus;
@@ -93,12 +74,8 @@ export function normalizeAgentToolCall(
   else if (raw.status === "requested") status = "requested";
   else if (raw.result !== undefined) status = "completed";
 
-  const resultPreview =
-    typeof raw.result === "string"
-      ? raw.result.slice(0, 240)
-      : typeof raw.error === "string"
-        ? raw.error.slice(0, 240)
-        : undefined;
+  const rawPreview = typeof raw.result === "string" ? raw.result : typeof raw.error === "string" ? raw.error : undefined;
+  const resultPreview = rawPreview !== undefined ? scrubSecretsFixpoint(rawPreview).slice(0, 240) : undefined;
 
   return { id: typeof raw.id === "string" ? raw.id : undefined, name, arguments: args, status, resultPreview };
 }

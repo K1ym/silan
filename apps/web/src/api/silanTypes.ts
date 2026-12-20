@@ -14,7 +14,12 @@ export type * from "./silanWebLiveTypes.ts";
 export type DaemonConnectionStatus = "preview" | "connected" | "degraded" | "offline";
 
 export type LifecycleState = "active" | "archived";
-export type BotHarness = "model" | "codex" | "claude" | "pi" | "antigravity" | "browser";
+export const WELL_KNOWN_BOT_HARNESSES = ["model", "codex", "claude", "pi", "acp", "antigravity", "browser"] as const;
+export type WellKnownBotHarness = (typeof WELL_KNOWN_BOT_HARNESSES)[number];
+export const BOT_HARNESS_SLUG_RX = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
+/** Open validated harness slug matching daemon `BotHarnessSchema` (supports `"acp"` and future harnesses). */
+export type BotHarness = string;
+export function isValidBotHarness(value: string): boolean { return BOT_HARNESS_SLUG_RX.test(value.trim()); }
 export type BotAllowedRight = "ReadPlain" | "ReadTelemetry" | "Propose" | "Commit" | "Export";
 export type MemoryScope = "global" | "space" | "conversation" | "bot" | "botInSpace";
 export type MemoryCallerMode = "silan_brain" | "bot";

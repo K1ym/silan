@@ -5,7 +5,7 @@
  */
 
 import { silanClient } from "./silanClient.ts";
-import type { DaemonSseEvent } from "./silanTransport.ts";
+import { SilanApiError, type DaemonSseEvent } from "./silanTransport.ts";
 import type { JsonRequester } from "./workspaceApi.ts";
 import type {
   BrowserActionBody,
@@ -214,18 +214,45 @@ export function stepCollaboration(
   return requester.request("POST", `/api/collaborations/${enc(runId)}/step`, body);
 }
 
+export interface CollaborationRunDonePayload {
+  run: CollaborationRun;
+  summary: CollaborationSummary;
+  [key: string]: unknown;
+}
+
 export async function runCollaboration(
   runId: string,
   onEvent?: (ev: DaemonSseEvent) => void,
   opts?: { signal?: AbortSignal },
   requester: ExecutionRequester = silanClient,
-): Promise<void> {
-  const path = `/api/collaborations/${enc(runId)}/run`;
-  if (onEvent && typeof requester.streamSse === "function") {
-    await requester.streamSse(path, {}, onEvent, opts?.signal);
-    return;
+): Promise<CollaborationRunDonePayload | null> {
+  if (typeof requester.streamSse !== "function") {
+    throw new Error("IncompatibleExecutionTransport: runCollaboration requires a transport implementing streamSse");
   }
-  await requester.request<Record<string, unknown>>("POST", path, {});
+  if (opts?.signal?.aborted) return null;
+  const path = `/api/collaborations/${enc(runId)}/run`;
+  let donePayload: CollaborationRunDonePayload | null = null;
+  let streamError: Record<string, unknown> | null = null;
+  await requester.streamSse(
+    path,
+    {},
+    (ev) => {
+      if (opts?.signal?.aborted) return;
+      if (ev.type === "done") donePayload = ev.data as CollaborationRunDonePayload;
+      else if (ev.type === "error") streamError = ev.data;
+      onEvent?.(ev);
+    },
+    opts?.signal,
+  );
+  if (opts?.signal?.aborted) return null;
+  if (streamError) {
+    const errData = streamError as Record<string, unknown>;
+    const status = typeof errData.status === "number" ? errData.status : 500;
+    const code = typeof errData.error === "string" && errData.error ? errData.error : "CollaborationStreamError";
+    const message = typeof errData.message === "string" && errData.message ? errData.message : code;
+    throw new SilanApiError(status, code, message, errData);
+  }
+  return donePayload;
 }
 
 export function resumeCollaboration(runId: string, requester: JsonRequester = silanClient): Promise<{ run: CollaborationRun; summary: CollaborationSummary }> {

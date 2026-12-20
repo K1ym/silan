@@ -12,9 +12,9 @@ export type EffectStateCopy = {
 const STATE_COPY: Record<string, EffectStateCopy> = {
   Proposed: { label: "待确认", tone: "amber", actionable: true, inProgress: false },
   Prepared: { label: "已就绪 · 待确认", tone: "amber", actionable: true, inProgress: false },
-  Authorized: { label: "已授权 · 执行中", tone: "accent", actionable: false, inProgress: true },
+  Authorized: { label: "已批准 · 等待派发", tone: "accent", actionable: false, inProgress: true },
   Dispatched: { label: "已派发 · 等待回执", tone: "accent", actionable: false, inProgress: true },
-  Confirmed: { label: "已执行确认", tone: "green", actionable: false, inProgress: false },
+  Confirmed: { label: "已完成", tone: "green", actionable: false, inProgress: false },
   Cancelled: { label: "已取消", tone: "neutral", actionable: false, inProgress: false },
   Failed: { label: "执行未完成", tone: "red", actionable: false, inProgress: false },
   OutcomeUnknown: { label: "结果待核对", tone: "amber", actionable: false, inProgress: false },

@@ -40,11 +40,11 @@
       --hover: rgba(17, 17, 19, 0.042);
       --hover-2: rgba(17, 17, 19, 0.078);
 
-      /* Accessible neutral ink ramp: >= 4.5:1 on white & rail */
+      /* Accessible neutral ink ramp: >= 4.5:1 on white, rail & active menus */
       --ink: #111113;
       --ink-2: #3d3d44;
-      --ink-3: #595962;
-      --ink-4: #6a6a73;
+      --ink-3: #52525b;
+      --ink-4: #5f5f68;
 
       --line: #e7e7ec;
       --line-strong: #d4d4dc;
@@ -90,9 +90,9 @@
       --hover-2: rgba(255, 255, 255, 0.095);
 
       --ink: #f4f4f5;
-      --ink-2: #c4c4ce;
-      --ink-3: #9e9ea8;
-      --ink-4: #8a8a94;
+      --ink-2: #c8c8d2;
+      --ink-3: #a6a6b2;
+      --ink-4: #9a9aa6;
 
       --line: rgba(255, 255, 255, 0.09);
       --line-strong: rgba(255, 255, 255, 0.16);
@@ -106,7 +106,7 @@
       --ochre: #e2b66d;
       --ochre-ink: #e2b66d;
       --moss: #72b676;
-      --brick: #e48276;
+      --brick: #e8897e;
       --brick-tint: rgba(228, 130, 118, 0.12);
       --brick-line: rgba(228, 130, 118, 0.34);
 
@@ -966,6 +966,8 @@
     .btn-ghost { color: var(--ink-3); font-weight: 450; }
     .btn-ghost:hover { background: var(--hover); color: var(--ink); }
     .btn-danger { background: var(--brick); color: #ffffff; }
+    html.dark .btn-danger,
+    html[data-theme="dark"] .btn-danger { color: #161618; }
     .btn-danger:disabled { opacity: 0.4; cursor: not-allowed; }
     .btn-danger-outline { border: 1px solid var(--brick-line); color: var(--brick); background: transparent; }
     .btn-danger-outline:hover { background: var(--brick-tint); }
@@ -1071,9 +1073,23 @@
       padding: 18px 0;
       border-top: 1px solid var(--line-subtle);
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       gap: 20px;
       flex-wrap: wrap;
+    }
+    .qr-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+      width: 148px;
+    }
+    .qr-sim-note {
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--ink-3);
+      text-align: center;
     }
     .qr-frame {
       width: 128px;
@@ -1498,7 +1514,9 @@
           defaultModelId: "",
           search: "",
           expandedCapId: null,
-          refetchCount: 0
+          refetchCount: 0,
+          lastFetchedEndpoint: "",
+          lastCatalogKey: ""
         },
         connections: {
           subview: "list", // 'list' | 'picker' | 'mail' | 'mcp' | 'pair'
@@ -1608,6 +1626,8 @@
           state.models.fetchedModels = [];
           state.models.selectedIds = new Set();
           state.models.defaultModelId = "";
+          state.models.lastFetchedEndpoint = "";
+          state.models.lastCatalogKey = "";
         } else {
           state.models.step = "select";
           state.models.endpoint = "https://api.openai.com/v1";
@@ -1618,6 +1638,8 @@
           state.models.fetchedModels = cloneCatalog("openai");
           state.models.selectedIds = new Set(["gpt-5.4", "gpt-5.4-mini", "gpt-4.1"]);
           state.models.defaultModelId = "gpt-5.4";
+          state.models.lastFetchedEndpoint = "https://api.openai.com/v1";
+          state.models.lastCatalogKey = "openai";
         }
 
         document.querySelectorAll("[data-scenario]").forEach((btn) => {
@@ -1714,7 +1736,7 @@
             if (cells[y][x]) rects += `<rect x="${x}" y="${y}" width="1" height="1" fill="#111113"/>`;
           }
         }
-        return `<svg width="108" height="108" viewBox="0 0 25 25" shape-rendering="crispEdges" role="img" aria-label="局域网配对二维码"><rect width="25" height="25" fill="#ffffff"/>${rects}</svg>`;
+        return `<svg width="108" height="108" viewBox="0 0 25 25" shape-rendering="crispEdges" role="img" aria-label="离线配对示意码（实机运行由 uqr 实时编码当前配对串）"><rect width="25" height="25" fill="#ffffff"/>${rects}</svg>`;
       }
 
       function renderNav() {
@@ -1829,15 +1851,25 @@
 
         // Step 2: Select Models (Collapsed Connection Summary + Flat Hairline Rows)
         const showSearch = m.fetchedModels.length > 8;
-        const q = m.search.trim().toLowerCase();
+        if (!showSearch && m.search) m.search = "";
+        const q = showSearch ? m.search.trim().toLowerCase() : "";
         const visibleModels = m.fetchedModels.filter((item) => {
           if (!q) return true;
           return item.name.toLowerCase().includes(q) || item.id.toLowerCase().includes(q);
         });
 
+        const catalogIds = new Set(m.fetchedModels.map((x) => x.id));
+        const validSelectedIds = [...m.selectedIds].filter((id) => catalogIds.has(id));
+        if (validSelectedIds.length !== m.selectedIds.size) {
+          m.selectedIds = new Set(validSelectedIds);
+        }
+        if (m.defaultModelId && !m.selectedIds.has(m.defaultModelId)) {
+          m.defaultModelId = validSelectedIds[0] || "";
+        }
+
         foot.classList.add("open");
         const selectedCount = m.selectedIds.size;
-        const defaultModel = m.fetchedModels.find((x) => x.id === m.defaultModelId);
+        const defaultModel = m.fetchedModels.find((x) => x.id === m.defaultModelId && m.selectedIds.has(x.id));
         foot.innerHTML = `
           <div class="sticky-meta">已选 ${selectedCount} 个模型${defaultModel ? ` · 默认 ${esc(defaultModel.name)}` : ""}</div>
           <button type="button" class="btn btn-primary" id="finishModelsBtn" data-action="finish-models" ${selectedCount === 0 ? "disabled" : ""}>完成并使用</button>
@@ -1911,7 +1943,7 @@
                           <div class="level-pills">
                             ${THINKING_LEVELS.map((lv) => {
                               const active = model.levels.includes(lv.id);
-                              return `<button type="button" class="level-pill ${active ? "active" : ""}" data-cap-level="${esc(model.id)}:${lv.id}" aria-pressed="${active}">${lv.label}</button>`;
+                              return `<button type="button" class="level-pill ${active ? "active" : ""}" data-cap-model-id="${esc(model.id)}" data-cap-level="${lv.id}" aria-pressed="${active}">${lv.label}</button>`;
                             }).join("")}
                           </div>
                         </div>
@@ -2090,13 +2122,16 @@
               <p class="onboard-sub">在手机或平板的 Silan 客户端扫描此本机二维码，配对密钥仅在局域网内端到端交换。</p>
             </div>
             <div class="qr-panel">
-              <div class="qr-frame">${buildOfflineQrSvg(c.pairSeed)}</div>
+              <div class="qr-col">
+                <div class="qr-frame">${buildOfflineQrSvg(c.pairSeed)}</div>
+                <div class="qr-sim-note">离线配对示意码（实机运行由 uqr 实时编码当前配对串）</div>
+              </div>
               <div style="flex:1;min-width:180px;">
                 <div class="field-label">一次性配对码</div>
                 <div class="pair-code">${esc(c.pairCode)}</div>
                 <div class="s-row-desc">有效期约 60 秒 · 到期自动失效</div>
                 <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
-                  <button type="button" class="btn btn-outline btn-sm" data-action="refresh-qr">刷新二维码</button>
+                  <button type="button" class="btn btn-outline btn-sm" data-action="refresh-qr">刷新示意码</button>
                   <button type="button" class="btn btn-primary btn-sm" data-action="sim-pair-done">模拟扫码完成</button>
                 </div>
               </div>
@@ -2363,6 +2398,16 @@
         renderNestedModal();
       }
 
+      function clearModelSearch() {
+        state.models.search = "";
+        const searchEl = document.getElementById("modelSearchInput");
+        if (searchEl) searchEl.value = "";
+      }
+
+      function normalizeEndpointUrl(url) {
+        return String(url || "").trim().replace(/\/+$/, "").toLowerCase();
+      }
+
       function performFetchModels(forceError = false) {
         const m = state.models;
         const endpoint = m.endpoint.trim();
@@ -2393,6 +2438,14 @@
         }
 
         const prof = inferEndpointProfile(endpoint);
+        const providerChanged =
+          normalizeEndpointUrl(m.lastFetchedEndpoint) !== normalizeEndpointUrl(endpoint) ||
+          m.lastCatalogKey !== prof.catalogKey;
+        if (providerChanged) {
+          clearModelSearch();
+          m.expandedCapId = null;
+        }
+
         m.error = null;
         m.fetching = true;
         renderPane();
@@ -2402,18 +2455,34 @@
           m.protocol = prof.recognized ? prof.protocol : m.protocol;
           const incoming = cloneCatalog(prof.catalogKey);
 
-          // Merge without wiping existing user selections or custom capability overrides
+          // Preserve capability overrides ONLY for matching model IDs in the new catalog
           const prevById = new Map(m.fetchedModels.map((x) => [x.id, x]));
-          m.fetchedModels = incoming.map((item) => prevById.get(item.id) || item);
+          m.fetchedModels = incoming.map((item) => {
+            const prev = prevById.get(item.id);
+            return prev ? { ...item, ...prev, levels: [...prev.levels] } : item;
+          });
+
+          const incomingIds = new Set(m.fetchedModels.map((x) => x.id));
+          if (providerChanged) {
+            clearModelSearch();
+          }
+          if (m.expandedCapId && !incomingIds.has(m.expandedCapId)) {
+            m.expandedCapId = null;
+          }
+
+          // Intersect selectedModelIds with the new catalog's model IDs
+          m.selectedIds = new Set([...m.selectedIds].filter((id) => incomingIds.has(id)));
 
           if (m.selectedIds.size === 0 && m.fetchedModels.length > 0) {
             m.selectedIds.add(m.fetchedModels[0].id);
-            if (m.fetchedModels[1]) m.selectedIds.add(m.fetchedModels[1].id);
+            if (!providerChanged && m.fetchedModels[1]) m.selectedIds.add(m.fetchedModels[1].id);
             m.defaultModelId = m.fetchedModels[0].id;
           } else if (!m.selectedIds.has(m.defaultModelId)) {
-            const firstSel = [...m.selectedIds][0];
-            m.defaultModelId = firstSel || "";
+            m.defaultModelId = [...m.selectedIds][0] || "";
           }
+
+          m.lastFetchedEndpoint = endpoint;
+          m.lastCatalogKey = prof.catalogKey;
           m.step = "select";
           renderPane();
           showToast(`已拉取 ${m.fetchedModels.length} 个可用模型`);
@@ -2497,11 +2566,16 @@
         if (target.hasAttribute("data-preset")) {
           const preset = ENDPOINT_PRESETS.find((p) => p.id === target.getAttribute("data-preset"));
           if (preset) {
+            const changed = normalizeEndpointUrl(state.models.endpoint) !== normalizeEndpointUrl(preset.url);
             state.models.endpoint = preset.url;
             state.models.protocol = preset.protocol;
             state.models.keyless = preset.keyless;
             if (preset.keyless) state.models.apiKey = "";
             else if (!state.models.apiKey) state.models.apiKey = "sk-demo-••••••••";
+            if (changed) {
+              clearModelSearch();
+              state.models.expandedCapId = null;
+            }
             state.models.presetMenuOpen = false;
             state.models.error = null;
             renderPane();
@@ -2539,6 +2613,8 @@
           state.models.apiKey = "";
           state.models.keyless = false;
           state.models.error = null;
+          clearModelSearch();
+          state.models.expandedCapId = null;
           renderPane();
           return;
         }
@@ -2587,8 +2663,9 @@
           }
           return;
         }
-        if (target.hasAttribute("data-cap-level")) {
-          const [id, lv] = target.getAttribute("data-cap-level").split(":");
+        if (target.hasAttribute("data-cap-model-id") && target.hasAttribute("data-cap-level")) {
+          const id = target.getAttribute("data-cap-model-id");
+          const lv = target.getAttribute("data-cap-level");
           const item = state.models.fetchedModels.find((x) => x.id === id);
           if (item) {
             if (item.levels.includes(lv)) {
@@ -2618,7 +2695,7 @@
           const codeNum = String(100000 + ((state.connections.pairSeed * 193817) % 899999));
           state.connections.pairCode = `${codeNum.slice(0, 3)} ${codeNum.slice(3)}`;
           renderPane();
-          showToast("已生成新的一次性配对二维码");
+          showToast("已刷新一次性配对码与离线示意码");
           return;
         }
         if (action === "sim-pair-done") {
@@ -2808,7 +2885,11 @@
       document.addEventListener("input", (e) => {
         const t = e.target;
         if (t.id === "endpointInput") {
+          const prevEndpoint = state.models.endpoint;
           state.models.endpoint = t.value;
+          if (normalizeEndpointUrl(prevEndpoint) !== normalizeEndpointUrl(t.value)) {
+            clearModelSearch();
+          }
           const prof = inferEndpointProfile(t.value);
           if (prof.keyless !== state.models.keyless) {
             state.models.keyless = prof.keyless;

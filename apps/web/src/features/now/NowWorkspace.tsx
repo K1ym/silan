@@ -13,6 +13,10 @@ import type {
 } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
+export function shouldShowSnoozedRestore(snoozedCount: number): boolean {
+  return snoozedCount > 0;
+}
+
 /**
  * Real Triage Inbox (`此刻` — 100% Real Web-Live Data, Zero Mock Cards):
  * - Pending Ring-0 External Effect Approvals (`GET /api/effects`, Proposed/Prepared)
@@ -116,15 +120,26 @@ export function NowWorkspace({
               只呈现需要你知情、审批、裁决或履约的真实事项。
             </p>
           </div>
-          {doneCommits.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowCompleted((v) => !v)}
-              className="text-meta text-ink-3 transition-colors hover:text-ink"
-            >
-              {showCompleted ? "隐藏已完成" : `查看已完成 (${doneCommits.length})`}
-            </button>
-          )}
+          <div className="flex shrink-0 items-center gap-3">
+            {shouldShowSnoozedRestore(snoozedIds.size) && (
+              <button
+                type="button"
+                onClick={() => setSnoozedIds(new Set())}
+                className="text-meta font-medium text-accent-ink hover:underline"
+              >
+                恢复已暂缓项 ({snoozedIds.size})
+              </button>
+            )}
+            {doneCommits.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowCompleted((v) => !v)}
+                className="text-meta text-ink-3 transition-colors hover:text-ink"
+              >
+                {showCompleted ? "隐藏已完成" : `查看已完成 (${doneCommits.length})`}
+              </button>
+            )}
+          </div>
         </div>
 
         {isEmpty && !showCompleted ? (
@@ -134,6 +149,15 @@ export function NowWorkspace({
             <p className="mt-1 text-ui text-ink-3">
               当外部写入待审批、承诺待履约、产生记忆冲突或裁决前提被推翻时，它们会在这里自然浮现。
             </p>
+            {shouldShowSnoozedRestore(snoozedIds.size) && (
+              <button
+                type="button"
+                onClick={() => setSnoozedIds(new Set())}
+                className="mt-4 inline-flex h-8 items-center rounded-control bg-accent-tint px-3 text-meta font-medium text-accent-ink transition-opacity hover:opacity-90"
+              >
+                恢复已暂缓项 ({snoozedIds.size})
+              </button>
+            )}
           </div>
         ) : (
           <div className="flex flex-col gap-8">
@@ -145,13 +169,13 @@ export function NowWorkspace({
                     <ShieldWarning size={13.5} />
                     <span>外部动作确认 ({activeEffects.length})</span>
                   </span>
-                  {snoozedIds.size > 0 && (
+                  {shouldShowSnoozedRestore(snoozedIds.size) && (
                     <button
                       type="button"
                       onClick={() => setSnoozedIds(new Set())}
                       className="text-micro font-normal text-accent-ink hover:underline"
                     >
-                      恢复已暂缓 ({snoozedIds.size})
+                      恢复已暂缓项 ({snoozedIds.size})
                     </button>
                   )}
                 </div>

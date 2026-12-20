@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import module from "node:module";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import ts from "typescript";
 
 const srcRoot = path.resolve(import.meta.dirname, "../src");
 
@@ -19,9 +20,26 @@ module.registerHooks({
     }
     return nextResolve(specifier, context);
   },
+  load(url, context, nextLoad) {
+    if (url.startsWith("file:") && url.endsWith(".tsx")) {
+      const filePath = fileURLToPath(url);
+      const raw = fs.readFileSync(filePath, "utf8");
+      const out = ts.transpileModule(raw, {
+        fileName: filePath,
+        compilerOptions: {
+          jsx: ts.JsxEmit.ReactJSX,
+          module: ts.ModuleKind.ESNext,
+          target: ts.ScriptTarget.ES2022,
+        },
+      });
+      return { format: "module", source: out.outputText, shortCircuit: true };
+    }
+    return nextLoad(url, context);
+  },
 });
 
-const { SilanDaemonClient } = await import("../src/api/silanClient.ts");
+const { SilanApiError, SilanDaemonClient } = await import("../src/api/silanClient.ts");
+const { isUnsupportedQuickSummonStreamError } = await import("../src/api/silanClientCore.ts");
 const {
   dispatchLiveTurn,
   executeStreamedTurn,
@@ -32,9 +50,13 @@ const {
   shouldApplyDraftRestore,
   shouldClearDraftAfterSubmit,
 } = await import("../src/hooks/usePromptComposer.ts");
+const { shouldCommitHistoryLoad } = await import("../src/hooks/useThreadStream.ts");
+const { draftScopeKey, useDraftStore } = await import("../src/stores/useDraftStore.ts");
 const { buildLiveAgentTurn, mapPersistedTurnsToConversation } = await import("../src/hooks/daemonMappers.ts");
 const { advancePacedCursor } = await import("../src/lib/streamPacing.ts");
 const { deriveStreamPhase, useStreamStore } = await import("../src/stores/useStreamStore.ts");
+const { formatToolDetail, formatToolLabel, resolveToolDisplayName } = await import("../src/ui/ai/ToolChips.tsx");
+const { emptyReplyHint } = await import("../src/components/ConversationStream.tsx");
 const {
   getCachedCodeHighlight,
   requestCodeHighlight,
@@ -385,6 +407,10 @@ test("Wave F1-5: Structural invariants & tight LOC caps across Wave F1-Core file
     "ui/ai/ThinkingState.tsx": 95,
     "ui/ai/ToolChips.tsx": 145,
     "ui/ai/LoadingState.tsx": 65,
+    "stores/useDraftStore.ts": 70,
+    "features/notes/noteSaveCoordinator.ts": 95,
+    "features/notes/DynamicNoteEditor.tsx": 360,
+    "lib/effectCopy.ts": 80,
     "hooks/turnAttachments.ts": 240,
     "hooks/useThreadStream.ts": 240,
     "hooks/usePromptComposer.ts": 180,
@@ -440,9 +466,37 @@ test("Codex Bug #1: In-flight draft edits are never wiped on submit completion o
   );
 
   const composerSrc = fs.readFileSync(path.join(srcRoot, "hooks/usePromptComposer.ts"), "utf8");
-  assert.match(composerSrc, /draftVersionRef/);
+  assert.match(composerSrc, /useDraftStore/);
   assert.match(composerSrc, /shouldClearDraftAfterSubmit/);
   assert.match(composerSrc, /shouldApplyDraftRestore/);
+
+  // B3: Persistent useDraftStore preserves draft B & chips across hero <-> docked remounts on failed submit
+  useDraftStore.getState().resetAll();
+  const key = draftScopeKey("sp-remount");
+  assert.equal(key, "space:sp-remount");
+  assert.equal(draftScopeKey(null), "home");
+
+  useDraftStore.getState().setDraft(key, "草稿 A");
+  const verA = useDraftStore.getState().drafts[key].version;
+  useDraftStore.getState().markSubmitted(key, verA);
+
+  // User types B while A is pending in Docked, then A fails & remounts back to Hero with draftRestore(A)
+  useDraftStore.getState().setDraft(key, "新草稿 B");
+  useDraftStore.getState().setChips(key, [{ id: "note-1", label: "会议纪要", noteId: "n-1" }]);
+  const appliedOverB = useDraftStore.getState().applyRestore(key, { text: "草稿 A", chips: [], nonce: 1001 });
+  assert.equal(appliedOverB, false, "failed submit A's draftRestore must NOT overwrite newer draft B after remount");
+  assert.equal(useDraftStore.getState().drafts[key].draft, "新草稿 B");
+  assert.equal(useDraftStore.getState().drafts[key].chips.length, 1);
+
+  // Untouched draft restores cleanly on failure and clears cleanly on success
+  const key2 = draftScopeKey(null);
+  useDraftStore.getState().setDraft(key2, "未改动草稿");
+  const ver2 = useDraftStore.getState().drafts[key2].version;
+  useDraftStore.getState().markSubmitted(key2, ver2);
+  assert.equal(useDraftStore.getState().applyRestore(key2, { text: "未改动草稿", chips: [], nonce: 2001 }), true);
+  assert.equal(useDraftStore.getState().clearIfUnchanged(key2, ver2), true);
+  assert.equal(useDraftStore.getState().drafts[key2].draft, "");
+  useDraftStore.getState().resetAll();
 });
 
 test("Codex Bug #2: useStreamStore.pushToolCall upserts by ID & reconcileDoneToolCalls upgrades requested -> completed in-place", async () => {
@@ -598,4 +652,90 @@ test("Codex Bug #7: Single unified stream phase, zero nested role=status, and de
 
   const chromeSrc = fs.readFileSync(path.join(srcRoot, "components/stream/TurnChrome.tsx"), "utf8");
   assert.doesNotMatch(chromeSrc, /ThinkingDisclosure|ToolActivityRow/, "dead parallel TurnChrome exports must be removed");
+});
+
+test("B4, B5, B6, N4: History-load race guard, tool-chip secret redaction before basename/truncation, full daemon tool & stopReason vocabulary, and strict stream-400 matcher", () => {
+  // B4: Delayed history load dropped whenever sendPrompt / switch / reset increments historyLoadGenRef
+  assert.equal(shouldCommitHistoryLoad(2, 2, 5, 5), true);
+  assert.equal(shouldCommitHistoryLoad(2, 2, 5, 6), false, "new sendPrompt must invalidate in-flight history load");
+  assert.equal(shouldCommitHistoryLoad(2, 3, 5, 5), false, "session switch must invalidate in-flight history load");
+  const threadStreamSrc = fs.readFileSync(path.join(srcRoot, "hooks/useThreadStream.ts"), "utf8");
+  assert.match(threadStreamSrc, /historyLoadGenRef/);
+  assert.match(threadStreamSrc, /shouldCommitHistoryLoad\(/);
+
+  // B5: Secret-bearing args & result previews redacted BEFORE basename extraction and BEFORE 240-char truncation
+  const secretToken = ["sk", "proj", "A".repeat(40)].join("-");
+  const straddlingResult = `${"x".repeat(229)} ${secretToken} tail`;
+  const normalized = normalizeAgentToolCall({
+    id: "tc-sec",
+    name: "read_mounted_file",
+    arguments: { path: `/workspace/${secretToken}/plan.md`, query: `check ${secretToken}` },
+    status: "completed",
+    result: straddlingResult,
+  });
+  assert.doesNotMatch(JSON.stringify(normalized.arguments), /sk-proj-/);
+  assert.doesNotMatch(normalized.resultPreview ?? "", /sk-proj-/, "secret straddling 240-char boundary must be redacted BEFORE slice");
+
+  const secretLeafLabel = formatToolLabel({
+    name: "read_mounted_file",
+    status: "completed",
+    arguments: { path: `/tmp/${secretToken}.txt` },
+  });
+  assert.doesNotMatch(secretLeafLabel, /sk-proj-/);
+  assert.equal(secretLeafLabel, "读取挂载文件");
+  const secretDetail = formatToolDetail({ query: `token=${secretToken}` });
+  assert.doesNotMatch(secretDetail ?? "", /sk-proj-/);
+
+  // B6: Every registered daemon tool name maps to calm Chinese, with neutral fallback for unknown tools
+  const daemonTools = [
+    "get_situation", "memory_search", "open_memory", "read_mounted_file",
+    "write_mounted_file", "undo_file_effect", "revise_living_synthesis",
+    "retrieve_structural_tensions", "list_mounted_files", "read_note", "list_notes",
+  ];
+  for (const toolName of daemonTools) {
+    const label = resolveToolDisplayName(toolName);
+    assert.notEqual(label, toolName, `${toolName} must not leak raw snake_case`);
+    assert.notEqual(label, "辅助操作", `${toolName} must have an explicit Chinese label`);
+    assert.doesNotMatch(label, /_/);
+  }
+  assert.equal(resolveToolDisplayName("custom_unknown_tool"), "辅助操作");
+
+  // B6: ConversationStream emptyReplyHint maps all stopReason values without leaking raw protocol strings
+  assert.equal(emptyReplyHint("toolUse"), "（模型请求了工具调用，未附带额外正文）");
+  assert.equal(emptyReplyHint("length"), "（输出已达长度上限）");
+  assert.equal(emptyReplyHint("aborted"), "（生成已中止）");
+  assert.equal(emptyReplyHint("error"), "（模型响应中断）");
+  assert.equal(emptyReplyHint("stop"), "");
+  assert.equal(emptyReplyHint("end_turn"), "");
+  const unknownHint = emptyReplyHint("content_filter_xyz");
+  assert.doesNotMatch(unknownHint, /content_filter_xyz/);
+  assert.equal(unknownHint, "（生成已提前结束）");
+
+  // N4: Strict unrecognized 'stream' key 400 detection rejects unrelated concatenated validation errors
+  assert.equal(
+    isUnsupportedQuickSummonStreamError(new SilanApiError(400, "ValidationError", "Unrecognized key(s) in object: 'stream'")),
+    true,
+  );
+  assert.equal(
+    isUnsupportedQuickSummonStreamError(new SilanApiError(400, "ValidationError", "Invalid body", {
+      issues: [{ code: "unrecognized_keys", keys: ["stream"] }],
+    })),
+    true,
+  );
+  assert.equal(
+    isUnsupportedQuickSummonStreamError(new SilanApiError(400, "ValidationError", "Unrecognized key(s) in object: 'thinkingEffort'", {
+      input: { text: "please inspect 'stream' logs" },
+    })),
+    false,
+    "unrelated unrecognized key with 'stream' in details must NOT trigger stream fallback",
+  );
+  assert.equal(
+    isUnsupportedQuickSummonStreamError(new SilanApiError(400, "ValidationError", "Unrecognized key(s) in object: 'foo'; text 'stream' too short")),
+    false,
+    "unrelated clause mentioning 'stream' after semicolon must NOT trigger stream fallback",
+  );
+  assert.equal(
+    isUnsupportedQuickSummonStreamError(new SilanApiError(500, "InternalError", "Unrecognized key(s) in object: 'stream'")),
+    false,
+  );
 });

@@ -42,8 +42,8 @@
 
       --ink: #111113;
       --ink-2: #3d3d44;
-      --ink-3: #595962;
-      --ink-4: #6a6a73;
+      --ink-3: #52525b;
+      --ink-4: #5f5f68;
 
       --line: #e8e8ee;
       --line-strong: #d5d5de;
@@ -90,9 +90,9 @@
       --hover-2: rgba(255, 255, 255, 0.09);
 
       --ink: #f4f4f5;
-      --ink-2: #c4c4ce;
-      --ink-3: #9e9ea8;
-      --ink-4: #8a8a94;
+      --ink-2: #c8c8d2;
+      --ink-3: #a6a6b2;
+      --ink-4: #9a9aa6;
 
       --line: rgba(255, 255, 255, 0.09);
       --line-strong: rgba(255, 255, 255, 0.16);
@@ -106,7 +106,7 @@
       --ochre: #e2b66d;
       --ochre-ink: #e2b66d;
       --moss: #72b676;
-      --brick: #e48276;
+      --brick: #e8897e;
       --brick-tint: rgba(228, 130, 118, 0.12);
       --brick-line: rgba(228, 130, 118, 0.34);
 
@@ -410,12 +410,12 @@
     html.dark .corner-mark,
     html[data-theme="dark"] .corner-mark { opacity: 0.18; }
 
-    /* ── Mode A: Airy Centered Space Home (40-44% visual center, 680px container / 632px measure) ── */
+    /* ── Mode A: Airy Centered Space Home (40-44% visual center via proportional flex, ZERO vh/dvh) ── */
     .space-home-a {
       width: 100%;
       max-width: 680px;
       margin: 0 auto;
-      padding: 0 24px 56px;
+      padding: 0 24px 36px;
       min-height: 100%;
       display: flex;
       flex-direction: column;
@@ -423,10 +423,28 @@
       z-index: 1;
     }
     .space-home-a.empty-center {
-      padding-top: 214px; /* visual center ~41% of 702px stage */
+      padding-top: 0;
+      padding-bottom: 0;
+    }
+    .space-home-a.empty-center::before {
+      content: "";
+      flex: 35 1 20px;
+    }
+    .space-home-a.empty-center::after {
+      content: "";
+      flex: 65 1 20px;
     }
     .space-home-a.active-center {
-      padding-top: 158px;
+      padding-top: 0;
+      padding-bottom: 24px;
+    }
+    .space-home-a.active-center::before {
+      content: "";
+      flex: 24 1 20px;
+    }
+    .space-home-a.active-center::after {
+      content: "";
+      flex: 76 1 20px;
     }
     .space-title-a {
       margin: 0 0 22px;
@@ -661,9 +679,9 @@
     .tray-text {
       font-size: 12.5px;
       color: var(--ink-2);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      line-height: 1.5;
+      white-space: normal;
+      overflow-wrap: anywhere;
     }
     .tray-actions {
       display: flex;
@@ -671,6 +689,32 @@
       gap: 8px;
       flex-shrink: 0;
       flex-wrap: wrap;
+    }
+    .approval-detail {
+      border-top: 1px solid var(--line-subtle);
+      padding-top: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+      color: var(--ink-2);
+      line-height: 1.55;
+    }
+    .approval-detail-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .approval-detail-label {
+      color: var(--ink-4);
+      flex-shrink: 0;
+      min-width: 52px;
+    }
+    .approval-detail-val {
+      color: var(--ink);
+      overflow-wrap: anywhere;
+      flex: 1;
+      min-width: 0;
     }
 
     .composer-box {
@@ -1086,8 +1130,6 @@
     @media (max-width: 780px) {
       .proto-tag { display: none; }
       .sidebar { width: 188px; }
-      .space-home-a.empty-center { padding-top: 164px; }
-      .space-home-a.active-center { padding-top: 112px; }
       .stream-wrap { padding: 20px 18px 28px; }
       .chat-dock { padding: 6px 16px 14px; }
     }
@@ -1124,13 +1166,13 @@
       border-left: 0;
     }
     .viewport-host.frame-mobile .space-home-a,
-    .app-shell.is-mobile .space-home-a { padding: 132px 16px 40px; }
-    .viewport-host.frame-mobile .space-home-a.active-center,
-    .app-shell.is-mobile .space-home-a.active-center { padding-top: 84px; }
+    .app-shell.is-mobile .space-home-a { padding-left: 16px; padding-right: 16px; }
     .viewport-host.frame-mobile .stream-wrap,
     .app-shell.is-mobile .stream-wrap { padding: 18px 14px 24px; }
     .viewport-host.frame-mobile .chat-dock,
     .app-shell.is-mobile .chat-dock { padding: 6px 12px 12px; }
+    .viewport-host.frame-mobile .single-tray,
+    .app-shell.is-mobile .single-tray { margin: 0 8px -1px; padding: 8px 11px; }
 
     @media (max-width: 560px) {
       .hide-on-small { display: none !important; }
@@ -1149,8 +1191,8 @@
         <button type="button" class="proto-btn" data-mode="chat">进入对话 (B 沉底)</button>
         <button type="button" class="proto-btn" data-mode="playbooks">流程目录</button>
         <span class="proto-sep hide-on-small"></span>
-        <button type="button" class="proto-btn hide-on-small" data-sim="secret">模拟密钥粘贴</button>
-        <button type="button" class="proto-btn hide-on-small" data-sim="receipt">自动规则回执</button>
+        <button type="button" class="proto-btn" data-sim="secret">密钥拦截</button>
+        <button type="button" class="proto-btn" data-sim="receipt">自动规则回执</button>
       </div>
       <div class="proto-right">
         <button type="button" class="proto-btn active hide-on-small" data-vp="desktop">1280</button>
@@ -1287,11 +1329,21 @@
         studio: { id: "studio", name: "独立书店选品" }
       };
 
-      const RECENT_ITEMS = [
-        { id: "r1", title: "岚山一日步行路线与雨天备选", time: "14 分钟前" },
-        { id: "r2", title: "清水寺周边安静茶室整理", time: "昨天" },
-        { id: "r3", title: "关西机场至京都站早班车衔接", time: "周二" }
-      ];
+      const SPACE_RECENT = {
+        kyoto: [
+          { id: "r1", title: "岚山一日步行路线与雨天备选", time: "14 分钟前" },
+          { id: "r2", title: "清水寺周边安静茶室整理", time: "昨天" },
+          { id: "r3", title: "关西机场至京都站早班车衔接", time: "周二" }
+        ],
+        reading: [
+          { id: "rd1", title: "《城市意象》第三章划线与批注", time: "2 小时前" },
+          { id: "rd2", title: "长期专栏选题备忘：慢工具与注意力", time: "周三" }
+        ],
+        studio: [
+          { id: "st1", title: "冬季人文社科书单初筛（18 本）", time: "昨天" },
+          { id: "st2", title: "橱窗陈列主题与卡片排版草稿", time: "上周" }
+        ]
+      };
 
       const PLAYBOOKS = [
         { id: "pb1", cmd: "/行程核对", title: "出行前预订与时间衔接核对", desc: "对照机票、住宿与车次，标出换乘间隔不足的环节，不主动发消息。", runs: "上次运行：3 天前" },
@@ -1308,6 +1360,137 @@
         { id: "agent", label: "协作者" }
       ];
 
+      const SECRET_RX = /(?:sk-[a-z0-9_-]{6,}|ghp_[a-z0-9]{8,}|AIza[0-9A-Za-z_-]{12,})/i;
+      const SECRET_RX_G = /(?:sk-[a-z0-9_-]{6,}|ghp_[a-z0-9]{8,}|AIza[0-9A-Za-z_-]{12,})/gi;
+
+      function createEmptySession(spaceId) {
+        const space = SPACES[spaceId] || SPACES.kyoto;
+        return {
+          threadTitle: `${space.name} · 新对话`,
+          messages: [],
+          pendingApproval: null,
+          collaboratorIsolation: false,
+          activePlan: null,
+          selectionRef: null,
+          browserStatus: "idle",
+          assumptions: [],
+          checklist: [],
+          cleanroomRevealed: false,
+          cleanroomShredded: false,
+          quoteSample: spaceId === "kyoto"
+            ? "若遇中雨则将岚山竹林替换为京都国立近代美术馆"
+            : `围绕「${space.name}」的当前对话重点摘录`
+        };
+      }
+
+      function createKyotoSeededSession() {
+        return {
+          threadTitle: "岚山一日步行路线与茶室确认",
+          messages: [
+            {
+              role: "user",
+              text: "帮我核对 11 月 14 日岚山段车次与茶室预约邮件，确认无冲突后再准备发信。"
+            },
+            {
+              role: "silan",
+              text: "已核对当日车次与茶室营业时间：若乘坐 09:18 嵯峨野线抵达，步行至河畔茶室仍有约 35 分钟缓冲。发信前我会停在待确认边界，等待你核对收件人与时间。",
+              hasPlan: true
+            }
+          ],
+          pendingApproval: {
+            id: "appr-kyoto-tea",
+            status: "pending", // 'pending' | 'confirmed' | 'deferred' | 'falsified-deferred'
+            recipient: "tea-house@kyoto.example",
+            timing: "2026-11-14 11:00（2 人 · 窗边席）",
+            subject: "11 月 14 日 11:00 两人茶室席位预约确认",
+            content: "您好，确认预约 11 月 14 日 11:00 两位窗边席；若当日遇中雨仍按原时间到访，感谢安排。",
+            detailsExpanded: false
+          },
+          collaboratorIsolation: false,
+          activePlan: {
+            done: false,
+            collapsed: false
+          },
+          selectionRef: null,
+          browserStatus: "waiting", // 'waiting' | 'authorized' | 'takeover' | 'cancelled'
+          assumptions: [
+            { id: "a1", text: "岚山小火车 11 月 14 日上午仍有 10:02 班次余票", status: "valid" },
+            { id: "a2", text: "京都站寄放行李柜在 08:30 前空位充足", status: "valid" }
+          ],
+          checklist: [
+            { id: "c1", text: "确认关西机场 HARUKA 发车时刻与入住衔接", done: true },
+            { id: "c2", text: "核对茶室预约邮件收件人与日期", done: false },
+            { id: "c3", text: "保留雨天美术馆备选方案并写入动态笔记", done: false }
+          ],
+          cleanroomRevealed: false,
+          cleanroomShredded: false,
+          quoteSample: "若遇中雨则将岚山竹林替换为京都国立近代美术馆"
+        };
+      }
+
+      function createReadingSeededSession() {
+        return {
+          threadTitle: "《城市意象》第三章划线与专栏提纲",
+          messages: [
+            {
+              role: "user",
+              text: "帮我把这周在《城市意象》里划的 4 处关于“路径可读性”的段落归到一起，先别改原笔记。"
+            },
+            {
+              role: "silan",
+              text: "已在「每周阅读笔记」内整理出 4 条相关摘录，并保留了页码出处。你可以直接选中其中一句作为下一篇专栏的开头引文。",
+              hasPlan: false
+            }
+          ],
+          pendingApproval: null,
+          collaboratorIsolation: false,
+          activePlan: null,
+          selectionRef: null,
+          browserStatus: "idle",
+          assumptions: [],
+          checklist: [
+            { id: "rc1", text: "核对 4 条引文页码与原书章节一致", done: true },
+            { id: "rc2", text: "决定是否将对比案例沉淀为新笔记", done: false }
+          ],
+          cleanroomRevealed: false,
+          cleanroomShredded: false,
+          quoteSample: "路径的清晰边界让步行者无需反复查图也能自然建立空间记忆"
+        };
+      }
+
+      function createStudioSeededSession() {
+        return {
+          threadTitle: "冬季人文社科书单初筛",
+          messages: [
+            {
+              role: "user",
+              text: "按读者翻阅频次帮我挑出 6 本适合放在入口桌台的冬季书单候选。"
+            },
+            {
+              role: "silan",
+              text: "已根据「独立书店选品」空间里的往期记录筛出 6 本候选，兼顾短篇随笔与图文画册，暂未调整库存表。",
+              hasPlan: false
+            }
+          ],
+          pendingApproval: null,
+          collaboratorIsolation: false,
+          activePlan: null,
+          selectionRef: null,
+          browserStatus: "idle",
+          assumptions: [],
+          checklist: [],
+          cleanroomRevealed: false,
+          cleanroomShredded: false,
+          quoteSample: "入口桌台保留 6 本主题书，搭配手写一两句阅读切口"
+        };
+      }
+
+      function createSeededSessionForSpace(spaceId) {
+        if (spaceId === "reading") return createReadingSeededSession();
+        if (spaceId === "studio") return createStudioSeededSession();
+        return createKyotoSeededSession();
+      }
+
       const state = {
         theme: "light",
         vp: "desktop",
@@ -1317,45 +1500,33 @@
         drawerTab: "plan",
         mobileNavOpen: false,
         composerText: "",
+        lastCleanDraft: "",
+        pendingPrePasteDraft: null,
+        secretIntercept: null, // null | { matchedSecret, prePasteDraft }
         slashOpen: false,
-        planDone: false,
-        planCollapsed: false,
-        /* Single-Tray Priority State (P0 > P1 > P2 > P3; strictly ONE shown) */
-        tray: {
-          p0Secret: false,
-          p0Approval: true,
-          p1Isolation: false,
-          p2Active: true,
-          p3Selection: false
-        },
-        assumptions: [
-          { id: "a1", text: "岚山小火车 11 月 14 日上午仍有 10:02 班次余票", status: "valid" },
-          { id: "a2", text: "京都站寄放行李柜在 08:30 前空位充足", status: "valid" }
-        ],
-        checklist: [
-          { id: "c1", text: "确认关西机场 HARUKA 发车时刻与入住衔接", done: true },
-          { id: "c2", text: "核对茶室预约邮件收件人与日期", done: false },
-          { id: "c3", text: "保留雨天美术馆备选方案并写入动态笔记", done: false }
-        ],
-        browserStatus: "waiting", // 'waiting' | 'authorized' | 'takeover' | 'cancelled'
-        cleanroomRevealed: false,
-        cleanroomShredded: false,
         receiptOpen: false,
         receiptConflictMode: false,
         receiptUndone: false,
         receiptFrozen: false,
-        chatMessages: [
-          {
-            role: "user",
-            text: "帮我核对 11 月 14 日岚山段车次与茶室预约邮件，确认无冲突后再准备发信。"
-          },
-          {
-            role: "silan",
-            text: "已核对当日车次与茶室营业时间：若乘坐 09:18 嵯峨野线抵达，步行至河畔茶室仍有约 35 分钟缓冲。发信前我会停在待确认边界，等待你核对收件人与时间。",
-            hasPlan: true
-          }
-        ]
+        receiptExpired: false,
+        receiptRemainingSec: 8,
+        receiptDeadlineAt: 0,
+        receiptTickId: null,
+        receiptExpireId: null,
+        receiptAutoHideId: null,
+        spaceSessions: {
+          kyoto: createEmptySession("kyoto"),
+          reading: createEmptySession("reading"),
+          studio: createEmptySession("studio")
+        }
       };
+
+      function currentSession() {
+        if (!state.spaceSessions[state.spaceId]) {
+          state.spaceSessions[state.spaceId] = createEmptySession(state.spaceId);
+        }
+        return state.spaceSessions[state.spaceId];
+      }
 
       function esc(str) {
         return String(str ?? "")
@@ -1383,27 +1554,29 @@
       }
 
       function resolveHighestTray() {
-        if (state.tray.p0Secret) return "p0-secret";
+        if (state.secretIntercept) return "p0-secret";
         if (state.mode !== "chat") return null;
-        if (state.tray.p0Approval) return "p0-approval";
-        if (state.tray.p1Isolation) return "p1-isolation";
-        if (state.tray.p2Active) return "p2-active";
-        if (state.tray.p3Selection) return "p3-selection";
+        const session = currentSession();
+        if (session.pendingApproval && session.pendingApproval.status === "pending") return "p0-approval";
+        if (session.collaboratorIsolation) return "p1-isolation";
+        if (session.activePlan && !session.activePlan.done && session.browserStatus !== "cancelled") return "p2-active";
+        if (session.selectionRef) return "p3-selection";
         return null;
       }
 
       function renderSingleTray() {
         const kind = resolveHighestTray();
         if (!kind) return "";
+        const session = currentSession();
 
         if (kind === "p0-secret") {
           return `
-            <div class="single-tray" role="alert">
+            <div class="single-tray" data-tray-kind="p0-secret" role="alert">
               <div class="tray-top">
                 <div class="tray-left">
                   <span class="dot dot-brick"></span>
                   <span class="tray-badge brick">安全拦截</span>
-                  <span class="tray-text">检测到疑似密钥片段，尚未发送至模型服务</span>
+                  <span class="tray-text">检测到疑似密钥片段（<span class="mono">${esc(state.secretIntercept.matchedSecret.slice(0, 8))}…</span>），尚未发送至模型服务</span>
                 </div>
                 <div class="tray-actions">
                   <button type="button" class="btn btn-primary" data-secret-act="vault">存入密钥库并替换引用</button>
@@ -1416,26 +1589,36 @@
         }
 
         if (kind === "p0-approval") {
+          const appr = session.pendingApproval;
           return `
-            <div class="single-tray">
+            <div class="single-tray" data-tray-kind="p0-approval">
               <div class="tray-top">
                 <div class="tray-left">
                   <span class="dot dot-ochre"></span>
                   <span class="tray-badge ochre">待确认</span>
-                  <span class="tray-text">发送预约确认邮件至 tea-house@kyoto.example（11 月 14 日 11:00）</span>
+                  <span class="tray-text">发送预约确认邮件至 <span class="mono">${esc(appr.recipient)}</span> · ${esc(appr.timing)}</span>
                 </div>
                 <div class="tray-actions">
+                  <button type="button" class="btn btn-ghost" data-tray-act="toggle-approval-detail" aria-expanded="${appr.detailsExpanded}">${appr.detailsExpanded ? "收起详情" : "查看全文"}</button>
                   <button type="button" class="btn btn-ghost" data-tray-act="defer">暂缓</button>
-                  <button type="button" class="btn btn-primary" data-tray-act="confirm">确认发送</button>
+                  <button type="button" class="btn btn-primary" data-tray-act="confirm">确认执行</button>
                 </div>
               </div>
+              ${appr.detailsExpanded ? `
+                <div class="approval-detail" data-approval-detail="open">
+                  <div class="approval-detail-row"><span class="approval-detail-label">收件人</span><span class="approval-detail-val mono">${esc(appr.recipient)}</span></div>
+                  <div class="approval-detail-row"><span class="approval-detail-label">预约时间</span><span class="approval-detail-val">${esc(appr.timing)}</span></div>
+                  <div class="approval-detail-row"><span class="approval-detail-label">邮件主题</span><span class="approval-detail-val">${esc(appr.subject)}</span></div>
+                  <div class="approval-detail-row"><span class="approval-detail-label">拟发正文</span><span class="approval-detail-val">${esc(appr.content)}</span></div>
+                </div>
+              ` : ""}
             </div>
           `;
         }
 
         if (kind === "p1-isolation") {
           return `
-            <div class="single-tray">
+            <div class="single-tray" data-tray-kind="p1-isolation">
               <div class="tray-top">
                 <div class="tray-left">
                   <span class="dot dot-muted"></span>
@@ -1453,7 +1636,7 @@
 
         if (kind === "p2-active") {
           return `
-            <div class="single-tray">
+            <div class="single-tray" data-tray-kind="p2-active">
               <div class="tray-top">
                 <div class="tray-left">
                   <span class="dot dot-accent"></span>
@@ -1469,12 +1652,12 @@
         }
 
         return `
-          <div class="single-tray">
+          <div class="single-tray" data-tray-kind="p3-selection">
             <div class="tray-top">
               <div class="tray-left">
                 <span class="dot dot-accent"></span>
                 <span class="tray-badge accent">引用选区</span>
-                <span class="tray-text">「若遇中雨则将岚山竹林替换为京都国立近代美术馆」</span>
+                <span class="tray-text">「${esc(session.selectionRef.text)}」</span>
               </div>
               <div class="tray-actions">
                 <button type="button" class="btn btn-ghost" data-tray-act="clear-sel">移除</button>
@@ -1487,9 +1670,10 @@
       function renderPromptBar(popoverBelow) {
         const ready = state.composerText.trim().length > 0;
         const space = SPACES[state.spaceId];
+        const session = currentSession();
         return `
           <div class="composer-stack">
-            ${renderSingleTray()}
+            <div id="trayHost">${renderSingleTray()}</div>
             <div class="composer-box">
               <textarea id="composerInput" class="composer-textarea" rows="2" placeholder="在「${esc(space.name)}」中继续，或输入 / 调用流程…">${esc(state.composerText)}</textarea>
               <div class="composer-toolbar">
@@ -1503,8 +1687,8 @@
                   <button type="button" class="tool-btn ${state.slashOpen ? "active" : ""}" id="slashBtn" data-toggle-slash="1" aria-label="调用流程">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M15 5L9 19"/></svg>
                   </button>
-                  <button type="button" class="tool-btn" data-toggle-iso="1">
-                    <span>${state.tray.p1Isolation ? "路线核对 ▾" : "Silan ▾"}</span>
+                  <button type="button" class="tool-btn" data-toggle-iso="1" id="collabToggleBtn">
+                    <span>${session.collaboratorIsolation ? "路线核对 ▾" : "Silan ▾"}</span>
                   </button>
                 </div>
                 <div class="composer-right">
@@ -1529,49 +1713,69 @@
       }
 
       function renderInlinePlan() {
-        if (state.planDone && state.planCollapsed) {
+        const session = currentSession();
+        const plan = session.activePlan;
+        if (!plan) return "";
+
+        if (plan.done && plan.collapsed) {
           return `
             <button type="button" class="plan-collapsed-line" data-plan-act="expand">
               <span class="dot dot-moss"></span>
-              <span>计划已完成（3 项核对已落定）· 展开查看</span>
+              <span>计划已完成（核对步骤已落定）· 展开查看</span>
             </button>
           `;
         }
 
-        const step2State = state.planDone ? "已完成" : "处理中";
-        const step3State = state.planDone ? "已完成" : (state.tray.p0Approval ? "等待确认" : "已完成");
+        const browserCancelled = session.browserStatus === "cancelled";
+        const step2State = browserCancelled ? "已取消" : (plan.done ? "已完成" : "处理中");
+        const step2Dot = browserCancelled ? "dot-muted" : (plan.done ? "dot-moss" : "dot-accent");
+
+        const apprStatus = session.pendingApproval ? session.pendingApproval.status : "none";
+        let step3State = "已完成";
+        let step3Dot = "dot-moss";
+        if (apprStatus === "pending") {
+          step3State = "等待确认";
+          step3Dot = "dot-ochre";
+        } else if (apprStatus === "deferred" || apprStatus === "falsified-deferred") {
+          step3State = "已暂缓";
+          step3Dot = "dot-ochre";
+        } else if (apprStatus === "confirmed" || plan.done) {
+          step3State = "已完成";
+          step3Dot = "dot-moss";
+        }
+
         return `
-          <div class="inline-plan">
+          <div class="inline-plan" data-inline-plan="1">
             <div class="plan-head">
               <span class="plan-head-left">
-                <span class="dot ${state.planDone ? "dot-moss" : "dot-accent"}"></span>
+                <span class="dot ${plan.done ? "dot-moss" : "dot-accent"}"></span>
                 <span>计划</span>
               </span>
               <div style="display:flex;align-items:center;gap:10px;">
                 <button type="button" class="quiet-link" data-open-drawer="plan">查看假设树</button>
-                ${state.planDone
+                ${plan.done
                   ? `<button type="button" class="quiet-link" data-plan-act="collapse">收起</button>`
                   : `<button type="button" class="accent-link" data-plan-act="complete">模拟完成并收起</button>`}
               </div>
             </div>
             <div class="plan-steps">
-              <button type="button" class="plan-step-btn is-done" data-open-drawer="verify">
+              <button type="button" class="plan-step-btn is-done" data-open-drawer="verify" data-plan-step="1">
                 <span class="plan-step-left">
                   <span class="dot dot-moss"></span>
                   <span class="plan-step-title">读取空间内行程笔记与雨天备选</span>
                 </span>
                 <span class="plan-step-meta">已完成</span>
               </button>
-              <button type="button" class="plan-step-btn ${state.planDone ? "is-done" : ""}" data-open-drawer="browser">
+              <button type="button" class="plan-step-btn ${plan.done && !browserCancelled ? "is-done" : ""}" data-open-drawer="browser" data-plan-step="2">
                 <span class="plan-step-left">
-                  <span class="dot ${state.planDone ? "dot-moss" : "dot-accent"}"></span>
+                  <span class="dot ${step2Dot}"></span>
                   <span class="plan-step-title">核对嵯峨野线早班车次时刻表</span>
                 </span>
                 <span class="plan-step-meta">${step2State}</span>
               </button>
-              <button type="button" class="plan-step-btn ${step3State === "已完成" ? "is-done" : ""}" data-open-drawer="cleanroom">
+              <button type="button" class="plan-step-btn ${step3State === "已完成" ? "is-done" : ""}" data-open-drawer="cleanroom" data-plan-step="3">
                 <span class="plan-step-left">
-                  <span class="dot ${step3State === "已完成" ? "dot-moss" : "dot-ochre"}"></span>
+                  <span class="dot ${step3Dot}"></span>
                   <span class="plan-step-title">拟定茶室预约确认邮件草稿</span>
                 </span>
                 <span class="plan-step-meta">${step3State}</span>
@@ -1586,20 +1790,22 @@
         const topbar = document.getElementById("topbar");
         const topLeft = document.getElementById("topbarLeftSlot");
         const space = SPACES[state.spaceId];
+        const session = currentSession();
+        const recentItems = SPACE_RECENT[state.spaceId] || [];
 
         if (state.mode === "empty" || state.mode === "active") {
           topbar.classList.remove("bordered");
           topLeft.innerHTML = "";
           const isEmpty = state.mode === "empty";
           col.innerHTML = `
-            <div class="scroll-canvas">
+            <div class="scroll-canvas" id="homeScrollCanvas">
               <div class="space-home-a ${isEmpty ? "empty-center" : "active-center"}">
                 <h1 class="space-title-a">${esc(space.name)}</h1>
                 ${renderPromptBar(true)}
                 ${isEmpty ? "" : `
                   <section class="recent-quiet" aria-label="最近">
                     <div class="recent-cap">最近</div>
-                    ${RECENT_ITEMS.map((item) => `
+                    ${recentItems.map((item) => `
                       <button type="button" class="recent-row" data-open-recent="${item.id}">
                         <span class="recent-row-title">${esc(item.title)}</span>
                         <span class="recent-row-time">${esc(item.time)}</span>
@@ -1652,25 +1858,28 @@
         topLeft.innerHTML = `
           <button type="button" class="quiet-link" data-mode="active">← ${esc(space.name)}</button>
           <span style="color:var(--ink-4);">/</span>
-          <span style="font-size:13px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">岚山一日步行路线与茶室确认</span>
+          <span style="font-size:13px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(session.threadTitle)}</span>
         `;
 
         col.innerHTML = `
           <div class="scroll-canvas" id="chatScroll">
             <div class="stream-wrap">
-              ${state.chatMessages.map((msg, idx) => {
+              ${session.messages.map((msg, idx) => {
                 if (msg.role === "user") {
                   return `<div class="user-turn ${idx > 0 ? "turn-gap" : ""}">${esc(msg.text)}</div>`;
                 }
                 return `
                   <div class="silan-turn">
-                    ${msg.hasPlan ? renderInlinePlan() : ""}
+                    ${msg.hasPlan && session.activePlan ? renderInlinePlan() : ""}
                     <p>${esc(msg.text)}</p>
                     <div class="turn-links">
-                      <button type="button" class="quiet-link" data-open-drawer="verify">验收清单</button>
-                      <button type="button" class="quiet-link" data-open-drawer="browser">托管浏览器</button>
-                      <button type="button" class="quiet-link" data-open-drawer="cleanroom">洁净室盲审</button>
-                      <button type="button" class="quiet-link" data-open-drawer="agent">协作者回合</button>
+                      <button type="button" class="quiet-link" data-quote-selection="1">${session.selectionRef ? "已引用选区" : "引用此段"}</button>
+                      ${session.activePlan ? `
+                        <button type="button" class="quiet-link" data-open-drawer="verify">验收清单</button>
+                        <button type="button" class="quiet-link" data-open-drawer="browser">托管浏览器</button>
+                        <button type="button" class="quiet-link" data-open-drawer="cleanroom">洁净室盲审</button>
+                        <button type="button" class="quiet-link" data-open-drawer="agent">协作者回合</button>
+                      ` : ""}
                     </div>
                   </div>
                 `;
@@ -1694,6 +1903,7 @@
         btn.classList.toggle("active", state.drawerOpen);
 
         if (!state.drawerOpen) return;
+        const session = currentSession();
 
         document.getElementById("drawerTabs").innerHTML = DRAWER_TABS.map((t) => `
           <button type="button" class="drawer-tab ${state.drawerTab === t.id ? "active" : ""}" data-drawer-tab="${t.id}" role="tab" aria-selected="${state.drawerTab === t.id}">${t.label}</button>
@@ -1701,7 +1911,7 @@
 
         const body = document.getElementById("drawerBody");
         if (state.drawerTab === "plan") {
-          const falsified = state.assumptions.find((a) => a.status === "falsified");
+          const falsified = session.assumptions.find((a) => a.status === "falsified");
           body.innerHTML = `
             <div class="drawer-section-cap">当前假设树</div>
             ${falsified ? `
@@ -1713,19 +1923,21 @@
                 </div>
               </div>
             ` : ""}
-            <div>
-              ${state.assumptions.map((a) => `
-                <div class="drawer-row">
-                  <div class="drawer-row-top">
-                    <span class="drawer-row-title">${a.status === "falsified" ? "已证伪" : "有效前提"}</span>
-                    ${a.status === "falsified"
-                      ? `<span class="tag tag-ochre">待重规划</span>`
-                      : `<button type="button" class="quiet-link" data-falsify="${a.id}">模拟证伪</button>`}
-                  </div>
-                  <div class="drawer-row-body">${esc(a.text)}</div>
-                </div>
-              `).join("")}
-            </div>
+            ${session.assumptions.length === 0
+              ? `<div class="drawer-row-body" style="color:var(--ink-3);">当前空间对话尚未生成执行假设树。</div>`
+              : `<div>
+                  ${session.assumptions.map((a) => `
+                    <div class="drawer-row">
+                      <div class="drawer-row-top">
+                        <span class="drawer-row-title">${a.status === "falsified" ? "已证伪" : "有效前提"}</span>
+                        ${a.status === "falsified"
+                          ? `<span class="tag tag-ochre">待重规划</span>`
+                          : `<button type="button" class="quiet-link" data-falsify="${a.id}">模拟证伪</button>`}
+                      </div>
+                      <div class="drawer-row-body">${esc(a.text)}</div>
+                    </div>
+                  `).join("")}
+                </div>`}
           `;
           return;
         }
@@ -1733,24 +1945,27 @@
         if (state.drawerTab === "verify") {
           body.innerHTML = `
             <div class="drawer-section-cap">验收清单</div>
-            <div>
-              ${state.checklist.map((item) => `
-                <button type="button" class="drawer-row" style="width:100%;text-align:left;" data-toggle-check="${item.id}">
-                  <div class="drawer-row-top">
-                    <span style="display:inline-flex;align-items:center;gap:8px;">
-                      <span class="dot ${item.done ? "dot-moss" : "dot-muted"}"></span>
-                      <span class="drawer-row-body" style="${item.done ? "text-decoration:line-through;color:var(--ink-4);" : "color:var(--ink);"}">${esc(item.text)}</span>
-                    </span>
-                  </div>
-                </button>
-              `).join("")}
-            </div>
+            ${session.checklist.length === 0
+              ? `<div class="drawer-row-body" style="color:var(--ink-3);">当前对话暂无待核对项。</div>`
+              : `<div>
+                  ${session.checklist.map((item) => `
+                    <button type="button" class="drawer-row" style="width:100%;text-align:left;" data-toggle-check="${item.id}">
+                      <div class="drawer-row-top">
+                        <span style="display:inline-flex;align-items:center;gap:8px;">
+                          <span class="dot ${item.done ? "dot-moss" : "dot-muted"}"></span>
+                          <span class="drawer-row-body" style="${item.done ? "text-decoration:line-through;color:var(--ink-4);" : "color:var(--ink);"}">${esc(item.text)}</span>
+                        </span>
+                      </div>
+                    </button>
+                  `).join("")}
+                </div>`}
           `;
           return;
         }
 
         if (state.drawerTab === "browser") {
           const statusMap = {
+            idle: "当前空间未启动托管浏览器",
             waiting: "等待授权继续",
             authorized: "已授权 · 正在读取时刻表",
             takeover: "已由你接管页面操作",
@@ -1758,17 +1973,21 @@
           };
           body.innerHTML = `
             <div class="drawer-section-cap">托管浏览器 · DOM 见证</div>
-            <div class="witness-frame">
-              <div class="witness-url">https://kyoto-transit.example/sagano-timetable</div>
-              <div class="witness-line"><span>09:18 京都站 → 09:35 嵯峨岚山</span><span class="mono">准点</span></div>
-              <div class="witness-line"><span>10:02 小火车龟冈方向</span><span class="mono">余票 4</span></div>
-              <div class="witness-line"><span>当前状态</span><span style="color:var(--accent-ink);">${statusMap[state.browserStatus]}</span></div>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary" data-browser-act="authorized">授权继续</button>
-              <button type="button" class="btn btn-outline" data-browser-act="takeover">接管操作</button>
-              <button type="button" class="btn btn-ghost" data-browser-act="cancelled">取消</button>
-            </div>
+            ${session.browserStatus === "idle"
+              ? `<div class="drawer-row-body" style="color:var(--ink-3);">${statusMap.idle}</div>`
+              : `
+                <div class="witness-frame">
+                  <div class="witness-url">https://kyoto-transit.example/sagano-timetable</div>
+                  <div class="witness-line"><span>09:18 京都站 → 09:35 嵯峨岚山</span><span class="mono">准点</span></div>
+                  <div class="witness-line"><span>10:02 小火车龟冈方向</span><span class="mono">余票 4</span></div>
+                  <div class="witness-line"><span>当前状态</span><span style="color:var(--accent-ink);">${statusMap[session.browserStatus]}</span></div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-primary" data-browser-act="authorized">授权继续</button>
+                  <button type="button" class="btn btn-outline" data-browser-act="takeover">接管操作</button>
+                  <button type="button" class="btn btn-ghost" data-browser-act="cancelled">取消</button>
+                </div>
+              `}
           `;
           return;
         }
@@ -1776,17 +1995,19 @@
         if (state.drawerTab === "cleanroom") {
           body.innerHTML = `
             <div class="drawer-section-cap">洁净室 · 盲审隔离视图</div>
-            ${state.cleanroomShredded ? `
+            ${!session.pendingApproval ? `
+              <div class="drawer-row-body" style="color:var(--ink-3);">当前空间无待盲审的敏感草稿。</div>
+            ` : session.cleanroomShredded ? `
               <div class="drawer-row-body">该份敏感草稿副本已在本地销毁，未写入长期记忆。</div>
               <button type="button" class="btn btn-outline" data-cleanroom-act="reset" style="align-self:flex-start;">恢复演示样本</button>
             ` : `
               <div class="witness-frame">
-                <div class="witness-line"><span>收件人</span><span class="mono">${state.cleanroomRevealed ? "tea-house@kyoto.example" : "t••••e@kyoto.example"}</span></div>
-                <div class="witness-line"><span>预订确认码</span><span class="mono">${state.cleanroomRevealed ? "KYT-8841-NOV" : "KYT-••••-•••"}</span></div>
-                <div class="witness-line"><span>联系电话</span><span class="mono">${state.cleanroomRevealed ? "+81 75-555-0192" : "+81 ••-•••-0192"}</span></div>
+                <div class="witness-line"><span>收件人</span><span class="mono">${session.cleanroomRevealed ? esc(session.pendingApproval.recipient) : "t••••e@kyoto.example"}</span></div>
+                <div class="witness-line"><span>预订确认码</span><span class="mono">${session.cleanroomRevealed ? "KYT-8841-NOV" : "KYT-••••-•••"}</span></div>
+                <div class="witness-line"><span>联系电话</span><span class="mono">${session.cleanroomRevealed ? "+81 75-555-0192" : "+81 ••-•••-0192"}</span></div>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-outline" data-cleanroom-act="reveal">${state.cleanroomRevealed ? "重新遮罩" : "临时显露"}</button>
+                <button type="button" class="btn btn-outline" data-cleanroom-act="reveal">${session.cleanroomRevealed ? "重新遮罩" : "临时显露"}</button>
                 <button type="button" class="btn btn-danger-outline" data-cleanroom-act="shred">阅后即焚</button>
               </div>
             `}
@@ -1806,10 +2027,10 @@
               </svg>
               <div>
                 <div class="drawer-row-title">路线核对协作者</div>
-                <div style="font-size:12px;color:var(--ink-3);">只读切片：行程笔记（2 篇）· 无外发权限</div>
+                <div style="font-size:12px;color:var(--ink-3);">只读切片：当前空间笔记（2 篇）· 无外发权限</div>
               </div>
             </div>
-            <div class="drawer-row-body">已比对步行海拔与雨天室内替代方案，建议将茶室预约固定在 11:00，以便上午雨停前后都能从容衔接。</div>
+            <div class="drawer-row-body">已比对当前空间内的相关文档，建议先核对时间衔接再决定是否需要进一步动作。</div>
             <div style="display:flex;gap:8px;">
               <button type="button" class="btn btn-outline" data-agent-save="1">沉淀至动态笔记</button>
             </div>
@@ -1817,23 +2038,74 @@
         `;
       }
 
+      function clearReceiptTimers() {
+        if (state.receiptTickId) { clearInterval(state.receiptTickId); state.receiptTickId = null; }
+        if (state.receiptExpireId) { clearTimeout(state.receiptExpireId); state.receiptExpireId = null; }
+        if (state.receiptAutoHideId) { clearTimeout(state.receiptAutoHideId); state.receiptAutoHideId = null; }
+      }
+
+      function triggerReceiptSimulation() {
+        clearReceiptTimers();
+        state.receiptOpen = true;
+        state.receiptConflictMode = false;
+        state.receiptUndone = false;
+        state.receiptFrozen = false;
+        state.receiptExpired = false;
+        state.receiptRemainingSec = 8;
+        state.receiptDeadlineAt = Date.now() + 8000;
+        renderReceiptToast();
+
+        state.receiptTickId = setInterval(() => {
+          if (!state.receiptOpen || state.receiptUndone || state.receiptExpired) return;
+          const remaining = Math.max(0, Math.ceil((state.receiptDeadlineAt - Date.now()) / 1000));
+          if (remaining !== state.receiptRemainingSec) {
+            state.receiptRemainingSec = remaining;
+            renderReceiptToast();
+          }
+        }, 250);
+
+        state.receiptExpireId = setTimeout(() => {
+          if (!state.receiptOpen || state.receiptUndone) return;
+          clearReceiptTimers();
+          state.receiptRemainingSec = 0;
+          state.receiptExpired = true;
+          renderReceiptToast();
+          state.receiptAutoHideId = setTimeout(() => {
+            if (state.receiptExpired && state.receiptOpen) {
+              state.receiptOpen = false;
+              renderReceiptToast();
+            }
+          }, 2600);
+        }, 8000);
+      }
+
       function renderReceiptToast() {
         const el = document.getElementById("receiptToast");
         el.classList.toggle("show", state.receiptOpen);
+        el.setAttribute("data-receipt-expired", String(state.receiptExpired));
+        el.setAttribute("data-receipt-remaining", String(state.receiptRemainingSec));
         if (!state.receiptOpen) {
           el.innerHTML = "";
           return;
         }
+        const canUndo = !state.receiptUndone && !state.receiptExpired;
+        let msgText = `已静默执行自动规则：归档 2 份交通票据至「${SPACES[state.spaceId].name}」（剩余 <span class="mono" id="receiptCountdown">${state.receiptRemainingSec}s</span> 可撤回）`;
+        if (state.receiptUndone) {
+          msgText = state.receiptConflictMode
+            ? "已保留你的手工编辑并安全撤回自动改动"
+            : "已完整撤回本次自动归档改动";
+        } else if (state.receiptExpired) {
+          msgText = `已超过 8 秒撤回窗口，本次自动归档已生效（<span class="mono" id="receiptCountdown">0s</span>）`;
+        } else if (state.receiptFrozen) {
+          msgText = `已冻结「发票按月归档」自动规则（剩余 <span class="mono" id="receiptCountdown">${state.receiptRemainingSec}s</span> 可撤回本次）`;
+        }
+
         el.innerHTML = `
           <div class="receipt-row">
-            <span class="receipt-text">
-              ${state.receiptUndone
-                ? (state.receiptConflictMode ? "已保留你的手工编辑并安全撤回自动改动" : "已完整撤回本次自动归档改动")
-                : (state.receiptFrozen ? "已冻结「发票按月归档」自动规则" : "已静默执行自动规则：归档 2 份交通票据至「秋季京都行程」（8s 回执）")}
-            </span>
-            <div style="display:flex;align-items:center;gap:6px;">
-              ${!state.receiptUndone ? `<button type="button" class="btn btn-outline" data-receipt-act="toggle-conflict">${state.receiptConflictMode ? "冲突模式：开" : "模拟编辑冲突"}</button>` : ""}
-              ${!state.receiptUndone ? `<button type="button" class="btn btn-primary" data-receipt-act="undo">撤回改动</button>` : ""}
+            <span class="receipt-text">${msgText}</span>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              ${canUndo ? `<button type="button" class="btn btn-outline" data-receipt-act="toggle-conflict">${state.receiptConflictMode ? "冲突模式：开" : "模拟编辑冲突"}</button>` : ""}
+              ${canUndo ? `<button type="button" class="btn btn-primary" data-receipt-act="undo">撤回改动</button>` : ""}
               <button type="button" class="btn btn-ghost" data-receipt-act="freeze">冻结此自动规则</button>
               <button type="button" class="btn btn-ghost" data-receipt-act="close">关闭</button>
             </div>
@@ -1900,21 +2172,64 @@
         document.getElementById("appShell").classList.toggle("mobile-scrim-on", open);
       }
 
+      function updateTrayDomOnly() {
+        const host = document.getElementById("trayHost");
+        if (host) host.innerHTML = renderSingleTray();
+      }
+
+      function syncSecretDetection() {
+        const match = state.composerText.match(SECRET_RX);
+        if (match) {
+          if (!state.secretIntercept) {
+            const prePasteDraft = state.pendingPrePasteDraft !== null
+              ? state.pendingPrePasteDraft
+              : state.lastCleanDraft;
+            state.secretIntercept = {
+              matchedSecret: match[0],
+              prePasteDraft
+            };
+          } else {
+            state.secretIntercept.matchedSecret = match[0];
+          }
+          state.pendingPrePasteDraft = null;
+          updateTrayDomOnly();
+        } else {
+          state.lastCleanDraft = state.composerText;
+          state.pendingPrePasteDraft = null;
+          if (state.secretIntercept) {
+            state.secretIntercept = null;
+            updateTrayDomOnly();
+          }
+        }
+      }
+
       function submitComposer() {
         const text = state.composerText.trim();
         if (!text) return;
-        if (/sk-[a-z0-9_-]{6,}/i.test(text)) {
-          state.tray.p0Secret = true;
-          renderMainColumn();
+        const match = text.match(SECRET_RX);
+        if (match) {
+          if (!state.secretIntercept) {
+            state.secretIntercept = {
+              matchedSecret: match[0],
+              prePasteDraft: state.lastCleanDraft
+            };
+          }
+          updateTrayDomOnly();
           return;
         }
+
+        const session = currentSession();
+        const space = SPACES[state.spaceId];
         state.composerText = "";
+        state.lastCleanDraft = "";
+        state.pendingPrePasteDraft = null;
+        state.secretIntercept = null;
         state.slashOpen = false;
         state.mode = "chat";
-        state.chatMessages.push({ role: "user", text });
-        state.chatMessages.push({
+        session.messages.push({ role: "user", text });
+        session.messages.push({
           role: "silan",
-          text: "已收到并切入当前空间对话流。我将先核对已有笔记与车次记录，涉及外部发送时会停在待确认边界。",
+          text: `已收到并记录在「${space.name}」当前对话中。你可以继续补充想法，涉及外部动作前我会先向你确认。`,
           hasPlan: false
         });
         render();
@@ -1962,20 +2277,38 @@
         }
 
         if (btn.hasAttribute("data-mode")) {
-          state.mode = btn.getAttribute("data-mode");
+          const nextMode = btn.getAttribute("data-mode");
+          state.mode = nextMode;
           state.slashOpen = false;
           setMobileNav(false);
+          if (nextMode === "empty") {
+            state.spaceSessions[state.spaceId] = createEmptySession(state.spaceId);
+          } else if (nextMode === "chat") {
+            const session = currentSession();
+            if (session.messages.length === 0) {
+              state.spaceSessions[state.spaceId] = createSeededSessionForSpace(state.spaceId);
+            }
+          }
           render();
           return;
         }
         if (btn.hasAttribute("data-select-space")) {
           state.spaceId = btn.getAttribute("data-select-space");
-          if (state.mode === "playbooks") state.mode = "empty";
+          const session = currentSession();
+          if (state.mode === "playbooks") {
+            state.mode = "empty";
+          } else if (state.mode === "chat" && session.messages.length === 0) {
+            state.mode = "empty";
+          }
           setMobileNav(false);
           render();
           return;
         }
         if (btn.hasAttribute("data-open-recent")) {
+          const session = currentSession();
+          if (session.messages.length === 0) {
+            state.spaceSessions[state.spaceId] = createSeededSessionForSpace(state.spaceId);
+          }
           state.mode = "chat";
           render();
           return;
@@ -1994,60 +2327,104 @@
 
         // Prototype simulation shortcuts
         if (btn.getAttribute("data-sim") === "secret") {
-          state.composerText = "帮我把这段密钥存一下：sk-live-89a7f3c2e1";
-          state.tray.p0Secret = true;
+          const preDraft = state.composerText;
+          state.pendingPrePasteDraft = preDraft;
+          state.composerText = preDraft
+            ? `${preDraft}${preDraft.endsWith(" ") ? "" : " "}sk-live-89a7f3c2e1`
+            : "帮我把这段密钥存一下：sk-live-89a7f3c2e1";
+          const match = state.composerText.match(SECRET_RX);
+          state.secretIntercept = {
+            matchedSecret: match ? match[0] : "sk-live-89a7f3c2e1",
+            prePasteDraft: preDraft
+          };
+          state.pendingPrePasteDraft = null;
           renderMainColumn();
           return;
         }
         if (btn.getAttribute("data-sim") === "receipt") {
-          state.receiptOpen = true;
-          state.receiptUndone = false;
-          state.receiptFrozen = false;
-          renderReceiptToast();
+          triggerReceiptSimulation();
           return;
         }
 
-        // Secret intercept actions
+        // Secret intercept actions (replace ONLY matched secret span, preserving surrounding draft!)
         if (btn.hasAttribute("data-secret-act")) {
           const act = btn.getAttribute("data-secret-act");
-          state.tray.p0Secret = false;
+          const intercept = state.secretIntercept;
           if (act === "vault") {
-            state.composerText = "帮我把这段密钥存一下：{{vault:new-secret}}";
-            showToast("已存入本机密钥库并替换为引用占位");
+            state.composerText = state.composerText.replace(SECRET_RX_G, "[已存入密钥库：API_KEY]");
+            showToast("已存入本机密钥库并仅替换敏感片段");
           } else if (act === "redact") {
-            state.composerText = "帮我把这段密钥存一下：[已脱敏]";
-            showToast("已脱敏原文，可安全发送");
+            state.composerText = state.composerText.replace(SECRET_RX_G, "[已脱敏]");
+            showToast("已仅脱敏敏感片段，其余草稿保留");
           } else {
-            state.composerText = "";
-            showToast("已撤销粘贴内容");
+            const restored = intercept && typeof intercept.prePasteDraft === "string"
+              ? intercept.prePasteDraft
+              : state.lastCleanDraft;
+            state.composerText = restored.replace(SECRET_RX_G, "").trim();
+            showToast("已撤销粘贴并恢复原草稿");
+          }
+          state.secretIntercept = null;
+          state.lastCleanDraft = state.composerText;
+          state.pendingPrePasteDraft = null;
+          renderMainColumn();
+          return;
+        }
+
+        // Single-tray priority transitions (NEVER destroy unrelated tray candidates!)
+        if (btn.hasAttribute("data-tray-act")) {
+          const act = btn.getAttribute("data-tray-act");
+          const session = currentSession();
+          if (act === "toggle-approval-detail" && session.pendingApproval) {
+            session.pendingApproval.detailsExpanded = !session.pendingApproval.detailsExpanded;
+            updateTrayDomOnly();
+            return;
+          }
+          if (act === "confirm" && session.pendingApproval) {
+            session.pendingApproval.status = "confirmed";
+            session.pendingApproval.detailsExpanded = false;
+            showToast("已确认执行，托盘平滑切换为下一优先级状态");
+          } else if (act === "defer" && session.pendingApproval) {
+            session.pendingApproval.status = "deferred";
+            session.pendingApproval.detailsExpanded = false;
+            showToast("已暂缓执行，草稿标记为「已暂缓」并保留在当前空间");
+          } else if (act === "exit-iso") {
+            session.collaboratorIsolation = false;
+            showToast("已切回 Silan 主对话");
+          } else if (act === "clear-sel") {
+            session.selectionRef = null;
           }
           renderMainColumn();
           return;
         }
 
-        // Single-tray priority transitions
-        if (btn.hasAttribute("data-tray-act")) {
-          const act = btn.getAttribute("data-tray-act");
-          if (act === "confirm") {
-            state.tray.p0Approval = false;
-            showToast("已确认发送预约邮件，托盘平滑切换为当前执行状态");
-          } else if (act === "defer") {
-            state.tray.p0Approval = false;
-            showToast("已暂缓发送，草稿保留在当前空间");
-          } else if (act === "exit-iso") {
-            state.tray.p1Isolation = false;
-            showToast("已切回 Silan 主对话");
-          } else if (act === "clear-sel") {
-            state.tray.p3Selection = false;
+        if (btn.hasAttribute("data-quote-selection")) {
+          const session = currentSession();
+          if (session.selectionRef) {
+            session.selectionRef = null;
+            showToast("已移除选区引用");
+          } else {
+            session.selectionRef = { text: session.quoteSample };
+            const top = resolveHighestTray();
+            showToast(top === "p3-selection" ? "已附带选区引用至输入区" : "已保存选区引用，当前高优先级提示处理后将自动显示");
           }
           renderMainColumn();
           return;
         }
 
         if (btn.hasAttribute("data-toggle-iso")) {
-          state.tray.p1Isolation = !state.tray.p1Isolation;
-          if (state.tray.p1Isolation && state.mode !== "chat") state.mode = "chat";
-          if (state.tray.p1Isolation) state.tray.p0Approval = false;
+          const session = currentSession();
+          session.collaboratorIsolation = !session.collaboratorIsolation;
+          if (session.collaboratorIsolation && state.mode !== "chat") {
+            if (session.messages.length === 0) {
+              state.spaceSessions[state.spaceId] = createSeededSessionForSpace(state.spaceId);
+              state.spaceSessions[state.spaceId].collaboratorIsolation = true;
+            }
+            state.mode = "chat";
+          }
+          const activeSession = currentSession();
+          if (activeSession.collaboratorIsolation && activeSession.pendingApproval && activeSession.pendingApproval.status === "pending") {
+            showToast("已切入协作者隔离；待确认边界仍按最高优先级保留");
+          }
           render();
           return;
         }
@@ -2060,13 +2437,14 @@
         }
         if (btn.hasAttribute("data-run-playbook")) {
           const pb = PLAYBOOKS.find((x) => x.id === btn.getAttribute("data-run-playbook"));
+          const session = currentSession();
           state.slashOpen = false;
           state.mode = "chat";
-          state.planDone = false;
-          state.planCollapsed = false;
+          session.activePlan = { done: false, collapsed: false };
+          if (session.browserStatus === "idle") session.browserStatus = "waiting";
           if (pb) {
-            state.chatMessages.push({ role: "user", text: `运行流程：${pb.title}（${pb.cmd}）` });
-            state.chatMessages.push({ role: "silan", text: `已按「${pb.title}」步骤启动核对，结果将直接落入当前空间。`, hasPlan: true });
+            session.messages.push({ role: "user", text: `运行流程：${pb.title}（${pb.cmd}）` });
+            session.messages.push({ role: "silan", text: `已按「${pb.title}」步骤启动核对，结果将直接落入当前空间。`, hasPlan: true });
             showToast(`已启动流程：${pb.title}`);
           }
           render();
@@ -2082,15 +2460,16 @@
         }
         if (btn.hasAttribute("data-plan-act")) {
           const act = btn.getAttribute("data-plan-act");
+          const session = currentSession();
+          if (!session.activePlan) return;
           if (act === "complete") {
-            state.planDone = true;
-            state.planCollapsed = true;
-            state.tray.p2Active = false;
+            session.activePlan.done = true;
+            session.activePlan.collapsed = true;
             showToast("计划已完成并自动收折为单行回执");
           } else if (act === "collapse") {
-            state.planCollapsed = true;
+            session.activePlan.collapsed = true;
           } else if (act === "expand") {
-            state.planCollapsed = false;
+            session.activePlan.collapsed = false;
           }
           renderMainColumn();
           return;
@@ -2099,44 +2478,56 @@
         // Drawer interactions
         if (btn.hasAttribute("data-falsify")) {
           const id = btn.getAttribute("data-falsify");
-          const item = state.assumptions.find((x) => x.id === id);
+          const session = currentSession();
+          const item = session.assumptions.find((x) => x.id === id);
           if (item) {
             item.status = "falsified";
-            state.tray.p0Approval = false;
+            if (session.pendingApproval && session.pendingApproval.status === "pending") {
+              session.pendingApproval.status = "falsified-deferred";
+            }
             render();
-            showToast("前提已证伪，已自动暂缓关联确认");
+            showToast("前提已证伪，关联确认已自动标记为「已暂缓」");
           }
           return;
         }
         if (btn.hasAttribute("data-assumption-act")) {
           const act = btn.getAttribute("data-assumption-act");
+          const session = currentSession();
           if (act === "replan") {
-            state.assumptions.forEach((a) => { a.status = "valid"; });
+            session.assumptions.forEach((a) => { a.status = "valid"; });
+            if (session.pendingApproval && session.pendingApproval.status === "falsified-deferred") {
+              session.pendingApproval.status = "pending";
+            }
             showToast("已基于最新时刻完成局部重规划");
           } else {
             showToast("保持暂缓状态，待你手动确认后再继续");
           }
-          renderDrawer();
+          render();
           return;
         }
         if (btn.hasAttribute("data-toggle-check")) {
           const id = btn.getAttribute("data-toggle-check");
-          const item = state.checklist.find((x) => x.id === id);
+          const session = currentSession();
+          const item = session.checklist.find((x) => x.id === id);
           if (item) item.done = !item.done;
           renderDrawer();
           return;
         }
         if (btn.hasAttribute("data-browser-act")) {
-          state.browserStatus = btn.getAttribute("data-browser-act");
-          if (state.browserStatus === "cancelled") state.tray.p2Active = false;
+          const session = currentSession();
+          session.browserStatus = btn.getAttribute("data-browser-act");
+          if (session.browserStatus === "cancelled") {
+            showToast("已取消托管浏览器步骤，计划状态已更新为「已取消」");
+          }
           render();
           return;
         }
         if (btn.hasAttribute("data-cleanroom-act")) {
           const act = btn.getAttribute("data-cleanroom-act");
-          if (act === "reveal") state.cleanroomRevealed = !state.cleanroomRevealed;
-          else if (act === "shred") { state.cleanroomShredded = true; state.cleanroomRevealed = false; showToast("洁净室敏感副本已销毁"); }
-          else { state.cleanroomShredded = false; }
+          const session = currentSession();
+          if (act === "reveal") session.cleanroomRevealed = !session.cleanroomRevealed;
+          else if (act === "shred") { session.cleanroomShredded = true; session.cleanroomRevealed = false; showToast("洁净室敏感副本已销毁"); }
+          else { session.cleanroomShredded = false; }
           renderDrawer();
           return;
         }
@@ -2148,10 +2539,18 @@
         // Receipt toast actions
         if (btn.hasAttribute("data-receipt-act")) {
           const act = btn.getAttribute("data-receipt-act");
-          if (act === "toggle-conflict") state.receiptConflictMode = !state.receiptConflictMode;
-          else if (act === "undo") state.receiptUndone = true;
-          else if (act === "freeze") { state.receiptFrozen = true; showToast("已冻结该自动规则，后续将改为执行前询问"); }
-          else if (act === "close") state.receiptOpen = false;
+          if (act === "toggle-conflict" && !state.receiptExpired && !state.receiptUndone) {
+            state.receiptConflictMode = !state.receiptConflictMode;
+          } else if (act === "undo" && !state.receiptExpired && !state.receiptUndone) {
+            clearReceiptTimers();
+            state.receiptUndone = true;
+          } else if (act === "freeze") {
+            state.receiptFrozen = true;
+            showToast("已冻结该自动规则，后续将改为执行前询问");
+          } else if (act === "close") {
+            clearReceiptTimers();
+            state.receiptOpen = false;
+          }
           renderReceiptToast();
           return;
         }
@@ -2164,11 +2563,18 @@
           const nav = btn.getAttribute("data-nav");
           setMobileNav(false);
           if (nav === "new") {
+            state.spaceSessions[state.spaceId] = createEmptySession(state.spaceId);
             state.mode = "empty";
             render();
           } else {
             showToast("当前原型聚焦空间主页 A→B、按需执行与流程目录");
           }
+        }
+      });
+
+      document.addEventListener("paste", (e) => {
+        if (e.target && e.target.id === "composerInput") {
+          state.pendingPrePasteDraft = e.target.value;
         }
       });
 
@@ -2178,12 +2584,7 @@
           const ready = state.composerText.trim().length > 0;
           const sendBtn = document.getElementById("sendBtn");
           if (sendBtn) sendBtn.classList.toggle("ready", ready);
-          if (/sk-[a-z0-9_-]{6,}/i.test(state.composerText) && !state.tray.p0Secret) {
-            state.tray.p0Secret = true;
-            renderMainColumn();
-            const el = document.getElementById("composerInput");
-            if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-          }
+          syncSecretDetection();
           if (state.composerText === "/") {
             state.slashOpen = true;
             const pop = document.getElementById("slashPopover");

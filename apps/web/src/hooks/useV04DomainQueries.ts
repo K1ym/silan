@@ -45,16 +45,24 @@ export interface LazyQueryOpts {
   requester?: JsonRequester;
 }
 
-export function spacePlansQueryOptions(spaceId: string | null, opts: LazyQueryOpts) {
+export function spacePlansQueryOptions(
+  spaceId: string | null,
+  opts: LazyQueryOpts & { includeArchived?: boolean },
+) {
   return queryOptions<PlanRun[]>({
-    queryKey: spaceId ? queryKeys.spacePlans(spaceId) : (["spacePlans", "__none__"] as const),
+    queryKey: spaceId
+      ? queryKeys.spacePlans(spaceId, { includeArchived: Boolean(opts.includeArchived) })
+      : (["spacePlans", "__none__"] as const),
     enabled: Boolean(spaceId) && opts.enabled,
     staleTime: V04_DOMAIN_STALE_MS,
     queryFn: async () => (await listSpacePlans(spaceId!, opts.requester)).plans,
   });
 }
 
-export function useSpacePlansQuery(spaceId: string | null, opts: LazyQueryOpts) {
+export function useSpacePlansQuery(
+  spaceId: string | null,
+  opts: LazyQueryOpts & { includeArchived?: boolean },
+) {
   return useQuery(spacePlansQueryOptions(spaceId, opts));
 }
 
@@ -84,29 +92,41 @@ export function useRecipeTemplatesQuery(opts: LazyQueryOpts) {
   return useQuery(recipeTemplatesQueryOptions(opts));
 }
 
-export function isolatedRunsQueryOptions(opts: LazyQueryOpts & { spaceId?: string | null }) {
+export function isolatedRunsQueryOptions(
+  opts: LazyQueryOpts & { spaceId?: string | null; includeArchived?: boolean },
+) {
   return queryOptions<IsolatedRunMeta[]>({
-    queryKey: queryKeys.isolatedRuns(opts.spaceId),
+    queryKey: queryKeys.isolatedRuns(opts.spaceId ?? null, { includeArchived: Boolean(opts.includeArchived) }),
     enabled: opts.enabled,
     staleTime: V04_DOMAIN_STALE_MS,
     queryFn: async () => (await listIsolatedRuns({ spaceId: opts.spaceId }, opts.requester)).runs,
   });
 }
 
-export function useIsolatedRunsQuery(opts: LazyQueryOpts & { spaceId?: string | null }) {
+export function useIsolatedRunsQuery(
+  opts: LazyQueryOpts & { spaceId?: string | null; includeArchived?: boolean },
+) {
   return useQuery(isolatedRunsQueryOptions(opts));
 }
 
-export function collaborationsQueryOptions(spaceId: string | null, opts: LazyQueryOpts) {
+export function collaborationsQueryOptions(
+  spaceId: string | null,
+  opts: LazyQueryOpts & { includeArchived?: boolean },
+) {
   return queryOptions<CollaborationListItem[]>({
-    queryKey: spaceId ? queryKeys.collaboration(spaceId) : (["collaboration", "__none__"] as const),
+    queryKey: spaceId
+      ? queryKeys.collaboration(spaceId, { includeArchived: Boolean(opts.includeArchived) })
+      : (["collaboration", "__none__"] as const),
     enabled: Boolean(spaceId) && opts.enabled,
     staleTime: V04_DOMAIN_STALE_MS,
     queryFn: async () => (await listCollaborations(spaceId!, opts.requester)).collaborations,
   });
 }
 
-export function useCollaborationsQuery(spaceId: string | null, opts: LazyQueryOpts) {
+export function useCollaborationsQuery(
+  spaceId: string | null,
+  opts: LazyQueryOpts & { includeArchived?: boolean },
+) {
   return useQuery(collaborationsQueryOptions(spaceId, opts));
 }
 
@@ -162,7 +182,7 @@ export function mcpCatalogQueryOptions(
   opts: LazyQueryOpts & { q?: string; category?: string; registryUrl?: string },
 ) {
   return queryOptions<McpCatalogEntry[]>({
-    queryKey: queryKeys.mcpCatalog(opts.q, opts.category),
+    queryKey: queryKeys.mcpCatalog(opts.q ?? "", opts.category ?? "", opts.registryUrl ?? null),
     enabled: opts.enabled,
     staleTime: V04_DOMAIN_STALE_MS,
     queryFn: async () =>
@@ -181,7 +201,7 @@ export function mcpConnectorsQueryOptions(
   opts: LazyQueryOpts & { spaceId?: string | null; includeArchived?: boolean },
 ) {
   return queryOptions<McpConnectorConfig[]>({
-    queryKey: queryKeys.mcpConnectors(opts.spaceId),
+    queryKey: queryKeys.mcpConnectors(opts.spaceId ?? null, { includeArchived: Boolean(opts.includeArchived) }),
     enabled: opts.enabled,
     staleTime: V04_DOMAIN_STALE_MS,
     queryFn: async () =>
@@ -200,7 +220,7 @@ export function nodesQueryOptions(
   opts: LazyQueryOpts & { spaceId?: string | null; includeRevoked?: boolean },
 ) {
   return queryOptions<{ nodes: ExecutionNode[]; primaryIdentity?: NodePublicIdentity }>({
-    queryKey: queryKeys.nodes(opts.spaceId),
+    queryKey: queryKeys.nodes(opts.spaceId ?? null, { includeRevoked: Boolean(opts.includeRevoked) }),
     enabled: opts.enabled,
     staleTime: V04_DOMAIN_STALE_MS,
     queryFn: () =>

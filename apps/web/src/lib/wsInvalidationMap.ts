@@ -26,7 +26,7 @@ export function getV04DomainInvalidationKeys(ev: DaemonEventFrame): readonly Que
         ? (ev.entityId ?? null)
         : null);
     return [
-      sp ? queryKeys.spacePlans(sp) : (["spacePlans"] as const),
+      sp ? queryKeys.spacePlans(sp) : queryKeys.spacePlans(),
       runId ? queryKeys.planRun(runId) : (["planRun"] as const),
     ];
   }
@@ -64,23 +64,15 @@ export function getV04DomainInvalidationKeys(ev: DaemonEventFrame): readonly Que
   }
 
   if (t.startsWith("node.")) {
-    return [
-      queryKeys.nodes(),
-      sp ? queryKeys.nodeLeases(sp) : (["nodeLeases"] as const),
-      queryKeys.relayStatus,
-    ];
+    return [queryKeys.nodes(), sp ? queryKeys.nodeLeases(sp) : queryKeys.nodeLeases(), queryKeys.relayStatus];
   }
-
+  if (t.startsWith("mcp.")) return [queryKeys.mcpConnectors(), queryKeys.mcpCatalog()];
   if (t.startsWith("isolated_run.")) {
     return sp ? [queryKeys.isolatedRuns(), queryKeys.isolatedRuns(sp)] : [queryKeys.isolatedRuns()];
   }
-
-  if (t === "playbook.executed") {
-    return [queryKeys.playbooks];
-  }
-
+  if (t === "playbook.executed") return [queryKeys.playbooks];
   if (t === "contract.changed" || t === "workstream.acked") {
-    return [sp ? queryKeys.workstreamDrift(sp) : (["workstreamDrift"] as const)];
+    return [sp ? queryKeys.workstreamDrift(sp) : queryKeys.workstreamDrift()];
   }
 
   return [];

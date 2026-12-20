@@ -43,8 +43,8 @@
 
       --ink: #111113;
       --ink-2: #3d3d44;
-      --ink-3: #595962;
-      --ink-4: #6a6a73;
+      --ink-3: #52525b;
+      --ink-4: #5c5c66;
 
       --line: #e8e8ee;
       --line-strong: #d4d4dc;
@@ -93,9 +93,9 @@
       --hover-2: rgba(255, 255, 255, 0.092);
 
       --ink: #f4f4f5;
-      --ink-2: #c4c4ce;
-      --ink-3: #9e9ea8;
-      --ink-4: #8a8a94;
+      --ink-2: #c8c8d2;
+      --ink-3: #a8a8b4;
+      --ink-4: #9c9ca8;
 
       --line: rgba(255, 255, 255, 0.09);
       --line-strong: rgba(255, 255, 255, 0.16);
@@ -109,7 +109,7 @@
       --ochre: #e2b66d;
       --ochre-ink: #e2b66d;
       --moss: #72b676;
-      --brick: #e48276;
+      --brick: #e8897e;
 
       --scrim: rgba(0, 0, 0, 0.56);
       --shadow-composer: 0 2px 14px rgba(0, 0, 0, 0.42);
@@ -363,6 +363,8 @@
       font-weight: 500;
     }
     .mini-act-danger { background: var(--brick); color: #ffffff; }
+    html.dark .mini-act-danger,
+    html[data-theme="dark"] .mini-act-danger { color: #161618; }
     .mini-act-ghost { color: var(--ink-3); }
     .mini-act-ghost:hover { background: var(--hover-2); color: var(--ink); }
 
@@ -472,7 +474,10 @@
     }
     .drop-item:hover { background: var(--hover); }
     .drop-item.active { background: var(--accent-tint); color: var(--accent-ink); font-weight: 500; }
-    .drop-item-meta { font-size: 11.5px; color: var(--ink-4); }
+    .drop-item-meta { font-size: 11.5px; color: var(--ink-3); }
+    .drop-item.active .drop-item-meta { color: var(--accent-ink); }
+    html.dark .drop-item.active .drop-item-meta,
+    html[data-theme="dark"] .drop-item.active .drop-item-meta { color: #c4dcfb; }
 
     /* ── Workspace Body & Single-Column Reading Flow ── */
     .workspace-body {
@@ -518,6 +523,13 @@
       color: var(--ink);
       font-size: 14.5px;
       line-height: 1.62;
+    }
+    .turns-mount {
+      display: flex;
+      flex-direction: column;
+    }
+    .turns-mount + .turns-mount:not(:empty) {
+      margin-top: 34px;
     }
     .turn-block + .turn-block { margin-top: 34px; }
 
@@ -875,7 +887,7 @@
     }
     .thinking-turn-tag {
       font-size: 11px;
-      opacity: 0.82;
+      color: var(--accent-ink);
     }
 
     .send-btn {
@@ -1173,9 +1185,12 @@
                 <button type="button" class="sel-btn" data-sel-act="memory">存为记忆</button>
               </div>
 
-              <!-- Reading Stream -->
+              <!-- Reading Stream (Committed turns & active live stream strictly isolated!) -->
               <div class="stream-scroll" id="streamScroll">
-                <div class="stream-container" id="streamContainer"></div>
+                <div class="stream-container" id="streamContainer">
+                  <div class="turns-mount" id="committedTurnsMount"></div>
+                  <div class="turns-mount" id="liveTurnMount"></div>
+                </div>
               </div>
 
               <!-- Sculpted PromptBar (ONLY elevated surface on screen) -->
@@ -1290,7 +1305,17 @@
           active: false,
           timer: null,
           turnId: null,
-          userToggledThinking: false
+          userToggledThinking: false,
+          liveEl: null,
+          userPrompt: "",
+          shouldThink: false,
+          streamedThinkText: "",
+          thinkStartedAt: 0,
+          thinkDurationLabel: "",
+          thinkExpanded: true,
+          chipLabel: "核对去年复盘记录",
+          chipStatus: "requested",
+          streamedText: ""
         },
         turns: [
           {
@@ -1494,10 +1519,11 @@
       }
 
       function renderCommittedTurns() {
-        const container = document.getElementById("streamContainer");
+        const container = document.getElementById("committedTurnsMount");
         container.innerHTML = state.turns.map((turn, idx) => {
-          const isLatest = idx === state.turns.length - 1;
+          const isLatest = !state.streaming.active && idx === state.turns.length - 1;
           const saveOpen = state.openSaveMenuTurnId === turn.id;
+          const hasProse = !turn.emptyReply && !turn.interruptedEmpty && Array.isArray(turn.paragraphs) && turn.paragraphs.length > 0;
           return `
             <div class="turn-block" data-turn-id="${turn.id}">
               <div class="user-turn">${esc(turn.user)}</div>
@@ -1519,10 +1545,17 @@
                     <span>模型返回了空内容，未生成正文。</span>
                     <button type="button" class="btn btn-outline" data-retry-turn="${turn.id}">重试</button>
                   </div>
-                ` : `
-                  <div class="prose" data-selectable-prose="${turn.id}">
-                    ${turn.paragraphs.map((p) => `<p>${esc(p)}</p>`).join("")}
+                ` : turn.interruptedEmpty ? `
+                  <div class="empty-reply-notice" role="status" data-interrupted-empty="true">
+                    <span>已停止生成，本轮未产出正文</span>
+                    <button type="button" class="btn btn-outline" data-retry-turn="${turn.id}">重试</button>
                   </div>
+                ` : `
+                  ${hasProse ? `
+                    <div class="prose" data-selectable-prose="${turn.id}">
+                      ${turn.paragraphs.map((p) => `<p>${esc(p)}</p>`).join("")}
+                    </div>
+                  ` : ""}
                   ${turn.code ? `
                     <div class="code-block">
                       <div class="code-head">
@@ -1560,38 +1593,61 @@
 
       /*
        * Seamless Real Incremental DOM Text-Node Streaming
-       * Zero 45ms full-DOM wipe! Appends directly into a persistent TextNode before the 2px×15px caret.
+       * Zero full-DOM wipe during streaming! Strictly scoped to activeTurnEl inside sibling #liveTurnMount.
        */
-      function stopActiveStream(userInitiated) {
-        if (!state.streaming.active) return;
-        clearInterval(state.streaming.timer);
+      function resetStreamingState() {
+        if (state.streaming.timer) clearInterval(state.streaming.timer);
         state.streaming.active = false;
         state.streaming.timer = null;
+        state.streaming.turnId = null;
+        state.streaming.userToggledThinking = false;
+        state.streaming.liveEl = null;
+        state.streaming.userPrompt = "";
+        state.streaming.shouldThink = false;
+        state.streaming.streamedThinkText = "";
+        state.streaming.thinkStartedAt = 0;
+        state.streaming.thinkDurationLabel = "";
+        state.streaming.thinkExpanded = true;
+        state.streaming.chipStatus = "requested";
+        state.streaming.streamedText = "";
+        const liveMount = document.getElementById("liveTurnMount");
+        if (liveMount) liveMount.innerHTML = "";
+      }
 
-        const liveWrap = document.getElementById("liveTurnBlock");
-        if (liveWrap) {
-          const textSoFar = liveWrap.dataset.streamedText || "";
-          const userPrompt = liveWrap.dataset.userPrompt || "";
-          const thinkText = liveWrap.dataset.thinkText || "";
-          const thinkExpanded = liveWrap.dataset.thinkExpanded === "true";
+      function stopActiveStream(userInitiated) {
+        if (!state.streaming.active) return;
 
-          state.turns.push({
-            id: `turn-${Date.now()}`,
-            user: userPrompt,
-            thinking: thinkText ? { duration: "2.1 秒", text: thinkText, expanded: thinkExpanded } : null,
-            sources: [],
-            extraChips: [{ label: "核对去年复盘记录", status: "done" }],
-            paragraphs: textSoFar ? textSoFar.split("\n\n") : ["（已在正文输出前停止）"],
-            code: null,
-            citations: 1,
-            emptyReply: false,
-            stopped: Boolean(userInitiated)
-          });
-        }
+        const s = state.streaming;
+        const textSoFar = s.streamedText;
+        const hasProse = textSoFar.trim().length > 0;
+        const thinkSoFar = s.streamedThinkText;
+        const elapsedSec = s.thinkStartedAt
+          ? Math.max(0.1, (Date.now() - s.thinkStartedAt) / 1000).toFixed(1)
+          : "0.1";
+        const thinkDuration = s.thinkDurationLabel || `${elapsedSec} 秒`;
 
+        // Commit ONLY actual streamed thinking, actual tool status (never flip requested->done!),
+        // actual streamed prose, and ZERO fabricated citations!
+        state.turns.push({
+          id: s.turnId || `turn-${Date.now()}`,
+          user: s.userPrompt,
+          thinking: thinkSoFar
+            ? { duration: thinkDuration, text: thinkSoFar, expanded: s.thinkExpanded }
+            : null,
+          sources: [],
+          extraChips: [{ label: s.chipLabel, status: s.chipStatus }],
+          paragraphs: hasProse ? textSoFar.split("\n\n") : [],
+          code: null,
+          citations: 0,
+          emptyReply: false,
+          interruptedEmpty: !hasProse,
+          stopped: Boolean(userInitiated)
+        });
+
+        resetStreamingState();
         renderCommittedTurns();
         renderSendOrStopButton();
-        if (userInitiated) showToast("已停止生成");
+        if (userInitiated) showToast(hasProse ? "已停止生成，已保留实际产出内容" : "已停止生成，本轮未产出正文");
       }
 
       function startIncrementalStream(userText, replaceTurnId) {
@@ -1599,81 +1655,105 @@
 
         if (replaceTurnId) {
           state.turns = state.turns.filter((t) => t.id !== replaceTurnId);
-          renderCommittedTurns();
         }
 
+        // Snapshot per-turn thinking override at submit time, then IMMEDIATELY reset composer to 'auto'
         const m = currentModel();
-        const depth = state.thinkingDepth;
+        const turnDepth = state.thinkingDepth;
+        if (state.thinkingDepth !== "auto") {
+          state.thinkingDepth = "auto";
+          state.thinkingMenuOpen = false;
+          renderThinkingPill();
+          if (state.drawerOpen) renderDrawer();
+        }
+
         const shouldThink = m.supportsThinking;
         const thinkCopy = shouldThink
-          ? `本轮采用${depth === "auto" ? "自动" : THINKING_LABELS[depth]}深度推演：先核对参与者时间窗口与场地容量，再压缩为可直接执行的清单。`
+          ? `本轮采用${turnDepth === "auto" ? "自动" : THINKING_LABELS[turnDepth]}深度推演：先核对参与者时间窗口与场地容量，再压缩为可直接执行的清单。`
           : "";
 
+        const turnSeq = state.turns.length + 1;
         const fullProse =
-          "已按你的节奏补充了第二周的午后答疑安排：建议将时长严格收口在 45 分钟内，前 15 分钟只处理大家提前标出的疑难段落，后 30 分钟留给自由延展。\n\n" +
-          "如果需要把这份时间表同步写回「十月共读动态笔记」，直接点下方「沉淀」即可，不会改动你先前手写的书单备注。";
+          `已按你的需求整理第 ${turnSeq} 轮回应（「${userText.slice(0, 18)}${userText.length > 18 ? "…" : ""}」）：建议将第二周午后答疑严格收口在 45 分钟内，前 15 分钟聚焦提前标出的疑难段落，后 30 分钟留给自由延展。\n\n` +
+          `如果需要把这份安排同步写回「十月共读动态笔记」，直接点下方「沉淀」即可，不会改动你先前手写的书单备注。`;
 
+        const turnId = `turn-${Date.now()}-${turnSeq}`;
         state.streaming.active = true;
+        state.streaming.turnId = turnId;
         state.streaming.userToggledThinking = false;
+        state.streaming.userPrompt = userText;
+        state.streaming.shouldThink = shouldThink;
+        state.streaming.streamedThinkText = "";
+        state.streaming.thinkStartedAt = shouldThink ? Date.now() : 0;
+        state.streaming.thinkDurationLabel = "";
+        state.streaming.thinkExpanded = true;
+        state.streaming.chipLabel = "核对去年复盘记录";
+        state.streaming.chipStatus = "requested";
+        state.streaming.streamedText = "";
+
+        renderCommittedTurns();
         renderSendOrStopButton();
 
-        const container = document.getElementById("streamContainer");
-        const block = document.createElement("div");
-        block.id = "liveTurnBlock";
-        block.className = "turn-block";
-        block.dataset.userPrompt = userText;
-        block.dataset.thinkText = thinkCopy;
-        block.dataset.thinkExpanded = "true";
-        block.dataset.streamedText = "";
+        const liveMount = document.getElementById("liveTurnMount");
+        liveMount.innerHTML = "";
+        const activeTurnEl = document.createElement("div");
+        activeTurnEl.className = "turn-block";
+        activeTurnEl.dataset.turnId = turnId;
+        activeTurnEl.dataset.liveTurn = "true";
+        state.streaming.liveEl = activeTurnEl;
 
-        block.innerHTML = `
+        activeTurnEl.innerHTML = `
           <div class="user-turn">${esc(userText)}</div>
           <article class="silan-turn is-latest">
             ${shouldThink ? `
-              <div class="thinking-margin" id="liveThinkingMargin">
-                <button type="button" class="thinking-head" id="liveThinkingToggle" aria-expanded="true">
-                  <span id="liveThinkingLabel">思考中…</span>
-                  <span id="liveThinkingArrow" aria-hidden="true">▴</span>
+              <div class="thinking-margin" data-live-role="thinking-margin">
+                <button type="button" class="thinking-head" data-live-role="thinking-toggle" aria-expanded="true">
+                  <span data-live-role="thinking-label">思考中…</span>
+                  <span data-live-role="thinking-arrow" aria-hidden="true">▴</span>
                 </button>
-                <div class="thinking-body" id="liveThinkingBody"></div>
+                <div class="thinking-body" data-live-role="thinking-body"></div>
               </div>
             ` : ""}
-            <div class="tool-chips" id="liveChips">
-              <span class="tool-chip" id="liveChipItem">
-                <span class="chip-dot requested" id="liveChipDot"></span>
+            <div class="tool-chips" data-live-role="chips">
+              <span class="tool-chip" data-live-role="chip-item">
+                <span class="chip-dot requested" data-live-role="chip-dot"></span>
                 <span>核对去年复盘记录</span>
-                <span class="chip-state" id="liveChipState">已请求</span>
+                <span class="chip-state" data-live-role="chip-state">已请求</span>
               </span>
             </div>
-            <div class="waiting-line" id="liveWaitingLine">
+            <div class="waiting-line" data-live-role="waiting-line">
               <span class="waiting-dot"></span>
               <span>正在衔接资料并整理回答…</span>
             </div>
-            <div class="prose" id="liveProse" style="display:none;"><p id="liveProseP"></p></div>
+            <div class="prose" data-live-role="prose" style="display:none;"><p data-live-role="prose-p"></p></div>
           </article>
         `;
-        container.appendChild(block);
+        liveMount.appendChild(activeTurnEl);
 
         const scrollEl = document.getElementById("streamScroll");
         scrollEl.scrollTop = scrollEl.scrollHeight;
 
-        const thinkBodyEl = document.getElementById("liveThinkingBody");
-        const thinkLabelEl = document.getElementById("liveThinkingLabel");
-        const thinkArrowEl = document.getElementById("liveThinkingArrow");
-        const thinkToggleEl = document.getElementById("liveThinkingToggle");
-        if (thinkToggleEl) {
+        const thinkBodyEl = activeTurnEl.querySelector('[data-live-role="thinking-body"]');
+        const thinkLabelEl = activeTurnEl.querySelector('[data-live-role="thinking-label"]');
+        const thinkArrowEl = activeTurnEl.querySelector('[data-live-role="thinking-arrow"]');
+        const thinkToggleEl = activeTurnEl.querySelector('[data-live-role="thinking-toggle"]');
+        const chipDotEl = activeTurnEl.querySelector('[data-live-role="chip-dot"]');
+        const chipStateEl = activeTurnEl.querySelector('[data-live-role="chip-state"]');
+        const waitingLineEl = activeTurnEl.querySelector('[data-live-role="waiting-line"]');
+        const proseWrap = activeTurnEl.querySelector('[data-live-role="prose"]');
+        const proseP = activeTurnEl.querySelector('[data-live-role="prose-p"]');
+
+        if (thinkToggleEl && thinkBodyEl) {
           thinkToggleEl.addEventListener("click", () => {
             state.streaming.userToggledThinking = true;
             const collapsed = thinkBodyEl.classList.toggle("collapsed");
-            block.dataset.thinkExpanded = String(!collapsed);
+            state.streaming.thinkExpanded = !collapsed;
             thinkToggleEl.setAttribute("aria-expanded", String(!collapsed));
-            thinkArrowEl.textContent = collapsed ? "▾" : "▴";
+            if (thinkArrowEl) thinkArrowEl.textContent = collapsed ? "▾" : "▴";
           });
         }
 
-        // Persistent text node + refined 2px × 15px vertical caret
-        const proseWrap = document.getElementById("liveProse");
-        const proseP = document.getElementById("liveProseP");
+        // Persistent text node + refined 2px × 15px vertical caret (strictly scoped to activeTurnEl!)
         const textNode = document.createTextNode("");
         const caret = document.createElement("span");
         caret.className = "stream-caret";
@@ -1690,9 +1770,11 @@
           if (phase === "thinking") {
             const chunk = thinkCopy.slice(thinkIdx, thinkIdx + 4);
             thinkIdx += 4;
-            if (thinkBodyEl) thinkBodyEl.textContent += chunk;
+            state.streaming.streamedThinkText += chunk;
+            if (thinkBodyEl) thinkBodyEl.textContent = state.streaming.streamedThinkText;
             if (thinkIdx >= thinkCopy.length) {
               phase = "chip";
+              state.streaming.thinkDurationLabel = "2.1 秒";
               if (thinkLabelEl) thinkLabelEl.textContent = "已思考 2.1 秒";
             }
             scrollEl.scrollTop = scrollEl.scrollHeight;
@@ -1702,21 +1784,19 @@
           if (phase === "waiting" || phase === "chip") {
             waitTicks += 1;
             if (waitTicks === 3) {
-              const dot = document.getElementById("liveChipDot");
-              const st = document.getElementById("liveChipState");
-              if (dot) dot.className = "chip-dot done";
-              if (st) st.textContent = "已完成";
+              state.streaming.chipStatus = "done";
+              if (chipDotEl) chipDotEl.className = "chip-dot done";
+              if (chipStateEl) chipStateEl.textContent = "已完成";
             }
             if (waitTicks >= 5) {
               // Auto-collapse ThinkingState gently on first prose delta unless user manually toggled
               if (shouldThink && !state.streaming.userToggledThinking && thinkBodyEl) {
                 thinkBodyEl.classList.add("collapsed");
-                block.dataset.thinkExpanded = "false";
+                state.streaming.thinkExpanded = false;
                 if (thinkToggleEl) thinkToggleEl.setAttribute("aria-expanded", "false");
                 if (thinkArrowEl) thinkArrowEl.textContent = "▾";
               }
-              const wl = document.getElementById("liveWaitingLine");
-              if (wl) wl.remove();
+              if (waitingLineEl && waitingLineEl.parentNode) waitingLineEl.remove();
               proseWrap.style.display = "block";
               phase = "prose";
             }
@@ -1727,50 +1807,37 @@
           const delta = fullProse.slice(proseIdx, proseIdx + 3);
           proseIdx += 3;
           textNode.data += delta;
-          block.dataset.streamedText = textNode.data;
+          state.streaming.streamedText = textNode.data;
           scrollEl.scrollTop = scrollEl.scrollHeight;
 
           if (proseIdx >= fullProse.length) {
-            clearInterval(state.streaming.timer);
-            state.streaming.active = false;
-            state.streaming.timer = null;
+            const finalText = textNode.data;
+            const finalThink = state.streaming.streamedThinkText;
+            const finalThinkExpanded = state.streaming.thinkExpanded;
+            const finalThinkDur = state.streaming.thinkDurationLabel || "2.1 秒";
+            const finalChipStatus = state.streaming.chipStatus;
+            const finalChipLabel = state.streaming.chipLabel;
 
-            // Smooth handoff: remove caret & append quiet TurnChrome in place (ZERO layout jump!)
-            caret.remove();
-            const finalId = `turn-${Date.now()}`;
             state.turns.push({
-              id: finalId,
+              id: turnId,
               user: userText,
-              thinking: shouldThink ? { duration: "2.1 秒", text: thinkCopy, expanded: block.dataset.thinkExpanded === "true" } : null,
+              thinking: shouldThink && finalThink
+                ? { duration: finalThinkDur, text: finalThink, expanded: finalThinkExpanded }
+                : null,
               sources: [],
-              extraChips: [{ label: "核对去年复盘记录", status: "done" }],
-              paragraphs: textNode.data.split("\n\n"),
+              extraChips: [{ label: finalChipLabel, status: finalChipStatus }],
+              paragraphs: finalText.split("\n\n"),
               code: null,
               citations: 1,
               emptyReply: false,
+              interruptedEmpty: false,
               stopped: false
             });
-            block.id = "";
-            block.dataset.turnId = finalId;
-            const art = block.querySelector(".silan-turn");
-            const footer = document.createElement("footer");
-            footer.className = "turn-chrome";
-            footer.innerHTML = `
-              <div class="turn-chrome-left">
-                <button type="button" class="cite-link" data-open-cite="memory"><span>记忆引用 1</span></button>
-              </div>
-              <div class="turn-chrome-right">
-                <button type="button" class="chrome-btn" data-copy-turn="${finalId}">复制</button>
-                <button type="button" class="chrome-btn" data-toggle-save-menu="${finalId}" aria-expanded="false">沉淀 ▾</button>
-                <div class="dropdown-menu align-right drop-up" style="width:152px;" role="menu">
-                  <button type="button" class="drop-item" data-save-act="note" role="menuitem">写入动态笔记</button>
-                  <button type="button" class="drop-item" data-save-act="memory" role="menuitem">存为记忆</button>
-                  <button type="button" class="drop-item" data-save-act="canvas" role="menuitem">贴成画布卡片</button>
-                </div>
-              </div>
-            `;
-            art.appendChild(footer);
+
+            resetStreamingState();
+            renderCommittedTurns();
             renderSendOrStopButton();
+            scrollEl.scrollTop = scrollEl.scrollHeight;
           }
         }, 48);
       }

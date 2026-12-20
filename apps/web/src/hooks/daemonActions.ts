@@ -360,6 +360,18 @@ export async function runShredCompartment(
   }
 }
 
+export function interpretCancelEffectOutcome(res: { released?: boolean; state?: string }): ActionOutcome {
+  const state = String(res.state ?? "");
+  const stateLabel = describeEffectState(state || "Cancelled").label;
+  if (res.released === true || state === "Cancelled") {
+    return { ok: true, message: `已取消该待确认操作（${stateLabel}）` };
+  }
+  return {
+    ok: false,
+    message: `无法取消：操作已进入执行（当前状态：${stateLabel}）`,
+  };
+}
+
 export async function runEffectDecision(
   client: SilanDaemonClient,
   effectId: string,
@@ -377,7 +389,7 @@ export async function runEffectDecision(
     }
     const res = await client.cancelEffect(effectId);
     await refresh();
-    return { ok: true, message: `已取消该待确认操作（${describeEffectState(String(res.state ?? "Cancelled")).label}）` };
+    return interpretCancelEffectOutcome(res);
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : "待确认操作处理失败" };
   }

@@ -188,32 +188,21 @@ export interface ReplanInput {
 }
 export interface RegroundPlanInput { reason?: string; confirmCompensatingAction?: boolean }
 
-// --- Verification Recipes & Built-in Playbooks ---
+// --- Verification Recipes & Built-in Playbooks (`space-capabilities.ts`, `v03-cognition.ts`) ---
 export type VerificationRecipeKind = "checklist" | "sandbox_command" | "artifact_schema" | "external_gate";
-export interface VerificationRecipe {
-  id: string; label: string; description?: string; kind: VerificationRecipeKind;
-  commandArgv?: string[]; assertions?: string[]; requireHardSandbox?: true; timeoutMs?: number;
-}
-export interface StarterSpaceRecipeTemplate { id: string; label: string; description: string; verificationRecipes?: VerificationRecipe[]; [key: string]: unknown }
+export interface VerificationRecipe { id: string; label: string; description?: string; kind: VerificationRecipeKind; commandArgv?: string[]; assertions?: string[]; requireHardSandbox?: true; timeoutMs?: number }
+export interface ReviewRecipe { id: string; label: string; recipeTag: string; instructionTemplate: string; mask: IsolationMaskConfig; requiredBeforePublish: boolean }
+export interface RemoteComputeGate { id: string; label: string; nodeId: string; maxEffectClass: "pure_read" | "reversible"; maxCostUsdPerRun: number; requireOutboundLeakFirewall: boolean }
+export interface WorktreeIsolationConfig { enabled: boolean; strategy: "copy_on_write" | "vcs_worktree" | "temp_snapshot"; requireCleanDiffBeforeMerge: boolean; requireOutboundLeakFirewall: boolean }
+export interface SpaceCapabilities { verificationRecipes: VerificationRecipe[]; reviewRecipes: ReviewRecipe[]; remoteComputeGates: RemoteComputeGate[]; worktreeIsolation?: WorktreeIsolationConfig }
+export interface StarterSpaceRecipeTemplate { id: string; label: string; audience: string; summary: string; capabilities: SpaceCapabilities }
 export interface RunVerificationRecipeBody { checkedAssertions?: string[]; artifactText?: string; worktreeDir?: string; diffText?: string; timeoutMs?: number }
 export interface RunVerificationRecipeResponse { spaceId: string; recipeId: string; kind: VerificationRecipeKind; passed: boolean; results?: { assertion: string; passed: boolean }[]; sandbox?: Record<string, unknown>; note?: string }
-export interface PlaybookDefinition {
-  id: string; version: string; name: string; description: string;
-  inputs: { name: string; description: string; required: boolean }[];
-  steps: { id: string; label: string; kind?: string; [key: string]: unknown }[];
-  acceptanceChecklist: { id: string; label: string; required: boolean }[];
-  replanHints: string[];
-}
-export interface RecalcRuleInput {
-  id: string; label: string; operation: "sum" | "diff" | "product" | "ratio" | "equals";
-  operandKeys: string[]; targetKey?: string; expectedValue?: number; sourceId?: string;
-  toleranceAbs?: number; toleranceRel?: number;
-}
-export interface RunDeepReadRecalcBody {
-  sources?: { id: string; name: string; content: string }[];
-  noteIds?: string[]; filePaths?: string[]; recalcRules?: RecalcRuleInput[];
-  toleranceAbs?: number; toleranceRel?: number;
-}
+export type PlaybookStepKind = "ingest" | "extract" | "verify" | "flag" | "draft";
+export interface PlaybookStep { id: string; title: string; description: string; kind: PlaybookStepKind; requiredInputs: string[]; replanHint?: string }
+export interface PlaybookDefinition { id: string; version: string; name: string; description: string; inputs: { name: string; description: string; required: boolean }[]; steps: PlaybookStep[]; acceptanceChecklist: { id: string; label: string; required: boolean }[]; replanHints: string[] }
+export interface RecalcRuleInput { id: string; label: string; operation: "sum" | "diff" | "product" | "ratio" | "equals"; operandKeys: string[]; targetKey?: string; expectedValue?: number; sourceId?: string; toleranceAbs?: number; toleranceRel?: number }
+export interface RunDeepReadRecalcBody { sources?: { id: string; name: string; content: string }[]; noteIds?: string[]; filePaths?: string[]; recalcRules?: RecalcRuleInput[]; toleranceAbs?: number; toleranceRel?: number }
 
 // --- Clean-Room Isolated Runs (`routes-isolated.ts`, `v04-waveB-isolated.ts`) ---
 export type IsolatedRunStatus = "created" | "running" | "executed" | "revealed" | "shred_pending" | "shredded";
@@ -234,12 +223,17 @@ export interface IsolatedRunMeta {
 // --- Multi-Agent Collaborations & Managed Browser (`v04-waveC.ts`, `v04-waveC2.ts`) ---
 export type CollaborationRunStatus = "planned" | "running" | "paused_recoverable" | "converged" | "stalled_no_new_evidence" | "budget_exhausted" | "revoked_by_epoch" | "cancelled" | "failed";
 export type CollaborationPosition = "propose" | "verify" | "challenge" | "refine" | "synthesize";
+export type CollaborationEvidenceKind = "file_diff" | "note_diff" | "file_excerpt" | "browser_capture" | "tool_output" | "falsifiable_counterexample";
+export type CollaborationRejectionReason = "missing_external_evidence" | "duplicate_evidence_hash" | "unverifiable_ref";
+export type CollaborationEntityKind = "deliberation" | "mandate" | "memory" | "note_block" | "external_artifact";
+export interface CollaborationEvidenceItem { id: string; kind: CollaborationEvidenceKind; sourceRef: string; verifiedContentHash: string; summary: string; preSha256?: string; postSha256?: string; fromRevision?: number; toRevision?: number; noteId?: string; blockIds?: string[]; lineStart?: number; lineEnd?: number; entityKind?: CollaborationEntityKind; entityId?: string; quote?: string; connectorId?: string; toolName?: string; statusCode?: number; screenshotSha256?: string; capturedAtMs?: number; artifactRef?: string }
+export interface CollaborationEvidenceHint { kind: CollaborationEvidenceKind; sourceRef: string; summary?: string; preContent?: string; fromRevision?: number; toRevision?: number; noteId?: string; sectionId?: string; lineStart?: number; lineEnd?: number; entityKind?: CollaborationEntityKind; entityId?: string; quote?: string; connectorId?: string; toolName?: string; statusCode?: number; outputText?: string; screenshotSha256?: string; capturedAtMs?: number; artifactRef?: string; verifiedContentHash?: string }
 export interface CollaborationParticipant { runId: string; botId: string; botCompartmentId: string; roleLabel: string; harness: BotHarness; provider: string; modelId: string; adapterSessionId: string | null; capCeiling: BotCapPreset; disclosureGrant: BotDisclosurePolicy; joinedAtMs: number }
-export interface CollaborationRound { id: string; runId: string; roundIndex: number; idempotencyKey: string; botId: string; botCompartmentId: string; speaker: SpeakerAttribution; harness: BotHarness; provider: string; modelId: string; position: CollaborationPosition; summary: string; claims: string[]; evidenceBundle: Record<string, unknown>[]; evidenceDigestSha256: string | null; evidenceAccepted: boolean; rejectionReason: string | null; costUsd: number; authorityEpoch: number; createdAtMs: number }
+export interface CollaborationRound { id: string; runId: string; roundIndex: number; idempotencyKey: string; botId: string; botCompartmentId: string; speaker: SpeakerAttribution; harness: BotHarness; provider: string; modelId: string; position: CollaborationPosition; summary: string; claims: string[]; evidenceBundle: CollaborationEvidenceItem[]; evidenceDigestSha256: string | null; evidenceAccepted: boolean; rejectionReason: CollaborationRejectionReason | null; costUsd: number; authorityEpoch: number; createdAtMs: number }
 export interface CollaborationRun { id: string; spaceId: string; compartmentId: string; goal: string; recipeTag: string | null; status: CollaborationRunStatus; displayStatus: string; initiatorActor: string; authorityEpochStart: number; authorityEpochLatest: number; requireHeterogeneous: boolean; allowHomogeneousOverride: boolean; maxRounds: number; maxCostUsd: number; spentUsd: number; currentRound: number; consecutiveRejections: number; consensusSummary: string | null; disagreements: { topic: string; positions: string[]; evidenceRefs: string[] }[]; createdAtMs: number; updatedAtMs: number; completedAtMs: number | null }
 export interface CollaborationSummary { runId: string; spaceId: string; goal: string; recipeTag: string | null; status: CollaborationRunStatus; displayStatus: string; currentRound: number; maxRounds: number; spentUsd: number; maxCostUsd: number; allowHomogeneousOverride: boolean; acceptedEvidenceCount: number; verifiedDiffs: string[]; consensusSummary: string | null; openDisagreements: { topic: string; positions: string[]; evidenceRefs: string[] }[]; nextHumanDecision: string | null }
 export interface CollaborationCreateBody { id?: string; goal: string; recipeTag?: string; participants: { botId: string; roleLabel?: string; harness?: BotHarness; provider?: string; modelId?: string }[]; requireHeterogeneous?: boolean; allowHomogeneousOverride?: boolean; maxRounds?: number; maxCostUsd?: number; autoStart?: boolean }
-export interface CollaborationStepBody { position?: CollaborationPosition; botId?: string; promptOverride?: string; synthesize?: boolean; evidenceHints?: Record<string, unknown>[] }
+export interface CollaborationStepBody { position?: CollaborationPosition; botId?: string; promptOverride?: string; synthesize?: boolean; evidenceHints?: CollaborationEvidenceHint[] }
 export interface CollaborationListItem { run: CollaborationRun; participants: CollaborationParticipant[]; summary: CollaborationSummary }
 
 export type BrowserActionKind = "navigate" | "snapshot" | "screenshot" | "scroll" | "wait_for" | "get_text" | "list_tabs" | "close_tab" | "click" | "fill" | "type" | "select_option" | "hover" | "press_key" | "file_upload";
@@ -250,8 +244,11 @@ export interface BrowserDispatchBody { effectId: string; sessionId: string }
 
 // --- Governance, Security, Trust Cells, Drift & Backup Restore ---
 export interface ScanSecretInput { text: string; spaceId?: string | null }
+export type SecretFindingKind = "github_pat_classic" | "github_pat_fine_grained" | "openai_api_key" | "anthropic_api_key" | "aws_access_key_id" | "google_api_key" | "slack_token" | "stripe_live_key" | "pem_private_key" | "credentialed_url" | "known_vault_secret";
+export interface SecretScanFinding { kind: SecretFindingKind; start: number; end: number; maskedPreview: string; secretName?: string }
+export interface ScanSecretResponse { clean: boolean; findings: SecretScanFinding[] }
 export interface OutboundLeakFinding { ruleId: string; kind: string; view: "raw" | "normalized" | "percent_decoded" | "base64_decoded" | "hex_decoded"; confidence: "high" | "medium"; maskedPreview: string; secretName?: string; entropy?: number }
-export interface ScanSecretResponse { clean: boolean; findings: OutboundLeakFinding[] }
+export interface OutboundLeakVerdict { action: "allow" | "redact" | "block"; findings: OutboundLeakFinding[]; scrubbedText: string }
 export interface ScrubAccidentInput { spaceId: string; literalText: string; detectedKinds?: string[] }
 export interface ScrubAccidentResult { scrubbedCountByStore: Record<string, number>; fingerprintSha256: string; detectedKinds: string[]; rotationWarning: string }
 

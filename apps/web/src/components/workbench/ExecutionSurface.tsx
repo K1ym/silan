@@ -2,9 +2,12 @@ import { useMemo, useState } from "react";
 import { ArrowSquareOut, Globe, ShieldWarning } from "@/ui/icons";
 import { silanClient } from "@/api/silanClient";
 import type { DaemonEffectSummary } from "@/api/silanTypes";
+import { deriveStreamPhase } from "@/components/stream/StreamingTurnRow";
+import { interpretCancelEffectOutcome } from "@/hooks/daemonActions";
 import { describeEffectState, summarizeEffectAction } from "@/lib/effectCopy";
+import { useStreamStore } from "@/stores/useStreamStore";
 import { ApprovalCard } from "@/ui/ai/ApprovalCard";
-import { SilanLogo } from "@/ui/SilanLogo";
+import { SilanLogo, type SilanMotionState } from "@/ui/SilanLogo";
 import type { ActionOutcome, ConversationTurn, Persona } from "@/types/domain";
 
 const SAFE_URL_RE = /https?:\/\/[^\s)）\]】"'<>]+/g;
@@ -77,6 +80,37 @@ export function ExecutionSurface({
     return extractSafeLinks(activeTurn.content.text);
   }, [activeTurn]);
 
+  const liveBuffer = useStreamStore((s) => {
+    if (!inFlight) return undefined;
+    const entries = Object.values(s.buffers);
+    return (
+      entries.find((b) => b.status === "streaming" && b.spaceId === inFlight.spaceId) ??
+      entries.find((b) => b.status === "streaming")
+    );
+  });
+  const livePhase = inFlight
+    ? deriveStreamPhase({
+        status: liveBuffer?.status ?? "streaming",
+        text: liveBuffer?.text,
+        thinking: liveBuffer?.thinking,
+        toolCalls: liveBuffer?.toolCalls,
+      })
+    : null;
+  const liveLogoState: SilanMotionState =
+    !livePhase || livePhase === "streaming" || livePhase === "error"
+      ? "idle"
+      : livePhase === "working"
+        ? "working"
+        : "thinking";
+  const livePhaseLabel =
+    livePhase === "streaming"
+      ? "正在生成回复"
+      : livePhase === "working"
+        ? "处理工具中"
+        : livePhase === "waiting"
+          ? "等待回应中"
+          : "思考中";
+
   const executeEffectDecision = async (id: string, action: "authorize" | "cancel") => {
     setEffectBusyId(id);
     try {
@@ -89,7 +123,7 @@ export function ExecutionSurface({
         onNotify(`已授权执行（当前状态：${stateLabel}）`);
       } else {
         const res = await silanClient.cancelEffect(id);
-        onNotify(`已取消该动作（当前状态：${describeEffectState(res.state).label}）`);
+        onNotify(interpretCancelEffectOutcome(res).message);
       }
     } catch (err) {
       onNotify(`动作处理失败：${err instanceof Error ? err.message : "未知错误"}`);
@@ -118,9 +152,9 @@ export function ExecutionSurface({
 
         {inFlight ? (
           <div className="flex items-center gap-3 py-1">
-            <SilanLogo size={34} variant="quarter-glass" state="thinking" className="shrink-0" />
+            <SilanLogo size={34} variant="quarter-glass" state={liveLogoState} className="shrink-0" />
             <div className="min-w-0 flex-1">
-              <div className="text-ui font-medium text-ink">{inFlight.speaker.name} 思考中</div>
+              <div className="text-ui font-medium text-ink">{inFlight.speaker.name} {livePhaseLabel}</div>
               <p className="mt-0.5 truncate text-meta text-ink-3">{inFlight.prompt}</p>
             </div>
           </div>

@@ -188,7 +188,7 @@ export function TuckedTray({
             )}
             {isAuthorized && (
               <div className="mt-0.5 text-micro text-accent-ink">
-                已获授权并进入执行流程，正在等待回执。
+                已获批准，正在等待系统派发执行。
               </div>
             )}
           </div>

@@ -38,11 +38,18 @@ module.registerHooks({
   },
 });
 
-const { NoteSaveCoordinator } = await import("../src/features/notes/noteSaveCoordinator.ts");
+const {
+  isMonotonicNoteRevision,
+  mergeMonotonicNote,
+  NoteSaveCoordinator,
+} = await import("../src/features/notes/noteSaveCoordinator.ts");
 const { describeEffectState, describeEffectPort, summarizeEffectAction } = await import("../src/lib/effectCopy.ts");
 const { copyText } = await import("../src/lib/copyText.ts");
 const { isMicroSoundEnabled, playSoundCue } = await import("../src/lib/soundCues.ts");
 const { SilanDaemonClient } = await import("../src/api/silanClient.ts");
+const { interpretCancelEffectOutcome, runEffectDecision } = await import("../src/hooks/daemonActions.ts");
+const { mergeWorkspaceEffects } = await import("../src/hooks/daemonSlices.ts");
+const { findScopedVaultSecret } = await import("../src/features/settings/PrivacyModals.tsx");
 const {
   inferModelReasoning,
   resolveNextDefaultAfterGatewayToggle,
@@ -50,19 +57,7 @@ const {
 } = await import("../src/features/settings/ModelRoutingSection.tsx");
 const { pickVisibleTrayEffect } = await import("../src/components/TuckedTray.tsx");
 const { findRunningSpaceThread } = await import("../src/features/space/SpaceHomeView.tsx");
-
-function findScopedVaultSecretLocal<T extends { id: string; name: string; spaceId?: string | null }>(
-  vaultKeys: readonly T[],
-  name: string,
-  targetSpaceId: string | null,
-): T | null {
-  const normalizedName = name.trim();
-  const normalizedSpace = targetSpaceId || null;
-  return (
-    vaultKeys.find((k) => k.name === normalizedName && (k.spaceId ?? null) === normalizedSpace) ??
-    null
-  );
-}
+const { shouldShowSnoozedRestore } = await import("../src/features/now/NowWorkspace.tsx");
 
 test("N4-a: Switching notes while an async save is in flight ignores stale completion and never clobbers new note", () => {
   const coord = new NoteSaveCoordinator("sp-1", "note-A");
@@ -111,49 +106,94 @@ test("N4-b: Parent re-render before 800ms debounce expires preserves scheduled t
 
   // Verify DynamicNoteEditor & NoteArtifactStage / SpaceNoteView structural invariants
   const editorSrc = fs.readFileSync(path.join(srcRoot, "features/notes/DynamicNoteEditor.tsx"), "utf8");
-  assert.match(editorSrc, /new NoteSaveCoordinator\(/);
+  assert.match(editorSrc, /new NoteSaveCoordinator/);
   assert.match(editorSrc, /onNoteSavedRef\.current\s*=\s*onNoteSaved/);
   assert.match(editorSrc, /onNotifyRef\.current\s*=\s*onNotify/);
-  assert.match(editorSrc, /inFlightFlushRef\.current\s*=\s*run;\s*await run;\s*\}, \[\]\);/, "flushEdits must use stable [] deps so parent re-renders never cancel timer");
+  assert.match(editorSrc, /flushEdits = useCallback\(async \(\): Promise<boolean> => \{[\s\S]*?\}, \[runSerializedSave\]\);/, "flushEdits must use stable deps so parent re-renders never cancel timer");
 
   const stageSrc = fs.readFileSync(path.join(srcRoot, "components/workbench/NoteArtifactStage.tsx"), "utf8");
   assert.match(stageSrc, /<DynamicNoteEditor[\s\S]*key=\{note\.id\}/, "NoteArtifactStage must pass key={note.id}");
+  assert.match(stageSrc, /mergeMonotonicNote\(/, "NoteArtifactStage must guard cache updates against stale revision downgrades");
   assert.doesNotMatch(stageSrc, /invalidateQueries/, "NoteArtifactStage must not double invalidateQueries on autosave");
 
   const spaceNoteSrc = fs.readFileSync(path.join(srcRoot, "features/space/SpaceNoteView.tsx"), "utf8");
+  assert.match(spaceNoteSrc, /mergeMonotonicNote\(/, "SpaceNoteView must guard cache updates against stale revision downgrades");
   assert.doesNotMatch(spaceNoteSrc, /invalidateQueries/, "SpaceNoteView must not double invalidateQueries on autosave");
   coord.dispose();
 });
 
-test("N4-c: Switching notes during CJK IME composition cancels pending timer, guards outgoing flush, and resets composing state", async () => {
-  const coord = new NoteSaveCoordinator("sp-1", "note-A");
+test("N4-c & B1/B2: Serialized saves, pendingSnapshot drain, monotonic revisions, editGen guard & IME switch handling", async () => {
+  const coord = new NoteSaveCoordinator<{ text: string }>("sp-1", "note-A", 5);
   let fired = 0;
 
   coord.markDirty();
-  coord.schedule(25, 2, () => { fired += 1; });
+  coord.schedule(25, 5, () => { fired += 1; });
   assert.equal(coord.hasPendingTimer(), true);
 
-  // User starts CJK IME composition -> timer is cancelled immediately
+  // Entering CJK IME composition cancels pending debounce timer so mid-composition autosave does not fire
   coord.setComposing(true);
   assert.equal(coord.composing, true);
   assert.equal(coord.hasPendingTimer(), false, "entering IME composition must cancel pending autosave timer");
 
-  // Outgoing flush guard checks coord.composing before flushing partial IME text
-  const shouldFlushOutgoing = coord.dirty && !coord.composing;
-  assert.equal(shouldFlushOutgoing, false, "must NOT flush partial uncomposed IME text when switching notes");
+  // B1: Serialize per (spaceId, noteId): while rev 5 -> 6 save is in flight, newer edit queues pendingSnapshot
+  coord.setComposing(false);
+  const tok1 = coord.beginSave(5);
+  assert.equal(coord.isKeyInFlight("sp-1", "note-A"), true);
+  assert.equal(coord.isKeyInFlight("sp-1", "note-B"), false);
+  coord.markDirty();
+  coord.enqueuePending("sp-1", "note-A", { text: "最新草稿" });
+  assert.equal(coord.hasPending("sp-1", "note-A"), true);
 
-  // User switches to note-B mid-composition -> composing & dirty reset cleanly
-  coord.switchContext("sp-1", "note-B");
+  // Completing rev 5 -> 6 does NOT clear dirty while pendingSnapshot is still queued
+  const fin1 = coord.finishSave(tok1, true);
+  assert.deepEqual(fin1, { accepted: true, clearedDirty: false });
+  assert.equal(coord.isKeyInFlight("sp-1", "note-A"), false);
+  const pending = coord.takePending("sp-1", "note-A");
+  assert.equal(pending?.snapshot.text, "最新草稿");
+  assert.equal(coord.hasPending("sp-1", "note-A"), false);
+
+  // Follow-up save drains pendingSnapshot against acknowledged rev 6 -> 7
+  const tok2 = coord.beginSave(6, { editGen: pending!.editGen, nonce: pending!.nonce });
+  assert.equal(coord.observeRevision("sp-1", "note-A", 7), true);
+  assert.deepEqual(coord.finishSave(tok2, true), { accepted: true, clearedDirty: true });
+  assert.equal(coord.dirty, false);
+
+  // B2: Revision monotonicity rejects late N+1 after N+2, and mergeMonotonicNote never downgrades cache
+  assert.equal(isMonotonicNoteRevision(6, 7), false);
+  assert.equal(isMonotonicNoteRevision(7, 7), true);
+  assert.equal(coord.observeRevision("sp-1", "note-A", 6), false, "late stale revision must be rejected");
+  assert.equal(coord.observeRevision("sp-1", "note-A", 8), true);
+  const merged = mergeMonotonicNote(
+    [{ id: "note-A", revision: 8, title: "v8" }, { id: "note-B", revision: 2, title: "v2" }],
+    { id: "note-A", revision: 7, title: "stale-v7" },
+  );
+  assert.equal(merged[0].revision, 8, "stale v7 response must NEVER downgrade cached v8");
+  assert.equal(merged[0].title, "v8");
+  const upgraded = mergeMonotonicNote(merged, { id: "note-A", revision: 9, title: "v9" });
+  assert.equal(upgraded[0].revision, 9);
+
+  // B2: canApplyServerDoc blocks overwriting editor when user typed after initiating margin-note/conflict action
+  const startGen = coord.editGen;
+  const startNonce = coord.nonce;
+  assert.equal(coord.canApplyServerDoc(startGen, startNonce), true);
+  coord.markDirty();
+  assert.equal(coord.canApplyServerDoc(startGen, startNonce), false, "newer local typing must block applyServerDoc overwrite");
+
+  // Switching context resets active editor state cleanly and prevents cancelled timer from firing
+  coord.switchContext("sp-1", "note-B", 1);
   assert.equal(coord.composing, false);
   assert.equal(coord.dirty, false);
 
   await new Promise((r) => setTimeout(r, 45));
   assert.equal(fired, 0, "cancelled pre-IME timer must never fire after note switch");
 
-  // Verify title <input> in DynamicNoteEditor has CJK IME guards
+  // Verify DynamicNoteEditor wires IME guards, onBack dirty confirmation, and deferred external reconciliation
   const editorSrc = fs.readFileSync(path.join(srcRoot, "features/notes/DynamicNoteEditor.tsx"), "utf8");
-  assert.match(editorSrc, /onCompositionStart=/, "title input must handle onCompositionStart");
-  assert.match(editorSrc, /onCompositionEnd=/, "title input must handle onCompositionEnd");
+  assert.match(editorSrc, /onCompositionStart=/);
+  assert.match(editorSrc, /onCompositionEnd=/);
+  assert.match(editorSrc, /deferredExternalNoteRef/);
+  assert.match(editorSrc, /confirmLeaveDirty/);
+  assert.match(editorSrc, /canApplyServerDoc/);
   coord.dispose();
 });
 
@@ -195,14 +235,14 @@ test("Scope-aware secret resolution never cross-rotates global vs space secrets,
     { id: "sec-space-2", name: "OPENAI_API_KEY", spaceId: "sp-beta" as string | null },
   ];
 
-  assert.equal(findScopedVaultSecretLocal(vaultKeys, "OPENAI_API_KEY", null)?.id, "sec-global");
-  assert.equal(findScopedVaultSecretLocal(vaultKeys, "OPENAI_API_KEY", "sp-alpha")?.id, "sec-space-1");
-  assert.equal(findScopedVaultSecretLocal(vaultKeys, "OPENAI_API_KEY", "sp-beta")?.id, "sec-space-2");
-  assert.equal(findScopedVaultSecretLocal(vaultKeys, "OPENAI_API_KEY", "sp-gamma"), null);
+  assert.equal(findScopedVaultSecret(vaultKeys, "OPENAI_API_KEY", null)?.id, "sec-global");
+  assert.equal(findScopedVaultSecret(vaultKeys, "OPENAI_API_KEY", "sp-alpha")?.id, "sec-space-1");
+  assert.equal(findScopedVaultSecret(vaultKeys, "OPENAI_API_KEY", "sp-beta")?.id, "sec-space-2");
+  assert.equal(findScopedVaultSecret(vaultKeys, "OPENAI_API_KEY", "sp-gamma"), null);
 
   // Space-only list MUST NOT match global lookup (prevents rotating a space key when saving global model key)
   const spaceOnly = [{ id: "sec-space-only", name: "OPENAI_API_KEY", spaceId: "sp-alpha" }];
-  assert.equal(findScopedVaultSecretLocal(spaceOnly, "OPENAI_API_KEY", null), null);
+  assert.equal(findScopedVaultSecret(spaceOnly, "OPENAI_API_KEY", null), null);
 
   // Verify PrivacyModals & ModelRoutingSection wire scope-aware helper + rotateSecret
   const privSrc = fs.readFileSync(path.join(srcRoot, "features/settings/PrivacyModals.tsx"), "utf8");
@@ -254,12 +294,16 @@ test("effectCopy.ts canonical Chinese translations honestly distinguish Prepared
   assert.equal(prepared.inProgress, false);
 
   const authorized = describeEffectState("Authorized");
-  assert.equal(authorized.label, "已授权 · 执行中");
+  assert.equal(authorized.label, "已批准 · 等待派发");
   assert.equal(authorized.actionable, false, "Authorized must NOT be treated as still awaiting approval");
   assert.equal(authorized.inProgress, true, "Authorized must be distinguished from Confirmed");
 
+  const dispatched = describeEffectState("Dispatched");
+  assert.equal(dispatched.label, "已派发 · 等待回执");
+  assert.equal(dispatched.inProgress, true);
+
   const confirmed = describeEffectState("Confirmed");
-  assert.equal(confirmed.label, "已执行确认");
+  assert.equal(confirmed.label, "已完成");
   assert.equal(confirmed.tone, "green");
   assert.equal(confirmed.inProgress, false);
 
@@ -549,4 +593,62 @@ test("Bug #6 & Airy SpaceHomeView: pickVisibleTrayEffect advances on snooze, sur
   const stageSrc = fs.readFileSync(path.join(srcRoot, "components/WorkspaceStage.tsx"), "utf8");
   assert.match(stageSrc, /snoozedEffectIds/);
   assert.match(stageSrc, /pickVisibleTrayEffect\(/);
+});
+
+test("B7, B8, N1, N2: Honest cancelEffect on released=false, Authorized bootstrap reconciliation, NowWorkspace snooze restore & ExecutionSurface stream phase", async () => {
+  // B7: interpretCancelEffectOutcome & runEffectDecision check res.released honestly
+  assert.equal(interpretCancelEffectOutcome({ released: true, state: "Reconciled" }).ok, true);
+  assert.equal(interpretCancelEffectOutcome({ released: false, state: "Cancelled" }).ok, true);
+  const lateDispatched = interpretCancelEffectOutcome({ released: false, state: "Dispatched" });
+  assert.equal(lateDispatched.ok, false);
+  assert.match(lateDispatched.message, /无法取消.*已派发 · 等待回执/);
+  const lateConfirmed = interpretCancelEffectOutcome({ released: false, state: "Confirmed" });
+  assert.equal(lateConfirmed.ok, false);
+  assert.match(lateConfirmed.message, /无法取消.*已完成/);
+
+  const fakeClient = {
+    cancelEffect: async (id: string) =>
+      id === "eff-late" ? { released: false, state: "Dispatched" } : { released: true, state: "Reconciled" },
+    authorizeEffect: async () => ({ effect: { state: "Authorized" } }),
+  } as unknown as InstanceType<typeof SilanDaemonClient>;
+  const cancelLateRes = await runEffectDecision(fakeClient, "eff-late", "cancel", async () => true);
+  assert.equal(cancelLateRes.ok, false);
+  assert.match(cancelLateRes.message, /无法取消/);
+  const cancelOkRes = await runEffectDecision(fakeClient, "eff-ok", "cancel", async () => true);
+  assert.equal(cancelOkRes.ok, true);
+  assert.match(cancelOkRes.message, /已取消该待确认操作/);
+
+  // B8: mergeWorkspaceEffects reconciles Authorized alongside Proposed | Prepared against authoritative bootstrap
+  const mkEff = (effectId: string, state: "Proposed" | "Prepared" | "Authorized" | "Confirmed") => ({
+    effectId, spaceId: "sp-1", portId: "files.write", declaredClass: "reversible_local",
+    effectiveClass: "reversible_local", state, sinkId: "workspace", targetPath: `${effectId}.md`,
+    preHash: null, postHash: null, authorizeEpoch: 1, execExpiresWallMs: 0, outcomeDetail: null,
+  });
+  const staleMerged = mergeWorkspaceEffects(
+    [mkEff("eff-prop", "Proposed"), mkEff("eff-auth", "Authorized"), mkEff("eff-conf", "Confirmed")],
+    [],
+    { fullUpdatedAt: 1000, bootstrapUpdatedAt: 2000, effectsEnabled: false },
+  );
+  assert.deepEqual(
+    staleMerged.map((e) => `${e.effectId}:${e.state}`),
+    ["eff-conf:Confirmed"],
+    "stale cached Authorized effects must be evicted when bootstrap returns empty pending list",
+  );
+
+  const traySrc = fs.readFileSync(path.join(srcRoot, "components/TuckedTray.tsx"), "utf8");
+  assert.doesNotMatch(traySrc, /已获授权并进入执行流程，正在等待回执/);
+  assert.match(traySrc, /等待系统派发执行/);
+
+  // N1: NowWorkspace keeps restore button visible whenever snoozedIds.size > 0 even when all effects are snoozed
+  assert.equal(shouldShowSnoozedRestore(0), false);
+  assert.equal(shouldShowSnoozedRestore(1), true);
+  const nowSrc = fs.readFileSync(path.join(srcRoot, "features/now/NowWorkspace.tsx"), "utf8");
+  assert.match(nowSrc, /恢复已暂缓项/);
+  assert.match(nowSrc, /shouldShowSnoozedRestore\(snoozedIds\.size\)/);
+
+  // N2: ExecutionSurface uses deriveStreamPhase from StreamingTurnRow + interpretCancelEffectOutcome
+  const execSrc = fs.readFileSync(path.join(srcRoot, "components/workbench/ExecutionSurface.tsx"), "utf8");
+  assert.match(execSrc, /import \{ deriveStreamPhase \} from "@\/components\/stream\/StreamingTurnRow"/);
+  assert.match(execSrc, /interpretCancelEffectOutcome/);
+  assert.match(execSrc, /state=\{liveLogoState\}/);
 });

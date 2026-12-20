@@ -1,25 +1,23 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type SetStateAction } from "react";
 import { redactAllSecrets } from "@/lib/promptHelpers";
+import {
+  EMPTY_DRAFT_ENTRY,
+  shouldApplyDraftRestore,
+  shouldClearDraftAfterSubmit,
+  useDraftStore,
+} from "@/stores/useDraftStore";
 import type { AttachedChip } from "@/types/domain";
+
+export { shouldApplyDraftRestore, shouldClearDraftAfterSubmit };
 
 const SUPPORTS_FIELD_SIZING =
   typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content");
 
-export function shouldClearDraftAfterSubmit(versionAtSubmit: number, currentVersion: number): boolean {
-  return versionAtSubmit === currentVersion;
-}
-
-export function shouldApplyDraftRestore(p: {
-  lastSubmitVersion: number | null; currentVersion: number; currentDraft: string; restoreText: string;
-}): boolean {
-  if (p.lastSubmitVersion !== null && p.currentVersion !== p.lastSubmitVersion) return false;
-  return !(p.currentDraft.trim().length > 0 && p.currentDraft !== p.restoreText);
-}
-
 export function usePromptComposer({
-  mode, busy, focusTrigger, draftRestore, onClearDraftRestore, onNotify, onSubmit, onSubmitted,
+  mode, scopeKey = "home", busy, focusTrigger, draftRestore, onClearDraftRestore, onNotify, onSubmit, onSubmitted,
 }: {
   mode: "hero" | "docked";
+  scopeKey?: string;
   busy: boolean;
   focusTrigger?: number;
   draftRestore?: { text: string; chips: AttachedChip[]; nonce: number } | null;
@@ -28,23 +26,24 @@ export function usePromptComposer({
   onSubmit: (payload: { text: string; chips: AttachedChip[] }) => Promise<boolean> | boolean | void;
   onSubmitted?: () => void;
 }) {
-  const [draft, setDraftRaw] = useState("");
-  const [caret, setCaret] = useState(0);
-  const [chips, setChipsRaw] = useState<AttachedChip[]>([]);
+  const entry = useDraftStore((s) => s.drafts[scopeKey] ?? EMPTY_DRAFT_ENTRY);
+  const draft = entry.draft;
+  const chips = entry.chips;
+
+  const [caret, setCaret] = useState(draft.length);
   const [secretHintCount, setSecretHintCount] = useState(0);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const submittingRef = useRef(false);
-  const draftVersionRef = useRef(0);
-  const lastSubmitVersionRef = useRef<number | null>(null);
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const lastRestoreNonceRef = useRef(0);
   const restoredPendingEditRef = useRef(false);
   const heightRafRef = useRef(0);
 
-  const setDraft = useCallback((next: SetStateAction<string>) => { draftVersionRef.current += 1; setDraftRaw(next); }, []);
-  const setChips = useCallback((next: SetStateAction<AttachedChip[]>) => { draftVersionRef.current += 1; setChipsRaw(next); }, []);
+  const setDraft = useCallback((next: SetStateAction<string>) => {
+    useDraftStore.getState().setDraft(scopeKey, next);
+  }, [scopeKey]);
+  const setChips = useCallback((next: SetStateAction<AttachedChip[]>) => {
+    useDraftStore.getState().setChips(scopeKey, next);
+  }, [scopeKey]);
 
   const syncTextareaHeight = useCallback(() => {
     if (SUPPORTS_FIELD_SIZING) return;
@@ -72,16 +71,15 @@ export function usePromptComposer({
   useEffect(() => { if (focusTrigger && focusTrigger > 0) textareaRef.current?.focus(); }, [focusTrigger]);
 
   useEffect(() => {
-    if (!draftRestore || draftRestore.nonce <= lastRestoreNonceRef.current) return;
-    lastRestoreNonceRef.current = draftRestore.nonce;
-    const ok = shouldApplyDraftRestore({
-      lastSubmitVersion: lastSubmitVersionRef.current, currentVersion: draftVersionRef.current,
-      currentDraft: draftRef.current, restoreText: draftRestore.text,
-    });
-    if (!ok) { onClearDraftRestore?.(); return; }
+    if (!draftRestore) return;
+    const store = useDraftStore.getState();
+    const cur = store.drafts[scopeKey] ?? EMPTY_DRAFT_ENTRY;
+    if (draftRestore.nonce <= cur.pendingRestoreNonce) return;
+    const applied = store.applyRestore(scopeKey, draftRestore);
+    if (!applied) { onClearDraftRestore?.(); return; }
     restoredPendingEditRef.current = true;
-    setDraftRaw(draftRestore.text); setCaret(draftRestore.text.length); setChipsRaw(draftRestore.chips);
-  }, [draftRestore, onClearDraftRestore]);
+    setCaret(draftRestore.text.length);
+  }, [draftRestore, onClearDraftRestore, scopeKey]);
 
   const consumeDraftRestore = useCallback(() => {
     if (!restoredPendingEditRef.current) return;
@@ -145,20 +143,21 @@ export function usePromptComposer({
     if (redacted > 0) { setDraft(guardedText); setCaret(guardedText.length); return; }
     if (!guardedText.trim() && noteChips.length === 0) return;
     const frozenChips = [...chips];
-    const versionAtSubmit = draftVersionRef.current;
-    lastSubmitVersionRef.current = versionAtSubmit;
+    const store = useDraftStore.getState();
+    const versionAtSubmit = (store.drafts[scopeKey] ?? EMPTY_DRAFT_ENTRY).version;
+    store.markSubmitted(scopeKey, versionAtSubmit);
     submittingRef.current = true;
     try {
       const accepted = await onSubmit({ text: guardedText, chips: frozenChips });
       if (accepted === false) return;
-      if (shouldClearDraftAfterSubmit(versionAtSubmit, draftVersionRef.current)) {
-        setDraftRaw(""); setCaret(0); setChipsRaw([]); setSecretHintCount(0);
+      if (useDraftStore.getState().clearIfUnchanged(scopeKey, versionAtSubmit)) {
+        setCaret(0); setSecretHintCount(0);
       }
       onSubmitted?.();
     } finally {
       submittingRef.current = false;
     }
-  }, [applySecretGuard, canSend, chips, draft, noteChips.length, onSubmit, onSubmitted, setDraft]);
+  }, [applySecretGuard, canSend, chips, draft, noteChips.length, onSubmit, onSubmitted, scopeKey, setDraft]);
 
   return {
     draft, setDraft, caret, setCaret, chips, setChips, secretHintCount,

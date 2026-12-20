@@ -1,7 +1,8 @@
 /**
  * Spec-compliant SSE stream reader powered by `eventsource-parser` (`createParser`).
  * Handles Silan turn events (`meta`, `thinking_delta`, `text_delta`, `tool_call`, `done`, `error`)
- * and gracefully handles JSON fallback responses based on `Content-Type`.
+ * and collaboration execution events (`meta`, `executor`, `round`, `done`, `error`),
+ * gracefully handling JSON fallback responses based on `Content-Type`.
  */
 
 import { createParser } from "eventsource-parser";
@@ -11,8 +12,15 @@ export type DaemonSseEvent =
   | { type: "thinking_delta"; delta: string }
   | { type: "text_delta"; delta: string }
   | { type: "tool_call"; toolCall: Record<string, unknown> }
+  | { type: "executor"; data: Record<string, unknown> }
+  | { type: "round"; data: Record<string, unknown> }
   | { type: "done"; data: Record<string, unknown> }
   | { type: "error"; data: Record<string, unknown> };
+
+export type CollaborationSseEvent = Extract<
+  DaemonSseEvent,
+  { type: "meta" | "executor" | "round" | "done" | "error" }
+>;
 
 function dispatchParsedSse(
   eventName: string | undefined,
@@ -38,6 +46,10 @@ function dispatchParsedSse(
     onEvent({ type: "tool_call", toolCall: tc });
   } else if (kind === "meta") {
     onEvent({ type: "meta", data: parsed });
+  } else if (kind === "executor") {
+    onEvent({ type: "executor", data: parsed });
+  } else if (kind === "round") {
+    onEvent({ type: "round", data: parsed });
   } else if (kind === "done") {
     onEvent({ type: "done", data: parsed });
   } else if (kind === "error") {
@@ -72,14 +84,20 @@ export async function consumeSseStream(
         /* fall through to SSE parser */
       }
     }
-    const parser = createParser({ onEvent: (msg) => dispatchParsedSse(msg.event, msg.data, onEvent) });
+    const parser = createParser({
+      onEvent: (msg) => {
+        if (!signal?.aborted) dispatchParsedSse(msg.event, msg.data, onEvent);
+      },
+    });
     parser.feed(text);
     parser.reset({ consume: true });
     return;
   }
   if (!res.body) return;
   const parser = createParser({
-    onEvent: (msg) => dispatchParsedSse(msg.event, msg.data, onEvent),
+    onEvent: (msg) => {
+      if (!signal?.aborted) dispatchParsedSse(msg.event, msg.data, onEvent);
+    },
   });
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
