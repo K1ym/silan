@@ -68,8 +68,12 @@ export function ConnectionAddModal({
   });
 
   useEffect(() => {
-    if (open) { setView(initialView); setSpaceId(defaultSpaceId); setOauthUrl(null); setQrValue(null); setPairTtlSec(0); }
-    else { setAppPassword(""); setQrValue(null); setPairTtlSec(0); }
+    if (open) {
+      setView(initialView); setSpaceId(defaultSpaceId); setConnKind("email_imap_smtp"); setAuthMode("oauth_pkce");
+      setConnLabel(""); setConnAddr(""); setServerHost(""); setImapPort("993"); setSmtpHost(""); setSmtpPort("465");
+      setOauthIssuerUrl("https://accounts.google.com"); setOauthClientId(""); setAppPassword(""); setOauthUrl(null);
+      setMcpQuery(""); setCustomMcpOpen(false); setCustomMcpLabel(""); setCustomMcpTarget(""); setQrValue(null); setPairTtlSec(0);
+    } else { setAppPassword(""); setQrValue(null); setPairTtlSec(0); }
   }, [defaultSpaceId, initialView, open]);
   useEffect(() => () => { setAppPassword(""); }, []);
   useEffect(() => {
@@ -88,8 +92,8 @@ export function ConnectionAddModal({
     setBusy(true);
     try {
       const label = connLabel.trim() || (connKind === "email_imap_smtp" ? "工作邮箱" : "日历账号");
-      const parsedImapPort = Math.max(1, Math.min(65535, Number(imapPort) || 993));
-      const parsedSmtpPort = Math.max(1, Math.min(65535, Number(smtpPort) || 465));
+      const parsedImapPort = Math.max(1, Math.min(65535, Math.trunc(Number(imapPort)) || 993));
+      const parsedSmtpPort = Math.max(1, Math.min(65535, Math.trunc(Number(smtpPort)) || 465));
       const cleanHost = serverHost.trim();
       const derivedSmtpHost = smtpHost.trim() || (cleanHost.startsWith("imap.") ? `smtp.${cleanHost.slice(5)}` : cleanHost || "smtp.example.com");
       const cleanIssuer = oauthIssuerUrl.trim() || "https://accounts.google.com";

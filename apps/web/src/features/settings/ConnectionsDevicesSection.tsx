@@ -128,6 +128,7 @@ export function ConnectionsDevicesSection({
     setMcpToolsById((cur) => ({ ...cur, [mcp.id]: { loading: true, tools: cur[mcp.id]?.tools ?? [] } }));
     try {
       const res = await listMcpConnectorTools(mcp.id, spId);
+      setConnectedMcpIds((cur) => (cur.has(mcp.id) ? cur : new Set(cur).add(mcp.id)));
       setMcpToolsById((cur) => ({ ...cur, [mcp.id]: { loading: false, tools: res.tools ?? [] } }));
     } catch (err) {
       setMcpToolsById((cur) => ({ ...cur, [mcp.id]: { loading: false, tools: [], error: err instanceof Error ? err.message : "无法读取工具列表" } }));
@@ -170,7 +171,11 @@ export function ConnectionsDevicesSection({
     setBusyId(confirmTarget.item.id);
     try {
       if (confirmTarget.kind === "connector") { await deleteConnectorAccount(confirmTarget.item.id); onNotify(`已断开并移除「${confirmTarget.item.label}」`); }
-      else if (confirmTarget.kind === "mcp") { await deleteMcpConnector(confirmTarget.item.id); onNotify(`已移除工具「${confirmTarget.item.label}」`); }
+      else if (confirmTarget.kind === "mcp") {
+        await deleteMcpConnector(confirmTarget.item.id);
+        setConnectedMcpIds((cur) => { const n = new Set(cur); n.delete(confirmTarget.item.id); return n; });
+        onNotify(`已移除工具「${confirmTarget.item.label}」`);
+      }
       else if (confirmTarget.kind === "node") { await deleteExecutionNode(confirmTarget.item.id); onNotify(`已删除执行节点「${confirmTarget.item.name}」`); }
       else { await silanClient.revokeDevice(confirmTarget.item.id); onNotify(`已撤销「${confirmTarget.item.name}」的配对`); }
       await invalidateAll(); setConfirmTarget(null);

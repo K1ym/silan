@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowClockwise, CaretDown, CaretRight, Check, CheckCircle, Play, Warning } from "@/ui/icons";
 import { runDeepReadRecalcPlaybook, runVerificationRecipe } from "@/api/executionApi";
@@ -81,23 +81,33 @@ export function PlaybooksWorkspace({ daemonReady, spaces, activeSpaceId, notesBy
   const [runningPbId, setRunningPbId] = useState<string | null>(null);
   const [pbResults, setPbResults] = useState<Record<string, Record<string, unknown>>>({});
   const [pbErrors, setPbErrors] = useState<Record<string, string>>({});
-  const [installedRecipesBySpace, setInstalledRecipesBySpace] = useState<Record<string, VerificationRecipe[]>>({});
+  const [installedCapsBySpace, setInstalledCapsBySpace] = useState<Record<string, SpaceCapabilities>>({});
   const [checkedAssertions, setCheckedAssertions] = useState<Record<string, string[]>>({});
   const [applyingTplId, setApplyingTplId] = useState<string | null>(null);
   const [runningRecipeId, setRunningRecipeId] = useState<string | null>(null);
   const [recipeResults, setRecipeResults] = useState<Record<string, RunVerificationRecipeResponse>>({});
 
-  const spaceRecipes = useMemo(
-    () => (effectiveSpaceId && installedRecipesBySpace[effectiveSpaceId] ? installedRecipesBySpace[effectiveSpaceId] : (effectiveSpace?.capabilities?.verificationRecipes ?? [])),
-    [effectiveSpace?.capabilities?.verificationRecipes, effectiveSpaceId, installedRecipesBySpace],
-  );
+  const effectiveCaps = effectiveSpaceId ? (installedCapsBySpace[effectiveSpaceId] ?? effectiveSpace?.capabilities) : undefined;
+  const spaceRecipes = useMemo(() => effectiveCaps?.verificationRecipes ?? [], [effectiveCaps]);
   const installedIds = useMemo(() => new Set(spaceRecipes.map((r) => r.id)), [spaceRecipes]);
+  const rk = (recipeId: string) => `${effectiveSpaceId ?? "_"}:${recipeId}`;
+
+  useEffect(() => {
+    if (!effectiveSpaceId || applyingTplId || !installedCapsBySpace[effectiveSpaceId]) return;
+    const srvIds = new Set((effectiveSpace?.capabilities?.verificationRecipes ?? []).map((r) => r.id));
+    if (installedCapsBySpace[effectiveSpaceId].verificationRecipes.every((r) => srvIds.has(r.id))) {
+      setInstalledCapsBySpace((c) => { const n = { ...c }; delete n[effectiveSpaceId]; return n; });
+    }
+  }, [applyingTplId, effectiveSpace?.capabilities, effectiveSpaceId, installedCapsBySpace]);
 
   const toggleNote = (noteId: string) => setSelectedNoteIds((cur) => (cur.includes(noteId) ? cur.filter((id) => id !== noteId) : [...cur, noteId]));
-  const toggleAssertion = (recipeId: string, item: string) => setCheckedAssertions((cur) => {
-    const list = cur[recipeId] ?? [];
-    return { ...cur, [recipeId]: list.includes(item) ? list.filter((x) => x !== item) : [...list, item] };
-  });
+  const toggleAssertion = (recipeId: string, item: string) => {
+    const key = rk(recipeId);
+    setCheckedAssertions((cur) => {
+      const list = cur[key] ?? [];
+      return { ...cur, [key]: list.includes(item) ? list.filter((x) => x !== item) : [...list, item] };
+    });
+  };
 
   const handleRunDeepRead = async (pb: PlaybookDefinition) => {
     if (!effectiveSpaceId) return onNotify("请先选择一个空间后再运行流程");
@@ -119,10 +129,10 @@ export function PlaybooksWorkspace({ daemonReady, spaces, activeSpaceId, notesBy
     if (!effectiveSpaceId || applyingTplId) return;
     setApplyingTplId(tpl.id);
     try {
-      const nextCaps = mergeTemplateCaps(effectiveSpace?.capabilities, tpl);
+      const nextCaps = mergeTemplateCaps(installedCapsBySpace[effectiveSpaceId] ?? effectiveSpace?.capabilities, tpl);
       const res = await silanClient.updateSpace(effectiveSpaceId, { capabilities: nextCaps });
-      setInstalledRecipesBySpace((cur) => ({ ...cur, [effectiveSpaceId]: res.space.capabilities?.verificationRecipes ?? nextCaps.verificationRecipes }));
-      void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBootstrap });
+      setInstalledCapsBySpace((cur) => ({ ...cur, [effectiveSpaceId]: res.space.capabilities ?? nextCaps }));
+      await queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBootstrap });
       onNotify(`已将「${tpl.label}」应用到当前空间，可勾选核验项运行`);
     } catch (err) { onNotify(`应用模板失败：${err instanceof Error ? err.message : "未知错误"}`); }
     finally { setApplyingTplId(null); }
@@ -130,10 +140,11 @@ export function PlaybooksWorkspace({ daemonReady, spaces, activeSpaceId, notesBy
 
   const handleRunInstalledRecipe = async (recipe: VerificationRecipe) => {
     if (!effectiveSpaceId) return onNotify("请先选择一个空间后再执行验收配方");
+    const key = rk(recipe.id);
     setRunningRecipeId(recipe.id);
     try {
-      const res = await runVerificationRecipe(effectiveSpaceId, recipe.id, { checkedAssertions: checkedAssertions[recipe.id] ?? [] });
-      setRecipeResults((cur) => ({ ...cur, [recipe.id]: res }));
+      const res = await runVerificationRecipe(effectiveSpaceId, recipe.id, { checkedAssertions: checkedAssertions[key] ?? [] });
+      setRecipeResults((cur) => ({ ...cur, [key]: res }));
       onNotify(res.passed ? `验收配方「${recipe.label}」已通过` : `验收配方「${recipe.label}」仍有未勾选核对项`);
     } catch (err) { onNotify(`验收执行失败：${err instanceof Error ? err.message : "未知错误"}`); }
     finally { setRunningRecipeId(null); }
@@ -254,8 +265,9 @@ export function PlaybooksWorkspace({ daemonReady, spaces, activeSpaceId, notesBy
             <h2 className="mb-3 text-meta font-medium text-ink-3">目标空间已启用验收配方 ({spaceRecipes.length})</h2>
             <div className="flex flex-col gap-2.5">
               {spaceRecipes.map((recipe) => {
-                const checked = checkedAssertions[recipe.id] ?? [];
-                const res = recipeResults[recipe.id];
+                const key = rk(recipe.id);
+                const checked = checkedAssertions[key] ?? [];
+                const res = recipeResults[key];
                 return (
                   <div key={recipe.id} className="rounded-row border border-line-soft bg-canvas px-3.5 py-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">

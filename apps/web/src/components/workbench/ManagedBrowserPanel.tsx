@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowSquareOut, Globe, Play, ShieldWarning, X } from "@/ui/icons";
 import { closeBrowserSession, createBrowserSession, dispatchBrowserAction, executeBrowserAction } from "@/api/executionApi";
 import { silanClient } from "@/api/silanClient";
+import { SilanApiError } from "@/api/silanTransport";
 import type { BrowserActionKind, DomWitness } from "@/lib/v04Contracts";
 import type { ConversationTurn } from "@/types/domain";
 import { Badge } from "@/ui/Badge";
@@ -103,8 +104,17 @@ export function ManagedBrowserPanel({
   const handleDispatchStaged = () => {
     if (!spaceId || !sessionId || !stagedEffectId) return;
     void runBusy(async () => {
-      await silanClient.authorizeEffect(stagedEffectId);
-      await dispatchBrowserAction(spaceId, { effectId: stagedEffectId, sessionId });
+      try {
+        await silanClient.authorizeEffect(stagedEffectId);
+        await dispatchBrowserAction(spaceId, { effectId: stagedEffectId, sessionId });
+      } catch (err) {
+        const drifted = err instanceof SilanApiError && err.status === 409 && /PreDispatchStateDrifted|EffectAuthorizeConflict/.test(`${err.code} ${err.message}`);
+        if (drifted) {
+          setStagedEffectId(null); setStatus("active");
+          setLastSummary("页面状态已变动，原待授权动作已自动取消，请重新发起页面动作。");
+        }
+        throw err;
+      }
       setStagedEffectId(null); setStatus("active");
       setLastSummary("已授权并派发本次页面操作。");
       onNotify("已授权执行托管浏览器动作");

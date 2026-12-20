@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowClockwise, Check, CheckCircle, ShieldCheck, Warning } from "@/ui/icons";
 import { runVerificationRecipe } from "@/api/executionApi";
@@ -33,38 +33,39 @@ function mergeCapabilitiesWithTemplate(cur: SpaceCapabilities | undefined, tpl: 
   };
 }
 
-export function VerificationRecipesPanel({
-  spaceId, space = null, onNotify,
-}: { spaceId: string | null; space?: SpaceItem | null; onNotify: (msg: string) => void }) {
+export function VerificationRecipesPanel({ spaceId, space = null, onNotify }: { spaceId: string | null; space?: SpaceItem | null; onNotify: (msg: string) => void }) {
   const queryClient = useQueryClient();
   const templatesQuery = useRecipeTemplatesQuery({ enabled: true });
   const driftQuery = useWorkstreamDriftQuery(spaceId, { enabled: Boolean(spaceId) });
-  const [installedOverride, setInstalledOverride] = useState<Record<string, VerificationRecipe[]>>({});
-  const spaceRecipes = useMemo<VerificationRecipe[]>(
-    () => (spaceId && installedOverride[spaceId] ? installedOverride[spaceId] : (space?.capabilities?.verificationRecipes ?? [])),
-    [installedOverride, space?.capabilities?.verificationRecipes, spaceId],
-  );
+  const [capsOverride, setCapsOverride] = useState<Record<string, SpaceCapabilities>>({});
+  const effectiveCaps = spaceId ? (capsOverride[spaceId] ?? space?.capabilities) : undefined;
+  const spaceRecipes = useMemo<VerificationRecipe[]>(() => effectiveCaps?.verificationRecipes ?? [], [effectiveCaps]);
   const installedIds = useMemo(() => new Set(spaceRecipes.map((r) => r.id)), [spaceRecipes]);
   const [checkedMap, setCheckedMap] = useState<Record<string, string[]>>({});
   const [runningId, setRunningId] = useState<string | null>(null); const [applyingTplId, setApplyingTplId] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, RunVerificationRecipeResponse>>({});
   const [scanning, setScanning] = useState(false); const [ackingKey, setAckingKey] = useState<string | null>(null);
+  const rk = (recipeId: string) => `${spaceId ?? "_"}:${recipeId}`;
 
-  const toggleAssertion = (recipeId: string, assertion: string) => {
-    setCheckedMap((cur) => {
-      const list = cur[recipeId] ?? [];
-      return { ...cur, [recipeId]: list.includes(assertion) ? list.filter((a) => a !== assertion) : [...list, assertion] };
-    });
-  };
+  useEffect(() => {
+    if (!spaceId || applyingTplId || !capsOverride[spaceId]) return;
+    const srvIds = new Set((space?.capabilities?.verificationRecipes ?? []).map((r) => r.id));
+    if (capsOverride[spaceId].verificationRecipes.every((r) => srvIds.has(r.id))) setCapsOverride((c) => { const n = { ...c }; delete n[spaceId]; return n; });
+  }, [applyingTplId, capsOverride, space?.capabilities, spaceId]);
+
+  const toggleAssertion = (recipeId: string, assertion: string) => setCheckedMap((cur) => {
+    const key = rk(recipeId); const list = cur[key] ?? [];
+    return { ...cur, [key]: list.includes(assertion) ? list.filter((a) => a !== assertion) : [...list, assertion] };
+  });
 
   const handleApplyTemplate = async (tpl: StarterSpaceRecipeTemplate) => {
     if (!spaceId || applyingTplId) return;
     setApplyingTplId(tpl.id);
     try {
-      const nextCaps = mergeCapabilitiesWithTemplate(space?.capabilities, tpl);
+      const nextCaps = mergeCapabilitiesWithTemplate(capsOverride[spaceId] ?? space?.capabilities, tpl);
       const updated = await silanClient.updateSpace(spaceId, { capabilities: nextCaps });
-      setInstalledOverride((cur) => ({ ...cur, [spaceId]: updated.space.capabilities?.verificationRecipes ?? nextCaps.verificationRecipes }));
-      void queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBootstrap });
+      setCapsOverride((cur) => ({ ...cur, [spaceId]: updated.space.capabilities ?? nextCaps }));
+      await queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBootstrap });
       onNotify(`已将「${tpl.label}」的验收配方应用到当前空间`);
     } catch (err) { onNotify(`应用模板失败：${err instanceof Error ? err.message : "未知错误"}`); }
     finally { setApplyingTplId(null); }
@@ -72,10 +73,11 @@ export function VerificationRecipesPanel({
 
   const handleRunRecipe = async (recipe: VerificationRecipe) => {
     if (!spaceId) return onNotify("请先进入某个空间后再运行验收核对");
+    const key = rk(recipe.id);
     setRunningId(recipe.id);
     try {
-      const res = await runVerificationRecipe(spaceId, recipe.id, { checkedAssertions: checkedMap[recipe.id] ?? [] });
-      setResults((cur) => ({ ...cur, [recipe.id]: res }));
+      const res = await runVerificationRecipe(spaceId, recipe.id, { checkedAssertions: checkedMap[key] ?? [] });
+      setResults((cur) => ({ ...cur, [key]: res }));
       onNotify(res.passed ? `验收「${recipe.label}」已通过` : `验收「${recipe.label}」仍有待确认项`);
     } catch (err) { onNotify(`验收执行失败：${err instanceof Error ? err.message : "未知错误"}`); }
     finally { setRunningId(null); }
@@ -121,8 +123,9 @@ export function VerificationRecipesPanel({
         ) : (
           <div className="divide-y divide-line-soft">
             {spaceRecipes.map((recipe) => {
-              const checked = checkedMap[recipe.id] ?? [];
-              const res = results[recipe.id];
+              const key = rk(recipe.id);
+              const checked = checkedMap[key] ?? [];
+              const res = results[key];
               return (
                 <div key={recipe.id} className="py-3 first:pt-0 last:pb-0">
                   <div className="flex items-start justify-between gap-2">
@@ -140,9 +143,7 @@ export function VerificationRecipesPanel({
                         const done = checked.includes(item);
                         return (
                           <button key={item} type="button" onClick={() => toggleAssertion(recipe.id, item)} className="flex items-start gap-2 rounded-row px-1 py-1 text-left transition-colors hover:bg-hover">
-                            <span className={cn("mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-badge", done ? "bg-green text-on-danger" : "border border-line-strong")}>
-                              {done && <Check size={10} weight="bold" />}
-                            </span>
+                            <span className={cn("mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-badge", done ? "bg-green text-on-danger" : "border border-line-strong")}>{done && <Check size={10} weight="bold" />}</span>
                             <span className={cn("text-meta", done ? "text-ink-4 line-through" : "text-ink-2")}>{item}</span>
                           </button>
                         );

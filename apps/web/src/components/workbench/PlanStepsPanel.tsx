@@ -112,11 +112,16 @@ export function PlanStepsPanel({ spaceId, onNotify }: { spaceId: string | null; 
   const isHysteresisBlocked = bundle?.run.status === "hysteresis_blocked";
   const needsRecovery = falsifiedList.length > 0 || bundle?.run.status === "replanning" || bundle?.run.status === "paused_epoch_flip" || isHysteresisBlocked;
   const stepStatusById = new Map((bundle?.steps ?? []).map((s) => [s.id, s.status]));
+  const runCanDispatch = bundle?.run.status === "draft" || bundle?.run.status === "running" || bundle?.run.status === "replanning";
   const canDispatchStep = (stepId: string, status: PlanStepStatus): boolean => {
+    if (!runCanDispatch) return false;
     if (status === "ready") return true;
     if (status !== "pending") return false;
     const deps = (bundle?.edges ?? []).filter((e) => e.toStepId === stepId);
-    return deps.every((e) => stepStatusById.get(e.fromStepId) === "verified");
+    return deps.every((e) => {
+      const ps = stepStatusById.get(e.fromStepId);
+      return ps === "verified" || ps === "superseded" || ps === "skipped";
+    });
   };
 
   return (

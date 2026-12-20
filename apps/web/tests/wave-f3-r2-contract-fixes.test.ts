@@ -35,9 +35,11 @@ module.registerHooks({
 });
 
 const { isDeepReadRecalcPlaybook, summarizeDeepReadResult } = await import("../src/features/playbooks/PlaybooksWorkspace.tsx");
+const { isHeterogeneousModelRequiredError } = await import("../src/components/workbench/CollaborationPanel.tsx");
 const { labelForScrubStore } = await import("../src/features/settings/EmergencyScrubModal.tsx");
 const { extractSecretSegment } = await import("../src/components/PasteSecretCard.tsx");
 const { buildAbortedPartialTurn } = await import("../src/hooks/threadStreamHelpers.ts");
+const { SilanApiError } = await import("../src/api/silanTransport.ts");
 
 test("Wave F3 R2 (RT-B2/QA-B2): deep-read-recalc-v1 matching and PlaybookRunResult Chinese summary", () => {
   assert.equal(isDeepReadRecalcPlaybook("deep-read-recalc-v1"), true);
@@ -120,4 +122,30 @@ test("Wave F3 R2 (QA-B1, RT-B1, RT-B3..B7, QA-NB1): source-level contract invari
 
   const chromeCss = fs.readFileSync(path.join(srcRoot, "styles/phase2-chrome.css"), "utf8");
   assert.match(chromeCss, /\.silan-toast-item\s*\{[\s\S]*pointer-events:\s*none;/, "QA-NB1: passive toasts must not block clicks");
+});
+
+test("Wave F3 R3 (QA-R2-B1, QA-R2-NB1, R2-NB1..R2-NB4): homogeneous override opt-in & residual R2 polish invariants", () => {
+  assert.equal(isHeterogeneousModelRequiredError(new SilanApiError(409, "HeterogeneousModelRequired", "HeterogeneousModelRequired")), true);
+  assert.equal(isHeterogeneousModelRequiredError(new Error("HeterogeneousModelRequired")), true);
+  assert.equal(isHeterogeneousModelRequiredError(new SilanApiError(409, "BotArchived", "BotArchived")), false);
+
+  const collab = fs.readFileSync(path.join(srcRoot, "components/workbench/CollaborationPanel.tsx"), "utf8");
+  assert.match(collab, /useState\(false\)/, "QA-R2-B1: heterogeneity remains enforced by default");
+  assert.match(collab, /allowHomogeneousOverride:\s*true/, "QA-R2-B1: explicit opt-in sends allowHomogeneousOverride: true");
+  assert.match(collab, /确认同模型参与并重试/, "QA-R2-B1: inline Chinese recovery action on HeterogeneousModelRequired");
+
+  const connModal = fs.readFileSync(path.join(srcRoot, "features/settings/ConnectionAddModal.tsx"), "utf8");
+  assert.match(connModal, /setAuthMode\("oauth_pkce"\)/, "QA-R2-NB1: reset authMode when modal reopens");
+  assert.match(connModal, /Math\.trunc\(Number\(imapPort\)\)/, "R2-NB4: integer port truncation");
+
+  const browser = fs.readFileSync(path.join(srcRoot, "components/workbench/ManagedBrowserPanel.tsx"), "utf8");
+  assert.match(browser, /PreDispatchStateDrifted/, "R2-NB2: clear stagedEffectId on 409 state drift");
+
+  const plans = fs.readFileSync(path.join(srcRoot, "components/workbench/PlanStepsPanel.tsx"), "utf8");
+  assert.match(plans, /runCanDispatch/, "R2-NB3: gate step dispatch on runnable run status");
+  assert.match(plans, /ps === "superseded" \|\| ps === "skipped"/, "R2-NB3: allow superseded/skipped incoming edges");
+
+  const verify = fs.readFileSync(path.join(srcRoot, "components/workbench/VerificationRecipesPanel.tsx"), "utf8");
+  assert.match(verify, /\$\{spaceId \?\? "_"\}\:\$\{recipeId\}/, "R2-NB1: scope checklist/results per spaceId:recipeId");
+  assert.match(verify, /await queryClient\.invalidateQueries/, "R2-NB1: await bootstrap invalidation after template install");
 });
