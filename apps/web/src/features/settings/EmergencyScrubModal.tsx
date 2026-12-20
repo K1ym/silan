@@ -8,18 +8,18 @@ import { Input } from "@/ui/Input";
 import { OverlayModal } from "@/ui/OverlayModal";
 
 const STORE_LABELS: Record<string, string> = {
-  turns: "历史对话",
-  conversations: "对话记录",
-  notes: "动态笔记",
-  note_blocks: "笔记段落",
-  memories: "记忆条目",
-  memory_entries: "记忆条目",
-  artifacts: "本地附件",
-  audit: "审计摘要",
+  daemon_chat_turns: "空间对话记录", daemon_bot_chat_turns: "协作者独立对话",
+  daemon_events: "本地事件日志", daemon_connectors: "外部连接记录",
+  daemon_collaborations: "多协作者回合", daemon_mandates_deliberations: "约束与裁决",
+  cognition_memory: "长期记忆条目", cognition_notes: "动态笔记正文",
+  cognition_checkpoints: "会话检查点", cognition_batch_items: "整理批次记录",
+  cognition_synthesis: "情境综述", cognition_margin_notes: "笔记边注",
+  cognition_plans: "执行计划", cognition_commitments_deliberations: "承诺与裁决索引",
+  cognition_tensions: "冲突张力记录", preimages: "文件撤回快照", artifacts_swept: "本地附件与导出",
 };
 
-function labelForStore(key: string): string {
-  return STORE_LABELS[key] ?? STORE_LABELS[key.toLowerCase()] ?? key;
+export function labelForScrubStore(key: string): string {
+  return STORE_LABELS[key] ?? STORE_LABELS[key.toLowerCase()] ?? "其他本地记录";
 }
 
 /**
@@ -106,7 +106,8 @@ export function EmergencyScrubModal({
   };
 
   const storeEntries = scrubResult ? Object.entries(scrubResult.scrubbedCountByStore) : [];
-  const totalScrubbed = storeEntries.reduce((sum, [, n]) => sum + (Number.isFinite(n) ? n : 0), 0);
+  const hitEntries = storeEntries.filter(([, n]) => Number.isFinite(n) && n > 0);
+  const totalScrubbed = hitEntries.reduce((sum, [, n]) => sum + n, 0);
 
   return (
     <OverlayModal open={open} forceBackdrop label="应急清理误贴敏感信息" maxWidthClass="max-w-[460px]" onClose={handleClose}>
@@ -165,12 +166,14 @@ export function EmergencyScrubModal({
             <div className="font-medium text-ink">
               本地清理完成：共脱敏 <span className="tabular-nums">{totalScrubbed}</span> 处记录
             </div>
-            {storeEntries.length > 0 && (
+            {hitEntries.length > 0 ? (
               <div className="flex flex-wrap gap-x-3 gap-y-1 text-micro text-ink-2 tabular-nums">
-                {storeEntries.map(([store, count]) => (
-                  <span key={store}>{labelForStore(store)}：{count}</span>
+                {hitEntries.map(([store, count]) => (
+                  <span key={store}>{labelForScrubStore(store)}：{count}</span>
                 ))}
               </div>
+            ) : (
+              <div className="text-micro text-ink-3">已核查全部本地存储分类（0 处匹配残留）。</div>
             )}
             <div className="flex items-start gap-1.5 border-t border-line-danger pt-2 text-micro text-red">
               <ShieldWarning size={14} className="mt-0.5 shrink-0" />

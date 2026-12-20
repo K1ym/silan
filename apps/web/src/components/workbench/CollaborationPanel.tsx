@@ -25,20 +25,19 @@ const RUN_STATUS_COPY: Record<CollaborationRunStatus, { label: string; tone: "ne
 export function CollaborationPanel({ spaceId, bots = [], onNotify }: { spaceId: string | null; bots?: BotRecord[]; onNotify: (msg: string) => void }) {
   const collabQuery = useCollaborationsQuery(spaceId, { enabled: Boolean(spaceId) });
   const list = collabQuery.data ?? [];
-  const collaborators = useMemo(() => bots.filter((b) => !b.isMainBrain && b.lifecycleState !== "archived"), [bots]);
+  const collaborators = useMemo(
+    () => bots.filter((b) => !b.isMainBrain && b.lifecycleState !== "archived" && Boolean(spaceId && b.activeSpaceIds.includes(spaceId))),
+    [bots, spaceId],
+  );
 
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const effectiveRunId = selectedRunId && list.some((i) => i.run.id === selectedRunId) ? selectedRunId : (list[0]?.run.id ?? null);
-
   const [detail, setDetail] = useState<{ run: CollaborationRun; rounds: CollaborationRound[]; summary: CollaborationSummary } | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [goalInput, setGoalInput] = useState("");
-  const [pickedIds, setPickedIds] = useState<string[]>([]);
-  const [streaming, setStreaming] = useState(false);
-  const [liveStatus, setLiveStatus] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
+  const [goalInput, setGoalInput] = useState(""); const [pickedIds, setPickedIds] = useState<string[]>([]);
+  const [streaming, setStreaming] = useState(false); const [liveStatus, setLiveStatus] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false); const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => { abortRef.current?.abort(); }, []);
 
@@ -57,15 +56,16 @@ export function CollaborationPanel({ spaceId, bots = [], onNotify }: { spaceId: 
 
   const handleCreate = async () => {
     if (!spaceId || !goalInput.trim() || busy) return;
-    const chosen = pickedIds.length > 0 ? pickedIds : collaborators.slice(0, 2).map((b) => b.id);
-    if (chosen.length === 0) return onNotify("请先在协作者视图中配置至少一位协作者");
+    const validPicked = pickedIds.filter((id) => collaborators.some((b) => b.id === id));
+    const chosen = validPicked.length > 0 ? validPicked : collaborators.slice(0, 2).map((b) => b.id);
+    if (chosen.length < 2) return onNotify("多协作者回合至少需要 2 位已挂载到当前空间的协作者");
     setBusy(true);
     try {
       const res = await createCollaboration(spaceId, {
         goal: goalInput.trim(),
-        participants: chosen.map((botId) => {
+        participants: chosen.slice(0, 8).map((botId) => {
           const b = collaborators.find((x) => x.id === botId);
-          return { botId, roleLabel: b?.specialty || b?.name };
+          return { botId, roleLabel: (b?.specialty || b?.name || "").trim().slice(0, 120) || undefined };
         }),
         maxRounds: 4,
       });
@@ -90,12 +90,18 @@ export function CollaborationPanel({ spaceId, bots = [], onNotify }: { spaceId: 
       await runCollaboration(runId, (ev) => {
         if (ev.type === "meta") setLiveStatus("协作者已就绪，开始分轮论证…");
         else if (ev.type === "executor") {
-          const d = ev.data as { speaker?: string; botId?: string; phase?: string };
-          setLiveStatus(`${d.speaker || d.botId || "协作者"} 正在${d.phase === "verify" ? "核验" : "发言"}…`);
+          const d = ev.data as { detail?: string; state?: string; toolName?: string; type?: string };
+          const phaseText = d.detail?.trim() || (d.toolName ? `调用 ${d.toolName}` : d.state === "working" ? "正在核验与整理证据" : "正在推进协作回合");
+          setLiveStatus(phaseText);
         } else if (ev.type === "round") {
-          const d = ev.data as { round?: CollaborationRound; summary?: CollaborationSummary };
+          const d = ev.data as { round?: CollaborationRound; run?: CollaborationRun; summary?: CollaborationSummary };
           if (d.round) {
-            setDetail((cur) => (!cur ? cur : { run: cur.run, rounds: cur.rounds.some((r) => r.id === d.round!.id) ? cur.rounds : [...cur.rounds, d.round!], summary: d.summary ?? cur.summary }));
+            setDetail((cur) => {
+              if (!cur) return cur;
+              const nextRounds = cur.rounds.some((r) => r.id === d.round!.id) ? cur.rounds : [...cur.rounds, d.round!];
+              const nextRun = d.run ?? { ...cur.run, currentRound: Math.max(cur.run.currentRound, d.round!.roundIndex), spentUsd: cur.run.spentUsd + (d.round!.costUsd ?? 0) };
+              return { run: nextRun, rounds: nextRounds, summary: d.summary ?? { ...cur.summary, currentRound: nextRun.currentRound, spentUsd: nextRun.spentUsd } };
+            });
           }
         } else if (ev.type === "done") {
           const d = ev.data as { run?: CollaborationRun; summary?: CollaborationSummary };
@@ -121,11 +127,8 @@ export function CollaborationPanel({ spaceId, bots = [], onNotify }: { spaceId: 
       setDetail((cur) => (cur ? { ...cur, run: res.run, summary: res.summary } : cur));
       await collabQuery.refetch();
       onNotify(action === "resume" ? "已恢复协作回合" : "已取消本次协作");
-    } catch (err) {
-      onNotify(`${action === "resume" ? "恢复" : "取消"}失败：${err instanceof Error ? err.message : "未知错误"}`);
-    } finally {
-      setBusy(false);
-    }
+    } catch (err) { onNotify(`${action === "resume" ? "恢复" : "取消"}失败：${err instanceof Error ? err.message : "未知错误"}`); }
+    finally { setBusy(false); }
   };
 
   if (!spaceId) return <div className="px-4 py-6 text-meta text-ink-3">进入具体空间后，可组织多位协作者进行有证据约束的回合论证。</div>;
@@ -143,7 +146,7 @@ export function CollaborationPanel({ spaceId, bots = [], onNotify }: { spaceId: 
         {createOpen && (
           <div className="mat-card-subtle mt-3 flex flex-col gap-2 rounded-card p-3">
             <Input uiSize="xs" tone="surface" placeholder="输入本次协作讨论目标" value={goalInput} onChange={(e) => setGoalInput(e.target.value)} />
-            {collaborators.length > 0 ? (
+            {collaborators.length >= 2 ? (
               <div className="flex flex-wrap gap-1.5">
                 {collaborators.map((b) => {
                   const picked = pickedIds.includes(b.id);
@@ -155,11 +158,11 @@ export function CollaborationPanel({ spaceId, bots = [], onNotify }: { spaceId: 
                 })}
               </div>
             ) : (
-              <p className="text-micro text-ink-3">当前暂无可选协作者，请先在侧栏「协作者」中创建。</p>
+              <p className="text-micro text-ink-3">当前空间已挂载的协作者不足 2 位（需至少 2 位），请先在侧栏「协作者」页挂载至本空间。</p>
             )}
             <div className="flex justify-end gap-1.5">
               <Button size="xs" variant="quiet" onClick={() => setCreateOpen(false)}>取消</Button>
-              <Button size="xs" variant="primary" disabled={!goalInput.trim() || busy} onClick={() => void handleCreate()}>发起回合</Button>
+              <Button size="xs" variant="primary" disabled={!goalInput.trim() || collaborators.length < 2 || (pickedIds.length > 0 && pickedIds.length < 2) || busy} onClick={() => void handleCreate()}>发起回合</Button>
             </div>
           </div>
         )}
@@ -197,7 +200,7 @@ export function CollaborationPanel({ spaceId, bots = [], onNotify }: { spaceId: 
               )}
               {streaming && <Button size="xs" variant="secondary" onClick={() => abortRef.current?.abort()}><Stop size={11.5} />停止流式</Button>}
               {detail.run.status === "paused_recoverable" && <Button size="xs" variant="primary" disabled={busy} onClick={() => void handleStateAction(detail.run.id, "resume")}>继续协作</Button>}
-              {detail.run.status !== "converged" && detail.run.status !== "cancelled" && detail.run.status !== "failed" && (
+              {(detail.run.status === "planned" || detail.run.status === "running" || detail.run.status === "paused_recoverable") && (
                 <Button size="xs" variant="quiet" disabled={busy} onClick={() => void handleStateAction(detail.run.id, "cancel")}><X size={11.5} />取消</Button>
               )}
             </div>

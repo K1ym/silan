@@ -89,7 +89,7 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
       { id: "commitments", label: "承诺", show: p.commitments.length > 0 || p.deliberations.length > 0 || p.activeTab === "commitments" },
       { id: "agents", label: "协作者", show: p.spaceBots.length > 0 || p.workstreams.length > 0 || p.activeTab === "agents" },
       { id: "context", label: "记忆引用", show: (activeAgentTurn?.citations.length ?? 0) > 0 || p.memories.length > 0 || p.activeTab === "context" },
-      { id: "execution", label: pendingEffectsCount > 0 ? `执行 ${pendingEffectsCount}` : "执行", show: pendingEffectsCount > 0 || Boolean(p.inFlight) || p.activeTab === "execution" },
+      { id: "execution", label: pendingEffectsCount > 0 ? `执行 ${pendingEffectsCount}` : "执行", show: true },
     ];
     const filtered = all.filter((t) => t.show);
     return filtered.length > 0 ? filtered : [{ id: "notes", label: "动态笔记" }, { id: "files", label: "目录文件" }];
@@ -315,6 +315,7 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
           effects={effects}
           effectsError={p.sectionErrors.effects}
           spaceId={workbenchSpaceId}
+          space={p.documentSpace ?? p.contextSpace ?? null}
           bots={p.bots}
           initialSubTab={p.initialExecutionSubTab}
           onDecideEffect={p.onDecideEffect}

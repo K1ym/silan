@@ -181,6 +181,7 @@ html[data-perf-mode="smooth"] .silan-stream-caret *::after {
 
 /* ── Sonner Unstyled Toast Surface ──────────────────────────────────────── */
 .silan-toast-item {
+  pointer-events: none;
   display: inline-flex;
   align-items: center;
   gap: 8px;

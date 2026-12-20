@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowSquareOut, Globe, Play, ShieldWarning, X } from "@/ui/icons";
 import { closeBrowserSession, createBrowserSession, dispatchBrowserAction, executeBrowserAction } from "@/api/executionApi";
 import { silanClient } from "@/api/silanClient";
@@ -44,6 +44,10 @@ export function ManagedBrowserPanel({
   const [witness, setWitness] = useState<DomWitness | null>(null);
   const [stagedEffectId, setStagedEffectId] = useState<string | null>(null);
   const [lastSummary, setLastSummary] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSessionId(null); setStatus("idle"); setWitness(null); setStagedEffectId(null); setLastSummary(null);
+  }, [spaceId]);
 
   const links = useMemo(
     () => (activeTurn && activeTurn.content.kind === "answer" ? extractSafeLinks(activeTurn.content.text) : []),
@@ -99,6 +103,7 @@ export function ManagedBrowserPanel({
   const handleDispatchStaged = () => {
     if (!spaceId || !sessionId || !stagedEffectId) return;
     void runBusy(async () => {
+      await silanClient.authorizeEffect(stagedEffectId);
       await dispatchBrowserAction(spaceId, { effectId: stagedEffectId, sessionId });
       setStagedEffectId(null); setStatus("active");
       setLastSummary("已授权并派发本次页面操作。");

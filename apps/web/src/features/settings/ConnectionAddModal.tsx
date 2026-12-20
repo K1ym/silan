@@ -50,28 +50,17 @@ export function ConnectionAddModal({
   const [view, setView] = useState<ConnectionAddView>(initialView);
   const [spaceId, setSpaceId] = useState(defaultSpaceId);
   const [busy, setBusy] = useState(false);
-
-  // Mail / Calendar state
   const [connKind, setConnKind] = useState<ConnectorKind>("email_imap_smtp");
   const [authMode, setAuthMode] = useState<ConnectorAuthMode>("oauth_pkce");
-  const [connLabel, setConnLabel] = useState("");
-  const [connAddr, setConnAddr] = useState("");
-  const [serverHost, setServerHost] = useState("");
-  const [oauthClientId, setOauthClientId] = useState("");
-  const [appPassword, setAppPassword] = useState("");
-  const [oauthUrl, setOauthUrl] = useState<string | null>(null);
-
-  // MCP state
-  const [mcpQuery, setMcpQuery] = useState("");
-  const [customMcpOpen, setCustomMcpOpen] = useState(false);
-  const [customMcpLabel, setCustomMcpLabel] = useState("");
-  const [customMcpTarget, setCustomMcpTarget] = useState("");
-
-  // Pair state
-  const [pairMode, setPairMode] = useState<"ime" | "node">("ime");
-  const [pairLabel, setPairLabel] = useState("Silan 输入法");
-  const [qrValue, setQrValue] = useState<string | null>(null);
-  const [pairTtlSec, setPairTtlSec] = useState(0);
+  const [connLabel, setConnLabel] = useState(""); const [connAddr, setConnAddr] = useState("");
+  const [serverHost, setServerHost] = useState(""); const [imapPort, setImapPort] = useState("993");
+  const [smtpHost, setSmtpHost] = useState(""); const [smtpPort, setSmtpPort] = useState("465");
+  const [oauthIssuerUrl, setOauthIssuerUrl] = useState("https://accounts.google.com"); const [oauthClientId, setOauthClientId] = useState("");
+  const [appPassword, setAppPassword] = useState(""); const [oauthUrl, setOauthUrl] = useState<string | null>(null);
+  const [mcpQuery, setMcpQuery] = useState(""); const [customMcpOpen, setCustomMcpOpen] = useState(false);
+  const [customMcpLabel, setCustomMcpLabel] = useState(""); const [customMcpTarget, setCustomMcpTarget] = useState("");
+  const [pairMode, setPairMode] = useState<"ime" | "node">("ime"); const [pairLabel, setPairLabel] = useState("Silan 输入法");
+  const [qrValue, setQrValue] = useState<string | null>(null); const [pairTtlSec, setPairTtlSec] = useState(0);
 
   const catalogQuery = useMcpCatalogQuery({
     enabled: open && view === "mcp" && daemonReady,
@@ -99,13 +88,18 @@ export function ConnectionAddModal({
     setBusy(true);
     try {
       const label = connLabel.trim() || (connKind === "email_imap_smtp" ? "工作邮箱" : "日历账号");
+      const parsedImapPort = Math.max(1, Math.min(65535, Number(imapPort) || 993));
+      const parsedSmtpPort = Math.max(1, Math.min(65535, Number(smtpPort) || 465));
+      const cleanHost = serverHost.trim();
+      const derivedSmtpHost = smtpHost.trim() || (cleanHost.startsWith("imap.") ? `smtp.${cleanHost.slice(5)}` : cleanHost || "smtp.example.com");
+      const cleanIssuer = oauthIssuerUrl.trim() || "https://accounts.google.com";
       const config = connKind === "email_imap_smtp"
         ? authMode === "oauth_pkce"
-          ? { imapHost: serverHost.trim() || "imap.example.com", oauth: { issuerUrl: serverHost.trim() || "https://accounts.google.com", clientId: oauthClientId.trim() || "silan-local-client" } }
-          : { imapHost: serverHost.trim() || "imap.example.com", smtpHost: serverHost.trim() || "smtp.example.com", username: addr }
+          ? { imapHost: cleanHost || "imap.example.com", imapPort: parsedImapPort, imapSecure: true, smtpHost: derivedSmtpHost, smtpPort: parsedSmtpPort, smtpSecure: parsedSmtpPort === 465, username: addr, oauth: { issuerUrl: cleanIssuer, clientId: oauthClientId.trim() || "silan-local-client" } }
+          : { imapHost: cleanHost || "imap.example.com", imapPort: parsedImapPort, imapSecure: true, smtpHost: derivedSmtpHost, smtpPort: parsedSmtpPort, smtpSecure: parsedSmtpPort === 465, username: addr }
         : authMode === "oauth_pkce"
-          ? { caldavServerUrl: serverHost.trim() || "https://caldav.icloud.com", oauth: { issuerUrl: serverHost.trim() || "https://accounts.google.com", clientId: oauthClientId.trim() || "silan-local-client" } }
-          : { caldavServerUrl: serverHost.trim() || "https://caldav.icloud.com", username: addr };
+          ? { caldavServerUrl: cleanHost || "https://caldav.icloud.com", username: addr, oauth: { issuerUrl: cleanIssuer, clientId: oauthClientId.trim() || "silan-local-client" } }
+          : { caldavServerUrl: cleanHost || "https://caldav.icloud.com", username: addr };
 
       const created = await createConnectorAccount({
         spaceId: targetSpace, kind: connKind, label, accountAddress: addr, config, authMode,
@@ -234,9 +228,25 @@ export function ConnectionAddModal({
               <div><label className="mb-1 block text-micro text-ink-3">归属空间</label><select value={spaceId} onChange={(e) => setSpaceId(e.target.value)} className="h-8 w-full rounded-control border border-line bg-field px-2 text-ui text-ink">{activeSpaces.map((sp) => <option key={sp.id} value={sp.id}>{sp.name}</option>)}</select></div>
             </div>
             <div><label className="mb-1 block text-micro text-ink-3">邮箱或日历账号</label><Input uiSize="sm" tone="field" value={connAddr} onChange={(e) => setConnAddr(e.target.value)} placeholder="name@example.com" /></div>
-            <div><label className="mb-1 block text-micro text-ink-3">{authMode === "oauth_pkce" ? "服务商地址 / OAuth Issuer" : connKind === "email_imap_smtp" ? "IMAP 服务器地址" : "CalDAV 服务器地址"}</label><Input uiSize="sm" tone="field" mono value={serverHost} onChange={(e) => setServerHost(e.target.value)} placeholder={connKind === "email_imap_smtp" ? "imap.example.com" : "https://caldav.icloud.com"} /></div>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <div><label className="mb-1 block text-micro text-ink-3">{connKind === "email_imap_smtp" ? "IMAP 服务器地址" : "CalDAV 服务器地址"}</label><Input uiSize="sm" tone="field" mono value={serverHost} onChange={(e) => setServerHost(e.target.value)} placeholder={connKind === "email_imap_smtp" ? "imap.example.com" : "https://caldav.icloud.com"} /></div>
+              {connKind === "email_imap_smtp" ? (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div><label className="mb-1 block text-micro text-ink-3">IMAP 端口</label><Input uiSize="sm" tone="field" mono value={imapPort} onChange={(e) => setImapPort(e.target.value)} placeholder="993" /></div>
+                  <div><label className="mb-1 block text-micro text-ink-3">SMTP 端口</label><Input uiSize="sm" tone="field" mono value={smtpPort} onChange={(e) => setSmtpPort(e.target.value)} placeholder="465" /></div>
+                </div>
+              ) : (
+                <div><label className="mb-1 block text-micro text-ink-3">账号显示名</label><Input uiSize="sm" tone="field" value={connLabel} onChange={(e) => setConnLabel(e.target.value)} placeholder="例如：工作日历" /></div>
+              )}
+            </div>
+            {connKind === "email_imap_smtp" && (
+              <div><label className="mb-1 block text-micro text-ink-3">SMTP 发件服务器（可选，默认按 IMAP 自动推导）</label><Input uiSize="sm" tone="field" mono value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} placeholder="smtp.example.com" /></div>
+            )}
             {authMode === "oauth_pkce" ? (
-              <div><label className="mb-1 block text-micro text-ink-3">OAuth Client ID（可选）</label><Input uiSize="sm" tone="field" mono value={oauthClientId} onChange={(e) => setOauthClientId(e.target.value)} placeholder="留空使用默认本机客户端标识" /></div>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <div><label className="mb-1 block text-micro text-ink-3">OAuth Issuer（HTTPS）</label><Input uiSize="sm" tone="field" mono value={oauthIssuerUrl} onChange={(e) => setOauthIssuerUrl(e.target.value)} placeholder="https://accounts.google.com" /></div>
+                <div><label className="mb-1 block text-micro text-ink-3">OAuth Client ID（可选）</label><Input uiSize="sm" tone="field" mono value={oauthClientId} onChange={(e) => setOauthClientId(e.target.value)} placeholder="silan-local-client" /></div>
+              </div>
             ) : (
               <div><label className="mb-1 block text-micro text-ink-3">应用专用密码（仅加密落盘，提交后立即清空）</label><Input uiSize="sm" tone="field" mono type="password" autoComplete="off" value={appPassword} onChange={(e) => setAppPassword(e.target.value)} placeholder="粘贴应用专用密码…" /></div>
             )}

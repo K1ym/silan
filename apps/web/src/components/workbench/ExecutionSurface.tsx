@@ -13,7 +13,7 @@ import { describeEffectState, summarizeEffectAction } from "@/lib/effectCopy";
 import { useStreamStore } from "@/stores/useStreamStore";
 import { ApprovalCard } from "@/ui/ai/ApprovalCard";
 import { SilanLogo, type SilanMotionState } from "@/ui/SilanLogo";
-import type { ActionOutcome, BotRecord, ConversationTurn, Persona } from "@/types/domain";
+import type { ActionOutcome, BotRecord, ConversationTurn, Persona, SpaceItem } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
 export type ExecutionSubTab = "overview" | "plans" | "verify" | "browser" | "cleanroom" | "collab";
@@ -33,6 +33,7 @@ export function ExecutionSurface({
   effects = [],
   effectsError,
   spaceId = null,
+  space = null,
   bots = [],
   initialSubTab = "overview",
   onDecideEffect,
@@ -44,6 +45,7 @@ export function ExecutionSurface({
   effects?: DaemonEffectSummary[];
   effectsError?: string;
   spaceId?: string | null;
+  space?: SpaceItem | null;
   bots?: BotRecord[];
   initialSubTab?: ExecutionSubTab;
   onDecideEffect?: (effectId: string, action: "authorize" | "cancel") => Promise<ActionOutcome>;
@@ -244,7 +246,7 @@ export function ExecutionSurface({
         )}
 
         {subTab === "plans" && <PlanStepsPanel spaceId={effectiveSpaceId} onNotify={onNotify} />}
-        {subTab === "verify" && <VerificationRecipesPanel spaceId={effectiveSpaceId} onNotify={onNotify} />}
+        {subTab === "verify" && <VerificationRecipesPanel spaceId={effectiveSpaceId} space={space} onNotify={onNotify} />}
         {subTab === "browser" && <ManagedBrowserPanel spaceId={effectiveSpaceId} activeTurn={activeTurn} onNotify={onNotify} />}
         {subTab === "cleanroom" && <CleanRoomPanel spaceId={effectiveSpaceId} onNotify={onNotify} />}
         {subTab === "collab" && <CollaborationPanel spaceId={effectiveSpaceId} bots={bots} onNotify={onNotify} />}

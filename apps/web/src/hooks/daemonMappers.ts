@@ -70,6 +70,7 @@ export function mapDaemonSpace(ds: DaemonSpace): SpaceItem {
     compartmentId: ds.compartmentId,
     lifecycleState: ds.lifecycleState,
     isCode: ds.isCodeSpace,
+    capabilities: ds.capabilities,
     updatedAtMs: ds.updatedAtMs,
   };
 }

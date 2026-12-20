@@ -177,7 +177,7 @@ export function BackupDownloadSection({
               ) : "使用自定义口令端到端加密并下载到浏览器，适合换机恢复"}
             </div>
           </div>
-          <Button variant="secondary" size="sm" disabled={!daemonReady} onClick={() => setBackupOpen((v) => !v)}>
+          <Button variant="secondary" size="sm" disabled={!daemonReady} onClick={() => setBackupOpen((v) => { if (v) { setPassphrase(""); setConfirmPass(""); } return !v; })}>
             {backupOpen ? "收起" : "下载备份"}
           </Button>
         </div>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Lock, ShieldWarning } from "@/ui/icons";
-import { silanClient } from "@/api/silanClient";
+import { SilanApiError, silanClient } from "@/api/silanClient";
 import { findScopedVaultSecret } from "@/features/settings/PrivacyModals";
 import { maskSecretSafely, redactAllSecrets } from "@/lib/promptHelpers";
 import type { VaultKeyRecord } from "@/types/domain";
@@ -10,8 +10,12 @@ export type PendingSecretMeta = {
 };
 
 const SAFE_KEY_NAME_RX = /^[A-Z][A-Z0-9_]{1,63}$/;
+const PEM_BLOCK_RX = /-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----/;
+const EMPTY_VAULT_KEYS: VaultKeyRecord[] = [];
 
 export function extractSecretSegment(rawText: string, cleanedText: string): string {
+  const pem = rawText.match(PEM_BLOCK_RX);
+  if (pem) return pem[0].trim();
   const raw = rawText.trim();
   if (!cleanedText.trim()) return raw;
   let prefix = 0;
@@ -47,7 +51,7 @@ export function nextDefaultSecretName(vaultKeys: readonly VaultKeyRecord[] = [])
 }
 
 export function PasteSecretCard({
-  intercept, activeSpaceId, vaultKeys = [], consumeRawSecret,
+  intercept, activeSpaceId, vaultKeys = EMPTY_VAULT_KEYS, consumeRawSecret,
   onRefreshVault, onInsertVaultRef, onInsertRedacted, onCancel, onNotify,
 }: {
   intercept: PendingSecretMeta | null;
@@ -67,7 +71,8 @@ export function PasteSecretCard({
 
   useEffect(() => {
     setVaultMode(false); setKeyName(nextDefaultSecretName(vaultKeys)); setSaving(false); setErrorMsg(null);
-  }, [intercept, vaultKeys]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [intercept]);
 
   if (!intercept) return null;
 
@@ -78,20 +83,26 @@ export function PasteSecretCard({
     const normalized = normalizeSecretKeyName(keyName);
     const rawValue = extractSecretSegment(consumeRawSecret(), intercept.cleanedText);
     if (!rawValue) { onCancel(); return; }
-    setSaving(true);
-    setErrorMsg(null);
+    setSaving(true); setErrorMsg(null);
     const targetSpaceId = activeSpaceId ?? null;
     try {
       const existing = findScopedVaultSecret(vaultKeys, normalized, targetSpaceId);
       if (existing) await silanClient.rotateSecret(existing.id, { value: rawValue, callerSpaceId: targetSpaceId });
-      else await silanClient.storeSecret({ name: normalized, value: rawValue, kind: "api_key", spaceId: targetSpaceId });
+      else {
+        try { await silanClient.storeSecret({ name: normalized, value: rawValue, kind: "api_key", spaceId: targetSpaceId }); }
+        catch (err) {
+          if (err instanceof SilanApiError && err.status === 409) {
+            const live = findScopedVaultSecret((await silanClient.listSecrets(targetSpaceId)).secrets, normalized, targetSpaceId);
+            if (!live) throw err;
+            await silanClient.rotateSecret(live.id, { value: rawValue, callerSpaceId: targetSpaceId });
+          } else throw err;
+        }
+      }
       await onRefreshVault?.();
       onInsertVaultRef(normalized, intercept);
       onNotify?.(`已存入密钥库并替换为引用：{{secret:${normalized}}}`);
-    } catch (err) {
-      onNotify?.(`写入密钥库失败：${err instanceof Error ? err.message : "未知错误"}`);
-      onCancel();
-    } finally { setSaving(false); }
+    } catch (err) { onNotify?.(`写入密钥库失败：${err instanceof Error ? err.message : "未知错误"}`); onCancel(); }
+    finally { setSaving(false); }
   };
 
   return (
@@ -105,24 +116,12 @@ export function PasteSecretCard({
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {!vaultMode && (
-            <button
-              type="button"
-              onClick={() => { setVaultMode(true); setErrorMsg(null); }}
-              className="inline-flex h-6.5 items-center gap-1 rounded-control bg-ink px-2.5 text-meta font-medium text-surface transition-opacity hover:opacity-90"
-            >
+            <button type="button" onClick={() => { setVaultMode(true); setErrorMsg(null); }} className="inline-flex h-6.5 items-center gap-1 rounded-control bg-ink px-2.5 text-meta font-medium text-surface transition-opacity hover:opacity-90">
               <Lock size={12} /><span>存入密钥库并替换引用</span>
             </button>
           )}
-          <button
-            type="button" disabled={saving}
-            onClick={() => { consumeRawSecret(); onInsertRedacted(intercept); }}
-            className="inline-flex h-6.5 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta font-medium text-ink transition-colors hover:bg-hover disabled:opacity-50"
-          >仅脱敏发送</button>
-          <button
-            type="button" disabled={saving}
-            onClick={() => { consumeRawSecret(); onCancel(); }}
-            className="inline-flex h-6.5 items-center rounded-control px-2 text-meta text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-50"
-          >撤销粘贴</button>
+          <button type="button" disabled={saving} onClick={() => { consumeRawSecret(); onInsertRedacted(intercept); }} className="inline-flex h-6.5 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta font-medium text-ink transition-colors hover:bg-hover disabled:opacity-50">仅脱敏发送</button>
+          <button type="button" disabled={saving} onClick={() => { consumeRawSecret(); onCancel(); }} className="inline-flex h-6.5 items-center rounded-control px-2 text-meta text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-50">撤销粘贴</button>
         </div>
       </div>
       {vaultMode && (

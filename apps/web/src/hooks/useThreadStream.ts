@@ -39,6 +39,7 @@ export function useThreadStream(p: UseThreadStreamParams) {
 
   const turnsRef = useRef<ConversationTurn[]>(turns); turnsRef.current = turns;
   const inFlightRef = useRef(false);
+  const inFlightStateRef = useRef<InFlightTurn | null>(null); inFlightStateRef.current = inFlight;
   const activeStreamKeyRef = useRef<string | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
   const sessionGenRef = useRef(1); const dispatchGenRef = useRef(1); const historyLoadGenRef = useRef(1);
@@ -110,6 +111,8 @@ export function useThreadStream(p: UseThreadStreamParams) {
       id: `u-${startedAtMs}-${Math.random().toString(36).slice(2, 5)}`,
       role: "user", text: prepared.effectivePrompt, chips: chips.length > 0 ? chips : undefined, createdAtMs: startedAtMs,
     };
+    const nextInFlight: InFlightTurn = { prompt: prepared.effectivePrompt, speaker, spaceId: scopeId, startedAtMs };
+    inFlightStateRef.current = nextInFlight;
     const commitUserTurn = () => {
       if (sessionGenRef.current !== myGen || dispatchGenRef.current !== myDispatch || !inFlightRef.current) return;
       if (opts?.overridePersona) cur.setPersonaState(opts.overridePersona);
@@ -118,7 +121,7 @@ export function useThreadStream(p: UseThreadStreamParams) {
       if (prevView !== "space" || !scopeId) cur.setActiveView("home");
       cur.setHeroOverlayOpen(false); setLoadingThread(false); setActiveStreamKey(streamKey);
       setTurns((prev) => (prev.some((t) => t.id === userTurn.id) ? prev : [...prev, userTurn]));
-      setInFlight({ prompt: prepared.effectivePrompt, speaker, spaceId: scopeId, startedAtMs });
+      setInFlight(nextInFlight);
     };
 
     setDraftRestore(null);
@@ -172,19 +175,19 @@ export function useThreadStream(p: UseThreadStreamParams) {
 
   const stopGeneration = useCallback(() => {
     if (!inFlightRef.current) return;
-    const key = activeStreamKeyRef.current;
-    const partial = key && inFlight ? buildAbortedPartialTurn(useStreamStore.getState().buffers[key], inFlight) : null;
-    dispatchGenRef.current += 1; inFlightRef.current = false;
+    const key = activeStreamKeyRef.current; const curFlight = inFlightStateRef.current;
+    const partial = curFlight ? buildAbortedPartialTurn(key ? useStreamStore.getState().buffers[key] : undefined, curFlight) : null;
+    dispatchGenRef.current += 1; inFlightRef.current = false; inFlightStateRef.current = null;
     clearActiveStream(); setInFlight(null);
     if (partial) setTurns((prev) => [...prev, partial]);
     stateRef.current.setToast("已停止生成");
-  }, [clearActiveStream, inFlight]);
+  }, [clearActiveStream]);
 
-  const retryTurn = useCallback((agentTurnId: string) => {
+  const retryTurn = useCallback((agentTurnId: string, thinkingEffort?: string) => {
     if (inFlightRef.current) return;
     const target = findUserPromptForRetry(turnsRef.current, agentTurnId);
     if (!target) { stateRef.current.setToast("未找到可重新生成的对应提问"); return; }
-    void sendPromptRef.current(target.text, target.chips, { restoreFocus: true });
+    void sendPromptRef.current(target.text, target.chips, { restoreFocus: true, thinkingEffort });
   }, []);
 
   const handleSelectSessionThread = useCallback(async (thread: SessionThreadSummary) => {

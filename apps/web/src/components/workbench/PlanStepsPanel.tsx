@@ -109,7 +109,15 @@ export function PlanStepsPanel({ spaceId, onNotify }: { spaceId: string | null; 
 
   const falsifiedList = (bundle?.assumptions ?? []).filter((a) => a.status === "falsified");
   const invalidatedSteps = (bundle?.steps ?? []).filter((s) => s.status === "invalidated");
-  const needsRecovery = falsifiedList.length > 0 || bundle?.run.status === "replanning" || bundle?.run.status === "paused_epoch_flip";
+  const isHysteresisBlocked = bundle?.run.status === "hysteresis_blocked";
+  const needsRecovery = falsifiedList.length > 0 || bundle?.run.status === "replanning" || bundle?.run.status === "paused_epoch_flip" || isHysteresisBlocked;
+  const stepStatusById = new Map((bundle?.steps ?? []).map((s) => [s.id, s.status]));
+  const canDispatchStep = (stepId: string, status: PlanStepStatus): boolean => {
+    if (status === "ready") return true;
+    if (status !== "pending") return false;
+    const deps = (bundle?.edges ?? []).filter((e) => e.toStepId === stepId);
+    return deps.every((e) => stepStatusById.get(e.fromStepId) === "verified");
+  };
 
   return (
     <div className="flex flex-col divide-y divide-line-soft">
@@ -145,16 +153,20 @@ export function PlanStepsPanel({ spaceId, onNotify }: { spaceId: string | null; 
               <div className="mt-3 border-l-2 border-amber bg-canvas px-3 py-2.5 text-meta text-ink-2">
                 <div className="flex items-center gap-1.5 font-medium text-ink">
                   <Warning size={13} className="text-amber" />
-                  <span>{falsifiedList.length > 0 ? "前提假设已被证伪" : "计划运行前提已变化"}</span>
+                  <span>{isHysteresisBlocked ? "已触发防震荡人工确认门禁" : falsifiedList.length > 0 ? "前提假设已被证伪" : "计划运行前提已变化"}</span>
                 </div>
                 <p className="mt-1 leading-relaxed text-ink-3">
-                  {deferredNotice ? "关联的外发确认已保持暂缓，你可以决定是否局部重规划或重新校准权限。" : "建议先暂缓关联外部确认，或对受影响步骤执行局部重规划。"}
+                  {isHysteresisBlocked
+                    ? "该计划涉及补偿性或多次重规划动作，需你明确确认后才可重新校准恢复。"
+                    : deferredNotice
+                      ? "关联的外发确认已保持暂缓，你可以决定是否局部重规划或重新校准权限。"
+                      : "建议先暂缓关联外部确认，或对受影响步骤执行局部重规划。"}
                 </p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   <Button size="xs" variant="secondary" onClick={() => { setDeferredNotice(true); onNotify("已保持关联外部确认暂缓"); }}>暂缓确认</Button>
                   <Button size="xs" variant="primary" onClick={() => setReplanOpen((v) => !v)}>局部重规划</Button>
-                  <Button size="xs" variant="quiet" disabled={busyKey !== null} onClick={() => void runAction("reground", async () => { await regroundPlanRun(bundle.run.id, { reason: "人工确认后重新校准" }); onNotify("已完成权限校准并刷新计划状态"); })}>
-                    重新校准
+                  <Button size="xs" variant={isHysteresisBlocked ? "secondary" : "quiet"} disabled={busyKey !== null} onClick={() => void runAction("reground", async () => { await regroundPlanRun(bundle.run.id, { reason: isHysteresisBlocked ? "人工确认补偿动作后重新校准" : "人工确认后重新校准", ...(isHysteresisBlocked ? { confirmCompensatingAction: true } : {}) }); onNotify("已完成权限校准并刷新计划状态"); })}>
+                    {isHysteresisBlocked ? "确认补偿动作并校准" : "重新校准"}
                   </Button>
                 </div>
 
@@ -186,12 +198,12 @@ export function PlanStepsPanel({ spaceId, onNotify }: { spaceId: string | null; 
                       <Badge tone={st.tone}>{st.label}</Badge>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 pl-3.5 text-micro text-ink-4">
-                      {(step.status === "ready" || step.status === "pending") && (
+                      {canDispatchStep(step.id, step.status) && (
                         <button type="button" disabled={busyKey !== null} onClick={() => void runAction(`dispatch:${step.id}`, async () => { await dispatchPlanStep(bundle.run.id, step.id, {}); onNotify(`已派发步骤「${step.title}」`); })} className="inline-flex items-center gap-1 text-accent-ink hover:underline disabled:opacity-40">
                           <Play size={11} /> 派发执行
                         </button>
                       )}
-                      {(step.status === "running" || step.status === "ready") && (
+                      {step.status === "running" && (
                         <button type="button" disabled={busyKey !== null} onClick={() => void runAction(`verify:${step.id}`, async () => { await verifyPlanStep(bundle.run.id, step.id, {}); onNotify(`已验证步骤「${step.title}」`); })} className="inline-flex items-center gap-1 text-green hover:underline disabled:opacity-40">
                           <CheckCircle size={11} /> 标记已验证
                         </button>

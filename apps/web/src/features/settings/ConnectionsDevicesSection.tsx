@@ -76,6 +76,7 @@ export function ConnectionsDevicesSection({
   const [addModal, setAddModal] = useState<{ open: boolean; view: ConnectionAddView }>({ open: false, view: "picker" });
   const [confirmTarget, setConfirmTarget] = useState<ConfirmTarget>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [connectedMcpIds, setConnectedMcpIds] = useState<Set<string>>(() => new Set());
   const [expandedMcpId, setExpandedMcpId] = useState<string | null>(null);
   const [mcpToolsById, setMcpToolsById] = useState<Record<string, { loading: boolean; tools: McpToolDescriptor[]; error?: string }>>({});
 
@@ -138,8 +139,13 @@ export function ConnectionsDevicesSection({
     if (!daemonReady || !spId || busyId) { onNotify("缺少可用空间上下文"); return; }
     setBusyId(mcp.id);
     try {
-      if (connect) await connectMcpConnector(mcp.id, { spaceId: spId });
-      else await disconnectMcpConnector(mcp.id, { spaceId: spId });
+      if (connect) {
+        await connectMcpConnector(mcp.id, { spaceId: spId });
+        setConnectedMcpIds((cur) => new Set(cur).add(mcp.id));
+      } else {
+        await disconnectMcpConnector(mcp.id, { spaceId: spId });
+        setConnectedMcpIds((cur) => { const n = new Set(cur); n.delete(mcp.id); return n; });
+      }
       await invalidateAll();
       onNotify(connect ? `已连接「${mcp.label}」` : `已断开「${mcp.label}」`);
     } catch (err) {
@@ -230,6 +236,8 @@ export function ConnectionsDevicesSection({
             const openTools = expandedMcpId === mcp.id;
             const toolState = mcpToolsById[mcp.id];
             const busy = busyId === mcp.id;
+            const isSessionConnected = connectedMcpIds.has(mcp.id);
+            const isActiveConfig = mcp.lifecycleState === "active";
             return (
               <div key={mcp.id} className="py-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -247,8 +255,8 @@ export function ConnectionsDevicesSection({
                       {openTools ? <CaretDown size={11.5} /> : <CaretRight size={11.5} />}
                       <span>工具边界</span>
                     </button>
-                    <Button variant="quiet" size="xs" disabled={busy || !daemonReady} onClick={() => void handleMcpConnectToggle(mcp, mcp.lifecycleState !== "active")}>
-                      {mcp.lifecycleState === "active" ? "断开" : "连接"}
+                    <Button variant="quiet" size="xs" disabled={busy || !daemonReady || !isActiveConfig} onClick={() => void handleMcpConnectToggle(mcp, !isSessionConnected)}>
+                      {!isActiveConfig ? "已停用" : isSessionConnected ? "断开" : "连接"}
                     </Button>
                     <Button variant="quiet" size="xs" disabled={busy || !daemonReady} onClick={() => setConfirmTarget({ kind: "mcp", item: mcp })} className="text-red">移除</Button>
                   </div>

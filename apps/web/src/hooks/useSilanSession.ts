@@ -114,6 +114,10 @@ export function useSilanSession() {
     () => resolveModelThinkingCapability({ modelSettings: store.modelSettings, providerOverview: store.providerOverview, localOverrides: localThinkingCaps }),
     [localThinkingCaps, store.modelSettings, store.providerOverview],
   );
+  const retryTurnWithEffort = useCallback(
+    (agentTurnId: string) => ts.retryTurn(agentTurnId, thinkingCapability.supportsThinking ? thinkingEffort : undefined),
+    [thinkingCapability.supportsThinking, thinkingEffort, ts.retryTurn],
+  );
   const clearSelectionQuote = useCallback(() => setSelectionQuote(null), []);
   const handleQuoteSelection = useCallback((quote: string) => {
     const clean = quote.trim();
@@ -340,7 +344,7 @@ export function useSilanSession() {
     draftRestore: ts.draftRestore, clearDraftRestore: ts.clearDraftRestore, setToast,
     thinkingCapability, thinkingEffort, setThinkingEffort,
     selectionQuote, clearSelectionQuote, handleQuoteSelection,
-    sendPrompt: sendPromptWithQuote, stopGeneration: ts.stopGeneration, retryTurn: ts.retryTurn,
+    sendPrompt: sendPromptWithQuote, stopGeneration: ts.stopGeneration, retryTurn: retryTurnWithEffort,
     startFreshSession, navigateView, returnToSpaceHome, handleOpenSpaceStudio,
     handleSelectSessionThread: ts.handleSelectSessionThread,
     handleDeleteSessionThread: ts.handleDeleteSessionThread,

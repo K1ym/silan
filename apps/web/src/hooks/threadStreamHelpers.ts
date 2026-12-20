@@ -20,11 +20,8 @@ export function buildAbortedPartialTurn(
   buf: StreamingTurnState | undefined,
   inFlight: { speaker: Persona; spaceId: string | null },
   nowMs = Date.now(),
-): Extract<ConversationTurn, { role: "agent" }> | null {
-  if (!buf) return null;
-  const text = buf.text.trim();
-  const thinking = buf.thinking.trim();
-  if (!text && !thinking && buf.toolCalls.length === 0) return null;
+): Extract<ConversationTurn, { role: "agent" }> {
+  const thinking = buf?.thinking.trim() ?? "";
   return {
     id: `aborted-${nowMs}`,
     role: "agent",
@@ -35,9 +32,9 @@ export function buildAbortedPartialTurn(
     speakerHarness: inFlight.speaker.harness,
     liveMode: "model",
     isRole: inFlight.speaker.isRole,
-    content: { kind: "answer", text: buf.text },
+    content: { kind: "answer", text: buf?.text ?? "" },
     thinking: thinking || undefined,
-    toolCalls: buf.toolCalls.length > 0
+    toolCalls: buf && buf.toolCalls.length > 0
       ? buf.toolCalls.map((tc) => ({
           id: tc.id,
           name: tc.name,

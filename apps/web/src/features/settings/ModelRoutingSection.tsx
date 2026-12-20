@@ -36,7 +36,7 @@ export type ProviderProbeStatus = "reachable" | "unreachable" | "unverified" | n
 export type ProviderStatusBadge = { state: "connected" | "failed" | "enabled" | "saved" | "unconfigured"; label: "已连接" | "连接失败" | "已启用" | "已保存" | "未配置"; dotClass: string };
 export type DefaultModelResolution = { defaultProvider: string | null; defaultModelId: string | null; changed: boolean; fallbackLabel: string | null };
 export type ProbeTarget = { providerId: string; baseUrl: string; modelId: string };
-export type SerializedModelSettingsState = { defaultProvider: string | null; defaultModelId: string | null; customGateways: ModelGatewayConfig[] };
+export type SerializedModelSettingsState = { defaultProvider: string | null; defaultModelId: string | null; defaultThinkingEffort?: ThinkingEffort; customGateways: ModelGatewayConfig[] };
 
 const normalizeProbeUrl = (url: string) => url.trim().replace(/\/+$/, "").toLowerCase();
 const matchesLocalFamily = (providerId: string, specId: string) => providerId === specId || providerId.startsWith(`${specId}-`);
@@ -162,6 +162,7 @@ export function ModelRoutingSection({
   const settingsStateRef = useRef<SerializedModelSettingsState>({
     defaultProvider: persisted?.defaultProvider ?? null,
     defaultModelId: persisted?.defaultModelId ?? null,
+    defaultThinkingEffort: persisted?.defaultThinkingEffort,
     customGateways: gateways,
   });
   const settingsQueueRef = useRef(createSerializedSettingsQueue(() => settingsStateRef.current, (next) => { settingsStateRef.current = next; }));
@@ -171,9 +172,9 @@ export function ModelRoutingSection({
   );
   const lastFingerprintRef = useRef(configFingerprint);
   useEffect(() => {
-    if (pendingWritesRef.current === 0) settingsStateRef.current = { defaultProvider: persisted?.defaultProvider ?? null, defaultModelId: persisted?.defaultModelId ?? null, customGateways: gateways };
+    if (pendingWritesRef.current === 0) settingsStateRef.current = { defaultProvider: persisted?.defaultProvider ?? null, defaultModelId: persisted?.defaultModelId ?? null, defaultThinkingEffort: persisted?.defaultThinkingEffort, customGateways: gateways };
     if (lastFingerprintRef.current !== configFingerprint) { lastFingerprintRef.current = configFingerprint; configGenRef.current += 1; }
-  }, [configFingerprint, gateways, persisted?.defaultModelId, persisted?.defaultProvider]);
+  }, [configFingerprint, gateways, persisted?.defaultModelId, persisted?.defaultProvider, persisted?.defaultThinkingEffort]);
 
   const bumpConfigAndInvalidate = (providerIds: readonly string[]) => { configGenRef.current += 1; setProbeStates((cur) => invalidateProbeEntriesByProvider(cur, providerIds)); };
   const enqueueSettingsWrite = <T,>(step: (cur: SerializedModelSettingsState) => Promise<{ nextState?: SerializedModelSettingsState; result: T }>): Promise<T> => {
@@ -215,11 +216,14 @@ export function ModelRoutingSection({
     ? `${persisted.defaultProvider}::${persisted.defaultModelId}` : "";
   const collaborators = useMemo(() => (bots ?? []).filter((b) => !b.isMainBrain && b.lifecycleState !== "archived"), [bots]);
 
+  const preserveEffort = (cur: SerializedModelSettingsState) =>
+    cur.defaultThinkingEffort ? { defaultThinkingEffort: cur.defaultThinkingEffort } : {};
+
   const handleDefaultSelect = async (val: string) => {
     if (!daemonReady) return;
     await enqueueSettingsWrite(async (cur) => {
       const [defaultProvider, defaultModelId] = val ? val.split("::") : [null, null];
-      const next: RuntimeModelSettings = { defaultProvider: defaultProvider ?? null, defaultModelId: defaultModelId ?? null, customGateways: cur.customGateways };
+      const next: RuntimeModelSettings = { defaultProvider: defaultProvider ?? null, defaultModelId: defaultModelId ?? null, ...preserveEffort(cur), customGateways: cur.customGateways };
       const res = await onSaveModelSettings(next);
       onNotify(res.message);
       if (res.ok) configGenRef.current += 1;
@@ -229,7 +233,7 @@ export function ModelRoutingSection({
 
   const handleOnboardingComplete = async (payload: { gateway: ModelGatewayConfig; defaultModelId: string }) => {
     const ok = await enqueueSettingsWrite(async (cur) => {
-      const next: RuntimeModelSettings = { defaultProvider: payload.gateway.providerId, defaultModelId: payload.defaultModelId, customGateways: [...cur.customGateways, payload.gateway] };
+      const next: RuntimeModelSettings = { defaultProvider: payload.gateway.providerId, defaultModelId: payload.defaultModelId, ...preserveEffort(cur), customGateways: [...cur.customGateways, payload.gateway] };
       const res = await onSaveModelSettings(next);
       onNotify(res.message);
       if (res.ok) bumpConfigAndInvalidate([payload.gateway.providerId]);
@@ -251,7 +255,7 @@ export function ModelRoutingSection({
           return nextThinking && nextLevels.length > 0 ? { ...rest, reasoning: true, thinkingEfforts: nextLevels } : { ...rest, reasoning: nextThinking };
         }),
       });
-      const next: RuntimeModelSettings = { defaultProvider: cur.defaultProvider, defaultModelId: cur.defaultModelId, customGateways: nextGateways };
+      const next: RuntimeModelSettings = { defaultProvider: cur.defaultProvider, defaultModelId: cur.defaultModelId, ...preserveEffort(cur), customGateways: nextGateways };
       const res = await onSaveModelSettings(next);
       if (!res.ok) onNotify(res.message);
       return { nextState: res.ok ? next : undefined, result: res.ok };
@@ -343,7 +347,7 @@ export function ModelRoutingSection({
         secretName: spec.kind === "local" ? null : (spec.secretName ?? null), enabled: true,
         models: modelIds.map((id) => ({ id, contextWindow: spec.contextWindow, maxTokens: 16384, reasoning: inferModelReasoning(id), cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } })),
       };
-      const next: RuntimeModelSettings = { defaultProvider: cur.defaultProvider, defaultModelId: cur.defaultModelId, customGateways: [...cur.customGateways, entry] };
+      const next: RuntimeModelSettings = { defaultProvider: cur.defaultProvider, defaultModelId: cur.defaultModelId, ...preserveEffort(cur), customGateways: [...cur.customGateways, entry] };
       const res = await onSaveModelSettings(next);
       onNotify(res.message);
       if (res.ok) bumpConfigAndInvalidate([providerId, spec.id]);
@@ -358,7 +362,7 @@ export function ModelRoutingSection({
       const targetGw = cur.customGateways.find((g) => g.id === gw.id) ?? gw;
       const nextGateways = kind === "delete" ? cur.customGateways.filter((g) => g.id !== gw.id) : cur.customGateways.map((g) => (g.id === gw.id ? { ...g, enabled: nextEnabled } : g));
       const resolution = resolveNextDefaultAfterGatewayToggle({ currentDefaultProvider: cur.defaultProvider, currentDefaultModelId: cur.defaultModelId, gateways: cur.customGateways, toggledGatewayId: gw.id, nextEnabled, configuredProviders: configuredMap });
-      const nextSettings: RuntimeModelSettings = { defaultProvider: resolution.defaultProvider, defaultModelId: resolution.defaultModelId, customGateways: nextGateways };
+      const nextSettings: RuntimeModelSettings = { defaultProvider: resolution.defaultProvider, defaultModelId: resolution.defaultModelId, ...preserveEffort(cur), customGateways: nextGateways };
       const res = await onSaveModelSettings(nextSettings);
       if (!res.ok) { onNotify(res.message); return { result: false }; }
       const localSpec = PROVIDERS.find((p) => p.kind === "local" && matchesLocalFamily(targetGw.providerId, p.id));

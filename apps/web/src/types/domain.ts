@@ -1,3 +1,4 @@
+import type { SpaceCapabilities } from "@/lib/v04Contracts";
 import type {
   BotCapPreset,
   BotHarness,
@@ -33,6 +34,7 @@ export type SpaceItem = {
   compartmentId: string;
   lifecycleState: LifecycleState;
   isCode?: boolean;
+  capabilities?: SpaceCapabilities;
   updatedAtMs: number;
 };
 
