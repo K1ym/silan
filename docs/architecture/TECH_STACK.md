@@ -1,6 +1,6 @@
 # Silan Clean-Room Tech Stack & Architecture Contracts
 
-> **Status**: Verified baseline (updated 2026-12-19 for `v0.4` full-stack MIT / Apache-2.0 / BSD-3 production adoption). Zero `@t3tools/*` imports; zero GPL/AGPL/MPL-2.0/commercial-lock core dependencies; every external library wrapped behind a thin local Port.
+> **Status**: Verified baseline (updated 2026-12-20 for `v0.5` zero-bloat MIT / Apache-2.0 / BSD-3 production baseline; synchronized with [`docs/research/v0.5-research.md`](../research/v0.5-research.md)). Zero `@t3tools/*` imports; zero GPL/AGPL/MPL-2.0/commercial-lock core dependencies; every external library wrapped behind a thin local Port.
 
 ---
 
@@ -64,6 +64,8 @@ To prevent Ring-0 cryptographic erasure from conflicting with fast Ring-1.5 rela
 | Frontend State & Server Cache (`apps/web`) | `@tanstack/react-query` v5 (MIT) + `zustand` v5 (MIT) | Eliminates hand-rolled `useEffect` fetch caches, ad-hoc pub/sub stores, and unnecessary heavy stream frameworks (e.g., RxJS); sidebar hover prefetch enables `0ms` Space switching | All daemon calls flow through typed `packages/contracts`; Zustand holds only transient UI & per-`threadId` stream buffers |
 | Frontend UI Primitives, Layout & Virtual Scroll (`apps/web`) | `@base-ui/react` v1+ (MIT, built-in `Drawer`/`Combobox` — replaces unmaintained `vaul`) + `cmdk` (MIT) + `react-resizable-panels` (MIT) + `sonner` (MIT) + `use-stick-to-bottom` (MIT) + `@tanstack/react-virtual` (MIT) | Battle-tested React 19 accessible dialogs/drawers/popovers, `⌘K` command palette, smooth resizable folder/note split panes, calm undoable toasts, smart stick-to-bottom chat scrolling, and virtualized lists | Headless primitives styled purely via Tailwind 4 & `docs/brand/tokens/tokens.css` |
 | Frontend Realtime & SSE (`apps/web`) | `partysocket` (MIT) + `eventsource-parser` (MIT) | Reliable WS reconnection/backoff and spec-compliant SSE framing | Paired with Silan's monotonic cursor catch-up protocol (`WsHub`) |
+| `v0.5` Core Backend (`S2`, 4-CLI Handoff, External Memory MCP, Playbook V2, Shared Spaces, `rrule` Worker) | **0 new mandatory deps** — reuses installed `@earendil-works/pi-ai` (MIT), `@modelcontextprotocol/sdk@1.32.3` (`McpServer` + `WebStandardStreamableHTTPServerTransport` + `StdioServerTransport`, MIT), `@openai/codex-sdk` (Apache-2.0), `@earendil-works/pi-coding-agent` (MIT, optional `pi` harness only), `@agentclientprotocol/sdk@2.15.0` (Apache-2.0), `diff` (BSD-3), `@noble/{curves,ciphers}` (MIT), Node built-in `node:worker_threads` (`eval: true` isolation for `rrule`) | Zero dependency bloat; `S2` composes cleanly on `ModelPort` + frozen Ring-1 `packages/vm` (never wrapping `pi-coding-agent`'s opaque loop); Memory MCP binds natively to Hono `c.req.raw`; Shared Spaces reuse Wave D2 `E2eeEnvelopeV1` + blind `StandbyRelay` | Zero Ring-0/1 edits; `S2` pure loop in `packages/cognition` (Rank 6), tool backends wired in `apps/daemon` (Rank 8) preserving `BOUNDARY-3` |
+| Frontend Offline Pairing QR (`apps/web`, `v0.5` Optional Approved) | `uqr@0.1.3` (MIT, 0-dep, `~4 KB` min) | Generates crisp light/dark offline SVG QR codes for `silan-ime` M5 and Multi-Machine Execution Node pairing without hand-rolling Reed-Solomon encoding | Strictly optional tiny utility; rejects `@xyflow/react` (~88 KB gzip) and charting libs in favor of structured vertical steps + `<= 60 LOC` inline `<svg>` sparklines |
 | Desktop Thin Shell (`v1.0`) | Default **Electron** (MIT), decoupled over HTTP/WS | Daemon is Node.js; Electron avoids cross-OS WebView/IME bugs (Tauri 2) and dual sidecar signing | Shell `<= 300` LOC; replaceable without touching daemon or web |
 
 ### 3.1 Commodity Adoption Defaults (Outside Ring-0/1)
@@ -98,6 +100,8 @@ To prevent Ring-0 cryptographic erasure from conflicting with fast Ring-1.5 rela
 | **`Open WebUI`** | Commercial rebranding / non-permissive license clauses (UX reference only, zero code copy) | Clean-room `apps/web` + `apps/daemon` |
 | **`Anytype`** | **ASAL 1.0** (non-OSI source-available; IA reference only, zero code copy) | Clean-room Space/View projection over `packages/notes` & `packages/memory` |
 | **`vaul`** | **Unmaintained** (deprecated drawer library, React 19 friction) | `@base-ui/react` v1+ built-in `Drawer` (MIT) |
+| **`basic-memory` / `Windmill` / `Zed` / `Restate` / `n8n` / `Dify`** | **AGPL-3.0 / GPL-3.0 / BSL-1.1 / SUL / Modified-Apache** (`v0.5` clean-room study ONLY — zero install, zero code copy) | Clean-room Silan `McpServer` (`silan://` resources), `AcpExecutorAdapter` (`fs/*` mediation), and `PlaybookDefinitionV2` over `PlanStore` |
+| **`@xyflow/react` / `ts-mls` / `@assistant-ui/react`** | **Evaluated & Rejected (`v0.5`)** — heavy ~88 KB canvas hurts non-developers/mobile; unaudited MLS overkill for 3–5 users; duplicates faster `useStreamStore` pipeline | Structured vertical Playbook step list (`@base-ui/react`), Host-mediated pairwise `E2eeEnvelopeV1` re-keying, and existing `useStreamStore` + `streamdown` |
 
 ---
 
