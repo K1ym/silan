@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CaretDown, CaretRight, Check, DotsThree, Wrench } from "@/ui/icons";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
 import { Input } from "@/ui/Input";
@@ -87,11 +87,30 @@ export function TurnActions({
   const [flipText, setFlipText] = useState("");
   const [memDone, setMemDone] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     onMenuOpenChange?.(moreOpen);
     return () => { if (moreOpen) onMenuOpenChange?.(false); };
   }, [moreOpen, onMenuOpenChange]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [moreOpen]);
 
   const triggerSaveNote = async () => {
     if (savingNote || saved) return;
@@ -162,7 +181,7 @@ export function TurnActions({
             {memDone ? <Check size={12.5} weight="bold" className="text-green" /> : <SilanUiIcon name="memory" size={13} />}
             <span>{memDone ? "已记入记忆" : "记入记忆"}</span>
           </button>
-          <div className="turn-action-overflow relative">
+          <div ref={moreMenuRef} className="turn-action-overflow relative">
             <button
               type="button"
               aria-label="更多操作"

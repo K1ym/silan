@@ -1,11 +1,25 @@
-import { memo } from "react";
-import { StreamingMarkdown } from "@/components/stream/StreamingMarkdown";
-import { ThinkingDisclosure, ToolActivityRow } from "@/components/stream/TurnChrome";
-import { useStreamStore } from "@/stores/useStreamStore";
+import { memo, useMemo } from "react";
+import { LoadingState } from "@/ui/ai/LoadingState";
+import { StreamingText } from "@/ui/ai/StreamingText";
+import { ThinkingState } from "@/ui/ai/ThinkingState";
+import { ToolChips } from "@/ui/ai/ToolChips";
+import { useStreamStore, type StreamingToolCall } from "@/stores/useStreamStore";
 import { AgentTotem } from "@/ui/AgentTotem";
 import { SilanLogo } from "@/ui/SilanLogo";
-import type { Persona } from "@/types/domain";
+import type { AgentToolCall, Persona } from "@/types/domain";
 import { cn } from "@/lib/cn";
+
+function toAgentToolCall(tc: StreamingToolCall): AgentToolCall {
+  const status =
+    tc.status === "done"
+      ? "completed"
+      : tc.status === "error"
+        ? "failed"
+        : tc.status === "running"
+          ? "running"
+          : "requested";
+  return { id: tc.id, name: tc.name, arguments: tc.args, status };
+}
 
 /**
  * Live Streaming Turn Row mounted strictly OUTSIDE `@tanstack/react-virtual`.
@@ -22,17 +36,26 @@ export const StreamingTurnRow = memo(function StreamingTurnRow({
   onSelectCitation?: (citationId: string) => void;
 }) {
   const buffer = useStreamStore((s) => (threadId ? s.buffers[threadId] : undefined));
-  const hasStream = Boolean(buffer && (buffer.status === "streaming" || buffer.text || buffer.thinking || buffer.toolCalls.length > 0 || buffer.error));
+  const hasStream = Boolean(
+    buffer && (buffer.status === "streaming" || buffer.text || buffer.thinking || buffer.toolCalls.length > 0 || buffer.error),
+  );
+  const mappedTools = useMemo(
+    () => (buffer && buffer.toolCalls.length > 0 ? buffer.toolCalls.map(toAgentToolCall) : []),
+    [buffer?.toolCalls],
+  );
 
   if (!inFlight && !hasStream) return null;
 
   const speaker = inFlight?.speaker;
   const isStreaming = buffer?.status === "streaming" || Boolean(inFlight && !buffer);
+  const hasAnyContent = Boolean(buffer?.text || buffer?.thinking || mappedTools.length > 0 || buffer?.error);
   const statusLabel = buffer?.status === "error"
     ? "未完成"
-    : buffer?.toolCalls.some((t) => t.status === "running")
+    : mappedTools.some((t) => t.status === "running")
       ? "处理中"
-      : "思考中";
+      : mappedTools.some((t) => t.status === "requested")
+        ? "等待工具处理"
+        : "思考中";
 
   return (
     <div
@@ -62,20 +85,20 @@ export const StreamingTurnRow = memo(function StreamingTurnRow({
         {isStreaming && <span className="text-meta text-ink-3">{statusLabel}</span>}
       </div>
 
+      {isStreaming && !hasAnyContent && <LoadingState label="正在等待回应…" compact />}
+
       {buffer?.thinking && (
-        <ThinkingDisclosure thinking={buffer.thinking} isStreaming={isStreaming && !buffer.text} />
+        <ThinkingState
+          thinking={buffer.thinking}
+          isStreaming={isStreaming}
+          hasAnswerText={Boolean(buffer.text)}
+        />
       )}
 
-      {buffer && buffer.toolCalls.length > 0 && (
-        <div className="border-t border-line-soft">
-          {buffer.toolCalls.map((tc, idx) => (
-            <ToolActivityRow key={tc.id ?? `${tc.name}-${idx}`} toolCall={tc} />
-          ))}
-        </div>
-      )}
+      {mappedTools.length > 0 && <ToolChips toolCalls={mappedTools} />}
 
       {buffer?.text && (
-        <StreamingMarkdown
+        <StreamingText
           content={buffer.text}
           isStreaming={buffer.status === "streaming"}
           onSelectCitation={onSelectCitation}

@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle, DownloadSimple } from "@/ui/icons";
-import { silanClient } from "@/api/silanClient";
+import { silanClient, type WorkspaceBootstrapResponse } from "@/api/silanClient";
 import type { PrivacyAuditResponse } from "@/api/silanTypes";
+import { queryKeys } from "@/lib/queryKeys";
 import type { ActionOutcome, SpaceItem, SpaceNote } from "@/types/domain";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
@@ -57,7 +59,18 @@ export function BackupDownloadSection({
 
   useEffect(() => () => { setPassphrase(""); setConfirmPass(""); }, []);
 
-  const totalNotes = Object.values(notesBySpace).reduce((acc, list) => acc + list.length, 0);
+  const queryClient = useQueryClient();
+  const bootstrap = queryClient.getQueryData<WorkspaceBootstrapResponse>(queryKeys.workspaceBootstrap);
+  const bootstrapNoteCountBySpace = new Map(
+    (bootstrap?.spaces ?? []).map((sp) => [sp.id, sp.counts?.notes ?? 0]),
+  );
+  const totalNotes = spaces.reduce((acc, sp) => {
+    const loaded = notesBySpace[sp.id];
+    if (loaded) return acc + loaded.length;
+    const directCount = (sp as SpaceItem & { counts?: { notes?: number } }).counts?.notes;
+    if (typeof directCount === "number") return acc + directCount;
+    return acc + (bootstrapNoteCountBySpace.get(sp.id) ?? 0);
+  }, 0);
   const spaceCompartments = audit?.compartments ?? [];
   const botCompartments = audit?.botCompartments ?? [];
   const passReady = passphrase.length >= 8 && passphrase === confirmPass;

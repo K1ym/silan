@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { motion } from "motion/react";
 import { Check } from "@/ui/icons";
 import { AgentTotem } from "@/ui/AgentTotem";
+import { useSilanReducedMotion } from "@/ui/SilanMotionProvider";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
+import { popoverVariants, SILAN_SPRING_GLIDE, SILAN_TRANSITION_INSTANT } from "@/lib/motionPresets";
 import type { Persona, SpaceItem } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
@@ -9,7 +12,7 @@ export type RealMentionItem = {
   id: string;
   label: string;
   hint: string;
-  group: "Bot" | "动态笔记";
+  group: "协作者" | "动态笔记";
   insertText?: string;
   persona?: Persona;
   noteId?: string;
@@ -88,6 +91,7 @@ export function TokenPopover({
   onPickMention: (item: RealMentionItem) => void;
   onPickSlash: (insert: string) => void;
 }) {
+  const reducedMotion = useSilanReducedMotion();
   const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [box, setBox] = useState<{ top: number; height: number } | null>(null);
   const count = kind === "at" ? mentions.length : commands.length;
@@ -99,24 +103,26 @@ export function TokenPopover({
   }, [activeIdx, count, kind]);
 
   return (
-    <div
+    <motion.div
       id={id}
       role="listbox"
-      aria-label={kind === "at" ? "召唤 Bot 或引用动态笔记" : "选择快捷流程"}
+      aria-label={kind === "at" ? "召唤协作者或引用动态笔记" : "选择快捷流程"}
+      variants={popoverVariants}
+      initial={reducedMotion ? false : "hidden"}
+      animate="visible"
       className={cn(
-        "mat-glass-chrome anim-pop-in absolute inset-x-0 z-30 max-h-60 overflow-y-auto rounded-popover p-1",
+        "mat-glass-chrome absolute inset-x-0 z-30 max-h-60 overflow-y-auto rounded-popover p-1",
         placement === "below" ? "top-full mt-2 origin-top" : "bottom-full mb-2 origin-bottom",
       )}
     >
       <div className="relative">
-        <span
+        <motion.span
           aria-hidden
-          className="glide-indicator pointer-events-none absolute inset-x-0 rounded-row bg-hover"
-          style={{
-            top: box?.top ?? 0,
-            height: box?.height ?? 0,
-            opacity: box && count > 0 ? 1 : 0,
-          }}
+          initial={false}
+          animate={{ y: box?.top ?? 0, opacity: box && count > 0 ? 1 : 0 }}
+          transition={reducedMotion ? SILAN_TRANSITION_INSTANT : SILAN_SPRING_GLIDE}
+          className="pointer-events-none absolute inset-x-0 top-0 rounded-row bg-hover will-change-transform"
+          style={{ height: box?.height ?? 0 }}
         />
         {kind === "at" &&
           mentions.map((item, idx) => (
@@ -125,9 +131,7 @@ export function TokenPopover({
               id={`${id}-opt-${idx}`}
               role="option"
               aria-selected={idx === activeIdx}
-              ref={(el) => {
-                rowRefs.current[idx] = el;
-              }}
+              ref={(el) => { rowRefs.current[idx] = el; }}
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onMouseEnter={() => onHoverIdx(idx)}
@@ -154,9 +158,7 @@ export function TokenPopover({
               id={`${id}-opt-${idx}`}
               role="option"
               aria-selected={idx === activeIdx}
-              ref={(el) => {
-                rowRefs.current[idx] = el;
-              }}
+              ref={(el) => { rowRefs.current[idx] = el; }}
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onMouseEnter={() => onHoverIdx(idx)}
@@ -172,7 +174,7 @@ export function TokenPopover({
           <div className="flex h-8 items-center px-2.5 text-ui text-ink-3">没有匹配项</div>
         )}
       </div>
-    </div>
+    </motion.div>
   );
 }
 
@@ -189,24 +191,26 @@ export function PersonaMenu({
   onSelect: (p: Persona) => void;
   onClose: () => void;
 }) {
+  const reducedMotion = useSilanReducedMotion();
   const { refs, handleKeyDown } = useRovingMenu(personas.length, onClose);
 
   return (
-    <div
+    <motion.div
       role="menu"
       aria-label="选择对话对象"
       onKeyDown={handleKeyDown}
+      variants={popoverVariants}
+      initial={reducedMotion ? false : "hidden"}
+      animate="visible"
       className={cn(
-        "mat-glass-chrome anim-pop-in absolute left-0 z-30 w-64 rounded-popover p-1",
+        "mat-glass-chrome absolute left-0 z-30 w-64 rounded-popover p-1",
         placement === "below" ? "top-full mt-2 origin-top-left" : "bottom-full mb-2 origin-bottom-left",
       )}
     >
       {personas.map((p, idx) => (
         <button
           key={p.id}
-          ref={(el) => {
-            refs.current[idx] = el;
-          }}
+          ref={(el) => { refs.current[idx] = el; }}
           role="menuitemradio"
           aria-checked={p.id === currentId}
           type="button"
@@ -225,7 +229,7 @@ export function PersonaMenu({
           {p.id === currentId && <Check size={14} weight="bold" className="shrink-0 text-accent-ink" />}
         </button>
       ))}
-    </div>
+    </motion.div>
   );
 }
 
@@ -242,22 +246,24 @@ export function SpaceMenu({
   onSelect: (id: string | null) => void;
   onClose: () => void;
 }) {
+  const reducedMotion = useSilanReducedMotion();
   const { refs, handleKeyDown } = useRovingMenu(spaces.length + 1, onClose);
 
   return (
-    <div
+    <motion.div
       role="menu"
       aria-label="切换归属空间"
       onKeyDown={handleKeyDown}
+      variants={popoverVariants}
+      initial={reducedMotion ? false : "hidden"}
+      animate="visible"
       className={cn(
-        "mat-glass-chrome anim-pop-in absolute left-0 z-30 w-56 rounded-popover p-1",
+        "mat-glass-chrome absolute left-0 z-30 w-56 rounded-popover p-1",
         placement === "below" ? "top-full mt-2 origin-top-left" : "bottom-full mb-2 origin-bottom-left",
       )}
     >
       <button
-        ref={(el) => {
-          refs.current[0] = el;
-        }}
+        ref={(el) => { refs.current[0] = el; }}
         role="menuitemradio"
         aria-checked={activeSpaceId === null}
         type="button"
@@ -271,9 +277,7 @@ export function SpaceMenu({
       {spaces.map((s, idx) => (
         <button
           key={s.id}
-          ref={(el) => {
-            refs.current[idx + 1] = el;
-          }}
+          ref={(el) => { refs.current[idx + 1] = el; }}
           role="menuitemradio"
           aria-checked={activeSpaceId === s.id}
           type="button"
@@ -284,6 +288,6 @@ export function SpaceMenu({
           {activeSpaceId === s.id && <Check size={13.5} weight="bold" className="text-accent-ink" />}
         </button>
       ))}
-    </div>
+    </motion.div>
   );
 }

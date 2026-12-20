@@ -1,6 +1,8 @@
+@import "streamdown/styles.css";
+
 /* ──────────────────────────────────────────────────────────────────────────
  * Silan Phase 2A Chrome, Resize Handles, cmdk, Floating Settings & Reduced Motion
- * (Keeps `foundation.css` strictly untouched at its 600/600 LOC cap.)
+ * (Keeps `foundation.css` strictly untouched at its 597/600 LOC cap.)
  * ────────────────────────────────────────────────────────────────────────── */
 
 html[data-reduced-motion="true"] *,
@@ -9,6 +11,34 @@ html[data-reduced-motion="true"] *::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
+}
+
+html[data-reduced-motion="true"] [data-sd-animate],
+html[data-reduced-motion="true"] [data-sd-animate-marker]::marker,
+html[data-reduced-motion="true"] .silan-mark *,
+html[data-reduced-motion="true"] .silan-agent-totem *,
+html[data-perf-mode="smooth"] [data-sd-animate],
+html[data-perf-mode="smooth"] [data-sd-animate-marker]::marker {
+  animation: none !important;
+  transition: none !important;
+}
+
+html[data-reduced-motion="true"] .silan-mark[data-silan-state="water"] .silan-layer-pair,
+html[data-reduced-motion="true"] .silan-mark[data-silan-state="working"] .silan-layer-pair {
+  opacity: 1;
+}
+
+html[data-reduced-motion="true"] .silan-mark[data-silan-state="water"] .silan-layer-water,
+html[data-reduced-motion="true"] .silan-mark[data-silan-state="working"] .silan-layer-water {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-sd-animate],
+  [data-sd-animate-marker]::marker {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 /* ── Resizable Right Workbench Separator (Quiet Floating Pill Grip) ────── */

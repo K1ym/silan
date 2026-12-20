@@ -1,0 +1,1805 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Silan v0.4 · 对话流、输入框与单层工作面交互原型</title>
+  <style>
+    @font-face {
+      font-family: "Outfit";
+      src: local("Outfit"), local("Outfit Regular");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Outfit";
+      src: local("Outfit Medium"), local("Outfit");
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "IBM Plex Mono";
+      src: local("IBM Plex Mono"), local("IBM Plex Mono Regular");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      --font-display: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+      --page: #ffffff;
+      --canvas: #fafafa;
+      --surface: #ffffff;
+      --composer: #ffffff;
+      --inset: #f4f4f6;
+      --hover: rgba(17, 17, 19, 0.04);
+      --hover-2: rgba(17, 17, 19, 0.072);
+
+      --ink: #111113;
+      --ink-2: #4a4a52;
+      --ink-3: #6c6c75;
+      --ink-4: #8e8e98;
+
+      --line: #eaeaf0;
+      --line-strong: #d8d8e0;
+      --line-subtle: #f1f1f5;
+
+      /* Single signature brand color: Forget-Me-Not Cobalt */
+      --accent: #2f5fa8;
+      --accent-ink: #254c88;
+      --accent-tint: rgba(47, 95, 168, 0.08);
+      --accent-line: rgba(47, 95, 168, 0.36);
+
+      /* Restrained mineral status hues */
+      --ochre: #c8963e;
+      --ochre-ink: #745002;
+      --ochre-tint: rgba(200, 150, 62, 0.09);
+      --moss: #437746;
+      --moss-tint: rgba(67, 119, 70, 0.09);
+      --brick: #ab4235;
+      --brick-tint: rgba(171, 66, 53, 0.08);
+      --brick-line: rgba(171, 66, 53, 0.28);
+
+      --glass-fill: rgba(255, 255, 255, 0.96);
+      --scrim: rgba(14, 14, 15, 0.26);
+
+      --shadow-composer: 0 1px 3px rgba(17, 17, 19, 0.03), 0 8px 24px -12px rgba(17, 17, 19, 0.08);
+      --shadow-composer-focus: 0 0 0 3px rgba(47, 95, 168, 0.08), 0 10px 28px -12px rgba(17, 17, 19, 0.10);
+      --shadow-popover: 0 0 0 1px var(--line-strong), 0 12px 32px -8px rgba(17, 17, 19, 0.14);
+
+      --r-control: 6px;
+      --r-row: 8px;
+      --r-popover: 10px;
+      --r-composer: 16px;
+
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --dur-fast: 140ms;
+      --dur-base: 200ms;
+    }
+
+    html.dark,
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --page: #0e0e0f;
+      --canvas: #131315;
+      --surface: #18181b;
+      --composer: #17171a;
+      --inset: #1f1f24;
+      --hover: rgba(255, 255, 255, 0.05);
+      --hover-2: rgba(255, 255, 255, 0.088);
+
+      --ink: #f4f4f5;
+      --ink-2: #b4b4be;
+      --ink-3: #8c8c96;
+      --ink-4: #6d6d78;
+
+      --line: rgba(255, 255, 255, 0.085);
+      --line-strong: rgba(255, 255, 255, 0.15);
+      --line-subtle: rgba(255, 255, 255, 0.055);
+
+      --accent: #95b9f1;
+      --accent-ink: #95b9f1;
+      --accent-tint: rgba(149, 185, 241, 0.13);
+      --accent-line: rgba(149, 185, 241, 0.42);
+
+      --ochre: #e2b66d;
+      --ochre-ink: #e2b66d;
+      --ochre-tint: rgba(226, 182, 109, 0.12);
+      --moss: #72b676;
+      --moss-tint: rgba(114, 182, 118, 0.12);
+      --brick: #df7a6e;
+      --brick-tint: rgba(223, 122, 110, 0.11);
+      --brick-line: rgba(223, 122, 110, 0.30);
+
+      --glass-fill: rgba(24, 24, 27, 0.96);
+      --scrim: rgba(0, 0, 0, 0.56);
+
+      --shadow-composer: 0 2px 12px rgba(0, 0, 0, 0.36);
+      --shadow-composer-focus: 0 0 0 3px rgba(149, 185, 241, 0.14), 0 8px 28px rgba(0, 0, 0, 0.48);
+      --shadow-popover: 0 0 0 1px var(--line-strong), 0 16px 40px rgba(0, 0, 0, 0.58);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--page);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.56;
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+    }
+
+    button, input, textarea { font-family: inherit; color: inherit; }
+    button { border: 0; background: none; padding: 0; cursor: pointer; }
+    button:focus-visible, textarea:focus-visible, input:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 2px;
+    }
+    .mono, code { font-family: var(--font-mono); font-weight: 400 !important; }
+
+    /* ── Prototype Evaluation Bar ── */
+    .proto-bar {
+      height: 32px;
+      background: var(--page);
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 0 12px;
+      flex-shrink: 0;
+      z-index: 45;
+      min-width: 0;
+    }
+    .proto-left, .proto-right {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+    }
+    .proto-tag {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--ink-4);
+      white-space: nowrap;
+      margin-right: 4px;
+    }
+    .proto-sep {
+      width: 1px;
+      height: 12px;
+      background: var(--line);
+      margin: 0 3px;
+      flex-shrink: 0;
+    }
+    .proto-btn {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 5px;
+      font-size: 11.5px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .proto-btn:hover { color: var(--ink); background: var(--hover); }
+    .proto-btn.active { background: var(--inset); color: var(--ink); font-weight: 500; }
+
+    /* ── Stage Root (100% flex, zero viewport-height units) ── */
+    .stage-root {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+    }
+    .viewport-host {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      justify-content: center;
+      align-items: stretch;
+      background: var(--page);
+      overflow: hidden;
+    }
+    .viewport-host.frame-mobile {
+      background: var(--inset);
+      padding: 12px 0;
+    }
+    .app-shell {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      background: var(--page);
+      position: relative;
+      overflow: hidden;
+    }
+    .viewport-host.frame-mobile .app-shell {
+      width: 390px;
+      max-width: 100%;
+      border-radius: 22px;
+      border: 1px solid var(--line-strong);
+      box-shadow: 0 20px 50px -16px rgba(17, 17, 19, 0.16);
+    }
+
+    /* ── Left Sidebar with Touch-Visible Thread Delete Trigger ── */
+    .sidebar {
+      width: 232px;
+      flex-shrink: 0;
+      background: var(--canvas);
+      border-right: 1px solid var(--line-subtle);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      z-index: 26;
+    }
+    .sidebar-head {
+      height: 46px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .brand-lockup { display: inline-flex; align-items: center; gap: 8px; }
+    .brand-wordmark {
+      font-family: var(--font-display);
+      font-size: 15.5px;
+      font-weight: 400;
+      color: var(--ink);
+    }
+    .sidebar-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 8px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .nav-group { display: flex; flex-direction: column; gap: 2px; }
+    .nav-section-title {
+      padding: 0 10px 4px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-4);
+    }
+    .nav-item {
+      height: 31px;
+      padding: 0 10px;
+      border-radius: var(--r-row);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--ink-2);
+      text-align: left;
+      width: 100%;
+      min-width: 0;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .nav-item:hover { background: var(--hover); color: var(--ink); }
+    .nav-item.active { background: var(--hover-2); color: var(--ink); font-weight: 500; }
+    .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* Thread Row with Touch-Visible Delete Button */
+    .thread-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      border-radius: var(--r-row);
+      padding: 0 4px 0 0;
+      transition: background var(--dur-fast);
+    }
+    .thread-row:hover, .thread-row.active { background: var(--hover); }
+    .thread-row.active { background: var(--hover-2); }
+    .thread-select-btn {
+      flex: 1;
+      min-width: 0;
+      height: 30px;
+      padding: 0 6px 0 10px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      text-align: left;
+    }
+    .thread-row.active .thread-select-btn { color: var(--ink); font-weight: 500; }
+    .thread-del-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink-4);
+      flex-shrink: 0;
+      opacity: 0;
+      transition: opacity var(--dur-fast), background var(--dur-fast), color var(--dur-fast);
+    }
+    .thread-row:hover .thread-del-btn,
+    .thread-row:focus-within .thread-del-btn { opacity: 1; }
+    .thread-del-btn:hover { background: var(--brick-tint); color: var(--brick); }
+
+    /* ALWAYS visible on touch / mobile 390px (never hover-only!) */
+    @media (hover: none), (pointer: coarse) {
+      .thread-del-btn { opacity: 1; width: 28px; height: 28px; }
+    }
+    .viewport-host.frame-mobile .thread-del-btn,
+    .app-shell.is-mobile .thread-del-btn {
+      opacity: 1;
+      width: 28px;
+      height: 28px;
+      color: var(--ink-3);
+    }
+
+    .dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+    .dot-moss { background: var(--moss); }
+    .dot-ochre { background: var(--ochre); }
+    .dot-accent { background: var(--accent); }
+    .dot-muted { background: var(--line-strong); }
+
+    /* ── Main Stage & Topbar ── */
+    .main-stage {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      background: var(--page);
+      overflow: hidden;
+    }
+    .topbar {
+      height: 44px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+      border-bottom: 1px solid var(--line-subtle);
+      background: var(--page);
+      z-index: 12;
+    }
+    .topbar-left, .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .topbar-left { flex: 1; }
+    .topbar-right { flex-shrink: 0; }
+    .mobile-menu-btn { display: none; }
+
+    .icon-btn {
+      height: 28px;
+      min-width: 28px;
+      padding: 0 8px;
+      border-radius: var(--r-control);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .icon-btn:hover { background: var(--hover); color: var(--ink); }
+    .icon-btn.active { background: var(--accent-tint); color: var(--accent-ink); }
+
+    /* ── Workspace Body & Unified Single-Tier FolderWorkbench ── */
+    .workspace-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
+    .main-column {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .scroll-canvas {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      position: relative;
+    }
+
+    /* Frameless Editorial Conversation Stream */
+    .stream-wrap {
+      width: 100%;
+      max-width: 660px;
+      margin: 0 auto;
+      padding: 24px 24px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+    .turn-user {
+      align-self: flex-end;
+      max-width: 84%;
+      background: var(--inset);
+      border-radius: 14px;
+      padding: 10px 14px;
+      font-size: 14px;
+      line-height: 1.6;
+      color: var(--ink);
+    }
+    .turn-assistant {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .turn-head {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      color: var(--ink-4);
+    }
+    .turn-speaker { font-weight: 500; color: var(--ink); }
+
+    /* ThinkingState + ToolChips (distinguishing 已请求 vs 已完成) */
+    .thinking-fold {
+      border-left: 1.5px solid var(--line-strong);
+      padding-left: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .thinking-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--ink-3);
+      align-self: flex-start;
+    }
+    .thinking-toggle:hover { color: var(--ink); }
+    .thinking-body {
+      padding: 8px 10px;
+      border-radius: var(--r-row);
+      background: var(--canvas);
+      border: 1px solid var(--line-subtle);
+      font-size: 12px;
+      color: var(--ink-2);
+      line-height: 1.56;
+      white-space: pre-line;
+    }
+
+    .tool-chips {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .tool-chip {
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: var(--canvas);
+      font-size: 11.5px;
+      color: var(--ink-2);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: border-color var(--dur-fast), background var(--dur-fast);
+    }
+    .tool-chip:hover { border-color: var(--line-strong); background: var(--hover); }
+    .tool-chip.requested { border-style: dashed; color: var(--ink-3); }
+    .tool-chip-detail {
+      padding: 7px 10px;
+      border-radius: 7px;
+      background: var(--canvas);
+      border: 1px solid var(--line-subtle);
+      font-size: 11.5px;
+      color: var(--ink-3);
+      line-height: 1.5;
+    }
+
+    /* Empty-Reply Notice + Interactive Retry Button */
+    .empty-reply-box {
+      padding: 11px 13px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--canvas);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .empty-reply-text {
+      font-size: 13px;
+      color: var(--ink-2);
+      line-height: 1.5;
+    }
+
+    .turn-prose {
+      font-size: 14.4px;
+      line-height: 1.74;
+      color: var(--ink);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      user-select: text;
+    }
+    .turn-prose p { margin: 0; }
+    .selectable-highlight {
+      background: var(--accent-tint);
+      border-radius: 3px;
+      padding: 1px 2px;
+    }
+
+    .stream-cursor {
+      display: inline-block;
+      width: 6px;
+      height: 14px;
+      border-radius: 2px;
+      background: var(--accent);
+      vertical-align: -2px;
+      margin-left: 3px;
+      animation: blinkCursor 900ms ease-in-out infinite;
+    }
+    @keyframes blinkCursor {
+      0%, 100% { opacity: 0.9; }
+      50% { opacity: 0.2; }
+    }
+
+    /* Shared Buttons */
+    .btn {
+      height: 27px;
+      padding: 0 10px;
+      border-radius: var(--r-control);
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: background var(--dur-fast), border-color var(--dur-fast), opacity var(--dur-fast), color var(--dur-fast);
+    }
+    .btn-primary { background: var(--ink); color: var(--page); }
+    .btn-primary:hover { opacity: 0.88; }
+    .btn-outline { background: var(--surface); border: 1px solid var(--line-strong); color: var(--ink); }
+    .btn-outline:hover { background: var(--hover); }
+    .btn-ghost { color: var(--ink-3); font-weight: 450; }
+    .btn-ghost:hover { background: var(--hover); color: var(--ink); }
+    .btn-danger { background: var(--brick); color: #ffffff; }
+
+    /* ── SelectionActions Floating Light Action Bar ── */
+    .selection-bar {
+      position: absolute;
+      display: none;
+      align-items: center;
+      gap: 2px;
+      padding: 4px;
+      border-radius: 9px;
+      background: var(--glass-fill);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      box-shadow: var(--shadow-popover);
+      z-index: 48;
+      max-width: calc(100% - 20px);
+      animation: popIn 130ms var(--ease-out);
+    }
+    .selection-bar.open { display: inline-flex; flex-wrap: nowrap; }
+    .sel-btn {
+      height: 27px;
+      padding: 0 9px;
+      border-radius: 6px;
+      font-size: 12px;
+      color: var(--ink);
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .sel-btn:hover { background: var(--hover-2); }
+    .sel-btn.primary { color: var(--accent-ink); font-weight: 500; }
+    .sel-sep { width: 1px; height: 14px; background: var(--line); margin: 0 1px; flex-shrink: 0; }
+
+    /* ── Bottom PromptBar with Stop Button + Progressive Thinking-Depth Micro-Badge ── */
+    .chat-dock {
+      flex-shrink: 0;
+      padding: 6px 24px 15px;
+      background: linear-gradient(to top, var(--page) 88%, transparent);
+    }
+    .chat-dock-inner { max-width: 660px; margin: 0 auto; position: relative; }
+
+    .quote-chip-bar {
+      margin: 0 10px -1px;
+      padding: 7px 11px;
+      border: 1px solid var(--line);
+      border-bottom: 0;
+      border-radius: 10px 10px 0 0;
+      background: var(--canvas);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--ink-2);
+    }
+
+    .composer-box {
+      background: var(--composer);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-composer);
+      box-shadow: var(--shadow-composer);
+      padding: 12px 14px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color var(--dur-base), box-shadow var(--dur-base);
+    }
+    .composer-box:focus-within {
+      border-color: var(--accent-line);
+      box-shadow: var(--shadow-composer-focus);
+    }
+    .composer-textarea {
+      width: 100%;
+      min-height: 40px;
+      max-height: 120px;
+      resize: none;
+      border: 0;
+      background: transparent;
+      font-size: 14px;
+      line-height: 1.56;
+      color: var(--ink);
+      outline: none;
+    }
+    .composer-textarea::placeholder { color: var(--ink-4); }
+
+    .composer-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .composer-tools-left, .composer-tools-right {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .model-switch-btn {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: var(--r-control);
+      font-size: 12px;
+      color: var(--ink-2);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .model-switch-btn:hover { background: var(--hover); color: var(--ink); }
+
+    /* Progressive-Disclosure Per-Turn Thinking Depth Micro-Badge */
+    .thinking-micro-btn {
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 999px;
+      border: 1px solid var(--accent-line);
+      background: var(--accent-tint);
+      color: var(--accent-ink);
+      font-size: 11.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      transition: opacity var(--dur-fast), background var(--dur-fast);
+    }
+    .thinking-micro-btn:hover { opacity: 0.9; }
+
+    .thinking-popover {
+      position: absolute;
+      left: 0;
+      bottom: calc(100% + 8px);
+      width: min(268px, 100%);
+      background: var(--glass-fill);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border-radius: var(--r-popover);
+      box-shadow: var(--shadow-popover);
+      padding: 6px;
+      z-index: 46;
+      display: none;
+    }
+    .thinking-popover.open { display: block; animation: popIn 130ms var(--ease-out); }
+    .think-opt {
+      width: 100%;
+      padding: 7px 9px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      font-size: 12.5px;
+      color: var(--ink-2);
+    }
+    .think-opt:hover { background: var(--hover); color: var(--ink); }
+    .think-opt.active { background: var(--accent-tint); color: var(--accent-ink); font-weight: 500; }
+
+    .send-btn, .stop-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: background var(--dur-fast), transform var(--dur-fast);
+    }
+    .send-btn { background: var(--ink); color: var(--page); }
+    .send-btn:active, .stop-btn:active { transform: scale(0.94); }
+    .stop-btn {
+      background: var(--ink);
+      color: var(--page);
+      width: auto;
+      padding: 0 10px 0 8px;
+      border-radius: 999px;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .stop-square {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      background: currentColor;
+      display: inline-block;
+    }
+
+    /* ── Unified Single-Tier Right FolderWorkbench (Zero Dual-Tier Sub-Tab Bar) ── */
+    .drawer-scrim {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: var(--scrim);
+      z-index: 24;
+    }
+
+    .folder-drawer {
+      width: 356px;
+      flex-shrink: 0;
+      background: var(--canvas);
+      border-left: 1px solid var(--line-subtle);
+      display: none;
+      flex-direction: column;
+      min-height: 0;
+      z-index: 28;
+    }
+    .folder-drawer.open { display: flex; }
+
+    .drawer-head {
+      height: 44px;
+      padding: 0 12px 0 14px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .drawer-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    /* Single-Tier Unified Tab Strip: 动态笔记 / 本地目录 / 承诺 / 协作者 / 执行 */
+    .workbench-tabs {
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex-shrink: 0;
+    }
+    .workbench-tabs::-webkit-scrollbar { display: none; }
+    .wb-tab {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: var(--r-control);
+      font-size: 12px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .wb-tab:hover { background: var(--hover); color: var(--ink); }
+    .wb-tab.active { background: var(--hover-2); color: var(--ink); font-weight: 500; }
+
+    .drawer-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px 14px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .note-block {
+      padding: 9px 11px;
+      border-radius: var(--r-row);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 12.8px;
+      line-height: 1.66;
+      color: var(--ink);
+      user-select: text;
+    }
+    .note-block.fresh {
+      border-color: var(--accent-line);
+      background: var(--accent-tint);
+    }
+    .drawer-row {
+      padding: 10px 2px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .drawer-row:last-child { border-bottom: 0; }
+
+    /* ── Delete Thread Confirmation Modal ── */
+    .confirm-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(14, 14, 15, 0.42);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 60;
+    }
+    .confirm-backdrop.open { display: flex; }
+    .confirm-card {
+      width: min(380px, 100%);
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 14px;
+      padding: 18px 20px;
+      box-shadow: var(--shadow-popover);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%) translateY(8px);
+      background: var(--ink);
+      color: var(--page);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 160ms ease, transform 160ms ease;
+      z-index: 90;
+      max-width: min(440px, calc(100% - 24px));
+      text-align: center;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @keyframes popIn {
+      from { opacity: 0; transform: translateY(4px) scale(0.98); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    /* ── Responsive: 728px Inline & 390px Mobile ── */
+    @media (max-width: 980px) {
+      .folder-drawer.open {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: min(344px, 88%);
+        box-shadow: -12px 0 32px rgba(17, 17, 19, 0.14);
+      }
+      .app-shell.drawer-is-open .drawer-scrim { display: block; }
+    }
+
+    @media (max-width: 780px) {
+      .proto-tag { display: none; }
+      .sidebar { width: 196px; }
+      .stream-wrap { padding: 18px 16px 28px; }
+      .chat-dock { padding: 6px 14px 12px; }
+    }
+
+    .viewport-host.frame-mobile .mobile-menu-btn,
+    .app-shell.is-mobile .mobile-menu-btn { display: inline-flex; }
+
+    .viewport-host.frame-mobile .sidebar,
+    .app-shell.is-mobile .sidebar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 256px;
+      z-index: 32;
+      transform: translateX(-100%);
+      transition: transform 200ms var(--ease-out);
+    }
+    .viewport-host.frame-mobile .sidebar.mobile-open,
+    .app-shell.is-mobile .sidebar.mobile-open {
+      transform: translateX(0);
+      box-shadow: 12px 0 36px rgba(17, 17, 19, 0.18);
+    }
+    .viewport-host.frame-mobile .folder-drawer.open,
+    .app-shell.is-mobile .folder-drawer.open {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      border-left: 0;
+    }
+    .viewport-host.frame-mobile .app-shell.mobile-scrim-on .drawer-scrim,
+    .app-shell.is-mobile.mobile-scrim-on .drawer-scrim { display: block; }
+
+    .viewport-host.frame-mobile .stream-wrap,
+    .app-shell.is-mobile .stream-wrap { padding: 14px 14px 24px; }
+    .viewport-host.frame-mobile .chat-dock,
+    .app-shell.is-mobile .chat-dock { padding: 6px 10px 10px; }
+
+    @media (max-width: 560px) {
+      .hide-on-small { display: none !important; }
+      .proto-btn { padding: 0 5px; font-size: 11px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-root">
+    <!-- Quiet Prototype Bar -->
+    <header class="proto-bar" aria-label="原型检视工具栏">
+      <div class="proto-left">
+        <span class="proto-tag">CONVERSATION · v0.4</span>
+        <button type="button" class="proto-btn" id="protoStreamToggleBtn">演示流式生成</button>
+        <button type="button" class="proto-btn" id="protoSelectionDemoBtn">演示选区浮条</button>
+        <button type="button" class="proto-btn hide-on-small" id="protoModelToggleBtn">模型：支持思考</button>
+      </div>
+      <div class="proto-right">
+        <button type="button" class="proto-btn active hide-on-small" data-vp="desktop">1280</button>
+        <button type="button" class="proto-btn hide-on-small" data-vp="mobile">390</button>
+        <span class="proto-sep hide-on-small"></span>
+        <button type="button" class="proto-btn active" data-theme="light" data-theme-quick="light">浅色</button>
+        <button type="button" class="proto-btn" data-theme="dark" data-theme-quick="dark">深色</button>
+      </div>
+    </header>
+
+    <div id="viewportHost" class="viewport-host">
+      <div id="appShell" class="app-shell">
+        <div id="drawerScrim" class="drawer-scrim"></div>
+
+        <!-- Left Navigation Sidebar with Recent Threads & Touch-Visible Delete Trigger -->
+        <aside id="sidebar" class="sidebar" aria-label="主导航与对话列表">
+          <div class="sidebar-head">
+            <div class="brand-lockup">
+              <svg width="20" height="20" viewBox="0 0 1024 1024" aria-hidden="true">
+                <defs>
+                  <clipPath id="sl-cv-sq"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+                  <linearGradient id="sl-cv-bg" x1="0.1" y1="0" x2="0.9" y2="1">
+                    <stop offset="0%" stop-color="#356BC0"/><stop offset="100%" stop-color="#244E91"/>
+                  </linearGradient>
+                </defs>
+                <g clip-path="url(#sl-cv-sq)">
+                  <rect width="1024" height="1024" fill="url(#sl-cv-bg)"/>
+                  <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+                  <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+                </g>
+              </svg>
+              <span class="brand-wordmark">Silan</span>
+            </div>
+          </div>
+
+          <div class="sidebar-scroll">
+            <div class="nav-group">
+              <div class="nav-section-title">当前空间 · 公众号长期运营</div>
+              <div id="sidebarThreads"></div>
+            </div>
+
+            <div class="nav-group">
+              <div class="nav-section-title">其他空间</div>
+              <button type="button" class="nav-item" data-toast-hint="已切换预览上下文至「街角花店日常」">
+                <span class="nav-label">街角花店日常</span>
+              </button>
+              <button type="button" class="nav-item" data-toast-hint="已切换预览上下文至「Silan 应用项目」">
+                <span class="nav-label">Silan 应用项目</span>
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Main Conversation Stage + Unified Single-Tier FolderWorkbench -->
+        <main class="main-stage">
+          <div class="topbar">
+            <div class="topbar-left">
+              <button type="button" class="icon-btn mobile-menu-btn" id="mobileMenuBtn" aria-label="展开导航">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h12"/></svg>
+              </button>
+              <span id="activeThreadTitle" style="font-size:13.5px;font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">第 42 期导语重写与中段衔接</span>
+            </div>
+            <div class="topbar-right">
+              <button type="button" class="icon-btn" id="toggleWorkbenchBtn" aria-label="切换右侧工作面">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/></svg>
+                <span>工作面</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="workspace-body">
+            <div class="main-column" id="mainColumn">
+              <div id="scrollCanvas" class="scroll-canvas">
+                <div id="streamWrap" class="stream-wrap"></div>
+              </div>
+
+              <!-- SelectionActions Floating Light Action Bar -->
+              <div id="selectionBar" class="selection-bar" role="toolbar" aria-label="选中文本快捷操作">
+                <button type="button" class="sel-btn primary" id="selToNoteBtn">沉淀到动态笔记</button>
+                <span class="sel-sep" aria-hidden="true"></span>
+                <button type="button" class="sel-btn" id="selQuoteReplyBtn">引用回复</button>
+                <span class="sel-sep" aria-hidden="true"></span>
+                <button type="button" class="sel-btn" id="selToMemoryBtn">记入记忆</button>
+              </div>
+
+              <!-- Bottom PromptBar -->
+              <div class="chat-dock">
+                <div class="chat-dock-inner">
+                  <!-- Per-Turn Thinking Depth Popover (only when reasoning model is active) -->
+                  <div id="thinkingMenuPopover" class="thinking-popover" role="menu" aria-label="单轮思考深度"></div>
+
+                  <div id="quoteChipSlot"></div>
+
+                  <div class="composer-box">
+                    <textarea id="composerTextarea" class="composer-textarea" rows="2" placeholder="继续追问、润色段落，或选中上方正文体验快捷操作条…"></textarea>
+                    <div class="composer-toolbar">
+                      <div class="composer-tools-left" id="composerToolsLeft"></div>
+                      <div class="composer-tools-right" id="composerActionSlot"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Unified Single-Tier FolderWorkbench (Eliminates Dual-Tier DocumentSurface Bar) -->
+            <aside id="folderDrawer" class="folder-drawer" aria-label="右侧工作面">
+              <div class="drawer-head">
+                <div class="drawer-title">工作面 · 公众号长期运营</div>
+                <button type="button" class="icon-btn" id="closeWorkbenchBtn" aria-label="收起工作面">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+              </div>
+              <!-- Single Unified Tab Strip -->
+              <div id="workbenchTabs" class="workbench-tabs" role="tablist" aria-label="工作面单层标签"></div>
+              <div id="drawerBody" class="drawer-body"></div>
+            </aside>
+          </div>
+        </main>
+
+        <!-- Sidebar Thread Delete Confirmation Modal -->
+        <div id="deleteConfirmBackdrop" class="confirm-backdrop" role="dialog" aria-modal="true" aria-labelledby="deleteConfirmTitle">
+          <div id="deleteConfirmCard" class="confirm-card"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const THINKING_LEVELS = [
+        { id: "off", label: "关闭", desc: "直接输出，不展开思考" },
+        { id: "light", label: "轻度", desc: "简要梳理要点，快速回复" },
+        { id: "standard", label: "标准", desc: "按需思考（跟随全局默认）" },
+        { id: "deep", label: "深度", desc: "多步推演与交叉核对" },
+        { id: "max", label: "极深", desc: "充分展开长链路推演" }
+      ];
+
+      const MODELS = [
+        { id: "claude-sonnet-4.6", name: "Claude Sonnet 4.6", supportsThinking: true },
+        { id: "gpt-4.1-mini", name: "GPT-4.1 mini", supportsThinking: false }
+      ];
+
+      const WORKBENCH_TABS = [
+        { id: "notes", label: "动态笔记" },
+        { id: "files", label: "本地目录" },
+        { id: "commitments", label: "承诺" },
+        { id: "collaborators", label: "协作者" },
+        { id: "execution", label: "执行" }
+      ];
+
+      const STREAM_DEMO_TEXT =
+        "已重新整理第 42 期导语并结合读者来信补齐中段衔接：\n\n" +
+        "「打开一个长期使用的工作区时，最让人松一口气的往往不是摆满仪表盘，而是干净的一页空白——无论在电脑前还是手机上续写，你记得的脉络都在原处等你。」\n\n" +
+        "如果你满意这版节奏，可直接划选上面任意一句，点击浮动操作条一键「沉淀到动态笔记」或「记入记忆」。";
+
+      const state = {
+        viewport: "desktop",
+        theme: "light",
+        mobileNavOpen: false,
+        workbenchOpen: true,
+        workbenchTab: "notes",
+
+        // Sidebar threads
+        threads: [
+          { id: "t1", title: "第 42 期导语重写与中段衔接", status: "done" },
+          { id: "t2", title: "读者高频问题归档与下月排期", status: "done" },
+          { id: "t3", title: "长期专栏风格与排版约定复核", status: "waiting" }
+        ],
+        activeThreadId: "t1",
+        pendingDeleteThreadId: null,
+
+        // Model & Progressive-Disclosure Thinking Depth
+        currentModelId: "claude-sonnet-4.6",
+        thinkingEffort: "standard",
+        thinkingMenuOpen: false,
+
+        // SelectionActions state
+        selectionOpen: false,
+        selectionText: "",
+        selectionPos: { left: 28, top: 150 },
+        quotedReply: null,
+
+        // Empty-reply turn state (retained folded ThinkingState + ToolChips 已请求 vs 已完成)
+        emptyTurnThinkingOpen: false,
+        emptyTurnToolOpenId: null,
+        emptyTurnRetried: false,
+        emptyTurnRetriedText: "",
+
+        // Live streaming state (Stop button replacing Send button)
+        isStreaming: false,
+        streamBuffer: "",
+        streamStoppedByUser: false,
+        streamCompletedText: "",
+
+        // Dynamic notes in unified workbench
+        notes: [
+          {
+            id: "nb-1",
+            title: "第 42 期：个人工具为什么越用越吵",
+            blocks: [
+              { id: "b1", text: "很多效率软件在第一天让人兴奋，却在第三个月让人疲惫。问题不在功能不够多，而在于把「还没发生的事」画成了满屏空格。", fresh: false },
+              { id: "b2", text: "真正顺手的个人工具，应当像一只干净的文件夹——放进去的东西井井有条，没放进去的地方保持安静。", fresh: false }
+            ]
+          }
+        ],
+        memories: [
+          { id: "m1", text: "专栏单篇控制在 2400 字以内，保持平实克制语气。" }
+        ]
+      };
+
+      let streamTimer = null;
+
+      const elViewportHost = document.getElementById("viewportHost");
+      const elAppShell = document.getElementById("appShell");
+      const elSidebar = document.getElementById("sidebar");
+      const elSidebarThreads = document.getElementById("sidebarThreads");
+      const elActiveThreadTitle = document.getElementById("activeThreadTitle");
+      const elStreamWrap = document.getElementById("streamWrap");
+      const elMainColumn = document.getElementById("mainColumn");
+      const elSelectionBar = document.getElementById("selectionBar");
+      const elThinkingPopover = document.getElementById("thinkingMenuPopover");
+      const elQuoteChipSlot = document.getElementById("quoteChipSlot");
+      const elComposerTextarea = document.getElementById("composerTextarea");
+      const elComposerToolsLeft = document.getElementById("composerToolsLeft");
+      const elComposerActionSlot = document.getElementById("composerActionSlot");
+      const elFolderDrawer = document.getElementById("folderDrawer");
+      const elToggleWorkbenchBtn = document.getElementById("toggleWorkbenchBtn");
+      const elWorkbenchTabs = document.getElementById("workbenchTabs");
+      const elDrawerBody = document.getElementById("drawerBody");
+      const elDeleteConfirmBackdrop = document.getElementById("deleteConfirmBackdrop");
+      const elDeleteConfirmCard = document.getElementById("deleteConfirmCard");
+      const elProtoStreamToggleBtn = document.getElementById("protoStreamToggleBtn");
+      const elProtoModelToggleBtn = document.getElementById("protoModelToggleBtn");
+      const elToast = document.getElementById("toast");
+
+      let toastTimer = null;
+      function showToast(msg) {
+        elToast.textContent = msg;
+        elToast.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => elToast.classList.remove("show"), 2600);
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function currentModel() {
+        return MODELS.find((m) => m.id === state.currentModelId) || MODELS[0];
+      }
+
+      function syncShell() {
+        const isDark = state.theme === "dark";
+        document.documentElement.classList.toggle("dark", isDark);
+        document.documentElement.setAttribute("data-theme", state.theme);
+
+        const isNarrow = window.innerWidth <= 620;
+        const isTablet = window.innerWidth <= 980;
+        elViewportHost.classList.toggle("frame-mobile", state.viewport === "mobile");
+        elAppShell.classList.toggle("is-mobile", isNarrow);
+        elSidebar.classList.toggle("mobile-open", state.mobileNavOpen);
+        elFolderDrawer.classList.toggle("open", state.workbenchOpen);
+        elToggleWorkbenchBtn.classList.toggle("active", state.workbenchOpen);
+
+        const showScrim = state.mobileNavOpen || (state.workbenchOpen && (state.viewport === "mobile" || isNarrow || isTablet));
+        elAppShell.classList.toggle("mobile-scrim-on", state.mobileNavOpen);
+        elAppShell.classList.toggle("drawer-is-open", showScrim);
+
+        document.querySelectorAll("[data-vp]").forEach((b) => b.classList.toggle("active", b.dataset.vp === state.viewport));
+        document.querySelectorAll("[data-theme-quick]").forEach((b) => b.classList.toggle("active", b.dataset.themeQuick === state.theme));
+
+        elProtoStreamToggleBtn.textContent = state.isStreaming ? "停止流式演示" : "演示流式生成";
+        elProtoStreamToggleBtn.classList.toggle("active", state.isStreaming);
+        const m = currentModel();
+        elProtoModelToggleBtn.textContent = m.supportsThinking ? "模型：支持思考" : "模型：不支持思考（0 占位）";
+
+        const activeThread = state.threads.find((t) => t.id === state.activeThreadId);
+        elActiveThreadTitle.textContent = activeThread ? activeThread.title : "新对话";
+      }
+
+      function renderSidebar() {
+        if (state.threads.length === 0) {
+          elSidebarThreads.innerHTML = `<div style="padding:8px 10px;font-size:12px;color:var(--ink-4);">暂无历史对话</div>`;
+          return;
+        }
+        elSidebarThreads.innerHTML = state.threads.map((t) => `
+          <div class="thread-row ${t.id === state.activeThreadId ? "active" : ""}">
+            <button type="button" class="thread-select-btn" data-select-thread="${t.id}">
+              <span class="dot ${t.status === "waiting" ? "dot-ochre" : "dot-moss"}"></span>
+              <span class="nav-label">${escapeHtml(t.title)}</span>
+            </button>
+            <button type="button" class="thread-del-btn" data-delete-thread="${t.id}" aria-label="删除对话「${escapeHtml(t.title)}」" title="删除对话">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 7h14M10 11v6M14 11v6M7 7l1 12a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2l1-12M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
+              </svg>
+            </button>
+          </div>
+        `).join("");
+      }
+
+      function renderStream() {
+        const toolDetails = {
+          "tc-done": "已读取《长期专栏风格与排版约定》（v6）与《选题池与读者高频问题》，共返回 2 条有效约束。",
+          "tc-req": "模型发起了外部链接可达性核验请求（已请求），但本轮未回传执行结果即结束。"
+        };
+
+        elStreamWrap.innerHTML = `
+          <!-- Turn 1: Selectable Editorial Reply -->
+          <div class="turn-user">帮我把第 42 期的导语收得更平实一些，并对照读者最近的高频来信给一句自然收束。</div>
+
+          <div class="turn-assistant">
+            <div class="turn-head">
+              <span class="turn-speaker">Silan</span>
+              <span>· 已完成</span>
+            </div>
+            <div class="turn-prose" data-selectable-surface="conversation">
+              <p>我保留了你原本的开篇观察，只在末尾补上一句更安静的收束，方便读者直接感受到长期留存的价值：</p>
+              <p><span id="demoSelectablePhrase" class="${state.selectionOpen ? "selectable-highlight" : ""}">「打开一个长期使用的工作区时，最让人松一口气的往往不是摆满仪表盘，而是干净的一页空白。」</span></p>
+              <p style="font-size:12.5px;color:var(--ink-3);">提示：直接划选上方任意文字，或点击顶部「演示选区浮条」，即可唤出轻操作条沉淀到动态笔记、引用回复或记入记忆。</p>
+            </div>
+          </div>
+
+          <!-- Turn 2: Empty-Reply with Retained Folded ThinkingState + ToolChips (已请求 vs 已完成) + Interactive Retry -->
+          <div class="turn-user">顺手核对一下草稿里那两条 2025 年工具调研链接是否还能正常访问。</div>
+
+          <div class="turn-assistant" id="emptyReplyTurn">
+            <div class="turn-head">
+              <span class="turn-speaker">Silan</span>
+              <span>· ${state.emptyTurnRetried ? "已完成（重试后）" : "未返回正文"}</span>
+            </div>
+
+            <!-- Retained Folded ThinkingState -->
+            <div class="thinking-fold">
+              <button type="button" class="thinking-toggle" id="toggleEmptyThinkingBtn" aria-expanded="${state.emptyTurnThinkingOpen}">
+                <span>${state.emptyTurnThinkingOpen ? "▾" : "▸"} 思考过程（已保留 · 1.4s）</span>
+              </button>
+              ${state.emptyTurnThinkingOpen ? `
+                <div class="thinking-body">1. 先读取《第 42 期》草稿中的外部链接列表。
+2. 发起只读链接核验请求；本轮模型在等待工具回填前提前终止，因此未输出正文。</div>
+              ` : ""}
+            </div>
+
+            <!-- Retained ToolChips: Clearly distinguishing 已完成 vs 已请求 -->
+            <div class="tool-chips">
+              <button type="button" class="tool-chip" data-inspect-tool="tc-done">
+                <span class="dot dot-moss"></span>
+                <span>读取动态笔记 · 已完成</span>
+              </button>
+              <button type="button" class="tool-chip requested" data-inspect-tool="tc-req">
+                <span class="dot dot-muted"></span>
+                <span>核验外部链接 · 已请求</span>
+              </button>
+            </div>
+            ${state.emptyTurnToolOpenId ? `
+              <div class="tool-chip-detail">${escapeHtml(toolDetails[state.emptyTurnToolOpenId] || "")}</div>
+            ` : ""}
+
+            ${state.emptyTurnRetried ? `
+              <div class="turn-prose" data-selectable-surface="conversation">
+                <p>${escapeHtml(state.emptyTurnRetriedText)}</p>
+              </div>
+            ` : `
+              <div class="empty-reply-box" id="emptyReplyNotice">
+                <div class="empty-reply-text">本轮未返回正文回复，已为你保留思考过程与工具调用状态。</div>
+                <button type="button" class="btn btn-primary" id="retryEmptyTurnBtn">重试</button>
+              </div>
+            `}
+          </div>
+
+          <!-- Turn 3: Interactive Live Streaming Turn (Stop Generation Demo) -->
+          ${(state.isStreaming || state.streamBuffer || state.streamCompletedText) ? `
+            <div class="turn-user">请再给我一版适合多端续写场景的导语承接段落。</div>
+            <div class="turn-assistant" id="liveStreamTurn">
+              <div class="turn-head">
+                <span class="turn-speaker">Silan</span>
+                <span>· ${state.isStreaming ? "处理中" : state.streamStoppedByUser ? "已由你停止生成" : "已完成"}</span>
+              </div>
+              <div class="turn-prose" data-selectable-surface="conversation">
+                <p style="white-space:pre-line;">${escapeHtml(state.isStreaming ? state.streamBuffer : (state.streamCompletedText || state.streamBuffer))}${state.isStreaming ? '<span class="stream-cursor" aria-hidden="true"></span>' : ""}</p>
+              </div>
+            </div>
+          ` : ""}
+        `;
+      }
+
+      function renderSelectionBar() {
+        if (!state.selectionOpen) {
+          elSelectionBar.classList.remove("open");
+          return;
+        }
+        elSelectionBar.classList.add("open");
+        const hostRect = elMainColumn.getBoundingClientRect();
+        const barW = 296;
+        const clampedLeft = Math.max(10, Math.min(state.selectionPos.left, Math.max(10, hostRect.width - barW - 10)));
+        const clampedTop = Math.max(10, Math.min(state.selectionPos.top, Math.max(10, hostRect.height - 170)));
+        elSelectionBar.style.left = clampedLeft + "px";
+        elSelectionBar.style.top = clampedTop + "px";
+      }
+
+      function renderComposer() {
+        const m = currentModel();
+        const lv = THINKING_LEVELS.find((x) => x.id === state.thinkingEffort) || THINKING_LEVELS[2];
+
+        // Quote bar when user clicked "引用回复"
+        elQuoteChipSlot.innerHTML = state.quotedReply ? `
+          <div class="quote-chip-bar" id="quotedReplyBar">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">引用：${escapeHtml(state.quotedReply)}</span>
+            <button type="button" class="btn btn-ghost" id="clearQuoteBtn" style="height:20px;padding:0 5px;font-size:11px;">移除</button>
+          </div>
+        ` : "";
+
+        // Left toolbar: Model switcher + Progressive-disclosure Thinking Depth Micro-Badge (0-placeholder when unsupported!)
+        elComposerToolsLeft.innerHTML = `
+          <button type="button" class="model-switch-btn" id="switchModelInlineBtn" title="点击切换支持思考 / 非思考模型以验证 0 占位隐藏">
+            <span class="dot ${m.supportsThinking ? "dot-accent" : "dot-muted"}"></span>
+            <span>${escapeHtml(m.name)}</span>
+          </button>
+          ${m.supportsThinking ? `
+            <button type="button" class="thinking-micro-btn" id="thinkingMicroBadge" aria-haspopup="menu" aria-expanded="${state.thinkingMenuOpen}">
+              <span>思考 · ${escapeHtml(lv.label)}</span>
+              <span aria-hidden="true">▾</span>
+            </button>
+          ` : ""}
+        `;
+
+        // Thinking Depth Popover (only open when reasoning model supports it)
+        if (m.supportsThinking && state.thinkingMenuOpen) {
+          elThinkingPopover.classList.add("open");
+          elThinkingPopover.innerHTML = `
+            <div style="padding:4px 8px 5px;font-size:11px;font-weight:500;color:var(--ink-4);">本轮思考深度</div>
+            ${THINKING_LEVELS.map((opt) => `
+              <button type="button" class="think-opt ${state.thinkingEffort === opt.id ? "active" : ""}" data-select-thinking="${opt.id}" role="menuitemradio" aria-checked="${state.thinkingEffort === opt.id}">
+                <div>
+                  <div>${escapeHtml(opt.label)}</div>
+                  <div style="font-size:11px;color:var(--ink-3);font-weight:400;">${escapeHtml(opt.desc)}</div>
+                </div>
+                ${state.thinkingEffort === opt.id ? "<span>✓</span>" : ""}
+              </button>
+            `).join("")}
+          `;
+        } else {
+          elThinkingPopover.classList.remove("open");
+        }
+
+        // Right action slot: Stop button replaces Send button while streaming!
+        if (state.isStreaming) {
+          elComposerActionSlot.innerHTML = `
+            <button type="button" class="stop-btn" id="composerStopBtn" aria-label="停止生成">
+              <span class="stop-square" aria-hidden="true"></span>
+              <span>停止生成</span>
+            </button>
+          `;
+        } else {
+          elComposerActionSlot.innerHTML = `
+            <button type="button" class="send-btn" id="composerSendBtn" aria-label="发送">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 18V6M6.5 11.5L12 6l5.5 5.5"/></svg>
+            </button>
+          `;
+        }
+      }
+
+      function renderWorkbench() {
+        // Unified Single-Tier Tab Strip (5 items in ONE clean row)
+        elWorkbenchTabs.innerHTML = WORKBENCH_TABS.map((t) => `
+          <button type="button" class="wb-tab ${state.workbenchTab === t.id ? "active" : ""}" data-wb-tab="${t.id}" role="tab" aria-selected="${state.workbenchTab === t.id}">
+            ${escapeHtml(t.label)}
+          </button>
+        `).join("");
+
+        if (state.workbenchTab === "notes") {
+          const note = state.notes[0];
+          elDrawerBody.innerHTML = `
+            <div style="font-size:13.5px;font-weight:500;color:var(--ink);">${escapeHtml(note.title)}</div>
+            <div style="font-size:11.5px;color:var(--ink-4);">统一单层工作面 · 划选任意段落同样支持轻操作条</div>
+            ${note.blocks.map((b) => `
+              <div class="note-block ${b.fresh ? "fresh" : ""}" data-selectable-surface="note">${escapeHtml(b.text)}</div>
+            `).join("")}
+          `;
+          return;
+        }
+        if (state.workbenchTab === "files") {
+          elDrawerBody.innerHTML = `
+            <div class="drawer-row"><strong style="font-size:13px;">drafts/issue-42.md</strong><span style="font-size:12px;color:var(--ink-3);">12 分钟前更新 · 只读同步</span></div>
+            <div class="drawer-row"><strong style="font-size:13px;">style-guide.md</strong><span style="font-size:12px;color:var(--ink-3);">专栏语气与字数约定</span></div>
+            <div class="drawer-row"><strong style="font-size:13px;">reader-notes-2026.md</strong><span style="font-size:12px;color:var(--ink-3);">28 封读者来信摘要</span></div>
+          `;
+          return;
+        }
+        if (state.workbenchTab === "commitments") {
+          elDrawerBody.innerHTML = `
+            <div class="drawer-row"><strong style="font-size:13px;">周二 20:00 前定稿第 42 期导语</strong><span style="font-size:12px;color:var(--ochre-ink);">临期 · 待完成</span></div>
+            <div class="drawer-row"><strong style="font-size:13px;">周五 09:00 确认封面与摘要</strong><span style="font-size:12px;color:var(--ink-3);">本周五</span></div>
+          `;
+          return;
+        }
+        if (state.workbenchTab === "collaborators") {
+          elDrawerBody.innerHTML = `
+            <div class="drawer-row"><strong style="font-size:13px;">@主笔编辑</strong><span style="font-size:12px;color:var(--ink-3);">打磨行文节奏 · Claude Sonnet 4.6</span></div>
+            <div class="drawer-row"><strong style="font-size:13px;">@事实审校</strong><span style="font-size:12px;color:var(--ink-3);">核对年份与读者脱敏 · Gemini 2.5 Pro</span></div>
+          `;
+          return;
+        }
+        elDrawerBody.innerHTML = `
+          <div class="drawer-row"><strong style="font-size:13px;">多步计划 · 第 42 期核对（2/4）</strong><span style="font-size:12px;color:var(--accent-ink);">处理中 · 详细执行面见流程原型</span></div>
+          <div class="drawer-row"><strong style="font-size:13px;">本空间记忆条目（${state.memories.length}）</strong><span style="font-size:12px;color:var(--ink-3);">${escapeHtml(state.memories[state.memories.length - 1].text)}</span></div>
+        `;
+      }
+
+      function renderDeleteModal() {
+        if (!state.pendingDeleteThreadId) {
+          elDeleteConfirmBackdrop.classList.remove("open");
+          return;
+        }
+        const t = state.threads.find((x) => x.id === state.pendingDeleteThreadId);
+        if (!t) {
+          state.pendingDeleteThreadId = null;
+          elDeleteConfirmBackdrop.classList.remove("open");
+          return;
+        }
+        elDeleteConfirmBackdrop.classList.add("open");
+        elDeleteConfirmCard.innerHTML = `
+          <div id="deleteConfirmTitle" style="font-size:15px;font-weight:500;color:var(--ink);">删除对话「${escapeHtml(t.title)}」？</div>
+          <div style="font-size:13px;color:var(--ink-2);line-height:1.56;">将从当前空间移除此条对话记录；已沉淀至动态笔记与记忆库的内容保持完整不受影响。</div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <button type="button" class="btn btn-outline" id="cancelDeleteThreadBtn">取消</button>
+            <button type="button" class="btn btn-danger" id="confirmDeleteThreadBtn">确认删除</button>
+          </div>
+        `;
+      }
+
+      function render() {
+        syncShell();
+        renderSidebar();
+        renderStream();
+        renderSelectionBar();
+        renderComposer();
+        renderWorkbench();
+        renderDeleteModal();
+      }
+
+      function startStreamingDemo() {
+        clearInterval(streamTimer);
+        state.isStreaming = true;
+        state.streamBuffer = "";
+        state.streamStoppedByUser = false;
+        state.streamCompletedText = "";
+        let idx = 0;
+        render();
+        streamTimer = setInterval(() => {
+          if (!state.isStreaming) { clearInterval(streamTimer); return; }
+          idx += 4;
+          state.streamBuffer = STREAM_DEMO_TEXT.slice(0, idx);
+          if (idx >= STREAM_DEMO_TEXT.length) {
+            state.isStreaming = false;
+            state.streamCompletedText = STREAM_DEMO_TEXT;
+            clearInterval(streamTimer);
+          }
+          renderStream();
+          renderComposer();
+          syncShell();
+        }, 45);
+      }
+
+      function stopStreamingDemo() {
+        clearInterval(streamTimer);
+        state.isStreaming = false;
+        state.streamStoppedByUser = true;
+        state.streamCompletedText = state.streamBuffer || "已收到停止指令，未输出后续片段。";
+        showToast("已停止生成，已保留已输出内容");
+        render();
+      }
+
+      function openSelectionDemoAtElement() {
+        const phrase = document.getElementById("demoSelectablePhrase");
+        const hostRect = elMainColumn.getBoundingClientRect();
+        if (phrase) {
+          const r = phrase.getBoundingClientRect();
+          state.selectionPos = {
+            left: Math.max(12, r.left - hostRect.left),
+            top: Math.max(12, r.top - hostRect.top - 42)
+          };
+        } else {
+          state.selectionPos = { left: 24, top: 110 };
+        }
+        state.selectionText = "打开一个长期使用的工作区时，最让人松一口气的往往不是摆满仪表盘，而是干净的一页空白。";
+        state.selectionOpen = true;
+        renderStream();
+        renderSelectionBar();
+      }
+
+      document.addEventListener("mouseup", () => {
+        const sel = window.getSelection();
+        if (!sel || sel.isCollapsed) return;
+        const text = sel.toString().trim();
+        if (text.length < 4) return;
+        const anchorEl = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+        if (!anchorEl || !anchorEl.closest("[data-selectable-surface]")) return;
+        const range = sel.getRangeAt(0);
+        const r = range.getBoundingClientRect();
+        const hostRect = elMainColumn.getBoundingClientRect();
+        state.selectionText = text.slice(0, 140);
+        state.selectionPos = {
+          left: r.left - hostRect.left,
+          top: r.top - hostRect.top - 42
+        };
+        state.selectionOpen = true;
+        renderSelectionBar();
+      });
+
+      document.addEventListener("click", (e) => {
+        if (e.target && e.target.id === "drawerScrim") {
+          state.mobileNavOpen = false;
+          if (window.innerWidth <= 980 || state.viewport === "mobile") state.workbenchOpen = false;
+          render();
+          return;
+        }
+        if (e.target === elDeleteConfirmBackdrop) {
+          state.pendingDeleteThreadId = null;
+          renderDeleteModal();
+          return;
+        }
+
+        const btn = e.target.closest("button");
+        if (!btn) {
+          if (state.thinkingMenuOpen && !e.target.closest("#thinkingMenuPopover")) {
+            state.thinkingMenuOpen = false;
+            renderComposer();
+          }
+          if (state.selectionOpen && !e.target.closest("#selectionBar")) {
+            state.selectionOpen = false;
+            renderStream();
+            renderSelectionBar();
+          }
+          return;
+        }
+
+        if (btn.id === "mobileMenuBtn") { state.mobileNavOpen = !state.mobileNavOpen; render(); return; }
+        if (btn.id === "toggleWorkbenchBtn") { state.workbenchOpen = !state.workbenchOpen; render(); return; }
+        if (btn.id === "closeWorkbenchBtn") { state.workbenchOpen = false; render(); return; }
+        if (btn.dataset.vp) {
+          state.viewport = btn.dataset.vp;
+          state.mobileNavOpen = false;
+          if (state.viewport === "mobile") state.workbenchOpen = false;
+          else state.workbenchOpen = true;
+          render();
+          return;
+        }
+        if (btn.dataset.themeQuick) { state.theme = btn.dataset.themeQuick; render(); return; }
+        if (btn.dataset.toastHint) { showToast(btn.dataset.toastHint); state.mobileNavOpen = false; render(); return; }
+
+        // 1. Streaming Stop button toggle
+        if (btn.id === "protoStreamToggleBtn") {
+          if (state.isStreaming) stopStreamingDemo();
+          else startStreamingDemo();
+          return;
+        }
+        if (btn.id === "composerSendBtn") {
+          elComposerTextarea.value = "";
+          state.quotedReply = null;
+          startStreamingDemo();
+          return;
+        }
+        if (btn.id === "composerStopBtn") {
+          stopStreamingDemo();
+          return;
+        }
+
+        // 2. Empty-reply Retry + ThinkingState + ToolChips
+        if (btn.id === "toggleEmptyThinkingBtn") {
+          state.emptyTurnThinkingOpen = !state.emptyTurnThinkingOpen;
+          renderStream();
+          return;
+        }
+        if (btn.dataset.inspectTool) {
+          state.emptyTurnToolOpenId = state.emptyTurnToolOpenId === btn.dataset.inspectTool ? null : btn.dataset.inspectTool;
+          renderStream();
+          return;
+        }
+        if (btn.id === "retryEmptyTurnBtn") {
+          state.emptyTurnRetried = true;
+          state.emptyTurnRetriedText = "已完成重试并核验全部两条 2025 年工具调研链接：均返回 HTTP 200 且正文年份与草稿引述一致，无需修改。";
+          showToast("已重新发起本轮请求并补全正文回复");
+          renderStream();
+          return;
+        }
+
+        // 3. SelectionActions floating bar
+        if (btn.id === "protoSelectionDemoBtn") {
+          if (state.selectionOpen) {
+            state.selectionOpen = false;
+            renderStream();
+            renderSelectionBar();
+          } else {
+            openSelectionDemoAtElement();
+          }
+          return;
+        }
+        if (btn.id === "selToNoteBtn") {
+          state.notes[0].blocks.push({ id: "b-" + Date.now(), text: state.selectionText, fresh: true });
+          state.selectionOpen = false;
+          state.workbenchTab = "notes";
+          state.workbenchOpen = true;
+          showToast("已沉淀至当前空间动态笔记");
+          render();
+          return;
+        }
+        if (btn.id === "selQuoteReplyBtn") {
+          state.quotedReply = state.selectionText;
+          state.selectionOpen = false;
+          render();
+          elComposerTextarea.focus();
+          return;
+        }
+        if (btn.id === "selToMemoryBtn") {
+          state.memories.push({ id: "m-" + Date.now(), text: state.selectionText });
+          state.selectionOpen = false;
+          showToast("已记入当前空间长期记忆");
+          render();
+          return;
+        }
+        if (btn.id === "clearQuoteBtn") { state.quotedReply = null; renderComposer(); return; }
+
+        // 4. Progressive-disclosure Thinking Depth Micro-Badge & 0-placeholder model switch
+        if (btn.id === "protoModelToggleBtn" || btn.id === "switchModelInlineBtn") {
+          state.currentModelId = state.currentModelId === "claude-sonnet-4.6" ? "gpt-4.1-mini" : "claude-sonnet-4.6";
+          state.thinkingMenuOpen = false;
+          const m = currentModel();
+          showToast(m.supportsThinking ? `已切换至 ${m.name}（显示思考深度微标）` : `已切换至 ${m.name}（不支持思考，微标 0 占位隐藏）`);
+          render();
+          return;
+        }
+        if (btn.id === "thinkingMicroBadge") {
+          state.thinkingMenuOpen = !state.thinkingMenuOpen;
+          renderComposer();
+          return;
+        }
+        if (btn.dataset.selectThinking) {
+          state.thinkingEffort = btn.dataset.selectThinking;
+          state.thinkingMenuOpen = false;
+          const lv = THINKING_LEVELS.find((x) => x.id === state.thinkingEffort);
+          showToast(`本轮思考深度已设为：${lv ? lv.label : state.thinkingEffort}`);
+          renderComposer();
+          return;
+        }
+
+        // 5. Sidebar thread select & delete confirmation
+        if (btn.dataset.selectThread) {
+          state.activeThreadId = btn.dataset.selectThread;
+          state.mobileNavOpen = false;
+          render();
+          return;
+        }
+        if (btn.dataset.deleteThread) {
+          state.pendingDeleteThreadId = btn.dataset.deleteThread;
+          renderDeleteModal();
+          return;
+        }
+        if (btn.id === "cancelDeleteThreadBtn") {
+          state.pendingDeleteThreadId = null;
+          renderDeleteModal();
+          return;
+        }
+        if (btn.id === "confirmDeleteThreadBtn") {
+          const delId = state.pendingDeleteThreadId;
+          state.threads = state.threads.filter((t) => t.id !== delId);
+          if (state.activeThreadId === delId) {
+            state.activeThreadId = state.threads[0] ? state.threads[0].id : null;
+          }
+          state.pendingDeleteThreadId = null;
+          showToast("已删除该对话（动态笔记与记忆保持不变）");
+          render();
+          return;
+        }
+
+        // 6. Unified single-tier FolderWorkbench tab switch
+        if (btn.dataset.wbTab) {
+          state.workbenchTab = btn.dataset.wbTab;
+          renderWorkbench();
+        }
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          state.pendingDeleteThreadId = null;
+          state.thinkingMenuOpen = false;
+          state.selectionOpen = false;
+          render();
+        }
+      });
+
+      window.addEventListener("resize", () => {
+        if (window.innerWidth <= 980) state.workbenchOpen = false;
+        render();
+      });
+
+      // Default collapsed drawer on narrow viewport at initial load
+      if (window.innerWidth <= 980) state.workbenchOpen = false;
+      render();
+    })();
+  </script>
+</body>
+</html>

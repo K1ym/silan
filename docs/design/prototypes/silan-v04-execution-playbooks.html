@@ -1,0 +1,1961 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Silan v0.4 · 流程与按需执行面交互原型</title>
+  <style>
+    @font-face {
+      font-family: "Outfit";
+      src: local("Outfit"), local("Outfit Regular");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Outfit";
+      src: local("Outfit Medium"), local("Outfit");
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "IBM Plex Mono";
+      src: local("IBM Plex Mono"), local("IBM Plex Mono Regular");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      --font-display: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+      --page: #ffffff;
+      --canvas: #fafafa;
+      --surface: #ffffff;
+      --composer: #ffffff;
+      --inset: #f4f4f6;
+      --hover: rgba(17, 17, 19, 0.04);
+      --hover-2: rgba(17, 17, 19, 0.072);
+
+      --ink: #111113;
+      --ink-2: #4a4a52;
+      --ink-3: #6c6c75;
+      --ink-4: #8e8e98;
+
+      --line: #eaeaf0;
+      --line-strong: #d8d8e0;
+      --line-subtle: #f1f1f5;
+
+      /* Single signature brand color: Forget-Me-Not Cobalt */
+      --accent: #2f5fa8;
+      --accent-ink: #254c88;
+      --accent-tint: rgba(47, 95, 168, 0.08);
+      --accent-line: rgba(47, 95, 168, 0.36);
+
+      /* Restrained mineral status hues */
+      --ochre: #c8963e;
+      --ochre-ink: #745002;
+      --ochre-tint: rgba(200, 150, 62, 0.09);
+      --ochre-line: rgba(200, 150, 62, 0.34);
+      --moss: #437746;
+      --moss-tint: rgba(67, 119, 70, 0.09);
+      --brick: #ab4235;
+      --brick-tint: rgba(171, 66, 53, 0.08);
+      --brick-line: rgba(171, 66, 53, 0.28);
+
+      --glass-fill: rgba(255, 255, 255, 0.94);
+      --scrim: rgba(14, 14, 15, 0.26);
+
+      --shadow-composer: 0 1px 3px rgba(17, 17, 19, 0.03), 0 8px 24px -12px rgba(17, 17, 19, 0.08);
+      --shadow-composer-focus: 0 0 0 3px rgba(47, 95, 168, 0.08), 0 10px 28px -12px rgba(17, 17, 19, 0.10);
+      --shadow-popover: 0 0 0 1px var(--line-strong), 0 12px 32px -8px rgba(17, 17, 19, 0.14);
+
+      --r-control: 6px;
+      --r-row: 8px;
+      --r-card: 11px;
+      --r-composer: 16px;
+
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --dur-fast: 140ms;
+      --dur-base: 200ms;
+    }
+
+    html.dark,
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --page: #0e0e0f;
+      --canvas: #131315;
+      --surface: #18181b;
+      --composer: #17171a;
+      --inset: #1f1f24;
+      --hover: rgba(255, 255, 255, 0.05);
+      --hover-2: rgba(255, 255, 255, 0.088);
+
+      --ink: #f4f4f5;
+      --ink-2: #b4b4be;
+      --ink-3: #8c8c96;
+      --ink-4: #6d6d78;
+
+      --line: rgba(255, 255, 255, 0.085);
+      --line-strong: rgba(255, 255, 255, 0.15);
+      --line-subtle: rgba(255, 255, 255, 0.055);
+
+      --accent: #95b9f1;
+      --accent-ink: #95b9f1;
+      --accent-tint: rgba(149, 185, 241, 0.13);
+      --accent-line: rgba(149, 185, 241, 0.42);
+
+      --ochre: #e2b66d;
+      --ochre-ink: #e2b66d;
+      --ochre-tint: rgba(226, 182, 109, 0.12);
+      --ochre-line: rgba(226, 182, 109, 0.34);
+      --moss: #72b676;
+      --moss-tint: rgba(114, 182, 118, 0.12);
+      --brick: #df7a6e;
+      --brick-tint: rgba(223, 122, 110, 0.11);
+      --brick-line: rgba(223, 122, 110, 0.30);
+
+      --glass-fill: rgba(24, 24, 27, 0.95);
+      --scrim: rgba(0, 0, 0, 0.54);
+
+      --shadow-composer: 0 2px 12px rgba(0, 0, 0, 0.36);
+      --shadow-composer-focus: 0 0 0 3px rgba(149, 185, 241, 0.14), 0 8px 28px rgba(0, 0, 0, 0.48);
+      --shadow-popover: 0 0 0 1px var(--line-strong), 0 16px 40px rgba(0, 0, 0, 0.56);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--page);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.56;
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+    }
+
+    button, input, textarea, select { font-family: inherit; color: inherit; }
+    button { border: 0; background: none; padding: 0; cursor: pointer; }
+    button:focus-visible, textarea:focus-visible, input:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 2px;
+    }
+    .mono, code { font-family: var(--font-mono); font-weight: 400 !important; }
+
+    /* ── Prototype Evaluation Bar ── */
+    .proto-bar {
+      height: 32px;
+      background: var(--page);
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 0 12px;
+      flex-shrink: 0;
+      z-index: 45;
+      min-width: 0;
+    }
+    .proto-left, .proto-right {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+    }
+    .proto-tag {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--ink-4);
+      white-space: nowrap;
+      margin-right: 4px;
+    }
+    .proto-sep {
+      width: 1px;
+      height: 12px;
+      background: var(--line);
+      margin: 0 3px;
+      flex-shrink: 0;
+    }
+    .proto-btn {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 5px;
+      font-size: 11.5px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .proto-btn:hover { color: var(--ink); background: var(--hover); }
+    .proto-btn.active { background: var(--inset); color: var(--ink); font-weight: 500; }
+
+    /* ── Stage Root (100% flex, zero viewport-height units) ── */
+    .stage-root {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+    }
+    .viewport-host {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      justify-content: center;
+      align-items: stretch;
+      background: var(--page);
+      overflow: hidden;
+    }
+    .viewport-host.frame-mobile {
+      background: var(--inset);
+      padding: 12px 0;
+    }
+    .app-shell {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      background: var(--page);
+      position: relative;
+      overflow: hidden;
+    }
+    .viewport-host.frame-mobile .app-shell {
+      width: 390px;
+      max-width: 100%;
+      border-radius: 22px;
+      border: 1px solid var(--line-strong);
+      box-shadow: 0 20px 50px -16px rgba(17, 17, 19, 0.16);
+    }
+
+    /* ── Left Sidebar (5 Lightweight Primary Items including 流程) ── */
+    .sidebar {
+      width: 220px;
+      flex-shrink: 0;
+      background: var(--canvas);
+      border-right: 1px solid var(--line-subtle);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      z-index: 26;
+    }
+    .sidebar-head {
+      height: 46px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .brand-lockup { display: inline-flex; align-items: center; gap: 8px; }
+    .brand-wordmark {
+      font-family: var(--font-display);
+      font-size: 15.5px;
+      font-weight: 400;
+      color: var(--ink);
+    }
+    .sidebar-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 8px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .nav-group { display: flex; flex-direction: column; gap: 1px; }
+    .nav-section-title {
+      padding: 0 10px 5px;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-4);
+    }
+    .nav-item {
+      height: 31px;
+      padding: 0 10px;
+      border-radius: var(--r-row);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--ink-2);
+      text-align: left;
+      width: 100%;
+      min-width: 0;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .nav-item:hover { background: var(--hover); color: var(--ink); }
+    .nav-item.active { background: var(--hover-2); color: var(--ink); font-weight: 500; }
+    .nav-item .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .nav-item svg { color: var(--ink-3); flex-shrink: 0; }
+    .nav-item.active svg { color: var(--accent); }
+    .space-mark {
+      width: 17px;
+      height: 17px;
+      border-radius: 4px;
+      background: var(--inset);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 500;
+      color: var(--ink-3);
+      flex-shrink: 0;
+    }
+    .nav-item.active .space-mark { background: var(--ink); color: var(--page); }
+    .sidebar-foot {
+      border-top: 1px solid var(--line-subtle);
+      padding: 8px;
+      flex-shrink: 0;
+    }
+
+    .dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+    .dot-ochre { background: var(--ochre); }
+    .dot-accent { background: var(--accent); }
+    .dot-moss { background: var(--moss); }
+    .dot-brick { background: var(--brick); }
+    .dot-muted { background: var(--line-strong); }
+
+    /* ── Main Stage & Topbar ── */
+    .main-stage {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      background: var(--page);
+      overflow: hidden;
+    }
+    .topbar {
+      height: 44px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+      border-bottom: 1px solid var(--line-subtle);
+      background: var(--page);
+      z-index: 12;
+    }
+    .topbar-left, .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .topbar-left { flex: 1; }
+    .topbar-right { flex-shrink: 0; }
+    .mobile-menu-btn { display: none; }
+
+    .icon-btn {
+      height: 28px;
+      min-width: 28px;
+      padding: 0 8px;
+      border-radius: var(--r-control);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .icon-btn:hover { background: var(--hover); color: var(--ink); }
+    .icon-btn.active { background: var(--accent-tint); color: var(--accent-ink); }
+
+    /* ── Workspace Body & Execution Surface ── */
+    .workspace-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
+    .main-column {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+    }
+    .scroll-canvas {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 22px 24px 28px;
+    }
+    .editorial-wrap {
+      width: 100%;
+      max-width: 720px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .view-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .view-h1 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 23px;
+      font-weight: 500;
+      letter-spacing: -0.018em;
+      color: var(--ink);
+    }
+    .view-sub {
+      margin-top: 4px;
+      font-size: 13px;
+      color: var(--ink-3);
+    }
+
+    /* Segmented Sub-Surface Switcher (On-Demand Execution Panels) */
+    .surface-tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      border-bottom: 1px solid var(--line-subtle);
+      padding-bottom: 8px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .surface-tabs::-webkit-scrollbar { display: none; }
+    .surface-tab {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: var(--r-control);
+      font-size: 12.5px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .surface-tab:hover { background: var(--hover); color: var(--ink); }
+    .surface-tab.active { background: var(--hover-2); color: var(--ink); font-weight: 500; }
+
+    /* Shared Buttons & Tags */
+    .btn {
+      height: 28px;
+      padding: 0 11px;
+      border-radius: var(--r-control);
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: background var(--dur-fast), border-color var(--dur-fast), opacity var(--dur-fast), color var(--dur-fast);
+    }
+    .btn-primary { background: var(--ink); color: var(--page); }
+    .btn-primary:hover { opacity: 0.88; }
+    .btn-cobalt { background: var(--accent); color: #ffffff; }
+    html.dark .btn-cobalt, html[data-theme="dark"] .btn-cobalt { color: #0e0e0f; }
+    .btn-cobalt:hover { opacity: 0.9; }
+    .btn-outline { background: var(--surface); border: 1px solid var(--line-strong); color: var(--ink); }
+    .btn-outline:hover { background: var(--hover); }
+    .btn-ghost { color: var(--ink-3); font-weight: 450; }
+    .btn-ghost:hover { background: var(--hover); color: var(--ink); }
+    .btn-danger-outline { border: 1px solid var(--brick-line); color: var(--brick); background: transparent; }
+    .btn-danger-outline:hover { background: var(--brick-tint); }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+
+    .quiet-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 20px;
+      padding: 0 7px;
+      border-radius: 5px;
+      font-size: 11px;
+      background: var(--inset);
+      color: var(--ink-3);
+      white-space: nowrap;
+    }
+    .quiet-tag.cobalt { background: var(--accent-tint); color: var(--accent-ink); }
+    .quiet-tag.moss { background: var(--moss-tint); color: var(--moss); }
+    .quiet-tag.ochre { background: var(--ochre-tint); color: var(--ochre-ink); }
+    .quiet-tag.brick { background: var(--brick-tint); color: var(--brick); }
+
+    /* Calm Hairline Panels */
+    .calm-card {
+      border: 1px solid var(--line);
+      border-radius: var(--r-card);
+      background: var(--canvas);
+      padding: 15px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .calm-card.ochre-border {
+      border-color: var(--ochre-line);
+      background: var(--ochre-tint);
+    }
+    .calm-card.cobalt-border {
+      border-color: var(--accent-line);
+      background: var(--accent-tint);
+    }
+    .card-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* Vertical Plan Steps Timeline */
+    .timeline {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      padding-left: 6px;
+    }
+    .tl-step {
+      position: relative;
+      padding: 0 0 16px 22px;
+      border-left: 1.5px solid var(--line-strong);
+    }
+    .tl-step:last-child { border-left-color: transparent; padding-bottom: 2px; }
+    .tl-node {
+      position: absolute;
+      left: -6px;
+      top: 4px;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: var(--surface);
+      border: 2px solid var(--line-strong);
+    }
+    .tl-step.done .tl-node { background: var(--moss); border-color: var(--moss); }
+    .tl-step.working .tl-node { background: var(--accent); border-color: var(--accent); }
+    .tl-step.waiting .tl-node { background: var(--ochre); border-color: var(--ochre); }
+    .tl-title {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .tl-desc {
+      margin-top: 3px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+      line-height: 1.52;
+    }
+
+    /* Assumption Tree */
+    .assumption-item {
+      padding: 9px 11px;
+      border-radius: var(--r-row);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .assumption-item.falsified {
+      border-color: var(--ochre-line);
+      background: var(--ochre-tint);
+    }
+
+    /* Verification Checklist (Recipes) */
+    .recipe-row {
+      padding: 12px 2px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .recipe-row:last-child { border-bottom: 0; }
+    .check-sq {
+      width: 16px;
+      height: 16px;
+      border-radius: 4px;
+      border: 1.5px solid var(--line-strong);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      margin-top: 2px;
+      flex-shrink: 0;
+    }
+    .check-sq.done { background: var(--moss); border-color: var(--moss); color: #ffffff; }
+
+    /* Managed Browser DOM Witness */
+    .browser-bar {
+      padding: 7px 10px;
+      border-radius: 7px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--ink-2);
+      flex-wrap: wrap;
+    }
+    .witness-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .witness-cell {
+      padding: 9px 10px;
+      border-radius: 7px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      font-size: 12px;
+    }
+    .witness-label { font-size: 11px; color: var(--ink-4); margin-bottom: 2px; }
+    .witness-val { color: var(--ink); word-break: break-word; }
+
+    /* Cleanroom Masked Tokens */
+    .mask-chip {
+      display: inline-flex;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--inset);
+      border: 1px solid var(--line-strong);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-2);
+    }
+    .mask-chip.revealed {
+      background: var(--accent-tint);
+      border-color: var(--accent-line);
+      color: var(--accent-ink);
+    }
+
+    /* Multi-Collaborator Round */
+    .collab-entry {
+      padding: 11px 12px;
+      border-radius: var(--r-row);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+    .collab-evidence {
+      margin-top: 5px;
+      padding: 6px 9px;
+      border-left: 2px solid var(--line-strong);
+      font-size: 12px;
+      color: var(--ink-3);
+      background: var(--canvas);
+      border-radius: 0 6px 6px 0;
+    }
+
+    /* Playbooks Directory Rows */
+    .playbook-row {
+      padding: 14px 4px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .playbook-row:last-child { border-bottom: 0; }
+
+    /* ── Bottom Dock: TuckedTray P1.5 Plan Bar + Paste-Secret Intercept + PromptBar ── */
+    .chat-dock {
+      flex-shrink: 0;
+      padding: 6px 24px 14px;
+      background: linear-gradient(to top, var(--page) 88%, transparent);
+    }
+    .chat-dock-inner { max-width: 720px; margin: 0 auto; }
+
+    .tucked-tray {
+      margin: 0 12px -1px;
+      border: 1px solid var(--line);
+      border-bottom: 0;
+      border-radius: 11px 11px 0 0;
+      background: var(--canvas);
+      padding: 8px 12px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      animation: fadeUp 150ms var(--ease-out);
+    }
+    .tucked-tray.secret-intercept {
+      border-color: var(--brick-line);
+      background: var(--brick-tint);
+    }
+    .tray-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .tray-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      flex: 1;
+    }
+    .tray-progress-track {
+      width: 100%;
+      height: 3px;
+      border-radius: 999px;
+      background: var(--line);
+      overflow: hidden;
+    }
+    .tray-progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width 220ms var(--ease-out);
+    }
+
+    .composer-box {
+      background: var(--composer);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-composer);
+      box-shadow: var(--shadow-composer);
+      padding: 11px 14px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      transition: border-color var(--dur-base), box-shadow var(--dur-base);
+    }
+    .composer-box:focus-within {
+      border-color: var(--accent-line);
+      box-shadow: var(--shadow-composer-focus);
+    }
+    .composer-textarea {
+      width: 100%;
+      min-height: 40px;
+      max-height: 110px;
+      resize: none;
+      border: 0;
+      background: transparent;
+      font-size: 14px;
+      line-height: 1.56;
+      color: var(--ink);
+      outline: none;
+    }
+    .composer-textarea::placeholder { color: var(--ink-4); }
+    .composer-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .send-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--ink);
+      color: var(--page);
+      flex-shrink: 0;
+    }
+
+    /* ── 8-Second Silent Receipt Toast (trust_cell.auto_executed) ── */
+    .receipt-toast {
+      position: absolute;
+      right: 18px;
+      bottom: 18px;
+      width: min(410px, calc(100% - 28px));
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 12px;
+      box-shadow: var(--shadow-popover);
+      padding: 12px 14px;
+      display: none;
+      flex-direction: column;
+      gap: 9px;
+      z-index: 50;
+      animation: fadeUp 160ms var(--ease-out);
+    }
+    .receipt-toast.open { display: flex; }
+    .receipt-bar-track {
+      width: 100%;
+      height: 2.5px;
+      border-radius: 999px;
+      background: var(--line);
+      overflow: hidden;
+    }
+    .receipt-bar-fill {
+      height: 100%;
+      background: var(--accent);
+      transition: width 180ms linear;
+    }
+
+    .drawer-scrim {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: var(--scrim);
+      z-index: 24;
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%) translateY(8px);
+      background: var(--ink);
+      color: var(--page);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 160ms ease, transform 160ms ease;
+      z-index: 90;
+      max-width: min(440px, calc(100% - 24px));
+      text-align: center;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* ── Responsive: 728px & 390px ── */
+    @media (max-width: 780px) {
+      .proto-tag { display: none; }
+      .sidebar { width: 186px; }
+      .scroll-canvas { padding: 16px 16px 22px; }
+      .chat-dock { padding: 6px 14px 12px; }
+    }
+
+    .viewport-host.frame-mobile .mobile-menu-btn,
+    .app-shell.is-mobile .mobile-menu-btn { display: inline-flex; }
+
+    .viewport-host.frame-mobile .sidebar,
+    .app-shell.is-mobile .sidebar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 246px;
+      z-index: 32;
+      transform: translateX(-100%);
+      transition: transform 200ms var(--ease-out);
+      box-shadow: none;
+    }
+    .viewport-host.frame-mobile .sidebar.mobile-open,
+    .app-shell.is-mobile .sidebar.mobile-open {
+      transform: translateX(0);
+      box-shadow: 12px 0 36px rgba(17, 17, 19, 0.18);
+    }
+    .viewport-host.frame-mobile .app-shell.mobile-scrim-on .drawer-scrim,
+    .app-shell.is-mobile.mobile-scrim-on .drawer-scrim { display: block; }
+
+    .viewport-host.frame-mobile .witness-grid,
+    .app-shell.is-mobile .witness-grid { grid-template-columns: 1fr; }
+
+    .viewport-host.frame-mobile .scroll-canvas,
+    .app-shell.is-mobile .scroll-canvas { padding: 14px 14px 20px; }
+
+    .viewport-host.frame-mobile .chat-dock,
+    .app-shell.is-mobile .chat-dock { padding: 6px 10px 10px; }
+
+    @media (max-width: 560px) {
+      .hide-on-small { display: none !important; }
+      .proto-btn { padding: 0 5px; font-size: 11px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-root">
+    <!-- Quiet Prototype Bar -->
+    <header class="proto-bar" aria-label="原型检视工具栏">
+      <div class="proto-left">
+        <span class="proto-tag">EXECUTION · v0.4</span>
+        <button type="button" class="proto-btn" id="protoSimSecretBtn">模拟粘贴密钥</button>
+        <button type="button" class="proto-btn" id="protoSimReceiptBtn">触发 8s 自动回执</button>
+        <button type="button" class="proto-btn hide-on-small" id="protoToggleUndoModeBtn">撤回模式：正常恢复</button>
+      </div>
+      <div class="proto-right">
+        <button type="button" class="proto-btn active hide-on-small" data-vp="desktop">1280</button>
+        <button type="button" class="proto-btn hide-on-small" data-vp="mobile">390</button>
+        <span class="proto-sep hide-on-small"></span>
+        <button type="button" class="proto-btn active" data-theme="light" data-theme-quick="light">浅色</button>
+        <button type="button" class="proto-btn" data-theme="dark" data-theme-quick="dark">深色</button>
+      </div>
+    </header>
+
+    <div id="viewportHost" class="viewport-host">
+      <div id="appShell" class="app-shell">
+        <div id="drawerScrim" class="drawer-scrim"></div>
+
+        <!-- Left Navigation Sidebar with 5th Lightweight Item「流程」 -->
+        <aside id="sidebar" class="sidebar" aria-label="主导航">
+          <div class="sidebar-head">
+            <div class="brand-lockup">
+              <svg width="20" height="20" viewBox="0 0 1024 1024" aria-hidden="true">
+                <defs>
+                  <clipPath id="sl-ex-sq"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+                  <linearGradient id="sl-ex-bg" x1="0.1" y1="0" x2="0.9" y2="1">
+                    <stop offset="0%" stop-color="#356BC0"/><stop offset="100%" stop-color="#244E91"/>
+                  </linearGradient>
+                </defs>
+                <g clip-path="url(#sl-ex-sq)">
+                  <rect width="1024" height="1024" fill="url(#sl-ex-bg)"/>
+                  <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+                  <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+                </g>
+              </svg>
+              <span class="brand-wordmark">Silan</span>
+            </div>
+          </div>
+
+          <div class="sidebar-scroll">
+            <div class="nav-group" aria-label="全局视图">
+              <button type="button" class="nav-item" id="navSpaceBtn" data-nav-view="space">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M4 10h16"/></svg>
+                <span class="nav-label">空间</span>
+              </button>
+              <button type="button" class="nav-item" data-toast-hint="「此刻」聚合跨空间待确认与临期承诺">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.8"/></svg>
+                <span class="nav-label">此刻</span>
+                <span class="dot dot-ochre" aria-label="有待确认项"></span>
+              </button>
+              <button type="button" class="nav-item" data-toast-hint="「知识」统一管理全部动态笔记与记忆引用">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.8 16.0V5.8C16.0 5.6 13.3 8.4 13.3 11.8L16.9 16.8"/><path d="M16.0 19.8H4.6C4.6 14.2 8.2 10.6 12.8 11.5L16.9 16.8"/><path d="M16.0 19.8A3.8 3.8 0 0 1 19.8 16.0"/></svg>
+                <span class="nav-label">知识</span>
+              </button>
+              <button type="button" class="nav-item" data-toast-hint="「协作者」管理常驻代理与知识切片">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 11.2A5.8 5.8 0 0 1 17.8 11.2V16.8A2.7 2.7 0 0 1 15.1 19.5H8.9A2.7 2.7 0 0 1 6.2 16.8V11.2Z"/><path d="M10.2 11.4V12.8M13.8 11.4V12.8" stroke-width="1.8"/></svg>
+                <span class="nav-label">协作者</span>
+              </button>
+              <!-- 5th Lightweight Sidebar Item: 流程 (Custom Silan Playbook Icon) -->
+              <button type="button" class="nav-item" id="navPlaybooksBtn" data-nav-view="playbooks">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="4.5" y="4.5" width="15" height="15" rx="3.5"/>
+                  <path d="M8.5 8.8H8.6M11.5 8.8H15.8M8.5 12H8.6M11.5 12H15.8M8.5 15.2H8.6M11.5 15.2H14.2"/>
+                </svg>
+                <span class="nav-label">流程</span>
+              </button>
+            </div>
+
+            <div class="nav-group">
+              <div class="nav-section-title">空间</div>
+              <button type="button" class="nav-item active" data-select-space="editorial">
+                <span class="space-mark">公</span>
+                <span class="nav-label">公众号长期运营</span>
+              </button>
+              <button type="button" class="nav-item" data-select-space="shop">
+                <span class="space-mark">花</span>
+                <span class="nav-label">街角花店日常</span>
+              </button>
+              <button type="button" class="nav-item" data-select-space="app">
+                <span class="space-mark">S</span>
+                <span class="nav-label">Silan 应用项目</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="sidebar-foot">
+            <button type="button" class="nav-item" data-toast-hint="请在 settings 原型中体验 6 栏设置浮层">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+              <span class="nav-label">设置</span>
+            </button>
+          </div>
+        </aside>
+
+        <!-- Main Workspace Stage -->
+        <main class="main-stage">
+          <div class="topbar">
+            <div class="topbar-left">
+              <button type="button" class="icon-btn mobile-menu-btn" id="mobileMenuBtn" aria-label="展开导航">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h12"/></svg>
+              </button>
+              <span id="topbarBreadcrumb" style="font-size:13.5px;font-weight:500;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">公众号长期运营 · 执行面</span>
+            </div>
+            <div class="topbar-right">
+              <button type="button" class="icon-btn" id="topTriggerReceiptBtn">查看最近自动回执</button>
+            </div>
+          </div>
+
+          <div class="workspace-body">
+            <div class="main-column">
+              <div id="scrollCanvas" class="scroll-canvas"></div>
+
+              <!-- Bottom Dock: TuckedTray P1.5 Plan Bar + Paste-Secret Intercept + Composer -->
+              <div class="chat-dock">
+                <div class="chat-dock-inner">
+                  <div id="tuckedTraySlot"></div>
+
+                  <div class="composer-box">
+                    <textarea id="composerTextarea" class="composer-textarea" rows="2" placeholder="输入指令、粘贴内容（可尝试粘贴 sk- 开头的密钥体验拦截），或点击下方按钮触发安全演示…"></textarea>
+                    <div class="composer-toolbar">
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <button type="button" class="btn btn-ghost" id="inlineDemoPasteBtn" style="height:24px;padding:0 7px;font-size:11.5px;">演示粘贴密钥拦截</button>
+                        <button type="button" class="btn btn-ghost" id="inlineDemoReceiptBtn" style="height:24px;padding:0 7px;font-size:11.5px;">演示自动规则回执</button>
+                      </div>
+                      <button type="button" class="send-btn" id="composerSendBtn" aria-label="发送">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 18V6M6.5 11.5L12 6l5.5 5.5"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 8-Second Silent Receipt Toast (trust_cell.auto_executed) -->
+              <div id="receiptToast" class="receipt-toast" role="status" aria-live="polite"></div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const TOTEM_PRESETS = {
+        bellMist: { path: '<path d="M32 9C42.2 9 47.4 16.5 50.0 27.2C52.5 37.2 54.4 45.8 49.4 51.2C45.6 55.2 39.2 56 32 56C24.8 56 18.4 55.2 14.6 51.2C9.6 45.8 11.5 37.2 14.0 27.2C16.6 16.5 21.8 9 32 9Z"/>', hi: "#E6E4EC", mid: "#C5C0D2", sh: "#8E87A1", eye: "#1E1B2B", cy: 34.5 },
+        dropSlate: { path: '<path d="M32 8.5C36.5 8.5 41.8 14.2 46.2 21.2C50.8 28.5 53 33.8 53 39.5C53 49.4 43.8 56 32 56C20.2 56 11 49.4 11 39.5C11 33.8 13.2 28.5 17.8 21.2C22.2 14.2 27.5 8.5 32 8.5Z"/>', hi: "#E3EDF2", mid: "#BDD0DA", sh: "#839EAC", eye: "#15252E", cy: 36.5 },
+        archCeladon: { path: '<path d="M12 31C12 17.5 20.5 9 32 9C43.5 9 52 17.5 52 31V44C52 50.6 46.6 55 40 55H24C17.4 55 12 50.6 12 44V31Z"/>', hi: "#E5EAE6", mid: "#C4CFC7", sh: "#8E9E93", eye: "#18241D", cy: 33.5 }
+      };
+
+      function totemSvg(key, size) {
+        const t = TOTEM_PRESETS[key] || TOTEM_PRESETS.archCeladon;
+        const s = size || 26;
+        const uid = "tt-" + key + "-" + Math.floor(Math.random() * 9999);
+        return `<svg width="${s}" height="${s}" viewBox="0 0 64 64" aria-hidden="true" style="flex-shrink:0;">
+          <defs>
+            <clipPath id="${uid}-c">${t.path}</clipPath>
+            <radialGradient id="${uid}-g" cx="0.34" cy="0.26" r="0.78">
+              <stop offset="0%" stop-color="${t.hi}"/><stop offset="56%" stop-color="${t.mid}"/><stop offset="100%" stop-color="${t.sh}"/>
+            </radialGradient>
+          </defs>
+          <g clip-path="url(#${uid}-c)">
+            <rect width="64" height="64" fill="url(#${uid}-g)"/>
+            <rect x="23" y="${t.cy - 4.4}" width="4.4" height="8.8" rx="2.2" fill="${t.eye}"/>
+            <rect x="36.6" y="${t.cy - 4.4}" width="4.4" height="8.8" rx="2.2" fill="${t.eye}"/>
+            <circle cx="24.4" cy="${t.cy - 2.1}" r="1.1" fill="#FFFFFF" opacity="0.9"/>
+            <circle cx="38.0" cy="${t.cy - 2.1}" r="1.1" fill="#FFFFFF" opacity="0.9"/>
+          </g>
+        </svg>`;
+      }
+
+      const PLAYBOOKS = [
+        {
+          id: "pb-deep-read",
+          title: "深度阅读与重算",
+          desc: "对照空间动态笔记与引用材料，逐条重算关键结论与数据口径，输出可核验摘要。",
+          cadence: "按需触发 · 约 2 分钟",
+          lastRun: "昨天 19:20 · 已完成"
+        },
+        {
+          id: "pb-editorial-check",
+          title: "发前事实与隐私核对",
+          desc: "检查文章中的年份出处、人物脱敏与承诺一致性，生成待确认的修改建议。",
+          cadence: "发文前 · 3 步检查",
+          lastRun: "今天 14:05 · 进行中"
+        },
+        {
+          id: "pb-shop-restock",
+          title: "每周备货与损耗核对",
+          desc: "汇总门店上周鲜花销量与损耗记录，生成下周采购建议草稿（不自动下单）。",
+          cadence: "每周日 20:00 · 街角花店日常",
+          lastRun: "上周日 · 已完成"
+        },
+        {
+          id: "pb-commitment-review",
+          title: "临期承诺与周报汇总",
+          desc: "扫描各空间未完成承诺，整理本周进展与下周优先事项至动态笔记。",
+          cadence: "每周五 17:30 · 全空间",
+          lastRun: "5 天前 · 已完成"
+        }
+      ];
+
+      const SPACE_NAMES = {
+        editorial: "公众号长期运营",
+        shop: "街角花店日常",
+        app: "Silan 应用项目"
+      };
+
+      const state = {
+        viewport: "desktop",
+        theme: "light",
+        mobileNavOpen: false,
+        view: "space", // "space" | "playbooks"
+        activeSpace: "editorial",
+        execTab: "plan", // "plan" | "recipes" | "browser" | "cleanroom" | "collab"
+
+        // Plan & Assumption Tree state
+        planPaused: false,
+        assumptionsOpen: true,
+        hysteresisBlocked: true,
+        planSteps: [
+          { id: "st-1", title: "提取第 42 期草稿核心论点与引用出处", status: "done", detail: "已定位 3 处读者提问引用与 2 篇历史专栏链接。" },
+          { id: "st-2", title: "核对外部调研年份与原文一致性", status: "working", detail: "处理中 · 正在比对 2025 年工具调研原始摘要。" },
+          { id: "st-3", title: "生成修订版导语与边注建议", status: "waiting", detail: "等待确认 · 前提假设变动后暂缓，待你决定是否局部重规划。" },
+          { id: "st-4", title: "同步最终草稿至动态笔记并归档", status: "pending", detail: "待前序步骤落定后执行。" }
+        ],
+        assumptions: [
+          { id: "as-1", text: "首段导语维持 4 行以内且保持平实克制语气", status: "valid" },
+          { id: "as-2", text: "读者反馈样本仍以单设备本机用户为主（最新来信显示跨手机/电脑同步诉求上升）", status: "falsified" },
+          { id: "as-3", text: "外部引用链接均可正常打开且无需登录", status: "valid" }
+        ],
+
+        // Recipes (验收清单)
+        recipes: [
+          { id: "rc-1", kind: "human", title: "人工核对：首屏导语不超过 4 行，无夸张感叹号与说教语气", status: "done", output: "已由你于 14:12 勾选确认" },
+          { id: "rc-2", kind: "human", title: "人工核对：读者来信案例已隐去真实姓名与门店地址", status: "pending", output: "待确认" },
+          { id: "rc-3", kind: "script", title: "本地校验脚本：检查动态笔记内全部内部引用与 Markdown 表格闭合", status: "pending", output: "点击右侧运行本地校验（只读）" },
+          { id: "rc-4", kind: "script", title: "本地脱敏扫描：确认待外发摘要中不含任何 API 密钥或私密路径", status: "done", output: "通过 · 扫描 1,840 字，0 处风险命中" }
+        ],
+
+        // Managed Browser Takeover Stage
+        browserStatus: "waiting", // "waiting" | "authorized" | "takeover" | "cancelled"
+        browserSession: {
+          title: "专栏排版预览与定时刊登表单",
+          url: "https://mp.example-publisher.local/draft/42",
+          witnessHash: "dom-w-7f3a9c21",
+          actionSummary: "仅将本地校验通过的《第 42 期》正文填入草稿箱并保存预览，不触发公开群发。",
+          fields: [
+            { label: "页面标题", value: "第 42 期：个人工具为什么越用越吵" },
+            { label: "可见动作目标", value: "button[data-action='save-draft']（保存草稿）" },
+            { label: "页面关键见证", value: "已核验草稿箱域名与登录态，未检测到公开推送勾选框" },
+            { label: "DOM 见证摘要", value: "dom-w-7f3a9c21 · 4 个表单字段已锁定" }
+          ]
+        },
+
+        // Cleanroom Blind Review
+        cleanroomRevealed: false,
+        cleanroomShredded: false,
+
+        // Multi-Collaborator Round
+        collabRound: 2,
+        collabStatus: "disagreement", // "disagreement" | "resolved" | "paused"
+        collabEntries: [
+          {
+            speaker: "主笔编辑",
+            handle: "@主笔编辑",
+            totem: "bellMist",
+            stance: "建议保留「像一只干净的文件夹」作为首段核心比喻，将多端同步延后至第三节展开。",
+            evidence: "依据：《长期专栏风格约定》要求首屏只留一个具象画面，避免开篇并列两个概念。"
+          },
+          {
+            speaker: "事实审校",
+            handle: "@事实审校",
+            totem: "dropSlate",
+            stance: "建议在导语末尾用半句话点出多端续接，避免忽略近两周 14 位读者的最高频来信。",
+            evidence: "依据：《选题池与读者高频问题》中「手机与电脑续接」提及率居首位（14/28）。"
+          },
+          {
+            speaker: "成本与节奏顾问",
+            handle: "@成本与节奏顾问",
+            totem: "archCeladon",
+            stance: "折中方案：首段保持单一文件夹比喻，导语最后一句自然带出「换一台设备打开依然安静如初」。",
+            evidence: "依据：仅增加 14 字，不超出 4 行上限且同时回应来信核心关切。"
+          }
+        ],
+
+        // Interactive Safety Cards
+        pasteIntercept: null, // null | { mask, rawSnippet }
+        receipt: {
+          open: false,
+          secondsLeft: 8,
+          undoMode: "clean", // "clean" | "conflict"
+          outcome: null, // null | "undone" | "conflict" | "frozen"
+          fileName: "第 42 期导语修订.md"
+        }
+      };
+
+      let receiptTimer = null;
+
+      const elViewportHost = document.getElementById("viewportHost");
+      const elAppShell = document.getElementById("appShell");
+      const elSidebar = document.getElementById("sidebar");
+      const elScrollCanvas = document.getElementById("scrollCanvas");
+      const elTopbarBreadcrumb = document.getElementById("topbarBreadcrumb");
+      const elTuckedTraySlot = document.getElementById("tuckedTraySlot");
+      const elComposerTextarea = document.getElementById("composerTextarea");
+      const elReceiptToast = document.getElementById("receiptToast");
+      const elProtoToggleUndoModeBtn = document.getElementById("protoToggleUndoModeBtn");
+      const elToast = document.getElementById("toast");
+
+      let toastTimer = null;
+      function showToast(msg) {
+        elToast.textContent = msg;
+        elToast.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => elToast.classList.remove("show"), 2600);
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function syncThemeAndShell() {
+        const isDark = state.theme === "dark";
+        document.documentElement.classList.toggle("dark", isDark);
+        document.documentElement.setAttribute("data-theme", state.theme);
+
+        elViewportHost.classList.toggle("frame-mobile", state.viewport === "mobile");
+        elAppShell.classList.toggle("is-mobile", window.innerWidth <= 620);
+        elSidebar.classList.toggle("mobile-open", state.mobileNavOpen);
+        elAppShell.classList.toggle("mobile-scrim-on", state.mobileNavOpen);
+
+        document.querySelectorAll("[data-vp]").forEach((b) => b.classList.toggle("active", b.dataset.vp === state.viewport));
+        document.querySelectorAll("[data-theme-quick]").forEach((b) => b.classList.toggle("active", b.dataset.themeQuick === state.theme));
+
+        document.getElementById("navSpaceBtn").classList.toggle("active", state.view === "space");
+        document.getElementById("navPlaybooksBtn").classList.toggle("active", state.view === "playbooks");
+        document.querySelectorAll("[data-select-space]").forEach((b) => {
+          b.classList.toggle("active", state.view === "space" && b.dataset.selectSpace === state.activeSpace);
+        });
+
+        elProtoToggleUndoModeBtn.textContent = state.receipt.undoMode === "clean"
+          ? "撤回模式：正常恢复"
+          : "撤回模式：用户编辑冲突保留";
+
+        elTopbarBreadcrumb.textContent = state.view === "playbooks"
+          ? "流程 · 可复用工作流"
+          : `${SPACE_NAMES[state.activeSpace] || "空间"} · 按需执行面`;
+      }
+
+      function renderTuckedTray() {
+        // Priority 1: Paste-secret intercept card
+        if (state.pasteIntercept) {
+          elTuckedTraySlot.innerHTML = `
+            <div class="tucked-tray secret-intercept" id="pasteSecretCard" role="alert">
+              <div class="tray-row">
+                <div class="tray-left">
+                  <span class="dot dot-brick"></span>
+                  <span style="font-size:12.5px;font-weight:500;color:var(--brick);">检测到疑似密钥（<span class="mono">${escapeHtml(state.pasteIntercept.mask)}</span>）</span>
+                  <span style="font-size:12px;color:var(--ink-2);">已阻止原文进入输入框，避免外泄至外部模型</span>
+                </div>
+              </div>
+              <div class="tray-row" style="justify-content:flex-end;gap:6px;">
+                <button type="button" class="btn btn-primary" id="secretStoreRefBtn">存入密钥库并替换引用</button>
+                <button type="button" class="btn btn-outline" id="secretMaskSendBtn">仅脱敏发送</button>
+                <button type="button" class="btn btn-ghost" id="secretUndoPasteBtn">撤销粘贴</button>
+              </div>
+            </div>
+          `;
+          return;
+        }
+
+        // Priority 1.5: Active Multi-Step Plan Progress Bar above composer
+        const doneCount = state.planSteps.filter((s) => s.status === "done").length;
+        const total = state.planSteps.length;
+        const pct = Math.round((doneCount / total) * 100);
+        const activeStep = state.planSteps.find((s) => s.status === "working" || s.status === "waiting") || state.planSteps[total - 1];
+        const statusLabel = state.planPaused ? "已暂停" : state.hysteresisBlocked ? "等待确认" : "处理中";
+        const dotCls = state.hysteresisBlocked ? "dot-ochre" : state.planPaused ? "dot-muted" : "dot-accent";
+
+        elTuckedTraySlot.innerHTML = `
+          <div class="tucked-tray" id="planProgressTray">
+            <div class="tray-row">
+              <div class="tray-left">
+                <span class="dot ${dotCls}"></span>
+                <span style="font-size:12px;font-weight:500;color:${state.hysteresisBlocked ? "var(--ochre-ink)" : "var(--accent-ink)"};white-space:nowrap;">${statusLabel} · 计划 ${doneCount}/${total}</span>
+                <span style="font-size:12.5px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(activeStep.title)}</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                <button type="button" class="btn btn-ghost" id="trayOpenPlanBtn" style="height:22px;padding:0 6px;">查看步骤</button>
+                <button type="button" class="btn btn-outline" id="trayTogglePauseBtn" style="height:22px;padding:0 8px;">${state.planPaused ? "继续" : "暂停"}</button>
+              </div>
+            </div>
+            <div class="tray-progress-track" aria-label="计划进度 ${pct}%">
+              <div class="tray-progress-fill" style="width:${Math.max(12, pct)}%;"></div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderReceiptToast() {
+        const r = state.receipt;
+        if (!r.open) {
+          elReceiptToast.classList.remove("open");
+          return;
+        }
+        elReceiptToast.classList.add("open");
+
+        if (r.outcome === "undone") {
+          elReceiptToast.innerHTML = `
+            <div class="card-row">
+              <div style="display:flex;align-items:center;gap:7px;">
+                <span class="dot dot-moss"></span>
+                <span style="font-size:13px;font-weight:500;color:var(--ink);">已撤回改动</span>
+              </div>
+              <button type="button" class="btn btn-ghost" id="closeReceiptBtn" style="height:22px;padding:0 6px;">关闭</button>
+            </div>
+            <div style="font-size:12.5px;color:var(--ink-2);line-height:1.52;">
+              已将「${escapeHtml(r.fileName)}」恢复至自动写入前的完整版本，未产生任何冲突。
+            </div>
+          `;
+          return;
+        }
+
+        if (r.outcome === "conflict") {
+          elReceiptToast.innerHTML = `
+            <div class="card-row">
+              <div style="display:flex;align-items:center;gap:7px;">
+                <span class="dot dot-ochre"></span>
+                <span style="font-size:13px;font-weight:500;color:var(--ochre-ink);">已保留你的手动修改（撤回冲突）</span>
+              </div>
+              <button type="button" class="btn btn-ghost" id="closeReceiptBtn" style="height:22px;padding:0 6px;">关闭</button>
+            </div>
+            <div style="font-size:12.5px;color:var(--ink-2);line-height:1.54;">
+              检测到你在自动写入后又编辑了「${escapeHtml(r.fileName)}」。Silan 未强行覆盖你的改动，已将撤回对照副本保存为 <span class="mono">.silan-conflict-undo-20261220.md</span> 供核对。
+            </div>
+          `;
+          return;
+        }
+
+        if (r.outcome === "frozen") {
+          elReceiptToast.innerHTML = `
+            <div class="card-row">
+              <div style="display:flex;align-items:center;gap:7px;">
+                <span class="dot dot-accent"></span>
+                <span style="font-size:13px;font-weight:500;color:var(--ink);">已冻结此自动规则</span>
+              </div>
+              <button type="button" class="btn btn-ghost" id="closeReceiptBtn" style="height:22px;padding:0 6px;">关闭</button>
+            </div>
+            <div style="font-size:12.5px;color:var(--ink-2);line-height:1.52;">
+              该自动处理规则已立即冻结，后续对草稿目录的写入将重新进入「等待确认」队列。
+            </div>
+          `;
+          return;
+        }
+
+        const pct = Math.max(0, Math.round((r.secondsLeft / 8) * 100));
+        elReceiptToast.innerHTML = `
+          <div class="card-row">
+            <div style="display:flex;align-items:center;gap:7px;min-width:0;">
+              <span class="dot dot-moss"></span>
+              <span style="font-size:13px;font-weight:500;color:var(--ink);">自动规则已静默执行</span>
+              <span class="mono" style="font-size:11.5px;color:var(--ink-4);">${r.secondsLeft}s</span>
+            </div>
+            <button type="button" class="btn btn-ghost" id="closeReceiptBtn" style="height:22px;padding:0 6px;">收起</button>
+          </div>
+          <div style="font-size:12.5px;color:var(--ink-2);line-height:1.5;">
+            已按「写入草稿目录」规则更新 <span class="mono">${escapeHtml(r.fileName)}</span>（当前演示：${r.undoMode === "clean" ? "正常撤回" : "含用户后续编辑冲突"}）。
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button type="button" class="btn btn-primary" id="receiptUndoBtn">撤回改动</button>
+              <button type="button" class="btn btn-outline" id="receiptFreezeBtn">冻结此自动规则</button>
+            </div>
+            <button type="button" class="btn btn-ghost" id="receiptSwitchModeBtn" style="font-size:11.5px;padding:0 6px;">
+              切换为${r.undoMode === "clean" ? "冲突态" : "正常态"}
+            </button>
+          </div>
+          <div class="receipt-bar-track"><div class="receipt-bar-fill" style="width:${pct}%;"></div></div>
+        `;
+      }
+
+      function startReceiptToast() {
+        clearInterval(receiptTimer);
+        state.receipt.open = true;
+        state.receipt.secondsLeft = 8;
+        state.receipt.outcome = null;
+        renderReceiptToast();
+        receiptTimer = setInterval(() => {
+          if (!state.receipt.open || state.receipt.outcome) {
+            clearInterval(receiptTimer);
+            return;
+          }
+          state.receipt.secondsLeft -= 1;
+          if (state.receipt.secondsLeft <= 0) {
+            state.receipt.open = false;
+            clearInterval(receiptTimer);
+          }
+          renderReceiptToast();
+        }, 1000);
+      }
+
+      function renderPlaybooksView() {
+        return `
+          <div class="editorial-wrap">
+            <div class="view-head">
+              <div>
+                <h1 class="view-h1">流程</h1>
+                <div class="view-sub">将反复发生的工作沉淀为安静、可核验的多步流程，按需在任意空间触发。</div>
+              </div>
+              <button type="button" class="btn btn-outline" id="backToSpaceExecBtn">返回当前空间执行面</button>
+            </div>
+
+            <div class="calm-card" style="background:var(--surface);">
+              ${PLAYBOOKS.map((pb) => `
+                <div class="playbook-row">
+                  <div style="min-width:0;flex:1;">
+                    <div style="font-size:14px;font-weight:500;color:var(--ink);">${escapeHtml(pb.title)}</div>
+                    <div style="margin-top:2px;font-size:12.5px;color:var(--ink-3);line-height:1.52;">${escapeHtml(pb.desc)}</div>
+                    <div style="margin-top:4px;font-size:11.5px;color:var(--ink-4);">${escapeHtml(pb.cadence)} · 最近：${escapeHtml(pb.lastRun)}</div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                    <button type="button" class="btn btn-primary" data-run-playbook="${pb.id}">在当前空间运行</button>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderExecutionPanel() {
+        if (state.execTab === "plan") {
+          return `
+            ${state.hysteresisBlocked ? `
+              <div class="calm-card ochre-border" id="hysteresisConfirmCard">
+                <div class="card-row">
+                  <div style="display:flex;align-items:center;gap:7px;">
+                    <span class="dot dot-ochre"></span>
+                    <span style="font-size:13.5px;font-weight:500;color:var(--ochre-ink);">等待确认 · 关键前提假设已发生变化</span>
+                  </div>
+                  <span class="quiet-tag ochre">已暂缓后续步骤</span>
+                </div>
+                <div style="font-size:12.5px;color:var(--ink);line-height:1.56;">
+                  「读者反馈样本以单设备为主」已被证伪。为避免按过期前提继续改稿，Silan 已在步骤 3 前暂缓推进，请你决定下一步方向：
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-primary" id="replanActionBtn">按新前提局部重规划</button>
+                  <button type="button" class="btn btn-outline" id="keepPlanActionBtn">维持原步骤继续</button>
+                </div>
+              </div>
+            ` : ""}
+
+            <div class="calm-card">
+              <div class="card-row">
+                <div>
+                  <div style="font-size:14px;font-weight:500;color:var(--ink);">多步计划 · 第 42 期导语与引用核对</div>
+                  <div style="font-size:12px;color:var(--ink-3);">每一步均留存核验记录，可随时暂停或局部重规划</div>
+                </div>
+                <button type="button" class="btn btn-outline" id="advanceStepBtn">推进当前步骤</button>
+              </div>
+
+              <div class="timeline">
+                ${state.planSteps.map((st, idx) => {
+                  const map = { done: "已完成", working: "处理中", waiting: "等待确认", pending: "待执行" };
+                  const tagCls = st.status === "done" ? "moss" : st.status === "working" ? "cobalt" : st.status === "waiting" ? "ochre" : "";
+                  return `
+                    <div class="tl-step ${st.status}">
+                      <span class="tl-node" aria-hidden="true"></span>
+                      <div class="tl-title">
+                        <span>${idx + 1}. ${escapeHtml(st.title)}</span>
+                        <span class="quiet-tag ${tagCls}">${map[st.status]}</span>
+                      </div>
+                      <div class="tl-desc">${escapeHtml(st.detail)}</div>
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+
+              <div style="padding-top:10px;border-top:1px solid var(--line-subtle);display:flex;flex-direction:column;gap:8px;">
+                <button type="button" id="toggleAssumptionsBtn" style="align-self:flex-start;font-size:12.5px;font-weight:500;color:var(--ink-2);display:inline-flex;align-items:center;gap:6px;">
+                  <span>${state.assumptionsOpen ? "▾" : "▸"} 前提假设树（${state.assumptions.length} 项）</span>
+                  <span style="font-size:11.5px;font-weight:400;color:var(--ink-4);">证伪任意假设将自动触发暂缓确认</span>
+                </button>
+                ${state.assumptionsOpen ? state.assumptions.map((a) => `
+                  <div class="assumption-item ${a.status === "falsified" ? "falsified" : ""}">
+                    <div style="min-width:0;flex:1;">
+                      <div style="font-size:12.5px;color:var(--ink);">${escapeHtml(a.text)}</div>
+                      <div style="font-size:11.5px;color:${a.status === "falsified" ? "var(--ochre-ink)" : "var(--ink-4)"};margin-top:2px;">
+                        ${a.status === "falsified" ? "已证伪 · 触发暂缓重规划" : "当前成立"}
+                      </div>
+                    </div>
+                    <button type="button" class="btn btn-outline" data-toggle-assumption="${a.id}">
+                      ${a.status === "falsified" ? "恢复成立" : "证伪此假设"}
+                    </button>
+                  </div>
+                `).join("") : ""}
+              </div>
+            </div>
+          `;
+        }
+
+        if (state.execTab === "recipes") {
+          const doneCount = state.recipes.filter((r) => r.status === "done").length;
+          return `
+            <div class="calm-card" style="background:var(--surface);">
+              <div class="card-row">
+                <div>
+                  <div style="font-size:14px;font-weight:500;color:var(--ink);">验收清单</div>
+                  <div style="font-size:12px;color:var(--ink-3);">已完成 ${doneCount}/${state.recipes.length} 项 · 结合人工复核与本机只读校验脚本</div>
+                </div>
+                <button type="button" class="btn btn-outline" id="runAllScriptsBtn">运行全部脚本校验</button>
+              </div>
+              <div>
+                ${state.recipes.map((rc) => `
+                  <div class="recipe-row">
+                    <div style="display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1;">
+                      ${rc.kind === "human" ? `
+                        <button type="button" class="check-sq ${rc.status === "done" ? "done" : ""}" data-toggle-human-recipe="${rc.id}" aria-label="切换人工检查项">${rc.status === "done" ? "✓" : ""}</button>
+                      ` : `
+                        <span class="dot ${rc.status === "done" ? "dot-moss" : rc.status === "working" ? "dot-accent" : "dot-muted"}" style="margin-top:7px;"></span>
+                      `}
+                      <div style="min-width:0;flex:1;">
+                        <div style="font-size:13.5px;color:var(--ink);font-weight:450;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                          <span>${escapeHtml(rc.title)}</span>
+                          <span class="quiet-tag">${rc.kind === "human" ? "人工检查" : "脚本核验"}</span>
+                        </div>
+                        <div style="font-size:12px;color:${rc.status === "done" ? "var(--moss)" : "var(--ink-3)"};margin-top:3px;">${escapeHtml(rc.output)}</div>
+                      </div>
+                    </div>
+                    ${rc.kind === "script" ? `
+                      <button type="button" class="btn btn-outline" data-run-script-recipe="${rc.id}" ${rc.status === "working" ? "disabled" : ""}>
+                        ${rc.status === "working" ? "处理中…" : rc.status === "done" ? "重新核验" : "运行校验"}
+                      </button>
+                    ` : ""}
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+          `;
+        }
+
+        if (state.execTab === "browser") {
+          const b = state.browserSession;
+          const badgeMap = {
+            waiting: { text: "等待确认", cls: "ochre" },
+            authorized: { text: "已完成草稿保存", cls: "moss" },
+            takeover: { text: "由你接管中", cls: "cobalt" },
+            cancelled: { text: "已取消动作", cls: "" }
+          };
+          const badge = badgeMap[state.browserStatus];
+          return `
+            <div class="calm-card">
+              <div class="card-row">
+                <div>
+                  <div style="font-size:14px;font-weight:500;color:var(--ink);">托管浏览器接管舞台 · ${escapeHtml(b.title)}</div>
+                  <div style="font-size:12px;color:var(--ink-3);">任何网页点击与提交前先锁定页面 DOM 见证摘要，确保所见即所执行</div>
+                </div>
+                <span class="quiet-tag ${badge.cls}">${badge.text}</span>
+              </div>
+
+              <div class="browser-bar">
+                <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(b.url)}</span>
+                <span class="quiet-tag cobalt mono">${escapeHtml(b.witnessHash)}</span>
+              </div>
+
+              <div class="witness-grid">
+                ${b.fields.map((f) => `
+                  <div class="witness-cell">
+                    <div class="witness-label">${escapeHtml(f.label)}</div>
+                    <div class="witness-val">${escapeHtml(f.value)}</div>
+                  </div>
+                `).join("")}
+              </div>
+
+              <div style="font-size:12.5px;color:var(--ink-2);line-height:1.54;">
+                <strong>本次动作范围：</strong>${escapeHtml(b.actionSummary)}
+              </div>
+
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary" data-browser-act="authorized" ${state.browserStatus === "authorized" ? "disabled" : ""}>授权执行</button>
+                <button type="button" class="btn btn-outline" data-browser-act="takeover">我来接管页面</button>
+                <button type="button" class="btn btn-ghost" data-browser-act="cancelled">取消动作</button>
+              </div>
+            </div>
+          `;
+        }
+
+        if (state.execTab === "cleanroom") {
+          return `
+            <div class="calm-card">
+              <div class="card-row">
+                <div>
+                  <div style="font-size:14px;font-weight:500;color:var(--ink);">洁净室盲审</div>
+                  <div style="font-size:12px;color:var(--ink-3);">在发送至独立评审会话前自动遮蔽主体名称与金额，避免先入为主与敏感外泄</div>
+                </div>
+                <span class="quiet-tag ${state.cleanroomShredded ? "brick" : state.cleanroomRevealed ? "cobalt" : "moss"}">
+                  ${state.cleanroomShredded ? "隔离记录已销毁" : state.cleanroomRevealed ? "已揭盲对照" : "已完成盲审"}
+                </span>
+              </div>
+
+              ${state.cleanroomShredded ? `
+                <div style="font-size:13px;color:var(--ink-2);padding:8px 0;">
+                  本次洁净室的脱敏映射表与临时评审缓存已彻底销毁，未留存任何敏感主体映射。
+                  <button type="button" class="btn btn-outline" id="resetCleanroomBtn" style="margin-left:10px;">重置演示</button>
+                </div>
+              ` : `
+                <div style="padding:11px 12px;border-radius:8px;background:var(--surface);border:1px solid var(--line);font-size:13px;line-height:1.7;color:var(--ink);">
+                  评审对象：<span class="mask-chip ${state.cleanroomRevealed ? "revealed" : ""}">${state.cleanroomRevealed ? "城南花材批发合作社" : "[主体 A]"}</span>
+                  提交的季度供货条款，月度结算基数为
+                  <span class="mask-chip ${state.cleanroomRevealed ? "revealed" : ""}">${state.cleanroomRevealed ? "¥18,600 / 月" : "[金额项 #1]"}</span>，
+                  其中 <span class="mask-chip ${state.cleanroomRevealed ? "revealed" : ""}">${state.cleanroomRevealed ? "临时加单 12 小时违约金 15%" : "[敏感条款已屏蔽]"}</span> 存在不对称责任风险。
+                </div>
+
+                <div style="font-size:12.5px;color:var(--ink-2);line-height:1.56;">
+                  <strong>盲审结论：</strong>建议将临时加单调整窗口延长至 24 小时，并将双方违约比例设为对等上限 5%。
+                </div>
+
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-outline" id="toggleRevealBtn">${state.cleanroomRevealed ? "恢复脱敏盲态" : "揭盲对照原项"}</button>
+                  <button type="button" class="btn btn-danger-outline" id="shredCleanroomBtn">销毁隔离记录</button>
+                </div>
+              `}
+            </div>
+          `;
+        }
+
+        // Multi-Collaborator Round Card
+        return `
+          <div class="calm-card">
+            <div class="card-row">
+              <div>
+                <div style="font-size:14px;font-weight:500;color:var(--ink);">协作者协作 · 第 ${state.collabRound} 轮</div>
+                <div style="font-size:12px;color:var(--ink-3);">展示多位协作者的核心分歧与各自依据，由你决定收敛方向</div>
+              </div>
+              <span class="quiet-tag ${state.collabStatus === "resolved" ? "moss" : state.collabStatus === "paused" ? "" : "ochre"}">
+                ${state.collabStatus === "resolved" ? "已采纳收敛" : state.collabStatus === "paused" ? "已暂停" : "存在 1 处分歧"}
+              </span>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:9px;">
+              ${state.collabEntries.map((c) => `
+                <div class="collab-entry">
+                  ${totemSvg(c.totem, 28)}
+                  <div style="min-width:0;flex:1;">
+                    <div style="font-size:13px;font-weight:500;color:var(--ink);">
+                      ${escapeHtml(c.speaker)}
+                      <span class="mono" style="font-size:11.5px;color:var(--ink-4);font-weight:400;margin-left:5px;">${escapeHtml(c.handle)}</span>
+                    </div>
+                    <div style="font-size:12.5px;color:var(--ink-2);margin-top:3px;line-height:1.55;">${escapeHtml(c.stance)}</div>
+                    <div class="collab-evidence">${escapeHtml(c.evidence)}</div>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" id="collabAdoptBtn">采纳折中结论并写入动态笔记</button>
+              <button type="button" class="btn btn-outline" id="collabNextRoundBtn">继续第 ${state.collabRound + 1} 轮复核</button>
+              <button type="button" class="btn btn-ghost" id="collabPauseBtn">暂停协作</button>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderSpaceExecutionView() {
+        const tabs = [
+          { id: "plan", label: "多步计划与假设", dot: state.hysteresisBlocked ? "dot-ochre" : "dot-accent" },
+          { id: "recipes", label: "验收清单" },
+          { id: "browser", label: "托管浏览器", dot: state.browserStatus === "waiting" ? "dot-ochre" : "" },
+          { id: "cleanroom", label: "洁净室" },
+          { id: "collab", label: "协作者协作" }
+        ];
+        return `
+          <div class="editorial-wrap">
+            <div class="view-head">
+              <div>
+                <h1 class="view-h1">${escapeHtml(SPACE_NAMES[state.activeSpace] || "空间")}</h1>
+                <div class="view-sub">按需浮出的执行面：多步计划、验收清单、托管浏览器见证、洁净室盲审与协作者回合。</div>
+              </div>
+            </div>
+
+            <div class="surface-tabs" role="tablist" aria-label="按需执行面板">
+              ${tabs.map((t) => `
+                <button type="button" class="surface-tab ${state.execTab === t.id ? "active" : ""}" data-exec-tab="${t.id}" role="tab" aria-selected="${state.execTab === t.id}">
+                  ${t.dot ? `<span class="dot ${t.dot}"></span>` : ""}
+                  <span>${escapeHtml(t.label)}</span>
+                </button>
+              `).join("")}
+            </div>
+
+            ${renderExecutionPanel()}
+          </div>
+        `;
+      }
+
+      function render() {
+        syncThemeAndShell();
+        elScrollCanvas.innerHTML = state.view === "playbooks" ? renderPlaybooksView() : renderSpaceExecutionView();
+        renderTuckedTray();
+        renderReceiptToast();
+      }
+
+      function triggerPasteSecretIntercept(rawText) {
+        const clean = (rawText || "sk-live-demo-9f32a8c18f2a").trim();
+        const mask = clean.slice(0, 4) + "••••" + clean.slice(-4);
+        state.pasteIntercept = { mask, rawSnippet: clean };
+        renderTuckedTray();
+      }
+
+      elComposerTextarea.addEventListener("paste", (e) => {
+        const text = (e.clipboardData && e.clipboardData.getData("text")) || "";
+        if (/(?:sk-|sk-ant-|ghp_|AIza|AKIA)[A-Za-z0-9_-]{8,}/.test(text)) {
+          e.preventDefault();
+          triggerPasteSecretIntercept(text);
+        }
+      });
+
+      document.addEventListener("click", (e) => {
+        if (e.target && e.target.id === "drawerScrim") {
+          state.mobileNavOpen = false;
+          render();
+          return;
+        }
+        const btn = e.target.closest("button");
+        if (!btn) return;
+
+        if (btn.id === "mobileMenuBtn") { state.mobileNavOpen = !state.mobileNavOpen; render(); return; }
+        if (btn.dataset.vp) { state.viewport = btn.dataset.vp; state.mobileNavOpen = false; render(); return; }
+        if (btn.dataset.themeQuick) { state.theme = btn.dataset.themeQuick; render(); return; }
+        if (btn.dataset.toastHint) { showToast(btn.dataset.toastHint); state.mobileNavOpen = false; render(); return; }
+
+        if (btn.dataset.navView) {
+          state.view = btn.dataset.navView;
+          state.mobileNavOpen = false;
+          render();
+          return;
+        }
+        if (btn.dataset.selectSpace) {
+          state.activeSpace = btn.dataset.selectSpace;
+          state.view = "space";
+          state.mobileNavOpen = false;
+          render();
+          return;
+        }
+        if (btn.id === "backToSpaceExecBtn") { state.view = "space"; render(); return; }
+        if (btn.dataset.runPlaybook) {
+          const pb = PLAYBOOKS.find((x) => x.id === btn.dataset.runPlaybook);
+          state.view = "space";
+          state.execTab = "plan";
+          showToast(`已在「${SPACE_NAMES[state.activeSpace]}」启动流程：${pb ? pb.title : ""}`);
+          render();
+          return;
+        }
+
+        if (btn.dataset.execTab) { state.execTab = btn.dataset.execTab; render(); return; }
+
+        // Plan & Assumptions
+        if (btn.id === "toggleAssumptionsBtn") { state.assumptionsOpen = !state.assumptionsOpen; render(); return; }
+        if (btn.dataset.toggleAssumption) {
+          const a = state.assumptions.find((x) => x.id === btn.dataset.toggleAssumption);
+          if (a) {
+            a.status = a.status === "falsified" ? "valid" : "falsified";
+            state.hysteresisBlocked = state.assumptions.some((x) => x.status === "falsified");
+            render();
+          }
+          return;
+        }
+        if (btn.id === "replanActionBtn") {
+          state.hysteresisBlocked = false;
+          state.planSteps[1].status = "done";
+          state.planSteps[2].status = "working";
+          state.planSteps[2].detail = "已按新前提局部重规划：导语末尾补入多端续接呼应。";
+          showToast("已按更新后的假设完成局部重规划");
+          render();
+          return;
+        }
+        if (btn.id === "keepPlanActionBtn") {
+          state.hysteresisBlocked = false;
+          state.planSteps[2].status = "working";
+          showToast("已确认维持原步骤继续执行");
+          render();
+          return;
+        }
+        if (btn.id === "advanceStepBtn") {
+          const cur = state.planSteps.find((s) => s.status === "working" || s.status === "waiting" || s.status === "pending");
+          if (cur) {
+            cur.status = "done";
+            const next = state.planSteps.find((s) => s.status === "waiting" || s.status === "pending");
+            if (next) next.status = "working";
+            showToast(`已完成步骤：${cur.title}`);
+            render();
+          } else {
+            showToast("全部计划步骤已完成");
+          }
+          return;
+        }
+
+        // Recipes
+        if (btn.dataset.toggleHumanRecipe) {
+          const r = state.recipes.find((x) => x.id === btn.dataset.toggleHumanRecipe);
+          if (r) {
+            r.status = r.status === "done" ? "pending" : "done";
+            r.output = r.status === "done" ? "刚刚由你手动核对确认" : "待确认";
+            render();
+          }
+          return;
+        }
+        if (btn.dataset.runScriptRecipe) {
+          const r = state.recipes.find((x) => x.id === btn.dataset.runScriptRecipe);
+          if (r) {
+            r.status = "working";
+            r.output = "处理中 · 正在本机只读运行校验…";
+            render();
+            setTimeout(() => {
+              r.status = "done";
+              r.output = "已完成 · 校验通过，全部内部引用有效且 0 处风险";
+              render();
+            }, 320);
+          }
+          return;
+        }
+        if (btn.id === "runAllScriptsBtn") {
+          state.recipes.filter((r) => r.kind === "script").forEach((r) => {
+            r.status = "done";
+            r.output = "已完成 · 批量校验全部通过（0 警告）";
+          });
+          showToast("已完成全部本地脚本核验");
+          render();
+          return;
+        }
+
+        // Managed Browser
+        if (btn.dataset.browserAct) {
+          state.browserStatus = btn.dataset.browserAct;
+          const labels = {
+            authorized: "已授权并按 DOM 见证保存草稿",
+            takeover: "已切换为你亲自接管当前页面",
+            cancelled: "已取消本次托管浏览器操作"
+          };
+          showToast(labels[state.browserStatus] || "状态已更新");
+          render();
+          return;
+        }
+
+        // Cleanroom
+        if (btn.id === "toggleRevealBtn") { state.cleanroomRevealed = !state.cleanroomRevealed; render(); return; }
+        if (btn.id === "shredCleanroomBtn") {
+          state.cleanroomShredded = true;
+          showToast("已销毁洁净室隔离记录与脱敏映射");
+          render();
+          return;
+        }
+        if (btn.id === "resetCleanroomBtn") {
+          state.cleanroomShredded = false;
+          state.cleanroomRevealed = false;
+          render();
+          return;
+        }
+
+        // Multi-Collaborator
+        if (btn.id === "collabAdoptBtn") {
+          state.collabStatus = "resolved";
+          showToast("已采纳折中结论并写入本空间动态笔记");
+          render();
+          return;
+        }
+        if (btn.id === "collabNextRoundBtn") {
+          state.collabRound += 1;
+          state.collabStatus = "disagreement";
+          showToast(`已启动第 ${state.collabRound} 轮协作者复核`);
+          render();
+          return;
+        }
+        if (btn.id === "collabPauseBtn") {
+          state.collabStatus = "paused";
+          showToast("已暂停协作者回合");
+          render();
+          return;
+        }
+
+        // TuckedTray & Paste-Secret Intercept
+        if (btn.id === "trayOpenPlanBtn") { state.view = "space"; state.execTab = "plan"; render(); return; }
+        if (btn.id === "trayTogglePauseBtn") { state.planPaused = !state.planPaused; render(); return; }
+
+        if (btn.id === "protoSimSecretBtn" || btn.id === "inlineDemoPasteBtn") {
+          triggerPasteSecretIntercept("sk-live-94f2a8c17e3b8f2a");
+          return;
+        }
+        if (btn.id === "secretStoreRefBtn") {
+          elComposerTextarea.value = (elComposerTextarea.value ? elComposerTextarea.value + " " : "") + "{{secret:GATEWAY_API_KEY}}";
+          state.pasteIntercept = null;
+          showToast("已加密存入密钥库，并以安全引用替换原文");
+          renderTuckedTray();
+          return;
+        }
+        if (btn.id === "secretMaskSendBtn") {
+          elComposerTextarea.value = (elComposerTextarea.value ? elComposerTextarea.value + " " : "") + "[已脱敏密钥]";
+          state.pasteIntercept = null;
+          showToast("已脱敏为安全占位符，原文未留存");
+          renderTuckedTray();
+          return;
+        }
+        if (btn.id === "secretUndoPasteBtn") {
+          state.pasteIntercept = null;
+          showToast("已撤销粘贴，输入框保持原状");
+          renderTuckedTray();
+          return;
+        }
+
+        // 8s Silent Receipt Toast
+        if (btn.id === "protoSimReceiptBtn" || btn.id === "inlineDemoReceiptBtn" || btn.id === "topTriggerReceiptBtn") {
+          startReceiptToast();
+          return;
+        }
+        if (btn.id === "protoToggleUndoModeBtn" || btn.id === "receiptSwitchModeBtn") {
+          state.receipt.undoMode = state.receipt.undoMode === "clean" ? "conflict" : "clean";
+          syncThemeAndShell();
+          renderReceiptToast();
+          return;
+        }
+        if (btn.id === "receiptUndoBtn") {
+          clearInterval(receiptTimer);
+          state.receipt.outcome = state.receipt.undoMode === "clean" ? "undone" : "conflict";
+          renderReceiptToast();
+          return;
+        }
+        if (btn.id === "receiptFreezeBtn") {
+          clearInterval(receiptTimer);
+          state.receipt.outcome = "frozen";
+          renderReceiptToast();
+          return;
+        }
+        if (btn.id === "closeReceiptBtn") {
+          clearInterval(receiptTimer);
+          state.receipt.open = false;
+          renderReceiptToast();
+          return;
+        }
+
+        if (btn.id === "composerSendBtn") {
+          const val = elComposerTextarea.value.trim();
+          if (!val) { showToast("请输入内容或点击快捷演示按钮"); return; }
+          elComposerTextarea.value = "";
+          showToast("已提交至当前空间执行流");
+        }
+      });
+
+      window.addEventListener("resize", syncThemeAndShell);
+
+      render();
+    })();
+  </script>
+</body>
+</html>

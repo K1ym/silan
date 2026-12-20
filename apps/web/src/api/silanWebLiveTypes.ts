@@ -75,11 +75,23 @@ export type ModelTurnUsageSummary = {
   costUsd: number;
 };
 
+export type DaemonModelToolCall = {
+  id?: string;
+  name: string;
+  arguments?: Record<string, unknown>;
+  args?: Record<string, unknown>;
+  status?: string;
+  result?: unknown;
+  error?: string;
+};
+
 export type DaemonModelTurnResult = {
   provider: string;
   modelId: string;
   text: string;
   thinking?: string;
+  toolCalls?: DaemonModelToolCall[];
+  stopReason?: string;
   usage: ModelTurnUsageSummary;
   contextWindow?: {
     tokens?: number;
@@ -88,6 +100,8 @@ export type DaemonModelTurnResult = {
   };
   latencyMs?: number;
 };
+
+export type RuntimeTurnModelResult = DaemonModelTurnResult;
 
 export type TurnMemoryCitation = {
   id: string;

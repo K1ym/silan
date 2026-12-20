@@ -29,6 +29,7 @@ export function NoteArtifactStage({
 
   return (
     <DynamicNoteEditor
+      key={note.id}
       spaceId={space.id}
       spaceName={space.name}
       note={note}
@@ -37,7 +38,6 @@ export function NoteArtifactStage({
         queryClient.setQueryData<SpaceSnapshotResponse>(queryKeys.spaceSnapshot(space.id), (prev) =>
           prev ? { ...prev, notes: prev.notes.map((n) => (n.id === updated.id ? updated : n)) } : prev,
         );
-        void queryClient.invalidateQueries({ queryKey: queryKeys.spaceSnapshot(space.id), refetchType: "all" });
       }}
       onDeleteNote={onDeleteNote ? () => onDeleteNote(space.id, note.id) : undefined}
       onNotify={onNotify}

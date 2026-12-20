@@ -1,10 +1,25 @@
 import { useEffect, useState } from "react";
 import { ArrowsClockwise, Copy, Lock } from "@/ui/icons";
 import { silanClient } from "@/api/silanClient";
+import { copyText } from "@/lib/copyText";
 import type { ActionOutcome, PairedDeviceRecord, SpaceItem, VaultKeyRecord } from "@/types/domain";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
 import { OverlayModal } from "@/ui/OverlayModal";
+
+/** Scope-aware vault lookup: distinguishes global (`spaceId === null`) from space-scoped secrets. */
+export function findScopedVaultSecret<T extends Pick<VaultKeyRecord, "id" | "name" | "spaceId">>(
+  vaultKeys: readonly T[],
+  name: string,
+  targetSpaceId: string | null,
+): T | null {
+  const normalizedName = name.trim();
+  const normalizedSpace = targetSpaceId || null;
+  return (
+    vaultKeys.find((k) => k.name === normalizedName && (k.spaceId ?? null) === normalizedSpace) ??
+    null
+  );
+}
 
 export type PrivacyNestedAction =
   | { kind: "pair-ime" }
@@ -22,6 +37,7 @@ export function PrivacyNestedModals({
   nested,
   daemonReady,
   activeSpaces,
+  vaultKeys = [],
   onClose,
   onRefreshDaemon,
   onLogout,
@@ -30,6 +46,7 @@ export function PrivacyNestedModals({
   nested: PrivacyNestedAction;
   daemonReady: boolean;
   activeSpaces: SpaceItem[];
+  vaultKeys?: VaultKeyRecord[];
   onClose: () => void;
   onRefreshDaemon: () => Promise<boolean>;
   onLogout?: () => Promise<ActionOutcome>;
@@ -104,7 +121,15 @@ export function PrivacyNestedModals({
                 <span className="font-mono">{pairTtlSec > 0 ? `剩余 ${pairTtlSec}s` : "已过期，请重新生成"}</span>
               </div>
               <div className="break-all font-mono text-micro text-ink-2">{pairUrl}</div>
-              <Button variant="secondary" size="sm" onClick={() => void navigator.clipboard?.writeText(pairUrl).then(() => onNotify("已复制一次性配对链接"))}>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  void copyText(pairUrl).then((ok) =>
+                    onNotify(ok ? "已复制一次性配对链接" : "当前环境无法写入剪贴板，请手动复制配对链接"),
+                  )
+                }
+              >
                 <Copy size={12.5} />
                 <span>复制配对链接</span>
               </Button>
@@ -160,11 +185,28 @@ export function PrivacyNestedModals({
                 disabled={busy || replaceValue.trim().length < 8}
                 onClick={() => {
                   const secretCopy = replaceValue.trim();
+                  const targetSpaceId = nested.keyItem.spaceId ?? null;
+                  const scopedMatch = findScopedVaultSecret(
+                    vaultKeys.length > 0 ? vaultKeys : [nested.keyItem],
+                    nested.keyItem.name,
+                    targetSpaceId,
+                  );
                   setReplaceValue("");
                   setBusy(true);
-                  void silanClient.storeSecret({ name: nested.keyItem.name, value: secretCopy, kind: "api_key", spaceId: nested.keyItem.spaceId ?? null })
+                  const req = scopedMatch
+                    ? silanClient.rotateSecret(scopedMatch.id, {
+                        value: secretCopy,
+                        callerSpaceId: targetSpaceId,
+                      })
+                    : silanClient.storeSecret({
+                        name: nested.keyItem.name,
+                        value: secretCopy,
+                        kind: "api_key",
+                        spaceId: targetSpaceId,
+                      });
+                  void req
                     .then(() => onRefreshDaemon())
-                    .then(() => { onClose(); onNotify(`已加密替换密钥 ${nested.keyItem.name}`); })
+                    .then(() => { onClose(); onNotify(`已加密轮换密钥 ${nested.keyItem.name}`); })
                     .catch((err) => onNotify(`替换失败：${err instanceof Error ? err.message : "未知错误"}`))
                     .finally(() => setBusy(false));
                 }}

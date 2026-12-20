@@ -98,14 +98,14 @@ export function ContextSurface({
         <div className="flex items-center justify-between gap-2 text-ui">
           <span className="font-medium text-ink">{persona.name}</span>
           <span className="rounded-full bg-inset px-2 py-0.5 text-meta text-ink-2">
-            {space ? space.name : persona.isRole ? "Bot 1v1 私有舱" : "无归属单次提问"}
+            {space ? space.name : persona.isRole ? "协作者 1v1 私有舱" : "无归属单次提问"}
           </span>
         </div>
         <p className="mt-1.5 text-meta leading-relaxed text-ink-3">
           {matchedBot
             ? matchedBot.disclosureLabel
             : space
-              ? "Silan 主脑全知视角（遵守 Bot 隐私退出开关与当前空间隔离）"
+              ? "Silan 主脑全知视角（遵守协作者隐私退出开关与当前空间隔离）"
               : "不挂载任何空间文件，仅执行单次快速问答"}
         </p>
         {space && (
@@ -158,7 +158,7 @@ export function ContextSurface({
                   </button>
                   {expanded && (
                     <div className="mb-1.5 ml-3 border-l-2 border-line-strong py-1 pl-3 text-meta leading-composer text-ink-2">
-                      {cite.evidenceQuote || "该条记忆命中于 L0 核心语境"}
+                      {cite.evidenceQuote || "该条记忆命中于核心常驻语境"}
                     </div>
                   )}
                 </div>
@@ -201,7 +201,7 @@ export function ContextSurface({
           <div className="mt-4 border-t border-line-soft pt-3">
             <div className="mb-1.5 flex items-center gap-1.5 text-meta font-medium text-ink-3">
               <GitBranch size={12.5} />
-              <span>工作流绑定 · {activeWorkstreams.length}</span>
+              <span>关联目录 · {activeWorkstreams.length}</span>
             </div>
             <div className="flex flex-col gap-1">
               {activeWorkstreams.map((ws) => (
@@ -237,8 +237,8 @@ export function ContextSurface({
             {dailySpent !== undefined && dailyLimit !== undefined && (
               <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-inset">
                 <div
-                  className="h-full rounded-full bg-accent transition-[width] duration-slow"
-                  style={{ width: `${spendPct}%` }}
+                  className="h-full w-full origin-left rounded-full bg-accent transition-transform duration-slow"
+                  style={{ transform: `scaleX(${spendPct / 100})` }}
                 />
               </div>
             )}

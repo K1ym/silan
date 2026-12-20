@@ -1,7 +1,11 @@
+import { useId } from "react";
+import { motion } from "motion/react";
+import { SILAN_SPRING_GLIDE, SILAN_TRANSITION_INSTANT } from "@/lib/motionPresets";
+import { useSilanReducedMotion } from "@/ui/SilanMotionProvider";
 import { cn } from "@/lib/cn";
 
 /**
- * Beautiful UI SegmentedControl — equal-width segments with sliding porcelain thumb.
+ * GPU-composited SegmentedControl powered by `motion` `layoutId` spring thumb.
  */
 export function SegmentedControl<T extends string>({
   options,
@@ -16,7 +20,9 @@ export function SegmentedControl<T extends string>({
   labels?: Partial<Record<T, string>>;
   className?: string;
 }) {
-  const index = Math.max(0, options.indexOf(value));
+  const thumbId = useId();
+  const reducedMotion = useSilanReducedMotion();
+
   return (
     <div
       role="tablist"
@@ -26,15 +32,6 @@ export function SegmentedControl<T extends string>({
       )}
       style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
     >
-      <span
-        aria-hidden
-        className="segmented-thumb pointer-events-none absolute inset-y-0.5 rounded-full bg-surface shadow-hairline"
-        style={{
-          width: `calc((100% - 4px) / ${options.length})`,
-          left: 2,
-          transform: `translateX(${index * 100}%)`,
-        }}
-      />
       {options.map((opt) => {
         const active = opt === value;
         return (
@@ -49,7 +46,15 @@ export function SegmentedControl<T extends string>({
               active ? "text-ink" : "text-ink-3 hover:text-ink-2",
             )}
           >
-            {labels?.[opt] ?? opt}
+            {active && (
+              <motion.span
+                aria-hidden
+                layoutId={thumbId}
+                transition={reducedMotion ? SILAN_TRANSITION_INSTANT : SILAN_SPRING_GLIDE}
+                className="pointer-events-none absolute inset-0 -z-10 rounded-full bg-surface shadow-hairline"
+              />
+            )}
+            <span className="relative z-10">{labels?.[opt] ?? opt}</span>
           </button>
         );
       })}

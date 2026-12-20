@@ -11,6 +11,7 @@ import {
   mapDaemonSpace,
 } from "@/hooks/daemonMappers";
 import { interpretShredOutcome, slugifyIdentifier } from "@/hooks/storeDefaults";
+import { describeEffectState } from "@/lib/effectCopy";
 import { redactAllSecrets } from "@/lib/promptHelpers";
 import type {
   ActionOutcome,
@@ -371,14 +372,14 @@ export async function runEffectDecision(
       await refresh();
       return {
         ok: true,
-        message: `效果 ${effectId} 已授权（当前状态：${String(res.effect?.state ?? "Authorized")}）`,
+        message: `已批准该待确认操作（${describeEffectState(String(res.effect?.state ?? "Authorized")).label}）`,
       };
     }
     const res = await client.cancelEffect(effectId);
     await refresh();
-    return { ok: true, message: `效果 ${effectId} 已撤销（终态：${res.state}）` };
+    return { ok: true, message: `已取消该待确认操作（${describeEffectState(String(res.state ?? "Cancelled")).label}）` };
   } catch (err) {
-    return { ok: false, message: err instanceof Error ? err.message : "效果处理失败" };
+    return { ok: false, message: err instanceof Error ? err.message : "待确认操作处理失败" };
   }
 }
 

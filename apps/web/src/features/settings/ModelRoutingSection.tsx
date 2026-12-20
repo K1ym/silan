@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { CaretDown, CaretRight, Trash } from "@/ui/icons";
-import { silanClient } from "@/api/silanClient";
+import { SilanApiError, silanClient } from "@/api/silanClient";
 import type {
-  ModelGatewayConfig, ProviderProbeOverview, RuntimeModelSettings, RuntimeModelSettingsResponse,
+  ModelGatewayConfig, ProviderProbeEntry, ProviderProbeOverview, RuntimeModelSettings, RuntimeModelSettingsResponse,
 } from "@/api/silanTypes";
+import { findScopedVaultSecret } from "@/features/settings/PrivacyModals";
 import { translateModelError } from "@/lib/modelErrorTranslator";
 import { redactAllSecrets } from "@/lib/promptHelpers";
 import type { ActionOutcome, VaultKeyRecord } from "@/types/domain";
@@ -102,13 +103,40 @@ export function ModelRoutingSection({
   const handleSaveCloudKey = async (spec: ProviderSpec) => {
     const raw = keyDraft.trim();
     if (!daemonReady || !spec.secretName || raw.length < 8) { onNotify("请输入完整的 API 密钥"); return; }
+    const existingGlobal = findScopedVaultSecret(vaultKeys, spec.secretName, null);
     setKeyDraft("");
     setBusyId(spec.id);
     try {
-      await silanClient.storeSecret({ name: spec.secretName, value: raw, kind: "api_key", spaceId: null });
+      let rotated = false;
+      if (existingGlobal) {
+        await silanClient.rotateSecret(existingGlobal.id, { value: raw, callerSpaceId: null });
+        rotated = true;
+      } else {
+        try {
+          await silanClient.storeSecret({ name: spec.secretName, value: raw, kind: "api_key", spaceId: null });
+        } catch (storeErr) {
+          if (storeErr instanceof SilanApiError && storeErr.status === 409) {
+            const listed = await silanClient.listSecrets(null);
+            const liveGlobal = findScopedVaultSecret(listed.secrets, spec.secretName, null);
+            if (!liveGlobal) throw storeErr;
+            await silanClient.rotateSecret(liveGlobal.id, { value: raw, callerSpaceId: null });
+            rotated = true;
+          } else {
+            throw storeErr;
+          }
+        }
+      }
       await onRefreshDaemon();
-      setFeedback((cur) => ({ ...cur, [spec.id]: { ok: true, text: `密钥已加密存入本机安全箱（${spec.secretName}，永不回显明文）。` } }));
-      onNotify(`已保存 ${spec.name} 密钥`);
+      setFeedback((cur) => ({
+        ...cur,
+        [spec.id]: {
+          ok: true,
+          text: rotated
+            ? `全局密钥已加密轮换（${spec.secretName}，永不回显明文）。`
+            : `密钥已加密存入本机安全箱（${spec.secretName}，永不回显明文）。`,
+        },
+      }));
+      onNotify(rotated ? `已更新 ${spec.name} 密钥` : `已保存 ${spec.name} 密钥`);
     } catch (err) {
       setFeedback((cur) => ({ ...cur, [spec.id]: { ok: false, text: translateModelError(err).message } }));
     } finally { setBusyId(null); }
@@ -116,17 +144,44 @@ export function ModelRoutingSection({
 
   const handleProbeProvider = async (spec: ProviderSpec) => {
     if (!daemonReady) return;
+    const localGw = spec.kind === "local" ? gateways.find((g) => g.enabled && g.providerId.startsWith(spec.id)) : null;
+    const probeProvider = localGw?.providerId ?? spec.id;
+    const probeModelId =
+      (persisted?.defaultProvider === probeProvider && persisted?.defaultModelId)
+        ? persisted.defaultModelId
+        : (localGw?.models[0]?.id ?? spec.models[0]?.id);
     setBusyId(spec.id);
     try {
-      const res = await silanClient.probeProviders();
+      const res = await silanClient.probeProviders({
+        checkReachability: true,
+        provider: probeProvider,
+        modelId: probeModelId,
+      });
       await onRefreshDaemon();
-      const hit = (res.providers ?? []).find((p) => p.provider === spec.id || p.provider.startsWith(`${spec.id}-`));
-      const gwHit = (res.customGateways ?? []).find((g) => g.providerId.startsWith(spec.id) && g.enabled);
+      type ProbeHitWithReachability = ProviderProbeEntry & {
+        reachable?: boolean;
+        latencyMs?: number;
+        plainMessage?: string;
+      };
+      const hit = (res.providers ?? []).find(
+        (p) => p.provider === probeProvider || p.provider === spec.id || p.provider.startsWith(`${spec.id}-`),
+      ) as ProbeHitWithReachability | undefined;
+      const gwHit = (res.customGateways ?? []).find((g) => g.providerId === probeProvider && g.enabled);
       setFeedback((cur) => ({
         ...cur,
-        [spec.id]: hit?.configured || gwHit?.configured
-          ? { ok: true, text: "配置与密钥引用校验通过（由本机宿主探针确认可用）。" }
-          : { ok: false, text: spec.kind === "local" ? (spec.offlineHint ?? "未检测到本机服务") : "尚未检测到有效密钥绑定，请先保存密钥后重试。" },
+        [spec.id]: hit?.reachable === true
+          ? {
+              ok: true,
+              text: `连接探活通过${typeof hit.latencyMs === "number" ? `（${hit.latencyMs}ms）` : ""}，模型 ${probeModelId} 可正常响应。`,
+            }
+          : hit?.reachable === false
+            ? {
+                ok: false,
+                text: hit.plainMessage || `连接探活失败：${probeProvider} / ${probeModelId} 当前不可达，请检查密钥、服务地址或模型名称。`,
+              }
+            : hit?.configured || gwHit?.configured
+              ? { ok: true, text: "凭据配置有效（宿主未返回实时连通回执，请确认上游服务可达）。" }
+              : { ok: false, text: spec.kind === "local" ? (spec.offlineHint ?? "未检测到本机服务") : "尚未检测到有效密钥绑定，请先保存密钥后重试。" },
       }));
     } catch (err) {
       setFeedback((cur) => ({ ...cur, [spec.id]: { ok: false, text: translateModelError(err).message } }));
@@ -212,7 +267,7 @@ export function ModelRoutingSection({
           const isExpanded = expandedId === spec.id;
           const isBuiltin = BUILTIN_IDS.has(spec.id);
           const localGw = spec.kind === "local" ? gateways.find((g) => g.providerId.startsWith(spec.id)) : null;
-          const keyRec = spec.secretName ? vaultKeys.find((k) => k.name === spec.secretName) : null;
+          const keyRec = spec.secretName ? findScopedVaultSecret(vaultKeys, spec.secretName, null) : null;
           const ready = spec.kind === "local" ? Boolean(localGw?.enabled || configuredMap.get(spec.id)) : Boolean(keyRec || configuredMap.get(spec.id));
           const fb = feedback[spec.id];
           const isBusy = busyId === spec.id;

@@ -12,6 +12,7 @@ import {
 } from "@/ui/icons";
 import { botRecordToPersona } from "@/hooks/storeDefaults";
 import type { ActionOutcome, BotRecord, Persona, SpaceItem } from "@/types/domain";
+import { copyText } from "@/lib/copyText";
 import { redactAllSecrets } from "@/lib/promptHelpers";
 import { SilanLogo } from "@/ui/SilanLogo";
 import { AgentTotem } from "@/ui/AgentTotem";
@@ -90,14 +91,13 @@ export function BotStudioWorkspace({
   };
 
   const copyHandle = (handle: string) => {
-    if (!navigator.clipboard?.writeText) {
-      onNotify(`当前浏览器环境不支持自动复制，请手动输入 ${handle}`);
-      return;
-    }
-    void navigator.clipboard
-      .writeText(handle)
-      .then(() => onNotify(`已复制 ${handle}，在任意空间输入即可自动挂载并对话`))
-      .catch(() => onNotify(`剪贴板写入被拒绝，请手动输入 ${handle}`));
+    void copyText(handle).then((ok) =>
+      onNotify(
+        ok
+          ? `已复制 ${handle}，在任意空间输入即可自动挂载并对话`
+          : `当前环境无法写入剪贴板，请手动输入 ${handle}`,
+      ),
+    );
   };
 
   return (
@@ -253,7 +253,7 @@ export function BotStudioWorkspace({
                         isExpanded ? "bg-hover-2 font-medium text-ink" : "text-ink-3 hover:bg-hover hover:text-ink",
                       )}
                     >
-                      <span>边界与切片</span>
+                      <span>权限与空间</span>
                       {isExpanded ? <CaretDown size={12} /> : <CaretRight size={12} />}
                     </button>
                   </div>
@@ -318,7 +318,7 @@ export function BotStudioWorkspace({
                         <span>参与空间</span>
                         {bot.capPreset && (
                           <span className="font-mono text-micro tabular-nums">
-                            {bot.defaultHarness ?? "model"} · 单轮上限 ${bot.capPreset.maxSpendUsdPerTurn}
+                            {bot.defaultHarness === "model" || !bot.defaultHarness ? "默认协作者引擎" : bot.defaultHarness} · 单轮花费上限 ${bot.capPreset.maxSpendUsdPerTurn}
                           </span>
                         )}
                       </div>

@@ -30,6 +30,7 @@ export function SpaceNoteView({
 
   return (
     <DynamicNoteEditor
+      key={note.id}
       spaceId={note.spaceId}
       spaceName={spaceName}
       note={note}
@@ -37,7 +38,6 @@ export function SpaceNoteView({
         queryClient.setQueryData<SpaceSnapshotResponse>(queryKeys.spaceSnapshot(note.spaceId), (prev) =>
           prev ? { ...prev, notes: prev.notes.map((n) => (n.id === updated.id ? updated : n)) } : prev,
         );
-        void queryClient.invalidateQueries({ queryKey: queryKeys.spaceSnapshot(note.spaceId), refetchType: "all" });
       }}
       onDeleteNote={onDeleteNote}
       onBack={onBack}

@@ -1,9 +1,12 @@
 import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "@/ui/icons";
+import type { WorkspaceBootstrapResponse, WorkspaceSpaceCounts } from "@/api/silanClient";
 import type { DaemonEffectSummary, DaemonSpaceBot } from "@/api/silanTypes";
 import { PromptBar } from "@/components/PromptBar";
 import { TuckedTray } from "@/components/TuckedTray";
 import { formatRelativeTime } from "@/hooks/daemonMappers";
+import { queryKeys } from "@/lib/queryKeys";
 import { SilanLogo } from "@/ui/SilanLogo";
 import {
   MAIN_BRAIN_PERSONA,
@@ -53,10 +56,20 @@ export type SpaceHomeViewProps = {
  */
 export function SpaceHomeView(p: SpaceHomeViewProps) {
   const [preferThreadsHero, setPreferThreadsHero] = useState(false);
-  const openCommitCount = p.commitments.filter((c) => !c.done).length;
+  const queryClient = useQueryClient();
+  const bootstrap = queryClient.getQueryData<WorkspaceBootstrapResponse>(queryKeys.workspaceBootstrap);
+  const spaceCounts: WorkspaceSpaceCounts | undefined =
+    (p.space as SpaceItem & { counts?: WorkspaceSpaceCounts }).counts ??
+    bootstrap?.spaces.find((s) => s.id === p.space.id)?.counts;
+
+  const loadedOpenCommits = p.commitments.filter((c) => !c.done).length;
+  const noteCount = Math.max(p.notes.length, spaceCounts?.notes ?? 0);
+  const threadCount = Math.max(p.threads.length, spaceCounts?.conversations ?? 0);
+  const botCount = Math.max(p.spaceBots.length, spaceCounts?.bots ?? 0);
+  const openCommitCount = Math.max(loadedOpenCommits, spaceCounts?.openCommitments ?? 0);
   const hasFolder = p.space.mountedFolders.length > 0;
   const isMinimal =
-    p.threads.length === 0 && p.notes.length === 0 && !hasFolder && p.spaceBots.length === 0 && openCommitCount === 0;
+    threadCount === 0 && noteCount === 0 && !hasFolder && botCount === 0 && openCommitCount === 0;
 
   const noteLeadsByDefault = p.notes.length > 0 && (!hasFolder || p.threads.length === 0) && !isMinimal;
   const showNotesHero = noteLeadsByDefault && !(preferThreadsHero && p.threads.length > 0);
@@ -65,20 +78,20 @@ export function SpaceHomeView(p: SpaceHomeViewProps) {
   const whisperItems = useMemo(() => {
     const out: { id: string; label: string; mono?: boolean; onClick: () => void }[] = [];
     if (hasFolder) out.push({ id: "folder", label: shortFolderPath(p.space.mountedFolders[0]), mono: true, onClick: () => p.onOpenWorkbenchTab("files") });
-    if (p.notes.length > 0) {
+    if (noteCount > 0) {
       out.push({
         id: "notes",
-        label: `${p.notes.length} 篇动态笔记`,
+        label: `${noteCount} 篇动态笔记`,
         onClick: () => (preferThreadsHero ? setPreferThreadsHero(false) : p.onOpenWorkbenchTab("notes")),
       });
     }
-    if (showNotesHero && p.threads.length > 0) {
-      out.push({ id: "threads", label: `${p.threads.length} 条对话`, onClick: () => setPreferThreadsHero(true) });
+    if (showNotesHero && threadCount > 0) {
+      out.push({ id: "threads", label: `${threadCount} 条对话`, onClick: () => setPreferThreadsHero(true) });
     }
-    if (p.spaceBots.length > 0) out.push({ id: "agents", label: `${p.spaceBots.length} 位协作者`, onClick: () => p.onOpenWorkbenchTab("agents") });
+    if (botCount > 0) out.push({ id: "agents", label: `${botCount} 位协作者`, onClick: () => p.onOpenWorkbenchTab("agents") });
     if (openCommitCount > 0) out.push({ id: "commitments", label: `${openCommitCount} 项承诺`, onClick: () => p.onOpenWorkbenchTab("commitments") });
     return out;
-  }, [hasFolder, p.space.mountedFolders, p.notes.length, showNotesHero, p.threads.length, p.spaceBots.length, openCommitCount, preferThreadsHero, p.onOpenWorkbenchTab]);
+  }, [hasFolder, p.space.mountedFolders, noteCount, showNotesHero, threadCount, botCount, openCommitCount, preferThreadsHero, p.onOpenWorkbenchTab]);
 
   const leadNote = p.notes[0] ?? null;
   const restNotes = p.notes.slice(1);

@@ -5,26 +5,27 @@ import { ArrowDown, GearSix } from "@/ui/icons";
 import { StreamingMarkdown } from "@/components/stream/StreamingMarkdown";
 import { StreamingTurnRow } from "@/components/stream/StreamingTurnRow";
 import { TurnActions } from "@/components/stream/TurnChrome";
+import { LoadingState } from "@/ui/ai/LoadingState";
+import { ThinkingState } from "@/ui/ai/ThinkingState";
+import { ToolChips } from "@/ui/ai/ToolChips";
 import { Badge } from "@/ui/Badge";
 import { SilanLogo } from "@/ui/SilanLogo";
+import { useSilanReducedMotion } from "@/ui/SilanMotionProvider";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
-import { prefersReducedMotion } from "@/hooks/storeDefaults";
 import type { ConversationTurn, Persona, TurnSaveMeta } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
 export type { ConversationTurn, TurnSaveMeta };
 
+function emptyReplyHint(stopReason?: string): string {
+  if (stopReason === "toolUse") return "（模型请求了工具调用，未附带额外正文）";
+  if (stopReason && stopReason !== "stop" && stopReason !== "end_turn") return `（停止原因：${stopReason}）`;
+  return "";
+}
+
 const CommittedTurnRow = memo(function CommittedTurnRow({
-  turn,
-  showSpeaker,
-  animate,
-  onSaveToNote,
-  onRecordRuling,
-  onRecordMemory,
-  onInspectCitations,
-  onOpenSettings,
-  onMenuOpenChange,
-  onNotify,
+  turn, showSpeaker, animate, onSaveToNote, onRecordRuling, onRecordMemory,
+  onInspectCitations, onOpenSettings, onMenuOpenChange, onNotify,
 }: {
   turn: ConversationTurn;
   showSpeaker: boolean;
@@ -38,6 +39,7 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
   onNotify?: (msg: string) => void;
 }) {
   const handleMenuChange = useCallback((open: boolean) => onMenuOpenChange(turn.id, open), [onMenuOpenChange, turn.id]);
+  const handleSelectCitation = useCallback(() => onInspectCitations(turn.id), [onInspectCitations, turn.id]);
 
   if (turn.role === "user") {
     return (
@@ -61,10 +63,11 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
   }
 
   const isLocalOnly = turn.content.kind === "local-context";
-  const quoteSeed =
-    turn.content.kind === "answer"
-      ? turn.content.text
-      : turn.citations.map((c) => `${c.title}：${c.evidenceQuote}`).join("；");
+  const answerText = turn.content.kind === "answer" ? turn.content.text : "";
+  const hasAnswerText = answerText.trim().length > 0;
+  const quoteSeed = hasAnswerText
+    ? answerText
+    : turn.citations.map((c) => `${c.title}：${c.evidenceQuote}`).join("；");
 
   return (
     <div className={cn(animate && "anim-fade-up", "flex flex-col", turn.isRole && "border-l-2 border-line-strong pl-4")}>
@@ -75,6 +78,12 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
           {turn.autoAttachedBot && <Badge tone="accent">已自动挂载</Badge>}
         </div>
       )}
+
+      {turn.thinking && (
+        <ThinkingState thinking={turn.thinking} isStreaming={false} hasAnswerText={hasAnswerText} />
+      )}
+
+      {turn.toolCalls && turn.toolCalls.length > 0 && <ToolChips toolCalls={turn.toolCalls} />}
 
       {isLocalOnly && turn.content.kind === "local-context" ? (
         <div className="mat-card rounded-card p-4">
@@ -94,7 +103,7 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => onInspectCitations(turn.id)}
+                  onClick={handleSelectCitation}
                   className="inline-flex max-w-full items-center gap-1 rounded-badge bg-page px-2 py-1 text-meta text-ink-2 shadow-hairline transition-colors hover:bg-hover hover:text-ink"
                 >
                   <span className="size-1.5 shrink-0 rounded-full bg-accent" />
@@ -107,7 +116,7 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
             {turn.citations.length > 0 && (
               <button
                 type="button"
-                onClick={() => onInspectCitations(turn.id)}
+                onClick={handleSelectCitation}
                 className="inline-flex h-7 items-center gap-1 rounded-control px-2 text-meta font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
               >
                 <SilanUiIcon name="citation" size={13} />
@@ -124,11 +133,12 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
             </button>
           </div>
         </div>
+      ) : hasAnswerText ? (
+        <StreamingMarkdown content={answerText} onSelectCitation={handleSelectCitation} />
       ) : (
-        <StreamingMarkdown
-          content={turn.content.kind === "answer" ? turn.content.text : ""}
-          onSelectCitation={() => onInspectCitations(turn.id)}
-        />
+        <div className="rounded-row border border-line-soft bg-canvas px-3 py-2 text-meta text-ink-3">
+          本轮未返回正文回复{emptyReplyHint(turn.stopReason)}
+        </div>
       )}
 
       {!isLocalOnly && (
@@ -148,19 +158,12 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
 });
 
 export function ConversationStream({
-  turns,
-  inFlight,
-  threadId = null,
-  scrollContainerRef,
-  onSaveToNote,
-  onRecordRuling,
-  onRecordMemory,
-  onInspectCitations,
-  onOpenSettings,
-  onNotify,
+  turns, inFlight, loadingThread = false, threadId = null, scrollContainerRef,
+  onSaveToNote, onRecordRuling, onRecordMemory, onInspectCitations, onOpenSettings, onNotify,
 }: {
   turns: ConversationTurn[];
   inFlight: { prompt: string; speaker: Persona; spaceId: string | null; startedAtMs: number } | null;
+  loadingThread?: boolean;
   threadId?: string | null;
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
   onSaveToNote: (turn: Extract<ConversationTurn, { role: "agent" }>) => Promise<boolean>;
@@ -170,9 +173,10 @@ export function ConversationStream({
   onOpenSettings: () => void;
   onNotify?: (msg: string) => void;
 }) {
+  const reducedMotion = useSilanReducedMotion();
   const { scrollRef, contentRef, isAtBottom, scrollToBottom } = useStickToBottom({
-    initial: prefersReducedMotion() ? "instant" : "smooth",
-    resize: prefersReducedMotion() ? "instant" : "smooth",
+    initial: reducedMotion ? "instant" : "smooth",
+    resize: "instant",
   });
   const scrollElRef = useRef<HTMLDivElement | null>(null);
   const isAtBottomRef = useRef(isAtBottom);
@@ -207,7 +211,6 @@ export function ConversationStream({
     return names.size > 1;
   }, [turns]);
 
-  // Virtualize ONLY committed historical turns; live StreamingTurnRow stays outside!
   const virtualizer = useVirtualizer({
     count: turns.length,
     getScrollElement: () => scrollElRef.current,
@@ -218,9 +221,9 @@ export function ConversationStream({
 
   useEffect(() => {
     if (isAtBottomRef.current && (turns.length > 0 || inFlight)) {
-      void scrollToBottom({ animation: prefersReducedMotion() ? "instant" : "smooth", preserveScrollPosition: true });
+      void scrollToBottom({ animation: reducedMotion ? "instant" : "smooth", preserveScrollPosition: true });
     }
-  }, [turns.length, inFlight, scrollToBottom]);
+  }, [turns.length, inFlight, reducedMotion, scrollToBottom]);
 
   const virtualItems = virtualizer.getVirtualItems();
 
@@ -228,6 +231,12 @@ export function ConversationStream({
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={attachScrollRef} className="min-h-0 flex-1 overflow-y-auto">
         <div ref={contentRef} className="mx-auto flex w-full max-w-[708px] flex-col gap-6 px-5 pt-3 pb-6 md:px-6">
+          {loadingThread && turns.length === 0 && !inFlight && (
+            <div className="flex justify-center py-8">
+              <LoadingState label="正在加载历史对话…" />
+            </div>
+          )}
+
           {turns.length > 0 && (
             <div style={{ height: `${virtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
               {virtualItems.map((vRow) => {
@@ -266,12 +275,7 @@ export function ConversationStream({
             </div>
           )}
 
-          {/* Live Streaming Row mounted strictly OUTSIDE virtualized historical turns */}
-          <StreamingTurnRow
-            threadId={threadId}
-            inFlight={inFlight}
-            onSelectCitation={handleLiveCitation}
-          />
+          <StreamingTurnRow threadId={threadId} inFlight={inFlight} onSelectCitation={handleLiveCitation} />
         </div>
       </div>
 
@@ -279,7 +283,7 @@ export function ConversationStream({
         <button
           type="button"
           aria-label="回到底部"
-          onClick={() => void scrollToBottom({ animation: prefersReducedMotion() ? "instant" : "smooth" })}
+          onClick={() => void scrollToBottom({ animation: reducedMotion ? "instant" : "smooth" })}
           className="mat-glass-chrome anim-pop-in absolute right-5 bottom-4 z-10 inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-meta font-medium text-ink transition-opacity hover:opacity-90"
         >
           <ArrowDown size={13} />

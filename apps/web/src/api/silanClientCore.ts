@@ -3,7 +3,7 @@
  * Split cleanly from `silanClient.ts` to keep every client module well below 600 LOC.
  */
 
-import { SilanHttpBase, type DaemonSseEvent } from "./silanTransport.ts";
+import { SilanApiError, SilanHttpBase, type DaemonSseEvent } from "./silanTransport.ts";
 import {
   fetchSpaceSnapshot,
   fetchWorkspaceBootstrap,
@@ -35,6 +35,8 @@ import type {
 } from "./silanTypes.ts";
 
 export class SilanCoreClient extends SilanHttpBase {
+  private quickSummonStreamSupported: boolean | null = null;
+
   health() {
     return this.request<DaemonHealth>("GET", "/health");
   }
@@ -179,8 +181,47 @@ export class SilanCoreClient extends SilanHttpBase {
     spaceId?: string;
     title?: string;
     locale?: "zh" | "en";
+    thinkingEffort?: string;
   }) {
     return this.request<QuickSummonResponse>("POST", "/api/quick-summon", payload);
+  }
+
+  /**
+   * Streams `/api/quick-summon` with `stream: true` when supported by daemon Wave E0-S2.
+   * On legacy daemons whose `.strict()` schema rejects `stream` with HTTP 400, caches
+   * `quickSummonStreamSupported = false` for this client session and retries plain JSON transparently.
+   */
+  async quickSummonStream(
+    payload: {
+      mode: "rewrite" | "ask" | "clip_to_space";
+      text: string;
+      spaceId?: string;
+      title?: string;
+      locale?: "zh" | "en";
+      thinkingEffort?: string;
+    },
+    onEvent: (ev: DaemonSseEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (signal?.aborted) return;
+    if (this.quickSummonStreamSupported === false) {
+      const json = await this.quickSummon(payload);
+      if (!signal?.aborted) onEvent({ type: "done", data: json as unknown as Record<string, unknown> });
+      return;
+    }
+    try {
+      await this.streamSse("/api/quick-summon", { ...payload, stream: true }, onEvent, signal);
+      this.quickSummonStreamSupported = true;
+    } catch (err) {
+      if (signal?.aborted) return;
+      if (err instanceof SilanApiError && err.status === 400) {
+        this.quickSummonStreamSupported = false;
+        const json = await this.quickSummon(payload);
+        if (!signal?.aborted) onEvent({ type: "done", data: json as unknown as Record<string, unknown> });
+        return;
+      }
+      throw err;
+    }
   }
 
   archiveSpace(spaceId: string, reason?: string) {
@@ -267,7 +308,7 @@ export class SilanCoreClient extends SilanHttpBase {
 
   botDirectTurn(
     botId: string,
-    payload: { prompt: string; conversationId?: string; includeArchived?: boolean; locale?: "zh" | "en" },
+    payload: { prompt: string; conversationId?: string; includeArchived?: boolean; locale?: "zh" | "en"; thinkingEffort?: string },
   ) {
     return this.request<BotDirectTurnResponse>(
       "POST",
@@ -278,7 +319,7 @@ export class SilanCoreClient extends SilanHttpBase {
 
   streamBotDirectTurn(
     botId: string,
-    payload: { prompt: string; conversationId?: string; includeArchived?: boolean; locale?: "zh" | "en" },
+    payload: { prompt: string; conversationId?: string; includeArchived?: boolean; locale?: "zh" | "en"; thinkingEffort?: string },
     onEvent: (ev: DaemonSseEvent) => void,
     signal?: AbortSignal,
   ) {
@@ -419,6 +460,7 @@ export class SilanCoreClient extends SilanHttpBase {
     disclosedMemoryIds?: string[];
     disclosedCompartmentIds?: string[];
     locale?: "zh" | "en";
+    thinkingEffort?: string;
   }) {
     return this.request<RuntimeTurnResponse>("POST", "/api/runtime/turn", {
       ...payload,
@@ -439,6 +481,7 @@ export class SilanCoreClient extends SilanHttpBase {
       disclosedMemoryIds?: string[];
       disclosedCompartmentIds?: string[];
       locale?: "zh" | "en";
+      thinkingEffort?: string;
     },
     onEvent: (ev: DaemonSseEvent) => void,
     signal?: AbortSignal,

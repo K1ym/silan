@@ -1,30 +1,14 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ClipboardEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ArrowUp, CaretDown, Plus } from "@/ui/icons";
 import { AttachedChipRow } from "@/components/AttachedChipRow";
 import { ComposerChin } from "@/components/ComposerChin";
-import {
-  PersonaMenu,
-  PROMPT_TEMPLATES,
-  TokenPopover,
-  type RealMentionItem,
-} from "@/components/PromptMenus";
+import { PersonaMenu, PROMPT_TEMPLATES, TokenPopover, type RealMentionItem } from "@/components/PromptMenus";
 import { botRecordToPersona } from "@/hooks/storeDefaults";
-import { parseTokenAtCaret, redactAllSecrets } from "@/lib/promptHelpers";
+import { usePromptComposer } from "@/hooks/usePromptComposer";
+import { parseTokenAtCaret } from "@/lib/promptHelpers";
 import {
   MAIN_BRAIN_PERSONA,
-  type AttachedChip,
-  type BotRecord,
-  type Persona,
-  type SpaceItem,
-  type SpaceNote,
+  type AttachedChip, type BotRecord, type Persona, type SpaceItem, type SpaceNote,
 } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
@@ -32,27 +16,10 @@ export type { AttachedChip };
 
 type OverlayKind = "at" | "slash" | "persona" | "space" | null;
 
-const SUPPORTS_FIELD_SIZING =
-  typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content");
-
 export function PromptBar({
-  mode,
-  persona,
-  spaces,
-  activeSpaceId,
-  activeSpaceNotes,
-  bots,
-  busy = false,
-  focusTrigger,
-  dismissOverlaySignal,
-  draftRestore = null,
-  onClearDraftRestore,
-  onSelectPersona,
-  onSelectSpace,
-  onOpenDocuments,
-  onOverlayChange,
-  onNotify,
-  onSubmit,
+  mode, persona, spaces, activeSpaceId, activeSpaceNotes, bots, busy = false,
+  focusTrigger, dismissOverlaySignal, draftRestore = null, onClearDraftRestore,
+  onSelectPersona, onSelectSpace, onOpenDocuments, onOverlayChange, onNotify, onSubmit,
 }: {
   mode: "hero" | "docked";
   persona: Persona;
@@ -72,24 +39,24 @@ export function PromptBar({
   onNotify?: (message: string) => void;
   onSubmit: (payload: { text: string; chips: AttachedChip[] }) => Promise<boolean> | boolean | void;
 }) {
-  const [draft, setDraft] = useState("");
-  const [caret, setCaret] = useState(0);
-  const [chips, setChips] = useState<AttachedChip[]>([]);
   const [overlay, setOverlay] = useState<OverlayKind>(null);
   const [tokenDismissed, setTokenDismissed] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
-  const [secretHintCount, setSecretHintCount] = useState(0);
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const personaBtnRef = useRef<HTMLButtonElement>(null);
   const spaceBtnRef = useRef<HTMLButtonElement>(null);
 
+  const handleSubmitted = useCallback(() => { setOverlay(null); setTokenDismissed(false); }, []);
+  const resetDismissed = useCallback(() => setTokenDismissed(false), []);
+
+  const composer = usePromptComposer({
+    mode, busy, focusTrigger, draftRestore, onClearDraftRestore, onNotify, onSubmit, onSubmitted: handleSubmitted,
+  });
+
   const activeSpace = spaces.find((s) => s.id === activeSpaceId) ?? null;
   const activePersonas = useMemo<Persona[]>(() => {
-    const peerBots = bots
-      .filter((b) => !b.isMainBrain && b.lifecycleState !== "archived")
-      .map(botRecordToPersona);
+    const peerBots = bots.filter((b) => !b.isMainBrain && b.lifecycleState !== "archived").map(botRecordToPersona);
     return [MAIN_BRAIN_PERSONA, ...peerBots];
   }, [bots]);
 
@@ -97,321 +64,109 @@ export function PromptBar({
     const botItems: RealMentionItem[] = bots
       .filter((b) => !b.isMainBrain && b.lifecycleState !== "archived")
       .map((b) => ({
-        id: `bot-${b.id}`,
-        label: b.handle,
-        hint: `${b.name} · ${b.disclosureLabel}`,
-        group: "Bot",
-        insertText: `${b.handle} `,
-        persona: botRecordToPersona(b),
+        id: `bot-${b.id}`, label: b.handle, hint: `${b.name} · ${b.disclosureLabel}`,
+        group: "协作者", insertText: `${b.handle} `, persona: botRecordToPersona(b),
       }));
     const noteItems: RealMentionItem[] = activeSpaceNotes.map((n) => ({
-      id: `note-${n.id}`,
-      label: n.title,
-      hint: `v${n.revision} · ${n.wordCount}`,
-      group: "动态笔记",
-      noteId: n.id,
+      id: `note-${n.id}`, label: n.title, hint: `v${n.revision} · ${n.wordCount}`, group: "动态笔记", noteId: n.id,
     }));
     return [...botItems, ...noteItems];
   }, [bots, activeSpaceNotes]);
 
   const placement: "below" | "above" = mode === "hero" ? "below" : "above";
-  const token = overlay === null && !tokenDismissed ? parseTokenAtCaret(draft, caret) : null;
-  const tokenKind: "at" | "slash" | null =
-    overlay === "at" || overlay === "slash" ? overlay : token?.kind ?? null;
+  const token = overlay === null && !tokenDismissed ? parseTokenAtCaret(composer.draft, composer.caret) : null;
+  const tokenKind: "at" | "slash" | null = overlay === "at" || overlay === "slash" ? overlay : token?.kind ?? null;
   const tokenQuery = overlay === "at" || overlay === "slash" ? "" : token?.query ?? "";
 
-  const mentionRows =
-    tokenKind === "at"
-      ? mentionPool.filter(
-          (m) =>
-            !tokenQuery ||
-            m.label.toLowerCase().includes(tokenQuery.toLowerCase()) ||
-            m.hint.toLowerCase().includes(tokenQuery.toLowerCase()),
-        )
-      : [];
-  const slashRows =
-    tokenKind === "slash"
-      ? PROMPT_TEMPLATES.filter(
-          (c) =>
-            !tokenQuery ||
-            c.cmd.toLowerCase().includes(tokenQuery.toLowerCase()) ||
-            c.hint.toLowerCase().includes(tokenQuery.toLowerCase()),
-        )
-      : [];
+  const mentionRows = tokenKind === "at"
+    ? mentionPool.filter((m) => !tokenQuery || m.label.toLowerCase().includes(tokenQuery.toLowerCase()) || m.hint.toLowerCase().includes(tokenQuery.toLowerCase()))
+    : [];
+  const slashRows = tokenKind === "slash"
+    ? PROMPT_TEMPLATES.filter((c) => !tokenQuery || c.cmd.toLowerCase().includes(tokenQuery.toLowerCase()) || c.hint.toLowerCase().includes(tokenQuery.toLowerCase()))
+    : [];
   const tokenCount = tokenKind === "at" ? mentionRows.length : slashRows.length;
   const hasOverlay = overlay !== null || tokenKind !== null;
 
-  useEffect(() => {
-    onOverlayChange?.(hasOverlay);
-  }, [hasOverlay, onOverlayChange]);
+  useEffect(() => { onOverlayChange?.(hasOverlay); }, [hasOverlay, onOverlayChange]);
+  useEffect(() => { if (dismissOverlaySignal && dismissOverlaySignal > 0) { setOverlay(null); setTokenDismissed(true); } }, [dismissOverlaySignal]);
+  useEffect(() => { setActiveIdx(0); }, [tokenKind, tokenQuery]);
 
-  useEffect(() => {
-    if (dismissOverlaySignal && dismissOverlaySignal > 0) {
-      setOverlay(null);
-      setTokenDismissed(true);
-    }
-  }, [dismissOverlaySignal]);
-
-  useEffect(() => {
-    setActiveIdx(0);
-  }, [tokenKind, tokenQuery]);
-
-  useEffect(() => {
-    if (SUPPORTS_FIELD_SIZING) return;
-    const el = textareaRef.current;
-    if (!el) return;
-    let raf = 0;
-    const syncHeight = () => {
-      if (raf) window.cancelAnimationFrame(raf);
-      if (!el.value) {
-        el.style.height = "";
-        return;
-      }
-      raf = window.requestAnimationFrame(() => {
-        el.style.height = "auto";
-        el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
-      });
-    };
-    syncHeight();
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(syncHeight);
-      ro.observe(el);
-    }
-    return () => {
-      if (raf) window.cancelAnimationFrame(raf);
-      ro?.disconnect();
-    };
-  }, [draft, mode]);
-
-  useEffect(() => {
-    if (focusTrigger && focusTrigger > 0) textareaRef.current?.focus();
-  }, [focusTrigger]);
-
-  const dismissOverlay = useCallback(
-    (restoreTo?: "persona" | "space" | "textarea") => {
-      setOverlay(null);
-      if (token) setTokenDismissed(true);
-      if (restoreTo === "persona") personaBtnRef.current?.focus();
-      else if (restoreTo === "space") spaceBtnRef.current?.focus();
-      else if (restoreTo === "textarea") textareaRef.current?.focus();
-    },
-    [token],
-  );
+  const dismissOverlay = useCallback((restoreTo?: "persona" | "space" | "textarea") => {
+    setOverlay(null);
+    if (token) setTokenDismissed(true);
+    if (restoreTo === "persona") personaBtnRef.current?.focus();
+    else if (restoreTo === "space") spaceBtnRef.current?.focus();
+    else if (restoreTo === "textarea") composer.textareaRef.current?.focus();
+  }, [composer.textareaRef, token]);
 
   useEffect(() => {
     if (!hasOverlay) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        dismissOverlay();
-      }
-    };
+    const onPointerDown = (e: PointerEvent) => { if (rootRef.current && !rootRef.current.contains(e.target as Node)) dismissOverlay(); };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        dismissOverlay("textarea");
-      }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); dismissOverlay("textarea"); }
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown, true);
-    };
+    return () => { document.removeEventListener("pointerdown", onPointerDown); document.removeEventListener("keydown", onKeyDown, true); };
   }, [hasOverlay, dismissOverlay]);
 
   const spliceToken = (replacement: string) => {
     if (token) {
-      const next = `${draft.slice(0, token.start)}${replacement}${draft.slice(token.end)}`;
+      const next = `${composer.draft.slice(0, token.start)}${replacement}${composer.draft.slice(token.end)}`;
       const nextCaret = token.start + replacement.length;
-      setDraft(next);
-      setCaret(nextCaret);
-      requestAnimationFrame(() => {
-        textareaRef.current?.focus();
-        textareaRef.current?.setSelectionRange(nextCaret, nextCaret);
-      });
+      composer.setDraft(next);
+      composer.setCaret(nextCaret);
+      requestAnimationFrame(() => { composer.textareaRef.current?.focus(); composer.textareaRef.current?.setSelectionRange(nextCaret, nextCaret); });
     } else {
-      const next = replacement ? `${draft}${draft && !draft.endsWith(" ") ? " " : ""}${replacement}` : draft;
-      setDraft(next);
-      setCaret(next.length);
-      requestAnimationFrame(() => textareaRef.current?.focus());
+      const next = replacement ? `${composer.draft}${composer.draft && !composer.draft.endsWith(" ") ? " " : ""}${replacement}` : composer.draft;
+      composer.setDraft(next);
+      composer.setCaret(next.length);
+      requestAnimationFrame(() => composer.textareaRef.current?.focus());
     }
     setOverlay(null);
     setTokenDismissed(false);
   };
 
   const handlePickMention = (item: RealMentionItem) => {
-    if (item.insertText && activeSpaceId) {
-      spliceToken(item.insertText);
-      return;
-    }
-    if (item.persona) {
-      onSelectPersona(item.persona);
-      spliceToken("");
-      return;
-    }
-    setChips((cur) =>
-      cur.some((c) => c.id === item.id) ? cur : [...cur, { id: item.id, label: item.label, noteId: item.noteId }],
-    );
+    if (item.insertText && activeSpaceId) { spliceToken(item.insertText); return; }
+    if (item.persona) { onSelectPersona(item.persona); spliceToken(""); return; }
+    composer.setChips((cur) => (cur.some((c) => c.id === item.id) ? cur : [...cur, { id: item.id, label: item.label, noteId: item.noteId }]));
     spliceToken("");
-  };
-
-  const applySecretGuard = (nextText: string): { text: string; redacted: number } => {
-    const { cleaned, redactedCount } = redactAllSecrets(nextText);
-    if (redactedCount > 0) {
-      setSecretHintCount((c) => c + redactedCount);
-      setChips((cur) =>
-        cur.some((c) => c.secret)
-          ? cur
-          : [...cur, { id: "sec-placeholder", label: "凭据占位符 · 已拦截明文", secret: true }],
-      );
-      onNotify?.("已自动拦截明文凭据并替换为占位符");
-      return { text: cleaned, redacted: redactedCount };
-    }
-    return { text: nextText, redacted: 0 };
-  };
-
-  const lastRestoreNonceRef = useRef(0);
-  const restoredPendingEditRef = useRef(false);
-
-  const consumeDraftRestore = () => {
-    if (!restoredPendingEditRef.current) return;
-    restoredPendingEditRef.current = false;
-    onClearDraftRestore?.();
-  };
-
-  const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    const text = e.clipboardData.getData("text/plain");
-    const { cleaned, redactedCount } = redactAllSecrets(text);
-    if (redactedCount > 0) {
-      e.preventDefault();
-      consumeDraftRestore();
-      const el = e.currentTarget;
-      const start = el.selectionStart ?? draft.length;
-      const end = el.selectionEnd ?? draft.length;
-      const next = `${draft.slice(0, start)}${cleaned}${draft.slice(end)}`;
-      setDraft(next);
-      setCaret(start + cleaned.length);
-      setTokenDismissed(false);
-      setSecretHintCount((c) => c + redactedCount);
-      setChips((cur) =>
-        cur.some((c) => c.secret)
-          ? cur
-          : [...cur, { id: "sec-placeholder", label: "凭据占位符 · 已拦截明文", secret: true }],
-      );
-      onNotify?.("已于粘贴边界拦截明文凭据并替换为占位符");
-    }
-  };
-
-  const handleChange = (val: string, nextCaret: number) => {
-    consumeDraftRestore();
-    setTokenDismissed(false);
-    const { text, redacted } = applySecretGuard(val);
-    setDraft(text);
-    setCaret(redacted > 0 ? text.length : nextCaret);
-  };
-
-  useEffect(() => {
-    if (!draftRestore || draftRestore.nonce <= lastRestoreNonceRef.current) return;
-    lastRestoreNonceRef.current = draftRestore.nonce;
-    restoredPendingEditRef.current = true;
-    setDraft(draftRestore.text);
-    setCaret(draftRestore.text.length);
-    setChips(draftRestore.chips);
-  }, [draftRestore]);
-
-  const noteChips = chips.filter((c) => !c.secret);
-  const canSend = (draft.trim().length > 0 || noteChips.length > 0) && !busy;
-
-  const submitNow = async () => {
-    if (!canSend) return;
-    const { text: guardedText, redacted } = applySecretGuard(draft);
-    if (redacted > 0) {
-      setDraft(guardedText);
-      setCaret(guardedText.length);
-      return;
-    }
-    if (!guardedText.trim() && noteChips.length === 0) return;
-    const accepted = await onSubmit({ text: guardedText, chips });
-    if (accepted === false) return;
-    setDraft("");
-    setCaret(0);
-    setChips([]);
-    setSecretHintCount(0);
-    setOverlay(null);
-    setTokenDismissed(false);
   };
 
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (tokenKind) {
-      if (e.key === "ArrowDown" && tokenCount > 0) {
-        e.preventDefault();
-        setActiveIdx((i) => (i + 1) % tokenCount);
-        return;
-      }
-      if (e.key === "ArrowUp" && tokenCount > 0) {
-        e.preventDefault();
-        setActiveIdx((i) => (i - 1 + tokenCount) % tokenCount);
-        return;
-      }
+      if (e.key === "ArrowDown" && tokenCount > 0) { e.preventDefault(); setActiveIdx((i) => (i + 1) % tokenCount); return; }
+      if (e.key === "ArrowUp" && tokenCount > 0) { e.preventDefault(); setActiveIdx((i) => (i - 1 + tokenCount) % tokenCount); return; }
       if ((e.key === "Enter" || e.key === "Tab") && tokenCount > 0) {
         e.preventDefault();
         if (tokenKind === "at") handlePickMention(mentionRows[activeIdx]);
         else spliceToken(slashRows[activeIdx].insert);
         return;
       }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        dismissOverlay("textarea");
-        return;
-      }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); dismissOverlay("textarea"); return; }
     }
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      submitNow();
-    }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void composer.submitNow(); }
   };
 
   const compact = mode === "docked";
 
   return (
     <div ref={rootRef} className="relative w-full">
-      {/* Subtle 1.5px Liquid Glass Refraction Rim wrapping pure opaque solid composer core */}
       <div className="mat-glass-rim relative z-10 shadow-composer focus-within:shadow-composer-focus">
-        <div
-          className={cn(
-            "relative flex flex-col rounded-composer-inner bg-composer",
-            compact ? "px-3.5 pt-3 pb-2.5" : "px-4 pt-3.5 pb-2.5",
-          )}
-        >
-          <AttachedChipRow
-            chips={chips}
-            secretHintCount={secretHintCount}
-            onRemoveChip={(chip) => {
-              consumeDraftRestore();
-              setChips((cur) => cur.filter((x) => x.id !== chip.id));
-              if (chip.secret) setSecretHintCount(0);
-            }}
-          />
+        <div className={cn("relative flex flex-col rounded-composer-inner bg-composer", compact ? "px-3.5 pt-3 pb-2.5" : "px-4 pt-3.5 pb-2.5")}>
+          <AttachedChipRow chips={composer.chips} secretHintCount={composer.secretHintCount} onRemoveChip={composer.removeChip} />
 
           <textarea
-            ref={textareaRef}
+            ref={composer.textareaRef}
             rows={compact ? 1 : 2}
-            value={draft}
-            onPaste={handlePaste}
-            onChange={(e) => handleChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
-            onClick={(e) => {
-              const next = e.currentTarget.selectionStart ?? draft.length;
-              setCaret((cur) => (cur === next ? cur : next));
-            }}
-            onKeyUp={(e) => {
-              const next = e.currentTarget.selectionStart ?? draft.length;
-              setCaret((cur) => (cur === next ? cur : next));
-            }}
+            value={composer.draft}
+            onPaste={(e) => composer.handlePaste(e, resetDismissed)}
+            onChange={(e) => composer.handleChange(e.target.value, e.target.selectionStart ?? e.target.value.length, resetDismissed)}
+            onClick={(e) => { const next = e.currentTarget.selectionStart ?? composer.draft.length; composer.setCaret((cur) => (cur === next ? cur : next)); }}
+            onKeyUp={(e) => { const next = e.currentTarget.selectionStart ?? composer.draft.length; composer.setCaret((cur) => (cur === next ? cur : next)); }}
             onKeyDown={handleKeyDown}
             role="combobox"
             aria-expanded={tokenKind !== null}
@@ -422,8 +177,8 @@ export function PromptBar({
               persona.isRole
                 ? `直接向 ${persona.name} 提问…`
                 : activeSpace
-                  ? `在「${activeSpace.name}」里发问，输入 @ 召唤 Bot，/ 调用指令…`
-                  : "直接提问，或输入 @ 选择专属 Bot…"
+                  ? `在「${activeSpace.name}」里发问，输入 @ 召唤协作者，/ 调用指令…`
+                  : "直接提问，或输入 @ 选择专属协作者…"
             }
             aria-label="输入给 Silan 的消息"
             className={cn(
@@ -436,7 +191,7 @@ export function PromptBar({
             <div className="-ml-1.5 flex items-center gap-0.5">
               <button
                 type="button"
-                aria-label="引用 Bot 或动态笔记"
+                aria-label="引用协作者或动态笔记"
                 aria-expanded={overlay === "at"}
                 onClick={() => setOverlay((cur) => (cur === "at" ? null : "at"))}
                 className="flex size-7.5 items-center justify-center rounded-full text-ink-3 transition-colors hover:bg-hover hover:text-ink max-sm:size-9"
@@ -463,10 +218,7 @@ export function PromptBar({
                     placement={placement}
                     personas={activePersonas}
                     currentId={persona.id}
-                    onSelect={(p) => {
-                      onSelectPersona(p);
-                      dismissOverlay("persona");
-                    }}
+                    onSelect={(p) => { onSelectPersona(p); dismissOverlay("persona"); }}
                     onClose={() => dismissOverlay("persona")}
                   />
                 )}
@@ -476,11 +228,11 @@ export function PromptBar({
             <button
               type="button"
               aria-label="发送"
-              disabled={!canSend}
-              onClick={submitNow}
+              disabled={!composer.canSend}
+              onClick={() => void composer.submitNow()}
               className={cn(
                 "flex size-8 items-center justify-center rounded-full transition-[background-color,color,transform] duration-fast enabled:active:scale-[0.94] max-sm:size-9",
-                canSend ? "bg-ink text-surface shadow-send" : "bg-inset text-ink-3",
+                composer.canSend ? "bg-ink text-surface shadow-send" : "bg-inset text-ink-3",
               )}
             >
               <ArrowUp size={15} weight="bold" />
@@ -496,13 +248,12 @@ export function PromptBar({
               activeIdx={activeIdx}
               onHoverIdx={setActiveIdx}
               onPickMention={handlePickMention}
-              onPickSlash={(ins) => spliceToken(ins)}
+              onPickSlash={spliceToken}
             />
           )}
         </div>
       </div>
 
-      {/* Sculpted Lower Chin: Active Space + Real Notes/Folders Counter */}
       <ComposerChin
         compact={compact}
         placement={placement}
@@ -516,10 +267,7 @@ export function PromptBar({
         spaceBtnRef={spaceBtnRef}
         onSelectPersona={onSelectPersona}
         onToggleSpaceMenu={() => setOverlay((cur) => (cur === "space" ? null : "space"))}
-        onSelectSpace={(id) => {
-          onSelectSpace(id);
-          dismissOverlay("space");
-        }}
+        onSelectSpace={(id) => { onSelectSpace(id); dismissOverlay("space"); }}
         onCloseSpaceMenu={() => dismissOverlay("space")}
         onOpenDocuments={onOpenDocuments}
       />

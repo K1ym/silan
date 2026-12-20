@@ -1,11 +1,14 @@
-import { isValidElement, memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { isValidElement, memo, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Streamdown, defaultUrlTransform, type Components, type UrlTransform } from "streamdown";
 import { cjk } from "@streamdown/cjk";
 import { Check, Copy } from "@/ui/icons";
+import { useSilanReducedMotion } from "@/ui/SilanMotionProvider";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
 import { getCachedCodeHighlight, requestCodeHighlight } from "@/workers/shikiClient";
 import type { ShikiTokenLines } from "@/workers/shikiWorker";
 import { CITATION_SCHEME, transformCitationTokens } from "@/lib/citationTokens";
+import { copyText } from "@/lib/copyText";
+import { useDarkTheme } from "@/lib/themeObserver";
 import { cn } from "@/lib/cn";
 
 export { transformCitationTokens };
@@ -35,26 +38,27 @@ export function MemoryCitationChip({ citationId, label, onSelect }: { citationId
 }
 
 const ShikiCodeBlock = memo(function ShikiCodeBlock({ code, lang, streaming }: { code: string; lang: string; streaming: boolean }) {
-  const [dark, setDark] = useState(() => typeof document !== "undefined" && document.documentElement.classList.contains("dark"));
-  const [tokens, setTokens] = useState<ShikiTokenLines | null>(() => getCachedCodeHighlight(code, lang, dark));
+  const blockKey = useId();
+  const dark = useDarkTheme();
+  const [tokState, setTokState] = useState<{ code: string; res: ShikiTokenLines } | null>(() => {
+    const cached = getCachedCodeHighlight(code, lang, dark);
+    return cached ? { code, res: cached } : null;
+  });
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
-    const root = document.documentElement;
-    const sync = () => setDark(root.classList.contains("dark"));
-    sync();
-    const obs = new MutationObserver(sync);
-    obs.observe(root, { attributes: true, attributeFilter: ["class"] });
-    return () => obs.disconnect();
-  }, []);
-
-  useEffect(() => {
     let active = true;
-    setTokens(getCachedCodeHighlight(code, lang, dark));
-    void requestCodeHighlight(code, lang, dark, streaming).then((res) => { if (active) setTokens(res); });
+    const cached = getCachedCodeHighlight(code, lang, dark);
+    if (cached) { setTokState({ code, res: cached }); return; }
+    void requestCodeHighlight(code, lang, dark, streaming, blockKey).then((res) => {
+      if (active && res) setTokState({ code, res });
+    });
     return () => { active = false; };
-  }, [code, lang, dark, streaming]);
+  }, [code, lang, dark, streaming, blockKey]);
+
+  const canReuseTokens = Boolean(tokState && (code.startsWith(tokState.code) || streaming));
+  const tail = tokState && code.startsWith(tokState.code) && code.length > tokState.code.length ? code.slice(tokState.code.length) : "";
+  const tailLines = tail ? tail.split("\n") : [];
 
   return (
     <div className="silan-code-block">
@@ -64,7 +68,8 @@ const ShikiCodeBlock = memo(function ShikiCodeBlock({ code, lang, streaming }: {
           type="button"
           aria-label="复制内容"
           onClick={() => {
-            void navigator.clipboard?.writeText(code).then(() => {
+            void copyText(code).then((ok) => {
+              if (!ok) return;
               setCopied(true);
               window.setTimeout(() => setCopied(false), 1400);
             });
@@ -77,13 +82,17 @@ const ShikiCodeBlock = memo(function ShikiCodeBlock({ code, lang, streaming }: {
       </div>
       <pre className="silan-code-pre">
         <code>
-          {tokens
-            ? tokens.lines.map((line, li) => (
+          {canReuseTokens && tokState ? (
+            <>
+              {tokState.res.lines.map((line, li) => (
                 <span key={li} className="block">
-                  {line.length === 0 ? "\n" : line.map((t, ti) => <span key={ti} style={t.color ? { color: t.color } : undefined}>{t.content}</span>)}
+                  {line.length === 0 && !(li === tokState.res.lines.length - 1 && tailLines[0]) ? "\n" : line.map((t, ti) => <span key={ti} style={t.color ? { color: t.color } : undefined}>{t.content}</span>)}
+                  {li === tokState.res.lines.length - 1 && tailLines[0] ? tailLines[0] : null}
                 </span>
-              ))
-            : code}
+              ))}
+              {tailLines.slice(1).map((line, idx) => <span key={`t-${idx}`} className="block">{line || "\n"}</span>)}
+            </>
+          ) : code}
         </code>
       </pre>
     </div>
@@ -91,16 +100,11 @@ const ShikiCodeBlock = memo(function ShikiCodeBlock({ code, lang, streaming }: {
 });
 
 export const StreamingMarkdown = memo(function StreamingMarkdown({
-  content,
-  isStreaming = false,
-  className,
-  onSelectCitation,
+  content, isStreaming = false, className, onSelectCitation,
 }: {
-  content: string;
-  isStreaming?: boolean;
-  className?: string;
-  onSelectCitation?: (citationId: string) => void;
+  content: string; isStreaming?: boolean; className?: string; onSelectCitation?: (citationId: string) => void;
 }) {
+  const reducedMotion = useSilanReducedMotion();
   const prepared = useMemo(() => transformCitationTokens(content), [content]);
   const components = useMemo<Components>(
     () => ({
@@ -136,7 +140,7 @@ export const StreamingMarkdown = memo(function StreamingMarkdown({
 
   return (
     <div className={cn("silan-prose", className)}>
-      <Streamdown mode={isStreaming ? "streaming" : "static"} isAnimating={isStreaming} plugins={STREAMDOWN_PLUGINS} components={components} urlTransform={urlTransform} linkSafety={{ enabled: false }}>
+      <Streamdown mode={isStreaming ? "streaming" : "static"} isAnimating={isStreaming} animated={false} caret={!reducedMotion && isStreaming ? "block" : undefined} plugins={STREAMDOWN_PLUGINS} components={components} urlTransform={urlTransform} linkSafety={{ enabled: false }}>
         {prepared}
       </Streamdown>
     </div>
