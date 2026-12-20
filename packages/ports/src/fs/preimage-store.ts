@@ -245,6 +245,33 @@ export class EncryptedPreimageStore {
     }
   }
 
+  /**
+   * Atomically scrubs & re-encrypts a pre-image snapshot, recomputing `preHash = sha256Hex(scrubbed)`
+   * so `loadSnapshot` integrity verification remains 100% intact after post-send secret scrubbing (`F-08.03`).
+   */
+  scrubSnapshotContent(effectId: string, scrubText: (raw: string) => string): boolean {
+    const loaded = this.loadSnapshot(effectId);
+    let scrubbedBuf: Buffer | null = null;
+    try {
+      if (!loaded.payload.existed || loaded.content.byteLength === 0) return false;
+      const original = loaded.content.toString("utf8");
+      const scrubbed = scrubText(original);
+      if (scrubbed === original) return false;
+      scrubbedBuf = Buffer.from(scrubbed, "utf8");
+      const updated: PreimagePlaintextPayload = {
+        ...loaded.payload,
+        contentBase64: scrubbedBuf.toString("base64"),
+        preHash: sha256Hex(scrubbedBuf),
+      };
+      const envelope = this.encryptPayload(updated);
+      this.writeEnvelope(loaded.snapshotPath, envelope);
+      return true;
+    } finally {
+      if (scrubbedBuf) zeroBuffer(scrubbedBuf);
+      zeroBuffer(loaded.content);
+    }
+  }
+
   deleteSnapshot(effectId: string): void {
     const snapshotPath = this.getSnapshotPath(effectId);
     secureDeleteFile(snapshotPath);

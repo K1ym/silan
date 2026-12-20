@@ -1,10 +1,16 @@
 import path from "node:path";
 import type { Hono } from "hono";
 import { z } from "zod";
-import { IdSchema, VerifyHintSchema } from "../../../packages/contracts/src/index.ts";
+import { IdSchema, TrustCellEnvelopeSchema, VerifyHintSchema } from "../../../packages/contracts/src/index.ts";
 import { PlainFolderPort } from "../../../packages/ports/src/fs/index.ts";
 import { parseJsonBody, resolveAuthorizedSpaceId } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
+import {
+  computeSpaceMandateFingerprint,
+  evaluateFileWriteTrustGate,
+  recordFileUndoTrustOverturn,
+  resolveFileWriteTrustActor,
+} from "./routes-trust-cells.ts";
 import { capturePreChangeFile, recordFileMutationContractDrift } from "./workstream-contracts.ts";
 
 const WriteFileBodySchema = z
@@ -16,6 +22,10 @@ const WriteFileBodySchema = z
     requireApproval: z.boolean().default(false),
     declaredClass: z.enum(["reversible", "irreversible"]).optional(),
     confirm: z.boolean().default(false),
+    actorScope: z.string().trim().min(1).max(160).optional(),
+    botId: IdSchema.optional(),
+    trustEnvelope: TrustCellEnvelopeSchema.partial().optional(),
+    requiredConfirmations: z.number().int().min(3).max(20).optional(),
     sourceWorkstreamId: IdSchema.optional(),
     verifyHint: VerifyHintSchema.nullable().optional(),
   })
@@ -49,7 +59,10 @@ const UndoDispatchBodySchema = z
   })
   .strict();
 
-function mapFsErrorToStatus(message: string): { status: 400 | 403 | 404 | 409 | 503; error: string } {
+function mapFsErrorToStatus(message: string): { status: 400 | 403 | 404 | 409 | 410 | 503; error: string } {
+  if (message.includes("CompartmentShredded")) {
+    return { status: 410, error: message };
+  }
   if (
     message.includes("KekUnavailable") ||
     message.includes("LeaseExpired") ||
@@ -219,17 +232,104 @@ export function registerFileRoutes(
     try {
       const port = createPortForSpace(deps, space, { requireActiveKek: true });
       const preSnapshot = capturePreChangeFile(port, parsed.data.path);
-      const declaredClass = parsed.data.requireApproval
+      const requestedClass = parsed.data.requireApproval
         ? "irreversible"
         : (parsed.data.declaredClass ?? "reversible");
       const authorizedByHuman = auth.isHuman === true && parsed.data.confirm === true;
+      const shouldGateTrustCell = !auth.isHuman || Boolean(parsed.data.actorScope) || Boolean(parsed.data.botId);
+
+      let trustCellInfo: Record<string, unknown> | undefined;
+      let effectiveDeclaredClass: "reversible" | "irreversible" = requestedClass;
+      let autoExecutedCellId: string | null = null;
+      let gateRes: ReturnType<typeof evaluateFileWriteTrustGate> | null = null;
+      const contentBytes = Buffer.byteLength(parsed.data.content, "utf8");
+
+      if (shouldGateTrustCell) {
+        const actorRes = resolveFileWriteTrustActor({
+          deps,
+          auth,
+          spaceId: space.id,
+          actorScope: parsed.data.actorScope,
+          botId: parsed.data.botId,
+          trustEnvelope: parsed.data.trustEnvelope,
+          requiredConfirmations: parsed.data.requiredConfirmations,
+        });
+        if (!actorRes.ok) return c.json({ error: actorRes.error }, actorRes.status);
+        const canonicalTarget = port.resolveSafePath(parsed.data.path);
+        gateRes = evaluateFileWriteTrustGate({
+          deps,
+          space,
+          actorScope: actorRes.actorScope,
+          botId: actorRes.botId,
+          botCompartmentId: actorRes.botCompartmentId,
+          declaredClass: requestedClass,
+          canonicalTargetPath: canonicalTarget,
+          bytesChanged: contentBytes,
+          envelope: auth.isHuman ? parsed.data.trustEnvelope : undefined,
+          requiredConfirmations: auth.isHuman ? parsed.data.requiredConfirmations : undefined,
+        });
+        if (gateRes.decision === "AUTO_EXECUTE" && gateRes.cell) {
+          effectiveDeclaredClass = "reversible";
+          autoExecutedCellId = gateRes.cell.id;
+        } else if (!authorizedByHuman) {
+          // Force Ring-0 Prepared pause for human confirmation
+          effectiveDeclaredClass = "irreversible";
+        }
+        trustCellInfo = {
+          decision: gateRes.decision,
+          eligible: gateRes.eligible,
+          reason: gateRes.reason,
+          ...(gateRes.detail ? { detail: gateRes.detail } : {}),
+          cellId: gateRes.cell?.id ?? null,
+          state: gateRes.cell?.state ?? null,
+        };
+      }
+
       const res = port.writeFile(parsed.data.path, parsed.data.content, {
         effectId: parsed.data.effectId,
         createParents: parsed.data.createParents,
-        declaredClass,
+        declaredClass: effectiveDeclaredClass,
         authorizedByHuman,
       });
       const epoch = deps.kernel.getAuthorityEpoch();
+      if (gateRes && res.state === "Prepared" && gateRes.eligible && gateRes.reason !== "drift_revoked") {
+        deps.pendingTrustEffectMeta.set(res.effectId, gateRes.pendingMeta);
+      } else if (autoExecutedCellId && res.state === "Confirmed") {
+        const updatedCell = deps.trustCellStore.recordAutoExec(
+          autoExecutedCellId,
+          { bytesChanged: contentBytes, filesCount: 1, costUsd: 0, opsInWindow: 1 },
+          epoch,
+        );
+        trustCellInfo = { ...trustCellInfo, cellId: updatedCell.id, state: updatedCell.state, opsInWindow: updatedCell.opsInWindow };
+        deps.store.emitEvent({
+          type: "trust_cell.auto_executed",
+          spaceId: space.id,
+          entityId: updatedCell.id,
+          authorityEpoch: epoch,
+          payload: {
+            cellId: updatedCell.id,
+            effectId: res.effectId,
+            targetPath: res.targetPath,
+            bytesChanged: contentBytes,
+            freezeAction: `/api/trust-cells/${updatedCell.id}/freeze`,
+          },
+        });
+      } else if (gateRes && gateRes.eligible && authorizedByHuman && res.state === "Confirmed" && gateRes.reason !== "drift_revoked") {
+        const confirmedCell = deps.trustCellStore.recordHumanConfirm({
+          ...gateRes.pendingMeta,
+          effectClass: "reversible",
+          authorityEpoch: epoch,
+          mandateFingerprint: computeSpaceMandateFingerprint(deps.store, space.id),
+          metrics: { bytesChanged: contentBytes, filesCount: 1, costUsd: 0, opsInWindow: 1 },
+        });
+        trustCellInfo = {
+          ...trustCellInfo,
+          cellId: confirmedCell.id,
+          state: confirmedCell.state,
+          consecutiveConfirmations: confirmedCell.consecutiveConfirmations,
+          requiredConfirmations: confirmedCell.requiredConfirmations,
+        };
+      }
       deps.store.emitEvent({
         type: res.state === "Prepared" ? "effect.prepared" : "effect.dispatched",
         spaceId: space.id,
@@ -253,14 +353,14 @@ export function registerFileRoutes(
           writtenContent: {
             text: parsed.data.content,
             sha256: res.postHash,
-            sizeBytes: Buffer.byteLength(parsed.data.content, "utf8"),
+            sizeBytes: contentBytes,
           },
           originalExisted: res.originalExisted,
           sourceWorkstreamId: parsed.data.sourceWorkstreamId ?? null,
           verifyHint: parsed.data.verifyHint ?? null,
         });
       }
-      return c.json(res);
+      return c.json(trustCellInfo ? { ...res, trustCell: trustCellInfo } : res);
     } catch (err) {
       const mapped = mapFsErrorToStatus(err instanceof Error ? err.message : "WriteFileFailed");
       return c.json({ error: mapped.error }, mapped.status);
@@ -290,6 +390,24 @@ export function registerFileRoutes(
       const preSnapshot = capturePreChangeFile(port, preTarget);
       const res = port.dispatchPreparedWrite(parsed.data.effectId, parsed.data.content);
       const epoch = deps.kernel.getAuthorityEpoch();
+      const pendingMeta = deps.pendingTrustEffectMeta.get(parsed.data.effectId);
+      deps.pendingTrustEffectMeta.delete(parsed.data.effectId);
+      let trustCellInfo: Record<string, unknown> | undefined;
+      if (pendingMeta && res.state === "Confirmed") {
+        const confirmedCell = deps.trustCellStore.recordHumanConfirm({
+          ...pendingMeta,
+          effectClass: "reversible",
+          authorityEpoch: epoch,
+          mandateFingerprint: computeSpaceMandateFingerprint(deps.store, space.id),
+          metrics: { bytesChanged: pendingMeta.bytesChanged, filesCount: pendingMeta.filesCount, costUsd: 0, opsInWindow: 1 },
+        });
+        trustCellInfo = {
+          cellId: confirmedCell.id,
+          state: confirmedCell.state,
+          consecutiveConfirmations: confirmedCell.consecutiveConfirmations,
+          requiredConfirmations: confirmedCell.requiredConfirmations,
+        };
+      }
       deps.store.emitEvent({
         type: "effect.dispatched",
         spaceId: space.id,
@@ -315,7 +433,7 @@ export function registerFileRoutes(
           verifyHint: parsed.data.verifyHint ?? null,
         });
       }
-      return c.json(res);
+      return c.json(trustCellInfo ? { ...res, trustCell: trustCellInfo } : res);
     } catch (err) {
       const mapped = mapFsErrorToStatus(err instanceof Error ? err.message : "DispatchWriteFailed");
       return c.json({ error: mapped.error }, mapped.status);
@@ -361,7 +479,10 @@ export function registerFileRoutes(
           authorityEpoch: epoch,
           payload: { state: res.state, effectiveClass: res.effectiveClass, originalEffectId: res.effectId },
         });
+      } else if (res.status === "ConflictPreservedUserEdit") {
+        recordFileUndoTrustOverturn(deps, space.id, res.targetPath);
       } else if (res.status === "Undone") {
+        recordFileUndoTrustOverturn(deps, space.id, res.targetPath);
         deps.store.emitEvent({
           type: "effect.dispatched",
           spaceId: space.id,
@@ -418,7 +539,10 @@ export function registerFileRoutes(
         authorityEpoch: epoch,
         payload: { status: res.status, originalEffectId: parsed.data.effectId },
       });
-      if (res.status === "Undone") {
+      if (res.status === "ConflictPreservedUserEdit") {
+        recordFileUndoTrustOverturn(deps, space.id, res.targetPath);
+      } else if (res.status === "Undone") {
+        recordFileUndoTrustOverturn(deps, space.id, res.targetPath);
         recordFileMutationContractDrift({
           contractsStore: deps.store.contracts,
           spaceId: space.id,

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import AhoCorasick from "modern-ahocorasick";
 
 interface RedactionPattern {
   name: string;
@@ -138,6 +139,8 @@ function compilePatternsForSecret(name: string, value: string): RedactionPattern
 export class OutputRedactor {
   private readonly secrets = new Map<string, StoredRedactionEntry>();
   private compiled: RedactionPattern[] = [];
+  private literalAutomaton: AhoCorasick<{ name: string }> | null = null;
+  private regexPatterns: Array<{ name: string; regex: RegExp }> = [];
 
   register(name: string, value: string, id?: string): void {
     if (!name || value.length < MIN_SECRET_LENGTH) return;
@@ -175,6 +178,8 @@ export class OutputRedactor {
   clear(): void {
     this.secrets.clear();
     this.compiled = [];
+    this.literalAutomaton = null;
+    this.regexPatterns = [];
   }
 
   size(): number {
@@ -193,25 +198,62 @@ export class OutputRedactor {
     // Longest patterns first so full secrets match before shorter substrings or shifted sub-blocks.
     all.sort((a, b) => b.lengthHint - a.lengthHint);
     this.compiled = all;
+
+    const litInputs: Array<{ pattern: string; data: { name: string } }> = [];
+    const seenLit = new Set<string>();
+    const regexes: Array<{ name: string; regex: RegExp }> = [];
+    for (const p of all) {
+      if (p.literal !== undefined) {
+        if (!seenLit.has(p.literal)) {
+          seenLit.add(p.literal);
+          litInputs.push({ pattern: p.literal, data: { name: p.name } });
+        }
+      } else if (p.regex) {
+        regexes.push({ name: p.name, regex: p.regex });
+      }
+    }
+    this.literalAutomaton = litInputs.length > 0 ? new AhoCorasick<{ name: string }>(litInputs) : null;
+    this.regexPatterns = regexes;
   }
 
   redactText(text: string): string {
     if (!text || this.compiled.length === 0) return text;
-    let out = text;
-    for (const p of this.compiled) {
-      const token = `[REDACTED:${p.name}]`;
-      if (p.literal !== undefined) {
-        if (out.includes(p.literal)) {
-          out = out.split(p.literal).join(token);
-        }
-      } else if (p.regex) {
-        p.regex.lastIndex = 0;
-        if (p.regex.test(out)) {
-          p.regex.lastIndex = 0;
-          out = out.replace(p.regex, token);
-        }
+    const spans: Array<{ start: number; end: number; name: string }> = [];
+
+    if (this.literalAutomaton) {
+      for (const m of this.literalAutomaton.search(text, { strategy: "leftmost-longest" })) {
+        spans.push({ start: m.start, end: m.end, name: m.data?.name ?? "secret" });
       }
     }
+    for (const rp of this.regexPatterns) {
+      rp.regex.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = rp.regex.exec(text)) !== null) {
+        spans.push({ start: m.index, end: m.index + m[0].length, name: rp.name });
+      }
+    }
+    if (spans.length === 0) return text;
+
+    // Deterministic leftmost-longest non-overlapping span merge
+    spans.sort((a, b) => a.start - b.start || b.end - a.end);
+    const merged: Array<{ start: number; end: number; name: string }> = [];
+    for (const s of spans) {
+      const prev = merged[merged.length - 1];
+      if (prev && s.start < prev.end) {
+        if (s.end > prev.end) merged[merged.length - 1] = { ...prev, end: s.end };
+        continue;
+      }
+      merged.push(s);
+    }
+
+    let out = "";
+    let cursor = 0;
+    for (const s of merged) {
+      if (s.start > cursor) out += text.slice(cursor, s.start);
+      out += `[REDACTED:${s.name}]`;
+      cursor = s.end;
+    }
+    if (cursor < text.length) out += text.slice(cursor);
     return out;
   }
 

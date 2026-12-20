@@ -1,0 +1,291 @@
+export interface GitleaksRule {
+  readonly id: string;
+  readonly kind: string;
+  /** Lowercase keyword anchors indexed by Stage 1 Aho-Corasick pre-filter. */
+  readonly keywords: readonly string[];
+  /** Bounded ReDoS-safe regex evaluated strictly inside `[hitStart - 64, hitEnd + 320]`. */
+  readonly pattern: RegExp;
+  readonly confidence: "high" | "medium";
+  /** True ONLY for generic assignment/header rules that require Shannon entropy & placeholder filtering. */
+  readonly requiresEntropy?: boolean;
+  readonly preview: (match: string) => string;
+}
+
+function maskPrefix(match: string, keepLen: number): string {
+  return `${match.slice(0, Math.min(keepLen, match.length))}***`;
+}
+
+/**
+ * Curated zero-egress Gitleaks (MIT) keyword-anchored & bounded ReDoS-safe rule catalog (~40 rules).
+ */
+export const GITLEAKS_RULES: readonly GitleaksRule[] = [
+  {
+    id: "pem-private-key",
+    kind: "pem_private_key",
+    keywords: ["-----begin "],
+    pattern: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/g,
+    confidence: "high",
+    preview: (m) => m,
+  },
+  {
+    id: "github-pat-fine-grained",
+    kind: "github_pat_fine_grained",
+    keywords: ["github_pat_"],
+    pattern: /(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{20,255}(?![A-Za-z0-9_])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 11),
+  },
+  {
+    id: "github-pat-classic",
+    kind: "github_pat_classic",
+    keywords: ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"],
+    pattern: /(?<![A-Za-z0-9_])gh[pousr]_[A-Za-z0-9]{20,255}(?![A-Za-z0-9_])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 4),
+  },
+  {
+    id: "gitlab-pat",
+    kind: "gitlab_pat",
+    keywords: ["glpat-"],
+    pattern: /(?<![A-Za-z0-9_-])glpat-[A-Za-z0-9_-]{20,128}(?![A-Za-z0-9_-])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 6),
+  },
+  {
+    id: "gitlab-runner-token",
+    kind: "gitlab_runner_token",
+    keywords: ["glrt-"],
+    pattern: /(?<![A-Za-z0-9_-])glrt-[A-Za-z0-9_-]{20,128}(?![A-Za-z0-9_-])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 5),
+  },
+  {
+    id: "anthropic-api-key",
+    kind: "anthropic_api_key",
+    keywords: ["sk-ant-"],
+    pattern: /(?<![A-Za-z0-9_-])sk-ant-(?:api\d+-|admin\d+-)?[A-Za-z0-9_-]{20,255}(?![A-Za-z0-9_-])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 7),
+  },
+  {
+    id: "openai-proj-key",
+    kind: "openai_api_key",
+    keywords: ["sk-proj-", "sk-svcacct-", "sk-none-"],
+    pattern: /(?<![A-Za-z0-9_-])sk-(?:proj|svcacct|None)-[A-Za-z0-9_-]{20,255}(?![A-Za-z0-9_-])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 8),
+  },
+  {
+    id: "openai-legacy-key",
+    kind: "openai_api_key",
+    keywords: ["sk-"],
+    pattern: /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9]{32,255}(?![A-Za-z0-9_-])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 3),
+  },
+  {
+    id: "aws-access-key-id",
+    kind: "aws_access_key_id",
+    keywords: ["akia", "asia", "aida", "aroa"],
+    pattern: /(?<![A-Z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Z0-9])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 4),
+  },
+  {
+    id: "google-api-key",
+    kind: "google_api_key",
+    keywords: ["aiza"],
+    pattern: /(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 4),
+  },
+  {
+    id: "google-oauth-token",
+    kind: "google_oauth_token",
+    keywords: ["ya29."],
+    pattern: /(?<![A-Za-z0-9_.-])ya29\.[0-9A-Za-z_-]{20,255}(?![A-Za-z0-9_-])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 5),
+  },
+  {
+    id: "slack-token",
+    kind: "slack_token",
+    keywords: ["xoxb-", "xoxp-", "xoxa-", "xoxr-", "xoxs-"],
+    pattern: /(?<![A-Za-z0-9_-])xox[baprs]-[0-9A-Za-z-]{10,255}(?![A-Za-z0-9_-])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 5),
+  },
+  {
+    id: "slack-webhook",
+    kind: "slack_webhook",
+    keywords: ["hooks.slack.com/services/"],
+    pattern: /https:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]{8,16}\/B[A-Z0-9]{8,16}\/[A-Za-z0-9]{20,64}/g,
+    confidence: "high",
+    preview: () => "https://hooks.slack.com/services/***",
+  },
+  {
+    id: "stripe-live-key",
+    kind: "stripe_live_key",
+    keywords: ["sk_live_", "rk_live_"],
+    pattern: /(?<![A-Za-z0-9_-])(?:sk|rk)_live_[0-9A-Za-z]{20,255}(?![A-Za-z0-9_-])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 8),
+  },
+  {
+    id: "npm-access-token",
+    kind: "npm_access_token",
+    keywords: ["npm_"],
+    pattern: /(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{30,128}(?![A-Za-z0-9_])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 4),
+  },
+  {
+    id: "pypi-upload-token",
+    kind: "pypi_upload_token",
+    keywords: ["pypi-ag"],
+    pattern: /(?<![A-Za-z0-9_-])pypi-Ag[A-Za-z0-9_-]{32,255}(?![A-Za-z0-9_-])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 7),
+  },
+  {
+    id: "huggingface-token",
+    kind: "huggingface_token",
+    keywords: ["hf_"],
+    pattern: /(?<![A-Za-z0-9_])hf_[A-Za-z0-9]{28,128}(?![A-Za-z0-9_])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 3),
+  },
+  {
+    id: "sendgrid-api-key",
+    kind: "sendgrid_api_key",
+    keywords: ["sg."],
+    pattern: /(?<![A-Za-z0-9_.-])SG\.[A-Za-z0-9_-]{16,64}\.[A-Za-z0-9_-]{20,128}(?![A-Za-z0-9_-])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 3),
+  },
+  {
+    id: "twilio-api-key",
+    kind: "twilio_api_key",
+    keywords: ["sk"],
+    pattern: /(?<![A-Za-z0-9])SK[0-9a-fA-F]{32}(?![A-Za-z0-9])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 4),
+  },
+  {
+    id: "mailgun-api-key",
+    kind: "mailgun_api_key",
+    keywords: ["key-"],
+    pattern: /(?<![A-Za-z0-9_-])key-[0-9a-f]{32}(?![A-Za-z0-9_-])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 4),
+  },
+  {
+    id: "linear-api-key",
+    kind: "linear_api_key",
+    keywords: ["lin_api_"],
+    pattern: /(?<![A-Za-z0-9_])lin_api_[A-Za-z0-9]{32,128}(?![A-Za-z0-9_])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 8),
+  },
+  {
+    id: "shopify-access-token",
+    kind: "shopify_access_token",
+    keywords: ["shpat_", "shpca_", "shppa_", "shpss_"],
+    pattern: /(?<![A-Za-z0-9_])shp(?:at|ca|pa|ss)_[A-Fa-f0-9]{32,64}(?![A-Za-z0-9_])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 6),
+  },
+  {
+    id: "digitalocean-pat",
+    kind: "digitalocean_pat",
+    keywords: ["dop_v1_", "doo_v1_", "dor_v1_"],
+    pattern: /(?<![A-Za-z0-9_])do[por]_v1_[a-f0-9]{64}(?![A-Za-z0-9_])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 7),
+  },
+  {
+    id: "postman-api-key",
+    kind: "postman_api_key",
+    keywords: ["pmak-"],
+    pattern: /(?<![A-Za-z0-9_-])PMAK-[a-f0-9]{24}-[a-f0-9]{34}(?![A-Za-z0-9_-])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 5),
+  },
+  {
+    id: "age-secret-key",
+    kind: "age_secret_key",
+    keywords: ["age-secret-key-1"],
+    pattern: /(?<![A-Z0-9-])AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}(?![A-Z0-9])/g,
+    confidence: "high",
+    preview: () => "AGE-SECRET-KEY-1***",
+  },
+  {
+    id: "supabase-secret-key",
+    kind: "supabase_secret_key",
+    keywords: ["sbp_", "sb_secret_"],
+    pattern: /(?<![A-Za-z0-9_])(?:sbp_[a-f0-9]{40}|sb_secret_[A-Za-z0-9_-]{24,128})(?![A-Za-z0-9_])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 4),
+  },
+  {
+    id: "vercel-token",
+    kind: "vercel_token",
+    keywords: ["vcp_", "vck_"],
+    pattern: /(?<![A-Za-z0-9_])vc[pk]_[A-Za-z0-9]{24,128}(?![A-Za-z0-9_])/g,
+    confidence: "high",
+    preview: (m) => maskPrefix(m, 4),
+  },
+  {
+    id: "telegram-bot-token",
+    kind: "telegram_bot_token",
+    keywords: ["bot"],
+    pattern: /(?<![0-9])[0-9]{8,11}:AA[A-Za-z0-9_-]{33}(?![A-Za-z0-9_-])/g,
+    confidence: "high",
+    preview: () => "tg-bot:***",
+  },
+  {
+    id: "jwt-token",
+    kind: "jwt_token",
+    keywords: ["eyj"],
+    pattern: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,256}\.eyJ[A-Za-z0-9_-]{10,512}\.[A-Za-z0-9_-]{16,256}(?![A-Za-z0-9_-])/g,
+    confidence: "high",
+    preview: () => "eyJ***",
+  },
+  {
+    id: "credentialed-url",
+    kind: "credentialed_url",
+    keywords: ["://"],
+    pattern:
+      /\b(?:https?|ftp|postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|rediss|amqp|amqps|ssh):\/\/[^\/\s:@]{1,128}:[^\/\s@]{1,256}@[^\s\/]{1,256}/g,
+    confidence: "high",
+    preview: (m) => `${m.slice(0, m.indexOf("://") + 3)}***:***@***`,
+  },
+  {
+    id: "bearer-header-token",
+    kind: "bearer_token",
+    keywords: ["bearer ", "authorization"],
+    pattern: /\bBearer\s+([A-Za-z0-9._~+/=-]{20,256})\b/g,
+    confidence: "high",
+    requiresEntropy: true,
+    preview: () => "Bearer ***",
+  },
+  {
+    id: "generic-api-key-header",
+    kind: "generic_api_key",
+    keywords: ["x-api-key", "api_key", "apikey", "api-key"],
+    pattern: /(?:x-api-key|api[_-]?key)\s*[:=]\s*["']?([A-Za-z0-9_+/.~=-]{20,256})["']?/gi,
+    confidence: "high",
+    requiresEntropy: true,
+    preview: () => "api_key=***",
+  },
+  {
+    id: "generic-secret-assignment",
+    kind: "generic_secret",
+    keywords: ["client_secret", "secret_key", "refresh_token", "access_token", "auth_token", "password", "passwd", "secret", "token"],
+    pattern:
+      /\b(?:client_secret|secret_key|refresh_token|access_token|auth_token|password|passwd|secret|token)\s*[:=]\s*["']?([A-Za-z0-9_+/.~=-]{20,256})["']?/gi,
+    confidence: "high",
+    requiresEntropy: true,
+    preview: () => "secret=***",
+  },
+];

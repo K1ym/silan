@@ -3,6 +3,7 @@ import { CliUsageError, extractGlobalOptions, parseArgv } from "./argv.ts";
 import { DaemonApiError, DaemonClient, resolveAuthToken } from "./client.ts";
 import { handleBotCommand, handleWorkstreamCommand } from "./commands-bots.ts";
 import { handleCollabCommand } from "./collab.ts";
+import { handlePlanCommand, handleTrustCommand } from "./commands-plans-trust.ts";
 import { handleBrowserCommand, handleMcpCommand } from "./mcp-browser.ts";
 import { handleIsolateCommand } from "./commands-isolated.ts";
 import {
@@ -70,6 +71,8 @@ const HELP_TEXT = [
   "Commands:",
   "  bot list|create|show|archive|wake|attach|detach|members|chat  First-class Bots & 1v1 direct chat",
   "  collab start|status|list|resume|cancel                        External-grounded multi-agent collaboration (协作者协作)",
+  "  plan create|list|show|falsify|replan|reground                 Assumption-tree causal replanning DAG",
+  "  trust list|show|freeze|revoke|reset                           White-box capability cell trust amortization",
   "  mcp list|catalog|add|connect|disconnect|tools|invoke|dispatch|remove  Universal 1-Click MCP connectors",
   "  browser open|act|dispatch|close                               Zero-IPC managed browser with last-inch 2PC confirmation",
   "  isolate create|list|show|run|reveal|shred                     Kernel-backed clean-room isolated context runs",
@@ -150,7 +153,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
     });
 
     const cmd = parsed.positionals[0];
-    if (!cmd || cmd === "help" || (globalOpts.help && cmd !== "collab" && cmd !== "mcp" && cmd !== "browser")) {
+    if (!cmd || cmd === "help" || (globalOpts.help && cmd !== "collab" && cmd !== "mcp" && cmd !== "browser" && cmd !== "plan" && cmd !== "trust")) {
       const data = { help: HELP_TEXT };
       writeOut(globalOpts.json ? formatJson(data) : HELP_TEXT);
       return { exitCode: 0, stdout: stdoutBuf, stderr: stderrBuf, data };
@@ -198,6 +201,16 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
       case "browser": {
         const brwIdx = argv.indexOf("browser");
         out = await handleBrowserCommand(ctx, brwIdx >= 0 ? argv.slice(brwIdx + 1) : rest);
+        break;
+      }
+      case "plan": {
+        const planIdx = argv.indexOf("plan");
+        out = await handlePlanCommand(ctx, planIdx >= 0 ? argv.slice(planIdx + 1) : rest);
+        break;
+      }
+      case "trust": {
+        const trustIdx = argv.indexOf("trust");
+        out = await handleTrustCommand(ctx, trustIdx >= 0 ? argv.slice(trustIdx + 1) : rest);
         break;
       }
       case "isolate":

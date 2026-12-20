@@ -4,10 +4,14 @@ import { z } from "zod";
 import {
   IdSchema,
   RotateSecretInputSchema,
+  ScrubAccidentInputSchema,
   StoreSecretInputSchema,
 } from "../../../packages/contracts/src/index.ts";
 import { IncompletePurgeError } from "../../../packages/memory/src/index.ts";
 import { resumeAfterIsolatedHoldRelease } from "./isolated-cascade.ts";
+import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import { recordEffectCancelTrustOverturn } from "./routes-trust-cells.ts";
+import { executePostSendSecretScrub } from "./secret-scrub.ts";
 import { resumePendingShredsAfterHoldRelease } from "./shred-bot-records.ts";
 import {
   canAccessCompartment,
@@ -203,6 +207,53 @@ export function registerSecurityRoutes(
     return c.json(result);
   });
 
+  app.post("/api/secrets/scrub-accident", async (c) => {
+    const auth = c.get("auth");
+    if (!auth.isHuman) {
+      return c.json({ error: "SovereignGateDenied: post-send secret scrub requires human authority" }, 403);
+    }
+    const rateKey = `scrub:${auth.principal ?? "anon"}:${auth.spaceId ?? "*"}`;
+    if (!scanLimiter.allow(rateKey)) {
+      return c.json({ error: "RateLimitExceeded: too many secret scrub requests" }, 429);
+    }
+    const parsed = await parseJsonBody(c.req.raw, ScrubAccidentInputSchema);
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    const scope = resolveAuthorizedSpaceId(auth, parsed.data.spaceId);
+    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
+    const space = deps.store.getSpace(parsed.data.spaceId);
+    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    if (isSpaceCompartmentShredded(deps, space)) {
+      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+    }
+    try {
+      const result = executePostSendSecretScrub({
+        deps,
+        space,
+        literalText: parsed.data.literalText,
+        detectedKinds: parsed.data.detectedKinds,
+      });
+      deps.store.emitEvent({
+        type: "secret.accident_scrubbed",
+        spaceId: space.id,
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+        payload: {
+          fingerprintSha256: result.fingerprintSha256,
+          scrubbedCountByStore: result.scrubbedCountByStore,
+          detectedKinds: result.detectedKinds,
+        },
+      });
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith("InvalidScrubLiteral")) {
+        return c.json({ error: err.message }, 400);
+      }
+      if (isBusyPurgeError(err)) {
+        return c.json({ error: err instanceof Error ? err.message : "IncompletePurgeError" }, 503);
+      }
+      return c.json({ error: "ScrubAccidentFailed" }, 500);
+    }
+  });
+
   // --- Ring-0 Effects (query / authorize / cancel) ---
   app.get("/api/effects/:effectId", (c) => {
     if (!isUnrestrictedHuman(c.get("auth"))) {
@@ -241,6 +292,7 @@ export function registerSecurityRoutes(
     }
     const effectId = c.req.param("effectId");
     try {
+      recordEffectCancelTrustOverturn(deps, effectId);
       const res = deps.kernel.cancelEffect(effectId);
       deps.store.emitEvent({
         type: "effect.cancelled",

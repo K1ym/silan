@@ -646,7 +646,7 @@ console.log(JSON.stringify(report));
       },
     });
 
-    assert.equal(res.isolationMode, "bwrap-ro-unshare-net");
+    assert.equal(res.isolationMode, "bwrap-minroot-unshare-all");
     assert.equal(res.stdout.includes("EVIL_PRELOAD_RAN"), false);
     assert.equal(res.nodeModulesIntact, true);
     const parsed = JSON.parse(res.stdout.trim()) as {

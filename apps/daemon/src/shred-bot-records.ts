@@ -106,6 +106,24 @@ export function collectBotShredTargets(params: {
   }
   for (const s of supRows) extraEntitySet.add(s.id);
 
+  // D-B3: Collect Bot-owned plan_steps, plan_runs, and capability_cells IDs BEFORE cognition.sqlite purge
+  // so purgeDaemonCompartmentData erases all Bot-linked plan.* and trust_cell.* daemon_events.
+  if (cogDb.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'plan_steps'`).get()) {
+    const planStepRows = cogDb
+      .prepare(`SELECT id, plan_run_id FROM plan_steps WHERE bot_id = ? OR bot_compartment_id = ?`)
+      .all(params.botId, params.compartmentId) as Array<{ id: string; plan_run_id: string }>;
+    for (const ps of planStepRows) {
+      extraEntitySet.add(ps.id);
+      extraEntitySet.add(ps.plan_run_id);
+    }
+  }
+  if (cogDb.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'capability_cells'`).get()) {
+    const cellRows = cogDb
+      .prepare(`SELECT id FROM capability_cells WHERE bot_id = ? OR bot_compartment_id = ?`)
+      .all(params.botId, params.compartmentId) as Array<{ id: string }>;
+    for (const c of cellRows) extraEntitySet.add(c.id);
+  }
+
   const persistedPendingIds = params.store.getPendingShredCompartment(params.compartmentId)?.pendingRecordIds ?? [];
   const persistedSet = new Set<string>(persistedPendingIds);
   const candidateExternalIds = [...new Set<string>([...verifiedTruthCmpById.keys(), ...persistedPendingIds])];

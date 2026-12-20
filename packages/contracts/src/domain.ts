@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CompartmentIdSchema, IdSchema, NonNegativeEpochMsSchema, SpaceIdSchema } from "./common.ts";
+import { SpaceCapabilitiesSchema } from "./space-capabilities.ts";
 import { LifecycleStateSchema } from "./v04-bots.ts";
 
 export const SpaceStatusSchema = z.enum(["active", "paused", "completed", "dropped"]);
@@ -23,6 +24,7 @@ export const SpaceSchema = z
     compartmentId: CompartmentIdSchema,
     mountedFolders: z.array(MountedFolderPathSchema).max(32).default([]),
     isCodeSpace: z.boolean().default(false),
+    capabilities: SpaceCapabilitiesSchema.optional(),
     tags: z.array(z.string().trim().min(1).max(64)).max(32).default([]),
     lifecycleState: LifecycleStateSchema.default("active"),
     archivedAtMs: NonNegativeEpochMsSchema.nullable().default(null),
@@ -49,7 +51,8 @@ export const CreateSpaceInputSchema = z
     status: SpaceStatusSchema.default("active"),
     compartmentId: CompartmentIdSchema.optional(),
     mountedFolders: z.array(MountedFolderPathSchema).max(32).default([]),
-    isCodeSpace: z.boolean().default(false),
+    isCodeSpace: z.boolean().optional(),
+    capabilities: SpaceCapabilitiesSchema.optional(),
     tags: z.array(z.string().trim().min(1).max(64)).max(32).default([]),
   })
   .strict();
@@ -62,6 +65,7 @@ export const UpdateSpaceInputSchema = z
     status: SpaceStatusSchema.optional(),
     mountedFolders: z.array(MountedFolderPathSchema).max(32).optional(),
     isCodeSpace: z.boolean().optional(),
+    capabilities: SpaceCapabilitiesSchema.nullable().optional(),
     tags: z.array(z.string().trim().min(1).max(64)).max(32).optional(),
   })
   .strict();

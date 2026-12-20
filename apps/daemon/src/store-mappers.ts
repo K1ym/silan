@@ -8,15 +8,19 @@ import type {
   Mandate,
   RejectedOption,
   Space,
+  SpaceCapabilities,
   SpeakerAttribution,
   SpendBudgetConfig,
   SpendRecord,
+  UpdateSpaceInput,
 } from "../../../packages/contracts/src/index.ts";
 import {
   CommitmentSchema,
   DaemonEventSchema,
+  DEFAULT_LEGACY_CODE_WORKTREE,
   DeliberationSchema,
   MandateSchema,
+  SpaceCapabilitiesSchema,
   SpaceSchema,
   SpendBudgetConfigSchema,
   SpendRecordSchema,
@@ -30,6 +34,7 @@ export interface SpaceRow {
   compartment_id: string;
   mounted_folders_json: string;
   is_code_space: number;
+  capabilities_json?: string | null;
   tags_json: string;
   lifecycle_state?: Space["lifecycleState"];
   archived_at_ms?: number | null;
@@ -165,6 +170,7 @@ export function toUtcDay(ms: number): string {
 }
 
 export function mapSpaceRow(r: SpaceRow): Space {
+  const capabilities = r.capabilities_json ? safeParseJson<Space["capabilities"]>(r.capabilities_json, undefined) : undefined;
   return SpaceSchema.parse({
     id: r.id,
     name: r.name,
@@ -173,12 +179,63 @@ export function mapSpaceRow(r: SpaceRow): Space {
     compartmentId: r.compartment_id,
     mountedFolders: JSON.parse(r.mounted_folders_json) as string[],
     isCodeSpace: r.is_code_space === 1,
+    ...(capabilities !== undefined ? { capabilities } : {}),
     tags: JSON.parse(r.tags_json) as string[],
     lifecycleState: r.lifecycle_state ?? "active",
     archivedAtMs: r.archived_at_ms ?? null,
     createdAtMs: r.created_at_ms,
     updatedAtMs: r.updated_at_ms,
   });
+}
+
+/**
+ * Bidirectional normalization between `isCodeSpace` and `capabilities.worktreeIsolation` on `PATCH /api/spaces/:id` (`D1-B8`).
+ */
+export function resolveUpdatedSpaceCodeAndCapabilities(
+  existing: SpaceRow,
+  input: UpdateSpaceInput,
+): { isCodeSpace: number; capabilitiesJson: string | null } {
+  const existingCaps = existing.capabilities_json
+    ? safeParseJson<SpaceCapabilities | undefined>(existing.capabilities_json, undefined)
+    : undefined;
+
+  if (input.capabilities === undefined && input.isCodeSpace === undefined) {
+    return { isCodeSpace: existing.is_code_space, capabilitiesJson: existing.capabilities_json ?? null };
+  }
+
+  let nextCaps: SpaceCapabilities | null =
+    input.capabilities === undefined
+      ? (existingCaps ?? null)
+      : input.capabilities === null
+        ? null
+        : SpaceCapabilitiesSchema.parse(input.capabilities);
+
+  let nextIsCode: boolean;
+  if (input.isCodeSpace !== undefined) {
+    nextIsCode = input.isCodeSpace;
+    if (nextIsCode) {
+      if (!nextCaps) {
+        nextCaps = SpaceCapabilitiesSchema.parse({ worktreeIsolation: DEFAULT_LEGACY_CODE_WORKTREE });
+      } else if (!nextCaps.worktreeIsolation?.enabled) {
+        nextCaps = SpaceCapabilitiesSchema.parse({
+          ...nextCaps,
+          worktreeIsolation: { ...(nextCaps.worktreeIsolation ?? DEFAULT_LEGACY_CODE_WORKTREE), enabled: true },
+        });
+      }
+    } else if (nextCaps?.worktreeIsolation?.enabled) {
+      nextCaps = SpaceCapabilitiesSchema.parse({
+        ...nextCaps,
+        worktreeIsolation: { ...nextCaps.worktreeIsolation, enabled: false },
+      });
+    }
+  } else {
+    nextIsCode = Boolean(nextCaps?.worktreeIsolation?.enabled);
+  }
+
+  return {
+    isCodeSpace: nextIsCode ? 1 : 0,
+    capabilitiesJson: nextCaps ? JSON.stringify(nextCaps) : null,
+  };
 }
 
 export function mapMandateRow(r: MandateRow): Mandate {
@@ -307,6 +364,7 @@ export function initDaemonSchema(db: DatabaseSync, initialBudget?: Partial<Spend
       compartment_id TEXT NOT NULL UNIQUE,
       mounted_folders_json TEXT NOT NULL,
       is_code_space INTEGER NOT NULL DEFAULT 0,
+      capabilities_json TEXT,
       tags_json TEXT NOT NULL,
       lifecycle_state TEXT NOT NULL DEFAULT 'active',
       archived_at_ms INTEGER,
@@ -422,6 +480,11 @@ export function initDaemonSchema(db: DatabaseSync, initialBudget?: Partial<Spend
       updated_at_ms INTEGER NOT NULL
     );
   `);
+
+  const spaceCols = db.prepare(`PRAGMA table_info(spaces)`).all() as Array<{ name: string }>;
+  if (!spaceCols.some((col) => col.name === "capabilities_json")) {
+    db.exec(`ALTER TABLE spaces ADD COLUMN capabilities_json TEXT`);
+  }
 
   db.prepare(`INSERT OR IGNORE INTO daemon_meta(key, value) VALUES ('daily_limit_usd', ?)`).run(
     String(budget.dailyLimitUsd),

@@ -171,6 +171,15 @@ export const DAEMON_EVENT_TYPES = [
   "collaboration.completed",
   "collaboration.revoked",
   "collaboration.cancelled",
+  "plan.created",
+  "plan.step_verified",
+  "plan.assumption_falsified",
+  "plan.replanned",
+  "plan.paused_epoch_flip",
+  "plan.deliberation_flip_candidate",
+  "trust_cell.auto_executed",
+  "trust_cell.revoked",
+  "secret.accident_scrubbed",
 ] as const;
 
 export const DaemonEventTypeSchema = z.enum(DAEMON_EVENT_TYPES);

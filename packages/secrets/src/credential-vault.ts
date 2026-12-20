@@ -11,6 +11,13 @@ import {
   secureDeleteFile,
   zeroBuffer,
 } from "./fs-atomic.ts";
+import { acquireEnvLease, type AcquireEnvLeaseOptions, type RuntimeCredentialLease } from "./runtime-lease.ts";
+
+export type VaultInvalidationEvent =
+  | { kind: "revoke"; secretId: string; spaceId: string | null }
+  | { kind: "purge_space"; spaceId: string }
+  | { kind: "epoch_bump"; spaceId: string | null; authorityEpoch: number }
+  | { kind: "close" };
 
 export interface CredentialVaultOptions {
   dataDir?: string;
@@ -77,6 +84,7 @@ export class CredentialVault {
   private readonly externalResolver?: (externalRef: string) => Promise<string> | string;
   private readonly nowMs: () => number;
   private readonly onChange?: () => void;
+  private readonly invalidationListeners = new Set<(ev: VaultInvalidationEvent) => void>();
   private closed = false;
 
   constructor(opts: CredentialVaultOptions) {
@@ -296,6 +304,7 @@ export class CredentialVault {
     }
 
     this.onChange?.();
+    for (const fn of this.invalidationListeners) fn({ kind: "revoke", secretId: id, spaceId: row.space_id });
     const updated = this.db.prepare(`SELECT * FROM credential_metadata WHERE id = ?`).get(id) as unknown as CredentialRow;
     return rowToMetadata(updated);
   }
@@ -319,6 +328,7 @@ export class CredentialVault {
       .run(now, id);
 
     this.onChange?.();
+    for (const fn of this.invalidationListeners) fn({ kind: "revoke", secretId: id, spaceId: row.space_id });
     const updated = this.db.prepare(`SELECT * FROM credential_metadata WHERE id = ?`).get(id) as unknown as CredentialRow;
     return rowToMetadata(updated);
   }
@@ -416,6 +426,7 @@ export class CredentialVault {
     if (this.dbPath) enforceDbFilePermissions(this.dbPath);
 
     this.onChange?.();
+    for (const fn of this.invalidationListeners) fn({ kind: "purge_space", spaceId });
     return { revokedCount, purgedMetadataRows, tamperedSecretFiles };
   }
 
@@ -559,8 +570,23 @@ export class CredentialVault {
     return entries;
   }
 
+  onInvalidation(listener: (ev: VaultInvalidationEvent) => void): () => void {
+    this.invalidationListeners.add(listener);
+    return () => { this.invalidationListeners.delete(listener); };
+  }
+
+  invalidateOnEpochBump(spaceId: string | null, authorityEpoch: number): void {
+    for (const fn of this.invalidationListeners) fn({ kind: "epoch_bump", spaceId, authorityEpoch });
+  }
+
+  acquireEnvLease(opts: AcquireEnvLeaseOptions): Promise<RuntimeCredentialLease> {
+    return acquireEnvLease(this, opts);
+  }
+
   close(): void {
     if (this.closed) return;
+    for (const fn of this.invalidationListeners) fn({ kind: "close" });
+    this.invalidationListeners.clear();
     if (this.ownsDb) this.db.close();
     this.closed = true;
   }

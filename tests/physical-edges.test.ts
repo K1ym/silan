@@ -405,7 +405,7 @@ req.end();
     );
 
     const sbx = runSandboxedScript({ workspaceDir: ws, scriptPath: adapterScript });
-    assert.equal(sbx.isolationMode, "bwrap-ro-unshare-net");
+    assert.equal(sbx.isolationMode, "bwrap-minroot-unshare-all");
     assert.equal(sbx.stdout.includes("DIRECT_NET_BLOCKED:"), true);
     assert.equal(sbx.stdout.includes("EXFIL_CONNECTED"), false);
     assert.equal(honeypotBytes, 0);
