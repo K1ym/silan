@@ -95,7 +95,12 @@ export function useSilanStoreActions(d: StoreActionsDeps) {
   );
 
   const createSpaceNote = useCallback(
-    async (spaceId: string, title = "未命名动态笔记", initialBody = "在此记录你的核心想法或结论。") =>
+    async (
+      spaceId: string,
+      title = "未命名动态笔记",
+      initialBody = "在此记录你的核心想法或结论。",
+      sourceRef?: string,
+    ) =>
       requireReady() ??
       runCreateSpaceNote(
         silanClient, spaceId, title, initialBody,
@@ -105,6 +110,7 @@ export function useSilanStoreActions(d: StoreActionsDeps) {
             [spaceId]: [mapped, ...(cur[spaceId] ?? []).filter((n) => n.id !== mapped.id)],
           })),
         () => refreshSlices(["notes"], [spaceId]),
+        sourceRef,
       ),
     [isReady, daemonError, setNotesBySpace, refreshSlices],
   );

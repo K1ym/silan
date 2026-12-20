@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   ArrowsClockwise,
@@ -12,7 +12,7 @@ import {
 } from "@/ui/icons";
 import { silanClient } from "@/api/silanClient";
 import type { DaemonDirEntry, SpaceFileReadResponse, SpaceMountEntry } from "@/api/silanTypes";
-import { CodeFilePreview, MarkdownPreview } from "@/components/workbench/MarkdownPreview";
+import { StreamingMarkdown } from "@/components/stream/StreamingMarkdown";
 import { NoteArtifactStage } from "@/components/workbench/NoteArtifactStage";
 import { redactAllSecrets } from "@/lib/promptHelpers";
 import { Input } from "@/ui/Input";
@@ -69,6 +69,7 @@ export function DocumentSurface({
   onUpdateNoteBlocks,
   onDeleteNote,
   onUpdateMountedFolders,
+  renderCodeFile,
   onNotify,
 }: {
   space: SpaceItem | null;
@@ -84,6 +85,7 @@ export function DocumentSurface({
   ) => Promise<ActionOutcome<{ revision: number }>>;
   onDeleteNote?: (spaceId: string, noteId: string) => Promise<ActionOutcome>;
   onUpdateMountedFolders: (spaceId: string, folders: string[]) => Promise<ActionOutcome>;
+  renderCodeFile?: (file: { content: string; fileName: string }) => ReactNode;
   onNotify: (msg: string) => void;
 }) {
   const derivedSubMode: DocSubMode =
@@ -317,20 +319,25 @@ export function DocumentSurface({
     );
   }
 
-  // Artifact Stage 2: Local File Preview (Markdown / Code)
+  // Artifact Stage 2: Local File Preview (Markdown / Lazy CodeMirror Inspector)
   if (isFileStage) {
     const isMarkdownFile = previewFile ? /\.(md|markdown)$/i.test(previewFile.path) : false;
+    const fileName = previewFile ? (previewFile.path.split("/").pop() ?? previewFile.path) : "";
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-page">
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className={cn("flex min-h-0 flex-1 flex-col", isMarkdownFile || fileLoading || !previewFile ? "overflow-y-auto" : "overflow-hidden")}>
           {fileLoading || !previewFile ? (
             <div className="px-6 py-12 text-center text-ui text-ink-3">
               {fileLoading ? "正在只读加载本地文件…" : "未读取到文件内容"}
             </div>
           ) : isMarkdownFile ? (
-            <MarkdownPreview content={previewFile.content} />
+            <div className="px-5 py-4">
+              <StreamingMarkdown content={previewFile.content} />
+            </div>
+          ) : renderCodeFile ? (
+            renderCodeFile({ content: previewFile.content, fileName })
           ) : (
-            <CodeFilePreview content={previewFile.content} />
+            <pre className="silan-code-pre flex-1 overflow-auto">{previewFile.content}</pre>
           )}
         </div>
 

@@ -133,6 +133,8 @@ export function mapDaemonNote(dn: DaemonNote): SpaceNote {
     updatedAt: formatRelativeTime(dn.updatedAtMs),
     wordCount: `${totalChars} 字`,
     blocks,
+    rawBlocks: dn.blocks,
+    tags: dn.tags,
   };
 }
 

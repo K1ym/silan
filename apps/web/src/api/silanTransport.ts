@@ -21,10 +21,12 @@ export { consumeSseStream, type DaemonSseEvent };
 export class SilanApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string, message: string) {
+  readonly details?: Record<string, unknown>;
+  constructor(status: number, code: string, message: string, details?: Record<string, unknown>) {
     super(message);
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -110,7 +112,7 @@ export class SilanHttpBase {
     if (res.status === 401 && normalizedPath !== "/api/auth/session" && data?.degraded !== true) {
       this.onUnauthorized?.();
     }
-    throw new SilanApiError(res.status, code, msg);
+    throw new SilanApiError(res.status, code, msg, data ? (data as Record<string, unknown>) : undefined);
   }
 
   async request<T>(method: string, path: string, body?: unknown): Promise<T> {

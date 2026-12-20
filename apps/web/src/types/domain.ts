@@ -2,6 +2,7 @@ import type {
   BotCapPreset,
   BotHarness,
   DaemonCommitmentStatus,
+  DaemonNoteBlock,
   DaemonNoteBlockKind,
   LifecycleState,
   MemoryScope,
@@ -88,6 +89,8 @@ export type SpaceNote = {
   updatedAt: string;
   wordCount: string;
   blocks: NoteBlock[];
+  rawBlocks?: DaemonNoteBlock[];
+  tags?: string[];
 };
 
 export type SpaceDeliberation = {

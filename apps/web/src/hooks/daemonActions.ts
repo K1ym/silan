@@ -89,6 +89,7 @@ export async function runCreateSpaceNote(
   initialBody: string,
   onOptimisticNote: (note: SpaceNote) => void,
   refresh: () => Promise<boolean>,
+  sourceRef?: string,
 ): Promise<ActionOutcome<SpaceNote>> {
   if (redactAllSecrets(`${title}\n${initialBody}`).redactedCount > 0) {
     return { ok: false, message: "检测到疑似明文凭据，已阻止创建动态笔记" };
@@ -96,7 +97,14 @@ export async function runCreateSpaceNote(
   try {
     const res = await client.createNote(spaceId, {
       title,
-      blocks: [{ kind: "paragraph", content: initialBody }],
+      blocks: [
+        {
+          kind: "paragraph",
+          headingLevel: null,
+          content: initialBody,
+          ...(sourceRef ? { sourceRef } : {}),
+        },
+      ],
     });
     const mapped = mapDaemonNote(res.note);
     onOptimisticNote(mapped);

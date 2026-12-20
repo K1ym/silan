@@ -390,8 +390,10 @@ test("B-5, B-6, B-7 & NB-1..5: LOC ratchets (wsQueryPatcher <= 100, daemonIncrem
   assert.match(spaceWsSrc, /from\s+["']react-resizable-panels["']/, "SpaceWorkspace must use react-resizable-panels v4");
   assert.doesNotMatch(spaceWsSrc, /transition-\[width\]/);
 
-  const mdSrc = fs.readFileSync(path.join(srcRoot, "components/workbench/MarkdownPreview.tsx"), "utf8");
-  assert.doesNotMatch(mdSrc, /行代码/, "MarkdownPreview must stay domain-neutral (NB-5)");
+  const mdSrc = fs.readFileSync(path.join(srcRoot, "components/stream/StreamingMarkdown.tsx"), "utf8");
+  assert.doesNotMatch(mdSrc, /行代码/, "StreamingMarkdown must stay domain-neutral (NB-5)");
+  const cmSrc = fs.readFileSync(path.join(srcRoot, "features/space/LazyCodeDiffSurface.tsx"), "utf8");
+  assert.doesNotMatch(cmSrc, /行代码/, "LazyCodeDiffSurface must stay domain-neutral (NB-5)");
 
   const cssSrc = fs.readFileSync(path.join(srcRoot, "styles/foundation.css"), "utf8");
   assert.doesNotMatch(cssSrc, /\.cv-mem-group\b/, "unused .cv-mem-group selector must be removed (NB-5)");

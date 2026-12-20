@@ -21,6 +21,7 @@ import {
 } from "@/hooks/storeDefaults";
 import { useSilanStore } from "@/hooks/useSilanStore";
 import { useWorkbenchState } from "@/hooks/useWorkbenchState";
+import { useStreamStore } from "@/stores/useStreamStore";
 import { useUiStore } from "@/stores/useUiStore";
 import { redactAllSecrets } from "@/lib/promptHelpers";
 import {
@@ -80,6 +81,7 @@ export function useSilanSession() {
   const [turns, setTurns] = useState<ConversationTurn[]>([]);
   const [localThreads, setLocalThreads] = useState<SessionThreadSummary[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [activeStreamKey, setActiveStreamKey] = useState<string | null>(null);
   const [inFlight, setInFlight] = useState<{
     prompt: string;
     speaker: Persona;
@@ -97,6 +99,8 @@ export function useSilanSession() {
     if (msg) sonnerToast(msg);
   }, []);
   const inFlightRef = useRef(false);
+  const activeStreamKeyRef = useRef<string | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
   const sessionGenRef = useRef(1);
   const dispatchGenRef = useRef(1);
   const conversationIdRef = useRef<string | undefined>(undefined);
@@ -139,22 +143,25 @@ export function useSilanSession() {
       ? "done"
       : "idle";
 
+  const clearActiveStream = useCallback(() => {
+    streamAbortRef.current?.abort(); streamAbortRef.current = null;
+    if (activeStreamKeyRef.current) { useStreamStore.getState().clearStream(activeStreamKeyRef.current); activeStreamKeyRef.current = null; }
+    setActiveStreamKey(null);
+  }, []);
+  useEffect(() => () => { clearActiveStream(); }, [clearActiveStream]);
+
   useEffect(() => {
     if (store.daemonState !== "unauthenticated") return;
-    sessionGenRef.current += 1;
-    inFlightRef.current = false;
-    conversationIdRef.current = undefined;
-    initialSpaceAppliedRef.current = false;
-    prevActiveSpaceIdsRef.current = new Set();
+    clearActiveStream();
+    sessionGenRef.current += 1; inFlightRef.current = false; conversationIdRef.current = undefined;
+    initialSpaceAppliedRef.current = false; prevActiveSpaceIdsRef.current = new Set();
     setInFlight(null); setTurns([]); setLocalThreads([]); setActiveSessionId(null);
     setActiveSpaceId(null); setThreadSpaceId(null); setDraftRestore(null);
     setPersonaState(MAIN_BRAIN_PERSONA); setActiveView("home");
     setNavSheetOpen(false); setCommandOpen(false); setSettingsModalOpen(false); setAllSpacesOpen(false); setHeroOverlayOpen(false);
     setKnowledgeJump(null); setRulingJump(null); setCommitJump(null);
-    wb.setWorkbenchTarget({ kind: "context" });
-    wb.setWorkbenchOpen(false);
-    setSessionKey((k) => k + 1);
-  }, [store.daemonState, wb.setWorkbenchOpen, wb.setWorkbenchTarget]);
+    wb.setWorkbenchTarget({ kind: "context" }); wb.setWorkbenchOpen(false); setSessionKey((k) => k + 1);
+  }, [clearActiveStream, store.daemonState, wb.setWorkbenchOpen, wb.setWorkbenchTarget]);
 
   useEffect(() => {
     if (store.daemonState !== "ready") return;
@@ -176,6 +183,7 @@ export function useSilanSession() {
     const shouldEvict = (id: string | null) =>
       Boolean(id && (!allIdSet.has(id) || (prevActive.has(id) && !activeIdSet.has(id))));
     if (shouldEvict(activeSpaceId) || shouldEvict(threadSpaceId)) {
+      clearActiveStream();
       const nextSpace = store.activeSpaces[0]?.id ?? null;
       sessionGenRef.current += 1;
       inFlightRef.current = false;
@@ -186,7 +194,7 @@ export function useSilanSession() {
       setSessionKey((k) => k + 1);
       if (activeView === "space") setActiveView("home");
     }
-  }, [activeSpaceId, threadSpaceId, activeView, store.spaces, store.activeSpaces, store.daemonState]);
+  }, [activeSpaceId, threadSpaceId, activeView, clearActiveStream, store.spaces, store.activeSpaces, store.daemonState]);
 
   useEffect(() => {
     if (
@@ -272,12 +280,13 @@ export function useSilanSession() {
     const startedAtMs = Date.now();
     const prevView = activeView;
     const prevSessionId = activeSessionId;
+    const streamKey = activeSessionId ?? `pending-${startedAtMs}`;
+    streamAbortRef.current?.abort();
+    const abortCtrl = new AbortController();
+    streamAbortRef.current = abortCtrl; activeStreamKeyRef.current = streamKey;
     const userTurn: ConversationTurn = {
-      id: `u-${startedAtMs}-${Math.random().toString(36).slice(2, 5)}`,
-      role: "user",
-      text: prepared.effectivePrompt,
-      chips: chips.length > 0 ? chips : undefined,
-      createdAtMs: startedAtMs,
+      id: `u-${startedAtMs}-${Math.random().toString(36).slice(2, 5)}`, role: "user",
+      text: prepared.effectivePrompt, chips: chips.length > 0 ? chips : undefined, createdAtMs: startedAtMs,
     };
 
     const wasFresh = isFreshHome;
@@ -292,6 +301,7 @@ export function useSilanSession() {
       }
       if (prevView !== "space" || !scopeId) setActiveView("home");
       setHeroOverlayOpen(false);
+      setActiveStreamKey(streamKey);
       setTurns((cur) => (cur.some((t) => t.id === userTurn.id) ? cur : [...cur, userTurn]));
       setInFlight({ prompt: prepared.effectivePrompt, speaker, spaceId: scopeId, startedAtMs });
     };
@@ -305,19 +315,17 @@ export function useSilanSession() {
     }
 
     const res = await dispatchLiveTurn({
-      prompt: safeText,
-      chips,
-      notesBySpace: store.notesBySpace,
-      spaces: store.spaces,
-      speaker,
-      spaceId: scopeId,
-      bots: store.bots,
-      conversationId: conversationIdRef.current,
+      prompt: safeText, chips, notesBySpace: store.notesBySpace, spaces: store.spaces, speaker,
+      spaceId: scopeId, bots: store.bots, conversationId: conversationIdRef.current, streamKey, signal: abortCtrl.signal,
     });
-    if (sessionGenRef.current !== myGen || dispatchGenRef.current !== myDispatch) return false;
-    inFlightRef.current = false;
-    dispatchGenRef.current += 1;
-    setInFlight(null);
+    if (sessionGenRef.current !== myGen || dispatchGenRef.current !== myDispatch) {
+      useStreamStore.getState().clearStream(streamKey);
+      return false;
+    }
+    if (streamAbortRef.current === abortCtrl) streamAbortRef.current = null;
+    if (activeStreamKeyRef.current === streamKey) activeStreamKeyRef.current = null;
+    inFlightRef.current = false; dispatchGenRef.current += 1;
+    useStreamStore.getState().clearStream(streamKey); setActiveStreamKey(null); setInFlight(null);
 
     if (!res.ok) {
       setTurns((cur) => cur.filter((t) => t.id !== userTurn.id));
@@ -384,6 +392,7 @@ export function useSilanSession() {
         ? targetSpace
         : null;
 
+      clearActiveStream();
       sessionGenRef.current += 1;
       inFlightRef.current = false;
       conversationIdRef.current = undefined;
@@ -392,22 +401,25 @@ export function useSilanSession() {
       setPersonaState(candidatePersona); setActiveSpaceId(resolvedSpace); setThreadSpaceId(resolvedSpace);
       setSessionKey((k) => k + 1);
     },
-    [activeSpaceId, store.isPersonaAllowedInSpace],
+    [activeSpaceId, clearActiveStream, store.isPersonaAllowedInSpace],
   );
 
   const navigateView = useCallback((view: ActiveAppView) => {
     if (view === "settings") { setNavSheetOpen(false); setSettingsModalOpen(true); return; }
+    clearActiveStream();
     sessionGenRef.current += 1; inFlightRef.current = false;
     setInFlight(null); setNavSheetOpen(false); setHeroOverlayOpen(false); setActiveView(view);
-  }, []);
+  }, [clearActiveStream]);
 
   const returnToSpaceHome = useCallback(() => {
+    clearActiveStream();
     sessionGenRef.current += 1; inFlightRef.current = false; conversationIdRef.current = undefined;
     setInFlight(null); setDraftRestore(null); setTurns([]); setActiveSessionId(null); setSessionKey((k) => k + 1);
-  }, []);
+  }, [clearActiveStream]);
 
   const handleOpenSpaceStudio = useCallback(
     (spaceId: string) => {
+      clearActiveStream();
       sessionGenRef.current += 1; inFlightRef.current = false; conversationIdRef.current = undefined;
       setInFlight(null); setDraftRestore(null); setTurns([]); setActiveSessionId(null);
       setNavSheetOpen(false); setHeroOverlayOpen(false);
@@ -418,11 +430,12 @@ export function useSilanSession() {
       }
       setActiveView("space");
     },
-    [effectiveSpaceId, store.ensureSpaceLoaded],
+    [clearActiveStream, effectiveSpaceId, store.ensureSpaceLoaded],
   );
 
   const handleSelectSessionThread = useCallback(
     async (thread: SessionThreadSummary) => {
+      clearActiveStream();
       const myGen = ++sessionGenRef.current;
       inFlightRef.current = false; conversationIdRef.current = thread.conversationId;
       setInFlight(null); setDraftRestore(null); setActiveSpaceId(thread.spaceId); setThreadSpaceId(thread.spaceId);
@@ -437,7 +450,7 @@ export function useSilanSession() {
         if (sessionGenRef.current === myGen) setToast(`加载历史对话失败：${err instanceof Error ? err.message : "未知错误"}`);
       }
     },
-    [store.bots, setToast],
+    [clearActiveStream, store.bots, setToast],
   );
 
   const handleDeleteSessionThread = useCallback(
@@ -460,6 +473,7 @@ export function useSilanSession() {
         setNavSheetOpen(false);
         return;
       }
+      clearActiveStream();
       sessionGenRef.current += 1;
       inFlightRef.current = false;
       setInFlight(null);
@@ -475,7 +489,7 @@ export function useSilanSession() {
       }
       setNavSheetOpen(false);
     },
-    [effectiveSpaceId, isFreshHome, persona.id, startFreshSession, store.isPersonaAllowedInSpace],
+    [clearActiveStream, effectiveSpaceId, isFreshHome, persona.id, startFreshSession, store.isPersonaAllowedInSpace],
   );
 
   const handleJumpEntity = useCallback(
@@ -518,7 +532,7 @@ export function useSilanSession() {
     if (!targetSpaceId) { setToast("该回复未绑定空间，无法直接存为空间动态笔记"); return false; }
     const draft = extractTurnNoteDraft(turn);
     if (!draft) { setToast("该回复暂无可沉淀的正文内容"); return false; }
-    const res = await store.createSpaceNote(targetSpaceId, draft.title, draft.bodyText);
+    const res = await store.createSpaceNote(targetSpaceId, draft.title, draft.bodyText, `turn:${turn.id}`);
     setToast(res.ok ? `已存入动态笔记《${res.data?.title ?? draft.title}》` : res.message);
     if (res.ok && res.data) wb.openWorkbench({ kind: "note", spaceId: targetSpaceId, noteId: res.data.id });
     return res.ok;
@@ -551,6 +565,7 @@ export function useSilanSession() {
     initial, store, desktopCollapsed, setDesktopCollapsed, navSheetOpen, setNavSheetOpen,
     persona, setPersona, activeSpaceId, effectiveSpaceId, activeSpace, activeView,
     knowledgeJump, rulingJump, commitJump, sessionKey, turns, sessionThreads, activeSessionId,
+    activeThreadId: activeStreamKey ?? activeSessionId,
     inFlight, isFreshHome, isBusy, flowerMotionState, ...wb,
     commandOpen, setCommandOpen, settingsModalOpen, setSettingsModalOpen,
     folderTab, setFolderTab, allSpacesOpen, setAllSpacesOpen, heroOverlayOpen, setHeroOverlayOpen,

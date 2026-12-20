@@ -1,5 +1,7 @@
-import { memo, useMemo } from "react";
+import { lazy, memo, Suspense, useCallback, useMemo } from "react";
 import { ArrowLeft, Check, GitBranch, Plus, Robot, X } from "@/ui/icons";
+
+const LazyCodeDiffSurface = lazy(() => import("./LazyCodeDiffSurface"));
 import type {
   DaemonEffectSummary, DaemonSpaceBot, DaemonWorkstream, ProviderProbeOverview, SpendSummaryResponse,
 } from "@/api/silanTypes";
@@ -104,6 +106,15 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
 
   const activeWorkstreams = p.workstreams.filter((w) => w.lifecycleState !== "archived");
 
+  const renderLazyCodeFile = useCallback(
+    (file: { content: string; fileName: string }) => (
+      <Suspense fallback={<div className="px-6 py-12 text-center text-ui text-ink-3">正在按需加载文件视图…</div>}>
+        <LazyCodeDiffSurface content={file.content} fileName={file.fileName} onNotify={p.onNotify} />
+      </Suspense>
+    ),
+    [p.onNotify],
+  );
+
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-canvas">
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line-soft px-3.5">
@@ -157,6 +168,7 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
           onUpdateNoteBlocks={p.onUpdateNoteBlocks}
           onDeleteNote={p.onDeleteNote}
           onUpdateMountedFolders={p.onUpdateMountedFolders}
+          renderCodeFile={renderLazyCodeFile}
           onNotify={p.onNotify}
         />
       )}
