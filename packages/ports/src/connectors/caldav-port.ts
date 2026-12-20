@@ -12,6 +12,7 @@ import {
 } from "tsdav";
 import type { CalendarDraftPayload } from "../../../contracts/src/index.ts";
 import { createSsrfSafeFetch, type NetDnsLookupFn } from "../net/ssrf-dispatcher.ts";
+import { assertStaticIcsSafe, assertStaticRruleTextSafe, expandCalDavObjectsIsolated } from "./caldav-rrule-worker.ts";
 import { ConnectorPortError } from "./oauth-pkce.ts";
 
 export const CALDAV_WRITE_PORT_ID = "caldav-write-port";
@@ -117,6 +118,8 @@ export interface CalDavSyncResult {
   syncTokenReset: boolean;
   events: ParsedCalendarOccurrence[];
   expandedInstanceCount: number;
+  skippedAdversarialUids: string[];
+  partialTimeout?: boolean;
 }
 
 export function buildCalDavAuthHeaders(auth: CalDavAuthHeaders): Record<string, string> {
@@ -144,10 +147,7 @@ export function parseAndExpandIcsOffline(
     remainingBatchBudget?: number;
   },
 ): ParsedCalendarOccurrence[] {
-  const unfolded = icsText.replace(/\r?\n[ \t]/g, "");
-  if (SECONDLY_FREQ_RX.test(unfolded)) {
-    throw new ConnectorPortError(400, "UnsupportedRecurrenceFrequency", "FREQ=SECONDLY is rejected");
-  }
+  assertStaticIcsSafe(icsText);
   const parsed = nodeIcal.sync.parseICS(icsText);
   const now = opts.nowMs ?? Date.now();
   const winStart = new Date(now - (opts.windowPastDays ?? 30) * DAY_MS);
@@ -178,10 +178,10 @@ export function parseAndExpandIcsOffline(
       if (ev.rrule.options?.freq === RRule.SECONDLY) {
         throw new ConnectorPortError(400, "UnsupportedRecurrenceFrequency", "RRULE FREQ=SECONDLY is rejected");
       }
-      const ruleText = ev.rrule.toString();
-      if (SECONDLY_FREQ_RX.test(ruleText.replace(/\r?\n[ \t]/g, ""))) {
-        throw new ConnectorPortError(400, "UnsupportedRecurrenceFrequency", "RRULE FREQ=SECONDLY is rejected");
-      }
+      const ruleText = ev.rrule
+        .toString()
+        .replace(/DTSTART;TZID=(?:Etc\/)?(?:UTC|GMT):(\d{8}T\d{6})\b/gi, "DTSTART:$1Z");
+      assertStaticRruleTextSafe(ruleText);
       const parsedRule = rrulestr(ruleText, { dtstart: startDate });
       assertBoundedRecurrenceRule(parsedRule, startDate, winStart);
       const dates = parsedRule.between(winStart, winEnd, true, (_d, count) => count < MAX_OCCURRENCES_PER_EVENT);
@@ -241,6 +241,10 @@ export async function syncCalDavCalendar(params: {
   nowMs?: number;
   windowPastDays?: number;
   windowFutureDays?: number;
+  signal?: AbortSignal;
+  eventTimeoutMs?: number;
+  totalDeadlineMs?: number;
+  maxRespawns?: number;
   policy: CalDavPolicy;
 }): Promise<CalDavSyncResult> {
   const ssrfFetch = createSsrfSafeFetch(params.policy);
@@ -317,28 +321,26 @@ export async function syncCalDavCalendar(params: {
     }
   }
 
-  const events: ParsedCalendarOccurrence[] = [];
-  for (const obj of objects) {
-    if (events.length >= MAX_BATCH_EXPANDED_INSTANCES) break;
-    if (typeof obj.data !== "string" || !obj.data.trim()) continue;
-    const expanded = parseAndExpandIcsOffline(obj.data, {
-      remoteUrl: obj.url,
-      remoteEtag: obj.etag ?? null,
-      nowMs: params.nowMs,
-      windowPastDays: params.windowPastDays,
-      windowFutureDays: params.windowFutureDays,
-      remainingBatchBudget: MAX_BATCH_EXPANDED_INSTANCES - events.length,
-    });
-    events.push(...expanded);
-  }
+  const isolated = await expandCalDavObjectsIsolated(objects, {
+    nowMs: params.nowMs,
+    windowPastDays: params.windowPastDays,
+    windowFutureDays: params.windowFutureDays,
+    eventTimeoutMs: params.eventTimeoutMs,
+    totalDeadlineMs: params.totalDeadlineMs,
+    maxRespawns: params.maxRespawns,
+    signal: params.signal,
+  });
 
+  // Never advance remote sync-token / CTag when total deadline or respawn cap cut expansion short!
   return {
     calendarUrl: params.calendarUrl,
-    syncToken: nextSyncToken,
-    ctag: nextCtag,
+    syncToken: isolated.partialTimeout ? (params.prevSyncToken ?? null) : nextSyncToken,
+    ctag: isolated.partialTimeout ? (params.prevCtag ?? null) : nextCtag,
     syncTokenReset,
-    events,
-    expandedInstanceCount: events.length,
+    events: isolated.events,
+    expandedInstanceCount: isolated.events.length,
+    skippedAdversarialUids: isolated.skippedAdversarialUids,
+    ...(isolated.partialTimeout ? { partialTimeout: true } : {}),
   };
 }
 

@@ -3,8 +3,9 @@ import fs from "node:fs";
 import readline from "node:readline";
 import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import {
-  assertOutboundPromptClean, buildWhitelistedEnv, createIsolatedExecHome, emitRedactedExecutorEvent,
-  killAndWaitChildBounded, killChildBounded, parseStructuredPayload, prepareIsolatedCwd, redactExecutorText, sha256Text,
+  assertOutboundPromptClean, buildWhitelistedEnv, createExecutorStreamRedactors, createIsolatedExecHome,
+  emitRedactedExecutorEvent, killAndWaitChildBounded, killChildBounded, parseStructuredPayload, prepareIsolatedCwd,
+  redactExecutorText, resolveStepApiKeyBuffer, sha256Text,
   type ExecutorCapabilities, type ExecutorPort, type ExecutorStepRequest, type ExecutorStepResult, type ExecutorToolTranscript,
 } from "./types.ts";
 
@@ -36,6 +37,7 @@ export function buildClaudeCliArgs(maxCostUsd: number, opts?: { modelId?: string
  * RAM-only API key lease zeroed immediately, isolated 0700 cwd, and OutputRedactor scrubbing.
  */
 export class ClaudeCliExecutorAdapter implements ExecutorPort {
+  readonly recordsSpendDirectly = false;
   readonly capabilities: ExecutorCapabilities = {
     harness: "claude", supportsStreaming: true, supportsResume: false,
     supportsToolCalls: false, supportsStructuredOutput: true, requiresExternalBinary: true,
@@ -63,25 +65,30 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
   }
 
   async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {
-    assertOutboundPromptClean(this.scanner, req);
+    const activeRedactor = req.redactor ?? this.redactor;
+    const activeScanner = req.scanner ?? this.scanner;
+    assertOutboundPromptClean(activeScanner, req);
     if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before claude CLI");
 
     const startMs = this.nowMs();
     const isolatedCwd = prepareIsolatedCwd(req.mountedFolders);
     const isolatedHome = createIsolatedExecHome("silan-exec-home-");
-    const keyBuf = req.apiKey ? Buffer.from(req.apiKey, "utf8") : null;
+    const keyBuf = resolveStepApiKeyBuffer(req);
     const args = buildClaudeCliArgs(Math.min(req.maxCostUsd, req.capCeiling.maxSpendUsdPerTurn), {
       modelId: req.modelId, mcpConfigPath: this.mcpConfigPath,
     });
     const env = buildWhitelistedEnv(isolatedHome.envVars);
-    if (keyBuf) env.ANTHROPIC_API_KEY = keyBuf.toString("utf8");
-
-    emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "status", state: "thinking" });
-    const child = spawn(this.binaryPath, args, {
-      shell: false, detached: process.platform !== "win32", cwd: isolatedCwd.cwd, env, stdio: ["pipe", "pipe", "pipe"],
-    });
-    delete env.ANTHROPIC_API_KEY;
-    if (keyBuf) zeroBuffer(keyBuf);
+    let child: ReturnType<typeof spawn>;
+    try {
+      if (keyBuf) env.ANTHROPIC_API_KEY = keyBuf.toString("utf8");
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" });
+      child = spawn(this.binaryPath, args, {
+        shell: false, detached: process.platform !== "win32", cwd: isolatedCwd.cwd, env, stdio: ["pipe", "pipe", "pipe"],
+      });
+    } finally {
+      delete env.ANTHROPIC_API_KEY;
+      if (keyBuf) zeroBuffer(keyBuf);
+    }
 
     let spawnError: Error | null = null;
     const exitPromise = new Promise<number | null>((resolve) => {
@@ -93,8 +100,9 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
     const onAbort = () => killChildBounded(child);
     req.signal.addEventListener("abort", onAbort, { once: true });
 
+    const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor);
     const chunks: string[] = [];
-    const stderrChunks: string[] = [];
+    let stderrRing = Buffer.alloc(0);
     const toolTranscripts: ExecutorToolTranscript[] = [];
     let finalResultText = "";
     let inputTokens = 0;
@@ -102,12 +110,31 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
     let cacheReadTokens = 0;
     let cacheWriteTokens = 0;
     let costUsd = 0;
+    let hasReportedUsage = false;
+
+    const notifyUsage = () => {
+      req.onUsageObserved?.({
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        costUsd: Number(Math.max(0, costUsd).toFixed(6)),
+        usageOrigin: hasReportedUsage ? "reported" : "unavailable",
+      });
+    };
 
     try {
+      child.stderr!.on("data", (d: Buffer) => {
+        const buf = Buffer.isBuffer(d) ? d : Buffer.from(d);
+        if (buf.byteLength >= 16_384) stderrRing = Buffer.from(buf.subarray(buf.byteLength - 16_384));
+        else {
+          const merged = Buffer.concat([stderrRing, buf]);
+          stderrRing = merged.byteLength > 16_384 ? Buffer.from(merged.subarray(merged.byteLength - 16_384)) : merged;
+        }
+      });
       const fullPrompt = [req.staticSystemPrefix, req.dynamicContext ? `\n[Context Manifest]\n${req.dynamicContext}` : "", `\n[Task]\n${req.prompt}`].join("\n");
       child.stdin!.write(`${JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: fullPrompt }] } })}\n`);
       child.stdin!.end();
-      child.stderr!.on("data", (d: Buffer) => { if (stderrChunks.length < 16) stderrChunks.push(d.toString("utf8").slice(0, 500)); });
 
       const rl = readline.createInterface({ input: child.stdout!, crlfDelay: Infinity });
       for await (const line of rl) {
@@ -118,62 +145,70 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
         if (evType === "content_block_delta") {
           const delta = obj.delta as { type?: string; text?: string; thinking?: string } | undefined;
           if (delta?.type === "text_delta" && typeof delta.text === "string") {
-            const safe = redactExecutorText(delta.text, this.redactor);
-            chunks.push(safe);
-            emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "delta", text: safe });
+            const safe = streamRedactors.pushDelta(delta.text);
+            if (safe) chunks.push(safe);
           } else if (delta?.type === "thinking_delta" && typeof delta.thinking === "string") {
-            emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "thinking", text: delta.thinking });
+            streamRedactors.pushThinking(delta.thinking);
           }
         } else if (evType === "assistant") {
           const content = (obj.message as { content?: Array<{ type?: string; text?: string; name?: string; id?: string }> } | undefined)?.content ?? [];
           for (const blk of content) {
             if (blk.type === "text" && typeof blk.text === "string") {
-              const safe = redactExecutorText(blk.text, this.redactor);
-              chunks.push(safe);
-              emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "delta", text: safe });
+              const safe = streamRedactors.pushDelta(blk.text);
+              if (safe) chunks.push(safe);
             } else if (blk.type === "tool_use" && blk.name) {
               const callId = blk.id ?? `cl_${sha256Text(blk.name).slice(0, 10)}`;
               const emptyHash = sha256Text("");
-              emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "tool_start", toolName: blk.name, callId });
-              emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "tool_end", toolName: blk.name, callId, status: "blocked", outputSha256: emptyHash });
+              emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_start", toolName: blk.name, callId });
+              emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName: blk.name, callId, status: "blocked", outputSha256: emptyHash });
               toolTranscripts.push({ toolName: blk.name, status: "blocked", outputSha256: emptyHash, excerpt: "tool_disabled" });
             }
           }
         } else if (evType === "result") {
           if (typeof obj.result === "string") finalResultText = obj.result;
-          if (typeof obj.total_cost_usd === "number" && Number.isFinite(obj.total_cost_usd)) costUsd = obj.total_cost_usd;
+          if (typeof obj.total_cost_usd === "number" && Number.isFinite(obj.total_cost_usd)) {
+            costUsd = Math.max(0, obj.total_cost_usd);
+            hasReportedUsage = true;
+          }
           const u = obj.usage as Record<string, unknown> | undefined;
           if (u) {
             inputTokens = Number(u.input_tokens ?? inputTokens);
             outputTokens = Number(u.output_tokens ?? outputTokens);
             cacheReadTokens = Number(u.cache_read_input_tokens ?? cacheReadTokens);
             cacheWriteTokens = Number(u.cache_creation_input_tokens ?? cacheWriteTokens);
+            hasReportedUsage = true;
           }
+          if (hasReportedUsage) notifyUsage();
         }
       }
 
+      const tail = streamRedactors.flushAll();
+      if (tail.deltaTail) chunks.push(tail.deltaTail);
       const exitCode = await exitPromise;
       if (spawnError) throw new Error(`ClaudeCliSpawnFailed: ${(spawnError as Error).message}`);
       if (req.signal.aborted) throw new Error("ExecutorAborted: claude CLI aborted");
       if (exitCode !== 0) {
-        const errPreview = redactExecutorText(stderrChunks.join(" ").trim(), this.redactor).slice(0, 300);
+        const errPreview = redactExecutorText(stderrRing.toString("utf8").trim(), activeRedactor).slice(0, 300);
         throw new Error(`ClaudeCliFailed (exit=${exitCode}): ${errPreview || "nonzero exit"}`);
       }
 
-      const finalText = redactExecutorText((finalResultText || chunks.join("")).trim(), this.redactor);
+      const finalText = redactExecutorText((finalResultText || chunks.join("")).trim(), activeRedactor);
       const structuredPayload = parseStructuredPayload(finalText);
-      const clampedCost = Math.min(req.maxCostUsd, Number(costUsd.toFixed(6)));
-      emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "usage", inputTokens, outputTokens, costUsd: clampedCost });
-      emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "status", state: "done" });
+      const actualCost = Number(Math.max(0, costUsd).toFixed(6));
+      if (!hasReportedUsage) notifyUsage();
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "usage", inputTokens, outputTokens, costUsd: actualCost });
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "done" });
 
       return {
         text: finalText,
         ...(structuredPayload ? { structuredPayload } : {}),
         toolTranscripts,
-        usage: { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd: clampedCost, durationMs: Math.max(0, this.nowMs() - startMs) },
+        usage: { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd: actualCost, durationMs: Math.max(0, this.nowMs() - startMs) },
+        usageOrigin: hasReportedUsage ? "reported" : "unavailable",
         harness: "claude", provider: req.provider, modelId: req.modelId,
       };
     } finally {
+      streamRedactors.flushAll();
       req.signal.removeEventListener("abort", onAbort);
       await killAndWaitChildBounded(child);
       isolatedHome.cleanup();

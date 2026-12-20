@@ -4,10 +4,14 @@ import {
   type TurnToolDefinition,
 } from "../../../packages/ports/src/model/index.ts";
 import {
+  acquireEnvLease,
+  createPatternStreamingScrubber,
   getPatternOnlySecretScanner,
   OutputRedactor,
   scrubSecretPatterns,
+  zeroBuffer,
   type PreSendSecretScanner,
+  type RuntimeCredentialLease,
 } from "../../../packages/secrets/src/index.ts";
 import { isUnrestrictedHuman } from "./route-helpers.ts";
 import type { DaemonRouterDeps } from "./routes.ts";
@@ -260,6 +264,134 @@ export async function resolveProviderApiKey(
   return undefined;
 }
 
+function createEphemeralMemoryLease(params: {
+  name: string;
+  value: string;
+  callerSpaceId: string | null;
+  purpose: string;
+  signal?: AbortSignal;
+}): RuntimeCredentialLease {
+  const buf = Buffer.from(params.value, "utf8");
+  let disposed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    if (params.signal) params.signal.removeEventListener("abort", dispose);
+    zeroBuffer(buf);
+  };
+  if (params.signal?.aborted) {
+    dispose();
+    throw new Error("LeaseAborted: AbortSignal already aborted");
+  }
+  params.signal?.addEventListener("abort", dispose, { once: true });
+  const expiresAtMs = Date.now() + 60_000;
+  return {
+    purpose: params.purpose,
+    callerSpaceId: params.callerSpaceId,
+    leasedNames: [params.name],
+    expiresAtMs,
+    isDisposed: () => disposed,
+    getBuffer(name: string): Buffer {
+      if (disposed) throw new Error("LeaseExpiredOrRevoked: credential lease is no longer active");
+      if (name !== params.name) throw new Error(`LeaseSecretNotFound: '${name}' not in lease`);
+      return buf;
+    },
+    async withInjectedEnv<T>(baseEnv: Readonly<Record<string, string | undefined>>, fn: (env: Record<string, string | undefined>) => Promise<T> | T): Promise<T> {
+      if (disposed) throw new Error("LeaseExpiredOrRevoked: credential lease is no longer active");
+      const injectedEnv: Record<string, string | undefined> = { ...baseEnv, [params.name]: buf.toString("utf8") };
+      try {
+        return await fn(injectedEnv);
+      } finally {
+        delete injectedEnv[params.name];
+        dispose();
+      }
+    },
+    dispose,
+    [Symbol.dispose](): void { dispose(); },
+  };
+}
+
+/**
+ * Acquires a RAM-only `RuntimeCredentialLease` for a provider secret (`C1-H5`) without binding
+ * `OutputRedactor` to lease abort (so step streaming `flush()` finishes before matcher cleanup).
+ */
+export async function acquireProviderCredentialLease(params: {
+  deps: DaemonRouterDeps;
+  provider: string;
+  spaceId: string | null;
+  auth: DaemonAuthContext;
+  purpose: string;
+  signal?: AbortSignal;
+  ttlMs?: number;
+}): Promise<{ lease: RuntimeCredentialLease; secretName: string } | null> {
+  const { deps, provider, spaceId, auth, purpose, signal, ttlMs } = params;
+  const cleanProvider = provider.trim();
+  if (!cleanProvider) return null;
+  const allowGlobal = auth.isHuman === true;
+  const unrestricted = isUnrestrictedHuman(auth);
+  const getAuthorityEpoch = () => deps.kernel.getAuthorityEpoch();
+
+  const tryVaultLease = async (name: string, targetSpaceId: string | null, allowGlob: boolean) => {
+    try {
+      const lease = await acquireEnvLease(deps.vault, {
+        callerSpaceId: targetSpaceId,
+        secretNames: [name],
+        allowGlobal: allowGlob,
+        caseInsensitive: true,
+        ttlMs: ttlMs ?? 60_000,
+        purpose,
+        signal,
+        getAuthorityEpoch,
+      });
+      return { lease, secretName: name };
+    } catch {
+      return null;
+    }
+  };
+
+  const customGw = findConfiguredCustomGateway(deps, cleanProvider);
+  if (customGw) {
+    if (!customGw.enabled || !customGw.secretName) return null;
+    const vaulted = await tryVaultLease(customGw.secretName, spaceId, allowGlobal);
+    if (vaulted) return vaulted;
+    const envVal = unrestricted ? readEnvValue(customGw.secretName) : undefined;
+    return envVal
+      ? { lease: createEphemeralMemoryLease({ name: customGw.secretName, value: envVal, callerSpaceId: spaceId, purpose, signal }), secretName: customGw.secretName }
+      : null;
+  }
+
+  const lower = cleanProvider.toLowerCase();
+  let vaultCandidates = PROVIDER_VAULT_ALIASES[lower];
+  let envCandidates = PROVIDER_ENV_VARS[lower];
+  if (!vaultCandidates) {
+    if (!SAFE_PROVIDER_SLUG_RX.test(cleanProvider) || !deps.modelPort.hasRegisteredProvider(cleanProvider)) return null;
+    const derived = `${cleanProvider.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_API_KEY`;
+    vaultCandidates = [derived];
+    envCandidates = [derived];
+  }
+  if (spaceId !== null) {
+    for (const name of vaultCandidates) {
+      const hit = await tryVaultLease(name, spaceId, false);
+      if (hit) return hit;
+    }
+  }
+  if (allowGlobal) {
+    for (const name of vaultCandidates) {
+      const hit = await tryVaultLease(name, null, true);
+      if (hit) return hit;
+    }
+  }
+  if (unrestricted && envCandidates) {
+    for (const envName of envCandidates) {
+      const envVal = readEnvValue(envName);
+      if (envVal) {
+        return { lease: createEphemeralMemoryLease({ name: envName, value: envVal, callerSpaceId: spaceId, purpose, signal }), secretName: envName };
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Builds a scope-isolated per-turn OutputRedactor that covers the caller's authorized redaction
  * scope PLUS any active provider API key resolved for this turn, without exposing other spaces' secrets.
@@ -274,12 +406,32 @@ export function buildTurnRedactor(
   const redactBoth = (s: string): string => {
     let out = baseRedactor.size() > 0 ? baseRedactor.redactText(s) : s;
     if (keyRedactor) out = keyRedactor.redactText(out);
-    return out;
+    return scrubSecretPatterns(out);
+  };
+
+  const scrubUnknownPatterns = <T>(input: T, seen = new WeakSet<object>()): T => {
+    if (typeof input === "string") return scrubSecretPatterns(input) as unknown as T;
+    if (input === null || typeof input !== "object") return input;
+    if (input instanceof Error) {
+      const cloned = new Error(scrubSecretPatterns(input.message));
+      cloned.name = input.name;
+      if (input.stack) cloned.stack = scrubSecretPatterns(input.stack);
+      return cloned as unknown as T;
+    }
+    if (seen.has(input as object)) return "[Circular]" as unknown as T;
+    seen.add(input as object);
+    if (Array.isArray(input)) return input.map((item) => scrubUnknownPatterns(item, seen)) as unknown as T;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+      out[k] = scrubUnknownPatterns(v, seen);
+    }
+    return out as T;
   };
 
   const makeStream = () => {
     let bufBase = "";
     let bufKey = "";
+    const patternScrubber = createPatternStreamingScrubber();
     return {
       push(chunk: string): string {
         if (!chunk) return "";
@@ -295,9 +447,10 @@ export function buildTurnRedactor(
           bufKey += mid;
           const r2 = keyRedactor.redactSafeStreamingPrefix(bufKey);
           bufKey = r2.remainder;
-          return r2.emitted;
+          mid = r2.emitted;
         }
-        return mid;
+        if (!mid) return "";
+        return patternScrubber.push(mid);
       },
       flush(): string {
         let mid = "";
@@ -308,9 +461,10 @@ export function buildTurnRedactor(
         if (keyRedactor) {
           const all = bufKey + mid;
           bufKey = "";
-          return all ? keyRedactor.redactText(all) : "";
+          mid = all ? keyRedactor.redactText(all) : "";
         }
-        return mid;
+        const p1 = mid ? patternScrubber.push(mid) : "";
+        return `${p1}${patternScrubber.flush()}`;
       },
     };
   };
@@ -326,7 +480,7 @@ export function buildTurnRedactor(
     redactUnknown<T>(v: T): T {
       let out = baseRedactor.size() > 0 ? baseRedactor.redactUnknown(v) : v;
       if (keyRedactor) out = keyRedactor.redactUnknown(out);
-      return out;
+      return scrubUnknownPatterns(out);
     },
     clear() {
       keyRedactor?.clear();

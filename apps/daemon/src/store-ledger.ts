@@ -48,7 +48,7 @@ export function insertSpendRecord(
   helpers: LedgerHelpers,
   raw: SpendRecord,
   authorityEpoch: number,
-  opts?: { enforceBudget?: boolean; suppressEvent?: boolean },
+  opts?: { enforceBudget?: boolean; suppressEvent?: boolean; idempotent?: boolean },
 ): SpendRecord {
   const rec = SpendRecordSchema.parse(raw);
   const utcDay = toUtcDay(rec.recordedAtMs);
@@ -76,13 +76,17 @@ export function insertSpendRecord(
       }
     }
 
-    helpers.db
-      .prepare(
-        `INSERT INTO spend_records(
+    const insertSql = opts?.idempotent
+      ? `INSERT OR IGNORE INTO spend_records(
            id, space_id, task_id, provider, model, input_tokens, output_tokens,
            cache_read_tokens, cache_write_tokens, cost_usd, cached_ratio, turn_weight, utc_day, recorded_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      : `INSERT INTO spend_records(
+           id, space_id, task_id, provider, model, input_tokens, output_tokens,
+           cache_read_tokens, cache_write_tokens, cost_usd, cached_ratio, turn_weight, utc_day, recorded_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+    const runRes = helpers.db
+      .prepare(insertSql)
       .run(
         rec.id,
         rec.spaceId,
@@ -99,7 +103,7 @@ export function insertSpendRecord(
         utcDay,
         rec.recordedAtMs,
       );
-    if (opts?.suppressEvent) {
+    if (opts?.suppressEvent || (opts?.idempotent && Number(runRes.changes) === 0)) {
       return { result: rec, events: [] };
     }
     const ev = helpers.insertEventInTx({

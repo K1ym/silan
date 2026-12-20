@@ -122,6 +122,7 @@ function validatePersistedGateways(
       const normalizedUrl = validateGatewayBaseUrl(gw.baseUrl, {
         daemonHost: opts?.daemonHost,
         daemonPort: opts?.daemonPort,
+        apiFormat: gw.apiFormat,
       });
       effectiveGateways.push({ ...gw, baseUrl: normalizedUrl });
     } catch (err) {

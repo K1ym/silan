@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import type { ConnectorAccount, ConnectorAccountConfig, StageConnectorDraftBody } from "../../../packages/contracts/src/index.ts";
 import { sha256Hex, type CapToken } from "../../../packages/kernel/src/index.ts";
 import {
@@ -279,6 +280,24 @@ export async function stageConnectorDraft(params: {
       kernelEffectId: effectId,
       authorityEpoch: epoch,
     });
+
+    // Source-level orphan cleanup (D2-R2-NB2): securely delete superseded connectors/<draftId>.enc.json
+    if (existingDraft?.envelopeRelPath) {
+      const oldRel = existingDraft.envelopeRelPath;
+      const expectedPrefix = `artifacts/${space.compartmentId}/connectors/`;
+      if (oldRel.startsWith(expectedPrefix) && oldRel.endsWith(".enc.json")) {
+        const connectorsDir = path.resolve(deps.dataDir, "artifacts", space.compartmentId, "connectors");
+        const candidate = path.resolve(deps.dataDir, oldRel);
+        if (candidate.startsWith(`${connectorsDir}${path.sep}`)) {
+          try {
+            const st = fs.lstatSync(candidate);
+            if (st.isFile() && !st.isSymbolicLink() && st.nlink === 1) secureDeleteFile(candidate);
+          } catch {
+            // Already absent
+          }
+        }
+      }
+    }
 
     deps.store.emitEvent({
       type: "effect.prepared",

@@ -1,7 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import {
   AGENT_METHODS,
@@ -13,15 +11,15 @@ import {
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type Stream,
-  type ToolCallUpdate,
 } from "@agentclientprotocol/sdk";
-import type { BotCapPreset } from "../../../contracts/src/index.ts";
 import type { CapToken, Microkernel } from "../../../kernel/src/index.ts";
 import type { OutputRedactor, PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
+import { checkAcpPermissionAgainstCapCeiling } from "./acp-permission-guard.ts";
 import {
   assertOutboundPromptClean,
   buildWhitelistedEnv,
+  createExecutorStreamRedactors,
   createIsolatedExecHome,
   emitRedactedExecutorEvent,
   killAndWaitChildBounded,
@@ -37,7 +35,16 @@ import {
   type ExecutorToolTranscript,
 } from "./types.ts";
 
+export { checkAcpPermissionAgainstCapCeiling };
+
 export const ACP_EXECUTOR_PORT_ID = "acp-executor-port";
+const ACP_STDERR_RING_MAX = 16 * 1024;
+
+interface InflightAcpCompletion {
+  effectId: string;
+  witnessSha256: string;
+  settle: (outcome: { ok: boolean; witness?: Record<string, unknown> }) => void;
+}
 
 export interface AcpExecutorAdapterOptions {
   command?: string;
@@ -52,105 +59,6 @@ export interface AcpExecutorAdapterOptions {
   onEffectDispatched?: (ev: { effectId: string; spaceId: string; portId: string; sinkId: string; state: string }) => void;
   targetFactory?: (req: ExecutorStepRequest, cwd: string) => Stream | AgentApp;
   nowMs?: () => number;
-}
-
-function canonicalizeWithDeepestAncestor(absPath: string): string | null {
-  try {
-    if (fs.existsSync(absPath)) {
-      const st = fs.lstatSync(absPath);
-      if (st.isSymbolicLink()) return null;
-      return fs.realpathSync(absPath);
-    }
-  } catch {
-    return null;
-  }
-  const tail: string[] = [];
-  let cur = absPath;
-  while (true) {
-    const parent = path.dirname(cur);
-    tail.unshift(path.basename(cur));
-    if (parent === cur) return null;
-    cur = parent;
-    try {
-      const st = fs.lstatSync(cur);
-      if (st.isSymbolicLink()) return null;
-      const realAncestor = fs.realpathSync(cur);
-      return path.join(realAncestor, ...tail);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
-      return null;
-    }
-  }
-}
-
-function isPathInsideMounts(rawPath: string, sessionCwd: string, mounts: readonly string[]): boolean {
-  if (mounts.length === 0 || !rawPath.trim()) return false;
-  const abs = path.resolve(sessionCwd, rawPath);
-  const candidate = canonicalizeWithDeepestAncestor(abs);
-  if (!candidate) return false;
-  return mounts.some((m) => {
-    try {
-      const st = fs.lstatSync(m);
-      if (st.isSymbolicLink() || !st.isDirectory()) return false;
-      const root = fs.realpathSync(m);
-      return candidate === root || candidate.startsWith(`${root}${path.sep}`);
-    } catch {
-      return false;
-    }
-  });
-}
-
-export function checkAcpPermissionAgainstCapCeiling(
-  toolCall: ToolCallUpdate,
-  cap: BotCapPreset,
-  mountedFolders: readonly string[],
-  sessionCwd?: string,
-): { allowed: boolean; requiresStaging: boolean; reason?: string } {
-  const kind = toolCall.kind ?? "other";
-  const baseCwd = sessionCwd ?? mountedFolders[0] ?? "";
-  const locs = (toolCall.locations ?? []).filter((l) => typeof l.path === "string" && l.path.trim().length > 0);
-  for (const loc of locs) {
-    if (!baseCwd || !isPathInsideMounts(loc.path, baseCwd, mountedFolders)) {
-      return { allowed: false, requiresStaging: false, reason: "UnmountedPathDenied" };
-    }
-  }
-
-  if (kind === "think") {
-    return { allowed: true, requiresStaging: false };
-  }
-
-  if (kind === "read" || kind === "search") {
-    if (mountedFolders.length === 0 || locs.length === 0) {
-      return { allowed: false, requiresStaging: false, reason: "UnmountedPathDenied" };
-    }
-    if (!cap.allowedRights.includes("ReadPlain")) {
-      return { allowed: false, requiresStaging: false, reason: "CapCeilingDenied:ReadPlain" };
-    }
-    return { allowed: true, requiresStaging: false };
-  }
-
-  if (kind === "edit" || kind === "delete" || kind === "move") {
-    if (!cap.allowFileWrite || !cap.allowedRights.includes("Commit")) {
-      return { allowed: false, requiresStaging: false, reason: "CapCeilingDenied:allowFileWrite" };
-    }
-    if (mountedFolders.length === 0 || locs.length === 0) {
-      return { allowed: false, requiresStaging: false, reason: "UnmountedPathDenied" };
-    }
-    return { allowed: true, requiresStaging: true };
-  }
-
-  if (kind === "fetch") {
-    if (!cap.allowExternalEgress || !cap.allowedRights.includes("Export")) {
-      return { allowed: false, requiresStaging: false, reason: "CapCeilingDenied:allowExternalEgress" };
-    }
-    return { allowed: true, requiresStaging: true };
-  }
-
-  // `execute` or any unknown / other kind: fail closed unless BOTH egress + write + Export are explicitly granted.
-  if (!cap.allowExternalEgress || !cap.allowFileWrite || !cap.allowedRights.includes("Export")) {
-    return { allowed: false, requiresStaging: false, reason: `CapCeilingDenied:${kind}` };
-  }
-  return { allowed: true, requiresStaging: true };
 }
 
 function mintAcpEffectCap(kernel: Microkernel, req: ExecutorStepRequest, sinkId: string, ttlMs: number): CapToken {
@@ -175,6 +83,7 @@ function mintAcpEffectCap(kernel: Microkernel, req: ExecutorStepRequest, sinkId:
  * and cancels pending Ring-0 effects + kills subprocess immediately on AbortSignal / authority_epoch flip / timeout.
  */
 export class AcpExecutorAdapter implements ExecutorPort {
+  readonly recordsSpendDirectly = false;
   readonly capabilities: ExecutorCapabilities = {
     harness: "acp",
     supportsStreaming: true,
@@ -199,7 +108,9 @@ export class AcpExecutorAdapter implements ExecutorPort {
   }
 
   async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {
-    assertOutboundPromptClean(this.opts.scanner, req);
+    const activeRedactor = req.redactor ?? this.opts.redactor;
+    const activeScanner = req.scanner ?? this.opts.scanner;
+    assertOutboundPromptClean(activeScanner, req);
     if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before ACP dispatch");
 
     const startMs = this.nowMs();
@@ -207,8 +118,12 @@ export class AcpExecutorAdapter implements ExecutorPort {
     const isolatedCwd = prepareIsolatedCwd(req.mountedFolders);
     const isolatedHome = this.opts.targetFactory ? null : createIsolatedExecHome("silan-exec-home-");
     const pendingEffects = new Set<string>();
+    const inflightCompletions = new Map<string, InflightAcpCompletion>();
+    const inflightDispatches: Array<Promise<void>> = [];
     const toolTranscripts: ExecutorToolTranscript[] = [];
     const chunks: string[] = [];
+    const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor);
+    let stderrRing = Buffer.alloc(0);
     let child: ChildProcess | null = null;
     let spawnError: Error | null = null;
     let rejectSpawn: ((err: Error) => void) | null = null;
@@ -216,6 +131,13 @@ export class AcpExecutorAdapter implements ExecutorPort {
       rejectSpawn = reject;
     });
     spawnErrorPromise.catch(() => {});
+
+    const settleUnconfirmedAsUnknown = () => {
+      for (const entry of inflightCompletions.values()) {
+        entry.settle({ ok: false });
+      }
+      inflightCompletions.clear();
+    };
 
     const cancelAllPending = () => {
       for (const effId of pendingEffects) {
@@ -226,6 +148,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
         }
       }
       pendingEffects.clear();
+      settleUnconfirmedAsUnknown();
       if (child) killChildBounded(child);
     };
 
@@ -233,7 +156,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
     req.signal.addEventListener("abort", onAbort, { once: true });
 
     try {
-      emitRedactedExecutorEvent(req.onEvent, this.opts.redactor, { type: "status", state: "thinking" });
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" });
       let target: Stream | AgentApp;
       if (this.opts.targetFactory) {
         target = this.opts.targetFactory(req, isolatedCwd.cwd);
@@ -247,6 +170,18 @@ export class AcpExecutorAdapter implements ExecutorPort {
           env,
           stdio: ["pipe", "pipe", "pipe"],
         });
+        // Bounded 16 KiB stderr ring-buffer drain immediately after spawn (`C1-H3`) prevents OS pipe deadlock.
+        child.stderr?.on("data", (d: Buffer) => {
+          const buf = Buffer.isBuffer(d) ? d : Buffer.from(d);
+          if (buf.byteLength >= ACP_STDERR_RING_MAX) {
+            stderrRing = Buffer.from(buf.subarray(buf.byteLength - ACP_STDERR_RING_MAX));
+          } else {
+            const merged = Buffer.concat([stderrRing, buf]);
+            stderrRing = merged.byteLength > ACP_STDERR_RING_MAX
+              ? Buffer.from(merged.subarray(merged.byteLength - ACP_STDERR_RING_MAX))
+              : merged;
+          }
+        });
         child.on("error", (err) => {
           spawnError = err;
           rejectSpawn?.(new Error(`AcpSpawnFailed: ${err.message}`));
@@ -259,29 +194,46 @@ export class AcpExecutorAdapter implements ExecutorPort {
 
       const app = createAcpClient({ name: "silan-acp-client" })
         .onRequest(CLIENT_METHODS.session_request_permission, async ({ params }): Promise<RequestPermissionResponse> => {
-          return this.handlePermissionRequest(params, req, isolatedCwd.cwd, startEpoch, pendingEffects);
+          return this.handlePermissionRequest(
+            params,
+            req,
+            isolatedCwd.cwd,
+            startEpoch,
+            pendingEffects,
+            inflightCompletions,
+            inflightDispatches,
+            activeRedactor,
+          );
         })
         .onNotification(CLIENT_METHODS.session_update, ({ params }) => {
           const u = params.update;
           if (u.sessionUpdate === "agent_message_chunk" && u.content.type === "text") {
-            const safe = redactExecutorText(u.content.text, this.opts.redactor);
-            chunks.push(safe);
-            emitRedactedExecutorEvent(req.onEvent, this.opts.redactor, { type: "delta", text: safe });
+            const safe = streamRedactors.pushDelta(u.content.text);
+            if (safe) chunks.push(safe);
           } else if (u.sessionUpdate === "agent_thought_chunk" && u.content.type === "text") {
-            emitRedactedExecutorEvent(req.onEvent, this.opts.redactor, { type: "thinking", text: u.content.text });
+            streamRedactors.pushThinking(u.content.text);
           } else if (u.sessionUpdate === "tool_call") {
-            emitRedactedExecutorEvent(req.onEvent, this.opts.redactor, {
+            emitRedactedExecutorEvent(req.onEvent, activeRedactor, {
               type: "tool_start",
               toolName: u.name ?? u.title ?? u.kind ?? "tool",
               callId: u.toolCallId,
             });
           } else if (u.sessionUpdate === "tool_call_update" && (u.status === "completed" || u.status === "failed")) {
-            const excerpt = redactExecutorText(JSON.stringify(u.rawOutput ?? u.title ?? ""), this.opts.redactor).slice(0, 400);
+            const excerpt = redactExecutorText(JSON.stringify(u.rawOutput ?? u.title ?? ""), activeRedactor).slice(0, 400);
             const outputSha256 = sha256Text(excerpt);
             const status = u.status === "failed" ? "error" : "ok";
             const toolName = u.name ?? u.title ?? u.kind ?? "tool";
-            emitRedactedExecutorEvent(req.onEvent, this.opts.redactor, { type: "tool_end", toolName, callId: u.toolCallId, status, outputSha256 });
+            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName, callId: u.toolCallId, status, outputSha256 });
             toolTranscripts.push({ toolName, status, outputSha256, excerpt });
+            const inflight = inflightCompletions.get(u.toolCallId);
+            if (inflight) {
+              inflightCompletions.delete(u.toolCallId);
+              if (u.status === "completed") {
+                inflight.settle({ ok: true, witness: { witnessSha256: inflight.witnessSha256, outputSha256 } });
+              } else {
+                inflight.settle({ ok: false });
+              }
+            }
           }
         });
 
@@ -298,18 +250,29 @@ export class AcpExecutorAdapter implements ExecutorPort {
         });
       });
       await (child ? Promise.race([connectPromise, spawnErrorPromise]) : connectPromise);
-      if (spawnError) throw new Error(`AcpSpawnFailed: ${(spawnError as Error).message}`);
+      if (spawnError) {
+        const stderrPreview = redactExecutorText(stderrRing.toString("utf8").trim(), activeRedactor).slice(0, 200);
+        throw new Error(`AcpSpawnFailed: ${(spawnError as Error).message}${stderrPreview ? ` (${stderrPreview})` : ""}`);
+      }
 
+      // Any Dispatched ACP effect still awaiting `tool_call_update(completed)` at session close becomes OutcomeUnknown.
+      settleUnconfirmedAsUnknown();
+      if (inflightDispatches.length > 0) await Promise.allSettled(inflightDispatches);
+
+      const tail = streamRedactors.flushAll();
+      if (tail.deltaTail) chunks.push(tail.deltaTail);
       if (req.signal.aborted) throw new Error("ExecutorAborted: ACP session aborted");
-      const finalText = redactExecutorText(chunks.join("").trim(), this.opts.redactor);
+      const finalText = redactExecutorText(chunks.join("").trim(), activeRedactor);
       const structuredPayload = parseStructuredPayload(finalText);
-      emitRedactedExecutorEvent(req.onEvent, this.opts.redactor, { type: "status", state: "done" });
+      req.onUsageObserved?.({ inputTokens: 0, outputTokens: 0, costUsd: 0, usageOrigin: "unavailable" });
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "done" });
 
       return {
         text: finalText,
         ...(structuredPayload ? { structuredPayload } : {}),
         toolTranscripts,
         usage: { inputTokens: 0, outputTokens: 0, costUsd: 0, durationMs: Math.max(0, this.nowMs() - startMs) },
+        usageOrigin: "unavailable",
         harness: "acp",
         provider: req.provider,
         modelId: req.modelId,
@@ -317,6 +280,8 @@ export class AcpExecutorAdapter implements ExecutorPort {
     } finally {
       req.signal.removeEventListener("abort", onAbort);
       cancelAllPending();
+      if (inflightDispatches.length > 0) await Promise.allSettled(inflightDispatches);
+      streamRedactors.flushAll();
       if (child) await killAndWaitChildBounded(child);
       isolatedHome?.cleanup();
       isolatedCwd.cleanup();
@@ -329,8 +294,14 @@ export class AcpExecutorAdapter implements ExecutorPort {
     sessionCwd: string,
     startEpoch: number,
     pendingEffects: Set<string>,
+    inflightCompletions: Map<string, InflightAcpCompletion>,
+    inflightDispatches: Array<Promise<void>>,
+    activeRedactor: OutputRedactor | undefined,
   ): Promise<RequestPermissionResponse> {
-    const check = checkAcpPermissionAgainstCapCeiling(params.toolCall, req.capCeiling, req.mountedFolders ?? [], sessionCwd);
+    const check = checkAcpPermissionAgainstCapCeiling(params.toolCall, req.capCeiling, req.mountedFolders ?? [], sessionCwd, {
+      leakFirewall: req.leakFirewall,
+      isolatedExecution: req.isolatedExecution,
+    });
     if (!check.allowed) {
       return { outcome: { outcome: "cancelled" } };
     }
@@ -350,6 +321,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
         kind: params.toolCall.kind ?? "other",
         name: params.toolCall.name ?? "",
         locations: params.toolCall.locations ?? [],
+        rawInput: params.toolCall.rawInput ?? null,
       }),
     );
     const timeoutMs = this.opts.permissionTimeoutMs ?? 30_000;
@@ -374,7 +346,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
 
     const summary = redactExecutorText(
       `ACP permission requested: ${params.toolCall.title ?? params.toolCall.name ?? params.toolCall.kind ?? "action"}`,
-      this.opts.redactor,
+      activeRedactor,
     ).slice(0, 400);
 
     this.opts.envelopeStore.saveEffectEnvelope({
@@ -391,12 +363,12 @@ export class AcpExecutorAdapter implements ExecutorPort {
         toolCallId: params.toolCall.toolCallId,
         kind: params.toolCall.kind ?? "other",
         name: params.toolCall.name ?? null,
-        title: redactExecutorText(params.toolCall.title ?? "", this.opts.redactor),
+        title: redactExecutorText(params.toolCall.title ?? "", activeRedactor),
       },
       createdAtMs: this.nowMs(),
     });
     this.opts.onEffectPrepared?.({ effectId, spaceId: req.spaceId, portId: ACP_EXECUTOR_PORT_ID, sinkId, witnessSha256 });
-    emitRedactedExecutorEvent(req.onEvent, this.opts.redactor, { type: "permission_staged", effectId, summary });
+    emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "permission_staged", effectId, summary });
 
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
@@ -412,20 +384,65 @@ export class AcpExecutorAdapter implements ExecutorPort {
       }
       if (eff.state === "Authorized") {
         pendingEffects.delete(effectId);
-        const disp = await this.opts.kernel.dispatchExternalEffect(effectId, async () => ({
-          ok: true,
-          witness: { witnessSha256 },
-        }));
-        this.opts.onEffectDispatched?.({
-          effectId,
-          spaceId: req.spaceId,
-          portId: ACP_EXECUTOR_PORT_ID,
-          sinkId,
-          state: disp.state,
+        let markDispatchStarted!: () => void;
+        const dispatchStartedPromise = new Promise<void>((res) => { markDispatchStarted = res; });
+        let completionSettled = false;
+        let resolveCompletion!: (outcome: { ok: boolean; witness?: Record<string, unknown> }) => void;
+        const completionPromise = new Promise<{ ok: boolean; witness?: Record<string, unknown> }>((res) => {
+          resolveCompletion = (v) => {
+            if (completionSettled) return;
+            completionSettled = true;
+            res(v);
+          };
         });
-        if (disp.state === "Confirmed") {
+        let preDispatchBlocked = false;
+        const dispatchPromise = this.opts.kernel
+          .dispatchExternalEffect(effectId, async () => {
+            markDispatchStarted();
+            return await completionPromise;
+          })
+          .then((disp) => {
+            if (disp.state === "Reconciled") preDispatchBlocked = true;
+            this.opts.onEffectDispatched?.({
+              effectId,
+              spaceId: req.spaceId,
+              portId: ACP_EXECUTOR_PORT_ID,
+              sinkId,
+              state: disp.state,
+            });
+          })
+          .catch(() => {
+            preDispatchBlocked = true;
+          });
+        inflightDispatches.push(dispatchPromise);
+
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        let onSigAbort: (() => void) | null = null;
+        const abortOrTimeout = new Promise<"cancelled">((res) => {
+          if (req.signal.aborted) { res("cancelled"); return; }
+          onSigAbort = () => res("cancelled");
+          req.signal.addEventListener("abort", onSigAbort, { once: true });
+          timer = setTimeout(() => res("cancelled"), Math.max(1, deadline - Date.now()));
+          timer.unref?.();
+        });
+        const race = await Promise.race([
+          dispatchStartedPromise.then(() => "started" as const),
+          dispatchPromise.then(() => "blocked_or_settled" as const),
+          abortOrTimeout,
+        ]);
+        if (timer) clearTimeout(timer);
+        if (onSigAbort) req.signal.removeEventListener("abort", onSigAbort);
+
+        if (race === "started" && !preDispatchBlocked && !req.signal.aborted) {
+          inflightCompletions.set(params.toolCall.toolCallId, {
+            effectId,
+            witnessSha256,
+            settle: resolveCompletion,
+          });
           return { outcome: { outcome: "selected", optionId: allowOpt.optionId } };
         }
+        resolveCompletion({ ok: false });
+        await dispatchPromise;
         return { outcome: { outcome: "cancelled" } };
       }
       await new Promise((r) => setTimeout(r, pollMs));

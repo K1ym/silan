@@ -61,6 +61,21 @@ export type ThinkingEffort = z.infer<typeof ThinkingEffortSchema>;
 export const TurnWeightSchema = z.enum(["lightweight", "heavyweight"]);
 export type TurnWeight = z.infer<typeof TurnWeightSchema>;
 
+export const ModelErrorCategorySchema = z.enum([
+  "auth_invalid",
+  "permission_denied",
+  "rate_limited",
+  "provider_outage",
+  "network_offline",
+  "timeout",
+  "budget_exceeded",
+  "context_too_long",
+  "model_not_found",
+  "aborted",
+  "unknown",
+]);
+export type ModelErrorCategory = z.infer<typeof ModelErrorCategorySchema>;
+
 /** Pure JSON Schema export helper over Zod v4 (zero runtime side effects). */
 export function toContractJsonSchema(schema: z.ZodType): Record<string, unknown> {
   return z.toJSONSchema(schema) as Record<string, unknown>;

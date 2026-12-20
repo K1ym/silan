@@ -175,6 +175,7 @@ export function initCollaborationSchema(db: DatabaseSync): void {
       max_rounds INTEGER NOT NULL CHECK(max_rounds >= 1 AND max_rounds <= 12),
       max_cost_usd REAL NOT NULL CHECK(max_cost_usd > 0),
       spent_usd REAL NOT NULL DEFAULT 0,
+      attempt_seq INTEGER NOT NULL DEFAULT 0,
       current_round INTEGER NOT NULL DEFAULT 0,
       consecutive_rejections INTEGER NOT NULL DEFAULT 0,
       consensus_summary TEXT,
@@ -244,7 +245,20 @@ export function initCollaborationSchema(db: DatabaseSync): void {
       PRIMARY KEY (run_id, evidence_sha256)
     );
     CREATE INDEX IF NOT EXISTS idx_collab_ev_bot_cmp ON collaboration_evidence_digests(bot_compartment_id);
+
+    CREATE TABLE IF NOT EXISTS collaboration_spend_attempts (
+      attempt_id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL REFERENCES collaboration_runs(id) ON DELETE CASCADE,
+      cost_usd REAL NOT NULL,
+      usage_origin TEXT NOT NULL CHECK(usage_origin IN ('reported', 'estimated', 'unavailable')),
+      recorded_at_ms INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_collab_spend_run ON collaboration_spend_attempts(run_id);
   `);
+  const cols = db.prepare(`PRAGMA table_info(collaboration_runs)`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === "attempt_seq")) {
+    db.exec(`ALTER TABLE collaboration_runs ADD COLUMN attempt_seq INTEGER NOT NULL DEFAULT 0`);
+  }
 }
 
 function hasCollabTable(db: DatabaseSync): boolean {

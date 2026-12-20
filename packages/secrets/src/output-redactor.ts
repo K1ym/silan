@@ -6,6 +6,40 @@ interface RedactionPattern {
   lengthHint: number;
   literal?: string;
   regex?: RegExp;
+  percentUpper?: string;
+  doubleEncoded?: boolean;
+}
+
+function isStrictPatternPrefix(tail: string, p: RedactionPattern): boolean {
+  if (tail.length === 0 || tail.length >= p.lengthHint) return false;
+  if (p.literal !== undefined) return p.literal.startsWith(tail);
+  const enc = p.percentUpper;
+  if (enc === undefined) return false;
+  let i = 0;
+  while (i < tail.length) {
+    if (
+      p.doubleEncoded &&
+      enc.slice(i, i + 3) === "%25" &&
+      i + 4 < enc.length &&
+      /^[0-9A-F]{2}$/.test(enc.slice(i + 3, i + 5))
+    ) {
+      if (tail[i] !== "%") return false;
+      if (i + 1 < tail.length && tail[i + 1] !== "2") return false;
+      if (i + 2 < tail.length && tail[i + 2] !== "5") return false;
+      if (i + 3 < tail.length && tail[i + 3].toUpperCase() !== enc[i + 3]) return false;
+      if (i + 4 < tail.length && tail[i + 4].toUpperCase() !== enc[i + 4]) return false;
+      i += 5;
+    } else if (enc[i] === "%" && i + 2 < enc.length && /^[0-9A-F]{2}$/.test(enc.slice(i + 1, i + 3))) {
+      if (tail[i] !== "%") return false;
+      if (i + 1 < tail.length && tail[i + 1].toUpperCase() !== enc[i + 1]) return false;
+      if (i + 2 < tail.length && tail[i + 2].toUpperCase() !== enc[i + 2]) return false;
+      i += 3;
+    } else {
+      if (tail[i] !== enc[i]) return false;
+      i += 1;
+    }
+  }
+  return true;
 }
 
 interface StoredRedactionEntry {
@@ -33,15 +67,20 @@ function rfc3986Encode(str: string): string {
 /**
  * Builds a regex that matches literal characters case-sensitively while matching %XX hex escapes case-insensitively.
  */
-function buildCaseInsensitivePercentRegex(encoded: string): RegExp {
+function buildCaseInsensitivePercentRegex(encoded: string, doubleEncoded = false): RegExp {
   let pattern = "";
+  const hexPat = (h: string) => (/[A-Fa-f]/.test(h) ? `[${h.toUpperCase()}${h.toLowerCase()}]` : h);
   for (let i = 0; i < encoded.length; i++) {
-    if (encoded[i] === "%" && i + 2 < encoded.length && /^[0-9A-Fa-f]{2}$/.test(encoded.slice(i + 1, i + 3))) {
-      const h1 = encoded[i + 1];
-      const h2 = encoded[i + 2];
-      const c1 = /[A-Fa-f]/.test(h1) ? `[${h1.toUpperCase()}${h1.toLowerCase()}]` : h1;
-      const c2 = /[A-Fa-f]/.test(h2) ? `[${h2.toUpperCase()}${h2.toLowerCase()}]` : h2;
-      pattern += `%${c1}${c2}`;
+    if (
+      doubleEncoded &&
+      encoded.slice(i, i + 3) === "%25" &&
+      i + 4 < encoded.length &&
+      /^[0-9A-Fa-f]{2}$/.test(encoded.slice(i + 3, i + 5))
+    ) {
+      pattern += `%25${hexPat(encoded[i + 3])}${hexPat(encoded[i + 4])}`;
+      i += 4;
+    } else if (encoded[i] === "%" && i + 2 < encoded.length && /^[0-9A-Fa-f]{2}$/.test(encoded.slice(i + 1, i + 3))) {
+      pattern += `%${hexPat(encoded[i + 1])}${hexPat(encoded[i + 2])}`;
       i += 2;
     } else {
       pattern += escapeRegex(encoded[i]);
@@ -93,12 +132,20 @@ function compilePatternsForSecret(name: string, value: string): RedactionPattern
     patterns.push({ name, lengthHint: lit.length, literal: lit });
   };
 
-  const addPercentEncoded = (enc: string) => {
+  const addPercentEncoded = (enc: string, doubleEncoded = false) => {
     if (enc.length < MIN_SECRET_LENGTH || !enc.includes("%")) return;
-    const key = `P:${enc.toUpperCase()}`;
+    let upper = enc.replace(/%[0-9a-fA-F]{2}/g, (m) => m.toUpperCase());
+    if (doubleEncoded) upper = upper.replace(/%25[0-9a-fA-F]{2}/g, (m) => m.toUpperCase());
+    const key = `${doubleEncoded ? "D" : "P"}:${upper}`;
     if (seenKeys.has(key)) return;
     seenKeys.add(key);
-    patterns.push({ name, lengthHint: enc.length, regex: buildCaseInsensitivePercentRegex(enc) });
+    patterns.push({
+      name,
+      lengthHint: enc.length,
+      regex: buildCaseInsensitivePercentRegex(enc, doubleEncoded),
+      percentUpper: upper,
+      ...(doubleEncoded ? { doubleEncoded: true } : {}),
+    });
   };
 
   // 1. Raw secret
@@ -117,7 +164,7 @@ function compilePatternsForSecret(name: string, value: string): RedactionPattern
   addPercentEncoded(urlRfc);
   addPercentEncoded(urlForm);
   if (urlForm !== value && !urlForm.includes("%")) addLiteral(urlForm);
-  addPercentEncoded(urlDouble);
+  addPercentEncoded(urlDouble, true);
 
   // 4. Base64 / Base64URL / shifted Base64 variants
   const bytes = Buffer.from(value, "utf8");
@@ -139,8 +186,15 @@ function compilePatternsForSecret(name: string, value: string): RedactionPattern
 export class OutputRedactor {
   private readonly secrets = new Map<string, StoredRedactionEntry>();
   private compiled: RedactionPattern[] = [];
+  private byFirstChar = new Map<string, RedactionPattern[]>();
   private literalAutomaton: AhoCorasick<{ name: string }> | null = null;
   private regexPatterns: Array<{ name: string; regex: RegExp }> = [];
+
+  clone(): OutputRedactor {
+    const copy = new OutputRedactor();
+    copy.replaceAll([...this.secrets.values()]);
+    return copy;
+  }
 
   register(name: string, value: string, id?: string): void {
     if (!name || value.length < MIN_SECRET_LENGTH) return;
@@ -178,6 +232,7 @@ export class OutputRedactor {
   clear(): void {
     this.secrets.clear();
     this.compiled = [];
+    this.byFirstChar.clear();
     this.literalAutomaton = null;
     this.regexPatterns = [];
   }
@@ -202,7 +257,17 @@ export class OutputRedactor {
     const litInputs: Array<{ pattern: string; data: { name: string } }> = [];
     const seenLit = new Set<string>();
     const regexes: Array<{ name: string; regex: RegExp }> = [];
+    const byFirst = new Map<string, RedactionPattern[]>();
     for (const p of all) {
+      const firstChar = p.literal !== undefined ? p.literal[0] : p.percentUpper?.[0];
+      if (firstChar !== undefined) {
+        let bucket = byFirst.get(firstChar);
+        if (!bucket) {
+          bucket = [];
+          byFirst.set(firstChar, bucket);
+        }
+        bucket.push(p);
+      }
       if (p.literal !== undefined) {
         if (!seenLit.has(p.literal)) {
           seenLit.add(p.literal);
@@ -212,16 +277,16 @@ export class OutputRedactor {
         regexes.push({ name: p.name, regex: p.regex });
       }
     }
+    this.byFirstChar = byFirst;
     this.literalAutomaton = litInputs.length > 0 ? new AhoCorasick<{ name: string }>(litInputs) : null;
     this.regexPatterns = regexes;
   }
 
-  redactText(text: string): string {
-    if (!text || this.compiled.length === 0) return text;
+  private collectMergedSpans(text: string): Array<{ start: number; end: number; name: string }> {
     const spans: Array<{ start: number; end: number; name: string }> = [];
 
     if (this.literalAutomaton) {
-      for (const m of this.literalAutomaton.search(text, { strategy: "leftmost-longest" })) {
+      for (const m of this.literalAutomaton.search(text)) {
         spans.push({ start: m.start, end: m.end, name: m.data?.name ?? "secret" });
       }
     }
@@ -232,7 +297,7 @@ export class OutputRedactor {
         spans.push({ start: m.index, end: m.index + m[0].length, name: rp.name });
       }
     }
-    if (spans.length === 0) return text;
+    if (spans.length === 0) return [];
 
     // Deterministic leftmost-longest non-overlapping span merge
     spans.sort((a, b) => a.start - b.start || b.end - a.end);
@@ -245,6 +310,13 @@ export class OutputRedactor {
       }
       merged.push(s);
     }
+    return merged;
+  }
+
+  redactText(text: string): string {
+    if (!text || this.compiled.length === 0) return text;
+    const merged = this.collectMergedSpans(text);
+    if (merged.length === 0) return text;
 
     let out = "";
     let cursor = 0;
@@ -258,57 +330,51 @@ export class OutputRedactor {
   }
 
   /**
-   * Streaming-safe redaction: only emits and matches characters starting strictly before
-   * `buf.length - maxPatternLength()`, preventing shorter prefix secrets from prematurely
-   * firing before a longer overlapping secret finishes arriving in subsequent chunks.
+   * Prefix-sensitive streaming-safe redaction:
+   * - Holds back ONLY the longest trailing suffix that strictly matches a prefix of any compiled
+   *   literal or case-insensitive `%XX` encoded secret variant (so normal non-secret prose emits
+   *   immediately with 0-character lag).
+   * - If any merged match straddles `safeEnd`, pulls the cut backward to that span's `start` so
+   *   overlapping literal / `%XX` / Base64 secrets merge identically to batch `redactText()`.
    */
   redactSafeStreamingPrefix(buf: string): { emitted: string; remainder: string } {
     const maxLen = this.maxPatternLength();
     if (!buf || maxLen === 0) return { emitted: buf, remainder: "" };
-    if (buf.length <= maxLen) return { emitted: "", remainder: buf };
 
-    let cur = buf;
-    let emitted = "";
-
-    while (cur.length > maxLen) {
-      const safeEnd = cur.length - maxLen;
-      let bestStart = -1;
-      let bestLen = 0;
-      let bestName = "";
-
-      for (const p of this.compiled) {
-        let start = -1;
-        let len = 0;
-        if (p.literal !== undefined) {
-          start = cur.indexOf(p.literal);
-          len = p.literal.length;
-        } else if (p.regex) {
-          p.regex.lastIndex = 0;
-          const m = p.regex.exec(cur);
-          if (m) {
-            start = m.index;
-            len = m[0].length;
-          }
-        }
-        if (start === -1 || start >= safeEnd) continue;
-        if (bestStart === -1 || start < bestStart || (start === bestStart && len > bestLen)) {
-          bestStart = start;
-          bestLen = len;
-          bestName = p.name;
-        }
-      }
-
-      if (bestStart === -1) {
-        emitted += cur.slice(0, safeEnd);
-        cur = cur.slice(safeEnd);
+    const minPrefixIdx = Math.max(0, buf.length - (maxLen - 1));
+    let safeEnd = buf.length;
+    for (let k = minPrefixIdx; k < buf.length; k++) {
+      const bucket = this.byFirstChar.get(buf[k]);
+      if (!bucket) continue;
+      const tail = buf.slice(k);
+      if (bucket.some((p) => isStrictPatternPrefix(tail, p))) {
+        safeEnd = k;
         break;
       }
-
-      emitted += cur.slice(0, bestStart) + `[REDACTED:${bestName}]`;
-      cur = cur.slice(bestStart + bestLen);
     }
 
-    return { emitted, remainder: cur };
+    if (safeEnd === 0) return { emitted: "", remainder: buf };
+
+    const merged = this.collectMergedSpans(buf);
+    let cut = safeEnd;
+    for (const s of merged) {
+      if (s.start < cut && s.end > cut) {
+        cut = s.start;
+        break;
+      }
+    }
+    if (cut === 0) return { emitted: "", remainder: buf };
+
+    let emitted = "";
+    let cursor = 0;
+    for (const s of merged) {
+      if (s.end > cut) break;
+      if (s.start > cursor) emitted += buf.slice(cursor, s.start);
+      emitted += `[REDACTED:${s.name}]`;
+      cursor = s.end;
+    }
+    if (cursor < cut) emitted += buf.slice(cursor, cut);
+    return { emitted, remainder: buf.slice(cut) };
   }
 
   redactUnknown<T>(input: T, seen = new WeakSet<object>()): T {

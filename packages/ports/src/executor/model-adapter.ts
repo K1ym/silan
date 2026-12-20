@@ -1,11 +1,13 @@
 import crypto from "node:crypto";
-import type { OutputRedactor, PreSendSecretScanner } from "../../../secrets/src/index.ts";
+import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { ModelPort } from "../model/index.ts";
 import {
   assertOutboundPromptClean,
+  createExecutorStreamRedactors,
   emitRedactedExecutorEvent,
   parseStructuredPayload,
   redactExecutorText,
+  resolveStepApiKeyBuffer,
   sha256Text,
   type ExecutorCapabilities,
   type ExecutorPort,
@@ -26,6 +28,7 @@ export interface ModelExecutorAdapterOptions {
  * Streams redacted delta/thinking/tool/usage events and reports exact token + cache + USD accounting.
  */
 export class ModelExecutorAdapter implements ExecutorPort {
+  readonly recordsSpendDirectly = true;
   readonly capabilities: ExecutorCapabilities = {
     harness: "model",
     supportsStreaming: true,
@@ -52,97 +55,154 @@ export class ModelExecutorAdapter implements ExecutorPort {
   }
 
   async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {
-    assertOutboundPromptClean(this.scanner, req);
+    const activeRedactor = req.redactor ?? this.redactor;
+    const activeScanner = req.scanner ?? this.scanner;
+    assertOutboundPromptClean(activeScanner, req);
     if (req.signal.aborted) {
       throw new Error("ExecutorAborted: signal already aborted before model dispatch");
     }
 
     const startMs = this.nowMs();
-    emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "status", state: "thinking" });
+    emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" });
 
     const userText = req.outputSchema
       ? `${req.prompt}\n\nRespond with a valid JSON object matching this schema:\n${JSON.stringify(req.outputSchema)}`
       : req.prompt;
 
-    const handle = this.modelPort.streamTurn({
-      provider: req.provider,
-      modelId: req.modelId,
-      spaceId: req.spaceId,
-      taskId: `collab:${req.runId}`,
-      staticSystemPrefix: req.staticSystemPrefix,
-      dynamicContext: req.dynamicContext,
-      userText,
-      explicitWeight: "heavyweight",
-      maxTokens: req.maxTokens,
-      apiKey: req.apiKey,
-      signal: req.signal,
-    });
-
-    const toolTranscripts: ExecutorToolTranscript[] = [];
-    for await (const ev of handle.events) {
-      if (ev.type === "text_delta") {
-        emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "delta", text: ev.delta });
-      } else if (ev.type === "thinking_delta") {
-        emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "thinking", text: ev.delta });
-      } else if (ev.type === "tool_call") {
-        const callId = `tc_${crypto.randomUUID().slice(0, 12)}`;
-        const serialized = redactExecutorText(JSON.stringify(ev.toolCall), this.redactor);
-        const outputSha256 = sha256Text(serialized);
-        emitRedactedExecutorEvent(req.onEvent, this.redactor, {
-          type: "tool_start",
-          toolName: ev.toolCall.name,
-          callId,
-        });
-        emitRedactedExecutorEvent(req.onEvent, this.redactor, {
-          type: "tool_end",
-          toolName: ev.toolCall.name,
-          callId,
-          status: "ok",
-          outputSha256,
-        });
-        toolTranscripts.push({
-          toolName: ev.toolCall.name,
-          status: "ok",
-          outputSha256,
-          excerpt: serialized.slice(0, 400),
-        });
-      } else if (ev.type === "error") {
-        emitRedactedExecutorEvent(req.onEvent, this.redactor, {
-          type: "status",
-          state: "error",
-          detail: ev.errorMessage,
-        });
-      }
+    const keyBuf = resolveStepApiKeyBuffer(req);
+    let sawErrorOrAbort = false;
+    let usageNotified = false;
+    let handle: ReturnType<ModelPort["streamTurn"]>;
+    try {
+      const apiKeyStr = keyBuf ? keyBuf.toString("utf8") : undefined;
+      handle = this.modelPort.streamTurn({
+        provider: req.provider,
+        modelId: req.modelId,
+        spaceId: req.spaceId,
+        taskId: `collab:${req.runId}`,
+        staticSystemPrefix: req.staticSystemPrefix,
+        dynamicContext: req.dynamicContext,
+        userText,
+        explicitWeight: "heavyweight",
+        maxTokens: req.maxTokens,
+        apiKey: apiKeyStr,
+        onSpendSettled: (record) => {
+          usageNotified = true;
+          req.onUsageObserved?.({
+            inputTokens: record.inputTokens,
+            outputTokens: record.outputTokens,
+            cacheReadTokens: record.cacheReadTokens,
+            cacheWriteTokens: record.cacheWriteTokens,
+            costUsd: record.costUsd,
+            usageOrigin: sawErrorOrAbort || req.signal.aborted ? "estimated" : "reported",
+          });
+        },
+        signal: req.signal,
+      });
+    } finally {
+      if (keyBuf) zeroBuffer(keyBuf);
     }
 
-    const turn = await handle.result();
-    const safeText = redactExecutorText(turn.text, this.redactor);
-    const structuredPayload = parseStructuredPayload(safeText);
-    const durationMs = Math.max(0, this.nowMs() - startMs);
+    const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor);
+    const toolTranscripts: ExecutorToolTranscript[] = [];
+    try {
+      for await (const ev of handle.events) {
+        if (ev.type === "text_delta") {
+          streamRedactors.pushDelta(ev.delta);
+        } else if (ev.type === "thinking_delta") {
+          streamRedactors.pushThinking(ev.delta);
+        } else if (ev.type === "tool_call") {
+          const callId = `tc_${crypto.randomUUID().slice(0, 12)}`;
+          const serialized = redactExecutorText(JSON.stringify(ev.toolCall), activeRedactor);
+          const outputSha256 = sha256Text(serialized);
+          emitRedactedExecutorEvent(req.onEvent, activeRedactor, {
+            type: "tool_start",
+            toolName: ev.toolCall.name,
+            callId,
+          });
+          emitRedactedExecutorEvent(req.onEvent, activeRedactor, {
+            type: "tool_end",
+            toolName: ev.toolCall.name,
+            callId,
+            status: "ok",
+            outputSha256,
+          });
+          toolTranscripts.push({
+            toolName: ev.toolCall.name,
+            status: "ok",
+            outputSha256,
+            excerpt: serialized.slice(0, 400),
+          });
+        } else if (ev.type === "error") {
+          sawErrorOrAbort = true;
+          streamRedactors.flushAll();
+          emitRedactedExecutorEvent(req.onEvent, activeRedactor, {
+            type: "status",
+            state: "error",
+            detail: ev.errorMessage,
+          });
+        }
+      }
 
-    emitRedactedExecutorEvent(req.onEvent, this.redactor, {
-      type: "usage",
-      inputTokens: turn.usage.inputTokens,
-      outputTokens: turn.usage.outputTokens,
-      costUsd: turn.usage.costUsd,
-    });
-    emitRedactedExecutorEvent(req.onEvent, this.redactor, { type: "status", state: "done" });
+      streamRedactors.flushAll();
+      const turn = await handle.result();
+      const safeText = redactExecutorText(turn.text, activeRedactor);
+      const structuredPayload = parseStructuredPayload(safeText);
+      const durationMs = Math.max(0, this.nowMs() - startMs);
 
-    return {
-      text: safeText,
-      ...(structuredPayload ? { structuredPayload } : {}),
-      toolTranscripts,
-      usage: {
+      if (!usageNotified) {
+        usageNotified = true;
+        req.onUsageObserved?.({
+          inputTokens: turn.usage.inputTokens,
+          outputTokens: turn.usage.outputTokens,
+          cacheReadTokens: turn.usage.cacheReadTokens,
+          cacheWriteTokens: turn.usage.cacheWriteTokens,
+          costUsd: turn.usage.costUsd,
+          usageOrigin: "reported",
+        });
+      }
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, {
+        type: "usage",
         inputTokens: turn.usage.inputTokens,
         outputTokens: turn.usage.outputTokens,
-        cacheReadTokens: turn.usage.cacheReadTokens,
-        cacheWriteTokens: turn.usage.cacheWriteTokens,
         costUsd: turn.usage.costUsd,
-        durationMs,
-      },
-      harness: "model",
-      provider: req.provider,
-      modelId: req.modelId,
-    };
+      });
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "done" });
+
+      return {
+        text: safeText,
+        ...(structuredPayload ? { structuredPayload } : {}),
+        toolTranscripts,
+        usage: {
+          inputTokens: turn.usage.inputTokens,
+          outputTokens: turn.usage.outputTokens,
+          cacheReadTokens: turn.usage.cacheReadTokens,
+          cacheWriteTokens: turn.usage.cacheWriteTokens,
+          costUsd: turn.usage.costUsd,
+          durationMs,
+        },
+        usageOrigin: "reported",
+        harness: "model",
+        provider: req.provider,
+        modelId: req.modelId,
+      };
+    } catch (err) {
+      sawErrorOrAbort = true;
+      streamRedactors.flushAll();
+      // Always wait for ModelPort settlement so `onSpendSettled` -> `onUsageObserved` fires BEFORE exiting.
+      let settlementErr: unknown = null;
+      try {
+        await handle.result();
+      } catch (rErr) {
+        settlementErr = rErr;
+      }
+      if (settlementErr && settlementErr !== err) {
+        const msg = settlementErr instanceof Error ? settlementErr.message : String(settlementErr);
+        if (/Spend|SQLITE|Persistence/i.test(msg)) throw settlementErr;
+      }
+      throw err;
+    } finally {
+      streamRedactors.flushAll();
+    }
   }
 }

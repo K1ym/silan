@@ -12,6 +12,7 @@ export interface AcquireEnvLeaseOptions {
   signal?: AbortSignal;
   envVarMap?: Readonly<Record<string, string>>;
   getAuthorityEpoch?: () => number;
+  caseInsensitive?: boolean;
 }
 
 export interface RuntimeCredentialLease {
@@ -56,7 +57,12 @@ export async function acquireEnvLease(
 
   try {
     for (const name of uniqueNames) {
-      const resolved = await vault.resolveSecretValue({ name, callerSpaceId: opts.callerSpaceId, allowGlobal });
+      const resolved = await vault.resolveSecretValue({
+        name,
+        callerSpaceId: opts.callerSpaceId,
+        allowGlobal,
+        caseInsensitive: opts.caseInsensitive,
+      });
       buffers.set(name, Buffer.from(resolved.value, "utf8"));
       leasedIds.add(resolved.metadata.id);
       if (opts.redactor) {
