@@ -39,13 +39,14 @@ export function planDaemonEventInvalidation(ev: DaemonEventFrame): QueryInvalida
     );
   }
   if (t === "runtime.reflected") return plan([queryKeys.commitments, queryKeys.memories, ...spaceOnly(ev.spaceId)]);
-  if (t === "playbook.executed") {
+  if (t === "playbook.executed" || t === "playbook.v2_run_completed") {
     return plan(
       ev.spaceId
         ? [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories, queryKeys.spaceSnapshot(ev.spaceId)]
         : [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories],
     );
   }
+  if (t.startsWith("playbook.")) return plan(spaceOnly(ev.spaceId));
   if (t === "conversation.deleted") {
     return plan(ev.spaceId ? [queryKeys.workspaceBootstrap, queryKeys.spaceSnapshot(ev.spaceId)] : [queryKeys.workspaceBootstrap]);
   }
@@ -59,7 +60,7 @@ export function planDaemonEventInvalidation(ev: DaemonEventFrame): QueryInvalida
   if (t === "executor.failover") return plan(ev.spaceId ? [queryKeys.spend, queryKeys.spaceSnapshot(ev.spaceId)] : [queryKeys.spend]);
   if (t.startsWith("mcp_memory.")) return plan(t.includes("proposal") ? [queryKeys.privacyAudit, queryKeys.memories] : [queryKeys.privacyAudit]);
   if (t.startsWith("collaboration.")) return plan([queryKeys.collaboration(ev.spaceId), queryKeys.spend]);
-  if (t === "compartment.shredded" || t.startsWith("hold.")) {
+  if (t === "compartment.shredded" || t.startsWith("hold.") || t === "shared_space.tombstoned" || t === "shared_space.excerpt_published") {
     return plan(
       ev.spaceId
         ? [queryKeys.workspaceBootstrap, queryKeys.privacyAudit, queryKeys.spaceSnapshot(ev.spaceId)]
@@ -69,7 +70,7 @@ export function planDaemonEventInvalidation(ev: DaemonEventFrame): QueryInvalida
   if (t.startsWith("node.")) {
     return plan(ev.spaceId ? [queryKeys.workspaceBootstrap, queryKeys.spaceSnapshot(ev.spaceId)] : [queryKeys.workspaceBootstrap]);
   }
-  if (ev.spaceId && (t.startsWith("space.") || t.startsWith("space_bot."))) {
+  if (ev.spaceId && (t.startsWith("space.") || t.startsWith("space_bot.") || t.startsWith("shared_space."))) {
     return plan([queryKeys.workspaceBootstrap, queryKeys.spaceSnapshot(ev.spaceId)]);
   }
   return plan([queryKeys.workspaceBootstrap]);

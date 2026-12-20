@@ -70,7 +70,7 @@ export function getV04DomainInvalidationKeys(ev: DaemonEventFrame): readonly Que
   if (t.startsWith("isolated_run.")) {
     return sp ? [queryKeys.isolatedRuns(), queryKeys.isolatedRuns(sp)] : [queryKeys.isolatedRuns()];
   }
-  if (t === "playbook.executed") return [queryKeys.playbooks];
+  if (t.startsWith("playbook.")) return [queryKeys.playbooks];
   if (t === "contract.changed" || t === "workstream.acked") {
     return [sp ? queryKeys.workstreamDrift(sp) : queryKeys.workstreamDrift()];
   }

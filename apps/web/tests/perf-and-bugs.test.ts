@@ -103,7 +103,7 @@ function makeBootstrapFixture(overrides?: Partial<Record<string, unknown>>) {
   };
 }
 
-test("B-1 & Step1-WS: Exhaustive 1-to-1 check across ALL 89 backend DAEMON_EVENT_TYPES + payload escalations", () => {
+test("B-1 & Step1-WS: Exhaustive 1-to-1 check across ALL 99 backend DAEMON_EVENT_TYPES + payload escalations", () => {
   const spKey = queryKeys.spaceSnapshot("sp-1");
   const colKeys = [queryKeys.collaboration("sp-1"), queryKeys.spend];
   const expectedByType: Record<string, { fullReset?: boolean; keys: readonly (readonly unknown[])[] }> = {
@@ -153,6 +153,10 @@ test("B-1 & Step1-WS: Exhaustive 1-to-1 check across ALL 89 backend DAEMON_EVENT
     "runtime.turn": { keys: [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories, spKey] },
     "runtime.reflected": { keys: [queryKeys.commitments, queryKeys.memories, spKey] },
     "playbook.executed": { keys: [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories, spKey] },
+    "playbook.v2_created": { keys: [spKey] },
+    "playbook.v2_run_completed": { keys: [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories, spKey] },
+    "playbook.proposal_created": { keys: [spKey] },
+    "playbook.version_published": { keys: [spKey] },
     "conversation.deleted": { keys: [queryKeys.workspaceBootstrap, spKey] },
     "settings.model_updated": { keys: [queryKeys.modelSettings, queryKeys.onboardingProbe] },
     "secret.stored": { keys: [queryKeys.workspaceBootstrap, queryKeys.onboardingProbe] },
@@ -180,6 +184,12 @@ test("B-1 & Step1-WS: Exhaustive 1-to-1 check across ALL 89 backend DAEMON_EVENT
     "mcp_memory.client_revoked": { keys: [queryKeys.privacyAudit] },
     "mcp_memory.proposal_created": { keys: [queryKeys.privacyAudit, queryKeys.memories] },
     "mcp_memory.proposal_resolved": { keys: [queryKeys.privacyAudit, queryKeys.memories] },
+    "shared_space.created": { keys: [queryKeys.workspaceBootstrap, spKey] },
+    "shared_space.member_updated": { keys: [queryKeys.workspaceBootstrap, spKey] },
+    "shared_space.key_rotated": { keys: [queryKeys.workspaceBootstrap, spKey] },
+    "shared_space.excerpt_published": { keys: [queryKeys.workspaceBootstrap, queryKeys.privacyAudit, spKey] },
+    "shared_space.tombstoned": { keys: [queryKeys.workspaceBootstrap, queryKeys.privacyAudit, spKey] },
+    "shared_space.host_promoted": { keys: [queryKeys.workspaceBootstrap, spKey] },
     "node.paired": { keys: [queryKeys.workspaceBootstrap, spKey] },
     "node.lease_dispatched": { keys: [queryKeys.workspaceBootstrap, spKey] },
     "node.lease_revoked": { keys: [queryKeys.workspaceBootstrap, spKey] },
