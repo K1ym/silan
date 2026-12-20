@@ -17,7 +17,14 @@ export function assertArtifactsDirIntegrity(dataDir: string, compartmentId?: str
   if (compartmentId) {
     assertSafeArtifactSegment(compartmentId, "CompartmentId");
     const cmpDir = path.join(root, compartmentId);
-    targets.push(cmpDir, path.join(cmpDir, "effects"), path.join(cmpDir, "sessions"), path.join(cmpDir, "evidence"));
+    targets.push(
+      cmpDir,
+      path.join(cmpDir, "effects"),
+      path.join(cmpDir, "sessions"),
+      path.join(cmpDir, "evidence"),
+      path.join(cmpDir, "connectors"),
+      path.join(cmpDir, "nodes"),
+    );
   }
   for (const dir of targets) {
     let st: fs.Stats;

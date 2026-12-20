@@ -13,11 +13,16 @@ import type { Microkernel } from "../../../packages/kernel/src/index.ts";
 import { MemoryProjectionStore } from "../../../packages/memory/src/index.ts";
 import { NoteStore } from "../../../packages/notes/src/index.ts";
 import {
+  CALDAV_WRITE_PORT_ID,
+  EMAIL_SMTP_PORT_ID,
+} from "../../../packages/ports/src/index.ts";
+import {
   OutputRedactor,
   type CredentialVault,
   type PreSendSecretScanner,
 } from "../../../packages/secrets/src/index.ts";
 import { registerAcpExecutorPort } from "./collaboration-bootstrap.ts";
+import type { PrimaryNodeHub } from "./node-hub.ts";
 import type { CognitionPurgeCounters } from "./route-helpers.ts";
 import { initPreferenceSampleSetsSchema, purgeCompartmentPreferenceSampleSetsInTx } from "./routes-cognition-v03.ts";
 import type { DaemonStore } from "./store.ts";
@@ -44,6 +49,16 @@ export function registerDaemonPorts(kernel: Microkernel): void {
   });
   registerAcpExecutorPort(kernel);
   registerWaveC2Ports(kernel);
+  for (const id of [EMAIL_SMTP_PORT_ID, CALDAV_WRITE_PORT_ID]) {
+    kernel.registerPort({
+      id,
+      kind: "deterministic",
+      trusted: false,
+      externalEgress: true,
+      physicalCeiling: "irreversible",
+      allowedProvenance: ["claimed", "inferred"],
+    });
+  }
 }
 
 export function createInitialPurgeCounters(): CognitionPurgeCounters {
@@ -221,8 +236,13 @@ export function createRedactorManager(
   return { redactor, syncRedactor, getRedactorForAuth, clearAll };
 }
 
-export function attachDaemonWsUpgrade(server: http.Server, wsHub: WsHub): void {
+export function attachDaemonWsUpgrade(server: http.Server, wsHub: WsHub, nodeHub?: PrimaryNodeHub): void {
   server.on("upgrade", (req, socket, head) => {
+    const rawUrl = req.url ?? "/";
+    if (nodeHub && (rawUrl === "/ws/nodes" || rawUrl.startsWith("/ws/nodes?"))) {
+      nodeHub.handleUpgrade(req, socket, head);
+      return;
+    }
     wsHub.handleUpgrade(req, socket, head);
   });
 }

@@ -28,6 +28,7 @@ const BOOLEAN_FLAGS = new Set([
   "code",
   "include-global",
   "include-revoked",
+  "once",
   "allow-non-loopback",
   "allow-insecure-http",
   "require-approval",

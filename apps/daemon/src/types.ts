@@ -20,8 +20,9 @@ import type { ClipperHttpTransport, DnsLookupFn, WebClipperPort } from "../../..
 import type { CompartmentEnvelopeStore } from "../../../packages/ports/src/effects/index.ts";
 import type { ExecutorPort, ExecutorRegistry } from "../../../packages/ports/src/executor/index.ts";
 import type { ImeAuthContext, ImeEventInbox, ImePairingService } from "../../../packages/ports/src/ime/index.ts";
-import type { ManagedBrowserPort, McpConnectorManager, NetDnsLookupFn } from "../../../packages/ports/src/index.ts";
+import type { ConnectorOAuthManager, ManagedBrowserPort, McpConnectorManager, NetDnsLookupFn } from "../../../packages/ports/src/index.ts";
 import type { ModelPort, SpendPersistenceStore } from "../../../packages/ports/src/model/index.ts";
+import type { PrimaryNodeHub } from "./node-hub.ts";
 import type {
   CredentialVault,
   KekManager,
@@ -217,6 +218,7 @@ export interface DaemonHandle {
   readonly executorRegistry: ExecutorRegistry;
   readonly browserPort: ManagedBrowserPort;
   readonly mcpManager: McpConnectorManager;
+  readonly nodeHub: PrimaryNodeHub;
   /** Returns a SpendPersistenceStore adapter wiring ModelPort directly to daemon.sqlite across restarts. */
   createModelSpendStore(): SpendPersistenceStore;
   close(): Promise<void>;
@@ -281,6 +283,9 @@ export interface DaemonRouterDeps {
   executorRegistry: ExecutorRegistry;
   browserPort: ManagedBrowserPort;
   mcpManager: McpConnectorManager;
+  connectorOAuth: ConnectorOAuthManager;
+  activeConnectorAborts: Map<string, { spaceId: string; controller: AbortController }>;
+  nodeHub: PrimaryNodeHub;
   netDnsLookup?: NetDnsLookupFn;
   teardownSpaceExternalPorts: (spaceId: string) => void;
   hasInjectedModels: boolean;

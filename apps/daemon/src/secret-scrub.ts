@@ -270,6 +270,14 @@ export function executePostSendSecretScrub(params: {
       daemonDb, "connector_items", "id", ["summary_text"],
       "space_id = ? OR compartment_id = ?", [space.id, space.compartmentId], scrub,
     );
+    counts.daemon_connectors += scrubRows(
+      daemonDb, "connector_drafts", "id", ["target_etag"],
+      "space_id = ? OR compartment_id = ?", [space.id, space.compartmentId], scrub,
+    );
+    counts.daemon_connectors += scrubRows(
+      daemonDb, "connector_accounts", "id", ["label"],
+      "space_id = ? OR compartment_id = ?", [space.id, space.compartmentId], scrub,
+    );
     daemonDb.exec("COMMIT");
   } catch (err) {
     daemonDb.exec("ROLLBACK");

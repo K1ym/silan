@@ -25,7 +25,9 @@ import { registerBotRoutes } from "./routes-bots.ts";
 import { registerBrowserRoutes } from "./routes-browser.ts";
 import { abortCollaborationsForSpace } from "./collaboration-runner.ts";
 import { registerCollaborationRoutes } from "./routes-collaborations.ts";
+import { registerConnectorRoutes } from "./routes-connectors.ts";
 import { registerMcpRoutes } from "./routes-mcp.ts";
+import { registerNodeRoutes } from "./routes-nodes.ts";
 import { registerWorkstreamDriftRoutes } from "./routes-workstreams-drift.ts";
 import { registerCognitionV03Routes } from "./routes-cognition-v03.ts";
 import { registerCognitionRoutes } from "./routes-cognition.ts";
@@ -533,6 +535,8 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
   registerCollaborationRoutes(app, deps);
   registerBrowserRoutes(app, deps);
   registerMcpRoutes(app, deps);
+  registerConnectorRoutes(app, deps);
+  registerNodeRoutes(app, deps);
   registerWorkstreamDriftRoutes(app, deps);
   registerLineageRoutes(app, deps);
   registerIsolatedRunRoutes(app, deps);

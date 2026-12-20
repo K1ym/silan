@@ -12,7 +12,9 @@ import {
 } from "../../../packages/contracts/src/index.ts";
 import { CompartmentShreddedError, runStrictWalTruncateAndVacuum } from "../../../packages/memory/src/index.ts";
 import { purgeBotCollaborationsInTx, purgeSpaceCollaborationsInTx } from "./store-collaborations-schema.ts";
+import { purgeSpaceConnectorsInTx } from "./store-connectors.ts";
 import { purgeSpaceMcpAttachmentsInTx } from "./store-mcp.ts";
+import { purgeSpaceNodesInTx } from "./store-nodes.ts";
 import type { ChatTurnRecord, ChatTurnRow, CommitmentRow } from "./store-mappers.ts";
 import { mapChatTurnRow, mapCommitmentRow } from "./store-mappers.ts";
 import type { PendingShredCompartment } from "./types.ts";
@@ -360,6 +362,8 @@ export function purgeDaemonCompartmentData(
       const spCollab = purgeSpaceCollaborationsInTx(db, validCompartment, spaceId);
       collabEntityIds.push(...spCollab.deletedRunIds, ...spCollab.deletedRoundIds);
       purgeSpaceMcpAttachmentsInTx(db, spaceId);
+      purgeSpaceConnectorsInTx(db, validCompartment, spaceId);
+      purgeSpaceNodesInTx(db, validCompartment, spaceId);
       deletedMandates = Number(db.prepare(`DELETE FROM mandates WHERE space_id = ?`).run(spaceId).changes);
       deletedDeliberations = Number(db.prepare(`DELETE FROM deliberations WHERE space_id = ?`).run(spaceId).changes);
       deletedCommitments = Number(db.prepare(`DELETE FROM commitments WHERE space_id = ?`).run(spaceId).changes);

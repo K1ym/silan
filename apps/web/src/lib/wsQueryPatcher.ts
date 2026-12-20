@@ -10,7 +10,7 @@ import { queryKeys } from "@/lib/queryKeys";
 export type QueryInvalidationPlan = { fullReset: boolean; keys: readonly (readonly unknown[])[] };
 
 const NOOP = new Set(["daemon.started", "secret.scan_blocked", "backup.exported", "backup.open_exported", "clip.created"]);
-const SPACE_PREFIXES = ["note.", "margin_note.", "deliberation.", "mandate.", "synthesis.", "tension.", "workstream.", "plan.", "trust_cell."];
+const SPACE_PREFIXES = ["note.", "margin_note.", "deliberation.", "mandate.", "synthesis.", "tension.", "workstream.", "plan.", "trust_cell.", "connector."];
 
 const plan = (keys: readonly (readonly unknown[])[], fullReset = false): QueryInvalidationPlan => ({ fullReset, keys });
 const spaceOnly = (spaceId: string | null) => [spaceId ? queryKeys.spaceSnapshot(spaceId) : queryKeys.allSpaceSnapshots];
@@ -61,6 +61,9 @@ export function planDaemonEventInvalidation(ev: DaemonEventFrame): QueryInvalida
         ? [queryKeys.workspaceBootstrap, queryKeys.privacyAudit, queryKeys.spaceSnapshot(ev.spaceId)]
         : [queryKeys.workspaceBootstrap, queryKeys.privacyAudit],
     );
+  }
+  if (t.startsWith("node.")) {
+    return plan(ev.spaceId ? [queryKeys.workspaceBootstrap, queryKeys.spaceSnapshot(ev.spaceId)] : [queryKeys.workspaceBootstrap]);
   }
   if (ev.spaceId && (t.startsWith("space.") || t.startsWith("space_bot."))) {
     return plan([queryKeys.workspaceBootstrap, queryKeys.spaceSnapshot(ev.spaceId)]);
