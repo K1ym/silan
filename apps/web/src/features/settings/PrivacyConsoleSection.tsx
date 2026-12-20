@@ -1,241 +1,276 @@
-import { useState } from "react";
-import { DownloadSimple, ShieldWarning } from "@/ui/icons";
-import type { PrivacyAuditResponse } from "@/api/silanTypes";
-import { formatRelativeTime } from "@/hooks/daemonMappers";
+import { useEffect, useState } from "react";
+import { DownloadSimple, Plus, ShieldWarning } from "@/ui/icons";
+import { silanClient } from "@/api/silanClient";
+import type { PrivacyAuditResponse, SpendSummaryResponse } from "@/api/silanTypes";
+import { PrivacyNestedModals, type PrivacyNestedAction } from "@/features/settings/PrivacyModals";
+import { redactAllSecrets } from "@/lib/promptHelpers";
+import type { ActionOutcome, PairedDeviceRecord, SpaceItem, VaultKeyRecord } from "@/types/domain";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
-import { SilanUiIcon } from "@/ui/SilanUiIcon";
 
+const SLIDER_COMMIT_KEYS = new Set([
+  "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown",
+]);
+
+function looksLikeSecretInName(name: string): boolean {
+  const trimmed = name.trim();
+  if (!trimmed) return false;
+  if (redactAllSecrets(trimmed).redactedCount > 0) return true;
+  if (/^(?:sk-|sk-ant-|AIza|ghp_|gho_|xoxb-|xoxp-|Bearer\s)/i.test(trimmed)) return true;
+  return trimmed.length >= 28 && !/^[A-Z0-9_]+$/.test(trimmed);
+}
+
+/**
+ * Floating Settings Tab 3 (`隐私与权限`):
+ * Single-column 1px hairline rows with full Phase 1 security parity.
+ */
 export function PrivacyConsoleSection({
-  daemonConnected,
-  pairedDeviceCount,
+  daemonReady,
+  spaces,
+  pairedDevices,
+  vaultKeys,
   audit,
+  spendSummary,
   auditError,
-  onShredCompartment,
+  onRefreshDaemon,
+  onLogout,
   onNotify,
 }: {
-  daemonConnected: boolean;
-  pairedDeviceCount: number;
+  daemonReady: boolean;
+  spaces: SpaceItem[];
+  pairedDevices: PairedDeviceRecord[];
+  vaultKeys: VaultKeyRecord[];
   audit: PrivacyAuditResponse | null;
+  spendSummary: SpendSummaryResponse | null;
   auditError?: string;
-  onShredCompartment: (compartmentId: string) => Promise<{ ok: boolean; message: string }>;
+  onRefreshDaemon: () => Promise<boolean>;
+  onLogout?: () => Promise<ActionOutcome>;
   onNotify: (msg: string) => void;
 }) {
-  const [confirmTarget, setConfirmTarget] = useState<{ id: string; label: string } | null>(null);
-  const [typedConfirm, setTypedConfirm] = useState("");
-  const [shredding, setShredding] = useState(false);
+  const [nested, setNested] = useState<PrivacyNestedAction>(null);
+  const [vaultAddOpen, setVaultAddOpen] = useState(false);
+  const [vaultName, setVaultName] = useState("");
+  const [vaultScope, setVaultScope] = useState("");
+  const [vaultValue, setVaultValue] = useState("");
+  const [savingVault, setSavingVault] = useState(false);
 
-  const spaceCompartments = audit?.compartments ?? [];
-  const botCompartments = audit?.botCompartments ?? [];
-  const totalCompartments = spaceCompartments.length + botCompartments.length;
+  const activeSpend = spendSummary ?? audit?.spend ?? null;
+  const liveDailyLimit = activeSpend?.budget?.dailyLimitUsd ?? 10;
+  const liveDailySpent = activeSpend?.dailySpentUsd ?? 0;
+  const [budgetVal, setBudgetVal] = useState(liveDailyLimit);
 
-  const logs = (audit?.memoryAccessLog ?? []).slice(0, 12).map((l) => ({
-    id: l.id,
-    actor: l.actorId,
-    action: `${l.operation} (${l.layer} · ${l.resultCount} 条${l.crossSpace ? " · 跨舱" : ""})`,
-    space: l.targetSpaceId ?? l.callerSpaceId ?? "全局",
-    time: formatRelativeTime(l.timestampMs),
-  }));
+  useEffect(() => { setBudgetVal(liveDailyLimit); }, [liveDailyLimit]);
+  useEffect(() => () => setVaultValue(""), []);
 
-  const executeShred = async () => {
-    if (!confirmTarget || typedConfirm.trim() !== confirmTarget.id) return;
-    setShredding(true);
-    const res = await onShredCompartment(confirmTarget.id);
-    setShredding(false);
-    setConfirmTarget(null);
-    setTypedConfirm("");
-    onNotify(res.message);
+  const activeSpaces = spaces.filter((s) => s.lifecycleState !== "archived");
+  const nameHasSecret = looksLikeSecretInName(vaultName);
+  const canSaveVault = daemonReady && vaultName.trim().length > 0 && vaultValue.trim().length >= 8 && !nameHasSecret && !savingVault;
+
+  const saveVaultKey = async () => {
+    if (!canSaveVault) return;
+    const normalized = vaultName.trim().toUpperCase().replace(/\s+/g, "_");
+    const secretCopy = vaultValue.trim();
+    setVaultValue("");
+    setSavingVault(true);
+    try {
+      await silanClient.storeSecret({ name: normalized, value: secretCopy, kind: "api_key", spaceId: vaultScope || null });
+      setVaultName("");
+      setVaultScope("");
+      setVaultAddOpen(false);
+      await onRefreshDaemon();
+      onNotify(`已加密存入本机密钥库：${normalized}`);
+    } catch (err) {
+      onNotify(`写入密钥库失败：${err instanceof Error ? err.message : "未知错误"}`);
+    } finally {
+      setSavingVault(false);
+    }
+  };
+
+  const commitBudget = async (nextDaily: number) => {
+    if (!daemonReady) return;
+    try {
+      const latest = await silanClient.getSpendSummary();
+      const perTask = latest.budget?.perTaskLimitUsd;
+      if (typeof perTask !== "number" || !Number.isFinite(perTask) || perTask <= 0) {
+        onNotify("未获取到单任务花费上限，已取消更新");
+        return;
+      }
+      await silanClient.setSpendBudget(nextDaily, perTask);
+      await onRefreshDaemon();
+      onNotify(`每日花费上限已更新为 $${nextDaily.toFixed(2)}`);
+    } catch (err) {
+      onNotify(`预算更新失败：${err instanceof Error ? err.message : "未知错误"}`);
+    }
+  };
+
+  const exportAuditJson = () => {
+    if (!daemonReady || !audit) {
+      onNotify("本机宿主未就绪，暂无法导出访问审计");
+      return;
+    }
+    const blob = new Blob([JSON.stringify(audit, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `silan-privacy-audit-${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onNotify("已导出访问审计 JSON（0 明文密钥）");
   };
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h2 className="text-title font-medium text-ink">隐私边界与访问审计</h2>
-          <p className="mt-1 text-ui text-ink-3">
-            清楚掌握哪个窗口、设备或 Bot 读过哪条记忆；不可逆涉密物理碎钥仅在此处显式开放。
-          </p>
-        </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => {
-            if (daemonConnected && audit) {
-              const blob = new Blob([JSON.stringify(audit, null, 2)], { type: "application/json" });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement("a");
-              a.href = url;
-              a.download = `silan-privacy-audit-${Date.now()}.json`;
-              a.click();
-              URL.revokeObjectURL(url);
-              onNotify("已导出当前宿主的隐私访问审计 JSON");
-            } else {
-              onNotify("本地宿主未就绪，暂无法导出隐私审计日志");
-            }
-          }}
-        >
-          <DownloadSimple size={13} />
-          <span>导出审计</span>
-        </Button>
-      </div>
-
+    <div>
       {auditError && (
-        <div className="flex items-start gap-2.5 rounded-card border border-line-danger bg-red-tint px-4 py-3 text-ui text-ink">
-          <ShieldWarning size={15.5} className="mt-0.5 shrink-0 text-red" />
-          <span>隐私审计接口读取失败（{auditError}），以下隔离舱与审计状态当前不可验证。</span>
+        <div className="mb-3 flex items-center gap-2 rounded-row border border-line-danger bg-red-tint px-3 py-2 text-meta text-red">
+          <ShieldWarning size={14} className="shrink-0" />
+          <span>隐私审计读取失败（{auditError}）</span>
         </div>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        {[
-          {
-            label: "受保护隔离舱",
-            value: auditError
-              ? "读取失败"
-              : daemonConnected && audit
-                ? `${totalCompartments} 个隔离舱`
-                : "待同步",
-          },
-          {
-            label: "已配对外部设备",
-            value: `${pairedDeviceCount} 台（窄权限）`,
-          },
-          {
-            label: "审计链与纪元",
-            value: auditError
-              ? "读取失败"
-              : daemonConnected && audit
-                ? `${audit.ring0ChainValid ? "完整" : "异常"} · Epoch ${audit.authorityEpoch}`
-                : "待同步",
-          },
-        ].map((s) => (
-          <div key={s.label} className="mat-card-subtle rounded-card p-3.5">
-            <div className="text-meta text-ink-3">{s.label}</div>
-            <div className="mt-1 text-read font-medium text-ink tabular-nums">{s.value}</div>
-          </div>
-        ))}
+      {/* 1. Paired Devices */}
+      <div className="flex items-center justify-between pt-2 pb-1.5 text-meta font-medium text-ink-4">
+        <span>已配对设备</span>
+        <Button variant="secondary" size="sm" disabled={!daemonReady} onClick={() => setNested({ kind: "pair-ime" })}>
+          <Plus size={12.5} />
+          <span>配对 Silan 输入法</span>
+        </Button>
       </div>
-
-      <div>
-        <div className="mb-2 text-meta font-medium text-ink-3">最近跨舱与记忆访问记录</div>
-        <div className="mat-card-subtle divide-y divide-line-soft rounded-card">
-          {logs.map((log) => (
-            <div key={log.id} className="flex items-center justify-between gap-3 px-4 py-3">
-              <div className="min-w-0">
-                <div className="truncate text-ui text-ink">
-                  <span className="font-medium">{log.actor}</span> · {log.action}
-                </div>
-                <div className="mt-0.5 text-meta text-ink-3">{log.space}</div>
-              </div>
-              <span className="shrink-0 text-meta text-ink-3 tabular-nums">{log.time}</span>
-            </div>
-          ))}
-          {logs.length === 0 && (
-            <div className="px-4 py-5 text-center text-meta text-ink-3">
-              {auditError
-                ? `隐私访问日志读取失败（${auditError}）`
-                : "当前宿主暂无跨舱或记忆访问记录"}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Dedicated Irreversible Physical Crypto-Shredding Valve (Strictly inside Privacy Console) */}
-      <div className="rounded-card border border-line-danger bg-red-tint p-4">
-        <div className="flex items-start gap-2.5">
-          <SilanUiIcon name="forget" size={16} className="mt-0.5 shrink-0 text-red" />
-          <div className="min-w-0 flex-1">
-            <div className="text-ui font-medium text-ink">彻底遗忘 · 涉密隔离舱不可逆碎钥</div>
-            <p className="mt-1 text-meta leading-relaxed text-ink-2">
-              日常整理请使用空间 / Bot / 记忆页面的可逆「归档降权」。仅在清理 NDA 涉密或敏感数据时，在此销毁对应隔离舱的加密密钥与全部投影（执行后永久不可恢复）。
-            </p>
-          </div>
-        </div>
-
-        {daemonConnected && totalCompartments > 0 ? (
-          <div className="mt-3.5 divide-y divide-line-soft rounded-popover border border-line bg-surface">
-            {[
-              ...spaceCompartments.map((c) => ({
-                id: c.compartmentId,
-                label: `空间 · ${c.spaceName}`,
-                state: c.lifecycleState === "archived" ? "已归档" : "活跃",
-                holds: c.activeLegalHolds,
-              })),
-              ...botCompartments.map((b) => ({
-                id: b.compartmentId,
-                label: `Bot · ${b.botName} (@${b.handle})`,
-                state: b.lifecycleState === "archived" ? "已归档" : "活跃",
-                holds: b.activeLegalHolds,
-              })),
-            ].map((item) => (
-              <div
-                key={item.id}
-                className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-ui text-ink">
-                    <span className="truncate font-medium">{item.label}</span>
-                    <span className="rounded-badge bg-inset px-1.5 py-0.5 text-micro text-ink-3">
-                      {item.state}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 font-mono text-micro text-ink-3">{item.id}</div>
-                </div>
-                <button
-                  type="button"
-                  disabled={item.holds > 0}
-                  onClick={() => {
-                    setConfirmTarget({ id: item.id, label: item.label });
-                    setTypedConfirm("");
-                  }}
-                  className="inline-flex h-7 items-center gap-1 rounded-control border border-line-danger px-2.5 text-meta font-medium text-red transition-colors hover:bg-red-tint disabled:opacity-40"
-                >
-                  <SilanUiIcon name="forget" size={13} />
-                  <span>{item.holds > 0 ? "存在冻结保全" : "彻底遗忘"}</span>
-                </button>
-              </div>
-            ))}
-          </div>
+      <div className="divide-y divide-line-soft">
+        {pairedDevices.length === 0 ? (
+          <div className="py-3 text-meta text-ink-3">暂无外部配对设备，可点击右上角生成 60 秒一次性配对链接。</div>
         ) : (
-          <div className="mt-3 rounded-popover border border-line-soft bg-surface px-3.5 py-2.5 text-meta text-ink-3">
-            连接本机 Silan 宿主后，可在此逐舱查验并触发不可逆加密碎钥销毁。
-          </div>
-        )}
-
-        {confirmTarget && (
-          <div className="mt-3 rounded-popover border border-line-danger bg-surface p-3.5 shadow-card">
-            <div className="text-ui font-medium text-red">
-              二次确认：永久销毁「{confirmTarget.label}」
-            </div>
-            <p className="mt-1 text-meta text-ink-2">
-              请输入隔离舱编号 <code className="font-mono text-ink">{confirmTarget.id}</code> 以确认不可逆物理碎钥：
-            </p>
-            <div className="mt-2.5 flex flex-wrap items-center gap-2">
-              <Input
-                uiSize="sm"
-                tone="page"
-                mono
-                value={typedConfirm}
-                onChange={(e) => setTypedConfirm(e.target.value)}
-                placeholder={confirmTarget.id}
-                aria-label="输入隔离舱编号确认碎钥"
-                className="min-w-[200px] flex-1 focus:border-red"
-              />
-              <Button variant="ghost" size="sm" onClick={() => setConfirmTarget(null)}>
-                取消
+          pairedDevices.map((dev) => (
+            <div key={dev.id} className="flex items-center justify-between gap-3 py-3">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-base text-ink">{dev.name}</div>
+                <div className="mt-0.5 text-meta text-ink-3">{dev.scope} · {dev.active}</div>
+              </div>
+              <Button variant="ghost" size="sm" disabled={!daemonReady} onClick={() => setNested({ kind: "revoke-device", device: dev })} className="text-red">
+                停用
               </Button>
-              <button
-                type="button"
-                disabled={shredding || typedConfirm.trim() !== confirmTarget.id}
-                onClick={() => void executeShred()}
-                className="inline-flex h-8 items-center rounded-control bg-red-solid px-3 text-meta font-medium text-on-danger transition-opacity disabled:opacity-40"
-              >
-                {shredding ? "销毁中…" : "确认不可逆销毁"}
-              </button>
             </div>
+          ))
+        )}
+      </div>
+
+      {/* 2. Secret Vault */}
+      <div className="flex items-center justify-between pt-5 pb-1.5 text-meta font-medium text-ink-4">
+        <span>密钥库（零明文回显）</span>
+        <Button variant="secondary" size="sm" disabled={!daemonReady} onClick={() => setVaultAddOpen((v) => !v)}>
+          {vaultAddOpen ? "收起" : "+ 添加密钥"}
+        </Button>
+      </div>
+      {vaultAddOpen && (
+        <div className="mat-card-subtle anim-fade-in mb-3 flex flex-col gap-2.5 rounded-card p-3.5">
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-micro text-ink-3" htmlFor="silan-vault-name">密钥名称</label>
+              <Input id="silan-vault-name" uiSize="sm" tone="surface" mono value={vaultName} onChange={(e) => setVaultName(e.target.value)} placeholder="NOTION_TOKEN" autoComplete="off" />
+            </div>
+            <div>
+              <label className="mb-1 block text-micro text-ink-3" htmlFor="silan-vault-scope">访问范围</label>
+              <select id="silan-vault-scope" value={vaultScope} onChange={(e) => setVaultScope(e.target.value)} className="h-8 w-full rounded-control border border-line bg-surface px-2 text-ui text-ink outline-none focus:border-accent">
+                <option value="">全局可用</option>
+                {activeSpaces.map((sp) => <option key={sp.id} value={sp.id}>仅限「{sp.name}」</option>)}
+              </select>
+            </div>
+          </div>
+          {nameHasSecret && (
+            <div className="text-meta text-red">名称栏疑似误贴密钥明文，请改为变量名并将密钥填入下方密钥值栏。</div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Input type="password" uiSize="sm" tone="surface" mono value={vaultValue} onChange={(e) => setVaultValue(e.target.value)} placeholder="粘贴密钥值（仅加密落盘）" autoComplete="off" className="min-w-[180px] flex-1" />
+            <Button variant="primary" size="sm" disabled={!canSaveVault} onClick={() => void saveVaultKey()}>加密存入</Button>
+          </div>
+        </div>
+      )}
+      <div className="divide-y divide-line-soft">
+        {vaultKeys.length === 0 ? (
+          <div className="py-3 text-meta text-ink-3">安全箱中暂无已登记密钥。</div>
+        ) : (
+          vaultKeys.map((k) => (
+            <div key={k.id} className="flex items-center justify-between gap-3 py-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-ui text-ink">{k.name}</span>
+                  <span className="font-mono text-meta text-ink-4">{k.masked}</span>
+                </div>
+                <div className="mt-0.5 text-meta text-ink-3">{k.scope} · {k.updatedAt}</div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <Button variant="ghost" size="sm" disabled={!daemonReady} onClick={() => setNested({ kind: "replace-key", keyItem: k })}>替换</Button>
+                <Button variant="ghost" size="sm" disabled={!daemonReady} onClick={() => setNested({ kind: "remove-key", keyItem: k })} className="text-red">移除</Button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* 3. Daily Spend Cap, Audit Export & Current Session */}
+      <div className="divide-y divide-line-soft border-t border-line-soft">
+        <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-base text-ink">每日花费上限</div>
+            <div className="mt-0.5 text-meta text-ink-3">
+              今日已用 <span className="font-mono">${liveDailySpent.toFixed(2)}</span> · 达上限后暂停后台调用
+            </div>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <input
+              type="range"
+              min={1}
+              max={30}
+              step={0.5}
+              disabled={!daemonReady}
+              value={Math.min(30, Math.max(1, budgetVal))}
+              onChange={(e) => setBudgetVal(Number(e.target.value))}
+              onMouseUp={(e) => void commitBudget(Number((e.target as HTMLInputElement).value))}
+              onTouchEnd={(e) => void commitBudget(Number((e.target as HTMLInputElement).value))}
+              onKeyUp={(e) => {
+                if (SLIDER_COMMIT_KEYS.has(e.key)) {
+                  void commitBudget(Number((e.currentTarget as HTMLInputElement).value));
+                }
+              }}
+              aria-label="每日花费上限"
+              className="silan-range w-28"
+            />
+            <span className="w-12 text-right font-mono text-ui text-ink tabular-nums">${budgetVal.toFixed(2)}</span>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 py-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-base text-ink">访问审计日志</div>
+            <div className="mt-0.5 text-meta text-ink-3">导出设备访问与记忆读取元数据（JSON，0 明文密钥）</div>
+          </div>
+          <Button variant="secondary" size="sm" disabled={!daemonReady || !audit} onClick={exportAuditJson}>
+            <DownloadSimple size={13} />
+            <span>导出 JSON</span>
+          </Button>
+        </div>
+
+        {onLogout && (
+          <div className="flex items-center justify-between gap-3 py-3.5">
+            <div className="min-w-0 flex-1">
+              <div className="text-base text-ink">当前会话</div>
+              <div className="mt-0.5 text-meta text-ink-3">清除浏览器登录会话，本机服务与本地数据保持完整</div>
+            </div>
+            <Button variant="secondary" size="sm" disabled={!daemonReady} onClick={() => setNested({ kind: "sign-out" })}>
+              退出登录
+            </Button>
           </div>
         )}
       </div>
+
+      <PrivacyNestedModals
+        nested={nested}
+        daemonReady={daemonReady}
+        activeSpaces={activeSpaces}
+        onClose={() => setNested(null)}
+        onRefreshDaemon={onRefreshDaemon}
+        onLogout={onLogout}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

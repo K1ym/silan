@@ -37,17 +37,26 @@ const { mapSlicesToQueryKeys } = await import("../src/hooks/daemonIncremental.ts
 const { runLoginSession } = await import("../src/hooks/daemonActions.ts");
 const {
   clearSectionErrorKeys,
+  matchesPaletteQuery,
   mergeMapIfChanged,
   mergeWorkspaceCommitments,
+  mergeWorkspaceEffects,
   pruneMapByKeys,
   sameJsonValue,
   selectSpacesToWarm,
 } = await import("../src/hooks/daemonSlices.ts");
 const { hydrateFromDaemon } = await import("../src/hooks/daemonHydrate.ts");
-const { resolveMemoryJumpTarget, scrubStaleSpaceFromUrl } = await import("../src/hooks/storeDefaults.ts");
+const {
+  prefersReducedMotion,
+  readInitialQuery,
+  resolveMemoryJumpTarget,
+  scrubSettingsViewFromUrl,
+  scrubStaleSpaceFromUrl,
+} = await import("../src/hooks/storeDefaults.ts");
+const { translateModelError } = await import("../src/lib/modelErrorTranslator.ts");
 const { consumeSseStream, SilanDaemonClient } = await import("../src/api/silanClient.ts");
 const { useStreamStore } = await import("../src/stores/useStreamStore.ts");
-const { useUiStore } = await import("../src/stores/useUiStore.ts");
+const { hydrateUiDomPreferences, useUiStore } = await import("../src/stores/useUiStore.ts");
 const { MAIN_BRAIN_BOT } = await import("../src/types/domain.ts");
 
 function makeBootstrapFixture(overrides?: Partial<Record<string, unknown>>) {
@@ -136,11 +145,11 @@ test("B-1 & Step1-WS: Exhaustive 1-to-1 check across ALL 79 backend DAEMON_EVENT
     "contract.changed": { keys: [spKey] },
     "commitment.created": { keys: [queryKeys.commitments, spKey] },
     "commitment.updated": { keys: [queryKeys.commitments, spKey] },
-    "effect.prepared": { keys: [queryKeys.effects] },
-    "effect.authorized": { keys: [queryKeys.effects] },
-    "effect.dispatched": { keys: [queryKeys.effects] },
-    "effect.cancelled": { keys: [queryKeys.effects] },
-    "effect.reconciled": { keys: [queryKeys.effects] },
+    "effect.prepared": { keys: [queryKeys.effects, queryKeys.workspaceBootstrap] },
+    "effect.authorized": { keys: [queryKeys.effects, queryKeys.workspaceBootstrap] },
+    "effect.dispatched": { keys: [queryKeys.effects, queryKeys.workspaceBootstrap] },
+    "effect.cancelled": { keys: [queryKeys.effects, queryKeys.workspaceBootstrap] },
+    "effect.reconciled": { keys: [queryKeys.effects, queryKeys.workspaceBootstrap] },
     "runtime.turn": { keys: [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories, spKey] },
     "runtime.reflected": { keys: [queryKeys.commitments, queryKeys.memories, spKey] },
     "playbook.executed": { keys: [queryKeys.workspaceBootstrap, queryKeys.spend, queryKeys.memories, spKey] },
@@ -373,10 +382,13 @@ test("B-5, B-6, B-7 & NB-1..5: LOC ratchets (wsQueryPatcher <= 100, daemonIncrem
   assert.match(docSrc, /mountedKeyRef/, "DocumentSurface must reset dirPath on mountedFolders change (B-6)");
   assert.match(docSrc, /fileReqSeqRef\.current \+= 1/, "DocumentSurface must invalidate in-flight file preview requests (B-6)");
 
-  const wbSrc = fs.readFileSync(path.join(srcRoot, "components/workbench/WorkbenchHost.tsx"), "utf8");
-  const earlyReturnPos = wbSrc.indexOf("if (!open) return null;");
-  const sheetInnerPos = wbSrc.indexOf("const sheetInner =");
-  assert.ok(earlyReturnPos > 0 && earlyReturnPos < sheetInnerPos, "WorkbenchHost must return null before building sheetInner (NB-1)");
+  const wbSrc = fs.readFileSync(path.join(srcRoot, "features/space/FolderWorkbench.tsx"), "utf8");
+  const earlyReturnPos = wbSrc.indexOf("if (!props.open) return null;");
+  const innerPos = wbSrc.indexOf("function FolderWorkbenchInner");
+  assert.ok(earlyReturnPos > 0 && earlyReturnPos < innerPos, "FolderWorkbench must return null before building inner JSX (NB-1)");
+  const spaceWsSrc = fs.readFileSync(path.join(srcRoot, "features/space/SpaceWorkspace.tsx"), "utf8");
+  assert.match(spaceWsSrc, /from\s+["']react-resizable-panels["']/, "SpaceWorkspace must use react-resizable-panels v4");
+  assert.doesNotMatch(spaceWsSrc, /transition-\[width\]/);
 
   const mdSrc = fs.readFileSync(path.join(srcRoot, "components/workbench/MarkdownPreview.tsx"), "utf8");
   assert.doesNotMatch(mdSrc, /行代码/, "MarkdownPreview must stay domain-neutral (NB-5)");
@@ -1036,4 +1048,231 @@ test("FE1-NB2 & FE1-NB4: scrubStaleSpaceFromUrl removes stale ?space= & consumeS
   assert.equal(streamCancelled, true, "aborting signal must cancel SSE ReadableStream reader");
   assert.deepEqual(events, [{ type: "text_delta", delta: "first" }]);
   assert.ok(controllerRef !== null);
+});
+
+test("Phase2A: modelErrorTranslator <= 85 LOC, error translations, ?view=settings modal mapping & structural invariants", () => {
+  const errLines = fs.readFileSync(path.join(srcRoot, "lib/modelErrorTranslator.ts"), "utf8").split("\n").length;
+  assert.ok(errLines <= 85, `modelErrorTranslator.ts must stay <= 85 LOC, got ${errLines}`);
+
+  const e401 = translateModelError({ status: 401, message: "Unauthorized" });
+  assert.equal(e401.code, "401");
+  assert.equal(e401.retryable, false);
+  assert.match(e401.message, /密钥无效或已过期/);
+
+  const e402 = translateModelError({ status: 402, message: "insufficient_quota" });
+  assert.equal(e402.code, "402");
+  assert.equal(e402.retryable, false);
+  assert.match(e402.message, /余额|额度/);
+
+  const e429 = translateModelError({ status: 429, message: "rate_limit" });
+  assert.equal(e429.code, "429");
+  assert.equal(e429.retryable, true);
+  assert.match(e429.message, /限流/);
+
+  const eConn = translateModelError(new Error("connect ECONNREFUSED 127.0.0.1:11434"));
+  assert.equal(eConn.code, "ECONNREFUSED");
+  assert.equal(eConn.retryable, true);
+  assert.match(eConn.message, /无法连接服务地址/);
+
+  const eTime = translateModelError({ name: "AbortError", message: "Request timed out" });
+  assert.equal(eTime.code, "TIMEOUT");
+  assert.equal(eTime.retryable, true);
+  assert.match(eTime.message, /超时/);
+
+  const eCol = translateModelError({ status: 400, message: "BuiltinProviderCollision: openai" });
+  assert.equal(eCol.code, "BUILTIN_COLLISION");
+  assert.equal(eCol.retryable, false);
+
+  const eFallback = translateModelError(new Error("Unexpected upstream error\nstack line 2"));
+  assert.equal(eFallback.code, "UNKNOWN");
+  assert.doesNotMatch(eFallback.message, /stack line 2/);
+
+  // Legacy ?view=settings maps cleanly to settingsModalOpen over active canvas (NB-2)
+  const origWin = globalThis.window;
+  try {
+    (globalThis as { window?: unknown }).window = { location: { search: "?view=settings", hash: "" } };
+    const q1 = readInitialQuery();
+    assert.equal(q1.settingsOpen, true);
+    assert.equal(q1.view, "home");
+
+    (globalThis as { window?: unknown }).window = { location: { search: "?view=settings&space=sp-42", hash: "" } };
+    const q2 = readInitialQuery();
+    assert.equal(q2.settingsOpen, true);
+    assert.equal(q2.view, "space");
+    assert.equal(q2.spaceId, "sp-42");
+  } finally {
+    (globalThis as { window?: unknown }).window = origWin;
+  }
+
+  // Structural checks: Base UI overlays, cmdk palette, Sidebar hover prefetch, zero raw HTTP route copy in settings
+  const modalSrc = fs.readFileSync(path.join(srcRoot, "ui/OverlayModal.tsx"), "utf8");
+  const sheetSrc = fs.readFileSync(path.join(srcRoot, "ui/OverlaySheet.tsx"), "utf8");
+  assert.match(modalSrc, /@base-ui\/react\/dialog/);
+  assert.match(sheetSrc, /@base-ui\/react\/drawer/);
+
+  const cmdkSrc = fs.readFileSync(path.join(srcRoot, "components/CommandPalette.tsx"), "utf8");
+  assert.match(cmdkSrc, /from\s+["']cmdk["']/);
+
+  const sideSrc = fs.readFileSync(path.join(srcRoot, "components/Sidebar.tsx"), "utf8");
+  assert.match(sideSrc, /onPointerEnter.*onPrefetchSpace/);
+
+  const privModalsSrc = fs.readFileSync(path.join(srcRoot, "features/settings/PrivacyModals.tsx"), "utf8");
+  assert.doesNotMatch(privModalsSrc, /DELETE\s+\/api\/auth\/session|POST\s+\/api\//, "no raw HTTP route paths in user copy (NB-3)");
+  assert.match(privModalsSrc, /<OverlayModal\b/, "nested dialogs must compose child OverlayModal (NB-1)");
+
+  const backupSrc = fs.readFileSync(path.join(srcRoot, "features/settings/BackupDownloadSection.tsx"), "utf8");
+  assert.match(backupSrc, /activeLegalHolds\s*>\s*0/, "must enforce activeLegalHolds freeze protection");
+  assert.match(backupSrc, /<OverlayModal\b/, "forget confirm must compose child OverlayModal (NB-1)");
+});
+
+test("Phase2A R1 Fixes (FE2A-B3, FE2A-B5, FE2A-NB1): effect.* invalidation, startup DOM hydration + prefersReducedMotion & scrubSettingsViewFromUrl", () => {
+  // 1. FE2A-B3: effect.* WS events and refreshSlices(["effects"]) invalidate both effects and workspaceBootstrap
+  for (const evType of ["effect.proposed", "effect.prepared", "effect.authorized", "effect.cancelled"]) {
+    assert.deepEqual(
+      planDaemonEventInvalidation({
+        cursor: 9,
+        type: evType,
+        spaceId: "sp-1",
+        authorityEpoch: 1,
+        timestampMs: Date.now(),
+        payload: {},
+      }),
+      { fullReset: false, keys: [queryKeys.effects, queryKeys.workspaceBootstrap] },
+      `${evType} must invalidate both effects and workspaceBootstrap so TuckedTray updates when workbench is closed`,
+    );
+  }
+  assert.deepEqual(mapSlicesToQueryKeys(["effects"]), [queryKeys.effects, queryKeys.workspaceBootstrap]);
+
+  // 2. FE2A-B5: hydrateUiDomPreferences hydrates data-perf-mode, data-reduced-motion, and system dark mode at startup
+  const attrs = new Map<string, string>();
+  const classes = new Set<string>();
+  const fakeDoc = {
+    documentElement: {
+      getAttribute: (k: string) => attrs.get(k) ?? null,
+      setAttribute: (k: string, v: string) => { attrs.set(k, v); },
+      classList: {
+        add: (...names: string[]) => { for (const n of names) classes.add(n); },
+        remove: (...names: string[]) => { for (const n of names) classes.delete(n); },
+        toggle: (name: string, force?: boolean) => {
+          const next = force === undefined ? !classes.has(name) : force;
+          if (next) classes.add(name); else classes.delete(name);
+          return next;
+        },
+      } as unknown as DOMTokenList,
+    },
+  };
+  const storageMap = new Map<string, string>([
+    ["silan-perf-mode", "smooth"],
+    ["silan-reduced-motion", "true"],
+    ["silan-theme", "system"],
+  ]);
+  const fakeWin = {
+    localStorage: { getItem: (k: string) => storageMap.get(k) ?? null },
+    matchMedia: ((q: string) => ({ matches: q === "(prefers-color-scheme: dark)" })) as Window["matchMedia"],
+  };
+  const hydrated = hydrateUiDomPreferences(fakeDoc, fakeWin);
+  assert.deepEqual(hydrated, { perfMode: "smooth", reducedMotion: true, dark: true });
+  assert.equal(attrs.get("data-perf-mode"), "smooth");
+  assert.equal(attrs.get("data-reduced-motion"), "true");
+  assert.equal(classes.has("dark"), true);
+
+  // prefersReducedMotion respects data-reduced-motion="true" even when OS matchMedia is false
+  const origDoc = globalThis.document;
+  const origWin = globalThis.window;
+  try {
+    (globalThis as { document?: unknown }).document = fakeDoc;
+    (globalThis as { window?: unknown }).window = {
+      matchMedia: () => ({ matches: false }),
+    };
+    assert.equal(prefersReducedMotion(), true, "prefersReducedMotion must honor data-reduced-motion=\"true\"");
+    attrs.set("data-reduced-motion", "false");
+    assert.equal(prefersReducedMotion(), false);
+  } finally {
+    (globalThis as { document?: unknown }).document = origDoc;
+    (globalThis as { window?: unknown }).window = origWin;
+  }
+
+  // index.html startup script also hydrates silan-perf-mode, silan-reduced-motion, and system theme
+  const indexHtml = fs.readFileSync(path.resolve(srcRoot, "../index.html"), "utf8");
+  assert.match(indexHtml, /silan-perf-mode/);
+  assert.match(indexHtml, /silan-reduced-motion/);
+  assert.match(indexHtml, /saved\s*===\s*"system"/);
+
+  // 3. FE2A-NB1: scrubSettingsViewFromUrl removes ?view=settings & #view=settings while preserving other params
+  const replaced: string[] = [];
+  const makeUrlWin = (href: string) => ({
+    location: { href } as Location,
+    history: {
+      replaceState: (_state: unknown, _title: string, url?: string | URL | null) => {
+        replaced.push(String(url));
+      },
+    } as History,
+  });
+  assert.equal(scrubSettingsViewFromUrl(makeUrlWin("http://127.0.0.1:4731/?view=settings")), true);
+  assert.equal(scrubSettingsViewFromUrl(makeUrlWin("http://127.0.0.1:4731/?view=settings&space=sp-42")), true);
+  assert.equal(scrubSettingsViewFromUrl(makeUrlWin("http://127.0.0.1:4731/#view=settings&space=sp-42")), true);
+  assert.equal(scrubSettingsViewFromUrl(makeUrlWin("http://127.0.0.1:4731/?view=knowledge&space=sp-42")), false);
+  assert.deepEqual(replaced, ["/", "/?space=sp-42", "/#space=sp-42"]);
+});
+
+test("Phase2A R2 Fixes (FE2A-R2-B1, FE2A-B4, FE2A-R2-NB1/NB2): mergeWorkspaceEffects cache-shadowing, shouldFilter=false palette filtering & StrictMode ruling highlight", () => {
+  const mkEff = (effectId: string, state: string) => ({
+    effectId,
+    spaceId: "sp-1",
+    tool: "files.write",
+    kind: "file_write",
+    state,
+    summary: effectId,
+    createdAtMs: 1_000,
+    updatedAtMs: 1_000,
+  }) as unknown as Parameters<typeof mergeWorkspaceEffects>[0] extends readonly (infer T)[] | undefined ? T : never;
+
+  const pendingA = mkEff("eff-a", "Proposed");
+  const doneB = mkEff("eff-b", "Authorized");
+  const newPendingC = mkEff("eff-c", "Prepared");
+
+  // 1. Cold boot (no effectsQuery yet) returns bootstrap pending items
+  assert.deepEqual(
+    mergeWorkspaceEffects(undefined, [pendingA], { fullUpdatedAt: 0, bootstrapUpdatedAt: 1000, effectsEnabled: false }).map((e) => e.effectId),
+    ["eff-a"],
+  );
+
+  // 2. Warm -> Workbench closed: user resolves eff-a so bootstrap approvals becomes empty while effectsQuery stays stale
+  const afterResolve = mergeWorkspaceEffects([pendingA, doneB], [], {
+    fullUpdatedAt: 1000,
+    bootstrapUpdatedAt: 2000,
+    effectsEnabled: false,
+  });
+  assert.deepEqual(afterResolve.map((e) => `${e.effectId}:${e.state}`), ["eff-b:Authorized"]);
+
+  // 3. Warm -> Workbench closed: new WS effect.prepared arrives in bootstrap (even on same-ms timestamp)
+  const afterNewArrival = mergeWorkspaceEffects([doneB], [newPendingC], {
+    fullUpdatedAt: 2000,
+    bootstrapUpdatedAt: 2000,
+    effectsEnabled: false,
+  });
+  assert.deepEqual(afterNewArrival.map((e) => `${e.effectId}:${e.state}`), ["eff-b:Authorized", "eff-c:Prepared"]);
+
+  // 4. Active effectsQuery strictly newer than bootstrap wins cleanly
+  const activeFull = mergeWorkspaceEffects([pendingA, doneB], [], {
+    fullUpdatedAt: 3000,
+    bootstrapUpdatedAt: 2000,
+    effectsEnabled: true,
+  });
+  assert.deepEqual(activeFull.map((e) => `${e.effectId}:${e.state}`), ["eff-a:Proposed", "eff-b:Authorized"]);
+
+  // 5. FE2A-B4 & FE2A-R2-NB2: deterministic multi-token matcher + shouldFilter={false} + matchedQuery gate
+  assert.equal(matchesPaletteQuery("", ["Generic Title"]), true);
+  assert.equal(matchesPaletteQuery("generic 笔记", ["Generic Title", "动态笔记"]), true);
+  assert.equal(matchesPaletteQuery("ZEBRA_FTS_BODY_9911", ["Generic Title", "Alpha · v1"]), false);
+  const paletteSrc = fs.readFileSync(path.join(srcRoot, "components/CommandPalette.tsx"), "utf8");
+  assert.match(paletteSrc, /shouldFilter=\{false\}/);
+  assert.match(paletteSrc, /serverResult\.matchedQuery\s*===\s*q/);
+  assert.match(paletteSrc, /serverMatchedIds\.has\(r\.id\)/);
+  assert.match(paletteSrc, /value=\{item\.id\}/, "Command.Item must use immutable item.id so 180ms FTS hint enrichment never drops aria-selected/Enter (FE2A-R3-B1)");
+  assert.match(paletteSrc, /value=\{activeValue\}/, "Command root must control activeValue with fallback to renderedIds[0] (FE2A-R3-B1)");
+
+  // 6. FE2A-R2-NB1: SpaceWorkspace guards [p.space.id] reset with prevSpaceIdRef so StrictMode keeps highlight
+  const wsSrc = fs.readFileSync(path.join(srcRoot, "features/space/SpaceWorkspace.tsx"), "utf8");
+  assert.match(wsSrc, /prevSpaceIdRef\.current\s*===\s*p\.space\.id/);
 });

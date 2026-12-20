@@ -1,0 +1,126 @@
+/* ──────────────────────────────────────────────────────────────────────────
+ * Silan Phase 2A Chrome, Resize Handles, cmdk, Floating Settings & Reduced Motion
+ * (Keeps `foundation.css` strictly untouched at its 600/600 LOC cap.)
+ * ────────────────────────────────────────────────────────────────────────── */
+
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* ── Resizable Right Workbench Separator (react-resizable-panels v4) ────── */
+.silan-resize-sep {
+  position: relative;
+  width: 6px;
+  cursor: col-resize;
+  background: transparent;
+  outline: none;
+}
+
+.silan-resize-sep::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--line-soft);
+  transition:
+    background var(--dur-fast) ease,
+    width var(--dur-fast) ease;
+}
+
+.silan-resize-sep:hover::after,
+.silan-resize-sep:focus-visible::after,
+.silan-resize-sep[data-separator="hover"]::after,
+.silan-resize-sep[data-separator="active"]::after {
+  background: var(--accent);
+  width: 2px;
+}
+
+/* ── Tucked Tray (Nested Above Composer) ────────────────────────────────── */
+.silan-tucked-tray {
+  margin: 0 12px -1px;
+  border-bottom: 0;
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+}
+
+/* ── cmdk Command Palette Styling ───────────────────────────────────────── */
+.silan-cmdk [cmdk-group-heading] {
+  padding: 6px 10px 4px;
+  font-size: var(--text-micro);
+  font-weight: var(--weight-ui);
+  letter-spacing: var(--tracking-caps);
+  color: var(--ink-4);
+}
+
+.silan-cmdk [cmdk-item] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-row);
+  color: var(--ink-2);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--dur-micro) ease, color var(--dur-micro) ease;
+}
+
+.silan-cmdk [cmdk-item][data-selected="true"] {
+  background: var(--hover-2);
+  color: var(--ink);
+}
+
+.silan-cmdk [cmdk-empty] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 16px;
+  font-size: var(--text-ui);
+  color: var(--ink-3);
+}
+
+/* ── Floating Settings Modal v3 Dimensions (Zero vh Units) ──────────────── */
+.settings-dialog-shell {
+  width: min(780px, 100%);
+  height: min(600px, calc(100% - 24px));
+  max-height: 100%;
+  background: var(--surface);
+  border: var(--border-hairline) solid var(--line-strong);
+  border-radius: var(--radius-chin);
+  box-shadow: var(--silan-shadow-overlay);
+}
+
+@media (max-width: 767px) {
+  .settings-dialog-shell {
+    width: 100%;
+    height: calc(100% - 16px);
+  }
+}
+
+/* ── Range Slider & Hairline Controls ───────────────────────────────────── */
+.silan-range {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* ── Sonner Unstyled Toast Surface ──────────────────────────────────────── */
+.silan-toast-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(440px, calc(100% - 24px));
+  padding: 8px 14px;
+  border-radius: var(--radius-row);
+  background: var(--ink);
+  color: var(--page);
+  font-size: var(--text-ui);
+  font-weight: var(--weight-ui);
+  box-shadow: var(--silan-shadow-raised);
+}

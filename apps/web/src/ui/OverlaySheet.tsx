@@ -1,10 +1,11 @@
-import { type KeyboardEvent, type ReactNode, type RefObject, useRef } from "react";
-import { trapContainerTab } from "@/lib/focusTrap";
+import type { ReactNode, RefObject } from "react";
+import { Drawer } from "@base-ui/react/drawer";
 import { cn } from "@/lib/cn";
 
 /**
- * Single-Source Floating Side Overlay Sheet Primitive (Left Navigation & Right Workbench):
- * - Owns side-sheet `fixed inset-0` + `.mat-scrim` + `.anim-slide-left/right` + Tab focus trap.
+ * Single-Source Floating Side Overlay Sheet Primitive (`@base-ui/react` Drawer):
+ * - Owns side-sheet `fixed inset-0` + `.mat-scrim` + `.anim-slide-left/right`.
+ * - Ensures drawer popup strictly stacks above the scrim (`z-50` viewport/popup over `z-40` backdrop).
  */
 export function OverlaySheet({
   open,
@@ -23,38 +24,37 @@ export function OverlaySheet({
   onClose: () => void;
   children: ReactNode;
 }) {
-  const internalRef = useRef<HTMLDivElement>(null);
-  const activeRef = containerRef ?? internalRef;
-
-  if (!open) return null;
-
   return (
-    <div
-      className={cn(
-        "fixed inset-0 z-40 flex p-2 sm:p-3",
-        side === "right" ? "justify-end" : "justify-start",
-      )}
+    <Drawer.Root
+      open={open}
+      modal
+      swipeDirection={side}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
     >
-      <button
-        type="button"
-        aria-label={`关闭${label}遮罩`}
-        onClick={onClose}
-        className="mat-scrim fixed inset-0"
-      />
-      <div
-        ref={activeRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={label}
-        onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => trapContainerTab(e, activeRef.current)}
-        className={cn(
-          "relative z-10 h-full",
-          side === "right" ? "anim-slide-right" : "anim-slide-left",
-          className,
-        )}
-      >
-        {children}
-      </div>
-    </div>
+      <Drawer.Portal>
+        <Drawer.Backdrop className="mat-scrim anim-fade-in fixed inset-0 z-40" />
+        <Drawer.Viewport
+          className={cn(
+            "fixed inset-0 z-50 flex p-2 sm:p-3",
+            side === "right" ? "justify-end" : "justify-start",
+          )}
+        >
+          <Drawer.Popup
+            ref={containerRef}
+            aria-label={label}
+            className={cn(
+              "relative z-10 h-full outline-none",
+              side === "right" ? "anim-slide-right" : "anim-slide-left",
+              className,
+            )}
+          >
+            <Drawer.Title className="sr-only">{label}</Drawer.Title>
+            {children}
+          </Drawer.Popup>
+        </Drawer.Viewport>
+      </Drawer.Portal>
+    </Drawer.Root>
   );
 }

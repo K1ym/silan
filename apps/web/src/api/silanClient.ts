@@ -380,6 +380,14 @@ export class SilanDaemonClient extends SilanCoreClient {
     });
   }
 
+  openExportBackup(payload: { outputDir: string }) {
+    return this.request<{ export: { outputDir: string; counts?: Record<string, number>; excludedSecrets?: number } }>(
+      "POST",
+      "/api/backup/open-export",
+      { outputDir: payload.outputDir },
+    );
+  }
+
   probeProviders() {
     return this.request<ProviderProbeOverview>("GET", "/api/onboarding/probe");
   }

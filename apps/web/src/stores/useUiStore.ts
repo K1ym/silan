@@ -19,20 +19,50 @@ const MIN_WORKBENCH_WIDTH = 296;
 const DEFAULT_WORKBENCH_WIDTH = 372;
 const MAX_WORKBENCH_WIDTH = 560;
 
-function readInitialPerfMode(): PerfMode {
-  if (typeof document !== "undefined") {
-    const attr = document.documentElement.getAttribute("data-perf-mode");
-    if (attr === "smooth" || attr === "balanced") return attr;
-  }
+export function hydrateUiDomPreferences(
+  doc: { documentElement: Pick<HTMLElement, "getAttribute" | "setAttribute" | "classList"> } | undefined =
+    typeof document !== "undefined" ? document : undefined,
+  win: { localStorage?: Pick<Storage, "getItem">; matchMedia?: Window["matchMedia"] } | undefined =
+    typeof window !== "undefined" ? window : undefined,
+): { perfMode: PerfMode; reducedMotion: boolean; dark: boolean } {
+  let perfMode: PerfMode = "balanced";
+  let reducedMotion = false;
+  let dark = false;
+  let savedTheme: string | null = null;
   try {
-    if (typeof window !== "undefined" && window.localStorage?.getItem("silan-perf-mode") === "smooth") {
-      return "smooth";
+    const savedPerf = win?.localStorage?.getItem("silan-perf-mode");
+    if (savedPerf === "smooth" || savedPerf === "balanced") {
+      perfMode = savedPerf;
+    } else {
+      const attr = doc?.documentElement.getAttribute("data-perf-mode");
+      if (attr === "smooth" || attr === "balanced") perfMode = attr;
     }
+    const savedRm = win?.localStorage?.getItem("silan-reduced-motion");
+    reducedMotion =
+      savedRm === "true"
+        ? true
+        : savedRm === "false"
+          ? false
+          : doc?.documentElement.getAttribute("data-reduced-motion") === "true";
+    savedTheme = win?.localStorage?.getItem("silan-theme") ?? null;
+    const prefersDark = win?.matchMedia?.("(prefers-color-scheme: dark)").matches === true;
+    dark = savedTheme === "dark" || ((!savedTheme || savedTheme === "system") && prefersDark);
   } catch {
     /* ignore storage errors */
   }
-  return "balanced";
+  if (doc?.documentElement) {
+    doc.documentElement.setAttribute("data-perf-mode", perfMode);
+    doc.documentElement.setAttribute("data-reduced-motion", String(reducedMotion));
+    if (savedTheme === "dark" || savedTheme === "light" || savedTheme === "system") {
+      doc.documentElement.classList.toggle("dark", dark);
+    } else if (dark) {
+      doc.documentElement.classList.add("dark");
+    }
+  }
+  return { perfMode, reducedMotion, dark };
 }
+
+const initialDomPrefs = hydrateUiDomPreferences();
 
 function applyPerfModeToDom(mode: PerfMode): void {
   if (typeof document !== "undefined") {
@@ -72,7 +102,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
   workbenchOpen: false,
   workbenchTab: "document",
   workbenchWidth: DEFAULT_WORKBENCH_WIDTH,
-  perfMode: readInitialPerfMode(),
+  perfMode: initialDomPrefs.perfMode,
   activeModal: "none",
 
   setActiveView: (activeView) => set({ activeView }),

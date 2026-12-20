@@ -2,6 +2,7 @@ import {
   SilanApiError,
   type ConversationSummary,
   type DaemonCommitment,
+  type DaemonEffectSummary,
   type DaemonMemoryConflict,
   type DaemonSecretMetadata,
   type PrivacyAuditResponse,
@@ -206,6 +207,46 @@ export function mergeWorkspaceCommitments(
   for (const item of bootstrapOpenItems ?? []) byId.set(item.id, item);
   for (const sc of activeSnapshotCommitments ?? []) byId.set(sc.id, sc);
   return [...byId.values()];
+}
+
+const PENDING_EFFECT_STATES = new Set(["Proposed", "Prepared"]);
+
+/**
+ * Merges full workspace effects (`GET /api/effects`) with freshly refetched
+ * `workspaceBootstrap.approvals.items` so stale cached `effectsQuery.data`
+ * (when `FolderWorkbench` / `Now` is closed and `effectsQuery` is disabled)
+ * never shadows resolved or newly proposed pending approvals (`FE2A-R2-B1`).
+ */
+export function mergeWorkspaceEffects(
+  fullEffects: readonly DaemonEffectSummary[] | undefined,
+  bootstrapPendingItems: readonly DaemonEffectSummary[] | undefined,
+  opts?: { fullUpdatedAt?: number; bootstrapUpdatedAt?: number; effectsEnabled?: boolean },
+): DaemonEffectSummary[] {
+  if (!fullEffects) return [...(bootstrapPendingItems ?? [])];
+  const fullTs = opts?.fullUpdatedAt ?? 0;
+  const bootTs = opts?.bootstrapUpdatedAt ?? 0;
+  const bootstrapIsNewer =
+    bootstrapPendingItems !== undefined &&
+    (bootTs > fullTs || (opts?.effectsEnabled === false && bootTs >= fullTs));
+  if (!bootstrapIsNewer) return [...fullEffects];
+  const byId = new Map<string, DaemonEffectSummary>();
+  for (const item of fullEffects) {
+    if (!PENDING_EFFECT_STATES.has(item.state)) byId.set(item.effectId, item);
+  }
+  for (const pending of bootstrapPendingItems) {
+    byId.set(pending.effectId, pending);
+  }
+  return [...byId.values()];
+}
+
+/** Deterministic multi-token case-insensitive match for `CommandPalette` (`FE2A-B4`). */
+export function matchesPaletteQuery(query: string, fields: readonly (string | undefined)[]): boolean {
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed) return true;
+  const tokens = trimmed.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return true;
+  const haystack = fields.filter(Boolean).join(" ").toLowerCase();
+  return tokens.every((tok) => haystack.includes(tok));
 }
 
 export function mapWorkspaceThreads(

@@ -1,12 +1,12 @@
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { trapContainerTab } from "@/lib/focusTrap";
+import type { KeyboardEvent, ReactNode } from "react";
+import { Dialog } from "@base-ui/react/dialog";
 import { cn } from "@/lib/cn";
 
 /**
- * Single-Source Accessible Modal Portal Primitive:
+ * Single-Source Accessible Modal Portal Primitive (`@base-ui/react` Dialog):
  * - Owns the ONLY modal `fixed inset-0` + `.mat-scrim` + `.mat-glass-chrome` container.
- * - Handles capture-phase single-layer Escape, Tab focus trap, and opener focus restoration.
+ * - Natively supports nested `<OverlayModal>` with top-most-only `Escape` dismissal,
+ *   focus trapping, and opener focus restoration.
  */
 export function OverlayModal({
   open,
@@ -14,6 +14,7 @@ export function OverlayModal({
   align = "center",
   maxWidthClass = "max-w-[560px]",
   panelClassName,
+  forceBackdrop = false,
   onClose,
   onKeyDown,
   children,
@@ -23,66 +24,44 @@ export function OverlayModal({
   align?: "center" | "top";
   maxWidthClass?: string;
   panelClassName?: string;
+  forceBackdrop?: boolean;
   onClose: () => void;
   onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void;
   children: ReactNode;
 }) {
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const prevFocusRef = useRef<HTMLElement | null>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
-  useEffect(() => {
-    if (!open) return;
-    prevFocusRef.current = document.activeElement as HTMLElement | null;
-    const onDocKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onCloseRef.current();
-      }
-    };
-    document.addEventListener("keydown", onDocKeyDown, true);
-    return () => {
-      document.removeEventListener("keydown", onDocKeyDown, true);
-      window.requestAnimationFrame(() => prevFocusRef.current?.focus());
-    };
-  }, [open]);
-
-  if (!open) return null;
-
-  return createPortal(
-    <div
-      className={cn(
-        "fixed inset-0 z-50 flex justify-center px-4",
-        align === "top" ? "items-start pt-[12%]" : "items-center py-4",
-      )}
+  return (
+    <Dialog.Root
+      open={open}
+      modal
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
     >
-      <button
-        type="button"
-        aria-label={`关闭${label}`}
-        onClick={onClose}
-        className="mat-scrim fixed inset-0"
-      />
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={label}
-        onKeyDown={(e) => {
-          trapContainerTab(e, dialogRef.current);
-          onKeyDown?.(e);
-        }}
-        className={cn(
-          "mat-glass-chrome anim-pop-in relative z-10 w-full overflow-hidden rounded-chin",
-          maxWidthClass,
-          panelClassName,
-        )}
-      >
-        {children}
-      </div>
-    </div>,
-    document.body,
+      <Dialog.Portal>
+        <Dialog.Backdrop
+          forceRender={forceBackdrop}
+          className="mat-scrim anim-fade-in fixed inset-0 z-50"
+        />
+        <Dialog.Viewport
+          className={cn(
+            "fixed inset-0 z-50 flex justify-center px-3 sm:px-4",
+            align === "top" ? "items-start pt-[10%]" : "items-center py-3 sm:py-4",
+          )}
+        >
+          <Dialog.Popup
+            aria-label={label}
+            onKeyDown={onKeyDown}
+            className={cn(
+              "mat-glass-chrome anim-pop-in relative z-10 w-full overflow-hidden rounded-chin outline-none",
+              maxWidthClass,
+              panelClassName,
+            )}
+          >
+            <Dialog.Title className="sr-only">{label}</Dialog.Title>
+            {children}
+          </Dialog.Popup>
+        </Dialog.Viewport>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

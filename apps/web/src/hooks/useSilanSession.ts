@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { toast as sonnerToast } from "sonner";
 import type { KnowledgeJump } from "@/features/knowledge/KnowledgeWorkspace";
+import type { FolderWorkbenchTab } from "@/features/space/SpaceHomeView";
 import {
   dispatchLiveTurn,
   loadPersistedThreadTurns,
@@ -13,6 +15,7 @@ import {
   prefersReducedMotion,
   readInitialQuery,
   resolveChatMemoryTarget,
+  scrubSettingsViewFromUrl,
   scrubStaleSpaceFromUrl,
   upsertLocalThreadEntry,
 } from "@/hooks/storeDefaults";
@@ -44,6 +47,8 @@ export function useSilanSession() {
   const [threadSpaceId, setThreadSpaceId] = useState<string | null>(initial.spaceId);
   const [activeView, setActiveView] = useState<ActiveAppView>(initial.view);
   const [commandOpen, setCommandOpen] = useState(initial.cmdk);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(initial.settingsOpen);
+  const [folderTab, setFolderTab] = useState<FolderWorkbenchTab>("notes");
   const [persona, setPersonaState] = useState<Persona>(MAIN_BRAIN_PERSONA);
   const uiWorkbenchOpen = useUiStore((s) => s.workbenchOpen);
   const setUiWorkbenchOpen = useUiStore((s) => s.setWorkbenchOpen);
@@ -60,8 +65,8 @@ export function useSilanSession() {
     commandOpen,
     uiWorkbenchOpen,
     activeBotId: persona.isRole ? (persona.botId ?? persona.id) : null,
-    loadMemories: activeView === "knowledge" || activeView === "now" || commandOpen || uiWorkbenchOpen,
-    loadSettingsSlices: activeView === "settings" || uiWorkbenchOpen,
+    loadMemories: activeView === "knowledge" || activeView === "now" || commandOpen || uiWorkbenchOpen || settingsModalOpen,
+    loadSettingsSlices: settingsModalOpen || uiWorkbenchOpen,
     onStaleSpaceCleared,
   });
 
@@ -88,7 +93,9 @@ export function useSilanSession() {
   const [focusTrigger, setFocusTrigger] = useState(0);
   const [dismissOverlaySignal, setDismissOverlaySignal] = useState(0);
   const [draftRestore, setDraftRestore] = useState<{ text: string; chips: AttachedChip[]; nonce: number } | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const setToast = useCallback((msg: string | null) => {
+    if (msg) sonnerToast(msg);
+  }, []);
   const inFlightRef = useRef(false);
   const sessionGenRef = useRef(1);
   const dispatchGenRef = useRef(1);
@@ -122,6 +129,10 @@ export function useSilanSession() {
     setUiWorkbenchOpen(wb.workbenchOpen);
   }, [wb.workbenchOpen, setUiWorkbenchOpen]);
 
+  useEffect(() => {
+    if (!settingsModalOpen) scrubSettingsViewFromUrl();
+  }, [settingsModalOpen]);
+
   const flowerMotionState: SilanMotionState = inFlight
     ? "thinking"
     : justDonePulse
@@ -138,8 +149,8 @@ export function useSilanSession() {
     setInFlight(null); setTurns([]); setLocalThreads([]); setActiveSessionId(null);
     setActiveSpaceId(null); setThreadSpaceId(null); setDraftRestore(null);
     setPersonaState(MAIN_BRAIN_PERSONA); setActiveView("home");
-    setNavSheetOpen(false); setCommandOpen(false); setAllSpacesOpen(false); setHeroOverlayOpen(false);
-    setKnowledgeJump(null); setRulingJump(null); setCommitJump(null); setToast(null);
+    setNavSheetOpen(false); setCommandOpen(false); setSettingsModalOpen(false); setAllSpacesOpen(false); setHeroOverlayOpen(false);
+    setKnowledgeJump(null); setRulingJump(null); setCommitJump(null);
     wb.setWorkbenchTarget({ kind: "context" });
     wb.setWorkbenchOpen(false);
     setSessionKey((k) => k + 1);
@@ -189,16 +200,18 @@ export function useSilanSession() {
   }, [persona, store.bots]);
 
   useEffect(() => {
-    if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 2800);
-    return () => window.clearTimeout(t);
-  }, [toast]);
-
-  useEffect(() => {
     if (!justDonePulse) return;
     const t = window.setTimeout(() => setJustDonePulse(false), 1500);
     return () => window.clearTimeout(t);
   }, [justDonePulse]);
+
+  useEffect(() => {
+    const t = wb.workbenchTarget;
+    if (t.kind === "file" || (t.kind === "document-index" && t.subMode === "files")) setFolderTab("files");
+    else if (t.kind === "note" || t.kind === "document-index") setFolderTab("notes");
+    else if (t.kind === "execution") setFolderTab("execution");
+    else if (t.kind === "context") setFolderTab("context");
+  }, [wb.workbenchTarget]);
 
   const setPersona = useCallback(
     (next: Persona) => {
@@ -277,7 +290,7 @@ export function useSilanSession() {
       } else if (wasFresh || prevView !== "home") {
         setThreadSpaceId(activeSpaceId);
       }
-      setActiveView("home");
+      if (prevView !== "space" || !scopeId) setActiveView("home");
       setHeroOverlayOpen(false);
       setTurns((cur) => (cur.some((t) => t.id === userTurn.id) ? cur : [...cur, userTurn]));
       setInFlight({ prompt: prepared.effectivePrompt, speaker, spaceId: scopeId, startedAtMs });
@@ -383,31 +396,25 @@ export function useSilanSession() {
   );
 
   const navigateView = useCallback((view: ActiveAppView) => {
-    sessionGenRef.current += 1;
-    inFlightRef.current = false;
-    setInFlight(null);
-    setNavSheetOpen(false);
-    setHeroOverlayOpen(false);
-    setActiveView(view);
+    if (view === "settings") { setNavSheetOpen(false); setSettingsModalOpen(true); return; }
+    sessionGenRef.current += 1; inFlightRef.current = false;
+    setInFlight(null); setNavSheetOpen(false); setHeroOverlayOpen(false); setActiveView(view);
+  }, []);
+
+  const returnToSpaceHome = useCallback(() => {
+    sessionGenRef.current += 1; inFlightRef.current = false; conversationIdRef.current = undefined;
+    setInFlight(null); setDraftRestore(null); setTurns([]); setActiveSessionId(null); setSessionKey((k) => k + 1);
   }, []);
 
   const handleOpenSpaceStudio = useCallback(
     (spaceId: string) => {
-      sessionGenRef.current += 1;
-      inFlightRef.current = false;
-      conversationIdRef.current = undefined;
-      setInFlight(null);
-      setDraftRestore(null);
-      setTurns([]);
-      setActiveSessionId(null);
-      setNavSheetOpen(false);
-      setHeroOverlayOpen(false);
+      sessionGenRef.current += 1; inFlightRef.current = false; conversationIdRef.current = undefined;
+      setInFlight(null); setDraftRestore(null); setTurns([]); setActiveSessionId(null);
+      setNavSheetOpen(false); setHeroOverlayOpen(false);
       void store.ensureSpaceLoaded(spaceId);
       if (spaceId !== effectiveSpaceId) {
-        setActiveSpaceId(spaceId);
-        setThreadSpaceId(spaceId);
-        setPersonaState(MAIN_BRAIN_PERSONA);
-        setSessionKey((k) => k + 1);
+        setActiveSpaceId(spaceId); setThreadSpaceId(spaceId);
+        setPersonaState(MAIN_BRAIN_PERSONA); setSessionKey((k) => k + 1);
       }
       setActiveView("space");
     },
@@ -417,34 +424,20 @@ export function useSilanSession() {
   const handleSelectSessionThread = useCallback(
     async (thread: SessionThreadSummary) => {
       const myGen = ++sessionGenRef.current;
-      inFlightRef.current = false;
-      conversationIdRef.current = thread.conversationId;
-      setInFlight(null);
-      setDraftRestore(null);
-      setActiveSpaceId(thread.spaceId);
-      setThreadSpaceId(thread.spaceId);
-      setPersonaState(thread.persona);
-      setActiveSessionId(thread.id);
-      setActiveView("home");
-      setNavSheetOpen(false);
-      setSessionKey((k) => k + 1);
-
-      if (!thread.persisted || !thread.conversationId) {
-        setTurns(thread.turns);
-        return;
-      }
-
+      inFlightRef.current = false; conversationIdRef.current = thread.conversationId;
+      setInFlight(null); setDraftRestore(null); setActiveSpaceId(thread.spaceId); setThreadSpaceId(thread.spaceId);
+      setPersonaState(thread.persona); setActiveSessionId(thread.id);
+      setActiveView(thread.spaceId ? "space" : "home"); setNavSheetOpen(false); setSessionKey((k) => k + 1);
+      if (!thread.persisted || !thread.conversationId) { setTurns(thread.turns); return; }
       setTurns([]);
       try {
         const loaded = await loadPersistedThreadTurns(thread, store.bots);
-        if (sessionGenRef.current !== myGen) return;
-        setTurns(loaded);
+        if (sessionGenRef.current === myGen) setTurns(loaded);
       } catch (err) {
-        if (sessionGenRef.current !== myGen) return;
-        setToast(`加载历史对话失败：${err instanceof Error ? err.message : "未知错误"}`);
+        if (sessionGenRef.current === myGen) setToast(`加载历史对话失败：${err instanceof Error ? err.message : "未知错误"}`);
       }
     },
-    [store.bots],
+    [store.bots, setToast],
   );
 
   const handleDeleteSessionThread = useCallback(
@@ -520,60 +513,33 @@ export function useSilanSession() {
     });
   };
 
-  const saveTurnToNote = async (
-    turn: Extract<ConversationTurn, { role: "agent" }>,
-  ): Promise<boolean> => {
+  const saveTurnToNote = async (turn: Extract<ConversationTurn, { role: "agent" }>): Promise<boolean> => {
     const targetSpaceId = turn.turnSpaceId;
-    if (!targetSpaceId) {
-      setToast("该回复未绑定空间，无法直接存为空间动态笔记");
-      return false;
-    }
+    if (!targetSpaceId) { setToast("该回复未绑定空间，无法直接存为空间动态笔记"); return false; }
     const draft = extractTurnNoteDraft(turn);
-    if (!draft) {
-      setToast("该回复暂无可沉淀的正文内容");
-      return false;
-    }
+    if (!draft) { setToast("该回复暂无可沉淀的正文内容"); return false; }
     const res = await store.createSpaceNote(targetSpaceId, draft.title, draft.bodyText);
     setToast(res.ok ? `已存入动态笔记《${res.data?.title ?? draft.title}》` : res.message);
     if (res.ok && res.data) wb.openWorkbench({ kind: "note", spaceId: targetSpaceId, noteId: res.data.id });
     return res.ok;
   };
 
-  const recordChatRuling = async (
-    chosen: string,
-    flipCondition: string,
-    meta?: TurnSaveMeta,
-  ): Promise<boolean> => {
+  const recordChatRuling = async (chosen: string, flipCondition: string, meta?: TurnSaveMeta): Promise<boolean> => {
     const targetSpaceId = meta && "spaceId" in meta ? (meta.spaceId ?? null) : effectiveSpaceId;
-    if (!targetSpaceId) {
-      setToast("该条回复属于独立 / Bot 1v1 对话，未绑定空间，无法落盘为空间裁决");
-      return false;
-    }
+    if (!targetSpaceId) { setToast("该条回复属于独立对话，未绑定空间，无法落盘为空间裁决"); return false; }
     if (redactAllSecrets(`${chosen}\n${flipCondition}`).redactedCount > 0) {
-      setToast("检测到疑似明文凭据，已拦截裁决落盘");
-      return false;
+      setToast("检测到疑似明文凭据，已拦截裁决落盘"); return false;
     }
-    const res = await store.addDeliberation(targetSpaceId, {
-      chosen,
-      rejected: "对话中备选分支已记录",
-      flipCondition,
-    });
+    const res = await store.addDeliberation(targetSpaceId, { chosen, rejected: "对话中备选分支已记录", flipCondition });
     setToast(res.ok ? `已落盘空间裁决：${chosen.slice(0, 22)}` : res.message);
     return res.ok;
   };
 
   const recordChatMemory = async (quote: string, meta?: TurnSaveMeta): Promise<boolean> => {
     const target = resolveChatMemoryTarget(persona, effectiveSpaceId, store.spaces, store.bots, meta);
-    if (!target.ok) {
-      setToast(target.message);
-      return false;
-    }
+    if (!target.ok) { setToast(target.message); return false; }
     const res = await store.recordMemory({
-      scope: target.scope,
-      scopeLabel: target.scopeLabel,
-      quote,
-      spaceId: target.spaceId,
-      botId: target.botId,
+      scope: target.scope, scopeLabel: target.scopeLabel, quote, spaceId: target.spaceId, botId: target.botId,
     });
     setToast(res.message);
     return res.ok;
@@ -586,10 +552,11 @@ export function useSilanSession() {
     persona, setPersona, activeSpaceId, effectiveSpaceId, activeSpace, activeView,
     knowledgeJump, rulingJump, commitJump, sessionKey, turns, sessionThreads, activeSessionId,
     inFlight, isFreshHome, isBusy, flowerMotionState, ...wb,
-    commandOpen, setCommandOpen, allSpacesOpen, setAllSpacesOpen, heroOverlayOpen, setHeroOverlayOpen,
+    commandOpen, setCommandOpen, settingsModalOpen, setSettingsModalOpen,
+    folderTab, setFolderTab, allSpacesOpen, setAllSpacesOpen, heroOverlayOpen, setHeroOverlayOpen,
     focusTrigger, setFocusTrigger, dismissOverlaySignal, setDismissOverlaySignal,
-    draftRestore, clearDraftRestore, toast, setToast,
-    sendPrompt, startFreshSession, navigateView, handleOpenSpaceStudio,
+    draftRestore, clearDraftRestore, setToast,
+    sendPrompt, startFreshSession, navigateView, returnToSpaceHome, handleOpenSpaceStudio,
     handleSelectSessionThread, handleDeleteSessionThread, handleSelectSpaceFromChin,
     handleJumpEntity, launchCompareSession, saveTurnToNote, recordChatRuling, recordChatMemory,
   };

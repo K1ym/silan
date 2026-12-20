@@ -32,6 +32,9 @@ export function botRecordToPersona(bot: BotRecord): Persona {
 }
 
 export function prefersReducedMotion(): boolean {
+  if (typeof document !== "undefined" && document.documentElement.getAttribute("data-reduced-motion") === "true") {
+    return true;
+  }
   return (
     typeof window !== "undefined" &&
     window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
@@ -44,22 +47,29 @@ export function readInitialQuery(): {
   compare: boolean;
   onboarding: boolean;
   cmdk: boolean;
+  settingsOpen: boolean;
 } {
   if (typeof window === "undefined") {
-    return { view: "home", spaceId: null, compare: false, onboarding: false, cmdk: false };
+    return { view: "home", spaceId: null, compare: false, onboarding: false, cmdk: false, settingsOpen: false };
   }
   const raw = window.location.search || window.location.hash.replace(/^#/, "?");
   const params = new URLSearchParams(raw);
   const rawView = params.get("view");
-  const validViews: ActiveAppView[] = ["home", "space", "now", "knowledge", "bots", "settings"];
-  const view = validViews.includes(rawView as ActiveAppView) ? (rawView as ActiveAppView) : "home";
   const rawSpace = params.get("space")?.trim() || null;
+  const settingsOpen = rawView === "settings";
+  const validViews: ActiveAppView[] = ["home", "space", "now", "knowledge", "bots"];
+  const view: ActiveAppView = settingsOpen
+    ? (rawSpace ? "space" : "home")
+    : validViews.includes(rawView as ActiveAppView)
+      ? (rawView as ActiveAppView)
+      : "home";
   return {
     view,
     spaceId: rawSpace,
     compare: params.get("compare") === "1",
     onboarding: params.get("onboarding") === "1",
     cmdk: params.get("cmdk") === "1",
+    settingsOpen,
   };
 }
 
@@ -78,6 +88,35 @@ export function scrubStaleSpaceFromUrl(
       const hashParams = new URLSearchParams(url.hash.replace(/^#/, ""));
       if (hashParams.has("space")) {
         hashParams.delete("space");
+        const rest = hashParams.toString();
+        url.hash = rest ? `#${rest}` : "";
+        changed = true;
+      }
+    }
+    if (changed) {
+      win.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+    return changed;
+  } catch {
+    return false;
+  }
+}
+
+export function scrubSettingsViewFromUrl(
+  win: Pick<Window, "location" | "history"> | undefined = typeof window !== "undefined" ? window : undefined,
+): boolean {
+  if (!win?.location || !win.history?.replaceState) return false;
+  try {
+    const url = new URL(win.location.href);
+    let changed = false;
+    if (url.searchParams.get("view") === "settings") {
+      url.searchParams.delete("view");
+      changed = true;
+    }
+    if (!url.search && url.hash.includes("view=settings")) {
+      const hashParams = new URLSearchParams(url.hash.replace(/^#/, ""));
+      if (hashParams.get("view") === "settings") {
+        hashParams.delete("view");
         const rest = hashParams.toString();
         url.hash = rest ? `#${rest}` : "";
         changed = true;
