@@ -12,6 +12,7 @@ import { resumeAfterIsolatedHoldRelease } from "./isolated-cascade.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
 import { recordEffectCancelTrustOverturn } from "./routes-trust-cells.ts";
 import { executePostSendSecretScrub } from "./secret-scrub.ts";
+import { purgeTombstonedSharedRecordProjections } from "./shared-space-ingest.ts";
 import { resumePendingShredsAfterHoldRelease } from "./shred-bot-records.ts";
 import {
   canAccessCompartment,
@@ -29,6 +30,7 @@ import {
 } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { getScannerForAuth } from "./runtime-tools.ts";
+import { getSharedSpaceStrictCompartment, markSharedSpaceResponse } from "./shared-space-policy.ts";
 import { DAEMON_PORT_ID, HUMAN_PORT_ID } from "./types.ts";
 
 const ScanInputSchema = z
@@ -191,10 +193,12 @@ export function registerSecurityRoutes(
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
     const scope = resolveAuthorizedSpaceId(auth, parsed.data.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-
-    // Non-human / space-scoped callers ONLY run deterministic prefix/PEM/URL patterns
-    // (never matching vault secret values, eliminating low-entropy guessing oracles).
-    const scannerToUse = getScannerForAuth(deps, auth);
+    markSharedSpaceResponse(c, deps, scope.spaceId);
+    // Non-human / space-scoped / Shared Space callers never match personal/global vault values.
+    const scannerToUse =
+      scope.spaceId && getSharedSpaceStrictCompartment(deps, scope.spaceId) !== null
+        ? deps.getScannerForSpace(scope.spaceId)
+        : getScannerForAuth(deps, auth);
     const result = scannerToUse.scan(parsed.data.text);
     if (!result.clean) {
       deps.store.emitEvent({
@@ -222,6 +226,7 @@ export function registerSecurityRoutes(
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     const space = deps.store.getSpace(parsed.data.spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    markSharedSpaceResponse(c, deps, space.id);
     if (isSpaceCompartmentShredded(deps, space)) {
       return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
     }
@@ -417,6 +422,7 @@ export function registerSecurityRoutes(
         store: deps.store,
         memoryStore: deps.memoryStore,
         cognitiveRuntime: deps.cognitiveRuntime,
+        sharedSpaces: deps.sharedSpaces,
         imeInbox: deps.imeInbox,
         clipperPort: deps.clipperPort,
         purgeCountersRef: deps.purgeCountersRef,
@@ -512,6 +518,7 @@ export function registerSecurityRoutes(
           store: deps.store,
           memoryStore: deps.memoryStore,
           cognitiveRuntime: deps.cognitiveRuntime,
+          sharedSpaces: deps.sharedSpaces,
           imeInbox: deps.imeInbox,
           clipperPort: deps.clipperPort,
           purgeCountersRef: deps.purgeCountersRef,
@@ -548,6 +555,16 @@ export function registerSecurityRoutes(
         });
         autoShredCompleted = resumed.autoShredCompleted;
         shredOutcome = resumed.shredOutcome;
+        if (!autoShredCompleted && state === "Shredded") {
+          purgeTombstonedSharedRecordProjections({
+            kernel: deps.kernel,
+            store: deps.store,
+            memoryStore: deps.memoryStore,
+            sharedSpaces: deps.sharedSpaces,
+            recordId: holdInfo.recordId,
+            vacuumKernel: true,
+          });
+        }
       }
 
       const isolatedJustShredded =

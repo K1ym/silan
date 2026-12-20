@@ -22,6 +22,7 @@ export function upsertMemoryEntryInTx(
   db: DatabaseSync,
   input: UpsertMemoryEntryInput,
   now: number,
+  strictCompartmentIds?: ReadonlySet<string>,
 ): ProjectedMemoryEntry {
   const id = input.id ?? `mem_${crypto.randomUUID()}`;
   const lineageId = input.lineageId ?? id;
@@ -70,7 +71,7 @@ export function upsertMemoryEntryInTx(
     throw new CompartmentShreddedError(canonical.compartmentId, "memory_upsert");
   }
 
-  const matchedSuppression = findMatchingSuppression(db, canonical);
+  const matchedSuppression = findMatchingSuppression(db, canonical, strictCompartmentIds);
   if (matchedSuppression) {
     throw new MemorySuppressedError(matchedSuppression.id, matchedSuppression.topicPattern);
   }

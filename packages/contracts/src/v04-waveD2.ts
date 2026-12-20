@@ -368,6 +368,11 @@ export const E2eeMsgTypeSchema = z.enum([
   "HEARTBEAT",
   "RESUME",
   "REVOKE_LEASE",
+  "SPACE_SYNC_DELTA",
+  "SPACE_SYNC_ACK",
+  "SPACE_KEY_ROTATE",
+  "SPACE_TOMBSTONE",
+  "SPACE_MEMBER_UPDATE",
 ]);
 export type E2eeMsgType = z.infer<typeof E2eeMsgTypeSchema>;
 

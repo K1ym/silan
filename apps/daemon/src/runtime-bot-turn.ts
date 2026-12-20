@@ -21,6 +21,7 @@ import { deriveActorId, isReservedCompartmentId, isUnrestrictedHuman, resolveAut
 import type { DaemonRouterDeps } from "./routes.ts";
 import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "./runtime-basis.ts";
 import { formatSseFrame, type buildTurnRedactor } from "./runtime-tools.ts";
+import { enforceSharedSpacePolicy, getSharedSpaceStrictCompartment } from "./shared-space-policy.ts";
 import { collectDaemonExcludedState } from "./store-ext.ts";
 import type { DaemonAuthContext } from "./types.ts";
 
@@ -87,11 +88,15 @@ export function collectLiveMemoryExclusions(
  */
 export function collectExcludedTensionCompartmentIds(
   deps: DaemonRouterDeps,
-  opts?: { includeArchived?: boolean },
+  opts?: { includeArchived?: boolean; includeSharedSpaceId?: string | null },
 ): string[] {
   const excluded = new Set<string>(collectLiveMemoryExclusions(deps).excludedCompartmentIds ?? []);
   for (const sp of deps.store.listSpaces({ includeArchived: true })) {
-    if (sp.status === "dropped" || (!opts?.includeArchived && sp.lifecycleState === "archived")) {
+    if (
+      sp.status === "dropped" ||
+      (!opts?.includeArchived && sp.lifecycleState === "archived") ||
+      (sp.spaceKind === "shared" && sp.id !== opts?.includeSharedSpaceId)
+    ) {
       excluded.add(sp.compartmentId);
     }
   }
@@ -210,7 +215,7 @@ export function resolveMemoryReadAccess(
   }
 
   const exclusions = collectLiveMemoryExclusions(deps, { callerMode: params.callerMode });
-  const ctx: MemoryAccessContext = {
+  const ctx: MemoryAccessContext = enforceSharedSpacePolicy(deps, {
     actorId: deriveActorId(auth),
     spaceId: scopeCheck.spaceId,
     conversationId: params.conversationId ?? null,
@@ -230,7 +235,7 @@ export function resolveMemoryReadAccess(
     grantedCompartmentIds: unrestricted ? params.disclosedCompartmentIds : undefined,
     validAtMs: params.validAtMs,
     asOfRecordedMs: params.asOfRecordedMs,
-  };
+  });
   return { ok: true, ctx, effectiveBotDisclosure };
 }
 
@@ -274,7 +279,11 @@ export function prepareSpaceTurnSpeaker(
     };
   }
 
-  const mountedSpaceBots = deps.store.bots.listSpaceBots(params.space.id);
+  const isShared = params.space.spaceKind === "shared";
+  if (isShared && params.targetBotId !== undefined) {
+    return { ok: false, status: 403, error: "SharedSpacePersonalBotBlocked: personal bots cannot be invoked inside a Shared Space" };
+  }
+  const mountedSpaceBots = isShared ? [] : deps.store.bots.listSpaceBots(params.space.id);
   const mountedIds = new Set(mountedSpaceBots.map((sb) => sb.botId));
 
   // Enforce verified principal-to-speaker binding for non-human callers (`RT3-B2`):
@@ -324,11 +333,13 @@ export function prepareSpaceTurnSpeaker(
     }
   }
 
-  // Non-unrestricted callers can ONLY invoke already-mounted active non-shredded SpaceBots (never global bots!).
-  const candidateBots = deps.store.bots
-    .listBots({ includeArchived: true })
-    .filter((b) => !isBotCompartmentShredded(deps, b))
-    .filter((b) => (unrestricted ? true : mountedIds.has(b.id)));
+  // Non-unrestricted callers can ONLY invoke already-mounted active non-shredded SpaceBots; Shared Spaces block personal Bots completely.
+  const candidateBots = isShared
+    ? []
+    : deps.store.bots
+        .listBots({ includeArchived: true })
+        .filter((b) => !isBotCompartmentShredded(deps, b))
+        .filter((b) => (unrestricted ? true : mountedIds.has(b.id)));
 
   if (!params.auth.isHuman) {
     const mentionProbe = resolveTurnSpeaker({
@@ -364,21 +375,22 @@ export function prepareSpaceTurnSpeaker(
     const exclusions = collectLiveMemoryExclusions(deps, {
       callerMode: unrestricted ? "silan_brain" : undefined,
     });
-    const memoryCtx: MemoryAccessContext = {
+    const memoryCtx: MemoryAccessContext = enforceSharedSpacePolicy(deps, {
       actorId: params.actorId,
       spaceId: params.space.id,
       conversationId: params.conversationId,
       botId: null,
-      // Only unrestricted human authority invokes All-Knowing Silan Brain across Bot compartments.
-      callerMode: unrestricted ? "silan_brain" : undefined,
-      includeAllBots: unrestricted,
-      allowCrossSpace: Boolean(params.allowCrossSpace && unrestricted),
+      // Only unrestricted human authority invokes All-Knowing Silan Brain across Bot compartments (disabled in Shared Spaces).
+      callerMode: !isShared && unrestricted ? "silan_brain" : undefined,
+      includeAllBots: !isShared && unrestricted,
+      allowCrossSpace: Boolean(!isShared && params.allowCrossSpace && unrestricted),
       includeArchived: Boolean(params.includeArchived),
       excludedCompartmentIds: exclusions.excludedCompartmentIds,
       excludedBotIds: exclusions.excludedBotIds,
-      grantedMemoryIds: unrestricted ? params.disclosedMemoryIds : undefined,
-      grantedCompartmentIds: unrestricted ? params.disclosedCompartmentIds : undefined,
-    };
+      grantedMemoryIds: !isShared && unrestricted ? params.disclosedMemoryIds : undefined,
+      grantedCompartmentIds: !isShared && unrestricted ? params.disclosedCompartmentIds : undefined,
+      strictCompartmentId: getSharedSpaceStrictCompartment(deps, params.space.id),
+    });
     return {
       ok: true,
       prepared: {

@@ -265,6 +265,7 @@ export function runIdleConsolidationInTx(
   now: number,
 ): IdleConsolidationResult {
   const budget = ConsolidationBudgetSchema.parse(input.budget);
+  const strictCmps = input.strictCompartmentIds ? new Set(input.strictCompartmentIds) : undefined;
   const compartmentFilter = input.compartmentId ? CompartmentIdSchema.parse(input.compartmentId) : undefined;
   const spaceFilter = input.spaceId ? IdSchema.parse(input.spaceId) : undefined;
   const dayKey = toUtcDayKey(now);
@@ -307,7 +308,7 @@ export function runIdleConsolidationInTx(
   });
   for (const row of longL2Rows) {
     const entry = mapMemoryEntryRow(row);
-    if (findMatchingSuppression(db, entry) !== null) { skippedSuppressedCount += 1; continue; }
+    if (findMatchingSuppression(db, entry, strictCmps) !== null) { skippedSuppressedCount += 1; continue; }
     if (entry.content.length < budget.summaryMinLength || entry.tags.includes("consolidated:summarized")) continue;
     if (!checkBudget(budget.costPerItemUsd)) break;
 
@@ -333,7 +334,7 @@ export function runIdleConsolidationInTx(
     if (!summaryText) continue;
 
     const nextTags = [...new Set([...entry.tags, "consolidated:summarized"])];
-    if (findMatchingSuppression(db, { ...entry, content: summaryText, tags: nextTags }) !== null) {
+    if (findMatchingSuppression(db, { ...entry, content: summaryText, tags: nextTags }, strictCmps) !== null) {
       skippedSuppressedCount += 1;
       continue;
     }
@@ -342,6 +343,7 @@ export function runIdleConsolidationInTx(
       db,
       buildNextRevisionInput(entry, { content: summaryText, tags: nextTags, recordedAtMs: Math.max(now, entry.recordedAtMs + 1) }),
       now,
+      strictCmps,
     );
     pendingBatchItems.push({ compartmentId: entry.compartmentId, actionKind: "summarize", beforeRows: [row], createdIds: [updated.id] });
     summarizedEntryIds.push(updated.id);
@@ -359,7 +361,7 @@ export function runIdleConsolidationInTx(
     const byGroup = new Map<string, Array<{ row: MemoryEntryRow; entry: ProjectedMemoryEntry }>>();
     for (const row of activeRows) {
       const entry = mapMemoryEntryRow(row);
-      if (findMatchingSuppression(db, entry) !== null) { skippedSuppressedCount += 1; continue; }
+      if (findMatchingSuppression(db, entry, strictCmps) !== null) { skippedSuppressedCount += 1; continue; }
       const key = `${entry.compartmentId}|${entry.scope}|${entry.spaceId ?? ""}|${entry.conversationId ?? ""}|${entry.botId ?? ""}`;
       const list = byGroup.get(key) ?? [];
       list.push({ row, entry });
@@ -413,7 +415,7 @@ export function runIdleConsolidationInTx(
           const survivorRow = survivor.id === left.entry.id ? left.row : right.row;
           const dupRow = duplicate.id === left.entry.id ? left.row : right.row;
           const mergedTags = [...new Set([...survivor.tags, ...duplicate.tags, "consolidated:merged"])];
-          if (findMatchingSuppression(db, { ...survivor, tags: mergedTags }) !== null) {
+          if (findMatchingSuppression(db, { ...survivor, tags: mergedTags }, strictCmps) !== null) {
             skippedSuppressedCount += 1;
             continue;
           }
@@ -429,6 +431,7 @@ export function runIdleConsolidationInTx(
               tags: mergedTags,
             }),
             now,
+            strictCmps,
           );
           db.prepare(`UPDATE memory_entries SET is_head = 0, superseded_at = COALESCE(superseded_at, ?) WHERE id = ?`).run(now, duplicate.id);
           db.prepare(`DELETE FROM memory_fts WHERE entry_id = ?`).run(duplicate.id);
@@ -521,6 +524,7 @@ export function undoConsolidationBatchInTx(
   const removedEntryIds: string[] = [];
   const removedConflictIds: string[] = [];
   const skippedSuppressedIds: string[] = [];
+  const strictCmps = opts?.strictCompartmentIds ? new Set(opts.strictCompartmentIds) : undefined;
 
   for (const item of items) {
     if (isCompartmentShredded(db, item.compartment_id)) {
@@ -581,7 +585,7 @@ export function undoConsolidationBatchInTx(
 
     for (const prev of beforeRows) {
       if (isCompartmentShredded(db, prev.compartment_id)) continue;
-      if (findMatchingSuppression(db, mapMemoryEntryRow(prev)) !== null) {
+      if (findMatchingSuppression(db, mapMemoryEntryRow(prev), strictCmps) !== null) {
         skippedSuppressedIds.push(prev.id);
         continue;
       }

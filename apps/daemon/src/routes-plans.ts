@@ -11,6 +11,7 @@ import {
 } from "../../../packages/contracts/src/index.ts";
 import type { CapToken, Microkernel } from "../../../packages/kernel/src/index.ts";
 import { handleTighten } from "../../../packages/vm/src/index.ts";
+import { validatePlaybookBots } from "./playbook-route-helpers.ts";
 import { parseJsonBody, resolveAuthorizedSpaceId } from "./route-helpers.ts";
 import { resolveRing0EffectOwnerSpace } from "./routes-effects.ts";
 import {
@@ -212,16 +213,10 @@ export function registerPlanRoutes(app: Hono<{ Variables: DaemonVariables }>, de
     const effCheck = validateOwnedEffectIds(deps, space.id, parsed.data.steps.map((s) => s.kernelEffectId));
     if (!effCheck.ok) return c.json({ error: effCheck.error }, effCheck.status);
 
-    const botCompartments = new Map<string, string>();
-    for (const step of parsed.data.steps) {
-      if (!step.botId) continue;
-      const bot = deps.store.bots.getBot(step.botId);
-      if (!bot) return c.json({ error: `BotNotFound: '${step.botId}'` }, 404);
-      if (isBotCompartmentShredded(deps, bot)) {
-        return c.json({ error: `CompartmentShredded: bot '${bot.id}' was crypto-shredded` }, 410);
-      }
-      botCompartments.set(bot.id, bot.compartmentId);
-    }
+    const stepBotIds = parsed.data.steps.map((s) => s.botId).filter((b): b is string => Boolean(b));
+    const botCheck = validatePlaybookBots(deps, space, stepBotIds);
+    if (!botCheck.ok) return c.json({ error: botCheck.error }, botCheck.status);
+    const botCompartments = botCheck.botCompartments;
 
     const basis = captureRunBasis(deps, space);
     try {
@@ -439,14 +434,12 @@ export function registerPlanRoutes(app: Hono<{ Variables: DaemonVariables }>, de
       );
       if (!govCheck.ok) return c.json({ error: govCheck.error }, govCheck.status);
 
-      const botCompartments = new Map<string, string>();
-      for (const s of parsed.data.replacementSteps) {
-        if (!s.botId) continue;
-        const bot = deps.store.bots.getBot(s.botId);
-        if (!bot) return c.json({ error: `BotNotFound: '${s.botId}'` }, 404);
-        if (isBotCompartmentShredded(deps, bot)) return c.json({ error: "CompartmentShredded" }, 410);
-        botCompartments.set(bot.id, bot.compartmentId);
-      }
+      const replSpace = deps.store.getSpace(bundle.run.spaceId);
+      if (!replSpace) return c.json({ error: "SpaceNotFound" }, 404);
+      const replBotIds = parsed.data.replacementSteps.map((s) => s.botId).filter((b): b is string => Boolean(b));
+      const replBotCheck = validatePlaybookBots(deps, replSpace, replBotIds);
+      if (!replBotCheck.ok) return c.json({ error: replBotCheck.error }, replBotCheck.status);
+      const botCompartments = replBotCheck.botCompartments;
 
       try {
         const updated = deps.planStore.replan(runId, parsed.data, deps.kernel.getAuthorityEpoch(), botCompartments);

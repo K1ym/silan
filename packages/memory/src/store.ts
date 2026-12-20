@@ -46,6 +46,7 @@ import {
 import type { NormalizedAccessContext } from "./query.ts";
 import { executeMemorySearch } from "./search.ts";
 import { initMemorySchema, mapMemoryEntryRow, mapSuppressionRow } from "./schema.ts";
+import { applyStoreStrictCompartmentPolicy, auditBatchMemoryReadInDb } from "./strict-compartment.ts";
 import type { MemoryEntryRow, SuppressionRow } from "./schema.ts";
 import { CrossSpaceMemoryAccessError, MemoryValidationError } from "./types.ts";
 import type {
@@ -88,19 +89,25 @@ export class MemoryProjectionStore {
   private readonly nowMs: () => number;
   private readonly tokenEstimator: (text: string) => number;
   private readonly onPurgeCompartmentInTx?: (compartmentId: string, db: DatabaseSync) => void;
+  private readonly resolveStrictCmp?: (spaceId: string) => string | null;
+  private readonly listStrictCmps?: () => readonly string[];
   private closed = false;
 
   constructor(opts: MemoryProjectionStoreOptions = {}) {
-    if (opts.db && opts.dbPath) {
-      throw new MemoryValidationError("Provide either 'db' or 'dbPath', not both");
-    }
+    if (opts.db && opts.dbPath) throw new MemoryValidationError("Provide either 'db' or 'dbPath', not both");
     this.ownsDb = !opts.db;
     this.dbPath = opts.db ? null : (opts.dbPath ?? ":memory:");
     this.db = opts.db ?? new DatabaseSync(this.dbPath!);
     this.nowMs = opts.nowMs ?? (() => Date.now());
     this.tokenEstimator = opts.estimateTokens ?? estimateMemoryTokens;
     this.onPurgeCompartmentInTx = opts.onPurgeCompartmentInTx;
+    this.resolveStrictCmp = opts.resolveSpaceStrictCompartmentId;
+    this.listStrictCmps = opts.listStrictCompartmentIds;
     initMemorySchema(this.db);
+  }
+
+  private normCtx(raw: MemoryAccessContext): NormalizedAccessContext {
+    return assertValidContext(applyStoreStrictCompartmentPolicy(raw, this.resolveStrictCmp, this.listStrictCmps));
   }
 
   getDatabase(): DatabaseSync {
@@ -144,107 +151,12 @@ export class MemoryProjectionStore {
     layer: MemoryLayer,
     entries: readonly ProjectedMemoryEntry[],
   ): void {
-    const foreignEntries = entries.filter(
-      (e) => isForeignSpaceEntry(e, ctx.spaceId) || isForeignBotEntry(e, ctx),
-    );
-    const localEntries = entries.filter(
-      (e) => !isForeignSpaceEntry(e, ctx.spaceId) && !isForeignBotEntry(e, ctx),
-    );
-
-    const unauthorizedForeign = foreignEntries.filter((e) => {
-      if (isEntryExplicitlyGranted(e, ctx.disclosure)) return false;
-      if (isForeignBotEntry(e, ctx)) return true;
-      return !ctx.allowCrossSpace;
-    });
-
-    // Fail-closed defense in depth: unauthorized foreign-space/bot entries MUST never slip past.
-    if (unauthorizedForeign.length > 0) {
-      const offender = unauthorizedForeign[0];
-      this.logAccess({
-        actorId: ctx.actorId,
-        operation,
-        layer,
-        callerSpaceId: ctx.spaceId,
-        callerConversationId: ctx.conversationId,
-        targetMemoryId: offender.id,
-        targetSpaceId: offender.spaceId ?? null,
-        targetCompartmentId: offender.compartmentId,
-        crossSpace: true,
-        allowed: false,
-        resultCount: 0,
-      });
-      throw new CrossSpaceMemoryAccessError({
-        memoryId: offender.id,
-        callerSpaceId: ctx.spaceId,
-        targetSpaceId: offender.spaceId ?? null,
-      });
-    }
-
-    if (ctx.allowCrossSpace || foreignEntries.length > 0) {
-      if (foreignEntries.length > 0) {
-        for (const foreign of foreignEntries) {
-          this.logAccess({
-            actorId: ctx.actorId,
-            operation,
-            layer,
-            callerSpaceId: ctx.spaceId,
-            callerConversationId: ctx.conversationId,
-            targetMemoryId: foreign.id,
-            targetSpaceId: foreign.spaceId ?? null,
-            targetCompartmentId: foreign.compartmentId,
-            crossSpace: true,
-            allowed: true,
-            resultCount: 1,
-          });
-        }
-      } else {
-        this.logAccess({
-          actorId: ctx.actorId,
-          operation,
-          layer,
-          callerSpaceId: ctx.spaceId,
-          callerConversationId: ctx.conversationId,
-          crossSpace: true,
-          allowed: true,
-          resultCount: 0,
-        });
-      }
-    }
-
-    const localCmps = [...new Set(localEntries.map((e) => e.compartmentId))];
-    if (localCmps.length === 0 && !ctx.allowCrossSpace) {
-      this.logAccess({
-        actorId: ctx.actorId,
-        operation,
-        layer,
-        callerSpaceId: ctx.spaceId,
-        callerConversationId: ctx.conversationId,
-        crossSpace: false,
-        allowed: true,
-        resultCount: 0,
-      });
-      return;
-    }
-
-    for (const cmp of localCmps) {
-      const group = localEntries.filter((e) => e.compartmentId === cmp);
-      this.logAccess({
-        actorId: ctx.actorId,
-        operation,
-        layer,
-        callerSpaceId: ctx.spaceId,
-        callerConversationId: ctx.conversationId,
-        targetSpaceId: group[0]?.spaceId ?? null,
-        targetCompartmentId: cmp,
-        crossSpace: false,
-        allowed: true,
-        resultCount: group.length,
-      });
-    }
+    auditBatchMemoryReadInDb(this.db, this.nowMs(), ctx, operation, layer, entries);
   }
 
   upsertEntry(input: UpsertMemoryEntryInput): ProjectedMemoryEntry {
-    return this.runInTx(() => upsertMemoryEntryInTx(this.db, input, this.nowMs()));
+    const strictCmps = this.listStrictCmps ? new Set(this.listStrictCmps()) : undefined;
+    return this.runInTx(() => upsertMemoryEntryInTx(this.db, input, this.nowMs(), strictCmps));
   }
 
   getLineageHistory(lineageId: string): ProjectedMemoryEntry[] {
@@ -275,7 +187,7 @@ export class MemoryProjectionStore {
   }
 
   assembleL0(contextWindowTokens: number, rawCtx: MemoryAccessContext): AssembledL0Result {
-    const ctx = assertValidContext(rawCtx);
+    const ctx = this.normCtx(rawCtx);
     const asOfMs = rawCtx.asOfMs ?? this.nowMs();
     const { l0BudgetTokens } = computeMemoryBudgets(contextWindowTokens);
     const { entries, totalVisibleCount } = scanVisibleEntriesForBudget(this.db, ctx, asOfMs, {
@@ -289,7 +201,7 @@ export class MemoryProjectionStore {
   }
 
   assembleL1(contextWindowTokens: number, rawCtx: MemoryAccessContext): AssembledL1Result {
-    const ctx = assertValidContext(rawCtx);
+    const ctx = this.normCtx(rawCtx);
     const asOfMs = rawCtx.asOfMs ?? this.nowMs();
     const { l1BudgetTokens } = computeMemoryBudgets(contextWindowTokens);
     const { entries, totalVisibleCount } = scanVisibleEntriesForBudget(this.db, ctx, asOfMs, {
@@ -329,7 +241,10 @@ export class MemoryProjectionStore {
     const foreignBot = isForeignBotEntry(entry, ctx);
     const explicitGrant = isEntryExplicitlyGranted(entry, ctx.disclosure);
 
-    if (isEntryExcludedByDisclosure(entry, ctx.disclosure)) {
+    const strictDenied =
+      ctx.strictCompartmentId !== null &&
+      (entry.compartmentId !== ctx.strictCompartmentId || entry.scope !== "space" || entry.spaceId !== ctx.spaceId);
+    if (isEntryExcludedByDisclosure(entry, ctx.disclosure) || strictDenied) {
       this.logAccess({
         actorId: ctx.actorId,
         operation,
@@ -411,7 +326,10 @@ export class MemoryProjectionStore {
         (entry.expiresAtMs === null || entry.expiresAtMs > asOfMs);
       if (!isActive) return null;
     }
-    if (findMatchingSuppression(this.db, entry) !== null) {
+    const strictCmps = this.listStrictCmps
+      ? new Set(this.listStrictCmps())
+      : (ctx.strictCompartmentId ? new Set([ctx.strictCompartmentId]) : undefined);
+    if (findMatchingSuppression(this.db, entry, strictCmps) !== null) {
       return null;
     }
 
@@ -436,7 +354,7 @@ export class MemoryProjectionStore {
     rawCtx: MemoryAccessContext,
     opts?: { includeExpired?: boolean; includeHistory?: boolean; includeArchived?: boolean },
   ): ProjectedMemoryEntry | null {
-    const ctx = assertValidContext(rawCtx);
+    const ctx = this.normCtx(rawCtx);
     return this.resolveAuthorizedDirectEntry(
       memoryId,
       ctx,
@@ -452,7 +370,7 @@ export class MemoryProjectionStore {
     rawCtx: MemoryAccessContext,
     opts?: { includeExpired?: boolean; includeHistory?: boolean; includeArchived?: boolean },
   ): MemoryEvidenceResult | null {
-    const ctx = assertValidContext(rawCtx);
+    const ctx = this.normCtx(rawCtx);
     const entry = this.resolveAuthorizedDirectEntry(
       memoryId,
       ctx,
@@ -481,7 +399,7 @@ export class MemoryProjectionStore {
   }
 
   searchMemory(params: SearchMemoryParams, rawCtx: MemoryAccessContext): SearchMemoryHit[] {
-    const ctx = assertValidContext(rawCtx);
+    const ctx = this.normCtx(rawCtx);
     const hits = executeMemorySearch(this.db, params, ctx, rawCtx.asOfMs ?? this.nowMs());
     this.auditBatchRead(
       ctx,
@@ -503,12 +421,16 @@ export class MemoryProjectionStore {
 
   runIdleConsolidation(input: RunIdleConsolidationInput): IdleConsolidationResult {
     const now = input.nowMs ?? this.nowMs();
-    return this.runInTx(() => runIdleConsolidationInTx(this.db, input, now));
+    const strictCompartmentIds = input.strictCompartmentIds ?? this.listStrictCmps?.();
+    return this.runInTx(() => runIdleConsolidationInTx(this.db, { ...input, strictCompartmentIds }, now));
   }
 
   undoConsolidationBatch(batchId: string, nowMsOrOpts?: number | UndoConsolidationOptions): UndoConsolidationResult {
     const opts = typeof nowMsOrOpts === "number" ? { nowMs: nowMsOrOpts } : nowMsOrOpts;
-    return this.runInTx(() => undoConsolidationBatchInTx(this.db, batchId, opts?.nowMs ?? this.nowMs(), opts));
+    const strictCompartmentIds = opts?.strictCompartmentIds ?? this.listStrictCmps?.();
+    return this.runInTx(() =>
+      undoConsolidationBatchInTx(this.db, batchId, opts?.nowMs ?? this.nowMs(), { ...opts, strictCompartmentIds }),
+    );
   }
 
   listConflictCandidates(opts?: {

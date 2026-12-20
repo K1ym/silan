@@ -322,6 +322,7 @@ export function startStandaloneExecutorTurn(params: {
         runId,
         memoryCtx: params.memoryCtx,
         redactor: params.redactor,
+        ...(space?.spaceKind === "shared" ? { leakFirewall: deps.getLeakFirewallForSpace(space.id) } : {}),
         validateRunBasis: params.validateRunBasis,
         onBeforeMutatingEffect: (effectRef) => activeOnBeforeMutation?.(effectRef),
       })

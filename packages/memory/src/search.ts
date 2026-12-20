@@ -45,12 +45,13 @@ export function executeMemorySearch(
     validAtMs: params.validAtMs ?? ctx.validAtMs ?? undefined,
   });
   const compiledSuppressions = loadCompiledSuppressions(db);
+  const strictCmps = ctx.strictCompartmentId ? new Set([ctx.strictCompartmentId]) : new Set<string>();
   const fetchLimit = Math.min(250, Math.max(limit * 3, 30));
 
   const hitMap = new Map<string, SearchMemoryHit>();
   const addCandidate = (row: MemoryEntryRow, matchKind: "fts5" | "substring_fallback", bm25Rank?: number) => {
     const entry = mapMemoryEntryRow(row);
-    if (matchesCompiledSuppression(compiledSuppressions, entry) !== null) return;
+    if (matchesCompiledSuppression(compiledSuppressions, entry, strictCmps) !== null) return;
     const weight = 0.65 + 0.35 * Math.min(1, entry.confidence * entry.decayScore);
     const score = scoreTextMatch(
       { title: entry.title, body: entry.content, extra: `${entry.tags.join(" ")} ${entry.evidenceQuote}` },

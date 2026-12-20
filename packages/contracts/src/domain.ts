@@ -6,6 +6,9 @@ import { LifecycleStateSchema } from "./v04-bots.ts";
 export const SpaceStatusSchema = z.enum(["active", "paused", "completed", "dropped"]);
 export type SpaceStatus = z.infer<typeof SpaceStatusSchema>;
 
+export const SpaceKindSchema = z.enum(["personal", "shared"]);
+export type SpaceKind = z.infer<typeof SpaceKindSchema>;
+
 export const MountedFolderPathSchema = z
   .string()
   .trim()
@@ -21,6 +24,7 @@ export const SpaceSchema = z
     name: z.string().trim().min(1).max(160),
     description: z.string().max(2000).optional(),
     status: SpaceStatusSchema,
+    spaceKind: SpaceKindSchema.default("personal"),
     compartmentId: CompartmentIdSchema,
     mountedFolders: z.array(MountedFolderPathSchema).max(32).default([]),
     isCodeSpace: z.boolean().default(false),

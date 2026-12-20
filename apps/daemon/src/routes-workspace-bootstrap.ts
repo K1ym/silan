@@ -20,6 +20,7 @@ import {
   isCompartmentShreddedAnywhere,
   isSpaceCompartmentShredded,
 } from "./runtime-basis.ts";
+import { PRE_REDACTED_SENTINEL_SPACE_ID, redactBySpaceScope } from "./shared-space-policy.ts";
 import {
   listBotConversationsInDb,
   listSpaceConversationsInDb,
@@ -343,23 +344,26 @@ export function registerWorkspaceBootstrapRoutes(
         activeMarginNotes: activeMarginNoteCount,
         activePairedDevices,
       },
-      spaces: spacesSummary,
-      bots: botsSummary,
-      approvals: { pendingCount: pendingEffects.length, items: pendingEffects.slice(0, 50) },
+      spaces: spacesSummary.map((sp) => redactBySpaceScope(deps, auth, sp, sp.id)),
+      bots: redactBySpaceScope(deps, auth, botsSummary, null),
+      approvals: {
+        pendingCount: pendingEffects.length,
+        items: pendingEffects.slice(0, 50).map((ef) => redactBySpaceScope(deps, auth, ef, ef.spaceId)),
+      },
       commitments: {
         openCount: openCommitments.length,
         overdueCount: overdueCommitments,
         dueSoonCount: dueSoonCommitments,
-        items: openCommitments.slice(0, 100),
+        items: openCommitments.slice(0, 100).map((cm) => redactBySpaceScope(deps, auth, cm, cm.spaceId)),
       },
       notifications: {
         pendingConflictCount: pendingConflicts.length,
         unackedDriftAlertCount: allUnackedDrift.length,
         activeMarginNoteCount,
-        pendingConflicts: pendingConflicts.slice(0, 50),
-        unackedDriftAlerts: allUnackedDrift.slice(0, 50),
+        pendingConflicts: pendingConflicts.slice(0, 50).map((cf) => redactBySpaceScope(deps, auth, cf, cf.spaceId)),
+        unackedDriftAlerts: allUnackedDrift.slice(0, 50).map((al) => redactBySpaceScope(deps, auth, al, al.spaceId)),
       },
-      recentThreads: recentThreads.slice(0, 30),
+      recentThreads: recentThreads.slice(0, 30).map((th) => redactBySpaceScope(deps, auth, th, th.spaceId)),
       spend: {
         utcDay: rawSpend.utcDay,
         budget: rawSpend.budget,
@@ -368,12 +372,15 @@ export function registerWorkspaceBootstrapRoutes(
         totalSpentUsd: rawSpend.totalSpentUsd,
       },
       modelSettings: unrestricted
-        ? { settings: readRuntimeModelSettings(daemonDb), activeDefaultModel: deps.defaultModel ?? null }
+        ? redactBySpaceScope(deps, auth, { settings: readRuntimeModelSettings(daemonDb), activeDefaultModel: deps.defaultModel ?? null }, null)
         : null,
-      vaultSummary: { globalSecretCount: globalSecrets.length, activeSecrets },
-      activeSpaceSnapshot,
+      vaultSummary: redactBySpaceScope(deps, auth, { globalSecretCount: globalSecrets.length, activeSecrets }, null),
+      activeSpaceSnapshot: activeSpaceSnapshot && activeSpace
+        ? redactBySpaceScope(deps, auth, activeSpaceSnapshot, activeSpace.id)
+        : null,
     });
 
+    c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
     return c.json(response);
   });
 }

@@ -31,6 +31,7 @@ import {
 } from "./runtime-basis.ts";
 import { resolveMemoryReadAccess } from "./runtime-bot-turn.ts";
 import { getScannerForAuth } from "./runtime-tools.ts";
+import { getSharedSpaceStrictCompartment, listSharedSpaceCompartmentIds, markSharedSpaceResponse } from "./shared-space-policy.ts";
 import type { DaemonAuthContext } from "./types.ts";
 
 function authorizeMemoryOwnership(
@@ -240,8 +241,12 @@ export function registerMemoryCrudRoutes(
       rejectNonHead: true,
     });
     if (!ownerCheck.ok) return c.json({ error: ownerCheck.error }, ownerCheck.status);
+    markSharedSpaceResponse(c, deps, existing.spaceId);
 
-    const scannerToUse = getScannerForAuth(deps, auth);
+    const scannerToUse =
+      existing.spaceId && getSharedSpaceStrictCompartment(deps, existing.spaceId) !== null
+        ? deps.getScannerForSpace(existing.spaceId)
+        : getScannerForAuth(deps, auth);
     const scanSample = [body.title ?? "", body.content ?? "", body.evidenceQuote ?? ""].join("\n");
     const scanRes = scannerToUse.scan(scanSample);
     if (!scanRes.clean) {
@@ -255,7 +260,13 @@ export function registerMemoryCrudRoutes(
     }
 
     try {
-      const { entry, previousMemoryId } = updateMemoryEntryRevisionInDb(cogDb, existing.id, body, deps.nowMs());
+      const { entry, previousMemoryId } = updateMemoryEntryRevisionInDb(
+        cogDb,
+        existing.id,
+        body,
+        deps.nowMs(),
+        new Set(listSharedSpaceCompartmentIds(deps)),
+      );
       deps.store.emitEvent({
         type: "memory.upserted",
         spaceId: entry.spaceId ?? null,

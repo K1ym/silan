@@ -377,6 +377,9 @@ export function registerBotRoutes(app: Hono<{ Variables: DaemonVariables }>, dep
     if (isSpaceCompartmentShredded(deps, space)) {
       return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
     }
+    if (space.spaceKind === "shared") {
+      return c.json({ error: "SharedSpacePersonalBotBlocked: personal bots cannot be mounted into Shared Spaces" }, 403);
+    }
     if (space.lifecycleState === "archived") {
       return c.json({ error: `SpaceArchived: wake space '${space.id}' before attaching bots` }, 409);
     }
@@ -470,6 +473,9 @@ export function registerBotRoutes(app: Hono<{ Variables: DaemonVariables }>, dep
     const parsed = await parseJsonBody(c.req.raw, CreateWorkstreamBindingInputSchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
     if (parsed.data.botId) {
+      if (space.spaceKind === "shared") {
+        return c.json({ error: "SharedSpacePersonalBotBlocked: personal bots cannot bind to Shared Space workstreams" }, 403);
+      }
       if (!isUnrestrictedHuman(auth)) {
         const mounted = deps.store.bots
           .listSpaceBots(space.id)

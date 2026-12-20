@@ -201,10 +201,11 @@ export function listVisibleMemoriesPaginatedInDb(
     .prepare(`SELECT e.* FROM memory_entries e WHERE ${whereSql} ORDER BY ${RANK_ORDER_SQL}`)
     .all(...params) as unknown as MemoryEntryRow[];
 
+  const strictCmps = ctx.strictCompartmentId ? new Set([ctx.strictCompartmentId]) : undefined;
   const visible: ProjectedMemoryEntry[] = [];
   for (const row of rows) {
     const entry = mapMemoryEntryRow(row);
-    if (matchesCompiledSuppression(compiledSuppressions, entry) === null) {
+    if (matchesCompiledSuppression(compiledSuppressions, entry, strictCmps) === null) {
       visible.push(entry);
     }
   }
@@ -224,6 +225,7 @@ export function updateMemoryEntryRevisionInDb(
   memoryId: string,
   patch: UpdateMemoryInput,
   nowMs: number,
+  strictCompartmentIds?: ReadonlySet<string>,
 ): { entry: ProjectedMemoryEntry; previousMemoryId: string } {
   const validId = IdSchema.parse(memoryId);
   db.exec("BEGIN IMMEDIATE");
@@ -275,6 +277,7 @@ export function updateMemoryEntryRevisionInDb(
         truthVerified: false,
       },
       nextRecordedAtMs,
+      strictCompartmentIds,
     );
 
     db.prepare(

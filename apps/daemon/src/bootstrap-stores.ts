@@ -6,6 +6,7 @@ import {
   LivingSynthesisStore,
   MarginNoteStore,
   PlanStore,
+  PlaybookV2Store,
   TensionCardStore,
   TrustCellStore,
 } from "../../../packages/cognition/src/index.ts";
@@ -15,16 +16,24 @@ import { NoteStore } from "../../../packages/notes/src/index.ts";
 import {
   CALDAV_WRITE_PORT_ID,
   EMAIL_SMTP_PORT_ID,
+  SHARED_SPACE_SYNC_PORT_ID,
+  type CompartmentEnvelopeStore,
+  type NetDnsLookupFn,
+  type NodeIdentityKeypair,
 } from "../../../packages/ports/src/index.ts";
 import {
   getPatternOnlyLeakFirewall,
+  getPatternOnlySecretScanner,
   OutboundLeakFirewall,
   OutputRedactor,
+  PreSendSecretScanner,
   type CredentialVault,
-  type PreSendSecretScanner,
 } from "../../../packages/secrets/src/index.ts";
 import { registerAcpExecutorPort } from "./collaboration-bootstrap.ts";
 import type { PrimaryNodeHub } from "./node-hub.ts";
+import { SharedSpaceHub } from "./shared-space-hub.ts";
+import { purgeTombstonedSharedRecordProjections } from "./shared-space-ingest.ts";
+import { SharedSpaceStore } from "./store-shared-spaces.ts";
 import type { CognitionPurgeCounters } from "./route-helpers.ts";
 import { initPreferenceSampleSetsSchema, purgeCompartmentPreferenceSampleSetsInTx } from "./routes-cognition-v03.ts";
 import type { DaemonStore } from "./store.ts";
@@ -61,6 +70,14 @@ export function registerDaemonPorts(kernel: Microkernel): void {
       allowedProvenance: ["claimed", "inferred"],
     });
   }
+  kernel.registerPort({
+    id: SHARED_SPACE_SYNC_PORT_ID,
+    kind: "deterministic",
+    trusted: false,
+    externalEgress: true,
+    physicalCeiling: "irreversible",
+    allowedProvenance: ["peer", "claimed", "inferred"],
+  });
 }
 
 export function createInitialPurgeCounters(): CognitionPurgeCounters {
@@ -88,6 +105,7 @@ export interface DaemonCognitionStores {
   marginNoteStore: MarginNoteStore;
   deliberationSearchStore: DeliberationSearchStore;
   planStore: PlanStore;
+  playbookStore: PlaybookV2Store;
   trustCellStore: TrustCellStore;
   close(): void;
 }
@@ -107,11 +125,18 @@ export function initializeCognitionStores(params: {
   let marginNoteStore: MarginNoteStore | null = null;
   let deliberationSearchStore: DeliberationSearchStore | null = null;
   let planStore: PlanStore | null = null;
+  let playbookStore: PlaybookV2Store | null = null;
   let trustCellStore: TrustCellStore | null = null;
 
   const memoryStore = new MemoryProjectionStore({
     dbPath: path.join(dataDir, "cognition.sqlite"),
     nowMs,
+    resolveSpaceStrictCompartmentId: (spaceId) => {
+      const sp = store.getSpace(spaceId);
+      return sp?.spaceKind === "shared" ? sp.compartmentId : null;
+    },
+    listStrictCompartmentIds: () =>
+      store.listSpaces({ includeArchived: true }).filter((s) => s.spaceKind === "shared").map((s) => s.compartmentId),
     onPurgeCompartmentInTx: (cmpId, db) => {
       const owningBot = store.bots.getBotByCompartment(cmpId);
       purgeCountersRef.synthesisRows = synthesisStore?.purgeCompartment(cmpId, { inExistingTx: true }) ?? 0;
@@ -128,6 +153,8 @@ export function initializeCognitionStores(params: {
       const pRes = planStore?.purgeCompartment(cmpId, { botId: owningBot?.id, inExistingTx: true });
       purgeCountersRef.planRuns = pRes?.deletedRuns ?? 0;
       purgeCountersRef.planSteps = pRes?.deletedSteps ?? 0;
+      const pbRes = playbookStore?.purgeCompartment(cmpId, { botId: owningBot?.id, inExistingTx: true });
+      purgeCountersRef.playbookEntityIds = pbRes?.deletedEntityIds ?? [];
       purgeCountersRef.capabilityCells = trustCellStore?.purgeCompartment(cmpId, { botId: owningBot?.id, inExistingTx: true }) ?? 0;
       onExtraPurgeInTx?.(cmpId, owningBot?.id);
     },
@@ -147,6 +174,7 @@ export function initializeCognitionStores(params: {
   });
   deliberationSearchStore = new DeliberationSearchStore({ db: cognitionDb });
   planStore = new PlanStore({ db: cognitionDb, nowMs });
+  playbookStore = new PlaybookV2Store({ db: cognitionDb, nowMs });
   trustCellStore = new TrustCellStore({ db: cognitionDb, nowMs });
 
   // Backfill existing deliberations & legacy daemon commitments into Ring-1.5 FTS5 indexes
@@ -170,6 +198,7 @@ export function initializeCognitionStores(params: {
     marginNoteStore,
     deliberationSearchStore,
     planStore,
+    playbookStore,
     trustCellStore,
     close() {
       deliberationSearchStore?.close();
@@ -191,6 +220,7 @@ export interface RedactorManager {
   getRedactorForSpace: (spaceId: string) => OutputRedactor;
   getLeakFirewallForAuth: (auth: DaemonAuthContext) => OutboundLeakFirewall;
   getLeakFirewallForSpace: (spaceId: string) => OutboundLeakFirewall;
+  getScannerForSpace: (spaceId: string) => PreSendSecretScanner;
   clearAll: () => void;
 }
 
@@ -206,6 +236,7 @@ export function createRedactorManager(
   const leakFirewall = new OutboundLeakFirewall();
   const globalFirewall = new OutboundLeakFirewall();
   const spaceFirewalls = new Map<string, OutboundLeakFirewall>();
+  const spaceScanners = new Map<string, PreSendSecretScanner>();
 
   const clearAll = () => {
     redactor.clear();
@@ -216,6 +247,8 @@ export function createRedactorManager(
     globalFirewall.clearKnownSecrets();
     for (const fw of spaceFirewalls.values()) fw.clearKnownSecrets();
     spaceFirewalls.clear();
+    for (const sc of spaceScanners.values()) sc.setKnownSecrets([]);
+    spaceScanners.clear();
   };
 
   const syncRedactor = () => {
@@ -233,6 +266,8 @@ export function createRedactorManager(
     spaceRedactors.clear();
     for (const fw of spaceFirewalls.values()) fw.clearKnownSecrets();
     spaceFirewalls.clear();
+    for (const sc of spaceScanners.values()) sc.setKnownSecrets([]);
+    spaceScanners.clear();
   };
 
   const getRedactorForSpace = (spaceId: string): OutputRedactor => {
@@ -271,6 +306,17 @@ export function createRedactorManager(
     return getPatternOnlyLeakFirewall();
   };
 
+  const getScannerForSpace = (spaceId: string): PreSendSecretScanner => {
+    let scoped = spaceScanners.get(spaceId);
+    const vault = getVault();
+    if (!scoped && vault) {
+      scoped = new PreSendSecretScanner();
+      scoped.setKnownSecrets(vault.exportActiveRedactionEntries({ spaceId, includeGlobal: false }));
+      spaceScanners.set(spaceId, scoped);
+    }
+    return scoped ?? getPatternOnlySecretScanner();
+  };
+
   return {
     redactor,
     leakFirewall,
@@ -279,13 +325,106 @@ export function createRedactorManager(
     getRedactorForSpace,
     getLeakFirewallForAuth,
     getLeakFirewallForSpace,
+    getScannerForSpace,
     clearAll,
   };
 }
 
-export function attachDaemonWsUpgrade(server: http.Server, wsHub: WsHub, nodeHub?: PrimaryNodeHub): void {
+export function createSharedSpaceStoreWithBootRecovery(params: {
+  kernel: Microkernel;
+  store: DaemonStore;
+  memoryStore: MemoryProjectionStore;
+  envelopeStore: CompartmentEnvelopeStore;
+  nowMs: () => number;
+}): SharedSpaceStore {
+  const sharedSpaces = new SharedSpaceStore({
+    db: params.store.getDatabase(),
+    cognitionDb: params.memoryStore.getDatabase(),
+    envelopeStore: params.envelopeStore,
+    nowMs: params.nowMs,
+  });
+  sharedSpaces.recoverDisclosureLedgerOnBoot(params.kernel);
+  return sharedSpaces;
+}
+
+export function sweepShreddedSharedRecordsOnStartup(params: {
+  kernel: Microkernel;
+  store: DaemonStore;
+  memoryStore: MemoryProjectionStore;
+  sharedSpaces: SharedSpaceStore;
+}): void {
+  const recIds = new Set<string>(params.sharedSpaces.listAllSyncRecordIds());
+  try {
+    const memRows = params.memoryStore
+      .getDatabase()
+      .prepare(`SELECT DISTINCT truth_record_id FROM memory_entries WHERE truth_record_id LIKE 'shrec:%'`)
+      .all() as Array<{ truth_record_id: string }>;
+    for (const r of memRows) recIds.add(r.truth_record_id);
+  } catch { /* ignore */ }
+  for (const recId of recIds) {
+    if (params.kernel.getHoldShredState(recId) === "Shredded") {
+      purgeTombstonedSharedRecordProjections({ ...params, recordId: recId, vacuumKernel: true });
+    }
+  }
+}
+
+export function initializeSharedSpaceRuntime(params: {
+  kernel: Microkernel;
+  store: DaemonStore;
+  memoryStore: MemoryProjectionStore;
+  envelopeStore: CompartmentEnvelopeStore;
+  existingSharedSpaces?: SharedSpaceStore;
+  selfIdentity: NodeIdentityKeypair;
+  getDaemonHost: () => string;
+  getDaemonPort: () => number;
+  dnsLookup?: NetDnsLookupFn;
+  onWholeSpaceShred?: (compartmentId: string) => { status?: "Shredded" | "ShredPending" } | void;
+  nowMs: () => number;
+}): { sharedSpaces: SharedSpaceStore; sharedSpaceHub: SharedSpaceHub; rehydrateRelays: () => void } {
+  const sharedSpaces =
+    params.existingSharedSpaces ??
+    new SharedSpaceStore({
+      db: params.store.getDatabase(),
+      cognitionDb: params.memoryStore.getDatabase(),
+      envelopeStore: params.envelopeStore,
+      nowMs: params.nowMs,
+    });
+  if (!params.existingSharedSpaces) sharedSpaces.recoverDisclosureLedgerOnBoot(params.kernel);
+  const sharedSpaceHub = new SharedSpaceHub({
+    selfIdentity: params.selfIdentity,
+    kernel: params.kernel,
+    store: params.store,
+    memoryStore: params.memoryStore,
+    sharedSpaces,
+    getDaemonHost: params.getDaemonHost,
+    getDaemonPort: params.getDaemonPort,
+    dnsLookup: params.dnsLookup,
+    onWholeSpaceShred: params.onWholeSpaceShred,
+    nowMs: params.nowMs,
+  });
+  return {
+    sharedSpaces,
+    sharedSpaceHub,
+    rehydrateRelays: () => {
+      for (const sp of sharedSpaces.listSharedSpaces()) {
+        if (sp.status === "active" && sp.relayUrl) void sharedSpaceHub.ensureRelaySubscription(sp);
+      }
+    },
+  };
+}
+
+export function attachDaemonWsUpgrade(
+  server: http.Server,
+  wsHub: WsHub,
+  nodeHub?: PrimaryNodeHub,
+  sharedSpaceHub?: SharedSpaceHub,
+): void {
   server.on("upgrade", (req, socket, head) => {
     const rawUrl = req.url ?? "/";
+    if (sharedSpaceHub && (rawUrl === "/ws/shared" || rawUrl.startsWith("/ws/shared?"))) {
+      sharedSpaceHub.handleUpgrade(req, socket, head);
+      return;
+    }
     if (nodeHub && (rawUrl === "/ws/nodes" || rawUrl.startsWith("/ws/nodes?"))) {
       nodeHub.handleUpgrade(req, socket, head);
       return;

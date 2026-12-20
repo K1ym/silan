@@ -24,6 +24,7 @@ import { deriveActorId, isUnrestrictedHuman } from "./route-helpers.ts";
 import type { DaemonRouterDeps } from "./routes.ts";
 import { isBotCompartmentShredded, isCompartmentShreddedAnywhere } from "./runtime-basis.ts";
 import { collectLiveMemoryExclusions, resolveMemoryReadAccess } from "./runtime-bot-turn.ts";
+import { enforceSharedSpacePolicy, listSharedSpaceCompartmentIds } from "./shared-space-policy.ts";
 import { DAEMON_PORT_ID, HUMAN_PORT_ID, type DaemonAuthContext } from "./types.ts";
 
 export interface Ring0ClosureSnapshot {
@@ -126,7 +127,7 @@ export function buildClosureState(deps: DaemonRouterDeps, ctx: MemoryAccessConte
       forbiddenIds.add(trId);
       continue;
     }
-    if (matchesCompiledSuppression(compiledSuppressions, entry) !== null) {
+    if (matchesCompiledSuppression(compiledSuppressions, entry, new Set(listSharedSpaceCompartmentIds(deps))) !== null) {
       forbiddenIds.add(trId);
     }
   }
@@ -266,7 +267,7 @@ function buildTargetReadContext(
     const excludedCmps = (excl.excludedCompartmentIds ?? []).filter((cmp) => cmp !== allowSelfCmp);
     return {
       ok: true,
-      ctx: {
+      ctx: enforceSharedSpacePolicy(deps, {
         actorId: deriveActorId(auth),
         spaceId: source.spaceId,
         conversationId: source.conversationId,
@@ -278,7 +279,7 @@ function buildTargetReadContext(
         shareOwnPrivateInSpaces: true,
         excludedCompartmentIds: excludedCmps.length > 0 ? excludedCmps : undefined,
         excludedBotIds: excl.excludedBotIds,
-      },
+      }),
     };
   }
   const resolved = resolveMemoryReadAccess(deps, auth, {

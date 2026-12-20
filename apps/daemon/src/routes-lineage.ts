@@ -44,6 +44,7 @@ import {
   isSpaceCompartmentShredded,
 } from "./runtime-basis.ts";
 import { collectLiveMemoryExclusions, resolveMemoryReadAccess } from "./runtime-bot-turn.ts";
+import { listSharedSpaceCompartmentIds, markSharedSpaceResponse } from "./shared-space-policy.ts";
 import type { DaemonAuthContext } from "./types.ts";
 
 export { evaluateMemoryClosureForEntry, searchMemoryWithLineageExpansion };
@@ -135,11 +136,13 @@ function commitNextVerifiedRevision(
     deps: ring0Deps,
   });
 
+  const strictCmps = new Set(listSharedSpaceCompartmentIds(deps));
   const { entry, edges } = runCognitionTx(deps, () => {
     const nextEntry = upsertMemoryEntryInTx(
       cogDb,
       buildRevisionFromSource(source, nextMemoryId, nextRecordedAtMs, truthRecordId),
       nextRecordedAtMs,
+      strictCmps,
     );
     const createdEdges =
       links.length > 0
@@ -229,17 +232,22 @@ export function upsertMemoryWithProvenance(
     };
   }
 
-  const suppression = findMatchingSuppression(cogDb, {
-    scope: body.scope,
-    spaceId: resolved.effectiveSpaceId,
-    conversationId: body.conversationId ?? null,
-    botId: body.botId ?? null,
-    provenance: resolved.provenance,
-    title: body.title,
-    content: body.content,
-    evidenceQuote: body.evidenceQuote,
-    tags: body.tags,
-  });
+  const suppression = findMatchingSuppression(
+    cogDb,
+    {
+      compartmentId: resolved.compartmentId,
+      scope: body.scope,
+      spaceId: resolved.effectiveSpaceId,
+      conversationId: body.conversationId ?? null,
+      botId: body.botId ?? null,
+      provenance: resolved.provenance,
+      title: body.title,
+      content: body.content,
+      evidenceQuote: body.evidenceQuote,
+      tags: body.tags,
+    },
+    new Set(listSharedSpaceCompartmentIds(deps)),
+  );
   if (suppression) return { ok: false, status: 409, error: "MemorySuppressed" };
 
   const linkRes = validateProvenanceLinks(
@@ -279,6 +287,7 @@ export function upsertMemoryWithProvenance(
       deps: ring0Deps,
     });
 
+    const strictCmps = new Set(listSharedSpaceCompartmentIds(deps));
     const { entry, edges } = runCognitionTx(deps, () => {
       const upserted = upsertMemoryEntryInTx(
         cogDb,
@@ -291,6 +300,7 @@ export function upsertMemoryWithProvenance(
           pinned: body.pinned, decayScore: body.decayScore, tags: body.tags, truthRecordId, truthVerified: true,
         },
         recordedAtMs,
+        strictCmps,
       );
       const insertedEdges =
         linkRes.links.length > 0
@@ -374,7 +384,7 @@ function authorizeMemoryWriteSource(
   if (!auth.isHuman && (source.provenance === "stated" || source.provenance === "verified")) {
     return { ok: false, status: 403, error: "SovereignGateDenied: non-human principal cannot mint a new 'stated' or 'verified' revision" };
   }
-  if (findMatchingSuppression(cogDb, source) !== null) return { ok: false, status: 409, error: "MemorySuppressed" };
+  if (findMatchingSuppression(cogDb, source, new Set(listSharedSpaceCompartmentIds(deps))) !== null) return { ok: false, status: 409, error: "MemorySuppressed" };
   return { ok: true, source };
 }
 
@@ -407,6 +417,7 @@ export function registerLineageRoutes(
     const srcRes = authorizeMemoryWriteSource(deps, auth, body.sourceMemoryId, body.spaceId);
     if (!srcRes.ok) return c.json({ error: srcRes.error }, srcRes.status);
     const source = srcRes.source;
+    markSharedSpaceResponse(c, deps, source.spaceId);
 
     const cogDb = deps.memoryStore.getDatabase();
     const combinedLinks: MemoryProvenanceLinkInput[] = [];

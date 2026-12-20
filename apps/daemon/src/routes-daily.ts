@@ -30,6 +30,13 @@ import {
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
 import { collectLiveMemoryExclusions } from "./runtime-bot-turn.ts";
+import {
+  getSharedSpaceStrictCompartment,
+  listSharedSpaceCompartmentIds,
+  markSharedSpaceResponse,
+  PRE_REDACTED_SENTINEL_SPACE_ID,
+  redactBySpaceScope,
+} from "./shared-space-policy.ts";
 import { getScannerForAuth } from "./runtime-tools.ts";
 
 const CreateSpaceCommitmentBodySchema = z
@@ -85,7 +92,8 @@ export function registerDailyRoutes(
   deps: DaemonRouterDeps,
 ): void {
   const scanPayload = (auth: DaemonVariables["auth"], spaceId: string, source: string, text: string) => {
-    const scanner = getScannerForAuth(deps, auth);
+    const scanner =
+      getSharedSpaceStrictCompartment(deps, spaceId) !== null ? deps.getScannerForSpace(spaceId) : getScannerForAuth(deps, auth);
     const scanRes = scanner.scan(text);
     if (!scanRes.clean) {
       deps.store.emitEvent({
@@ -131,6 +139,7 @@ export function registerDailyRoutes(
     let allowCrossSpace: boolean;
     let discloseCrossSpace: boolean;
 
+    const strictCmp = getSharedSpaceStrictCompartment(deps, rawSpaceId ?? (!isUnrestrictedHuman(auth) ? auth.spaceId : null));
     if (!isUnrestrictedHuman(auth)) {
       if (reqCrossSpace || reqDisclose) {
         return c.json({ error: "CrossSpaceAccessDenied: cross-space search requires unrestricted human authority" }, 403);
@@ -149,10 +158,21 @@ export function registerDailyRoutes(
           : [];
       allowCrossSpace = false;
       discloseCrossSpace = false;
+    } else if (strictCmp && rawSpaceId) {
+      const targetSpace = deps.store.getSpace(rawSpaceId);
+      callerSpaceId = rawSpaceId;
+      allowedSpaceIds =
+        targetSpace &&
+        !isSpaceCompartmentShredded(deps, targetSpace) &&
+        (includeArchived || targetSpace.lifecycleState === "active")
+          ? [rawSpaceId]
+          : [];
+      allowCrossSpace = false;
+      discloseCrossSpace = false;
     } else {
       const allSpaceIds = deps.store
         .listSpaces({ includeArchived })
-        .filter((s) => !isSpaceCompartmentShredded(deps, s))
+        .filter((s) => s.spaceKind !== "shared" && !isSpaceCompartmentShredded(deps, s))
         .map((s) => s.id);
       if (rawSpaceId && !reqCrossSpace) {
         const targetSpace = deps.store.getSpace(rawSpaceId);
@@ -173,10 +193,13 @@ export function registerDailyRoutes(
       }
     }
 
-    const useBrainMode = isUnrestrictedHuman(auth) && (!rawSpaceId || reqCrossSpace);
+    const useBrainMode = !strictCmp && isUnrestrictedHuman(auth) && (!rawSpaceId || reqCrossSpace);
     const exclusions = collectLiveMemoryExclusions(deps, {
       callerMode: useBrainMode ? "silan_brain" : undefined,
     });
+    const extraExcludedCmps = strictCmp
+      ? (exclusions.excludedCompartmentIds ?? [])
+      : [...new Set([...(exclusions.excludedCompartmentIds ?? []), ...listSharedSpaceCompartmentIds(deps)])];
     const result = executeGlobalSearch(
       {
         noteStore: deps.noteStore,
@@ -193,8 +216,9 @@ export function registerDailyRoutes(
         discloseCrossSpace,
         includeArchived,
         callerMode: useBrainMode ? "silan_brain" : undefined,
-        excludedCompartmentIds: exclusions.excludedCompartmentIds,
+        excludedCompartmentIds: extraExcludedCmps.length > 0 ? extraExcludedCmps : undefined,
         excludedBotIds: exclusions.excludedBotIds,
+        strictCompartmentId: strictCmp,
       },
     );
     return c.json(result);
@@ -213,6 +237,7 @@ export function registerDailyRoutes(
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    markSharedSpaceResponse(c, deps, space.id);
     if (isSpaceCompartmentShredded(deps, space)) {
       return c.json({ error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` }, 410);
     }
@@ -292,6 +317,10 @@ export function registerDailyRoutes(
       status: status?.success ? status.data : undefined,
       openOnly: c.req.query("openOnly") === "true",
     });
+    if (!effectiveSpaceId && isUnrestrictedHuman(auth)) {
+      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+      return c.json({ commitments: commitments.map((cm) => redactBySpaceScope(deps, auth, cm, cm.spaceId)) });
+    }
     return c.json({ commitments });
   };
 
@@ -319,6 +348,10 @@ export function registerDailyRoutes(
       dueSoonWindowMs,
       markSurfaced,
     });
+    if (!effectiveSpaceId && isUnrestrictedHuman(auth)) {
+      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+      return c.json({ items: items.map((cm) => redactBySpaceScope(deps, auth, cm, cm.commitment.spaceId)) });
+    }
     return c.json({ items });
   });
 
@@ -421,6 +454,7 @@ export function registerDailyRoutes(
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    markSharedSpaceResponse(c, deps, space.id);
     if (isSpaceCompartmentShredded(deps, space)) {
       return c.json({ error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` }, 410);
     }

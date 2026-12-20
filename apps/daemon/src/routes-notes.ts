@@ -22,6 +22,7 @@ import {
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
 import { getScannerForAuth } from "./runtime-tools.ts";
+import { getSharedSpaceStrictCompartment, markSharedSpaceResponse } from "./shared-space-policy.ts";
 import type { DaemonAuthContext } from "./types.ts";
 
 const NoteBlockKindSchema = z.enum(NOTE_BLOCK_KINDS);
@@ -190,7 +191,8 @@ export function registerNoteRoutes(
   deps: DaemonRouterDeps,
 ): void {
   const scanText = (auth: DaemonAuthContext, spaceId: string, source: string, text: string) => {
-    const scanner = getScannerForAuth(deps, auth);
+    const scanner =
+      getSharedSpaceStrictCompartment(deps, spaceId) !== null ? deps.getScannerForSpace(spaceId) : getScannerForAuth(deps, auth);
     const scanRes = scanner.scan(text);
     if (!scanRes.clean) {
       deps.store.emitEvent({
@@ -213,6 +215,7 @@ export function registerNoteRoutes(
       if (isSpaceCompartmentShredded(deps, space)) {
         return { ok: false as const, res: c.json({ error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` }, 410) };
       }
+      markSharedSpaceResponse(c, deps, routeSpaceId);
       return { ok: true as const, spaceId: routeSpaceId };
     }
     const existing = deps.noteStore.getNote(noteId);
@@ -223,6 +226,7 @@ export function registerNoteRoutes(
     if (space && isSpaceCompartmentShredded(deps, space)) {
       return { ok: false as const, res: c.json({ error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` }, 410) };
     }
+    markSharedSpaceResponse(c, deps, existing.spaceId);
     return { ok: true as const, spaceId: existing.spaceId };
   };
 

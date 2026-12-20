@@ -229,6 +229,7 @@ export function registerPrivacyAndBackupRoutes(
           store: deps.store,
           memoryStore: deps.memoryStore,
           cognitiveRuntime: deps.cognitiveRuntime,
+          sharedSpaces: deps.sharedSpaces,
           imeInbox: deps.imeInbox,
           clipperPort: deps.clipperPort,
           purgeCountersRef: deps.purgeCountersRef,

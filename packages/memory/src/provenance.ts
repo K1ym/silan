@@ -400,6 +400,14 @@ export function isMemoryEntryReadableByContext(
   ctx: NormalizedAccessContext,
 ): boolean {
   if (isEntryExcludedByDisclosure(entry, ctx.disclosure)) return false;
+  if (ctx.strictCompartmentId !== null) {
+    return (
+      entry.compartmentId === ctx.strictCompartmentId &&
+      entry.scope === "space" &&
+      ctx.spaceId !== null &&
+      entry.spaceId === ctx.spaceId
+    );
+  }
 
   const foreignSpace = isForeignSpaceEntry(entry, ctx.spaceId);
   const foreignBot = isForeignBotEntry(entry, ctx);
@@ -503,9 +511,10 @@ export function getAuthorizedMemoryEntryInDb(
     }
   }
 
+  const strictCmps = ctx.strictCompartmentId ? new Set([ctx.strictCompartmentId]) : undefined;
   const suppressed = opts?.compiledSuppressions
-    ? matchesCompiledSuppression(opts.compiledSuppressions, entry)
-    : findMatchingSuppression(db, entry);
+    ? matchesCompiledSuppression(opts.compiledSuppressions, entry, strictCmps)
+    : findMatchingSuppression(db, entry, strictCmps);
   if (suppressed !== null) return null;
 
   return entry;

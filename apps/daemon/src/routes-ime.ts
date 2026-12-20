@@ -35,6 +35,7 @@ import {
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
 import { collectLiveMemoryExclusions } from "./runtime-bot-turn.ts";
+import { getSharedSpaceStrictCompartment } from "./shared-space-policy.ts";
 import { canCallProviderModel, resolveProviderApiKey } from "./runtime-tools.ts";
 
 const PairingTokenRequestBodySchema = z
@@ -361,10 +362,14 @@ export function registerImeRoutes(
       c.req.raw.signal.addEventListener("abort", onReqAbort, { once: true });
     }
 
+    const sharedStrictCmp = getSharedSpaceStrictCompartment(deps, parsed.data.spaceId ?? null);
+    const imeRedactor = sharedStrictCmp && parsed.data.spaceId ? deps.getRedactorForSpace(parsed.data.spaceId) : deps.redactor;
+    const imeScanner = sharedStrictCmp && parsed.data.spaceId ? deps.getScannerForSpace(parsed.data.spaceId) : deps.scanner;
     const memoryLookup = createMemoryStoreImeLookup(deps.memoryStore, {
-      scanner: deps.scanner,
+      scanner: imeScanner,
       allowedSpaceIds: imeAuth.allowedSpaceIds,
       getExclusions: () => collectLiveMemoryExclusions(deps),
+      resolveSpaceStrictCompartmentId: (sid) => getSharedSpaceStrictCompartment(deps, sid),
     });
     const enc = new TextEncoder();
 
@@ -377,8 +382,8 @@ export function registerImeRoutes(
             modelPort: deps.modelPort,
             modelRoute,
             memoryLookup,
-            redactor: deps.redactor,
-            scanner: deps.scanner,
+            redactor: imeRedactor,
+            scanner: imeScanner,
             signal: streamAbort.signal,
           })) {
             if (streamAbort.signal.aborted) break;
@@ -392,7 +397,7 @@ export function registerImeRoutes(
                 formatImeSseEvent({
                   event: "error",
                   code: "stream_error",
-                  message: deps.redactor.redactText(msg).slice(0, 500),
+                  message: imeRedactor.redactText(msg).slice(0, 500),
                 }),
               ),
             );

@@ -216,19 +216,25 @@ export function cascadeShredChildIsolatedRuns(
   deps: IsolatedShredDeps,
   sourceCompartmentId: string,
   owningSpaceId: string | null,
+  extraIsolatedRunIds: readonly string[] = [],
 ): CascadeChildShredSummary {
-  const children = deps.store.isolated.listNonShreddedBySourceCompartment(sourceCompartmentId);
+  const byId = new Map<string, IsolatedRunMeta>();
+  for (const r of deps.store.isolated.listNonShreddedBySourceCompartment(sourceCompartmentId)) byId.set(r.id, r);
+  for (const id of extraIsolatedRunIds) {
+    if (byId.has(id)) continue;
+    const r = deps.store.isolated.getRun(id);
+    if (r && r.status !== "shredded") byId.set(r.id, r);
+  }
+  const children = [...byId.values()];
   if (children.length === 0) {
     return { shreddedChildRunIds: [], pendingChildren: [] };
   }
 
   // Persist durable pending intent for parent AND all children BEFORE any destructive shred.
   const existingParentPending = deps.store.getPendingShredCompartment(sourceCompartmentId);
-  deps.store.markPendingShredCompartment(
-    sourceCompartmentId,
-    owningSpaceId,
-    existingParentPending?.pendingRecordIds ?? [],
-  );
+  const parentPendingIds = new Set<string>(existingParentPending?.pendingRecordIds ?? []);
+  for (const child of children) parentPendingIds.add(child.isolatedCompartmentId);
+  deps.store.markPendingShredCompartment(sourceCompartmentId, owningSpaceId, [...parentPendingIds]);
   for (const child of children) {
     const activeAbort = deps.activeIsolatedRunAborts?.get(child.id);
     if (activeAbort && !activeAbort.signal.aborted) {
@@ -439,16 +445,23 @@ export function resumeAfterIsolatedHoldRelease(
   }
 
   let parentOutcome: UnifiedCompartmentShredOutcome | null = null;
-  const parentCmpId = childRun.sourceCompartmentId;
-  if (parentCmpId && deps.store.getPendingShredCompartment(parentCmpId) !== null) {
+  const parentTargets = new Set<string>();
+  if (childRun.sourceCompartmentId && deps.store.getPendingShredCompartment(childRun.sourceCompartmentId) !== null) {
+    parentTargets.add(childRun.sourceCompartmentId);
+  }
+  for (const p of deps.store.listPendingShredCompartments()) {
+    if (!isIsolatedCompartmentId(p.compartmentId) && p.pendingRecordIds.includes(holdCompartmentId)) {
+      parentTargets.add(p.compartmentId);
+    }
+  }
+  for (const parentCmpId of parentTargets) {
     const remainingChildHolds = hasActiveChildIsolatedHolds(deps.kernel.dbPath, deps.store, parentCmpId);
     if (remainingChildHolds.length === 0) {
-      // Advance parent shred (transitions any held parent records to ShredPending or completes purge if unheld).
       parentOutcome = runParentShred(parentCmpId);
     }
   }
 
-  const parentStillPending = Boolean(parentCmpId && deps.store.getPendingShredCompartment(parentCmpId) !== null);
+  const parentStillPending = [...parentTargets].some((p) => deps.store.getPendingShredCompartment(p) !== null);
   return { handled: true, autoShredCompleted: !parentStillPending, childOutcome, parentOutcome };
 }
 

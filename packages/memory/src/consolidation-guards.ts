@@ -8,6 +8,7 @@ const SQLITE_IN_CHUNK_SIZE = 400;
 export interface ConsolidationExclusionOpts {
   excludedCompartmentIds?: readonly string[];
   excludedBotIds?: readonly string[];
+  strictCompartmentIds?: readonly string[];
 }
 
 function chunkArray<T>(items: readonly T[], size = SQLITE_IN_CHUNK_SIZE): T[][] {

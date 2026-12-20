@@ -1,5 +1,9 @@
 import { z } from "zod";
 import { CompartmentIdSchema, IdSchema, NonNegativeEpochMsSchema, Sha256HexSchema, SpaceIdSchema } from "./common.ts";
+import { BotHarnessSchema } from "./v04-bots.ts";
+
+export const PlanStepExecutorBindingSchema = z.union([z.literal("deterministic"), BotHarnessSchema]);
+export type PlanStepExecutorBinding = z.infer<typeof PlanStepExecutorBindingSchema>;
 
 // --- Plan Steps & Assumption-Tree Replanning (F-05.06) ---
 export const PlanRunStatusSchema = z.enum([
@@ -91,6 +95,7 @@ export const PlanStepSchema = z
     title: z.string().trim().min(1).max(300),
     actionKind: PlanStepActionKindSchema,
     effectClass: PlanEffectClassSchema,
+    executorBinding: PlanStepExecutorBindingSchema.default("s2"),
     status: PlanStepStatusSchema,
     executionCount: z.number().int().nonnegative(),
     inputDigest: Sha256HexSchema.nullable().default(null),
@@ -153,6 +158,7 @@ export const CreatePlanRunInputSchema = z
             title: z.string().trim().min(1).max(300),
             actionKind: PlanStepActionKindSchema,
             effectClass: PlanEffectClassSchema.default("pure_read"),
+            executorBinding: PlanStepExecutorBindingSchema.default("s2"),
             botId: IdSchema.optional(),
             assumptionIds: z.array(IdSchema).max(32).default([]),
             kernelEffectId: IdSchema.optional(),
@@ -175,7 +181,7 @@ export const CreatePlanRunInputSchema = z
       .default([]),
   })
   .strict();
-export type CreatePlanRunInput = z.infer<typeof CreatePlanRunInputSchema>;
+export type CreatePlanRunInput = z.input<typeof CreatePlanRunInputSchema>;
 
 export const DispatchPlanStepInputSchema = z
   .object({
@@ -212,6 +218,7 @@ export const ReplanInputSchema = z
             title: z.string().trim().min(1).max(300),
             actionKind: PlanStepActionKindSchema,
             effectClass: PlanEffectClassSchema.default("pure_read"),
+            executorBinding: PlanStepExecutorBindingSchema.default("s2"),
             botId: IdSchema.optional(),
             assumptionIds: z.array(IdSchema).max(32).default([]),
           })
@@ -247,7 +254,7 @@ export const ReplanInputSchema = z
       .default([]),
   })
   .strict();
-export type ReplanInput = z.infer<typeof ReplanInputSchema>;
+export type ReplanInput = z.input<typeof ReplanInputSchema>;
 
 export const RegroundPlanInputSchema = z
   .object({

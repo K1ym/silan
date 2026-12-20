@@ -253,6 +253,7 @@ export function createMemoryStoreImeLookup(
     scanner?: PreSendSecretScanner;
     allowedSpaceIds?: readonly string[];
     getExclusions?: () => { excludedCompartmentIds?: readonly string[]; excludedBotIds?: readonly string[] };
+    resolveSpaceStrictCompartmentId?: (spaceId: string) => string | null;
   },
 ): ImeMemoryLookup {
   const scanner = opts?.scanner ?? DEFAULT_SCANNER;
@@ -268,23 +269,32 @@ export function createMemoryStoreImeLookup(
         ...(exclusions?.excludedCompartmentIds ? { excludedCompartmentIds: exclusions.excludedCompartmentIds } : {}),
         ...(exclusions?.excludedBotIds ? { excludedBotIds: exclusions.excludedBotIds } : {}),
       };
-      // Always log IME queries with caller spaceId=null so space-scoped reads are audited as crossSpace=true.
+      const strictCmp = requestedSpace !== null ? (opts?.resolveSpaceStrictCompartmentId?.(requestedSpace) ?? null) : null;
+      // Always log IME queries with caller spaceId=null unless pinned to a Shared Space Mode A compartment.
       const hits = memoryStore.searchMemory(
         { query, limit: Math.min(8, Math.max(1, limit)) },
-        requestedSpace !== null
+        strictCmp !== null && requestedSpace !== null
           ? {
               actorId,
-              spaceId: null,
-              allowCrossSpace: true,
-              targetSpaceIds: [requestedSpace],
-              ...exclFields,
-            }
-          : {
-              actorId,
-              spaceId: null,
+              spaceId: requestedSpace,
+              strictCompartmentId: strictCmp,
               allowCrossSpace: false,
               ...exclFields,
-            },
+            }
+          : requestedSpace !== null
+            ? {
+                actorId,
+                spaceId: null,
+                allowCrossSpace: true,
+                targetSpaceIds: [requestedSpace],
+                ...exclFields,
+              }
+            : {
+                actorId,
+                spaceId: null,
+                allowCrossSpace: false,
+                ...exclFields,
+              },
       );
       const safeHits: ImeMemoryLookupHit[] = [];
       for (const hit of hits) {

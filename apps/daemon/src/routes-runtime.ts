@@ -11,6 +11,7 @@ import { buildStaleRunBasisPayload, captureRunBasis, isSpaceCompartmentShredded,
 import { buildTurnRedactor, canCallProviderModel, formatSseFrame, getScannerForAuth, resolveProviderApiKey, scrubSecretPatterns, SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX } from "./runtime-tools.ts";
 import { collectDisclosedCompartmentIds, collectExcludedTensionCompartmentIds, createGuardedTurnSseResponse, createLinkedTurnAbort, prepareSpaceTurnSpeaker } from "./runtime-bot-turn.ts";
 import { buildLocalSpaceContextReply, ensureNonEmptySingleTurnResult } from "./runtime-single-turn-fallback.ts";
+import { markSharedSpaceResponse } from "./shared-space-policy.ts";
 
 export { SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX };
 
@@ -26,6 +27,7 @@ export function registerRuntimeRoutes(
     const scope = resolveAuthorizedSpaceId(auth, parsed.data.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     if (!deps.store.getSpace(parsed.data.spaceId)) return c.json({ error: "SpaceNotFound" }, 404);
+    markSharedSpaceResponse(c, deps, parsed.data.spaceId);
 
     const serverActor = deriveActorId(auth);
     const signal = deps.cognitiveRuntime.ingestSignal({
@@ -51,6 +53,7 @@ export function registerRuntimeRoutes(
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     const space = deps.store.getSpace(parsed.data.spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    markSharedSpaceResponse(c, deps, space.id);
 
     const now = deps.nowMs();
     const actor = deriveActorId(auth);
@@ -101,6 +104,7 @@ export function registerRuntimeRoutes(
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     const space = deps.store.getSpace(body.spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    markSharedSpaceResponse(c, deps, space.id);
     if (isSpaceCompartmentShredded(deps, space)) {
       return c.json(
         { error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` },
@@ -120,7 +124,7 @@ export function registerRuntimeRoutes(
         return c.json({ error: err instanceof Error ? err.message : "AttachmentParseFailed" }, 400);
       }
     }
-    const scannerToUse = getScannerForAuth(deps, auth);
+    const scannerToUse = space.spaceKind === "shared" ? deps.getScannerForSpace(space.id) : getScannerForAuth(deps, auth);
     const scanSample = [body.prompt, ...(parsedAttachments?.scannableTexts ?? [])].join("\n");
     const scanRes = scannerToUse.scan(scanSample);
     if (!scanRes.clean) {
@@ -234,18 +238,21 @@ export function registerRuntimeRoutes(
 
     const l0 = deps.memoryStore.assembleL0(body.contextWindowTokens, prepared.memoryCtx);
     const l1 = deps.memoryStore.assembleL1(body.contextWindowTokens, prepared.memoryCtx);
-    const disclosedCmps = collectDisclosedCompartmentIds(
-      deps,
-      body.disclosedCompartmentIds,
-      body.disclosedMemoryIds,
-      l0.entries,
-      l1.items,
-    );
+    const disclosedCmps = space.spaceKind === "shared"
+      ? []
+      : collectDisclosedCompartmentIds(
+          deps,
+          body.disclosedCompartmentIds,
+          body.disclosedMemoryIds,
+          l0.entries,
+          l1.items,
+        );
     if (disclosedCmps.length > 0) runBasis.disclosedCompartmentIds = disclosedCmps;
     const synthesis = deps.synthesisStore.getLatest(space.id);
 
     const allowCrossSpaceTensions =
-      prepared.kind !== "bot" || prepared.effectiveDisclosure?.allowCrossSpaceRecall === true;
+      space.spaceKind !== "shared" &&
+      (prepared.kind !== "bot" || prepared.effectiveDisclosure?.allowCrossSpaceRecall === true);
     const shouldRetrieveTensions = allowCrossSpaceTensions && (body.includeTensions ?? turnWeight === "heavyweight");
     const rawTensions = shouldRetrieveTensions
       ? deps.tensionStore.retrieve({
@@ -290,7 +297,7 @@ export function registerRuntimeRoutes(
     const modelId = prepared.effectiveModelId;
     const apiKey = provider ? await resolveProviderApiKey(deps, provider, space.id, auth) : undefined;
     const canCallModel = harnessRes.isExternal || canCallProviderModel(deps, provider, modelId, apiKey);
-    const turnBaseRedactor = auth.isHuman ? deps.getRedactorForAuth(auth) : deps.getRedactorForSpace(space.id);
+    const turnBaseRedactor = auth.isHuman && space.spaceKind !== "shared" ? deps.getRedactorForAuth(auth) : deps.getRedactorForSpace(space.id);
     const turnRedactor = buildTurnRedactor(turnBaseRedactor, apiKey);
 
     const memoryCitations = l0.entries.map((e) => ({
@@ -438,7 +445,7 @@ export function registerRuntimeRoutes(
       const errorInfo = turnRedactor.redactUnknown(
         mapModelErrorToPlainInfo(err, {
           provider,
-          redactor: deps.getRedactorForAuth(auth),
+          redactor: turnBaseRedactor,
           locale: effectiveLocale,
         }),
       );

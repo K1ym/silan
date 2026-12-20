@@ -31,6 +31,7 @@ import {
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "./runtime-basis.ts";
 import { collectLiveMemoryExclusions, resolveMemoryReadAccess } from "./runtime-bot-turn.ts";
+import { getSharedSpaceNonSpaceWriteError, getSharedSpaceStrictCompartment, markSharedSpaceResponse, PRE_REDACTED_SENTINEL_SPACE_ID, redactBySpaceScope } from "./shared-space-policy.ts";
 import { getScannerForAuth } from "./runtime-tools.ts";
 import { searchMemoryWithLineageExpansion, upsertMemoryWithProvenance } from "./routes-lineage.ts";
 
@@ -156,6 +157,9 @@ export function registerMemoryRoutes(
     if (effectiveSpaceId === null && !isUnrestrictedHuman(auth) && (body.scope === "global" || body.scope === "bot")) {
       return c.json({ error: `SovereignGateDenied: scope '${body.scope}' requires unrestricted human authority` }, 403);
     }
+    const sharedWriteErr = getSharedSpaceNonSpaceWriteError(deps, effectiveSpaceId, body.scope);
+    if (sharedWriteErr) return c.json({ error: sharedWriteErr }, 403);
+    markSharedSpaceResponse(c, deps, effectiveSpaceId);
 
     let compartmentId: string;
     if (body.scope === "bot") {
@@ -203,13 +207,9 @@ export function registerMemoryRoutes(
     } else if (effectiveSpaceId !== null) {
       const space = deps.store.getSpace(effectiveSpaceId);
       if (!space) return c.json({ error: "SpaceNotFound" }, 404);
-      if (isSpaceCompartmentShredded(deps, space)) {
-        return c.json({ error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` }, 410);
-      }
+      if (isSpaceCompartmentShredded(deps, space)) return c.json({ error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` }, 410);
       if (space.lifecycleState === "archived") return c.json({ error: `SpaceArchived: wake space '${space.id}' first` }, 409);
-      if (body.compartmentId && body.compartmentId !== space.compartmentId) {
-        return c.json({ error: "CompartmentMismatch: compartmentId does not match space" }, 403);
-      }
+      if (body.compartmentId && body.compartmentId !== space.compartmentId) return c.json({ error: "CompartmentMismatch: compartmentId does not match space" }, 403);
       compartmentId = space.compartmentId;
     } else {
       compartmentId = body.compartmentId ?? "cmp_global";
@@ -232,7 +232,7 @@ export function registerMemoryRoutes(
       return c.json({ error: `CompartmentShredded: compartment '${compartmentId}' was crypto-shredded` }, 410);
     }
 
-    const scannerToUse = getScannerForAuth(deps, auth);
+    const scannerToUse = effectiveSpaceId && getSharedSpaceStrictCompartment(deps, effectiveSpaceId) ? deps.getScannerForSpace(effectiveSpaceId) : getScannerForAuth(deps, auth);
     const scanRes = scannerToUse.scan(`${body.title}\n${body.content}\n${body.evidenceQuote}`);
     if (!scanRes.clean) {
       deps.store.emitEvent({
@@ -316,6 +316,7 @@ export function registerMemoryRoutes(
   app.post("/api/memory/window", async (c) => {
     const parsed = await parseJsonBody(c.req.raw, AssembleWindowBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    markSharedSpaceResponse(c, deps, parsed.data.spaceId ?? (parsed.data.targetSpaceIds?.length === 1 ? parsed.data.targetSpaceIds[0] : null));
     const res = handleAssembleWindow(c.get("auth"), parsed.data);
     if (!res.ok) return c.json({ error: res.error }, res.status);
     return c.json(res.data);
@@ -326,6 +327,7 @@ export function registerMemoryRoutes(
     const parsed = await parseJsonBody(c.req.raw, SearchMemoryBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
     const body = parsed.data;
+    markSharedSpaceResponse(c, deps, body.spaceId ?? (body.targetSpaceIds?.length === 1 ? body.targetSpaceIds[0] : null));
     const resolved = resolveMemoryReadAccess(deps, auth, body);
     if (!resolved.ok) return c.json({ error: resolved.error }, resolved.status);
 
@@ -366,6 +368,9 @@ export function registerMemoryRoutes(
     if (!scopeCheck.ok) return c.json({ error: scopeCheck.error }, scopeCheck.status);
     const effectiveSpaceId =
       (body.scope === "global" || body.scope === "bot") && body.spaceId === undefined ? null : scopeCheck.spaceId;
+    const sharedSupErr = getSharedSpaceNonSpaceWriteError(deps, effectiveSpaceId, body.scope);
+    if (sharedSupErr) return c.json({ error: sharedSupErr }, 403);
+    markSharedSpaceResponse(c, deps, effectiveSpaceId);
 
     let compartmentId: string;
     if (body.scope === "bot") {
@@ -402,9 +407,7 @@ export function registerMemoryRoutes(
       const space = deps.store.getSpace(effectiveSpaceId);
       if (!space) return c.json({ error: "SpaceNotFound" }, 404);
       if (isSpaceCompartmentShredded(deps, space)) return c.json({ error: "CompartmentShredded" }, 410);
-      if (body.compartmentId && body.compartmentId !== space.compartmentId) {
-        return c.json({ error: "CompartmentMismatch: compartmentId does not match space" }, 403);
-      }
+      if (body.compartmentId && body.compartmentId !== space.compartmentId) return c.json({ error: "CompartmentMismatch: compartmentId does not match space" }, 403);
       compartmentId = space.compartmentId;
     } else {
       if (!isUnrestrictedHuman(auth)) {
@@ -471,7 +474,10 @@ export function registerMemoryRoutes(
     const all = deps.memoryStore
       .listSuppressions({ includeInactive: c.req.query("includeInactive") === "true" })
       .filter((s) => !exclCmps.has(s.compartmentId) && !(s.botId && exclBots.has(s.botId)));
-    if (isUnrestrictedHuman(auth)) return c.json({ suppressions: all });
+    if (isUnrestrictedHuman(auth)) {
+      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+      return c.json({ suppressions: all.map((s) => redactBySpaceScope(deps, auth, s, s.spaceId ?? deps.store.getSpaceByCompartment(s.compartmentId)?.id)) });
+    }
     if (!auth.spaceId) return c.json({ suppressions: [] });
     return c.json({ suppressions: all.filter((s) => s.spaceId === auth.spaceId) });
   });
@@ -499,15 +505,9 @@ export function registerMemoryRoutes(
     if (scopeCheck.spaceId) {
       const space = deps.store.getSpace(scopeCheck.spaceId);
       if (!space) return c.json({ error: "SpaceNotFound" }, 404);
-      if (
-        deps.memoryStore.isCompartmentShredded(space.compartmentId) ||
-        deps.store.isCompartmentShredded(space.compartmentId) ||
-        deps.store.getPendingShredCompartment(space.compartmentId) !== null
-      ) {
-        return c.json(
-          { error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` },
-          410,
-        );
+      markSharedSpaceResponse(c, deps, space.id);
+      if (isSpaceCompartmentShredded(deps, space)) {
+        return c.json({ error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` }, 410);
       }
       touched.push(space.compartmentId);
     }

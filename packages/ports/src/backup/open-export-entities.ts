@@ -225,6 +225,7 @@ export function readDaemonExportEntities(dataDir: string): DaemonExportEntities 
       name: String(r.name),
       description: optStr(r.description),
       status: String(r.status) as Space["status"],
+      spaceKind: (r.space_kind === "shared" ? "shared" : "personal") as Space["spaceKind"],
       compartmentId: String(r.compartment_id),
       mountedFolders: parseJsonSafe<string[]>(r.mounted_folders_json, []),
       isCodeSpace: Number(r.is_code_space) === 1,

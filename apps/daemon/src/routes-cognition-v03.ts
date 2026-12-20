@@ -34,6 +34,7 @@ import {
 } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import { listSharedSpaceIds } from "./shared-space-policy.ts";
 
 const MAX_ICEBREAK_DEPTH = 4;
 const MAX_ICEBREAK_FILES = 256;
@@ -344,15 +345,25 @@ export function registerCognitionV03Routes(
     const windowEndMs = rawEnd && /^\d+$/.test(rawEnd) ? Number(rawEnd) : undefined;
 
     try {
+      const sharedIds = effectiveSpaceId ? null : listSharedSpaceIds(deps);
+      const deliberations = deps.store
+        .listDeliberations(effectiveSpaceId ?? undefined)
+        .filter((d) => !sharedIds || !sharedIds.has(d.spaceId));
+      const commitments = deps.commitmentStore
+        .listCommitments(effectiveSpaceId ? { spaceId: effectiveSpaceId } : undefined)
+        .filter((c) => !sharedIds || !sharedIds.has(c.spaceId));
+      const tensionCards = deps.tensionStore
+        .listCards(effectiveSpaceId ? { spaceId: effectiveSpaceId } : undefined)
+        .filter((t) => !sharedIds || !sharedIds.has(t.spaceId));
       const digest = buildReflectionDigest({
         spaceId: effectiveSpaceId,
         windowKind: kindParsed.data,
         windowStartMs,
         windowEndMs,
         nowMs: deps.nowMs(),
-        deliberations: deps.store.listDeliberations(effectiveSpaceId ?? undefined),
-        commitments: deps.commitmentStore.listCommitments(effectiveSpaceId ? { spaceId: effectiveSpaceId } : undefined),
-        tensionCards: deps.tensionStore.listCards(effectiveSpaceId ? { spaceId: effectiveSpaceId } : undefined),
+        deliberations,
+        commitments,
+        tensionCards,
       });
       return c.json({ digest });
     } catch (err) {

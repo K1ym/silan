@@ -72,6 +72,7 @@ export function createExternalMemoryProposal(
     compartmentId: string;
     clientId: string;
     nowMs: number;
+    strictCompartmentIds?: ReadonlySet<string>;
     assertClientStillAuthorized?: () => void;
   },
 ): MemoryExternalProposal {
@@ -86,17 +87,22 @@ export function createExternalMemoryProposal(
       throw new CompartmentShreddedError(params.compartmentId);
     }
 
-    const matchedSup = findMatchingSuppression(db, {
-      scope: "space",
-      spaceId: parsed.spaceId,
-      conversationId: null,
-      botId: null,
-      provenance: "peer",
-      title: parsed.title,
-      content: parsed.content,
-      evidenceQuote: parsed.evidenceQuote,
-      tags: parsed.tags,
-    });
+    const matchedSup = findMatchingSuppression(
+      db,
+      {
+        compartmentId: params.compartmentId,
+        scope: "space",
+        spaceId: parsed.spaceId,
+        conversationId: null,
+        botId: null,
+        provenance: "peer",
+        title: parsed.title,
+        content: parsed.content,
+        evidenceQuote: parsed.evidenceQuote,
+        tags: parsed.tags,
+      },
+      params.strictCompartmentIds,
+    );
     if (matchedSup) {
       throw new MemorySuppressedError(matchedSup.id, matchedSup.topicPattern);
     }
@@ -213,6 +219,7 @@ export function resolveExternalMemoryProposal(
     decision: "approve" | "reject";
     resolvedBy: string;
     nowMs: number;
+    strictCompartmentIds?: ReadonlySet<string>;
   },
 ): { proposal: MemoryExternalProposal; createdMemory?: ProjectedMemoryEntry } {
   db.exec("BEGIN IMMEDIATE");
@@ -247,6 +254,7 @@ export function resolveExternalMemoryProposal(
           tags: JSON.parse(row.tags_json) as string[],
         },
         params.nowMs,
+        params.strictCompartmentIds,
       );
     }
 

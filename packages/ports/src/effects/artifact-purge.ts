@@ -2,10 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { secureDeleteFile } from "../../../secrets/src/index.ts";
 
-const SAFE_SEGMENT_RX = /^[A-Za-z0-9._:-]{1,128}$/;
+const SAFE_SEGMENT_RX = /^[A-Za-z0-9._:+-]{1,128}$/;
 
 export function assertSafeArtifactSegment(value: string, label: string): void {
-  if (!SAFE_SEGMENT_RX.test(value) || value.includes("..")) {
+  if (!SAFE_SEGMENT_RX.test(value) || value === "." || value.includes("..")) {
     throw new Error(`Invalid${label}: must be 1..128 safe chars without path traversal`);
   }
 }

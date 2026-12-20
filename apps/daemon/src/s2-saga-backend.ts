@@ -188,12 +188,15 @@ export function createS2BatchSagaBackend(
   const actorScope =
     params.actorScope ??
     (bot ? `bot:${bot.id}` : auth.isHuman ? "silan:brain" : `agent:${auth.principal?.trim() || "unknown"}`);
+  const isShared = space.spaceKind === "shared";
   const firewall =
     params.leakFirewall ??
-    (auth.isHuman ? deps.getLeakFirewallForAuth(auth) : deps.getLeakFirewallForSpace(space.id));
-  const fallbackRedactor = auth.isHuman ? deps.getRedactorForAuth(auth) : deps.getRedactorForSpace(space.id);
-  const redactor =
-    params.redactor && (params.redactor.size() > 0 || fallbackRedactor.size() === 0)
+    (isShared || !auth.isHuman ? deps.getLeakFirewallForSpace(space.id) : deps.getLeakFirewallForAuth(auth));
+  const fallbackRedactor =
+    isShared || !auth.isHuman ? deps.getRedactorForSpace(space.id) : deps.getRedactorForAuth(auth);
+  const redactor = isShared
+    ? (params.redactor ?? fallbackRedactor)
+    : params.redactor && (params.redactor.size() > 0 || fallbackRedactor.size() === 0)
       ? params.redactor
       : fallbackRedactor;
   const getPort = () => createS2FolderPort(deps, space);

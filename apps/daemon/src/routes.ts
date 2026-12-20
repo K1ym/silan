@@ -45,6 +45,9 @@ import { registerMemoryCrudRoutes } from "./routes-memory-crud.ts";
 import { registerMemoryRoutes } from "./routes-memory.ts";
 import { registerNoteRoutes } from "./routes-notes.ts";
 import { pausePlansOnAuthorityFlip, registerPlanRoutes } from "./routes-plans.ts";
+import { registerPlaybookV2Routes } from "./routes-playbooks.ts";
+import { registerSharedSpaceRoutes } from "./routes-shared-spaces.ts";
+import { detectSharedSpaceIdFromRequest, markSharedSpaceResponse, PRE_REDACTED_SENTINEL_SPACE_ID, redactBySpaceScope, redactSpendSummary } from "./shared-space-policy.ts";
 import { registerSpaceRecipeRoutes } from "./routes-recipes.ts";
 import { registerRuntimeRoutes } from "./routes-runtime.ts";
 import { registerS2Routes } from "./routes-s2.ts";
@@ -62,7 +65,7 @@ import {
   registerWsTicketRoute,
 } from "./routes-auth.ts";
 import { registerStaticWebRoutes } from "./static-web.ts";
-import type { DaemonRouterDeps, DaemonVariables } from "./types.ts";
+import { isReservedNewPersonalCompartmentId, type DaemonRouterDeps, type DaemonVariables } from "./types.ts";
 
 export type { DaemonRouterDeps, DaemonVariables };
 
@@ -121,13 +124,17 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
     if (!authRes.ok) return c.json({ error: authRes.error }, authRes.status);
     const auth = authRes.auth;
     c.set("auth", auth);
+    const preSharedScopeId = detectSharedSpaceIdFromRequest(deps, c.req.method, c.req.path, c.req.query("spaceId"));
     await next();
 
     // Scope-isolated response redaction: never run another space's or global vault secrets
     // as a redaction oracle against non-human or space-bound callers' echoed inputs.
     const isIsoPath = c.req.path === "/api/isolated-runs" || c.req.path.startsWith("/api/isolated-runs/");
-    const scopedRedactor = deps.getRedactorForAuth(isIsoPath && isUnrestrictedHuman(auth) ? { ...auth, spaceId: null } : auth);
-    if (scopedRedactor.size() > 0 && c.res && c.res.body) {
+    const sharedScopeId = c.get("sharedSpaceId") ?? preSharedScopeId;
+    const scopedRedactor = sharedScopeId === PRE_REDACTED_SENTINEL_SPACE_ID ? null
+      : sharedScopeId ? deps.getRedactorForSpace(sharedScopeId)
+      : deps.getRedactorForAuth(isIsoPath && isUnrestrictedHuman(auth) ? { ...auth, spaceId: null } : auth);
+    if (scopedRedactor && scopedRedactor.size() > 0 && c.res && c.res.body) {
       const contentType = c.res.headers.get("content-type") ?? "";
       if (contentType.includes("text/event-stream")) {
         const dec = new TextDecoder();
@@ -178,7 +185,8 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
     }
     const batch = deps.store.getEventsAfter(afterNum, limitNum);
     if (isUnrestrictedHuman(auth)) {
-      return c.json(batch);
+      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+      return c.json({ ...batch, events: batch.events.map((e) => redactBySpaceScope(deps, auth, e, e.spaceId)) });
     }
     const allowedSpace = auth.spaceId ?? null;
     return c.json({
@@ -203,7 +211,7 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
       parsed.data.compartmentId ??
       (parsed.data.id ? (parsed.data.id === "global" ? "cmp_space_global" : `cmp_${parsed.data.id}`) : null);
     if (targetCompartmentId) {
-      if (isReservedCompartmentId(targetCompartmentId)) {
+      if (isReservedNewPersonalCompartmentId(targetCompartmentId)) {
         return c.json({ error: `ReservedCompartmentId: '${targetCompartmentId}' is reserved` }, 403);
       }
       if (
@@ -251,7 +259,8 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
     const auth = c.get("auth");
     const includeArchived = c.req.query("includeArchived") === "true";
     if (isUnrestrictedHuman(auth)) {
-      return c.json({ spaces: deps.store.listSpaces({ includeArchived }) });
+      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+      return c.json({ spaces: deps.store.listSpaces({ includeArchived }).map((s) => redactBySpaceScope(deps, auth, s, s.id)) });
     }
     if (!auth.spaceId) {
       return c.json({ error: "SovereignGateDenied: principal lacks bound spaceId" }, 403);
@@ -318,6 +327,7 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
         store: deps.store,
         memoryStore: deps.memoryStore,
         cognitiveRuntime: deps.cognitiveRuntime,
+        sharedSpaces: deps.sharedSpaces,
         imeInbox: deps.imeInbox,
         clipperPort: deps.clipperPort,
         purgeCountersRef: deps.purgeCountersRef,
@@ -352,9 +362,8 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
     const scope = resolveAuthorizedSpaceId(auth, parsed.data.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     const targetSpace = deps.store.getSpace(parsed.data.spaceId);
-    if (!targetSpace) {
-      return c.json({ error: "SpaceNotFound" }, 404);
-    }
+    if (!targetSpace) return c.json({ error: "SpaceNotFound" }, 404);
+    markSharedSpaceResponse(c, deps, targetSpace.id);
     if (isSpaceCompartmentShredded(deps, targetSpace)) {
       return c.json({ error: `CompartmentShredded: compartment '${targetSpace.compartmentId}' was crypto-shredded` }, 410);
     }
@@ -373,7 +382,8 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
     const auth = c.get("auth");
     const rawSpaceId = c.req.query("spaceId");
     if (isUnrestrictedHuman(auth)) {
-      return c.json({ mandates: deps.store.listMandates(rawSpaceId || undefined) });
+      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+      return c.json({ mandates: deps.store.listMandates(rawSpaceId || undefined).map((m) => redactBySpaceScope(deps, auth, m, m.spaceId)) });
     }
     const scope = resolveAuthorizedSpaceId(auth, rawSpaceId || undefined);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
@@ -424,9 +434,8 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
     const scope = resolveAuthorizedSpaceId(auth, parsed.data.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     const targetSpace = deps.store.getSpace(parsed.data.spaceId);
-    if (!targetSpace) {
-      return c.json({ error: "SpaceNotFound" }, 404);
-    }
+    if (!targetSpace) return c.json({ error: "SpaceNotFound" }, 404);
+    markSharedSpaceResponse(c, deps, targetSpace.id);
     if (isSpaceCompartmentShredded(deps, targetSpace)) {
       return c.json({ error: `CompartmentShredded: compartment '${targetSpace.compartmentId}' was crypto-shredded` }, 410);
     }
@@ -449,7 +458,8 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
     const auth = c.get("auth");
     const rawSpaceId = c.req.query("spaceId");
     if (isUnrestrictedHuman(auth)) {
-      return c.json({ deliberations: deps.store.listDeliberations(rawSpaceId || undefined) });
+      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+      return c.json({ deliberations: deps.store.listDeliberations(rawSpaceId || undefined).map((d) => redactBySpaceScope(deps, auth, d, d.spaceId)) });
     }
     const scope = resolveAuthorizedSpaceId(auth, rawSpaceId || undefined);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
@@ -511,7 +521,8 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
       return c.json({ error: "InvalidDay: expected YYYY-MM-DD" }, 400);
     }
     if (isUnrestrictedHuman(auth)) {
-      return c.json(deps.store.getSpendSummary({ spaceId: rawSpaceId || undefined, utcDay: utcDay || undefined }));
+      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+      return c.json(redactSpendSummary(deps, auth, deps.store.getSpendSummary({ spaceId: rawSpaceId || undefined, utcDay: utcDay || undefined })));
     }
     const requested = rawSpaceId === undefined ? undefined : rawSpaceId.length > 0 ? rawSpaceId : null;
     const scope = resolveAuthorizedSpaceId(auth, requested);
@@ -573,6 +584,8 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
   registerRuntimeRoutes(app, deps);
   registerS2Routes(app, deps);
   registerPlanRoutes(app, deps);
+  registerPlaybookV2Routes(app, deps);
+  registerSharedSpaceRoutes(app, deps);
   registerSpaceRecipeRoutes(app, deps);
   registerTrustCellRoutes(app, deps);
   registerEffectsRoutes(app, deps);

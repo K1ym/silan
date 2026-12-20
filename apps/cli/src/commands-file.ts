@@ -61,6 +61,7 @@ function readSpaceFromLocalStore(dataDir: string, explicitSpaceId?: string): Spa
       name: row.name,
       ...(row.description !== null ? { description: row.description } : {}),
       status: row.status,
+      spaceKind: (row as unknown as { space_kind?: Space["spaceKind"] }).space_kind === "shared" ? "shared" : "personal",
       compartmentId: row.compartment_id,
       mountedFolders: JSON.parse(row.mounted_folders_json) as string[],
       isCodeSpace: row.is_code_space === 1,

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { CognitiveRuntime } from "../../../packages/cognition/src/index.ts";
+import { PlaybookV2Store, type CognitiveRuntime } from "../../../packages/cognition/src/index.ts";
 import type { HoldShredState, Microkernel } from "../../../packages/kernel/src/index.ts";
 import type { MemoryProjectionStore } from "../../../packages/memory/src/index.ts";
 import type { WebClipperPort } from "../../../packages/ports/src/clipper/index.ts";
@@ -21,6 +21,7 @@ import {
 } from "./route-helpers.ts";
 import { collectBotShredTargets, inspectRing0RecordsByIds } from "./shred-bot-records.ts";
 import type { DaemonStore } from "./store.ts";
+import type { SharedSpaceStore } from "./store-shared-spaces.ts";
 import type { ActiveCollaborationAbort, ActiveS2RunAbort, UnifiedCompartmentShredOutcome } from "./types.ts";
 
 export interface ExecuteCompartmentShredParams {
@@ -30,6 +31,7 @@ export interface ExecuteCompartmentShredParams {
   store: DaemonStore;
   memoryStore: MemoryProjectionStore;
   cognitiveRuntime: CognitiveRuntime;
+  sharedSpaces?: SharedSpaceStore;
   imeInbox?: ImeEventInbox;
   clipperPort?: WebClipperPort;
   purgeCountersRef: CognitionPurgeCounters;
@@ -88,12 +90,28 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
   assertArtifactsDirIntegrity(dataDir, compartmentId);
   vault.assertPurgeReady();
 
-  // P0-3: Cascade shred all child clean-room runs (`cmp_isolated_*`) FIRST; if ANY child is Hold-gated,
-  // keep BOTH parent and child pending without breaking parent-child linkage or purging parent state!
+  // P0-3 + RT-E3-B1/QA-E3-B2: Cascade shred all child clean-room runs (`cmp_isolated_*`), including
+  // `isolated_rubric_review` runs referenced by impacted Playbook V2 runs, BEFORE any destructive purge!
+  let playbookIsoRunIds: string[] = [];
+  try {
+    const pbTable = memoryStore
+      .getDatabase()
+      .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'playbook_runs'`)
+      .get();
+    if (pbTable) {
+      playbookIsoRunIds = new PlaybookV2Store({ db: memoryStore.getDatabase() }).listImpactedIsolatedRunIds(
+        compartmentId,
+        { botId: owningBot?.id },
+      );
+    }
+  } catch {
+    // ignore in minimal cognition DBs without playbook tables
+  }
   const childCascade = cascadeShredChildIsolatedRuns(
     { kernel, kekManager, store, activeIsolatedRunAborts },
     compartmentId,
     owningSpace?.id ?? null,
+    playbookIsoRunIds,
   );
   if (childCascade.pendingChildren.length > 0) {
     return buildPendingChildrenShredOutcome(childCascade);
@@ -276,6 +294,7 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
     purgeCountersRef.planRuns = 0;
     purgeCountersRef.planSteps = 0;
     purgeCountersRef.capabilityCells = 0;
+    purgeCountersRef.playbookEntityIds = [];
     try {
       const memPurge = memoryStore.purgeCompartmentProjection(compartmentId, { botId: owningBot?.id });
       purgedMemoryEntries = memPurge.deletedEntries;
@@ -368,8 +387,19 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
     }
 
     try {
+      params.sharedSpaces?.purgeDaemonData(compartmentId, { spaceId: owningSpace?.id });
+    } catch (err) {
+      stageErrors.push(err);
+    }
+
+    try {
       const daemonPurge = store.purgeCompartmentData(compartmentId, owningSpace?.id ?? null, {
-        extraEntityIds: [...botTargets.extraEntityIds, ...purgedS2EntityIds, ...extraAttemptEntityIds],
+        extraEntityIds: [
+          ...botTargets.extraEntityIds,
+          ...purgedS2EntityIds,
+          ...extraAttemptEntityIds,
+          ...(purgeCountersRef.playbookEntityIds ?? []),
+        ],
       });
       purgedDaemonMandates = daemonPurge.deletedMandates;
       purgedDaemonDeliberations = daemonPurge.deletedDeliberations;

@@ -139,6 +139,10 @@ export interface MemoryProjectionStoreOptions {
   estimateTokens?: (text: string) => number;
   /** Optional same-transaction hooks invoked inside purgeCompartmentProjection before COMMIT. */
   onPurgeCompartmentInTx?: (compartmentId: string, db: DatabaseSync) => void;
+  /** Optional store-level fail-closed Shared Space Mode A resolver (returns strict compartmentId for Shared Spaces). */
+  resolveSpaceStrictCompartmentId?: (spaceId: string) => string | null;
+  /** Optional list of all Shared Space strict compartment IDs excluded from ambient personal fan-out. */
+  listStrictCompartmentIds?: () => readonly string[];
 }
 
 export interface ProjectedMemoryEntry extends MemoryEntry {
@@ -214,6 +218,8 @@ export interface MemoryAccessContext {
   grantedMemoryIds?: readonly string[];
   /** Explicit Brain-issued cross-compartment disclosure grants by compartment ID. */
   grantedCompartmentIds?: readonly string[];
+  /** Mode A hard IFC lock: restricts ALL memory visibility strictly to this single compartment + scope='space'. */
+  strictCompartmentId?: string | null;
 }
 
 export type MemoryAccessOperation =
@@ -391,6 +397,7 @@ export interface RunIdleConsolidationInput {
   spaceId?: string;
   excludedCompartmentIds?: readonly string[];
   excludedBotIds?: readonly string[];
+  strictCompartmentIds?: readonly string[];
   budget: ConsolidationBudget;
   nowMs?: number;
   /** Optional custom summarizer for long L2 entries; falls back to deterministic local extractive summary. */
@@ -404,6 +411,7 @@ export interface UndoConsolidationOptions {
   nowMs?: number;
   excludedCompartmentIds?: readonly string[];
   excludedBotIds?: readonly string[];
+  strictCompartmentIds?: readonly string[];
 }
 
 export interface IdleConsolidationResult {

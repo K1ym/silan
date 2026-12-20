@@ -73,6 +73,9 @@ export function registerCollaborationRoutes(
     if (isSpaceCompartmentShredded(deps, space)) {
       return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
     }
+    if (space.spaceKind === "shared") {
+      return c.json({ error: "SharedSpacePersonalBotBlocked: personal bot collaborations are disabled in Shared Spaces" }, 403);
+    }
     if (space.lifecycleState === "archived") {
       return c.json({ error: "SpaceArchived: wake space before starting collaboration" }, 409);
     }
