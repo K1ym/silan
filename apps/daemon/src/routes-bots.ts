@@ -16,6 +16,7 @@ import {
   wakeBotInSpaceMemoriesInDb,
 } from "../../../packages/memory/src/index.ts";
 import { abortCollaborationsForTarget } from "./collaboration-bootstrap.ts";
+import { abortS2RunsForTarget } from "./s2-saga-backend.ts";
 import {
   isReservedCompartmentId,
   isUnrestrictedHuman,
@@ -176,6 +177,7 @@ export function registerBotRoutes(app: Hono<{ Variables: DaemonVariables }>, dep
       );
       const bot = deps.store.bots.archiveBot(existing.id, deps.kernel.getAuthorityEpoch(), parsed.data.reason);
       abortCollaborationsForTarget(deps.activeCollaborationAborts, { botId: existing.id }, "BotArchived");
+      abortS2RunsForTarget(deps.activeS2RunAborts, { botId: existing.id }, "BotArchived");
       return c.json({ bot, archivedMemories, archivedBotInSpaceCount });
     } catch (err) {
       if (err instanceof CompartmentShreddedError) return c.json({ error: err.message }, 410);
@@ -414,6 +416,7 @@ export function registerBotRoutes(app: Hono<{ Variables: DaemonVariables }>, dep
       if (!updated) return c.json({ error: "SpaceBotNotFound" }, 404);
       if (updated.status === "muted") {
         abortCollaborationsForTarget(deps.activeCollaborationAborts, { spaceId, botId: updated.botId }, "SpaceBotMuted");
+        abortS2RunsForTarget(deps.activeS2RunAborts, { spaceId, botId: updated.botId }, "SpaceBotMuted");
       }
       return c.json({ spaceBot: updated });
     } catch (err) {
@@ -434,6 +437,7 @@ export function registerBotRoutes(app: Hono<{ Variables: DaemonVariables }>, dep
     const detached = deps.store.bots.detachBotFromSpace(spaceId, botId, deps.kernel.getAuthorityEpoch());
     if (!detached) return c.json({ error: "SpaceBotNotFound" }, 404);
     abortCollaborationsForTarget(deps.activeCollaborationAborts, { spaceId, botId }, "SpaceBotDetached");
+    abortS2RunsForTarget(deps.activeS2RunAborts, { spaceId, botId }, "SpaceBotDetached");
     return c.json({ detached: true });
   });
 

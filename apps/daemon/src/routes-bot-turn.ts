@@ -6,15 +6,24 @@ import {
   buildSpeakerAttribution,
   detectPreferredLocale,
 } from "../../../packages/cognition/src/index.ts";
-import { IdSchema, ThinkingEffortSchema, TurnWeightSchema } from "../../../packages/contracts/src/index.ts";
+import {
+  BotHarnessSchema,
+  IdSchema,
+  ThinkingEffortSchema,
+  TurnWeightSchema,
+} from "../../../packages/contracts/src/index.ts";
 import { CompartmentShreddedError } from "../../../packages/memory/src/index.ts";
 import {
   BudgetExceededError,
   classifyOperationAvailability,
   classifyTurnWeight,
   mapModelErrorToPlainInfo,
-  selectTurnTools,
 } from "../../../packages/ports/src/model/index.ts";
+import {
+  resolveStandaloneTurnHarness,
+  selectStandaloneTurnTools,
+  startStandaloneExecutorTurn,
+} from "./executor-turn-bridge.ts";
 import { deriveActorId, isUnrestrictedHuman, parseJsonBody } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isBotCompartmentShredded, isCompartmentShreddedAnywhere } from "./runtime-basis.ts";
@@ -23,7 +32,6 @@ import {
   collectLiveMemoryExclusions,
   createGuardedTurnSseResponse,
   createLinkedTurnAbort,
-  filterToolsForBot,
 } from "./runtime-bot-turn.ts";
 import { ensureNonEmptySingleTurnResult } from "./runtime-single-turn-fallback.ts";
 import {
@@ -32,7 +40,6 @@ import {
   formatSseFrame,
   resolveProviderApiKey,
   scrubSecretPatterns,
-  SILAN_TURN_TOOLS,
   STATIC_SILAN_SYSTEM_PREFIX,
 } from "./runtime-tools.ts";
 
@@ -43,6 +50,7 @@ const BotDirectTurnBodySchema = z
     explicitWeight: TurnWeightSchema.optional(),
     provider: z.string().trim().min(1).max(64).optional(),
     modelId: z.string().trim().min(1).max(128).optional(),
+    harness: BotHarnessSchema.optional(),
     thinkingEffort: ThinkingEffortSchema.optional(),
     maxTokens: z.number().int().min(16).max(32_000).optional(),
     contextWindowTokens: z.number().int().min(1000).max(10_000_000).default(128_000),
@@ -89,15 +97,30 @@ export function registerBotDirectTurnRoutes(
       return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
     }
 
+    const harnessRes = resolveStandaloneTurnHarness({
+      requestedHarness: body.harness,
+      configuredHarness: bot.defaultHarness,
+    });
+    if (!harnessRes.ok) return c.json({ error: harnessRes.error }, harnessRes.status);
+
     const capturedEpoch = deps.kernel.getAuthorityEpoch();
     const actorId = deriveActorId(auth);
     const conversationId = body.conversationId ?? `bconv_${crypto.randomUUID()}`;
     const turnId = `bturn_${crypto.randomUUID()}`;
     const turnWeight = classifyTurnWeight({ text: body.prompt, explicitWeight: body.explicitWeight });
-    const effectiveAllTools = filterToolsForBot(SILAN_TURN_TOOLS, bot);
-    const toolSelection = selectTurnTools(effectiveAllTools, turnWeight);
+    const {
+      effectiveAllTools,
+      toolSelection,
+      allowedToolNames,
+      usingLegacyToolSet,
+    } = selectStandaloneTurnTools({
+      executedHarness: harnessRes.executedHarness,
+      turnWeight,
+      spaceId: null,
+      isHuman: auth.isHuman,
+      bot,
+    });
     const effectiveTools = toolSelection.tools;
-    const allowedToolNames = new Set(effectiveTools.map((t) => t.name));
 
     const exclusions = collectLiveMemoryExclusions(deps, { callerMode: "bot" });
     const memoryCtx = {
@@ -124,7 +147,7 @@ export function registerBotDirectTurnRoutes(
     const modelId = body.modelId ?? bot.defaultModel ?? deps.defaultModel?.modelId;
     const apiKey = provider ? await resolveProviderApiKey(deps, provider, null, auth) : undefined;
     const canCallModel = canCallProviderModel(deps, provider, modelId, apiKey);
-    const speaker = buildSpeakerAttribution({ bot, provider, model: modelId });
+    const speaker = buildSpeakerAttribution({ bot, provider, model: modelId, harness: harnessRes.speakerHarness });
     const turnRedactor = buildTurnRedactor(deps.getRedactorForAuth(auth), apiKey);
     const memoryCitations = l0.entries.map((e) => ({
       id: e.id,
@@ -226,6 +249,7 @@ export function registerBotDirectTurnRoutes(
       turnWeight,
       authorityEpoch: capturedEpoch,
       speaker,
+      executedHarness: harnessRes.executedHarness,
       mountedToolNames: effectiveTools.map((t) => t.name),
       memoryCitations,
       l1Count: l1.items.length,
@@ -320,7 +344,45 @@ export function registerBotDirectTurnRoutes(
     };
 
     try {
-      const handle = deps.modelPort.streamTurn(botTurnReq);
+      const bridged = startStandaloneExecutorTurn({
+        deps,
+        auth,
+        executedHarness: harnessRes.executedHarness,
+        turnKind: "bot_direct",
+        turnId,
+        space: null,
+        bot,
+        actorId,
+        conversationId,
+        provider: provider!,
+        modelId: modelId!,
+        staticSystemPrefix: STATIC_SILAN_SYSTEM_PREFIX,
+        dynamicContext,
+        prompt: body.prompt,
+        history,
+        thinkingEffort: botTurnReq.thinkingEffort,
+        turnWeight,
+        toolSelection,
+        effectiveAllTools,
+        usingLegacyToolSet,
+        maxTokens: body.maxTokens,
+        apiKey,
+        redactor: turnRedactor.executorRedactor,
+        scanner: deps.scanner,
+        memoryCtx,
+        validateRunBasis: () => {
+          const b = checkBotTurnBasis();
+          return b.ok ? { ok: true } : { ok: false, reason: String(b.payload.reason ?? "stale") };
+        },
+        abortController: turnAbort.controller,
+      });
+      const handle = bridged.handle;
+      const attachS2Meta = () => {
+        const sr = bridged.getStepResult();
+        return sr?.s2Trace
+          ? { s2Trace: sr.s2Trace, batchIds: sr.batchIds ?? [], suspendedFiberId: sr.suspendedFiberId ?? null }
+          : {};
+      };
       if (!body.stream) {
         const result = await handle.result();
         const rawSafeResult = turnRedactor.redactUnknown(result);
@@ -351,6 +413,7 @@ export function registerBotDirectTurnRoutes(
         }
         const payload = turnRedactor.redactUnknown({
           ...meta,
+          ...attachS2Meta(),
           mode: "model" as const,
           modelResult: safeResult,
           replyText: safeResult.text,
@@ -358,6 +421,7 @@ export function registerBotDirectTurnRoutes(
         turnRedactor.clear();
         return c.json(payload);
       }
+      await bridged.ready;
       const safeMeta = turnRedactor.redactUnknown({ ...meta, mode: "model" });
       return createGuardedTurnSseResponse({
         handle,
@@ -383,14 +447,20 @@ export function registerBotDirectTurnRoutes(
           }),
         buildDonePayload: (safeResult) => ({
           ...safeMeta,
+          ...attachS2Meta(),
           modelResult: safeResult,
           replyText: safeResult.text,
         }),
       });
     } catch (err) {
+      turnAbort.cleanup();
+      const basis = checkBotTurnBasis();
+      if (!basis.ok) {
+        turnRedactor.clear();
+        return c.json(basis.payload, basis.status);
+      }
       const payload = formatBotTurnError(err, err instanceof Error ? err.message : "ModelExecutionFailed");
       turnRedactor.clear();
-      turnAbort.cleanup();
       if (err instanceof BudgetExceededError) return c.json(payload, 402);
       if (payload.error.includes("ModelNotFound")) return c.json(payload, 404);
       const status =

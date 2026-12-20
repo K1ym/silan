@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  BotHarnessSchema,
   CompartmentIdSchema,
   IdSchema,
   SpaceIdSchema,
@@ -50,6 +51,7 @@ export const RuntimeTurnBodySchema = z
     explicitWeight: TurnWeightSchema.optional(),
     provider: z.string().trim().min(1).max(64).optional(),
     modelId: z.string().trim().min(1).max(128).optional(),
+    harness: BotHarnessSchema.optional(),
     thinkingEffort: ThinkingEffortSchema.optional(),
     maxTokens: z.number().int().min(16).max(32_000).optional(),
     contextWindowTokens: z.number().int().min(1000).max(10_000_000).default(128_000),

@@ -1,3 +1,4 @@
+export * from "./batch.ts";
 export * from "./edits.ts";
 export * from "./markdown.ts";
 export * from "./schema.ts";

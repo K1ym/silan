@@ -8,6 +8,7 @@ import { assertPreimageDirIntegrity, purgeCompartmentPreimagesChecked } from "..
 import type { ImeEventInbox } from "../../../packages/ports/src/ime/index.ts";
 import type { CredentialVault, KekManager } from "../../../packages/secrets/src/index.ts";
 import { abortCollaborationsForTarget } from "./collaboration-bootstrap.ts";
+import { abortS2RunsForTarget, purgeBotOwnedSpaceS2Artifacts } from "./s2-saga-backend.ts";
 import { buildPendingChildrenShredOutcome, cascadeShredChildIsolatedRuns } from "./isolated-cascade.ts";
 import {
   inspectRing0CompartmentRecords,
@@ -15,7 +16,7 @@ import {
 } from "./route-helpers.ts";
 import { collectBotShredTargets, inspectRing0RecordsByIds } from "./shred-bot-records.ts";
 import type { DaemonStore } from "./store.ts";
-import type { ActiveCollaborationAbort, UnifiedCompartmentShredOutcome } from "./types.ts";
+import type { ActiveCollaborationAbort, ActiveS2RunAbort, UnifiedCompartmentShredOutcome } from "./types.ts";
 
 export interface ExecuteCompartmentShredParams {
   kernel: Microkernel;
@@ -30,6 +31,7 @@ export interface ExecuteCompartmentShredParams {
   compartmentId: string;
   activeIsolatedRunAborts?: Map<string, AbortController>;
   activeCollaborationAborts?: Map<string, ActiveCollaborationAbort>;
+  activeS2RunAborts?: Map<string, ActiveS2RunAbort>;
   onTeardownSpace?: (spaceId: string) => void;
 }
 
@@ -57,6 +59,7 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
     compartmentId,
     activeIsolatedRunAborts,
     activeCollaborationAborts,
+    activeS2RunAborts,
     onTeardownSpace,
   } = params;
 
@@ -67,6 +70,11 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
   const preimageDir = path.join(dataDir, "preimages");
   abortCollaborationsForTarget(
     activeCollaborationAborts,
+    { spaceId: owningSpace?.id, botId: owningBot?.id },
+    "CompartmentShredded",
+  );
+  abortS2RunsForTarget(
+    activeS2RunAborts,
     { spaceId: owningSpace?.id, botId: owningBot?.id },
     "CompartmentShredded",
   );
@@ -220,8 +228,19 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
     } catch (err) {
       stageErrors.push(err);
     }
+    let purgedS2EntityIds: string[] = [];
     try {
       purgeCompartmentArtifactsChecked(dataDir, compartmentId);
+      if (owningBot) {
+        const s2Purge = purgeBotOwnedSpaceS2Artifacts({
+          dataDir,
+          kernel,
+          store,
+          botId: owningBot.id,
+          botCompartmentId: compartmentId,
+        });
+        purgedS2EntityIds = s2Purge.purgedEntityIds;
+      }
     } catch (err) {
       stageErrors.push(err);
     }
@@ -288,7 +307,7 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
 
     try {
       const daemonPurge = store.purgeCompartmentData(compartmentId, owningSpace?.id ?? null, {
-        extraEntityIds: botTargets.extraEntityIds,
+        extraEntityIds: [...botTargets.extraEntityIds, ...purgedS2EntityIds],
       });
       purgedDaemonMandates = daemonPurge.deletedMandates;
       purgedDaemonDeliberations = daemonPurge.deletedDeliberations;

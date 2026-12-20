@@ -32,6 +32,8 @@ export interface RunSandboxedScriptParams {
   scriptPath?: string;
   commandArgv?: readonly string[];
   args?: readonly string[];
+  /** Optional bounded UTF-8 stdin payload (<= 256 KiB) piped to child process (`Wave E1`). */
+  stdinText?: string;
   maliciousEnvInjectAttempt?: Record<string, string>;
   baselineHarnessHash?: string;
   timeoutMs?: number;
@@ -261,6 +263,19 @@ export async function runSandboxedScriptAsync(params: RunSandboxedScriptParams):
     const spawnArgs = hasBwrap ? spec.argv : cmdArgv.slice(1);
     const childEnv = hasBwrap ? spec.env : { ...spec.env, HOME: privateHome };
 
+    const stdinBuf = params.stdinText !== undefined ? Buffer.from(params.stdinText, "utf8") : null;
+    if (stdinBuf !== null && stdinBuf.byteLength > 256 * 1024) {
+      return {
+        isolationMode: mode,
+        exitCode: null,
+        stdout: "",
+        stderr: "",
+        nodeModulesIntact: true,
+        verdict: "reject",
+        rejectReason: `SandboxStdinLimitExceeded: stdin (${stdinBuf.byteLength} UTF-8 bytes) exceeds 262144-byte ceiling`,
+      };
+    }
+
     const outcome = await new Promise<{ code: number | null; stdout: string; stderr: string; aborted: boolean }>(
       (resolve) => {
         if (combinedSignal.aborted) {
@@ -272,8 +287,12 @@ export async function runSandboxedScriptAsync(params: RunSandboxedScriptParams):
           env: childEnv,
           shell: false,
           detached: !hasBwrap,
-          stdio: ["ignore", "pipe", "pipe"],
+          stdio: [stdinBuf !== null ? "pipe" : "ignore", "pipe", "pipe"],
         });
+        if (stdinBuf !== null && child.stdin) {
+          child.stdin.on("error", () => {});
+          child.stdin.end(stdinBuf);
+        }
         const outCap = attachCappedStream(child.stdout, MAX_PIPE_BYTES);
         const errCap = attachCappedStream(child.stderr, MAX_PIPE_BYTES);
         let settled = false;
@@ -291,6 +310,7 @@ export async function runSandboxedScriptAsync(params: RunSandboxedScriptParams):
         };
         const onAbort = () => {
           wasAborted = true;
+          child.stdin?.destroy();
           child.stdout?.destroy();
           child.stderr?.destroy();
           if (!hasBwrap && child.pid) {

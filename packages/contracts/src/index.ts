@@ -16,3 +16,4 @@ export * from "./v04-waveD1.ts";
 export * from "./v04-waveD2.ts";
 export * from "./v04-web-live.ts";
 export * from "./v04-workspace-bootstrap.ts";
+export * from "./v05-s2.ts";

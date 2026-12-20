@@ -66,7 +66,7 @@ function mintAcpEffectCap(kernel: Microkernel, req: ExecutorStepRequest, sinkId:
   return {
     id: `cap_acp_${crypto.randomUUID().slice(0, 12)}`,
     issuer: ACP_EXECUTOR_PORT_ID,
-    subject: req.spaceId,
+    subject: req.spaceId ?? req.compartmentId,
     compartment: req.compartmentId,
     allowedActions: [{ right: "Export", target: sinkId, purpose: "external_effect", worldScope: "real" }],
     issuedEpoch: kernel.getAuthorityEpoch(),
@@ -326,12 +326,16 @@ export class AcpExecutorAdapter implements ExecutorPort {
     );
     const timeoutMs = this.opts.permissionTimeoutMs ?? 30_000;
     const pollMs = this.opts.pollIntervalMs ?? 25;
+    if (!req.spaceId) {
+      return { outcome: { outcome: "cancelled" } };
+    }
+    const spaceId = req.spaceId;
 
     this.opts.kernel.prepareExternalEffect({
       effectId,
       portId: ACP_EXECUTOR_PORT_ID,
       declaredClass: "irreversible",
-      mutexTuple: sha256Text(`${req.spaceId}:${sinkId}:${params.toolCall.toolCallId}`),
+      mutexTuple: sha256Text(`${spaceId}:${sinkId}:${params.toolCall.toolCallId}`),
       sinkId,
       idempotent: false,
       probeMode: "monotonic_cursor",
@@ -352,7 +356,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
     this.opts.envelopeStore.saveEffectEnvelope({
       version: 1,
       effectId,
-      spaceId: req.spaceId,
+      spaceId,
       compartmentId: req.compartmentId,
       portId: ACP_EXECUTOR_PORT_ID,
       sinkId,
@@ -367,7 +371,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
       },
       createdAtMs: this.nowMs(),
     });
-    this.opts.onEffectPrepared?.({ effectId, spaceId: req.spaceId, portId: ACP_EXECUTOR_PORT_ID, sinkId, witnessSha256 });
+    this.opts.onEffectPrepared?.({ effectId, spaceId, portId: ACP_EXECUTOR_PORT_ID, sinkId, witnessSha256 });
     emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "permission_staged", effectId, summary });
 
     const deadline = Date.now() + timeoutMs;
@@ -405,7 +409,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
             if (disp.state === "Reconciled") preDispatchBlocked = true;
             this.opts.onEffectDispatched?.({
               effectId,
-              spaceId: req.spaceId,
+              spaceId,
               portId: ACP_EXECUTOR_PORT_ID,
               sinkId,
               state: disp.state,

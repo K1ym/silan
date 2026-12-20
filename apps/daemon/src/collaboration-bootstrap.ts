@@ -8,8 +8,12 @@ import {
   ExecutorRegistry,
   ModelExecutorAdapter,
   PiCodingExecutorAdapter,
+  S2ExecutorAdapter,
   type ExecutorPort,
+  type ExecutorStepRequest,
 } from "../../../packages/ports/src/index.ts";
+import type { S2ToolBackend } from "../../../packages/cognition/src/index.ts";
+import type { CapToken, Right } from "../../../packages/kernel/src/index.ts";
 import type { ModelPort } from "../../../packages/ports/src/model/index.ts";
 import {
   getPatternOnlySecretScanner,
@@ -42,6 +46,9 @@ export function createWaveC1Runtime(params: {
   scanner?: PreSendSecretScanner;
   nowMs: () => number;
   extraExecutors?: readonly ExecutorPort[];
+  s2BackendFactory?: (req: ExecutorStepRequest) => S2ToolBackend;
+  s2CapFactory?: (req: ExecutorStepRequest) => CapToken;
+  s2CapCeilingResolver?: (req: ExecutorStepRequest) => { allowedRights: Right[]; allowFileWrite: boolean };
 }): {
   envelopeStore: CompartmentEnvelopeStore;
   executorRegistry: ExecutorRegistry;
@@ -51,6 +58,16 @@ export function createWaveC1Runtime(params: {
   const patternOnlyRedactor = new OutputRedactor();
   const patternOnlyScanner = getPatternOnlySecretScanner();
   const executorRegistry = new ExecutorRegistry([
+    new S2ExecutorAdapter({
+      modelPort: params.modelPort,
+      kernel: params.kernel,
+      backendFactory: params.s2BackendFactory,
+      capFactory: params.s2CapFactory,
+      capCeilingResolver: params.s2CapCeilingResolver,
+      redactor: patternOnlyRedactor,
+      scanner: patternOnlyScanner,
+      nowMs: params.nowMs,
+    }),
     new ModelExecutorAdapter({
       modelPort: params.modelPort,
       redactor: patternOnlyRedactor,

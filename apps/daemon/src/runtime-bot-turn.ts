@@ -277,9 +277,45 @@ export function prepareSpaceTurnSpeaker(
   const mountedSpaceBots = deps.store.bots.listSpaceBots(params.space.id);
   const mountedIds = new Set(mountedSpaceBots.map((sb) => sb.botId));
 
+  // Enforce verified principal-to-speaker binding for non-human callers (`RT3-B2`):
+  // - A real `bot:<botId>` principal is pinned to its own mounted Bot (never escalates to silan:brain or sibling Bots).
+  // - Generic non-human principals (`agent:*`, spoofed `silan:brain` with `isHuman: false`) cannot target or @mention mounted Bots.
+  let effectiveExplicitBotId = params.targetBotId;
+  if (!params.auth.isHuman) {
+    const verifiedPrincipal = params.auth.principal?.trim() || "unknown";
+    const claimedBotId = verifiedPrincipal.startsWith("bot:") ? verifiedPrincipal.slice(4).trim() : null;
+    const ownBot = claimedBotId ? (deps.store.bots.getBot(claimedBotId) ?? null) : null;
+    if (ownBot) {
+      if (isBotCompartmentShredded(deps, ownBot)) {
+        return { ok: false, status: 410, error: `CompartmentShredded: bot '${ownBot.id}' was crypto-shredded` };
+      }
+      if (ownBot.lifecycleState === "archived") {
+        return { ok: false, status: 403, error: `BotAccessDenied: bot '${ownBot.id}' is archived` };
+      }
+      if (params.targetBotId !== undefined && params.targetBotId !== ownBot.id) {
+        return {
+          ok: false,
+          status: 403,
+          error: `SovereignGateDenied: bot principal '${ownBot.id}' cannot impersonate bot '${params.targetBotId}'`,
+        };
+      }
+      const ownMount = mountedSpaceBots.find((sb) => sb.botId === ownBot.id && sb.status === "active");
+      if (!ownMount) {
+        return { ok: false, status: 403, error: "BotAccessDenied: bot is not actively mounted in this space" };
+      }
+      effectiveExplicitBotId = ownBot.id;
+    } else if (params.targetBotId !== undefined) {
+      return {
+        ok: false,
+        status: 403,
+        error: "SovereignGateDenied: non-human callers cannot impersonate mounted bots",
+      };
+    }
+  }
+
   // If explicit targetBotId is given for a shredded Bot, fail closed 410 (for unrestricted) or 403 (for scoped).
-  if (params.targetBotId) {
-    const rawBot = deps.store.bots.getBot(params.targetBotId);
+  if (effectiveExplicitBotId) {
+    const rawBot = deps.store.bots.getBot(effectiveExplicitBotId);
     if (!unrestricted && (!rawBot || !mountedIds.has(rawBot.id))) {
       return { ok: false, status: 403, error: "BotAccessDenied: bot is not mounted in this space" };
     }
@@ -294,9 +330,28 @@ export function prepareSpaceTurnSpeaker(
     .filter((b) => !isBotCompartmentShredded(deps, b))
     .filter((b) => (unrestricted ? true : mountedIds.has(b.id)));
 
+  if (!params.auth.isHuman) {
+    const mentionProbe = resolveTurnSpeaker({
+      message: params.prompt,
+      allBots: candidateBots,
+      mountedSpaceBots,
+    });
+    if (
+      mentionProbe.ok &&
+      mentionProbe.resolved.kind === "bot" &&
+      mentionProbe.resolved.bot.id !== effectiveExplicitBotId
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        error: "SovereignGateDenied: non-human callers cannot invoke another mounted bot via mention",
+      };
+    }
+  }
+
   const resolvedRes = resolveTurnSpeaker({
     message: params.prompt,
-    explicitBotId: params.targetBotId,
+    explicitBotId: effectiveExplicitBotId,
     allBots: candidateBots,
     mountedSpaceBots,
   });

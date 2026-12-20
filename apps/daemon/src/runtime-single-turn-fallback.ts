@@ -1,6 +1,64 @@
 import type { ModelPort, ModelStreamHandle, ModelTurnRequest, ModelTurnResult } from "../../../packages/ports/src/model/index.ts";
 import { buildTurnRedactor, formatSseFrame } from "./runtime-tools.ts";
 
+export function buildLocalSpaceContextReply(params: {
+  locale: "zh" | "en";
+  spaceName: string;
+  spaceCompartmentId: string;
+  speakerKind: "silan" | "bot";
+  bot?: { name: string; handle: string; compartmentId: string } | null;
+  l0Entries: ReadonlyArray<{ title: string; botId?: string | null; compartmentId: string }>;
+  activeMandateSummary?: string | null;
+  synthesisRevision?: number | null;
+  triggeredFlipsCount: number;
+  topTensionSkeleton?: string | null;
+}): string {
+  const summaryEntries =
+    params.speakerKind === "silan"
+      ? params.l0Entries.filter((e) => !e.botId && e.compartmentId === params.spaceCompartmentId)
+      : params.l0Entries.filter(
+          (e) => e.compartmentId === params.spaceCompartmentId || e.compartmentId === params.bot?.compartmentId,
+        );
+  const speakerLabel =
+    params.speakerKind === "bot" && params.bot
+      ? `${params.bot.name} (@${params.bot.handle})`
+      : params.locale === "zh"
+        ? "Silan 主助手"
+        : "Silan";
+  if (params.locale === "zh") {
+    const lines = [
+      "当前尚未配置可用的云端模型密钥，已为你整理好本地工作区上下文（本地笔记、记忆搜索与记录均可离线使用）。",
+      `当前工作区：${params.spaceName}（对话角色：${speakerLabel}）`,
+    ];
+    if (params.activeMandateSummary) lines.push(`当前目标与约束：${params.activeMandateSummary}`);
+    if (params.synthesisRevision) lines.push(`已载入工作区现状摘要（第 ${params.synthesisRevision} 版）`);
+    if (summaryEntries.length > 0) {
+      lines.push(`已参考 ${summaryEntries.length} 条本地记忆：${summaryEntries.map((e) => e.title).join("、")}`);
+    }
+    if (params.triggeredFlipsCount > 0) {
+      lines.push(`重要提醒：检测到 ${params.triggeredFlipsCount} 项关键决策前提已变化，建议先复核后再继续推进。`);
+    }
+    if (params.topTensionSkeleton) lines.push(`跨领域参考思路：${params.topTensionSkeleton}`);
+    lines.push("如需启用智能回复，请在设置中配置模型服务或 API Key。");
+    return lines.join("\n");
+  }
+  const lines = [
+    "No live model API key is configured yet. Your local workspace context is ready, and notes, memory search, and records remain fully available offline.",
+    `Workspace: ${params.spaceName} (Speaker: ${speakerLabel})`,
+  ];
+  if (params.activeMandateSummary) lines.push(`Active goal constraint: ${params.activeMandateSummary}`);
+  if (params.synthesisRevision) lines.push(`Workspace summary loaded (revision ${params.synthesisRevision})`);
+  if (summaryEntries.length > 0) {
+    lines.push(`Referenced ${summaryEntries.length} local memory item(s): ${summaryEntries.map((e) => e.title).join(", ")}`);
+  }
+  if (params.triggeredFlipsCount > 0) {
+    lines.push(`Important notice: ${params.triggeredFlipsCount} key decision assumption(s) changed — please review before proceeding.`);
+  }
+  if (params.topTensionSkeleton) lines.push(`Related cross-domain pattern: ${params.topTensionSkeleton}`);
+  lines.push("To enable live AI replies, configure a model provider or API key in Settings.");
+  return lines.join("\n");
+}
+
 export function buildEmptyModelReplyFallback(locale: "zh" | "en", stopReason: string, hadToolCalls: boolean): string {
   if (locale === "en") {
     return hadToolCalls || stopReason === "toolUse"

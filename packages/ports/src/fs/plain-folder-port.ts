@@ -13,18 +13,19 @@ import {
 } from "./fs-helpers.ts";
 import { PathGuard } from "./path-guard.ts";
 import { EncryptedPreimageStore } from "./preimage-store.ts";
-import type {
-  ListDirResult,
-  PlainFolderPortConfig,
-  PreimageMetadata,
-  PreimagePlaintextPayload,
-  ReadFileResult,
-  ScanDirBoundedOptions,
-  ScanDirBoundedResult,
-  UndoFileOptions,
-  UndoFileResult,
-  WriteFileOptions,
-  WriteFileResult,
+import {
+  PreStateMismatchError,
+  type ListDirResult,
+  type PlainFolderPortConfig,
+  type PreimageMetadata,
+  type PreimagePlaintextPayload,
+  type ReadFileResult,
+  type ScanDirBoundedOptions,
+  type ScanDirBoundedResult,
+  type UndoFileOptions,
+  type UndoFileResult,
+  type WriteFileOptions,
+  type WriteFileResult,
 } from "./types.ts";
 
 const DEFAULT_PORT_ID = "plain-folder-port";
@@ -164,6 +165,13 @@ export class PlainFolderPort {
     }
 
     const resolved = this.pathGuard.resolveAndValidate(targetPath);
+    if (opts?.expectedPreState) {
+      const exp = opts.expectedPreState;
+      const invalidPair = (exp.existed && exp.sha256 === null) || (!exp.existed && exp.sha256 !== null);
+      if (invalidPair || (exp.existed && !fs.existsSync(resolved.canonicalParent))) {
+        throw new PreStateMismatchError(resolved.canonicalTarget, exp, { existed: false, sha256: null });
+      }
+    }
     if (opts?.createParents !== false) {
       this.pathGuard.ensureParentDirs(resolved);
     } else {
@@ -185,6 +193,17 @@ export class PlainFolderPort {
     const verified = this.pathGuard.resolveAndValidate(resolved.canonicalTarget);
     const preRead = this.pathGuard.readRegularFileChecked(verified, this.maxFileBytes);
     const capturedPreHash = preRead.existed ? sha256Hex(preRead.content) : EMPTY_SHA256;
+    if (opts?.expectedPreState) {
+      const exp = opts.expectedPreState;
+      const obsSha = preRead.existed ? capturedPreHash : null;
+      const drifted =
+        exp.existed !== preRead.existed ||
+        (preRead.existed ? exp.sha256 !== capturedPreHash : exp.sha256 !== null);
+      if (drifted) {
+        if (preRead.existed) zeroBuffer(preRead.content);
+        throw new PreStateMismatchError(verified.canonicalTarget, exp, { existed: preRead.existed, sha256: obsSha });
+      }
+    }
     const postHash = sha256Hex(payload);
     const effectId = opts?.effectId ?? `eff_fs_${crypto.randomUUID()}`;
 

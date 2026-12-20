@@ -13,11 +13,26 @@ import type { ResolvedContextWindow } from "./context-window.ts";
 import type { SpendPersistenceStore } from "./spend-tracker.ts";
 import type { ToolSelectionResult, TurnToolDefinition } from "./turn-routing.ts";
 
-export interface ModelTurnMessage {
-  role: "user" | "assistant";
-  content: string | Array<TextContent | ImageContent>;
-  timestampMs?: number;
-}
+export type ModelTurnMessage =
+  | {
+      role: "user";
+      content: string | Array<TextContent | ImageContent>;
+      timestampMs?: number;
+    }
+  | {
+      role: "assistant";
+      content: string | Array<TextContent | ImageContent>;
+      toolCalls?: readonly ToolCall[];
+      timestampMs?: number;
+    }
+  | {
+      role: "toolResult";
+      toolCallId: string;
+      toolName: string;
+      content: string | Array<TextContent | ImageContent>;
+      isError?: boolean;
+      timestampMs?: number;
+    };
 
 export interface ModelTurnRequest {
   provider: string;

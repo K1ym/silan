@@ -187,6 +187,11 @@ export const DAEMON_EVENT_TYPES = [
   "node.lease_dispatched",
   "node.lease_revoked",
   "node.revoked",
+  "s2.fiber_suspended",
+  "s2.fiber_resumed",
+  "batch_coedit.committed",
+  "batch_coedit.rolled_back",
+  "batch_coedit.undone",
 ] as const;
 
 export const DaemonEventTypeSchema = z.enum(DAEMON_EVENT_TYPES);

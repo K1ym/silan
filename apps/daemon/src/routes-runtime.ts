@@ -1,54 +1,16 @@
 import crypto from "node:crypto";
 import type { Hono } from "hono";
-import {
-  buildResumeContext,
-  buildSituationFrame,
-  detectPreferredLocale,
-  renderSituationFrameDynamicSlot,
-} from "../../../packages/cognition/src/index.ts";
-import {
-  BudgetExceededError,
-  classifyOperationAvailability,
-  classifyTurnWeight,
-  mapModelErrorToPlainInfo,
-  selectTurnTools,
-} from "../../../packages/ports/src/model/index.ts";
-import {
-  deriveActorId,
-  parseJsonBody,
-  resolveAuthorizedSpaceId,
-} from "./route-helpers.ts";
+import { buildResumeContext, buildSituationFrame, detectPreferredLocale, renderSituationFrameDynamicSlot } from "../../../packages/cognition/src/index.ts";
+import { BudgetExceededError, classifyOperationAvailability, classifyTurnWeight, mapModelErrorToPlainInfo } from "../../../packages/ports/src/model/index.ts";
+import { resolveStandaloneTurnHarness, selectStandaloneTurnTools, startStandaloneExecutorTurn } from "./executor-turn-bridge.ts";
+import { deriveActorId, parseJsonBody, resolveAuthorizedSpaceId } from "./route-helpers.ts";
 import { redactCrossSpaceTensionHits } from "./routes-cognition.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { parseRuntimeAttachments } from "./runtime-attachments.ts";
-import {
-  buildStaleRunBasisPayload,
-  captureRunBasis,
-  isSpaceCompartmentShredded,
-  ReflectBodySchema,
-  RuntimeTurnBodySchema,
-  SignalBodySchema,
-  validateRunBasis,
-} from "./runtime-basis.ts";
-import {
-  buildTurnRedactor,
-  canCallProviderModel,
-  formatSseFrame,
-  getScannerForAuth,
-  resolveProviderApiKey,
-  scrubSecretPatterns,
-  SILAN_TURN_TOOLS,
-  STATIC_SILAN_SYSTEM_PREFIX,
-} from "./runtime-tools.ts";
-import {
-  collectDisclosedCompartmentIds,
-  collectExcludedTensionCompartmentIds,
-  createGuardedTurnSseResponse,
-  createLinkedTurnAbort,
-  filterToolsForPreparedSpeaker,
-  prepareSpaceTurnSpeaker,
-} from "./runtime-bot-turn.ts";
-import { ensureNonEmptySingleTurnResult } from "./runtime-single-turn-fallback.ts";
+import { buildStaleRunBasisPayload, captureRunBasis, isSpaceCompartmentShredded, ReflectBodySchema, RuntimeTurnBodySchema, SignalBodySchema, validateRunBasis } from "./runtime-basis.ts";
+import { buildTurnRedactor, canCallProviderModel, formatSseFrame, getScannerForAuth, resolveProviderApiKey, scrubSecretPatterns, SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX } from "./runtime-tools.ts";
+import { collectDisclosedCompartmentIds, collectExcludedTensionCompartmentIds, createGuardedTurnSseResponse, createLinkedTurnAbort, prepareSpaceTurnSpeaker } from "./runtime-bot-turn.ts";
+import { buildLocalSpaceContextReply, ensureNonEmptySingleTurnResult } from "./runtime-single-turn-fallback.ts";
 
 export { SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX };
 
@@ -231,10 +193,27 @@ export function registerRuntimeRoutes(
       runBasis.botId = prepared.bot.id;
       runBasis.botCompartmentId = prepared.bot.compartmentId;
     }
-    const effectiveAllTools = filterToolsForPreparedSpeaker(SILAN_TURN_TOOLS, prepared);
-    const toolSelection = selectTurnTools(effectiveAllTools, turnWeight);
-    const allowedToolNames = new Set(toolSelection.tools.map((t) => t.name));
-    const droppedToolNames = SILAN_TURN_TOOLS.filter((t) => !allowedToolNames.has(t.name)).map((t) => t.name);
+    const harnessRes = resolveStandaloneTurnHarness({
+      requestedHarness: body.harness,
+      configuredHarness: prepared.bot
+        ? (prepared.spaceBot?.harnessOverride ?? prepared.bot.defaultHarness)
+        : undefined,
+    });
+    if (!harnessRes.ok) return c.json({ error: harnessRes.error }, harnessRes.status);
+    prepared.speaker = { ...prepared.speaker, harness: harnessRes.speakerHarness };
+    const {
+      effectiveAllTools,
+      toolSelection,
+      allowedToolNames,
+      droppedToolNames,
+      usingLegacyToolSet,
+    } = selectStandaloneTurnTools({
+      executedHarness: harnessRes.executedHarness,
+      turnWeight,
+      spaceId: space.id,
+      isHuman: auth.isHuman,
+      prepared,
+    });
 
     // 4. Zero-LLM deterministic context assembly AFTER Reflection Beat (dynamic slot ONLY — static prefix untouched!)
     const sitStartMs = performance.now();
@@ -310,7 +289,8 @@ export function registerRuntimeRoutes(
     const modelId = prepared.effectiveModelId;
     const apiKey = provider ? await resolveProviderApiKey(deps, provider, space.id, auth) : undefined;
     const canCallModel = canCallProviderModel(deps, provider, modelId, apiKey);
-    const turnRedactor = buildTurnRedactor(deps.getRedactorForAuth(auth), apiKey);
+    const turnBaseRedactor = auth.isHuman ? deps.getRedactorForAuth(auth) : deps.getRedactorForSpace(space.id);
+    const turnRedactor = buildTurnRedactor(turnBaseRedactor, apiKey);
 
     const memoryCitations = l0.entries.map((e) => ({
       id: e.id,
@@ -323,58 +303,19 @@ export function registerRuntimeRoutes(
 
     const effectiveLocale = detectPreferredLocale(`${body.prompt}\n${space.name}`, body.locale);
 
-    const buildLocalReply = (): string => {
-      const summaryEntries =
-        prepared.kind === "silan"
-          ? l0.entries.filter((e) => !e.botId && e.compartmentId === space.compartmentId)
-          : l0.entries.filter(
-              (e) => e.compartmentId === space.compartmentId || e.compartmentId === prepared.bot?.compartmentId,
-            );
-      const speakerLabel =
-        prepared.kind === "bot"
-          ? `${prepared.bot!.name} (@${prepared.bot!.handle})`
-          : effectiveLocale === "zh"
-            ? "Silan 主助手"
-            : "Silan";
-      if (effectiveLocale === "zh") {
-        const lines = [
-          "当前尚未配置可用的云端模型密钥，已为你整理好本地工作区上下文（本地笔记、记忆搜索与记录均可离线使用）。",
-          `当前工作区：${space.name}（对话角色：${speakerLabel}）`,
-        ];
-        if (situationFrame.activeMandateSummary) lines.push(`当前目标与约束：${situationFrame.activeMandateSummary}`);
-        if (synthesis) lines.push(`已载入工作区现状摘要（第 ${synthesis.revision} 版）`);
-        if (summaryEntries.length > 0) {
-          lines.push(`已参考 ${summaryEntries.length} 条本地记忆：${summaryEntries.map((e) => e.title).join("、")}`);
-        }
-        if (reflection && reflection.triggeredFlips.length > 0) {
-          lines.push(`重要提醒：检测到 ${reflection.triggeredFlips.length} 项关键决策前提已变化，建议先复核后再继续推进。`);
-        }
-        if (tensionHits.length > 0) {
-          lines.push(`跨领域参考思路：${tensionHits[0].card.deNounedSkeleton}`);
-        }
-        lines.push("如需启用智能回复，请在设置中配置模型服务或 API Key。");
-        return lines.join("\n");
-      }
-      const lines = [
-        "No live model API key is configured yet. Your local workspace context is ready, and notes, memory search, and records remain fully available offline.",
-        `Workspace: ${space.name} (Speaker: ${speakerLabel})`,
-      ];
-      if (situationFrame.activeMandateSummary) lines.push(`Active goal constraint: ${situationFrame.activeMandateSummary}`);
-      if (synthesis) lines.push(`Workspace summary loaded (revision ${synthesis.revision})`);
-      if (summaryEntries.length > 0) {
-        lines.push(`Referenced ${summaryEntries.length} local memory item(s): ${summaryEntries.map((e) => e.title).join(", ")}`);
-      }
-      if (reflection && reflection.triggeredFlips.length > 0) {
-        lines.push(
-          `Important notice: ${reflection.triggeredFlips.length} key decision assumption(s) changed — please review before proceeding.`,
-        );
-      }
-      if (tensionHits.length > 0) {
-        lines.push(`Related cross-domain pattern: ${tensionHits[0].card.deNounedSkeleton}`);
-      }
-      lines.push("To enable live AI replies, configure a model provider or API key in Settings.");
-      return lines.join("\n");
-    };
+    const buildLocalReply = (): string =>
+      buildLocalSpaceContextReply({
+        locale: effectiveLocale,
+        spaceName: space.name,
+        spaceCompartmentId: space.compartmentId,
+        speakerKind: prepared.kind,
+        bot: prepared.bot,
+        l0Entries: l0.entries,
+        activeMandateSummary: situationFrame.activeMandateSummary,
+        synthesisRevision: synthesis?.revision ?? null,
+        triggeredFlipsCount: reflection?.triggeredFlips.length ?? 0,
+        topTensionSkeleton: tensionHits[0]?.card.deNounedSkeleton ?? null,
+      });
 
     const commitTurnIfBasisValid = (mode: "model" | "local_context_only", replyText: string) => {
       const check = validateRunBasis(deps, runBasis);
@@ -423,6 +364,7 @@ export function registerRuntimeRoutes(
       conversationId,
       turnWeight,
       speaker: prepared.speaker,
+      executedHarness: harnessRes.executedHarness,
       autoAttachedBot: prepared.autoAttached,
       matchedMention: prepared.matchedMention ?? null,
       runBasis: {
@@ -531,9 +473,30 @@ export function registerRuntimeRoutes(
     };
 
     try {
-      const handle = deps.modelPort.streamTurn(turnReq);
+      const bridged = startStandaloneExecutorTurn({
+        deps, auth, executedHarness: harnessRes.executedHarness, turnKind: "space_runtime",
+        turnId, space, bot: prepared.bot, spaceBot: prepared.spaceBot, actorId, conversationId,
+        taskId: body.taskId, provider: provider!, modelId: modelId!,
+        staticSystemPrefix: STATIC_SILAN_SYSTEM_PREFIX, dynamicContext, prompt: body.prompt, history,
+        ...(parsedAttachments && parsedAttachments.images.length > 0 ? { images: parsedAttachments.images } : {}),
+        thinkingEffort: turnReq.thinkingEffort, turnWeight, toolSelection, effectiveAllTools, usingLegacyToolSet,
+        maxTokens: body.maxTokens, apiKey, redactor: turnRedactor.executorRedactor, scanner: scannerToUse,
+        memoryCtx: prepared.memoryCtx, abortController: turnAbort.controller,
+        validateRunBasis: () => {
+          const check = validateRunBasis(deps, runBasis);
+          return check.ok ? { ok: true } : { ok: false, reason: check.reason };
+        },
+      });
+      const handle = bridged.handle;
+      const attachS2Meta = () => {
+        const sr = bridged.getStepResult();
+        return sr?.s2Trace
+          ? { s2Trace: sr.s2Trace, batchIds: sr.batchIds ?? [], suspendedFiberId: sr.suspendedFiberId ?? null }
+          : {};
+      };
 
       if (body.stream) {
+        await bridged.ready;
         const safeMeta = turnRedactor.redactUnknown(meta);
         return createGuardedTurnSseResponse({
           handle,
@@ -556,6 +519,7 @@ export function registerRuntimeRoutes(
             }),
           buildDonePayload: (safeResult) => ({
             ...safeMeta,
+            ...attachS2Meta(),
             mode: "model",
             modelResult: safeResult,
             replyText: safeResult.text,
@@ -581,11 +545,16 @@ export function registerRuntimeRoutes(
       turnRedactor.clear();
       turnAbort.cleanup();
       if (!committed.ok) return c.json(committed.stalePayload, 409);
-      return c.json({ ...safeMeta, mode: "model" as const, modelResult: safeResult, replyText: safeResult.text });
+      return c.json({ ...safeMeta, ...attachS2Meta(), mode: "model" as const, modelResult: safeResult, replyText: safeResult.text });
     } catch (err) {
+      turnAbort.cleanup();
+      const basis = checkSpaceBasis();
+      if (!basis.ok) {
+        turnRedactor.clear();
+        return c.json(basis.payload, basis.status);
+      }
       const payload = formatTurnError(err, err instanceof Error ? err.message : "ModelTurnFailed");
       turnRedactor.clear();
-      turnAbort.cleanup();
       if (err instanceof BudgetExceededError) return c.json(payload, 402);
       if (payload.error.includes("ModelNotFound")) return c.json(payload, 404);
       const status =
