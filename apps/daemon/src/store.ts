@@ -550,7 +550,7 @@ export class DaemonStore {
 
   getSpendBudget(): SpendBudgetConfig { return readSpendBudget(this.db); }
   setSpendBudget(raw: SpendBudgetConfig): SpendBudgetConfig { return writeSpendBudget(this.db, raw); }
-  recordSpend(raw: SpendRecord, authorityEpoch: number, opts?: { enforceBudget?: boolean; suppressEvent?: boolean }): SpendRecord { return insertSpendRecord(this.txHelpers(), raw, authorityEpoch, opts); }
+  recordSpend(raw: SpendRecord, authorityEpoch: number, opts?: { enforceBudget?: boolean; suppressEvent?: boolean; idempotent?: boolean }): SpendRecord { return insertSpendRecord(this.txHelpers(), raw, authorityEpoch, opts); }
   getSpendSummary(opts?: { spaceId?: string | null; utcDay?: string; scopedDaily?: boolean; excludeIsolatedRuns?: boolean }) { return querySpendSummary(this.db, this.nowMs, opts); }
   getDailySpendUsd(utcDay: string): number { return queryDailySpendUsd(this.db, utcDay); }
   getTaskSpendUsd(taskId: string): number { return queryTaskSpendUsd(this.db, taskId); }

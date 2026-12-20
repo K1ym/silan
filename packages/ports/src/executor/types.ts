@@ -11,11 +11,25 @@ import type {
 import {
   getPatternOnlySecretScanner,
   scrubSecretPatterns,
+  type OutboundLeakFirewall,
   type OutputRedactor,
   type PreSendSecretScanner,
+  type RuntimeCredentialLease,
 } from "../../../secrets/src/index.ts";
+import { createStreamingChunkRedactor } from "../model/stream-helpers.ts";
 
 export type { ExecutorCapabilities, ExecutorEvent };
+
+export type UsageOrigin = "reported" | "estimated" | "unavailable";
+
+export interface ObservedUsageTelemetry {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  costUsd: number;
+  usageOrigin: UsageOrigin;
+}
 
 export interface ExecutorStepRequest {
   runId: string;
@@ -36,6 +50,18 @@ export interface ExecutorStepRequest {
   maxTokens?: number;
   maxCostUsd: number;
   apiKey?: string;
+  /** Per-step auth-scoped output redactor (`C1-H1`). Overrides adapter default when provided. */
+  redactor?: OutputRedactor;
+  /** Per-step auth-scoped pre-send secret scanner (`C1-H1`). Overrides adapter default when provided. */
+  scanner?: PreSendSecretScanner;
+  /** Per-step auth-scoped outbound leak firewall for ACP `rawInput` inspection (`C1-H3`). */
+  leakFirewall?: OutboundLeakFirewall;
+  /** RAM-only credential lease zeroed on abort/TTL/dispose (`C1-H5`). */
+  credentialLease?: RuntimeCredentialLease;
+  /** Must be explicitly true before ACP allows native host mutations (`edit`/`delete`/`move`/`execute`) (`C1-H3`). */
+  isolatedExecution?: boolean;
+  /** Incremental & exit usage observer invoked BEFORE `executeStep` resolves or rejects (`C1-H6`). */
+  onUsageObserved?: (usage: ObservedUsageTelemetry) => void;
   onEvent?: (ev: ExecutorEvent) => void;
   signal: AbortSignal;
 }
@@ -60,6 +86,7 @@ export interface ExecutorStepResult {
     costUsd: number;
     durationMs?: number;
   };
+  usageOrigin?: UsageOrigin;
   harness: string;
   provider: string;
   modelId: string;
@@ -67,8 +94,59 @@ export interface ExecutorStepResult {
 
 export interface ExecutorPort {
   readonly capabilities: ExecutorCapabilities;
+  /** `true` when the adapter already persists `spend_records` via `ModelPort`; `false` when caller settles spend (`C1-H6`). */
+  readonly recordsSpendDirectly?: boolean;
   isAvailable(): Promise<{ available: boolean; reason?: string }>;
   executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult>;
+}
+
+/** Resolves a step API key copy into a caller-zeroable Buffer from `credentialLease` (preferred) or legacy `apiKey`. */
+export function resolveStepApiKeyBuffer(req: Pick<ExecutorStepRequest, "credentialLease" | "apiKey">): Buffer | null {
+  if (req.credentialLease && req.credentialLease.leasedNames.length > 0) {
+    return Buffer.from(req.credentialLease.getBuffer(req.credentialLease.leasedNames[0]));
+  }
+  if (req.apiKey) return Buffer.from(req.apiKey, "utf8");
+  return null;
+}
+
+/**
+ * Stateful split-chunk streaming redactor for logical `delta` and `thinking` executor events (`C1-H2` / `E0-S1`).
+ * Applies both registered-secret prefix-sensitive holdback AND unregistered pattern scrubbing BEFORE framing.
+ */
+export function createExecutorStreamRedactors(
+  onEvent: ((ev: ExecutorEvent) => void) | undefined,
+  redactor: OutputRedactor | undefined,
+): {
+  pushDelta: (chunk: string) => string;
+  pushThinking: (chunk: string) => string;
+  flushAll: () => { deltaTail: string; thinkingTail: string };
+} {
+  const deltaStream = createStreamingChunkRedactor(redactor, { scrubUnregisteredPatterns: true });
+  const thinkingStream = createStreamingChunkRedactor(redactor, { scrubUnregisteredPatterns: true });
+  let flushed = false;
+  return {
+    pushDelta(chunk: string): string {
+      if (!chunk) return "";
+      const emitted = deltaStream.push(chunk);
+      if (emitted) onEvent?.({ type: "delta", text: emitted });
+      return emitted;
+    },
+    pushThinking(chunk: string): string {
+      if (!chunk) return "";
+      const emitted = thinkingStream.push(chunk);
+      if (emitted) onEvent?.({ type: "thinking", text: emitted });
+      return emitted;
+    },
+    flushAll(): { deltaTail: string; thinkingTail: string } {
+      if (flushed) return { deltaTail: "", thinkingTail: "" };
+      flushed = true;
+      const thinkingTail = thinkingStream.flush();
+      if (thinkingTail) onEvent?.({ type: "thinking", text: thinkingTail });
+      const deltaTail = deltaStream.flush();
+      if (deltaTail) onEvent?.({ type: "delta", text: deltaTail });
+      return { deltaTail, thinkingTail };
+    },
+  };
 }
 
 const ENV_ALLOWLIST = ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "TMPDIR"] as const;

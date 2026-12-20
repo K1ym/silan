@@ -33,6 +33,22 @@ import { isUnrestrictedHuman, parseJsonBody, resolveAuthorizedSpaceId } from "./
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
 
+function unlinkAccountConnectorArtifacts(dataDir: string, compartmentId: string, relPaths: readonly string[]): void {
+  const connectorsDir = path.resolve(dataDir, "artifacts", compartmentId, "connectors");
+  const expectedPrefix = `artifacts/${compartmentId}/connectors/`;
+  for (const rel of relPaths) {
+    if (!rel.startsWith(expectedPrefix) || !rel.endsWith(".enc.json")) continue;
+    const abs = path.resolve(dataDir, rel);
+    if (!abs.startsWith(`${connectorsDir}${path.sep}`)) continue;
+    try {
+      const st = fs.lstatSync(abs);
+      if (st.isFile() && !st.isSymbolicLink() && st.nlink === 1) secureDeleteFile(abs);
+    } catch {
+      // Already absent
+    }
+  }
+}
+
 /**
  * Registers Wave D2 Email (`IMAP`/`SMTP`) & Calendar (`CalDAV`) Connector routes (`F-03.06`).
  * Account CRUD, `allowPrivateLan: true`, and OAuth PKCE start/callback strictly require `isUnrestrictedHuman(auth)`.
@@ -277,7 +293,14 @@ export function registerConnectorRoutes(
             signal: abortCtrl.signal,
             policy,
           });
-          if (syncRes.uidValidityReset) deps.store.connectors.clearItemsForAccount(account.id);
+          if (syncRes.uidValidityReset) {
+            unlinkAccountConnectorArtifacts(
+              deps.dataDir,
+              space.compartmentId,
+              deps.store.connectors.listAllItemArtifactRels(account.id),
+            );
+            deps.store.connectors.clearItemsForAccount(account.id);
+          }
           const storedItems = syncRes.messages.map((m) => {
             const artId = `mail_${account.id}_${syncRes.uidValidity}_${m.uid}`;
             deps.envelopeStore.saveCompartmentArtifact(space.compartmentId, "connectors", artId, m, deps.nowMs());
@@ -333,9 +356,17 @@ export function registerConnectorRoutes(
           nowMs: deps.nowMs(),
           windowPastDays: parsed.data.windowPastDays,
           windowFutureDays: parsed.data.windowFutureDays,
+          signal: abortCtrl.signal,
           policy,
         });
-        if (syncRes.syncTokenReset) deps.store.connectors.clearItemsForAccount(account.id);
+        if (syncRes.syncTokenReset) {
+          unlinkAccountConnectorArtifacts(
+            deps.dataDir,
+            space.compartmentId,
+            deps.store.connectors.listAllItemArtifactRels(account.id),
+          );
+          deps.store.connectors.clearItemsForAccount(account.id);
+        }
         const storedItems = syncRes.events.map((ev) => {
           const artId = `cal_${sha256Hex(`${account.id}:${ev.uid}`).slice(0, 24)}`;
           deps.envelopeStore.saveCompartmentArtifact(space.compartmentId, "connectors", artId, ev, deps.nowMs());
@@ -370,6 +401,8 @@ export function registerConnectorRoutes(
           synced: true,
           syncTokenReset: syncRes.syncTokenReset,
           expandedInstanceCount: syncRes.expandedInstanceCount,
+          skippedAdversarialUids: syncRes.skippedAdversarialUids,
+          ...(syncRes.partialTimeout ? { partialTimeout: true } : {}),
           syncState,
           items: storedItems,
         });

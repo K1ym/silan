@@ -1,13 +1,14 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { ScrubAccidentResult, Space } from "../../../packages/contracts/src/index.ts";
 import { runStrictWalTruncateAndVacuum } from "../../../packages/memory/src/index.ts";
 import { computeBlockContentHash, deriveNoteSections, type NoteBlock } from "../../../packages/notes/src/index.ts";
 import { EncryptedPreimageStore } from "../../../packages/ports/src/fs/index.ts";
-import { getPatternOnlyLeakFirewall, OutputRedactor, secureDeleteFile } from "../../../packages/secrets/src/index.ts";
-import type { DaemonRouterDeps } from "./types.ts";
+import { getPatternOnlyLeakFirewall, OutputRedactor } from "../../../packages/secrets/src/index.ts";
+import { isUnrestrictedHuman } from "./route-helpers.ts";
+import { sweepCompartmentArtifactsForScrub } from "./secret-scrub-artifacts.ts";
+import type { DaemonAuthContext, DaemonRouterDeps } from "./types.ts";
 
 const ROTATION_WARNING =
   "Local copies scrubbed; rotate this credential upstream immediately because bytes already sent to remote services cannot be recalled.";
@@ -211,135 +212,90 @@ function scrubNotesInTx(db: DatabaseSync, compartmentId: string, scrub: (s: stri
   return scrubbedCount;
 }
 
-function scrubValueRecursive(val: unknown, scrub: (s: string) => string, depth = 0): { value: unknown; changed: boolean } {
-  if (depth > 32 || val === null || val === undefined) return { value: val, changed: false };
-  if (typeof val === "string") {
-    const next = scrub(val);
-    return { value: next, changed: next !== val };
-  }
-  if (Array.isArray(val)) {
-    let changed = false;
-    const out = val.map((item) => {
-      const res = scrubValueRecursive(item, scrub, depth + 1);
-      if (res.changed) changed = true;
-      return res.value;
-    });
-    return { value: out, changed };
-  }
-  if (typeof val === "object") {
-    let changed = false;
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
-      const res = scrubValueRecursive(v, scrub, depth + 1);
-      if (res.changed) changed = true;
-      out[k] = res.value;
-    }
-    return { value: out, changed };
-  }
-  return { value: val, changed: false };
-}
-
-function scrubConnectorArtifacts(
-  deps: DaemonRouterDeps,
-  daemonDb: DatabaseSync,
+function scrubCommitmentsAndDeliberationsInTx(
+  cogDb: DatabaseSync,
   space: Space,
   scrub: (s: string) => string,
 ): number {
-  let scrubbed = 0;
-  if (hasTable(daemonDb, "connector_items")) {
-    const items = daemonDb
-      .prepare(`SELECT id, body_artifact_rel FROM connector_items WHERE (space_id = ? OR compartment_id = ?) AND body_artifact_rel IS NOT NULL`)
-      .all(space.id, space.compartmentId) as Array<{ id: string; body_artifact_rel: string }>;
-    for (const item of items) {
-      const artId = path.basename(item.body_artifact_rel).replace(/\.enc\.json$/, "");
-      if (!artId) continue;
-      try {
-        const loaded = deps.envelopeStore.loadCompartmentArtifact(space.compartmentId, "connectors", artId);
-        if (loaded === null) continue;
-        const res = scrubValueRecursive(loaded, scrub);
-        if (res.changed) {
-          deps.envelopeStore.saveCompartmentArtifact(space.compartmentId, "connectors", artId, res.value, deps.nowMs());
-          scrubbed += 1;
-        }
-      } catch {
-        // Skip unreadable or already-shredded artifact
-      }
-    }
-  }
-
-  if (hasTable(daemonDb, "connector_drafts")) {
-    const drafts = daemonDb
-      .prepare(`SELECT id, status, envelope_rel_path, kernel_effect_id FROM connector_drafts WHERE space_id = ? OR compartment_id = ?`)
-      .all(space.id, space.compartmentId) as Array<{
-      id: string;
-      status: string;
-      envelope_rel_path: string;
-      kernel_effect_id: string | null;
+  let count = 0;
+  if (hasTable(cogDb, "commitment_ledger")) {
+    const rows = cogDb
+      .prepare(`SELECT id, space_id, compartment_id, title, counterparty, description FROM commitment_ledger WHERE compartment_id = ? OR space_id = ?`)
+      .all(space.compartmentId, space.id) as Array<{
+      id: string; space_id: string; compartment_id: string; title: string; counterparty: string | null; description: string | null;
     }>;
-    for (const draft of drafts) {
-      if (draft.envelope_rel_path.includes("/connectors/") && draft.envelope_rel_path.endsWith(".enc.json")) {
-        const artId = path.basename(draft.envelope_rel_path).replace(/\.enc\.json$/, "");
-        if (artId) {
-          try {
-            const loaded = deps.envelopeStore.loadCompartmentArtifact(space.compartmentId, "connectors", artId);
-            if (loaded !== null) {
-              const res = scrubValueRecursive(loaded, scrub);
-              if (res.changed) {
-                deps.envelopeStore.saveCompartmentArtifact(space.compartmentId, "connectors", artId, res.value, deps.nowMs());
-                scrubbed += 1;
-              }
-            }
-          } catch {
-            // Skip unreadable draft artifact
-          }
+    let dirty = 0;
+    for (const r of rows) {
+      const nt = scrub(r.title);
+      const nc = r.counterparty !== null ? scrub(r.counterparty) : null;
+      const nd = r.description !== null ? scrub(r.description) : null;
+      if (nt !== r.title || nc !== r.counterparty || nd !== r.description) {
+        cogDb.prepare(`UPDATE commitment_ledger SET title = ?, counterparty = ?, description = ? WHERE id = ?`).run(nt, nc, nd, r.id);
+        if (hasTable(cogDb, "commitment_fts")) {
+          cogDb.prepare(`DELETE FROM commitment_fts WHERE commitment_id = ?`).run(r.id);
+          cogDb
+            .prepare(`INSERT INTO commitment_fts(commitment_id, space_id, compartment_id, title, counterparty, description) VALUES (?, ?, ?, ?, ?, ?)`)
+            .run(r.id, r.space_id, r.compartment_id, nt, nc ?? "", nd ?? "");
         }
-      }
-
-      if (draft.kernel_effect_id) {
-        const eff = deps.kernel.getEffect(draft.kernel_effect_id);
-        const isPendingCancelable =
-          eff && (eff.state === "Prepared" || eff.state === "Authorized") && Number(eff.request_out ?? 0) === 0;
-        if (isPendingCancelable) {
-          try {
-            const env = deps.envelopeStore.loadEffectEnvelope(space.id, space.compartmentId, draft.kernel_effect_id);
-            let matched = scrubValueRecursive(env, scrub).changed;
-            if (!matched && typeof env.payload.mimeBase64 === "string" && env.payload.mimeBase64) {
-              const decodedMime = Buffer.from(env.payload.mimeBase64, "base64").toString("utf8");
-              if (scrub(decodedMime) !== decodedMime) matched = true;
-            }
-            if (matched) {
-              deps.kernel.cancelEffect(draft.kernel_effect_id);
-              const envPath = deps.envelopeStore.getEffectEnvelopePath(space.compartmentId, draft.kernel_effect_id);
-              if (fs.existsSync(envPath)) secureDeleteFile(envPath);
-              daemonDb
-                .prepare(`UPDATE connector_drafts SET status = 'cancelled', updated_at_ms = ? WHERE id = ?`)
-                .run(deps.nowMs(), draft.id);
-              scrubbed += 1;
-            }
-          } catch {
-            // Skip missing or already-deleted effect envelope
-          }
-        }
+        dirty += 1;
       }
     }
+    if (dirty > 0 && hasTable(cogDb, "commitment_fts")) cogDb.exec(`INSERT INTO commitment_fts(commitment_fts) VALUES('optimize')`);
+    count += dirty;
   }
-  return scrubbed;
+
+  if (hasTable(cogDb, "deliberation_search_docs")) {
+    const rows = cogDb
+      .prepare(`SELECT id, space_id, compartment_id, question, chosen_option, rationale FROM deliberation_search_docs WHERE compartment_id = ? OR space_id = ?`)
+      .all(space.compartmentId, space.id) as Array<{
+      id: string; space_id: string; compartment_id: string; question: string; chosen_option: string; rationale: string;
+    }>;
+    let dirty = 0;
+    const hasFts = hasTable(cogDb, "deliberation_fts");
+    for (const r of rows) {
+      const nq = scrub(r.question);
+      const nco = scrub(r.chosen_option);
+      const nr = scrub(r.rationale);
+      let oldAssumptions = "";
+      if (hasFts) {
+        const ftsRow = cogDb.prepare(`SELECT assumptions FROM deliberation_fts WHERE deliberation_id = ?`).get(r.id) as { assumptions?: string } | undefined;
+        oldAssumptions = ftsRow?.assumptions ?? "";
+      }
+      const nextAssumptions = scrub(oldAssumptions);
+      if (nq !== r.question || nco !== r.chosen_option || nr !== r.rationale || nextAssumptions !== oldAssumptions) {
+        cogDb.prepare(`UPDATE deliberation_search_docs SET question = ?, chosen_option = ?, rationale = ? WHERE id = ?`).run(nq, nco, nr, r.id);
+        if (hasFts) {
+          cogDb.prepare(`DELETE FROM deliberation_fts WHERE deliberation_id = ?`).run(r.id);
+          cogDb
+            .prepare(`INSERT INTO deliberation_fts(deliberation_id, space_id, compartment_id, question, chosen_option, rationale, assumptions) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+            .run(r.id, r.space_id, r.compartment_id, nq, nco, nr, nextAssumptions);
+        }
+        dirty += 1;
+      }
+    }
+    if (dirty > 0 && hasFts) cogDb.exec(`INSERT INTO deliberation_fts(deliberation_fts) VALUES('optimize')`);
+    count += dirty;
+  }
+  return count;
 }
 
 /**
- * Atomic post-send local secret scrub (`F-08.03`):
+ * Atomic post-send local secret scrub (`F-08.03`, `D2-R2-NB2`):
  * Never logs or persists `literalText`; scrubs raw/encoded/zero-width occurrences across
- * `daemon.sqlite`, `cognition.sqlite` (including FTS5, `note_sections`, `content_hash`,
- * `conversation_checkpoints`, `living_synthesis`, `margin_notes`, `plan_*`), and encrypted
- * pre-images (recomputing `preHash`), followed by strict `WAL TRUNCATE + VACUUM`.
+ * `daemon.sqlite`, `cognition.sqlite` (including FTS5), pre-images, and all 5 Space artifact dirs
+ * + ownership-verified mounted Bot sessions, followed by strict `WAL TRUNCATE + VACUUM`.
  */
 export function executePostSendSecretScrub(params: {
   deps: DaemonRouterDeps;
   space: Space;
+  auth?: DaemonAuthContext;
   literalText: string;
   detectedKinds?: readonly string[];
+  includeMountedBotPrivateHistory?: boolean;
+  includeLegacyBotSessions?: boolean;
 }): ScrubAccidentResult {
   const { deps, space, literalText } = params;
+  const auth: DaemonAuthContext = params.auth ?? { ok: true, principal: "local-human", isHuman: true, spaceId: null };
   const stripped = literalText.replace(ZERO_WIDTH_RX, "");
   if (stripped.length < 4) {
     throw new Error("InvalidScrubLiteral: literalText must contain at least 4 non-zero-width characters");
@@ -354,6 +310,8 @@ export function executePostSendSecretScrub(params: {
     daemon_bot_chat_turns: 0,
     daemon_events: 0,
     daemon_connectors: 0,
+    daemon_collaborations: 0,
+    daemon_mandates_deliberations: 0,
     cognition_memory: 0,
     cognition_notes: 0,
     cognition_checkpoints: 0,
@@ -361,22 +319,31 @@ export function executePostSendSecretScrub(params: {
     cognition_synthesis: 0,
     cognition_margin_notes: 0,
     cognition_plans: 0,
+    cognition_commitments_deliberations: 0,
+    cognition_tensions: 0,
     preimages: 0,
+    artifacts_swept: 0,
   };
 
   // 1. Atomic sweep across daemon.sqlite
   const daemonDb = deps.store.getDatabase();
+  const allowMountedBotPrivate = isUnrestrictedHuman(auth) && params.includeMountedBotPrivateHistory === true;
   daemonDb.exec("BEGIN IMMEDIATE");
   try {
     counts.daemon_chat_turns = scrubRows(
       daemonDb, "chat_turns", "id", ["user_prompt", "assistant_reply", "citations_json"],
       "space_id = ? OR compartment_id = ?", [space.id, space.compartmentId], scrub,
     );
-    counts.daemon_bot_chat_turns = scrubRows(
-      daemonDb, "bot_chat_turns", "id", ["user_prompt", "assistant_reply", "citations_json"],
-      "compartment_id = ? OR bot_id IN (SELECT bot_id FROM space_bots WHERE space_id = ?)",
-      [space.compartmentId, space.id], scrub,
-    );
+    counts.daemon_bot_chat_turns = allowMountedBotPrivate
+      ? scrubRows(
+          daemonDb, "bot_chat_turns", "id", ["user_prompt", "assistant_reply", "citations_json"],
+          "compartment_id = ? OR bot_id IN (SELECT bot_id FROM space_bots WHERE space_id = ?)",
+          [space.compartmentId, space.id], scrub,
+        )
+      : scrubRows(
+          daemonDb, "bot_chat_turns", "id", ["user_prompt", "assistant_reply", "citations_json"],
+          "compartment_id = ?", [space.compartmentId], scrub,
+        );
     counts.daemon_events = scrubRows(
       daemonDb, "daemon_events", "cursor", ["payload_json"],
       "space_id = ? OR entity_id = ? OR json_extract(payload_json, '$.compartmentId') = ?",
@@ -392,6 +359,36 @@ export function executePostSendSecretScrub(params: {
     );
     counts.daemon_connectors += scrubRows(
       daemonDb, "connector_accounts", "id", ["label"],
+      "space_id = ? OR compartment_id = ?", [space.id, space.compartmentId], scrub,
+    );
+    counts.daemon_collaborations += scrubRows(
+      daemonDb, "collaboration_runs", "id", ["goal", "consensus_summary", "disagreements_json", "run_basis_json"],
+      "space_id = ? OR compartment_id = ?", [space.id, space.compartmentId], scrub,
+    );
+    counts.daemon_collaborations += scrubRows(
+      daemonDb, "collaboration_rounds", "id", ["summary", "claims_json", "evidence_bundle_json"],
+      "run_id IN (SELECT id FROM collaboration_runs WHERE space_id = ? OR compartment_id = ?)",
+      [space.id, space.compartmentId], scrub,
+    );
+    counts.daemon_mandates_deliberations += scrubRows(
+      daemonDb, "mandates", "id", ["title", "statement", "constraints_json", "flipped_reason"],
+      "space_id = ?", [space.id], scrub,
+    );
+    counts.daemon_mandates_deliberations += scrubRows(
+      daemonDb, "deliberations", "id",
+      ["question", "chosen_option", "rationale", "rejected_options_json", "assumptions_json", "flip_conditions_json", "evidence_quotes_json"],
+      "space_id = ?", [space.id], scrub,
+    );
+    counts.daemon_mandates_deliberations += scrubRows(
+      daemonDb, "commitments", "id", ["title", "counterparty", "description"],
+      "space_id = ?", [space.id], scrub,
+    );
+    counts.daemon_mandates_deliberations += scrubRows(
+      daemonDb, "workstream_drift_alerts", "rowid", ["alert_json"],
+      "space_id = ? OR compartment_id = ?", [space.id, space.compartmentId], scrub,
+    );
+    counts.daemon_mandates_deliberations += scrubRows(
+      daemonDb, "preference_sample_sets", "id", ["payload_json"],
       "space_id = ? OR compartment_id = ?", [space.id, space.compartmentId], scrub,
     );
     daemonDb.exec("COMMIT");
@@ -449,13 +446,22 @@ export function executePostSendSecretScrub(params: {
     counts.cognition_plans += scrubRows(cogDb, "plan_runs", "id", ["goal"], "compartment_id = ?", [space.compartmentId], scrub);
     counts.cognition_plans += scrubRows(cogDb, "plan_steps", "rowid", ["title", "output_ref_json", "undo_ref_json"], "compartment_id = ?", [space.compartmentId], scrub);
     counts.cognition_plans += scrubRows(cogDb, "plan_assumptions", "rowid", ["statement", "falsified_reason"], "compartment_id = ?", [space.compartmentId], scrub);
+    counts.cognition_commitments_deliberations = scrubCommitmentsAndDeliberationsInTx(cogDb, space, scrub);
+    counts.cognition_tensions = scrubRows(
+      cogDb, "tension_cards", "id", ["predicate", "de_nouned_skeleton", "anchor", "evidence_quote"],
+      "compartment_id = ? OR space_id = ?", [space.compartmentId, space.id], scrub,
+    );
+    counts.cognition_commitments_deliberations += scrubRows(
+      cogDb, "preference_sample_sets", "id", ["payload_json"],
+      "compartment_id = ? OR space_id = ?", [space.compartmentId, space.id], scrub,
+    );
     cogDb.exec("COMMIT");
   } catch (err) {
     cogDb.exec("ROLLBACK");
     throw err;
   }
 
-  // 3. Re-encrypt matching Space pre-images with recomputed `preHash` & scrub Space-KEK connector artifacts/staged envelopes
+  // 3. Re-encrypt matching Space pre-images with recomputed `preHash` & sweep Space + owned Bot artifacts
   const preimageDir = path.join(deps.dataDir, "preimages");
   const preStore = new EncryptedPreimageStore({
     kernel: deps.kernel,
@@ -468,7 +474,16 @@ export function executePostSendSecretScrub(params: {
       counts.preimages += 1;
     }
   }
-  counts.daemon_connectors += scrubConnectorArtifacts(deps, daemonDb, space, scrub);
+  const artRes = sweepCompartmentArtifactsForScrub({
+    deps,
+    daemonDb,
+    space,
+    auth,
+    includeLegacyBotSessions: params.includeLegacyBotSessions === true,
+    scrub,
+  });
+  counts.daemon_connectors += artRes.connectorsScrubbed;
+  counts.artifacts_swept = artRes.artifactsSwept;
 
   // 4. Strict WAL TRUNCATE + VACUUM on both DBs to ensure 0 raw bytes survive on disk
   runStrictWalTruncateAndVacuum(cogDb, `scrub:cognition:${space.compartmentId}`);

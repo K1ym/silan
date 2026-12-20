@@ -13,7 +13,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import { calculateCost } from "@earendil-works/pi-ai";
 import { IdSchema, SpaceIdSchema } from "../../../contracts/src/index.ts";
-import type { OutputRedactor } from "../../../secrets/src/index.ts";
+import { createPatternStreamingScrubber, type OutputRedactor } from "../../../secrets/src/index.ts";
 import type { ModelTurnMessage, ModelTurnRequest, ModelTurnUsageSummary } from "./types.ts";
 import type { ToolSelectionResult } from "./turn-routing.ts";
 
@@ -311,24 +311,39 @@ export function extractAssistantMessageParts(msg: AssistantMessage): {
   };
 }
 
-export function createStreamingChunkRedactor(redactor?: OutputRedactor): {
+export function createStreamingChunkRedactor(
+  redactor?: OutputRedactor,
+  opts?: { scrubUnregisteredPatterns?: boolean },
+): {
   push(chunk: string): string;
   flush(): string;
 } {
   let buf = "";
+  const patternScrubber = opts?.scrubUnregisteredPatterns ? createPatternStreamingScrubber() : null;
   return {
     push(chunk: string): string {
-      if (!redactor || redactor.size() === 0) return chunk;
-      buf += chunk;
-      const step = redactor.redactSafeStreamingPrefix(buf);
-      buf = step.remainder;
-      return step.emitted;
+      if (!chunk) return "";
+      let mid = chunk;
+      if (redactor && redactor.size() > 0) {
+        buf += chunk;
+        const step = redactor.redactSafeStreamingPrefix(buf);
+        buf = step.remainder;
+        mid = step.emitted;
+      }
+      if (!mid) return "";
+      return patternScrubber ? patternScrubber.push(mid) : mid;
     },
     flush(): string {
-      if (!buf) return "";
-      const out = redactor ? redactor.redactText(buf) : buf;
-      buf = "";
-      return out;
+      let mid = "";
+      if (buf) {
+        mid = redactor ? redactor.redactText(buf) : buf;
+        buf = "";
+      }
+      if (patternScrubber) {
+        const p1 = mid ? patternScrubber.push(mid) : "";
+        return `${p1}${patternScrubber.flush()}`;
+      }
+      return mid;
     },
   };
 }

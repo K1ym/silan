@@ -25,6 +25,7 @@ import {
   createLinkedTurnAbort,
   filterToolsForBot,
 } from "./runtime-bot-turn.ts";
+import { ensureNonEmptySingleTurnResult } from "./runtime-single-turn-fallback.ts";
 import {
   buildTurnRedactor,
   canCallProviderModel,
@@ -301,30 +302,47 @@ export function registerBotDirectTurnRoutes(
       };
     };
 
+    const botTurnReq = {
+      provider: provider!,
+      modelId: modelId!,
+      spaceId: null,
+      staticSystemPrefix: STATIC_SILAN_SYSTEM_PREFIX,
+      dynamicContext,
+      userText: body.prompt,
+      history,
+      tools: effectiveAllTools,
+      explicitWeight: turnWeight,
+      thinkingEffort: body.thinkingEffort ?? deps.getRuntimeModelSettings().defaultThinkingEffort,
+      maxTokens: body.maxTokens,
+      sessionId: conversationId,
+      apiKey,
+      signal: turnAbort.controller.signal,
+    };
+
     try {
-      const handle = deps.modelPort.streamTurn({
-        provider: provider!,
-        modelId: modelId!,
-        spaceId: null,
-        staticSystemPrefix: STATIC_SILAN_SYSTEM_PREFIX,
-        dynamicContext,
-        userText: body.prompt,
-        history,
-        tools: effectiveAllTools,
-        explicitWeight: turnWeight,
-        thinkingEffort: body.thinkingEffort,
-        maxTokens: body.maxTokens,
-        sessionId: conversationId,
-        apiKey,
-        signal: turnAbort.controller.signal,
-      });
+      const handle = deps.modelPort.streamTurn(botTurnReq);
       if (!body.stream) {
         const result = await handle.result();
         const rawSafeResult = turnRedactor.redactUnknown(result);
-        const safeResult = {
+        const filteredResult = {
           ...rawSafeResult,
           toolCalls: rawSafeResult.toolCalls.filter((tc) => allowedToolNames.has(tc.name)),
         };
+        const ensured = await ensureNonEmptySingleTurnResult({
+          primaryResult: filteredResult,
+          modelPort: deps.modelPort,
+          baseReq: botTurnReq,
+          turnRedactor,
+          locale: effectiveLocale,
+          checkBasis: checkBotTurnBasis,
+          signal: turnAbort.controller.signal,
+        });
+        if (!ensured.ok) {
+          turnAbort.cleanup();
+          turnRedactor.clear();
+          return c.json(ensured.payload, ensured.status as 409 | 410);
+        }
+        const safeResult = ensured.result;
         const committed = commitBotTurnIfBasisValid("model", safeResult.text);
         turnAbort.cleanup();
         if (!committed.ok) {
@@ -351,6 +369,18 @@ export function registerBotDirectTurnRoutes(
         onInvalidate: () => turnAbort.controller.abort(),
         onFinally: () => turnAbort.cleanup(),
         formatError: formatBotTurnError,
+        onEmptyResult: (sr, emit) =>
+          ensureNonEmptySingleTurnResult({
+            primaryResult: sr,
+            modelPort: deps.modelPort,
+            baseReq: botTurnReq,
+            turnRedactor,
+            locale: effectiveLocale,
+            checkBasis: checkBotTurnBasis,
+            signal: turnAbort.controller.signal,
+            emitTextDelta: emit.textDelta,
+            emitThinkingDelta: emit.thinkingDelta,
+          }),
         buildDonePayload: (safeResult) => ({
           ...safeMeta,
           modelResult: safeResult,

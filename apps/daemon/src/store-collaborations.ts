@@ -222,6 +222,57 @@ export class CollaborationStore {
     });
   }
 
+  /** Allocates a durable monotonic attempt sequence per run before executor dispatch (`C1-H6`). */
+  allocateAttemptSeq(runId: string): number {
+    return this.h.runInTx(() => {
+      const upd = this.h.db
+        .prepare(`UPDATE collaboration_runs SET attempt_seq = attempt_seq + 1 WHERE id = ?`)
+        .run(runId);
+      if (Number(upd.changes) === 0) {
+        throw new Error(`CollaborationRunNotFound: ${runId}`);
+      }
+      const row = this.h.db
+        .prepare(`SELECT attempt_seq FROM collaboration_runs WHERE id = ?`)
+        .get(runId) as { attempt_seq: number };
+      return { result: Number(row.attempt_seq), events: [] };
+    });
+  }
+
+  /**
+   * Sole idempotent writer of `collaboration_runs.spent_usd` (`C1-H6`).
+   * Records `attemptId` via `INSERT OR IGNORE` and increments `spent_usd` strictly once when `changes === 1`.
+   */
+  settleCollaborationAttemptSpend(params: {
+    attemptId: string;
+    runId: string;
+    costUsd: number;
+    usageOrigin: "reported" | "estimated" | "unavailable";
+  }): { settled: boolean; updatedSpentUsd: number; runStatus: CollaborationRunStatus | null } {
+    const now = this.h.nowMs();
+    const cleanCost = Number(Math.max(0, Number.isFinite(params.costUsd) ? params.costUsd : 0).toFixed(6));
+    return this.h.runInTx<{ settled: boolean; updatedSpentUsd: number; runStatus: CollaborationRunStatus | null }>(() => {
+      const row = this.h.db
+        .prepare(`SELECT spent_usd, status FROM collaboration_runs WHERE id = ?`)
+        .get(params.runId) as { spent_usd: number; status: CollaborationRunStatus } | undefined;
+      if (!row) return { result: { settled: false, updatedSpentUsd: 0, runStatus: null }, events: [] };
+      const ins = this.h.db
+        .prepare(
+          `INSERT OR IGNORE INTO collaboration_spend_attempts(
+             attempt_id, run_id, cost_usd, usage_origin, recorded_at_ms
+           ) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(params.attemptId, params.runId, cleanCost, params.usageOrigin, now);
+      if (Number(ins.changes) === 1) {
+        const nextSpent = Number((Number(row.spent_usd) + cleanCost).toFixed(6));
+        this.h.db
+          .prepare(`UPDATE collaboration_runs SET spent_usd = ?, updated_at_ms = ? WHERE id = ?`)
+          .run(nextSpent, now, params.runId);
+        return { result: { settled: true, updatedSpentUsd: nextSpent, runStatus: row.status }, events: [] };
+      }
+      return { result: { settled: false, updatedSpentUsd: Number(row.spent_usd), runStatus: row.status }, events: [] };
+    });
+  }
+
   commitRoundCas(params: {
     runId: string;
     expectedCurrentRound: number;
@@ -308,11 +359,11 @@ export class CollaborationStore {
           .run(params.adapterSessionId, params.runId, params.botId);
       }
 
-      const nextSpent = Number((Number(existing.spent_usd) + params.costUsd).toFixed(6));
+      // `spent_usd` is updated exclusively by `settleCollaborationAttemptSpend` (`C1-H6`) — never incremented twice here.
       const upd = this.h.db
         .prepare(
           `UPDATE collaboration_runs
-           SET current_round = ?, spent_usd = ?, consecutive_rejections = ?, status = ?,
+           SET current_round = ?, consecutive_rejections = ?, status = ?,
                authority_epoch_latest = ?,
                consensus_summary = COALESCE(?, consensus_summary),
                disagreements_json = COALESCE(?, disagreements_json),
@@ -320,7 +371,7 @@ export class CollaborationStore {
            WHERE id = ? AND current_round = ? AND status = 'running'`,
         )
         .run(
-          params.roundIndex, nextSpent, params.nextConsecutiveRejections, params.nextStatus, params.authorityEpoch,
+          params.roundIndex, params.nextConsecutiveRejections, params.nextStatus, params.authorityEpoch,
           params.consensusSummary === undefined ? null : params.consensusSummary,
           params.disagreements ? JSON.stringify(params.disagreements) : null,
           now, terminal ? 1 : 0, now, params.runId, params.expectedCurrentRound,

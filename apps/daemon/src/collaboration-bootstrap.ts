@@ -11,7 +11,11 @@ import {
   type ExecutorPort,
 } from "../../../packages/ports/src/index.ts";
 import type { ModelPort } from "../../../packages/ports/src/model/index.ts";
-import type { OutputRedactor, PreSendSecretScanner } from "../../../packages/secrets/src/index.ts";
+import {
+  getPatternOnlySecretScanner,
+  OutputRedactor,
+  type PreSendSecretScanner,
+} from "../../../packages/secrets/src/index.ts";
 import type { DaemonStore } from "./store.ts";
 import type { ActiveCollaborationAbort } from "./types.ts";
 
@@ -33,8 +37,9 @@ export function createWaveC1Runtime(params: {
   kernel: Microkernel;
   store: DaemonStore;
   modelPort: ModelPort;
-  redactor: OutputRedactor;
-  scanner: PreSendSecretScanner;
+  /** Retained optional for caller compatibility; adapters bind pattern-only defaults and receive per-step auth-scoped redactor/scanner (`C1-H1`). */
+  redactor?: OutputRedactor;
+  scanner?: PreSendSecretScanner;
   nowMs: () => number;
   extraExecutors?: readonly ExecutorPort[];
 }): {
@@ -43,30 +48,32 @@ export function createWaveC1Runtime(params: {
   reconciledCollaborations: string[];
 } {
   const envelopeStore = new CompartmentEnvelopeStore({ dataDir: params.dataDir, kernel: params.kernel });
+  const patternOnlyRedactor = new OutputRedactor();
+  const patternOnlyScanner = getPatternOnlySecretScanner();
   const executorRegistry = new ExecutorRegistry([
     new ModelExecutorAdapter({
       modelPort: params.modelPort,
-      redactor: params.redactor,
-      scanner: params.scanner,
+      redactor: patternOnlyRedactor,
+      scanner: patternOnlyScanner,
       nowMs: params.nowMs,
     }),
     new CodexExecutorAdapter({
       envelopeStore,
-      redactor: params.redactor,
-      scanner: params.scanner,
+      redactor: patternOnlyRedactor,
+      scanner: patternOnlyScanner,
       nowMs: params.nowMs,
     }),
     new PiCodingExecutorAdapter({
       envelopeStore,
-      redactor: params.redactor,
-      scanner: params.scanner,
+      redactor: patternOnlyRedactor,
+      scanner: patternOnlyScanner,
       nowMs: params.nowMs,
     }),
     new AcpExecutorAdapter({
       kernel: params.kernel,
       envelopeStore,
-      redactor: params.redactor,
-      scanner: params.scanner,
+      redactor: patternOnlyRedactor,
+      scanner: patternOnlyScanner,
       nowMs: params.nowMs,
       onEffectPrepared: (ev) => {
         params.store.emitEvent({
@@ -88,8 +95,8 @@ export function createWaveC1Runtime(params: {
       },
     }),
     new ClaudeCliExecutorAdapter({
-      redactor: params.redactor,
-      scanner: params.scanner,
+      redactor: patternOnlyRedactor,
+      scanner: patternOnlyScanner,
       nowMs: params.nowMs,
     }),
     ...(params.extraExecutors ?? []),

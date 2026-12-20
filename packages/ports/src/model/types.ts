@@ -41,6 +41,8 @@ export interface ModelTurnRequest {
   sessionId?: string;
   apiKey?: string;
   estimatedMinCostUsd?: number;
+  /** Optional observer invoked synchronously when `ModelPort.recordTurnSpendOnce` persists spend (success, error, or abort). */
+  onSpendSettled?: (record: SpendRecord) => void;
   signal?: AbortSignal;
 }
 

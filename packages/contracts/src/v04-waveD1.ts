@@ -369,6 +369,8 @@ export const ScrubAccidentInputSchema = z
     spaceId: SpaceIdSchema,
     literalText: z.string().min(4).max(65_536),
     detectedKinds: z.array(z.string().trim().min(1).max(128)).max(32).optional(),
+    includeMountedBotPrivateHistory: z.boolean().default(false),
+    includeLegacyBotSessions: z.boolean().default(false),
   })
   .strict();
 export type ScrubAccidentInput = z.infer<typeof ScrubAccidentInputSchema>;

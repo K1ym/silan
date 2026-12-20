@@ -2,12 +2,12 @@ import net from "node:net";
 import os from "node:os";
 import type { Api, Model, Models, Provider } from "@earendil-works/pi-ai";
 import type { MutableModels } from "@earendil-works/pi-ai/models";
-import type { ModelGatewayConfig } from "../../../contracts/src/index.ts";
+import type { GatewayApiFormat, ModelGatewayConfig } from "../../../contracts/src/index.ts";
 import { classifyIpAddress, parseIpv6Groups } from "../clipper/ssrf-guard.ts";
 import {
   buildOpenAiCompatibleModel,
   createOpenAiCompatibleProvider,
-  normalizeOpenAiCompatibleBaseUrl,
+  normalizeGatewayBaseUrl,
   resolveOpenAiCompatibleEnvConfig,
   type OpenAiCompatibleConfig,
   type OpenAiCompatibleProviderHandle,
@@ -171,11 +171,11 @@ function isSelfLoopToDaemon(
  */
 export function validateGatewayBaseUrl(
   rawUrl: string,
-  opts?: { daemonHost?: string; daemonPort?: number },
+  opts?: { daemonHost?: string; daemonPort?: number; apiFormat?: GatewayApiFormat },
 ): string {
   let normalized: string;
   try {
-    normalized = normalizeOpenAiCompatibleBaseUrl(rawUrl);
+    normalized = normalizeGatewayBaseUrl(rawUrl, opts?.apiFormat ?? "openai-completions");
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Invalid gateway URL";
     const code = msg.includes("credentials")
@@ -239,15 +239,17 @@ export function validateGatewayBaseUrl(
   return normalized;
 }
 
-/** Builds pi-ai `Model<"openai-completions">` descriptors for every model in a custom gateway config. */
-export function buildGatewayModels(gateway: ModelGatewayConfig): Model<"openai-completions">[] {
-  const baseUrl = normalizeOpenAiCompatibleBaseUrl(gateway.baseUrl);
+/** Builds pi-ai `Model<Api>` descriptors for every model in a custom gateway config. */
+export function buildGatewayModels(gateway: ModelGatewayConfig): Model<Api>[] {
+  const apiFormat = gateway.apiFormat ?? "openai-completions";
+  const baseUrl = normalizeGatewayBaseUrl(gateway.baseUrl, apiFormat);
   return gateway.models.map((entry) =>
     buildOpenAiCompatibleModel({
       providerId: gateway.providerId,
       modelId: entry.id,
       name: entry.name,
       baseUrl,
+      apiFormat,
       contextWindow: entry.contextWindow,
       maxTokens: entry.maxTokens,
       reasoning: entry.reasoning,
@@ -256,12 +258,13 @@ export function buildGatewayModels(gateway: ModelGatewayConfig): Model<"openai-c
   );
 }
 
-/** Creates an auth-isolated pi-ai OpenAI-compatible provider handle for a saved custom gateway. */
+/** Creates an auth-isolated pi-ai provider handle for a saved custom gateway across all 4 `apiFormat` protocols. */
 export function createCustomGatewayHandle(gateway: ModelGatewayConfig): OpenAiCompatibleProviderHandle {
   return createOpenAiCompatibleProvider({
     providerId: gateway.providerId,
     name: gateway.label,
     baseUrl: gateway.baseUrl,
+    apiFormat: gateway.apiFormat ?? "openai-completions",
     models: gateway.models,
     isolateAuth: true,
     allowKeyless: gateway.secretName === null,

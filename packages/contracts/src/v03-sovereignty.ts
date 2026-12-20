@@ -2,9 +2,11 @@ import { z } from "zod";
 import {
   CompartmentIdSchema,
   IdSchema,
+  ModelErrorCategorySchema,
   NonNegativeEpochMsSchema,
   Sha256HexSchema,
   SpaceIdSchema,
+  type ModelErrorCategory,
 } from "./common.ts";
 import {
   CommitmentDirectionSchema,
@@ -363,20 +365,7 @@ export type AudioMemoResult = z.infer<typeof AudioMemoResultSchema>;
 export const ProviderCredentialSourceSchema = z.enum(["env", "vault", "env_and_vault", "keyless", "none"]);
 export type ProviderCredentialSource = z.infer<typeof ProviderCredentialSourceSchema>;
 
-export const ModelErrorCategorySchema = z.enum([
-  "auth_invalid",
-  "permission_denied",
-  "rate_limited",
-  "provider_outage",
-  "network_offline",
-  "timeout",
-  "budget_exceeded",
-  "context_too_long",
-  "model_not_found",
-  "aborted",
-  "unknown",
-]);
-export type ModelErrorCategory = z.infer<typeof ModelErrorCategorySchema>;
+export { ModelErrorCategorySchema, type ModelErrorCategory };
 
 export const MappedModelErrorSchema = z
   .object({

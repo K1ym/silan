@@ -48,6 +48,7 @@ import {
   filterToolsForPreparedSpeaker,
   prepareSpaceTurnSpeaker,
 } from "./runtime-bot-turn.ts";
+import { ensureNonEmptySingleTurnResult } from "./runtime-single-turn-fallback.ts";
 
 export { SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX };
 
@@ -506,25 +507,31 @@ export function registerRuntimeRoutes(
       };
     };
 
+    const checkSpaceBasis = () => {
+      const check = validateRunBasis(deps, runBasis);
+      return check.ok ? ({ ok: true } as const) : ({ ok: false, status: 409, payload: buildStaleRunBasisPayload(runBasis, check) } as const);
+    };
+    const turnReq = {
+      provider: provider!,
+      modelId: modelId!,
+      spaceId: space.id,
+      taskId: body.taskId,
+      staticSystemPrefix: STATIC_SILAN_SYSTEM_PREFIX,
+      dynamicContext,
+      userText: body.prompt,
+      ...(parsedAttachments && parsedAttachments.images.length > 0 ? { images: parsedAttachments.images } : {}),
+      history,
+      tools: effectiveAllTools,
+      explicitWeight: turnWeight,
+      thinkingEffort: body.thinkingEffort ?? deps.getRuntimeModelSettings().defaultThinkingEffort,
+      maxTokens: body.maxTokens,
+      sessionId: conversationId,
+      apiKey,
+      signal: turnAbort.controller.signal,
+    };
+
     try {
-      const handle = deps.modelPort.streamTurn({
-        provider: provider!,
-        modelId: modelId!,
-        spaceId: space.id,
-        taskId: body.taskId,
-        staticSystemPrefix: STATIC_SILAN_SYSTEM_PREFIX,
-        dynamicContext,
-        userText: body.prompt,
-        ...(parsedAttachments && parsedAttachments.images.length > 0 ? { images: parsedAttachments.images } : {}),
-        history,
-        tools: effectiveAllTools,
-        explicitWeight: turnWeight,
-        thinkingEffort: body.thinkingEffort,
-        maxTokens: body.maxTokens,
-        sessionId: conversationId,
-        apiKey,
-        signal: turnAbort.controller.signal,
-      });
+      const handle = deps.modelPort.streamTurn(turnReq);
 
       if (body.stream) {
         const safeMeta = turnRedactor.redactUnknown(meta);
@@ -533,12 +540,7 @@ export function registerRuntimeRoutes(
           safeMeta,
           turnRedactor,
           allowedToolNames,
-          checkBasis: () => {
-            const check = validateRunBasis(deps, runBasis);
-            return check.ok
-              ? { ok: true }
-              : { ok: false, status: 409, payload: buildStaleRunBasisPayload(runBasis, check) };
-          },
+          checkBasis: checkSpaceBasis,
           commit: (replyText) => {
             const committed = commitTurnIfBasisValid("model", replyText);
             return committed.ok ? { ok: true } : { ok: false, status: 409, payload: committed.stalePayload };
@@ -546,6 +548,12 @@ export function registerRuntimeRoutes(
           onInvalidate: () => turnAbort.controller.abort(),
           onFinally: () => turnAbort.cleanup(),
           formatError: formatTurnError,
+          onEmptyResult: (sr, emit) =>
+            ensureNonEmptySingleTurnResult({
+              primaryResult: sr, modelPort: deps.modelPort, baseReq: turnReq, turnRedactor,
+              locale: effectiveLocale, checkBasis: checkSpaceBasis, signal: turnAbort.controller.signal,
+              emitTextDelta: emit.textDelta, emitThinkingDelta: emit.thinkingDelta,
+            }),
           buildDonePayload: (safeResult) => ({
             ...safeMeta,
             mode: "model",
@@ -557,23 +565,23 @@ export function registerRuntimeRoutes(
 
       const rawResult = await handle.result();
       const rawSafeResult = turnRedactor.redactUnknown(rawResult);
-      const safeResult = {
-        ...rawSafeResult,
-        toolCalls: rawSafeResult.toolCalls.filter((tc) => allowedToolNames.has(tc.name)),
-      };
+      const filteredResult = { ...rawSafeResult, toolCalls: rawSafeResult.toolCalls.filter((tc) => allowedToolNames.has(tc.name)) };
+      const ensured = await ensureNonEmptySingleTurnResult({
+        primaryResult: filteredResult, modelPort: deps.modelPort, baseReq: turnReq, turnRedactor,
+        locale: effectiveLocale, checkBasis: checkSpaceBasis, signal: turnAbort.controller.signal,
+      });
+      if (!ensured.ok) {
+        turnRedactor.clear();
+        turnAbort.cleanup();
+        return c.json(ensured.payload, ensured.status as 409);
+      }
+      const safeResult = ensured.result;
       const safeMeta = turnRedactor.redactUnknown(meta);
       const committed = commitTurnIfBasisValid("model", safeResult.text);
       turnRedactor.clear();
       turnAbort.cleanup();
-      if (!committed.ok) {
-        return c.json(committed.stalePayload, 409);
-      }
-      return c.json({
-        ...safeMeta,
-        mode: "model" as const,
-        modelResult: safeResult,
-        replyText: safeResult.text,
-      });
+      if (!committed.ok) return c.json(committed.stalePayload, 409);
+      return c.json({ ...safeMeta, mode: "model" as const, modelResult: safeResult, replyText: safeResult.text });
     } catch (err) {
       const payload = formatTurnError(err, err instanceof Error ? err.message : "ModelTurnFailed");
       turnRedactor.clear();

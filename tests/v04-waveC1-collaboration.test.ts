@@ -187,13 +187,6 @@ test("C1-1: Anti-spinning mutual-praise & duplicate-digest rejection stalls clea
       markdown: "Initial draft",
     });
     noteIdRef = note.id;
-    daemon.noteStore.importMarkdownIntoNote(note.id, {
-      spaceId: space.id,
-      baseRevision: note.revision,
-      author: "user",
-      actorId: "human:author",
-      markdown: "Revised draft with verified primary source citation",
-    });
 
     const createRes = await apiJson(daemon.url, daemon.authToken, "POST", `/api/spaces/${space.id}/collaborations`, {
       goal: "Verify manuscript claims without spinning",
@@ -204,6 +197,15 @@ test("C1-1: Anti-spinning mutual-praise & duplicate-digest rejection stalls clea
     });
     assert.equal(createRes.status, 201);
     const runId = (createRes.json.run as { id: string }).id;
+
+    // Real mutation AFTER run creation captures daemon-owned baseline (`C1-H6`)
+    daemon.noteStore.importMarkdownIntoNote(note.id, {
+      spaceId: space.id,
+      baseRevision: note.revision,
+      author: "user",
+      actorId: "human:author",
+      markdown: "Revised draft with verified primary source citation",
+    });
 
     // Round 1: no external evidence -> missing_external_evidence
     const s1 = await apiJson(daemon.url, daemon.authToken, "POST", `/api/collaborations/${runId}/step`, { botId: botA.id });
@@ -253,7 +255,6 @@ test("C1-2: Crash recovery (running -> reconcile -> paused_recoverable -> /resum
             kind: "note_diff",
             noteId: noteIdRef,
             sourceRef: `note:${noteIdRef}`,
-            preContent: `pre-${stepCounter}`,
             summary: `Diff step ${stepCounter}`,
           },
         ],
@@ -283,13 +284,6 @@ test("C1-2: Crash recovery (running -> reconcile -> paused_recoverable -> /resum
       markdown: "Initial recovery notes",
     });
     noteIdRef = note.id;
-    d1.noteStore.importMarkdownIntoNote(note.id, {
-      spaceId: space.id,
-      baseRevision: note.revision,
-      author: "user",
-      actorId: "human:owner",
-      markdown: "Initial recovery notes\nStep 1 verified milestone.",
-    });
 
     const mRes = await apiJson(d1.url, d1.authToken, "POST", "/api/mandates", {
       spaceId: space.id,
@@ -314,6 +308,15 @@ test("C1-2: Crash recovery (running -> reconcile -> paused_recoverable -> /resum
     runOkId = await createRun("Crash recover and complete");
     runMandateId = await createRun("Revoked by mandate flip while down");
     runBudgetId = await createRun("Blocked by budget exhaustion while down");
+
+    // Mutate note AFTER run creation captures baseline so step 1 produces a real verified note_diff (`C1-H6`)
+    d1.noteStore.importMarkdownIntoNote(note.id, {
+      spaceId: space.id,
+      baseRevision: note.revision,
+      author: "user",
+      actorId: "human:owner",
+      markdown: "Initial recovery notes\nStep 1 verified milestone.",
+    });
 
     // Complete round 1 on runOkId so it is persisted, then simulate unclean crash in 'running'
     const r1 = await apiJson(d1.url, d1.authToken, "POST", `/api/collaborations/${runOkId}/step`, {});
@@ -374,6 +377,14 @@ test("C1-2: Crash recovery (running -> reconcile -> paused_recoverable -> /resum
     assert.equal(resOk.status, 200);
     assert.equal((resOk.json.run as { status: string }).status, "running");
 
+    // Mutate note rev 2->3 before resumed synthesis step so step 2 carries fresh evidence
+    d2.noteStore.importMarkdownIntoNote(noteIdRef, {
+      spaceId,
+      baseRevision: 2,
+      author: "user",
+      actorId: "human:owner",
+      markdown: "Initial recovery notes\nStep 1 verified milestone.\nStep 2 post-restart synthesis confirmed.",
+    });
     const s2 = await apiJson(d2.url, d2.authToken, "POST", `/api/collaborations/${runOkId}/step`, { synthesize: true });
     assert.equal(s2.status, 200);
     assert.equal((s2.json.run as { status: string }).status, "converged");
@@ -408,8 +419,8 @@ test("C1-3: >=3 real heterogeneous runs (Writer Dynamic Note, Cafe Owner mounted
   const dir = makeTempDir("silan-c1-3personas-");
   const cafeFolder = makeTempDir("silan-c1-cafe-");
   const devFolder = makeTempDir("silan-c1-dev-");
-  fs.writeFileSync(path.join(cafeFolder, "supplier-prices.csv"), "item,price\noat_milk,4.80\nmatcha,12.50\n");
-  fs.writeFileSync(path.join(devFolder, "app.ts"), "export const version = 2;\nexport function greet(n: string) { return `hi ${n}`; }\n");
+  fs.writeFileSync(path.join(cafeFolder, "supplier-prices.csv"), "item,price\noat_milk,4.20\nmatcha,12.50\n");
+  fs.writeFileSync(path.join(devFolder, "app.ts"), "export const version = 1;\n");
 
   const RAW_VERBOSE_PROSE_MARKER = "RAW_VERBOSE_PROSE_MUST_NOT_BE_CONCATENATED_IN_ROUND_2";
   let writerNoteId = "";
@@ -435,20 +446,13 @@ test("C1-3: >=3 real heterogeneous runs (Writer Dynamic Note, Cafe Owner mounted
       markdown: "# Chapter 1\nOriginal unverified claim.",
     });
     writerNoteId = wNote.id;
-    daemon.noteStore.importMarkdownIntoNote(wNote.id, {
-      spaceId: w.space.id,
-      baseRevision: wNote.revision,
-      author: "user",
-      actorId: "human:writer",
-      markdown: "# Chapter 1\nVerified historical date 1924 from archive ledger.",
-    });
 
     stepScript = [
       () =>
         JSON.stringify({
           summary: `Round 1 analysis with long prose ${RAW_VERBOSE_PROSE_MARKER}`,
           claims: ["Date 1924 verified in Dynamic Note"],
-          evidence: [{ kind: "note_diff", noteId: writerNoteId, sourceRef: `note:${writerNoteId}`, preContent: "Original unverified claim.", summary: "Archive ledger note diff" }],
+          evidence: [{ kind: "note_diff", noteId: writerNoteId, sourceRef: `note:${writerNoteId}`, preContent: "# Chapter 1\n\nOriginal unverified claim.", summary: "Archive ledger note diff" }],
         }),
       () =>
         JSON.stringify({
@@ -468,6 +472,15 @@ test("C1-3: >=3 real heterogeneous runs (Writer Dynamic Note, Cafe Owner mounted
     });
     assert.equal(r1Create.status, 201);
     const wRunId = (r1Create.json.run as { id: string }).id;
+
+    // Real Dynamic Note revision AFTER run creation captures canonical baseline (`C1-H6`)
+    daemon.noteStore.importMarkdownIntoNote(wNote.id, {
+      spaceId: w.space.id,
+      baseRevision: wNote.revision,
+      author: "user",
+      actorId: "human:writer",
+      markdown: "# Chapter 1\nVerified historical date 1924 from archive ledger.",
+    });
 
     const wStep1 = await apiJson(daemon.url, daemon.authToken, "POST", `/api/collaborations/${wRunId}/step`, {});
     assert.equal(wStep1.status, 200);
@@ -528,6 +541,8 @@ test("C1-3: >=3 real heterogeneous runs (Writer Dynamic Note, Cafe Owner mounted
     });
     assert.equal(cCreate.status, 201);
     const cRunId = (cCreate.json.run as { id: string }).id;
+    // Real supplier CSV change AFTER run creation captures file baseline (`C1-H6`)
+    fs.writeFileSync(path.join(cafeFolder, "supplier-prices.csv"), "item,price\noat_milk,4.80\nmatcha,12.50\n");
     assert.equal((await apiJson(daemon.url, daemon.authToken, "POST", `/api/collaborations/${cRunId}/step`, {})).status, 200);
     assert.equal((await apiJson(daemon.url, daemon.authToken, "POST", `/api/collaborations/${cRunId}/step`, {})).status, 200);
     const cFinal = await apiJson(daemon.url, daemon.authToken, "POST", `/api/collaborations/${cRunId}/step`, { synthesize: true });
@@ -578,6 +593,8 @@ test("C1-3: >=3 real heterogeneous runs (Writer Dynamic Note, Cafe Owner mounted
       maxRounds: 3,
       maxCostUsd: 0.5,
     });
+    // Real app.ts change AFTER run creation captures file baseline (`C1-H6`)
+    fs.writeFileSync(path.join(devFolder, "app.ts"), "export const version = 2;\nexport function greet(n: string) { return `hi ${n}`; }\n");
     assert.equal(dCreate.status, 201);
     const dRunId = (dCreate.json.run as { id: string }).id;
 
@@ -1057,6 +1074,7 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
     const buildAcpTestAgent = (
       toolCall: { toolCallId: string; kind: "edit" | "other" | "read" | "execute"; name: string; title: string; locations?: Array<{ path: string }> },
       options: Array<{ optionId: string; name: string; kind: "allow_once" | "allow_always" | "reject_once" }> = [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      emitCompletion = true,
     ) =>
       createAcpAgent({ name: "test-acp-agent" })
         .onRequest(AGENT_METHODS.initialize, () => ({ protocolVersion: PROTOCOL_VERSION }))
@@ -1067,6 +1085,17 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
             toolCall,
             options,
           })) as { outcome: { outcome: string; optionId?: string } };
+          if (perm.outcome.outcome === "selected" && emitCompletion) {
+            await client.notify(CLIENT_METHODS.session_update, {
+              sessionId: "acp_s1",
+              update: {
+                sessionUpdate: "tool_call_update",
+                toolCallId: toolCall.toolCallId,
+                status: "completed",
+                rawOutput: { ok: true },
+              },
+            });
+          }
           await client.notify(CLIENT_METHODS.session_update, {
             sessionId: "acp_s1",
             update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `outcome=${perm.outcome.outcome}` } },
@@ -1155,6 +1184,7 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
       allowedTools: [],
       capCeiling: { ...baseCap, allowedRights: ["ReadPlain", "Propose", "Commit"], allowFileWrite: true },
       mountedFolders: [mountDir],
+      isolatedExecution: true,
       maxCostUsd: 0.2,
       signal: new AbortController().signal,
     });
@@ -1199,6 +1229,7 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
           allowedTools: [],
           capCeiling: { ...baseCap, allowedRights: ["ReadPlain", "Propose", "Commit"], allowFileWrite: true },
           mountedFolders: [mountDir],
+          isolatedExecution: true,
           maxCostUsd: 0.2,
           onEvent: (ev) => acpPermEvents.push(ev),
           signal: acpCtrl.signal,
@@ -1260,6 +1291,7 @@ test("C1-7: All 5 production ExecutorPort adapters (Model, Codex, Pi, ACP 2PC/ca
       allowedTools: [],
       capCeiling: { ...baseCap, allowedRights: ["ReadPlain", "Propose", "Commit"], allowFileWrite: true },
       mountedFolders: [mountDir],
+      isolatedExecution: true,
       maxCostUsd: 0.2,
       signal: new AbortController().signal,
     });
@@ -1487,7 +1519,7 @@ test("C1-9: Legal Hold ShredPending hiding/410 + Physical Forget on BOTH tombsto
       claims: [`Claim ${BOT_CANARY}`],
       consensusSummary: `Consensus derived from ${BOT_CANARY}`,
       disagreements: [{ topic: `Disagreement ${BOT_CANARY}`, positions: ["A", "B"], evidenceRefs: [] }],
-      evidence: [{ kind: "note_diff", noteId: noteIdRef, sourceRef: `note:${noteIdRef}`, preContent: "before", summary: `Diff ${BOT_CANARY}` }],
+      evidence: [{ kind: "note_diff", noteId: noteIdRef, sourceRef: `note:${noteIdRef}`, summary: `Diff ${BOT_CANARY}` }],
     }),
   );
 
@@ -1503,15 +1535,8 @@ test("C1-9: Legal Hold ShredPending hiding/410 + Physical Forget on BOTH tombsto
       markdown: "initial content",
     });
     noteIdRef = note.id;
-    daemon.noteStore.importMarkdownIntoNote(note.id, {
-      spaceId: space.id,
-      baseRevision: note.revision,
-      author: "user",
-      actorId: "human:owner",
-      markdown: "updated secret content round 1",
-    });
 
-    // Create collaboration run and commit Round 1 by botA AND Round 2 by botB quoting BOT_CANARY (C1-B7!)
+    // Create collaboration run FIRST so daemon captures baseline, then commit Round 1 & Round 2 (`C1-H6`)
     const cRes = await apiJson(daemon.url, daemon.authToken, "POST", `/api/spaces/${space.id}/collaborations`, {
       goal: `Analyze ${SPACE_CANARY}`,
       participants: [{ botId: botA.id }, { botId: botB.id }],
@@ -1520,6 +1545,13 @@ test("C1-9: Legal Hold ShredPending hiding/410 + Physical Forget on BOTH tombsto
     });
     assert.equal(cRes.status, 201);
     const runId = (cRes.json.run as { id: string }).id;
+    daemon.noteStore.importMarkdownIntoNote(note.id, {
+      spaceId: space.id,
+      baseRevision: note.revision,
+      author: "user",
+      actorId: "human:owner",
+      markdown: "updated secret content round 1",
+    });
     const s1 = await apiJson(daemon.url, daemon.authToken, "POST", `/api/collaborations/${runId}/step`, { botId: botA.id });
     assert.equal(s1.status, 200);
     assert.equal((s1.json.round as { evidenceAccepted: boolean }).evidenceAccepted, true);
@@ -1640,7 +1672,7 @@ test("C1-9: Legal Hold ShredPending hiding/410 + Physical Forget on BOTH tombsto
 test("C1-10: Red-Team R1 Security Closures (QA-2, C1-B1, C1-B5, C1-NB2, C1-NB3, C1-NB4, C1-NB5)", async () => {
   const dir = makeTempDir("silan-c1-r1-");
   const mountA = makeTempDir("silan-c1-r1-mountA-");
-  fs.writeFileSync(path.join(mountA, "report.txt"), "revenue=100\nunvaulted=sk-proj-UNVAULTEDFILEKEY1234567890ABCDEFGH\n");
+  fs.writeFileSync(path.join(mountA, "report.txt"), "revenue=90\n");
 
   const leasedApiKeys: Array<string | undefined> = [];
   let nextHeavyResponse: (req: ExecutorStepRequest) => Promise<{
@@ -1660,7 +1692,10 @@ test("C1-10: Red-Team R1 Security Closures (QA-2, C1-B1, C1-B5, C1-NB2, C1-NB3, 
     },
     isAvailable: async () => ({ available: true }),
     executeStep: async (req) => {
-      leasedApiKeys.push(req.apiKey);
+      const leased = req.credentialLease && req.credentialLease.leasedNames.length > 0
+        ? req.credentialLease.getBuffer(req.credentialLease.leasedNames[0]).toString("utf8")
+        : req.apiKey;
+      leasedApiKeys.push(leased);
       const out = await nextHeavyResponse(req);
       return {
         text: JSON.stringify(out.payload),
@@ -1819,7 +1854,7 @@ test("C1-10: Red-Team R1 Security Closures (QA-2, C1-B1, C1-B5, C1-NB2, C1-NB3, 
     assert.equal(evRunRes.status, 201);
     const evRunId = (evRunRes.json.run as { id: string }).id;
 
-    // Edit noteA to rev 2
+    // Edit noteA to rev 2 and report.txt AFTER evRunId captured daemon-owned baselines (`C1-H6`)
     daemon.noteStore.importMarkdownIntoNote(noteA.id, {
       spaceId: a.space.id,
       baseRevision: noteA.revision,
@@ -1827,29 +1862,30 @@ test("C1-10: Red-Team R1 Security Closures (QA-2, C1-B1, C1-B5, C1-NB2, C1-NB3, 
       actorId: "human:a",
       markdown: "Rev 2 verified note content",
     });
+    fs.writeFileSync(path.join(mountA, "report.txt"), "revenue=100\nunvaulted=sk-proj-UNVAULTEDFILEKEY1234567890ABCDEFGH\n");
     nextHeavyResponse = async () => ({
       payload: {
         summary: "Valid rev 2 note diff",
         claims: ["Rev 2"],
-        evidence: [{ kind: "note_diff", noteId: noteA.id, sourceRef: `note:${noteA.id}`, preContent: "pre-A" }],
+        evidence: [{ kind: "note_diff", noteId: noteA.id, sourceRef: `note:${noteA.id}`, preContent: "Rev 1 content" }],
       },
     });
     const nd1 = await apiJson(daemon.url, humanToken, "POST", `/api/collaborations/${evRunId}/step`, { botId: a.botA.id });
     assert.equal((nd1.json.round as { evidenceAccepted: boolean }).evidenceAccepted, true);
 
-    // Varying preContent on UNCHANGED rev 2 note MUST produce identical verifiedContentHash -> duplicate_evidence_hash!
+    // Repeating same rev 2 note diff MUST reject as duplicate_evidence_hash, while forged preContent rejects as unverifiable_ref!
     nextHeavyResponse = async () => ({
       payload: {
-        summary: "Nonce spinning with different preContent",
+        summary: "Nonce spinning with repeated valid baseline",
         claims: ["Spin"],
-        evidence: [{ kind: "note_diff", noteId: noteA.id, sourceRef: `note:${noteA.id}`, preContent: "pre-B-different", fromRevision: 0 }],
+        evidence: [{ kind: "note_diff", noteId: noteA.id, sourceRef: `note:${noteA.id}`, preContent: "Rev 1 content" }],
       },
     });
     const nd2 = await apiJson(daemon.url, humanToken, "POST", `/api/collaborations/${evRunId}/step`, { botId: a.botB.id });
     assert.equal((nd2.json.round as { evidenceAccepted: boolean }).evidenceAccepted, false);
     assert.equal((nd2.json.round as { rejectionReason: string }).rejectionReason, "duplicate_evidence_hash");
 
-    // 2. file_diff: unvaulted sk-proj-... in report.txt is scrubbed (C1-B5), accepted once, then varying preContent rejects as duplicate_evidence_hash!
+    // 2. file_diff: unvaulted sk-proj-... in report.txt is scrubbed (C1-B5), accepted once, then repeated baseline rejects as duplicate_evidence_hash!
     nextHeavyResponse = async () => ({
       payload: {
         summary: "File diff on report.txt",
@@ -1863,9 +1899,9 @@ test("C1-10: Red-Team R1 Security Closures (QA-2, C1-B1, C1-B5, C1-NB2, C1-NB3, 
 
     nextHeavyResponse = async () => ({
       payload: {
-        summary: "Varying preContent on untouched file",
+        summary: "Repeating file diff on untouched file",
         claims: ["Spin file"],
-        evidence: [{ kind: "file_diff", sourceRef: "report.txt", preContent: "revenue=50-different\n" }],
+        evidence: [{ kind: "file_diff", sourceRef: "report.txt", preContent: "revenue=90\n" }],
       },
     });
     const fd2 = await apiJson(daemon.url, humanToken, "POST", `/api/collaborations/${evRunId}/step`, { botId: a.botB.id });

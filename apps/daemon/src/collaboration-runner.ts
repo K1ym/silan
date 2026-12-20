@@ -16,6 +16,13 @@ import {
   type CollaborationSummary,
   type ExecutorEvent,
 } from "../../../packages/contracts/src/index.ts";
+import type { ObservedUsageTelemetry } from "../../../packages/ports/src/executor/index.ts";
+import { zeroBuffer, type OutputRedactor, type RuntimeCredentialLease } from "../../../packages/secrets/src/index.ts";
+import {
+  captureCollaborationBaseline,
+  loadCollaborationRunBaseline,
+  settleCollaborationStepAttemptSpend,
+} from "./collaboration-baseline.ts";
 import { verifyRoundEvidenceCandidates } from "./collaboration-evidence.ts";
 import {
   buildStaleRunBasisPayload,
@@ -23,7 +30,11 @@ import {
   validateRunBasis,
   type RunBasisSnapshot,
 } from "./runtime-basis.ts";
-import { buildTurnRedactor, resolveProviderApiKey, scrubSecretPatterns } from "./runtime-tools.ts";
+import {
+  acquireProviderCredentialLease,
+  getScannerForAuth,
+  scrubSecretPatterns,
+} from "./runtime-tools.ts";
 import type { CollaborationRunBundle } from "./store-collaborations.ts";
 import type { DaemonAuthContext, DaemonRouterDeps } from "./types.ts";
 
@@ -279,7 +290,24 @@ export async function executeCollaborationStep(params: {
     controller: abortController,
   });
 
-  let turnRedactor: ReturnType<typeof buildTurnRedactor> | null = null;
+  let stepRedactor: OutputRedactor | null = null;
+  let leasedCred: { lease: RuntimeCredentialLease; secretName: string } | null = null;
+  let attemptId: string | null = null;
+  let latestObservedUsage: ObservedUsageTelemetry | null = null;
+
+  const settleAttemptSpend = (finalUsage?: ObservedUsageTelemetry) =>
+    settleCollaborationStepAttemptSpend({
+      deps,
+      adapter,
+      attemptId,
+      runId,
+      spaceId: space.id,
+      participant,
+      fallbackSpentUsd: bundle.run.spentUsd,
+      fallbackStatus: bundle.run.status,
+      usage: finalUsage ?? latestObservedUsage,
+    });
+
   try {
     if (bundle.run.status === "planned") {
       deps.store.collaborations.transitionStatus({
@@ -290,9 +318,26 @@ export async function executeCollaborationStep(params: {
       });
     }
 
-    const apiKey = await resolveProviderApiKey(deps, participant.provider, space.id, auth);
-    turnRedactor = buildTurnRedactor(deps.getRedactorForAuth(auth), apiKey);
-    const activeRedactor = turnRedactor;
+    stepRedactor = deps.getRedactorForAuth(auth).clone();
+    const stepScanner = getScannerForAuth(deps, auth);
+    const stepLeakFirewall = deps.getLeakFirewallForAuth(auth);
+    leasedCred = await acquireProviderCredentialLease({
+      deps,
+      provider: participant.provider,
+      spaceId: space.id,
+      auth,
+      purpose: "collaboration_step",
+      signal: abortController.signal,
+    });
+    if (leasedCred) {
+      const secretCopy = Buffer.from(leasedCred.lease.getBuffer(leasedCred.secretName));
+      try {
+        stepRedactor.register("provider_api_key", secretCopy.toString("utf8"));
+      } finally {
+        zeroBuffer(secretCopy);
+      }
+    }
+    const activeRedactor = stepRedactor;
     const redact = (s: string) => scrubSecretPatterns(activeRedactor.redactText(s));
     const acceptedRounds = bundle.rounds.filter((r) => r.evidenceAccepted);
     const roleMap = new Map(bundle.participants.map((p) => [p.botId, p.roleLabel]));
@@ -324,6 +369,11 @@ export async function executeCollaborationStep(params: {
       body.promptOverride ??
       `Round ${nextRoundIndex}/${bundle.run.maxRounds} (${position}) for goal: ${bundle.run.goal}`;
 
+    const stepBaseline = captureCollaborationBaseline(deps, space, runId);
+    const runBaseline = loadCollaborationRunBaseline(deps, space, runId);
+    const attemptSeq = deps.store.collaborations.allocateAttemptSeq(runId);
+    attemptId = `${runId}_r${nextRoundIndex}_a${attemptSeq}`;
+
     const stepResult = await adapter.executeStep({
       runId,
       spaceId: space.id,
@@ -343,9 +393,26 @@ export async function executeCollaborationStep(params: {
       capCeiling: participant.capCeiling,
       mountedFolders: space.mountedFolders,
       maxCostUsd: clampedCostUsd,
-      ...(apiKey ? { apiKey } : {}),
+      redactor: activeRedactor,
+      scanner: stepScanner,
+      leakFirewall: stepLeakFirewall,
+      ...(leasedCred ? { credentialLease: leasedCred.lease } : {}),
+      onUsageObserved: (u) => {
+        latestObservedUsage = u;
+      },
       onEvent,
       signal: abortController.signal,
+    });
+
+    // Settle attempt spend deterministically BEFORE basis/CAS checks and response construction (`C1-H6`).
+    const actualCostUsd = Number(Math.max(0, stepResult.usage.costUsd).toFixed(6));
+    const settlement = settleAttemptSpend({
+      inputTokens: stepResult.usage.inputTokens,
+      outputTokens: stepResult.usage.outputTokens,
+      cacheReadTokens: stepResult.usage.cacheReadTokens,
+      cacheWriteTokens: stepResult.usage.cacheWriteTokens,
+      costUsd: actualCostUsd,
+      usageOrigin: stepResult.usageOrigin ?? "reported",
     });
 
     const postBasisCheck = validateRunBasis(deps, runBasis);
@@ -379,6 +446,8 @@ export async function executeCollaborationStep(params: {
       evidenceHints: body.evidenceHints,
       toolTranscripts: stepResult.toolTranscripts,
       redact,
+      stepBaseline,
+      runBaseline,
     });
 
     const gate = evaluateEvidenceIncrementGate({
@@ -407,11 +476,9 @@ export async function executeCollaborationStep(params: {
           ? summaryText
           : undefined;
 
-    const committedCostUsd = Math.min(clampedCostUsd, stepResult.usage.costUsd);
-    const nextSpent = Number((bundle.run.spentUsd + committedCostUsd).toFixed(6));
     let nextStatus: CollaborationRun["status"] = "running";
-    if (gate.suggestedStatus) nextStatus = gate.suggestedStatus;
-    else if (nextSpent >= bundle.run.maxCostUsd) nextStatus = "budget_exhausted";
+    if (settlement.updatedSpentUsd >= bundle.run.maxCostUsd) nextStatus = "budget_exhausted";
+    else if (gate.suggestedStatus) nextStatus = gate.suggestedStatus;
     else if (nextRoundIndex >= bundle.run.maxRounds) {
       nextStatus = acceptedRounds.length + (gate.evidenceAccepted ? 1 : 0) > 0 ? "converged" : "stalled_no_new_evidence";
     }
@@ -444,7 +511,7 @@ export async function executeCollaborationStep(params: {
       evidenceDigestSha256: gate.bundleDigest,
       evidenceAccepted: gate.evidenceAccepted,
       rejectionReason: gate.rejectionReason,
-      costUsd: committedCostUsd,
+      costUsd: actualCostUsd,
       authorityEpoch: deps.kernel.getAuthorityEpoch(),
       nextConsecutiveRejections: gate.nextConsecutiveRejections,
       nextStatus,
@@ -474,41 +541,15 @@ export async function executeCollaborationStep(params: {
       return { ok: false, status: 409, body: { error: commitRes.code, reason: commitRes.reason } };
     }
 
-    if (
-      stepResult.harness !== "model" &&
-      (committedCostUsd > 0 || stepResult.usage.inputTokens > 0 || stepResult.usage.outputTokens > 0)
-    ) {
-      const totalIn = Math.max(0, Math.round(stepResult.usage.inputTokens));
-      const cacheRead = Math.max(0, Math.round(stepResult.usage.cacheReadTokens ?? 0));
-      deps.store.recordSpend(
-        {
-          id: `spd_col_${commitRes.round.id}`,
-          taskId: `collab:${runId}`,
-          spaceId: space.id,
-          provider: participant.provider,
-          model: participant.modelId,
-          inputTokens: totalIn,
-          outputTokens: Math.max(0, Math.round(stepResult.usage.outputTokens)),
-          cacheReadTokens: cacheRead,
-          cacheWriteTokens: Math.max(0, Math.round(stepResult.usage.cacheWriteTokens ?? 0)),
-          costUsd: committedCostUsd,
-          cachedRatio: totalIn > 0 ? Math.min(1, cacheRead / totalIn) : 0,
-          turnWeight: "heavyweight",
-          recordedAtMs: deps.nowMs(),
-        },
-        deps.kernel.getAuthorityEpoch(),
-        { enforceBudget: false },
-      );
-    }
-
     const refreshed = deps.store.collaborations.getRun(runId)!;
     return {
       ok: true,
-      run: commitRes.run,
+      run: refreshed.run,
       round: commitRes.round,
       summary: buildCollaborationSummary(refreshed),
     };
   } catch (err) {
+    const settlement = settleAttemptSpend();
     const check = validateRunBasis(deps, runBasis);
     if (!check.ok) {
       if (check.compartmentShredded) {
@@ -524,6 +565,14 @@ export async function executeCollaborationStep(params: {
       });
       return { ok: false, status: 409, body: buildStaleRunBasisPayload(runBasis, check) };
     }
+    if (settlement.updatedSpentUsd >= bundle.run.maxCostUsd) {
+      deps.store.collaborations.transitionStatus({
+        runId,
+        expectedStatuses: ["planned", "running"],
+        nextStatus: "budget_exhausted",
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+      });
+    }
     const rawMsg = err instanceof Error ? err.message : "CollaborationStepFailed";
     if (rawMsg.includes("PreSendSecretBlocked")) {
       return { ok: false, status: 400, body: { error: scrubSecretPatterns(rawMsg) } };
@@ -533,10 +582,11 @@ export async function executeCollaborationStep(params: {
       /NoteBoundary|BoundaryViolation/i.test(rawMsg);
     const safeMsg = isBoundaryLeak
       ? "CollaborationStepFailed"
-      : scrubSecretPatterns(turnRedactor ? turnRedactor.redactText(rawMsg) : rawMsg);
+      : scrubSecretPatterns(stepRedactor ? stepRedactor.redactText(rawMsg) : rawMsg);
     return { ok: false, status: 500, body: { error: safeMsg } };
   } finally {
-    turnRedactor?.clear();
+    leasedCred?.lease.dispose();
+    stepRedactor?.clear();
     deps.activeCollaborationLocks.delete(runId);
     deps.activeCollaborationAborts.delete(runId);
   }
