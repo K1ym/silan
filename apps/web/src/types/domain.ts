@@ -193,6 +193,16 @@ export type TurnSaveMeta = {
   speakerName?: string;
 };
 
+export type AgentToolCallStatus = "requested" | "running" | "completed" | "failed";
+
+export type AgentToolCall = {
+  id?: string;
+  name: string;
+  arguments?: Record<string, unknown>;
+  status: AgentToolCallStatus;
+  resultPreview?: string;
+};
+
 export type ConversationTurn =
   | {
       id: string;
@@ -214,6 +224,9 @@ export type ConversationTurn =
       liveMode: "model" | "local_context_only";
       isRole: boolean;
       content: TurnContent;
+      thinking?: string;
+      toolCalls?: AgentToolCall[];
+      stopReason?: string;
       citations: TurnCitation[];
       l1Count: number;
       turnWeight?: string;
@@ -268,7 +281,7 @@ export const MAIN_BRAIN_PERSONA: Persona = {
   handle: "@silan",
   roleLabel: "个人主脑总管",
   isRole: false,
-  isolationNote: "全知主脑视角（尊重 Bot 隐私退出开关与空间隔离边界）",
+  isolationNote: "全知主脑视角（尊重协作者隐私退出开关与空间隔离边界）",
 };
 
 export const MAIN_BRAIN_BOT: BotRecord = {

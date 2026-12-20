@@ -14,6 +14,8 @@ import type {
   RuntimeTurnResponse,
 } from "@/api/silanTypes";
 import type {
+  AgentToolCall,
+  AgentToolCallStatus,
   BotRecord,
   ConversationTurn,
   NoteBlock,
@@ -23,6 +25,31 @@ import type {
   SpaceNote,
   WhiteBoxMemory,
 } from "@/types/domain";
+
+export type StreamedTurnExtras = {
+  thinking?: string;
+  toolCalls?: AgentToolCall[];
+  stopReason?: string;
+};
+
+function mapModelToolCalls(raw: readonly { id?: string; name: string; arguments?: Record<string, unknown>; args?: Record<string, unknown>; status?: string; result?: unknown; error?: string }[] | undefined): AgentToolCall[] | undefined {
+  if (!raw || raw.length === 0) return undefined;
+  return raw.map((tc) => {
+    const args = tc.arguments ?? tc.args;
+    let status: AgentToolCallStatus = "requested";
+    if (tc.status === "completed" || tc.status === "done") status = "completed";
+    else if (tc.status === "failed" || tc.status === "error" || (typeof tc.error === "string" && tc.error)) status = "failed";
+    else if (tc.status === "running") status = "running";
+    else if (tc.result !== undefined) status = "completed";
+    return {
+      id: tc.id,
+      name: tc.name,
+      arguments: args,
+      status,
+      resultPreview: typeof tc.result === "string" ? tc.result.slice(0, 240) : typeof tc.error === "string" ? tc.error.slice(0, 240) : undefined,
+    };
+  });
+}
 
 export function formatRelativeTime(ms?: number | null): string {
   if (!ms) return "刚刚";
@@ -288,13 +315,24 @@ export function mapDaemonMemory(
  */
 export function buildLiveAgentTurn(
   res: RuntimeTurnResponse | BotDirectTurnResponse,
+  extras?: StreamedTurnExtras,
 ): Extract<ConversationTurn, { role: "agent" }> {
   const isBotSpeaker = res.speaker.kind === "bot";
-  const speakerTitle = isBotSpeaker ? (res.speaker.botName ?? "Bot") : "Silan";
+  const speakerTitle = isBotSpeaker ? (res.speaker.botName ?? "协作者") : "Silan";
   const autoAttached = "autoAttachedBot" in res && res.autoAttachedBot;
   const matchedMention = "matchedMention" in res ? res.matchedMention : null;
   const citations = Array.isArray(res.memoryCitations) ? res.memoryCitations : [];
   const usage = res.modelResult?.usage;
+  const thinking = extras?.thinking?.trim()
+    ? extras.thinking
+    : res.modelResult?.thinking?.trim()
+      ? res.modelResult.thinking
+      : undefined;
+  const toolCalls =
+    extras?.toolCalls && extras.toolCalls.length > 0
+      ? extras.toolCalls
+      : mapModelToolCalls(res.modelResult?.toolCalls);
+  const stopReason = extras?.stopReason ?? res.modelResult?.stopReason;
 
   return {
     id: res.turnId,
@@ -319,6 +357,9 @@ export function buildLiveAgentTurn(
             kind: "answer",
             text: res.replyText,
           },
+    thinking,
+    toolCalls,
+    stopReason,
     citations,
     l1Count: res.l1Count ?? 0,
     turnWeight: res.turnWeight,
@@ -395,6 +436,7 @@ export function mapPersistedTurnsToConversation(
 
 export function buildQuickSummonTurn(
   res: QuickSummonResponse,
+  extras?: StreamedTurnExtras,
 ): Extract<ConversationTurn, { role: "agent" }> {
   const citations = (res.citations ?? []).map((c) => ({
     id: c.id,
@@ -422,6 +464,9 @@ export function buildQuickSummonTurn(
           kind: "answer",
           text: res.replyText ?? "",
         },
+    thinking: extras?.thinking?.trim() ? extras.thinking : undefined,
+    toolCalls: extras?.toolCalls && extras.toolCalls.length > 0 ? extras.toolCalls : undefined,
+    stopReason: extras?.stopReason,
     citations,
     l1Count: 0,
     createdAtMs: Date.now(),

@@ -3,6 +3,7 @@ import { EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLineGutter, lineNumbers } from "@codemirror/view";
 import { MergeView } from "@codemirror/merge";
 import { Check, Copy, GitDiff } from "@/ui/icons";
+import { copyText } from "@/lib/copyText";
 
 const READONLY_THEME = EditorView.theme({
   "&": { height: "100%", backgroundColor: "var(--page)", color: "var(--ink)" },
@@ -98,10 +99,14 @@ export default function LazyCodeDiffSurface({
             type="button"
             aria-label="复制文件内容"
             onClick={() => {
-              void navigator.clipboard?.writeText(content).then(() => {
-                setCopied(true);
-                onNotify?.("已复制文件内容");
-                window.setTimeout(() => setCopied(false), 1400);
+              void copyText(content).then((ok) => {
+                if (ok) {
+                  setCopied(true);
+                  onNotify?.("已复制文件内容");
+                  window.setTimeout(() => setCopied(false), 1400);
+                } else {
+                  onNotify?.("当前环境无法写入剪贴板，请手动复制");
+                }
               });
             }}
             className="inline-flex h-6 items-center gap-1 rounded-control px-2 text-micro text-ink-2 transition-colors hover:bg-hover hover:text-ink"

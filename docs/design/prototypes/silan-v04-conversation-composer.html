@@ -1,0 +1,2233 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Silan v0.4 · 流式对话与输入核心交互原型</title>
+  <style>
+    @font-face {
+      font-family: "Outfit";
+      src: local("Outfit"), local("Outfit Regular");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Outfit";
+      src: local("Outfit Medium"), local("Outfit");
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "IBM Plex Mono";
+      src: local("IBM Plex Mono"), local("IBM Plex Mono Regular");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      --font-display: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+      --page: #ffffff;
+      --canvas: #fbfbfb;
+      --surface: #ffffff;
+      --composer: #ffffff;
+      --inset: #f4f4f6;
+      --code-bg: #f8f8fa;
+      --hover: rgba(17, 17, 19, 0.04);
+      --hover-2: rgba(17, 17, 19, 0.075);
+
+      --ink: #111113;
+      --ink-2: #3d3d44;
+      --ink-3: #52525b;
+      --ink-4: #5c5c66;
+
+      --line: #e8e8ee;
+      --line-strong: #d4d4dc;
+      --line-subtle: #f1f1f5;
+
+      /* Single signature brand color: Forget-Me-Not Cobalt */
+      --accent: #2f5fa8;
+      --accent-ink: #254c88;
+      --accent-tint: rgba(47, 95, 168, 0.09);
+      --accent-line: rgba(47, 95, 168, 0.36);
+
+      /* Restrained mineral status hues */
+      --ochre: #c8963e;
+      --ochre-ink: #745002;
+      --moss: #3b6c3e;
+      --brick: #ab4235;
+
+      --scrim: rgba(14, 14, 15, 0.24);
+
+      /* PromptBar is the ONLY noticeably elevated focus surface */
+      --shadow-composer: 0 1px 3px rgba(17, 17, 19, 0.035), 0 10px 28px -12px rgba(17, 17, 19, 0.10);
+      --shadow-composer-focus: 0 0 0 3px rgba(47, 95, 168, 0.09), 0 12px 30px -12px rgba(17, 17, 19, 0.11);
+      --shadow-popover: 0 0 0 1px var(--line-strong), 0 14px 34px -8px rgba(17, 17, 19, 0.14);
+
+      --r-tag: 4px;
+      --r-control: 6px;
+      --r-row: 8px;
+      --r-code: 10px;
+      --r-composer: 18px;
+
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --dur-fast: 135ms;
+      --dur-base: 200ms;
+    }
+
+    html.dark,
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --page: #0e0e0f;
+      --canvas: #121214;
+      --surface: #18181b;
+      --composer: #17171a;
+      --inset: #1f1f24;
+      --code-bg: #141417;
+      --hover: rgba(255, 255, 255, 0.052);
+      --hover-2: rgba(255, 255, 255, 0.092);
+
+      --ink: #f4f4f5;
+      --ink-2: #c8c8d2;
+      --ink-3: #a8a8b4;
+      --ink-4: #9c9ca8;
+
+      --line: rgba(255, 255, 255, 0.09);
+      --line-strong: rgba(255, 255, 255, 0.16);
+      --line-subtle: rgba(255, 255, 255, 0.06);
+
+      --accent: #76b4fa;
+      --accent-ink: #95b9f1;
+      --accent-tint: rgba(118, 180, 250, 0.13);
+      --accent-line: rgba(118, 180, 250, 0.40);
+
+      --ochre: #e2b66d;
+      --ochre-ink: #e2b66d;
+      --moss: #72b676;
+      --brick: #e8897e;
+
+      --scrim: rgba(0, 0, 0, 0.56);
+      --shadow-composer: 0 2px 14px rgba(0, 0, 0, 0.42);
+      --shadow-composer-focus: 0 0 0 3px rgba(118, 180, 250, 0.12), 0 10px 30px rgba(0, 0, 0, 0.54);
+      --shadow-popover: 0 0 0 1px var(--line-strong), 0 16px 40px rgba(0, 0, 0, 0.58);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      overflow-x: hidden;
+      background: var(--page);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.56;
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+    }
+
+    button, input, textarea { font-family: inherit; color: inherit; }
+    button { border: 0; background: none; padding: 0; cursor: pointer; }
+    button:focus-visible, textarea:focus-visible, input:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 2px;
+    }
+    .mono, code { font-family: var(--font-mono); font-weight: 400 !important; }
+
+    /* ── Quiet Prototype Inspect Strip ── */
+    .proto-bar {
+      height: 34px;
+      background: var(--page);
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 0 12px;
+      flex-shrink: 0;
+      z-index: 45;
+      min-width: 0;
+    }
+    .proto-left, .proto-right {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .proto-left::-webkit-scrollbar, .proto-right::-webkit-scrollbar { display: none; }
+    .proto-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-4);
+      white-space: nowrap;
+      margin-right: 4px;
+      flex-shrink: 0;
+    }
+    .proto-sep {
+      width: 1px;
+      height: 12px;
+      background: var(--line);
+      margin: 0 3px;
+      flex-shrink: 0;
+    }
+    .proto-btn {
+      height: 23px;
+      padding: 0 7px;
+      border-radius: 5px;
+      font-size: 11.5px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .proto-btn:hover { color: var(--ink); background: var(--hover); }
+    .proto-btn.active { background: var(--inset); color: var(--ink); font-weight: 500; }
+
+    /* ── Fixed-Height Stage (780px, zero viewport-height units) ── */
+    .stage-root {
+      display: flex;
+      flex-direction: column;
+      height: 780px;
+      width: 100%;
+      overflow: hidden;
+    }
+    .viewport-host {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      justify-content: center;
+      align-items: stretch;
+      background: var(--page);
+      overflow: hidden;
+    }
+    .viewport-host.frame-mobile {
+      background: var(--inset);
+      padding: 12px 0;
+    }
+    .app-shell {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      background: var(--page);
+      position: relative;
+      overflow: hidden;
+    }
+    .viewport-host.frame-mobile .app-shell {
+      width: 390px;
+      max-width: 100%;
+      border-radius: 22px;
+      border: 1px solid var(--line-strong);
+      box-shadow: 0 20px 50px -16px rgba(17, 17, 19, 0.16);
+    }
+
+    /* ── Left Sidebar with Touch-Visible Delete Confirmation ── */
+    .sidebar {
+      width: 228px;
+      flex-shrink: 0;
+      background: var(--canvas);
+      border-right: 1px solid var(--line-subtle);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      z-index: 32;
+    }
+    .sidebar-head {
+      height: 46px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .brand-lockup {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand-wordmark {
+      font-family: var(--font-display);
+      font-size: 15.5px;
+      font-weight: 400;
+      color: var(--ink);
+    }
+    .sidebar-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 8px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .nav-group { display: flex; flex-direction: column; gap: 1px; }
+    .nav-section-title {
+      padding: 0 10px 5px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-4);
+    }
+    .nav-item {
+      height: 31px;
+      padding: 0 10px;
+      border-radius: var(--r-row);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--ink-2);
+      text-align: left;
+      width: 100%;
+      min-width: 0;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .nav-item:hover { background: var(--hover); color: var(--ink); }
+    .nav-item.active { background: var(--hover-2); color: var(--ink); font-weight: 500; }
+    .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .nav-item svg { color: var(--ink-3); flex-shrink: 0; }
+
+    /* Thread Row with Safe 2-Step Delete Confirmation */
+    .thread-row {
+      position: relative;
+      display: flex;
+      align-items: center;
+      border-radius: var(--r-row);
+      min-height: 32px;
+      transition: background var(--dur-fast);
+    }
+    .thread-row:hover { background: var(--hover); }
+    .thread-row.active { background: var(--hover-2); }
+    .thread-select-btn {
+      flex: 1;
+      min-width: 0;
+      height: 32px;
+      padding: 0 8px 0 10px;
+      display: flex;
+      align-items: center;
+      font-size: 13px;
+      color: var(--ink-2);
+      text-align: left;
+    }
+    .thread-row.active .thread-select-btn { color: var(--ink); font-weight: 500; }
+    .thread-del-btn {
+      width: 24px;
+      height: 24px;
+      margin-right: 4px;
+      border-radius: 5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink-4);
+      opacity: 0;
+      flex-shrink: 0;
+      transition: opacity var(--dur-fast), background var(--dur-fast), color var(--dur-fast);
+    }
+    .thread-row:hover .thread-del-btn,
+    .thread-row:focus-within .thread-del-btn,
+    .thread-del-btn:focus-visible {
+      opacity: 1;
+    }
+    .thread-del-btn:hover { background: var(--hover-2); color: var(--brick); }
+
+    .thread-confirm-row {
+      padding: 6px 8px;
+      border-radius: var(--r-row);
+      background: var(--inset);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--ink-2);
+    }
+    .thread-confirm-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .mini-act {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 5px;
+      font-size: 11.5px;
+      font-weight: 500;
+    }
+    .mini-act-danger { background: var(--brick); color: #ffffff; }
+    html.dark .mini-act-danger,
+    html[data-theme="dark"] .mini-act-danger { color: #161618; }
+    .mini-act-ghost { color: var(--ink-3); }
+    .mini-act-ghost:hover { background: var(--hover-2); color: var(--ink); }
+
+    .sidebar-foot {
+      border-top: 1px solid var(--line-subtle);
+      padding: 8px;
+      flex-shrink: 0;
+    }
+
+    /* ── Main Stage ── */
+    .main-stage {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      background: var(--page);
+      overflow: hidden;
+    }
+    .topbar {
+      height: 46px;
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+      border-bottom: 1px solid var(--line-subtle);
+      background: var(--page);
+      z-index: 15;
+    }
+    .topbar-left, .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .topbar-left { flex: 1; }
+    .topbar-right { flex-shrink: 0; }
+
+    .icon-btn {
+      height: 28px;
+      min-width: 28px;
+      padding: 0 8px;
+      border-radius: var(--r-control);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .icon-btn:hover { background: var(--hover); color: var(--ink); }
+    .icon-btn.active { background: var(--accent-tint); color: var(--accent-ink); }
+    .mobile-menu-btn { display: none; }
+
+    /* Topbar Model Switcher (clean, calm) */
+    .model-switch-anchor { position: relative; }
+    .model-switch-btn {
+      height: 28px;
+      padding: 0 9px;
+      border-radius: var(--r-control);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+      transition: background var(--dur-fast);
+    }
+    .model-switch-btn:hover { background: var(--hover); }
+    .model-switch-sub {
+      font-size: 12px;
+      font-weight: 400;
+      color: var(--ink-4);
+    }
+    .dropdown-menu {
+      position: absolute;
+      left: 0;
+      top: calc(100% + 6px);
+      width: 240px;
+      background: var(--surface);
+      border-radius: 10px;
+      box-shadow: var(--shadow-popover);
+      padding: 5px;
+      z-index: 40;
+      display: none;
+    }
+    .dropdown-menu.open { display: block; animation: fadeUp 120ms var(--ease-out); }
+    .dropdown-menu.align-right { left: auto; right: 0; }
+    .dropdown-menu.drop-up { top: auto; bottom: calc(100% + 6px); }
+    .drop-item {
+      width: 100%;
+      padding: 7px 9px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      font-size: 12.5px;
+      color: var(--ink);
+      transition: background var(--dur-fast);
+    }
+    .drop-item:hover { background: var(--hover); }
+    .drop-item.active { background: var(--accent-tint); color: var(--accent-ink); font-weight: 500; }
+    .drop-item-meta { font-size: 11.5px; color: var(--ink-3); }
+    .drop-item.active .drop-item-meta { color: var(--accent-ink); }
+    html.dark .drop-item.active .drop-item-meta,
+    html[data-theme="dark"] .drop-item.active .drop-item-meta { color: #c4dcfb; }
+
+    /* ── Workspace Body & Single-Column Reading Flow ── */
+    .workspace-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
+    .main-column {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+    }
+    .stream-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      position: relative;
+    }
+
+    /* Unified 680px outer frame / 24px padding -> 632px inner reading measure */
+    .stream-container {
+      width: 100%;
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 26px 24px 36px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* User Turn: compact quiet neutral pill (14px radius, 10px 15px, max 80%, zero shadow) */
+    .user-turn {
+      align-self: flex-end;
+      max-width: 80%;
+      padding: 10px 15px;
+      border-radius: 14px;
+      background: var(--inset);
+      color: var(--ink);
+      font-size: 14.5px;
+      line-height: 1.62;
+    }
+    .turns-mount {
+      display: flex;
+      flex-direction: column;
+    }
+    .turns-mount + .turns-mount:not(:empty) {
+      margin-top: 34px;
+    }
+    .turn-block + .turn-block { margin-top: 34px; }
+
+    /* Silan Turn: completely borderless editorial prose (15px / 26px), 20px after user */
+    .silan-turn {
+      margin-top: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      color: var(--ink);
+    }
+    .prose {
+      font-size: 15px;
+      line-height: 26px;
+      color: var(--ink);
+    }
+    .prose p { margin: 0 0 12px; }
+    .prose p:last-child { margin-bottom: 0; }
+    .prose ul { margin: 0 0 12px; padding-left: 18px; }
+    .prose li { margin: 4px 0; }
+    .prose strong { font-weight: 550; }
+
+    /* Refined 2px × 15px Vertical Cobalt-Tinted Breathing Caret (NOT clunky block) */
+    .stream-caret {
+      display: inline-block;
+      width: 2px;
+      height: 15px;
+      margin-left: 2px;
+      border-radius: 1px;
+      background: var(--accent);
+      vertical-align: -2px;
+      animation: caretBreathe 1.05s ease-in-out infinite;
+    }
+    @keyframes caretBreathe {
+      0%, 100% { opacity: 0.92; }
+      50% { opacity: 0.22; }
+    }
+
+    .waiting-line {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--ink-3);
+      min-height: 24px;
+    }
+    .waiting-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      animation: caretBreathe 1.2s ease-in-out infinite;
+    }
+
+    /* Margin-Note ThinkingState: 1px left hairline + 12px left padding (NO boxed gray card!) */
+    .thinking-margin {
+      border-left: 1px solid var(--line-strong);
+      padding-left: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .thinking-head {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--ink-3);
+      align-self: flex-start;
+      padding: 1px 0;
+    }
+    .thinking-head:hover { color: var(--ink); }
+    .thinking-body {
+      font-size: 13px;
+      line-height: 21px;
+      color: var(--ink-3);
+      white-space: pre-line;
+    }
+    .thinking-body.collapsed { display: none; }
+
+    /* Lightweight Inline-Flex ToolChips (26-28px height, 6px radius, 5px status dot) */
+    .tool-chips {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .tool-chip {
+      height: 27px;
+      padding: 0 9px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: transparent;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      white-space: nowrap;
+      transition: background var(--dur-fast), border-color var(--dur-fast);
+    }
+    .tool-chip:hover { background: var(--hover); border-color: var(--line-strong); }
+    .chip-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .chip-dot.done { background: var(--moss); }
+    .chip-dot.requested { background: var(--accent); }
+    .chip-state {
+      font-size: 11.5px;
+      color: var(--ink-4);
+    }
+
+    /* Editorial Code Block (10px radius, hairline border, 34px header, 13px/21px code) */
+    .code-block {
+      border: 1px solid var(--line);
+      border-radius: var(--r-code);
+      background: var(--code-bg);
+      overflow: hidden;
+      margin: 2px 0;
+    }
+    .code-head {
+      height: 34px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .code-lang {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-3);
+      text-transform: none; /* No forced uppercase */
+    }
+    .code-copy-btn {
+      width: 54px; /* Fixed width prevents jitter between 复制 / 已复制 */
+      height: 24px;
+      border-radius: 5px;
+      font-size: 12px;
+      color: var(--ink-3);
+      text-align: center;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .code-copy-btn:hover { background: var(--hover-2); color: var(--ink); }
+    .code-copy-btn.copied { color: var(--moss); }
+    .code-pre {
+      margin: 0;
+      padding: 12px 14px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 21px;
+      color: var(--ink);
+    }
+
+    /* Quiet TurnChrome Footer (记忆引用 2 left · hover/focus/latest 复制 / 沉淀 ▾ right) */
+    .turn-chrome {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 26px;
+      padding-top: 2px;
+      position: relative;
+    }
+    .turn-chrome-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .cite-link {
+      font-size: 12px;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 4px;
+      margin-left: -4px;
+      border-radius: 5px;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .cite-link:hover { background: var(--hover); color: var(--accent-ink); }
+
+    .turn-chrome-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      position: relative;
+      opacity: 0;
+      transition: opacity var(--dur-fast);
+    }
+    .silan-turn:hover .turn-chrome-right,
+    .silan-turn:focus-within .turn-chrome-right,
+    .silan-turn.is-latest .turn-chrome-right {
+      opacity: 1;
+    }
+    .chrome-btn {
+      height: 25px;
+      padding: 0 7px;
+      border-radius: 5px;
+      font-size: 12px;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .chrome-btn:hover { background: var(--hover); color: var(--ink); }
+
+    /* Honest Empty-Reply Notice + Retry (NO save actions!) */
+    .empty-reply-notice {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 13px;
+      border-left: 2px solid var(--line-strong);
+      background: var(--canvas);
+      font-size: 13px;
+      color: var(--ink-2);
+    }
+
+    .stopped-note {
+      font-size: 12px;
+      color: var(--ink-4);
+    }
+
+    /* ── SelectionActions Floating Bar ── */
+    .selection-bar {
+      position: absolute;
+      left: 50%;
+      top: 16px;
+      transform: translateX(-50%);
+      background: var(--surface);
+      border-radius: 9px;
+      box-shadow: var(--shadow-popover);
+      padding: 4px;
+      display: none;
+      align-items: center;
+      gap: 2px;
+      z-index: 38;
+      animation: fadeUp 120ms var(--ease-out);
+    }
+    .selection-bar.open { display: inline-flex; }
+    .sel-btn {
+      height: 27px;
+      padding: 0 9px;
+      border-radius: 6px;
+      font-size: 12px;
+      color: var(--ink-2);
+      white-space: nowrap;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .sel-btn:hover { background: var(--hover); color: var(--ink); }
+
+    /* ── Sculpted PromptBar (ONLY elevated surface on screen, NO ComposerChin box) ── */
+    .chat-dock {
+      flex-shrink: 0;
+      padding: 6px 24px 18px;
+      background: linear-gradient(to top, var(--page) 86%, transparent);
+    }
+    .chat-dock-inner {
+      max-width: 632px;
+      margin: 0 auto;
+      position: relative;
+    }
+    .composer-box {
+      background: var(--composer);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-composer);
+      box-shadow: var(--shadow-composer);
+      padding: 13px 15px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color var(--dur-base) ease, box-shadow var(--dur-base) ease;
+    }
+    .composer-box:focus-within {
+      border-color: var(--accent-line);
+      box-shadow: var(--shadow-composer-focus);
+    }
+    .composer-quote {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-left: 9px;
+      border-left: 2px solid var(--accent);
+      font-size: 12px;
+      color: var(--ink-3);
+    }
+    .composer-textarea {
+      width: 100%;
+      min-height: 40px;
+      max-height: 124px;
+      resize: none;
+      border: 0;
+      background: transparent;
+      font-size: 14.5px;
+      line-height: 1.56;
+      color: var(--ink);
+      outline: none;
+    }
+    .composer-textarea::placeholder { color: var(--ink-4); }
+    .composer-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .composer-left, .composer-right {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .composer-left { margin-left: -4px; }
+    .tool-btn {
+      height: 26px;
+      min-width: 26px;
+      padding: 0 6px;
+      border-radius: var(--r-control);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      font-size: 12px;
+      color: var(--ink-3);
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .tool-btn:hover, .tool-btn.active { background: var(--hover); color: var(--ink); }
+
+    /* Progressive-Disclosure Per-Turn Thinking Pill (26px tall, 6px radius, 0 placeholder when non-reasoning!) */
+    .thinking-pill-anchor { position: relative; }
+    .thinking-pill {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .thinking-pill:hover { background: var(--hover); color: var(--ink); }
+    .thinking-pill.custom {
+      background: var(--accent-tint);
+      color: var(--accent-ink);
+      font-weight: 500;
+    }
+    .thinking-turn-tag {
+      font-size: 11px;
+      color: var(--accent-ink);
+    }
+
+    .send-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--inset);
+      color: var(--ink-4);
+      transition: background var(--dur-fast), color var(--dur-fast);
+      flex-shrink: 0;
+      margin-left: 4px;
+    }
+    .send-btn.ready { background: var(--ink); color: var(--page); }
+    .send-btn.stopping { background: var(--ink); color: var(--page); }
+
+    /* ── On-Demand Right FolderWorkbench Drawer (CLOSED by default, Unified Single-Tier Tabs) ── */
+    .drawer-scrim {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: var(--scrim);
+      z-index: 24;
+    }
+    .folder-drawer {
+      width: 360px;
+      flex-shrink: 0;
+      background: var(--canvas);
+      border-left: 1px solid var(--line-subtle);
+      display: none;
+      flex-direction: column;
+      min-height: 0;
+      z-index: 28;
+    }
+    .folder-drawer.open { display: flex; }
+    .drawer-head {
+      height: 46px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .drawer-title { font-size: 13px; font-weight: 500; color: var(--ink); }
+    .drawer-tabs {
+      padding: 6px 12px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      gap: 4px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex-shrink: 0;
+    }
+    .drawer-tabs::-webkit-scrollbar { display: none; }
+    .drawer-tab {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: var(--r-control);
+      font-size: 12px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .drawer-tab:hover { background: var(--hover); color: var(--ink); }
+    .drawer-tab.active { background: var(--hover-2); color: var(--ink); font-weight: 500; }
+    .drawer-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px 16px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .drawer-row {
+      padding: 11px 0;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .drawer-row:last-child { border-bottom: 0; }
+    .drawer-row-title { font-size: 13px; font-weight: 500; color: var(--ink); }
+    .drawer-row-desc { font-size: 12.5px; color: var(--ink-2); line-height: 1.54; }
+    .drawer-row-meta { font-size: 11.5px; color: var(--ink-4); }
+
+    .btn {
+      height: 27px;
+      padding: 0 10px;
+      border-radius: var(--r-control);
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .btn-outline { background: var(--surface); border: 1px solid var(--line-strong); color: var(--ink); }
+    .btn-outline:hover { background: var(--hover); }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%) translateY(8px);
+      background: var(--ink);
+      color: var(--page);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 150ms ease, transform 150ms ease;
+      z-index: 95;
+      max-width: min(440px, calc(100% - 24px));
+      text-align: center;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(3px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* ── Responsive: 728px Inline & 390px Mobile + Touch Controls ── */
+    @media (hover: none), (max-width: 640px) {
+      .thread-del-btn { opacity: 1; }
+      .turn-chrome-right { opacity: 1; }
+    }
+    @media (max-width: 960px) {
+      .folder-drawer.open {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: min(352px, 90%);
+        box-shadow: -12px 0 32px rgba(17, 17, 19, 0.14);
+      }
+      .app-shell.drawer-is-open .drawer-scrim { display: block; }
+    }
+    @media (max-width: 780px) {
+      .proto-tag { display: none; }
+      .sidebar { width: 196px; }
+      .stream-container { padding: 20px 18px 28px; }
+      .chat-dock { padding: 6px 16px 14px; }
+    }
+
+    .viewport-host.frame-mobile .mobile-menu-btn,
+    .app-shell.is-mobile .mobile-menu-btn { display: inline-flex; }
+    .viewport-host.frame-mobile .thread-del-btn,
+    .app-shell.is-mobile .thread-del-btn { opacity: 1; }
+    .viewport-host.frame-mobile .turn-chrome-right,
+    .app-shell.is-mobile .turn-chrome-right { opacity: 1; }
+
+    .viewport-host.frame-mobile .sidebar,
+    .app-shell.is-mobile .sidebar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 248px;
+      z-index: 36;
+      transform: translateX(-100%);
+      transition: transform 190ms var(--ease-out);
+      box-shadow: none;
+    }
+    .viewport-host.frame-mobile .sidebar.mobile-open,
+    .app-shell.is-mobile .sidebar.mobile-open {
+      z-index: 36;
+      transform: translateX(0);
+      box-shadow: 12px 0 36px rgba(17, 17, 19, 0.18);
+    }
+    .viewport-host.frame-mobile .app-shell.mobile-scrim-on .drawer-scrim,
+    .app-shell.is-mobile.mobile-scrim-on .drawer-scrim { display: block; }
+    .viewport-host.frame-mobile .folder-drawer.open,
+    .app-shell.is-mobile .folder-drawer.open {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      border-left: 0;
+    }
+    .viewport-host.frame-mobile .stream-container,
+    .app-shell.is-mobile .stream-container { padding: 18px 14px 26px; }
+    .viewport-host.frame-mobile .chat-dock,
+    .app-shell.is-mobile .chat-dock { padding: 6px 12px 12px; }
+    .viewport-host.frame-mobile .user-turn,
+    .app-shell.is-mobile .user-turn { max-width: 88%; }
+
+    @media (max-width: 560px) {
+      .hide-on-small { display: none !important; }
+      .proto-btn { padding: 0 5px; font-size: 11px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-root">
+    <!-- Prototype Inspect Strip -->
+    <header class="proto-bar" aria-label="原型检视栏">
+      <div class="proto-left">
+        <span class="proto-tag">STREAM · v0.4</span>
+        <button type="button" class="proto-btn" id="demoStreamBtn" data-proto-act="stream">演示流式输出</button>
+        <button type="button" class="proto-btn" id="demoEmptyBtn" data-proto-act="empty-reply">空回复演示</button>
+        <button type="button" class="proto-btn" id="demoSelectionBtn" data-proto-act="selection">选区浮条</button>
+      </div>
+      <div class="proto-right">
+        <button type="button" class="proto-btn active hide-on-small" data-vp="desktop">1280</button>
+        <button type="button" class="proto-btn hide-on-small" data-vp="mobile">390</button>
+        <span class="proto-sep hide-on-small"></span>
+        <button type="button" class="proto-btn active" data-theme="light">浅色</button>
+        <button type="button" class="proto-btn" data-theme="dark">深色</button>
+      </div>
+    </header>
+
+    <div id="viewportHost" class="viewport-host">
+      <div id="appShell" class="app-shell">
+        <div id="drawerScrim" class="drawer-scrim"></div>
+
+        <!-- Left Sidebar -->
+        <aside id="sidebar" class="sidebar" aria-label="对话导航">
+          <div class="sidebar-head">
+            <div class="brand-lockup">
+              <svg width="20" height="20" viewBox="0 0 1024 1024" aria-hidden="true">
+                <defs>
+                  <clipPath id="sl-cv-sq"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+                  <linearGradient id="sl-cv-bg" x1="0.1" y1="0" x2="0.9" y2="1">
+                    <stop offset="0%" stop-color="#356BC0"/><stop offset="100%" stop-color="#244E91"/>
+                  </linearGradient>
+                </defs>
+                <g clip-path="url(#sl-cv-sq)">
+                  <rect width="1024" height="1024" fill="url(#sl-cv-bg)"/>
+                  <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+                  <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+                </g>
+              </svg>
+              <span class="brand-wordmark">Silan</span>
+            </div>
+            <button type="button" class="icon-btn" data-new-thread="1" title="新建对话" aria-label="新建对话">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
+
+          <div class="sidebar-scroll">
+            <div class="nav-group">
+              <div class="nav-section-title">空间 · 秋季读写计划</div>
+              <div id="threadList"></div>
+            </div>
+          </div>
+
+          <div class="sidebar-foot">
+            <button type="button" class="nav-item" data-toast-msg="可在设置中声明模型能力，在此按轮次切换思考深度">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+              <span class="nav-label">设置</span>
+            </button>
+          </div>
+        </aside>
+
+        <!-- Main Conversation Stage (Single-Column by Default) -->
+        <main class="main-stage">
+          <header class="topbar">
+            <div class="topbar-left">
+              <button type="button" class="icon-btn mobile-menu-btn" id="mobileMenuBtn" aria-label="展开导航">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h12"/></svg>
+              </button>
+
+              <!-- Topbar Model Switcher (switches reasoning vs non-reasoning -> controls PromptBar thinking pill!) -->
+              <div class="model-switch-anchor">
+                <button type="button" class="model-switch-btn" id="modelSwitchBtn" aria-expanded="false">
+                  <span id="modelSwitchLabel">GPT-5.4</span>
+                  <span class="model-switch-sub" id="modelSwitchMeta">支持思考</span>
+                  <span style="color:var(--ink-4);font-size:11px;">▾</span>
+                </button>
+                <div id="modelMenu" class="dropdown-menu" role="menu"></div>
+              </div>
+            </div>
+
+            <div class="topbar-right">
+              <button type="button" class="icon-btn" id="toggleDrawerBtn" title="展开右侧工作面">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/></svg>
+                <span>工作面</span>
+              </button>
+            </div>
+          </header>
+
+          <div class="workspace-body">
+            <div class="main-column">
+              <!-- SelectionActions Floating Bar (reuses exact same save/cite/memorize actions) -->
+              <div id="selectionBar" class="selection-bar" role="toolbar" aria-label="选区操作">
+                <button type="button" class="sel-btn" data-sel-act="copy">复制</button>
+                <button type="button" class="sel-btn" data-sel-act="quote">引用到输入</button>
+                <button type="button" class="sel-btn" data-sel-act="note">沉淀至笔记</button>
+                <button type="button" class="sel-btn" data-sel-act="memory">存为记忆</button>
+              </div>
+
+              <!-- Reading Stream (Committed turns & active live stream strictly isolated!) -->
+              <div class="stream-scroll" id="streamScroll">
+                <div class="stream-container" id="streamContainer">
+                  <div class="turns-mount" id="committedTurnsMount"></div>
+                  <div class="turns-mount" id="liveTurnMount"></div>
+                </div>
+              </div>
+
+              <!-- Sculpted PromptBar (ONLY elevated surface on screen) -->
+              <div class="chat-dock">
+                <div class="chat-dock-inner">
+                  <div class="composer-box">
+                    <div id="composerQuoteSlot"></div>
+                    <textarea id="composerInput" class="composer-textarea" rows="2" placeholder="继续对话，或输入 @ 引用笔记与协作者…"></textarea>
+                    <div class="composer-toolbar">
+                      <div class="composer-left">
+                        <button type="button" class="tool-btn" data-toast-msg="可添加本地文档、图片或语音备忘" aria-label="添加附件">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                        </button>
+                        <button type="button" class="tool-btn" data-toast-msg="输入 @ 引用空间笔记、文件或协作者" aria-label="引用">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M15.2 12v1.2a2.3 2.3 0 0 0 4.6 0V12a7.8 7.8 0 1 0-3.1 6.2"/></svg>
+                        </button>
+                        <button type="button" class="tool-btn" data-toast-msg="输入 / 调用已沉淀的个人流程" aria-label="流程">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M15 5L9 19"/></svg>
+                        </button>
+                        <button type="button" class="tool-btn" data-toast-msg="当前由 Silan 主记忆回应，可切换至 1v1 协作者">
+                          <span>Silan ▾</span>
+                        </button>
+                      </div>
+
+                      <div class="composer-right">
+                        <!-- Progressive-disclosure thinking pill: 0 placeholder when non-reasoning model selected -->
+                        <div id="thinkingPillMount" class="thinking-pill-anchor"></div>
+                        <button type="button" class="send-btn" id="sendOrStopBtn" aria-label="发送"></button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right FolderWorkbench Drawer (CLOSED by default, Unified Single-Tier Tabs) -->
+            <aside id="folderDrawer" class="folder-drawer" aria-label="右侧工作面">
+              <div class="drawer-head">
+                <div class="drawer-title">工作面 · 秋季读写计划</div>
+                <button type="button" class="icon-btn" id="closeDrawerBtn" aria-label="收起工作面">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+              </div>
+              <div id="drawerTabs" class="drawer-tabs" role="tablist"></div>
+              <div id="drawerBody" class="drawer-body"></div>
+            </aside>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const MODELS = [
+        { id: "gpt-5.4", name: "GPT-5.4", supportsThinking: true, levels: ["low", "medium", "high", "xhigh"] },
+        { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", supportsThinking: true, levels: ["low", "medium", "high"] },
+        { id: "gpt-4.1", name: "GPT-4.1", supportsThinking: false, levels: [] }
+      ];
+
+      const THINKING_LABELS = {
+        auto: "自动",
+        low: "轻度",
+        medium: "标准",
+        high: "深度",
+        xhigh: "极深"
+      };
+
+      const DRAWER_TABS = [
+        { id: "context", label: "语境" },
+        { id: "notes", label: "动态笔记" },
+        { id: "files", label: "文件" },
+        { id: "memory", label: "记忆" }
+      ];
+
+      const READ_SOURCES = [
+        "秋季书单候选.md",
+        "九月读书会反馈.md",
+        "场地预约记录.md",
+        "去年共读节奏复盘.md",
+        "参与者阅读偏好.md"
+      ];
+
+      const state = {
+        theme: "light",
+        vp: "desktop",
+        mobileNavOpen: false,
+        drawerOpen: false, // CLOSED by default!
+        drawerTab: "context",
+        modelId: "gpt-5.4",
+        modelMenuOpen: false,
+        thinkingDepth: "auto", // per-turn override ('auto' | 'low' | 'medium' | 'high' | 'xhigh')
+        thinkingMenuOpen: false,
+        threads: [
+          { id: "t1", title: "十月共读与写作工作坊节奏" },
+          { id: "t2", title: "三本非虚构书目交叉主题整理" },
+          { id: "t3", title: "周末线下沙龙场地与茶歇清单" }
+        ],
+        activeThreadId: "t1",
+        confirmDeleteId: null,
+        selectedQuote: "",
+        selectionText: "",
+        selectionBarOpen: false,
+        openSaveMenuTurnId: null,
+        expandedSourceGroupTurns: new Set(),
+        /* Active streaming state (real incremental text-node append, zero full-DOM wipe!) */
+        streaming: {
+          active: false,
+          timer: null,
+          turnId: null,
+          userToggledThinking: false,
+          liveEl: null,
+          userPrompt: "",
+          shouldThink: false,
+          streamedThinkText: "",
+          thinkStartedAt: 0,
+          thinkDurationLabel: "",
+          thinkExpanded: true,
+          chipLabel: "核对去年复盘记录",
+          chipStatus: "requested",
+          streamedText: ""
+        },
+        turns: [
+          {
+            id: "turn-1",
+            user: "帮我结合去年的复盘和这周的 5 份资料，定一份十月共读工作坊的节奏安排，并顺手给出一份可直接导入日历的 JSON 模板。",
+            thinking: {
+              duration: "3.4 秒",
+              text: "比对去年共读复盘中的参与率曲线：连续四周高密度讨论在第三周出现明显疲劳，改为「双周精读 + 中间一周自由写作与 1v1 答疑」更稳妥。\n同时保留 5 份来源的引用锚点，方便后续沉淀进动态笔记。",
+              expanded: false
+            },
+            sources: [...READ_SOURCES],
+            extraChips: [
+              { label: "核对日历空档", status: "done" }
+            ],
+            paragraphs: [
+              "结合去年的参与复盘与本次读取的 5 份资料，建议把十月工作坊拆成三段轻量节奏，避开第三周常见的倦怠期：",
+              "第一周集中导读与问题收集，不要求提交长评；第二周留白给各自精读与批注，仅开放 45 分钟午后交流；第三周汇总共性困惑并整理成一份可复用的动态笔记。"
+            ],
+            code: {
+              lang: "json",
+              body: `{\n  "title": "十月共读与写作工作坊",\n  "cadence": "3-week-light",\n  "sessions": [\n    { "week": 1, "date": "2026-10-10", "focus": "导读与议题收集" },\n    { "week": 2, "date": "2026-10-17", "focus": "午后自由答疑（45m）" },\n    { "week": 3, "date": "2026-10-24", "focus": "复盘与笔记沉淀" }\n  ]\n}`
+            },
+            citations: 2,
+            emptyReply: false,
+            stopped: false
+          }
+        ]
+      };
+
+      function esc(str) {
+        return String(str ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => el.classList.remove("show"), 2500);
+      }
+
+      function currentModel() {
+        return MODELS.find((m) => m.id === state.modelId) || MODELS[0];
+      }
+
+      function renderThreads() {
+        const host = document.getElementById("threadList");
+        host.innerHTML = state.threads.map((t) => {
+          if (state.confirmDeleteId === t.id) {
+            return `
+              <div class="thread-confirm-row">
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">删除此对话？</span>
+                <div class="thread-confirm-actions">
+                  <button type="button" class="mini-act mini-act-ghost" data-del-cancel="1">取消</button>
+                  <button type="button" class="mini-act mini-act-danger" data-del-confirm="${t.id}">确认</button>
+                </div>
+              </div>
+            `;
+          }
+          const active = t.id === state.activeThreadId;
+          return `
+            <div class="thread-row ${active ? "active" : ""}">
+              <button type="button" class="thread-select-btn" data-select-thread="${t.id}">
+                <span class="nav-label">${esc(t.title)}</span>
+              </button>
+              <button type="button" class="thread-del-btn" data-del-ask="${t.id}" aria-label="删除对话 ${esc(t.title)}" title="删除对话">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>
+          `;
+        }).join("");
+      }
+
+      function renderModelSwitcher() {
+        const m = currentModel();
+        document.getElementById("modelSwitchLabel").textContent = m.name;
+        document.getElementById("modelSwitchMeta").textContent = m.supportsThinking ? "支持思考" : "标准模型";
+        const menu = document.getElementById("modelMenu");
+        menu.classList.toggle("open", state.modelMenuOpen);
+        document.getElementById("modelSwitchBtn").setAttribute("aria-expanded", String(state.modelMenuOpen));
+
+        menu.innerHTML = MODELS.map((item) => `
+          <button type="button" class="drop-item ${item.id === state.modelId ? "active" : ""}" data-pick-model="${item.id}" role="menuitem">
+            <span>${esc(item.name)}</span>
+            <span class="drop-item-meta">${item.supportsThinking ? "支持思考" : "无思考档位"}</span>
+          </button>
+        `).join("");
+      }
+
+      function renderThinkingPill() {
+        const mount = document.getElementById("thinkingPillMount");
+        const m = currentModel();
+
+        // ZERO placeholder when top bar selects a non-reasoning model!
+        if (!m.supportsThinking) {
+          mount.innerHTML = "";
+          state.thinkingMenuOpen = false;
+          return;
+        }
+
+        if (state.thinkingDepth !== "auto" && !m.levels.includes(state.thinkingDepth)) {
+          state.thinkingDepth = "auto";
+        }
+        const isCustom = state.thinkingDepth !== "auto";
+        const label = THINKING_LABELS[state.thinkingDepth] || "自动";
+
+        mount.innerHTML = `
+          <button type="button" class="thinking-pill ${isCustom ? "custom" : ""}" id="thinkingPillBtn" data-toggle-thinking-menu="1" aria-expanded="${state.thinkingMenuOpen}">
+            <span>思考 · ${label}</span>
+            ${isCustom ? '<span class="thinking-turn-tag">仅本轮</span>' : ""}
+            <span style="font-size:10px;opacity:0.75;">▾</span>
+          </button>
+          <div id="thinkingMenu" class="dropdown-menu align-right drop-up ${state.thinkingMenuOpen ? "open" : ""}" style="width:176px;" role="menu">
+            <button type="button" class="drop-item ${state.thinkingDepth === "auto" ? "active" : ""}" data-pick-depth="auto" role="menuitem">
+              <span>自动</span>
+              <span class="drop-item-meta">默认</span>
+            </button>
+            ${m.levels.map((lv) => `
+              <button type="button" class="drop-item ${state.thinkingDepth === lv ? "active" : ""}" data-pick-depth="${lv}" role="menuitem">
+                <span>${THINKING_LABELS[lv]}</span>
+                <span class="drop-item-meta mono">${lv}</span>
+              </button>
+            `).join("")}
+          </div>
+        `;
+      }
+
+      function renderSendOrStopButton() {
+        const btn = document.getElementById("sendOrStopBtn");
+        if (state.streaming.active) {
+          btn.className = "send-btn stopping";
+          btn.setAttribute("aria-label", "停止生成");
+          btn.setAttribute("title", "停止生成 (Esc)");
+          btn.innerHTML = '<svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="1.8"/></svg>';
+        } else {
+          const val = (document.getElementById("composerInput")?.value || "").trim();
+          btn.className = `send-btn ${val ? "ready" : ""}`;
+          btn.setAttribute("aria-label", "发送");
+          btn.setAttribute("title", "发送");
+          btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 18V6M6.5 11.5L12 6l5.5 5.5"/></svg>';
+        }
+      }
+
+      function renderComposerQuote() {
+        const slot = document.getElementById("composerQuoteSlot");
+        if (!state.selectedQuote) {
+          slot.innerHTML = "";
+          return;
+        }
+        slot.innerHTML = `
+          <div class="composer-quote">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">引用：「${esc(state.selectedQuote)}」</span>
+            <button type="button" class="chrome-btn" data-clear-quote="1">移除</button>
+          </div>
+        `;
+      }
+
+      function renderToolChipsHtml(turn) {
+        const chips = [];
+        const sources = turn.sources || [];
+        const expanded = state.expandedSourceGroupTurns.has(turn.id);
+
+        if (sources.length > 3 && !expanded) {
+          chips.push(`
+            <button type="button" class="tool-chip" data-toggle-sources="${turn.id}">
+              <span class="chip-dot done"></span>
+              <span>已读取 ${sources.length} 份资料</span>
+              <span class="chip-state">展开</span>
+            </button>
+          `);
+        } else {
+          sources.forEach((src) => {
+            chips.push(`
+              <span class="tool-chip">
+                <span class="chip-dot done"></span>
+                <span>${esc(src)}</span>
+                <span class="chip-state">已完成</span>
+              </span>
+            `);
+          });
+          if (sources.length > 3 && expanded) {
+            chips.push(`<button type="button" class="tool-chip" data-toggle-sources="${turn.id}">收起资料</button>`);
+          }
+        }
+
+        (turn.extraChips || []).forEach((ch) => {
+          chips.push(`
+            <span class="tool-chip">
+              <span class="chip-dot ${ch.status === "done" ? "done" : "requested"}"></span>
+              <span>${esc(ch.label)}</span>
+              <span class="chip-state">${ch.status === "done" ? "已完成" : "已请求"}</span>
+            </span>
+          `);
+        });
+
+        return chips.length ? `<div class="tool-chips">${chips.join("")}</div>` : "";
+      }
+
+      function renderCommittedTurns() {
+        const container = document.getElementById("committedTurnsMount");
+        container.innerHTML = state.turns.map((turn, idx) => {
+          const isLatest = !state.streaming.active && idx === state.turns.length - 1;
+          const saveOpen = state.openSaveMenuTurnId === turn.id;
+          const hasProse = !turn.emptyReply && !turn.interruptedEmpty && Array.isArray(turn.paragraphs) && turn.paragraphs.length > 0;
+          return `
+            <div class="turn-block" data-turn-id="${turn.id}">
+              <div class="user-turn">${esc(turn.user)}</div>
+              <article class="silan-turn ${isLatest ? "is-latest" : ""}">
+                ${turn.thinking ? `
+                  <div class="thinking-margin">
+                    <button type="button" class="thinking-head" data-toggle-thinking="${turn.id}" aria-expanded="${turn.thinking.expanded}">
+                      <span>已思考 ${esc(turn.thinking.duration)}</span>
+                      <span aria-hidden="true">${turn.thinking.expanded ? "▴" : "▾"}</span>
+                    </button>
+                    <div class="thinking-body ${turn.thinking.expanded ? "" : "collapsed"}">${esc(turn.thinking.text)}</div>
+                  </div>
+                ` : ""}
+
+                ${renderToolChipsHtml(turn)}
+
+                ${turn.emptyReply ? `
+                  <div class="empty-reply-notice" role="status">
+                    <span>模型返回了空内容，未生成正文。</span>
+                    <button type="button" class="btn btn-outline" data-retry-turn="${turn.id}">重试</button>
+                  </div>
+                ` : turn.interruptedEmpty ? `
+                  <div class="empty-reply-notice" role="status" data-interrupted-empty="true">
+                    <span>已停止生成，本轮未产出正文</span>
+                    <button type="button" class="btn btn-outline" data-retry-turn="${turn.id}">重试</button>
+                  </div>
+                ` : `
+                  ${hasProse ? `
+                    <div class="prose" data-selectable-prose="${turn.id}">
+                      ${turn.paragraphs.map((p) => `<p>${esc(p)}</p>`).join("")}
+                    </div>
+                  ` : ""}
+                  ${turn.code ? `
+                    <div class="code-block">
+                      <div class="code-head">
+                        <span class="code-lang">${esc(turn.code.lang)}</span>
+                        <button type="button" class="code-copy-btn" data-copy-code="${turn.id}">复制</button>
+                      </div>
+                      <pre class="code-pre"><code>${esc(turn.code.body)}</code></pre>
+                    </div>
+                  ` : ""}
+                  ${turn.stopped ? `<div class="stopped-note">已停止生成 · 以上内容已保留</div>` : ""}
+                  <footer class="turn-chrome">
+                    <div class="turn-chrome-left">
+                      ${turn.citations ? `
+                        <button type="button" class="cite-link" data-open-cite="memory">
+                          <span>记忆引用 ${turn.citations}</span>
+                        </button>
+                      ` : ""}
+                    </div>
+                    <div class="turn-chrome-right">
+                      <button type="button" class="chrome-btn" data-copy-turn="${turn.id}">复制</button>
+                      <button type="button" class="chrome-btn" data-toggle-save-menu="${turn.id}" aria-expanded="${saveOpen}">沉淀 ▾</button>
+                      <div class="dropdown-menu align-right drop-up ${saveOpen ? "open" : ""}" style="width:152px;" role="menu">
+                        <button type="button" class="drop-item" data-save-act="note" role="menuitem">写入动态笔记</button>
+                        <button type="button" class="drop-item" data-save-act="memory" role="menuitem">存为记忆</button>
+                        <button type="button" class="drop-item" data-save-act="canvas" role="menuitem">贴成画布卡片</button>
+                      </div>
+                    </div>
+                  </footer>
+                `}
+              </article>
+            </div>
+          `;
+        }).join("");
+      }
+
+      /*
+       * Seamless Real Incremental DOM Text-Node Streaming
+       * Zero full-DOM wipe during streaming! Strictly scoped to activeTurnEl inside sibling #liveTurnMount.
+       */
+      function resetStreamingState() {
+        if (state.streaming.timer) clearInterval(state.streaming.timer);
+        state.streaming.active = false;
+        state.streaming.timer = null;
+        state.streaming.turnId = null;
+        state.streaming.userToggledThinking = false;
+        state.streaming.liveEl = null;
+        state.streaming.userPrompt = "";
+        state.streaming.shouldThink = false;
+        state.streaming.streamedThinkText = "";
+        state.streaming.thinkStartedAt = 0;
+        state.streaming.thinkDurationLabel = "";
+        state.streaming.thinkExpanded = true;
+        state.streaming.chipStatus = "requested";
+        state.streaming.streamedText = "";
+        const liveMount = document.getElementById("liveTurnMount");
+        if (liveMount) liveMount.innerHTML = "";
+      }
+
+      function stopActiveStream(userInitiated) {
+        if (!state.streaming.active) return;
+
+        const s = state.streaming;
+        const textSoFar = s.streamedText;
+        const hasProse = textSoFar.trim().length > 0;
+        const thinkSoFar = s.streamedThinkText;
+        const elapsedSec = s.thinkStartedAt
+          ? Math.max(0.1, (Date.now() - s.thinkStartedAt) / 1000).toFixed(1)
+          : "0.1";
+        const thinkDuration = s.thinkDurationLabel || `${elapsedSec} 秒`;
+
+        // Commit ONLY actual streamed thinking, actual tool status (never flip requested->done!),
+        // actual streamed prose, and ZERO fabricated citations!
+        state.turns.push({
+          id: s.turnId || `turn-${Date.now()}`,
+          user: s.userPrompt,
+          thinking: thinkSoFar
+            ? { duration: thinkDuration, text: thinkSoFar, expanded: s.thinkExpanded }
+            : null,
+          sources: [],
+          extraChips: [{ label: s.chipLabel, status: s.chipStatus }],
+          paragraphs: hasProse ? textSoFar.split("\n\n") : [],
+          code: null,
+          citations: 0,
+          emptyReply: false,
+          interruptedEmpty: !hasProse,
+          stopped: Boolean(userInitiated)
+        });
+
+        resetStreamingState();
+        renderCommittedTurns();
+        renderSendOrStopButton();
+        if (userInitiated) showToast(hasProse ? "已停止生成，已保留实际产出内容" : "已停止生成，本轮未产出正文");
+      }
+
+      function startIncrementalStream(userText, replaceTurnId) {
+        if (state.streaming.active) stopActiveStream(false);
+
+        if (replaceTurnId) {
+          state.turns = state.turns.filter((t) => t.id !== replaceTurnId);
+        }
+
+        // Snapshot per-turn thinking override at submit time, then IMMEDIATELY reset composer to 'auto'
+        const m = currentModel();
+        const turnDepth = state.thinkingDepth;
+        if (state.thinkingDepth !== "auto") {
+          state.thinkingDepth = "auto";
+          state.thinkingMenuOpen = false;
+          renderThinkingPill();
+          if (state.drawerOpen) renderDrawer();
+        }
+
+        const shouldThink = m.supportsThinking;
+        const thinkCopy = shouldThink
+          ? `本轮采用${turnDepth === "auto" ? "自动" : THINKING_LABELS[turnDepth]}深度推演：先核对参与者时间窗口与场地容量，再压缩为可直接执行的清单。`
+          : "";
+
+        const turnSeq = state.turns.length + 1;
+        const fullProse =
+          `已按你的需求整理第 ${turnSeq} 轮回应（「${userText.slice(0, 18)}${userText.length > 18 ? "…" : ""}」）：建议将第二周午后答疑严格收口在 45 分钟内，前 15 分钟聚焦提前标出的疑难段落，后 30 分钟留给自由延展。\n\n` +
+          `如果需要把这份安排同步写回「十月共读动态笔记」，直接点下方「沉淀」即可，不会改动你先前手写的书单备注。`;
+
+        const turnId = `turn-${Date.now()}-${turnSeq}`;
+        state.streaming.active = true;
+        state.streaming.turnId = turnId;
+        state.streaming.userToggledThinking = false;
+        state.streaming.userPrompt = userText;
+        state.streaming.shouldThink = shouldThink;
+        state.streaming.streamedThinkText = "";
+        state.streaming.thinkStartedAt = shouldThink ? Date.now() : 0;
+        state.streaming.thinkDurationLabel = "";
+        state.streaming.thinkExpanded = true;
+        state.streaming.chipLabel = "核对去年复盘记录";
+        state.streaming.chipStatus = "requested";
+        state.streaming.streamedText = "";
+
+        renderCommittedTurns();
+        renderSendOrStopButton();
+
+        const liveMount = document.getElementById("liveTurnMount");
+        liveMount.innerHTML = "";
+        const activeTurnEl = document.createElement("div");
+        activeTurnEl.className = "turn-block";
+        activeTurnEl.dataset.turnId = turnId;
+        activeTurnEl.dataset.liveTurn = "true";
+        state.streaming.liveEl = activeTurnEl;
+
+        activeTurnEl.innerHTML = `
+          <div class="user-turn">${esc(userText)}</div>
+          <article class="silan-turn is-latest">
+            ${shouldThink ? `
+              <div class="thinking-margin" data-live-role="thinking-margin">
+                <button type="button" class="thinking-head" data-live-role="thinking-toggle" aria-expanded="true">
+                  <span data-live-role="thinking-label">思考中…</span>
+                  <span data-live-role="thinking-arrow" aria-hidden="true">▴</span>
+                </button>
+                <div class="thinking-body" data-live-role="thinking-body"></div>
+              </div>
+            ` : ""}
+            <div class="tool-chips" data-live-role="chips">
+              <span class="tool-chip" data-live-role="chip-item">
+                <span class="chip-dot requested" data-live-role="chip-dot"></span>
+                <span>核对去年复盘记录</span>
+                <span class="chip-state" data-live-role="chip-state">已请求</span>
+              </span>
+            </div>
+            <div class="waiting-line" data-live-role="waiting-line">
+              <span class="waiting-dot"></span>
+              <span>正在衔接资料并整理回答…</span>
+            </div>
+            <div class="prose" data-live-role="prose" style="display:none;"><p data-live-role="prose-p"></p></div>
+          </article>
+        `;
+        liveMount.appendChild(activeTurnEl);
+
+        const scrollEl = document.getElementById("streamScroll");
+        scrollEl.scrollTop = scrollEl.scrollHeight;
+
+        const thinkBodyEl = activeTurnEl.querySelector('[data-live-role="thinking-body"]');
+        const thinkLabelEl = activeTurnEl.querySelector('[data-live-role="thinking-label"]');
+        const thinkArrowEl = activeTurnEl.querySelector('[data-live-role="thinking-arrow"]');
+        const thinkToggleEl = activeTurnEl.querySelector('[data-live-role="thinking-toggle"]');
+        const chipDotEl = activeTurnEl.querySelector('[data-live-role="chip-dot"]');
+        const chipStateEl = activeTurnEl.querySelector('[data-live-role="chip-state"]');
+        const waitingLineEl = activeTurnEl.querySelector('[data-live-role="waiting-line"]');
+        const proseWrap = activeTurnEl.querySelector('[data-live-role="prose"]');
+        const proseP = activeTurnEl.querySelector('[data-live-role="prose-p"]');
+
+        if (thinkToggleEl && thinkBodyEl) {
+          thinkToggleEl.addEventListener("click", () => {
+            state.streaming.userToggledThinking = true;
+            const collapsed = thinkBodyEl.classList.toggle("collapsed");
+            state.streaming.thinkExpanded = !collapsed;
+            thinkToggleEl.setAttribute("aria-expanded", String(!collapsed));
+            if (thinkArrowEl) thinkArrowEl.textContent = collapsed ? "▾" : "▴";
+          });
+        }
+
+        // Persistent text node + refined 2px × 15px vertical caret (strictly scoped to activeTurnEl!)
+        const textNode = document.createTextNode("");
+        const caret = document.createElement("span");
+        caret.className = "stream-caret";
+        caret.setAttribute("aria-hidden", "true");
+        proseP.appendChild(textNode);
+        proseP.appendChild(caret);
+
+        let thinkIdx = 0;
+        let proseIdx = 0;
+        let phase = shouldThink ? "thinking" : "waiting";
+        let waitTicks = 0;
+
+        state.streaming.timer = setInterval(() => {
+          if (phase === "thinking") {
+            const chunk = thinkCopy.slice(thinkIdx, thinkIdx + 4);
+            thinkIdx += 4;
+            state.streaming.streamedThinkText += chunk;
+            if (thinkBodyEl) thinkBodyEl.textContent = state.streaming.streamedThinkText;
+            if (thinkIdx >= thinkCopy.length) {
+              phase = "chip";
+              state.streaming.thinkDurationLabel = "2.1 秒";
+              if (thinkLabelEl) thinkLabelEl.textContent = "已思考 2.1 秒";
+            }
+            scrollEl.scrollTop = scrollEl.scrollHeight;
+            return;
+          }
+
+          if (phase === "waiting" || phase === "chip") {
+            waitTicks += 1;
+            if (waitTicks === 3) {
+              state.streaming.chipStatus = "done";
+              if (chipDotEl) chipDotEl.className = "chip-dot done";
+              if (chipStateEl) chipStateEl.textContent = "已完成";
+            }
+            if (waitTicks >= 5) {
+              // Auto-collapse ThinkingState gently on first prose delta unless user manually toggled
+              if (shouldThink && !state.streaming.userToggledThinking && thinkBodyEl) {
+                thinkBodyEl.classList.add("collapsed");
+                state.streaming.thinkExpanded = false;
+                if (thinkToggleEl) thinkToggleEl.setAttribute("aria-expanded", "false");
+                if (thinkArrowEl) thinkArrowEl.textContent = "▾";
+              }
+              if (waitingLineEl && waitingLineEl.parentNode) waitingLineEl.remove();
+              proseWrap.style.display = "block";
+              phase = "prose";
+            }
+            return;
+          }
+
+          // Incremental DOM TextNode append (zero full-DOM rebuild!)
+          const delta = fullProse.slice(proseIdx, proseIdx + 3);
+          proseIdx += 3;
+          textNode.data += delta;
+          state.streaming.streamedText = textNode.data;
+          scrollEl.scrollTop = scrollEl.scrollHeight;
+
+          if (proseIdx >= fullProse.length) {
+            const finalText = textNode.data;
+            const finalThink = state.streaming.streamedThinkText;
+            const finalThinkExpanded = state.streaming.thinkExpanded;
+            const finalThinkDur = state.streaming.thinkDurationLabel || "2.1 秒";
+            const finalChipStatus = state.streaming.chipStatus;
+            const finalChipLabel = state.streaming.chipLabel;
+
+            state.turns.push({
+              id: turnId,
+              user: userText,
+              thinking: shouldThink && finalThink
+                ? { duration: finalThinkDur, text: finalThink, expanded: finalThinkExpanded }
+                : null,
+              sources: [],
+              extraChips: [{ label: finalChipLabel, status: finalChipStatus }],
+              paragraphs: finalText.split("\n\n"),
+              code: null,
+              citations: 1,
+              emptyReply: false,
+              interruptedEmpty: false,
+              stopped: false
+            });
+
+            resetStreamingState();
+            renderCommittedTurns();
+            renderSendOrStopButton();
+            scrollEl.scrollTop = scrollEl.scrollHeight;
+          }
+        }, 48);
+      }
+
+      function appendEmptyReplyDemo() {
+        if (state.streaming.active) stopActiveStream(false);
+        state.turns.push({
+          id: `turn-empty-${Date.now()}`,
+          user: "帮我把第三周的复盘提纲压成三句话。",
+          thinking: null,
+          sources: [],
+          extraChips: [],
+          paragraphs: [],
+          code: null,
+          citations: 0,
+          emptyReply: true,
+          stopped: false
+        });
+        renderCommittedTurns();
+        const sc = document.getElementById("streamScroll");
+        sc.scrollTop = sc.scrollHeight;
+      }
+
+      function renderDrawer() {
+        const drawer = document.getElementById("folderDrawer");
+        const shell = document.getElementById("appShell");
+        const btn = document.getElementById("toggleDrawerBtn");
+        drawer.classList.toggle("open", state.drawerOpen);
+        shell.classList.toggle("drawer-is-open", state.drawerOpen);
+        btn.classList.toggle("active", state.drawerOpen);
+
+        if (!state.drawerOpen) return;
+
+        // Unified single-tier FolderWorkbench tab strip
+        document.getElementById("drawerTabs").innerHTML = DRAWER_TABS.map((t) => `
+          <button type="button" class="drawer-tab ${state.drawerTab === t.id ? "active" : ""}" data-drawer-tab="${t.id}" role="tab" aria-selected="${state.drawerTab === t.id}">${t.label}</button>
+        `).join("");
+
+        const body = document.getElementById("drawerBody");
+        if (state.drawerTab === "context") {
+          body.innerHTML = `
+            <div class="drawer-row">
+              <div class="drawer-row-title">当前对话语境</div>
+              <div class="drawer-row-desc">已挂载 5 份空间资料与 2 条长期记忆，未接入外部邮箱。</div>
+              <div class="drawer-row-meta mono">约 4,820 tokens · 单一真源</div>
+            </div>
+            <div class="drawer-row">
+              <div class="drawer-row-title">模型能力</div>
+              <div class="drawer-row-desc">${esc(currentModel().name)} · ${currentModel().supportsThinking ? `支持思考（本轮：${THINKING_LABELS[state.thinkingDepth]}）` : "标准模型（不提供思考档位）"}</div>
+            </div>
+          `;
+        } else if (state.drawerTab === "notes") {
+          body.innerHTML = `
+            <div class="drawer-row">
+              <div class="drawer-row-title">十月共读动态笔记</div>
+              <div class="drawer-row-desc">记录书单投票结果、三周节奏表与每周答疑议题。</div>
+              <div class="drawer-row-meta">更新于 18 分钟前</div>
+            </div>
+            <div class="drawer-row">
+              <div class="drawer-row-title">去年共读节奏复盘</div>
+              <div class="drawer-row-desc">总结连续四周高强度作业导致的第三周流失现象。</div>
+              <div class="drawer-row-meta">更新于 去年 11 月</div>
+            </div>
+          `;
+        } else if (state.drawerTab === "files") {
+          body.innerHTML = READ_SOURCES.map((f) => `
+            <div class="drawer-row">
+              <div class="drawer-row-title mono">${esc(f)}</div>
+              <div class="drawer-row-meta">当前空间只读挂载</div>
+            </div>
+          `).join("");
+        } else {
+          body.innerHTML = `
+            <div class="drawer-row">
+              <div class="drawer-row-title">工作坊时长偏好</div>
+              <div class="drawer-row-desc">线下与线上答疑均以 45 分钟为上限，保留充足自由思考留白。</div>
+              <div class="drawer-row-meta">本轮引用 #1 · 来自去年复盘</div>
+            </div>
+            <div class="drawer-row">
+              <div class="drawer-row-title">导出格式习惯</div>
+              <div class="drawer-row-desc">日程类计划优先提供精简 JSON 便于一键导入日历。</div>
+              <div class="drawer-row-meta">本轮引用 #2 · 个人长期记忆</div>
+            </div>
+          `;
+        }
+      }
+
+      function setSelectionBar(open, sampleText) {
+        state.selectionBarOpen = open;
+        if (sampleText) state.selectionText = sampleText;
+        document.getElementById("selectionBar").classList.toggle("open", open);
+      }
+
+      function setTheme(theme) {
+        state.theme = theme;
+        document.documentElement.setAttribute("data-theme", theme);
+        document.documentElement.classList.toggle("dark", theme === "dark");
+        document.querySelectorAll(".proto-btn[data-theme]").forEach((btn) => {
+          btn.classList.toggle("active", btn.getAttribute("data-theme") === theme);
+        });
+      }
+
+      function setViewport(vp) {
+        state.vp = vp;
+        document.getElementById("viewportHost").classList.toggle("frame-mobile", vp === "mobile");
+        document.querySelectorAll("[data-vp]").forEach((btn) => {
+          btn.classList.toggle("active", btn.getAttribute("data-vp") === vp);
+        });
+        syncResponsive();
+      }
+
+      function syncResponsive() {
+        const isNarrow = window.innerWidth <= 560 || state.vp === "mobile";
+        const shell = document.getElementById("appShell");
+        shell.classList.toggle("is-mobile", isNarrow);
+        if (!isNarrow) {
+          state.mobileNavOpen = false;
+          document.getElementById("sidebar").classList.remove("mobile-open");
+          shell.classList.remove("mobile-scrim-on");
+        }
+      }
+
+      function setMobileNav(open) {
+        state.mobileNavOpen = open;
+        document.getElementById("sidebar").classList.toggle("mobile-open", open);
+        document.getElementById("appShell").classList.toggle("mobile-scrim-on", open);
+      }
+
+      function handleSendOrStop() {
+        if (state.streaming.active) {
+          stopActiveStream(true);
+          return;
+        }
+        const input = document.getElementById("composerInput");
+        const val = (input.value || "").trim();
+        if (!val) return;
+        input.value = "";
+        state.selectedQuote = "";
+        renderComposerQuote();
+        renderSendOrStopButton();
+        startIncrementalStream(val, null);
+      }
+
+      document.addEventListener("click", (e) => {
+        if (e.target.id === "drawerScrim") {
+          setMobileNav(false);
+          state.drawerOpen = false;
+          renderDrawer();
+          return;
+        }
+
+        const btn = e.target.closest("button");
+        if (!btn) {
+          if (state.modelMenuOpen && !e.target.closest(".model-switch-anchor")) {
+            state.modelMenuOpen = false;
+            renderModelSwitcher();
+          }
+          if (state.thinkingMenuOpen && !e.target.closest(".thinking-pill-anchor")) {
+            state.thinkingMenuOpen = false;
+            renderThinkingPill();
+          }
+          if (state.openSaveMenuTurnId && !e.target.closest(".turn-chrome-right")) {
+            state.openSaveMenuTurnId = null;
+            renderCommittedTurns();
+          }
+          return;
+        }
+
+        if (btn.hasAttribute("data-theme")) { setTheme(btn.getAttribute("data-theme")); return; }
+        if (btn.hasAttribute("data-vp")) { setViewport(btn.getAttribute("data-vp")); return; }
+
+        if (btn.id === "mobileMenuBtn") {
+          const next = !state.mobileNavOpen;
+          if (next && state.drawerOpen) { state.drawerOpen = false; renderDrawer(); }
+          setMobileNav(next);
+          return;
+        }
+        if (btn.id === "toggleDrawerBtn") {
+          state.drawerOpen = !state.drawerOpen;
+          if (state.drawerOpen) setMobileNav(false);
+          renderDrawer();
+          return;
+        }
+        if (btn.id === "closeDrawerBtn") { state.drawerOpen = false; renderDrawer(); return; }
+        if (btn.id === "sendOrStopBtn") { handleSendOrStop(); return; }
+
+        if (btn.id === "modelSwitchBtn") {
+          state.modelMenuOpen = !state.modelMenuOpen;
+          state.thinkingMenuOpen = false;
+          renderModelSwitcher();
+          renderThinkingPill();
+          return;
+        }
+        if (btn.hasAttribute("data-pick-model")) {
+          state.modelId = btn.getAttribute("data-pick-model");
+          state.modelMenuOpen = false;
+          renderModelSwitcher();
+          renderThinkingPill();
+          if (state.drawerOpen) renderDrawer();
+          const m = currentModel();
+          showToast(m.supportsThinking ? `已切换至 ${m.name}（可按轮次调节思考深度）` : `已切换至 ${m.name}（非推理模型，输入栏不占空位）`);
+          return;
+        }
+
+        if (btn.hasAttribute("data-toggle-thinking-menu")) {
+          state.thinkingMenuOpen = !state.thinkingMenuOpen;
+          state.modelMenuOpen = false;
+          renderThinkingPill();
+          renderModelSwitcher();
+          return;
+        }
+        if (btn.hasAttribute("data-pick-depth")) {
+          state.thinkingDepth = btn.getAttribute("data-pick-depth");
+          state.thinkingMenuOpen = false;
+          renderThinkingPill();
+          if (state.drawerOpen) renderDrawer();
+          showToast(state.thinkingDepth === "auto" ? "已恢复自动思考深度" : `本轮思考深度：${THINKING_LABELS[state.thinkingDepth]}（仅影响本轮）`);
+          return;
+        }
+
+        // Prototype quick demo triggers
+        const pa = btn.getAttribute("data-proto-act");
+        if (pa === "stream") {
+          startIncrementalStream("把第二周午后交流的 45 分钟细化一下，方便我发给大家。", null);
+          return;
+        }
+        if (pa === "empty-reply") {
+          appendEmptyReplyDemo();
+          return;
+        }
+        if (pa === "selection") {
+          setSelectionBar(!state.selectionBarOpen, "第二周留白给各自精读与批注，仅开放 45 分钟午后交流");
+          return;
+        }
+
+        // Sidebar thread selection & 2-step delete confirmation
+        if (btn.hasAttribute("data-select-thread")) {
+          state.activeThreadId = btn.getAttribute("data-select-thread");
+          state.confirmDeleteId = null;
+          setMobileNav(false);
+          renderThreads();
+          return;
+        }
+        if (btn.hasAttribute("data-del-ask")) {
+          state.confirmDeleteId = btn.getAttribute("data-del-ask");
+          renderThreads();
+          return;
+        }
+        if (btn.hasAttribute("data-del-cancel")) {
+          state.confirmDeleteId = null;
+          renderThreads();
+          return;
+        }
+        if (btn.hasAttribute("data-del-confirm")) {
+          const id = btn.getAttribute("data-del-confirm");
+          state.threads = state.threads.filter((t) => t.id !== id);
+          state.confirmDeleteId = null;
+          if (state.activeThreadId === id && state.threads[0]) state.activeThreadId = state.threads[0].id;
+          renderThreads();
+          showToast("已删除该对话");
+          return;
+        }
+        if (btn.hasAttribute("data-new-thread")) {
+          const nid = `t-${Date.now()}`;
+          state.threads.unshift({ id: nid, title: "新的读写对话" });
+          state.activeThreadId = nid;
+          renderThreads();
+          showToast("已新建对话");
+          return;
+        }
+
+        // Turn interactions
+        if (btn.hasAttribute("data-toggle-thinking")) {
+          const id = btn.getAttribute("data-toggle-thinking");
+          const turn = state.turns.find((t) => t.id === id);
+          if (turn?.thinking) {
+            turn.thinking.expanded = !turn.thinking.expanded;
+            renderCommittedTurns();
+          }
+          return;
+        }
+        if (btn.hasAttribute("data-toggle-sources")) {
+          const id = btn.getAttribute("data-toggle-sources");
+          if (state.expandedSourceGroupTurns.has(id)) state.expandedSourceGroupTurns.delete(id);
+          else state.expandedSourceGroupTurns.add(id);
+          renderCommittedTurns();
+          return;
+        }
+        if (btn.hasAttribute("data-copy-code")) {
+          btn.textContent = "已复制";
+          btn.classList.add("copied");
+          setTimeout(() => { btn.textContent = "复制"; btn.classList.remove("copied"); }, 1400);
+          return;
+        }
+        if (btn.hasAttribute("data-copy-turn")) {
+          showToast("已复制本轮回复");
+          return;
+        }
+        if (btn.hasAttribute("data-toggle-save-menu")) {
+          const id = btn.getAttribute("data-toggle-save-menu");
+          state.openSaveMenuTurnId = state.openSaveMenuTurnId === id ? null : id;
+          renderCommittedTurns();
+          return;
+        }
+        if (btn.hasAttribute("data-save-act")) {
+          const act = btn.getAttribute("data-save-act");
+          state.openSaveMenuTurnId = null;
+          renderCommittedTurns();
+          const map = { note: "已写入「十月共读动态笔记」", memory: "已存为当前空间长期记忆", canvas: "已贴成无边画布卡片" };
+          showToast(map[act] || "已沉淀");
+          return;
+        }
+        if (btn.hasAttribute("data-retry-turn")) {
+          const id = btn.getAttribute("data-retry-turn");
+          const turn = state.turns.find((t) => t.id === id);
+          startIncrementalStream(turn?.user || "帮我把第三周的复盘提纲压成三句话。", id);
+          return;
+        }
+        if (btn.hasAttribute("data-open-cite")) {
+          state.drawerTab = btn.getAttribute("data-open-cite");
+          state.drawerOpen = true;
+          renderDrawer();
+          return;
+        }
+        if (btn.hasAttribute("data-drawer-tab")) {
+          state.drawerTab = btn.getAttribute("data-drawer-tab");
+          renderDrawer();
+          return;
+        }
+
+        // SelectionActions floating bar
+        if (btn.hasAttribute("data-sel-act")) {
+          const act = btn.getAttribute("data-sel-act");
+          const snippet = state.selectionText || "第二周留白给各自精读与批注，仅开放 45 分钟午后交流";
+          setSelectionBar(false);
+          if (act === "copy") showToast("已复制选中内容");
+          else if (act === "quote") { state.selectedQuote = snippet; renderComposerQuote(); document.getElementById("composerInput")?.focus(); }
+          else if (act === "note") showToast("已沉淀选区至「十月共读动态笔记」");
+          else if (act === "memory") showToast("已将选区存为当前空间记忆");
+          return;
+        }
+        if (btn.hasAttribute("data-clear-quote")) {
+          state.selectedQuote = "";
+          renderComposerQuote();
+          return;
+        }
+        if (btn.hasAttribute("data-toast-msg")) {
+          showToast(btn.getAttribute("data-toast-msg"));
+        }
+      });
+
+      // Real text selection inside Silan prose surfaces SelectionActions
+      document.addEventListener("mouseup", () => {
+        const sel = window.getSelection();
+        const text = sel ? sel.toString().trim() : "";
+        if (text.length >= 4 && sel.anchorNode?.parentElement?.closest("[data-selectable-prose]")) {
+          setSelectionBar(true, text.slice(0, 64));
+        }
+      });
+
+      document.getElementById("composerInput").addEventListener("input", renderSendOrStopButton);
+      document.getElementById("composerInput").addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          handleSendOrStop();
+        }
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          if (state.streaming.active) stopActiveStream(true);
+          else if (state.selectionBarOpen) setSelectionBar(false);
+          else if (state.modelMenuOpen || state.thinkingMenuOpen) {
+            state.modelMenuOpen = false;
+            state.thinkingMenuOpen = false;
+            renderModelSwitcher();
+            renderThinkingPill();
+          }
+        }
+      });
+
+      window.addEventListener("resize", syncResponsive);
+      syncResponsive();
+      renderThreads();
+      renderModelSwitcher();
+      renderThinkingPill();
+      renderCommittedTurns();
+      renderSendOrStopButton();
+      renderDrawer();
+    })();
+  </script>
+</body>
+</html>

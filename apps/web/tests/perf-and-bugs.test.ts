@@ -1246,7 +1246,8 @@ test("Phase2A R2 Fixes (FE2A-R2-B1, FE2A-B4, FE2A-R2-NB1/NB2): mergeWorkspaceEff
   }) as unknown as Parameters<typeof mergeWorkspaceEffects>[0] extends readonly (infer T)[] | undefined ? T : never;
 
   const pendingA = mkEff("eff-a", "Proposed");
-  const doneB = mkEff("eff-b", "Authorized");
+  const authPending = mkEff("eff-auth", "Authorized");
+  const doneB = mkEff("eff-b", "Confirmed");
   const newPendingC = mkEff("eff-c", "Prepared");
 
   // 1. Cold boot (no effectsQuery yet) returns bootstrap pending items
@@ -1255,13 +1256,13 @@ test("Phase2A R2 Fixes (FE2A-R2-B1, FE2A-B4, FE2A-R2-NB1/NB2): mergeWorkspaceEff
     ["eff-a"],
   );
 
-  // 2. Warm -> Workbench closed: user resolves eff-a so bootstrap approvals becomes empty while effectsQuery stays stale
-  const afterResolve = mergeWorkspaceEffects([pendingA, doneB], [], {
+  // 2. Warm -> Workbench closed: user resolves eff-a & eff-auth so bootstrap approvals becomes empty while effectsQuery stays stale
+  const afterResolve = mergeWorkspaceEffects([pendingA, authPending, doneB], [], {
     fullUpdatedAt: 1000,
     bootstrapUpdatedAt: 2000,
     effectsEnabled: false,
   });
-  assert.deepEqual(afterResolve.map((e) => `${e.effectId}:${e.state}`), ["eff-b:Authorized"]);
+  assert.deepEqual(afterResolve.map((e) => `${e.effectId}:${e.state}`), ["eff-b:Confirmed"]);
 
   // 3. Warm -> Workbench closed: new WS effect.prepared arrives in bootstrap (even on same-ms timestamp)
   const afterNewArrival = mergeWorkspaceEffects([doneB], [newPendingC], {
@@ -1269,7 +1270,7 @@ test("Phase2A R2 Fixes (FE2A-R2-B1, FE2A-B4, FE2A-R2-NB1/NB2): mergeWorkspaceEff
     bootstrapUpdatedAt: 2000,
     effectsEnabled: false,
   });
-  assert.deepEqual(afterNewArrival.map((e) => `${e.effectId}:${e.state}`), ["eff-b:Authorized", "eff-c:Prepared"]);
+  assert.deepEqual(afterNewArrival.map((e) => `${e.effectId}:${e.state}`), ["eff-b:Confirmed", "eff-c:Prepared"]);
 
   // 4. Active effectsQuery strictly newer than bootstrap wins cleanly
   const activeFull = mergeWorkspaceEffects([pendingA, doneB], [], {
@@ -1277,7 +1278,7 @@ test("Phase2A R2 Fixes (FE2A-R2-B1, FE2A-B4, FE2A-R2-NB1/NB2): mergeWorkspaceEff
     bootstrapUpdatedAt: 2000,
     effectsEnabled: true,
   });
-  assert.deepEqual(activeFull.map((e) => `${e.effectId}:${e.state}`), ["eff-a:Proposed", "eff-b:Authorized"]);
+  assert.deepEqual(activeFull.map((e) => `${e.effectId}:${e.state}`), ["eff-a:Proposed", "eff-b:Confirmed"]);
 
   // 5. FE2A-B4 & FE2A-R2-NB2: deterministic multi-token matcher + shouldFilter={false} + matchedQuery gate
   assert.equal(matchesPaletteQuery("", ["Generic Title"]), true);

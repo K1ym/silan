@@ -1,14 +1,15 @@
-import type { ReactNode, RefObject } from "react";
+import { useCallback, useMemo, useState, type RefObject } from "react";
 import { ConversationStream } from "@/components/ConversationStream";
 import { HeroStage } from "@/components/HeroStage";
 import { PromptBar } from "@/components/PromptBar";
-import { TuckedTray } from "@/components/TuckedTray";
+import { pickVisibleTrayEffect, TuckedTray } from "@/components/TuckedTray";
 import { BotStudioWorkspace } from "@/features/bots/BotStudioWorkspace";
 import { KnowledgeWorkspace, type KnowledgeJump } from "@/features/knowledge/KnowledgeWorkspace";
 import { NowWorkspace } from "@/features/now/NowWorkspace";
 import type { FolderWorkbenchTab } from "@/features/space/SpaceHomeView";
 import { SpaceWorkspace } from "@/features/space/SpaceWorkspace";
 import type { useSilanStore } from "@/hooks/useSilanStore";
+import type { DaemonSpaceBot } from "@/api/silanTypes";
 import {
   MAIN_BRAIN_PERSONA,
   type ActiveAppView,
@@ -17,17 +18,24 @@ import {
   type ConversationTurn,
   type Persona,
   type SessionThreadSummary,
+  type SpaceCommitment,
   type SpaceItem,
+  type SpaceNote,
   type TurnSaveMeta,
   type WorkbenchTarget,
 } from "@/types/domain";
 import type { SilanMotionState } from "@/ui/SilanLogo";
+
+const EMPTY_NOTES: SpaceNote[] = [];
+const EMPTY_COMMITS: SpaceCommitment[] = [];
+const EMPTY_SPACE_BOTS: DaemonSpaceBot[] = [];
 
 export function WorkspaceStage({
   store,
   activeView,
   isFreshHome,
   sessionKey,
+  spaceResetNonce = 0,
   persona,
   activeSpaceId,
   effectiveSpaceId,
@@ -36,13 +44,9 @@ export function WorkspaceStage({
   activeThreadId = null,
   sessionThreads,
   inFlight,
+  loadingThread = false,
   isBusy,
   flowerState,
-  isDesktop,
-  topbarEl,
-  workbenchOpen,
-  folderTab,
-  workbenchTarget,
   knowledgeJump,
   rulingJump,
   commitJump,
@@ -60,6 +64,7 @@ export function WorkspaceStage({
   onSetWorkbenchOpen,
   onSelectFolderTab,
   onSelectWorkbenchTarget,
+  onHighlightRuling,
   onOpenAllSpaces,
   onOpenWorkbenchNote,
   onOpenWorkbenchFiles,
@@ -79,6 +84,7 @@ export function WorkspaceStage({
   activeView: ActiveAppView;
   isFreshHome: boolean;
   sessionKey: number;
+  spaceResetNonce?: number;
   persona: Persona;
   activeSpaceId: string | null;
   effectiveSpaceId: string | null;
@@ -87,13 +93,9 @@ export function WorkspaceStage({
   activeThreadId?: string | null;
   sessionThreads: SessionThreadSummary[];
   inFlight: { prompt: string; speaker: Persona; spaceId: string | null; startedAtMs: number } | null;
+  loadingThread?: boolean;
   isBusy: boolean;
   flowerState: SilanMotionState;
-  isDesktop: boolean;
-  topbarEl?: ReactNode;
-  workbenchOpen: boolean;
-  folderTab: FolderWorkbenchTab;
-  workbenchTarget: WorkbenchTarget;
   knowledgeJump: KnowledgeJump;
   rulingJump: { id: string; nonce: number } | null;
   commitJump: { id: string; nonce: number } | null;
@@ -111,6 +113,7 @@ export function WorkspaceStage({
   onSetWorkbenchOpen: (open: boolean) => void;
   onSelectFolderTab: (tab: FolderWorkbenchTab) => void;
   onSelectWorkbenchTarget: (target: WorkbenchTarget) => void;
+  onHighlightRuling?: (rulingId: string | null) => void;
   onOpenAllSpaces: () => void;
   onOpenWorkbenchNote: (spaceId: string, noteId?: string) => void;
   onOpenWorkbenchFiles: (spaceId: string) => void;
@@ -130,6 +133,37 @@ export function WorkspaceStage({
   onOpenSettings: () => void;
   onNotify: (msg: string) => void;
 }) {
+  const handleSubmitPrompt = useCallback(
+    ({ text, chips }: { text: string; chips: AttachedChip[] }) => onSendPrompt(text, chips, { restoreFocus: true }),
+    [onSendPrompt],
+  );
+  const handleResetPersona = useCallback(() => onSelectPersona(MAIN_BRAIN_PERSONA), [onSelectPersona]);
+  const handleOpenHeroDocs = useCallback(() => {
+    if (activeSpaceId) onOpenWorkbenchNote(activeSpaceId);
+    else onOpenWorkbenchDefault();
+  }, [activeSpaceId, onOpenWorkbenchDefault, onOpenWorkbenchNote]);
+  const handleOpenHeroFiles = useCallback(() => {
+    if (activeSpaceId) onOpenWorkbenchFiles(activeSpaceId);
+  }, [activeSpaceId, onOpenWorkbenchFiles]);
+  const handleOpenDockedDocs = useCallback(() => {
+    if (effectiveSpaceId) onOpenWorkbenchNote(effectiveSpaceId);
+    else onOpenWorkbenchDefault();
+  }, [effectiveSpaceId, onOpenWorkbenchDefault, onOpenWorkbenchNote]);
+
+  const spaceCommits = useMemo(
+    () => (activeSpace ? store.commitments.filter((c) => c.spaceId === activeSpace.id) : EMPTY_COMMITS),
+    [activeSpace, store.commitments],
+  );
+  const activeNotes = effectiveSpaceId ? (store.notesBySpace[effectiveSpaceId] ?? EMPTY_NOTES) : EMPTY_NOTES;
+  const [snoozedEffectIds, setSnoozedEffectIds] = useState<Set<string>>(() => new Set());
+  const handleSnoozeEffect = useCallback((effectId: string) => {
+    setSnoozedEffectIds((cur) => new Set(cur).add(effectId));
+  }, []);
+  const pendingEffect = useMemo(
+    () => pickVisibleTrayEffect(store.effects, effectiveSpaceId, snoozedEffectIds),
+    [store.effects, effectiveSpaceId, snoozedEffectIds],
+  );
+
   if (activeView === "now") {
     return (
       <NowWorkspace
@@ -162,7 +196,7 @@ export function WorkspaceStage({
         onDeleteMemory={store.deleteMemoryEntry}
         onResolveConflict={store.resolveConflict}
         onOpenSpace={onOpenSpaceStudio}
-        onOpenWorkbenchNote={(spId, noteId) => onOpenWorkbenchNote(spId, noteId)}
+        onOpenWorkbenchNote={onOpenWorkbenchNote}
         onAskCompare={onLaunchCompare}
         onEnsureSpaceLoaded={store.ensureSpaceLoaded}
         onNotify={onNotify}
@@ -186,38 +220,28 @@ export function WorkspaceStage({
   }
 
   if (activeView === "space" && activeSpace) {
-    const spaceCommits = store.commitments.filter((c) => c.spaceId === activeSpace.id);
     return (
       <SpaceWorkspace
         space={activeSpace}
         spaces={store.activeSpaces}
-        notes={store.notesBySpace[activeSpace.id] ?? []}
-        deliberations={store.delibsBySpace[activeSpace.id] ?? []}
+        notes={store.notesBySpace[activeSpace.id] ?? EMPTY_NOTES}
         commitments={spaceCommits}
-        spaceBots={store.spaceBotsBySpace[activeSpace.id] ?? []}
-        workstreams={store.workstreamsBySpace[activeSpace.id] ?? []}
+        spaceBots={store.spaceBotsBySpace[activeSpace.id] ?? EMPTY_SPACE_BOTS}
         bots={store.bots}
         threads={sessionThreads}
         turns={turns}
         activeThreadId={activeThreadId}
         inFlight={inFlight}
+        loadingThread={loadingThread}
         isBusy={isBusy}
         persona={persona}
         sessionKey={sessionKey}
+        spaceResetNonce={spaceResetNonce}
         focusTrigger={focusTrigger}
         dismissOverlaySignal={dismissOverlaySignal}
         draftRestore={draftRestore}
         streamScrollRef={streamScrollRef}
-        isDesktop={isDesktop}
-        topbarEl={topbarEl}
-        workbenchOpen={workbenchOpen}
-        workbenchTab={folderTab}
-        workbenchTarget={workbenchTarget}
         effects={store.effects}
-        memories={store.memories}
-        spendSummary={store.spendSummary}
-        providerOverview={store.providerOverview}
-        sectionErrors={store.sectionErrors}
         rulingJump={rulingJump}
         onClearDraftRestore={onClearDraftRestore}
         onSelectPersona={onSelectPersona}
@@ -227,13 +251,12 @@ export function WorkspaceStage({
         onSetWorkbenchOpen={onSetWorkbenchOpen}
         onSelectWorkbenchTab={onSelectFolderTab}
         onSelectWorkbenchTarget={onSelectWorkbenchTarget}
+        onHighlightRuling={onHighlightRuling}
         onCreateNote={store.createSpaceNote}
         onUpdateNoteBlocks={store.updateNoteBlocks}
         onDeleteNote={store.deleteSpaceNote}
-        onUpdateMountedFolders={store.updateSpaceMountedFolders}
-        onToggleCommitment={store.toggleCommitmentDone}
         onDecideEffect={store.decideEffect}
-        onSubmitPrompt={({ text, chips }) => onSendPrompt(text, chips, { restoreFocus: true })}
+        onSubmitPrompt={handleSubmitPrompt}
         onSaveTurnToNote={onSaveTurnToNote}
         onRecordRuling={onRecordRuling}
         onRecordMemory={onRecordMemory}
@@ -242,14 +265,6 @@ export function WorkspaceStage({
       />
     );
   }
-
-  const activeNotes = effectiveSpaceId ? (store.notesBySpace[effectiveSpaceId] ?? []) : [];
-  const pendingEffect =
-    store.effects.find(
-      (e) =>
-        (e.state === "Proposed" || e.state === "Prepared") &&
-        (!effectiveSpaceId || !e.spaceId || e.spaceId === effectiveSpaceId),
-    ) ?? null;
 
   if (isFreshHome) {
     return (
@@ -270,18 +285,13 @@ export function WorkspaceStage({
         heroOverlayOpen={heroOverlayOpen}
         onSelectPersona={onSelectPersona}
         onSelectSpace={onSelectSpaceFromChin}
-        onOpenDocuments={() => {
-          if (activeSpaceId) onOpenWorkbenchNote(activeSpaceId);
-          else onOpenWorkbenchDefault();
-        }}
-        onOpenFiles={() => {
-          if (activeSpaceId) onOpenWorkbenchFiles(activeSpaceId);
-        }}
+        onOpenDocuments={handleOpenHeroDocs}
+        onOpenFiles={handleOpenHeroFiles}
         onOpenAllSpaces={onOpenAllSpaces}
         onOpenWorkbench={onOpenWorkbenchDefault}
         onOverlayChange={onOverlayChange}
         onNotify={onNotify}
-        onSubmitPrompt={({ text, chips }) => onSendPrompt(text, chips, { restoreFocus: true })}
+        onSubmitPrompt={handleSubmitPrompt}
       />
     );
   }
@@ -291,6 +301,7 @@ export function WorkspaceStage({
       <ConversationStream
         turns={turns}
         inFlight={inFlight}
+        loadingThread={loadingThread}
         threadId={activeThreadId}
         scrollContainerRef={streamScrollRef}
         onSaveToNote={onSaveTurnToNote}
@@ -302,12 +313,13 @@ export function WorkspaceStage({
       />
 
       <div className="composer-dock bg-page">
-        <div className="mx-auto w-full max-w-[680px] px-4 md:px-6" style={{ viewTransitionName: "composer" }}>
+        <div className="mx-auto w-full max-w-[680px] px-6" style={{ viewTransitionName: "composer" }}>
           <TuckedTray
             pendingEffect={pendingEffect}
             persona={persona}
             onDecideEffect={store.decideEffect}
-            onResetPersona={() => onSelectPersona(MAIN_BRAIN_PERSONA)}
+            onSnoozeEffect={handleSnoozeEffect}
+            onResetPersona={handleResetPersona}
             onNotify={onNotify}
           />
           <PromptBar
@@ -325,12 +337,9 @@ export function WorkspaceStage({
             onClearDraftRestore={onClearDraftRestore}
             onSelectPersona={onSelectPersona}
             onSelectSpace={onSelectSpaceFromChin}
-            onOpenDocuments={() => {
-              if (effectiveSpaceId) onOpenWorkbenchNote(effectiveSpaceId);
-              else onOpenWorkbenchDefault();
-            }}
+            onOpenDocuments={handleOpenDockedDocs}
             onNotify={onNotify}
-            onSubmit={({ text, chips }) => onSendPrompt(text, chips, { restoreFocus: true })}
+            onSubmit={handleSubmitPrompt}
           />
         </div>
       </div>

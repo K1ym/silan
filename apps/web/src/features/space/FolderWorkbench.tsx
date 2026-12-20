@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useMemo } from "react";
-import { ArrowLeft, ArrowsInSimple, ArrowsOutSimple, Check, GitBranch, Plus, Robot, X } from "@/ui/icons";
+import { ArrowLeft, ArrowsInSimple, ArrowsOutSimple, Check, Compass, GitBranch, Plus, X } from "@/ui/icons";
 
 const LazyCodeDiffSurface = lazy(() => import("./LazyCodeDiffSurface"));
 import type {
@@ -173,7 +173,6 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
 
       {(p.activeTab === "notes" || p.activeTab === "files") && (
         <DocumentSurface
-          key={p.activeTab}
           space={p.documentSpace}
           notes={p.notes}
           target={docTarget}
@@ -249,7 +248,7 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
       {p.activeTab === "agents" && (
         <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
           <div className="mb-1.5 flex items-center gap-1.5 text-micro font-medium tracking-caps text-ink-4">
-            <Robot size={12.5} />
+            <Compass size={12.5} />
             <span>已挂载协作者 ({p.spaceBots.length})</span>
           </div>
           {p.spaceBots.length === 0 ? (
@@ -275,7 +274,7 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
             <div className="mt-5">
               <div className="mb-1.5 flex items-center gap-1.5 text-micro font-medium tracking-caps text-ink-4">
                 <GitBranch size={12.5} />
-                <span>工作流绑定</span>
+                <span>关联目录</span>
               </div>
               <div className="divide-y divide-line-soft border-t border-line-soft">
                 {activeWorkstreams.map((ws) => (

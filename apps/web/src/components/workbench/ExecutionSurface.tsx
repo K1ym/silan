@@ -1,15 +1,16 @@
 import { useMemo, useState } from "react";
-import { ArrowSquareOut, CaretDown, Check, Globe, ShieldWarning, X } from "@/ui/icons";
+import { ArrowSquareOut, Globe, ShieldWarning } from "@/ui/icons";
 import { silanClient } from "@/api/silanClient";
 import type { DaemonEffectSummary } from "@/api/silanTypes";
-import { redactAllSecrets } from "@/lib/promptHelpers";
-import { Input } from "@/ui/Input";
-import { SilanLogo } from "@/ui/SilanLogo";
+import { deriveStreamPhase } from "@/components/stream/StreamingTurnRow";
+import { interpretCancelEffectOutcome } from "@/hooks/daemonActions";
+import { describeEffectState, summarizeEffectAction } from "@/lib/effectCopy";
+import { useStreamStore } from "@/stores/useStreamStore";
+import { ApprovalCard } from "@/ui/ai/ApprovalCard";
+import { SilanLogo, type SilanMotionState } from "@/ui/SilanLogo";
 import type { ActionOutcome, ConversationTurn, Persona } from "@/types/domain";
-import { cn } from "@/lib/cn";
 
 const SAFE_URL_RE = /https?:\/\/[^\s)）\]】"'<>]+/g;
-const SAFE_EFFECT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 
 function extractSafeLinks(text: string): string[] {
   const raw = text.match(SAFE_URL_RE) ?? [];
@@ -28,9 +29,9 @@ function extractSafeLinks(text: string): string[] {
 }
 
 /**
- * Flat Hairline Execution, Approvals & Browser Surface (Zero card-in-card clutter):
- * - Band 1: Live execution lifecycle & real `modelResult.usage` + L0/L1 telemetry.
- * - Band 2: Real Ring-0 Effects Approvals Feed (`GET /api/effects`) with 1-click Authorize / Cancel.
+ * Flat Hairline Execution, Approvals & Browser Surface:
+ * - Band 1: Live execution lifecycle & real `modelResult.usage` telemetry.
+ * - Band 2: Canonical Chinese external-action confirmations (`ApprovalCard` + `effectCopy.ts`).
  * - Band 3: Honest Browser / Computer-Use viewport frame + real extracted links.
  */
 export function ExecutionSurface({
@@ -50,16 +51,27 @@ export function ExecutionSurface({
   onOpenSettings: () => void;
   onNotify: (msg: string) => void;
 }) {
-  const [manualOpen, setManualOpen] = useState(false);
-  const [effectIdInput, setEffectIdInput] = useState("");
   const [effectBusyId, setEffectBusyId] = useState<string | null>(null);
+  const [snoozedIds, setSnoozedIds] = useState<Set<string>>(() => new Set());
 
-  const pendingEffects = useMemo(
-    () => effects.filter((e) => e.state === "Proposed" || e.state === "Prepared"),
-    [effects],
+  const activeEffects = useMemo(
+    () =>
+      effects.filter(
+        (e) =>
+          (e.state === "Proposed" || e.state === "Prepared" || e.state === "Authorized") &&
+          !snoozedIds.has(e.effectId),
+      ),
+    [effects, snoozedIds],
+  );
+  const pendingCount = useMemo(
+    () => activeEffects.filter((e) => e.state === "Proposed" || e.state === "Prepared").length,
+    [activeEffects],
   );
   const recentEffects = useMemo(
-    () => effects.filter((e) => e.state !== "Proposed" && e.state !== "Prepared").slice(0, 5),
+    () =>
+      effects
+        .filter((e) => e.state !== "Proposed" && e.state !== "Prepared" && e.state !== "Authorized")
+        .slice(0, 5),
     [effects],
   );
 
@@ -67,6 +79,37 @@ export function ExecutionSurface({
     if (!activeTurn || activeTurn.content.kind !== "answer") return [];
     return extractSafeLinks(activeTurn.content.text);
   }, [activeTurn]);
+
+  const liveBuffer = useStreamStore((s) => {
+    if (!inFlight) return undefined;
+    const entries = Object.values(s.buffers);
+    return (
+      entries.find((b) => b.status === "streaming" && b.spaceId === inFlight.spaceId) ??
+      entries.find((b) => b.status === "streaming")
+    );
+  });
+  const livePhase = inFlight
+    ? deriveStreamPhase({
+        status: liveBuffer?.status ?? "streaming",
+        text: liveBuffer?.text,
+        thinking: liveBuffer?.thinking,
+        toolCalls: liveBuffer?.toolCalls,
+      })
+    : null;
+  const liveLogoState: SilanMotionState =
+    !livePhase || livePhase === "streaming" || livePhase === "error"
+      ? "idle"
+      : livePhase === "working"
+        ? "working"
+        : "thinking";
+  const livePhaseLabel =
+    livePhase === "streaming"
+      ? "正在生成回复"
+      : livePhase === "working"
+        ? "处理工具中"
+        : livePhase === "waiting"
+          ? "等待回应中"
+          : "思考中";
 
   const executeEffectDecision = async (id: string, action: "authorize" | "cancel") => {
     setEffectBusyId(id);
@@ -76,28 +119,22 @@ export function ExecutionSurface({
         onNotify(res.message);
       } else if (action === "authorize") {
         const res = await silanClient.authorizeEffect(id);
-        onNotify(`效果 ${id} 已授权（当前状态：${String(res.effect?.state ?? "Authorized")}）`);
+        const stateLabel = describeEffectState(String(res.effect?.state ?? "Authorized")).label;
+        onNotify(`已授权执行（当前状态：${stateLabel}）`);
       } else {
         const res = await silanClient.cancelEffect(id);
-        onNotify(`效果 ${id} 已撤销（终态：${res.state}）`);
+        onNotify(interpretCancelEffectOutcome(res).message);
       }
     } catch (err) {
-      onNotify(`效果处理失败：${err instanceof Error ? err.message : "未知错误"}`);
+      onNotify(`动作处理失败：${err instanceof Error ? err.message : "未知错误"}`);
     } finally {
       setEffectBusyId(null);
     }
   };
 
-  const handleManualEffectAction = async (action: "authorize" | "cancel") => {
-    const id = effectIdInput.trim();
-    if (!id) return;
-    if (redactAllSecrets(id).redactedCount > 0 || !SAFE_EFFECT_ID_RE.test(id)) {
-      setEffectIdInput("");
-      onNotify("效果编号格式无效或包含疑似明文凭据，已拦截请求");
-      return;
-    }
-    await executeEffectDecision(id, action);
-    setEffectIdInput("");
+  const handleSnooze = (id: string) => {
+    setSnoozedIds((cur) => new Set(cur).add(id));
+    onNotify("已暂缓提醒，动作保持待确认状态");
   };
 
   return (
@@ -115,9 +152,9 @@ export function ExecutionSurface({
 
         {inFlight ? (
           <div className="flex items-center gap-3 py-1">
-            <SilanLogo size={34} variant="quarter-glass" state="thinking" className="shrink-0" />
+            <SilanLogo size={34} variant="quarter-glass" state={liveLogoState} className="shrink-0" />
             <div className="min-w-0 flex-1">
-              <div className="text-ui font-medium text-ink">{inFlight.speaker.name} 思考中</div>
+              <div className="text-ui font-medium text-ink">{inFlight.speaker.name} {livePhaseLabel}</div>
               <p className="mt-0.5 truncate text-meta text-ink-3">{inFlight.prompt}</p>
             </div>
           </div>
@@ -134,11 +171,11 @@ export function ExecutionSurface({
 
             <div className="mt-3 flex items-center divide-x divide-line-soft border-y border-line-soft py-2.5 text-meta tabular-nums">
               <div className="flex-1 pr-3">
-                <div className="text-ink-3">L0 引用命中</div>
+                <div className="text-ink-3">本轮引用记忆</div>
                 <div className="mt-0.5 font-mono text-base text-ink">{activeTurn.citations.length} 条</div>
               </div>
               <div className="flex-1 px-3">
-                <div className="text-ink-3">L1 记忆索引</div>
+                <div className="text-ink-3">可用记忆索引</div>
                 <div className="mt-0.5 font-mono text-base text-ink">{activeTurn.l1Count} 条</div>
               </div>
               {activeTurn.cachedRatio !== null && activeTurn.cachedRatio !== undefined && (
@@ -151,7 +188,7 @@ export function ExecutionSurface({
               )}
             </div>
 
-            {(activeTurn.inputTokens !== null && activeTurn.inputTokens !== undefined) && (
+            {activeTurn.inputTokens !== null && activeTurn.inputTokens !== undefined && (
               <div className="mt-2 flex items-center justify-between font-mono text-micro text-ink-3 tabular-nums">
                 <span>
                   输入 {activeTurn.inputTokens}t · 输出 {activeTurn.outputTokens ?? 0}t
@@ -164,7 +201,7 @@ export function ExecutionSurface({
 
             {activeTurn.liveMode === "local_context_only" && (
               <div className="mt-3 flex items-center justify-between gap-2 text-meta">
-                <span className="text-ink-3">未配置模型 API Key 或本地网关，仅装配本地语境</span>
+                <span className="text-ink-3">未配置模型 API 密钥或本地网关，仅装配本地语境</span>
                 <button
                   type="button"
                   onClick={onOpenSettings}
@@ -186,125 +223,64 @@ export function ExecutionSurface({
         )}
       </section>
 
-      {/* Band 2: Real Ring-0 External Effect Approvals Center (`GET /api/effects`) */}
+      {/* Band 2: Canonical Chinese External Action Confirmations */}
       <section className="px-4 py-4">
         <div className="mb-2.5 flex items-center justify-between">
           <span className="flex items-center gap-1.5 text-meta font-medium text-ink-3">
-            <ShieldWarning size={13.5} className={pendingEffects.length > 0 ? "text-amber" : "text-ink-3"} />
-            <span>Ring-0 效果审批中心</span>
+            <ShieldWarning size={13.5} className={pendingCount > 0 ? "text-amber" : "text-ink-3"} />
+            <span>外部动作确认</span>
           </span>
           <span className="font-mono text-micro text-ink-4 tabular-nums">
-            {pendingEffects.length > 0 ? `${pendingEffects.length} 项待批` : `${effects.length} 条记录`}
+            {pendingCount > 0 ? `${pendingCount} 项待确认` : `${effects.length} 条记录`}
           </span>
         </div>
 
         {effectsError && (
-          <p className="mb-2 text-meta text-red">效果账本读取失败（{effectsError}）。</p>
+          <p className="mb-2 text-meta text-red">外部动作记录读取失败（{effectsError}）。</p>
         )}
 
-        {pendingEffects.length > 0 ? (
+        {activeEffects.length > 0 ? (
           <div className="flex flex-col divide-y divide-line-soft">
-            {pendingEffects.map((eff) => {
-              const busy = effectBusyId === eff.effectId;
-              return (
-                <div key={eff.effectId} className="py-2.5 first:pt-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-mono text-meta text-ink">{eff.effectId}</span>
-                    <span className="shrink-0 rounded-badge bg-amber-tint px-1.5 py-0.5 font-mono text-micro text-amber">
-                      {eff.state}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 truncate text-meta text-ink-3">
-                    {eff.portId} → {eff.sinkId}
-                  </div>
-                  {eff.targetPath && (
-                    <div className="mt-0.5 truncate font-mono text-micro text-ink-2">{eff.targetPath}</div>
-                  )}
-                  <div className="mt-2 flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void executeEffectDecision(eff.effectId, "authorize")}
-                      className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-control bg-ink text-meta font-medium text-surface disabled:opacity-40"
-                    >
-                      <Check size={12.5} weight="bold" />
-                      <span>批准</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void executeEffectDecision(eff.effectId, "cancel")}
-                      className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-control border border-line bg-page text-meta font-medium text-ink hover:bg-hover disabled:opacity-40"
-                    >
-                      <X size={12.5} />
-                      <span>撤销</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+            {activeEffects.map((eff) => (
+              <ApprovalCard
+                key={eff.effectId}
+                effect={eff}
+                compact
+                busy={effectBusyId === eff.effectId}
+                onSnooze={handleSnooze}
+                onCancel={(id) => void executeEffectDecision(id, "cancel")}
+                onAuthorize={(id) => void executeEffectDecision(id, "authorize")}
+              />
+            ))}
           </div>
         ) : (
-          <p className="text-meta text-ink-3">当前无待审批的外部写入或高风险动作。</p>
+          <p className="text-meta text-ink-3">当前无待确认的外部写入或高风险动作。</p>
+        )}
+
+        {snoozedIds.size > 0 && (
+          <button
+            type="button"
+            onClick={() => setSnoozedIds(new Set())}
+            className="mt-2 text-micro text-accent-ink hover:underline"
+          >
+            恢复已暂缓的 {snoozedIds.size} 项提醒
+          </button>
         )}
 
         {recentEffects.length > 0 && (
           <div className="mt-3 border-t border-line-soft pt-2.5">
-            <div className="mb-1 text-micro text-ink-4">近期已决效果</div>
+            <div className="mb-1 text-micro text-ink-4">近期已处理动作</div>
             <div className="flex flex-col gap-1">
-              {recentEffects.map((eff) => (
-                <div key={eff.effectId} className="flex items-center justify-between gap-2 text-micro">
-                  <span className="truncate font-mono text-ink-2">{eff.targetPath || eff.effectId}</span>
-                  <span className="shrink-0 font-mono text-ink-4">{eff.state}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <button
-          type="button"
-          aria-expanded={manualOpen}
-          onClick={() => setManualOpen((v) => !v)}
-          className="-mx-2 mt-2.5 flex w-[calc(100%+16px)] items-center justify-between gap-2 rounded-row px-2 py-1 text-left text-micro text-ink-3 transition-colors hover:bg-hover hover:text-ink"
-        >
-          <span>按 effectId 手动审批</span>
-          <CaretDown
-            size={12.5}
-            className={cn("transition-transform duration-fast", manualOpen && "rotate-180 text-ink")}
-          />
-        </button>
-
-        {manualOpen && (
-          <div className="pt-2">
-            <Input
-              uiSize="sm"
-              tone="page"
-              mono
-              value={effectIdInput}
-              onChange={(e) => setEffectIdInput(e.target.value)}
-              placeholder="输入真实 effectId，例如 eff_01..."
-              aria-label="待审批效果编号"
-            />
-            <div className="mt-2 flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={!effectIdInput.trim() || effectBusyId !== null}
-                onClick={() => void handleManualEffectAction("authorize")}
-                className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-control bg-ink text-meta font-medium text-surface disabled:opacity-40"
-              >
-                <Check size={13} weight="bold" />
-                <span>批准授权</span>
-              </button>
-              <button
-                type="button"
-                disabled={!effectIdInput.trim() || effectBusyId !== null}
-                onClick={() => void handleManualEffectAction("cancel")}
-                className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-control border border-line bg-page text-meta font-medium text-ink hover:bg-hover disabled:opacity-40"
-              >
-                <X size={13} />
-                <span>撤销中止</span>
-              </button>
+              {recentEffects.map((eff) => {
+                const summary = summarizeEffectAction(eff);
+                const state = describeEffectState(eff.state);
+                return (
+                  <div key={eff.effectId} className="flex items-center justify-between gap-2 text-micro">
+                    <span className="truncate text-ink-2">{summary.target || summary.title}</span>
+                    <span className="shrink-0 text-ink-4">{state.label}</span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

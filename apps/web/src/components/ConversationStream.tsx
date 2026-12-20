@@ -2,33 +2,42 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useStickToBottom } from "use-stick-to-bottom";
 import { ArrowDown, GearSix } from "@/ui/icons";
+import { AgentTurnBody, wasTurnRecentlyStreamed } from "@/components/stream/AgentTurnBody";
 import { StreamingMarkdown } from "@/components/stream/StreamingMarkdown";
 import { StreamingTurnRow } from "@/components/stream/StreamingTurnRow";
 import { TurnActions } from "@/components/stream/TurnChrome";
-import { Badge } from "@/ui/Badge";
+import { LoadingState } from "@/ui/ai/LoadingState";
 import { SilanLogo } from "@/ui/SilanLogo";
+import { useSilanReducedMotion } from "@/ui/SilanMotionProvider";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
-import { prefersReducedMotion } from "@/hooks/storeDefaults";
 import type { ConversationTurn, Persona, TurnSaveMeta } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
 export type { ConversationTurn, TurnSaveMeta };
 
+const STOP_REASON_HINTS: Record<string, string> = {
+  toolUse: "（模型请求了工具调用，未附带额外正文）",
+  length: "（输出已达长度上限）",
+  aborted: "（生成已中止）",
+  error: "（模型响应中断）",
+  stop: "",
+  end_turn: "",
+};
+
+export function emptyReplyHint(stopReason?: string): string {
+  if (!stopReason) return "";
+  return stopReason in STOP_REASON_HINTS ? STOP_REASON_HINTS[stopReason] : "（生成已提前结束）";
+}
+
 const CommittedTurnRow = memo(function CommittedTurnRow({
-  turn,
-  showSpeaker,
-  animate,
-  onSaveToNote,
-  onRecordRuling,
-  onRecordMemory,
-  onInspectCitations,
-  onOpenSettings,
-  onMenuOpenChange,
-  onNotify,
+  turn, showSpeaker, animate, isLatestAgent, threadId, onSaveToNote, onRecordRuling, onRecordMemory,
+  onInspectCitations, onOpenSettings, onMenuOpenChange, onNotify,
 }: {
   turn: ConversationTurn;
   showSpeaker: boolean;
   animate: boolean;
+  isLatestAgent: boolean;
+  threadId: string | null;
   onSaveToNote: (turn: Extract<ConversationTurn, { role: "agent" }>) => Promise<boolean>;
   onRecordRuling: (chosen: string, flipCondition: string, meta?: TurnSaveMeta) => Promise<boolean>;
   onRecordMemory: (quote: string, meta?: TurnSaveMeta) => Promise<boolean>;
@@ -38,6 +47,11 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
   onNotify?: (msg: string) => void;
 }) {
   const handleMenuChange = useCallback((open: boolean) => onMenuOpenChange(turn.id, open), [onMenuOpenChange, turn.id]);
+  const handleSelectCitation = useCallback(() => onInspectCitations(turn.id), [onInspectCitations, turn.id]);
+  const thinkingKeys = useMemo(
+    () => [turn.id, threadId ? `stream:${threadId}` : null],
+    [turn.id, threadId],
+  );
 
   if (turn.role === "user") {
     return (
@@ -52,7 +66,7 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
           </div>
         )}
         {turn.text && (
-          <div className="min-w-0 max-w-[88%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-drawer bg-bubble px-3.5 py-2.5 text-base leading-composer text-pretty text-ink">
+          <div className="min-w-0 max-w-[82%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-drawer bg-bubble px-3.5 py-2.5 text-read leading-composer text-pretty text-ink">
             {turn.text}
           </div>
         )}
@@ -61,21 +75,20 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
   }
 
   const isLocalOnly = turn.content.kind === "local-context";
-  const quoteSeed =
-    turn.content.kind === "answer"
-      ? turn.content.text
-      : turn.citations.map((c) => `${c.title}：${c.evidenceQuote}`).join("；");
+  const answerText = turn.content.kind === "answer" ? turn.content.text : "";
+  const hasAnswerText = answerText.trim().length > 0;
+  const quoteSeed = hasAnswerText
+    ? answerText
+    : turn.citations.map((c) => `${c.title}：${c.evidenceQuote}`).join("；");
+  const shouldAnimate = animate && !wasTurnRecentlyStreamed([turn.id, threadId ? `thread:${threadId}` : null]);
 
   return (
-    <div className={cn(animate && "anim-fade-up", "flex flex-col", turn.isRole && "border-l-2 border-line-strong pl-4")}>
-      {showSpeaker && (
-        <div className="mb-1.5 flex flex-wrap items-center gap-2 text-ui">
-          <span className="font-medium text-ink">{turn.speaker}</span>
-          {turn.speakerHandle && <span className="font-mono text-meta text-ink-3">{turn.speakerHandle}</span>}
-          {turn.autoAttachedBot && <Badge tone="accent">已自动挂载</Badge>}
-        </div>
-      )}
-
+    <AgentTurnBody
+      isRole={turn.isRole} showHeader={showSpeaker} speakerName={turn.speaker}
+      speakerHandle={turn.speakerHandle} autoAttachedBot={turn.autoAttachedBot}
+      thinking={turn.thinking} isStreaming={false} hasAnswerText={hasAnswerText}
+      thinkingKeys={thinkingKeys} toolCalls={turn.toolCalls} animate={shouldAnimate}
+    >
       {isLocalOnly && turn.content.kind === "local-context" ? (
         <div className="mat-card rounded-card p-4">
           <div className="flex items-start justify-between gap-3">
@@ -94,7 +107,7 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => onInspectCitations(turn.id)}
+                  onClick={handleSelectCitation}
                   className="inline-flex max-w-full items-center gap-1 rounded-badge bg-page px-2 py-1 text-meta text-ink-2 shadow-hairline transition-colors hover:bg-hover hover:text-ink"
                 >
                   <span className="size-1.5 shrink-0 rounded-full bg-accent" />
@@ -107,7 +120,7 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
             {turn.citations.length > 0 && (
               <button
                 type="button"
-                onClick={() => onInspectCitations(turn.id)}
+                onClick={handleSelectCitation}
                 className="inline-flex h-7 items-center gap-1 rounded-control px-2 text-meta font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
               >
                 <SilanUiIcon name="citation" size={13} />
@@ -124,17 +137,20 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
             </button>
           </div>
         </div>
+      ) : hasAnswerText ? (
+        <StreamingMarkdown content={answerText} onSelectCitation={handleSelectCitation} onNotify={onNotify} />
       ) : (
-        <StreamingMarkdown
-          content={turn.content.kind === "answer" ? turn.content.text : ""}
-          onSelectCitation={() => onInspectCitations(turn.id)}
-        />
+        <div className="rounded-row border border-line-soft bg-canvas px-3 py-2 text-meta text-ink-3">
+          本轮未返回正文回复{emptyReplyHint(turn.stopReason)}
+        </div>
       )}
 
-      {!isLocalOnly && (
+      {!isLocalOnly && (hasAnswerText || turn.citations.length > 0) && (
         <TurnActions
           turn={turn}
           quoteSeed={quoteSeed}
+          hasAnswerText={hasAnswerText}
+          isLatest={isLatestAgent}
           onSaveToNote={onSaveToNote}
           onRecordRuling={onRecordRuling}
           onRecordMemory={onRecordMemory}
@@ -143,24 +159,17 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
           onNotify={onNotify}
         />
       )}
-    </div>
+    </AgentTurnBody>
   );
 });
 
 export function ConversationStream({
-  turns,
-  inFlight,
-  threadId = null,
-  scrollContainerRef,
-  onSaveToNote,
-  onRecordRuling,
-  onRecordMemory,
-  onInspectCitations,
-  onOpenSettings,
-  onNotify,
+  turns, inFlight, loadingThread = false, threadId = null, scrollContainerRef,
+  onSaveToNote, onRecordRuling, onRecordMemory, onInspectCitations, onOpenSettings, onNotify,
 }: {
   turns: ConversationTurn[];
   inFlight: { prompt: string; speaker: Persona; spaceId: string | null; startedAtMs: number } | null;
+  loadingThread?: boolean;
   threadId?: string | null;
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
   onSaveToNote: (turn: Extract<ConversationTurn, { role: "agent" }>) => Promise<boolean>;
@@ -170,9 +179,10 @@ export function ConversationStream({
   onOpenSettings: () => void;
   onNotify?: (msg: string) => void;
 }) {
+  const reducedMotion = useSilanReducedMotion();
   const { scrollRef, contentRef, isAtBottom, scrollToBottom } = useStickToBottom({
-    initial: prefersReducedMotion() ? "instant" : "smooth",
-    resize: prefersReducedMotion() ? "instant" : "smooth",
+    initial: reducedMotion ? "instant" : "smooth",
+    resize: "instant",
   });
   const scrollElRef = useRef<HTMLDivElement | null>(null);
   const isAtBottomRef = useRef(isAtBottom);
@@ -201,13 +211,18 @@ export function ConversationStream({
     [scrollRef, scrollContainerRef],
   );
 
-  const multiSpeaker = useMemo(() => {
+  const { multiSpeaker, latestAgentTurnId } = useMemo(() => {
     const names = new Set<string>();
-    for (const t of turns) if (t.role === "agent") names.add(t.speaker);
-    return names.size > 1;
+    let lastAgentId: string | null = null;
+    for (const t of turns) {
+      if (t.role === "agent") {
+        names.add(t.speaker);
+        lastAgentId = t.id;
+      }
+    }
+    return { multiSpeaker: names.size > 1, latestAgentTurnId: lastAgentId };
   }, [turns]);
 
-  // Virtualize ONLY committed historical turns; live StreamingTurnRow stays outside!
   const virtualizer = useVirtualizer({
     count: turns.length,
     getScrollElement: () => scrollElRef.current,
@@ -218,21 +233,29 @@ export function ConversationStream({
 
   useEffect(() => {
     if (isAtBottomRef.current && (turns.length > 0 || inFlight)) {
-      void scrollToBottom({ animation: prefersReducedMotion() ? "instant" : "smooth", preserveScrollPosition: true });
+      void scrollToBottom({ animation: reducedMotion ? "instant" : "smooth", preserveScrollPosition: true });
     }
-  }, [turns.length, inFlight, scrollToBottom]);
+  }, [turns.length, inFlight, reducedMotion, scrollToBottom]);
 
   const virtualItems = virtualizer.getVirtualItems();
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={attachScrollRef} className="min-h-0 flex-1 overflow-y-auto">
-        <div ref={contentRef} className="mx-auto flex w-full max-w-[708px] flex-col gap-6 px-5 pt-3 pb-6 md:px-6">
+        <div ref={contentRef} className="mx-auto flex w-full max-w-[680px] flex-col px-6 pt-3 pb-6">
+          {loadingThread && turns.length === 0 && !inFlight && (
+            <div className="flex justify-center py-8">
+              <LoadingState label="正在加载历史对话…" announce />
+            </div>
+          )}
+
           {turns.length > 0 && (
             <div style={{ height: `${virtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
               {virtualItems.map((vRow) => {
                 const turn = turns[vRow.index];
                 if (!turn) return null;
+                const isLast = vRow.index === turns.length - 1;
+                const spacingClass = turn.role === "user" ? "pb-5" : isLast && !inFlight ? "pb-2" : "pb-[34px]";
                 return (
                   <div
                     key={vRow.key}
@@ -246,12 +269,14 @@ export function ConversationStream({
                       transform: `translateY(${vRow.start}px)`,
                       zIndex: openMenuTurnId === turn.id ? 25 : undefined,
                     }}
-                    className="pb-6"
+                    className={spacingClass}
                   >
                     <CommittedTurnRow
                       turn={turn}
                       showSpeaker={turn.role === "agent" && (turn.isRole || multiSpeaker || Boolean(turn.speakerHandle))}
                       animate={!seenTurnIdsRef.current.has(turn.id)}
+                      isLatestAgent={turn.role === "agent" && turn.id === latestAgentTurnId && !inFlight}
+                      threadId={threadId}
                       onSaveToNote={onSaveToNote}
                       onRecordRuling={onRecordRuling}
                       onRecordMemory={onRecordMemory}
@@ -266,10 +291,10 @@ export function ConversationStream({
             </div>
           )}
 
-          {/* Live Streaming Row mounted strictly OUTSIDE virtualized historical turns */}
           <StreamingTurnRow
             threadId={threadId}
             inFlight={inFlight}
+            multiSpeaker={multiSpeaker}
             onSelectCitation={handleLiveCitation}
           />
         </div>
@@ -279,7 +304,7 @@ export function ConversationStream({
         <button
           type="button"
           aria-label="回到底部"
-          onClick={() => void scrollToBottom({ animation: prefersReducedMotion() ? "instant" : "smooth" })}
+          onClick={() => void scrollToBottom({ animation: reducedMotion ? "instant" : "smooth" })}
           className="mat-glass-chrome anim-pop-in absolute right-5 bottom-4 z-10 inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-meta font-medium text-ink transition-opacity hover:opacity-90"
         >
           <ArrowDown size={13} />

@@ -1,4 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
+import { motion } from "motion/react";
+import { SILAN_SPRING_GLIDE, SILAN_TRANSITION_INSTANT } from "@/lib/motionPresets";
+import { useSilanReducedMotion } from "@/ui/SilanMotionProvider";
 import { cn } from "@/lib/cn";
 
 type GlideMenuProps = {
@@ -9,8 +12,7 @@ type GlideMenuProps = {
 };
 
 /**
- * Clean-adopted Beautiful UI GlideMenu:
- * A single hover/focus layer that glides smoothly between interactive rows.
+ * GPU-composited GlideMenu (`transform: translateY` + `opacity` only; zero `top`/`height` transitions).
  */
 export function GlideMenu({
   children,
@@ -18,6 +20,7 @@ export function GlideMenu({
   highlightClassName = "inset-x-0 rounded-row bg-hover",
   rowSelector = "[data-menu-row]",
 }: GlideMenuProps) {
+  const reducedMotion = useSilanReducedMotion();
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ top: number; height: number } | null>(null);
   const [visible, setVisible] = useState(false);
@@ -44,14 +47,13 @@ export function GlideMenu({
       }}
       className={cn("group/glide-menu relative", className)}
     >
-      <span
+      <motion.span
         aria-hidden
-        className={cn("glide-indicator pointer-events-none absolute", highlightClassName)}
-        style={{
-          top: box?.top ?? 0,
-          height: box?.height ?? 0,
-          opacity: box && visible ? 1 : 0,
-        }}
+        initial={false}
+        animate={{ y: box?.top ?? 0, opacity: box && visible ? 1 : 0 }}
+        transition={reducedMotion ? SILAN_TRANSITION_INSTANT : SILAN_SPRING_GLIDE}
+        className={cn("pointer-events-none absolute top-0 will-change-transform", highlightClassName)}
+        style={{ height: box?.height ?? 0 }}
       />
       {children}
     </div>

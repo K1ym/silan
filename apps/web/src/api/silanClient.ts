@@ -398,6 +398,17 @@ export class SilanDaemonClient extends SilanCoreClient {
     return this.request<{ secret: DaemonSecretMetadata }>("POST", "/api/secrets", payload);
   }
 
+  rotateSecret(secretId: string, input: { value: string; callerSpaceId?: string | null }) {
+    return this.request<{ secret: DaemonSecretMetadata }>(
+      "POST",
+      `/api/secrets/${encodeURIComponent(secretId)}/rotate`,
+      {
+        value: input.value,
+        ...(input.callerSpaceId !== undefined ? { callerSpaceId: input.callerSpaceId } : {}),
+      },
+    );
+  }
+
   revokeSecret(secretId: string, callerSpaceId?: string | null) {
     const q = callerSpaceId ? `?callerSpaceId=${encodeURIComponent(callerSpaceId)}` : "";
     return this.request<{ secret: DaemonSecretMetadata }>(
@@ -456,8 +467,19 @@ export class SilanDaemonClient extends SilanCoreClient {
     );
   }
 
-  probeProviders() {
-    return this.request<ProviderProbeOverview>("GET", "/api/onboarding/probe");
+  probeProviders(opts?: {
+    checkReachability?: boolean;
+    provider?: string;
+    modelId?: string;
+    spaceId?: string;
+  }) {
+    const params = new URLSearchParams();
+    if (opts?.checkReachability) params.set("checkReachability", "true");
+    if (opts?.provider) params.set("provider", opts.provider);
+    if (opts?.modelId) params.set("modelId", opts.modelId);
+    if (opts?.spaceId) params.set("spaceId", opts.spaceId);
+    const q = params.toString();
+    return this.request<ProviderProbeOverview>("GET", `/api/onboarding/probe${q ? `?${q}` : ""}`);
   }
 
   getSpendSummary() {

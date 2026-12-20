@@ -6,7 +6,28 @@
 
 import { create } from "zustand";
 
-export type StreamingToolCall = { id?: string; name: string; args?: Record<string, unknown>; status?: "running" | "done" | "error" };
+export type StreamingToolCall = {
+  id?: string;
+  name: string;
+  args?: Record<string, unknown>;
+  status?: "requested" | "running" | "done" | "error";
+  resultPreview?: string;
+};
+
+export type StreamTurnPhase = "waiting" | "thinking" | "working" | "streaming" | "error";
+
+export function deriveStreamPhase(input: {
+  status?: "streaming" | "done" | "error";
+  text?: string;
+  thinking?: string;
+  toolCalls?: readonly { status?: string }[];
+}): StreamTurnPhase {
+  if (input.status === "error") return "error";
+  if (input.text && input.text.length > 0) return "streaming";
+  if (input.toolCalls && input.toolCalls.length > 0) return "working";
+  if (input.thinking && input.thinking.trim().length > 0) return "thinking";
+  return "waiting";
+}
 
 export type StreamingTurnState = {
   threadId: string; turnId: string | null; spaceId: string | null; conversationId: string | null;
@@ -106,7 +127,25 @@ export const useStreamStore = create<StreamStoreState>((set) => {
       flushPending();
       set((s) => {
         const prev = s.buffers[threadId] ?? initBuffer(threadId);
-        return { buffers: { ...s.buffers, [threadId]: { ...prev, toolCalls: [...prev.toolCalls, toolCall], updatedAtMs: Date.now() } } };
+        let nextToolCalls: StreamingToolCall[];
+        if (toolCall.id) {
+          const idx = prev.toolCalls.findIndex((t) => t.id === toolCall.id);
+          if (idx >= 0) {
+            nextToolCalls = prev.toolCalls.slice();
+            const existing = nextToolCalls[idx];
+            nextToolCalls[idx] = {
+              ...existing,
+              ...toolCall,
+              args: toolCall.args ?? existing.args,
+              resultPreview: toolCall.resultPreview ?? existing.resultPreview,
+            };
+          } else {
+            nextToolCalls = [...prev.toolCalls, toolCall];
+          }
+        } else {
+          nextToolCalls = [...prev.toolCalls, toolCall];
+        }
+        return { buffers: { ...s.buffers, [threadId]: { ...prev, toolCalls: nextToolCalls, updatedAtMs: Date.now() } } };
       });
     },
     completeStream: (threadId, finalText) => {

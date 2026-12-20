@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { DownloadSimple, Plus, ShieldWarning } from "@/ui/icons";
 import { silanClient } from "@/api/silanClient";
 import type { PrivacyAuditResponse, SpendSummaryResponse } from "@/api/silanTypes";
-import { PrivacyNestedModals, type PrivacyNestedAction } from "@/features/settings/PrivacyModals";
+import { findScopedVaultSecret, PrivacyNestedModals, type PrivacyNestedAction } from "@/features/settings/PrivacyModals";
 import { redactAllSecrets } from "@/lib/promptHelpers";
 import type { ActionOutcome, PairedDeviceRecord, SpaceItem, VaultKeyRecord } from "@/types/domain";
 import { Button } from "@/ui/Button";
@@ -70,15 +70,21 @@ export function PrivacyConsoleSection({
     if (!canSaveVault) return;
     const normalized = vaultName.trim().toUpperCase().replace(/\s+/g, "_");
     const secretCopy = vaultValue.trim();
+    const targetSpaceId = vaultScope || null;
+    const existingScoped = findScopedVaultSecret(vaultKeys, normalized, targetSpaceId);
     setVaultValue("");
     setSavingVault(true);
     try {
-      await silanClient.storeSecret({ name: normalized, value: secretCopy, kind: "api_key", spaceId: vaultScope || null });
+      if (existingScoped) {
+        await silanClient.rotateSecret(existingScoped.id, { value: secretCopy, callerSpaceId: targetSpaceId });
+      } else {
+        await silanClient.storeSecret({ name: normalized, value: secretCopy, kind: "api_key", spaceId: targetSpaceId });
+      }
       setVaultName("");
       setVaultScope("");
       setVaultAddOpen(false);
       await onRefreshDaemon();
-      onNotify(`已加密存入本机密钥库：${normalized}`);
+      onNotify(existingScoped ? `已加密轮换本机密钥：${normalized}` : `已加密存入本机密钥库：${normalized}`);
     } catch (err) {
       onNotify(`写入密钥库失败：${err instanceof Error ? err.message : "未知错误"}`);
     } finally {
@@ -224,8 +230,7 @@ export function PrivacyConsoleSection({
               disabled={!daemonReady}
               value={Math.min(30, Math.max(1, budgetVal))}
               onChange={(e) => setBudgetVal(Number(e.target.value))}
-              onMouseUp={(e) => void commitBudget(Number((e.target as HTMLInputElement).value))}
-              onTouchEnd={(e) => void commitBudget(Number((e.target as HTMLInputElement).value))}
+              onPointerUp={(e) => void commitBudget(Number((e.currentTarget as HTMLInputElement).value))}
               onKeyUp={(e) => {
                 if (SLIDER_COMMIT_KEYS.has(e.key)) {
                   void commitBudget(Number((e.currentTarget as HTMLInputElement).value));
@@ -266,6 +271,7 @@ export function PrivacyConsoleSection({
         nested={nested}
         daemonReady={daemonReady}
         activeSpaces={activeSpaces}
+        vaultKeys={vaultKeys}
         onClose={() => setNested(null)}
         onRefreshDaemon={onRefreshDaemon}
         onLogout={onLogout}

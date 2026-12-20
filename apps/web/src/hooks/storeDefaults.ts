@@ -187,7 +187,7 @@ export function interpretShredOutcome(res: ShredCompartmentResponse): { ok: bool
   }
   return {
     ok: true,
-    message: `已执行 Ring-0 不可逆物理碎钥：${res.compartmentId}（密钥已销毁，关联投影已彻底清除）`,
+    message: `已完成不可逆彻底遗忘：${res.compartmentId}（加密密钥已销毁，关联记录已永久清除）`,
   };
 }
 
@@ -210,7 +210,7 @@ export function resolveChatMemoryTarget(
     if (turnMeta.botId) {
       const bot = bots.find((b) => !b.isMainBrain && b.id === turnMeta.botId);
       if (!bot) {
-        return { ok: false, message: "该回复所属 Bot 未注册，已阻止跨舱写入全局记忆" };
+        return { ok: false, message: "该回复所属协作者未注册，已阻止跨舱写入全局记忆" };
       }
       if (bot.lifecycleState === "archived") {
         return { ok: false, message: `「${bot.name}」已归档，请先唤醒后再写入其私有记忆舱` };
@@ -226,13 +226,13 @@ export function resolveChatMemoryTarget(
         : {
             ok: true,
             scope: "bot",
-            scopeLabel: `Bot 私有舱 · ${bot.name}`,
+            scopeLabel: `协作者私有舱 · ${bot.name}`,
             spaceId: null,
             botId: bot.id,
           };
     }
     if (turnMeta.isRole) {
-      return { ok: false, message: "该回复所属角色未匹配已注册 Bot 私有舱，已阻止跨舱写入全局记忆" };
+      return { ok: false, message: "该回复所属角色未匹配已注册协作者私有舱，已阻止跨舱写入全局记忆" };
     }
     return targetSpaceId
       ? { ok: true, scope: "space", scopeLabel: spaceName ?? targetSpaceId, spaceId: targetSpaceId, botId: null }
@@ -248,7 +248,7 @@ export function resolveChatMemoryTarget(
       )
     : null;
   if (persona.isRole && !matchedBot) {
-    return { ok: false, message: "当前角色未匹配已注册 Bot 私有舱，已阻止跨舱写入全局记忆" };
+    return { ok: false, message: "当前角色未匹配已注册协作者私有舱，已阻止跨舱写入全局记忆" };
   }
   if (matchedBot) {
     return targetSpaceId
@@ -262,7 +262,7 @@ export function resolveChatMemoryTarget(
       : {
           ok: true,
           scope: "bot",
-          scopeLabel: `Bot 私有舱 · ${matchedBot.name}`,
+          scopeLabel: `协作者私有舱 · ${matchedBot.name}`,
           spaceId: null,
           botId: matchedBot.id,
         };

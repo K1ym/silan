@@ -81,7 +81,6 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
   const [authLocked, setAuthLocked] = useState(false);
   const [daemonStatus, setDaemonStatus] = useState<DaemonConnectionStatus>("offline");
   const [fallbackVersion, setFallbackVersion] = useState<string | null>(null);
-  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [pinnedSpaceIds, setPinnedSpaceIds] = useState<Record<string, boolean>>({});
   const [notesBySpace, setNotesBySpace] = useState<Record<string, SpaceNote[]>>({});
   const [delibsBySpace, setDelibsBySpace] = useState<Record<string, SpaceDeliberation[]>>({});
@@ -95,6 +94,7 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
   const epochCounterRef = useRef(0);
   const committedBootstrapStartEpochRef = useRef(0);
   const loadedSpaceIdsRef = useRef<Set<string>>(new Set());
+  const lastSnapshotUpdatedAtRef = useRef<Map<string, number>>(new Map());
   const validSpaceIdsRef = useRef<Set<string> | null>(null);
   const activeSpaceIdRef = useRef<string | null>(opts?.activeSpaceId ?? null);
   activeSpaceIdRef.current = opts?.activeSpaceId ?? null;
@@ -175,7 +175,11 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     includeArchived: true,
     enabled: isReady && Boolean(targetSpaceId),
   });
-  const prefetchSpaceSnapshot = usePrefetchSpaceSnapshot();
+  const rawPrefetchSpaceSnapshot = usePrefetchSpaceSnapshot();
+  const prefetchSpaceSnapshot = useCallback(
+    (spaceId: string) => rawPrefetchSpaceSnapshot(spaceId, { includeFiles: false }),
+    [rawPrefetchSpaceSnapshot],
+  );
 
   // Route-lazy slices: cold Home stays <= 3 HTTP requests; partial bootstrap arrays stay fallback-only
   const loadCommitments =
@@ -225,6 +229,7 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     for (const sid of Array.from(loadedSpaceIdsRef.current)) {
       if (!validIds.has(sid)) {
         loadedSpaceIdsRef.current.delete(sid);
+        lastSnapshotUpdatedAtRef.current.delete(sid);
         queryClient.removeQueries({ queryKey: queryKeys.spaceSnapshot(sid), exact: true });
       }
     }
@@ -257,15 +262,19 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
       if (event.type !== "updated") return;
       const key = event.query.queryKey;
       if (key[0] === "spaceSnapshot" && typeof key[1] === "string" && key[1] !== "__none__") {
+        const updatedAt = event.query.state.dataUpdatedAt;
+        if (updatedAt <= 0 || lastSnapshotUpdatedAtRef.current.get(key[1]) === updatedAt) return;
         const data = event.query.state.data as SpaceSnapshotResponse | undefined;
-        if (data) applySpaceSnapshot(data);
+        if (data) {
+          lastSnapshotUpdatedAtRef.current.set(key[1], updatedAt);
+          applySpaceSnapshot(data);
+        }
       }
     });
   }, [queryClient, applySpaceSnapshot]);
 
   useEffect(() => {
     if (bootstrapQuery.dataUpdatedAt > 0) {
-      setLastSyncedAt(bootstrapQuery.dataUpdatedAt);
       setDaemonStatus((cur) => (cur === "offline" ? "connected" : cur));
     }
   }, [bootstrapQuery.dataUpdatedAt]);
@@ -280,6 +289,7 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     epochCounterRef.current = 0;
     committedBootstrapStartEpochRef.current = 0;
     loadedSpaceIdsRef.current.clear();
+    lastSnapshotUpdatedAtRef.current.clear();
     validSpaceIdsRef.current = null;
     setPinnedSpaceIds({});
     setNotesBySpace({});
@@ -303,7 +313,6 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     const unsubscribe = silanClient.subscribeEvents(
       (ev) => {
         if (disposed) return;
-        setLastSyncedAt(Date.now());
         const invPlan = applyDaemonEventToQueryClient(queryClient, ev, { onFullReset: () => silanClient.resetCursor() });
         const spaceIdsToRefetch: string[] = [];
         if (invPlan.fullReset) {
@@ -508,7 +517,7 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
   }, [bots]);
 
   return {
-    daemonState, daemonError, daemonStatus, daemonVersion, authSession, lastSyncedAt,
+    daemonState, daemonError, daemonStatus, daemonVersion, authSession,
     refreshFromDaemon, refreshSlices, ensureSpaceLoaded, prefetchSpaceSnapshot,
     spaces, activeSpaces, sidebarSpaces, pinnedSpaceIds,
     notesBySpace, delibsBySpace, spaceBotsBySpace, workstreamsBySpace,

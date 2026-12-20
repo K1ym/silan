@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowSquareOut,
+  BookOpen,
   Columns,
   FileText,
   MagnifyingGlass,
   SidebarSimple,
-  Sparkle,
   X,
 } from "@/ui/icons";
 import type { UpdateMemoryPayload } from "@/api/silanTypes";
+import { StreamingMarkdown } from "@/components/stream/StreamingMarkdown";
 import { MemoryGovernancePane } from "@/features/knowledge/MemoryGovernancePane";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
@@ -103,7 +104,7 @@ export function KnowledgeWorkspace({
           spaceName: sp.name,
           title: n.title,
           summary: n.summary,
-          bodyText: n.blocks.map((b) => (b.heading ? `${b.heading}\n${b.body}` : b.body)).join("\n\n"),
+          bodyText: n.blocks.map((b) => (b.heading ? `## ${b.heading}\n\n${b.body}` : b.body)).join("\n\n"),
           revision: n.revision,
           updatedAt: n.updatedAt,
           wordCount: n.wordCount,
@@ -242,9 +243,9 @@ export function KnowledgeWorkspace({
           <p className="mt-1 text-ui text-ink-3">在任意空间中创建动态笔记后，这里会自动汇总并支持跨空间并置阅读。</p>
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          {/* Left Doc Index */}
-          <div className="w-[248px] shrink-0 overflow-y-auto border-r border-line-soft bg-canvas p-3 max-md:w-[196px]">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+          {/* Left Doc Index (stacks cleanly above reader on narrow viewports) */}
+          <div className="max-h-52 shrink-0 overflow-y-auto border-b border-line-soft bg-canvas p-3 md:max-h-none md:w-[248px] md:border-r md:border-b-0">
             <div className="flex flex-col gap-1">
               {filteredDocs.map((doc) => {
                 const isPrimary = primaryDoc?.id === doc.id;
@@ -281,9 +282,9 @@ export function KnowledgeWorkspace({
           </div>
 
           {/* Right Split Reader */}
-          <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
             {primaryDoc && (
-              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-6">
+              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-5 md:px-6 md:py-6">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line-soft pb-3">
                   <div>
                     <div className="text-meta text-ink-3">
@@ -291,7 +292,7 @@ export function KnowledgeWorkspace({
                     </div>
                     <h2 className="mt-0.5 text-title font-medium text-ink">{primaryDoc.title}</h2>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <Button variant="ghost" size="sm" onClick={() => onOpenWorkbenchNote(primaryDoc.spaceId, primaryDoc.id)}>
                       <SidebarSimple size={13.5} className="scale-x-[-1]" />
                       <span>工作台编辑</span>
@@ -306,14 +307,12 @@ export function KnowledgeWorkspace({
                     </Button>
                   </div>
                 </div>
-                <div className="whitespace-pre-wrap text-read leading-read text-ink-2">
-                  {primaryDoc.bodyText}
-                </div>
+                <StreamingMarkdown content={primaryDoc.bodyText || "（空白动态笔记）"} />
               </div>
             )}
 
             {primaryDoc && compareDoc && (
-              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto border-l border-line bg-canvas px-6 py-6">
+              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto border-t border-line bg-canvas px-5 py-5 md:px-6 md:py-6 lg:border-t-0 lg:border-l">
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line-soft pb-3">
                   <div className="min-w-0">
                     <div className="text-meta text-ink-3">
@@ -358,7 +357,7 @@ export function KnowledgeWorkspace({
                         ])
                       }
                     >
-                      <Sparkle size={13} />
+                      <BookOpen size={13} />
                       <span>基于两篇发问</span>
                     </Button>
                     <button
@@ -371,9 +370,7 @@ export function KnowledgeWorkspace({
                     </button>
                   </div>
                 </div>
-                <div className="whitespace-pre-wrap text-read leading-read text-ink-2">
-                  {compareDoc.bodyText}
-                </div>
+                <StreamingMarkdown content={compareDoc.bodyText || "（空白动态笔记）"} />
               </div>
             )}
           </div>

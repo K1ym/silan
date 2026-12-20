@@ -202,18 +202,18 @@ export async function submitLiveBotLifecycle(
 ): Promise<{ ok: boolean; message: string }> {
   try {
     if (next === "archived") {
-      const res = await client.archiveBot(botId, "用户归档降权 Bot");
+      const res = await client.archiveBot(botId, "用户归档降权协作者");
       await refresh();
       return {
         ok: true,
-        message: `已归档降权 Bot（私有舱 ${res.archivedMemories?.affectedCount ?? 0} 条与空间舱 ${res.archivedBotInSpaceCount ?? 0} 条记忆同步降权，随时可唤醒）`,
+        message: `已归档降权协作者（私有舱 ${res.archivedMemories?.affectedCount ?? 0} 条与空间舱 ${res.archivedBotInSpaceCount ?? 0} 条记忆同步降权，随时可唤醒）`,
       };
     }
-    const res = await client.wakeBot(botId, "用户按需唤醒 Bot");
+    const res = await client.wakeBot(botId, "用户按需唤醒协作者");
     await refresh();
     const total = (res.wokenMemories?.affectedCount ?? 0) + (res.wokenBotInSpaceCount ?? 0);
-    return { ok: true, message: `已唤醒 Bot（恢复 ${total} 条关联记忆）` };
+    return { ok: true, message: `已唤醒协作者（恢复 ${total} 条关联记忆）` };
   } catch (err) {
-    return { ok: false, message: err instanceof Error ? err.message : "Bot 状态切换失败" };
+    return { ok: false, message: err instanceof Error ? err.message : "协作者状态切换失败" };
   }
 }

@@ -142,7 +142,7 @@ export function MemoryGovernancePane({
             ))}
           </div>
           <span className="text-meta text-ink-3">
-            L0/L1/L2 全层白盒记忆 · 协作者私有舱 / 协作者空间舱严格隔离 · 涉密彻底遗忘位于「设置 → 隐私与权限」
+            全层白盒记忆 · 协作者私有舱 / 协作者空间舱严格隔离 · 彻底遗忘位于「设置 → 数据与备份」
           </span>
         </div>
 

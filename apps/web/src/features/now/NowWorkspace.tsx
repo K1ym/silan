@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
-import { Check, CheckCircle, Compass, Scales, ShieldWarning, Warning, X } from "@/ui/icons";
+import { useEffect, useRef, useState } from "react";
+import { Check, CheckCircle, Compass, Scales, ShieldWarning, Warning } from "@/ui/icons";
 import type { DaemonEffectSummary } from "@/api/silanTypes";
+import { playSoundCue } from "@/lib/soundCues";
+import { ApprovalCard } from "@/ui/ai/ApprovalCard";
 import { Button } from "@/ui/Button";
 import type {
   ActionOutcome,
@@ -10,6 +12,10 @@ import type {
   SpaceItem,
 } from "@/types/domain";
 import { cn } from "@/lib/cn";
+
+export function shouldShowSnoozedRestore(snoozedCount: number): boolean {
+  return snoozedCount > 0;
+}
 
 /**
  * Real Triage Inbox (`此刻` — 100% Real Web-Live Data, Zero Mock Cards):
@@ -45,12 +51,44 @@ export function NowWorkspace({
 }) {
   const [showCompleted, setShowCompleted] = useState(false);
   const [busyEffectId, setBusyEffectId] = useState<string | null>(null);
+  const [snoozedIds, setSnoozedIds] = useState<Set<string>>(() => new Set());
+  const alertedEffectIdsRef = useRef<Set<string>>(new Set());
 
   const spaceNames = Object.fromEntries(spaces.map((s) => [s.id, s.name]));
-  const pendingEffects = effects.filter((e) => e.state === "Proposed" || e.state === "Prepared");
+  const activeEffects = effects.filter(
+    (e) =>
+      (e.state === "Proposed" || e.state === "Prepared" || e.state === "Authorized") &&
+      !snoozedIds.has(e.effectId),
+  );
+  const pendingEffects = activeEffects.filter((e) => e.state === "Proposed" || e.state === "Prepared");
   const flippedDelibs = Object.values(delibsBySpace)
     .flat()
     .filter((d) => d.status === "flipped");
+
+  useEffect(() => {
+    const fresh = pendingEffects.find((e) => !alertedEffectIdsRef.current.has(e.effectId));
+    if (!fresh) return;
+    for (const e of pendingEffects) alertedEffectIdsRef.current.add(e.effectId);
+    playSoundCue("attention");
+  }, [pendingEffects]);
+
+  const handleDecideEffect = async (effectId: string, action: "authorize" | "cancel") => {
+    if (!onDecideEffect || busyEffectId) return;
+    setBusyEffectId(effectId);
+    try {
+      const r = await onDecideEffect(effectId, action);
+      onNotify(r.message);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "外部动作处理失败");
+    } finally {
+      setBusyEffectId(null);
+    }
+  };
+
+  const handleSnoozeEffect = (effectId: string) => {
+    setSnoozedIds((cur) => new Set(cur).add(effectId));
+    onNotify("已暂缓提醒，动作仍保留为待确认状态");
+  };
 
   const openCommits = commitments.filter((c) => !c.done);
   const doneCommits = commitments.filter((c) => c.done);
@@ -65,7 +103,7 @@ export function NowWorkspace({
   }, [commitJump, commitments]);
 
   const isEmpty =
-    pendingEffects.length === 0 &&
+    activeEffects.length === 0 &&
     conflicts.length === 0 &&
     flippedDelibs.length === 0 &&
     openCommits.length === 0;
@@ -82,15 +120,26 @@ export function NowWorkspace({
               只呈现需要你知情、审批、裁决或履约的真实事项。
             </p>
           </div>
-          {doneCommits.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowCompleted((v) => !v)}
-              className="text-meta text-ink-3 transition-colors hover:text-ink"
-            >
-              {showCompleted ? "隐藏已完成" : `查看已完成 (${doneCommits.length})`}
-            </button>
-          )}
+          <div className="flex shrink-0 items-center gap-3">
+            {shouldShowSnoozedRestore(snoozedIds.size) && (
+              <button
+                type="button"
+                onClick={() => setSnoozedIds(new Set())}
+                className="text-meta font-medium text-accent-ink hover:underline"
+              >
+                恢复已暂缓项 ({snoozedIds.size})
+              </button>
+            )}
+            {doneCommits.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowCompleted((v) => !v)}
+                className="text-meta text-ink-3 transition-colors hover:text-ink"
+              >
+                {showCompleted ? "隐藏已完成" : `查看已完成 (${doneCommits.length})`}
+              </button>
+            )}
+          </div>
         </div>
 
         {isEmpty && !showCompleted ? (
@@ -100,75 +149,48 @@ export function NowWorkspace({
             <p className="mt-1 text-ui text-ink-3">
               当外部写入待审批、承诺待履约、产生记忆冲突或裁决前提被推翻时，它们会在这里自然浮现。
             </p>
+            {shouldShowSnoozedRestore(snoozedIds.size) && (
+              <button
+                type="button"
+                onClick={() => setSnoozedIds(new Set())}
+                className="mt-4 inline-flex h-8 items-center rounded-control bg-accent-tint px-3 text-meta font-medium text-accent-ink transition-opacity hover:opacity-90"
+              >
+                恢复已暂缓项 ({snoozedIds.size})
+              </button>
+            )}
           </div>
         ) : (
           <div className="flex flex-col gap-8">
-            {/* 0. Pending Ring-0 External Effect Approvals */}
-            {pendingEffects.length > 0 && onDecideEffect && (
+            {/* 0. External Action Confirmations (Proposed / Prepared / Authorized) */}
+            {activeEffects.length > 0 && onDecideEffect && (
               <section>
-                <div className="mb-3 flex items-center gap-1.5 text-meta font-medium text-amber">
-                  <ShieldWarning size={13.5} />
-                  <span>待审批外部动作 ({pendingEffects.length})</span>
+                <div className="mb-3 flex items-center justify-between gap-2 text-meta font-medium text-amber">
+                  <span className="inline-flex items-center gap-1.5">
+                    <ShieldWarning size={13.5} />
+                    <span>外部动作确认 ({activeEffects.length})</span>
+                  </span>
+                  {shouldShowSnoozedRestore(snoozedIds.size) && (
+                    <button
+                      type="button"
+                      onClick={() => setSnoozedIds(new Set())}
+                      className="text-micro font-normal text-accent-ink hover:underline"
+                    >
+                      恢复已暂缓项 ({snoozedIds.size})
+                    </button>
+                  )}
                 </div>
                 <div className="flex flex-col gap-3">
-                  {pendingEffects.map((eff) => {
-                    const busy = busyEffectId === eff.effectId;
-                    return (
-                      <div key={eff.effectId} className="mat-card rounded-drawer p-4">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="rounded-badge bg-amber-tint px-1.5 py-0.5 font-mono text-micro text-amber">
-                                {eff.state}
-                              </span>
-                              <span className="font-mono text-ui text-ink">{eff.effectId}</span>
-                            </div>
-                            <div className="mt-1 text-meta text-ink-3">
-                              {eff.spaceId ? `${spaceNames[eff.spaceId] ?? eff.spaceId} · ` : ""}
-                              端口 {eff.portId} → {eff.sinkId}（{eff.effectiveClass}）
-                            </div>
-                            {eff.targetPath && (
-                              <div className="mt-1 truncate font-mono text-micro text-ink-2">
-                                {eff.targetPath}
-                              </div>
-                            )}
-                          </div>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={busy}
-                              onClick={() => {
-                                setBusyEffectId(eff.effectId);
-                                void onDecideEffect(eff.effectId, "cancel").then((r) => {
-                                  setBusyEffectId(null);
-                                  onNotify(r.message);
-                                });
-                              }}
-                            >
-                              <X size={13} />
-                              <span>撤销</span>
-                            </Button>
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              disabled={busy}
-                              onClick={() => {
-                                setBusyEffectId(eff.effectId);
-                                void onDecideEffect(eff.effectId, "authorize").then((r) => {
-                                  setBusyEffectId(null);
-                                  onNotify(r.message);
-                                });
-                              }}
-                            >
-                              <Check size={13} weight="bold" />
-                              <span>批准授权</span>
-                            </Button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {activeEffects.map((eff) => (
+                    <ApprovalCard
+                      key={eff.effectId}
+                      effect={eff}
+                      spaceName={eff.spaceId ? (spaceNames[eff.spaceId] ?? eff.spaceId) : null}
+                      busy={busyEffectId === eff.effectId}
+                      onSnooze={handleSnoozeEffect}
+                      onCancel={(id) => void handleDecideEffect(id, "cancel")}
+                      onAuthorize={(id) => void handleDecideEffect(id, "authorize")}
+                    />
+                  ))}
                 </div>
               </section>
             )}

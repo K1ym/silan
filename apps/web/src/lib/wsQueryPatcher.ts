@@ -6,6 +6,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { DaemonEventFrame } from "@/api/silanTypes";
 import { queryKeys } from "@/lib/queryKeys";
+import { getV04DomainInvalidationKeys } from "@/lib/wsInvalidationMap";
 
 export type QueryInvalidationPlan = { fullReset: boolean; keys: readonly (readonly unknown[])[] };
 
@@ -71,12 +72,19 @@ export function planDaemonEventInvalidation(ev: DaemonEventFrame): QueryInvalida
   return plan([queryKeys.workspaceBootstrap]);
 }
 
+export function planFullDaemonEventInvalidation(ev: DaemonEventFrame): QueryInvalidationPlan {
+  const base = planDaemonEventInvalidation(ev);
+  if (base.fullReset) return base;
+  const domainKeys = getV04DomainInvalidationKeys(ev);
+  return domainKeys.length > 0 ? plan([...base.keys, ...domainKeys]) : base;
+}
+
 export function applyDaemonEventToQueryClient(
   queryClient: Pick<QueryClient, "invalidateQueries">,
   ev: DaemonEventFrame,
   opts?: { onFullReset?: () => void },
 ): QueryInvalidationPlan {
-  const res = planDaemonEventInvalidation(ev);
+  const res = planFullDaemonEventInvalidation(ev);
   if (res.fullReset) {
     opts?.onFullReset?.();
     void queryClient.invalidateQueries();

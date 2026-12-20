@@ -2,41 +2,12 @@ import { useEffect, useState } from "react";
 import { ArrowsClockwise, SpeakerHigh } from "@/ui/icons";
 import type { DaemonConnectionStatus } from "@/api/silanTypes";
 import type { ThemeMode } from "@/hooks/useViewportAndShortcuts";
+import { isMicroSoundEnabled, playSoundCue } from "@/lib/soundCues";
 import { useUiStore, type PerfMode } from "@/stores/useUiStore";
 import type { AuthSessionInfo, DaemonSyncState } from "@/types/domain";
 import { Button } from "@/ui/Button";
 import { Switch } from "@/ui/Switch";
 import { cn } from "@/lib/cn";
-
-function playPorcelainCue(): void {
-  let ctx: AudioContext | null = null;
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    ctx = new AudioCtx();
-    const activeCtx = ctx;
-    const now = activeCtx.currentTime;
-    const osc = activeCtx.createOscillator();
-    const gain = activeCtx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(520, now);
-    osc.frequency.exponentialRampToValueAtTime(880, now + 0.18);
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.08, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
-    osc.connect(gain);
-    gain.connect(activeCtx.destination);
-    osc.onended = () => {
-      try { osc.disconnect(); } catch { /* ignore */ }
-      try { gain.disconnect(); } catch { /* ignore */ }
-      void activeCtx.close().catch(() => {});
-    };
-    osc.start(now);
-    osc.stop(now + 0.24);
-  } catch {
-    if (ctx) void ctx.close().catch(() => {});
-  }
-}
 
 function readBoolPref(key: string): boolean {
   try {
@@ -44,6 +15,11 @@ function readBoolPref(key: string): boolean {
   } catch {
     return false;
   }
+}
+
+function notifyMotionPreferenceChanged(detail: { reducedMotion?: boolean; perfMode?: PerfMode }): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("silan-motion-pref-changed", { detail }));
 }
 
 export function AppearanceFluencySection({
@@ -68,12 +44,13 @@ export function AppearanceFluencySection({
   const perfMode = useUiStore((s) => s.perfMode);
   const setPerfMode = useUiStore((s) => s.setPerfMode);
   const [reducedMotion, setReducedMotion] = useState(() => readBoolPref("silan-reduced-motion"));
-  const [soundEnabled, setSoundEnabled] = useState(() => readBoolPref("silan-micro-sound"));
+  const [soundEnabled, setSoundEnabled] = useState(() => isMicroSoundEnabled());
   const [syncing, setSyncing] = useState(false);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-reduced-motion", String(reducedMotion));
     try { window.localStorage?.setItem("silan-reduced-motion", String(reducedMotion)); } catch { /* ignore */ }
+    notifyMotionPreferenceChanged({ reducedMotion });
   }, [reducedMotion]);
 
   useEffect(() => {
@@ -83,6 +60,7 @@ export function AppearanceFluencySection({
   const daemonReady = daemonState === "ready";
   const handlePerfChange = (next: PerfMode) => {
     setPerfMode(next);
+    notifyMotionPreferenceChanged({ perfMode: next });
     onNotify(next === "smooth" ? "已切换为高帧率轻量模式（关闭模糊）" : "已恢复标准流畅度");
   };
 
@@ -111,7 +89,7 @@ export function AppearanceFluencySection({
       <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
         <div className="min-w-0 flex-1">
           <div className="text-base text-ink">界面流畅度</div>
-          <div className="mt-0.5 text-meta text-ink-3">高帧率轻量模式关闭背景模糊，适合低功耗设备保持 60fps 滚动</div>
+          <div className="mt-0.5 text-meta text-ink-3">高帧率轻量模式关闭背景模糊与多余动效，减少设备负载并保持原生高刷流畅滚动</div>
         </div>
         <div role="group" aria-label="界面流畅度" className="mat-segmented inline-flex items-center gap-0.5 rounded-row p-0.5">
           {([{ id: "balanced", label: "标准" }, { id: "smooth", label: "高帧率轻量" }] as const).map((opt) => (
@@ -141,13 +119,28 @@ export function AppearanceFluencySection({
           <div className="text-base text-ink">微提示音（水与瓷）</div>
           <div className="mt-0.5 flex items-center gap-2 text-meta text-ink-3">
             <span>任务完成或等待确认时发出极轻提示音</span>
-            <button type="button" onClick={() => { playPorcelainCue(); onNotify("已试听水与瓷轻提示音"); }} className="inline-flex items-center gap-1 text-accent-ink hover:underline underline-offset-4">
+            <button
+              type="button"
+              onClick={() => {
+                const played = playSoundCue("confirm", { force: true });
+                onNotify(played ? "已试听水与瓷轻提示音" : "当前浏览器音频上下文不可用");
+              }}
+              className="inline-flex items-center gap-1 text-accent-ink hover:underline underline-offset-4"
+            >
               <SpeakerHigh size={12} />
               <span>试听</span>
             </button>
           </div>
         </div>
-        <Switch checked={soundEnabled} onChange={(v) => { setSoundEnabled(v); if (v) playPorcelainCue(); }} label="微提示音" />
+        <Switch
+          checked={soundEnabled}
+          onChange={(v) => {
+            setSoundEnabled(v);
+            try { window.localStorage?.setItem("silan-micro-sound", String(v)); } catch { /* ignore */ }
+            if (v) playSoundCue("confirm", { force: true });
+          }}
+          label="微提示音"
+        />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">

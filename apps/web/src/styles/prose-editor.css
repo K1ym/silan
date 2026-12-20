@@ -2,7 +2,7 @@
 :root {
   --shiki-bg: var(--canvas);
   --shiki-fg: var(--ink);
-  --shiki-border: var(--line-soft);
+  --shiki-border: var(--line);
   --shiki-comment: var(--ink-4);
   --shiki-keyword: var(--accent-ink);
   --shiki-string: var(--green);
@@ -44,8 +44,8 @@
   color: var(--ink-2);
 }
 .silan-prose hr { margin: 1em 0; border: 0; border-top: var(--border-hairline) solid var(--line-soft); }
-.silan-prose table { width: 100%; border-collapse: collapse; margin: 0.75em 0; font-size: var(--text-ui); }
-.silan-prose th, .silan-prose td { border: var(--border-hairline) solid var(--line); padding: 6px 10px; text-align: left; }
+.silan-prose table { display: block; width: 100%; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0.75em 0; font-size: var(--text-ui); }
+.silan-prose th, .silan-prose td { border: var(--border-hairline) solid var(--line); padding: 6px 10px; text-align: left; white-space: nowrap; }
 .silan-prose th { background: var(--canvas); font-weight: var(--weight-ui); }
 .silan-prose a { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 3px; }
 .silan-code-block {
@@ -53,33 +53,42 @@
   border: var(--border-hairline) solid var(--shiki-border);
   border-radius: var(--radius-popover);
   background: var(--shiki-bg);
+  box-shadow: none;
   overflow: hidden;
+}
+.silan-code-header {
+  display: flex; align-items: center; justify-content: space-between; height: 34px; padding: 0 12px;
+  border-bottom: var(--border-hairline) solid var(--line-soft); font-size: 12px; color: var(--ink-3);
 }
 .silan-code-pre {
   margin: 0;
   padding: 12px 14px;
   overflow-x: auto;
   font-family: var(--font-mono);
-  font-size: var(--text-meta);
-  line-height: var(--leading-prose);
+  font-size: 13px;
+  line-height: 21px;
   color: var(--shiki-fg);
 }
 
 /* ── Tiptap v3 Dynamic Note Block Editor ────────────────────────────────── */
 .silan-tiptap .ProseMirror { outline: none; min-height: 260px; font-size: var(--text-read); line-height: var(--leading-read); color: var(--ink); }
 .silan-tiptap .ProseMirror > * { position: relative; margin: 0.5em 0; padding-left: 12px; border-left: 2px solid transparent; transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease; }
-.silan-tiptap .ProseMirror > [data-block-author="user"] { border-left-color: var(--note-human-bar); }
+.silan-tiptap .ProseMirror > [data-block-author="user"] { border-left-color: var(--note-human-bar); margin-top: 0.9em; }
 .silan-tiptap .ProseMirror > [data-block-author="user"]:hover::after,
 .silan-tiptap .ProseMirror > [data-block-author="user"]:focus-within::after {
   content: "你手写 · 受保护";
   position: absolute;
-  top: 2px;
+  top: -16px;
   right: 0;
+  z-index: 2;
   font-family: var(--font-sans);
   font-size: var(--text-micro);
+  line-height: 1.25;
   color: var(--ink-4);
   background: var(--page);
-  padding: 0 4px;
+  border: var(--border-hairline) solid var(--line-soft);
+  border-radius: var(--radius-badge);
+  padding: 0 5px;
   pointer-events: none;
 }
 .silan-tiptap .ProseMirror > [data-source-ref^="turn:"]::before,

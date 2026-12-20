@@ -209,13 +209,15 @@ export function mergeWorkspaceCommitments(
   return [...byId.values()];
 }
 
-const PENDING_EFFECT_STATES = new Set(["Proposed", "Prepared"]);
+const PENDING_EFFECT_STATES = new Set(["Proposed", "Prepared", "Authorized"]);
+const BOOTSTRAP_APPROVALS_LIMIT = 50;
 
 /**
  * Merges full workspace effects (`GET /api/effects`) with freshly refetched
  * `workspaceBootstrap.approvals.items` so stale cached `effectsQuery.data`
  * (when `FolderWorkbench` / `Now` is closed and `effectsQuery` is disabled)
- * never shadows resolved or newly proposed pending approvals (`FE2A-R2-B1`).
+ * never shadows resolved or newly proposed pending approvals (`FE2A-R2-B1`, `B8`).
+ * Respects daemon bootstrap completeness (`spaceId !== null` and `< 50` cap).
  */
 export function mergeWorkspaceEffects(
   fullEffects: readonly DaemonEffectSummary[] | undefined,
@@ -229,9 +231,12 @@ export function mergeWorkspaceEffects(
     bootstrapPendingItems !== undefined &&
     (bootTs > fullTs || (opts?.effectsEnabled === false && bootTs >= fullTs));
   if (!bootstrapIsNewer) return [...fullEffects];
+  const bootstrapComplete = bootstrapPendingItems.length < BOOTSTRAP_APPROVALS_LIMIT;
   const byId = new Map<string, DaemonEffectSummary>();
   for (const item of fullEffects) {
-    if (!PENDING_EFFECT_STATES.has(item.state)) byId.set(item.effectId, item);
+    const coveredByCompleteBootstrap =
+      bootstrapComplete && PENDING_EFFECT_STATES.has(item.state) && item.spaceId !== null;
+    if (!coveredByCompleteBootstrap) byId.set(item.effectId, item);
   }
   for (const pending of bootstrapPendingItems) {
     byId.set(pending.effectId, pending);

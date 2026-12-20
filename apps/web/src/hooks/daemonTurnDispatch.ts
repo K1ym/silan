@@ -1,37 +1,20 @@
 import { silanClient, type DaemonSseEvent } from "@/api/silanClient";
-import type {
-  BotDirectTurnResponse,
-  LifecycleState,
-  RuntimeTextAttachmentInput,
-  RuntimeTurnResponse,
-} from "@/api/silanTypes";
+import type { BotDirectTurnResponse, QuickSummonResponse, RuntimeTurnResponse } from "@/api/silanTypes";
+import { buildLiveAgentTurn, buildQuickSummonTurn, mapPersistedTurnsToConversation, type StreamedTurnExtras } from "@/hooks/daemonMappers";
 import {
-  buildLiveAgentTurn,
-  buildQuickSummonTurn,
-  mapPersistedTurnsToConversation,
-} from "@/hooks/daemonMappers";
-import { redactAllSecrets } from "@/lib/promptHelpers";
-import { useStreamStore } from "@/stores/useStreamStore";
+  appendNoteExcerptsToPrompt, MAX_TOTAL_ATTACHMENT_UTF8_BYTES, prepareLiveTurnInput, resolveActiveBot,
+  resolveNoteChipAttachments, scrubSecretsFixpoint, type NoteResolutionScope, type PreparedLiveTurnInput,
+  type ResolvedNoteAttachment, type SpaceScopeMeta,
+} from "@/hooks/turnAttachments";
+import { useStreamStore, type StreamingToolCall } from "@/stores/useStreamStore";
 import type {
-  AttachedChip,
-  BotRecord,
-  ConversationTurn,
-  Persona,
-  SessionThreadSummary,
-  SpaceNote,
+  AgentToolCall, AgentToolCallStatus, AttachedChip, BotRecord,
+  ConversationTurn, Persona, SessionThreadSummary, SpaceNote,
 } from "@/types/domain";
 
-export type SpaceScopeMeta = {
-  id: string;
-  lifecycleState?: LifecycleState;
-  archived?: boolean;
-};
-
-export type NoteResolutionScope = {
-  allowedSpaceIds?: readonly string[];
-  spaces?: readonly SpaceScopeMeta[];
-  speaker?: Persona;
-  bots?: readonly BotRecord[];
+export {
+  MAX_TOTAL_ATTACHMENT_UTF8_BYTES, prepareLiveTurnInput, resolveNoteChipAttachments, scrubSecretsFixpoint,
+  type NoteResolutionScope, type PreparedLiveTurnInput, type ResolvedNoteAttachment, type SpaceScopeMeta,
 };
 
 export type LiveTurnDispatchParams = {
@@ -45,6 +28,7 @@ export type LiveTurnDispatchParams = {
   notesBySpace?: Record<string, SpaceNote[]>;
   conversationId?: string;
   includeArchived?: boolean;
+  thinkingEffort?: string;
   streamKey?: string;
   signal?: AbortSignal;
 };
@@ -57,325 +41,95 @@ export type LiveTurnDispatchResult =
       autoAttachedBot: boolean;
       attachedBotName?: string;
     }
-  | {
-      ok: false;
-      error: string;
-    };
+  | { ok: false; error: string };
 
-export type ResolvedNoteAttachment = {
-  noteId: string;
-  title: string;
-  markdown: string;
-  attachment: RuntimeTextAttachmentInput;
-};
-
-export type PreparedLiveTurnInput =
-  | {
-      ok: true;
-      effectivePrompt: string;
-      resolvedNotes: ResolvedNoteAttachment[];
-    }
-  | {
-      ok: false;
-      error: string;
-    };
-
-const MAX_NOTE_ATTACHMENTS = 8;
-const MAX_ATTACHMENT_MARKDOWN_CHARS = 120_000;
-export const MAX_TOTAL_ATTACHMENT_UTF8_BYTES = 1_400_000;
-const MAX_INLINE_NOTES_BUDGET = 8_000;
-const MAX_SECRET_SCRUB_PASSES = 4;
-const MIN_REMAINING_ATTACHMENT_BYTES = 64;
-const TRUNCATION_SUFFIX = "\n…（已截断）";
-const UTF8_ENCODER = new TextEncoder();
-const TRUNCATION_SUFFIX_BYTES = UTF8_ENCODER.encode(TRUNCATION_SUFFIX).byteLength;
-
-function utf8ByteLength(text: string): number {
-  return UTF8_ENCODER.encode(text).byteLength;
+function scrubToolValue(v: unknown, depth = 0): unknown {
+  if (typeof v === "string") return scrubSecretsFixpoint(v);
+  if (depth > 4 || !v || typeof v !== "object") return v;
+  if (Array.isArray(v)) return v.map((x) => scrubToolValue(x, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) out[k] = scrubToolValue(val, depth + 1);
+  return out;
 }
 
-function isSpaceArchived(space: SpaceScopeMeta): boolean {
-  return space.archived === true || space.lifecycleState === "archived";
+/**
+ * Normalizes tool calls across `pi-ai` (`arguments`) and legacy daemon (`args`).
+ * Redacts secret-bearing args and full result previews BEFORE truncation (B5).
+ */
+export function normalizeAgentToolCall(
+  raw: Record<string, unknown>,
+  defaultStatus: AgentToolCallStatus = "requested",
+): AgentToolCall {
+  const name = typeof raw.name === "string" && raw.name ? raw.name : "tool";
+  const rawArgs = raw.arguments ?? raw.args;
+  const args =
+    rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
+      ? (scrubToolValue(rawArgs) as Record<string, unknown>)
+      : undefined;
+
+  let status: AgentToolCallStatus = defaultStatus;
+  if (raw.status === "completed" || raw.status === "done") status = "completed";
+  else if (raw.status === "failed" || raw.status === "error" || (typeof raw.error === "string" && raw.error)) status = "failed";
+  else if (raw.status === "running") status = "running";
+  else if (raw.status === "requested") status = "requested";
+  else if (raw.result !== undefined) status = "completed";
+
+  const rawPreview = typeof raw.result === "string" ? raw.result : typeof raw.error === "string" ? raw.error : undefined;
+  const resultPreview = rawPreview !== undefined ? scrubSecretsFixpoint(rawPreview).slice(0, 240) : undefined;
+
+  return { id: typeof raw.id === "string" ? raw.id : undefined, name, arguments: args, status, resultPreview };
 }
 
-function isReadonlyStringArray(
-  val: readonly string[] | NoteResolutionScope,
-): val is readonly string[] {
-  return Array.isArray(val);
+const TOOL_STATUS_RANK: Record<AgentToolCallStatus, number> = { requested: 0, running: 1, completed: 2, failed: 2 };
+
+function toStoreToolCall(tc: AgentToolCall): StreamingToolCall {
+  const status: StreamingToolCall["status"] =
+    tc.status === "completed" ? "done" : tc.status === "failed" ? "error" : tc.status === "running" ? "running" : "requested";
+  return { id: tc.id, name: tc.name, args: tc.arguments, status, resultPreview: tc.resultPreview };
 }
 
-function normalizeScope(
-  scope?: readonly string[] | NoteResolutionScope,
-): NoteResolutionScope {
-  if (!scope) return {};
-  return isReadonlyStringArray(scope) ? { allowedSpaceIds: scope } : scope;
-}
-
-function resolveActiveBot(speaker: Persona, bots: readonly BotRecord[]): BotRecord | undefined {
-  if (!speaker.isRole) return undefined;
-  return bots.find(
-    (b) =>
-      !b.isMainBrain &&
-      b.lifecycleState !== "archived" &&
-      (b.id === speaker.botId || b.id === speaker.id || b.personaId === speaker.id),
-  );
-}
-
-export function scrubSecretsFixpoint(input: string): string {
-  let current = input;
-  for (let pass = 0; pass < MAX_SECRET_SCRUB_PASSES; pass += 1) {
-    const { cleaned, redactedCount } = redactAllSecrets(current);
-    current = cleaned;
-    if (redactedCount === 0) return current;
-  }
-  return redactAllSecrets(current).redactedCount > 0 ? "[REDACTED]" : current;
-}
-
-function truncateToUtf8Bytes(text: string, maxBytes: number): string {
-  if (maxBytes <= 0) return "";
-  if (utf8ByteLength(text) <= maxBytes) return text;
-  const contentBudget = maxBytes - TRUNCATION_SUFFIX_BYTES;
-  if (contentBudget <= 0) return "";
-
-  let lo = 0;
-  let hi = text.length;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >>> 1;
-    const adjusted =
-      mid > 0 && mid < text.length && text.charCodeAt(mid - 1) >= 0xd800 && text.charCodeAt(mid - 1) <= 0xdbff
-        ? mid - 1
-        : mid;
-    if (utf8ByteLength(text.slice(0, adjusted)) <= contentBudget) {
-      lo = mid;
-    } else {
-      hi = mid - 1;
-    }
-  }
-
-  let cut = lo;
-  if (cut > 0 && text.charCodeAt(cut - 1) >= 0xd800 && text.charCodeAt(cut - 1) <= 0xdbff) {
-    cut -= 1;
-  }
-  const head = text.slice(0, cut).trimEnd();
-  return head ? `${head}${TRUNCATION_SUFFIX}` : "";
-}
-
-function serializeNoteToMarkdown(note: SpaceNote, safeTitle: string): string {
-  const sections: string[] = [`# ${safeTitle}`];
-  for (const block of note.blocks) {
-    const heading = block.heading?.trim();
-    const body = block.body.trim();
-    if (heading) sections.push(`## ${heading}`);
-    if (body) sections.push(body);
-  }
-  return scrubSecretsFixpoint(sections.join("\n\n")).slice(0, MAX_ATTACHMENT_MARKDOWN_CHARS);
-}
-
-function deriveAllowedSpaceIds(params: {
-  spaceId: string | null;
-  spaces?: readonly SpaceScopeMeta[];
-  speaker?: Persona;
-  bots?: readonly BotRecord[];
-  allowedSpaceIds?: readonly string[];
-}): readonly string[] | undefined {
-  const nonArchivedSet = params.spaces
-    ? new Set(params.spaces.filter((s) => !isSpaceArchived(s)).map((s) => s.id))
-    : null;
-  const explicitSet = params.allowedSpaceIds ? new Set(params.allowedSpaceIds) : null;
-
-  if (params.spaceId !== null) {
-    if (explicitSet && !explicitSet.has(params.spaceId)) return [];
-    if (nonArchivedSet && !nonArchivedSet.has(params.spaceId)) return [];
-    return [params.spaceId];
-  }
-
-  let candidateIds: string[];
-  if (params.speaker?.isRole) {
-    const bot = resolveActiveBot(params.speaker, params.bots ?? []);
-    if (!bot) return [];
-    candidateIds = [...bot.activeSpaceIds];
-  } else if (explicitSet) {
-    candidateIds = [...explicitSet];
-  } else if (nonArchivedSet) {
-    candidateIds = [...nonArchivedSet];
-  } else {
-    return undefined;
-  }
-
-  if (nonArchivedSet) {
-    candidateIds = candidateIds.filter((sid) => nonArchivedSet.has(sid));
-  }
-  if (explicitSet) {
-    candidateIds = candidateIds.filter((sid) => explicitSet.has(sid));
-  }
-  return candidateIds;
-}
-
-function findNoteById(
-  noteId: string,
-  spaceId: string | null,
-  notesBySpace?: Record<string, SpaceNote[]>,
-  allowedSpaceIds?: readonly string[],
-): SpaceNote | null {
-  if (!notesBySpace) return null;
-  const allowedSet = allowedSpaceIds ? new Set(allowedSpaceIds) : null;
-  if (spaceId !== null) {
-    if (allowedSet && !allowedSet.has(spaceId)) return null;
-    return (notesBySpace[spaceId] ?? []).find(
-      (n) => n.id === noteId && (!n.spaceId || n.spaceId === spaceId),
-    ) ?? null;
-  }
-  if (allowedSet !== null) {
-    for (const sid of allowedSet) {
-      const hit = (notesBySpace[sid] ?? []).find(
-        (n) => n.id === noteId && (!n.spaceId || n.spaceId === sid),
-      );
-      if (hit) return hit;
-    }
-    return null;
-  }
-  for (const [sid, notes] of Object.entries(notesBySpace)) {
-    const hit = notes.find((n) => n.id === noteId && (!n.spaceId || n.spaceId === sid));
-    if (hit) return hit;
-  }
-  return null;
-}
-
-export function resolveNoteChipAttachments(
-  chips: readonly AttachedChip[] | undefined,
-  spaceId: string | null,
-  notesBySpace?: Record<string, SpaceNote[]>,
-  scope?: readonly string[] | NoteResolutionScope,
-): ResolvedNoteAttachment[] {
-  if (!chips || chips.length === 0) return [];
-  const normalizedScope = normalizeScope(scope);
-  const allowedSpaceIds = deriveAllowedSpaceIds({
-    spaceId,
-    spaces: normalizedScope.spaces,
-    speaker: normalizedScope.speaker,
-    bots: normalizedScope.bots,
-    allowedSpaceIds: normalizedScope.allowedSpaceIds,
-  });
-
-  const seen = new Set<string>();
-  const resolved: ResolvedNoteAttachment[] = [];
-  let totalUtf8Bytes = 0;
-
-  for (const chip of chips) {
-    if (chip.secret || !chip.noteId || seen.has(chip.noteId)) continue;
-    seen.add(chip.noteId);
-    const remainingBytes = MAX_TOTAL_ATTACHMENT_UTF8_BYTES - totalUtf8Bytes;
-    if (remainingBytes < MIN_REMAINING_ATTACHMENT_BYTES) break;
-
-    const note = findNoteById(chip.noteId, spaceId, notesBySpace, allowedSpaceIds);
-    if (!note) continue;
-
-    const safeTitle = scrubSecretsFixpoint(note.title).trim() || note.id;
-    const safeMarkdown = scrubSecretsFixpoint(serializeNoteToMarkdown(note, safeTitle));
-    const boundedMarkdown = truncateToUtf8Bytes(safeMarkdown, remainingBytes);
-    if (!boundedMarkdown) break;
-    const finalMarkdown = scrubSecretsFixpoint(boundedMarkdown);
-    const finalBytes = utf8ByteLength(finalMarkdown);
-    if (finalBytes > remainingBytes) break;
-    totalUtf8Bytes += finalBytes;
-
-    const safeFilenameBase = safeTitle.replace(/[\\/\r\n]+/g, "_").trim().slice(0, 200) || note.id;
-    resolved.push({
-      noteId: note.id,
-      title: safeTitle,
-      markdown: finalMarkdown,
-      attachment: {
-        kind: "text",
-        format: "markdown",
-        filename: `${safeFilenameBase}.md`,
-        text: finalMarkdown,
-      },
-    });
-    if (resolved.length >= MAX_NOTE_ATTACHMENTS) break;
-  }
-
-  return resolved;
-}
-
-export function prepareLiveTurnInput(params: {
-  prompt: string;
-  chips?: readonly AttachedChip[];
-  spaceId: string | null;
-  notesBySpace?: Record<string, SpaceNote[]>;
-  spaces?: readonly SpaceScopeMeta[];
-  speaker?: Persona;
-  bots?: readonly BotRecord[];
-  allowedSpaceIds?: readonly string[];
-}): PreparedLiveTurnInput {
-  if (redactAllSecrets(params.prompt).redactedCount > 0) {
-    return {
-      ok: false,
-      error: "检测到疑似明文凭据，已于派发边界拦截，未向宿主发送",
-    };
-  }
-
-  const resolvedNotes = resolveNoteChipAttachments(
-    params.chips,
-    params.spaceId,
-    params.notesBySpace,
-    {
-      allowedSpaceIds: params.allowedSpaceIds,
-      spaces: params.spaces,
-      speaker: params.speaker,
-      bots: params.bots,
-    },
-  );
-  const trimmedPrompt = params.prompt.trim();
-  const effectivePrompt =
-    trimmedPrompt ||
-    (resolvedNotes.length > 0
-      ? `请结合动态笔记《${resolvedNotes.map((n) => n.title).join("》、《")}》分析与整理`
-      : "");
-
-  if (!effectivePrompt) {
-    return {
-      ok: false,
-      error: "请输入消息内容或引用有效的动态笔记后再发送",
-    };
-  }
-
+function mergeToolCall(prev: AgentToolCall, incoming: AgentToolCall): AgentToolCall {
+  const status = TOOL_STATUS_RANK[incoming.status] >= TOOL_STATUS_RANK[prev.status] ? incoming.status : prev.status;
   return {
-    ok: true,
-    effectivePrompt,
-    resolvedNotes,
+    ...prev,
+    ...incoming,
+    status,
+    arguments: incoming.arguments ?? prev.arguments,
+    resultPreview: incoming.resultPreview ?? prev.resultPreview,
   };
 }
 
-function appendNoteExcerptsToPrompt(
-  basePrompt: string,
-  notes: readonly ResolvedNoteAttachment[],
-  maxTotalChars: number,
-): string {
-  if (notes.length === 0) return basePrompt;
-  const remaining = Math.min(MAX_INLINE_NOTES_BUDGET, Math.max(0, maxTotalChars - basePrompt.length - 64));
-  if (remaining < 160) {
-    const titles = notes.map((n) => `《${n.title}》`).join("、");
-    return `${basePrompt}\n\n【引用动态笔记：${titles}】`.slice(0, maxTotalChars);
-  }
-  const perNoteBudget = Math.max(200, Math.floor(remaining / notes.length) - 48);
-  const sections = notes.map((n) => {
-    const rawExcerpt =
-      n.markdown.length > perNoteBudget
-        ? `${n.markdown.slice(0, perNoteBudget).trimEnd()}\n…（已截断）`
-        : n.markdown;
-    const excerpt = scrubSecretsFixpoint(rawExcerpt);
-    return `【引用动态笔记：《${n.title}》】\n${excerpt}`;
-  });
-  return `${basePrompt}\n\n${sections.join("\n\n")}`.slice(0, maxTotalChars);
+function upsertToolCall(list: AgentToolCall[], incoming: AgentToolCall): void {
+  const idx = incoming.id
+    ? list.findIndex((t) => t.id === incoming.id)
+    : list.findIndex((t) => !t.id && t.name === incoming.name);
+  if (idx >= 0) { list[idx] = mergeToolCall(list[idx], incoming); return; }
+  list.push(incoming);
 }
 
-async function executeStreamedTurn<T extends RuntimeTurnResponse | BotDirectTurnResponse>(
+export function reconcileDoneToolCalls(
+  streamed: readonly AgentToolCall[],
+  rawModelTools: unknown,
+): AgentToolCall[] | undefined {
+  const merged: AgentToolCall[] = streamed.map((t) => ({ ...t }));
+  if (Array.isArray(rawModelTools)) {
+    for (const item of rawModelTools) {
+      if (!item || typeof item !== "object") continue;
+      upsertToolCall(merged, normalizeAgentToolCall(item as Record<string, unknown>, "requested"));
+    }
+  }
+  return merged.length > 0 ? merged : undefined;
+}
+
+export async function executeStreamedTurn<
+  T extends RuntimeTurnResponse | BotDirectTurnResponse | QuickSummonResponse,
+>(
   streamKey: string | undefined,
   spaceId: string | null,
   conversationId: string | undefined,
   signal: AbortSignal | undefined,
   run: (onEvent: (ev: DaemonSseEvent) => void) => Promise<void>,
-): Promise<{ ok: true; payload: T } | { ok: false; error: string }> {
+): Promise<{ ok: true; payload: T; extras: StreamedTurnExtras } | { ok: false; error: string }> {
   const store = streamKey ? useStreamStore.getState() : null;
   if (store && streamKey) {
     store.startStream(streamKey, { spaceId, conversationId: conversationId ?? null });
@@ -383,6 +137,8 @@ async function executeStreamedTurn<T extends RuntimeTurnResponse | BotDirectTurn
   let donePayload: T | null = null;
   let streamError: string | null = null;
   let accumulatedText = "";
+  let accumulatedThinking = "";
+  const accumulatedToolCalls: AgentToolCall[] = [];
 
   const handleEvent = (ev: DaemonSseEvent) => {
     if (ev.type === "meta") {
@@ -398,26 +154,20 @@ async function executeStreamedTurn<T extends RuntimeTurnResponse | BotDirectTurn
         }
       }
     } else if (ev.type === "thinking_delta") {
+      accumulatedThinking += ev.delta;
       if (store && streamKey) store.appendThinkingDelta(streamKey, ev.delta);
     } else if (ev.type === "text_delta") {
       accumulatedText += ev.delta;
       if (store && streamKey) store.appendTextDelta(streamKey, ev.delta);
     } else if (ev.type === "tool_call") {
-      if (store && streamKey) {
-        const tc = ev.toolCall;
-        const name = typeof tc.name === "string" && tc.name ? tc.name : "tool";
-        const status =
-          tc.status === "done" || tc.status === "error" || tc.status === "running" ? tc.status : "running";
-        store.pushToolCall(streamKey, {
-          id: typeof tc.id === "string" ? tc.id : undefined,
-          name,
-          args: tc.args && typeof tc.args === "object" ? (tc.args as Record<string, unknown>) : undefined,
-          status,
-        });
-      }
+      const normalized = normalizeAgentToolCall(ev.toolCall, "requested");
+      upsertToolCall(accumulatedToolCalls, normalized);
+      if (store && streamKey) store.pushToolCall(streamKey, toStoreToolCall(normalized));
     } else if (ev.type === "done") {
-      donePayload = ev.data as T;
-      const finalText = typeof ev.data.replyText === "string" ? ev.data.replyText : accumulatedText;
+      const raw = ev.data as Record<string, unknown>;
+      const rawReply = typeof raw.replyText === "string" ? raw.replyText : "";
+      const finalText = rawReply.length > 0 ? rawReply : accumulatedText;
+      donePayload = { ...(raw as T), replyText: finalText };
       if (store && streamKey) store.completeStream(streamKey, finalText);
     } else if (ev.type === "error") {
       const msg =
@@ -432,9 +182,19 @@ async function executeStreamedTurn<T extends RuntimeTurnResponse | BotDirectTurn
   };
 
   await run(handleEvent);
-  if (signal?.aborted) return { ok: false, error: "已取消发送" };
+  if (signal?.aborted) {
+    if (store && streamKey) store.clearStream(streamKey);
+    return { ok: false, error: "已取消发送" };
+  }
   if (streamError) return { ok: false, error: streamError };
-  if (donePayload) return { ok: true, payload: donePayload };
+  const finished = donePayload as T | null;
+  if (finished) {
+    const modelRes = "modelResult" in finished ? finished.modelResult : null;
+    const thinking = modelRes?.thinking?.trim() ? modelRes.thinking : accumulatedThinking.trim() ? accumulatedThinking : undefined;
+    const toolCalls = reconcileDoneToolCalls(accumulatedToolCalls, modelRes?.toolCalls);
+    const stopReason = modelRes?.stopReason;
+    return { ok: true, payload: finished, extras: { thinking, toolCalls, stopReason } };
+  }
   const incompleteMsg = "流式连接在完成前中断";
   if (store && streamKey) store.failStream(streamKey, incompleteMsg);
   return { ok: false, error: incompleteMsg };
@@ -442,14 +202,12 @@ async function executeStreamedTurn<T extends RuntimeTurnResponse | BotDirectTurn
 
 /**
  * 100% Real Wave A Turn Dispatcher (Zero mock/fixture fallback):
- * - Role persona without registered active Bot -> fails CLOSED (never downgrades to silan_brain)
- * - Bot Home 1v1 (`spaceId === null && botId`) -> `POST /api/bots/:id/turn` (live SSE + JSON fallback)
- * - Space turn (`spaceId !== null`) -> `POST /api/runtime/turn` (live SSE + JSON fallback; `@Bot` & `@Note`)
- * - Unscoped Silan one-shot ask (`spaceId === null && !speaker.isRole`) -> `POST /api/quick-summon` (`mode: "ask"`)
+ * - Role persona without registered active Bot -> fails CLOSED
+ * - Bot Home 1v1 (`spaceId === null && botId`) -> `POST /api/bots/:id/turn` (live SSE)
+ * - Space turn (`spaceId !== null`) -> `POST /api/runtime/turn` (live SSE; `@Bot` & `@Note`)
+ * - Unscoped Silan one-shot ask -> `POST /api/quick-summon` (`stream: true` w/ HTTP 400 fallback)
  */
-export async function dispatchLiveTurn(
-  params: LiveTurnDispatchParams,
-): Promise<LiveTurnDispatchResult> {
+export async function dispatchLiveTurn(params: LiveTurnDispatchParams): Promise<LiveTurnDispatchResult> {
   const prepared = prepareLiveTurnInput({
     prompt: params.prompt,
     chips: params.chips,
@@ -463,21 +221,15 @@ export async function dispatchLiveTurn(
   if (!prepared.ok) return prepared;
 
   const botId = resolveActiveBot(params.speaker, params.bots)?.id;
-
   if (params.speaker.isRole && !botId) {
-    return {
-      ok: false,
-      error: `角色「${params.speaker.name}」未在宿主注册或已归档，已阻止回退至全知主脑`,
-    };
+    return { ok: false, error: `角色「${params.speaker.name}」未在宿主注册或已归档，已阻止回退至全知主脑` };
   }
+
+  const thinkingOpt = params.thinkingEffort ? { thinkingEffort: params.thinkingEffort } : {};
 
   try {
     if (params.spaceId === null && botId) {
-      const promptWithNotes = appendNoteExcerptsToPrompt(
-        prepared.effectivePrompt,
-        prepared.resolvedNotes,
-        180_000,
-      );
+      const promptWithNotes = appendNoteExcerptsToPrompt(prepared.effectivePrompt, prepared.resolvedNotes, 180_000);
       const streamed = await executeStreamedTurn<BotDirectTurnResponse>(
         params.streamKey,
         null,
@@ -486,22 +238,16 @@ export async function dispatchLiveTurn(
         (onEvent) =>
           silanClient.streamBotDirectTurn(
             botId,
-            {
-              prompt: promptWithNotes,
-              conversationId: params.conversationId,
-              includeArchived: params.includeArchived,
-              locale: "zh",
-            },
+            { prompt: promptWithNotes, conversationId: params.conversationId, includeArchived: params.includeArchived, locale: "zh", ...thinkingOpt },
             onEvent,
             params.signal,
           ),
       );
       if (!streamed.ok) return streamed;
-      const res = streamed.payload;
       return {
         ok: true,
-        turn: buildLiveAgentTurn(res),
-        conversationId: res.conversationId,
+        turn: buildLiveAgentTurn(streamed.payload, streamed.extras),
+        conversationId: streamed.payload.conversationId,
         autoAttachedBot: false,
       };
     }
@@ -523,42 +269,48 @@ export async function dispatchLiveTurn(
               includeArchived: params.includeArchived,
               ...(attachments.length > 0 ? { attachments } : {}),
               locale: "zh",
+              ...thinkingOpt,
             },
             onEvent,
             params.signal,
           ),
       );
       if (!streamed.ok) return streamed;
-      const res = streamed.payload;
       return {
         ok: true,
-        turn: buildLiveAgentTurn(res),
-        conversationId: res.conversationId,
-        autoAttachedBot: res.autoAttachedBot,
-        attachedBotName: res.speaker.botName,
+        turn: buildLiveAgentTurn(streamed.payload, streamed.extras),
+        conversationId: streamed.payload.conversationId,
+        autoAttachedBot: streamed.payload.autoAttachedBot,
+        attachedBotName: streamed.payload.speaker.botName,
       };
     }
 
-    const qsText = appendNoteExcerptsToPrompt(
-      prepared.effectivePrompt,
-      prepared.resolvedNotes,
-      32_000,
+    const qsText = appendNoteExcerptsToPrompt(prepared.effectivePrompt, prepared.resolvedNotes, 32_000);
+    const streamed = await executeStreamedTurn<QuickSummonResponse>(
+      params.streamKey,
+      null,
+      undefined,
+      params.signal,
+      (onEvent) =>
+        silanClient.quickSummonStream(
+          { mode: "ask", text: qsText, locale: "zh" },
+          onEvent,
+          params.signal,
+        ),
     );
-    const qs = await silanClient.quickSummon({
-      mode: "ask",
-      text: qsText,
-      locale: "zh",
-    });
+    if (!streamed.ok) return streamed;
     return {
       ok: true,
-      turn: buildQuickSummonTurn(qs),
+      turn: buildQuickSummonTurn(streamed.payload, streamed.extras),
       autoAttachedBot: false,
     };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "本地宿主调用失败";
-    if (params.streamKey && !params.signal?.aborted) {
-      useStreamStore.getState().failStream(params.streamKey, msg);
+    if (params.signal?.aborted) {
+      if (params.streamKey) useStreamStore.getState().clearStream(params.streamKey);
+      return { ok: false, error: "已取消发送" };
     }
+    const msg = err instanceof Error ? err.message : "本地宿主调用失败";
+    if (params.streamKey) useStreamStore.getState().failStream(params.streamKey, msg);
     return { ok: false, error: msg };
   }
 }
@@ -569,18 +321,12 @@ export async function loadPersistedThreadTurns(
 ): Promise<ConversationTurn[]> {
   if (!thread.conversationId) return [];
   if (thread.scopeKind === "space" && thread.spaceId) {
-    const res = await silanClient.listSpaceTurns(thread.spaceId, {
-      conversationId: thread.conversationId,
-      limit: 100,
-    });
+    const res = await silanClient.listSpaceTurns(thread.spaceId, { conversationId: thread.conversationId, limit: 100 });
     return mapPersistedTurnsToConversation(res.turns, { spaceId: thread.spaceId });
   }
   if (thread.scopeKind === "bot" && thread.botId) {
     const bot = bots.find((b) => b.id === thread.botId) ?? null;
-    const res = await silanClient.listBotTurns(thread.botId, {
-      conversationId: thread.conversationId,
-      limit: 100,
-    });
+    const res = await silanClient.listBotTurns(thread.botId, { conversationId: thread.conversationId, limit: 100 });
     return mapPersistedTurnsToConversation(res.turns, { spaceId: null, bot });
   }
   return [];

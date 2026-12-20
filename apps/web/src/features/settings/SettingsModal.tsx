@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { HardDrive, Keyboard, SlidersHorizontal, X } from "@/ui/icons";
+import { prefersReducedMotion } from "@/hooks/storeDefaults";
 import type {
   DaemonConnectionStatus,
   PrivacyAuditResponse,
@@ -74,6 +76,7 @@ export function SettingsModal(p: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTabId>("general");
   const daemonReady = p.daemonState === "ready";
   const activeMeta = NAV_TABS.find((t) => t.id === tab) ?? NAV_TABS[0];
+  const reduced = prefersReducedMotion();
 
   if (!p.open) return null;
 
@@ -143,60 +146,70 @@ export function SettingsModal(p: SettingsModalProps) {
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-1 pb-7 md:px-6">
-          {tab === "general" && (
-            <AppearanceFluencySection
-              themeMode={p.themeMode}
-              onChangeThemeMode={p.onChangeThemeMode}
-              daemonState={p.daemonState}
-              daemonStatus={p.daemonStatus}
-              daemonVersion={p.daemonVersion}
-              authSession={p.authSession}
-              onRefreshDaemon={p.onRefreshDaemon}
-              onNotify={p.onNotify}
-            />
-          )}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={tab}
+              initial={reduced ? false : { opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduced ? undefined : { opacity: 0, y: -2 }}
+              transition={{ duration: reduced ? 0 : 0.14, ease: "easeOut" }}
+            >
+              {tab === "general" && (
+                <AppearanceFluencySection
+                  themeMode={p.themeMode}
+                  onChangeThemeMode={p.onChangeThemeMode}
+                  daemonState={p.daemonState}
+                  daemonStatus={p.daemonStatus}
+                  daemonVersion={p.daemonVersion}
+                  authSession={p.authSession}
+                  onRefreshDaemon={p.onRefreshDaemon}
+                  onNotify={p.onNotify}
+                />
+              )}
 
-          {tab === "models" && (
-            <ModelRoutingSection
-              daemonReady={daemonReady}
-              modelSettings={p.modelSettings}
-              providerOverview={p.providerOverview}
-              vaultKeys={p.vaultKeys}
-              sectionError={p.sectionErrors.modelSettings}
-              onSaveModelSettings={p.onSaveModelSettings}
-              onRefreshDaemon={p.onRefreshDaemon}
-              onNotify={p.onNotify}
-            />
-          )}
+              {tab === "models" && (
+                <ModelRoutingSection
+                  daemonReady={daemonReady}
+                  modelSettings={p.modelSettings}
+                  providerOverview={p.providerOverview}
+                  vaultKeys={p.vaultKeys}
+                  sectionError={p.sectionErrors.modelSettings}
+                  onSaveModelSettings={p.onSaveModelSettings}
+                  onRefreshDaemon={p.onRefreshDaemon}
+                  onNotify={p.onNotify}
+                />
+              )}
 
-          {tab === "privacy" && (
-            <PrivacyConsoleSection
-              daemonReady={daemonReady}
-              spaces={p.spaces}
-              pairedDevices={p.pairedDevices}
-              vaultKeys={p.vaultKeys}
-              audit={p.privacyAudit}
-              spendSummary={p.spendSummary}
-              auditError={p.sectionErrors.privacy}
-              onRefreshDaemon={p.onRefreshDaemon}
-              onLogout={p.onLogout}
-              onNotify={p.onNotify}
-            />
-          )}
+              {tab === "privacy" && (
+                <PrivacyConsoleSection
+                  daemonReady={daemonReady}
+                  spaces={p.spaces}
+                  pairedDevices={p.pairedDevices}
+                  vaultKeys={p.vaultKeys}
+                  audit={p.privacyAudit}
+                  spendSummary={p.spendSummary}
+                  auditError={p.sectionErrors.privacy}
+                  onRefreshDaemon={p.onRefreshDaemon}
+                  onLogout={p.onLogout}
+                  onNotify={p.onNotify}
+                />
+              )}
 
-          {tab === "backup" && (
-            <BackupDownloadSection
-              daemonReady={daemonReady}
-              spaces={p.spaces}
-              notesBySpace={p.notesBySpace}
-              memoriesCount={p.memoriesCount}
-              audit={p.privacyAudit}
-              onShredCompartment={p.onShredCompartment}
-              onNotify={p.onNotify}
-            />
-          )}
+              {tab === "backup" && (
+                <BackupDownloadSection
+                  daemonReady={daemonReady}
+                  spaces={p.spaces}
+                  notesBySpace={p.notesBySpace}
+                  memoriesCount={p.memoriesCount}
+                  audit={p.privacyAudit}
+                  onShredCompartment={p.onShredCompartment}
+                  onNotify={p.onNotify}
+                />
+              )}
 
-          {tab === "shortcuts" && <ShortcutsSection />}
+              {tab === "shortcuts" && <ShortcutsSection />}
+            </motion.div>
+          </AnimatePresence>
         </div>
       </section>
     </OverlayModal>
