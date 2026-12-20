@@ -168,6 +168,7 @@ export function registerPrivacyAndBackupRoutes(
       authorityEpoch: deps.kernel.getAuthorityEpoch(),
       imeAuthorityEpoch: deps.imePairing.getImeAuthorityEpoch(),
       imeDevices: deps.imePairing.listDeviceSessions({ includeRevoked: true }),
+      mcpMemoryClients: deps.store.mcpMemory.listClients(),
       memoryAccessLog: deps.memoryStore.queryAccessLog({ limit }),
       spend: deps.store.getSpendSummary(),
       fileEffects: ring0Audit.effects,

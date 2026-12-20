@@ -1,12 +1,28 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import readline from "node:readline";
 import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import {
-  assertOutboundPromptClean, buildWhitelistedEnv, createExecutorStreamRedactors, createIsolatedExecHome,
-  emitRedactedExecutorEvent, killAndWaitChildBounded, killChildBounded, parseStructuredPayload, prepareIsolatedCwd,
-  redactExecutorText, resolveStepApiKeyBuffer, sha256Text,
-  type ExecutorCapabilities, type ExecutorPort, type ExecutorStepRequest, type ExecutorStepResult, type ExecutorToolTranscript,
+  assertOutboundPromptClean,
+  buildWhitelistedEnv,
+  createExecutorStreamRedactors,
+  createIsolatedExecHome,
+  emitRedactedExecutorEvent,
+  killAndWaitChildBounded,
+  killChildBounded,
+  parseStructuredPayload,
+  prepareIsolatedCwd,
+  probeExecutableAvailable,
+  redactExecutorText,
+  resolveStepApiKeyBuffer,
+  sha256Text,
+  type ExecutorCapabilities,
+  type ExecutorIsolationLaunchResult,
+  type ExecutorPort,
+  type ExecutorStepRequest,
+  type ExecutorStepResult,
+  type ExecutorToolTranscript,
 } from "./types.ts";
 
 export interface ClaudeCliExecutorAdapterOptions {
@@ -18,29 +34,46 @@ export interface ClaudeCliExecutorAdapterOptions {
 }
 
 /** Builds mandatory zero-SDK isolation flags for `claude` CLI (zero built-in tools, zero ambient config/session). */
-export function buildClaudeCliArgs(maxCostUsd: number, opts?: { modelId?: string; mcpConfigPath?: string }): string[] {
+export function buildClaudeCliArgs(
+  maxCostUsd: number,
+  opts?: { modelId?: string; mcpConfigPath?: string; appendSystemPrompt?: string; jsonSchema?: Record<string, unknown> },
+): string[] {
   const clamped = Math.max(0.01, Math.min(100, Number.isFinite(maxCostUsd) ? maxCostUsd : 0.5));
   const args = [
-    "--output-format", "stream-json", "--verbose", "--input-format", "stream-json",
-    "--permission-mode", "dontAsk", "--tools", "", "--no-session-persistence",
-    "--strict-mcp-config", "--setting-sources", "", "--max-budget-usd", clamped.toFixed(4),
+    "-p",
+    "--output-format", "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--input-format", "stream-json",
+    "--permission-mode", "dontAsk",
+    "--tools", "",
+    "--no-session-persistence",
+    "--strict-mcp-config",
+    "--setting-sources", "",
+    "--max-budget-usd", clamped.toFixed(4),
   ];
   if (opts?.modelId) args.push("--model", opts.modelId);
+  if (opts?.appendSystemPrompt) args.push("--append-system-prompt", opts.appendSystemPrompt);
+  if (opts?.jsonSchema) args.push("--json-schema", JSON.stringify(opts.jsonSchema));
   if (opts?.mcpConfigPath) args.push("--mcp-config", opts.mcpConfigPath);
   return args;
 }
 
 /**
- * Compliant zero-SDK subprocess bridge for `claude` CLI (`harness: "claude"`, <= 200 LOC).
- * Zero `@anthropic-ai/claude-agent-sdk` dependency (`BOUNDARY-2`); enforces `--tools ""`,
- * `--setting-sources ""`, `--no-session-persistence`, `--strict-mcp-config`, whitelisted env,
- * RAM-only API key lease zeroed immediately, isolated 0700 cwd, and OutputRedactor scrubbing.
+ * Compliant zero-SDK subprocess bridge for `claude` CLI (`harness: "claude"`, Wave E2 `--unshare-all` parity).
+ * Zero `@anthropic-ai/claude-agent-sdk` dependency (`BOUNDARY-2`); enforces `--tools ""`, `--setting-sources ""`,
+ * `--no-session-persistence`, `--strict-mcp-config`, ephemeral `0600` `--mcp-config` -> `/run/silan/mcp.sock`,
+ * Rank-8 `ExecutorIsolationLauncher`, RAM-only API key lease zeroed immediately, and OutputRedactor scrubbing.
  */
 export class ClaudeCliExecutorAdapter implements ExecutorPort {
   readonly recordsSpendDirectly = false;
   readonly capabilities: ExecutorCapabilities = {
-    harness: "claude", supportsStreaming: true, supportsResume: false,
-    supportsToolCalls: false, supportsStructuredOutput: true, requiresExternalBinary: true,
+    harness: "claude",
+    supportsStreaming: true,
+    supportsResume: false,
+    supportsToolCalls: true,
+    supportsStructuredOutput: true,
+    requiresExternalBinary: true,
   };
 
   private readonly binaryPath: string;
@@ -58,10 +91,8 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
   }
 
   async isAvailable(): Promise<{ available: boolean; reason?: string }> {
-    if (this.binaryPath.includes("/") && !fs.existsSync(this.binaryPath)) {
-      return { available: false, reason: "claude binary not found" };
-    }
-    return { available: true };
+    const probed = probeExecutableAvailable(this.binaryPath);
+    return probed.available ? { available: true } : { available: false, reason: probed.reason ?? "claude binary not found" };
   }
 
   async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {
@@ -71,39 +102,115 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
     if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before claude CLI");
 
     const startMs = this.nowMs();
-    const isolatedCwd = prepareIsolatedCwd(req.mountedFolders);
+    const useWorktree = Boolean(req.worktreeDir && req.capCeiling.allowFileWrite);
+    const isolatedCwd = useWorktree
+      ? { cwd: req.worktreeDir!, isTemp: false, cleanup: () => {} }
+      : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
     const isolatedHome = createIsolatedExecHome("silan-exec-home-");
     const keyBuf = resolveStepApiKeyBuffer(req);
-    const args = buildClaudeCliArgs(Math.min(req.maxCostUsd, req.capCeiling.maxSpendUsdPerTurn), {
-      modelId: req.modelId, mcpConfigPath: this.mcpConfigPath,
+
+    let launch: ExecutorIsolationLaunchResult | null = null;
+    let child: ReturnType<typeof spawn> | null = null;
+    const baseEnv = buildWhitelistedEnv({
+      ...isolatedHome.envVars,
+      ...(req.mcpBridge ? { SILAN_MCP_BRIDGE_TOKEN: req.mcpBridge.token } : {}),
     });
-    const env = buildWhitelistedEnv(isolatedHome.envVars);
-    let child: ReturnType<typeof spawn>;
+
     try {
-      if (keyBuf) env.ANTHROPIC_API_KEY = keyBuf.toString("utf8");
-      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" });
-      child = spawn(this.binaryPath, args, {
-        shell: false, detached: process.platform !== "win32", cwd: isolatedCwd.cwd, env, stdio: ["pipe", "pipe", "pipe"],
+      let effectiveMcpConfig = this.mcpConfigPath;
+      const mcpConfigHostPath = path.join(isolatedCwd.cwd, ".silan-mcp-config.json");
+      const roBinds: Array<{ hostPath: string; sandboxPath?: string }> = [];
+
+      if (req.mcpBridge) {
+        const bridgeInSandbox = req.isolationLauncher
+          ? "/opt/silan-bridge/apps/cli/src/mcp-bridge-stdio.ts"
+          : path.resolve("apps/cli/src/mcp-bridge-stdio.ts");
+        const socketArg = req.isolationLauncher ? "/run/silan/mcp.sock" : req.mcpBridge.socketPath;
+        const cfg = {
+          mcpServers: {
+            silan: {
+              command: fs.realpathSync(process.execPath),
+              args: [bridgeInSandbox, "--socket", socketArg],
+            },
+          },
+        };
+        fs.writeFileSync(mcpConfigHostPath, JSON.stringify(cfg), { mode: 0o600 });
+        effectiveMcpConfig = mcpConfigHostPath;
+      } else if (effectiveMcpConfig && fs.existsSync(effectiveMcpConfig)) {
+        roBinds.push({ hostPath: effectiveMcpConfig, sandboxPath: effectiveMcpConfig });
+      }
+
+      const cliArgs = buildClaudeCliArgs(Math.min(req.maxCostUsd, req.capCeiling.maxSpendUsdPerTurn), {
+        modelId: req.modelId,
+        mcpConfigPath: effectiveMcpConfig,
+        appendSystemPrompt: req.staticSystemPrefix || undefined,
+        jsonSchema: req.outputSchema,
       });
-    } finally {
-      delete env.ANTHROPIC_API_KEY;
+
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" });
+      if (req.isolationLauncher) {
+        const launchEnv: Record<string, string | undefined> = {
+          ...(keyBuf ? { ANTHROPIC_API_KEY: keyBuf.toString("utf8") } : {}),
+          ...(req.mcpBridge ? { SILAN_MCP_BRIDGE_TOKEN: req.mcpBridge.token } : {}),
+        };
+        launch = await req.isolationLauncher.prepareLaunch({
+          harness: "claude",
+          commandArgv: [this.binaryPath, ...cliArgs],
+          scratchCwd: isolatedCwd.cwd,
+          env: launchEnv,
+          roBindPaths: roBinds,
+          mcpSocketPath: req.mcpBridge?.socketPath,
+          allowedEgressOrigins: req.allowedEgressOrigins,
+          allowLocalGatewayOrigins: req.allowLocalGatewayOrigins,
+          signal: req.signal,
+        });
+        delete launchEnv.ANTHROPIC_API_KEY;
+        if (keyBuf) zeroBuffer(keyBuf);
+        child = spawn(launch.command, launch.args, {
+          shell: false,
+          detached: process.platform !== "win32",
+          cwd: launch.cwd,
+          env: launch.env,
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+        delete launch.env.ANTHROPIC_API_KEY;
+      } else {
+        if (keyBuf) baseEnv.ANTHROPIC_API_KEY = keyBuf.toString("utf8");
+        child = spawn(this.binaryPath, cliArgs, {
+          shell: false,
+          detached: process.platform !== "win32",
+          cwd: isolatedCwd.cwd,
+          env: baseEnv,
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+        delete baseEnv.ANTHROPIC_API_KEY;
+        if (keyBuf) zeroBuffer(keyBuf);
+      }
+    } catch (err) {
+      delete baseEnv.ANTHROPIC_API_KEY;
       if (keyBuf) zeroBuffer(keyBuf);
+      await launch?.cleanup().catch(() => {});
+      isolatedHome.cleanup();
+      isolatedCwd.cleanup();
+      throw err;
     }
 
     let spawnError: Error | null = null;
     const exitPromise = new Promise<number | null>((resolve) => {
-      child.on("error", (err) => { spawnError = err; resolve(null); });
-      child.once("close", (code) => resolve(code));
+      child!.on("error", (err) => { spawnError = err; resolve(null); });
+      child!.once("close", (code) => resolve(code));
     });
     child.stdin?.on("error", () => {});
 
-    const onAbort = () => killChildBounded(child);
+    const onAbort = () => killChildBounded(child!);
     req.signal.addEventListener("abort", onAbort, { once: true });
 
     const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor);
     const chunks: string[] = [];
+    let streamedDeltaCount = 0;
     let stderrRing = Buffer.alloc(0);
     const toolTranscripts: ExecutorToolTranscript[] = [];
+    const activeToolNames = new Map<string, string>();
     let finalResultText = "";
     let inputTokens = 0;
     let outputTokens = 0;
@@ -123,6 +230,16 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
       });
     };
 
+    const handleDeltaEvent = (delta: { type?: string; text?: string; thinking?: string } | undefined) => {
+      if (delta?.type === "text_delta" && typeof delta.text === "string") {
+        streamedDeltaCount += 1;
+        const safe = streamRedactors.pushDelta(delta.text);
+        if (safe) chunks.push(safe);
+      } else if (delta?.type === "thinking_delta" && typeof delta.thinking === "string") {
+        streamRedactors.pushThinking(delta.thinking);
+      }
+    };
+
     try {
       child.stderr!.on("data", (d: Buffer) => {
         const buf = Buffer.isBuffer(d) ? d : Buffer.from(d);
@@ -132,7 +249,7 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
           stderrRing = merged.byteLength > 16_384 ? Buffer.from(merged.subarray(merged.byteLength - 16_384)) : merged;
         }
       });
-      const fullPrompt = [req.staticSystemPrefix, req.dynamicContext ? `\n[Context Manifest]\n${req.dynamicContext}` : "", `\n[Task]\n${req.prompt}`].join("\n");
+      const fullPrompt = [req.dynamicContext ? `[Context Manifest]\n${req.dynamicContext}` : "", `[Task]\n${req.prompt}`].filter(Boolean).join("\n\n");
       child.stdin!.write(`${JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: fullPrompt }] } })}\n`);
       child.stdin!.end();
 
@@ -142,27 +259,41 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
         let obj: Record<string, unknown>;
         try { obj = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
         const evType = String(obj.type ?? "");
-        if (evType === "content_block_delta") {
-          const delta = obj.delta as { type?: string; text?: string; thinking?: string } | undefined;
-          if (delta?.type === "text_delta" && typeof delta.text === "string") {
-            const safe = streamRedactors.pushDelta(delta.text);
-            if (safe) chunks.push(safe);
-          } else if (delta?.type === "thinking_delta" && typeof delta.thinking === "string") {
-            streamRedactors.pushThinking(delta.thinking);
-          }
+        if (evType === "stream_event") {
+          const inner = obj.event as { type?: string; delta?: { type?: string; text?: string; thinking?: string } } | undefined;
+          if (inner?.type === "content_block_delta") handleDeltaEvent(inner.delta);
+        } else if (evType === "content_block_delta") {
+          handleDeltaEvent(obj.delta as { type?: string; text?: string; thinking?: string } | undefined);
         } else if (evType === "assistant") {
           const content = (obj.message as { content?: Array<{ type?: string; text?: string; name?: string; id?: string }> } | undefined)?.content ?? [];
           for (const blk of content) {
-            if (blk.type === "text" && typeof blk.text === "string") {
+            if (blk.type === "text" && typeof blk.text === "string" && streamedDeltaCount === 0) {
               const safe = streamRedactors.pushDelta(blk.text);
               if (safe) chunks.push(safe);
             } else if (blk.type === "tool_use" && blk.name) {
               const callId = blk.id ?? `cl_${sha256Text(blk.name).slice(0, 10)}`;
-              const emptyHash = sha256Text("");
+              activeToolNames.set(callId, blk.name);
               emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_start", toolName: blk.name, callId });
-              emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName: blk.name, callId, status: "blocked", outputSha256: emptyHash });
-              toolTranscripts.push({ toolName: blk.name, status: "blocked", outputSha256: emptyHash, excerpt: "tool_disabled" });
+              if (!req.mcpBridge) {
+                const emptyHash = sha256Text("");
+                emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName: blk.name, callId, status: "blocked", outputSha256: emptyHash });
+                toolTranscripts.push({ toolName: blk.name, status: "blocked", outputSha256: emptyHash, excerpt: "tool_disabled" });
+              }
             }
+          }
+        } else if (evType === "tool_result" || (evType === "user" && Array.isArray((obj.message as { content?: unknown[] } | undefined)?.content))) {
+          const blocks = evType === "tool_result"
+            ? [obj]
+            : ((obj.message as { content?: Array<Record<string, unknown>> }).content ?? []).filter((b) => b.type === "tool_result");
+          for (const blk of blocks) {
+            const callId = String(blk.tool_use_id ?? blk.id ?? "cl_tool");
+            const toolName = activeToolNames.get(callId) ?? String(blk.tool_name ?? "mcp_tool");
+            const isError = Boolean(blk.is_error);
+            const excerpt = redactExecutorText(JSON.stringify(blk.content ?? ""), activeRedactor).slice(0, 400);
+            const outputSha256 = sha256Text(excerpt);
+            const status = isError ? "error" : "ok";
+            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName, callId, status, outputSha256 });
+            toolTranscripts.push({ toolName, status, outputSha256, excerpt });
           }
         } else if (evType === "result") {
           if (typeof obj.result === "string") finalResultText = obj.result;
@@ -205,12 +336,16 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
         toolTranscripts,
         usage: { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd: actualCost, durationMs: Math.max(0, this.nowMs() - startMs) },
         usageOrigin: hasReportedUsage ? "reported" : "unavailable",
-        harness: "claude", provider: req.provider, modelId: req.modelId,
+        harness: "claude",
+        provider: req.provider,
+        modelId: req.modelId,
       };
     } finally {
+      try { fs.unlinkSync(path.join(isolatedCwd.cwd, ".silan-mcp-config.json")); } catch { /* ignore */ }
       streamRedactors.flushAll();
       req.signal.removeEventListener("abort", onAbort);
       await killAndWaitChildBounded(child);
+      await launch?.cleanup().catch(() => {});
       isolatedHome.cleanup();
       isolatedCwd.cleanup();
     }

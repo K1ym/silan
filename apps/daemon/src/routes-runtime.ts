@@ -198,6 +198,7 @@ export function registerRuntimeRoutes(
       configuredHarness: prepared.bot
         ? (prepared.spaceBot?.harnessOverride ?? prepared.bot.defaultHarness)
         : undefined,
+      disableExternalHarnesses: deps.disableExternalHarnesses,
     });
     if (!harnessRes.ok) return c.json({ error: harnessRes.error }, harnessRes.status);
     prepared.speaker = { ...prepared.speaker, harness: harnessRes.speakerHarness };
@@ -288,7 +289,7 @@ export function registerRuntimeRoutes(
     const provider = prepared.effectiveProvider;
     const modelId = prepared.effectiveModelId;
     const apiKey = provider ? await resolveProviderApiKey(deps, provider, space.id, auth) : undefined;
-    const canCallModel = canCallProviderModel(deps, provider, modelId, apiKey);
+    const canCallModel = harnessRes.isExternal || canCallProviderModel(deps, provider, modelId, apiKey);
     const turnBaseRedactor = auth.isHuman ? deps.getRedactorForAuth(auth) : deps.getRedactorForSpace(space.id);
     const turnRedactor = buildTurnRedactor(turnBaseRedactor, apiKey);
 
@@ -476,7 +477,8 @@ export function registerRuntimeRoutes(
       const bridged = startStandaloneExecutorTurn({
         deps, auth, executedHarness: harnessRes.executedHarness, turnKind: "space_runtime",
         turnId, space, bot: prepared.bot, spaceBot: prepared.spaceBot, actorId, conversationId,
-        taskId: body.taskId, provider: provider!, modelId: modelId!,
+        taskId: body.taskId, provider: provider ?? harnessRes.executedHarness, modelId: modelId ?? harnessRes.executedHarness,
+        fallbackCandidates: body.fallbackCandidates, sourceCompartmentIds: runBasis.disclosedCompartmentIds,
         staticSystemPrefix: STATIC_SILAN_SYSTEM_PREFIX, dynamicContext, prompt: body.prompt, history,
         ...(parsedAttachments && parsedAttachments.images.length > 0 ? { images: parsedAttachments.images } : {}),
         thinkingEffort: turnReq.thinkingEffort, turnWeight, toolSelection, effectiveAllTools, usingLegacyToolSet,
@@ -490,9 +492,14 @@ export function registerRuntimeRoutes(
       const handle = bridged.handle;
       const attachS2Meta = () => {
         const sr = bridged.getStepResult();
-        return sr?.s2Trace
-          ? { s2Trace: sr.s2Trace, batchIds: sr.batchIds ?? [], suspendedFiberId: sr.suspendedFiberId ?? null }
-          : {};
+        const fm = bridged.getFailoverMeta();
+        const hasBatchMeta = Boolean(sr?.s2Trace || (sr?.batchIds && sr.batchIds.length > 0) || sr?.suspendedFiberId);
+        return {
+          executedHarness: fm.executedHarness,
+          ...(fm.handoffIds.length > 0 ? { handoffIds: fm.handoffIds } : {}),
+          ...(sr?.s2Trace ? { s2Trace: sr.s2Trace } : {}),
+          ...(hasBatchMeta ? { batchIds: sr?.batchIds ?? [], suspendedFiberId: sr?.suspendedFiberId ?? null } : {}),
+        };
       };
 
       if (body.stream) {
@@ -556,6 +563,8 @@ export function registerRuntimeRoutes(
       const payload = formatTurnError(err, err instanceof Error ? err.message : "ModelTurnFailed");
       turnRedactor.clear();
       if (err instanceof BudgetExceededError) return c.json(payload, 402);
+      if (payload.error.includes("ExternalHarnessDisabled")) return c.json(payload, 501);
+      if (payload.error.includes("HardSandboxUnavailable")) return c.json(payload, 503);
       if (payload.error.includes("ModelNotFound")) return c.json(payload, 404);
       const status =
         payload.errorInfo.httpStatus && payload.errorInfo.httpStatus >= 400 && payload.errorInfo.httpStatus < 600

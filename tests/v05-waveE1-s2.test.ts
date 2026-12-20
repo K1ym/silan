@@ -1042,6 +1042,7 @@ test("E1-5: Standalone /api/runtime/turn & /api/bots/:id/turn S2 SSE parity, mul
     port: 0,
     models,
     defaultModel: { provider: "faux-e1-5", modelId: "m1" },
+    disableExternalHarnesses: true,
   });
   const tok = daemon.authToken!;
 
@@ -1111,7 +1112,7 @@ test("E1-5: Standalone /api/runtime/turn & /api/bots/:id/turn S2 SSE parity, mul
     assert.equal((legacyTurn.json.speaker as { harness: string }).harness, "claude");
     assert.equal(legacyTurn.json.executedHarness, "model");
 
-    // 4. Explicit external body.harness fails closed with 501 ExternalHarnessConfinementPending on BOTH endpoints!
+    // 4. Explicit external body.harness fails closed with 501 ExternalHarnessDisabled in zero-CLI mode on BOTH endpoints!
     for (const ext of ["codex", "claude", "pi", "acp"]) {
       const rSpace = await apiJson(daemon.url, tok, "POST", "/api/runtime/turn", {
         spaceId: sp.id,
@@ -1119,7 +1120,7 @@ test("E1-5: Standalone /api/runtime/turn & /api/bots/:id/turn S2 SSE parity, mul
         harness: ext,
       });
       assert.equal(rSpace.status, 501, `Space turn with explicit harness='${ext}' must fail closed 501`);
-      assert.ok(String(rSpace.json.error).includes("ExternalHarnessConfinementPending"));
+      assert.ok(String(rSpace.json.error).includes("ExternalHarnessDisabled"));
 
       const rBot = await apiJson(daemon.url, tok, "POST", `/api/bots/${newBot.id}/turn`, {
         prompt: "Try external harness",

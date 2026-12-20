@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { Microkernel } from "../../../packages/kernel/src/index.ts";
 import {
   ACP_EXECUTOR_PORT_ID,
@@ -9,6 +10,7 @@ import {
   ModelExecutorAdapter,
   PiCodingExecutorAdapter,
   S2ExecutorAdapter,
+  type ExecutorIsolationLauncher,
   type ExecutorPort,
   type ExecutorStepRequest,
 } from "../../../packages/ports/src/index.ts";
@@ -20,6 +22,7 @@ import {
   OutputRedactor,
   type PreSendSecretScanner,
 } from "../../../packages/secrets/src/index.ts";
+import { DaemonExecutorIsolationLauncher } from "./executor-isolation-launcher.ts";
 import type { DaemonStore } from "./store.ts";
 import type { ActiveCollaborationAbort } from "./types.ts";
 
@@ -35,7 +38,7 @@ export function registerAcpExecutorPort(kernel: Microkernel): void {
   });
 }
 
-/** Instantiates Space-KEK envelope store and all 5 production ExecutorPort adapters. */
+/** Instantiates Space-KEK envelope store, CLI isolation launcher, and all 6 production ExecutorPort adapters (including Antigravity). */
 export function createWaveC1Runtime(params: {
   dataDir: string;
   kernel: Microkernel;
@@ -46,17 +49,51 @@ export function createWaveC1Runtime(params: {
   scanner?: PreSendSecretScanner;
   nowMs: () => number;
   extraExecutors?: readonly ExecutorPort[];
+  executorIsolationLauncher?: ExecutorIsolationLauncher;
+  requireHardCliIsolation?: boolean;
+  daemonHost?: string;
+  getDaemonPort?: () => number;
+  antigravityCommand?: string;
+  antigravityArgs?: readonly string[];
+  antigravityAuthProfileDir?: string;
   s2BackendFactory?: (req: ExecutorStepRequest) => S2ToolBackend;
   s2CapFactory?: (req: ExecutorStepRequest) => CapToken;
   s2CapCeilingResolver?: (req: ExecutorStepRequest) => { allowedRights: Right[]; allowFileWrite: boolean };
 }): {
   envelopeStore: CompartmentEnvelopeStore;
   executorRegistry: ExecutorRegistry;
+  executorIsolationLauncher: ExecutorIsolationLauncher;
   reconciledCollaborations: string[];
 } {
   const envelopeStore = new CompartmentEnvelopeStore({ dataDir: params.dataDir, kernel: params.kernel });
   const patternOnlyRedactor = new OutputRedactor();
   const patternOnlyScanner = getPatternOnlySecretScanner();
+  const executorIsolationLauncher =
+    params.executorIsolationLauncher ??
+    new DaemonExecutorIsolationLauncher({
+      requireHardIsolation: params.requireHardCliIsolation ?? true,
+      silanDataDir: params.dataDir,
+      daemonHost: params.daemonHost,
+      getDaemonPort: params.getDaemonPort,
+    });
+  const onEffectPrepared = (ev: { effectId: string; spaceId: string; portId: string; sinkId: string; witnessSha256: string }) => {
+    params.store.emitEvent({
+      type: "effect.prepared",
+      spaceId: ev.spaceId,
+      entityId: ev.effectId,
+      authorityEpoch: params.kernel.getAuthorityEpoch(),
+      payload: { portId: ev.portId, sinkId: ev.sinkId, witnessSha256: ev.witnessSha256 },
+    });
+  };
+  const onEffectDispatched = (ev: { effectId: string; spaceId: string; portId: string; sinkId: string; state: string }) => {
+    params.store.emitEvent({
+      type: "effect.dispatched",
+      spaceId: ev.spaceId,
+      entityId: ev.effectId,
+      authorityEpoch: params.kernel.getAuthorityEpoch(),
+      payload: { portId: ev.portId, sinkId: ev.sinkId, state: ev.state },
+    });
+  };
   const executorRegistry = new ExecutorRegistry([
     new S2ExecutorAdapter({
       modelPort: params.modelPort,
@@ -87,29 +124,27 @@ export function createWaveC1Runtime(params: {
       nowMs: params.nowMs,
     }),
     new AcpExecutorAdapter({
+      harness: "acp",
       kernel: params.kernel,
       envelopeStore,
       redactor: patternOnlyRedactor,
       scanner: patternOnlyScanner,
       nowMs: params.nowMs,
-      onEffectPrepared: (ev) => {
-        params.store.emitEvent({
-          type: "effect.prepared",
-          spaceId: ev.spaceId,
-          entityId: ev.effectId,
-          authorityEpoch: params.kernel.getAuthorityEpoch(),
-          payload: { portId: ev.portId, sinkId: ev.sinkId, witnessSha256: ev.witnessSha256 },
-        });
-      },
-      onEffectDispatched: (ev) => {
-        params.store.emitEvent({
-          type: "effect.dispatched",
-          spaceId: ev.spaceId,
-          entityId: ev.effectId,
-          authorityEpoch: params.kernel.getAuthorityEpoch(),
-          payload: { portId: ev.portId, sinkId: ev.sinkId, state: ev.state },
-        });
-      },
+      onEffectPrepared,
+      onEffectDispatched,
+    }),
+    new AcpExecutorAdapter({
+      harness: "antigravity",
+      command: params.antigravityCommand ?? "agy",
+      args: params.antigravityArgs ?? ["acp"],
+      authProfileDir: params.antigravityAuthProfileDir ?? path.join(params.dataDir, "runtime-auth", "antigravity"),
+      kernel: params.kernel,
+      envelopeStore,
+      redactor: patternOnlyRedactor,
+      scanner: patternOnlyScanner,
+      nowMs: params.nowMs,
+      onEffectPrepared,
+      onEffectDispatched,
     }),
     new ClaudeCliExecutorAdapter({
       redactor: patternOnlyRedactor,
@@ -121,7 +156,7 @@ export function createWaveC1Runtime(params: {
   const reconciledCollaborations = params.store.collaborations.reconcileRunningOnStartup(
     params.kernel.getAuthorityEpoch(),
   );
-  return { envelopeStore, executorRegistry, reconciledCollaborations };
+  return { envelopeStore, executorRegistry, executorIsolationLauncher, reconciledCollaborations };
 }
 
 export function abortCollaborationsForTarget(

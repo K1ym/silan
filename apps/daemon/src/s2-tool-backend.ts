@@ -165,7 +165,8 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes("FileNotFound")) {
+        const code = (err as NodeJS.ErrnoException | null)?.code;
+        if (msg.includes("FileNotFound") || code === "ENOENT") {
           return {
             targetKind: "file",
             path: args.path!,
@@ -295,6 +296,7 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
           );
         }
       }
+      params.onBeforeMutatingEffect?.(`note:${args.noteId}`);
       const updated = deps.noteStore.applyEdits(args.noteId, {
         baseRevision: args.baseRevision,
         operations: args.operations,
@@ -393,6 +395,7 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
       const fiberId = `fib_s2_${crypto.randomBytes(8).toString("hex")}`;
       const ts = deps.nowMs();
       const epoch = deps.kernel.getAuthorityEpoch();
+      params.onBeforeMutatingEffect?.(`fiber:${fiberId}`);
       deps.kernel.suspendFiber(fiberId, 1, S2_CONFIRM_PROGRAM_HASH);
       const fiberState: S2SuspendedFiberState = S2SuspendedFiberStateSchema.parse({
         version: 1,

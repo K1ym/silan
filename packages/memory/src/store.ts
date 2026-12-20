@@ -132,6 +132,7 @@ export class MemoryProjectionStore {
     allowed: boolean;
     resultCount: number;
   }): void {
+    if (params.actorId.startsWith("mcp_client:") && params.operation !== "mcp_memory_read" && params.operation !== "mcp_memory_propose") return;
     recordAccessLogEntry(this.db, this.nowMs(), params, (convId, cmpId, ts) => {
       linkExistingCheckpointCompartment(this.db, convId, cmpId, "read", ts, params.callerSpaceId);
     });

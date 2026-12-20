@@ -22,6 +22,7 @@ import {
   type PreSendSecretScanner,
   type RuntimeCredentialLease,
 } from "../../../secrets/src/index.ts";
+import type { OpenAiCompatibleConfig } from "../model/openai-compatible.ts";
 import { createStreamingChunkRedactor } from "../model/stream-helpers.ts";
 import type {
   ModelStreamEvent,
@@ -33,6 +34,41 @@ import type { TurnToolDefinition } from "../model/turn-routing.ts";
 export type { ExecutorCapabilities, ExecutorEvent };
 
 export type UsageOrigin = "reported" | "estimated" | "unavailable";
+
+export type ExecutorIsolationMode = "bwrap-minroot-unshare-all" | "degraded-audit-only";
+
+export interface ExecutorIsolationLaunchParams {
+  readonly harness: string;
+  readonly commandArgv: readonly string[];
+  readonly scratchCwd: string;
+  readonly env?: Record<string, string | undefined>;
+  readonly roBindPaths?: ReadonlyArray<{ hostPath: string; sandboxPath?: string }>;
+  readonly rwBindPaths?: ReadonlyArray<{ hostPath: string; sandboxPath: string }>;
+  readonly mcpSocketPath?: string;
+  readonly allowedEgressOrigins?: ReadonlyArray<{ hostname: string; port: number }>;
+  readonly allowLocalGatewayOrigins?: readonly string[];
+  readonly authProfileDir?: string;
+  readonly authProfileMountTarget?: string;
+  readonly signal: AbortSignal;
+}
+
+export interface ExecutorIsolationLaunchResult {
+  readonly command: string;
+  readonly args: string[];
+  readonly cwd: string;
+  readonly env: Record<string, string>;
+  readonly isolationMode: ExecutorIsolationMode;
+  readonly bridgeRootInSandbox: string;
+  readonly mcpSocketInSandbox?: string;
+  readonly nodePathInSandbox: string;
+  readonly cleanup: () => Promise<void>;
+}
+
+/** Rank-7 port implemented by Rank-8 `apps/daemon/src/executor-isolation-launcher.ts` (`BOUNDARY-3`). */
+export interface ExecutorIsolationLauncher {
+  readonly requireHardIsolation: boolean;
+  prepareLaunch(params: ExecutorIsolationLaunchParams): Promise<ExecutorIsolationLaunchResult>;
+}
 
 export interface ObservedUsageTelemetry {
   inputTokens: number;
@@ -94,6 +130,22 @@ export interface ExecutorStepRequest {
   credentialLease?: RuntimeCredentialLease;
   /** Must be explicitly true before ACP allows native host mutations (`edit`/`delete`/`move`/`execute`) (`C1-H3`). */
   isolatedExecution?: boolean;
+  /** Wave E2: Rank-8 `--unshare-all` CLI isolation launcher (bwrap + Unix-socket egress proxy). */
+  isolationLauncher?: ExecutorIsolationLauncher;
+  /** Wave E2: Step-scoped Unix-socket MCP bridge handle for confined external CLIs. */
+  mcpBridge?: { socketPath: string; token: string };
+  /** Wave E2: Disposable worktree dir mounted ONLY when human consented to `allowNativeCliWorktreeWrite`. */
+  worktreeDir?: string;
+  /** Wave E2: Unconditional `(hostname, port)` provider egress allowlist for confined CLIs. */
+  allowedEgressOrigins?: ReadonlyArray<{ hostname: string; port: number }>;
+  /** Wave E2: Optional loopback custom-gateway origins (never daemonPort) for confined CLIs. */
+  allowLocalGatewayOrigins?: readonly string[];
+  /** Wave E2: Optional Silan custom gateway config forwarded to confined Pi worker (`QA-E2-B1`). */
+  customGateway?: OpenAiCompatibleConfig;
+  /** Wave E2: Read-only auth profile dir (e.g. Antigravity `--ro-bind`). */
+  authProfileDir?: string;
+  /** Wave E2: Invoked BEFORE dispatching any external or file mutation effect for dirty-attempt tracking. */
+  onDispatchedEffect?: (effectId: string) => void;
   /** Incremental & exit usage observer invoked BEFORE `executeStep` resolves or rejects (`C1-H6`). */
   onUsageObserved?: (usage: ObservedUsageTelemetry) => void;
   onEvent?: (ev: ExecutorEvent) => void;
@@ -241,15 +293,20 @@ export function emitRedactedExecutorEvent(
 }
 
 /** Resolves a validated mounted folder OR creates an isolated 0700 empty temp dir (never daemon process.cwd()). */
-export function prepareIsolatedCwd(mountedFolders?: readonly string[]): { cwd: string; isTemp: boolean; cleanup: () => void } {
-  for (const raw of mountedFolders ?? []) {
-    if (!raw || !raw.trim()) continue;
-    try {
-      const st = fs.lstatSync(raw);
-      if (st.isSymbolicLink() || !st.isDirectory()) continue;
-      return { cwd: fs.realpathSync(raw), isTemp: false, cleanup: () => {} };
-    } catch {
-      continue;
+export function prepareIsolatedCwd(
+  mountedFolders?: readonly string[],
+  opts?: { forceScratchCwd?: boolean },
+): { cwd: string; isTemp: boolean; cleanup: () => void } {
+  if (!opts?.forceScratchCwd) {
+    for (const raw of mountedFolders ?? []) {
+      if (!raw || !raw.trim()) continue;
+      try {
+        const st = fs.lstatSync(raw);
+        if (st.isSymbolicLink() || !st.isDirectory()) continue;
+        return { cwd: fs.realpathSync(raw), isTemp: false, cleanup: () => {} };
+      } catch {
+        continue;
+      }
     }
   }
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-exec-cwd-"));
@@ -265,6 +322,37 @@ export function prepareIsolatedCwd(mountedFolders?: readonly string[]): { cwd: s
       }
     },
   };
+}
+
+/** Real filesystem + PATH executable probe (`fs.constants.X_OK`) for external CLI adapters (`Wave E2`). */
+export function probeExecutableAvailable(binaryPath: string): { available: boolean; resolvedPath?: string; reason?: string } {
+  const trimmed = binaryPath.trim();
+  if (!trimmed) return { available: false, reason: "empty binary path" };
+  const isExecutable = (candidate: string): boolean => {
+    try {
+      const st = fs.statSync(candidate);
+      if (!st.isFile()) return false;
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (trimmed.includes("/") || trimmed.includes("\\")) {
+    const abs = path.resolve(trimmed);
+    return isExecutable(abs)
+      ? { available: true, resolvedPath: fs.realpathSync(abs) }
+      : { available: false, reason: `binary '${trimmed}' not found or not executable` };
+  }
+  const pathEnv = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
+  for (const dir of pathEnv.split(path.delimiter)) {
+    if (!dir) continue;
+    const candidate = path.join(dir, trimmed);
+    if (isExecutable(candidate)) {
+      return { available: true, resolvedPath: fs.realpathSync(candidate) };
+    }
+  }
+  return { available: false, reason: `binary '${trimmed}' not found on PATH` };
 }
 
 export function createIsolatedTempDir(prefix: string): { dir: string; cleanup: () => void } {

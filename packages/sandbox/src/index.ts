@@ -10,7 +10,17 @@ import {
   SensitiveWorkspacePathError,
 } from "./bwrap-args.ts";
 
-export { assertWorkspaceNotSensitive, buildBwrapProbeArgs, buildHardenedBwrapSpec, SensitiveWorkspacePathError } from "./bwrap-args.ts";
+export {
+  assertAuthProfileDirIntegrity,
+  assertWorkspaceNotSensitive,
+  AuthProfileIntegrityError,
+  buildBwrapProbeArgs,
+  buildCliIsolationBwrapSpec,
+  buildHardenedBwrapSpec,
+  SensitiveWorkspacePathError,
+  type CliIsolationBwrapParams,
+  type HardenedBwrapSpec,
+} from "./bwrap-args.ts";
 
 export type SandboxIsolationMode =
   | "bwrap-minroot-seccomp"

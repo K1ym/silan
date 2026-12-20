@@ -163,6 +163,7 @@ export interface CreateS2BackendParams {
   redactor?: OutputRedactor;
   leakFirewall?: OutboundLeakFirewall;
   validateRunBasis?: () => { ok: true } | { ok: false; reason: string };
+  onBeforeMutatingEffect?: (effectRef: string) => void;
 }
 
 const SHREDDED_S2_FIBER_META_PREFIX = "shredded_s2_fiber_sha256:";
@@ -259,7 +260,8 @@ export function createS2BatchSagaBackend(
         canonicalPath = read.path;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        if (!msg.includes("FileNotFound")) throw err;
+        const code = (err as NodeJS.ErrnoException | null)?.code;
+        if (!msg.includes("FileNotFound") && code !== "ENOENT") throw err;
         const absTarget = path.resolve(resolvedInput);
         let probe = absTarget;
         const tailParts: string[] = [];
@@ -338,6 +340,7 @@ export function createS2BatchSagaBackend(
       return { allowed: true };
     },
     saveBatchManifest(manifest) {
+      params.onBeforeMutatingEffect?.(`batch:${manifest.batchId}`);
       deps.envelopeStore.saveCompartmentArtifact(
         space.compartmentId,
         "sessions",
@@ -368,6 +371,7 @@ export function createS2BatchSagaBackend(
       return out.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
     },
     saveSuspendedFiber(state) {
+      params.onBeforeMutatingEffect?.(`fiber:${state.fiberId}`);
       deps.envelopeStore.saveCompartmentArtifact(
         space.compartmentId,
         "sessions",
@@ -388,6 +392,7 @@ export function createS2BatchSagaBackend(
       return isS2FiberShredded(deps.store, space.id, fiberId);
     },
     applyNoteBatch(items) {
+      params.onBeforeMutatingEffect?.(`note_batch:${items.map((i) => i.noteId).join(",")}`);
       const applied = deps.noteStore.applyBatchEdits(
         items.map((it) => ({
           noteId: it.noteId,
@@ -411,6 +416,7 @@ export function createS2BatchSagaBackend(
       return res;
     },
     async writeFileWithEffect(p) {
+      params.onBeforeMutatingEffect?.(p.effectId);
       const port = getPort();
       const res = port.writeFile(p.path, p.content, {
         effectId: p.effectId,

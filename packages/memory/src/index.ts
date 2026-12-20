@@ -19,7 +19,10 @@ export {
   findMatchingSuppression,
   loadCompiledSuppressions,
   matchesCompiledSuppression,
+  queryAccessLogRows,
+  recordAccessLogEntry,
 } from "./query.ts";
+export * from "./proposals.ts";
 export { auditSearchMemoryBatch, executeMemorySearch } from "./search.ts";
 export * from "./schema.ts";
 export * from "./store.ts";

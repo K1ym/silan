@@ -7,7 +7,7 @@ import type { Microkernel } from "../../../kernel/src/index.ts";
 import { atomicWriteSecretFile, ensureSecureDir, readSecretFileChecked, zeroBuffer } from "../../../secrets/src/index.ts";
 import { assertArtifactsDirIntegrity, assertSafeArtifactSegment, purgeCompartmentArtifactsChecked } from "./artifact-purge.ts";
 
-export { assertArtifactsDirIntegrity, purgeCompartmentArtifactsChecked };
+export { assertArtifactsDirIntegrity, assertSafeArtifactSegment, purgeCompartmentArtifactsChecked };
 
 const ENVELOPE_VERSION = 1;
 const KDF_INFO = Buffer.from("silan-artifact-envelope-v1", "utf8");
@@ -137,7 +137,7 @@ export class CompartmentEnvelopeStore {
 
   saveCompartmentArtifact(
     compartmentId: string,
-    category: "sessions" | "evidence" | "connectors" | "nodes",
+    category: "sessions" | "evidence" | "connectors" | "nodes" | "handoffs",
     artifactId: string,
     payload: unknown,
     nowMs = Date.now(),
@@ -156,7 +156,7 @@ export class CompartmentEnvelopeStore {
 
   loadCompartmentArtifact<T = unknown>(
     compartmentId: string,
-    category: "sessions" | "evidence" | "connectors" | "nodes",
+    category: "sessions" | "evidence" | "connectors" | "nodes" | "handoffs",
     artifactId: string,
   ): T | null {
     assertSafeArtifactSegment(compartmentId, "CompartmentId");
@@ -173,7 +173,7 @@ export class CompartmentEnvelopeStore {
 
   listCompartmentArtifactIds(
     compartmentId: string,
-    category: "sessions" | "evidence" | "connectors" | "nodes",
+    category: "sessions" | "evidence" | "connectors" | "nodes" | "handoffs",
     prefix?: string,
   ): string[] {
     assertSafeArtifactSegment(compartmentId, "CompartmentId");

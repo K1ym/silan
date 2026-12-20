@@ -192,6 +192,11 @@ export const DAEMON_EVENT_TYPES = [
   "batch_coedit.committed",
   "batch_coedit.rolled_back",
   "batch_coedit.undone",
+  "executor.failover",
+  "mcp_memory.client_created",
+  "mcp_memory.client_revoked",
+  "mcp_memory.proposal_created",
+  "mcp_memory.proposal_resolved",
 ] as const;
 
 export const DaemonEventTypeSchema = z.enum(DAEMON_EVENT_TYPES);

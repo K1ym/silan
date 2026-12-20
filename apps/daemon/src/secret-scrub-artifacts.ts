@@ -7,7 +7,7 @@ import { secureDeleteFile } from "../../../packages/secrets/src/index.ts";
 import { isUnrestrictedHuman } from "./route-helpers.ts";
 import type { DaemonAuthContext, DaemonRouterDeps } from "./types.ts";
 
-const SPACE_ARTIFACT_CATEGORIES = ["connectors", "evidence", "nodes", "sessions"] as const;
+const SPACE_ARTIFACT_CATEGORIES = ["connectors", "evidence", "handoffs", "nodes", "sessions"] as const;
 
 export function scrubValueRecursive(val: unknown, scrub: (s: string) => string, depth = 0): { value: unknown; changed: boolean } {
   if (depth > 32 || val === null || val === undefined) return { value: val, changed: false };

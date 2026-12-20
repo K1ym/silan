@@ -222,7 +222,9 @@ export type MemoryAccessOperation =
   | "open_memory"
   | "search_memory"
   | "read_evidence"
-  | "list_memory";
+  | "list_memory"
+  | "mcp_memory_read"
+  | "mcp_memory_propose";
 
 export interface MemoryAccessLogEntry {
   id: number;
@@ -238,6 +240,12 @@ export interface MemoryAccessLogEntry {
   crossSpace: boolean;
   allowed: boolean;
   resultCount: number;
+  clientId?: string | null;
+  toolName?: string | null;
+  queryDigestSha256?: string | null;
+  returnedIds?: string[] | null;
+  responseBytes?: number | null;
+  latencyMs?: number | null;
 }
 
 export interface MemorySuppressionInput {

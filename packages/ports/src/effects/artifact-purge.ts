@@ -24,6 +24,7 @@ export function assertArtifactsDirIntegrity(dataDir: string, compartmentId?: str
       path.join(cmpDir, "evidence"),
       path.join(cmpDir, "connectors"),
       path.join(cmpDir, "nodes"),
+      path.join(cmpDir, "handoffs"),
     );
   }
   for (const dir of targets) {

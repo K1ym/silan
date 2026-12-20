@@ -456,7 +456,7 @@ export function scanVisibleEntriesForBudget(
 
 export function queryAccessLogRows(
   db: DatabaseSync,
-  opts?: { crossSpaceOnly?: boolean; actorId?: string; layer?: MemoryLayer; limit?: number },
+  opts?: { crossSpaceOnly?: boolean; actorId?: string; clientId?: string; layer?: MemoryLayer; limit?: number },
 ): MemoryAccessLogEntry[] {
   const where: string[] = [];
   const params: Array<string | number> = [];
@@ -464,6 +464,10 @@ export function queryAccessLogRows(
   if (opts?.actorId) {
     where.push(`actor_id = ?`);
     params.push(opts.actorId);
+  }
+  if (opts?.clientId) {
+    where.push(`client_id = ?`);
+    params.push(opts.clientId);
   }
   if (opts?.layer) {
     where.push(`layer = ?`);
@@ -492,14 +496,21 @@ export function recordAccessLogEntry(
     crossSpace: boolean;
     allowed: boolean;
     resultCount: number;
+    clientId?: string | null;
+    toolName?: string | null;
+    queryDigestSha256?: string | null;
+    returnedIds?: readonly string[] | null;
+    responseBytes?: number | null;
+    latencyMs?: number | null;
   },
   onAllowedRead?: (conversationId: string, compartmentId: string, tsMs: number) => void,
 ): void {
   db.prepare(
     `INSERT INTO memory_access_log(
        ts_ms, actor_id, operation, layer, caller_space_id, caller_conversation_id,
-       target_memory_id, target_space_id, target_compartment_id, cross_space, allowed, result_count
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       target_memory_id, target_space_id, target_compartment_id, cross_space, allowed, result_count,
+       client_id, tool_name, query_digest_sha256, returned_ids_json, response_bytes, latency_ms
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     tsMs,
     params.actorId,
@@ -513,6 +524,12 @@ export function recordAccessLogEntry(
     params.crossSpace ? 1 : 0,
     params.allowed ? 1 : 0,
     params.resultCount,
+    params.clientId ?? null,
+    params.toolName ?? null,
+    params.queryDigestSha256 ?? null,
+    params.returnedIds ? JSON.stringify(params.returnedIds) : null,
+    params.responseBytes ?? null,
+    params.latencyMs ?? null,
   );
   if (params.allowed && params.callerConversationId && params.targetCompartmentId) {
     onAllowedRead?.(params.callerConversationId, params.targetCompartmentId, tsMs);

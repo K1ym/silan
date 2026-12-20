@@ -7,6 +7,7 @@ import { handleCalCommand, handleMailCommand } from "./commands-connectors.ts";
 import { handleNodeCommand, handleRelayCommand } from "./commands-nodes.ts";
 import { handlePlanCommand, handleTrustCommand } from "./commands-plans-trust.ts";
 import { handleBrowserCommand, handleMcpCommand } from "./mcp-browser.ts";
+import { handleMcpMemoryCommand } from "./commands-mcp-memory.ts";
 import { handleIsolateCommand } from "./commands-isolated.ts";
 import {
   handleChatCommand,
@@ -80,6 +81,7 @@ const HELP_TEXT = [
   "  node pair-token|start|list|status|dispatch|revoke|forget      Multi-machine E2EE execution nodes with fencing leases",
   "  relay start|status                                            Account-free blind E2EE standby relay",
   "  mcp list|catalog|add|connect|disconnect|tools|invoke|dispatch|remove  Universal 1-Click MCP connectors",
+  "  mcp-memory serve|clients|proposals                           External audited Memory MCP server proxy & administration",
   "  browser open|act|dispatch|close                               Zero-IPC managed browser with last-inch 2PC confirmation",
   "  isolate create|list|show|run|reveal|shred                     Kernel-backed clean-room isolated context runs",
   "  workstream list|bind|scan|drift|ack|archive --space <id>    Engine-layer workstreams & deterministic contract drift (--verify-hint)",
@@ -165,6 +167,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
       (globalOpts.help &&
         cmd !== "collab" &&
         cmd !== "mcp" &&
+        cmd !== "mcp-memory" &&
         cmd !== "browser" &&
         cmd !== "plan" &&
         cmd !== "trust" &&
@@ -217,6 +220,9 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
         out = await handleMcpCommand(ctx, mcpIdx >= 0 ? argv.slice(mcpIdx + 1) : rest);
         break;
       }
+      case "mcp-memory":
+        out = await handleMcpMemoryCommand(ctx, rest);
+        break;
       case "browser": {
         const brwIdx = argv.indexOf("browser");
         out = await handleBrowserCommand(ctx, brwIdx >= 0 ? argv.slice(brwIdx + 1) : rest);

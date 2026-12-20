@@ -74,6 +74,7 @@ export type WorktreeIsolationStrategy = z.infer<typeof WorktreeIsolationStrategy
 export const WorktreeIsolationConfigSchema = z
   .object({
     enabled: z.boolean().default(false),
+    allowNativeCliWorktreeWrite: z.boolean().default(false),
     strategy: WorktreeIsolationStrategySchema.default("copy_on_write"),
     requireCleanDiffBeforeMerge: z.boolean().default(true),
     requireOutboundLeakFirewall: z.boolean().default(true),
@@ -87,12 +88,14 @@ export const SpaceCapabilitiesSchema = z
     reviewRecipes: z.array(ReviewRecipeSchema).max(32).default([]),
     remoteComputeGates: z.array(RemoteComputeGateSchema).max(16).default([]),
     worktreeIsolation: WorktreeIsolationConfigSchema.optional(),
+    allowedFallbackProviders: z.array(z.string().trim().min(1).max(64)).max(16).default([]),
   })
   .strict();
 export type SpaceCapabilities = z.infer<typeof SpaceCapabilitiesSchema>;
 
 export const DEFAULT_LEGACY_CODE_WORKTREE: WorktreeIsolationConfig = {
   enabled: true,
+  allowNativeCliWorktreeWrite: false,
   strategy: "vcs_worktree",
   requireCleanDiffBeforeMerge: true,
   requireOutboundLeakFirewall: true,

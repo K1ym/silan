@@ -64,6 +64,12 @@ export interface AccessLogRow {
   cross_space: number;
   allowed: number;
   result_count: number;
+  client_id?: string | null;
+  tool_name?: string | null;
+  query_digest_sha256?: string | null;
+  returned_ids_json?: string | null;
+  response_bytes?: number | null;
+  latency_ms?: number | null;
 }
 
 export interface SuppressionRow {
@@ -322,11 +328,55 @@ export function initMemorySchema(db: DatabaseSync): void {
 
     CREATE INDEX IF NOT EXISTS idx_consolidation_spend_day
       ON memory_consolidation_spend_ledger(day_key);
+
+    CREATE TABLE IF NOT EXISTS memory_external_proposals (
+      id TEXT PRIMARY KEY,
+      space_id TEXT NOT NULL,
+      compartment_id TEXT NOT NULL,
+      client_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      content TEXT NOT NULL,
+      evidence_quote TEXT NOT NULL,
+      source_ref TEXT,
+      tags_json TEXT NOT NULL DEFAULT '[]',
+      layer TEXT NOT NULL DEFAULT 'L2' CHECK(layer IN ('L0', 'L1', 'L2')),
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'approved', 'rejected')),
+      linked_conflict_ids_json TEXT NOT NULL DEFAULT '[]',
+      approved_memory_id TEXT,
+      created_at_ms INTEGER NOT NULL,
+      resolved_at_ms INTEGER,
+      resolved_by TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_memory_ext_proposals_space_status
+      ON memory_external_proposals(space_id, status, created_at_ms DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_memory_ext_proposals_compartment
+      ON memory_external_proposals(compartment_id);
   `);
 
+  ensureMemoryAccessLogV05Columns(db);
   ensureMemoryLifecycleSchema(db);
   initProvenanceSchema(db);
   ensureMemoryFtsTrigram(db);
+}
+
+function ensureMemoryAccessLogV05Columns(db: DatabaseSync): void {
+  const cols = new Set(
+    (db.prepare(`PRAGMA table_info(memory_access_log)`).all() as Array<{ name: string }>).map((c) => c.name),
+  );
+  const additions: Array<[string, string]> = [
+    ["client_id", "TEXT"],
+    ["tool_name", "TEXT"],
+    ["query_digest_sha256", "TEXT"],
+    ["returned_ids_json", "TEXT"],
+    ["response_bytes", "INTEGER"],
+    ["latency_ms", "INTEGER"],
+  ];
+  for (const [col, sqlType] of additions) {
+    if (!cols.has(col)) db.exec(`ALTER TABLE memory_access_log ADD COLUMN ${col} ${sqlType}`);
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_memory_access_log_client ON memory_access_log(client_id, ts_ms DESC)`);
 }
 
 function createMemoryFtsTable(db: DatabaseSync): void {
@@ -422,6 +472,18 @@ export function mapMemoryEntryRow(row: MemoryEntryRow): ProjectedMemoryEntry {
 }
 
 export function mapAccessLogRow(row: AccessLogRow): MemoryAccessLogEntry {
+  let returnedIds: string[] | null | undefined;
+  if (row.returned_ids_json !== undefined) {
+    if (row.returned_ids_json === null) returnedIds = null;
+    else {
+      try {
+        const parsed = JSON.parse(row.returned_ids_json);
+        returnedIds = Array.isArray(parsed) ? parsed.map(String) : null;
+      } catch {
+        returnedIds = null;
+      }
+    }
+  }
   return {
     id: row.id,
     tsMs: row.ts_ms,
@@ -436,6 +498,12 @@ export function mapAccessLogRow(row: AccessLogRow): MemoryAccessLogEntry {
     crossSpace: row.cross_space === 1,
     allowed: row.allowed === 1,
     resultCount: row.result_count,
+    ...(row.client_id !== undefined ? { clientId: row.client_id } : {}),
+    ...(row.tool_name !== undefined ? { toolName: row.tool_name } : {}),
+    ...(row.query_digest_sha256 !== undefined ? { queryDigestSha256: row.query_digest_sha256 } : {}),
+    ...(returnedIds !== undefined ? { returnedIds } : {}),
+    ...(row.response_bytes !== undefined ? { responseBytes: row.response_bytes } : {}),
+    ...(row.latency_ms !== undefined ? { latencyMs: row.latency_ms } : {}),
   };
 }
 

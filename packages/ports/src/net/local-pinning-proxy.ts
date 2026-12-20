@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
@@ -7,7 +8,23 @@ import { peekAllowlistedConnectTunnel, resolveAndValidateHost, SsrfBlockedError,
 export interface LocalPinningProxyOptions extends SsrfPolicyOptions {
   onBlocked?: (ev: { target: string; reason: string }) => void;
   canConnectAllowlistedTarget?: (target: { hostname: string; port: number }) => boolean;
+  /**
+   * Unconditional `(hostname, port)` allowlist enforced across BOTH `handleHttpRequest` AND `handleConnect`
+   * (including public unicast targets, not only `isAllowlistedLocal`). Empty array `[]` denies all egress.
+   */
+  allowedOrigins?: ReadonlyArray<{ hostname: string; port: number }>;
+  /**
+   * Set `false` for non-browser OS-confined CLI egress proxies so Node.js `fetch` default
+   * `sec-fetch-mode: cors` is not misclassified as an unverified browser subresource (`QA-E2-B1`).
+   * Default `true` (strict browser SSRF Fetch-Metadata enforcement).
+   */
+  enforceBrowserFetchMetadata?: boolean;
 }
+
+const stripHostBrackets = (raw: string): string => {
+  const s = raw.trim().toLowerCase();
+  return s.startsWith("[") && s.endsWith("]") ? s.slice(1, -1) : s;
+};
 
 const sha256Buf = (text: string): Buffer => crypto.createHash("sha256").update(text, "utf8").digest();
 
@@ -30,6 +47,7 @@ export class LocalPinningProxy {
   private readonly sockets = new Set<net.Socket>();
   private readonly server: http.Server;
   private boundPort = 0;
+  private boundSocketPath: string | null = null;
   private closed = false;
 
   constructor(policy: LocalPinningProxyOptions = {}) {
@@ -55,6 +73,30 @@ export class LocalPinningProxy {
   private isAuthorized(headerVal: string | string[] | undefined): boolean {
     const supplied = typeof headerVal === "string" ? headerVal.trim() : "";
     return crypto.timingSafeEqual(this.expectedAuthHash, sha256Buf(supplied));
+  }
+
+  private isOriginAllowed(hostname: string, port: number): boolean {
+    if (this.policy.allowedOrigins === undefined) return true;
+    const normHost = stripHostBrackets(hostname);
+    return this.policy.allowedOrigins.some((o) => stripHostBrackets(o.hostname) === normHost && o.port === port);
+  }
+
+  get socketPath(): string | null { return this.boundSocketPath; }
+
+  async startOnUnixSocket(socketPath: string): Promise<{ socketPath: string; username: string; password: string }> {
+    if (!this.boundSocketPath) {
+      try { fs.unlinkSync(socketPath); } catch { /* ignore */ }
+      await new Promise<void>((resolve, reject) => {
+        this.server.once("error", reject);
+        this.server.listen(socketPath, () => {
+          this.server.off("error", reject);
+          if (process.platform !== "win32") fs.chmodSync(socketPath, 0o600);
+          this.boundSocketPath = socketPath;
+          resolve();
+        });
+      });
+    }
+    return { socketPath: this.boundSocketPath!, username: this.username, password: this.password };
   }
 
   async start(): Promise<{ host: string; port: number; proxyUrl: string; username: string; password: string }> {
@@ -85,14 +127,19 @@ export class LocalPinningProxy {
       res.writeHead(403, { Connection: "close" }); res.end("SsrfBlocked"); return;
     }
     const port = targetUrl.port ? Number(targetUrl.port) : targetUrl.protocol === "https:" ? 443 : 80;
+    if (!this.isOriginAllowed(targetUrl.hostname, port)) {
+      this.policy.onBlocked?.({ target: `${targetUrl.hostname}:${port}`, reason: "origin_not_allowlisted" });
+      res.writeHead(403, { Connection: "close" }); res.end("EgressOriginDenied"); return;
+    }
     let validated;
+    const checkFetchMeta = this.policy.enforceBrowserFetchMetadata !== false;
     try {
       validated = await resolveAndValidateHost({
         scheme: targetUrl.protocol, hostname: targetUrl.hostname, port,
         originHeader: typeof req.headers.origin === "string" ? req.headers.origin : undefined,
         refererHeader: typeof req.headers.referer === "string" ? req.headers.referer : undefined,
-        secFetchMode: typeof req.headers["sec-fetch-mode"] === "string" ? req.headers["sec-fetch-mode"] : undefined,
-        secFetchSite: typeof req.headers["sec-fetch-site"] === "string" ? req.headers["sec-fetch-site"] : undefined,
+        secFetchMode: checkFetchMeta && typeof req.headers["sec-fetch-mode"] === "string" ? req.headers["sec-fetch-mode"] : undefined,
+        secFetchSite: checkFetchMeta && typeof req.headers["sec-fetch-site"] === "string" ? req.headers["sec-fetch-site"] : undefined,
         ...this.policy,
       });
     } catch (err) {
@@ -138,6 +185,10 @@ export class LocalPinningProxy {
     const hostname = rawTarget.slice(0, lastColon);
     const port = Number(rawTarget.slice(lastColon + 1));
     if (!Number.isInteger(port) || port < 1 || port > 65535) return writeRawHttpError(clientSocket, 400, "Bad Request");
+    if (!this.isOriginAllowed(hostname, port)) {
+      this.policy.onBlocked?.({ target: rawTarget, reason: "origin_not_allowlisted" });
+      return writeRawHttpError(clientSocket, 403, "Forbidden");
+    }
     let validated;
     try {
       validated = await resolveAndValidateHost({
@@ -195,10 +246,15 @@ export class LocalPinningProxy {
     if (this.closed) return;
     this.closed = true;
     this.destroyAllSockets();
-    if (!this.server.listening) return;
-    await new Promise<void>((resolve) => {
-      this.server.closeAllConnections?.();
-      this.server.close(() => resolve());
-    });
+    if (this.server.listening) {
+      await new Promise<void>((resolve) => {
+        this.server.closeAllConnections?.();
+        this.server.close(() => resolve());
+      });
+    }
+    if (this.boundSocketPath) {
+      try { fs.unlinkSync(this.boundSocketPath); } catch { /* ignore */ }
+      this.boundSocketPath = null;
+    }
   }
 }

@@ -49,6 +49,7 @@ export const BotCapPresetSchema = z
     allowBrowser: z.boolean().default(false),
     allowExternalEgress: z.boolean().default(false),
     maxSpendUsdPerTurn: z.number().finite().positive().max(100).default(1),
+    allowedFallbackProviders: z.array(z.string().trim().min(1).max(64)).max(16).optional(),
   })
   .strict();
 export type BotCapPreset = z.infer<typeof BotCapPresetSchema>;
@@ -71,7 +72,9 @@ export type BotDisclosurePolicy = z.infer<typeof BotDisclosurePolicySchema>;
 export const PartialBotDisclosurePolicySchema = BotDisclosurePolicySchema.partial().strict();
 export type PartialBotDisclosurePolicy = z.infer<typeof PartialBotDisclosurePolicySchema>;
 
-export const DEFAULT_BOT_CAP_PRESET: BotCapPreset = BotCapPresetSchema.parse({});
+export const DEFAULT_BOT_CAP_PRESET: BotCapPreset = BotCapPresetSchema.parse({
+  allowedFallbackProviders: [],
+});
 export const DEFAULT_BOT_DISCLOSURE_POLICY: BotDisclosurePolicy = BotDisclosurePolicySchema.parse({});
 
 export const BotSchema = z
@@ -278,9 +281,18 @@ export function attenuateBotDisclosurePolicy(
 
 /** Attenuate a requested SpaceBot capability ceiling against the Bot's own capPreset (monotonic, never escalates). */
 export function attenuateBotCapPreset(base: BotCapPreset, requested?: BotCapPreset): BotCapPreset {
-  if (!requested) return { ...base, allowedRights: [...base.allowedRights] };
+  const baseProviders = [...(base.allowedFallbackProviders ?? [])];
+  if (!requested) {
+    return {
+      ...base,
+      allowedRights: [...base.allowedRights],
+      allowedFallbackProviders: baseProviders,
+    };
+  }
   const baseRights = new Set(base.allowedRights);
   const intersected = requested.allowedRights.filter((r) => baseRights.has(r));
+  const baseProviderSet = new Set(baseProviders);
+  const intersectedProviders = [...new Set((requested.allowedFallbackProviders ?? []).filter((p) => baseProviderSet.has(p)))];
   return BotCapPresetSchema.parse({
     // When base and requested rights are disjoint, NEVER fall back to base.allowedRights[0] (which may be Commit/Propose);
     // fail closed to least-privilege telemetry-only so no read/propose/commit/export right escalates above either bound.
@@ -289,5 +301,6 @@ export function attenuateBotCapPreset(base: BotCapPreset, requested?: BotCapPres
     allowBrowser: base.allowBrowser && requested.allowBrowser,
     allowExternalEgress: base.allowExternalEgress && requested.allowExternalEgress,
     maxSpendUsdPerTurn: Math.min(base.maxSpendUsdPerTurn, requested.maxSpendUsdPerTurn),
+    allowedFallbackProviders: intersectedProviders,
   });
 }

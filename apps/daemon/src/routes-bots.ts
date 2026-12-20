@@ -405,6 +405,9 @@ export function registerBotRoutes(app: Hono<{ Variables: DaemonVariables }>, dep
     if (isSpaceCompartmentShredded(deps, space)) return c.json({ error: "CompartmentShredded" }, 410);
     const parsed = await parseJsonBody(c.req.raw, UpdateSpaceBotInputSchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    if (parsed.data.capCeiling?.allowedFallbackProviders !== undefined && !isUnrestrictedHuman(auth)) {
+      return c.json({ error: "SovereignGateDenied: updating allowedFallbackProviders requires unrestricted human authority" }, 403);
+    }
     try {
       const updated = deps.store.bots.updateSpaceBot(
         spaceId,
