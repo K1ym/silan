@@ -3,7 +3,12 @@ import path from "node:path";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { evaluateTrustCell } from "../../../packages/cognition/src/index.ts";
-import type { CapabilityCell, Space, TrustCellEnvelope } from "../../../packages/contracts/src/index.ts";
+import {
+  UpdateTrustCellEnvelopeInputSchema,
+  type CapabilityCell,
+  type Space,
+  type TrustCellEnvelope,
+} from "../../../packages/contracts/src/index.ts";
 import { parseJsonBody, resolveAuthorizedSpaceId } from "./route-helpers.ts";
 import {
   isBotCompartmentShredded,
@@ -416,5 +421,22 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
     const fp = computeSpaceMandateFingerprint(deps.store, cell.spaceId);
     const updated = deps.trustCellStore.resetCell(cell.id, deps.kernel.getAuthorityEpoch(), fp);
     return c.json({ cell: updated });
+  });
+
+  app.patch("/api/trust-cells/:cellId/envelope", async (c) => {
+    const auth = c.get("auth");
+    if (!auth.isHuman) {
+      return c.json({ error: "SovereignGateDenied: updating trust cell envelope requires human authority" }, 403);
+    }
+    const cell = deps.trustCellStore.getCell(c.req.param("cellId"));
+    if (!cell) return c.json({ error: "TrustCellNotFound" }, 404);
+    const scope = resolveAuthorizedSpaceId(auth, cell.spaceId);
+    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
+    if (isTrustCellShredded(deps, cell)) return c.json({ error: "CompartmentShredded" }, 410);
+    const parsed = await parseJsonBody(c.req.raw, UpdateTrustCellEnvelopeInputSchema);
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    const result = deps.trustCellStore.updateEnvelope(cell.id, parsed.data, { maxFilesCeiling: 10 });
+    if (!result) return c.json({ error: "TrustCellNotFound" }, 404);
+    return c.json({ cell: result.cell, widened: result.widened });
   });
 }

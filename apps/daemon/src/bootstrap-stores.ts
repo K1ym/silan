@@ -190,6 +190,7 @@ export interface RedactorManager {
   getRedactorForAuth: (auth: DaemonAuthContext) => OutputRedactor;
   getRedactorForSpace: (spaceId: string) => OutputRedactor;
   getLeakFirewallForAuth: (auth: DaemonAuthContext) => OutboundLeakFirewall;
+  getLeakFirewallForSpace: (spaceId: string) => OutboundLeakFirewall;
   clearAll: () => void;
 }
 
@@ -252,23 +253,34 @@ export function createRedactorManager(
     return emptyRedactor;
   };
 
+  const getLeakFirewallForSpace = (spaceId: string): OutboundLeakFirewall => {
+    let scoped = spaceFirewalls.get(spaceId);
+    const vault = getVault();
+    if (!scoped && vault) {
+      scoped = new OutboundLeakFirewall();
+      scoped.setKnownSecrets(vault.exportActiveRedactionEntries({ spaceId, includeGlobal: false }));
+      spaceFirewalls.set(spaceId, scoped);
+    }
+    return scoped ?? getPatternOnlyLeakFirewall();
+  };
+
   const getLeakFirewallForAuth = (auth: DaemonAuthContext): OutboundLeakFirewall => {
     if (auth.isHuman && auth.spaceId === undefined) return leakFirewall;
     if (auth.isHuman && auth.spaceId === null) return globalFirewall;
-    if (auth.isHuman && typeof auth.spaceId === "string") {
-      let scoped = spaceFirewalls.get(auth.spaceId);
-      const vault = getVault();
-      if (!scoped && vault) {
-        scoped = new OutboundLeakFirewall();
-        scoped.setKnownSecrets(vault.exportActiveRedactionEntries({ spaceId: auth.spaceId, includeGlobal: false }));
-        spaceFirewalls.set(auth.spaceId, scoped);
-      }
-      return scoped ?? getPatternOnlyLeakFirewall();
-    }
+    if (auth.isHuman && typeof auth.spaceId === "string") return getLeakFirewallForSpace(auth.spaceId);
     return getPatternOnlyLeakFirewall();
   };
 
-  return { redactor, leakFirewall, syncRedactor, getRedactorForAuth, getRedactorForSpace, getLeakFirewallForAuth, clearAll };
+  return {
+    redactor,
+    leakFirewall,
+    syncRedactor,
+    getRedactorForAuth,
+    getRedactorForSpace,
+    getLeakFirewallForAuth,
+    getLeakFirewallForSpace,
+    clearAll,
+  };
 }
 
 export function attachDaemonWsUpgrade(server: http.Server, wsHub: WsHub, nodeHub?: PrimaryNodeHub): void {

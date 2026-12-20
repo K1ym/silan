@@ -423,6 +423,7 @@ export function registerSecurityRoutes(
         compartmentId,
         activeIsolatedRunAborts: deps.activeIsolatedRunAborts,
         activeCollaborationAborts: deps.activeCollaborationAborts,
+        activeS2RunAborts: deps.activeS2RunAborts,
         onTeardownSpace: deps.teardownSpaceExternalPorts,
       });
       deps.store.emitEvent({
@@ -517,6 +518,7 @@ export function registerSecurityRoutes(
           compartmentId: targetCmpId,
           activeIsolatedRunAborts: deps.activeIsolatedRunAborts,
           activeCollaborationAborts: deps.activeCollaborationAborts,
+          activeS2RunAborts: deps.activeS2RunAborts,
           onTeardownSpace: deps.teardownSpaceExternalPorts,
         });
 

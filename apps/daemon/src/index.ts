@@ -20,6 +20,7 @@ import {
   type DaemonCognitionStores,
 } from "./bootstrap-stores.ts";
 import { abortCollaborationsForTarget, createWaveC1Runtime } from "./collaboration-bootstrap.ts";
+import { abortS2RunsForTarget, createDaemonS2Factories, recoverIncompleteS2BatchesOnStartup } from "./s2-tool-backend.ts";
 import { createReadOnlyFolderSnapshotProvider } from "./folder-snapshot.ts";
 import { createNodeHonoHandler, normalizeOriginConfig } from "./http-bridge.ts";
 import type { DaemonLockHandle } from "./lock.ts";
@@ -36,7 +37,7 @@ import {
   readEffectiveRuntimeModelSettings,
 } from "./store-settings.ts";
 import { DaemonStore } from "./store.ts";
-import type { ActiveCollaborationAbort, DaemonAuthRequest, DaemonConfig, DaemonHandle, DaemonRouterDeps, DaemonStartupReport, PendingTrustEffectMeta, StartupPhase } from "./types.ts";
+import type { ActiveCollaborationAbort, ActiveS2RunAbort, DaemonAuthRequest, DaemonConfig, DaemonHandle, DaemonRouterDeps, DaemonStartupReport, PendingTrustEffectMeta, StartupPhase } from "./types.ts";
 import { DAEMON_PORT_ID, SYSTEM_AUDIT_COMPARTMENT } from "./types.ts";
 import { createWaveC2Runtime, type WaveC2Runtime } from "./wavec2-bootstrap.ts";
 import { WsHub } from "./ws-hub.ts";
@@ -103,11 +104,12 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   const activeIsolatedRunAborts = new Map<string, AbortController>();
   const activeCollaborationLocks = new Set<string>();
   const activeCollaborationAborts = new Map<string, ActiveCollaborationAbort>();
+  const activeS2RunAborts = new Map<string, ActiveS2RunAbort>();
   const activeConnectorAborts = new Map<string, { spaceId: string; accountId: string; controller: AbortController }>();
   const pendingTrustEffectMeta = new Map<string, PendingTrustEffectMeta>();
   const scanner = new PreSendSecretScanner();
   const redactorMgr = createRedactorManager(() => vault, scanner);
-  const { redactor, leakFirewall, syncRedactor, getRedactorForAuth, getRedactorForSpace, getLeakFirewallForAuth } = redactorMgr;
+  const { redactor, leakFirewall, syncRedactor, getRedactorForAuth, getRedactorForSpace, getLeakFirewallForAuth, getLeakFirewallForSpace } = redactorMgr;
 
   const closeAllStores = () => {
     redactorMgr.clearAll();
@@ -130,6 +132,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     activeIsolatedRunAborts.clear();
     for (const entry of activeCollaborationAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
     activeCollaborationAborts.clear();
+    for (const entry of activeS2RunAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
+    activeS2RunAborts.clear();
     for (const entry of activeConnectorAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
     activeConnectorAborts.clear();
     if (nodeHub) await nodeHub.closeAll().catch(() => {});
@@ -222,6 +226,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         const newEpoch = activeKernelRef.bumpAuthorityEpoch(true);
         vault?.invalidateOnEpochBump(currentDlb.spaceId, newEpoch);
         abortCollaborationsForTarget(activeCollaborationAborts, { spaceId: currentDlb.spaceId }, "AuthorityFlipped");
+        abortS2RunsForTarget(activeS2RunAborts, { spaceId: currentDlb.spaceId }, "AuthorityFlipped");
         void waveC2?.teardownSpace(currentDlb.spaceId);
         nodeHub?.fenceSpaceLeases(currentDlb.spaceId, newEpoch, "AuthorityFlipped");
         pausePlansOnAuthorityFlip({ kernel: activeKernelRef, store: activeStoreRef, planStore, dataDir }, currentDlb.spaceId, newEpoch);
@@ -327,6 +332,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       nowMs,
     });
     const teardownSpaceAll = (sid: string) => {
+      abortS2RunsForTarget(activeS2RunAborts, { spaceId: sid }, "SpaceTeardownOrForget");
       connectorOAuth.abortForSpace(sid);
       for (const [k, entry] of activeConnectorAborts.entries()) {
         if (entry.spaceId === sid) {
@@ -349,7 +355,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         clipperPort: activeClipperRef,
         purgeCountersRef,
         compartmentId: cmpId,
-        activeIsolatedRunAborts, activeCollaborationAborts, onTeardownSpace: teardownSpaceAll,
+        activeIsolatedRunAborts, activeCollaborationAborts, activeS2RunAborts, onTeardownSpace: teardownSpaceAll,
       });
     imeInbox = new ImeEventInbox({
       db: imePairing.getDatabase(),
@@ -360,8 +366,10 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       onShredCompartment: (cmpId) => { runShredForCompartment(cmpId); },
     });
 
+    let routerDepsRef: DaemonRouterDeps | null = null;
     const waveC1 = createWaveC1Runtime({
       dataDir, kernel, store, modelPort, redactor, scanner, nowMs, extraExecutors: config.extraExecutors,
+      ...createDaemonS2Factories(() => routerDepsRef),
     });
     const deferredPendingShreds = recoverPendingShredsOnStartup({ kernel, kekManager, store, activeIsolatedRunAborts, nowMs }, runShredForCompartment);
     const startupReport: DaemonStartupReport = {
@@ -414,12 +422,14 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       dataDir,
       daemonHost: host,
       getDaemonPort: () => boundPort,
+      prestateBudgetBytes: config.kernelConfig?.prestateBudgetBytes ?? 1024 * 1024,
       kernel,
       kekManager,
       vault,
       getRedactorForAuth,
       getRedactorForSpace,
       getLeakFirewallForAuth,
+      getLeakFirewallForSpace,
       redactor,
       scanner,
       leakFirewall,
@@ -458,6 +468,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       activeIsolatedRunAborts,
       activeCollaborationLocks,
       activeCollaborationAborts,
+      activeS2RunAborts,
       authenticator,
       baseAuthenticator,
       sessionManager,
@@ -467,6 +478,9 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       syncRedactor,
       nowMs,
     };
+    routerDepsRef = routerDeps;
+    const recoveredS2Batches = await recoverIncompleteS2BatchesOnStartup(routerDeps);
+    if (recoveredS2Batches.length > 0) startupReport.recoveredS2Batches = recoveredS2Batches;
     const app = createDaemonRouter(routerDeps);
 
     // Phase 5: Bind HTTP + WS transport ONLY after all Ring-0 & KEK checks succeed
@@ -554,6 +568,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         activeIsolatedRunAborts.clear();
         for (const entry of activeCollaborationAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
         activeCollaborationAborts.clear();
+        for (const entry of activeS2RunAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
+        activeS2RunAborts.clear();
         for (const entry of activeConnectorAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
         activeConnectorAborts.clear();
         await activeNodeHub.closeAll();

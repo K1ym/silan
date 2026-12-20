@@ -79,11 +79,15 @@ export class ModelExecutorAdapter implements ExecutorPort {
         provider: req.provider,
         modelId: req.modelId,
         spaceId: req.spaceId,
-        taskId: `collab:${req.runId}`,
+        taskId: req.taskId ?? `collab:${req.runId}`,
         staticSystemPrefix: req.staticSystemPrefix,
         dynamicContext: req.dynamicContext,
         userText,
-        explicitWeight: "heavyweight",
+        history: req.history,
+        images: req.images,
+        tools: req.turnTools,
+        thinkingEffort: req.thinkingEffort,
+        explicitWeight: req.explicitWeight ?? "heavyweight",
         maxTokens: req.maxTokens,
         apiKey: apiKeyStr,
         onSpendSettled: (record) => {
@@ -99,6 +103,7 @@ export class ModelExecutorAdapter implements ExecutorPort {
         },
         signal: req.signal,
       });
+      req.onStreamReady?.();
     } finally {
       if (keyBuf) zeroBuffer(keyBuf);
     }
@@ -108,10 +113,13 @@ export class ModelExecutorAdapter implements ExecutorPort {
     try {
       for await (const ev of handle.events) {
         if (ev.type === "text_delta") {
-          streamRedactors.pushDelta(ev.delta);
+          const safe = streamRedactors.pushDelta(ev.delta);
+          if (safe) req.onModelStreamEvent?.({ type: "text_delta", delta: safe });
         } else if (ev.type === "thinking_delta") {
-          streamRedactors.pushThinking(ev.delta);
+          const safe = streamRedactors.pushThinking(ev.delta);
+          if (safe) req.onModelStreamEvent?.({ type: "thinking_delta", delta: safe });
         } else if (ev.type === "tool_call") {
+          req.onModelStreamEvent?.({ type: "tool_call", toolCall: ev.toolCall });
           const callId = `tc_${crypto.randomUUID().slice(0, 12)}`;
           const serialized = redactExecutorText(JSON.stringify(ev.toolCall), activeRedactor);
           const outputSha256 = sha256Text(serialized);
@@ -135,18 +143,27 @@ export class ModelExecutorAdapter implements ExecutorPort {
           });
         } else if (ev.type === "error") {
           sawErrorOrAbort = true;
-          streamRedactors.flushAll();
+          const tail = streamRedactors.flushAll();
+          if (tail.thinkingTail) req.onModelStreamEvent?.({ type: "thinking_delta", delta: tail.thinkingTail });
+          if (tail.deltaTail) req.onModelStreamEvent?.({ type: "text_delta", delta: tail.deltaTail });
+          const safeErr = redactExecutorText(ev.errorMessage, activeRedactor);
+          req.onModelStreamEvent?.({ type: "error", errorMessage: safeErr });
           emitRedactedExecutorEvent(req.onEvent, activeRedactor, {
             type: "status",
             state: "error",
-            detail: ev.errorMessage,
+            detail: safeErr,
           });
         }
       }
 
-      streamRedactors.flushAll();
+      const endTail = streamRedactors.flushAll();
+      if (endTail.thinkingTail) req.onModelStreamEvent?.({ type: "thinking_delta", delta: endTail.thinkingTail });
+      if (endTail.deltaTail) req.onModelStreamEvent?.({ type: "text_delta", delta: endTail.deltaTail });
       const turn = await handle.result();
       const safeText = redactExecutorText(turn.text, activeRedactor);
+      const safeThinking = redactExecutorText(turn.thinking, activeRedactor);
+      const safeTurn = { ...turn, text: safeText, thinking: safeThinking };
+      req.onModelStreamEvent?.({ type: "done", result: safeTurn });
       const structuredPayload = parseStructuredPayload(safeText);
       const durationMs = Math.max(0, this.nowMs() - startMs);
 
@@ -185,6 +202,7 @@ export class ModelExecutorAdapter implements ExecutorPort {
         harness: "model",
         provider: req.provider,
         modelId: req.modelId,
+        modelTurnResult: safeTurn,
       };
     } catch (err) {
       sawErrorOrAbort = true;

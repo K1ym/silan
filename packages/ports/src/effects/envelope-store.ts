@@ -170,4 +170,31 @@ export class CompartmentEnvelopeStore {
       zeroBuffer(plain);
     }
   }
+
+  listCompartmentArtifactIds(
+    compartmentId: string,
+    category: "sessions" | "evidence" | "connectors" | "nodes",
+    prefix?: string,
+  ): string[] {
+    assertSafeArtifactSegment(compartmentId, "CompartmentId");
+    const dirPath = path.join(this.artifactsRoot, compartmentId, category);
+    if (!fs.existsSync(dirPath)) return [];
+    const dirStat = fs.lstatSync(dirPath);
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return [];
+    const ids: string[] = [];
+    for (const name of fs.readdirSync(dirPath).sort()) {
+      if (!name.endsWith(".enc.json")) continue;
+      const artifactId = name.slice(0, -".enc.json".length);
+      if (prefix && !artifactId.startsWith(prefix)) continue;
+      try {
+        const full = path.join(dirPath, name);
+        const st = fs.lstatSync(full);
+        if (st.isSymbolicLink() || !st.isFile()) continue;
+        ids.push(artifactId);
+      } catch {
+        continue;
+      }
+    }
+    return ids;
+  }
 }

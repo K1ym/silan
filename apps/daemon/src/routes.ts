@@ -45,7 +45,9 @@ import { registerNoteRoutes } from "./routes-notes.ts";
 import { pausePlansOnAuthorityFlip, registerPlanRoutes } from "./routes-plans.ts";
 import { registerSpaceRecipeRoutes } from "./routes-recipes.ts";
 import { registerRuntimeRoutes } from "./routes-runtime.ts";
+import { registerS2Routes } from "./routes-s2.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import { abortS2RunsForTarget } from "./s2-tool-backend.ts";
 import { registerSecurityRoutes } from "./routes-security.ts";
 import { registerSettingsRoutes } from "./routes-settings.ts";
 import { registerSovereigntyRoutes } from "./routes-sovereignty.ts";
@@ -315,6 +317,7 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
         compartmentId: existing.compartmentId,
         activeIsolatedRunAborts: deps.activeIsolatedRunAborts,
         activeCollaborationAborts: deps.activeCollaborationAborts,
+        activeS2RunAborts: deps.activeS2RunAborts,
         onTeardownSpace: deps.teardownSpaceExternalPorts,
       });
     } catch (err) {
@@ -395,6 +398,7 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
     const authorityEpoch = deps.kernel.bumpAuthorityEpoch(true);
     deps.vault.invalidateOnEpochBump(existing.spaceId, authorityEpoch);
     abortCollaborationsForSpace(deps, existing.spaceId, "MandateFlipped");
+    abortS2RunsForTarget(deps.activeS2RunAborts, { spaceId: existing.spaceId }, "MandateFlipped");
     deps.teardownSpaceExternalPorts(existing.spaceId);
     pausePlansOnAuthorityFlip(deps, existing.spaceId, authorityEpoch);
     revokeTrustCellsOnFlip(deps, existing.spaceId, authorityEpoch, `Mandate ${existing.id} flipped`);
@@ -476,6 +480,7 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
     const authorityEpoch = deps.kernel.bumpAuthorityEpoch(true);
     deps.vault.invalidateOnEpochBump(existing.spaceId, authorityEpoch);
     abortCollaborationsForSpace(deps, existing.spaceId, "DeliberationFlipped");
+    abortS2RunsForTarget(deps.activeS2RunAborts, { spaceId: existing.spaceId }, "DeliberationFlipped");
     deps.teardownSpaceExternalPorts(existing.spaceId);
     pausePlansOnAuthorityFlip(deps, existing.spaceId, authorityEpoch);
     revokeTrustCellsOnFlip(deps, existing.spaceId, authorityEpoch, `Deliberation ${existing.id} flipped`);
@@ -558,6 +563,7 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
   registerCognitionRoutes(app, deps);
   registerCognitionV03Routes(app, deps);
   registerRuntimeRoutes(app, deps);
+  registerS2Routes(app, deps);
   registerPlanRoutes(app, deps);
   registerSpaceRecipeRoutes(app, deps);
   registerTrustCellRoutes(app, deps);

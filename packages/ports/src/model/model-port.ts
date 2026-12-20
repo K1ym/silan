@@ -183,8 +183,9 @@ export class ModelPort {
     }
 
     const historyTokens = (req.history ?? []).reduce((sum, h) => {
-      if (typeof h.content === "string") return sum + estimateTokens(h.content);
-      return sum + h.content.reduce((s, b) => s + (b.type === "text" ? estimateTokens(b.text) : 1000), 0);
+      const tcTok = h.role === "assistant" && h.toolCalls?.length ? estimateTokens(JSON.stringify(h.toolCalls)) : 0;
+      if (typeof h.content === "string") return sum + estimateTokens(h.content) + tcTok;
+      return sum + tcTok + h.content.reduce((s, b) => s + (b.type === "text" ? estimateTokens(b.text) : 1000), 0);
     }, 0);
     const estInputTokens =
       estimateTokens(promptSlots.systemPrompt) +

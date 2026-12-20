@@ -6,6 +6,7 @@ export * from "./claude-cli-adapter.ts";
 export * from "./codex-adapter.ts";
 export * from "./model-adapter.ts";
 export * from "./pi-adapter.ts";
+export * from "./s2-adapter.ts";
 export * from "./types.ts";
 
 /**

@@ -319,9 +319,16 @@ export class TrustCellStore {
     const now = this.nowMs();
     return this.runInTx(() => {
       const candidates = params.cellId
-        ? [this.getCell(params.cellId)].filter((c): c is CapabilityCell => Boolean(c) && c!.spaceId === params.spaceId)
+        ? [this.getCell(params.cellId)].filter(
+            (c): c is CapabilityCell =>
+              Boolean(c) &&
+              c!.spaceId === params.spaceId &&
+              c!.state !== "frozen_by_user" &&
+              !(params.eventKind === "human_undo" && c!.state === "revoked"),
+          )
         : this.listCells(params.spaceId).filter((c) => {
             if (c.state === "frozen_by_user") return false;
+            if (params.eventKind === "human_undo" && c.state === "revoked") return false;
             if (!params.targetPath) return true;
             const normTarget = params.targetPath.replace(/\/+$/, "");
             const normScope = c.targetScope.replace(/\/+$/, "");
@@ -419,6 +426,49 @@ export class TrustCellStore {
         )
         .run(TRUST_CELL_DEFAULT_REQUIRED, now, authorityEpoch, mandateFingerprint, now, cellId);
       return this.getCell(cellId)!;
+    });
+  }
+
+  /** Updates a Trust Cell's bounded envelope; widening an amortized cell resets it to `learning` (`consecutiveConfirmations = 0`). */
+  updateEnvelope(
+    cellId: string,
+    patch: Partial<TrustCellEnvelope>,
+    opts?: { maxFilesCeiling?: number },
+  ): { cell: CapabilityCell; widened: boolean } | undefined {
+    const now = this.nowMs();
+    return this.runInTx(() => {
+      const cell = this.getCell(cellId);
+      if (!cell) return undefined;
+      const mergedRaw: TrustCellEnvelope = TrustCellEnvelopeSchema.parse({
+        ...cell.envelope,
+        ...patch,
+      });
+      const filesCeiling = opts?.maxFilesCeiling ?? (cell.actionClass === "s2.files_patch_batch" ? 10 : 100);
+      const nextEnv: TrustCellEnvelope = {
+        ...mergedRaw,
+        maxFilesPerAction: Math.min(filesCeiling, Math.max(1, mergedRaw.maxFilesPerAction)),
+      };
+      const widened =
+        nextEnv.maxBytesChanged > cell.envelope.maxBytesChanged ||
+        nextEnv.maxFilesPerAction > cell.envelope.maxFilesPerAction ||
+        nextEnv.maxCostUsdPerOp > cell.envelope.maxCostUsdPerOp ||
+        nextEnv.maxOpsPerHour > cell.envelope.maxOpsPerHour;
+      const resetLearning = widened && cell.state === "amortized";
+      if (resetLearning) {
+        this.db
+          .prepare(
+            `UPDATE capability_cells
+             SET envelope_json = ?, state = 'learning', consecutive_confirmations = 0,
+                 granted_at_ms = NULL, expires_at_ms = NULL, updated_at_ms = ?
+             WHERE id = ?`,
+          )
+          .run(JSON.stringify(nextEnv), now, cellId);
+      } else {
+        this.db
+          .prepare(`UPDATE capability_cells SET envelope_json = ?, updated_at_ms = ? WHERE id = ?`)
+          .run(JSON.stringify(nextEnv), now, cellId);
+      }
+      return { cell: this.getCell(cellId)!, widened };
     });
   }
 

@@ -127,6 +127,7 @@ export interface DaemonStartupReport {
   unlockedKekIds: string[];
   reconciledEffects: Array<{ effectId: string; state: EffectState; outcomeDetail: string }>;
   reconciledCollaborations?: string[];
+  recoveredS2Batches?: Array<{ spaceId: string; batchId: string; fromStatus: string; toStatus: string }>;
   deferredPendingShreds?: Array<{ compartmentId: string; error: string }>;
   skippedGateways?: Array<{ id: string; providerId: string; code: string; reason: string }>;
 }
@@ -235,6 +236,12 @@ export interface ActiveCollaborationAbort {
   controller: AbortController;
 }
 
+export interface ActiveS2RunAbort {
+  spaceId: string | null;
+  botId: string | null;
+  controller: AbortController;
+}
+
 export interface PendingTrustEffectMeta {
   spaceId: string;
   compartmentId: string;
@@ -253,12 +260,14 @@ export interface DaemonRouterDeps {
   dataDir: string;
   daemonHost: string;
   getDaemonPort: () => number;
+  prestateBudgetBytes: number;
   kernel: Microkernel;
   kekManager: KekManager;
   vault: CredentialVault;
   getRedactorForAuth: (auth: DaemonAuthContext) => OutputRedactor;
   getRedactorForSpace: (spaceId: string) => OutputRedactor;
   getLeakFirewallForAuth: (auth: DaemonAuthContext) => OutboundLeakFirewall;
+  getLeakFirewallForSpace: (spaceId: string) => OutboundLeakFirewall;
   redactor: OutputRedactor;
   scanner: PreSendSecretScanner;
   leakFirewall: OutboundLeakFirewall;
@@ -298,6 +307,7 @@ export interface DaemonRouterDeps {
   activeIsolatedRunAborts: Map<string, AbortController>;
   activeCollaborationLocks: Set<string>;
   activeCollaborationAborts: Map<string, ActiveCollaborationAbort>;
+  activeS2RunAborts: Map<string, ActiveS2RunAbort>;
   authenticator: DaemonAuthenticator;
   baseAuthenticator: DaemonAuthenticator;
   sessionManager: BrowserSessionManager;

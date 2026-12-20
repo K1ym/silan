@@ -71,6 +71,33 @@ export interface ScanDirBoundedResult {
   truncatedReason: "max_entries_reached" | "max_duration_reached" | null;
 }
 
+export interface ExpectedFilePreState {
+  existed: boolean;
+  sha256: string | null;
+}
+
+export class PreStateMismatchError extends Error {
+  readonly status = 409;
+  readonly code = "PreStateMismatch";
+  readonly targetPath: string;
+  readonly expected: ExpectedFilePreState;
+  readonly observed: { existed: boolean; sha256: string | null };
+
+  constructor(
+    targetPath: string,
+    expected: ExpectedFilePreState,
+    observed: { existed: boolean; sha256: string | null },
+  ) {
+    super(
+      `PreStateMismatch: '${targetPath}' changed since read (expected existed=${expected.existed} sha=${expected.sha256 ?? "null"}, observed existed=${observed.existed} sha=${observed.sha256 ?? "null"})`,
+    );
+    this.name = "PreStateMismatchError";
+    this.targetPath = targetPath;
+    this.expected = expected;
+    this.observed = observed;
+  }
+}
+
 export interface WriteFileOptions {
   /** Optional deterministic effect ID; auto-generated if omitted. */
   effectId?: string;
@@ -82,6 +109,8 @@ export interface WriteFileOptions {
   authorizedByHuman?: boolean;
   /** Optional custom Ring-0 capability overriding capFactory. */
   cap?: CapToken;
+  /** Optional optimistic pre-state lock verified BEFORE saving preimage or invoking Ring-0 (`PreStateMismatchError` on drift). */
+  expectedPreState?: ExpectedFilePreState;
 }
 
 export interface WriteFileResult {

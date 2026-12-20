@@ -399,9 +399,11 @@ export async function acquireProviderCredentialLease(params: {
 export function buildTurnRedactor(
   baseRedactor: OutputRedactor,
   apiKey?: string,
-): { pushText: (delta: string) => string; flushText: () => string; pushThinking: (delta: string) => string; flushThinking: () => string; redactText: (s: string) => string; redactUnknown: <T>(v: T) => T; clear: () => void } {
+): { pushText: (delta: string) => string; flushText: () => string; pushThinking: (delta: string) => string; flushThinking: () => string; redactText: (s: string) => string; redactUnknown: <T>(v: T) => T; executorRedactor: OutputRedactor; clear: () => void } {
   const keyRedactor = apiKey && apiKey.length >= 4 ? new OutputRedactor() : null;
   if (keyRedactor && apiKey) keyRedactor.register("provider_api_key", apiKey);
+  const executorRedactor = baseRedactor.clone();
+  if (apiKey && apiKey.length >= 4) executorRedactor.register("provider_api_key", apiKey);
 
   const redactBoth = (s: string): string => {
     let out = baseRedactor.size() > 0 ? baseRedactor.redactText(s) : s;
@@ -482,8 +484,10 @@ export function buildTurnRedactor(
       if (keyRedactor) out = keyRedactor.redactUnknown(out);
       return scrubUnknownPatterns(out);
     },
+    executorRedactor,
     clear() {
       keyRedactor?.clear();
+      executorRedactor.clear();
     },
   };
 }

@@ -254,7 +254,7 @@ export class CodexExecutorAdapter implements ExecutorPort {
           {
             ownership: {
               ownerSpaceId: req.spaceId ?? null,
-              ownerBotId: req.botId,
+              ownerBotId: req.botId ?? "brain",
               runId: req.runId ?? null,
             },
             threadId,

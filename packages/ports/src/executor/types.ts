@@ -3,11 +3,17 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import type {
   BotCapPreset,
   ExecutorCapabilities,
   ExecutorEvent,
+  S2ExecutionTrace,
+  ThinkingEffort,
+  TurnWeight,
 } from "../../../contracts/src/index.ts";
+import type { CapToken, Microkernel } from "../../../kernel/src/index.ts";
+import type { S2ToolBackend } from "../../../cognition/src/index.ts";
 import {
   getPatternOnlySecretScanner,
   scrubSecretPatterns,
@@ -17,6 +23,12 @@ import {
   type RuntimeCredentialLease,
 } from "../../../secrets/src/index.ts";
 import { createStreamingChunkRedactor } from "../model/stream-helpers.ts";
+import type {
+  ModelStreamEvent,
+  ModelTurnMessage,
+  ModelTurnResult,
+} from "../model/types.ts";
+import type { TurnToolDefinition } from "../model/turn-routing.ts";
 
 export type { ExecutorCapabilities, ExecutorEvent };
 
@@ -33,15 +45,37 @@ export interface ObservedUsageTelemetry {
 
 export interface ExecutorStepRequest {
   runId: string;
-  spaceId: string;
+  spaceId: string | null;
   compartmentId: string;
-  botId: string;
+  botId: string | null;
   botCompartmentId?: string;
   provider: string;
   modelId: string;
   staticSystemPrefix: string;
   dynamicContext: string;
   prompt: string;
+  /** Optional standalone turn metadata (`Wave E1`). */
+  turnKind?: "space_runtime" | "bot_direct" | "collaboration";
+  taskId?: string;
+  conversationId?: string;
+  history?: readonly ModelTurnMessage[];
+  images?: readonly ImageContent[];
+  thinkingEffort?: ThinkingEffort;
+  explicitWeight?: TurnWeight;
+  turnTools?: readonly TurnToolDefinition[];
+  /** Preserves full `ModelStreamEvent` (including `ToolCall` arguments) for standalone SSE framing. */
+  onModelStreamEvent?: (ev: ModelStreamEvent) => void;
+  /** Invoked once Step-0 `ModelPort.streamTurn` pre-flight (model lookup + budget reserve) succeeds. */
+  onStreamReady?: () => void;
+  /** Optional Ring-1.5 S2 overrides injected by daemon or tests (`Wave E1`). */
+  s2Backend?: S2ToolBackend;
+  s2Kernel?: Microkernel;
+  s2Cap?: CapToken;
+  validateRunBasis?: () => { ok: true } | { ok: false; reason: string };
+  maxToolSteps?: number;
+  s2ChunkSteps?: number;
+  s2SoftInlineTokenCeiling?: number;
+  s2TargetTokens?: number;
   resumeSessionId?: string;
   outputSchema?: Record<string, unknown>;
   allowedTools: readonly string[];
@@ -90,6 +124,11 @@ export interface ExecutorStepResult {
   harness: string;
   provider: string;
   modelId: string;
+  /** Populated by built-in `model` / `s2` adapters for lossless standalone turn parity (`Wave E1`). */
+  modelTurnResult?: ModelTurnResult;
+  s2Trace?: S2ExecutionTrace;
+  batchIds?: string[];
+  suspendedFiberId?: string | null;
 }
 
 export interface ExecutorPort {

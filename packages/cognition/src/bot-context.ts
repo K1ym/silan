@@ -163,13 +163,14 @@ export function buildSpeakerAttribution(params: {
   spaceBot?: SpaceBot | null;
   provider?: string;
   model?: string;
+  harness?: string;
 }): SpeakerAttribution {
   if (!params.bot) {
     return {
       kind: "silan",
       provider: params.provider,
       model: params.model,
-      harness: "model",
+      harness: params.harness ?? "s2",
     };
   }
   return {
@@ -179,6 +180,6 @@ export function buildSpeakerAttribution(params: {
     botHandle: params.bot.handle,
     provider: params.provider ?? params.spaceBot?.providerOverride ?? params.bot.defaultProvider,
     model: params.model ?? params.spaceBot?.modelOverride ?? params.bot.defaultModel,
-    harness: params.spaceBot?.harnessOverride ?? params.bot.defaultHarness,
+    harness: params.harness ?? params.spaceBot?.harnessOverride ?? params.bot.defaultHarness,
   };
 }

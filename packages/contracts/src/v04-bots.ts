@@ -22,7 +22,7 @@ export const BotIdSchema = IdSchema;
 const HARNESS_SLUG_RX = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
 
 /** Non-closed reference list of well-known harness identifiers (open slug schema accepts future harnesses). */
-export const WELL_KNOWN_BOT_HARNESSES = ["model", "codex", "claude", "pi", "acp", "antigravity", "browser"] as const;
+export const WELL_KNOWN_BOT_HARNESSES = ["s2", "model", "codex", "claude", "pi", "acp", "antigravity", "browser"] as const;
 
 export function normalizeBotHarness(harness: string): string {
   const trimmed = harness.trim();
@@ -117,7 +117,7 @@ export const CreateBotInputSchema = z
     compartmentId: CompartmentIdSchema.optional(),
     defaultProvider: z.string().trim().min(1).max(64).optional(),
     defaultModel: z.string().trim().min(1).max(128).optional(),
-    defaultHarness: BotHarnessSchema.default("model"),
+    defaultHarness: BotHarnessSchema.default("s2"),
     toolWhitelist: z.array(z.string().trim().min(1).max(64)).max(64).default([]),
     capPreset: BotCapPresetSchema.optional(),
     disclosurePolicy: BotDisclosurePolicySchema.optional(),
@@ -282,7 +282,9 @@ export function attenuateBotCapPreset(base: BotCapPreset, requested?: BotCapPres
   const baseRights = new Set(base.allowedRights);
   const intersected = requested.allowedRights.filter((r) => baseRights.has(r));
   return BotCapPresetSchema.parse({
-    allowedRights: intersected.length > 0 ? intersected : [base.allowedRights[0]],
+    // When base and requested rights are disjoint, NEVER fall back to base.allowedRights[0] (which may be Commit/Propose);
+    // fail closed to least-privilege telemetry-only so no read/propose/commit/export right escalates above either bound.
+    allowedRights: intersected.length > 0 ? intersected : ["ReadTelemetry"],
     allowFileWrite: base.allowFileWrite && requested.allowFileWrite,
     allowBrowser: base.allowBrowser && requested.allowBrowser,
     allowExternalEgress: base.allowExternalEgress && requested.allowExternalEgress,

@@ -7,6 +7,14 @@ import {
   NoteBlockSchema,
 } from "../../contracts/src/v03-cognition.ts";
 import {
+  applyBatchNoteEditsInTx,
+  restoreBatchNoteSnapshotsInTx,
+  type BatchNoteEditItem,
+  type BatchNoteEditOutcome,
+  type BatchNoteRestoreResult,
+  type BatchNoteSnapshotRestoreItem,
+} from "./batch.ts";
+import {
   applyEditOperationsToBlocks,
   buildStaleConflicts,
   mergeImportedMarkdownBlocks,
@@ -407,6 +415,26 @@ export class NoteStore {
         isNew: false,
       });
     });
+  }
+
+  applyBatchEdits(items: readonly BatchNoteEditItem[]): BatchNoteEditOutcome[] {
+    return this.runInTx(() =>
+      applyBatchNoteEditsInTx(items, {
+        loadNoteInTx: (id, sp) => this.loadNoteInTx(id, sp),
+        persistNoteStateInTx: (p) => this.persistNoteStateInTx(p),
+        nowMs: this.nowMs,
+      }),
+    );
+  }
+
+  restoreBatchSnapshots(items: readonly BatchNoteSnapshotRestoreItem[]): BatchNoteRestoreResult {
+    return this.runInTx(() =>
+      restoreBatchNoteSnapshotsInTx(items, {
+        loadNoteInTx: (id, sp) => this.loadNoteInTx(id, sp),
+        persistNoteStateInTx: (p) => this.persistNoteStateInTx(p),
+        nowMs: this.nowMs,
+      }),
+    );
   }
 
   exportMarkdown(noteId: string, opts?: ExportMarkdownOptions & { spaceId?: string }): string {
