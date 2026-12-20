@@ -60,13 +60,13 @@ export function evaluateTrustCell(params: {
   if (cell.authorityEpoch !== params.currentAuthorityEpoch) {
     return {
       decision: "ASK", eligible: true, reason: "epoch_revoked",
-      transition: { nextState: "revoked", eventKind: "epoch_revoked", revokedReason: "Authority epoch advanced", resetConfirmations: true },
+      transition: { nextState: "revoked", eventKind: "epoch_revoked", revokedReason: "Authority epoch advanced", resetConfirmations: true, escalateThreshold: true },
     };
   }
   if (cell.mandateFingerprint !== params.currentMandateFingerprint) {
     return {
       decision: "ASK", eligible: true, reason: "mandate_flip_revoked",
-      transition: { nextState: "revoked", eventKind: "mandate_flip_revoked", revokedReason: "Space mandates changed", resetConfirmations: true },
+      transition: { nextState: "revoked", eventKind: "mandate_flip_revoked", revokedReason: "Space mandates changed", resetConfirmations: true, escalateThreshold: true },
     };
   }
   if (cell.state === "amortized") {

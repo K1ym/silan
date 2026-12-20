@@ -215,9 +215,10 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         const safeEv = rawEv.length <= 1000 ? rawEv : `${rawEv.slice(0, 997)}...`;
         if (!safeEv) return null;
         const newEpoch = activeKernelRef.bumpAuthorityEpoch(true);
+        vault?.invalidateOnEpochBump(currentDlb.spaceId, newEpoch);
         abortCollaborationsForTarget(activeCollaborationAborts, { spaceId: currentDlb.spaceId }, "AuthorityFlipped");
         void waveC2?.teardownSpace(currentDlb.spaceId);
-        pausePlansOnAuthorityFlip({ kernel: activeKernelRef, store: activeStoreRef, planStore }, currentDlb.spaceId, newEpoch);
+        pausePlansOnAuthorityFlip({ kernel: activeKernelRef, store: activeStoreRef, planStore, dataDir }, currentDlb.spaceId, newEpoch);
         revokeTrustCellsOnFlip({ store: activeStoreRef, trustCellStore }, currentDlb.spaceId, newEpoch, "Authority flipped via deliberation");
         const flipped = activeStoreRef.flipDeliberation(
           event.deliberationId,

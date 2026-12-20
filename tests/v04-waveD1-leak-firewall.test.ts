@@ -270,3 +270,111 @@ test("WAVE-D1-SECRETS-3: POST /api/secrets/scrub-accident wipes 0 bytes across d
     fs.rmSync(folder, { recursive: true, force: true });
   }
 });
+
+test("WAVE-D1-SECRETS-R1: D1-B4 anti-stuffing/composite/mixed scrub, D1-B5 epoch-bump lease zeroing, D1-B6 linear zero-width scrub & undo_ref_json", async () => {
+  // D1-B4: 2.7 KB identifier-stuffed Base64, git-SHA-stuffed Hex, URL-encoded/ZW Base64 & mixed Vault+Gitleaks scrubbedText
+  const fw = new OutboundLeakFirewall();
+  const vaultSec = "my_super_secret_vault_val_999";
+  fw.setKnownSecrets([{ id: "v1", name: "VAULT_SEC", value: vaultSec }]);
+  const anthropic = "sk-ant-api03-Zx9Qv7Lm2Np4Rt8Wy1Kb6Cd3Fg5Hj0Mn2Pq";
+  const b64Anthropic = Buffer.from(anthropic, "utf8").toString("base64");
+  const hexAnthropic = Buffer.from(anthropic, "utf8").toString("hex");
+
+  const stuffedB64 = fw.inspect(`${"internationalization ".repeat(140)}${b64Anthropic}`);
+  assert.equal(stuffedB64.action, "block", "Identifier-stuffed Base64 secret MUST be blocked");
+
+  const fakeSha = "deadbeef0123456789abcdef0123456789abcdef";
+  const stuffedHex = fw.inspect(`${`${fakeSha} `.repeat(140)}${hexAnthropic}`);
+  assert.equal(stuffedHex.action, "block", "Git-SHA-stuffed Hex secret MUST be blocked");
+
+  const urlEncodedB64 = fw.inspect(`q=${encodeURIComponent(`${b64Anthropic}==`).replace(/%3D/g, "%3D")}`);
+  assert.equal(urlEncodedB64.action, "block", "URL-encoded Base64 secret MUST be blocked");
+
+  const zwSplitB64 = fw.inspect(`q=${b64Anthropic.slice(0, 12)}\u200B${b64Anthropic.slice(12)}`);
+  assert.equal(zwSplitB64.action, "block", "Zero-width-split Base64 secret MUST be blocked");
+
+  const ghp = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456";
+  const mixed = fw.inspect(`v=${vaultSec} ghp=${ghp}`);
+  assert.equal(mixed.action, "block");
+  assert.equal(mixed.scrubbedText.includes(vaultSec), false, "Vault secret must be scrubbed in mixed payload");
+  assert.equal(mixed.scrubbedText.includes(ghp), false, "Gitleaks PAT must ALSO be scrubbed in mixed payload");
+
+  // D1-B5 & D1-B6 against live Daemon
+  const dataDir = makeTempDir("silan-d1-sec-r1-");
+  const folder = makeTempDir("silan-d1-sec-r1-ws-");
+  const token = "silan-d1-sec-r1-token-0123456789";
+  const daemon = await createDaemon({ dataDir, port: 0, authToken: token });
+  try {
+    const spA = (await apiJson<{ space: { id: string; compartmentId: string } }>(daemon.url, token, "POST", "/api/spaces", {
+      name: "Lease Space A", mountedFolders: [folder],
+    })).data.space;
+    const spB = (await apiJson<{ space: { id: string } }>(daemon.url, token, "POST", "/api/spaces", { name: "Lease Space B" })).data.space;
+
+    daemon.vault.storeSecret({ name: "API_KEY_A", spaceId: spA.id, kind: "api_key", value: "sk_live_SPACE_A_LEASE_SECRET_1234" });
+    daemon.vault.storeSecret({ name: "API_KEY_B", spaceId: spB.id, kind: "api_key", value: "sk_live_SPACE_B_LEASE_SECRET_5678" });
+
+    const leaseA = await daemon.vault.acquireEnvLease({
+      callerSpaceId: spA.id, secretNames: ["API_KEY_A"], purpose: "run_a",
+      getAuthorityEpoch: () => daemon.kernel.getAuthorityEpoch(),
+    });
+    const leaseB = await daemon.vault.acquireEnvLease({
+      callerSpaceId: spB.id, secretNames: ["API_KEY_B"], purpose: "run_b",
+    });
+    const bufA = leaseA.getBuffer("API_KEY_A");
+    const bufB = leaseB.getBuffer("API_KEY_B");
+
+    const mndA = (await apiJson<{ mandate: { id: string } }>(daemon.url, token, "POST", "/api/mandates", {
+      spaceId: spA.id, title: "M1", statement: "Original",
+    })).data.mandate;
+    const flipRes = await apiJson(daemon.url, token, "POST", `/api/mandates/${mndA.id}/flip`, { reason: "Revoked" });
+    assert.equal(flipRes.status, 200);
+
+    // Space A lease is immediately disposed & zeroed; Space B lease stays active
+    assert.equal(leaseA.isDisposed(), true);
+    assert.equal(bufA.every((b) => b === 0), true, "Space A lease buffer MUST be zeroed on Mandate flip");
+    assert.throws(() => leaseA.getBuffer("API_KEY_A"), /LeaseExpiredOrRevoked/);
+    assert.equal(leaseB.isDisposed(), false);
+    assert.equal(bufB.toString("utf8"), "sk_live_SPACE_B_LEASE_SECRET_5678");
+    leaseB.dispose();
+
+    // D1-B6: Zero-width-only input rejected 400 in linear time; zero-width-tainted secret scrubs clean literal + undo_ref_json!
+    const zwOnlyStart = performance.now();
+    const zwOnly = await apiJson<{ error: string }>(daemon.url, token, "POST", "/api/secrets/scrub-accident", {
+      spaceId: spA.id, literalText: `${"\u200B".repeat(40)}ab`,
+    });
+    assert.equal(zwOnly.status, 400);
+    assert.ok(performance.now() - zwOnlyStart < 500);
+
+    const cleanSecret = "sk-ant-api03-ZW_SCRUB_REGRESSION_9876543210ABC";
+    const taintedSecret = `s\u200Bk\u200B-ant-api03-ZW_SCRUB_REGRESSION_9876543210ABC`;
+
+    daemon.store.recordChatTurn({
+      spaceId: spA.id, compartmentId: spA.compartmentId, conversationId: "c_zw", turnWeight: "lightweight",
+      userPrompt: `clean=${cleanSecret}`, assistantReply: `hex=${Buffer.from(cleanSecret, "utf8").toString("hex")}`,
+      provider: "test", modelId: "test",
+    });
+    const pRun = (await apiJson<{ run: { id: string } }>(daemon.url, token, "POST", `/api/spaces/${spA.id}/plans`, {
+      goal: "Undo ref scrub",
+      steps: [{ id: "U1", title: "Step", actionKind: "draft", effectClass: "reversible", assumptionIds: [] }],
+    })).data.run;
+    await apiJson(daemon.url, token, "POST", `/api/plans/${pRun.id}/steps/U1/dispatch`, {});
+    await apiJson(daemon.url, token, "POST", `/api/plans/${pRun.id}/steps/U1/verify`, {
+      undoRef: { leakedToken: cleanSecret },
+    });
+
+    const tScrub = performance.now();
+    const scrubRes = await apiJson<{ scrubbedCountByStore: Record<string, number> }>(daemon.url, token, "POST", "/api/secrets/scrub-accident", {
+      spaceId: spA.id, literalText: taintedSecret,
+    });
+    assert.equal(scrubRes.status, 200);
+    assert.ok(performance.now() - tScrub < 2000);
+    assert.ok(scrubRes.data.scrubbedCountByStore.daemon_chat_turns >= 1);
+    assert.ok(scrubRes.data.scrubbedCountByStore.cognition_plans >= 1);
+    assert.equal(fs.readFileSync(path.join(dataDir, "daemon.sqlite")).includes(Buffer.from(cleanSecret)), false);
+    assert.equal(fs.readFileSync(path.join(dataDir, "cognition.sqlite")).includes(Buffer.from(cleanSecret)), false);
+  } finally {
+    await daemon.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});

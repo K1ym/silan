@@ -100,6 +100,8 @@ export class PlanStore {
 
   private initSchema(): void {
     this.db.exec(`
+      PRAGMA foreign_keys = ON;
+
       CREATE TABLE IF NOT EXISTS plan_runs (
         id TEXT PRIMARY KEY,
         space_id TEXT NOT NULL,
@@ -121,7 +123,7 @@ export class PlanStore {
       CREATE INDEX IF NOT EXISTS idx_plan_runs_cmp ON plan_runs(compartment_id);
 
       CREATE TABLE IF NOT EXISTS plan_assumptions (
-        id TEXT PRIMARY KEY,
+        id TEXT NOT NULL,
         plan_run_id TEXT NOT NULL REFERENCES plan_runs(id) ON DELETE CASCADE,
         space_id TEXT NOT NULL,
         compartment_id TEXT NOT NULL,
@@ -133,13 +135,14 @@ export class PlanStore {
         evidence_digest TEXT,
         falsified_reason TEXT,
         falsified_by_step_id TEXT,
-        updated_at_ms INTEGER NOT NULL
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (plan_run_id, id)
       );
       CREATE INDEX IF NOT EXISTS idx_plan_assumptions_run ON plan_assumptions(plan_run_id, status);
       CREATE INDEX IF NOT EXISTS idx_plan_assumptions_cmp ON plan_assumptions(compartment_id);
 
       CREATE TABLE IF NOT EXISTS plan_steps (
-        id TEXT PRIMARY KEY,
+        id TEXT NOT NULL,
         plan_run_id TEXT NOT NULL REFERENCES plan_runs(id) ON DELETE CASCADE,
         space_id TEXT NOT NULL,
         compartment_id TEXT NOT NULL,
@@ -161,7 +164,8 @@ export class PlanStore {
         kernel_effect_id TEXT,
         authority_epoch INTEGER NOT NULL,
         created_at_ms INTEGER NOT NULL,
-        updated_at_ms INTEGER NOT NULL
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (plan_run_id, id)
       );
       CREATE INDEX IF NOT EXISTS idx_plan_steps_run ON plan_steps(plan_run_id, status);
       CREATE INDEX IF NOT EXISTS idx_plan_steps_cmp ON plan_steps(compartment_id);
@@ -169,17 +173,21 @@ export class PlanStore {
 
       CREATE TABLE IF NOT EXISTS plan_step_edges (
         plan_run_id TEXT NOT NULL REFERENCES plan_runs(id) ON DELETE CASCADE,
-        from_step_id TEXT NOT NULL REFERENCES plan_steps(id) ON DELETE CASCADE,
-        to_step_id TEXT NOT NULL REFERENCES plan_steps(id) ON DELETE CASCADE,
+        from_step_id TEXT NOT NULL,
+        to_step_id TEXT NOT NULL,
         edge_kind TEXT NOT NULL CHECK (edge_kind IN ('causal', 'data')),
-        PRIMARY KEY (plan_run_id, from_step_id, to_step_id, edge_kind)
+        PRIMARY KEY (plan_run_id, from_step_id, to_step_id, edge_kind),
+        FOREIGN KEY (plan_run_id, from_step_id) REFERENCES plan_steps(plan_run_id, id) ON DELETE CASCADE,
+        FOREIGN KEY (plan_run_id, to_step_id) REFERENCES plan_steps(plan_run_id, id) ON DELETE CASCADE
       );
 
       CREATE TABLE IF NOT EXISTS plan_step_assumptions (
         plan_run_id TEXT NOT NULL REFERENCES plan_runs(id) ON DELETE CASCADE,
-        step_id TEXT NOT NULL REFERENCES plan_steps(id) ON DELETE CASCADE,
-        assumption_id TEXT NOT NULL REFERENCES plan_assumptions(id) ON DELETE CASCADE,
-        PRIMARY KEY (plan_run_id, step_id, assumption_id)
+        step_id TEXT NOT NULL,
+        assumption_id TEXT NOT NULL,
+        PRIMARY KEY (plan_run_id, step_id, assumption_id),
+        FOREIGN KEY (plan_run_id, step_id) REFERENCES plan_steps(plan_run_id, id) ON DELETE CASCADE,
+        FOREIGN KEY (plan_run_id, assumption_id) REFERENCES plan_assumptions(plan_run_id, id) ON DELETE CASCADE
       );
     `);
   }
@@ -318,7 +326,7 @@ export class PlanStore {
         .run(opts?.kernelEffectId ?? null, opts?.inputDigest ?? null, now, stepId, runId);
       if (Number(upd.changes) === 0) throw new PlanStoreError("PlanDispatchCasConflict", stepId);
       this.db.prepare(`UPDATE plan_runs SET status = 'running', updated_at_ms = ? WHERE id = ?`).run(now, runId);
-      return mapStep(this.db.prepare(`SELECT * FROM plan_steps WHERE id = ?`).get(stepId) as unknown as PlanStepRow);
+      return mapStep(this.db.prepare(`SELECT * FROM plan_steps WHERE plan_run_id = ? AND id = ?`).get(runId, stepId) as unknown as PlanStepRow);
     });
   }
 
@@ -351,7 +359,7 @@ export class PlanStore {
           .map((e) => byId.get(e.fromStepId))
           .filter((p): p is PlanStep => Boolean(p) && p!.status !== "superseded" && p!.status !== "skipped");
         if (parents.every((p) => p.status === "verified")) {
-          this.db.prepare(`UPDATE plan_steps SET status = 'ready', updated_at_ms = ? WHERE id = ?`).run(now, candidate.id);
+          this.db.prepare(`UPDATE plan_steps SET status = 'ready', updated_at_ms = ? WHERE plan_run_id = ? AND id = ?`).run(now, runId, candidate.id);
           promotedStepIds.push(candidate.id);
         }
       }
@@ -361,7 +369,7 @@ export class PlanStore {
       this.db.prepare(`UPDATE plan_runs SET status = ?, updated_at_ms = ? WHERE id = ?`).run(nextRunStatus, now, runId);
 
       return {
-        step: mapStep(this.db.prepare(`SELECT * FROM plan_steps WHERE id = ?`).get(stepId) as unknown as PlanStepRow),
+        step: mapStep(this.db.prepare(`SELECT * FROM plan_steps WHERE plan_run_id = ? AND id = ?`).get(runId, stepId) as unknown as PlanStepRow),
         promotedStepIds,
         runStatus: nextRunStatus,
       };
@@ -406,7 +414,7 @@ export class PlanStore {
       this.db.prepare(`UPDATE plan_runs SET status = ?, updated_at_ms = ? WHERE id = ?`).run(nextStatus, now, runId);
 
       return {
-        assumption: mapAssumption(this.db.prepare(`SELECT * FROM plan_assumptions WHERE id = ?`).get(assumptionId) as unknown as PlanAssumptionRow),
+        assumption: mapAssumption(this.db.prepare(`SELECT * FROM plan_assumptions WHERE plan_run_id = ? AND id = ?`).get(runId, assumptionId) as unknown as PlanAssumptionRow),
         closure,
         runStatus: nextStatus,
       };
@@ -422,9 +430,33 @@ export class PlanStore {
       if (bundle.run.status === "hysteresis_blocked") throw new PlanStoreError("PlanHysteresisBlocked", "Human re-grounding required");
       if (bundle.run.replanCount >= bundle.run.maxReplans) throw new PlanStoreError("MaxReplansExceeded", `Reached max_replans=${bundle.run.maxReplans}`);
 
+      const existingStepById = new Map(bundle.steps.map((s) => [s.id, s]));
+      const existingAssumptionIds = new Set(bundle.assumptions.map((a) => a.id));
+      for (const a of input.newAssumptions) {
+        if (existingAssumptionIds.has(a.id)) {
+          throw new PlanStoreError("PlanReferenceError", `Assumption ID '${a.id}' already exists in run '${runId}'`);
+        }
+      }
       const replacedIds = new Set<string>();
       for (const s of bundle.steps) if (s.status === "invalidated") replacedIds.add(s.id);
-      for (const rs of input.replacementSteps) if (rs.replacesStepId) replacedIds.add(rs.replacesStepId);
+      for (const rs of input.replacementSteps) {
+        if (existingStepById.has(rs.id)) {
+          throw new PlanStoreError("PlanReferenceError", `Replacement step ID '${rs.id}' collides with existing step in run '${runId}'`);
+        }
+        if (rs.replacesStepId) {
+          const target = existingStepById.get(rs.replacesStepId);
+          if (!target) {
+            throw new PlanStoreError("PlanReferenceError", `replacesStepId '${rs.replacesStepId}' does not exist in run '${runId}'`);
+          }
+          if (target.status === "verified" && target.effectClass === "irreversible") {
+            throw new PlanStoreError("PlanHysteresisBlocked", `Cannot replace committed irreversible step '${target.id}'`);
+          }
+          if (target.status !== "invalidated") {
+            throw new PlanStoreError("PlanStepImmutable", `Cannot replace step '${target.id}' in status '${target.status}'`);
+          }
+          replacedIds.add(rs.replacesStepId);
+        }
+      }
 
       const survivingSteps = bundle.steps.filter((s) => s.status !== "superseded" && s.status !== "skipped" && !replacedIds.has(s.id));
       const survivingStepIds = new Set(survivingSteps.map((s) => s.id));

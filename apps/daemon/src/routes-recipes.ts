@@ -105,7 +105,7 @@ export function registerSpaceRecipeRoutes(app: Hono<{ Variables: DaemonVariables
         workspaceDir,
         commandArgv: recipe.commandArgv,
         timeoutMs: parsed.data.timeoutMs ?? recipe.timeoutMs,
-        requireHardIsolation: recipe.requireHardSandbox,
+        requireHardIsolation: true,
         silanDataDir: deps.dataDir,
       });
       const redactor = deps.getRedactorForAuth(auth);

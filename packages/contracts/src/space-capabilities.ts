@@ -24,7 +24,7 @@ export const VerificationRecipeSchema = z
     kind: VerificationRecipeKindSchema,
     commandArgv: z.array(CommandArgTokenSchema).min(1).max(32).optional(),
     assertions: z.array(z.string().trim().min(1).max(500)).max(32).optional(),
-    requireHardSandbox: z.boolean().default(true),
+    requireHardSandbox: z.literal(true).default(true),
     timeoutMs: z.number().int().min(100).max(300_000).default(30_000),
   })
   .strict()

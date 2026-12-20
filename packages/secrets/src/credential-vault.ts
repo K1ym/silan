@@ -16,6 +16,7 @@ import { acquireEnvLease, type AcquireEnvLeaseOptions, type RuntimeCredentialLea
 export type VaultInvalidationEvent =
   | { kind: "revoke"; secretId: string; spaceId: string | null }
   | { kind: "purge_space"; spaceId: string }
+  | { kind: "epoch_bump"; spaceId: string | null; authorityEpoch: number }
   | { kind: "close" };
 
 export interface CredentialVaultOptions {
@@ -572,6 +573,10 @@ export class CredentialVault {
   onInvalidation(listener: (ev: VaultInvalidationEvent) => void): () => void {
     this.invalidationListeners.add(listener);
     return () => { this.invalidationListeners.delete(listener); };
+  }
+
+  invalidateOnEpochBump(spaceId: string | null, authorityEpoch: number): void {
+    for (const fn of this.invalidationListeners) fn({ kind: "epoch_bump", spaceId, authorityEpoch });
   }
 
   acquireEnvLease(opts: AcquireEnvLeaseOptions): Promise<RuntimeCredentialLease> {

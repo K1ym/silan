@@ -36,14 +36,28 @@ export function pathsOverlap(a: string, b: string): boolean {
 
 function collectSensitiveRoots(silanDataDir?: string): string[] {
   const home = os.homedir();
-  return [
-    path.join(home, ".silan-data"),
-    path.join(home, ".ssh"),
-    path.join(home, ".aws"),
-    path.join(home, ".gnupg"),
-    "/home/sandbox",
-    ...(silanDataDir ? [silanDataDir] : []),
-  ].map(canonicalizeIfExists);
+  const raw = [
+    path.join(home, ".silan-data"), path.join(home, ".ssh"), path.join(home, ".aws"),
+    path.join(home, ".gnupg"), "/home/sandbox", ...(silanDataDir ? [silanDataDir] : []),
+  ];
+  const out = new Set<string>();
+  for (const p of raw) { out.add(path.resolve(p)); out.add(canonicalizeIfExists(p)); }
+  return [...out];
+}
+
+export function assertWorkspaceNotSensitive(workspaceDir: string, silanDataDir?: string): string {
+  const homeLex = path.resolve(os.homedir());
+  const homeReal = canonicalizeIfExists(os.homedir());
+  const workspaceReal = fs.realpathSync(workspaceDir);
+  if (workspaceReal === "/" || workspaceReal === "/home" || workspaceReal === homeLex || workspaceReal === homeReal) {
+    throw new SensitiveWorkspacePathError("SensitiveWorkspacePathDenied: workspace overlaps protected root");
+  }
+  for (const root of collectSensitiveRoots(silanDataDir)) {
+    if (pathsOverlap(workspaceReal, root)) {
+      throw new SensitiveWorkspacePathError("SensitiveWorkspacePathDenied: workspace overlaps protected root");
+    }
+  }
+  return workspaceReal;
 }
 
 function appendSystemAllowlist(args: string[]): void {
@@ -95,40 +109,37 @@ export function buildHardenedBwrapSpec(params: {
   silanDataDir?: string;
   writableWorktree?: boolean;
   commandArgv: readonly string[];
+  nodeExecPath?: string;
 }): HardenedBwrapSpec {
   const sensitiveRoots = collectSensitiveRoots(params.silanDataDir);
-  const workspaceReal = fs.realpathSync(params.workspaceDir);
-  for (const root of sensitiveRoots) {
-    if (pathsOverlap(workspaceReal, root)) {
-      throw new SensitiveWorkspacePathError("SensitiveWorkspacePathDenied: workspace overlaps protected root");
-    }
-  }
+  const workspaceReal = assertWorkspaceNotSensitive(params.workspaceDir, params.silanDataDir);
 
-  const nodeRealPath = fs.realpathSync(process.execPath);
+  const nodeRealPath = params.nodeExecPath ? canonicalizeIfExists(params.nodeExecPath) : fs.realpathSync(process.execPath);
   const nodeBinDir = path.dirname(nodeRealPath);
   const nodePrefixDir = path.dirname(nodeBinDir);
   const homeReal = canonicalizeIfExists(os.homedir());
+  const localDir = path.join(homeReal, ".local");
+  const localShareDir = path.join(localDir, "share");
+  const configDir = path.join(homeReal, ".config");
 
   const args: string[] = [];
   appendSystemAllowlist(args);
   // 4. Virtual FS & namespace hardening
-  args.push(
-    "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
-    "--unshare-all", "--new-session", "--die-with-parent", "--cap-drop", "ALL",
-  );
+  args.push("--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--unshare-all", "--new-session", "--die-with-parent", "--cap-drop", "ALL");
   // 5. Isolated private home
   args.push("--tmpfs", "/home", "--dir", "/home/sandbox", "--bind", params.privateHome, "/home/sandbox");
   // 6. Runtime & workspace binds STRICTLY AFTER `--tmpfs /tmp` and `--tmpfs /home`
   if (nodePrefixDir !== "/usr" && !nodePrefixDir.startsWith("/usr/")) {
     const unsafe =
-      nodePrefixDir === "/" ||
-      nodePrefixDir === homeReal ||
+      nodePrefixDir === "/" || nodePrefixDir === "/home" || nodePrefixDir === homeReal ||
+      nodePrefixDir === localDir || nodePrefixDir === localShareDir ||
+      pathsOverlap(nodePrefixDir, configDir) ||
       sensitiveRoots.some((r) => pathsOverlap(nodePrefixDir, r));
     args.push("--ro-bind", unsafe ? nodeRealPath : nodePrefixDir, unsafe ? nodeRealPath : nodePrefixDir);
   }
   args.push(params.writableWorktree ? "--bind" : "--ro-bind", workspaceReal, workspaceReal);
   args.push("--chdir", workspaceReal, "--");
-  for (const tok of params.commandArgv) args.push(tok === "node" ? nodeRealPath : tok);
+  params.commandArgv.forEach((tok, idx) => args.push(idx === 0 && tok === "node" ? nodeRealPath : tok));
 
   const env: Record<string, string> = {
     PATH: `${nodeBinDir}:/usr/local/bin:/usr/bin:/bin`,

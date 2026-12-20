@@ -62,6 +62,7 @@ import {
   mapEventRow,
   mapMandateRow,
   mapSpaceRow,
+  resolveUpdatedSpaceCodeAndCapabilities,
 } from "./store-mappers.ts";
 
 export interface DaemonStoreOptions {
@@ -248,18 +249,7 @@ export class DaemonStore {
       if (!existing) return { result: undefined, events: [] };
       const now = this.nowMs();
       const nextDesc = input.description === undefined ? existing.description : input.description;
-      const nextCapsJson =
-        input.capabilities === undefined
-          ? (existing.capabilities_json ?? null)
-          : input.capabilities === null
-            ? null
-            : JSON.stringify(input.capabilities);
-      const nextIsCode =
-        input.isCodeSpace !== undefined
-          ? (input.isCodeSpace ? 1 : 0)
-          : input.capabilities?.worktreeIsolation?.enabled !== undefined
-            ? (input.capabilities.worktreeIsolation.enabled ? 1 : 0)
-            : existing.is_code_space;
+      const { isCodeSpace: nextIsCode, capabilitiesJson: nextCapsJson } = resolveUpdatedSpaceCodeAndCapabilities(existing, input);
       this.db
         .prepare(
           `UPDATE spaces

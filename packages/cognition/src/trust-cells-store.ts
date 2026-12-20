@@ -15,6 +15,7 @@ import {
   TrustCellObservedMetricsSchema,
 } from "../../contracts/src/index.ts";
 import {
+  checkEnvelopeDrift,
   computeEscalatedThreshold,
   TRUST_CELL_DEFAULT_REQUIRED,
   TRUST_CELL_HARD_TTL_MS,
@@ -64,8 +65,13 @@ function mapEvent(r: CellEventRow): CapabilityCellEvent {
 function assertValidTargetScope(effectClass: TrustCellEffectClass, targetScope: string): string {
   const clean = targetScope.trim();
   if (!clean) throw new Error("InvalidTargetScope: targetScope must be non-empty");
-  if (effectClass === "reversible" && clean === "*") {
-    throw new Error("InvalidTargetScope: wildcard '*' is forbidden for reversible write cells");
+  if (effectClass === "reversible") {
+    if (clean.includes("*")) {
+      throw new Error("InvalidTargetScope: wildcard '*' is forbidden for reversible write cells");
+    }
+    if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(clean)) {
+      throw new Error("InvalidTargetScope: traversal '..' is forbidden for reversible write cells");
+    }
   }
   return clean;
 }
@@ -82,6 +88,8 @@ export class TrustCellStore {
 
   private initSchema(): void {
     this.db.exec(`
+      PRAGMA foreign_keys = ON;
+
       CREATE TABLE IF NOT EXISTS capability_cells (
         id TEXT PRIMARY KEY,
         space_id TEXT NOT NULL,
@@ -196,7 +204,11 @@ export class TrustCellStore {
     return this.runInTx(() => {
       const existing = this.findCell({ spaceId: params.spaceId, actorScope: params.actorScope, actionClass: params.actionClass, targetScope: validScope });
       if (!existing) {
+        const driftNew = checkEnvelopeDrift({ envelope: env, opsInWindow: 0, windowStartMs: now }, params.metrics, now);
         const id = `cell_${crypto.randomUUID()}`;
+        const initState: CapabilityCell["state"] = driftNew.ok ? "learning" : "revoked";
+        const initConsec = driftNew.ok ? 1 : 0;
+        const initReason = driftNew.ok ? null : driftNew.detail;
         this.db
           .prepare(
             `INSERT INTO capability_cells(
@@ -204,17 +216,31 @@ export class TrustCellStore {
                effect_class, state, consecutive_confirmations, required_confirmations, total_overturns,
                envelope_json, ops_in_window, window_start_ms, authority_epoch, mandate_fingerprint,
                granted_at_ms, expires_at_ms, last_used_at_ms, revoked_reason, created_at_ms, updated_at_ms
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'learning', 1, ?, 0, ?, 1, ?, ?, ?, NULL, NULL, ?, NULL, ?, ?)`,
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)`,
           )
-          .run(id, params.spaceId, params.compartmentId, params.actorScope, params.botId ?? null, params.botCompartmentId ?? null, params.actionClass, validScope, params.effectClass, reqConf, JSON.stringify(env), now, params.authorityEpoch, params.mandateFingerprint, now, now, now);
+          .run(id, params.spaceId, params.compartmentId, params.actorScope, params.botId ?? null, params.botCompartmentId ?? null, params.actionClass, validScope, params.effectClass, initState, initConsec, reqConf, JSON.stringify(env), now, params.authorityEpoch, params.mandateFingerprint, now, initReason, now, now);
         const created = this.getCell(id)!;
-        this.insertEvent(created, "human_confirm", params.metrics, params.authorityEpoch, now);
+        this.insertEvent(created, driftNew.ok ? "human_confirm" : "drift_revoked", params.metrics, params.authorityEpoch, now);
         return created;
       }
 
       if (existing.state === "frozen_by_user") {
         this.insertEvent(existing, "human_confirm", params.metrics, params.authorityEpoch, now);
         return existing;
+      }
+
+      const drift = checkEnvelopeDrift(existing, params.metrics, now);
+      if (!drift.ok) {
+        this.db
+          .prepare(
+            `UPDATE capability_cells
+             SET state = 'revoked', consecutive_confirmations = 0, revoked_reason = ?, updated_at_ms = ?
+             WHERE id = ?`,
+          )
+          .run(drift.detail, now, existing.id);
+        const revoked = this.getCell(existing.id)!;
+        this.insertEvent(revoked, "drift_revoked", { ...params.metrics, opsInWindow: drift.rollingOps }, params.authorityEpoch, now);
+        return revoked;
       }
 
       const epochOrMandateChanged = existing.authorityEpoch !== params.authorityEpoch || existing.mandateFingerprint !== params.mandateFingerprint;
@@ -326,9 +352,15 @@ export class TrustCellStore {
       const active = this.listCells(spaceId).filter((c) => c.state === "learning" || c.state === "amortized");
       const revoked: CapabilityCell[] = [];
       for (const cell of active) {
+        const nextReq = computeEscalatedThreshold(cell.requiredConfirmations);
         this.db
-          .prepare(`UPDATE capability_cells SET state = 'revoked', consecutive_confirmations = 0, revoked_reason = ?, updated_at_ms = ? WHERE id = ?`)
-          .run(reason, now, cell.id);
+          .prepare(
+            `UPDATE capability_cells
+             SET state = 'revoked', consecutive_confirmations = 0, required_confirmations = ?,
+                 total_overturns = total_overturns + 1, revoked_reason = ?, updated_at_ms = ?
+             WHERE id = ?`,
+          )
+          .run(nextReq, reason, now, cell.id);
         const updated = this.getCell(cell.id)!;
         this.insertEvent(updated, eventKind, { bytesChanged: 0, filesCount: 0, costUsd: 0, opsInWindow: updated.opsInWindow }, authorityEpoch, now);
         revoked.push(updated);
@@ -357,9 +389,15 @@ export class TrustCellStore {
     return this.runInTx(() => {
       const cell = this.getCell(cellId);
       if (!cell) return undefined;
+      const nextReq = computeEscalatedThreshold(cell.requiredConfirmations);
       this.db
-        .prepare(`UPDATE capability_cells SET state = 'revoked', consecutive_confirmations = 0, revoked_reason = ?, updated_at_ms = ? WHERE id = ?`)
-        .run(reason, now, cellId);
+        .prepare(
+          `UPDATE capability_cells
+           SET state = 'revoked', consecutive_confirmations = 0, required_confirmations = ?,
+               total_overturns = total_overturns + 1, revoked_reason = ?, updated_at_ms = ?
+           WHERE id = ?`,
+        )
+        .run(nextReq, reason, now, cellId);
       const updated = this.getCell(cellId)!;
       this.insertEvent(updated, "human_reject", { bytesChanged: 0, filesCount: 0, costUsd: 0, opsInWindow: updated.opsInWindow }, authorityEpoch, now);
       return updated;

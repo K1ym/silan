@@ -5,7 +5,11 @@ import { z } from "zod";
 import { evaluateTrustCell } from "../../../packages/cognition/src/index.ts";
 import type { CapabilityCell, Space, TrustCellEnvelope } from "../../../packages/contracts/src/index.ts";
 import { parseJsonBody, resolveAuthorizedSpaceId } from "./route-helpers.ts";
-import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import {
+  isBotCompartmentShredded,
+  isCompartmentShreddedAnywhere,
+  isSpaceCompartmentShredded,
+} from "./runtime-basis.ts";
 import type { DaemonStore } from "./store.ts";
 import type { DaemonRouterDeps, DaemonVariables, PendingTrustEffectMeta } from "./types.ts";
 
@@ -130,6 +134,93 @@ export function recordEffectCancelTrustOverturn(
   return [];
 }
 
+export type ResolveTrustActorResult =
+  | { ok: true; actorScope: string; botId: string | null; botCompartmentId: string | null }
+  | { ok: false; status: 403 | 404 | 410; error: string };
+
+/**
+ * Server-verified actor resolution for file write trust gating (`D1-B2`, `D1-NB1`):
+ * rejects non-human spoofing of `actorScope`/`trustEnvelope`/`requiredConfirmations`/`botId`
+ * and validates Bot existence, active Space mount, and non-shredded status.
+ */
+export function resolveFileWriteTrustActor(params: {
+  deps: DaemonRouterDeps;
+  auth: DaemonVariables["auth"];
+  spaceId: string;
+  actorScope?: string;
+  botId?: string;
+  trustEnvelope?: Partial<TrustCellEnvelope>;
+  requiredConfirmations?: number;
+}): ResolveTrustActorResult {
+  const { deps, auth, spaceId } = params;
+  if (!auth.isHuman) {
+    if (
+      params.actorScope !== undefined ||
+      params.trustEnvelope !== undefined ||
+      params.requiredConfirmations !== undefined
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        error: "SovereignGateDenied: non-human callers cannot specify actorScope, trustEnvelope, or requiredConfirmations",
+      };
+    }
+    const verifiedPrincipal = auth.principal?.trim() || "unknown";
+    if (params.botId !== undefined && verifiedPrincipal !== `bot:${params.botId}` && verifiedPrincipal !== params.botId) {
+      return {
+        ok: false,
+        status: 403,
+        error: "SovereignGateDenied: non-human principal cannot impersonate another botId",
+      };
+    }
+    const resolvedBotId = params.botId ?? (verifiedPrincipal.startsWith("bot:") ? verifiedPrincipal.slice(4) : null);
+    if (resolvedBotId) {
+      const bot = deps.store.bots.getBot(resolvedBotId);
+      if (!bot) return { ok: false, status: 404, error: `BotNotFound: '${resolvedBotId}'` };
+      if (isBotCompartmentShredded(deps, bot)) return { ok: false, status: 410, error: "CompartmentShredded" };
+      const mount = deps.store.bots.listSpaceBots(spaceId).find((sb) => sb.botId === bot.id);
+      if (!mount || bot.lifecycleState === "archived" || mount.status === "muted") {
+        return { ok: false, status: 403, error: `BotNotMountedInSpace: bot '${bot.id}' is not active in space '${spaceId}'` };
+      }
+      return { ok: true, actorScope: `bot:${bot.id}`, botId: bot.id, botCompartmentId: bot.compartmentId };
+    }
+    return { ok: true, actorScope: `agent:${verifiedPrincipal}`, botId: null, botCompartmentId: null };
+  }
+
+  if (params.botId) {
+    const bot = deps.store.bots.getBot(params.botId);
+    if (!bot) return { ok: false, status: 404, error: `BotNotFound: '${params.botId}'` };
+    if (isBotCompartmentShredded(deps, bot)) return { ok: false, status: 410, error: "CompartmentShredded" };
+    const mount = deps.store.bots.listSpaceBots(spaceId).find((sb) => sb.botId === bot.id);
+    if (!mount || bot.lifecycleState === "archived" || mount.status === "muted") {
+      return { ok: false, status: 403, error: `BotNotMountedInSpace: bot '${bot.id}' is not active in space '${spaceId}'` };
+    }
+    return {
+      ok: true,
+      actorScope: params.actorScope ?? `bot:${bot.id}`,
+      botId: bot.id,
+      botCompartmentId: bot.compartmentId,
+    };
+  }
+
+  const scopeStr = params.actorScope ?? "human:local";
+  if (scopeStr.startsWith("bot:")) {
+    const inferredBot = deps.store.bots.getBot(scopeStr.slice(4));
+    if (inferredBot) {
+      if (isBotCompartmentShredded(deps, inferredBot)) return { ok: false, status: 410, error: "CompartmentShredded" };
+      return { ok: true, actorScope: scopeStr, botId: inferredBot.id, botCompartmentId: inferredBot.compartmentId };
+    }
+  }
+  return { ok: true, actorScope: scopeStr, botId: null, botCompartmentId: null };
+}
+
+function isTrustCellShredded(deps: DaemonRouterDeps, cell: Pick<CapabilityCell, "spaceId" | "botCompartmentId">): boolean {
+  const space = deps.store.getSpace(cell.spaceId);
+  if (!space || isSpaceCompartmentShredded(deps, space)) return true;
+  if (cell.botCompartmentId && isCompartmentShreddedAnywhere(deps, cell.botCompartmentId)) return true;
+  return false;
+}
+
 export interface FileWriteTrustGateResult {
   readonly decision: "AUTO_EXECUTE" | "ASK";
   readonly eligible: boolean;
@@ -188,6 +279,12 @@ export function evaluateFileWriteTrustGate(params: {
   }
 
   const existing = deps.trustCellStore.findCell({ spaceId: space.id, actorScope, actionClass, targetScope }) ?? null;
+  if (
+    (params.botCompartmentId && isCompartmentShreddedAnywhere(deps, params.botCompartmentId)) ||
+    (existing?.botCompartmentId && isCompartmentShreddedAnywhere(deps, existing.botCompartmentId))
+  ) {
+    throw new Error("CompartmentShredded: trust cell bot compartment was crypto-shredded");
+  }
   const ev = evaluateTrustCell({
     effectClass: declaredClass,
     cell: existing,
@@ -241,7 +338,10 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
     if (isSpaceCompartmentShredded(deps, space)) {
       return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
     }
-    return c.json({ cells: deps.trustCellStore.listCells(space.id) });
+    const cells = deps.trustCellStore
+      .listCells(space.id)
+      .filter((cell) => !cell.botCompartmentId || !isCompartmentShreddedAnywhere(deps, cell.botCompartmentId));
+    return c.json({ cells });
   });
 
   app.get("/api/trust-cells/:cellId", (c) => {
@@ -249,8 +349,7 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
     if (!cell) return c.json({ error: "TrustCellNotFound" }, 404);
     const scope = resolveAuthorizedSpaceId(c.get("auth"), cell.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-    const space = deps.store.getSpace(cell.spaceId);
-    if (!space || isSpaceCompartmentShredded(deps, space)) return c.json({ error: "CompartmentShredded" }, 410);
+    if (isTrustCellShredded(deps, cell)) return c.json({ error: "CompartmentShredded" }, 410);
     return c.json({ cell });
   });
 
@@ -259,8 +358,7 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
     if (!cell) return c.json({ error: "TrustCellNotFound" }, 404);
     const scope = resolveAuthorizedSpaceId(c.get("auth"), cell.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-    const space = deps.store.getSpace(cell.spaceId);
-    if (!space || isSpaceCompartmentShredded(deps, space)) return c.json({ error: "CompartmentShredded" }, 410);
+    if (isTrustCellShredded(deps, cell)) return c.json({ error: "CompartmentShredded" }, 410);
     const rawLimit = Number(c.req.query("limit") ?? "100");
     return c.json({ events: deps.trustCellStore.listCellEvents(cell.id, Number.isFinite(rawLimit) ? rawLimit : 100) });
   });
@@ -272,11 +370,12 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
     if (!cell) return c.json({ error: "TrustCellNotFound" }, 404);
     const scope = resolveAuthorizedSpaceId(auth, cell.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-    const space = deps.store.getSpace(cell.spaceId);
-    if (!space || isSpaceCompartmentShredded(deps, space)) return c.json({ error: "CompartmentShredded" }, 410);
+    if (isTrustCellShredded(deps, cell)) return c.json({ error: "CompartmentShredded" }, 410);
     const body = await c.req.text();
-    const parsed = body.trim() ? FreezeBodySchema.safeParse(JSON.parse(body)) : { success: true as const, data: { unfreeze: false } };
-    if (!parsed.success) return c.json({ error: "ValidationError" }, 400);
+    const parsed = body.trim()
+      ? await parseJsonBody(new Request(c.req.url, { method: "POST", body }), FreezeBodySchema)
+      : { ok: true as const, data: { unfreeze: false } };
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
     const updated = deps.trustCellStore.freezeCell(cell.id, deps.kernel.getAuthorityEpoch(), parsed.data.unfreeze);
     return c.json({ cell: updated });
   });
@@ -288,8 +387,7 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
     if (!cell) return c.json({ error: "TrustCellNotFound" }, 404);
     const scope = resolveAuthorizedSpaceId(auth, cell.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-    const space = deps.store.getSpace(cell.spaceId);
-    if (!space || isSpaceCompartmentShredded(deps, space)) return c.json({ error: "CompartmentShredded" }, 410);
+    if (isTrustCellShredded(deps, cell)) return c.json({ error: "CompartmentShredded" }, 410);
     const body = await c.req.text();
     const parsed = body.trim() ? await parseJsonBody(new Request(c.req.url, { method: "POST", body }), RevokeBodySchema) : { ok: true as const, data: { reason: "Revoked by user" } };
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
@@ -301,7 +399,7 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
         spaceId: cell.spaceId,
         entityId: cell.id,
         authorityEpoch: epoch,
-        payload: { cellId: cell.id, reason: parsed.data.reason, eventKind: "human_reject" },
+        payload: { cellId: cell.id, reason: parsed.data.reason, eventKind: "human_reject", requiredConfirmations: updated.requiredConfirmations },
       });
     }
     return c.json({ cell: updated });
@@ -314,8 +412,7 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
     if (!cell) return c.json({ error: "TrustCellNotFound" }, 404);
     const scope = resolveAuthorizedSpaceId(auth, cell.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-    const space = deps.store.getSpace(cell.spaceId);
-    if (!space || isSpaceCompartmentShredded(deps, space)) return c.json({ error: "CompartmentShredded" }, 410);
+    if (isTrustCellShredded(deps, cell)) return c.json({ error: "CompartmentShredded" }, 410);
     const fp = computeSpaceMandateFingerprint(deps.store, cell.spaceId);
     const updated = deps.trustCellStore.resetCell(cell.id, deps.kernel.getAuthorityEpoch(), fp);
     return c.json({ cell: updated });

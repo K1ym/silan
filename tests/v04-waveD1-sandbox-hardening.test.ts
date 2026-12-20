@@ -158,3 +158,90 @@ test("WAVE-D1-SANDBOX-2: Non-blocking async execution (<100ms /health during 1.5
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test("WAVE-D1-SANDBOX-R1: D1-B7 ~/.local guard, idx===0 node rewrite, fast sensitive reject before scan & D1-NB4 degraded process-group abort", async () => {
+  const ws = makeTempDir("silan-d1-sbx-r1-");
+  const home = os.homedir();
+  try {
+    // 1. D1-B7: `["echo", "node"]` preserves `"node"` argument at idx > 0 (NEVER rewrites to nodeRealPath)
+    const echoSpec = buildHardenedBwrapSpec({ workspaceDir: ws, privateHome: ws, commandArgv: ["echo", "node"] });
+    const sepIdx = echoSpec.argv.lastIndexOf("--");
+    assert.deepEqual(echoSpec.argv.slice(sepIdx + 1), ["echo", "node"]);
+
+    const echoRun = await runSandboxedScriptAsync({
+      workspaceDir: ws,
+      commandArgv: ["echo", "node"],
+      requireHardIsolation: true,
+    });
+    assert.equal(echoRun.verdict, "accept");
+    assert.equal(echoRun.stdout.trim(), "node");
+
+    // 2. D1-B7: `~/.local/bin/node` MUST NOT `--ro-bind ~/.local ~/.local` (binds only node binary),
+    //    while deeper `~/.local/share/vite-plus/js_runtime/node/22.0.0/bin/node` binds its runtime prefix!
+    const localNode = path.join(home, ".local", "bin", "node");
+    const localSpec = buildHardenedBwrapSpec({
+      workspaceDir: ws, privateHome: ws, commandArgv: ["node", "-v"], nodeExecPath: localNode,
+    });
+    const localDir = path.join(fs.realpathSync(home), ".local");
+    assert.equal(localSpec.argv.includes(localDir), false, "Must NEVER bind ~/.local into sandbox");
+    assert.ok(localSpec.argv.includes(localSpec.nodeRealPath), "Should bind only the node binary when prefix is ~/.local");
+
+    const deepNode = path.join(home, ".local", "share", "vite-plus", "js_runtime", "node", "22.0.0", "bin", "node");
+    const deepSpec = buildHardenedBwrapSpec({
+      workspaceDir: ws, privateHome: ws, commandArgv: ["node", "-v"], nodeExecPath: deepNode,
+    });
+    assert.ok(deepSpec.argv.includes(path.dirname(path.dirname(deepSpec.nodeRealPath))));
+
+    // 3. D1-B7: `/` and `os.homedir()` reject immediately (<100ms) BEFORE any directory scan
+    for (const badRoot of ["/", home]) {
+      const t0 = performance.now();
+      const res = await runSandboxedScriptAsync({
+        workspaceDir: badRoot,
+        commandArgv: ["echo", "hi"],
+        requireHardIsolation: true,
+      });
+      const elapsed = performance.now() - t0;
+      assert.equal(res.verdict, "reject");
+      assert.equal(res.rejectReason, "SensitiveWorkspacePathDenied");
+      assert.ok(elapsed < 500, `Expected immediate rejection for ${badRoot}, took ${elapsed.toFixed(1)}ms`);
+    }
+
+    // 4. D1-NB4: Degraded mode process-group abort kills spawned grandchild cleanly
+    const grandchildPidFile = path.join(ws, "grandchild.pid");
+    const parentScript = path.join(ws, "spawn-child.mjs");
+    fs.writeFileSync(
+      parentScript,
+      `import { spawn } from "node:child_process";
+import fs from "node:fs";
+const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+fs.writeFileSync(${JSON.stringify(grandchildPidFile)}, String(child.pid));
+setInterval(() => {}, 1000);
+`,
+    );
+    const ac = new AbortController();
+    const runPromise = runSandboxedScriptAsync({
+      workspaceDir: ws,
+      scriptPath: parentScript,
+      bwrapBinary: "/nonexistent/silan-bwrap-missing",
+      requireHardIsolation: false,
+      signal: ac.signal,
+      timeoutMs: 10_000,
+    });
+    const deadline = Date.now() + 3000;
+    while (!fs.existsSync(grandchildPidFile) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    assert.ok(fs.existsSync(grandchildPidFile), "Grandchild should have written PID");
+    const gpid = Number(fs.readFileSync(grandchildPidFile, "utf8").trim());
+    ac.abort();
+    const abortRes = await runPromise;
+    assert.equal(abortRes.verdict, "reject");
+    assert.equal(abortRes.rejectReason, "SandboxAborted");
+    await new Promise((r) => setTimeout(r, 100));
+    let alive = false;
+    try { process.kill(gpid, 0); alive = true; } catch { alive = false; }
+    assert.equal(alive, false, "Grandchild PID must be killed by process-group SIGKILL on abort");
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});

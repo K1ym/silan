@@ -1,10 +1,6 @@
 export type EncodingViewKind = "raw" | "normalized" | "percent_decoded" | "base64_decoded" | "hex_decoded";
 
-export interface EncodingView {
-  readonly kind: EncodingViewKind;
-  readonly text: string;
-  readonly sourceToken?: string;
-}
+export interface EncodingView { readonly kind: EncodingViewKind; readonly text: string; readonly sourceToken?: string }
 
 const ZERO_WIDTH_RX = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 const B64_RX = /[A-Za-z0-9+/_-]{16,4096}={0,2}/g;
@@ -12,6 +8,7 @@ const HEX_RX = /(?<![0-9a-fA-F])[0-9a-fA-F]{32,4096}(?![0-9a-fA-F])/g;
 const UUID_RX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PLACEHOLDER_RX = /(?:EXAMPLE|REDACTED|DUMMY|PLACEHOLDER|CHANGEME|YOUR_?KEY|TEST_?SECRET|([A-Za-z0-9])\1{5,})/i;
 const MAX_CANDIDATES = 128;
+const MAX_DECODED_BYTES = 262_144;
 
 export function stripZeroWidthAndNormalize(text: string): string {
   return text.replace(ZERO_WIDTH_RX, "").normalize("NFKC");
@@ -42,7 +39,6 @@ export function buildEncodingViews(rawText: string): EncodingView[] {
   };
 
   pushUnique("normalized", stripZeroWidthAndNormalize(rawText));
-
   let pct = rawText;
   for (let pass = 0; pass < 2 && pct.includes("%"); pass++) {
     const next = safePercentDecodePass(pct);
@@ -50,27 +46,29 @@ export function buildEncodingViews(rawText: string): EncodingView[] {
     pct = next;
   }
   pushUnique("percent_decoded", pct);
-
-  let b64Count = 0;
-  for (const m of rawText.matchAll(B64_RX)) {
-    if (b64Count >= MAX_CANDIDATES) break;
-    const tok = m[0];
-    if (tok.length % 4 === 1) continue;
-    b64Count += 1;
-    const std = tok.replace(/-/g, "+").replace(/_/g, "/");
-    const padded = std.length % 4 === 0 ? std : std + "=".repeat(4 - (std.length % 4));
-    const decoded = Buffer.from(padded, "base64").toString("utf8");
-    if (isPrintableUtf8(decoded)) pushUnique("base64_decoded", decoded, tok);
-  }
-
-  let hexCount = 0;
-  for (const m of rawText.matchAll(HEX_RX)) {
-    if (hexCount >= MAX_CANDIDATES) break;
-    const tok = m[0];
-    if (tok.length % 2 !== 0) continue;
-    hexCount += 1;
-    const decoded = Buffer.from(tok, "hex").toString("utf8");
-    if (isPrintableUtf8(decoded)) pushUnique("hex_decoded", decoded, tok);
+  const normPct = stripZeroWidthAndNormalize(pct);
+  pushUnique("normalized", normPct);
+  const seenB64 = new Set<string>(), seenHex = new Set<string>();
+  let b64Count = 0, hexCount = 0, decodedBytes = 0;
+  for (const src of normPct === rawText ? [rawText] : [rawText, normPct]) {
+    for (const m of src.matchAll(B64_RX)) {
+      if (b64Count >= MAX_CANDIDATES || decodedBytes >= MAX_DECODED_BYTES) break;
+      const tok = m[0];
+      if (tok.length % 4 === 1 || seenB64.has(tok)) continue;
+      seenB64.add(tok);
+      const std = tok.replace(/-/g, "+").replace(/_/g, "/");
+      const padded = std.length % 4 === 0 ? std : std + "=".repeat(4 - (std.length % 4));
+      const decoded = Buffer.from(padded, "base64").toString("utf8");
+      if (isPrintableUtf8(decoded)) { b64Count += 1; decodedBytes += decoded.length; pushUnique("base64_decoded", decoded, tok); }
+    }
+    for (const m of src.matchAll(HEX_RX)) {
+      if (hexCount >= MAX_CANDIDATES || decodedBytes >= MAX_DECODED_BYTES) break;
+      const tok = m[0];
+      if (tok.length % 2 !== 0 || seenHex.has(tok)) continue;
+      seenHex.add(tok);
+      const decoded = Buffer.from(tok, "hex").toString("utf8");
+      if (isPrintableUtf8(decoded)) { hexCount += 1; decodedBytes += decoded.length; pushUnique("hex_decoded", decoded, tok); }
+    }
   }
   return views;
 }

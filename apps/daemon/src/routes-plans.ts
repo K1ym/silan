@@ -12,6 +12,7 @@ import {
 import type { CapToken, Microkernel } from "../../../packages/kernel/src/index.ts";
 import { handleTighten } from "../../../packages/vm/src/index.ts";
 import { parseJsonBody, resolveAuthorizedSpaceId } from "./route-helpers.ts";
+import { resolveRing0EffectOwnerSpace } from "./routes-effects.ts";
 import {
   buildStaleRunBasisPayload,
   captureRunBasis,
@@ -41,16 +42,19 @@ async function withPlanRunMutex<T>(runId: string, fn: () => Promise<T> | T): Pro
 }
 
 /**
- * Cancels every Ring-0 effect in `'Prepared'` OR `'Authorized'` (`request_out === 0`) state (`D-NB2`).
+ * Cancels every Ring-0 effect in `'Prepared'` OR `'Authorized'` (`request_out === 0`) state (`D-NB2`),
+ * strictly asserting `owningSpaceId === spaceId` before touching Ring-0 or emitting `effect.cancelled`.
  */
 export function cancelPreDispatchEffects(
-  deps: Pick<DaemonRouterDeps, "kernel" | "store">,
+  deps: Pick<DaemonRouterDeps, "kernel" | "store" | "dataDir">,
   spaceId: string,
   effectIds: readonly string[],
 ): string[] {
   const cancelled: string[] = [];
   const epoch = deps.kernel.getAuthorityEpoch();
   for (const effId of new Set(effectIds)) {
+    const owner = resolveRing0EffectOwnerSpace(deps, effId);
+    if (!owner.exists || owner.owningSpaceId !== spaceId) continue;
     const eff = deps.kernel.getEffect(effId);
     if (!eff) continue;
     const isCancellable = eff.state === "Prepared" || (eff.state === "Authorized" && Number(eff.request_out) === 0);
@@ -75,7 +79,7 @@ export function cancelPreDispatchEffects(
 }
 
 export function pausePlansOnAuthorityFlip(
-  deps: Pick<DaemonRouterDeps, "kernel" | "store" | "planStore">,
+  deps: Pick<DaemonRouterDeps, "kernel" | "store" | "planStore" | "dataDir">,
   spaceId: string,
   newEpoch: number,
 ): { pausedRunIds: string[]; cancelledEffectIds: string[] } {
@@ -100,6 +104,47 @@ function isPlanBundleShredded(deps: DaemonRouterDeps, spaceId: string, stepBotCo
     if (botCmp && isCompartmentShreddedAnywhere(deps, botCmp)) return true;
   }
   return false;
+}
+
+function validateOwnedEffectIds(
+  deps: DaemonRouterDeps,
+  spaceId: string,
+  effectIds: readonly (string | undefined)[],
+): { ok: true } | { ok: false; status: 403 | 404; error: string } {
+  for (const effId of effectIds) {
+    if (!effId) continue;
+    const owner = resolveRing0EffectOwnerSpace(deps, effId);
+    if (!owner.exists) return { ok: false, status: 404, error: `EffectNotFound: '${effId}'` };
+    if (owner.owningSpaceId !== spaceId) {
+      return { ok: false, status: 403, error: `CrossSpaceEffectDenied: effect '${effId}' does not belong to space '${spaceId}'` };
+    }
+  }
+  return { ok: true };
+}
+
+function validateOwnedSpaceGovernanceRefs(
+  deps: DaemonRouterDeps,
+  spaceId: string,
+  mandateIds: readonly (string | undefined)[],
+  deliberationIds: readonly (string | undefined)[],
+): { ok: true } | { ok: false; status: 403 | 404; error: string } {
+  for (const mId of mandateIds) {
+    if (!mId) continue;
+    const m = deps.store.getMandate(mId);
+    if (!m) return { ok: false, status: 404, error: `MandateNotFound: '${mId}'` };
+    if (m.spaceId !== spaceId) {
+      return { ok: false, status: 403, error: `CrossSpaceLinkDenied: mandate '${mId}' does not belong to space '${spaceId}'` };
+    }
+  }
+  for (const dId of deliberationIds) {
+    if (!dId) continue;
+    const d = deps.store.getDeliberation(dId);
+    if (!d) return { ok: false, status: 404, error: `DeliberationNotFound: '${dId}'` };
+    if (d.spaceId !== spaceId) {
+      return { ok: false, status: 403, error: `CrossSpaceLinkDenied: deliberation '${dId}' does not belong to space '${spaceId}'` };
+    }
+  }
+  return { ok: true };
 }
 
 function mapPlanError(err: unknown): { status: 400 | 404 | 409; error: string } {
@@ -156,6 +201,17 @@ export function registerPlanRoutes(app: Hono<{ Variables: DaemonVariables }>, de
     const parsed = await parseJsonBody(c.req.raw, CreatePlanRunInputSchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
 
+    const govCheck = validateOwnedSpaceGovernanceRefs(
+      deps,
+      space.id,
+      [...parsed.data.mandateIds, ...parsed.data.assumptions.map((a) => a.linkedMandateId)],
+      [...parsed.data.deliberationIds, ...parsed.data.assumptions.map((a) => a.linkedDeliberationId)],
+    );
+    if (!govCheck.ok) return c.json({ error: govCheck.error }, govCheck.status);
+
+    const effCheck = validateOwnedEffectIds(deps, space.id, parsed.data.steps.map((s) => s.kernelEffectId));
+    if (!effCheck.ok) return c.json({ error: effCheck.error }, effCheck.status);
+
     const botCompartments = new Map<string, string>();
     for (const step of parsed.data.steps) {
       if (!step.botId) continue;
@@ -200,7 +256,11 @@ export function registerPlanRoutes(app: Hono<{ Variables: DaemonVariables }>, de
     if (isSpaceCompartmentShredded(deps, space)) {
       return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
     }
-    return c.json({ plans: deps.planStore.listPlanRuns(space.id) });
+    const plans = deps.planStore.listPlanRuns(space.id).filter((run) => {
+      const b = deps.planStore.getPlanRunBundle(run.id);
+      return b ? !isPlanBundleShredded(deps, space.id, b.steps.map((s) => s.botCompartmentId)) : false;
+    });
+    return c.json({ plans });
   });
 
   app.get("/api/plans/:runId", (c) => {
@@ -228,6 +288,9 @@ export function registerPlanRoutes(app: Hono<{ Variables: DaemonVariables }>, de
       if (isPlanBundleShredded(deps, bundle.run.spaceId, bundle.steps.map((s) => s.botCompartmentId))) {
         return c.json({ error: "CompartmentShredded" }, 410);
       }
+
+      const effCheck = validateOwnedEffectIds(deps, bundle.run.spaceId, [parsed.data.kernelEffectId]);
+      if (!effCheck.ok) return c.json({ error: effCheck.error }, effCheck.status);
 
       const basis = JSON.parse(bundle.run.runBasisJson) as RunBasisSnapshot;
       const check = validateRunBasis(deps, basis);
@@ -263,6 +326,9 @@ export function registerPlanRoutes(app: Hono<{ Variables: DaemonVariables }>, de
       if (isPlanBundleShredded(deps, bundle.run.spaceId, bundle.steps.map((s) => s.botCompartmentId))) {
         return c.json({ error: "CompartmentShredded" }, 410);
       }
+
+      const effCheck = validateOwnedEffectIds(deps, bundle.run.spaceId, [parsed.data.kernelEffectId]);
+      if (!effCheck.ok) return c.json({ error: effCheck.error }, effCheck.status);
 
       const basis = JSON.parse(bundle.run.runBasisJson) as RunBasisSnapshot;
       const check = validateRunBasis(deps, basis);
@@ -365,6 +431,14 @@ export function registerPlanRoutes(app: Hono<{ Variables: DaemonVariables }>, de
         return c.json(buildStaleRunBasisPayload(basis, failCheck), 409);
       }
 
+      const govCheck = validateOwnedSpaceGovernanceRefs(
+        deps,
+        bundle.run.spaceId,
+        parsed.data.newAssumptions.map((a) => a.linkedMandateId),
+        parsed.data.newAssumptions.map((a) => a.linkedDeliberationId),
+      );
+      if (!govCheck.ok) return c.json({ error: govCheck.error }, govCheck.status);
+
       const botCompartments = new Map<string, string>();
       for (const s of parsed.data.replacementSteps) {
         if (!s.botId) continue;
@@ -406,7 +480,7 @@ export function registerPlanRoutes(app: Hono<{ Variables: DaemonVariables }>, de
       const scope = resolveAuthorizedSpaceId(auth, bundle.run.spaceId);
       if (!scope.ok) return c.json({ error: scope.error }, scope.status);
       const space = deps.store.getSpace(bundle.run.spaceId);
-      if (!space || isSpaceCompartmentShredded(deps, space)) {
+      if (!space || isPlanBundleShredded(deps, bundle.run.spaceId, bundle.steps.map((s) => s.botCompartmentId))) {
         return c.json({ error: "CompartmentShredded" }, 410);
       }
       if (bundle.run.status === "hysteresis_blocked" && !parsed.data.confirmCompensatingAction) {

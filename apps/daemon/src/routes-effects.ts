@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -57,13 +58,13 @@ function buildActiveSpaceEffectMap(deps: DaemonRouterDeps): {
 
   const effectToSpace = new Map<string, string>();
 
-  // 1. Live daemon_events (`effect.*`) mapping (already purged on Space shred)
+  // 1. Live daemon_events (`effect.*`) mapping (earliest effect.prepared/dispatched wins; never let later effect.cancelled hijack ownership)
   const eventRows = deps.store
     .getDatabase()
     .prepare(
       `SELECT entity_id, space_id FROM daemon_events
        WHERE type LIKE 'effect.%' AND entity_id IS NOT NULL AND space_id IS NOT NULL
-       ORDER BY cursor DESC`,
+       ORDER BY CASE WHEN type = 'effect.prepared' THEN 0 WHEN type = 'effect.dispatched' THEN 1 ELSE 2 END ASC, cursor ASC`,
     )
     .all() as Array<{ entity_id: string; space_id: string }>;
   for (const r of eventRows) {
@@ -115,6 +116,57 @@ function matchMountPrefix(targetPath: string | null, mountPrefixes: readonly Mou
     }
   }
   return null;
+}
+
+/**
+ * Resolves the authoritative owning `spaceId` for a Ring-0 effect strictly from:
+ *   1. Earliest `effect.prepared` / `effect.dispatched` daemon event (NEVER later `effect.cancelled`)
+ *   2. Encrypted pre-image envelope header (`<sha256(effectId)>.preimage.json`)
+ *   3. Longest active Space mount prefix matching `target_path`
+ */
+export function resolveRing0EffectOwnerSpace(
+  deps: Pick<DaemonRouterDeps, "kernel" | "store" | "dataDir">,
+  effectId: string,
+): { exists: boolean; owningSpaceId: string | null } {
+  const eff = deps.kernel.getEffect(effectId);
+  if (!eff) return { exists: false, owningSpaceId: null };
+
+  const evRow = deps.store
+    .getDatabase()
+    .prepare(
+      `SELECT space_id FROM daemon_events
+       WHERE entity_id = ? AND type IN ('effect.prepared', 'effect.dispatched') AND space_id IS NOT NULL
+       ORDER BY CASE WHEN type = 'effect.prepared' THEN 0 ELSE 1 END ASC, cursor ASC
+       LIMIT 1`,
+    )
+    .get(effectId) as { space_id: string } | undefined;
+  if (evRow?.space_id) return { exists: true, owningSpaceId: evRow.space_id };
+
+  const digest = crypto.createHash("sha256").update(effectId, "utf8").digest("hex");
+  const preimagePath = path.join(deps.dataDir, "preimages", `${digest}.preimage.json`);
+  try {
+    const st = fs.lstatSync(preimagePath);
+    if (!st.isSymbolicLink() && st.isFile() && st.size <= 16 * 1024 * 1024) {
+      const env = JSON.parse(fs.readFileSync(preimagePath, "utf8")) as { effectId?: unknown; spaceId?: unknown };
+      if (env.effectId === effectId && typeof env.spaceId === "string" && env.spaceId.length > 0) {
+        return { exists: true, owningSpaceId: env.spaceId };
+      }
+    }
+  } catch {
+    // No readable preimage header for this effectId
+  }
+
+  const mountPrefixes: MountPrefixEntry[] = [];
+  for (const sp of deps.store.listSpaces({ includeArchived: true })) {
+    for (const folder of sp.mountedFolders) {
+      mountPrefixes.push({ spaceId: sp.id, canonicalRoot: safeRealpathOrResolve(folder) });
+    }
+  }
+  mountPrefixes.sort((a, b) => b.canonicalRoot.length - a.canonicalRoot.length);
+  return {
+    exists: true,
+    owningSpaceId: matchMountPrefix(typeof eff.target_path === "string" ? eff.target_path : null, mountPrefixes),
+  };
 }
 
 export interface VisibleRing0Effect {

@@ -379,6 +379,7 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
 
     const previousEpoch = deps.kernel.getAuthorityEpoch();
     const authorityEpoch = deps.kernel.bumpAuthorityEpoch(true);
+    deps.vault.invalidateOnEpochBump(existing.spaceId, authorityEpoch);
     abortCollaborationsForSpace(deps, existing.spaceId, "MandateFlipped");
     deps.teardownSpaceExternalPorts(existing.spaceId);
     pausePlansOnAuthorityFlip(deps, existing.spaceId, authorityEpoch);
@@ -459,6 +460,7 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
 
     const previousEpoch = deps.kernel.getAuthorityEpoch();
     const authorityEpoch = deps.kernel.bumpAuthorityEpoch(true);
+    deps.vault.invalidateOnEpochBump(existing.spaceId, authorityEpoch);
     abortCollaborationsForSpace(deps, existing.spaceId, "DeliberationFlipped");
     deps.teardownSpaceExternalPorts(existing.spaceId);
     pausePlansOnAuthorityFlip(deps, existing.spaceId, authorityEpoch);

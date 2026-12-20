@@ -11,6 +11,7 @@ export interface AcquireEnvLeaseOptions {
   redactor?: OutputRedactor;
   signal?: AbortSignal;
   envVarMap?: Readonly<Record<string, string>>;
+  getAuthorityEpoch?: () => number;
 }
 
 export interface RuntimeCredentialLease {
@@ -48,6 +49,7 @@ export async function acquireEnvLease(
 
   const allowGlobal = opts.allowGlobal ?? false;
   const ttlMs = Math.max(MIN_TTL_MS, Math.min(MAX_TTL_MS, Math.floor(opts.ttlMs ?? DEFAULT_TTL_MS)));
+  const initialEpoch = opts.getAuthorityEpoch ? opts.getAuthorityEpoch() : null;
   const buffers = new Map<string, Buffer>();
   const leasedIds = new Set<string>();
   const redactorKeys: string[] = [];
@@ -102,10 +104,12 @@ export async function acquireEnvLease(
     if (ev.kind === "close") dispose();
     else if (ev.kind === "revoke" && ev.secretId && leasedIds.has(ev.secretId)) dispose();
     else if (ev.kind === "purge_space" && ev.spaceId && ev.spaceId === opts.callerSpaceId) dispose();
+    else if (ev.kind === "epoch_bump" && (ev.spaceId === null || ev.spaceId === opts.callerSpaceId)) dispose();
   });
 
+  const epochChanged = () => initialEpoch !== null && opts.getAuthorityEpoch !== undefined && opts.getAuthorityEpoch() !== initialEpoch;
   const assertActive = () => {
-    if (disposed || Date.now() > expiresAtMs) {
+    if (disposed || Date.now() > expiresAtMs || epochChanged()) {
       dispose();
       throw new Error("LeaseExpiredOrRevoked: credential lease is no longer active");
     }
@@ -116,7 +120,10 @@ export async function acquireEnvLease(
     callerSpaceId: opts.callerSpaceId,
     leasedNames: uniqueNames,
     expiresAtMs,
-    isDisposed: () => disposed || Date.now() > expiresAtMs,
+    isDisposed: () => {
+      if (!disposed && (Date.now() > expiresAtMs || epochChanged())) dispose();
+      return disposed;
+    },
     getBuffer(name: string): Buffer {
       assertActive();
       const buf = buffers.get(name);

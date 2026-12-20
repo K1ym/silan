@@ -4,12 +4,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  assertWorkspaceNotSensitive,
   buildBwrapProbeArgs,
   buildHardenedBwrapSpec,
   SensitiveWorkspacePathError,
 } from "./bwrap-args.ts";
 
-export { buildBwrapProbeArgs, buildHardenedBwrapSpec, SensitiveWorkspacePathError } from "./bwrap-args.ts";
+export { assertWorkspaceNotSensitive, buildBwrapProbeArgs, buildHardenedBwrapSpec, SensitiveWorkspacePathError } from "./bwrap-args.ts";
 
 export type SandboxIsolationMode =
   | "bwrap-minroot-seccomp"
@@ -193,9 +194,28 @@ export async function runSandboxedScriptAsync(params: RunSandboxedScriptParams):
     };
   }
 
-  const nmDir = path.join(params.workspaceDir, "node_modules");
+  // Validate sensitive workspace paths BEFORE running any directory/closure scan (D1-B7)
+  let workspaceReal: string;
+  try {
+    workspaceReal = assertWorkspaceNotSensitive(params.workspaceDir, params.silanDataDir);
+  } catch (err) {
+    if (err instanceof SensitiveWorkspacePathError) {
+      return {
+        isolationMode: mode,
+        exitCode: null,
+        stdout: "",
+        stderr: "",
+        nodeModulesIntact: true,
+        verdict: "reject",
+        rejectReason: "SensitiveWorkspacePathDenied",
+      };
+    }
+    throw err;
+  }
+
+  const nmDir = path.join(workspaceReal, "node_modules");
   const preNmHash = fingerprintDirectory(nmDir);
-  if (params.baselineHarnessHash && computeHarnessClosureHash(params.workspaceDir) !== params.baselineHarnessHash) {
+  if (params.baselineHarnessHash && computeHarnessClosureHash(workspaceReal) !== params.baselineHarnessHash) {
     return {
       isolationMode: mode,
       exitCode: 1,
@@ -210,12 +230,11 @@ export async function runSandboxedScriptAsync(params: RunSandboxedScriptParams):
   const privateHome = fs.mkdtempSync(path.join(os.tmpdir(), "silan-sbx-home-"));
   fs.chmodSync(privateHome, 0o700);
   try {
-    const workspaceReal = fs.realpathSync(params.workspaceDir);
     const cmdArgv = resolveCommandArgv(params, workspaceReal);
     let spec;
     try {
       spec = buildHardenedBwrapSpec({
-        workspaceDir: params.workspaceDir,
+        workspaceDir: workspaceReal,
         privateHome,
         silanDataDir: params.silanDataDir,
         writableWorktree: params.writableWorktree,
@@ -252,20 +271,44 @@ export async function runSandboxedScriptAsync(params: RunSandboxedScriptParams):
           cwd: spec.workspaceReal,
           env: childEnv,
           shell: false,
+          detached: !hasBwrap,
           stdio: ["ignore", "pipe", "pipe"],
-          signal: combinedSignal,
-          killSignal: "SIGKILL",
         });
         const outCap = attachCappedStream(child.stdout, MAX_PIPE_BYTES);
         const errCap = attachCappedStream(child.stderr, MAX_PIPE_BYTES);
         let settled = false;
+        let wasAborted = false;
+        let reaperTimer: NodeJS.Timeout | null = null;
+        const cleanup = () => {
+          if (reaperTimer) { clearTimeout(reaperTimer); reaperTimer = null; }
+          combinedSignal.removeEventListener("abort", onAbort);
+        };
         const finish = (code: number | null, aborted: boolean) => {
           if (settled) return;
           settled = true;
+          cleanup();
           resolve({ code, stdout: outCap.read(), stderr: errCap.read(), aborted });
         };
-        child.once("error", () => finish(null, combinedSignal.aborted));
-        child.once("close", (code) => finish(code, combinedSignal.aborted));
+        const onAbort = () => {
+          wasAborted = true;
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          if (!hasBwrap && child.pid) {
+            try { process.kill(-child.pid, "SIGKILL"); } catch { /* already exited */ }
+          }
+          try { child.kill("SIGKILL"); } catch { /* already exited */ }
+          if (!child.pid) {
+            finish(null, true);
+            return;
+          }
+          reaperTimer = setTimeout(() => finish(null, true), 500);
+          reaperTimer.unref?.();
+        };
+        combinedSignal.addEventListener("abort", onAbort, { once: true });
+        child.once("error", () => {
+          if (!child.pid) finish(null, wasAborted || combinedSignal.aborted);
+        });
+        child.once("close", (code) => finish(code, wasAborted || combinedSignal.aborted));
       },
     );
 
@@ -325,9 +368,26 @@ export function runSandboxedScript(params: RunSandboxedScriptParams): SandboxRes
       rejectReason: "HardSandboxUnavailable",
     };
   }
-  const nmDir = path.join(params.workspaceDir, "node_modules");
+  let workspaceReal: string;
+  try {
+    workspaceReal = assertWorkspaceNotSensitive(params.workspaceDir, params.silanDataDir);
+  } catch (err) {
+    if (err instanceof SensitiveWorkspacePathError) {
+      return {
+        isolationMode: mode,
+        exitCode: null,
+        stdout: "",
+        stderr: "",
+        nodeModulesIntact: true,
+        verdict: "reject",
+        rejectReason: "SensitiveWorkspacePathDenied",
+      };
+    }
+    throw err;
+  }
+  const nmDir = path.join(workspaceReal, "node_modules");
   const preNmHash = fingerprintDirectory(nmDir);
-  if (params.baselineHarnessHash && computeHarnessClosureHash(params.workspaceDir) !== params.baselineHarnessHash) {
+  if (params.baselineHarnessHash && computeHarnessClosureHash(workspaceReal) !== params.baselineHarnessHash) {
     return {
       isolationMode: mode,
       exitCode: 1,
@@ -341,12 +401,11 @@ export function runSandboxedScript(params: RunSandboxedScriptParams): SandboxRes
   const privateHome = fs.mkdtempSync(path.join(os.tmpdir(), "silan-sbx-home-"));
   fs.chmodSync(privateHome, 0o700);
   try {
-    const workspaceReal = fs.realpathSync(params.workspaceDir);
     const cmdArgv = resolveCommandArgv(params, workspaceReal);
     let spec;
     try {
       spec = buildHardenedBwrapSpec({
-        workspaceDir: params.workspaceDir,
+        workspaceDir: workspaceReal,
         privateHome,
         silanDataDir: params.silanDataDir,
         writableWorktree: params.writableWorktree,

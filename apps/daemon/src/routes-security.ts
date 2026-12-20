@@ -244,6 +244,9 @@ export function registerSecurityRoutes(
       });
       return c.json(result);
     } catch (err) {
+      if (err instanceof Error && err.message.startsWith("InvalidScrubLiteral")) {
+        return c.json({ error: err.message }, 400);
+      }
       if (isBusyPurgeError(err)) {
         return c.json({ error: err instanceof Error ? err.message : "IncompletePurgeError" }, 503);
       }

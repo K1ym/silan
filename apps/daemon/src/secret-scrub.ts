@@ -10,6 +10,8 @@ import type { DaemonRouterDeps } from "./types.ts";
 
 const ROTATION_WARNING =
   "Local copies scrubbed; rotate this credential upstream immediately because bytes already sent to remote services cannot be recalled.";
+const ZERO_WIDTH_CLASS = "[\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u206F\\uFEFF]";
+const ZERO_WIDTH_RX = new RegExp(ZERO_WIDTH_CLASS, "g");
 
 function hasTable(db: DatabaseSync, table: string): boolean {
   return Boolean(db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(table));
@@ -19,21 +21,30 @@ function escapeRx(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function buildAccidentScrubber(literalText: string): (input: string) => string {
+function buildAccidentScrubber(literalText: string, stripped: string): (input: string) => string {
   const redactor = new OutputRedactor();
   redactor.register("ACCIDENT", literalText, "accident:raw");
-  const bytes = Buffer.from(literalText, "utf8");
-  if (bytes.byteLength >= 4) {
-    const hexLower = bytes.toString("hex");
+  if (stripped !== literalText) {
+    redactor.register("ACCIDENT", stripped, "accident:stripped");
+  }
+  const strippedBytes = Buffer.from(stripped, "utf8");
+  if (strippedBytes.byteLength >= 4) {
+    const hexLower = strippedBytes.toString("hex");
     redactor.register("ACCIDENT", hexLower, "accident:hex_lower");
     redactor.register("ACCIDENT", hexLower.toUpperCase(), "accident:hex_upper");
   }
+  if (stripped !== literalText) {
+    const rawBytes = Buffer.from(literalText, "utf8");
+    if (rawBytes.byteLength >= 4) {
+      const rawHex = rawBytes.toString("hex");
+      redactor.register("ACCIDENT", rawHex, "accident:raw_hex_lower");
+      redactor.register("ACCIDENT", rawHex.toUpperCase(), "accident:raw_hex_upper");
+    }
+  }
+  // Strictly build zeroWidthRx from stripped (disjoint from ZERO_WIDTH_CLASS) to guarantee linear O(N) matching with 0 ReDoS.
   const zeroWidthRx =
-    literalText.length <= 256
-      ? new RegExp(
-          [...literalText].map(escapeRx).join("[\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u206F\\uFEFF]*"),
-          "g",
-        )
+    stripped.length >= 4 && stripped.length <= 256
+      ? new RegExp([...stripped].map(escapeRx).join(`${ZERO_WIDTH_CLASS}*`), "g")
       : null;
 
   return (input: string): string => {
@@ -213,10 +224,14 @@ export function executePostSendSecretScrub(params: {
   detectedKinds?: readonly string[];
 }): ScrubAccidentResult {
   const { deps, space, literalText } = params;
-  const fingerprintSha256 = crypto.createHash("sha256").update(literalText, "utf8").digest("hex");
-  const patternCheck = getPatternOnlyLeakFirewall().inspect(literalText);
+  const stripped = literalText.replace(ZERO_WIDTH_RX, "");
+  if (stripped.length < 4) {
+    throw new Error("InvalidScrubLiteral: literalText must contain at least 4 non-zero-width characters");
+  }
+  const fingerprintSha256 = crypto.createHash("sha256").update(stripped, "utf8").digest("hex");
+  const patternCheck = getPatternOnlyLeakFirewall().inspect(stripped);
   const detectedKinds = [...new Set([...(params.detectedKinds ?? []), ...patternCheck.findings.map((f) => f.kind)])];
-  const scrub = buildAccidentScrubber(literalText);
+  const scrub = buildAccidentScrubber(literalText, stripped);
 
   const counts: Record<string, number> = {
     daemon_chat_turns: 0,
@@ -266,8 +281,8 @@ export function executePostSendSecretScrub(params: {
   cogDb.exec("BEGIN IMMEDIATE");
   try {
     const memRows = cogDb
-      .prepare(`SELECT id, compartment_id, title, content, tags_json, evidence_quote FROM memory_entries WHERE compartment_id = ?`)
-      .all(space.compartmentId) as Array<{
+      .prepare(`SELECT id, compartment_id, title, content, tags_json, evidence_quote FROM memory_entries WHERE compartment_id = ? OR space_id = ?`)
+      .all(space.compartmentId, space.id) as Array<{
       id: string; compartment_id: string; title: string; content: string; tags_json: string; evidence_quote: string;
     }>;
     for (const r of memRows) {
@@ -308,8 +323,8 @@ export function executePostSendSecretScrub(params: {
       "compartment_id = ?", [space.compartmentId], scrub,
     );
     counts.cognition_plans += scrubRows(cogDb, "plan_runs", "id", ["goal"], "compartment_id = ?", [space.compartmentId], scrub);
-    counts.cognition_plans += scrubRows(cogDb, "plan_steps", "id", ["title", "output_ref_json"], "compartment_id = ?", [space.compartmentId], scrub);
-    counts.cognition_plans += scrubRows(cogDb, "plan_assumptions", "id", ["statement", "falsified_reason"], "compartment_id = ?", [space.compartmentId], scrub);
+    counts.cognition_plans += scrubRows(cogDb, "plan_steps", "rowid", ["title", "output_ref_json", "undo_ref_json"], "compartment_id = ?", [space.compartmentId], scrub);
+    counts.cognition_plans += scrubRows(cogDb, "plan_assumptions", "rowid", ["statement", "falsified_reason"], "compartment_id = ?", [space.compartmentId], scrub);
     cogDb.exec("COMMIT");
   } catch (err) {
     cogDb.exec("ROLLBACK");

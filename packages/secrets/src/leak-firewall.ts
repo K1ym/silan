@@ -114,7 +114,7 @@ export class OutboundLeakFirewall {
       this.scanRuleView(view, recordFinding, rawSpansToScrub, tokensToScrub);
     }
 
-    let scrubbedText = this.redactor.size() > 0 ? this.redactor.redactText(text) : text;
+    let scrubbedText = text;
     if (rawSpansToScrub.length > 0) {
       rawSpansToScrub.sort((a, b) => a.start - b.start || b.end - a.end);
       const merged: Array<{ start: number; end: number; label: string }> = [];
@@ -126,13 +126,13 @@ export class OutboundLeakFirewall {
         }
         merged.push(s);
       }
-      // Apply raw span redactions if text has not already shifted from redactor
-      if (scrubbedText === text) {
-        for (let i = merged.length - 1; i >= 0; i--) {
-          const s = merged[i];
-          scrubbedText = `${scrubbedText.slice(0, s.start)}[REDACTED:${s.label}]${scrubbedText.slice(s.end)}`;
-        }
+      for (let i = merged.length - 1; i >= 0; i--) {
+        const s = merged[i];
+        scrubbedText = `${scrubbedText.slice(0, s.start)}[REDACTED:${s.label}]${scrubbedText.slice(s.end)}`;
       }
+    }
+    if (this.redactor.size() > 0) {
+      scrubbedText = this.redactor.redactText(scrubbedText);
     }
     for (const tok of tokensToScrub) {
       if (tok.length >= 8 && scrubbedText.includes(tok)) {

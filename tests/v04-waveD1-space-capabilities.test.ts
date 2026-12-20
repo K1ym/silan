@@ -148,6 +148,66 @@ test("WAVE-D1-CAPS-1: Composable SpaceCapabilities, bidirectional isCodeSpace de
     const spaceAfter = daemon.store.getSpace(space.id);
     assert.equal(spaceAfter?.isCodeSpace, false);
     assert.equal(spaceAfter?.capabilities, undefined);
+
+    // 9. D1-B8: Bidirectional PATCH /api/spaces/:id sync & requireHardSandbox: false rejection
+    const syncSp = (await apiJson<{ space: { id: string; isCodeSpace: boolean; capabilities?: unknown } }>(
+      daemon.url, token, "POST", "/api/spaces", { name: "Sync Space", mountedFolders: [folder] },
+    )).data.space;
+    assert.equal(syncSp.isCodeSpace, false);
+
+    // Flip isCodeSpace: false -> true without capabilities attaches DEFAULT_LEGACY_CODE_WORKTREE
+    const p1 = await apiJson<{ space: { isCodeSpace: boolean; capabilities?: { worktreeIsolation?: { enabled: boolean; strategy: string } } } }>(
+      daemon.url, token, "PATCH", `/api/spaces/${syncSp.id}`, { isCodeSpace: true },
+    );
+    assert.equal(p1.status, 200);
+    assert.equal(p1.data.space.isCodeSpace, true);
+    assert.equal(p1.data.space.capabilities?.worktreeIsolation?.enabled, true);
+
+    // Flip isCodeSpace: true -> false disables capabilities.worktreeIsolation.enabled
+    const p2 = await apiJson<{ space: { isCodeSpace: boolean; capabilities?: { worktreeIsolation?: { enabled: boolean } } } }>(
+      daemon.url, token, "PATCH", `/api/spaces/${syncSp.id}`, { isCodeSpace: false },
+    );
+    assert.equal(p2.status, 200);
+    assert.equal(p2.data.space.isCodeSpace, false);
+    assert.equal(p2.data.space.capabilities?.worktreeIsolation?.enabled, false);
+
+    // Enable via capabilities.worktreeIsolation.enabled = true -> derives isCodeSpace: true
+    const p3 = await apiJson<{ space: { isCodeSpace: boolean } }>(
+      daemon.url, token, "PATCH", `/api/spaces/${syncSp.id}`,
+      { capabilities: { verificationRecipes: [], reviewRecipes: [], remoteComputeGates: [], worktreeIsolation: { enabled: true } } },
+    );
+    assert.equal(p3.status, 200);
+    assert.equal(p3.data.space.isCodeSpace, true);
+
+    // Replace capabilities omitting worktreeIsolation -> derives isCodeSpace: false
+    const p4 = await apiJson<{ space: { isCodeSpace: boolean } }>(
+      daemon.url, token, "PATCH", `/api/spaces/${syncSp.id}`,
+      { capabilities: { verificationRecipes: [], reviewRecipes: [], remoteComputeGates: [] } },
+    );
+    assert.equal(p4.status, 200);
+    assert.equal(p4.data.space.isCodeSpace, false);
+
+    // Re-enable then set capabilities: null -> derives isCodeSpace: false & clears capabilities
+    await apiJson(daemon.url, token, "PATCH", `/api/spaces/${syncSp.id}`, { isCodeSpace: true });
+    const p5 = await apiJson<{ space: { isCodeSpace: boolean; capabilities?: unknown } }>(
+      daemon.url, token, "PATCH", `/api/spaces/${syncSp.id}`, { capabilities: null },
+    );
+    assert.equal(p5.status, 200);
+    assert.equal(p5.data.space.isCodeSpace, false);
+    assert.equal(p5.data.space.capabilities, undefined);
+
+    // requireHardSandbox: false MUST be rejected 400!
+    const badRecipe = await apiJson<{ error: string }>(
+      daemon.url, token, "PATCH", `/api/spaces/${syncSp.id}`,
+      {
+        capabilities: {
+          verificationRecipes: [{
+            id: "rec_weak", label: "Weak", kind: "sandbox_command", commandArgv: ["echo", "hi"], requireHardSandbox: false,
+          }],
+        },
+      },
+    );
+    assert.equal(badRecipe.status, 400);
   } finally {
     await daemon.close();
     fs.rmSync(dataDir, { recursive: true, force: true });

@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { runCli } from "../apps/cli/src/index.ts";
 import { createDaemon } from "../apps/daemon/src/index.ts";
+import { PlanStore } from "../packages/cognition/src/index.ts";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -310,5 +312,173 @@ test("WAVE-D1-PLAN-2: Mandate flip pauses plan (paused_epoch_flip), 409 StaleRun
     await daemon.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
     fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("WAVE-D1-PLAN-R1: D1-B1 cross-space effect/mandate/delib isolation, D1-B3 composite PKs & /replan immutability, D1-NB1 ShredPending bot & D1-NB5 FK pragma", async () => {
+  const dataDir = makeTempDir("silan-d1-plan-r1-");
+  const folderA = makeTempDir("silan-d1-plan-r1-a-");
+  const folderB = makeTempDir("silan-d1-plan-r1-b-");
+  const humanToken = "silan-d1-r1-human-token-01234567";
+  const agentBToken = "silan-d1-r1-agentB-token-0123456";
+  let spaceBId = "";
+
+  const daemon = await createDaemon({
+    dataDir,
+    port: 0,
+    authenticator: (req) => {
+      const auth = req.authorization ?? "";
+      if (auth === `Bearer ${humanToken}`) return { ok: true, principal: "human:local", isHuman: true };
+      if (auth === `Bearer ${agentBToken}` && spaceBId) return { ok: true, principal: "agent_b", isHuman: false, spaceId: spaceBId };
+      return { ok: false };
+    },
+  });
+  try {
+    const spA = (await apiJson<{ space: { id: string } }>(daemon.url, humanToken, "POST", "/api/spaces", { name: "Space A", mountedFolders: [folderA] })).data.space;
+    const spB = (await apiJson<{ space: { id: string } }>(daemon.url, humanToken, "POST", "/api/spaces", { name: "Space B", mountedFolders: [folderB] })).data.space;
+    spaceBId = spB.id;
+
+    // D1-B1: Stage Prepared effect, Mandate, and Deliberation in Space A
+    const effA = (await apiJson<{ effectId: string }>(daemon.url, humanToken, "POST", `/api/spaces/${spA.id}/files/write`, {
+      path: "secret-a.md", content: "Space A draft", requireApproval: true,
+    })).data.effectId;
+    const mndA = (await apiJson<{ mandate: { id: string } }>(daemon.url, humanToken, "POST", "/api/mandates", {
+      spaceId: spA.id, title: "A Rule", statement: "Only for A",
+    })).data.mandate.id;
+    const dlbA = (await apiJson<{ deliberation: { id: string } }>(daemon.url, humanToken, "POST", "/api/deliberations", {
+      spaceId: spA.id, question: "A Q?", chosenOption: "Yes", rationale: "Because A",
+      flipConditions: [{ id: "fc_a", condition: "Changed" }],
+    })).data.deliberation.id;
+
+    // Agent scoped to Space B CANNOT smuggle Space A's kernelEffectId into a Space B plan!
+    const smuggleCreate = await apiJson<{ error: string }>(daemon.url, agentBToken, "POST", `/api/spaces/${spB.id}/plans`, {
+      goal: "Smuggle effA",
+      assumptions: [{ id: "A1", statement: "x", provenance: "declared" }],
+      steps: [{ id: "S1", title: "Hijack", actionKind: "draft", effectClass: "reversible", assumptionIds: ["A1"], kernelEffectId: effA }],
+    });
+    assert.equal(smuggleCreate.status, 403);
+    assert.match(smuggleCreate.data.error, /CrossSpaceEffectDenied/);
+
+    // Nonexistent kernelEffectId rejected 404
+    const missingEff = await apiJson<{ error: string }>(daemon.url, agentBToken, "POST", `/api/spaces/${spB.id}/plans`, {
+      goal: "Missing eff",
+      steps: [{ id: "S1", title: "Missing", actionKind: "draft", effectClass: "reversible", assumptionIds: [], kernelEffectId: "eff_does_not_exist" }],
+    });
+    assert.equal(missingEff.status, 404);
+    assert.match(missingEff.data.error, /EffectNotFound/);
+
+    // Cross-space mandateIds / deliberationIds / linkedMandateId / linkedDeliberationId rejected 403
+    const badMnd = await apiJson<{ error: string }>(daemon.url, agentBToken, "POST", `/api/spaces/${spB.id}/plans`, {
+      goal: "Bad mandate", mandateIds: [mndA],
+      steps: [{ id: "S1", title: "Step", actionKind: "inspect", effectClass: "pure_read", assumptionIds: [] }],
+    });
+    assert.equal(badMnd.status, 403);
+    const badDlb = await apiJson<{ error: string }>(daemon.url, agentBToken, "POST", `/api/spaces/${spB.id}/plans`, {
+      goal: "Bad delib", assumptions: [{ id: "A1", statement: "x", provenance: "declared", linkedDeliberationId: dlbA }],
+      steps: [{ id: "S1", title: "Step", actionKind: "inspect", effectClass: "pure_read", assumptionIds: ["A1"] }],
+    });
+    assert.equal(badDlb.status, 403);
+
+    // Valid Space B plan cannot attach Space A's kernelEffectId on /dispatch or /verify either
+    const planB = (await apiJson<{ run: { id: string } }>(daemon.url, agentBToken, "POST", `/api/spaces/${spB.id}/plans`, {
+      goal: "Legit B plan",
+      steps: [{ id: "S1", title: "Step 1", actionKind: "draft", effectClass: "reversible", assumptionIds: [] }],
+    })).data.run;
+    const badDisp = await apiJson<{ error: string }>(daemon.url, agentBToken, "POST", `/api/plans/${planB.id}/steps/S1/dispatch`, { kernelEffectId: effA });
+    assert.equal(badDisp.status, 403);
+    assert.equal((await apiJson(daemon.url, agentBToken, "POST", `/api/plans/${planB.id}/steps/S1/dispatch`, {})).status, 200);
+    const badVerify = await apiJson<{ error: string }>(daemon.url, agentBToken, "POST", `/api/plans/${planB.id}/steps/S1/verify`, { kernelEffectId: effA });
+    assert.equal(badVerify.status, 403);
+
+    // Space A's effect remains Prepared and visible ONLY to Space A
+    assert.equal(daemon.kernel.getEffect(effA)?.state, "Prepared");
+    const effListA = await apiJson<{ effects: Array<{ effectId: string; spaceId: string }> }>(daemon.url, humanToken, "GET", `/api/effects?spaceId=${spA.id}`);
+    assert.ok(effListA.data.effects.some((e) => e.effectId === effA && e.spaceId === spA.id));
+
+    // D1-B3: Repeat CLI `silan plan create` using default `step_1` succeeds twice, and cross-space `S1`/`A1` work without collision!
+    const cli1 = await runCli(["plan", "create", spA.id, "--goal", "First CLI plan", "--json"], { baseUrl: daemon.url, authToken: humanToken });
+    assert.equal(cli1.exitCode, 0);
+    const cli2 = await runCli(["plan", "create", spA.id, "--goal", "Second CLI plan", "--json"], { baseUrl: daemon.url, authToken: humanToken });
+    assert.equal(cli2.exitCode, 0);
+
+    // D1-B3: /replan refuses replacing verified irreversible/reversible steps or colliding IDs
+    const immPlan = (await apiJson<{ run: { id: string } }>(daemon.url, humanToken, "POST", `/api/spaces/${spA.id}/plans`, {
+      goal: "Irreversible guard",
+      assumptions: [{ id: "A1", statement: "Holds", provenance: "declared" }],
+      steps: [
+        { id: "IR_1", title: "Committed send", actionKind: "external_effect", effectClass: "irreversible", assumptionIds: [] },
+        { id: "REV_1", title: "Reversible check", actionKind: "inspect", effectClass: "pure_read", assumptionIds: ["A1"] },
+      ],
+    })).data.run;
+    await apiJson(daemon.url, humanToken, "POST", `/api/plans/${immPlan.id}/steps/IR_1/dispatch`, {});
+    await apiJson(daemon.url, humanToken, "POST", `/api/plans/${immPlan.id}/steps/IR_1/verify`, {});
+
+    const replanIrrev = await apiJson<{ error: string }>(daemon.url, humanToken, "POST", `/api/plans/${immPlan.id}/replan`, {
+      replacementSteps: [{ id: "IR_1_v2", replacesStepId: "IR_1", title: "Overwrite", actionKind: "external_effect", effectClass: "irreversible", assumptionIds: [] }],
+    });
+    assert.equal(replanIrrev.status, 409);
+    assert.match(replanIrrev.data.error, /PlanHysteresisBlocked/);
+
+    const replanCollide = await apiJson<{ error: string }>(daemon.url, humanToken, "POST", `/api/plans/${immPlan.id}/replan`, {
+      replacementSteps: [{ id: "REV_1", title: "Collide", actionKind: "inspect", effectClass: "pure_read", assumptionIds: [] }],
+    });
+    assert.equal(replanCollide.status, 400);
+    assert.match(replanCollide.data.error, /PlanReferenceError/);
+
+    const replanBadRef = await apiJson<{ error: string }>(daemon.url, humanToken, "POST", `/api/plans/${immPlan.id}/replan`, {
+      replacementSteps: [{ id: "NEW_1", replacesStepId: "NO_SUCH_STEP", title: "Bad", actionKind: "inspect", effectClass: "pure_read", assumptionIds: [] }],
+    });
+    assert.equal(replanBadRef.status, 400);
+    assert.match(replanBadRef.data.error, /PlanReferenceError/);
+
+    // D1-NB1: Participating Bot in ShredPending is hidden from list AND returns 410 on /reground
+    const bot = (await apiJson<{ bot: { id: string; compartmentId: string } }>(daemon.url, humanToken, "POST", "/api/bots", {
+      name: "Held Bot", handle: "held-plan-bot", personaPrompt: "Works on plans.",
+    })).data.bot;
+    const botPlan = (await apiJson<{ run: { id: string } }>(daemon.url, humanToken, "POST", `/api/spaces/${spA.id}/plans`, {
+      goal: "Held bot plan",
+      steps: [{ id: "BP1", title: "Bot step", actionKind: "inspect", effectClass: "pure_read", botId: bot.id, assumptionIds: [] }],
+    })).data.run;
+    const botRec = (await apiJson<{ record: { id: string } }>(daemon.url, humanToken, "POST", `/api/compartments/${bot.compartmentId}/records`, {
+      plaintext: "held bot evidence",
+    })).data.record;
+    await apiJson(daemon.url, humanToken, "POST", "/api/holds", { recordId: botRec.id, holder: "audit" });
+    const botShredPend = await apiJson<{ status: string }>(daemon.url, humanToken, "POST", `/api/compartments/${bot.compartmentId}/shred`);
+    assert.equal(botShredPend.data.status, "ShredPending");
+
+    const listedA = await apiJson<{ plans: Array<{ id: string }> }>(daemon.url, humanToken, "GET", `/api/spaces/${spA.id}/plans`);
+    assert.equal(listedA.status, 200);
+    assert.equal(listedA.data.plans.some((p) => p.id === botPlan.id), false);
+    const regroundHeld = await apiJson<{ error: string }>(daemon.url, humanToken, "POST", `/api/plans/${botPlan.id}/reground`, { reason: "try" });
+    assert.equal(regroundHeld.status, 410);
+
+    // D1-NB5: Standalone PlanStore enables PRAGMA foreign_keys = ON and cascades deletes
+    const standaloneDb = new DatabaseSync(":memory:");
+    const standalonePlan = new PlanStore({ db: standaloneDb });
+    const fkOn = (standaloneDb.prepare("PRAGMA foreign_keys").get() as { foreign_keys: number }).foreign_keys;
+    assert.equal(fkOn, 1);
+    standalonePlan.createPlanRun({
+      spaceId: "sp_s", compartmentId: "cmp_s", authorityEpoch: 1, runBasisJson: "{}",
+      input: {
+        goal: "FK test",
+        assumptions: [{ id: "A1", statement: "S", provenance: "declared" }],
+        steps: [
+          { id: "S1", title: "1", actionKind: "inspect", effectClass: "pure_read", assumptionIds: ["A1"] },
+          { id: "S2", title: "2", actionKind: "inspect", effectClass: "pure_read", assumptionIds: [] },
+        ],
+        edges: [{ fromStepId: "S1", toStepId: "S2", edgeKind: "causal" }],
+        mandateIds: [], deliberationIds: [], maxReplans: 3,
+      },
+    });
+    standalonePlan.purgeCompartment("cmp_s");
+    assert.equal((standaloneDb.prepare("SELECT COUNT(*) AS c FROM plan_steps").get() as { c: number }).c, 0);
+    assert.equal((standaloneDb.prepare("SELECT COUNT(*) AS c FROM plan_step_edges").get() as { c: number }).c, 0);
+    assert.equal((standaloneDb.prepare("SELECT COUNT(*) AS c FROM plan_step_assumptions").get() as { c: number }).c, 0);
+    standaloneDb.close();
+  } finally {
+    await daemon.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(folderA, { recursive: true, force: true });
+    fs.rmSync(folderB, { recursive: true, force: true });
   }
 });

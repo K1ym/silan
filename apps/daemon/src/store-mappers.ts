@@ -8,15 +8,19 @@ import type {
   Mandate,
   RejectedOption,
   Space,
+  SpaceCapabilities,
   SpeakerAttribution,
   SpendBudgetConfig,
   SpendRecord,
+  UpdateSpaceInput,
 } from "../../../packages/contracts/src/index.ts";
 import {
   CommitmentSchema,
   DaemonEventSchema,
+  DEFAULT_LEGACY_CODE_WORKTREE,
   DeliberationSchema,
   MandateSchema,
+  SpaceCapabilitiesSchema,
   SpaceSchema,
   SpendBudgetConfigSchema,
   SpendRecordSchema,
@@ -182,6 +186,56 @@ export function mapSpaceRow(r: SpaceRow): Space {
     createdAtMs: r.created_at_ms,
     updatedAtMs: r.updated_at_ms,
   });
+}
+
+/**
+ * Bidirectional normalization between `isCodeSpace` and `capabilities.worktreeIsolation` on `PATCH /api/spaces/:id` (`D1-B8`).
+ */
+export function resolveUpdatedSpaceCodeAndCapabilities(
+  existing: SpaceRow,
+  input: UpdateSpaceInput,
+): { isCodeSpace: number; capabilitiesJson: string | null } {
+  const existingCaps = existing.capabilities_json
+    ? safeParseJson<SpaceCapabilities | undefined>(existing.capabilities_json, undefined)
+    : undefined;
+
+  if (input.capabilities === undefined && input.isCodeSpace === undefined) {
+    return { isCodeSpace: existing.is_code_space, capabilitiesJson: existing.capabilities_json ?? null };
+  }
+
+  let nextCaps: SpaceCapabilities | null =
+    input.capabilities === undefined
+      ? (existingCaps ?? null)
+      : input.capabilities === null
+        ? null
+        : SpaceCapabilitiesSchema.parse(input.capabilities);
+
+  let nextIsCode: boolean;
+  if (input.isCodeSpace !== undefined) {
+    nextIsCode = input.isCodeSpace;
+    if (nextIsCode) {
+      if (!nextCaps) {
+        nextCaps = SpaceCapabilitiesSchema.parse({ worktreeIsolation: DEFAULT_LEGACY_CODE_WORKTREE });
+      } else if (!nextCaps.worktreeIsolation?.enabled) {
+        nextCaps = SpaceCapabilitiesSchema.parse({
+          ...nextCaps,
+          worktreeIsolation: { ...(nextCaps.worktreeIsolation ?? DEFAULT_LEGACY_CODE_WORKTREE), enabled: true },
+        });
+      }
+    } else if (nextCaps?.worktreeIsolation?.enabled) {
+      nextCaps = SpaceCapabilitiesSchema.parse({
+        ...nextCaps,
+        worktreeIsolation: { ...nextCaps.worktreeIsolation, enabled: false },
+      });
+    }
+  } else {
+    nextIsCode = Boolean(nextCaps?.worktreeIsolation?.enabled);
+  }
+
+  return {
+    isCodeSpace: nextIsCode ? 1 : 0,
+    capabilitiesJson: nextCaps ? JSON.stringify(nextCaps) : null,
+  };
 }
 
 export function mapMandateRow(r: MandateRow): Mandate {
