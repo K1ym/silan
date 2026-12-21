@@ -298,8 +298,9 @@ export function registerWikiRoutes(
         effectiveSpaceId = ownerSp.id;
       }
     }
-    if (effectiveCompartmentId && isCompartmentShreddedAnywhere(deps, effectiveCompartmentId)) {
-      return c.json({ error: `CompartmentShredded: compartment '${effectiveCompartmentId}' was crypto-shredded` }, 410);
+    const shredCheckCmp = effectiveCompartmentId ?? PERSONAL_KNOWLEDGE_COMPARTMENT_ID;
+    if (isCompartmentShreddedAnywhere(deps, shredCheckCmp)) {
+      return c.json({ error: `CompartmentShredded: compartment '${shredCheckCmp}' was crypto-shredded` }, 410);
     }
     markSharedSpaceResponse(c, deps, effectiveSpaceId);
     const exclusions = collectWikiExclusions(deps, { allowSharedSpaceId: effectiveSpaceId ?? null });
@@ -485,14 +486,48 @@ export function registerMemoryV2Routes(
       markSharedSpaceResponse(c, deps, sharedSpaceId);
     }
     const scanner = sharedSpaceId ? deps.getScannerForSpace(sharedSpaceId) : getScannerForAuth(deps, auth);
+    let abortStatus: 404 | 409 | 410 | null = null;
+    let abortError: string | null = null;
+    const isManualBatchStillLive = (): boolean => {
+      for (const item of body.items) {
+        if (isCompartmentShreddedAnywhere(deps, item.compartmentId)) {
+          abortStatus = 410;
+          abortError = `CompartmentShredded: compartment '${item.compartmentId}' was crypto-shredded`;
+          return false;
+        }
+        const owner = deps.store.getSpaceByCompartment(item.compartmentId);
+        if (owner) {
+          if (isSpaceCompartmentShredded(deps, owner)) {
+            abortStatus = 410;
+            abortError = `CompartmentShredded: space '${owner.id}' was crypto-shredded`;
+            return false;
+          }
+          if (owner.lifecycleState === "archived" || owner.status === "dropped") {
+            abortStatus = 409;
+            abortError = `SpaceArchived: wake space '${owner.id}' first`;
+            return false;
+          }
+        }
+        const itemSpaceId = item.spaceId ?? body.spaceId ?? null;
+        if (itemSpaceId && itemSpaceId !== PERSONAL_KNOWLEDGE_SPACE_ID) {
+          const sp = deps.store.getSpace(itemSpaceId);
+          if (!sp) { abortStatus = 404; abortError = `SpaceNotFound: '${itemSpaceId}'`; return false; }
+          if (isSpaceCompartmentShredded(deps, sp)) { abortStatus = 410; abortError = `CompartmentShredded: space '${sp.id}' was crypto-shredded`; return false; }
+          if (sp.lifecycleState === "archived" || sp.status === "dropped") { abortStatus = 409; abortError = `SpaceArchived: wake space '${sp.id}' first`; return false; }
+        }
+      }
+      return true;
+    };
     try {
       const result = await distillMemCells(
         {
           db: deps.memoryStore.getDatabase(), memoryStore: deps.memoryStore, commitmentStore: deps.commitmentStore,
-          scanSecret: (t) => scanner.scan(t), strictCompartmentIds: listSharedSpaceCompartmentIds(deps), nowMs: deps.nowMs,
+          scanSecret: (t) => scanner.scan(t), strictCompartmentIds: listSharedSpaceCompartmentIds(deps),
+          shouldContinue: isManualBatchStillLive, nowMs: deps.nowMs,
         },
         body,
       );
+      if (abortStatus !== null) return c.json({ error: abortError ?? "MemoryDistillAborted" }, abortStatus);
       return c.json({ result });
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : "MemoryDistillFailed" }, 400);

@@ -52,6 +52,15 @@ export interface MemCellDistillerDeps {
   extractWithModel?: (item: MemCellSourceItem) => Promise<MemCellExtractionOutput> | MemCellExtractionOutput;
   fallbackCommitmentSpaceId?: string;
   strictCompartmentIds?: readonly string[];
+  maxFactsPerItem?: number;
+  maxCommitmentsPerItem?: number;
+  maxConflictsPerItem?: number;
+  maxConflictsPerFact?: number;
+  maxConflictHeadScan?: number;
+  conflictHeadMaxChars?: number;
+  skipSiblingConflicts?: boolean;
+  yieldBetweenFacts?: boolean;
+  shouldContinue?: () => boolean;
   nowMs?: () => number;
 }
 
@@ -65,6 +74,7 @@ const LOW_ENTROPY_FILLERS = new Set([
 const HAS_WORD_OR_NUM_RX = /[\p{L}\p{N}]/u;
 const PURE_NUMBER_RX = /^\d+(?:\.\d+)?$/;
 const NUMBER_TOKEN_RX = /(?:\$|€|£|¥)?\d+(?:[.,]\d+)?%?/g;
+const NUMBER_SIGNAL_RX = /(?:\$|€|£|¥)?\d+(?:[.,]\d+)?%?/;
 const NEGATION_POLARITY_RX =
   /(?:^|[\s,.;:!?])(?:never|not|no|cannot|can't|don't|do\s+not|forbid|forbidden|disable|disabled|prohibit|banned|reject|rejected)\b|(?:绝不|严禁|禁止|不可|不得|不要|不能|不允许|关闭|取消|否定|拒绝|不再)/i;
 const SIGNAL_CUE_RX =
@@ -74,7 +84,7 @@ const OWED_TO_ME_RX =
 const OWED_BY_ME_RX =
   /(?:我来跟进|我会|我要|我需要|我得|记得(?:发|给|找|确认|联系|寄|回)|(?:周一|周二|周三|周四|周五|周六|周日|明天|后天|下周|月底)前(?:发|找|给|确认|提交|完成|联系|寄)|need\s+to\s+(?:send|follow\s+up|confirm|reply|deliver|share|check|prepare)|i\s+will\s+(?:send|follow\s+up|confirm|check|deliver|prepare|contact)|i'll\s+(?:send|follow\s+up|confirm|check)|follow\s+up\s+with|owed[_\s]+by[_\s]+me)/i;
 const PREFERENCE_HINT_RX = /(?:偏好|习惯|喜欢|常用|不要用|prefer|preference|always\s+use|avoid\s+using)/i;
-const BULLET_PREFIX_RX = /^\s*(?:[-*•·]|\d+[.)、])\s*/;
+const BULLET_PREFIX_RX = /^(?:[•·]\s*|[-*]\s+|\d{1,6}(?:\.\s+|[)）、]\s*))/;
 
 function normalizeText(text: string): string {
   return text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").normalize("NFKC").replace(/[\u200B-\u200D\uFEFF]/g, "").toLowerCase().trim();
@@ -97,6 +107,28 @@ export function initMemoryDistillerSchema(db: DatabaseSync): void {
 export function purgeCompartmentIngestWatermarksInTx(db: DatabaseSync, compartmentId: string): number {
   const valid = CompartmentIdSchema.parse(compartmentId);
   return Number(db.prepare(`DELETE FROM ingest_watermarks WHERE compartment_id = ?`).run(valid).changes);
+}
+
+/** Shared bilingual commitment detector (`我来跟进` / `对方跟进`) reused by post-turn distillation. */
+export function hasCommitmentSignal(text: string): boolean {
+  return OWED_TO_ME_RX.test(text) || OWED_BY_ME_RX.test(text);
+}
+
+/** Returns the earliest character index of a commitment cue in `text`, or `-1`. */
+export function findCommitmentSignalIndex(text: string): number {
+  const m1 = OWED_TO_ME_RX.exec(text);
+  const m2 = OWED_BY_ME_RX.exec(text);
+  if (m1 && m2) return Math.min(m1.index, m2.index);
+  return m1 ? m1.index : m2 ? m2.index : -1;
+}
+
+/** Splits source text into trimmed non-empty sentence/line segments cleanly. */
+export function splitMemCellSegments(text: string): string[] {
+  return text
+    .split(/\r?\n+/)
+    .flatMap((line) => line.split(/(?<=[。！？!?])\s*/))
+    .map((seg) => seg.trimStart().replace(BULLET_PREFIX_RX, "").trim())
+    .filter((seg) => seg.length > 0);
 }
 
 /** SimpleMem 0-LLM entropy filter: skips trivial fillers, emoji-only text, and < 8-char remarks without signals. */
@@ -125,36 +157,100 @@ function extractTopicTokens(text: string): Set<string> {
   return new Set(tokenizeBilingualWords(text, { unique: true }).filter((t) => !PURE_NUMBER_RX.test(t)));
 }
 
-function detectFactConflict(
-  existing: ProjectedMemoryEntry,
-  candidateTitle: string,
-  candidateContent: string,
-): { topicKey: string; reason: string } | null {
-  const existingFull = `${existing.title} ${existing.content}`;
-  const candidateFull = `${candidateTitle} ${candidateContent}`;
-  const existingTokens = extractTopicTokens(existingFull);
-  const candidateTokens = extractTopicTokens(candidateFull);
-  const sharedTokens = [...candidateTokens].filter((t) => existingTokens.has(t)).sort();
-  if (sharedTokens.length === 0) return null;
+interface PreparedConflictItem {
+  id: string;
+  normTitle: string;
+  tokens: Set<string>;
+  titleTokens: Set<string>;
+  nums: string[];
+  hasNeg: boolean;
+}
 
-  const existingTitleTokens = extractTopicTokens(existing.title);
-  const candidateTitleTokens = extractTopicTokens(candidateTitle);
-  const titleOverlap = [...candidateTitleTokens].filter((t) => existingTitleTokens.has(t)).length;
-  const normTitleMatch = normalizeText(existing.title) === normalizeText(candidateTitle);
+const inFlightDistillLocks = new WeakMap<DatabaseSync, Map<string, Promise<void>>>();
+
+async function withDistillSourceLock<T>(db: DatabaseSync, key: string, fn: () => Promise<T>): Promise<T> {
+  let locks = inFlightDistillLocks.get(db);
+  if (!locks) {
+    locks = new Map();
+    inFlightDistillLocks.set(db, locks);
+  }
+  const prev = locks.get(key);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const tail = prev ? prev.then(() => gate) : gate;
+  locks.set(key, tail);
+  if (prev) await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (locks.get(key) === tail) locks.delete(key);
+  }
+}
+
+function yieldImmediate(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
+}
+
+function boundConflictContent(content: string, maxChars: number): string {
+  if (!Number.isFinite(maxChars) || content.length <= maxChars) return content;
+  const headLen = Math.floor(maxChars / 3);
+  const tailLen = Math.floor(maxChars / 3);
+  const midLen = maxChars - headLen - tailLen;
+  const head = content.slice(0, headLen);
+  const tail = content.slice(content.length - tailLen);
+  const middle = content.slice(headLen, content.length - tailLen);
+  const numIdx = middle.search(NUMBER_SIGNAL_RX);
+  const negIdx = middle.search(NEGATION_POLARITY_RX);
+  const sigIdx = numIdx >= 0 && negIdx >= 0 ? Math.min(numIdx, negIdx) : numIdx >= 0 ? numIdx : negIdx;
+  const midSlice =
+    sigIdx >= 0
+      ? middle.slice(Math.max(0, Math.min(sigIdx - Math.floor(midLen / 3), middle.length - midLen)), Math.max(0, Math.min(sigIdx - Math.floor(midLen / 3), middle.length - midLen)) + midLen)
+      : middle.slice(0, midLen);
+  return `${head}\n${midSlice}\n${tail}`;
+}
+
+function prepareConflictItem(id: string, title: string, content: string, maxContentChars: number): PreparedConflictItem {
+  const boundedContent = boundConflictContent(content, maxContentChars);
+  const full = `${title} ${boundedContent}`;
+  return {
+    id,
+    normTitle: normalizeText(title),
+    tokens: extractTopicTokens(full),
+    titleTokens: extractTopicTokens(title),
+    nums: extractNumbers(full),
+    hasNeg: NEGATION_POLARITY_RX.test(normalizeText(full)),
+  };
+}
+
+function detectPreparedFactConflict(
+  existing: PreparedConflictItem,
+  candidate: PreparedConflictItem,
+): { topicKey: string; reason: string } | null {
+  const sharedTokens: string[] = [];
+  for (const tok of candidate.tokens) {
+    if (existing.tokens.has(tok)) sharedTokens.push(tok);
+  }
+  if (sharedTokens.length === 0) return null;
+  sharedTokens.sort();
+
+  let titleOverlap = 0;
+  for (const tok of candidate.titleTokens) {
+    if (existing.titleTokens.has(tok)) { titleOverlap += 1; break; }
+  }
+  const normTitleMatch = existing.normTitle === candidate.normTitle;
   if (!normTitleMatch && sharedTokens.length < 2 && titleOverlap < 1) return null;
 
-  const topicKey = sharedTokens.slice(0, 4).join("_") || normalizeText(existing.title).slice(0, 64);
-  const numsA = extractNumbers(existingFull);
-  const numsB = extractNumbers(candidateFull);
-  if (numsA.length > 0 && numsB.length > 0 && !sameStringArray(numsA, numsB)) {
+  const topicKey = sharedTokens.slice(0, 4).join("_") || existing.normTitle.slice(0, 64);
+  if (existing.nums.length > 0 && candidate.nums.length > 0 && !sameStringArray(existing.nums, candidate.nums)) {
     return {
       topicKey,
-      reason: `Numeric discrepancy on shared topic (${sharedTokens.slice(0, 3).join(", ")}): [${numsA.join(", ")}] vs [${numsB.join(", ")}]`,
+      reason: `Numeric discrepancy on shared topic (${sharedTokens.slice(0, 3).join(", ")}): [${existing.nums.join(", ")}] vs [${candidate.nums.join(", ")}]`,
     };
   }
-  const negA = NEGATION_POLARITY_RX.test(normalizeText(existingFull));
-  const negB = NEGATION_POLARITY_RX.test(normalizeText(candidateFull));
-  if (negA !== negB && (sharedTokens.length >= 2 || normTitleMatch)) {
+  if (existing.hasNeg !== candidate.hasNeg && (sharedTokens.length >= 2 || normTitleMatch)) {
     return {
       topicKey,
       reason: `Negation polarity contradiction on shared topic (${sharedTokens.slice(0, 3).join(", ")})`,
@@ -197,18 +293,15 @@ function extractCommitmentsFromSegment(segment: string): DistilledCommitmentDraf
   return results;
 }
 
-function extractMemCellsDeterministic(item: MemCellSourceItem): MemCellExtractionOutput {
-  const rawSegments = item.text
-    .split(/\r?\n+/)
-    .flatMap((line) => line.split(/(?<=[。！？!?])\s*/))
-    .map((seg) => seg.replace(BULLET_PREFIX_RX, "").trim())
-    .filter((seg) => seg.length > 0 && !isLowEntropyChitchat(seg));
+function extractMemCellsDeterministic(item: MemCellSourceItem, maxFacts: number): MemCellExtractionOutput {
+  const rawSegments = splitMemCellSegments(item.text).filter((seg) => !isLowEntropyChitchat(seg));
   const segments = rawSegments.length > 0 ? rawSegments : [item.text.trim()];
   const seenNorm = new Set<string>();
   const facts: DistilledFactDraft[] = [];
   const commitments: DistilledCommitmentDraft[] = [];
 
   for (const seg of segments) {
+    if (facts.length >= maxFacts) break;
     const norm = normalizeText(seg);
     if (!norm || seenNorm.has(norm)) continue;
     seenNorm.add(norm);
@@ -226,13 +319,30 @@ function extractMemCellsDeterministic(item: MemCellSourceItem): MemCellExtractio
   return { facts, commitments };
 }
 
-function loadActiveCompartmentHeads(memDb: DatabaseSync, compartmentId: string, spaceId: string | null): ProjectedMemoryEntry[] {
+function loadActiveCompartmentHeads(memDb: DatabaseSync, compartmentId: string, spaceId: string | null, limit = 200): ProjectedMemoryEntry[] {
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
   const sql =
     spaceId !== null
-      ? `SELECT * FROM memory_entries WHERE compartment_id = ? AND (space_id = ? OR space_id IS NULL) AND is_head = 1 AND superseded_at IS NULL AND lifecycle_state = 'active' ORDER BY recorded_at DESC LIMIT 200`
-      : `SELECT * FROM memory_entries WHERE compartment_id = ? AND is_head = 1 AND superseded_at IS NULL AND lifecycle_state = 'active' ORDER BY recorded_at DESC LIMIT 200`;
-  const rows = (spaceId !== null ? memDb.prepare(sql).all(compartmentId, spaceId) : memDb.prepare(sql).all(compartmentId)) as unknown as MemoryEntryRow[];
+      ? `SELECT * FROM memory_entries WHERE compartment_id = ? AND (space_id = ? OR space_id IS NULL) AND is_head = 1 AND superseded_at IS NULL AND lifecycle_state = 'active' ORDER BY recorded_at DESC LIMIT ?`
+      : `SELECT * FROM memory_entries WHERE compartment_id = ? AND is_head = 1 AND superseded_at IS NULL AND lifecycle_state = 'active' ORDER BY recorded_at DESC LIMIT ?`;
+  const rows = (spaceId !== null ? memDb.prepare(sql).all(compartmentId, spaceId, safeLimit) : memDb.prepare(sql).all(compartmentId, safeLimit)) as unknown as MemoryEntryRow[];
   return rows.map(mapMemoryEntryRow);
+}
+
+function loadExistingSourceRefFactKeys(
+  memDb: DatabaseSync,
+  compartmentId: string,
+  spaceId: string | null,
+  sourceRef: string,
+): Set<string> {
+  const sql =
+    spaceId !== null
+      ? `SELECT title, content FROM memory_entries WHERE compartment_id = ? AND space_id = ? AND source_ref = ? AND is_head = 1 AND superseded_at IS NULL AND lifecycle_state = 'active'`
+      : `SELECT title, content FROM memory_entries WHERE compartment_id = ? AND space_id IS NULL AND source_ref = ? AND is_head = 1 AND superseded_at IS NULL AND lifecycle_state = 'active'`;
+  const rows = (spaceId !== null
+    ? memDb.prepare(sql).all(compartmentId, spaceId, sourceRef)
+    : memDb.prepare(sql).all(compartmentId, sourceRef)) as Array<{ title: string; content: string }>;
+  return new Set(rows.map((r) => `${normalizeText(r.title)}\0${normalizeText(r.content)}`));
 }
 
 function insertConflictCandidateIfAbsent(
@@ -275,7 +385,11 @@ export async function distillMemCells(
      ON CONFLICT(source_kind, source_id, compartment_id) DO UPDATE SET last_content_hash = excluded.last_content_hash, last_processed_at_ms = excluded.last_processed_at_ms`,
   );
 
+  const isCancelled = (): boolean => Boolean(deps.shouldContinue && !deps.shouldContinue());
+  let aborted = false;
+
   for (const item of input.items.slice(0, input.maxItems)) {
+    if (aborted || isCancelled()) break;
     processedItems += 1;
     const compartmentId = item.compartmentId;
     const spaceId = item.spaceId ?? input.spaceId ?? null;
@@ -291,102 +405,156 @@ export async function distillMemCells(
       continue;
     }
     const contentHash = sha256Hex(fullText);
-    const wmRow = getWmStmt.get(item.sourceKind, item.sourceId, compartmentId) as { last_content_hash: string } | undefined;
-    if (wmRow?.last_content_hash === contentHash) {
-      deduplicatedCount += 1;
-      continue;
-    }
-    if (
-      findMatchingSuppression(memDb, {
-        compartmentId, scope, spaceId, conversationId: item.conversationId ?? null, botId: null,
-        provenance: "inferred", title: item.title ?? "", content: item.text, evidenceQuote: item.text.slice(0, 1000), tags: item.tags ?? [],
-      }, strictCmpSet) !== null
-    ) {
-      skippedSuppressedCount += 1;
-      continue;
-    }
+    const lockKey = `${item.sourceKind}\0${item.sourceId}\0${compartmentId}`;
 
-    const extracted = deps.extractWithModel ? await deps.extractWithModel(item) : extractMemCellsDeterministic(item);
-    const existingHeads = loadActiveCompartmentHeads(memDb, compartmentId, spaceId);
-    const sourceRef = `${item.sourceKind}:${item.sourceId}`;
-
-    for (const draft of extracted.facts) {
-      const title = draft.title.trim().slice(0, 200);
-      const content = draft.content.trim().slice(0, 16_000);
-      const evidenceQuote = draft.evidenceQuote.trim().slice(0, 1500);
-      if (!title || !content || !evidenceQuote) continue;
-      if (deps.scanSecret && !deps.scanSecret(`${title}\n${content}\n${evidenceQuote}`).clean) {
-        skippedSecretCount += 1;
-        continue;
+    await withDistillSourceLock(deps.db, lockKey, async () => {
+      if (isCancelled()) { aborted = true; return; }
+      const wmRow = getWmStmt.get(item.sourceKind, item.sourceId, compartmentId) as { last_content_hash: string } | undefined;
+      if (wmRow?.last_content_hash === contentHash) {
+        deduplicatedCount += 1;
+        return;
       }
       if (
         findMatchingSuppression(memDb, {
           compartmentId, scope, spaceId, conversationId: item.conversationId ?? null, botId: null,
-          provenance: "inferred", title, content, evidenceQuote, tags: draft.tags ?? item.tags ?? [],
+          provenance: "inferred", title: item.title ?? "", content: item.text, evidenceQuote: item.text.slice(0, 1000), tags: item.tags ?? [],
         }, strictCmpSet) !== null
       ) {
         skippedSuppressedCount += 1;
-        continue;
+        return;
       }
 
-      const created = deps.memoryStore.upsertEntry({
-        compartmentId, scope, spaceId, conversationId: item.conversationId ?? null,
-        layer: draft.layer === "L1" ? "L1" : "L2",
-        title, content,
-        validFromMs: draft.validFromMs ?? item.createdAtMs ?? now,
-        recordedAtMs: now,
-        provenance: "inferred",
-        worldScope: "real",
-        evidenceQuote, sourceRef,
-        confidence: Math.min(0.95, Math.max(0.1, draft.confidence ?? 0.72)),
-        pinned: false,
-        tags: draft.tags ?? item.tags ?? [],
-      });
-      createdMemoryIds.push(created.id);
+      const maxFactsPerItem = deps.maxFactsPerItem !== undefined ? Math.max(1, Math.floor(deps.maxFactsPerItem)) : Number.POSITIVE_INFINITY;
+      const maxCommitmentsPerItem = deps.maxCommitmentsPerItem !== undefined ? Math.max(0, Math.floor(deps.maxCommitmentsPerItem)) : Number.POSITIVE_INFINITY;
+      const maxConflictsPerItem = deps.maxConflictsPerItem !== undefined ? Math.max(0, Math.floor(deps.maxConflictsPerItem)) : Number.POSITIVE_INFINITY;
+      const maxConflictsPerFact = deps.maxConflictsPerFact !== undefined ? Math.max(0, Math.floor(deps.maxConflictsPerFact)) : Number.POSITIVE_INFINITY;
+      const maxConflictHeadScan = deps.maxConflictHeadScan !== undefined ? Math.max(0, Math.min(200, Math.floor(deps.maxConflictHeadScan))) : 200;
+      const conflictHeadMaxChars =
+        deps.conflictHeadMaxChars !== undefined ? Math.max(120, Math.min(16_000, Math.floor(deps.conflictHeadMaxChars))) : Number.POSITIVE_INFINITY;
 
-      for (const prev of existingHeads) {
-        const conflict = detectFactConflict(prev, created.title, created.content);
-        if (!conflict) continue;
-        const cid = insertConflictCandidateIfAbsent(memDb, {
-          compartmentId, spaceId, entryAId: prev.id, entryBId: created.id, topicKey: conflict.topicKey, reason: conflict.reason, nowMs: now,
-        });
-        if (cid) conflictCandidateIds.push(cid);
+      const extracted = deps.extractWithModel ? await deps.extractWithModel(item) : extractMemCellsDeterministic(item, maxFactsPerItem);
+      if (isCancelled()) { aborted = true; return; }
+
+      const sourceRef = `${item.sourceKind}:${item.sourceId}`;
+      const existingSourceFactKeys = loadExistingSourceRefFactKeys(memDb, compartmentId, spaceId, sourceRef);
+      const priorHeads = maxConflictHeadScan > 0 ? loadActiveCompartmentHeads(memDb, compartmentId, spaceId, maxConflictHeadScan) : [];
+      const preparedPriorHeads: PreparedConflictItem[] = [];
+      for (let hi = 0; hi < priorHeads.length; hi++) {
+        if (deps.yieldBetweenFacts && hi > 0 && hi % 4 === 0) {
+          await yieldImmediate();
+          if (isCancelled()) { aborted = true; return; }
+        }
+        const h = priorHeads[hi]!;
+        if (deps.skipSiblingConflicts && h.sourceRef === sourceRef) continue;
+        preparedPriorHeads.push(prepareConflictItem(h.id, h.title, h.content, conflictHeadMaxChars));
       }
-      existingHeads.unshift(created);
-    }
+      let itemConflictCount = 0;
 
-    const commitmentSpaceId =
-      spaceId && spaceId !== PERSONAL_KNOWLEDGE_SPACE_ID ? spaceId : (deps.fallbackCommitmentSpaceId ?? null);
-    if (deps.commitmentStore && commitmentSpaceId && extracted.commitments && extracted.commitments.length > 0) {
-      const seenKeys = new Set(
-        deps.commitmentStore.listCommitments({ spaceId: commitmentSpaceId, openOnly: true }).map((c) => `${c.direction}:${normalizeText(c.title)}`),
-      );
-      for (const draft of extracted.commitments) {
-        const cleanTitle = draft.title.trim().slice(0, 240);
-        if (cleanTitle.length < 3) continue;
-        if (deps.scanSecret && !deps.scanSecret(`${cleanTitle}\n${draft.description ?? ""}`).clean) {
+      const boundedFacts = Number.isFinite(maxFactsPerItem) ? extracted.facts.slice(0, maxFactsPerItem) : extracted.facts;
+      for (let fi = 0; fi < boundedFacts.length; fi++) {
+        const draft = boundedFacts[fi]!;
+        if (deps.yieldBetweenFacts && fi > 0) await yieldImmediate();
+        if (isCancelled()) { aborted = true; return; }
+
+        const title = draft.title.trim().slice(0, 200);
+        const content = draft.content.trim().slice(0, 16_000);
+        const evidenceQuote = draft.evidenceQuote.trim().slice(0, 1500);
+        if (!title || !content || !evidenceQuote) continue;
+        const factKey = `${normalizeText(title)}\0${normalizeText(content)}`;
+        if (existingSourceFactKeys.has(factKey)) continue;
+        if (deps.scanSecret && !deps.scanSecret(`${title}\n${content}\n${evidenceQuote}`).clean) {
           skippedSecretCount += 1;
           continue;
         }
-        const key = `${draft.direction}:${normalizeText(cleanTitle)}`;
-        if (seenKeys.has(key)) continue;
-        seenKeys.add(key);
+        if (
+          findMatchingSuppression(memDb, {
+            compartmentId, scope, spaceId, conversationId: item.conversationId ?? null, botId: null,
+            provenance: "inferred", title, content, evidenceQuote, tags: draft.tags ?? item.tags ?? [],
+          }, strictCmpSet) !== null
+        ) {
+          skippedSuppressedCount += 1;
+          continue;
+        }
 
-        const createdCmt = deps.commitmentStore.createCommitment({
-          spaceId: commitmentSpaceId, compartmentId,
-          direction: draft.direction,
-          posture: draft.direction === "owed_by_me" ? "drive" : "watch",
-          status: "proposed",
-          title: cleanTitle, counterparty: draft.counterparty, description: draft.description, dueAtMs: draft.dueAtMs, sourceRef, nowMs: now,
+        const created = deps.memoryStore.upsertEntry({
+          compartmentId, scope, spaceId, conversationId: item.conversationId ?? null,
+          layer: draft.layer === "L1" ? "L1" : "L2",
+          title, content,
+          validFromMs: draft.validFromMs ?? item.createdAtMs ?? now,
+          recordedAtMs: now,
+          provenance: "inferred",
+          worldScope: "real",
+          evidenceQuote, sourceRef,
+          confidence: Math.min(0.95, Math.max(0.1, draft.confidence ?? 0.72)),
+          pinned: false,
+          tags: draft.tags ?? item.tags ?? [],
         });
-        proposedCommitments.push({
-          id: createdCmt.id, title: createdCmt.title, direction: createdCmt.direction,
-          directionLabel: COMMITMENT_DIRECTION_LABELS[createdCmt.direction], status: "proposed", spaceId: createdCmt.spaceId,
-        });
+        existingSourceFactKeys.add(factKey);
+        createdMemoryIds.push(created.id);
+
+        const needCandPrepare =
+          (preparedPriorHeads.length > 0 && itemConflictCount < maxConflictsPerItem && maxConflictsPerFact > 0) || !deps.skipSiblingConflicts;
+        if (needCandPrepare) {
+          const preparedCand = prepareConflictItem(created.id, created.title, created.content, conflictHeadMaxChars);
+          if (preparedPriorHeads.length > 0 && itemConflictCount < maxConflictsPerItem && maxConflictsPerFact > 0) {
+            let factConflicts = 0;
+            for (const prev of preparedPriorHeads) {
+              if (itemConflictCount >= maxConflictsPerItem || factConflicts >= maxConflictsPerFact) break;
+              const conflict = detectPreparedFactConflict(prev, preparedCand);
+              if (!conflict) continue;
+              const cid = insertConflictCandidateIfAbsent(memDb, {
+                compartmentId, spaceId, entryAId: prev.id, entryBId: created.id, topicKey: conflict.topicKey, reason: conflict.reason, nowMs: now,
+              });
+              if (cid) {
+                conflictCandidateIds.push(cid);
+                itemConflictCount += 1;
+                factConflicts += 1;
+              }
+            }
+          }
+          if (!deps.skipSiblingConflicts) preparedPriorHeads.unshift(preparedCand);
+        }
       }
-    }
 
-    upsertWmStmt.run(item.sourceKind, item.sourceId, compartmentId, contentHash, now);
+      if (isCancelled()) { aborted = true; return; }
+      const commitmentSpaceId =
+        spaceId && spaceId !== PERSONAL_KNOWLEDGE_SPACE_ID ? spaceId : (deps.fallbackCommitmentSpaceId ?? null);
+      if (deps.commitmentStore && commitmentSpaceId && extracted.commitments && extracted.commitments.length > 0 && maxCommitmentsPerItem > 0) {
+        const seenKeys = new Set(
+          deps.commitmentStore.listCommitments({ spaceId: commitmentSpaceId, openOnly: true }).map((c) => `${c.direction}:${normalizeText(c.title)}`),
+        );
+        let itemCommitmentCount = 0;
+        for (const draft of extracted.commitments) {
+          if (itemCommitmentCount >= maxCommitmentsPerItem) break;
+          if (isCancelled()) { aborted = true; return; }
+          const cleanTitle = draft.title.trim().slice(0, 240);
+          if (cleanTitle.length < 3) continue;
+          if (deps.scanSecret && !deps.scanSecret(`${cleanTitle}\n${draft.description ?? ""}`).clean) {
+            skippedSecretCount += 1;
+            continue;
+          }
+          const key = `${draft.direction}:${normalizeText(cleanTitle)}`;
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+
+          const createdCmt = deps.commitmentStore.createCommitment({
+            spaceId: commitmentSpaceId, compartmentId,
+            direction: draft.direction,
+            posture: draft.direction === "owed_by_me" ? "drive" : "watch",
+            status: "proposed",
+            title: cleanTitle, counterparty: draft.counterparty, description: draft.description, dueAtMs: draft.dueAtMs, sourceRef, nowMs: now,
+          });
+          itemCommitmentCount += 1;
+          proposedCommitments.push({
+            id: createdCmt.id, title: createdCmt.title, direction: createdCmt.direction,
+            directionLabel: COMMITMENT_DIRECTION_LABELS[createdCmt.direction], status: "proposed", spaceId: createdCmt.spaceId,
+          });
+        }
+      }
+
+      if (isCancelled()) { aborted = true; return; }
+      upsertWmStmt.run(item.sourceKind, item.sourceId, compartmentId, contentHash, now);
+    });
   }
 
   return MemCellDistillResultSchema.parse({

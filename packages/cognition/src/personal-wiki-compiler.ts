@@ -264,7 +264,7 @@ function matchExistingWikiPage(mem: ProjectedMemoryEntry, pages: readonly NoteDo
 }
 
 function pickSeedClusterKey(mem: ProjectedMemoryEntry): { key: string; title: string; tags: string[] } {
-  const userTag = mem.tags.find((t) => !t.startsWith("src:") && !t.startsWith("daily:") && t !== "wiki");
+  const userTag = mem.tags.find((t) => !t.startsWith("src:") && !t.startsWith("daily:") && !t.startsWith("turn:") && t !== "wiki");
   if (userTag) return { key: normalizeText(userTag), title: userTag.trim(), tags: [userTag.trim()] };
   const toks = [...topicTokens(mem.title)];
   if (toks.length > 0) return { key: toks.slice(0, 2).sort().join("_"), title: mem.title.trim().slice(0, 120), tags: toks.slice(0, 3) };
