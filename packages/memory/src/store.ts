@@ -413,8 +413,10 @@ export class MemoryProjectionStore {
   queryAccessLog(opts?: {
     crossSpaceOnly?: boolean;
     actorId?: string;
+    clientId?: string;
     layer?: MemoryLayer;
     limit?: number;
+    order?: "asc" | "desc";
   }): MemoryAccessLogEntry[] {
     return queryAccessLogRows(this.db, opts);
   }

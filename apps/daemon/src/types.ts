@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { Models } from "@earendil-works/pi-ai";
 import type {
   CognitiveRuntime,
@@ -362,4 +363,24 @@ export function isReservedCompartmentId(compartmentId: string): boolean {
 /** Blocks `cmp_shared_*` strictly for newly created personal Spaces while preserving legacy pre-v0.5 personal Spaces (`R3-10`). */
 export function isReservedNewPersonalCompartmentId(compartmentId: string): boolean {
   return isReservedCompartmentId(compartmentId) || compartmentId.toLowerCase().startsWith("cmp_shared_");
+}
+
+const SAFE_COMPARTMENT_SEGMENT_RX = /^[A-Za-z0-9._:+-]{1,128}$/;
+
+/** Returns true iff `compartmentId` matches the safe 1..128 ASCII artifact path-segment contract (rejects `.`, `..`, non-ASCII, and path separators, `E4QA-H2`). */
+export function isSafeCompartmentPathSegment(compartmentId: string): boolean {
+  return SAFE_COMPARTMENT_SEGMENT_RX.test(compartmentId) && compartmentId !== "." && !compartmentId.includes("..");
+}
+
+/**
+ * Safely derives a pure-ASCII compartment ID for a personal Space (`E4QA-H2`).
+ * Preserves `cmp_space_global` and `cmp_${spaceId}` when valid ASCII `<= 128` chars without `..`;
+ * otherwise derives deterministic pure-ASCII `cmp_u_${sha256(spaceId).slice(0, 24)}`.
+ */
+export function derivePersonalSpaceCompartmentId(spaceId: string): string {
+  if (spaceId === "global") return "cmp_space_global";
+  const candidate = `cmp_${spaceId}`;
+  if (isSafeCompartmentPathSegment(candidate)) return candidate;
+  const digest = crypto.createHash("sha256").update(spaceId, "utf8").digest("hex").slice(0, 24);
+  return `cmp_u_${digest}`;
 }
