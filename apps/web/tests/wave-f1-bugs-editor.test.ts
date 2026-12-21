@@ -635,7 +635,7 @@ test("B7, B8, N1, N2: Honest cancelEffect on released=false, Authorized bootstra
     "stale cached Authorized effects must be evicted when bootstrap returns empty pending list",
   );
 
-  const traySrc = fs.readFileSync(path.join(srcRoot, "components/TuckedTray.tsx"), "utf8");
+  const traySrc = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/workspace/TuckedTrayView.tsx"), "utf8");
   assert.doesNotMatch(traySrc, /已获授权并进入执行流程，正在等待回执/);
   assert.match(traySrc, /等待系统派发执行/);
 

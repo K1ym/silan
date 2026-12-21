@@ -8,12 +8,7 @@ import { useMcpCatalogQuery } from "@/hooks/useV04DomainQueries";
 import { copyText } from "@/lib/copyText";
 import type { ConnectorAuthMode, ConnectorKind, McpCatalogEntry } from "@/lib/v04Contracts";
 import type { SpaceItem } from "@/types/domain";
-import { Button } from "@/ui/Button";
-import { Input } from "@/ui/Input";
-import { OverlayModal } from "@/ui/OverlayModal";
-import { QrCodeSvg } from "@/ui/QrCodeSvg";
-import { SelectField } from "@/ui/SelectField";
-import { cn } from "@/lib/cn";
+import { Badge, Button, Input, OverlayModal, QrCodeSvg, SegmentedControl, SelectField } from "@silan/ui/core";
 
 export type ConnectionAddView = "picker" | "mail" | "mcp" | "pair";
 
@@ -284,7 +279,7 @@ export function ConnectionAddModal({
                 : (catalogQuery.data ?? []).slice(0, 12).map((entry) => (
                   <div key={entry.name} className="flex items-center justify-between gap-2 py-2.5">
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-ui font-medium text-ink"><span className="truncate">{entry.title || entry.name}</span><span className="rounded-badge bg-inset px-1.5 py-0.5 text-micro text-ink-3">{entry.trustTier === "builtin_verified" ? "官方认证" : "第三方"}</span></div>
+                      <div className="flex items-center gap-1.5 text-ui font-medium text-ink"><span className="truncate">{entry.title || entry.name}</span><Badge tone="neutral">{entry.trustTier === "builtin_verified" ? "官方认证" : "第三方"}</Badge></div>
                       <div className="mt-0.5 line-clamp-1 text-micro text-ink-3">{entry.description}</div>
                     </div>
                     <Button variant="secondary" size="xs" disabled={busy} onClick={() => void handleInstallCatalogMcp(entry)}>接入</Button>
@@ -304,11 +299,13 @@ export function ConnectionAddModal({
 
         {view === "pair" && (
           <div className="flex flex-col gap-3.5">
-            <div className="mat-segmented inline-flex self-start rounded-row p-0.5">
-              {([["ime", "Silan 输入法"], ["node", "多机执行节点"]] as const).map(([m, lbl]) => (
-                <button key={m} type="button" onClick={() => { setPairMode(m); setQrValue(null); setPairTtlSec(0); }} className={cn("h-7 rounded-control px-3 text-meta transition-colors", pairMode === m ? "bg-surface font-medium text-ink shadow-pill" : "text-ink-3 hover:text-ink")}>{lbl}</button>
-              ))}
-            </div>
+            <SegmentedControl
+              options={["ime", "node"] as const}
+              value={pairMode}
+              onChange={(m) => { setPairMode(m); setQrValue(null); setPairTtlSec(0); }}
+              labels={{ ime: "Silan 输入法", node: "多机执行节点" }}
+              className="self-start"
+            />
             <div className="grid gap-2.5 sm:grid-cols-2">
               {pairMode === "ime" && <div><label className="mb-1 block text-micro text-ink-3">设备名称</label><Input uiSize="sm" tone="field" value={pairLabel} onChange={(e) => setPairLabel(e.target.value)} /></div>}
               <div className={pairMode === "node" ? "sm:col-span-2" : undefined}><label className="mb-1 block text-micro text-ink-3">授权空间</label><SelectField ariaLabel="授权空间" tone="field" className="w-full" value={spaceId} onValueChange={setSpaceId} options={activeSpaces.map((sp) => ({ value: sp.id, label: sp.name }))} /></div>

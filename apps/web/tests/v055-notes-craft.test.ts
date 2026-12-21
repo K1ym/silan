@@ -153,12 +153,13 @@ test("W1-A Slash Menu: expanded 11 items including table/H1/H2/H3/lists, @floati
   }
 
   const slashSrc = fs.readFileSync(path.join(srcRoot, "features/notes/NoteSlashMenu.tsx"), "utf8");
-  assert.match(slashSrc, /from\s+["']@floating-ui\/dom["']/, "NoteSlashMenu must use @floating-ui/dom");
-  assert.match(slashSrc, /computePosition\(/);
-  assert.match(slashSrc, /flip\(/);
-  assert.match(slashSrc, /shift\(/);
-  assert.match(slashSrc, /offset\(/);
-  assert.match(slashSrc, /autoUpdate\(/);
+  const slashViewSrc = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/workspace/NoteSlashMenuView.tsx"), "utf8");
+  assert.match(slashViewSrc, /from\s+["']@floating-ui\/dom["']/, "NoteSlashMenu must use @floating-ui/dom");
+  assert.match(slashViewSrc, /computePosition\(/);
+  assert.match(slashViewSrc, /flip\(/);
+  assert.match(slashViewSrc, /shift\(/);
+  assert.match(slashViewSrc, /offset\(/);
+  assert.match(slashViewSrc, /autoUpdate\(/);
   assert.match(slashSrc, /insertTable\(\{\s*rows:\s*3,\s*cols:\s*3,\s*withHeaderRow:\s*true\s*\}\)/);
   assert.match(slashSrc, /isComposingRef\.current\s*\|\|\s*event\.isComposing\s*\|\|\s*event\.keyCode\s*===\s*229/);
 });
@@ -186,9 +187,10 @@ test("W1-A Link & BubbleMenu & BlockMenu & Margin Popover architecture contracts
   assert.match(bubbleSrc, /addRowAfter|deleteRow|addColumnAfter|deleteColumn|deleteTable/);
 
   const blockMenuSrc = fs.readFileSync(path.join(srcRoot, "features/notes/NoteBlockMenu.tsx"), "utf8");
+  const blockMenuViewSrc = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/workspace/NoteBlockMenuView.tsx"), "utf8");
   assert.match(blockMenuSrc, /from\s+["']@tiptap\/extension-drag-handle-react["']/);
   assert.match(blockMenuSrc, /onNodeChange=/);
-  assert.match(blockMenuSrc, /from\s+["']@base-ui\/react\/popover["']/);
+  assert.match(blockMenuViewSrc, /from\s+["']@base-ui\/react\/popover["']/);
   assert.equal(canDeleteNoteBlock({ docChildCount: 1, editable: true }), false, "cannot delete the only block");
   assert.equal(canDeleteNoteBlock({ docChildCount: 3, editable: false }), false, "cannot delete protected block");
   assert.equal(canDeleteNoteBlock({ docChildCount: 3, editable: true }), true);
@@ -223,8 +225,12 @@ test("W1-A Word Count, Multi-Line Auto-Growing Title & 390px Table Scroll CSS", 
   assert.match(editorSrc, /liveWordCount/, "Meta bar must render live word count");
 
   const craftCss = fs.readFileSync(path.join(srcRoot, "styles/prose-editor-craft.css"), "utf8");
+  const uiComponentsCss = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/styles/components.css"), "utf8");
+  const uiWorkspaceCss = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/styles/workspace.css"), "utf8");
   assert.match(craftCss, /\.tableWrapper[\s\S]*max-width:\s*100%[\s\S]*overflow-x:\s*auto/, "Table wrapper must scroll horizontally for 390px viewports");
   assert.doesNotMatch(craftCss, /@import\s+["']tailwindcss|rgba\(|backdrop-blur|cubic-bezier\(/);
+  assert.doesNotMatch(uiComponentsCss, /@import\s+["']tailwindcss|rgba\(|backdrop-blur|cubic-bezier\(/);
+  assert.doesNotMatch(uiWorkspaceCss, /@import\s+["']tailwindcss|rgba\(|backdrop-blur|cubic-bezier\(/);
 });
 
 test("W1-A Margin Note blockId Anchoring Helper", () => {

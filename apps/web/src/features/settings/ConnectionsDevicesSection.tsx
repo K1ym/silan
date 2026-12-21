@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Badge, Button, OverlayModal, type SilanTone } from "@silan/ui/core";
+import { ConnectorCard, SettingsSection } from "@silan/ui/workspace";
 import { ArrowsClockwise, CaretDown, CaretRight, Plus } from "@/ui/icons";
 import {
   connectMcpConnector, deleteConnectorAccount, deleteExecutionNode, deleteMcpConnector,
@@ -18,9 +20,6 @@ import type {
   ConnectorAccount, ExecutionNode, McpConnectorConfig, McpToolDescriptor,
 } from "@/lib/v04Contracts";
 import type { PairedDeviceRecord, SpaceItem } from "@/types/domain";
-import { Button } from "@/ui/Button";
-import { OverlayModal } from "@/ui/OverlayModal";
-import { cn } from "@/lib/cn";
 
 type ConfirmTarget =
   | { kind: "connector"; item: ConnectorAccount }
@@ -29,11 +28,11 @@ type ConfirmTarget =
   | { kind: "ime"; item: PairedDeviceRecord }
   | null;
 
-function connectorStatusMeta(status: ConnectorAccount["status"]) {
-  if (status === "active") return { label: "已连接", dot: "bg-green" };
-  if (status === "reauth_required") return { label: "需重新授权", dot: "bg-amber" };
-  if (status === "paused") return { label: "已暂停", dot: "bg-line-strong" };
-  return { label: "已停用", dot: "bg-red" };
+function connectorStatusMeta(status: ConnectorAccount["status"]): { label: string; tone: SilanTone } {
+  if (status === "active") return { label: "已连接", tone: "green" };
+  if (status === "reauth_required") return { label: "需重新授权", tone: "amber" };
+  if (status === "paused") return { label: "已暂停", tone: "neutral" };
+  return { label: "已停用", tone: "red" };
 }
 
 function mcpPolicyLabel(policy: McpConnectorConfig["toolPolicy"]) {
@@ -42,15 +41,15 @@ function mcpPolicyLabel(policy: McpConnectorConfig["toolPolicy"]) {
   return "写入需确认";
 }
 
-function nodeStatusMeta(status: ExecutionNode["status"]) {
-  if (status === "active") return { label: "在线", dot: "bg-green" };
-  if (status === "revoked") return { label: "已吊销", dot: "bg-red" };
-  return { label: "离线", dot: "bg-line-strong" };
+function nodeStatusMeta(status: ExecutionNode["status"]): { label: string; tone: SilanTone } {
+  if (status === "active") return { label: "在线", tone: "green" };
+  if (status === "revoked") return { label: "已吊销", tone: "red" };
+  return { label: "离线", tone: "neutral" };
 }
 
 /**
  * Floating Settings Tab 3 (`连接与设备`):
- * Strictly lazy-fetched (`enabled: daemonReady`) only while this tab is mounted.
+ * Composes `@silan/ui` `SettingsSection`, `ConnectorCard`, `Badge`, `Button`, and `OverlayModal`.
  */
 export function ConnectionsDevicesSection({
   daemonReady,
@@ -190,168 +189,158 @@ export function ConnectionsDevicesSection({
 
   return (
     <div>
-      {/* 1. Connected Services (Email/Calendar + MCP) */}
-      <div className="flex items-center justify-between pt-2 pb-1.5 text-meta font-medium text-ink-4">
-        <span>已连接</span>
-        <Button variant="secondary" size="sm" disabled={!daemonReady} onClick={() => setAddModal({ open: true, view: "picker" })}>
-          <Plus size={12.5} />
-          <span>添加</span>
-        </Button>
-      </div>
+      <SettingsSection
+        title="已连接"
+        action={
+          <Button variant="secondary" size="sm" disabled={!daemonReady} onClick={() => setAddModal({ open: true, view: "picker" })}>
+            <Plus size={12.5} />
+            <span>添加</span>
+          </Button>
+        }
+      >
+        {connectorsQuery.isLoading && mcpQuery.isLoading ? (
+          <div className="py-3 text-meta text-ink-3">正在读取外部连接…</div>
+        ) : accounts.length === 0 && mcps.length === 0 ? (
+          <div className="py-3 text-meta text-ink-3">尚未连接邮箱、日历或 MCP 工具，点击右上角「添加」即可接入。</div>
+        ) : (
+          <>
+            {accounts.map((acc) => {
+              const st = connectorStatusMeta(acc.status);
+              const busy = busyId === acc.id;
+              return (
+                <ConnectorCard
+                  key={acc.id}
+                  title={acc.label}
+                  statusLabel={st.label}
+                  statusTone={st.tone}
+                  subtitle={`${acc.accountAddress} · ${acc.kind === "email_imap_smtp" ? "邮箱" : "日历"}`}
+                  actions={
+                    <>
+                      {acc.status === "reauth_required" ? (
+                        <Button variant="secondary" size="xs" disabled={busy || !daemonReady} onClick={() => void handleReauthAccount(acc)}>重新授权</Button>
+                      ) : (
+                        <Button variant="quiet" size="xs" disabled={busy || !daemonReady} onClick={() => void handleSyncAccount(acc)}>
+                          <ArrowsClockwise size={12} className={busy ? "animate-spin" : ""} />
+                          <span>同步</span>
+                        </Button>
+                      )}
+                      <Button variant="quiet" size="xs" disabled={busy || !daemonReady} onClick={() => setConfirmTarget({ kind: "connector", item: acc })} className="text-red">断开</Button>
+                    </>
+                  }
+                />
+              );
+            })}
 
-      {connectorsQuery.isLoading && mcpQuery.isLoading ? (
-        <div className="py-3 text-meta text-ink-3">正在读取外部连接…</div>
-      ) : accounts.length === 0 && mcps.length === 0 ? (
-        <div className="py-3 text-meta text-ink-3">尚未连接邮箱、日历或 MCP 工具，点击右上角「添加」即可接入。</div>
-      ) : (
-        <div className="divide-y divide-line-soft">
-          {accounts.map((acc) => {
-            const st = connectorStatusMeta(acc.status);
-            const busy = busyId === acc.id;
-            return (
-              <div key={acc.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 text-base text-ink">
-                    <span className="truncate">{acc.label}</span>
-                    <span className="inline-flex items-center gap-1.5 text-meta text-ink-3">
-                      <span aria-hidden className={cn("size-1.5 rounded-full", st.dot)} />
-                      <span>{st.label}</span>
-                    </span>
-                  </div>
-                  <div className="mt-0.5 truncate text-meta text-ink-3">
-                    {acc.accountAddress} · {acc.kind === "email_imap_smtp" ? "邮箱" : "日历"}
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {acc.status === "reauth_required" ? (
-                    <Button variant="secondary" size="xs" disabled={busy || !daemonReady} onClick={() => void handleReauthAccount(acc)}>重新授权</Button>
-                  ) : (
-                    <Button variant="quiet" size="xs" disabled={busy || !daemonReady} onClick={() => void handleSyncAccount(acc)}>
-                      <ArrowsClockwise size={12} className={busy ? "animate-spin" : ""} />
-                      <span>同步</span>
-                    </Button>
-                  )}
-                  <Button variant="quiet" size="xs" disabled={busy || !daemonReady} onClick={() => setConfirmTarget({ kind: "connector", item: acc })} className="text-red">断开</Button>
-                </div>
-              </div>
-            );
-          })}
+            {mcps.map((mcp) => {
+              const openTools = expandedMcpId === mcp.id;
+              const toolState = mcpToolsById[mcp.id];
+              const busy = busyId === mcp.id;
+              const isSessionConnected = connectedMcpIds.has(mcp.id);
+              const isActiveConfig = mcp.lifecycleState === "active";
+              return (
+                <ConnectorCard
+                  key={mcp.id}
+                  title={mcp.label}
+                  badge={<Badge tone="neutral">MCP · {mcpPolicyLabel(mcp.toolPolicy)}</Badge>}
+                  subtitle={mcp.transport === "streamable_http" ? (mcp.endpointUrl || "远程 MCP 端点") : ([mcp.command, ...mcp.args].filter(Boolean).join(" ") || "本地命令")}
+                  subtitleMono
+                  actions={
+                    <>
+                      <button type="button" aria-expanded={openTools} onClick={() => void handleToggleMcpTools(mcp)} className="inline-flex items-center gap-1 rounded-control px-2 py-1 text-meta text-ink-3 hover:bg-hover hover:text-ink">
+                        {openTools ? <CaretDown size={11.5} /> : <CaretRight size={11.5} />}
+                        <span>工具边界</span>
+                      </button>
+                      <Button variant="quiet" size="xs" disabled={busy || !daemonReady || !isActiveConfig} onClick={() => void handleMcpConnectToggle(mcp, !isSessionConnected)}>
+                        {!isActiveConfig ? "已停用" : isSessionConnected ? "断开" : "连接"}
+                      </Button>
+                      <Button variant="quiet" size="xs" disabled={busy || !daemonReady} onClick={() => setConfirmTarget({ kind: "mcp", item: mcp })} className="text-red">移除</Button>
+                    </>
+                  }
+                  details={
+                    openTools ? (
+                      toolState?.loading ? (
+                        <div className="py-1 text-ink-3">正在获取可用工具列表…</div>
+                      ) : toolState?.error ? (
+                        <div className="py-1 text-red">{toolState.error}</div>
+                      ) : (toolState?.tools ?? []).length === 0 ? (
+                        <div className="py-1 text-ink-3">当前未上报工具清单（可先点击「连接」刷新）。</div>
+                      ) : (
+                        <div className="divide-y divide-line-soft">
+                          {toolState.tools.map((t) => (
+                            <div key={t.name} className="py-1.5">
+                              <div className="font-mono text-ink">{t.name}</div>
+                              {t.description && <div className="text-micro text-ink-3">{t.description}</div>}
+                            </div>
+                          ))}
+                        </div>
+                      )
+                    ) : undefined
+                  }
+                />
+              );
+            })}
+          </>
+        )}
+      </SettingsSection>
 
-          {mcps.map((mcp) => {
-            const openTools = expandedMcpId === mcp.id;
-            const toolState = mcpToolsById[mcp.id];
-            const busy = busyId === mcp.id;
-            const isSessionConnected = connectedMcpIds.has(mcp.id);
-            const isActiveConfig = mcp.lifecycleState === "active";
-            return (
-              <div key={mcp.id} className="py-3">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2 text-base text-ink">
-                      <span className="truncate">{mcp.label}</span>
-                      <span className="rounded-badge bg-inset px-1.5 py-0.5 text-micro text-ink-3">MCP · {mcpPolicyLabel(mcp.toolPolicy)}</span>
-                    </div>
-                    <div className="mt-0.5 truncate font-mono text-meta text-ink-3">
-                      {mcp.transport === "streamable_http" ? (mcp.endpointUrl || "远程 MCP 端点") : ([mcp.command, ...mcp.args].filter(Boolean).join(" ") || "本地命令")}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button type="button" aria-expanded={openTools} onClick={() => void handleToggleMcpTools(mcp)} className="inline-flex items-center gap-1 rounded-control px-2 py-1 text-meta text-ink-3 hover:bg-hover hover:text-ink">
-                      {openTools ? <CaretDown size={11.5} /> : <CaretRight size={11.5} />}
-                      <span>工具边界</span>
-                    </button>
-                    <Button variant="quiet" size="xs" disabled={busy || !daemonReady || !isActiveConfig} onClick={() => void handleMcpConnectToggle(mcp, !isSessionConnected)}>
-                      {!isActiveConfig ? "已停用" : isSessionConnected ? "断开" : "连接"}
-                    </Button>
-                    <Button variant="quiet" size="xs" disabled={busy || !daemonReady} onClick={() => setConfirmTarget({ kind: "mcp", item: mcp })} className="text-red">移除</Button>
-                  </div>
-                </div>
-                {openTools && (
-                  <div className="mt-2.5 ml-2 border-l border-line-strong pl-3 text-meta">
-                    {toolState?.loading ? (
-                      <div className="py-1 text-ink-3">正在获取可用工具列表…</div>
-                    ) : toolState?.error ? (
-                      <div className="py-1 text-red">{toolState.error}</div>
-                    ) : (toolState?.tools ?? []).length === 0 ? (
-                      <div className="py-1 text-ink-3">当前未上报工具清单（可先点击「连接」刷新）。</div>
-                    ) : (
-                      <div className="divide-y divide-line-soft">
-                        {toolState.tools.map((t) => (
-                          <div key={t.name} className="py-1.5">
-                            <div className="font-mono text-ink">{t.name}</div>
-                            {t.description && <div className="text-micro text-ink-3">{t.description}</div>}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      <SettingsSection
+        title="设备"
+        dividerTop
+        action={
+          <button type="button" disabled={!daemonReady} onClick={() => setAddModal({ open: true, view: "pair" })} className="text-meta text-accent-ink hover:underline disabled:opacity-45">
+            配对新设备
+          </button>
+        }
+      >
+        {relay && (
+          <div className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-meta text-ink-3">
+            <span>协同网络状态</span>
+            <span className="tabular-nums">
+              直连节点 {relay.connectedDirectNodes.length} 台 · 备用加密中继 {relay.activeRelaySubscriptions.length} 条
+            </span>
+          </div>
+        )}
 
-      {/* 2. Devices (Execution Nodes + Relay Summary + Silan IME) */}
-      <div className="mt-3 flex items-center justify-between border-t border-line-soft pt-5 pb-1.5 text-meta font-medium text-ink-4">
-        <span>设备</span>
-        <button type="button" disabled={!daemonReady} onClick={() => setAddModal({ open: true, view: "pair" })} className="text-meta text-accent-ink hover:underline disabled:opacity-45">配对新设备</button>
-      </div>
-
-      {relay && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft py-2.5 text-meta text-ink-3">
-          <span>协同网络状态</span>
-          <span className="tabular-nums">
-            直连节点 {relay.connectedDirectNodes.length} 台 · 备用加密中继 {relay.activeRelaySubscriptions.length} 条
-          </span>
-        </div>
-      )}
-
-      <div className="divide-y divide-line-soft">
         {nodes.map((node) => {
           const st = nodeStatusMeta(node.status);
           const busy = busyId === node.id;
           return (
-            <div key={node.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 text-base text-ink">
-                  <span className="truncate">{node.name}</span>
-                  <span className="inline-flex items-center gap-1.5 text-meta text-ink-3">
-                    <span aria-hidden className={cn("size-1.5 rounded-full", st.dot)} />
-                    <span>{st.label}</span>
-                  </span>
-                </div>
-                <div className="mt-0.5 text-meta text-ink-3">
-                  {node.transportMode === "direct_private" ? "局域网直连执行节点" : "加密中继执行节点"} · 允许 {node.allowedSpaceIds.length} 个空间
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {node.status !== "revoked" && (
-                  <Button variant="quiet" size="xs" disabled={busy || !daemonReady} onClick={() => void handleRevokeNode(node)}>吊销</Button>
-                )}
-                <Button variant="quiet" size="xs" disabled={busy || !daemonReady} onClick={() => setConfirmTarget({ kind: "node", item: node })} className="text-red">删除</Button>
-              </div>
-            </div>
+            <ConnectorCard
+              key={node.id}
+              title={node.name}
+              statusLabel={st.label}
+              statusTone={st.tone}
+              subtitle={`${node.transportMode === "direct_private" ? "局域网直连执行节点" : "加密中继执行节点"} · 允许 ${node.allowedSpaceIds.length} 个空间`}
+              actions={
+                <>
+                  {node.status !== "revoked" && (
+                    <Button variant="quiet" size="xs" disabled={busy || !daemonReady} onClick={() => void handleRevokeNode(node)}>吊销</Button>
+                  )}
+                  <Button variant="quiet" size="xs" disabled={busy || !daemonReady} onClick={() => setConfirmTarget({ kind: "node", item: node })} className="text-red">删除</Button>
+                </>
+              }
+            />
           );
         })}
 
         {pairedDevices.map((dev) => (
-          <div key={dev.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 text-base text-ink">
-                <span className="truncate">{dev.name}</span>
-                <span className="rounded-badge bg-inset px-1.5 py-0.5 text-micro text-ink-3">Silan 输入法</span>
-              </div>
-              <div className="mt-0.5 text-meta text-ink-3">{dev.scope} · {dev.active}</div>
-            </div>
-            <Button variant="quiet" size="xs" disabled={busyId === dev.id || !daemonReady} onClick={() => setConfirmTarget({ kind: "ime", item: dev })} className="text-red">撤销配对</Button>
-          </div>
+          <ConnectorCard
+            key={dev.id}
+            title={dev.name}
+            badge={<Badge tone="neutral">Silan 输入法</Badge>}
+            subtitle={`${dev.scope} · ${dev.active}`}
+            actions={
+              <Button variant="quiet" size="xs" disabled={busyId === dev.id || !daemonReady} onClick={() => setConfirmTarget({ kind: "ime", item: dev })} className="text-red">
+                撤销配对
+              </Button>
+            }
+          />
         ))}
 
         {nodes.length === 0 && pairedDevices.length === 0 && !nodesQuery.isLoading && (
           <div className="py-3 text-meta text-ink-3">暂无已配对的外部设备或执行节点，点击右上角「配对新设备」生成二维码。</div>
         )}
-      </div>
+      </SettingsSection>
 
       <ConnectionAddModal open={addModal.open} initialView={addModal.view} daemonReady={daemonReady} spaces={spaces} activeSpaceId={activeSpaceId} onClose={() => setAddModal((cur) => ({ ...cur, open: false }))} onCreated={invalidateAll} onNotify={onNotify} />
 

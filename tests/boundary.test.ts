@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { builtinModules } from "node:module";
 import path from "node:path";
 import test from "node:test";
+
+const NODE_BUILTINS = new Set([
+  ...builtinModules,
+  ...builtinModules.map((m) => (m.startsWith("node:") ? m.slice(5) : `node:${m}`)),
+]);
+
+function isNodeBuiltin(spec: string): boolean {
+  if (spec.startsWith("node:")) return true;
+  const root = spec.split("/")[0] ?? spec;
+  return NODE_BUILTINS.has(spec) || NODE_BUILTINS.has(root);
+}
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 
@@ -25,10 +37,17 @@ function collectSourceFiles(): string[] {
 
 function extractModuleSpecifiers(src: string): string[] {
   const specs: string[] = [];
-  const staticRx = /(?:^|[;\n])\s*(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/gm;
-  for (const m of src.matchAll(staticRx)) {
+  // 1. Side-effect imports only (cannot swallow a following named import)
+  const sideEffectRx = /(?:^|[;\n])\s*import\s+["']([^"']+)["']/gm;
+  for (const m of src.matchAll(sideEffectRx)) {
     if (m[1]) specs.push(m[1]);
   }
+  // 2. Named / default / namespace / re-export `from` statements (statement-bounded)
+  const fromRx = /(?:^|[;\n])\s*(?:import|export)\s+(?:type\s+)?(?:[^"'`;\n]|(?:\n(?!\s*(?:import|export)\b)))*?\bfrom\s+["']([^"']+)["']/gm;
+  for (const m of src.matchAll(fromRx)) {
+    if (m[1]) specs.push(m[1]);
+  }
+  // 3. Dynamic import() / require()
   const dynamicRx = /\b(?:import|require)\s*\(\s*["']([^"']+)["']\s*\)/g;
   for (const m of src.matchAll(dynamicRx)) {
     if (m[1]) specs.push(m[1]);
@@ -46,11 +65,18 @@ const LAYER_RANK: Readonly<Record<string, number>> = {
   "packages/cognition": 6,
   "packages/ports": 7,
   "packages/sandbox": 7,
+  "packages/ui": 8,
   "apps/daemon": 8,
   "apps/cli": 9,
   "apps/web": 9,
+  "apps/ui-docs": 9,
   "apps/desktop": 9,
 };
+
+function resolveBareWorkspaceLayer(spec: string): string | null {
+  if (spec === "@silan/ui" || spec.startsWith("@silan/ui/")) return "packages/ui";
+  return null;
+}
 
 function detectLayer(absPath: string): string | null {
   const rel = path.relative(ROOT, absPath).split(path.sep).join("/");
@@ -135,29 +161,29 @@ test("BOUNDARY-2: Ring-0 (packages/kernel/src) contains ZERO business-domain voc
   }
   assert.deepStrictEqual(hits, [], `Ring-0 polluted with business/legacy vocabulary:\n${hits.join("\n")}`);
 
-  const rootPkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
-    dependencies?: Record<string, string>;
-    devDependencies?: Record<string, string>;
-  };
-  const allDeps = [
-    ...Object.keys(rootPkg.dependencies ?? {}),
-    ...Object.keys(rootPkg.devDependencies ?? {}),
+  const pkgManifests = [
+    path.join(ROOT, "package.json"),
+    path.join(ROOT, "packages", "ui", "package.json"),
+    path.join(ROOT, "apps", "web", "package.json"),
+    path.join(ROOT, "apps", "ui-docs", "package.json"),
   ];
-  for (const dep of allDeps) {
-    assert.equal(isForbiddenPackage(dep), false, `Forbidden/excluded dependency per TECH_STACK.md §3.2: ${dep}`);
-  }
-  const webPkgPath = path.join(ROOT, "apps", "web", "package.json");
-  if (fs.existsSync(webPkgPath)) {
-    const webPkg = JSON.parse(fs.readFileSync(webPkgPath, "utf8")) as {
+  for (const pkgPath of pkgManifests) {
+    if (!fs.existsSync(pkgPath)) continue;
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as {
       dependencies?: Record<string, string>;
       devDependencies?: Record<string, string>;
+      peerDependencies?: Record<string, string>;
+      optionalDependencies?: Record<string, string>;
     };
-    const webDeps = [
-      ...Object.keys(webPkg.dependencies ?? {}),
-      ...Object.keys(webPkg.devDependencies ?? {}),
+    const deps = [
+      ...Object.keys(pkg.dependencies ?? {}),
+      ...Object.keys(pkg.devDependencies ?? {}),
+      ...Object.keys(pkg.peerDependencies ?? {}),
+      ...Object.keys(pkg.optionalDependencies ?? {}),
     ];
-    for (const dep of webDeps) {
-      assert.equal(isForbiddenPackage(dep), false, `Forbidden/excluded web dependency per TECH_STACK.md §3.2: ${dep}`);
+    const relPkg = path.relative(ROOT, pkgPath);
+    for (const dep of deps) {
+      assert.equal(isForbiddenPackage(dep), false, `Forbidden/excluded dependency in ${relPkg} per TECH_STACK.md §3.2: ${dep}`);
     }
   }
 });
@@ -180,9 +206,9 @@ test("BOUNDARY-3: Strict one-way DAG (kernel -> vm -> contracts -> secrets -> me
         continue;
       }
 
-      if (spec.startsWith(".")) {
-        const resolved = path.resolve(path.dirname(f), spec);
-        const targetLayer = detectLayer(resolved);
+      const bareLayer = resolveBareWorkspaceLayer(spec);
+      if (spec.startsWith(".") || bareLayer) {
+        const targetLayer = bareLayer ?? detectLayer(path.resolve(path.dirname(f), spec));
         if (!targetLayer) {
           violations.push(
             `${relFile} (${sourceLayer}) used relative import resolving outside packages/apps: '${spec}'`,
@@ -204,6 +230,12 @@ test("BOUNDARY-3: Strict one-way DAG (kernel -> vm -> contracts -> secrets -> me
         }
         if (sourceLayer === "packages/contracts" && targetLayer !== "packages/contracts") {
           violations.push(`${relFile} (packages/contracts) must remain standalone (no internal ring import '${spec}')`);
+        }
+        if (sourceLayer === "packages/ui" && targetLayer !== "packages/ui") {
+          violations.push(`${relFile} (packages/ui) must remain pure standalone UI (no internal package/app import '${spec}')`);
+        }
+        if (sourceLayer === "apps/ui-docs" && targetLayer !== "apps/ui-docs" && targetLayer !== "packages/ui" && targetLayer !== "packages/contracts") {
+          violations.push(`${relFile} (apps/ui-docs) may only depend on packages/ui or packages/contracts, found '${spec}'`);
         }
         continue;
       }
@@ -227,9 +259,9 @@ test("BOUNDARY-3: Strict one-way DAG (kernel -> vm -> contracts -> secrets -> me
         }
       }
 
-      if (sourceLayer === "apps/web") {
-        if (spec.startsWith("node:")) {
-          violations.push(`${relFile} (apps/web) must remain a browser-pure Ring-2 client (found '${spec}')`);
+      if (sourceLayer === "apps/web" || sourceLayer === "packages/ui" || sourceLayer === "apps/ui-docs") {
+        if (isNodeBuiltin(spec)) {
+          violations.push(`${relFile} (${sourceLayer}) must remain browser-pure Ring-2 (found Node builtin '${spec}')`);
         }
       }
     }
@@ -269,4 +301,80 @@ test("BOUNDARY-4: Core contracts (packages/contracts/src) stay domain-neutral (n
     [],
     `Core contracts must stay domain-neutral (no hardcoded build-tool commands):\n${hits.join("\n")}`,
   );
+});
+
+const FORBIDDEN_UI_KIT_PACKAGES = [
+  "zustand",
+  "@tanstack/react-query",
+  "hono",
+  "ws",
+] as const;
+
+const FORBIDDEN_UI_KIT_PATH_FRAGMENTS = [
+  "silanClient",
+  "apps/web",
+  "@/api/",
+  "@/stores/",
+  "@/hooks/",
+] as const;
+
+function checkUiKitSpecifier(spec: string, fromFile: string): string | null {
+  const rel = path.relative(ROOT, fromFile);
+  if (isNodeBuiltin(spec)) {
+    return `${rel} imported Node builtin '${spec}'`;
+  }
+  if (
+    FORBIDDEN_UI_KIT_PACKAGES.some((bad) => spec === bad || spec.startsWith(`${bad}/`)) ||
+    FORBIDDEN_UI_KIT_PATH_FRAGMENTS.some((frag) => spec.includes(frag))
+  ) {
+    return `${rel} imported forbidden app/state/backend dependency '${spec}'`;
+  }
+  if (spec.startsWith(".")) {
+    const targetLayer = detectLayer(path.resolve(path.dirname(fromFile), spec));
+    if (targetLayer !== "packages/ui") {
+      return `${rel} escaped packages/ui boundary via '${spec}' (resolved layer: ${targetLayer ?? "outside"})`;
+    }
+  }
+  return null;
+}
+
+test("BOUNDARY-UI: packages/ui/src remains 100% pure Props-Only UI (0 apps/web, zustand, react-query, silanClient, Node builtins, or backend rings)", () => {
+  const uiDir = path.join(ROOT, "packages", "ui", "src");
+  const uiFiles = walkTsFiles(uiDir);
+  const violations: string[] = [];
+
+  for (const f of uiFiles) {
+    const src = fs.readFileSync(f, "utf8");
+    const specs = extractModuleSpecifiers(src);
+    for (const spec of specs) {
+      const err = checkUiKitSpecifier(spec, f);
+      if (err) violations.push(err);
+    }
+  }
+
+  // Negative extractor & anti-regression checks: verify forbidden imports fail closed
+  const probeFile = path.join(uiDir, "index.ts");
+  for (const badSpec of [
+    "zustand",
+    "zustand/react",
+    "@tanstack/react-query",
+    "node:fs",
+    "fs",
+    "@/api/silanClient",
+    "../../../apps/web/src/App.tsx",
+    "../../kernel/src/index.ts",
+    "../../contracts/src/index.ts",
+  ]) {
+    assert.ok(
+      checkUiKitSpecifier(badSpec, probeFile) !== null,
+      `BOUNDARY-UI must reject forbidden specifier '${badSpec}'`,
+    );
+  }
+  assert.equal(checkUiKitSpecifier("./primitives/Button.tsx", probeFile), null);
+  assert.equal(checkUiKitSpecifier("@phosphor-icons/react/dist/csr/ArrowsClockwise", probeFile), null);
+
+  const extracted = extractModuleSpecifiers(`import "@silan/ui/ai";\nimport { ok } from "./ok.ts";\nimport "fs";\nimport { b } from "./b.ts";`);
+  assert.ok(extracted.includes("@silan/ui/ai"), "extractModuleSpecifiers must capture side-effect @silan/ui/ai");
+  assert.ok(extracted.includes("fs"), "extractModuleSpecifiers must capture unprefixed Node builtin fs");
+  assert.deepStrictEqual(violations, [], `Pure @silan/ui boundary violations:\n${violations.join("\n")}`);
 });

@@ -63,14 +63,17 @@ function walkTsFiles(dir: string): string[] {
   });
 }
 
-test("W1-B-1: ZERO native <select> elements remain anywhere across apps/web/src/**", () => {
+test("W1-B-1: ZERO native <select> elements remain anywhere across apps/web/src/** and packages/ui/src/**", () => {
+  const uiSrcRoot = path.resolve(srcRoot, "../../../packages/ui/src");
   const hits: string[] = [];
-  for (const file of walkTsFiles(srcRoot)) {
-    const rel = path.relative(srcRoot, file).replace(/\\/g, "/");
-    const content = fs.readFileSync(file, "utf8");
-    const code = content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
-    if (/<select\b/.test(code)) {
-      hits.push(rel);
+  for (const [label, root] of [["apps/web/src", srcRoot], ["packages/ui/src", uiSrcRoot]] as const) {
+    for (const file of walkTsFiles(root)) {
+      const rel = `${label}/${path.relative(root, file).replace(/\\/g, "/")}`;
+      const content = fs.readFileSync(file, "utf8");
+      const code = content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+      if (/<select\b/.test(code)) {
+        hits.push(rel);
+      }
     }
   }
   assert.deepEqual(hits, [], `Native <select> found in: ${hits.join(", ")}`);
@@ -127,7 +130,7 @@ test("W1-B-3: All 5 canonical EmptyStateIllustration variants render with var(--
     assert.doesNotMatch(html, /--silan-accent-brand/, `${kind} must not reference undefined --silan-accent-brand`);
   }
 
-  const illSrc = fs.readFileSync(path.join(srcRoot, "ui/EmptyStateIllustration.tsx"), "utf8");
+  const illSrc = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/brand/EmptyStateIllustration.tsx"), "utf8");
   assert.doesNotMatch(illSrc, /\bstrokeWidth=\{/, "must write strokeWidth as string literal to satisfy ui-invariants");
 });
 
@@ -261,13 +264,15 @@ test("W1-B-5: S2HarnessPolicyPanel / s2AssetsApi full-policy deep-clone preserve
 
 test("W1-B-6: PromptBar wires PromptSteeringProps, keeps <Stop & aria-label=\"停止生成\", and retains draft when queued === false", () => {
   const promptSrc = fs.readFileSync(path.join(srcRoot, "components/PromptBar.tsx"), "utf8");
+  const uiPromptSrc = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/ai/PromptBarView.tsx"), "utf8");
   assert.match(promptSrc, /PromptSteeringProps/);
   assert.match(promptSrc, /onSteerRun/);
-  assert.match(promptSrc, /scrubSteerMessageFixpoint\(raw\)/);
-  assert.match(promptSrc, /aria-label="运行中插话"/);
-  assert.match(promptSrc, /插话/);
-  assert.match(promptSrc, /if \(res\?\.queued\)/, "must clear draft ONLY when queued === true");
-  assert.match(promptSrc, /aria-label="停止生成"/);
-  assert.match(promptSrc, /<Stop\b/);
+  assert.match(uiPromptSrc, /scrubMessageFixpoint\(raw\)/);
+  assert.match(uiPromptSrc, /aria-label="运行中插话"/);
+  assert.match(uiPromptSrc, /插话/);
+  assert.match(uiPromptSrc, /if \(res\?\.queued\)/, "must clear draft ONLY when queued === true");
+  assert.match(uiPromptSrc, /aria-label="停止生成"/);
+  assert.match(uiPromptSrc, /<Stop\b/);
   assert.doesNotMatch(promptSrc, /document\.addEventListener\("pointerdown"/);
+  assert.doesNotMatch(uiPromptSrc, /document\.addEventListener\("pointerdown"/);
 });

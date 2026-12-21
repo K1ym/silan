@@ -50,7 +50,9 @@ function walkMatchingFiles(dir: string, exts: ReadonlySet<string>, out: string[]
 
 test("BOUNDARY-5: Active UI, CLI, plans & v0.4 prototypes contain ZERO banned legacy brand terms (BRAND_GUIDELINES.md §5)", () => {
   const targets = [
+    ...walkMatchingFiles(path.join(ROOT, "packages", "ui", "src"), new Set([".ts", ".tsx", ".css"])),
     ...walkMatchingFiles(path.join(ROOT, "apps", "web", "src"), new Set([".ts", ".tsx", ".css"])),
+    ...walkMatchingFiles(path.join(ROOT, "apps", "ui-docs", "src"), new Set([".ts", ".tsx", ".css"])),
     ...walkMatchingFiles(path.join(ROOT, "apps", "cli", "src"), new Set([".ts"])),
     ...walkMatchingFiles(path.join(ROOT, "docs", "plans"), new Set([".md"])),
     ...walkMatchingFiles(path.join(ROOT, "docs", "design", "prototypes"), new Set([".html"])),

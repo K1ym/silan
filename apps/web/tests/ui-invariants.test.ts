@@ -56,6 +56,7 @@ test("Safe allowlist secret masking & token caret parsing", () => {
 test("Zero-Mock & Local-First Production Hygiene Gate across all apps/web/src and index.html", () => {
   const webRoot = path.resolve(import.meta.dirname, "..");
   const srcRoot = path.join(webRoot, "src");
+  const uiSrcRoot = path.resolve(webRoot, "../../packages/ui/src");
 
   // 1. No remote Google Fonts in index.html (true Local-First) & proper viewport-fit=cover
   const html = fs.readFileSync(path.join(webRoot, "index.html"), "utf8");
@@ -72,27 +73,32 @@ test("Zero-Mock & Local-First Production Hygiene Gate across all apps/web/src an
       return /\.(ts|tsx|css)$/.test(ent.name) ? [full] : [];
     });
 
-  for (const file of walk(srcRoot)) {
-    const content = fs.readFileSync(file, "utf8");
-    const withoutComments = content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
-    const rel = path.relative(srcRoot, file);
-    assert.doesNotMatch(withoutComments, /Fixtures/, `Mock fixture reference in ${rel}`);
-    assert.doesNotMatch(withoutComments, /PREVIEW|预览态|模拟配对|演练设备|FALLBACK_LOGS/, `Preview/mock theater in ${rel}`);
-    assert.doesNotMatch(withoutComments, /张总|陈总|渠道返点|梳理竞品交互切片|localhost:3001/, `Hardcoded demo entity in ${rel}`);
-    assert.doesNotMatch(withoutComments, /\b\d+(?:d|s|l)?vh\b/, `Disallowed vh unit in ${rel}`);
-    assert.doesNotMatch(withoutComments, /F-01\.09|F-08\.06|409 StaleRunBasis|VACUUM INTO/, `Internal jargon in ${rel}`);
+  for (const [label, root] of [["apps/web/src", srcRoot], ["packages/ui/src", uiSrcRoot]] as const) {
+    for (const file of walk(root)) {
+      const content = fs.readFileSync(file, "utf8");
+      const withoutComments = content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+      const rel = `${label}/${path.relative(root, file)}`;
+      assert.doesNotMatch(withoutComments, /Fixtures/, `Mock fixture reference in ${rel}`);
+      assert.doesNotMatch(withoutComments, /PREVIEW|预览态|模拟配对|演练设备|FALLBACK_LOGS/, `Preview/mock theater in ${rel}`);
+      assert.doesNotMatch(withoutComments, /张总|陈总|渠道返点|梳理竞品交互切片|localhost:3001/, `Hardcoded demo entity in ${rel}`);
+      assert.doesNotMatch(withoutComments, /\b\d+(?:d|s|l)?vh\b/, `Disallowed vh unit in ${rel}`);
+      assert.doesNotMatch(withoutComments, /F-01\.09|F-08\.06|409 StaleRunBasis|VACUUM INTO/, `Internal jargon in ${rel}`);
+    }
   }
 });
 
-test("Design System Single-Source Material, Icon, Radius, Type & Overlay Gate across apps/web/src", () => {
+test("Design System Single-Source Material, Icon, Radius, Type & Overlay Gate across apps/web/src and packages/ui/src", () => {
   const webRoot = path.resolve(import.meta.dirname, "..");
   const srcRoot = path.join(webRoot, "src");
+  const uiSrcRoot = path.resolve(webRoot, "../../packages/ui/src");
   const pkgJson = JSON.parse(fs.readFileSync(path.join(webRoot, "package.json"), "utf8"));
   assert.equal(pkgJson.dependencies?.["lucide-react"], undefined, "lucide-react must stay uninstalled");
   assert.ok(pkgJson.dependencies?.["@phosphor-icons/react"], "@phosphor-icons/react must be installed");
 
   const foundationCss = fs.readFileSync(path.join(srcRoot, "styles/foundation.css"), "utf8");
-  const uiIconsCss = fs.readFileSync(path.join(srcRoot, "styles/silan-ui-icons.css"), "utf8");
+  const tokensCss = fs.readFileSync(path.join(uiSrcRoot, "styles/tokens.css"), "utf8");
+  const baseCss = fs.readFileSync(path.join(uiSrcRoot, "styles/base.css"), "utf8");
+  const uiIconsCss = fs.readFileSync(path.join(uiSrcRoot, "styles/silan-ui-icons.css"), "utf8");
   for (const ent of fs.readdirSync(path.join(srcRoot, "styles"), { withFileTypes: true })) {
     if (!ent.isFile() || !ent.name.endsWith(".css") || ent.name === "foundation.css") continue;
     const css = fs.readFileSync(path.join(srcRoot, "styles", ent.name), "utf8");
@@ -102,7 +108,7 @@ test("Design System Single-Source Material, Icon, Radius, Type & Overlay Gate ac
       `Secondary stylesheet styles/${ent.name} must NOT re-import tailwindcss (foundation.css is the single Tailwind entry point; secondary @import breaks responsive layers)`,
     );
   }
-  assert.match(foundationCss, /font-weight:\s*100 900;/, "Outfit variable font must stay unlocked 100..900");
+  assert.match(tokensCss, /font-weight:\s*100 900;/, "Outfit variable font must stay unlocked 100..900");
   for (const dial of [
     "--radius-scale:",
     "--border-hairline:",
@@ -113,14 +119,16 @@ test("Design System Single-Source Material, Icon, Radius, Type & Overlay Gate ac
     "--weight-heading:",
     "--weight-display:",
     "--icon-stroke:",
-    ".theme-switching",
   ]) {
-    assert.ok(foundationCss.includes(dial), `foundation.css must expose master dial ${dial}`);
+    assert.ok(tokensCss.includes(dial), `tokens.css must expose master dial ${dial}`);
   }
-  assert.doesNotMatch(foundationCss, /rgba\(47,\s*95,\s*168|rgba\(149,\s*185,\s*241|#dcdce4/i, "foundation.css must derive cobalt/border colors via CSS tokens");
+  assert.ok(baseCss.includes(".theme-switching"), "base.css must expose .theme-switching");
+  for (const [name, css] of [["tokens.css", tokensCss], ["base.css", baseCss], ["foundation.css", foundationCss]] as const) {
+    assert.doesNotMatch(css, /rgba\(47,\s*95,\s*168|rgba\(149,\s*185,\s*241|#dcdce4/i, `${name} must derive cobalt/border colors via CSS tokens`);
+  }
   assert.doesNotMatch(uiIconsCss, /#76b4fa/i, "silan-ui-icons.css must derive active color from --icon-active-color / --accent");
 
-  const materialsCss = fs.readFileSync(path.join(srcRoot, "styles/materials.css"), "utf8");
+  const materialsCss = fs.readFileSync(path.join(uiSrcRoot, "styles/materials.css"), "utf8");
   for (const cls of [
     ".mat-sheet",
     ".mat-sheet-header",
@@ -144,58 +152,72 @@ test("Design System Single-Source Material, Icon, Radius, Type & Overlay Gate ac
       return /\.(ts|tsx)$/.test(ent.name) ? [full] : [];
     });
 
-  const allowRgba = new Set(["ui/SilanLogo.tsx", "ui/AgentTotem.tsx"]);
-  const allowStrokeWidth = new Set(["ui/SilanUiIcon.tsx", "ui/SilanLogo.tsx", "ui/AgentTotem.tsx"]);
-  const allowFixedEdge = new Set(["ui/OverlayModal.tsx", "ui/OverlaySheet.tsx"]);
+  const allowRgba = new Set(["packages/ui/src/brand/SilanLogo.tsx", "packages/ui/src/brand/AgentTotem.tsx"]);
+  const allowStrokeWidth = new Set([
+    "packages/ui/src/brand/SilanUiIcon.tsx",
+    "packages/ui/src/brand/SilanLogo.tsx",
+    "packages/ui/src/brand/AgentTotem.tsx",
+  ]);
+  const allowFixedEdge = new Set([
+    "packages/ui/src/primitives/OverlayModal.tsx",
+    "packages/ui/src/primitives/OverlaySheet.tsx",
+  ]);
 
-  for (const file of walkTs(srcRoot)) {
-    const rel = path.relative(srcRoot, file).replace(/\\/g, "/");
-    const content = fs.readFileSync(file, "utf8");
-    const code = content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  const scanPairs: ReadonlyArray<[string, string]> = [
+    ["apps/web/src", srcRoot],
+    ["packages/ui/src", uiSrcRoot],
+  ];
 
-    assert.doesNotMatch(code, /lucide-react/, `Disallowed lucide-react import in ${rel}`);
-    assert.doesNotMatch(
-      code,
-      /from\s+["']@phosphor-icons\/react["']/,
-      `Direct barrel import from @phosphor-icons/react in ${rel}; import curated CSR icons via @/ui/icons`,
-    );
-    assert.doesNotMatch(code, /\bbackdrop-blur\b/, `Hand-rolled backdrop-blur in ${rel}; use materials.css`);
-    assert.doesNotMatch(
-      code,
-      /\b(?:text|bg|border|ring|fill|stroke)-(?:white|black)\b/,
-      `Hardcoded white/black utility in ${rel}; use semantic surface/on-danger tokens`,
-    );
-    assert.doesNotMatch(
-      code,
-      /\b(?:bg|text|border|ring|outline|fill|stroke)-[a-z0-9-]+\/\d+\b/,
-      `Hardcoded color opacity modifier (/NN) in ${rel}; define semantic token in foundation.css`,
-    );
-    assert.doesNotMatch(code, /\bdark:[a-z]/, `Hardcoded dark: variant in ${rel}; resolve theme policy in foundation.css`);
-    assert.doesNotMatch(code, /\bshadow-\[/, `Arbitrary shadow-[...] in ${rel}; define named token in foundation.css`);
-    assert.doesNotMatch(code, /\brounded(?:-[trblxy]{1,2})?-\[\d/, `Arbitrary rounded-[...px] in ${rel}; use semantic radius tokens`);
-    assert.doesNotMatch(code, /\brounded-(?:xs|sm|md|lg|xl|2xl|3xl)\b/, `Default unscaled Tailwind radius in ${rel}; use semantic radius scale`);
-    assert.doesNotMatch(code, /\btext-\[\d/, `Arbitrary text-[...px] in ${rel}; use semantic type scale`);
-    assert.doesNotMatch(code, /font-\[var\(|leading-\[|tracking-\[/, `Arbitrary typography class in ${rel}; use semantic font-display/leading/tracking tokens`);
-    assert.doesNotMatch(code, /cubic-bezier\(|\bduration-\d+\b|ease-\[var\(/, `Hardcoded motion curve or ms duration in ${rel}; use CSS motion tokens`);
-    assert.doesNotMatch(code, /animation:\s*["'`]/, `Inline style animation in ${rel}; use .anim-* utility`);
-    assert.doesNotMatch(
-      code,
-      /font-mono[^"\n]*font-medium|font-medium[^"\n]*font-mono/,
-      `Conflicting font-mono + font-medium in ${rel}; IBM Plex Mono stays weight 400`,
-    );
-    assert.doesNotMatch(
-      code,
-      /(?<![-\w])(?:glass-chrome|glass-rail|glass-composer-rim|workbench-shell|workbench-segmented)(?![-\w])/,
-      `Legacy pre-unification material class in ${rel}; use .mat-*`,
-    );
-    if (!allowRgba.has(rel)) {
-      assert.doesNotMatch(code, /rgba\(/, `Raw rgba(...) in ${rel}; define token in foundation.css`);
-    }
-    if (!allowStrokeWidth.has(rel)) {
-      assert.doesNotMatch(code, /\bstrokeWidth=\{/, `Manual strokeWidth in ${rel}; use @/ui/icons weight or CSS --icon-stroke`);
-    }
-    if (!allowFixedEdge.has(rel)) {
-      assert.doesNotMatch(code, /\bfixed\s+inset-(?:0|x-0|y-0)\b/, `Duplicated overlay portal/drawer in ${rel}; use OverlayModal or OverlaySheet`);
+  for (const [prefix, root] of scanPairs) {
+    for (const file of walkTs(root)) {
+      const rel = `${prefix}/${path.relative(root, file).replace(/\\/g, "/")}`;
+      const content = fs.readFileSync(file, "utf8");
+      const code = content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+
+      assert.doesNotMatch(code, /lucide-react/, `Disallowed lucide-react import in ${rel}`);
+      assert.doesNotMatch(
+        code,
+        /from\s+["']@phosphor-icons\/react["']/,
+        `Direct barrel import from @phosphor-icons/react in ${rel}; import curated CSR icons via @silan/ui/icons`,
+      );
+      assert.doesNotMatch(code, /\bbackdrop-blur\b/, `Hand-rolled backdrop-blur in ${rel}; use materials.css`);
+      assert.doesNotMatch(
+        code,
+        /\b(?:text|bg|border|ring|fill|stroke)-(?:white|black)\b/,
+        `Hardcoded white/black utility in ${rel}; use semantic surface/on-danger tokens`,
+      );
+      assert.doesNotMatch(
+        code,
+        /\b(?:bg|text|border|ring|outline|fill|stroke)-[a-z0-9-]+\/\d+\b/,
+        `Hardcoded color opacity modifier (/NN) in ${rel}; define semantic token in tokens.css`,
+      );
+      assert.doesNotMatch(code, /\bdark:[a-z]/, `Hardcoded dark: variant in ${rel}; resolve theme policy in tokens.css`);
+      assert.doesNotMatch(code, /\bshadow-\[/, `Arbitrary shadow-[...] in ${rel}; define named token in tokens.css`);
+      assert.doesNotMatch(code, /\brounded(?:-[trblxy]{1,2})?-\[\d/, `Arbitrary rounded-[...px] in ${rel}; use semantic radius tokens`);
+      assert.doesNotMatch(code, /\brounded-(?:xs|sm|md|lg|xl|2xl|3xl)\b/, `Default unscaled Tailwind radius in ${rel}; use semantic radius scale`);
+      assert.doesNotMatch(code, /\btext-\[\d/, `Arbitrary text-[...px] in ${rel}; use semantic type scale`);
+      assert.doesNotMatch(code, /font-\[var\(|leading-\[|tracking-\[/, `Arbitrary typography class in ${rel}; use semantic font-display/leading/tracking tokens`);
+      assert.doesNotMatch(code, /cubic-bezier\(|\bduration-\d+\b|ease-\[var\(/, `Hardcoded motion curve or ms duration in ${rel}; use CSS motion tokens`);
+      assert.doesNotMatch(code, /animation:\s*["'`]/, `Inline style animation in ${rel}; use .anim-* utility`);
+      assert.doesNotMatch(
+        code,
+        /font-mono[^"\n]*font-medium|font-medium[^"\n]*font-mono/,
+        `Conflicting font-mono + font-medium in ${rel}; IBM Plex Mono stays weight 400`,
+      );
+      assert.doesNotMatch(
+        code,
+        /(?<![-\w])(?:glass-chrome|glass-rail|glass-composer-rim|workbench-shell|workbench-segmented)(?![-\w])/,
+        `Legacy pre-unification material class in ${rel}; use .mat-*`,
+      );
+      if (!allowRgba.has(rel)) {
+        assert.doesNotMatch(code, /rgba\(/, `Raw rgba(...) in ${rel}; define token in tokens.css`);
+      }
+      if (!allowStrokeWidth.has(rel)) {
+        assert.doesNotMatch(code, /\bstrokeWidth=\{/, `Manual strokeWidth in ${rel}; use @silan/ui/icons weight or CSS --icon-stroke`);
+      }
+      if (!allowFixedEdge.has(rel)) {
+        assert.doesNotMatch(code, /\bfixed\s+inset-(?:0|x-0|y-0)\b/, `Duplicated overlay portal/drawer in ${rel}; use OverlayModal or OverlaySheet`);
+      }
     }
   }
 });

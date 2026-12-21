@@ -1,3 +1,6 @@
+import { Hotkey } from "@silan/ui/core";
+import { SettingsRow } from "@silan/ui/workspace";
+
 const IS_MAC =
   typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform ?? "");
 
@@ -19,26 +22,18 @@ const SHORTCUT_ROWS: { label: string; keys: string[] }[] = [
 ];
 
 /**
- * Floating Settings Tab 5 (`快捷键`):
- * Clean 2-column hairline keycap reference table.
+ * Floating Settings Tab 6 (`快捷键`):
+ * Composes `@silan/ui` `SettingsRow` + `Hotkey` keycaps cleanly.
  */
 export function ShortcutsSection() {
   return (
     <div className="divide-y divide-line-soft">
       {SHORTCUT_ROWS.map((row) => (
-        <div key={row.label} className="flex items-center justify-between gap-4 py-3.5">
-          <span className="text-base text-ink">{row.label}</span>
-          <div className="inline-flex shrink-0 items-center gap-1">
-            {row.keys.map((k, idx) => (
-              <kbd
-                key={`${row.label}-${idx}`}
-                className="inline-flex h-6 min-w-6 items-center justify-center rounded-control border border-line-strong bg-canvas px-1.5 font-mono text-micro text-ink-2"
-              >
-                {k}
-              </kbd>
-            ))}
-          </div>
-        </div>
+        <SettingsRow
+          key={row.label}
+          title={row.label}
+          control={<Hotkey keys={row.keys} />}
+        />
       ))}
     </div>
   );

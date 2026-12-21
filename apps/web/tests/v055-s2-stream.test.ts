@@ -278,7 +278,7 @@ test("W1-D-5: S2LiveStepList, StreamingTurnRow, S2ExecutionTimeline & S2BatchCon
 });
 
 test("W1-D-6: TurnChrome uses @base-ui/react/menu with zero hand-rolled pointerdown listener", () => {
-  const chromeSrc = fs.readFileSync(path.join(srcRoot, "components/stream/TurnChrome.tsx"), "utf8");
+  const chromeSrc = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/ai/TurnChromeView.tsx"), "utf8");
   assert.match(chromeSrc, /from\s+["']@base-ui\/react\/menu["']/);
   assert.match(chromeSrc, /Menu\.Root/);
   assert.match(chromeSrc, /Menu\.Trigger/);

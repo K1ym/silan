@@ -1,12 +1,7 @@
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import type { MutableRefObject } from "react";
 import { Extension, type Editor, type Range } from "@tiptap/core";
 import { Suggestion, type SuggestionProps } from "@tiptap/suggestion";
-import { autoUpdate, computePosition, flip, offset, shift, type VirtualElement } from "@floating-ui/dom";
-import {
-  CodeBlock, ListBullets, ListChecks, ListNumbers, Minus,
-  Paragraph, Quotes, Table, TextHOne, TextHThree, TextHTwo,
-} from "@/ui/icons";
-import { cn } from "@/lib/cn";
+import { NoteSlashMenuView } from "@silan/ui/workspace";
 
 export type SlashItem = {
   id: string;
@@ -187,20 +182,7 @@ export function createSlashCommandExtension(
   });
 }
 
-function SlashItemIcon({ id }: { id: string }) {
-  if (id === "heading1") return <TextHOne size={14} />;
-  if (id === "heading") return <TextHTwo size={14} />;
-  if (id === "heading3") return <TextHThree size={14} />;
-  if (id === "bulletList") return <ListBullets size={14} />;
-  if (id === "orderedList") return <ListNumbers size={14} />;
-  if (id === "task") return <ListChecks size={14} />;
-  if (id === "table") return <Table size={14} />;
-  if (id === "quote") return <Quotes size={14} />;
-  if (id === "code") return <CodeBlock size={14} />;
-  if (id === "divider") return <Minus size={14} />;
-  return <Paragraph size={14} />;
-}
-
+/** Thin wrapper rendering `@silan/ui/workspace` `NoteSlashMenuView`. */
 export function NoteSlashMenuPopover({
   state,
   onSelect,
@@ -208,82 +190,18 @@ export function NoteSlashMenuPopover({
   state: SlashMenuState | null;
   onSelect: (item: SlashItem) => void;
 }) {
-  const floatingRef = useRef<HTMLDivElement>(null);
-  const [coords, setCoords] = useState<{ x: number; y: number } | null>(null);
-
-  useEffect(() => {
-    const el = floatingRef.current;
-    if (!state || !state.open || !state.rect || !el) {
-      setCoords(null);
-      return;
-    }
-    let cancelled = false;
-    const anchorRect = state.rect;
-    const getLiveRect = state.getClientRect;
-    const virtualRef: VirtualElement = {
-      getBoundingClientRect: () => getLiveRect?.() ?? anchorRect,
-    };
-    const update = () => {
-      void computePosition(virtualRef, el, {
-        strategy: "fixed",
-        placement: "bottom-start",
-        middleware: [offset(6), flip({ padding: 8 }), shift({ padding: 8 })],
-      }).then(({ x, y }) => {
-        if (!cancelled) setCoords({ x: Math.round(x), y: Math.round(y) });
-      });
-    };
-    update();
-    const stop = autoUpdate(virtualRef, el, update);
-    return () => {
-      cancelled = true;
-      stop();
-    };
-  }, [state?.open, state?.rect, state?.getClientRect, state?.items.length]);
-
-  useEffect(() => {
-    if (!state?.open || !floatingRef.current) return;
-    const selected = floatingRef.current.querySelector<HTMLElement>('[aria-selected="true"]');
-    selected?.scrollIntoView({ block: "nearest" });
-  }, [state?.open, state?.selectedIndex]);
-
   if (!state || !state.open || state.items.length === 0) return null;
-
-  const fallbackLeft = state.rect ? Math.max(8, state.rect.left) : 48;
-  const fallbackTop = state.rect ? state.rect.bottom + 6 : 120;
-
   return (
-    <div
-      ref={floatingRef}
-      role="listbox"
-      aria-label="插入内容块"
-      style={{
-        left: `${coords ? coords.x : fallbackLeft}px`,
-        top: `${coords ? coords.y : fallbackTop}px`,
+    <NoteSlashMenuView
+      open={state.open}
+      items={state.items}
+      selectedIndex={state.selectedIndex}
+      rect={state.rect}
+      getClientRect={state.getClientRect}
+      onSelect={(picked) => {
+        const matched = state.items.find((it) => it.id === picked.id);
+        if (matched) onSelect(matched);
       }}
-      className="mat-glass-chrome anim-pop-in fixed z-40 max-h-72 w-60 overflow-y-auto rounded-popover p-1.5"
-    >
-      <div className="px-2 py-1 text-micro font-medium text-ink-4">输入 / 插入区块</div>
-      {state.items.map((item, idx) => (
-        <button
-          key={item.id}
-          type="button"
-          role="option"
-          aria-selected={idx === state.selectedIndex}
-          onMouseDown={(e) => { e.preventDefault(); onSelect(item); }}
-          className={cn(
-            "flex w-full items-center gap-2.5 rounded-row px-2 py-1.5 text-left transition-colors",
-            idx === state.selectedIndex ? "bg-hover-2 text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
-          )}
-        >
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-control bg-canvas text-ink-3">
-            <SlashItemIcon id={item.id} />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-ui font-medium">{item.label}</span>
-            <span className="block truncate text-micro text-ink-4">{item.desc}</span>
-          </span>
-        </button>
-      ))}
-    </div>
+    />
   );
 }

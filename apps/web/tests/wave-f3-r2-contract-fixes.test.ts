@@ -120,8 +120,8 @@ test("Wave F3 R2 (QA-B1, RT-B1, RT-B3..B7, QA-NB1): source-level contract invari
   assert.doesNotMatch(verify, /alert\.sourceWorkstreamId\s*\?\?\s*alert\.mountId/, "RT-NB5b: never fall back to alert.mountId for ack");
   assert.match(verify, /space\?\.capabilities\?\.verificationRecipes/, "RT-B3: list space-installed recipes");
 
-  const chromeCss = fs.readFileSync(path.join(srcRoot, "styles/phase2-chrome.css"), "utf8");
-  assert.match(chromeCss, /\.silan-toast-item\s*\{[\s\S]*pointer-events:\s*none;/, "QA-NB1: passive toasts must not block clicks");
+  const uiComponentsCss = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/styles/components.css"), "utf8");
+  assert.match(uiComponentsCss, /\.silan-toast-item\s*\{[\s\S]*pointer-events:\s*none;/, "QA-NB1: passive toasts must not block clicks");
 });
 
 test("Wave F3 R3 (QA-R2-B1, QA-R2-NB1, R2-NB1..R2-NB4): homogeneous override opt-in & residual R2 polish invariants", () => {
@@ -141,7 +141,7 @@ test("Wave F3 R3 (QA-R2-B1, QA-R2-NB1, R2-NB1..R2-NB4): homogeneous override opt
   const browser = fs.readFileSync(path.join(srcRoot, "components/workbench/ManagedBrowserPanel.tsx"), "utf8");
   assert.match(browser, /PreDispatchStateDrifted/, "R2-NB2: clear stagedEffectId on 409 state drift");
 
-  const plans = fs.readFileSync(path.join(srcRoot, "components/workbench/PlanStepsPanel.tsx"), "utf8");
+  const plans = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/workspace/PlanStepsView.tsx"), "utf8");
   assert.match(plans, /runCanDispatch/, "R2-NB3: gate step dispatch on runnable run status");
   assert.match(plans, /ps === "superseded" \|\| ps === "skipped"/, "R2-NB3: allow superseded/skipped incoming edges");
 

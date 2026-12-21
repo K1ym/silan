@@ -1,15 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Command } from "cmdk";
-import { GearSix, MagnifyingGlass, Moon, NotePencil, Sun, X } from "@/ui/icons";
+import { CommandPaletteView, type CommandPaletteGroup } from "@silan/ui/workspace";
+import { GearSix, Moon, NotePencil, Sun } from "@/ui/icons";
 import { silanClient } from "@/api/silanClient";
 import type { DaemonSearchHit } from "@/api/silanTypes";
 import type { CommandJumpTarget } from "@/hooks/useSilanSession";
 import { matchesPaletteQuery } from "@/hooks/daemonSlices";
 import { botRecordToPersona } from "@/hooks/storeDefaults";
-import { EmptyStateIllustration } from "@/ui/EmptyStateIllustration";
-import { OverlayModal } from "@/ui/OverlayModal";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
-import { Tooltip } from "@/ui/Tooltip";
 import { AgentTotem } from "@/ui/AgentTotem";
 import { SilanLogo } from "@/ui/SilanLogo";
 import type {
@@ -180,58 +177,31 @@ function CommandPaletteDialog(p: CommandPaletteProps) {
   const renderedIds = useMemo(() => grouped.flatMap(([, items]) => items.map((item) => item.id)), [grouped]);
   const activeValue = renderedIds.includes(selectedId) ? selectedId : (renderedIds[0] ?? "");
 
+  const groups = useMemo<CommandPaletteGroup[]>(
+    () =>
+      grouped.map(([groupName, items]) => ({
+        id: groupName,
+        heading: groupName,
+        items: items.map((item) => ({
+          id: item.id,
+          label: item.label,
+          subtitle: item.hint,
+          icon: item.icon,
+          onSelect: item.run,
+        })),
+      })),
+    [grouped],
+  );
+
   return (
-    <OverlayModal open={p.open} label="全局命令与搜索" align="top" maxWidthClass="max-w-[560px]" onClose={p.onClose}>
-      <Command
-        label="全局命令与搜索"
-        shouldFilter={false}
-        value={activeValue}
-        onValueChange={setSelectedId}
-        className="silan-cmdk flex flex-col bg-surface"
-      >
-        <div className="flex h-12 items-center gap-2.5 border-b border-line-soft px-4">
-          <MagnifyingGlass size={15.5} className="shrink-0 text-ink-3" />
-          <Command.Input
-            autoFocus
-            value={query}
-            onValueChange={setQuery}
-            placeholder="搜索空间、动态笔记正文、记忆、裁决、承诺或协作者…"
-            aria-label="搜索命令或实体"
-            className="palette-input min-w-0 flex-1 bg-transparent text-base text-ink placeholder:text-ink-3"
-          />
-          {query && (
-            <Tooltip content="清空搜索">
-              <button type="button" aria-label="清空搜索" onClick={() => setQuery("")} className="flex size-7 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink max-sm:size-10">
-                <X size={13.5} />
-              </button>
-            </Tooltip>
-          )}
-          <kbd className="rounded-badge bg-page px-1.5 py-0.5 font-mono text-micro text-ink-3 shadow-keycap">ESC</kbd>
-        </div>
-        <Command.List className="max-h-[340px] overflow-y-auto bg-surface p-1.5">
-          <Command.Empty>
-            <div className="flex flex-col items-center gap-1 py-4 text-center">
-              <EmptyStateIllustration kind="no-results" compact label="未找到匹配内容" />
-              <span className="text-ui text-ink-3">未找到匹配内容</span>
-            </div>
-          </Command.Empty>
-          {grouped.map(([groupName, items]) => (
-            <Command.Group key={groupName} heading={groupName}>
-              {items.map((item) => (
-                <Command.Item
-                  key={item.id}
-                  value={item.id}
-                  onSelect={() => { item.run(); p.onClose(); }}
-                >
-                  {item.icon}
-                  <span className="min-w-0 flex-1 truncate text-ui font-medium text-ink">{item.label}</span>
-                  <span className="max-w-[180px] truncate text-meta text-ink-3">{item.hint}</span>
-                </Command.Item>
-              ))}
-            </Command.Group>
-          ))}
-        </Command.List>
-      </Command>
-    </OverlayModal>
+    <CommandPaletteView
+      open={p.open}
+      query={query}
+      onQueryChange={setQuery}
+      groups={groups}
+      activeValue={activeValue}
+      onActiveValueChange={setSelectedId}
+      onClose={p.onClose}
+    />
   );
 }

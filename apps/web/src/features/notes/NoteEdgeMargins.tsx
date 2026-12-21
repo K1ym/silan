@@ -1,7 +1,5 @@
-import { useEffect, type RefObject } from "react";
-import { Popover } from "@base-ui/react/popover";
-import { Check, X } from "@/ui/icons";
-import { SilanUiIcon } from "@/ui/SilanUiIcon";
+import { useEffect, useMemo, type RefObject } from "react";
+import { NoteEdgeMarginsView, type NoteMarginItem } from "@silan/ui/workspace";
 import type { DaemonMarginNote } from "@/api/silanTypes";
 
 export type MarginNoteAnchorSummary = {
@@ -86,6 +84,19 @@ export function useAnchoredMarginHighlights(
   }, [containerRef, marginNotes, hoveredBlockId]);
 }
 
+function toNoteMarginItem(mn: DaemonMarginNote): NoteMarginItem {
+  return {
+    id: mn.id,
+    blockId: mn.blockId,
+    summary: mn.title,
+    detail: mn.body,
+    evidenceQuote: mn.evidenceQuote || null,
+    status: mn.status === "accepted" ? "accepted" : mn.status === "dismissed" || mn.status === "archived" ? "dismissed" : "pending",
+    dismissCount: mn.ignoreCount,
+  };
+}
+
+/** Thin wrapper mapping anchored `DaemonMarginNote`s to `@silan/ui/workspace` `NoteEdgeMarginsView`. */
 export function NoteEdgeMargins({
   marginNotes,
   busy,
@@ -103,81 +114,38 @@ export function NoteEdgeMargins({
   onAccept: (mn: DaemonMarginNote) => Promise<void>;
   onDismiss: (mn: DaemonMarginNote) => Promise<void>;
 }) {
-  const { byBlockId, anchoredBlockIds } = groupMarginNotesByBlock(marginNotes);
-  if (anchoredBlockIds.length === 0) return null;
+  const { items, noteById } = useMemo(() => {
+    const { byBlockId, anchoredBlockIds } = groupMarginNotesByBlock(marginNotes);
+    const map = new Map<string, DaemonMarginNote>();
+    const list: NoteMarginItem[] = [];
+    for (const blockId of anchoredBlockIds) {
+      for (const mn of byBlockId.get(blockId) ?? []) {
+        map.set(mn.id, mn);
+        list.push(toNoteMarginItem(mn));
+      }
+    }
+    return { items: list, noteById: map };
+  }, [marginNotes]);
+
+  if (items.length === 0) return null;
 
   return (
-    <aside aria-label="纸边边注锚点" className="silan-edge-margins">
-      {anchoredBlockIds.map((blockId) => {
-        const items = byBlockId.get(blockId) ?? [];
-        const first = items[0];
-        if (!first) return null;
-        const active = hoveredBlockId === blockId;
-        return (
-          <Popover.Root key={blockId}>
-            <Popover.Trigger
-              onMouseEnter={() => onHoverBlock(blockId)}
-              onMouseLeave={() => onHoverBlock(null)}
-              onFocus={() => onHoverBlock(blockId)}
-              onBlur={() => onHoverBlock(null)}
-              onClick={() => onLocateBlock(blockId)}
-              data-active={active}
-              className="silan-edge-margin-chip"
-            >
-              <SilanUiIcon name="margin-note" size={12} />
-              <span className="truncate">{first.title}</span>
-              {items.length > 1 && <span className="tabular-nums text-ink-4">+{items.length - 1}</span>}
-            </Popover.Trigger>
-            <Popover.Portal>
-              <Popover.Positioner side="bottom" align="start" sideOffset={6} className="z-40">
-                <Popover.Popup className="mat-glass-chrome anim-pop-in w-80 max-w-[90vw] rounded-card p-3">
-                  <div className="mb-2 flex items-center justify-between border-b border-line-soft pb-2">
-                    <span className="text-ui font-medium text-ink">纸边边注 · 锚定段落</span>
-                    <Popover.Close
-                      aria-label="关闭边注卡片"
-                      className="flex size-6 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink"
-                    >
-                      <X size={13} />
-                    </Popover.Close>
-                  </div>
-                  <div className="flex max-h-64 flex-col gap-2 overflow-y-auto">
-                    {items.map((mn) => (
-                      <div key={mn.id} className="rounded-row border border-line-soft bg-page p-2.5">
-                        <div className="text-ui font-medium text-ink">{mn.title}</div>
-                        <p className="mt-1 text-meta leading-relaxed text-ink-2">{mn.body}</p>
-                        {mn.evidenceQuote && (
-                          <p className="mt-1 border-l-2 border-line-amber pl-2 text-micro text-ink-3">
-                            依据：{mn.evidenceQuote}
-                          </p>
-                        )}
-                        <div className="mt-2 flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void onDismiss(mn)}
-                            className="h-6.5 rounded-control px-2 text-micro text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40"
-                          >
-                            暂不需要
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void onAccept(mn)}
-                            className="inline-flex h-6.5 items-center gap-1 rounded-control bg-ink px-2 text-micro font-medium text-surface transition-opacity hover:opacity-90 disabled:opacity-40"
-                          >
-                            <Check size={11} weight="bold" />
-                            <span>采纳为新段落</span>
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </Popover.Popup>
-              </Popover.Positioner>
-            </Popover.Portal>
-          </Popover.Root>
-        );
-      })}
-    </aside>
+    <NoteEdgeMarginsView
+      items={items}
+      busy={busy}
+      activeAnchorId={hoveredBlockId}
+      onHoverAnchor={onHoverBlock}
+      onLocateAnchor={onLocateBlock}
+      onAccept={(item) => {
+        const mn = noteById.get(item.id);
+        if (mn) return onAccept(mn);
+      }}
+      onDismiss={(item) => {
+        const mn = noteById.get(item.id);
+        if (mn) return onDismiss(mn);
+      }}
+      acceptLabel="采纳为新段落"
+      dismissLabel="暂不需要"
+    />
   );
 }

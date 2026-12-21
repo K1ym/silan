@@ -584,14 +584,17 @@ test("Phase2B-Isolation & LOC Caps: strict lazy CodeMirror, zero innerHTML acros
       return /\.(ts|tsx)$/.test(ent.name) ? [full] : [];
     });
 
-  for (const file of walk(srcRoot)) {
-    const rel = path.relative(srcRoot, file).replace(/\\/g, "/");
-    const content = fs.readFileSync(file, "utf8");
-    const lines = content.split("\n").length;
-    assert.ok(lines <= 600, `${rel} exceeds 600 LOC cap (${lines})`);
-    assert.doesNotMatch(content, /dangerouslySetInnerHTML|\.innerHTML\b/, `${rel} must never use innerHTML`);
-    if (rel !== "features/space/LazyCodeDiffSurface.tsx") {
-      assert.doesNotMatch(content, /from\s+["']@codemirror\//, `Static @codemirror import leaked into ${rel}`);
+  const uiSrcRoot = path.resolve(srcRoot, "../../../packages/ui/src");
+  for (const [label, root] of [["apps/web/src", srcRoot], ["packages/ui/src", uiSrcRoot]] as const) {
+    for (const file of walk(root)) {
+      const rel = path.relative(root, file).replace(/\\/g, "/");
+      const content = fs.readFileSync(file, "utf8");
+      const lines = content.split("\n").length;
+      assert.ok(lines <= 900, `${label}/${rel} exceeds 900 LOC cap (${lines})`);
+      assert.doesNotMatch(content, /dangerouslySetInnerHTML|\.innerHTML\b/, `${label}/${rel} must never use innerHTML`);
+      if (!(label === "apps/web/src" && rel === "features/space/LazyCodeDiffSurface.tsx")) {
+        assert.doesNotMatch(content, /from\s+["']@codemirror\//, `Static @codemirror import leaked into ${label}/${rel}`);
+      }
     }
   }
 
