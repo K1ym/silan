@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { collectSensitiveMountMaskArgs, finalizeMountMaskArgs, type BwrapRoBindMount } from "./mount-mask.ts";
 
 export class SensitiveWorkspacePathError extends Error {
   readonly code = "SensitiveWorkspacePathDenied";
@@ -107,10 +108,32 @@ export interface HardenedBwrapSpec {
   readonly nodeRealPath: string;
 }
 
+const MOUNT_TARGET_PREFIX = "/workspace/mounts/";
+
+function normalizeAndValidateMountTarget(raw: string): string {
+  if (
+    typeof raw !== "string" ||
+    raw.length === 0 ||
+    /[\u0000-\u001f\u007f]/.test(raw) ||
+    raw.includes("\\") ||
+    raw.split("/").includes("..")
+  ) {
+    throw new SensitiveWorkspacePathError("SensitiveWorkspacePathDenied: invalid mount sandboxPath");
+  }
+  const normalized = path.posix.normalize(raw);
+  const target = normalized.endsWith("/") && normalized.length > 1 ? normalized.slice(0, -1) : normalized;
+  if (!target.startsWith(MOUNT_TARGET_PREFIX) || target.length <= MOUNT_TARGET_PREFIX.length) {
+    throw new SensitiveWorkspacePathError(
+      `SensitiveWorkspacePathDenied: mount sandboxPath must reside under ${MOUNT_TARGET_PREFIX}`,
+    );
+  }
+  return target;
+}
+
 /**
  * Strict non-overmounting minimal-root `bwrap` spec (`ZERO --ro-bind / /`).
  * Order: `--tmpfs /` -> `/usr` + merged-`/usr` -> minimal `/etc` -> `--dev`/`--proc`/`--tmpfs /tmp`
- * -> `--tmpfs /home` + `/home/sandbox` -> THEN `<nodePrefixDir>` & `<workspaceReal>`.
+ * -> `--tmpfs /home` + `/home/sandbox` -> THEN `<nodePrefixDir>`, `<workspaceReal>`, & masked `roBindMounts`.
  */
 export function buildHardenedBwrapSpec(params: {
   workspaceDir: string;
@@ -119,6 +142,9 @@ export function buildHardenedBwrapSpec(params: {
   writableWorktree?: boolean;
   commandArgv: readonly string[];
   nodeExecPath?: string;
+  roBindMounts?: ReadonlyArray<BwrapRoBindMount>;
+  mountMaskMaxDepth?: number;
+  mountMaskMaxDirs?: number;
 }): HardenedBwrapSpec {
   const sensitiveRoots = collectSensitiveRoots(params.silanDataDir);
   const workspaceReal = assertWorkspaceNotSensitive(params.workspaceDir, params.silanDataDir);
@@ -130,6 +156,24 @@ export function buildHardenedBwrapSpec(params: {
   const localDir = path.join(homeReal, ".local");
   const localShareDir = path.join(localDir, "share");
   const configDir = path.join(homeReal, ".config");
+
+  const validatedMounts: Array<{ realHost: string; target: string }> = [];
+  const validatedTargets: string[] = [];
+  for (const entry of params.roBindMounts ?? []) {
+    const realHost = assertWorkspaceNotSensitive(entry.hostPath, params.silanDataDir);
+    if (!fs.lstatSync(realHost).isDirectory()) {
+      throw new SensitiveWorkspacePathError("SensitiveWorkspacePathDenied: mount hostPath must be a directory");
+    }
+    const target = normalizeAndValidateMountTarget(entry.sandboxPath);
+    if (validatedTargets.some((prev) => pathsOverlap(prev, target))) {
+      throw new SensitiveWorkspacePathError(
+        `SensitiveWorkspacePathDenied: duplicate or overlapping mount sandboxPath ${target}`,
+      );
+    }
+    assertSafeCliBindEntry(realHost, target, sensitiveRoots, homeReal);
+    validatedTargets.push(target);
+    validatedMounts.push({ realHost, target });
+  }
 
   const args: string[] = [];
   appendSystemAllowlist(args);
@@ -147,6 +191,25 @@ export function buildHardenedBwrapSpec(params: {
     args.push("--ro-bind", unsafe ? nodeRealPath : nodePrefixDir, unsafe ? nodeRealPath : nodePrefixDir);
   }
   args.push(params.writableWorktree ? "--bind" : "--ro-bind", workspaceReal, workspaceReal);
+  if (validatedMounts.length > 0) {
+    args.push("--dir", "/workspace", "--dir", "/workspace/mounts");
+    for (const mount of validatedMounts) {
+      args.push("--dir", mount.target, "--ro-bind", mount.realHost, mount.target);
+    }
+    const allMounts = validatedMounts.map((m) => ({ hostRootReal: m.realHost, sandboxRoot: m.target }));
+    const combinedMasks: string[] = [];
+    for (const mount of validatedMounts) {
+      const maskArgs = collectSensitiveMountMaskArgs({
+        hostRootReal: mount.realHost,
+        sandboxRoot: mount.target,
+        maxDepth: params.mountMaskMaxDepth,
+        maxDirs: params.mountMaskMaxDirs,
+        allMounts,
+      });
+      for (const tok of maskArgs) combinedMasks.push(tok);
+    }
+    for (const tok of finalizeMountMaskArgs(combinedMasks)) args.push(tok);
+  }
   args.push("--chdir", workspaceReal, "--");
   params.commandArgv.forEach((tok, idx) => args.push(idx === 0 && tok === "node" ? nodeRealPath : tok));
 
@@ -158,6 +221,10 @@ export function buildHardenedBwrapSpec(params: {
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
   };
+  if (validatedTargets.length > 0) {
+    env.SILAN_MOUNT_DIR = validatedTargets[0]!;
+    env.SILAN_MOUNT_DIRS = validatedTargets.join(":");
+  }
   return { argv: args, env, workspaceReal, nodeRealPath };
 }
 
@@ -225,7 +292,7 @@ export interface CliIsolationBwrapParams {
   extraEnv?: Record<string, string | undefined>;
 }
 
-function assertSafeCliBindEntry(
+export function assertSafeCliBindEntry(
   realHost: string,
   target: string,
   sensitiveRoots: readonly string[],

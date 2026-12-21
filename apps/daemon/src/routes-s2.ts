@@ -12,7 +12,7 @@ import {
   attenuateBotCapPreset,
 } from "../../../packages/contracts/src/index.ts";
 import type { Right } from "../../../packages/kernel/src/index.ts";
-import { redactOutboundWireText } from "../../../packages/ports/src/executor/index.ts";
+import { redactOutboundWireText, redactOutboundWireUnknown } from "../../../packages/ports/src/executor/index.ts";
 import { createLinkedTurnAbort } from "./runtime-bot-turn.ts";
 import { deriveActorId, parseJsonBody, resolveAuthorizedSpaceId } from "./route-helpers.ts";
 import { registerS2AssetRoutes } from "./routes-s2-assets.ts";
@@ -114,7 +114,8 @@ export function registerS2Routes(
       actorId: deriveActorId(auth),
       runId: null,
     });
-    return c.json({ batches: backend.listBatchManifests() });
+    const spaceRed = deps.getRedactorForSpace(space.id);
+    return c.json(redactOutboundWireUnknown({ batches: backend.listBatchManifests() }, spaceRed, deps.redactor));
   });
 
   app.get("/api/spaces/:id/s2/batches/:batchId", (c) => {
@@ -137,7 +138,8 @@ export function registerS2Routes(
     });
     const batch = backend.loadBatchManifest(batchId);
     if (!batch || batch.spaceId !== space.id) return c.json({ error: "BatchManifestNotFound" }, 404);
-    return c.json({ batch });
+    const spaceRed = deps.getRedactorForSpace(space.id);
+    return c.json(redactOutboundWireUnknown({ batch }, spaceRed, deps.redactor));
   });
 
   app.post("/api/spaces/:id/s2/batches", async (c) => {
@@ -209,10 +211,12 @@ export function registerS2Routes(
         ineligibleReason,
         signal: c.req.raw.signal,
       });
-      return c.json(outcome, outcome.status === "suspended" ? 202 : 200);
+      const spaceRed = deps.getRedactorForSpace(space.id);
+      return c.json(redactOutboundWireUnknown(outcome, spaceRed, deps.redactor), outcome.status === "suspended" ? 202 : 200);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      return c.json({ error: msg }, mapS2ErrorStatus(msg));
+      const safeErr = redactOutboundWireText(msg, deps.getRedactorForSpace(space.id), deps.redactor);
+      return c.json({ error: safeErr }, mapS2ErrorStatus(msg));
     }
   });
 
@@ -331,10 +335,12 @@ export function registerS2Routes(
         backend,
         trustCellStore: deps.trustCellStore,
       });
-      return c.json(outcome, 200);
+      const spaceRed = deps.getRedactorForSpace(space.id);
+      return c.json(redactOutboundWireUnknown(outcome, spaceRed, deps.redactor), 200);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      return c.json({ error: msg }, mapS2ErrorStatus(msg));
+      const safeErr = redactOutboundWireText(msg, deps.getRedactorForSpace(space.id), deps.redactor);
+      return c.json({ error: safeErr }, mapS2ErrorStatus(msg));
     }
   });
 }

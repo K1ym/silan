@@ -2,15 +2,26 @@ import { z } from "zod";
 import type { CapToken, Right } from "../../kernel/src/index.ts";
 import {
   IdSchema,
+  S2DocSearchArgsSchema,
   S2FilesPatchBatchInputSchema,
   S2NoteEditOpSchema,
+  S2SandboxComputeArgsSchema,
   S2_HARD_KERNEL_CEILINGS,
   S2_MAX_COEDIT_TARGETS,
+  type S2DocSearchArgs,
   type S2FilesPatchBatchInput,
   type S2NoteEditOp,
+  type S2SandboxComputeArgs,
   type S2SoftHarnessPolicy,
   type S2ToolName,
 } from "../../contracts/src/index.ts";
+
+export {
+  S2DocSearchArgsSchema,
+  S2SandboxComputeArgsSchema,
+  type S2DocSearchArgs,
+  type S2SandboxComputeArgs,
+};
 
 export type S2ToolEffectClass = "pure_read" | "reversible" | "irreversible";
 export type S2BuiltinToolName = S2ToolName;
@@ -60,15 +71,6 @@ export const S2DocReadWindowArgsSchema = z
   });
 export type S2DocReadWindowArgs = z.infer<typeof S2DocReadWindowArgsSchema>;
 
-export const S2DocSearchArgsSchema = z
-  .object({
-    query: z.string().trim().min(1).max(500),
-    sources: z.array(z.enum(["files", "notes", "memory"])).min(1).max(3).default(["files", "notes", "memory"]),
-    limit: z.number().int().min(1).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxDocSearchLimit).default(15),
-  })
-  .strict();
-export type S2DocSearchArgs = z.infer<typeof S2DocSearchArgsSchema>;
-
 export const S2ActivateToolsArgsSchema = z
   .object({
     toolNames: z.array(z.string().trim().min(1).max(64)).min(1).max(32),
@@ -85,28 +87,6 @@ export const S2RecallEvidenceArgsSchema = z
   })
   .strict();
 export type S2RecallEvidenceArgs = z.infer<typeof S2RecallEvidenceArgsSchema>;
-
-const S2_SANDBOX_STDIN_MAX_UTF8_BYTES = 256 * 1024;
-const UTF8_ENCODER = new TextEncoder();
-
-export const S2SandboxComputeArgsSchema = z
-  .object({
-    language: z
-      .enum(["node", "python", "python3"])
-      .default("node")
-      .transform((v): "node" | "python" => (v === "python3" ? "python" : v)),
-    code: z.string().min(1).max(64_000),
-    stdin: z
-      .string()
-      .refine(
-        (v) => UTF8_ENCODER.encode(v).byteLength <= S2_SANDBOX_STDIN_MAX_UTF8_BYTES,
-        `stdin exceeds maximum ${S2_SANDBOX_STDIN_MAX_UTF8_BYTES} UTF-8 bytes`,
-      )
-      .optional(),
-    timeoutMs: z.number().int().min(100).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxSandboxTimeoutMs).default(8_000),
-  })
-  .strict();
-export type S2SandboxComputeArgs = z.infer<typeof S2SandboxComputeArgsSchema>;
 
 export const S2NotePatchBlocksArgsSchema = z
   .object({
@@ -182,6 +162,12 @@ export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
         query: { type: "string" },
         sources: { type: "array", items: { type: "string", enum: ["files", "notes", "memory"] } },
         limit: { type: "integer", minimum: 1, maximum: S2_HARD_KERNEL_CEILINGS.absoluteMaxDocSearchLimit },
+        mode: { type: "string", enum: ["literal", "regex"] },
+        ignoreCase: { type: "boolean" },
+        subdir: { type: "string" },
+        glob: { type: "string" },
+        contextLines: { type: "integer", minimum: 0, maximum: 5 },
+        excludeDirs: { type: "array", items: { type: "string" } },
       },
       required: ["query"],
     },
@@ -225,7 +211,7 @@ export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
   },
   {
     name: "sandbox_compute",
-    description: "Run an isolated zero-network Node or Python computation script for deterministic math, tables, CSV, or validation.",
+    description: "Run an isolated zero-network Node or Python script with optional read-only Space folder mounts (/workspace/mounts/0..N) for deterministic math, tables, CSV, or validation.",
     parameters: {
       type: "object",
       properties: {
@@ -233,6 +219,7 @@ export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
         code: { type: "string" },
         stdin: { type: "string" },
         timeoutMs: { type: "integer", minimum: 100, maximum: S2_HARD_KERNEL_CEILINGS.absoluteMaxSandboxTimeoutMs },
+        mountWorkspaceReadOnly: { type: "boolean" },
       },
       required: ["code"],
     },
@@ -263,7 +250,7 @@ export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
   },
   {
     name: "files_patch_batch",
-    description: `Apply an atomic all-or-nothing co-edit across up to ${S2_MAX_COEDIT_TARGETS} mounted files and Dynamic Notes with expectedPreState, unified diff preview, and 1-click undo.`,
+    description: `Apply an atomic all-or-nothing co-edit across up to ${S2_MAX_COEDIT_TARGETS} mounted files (full newContent, local text edits, or 1-based lineEdits) and Dynamic Notes with expectedPreState, unified diff preview, and 1-click undo.`,
     parameters: {
       type: "object",
       properties: {
@@ -360,6 +347,9 @@ export function validateS2ToolArgs(
     if (toolName === "doc_read_window" && obj.maxLines === undefined) obj.maxLines = policyTools.docReadDefaultLines;
     if (toolName === "doc_search" && obj.limit === undefined) obj.limit = policyTools.docSearchDefaultLimit;
     if (toolName === "sandbox_compute" && obj.timeoutMs === undefined) obj.timeoutMs = policyTools.sandboxDefaultTimeoutMs;
+    if (toolName === "sandbox_compute" && obj.mountWorkspaceReadOnly === undefined) {
+      obj.mountWorkspaceReadOnly = policyTools.sandboxMountReadOnlyDefault;
+    }
   }
   const parsers: Record<S2ToolName, z.ZodTypeAny> = {
     doc_catalog: S2DocCatalogArgsSchema,
@@ -405,6 +395,7 @@ export interface S2ToolInvocationContext {
   readonly stepIndex: number;
   readonly callId: string;
   readonly cap: CapToken;
+  readonly policyTools?: S2SoftHarnessPolicy["tools"];
   readonly onProgress?: (update: S2ToolProgressUpdate) => void;
 }
 

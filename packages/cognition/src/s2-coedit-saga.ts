@@ -14,6 +14,7 @@ import {
 import { evaluateTrustCell } from "./trust-cells-eval.ts";
 import type { TrustCellStore } from "./trust-cells-store.ts";
 import { commitPreparedManifest } from "./s2-coedit-commit.ts";
+import { resolveBatchFilePatch } from "./s2-file-patch.ts";
 import {
   S2_COEDIT_ACTION_CLASS,
   S2_COEDIT_DEFAULT_PRESTATE_BUDGET_BYTES,
@@ -67,9 +68,9 @@ export async function stageOrExecuteCoEditBatch(params: {
 
     for (let i = 0; i < parsed.files.length; i++) {
       const patch = parsed.files[i]!;
-      const leak = backend.inspectOutboundLeak(`${patch.path}\n${patch.newContent}`, patch.path);
-      if (!leak.allowed) {
-        throw new Error(`SecretLeakBlocked: ${leak.reason ?? "secret detected in batch file patch"}`);
+      const pathLeak = backend.inspectOutboundLeak(patch.path, patch.path);
+      if (!pathLeak.allowed) {
+        throw new Error(`SecretLeakBlocked: ${pathLeak.reason ?? "secret detected in batch file path"}`);
       }
       const pre = await backend.preflightFile(patch);
       if (seenPaths.has(pre.canonicalPath)) {
@@ -77,16 +78,39 @@ export async function stageOrExecuteCoEditBatch(params: {
       }
       seenPaths.add(pre.canonicalPath);
       mountRoots.add(pre.mountRoot);
+      const resolved = resolveBatchFilePatch({
+        path: patch.path,
+        currentExisted: pre.currentExisted,
+        currentContent: pre.currentContent,
+        patch,
+      });
+      if (resolved.mode === "full") {
+        const contentLeak = backend.inspectOutboundLeak(`${patch.path}\n${resolved.newContent}`, patch.path);
+        if (!contentLeak.allowed) {
+          throw new Error(`SecretLeakBlocked: ${contentLeak.reason ?? "secret detected in batch file patch"}`);
+        }
+      } else {
+        if (resolved.insertedText) {
+          const insLeak = backend.inspectOutboundLeak(resolved.insertedText, patch.path);
+          if (!insLeak.allowed) {
+            throw new Error(`SecretLeakBlocked: ${insLeak.reason ?? "secret detected in batch file patch"}`);
+          }
+        }
+        const spliceLeak = backend.inspectOutboundLeak(resolved.newContent, patch.path, resolved.untouchedBaseline);
+        if (!spliceLeak.allowed) {
+          throw new Error(`SecretLeakBlocked: ${spliceLeak.reason ?? "secret detected in batch file patch"}`);
+        }
+      }
       const preBytes = Buffer.byteLength(pre.currentContent, "utf8");
-      const newBytes = Buffer.byteLength(patch.newContent, "utf8");
-      if (preBytes > budgetBytes || newBytes > budgetBytes || pre.bytesChanged > budgetBytes) {
+      const newBytes = Buffer.byteLength(resolved.newContent, "utf8");
+      if (preBytes > budgetBytes || newBytes > budgetBytes || resolved.bytesChanged > budgetBytes) {
         hasOversize = true;
       }
       const rawDiff = createTwoFilesPatch(
         `a/${patch.path}`,
         `b/${patch.path}`,
         pre.currentContent,
-        patch.newContent,
+        resolved.newContent,
         undefined,
         undefined,
         { context: 3 },
@@ -97,10 +121,10 @@ export async function stageOrExecuteCoEditBatch(params: {
         canonicalPath: pre.canonicalPath,
         preassignedEffectId: `eff_s2b_${batchId}_f${i}`,
         expectedPreState: patch.expectedPreState,
-        newContent: patch.newContent,
+        newContent: resolved.newContent,
         createParents: patch.createParents,
         unifiedDiff,
-        bytesChanged: pre.bytesChanged,
+        bytesChanged: resolved.bytesChanged,
         commitState: "pending",
       });
     }
