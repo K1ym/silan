@@ -2,6 +2,14 @@
 
 > Operational collaboration & release cadence. Evolves with project phases without modifying the timeless root `AGENTS.md`. Only Lev amends governance authority (with date).
 
+## 0. Architectural Elegance Standard (Lev Mandate, 2026-12-21)
+- **Pure Core vs. Thin Wiring (Zero Welded Mudballs)**:
+  - **Frontend**: Reusable presentational UI lives in pure Props-only `packages/ui` (`@silan/ui`, zero Zustand / TanStack Query / `silanClient` / backend imports); `apps/web` stays a thin state/data wiring shell; `apps/ui-docs` consumes the exact same `@silan/ui` components directly for live visual craft & deterministic UX flow tuning.
+  - **Backend**: Domain logic and SQL live strictly in pure Ring-1.5/storage modules (`packages/*` and dedicated daemon service/store folders); HTTP routes (`apps/daemon`) stay thin request-parse/auth/dispatch adapters with **zero raw SQL (`.prepare`/`.exec`)** and narrow per-domain dependency slices instead of wide god-objects.
+- **Natural Domain Cohesion Over Artificial Line-Splitting**: Organize into clean domain subdirectories (`routes/`, `stores/`, `runtime/`, `s2/`, `security/`, etc.) rather than 100-file flat folders or artificial `-ext`/`-v03` suffix splits done merely to squeeze under `600 LOC`.
+- **Clean Adoption & Visual/UX Verifiability**: Adopt mature permissive OSS components behind thin ports, compare candidates visually & interactively in real UX flows before promoting them, and keep core primitives domain-neutral and hot-configurable.
+- **Right-Sized Review Cadence**: Security/kernel/data/backend invariants retain mandatory independent Red-Team + QA sign-off; pure visual UI documentation & Craft Lab (`apps/ui-docs`) iterations waive Red-Team overhead in favor of `tsc`/`build`/`BOUNDARY` gates + direct live human review by Lev.
+
 ## 1. Roles
 - **Lev (Decision Owner)**: Sets direction, approves irreversible decisions (kernel changes, breaking contracts, destructive ops, milestone tags/releases), performs real dogfooding sign-off, and holds sole authority over constitutional amendments.
 - **Control Thread (Fresh Per Minor Milestone)**: Breaks down briefs, dispatches dedicated pre-task research, isolates parallel work, enforces ring boundaries, reviews & integrates changes. Never silently switches models.

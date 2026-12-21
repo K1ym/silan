@@ -10,6 +10,7 @@
   - Ring-1.5 (Cognition): memory semantics, mandates, deliberations, attention; never bypasses Ring-0 to touch external I/O directly.
   - Ring-2 (Ports & Clients): thin, replaceable adapters and UIs.
 - **Closure test**: If enforcing safety forces Ring-0 to learn a business noun, fix the abstraction—never hack the kernel.
+- **Pure-Core vs. Thin-Wiring Elegance**: Never weld presentation, business logic, and I/O together—UI components (`packages/ui`) carry zero app state/IO, domain engines (`packages/*`) carry zero HTTP/FS/UI coupling, and thin shells (`apps/web`, `apps/daemon` routes) only wire state/transport (zero raw SQL in routes; group cleanly by domain instead of flat dumps or `-ext`/`-v03` splits).
 
 ## Behavioral Rules (Anti-Drift)
 - **Read before editing; contract before implementation.** Never invent APIs or assume file state.
