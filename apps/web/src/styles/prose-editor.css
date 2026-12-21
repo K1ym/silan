@@ -125,16 +125,6 @@
   font-size: var(--text-meta);
   overflow-x: auto;
 }
-.silan-tiptap .ProseMirror .silan-table-block {
-  font-family: var(--font-mono);
-  font-size: var(--text-meta);
-  white-space: pre;
-  overflow-x: auto;
-  background: var(--canvas);
-  border: var(--border-hairline) solid var(--line);
-  border-radius: var(--radius-row);
-  padding: 8px 12px;
-}
 .silan-drag-handle {
   display: flex;
   align-items: center;

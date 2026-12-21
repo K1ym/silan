@@ -9,6 +9,7 @@ import type { PlaybookDefinitionV2 } from "@/lib/v05Contracts";
 import type { SpaceItem, SpaceNote } from "@/types/domain";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
+import { SelectField } from "@/ui/SelectField";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
 import { cn } from "@/lib/cn";
 import { PlaybookV1DeepReadCard } from "@/features/playbooks/PlaybookV1DeepReadCard";
@@ -167,9 +168,7 @@ export function PlaybooksWorkspace({
             {spaces.length > 0 && (
               <div className="flex items-center gap-2">
                 <label htmlFor={spaceSelectId} className="text-meta text-ink-3">目标空间</label>
-                <select id={spaceSelectId} value={effectiveSpaceId ?? ""} onChange={(e) => setPickedSpaceId(e.target.value || null)} className="h-7.5 rounded-control border border-line bg-surface px-2.5 text-meta text-ink outline-none focus:border-line-strong">
-                  {spaces.map((sp) => <option key={sp.id} value={sp.id}>{sp.name}</option>)}
-                </select>
+                <SelectField id={spaceSelectId} ariaLabel="目标空间" size="sm" value={effectiveSpaceId ?? ""} onValueChange={(v) => setPickedSpaceId(v || null)} options={spaces.map((sp) => ({ value: sp.id, label: sp.name }))} />
                 {effectiveSpaceId && onSelectSpace && <Button size="xs" variant="quiet" onClick={() => onSelectSpace(effectiveSpaceId)}>进入空间</Button>}
               </div>
             )}

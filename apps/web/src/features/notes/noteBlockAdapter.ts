@@ -1,18 +1,20 @@
-import { Extension, Node as TiptapNode, type JSONContent } from "@tiptap/core";
+import { Extension, type JSONContent } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { marked, type Tokens } from "marked";
 import type { DaemonNoteBlock, DaemonNoteBlockKind } from "@/api/silanTypes";
 import { formatCodeBlockContent, listTokenToTiptap, parseCodeBlockContent, parseInline, tiptapNodeToMarkdown } from "@/features/notes/noteMarkdownCodec";
+import { gfmTableToTiptap, NoteTableKit, tiptapTableToGfm } from "@/features/notes/noteTableCodec";
+export { NoteTableKit };
 
 export type CanonicalNoteBlock = {
   id: string; kind: DaemonNoteBlockKind; headingLevel: number | null; content: string;
   author: "user" | "silan" | "persona"; actorId?: string; revision?: number; contentHash?: string; sourceRef?: string;
 };
 
-const BLOCK_TYPES = ["heading", "paragraph", "bulletList", "orderedList", "taskList", "codeBlock", "blockquote", "horizontalRule", "silanTableBlock"];
+const BLOCK_TYPES = ["heading", "paragraph", "bulletList", "orderedList", "taskList", "codeBlock", "blockquote", "horizontalRule", "table"];
 const BLOCK_SET = new Set(BLOCK_TYPES);
-const META_DOM: Record<string, string | null> = { blockId: "data-block-id", author: "data-block-author", actorId: null, revision: null, contentHash: null, sourceRef: "data-source-ref", codeFence: null };
-const CLEARED = { author: null, actorId: null, revision: null, contentHash: null, sourceRef: null, codeFence: null };
+const META_DOM: Record<string, string | null> = { blockId: "data-block-id", author: "data-block-author", actorId: null, revision: null, contentHash: null, sourceRef: "data-source-ref", codeFence: null, editable: null };
+const CLEARED = { author: null, actorId: null, revision: null, contentHash: null, sourceRef: null, codeFence: null, editable: null };
 const blockMetaKey = new PluginKey("silanBlockMetaIds");
 const clampH = (n?: number | null) => Math.min(6, Math.max(1, Number(n) || 2));
 
@@ -58,11 +60,6 @@ export const SilanBlockMetaExtension = Extension.create({
   })],
 });
 
-export const SilanTableBlockNode = TiptapNode.create({
-  name: "silanTableBlock", group: "block", content: "text*", code: true, defining: true,
-  parseHTML: () => [{ tag: "pre.silan-table-block" }],
-  renderHTML: ({ HTMLAttributes }) => ["pre", { ...HTMLAttributes, class: "silan-table-block" }, 0],
-});
 export const normalizeDaemonBlock = (b: DaemonNoteBlock): CanonicalNoteBlock => ({
   id: b.id, kind: b.kind, headingLevel: b.kind === "heading" ? clampH(b.headingLevel) : null, content: b.content,
   author: b.author, actorId: b.actorId ?? b.attribution?.actorId, revision: b.attribution?.revision, contentHash: b.contentHash, sourceRef: b.attribution?.sourceRef,
@@ -73,7 +70,7 @@ export function noteBlocksToTiptapDoc(blocks: readonly CanonicalNoteBlock[]): JS
     const attrs = { blockId: b.id, author: b.author, actorId: b.actorId ?? null, revision: b.revision ?? null, contentHash: b.contentHash ?? null, sourceRef: b.sourceRef ?? null, codeFence: null as string | null };
     if (b.kind === "heading") return { type: "heading", attrs: { ...attrs, level: clampH(b.headingLevel) }, content: parseInline(b.content) };
     if (b.kind === "divider") return { type: "horizontalRule", attrs };
-    if (b.kind === "table") return { type: "silanTableBlock", attrs, content: b.content ? [{ type: "text", text: b.content }] : [] };
+    if (b.kind === "table") return gfmTableToTiptap(b.content, attrs);
     if (b.kind === "code") { const c = parseCodeBlockContent(b.content); return { type: "codeBlock", attrs: { ...attrs, language: c.language, codeFence: c.codeFence }, content: c.body ? [{ type: "text", text: c.body }] : [] }; }
     if (b.kind === "quote") return { type: "blockquote", attrs, content: b.content.split("\n").map((l) => ({ type: "paragraph", content: parseInline(l.replace(/^>\s?/, "")) })) };
     if (b.kind === "list") { const tok = marked.lexer(b.content).find((t): t is Tokens.List => t.type === "list"); return tok ? listTokenToTiptap(tok, attrs) : { type: "bulletList", attrs, content: [{ type: "listItem", content: [{ type: "paragraph", content: parseInline(b.content) }] }] }; }
@@ -90,7 +87,7 @@ export function tiptapDocToNoteBlocks(doc: JSONContent): CanonicalNoteBlock[] {
     const meta = isFresh ? { author: "user" as const } : { author: (a.author as CanonicalNoteBlock["author"]) || "user", actorId: (a.actorId as string) || undefined, revision: typeof a.revision === "number" ? a.revision : undefined, contentHash: (a.contentHash as string) || undefined, sourceRef: (a.sourceRef as string) || undefined };
     if (node.type === "heading") return { id, kind: "heading", headingLevel: clampH(a.level as number), content: tiptapNodeToMarkdown({ type: "paragraph", content: node.content }), ...meta };
     if (node.type === "horizontalRule") return { id, kind: "divider", headingLevel: null, content: "---", ...meta };
-    if (node.type === "silanTableBlock") return { id, kind: "table", headingLevel: null, content: plain(node), ...meta };
+    if (node.type === "table") return { id, kind: "table", headingLevel: null, content: tiptapTableToGfm(node), ...meta };
     if (node.type === "codeBlock") return { id, kind: "code", headingLevel: null, content: formatCodeBlockContent(plain(node), typeof a.language === "string" ? a.language : null, typeof a.codeFence === "string" ? a.codeFence : null), ...meta };
     if (node.type === "blockquote") return { id, kind: "quote", headingLevel: null, content: (node.content ?? []).map(tiptapNodeToMarkdown).join("\n"), ...meta };
     if (node.type === "bulletList" || node.type === "orderedList" || node.type === "taskList") return { id, kind: "list", headingLevel: null, content: tiptapNodeToMarkdown(node).trim(), ...meta };

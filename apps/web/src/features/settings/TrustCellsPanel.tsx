@@ -10,6 +10,7 @@ import { queryKeys } from "@/lib/queryKeys";
 import type { CapabilityCell, CapabilityCellEvent, TrustCellEventKind } from "@/lib/v04Contracts";
 import type { SpaceItem } from "@/types/domain";
 import { Button } from "@/ui/Button";
+import { SelectField } from "@/ui/SelectField";
 import { cn } from "@/lib/cn";
 
 function describeCellState(cell: CapabilityCell): { label: string; tone: string } {
@@ -136,14 +137,7 @@ export function TrustCellsPanel({
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 pb-1.5 text-meta font-medium text-ink-4">
         <span>生效授权（自动处理规则）</span>
         {activeSpaces.length > 1 && (
-          <select
-            aria-label="筛选规则所属空间"
-            value={effectiveSpaceId ?? ""}
-            onChange={(e) => { setSelectedSpaceId(e.target.value || null); setExpandedId(null); }}
-            className="h-7 max-w-[160px] rounded-control border border-line bg-surface px-2 text-meta font-normal text-ink outline-none focus:border-accent"
-          >
-            {activeSpaces.map((sp) => <option key={sp.id} value={sp.id}>{sp.name}</option>)}
-          </select>
+          <SelectField ariaLabel="筛选规则所属空间" size="sm" className="max-w-[168px] font-normal" value={effectiveSpaceId ?? ""} onValueChange={(v) => { setSelectedSpaceId(v || null); setExpandedId(null); }} options={activeSpaces.map((sp) => ({ value: sp.id, label: sp.name }))} />
         )}
       </div>
 

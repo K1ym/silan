@@ -3,7 +3,6 @@ import {
   ArrowSquareOut,
   BookOpen,
   Columns,
-  FileText,
   MagnifyingGlass,
   SidebarSimple,
   X,
@@ -12,7 +11,9 @@ import type { UpdateMemoryPayload } from "@/api/silanTypes";
 import { StreamingMarkdown } from "@/components/stream/StreamingMarkdown";
 import { MemoryGovernancePane } from "@/features/knowledge/MemoryGovernancePane";
 import { Button } from "@/ui/Button";
+import { EmptyStateIllustration } from "@/ui/EmptyStateIllustration";
 import { Input } from "@/ui/Input";
+import { SelectField } from "@/ui/SelectField";
 import type {
   ActionOutcome,
   CompareDocInput,
@@ -198,25 +199,18 @@ export function KnowledgeWorkspace({
             />
           </div>
 
-          <select
-            aria-label="按空间筛选"
+          <SelectField
+            ariaLabel="按空间筛选"
+            size="sm"
+            className="max-w-[180px]"
             value={spaceFilter ?? ""}
-            onChange={(e) => setSpaceFilter(e.target.value || null)}
-            className="h-8 rounded-control border border-line bg-surface px-2 text-meta text-ink-2 outline-none focus:border-line-strong"
-          >
-            <option value="">全部空间</option>
-            {tab === "memory" && (
-              <>
-                <option value="__global__">仅全局记忆</option>
-                <option value="__bot__">仅协作者私有舱</option>
-              </>
-            )}
-            {spaces.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}{s.lifecycleState === "archived" ? "（已归档）" : ""}
-              </option>
-            ))}
-          </select>
+            onValueChange={(v) => setSpaceFilter(v || null)}
+            options={[
+              { value: "", label: "全部空间" },
+              ...(tab === "memory" ? [{ value: "__global__", label: "仅全局记忆" }, { value: "__bot__", label: "仅协作者私有舱" }] : []),
+              ...spaces.map((s) => ({ value: s.id, label: `${s.name}${s.lifecycleState === "archived" ? "（已归档）" : ""}` })),
+            ]}
+          />
         </div>
       </div>
 
@@ -238,8 +232,8 @@ export function KnowledgeWorkspace({
         </div>
       ) : allDocs.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
-          <FileText size={24} className="text-ink-4" />
-          <p className="mt-3 text-read font-medium text-ink">知识库暂无动态笔记</p>
+          <EmptyStateIllustration kind="forgotten" label="知识库暂无动态笔记" />
+          <p className="mt-2 text-read font-medium text-ink">知识库暂无动态笔记</p>
           <p className="mt-1 text-ui text-ink-3">在任意空间中创建动态笔记后，这里会自动汇总并支持跨空间并置阅读。</p>
         </div>
       ) : (
@@ -247,6 +241,12 @@ export function KnowledgeWorkspace({
           {/* Left Doc Index (stacks cleanly above reader on narrow viewports) */}
           <div className="max-h-52 shrink-0 overflow-y-auto border-b border-line-soft bg-canvas p-3 md:max-h-none md:w-[248px] md:border-r md:border-b-0">
             <div className="flex flex-col gap-1">
+              {filteredDocs.length === 0 && (
+                <div className="flex flex-col items-center py-6 text-center">
+                  <EmptyStateIllustration kind="no-results" compact label="未找到匹配的文档" />
+                  <span className="mt-1 text-meta text-ink-3">未找到匹配的动态笔记</span>
+                </div>
+              )}
               {filteredDocs.map((doc) => {
                 const isPrimary = primaryDoc?.id === doc.id;
                 const isCompare = compareDoc?.id === doc.id;
@@ -318,20 +318,14 @@ export function KnowledgeWorkspace({
                     <div className="text-meta text-ink-3">
                       对照文档 · {compareDoc.spaceName} · v{compareDoc.revision}
                     </div>
-                    <select
-                      aria-label="选择对照文档"
+                    <SelectField
+                      ariaLabel="选择对照文档"
+                      size="sm"
+                      className="mt-0.5 max-w-full font-medium"
                       value={compareDoc.id}
-                      onChange={(e) => setCompareId(e.target.value)}
-                      className="mt-0.5 max-w-full rounded-control border border-line bg-surface px-2 py-1 text-ui font-medium text-ink outline-none"
-                    >
-                      {allDocs
-                        .filter((d) => d.id !== primaryDoc.id)
-                        .map((d) => (
-                          <option key={d.id} value={d.id}>
-                            {d.title}（{d.spaceName}）
-                          </option>
-                        ))}
-                    </select>
+                      onValueChange={setCompareId}
+                      options={allDocs.filter((d) => d.id !== primaryDoc.id).map((d) => ({ value: d.id, label: `${d.title}（${d.spaceName}）` }))}
+                    />
                   </div>
 
                   <div className="flex items-center gap-1.5">

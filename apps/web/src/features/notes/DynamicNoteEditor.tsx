@@ -1,29 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JSONContent } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import Placeholder from "@tiptap/extension-placeholder";
-import TaskList from "@tiptap/extension-task-list";
-import TaskItem from "@tiptap/extension-task-item";
-import { DragHandle } from "@tiptap/extension-drag-handle-react";
-import { ArrowLeft, Check, DotsSixVertical, DownloadSimple, Trash } from "@/ui/icons";
+import { ArrowLeft, Check, DownloadSimple, Trash } from "@/ui/icons";
 import { SilanApiError, silanClient } from "@/api/silanClient";
 import { editSharedSpaceNote, extractSharedConflictCard } from "@/api/sharedSpacesApi";
 import type { DaemonMarginNote, DaemonNote, DaemonNoteConflictDiff } from "@/api/silanTypes";
 import { copyText } from "@/lib/copyText";
 import { redactAllSecrets } from "@/lib/promptHelpers";
-import {
-  normalizeDaemonBlock, noteBlocksToTiptapDoc, SilanBlockMetaExtension,
-  SilanTableBlockNode, tiptapDocToNoteBlocks, type CanonicalNoteBlock,
-} from "@/features/notes/noteBlockAdapter";
+import { normalizeDaemonBlock, noteBlocksToTiptapDoc, tiptapDocToNoteBlocks, type CanonicalNoteBlock } from "@/features/notes/noteBlockAdapter";
 import { buildEditNoteBatches } from "@/features/notes/noteBlockDiff";
-import {
-  acceptMarginNoteAsNewBlock, appendConflictAsNewBlocks, fallbackCanonicalBlocks,
-  replayLocalNoteEdits, serializeCanonicalNoteMarkdown,
-} from "@/features/notes/noteEditorActions";
+import { acceptMarginNoteAsNewBlock, appendConflictAsNewBlocks, fallbackCanonicalBlocks, replayLocalNoteEdits, serializeCanonicalNoteMarkdown } from "@/features/notes/noteEditorActions";
+import { createNoteEditorExtensions, extractPlainTextFromBlocks, extractPlainTextFromDoc, formatNoteWordCount, shouldTitleEnterFocusEditor, syncTitleTextareaHeight } from "@/features/notes/noteCraftExtensions";
 import { NoteSaveCoordinator } from "@/features/notes/noteSaveCoordinator";
 import { createSlashCommandExtension, NoteSlashMenuPopover, type SlashMenuState } from "@/features/notes/NoteSlashMenu";
 import { NoteConflictBanner, NoteMarginNotesPopover, submitDynamicNoteBatches, type NoteConflictState } from "@/features/notes/NoteMarginAndConflict";
+import { NoteBubbleMenu } from "@/features/notes/NoteBubbleMenu";
+import { NoteBlockMenu } from "@/features/notes/NoteBlockMenu";
+import { NoteEdgeMargins, scrollToAnchoredBlock, useAnchoredMarginHighlights } from "@/features/notes/NoteEdgeMargins";
 import type { ActionOutcome, SpaceNote } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
@@ -41,9 +34,11 @@ export function DynamicNoteEditor({
 }) {
   const initialCanonical = useMemo(() => fallbackCanonicalBlocks(note), [note.id]);
   const [title, setTitle] = useState(note.title); const [revision, setRevision] = useState(note.revision);
+  const [liveWordCount, setLiveWordCount] = useState(() => formatNoteWordCount(extractPlainTextFromBlocks(initialCanonical)));
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const [conflict, setConflict] = useState<NoteConflictState | null>(null);
   const [marginNotes, setMarginNotes] = useState<DaemonMarginNote[]>([]);
+  const [hoveredMarginBlockId, setHoveredMarginBlockId] = useState<string | null>(null);
   const [slashState, setSlashState] = useState<SlashMenuState | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false); const [confirmLeaveDirty, setConfirmLeaveDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -53,6 +48,8 @@ export function DynamicNoteEditor({
   const serverTitleRef = useRef(note.title); const serverRevRef = useRef(note.revision);
   const deferredExternalNoteRef = useRef<SpaceNote | null>(null);
   const titleRef = useRef(note.title); titleRef.current = title;
+  const titleInputRef = useRef<HTMLTextAreaElement>(null);
+  const editorHostRef = useRef<HTMLDivElement>(null);
   const conflictRef = useRef<NoteConflictState | null>(null); conflictRef.current = conflict;
   const onNoteSavedRef = useRef(onNoteSaved); onNoteSavedRef.current = onNoteSaved;
   const onNotifyRef = useRef(onNotify); onNotifyRef.current = onNotify;
@@ -60,21 +57,20 @@ export function DynamicNoteEditor({
   const isComposingRef = useRef(false); const inFlightFlushRef = useRef<Promise<boolean> | null>(null);
   const latestDocJsonRef = useRef<JSONContent | null>(null); const editorRef = useRef<ReturnType<typeof useEditor>>(null);
   const scheduleFlushRef = useRef<(delayMs: number) => void>(() => {});
-  const slashExtension = useMemo(() => createSlashCommandExtension(isComposingRef, setSlashState), []);
+  const extensions = useMemo(() => createNoteEditorExtensions(createSlashCommandExtension(isComposingRef, setSlashState)), []);
 
   const editor = useEditor({
-    extensions: [
-      StarterKit.configure({ heading: { levels: [1, 2, 3, 4, 5, 6] } }),
-      Placeholder.configure({ placeholder: "输入正文，或键入 / 插入标题、引用、待办清单…" }),
-      TaskList, TaskItem.configure({ nested: true }), SilanBlockMetaExtension, SilanTableBlockNode, slashExtension,
-    ],
+    extensions,
     content: noteBlocksToTiptapDoc(initialCanonical),
     onUpdate: ({ editor: ed }) => {
-      latestDocJsonRef.current = ed.getJSON(); coordRef.current.markDirty(); setConfirmLeaveDirty(false);
+      const json = ed.getJSON(); latestDocJsonRef.current = json; setLiveWordCount(formatNoteWordCount(extractPlainTextFromDoc(json)));
+      coordRef.current.markDirty(); setConfirmLeaveDirty(false);
       if (!coordRef.current.composing && !isComposingRef.current) scheduleFlushRef.current(800);
     },
   });
   editorRef.current = editor;
+  useAnchoredMarginHighlights(editorHostRef, marginNotes, hoveredMarginBlockId);
+  useEffect(() => { syncTitleTextareaHeight(titleInputRef.current); }, [title, compact]);
 
   const hydrateCleanDoc = useCallback((canonical: CanonicalNoteBlock[], nextTitle: string, nextRev: number) => {
     serverBlocksRef.current = canonical; serverTitleRef.current = nextTitle; serverRevRef.current = nextRev;
@@ -82,6 +78,7 @@ export function DynamicNoteEditor({
     setTitle(nextTitle); setRevision(nextRev);
     const nextJson = noteBlocksToTiptapDoc(canonical);
     latestDocJsonRef.current = nextJson;
+    setLiveWordCount(formatNoteWordCount(extractPlainTextFromDoc(nextJson)));
     editorRef.current?.commands.setContent(nextJson, { emitUpdate: false });
   }, []);
 
@@ -231,6 +228,16 @@ export function DynamicNoteEditor({
     return () => { dom.removeEventListener("compositionstart", onCompStart); dom.removeEventListener("compositionend", onCompEnd); dom.removeEventListener("keydown", onKeyDown); };
   }, [editor, scheduleFlush, flushEdits, reconcileDeferredExternal]);
   const runAction = async (fn: () => Promise<void>, errFallback: string) => { if (busy) return; setBusy(true); try { await fn(); } catch (err) { onNotifyRef.current(err instanceof Error ? err.message : errFallback); } finally { setBusy(false); } };
+  const handleAcceptMargin = (mn: DaemonMarginNote) => runAction(async () => {
+    if (coordRef.current.dirty || coordRef.current.hasPendingTimer()) await flushEdits();
+    if (coordRef.current.dirty || conflictRef.current) { onNotifyRef.current("请先处理当前未保存改动或修订冲突后再采纳边注"); return; }
+    const startGen = coordRef.current.editGen, startNonce = coordRef.current.nonce;
+    const updated = await acceptMarginNoteAsNewBlock(spaceIdRef.current, noteRef.current.id, mn);
+    setMarginNotes((cur) => cur.filter((x) => x.id !== mn.id));
+    if (applyServerDoc(updated, startGen, startNonce)) onNotifyRef.current("已采纳边注并插入为新段落");
+  }, "采纳边注失败");
+  const handleDismissMargin = (mn: DaemonMarginNote) => runAction(async () => { await silanClient.dismissMarginNote(mn.id); setMarginNotes((cur) => cur.filter((x) => x.id !== mn.id)); onNotifyRef.current("已收起该边注"); }, "操作边注失败");
+  const handleLocateMarginBlock = (blockId: string) => { scrollToAnchoredBlock(editorHostRef.current, blockId); };
   const handleBackClick = async () => {
     if (!onBack) return;
     if (coordRef.current.dirty || coordRef.current.hasPendingTimer() || inFlightFlushRef.current) {
@@ -268,21 +275,7 @@ export function DynamicNoteEditor({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          <NoteMarginNotesPopover
-            marginNotes={marginNotes} busy={busy}
-            onAccept={(mn) => runAction(async () => {
-              if (coordRef.current.dirty || coordRef.current.hasPendingTimer()) await flushEdits();
-              if (coordRef.current.dirty || conflictRef.current) { onNotifyRef.current("请先处理当前未保存改动或修订冲突后再采纳边注"); return; }
-              const startGen = coordRef.current.editGen, startNonce = coordRef.current.nonce;
-              const updated = await acceptMarginNoteAsNewBlock(spaceIdRef.current, noteRef.current.id, mn);
-              setMarginNotes((cur) => cur.filter((x) => x.id !== mn.id));
-              if (applyServerDoc(updated, startGen, startNonce)) onNotifyRef.current("已采纳边注并插入为新段落");
-            }, "采纳边注失败")}
-            onDismiss={(mn) => runAction(async () => {
-              await silanClient.dismissMarginNote(mn.id);
-              setMarginNotes((cur) => cur.filter((x) => x.id !== mn.id)); onNotifyRef.current("已收起该边注");
-            }, "操作边注失败")}
-          />
+          <NoteMarginNotesPopover marginNotes={marginNotes} busy={busy} onAccept={handleAcceptMargin} onDismiss={handleDismissMargin} onLocateBlock={handleLocateMarginBlock} onHoverBlock={setHoveredMarginBlockId} />
           <button type="button" onClick={exportMarkdown} aria-label="复制 Markdown" className="inline-flex h-7 items-center gap-1.5 rounded-control px-2 text-meta text-ink-3 transition-colors hover:bg-hover hover:text-ink">
             <DownloadSimple size={13.5} />{!compact && <span>复制 Markdown</span>}
           </button>
@@ -299,23 +292,17 @@ export function DynamicNoteEditor({
 
       <div className={cn("min-h-0 flex-1 overflow-y-auto", compact ? "px-5 py-6" : "px-6 py-10 md:px-12")}>
         <div className={cn("anim-fade-up mx-auto w-full", compact ? "max-w-[600px]" : "max-w-[660px]")}>
-          <input
-            type="text" value={title} aria-label="动态笔记标题"
+          <textarea
+            ref={titleInputRef} rows={1} value={title} aria-label="动态笔记标题" placeholder="无标题动态笔记"
             onCompositionStart={() => { isComposingRef.current = true; coordRef.current.setComposing(true); }}
-            onCompositionEnd={(e) => {
-              isComposingRef.current = false; coordRef.current.setComposing(false);
-              setTitle(e.currentTarget.value); titleRef.current = e.currentTarget.value; coordRef.current.markDirty(); scheduleFlush(300);
-            }}
-            onChange={(e) => {
-              setTitle(e.target.value); titleRef.current = e.target.value; coordRef.current.markDirty(); setConfirmLeaveDirty(false);
-              if (!coordRef.current.composing && !isComposingRef.current) scheduleFlush(800);
-            }}
+            onCompositionEnd={(e) => { isComposingRef.current = false; coordRef.current.setComposing(false); setTitle(e.currentTarget.value); titleRef.current = e.currentTarget.value; coordRef.current.markDirty(); scheduleFlush(300); }}
+            onChange={(e) => { setTitle(e.target.value); titleRef.current = e.target.value; syncTitleTextareaHeight(e.currentTarget); coordRef.current.markDirty(); setConfirmLeaveDirty(false); if (!coordRef.current.composing && !isComposingRef.current) scheduleFlush(800); }}
             onBlur={() => { if (coordRef.current.dirty && !coordRef.current.composing) void flushEdits(); }}
-            onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); void flushEdits(); } }}
-            className="w-full bg-transparent font-display text-display font-title tracking-display leading-display text-ink outline-none"
+            onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); void flushEdits(); return; } if (shouldTitleEnterFocusEditor({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing || isComposingRef.current })) { e.preventDefault(); editorRef.current?.commands.focus("start"); } }}
+            className="silan-note-title w-full resize-none overflow-hidden bg-transparent font-display text-display font-title tracking-display leading-display text-ink outline-none"
           />
-          <div className="mt-2 flex items-center gap-2 text-meta text-ink-3 tabular-nums">
-            <span>{note.wordCount}</span><span className="text-line-strong">·</span><span>更新于 {note.updatedAt}</span><span className="text-line-strong">·</span><span>键入 / 插入区块 · ⌘S 保存</span>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-meta text-ink-3 tabular-nums">
+            <span>{liveWordCount}</span><span className="text-line-strong">·</span><span>更新于 {note.updatedAt}</span><span className="text-line-strong">·</span><span>键入 / 插入区块 · ⌘S 保存</span>
           </div>
           {conflict && (
             <NoteConflictBanner
@@ -345,8 +332,10 @@ export function DynamicNoteEditor({
               }, "提交共享空间修订失败")}
             />
           )}
-          <div className="silan-tiptap relative mt-7">
-            {editor && <DragHandle editor={editor} className="silan-drag-handle"><DotsSixVertical size={14} /></DragHandle>}
+          <NoteEdgeMargins marginNotes={marginNotes} busy={busy} hoveredBlockId={hoveredMarginBlockId} onHoverBlock={setHoveredMarginBlockId} onLocateBlock={handleLocateMarginBlock} onAccept={handleAcceptMargin} onDismiss={handleDismissMargin} />
+          <div ref={editorHostRef} className="silan-tiptap relative mt-7">
+            {editor && <NoteBlockMenu editor={editor} onNotify={(msg) => onNotifyRef.current(msg)} />}
+            {editor && <NoteBubbleMenu editor={editor} />}
             <EditorContent editor={editor} />
           </div>
           <NoteSlashMenuPopover state={slashState} onSelect={(item) => { slashState?.command(item); setSlashState(null); }} />

@@ -100,7 +100,7 @@ export const ToolChips = memo(function ToolChips({ toolCalls }: { toolCalls: rea
           hasDetail && "hover:bg-hover hover:text-ink active:bg-hover-2", isOpen && "border-line-strong text-ink",
         )}
       >
-        <span aria-hidden className={cn("size-[5px] shrink-0 rounded-full", status.dot)} />
+        <span aria-hidden className={cn("size-[5px] shrink-0 rounded-full", status.dot, tc.status === "running" && !reducedMotion && "animate-pulse")} />
         <span className="truncate">{chipLabel}</span>
         <span className="shrink-0 text-meta text-ink-4">{status.label}</span>
         {hasDetail && (isOpen ? <CaretDown size={11} className="shrink-0 text-ink-4" /> : <CaretRight size={11} className="shrink-0 text-ink-4" />)}

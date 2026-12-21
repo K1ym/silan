@@ -14,6 +14,7 @@ import type { ModelApiFormat, ThinkingEffort, UpstreamModelDescriptor } from "@/
 import type { VaultKeyRecord } from "@/types/domain";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
+import { SelectField } from "@/ui/SelectField";
 import { Switch } from "@/ui/Switch";
 import { cn } from "@/lib/cn";
 
@@ -256,7 +257,7 @@ export function ModelOnboardingPanel({
         {formatOpen && (
           <div className="flex flex-col gap-1.5 border-t border-line-soft pt-3">
             <label htmlFor="onboard-format" className="text-meta text-ink-2">兼容格式（仅在自建或中转接口无法自动识别时调整）</label>
-            <select id="onboard-format" value={apiFormat} onChange={(e) => setApiFormat(e.target.value as ModelApiFormat)} className="h-8 rounded-control border border-line-strong bg-surface px-2.5 text-ui text-ink outline-none focus:border-accent">{API_FORMATS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}</select>
+            <SelectField id="onboard-format" ariaLabel="兼容格式" className="w-full" value={apiFormat} onValueChange={(v) => setApiFormat(v as ModelApiFormat)} options={API_FORMATS.map((f) => ({ value: f.id, label: f.label }))} />
           </div>
         )}
       </div>

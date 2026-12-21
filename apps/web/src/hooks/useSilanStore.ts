@@ -5,6 +5,7 @@ import {
   silanClient,
   type BotDisclosurePolicy,
   type DaemonConnectionStatus,
+  type DaemonNote,
   type DaemonSpaceBot,
   type DaemonWorkstream,
   type SpaceSnapshotResponse,
@@ -515,6 +516,17 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     [activeCommitmentsCount, conflicts.length, pendingEffectsCount, flippedDelibsCount],
   );
 
+  const upsertDaemonNote = useCallback(
+    (spaceId: string, note: DaemonNote) => {
+      const mapped = mapDaemonNote(note);
+      setNotesBySpace((cur) => ({
+        ...cur,
+        [spaceId]: [mapped, ...(cur[spaceId] ?? []).filter((n) => n.id !== mapped.id)],
+      }));
+    },
+    [],
+  );
+
   const togglePinSpace = useCallback((spaceId: string) => {
     setPinnedSpaceIds((cur) => ({ ...cur, [spaceId]: cur[spaceId] === false }));
   }, []);
@@ -548,7 +560,7 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     vaultKeys, pairedDevices, privacyAudit, spendSummary, providerOverview, modelSettings, sectionErrors,
     autoRuleReceipt, dismissAutoRuleReceipt,
     executorFailover, dismissExecutorFailover,
-    togglePinSpace, isPersonaAllowedInSpace,
+    togglePinSpace, upsertDaemonNote, isPersonaAllowedInSpace,
     ...actions,
   };
 }

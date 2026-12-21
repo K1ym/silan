@@ -5,7 +5,7 @@ import { PromptBar } from "@/components/PromptBar";
 import { pickVisibleTrayEffect, TuckedTray } from "@/components/TuckedTray";
 import { BotStudioWorkspace } from "@/features/bots/BotStudioWorkspace";
 import { KnowledgeWorkspace, type KnowledgeJump } from "@/features/knowledge/KnowledgeWorkspace";
-import { NowWorkspace } from "@/features/now/NowWorkspace";
+import { TodayWorkspace } from "@/features/today/TodayWorkspace";
 import { PlaybooksWorkspace } from "@/features/playbooks/PlaybooksWorkspace";
 import type { SharedSpaceForgetReceiptPayload } from "@/features/shared/SharedSpaceForgetModal";
 import type { FolderWorkbenchTab } from "@/features/space/SpaceHomeView";
@@ -13,6 +13,7 @@ import { SpaceWorkspace } from "@/features/space/SpaceWorkspace";
 import type { useSilanStore } from "@/hooks/useSilanStore";
 import type { ResolvedThinkingCapability } from "@/lib/thinkingCatalog";
 import type { ThinkingEffort } from "@/lib/v04Contracts";
+import type { PromptSteeringProps } from "@/lib/v055Contracts";
 import type { DaemonSpaceBot } from "@/api/silanTypes";
 import {
   MAIN_BRAIN_PERSONA,
@@ -50,6 +51,7 @@ export function WorkspaceStage({
   inFlight,
   loadingThread = false,
   isBusy,
+  steering,
   flowerState,
   knowledgeJump,
   rulingJump,
@@ -108,6 +110,7 @@ export function WorkspaceStage({
   inFlight: { prompt: string; speaker: Persona; spaceId: string | null; startedAtMs: number } | null;
   loadingThread?: boolean;
   isBusy: boolean;
+  steering?: PromptSteeringProps;
   flowerState: SilanMotionState;
   knowledgeJump: KnowledgeJump;
   rulingJump: { id: string; nonce: number } | null;
@@ -189,13 +192,18 @@ export function WorkspaceStage({
 
   if (activeView === "now") {
     return (
-      <NowWorkspace
+      <TodayWorkspace
         spaces={store.spaces}
+        notesBySpace={store.notesBySpace}
         commitments={store.commitments}
         conflicts={store.conflicts}
         effects={store.effects}
         delibsBySpace={store.delibsBySpace}
+        daemonReady={store.daemonState === "ready"}
         commitJump={commitJump}
+        onEnsureSpaceLoaded={store.ensureSpaceLoaded}
+        onNoteSaved={store.upsertDaemonNote}
+        onCreateSpace={onOpenAllSpaces}
         onToggleCommitment={store.toggleCommitmentDone}
         onResolveConflict={store.resolveConflict}
         onDecideEffect={store.decideEffect}
@@ -271,6 +279,7 @@ export function WorkspaceStage({
         inFlight={inFlight}
         loadingThread={loadingThread}
         isBusy={isBusy}
+        steering={steering}
         persona={persona}
         sessionKey={sessionKey}
         spaceResetNonce={spaceResetNonce}
@@ -390,6 +399,7 @@ export function WorkspaceStage({
             activeSpaceNotes={activeNotes}
             bots={store.bots}
             busy={isBusy}
+            {...steering}
             focusTrigger={focusTrigger}
             dismissOverlaySignal={dismissOverlaySignal}
             draftRestore={draftRestore}

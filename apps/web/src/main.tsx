@@ -5,6 +5,8 @@ import "@/styles/foundation.css";
 import "@/styles/materials.css";
 import "@/styles/phase2-chrome.css";
 import "@/styles/prose-editor.css";
+import "@/styles/prose-editor-craft.css";
+import "@/styles/today-calendar.css";
 import "@/styles/silan-motion.css";
 import "@/styles/silan-ui-icons.css";
 import "@/styles/silan-agent-motion.css";

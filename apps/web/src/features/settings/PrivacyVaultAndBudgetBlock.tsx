@@ -6,6 +6,7 @@ import { redactAllSecrets } from "@/lib/promptHelpers";
 import type { SpaceItem, VaultKeyRecord } from "@/types/domain";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
+import { SelectField } from "@/ui/SelectField";
 
 const SLIDER_COMMIT_KEYS = new Set([
   "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown",
@@ -114,10 +115,7 @@ export function PrivacyVaultAndBudgetBlock({
             </div>
             <div>
               <label className="mb-1 block text-micro text-ink-3" htmlFor="silan-vault-scope">访问范围</label>
-              <select id="silan-vault-scope" value={vaultScope} onChange={(e) => setVaultScope(e.target.value)} className="h-8 w-full rounded-control border border-line bg-surface px-2 text-ui text-ink outline-none focus:border-accent">
-                <option value="">全局可用</option>
-                {activeSpaces.map((sp) => <option key={sp.id} value={sp.id}>仅限「{sp.name}」</option>)}
-              </select>
+              <SelectField id="silan-vault-scope" ariaLabel="访问范围" className="w-full" value={vaultScope} onValueChange={setVaultScope} options={[{ value: "", label: "全局可用" }, ...activeSpaces.map((sp) => ({ value: sp.id, label: `仅限「${sp.name}」` }))]} />
             </div>
           </div>
           {nameHasSecret && <div className="text-meta text-red">名称栏疑似误贴密钥明文，请改为变量名并将密钥填入下方密钥值栏。</div>}

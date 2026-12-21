@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast as sonnerToast } from "sonner";
+import { dispatchS2SteerForPrompt } from "@/api/s2SteerApi";
 import type { KnowledgeJump } from "@/features/knowledge/KnowledgeWorkspace";
 import type { FolderWorkbenchTab } from "@/features/space/SpaceHomeView";
 import {
@@ -15,6 +16,8 @@ import { useWorkbenchState } from "@/hooks/useWorkbenchState";
 import { redactAllSecrets } from "@/lib/promptHelpers";
 import { resolveModelThinkingCapability, useModelThinkingCapsStore } from "@/lib/thinkingCatalog";
 import type { ThinkingEffort } from "@/lib/v04Contracts";
+import type { PromptSteeringProps } from "@/lib/v055Contracts";
+import { useStreamStore } from "@/stores/useStreamStore";
 import { useUiStore } from "@/stores/useUiStore";
 import {
   MAIN_BRAIN_PERSONA,
@@ -110,6 +113,21 @@ export function useSilanSession() {
   const effectiveSpaceId = isFreshHome ? activeSpaceId : threadSpaceId;
   const activeSpace = useMemo(() => store.spaces.find((s) => s.id === effectiveSpaceId) ?? null, [store.spaces, effectiveSpaceId]);
   const isBusy = ts.inFlight !== null;
+  const activeRunId = useStreamStore((st) => (ts.activeStreamKey ? (st.buffers[ts.activeStreamKey]?.runId ?? null) : null));
+  const [steeringBusy, setSteeringBusy] = useState(false);
+  const onSteerRun = useCallback<NonNullable<PromptSteeringProps["onSteerRun"]>>(
+    async (message, mode) => {
+      const fl = ts.inFlight;
+      const botId = fl?.speaker.isRole ? (fl.speaker.botId ?? fl.speaker.id) : null;
+      const target = fl?.spaceId ? ({ kind: "space", id: fl.spaceId } as const) : botId ? ({ kind: "bot", id: botId } as const) : null;
+      setSteeringBusy(true);
+      try {
+        return await dispatchS2SteerForPrompt(target, activeRunId, message, mode);
+      } finally { setSteeringBusy(false); }
+    },
+    [activeRunId, ts.inFlight],
+  );
+  const steering = useMemo<PromptSteeringProps>(() => ({ activeRunId, steeringBusy, onSteerRun }), [activeRunId, steeringBusy, onSteerRun]);
   const thinkingCapability = useMemo(
     () => resolveModelThinkingCapability({ modelSettings: store.modelSettings, providerOverview: store.providerOverview, localOverrides: localThinkingCaps }),
     [localThinkingCaps, store.modelSettings, store.providerOverview],
@@ -337,7 +355,7 @@ export function useSilanSession() {
     knowledgeJump, rulingJump, commitJump, sessionKey, spaceResetNonce,
     turns: ts.turns, sessionThreads: ts.sessionThreads, activeSessionId: ts.activeSessionId,
     activeThreadId: ts.activeStreamKey ?? ts.activeSessionId,
-    inFlight: ts.inFlight, loadingThread: ts.loadingThread, isFreshHome, isBusy, flowerMotionState, ...wb,
+    inFlight: ts.inFlight, loadingThread: ts.loadingThread, isFreshHome, isBusy, steering, flowerMotionState, ...wb,
     commandOpen, setCommandOpen, settingsModalOpen, setSettingsModalOpen,
     folderTab, setFolderTab, allSpacesOpen, setAllSpacesOpen, heroOverlayOpen, setHeroOverlayOpen,
     focusTrigger, setFocusTrigger, dismissOverlaySignal, setDismissOverlaySignal,

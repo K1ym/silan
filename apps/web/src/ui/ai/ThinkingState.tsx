@@ -46,6 +46,12 @@ export const ThinkingState = memo(function ThinkingState({
         className="inline-flex items-center gap-1 py-0.5 text-left text-meta leading-ui text-ink-3 transition-colors hover:text-ink"
       >
         {open ? <CaretDown size={11.5} /> : <CaretRight size={11.5} />}
+        {isActiveThinking && (
+          <span
+            aria-hidden
+            className={reducedMotion ? "size-1.5 shrink-0 rounded-full bg-accent" : "size-1.5 shrink-0 rounded-full bg-accent animate-pulse"}
+          />
+        )}
         <span>{isActiveThinking ? "思考中" : "思考过程"}</span>
       </button>
       <AnimatePresence initial={false}>

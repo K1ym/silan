@@ -6,6 +6,7 @@ import {
   SidebarSimple,
   WarningCircle,
 } from "@/ui/icons";
+import { Tooltip } from "@/ui/Tooltip";
 import type { ActiveAppView, DaemonSyncState, Persona, SpaceItem } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
@@ -13,7 +14,7 @@ const IS_MAC =
   typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform ?? "");
 
 const VIEW_TITLES: Partial<Record<ActiveAppView, string>> = {
-  now: "此刻",
+  now: "Today",
   knowledge: "知识",
   bots: "协作者",
   playbooks: "流程",
@@ -108,7 +109,7 @@ export const AppTopbar = memo(function AppTopbar({
           <button
             type="button"
             onClick={onRetryDaemon}
-            className="mat-glass-chrome inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-meta font-medium text-red transition-opacity hover:opacity-90"
+            className="mat-glass-chrome inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-meta font-medium text-red transition-opacity hover:opacity-90 max-sm:min-h-10 max-sm:min-w-10 max-sm:justify-center"
           >
             <WarningCircle size={13} />
             <span className="max-sm:hidden">
@@ -122,37 +123,40 @@ export const AppTopbar = memo(function AppTopbar({
           <button
             type="button"
             onClick={onOpenCitations}
-            className="inline-flex h-8 items-center gap-1.5 rounded-control px-2 text-meta font-medium text-ink-3 tabular-nums transition-colors hover:bg-hover hover:text-ink"
+            className="inline-flex h-8 items-center gap-1.5 rounded-control px-2 text-meta font-medium text-ink-3 tabular-nums transition-colors hover:bg-hover hover:text-ink max-sm:min-h-10"
           >
             <BookOpen size={13.5} />
             <span>引用 {citationCount}</span>
           </button>
         )}
 
-        <button
-          ref={workbenchBtnRef}
-          type="button"
-          aria-label={workbenchOpen ? "收起右侧工作台" : "打开右侧工作台"}
-          aria-expanded={workbenchOpen}
-          title={
+        <Tooltip
+          content={
             workbenchOpen
               ? `收起右侧工作台 (${IS_MAC ? "⌘⇧\\" : "Ctrl+Shift+\\"})`
               : `打开右侧工作台 (${IS_MAC ? "⌘⇧\\" : "Ctrl+Shift+\\"})`
           }
-          onClick={onToggleWorkbench}
-          className={cn(
-            "inline-flex size-9 items-center justify-center rounded-control transition-colors pointer-coarse:size-10",
-            workbenchOpen
-              ? "bg-hover-2 text-ink"
-              : "text-ink-3 hover:bg-hover hover:text-ink",
-          )}
         >
-          <SidebarSimple
-            size={17}
-            weight={workbenchOpen ? "duotone" : "regular"}
-            className="scale-x-[-1]"
-          />
-        </button>
+          <button
+            ref={workbenchBtnRef}
+            type="button"
+            aria-label={workbenchOpen ? "收起右侧工作台" : "打开右侧工作台"}
+            aria-expanded={workbenchOpen}
+            onClick={onToggleWorkbench}
+            className={cn(
+              "inline-flex size-9 items-center justify-center rounded-control transition-colors max-sm:min-h-10 max-sm:min-w-10 pointer-coarse:size-10",
+              workbenchOpen
+                ? "bg-hover-2 text-ink"
+                : "text-ink-3 hover:bg-hover hover:text-ink",
+            )}
+          >
+            <SidebarSimple
+              size={17}
+              weight={workbenchOpen ? "duotone" : "regular"}
+              className="scale-x-[-1]"
+            />
+          </button>
+        </Tooltip>
       </div>
     </header>
   );

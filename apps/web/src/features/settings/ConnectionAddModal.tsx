@@ -12,6 +12,7 @@ import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
 import { OverlayModal } from "@/ui/OverlayModal";
 import { QrCodeSvg } from "@/ui/QrCodeSvg";
+import { SelectField } from "@/ui/SelectField";
 import { cn } from "@/lib/cn";
 
 export type ConnectionAddView = "picker" | "mail" | "mcp" | "pair";
@@ -224,12 +225,12 @@ export function ConnectionAddModal({
         {view === "mail" && (
           <div className="flex flex-col gap-3">
             <div className="grid gap-2.5 sm:grid-cols-2">
-              <div><label className="mb-1 block text-micro text-ink-3">连接类型</label><select value={connKind} onChange={(e) => setConnKind(e.target.value as ConnectorKind)} className="h-8 w-full rounded-control border border-line bg-field px-2 text-ui text-ink"><option value="email_imap_smtp">邮箱（IMAP / SMTP）</option><option value="calendar_caldav">日历（CalDAV）</option></select></div>
-              <div><label className="mb-1 block text-micro text-ink-3">授权方式</label><select value={authMode} onChange={(e) => setAuthMode(e.target.value as ConnectorAuthMode)} className="h-8 w-full rounded-control border border-line bg-field px-2 text-ui text-ink"><option value="oauth_pkce">授权连接（OAuth）</option><option value="app_password">应用密码（IMAP · CalDAV）</option></select></div>
+              <div><label className="mb-1 block text-micro text-ink-3">连接类型</label><SelectField ariaLabel="连接类型" tone="field" className="w-full" value={connKind} onValueChange={(v) => setConnKind(v as ConnectorKind)} options={[{ value: "email_imap_smtp", label: "邮箱（IMAP / SMTP）" }, { value: "calendar_caldav", label: "日历（CalDAV）" }]} /></div>
+              <div><label className="mb-1 block text-micro text-ink-3">授权方式</label><SelectField ariaLabel="授权方式" tone="field" className="w-full" value={authMode} onValueChange={(v) => setAuthMode(v as ConnectorAuthMode)} options={[{ value: "oauth_pkce", label: "授权连接（OAuth）" }, { value: "app_password", label: "应用密码（IMAP · CalDAV）" }]} /></div>
             </div>
             <div className="grid gap-2.5 sm:grid-cols-2">
               <div><label className="mb-1 block text-micro text-ink-3">账号名称</label><Input uiSize="sm" tone="field" value={connLabel} onChange={(e) => setConnLabel(e.target.value)} placeholder="例如：工作邮箱" /></div>
-              <div><label className="mb-1 block text-micro text-ink-3">归属空间</label><select value={spaceId} onChange={(e) => setSpaceId(e.target.value)} className="h-8 w-full rounded-control border border-line bg-field px-2 text-ui text-ink">{activeSpaces.map((sp) => <option key={sp.id} value={sp.id}>{sp.name}</option>)}</select></div>
+              <div><label className="mb-1 block text-micro text-ink-3">归属空间</label><SelectField ariaLabel="归属空间" tone="field" className="w-full" value={spaceId} onValueChange={setSpaceId} options={activeSpaces.map((sp) => ({ value: sp.id, label: sp.name }))} /></div>
             </div>
             <div><label className="mb-1 block text-micro text-ink-3">邮箱或日历账号</label><Input uiSize="sm" tone="field" value={connAddr} onChange={(e) => setConnAddr(e.target.value)} placeholder="name@example.com" /></div>
             <div className="grid gap-2.5 sm:grid-cols-2">
@@ -275,7 +276,7 @@ export function ConnectionAddModal({
           <div className="flex flex-col gap-3">
             <div className="flex gap-2">
               <Input uiSize="sm" tone="field" type="search" value={mcpQuery} onChange={(e) => setMcpQuery(e.target.value)} placeholder="搜索官方或社区 MCP 工具目录…" className="flex-1" />
-              <select aria-label="授权空间" value={spaceId} onChange={(e) => setSpaceId(e.target.value)} className="h-8 max-w-[130px] rounded-control border border-line bg-field px-2 text-meta text-ink">{activeSpaces.map((sp) => <option key={sp.id} value={sp.id}>{sp.name}</option>)}</select>
+              <SelectField ariaLabel="授权空间" size="sm" tone="field" className="max-w-[140px]" value={spaceId} onValueChange={setSpaceId} options={activeSpaces.map((sp) => ({ value: sp.id, label: sp.name }))} />
             </div>
             <div className="max-h-56 divide-y divide-line-soft overflow-y-auto border-y border-line-soft">
               {catalogQuery.isLoading ? <div className="py-4 text-meta text-ink-3">正在加载工具目录…</div>
@@ -310,7 +311,7 @@ export function ConnectionAddModal({
             </div>
             <div className="grid gap-2.5 sm:grid-cols-2">
               {pairMode === "ime" && <div><label className="mb-1 block text-micro text-ink-3">设备名称</label><Input uiSize="sm" tone="field" value={pairLabel} onChange={(e) => setPairLabel(e.target.value)} /></div>}
-              <div className={pairMode === "node" ? "sm:col-span-2" : undefined}><label className="mb-1 block text-micro text-ink-3">授权空间</label><select value={spaceId} onChange={(e) => setSpaceId(e.target.value)} className="h-8 w-full rounded-control border border-line bg-field px-2 text-ui text-ink">{activeSpaces.map((sp) => <option key={sp.id} value={sp.id}>{sp.name}</option>)}</select></div>
+              <div className={pairMode === "node" ? "sm:col-span-2" : undefined}><label className="mb-1 block text-micro text-ink-3">授权空间</label><SelectField ariaLabel="授权空间" tone="field" className="w-full" value={spaceId} onValueChange={setSpaceId} options={activeSpaces.map((sp) => ({ value: sp.id, label: sp.name }))} /></div>
             </div>
             {qrValue && (
               <div className="flex flex-wrap items-start gap-4 border-t border-line-soft pt-3.5">

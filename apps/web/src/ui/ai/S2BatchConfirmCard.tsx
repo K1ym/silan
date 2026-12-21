@@ -35,15 +35,19 @@ export function describeBatchResumeOutcome(res: S2FiberResumeOutcome): {
 
 /** Unified Batch Co-Edit Confirmation & Atomic Undo Card (`F-06.01`). */
 export const S2BatchConfirmCard = memo(function S2BatchConfirmCard({
-  spaceId, batchId, batch = null, compact = false, onNotify,
+  spaceId, batchId, batch = null, compact = false, defaultContinueRun = false, onResume, onNotify,
 }: {
-  spaceId: string; batchId?: string; batch?: BatchCoEditManifest | null; compact?: boolean; onNotify?: (msg: string) => void;
+  spaceId: string; batchId?: string; batch?: BatchCoEditManifest | null; compact?: boolean;
+  defaultContinueRun?: boolean;
+  onResume?: (approved: boolean, reason?: string, continueRun?: boolean) => Promise<S2FiberResumeOutcome | void> | void;
+  onNotify?: (msg: string) => void;
 }) {
   const queryClient = useQueryClient();
   const batchQuery = useS2BatchQuery(spaceId, batchId ?? null, { enabled: !batch && Boolean(spaceId && batchId) });
   const manifest = batch ?? batchQuery.data ?? null;
 
   const [activeIdx, setActiveIdx] = useState(0);
+  const [continueRun, setContinueRun] = useState(defaultContinueRun);
   const [busy, setBusy] = useState<"approve" | "reject" | "undo" | null>(null);
   const [wakeRejected, setWakeRejected] = useState<S2WakeRejectedOutcome | null>(null);
   const [undoCopy, setUndoCopy] = useState<BatchUndoCopy | null>(null);
@@ -74,14 +78,19 @@ export const S2BatchConfirmCard = memo(function S2BatchConfirmCard({
   const handleDecision = async (approved: boolean) => {
     if (!manifest.fiberId || busy) return;
     setBusy(approved ? "approve" : "reject"); setWakeRejected(null); setErrMsg(null);
+    const reason = approved ? undefined : "用户拒绝本次批量共改";
     try {
-      const res = await resumeS2Fiber(spaceId, manifest.fiberId, { approved, ...(approved ? {} : { reason: "用户拒绝本次批量共改" }) });
-      const outcome = describeBatchResumeOutcome(res);
-      if (outcome.wakeRejected) setWakeRejected(outcome.wakeRejected);
-      if (outcome.nextStatus) setLocalStatus(outcome.nextStatus);
-      if (outcome.failureNotice) setErrMsg(outcome.failureNotice);
+      const res = onResume
+        ? await onResume(approved, reason, approved ? continueRun : false)
+        : await resumeS2Fiber(spaceId, manifest.fiberId, { approved, ...(reason ? { reason } : {}), ...(approved && continueRun ? { continueRun: true } : {}) });
+      if (res) {
+        const outcome = describeBatchResumeOutcome(res);
+        if (outcome.wakeRejected) setWakeRejected(outcome.wakeRejected);
+        if (outcome.nextStatus) setLocalStatus(outcome.nextStatus);
+        if (outcome.failureNotice) setErrMsg(outcome.failureNotice);
+        onNotify?.(outcome.toast);
+      }
       await invalidateRelated();
-      onNotify?.(outcome.toast);
     } catch (err) {
       const rej = extractS2WakeRejected(err);
       if (rej) { setWakeRejected(rej); onNotify?.("该确认请求已失效或已被处理"); }
@@ -129,9 +138,7 @@ export const S2BatchConfirmCard = memo(function S2BatchConfirmCard({
               <button
                 key={tab.id} type="button" role="tab" aria-selected={idx === safeIdx} onClick={() => setActiveIdx(idx)}
                 className={cn("h-6.5 shrink-0 rounded-control px-2 text-meta transition-colors", idx === safeIdx ? "bg-hover-2 font-medium text-ink" : "text-ink-3 hover:bg-hover hover:text-ink")}
-              >
-                {tab.label}
-              </button>
+              >{tab.label}</button>
             ))}
           </div>
           {activeTab && (
@@ -139,17 +146,9 @@ export const S2BatchConfirmCard = memo(function S2BatchConfirmCard({
               {diffLines.length > 0 ? diffLines.map((line, i) => (
                 <div
                   key={i}
-                  className={cn(
-                    "flex gap-2 whitespace-pre-wrap break-all px-2.5 py-0.5 leading-relaxed",
-                    line.kind === "add" && "bg-green-tint text-green",
-                    line.kind === "del" && "bg-red-tint text-red",
-                    line.kind === "hunk" && "bg-inset text-ink-3",
-                    line.kind === "ctx" && "text-ink-2",
-                  )}
+                  className={cn("flex gap-2 whitespace-pre-wrap break-all px-2.5 py-0.5 leading-relaxed", line.kind === "add" && "bg-green-tint text-green", line.kind === "del" && "bg-red-tint text-red", line.kind === "hunk" && "bg-inset text-ink-3", line.kind === "ctx" && "text-ink-2")}
                 >
-                  <span className="w-3 shrink-0 select-none text-center opacity-75">
-                    {line.kind === "add" ? "+" : line.kind === "del" ? "-" : line.kind === "hunk" ? "@" : " "}
-                  </span>
+                  <span className="w-3 shrink-0 select-none text-center opacity-75">{line.kind === "add" ? "+" : line.kind === "del" ? "-" : line.kind === "hunk" ? "@" : " "}</span>
                   <span className="min-w-0 flex-1">{line.text}</span>
                 </div>
               )) : <div className="px-2.5 py-2 text-ink-3">本次共改包含 {activeTab.bytesChanged} 字节更新。</div>}
@@ -190,6 +189,10 @@ export const S2BatchConfirmCard = memo(function S2BatchConfirmCard({
       <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5">
         {effectiveStatus === "staged" && manifest.fiberId && !wakeRejected && (
           <>
+            <label className="mr-auto inline-flex cursor-pointer items-center gap-1.5 text-micro text-ink-3 select-none hover:text-ink">
+              <input type="checkbox" checked={continueRun} onChange={(e) => setContinueRun(e.target.checked)} className="size-3.5 accent-accent" />
+              <span>批准后自动继续执行</span>
+            </label>
             <Button size="xs" variant="secondary" disabled={busy !== null} onClick={() => void handleDecision(false)}>
               <X size={12} /><span>{busy === "reject" ? "拒绝中…" : "拒绝改动"}</span>
             </Button>

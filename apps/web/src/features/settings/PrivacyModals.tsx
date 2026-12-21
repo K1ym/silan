@@ -6,6 +6,7 @@ import type { ActionOutcome, PairedDeviceRecord, SpaceItem, VaultKeyRecord } fro
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
 import { OverlayModal } from "@/ui/OverlayModal";
+import { SelectField } from "@/ui/SelectField";
 
 /** Scope-aware vault lookup: distinguishes global (`spaceId === null`) from space-scoped secrets. */
 export function findScopedVaultSecret<T extends Pick<VaultKeyRecord, "id" | "name" | "spaceId">>(
@@ -109,9 +110,7 @@ export function PrivacyNestedModals({
             </div>
             <div>
               <label className="mb-1 block text-micro text-ink-3">授权空间</label>
-              <select value={pairSpaceId || activeSpaces[0]?.id || ""} onChange={(e) => setPairSpaceId(e.target.value)} className="h-8 w-full rounded-control border border-line bg-field px-2 text-ui text-ink">
-                {activeSpaces.map((sp) => <option key={sp.id} value={sp.id}>{sp.name}</option>)}
-              </select>
+              <SelectField ariaLabel="授权空间" tone="field" className="w-full" value={pairSpaceId || activeSpaces[0]?.id || ""} onValueChange={setPairSpaceId} options={activeSpaces.map((sp) => ({ value: sp.id, label: sp.name }))} />
             </div>
           </div>
           {pairUrl && (

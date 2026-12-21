@@ -1,0 +1,209 @@
+/* Silan v0.5.5-W1 Dynamic Note Craft Extensions Styles (owned by W1-A) */
+
+/* ── Auto-growing multi-line note title ─────────────────────────────────── */
+.silan-note-title {
+  display: block;
+  min-height: 1.26em;
+  word-break: break-word;
+}
+.silan-note-title::placeholder {
+  color: var(--ink-4);
+}
+
+/* ── Links inside editor prose (openOnClick: false) ─────────────────────── */
+.silan-tiptap .ProseMirror a {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: text;
+}
+
+/* ── Real Tiptap Table + 390px-Safe Horizontal Scroll Wrapper ───────────── */
+.silan-tiptap .ProseMirror .tableWrapper {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 0.75em 0;
+  padding-left: 12px;
+  border-left: 2px solid transparent;
+}
+.silan-tiptap .ProseMirror > .tableWrapper:has(> table[data-block-author="user"]) {
+  border-left-color: var(--note-human-bar);
+}
+.silan-tiptap .ProseMirror .tableWrapper table {
+  border-collapse: collapse;
+  table-layout: auto;
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  font-size: var(--text-ui);
+  line-height: var(--leading-ui);
+  background: var(--page);
+  border: var(--border-hairline) solid var(--line);
+  border-radius: var(--radius-row);
+}
+.silan-tiptap .ProseMirror .tableWrapper th,
+.silan-tiptap .ProseMirror .tableWrapper td {
+  position: relative;
+  min-width: 76px;
+  border: var(--border-hairline) solid var(--line);
+  padding: 7px 10px;
+  vertical-align: top;
+  text-align: left;
+  overflow-wrap: break-word;
+}
+.silan-tiptap .ProseMirror .tableWrapper th {
+  background: var(--canvas);
+  font-weight: var(--weight-ui);
+  color: var(--ink);
+}
+.silan-tiptap .ProseMirror .tableWrapper th p,
+.silan-tiptap .ProseMirror .tableWrapper td p {
+  margin: 0;
+}
+.silan-tiptap .ProseMirror .tableWrapper .selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--accent-tint);
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* ── Selection & Table BubbleMenu ───────────────────────────────────────── */
+.silan-bubble-menu {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: calc(100vw - 24px);
+  padding: 4px;
+  border-radius: var(--radius-popover);
+}
+.silan-bubble-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 6px;
+  border-radius: var(--radius-control);
+  color: var(--ink-2);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-ui);
+  transition: background-color var(--dur-micro) ease, color var(--dur-micro) ease;
+}
+.silan-bubble-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.silan-bubble-btn[data-active="true"] {
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+}
+.silan-bubble-btn-label {
+  padding: 0 7px;
+  white-space: nowrap;
+}
+.silan-bubble-btn-danger:hover {
+  background: var(--red-tint);
+  color: var(--red);
+}
+.silan-bubble-sep {
+  width: var(--border-hairline);
+  height: 16px;
+  margin: 0 3px;
+  background: var(--line);
+}
+.silan-bubble-input {
+  width: 196px;
+  max-width: 55vw;
+  height: 26px;
+  padding: 0 8px;
+  border: var(--border-hairline) solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--page);
+  color: var(--ink);
+  font-size: var(--text-meta);
+  outline: none;
+}
+.silan-bubble-input:focus {
+  border-color: var(--line-accent);
+}
+
+/* ── DragHandle Trigger & Block Action Menu ─────────────────────────────── */
+.silan-drag-handle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-control);
+  color: inherit;
+  cursor: grab;
+}
+.silan-drag-handle-btn:active {
+  cursor: grabbing;
+}
+.silan-block-menu-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-row);
+  color: var(--ink-2);
+  font-size: var(--text-ui);
+  text-align: left;
+  transition: background-color var(--dur-micro) ease, color var(--dur-micro) ease;
+}
+.silan-block-menu-item:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.silan-block-menu-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.silan-block-menu-danger:hover:not(:disabled) {
+  background: var(--red-tint);
+  color: var(--red);
+}
+
+/* ── Paper-Edge Margin Anchors & Highlighting ───────────────────────────── */
+.silan-edge-margins {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+}
+.silan-edge-margin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  height: 26px;
+  padding: 0 9px;
+  border: var(--border-hairline) solid var(--line-amber);
+  border-radius: var(--radius-badge);
+  background: var(--amber-tint);
+  color: var(--amber);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-ui);
+  transition: background-color var(--dur-micro) ease, border-color var(--dur-micro) ease;
+}
+.silan-edge-margin-chip:hover,
+.silan-edge-margin-chip[data-active="true"] {
+  background: color-mix(in oklab, var(--amber-tint) 85%, var(--amber) 15%);
+}
+.silan-tiptap .ProseMirror [data-has-margin-note="true"] {
+  border-left-color: var(--line-amber);
+}
+.silan-tiptap .ProseMirror [data-margin-hovered="true"],
+.silan-tiptap .ProseMirror [data-margin-focused="true"] {
+  background: color-mix(in oklab, var(--amber-tint) 70%, transparent);
+  border-radius: var(--radius-row);
+}

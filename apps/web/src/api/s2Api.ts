@@ -55,17 +55,30 @@ export function stageS2Batch(
   );
 }
 
-export function resumeS2Fiber(
+export type ResumeS2FiberRequestBody = ResumeS2FiberBody & { continueRun?: boolean };
+
+function isUnsupportedContinueRunError(err: unknown): boolean {
+  if (!(err instanceof SilanApiError) || err.status !== 400) return false;
+  const text = `${err.code} ${err.message} ${err.details ? JSON.stringify(err.details) : ""}`;
+  return /Unrecognized key|continueRun/i.test(text);
+}
+
+export async function resumeS2Fiber(
   spaceId: string,
   fiberId: string,
-  body: ResumeS2FiberBody,
+  body: ResumeS2FiberRequestBody,
   requester: JsonRequester = silanClient,
 ): Promise<Exclude<S2FiberResumeOutcome, S2WakeRejectedOutcome>> {
-  return requester.request<Exclude<S2FiberResumeOutcome, S2WakeRejectedOutcome>>(
-    "POST",
-    `/api/spaces/${enc(spaceId)}/s2/fibers/${enc(fiberId)}/resume`,
-    body,
-  );
+  const path = `/api/spaces/${enc(spaceId)}/s2/fibers/${enc(fiberId)}/resume`;
+  try {
+    return await requester.request<Exclude<S2FiberResumeOutcome, S2WakeRejectedOutcome>>("POST", path, body);
+  } catch (err) {
+    if (body.continueRun !== undefined && isUnsupportedContinueRunError(err)) {
+      const { continueRun: _omit, ...legacyBody } = body;
+      return requester.request<Exclude<S2FiberResumeOutcome, S2WakeRejectedOutcome>>("POST", path, legacyBody);
+    }
+    throw err;
+  }
 }
 
 export function undoS2Batch(

@@ -76,6 +76,12 @@ export function describeBatchUndoOutcome(res: S2BatchUndoOutcome): BatchUndoCopy
 
 export interface SemanticDiffLine { kind: "add" | "del" | "hunk" | "ctx"; text: string }
 
+export function formatStepDuration(durationMs?: number): string | null {
+  if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs < 0) return null;
+  if (durationMs < 1000) return `${Math.round(durationMs)}ms`;
+  return `${(durationMs / 1000).toFixed(1)}s`;
+}
+
 export function parseUnifiedDiffLines(diff: string): SemanticDiffLine[] {
   if (!diff.trim()) return [];
   return diff.split("\n").map((line) => {

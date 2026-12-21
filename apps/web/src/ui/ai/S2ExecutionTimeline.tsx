@@ -4,9 +4,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { CaretDown, CaretRight, CodeBlock, Pause, Play, Warning } from "@/ui/icons";
 import { extractS2WakeRejected, resumeS2Fiber } from "@/api/s2Api";
 import { queryKeys } from "@/lib/queryKeys";
-import { describeS2Status, formatHarnessLabel, formatS2ToolLabel, summarizeS2Trace } from "@/lib/s2TimelineSummary";
+import { describeS2Status, formatHarnessLabel, formatS2ToolLabel, formatStepDuration, summarizeS2Trace } from "@/lib/s2TimelineSummary";
 import type { S2ExecutionTrace, S2FiberResumeOutcome, S2WakeRejectedOutcome } from "@/lib/v05Contracts";
+import type { S2LiveToolStep, S2RuntimeNotice } from "@/lib/v055Contracts";
 import type { AgentToolCall } from "@/types/domain";
+import { S2LiveStepList } from "@/ui/ai/S2LiveStepList";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { useSilanReducedMotion } from "@/ui/SilanMotionProvider";
@@ -26,10 +28,10 @@ export function describeTimelineResumeOutcome(res: S2FiberResumeOutcome, note = 
 
 /** Calm 1-line default-collapsed S2 execution timeline (`@base-ui/react` Collapsible + rAF coalescing). */
 export const S2ExecutionTimeline = memo(function S2ExecutionTimeline({
-  trace = null, liveTools = [], isStreaming = false, harness = "s2", spaceId = null, suspendedFiberId = null, onNotify, onFiberResumed,
+  trace = null, liveTools = [], liveSteps = [], runtimeNotice = null, isStreaming = false, harness = "s2", spaceId = null, suspendedFiberId = null, onNotify, onFiberResumed,
 }: {
-  trace?: S2ExecutionTrace | null; liveTools?: readonly AgentToolCall[]; isStreaming?: boolean; harness?: string | null;
-  spaceId?: string | null; suspendedFiberId?: string | null; onNotify?: (msg: string) => void; onFiberResumed?: () => void;
+  trace?: S2ExecutionTrace | null; liveTools?: readonly AgentToolCall[]; liveSteps?: readonly S2LiveToolStep[]; runtimeNotice?: S2RuntimeNotice | null;
+  isStreaming?: boolean; harness?: string | null; spaceId?: string | null; suspendedFiberId?: string | null; onNotify?: (msg: string) => void; onFiberResumed?: () => void;
 }) {
   const reducedMotion = useSilanReducedMotion();
   const queryClient = useQueryClient();
@@ -41,10 +43,10 @@ export const S2ExecutionTimeline = memo(function S2ExecutionTimeline({
   const [wakeRejected, setWakeRejected] = useState<S2WakeRejectedOutcome | null>(null);
   const [settled, setSettled] = useState<SettledTimelineState | null>(null);
 
-  const [snap, setSnap] = useState(() => ({ trace, liveTools }));
+  const [snap, setSnap] = useState(() => ({ trace, liveTools, liveSteps }));
   const rafRef = useRef<number | null>(null);
-  const latestRef = useRef({ trace, liveTools });
-  latestRef.current = { trace, liveTools };
+  const latestRef = useRef({ trace, liveTools, liveSteps });
+  latestRef.current = { trace, liveTools, liveSteps };
 
   useEffect(() => {
     if (!isStreaming || typeof globalThis.requestAnimationFrame !== "function") {
@@ -52,15 +54,15 @@ export const S2ExecutionTimeline = memo(function S2ExecutionTimeline({
         globalThis.cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
       }
-      setSnap({ trace, liveTools });
+      setSnap({ trace, liveTools, liveSteps });
       return;
     }
     if (rafRef.current !== null) return;
     rafRef.current = globalThis.requestAnimationFrame(() => {
       rafRef.current = null;
-      setSnap({ trace: latestRef.current.trace, liveTools: latestRef.current.liveTools });
+      setSnap({ trace: latestRef.current.trace, liveTools: latestRef.current.liveTools, liveSteps: latestRef.current.liveSteps });
     });
-  }, [isStreaming, trace, liveTools]);
+  }, [isStreaming, trace, liveTools, liveSteps]);
 
   useEffect(() => () => {
     if (rafRef.current !== null && typeof globalThis.cancelAnimationFrame === "function") {
@@ -71,6 +73,7 @@ export const S2ExecutionTimeline = memo(function S2ExecutionTimeline({
 
   const effectiveTrace = isStreaming ? snap.trace : trace;
   const effectiveLiveTools = isStreaming ? snap.liveTools : liveTools;
+  const effectiveLiveSteps = isStreaming ? snap.liveSteps : liveSteps;
 
   const steps = useMemo<DisplayStep[]>(() => {
     if (effectiveTrace?.toolCalls?.length) {
@@ -87,7 +90,8 @@ export const S2ExecutionTimeline = memo(function S2ExecutionTimeline({
   const derivedRawStatus = settled ? settled.status : fiberId ? "suspended" : isStreaming ? "running"
     : steps.some((s) => s.status === "error" || s.status === "failed" || s.status === "blocked") ? "failed" : "completed";
   const statusInfo = describeS2Status(derivedRawStatus);
-  const summaryLine = summarizeS2Trace(effectiveTrace, effectiveLiveTools);
+  const summaryTools = effectiveLiveTools.length > 0 ? effectiveLiveTools : effectiveLiveSteps.map((s) => ({ name: s.toolName }));
+  const summaryLine = summarizeS2Trace(effectiveTrace, summaryTools);
   const harnessLabel = formatHarnessLabel(harness);
 
   const handleInterjectSubmit = async (approved: boolean) => {
@@ -131,12 +135,15 @@ export const S2ExecutionTimeline = memo(function S2ExecutionTimeline({
 
         <Collapsible.Panel className={cn("overflow-hidden", !reducedMotion && "transition-[height,opacity] duration-fast ease-out")}>
           <div className="mt-2.5 border-t border-line-soft pt-2">
-            {steps.length > 0 ? (
+            {!effectiveTrace?.toolCalls?.length && effectiveLiveSteps.length > 0 ? (
+              <S2LiveStepList steps={effectiveLiveSteps} notice={runtimeNotice} isStreaming={isStreaming} compact />
+            ) : steps.length > 0 ? (
               <ol className="flex flex-col gap-1.5">
                 {steps.map((step, idx) => {
                   const st = describeS2Status(step.status);
                   const isSandbox = step.toolName === "sandbox_compute" || Boolean(step.preview);
                   const isSandboxOpen = sandboxOpenId === step.id;
+                  const durationLabel = formatStepDuration(step.durationMs);
                   return (
                     <li key={step.id} className="flex flex-col gap-1 rounded-row bg-surface px-2.5 py-1.5 text-meta">
                       <div className="flex items-center justify-between gap-2">
@@ -145,14 +152,11 @@ export const S2ExecutionTimeline = memo(function S2ExecutionTimeline({
                           <span className="truncate text-ink">{formatS2ToolLabel(step.toolName)}</span>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
-                          {step.durationMs !== undefined && (
-                            <span className="font-mono text-micro text-ink-3 tabular-nums">{step.durationMs}ms</span>
-                          )}
+                          {durationLabel && <span className="font-mono text-micro text-ink-3 tabular-nums">{durationLabel}</span>}
                           <Badge tone={st.tone}>{st.label}</Badge>
                           {isSandbox && (
                             <button
-                              type="button"
-                              aria-expanded={isSandboxOpen}
+                              type="button" aria-expanded={isSandboxOpen}
                               onClick={() => setSandboxOpenId((cur) => (cur === step.id ? null : step.id))}
                               className="inline-flex items-center gap-1 rounded-control px-1.5 py-0.5 text-micro text-ink-3 hover:bg-hover hover:text-ink"
                             >

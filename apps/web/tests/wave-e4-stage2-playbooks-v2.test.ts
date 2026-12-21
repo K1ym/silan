@@ -184,7 +184,7 @@ test("Wave E4 S2-B (2): PlaybookV2Runner renders domain-neutral structured input
   assert.doesNotMatch(idleHtml, /<textarea/i, "must use structured domain-neutral inputs with ZERO raw JSON textarea");
   assert.match(idleHtml, /role="switch"/);
   assert.match(idleHtml, /type="number"/);
-  assert.match(idleHtml, /<select /);
+  assert.match(idleHtml, /role="combobox"/);
   assert.match(idleHtml, /新增一条规则/);
   assert.match(idleHtml, /确定性断言/);
   assert.match(idleHtml, /沙箱配方/);
