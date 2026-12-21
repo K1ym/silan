@@ -485,7 +485,7 @@ export function scanVisibleEntriesForBudget(
 
 export function queryAccessLogRows(
   db: DatabaseSync,
-  opts?: { crossSpaceOnly?: boolean; actorId?: string; clientId?: string; layer?: MemoryLayer; limit?: number },
+  opts?: { crossSpaceOnly?: boolean; actorId?: string; clientId?: string; layer?: MemoryLayer; limit?: number; order?: "asc" | "desc" },
 ): MemoryAccessLogEntry[] {
   const where: string[] = [];
   const params: Array<string | number> = [];
@@ -504,8 +504,9 @@ export function queryAccessLogRows(
   }
   const whereClause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
   const limit = Math.min(1000, Math.max(1, Math.floor(opts?.limit ?? 200)));
+  const orderSql = opts?.order === "desc" ? "DESC" : "ASC";
   const rows = db
-    .prepare(`SELECT * FROM memory_access_log ${whereClause} ORDER BY id ASC LIMIT ?`)
+    .prepare(`SELECT * FROM memory_access_log ${whereClause} ORDER BY id ${orderSql} LIMIT ?`)
     .all(...params, limit) as unknown as AccessLogRow[];
   return rows.map(mapAccessLogRow);
 }

@@ -65,7 +65,7 @@ import {
   registerWsTicketRoute,
 } from "./routes-auth.ts";
 import { registerStaticWebRoutes } from "./static-web.ts";
-import { isReservedNewPersonalCompartmentId, type DaemonRouterDeps, type DaemonVariables } from "./types.ts";
+import { derivePersonalSpaceCompartmentId, isReservedNewPersonalCompartmentId, isSafeCompartmentPathSegment, type DaemonRouterDeps, type DaemonVariables } from "./types.ts";
 
 export type { DaemonRouterDeps, DaemonVariables };
 
@@ -204,12 +204,11 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
     const privCap = assertSpacePrivilegedCapabilitiesAuth(c.get("auth"), null, parsed.data);
     if (!privCap.ok) return c.json({ error: privCap.error }, 403);
-    if (parsed.data.compartmentId === "cmp_global") {
-      return c.json({ error: "ReservedCompartmentId: 'cmp_global' is reserved for unscoped global memory" }, 403);
+    if (parsed.data.compartmentId !== undefined && !isSafeCompartmentPathSegment(parsed.data.compartmentId)) {
+      return c.json({ error: "InvalidCompartmentId: compartmentId must be 1..128 safe ASCII chars without '..'" }, 400);
     }
-    const targetCompartmentId =
-      parsed.data.compartmentId ??
-      (parsed.data.id ? (parsed.data.id === "global" ? "cmp_space_global" : `cmp_${parsed.data.id}`) : null);
+    if (parsed.data.compartmentId === "cmp_global") return c.json({ error: "ReservedCompartmentId: 'cmp_global' is reserved for unscoped global memory" }, 403);
+    const targetCompartmentId = parsed.data.compartmentId ?? (parsed.data.id ? derivePersonalSpaceCompartmentId(parsed.data.id) : null);
     if (targetCompartmentId) {
       if (isReservedNewPersonalCompartmentId(targetCompartmentId)) {
         return c.json({ error: `ReservedCompartmentId: '${targetCompartmentId}' is reserved` }, 403);
@@ -249,6 +248,7 @@ export function createDaemonRouter(deps: DaemonRouterDeps): Hono<{ Variables: Da
       return c.json({ space }, 201);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("InvalidCompartmentId")) return c.json({ error: "InvalidCompartmentId" }, 400);
       if (msg.includes("ReservedCompartmentId")) return c.json({ error: "ReservedCompartmentId" }, 403);
       if (msg.includes("UNIQUE")) return c.json({ error: "SpaceAlreadyExists" }, 409);
       return c.json({ error: "CreateSpaceFailed" }, 400);
