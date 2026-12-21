@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
+import { sanitizeExternalExecutorStepRequest } from "./s2-adapter-helpers.ts";
 import {
-  assertOutboundPromptClean,
   buildWhitelistedEnv,
   createExecutorStreamRedactors,
   createIsolatedExecHome,
@@ -98,7 +98,7 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
   async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {
     const activeRedactor = req.redactor ?? this.redactor;
     const activeScanner = req.scanner ?? this.scanner;
-    assertOutboundPromptClean(activeScanner, req);
+    req = sanitizeExternalExecutorStepRequest(req, activeScanner, activeRedactor);
     if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before claude CLI");
 
     const startMs = this.nowMs();

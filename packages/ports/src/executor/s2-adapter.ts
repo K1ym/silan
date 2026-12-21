@@ -3,6 +3,7 @@ import {
   filterS2ToolsForCapabilities,
   getS2ToolDescriptor,
   runS2ExecutionLoop,
+  S2_CHECKPOINT_MARKER,
   type S2HistoryMessage,
   type S2ToolBackend,
 } from "../../../cognition/src/index.ts";
@@ -21,10 +22,13 @@ import {
 } from "../model/index.ts";
 import {
   createNoopReadOnlyBackend,
+  createPiAiS2RecoveryClassifiers,
   createS2LifecycleForwarder,
   defaultS2Cap,
   modelHistoryToS2,
   normalizeToolCallId,
+  redactModelHistoryForWire,
+  redactSectionsForWire,
   redactUnknownForHistory,
   s2HistoryToModel,
   toTurnToolDefs,
@@ -35,6 +39,7 @@ import {
   emitRedactedExecutorEvent,
   parseStructuredPayload,
   redactExecutorText,
+  redactOutboundWireText,
   resolveStepApiKeyBuffer,
   sha256Text,
   type ExecutorCapabilities,
@@ -84,6 +89,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
 
   async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {
     const activeRedactor = req.redactor ?? this.opts.redactor;
+    const outboundRedactor = req.outboundRedactor;
     const activeScanner = req.scanner ?? this.opts.scanner;
     assertOutboundPromptClean(activeScanner, req);
     if (req.signal.aborted) {
@@ -181,6 +187,38 @@ export class S2ExecutorAdapter implements ExecutorPort {
       req.turnTools && req.turnTools.length > 0 ? req.turnTools : undefined;
     const useSectionedPrompt = Boolean(req.s2PromptBundle || req.staticSystemSections);
     const forwardLifecycle = createS2LifecycleForwarder(req.onEvent, activeRedactor);
+    const resolvedWindowMeta = this.opts.modelPort.resolveContextWindow(req.provider, req.modelId);
+    const resolvedContextWindow = req.s2ContextWindowOverride ?? resolvedWindowMeta.contextWindow;
+    const catalogMaxTokens = resolvedWindowMeta.maxTokens;
+    const resolvedDesiredMaxOutput =
+      req.maxTokens !== undefined
+        ? catalogMaxTokens !== undefined
+          ? Math.min(req.maxTokens, catalogMaxTokens)
+          : req.maxTokens
+        : (catalogMaxTokens ?? 4096);
+    const piRecoveryClassifiers = createPiAiS2RecoveryClassifiers({
+      provider: req.provider,
+      modelId: req.modelId,
+      contextWindow: resolvedContextWindow,
+      desiredMaxOutput: resolvedDesiredMaxOutput,
+    });
+    const resolvedTaskId = req.taskId ?? `s2:${req.runId}`;
+    const hasRemainingBudget = (): boolean => {
+      if (turnCapUsd !== null && totalCostUsd >= turnCapUsd) return false;
+      const status = this.opts.modelPort.getBudgetStatus();
+      if (status.remainingDailyUsd <= 0) return false;
+      if (status.perTaskLimitUsd > 0) {
+        if (totalCostUsd >= status.perTaskLimitUsd) return false;
+        const taskSpent = this.opts.modelPort
+          .getSpendRecords()
+          .reduce((acc, r) => (r.taskId === resolvedTaskId ? acc + r.costUsd : acc), 0);
+        if (taskSpent >= status.perTaskLimitUsd) return false;
+      }
+      return true;
+    };
+    const estimatedBasePromptTokens =
+      Math.ceil((req.staticSystemPrefix.length + (req.dynamicContext?.length ?? 0)) / 4) +
+      estimateToolSchemaTokens(req.turnTools ?? []);
 
     try {
       const loopRes = await runS2ExecutionLoop({
@@ -209,6 +247,49 @@ export class S2ExecutorAdapter implements ExecutorPort {
         targetTokens: req.s2TargetTokens,
         signal: req.signal,
         validateRunBasis: req.validateRunBasis,
+        steerQueue: req.s2SteerQueue,
+        recovery: {
+          contextWindow: resolvedContextWindow,
+          desiredMaxOutput: resolvedDesiredMaxOutput,
+          estimatedBasePromptTokens,
+          hasRemainingBudget,
+          classifyError: piRecoveryClassifiers.classifyError,
+          classifyResult: piRecoveryClassifiers.classifyResult,
+          summarizeCompaction: async ({ systemPrompt, userPrompt, signal }) => {
+            if (turnCapUsd !== null && totalCostUsd >= turnCapUsd * 0.92) return null;
+            if (!hasRemainingBudget()) return null;
+            const scrubbedUserPrompt = redactOutboundWireText(userPrompt, activeRedactor, outboundRedactor);
+            assertOutboundPromptClean(activeScanner, { staticSystemPrefix: systemPrompt, prompt: scrubbedUserPrompt });
+            const keyBuf = resolveStepApiKeyBuffer(req);
+            try {
+              const summaryTurn = await this.opts.modelPort.completeTurn({
+                provider: req.provider,
+                modelId: req.modelId,
+                spaceId: req.spaceId,
+                taskId: resolvedTaskId,
+                staticSystemPrefix: systemPrompt,
+                userText: scrubbedUserPrompt,
+                tools: [],
+                explicitWeight: "lightweight",
+                cacheRetention: "none",
+                maxTokens: Math.min(1024, req.s2Policy?.compaction.reserveTokensCap ?? 16_000),
+                apiKey: keyBuf ? keyBuf.toString("utf8") : undefined,
+                onSpendSettled: (rec) => {
+                  anyUsageObserved = true;
+                  totalInputTokens += rec.inputTokens;
+                  totalOutputTokens += rec.outputTokens;
+                  totalCacheReadTokens += rec.cacheReadTokens;
+                  totalCacheWriteTokens += rec.cacheWriteTokens;
+                  totalCostUsd += rec.costUsd;
+                },
+                signal,
+              });
+              return redactExecutorText(summaryTurn.text, activeRedactor);
+            } finally {
+              if (keyBuf) zeroBuffer(keyBuf);
+            }
+          },
+        },
         onLifecycleEvent: forwardLifecycle,
         backend,
         nowMs: this.nowMs,
@@ -240,15 +321,28 @@ export class S2ExecutorAdapter implements ExecutorPort {
                 : undefined;
 
             const staticSystemSections = useSectionedPrompt
-              ? (req.staticSystemSections ?? initialSystemSections)
+              ? redactSectionsForWire(req.staticSystemSections ?? initialSystemSections, activeRedactor, outboundRedactor)
               : undefined;
-            // RT-W1-B3: Scan final rendered staticSystemSections & any mid-run system section deltas before dispatch.
+            // RT-W1-B3 & RT-W2-B3 (3b/3c): Scan rendered system sections, deltas, and dynamic user inputs using
+            // caller-authorized scanner; pre-scrub synthesized `[S2 Working Checkpoint]` messages with wire redactor.
+            const hasL2Checkpoint = history.some(
+              (m) => m.role === "user" && m.content.includes(S2_CHECKPOINT_MARKER),
+            );
             const deltaSectionTexts: Record<string, string> = {};
+            const dynamicUserTexts: string[] = [];
             history.forEach((h, hIdx) => {
               if (h.role === "system" && h.sections) {
                 for (const [k, v] of Object.entries(h.sections)) {
-                  if (typeof v === "string") deltaSectionTexts[`delta_${hIdx}_${k}`] = v;
+                  if (typeof v === "string") {
+                    deltaSectionTexts[`delta_${hIdx}_${k}`] = redactOutboundWireText(v, activeRedactor, outboundRedactor);
+                  }
                 }
+              } else if (h.role === "user" && (hasL2Checkpoint || hIdx !== initialUserIndex)) {
+                dynamicUserTexts.push(
+                  h.content.includes(S2_CHECKPOINT_MARKER)
+                    ? redactOutboundWireText(h.content, activeRedactor, outboundRedactor)
+                    : h.content,
+                );
               }
             });
             assertOutboundPromptClean(activeScanner, {
@@ -256,14 +350,15 @@ export class S2ExecutorAdapter implements ExecutorPort {
                 ...(staticSystemSections ?? {}),
                 ...deltaSectionTexts,
               },
+              ...(dynamicUserTexts.length > 0 ? { prompt: dynamicUserTexts.join("\n") } : {}),
             });
 
             const common = {
               provider: req.provider,
               modelId: req.modelId,
               spaceId: req.spaceId,
-              taskId: req.taskId ?? `s2:${req.runId}`,
-              staticSystemPrefix: req.staticSystemPrefix,
+              taskId: resolvedTaskId,
+              staticSystemPrefix: redactOutboundWireText(req.staticSystemPrefix, activeRedactor, outboundRedactor),
               ...(staticSystemSections ? { staticSystemSections } : {}),
               tools: leadingTools,
               thinkingEffort: req.thinkingEffort,
@@ -297,13 +392,15 @@ export class S2ExecutorAdapter implements ExecutorPort {
             };
 
             handle =
-              stepIndex === 0
+              stepIndex === 0 && !hasL2Checkpoint
                 ? this.opts.modelPort.streamTurn({
                     ...common,
-                    dynamicContext: req.dynamicContext,
-                    userText,
+                    dynamicContext: req.dynamicContext
+                      ? redactOutboundWireText(req.dynamicContext, activeRedactor, outboundRedactor)
+                      : undefined,
+                    userText: redactOutboundWireText(userText, activeRedactor, outboundRedactor),
                     images: req.images,
-                    history: req.history,
+                    history: redactModelHistoryForWire(req.history, activeRedactor, outboundRedactor),
                   })
                 : this.opts.modelPort.streamTurn({
                     ...common,
@@ -311,11 +408,12 @@ export class S2ExecutorAdapter implements ExecutorPort {
                     userText: "",
                     history: s2HistoryToModel(
                       history,
-                      initialUserIndex,
+                      hasL2Checkpoint ? -1 : initialUserIndex,
                       req.images,
                       activeRedactor,
                       trailingToolsRemoved,
                       req.s2PromptBundle,
+                      outboundRedactor,
                     ),
                   });
             if (stepIndex === 0) req.onStreamReady?.();
@@ -333,11 +431,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
                 const safe = streamRedactors.pushThinking(ev.delta);
                 if (safe) req.onModelStreamEvent?.({ type: "thinking_delta", delta: safe });
               } else if (ev.type === "error") {
-                const tail = streamRedactors.flushAll();
-                if (tail.thinkingTail) req.onModelStreamEvent?.({ type: "thinking_delta", delta: tail.thinkingTail });
-                if (tail.deltaTail) req.onModelStreamEvent?.({ type: "text_delta", delta: tail.deltaTail });
-                const safeErr = redactExecutorText(ev.errorMessage, activeRedactor);
-                req.onModelStreamEvent?.({ type: "error", errorMessage: safeErr });
+                streamRedactors.flushAll();
               }
             }
             const endTail = streamRedactors.flushAll();
@@ -373,6 +467,12 @@ export class S2ExecutorAdapter implements ExecutorPort {
                 arguments: tc.arguments,
               })),
               stopReason: turn.stopReason,
+              usage: {
+                inputTokens: turn.usage.inputTokens,
+                outputTokens: turn.usage.outputTokens,
+                cacheReadTokens: turn.usage.cacheReadTokens,
+                cacheWriteTokens: turn.usage.cacheWriteTokens,
+              },
             };
           } catch (err) {
             streamRedactors.flushAll();

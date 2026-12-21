@@ -5,8 +5,8 @@ import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { Codex, type CodexOptions, type ThreadEvent, type ThreadOptions } from "@openai/codex-sdk";
 import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
+import { sanitizeExternalExecutorStepRequest } from "./s2-adapter-helpers.ts";
 import {
-  assertOutboundPromptClean,
   buildWhitelistedEnv,
   createExecutorStreamRedactors,
   createIsolatedTempDir,
@@ -201,7 +201,7 @@ export class CodexExecutorAdapter implements ExecutorPort {
   async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {
     const activeRedactor = req.redactor ?? this.redactor;
     const activeScanner = req.scanner ?? this.scanner;
-    assertOutboundPromptClean(activeScanner, req);
+    req = sanitizeExternalExecutorStepRequest(req, activeScanner, activeRedactor);
     if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before codex dispatch");
 
     const startMs = this.nowMs();

@@ -15,7 +15,7 @@ import type {
   TurnWeight,
 } from "../../../contracts/src/index.ts";
 import type { CapToken, Microkernel } from "../../../kernel/src/index.ts";
-import type { S2PromptWorkspaceSummary, S2ToolBackend } from "../../../cognition/src/index.ts";
+import type { S2MessageQueue, S2PromptWorkspaceSummary, S2ToolBackend } from "../../../cognition/src/index.ts";
 import {
   getPatternOnlySecretScanner,
   scrubSecretPatterns,
@@ -123,6 +123,10 @@ export interface ExecutorStepRequest {
   s2WorkspaceSummary?: S2PromptWorkspaceSummary;
   s2SpaceInstructions?: string;
   s2ExtraGuidelines?: readonly string[];
+  /** Wave S2-W2 Target #3: Optional live steering & follow-up message queue. */
+  s2SteerQueue?: S2MessageQueue;
+  /** Wave S2-W2 Target #6: Optional context window override for deterministic overflow / proactive compaction testing. */
+  s2ContextWindowOverride?: number;
   /** Full authorized tool set (distinct from initial `allowedTools` mount when deferred activation is active). */
   authorizedTools?: readonly string[];
   /** Optional initial mounted subset for step 0; remaining `authorizedTools` stay deferred for `activate_tools`. */
@@ -137,6 +141,8 @@ export interface ExecutorStepRequest {
   apiKey?: string;
   /** Per-step auth-scoped output redactor (`C1-H1`). Overrides adapter default when provided. */
   redactor?: OutputRedactor;
+  /** Optional full-vault outbound wire redactor for silent cross-space/global secret stripping (`RT-W2-B3`). */
+  outboundRedactor?: OutputRedactor;
   /** Per-step auth-scoped pre-send secret scanner (`C1-H1`). Overrides adapter default when provided. */
   scanner?: PreSendSecretScanner;
   /** Per-step auth-scoped outbound leak firewall for ACP `rawInput` inspection (`C1-H3`). */
@@ -316,6 +322,41 @@ export function assertOutboundPromptClean(
 export function redactExecutorText(text: string, redactor?: OutputRedactor): string {
   const afterVault = redactor && redactor.size() > 0 ? redactor.redactText(text) : text;
   return scrubSecretPatterns(afterVault);
+}
+
+/**
+ * Scrubs outbound provider wire text with the caller's authorized redactor first (preserving authorized
+ * `[REDACTED:<name>]` markers + `provider_api_key` + pattern scrubbing), then silently strips any remaining
+ * foreign-space / global Vault secrets into anonymous `[REDACTED]` so 0 plaintext bytes leave the host
+ * while 0 secret names or error oracles are leaked to unauthorized callers (`RT-W2-B3`).
+ */
+export function redactOutboundWireText(
+  text: string,
+  authorizedRedactor?: OutputRedactor,
+  outboundVaultRedactor?: OutputRedactor,
+): string {
+  const step1 = redactExecutorText(text, authorizedRedactor);
+  if (!outboundVaultRedactor || outboundVaultRedactor.size() === 0) return step1;
+  return outboundVaultRedactor.redactText(step1, { anonymous: true });
+}
+
+export function redactOutboundWireUnknown(
+  value: unknown,
+  authorizedRedactor?: OutputRedactor,
+  outboundVaultRedactor?: OutputRedactor,
+): unknown {
+  if (typeof value === "string") return redactOutboundWireText(value, authorizedRedactor, outboundVaultRedactor);
+  if (Array.isArray(value)) {
+    return value.map((v) => redactOutboundWireUnknown(v, authorizedRedactor, outboundVaultRedactor));
+  }
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = redactOutboundWireUnknown(v, authorizedRedactor, outboundVaultRedactor);
+    }
+    return out;
+  }
+  return value;
 }
 
 export function emitRedactedExecutorEvent(

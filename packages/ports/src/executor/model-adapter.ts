@@ -1,12 +1,14 @@
 import crypto from "node:crypto";
 import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { ModelPort } from "../model/index.ts";
+import { redactModelHistoryForWire } from "./s2-adapter-helpers.ts";
 import {
   assertOutboundPromptClean,
   createExecutorStreamRedactors,
   emitRedactedExecutorEvent,
   parseStructuredPayload,
   redactExecutorText,
+  redactOutboundWireText,
   resolveStepApiKeyBuffer,
   sha256Text,
   type ExecutorCapabilities,
@@ -80,10 +82,12 @@ export class ModelExecutorAdapter implements ExecutorPort {
         modelId: req.modelId,
         spaceId: req.spaceId,
         taskId: req.taskId ?? `collab:${req.runId}`,
-        staticSystemPrefix: req.staticSystemPrefix,
-        dynamicContext: req.dynamicContext,
-        userText,
-        history: req.history,
+        staticSystemPrefix: redactOutboundWireText(req.staticSystemPrefix, activeRedactor, req.outboundRedactor),
+        dynamicContext: req.dynamicContext
+          ? redactOutboundWireText(req.dynamicContext, activeRedactor, req.outboundRedactor)
+          : req.dynamicContext,
+        userText: redactOutboundWireText(userText, activeRedactor, req.outboundRedactor),
+        history: redactModelHistoryForWire(req.history, activeRedactor, req.outboundRedactor),
         images: req.images,
         tools: req.turnTools,
         thinkingEffort: req.thinkingEffort,

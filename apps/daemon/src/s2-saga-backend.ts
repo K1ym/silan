@@ -84,8 +84,11 @@ export function abortS2RunsForTarget(
   for (const entry of aborts.values()) {
     const matchSpace = target.spaceId === undefined || entry.spaceId === target.spaceId;
     const matchBot = target.botId === undefined || entry.botId === target.botId;
-    if (matchSpace && matchBot && !entry.controller.signal.aborted) {
-      entry.controller.abort(new Error(reason));
+    if (matchSpace && matchBot) {
+      entry.steerQueue?.close();
+      if (!entry.controller.signal.aborted) {
+        entry.controller.abort(new Error(reason));
+      }
     }
   }
 }

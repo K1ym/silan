@@ -10,6 +10,7 @@ import type {
   PlanStore,
   PlaybookV2Store,
   PreferenceRecorder,
+  S2MessageQueue,
   TensionCardStore,
   TrustCellStore,
 } from "../../../packages/cognition/src/index.ts";
@@ -267,7 +268,9 @@ export interface ActiveCollaborationAbort {
 export interface ActiveS2RunAbort {
   spaceId: string | null;
   botId: string | null;
+  ownerActorId?: string;
   controller: AbortController;
+  steerQueue?: S2MessageQueue;
 }
 
 export interface PendingTrustEffectMeta {

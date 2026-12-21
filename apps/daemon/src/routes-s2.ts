@@ -15,6 +15,7 @@ import {
 import type { Right } from "../../../packages/kernel/src/index.ts";
 import { deriveActorId, parseJsonBody, resolveAuthorizedSpaceId } from "./route-helpers.ts";
 import { registerS2AssetRoutes } from "./routes-s2-assets.ts";
+import { registerS2ControlRoutes } from "./routes-s2-control.ts";
 import { resolveFileWriteTrustActor } from "./routes-trust-cells.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
 import { createS2BatchSagaBackend, mintSpaceS2Cap } from "./s2-tool-backend.ts";
@@ -91,6 +92,7 @@ export function registerS2Routes(
   deps: DaemonRouterDeps,
 ): void {
   registerS2AssetRoutes(app, deps);
+  registerS2ControlRoutes(app, deps);
   app.get("/api/spaces/:id/s2/batches", (c) => {
     const spaceId = c.req.param("id");
     const auth = c.get("auth");

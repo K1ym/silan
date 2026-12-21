@@ -16,13 +16,13 @@ import {
   type CollaborationSummary,
   type ExecutorEvent,
 } from "../../../packages/contracts/src/index.ts";
-import type { ObservedUsageTelemetry } from "../../../packages/ports/src/executor/index.ts";
+import { sanitizeExternalExecutorStepRequest, type ExecutorStepRequest, type ObservedUsageTelemetry } from "../../../packages/ports/src/executor/index.ts";
 import { zeroBuffer, type OutputRedactor, type RuntimeCredentialLease } from "../../../packages/secrets/src/index.ts";
 import { captureCollaborationBaseline, loadCollaborationRunBaseline, prepareCollaborationMcpBridge, settleCollaborationStepAttemptSpend } from "./collaboration-baseline.ts";
 import { verifyRoundEvidenceCandidates } from "./collaboration-evidence.ts";
-import { resolveCustomGatewayForProvider, resolveProviderEgressOrigins } from "./executor-failover-runner.ts";
+import { EXTERNAL_CLI_HARNESSES, resolveCustomGatewayForProvider, resolveProviderEgressOrigins } from "./executor-failover-runner.ts";
 import { buildStaleRunBasisPayload, captureRunBasis, validateRunBasis, type RunBasisSnapshot } from "./runtime-basis.ts";
-import { acquireProviderCredentialLease, getScannerForAuth, scrubSecretPatterns } from "./runtime-tools.ts";
+import { acquireProviderCredentialLease, getCallerSpaceScanner, scrubSecretPatterns } from "./runtime-tools.ts";
 import type { CollaborationRunBundle } from "./store-collaborations.ts";
 import type { DaemonAuthContext, DaemonRouterDeps } from "./types.ts";
 
@@ -307,8 +307,8 @@ export async function executeCollaborationStep(params: {
       });
     }
 
-    stepRedactor = deps.getRedactorForAuth(auth).clone();
-    const stepScanner = getScannerForAuth(deps, auth);
+    stepRedactor = (space.spaceKind === "shared" ? deps.getRedactorForSpace(space.id) : deps.getRedactorForAuth(auth)).clone();
+    const stepScanner = getCallerSpaceScanner(deps, auth, space);
     const stepLeakFirewall = deps.getLeakFirewallForAuth(auth);
     leasedCred = await acquireProviderCredentialLease({
       deps,
@@ -369,40 +369,32 @@ export async function executeCollaborationStep(params: {
     const egress = resolveProviderEgressOrigins(deps, participant.provider);
     const customGateway = resolveCustomGatewayForProvider(deps, participant.provider);
 
-    const stepResult = await adapter.executeStep({
-      runId,
-      spaceId: space.id,
-      compartmentId: space.compartmentId,
-      botId: participant.botId,
-      botCompartmentId: participant.botCompartmentId,
-      provider: participant.provider,
-      modelId: participant.modelId,
-      staticSystemPrefix,
-      dynamicContext,
-      prompt,
+    const rawStepReq: ExecutorStepRequest = {
+      runId, spaceId: space.id, compartmentId: space.compartmentId,
+      botId: participant.botId, botCompartmentId: participant.botCompartmentId,
+      provider: participant.provider, modelId: participant.modelId,
+      staticSystemPrefix, dynamicContext, prompt,
       resumeSessionId:
         adapter.capabilities.supportsResume && epochAtDispatch === bundle.run.authorityEpochStart
           ? (participant.adapterSessionId ?? undefined)
           : undefined,
-      allowedTools: bot.toolWhitelist,
-      capCeiling: participant.capCeiling,
-      mountedFolders: space.mountedFolders,
-      maxCostUsd: clampedCostUsd,
-      redactor: activeRedactor,
-      scanner: stepScanner,
-      leakFirewall: stepLeakFirewall,
+      allowedTools: bot.toolWhitelist, capCeiling: participant.capCeiling,
+      mountedFolders: space.mountedFolders, maxCostUsd: clampedCostUsd,
+      redactor: activeRedactor, outboundRedactor: deps.redactor,
+      scanner: stepScanner, leakFirewall: stepLeakFirewall,
       isolationLauncher: deps.executorIsolationLauncher,
-      allowedEgressOrigins: egress.allowedOrigins,
-      allowLocalGatewayOrigins: egress.localGatewayOrigins,
+      allowedEgressOrigins: egress.allowedOrigins, allowLocalGatewayOrigins: egress.localGatewayOrigins,
       ...(customGateway ? { customGateway } : {}),
       ...(collabBridge ? { mcpBridge: collabBridge.mcpBridge } : {}),
       ...(leasedCred ? { credentialLease: leasedCred.lease } : {}),
-      onUsageObserved: (u) => {
-        latestObservedUsage = u;
-      },
-      onEvent,
-      signal: abortController.signal,
-    });
+      onUsageObserved: (u) => { latestObservedUsage = u; },
+      onEvent, signal: abortController.signal,
+    };
+    const stepResult = await adapter.executeStep(
+      EXTERNAL_CLI_HARNESSES.has(adapter.capabilities.harness) || adapter.capabilities.requiresExternalBinary
+        ? sanitizeExternalExecutorStepRequest(rawStepReq, stepScanner, activeRedactor)
+        : rawStepReq,
+    );
 
     // Settle attempt spend deterministically BEFORE basis/CAS checks and response construction (`C1-H6`).
     const actualCostUsd = Number(Math.max(0, stepResult.usage.costUsd).toFixed(6));

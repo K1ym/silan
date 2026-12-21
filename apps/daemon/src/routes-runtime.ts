@@ -8,7 +8,7 @@ import { redactCrossSpaceTensionHits } from "./routes-cognition.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { parseRuntimeAttachments } from "./runtime-attachments.ts";
 import { buildStaleRunBasisPayload, captureRunBasis, isSpaceCompartmentShredded, ReflectBodySchema, RuntimeTurnBodySchema, SignalBodySchema, validateRunBasis } from "./runtime-basis.ts";
-import { buildTurnRedactor, canCallProviderModel, formatSseFrame, getScannerForAuth, resolveProviderApiKey, scrubSecretPatterns, SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX } from "./runtime-tools.ts";
+import { buildTurnRedactor, canCallProviderModel, formatSseFrame, getCallerSpaceScanner, resolveProviderApiKey, scrubSecretPatterns, SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX } from "./runtime-tools.ts";
 import { collectDisclosedCompartmentIds, collectExcludedTensionCompartmentIds, createGuardedTurnSseResponse, createLinkedTurnAbort, prepareSpaceTurnSpeaker } from "./runtime-bot-turn.ts";
 import { buildLocalSpaceContextReply, ensureNonEmptySingleTurnResult } from "./runtime-single-turn-fallback.ts";
 import { buildRuntimeS2RunConfig } from "./s2-space-instructions.ts";
@@ -125,7 +125,7 @@ export function registerRuntimeRoutes(
         return c.json({ error: err instanceof Error ? err.message : "AttachmentParseFailed" }, 400);
       }
     }
-    const scannerToUse = space.spaceKind === "shared" ? deps.getScannerForSpace(space.id) : getScannerForAuth(deps, auth);
+    const scannerToUse = getCallerSpaceScanner(deps, auth, space);
     const scanSample = [body.prompt, ...(parsedAttachments?.scannableTexts ?? [])].join("\n");
     const scanRes = scannerToUse.scan(scanSample);
     if (!scanRes.clean) {
@@ -212,8 +212,8 @@ export function registerRuntimeRoutes(
       dataDir: deps.dataDir,
       space,
       botId: prepared.bot?.id ?? null,
-      redactor: space.spaceKind === "shared" ? deps.getRedactorForSpace(space.id) : deps.redactor,
-      scanner: space.spaceKind === "shared" ? deps.getScannerForSpace(space.id) : deps.scanner,
+      redactor: auth.isHuman && space.spaceKind !== "shared" ? deps.getRedactorForAuth(auth) : deps.getRedactorForSpace(space.id),
+      scanner: scannerToUse,
     });
     const {
       effectiveAllTools,
@@ -501,7 +501,7 @@ export function registerRuntimeRoutes(
         ...(parsedAttachments && parsedAttachments.images.length > 0 ? { images: parsedAttachments.images } : {}),
         thinkingEffort: turnReq.thinkingEffort, turnWeight, toolSelection, effectiveAllTools, usingLegacyToolSet,
         maxTokens: body.maxTokens, apiKey, redactor: turnRedactor.executorRedactor,
-        scanner: space.spaceKind === "shared" ? deps.getScannerForSpace(space.id) : deps.scanner,
+        scanner: scannerToUse,
         s2RunConfig, memoryCtx: prepared.memoryCtx, abortController: turnAbort.controller,
         validateRunBasis: () => {
           const check = validateRunBasis(deps, runBasis);
@@ -541,7 +541,7 @@ export function registerRuntimeRoutes(
           formatError: formatTurnError,
           onEmptyResult: (sr, emit) =>
             ensureNonEmptySingleTurnResult({
-              primaryResult: sr, modelPort: deps.modelPort, baseReq: turnReq, turnRedactor,
+              primaryResult: sr, modelPort: deps.modelPort, baseReq: turnReq, turnRedactor, outboundRedactor: deps.redactor,
               locale: effectiveLocale, noToolContinuationTemplate: s2RunConfig.promptBundle.templates.noToolContinuation,
               checkBasis: checkSpaceBasis, signal: turnAbort.controller.signal,
               emitTextDelta: emit.textDelta, emitThinkingDelta: emit.thinkingDelta,
@@ -560,7 +560,7 @@ export function registerRuntimeRoutes(
       const rawSafeResult = turnRedactor.redactUnknown(rawResult);
       const filteredResult = { ...rawSafeResult, toolCalls: rawSafeResult.toolCalls.filter((tc) => allowedToolNames.has(tc.name)) };
       const ensured = await ensureNonEmptySingleTurnResult({
-        primaryResult: filteredResult, modelPort: deps.modelPort, baseReq: turnReq, turnRedactor,
+        primaryResult: filteredResult, modelPort: deps.modelPort, baseReq: turnReq, turnRedactor, outboundRedactor: deps.redactor,
         locale: effectiveLocale, noToolContinuationTemplate: s2RunConfig.promptBundle.templates.noToolContinuation,
         checkBasis: checkSpaceBasis, signal: turnAbort.controller.signal,
       });

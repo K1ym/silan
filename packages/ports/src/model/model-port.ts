@@ -21,7 +21,7 @@ import {
   estimateModelTurnInputTokens,
   prepareCacheSafePromptSlots,
 } from "./model-transcript.ts";
-import { estimateConservativeTurnCostUsd, SpendTracker } from "./spend-tracker.ts";
+import { BudgetExceededError, estimateConservativeTurnCostUsd, SpendTracker } from "./spend-tracker.ts";
 import {
   computeFinalTurnUsageSummary,
   createStreamingChunkRedactor,
@@ -33,13 +33,16 @@ import {
 } from "./stream-helpers.ts";
 import type { ToolSelectionResult } from "./turn-routing.ts";
 import { classifyTurnWeight, selectTurnTools } from "./turn-routing.ts";
-import type {
-  ModelPortOptions,
-  ModelProbeResult,
-  ModelStreamEvent,
-  ModelStreamHandle,
-  ModelTurnRequest,
-  ModelTurnResult,
+import {
+  buildTerminalAssistantMeta,
+  makeModelTurnFailedError,
+  ModelTurnFailedError,
+  type ModelPortOptions,
+  type ModelProbeResult,
+  type ModelStreamEvent,
+  type ModelStreamHandle,
+  type ModelTurnRequest,
+  type ModelTurnResult,
 } from "./types.ts";
 
 export type {
@@ -409,7 +412,7 @@ export class ModelPort {
             await recordTurnSpendOnce(ev.error, true).catch((e) => { spendErr = e; });
             releaseOnce();
             const msg = self.sanitizeError(spendErr ?? ev.error.errorMessage ?? `ModelError:${ev.reason}`);
-            rejectResult(new Error(msg));
+            rejectResult(makeModelTurnFailedError({ message: msg, msg: ev.error, provider: bounds.provider, modelId: bounds.modelId, stopReason: ev.error.stopReason, rawRetrySource: ev.error.errorMessage, isSpendError: Boolean(spendErr) }));
             yield { type: "error", errorMessage: msg };
             return;
           }
@@ -425,7 +428,7 @@ export class ModelPort {
           await recordTurnSpendOnce(finalMsg, true).catch((e) => { spendErr = e; });
           releaseOnce();
           const msg = self.sanitizeError(spendErr ?? finalMsg.errorMessage ?? `ModelError:${finalMsg.stopReason}`);
-          rejectResult(new Error(msg));
+          rejectResult(makeModelTurnFailedError({ message: msg, msg: finalMsg, provider: bounds.provider, modelId: bounds.modelId, stopReason: finalMsg.stopReason, rawRetrySource: finalMsg.errorMessage, isSpendError: Boolean(spendErr) }));
           yield { type: "error", errorMessage: msg };
           return;
         }
@@ -435,18 +438,24 @@ export class ModelPort {
         yield { type: "done", result: turnResult };
       } catch (err) {
         settled = true;
+        const wasAborted = linkedAbort.controller.signal.aborted || Boolean(req.signal?.aborted);
         if (!linkedAbort.controller.signal.aborted) {
           linkedAbort.controller.abort(err instanceof Error ? err : new Error(String(err)));
         }
+        let settledMsg: AssistantMessage | null = null;
         try {
-          const settledMsg = await piStream.result();
+          settledMsg = await piStream.result();
           await recordTurnSpendOnce(settledMsg, true);
         } catch {
           // Best-effort settlement on unexpected stream throw
         }
         releaseOnce();
         const msg = self.sanitizeError(err);
-        rejectResult(new Error(msg));
+        if (err instanceof BudgetExceededError || err instanceof ModelTurnFailedError) {
+          rejectResult(err);
+        } else {
+          rejectResult(makeModelTurnFailedError({ message: msg, msg: settledMsg, provider: bounds.provider, modelId: bounds.modelId, stopReason: wasAborted ? "aborted" : (settledMsg?.stopReason ?? "error"), rawRetrySource: err, cause: err }));
+        }
         yield { type: "error", errorMessage: msg };
       } finally {
         if (!settled) {
@@ -484,6 +493,7 @@ export class ModelPort {
         thinking: self.redactor ? self.redactor.redactText(parts.thinking) : parts.thinking,
         toolCalls: self.redactor ? parts.toolCalls.map((tc) => self.redactor!.redactUnknown(tc)) : parts.toolCalls,
         stopReason: msg.stopReason,
+        terminalAssistantMeta: buildTerminalAssistantMeta({ msg, provider: bounds.provider, modelId: bounds.modelId }),
         turnWeight,
         mountedToolNames: toolSelection.tools.map((t) => t.name),
         estimatedToolSchemaTokens: toolSelection.estimatedTokens,

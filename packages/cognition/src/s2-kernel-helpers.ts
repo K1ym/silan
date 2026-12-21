@@ -4,13 +4,21 @@ import type { ExecContext } from "../../vm/src/index.ts";
 import {
   S2_HARD_KERNEL_CEILINGS,
   type S2ExecutionTrace,
+  type S2FilesPatchBatchInput,
+  type S2NoteEditOp,
   type S2PromptBundle,
   type S2SoftHarnessPolicy,
   type S2ToolCallTrace,
 } from "../../contracts/src/index.ts";
-import type { S2ToolBackend, S2ToolDescriptor } from "./s2-aci.ts";
-import type { S2FoldableHistoryEntry } from "./s2-folding.ts";
+import type {
+  S2ActivateToolsArgs, S2DocCatalogArgs, S2DocReadWindowArgs, S2DocSearchArgs,
+  S2NotePatchBlocksArgs, S2RecallEvidenceArgs, S2RequestConfirmationArgs,
+  S2SandboxComputeArgs, S2ToolBackend, S2ToolDescriptor, S2ToolInvocationContext, S2VerifyRecipeArgs,
+} from "./s2-aci.ts";
+import type { S2ChunkFolder, S2FoldableHistoryEntry } from "./s2-folding.ts";
 import type { S2PromptModelInfo, S2PromptWorkspaceSummary } from "./s2-prompt.ts";
+import type { S2RecoveryAdapter } from "./s2-recovery.ts";
+import type { S2MessageQueue, S2QueuedMessage } from "./s2-steering.ts";
 
 export const S2_DEFAULT_MAX_TOOL_STEPS = 12;
 export const S2_HARD_MAX_TOOL_STEPS = S2_HARD_KERNEL_CEILINGS.absoluteMaxToolSteps;
@@ -63,6 +71,25 @@ export type S2LifecycleEvent =
       readonly status: "ok" | "error" | "blocked" | "suspended";
       readonly durationMs: number;
       readonly outputSha256: string;
+    }
+  | {
+      readonly type: "steering_delivered";
+      readonly stepIndex: number;
+      readonly count: number;
+      readonly preview: string;
+    }
+  | {
+      readonly type: "followup_delivered";
+      readonly stepIndex: number;
+      readonly count: number;
+      readonly preview: string;
+    }
+  | {
+      readonly type: "s2_status";
+      readonly kind: "retry" | "compaction" | "steering" | "followup";
+      readonly detail: string;
+      readonly attempt?: number;
+      readonly maxAttempts?: number;
     };
 
 export interface S2ModelStepResult {
@@ -70,6 +97,12 @@ export interface S2ModelStepResult {
   readonly thinking: string;
   readonly toolCalls: readonly S2ToolCallInput[];
   readonly stopReason: string;
+  readonly usage?: {
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+    readonly cacheReadTokens: number;
+    readonly cacheWriteTokens: number;
+  };
 }
 
 export interface S2ModelStepInput {
@@ -121,6 +154,12 @@ export interface RunS2KernelParams {
   readonly targetTokens?: number;
   readonly signal?: AbortSignal;
   readonly validateRunBasis?: () => { ok: true } | { ok: false; reason: string };
+  /** Wave S2-W2 Target #3: Optional live steering & follow-up message queue. */
+  readonly steerQueue?: S2MessageQueue;
+  readonly getSteeringMessages?: () => Promise<readonly S2QueuedMessage[]> | readonly S2QueuedMessage[];
+  readonly getFollowUpMessages?: () => Promise<readonly S2QueuedMessage[]> | readonly S2QueuedMessage[];
+  /** Wave S2-W2 Target #6: Optional recovery adapter (pi-ai classifier + LLM compaction summarizer + budget hook). */
+  readonly recovery?: S2RecoveryAdapter;
   readonly onLifecycleEvent?: (ev: S2LifecycleEvent) => void;
   readonly callModel: (input: S2ModelStepInput) => Promise<S2ModelStepResult>;
   readonly backend: S2ToolBackend;
@@ -156,7 +195,7 @@ export function isFatalControlError(err: unknown): boolean {
   if (err instanceof S2ExecutionAbortError) return true;
   if (!(err instanceof Error)) return false;
   if (err.name === "AbortError" || err.name === "BudgetExceededError") return true;
-  return /^(FiberCancelled|FuelExhausted|InvokeCapDenied|ClockRollbackTrap|StaleRunBasis|S2Aborted|SecretLeakBlocked|BudgetExceeded)/.test(
+  return /^(FiberCancelled|FuelExhausted|InvokeCapDenied|ClockRollbackTrap|StaleRunBasis|S2Aborted|SecretLeakBlocked|BudgetExceeded|SpendBudgetExceeded)/.test(
     err.message,
   );
 }
@@ -351,5 +390,136 @@ export function recordTruncatedToolStep(params: {
       timestampMs: params.nowMs(),
     });
     params.toolTraces.push(outcome.trace);
+  }
+}
+
+export async function dispatchS2BuiltinTool(params: {
+  toolName: string;
+  validatedData: unknown;
+  backend: S2ToolBackend;
+  folder: S2ChunkFolder;
+  invCtx: S2ToolInvocationContext;
+  mountedToolMap: Map<string, S2ToolDescriptor>;
+  mountedTools: S2ToolDescriptor[];
+  authorizedToolMap: ReadonlyMap<string, S2ToolDescriptor>;
+}): Promise<
+  | {
+      readonly ok: true;
+      readonly output: unknown;
+      readonly suspendedFiberId: string | null;
+      readonly batchId?: string;
+      readonly activatedTools?: S2ToolDescriptor[];
+    }
+  | { readonly ok: false; readonly deniedError: string }
+> {
+  const { toolName, validatedData, backend, folder, invCtx } = params;
+  let output: unknown;
+  let suspendedFiberId: string | null = null;
+  let batchId: string | undefined;
+  let activatedTools: S2ToolDescriptor[] | undefined;
+
+  switch (toolName) {
+    case "doc_catalog": output = await backend.docCatalog(validatedData as S2DocCatalogArgs, invCtx); break;
+    case "doc_read_window": output = await backend.docReadWindow(validatedData as S2DocReadWindowArgs, invCtx); break;
+    case "doc_search": output = await backend.docSearch(validatedData as S2DocSearchArgs, invCtx); break;
+    case "recall_evidence": {
+      const r = validatedData as S2RecallEvidenceArgs;
+      output = folder.recall(r.resultId, { unit: r.unit, offset: r.offset, limit: r.limit });
+      break;
+    }
+    case "activate_tools": {
+      const req = validatedData as S2ActivateToolsArgs;
+      const act = applyActivateToolsRequest({
+        toolNames: req.toolNames,
+        mountedToolMap: params.mountedToolMap,
+        mountedTools: params.mountedTools,
+        authorizedToolMap: params.authorizedToolMap,
+      });
+      if (!act.ok) {
+        return { ok: false, deniedError: `ToolActivationDenied: unauthorized tools [${act.denied.join(", ")}]` };
+      }
+      if (act.added.length > 0) activatedTools = act.added;
+      output = { ok: true, activated: act.added.map((t) => t.name), alreadyMounted: act.alreadyMounted, denied: act.denied };
+      break;
+    }
+    case "sandbox_compute": output = await backend.sandboxCompute(validatedData as S2SandboxComputeArgs, invCtx); break;
+    case "note_patch_blocks":
+      output = await backend.notePatchBlocks(validatedData as S2NotePatchBlocksArgs & { operations: S2NoteEditOp[] }, invCtx);
+      break;
+    case "files_patch_batch": {
+      const res = await backend.filesPatchBatch(validatedData as S2FilesPatchBatchInput, invCtx);
+      output = res;
+      batchId = res.batchId;
+      if (res.status === "suspended" && res.fiberId) suspendedFiberId = res.fiberId;
+      break;
+    }
+    case "verify_recipe": output = await backend.verifyRecipe(validatedData as S2VerifyRecipeArgs, invCtx); break;
+    case "request_confirmation": {
+      const res = await backend.requestConfirmation(validatedData as S2RequestConfirmationArgs, invCtx);
+      output = res;
+      suspendedFiberId = res.fiberId;
+      break;
+    }
+  }
+  return { ok: true, output, suspendedFiberId, batchId, activatedTools };
+}
+
+export function recordToolBatchOutcomes(params: {
+  stepIndex: number;
+  outcomes: readonly SingleToolExecOutcome[];
+  folder: S2ChunkFolder;
+  history: S2HistoryMessage[];
+  toolTraces: S2ToolCallTrace[];
+  batchIds: string[];
+  nowMs: () => number;
+}): { suspendedFiberId: string | null; newlyActivatedAll: S2ToolDescriptor[] } {
+  let suspendedFiberId: string | null = null;
+  const newlyActivatedAll: S2ToolDescriptor[] = [];
+  for (const out of params.outcomes) {
+    const historyIndex = params.history.length;
+    const stored = params.folder.recordOutput({
+      callId: out.callId,
+      toolName: out.toolName,
+      content: out.content,
+      stepIndex: params.stepIndex,
+      historyIndex,
+    });
+    params.history.push({
+      role: "toolResult",
+      toolCallId: out.callId,
+      toolName: out.toolName,
+      content: stored.inlineContent,
+      isError: out.isError,
+      timestampMs: params.nowMs(),
+    });
+    params.toolTraces.push({ ...out.trace, vaultResultId: stored.resultId });
+    if (out.batchId && !params.batchIds.includes(out.batchId)) {
+      params.batchIds.push(out.batchId);
+    }
+    if (out.suspendedFiberId) suspendedFiberId = out.suspendedFiberId;
+    if (out.activatedTools && out.activatedTools.length > 0) {
+      newlyActivatedAll.push(...out.activatedTools);
+    }
+  }
+  return { suspendedFiberId, newlyActivatedAll };
+}
+
+export function foldHistoryAtStepBoundary(params: {
+  completedSteps: number;
+  folder: S2ChunkFolder;
+  history: S2HistoryMessage[];
+  toolTraces: S2ToolCallTrace[];
+  nowMs: number;
+}): void {
+  const foldRes = params.folder.maybeFoldAtBoundary({
+    completedSteps: params.completedSteps,
+    history: params.history,
+    nowMs: params.nowMs,
+  });
+  if (foldRes.triggered) {
+    const compactedSet = new Set(foldRes.compactedIds);
+    for (const t of params.toolTraces) {
+      if (t.vaultResultId && compactedSet.has(t.vaultResultId)) t.compacted = true;
+    }
   }
 }

@@ -33,6 +33,25 @@ export function getScannerForAuth(
   return isUnrestrictedHuman(auth) ? deps.scanner : getPatternOnlySecretScanner();
 }
 
+/**
+ * Selects the caller-authorized pre-send secret scanner for Space turns and S2 control routes (`RT-W2-B3`):
+ * - Non-human callers ALWAYS receive the pattern-only scanner (zero Vault existence / secretName oracle).
+ * - Space-scoped human callers (and Shared Space humans) receive ONLY that Space's scanner.
+ * - Unrestricted humans on personal Spaces receive `deps.scanner`.
+ */
+export function getCallerSpaceScanner(
+  deps: Pick<DaemonRouterDeps, "scanner" | "getScannerForSpace">,
+  auth: DaemonAuthContext,
+  space: { id: string; spaceKind?: string } | null,
+): PreSendSecretScanner {
+  if (space?.spaceKind === "shared") {
+    return auth.isHuman === true ? deps.getScannerForSpace(space.id) : getPatternOnlySecretScanner();
+  }
+  if (isUnrestrictedHuman(auth)) return deps.scanner;
+  if (auth.isHuman === true && space) return deps.getScannerForSpace(space.id);
+  return getPatternOnlySecretScanner();
+}
+
 /** Static Silan OS prompt prefix — strictly free of volatile timestamps to preserve prompt caching. */
 export const STATIC_SILAN_SYSTEM_PREFIX = DEFAULT_S2_SYSTEM_PREAMBLE;
 
