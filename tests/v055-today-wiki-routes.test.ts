@@ -10,12 +10,12 @@ import test from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai";
 import { Hono } from "hono";
 import { createDaemon } from "../apps/daemon/src/index.ts";
-import { getPostTurnDistillDiagnostics, schedulePostTurnMemoryDistill } from "../apps/daemon/src/memory-wiki-wiring.ts";
-import { captureRunBasis } from "../apps/daemon/src/runtime-basis.ts";
-import { registerModelCatalogRoutes } from "../apps/daemon/src/routes-model-catalog.ts";
-import { registerTodayAndMountRoutes } from "../apps/daemon/src/routes-today.ts";
-import { registerMemoryV2Routes, registerWikiRoutes } from "../apps/daemon/src/routes-wiki.ts";
-import { DaemonStore } from "../apps/daemon/src/store.ts";
+import { getPostTurnDistillDiagnostics, schedulePostTurnMemoryDistill } from "../apps/daemon/src/services/memory-wiki.ts";
+import { captureRunBasis } from "../apps/daemon/src/runtime/basis.ts";
+import { registerModelCatalogRoutes } from "../apps/daemon/src/routes/model-catalog.ts";
+import { registerTodayAndMountRoutes } from "../apps/daemon/src/routes/today.ts";
+import { registerMemoryV2Routes, registerWikiRoutes } from "../apps/daemon/src/routes/wiki.ts";
+import { DaemonStore } from "../apps/daemon/src/stores/daemon-store.ts";
 import type { DaemonAuthContext, DaemonRouterDeps, DaemonVariables } from "../apps/daemon/src/types.ts";
 import { CommitmentStore, MarginNoteStore } from "../packages/cognition/src/index.ts";
 import {

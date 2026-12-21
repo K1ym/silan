@@ -28,7 +28,7 @@ import {
   collectSensitiveMountMaskArgs,
 } from "../packages/sandbox/src/index.ts";
 import { createDaemon, type DaemonAuthContext } from "../apps/daemon/src/index.ts";
-import { searchMountedSpaceFiles } from "../apps/daemon/src/s2-doc-search.ts";
+import { searchMountedSpaceFiles } from "../apps/daemon/src/s2/doc-search.ts";
 import { runS2ThreeDomainBenchmark } from "../evals/v0.5-s2-benchmark/run.ts";
 import { runS2LiveBenchmark } from "../evals/v0.5-s2-benchmark/live-runner.ts";
 

@@ -14,7 +14,7 @@ import type {
   TensionCardStore,
   TrustCellStore,
 } from "../../../packages/cognition/src/index.ts";
-import type { RuntimeModelSettings, SpendBudgetConfig, TrustCellEnvelope } from "../../../packages/contracts/src/index.ts";
+import type { RuntimeModelSettings, ScrubAccidentResult, Space, SpendBudgetConfig, TrustCellEnvelope } from "../../../packages/contracts/src/index.ts";
 import type { ClockSource, EffectState, KernelConfig, Microkernel } from "../../../packages/kernel/src/index.ts";
 import type { MemoryProjectionStore } from "../../../packages/memory/src/index.ts";
 import type { NoteStore } from "../../../packages/notes/src/index.ts";
@@ -25,9 +25,9 @@ import type { ExecutorIsolationLauncher, ExecutorPort, ExecutorRegistry } from "
 import type { ImeAuthContext, ImeEventInbox, ImePairingService } from "../../../packages/ports/src/ime/index.ts";
 import type { ConnectorOAuthManager, ManagedBrowserPort, McpConnectorManager, NetDnsLookupFn } from "../../../packages/ports/src/index.ts";
 import type { ModelPort, SpendPersistenceStore } from "../../../packages/ports/src/model/index.ts";
-import type { PrimaryNodeHub } from "./node-hub.ts";
-import type { SharedSpaceHub } from "./shared-space-hub.ts";
-import type { SharedSpaceStore } from "./store-shared-spaces.ts";
+import type { PrimaryNodeHub } from "./connectors/node-hub.ts";
+import type { SharedSpaceHub } from "./services/shared-space-hub.ts";
+import type { SharedSpaceStore } from "./stores/shared-spaces.ts";
 import type {
   CredentialVault,
   KekManager,
@@ -35,10 +35,18 @@ import type {
   OutputRedactor,
   PreSendSecretScanner,
 } from "../../../packages/secrets/src/index.ts";
-import type { CognitionPurgeCounters } from "./route-helpers.ts";
-import type { BrowserSessionManager } from "./session-auth.ts";
-import type { S2AssetRegistry } from "./s2-asset-loader.ts";
-import type { DaemonStore } from "./store.ts";
+import type { CognitionPurgeCounters } from "./routes/helpers.ts";
+import type { BrowserSessionManager } from "./security/session-auth.ts";
+import type { S2AssetRegistry } from "./s2/asset-loader.ts";
+import type { CognitionQueryStore } from "./stores/cognition-queries.ts";
+import type { DaemonStore } from "./stores/daemon-store.ts";
+
+/** Store facades stripped of `.getDatabase()` so HTTP routes cannot touch raw SQLite handles at compile time. */
+export type RouteSafeDaemonStore = Omit<DaemonStore, "getDatabase">;
+export type RouteSafeMemoryStore = Omit<MemoryProjectionStore, "getDatabase">;
+export type RouteSafeNoteStore = Omit<NoteStore, "getDatabase">;
+export type RouteSafeCommitmentStore = Omit<CommitmentStore, "getDatabase">;
+export type RouteSafeImePairingService = Omit<ImePairingService, "getDatabase">;
 
 export type StartupPhase =
   | "open_kernel"
@@ -287,12 +295,26 @@ export interface PendingTrustEffectMeta {
   requiredConfirmations?: number;
 }
 
-export interface DaemonRouterDeps {
+/** Route-safe core storage & Ring-0 kernel slice (no raw `store.getDatabase()` handle). */
+export interface RouteStorageCoreDeps {
   dataDir: string;
   daemonHost: string;
   getDaemonPort: () => number;
   prestateBudgetBytes: number;
   kernel: Microkernel;
+  store: RouteSafeDaemonStore;
+  envelopeStore: CompartmentEnvelopeStore;
+  startupReport: DaemonStartupReport;
+  nowMs: () => number;
+}
+
+/** Full internal storage slice (adds raw `DaemonStore` for bootstrap, shred & scrub services). */
+export interface StorageCoreDeps extends RouteStorageCoreDeps {
+  store: DaemonStore;
+}
+
+/** Authentication, browser sessions, Vault, redaction, firewall & post-send secret scrub slice. */
+export interface AuthSecurityDeps {
   kekManager: KekManager;
   vault: CredentialVault;
   getRedactorForAuth: (auth: DaemonAuthContext) => OutputRedactor;
@@ -303,58 +325,135 @@ export interface DaemonRouterDeps {
   redactor: OutputRedactor;
   scanner: PreSendSecretScanner;
   leakFirewall: OutboundLeakFirewall;
-  store: DaemonStore;
-  memoryStore: MemoryProjectionStore;
-  noteStore: NoteStore;
-  commitmentStore: CommitmentStore;
-  marginNoteStore: MarginNoteStore;
-  deliberationSearchStore: DeliberationSearchStore;
-  planStore: PlanStore;
-  playbookStore: PlaybookV2Store;
-  trustCellStore: TrustCellStore;
-  pendingTrustEffectMeta: Map<string, PendingTrustEffectMeta>;
-  preferenceRecorder: PreferenceRecorder<DaemonAuthRequest>;
-  synthesisStore: LivingSynthesisStore;
-  tensionStore: TensionCardStore;
-  cognitiveRuntime: CognitiveRuntime;
-  imePairing: ImePairingService;
-  imeInbox: ImeEventInbox;
-  clipperPort: WebClipperPort;
-  audioPort: AudioMemoPort;
-  folderSnapshotProvider: FolderSnapshotProvider;
-  modelPort: ModelPort;
-  envelopeStore: CompartmentEnvelopeStore;
-  executorRegistry: ExecutorRegistry;
-  executorIsolationLauncher: ExecutorIsolationLauncher;
-  disableExternalHarnesses: boolean;
-  browserPort: ManagedBrowserPort;
-  mcpManager: McpConnectorManager;
-  connectorOAuth: ConnectorOAuthManager;
-  activeConnectorAborts: Map<string, { spaceId: string; accountId: string; controller: AbortController }>;
-  nodeHub: PrimaryNodeHub;
-  sharedSpaces: SharedSpaceStore;
-  sharedSpaceHub: SharedSpaceHub;
-  netDnsLookup?: NetDnsLookupFn;
-  teardownSpaceExternalPorts: (spaceId: string) => void;
-  hasInjectedModels: boolean;
-  initialDefaultModel?: DaemonDefaultModelConfig;
-  defaultModel?: DaemonDefaultModelConfig;
-  getRuntimeModelSettings: () => RuntimeModelSettings;
-  purgeCountersRef: CognitionPurgeCounters;
-  activeIsolatedRunAborts: Map<string, AbortController>;
-  activeCollaborationLocks: Set<string>;
-  activeCollaborationAborts: Map<string, ActiveCollaborationAbort>;
-  activeS2RunAborts: Map<string, ActiveS2RunAbort>;
   authenticator: DaemonAuthenticator;
   baseAuthenticator: DaemonAuthenticator;
   sessionManager: BrowserSessionManager;
   allowedOrigins?: readonly string[];
   webDistDir?: string;
-  startupReport: DaemonStartupReport;
-  s2AssetRegistry?: S2AssetRegistry;
   syncRedactor: () => void;
-  nowMs: () => number;
+  scrubPostSendSecret?: (params: {
+    space: Space;
+    auth?: DaemonAuthContext;
+    literalText: string;
+    detectedKinds?: readonly string[];
+    includeMountedBotPrivateHistory?: boolean;
+    includeLegacyBotSessions?: boolean;
+  }) => ScrubAccidentResult;
 }
+
+/** Space lifecycle, conversations, Shared Spaces & unified compartment erasure slice. */
+export interface SpaceConversationDeps {
+  sharedSpaces: SharedSpaceStore;
+  sharedSpaceHub: SharedSpaceHub;
+  teardownSpaceExternalPorts: (spaceId: string) => void;
+  purgeCountersRef: CognitionPurgeCounters;
+  shredCompartment?: (
+    compartmentId: string,
+    opts?: { teardownSpace?: boolean },
+  ) => UnifiedCompartmentShredOutcome;
+  purgeTombstonedSharedRecord?: (
+    recordId: string,
+    opts?: { vacuumKernel?: boolean },
+  ) => { purgedDaemonRows: number; purgedMemoryRows: number };
+}
+
+/** Route-safe Memory 2.0, Lineage & Personal Wiki slice (no raw `memoryStore.getDatabase()` handle). */
+export interface RouteMemoryWikiDeps {
+  memoryStore: RouteSafeMemoryStore;
+  cognitionQueries?: CognitionQueryStore;
+  synthesisStore: LivingSynthesisStore;
+  tensionStore: TensionCardStore;
+  commitmentStore: RouteSafeCommitmentStore;
+  marginNoteStore: MarginNoteStore;
+  deliberationSearchStore: DeliberationSearchStore;
+  preferenceRecorder: PreferenceRecorder<DaemonAuthRequest>;
+}
+
+/** Full internal Memory & Wiki slice (adds raw `MemoryProjectionStore` & `CommitmentStore` for store/service wiring). */
+export interface MemoryWikiDeps extends RouteMemoryWikiDeps {
+  memoryStore: MemoryProjectionStore;
+  commitmentStore: CommitmentStore;
+}
+
+/** Route-safe Notes & read-only folder snapshot slice (no raw `noteStore.getDatabase()` handle). */
+export interface RouteNotesDeps {
+  noteStore: RouteSafeNoteStore;
+  folderSnapshotProvider: FolderSnapshotProvider;
+}
+
+/** Full internal Notes slice (adds raw `NoteStore` for bootstrap & port factory wiring). */
+export interface NotesDeps extends RouteNotesDeps {
+  noteStore: NoteStore;
+}
+
+/** Cognition runtime, model routing, Plans, Playbooks, Trust Cells & multi-bot/isolated execution slice. */
+export interface CognitionRuntimeDeps {
+  planStore: PlanStore;
+  playbookStore: PlaybookV2Store;
+  trustCellStore: TrustCellStore;
+  pendingTrustEffectMeta: Map<string, PendingTrustEffectMeta>;
+  cognitiveRuntime: CognitiveRuntime;
+  modelPort: ModelPort;
+  executorRegistry: ExecutorRegistry;
+  executorIsolationLauncher: ExecutorIsolationLauncher;
+  disableExternalHarnesses: boolean;
+  hasInjectedModels: boolean;
+  initialDefaultModel?: DaemonDefaultModelConfig;
+  defaultModel?: DaemonDefaultModelConfig;
+  getRuntimeModelSettings: () => RuntimeModelSettings;
+  activeIsolatedRunAborts: Map<string, AbortController>;
+  activeCollaborationLocks: Set<string>;
+  activeCollaborationAborts: Map<string, ActiveCollaborationAbort>;
+}
+
+/** S2 Harness v2 active run control & hot-reloaded asset registry slice. */
+export interface S2Deps {
+  activeS2RunAborts: Map<string, ActiveS2RunAbort>;
+  s2AssetRegistry?: S2AssetRegistry;
+}
+
+/** Route-safe external ports & connectors slice (no raw `imePairing.getDatabase()` handle). */
+export interface RouteConnectorsDeps {
+  imePairing: RouteSafeImePairingService;
+  imeInbox: ImeEventInbox;
+  clipperPort: WebClipperPort;
+  audioPort: AudioMemoPort;
+  browserPort: ManagedBrowserPort;
+  mcpManager: McpConnectorManager;
+  connectorOAuth: ConnectorOAuthManager;
+  activeConnectorAborts: Map<string, { spaceId: string; accountId: string; controller: AbortController }>;
+  nodeHub: PrimaryNodeHub;
+  netDnsLookup?: NetDnsLookupFn;
+}
+
+/** Full external ports & connectors slice (adds raw `ImePairingService` for bootstrap). */
+export interface ConnectorsDeps extends RouteConnectorsDeps {
+  imePairing: ImePairingService;
+}
+
+/** Route-safe composition of all daemon domain slices (zero raw SQLite `.getDatabase()` handles exposed). */
+export interface RouteSafeDaemonDeps
+  extends RouteStorageCoreDeps,
+    AuthSecurityDeps,
+    SpaceConversationDeps,
+    RouteMemoryWikiDeps,
+    RouteNotesDeps,
+    CognitionRuntimeDeps,
+    S2Deps,
+    RouteConnectorsDeps {}
+
+/** Full internal daemon dependency graph (composed from all 8 domain slices; backward-compatible with `createDaemon`). */
+export interface DaemonDeps
+  extends StorageCoreDeps,
+    AuthSecurityDeps,
+    SpaceConversationDeps,
+    MemoryWikiDeps,
+    NotesDeps,
+    CognitionRuntimeDeps,
+    S2Deps,
+    ConnectorsDeps {}
+
+export type DaemonRouterDeps = DaemonDeps;
 
 export const SYSTEM_AUDIT_COMPARTMENT = "system:audit";
 export const HUMAN_PORT_ID = "human-port";

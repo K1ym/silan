@@ -21,7 +21,7 @@ import {
 import type { ThreadEvent } from "@openai/codex-sdk";
 import { runCli } from "../apps/cli/src/index.ts";
 import { createDaemon } from "../apps/daemon/src/index.ts";
-import { computeRoundIdempotencyKey } from "../apps/daemon/src/collaboration-runner.ts";
+import { computeRoundIdempotencyKey } from "../apps/daemon/src/runtime/collaboration-runner.ts";
 import type { BotCapPreset, ExecutorEvent } from "../packages/contracts/src/index.ts";
 import {
   ACP_EXECUTOR_PORT_ID,

@@ -14,7 +14,7 @@ import {
   getCurrentTools,
 } from "@earendil-works/pi-ai";
 import { createDaemon } from "../apps/daemon/src/index.ts";
-import { buildTurnRedactor } from "../apps/daemon/src/runtime-tools.ts";
+import { buildTurnRedactor } from "../apps/daemon/src/runtime/tools.ts";
 import { createSsrfSafeFetch } from "../packages/ports/src/net/ssrf-dispatcher.ts";
 import { OutputRedactor } from "../packages/secrets/src/index.ts";
 

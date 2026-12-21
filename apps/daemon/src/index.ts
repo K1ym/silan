@@ -10,7 +10,7 @@ import { ImeEventInbox, ImePairingService } from "../../../packages/ports/src/im
 import { ConnectorOAuthManager } from "../../../packages/ports/src/index.ts";
 import { createModelPort, type ModelPort } from "../../../packages/ports/src/model/index.ts";
 import { CredentialVault, KekManager, PreSendSecretScanner } from "../../../packages/secrets/src/index.ts";
-import { createAuthVerifier, createSessionAwareAuthenticator, isLoopbackHost, loadOrCreateLocalToken } from "./auth.ts";
+import { createAuthVerifier, createSessionAwareAuthenticator, isLoopbackHost, loadOrCreateLocalToken } from "./security/auth.ts";
 import {
   attachDaemonWsUpgrade,
   createInitialPurgeCounters,
@@ -22,36 +22,38 @@ import {
   sweepShreddedSharedRecordsOnStartup,
   type DaemonCognitionStores,
 } from "./bootstrap-stores.ts";
-import type { SharedSpaceStore } from "./store-shared-spaces.ts";
-import { abortCollaborationsForTarget, createWaveC1Runtime } from "./collaboration-bootstrap.ts";
-import { createS2AssetRegistry, type S2AssetRegistry } from "./s2-asset-loader.ts";
-import { abortAllActiveDaemonRuns, createS2AssetAuditLogger } from "./s2-space-instructions.ts";
-import { abortS2RunsForTarget, createDaemonS2Factories, recoverIncompleteS2BatchesOnStartup } from "./s2-tool-backend.ts";
-import { createReadOnlyFolderSnapshotProvider } from "./folder-snapshot.ts";
+import type { SharedSpaceStore } from "./stores/shared-spaces.ts";
+import { abortCollaborationsForTarget, createWaveC1Runtime } from "./runtime/collaboration-bootstrap.ts";
+import { createS2AssetRegistry, type S2AssetRegistry } from "./s2/asset-loader.ts";
+import { abortAllActiveDaemonRuns, createS2AssetAuditLogger } from "./s2/space-instructions.ts";
+import { abortS2RunsForTarget, createDaemonS2Factories, recoverIncompleteS2BatchesOnStartup } from "./s2/tool-backend.ts";
+import { createReadOnlyFolderSnapshotProvider } from "./services/folder-snapshot.ts";
 import { createNodeHonoHandler, normalizeOriginConfig } from "./http-bridge.ts";
 import type { DaemonLockHandle } from "./lock.ts";
 import { acquireDaemonLock } from "./lock.ts";
-import { recoverPendingShredsOnStartup } from "./isolated-cascade.ts";
-import { PrimaryNodeHub, rehydrateExecutionNodePorts } from "./node-hub.ts";
-import { deriveActorId, executeCompartmentShred } from "./route-helpers.ts";
-import { createDaemonRouter } from "./routes.ts";
-import { pausePlansOnAuthorityFlip } from "./routes-plans.ts";
-import { revokeTrustCellsOnFlip } from "./routes-trust-cells.ts";
-import { BrowserSessionManager } from "./session-auth.ts";
+import { recoverPendingShredsOnStartup } from "./runtime/isolated-cascade.ts";
+import { PrimaryNodeHub, rehydrateExecutionNodePorts } from "./connectors/node-hub.ts";
+import { deriveActorId, executeCompartmentShred } from "./routes/helpers.ts";
+import { createDaemonRouter } from "./routes/index.ts";
+import { pausePlansOnAuthorityFlip } from "./services/plans.ts";
+import { revokeTrustCellsOnFlip } from "./services/trust-cells.ts";
+import { executePostSendSecretScrub } from "./security/secret-scrub.ts";
+import { purgeTombstonedSharedRecordProjections } from "./services/shared-space-ingest.ts";
+import { BrowserSessionManager } from "./security/session-auth.ts";
 import {
   hydrateRuntimeModelSettings,
   readEffectiveRuntimeModelSettings,
-} from "./store-settings.ts";
-import { DaemonStore } from "./store.ts";
+} from "./stores/settings.ts";
+import { DaemonStore } from "./stores/daemon-store.ts";
 import type { ActiveCollaborationAbort, ActiveS2RunAbort, DaemonAuthRequest, DaemonConfig, DaemonHandle, DaemonRouterDeps, DaemonStartupReport, PendingTrustEffectMeta, StartupPhase } from "./types.ts";
 import { DAEMON_PORT_ID, SYSTEM_AUDIT_COMPARTMENT } from "./types.ts";
-import { createWaveC2Runtime, type WaveC2Runtime } from "./wavec2-bootstrap.ts";
-import { WsHub } from "./ws-hub.ts";
+import { createWaveC2Runtime, type WaveC2Runtime } from "./connectors/bootstrap.ts";
+import { WsHub } from "./runtime/ws-hub.ts";
 
-export * from "./auth.ts";
+export * from "./security/auth.ts";
 export * from "./http-bridge.ts";
-export * from "./session-auth.ts";
-export * from "./store.ts";
+export * from "./security/session-auth.ts";
+export * from "./stores/daemon-store.ts";
 export * from "./types.ts";
 
 /**
@@ -206,6 +208,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     });
     const {
       memoryStore,
+      cognitionQueries,
       synthesisStore,
       tensionStore,
       noteStore,
@@ -350,7 +353,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       nodeHub?.fenceSpaceLeases(sid, activeKernelRef.getAuthorityEpoch(), "SpaceTeardownOrForget");
       void waveC2?.teardownSpace(sid);
     };
-    const runShredForCompartment = (cmpId: string) =>
+    const runShredForCompartment = (cmpId: string, opts?: { teardownSpace?: boolean }) =>
       executeCompartmentShred({
         kernel: activeKernelRef,
         kekManager: activeKekRef,
@@ -363,7 +366,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         clipperPort: activeClipperRef,
         purgeCountersRef,
         compartmentId: cmpId,
-        activeIsolatedRunAborts, activeCollaborationAborts, activeS2RunAborts, onTeardownSpace: teardownSpaceAll,
+        activeIsolatedRunAborts, activeCollaborationAborts, activeS2RunAborts,
+        onTeardownSpace: opts?.teardownSpace === false ? undefined : teardownSpaceAll,
       });
     imeInbox = new ImeEventInbox({
       db: imePairing.getDatabase(),
@@ -459,6 +463,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       leakFirewall,
       store,
       memoryStore,
+      cognitionQueries,
       noteStore,
       commitmentStore,
       marginNoteStore,
@@ -472,6 +477,17 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       connectorOAuth, activeConnectorAborts, nodeHub: activeNodeHub,
       sharedSpaces: waveE3.sharedSpaces, sharedSpaceHub: waveE3.sharedSpaceHub,
       netDnsLookup: config.netDnsLookup, teardownSpaceExternalPorts: teardownSpaceAll,
+      shredCompartment: runShredForCompartment,
+      purgeTombstonedSharedRecord: (recordId, opts) =>
+        purgeTombstonedSharedRecordProjections({
+          kernel: activeKernelRef,
+          store: activeStoreRef,
+          memoryStore: activeMemRef,
+          sharedSpaces: waveE3.sharedSpaces,
+          recordId,
+          vacuumKernel: opts?.vacuumKernel,
+        }),
+      scrubPostSendSecret: (params) => executePostSendSecretScrub({ deps: routerDeps, ...params }),
       hasInjectedModels: Boolean(config.models || config.modelPort),
       initialDefaultModel: config.defaultModel,
       defaultModel: config.defaultModel,

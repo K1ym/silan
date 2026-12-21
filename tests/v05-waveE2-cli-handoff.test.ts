@@ -38,8 +38,8 @@ import {
   probeBwrapAvailable,
 } from "../packages/sandbox/src/index.ts";
 import { createDaemon } from "../apps/daemon/src/index.ts";
-import { DaemonExecutorIsolationLauncher } from "../apps/daemon/src/executor-isolation-launcher.ts";
-import { createS2ToolBackend, mintSpaceS2Cap } from "../apps/daemon/src/s2-tool-backend.ts";
+import { DaemonExecutorIsolationLauncher } from "../apps/daemon/src/runtime/executor-isolation-launcher.ts";
+import { createS2ToolBackend, mintSpaceS2Cap } from "../apps/daemon/src/s2/tool-backend.ts";
 
 function makeTempDir(prefix: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));

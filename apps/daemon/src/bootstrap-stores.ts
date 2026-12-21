@@ -33,17 +33,18 @@ import {
   PreSendSecretScanner,
   type CredentialVault,
 } from "../../../packages/secrets/src/index.ts";
-import { registerAcpExecutorPort } from "./collaboration-bootstrap.ts";
-import type { PrimaryNodeHub } from "./node-hub.ts";
-import { SharedSpaceHub } from "./shared-space-hub.ts";
-import { purgeTombstonedSharedRecordProjections } from "./shared-space-ingest.ts";
-import { SharedSpaceStore } from "./store-shared-spaces.ts";
-import type { CognitionPurgeCounters } from "./route-helpers.ts";
-import { initPreferenceSampleSetsSchema, purgeCompartmentPreferenceSampleSetsInTx } from "./routes-cognition-v03.ts";
-import type { DaemonStore } from "./store.ts";
+import { registerAcpExecutorPort } from "./runtime/collaboration-bootstrap.ts";
+import type { PrimaryNodeHub } from "./connectors/node-hub.ts";
+import { SharedSpaceHub } from "./services/shared-space-hub.ts";
+import { purgeTombstonedSharedRecordProjections } from "./services/shared-space-ingest.ts";
+import { SharedSpaceStore } from "./stores/shared-spaces.ts";
+import type { CognitionPurgeCounters } from "./routes/helpers.ts";
+import { initPreferenceSampleSetsSchema, purgeCompartmentPreferenceSampleSetsInTx } from "./stores/preference-samples.ts";
+import { CognitionQueryStore } from "./stores/cognition-queries.ts";
+import type { DaemonStore } from "./stores/daemon-store.ts";
 import { DAEMON_PORT_ID, HUMAN_PORT_ID, type DaemonAuthContext } from "./types.ts";
-import { registerWaveC2Ports } from "./wavec2-bootstrap.ts";
-import type { WsHub } from "./ws-hub.ts";
+import { registerWaveC2Ports } from "./connectors/bootstrap.ts";
+import type { WsHub } from "./runtime/ws-hub.ts";
 
 export function registerDaemonPorts(kernel: Microkernel): void {
   kernel.registerPort({
@@ -102,6 +103,7 @@ export function createInitialPurgeCounters(): CognitionPurgeCounters {
 
 export interface DaemonCognitionStores {
   memoryStore: MemoryProjectionStore;
+  cognitionQueries: CognitionQueryStore;
   synthesisStore: LivingSynthesisStore;
   tensionStore: TensionCardStore;
   noteStore: NoteStore;
@@ -200,8 +202,11 @@ export function initializeCognitionStores(params: {
     }
   }
 
+  const cognitionQueries = new CognitionQueryStore(memoryStore);
+
   return {
     memoryStore,
+    cognitionQueries,
     synthesisStore,
     tensionStore,
     noteStore,

@@ -8,14 +8,14 @@ import test from "node:test";
 import type { Api, Context, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai";
 import { createDaemon } from "../apps/daemon/src/index.ts";
-import { scrubIsolatedText } from "../apps/daemon/src/isolated-runner.ts";
-import { filterToolsForBot } from "../apps/daemon/src/runtime-bot-turn.ts";
+import { scrubIsolatedText } from "../apps/daemon/src/runtime/isolated-runner.ts";
+import { filterToolsForBot } from "../apps/daemon/src/runtime/bot-turn.ts";
 import {
   getPatternOnlySecretScanner,
   getScannerForAuth,
   scrubSecretPatterns,
   SILAN_TURN_TOOLS,
-} from "../apps/daemon/src/runtime-tools.ts";
+} from "../apps/daemon/src/runtime/tools.ts";
 import {
   buildComparisonSamples,
   buildFolderIcebreakerProposal,
@@ -1079,10 +1079,20 @@ test("V04W3-6: Shared scrubSecretPatterns/getScannerForAuth consolidation & SILA
 
   // 3. Static ratchet: zero duplicated redaction loops or hardcoded FILE_WRITE_TOOLS Set in apps/daemon/src
   const daemonSrcDir = path.join(ROOT, "apps", "daemon", "src");
-  for (const file of fs.readdirSync(daemonSrcDir).filter((f) => f.endsWith(".ts"))) {
-    const src = fs.readFileSync(path.join(daemonSrcDir, file), "utf8");
-    assert.equal(/\bFILE_WRITE_TOOLS\b/.test(src), false, `Hardcoded FILE_WRITE_TOOLS must not exist in ${file}`);
-    assert.equal(/\b(?:const|function)\s+scrub(?:Error|Scanner)Patterns\b/.test(src), false, `Duplicated scrub helper in ${file}`);
+  const walkDaemonTs = (dir: string, out: string[] = []): string[] => {
+    for (const entry of fs.readdirSync(dir)) {
+      const full = path.join(dir, entry);
+      const st = fs.lstatSync(full);
+      if (st.isDirectory()) walkDaemonTs(full, out);
+      else if (st.isFile() && entry.endsWith(".ts")) out.push(full);
+    }
+    return out;
+  };
+  for (const full of walkDaemonTs(daemonSrcDir)) {
+    const rel = path.relative(daemonSrcDir, full);
+    const src = fs.readFileSync(full, "utf8");
+    assert.equal(/\bFILE_WRITE_TOOLS\b/.test(src), false, `Hardcoded FILE_WRITE_TOOLS must not exist in ${rel}`);
+    assert.equal(/\b(?:const|function)\s+scrub(?:Error|Scanner)Patterns\b/.test(src), false, `Duplicated scrub helper in ${rel}`);
   }
 });
 

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai";
 import { createDaemon } from "../../apps/daemon/src/index.ts";
-import { SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX } from "../../apps/daemon/src/routes-runtime.ts";
+import { SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX } from "../../apps/daemon/src/routes/runtime.ts";
 import { extractNegationAndConstraintTokens } from "../../packages/cognition/src/index.ts";
 import { assertStaticPrefixCacheSafe, estimateTokens } from "../../packages/ports/src/model/index.ts";
 import {

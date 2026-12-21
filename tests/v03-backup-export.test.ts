@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { DaemonStore } from "../apps/daemon/src/store.ts";
+import { DaemonStore } from "../apps/daemon/src/stores/daemon-store.ts";
 import {
   createLivingSynthesis,
   LivingSynthesisStore,
