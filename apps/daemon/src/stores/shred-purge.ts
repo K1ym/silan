@@ -227,7 +227,11 @@ export function purgeDaemonCompartmentData(
         );
         deletedChatTurns = Number(
           db
-            .prepare(`DELETE FROM chat_turns WHERE compartment_id = ? OR json_extract(speaker_json, '$.botId') = ?`)
+            .prepare(
+              `DELETE FROM chat_turns
+               WHERE compartment_id = ?
+                  OR (speaker_json IS NOT NULL AND json_valid(speaker_json) AND json_extract(speaker_json, '$.botId') = ?)`,
+            )
             .run(validCompartment, botRow.id).changes,
         );
         scrubTableCitationsInDb(db, "chat_turns", validCompartment, botRow.id);

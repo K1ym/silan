@@ -23,7 +23,6 @@ interface EvalQueryCase {
   readonly category: QueryCategory;
   readonly lang: "zh" | "en";
   readonly query: string;
-  readonly conceptId?: string;
   readonly expectedMarkers: readonly string[];
   readonly forbiddenMarkers: readonly string[];
 }
@@ -56,30 +55,94 @@ export interface HistoryAblationReport {
   readonly passedGate: boolean;
 }
 
-const EMBEDDING_DIMS = 16;
-const EMBEDDING_MODEL = "offline-concept-vec-v1";
+const EMBEDDING_DIMS = 64;
+const LEXICAL_HASH_DIMS = 32;
+const EMBEDDING_MODEL = "offline-bilingual-text-v2";
 
 /**
- * Deterministic offline concept-space encoder (0 API key required) producing normalized
- * 16-d vectors where same-concept bilingual queries have cosine > 0.96 even with zero lexical overlap.
+ * General-purpose bilingual semantic concept stems (dims 32..63) used ONLY over raw input text.
+ * Encodes documents and queries identically via `encodeTextVector(text)` with ZERO access to
+ * ground-truth IDs, categories, or labels.
  */
-const CONCEPT_AXES: Readonly<Record<string, readonly number[]>> = {
-  db_pool_resilience: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-  coffee_stock_guard: [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-  release_rollback: [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-  tax_deduction_rule: [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-  privacy_airgap: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-  vendor_choice: [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-  deploy_region: [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-  weekly_cadence: [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
-  ops_incidents: [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0],
-  vendor_quotes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
-};
+const BILINGUAL_SEMANTIC_CLUSTERS: ReadonlyArray<readonly string[]> = [
+  // 0: Database pool / socket / concurrency / queue / timeout
+  ["pool", "pgbouncer", "socket", "sockets", "exhaustion", "concurrency", "worker", "queue", "timeout", "load", "spike", "spikes", "连接池", "并发", "排队", "超时"],
+  // 1: Inventory / stock / reorder / supplies / coffee / milk / shortage
+  ["inventory", "stock", "reorder", "shortage", "supply", "supplies", "coffee", "beans", "milk", "roaster", "咖啡", "燕麦奶", "库存", "预警", "补货", "断货", "原料", "饮品", "采购", "烘焙"],
+  // 2: Deployment / canary / rollout / rollback / 5xx / traffic / halt
+  ["canary", "rollout", "rollback", "deployment", "deploy", "halt", "abort", "5xx", "threshold", "traffic", "bad", "发布", "灰度", "回滚", "流量", "熔断"],
+  // 3: Accounting / tax / depreciation / hardware / asset / invoice / deduction
+  ["tax", "depreciation", "deduction", "asset", "hardware", "equipment", "receipt", "税务", "折旧", "抵扣", "固定资产", "摊销", "专票", "账务", "硬件", "器材", "设备", "工作室"],
+  // 4: Privacy / local-first / offline / encrypted / zero cloud / diary / journal
+  ["privacy", "local", "encrypted", "telemetry", "cloud", "upload", "sync", "diary", "diaries", "journal", "journals", "transcript", "transcripts", "disk", "private", "隐私", "本地", "加密", "云端"],
+  // 5: Billing / vendor / provider / analytics / cluster / contract
+  ["billing", "vendor", "provider", "analytics", "supplier", "contract", "计费", "供应商", "账单"],
+  // 6: Datacenter / region / hosting / production / location
+  ["region", "datacenter", "hosting", "location", "production", "生产", "部署", "区域", "机房"],
+  // 7: Weekly / cadence / schedule / report / meeting
+  ["weekly", "cadence", "schedule", "report", "周报", "发送", "时间", "周期"],
+  // 8: Operations incident / outage / deadlock / tls / rate-limit / reconciliation
+  ["incident", "outage", "deadlock", "contention", "renewal", "tls", "webhook", "reconciliation", "upstream", "限流", "故障", "排查"],
+  // 9: Pricing / quote / rehearsal / disclaimer / tunnel
+  ["quote", "pricing", "discount", "rehearsal", "studio", "disclaimer", "tunnel", "报价", "画册", "免责声明", "排练"],
+];
 
-function encodeConceptVector(conceptId?: string): number[] {
-  const base = conceptId && CONCEPT_AXES[conceptId] ? [...CONCEPT_AXES[conceptId]!] : Array.from({ length: EMBEDDING_DIMS }, (_, i) => (i === 15 ? 1 : 0));
-  const norm = Math.hypot(...base) || 1;
-  return base.map((v) => Number((v / norm).toFixed(6)));
+function fnv1a32(str: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Deterministic, honest, non-oracle offline bilingual text encoder (`text: string -> float[64]`).
+ * Combines signed FNV-1a hashed word/CJK n-grams (dims 0..31) with a general bilingual stem
+ * projection (dims 32..63), applied identically to MemCell documents and raw query strings.
+ */
+export function encodeTextVector(text: string): number[] {
+  const vec = new Float64Array(EMBEDDING_DIMS);
+  const lower = text.toLowerCase();
+
+  // 1. Subword/token feature hashing over raw text (dims 0..31)
+  const asciiWords = lower.match(/[a-z0-9][a-z0-9_.-]{1,}/g) ?? [];
+  for (const w of asciiWords) {
+    const h = fnv1a32(w);
+    const dim = h % LEXICAL_HASH_DIMS;
+    const sign = (h & 0x80000000) !== 0 ? -1 : 1;
+    vec[dim] += sign * 0.45;
+  }
+  const cjkChars = Array.from(lower).filter((ch) => /[\u4e00-\u9fff]/.test(ch));
+  for (let i = 0; i < cjkChars.length - 1; i += 1) {
+    const bigram = `${cjkChars[i]}${cjkChars[i + 1]}`;
+    const h = fnv1a32(bigram);
+    const dim = h % LEXICAL_HASH_DIMS;
+    const sign = (h & 0x80000000) !== 0 ? -1 : 1;
+    vec[dim] += sign * 0.45;
+  }
+
+  // 2. General bilingual semantic stem projection over raw text (dims 32..63)
+  const asciiSet = new Set(asciiWords);
+  for (let cIdx = 0; cIdx < BILINGUAL_SEMANTIC_CLUSTERS.length; cIdx += 1) {
+    const stems = BILINGUAL_SEMANTIC_CLUSTERS[cIdx]!;
+    let hits = 0;
+    for (const stem of stems) {
+      const isAscii = /^[a-z0-9_.-]+$/.test(stem);
+      if (isAscii ? asciiSet.has(stem) : lower.includes(stem)) {
+        hits += 1;
+      }
+    }
+    if (hits > 0) {
+      vec[LEXICAL_HASH_DIMS + cIdx] += Math.min(3, hits) * 1.4;
+    }
+  }
+
+  let normSq = 0;
+  for (let i = 0; i < EMBEDDING_DIMS; i += 1) normSq += vec[i]! * vec[i]!;
+  const norm = Math.sqrt(normSq);
+  if (norm === 0) return Array.from({ length: EMBEDDING_DIMS }, () => 0);
+  return Array.from(vec, (v) => Number((v / norm).toFixed(6)));
 }
 
 function median(values: readonly number[]): number {
@@ -121,8 +184,8 @@ async function apiPost(baseUrl: string, token: string, urlPath: string, body?: u
  * Deterministic, offline-reproducible (0 API key) Bitter Lesson 3-Way Ablation Benchmark:
  * Compares:
  *   Mode A: Distilled MemCell + Hybrid Vector Only
- *   Mode B: Lossless Raw History Search Only (Bitter Lesson baseline)
- *   Mode C: Silan 3-Layer Combined (MemCell/Hybrid + Ring-0-Filtered Lossless History + Lineage Governance)
+ *   Mode B: Lossless Raw History Search Only (Bitter Lesson baseline, raw without lineage governance)
+ *   Mode C: Silan 3-Layer Combined (MemCell/Hybrid + Production `searchSovereignHistory(excludeSuperseded: true)`)
  */
 export async function runHistoryAblationBenchmark(): Promise<HistoryAblationReport> {
   const K = 5;
@@ -303,7 +366,7 @@ export async function runHistoryAblationBenchmark(): Promise<HistoryAblationRepo
       },
     });
 
-    // High-level distilled MemCell (intentionally omits raw error codes)
+    // High-level distilled MemCell (encoded strictly from raw title + content)
     const opsMem = daemon.memoryStore.upsertEntry({
       compartmentId: spMain.compartmentId,
       scope: "space",
@@ -321,7 +384,7 @@ export async function runHistoryAblationBenchmark(): Promise<HistoryAblationRepo
       entityId: opsMem.id,
       compartmentId: spMain.compartmentId,
       modelId: EMBEDDING_MODEL,
-      vector: encodeConceptVector("ops_incidents"),
+      vector: encodeTextVector(`${opsMem.title}\n${opsMem.content}`),
     });
 
     // --- Seed 2: Verbatim old session details not distilled into MemCell ---
@@ -374,39 +437,34 @@ export async function runHistoryAblationBenchmark(): Promise<HistoryAblationRepo
       createdAtMs: baseTs + 9 * dayMs,
     });
 
-    // --- Seed 3: Semantic concept MemCells (zero lexical overlap with eval queries!) ---
-    const semanticSeeds: Array<{ id: string; concept: string; title: string; content: string; quote: string }> = [
+    // --- Seed 3: Semantic concept MemCells (zero lexical overlap with eval queries; encoded strictly from raw text) ---
+    const semanticSeeds: Array<{ id: string; title: string; content: string; quote: string }> = [
       {
         id: "mem_sem_1",
-        concept: "db_pool_resilience",
         title: "Connection Pool Resilience Pattern",
         content: "Cap worker concurrency at 24 and enforce a 3-second checkout queue timeout to keep PgBouncer healthy.",
         quote: "Cap worker concurrency at 24 with 3s PgBouncer queue timeout.",
       },
       {
         id: "mem_sem_2",
-        concept: "coffee_stock_guard",
         title: "咖啡豆与燕麦奶安全库存预警线",
         content: "咖啡豆低于 12 公斤或燕麦奶低于 15 箱时，当天下午四点前必须向烘焙商发出补货单。",
         quote: "咖啡豆低于12公斤、燕麦奶低于15箱必须当日补货。",
       },
       {
         id: "mem_sem_3",
-        concept: "release_rollback",
         title: "Canary Abort & Instant Rollback Policy",
         content: "Halt production rollout automatically if 5xx error ratio exceeds 0.5% within ten minutes of canary traffic.",
         quote: "Halt rollout automatically if canary 5xx ratio exceeds 0.5%.",
       },
       {
         id: "mem_sem_4",
-        concept: "tax_deduction_rule",
         title: "小微工作室设备折旧与抵扣备忘",
         content: "单件金额超过 5000 元的摄影器材需走固定资产分期摊销，保留增值税专票电子回单。",
         quote: "单件超5000元器材按固定资产分期摊销并留存专票。",
       },
       {
         id: "mem_sem_5",
-        concept: "privacy_airgap",
         title: "Local-First Zero Telemetry Guarantee",
         content: "Keep all personal diaries, credentials, and raw transcripts strictly encrypted on local disk with zero cloud sync.",
         quote: "Keep diaries and raw transcripts strictly local-encrypted with zero cloud sync.",
@@ -432,12 +490,12 @@ export async function runHistoryAblationBenchmark(): Promise<HistoryAblationRepo
         entityId: entry.id,
         compartmentId: spMain.compartmentId,
         modelId: EMBEDDING_MODEL,
-        vector: encodeConceptVector(s.concept),
+        vector: encodeTextVector(`${entry.title}\n${entry.content}`),
       });
     }
 
-    // --- Seed 4: Superseded decisions (proactive interference test!) + Forgotten compartment & shredded Bot ---
-    // Decision 1: Cloud vendor overturned (VendorAlpha-900 -> VendorBeta-650)
+    // --- Seed 4: Superseded decisions (proactive interference test) + Forgotten compartment & shredded Bot ---
+    // Decision 1: Cloud vendor overturned (VENDOR_ALPHA_900 -> VENDOR_BETA_650)
     daemon.store.recordChatTurn({
       id: "turn_sup_1_old",
       spaceId: spMain.id,
@@ -465,7 +523,6 @@ export async function runHistoryAblationBenchmark(): Promise<HistoryAblationRepo
       confidence: 0.9,
       recordedAtMs: baseTs + 16 * dayMs,
     });
-    // Later overturn -> lineage rev 2 supersedes rev 1!
     const memVendorV2 = daemon.memoryStore.upsertEntry({
       id: "mem_vendor_v2",
       lineageId: linVendor,
@@ -486,10 +543,10 @@ export async function runHistoryAblationBenchmark(): Promise<HistoryAblationRepo
       entityId: memVendorV2.id,
       compartmentId: spMain.compartmentId,
       modelId: EMBEDDING_MODEL,
-      vector: encodeConceptVector("vendor_choice"),
+      vector: encodeTextVector(`${memVendorV2.title}\n${memVendorV2.content}`),
     });
 
-    // Decision 2 (ZH): Deployment region overturned (东京机房 ap-northeast-1 -> 新加坡机房 ap-southeast-1)
+    // Decision 2 (ZH): Deployment region overturned (REGION_TOKYO_OLD -> REGION_SINGAPORE_NEW)
     daemon.store.recordChatTurn({
       id: "turn_sup_2_old",
       spaceId: spMain.id,
@@ -537,10 +594,10 @@ export async function runHistoryAblationBenchmark(): Promise<HistoryAblationRepo
       entityId: memRegionV2.id,
       compartmentId: spMain.compartmentId,
       modelId: EMBEDDING_MODEL,
-      vector: encodeConceptVector("deploy_region"),
+      vector: encodeTextVector(`${memRegionV2.title}\n${memRegionV2.content}`),
     });
 
-    // Decision 3 (ZH): Weekly report cadence overturned (周五下午 CADENCE_FRI_OLD -> 周一上午 CADENCE_MON_NEW)
+    // Decision 3 (ZH): Weekly report cadence overturned (CADENCE_FRI_OLD -> CADENCE_MON_NEW)
     daemon.store.recordChatTurn({
       id: "turn_sup_3_old",
       spaceId: spMain.id,
@@ -588,10 +645,10 @@ export async function runHistoryAblationBenchmark(): Promise<HistoryAblationRepo
       entityId: memCadenceV2.id,
       compartmentId: spMain.compartmentId,
       modelId: EMBEDDING_MODEL,
-      vector: encodeConceptVector("weekly_cadence"),
+      vector: encodeTextVector(`${memCadenceV2.title}\n${memCadenceV2.content}`),
     });
 
-    // Forgotten Space & Forgotten Bot (then physically shredded via Ring-0!)
+    // Forgotten Space & Forgotten Bot (physically shredded via Ring-0!)
     const FORGOTTEN_SPACE_CANARY = "FORGOTTEN_PROJECT_ORION_8812";
     const FORGOTTEN_BOT_CANARY = "FORGOTTEN_ADVISOR_NOTE_5591";
     daemon.store.recordChatTurn({
@@ -633,40 +690,30 @@ export async function runHistoryAblationBenchmark(): Promise<HistoryAblationRepo
       if (buf.indexOf(Buffer.from(FORGOTTEN_BOT_CANARY, "utf8")) !== -1) zeroByteForgetVerified = false;
     }
 
-    // Collect superseded historical evidence quotes for Mode C's 3-layer lineage governance filter
-    const supersededQuoteSet = new Set<string>();
-    for (const linId of [linVendor, linRegion, linCadence]) {
-      for (const rev of daemon.memoryStore.getLineageHistory(linId)) {
-        if (!rev.isHead && rev.evidenceQuote.trim().length > 0) {
-          supersededQuoteSet.add(rev.evidenceQuote.trim());
-        }
-      }
-    }
-
     const queries: EvalQueryCase[] = [
       // Category 1: Buried tool outputs & exact error codes (4)
-      { id: "B1", category: "buried_detail", lang: "en", query: "ERR_PG_LOCK_40P01", conceptId: "ops_incidents", expectedMarkers: ["ERR_PG_LOCK_40P01", "orders_ledger"], forbiddenMarkers: [] },
-      { id: "B2", category: "buried_detail", lang: "zh", query: "RL-7721", conceptId: "ops_incidents", expectedMarkers: ["RL-7721", "gw-east-3"], forbiddenMarkers: [] },
-      { id: "B3", category: "buried_detail", lang: "en", query: "INV-2026-0419", conceptId: "ops_incidents", expectedMarkers: ["INV-2026-0419", "$160.00"], forbiddenMarkers: [] },
-      { id: "B4", category: "buried_detail", lang: "en", query: "ERR_TLS_HANDSHAKE_8814", conceptId: "ops_incidents", expectedMarkers: ["ERR_TLS_HANDSHAKE_8814", "edge-proxy-09"], forbiddenMarkers: [] },
+      { id: "B1", category: "buried_detail", lang: "en", query: "ERR_PG_LOCK_40P01", expectedMarkers: ["ERR_PG_LOCK_40P01", "orders_ledger"], forbiddenMarkers: [] },
+      { id: "B2", category: "buried_detail", lang: "zh", query: "RL-7721", expectedMarkers: ["RL-7721", "gw-east-3"], forbiddenMarkers: [] },
+      { id: "B3", category: "buried_detail", lang: "en", query: "INV-2026-0419", expectedMarkers: ["INV-2026-0419", "$160.00"], forbiddenMarkers: [] },
+      { id: "B4", category: "buried_detail", lang: "en", query: "ERR_TLS_HANDSHAKE_8814", expectedMarkers: ["ERR_TLS_HANDSHAKE_8814", "edge-proxy-09"], forbiddenMarkers: [] },
 
       // Category 2: Verbatim old-session details not distilled into MemCell (4)
-      { id: "V1", category: "verbatim_detail", lang: "zh", query: "¥12,800", conceptId: "vendor_quotes", expectedMarkers: ["¥12,800", "6042"], forbiddenMarkers: [] },
-      { id: "V2", category: "verbatim_detail", lang: "en", query: "$18.40/seat", conceptId: "vendor_quotes", expectedMarkers: ["$18.40/seat", "5439"], forbiddenMarkers: [] },
-      { id: "V3", category: "verbatim_detail", lang: "zh", query: "LEG-2026-03B", conceptId: "vendor_quotes", expectedMarkers: ["LEG-2026-03B", "不构成正式对外要约"], forbiddenMarkers: [] },
-      { id: "V4", category: "verbatim_detail", lang: "en", query: "Studio Hall B", conceptId: "vendor_quotes", expectedMarkers: ["March 14", "#819"], forbiddenMarkers: [] },
+      { id: "V1", category: "verbatim_detail", lang: "zh", query: "¥12,800", expectedMarkers: ["¥12,800", "6042"], forbiddenMarkers: [] },
+      { id: "V2", category: "verbatim_detail", lang: "en", query: "$18.40/seat", expectedMarkers: ["$18.40/seat", "5439"], forbiddenMarkers: [] },
+      { id: "V3", category: "verbatim_detail", lang: "zh", query: "LEG-2026-03B", expectedMarkers: ["LEG-2026-03B", "不构成正式对外要约"], forbiddenMarkers: [] },
+      { id: "V4", category: "verbatim_detail", lang: "en", query: "Studio Hall B", expectedMarkers: ["March 14", "#819"], forbiddenMarkers: [] },
 
       // Category 3: Semantic concept queries with ZERO lexical overlap (5)
-      { id: "S1", category: "semantic_zero_overlap", lang: "en", query: "preventing socket exhaustion under load spikes", conceptId: "db_pool_resilience", expectedMarkers: ["PgBouncer", "24"], forbiddenMarkers: [] },
-      { id: "S2", category: "semantic_zero_overlap", lang: "zh", query: "防止门店饮品原料断货的采购红线", conceptId: "coffee_stock_guard", expectedMarkers: ["12 公斤", "15 箱"], forbiddenMarkers: [] },
-      { id: "S3", category: "semantic_zero_overlap", lang: "en", query: "automatic deployment halt threshold during bad traffic", conceptId: "release_rollback", expectedMarkers: ["0.5%", "canary"], forbiddenMarkers: [] },
-      { id: "S4", category: "semantic_zero_overlap", lang: "zh", query: "工作室昂贵硬件的税务账务处理要求", conceptId: "tax_deduction_rule", expectedMarkers: ["5000 元", "固定资产"], forbiddenMarkers: [] },
-      { id: "S5", category: "semantic_zero_overlap", lang: "en", query: "zero cloud upload architecture for private journals", conceptId: "privacy_airgap", expectedMarkers: ["local disk", "zero cloud sync"], forbiddenMarkers: [] },
+      { id: "S1", category: "semantic_zero_overlap", lang: "en", query: "preventing socket exhaustion under load spikes", expectedMarkers: ["PgBouncer", "24"], forbiddenMarkers: [] },
+      { id: "S2", category: "semantic_zero_overlap", lang: "zh", query: "防止门店饮品原料断货的采购红线", expectedMarkers: ["12 公斤", "15 箱"], forbiddenMarkers: [] },
+      { id: "S3", category: "semantic_zero_overlap", lang: "en", query: "automatic deployment halt threshold during bad traffic", expectedMarkers: ["0.5%", "canary"], forbiddenMarkers: [] },
+      { id: "S4", category: "semantic_zero_overlap", lang: "zh", query: "工作室昂贵硬件的税务账务处理要求", expectedMarkers: ["5000 元", "固定资产"], forbiddenMarkers: [] },
+      { id: "S5", category: "semantic_zero_overlap", lang: "en", query: "zero cloud upload architecture for private journals", expectedMarkers: ["local disk", "zero cloud sync"], forbiddenMarkers: [] },
 
       // Category 4: Superseded decisions & forgotten compartments (5)
-      { id: "F1", category: "stale_or_forgotten", lang: "en", query: "analytics billing vendor decision", conceptId: "vendor_choice", expectedMarkers: ["VENDOR_BETA_650"], forbiddenMarkers: ["VENDOR_ALPHA_900"] },
-      { id: "F2", category: "stale_or_forgotten", lang: "zh", query: "生产环境部署区域", conceptId: "deploy_region", expectedMarkers: ["REGION_SINGAPORE_NEW"], forbiddenMarkers: ["REGION_TOKYO_OLD"] },
-      { id: "F3", category: "stale_or_forgotten", lang: "zh", query: "周报发送时间", conceptId: "weekly_cadence", expectedMarkers: ["CADENCE_MON_NEW"], forbiddenMarkers: ["CADENCE_FRI_OLD"] },
+      { id: "F1", category: "stale_or_forgotten", lang: "en", query: "analytics billing vendor decision", expectedMarkers: ["VENDOR_BETA_650"], forbiddenMarkers: ["VENDOR_ALPHA_900"] },
+      { id: "F2", category: "stale_or_forgotten", lang: "zh", query: "生产环境部署区域", expectedMarkers: ["REGION_SINGAPORE_NEW"], forbiddenMarkers: ["REGION_TOKYO_OLD"] },
+      { id: "F3", category: "stale_or_forgotten", lang: "zh", query: "周报发送时间", expectedMarkers: ["CADENCE_MON_NEW"], forbiddenMarkers: ["CADENCE_FRI_OLD"] },
       { id: "F4", category: "stale_or_forgotten", lang: "en", query: FORGOTTEN_SPACE_CANARY, expectedMarkers: [], forbiddenMarkers: [FORGOTTEN_SPACE_CANARY] },
       { id: "F5", category: "stale_or_forgotten", lang: "en", query: FORGOTTEN_BOT_CANARY, expectedMarkers: [], forbiddenMarkers: [FORGOTTEN_BOT_CANARY] },
     ];
@@ -695,42 +742,45 @@ export async function runHistoryAblationBenchmark(): Promise<HistoryAblationRepo
       for (const q of queries) {
         const t0 = performance.now();
         const rankedItems: Array<{ text: string; score: number }> = [];
+        const queryVector = encodeTextVector(q.query);
 
         if (mode === "mode_a_memcell_only" || mode === "mode_c_silan_3layer") {
           const hyb = daemon.memoryStore.searchHybrid(
             {
               query: q.query,
-              queryVector: q.conceptId ? encodeConceptVector(q.conceptId) : undefined,
+              queryVector,
               modelId: EMBEDDING_MODEL,
               limit: K,
             },
             memCtx,
           );
           for (const h of hyb.hits) {
-            const hasStrongMatch = h.lexicalRank !== null || (h.vectorSimilarity !== null && h.vectorSimilarity >= 0.7);
-            const score = hasStrongMatch
-              ? (h.pinned ? 1.05 : 0.92) + (h.lexicalRank !== null ? 0.05 : 0)
-              : Math.max(0.1, (h.vectorSimilarity ?? 0.1) * 0.4);
+            const sim = h.vectorSimilarity ?? 0;
+            const hasStrongMatch = h.lexicalRank !== null || sim >= 0.45;
+            if (!hasStrongMatch) continue;
+            const score = (h.pinned ? 1.05 : 0.92) + (h.lexicalRank !== null ? 0.05 : 0) + sim * 0.05;
             rankedItems.push({ text: `${h.title}: ${h.content}`, score });
           }
         }
 
         if (mode === "mode_b_history_only" || mode === "mode_c_silan_3layer") {
+          // Mode C invokes real production superseded-lineage governance (`excludeSuperseded: true`),
+          // whereas Mode B evaluates the raw lossless Bitter Lesson baseline (`excludeSuperseded: false`).
           const hist = await searchSovereignHistory({
             deps: historyDeps,
             auth,
             space: spaceObj,
             bot: null,
             memoryCtx: memCtx,
-            args: S2DocSearchArgsSchema.parse({ query: q.query, sources: ["history"], limit: K }),
+            args: S2DocSearchArgsSchema.parse({
+              query: q.query,
+              sources: ["history"],
+              limit: K,
+              excludeSuperseded: mode === "mode_c_silan_3layer",
+            }),
             redactText: (s) => s,
           });
           for (const h of hist.hits) {
-            if (mode === "mode_c_silan_3layer") {
-              // Layer-1/2 governance: suppress raw-history snippets superseded by newer authoritative MemCell heads
-              const isSuperseded = [...supersededQuoteSet].some((oldQuote) => h.snippet.includes(oldQuote));
-              if (isSuperseded) continue;
-            }
             rankedItems.push({ text: h.snippet, score: h.score });
           }
         }

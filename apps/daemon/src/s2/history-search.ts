@@ -52,6 +52,8 @@ import { collectShreddedExclusions } from "./turn-persistence.ts";
 const MAX_SCANNED_TRACES = 200;
 const MAX_SCANNED_VAULTS = 64;
 const MAX_ENTRY_SCAN_CHARS = 256 * 1024;
+const REDACT_OVERLAP_CHARS = 4096;
+const SUPERSEDED_SCORE_MULTIPLIER = 0.35;
 const MAX_SNIPPET_CHARS = 300;
 const REGEX_LINE_BATCH_SIZE = 128;
 
@@ -67,6 +69,7 @@ export interface S2DocSearchHistoryHit {
   readonly score: number;
   readonly snippet: string;
   readonly speakerLabel?: string;
+  readonly superseded?: boolean;
 }
 
 export interface SearchSovereignHistoryParams {
@@ -279,6 +282,19 @@ function resolveSovereignHistoryAccess(params: {
     if (liveSpace.spaceKind === "shared" && bot !== null) {
       throw new Error("SharedSpacePersonalBotBlocked: personal bots cannot access Shared Space history");
     }
+    if (bot !== null) {
+      const liveBot = deps.store.bots.getBot(bot.id);
+      if (
+        !liveBot ||
+        isBotCompartmentShredded(deps, liveBot) ||
+        isCompartmentShreddedAnywhere(deps, liveBot.compartmentId)
+      ) {
+        throw new Error(`CompartmentShredded: bot '${bot.id}' was crypto-shredded or is pending shred`);
+      }
+      if (liveBot.lifecycleState === "archived") {
+        throw new Error(`BotArchived: bot '${bot.id}' is archived`);
+      }
+    }
     // Fail-closed Ring-0 active KEK check
     deps.kernel.getActiveKekBuffer(liveSpace.compartmentId);
 
@@ -444,47 +460,76 @@ export async function searchSovereignHistory(
   let truncated = false;
   let timedOut = false;
 
+  const excludeSuperseded = args.excludeSuperseded === true;
+  const supersededQuotes = deps.memoryStore
+    .listSupersededEvidenceQuotes(access.compartmentId, { excludedBotIds: access.excludedBotIds })
+    .map((q) => redactText(q).replace(/\s+/g, " ").trim().toLowerCase())
+    .filter((q) => q.length >= 3 && !/^\[redacted(?::[^\]]+)?\]$/.test(q));
+  const isTextSuperseded = (safeText: string): boolean => {
+    if (supersededQuotes.length === 0 || !safeText) return false;
+    const norm = safeText.replace(/\s+/g, " ").toLowerCase();
+    return supersededQuotes.some((q) => norm.includes(q));
+  };
+
   const matchRedacted = (
     rawText: string,
-  ): { matched: boolean; snippet: string; score: number } => {
-    const safeText = redactText(
-      rawText.length > MAX_ENTRY_SCAN_CHARS ? truncateUtf16Safe(rawText, MAX_ENTRY_SCAN_CHARS) : rawText,
-    );
-    if (!safeText) return { matched: false, snippet: "", score: 0 };
+    alreadyRedacted = false,
+  ): { matched: boolean; snippet: string; score: number; safeText: string } => {
+    // Redact with a +4096 overlap window BEFORE clamping to MAX_ENTRY_SCAN_CHARS so secrets straddling
+    // the 256 KiB boundary are redacted intact rather than bisected.
+    const preRedact =
+      rawText.length > MAX_ENTRY_SCAN_CHARS + REDACT_OVERLAP_CHARS
+        ? truncateUtf16Safe(rawText, MAX_ENTRY_SCAN_CHARS + REDACT_OVERLAP_CHARS)
+        : rawText;
+    const redactedFull = alreadyRedacted ? preRedact : redactText(preRedact);
+    const safeText =
+      redactedFull.length > MAX_ENTRY_SCAN_CHARS
+        ? truncateUtf16Safe(redactedFull, MAX_ENTRY_SCAN_CHARS)
+        : redactedFull;
+    if (!safeText) return { matched: false, snippet: "", score: 0, safeText: "" };
     if (args.mode === "regex") {
       const m = findRegexMatchInText(safeText, regexSpec!, budget, deadlineMs, signal);
       if (m.abortedOrTimedOut) {
         truncated = true;
         if (budget.exhausted || Date.now() >= deadlineMs) timedOut = true;
       }
-      if (!m.matched) return { matched: false, snippet: "", score: 0 };
-      return { matched: true, snippet: extractCenteredSnippet(safeText, m.matchIndex), score: 0.9 };
+      if (!m.matched) return { matched: false, snippet: "", score: 0, safeText };
+      return { matched: true, snippet: extractCenteredSnippet(safeText, m.matchIndex), score: 0.9, safeText };
     }
     const m = findLiteralMatch(safeText, parsedQuery!, args.ignoreCase);
-    if (!m.matched) return { matched: false, snippet: "", score: 0 };
-    return { matched: true, snippet: extractCenteredSnippet(safeText, m.matchIndex), score: m.score };
+    if (!m.matched) return { matched: false, snippet: "", score: 0, safeText };
+    return { matched: true, snippet: extractCenteredSnippet(safeText, m.matchIndex), score: m.score, safeText };
   };
 
-  // 1. Raw conversation turns (`chat_turns` or `bot_chat_turns` via `turns_fts`)
+  // 1. Raw conversation turns (`chat_turns` or `bot_chat_turns` via `turns_fts`, zero-oracle post-redaction)
+  const turnQueryLimit = Math.min(100, Math.max(limit * 2, 20));
   const turnRes = deps.store.searchRawConversationTurns(access.scope, {
     query: args.query,
     mode: args.mode,
     ignoreCase: args.ignoreCase,
-    limit: Math.min(100, Math.max(limit * 2, 20)),
+    limit: turnQueryLimit,
     conversationId: args.conversationId,
     sinceMs,
     untilMs,
     excludedBotIds: access.excludedBotIds,
     excludedCompartmentIds: access.excludedCompartmentIds,
     regexSpec,
+    redactText,
     timeoutMs: Math.max(250, deadlineMs - Date.now()),
     signal,
   });
-  if (turnRes.truncated) truncated = true;
-  if (turnRes.timedOut) timedOut = true;
+  if (turnRes.timedOut) {
+    timedOut = true;
+    truncated = true;
+  } else if (turnRes.truncated && turnRes.hits.length >= turnQueryLimit) {
+    truncated = true;
+  }
 
   for (const h of turnRes.hits) {
     if (signal?.aborted) { truncated = true; break; }
+    if (budget.exhausted || timedOut) { timedOut = true; truncated = true; break; }
+    const turnSuperseded = isTextSuperseded(`${h.turn.userPrompt}\n${h.turn.assistantReply}`);
+    if (turnSuperseded && excludeSuperseded) continue;
     const rawSpeaker = h.turn.speaker?.botName ?? h.turn.speaker?.botHandle ?? h.turn.speaker?.kind;
     const speakerLabel = rawSpeaker ? redactText(rawSpeaker) : undefined;
     const fieldsToCheck: Array<{ role: "user" | "assistant"; text: string }> =
@@ -498,8 +543,9 @@ export async function searchSovereignHistory(
           : [{ role: "assistant", text: h.turn.assistantReply }];
 
     for (const f of fieldsToCheck) {
-      const m = matchRedacted(f.text);
+      const m = matchRedacted(f.text, true);
       if (!m.matched) continue;
+      const finalScore = turnSuperseded ? m.score * SUPERSEDED_SCORE_MULTIPLIER : m.score;
       collected.push({
         kind: "turn",
         turnId: h.turn.id,
@@ -507,9 +553,10 @@ export async function searchSovereignHistory(
         timestampMs: h.turn.createdAtMs,
         role: f.role,
         matchSource: h.matchKind,
-        score: Number(Math.max(h.score, m.score).toFixed(6)),
+        score: Number(finalScore.toFixed(6)),
         snippet: m.snippet,
         ...(speakerLabel ? { speakerLabel } : {}),
+        ...(turnSuperseded ? { superseded: true } : {}),
       });
     }
   }
@@ -517,7 +564,7 @@ export async function searchSovereignHistory(
   // 2. Encrypted compartment S2 traces (`s2_trace_*.enc.json`) & vaults (`s2_vault_*.enc.json`)
   const includeTraces = args.includeTraces ?? true;
   let dirIntact = false;
-  if (includeTraces && !signal?.aborted && Date.now() < deadlineMs) {
+  if (includeTraces && !signal?.aborted && !budget.exhausted && !timedOut && Date.now() < deadlineMs) {
     try {
       assertArtifactsDirIntegrity(deps.dataDir, access.compartmentId);
       dirIntact = true;
@@ -541,7 +588,7 @@ export async function searchSovereignHistory(
 
     for (const artifactId of traceListing.ids) {
       if (signal?.aborted) { truncated = true; break; }
-      if (Date.now() >= deadlineMs) { timedOut = true; truncated = true; break; }
+      if (Date.now() >= deadlineMs || budget.exhausted || timedOut) { timedOut = true; truncated = true; break; }
       let raw: unknown;
       try {
         raw = envStore.loadCompartmentArtifact(access.compartmentId, "sessions", artifactId);
@@ -556,7 +603,7 @@ export async function searchSovereignHistory(
       if (!matchesTimeWindow(traj.createdAtMs, sinceMs, untilMs)) continue;
 
       for (const msg of traj.messages) {
-        if (signal?.aborted || Date.now() >= deadlineMs) break;
+        if (signal?.aborted || Date.now() >= deadlineMs || budget.exhausted || timedOut) break;
         if (msg.role === "system") continue;
         if (isPersistedOriginExcluded(msg, access.excludedBotIds, access.excludedCompartmentIds)) continue;
         const msgTs = msg.timestampMs ?? traj.createdAtMs;
@@ -565,26 +612,35 @@ export async function searchSovereignHistory(
         if (msg.content) {
           const m = matchRedacted(msg.content);
           if (m.matched) {
-            const role: S2DocSearchHistoryHit["role"] =
-              msg.role === "toolResult" ? "toolResult" : msg.role === "user" ? "user" : "assistant";
-            collected.push({
-              kind: "trace",
-              turnId: traj.turnId,
-              conversationId: traj.conversationId,
-              timestampMs: msgTs,
-              role,
-              ...(msg.toolName ? { toolName: redactText(msg.toolName) } : {}),
-              matchSource: "trace",
-              score: Number((m.score * (role === "toolResult" ? 0.99 : 0.95)).toFixed(6)),
-              snippet: m.snippet,
-            });
+            const msgSuperseded = isTextSuperseded(m.safeText);
+            if (!(msgSuperseded && excludeSuperseded)) {
+              const role: S2DocSearchHistoryHit["role"] =
+                msg.role === "toolResult" ? "toolResult" : msg.role === "user" ? "user" : "assistant";
+              const baseScore = m.score * (role === "toolResult" ? 0.99 : 0.95);
+              collected.push({
+                kind: "trace",
+                turnId: traj.turnId,
+                conversationId: traj.conversationId,
+                timestampMs: msgTs,
+                role,
+                ...(msg.toolName ? { toolName: redactText(msg.toolName) } : {}),
+                matchSource: "trace",
+                score: Number((msgSuperseded ? baseScore * SUPERSEDED_SCORE_MULTIPLIER : baseScore).toFixed(6)),
+                snippet: m.snippet,
+                ...(msgSuperseded ? { superseded: true } : {}),
+              });
+            }
           }
         }
         if (msg.toolCalls && msg.toolCalls.length > 0) {
           for (const tc of msg.toolCalls) {
+            if (signal?.aborted || Date.now() >= deadlineMs || budget.exhausted || timedOut) break;
             const callText = `${tc.name} ${JSON.stringify(tc.arguments)}`;
             const m = matchRedacted(callText);
             if (!m.matched) continue;
+            const callSuperseded = isTextSuperseded(m.safeText);
+            if (callSuperseded && excludeSuperseded) continue;
+            const baseScore = m.score * 0.96;
             collected.push({
               kind: "trace",
               turnId: traj.turnId,
@@ -593,8 +649,9 @@ export async function searchSovereignHistory(
               role: "toolCall",
               toolName: redactText(tc.name),
               matchSource: "trace",
-              score: Number((m.score * 0.96).toFixed(6)),
+              score: Number((callSuperseded ? baseScore * SUPERSEDED_SCORE_MULTIPLIER : baseScore).toFixed(6)),
               snippet: m.snippet,
+              ...(callSuperseded ? { superseded: true } : {}),
             });
           }
         }
@@ -618,7 +675,7 @@ export async function searchSovereignHistory(
 
     for (const artifactId of vaultIds) {
       if (signal?.aborted) { truncated = true; break; }
-      if (Date.now() >= deadlineMs) { timedOut = true; truncated = true; break; }
+      if (Date.now() >= deadlineMs || budget.exhausted || timedOut) { timedOut = true; truncated = true; break; }
       let raw: unknown;
       try {
         raw = envStore.loadCompartmentArtifact(access.compartmentId, "sessions", artifactId);
@@ -638,7 +695,7 @@ export async function searchSovereignHistory(
       if (snap.botId && access.excludedBotIds.has(snap.botId)) continue;
 
       for (const entry of snap.entries) {
-        if (signal?.aborted || Date.now() >= deadlineMs) break;
+        if (signal?.aborted || Date.now() >= deadlineMs || budget.exhausted || timedOut) break;
         if (
           isPersistedOriginExcluded(
             {
@@ -654,6 +711,9 @@ export async function searchSovereignHistory(
         if (!matchesTimeWindow(entry.recordedAtMs, sinceMs, untilMs)) continue;
         const m = matchRedacted(`${entry.toolName}\n${entry.rawContent}`);
         if (!m.matched) continue;
+        const vaultSuperseded = isTextSuperseded(m.safeText);
+        if (vaultSuperseded && excludeSuperseded) continue;
+        const baseScore = m.score * 0.98;
         collected.push({
           kind: "vault",
           turnId: null,
@@ -663,8 +723,9 @@ export async function searchSovereignHistory(
           toolName: redactText(entry.toolName),
           resultId: entry.resultId,
           matchSource: "vault",
-          score: Number((m.score * 0.98).toFixed(6)),
+          score: Number((vaultSuperseded ? baseScore * SUPERSEDED_SCORE_MULTIPLIER : baseScore).toFixed(6)),
           snippet: m.snippet,
+          ...(vaultSuperseded ? { superseded: true } : {}),
         });
       }
     }
@@ -748,12 +809,15 @@ export async function readSovereignHistoryTurnWindow(
         isTrajectoryInAccessScope(parsed.data, access) &&
         (!args.conversationId || parsed.data.conversationId === args.conversationId)
       ) {
-        validTrace = parsed.data;
         filteredTraceMessages = parsed.data.messages.filter(
           (m) =>
             m.role !== "system" &&
             !isPersistedOriginExcluded(m, access.excludedBotIds, access.excludedCompartmentIds),
         );
+        // NB1: Never fall back to an excluded/empty trace (prevents metadata header leak when rawTurn is absent)
+        if (rawTurn !== null || filteredTraceMessages.length > 0) {
+          validTrace = parsed.data;
+        }
       }
     } catch {
       validTrace = null;

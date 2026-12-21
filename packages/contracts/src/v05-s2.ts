@@ -155,6 +155,7 @@ export const S2DocSearchArgsSchema = z
     untilIso: S2IsoDateTimeSchema.optional(),
     conversationId: IdSchema.optional(),
     includeTraces: z.boolean().optional(),
+    excludeSuperseded: z.boolean().optional(),
   })
   .strict()
   .superRefine((v, ctx) => {

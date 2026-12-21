@@ -5,6 +5,7 @@ import {
   type RuntimeModelSettings,
   type SpeakerAttribution,
 } from "../../../../packages/contracts/src/index.ts";
+import { runStrictWalTruncateAndVacuum } from "../../../../packages/memory/src/index.ts";
 import {
   DEFAULT_OPENAI_COMPATIBLE_PROVIDER,
   DEFAULT_PROVIDER_PROBE_DESCRIPTORS,
@@ -313,14 +314,29 @@ export function deleteSpaceConversationWithTurnIdsInDb(
   spaceId: string,
   conversationId: string,
 ): { deletedTurns: number; deletedTurnIds: string[] } {
-  const rows = db
-    .prepare(`SELECT id FROM chat_turns WHERE space_id = ? AND conversation_id = ?`)
-    .all(spaceId, conversationId) as Array<{ id: string }>;
-  const res = db
-    .prepare(`DELETE FROM chat_turns WHERE space_id = ? AND conversation_id = ?`)
-    .run(spaceId, conversationId);
-  if (Number(res.changes) > 0) optimizeTurnsFtsIfExists(db);
-  return { deletedTurns: Number(res.changes), deletedTurnIds: rows.map((r) => r.id) };
+  db.exec("PRAGMA secure_delete = ON;");
+  let deletedTurns = 0;
+  let deletedTurnIds: string[] = [];
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const rows = db
+      .prepare(`SELECT id FROM chat_turns WHERE space_id = ? AND conversation_id = ?`)
+      .all(spaceId, conversationId) as Array<{ id: string }>;
+    deletedTurnIds = rows.map((r) => r.id);
+    const res = db
+      .prepare(`DELETE FROM chat_turns WHERE space_id = ? AND conversation_id = ?`)
+      .run(spaceId, conversationId);
+    deletedTurns = Number(res.changes);
+    if (deletedTurns > 0) optimizeTurnsFtsIfExists(db);
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+  if (deletedTurns > 0) {
+    runStrictWalTruncateAndVacuum(db, `daemon:delete_space_conv:${spaceId}:${conversationId}`);
+  }
+  return { deletedTurns, deletedTurnIds };
 }
 
 export function deleteSpaceConversationInDb(
@@ -440,14 +456,29 @@ export function deleteBotConversationWithTurnIdsInDb(
   botId: string,
   conversationId: string,
 ): { deletedTurns: number; deletedTurnIds: string[] } {
-  const rows = db
-    .prepare(`SELECT id FROM bot_chat_turns WHERE bot_id = ? AND conversation_id = ?`)
-    .all(botId, conversationId) as Array<{ id: string }>;
-  const res = db
-    .prepare(`DELETE FROM bot_chat_turns WHERE bot_id = ? AND conversation_id = ?`)
-    .run(botId, conversationId);
-  if (Number(res.changes) > 0) optimizeTurnsFtsIfExists(db);
-  return { deletedTurns: Number(res.changes), deletedTurnIds: rows.map((r) => r.id) };
+  db.exec("PRAGMA secure_delete = ON;");
+  let deletedTurns = 0;
+  let deletedTurnIds: string[] = [];
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const rows = db
+      .prepare(`SELECT id FROM bot_chat_turns WHERE bot_id = ? AND conversation_id = ?`)
+      .all(botId, conversationId) as Array<{ id: string }>;
+    deletedTurnIds = rows.map((r) => r.id);
+    const res = db
+      .prepare(`DELETE FROM bot_chat_turns WHERE bot_id = ? AND conversation_id = ?`)
+      .run(botId, conversationId);
+    deletedTurns = Number(res.changes);
+    if (deletedTurns > 0) optimizeTurnsFtsIfExists(db);
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+  if (deletedTurns > 0) {
+    runStrictWalTruncateAndVacuum(db, `daemon:delete_bot_conv:${botId}:${conversationId}`);
+  }
+  return { deletedTurns, deletedTurnIds };
 }
 
 export function deleteBotConversationInDb(

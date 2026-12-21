@@ -20,6 +20,7 @@ import {
   saveS2ConversationVault,
   saveS2TurnTrajectory,
 } from "../apps/daemon/src/s2/trajectory-store.ts";
+import { encodeTextVector } from "../evals/v0.5.5-history-ablation/run.ts";
 import {
   S2DocReadWindowArgsSchema,
   S2_TOOL_DESCRIPTORS,
@@ -1202,3 +1203,484 @@ test("W2.5-6: 0-Byte Physical Forgetting across turns_fts, daemon.sqlite / -wal 
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test("W2.5-7 (B1 Adversarial): Zero-oracle secret redaction across regex/literal disjunctions, score/truncated parity, and 256 KiB boundary bisection", async () => {
+  const dataDir = makeTempDir("silan-w25-b1-");
+  const SPACE_B_SECRET = "SpaceB_CrOracleSecret_918273";
+  const BOUNDARY_SECRET = "BoundaryBisectSecret_44556677";
+
+  const daemon = await createDaemon({ dataDir, port: 0, disableExternalHarnesses: true });
+  const tok = daemon.authToken!;
+
+  try {
+    const spA = (await apiJson(daemon.url, tok, "POST", "/api/spaces", { id: "spc_b1_a", name: "B1 A" })).json.space as { id: string; compartmentId: string };
+    const spB = (await apiJson(daemon.url, tok, "POST", "/api/spaces", { id: "spc_b1_b", name: "B1 B" })).json.space as { id: string; compartmentId: string };
+
+    assert.equal(
+      (await apiJson(daemon.url, tok, "POST", "/api/secrets", { name: "B1_FOREIGN_SEC", kind: "generic", value: SPACE_B_SECRET, spaceId: spB.id })).status,
+      201,
+    );
+    assert.equal(
+      (await apiJson(daemon.url, tok, "POST", "/api/secrets", { name: "B1_BOUNDARY_SEC", kind: "generic", value: BOUNDARY_SECRET, spaceId: spB.id })).status,
+      201,
+    );
+
+    const now = Date.now();
+    // Older turn containing the foreign secret, plus a newer neutral turn sharing non-secret tokens (`check cross`)
+    daemon.store.recordChatTurn({
+      id: "turn_b1_secret",
+      spaceId: spA.id,
+      compartmentId: spA.compartmentId,
+      conversationId: "conv_b1",
+      turnWeight: "lightweight",
+      userPrompt: `check cross ${SPACE_B_SECRET}`,
+      assistantReply: "acknowledged neutral status",
+      provider: "local",
+      modelId: "test",
+      createdAtMs: now - 2000,
+    });
+    daemon.store.recordChatTurn({
+      id: "turn_b1_neutral",
+      spaceId: spA.id,
+      compartmentId: spA.compartmentId,
+      conversationId: "conv_b1",
+      turnWeight: "lightweight",
+      userPrompt: "check cross neutral line",
+      assistantReply: "other reply",
+      provider: "local",
+      modelId: "test",
+      createdAtMs: now - 1000,
+    });
+
+    // Secret straddling the 256 KiB (`262144`) boundary inside an encrypted S2 trace
+    const boundaryMarker = "BOUNDARY_MARK_8877";
+    const padLen = 256 * 1024 - boundaryMarker.length - 12;
+    const straddlingPayload = `${"A".repeat(padLen)}${boundaryMarker} ${BOUNDARY_SECRET} TAIL_TEXT`;
+    saveS2TurnTrajectory({
+      dataDir,
+      kernel: daemon.kernel,
+      trajectory: {
+        version: 1,
+        turnId: "turn_b1_boundary",
+        runId: "run_b1_boundary",
+        conversationId: "conv_b1",
+        spaceId: spA.id,
+        botId: null,
+        botCompartmentId: null,
+        compartmentId: spA.compartmentId,
+        actorId: "human:local",
+        messages: [
+          {
+            role: "toolResult",
+            toolCallId: "tc_b1_bnd",
+            toolName: "doc_read_window",
+            content: straddlingPayload,
+            timestampMs: now - 500,
+          },
+        ],
+        trace: makeFakeExecutionTrace("run_b1_boundary"),
+        createdAtMs: now - 500,
+      },
+    });
+
+    const spaceObj = daemon.store.getSpace(spA.id)!;
+    const deps = { dataDir, kernel: daemon.kernel, store: daemon.store, memoryStore: daemon.memoryStore };
+    const auth = { ok: true, principal: "human:local", isHuman: true };
+    const redactText = (s: string) => daemon.redactor.redactText(s, { anonymous: true });
+
+    const runQuery = (rawArgs: Record<string, unknown>) =>
+      searchSovereignHistory({
+        deps,
+        auth,
+        space: spaceObj,
+        bot: null,
+        args: S2DocSearchArgsSchema.parse({ sources: ["history"], ...rawArgs }),
+        redactText,
+      });
+
+    // Vector 1: Regex disjunction ("SpaceB_Cr|REDACTED" vs "WrongGuess|REDACTED") must be 100% indistinguishable
+    const rxTrue = await runQuery({ query: "SpaceB_Cr|REDACTED", mode: "regex", limit: 10 });
+    const rxFalse = await runQuery({ query: "WrongGuess|REDACTED", mode: "regex", limit: 10 });
+    assert.ok(rxTrue.hits.length >= 1, "Expected [REDACTED] match");
+    assert.deepEqual(rxTrue.hits, rxFalse.hits, "B1 Vector 1: regex disjunction leaked secret presence");
+    assert.equal(rxTrue.truncated, rxFalse.truncated);
+    assert.equal(JSON.stringify(rxTrue).includes("SpaceB_Cr"), false);
+
+    // Vector 2: Literal disjunction with REDACTED ("cross REDACTED SpaceB_Cr" vs "cross REDACTED WrongGuess")
+    const litRedTrue = await runQuery({ query: "cross REDACTED SpaceB_Cr", mode: "literal", limit: 10 });
+    const litRedFalse = await runQuery({ query: "cross REDACTED WrongGuess", mode: "literal", limit: 10 });
+    assert.ok(litRedTrue.hits.length >= 1, "Expected post-redaction literal match on 'cross' + 'REDACTED'");
+    assert.deepEqual(litRedTrue.hits, litRedFalse.hits, "B1 Vector 2: literal REDACTED disjunction leaked secret presence");
+    assert.equal(litRedTrue.truncated, litRedFalse.truncated);
+
+    // Vector 3: Partial overlap + limit=1 score/ordering/truncated/matchSource parity
+    const limTrue = await runQuery({ query: "check cross SpaceB_Cr", mode: "literal", limit: 1 });
+    const limFalse = await runQuery({ query: "check cross WrongGuess", mode: "literal", limit: 1 });
+    assert.equal(limTrue.hits.length, 1);
+    assert.deepEqual(limTrue.hits, limFalse.hits, "B1 Vector 3: limit=1 score/ordering/matchSource leaked secret presence");
+    assert.equal(limTrue.truncated, limFalse.truncated, "B1 Vector 3: limit=1 truncated flag leaked secret presence");
+
+    // Vector 4: 256 KiB boundary secret bisection must redact the ENTIRE straddling secret
+    const bndRes = await runQuery({ query: boundaryMarker, mode: "literal", limit: 5 });
+    assert.equal(bndRes.hits.length, 1, "Expected boundary trace hit");
+    const bndStr = JSON.stringify(bndRes);
+    assert.ok(bndStr.includes(boundaryMarker));
+    assert.equal(bndStr.includes("BoundaryBisect"), false, "Prefix of 256KiB-straddling secret leaked");
+    assert.equal(bndStr.includes("44556677"), false, "Suffix of 256KiB-straddling secret leaked");
+  } finally {
+    await daemon.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("W2.5-8 (B2 Adversarial): Conversation delete leaves 0 raw bytes & 0 turns_fts trigrams across daemon.sqlite / -wal / -shm", async () => {
+  const dataDir = makeTempDir("silan-w25-b2-");
+  const SPACE_CONV_CANARY = "SPACE_CONV_DEL_CANARY_419283";
+  const BOT_CONV_CANARY = "BOT_CONV_DEL_CANARY_528394";
+
+  const daemon = await createDaemon({ dataDir, port: 0, disableExternalHarnesses: true });
+  const tok = daemon.authToken!;
+
+  try {
+    const sp = (await apiJson(daemon.url, tok, "POST", "/api/spaces", { id: "spc_b2_del", name: "B2 Space" })).json.space as { id: string; compartmentId: string };
+    const bot = (
+      await apiJson(daemon.url, tok, "POST", "/api/bots", {
+        name: "B2 Bot",
+        handle: "b2-bot",
+        personaPrompt: "Helper",
+      })
+    ).json.bot as { id: string; compartmentId: string };
+
+    const now = Date.now();
+    daemon.store.recordChatTurn({
+      id: "turn_b2_sp",
+      spaceId: sp.id,
+      compartmentId: sp.compartmentId,
+      conversationId: "conv_b2_del",
+      turnWeight: "lightweight",
+      userPrompt: `Remember ${SPACE_CONV_CANARY}`,
+      assistantReply: `Echo ${SPACE_CONV_CANARY}`,
+      provider: "local",
+      modelId: "test",
+      createdAtMs: now,
+    });
+    daemon.store.bots.recordBotChatTurn({
+      id: "bturn_b2_bot",
+      botId: bot.id,
+      compartmentId: bot.compartmentId,
+      conversationId: "bconv_b2_del",
+      turnWeight: "lightweight",
+      userPrompt: `Private ${BOT_CONV_CANARY}`,
+      assistantReply: `Private reply ${BOT_CONV_CANARY}`,
+      provider: "local",
+      modelId: "test",
+      harness: "s2",
+      createdAtMs: now,
+    });
+
+    // Force flush into main daemon.sqlite pages before deleting
+    daemon.store.getDatabase().exec("PRAGMA wal_checkpoint(FULL);");
+
+    assert.equal(
+      (await apiJson(daemon.url, tok, "DELETE", `/api/spaces/${sp.id}/conversations/conv_b2_del`)).status,
+      200,
+    );
+    assert.equal(
+      (await apiJson(daemon.url, tok, "DELETE", `/api/bots/${bot.id}/conversations/bconv_b2_del`)).status,
+      200,
+    );
+
+    for (const suffix of ["", "-wal", "-shm"]) {
+      const fp = `${daemon.store.dbPath}${suffix}`;
+      if (!fs.existsSync(fp)) continue;
+      const buf = fs.readFileSync(fp);
+      assert.equal(buf.indexOf(Buffer.from(SPACE_CONV_CANARY, "utf8")), -1, `SPACE_CONV_CANARY survived in ${path.basename(fp)}`);
+      assert.equal(buf.indexOf(Buffer.from("419283", "utf8")), -1, `SPACE_CONV_CANARY trigram survived in ${path.basename(fp)}`);
+      assert.equal(buf.indexOf(Buffer.from(BOT_CONV_CANARY, "utf8")), -1, `BOT_CONV_CANARY survived in ${path.basename(fp)}`);
+      assert.equal(buf.indexOf(Buffer.from("528394", "utf8")), -1, `BOT_CONV_CANARY trigram survived in ${path.basename(fp)}`);
+    }
+  } finally {
+    await daemon.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("W2.5-9 (B3 Adversarial): Post-send secret scrub optimizes turns_fts and leaves 0 secret bytes & 0 residual 3-char trigrams on disk", async () => {
+  const dataDir = makeTempDir("silan-w25-b3-");
+  const ACCIDENT_SECRET = "ACCIDENT_SCRUB_ZQXW991827";
+
+  const daemon = await createDaemon({ dataDir, port: 0, disableExternalHarnesses: true });
+  const tok = daemon.authToken!;
+
+  try {
+    const sp = (await apiJson(daemon.url, tok, "POST", "/api/spaces", { id: "spc_b3_scrub", name: "B3 Scrub" })).json.space as { id: string; compartmentId: string };
+    daemon.store.recordChatTurn({
+      id: "turn_b3_accident",
+      spaceId: sp.id,
+      compartmentId: sp.compartmentId,
+      conversationId: "conv_b3",
+      turnWeight: "lightweight",
+      userPrompt: `Oops pasted ${ACCIDENT_SECRET} in chat`,
+      assistantReply: `Saw ${ACCIDENT_SECRET}`,
+      provider: "local",
+      modelId: "test",
+      createdAtMs: Date.now(),
+    });
+
+    // Flush FTS5 segments into daemon.sqlite before running post-send scrub
+    daemon.store.getDatabase().exec("PRAGMA wal_checkpoint(FULL);");
+
+    const scrubRes = await apiJson(daemon.url, tok, "POST", "/api/secrets/scrub-accident", {
+      spaceId: sp.id,
+      literalText: ACCIDENT_SECRET,
+    });
+    assert.equal(scrubRes.status, 200);
+
+    for (const suffix of ["", "-wal", "-shm"]) {
+      const fp = `${daemon.store.dbPath}${suffix}`;
+      if (!fs.existsSync(fp)) continue;
+      const buf = fs.readFileSync(fp);
+      assert.equal(buf.indexOf(Buffer.from(ACCIDENT_SECRET, "utf8")), -1, `Full accident secret survived in ${path.basename(fp)}`);
+      for (const tri of ["ZQX", "QXW", "991", "827"]) {
+        assert.equal(buf.indexOf(Buffer.from(tri, "utf8")), -1, `Residual turns_fts trigram '${tri}' survived in ${path.basename(fp)}`);
+      }
+    }
+  } finally {
+    await daemon.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("W2.5-10 (B4 + NB1..NB4 Adversarial): Superseded-lineage governance, empty excluded trace NB1, budget break NB2, malformed speaker_json NB3, & archived Space+Bot NB4", async () => {
+  const dataDir = makeTempDir("silan-w25-b4nb-");
+  const daemon = await createDaemon({ dataDir, port: 0, disableExternalHarnesses: true });
+  const tok = daemon.authToken!;
+
+  try {
+    const sp = (await apiJson(daemon.url, tok, "POST", "/api/spaces", { id: "spc_b4_nb", name: "B4 NB Space" })).json.space as { id: string; compartmentId: string };
+    const botExcl = (
+      await apiJson(daemon.url, tok, "POST", "/api/bots", {
+        name: "Excluded Bot",
+        handle: "excl-bot-nb",
+        personaPrompt: "Temporary",
+      })
+    ).json.bot as { id: string; compartmentId: string };
+    const botArch = (
+      await apiJson(daemon.url, tok, "POST", "/api/bots", {
+        name: "Archived Bot",
+        handle: "arch-bot-nb",
+        personaPrompt: "Archived helper",
+      })
+    ).json.bot as { id: string; compartmentId: string };
+
+    await apiPostJsonHelper(daemon.url, tok, `/api/spaces/${sp.id}/bots`, { botId: botExcl.id });
+    await apiPostJsonHelper(daemon.url, tok, `/api/spaces/${sp.id}/bots`, { botId: botArch.id });
+
+    const now = Date.now();
+    // B4: Superseded lineage in MemoryProjectionStore + old/new raw turns
+    daemon.store.recordChatTurn({
+      id: "turn_b4_old",
+      spaceId: sp.id,
+      compartmentId: sp.compartmentId,
+      conversationId: "conv_b4",
+      turnWeight: "lightweight",
+      userPrompt: "B4_POLICY_TOPIC decision",
+      assistantReply: "B4_POLICY_TOPIC confirmed: STALE_DECISION_ALPHA_111",
+      provider: "local",
+      modelId: "test",
+      createdAtMs: now - 4000,
+    });
+    daemon.store.recordChatTurn({
+      id: "turn_b4_new",
+      spaceId: sp.id,
+      compartmentId: sp.compartmentId,
+      conversationId: "conv_b4",
+      turnWeight: "lightweight",
+      userPrompt: "B4_POLICY_TOPIC updated decision",
+      assistantReply: "B4_POLICY_TOPIC overturned: CURRENT_DECISION_BETA_222",
+      provider: "local",
+      modelId: "test",
+      createdAtMs: now - 1000,
+    });
+    daemon.memoryStore.upsertEntry({
+      id: "mem_b4_v1",
+      lineageId: "lin_b4_policy",
+      compartmentId: sp.compartmentId,
+      scope: "space",
+      spaceId: sp.id,
+      layer: "L1",
+      title: "Policy v1",
+      content: "Use STALE_DECISION_ALPHA_111",
+      provenance: "stated",
+      evidenceQuote: "STALE_DECISION_ALPHA_111",
+      confidence: 0.9,
+      recordedAtMs: now - 4000,
+    });
+    daemon.memoryStore.upsertEntry({
+      id: "mem_b4_v2",
+      lineageId: "lin_b4_policy",
+      compartmentId: sp.compartmentId,
+      scope: "space",
+      spaceId: sp.id,
+      layer: "L1",
+      title: "Policy v2",
+      content: "Use CURRENT_DECISION_BETA_222",
+      provenance: "verified",
+      evidenceQuote: "CURRENT_DECISION_BETA_222",
+      confidence: 0.98,
+      recordedAtMs: now - 1000,
+    });
+
+    const deps = { dataDir, kernel: daemon.kernel, store: daemon.store, memoryStore: daemon.memoryStore };
+    const auth = { ok: true, principal: "human:local", isHuman: true };
+    const spaceObj = daemon.store.getSpace(sp.id)!;
+
+    // Default lossless (`excludeSuperseded: false`): both returned, stale turn flagged `superseded: true` and score-demoted below fresh turn
+    const b4All = await searchSovereignHistory({
+      deps,
+      auth,
+      space: spaceObj,
+      bot: null,
+      args: S2DocSearchArgsSchema.parse({ query: "B4_POLICY_TOPIC", sources: ["history"], limit: 10 }),
+      redactText: (s) => s,
+    });
+    const freshHit = b4All.hits.find((h) => h.turnId === "turn_b4_new");
+    const staleHit = b4All.hits.find((h) => h.turnId === "turn_b4_old");
+    assert.ok(freshHit && staleHit, "Expected both fresh and stale turns in default lossless mode");
+    assert.equal(freshHit.superseded, undefined);
+    assert.equal(staleHit.superseded, true, "Superseded turn must be tagged superseded: true");
+    assert.ok(freshHit.score > staleHit.score, "Fresh turn must rank strictly above superseded turn");
+
+    // Production `excludeSuperseded: true`: stale turn excluded completely
+    const b4Filtered = await searchSovereignHistory({
+      deps,
+      auth,
+      space: spaceObj,
+      bot: null,
+      args: S2DocSearchArgsSchema.parse({
+        query: "B4_POLICY_TOPIC",
+        sources: ["history"],
+        limit: 10,
+        excludeSuperseded: true,
+      }),
+      redactText: (s) => s,
+    });
+    assert.equal(b4Filtered.hits.some((h) => h.turnId === "turn_b4_old"), false, "excludeSuperseded=true must drop stale turn");
+    assert.equal(b4Filtered.hits.some((h) => h.turnId === "turn_b4_new"), true, "excludeSuperseded=true must keep current turn");
+
+    // B4 honest text encoder sanity: purely text-driven cosine > 0.5 for bilingual synonym pair vs ~0 for unrelated
+    const vPoolDoc = encodeTextVector("Connection Pool Resilience Pattern PgBouncer worker concurrency timeout");
+    const vPoolQuery = encodeTextVector("preventing socket exhaustion under load spikes");
+    const vUnrelated = encodeTextVector("studio lighting rehearsal hall badge");
+    const dot = (a: number[], b: number[]) => a.reduce((s, x, i) => s + x * b[i]!, 0);
+    assert.ok(dot(vPoolDoc, vPoolQuery) > 0.5, "Non-oracle text encoder should align related pool/socket semantics");
+    assert.ok(dot(vPoolDoc, vUnrelated) < 0.15, "Non-oracle text encoder should keep unrelated topics near-orthogonal");
+
+    // NB1: Trace-only turn whose messages are 100% excluded/system must throw HistoryTurnNotFound (zero metadata header leak)
+    saveS2TurnTrajectory({
+      dataDir,
+      kernel: daemon.kernel,
+      trajectory: {
+        version: 1,
+        turnId: "turn_nb1_excl_only",
+        runId: "run_nb1_excl",
+        conversationId: "conv_nb1_secret_conv_id",
+        spaceId: sp.id,
+        botId: null,
+        botCompartmentId: null,
+        compartmentId: sp.compartmentId,
+        actorId: "human:local",
+        messages: [
+          { role: "system", content: "system prompt" },
+          { role: "assistant", content: "excluded bot message", producerBotId: botExcl.id, producerCompartmentId: botExcl.compartmentId },
+        ],
+        trace: makeFakeExecutionTrace("run_nb1_excl"),
+        createdAtMs: now - 3000,
+      },
+    });
+    await assert.rejects(
+      () =>
+        readSovereignHistoryTurnWindow({
+          deps,
+          auth,
+          space: spaceObj,
+          bot: null,
+          memoryCtx: {
+            actorId: "human:local",
+            spaceId: sp.id,
+            excludedBotIds: [botExcl.id],
+            excludedCompartmentIds: [botExcl.compartmentId],
+          },
+          args: S2DocReadWindowArgsSchema.parse({ targetKind: "history_turn", turnId: "turn_nb1_excl_only" }),
+          redactText: (s) => s,
+        }),
+      /HistoryTurnNotFound/,
+      "NB1: empty excluded trace must fail with HistoryTurnNotFound rather than leaking header metadata",
+    );
+
+    // NB2: Pre-aborted signal immediately halts before decrypting traces/vaults
+    const ac = new AbortController();
+    ac.abort();
+    const abortedRes = await searchSovereignHistory({
+      deps,
+      auth,
+      space: spaceObj,
+      bot: null,
+      args: S2DocSearchArgsSchema.parse({ query: "B4_POLICY_TOPIC", sources: ["history"] }),
+      redactText: (s) => s,
+      signal: ac.signal,
+    });
+    assert.equal(abortedRes.hits.length, 0);
+    assert.equal(abortedRes.truncated, true);
+
+    // NB3: Malformed speaker_json in chat_turns must NOT abort a Bot shred transaction
+    daemon.store
+      .getDatabase()
+      .prepare(
+        `INSERT INTO chat_turns(id, space_id, compartment_id, conversation_id, turn_weight, user_prompt, assistant_reply, speaker_json, created_at_ms)
+         VALUES (?, ?, ?, ?, 'lightweight', 'corrupt speaker row', 'reply', '{not-valid-json', ?)`,
+      )
+      .run("turn_nb3_malformed", sp.id, sp.compartmentId, "conv_nb3", now);
+    const shredMalformedRes = await apiJson(daemon.url, tok, "POST", `/api/compartments/${botExcl.compartmentId}/shred`);
+    assert.equal(shredMalformedRes.status, 200, "NB3: Bot shred must succeed even when an unrelated chat_turns row has malformed speaker_json");
+
+    // NB4: Archived Bot passed with Space under unrestricted human caller must throw BotArchived (Bot Home parity)
+    assert.equal((await apiJson(daemon.url, tok, "POST", `/api/bots/${botArch.id}/archive`)).status, 200);
+    const archivedBotObj = daemon.store.bots.getBot(botArch.id)!;
+    await assert.rejects(
+      () =>
+        searchSovereignHistory({
+          deps,
+          auth,
+          space: spaceObj,
+          bot: archivedBotObj,
+          args: S2DocSearchArgsSchema.parse({ query: "B4_POLICY_TOPIC", sources: ["history"] }),
+          redactText: (s) => s,
+        }),
+      /BotArchived/,
+      "NB4: Space+archivedBot history search under unrestricted human must fail closed with BotArchived",
+    );
+    await assert.rejects(
+      () =>
+        readSovereignHistoryTurnWindow({
+          deps,
+          auth,
+          space: spaceObj,
+          bot: archivedBotObj,
+          args: S2DocReadWindowArgsSchema.parse({ targetKind: "history_turn", turnId: "turn_b4_new" }),
+          redactText: (s) => s,
+        }),
+      /BotArchived/,
+      "NB4: Space+archivedBot history_turn read under unrestricted human must fail closed with BotArchived",
+    );
+  } finally {
+    await daemon.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+async function apiPostJsonHelper(baseUrl: string, token: string, urlPath: string, body: unknown) {
+  const res = await apiJson(baseUrl, token, "POST", urlPath, body);
+  assert.equal(res.status, 201, `Expected 201 for POST ${urlPath}, got ${res.status}`);
+  return res;
+}

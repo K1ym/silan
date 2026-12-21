@@ -182,6 +182,7 @@ export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
         untilIso: { type: "string" },
         conversationId: { type: "string" },
         includeTraces: { type: "boolean" },
+        excludeSuperseded: { type: "boolean" },
       },
       required: ["query"],
     },

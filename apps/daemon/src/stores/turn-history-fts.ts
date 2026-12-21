@@ -49,6 +49,7 @@ export interface RawConversationTurnSearchOptions {
   readonly excludedBotIds?: ReadonlySet<string>;
   readonly excludedCompartmentIds?: ReadonlySet<string>;
   readonly regexSpec?: CompiledPatternSpec | null;
+  readonly redactText?: (s: string) => string;
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
 }
@@ -450,6 +451,18 @@ function literalMatchedField(
   return null;
 }
 
+function applyOptionalRedact(
+  turn: RawConversationTurnRecord,
+  redactText?: (s: string) => string,
+): RawConversationTurnRecord {
+  if (!redactText) return turn;
+  return {
+    ...turn,
+    userPrompt: redactText(turn.userPrompt),
+    assistantReply: redactText(turn.assistantReply),
+  };
+}
+
 /**
  * Strictly scoped, read-only lossless search over persisted raw conversation turns
  * (`chat_turns` for Spaces, `bot_chat_turns` for Bot Homes) backed by `turns_fts` trigram FTS5
@@ -467,6 +480,7 @@ export function searchRawConversationTurnsInDb(
   const limit = Math.min(100, Math.max(1, Math.floor(opts.limit ?? 20)));
   const mode = opts.mode ?? "literal";
   const ignoreCase = opts.ignoreCase ?? true;
+  const redactText = opts.redactText;
   const timeoutMs = Math.min(15_000, Math.max(250, Math.floor(opts.timeoutMs ?? 4_000)));
   const deadlineMs = Date.now() + timeoutMs;
 
@@ -518,9 +532,10 @@ export function searchRawConversationTurnsInDb(
       }
       budget.remainingMs = Math.min(budget.remainingMs, leftMs);
       const batch = scanRows.slice(i, i + REGEX_BATCH_SIZE);
+      const mappedBatch = batch.map((r) => applyOptionalRedact(mapRawTurnRow(r, sourceTable), redactText));
       const userMatches = runRegexExecOverClausesWithBudget(
         regexSpec,
-        batch.map((r) => r.user_prompt),
+        mappedBatch.map((t) => t.userPrompt),
         budget,
       );
       if (!userMatches) {
@@ -530,7 +545,7 @@ export function searchRawConversationTurnsInDb(
       }
       const assistantMatches = runRegexExecOverClausesWithBudget(
         regexSpec,
-        batch.map((r) => r.assistant_reply),
+        mappedBatch.map((t) => t.assistantReply),
         budget,
       );
       if (!assistantMatches) {
@@ -538,7 +553,7 @@ export function searchRawConversationTurnsInDb(
         if (budget.exhausted || budget.remainingMs <= 1) timedOut = true;
         break;
       }
-      for (let j = 0; j < batch.length; j += 1) {
+      for (let j = 0; j < mappedBatch.length; j += 1) {
         const field = classifyMatchedField(Boolean(userMatches[j]), Boolean(assistantMatches[j]));
         if (!field) continue;
         if (hits.length >= limit) {
@@ -546,7 +561,7 @@ export function searchRawConversationTurnsInDb(
           break;
         }
         hits.push({
-          turn: mapRawTurnRow(batch[j]!, sourceTable),
+          turn: mappedBatch[j]!,
           matchedField: field,
           matchKind: "regex",
           score: field === "both" ? 0.95 : 0.88,
@@ -556,30 +571,39 @@ export function searchRawConversationTurnsInDb(
     return { hits, truncated, ...(timedOut ? { timedOut: true } : {}) };
   }
 
-  // Literal mode: FTS5 trigram + 1-2 char LIKE fallback
+  // Literal mode: FTS5 trigram + 1-2 char LIKE fallback (+ zero-oracle post-redaction sweep when redactText is set)
   const parsed = parseSearchQuery(rawQuery);
   if (!parsed.raw) return { hits: [], truncated: false };
   const fetchLimit = Math.min(250, Math.max(limit * 4, 40));
   const hitMap = new Map<string, RawConversationTurnHit>();
+  const evaluatedIds = new Set<string>();
   const ftsAvailable = hasTurnsFtsTable(db);
   const likeCols = ["t.user_prompt", "t.assistant_reply"] as const;
+  const rawCodePoints = codePointLength(parsed.raw);
+  // Deterministic matchKind when redactText is set (pure function of query + schema, never raw FTS hit path)
+  const redactedMatchKind: "fts5" | "substring" = rawCodePoints >= 3 && ftsAvailable ? "fts5" : "substring";
+  let scanCapped = false;
 
   const addCandidate = (row: RawTurnRow, matchKind: "fts5" | "substring", bm25Rank?: number): void => {
-    const turn = mapRawTurnRow(row, sourceTable);
+    if (evaluatedIds.has(row.id) && redactText) return;
+    evaluatedIds.add(row.id);
+    const turn = applyOptionalRedact(mapRawTurnRow(row, sourceTable), redactText);
     const fieldCheck = literalMatchedField(turn, parsed, ignoreCase);
     if (!fieldCheck) return;
     const baseScore = scoreTextMatch(
       { title: "", body: turn.userPrompt, extra: turn.assistantReply },
       parsed,
-      { bm25Rank },
+      // Omit raw SQLite BM25 when redactText is active to prevent raw TF & cross-compartment IDF side channels
+      redactText ? undefined : { bm25Rank },
     );
     const boosted = fieldCheck.exactPhraseHit ? Math.min(1, Number((baseScore + 0.2).toFixed(6))) : baseScore;
+    const effectiveKind = redactText ? redactedMatchKind : matchKind;
     const prev = hitMap.get(turn.id);
-    if (!prev || boosted > prev.score || (prev.matchKind === "substring" && matchKind === "fts5")) {
+    if (!prev || boosted > prev.score || (prev.matchKind === "substring" && effectiveKind === "fts5")) {
       hitMap.set(turn.id, {
         turn,
         matchedField: fieldCheck.matchedField,
-        matchKind,
+        matchKind: effectiveKind,
         score: boosted,
       });
     }
@@ -620,7 +644,6 @@ export function searchRawConversationTurnsInDb(
     for (const r of rows) addCandidate(r, "substring");
   };
 
-  const rawCodePoints = codePointLength(parsed.raw);
   if (rawCodePoints >= 3) {
     // Tier 1: Exact literal substring via trigram FTS5
     runFts(quoteFtsTerm(parsed.raw));
@@ -663,11 +686,34 @@ export function searchRawConversationTurnsInDb(
     }
   }
 
+  // Zero-oracle sweep: when redactText is active, unconditionally evaluate up to MAX_REGEX_SCAN_TURNS
+  // unseen scoped turns post-redaction so raw FTS5 matches can NEVER short-circuit or alter hit sets,
+  // ordering, scores, matchKind, or truncation flags (even when limit=1 or query mentions `[REDACTED]`).
+  if (redactText && !opts.signal?.aborted && Date.now() < deadlineMs) {
+    const recentRows = db
+      .prepare(
+        `SELECT t.* FROM ${tableName} t
+         WHERE ${whereSql}
+         ORDER BY t.created_at_ms DESC, t.rowid DESC
+         LIMIT ?`,
+      )
+      .all(...baseParams, MAX_REGEX_SCAN_TURNS + 1) as unknown as RawTurnRow[];
+    if (recentRows.length > MAX_REGEX_SCAN_TURNS) {
+      scanCapped = true;
+    }
+    const boundedRows = scanCapped ? recentRows.slice(0, MAX_REGEX_SCAN_TURNS) : recentRows;
+    for (const r of boundedRows) {
+      if (opts.signal?.aborted || Date.now() >= deadlineMs) break;
+      if (evaluatedIds.has(r.id)) continue;
+      addCandidate(r, redactedMatchKind);
+    }
+  }
+
   const sorted = [...hitMap.values()].sort(
     (a, b) => b.score - a.score || b.turn.createdAtMs - a.turn.createdAtMs || a.turn.id.localeCompare(b.turn.id),
   );
   const timedOut = Date.now() >= deadlineMs;
-  const truncated = sorted.length > limit || Boolean(opts.signal?.aborted) || timedOut;
+  const truncated = sorted.length > limit || scanCapped || Boolean(opts.signal?.aborted) || timedOut;
   return {
     hits: sorted.slice(0, limit),
     truncated,

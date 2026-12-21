@@ -173,6 +173,44 @@ export class MemoryProjectionStore {
     return rows.map(mapMemoryEntryRow);
   }
 
+  /**
+   * Lists distinct non-empty `evidence_quote` values from superseded (`is_head = 0`) revisions
+   * inside `compartmentId` whose lineage has an active (`is_head = 1`) head in the same compartment.
+   * Fail-closed on shredded compartments and respects `excludedBotIds`.
+   */
+  listSupersededEvidenceQuotes(
+    compartmentId: string,
+    opts?: { excludedBotIds?: ReadonlySet<string> },
+  ): string[] {
+    if (isCompartmentShreddedInDb(this.db, compartmentId)) return [];
+    const excludedBots = opts?.excludedBotIds ? [...opts.excludedBotIds] : [];
+    const params: Array<string> = [compartmentId];
+    let botClause = "";
+    if (excludedBots.length > 0) {
+      const ph = excludedBots.map(() => "?").join(", ");
+      botClause = ` AND (old_e.bot_id IS NULL OR old_e.bot_id NOT IN (${ph})) AND (head_e.bot_id IS NULL OR head_e.bot_id NOT IN (${ph}))`;
+      params.push(...excludedBots, ...excludedBots);
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT old_e.evidence_quote
+         FROM memory_entries old_e
+         INNER JOIN memory_entries head_e
+           ON head_e.lineage_id = old_e.lineage_id
+          AND head_e.is_head = 1
+          AND head_e.compartment_id = old_e.compartment_id
+          AND head_e.lifecycle_state = 'active'
+         WHERE old_e.compartment_id = ?
+           AND old_e.is_head = 0
+           AND length(trim(old_e.evidence_quote)) >= 3
+           AND trim(old_e.evidence_quote) != trim(head_e.evidence_quote)${botClause}
+         ORDER BY old_e.recorded_at DESC
+         LIMIT 500`,
+      )
+      .all(...params) as Array<{ evidence_quote: string }>;
+    return rows.map((r) => r.evidence_quote.trim()).filter((q) => q.length >= 3);
+  }
+
   addSuppression(input: MemorySuppressionInput): MemorySuppression {
     return insertMemorySuppression(this.db, input, this.nowMs());
   }
