@@ -113,13 +113,19 @@ Tier 3 · 重型图谱噱头与反模式（坚决拒绝）
 
 > **关键设计决定**：在 `packages/memory/src/` 定义薄接口 `VectorIndexPort`（`upsertVectors / deleteByCompartment / searchTopK / verifyZeroResidue`）。`memory_embeddings` 普通表永远作为向量投影真源；阶段 1 零依赖启用 `SqliteBlobVectorIndex`（`<= 20k` 向量 `< 20 ms/Space`）；阶段 2 按需挂载 `SqliteVecAccelerator`（`sqlite-vec@0.1.9`），随时可无损降级回纯 SQLite BLOB 而零业务代码改动。
 
-#### 向量嵌入模型与本地离线策略（兼容 CJK 与零强制重依赖）
+#### 向量嵌入模型、内置模型目录表自动识别与本地离线策略（Lev 2026-12-21 定调）
 
-1. **统一 `EmbeddingPort`（0 新增核心依赖，复用 `undici` + `ModelPort` 密钥租约）**：支持通过用户已配置网关调用支持 **MRL（Matryoshka Representation Learning）** 的多语言/中文强模型，统一截断至 **`512d` + `Int8` 标量量化**（兼顾 CJK 检索精度与 4× 空间压缩）：
-   - 云端可选：`text-embedding-3-small`（支持 `dimensions: 512`）、`gemini-embedding-001`（支持 MRL 截断）、兼容 OpenAI 接口的 `Qwen3-Embedding` / `text-embedding-v3`；
-   - 本地隐私零出网首选：直连本地 **Ollama**（`qwen3-embedding:0.6b` 或 `bge-m3`），0 额外打包体积、0 云端数据出境；
-   - 可选内置纯本地离线插件（**绝不默认捆绑**，严格遵守 `TECH_STACK.md:57` “不捆绑 ONNX”）：按需延迟安装 `@huggingface/transformers@4.3.2`（**Apache-2.0**，npm 核验）运行量化 ONNX 多语言模型。
-2. **诚实降级原则**：当用户未配置任何 Embedding 提供商且未启用本地插件时，系统**绝不静默假装已做语义检索**——自动平滑退回 Silan 已验证的 CJK Trigram FTS5 + 衰减 + 显式反链检索，并在健康状态与搜索诊断中诚实标示 `retrievalMode: "lexical_only"`。
+1. **内置「模型能力 / 价格 / 性能注册表（Model Capability Catalog）」+ 绑定中转站自动识别（首期核心方案）**：
+   - 在产品内注入一份可持续更新的轻量本地模型目录表（覆盖 `modelType: 'chat' | 'embedding' | 'rerank' | 'asr'`、规范名与常见中转站别名/前缀匹配规则、默认维度 `defaultDims`、是否支持 MRL 截断与推荐维度 `recommendedDims`、最大上下文、每百万 Token 价格、中文/多语言检索性能档位）。
+   - **用户绑定中转站 / 网关（如 `new-api` / OneAPI / OpenRouter / 官方网关 / 本地 Ollama）时的自动识别闭环**：
+     1. 复用现有 Provider Probe 拉取网关 `GET /v1/models` 列表；
+     2. 本地与内置模型目录表自动交叉匹配，**自动识别出该中转站实际可用的全部 Embedding 模型**并带出价格、中文检索质量与维度信息；
+     3. 给出「首推 1 项 + 可选清单」，用户无需背诵模型名、查维度或手填价格，**一键确认即可启用语义混合检索**（对未知别名可发 1 次轻量 `"ping"` 探针实测返回维度 `dims`）；
+     4. 价格元数据同步接入 Silan 预算账本，保障嵌入与睡眠整理花费完全白盒透明。
+2. **统一 `EmbeddingPort`（0 新增核心依赖，复用 `undici` + `ModelPort` 密钥租约）**：
+   - 对原生支持 **MRL（Matryoshka Representation Learning）** 的模型（如 `text-embedding-3-small`、`gemini-embedding-001`、`Qwen3-Embedding`、`text-embedding-v3`）默认推荐 **`512d` + `Int8` 量化**；对固定维度模型（如本地 Ollama `bge-m3` `1024d`）直接按原维度自适应存储（`memory_embeddings` 记录真实 `dims` 与 `quant_kind`）。
+   - 本地隐私零出网可选直连 **Ollama**；`@huggingface/transformers@4.3.2`（**Apache-2.0**）保留为远期按需下载的纯离线插件（首期**绝不默认捆绑 ONNX**，遵守 `TECH_STACK.md:57`）。
+3. **诚实降级原则**：当所绑中转站未提供任何可用 Embedding 模型或用户暂未启用时，系统**绝不静默假装已做语义检索**——自动平滑退回 CJK Trigram FTS5 + 衰减 + 显式反链检索，并在状态诊断中诚实标示 `retrievalMode: "lexical_only"`。
 
 ### 3.3 个人 Wiki / 知识库范式与许可证审计
 
@@ -197,8 +203,11 @@ flowchart TB
    - `memory_embeddings(entity_kind, entity_id, compartment_id, space_id, scope, bot_id, model_id, dims, quant_kind, vector_blob, norm_scale, content_hash, updated_at_ms)`（主真源表，普通 SQLite 表，`PRAGMA secure_delete = ON`）；
    - `entity_kind` 统一覆盖 `'memory' | 'note_section' | 'wiki_page' | 'clip' | 'deliberation'`，避免记忆搜索与知识库搜索各自维护两套向量；
    - 阶段 2 可选加速虚表 `vec_memory_idx USING vec0(embedding int8[512], compartment_id TEXT PARTITION KEY, entity_kind TEXT, +entity_id TEXT)`，严格从 `memory_embeddings` 派生并可随时重建。
-2. **动态笔记升级为个人 Wiki 一等实体（`packages/notes/src/schema.ts` 增量列 + 链接表 + 日历索引）**：
-   - `notes` 增量列：`page_kind TEXT NOT NULL DEFAULT 'note'`（开放标识校验，内置标准值 `'note' | 'daily' | 'wiki_concept' | 'wiki_entity' | 'wiki_moc' | 'wiki_index'`）、`daily_date TEXT`（`YYYY-MM-DD`，配复合索引 `idx_notes_daily_date ON notes(page_kind, daily_date DESC, compartment_id)` 以支撑 `Today` 内置日历按月/按日毫秒级检索与历史日迹翻页）、`canonical_slug TEXT`、`aliases_json TEXT NOT NULL DEFAULT '[]'`、`wiki_status TEXT NOT NULL DEFAULT 'active'`（`'seed' | 'growing' | 'evergreen' | 'active' | 'archived'`）；
+2. **动态笔记解耦单一空间 + 多空间挂载 + 个人 Wiki 一等实体（对齐 [`docs/design/DESIGN_PRINCIPLES.md`](../design/DESIGN_PRINCIPLES.md) §二.1 与 Lev 2026-12-21 决策）**：
+   - **解除「笔记死绑单一 Space」的现状限制**：当前 `packages/notes/src/schema.ts:67-76` 中 `notes.space_id` 为 `NOT NULL` 单值外键，需演进为「**知识真源归属（`ownership_mode`）与多空间挂载（`note_space_mounts`）解耦**」模型：
+     - `notes` 演进列：`space_id TEXT`（向后兼容旧空间专属笔记；自由知识/个人 Wiki/`Today` 日记可为 `NULL`）、`compartment_id TEXT NOT NULL`（记录真源所有权舱室——自由个人知识/个人 Wiki/`Today` 归属个人知识舱室 `cmp_personal` 或按需独立舱室；保密/共享 Mode A 空间独占笔记仍归属 `cmp_space_*` / `cmp_shared_*`）、`ownership_mode TEXT NOT NULL DEFAULT 'space_exclusive'`（`'personal_mountable' | 'space_exclusive' | 'shared_snapshot'`）、`page_kind TEXT NOT NULL DEFAULT 'note'`（开放标识校验，内置标准值 `'note' | 'daily' | 'wiki_concept' | 'wiki_entity' | 'wiki_moc' | 'wiki_index'`）、`daily_date TEXT`（`YYYY-MM-DD`，配复合索引 `idx_notes_daily_date ON notes(page_kind, daily_date DESC, compartment_id)` 以支撑 `Today` 内置日历按月/按日毫秒级检索与历史日迹翻页）、`canonical_slug TEXT`、`aliases_json TEXT NOT NULL DEFAULT '[]'`、`wiki_status TEXT NOT NULL DEFAULT 'active'`（`'seed' | 'growing' | 'evergreen' | 'active' | 'archived'`）；
+     - **新增多空间挂载关系表 `note_space_mounts(note_id, space_id, space_compartment_id, mount_scope, block_id, mounted_by, mounted_at_ms)`**：同一份自由动态笔记、个人 Wiki 概念页或 `Today` 随手记（支持整页挂载或按块拆出挂载）可**同时挂载到多个个人空间**，一处编辑多处同步可见，绝不产生重复拷贝；空间侧列表、搜索与协作者知识切片自动合并「本空间独占笔记 ∪ 本空间已挂载的自由笔记」；
+     - **共享空间（Mode A）硬边界**：禁止将个人活指针直接挂载进外部成员可见的共享空间（防止日后私密续写意外外泄）；挂载到共享空间时必须经 **最低披露确认卡（待确认）+ `OutboundLeakFirewall`** 生成受控快照副本（`ownership_mode = 'shared_snapshot'`），彻底隔离后续个人隐私改动。
    - `note_wiki_links(id, src_note_id, src_block_id, src_compartment_id, raw_target, normalized_target, target_heading, display_alias, relation_kind, dst_note_id, dst_compartment_id, resolved, updated_at_ms)`：每次笔记保存时经 `remark-parse + remark-wiki-link`（MIT）确定性增量重算（0 LLM 成本）；
    - `note_block_source_compartments(note_id, block_id, source_compartment_id)`：仿照 `margin_note_compartments`（`packages/cognition/src/margin-notes.ts:185-190`）的成熟安全模式——**任何 `author: 'silan'` 编译块只要引用了舱室 `C` 的记忆/剪藏/对话，即登记来源舱室 `C`**；一旦用户对舱室 `C` 执行 **彻底遗忘**，该编译块被同事务精准剥离，同时保留同一页面内其他无关舱室块与人类 `user` 手写块！
    - **按日回溯与轻量只读查询契约（服务 `Today` 日历与 `SurfaceSpec` 小组件）**：在 Ring-1.5 暴露统一只读索引查询——① 按日历月份聚合每日日迹密度（`listDailyCalendarSummary({ fromDate, toDate, ctx })`，仅返回 `{ date, hasNote, blockCount, memoryCount, wikiUpdateCount }` 元信息，0 全文加载、严格排除已归档/已彻底遗忘/盲审与 Mode A 共享舱室）；② 按日期精确直达历史当日视图（`getDailySnapshot({ date, ctx })`，同时聚合当日随手记、`source_ref` 指向该日的提炼记忆、当日触发的 Wiki 编译增量与当日到期跟进项）。
@@ -215,7 +224,7 @@ flowchart TB
 #### 1. 日间阶段：零摩擦捕获、内置日历回溯与可钉选回顾小组件（`0` 分类焦虑，`0` 阻塞延迟）
 - **今日随手记（Daily Note）与内置日历视图**：每天打开 `Today`，系统按本地时区懒创建当日 `daily` 动态笔记（`daily_date = 'YYYY-MM-DD'`）。用户直接打字、贴链接、录语音、拖文件，或从手机端 `silan-ime` 发送随手记；默认全部落为 `author: 'user'` 块，**绝不强制用户选文件夹、填标签或选归属空间**。顶栏/侧边内置轻量**日历视图（Calendar）**，有记录的日期仅呈极细圆点线索（无记录日期留白），点击任意历史日期即可毫秒级翻看该日随手记与当日沉淀的日迹（记忆、Wiki 变更、判断快照），并随时 1 键回到「今天」。
 - **条件浮出关注项、双向跟进与可钉选 `SurfaceSpec` 小组件**：`Today` 仅在条件成立时安静浮出 1–2 条高优先事项——包括待确认外发、前提翻案对比卡，以及双向跟进清单（严格使用规范措辞：**「我来跟进」** `owed_by_me` / **「对方跟进」** `owed_to_me`）；同时支持用户按个人习惯在 `Today` 自由钉选少量由声明式 `SurfaceSpec` 驱动的只读知识/回顾小组件（如「今日 Wiki 脉络」「近期判断回顾」「关联记忆提醒」），未钉选或无匹配数据时遵循零占位留白原则。
-- **显式空间路由（可选快捷键，非强制）**：用户在 `Today` 某一行输入 `@空间名` 或 `[[某概念页]]`，即自动建立确定性归属线索；未标注的普通日常记录默认留在用户个人日常舱室（`cmp_daily`），**天然与共享空间 Mode A 及 `cmp_isolated_*` 盲审舱室物理隔离**。
+- **交互式「挂载到空间」与自由多空间挂载（Lev 2026-12-21 定调）**：用户在 `Today` 某段随手记或任意自由笔记/Wiki 页上，既可输入 `@空间名` / `[[某概念页]]`，也可直接点击 **「挂载到空间」按钮**——Silan 立即通过混合语义检索推荐最相关的 `1–3` 个候选空间（同时支持用户手动搜索与**多选同时挂载到多个空间**），用户确认后即写入 `note_space_mounts`（零拷贝、原位共享、随时可取消挂载）。未挂载的随手记留在个人知识体（`cmp_personal`），**天然与共享空间 Mode A 及 `cmp_isolated_*` 盲审舱室物理隔离**。
 
 #### 2. 日终 / 空闲阶段：Sleep-Time Consolidation（睡眠期 5 步编译管道）
 在用户本地空闲（如连续无键鼠交互 `>= 15 min` 或本地夜间设定窗口，或用户手动点击「整理今日」）时，后台按**严格预算封顶（默认共享 `<= 5%` 日预算上限，约 `$0.05/天`，并沿用 `MarginNoteStore` 事务级预扣-结算账本）**执行 5 步增量编译：
@@ -228,7 +237,7 @@ flowchart TB
 3. **Step 3 · 语义关联与 Wiki 页面匹配**：对新增 `MemCell` 运行 4 路混合检索（FTS5 + 向量 + 显式 `[[wikilinks]]` + 空间归属），命中已有个人 Wiki 概念/实体页或识别出跨日高密度新主题簇（如连续 `>= 2` 天或 `>= 3` 条来源指向同一概念）。
 4. **Step 4 · 块级安全 Wiki 编译（`MemScene` / Karpathy Compile 层）**：
    - **铁律 1（绝不覆写人工块）**：对命中的 Wiki 页面，编译器只允许通过 `NoteStore.applyBatchEdits`（`author: 'silan'`, 带 `baseRevision` 乐观锁）创建或刷新受管编译块（例如「近期更新摘要」「已沉淀事实与记忆引用」「关联脉络」），**物理上无法修改、删除或重排任何 `author: 'user'` 块**（由 `HumanBlockProtectedError` 在 `packages/notes/src/edits.ts:145-162` 硬保障）。
-   - **铁律 2（跨舱室零静默渗漏）**：默认**同舱室编译**（空间 A 的对话/剪藏只编译进空间 A 的 Wiki 页；个人 `Today` 只编译进个人知识库）。若 `Today` 中某条个人随手记与空间 A 高度相关，编译器**绝不自动跨舱室拷贝明文**，而是向用户呈现一条轻量的「是否归入空间 A」建议，用户确认后再明文迁移并登记溯源边；**共享空间（Mode A）永远禁止自动吸纳任何个人 `Today` 内容**。
+   - **铁律 2（跨舱室零静默渗漏 + 可确认挂载建议）**：默认**同舱室编译**（空间 A 独占的对话/剪藏只编译进空间 A 的独占页；自由个人知识/个人 Wiki 归属个人知识舱室并按 `note_space_mounts` 投影至已挂载空间）。若睡眠期语义匹配发现 `Today` 某段随手记或某篇自由 Wiki 与空间 A/B 强相关，编译器**绝不静默挂载或跨舱室拷贝明文**，而是在次日回执或条目旁给出轻量的「建议挂载到《空间 A / B》」按钮，由用户确认和勾选挂载；**共享空间（Mode A）永远禁止自动挂载个人动态笔记**，必须经用户最低披露确认发布为受控快照。
    - **铁律 3（新概念页克制生长）**：仅当主题簇达到密度阈值（如 `>= 3` 条有效证据且跨 `>= 2` 个来源）才自动起草 `wiki_status = 'seed'` 新概念页，避免每说一句话就制造一堆垃圾碎片页。
 5. **Step 5 · 确定性 Wiki Lint（0 LLM）与次日翻新**：
    - 扫描更新 `note_wiki_links`（双向反链、未创建桩链接）、检测孤岛页与失效 `source_ref`、刷新紧凑的 `wiki_index`（供 `L1` 目录使用）；
@@ -257,7 +266,7 @@ flowchart TB
 | :--- | :--- | :--- |
 | **舱室隔离 & Mode A 硬锁** | 所有向量表、Wiki 链接表、编译批次表均带 `compartment_id`；共享空间 Mode A 查询强制 `compartment_id = strictCmp`；盲审舱室 `cmp_isolated_*` 强制 `indexInFts: false, indexInVec: false, allowWikiCompile: false`。 | 扩展 `tests/boundary.test.ts` 与跨空间非干涉测试，验证盲审与 Mode A 间 `0` 向量/反链/存在性侧信道泄露。 |
 | **形式化遗忘（Archive / Wake）** | 归档空间/协作者/记忆/Wiki 页时置 `lifecycle_state = 'archived'`；向量检索与 Wiki 反链默认过滤归档项（0 干扰、0 丢失）；用户一键「唤醒」或开启 `includeArchived: true` 瞬间恢复原权重与反链可见性。 | 单元测试验证归档后 4 路召回返回 `0` 命中，唤醒后原位完整恢复且不触发重复 Embedding 计费。 |
-| **0 字节彻底遗忘（Forget）** | 在 `MemoryProjectionStore.purgeCompartmentProjection` 与 `executeCompartmentShred`（`compartment-shred.ts:299-317`）同一 `BEGIN IMMEDIATE` 事务中联动清除：<br>1. `memory_embeddings`（`WHERE compartment_id = ?`）；<br>2. 若启用 `sqlite-vec` 加速表，执行 `DELETE` 并在同流程触发安全表重建/清零（防 Issue #178 / 影子页残留）；<br>3. `note_wiki_links`（`WHERE src_compartment_id = ? OR dst_compartment_id = ?`，避免暴露曾指向已遗忘舱室的标题残影）；<br>4. `note_block_source_compartments` 关联的受污染 `silan` 编译块（保留同页无关人工块），并同步重算 `note_fts`（`optimize`）；<br>5. `wiki_compile_batches` 与 `ingest_watermarks`；<br>6. 事务提交后执行严格 `PRAGMA wal_checkpoint(TRUNCATE)` + `VACUUM` + 二次 WAL 截断（遇并发读阻塞抛出 `IncompletePurgeError` 绝不静默放行）。 | **二进制物理清零测试**：写入含独特标记串与独特向量特征的舱室数据 → 执行彻底遗忘 → 对 `cognition.sqlite`、`-wal`、`-shm` 做原始 Buffer 字节搜索，断言 **明文残余 = `0` 字节 且 向量字节序列残余 = `0` 字节**。 |
+| **0 字节彻底遗忘（Forget）与多空间挂载边界** | 在 `MemoryProjectionStore.purgeCompartmentProjection` 与 `executeCompartmentShred`（`compartment-shred.ts:299-317`）同一 `BEGIN IMMEDIATE` 事务中联动清除：<br>1. `memory_embeddings`（`WHERE compartment_id = ?`）；<br>2. 若启用 `sqlite-vec` 加速表，执行 `DELETE` 并在同流程触发安全表重建/清零（防 Issue #178 / 影子页残留）；<br>3. `note_space_mounts`（对**空间独占笔记**整篇物理销毁；对**多空间挂载的自由个人笔记**仅解除该空间的挂载记录、保留其他空间与个人知识库中的原文，同时清零该空间在自由笔记上留下的受污染 `silan` 编译块）；<br>4. `note_wiki_links`（`WHERE src_compartment_id = ? OR dst_compartment_id = ?`，避免暴露曾指向已遗忘舱室的标题残影）；<br>5. `note_block_source_compartments` 关联的受污染 `silan` 编译块（保留同页无关人工块），并同步重算 `note_fts`（`optimize`）；<br>6. `wiki_compile_batches` 与 `ingest_watermarks`；<br>7. 事务提交后执行严格 `PRAGMA wal_checkpoint(TRUNCATE)` + `VACUUM` + 二次 WAL 截断（遇并发读阻塞抛出 `IncompletePurgeError` 绝不静默放行）。 | **二进制物理清零测试**：写入含独特标记串与独特向量特征的舱室数据（含独占笔记 + 跨空间挂载的自由笔记）→ 对该空间执行彻底遗忘 → 对 `cognition.sqlite`、`-wal`、`-shm` 做原始 Buffer 字节搜索，断言 **该空间独占明文与向量残余 = `0` 字节**，且其他空间挂载的无关自由笔记毫发无损。 |
 | **纯 Markdown 开放导出** | 扩展 `packages/ports/src/backup/open-export*`：导出目录含 `daily/YYYY-MM-DD.md`、`wiki/<slug>.md`、`spaces/<space>/...`；每文件含纯净 YAML Frontmatter（`title / kind / tags / updated / aliases`）与可读 Markdown 正文，默认去掉内部 HTML 块锚点（`includeAnchors: false`），支持选择 `[[wikilinks]]` 或标准相对 `[标题](./slug.md)` 链接；严格沿用 `collectShreddedState` 排除已彻底遗忘与隔离舱室。 | 导出产物不依赖任何 Silan 工具，直接可在 Obsidian / Typora / VS Code / 任意纯文本编辑器中无损打开与互链跳转。 |
 
 ### 4.6 与「知识中枢 3 视角」、无边笔记画布及 `SurfaceSpec` 活卡片的无缝衔接
@@ -334,23 +343,15 @@ flowchart TB
 
 ---
 
-## 7. 需 Lev 确认的 3 个关键分歧点（Open Decisions）
+## 7. Lev 绑定决策定调记录（Binding Decision Record · 2026-12-21）
 
-> 严格控制为 **3 个不可逆或直接影响体验/成本边界的核心决策**，每项均附推荐默认方案（供后续立项直接定调）：
+> 以下 3 项核心决策已于 **2026-12-21 获 Lev 明确确认**，直接作为后续 Memory 2.0 × `Today` × 个人 Wiki 架构设计与实施计划的约束基线：
 
-### 决策点 1：个人 `Today` 随手记中涉及特定空间的内容，睡眠期如何跨舱室流转？
-- **选项 A（推荐 · 严格同舱室默认 + 轻量一键归入）**：`Today` 默认写入用户个人日常舱室（`cmp_daily`）；仅当用户在行内显式 `@空间` / 选定归属空间时，才直接归入目标空间舱室。若睡眠期语义匹配发现某条无标签随手记与某个人空间强相关，**不静默跨舱室复制**，而是在次日回执或知识中枢给出 1 键「归入《某空间》」确认按钮（共享空间 Mode A 永远禁止自动吸纳）。
-  - *优点*：100% 严守最小惊喜与 Ring-0 舱室边界，绝不因误分类导致隐私串台。
-- **选项 B（自动软路由至个人空间 + 撤销）**：允许睡眠期把高置信度（`>= 0.90`）无标签随手记自动复制到匹配的个人空间（仍硬禁共享空间与盲审舱室），并支持 1 键撤销。
-  - *优点*：进一步降低操作步数；*风险*：偶发误分类会把私人碎念带入工作空间，增加用户心理不安。
-
-### 决策点 2：默认 Embedding 策略——「复用已配网关/Ollama（0 捆绑）」vs「首装自动下发内置本地小模型（ONNX）」？
-- **选项 A（推荐 · 复用已配模型路由 / 本地 Ollama，ONNX 作为可选离线插件）**：零新增安装包体积、零首次启动几百 MB 模型下载卡顿，严格符合 [`docs/architecture/TECH_STACK.md`](../architecture/TECH_STACK.md) §3（不默认捆绑 ONNX）；未配置 Embedding 时诚实降级为现有 CJK FTS5 + 衰减 + 显式反链。
-- **选项 B（开箱内置 `@huggingface/transformers` 量化小模型）**：完全不依赖任何云端 Embedding API 或 Ollama 即可开箱语义召回；*代价*：显著增加磁盘/内存占用（约 150–400 MB 模型缓存与首次推理延迟），在低配机器或纯服务端部署中体验偏重。
-
-### 决策点 3：睡眠期个人 Wiki 编译的默认触发节奏与可见度？
-- **选项 A（推荐 · 空闲自动整理 `silan` 编译块 + 次日 1 行可撤销安静回执）**：只要开启睡眠期整理（`<= 5%` 日预算硬顶），系统自动维护 `author: 'silan'` 编译块与 `[[wikilinks]]` 反链，**绝不碰 `author: 'user'` 人工块**；任何与人工块冲突的内容转交安静 **边注**；次日在 `Today` 给 1 行安静回执且永久支持整批 1 键撤销。
-- **选项 B（纯提案草稿模式 · 每篇 Wiki 更新均需先入「待确认」人工批准）**：最保守，但会迅速产生大量审批疲劳，使个人 Wiki 退化回用户懒得点的积压收件箱，背离 Karpathy `LLM Wiki` 消除维护负担的初衷。
+| # | 决策主题 | Lev 确认方案（生效基线） | 关键工程约束 |
+| :-: | :--- | :--- | :--- |
+| **1** | **`Today` 跨空间流转 & 笔记与空间解耦挂载** | **笔记/Wiki/日记原语不死绑单一空间，采用「个人知识真源 + 多空间挂载（`note_space_mounts`）」**；用户可点击按钮让 Silan 智能推荐相关空间，由用户确认/多选挂载到 1 个或多个空间（同时支持随时取消挂载）。 | ① 自由个人知识页可多空间零拷贝挂载；② 机密空间/共享空间 Mode A 仍保独占舱室隔离，挂入共享空间必须经最低披露确认生成受控快照（`shared_snapshot`）；③ 彻底遗忘某空间时，独占笔记 0 字节销毁、挂载的自由笔记仅解绑该空间并清除其派生编译块，不误伤其他空间。 |
+| **2** | **首期 Embedding 模型配置与中转站自动识别** | **首期不默认捆绑 ONNX，由用户配置 Embedding 模型；产品内置「模型类型 / 价格 / 性能 / 维度 / MRL 能力表」**，用户在绑定中转站/网关时，由 Silan 自动拉取并识别出可用 Embedding 模型、展示价格与性能档位并给出首推项，用户一键确认即可启用。 | ① 复用现有 Provider Probe + `EmbeddingPort`（0 新增核心依赖）；② 价格与维度元数据直通 Silan 预算账本与 `memory_embeddings`；③ 网关未暴露可用向量模型时诚实降级 `lexical_only`，远期按需开放本地离线插件。 |
+| **3** | **睡眠期个人 Wiki 编译默认节奏** | **自动整理（空闲/日终自动运行）**。 | 严格封顶 `<= 5%` 日预算、物理零触碰 `author: 'user'` 人工块（`HumanBlockProtectedError`）、冲突落安静 **边注** 与冲突队列、次日 `Today` 给 1 行安静回执并支持整批 1 键原子撤销（`restoreBatchSnapshots`）。 |
 
 ---
 
