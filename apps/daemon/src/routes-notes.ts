@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   IdSchema,
   NOTE_BLOCK_KINDS,
+  PERSONAL_KNOWLEDGE_SPACE_ID,
   type NoteBlockAuthor,
 } from "../../../packages/contracts/src/index.ts";
 import {
@@ -19,8 +20,16 @@ import {
   readRawJsonBody,
   resolveAuthorizedSpaceId,
 } from "./route-helpers.ts";
+import {
+  createDaemonNoteMountPort,
+  createDaemonTodayNotePort,
+  createDaemonWikiStoragePort,
+} from "./memory-wiki-wiring.ts";
+import { registerTodayAndMountRoutes } from "./routes-today.ts";
+import { registerWikiRoutes } from "./routes-wiki.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
-import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import { collectLiveMemoryExclusions } from "./runtime-bot-turn.ts";
 import { getScannerForAuth } from "./runtime-tools.ts";
 import { getSharedSpaceStrictCompartment, markSharedSpaceResponse } from "./shared-space-policy.ts";
 import type { DaemonAuthContext } from "./types.ts";
@@ -215,11 +224,28 @@ export function registerNoteRoutes(
       if (isSpaceCompartmentShredded(deps, space)) {
         return { ok: false as const, res: c.json({ error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` }, 410) };
       }
+      try {
+        const target = deps.noteStore.getNote(noteId, { spaceId: routeSpaceId });
+        if (target && isCompartmentShreddedAnywhere(deps, target.compartmentId)) {
+          return { ok: false as const, res: c.json({ error: `CompartmentShredded: compartment '${target.compartmentId}' was crypto-shredded` }, 410) };
+        }
+      } catch (err) {
+        if (!(err instanceof NoteBoundaryError)) throw err;
+      }
       markSharedSpaceResponse(c, deps, routeSpaceId);
       return { ok: true as const, spaceId: routeSpaceId };
     }
     const existing = deps.noteStore.getNote(noteId);
     if (!existing) return { ok: false as const, res: c.json({ error: "NoteNotFound" }, 404) };
+    if (existing.spaceId === PERSONAL_KNOWLEDGE_SPACE_ID) {
+      if (!isUnrestrictedHuman(auth)) {
+        return { ok: false as const, res: c.json({ error: "SovereignGateDenied: personal notes require unrestricted human authority" }, 403) };
+      }
+      if (isCompartmentShreddedAnywhere(deps, existing.compartmentId)) {
+        return { ok: false as const, res: c.json({ error: `CompartmentShredded: compartment '${existing.compartmentId}' was crypto-shredded` }, 410) };
+      }
+      return { ok: true as const, spaceId: existing.spaceId };
+    }
     const scope = resolveAuthorizedSpaceId(auth, existing.spaceId);
     if (!scope.ok) return { ok: false as const, res: c.json({ error: scope.error }, scope.status) };
     const space = deps.store.getSpace(existing.spaceId);
@@ -313,7 +339,11 @@ export function registerNoteRoutes(
     if (isSpaceCompartmentShredded(deps, space)) {
       return c.json({ error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` }, 410);
     }
-    const notes = deps.noteStore.listNotes({ spaceId });
+    const notes = deps.noteStore.listNotes({
+      spaceId,
+      includeMounted: getSharedSpaceStrictCompartment(deps, spaceId) === null,
+      excludedCompartmentIds: collectLiveMemoryExclusions(deps).excludedCompartmentIds,
+    });
     return c.json({ notes });
   });
 
@@ -517,6 +547,7 @@ export function registerNoteRoutes(
     if (!resolved.ok) return resolved.res;
     try {
       const deletedNote = deps.noteStore.deleteNote(noteId, resolved.spaceId);
+      deps.memoryStore.deleteNoteEmbeddingsInTx([noteId]);
       const { deletedMarginNotes } = deps.marginNoteStore.deleteMarginNotesForNote(noteId, {
         spaceId: resolved.spaceId,
       });
@@ -541,4 +572,10 @@ export function registerNoteRoutes(
 
   app.delete("/api/spaces/:spaceId/notes/:noteId", (c) => handleDeleteNote(c, c.req.param("spaceId")));
   app.delete("/api/notes/:noteId", (c) => handleDeleteNote(c));
+
+  registerTodayAndMountRoutes(app, deps, {
+    todayPort: createDaemonTodayNotePort(deps),
+    mountPort: createDaemonNoteMountPort(deps),
+  });
+  registerWikiRoutes(app, deps, { wikiStorage: createDaemonWikiStoragePort(deps) });
 }

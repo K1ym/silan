@@ -3,15 +3,19 @@ import path from "node:path";
 import {
   CommitmentStore,
   DeliberationSearchStore,
+  initMemoryDistillerSchema,
+  initPersonalWikiCompilerSchema,
   LivingSynthesisStore,
   MarginNoteStore,
   PlanStore,
   PlaybookV2Store,
+  purgeCompartmentIngestWatermarksInTx,
+  purgeCompartmentWikiBatchesInTx,
   TensionCardStore,
   TrustCellStore,
 } from "../../../packages/cognition/src/index.ts";
 import type { Microkernel } from "../../../packages/kernel/src/index.ts";
-import { MemoryProjectionStore } from "../../../packages/memory/src/index.ts";
+import { deleteNoteEmbeddingsInTx, MemoryProjectionStore } from "../../../packages/memory/src/index.ts";
 import { NoteStore } from "../../../packages/notes/src/index.ts";
 import {
   CALDAV_WRITE_PORT_ID,
@@ -144,6 +148,11 @@ export function initializeCognitionStores(params: {
       const nRes = noteStore?.purgeCompartmentNotes(cmpId, { inExistingTx: true });
       purgeCountersRef.notes = nRes?.deletedNotes ?? 0;
       purgeCountersRef.noteBlocks = nRes?.deletedBlocks ?? 0;
+      if (nRes?.strippedNoteIds && nRes.strippedNoteIds.length > 0) {
+        deleteNoteEmbeddingsInTx(db, nRes.strippedNoteIds);
+      }
+      purgeCompartmentIngestWatermarksInTx(db, cmpId);
+      purgeCompartmentWikiBatchesInTx(db, cmpId);
       const cRes = commitmentStore?.purgeCompartmentCommitments(cmpId, { inExistingTx: true });
       purgeCountersRef.ledgerCommitments = cRes?.deletedCommitments ?? 0;
       const mRes = marginNoteStore?.purgeCompartmentMarginNotes(cmpId, { inExistingTx: true });
@@ -162,6 +171,8 @@ export function initializeCognitionStores(params: {
 
   const cognitionDb = memoryStore.getDatabase();
   initPreferenceSampleSetsSchema(cognitionDb);
+  initMemoryDistillerSchema(cognitionDb);
+  initPersonalWikiCompilerSchema(cognitionDb);
   synthesisStore = new LivingSynthesisStore({ db: cognitionDb });
   tensionStore = new TensionCardStore({ db: cognitionDb });
   noteStore = new NoteStore({ db: cognitionDb, nowMs });

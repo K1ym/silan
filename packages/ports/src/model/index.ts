@@ -1,5 +1,7 @@
 export * from "./context-window.ts";
+export * from "./embedding-port.ts";
 export * from "./error-mapping.ts";
+export * from "./model-catalog.ts";
 export * from "./model-catalog-fetch.ts";
 export * from "./model-gateways.ts";
 export * from "./model-port.ts";

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { IdSchema } from "../../contracts/src/index.ts";
 import { purgeConflictsAndBatchItemsForEntriesInTx } from "./consolidation-guards.ts";
+import { purgeCompartmentEmbeddingsInTx } from "./embeddings.ts";
 import { purgeCompartmentProvenanceInTx } from "./provenance.ts";
 import type { CheckpointRow } from "./schema.ts";
 import { CompartmentShreddedError, CrossSpaceCheckpointError, IncompletePurgeError } from "./types.ts";
@@ -366,6 +367,10 @@ export function purgeCompartmentInTx(
   const provDelCount = purgeCompartmentProvenanceInTx(db, validCompartment, {
     entryIds: validBotId ? targetEntryIds : undefined,
     lineageIds: validBotId ? targetLineageIds : undefined,
+  });
+  purgeCompartmentEmbeddingsInTx(db, validCompartment, {
+    botId: validBotId,
+    entryIds: validBotId ? targetEntryIds : undefined,
   });
 
   if (validBotId) {

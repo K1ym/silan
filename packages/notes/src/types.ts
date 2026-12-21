@@ -8,15 +8,43 @@ import type {
   NoteDocument,
   NoteSection,
 } from "../../contracts/src/v03-cognition.ts";
+import type {
+  DailyDateKey,
+  DailyMonthKey,
+  DailyNoteMonthDayIndex,
+  MountRecommendation,
+  NoteBacklinkSummary,
+  NoteMountScope,
+  NoteOwnershipMode,
+  NotePageKind,
+  NoteSpaceMount,
+  NoteWikiLink,
+  SurfaceBlockPayload,
+  WikiNoteStoragePort,
+  WikiPageStatus,
+} from "../../contracts/src/v055-memory-wiki.ts";
 
 export type {
+  DailyDateKey,
+  DailyMonthKey,
+  DailyNoteMonthDayIndex,
+  MountRecommendation,
+  NoteBacklinkSummary,
   NoteBlock,
   NoteBlockAttribution,
   NoteBlockAuthor,
   NoteBlockConflictDiff,
   NoteBlockKind,
   NoteDocument,
+  NoteMountScope,
+  NoteOwnershipMode,
+  NotePageKind,
   NoteSection,
+  NoteSpaceMount,
+  NoteWikiLink,
+  SurfaceBlockPayload,
+  WikiNoteStoragePort,
+  WikiPageStatus,
 };
 
 export class NoteValidationError extends Error {
@@ -127,6 +155,12 @@ export interface CreateNoteInput {
   blocks?: readonly NoteBlockDraft[];
   markdown?: string;
   tags?: readonly string[];
+  ownershipMode?: NoteOwnershipMode;
+  pageKind?: NotePageKind;
+  dailyDate?: DailyDateKey | null;
+  canonicalSlug?: string | null;
+  aliases?: readonly string[];
+  wikiStatus?: WikiPageStatus;
   nowMs?: number;
 }
 
@@ -166,8 +200,21 @@ export interface ApplyNoteEditsInput {
   spaceId?: string;
   title?: string;
   tags?: readonly string[];
+  aliases?: readonly string[];
+  wikiStatus?: WikiPageStatus;
+  canonicalSlug?: string | null;
   operations: readonly NoteEditOp[];
   nowMs?: number;
+}
+
+export interface ListNotesOptions {
+  spaceId?: string;
+  compartmentId?: string;
+  pageKind?: NotePageKind;
+  ownershipMode?: NoteOwnershipMode;
+  wikiStatus?: WikiPageStatus;
+  excludedCompartmentIds?: readonly string[];
+  includeMounted?: boolean;
 }
 
 export interface ImportMarkdownIntoNoteInput {
@@ -201,6 +248,7 @@ export interface SearchNotesParams {
   spaceId?: string;
   allowedSpaceIds?: readonly string[];
   compartmentId?: string;
+  excludedCompartmentIds?: readonly string[];
   limit?: number;
 }
 
@@ -224,4 +272,8 @@ export interface PurgeCompartmentNotesResult {
   deletedBlocks: number;
   deletedSections: number;
   deletedFtsRows: number;
+  unboundMounts: number;
+  strippedCompiledBlocks: number;
+  deletedWikiLinks: number;
+  strippedNoteIds: string[];
 }

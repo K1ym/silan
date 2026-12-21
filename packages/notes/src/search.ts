@@ -7,7 +7,11 @@ import {
   runStrictWalTruncateAndVacuum,
   scoreTextMatch,
 } from "../../memory/src/index.ts";
+import { extractBlockIndexText } from "./markdown.ts";
+import { writeNoteProjectionInTx } from "./mounts.ts";
+import { mapNoteBlockRow, type NoteBlockRow, type NoteRow } from "./schema.ts";
 import type {
+  NoteBlockKind,
   NoteSearchHit,
   PurgeCompartmentNotesResult,
   SearchNotesParams,
@@ -25,9 +29,7 @@ function buildSnippet(content: string, query: string): string {
   }
   const start = hitIdx === -1 ? 0 : Math.max(0, hitIdx - 48);
   const end = Math.min(collapsed.length, start + 220);
-  const prefix = start > 0 ? "…" : "";
-  const suffix = end < collapsed.length ? "…" : "";
-  return `${prefix}${collapsed.slice(start, end)}${suffix}`;
+  return `${start > 0 ? "…" : ""}${collapsed.slice(start, end)}${end < collapsed.length ? "…" : ""}`;
 }
 
 const NOTE_FTS_LIKE_COLS = ["f.title", "f.section_title", "f.content"] as const;
@@ -43,18 +45,27 @@ export function searchNotesInDb(db: DatabaseSync, params: SearchNotesParams): No
   const sqlParams: Array<string | number> = [];
 
   if (params.spaceId !== undefined) {
-    where.push(`n.space_id = ?`);
-    sqlParams.push(params.spaceId);
+    where.push(
+      `(n.space_id = ? OR (n.ownership_mode = 'personal_mountable' AND EXISTS (SELECT 1 FROM note_space_mounts m WHERE m.note_id = n.id AND m.space_id = ?)))`,
+    );
+    sqlParams.push(params.spaceId, params.spaceId);
   }
   if (params.allowedSpaceIds !== undefined) {
     if (params.allowedSpaceIds.length === 0) return [];
     const ph = params.allowedSpaceIds.map(() => "?").join(", ");
-    where.push(`n.space_id IN (${ph})`);
-    sqlParams.push(...params.allowedSpaceIds);
+    where.push(
+      `(n.space_id IN (${ph}) OR (n.ownership_mode = 'personal_mountable' AND EXISTS (SELECT 1 FROM note_space_mounts m WHERE m.note_id = n.id AND m.space_id IN (${ph}))))`,
+    );
+    sqlParams.push(...params.allowedSpaceIds, ...params.allowedSpaceIds);
   }
   if (params.compartmentId !== undefined) {
     where.push(`n.compartment_id = ?`);
     sqlParams.push(params.compartmentId);
+  }
+  if (params.excludedCompartmentIds && params.excludedCompartmentIds.length > 0) {
+    const ph = params.excludedCompartmentIds.map(() => "?").join(", ");
+    where.push(`n.compartment_id NOT IN (${ph})`);
+    sqlParams.push(...params.excludedCompartmentIds);
   }
 
   const extraWhere = where.length > 0 ? `AND ${where.join(" AND ")}` : "";
@@ -77,11 +88,7 @@ export function searchNotesInDb(db: DatabaseSync, params: SearchNotesParams): No
     bm25Rank?: number,
   ) => {
     const key = `${r.note_id}:${r.block_id}`;
-    const score = scoreTextMatch(
-      { title: `${r.title} ${r.section_title}`, body: r.content },
-      parsed,
-      { bm25Rank },
-    );
+    const score = scoreTextMatch({ title: `${r.title} ${r.section_title}`, body: r.content }, parsed, { bm25Rank });
     const prev = hitMap.get(key);
     if (!prev || score > prev.score || (prev.matchKind === "substring_fallback" && matchKind === "fts5")) {
       hitMap.set(key, {
@@ -101,21 +108,17 @@ export function searchNotesInDb(db: DatabaseSync, params: SearchNotesParams): No
   };
 
   const runFts = (matchExpr: string, shortTokens?: readonly string[], shortMode: "AND" | "OR" = "AND") => {
-    const like =
-      shortTokens && shortTokens.length > 0 ? buildTokenLikeFilter(NOTE_FTS_LIKE_COLS, shortTokens, shortMode) : null;
-    const likeWhere = like ? `AND ${like.clause}` : "";
+    const like = shortTokens && shortTokens.length > 0 ? buildTokenLikeFilter(NOTE_FTS_LIKE_COLS, shortTokens, shortMode) : null;
     const sql = `
       SELECT f.note_id, f.block_id, f.section_id, f.space_id, f.compartment_id,
              f.title, f.section_title, f.content, n.updated_at_ms, bm25(note_fts) AS bm25_rank
       FROM note_fts f
       JOIN notes n ON n.id = f.note_id
-      WHERE note_fts MATCH ? ${extraWhere} ${likeWhere}
+      WHERE note_fts MATCH ? ${extraWhere} ${like ? `AND ${like.clause}` : ""}
       ORDER BY bm25_rank ASC, n.updated_at_ms DESC
       LIMIT ?
     `;
-    const rows = db
-      .prepare(sql)
-      .all(matchExpr, ...sqlParams, ...(like?.params ?? []), fetchLimit) as unknown as Array<{
+    const rows = db.prepare(sql).all(matchExpr, ...sqlParams, ...(like?.params ?? []), fetchLimit) as unknown as Array<{
       note_id: string;
       block_id: string;
       section_id: string;
@@ -135,7 +138,8 @@ export function searchNotesInDb(db: DatabaseSync, params: SearchNotesParams): No
     const like = buildTokenLikeFilter(NOTE_JOIN_LIKE_COLS, tokens, mode);
     const sql = `
       SELECT n.id AS note_id, COALESCE(b.id, '') AS block_id, b.section_id, n.space_id, n.compartment_id,
-             n.title, COALESCE(s.title, n.title) AS section_title, COALESCE(b.content, '') AS content, n.updated_at_ms
+             n.title, COALESCE(s.title, n.title) AS section_title, b.kind AS block_kind,
+             COALESCE(b.content, '') AS content, n.updated_at_ms
       FROM notes n
       LEFT JOIN note_blocks b ON b.note_id = n.id
       LEFT JOIN note_sections s ON s.note_id = n.id AND s.id = b.section_id
@@ -151,35 +155,30 @@ export function searchNotesInDb(db: DatabaseSync, params: SearchNotesParams): No
       compartment_id: string;
       title: string;
       section_title: string;
+      block_kind: NoteBlockKind | null;
       content: string;
       updated_at_ms: number;
     }>;
-    for (const r of rows) addHit(r, "substring_fallback");
+    for (const r of rows) {
+      const content = r.block_kind ? extractBlockIndexText(r.block_kind, r.content) : r.content;
+      addHit({ ...r, content }, "substring_fallback");
+    }
   };
 
   if (parsed.longTokens.length > 0) {
     const andExpr = parsed.longTokens.map(quoteFtsTerm).join(" ");
     runFts(andExpr, parsed.shortTokens, "AND");
-    if (hitMap.size < limit && parsed.longTokens.length > 1) {
-      runFts(parsed.longTokens.map(quoteFtsTerm).join(" OR "));
-    } else if (hitMap.size < limit && parsed.shortTokens.length > 0) {
-      runFts(andExpr);
-    }
-    if (hitMap.size < limit && parsed.cjkTrigrams.length > 0) {
-      runFts(parsed.cjkTrigrams.map(quoteFtsTerm).join(" OR "));
-    }
+    if (hitMap.size < limit && parsed.longTokens.length > 1) runFts(parsed.longTokens.map(quoteFtsTerm).join(" OR "));
+    else if (hitMap.size < limit && parsed.shortTokens.length > 0) runFts(andExpr);
+    if (hitMap.size < limit && parsed.cjkTrigrams.length > 0) runFts(parsed.cjkTrigrams.map(quoteFtsTerm).join(" OR "));
     if (hitMap.size < limit && parsed.shortTokens.length > 0) {
       runTokenLike(parsed.shortTokens, "AND");
       if (hitMap.size < limit && parsed.shortTokens.length > 1) runTokenLike(parsed.shortTokens, "OR");
     }
-    if (hitMap.size === 0 && parsed.cjkBigrams.length > 0) {
-      runTokenLike(parsed.cjkBigrams, "OR");
-    }
+    if (hitMap.size === 0 && parsed.cjkBigrams.length > 0) runTokenLike(parsed.cjkBigrams, "OR");
   } else if (parsed.shortTokens.length > 0) {
     runTokenLike(parsed.shortTokens, "AND");
-    if (hitMap.size < limit && parsed.shortTokens.length > 1) {
-      runTokenLike(parsed.shortTokens, "OR");
-    }
+    if (hitMap.size < limit && parsed.shortTokens.length > 1) runTokenLike(parsed.shortTokens, "OR");
   }
 
   return [...hitMap.values()]
@@ -187,10 +186,38 @@ export function searchNotesInDb(db: DatabaseSync, params: SearchNotesParams): No
     .slice(0, limit);
 }
 
+function rebuildSurvivingNoteAfterStripInTx(db: DatabaseSync, noteId: string, nowMs: number): void {
+  const row = db.prepare(`SELECT * FROM notes WHERE id = ?`).get(noteId) as NoteRow | undefined;
+  if (!row) return;
+
+  const remainingRows = db
+    .prepare(`SELECT * FROM note_blocks WHERE note_id = ? ORDER BY position ASC`)
+    .all(noteId) as unknown as NoteBlockRow[];
+  const nextUpdatedAt = Math.max(row.updated_at_ms, nowMs);
+  db.prepare(`UPDATE notes SET revision = ?, updated_at_ms = ? WHERE id = ?`).run(row.revision + 1, nextUpdatedAt, row.id);
+
+  writeNoteProjectionInTx(db, {
+    noteId: row.id,
+    spaceId: row.space_id,
+    compartmentId: row.compartment_id,
+    title: row.title,
+    ownershipMode: row.ownership_mode ?? "space_exclusive",
+    canonicalSlug: row.canonical_slug ?? null,
+    aliases: row.aliases_json ? (JSON.parse(row.aliases_json) as string[]) : [],
+    blocks: remainingRows.map(mapNoteBlockRow),
+    updatedAtMs: nextUpdatedAt,
+    clearExisting: true,
+  });
+}
+
 /**
- * Hard-deletes all notes, blocks, sections, and FTS5 entries for a compartment.
- * Runs FTS5 optimize inside the transaction and strict WAL TRUNCATE + VACUUM outside an existing tx
- * (throws IncompletePurgeError if a concurrent reader blocks WAL truncation).
+ * Selective compartment forget:
+ * 1. Hard-deletes exclusive/snapshot notes owned by `compartmentId`.
+ * 2. Unbinds cross-space mounts targeting `space_compartment_id = compartmentId`.
+ * 3. Strips ONLY non-user (`author != 'user'`) compiled blocks sourced from `compartmentId` on surviving notes,
+ *    re-deriving sections/FTS/wiki-links and returning `strippedNoteIds` for vector cleanup.
+ * 4. Deletes all `note_wiki_links` touching `compartmentId` (zero title shadows).
+ * 5. Optimizes FTS5 and runs strict WAL TRUNCATE + VACUUM outside an existing tx.
  */
 export function purgeCompartmentNotes(
   db: DatabaseSync,
@@ -200,23 +227,58 @@ export function purgeCompartmentNotes(
   const validCompartment = CompartmentIdSchema.parse(compartmentId);
 
   const execDelete = (): PurgeCompartmentNotesResult => {
+    const nowMs = Date.now();
+    let deletedWikiLinks = Number(
+      db.prepare(`DELETE FROM note_wiki_links WHERE src_compartment_id = ? OR dst_compartment_id = ?`).run(validCompartment, validCompartment).changes,
+    );
+
     const ftsDel = db.prepare(`DELETE FROM note_fts WHERE compartment_id = ?`).run(validCompartment);
     const blockDel = db.prepare(`DELETE FROM note_blocks WHERE compartment_id = ?`).run(validCompartment);
     const sectionDel = db.prepare(`DELETE FROM note_sections WHERE compartment_id = ?`).run(validCompartment);
+    db.prepare(`DELETE FROM note_space_mounts WHERE note_id IN (SELECT id FROM notes WHERE compartment_id = ?)`).run(validCompartment);
+    db.prepare(`DELETE FROM note_block_source_compartments WHERE note_id IN (SELECT id FROM notes WHERE compartment_id = ?)`).run(validCompartment);
     const noteDel = db.prepare(`DELETE FROM notes WHERE compartment_id = ?`).run(validCompartment);
+
+    const mountDel = db.prepare(`DELETE FROM note_space_mounts WHERE space_compartment_id = ?`).run(validCompartment);
+
+    const tainted = db
+      .prepare(`SELECT DISTINCT note_id, block_id FROM note_block_source_compartments WHERE source_compartment_id = ?`)
+      .all(validCompartment) as unknown as Array<{ note_id: string; block_id: string }>;
+    const stripBlockStmt = db.prepare(`DELETE FROM note_blocks WHERE note_id = ? AND id = ? AND author != 'user'`);
+    const affectedNoteIds = new Set<string>();
+    let strippedCompiledBlocks = 0;
+
+    for (const row of tainted) {
+      const count = Number(stripBlockStmt.run(row.note_id, row.block_id).changes);
+      if (count > 0) {
+        strippedCompiledBlocks += count;
+        affectedNoteIds.add(row.note_id);
+      }
+    }
+    db.prepare(`DELETE FROM note_block_source_compartments WHERE source_compartment_id = ?`).run(validCompartment);
+
+    const strippedNoteIds = [...affectedNoteIds].sort();
+    for (const noteId of strippedNoteIds) rebuildSurvivingNoteAfterStripInTx(db, noteId, nowMs);
+
+    deletedWikiLinks += Number(
+      db.prepare(`DELETE FROM note_wiki_links WHERE src_compartment_id = ? OR dst_compartment_id = ?`).run(validCompartment, validCompartment).changes,
+    );
     db.exec(`INSERT INTO note_fts(note_fts) VALUES('optimize')`);
+
     return {
       compartmentId: validCompartment,
       deletedNotes: Number(noteDel.changes),
       deletedBlocks: Number(blockDel.changes),
       deletedSections: Number(sectionDel.changes),
       deletedFtsRows: Number(ftsDel.changes),
+      unboundMounts: Number(mountDel.changes),
+      strippedCompiledBlocks,
+      deletedWikiLinks,
+      strippedNoteIds,
     };
   };
 
-  if (opts?.inExistingTx) {
-    return execDelete();
-  }
+  if (opts?.inExistingTx) return execDelete();
 
   let result: PurgeCompartmentNotesResult;
   db.exec("BEGIN IMMEDIATE");

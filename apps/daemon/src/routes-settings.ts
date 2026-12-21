@@ -18,7 +18,9 @@ import {
   scrubSecretPatterns,
   type RuntimeCredentialLease,
 } from "../../../packages/secrets/src/index.ts";
+import { createDaemonModelCatalogPort } from "./memory-wiki-wiring.ts";
 import { isUnrestrictedHuman, parseJsonBody } from "./route-helpers.ts";
+import { registerModelCatalogRoutes } from "./routes-model-catalog.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { acquireProviderCredentialLease } from "./runtime-tools.ts";
 import {
@@ -235,4 +237,6 @@ export function registerSettingsRoutes(
       lease?.dispose();
     }
   });
+
+  registerModelCatalogRoutes(app, deps, { catalogPort: createDaemonModelCatalogPort(deps) });
 }

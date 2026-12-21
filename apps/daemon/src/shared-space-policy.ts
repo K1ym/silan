@@ -60,7 +60,7 @@ function safeDecodeSegment(raw: string): string {
 }
 
 const MEMORY_STATIC_SEGMENTS = new Set([
-  "window", "search", "suppress", "suppressions", "access-log", "checkpoints", "consolidate", "conflicts",
+  "window", "search", "hybrid-search", "distill", "suppress", "suppressions", "access-log", "checkpoints", "consolidate", "conflicts",
 ]);
 
 /** Explicit allowlist of GET endpoints whose entire response is strictly filtered by `?spaceId=` (`RT-E3-R5-B1`). */
@@ -73,6 +73,9 @@ const QUERY_SPACE_SCOPED_GET_PATHS = new Set([
   "/api/mcp-memory/proposals",
   "/api/commitments",
   "/api/commitments/surfacing",
+  "/api/margin-notes",
+  "/api/wiki/pages",
+  "/api/wiki/lint",
   "/api/mandates",
   "/api/deliberations",
   "/api/spend",

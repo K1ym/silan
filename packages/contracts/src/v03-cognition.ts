@@ -22,7 +22,7 @@ export const NOTE_BLOCK_AUTHORS = ["user", "silan", "persona"] as const;
 export const NoteBlockAuthorSchema = z.enum(NOTE_BLOCK_AUTHORS);
 export type NoteBlockAuthor = z.infer<typeof NoteBlockAuthorSchema>;
 
-export const NOTE_BLOCK_KINDS = ["heading", "paragraph", "list", "code", "quote", "table", "divider"] as const;
+export const NOTE_BLOCK_KINDS = ["heading", "paragraph", "list", "code", "quote", "table", "divider", "surface"] as const;
 export const NoteBlockKindSchema = z.enum(NOTE_BLOCK_KINDS);
 export type NoteBlockKind = z.infer<typeof NoteBlockKindSchema>;
 
@@ -90,6 +90,13 @@ export const NoteDocumentSchema = z
     blocks: z.array(NoteBlockSchema).max(2048),
     sections: z.array(NoteSectionSchema).max(512),
     tags: z.array(z.string().trim().min(1).max(64)).max(32).default([]),
+    ownershipMode: z.enum(["space_exclusive", "personal_mountable", "shared_snapshot"]).optional(),
+    pageKind: z.enum(["standard", "daily", "wiki"]).optional(),
+    dailyDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    canonicalSlug: z.string().trim().min(1).max(160).nullable().optional(),
+    aliases: z.array(z.string().trim().min(1).max(120)).max(32).optional(),
+    wikiStatus: z.enum(["seed", "growing", "evergreen", "active", "archived"]).optional(),
+    mountedSpaceIds: z.array(SpaceIdSchema).max(64).optional(),
     createdAtMs: NonNegativeEpochMsSchema,
     updatedAtMs: NonNegativeEpochMsSchema,
   })

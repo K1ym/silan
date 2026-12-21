@@ -18,6 +18,8 @@ import {
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isBotCompartmentShredded, isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "./runtime-basis.ts";
 import { collectLiveMemoryExclusions } from "./runtime-bot-turn.ts";
+import { createDaemonHybridMemoryPort } from "./memory-wiki-wiring.ts";
+import { registerMemoryV2Routes } from "./routes-wiki.ts";
 import { markSharedSpaceResponse, PRE_REDACTED_SENTINEL_SPACE_ID, redactBySpaceScope } from "./shared-space-policy.ts";
 
 const ConsolidateBodySchema = z
@@ -281,4 +283,6 @@ export function registerMemoryConsolidationRoutes(
     if (!resolved) return c.json({ error: "ConflictCandidateNotFound" }, 404);
     return c.json({ conflict: resolved });
   });
+
+  registerMemoryV2Routes(app, deps, { hybridPort: createDaemonHybridMemoryPort(deps) });
 }

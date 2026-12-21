@@ -7,6 +7,12 @@ import {
   NoteBlockSchema,
 } from "../../contracts/src/v03-cognition.ts";
 import {
+  DailyDateKeySchema,
+  NoteOwnershipModeSchema,
+  NotePageKindSchema,
+  WikiPageStatusSchema,
+} from "../../contracts/src/v055-memory-wiki.ts";
+import {
   applyBatchNoteEditsInTx,
   restoreBatchNoteSnapshotsInTx,
   type BatchNoteEditItem,
@@ -23,44 +29,61 @@ import {
 } from "./edits.ts";
 import {
   computeBlockContentHash,
-  deriveNoteSections,
   exportBlocksToMarkdown,
   parseMarkdownToBlocks,
 } from "./markdown.ts";
 import {
+  canAccessNoteInSpace,
+  listNoteSpaceMounts,
+  listNotesFromDb,
+  loadNoteDocumentFromDb,
+  mountNoteToSpaces,
+  normalizeNoteAliases,
+  persistNoteStateHelperInTx,
+  replaceNoteSpaceMounts,
+  unmountNoteFromSpace,
+  type MountTargetSpec,
+  type PersistNoteStateParams,
+} from "./mounts.ts";
+import {
   initNotesSchema,
   mapNoteBlockRow,
-  mapNoteDocument,
   mapNoteSectionRow,
+  type NoteBlockRow,
+  type NoteRow,
+  type NoteSectionRow,
 } from "./schema.ts";
-import type { NoteBlockRow, NoteRow, NoteSectionRow } from "./schema.ts";
 import { purgeCompartmentNotes, searchNotesInDb } from "./search.ts";
 import {
   NoteBoundaryError,
   NoteNotFoundError,
   NoteValidationError,
   RevisionConflictError,
+  type ApplyNoteEditsInput,
+  type CreateNoteInput,
+  type ExportMarkdownOptions,
+  type ImportMarkdownIntoNoteInput,
+  type ListNotesOptions,
+  type NoteBacklinkSummary,
+  type NoteBlock,
+  type NoteBlockDraft,
+  type NoteDocument,
+  type NoteMountScope,
+  type NoteSearchHit,
+  type NoteSection,
+  type NoteSpaceMount,
+  type NoteStoreOptions,
+  type PurgeCompartmentNotesResult,
+  type ReadNoteSectionResult,
+  type SearchNotesParams,
 } from "./types.ts";
-import type {
-  ApplyNoteEditsInput,
-  CreateNoteInput,
-  ExportMarkdownOptions,
-  ImportMarkdownIntoNoteInput,
-  NoteBlock,
-  NoteBlockDraft,
-  NoteDocument,
-  NoteSearchHit,
-  NoteSection,
-  NoteStoreOptions,
-  PurgeCompartmentNotesResult,
-  ReadNoteSectionResult,
-  SearchNotesParams,
-} from "./types.ts";
+import { listNoteBacklinks, recordBlockSourceCompartmentsInTx } from "./wiki-links.ts";
 
 /**
- * Ring-1.5 Canonical Block-Note Store (`F-01.06`).
+ * Ring-1.5 Canonical Block-Note Store (`F-01.06` + v0.5.5 multi-space mounts, Today & personal Wiki).
  * Guarantees baseRevision optimistic locking, human-block anti-overwrite protection,
- * deterministic bidirectional Markdown import/export, section catalog reads, and 0-byte compartment purge.
+ * deterministic bidirectional Markdown import/export, zero-copy multi-space mounts,
+ * section catalog reads, and selective 0-byte compartment purge.
  */
 export class NoteStore {
   readonly dbPath: string | null;
@@ -97,137 +120,13 @@ export class NoteStore {
   }
 
   private loadNoteInTx(noteId: string, expectedSpaceId?: string): NoteDocument {
-    const row = this.db.prepare(`SELECT * FROM notes WHERE id = ?`).get(noteId) as NoteRow | undefined;
-    if (!row) throw new NoteNotFoundError(noteId);
-    if (expectedSpaceId !== undefined && row.space_id !== expectedSpaceId) {
-      throw new NoteBoundaryError(noteId, expectedSpaceId, row.space_id);
-    }
-    const blockRows = this.db
-      .prepare(`SELECT * FROM note_blocks WHERE note_id = ? ORDER BY position ASC`)
-      .all(noteId) as unknown as NoteBlockRow[];
-    const sectionRows = this.db
-      .prepare(`SELECT * FROM note_sections WHERE note_id = ? ORDER BY position ASC`)
-      .all(noteId) as unknown as NoteSectionRow[];
-    return mapNoteDocument(row, blockRows, sectionRows);
+    const doc = loadNoteDocumentFromDb(this.db, noteId, expectedSpaceId);
+    if (!doc) throw new NoteNotFoundError(noteId);
+    return doc;
   }
 
-  private persistNoteStateInTx(params: {
-    id: string;
-    spaceId: string;
-    compartmentId: string;
-    title: string;
-    revision: number;
-    tags: readonly string[];
-    blocks: readonly NoteBlock[];
-    createdAtMs: number;
-    updatedAtMs: number;
-    isNew: boolean;
-  }): NoteDocument {
-    const { sections, blocksWithSections } = deriveNoteSections(params.id, params.title, params.blocks);
-    const sectionTitles = new Map(sections.map((s) => [s.id, s.title]));
-
-    if (params.isNew) {
-      this.db
-        .prepare(
-          `INSERT INTO notes(id, space_id, compartment_id, title, revision, tags_json, created_at_ms, updated_at_ms)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          params.id,
-          params.spaceId,
-          params.compartmentId,
-          params.title,
-          params.revision,
-          JSON.stringify(params.tags),
-          params.createdAtMs,
-          params.updatedAtMs,
-        );
-    } else {
-      this.db
-        .prepare(`UPDATE notes SET title = ?, revision = ?, tags_json = ?, updated_at_ms = ? WHERE id = ?`)
-        .run(params.title, params.revision, JSON.stringify(params.tags), params.updatedAtMs, params.id);
-      this.db.prepare(`DELETE FROM note_fts WHERE note_id = ?`).run(params.id);
-      this.db.prepare(`DELETE FROM note_blocks WHERE note_id = ?`).run(params.id);
-      this.db.prepare(`DELETE FROM note_sections WHERE note_id = ?`).run(params.id);
-    }
-
-    const insertSection = this.db.prepare(
-      `INSERT INTO note_sections(
-         id, note_id, space_id, compartment_id, heading_block_id, title, level, position, summary, block_count, estimated_tokens
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    for (const sec of sections) {
-      insertSection.run(
-        sec.id,
-        params.id,
-        params.spaceId,
-        params.compartmentId,
-        sec.headingBlockId,
-        sec.title,
-        sec.level,
-        sec.position,
-        sec.summary,
-        sec.blockCount,
-        sec.estimatedTokens,
-      );
-    }
-
-    const insertBlock = this.db.prepare(
-      `INSERT INTO note_blocks(
-         id, note_id, space_id, compartment_id, section_id, position, kind, heading_level,
-         content, content_hash, author, actor_id, source_ref, block_revision, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    const insertFts = this.db.prepare(
-      `INSERT INTO note_fts(note_id, block_id, section_id, space_id, compartment_id, title, section_title, content)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-
-    if (blocksWithSections.length === 0) {
-      insertFts.run(
-        params.id,
-        "",
-        sections[0]?.id ?? "",
-        params.spaceId,
-        params.compartmentId,
-        params.title,
-        params.title,
-        "",
-      );
-    }
-
-    for (const blk of blocksWithSections) {
-      insertBlock.run(
-        blk.id,
-        params.id,
-        params.spaceId,
-        params.compartmentId,
-        blk.sectionId,
-        blk.position,
-        blk.kind,
-        blk.headingLevel,
-        blk.content,
-        blk.contentHash,
-        blk.author,
-        blk.attribution.actorId,
-        blk.attribution.sourceRef ?? null,
-        blk.attribution.revision,
-        blk.attribution.createdAtMs,
-        blk.attribution.updatedAtMs,
-      );
-      insertFts.run(
-        params.id,
-        blk.id,
-        blk.sectionId ?? "",
-        params.spaceId,
-        params.compartmentId,
-        params.title,
-        blk.sectionId ? (sectionTitles.get(blk.sectionId) ?? params.title) : params.title,
-        blk.content,
-      );
-    }
-
-    return this.loadNoteInTx(params.id);
+  private persistNoteStateInTx(params: PersistNoteStateParams): NoteDocument {
+    return persistNoteStateHelperInTx(this.db, params);
   }
 
   createNote(input: CreateNoteInput): NoteDocument {
@@ -240,6 +139,12 @@ export class NoteStore {
     const defaultActorId = IdSchema.parse(input.actorId);
     const now = input.nowMs ?? this.nowMs();
     const tags = normalizeNoteTags(input.tags);
+    const ownershipMode = input.ownershipMode ? NoteOwnershipModeSchema.parse(input.ownershipMode) : "space_exclusive";
+    const pageKind = input.pageKind ? NotePageKindSchema.parse(input.pageKind) : "standard";
+    const dailyDate = input.dailyDate ? DailyDateKeySchema.parse(input.dailyDate) : null;
+    const canonicalSlug = input.canonicalSlug ? input.canonicalSlug.trim().slice(0, 160) : null;
+    const aliases = normalizeNoteAliases(input.aliases);
+    const wikiStatus = input.wikiStatus ? WikiPageStatusSchema.parse(input.wikiStatus) : "active";
 
     if (input.markdown !== undefined && input.blocks !== undefined) {
       throw new NoteValidationError("Provide either 'blocks' or 'markdown', not both");
@@ -316,49 +221,22 @@ export class NoteStore {
         createdAtMs: now,
         updatedAtMs: now,
         isNew: true,
+        ownershipMode,
+        pageKind,
+        dailyDate,
+        canonicalSlug,
+        aliases,
+        wikiStatus,
       });
     });
   }
 
   getNote(noteId: string, opts?: { spaceId?: string }): NoteDocument | null {
-    const row = this.db.prepare(`SELECT * FROM notes WHERE id = ?`).get(noteId) as NoteRow | undefined;
-    if (!row) return null;
-    if (opts?.spaceId !== undefined && row.space_id !== opts.spaceId) {
-      throw new NoteBoundaryError(noteId, opts.spaceId, row.space_id);
-    }
-    const blockRows = this.db
-      .prepare(`SELECT * FROM note_blocks WHERE note_id = ? ORDER BY position ASC`)
-      .all(noteId) as unknown as NoteBlockRow[];
-    const sectionRows = this.db
-      .prepare(`SELECT * FROM note_sections WHERE note_id = ? ORDER BY position ASC`)
-      .all(noteId) as unknown as NoteSectionRow[];
-    return mapNoteDocument(row, blockRows, sectionRows);
+    return loadNoteDocumentFromDb(this.db, noteId, opts?.spaceId);
   }
 
-  listNotes(opts?: { spaceId?: string; compartmentId?: string }): NoteDocument[] {
-    const where: string[] = [];
-    const params: string[] = [];
-    if (opts?.spaceId) {
-      where.push(`space_id = ?`);
-      params.push(opts.spaceId);
-    }
-    if (opts?.compartmentId) {
-      where.push(`compartment_id = ?`);
-      params.push(opts.compartmentId);
-    }
-    const clause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
-    const rows = this.db
-      .prepare(`SELECT * FROM notes ${clause} ORDER BY updated_at_ms DESC, id ASC`)
-      .all(...params) as unknown as NoteRow[];
-    return rows.map((row) => {
-      const blockRows = this.db
-        .prepare(`SELECT * FROM note_blocks WHERE note_id = ? ORDER BY position ASC`)
-        .all(row.id) as unknown as NoteBlockRow[];
-      const sectionRows = this.db
-        .prepare(`SELECT * FROM note_sections WHERE note_id = ? ORDER BY position ASC`)
-        .all(row.id) as unknown as NoteSectionRow[];
-      return mapNoteDocument(row, blockRows, sectionRows);
-    });
+  listNotes(opts?: ListNotesOptions): NoteDocument[] {
+    return listNotesFromDb(this.db, opts);
   }
 
   applyEdits(noteId: string, input: ApplyNoteEditsInput): NoteDocument {
@@ -413,6 +291,11 @@ export class NoteStore {
         createdAtMs: current.createdAtMs,
         updatedAtMs: now,
         isNew: false,
+        ...(input.aliases !== undefined ? { aliases: normalizeNoteAliases(input.aliases) } : {}),
+        ...(input.wikiStatus !== undefined ? { wikiStatus: WikiPageStatusSchema.parse(input.wikiStatus) } : {}),
+        ...(input.canonicalSlug !== undefined
+          ? { canonicalSlug: input.canonicalSlug ? input.canonicalSlug.trim().slice(0, 160) : null }
+          : {}),
       });
     });
   }
@@ -501,10 +384,10 @@ export class NoteStore {
   /** Lightweight section catalog for L1 memory assembly (eliminates silent truncation). */
   listSections(noteId: string, opts?: { spaceId?: string }): NoteSection[] {
     const noteRow = this.db
-      .prepare(`SELECT id, space_id FROM notes WHERE id = ?`)
-      .get(noteId) as { id: string; space_id: string } | undefined;
+      .prepare(`SELECT id, space_id, ownership_mode FROM notes WHERE id = ?`)
+      .get(noteId) as Pick<NoteRow, "id" | "space_id" | "ownership_mode"> | undefined;
     if (!noteRow) throw new NoteNotFoundError(noteId);
-    if (opts?.spaceId !== undefined && noteRow.space_id !== opts.spaceId) {
+    if (opts?.spaceId !== undefined && !canAccessNoteInSpace(this.db, noteRow, opts.spaceId)) {
       throw new NoteBoundaryError(noteId, opts.spaceId, noteRow.space_id);
     }
     const rows = this.db
@@ -520,10 +403,10 @@ export class NoteStore {
     opts?: { spaceId?: string; includeAnchors?: boolean },
   ): ReadNoteSectionResult | null {
     const noteRow = this.db
-      .prepare(`SELECT id, space_id, compartment_id, revision FROM notes WHERE id = ?`)
-      .get(noteId) as { id: string; space_id: string; compartment_id: string; revision: number } | undefined;
+      .prepare(`SELECT id, space_id, compartment_id, revision, ownership_mode FROM notes WHERE id = ?`)
+      .get(noteId) as Pick<NoteRow, "id" | "space_id" | "compartment_id" | "revision" | "ownership_mode"> | undefined;
     if (!noteRow) throw new NoteNotFoundError(noteId);
-    if (opts?.spaceId !== undefined && noteRow.space_id !== opts.spaceId) {
+    if (opts?.spaceId !== undefined && !canAccessNoteInSpace(this.db, noteRow, opts.spaceId)) {
       throw new NoteBoundaryError(noteId, opts.spaceId, noteRow.space_id);
     }
     const sectionRow = this.db
@@ -550,6 +433,30 @@ export class NoteStore {
     return searchNotesInDb(this.db, params);
   }
 
+  listNoteMounts(noteId: string): NoteSpaceMount[] {
+    return listNoteSpaceMounts(this.db, noteId);
+  }
+
+  mountNote(noteId: string, mounts: readonly MountTargetSpec[], mountedBy: string, nowMs?: number): NoteSpaceMount[] {
+    return mountNoteToSpaces(this.db, { noteId, mounts, mountedBy, nowMs: nowMs ?? this.nowMs() });
+  }
+
+  replaceNoteMounts(noteId: string, mounts: readonly MountTargetSpec[], mountedBy: string, nowMs?: number): NoteSpaceMount[] {
+    return replaceNoteSpaceMounts(this.db, { noteId, mounts, mountedBy, nowMs: nowMs ?? this.nowMs() });
+  }
+
+  unmountNote(noteId: string, spaceId: string, opts?: { mountScope?: NoteMountScope; blockId?: string }): number {
+    return unmountNoteFromSpace(this.db, { noteId, spaceId, ...opts });
+  }
+
+  listBacklinks(noteId: string, opts?: { excludedCompartmentIds?: readonly string[] }): NoteBacklinkSummary {
+    return listNoteBacklinks(this.db, noteId, opts);
+  }
+
+  recordBlockSourceCompartments(noteId: string, blockId: string, sourceCompartmentIds: readonly string[]): void {
+    recordBlockSourceCompartmentsInTx(this.db, noteId, blockId, sourceCompartmentIds);
+  }
+
   deleteNote(
     noteId: string,
     spaceId?: string,
@@ -560,9 +467,15 @@ export class NoteStore {
         .prepare(`SELECT id, space_id, compartment_id FROM notes WHERE id = ?`)
         .get(validNoteId) as { id: string; space_id: string; compartment_id: string } | undefined;
       if (!row) throw new NoteNotFoundError(validNoteId);
+      // Ownership check: cannot delete a personal note from a space where it is only mounted.
       if (spaceId !== undefined && row.space_id !== spaceId) {
         throw new NoteBoundaryError(validNoteId, spaceId, row.space_id);
       }
+      this.db
+        .prepare(
+          `UPDATE note_wiki_links SET dst_note_id = NULL, dst_compartment_id = NULL, resolved = 0 WHERE dst_note_id = ?`,
+        )
+        .run(validNoteId);
       this.db.prepare(`DELETE FROM note_fts WHERE note_id = ?`).run(validNoteId);
       this.db.exec(`INSERT INTO note_fts(note_fts) VALUES('optimize')`);
       const blkDel = this.db.prepare(`DELETE FROM note_blocks WHERE note_id = ?`).run(validNoteId);

@@ -5,6 +5,7 @@ import {
   NOTE_BLOCK_KINDS,
   NoteSectionSchema,
 } from "../../contracts/src/v03-cognition.ts";
+import { SurfaceBlockPayloadSchema } from "../../contracts/src/v055-memory-wiki.ts";
 import { estimateMemoryTokens } from "../../memory/src/index.ts";
 import type {
   ExportMarkdownOptions,
@@ -52,6 +53,31 @@ function formatCodeContent(content: string): string {
   return `${fence}\n${normalized}\n${fence}`;
 }
 
+function formatSurfaceMarkdown(content: string): string {
+  const normalized = content.replace(/\r\n/g, "\n").trim();
+  try {
+    const parsed = SurfaceBlockPayloadSchema.safeParse(JSON.parse(normalized));
+    if (parsed.success) return parsed.data.fallbackMarkdown.replace(/\r\n/g, "\n").trim();
+  } catch {
+    // Non-JSON plain fallback text
+  }
+  return normalized;
+}
+
+/** Extracts human-readable searchable text for a note block (returns title/summary/fallbackMarkdown for surface blocks). */
+export function extractBlockIndexText(kind: NoteBlockKind, content: string): string {
+  if (kind !== "surface") return content;
+  try {
+    const parsed = SurfaceBlockPayloadSchema.safeParse(JSON.parse(content));
+    if (parsed.success) {
+      return [parsed.data.title, parsed.data.summary ?? "", parsed.data.fallbackMarkdown].filter(Boolean).join("\n");
+    }
+  } catch {
+    // Fall back to raw text
+  }
+  return content;
+}
+
 export function formatNoteBlockMarkdown(
   block: Pick<NoteBlock, "id" | "kind" | "headingLevel" | "content" | "author" | "attribution">,
   opts?: ExportMarkdownOptions,
@@ -85,6 +111,9 @@ export function formatNoteBlockMarkdown(
     case "table":
     case "paragraph":
       body = text;
+      break;
+    case "surface":
+      body = formatSurfaceMarkdown(text);
       break;
   }
   return `${anchor}${body}`;
@@ -278,7 +307,7 @@ export function parseMarkdownToBlocks(markdown: string): ParsedMarkdownBlock[] {
     blocks.push({
       anchorId: anchor?.id,
       anchorAuthor: anchor?.author,
-      kind: "paragraph",
+      kind: anchor?.kind === "surface" ? "surface" : "paragraph",
       headingLevel: null,
       content: paraLines.join("\n"),
     });

@@ -6,6 +6,7 @@ import {
   MemoryConflictCandidateSchema,
 } from "../../contracts/src/v03-cognition.ts";
 import { ensureMemoryLifecycleSchema } from "./disclosure.ts";
+import { initMemoryEmbeddingsSchema } from "./embeddings.ts";
 import { ftsTableNeedsTrigramUpgrade, runFtsMigrationInSavepoint } from "./fts.ts";
 import { initProvenanceSchema } from "./provenance.ts";
 import type {
@@ -359,6 +360,7 @@ export function initMemorySchema(db: DatabaseSync): void {
   ensureMemoryLifecycleSchema(db);
   initProvenanceSchema(db);
   ensureMemoryFtsTrigram(db);
+  initMemoryEmbeddingsSchema(db);
 }
 
 function ensureMemoryAccessLogV05Columns(db: DatabaseSync): void {

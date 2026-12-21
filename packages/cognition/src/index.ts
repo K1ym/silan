@@ -8,6 +8,8 @@ export * from "./flip-matcher.ts";
 export * from "./global-search.ts";
 export * from "./icebreaker.ts";
 export * from "./margin-notes.ts";
+export * from "./memory-distiller.ts";
+export * from "./personal-wiki-compiler.ts";
 export * from "./plan-dag.ts";
 export * from "./plan-store.ts";
 export * from "./playbook.ts";

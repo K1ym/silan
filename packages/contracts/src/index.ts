@@ -22,3 +22,4 @@ export * from "./v05-handoff.ts";
 export * from "./v05-mcp-memory.ts";
 export * from "./v05-playbook.ts";
 export * from "./v05-shared-space.ts";
+export * from "./v055-memory-wiki.ts";

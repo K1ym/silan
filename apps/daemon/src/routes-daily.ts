@@ -18,6 +18,8 @@ import {
   IdSchema,
   MarginNoteTriggerSchema,
   NonNegativeEpochMsSchema,
+  PERSONAL_KNOWLEDGE_COMPARTMENT_ID,
+  PERSONAL_KNOWLEDGE_SPACE_ID,
   SpaceIdSchema,
   type GlobalSearchEntityKind,
 } from "../../../packages/contracts/src/index.ts";
@@ -28,7 +30,8 @@ import {
   resolveAuthorizedSpaceId,
 } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
-import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import { filterVisibleMarginNotes } from "./routes-wiki.ts";
+import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "./runtime-basis.ts";
 import { collectLiveMemoryExclusions } from "./runtime-bot-turn.ts";
 import {
   getSharedSpaceStrictCompartment,
@@ -499,18 +502,32 @@ export function registerDailyRoutes(
   });
 
   app.get("/api/spaces/:spaceId/margin-notes", (c) => {
+    const auth = c.get("auth");
     const spaceId = c.req.param("spaceId");
-    const scope = resolveAuthorizedSpaceId(c.get("auth"), spaceId);
-    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-    if (!deps.store.getSpace(spaceId)) return c.json({ error: "SpaceNotFound" }, 404);
+    if (spaceId === PERSONAL_KNOWLEDGE_SPACE_ID) {
+      if (!isUnrestrictedHuman(auth)) return c.json({ error: "SovereignGateDenied: personal margin notes require unrestricted human authority" }, 403);
+      if (isCompartmentShreddedAnywhere(deps, PERSONAL_KNOWLEDGE_COMPARTMENT_ID)) {
+        return c.json({ error: `CompartmentShredded: compartment '${PERSONAL_KNOWLEDGE_COMPARTMENT_ID}' was crypto-shredded` }, 410);
+      }
+    } else {
+      const scope = resolveAuthorizedSpaceId(auth, spaceId);
+      if (!scope.ok) return c.json({ error: scope.error }, scope.status);
+      const sp = deps.store.getSpace(spaceId);
+      if (!sp) return c.json({ error: "SpaceNotFound" }, 404);
+      if (isSpaceCompartmentShredded(deps, sp)) {
+        return c.json({ error: `CompartmentShredded: space '${sp.id}' was crypto-shredded` }, 410);
+      }
+      markSharedSpaceResponse(c, deps, sp.id);
+    }
 
-    const marginNotes = deps.marginNoteStore.listMarginNotes({
+    const rawMarginNotes = deps.marginNoteStore.listMarginNotes({
       spaceId,
       noteId: c.req.query("noteId") || undefined,
       sectionId: c.req.query("sectionId") || undefined,
       blockId: c.req.query("blockId") || undefined,
       includeClosed: c.req.query("includeClosed") === "true",
     });
+    const marginNotes = filterVisibleMarginNotes(deps, rawMarginNotes, { allowSpaceId: spaceId });
     return c.json({ marginNotes });
   });
 

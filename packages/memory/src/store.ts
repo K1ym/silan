@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import type { HybridMemorySearchResult, MemoryEmbeddingMeta } from "../../contracts/src/index.ts";
 import {
   assembleL0WithinBudget,
   assembleL1CatalogWithinBudget,
@@ -33,6 +34,10 @@ import {
   wakeMemoryEntryInTx,
 } from "./disclosure.ts";
 import type { ArchiveMemoryResult, BulkLifecycleResult } from "./disclosure.ts";
+import { deleteNoteEmbeddingsInTx, SqliteBlobVectorIndex } from "./embeddings.ts";
+import type { UpsertVectorInput, VectorIndexPort } from "./embeddings.ts";
+import { executeHybridMemorySearchWithEntries } from "./hybrid-search.ts";
+import type { HybridMemorySearchParams } from "./hybrid-search.ts";
 import { insertMemorySuppression, upsertMemoryEntryInTx } from "./mutations.ts";
 import {
   assertValidContext,
@@ -91,6 +96,7 @@ export class MemoryProjectionStore {
   private readonly onPurgeCompartmentInTx?: (compartmentId: string, db: DatabaseSync) => void;
   private readonly resolveStrictCmp?: (spaceId: string) => string | null;
   private readonly listStrictCmps?: () => readonly string[];
+  private readonly vectorIndex: SqliteBlobVectorIndex;
   private closed = false;
 
   constructor(opts: MemoryProjectionStoreOptions = {}) {
@@ -104,6 +110,7 @@ export class MemoryProjectionStore {
     this.resolveStrictCmp = opts.resolveSpaceStrictCompartmentId;
     this.listStrictCmps = opts.listStrictCompartmentIds;
     initMemorySchema(this.db);
+    this.vectorIndex = new SqliteBlobVectorIndex(this.db, this.nowMs);
   }
 
   private normCtx(raw: MemoryAccessContext): NormalizedAccessContext {
@@ -408,6 +415,30 @@ export class MemoryProjectionStore {
       hits.map((h) => h.entry),
     );
     return hits;
+  }
+
+  getVectorIndex(): VectorIndexPort {
+    return this.vectorIndex;
+  }
+
+  upsertVector(input: UpsertVectorInput): MemoryEmbeddingMeta {
+    return this.runInTx(() => this.vectorIndex.upsertVector(input));
+  }
+
+  deleteNoteEmbeddingsInTx(noteIds: readonly string[]): number {
+    return deleteNoteEmbeddingsInTx(this.db, noteIds);
+  }
+
+  searchHybrid(params: HybridMemorySearchParams, rawCtx: MemoryAccessContext): HybridMemorySearchResult {
+    const ctx = this.normCtx(rawCtx);
+    const { result, entries } = executeHybridMemorySearchWithEntries(
+      this.db,
+      params,
+      ctx,
+      rawCtx.asOfMs ?? this.nowMs(),
+    );
+    this.auditBatchRead(ctx, "search_memory", "L2", entries);
+    return result;
   }
 
   queryAccessLog(opts?: {

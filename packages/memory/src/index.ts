@@ -11,7 +11,9 @@ export {
 } from "./consolidation-guards.ts";
 export * from "./crud.ts";
 export * from "./disclosure.ts";
+export * from "./embeddings.ts";
 export * from "./fts.ts";
+export * from "./hybrid-search.ts";
 export { upsertMemoryEntryInTx } from "./mutations.ts";
 export * from "./provenance.ts";
 export {
