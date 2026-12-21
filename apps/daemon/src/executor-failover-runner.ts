@@ -21,6 +21,7 @@ import {
   evaluateSafeCheckpointFailover,
   isNativeWorktreeWriteAuthorized,
   resolveAllowedFallbackProviders,
+  sanitizeExternalExecutorStepRequest,
   startEphemeralMcpBridge,
   type ExecutorStepRequest,
   type ExecutorStepResult,
@@ -308,6 +309,7 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
           allowFileWrite: effectiveCap.allowFileWrite && space !== null,
           allowedToolNames: params.baseStepReq.allowedTools.length > 0 ? params.baseStepReq.allowedTools : undefined,
           redactor: attemptRedactor,
+          outboundRedactor: deps.redactor,
           signal: params.baseStepReq.signal,
           onDispatchedEffect: recordDispatched,
         });
@@ -359,7 +361,10 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
       };
 
       if (isExternal) params.onStreamReady?.();
-      const stepRes = await adapter.executeStep(stepReq);
+      const dispatchedStepReq = isExternal
+        ? sanitizeExternalExecutorStepRequest(stepReq, params.scanner, attemptRedactor)
+        : stepReq;
+      const stepRes = await adapter.executeStep(dispatchedStepReq);
       if (fallbackKeyRedactor) {
         stepRes.text = fallbackKeyRedactor.redactText(stepRes.text);
         if (stepRes.modelTurnResult) {

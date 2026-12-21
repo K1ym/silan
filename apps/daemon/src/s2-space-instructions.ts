@@ -290,14 +290,17 @@ export function buildRuntimeS2RunConfig(params: {
 export function abortAllActiveDaemonRuns(maps: {
   activeIsolatedRunAborts: Map<string, AbortController>;
   activeCollaborationAborts: Map<string, { controller: AbortController }>;
-  activeS2RunAborts: Map<string, { controller: AbortController }>;
+  activeS2RunAborts: Map<string, { controller: AbortController; steerQueue?: { close: () => void } }>;
   activeConnectorAborts: Map<string, { controller: AbortController }>;
 }): void {
   for (const ctrl of maps.activeIsolatedRunAborts.values()) ctrl.abort(new Error("DaemonShuttingDown"));
   maps.activeIsolatedRunAborts.clear();
   for (const entry of maps.activeCollaborationAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
   maps.activeCollaborationAborts.clear();
-  for (const entry of maps.activeS2RunAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
+  for (const entry of maps.activeS2RunAborts.values()) {
+    entry.steerQueue?.close();
+    entry.controller.abort(new Error("DaemonShuttingDown"));
+  }
   maps.activeS2RunAborts.clear();
   for (const entry of maps.activeConnectorAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
   maps.activeConnectorAborts.clear();

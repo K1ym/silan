@@ -16,8 +16,8 @@ import type { CapToken, Microkernel } from "../../../kernel/src/index.ts";
 import type { OutputRedactor, PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
 import { checkAcpPermissionAgainstCapCeiling } from "./acp-permission-guard.ts";
+import { sanitizeExternalExecutorStepRequest } from "./s2-adapter-helpers.ts";
 import {
-  assertOutboundPromptClean,
   buildWhitelistedEnv,
   createExecutorStreamRedactors,
   createIsolatedExecHome,
@@ -118,7 +118,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
   async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {
     const activeRedactor = req.redactor ?? this.opts.redactor;
     const activeScanner = req.scanner ?? this.opts.scanner;
-    assertOutboundPromptClean(activeScanner, req);
+    req = sanitizeExternalExecutorStepRequest(req, activeScanner, activeRedactor);
     if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before ACP dispatch");
 
     const startMs = this.nowMs();

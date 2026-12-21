@@ -340,6 +340,10 @@ test("STOPLOSS-3 (F-03.01 Multimodal & F-08.06 Plain Error Mapping on /api/runti
       const err = new Error("HTTP 429 rate limit exceeded with leaked sk-proj-SECRETVALUE1234567890abcd");
       throw Object.assign(err, { status: 429, retryAfter: "12" });
     },
+    () => {
+      const err = new Error("HTTP 429 rate limit exceeded with leaked sk-proj-SECRETVALUE1234567890abcd");
+      throw Object.assign(err, { status: 429, retryAfter: "12" });
+    },
   ]);
   models.setProvider(faux.provider);
 
@@ -415,7 +419,15 @@ test("STOPLOSS-3 (F-03.01 Multimodal & F-08.06 Plain Error Mapping on /api/runti
     assert.equal(blockedCsv.status, 400);
     assert.equal(((await blockedCsv.json()) as { error: string }).error, "SecretPasteBlocked");
 
-    // 4. F-08.06: /api/runtime/turn returns structured plain-language errorInfo & availability on 429 with 0 raw key leak
+    // 4. F-08.06: /api/runtime/turn returns structured plain-language errorInfo & availability on persistent 429 with 0 raw key leak
+    await fetch(`${daemon.url}/api/settings/s2-policy`, {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({
+        schemaVersion: 1,
+        retry: { enabled: true, maxRetries: 1, baseDelayMs: 100, maxDelayMs: 100, jitterRatio: 0 },
+      }),
+    });
     const errRes = await fetch(`${daemon.url}/api/runtime/turn`, {
       method: "POST",
       headers: authHeaders,

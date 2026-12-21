@@ -313,7 +313,7 @@ export class OutputRedactor {
     return merged;
   }
 
-  redactText(text: string): string {
+  redactText(text: string, opts?: { anonymous?: boolean }): string {
     if (!text || this.compiled.length === 0) return text;
     const merged = this.collectMergedSpans(text);
     if (merged.length === 0) return text;
@@ -322,7 +322,7 @@ export class OutputRedactor {
     let cursor = 0;
     for (const s of merged) {
       if (s.start > cursor) out += text.slice(cursor, s.start);
-      out += `[REDACTED:${s.name}]`;
+      out += opts?.anonymous ? "[REDACTED]" : `[REDACTED:${s.name}]`;
       cursor = s.end;
     }
     if (cursor < text.length) out += text.slice(cursor);

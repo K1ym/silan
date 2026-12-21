@@ -21,7 +21,7 @@ import { scrubSecretPatterns } from "../../../packages/secrets/src/index.ts";
 import { deriveActorId, isReservedCompartmentId, isUnrestrictedHuman, resolveAuthorizedSpaceId } from "./route-helpers.ts";
 import type { DaemonRouterDeps } from "./routes.ts";
 import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "./runtime-basis.ts";
-import { formatSseFrame, type buildTurnRedactor } from "./runtime-tools.ts";
+import { formatSseFrame, getCallerSpaceScanner, type buildTurnRedactor } from "./runtime-tools.ts";
 import { enforceSharedSpacePolicy, getSharedSpaceStrictCompartment } from "./shared-space-policy.ts";
 import { collectDaemonExcludedState } from "./store-ext.ts";
 import type { DaemonAuthContext } from "./types.ts";
@@ -479,8 +479,11 @@ export function prepareSpaceTurnSpeaker(
     grantedCompartmentIds,
   };
 
-  const outRedactor = params.space.spaceKind === "shared" ? deps.getRedactorForSpace(params.space.id) : deps.redactor;
-  const outScanner = params.space.spaceKind === "shared" ? deps.getScannerForSpace(params.space.id) : deps.scanner;
+  const outRedactor =
+    params.auth.isHuman && params.space.spaceKind !== "shared"
+      ? deps.getRedactorForAuth(params.auth)
+      : deps.getRedactorForSpace(params.space.id);
+  const outScanner = getCallerSpaceScanner(deps, params.auth, params.space);
   const safeSpaceName = scrubSecretPatterns(
     scrubSecretPatterns(outRedactor.size() > 0 ? outRedactor.redactText(params.space.name) : params.space.name, outScanner),
   );

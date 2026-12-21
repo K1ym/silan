@@ -238,6 +238,7 @@ export async function prepareCollaborationMcpBridge(params: {
       allowFileWrite: params.participant.capCeiling.allowFileWrite,
       allowedToolNames: params.bot.toolWhitelist.length > 0 ? params.bot.toolWhitelist : undefined,
       redactor: params.redactor,
+      outboundRedactor: params.deps.redactor,
       signal: params.signal,
     });
     return {

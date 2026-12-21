@@ -8,6 +8,8 @@ export interface ResolvedContextWindow {
   contextWindow: number;
   source: ContextWindowSource;
   matchedKey?: string;
+  /** Resolved model catalog max output tokens when available (`RT-W2-B1` / `QA-W2-NB2`). */
+  maxTokens?: number;
 }
 
 /**
@@ -64,6 +66,24 @@ function normalizeModelKey(modelId: string): string {
  * 3. Curated built-in model prefix table
  * 4. Safe 128k fallback
  */
+function lookupCatalogMaxTokens(models: Models | undefined, provider: string | undefined, modelId: string): number | undefined {
+  if (!models) return undefined;
+  const pick = (n: unknown): number | undefined =>
+    typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.ceil(n) : undefined;
+  if (provider) {
+    const direct = models.getModel(provider, modelId);
+    const maxTok = pick(direct?.maxTokens);
+    if (maxTok !== undefined) return maxTok;
+  }
+  for (const m of models.getModels()) {
+    if (m.id === modelId) {
+      const maxTok = pick(m.maxTokens);
+      if (maxTok !== undefined) return maxTok;
+    }
+  }
+  return undefined;
+}
+
 export function resolveContextWindow(params: {
   provider?: string;
   modelId: string;
@@ -71,16 +91,19 @@ export function resolveContextWindow(params: {
   models?: Models;
 }): ResolvedContextWindow {
   const { provider, modelId, overrides, models } = params;
+  const maxTokens = lookupCatalogMaxTokens(models, provider, modelId);
+  const withMax = (res: ResolvedContextWindow): ResolvedContextWindow =>
+    maxTokens !== undefined ? { ...res, maxTokens } : res;
 
   if (overrides) {
     if (provider) {
       const compositeKey = `${provider}/${modelId}`;
       if (isValidWindow(overrides[compositeKey])) {
-        return { contextWindow: overrides[compositeKey], source: "override", matchedKey: compositeKey };
+        return withMax({ contextWindow: overrides[compositeKey], source: "override", matchedKey: compositeKey });
       }
     }
     if (isValidWindow(overrides[modelId])) {
-      return { contextWindow: overrides[modelId], source: "override", matchedKey: modelId };
+      return withMax({ contextWindow: overrides[modelId], source: "override", matchedKey: modelId });
     }
   }
 
@@ -88,20 +111,20 @@ export function resolveContextWindow(params: {
     if (provider) {
       const direct = models.getModel(provider, modelId);
       if (direct && isValidWindow(direct.contextWindow)) {
-        return {
+        return withMax({
           contextWindow: direct.contextWindow,
           source: "pi-ai-catalog",
           matchedKey: `${provider}/${direct.id}`,
-        };
+        });
       }
     }
     for (const m of models.getModels()) {
       if (m.id === modelId && isValidWindow(m.contextWindow)) {
-        return {
+        return withMax({
           contextWindow: m.contextWindow,
           source: "pi-ai-catalog",
           matchedKey: `${m.provider}/${m.id}`,
-        };
+        });
       }
     }
   }
@@ -109,9 +132,9 @@ export function resolveContextWindow(params: {
   const normalized = normalizeModelKey(modelId);
   for (const [prefix, win] of BUILTIN_CONTEXT_WINDOWS) {
     if (normalized === prefix || normalized.startsWith(`${prefix}-`) || normalized.startsWith(`${prefix}.`)) {
-      return { contextWindow: win, source: "builtin-table", matchedKey: prefix };
+      return withMax({ contextWindow: win, source: "builtin-table", matchedKey: prefix });
     }
   }
 
-  return { contextWindow: DEFAULT_CONTEXT_WINDOW, source: "fallback" };
+  return withMax({ contextWindow: DEFAULT_CONTEXT_WINDOW, source: "fallback" });
 }

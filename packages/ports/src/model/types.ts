@@ -88,6 +88,141 @@ export interface ModelTurnUsageSummary {
   costUsd: number;
 }
 
+export interface ModelTerminalAssistantMeta {
+  readonly stopReason: AssistantMessage["stopReason"];
+  readonly errorMessage?: string;
+  readonly provider: string;
+  readonly api?: string;
+  readonly modelId: string;
+  readonly usage: {
+    readonly input: number;
+    readonly output: number;
+    readonly cacheRead: number;
+    readonly cacheWrite: number;
+    readonly totalTokens: number;
+  };
+  readonly retryAfterMs?: number;
+}
+
+/**
+ * Typed model execution failure preserving `pi-ai`-compatible terminal assistant metadata & `Retry-After` hints
+ * so Ring-1.5 S2 recovery can classify transient retries vs context overflow vs fail-closed fatal errors (`Wave S2-W2`).
+ */
+export class ModelTurnFailedError extends Error {
+  readonly terminalAssistantMeta: ModelTerminalAssistantMeta;
+  readonly retryAfterMs?: number;
+  readonly status?: number;
+  readonly isSpendError: boolean;
+
+  constructor(
+    message: string,
+    meta: ModelTerminalAssistantMeta,
+    opts?: { readonly retryAfterMs?: number; readonly status?: number; readonly isSpendError?: boolean; readonly cause?: unknown },
+  ) {
+    super(message, opts?.cause !== undefined ? { cause: opts.cause } : undefined);
+    this.name = "ModelTurnFailedError";
+    this.terminalAssistantMeta = meta;
+    this.retryAfterMs = opts?.retryAfterMs ?? meta.retryAfterMs;
+    this.status = opts?.status;
+    this.isSpendError = Boolean(opts?.isSpendError);
+  }
+}
+
+export function extractRetryAfterMs(errOrMsg: unknown): number | undefined {
+  if (errOrMsg && typeof errOrMsg === "object") {
+    const obj = errOrMsg as Record<string, unknown>;
+    if (typeof obj.retryAfterMs === "number" && Number.isFinite(obj.retryAfterMs) && obj.retryAfterMs >= 0) {
+      return Math.floor(obj.retryAfterMs);
+    }
+    if (typeof obj.retryAfter === "string" || typeof obj.retryAfter === "number") {
+      const secs = Number(obj.retryAfter);
+      if (Number.isFinite(secs) && secs >= 0) return Math.floor(secs * 1000);
+      const parsedDate = Date.parse(String(obj.retryAfter));
+      if (Number.isFinite(parsedDate)) return Math.max(0, parsedDate - Date.now());
+    }
+    const headers = obj.headers as Record<string, unknown> | { get?: (k: string) => string | null } | undefined;
+    const rawHeader =
+      headers && typeof (headers as { get?: unknown }).get === "function"
+        ? (headers as { get: (k: string) => string | null }).get("retry-after")
+        : (headers as Record<string, unknown> | undefined)?.["retry-after"] ??
+          (headers as Record<string, unknown> | undefined)?.["Retry-After"];
+    if (typeof rawHeader === "string" || typeof rawHeader === "number") {
+      const secs = Number(rawHeader);
+      if (Number.isFinite(secs) && secs >= 0) return Math.floor(secs * 1000);
+      const parsedDate = Date.parse(String(rawHeader));
+      if (Number.isFinite(parsedDate)) return Math.max(0, parsedDate - Date.now());
+    }
+  }
+  const text = errOrMsg instanceof Error ? errOrMsg.message : typeof errOrMsg === "string" ? errOrMsg : "";
+  if (!text) return undefined;
+  const msMatch = /\bretry[\s_-]*(?:after|in)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*ms\b/i.exec(text);
+  if (msMatch?.[1]) return Math.max(0, Math.floor(Number(msMatch[1])));
+  const secMatch = /\bretry[\s_-]*(?:after|in)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds?)?\b/i.exec(text);
+  if (secMatch?.[1]) return Math.max(0, Math.floor(Number(secMatch[1]) * 1000));
+  return undefined;
+}
+
+export function buildTerminalAssistantMeta(params: {
+  msg?: Partial<AssistantMessage> | null;
+  provider: string;
+  modelId: string;
+  stopReason?: AssistantMessage["stopReason"];
+  errorMessage?: string;
+  retryAfterMs?: number;
+}): ModelTerminalAssistantMeta {
+  const usage = params.msg?.usage;
+  return {
+    stopReason: params.stopReason ?? params.msg?.stopReason ?? "error",
+    ...(params.errorMessage ? { errorMessage: params.errorMessage } : {}),
+    provider: params.provider,
+    ...(params.msg?.api ? { api: params.msg.api } : {}),
+    modelId: params.modelId,
+    usage: {
+      input: Number(usage?.input ?? 0),
+      output: Number(usage?.output ?? 0),
+      cacheRead: Number(usage?.cacheRead ?? 0),
+      cacheWrite: Number(usage?.cacheWrite ?? 0),
+      totalTokens: Number(usage?.totalTokens ?? 0),
+    },
+    ...(params.retryAfterMs !== undefined ? { retryAfterMs: params.retryAfterMs } : {}),
+  };
+}
+
+export function makeModelTurnFailedError(params: {
+  message: string;
+  msg?: Partial<AssistantMessage> | null;
+  provider: string;
+  modelId: string;
+  stopReason?: AssistantMessage["stopReason"];
+  rawRetrySource?: unknown;
+  isSpendError?: boolean;
+  cause?: unknown;
+}): ModelTurnFailedError {
+  const retryAfterMs = params.isSpendError ? undefined : extractRetryAfterMs(params.rawRetrySource);
+  const meta = buildTerminalAssistantMeta({
+    msg: params.msg,
+    provider: params.provider,
+    modelId: params.modelId,
+    stopReason: params.stopReason,
+    errorMessage: params.message,
+    retryAfterMs,
+  });
+  const causeStatus =
+    params.cause &&
+    typeof params.cause === "object" &&
+    typeof (params.cause as { status?: unknown }).status === "number" &&
+    (params.cause as { status: number }).status >= 100 &&
+    (params.cause as { status: number }).status < 600
+      ? (params.cause as { status: number }).status
+      : undefined;
+  return new ModelTurnFailedError(params.message, meta, {
+    retryAfterMs,
+    status: causeStatus,
+    isSpendError: params.isSpendError,
+    cause: params.cause,
+  });
+}
+
 export interface ModelTurnResult {
   provider: string;
   modelId: string;
@@ -95,6 +230,7 @@ export interface ModelTurnResult {
   thinking: string;
   toolCalls: ToolCall[];
   stopReason: AssistantMessage["stopReason"];
+  terminalAssistantMeta?: ModelTerminalAssistantMeta;
   turnWeight: TurnWeight;
   mountedToolNames: string[];
   estimatedToolSchemaTokens: number;

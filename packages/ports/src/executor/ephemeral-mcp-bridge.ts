@@ -20,7 +20,7 @@ import { S2FilesPatchBatchInputSchema } from "../../../contracts/src/index.ts";
 import type { z } from "zod";
 import type { CapToken, Right } from "../../../kernel/src/index.ts";
 import type { OutputRedactor } from "../../../secrets/src/index.ts";
-import { redactExecutorText, sha256Text, type ExecutorToolTranscript } from "./types.ts";
+import { redactOutboundWireText, sha256Text, type ExecutorToolTranscript } from "./types.ts";
 
 export interface EphemeralMcpBridgeOptions {
   socketDir: string;
@@ -31,6 +31,8 @@ export interface EphemeralMcpBridgeOptions {
   allowFileWrite: boolean;
   allowedToolNames?: readonly string[];
   redactor?: OutputRedactor;
+  /** Full-Vault redactor for anonymous scrubbing of foreign-space / global secrets on MCP tool results (`RT3-W2-B1`). */
+  outboundRedactor?: OutputRedactor;
   signal: AbortSignal;
   onDispatchedEffect?: (effectId: string) => void;
 }
@@ -73,7 +75,7 @@ function registerBridgeTools(
     try {
       const out = await fn();
       const raw = JSON.stringify(out);
-      const safe = redactExecutorText(raw, opts.redactor);
+      const safe = redactOutboundWireText(raw, opts.redactor, opts.outboundRedactor);
       if (MUTATING_MCP_TOOLS.has(toolName)) {
         const parsed = out as { batchId?: string; noteId?: string; fiberId?: string } | null;
         if (parsed?.batchId) opts.onDispatchedEffect?.(parsed.batchId);
@@ -83,7 +85,7 @@ function registerBridgeTools(
       transcripts.push({ toolName, status: "ok", outputSha256: sha256Text(safe), excerpt: safe.slice(0, 400) });
       return { content: [{ type: "text", text: safe }] };
     } catch (err) {
-      const msg = redactExecutorText(err instanceof Error ? err.message : String(err), opts.redactor);
+      const msg = redactOutboundWireText(err instanceof Error ? err.message : String(err), opts.redactor, opts.outboundRedactor);
       transcripts.push({ toolName, status: "error", outputSha256: sha256Text(msg), excerpt: msg.slice(0, 400) });
       return { content: [{ type: "text", text: msg }], isError: true };
     }

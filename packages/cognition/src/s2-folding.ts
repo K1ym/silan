@@ -126,8 +126,11 @@ export class S2ChunkFolder {
       const tracked = this.trackedByResultId.get(id);
       const entry = this.vault.get(id);
       if (!tracked || !entry) continue;
-      const msg = params.history[tracked.historyIndex];
-      if (msg && msg.role === "toolResult" && msg.toolCallId === tracked.callId) {
+      let msg: S2FoldableHistoryEntry | undefined = params.history[tracked.historyIndex];
+      if (!msg || msg.role !== "toolResult" || msg.toolCallId !== tracked.callId) {
+        msg = params.history.find((m) => m.role === "toolResult" && m.toolCallId === tracked.callId);
+      }
+      if (msg) {
         msg.content = entry.inlineContent;
       }
     }
@@ -144,6 +147,17 @@ export class S2ChunkFolder {
 
   recall(resultId: string, opts?: RecallToolResultOptions): RecalledToolResultPage {
     return this.vault.recallToolResult(resultId, opts);
+  }
+
+  getResultIdForCallId(callId: string): string | undefined {
+    for (const tracked of this.trackedByResultId.values()) {
+      if (tracked.callId === callId) return tracked.resultId;
+    }
+    return undefined;
+  }
+
+  listResultIds(): string[] {
+    return [...this.trackedByResultId.keys()];
   }
 
   getStats(): S2FoldStats {

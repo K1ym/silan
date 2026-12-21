@@ -3,6 +3,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import {
   filterS2ToolsForCapabilities,
   getS2ToolDescriptor,
+  S2MessageQueue,
   S2_TOOL_DESCRIPTORS,
 } from "../../../packages/cognition/src/index.ts";
 import {
@@ -41,7 +42,7 @@ import type { OutputRedactor, PreSendSecretScanner } from "../../../packages/sec
 import { executeStepWithSafeFailover, EXTERNAL_CLI_HARNESSES } from "./executor-failover-runner.ts";
 import { buildRuntimeS2RunConfig, type RuntimeS2RunConfig } from "./s2-space-instructions.ts";
 import { createS2ToolBackend, mintSpaceS2Cap } from "./s2-tool-backend.ts";
-import { SILAN_TURN_TOOLS } from "./runtime-tools.ts";
+import { getCallerSpaceScanner, SILAN_TURN_TOOLS } from "./runtime-tools.ts";
 import { filterToolsForBot, filterToolsForPreparedSpeaker, type PreparedSpaceTurnSpeaker } from "./runtime-bot-turn.ts";
 import type { DaemonAuthContext, DaemonRouterDeps } from "./types.ts";
 
@@ -277,6 +278,7 @@ export function startStandaloneExecutorTurn(params: {
   const { deps, executedHarness, space, bot } = params;
   const runId = `run_${params.turnId}`;
   const compartmentId = space?.compartmentId ?? bot?.compartmentId ?? "system:audit";
+  const effectiveScanner = getCallerSpaceScanner(deps, params.auth, space);
   // Run-Scoped immutable snapshot lock: reuse caller-locked config when provided (single `getSnapshot()` per turn).
   const s2RunConfig =
     params.s2RunConfig ??
@@ -286,7 +288,7 @@ export function startStandaloneExecutorTurn(params: {
       space,
       botId: bot?.id ?? null,
       redactor: params.redactor,
-      scanner: params.scanner,
+      scanner: effectiveScanner,
     });
   const capPreset: BotCapPreset = bot
     ? attenuateBotCapPreset(bot.capPreset, params.spaceBot?.capCeiling)
@@ -347,16 +349,26 @@ export function startStandaloneExecutorTurn(params: {
     }
   };
 
-  deps.activeS2RunAborts.set(runId, {
-    spaceId: space?.id ?? null,
-    botId: bot?.id ?? null,
-    controller: params.abortController,
-  });
-
   const needsS2Backend =
     executedHarness === "s2" ||
     EXTERNAL_CLI_HARNESSES.has(executedHarness) ||
     Boolean(params.fallbackCandidates?.some((c) => c.harness === "s2" || EXTERNAL_CLI_HARNESSES.has(c.harness)));
+
+  const steerQueue = needsS2Backend
+    ? new S2MessageQueue({
+        steeringMode: s2RunConfig.policy.loop.steeringMode,
+        followUpMode: s2RunConfig.policy.loop.followUpMode,
+        nowMs: deps.nowMs,
+      })
+    : undefined;
+
+  deps.activeS2RunAborts.set(runId, {
+    spaceId: space?.id ?? null,
+    botId: bot?.id ?? null,
+    ownerActorId: params.actorId,
+    controller: params.abortController,
+    steerQueue,
+  });
 
   let activeOnBeforeMutation: ((effectRef: string) => void) | null = null;
   const s2Backend = needsS2Backend
@@ -415,7 +427,8 @@ export function startStandaloneExecutorTurn(params: {
     maxCostUsd: effectiveCap.maxSpendUsdPerTurn,
     apiKey: params.apiKey,
     redactor: params.redactor,
-    scanner: params.scanner,
+    outboundRedactor: deps.redactor,
+    scanner: effectiveScanner,
     s2Backend,
     s2Kernel: deps.kernel,
     s2Cap,
@@ -425,6 +438,7 @@ export function startStandaloneExecutorTurn(params: {
     s2PolicyHash: s2RunConfig.policyHash,
     s2WorkspaceSummary: s2RunConfig.workspaceSummary,
     s2SpaceInstructions: s2RunConfig.spaceInstructions,
+    s2SteerQueue: steerQueue,
     validateRunBasis: params.validateRunBasis,
     onEvent: (ev) => {
       if (
@@ -469,7 +483,7 @@ export function startStandaloneExecutorTurn(params: {
     turnWeight: params.turnWeight,
     toolSelection: params.toolSelection,
     redactor: params.redactor,
-    scanner: params.scanner,
+    scanner: effectiveScanner,
     validateRunBasis: params.validateRunBasis,
     setMutationHook: (hook) => {
       activeOnBeforeMutation = hook;
@@ -494,6 +508,7 @@ export function startStandaloneExecutorTurn(params: {
       throw err;
     })
     .finally(() => {
+      steerQueue?.close();
       deps.activeS2RunAborts.delete(runId);
       streamEnded = true;
       pushEvent({ type: "__end__" });

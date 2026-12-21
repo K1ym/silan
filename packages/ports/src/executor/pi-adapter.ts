@@ -22,8 +22,8 @@ import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../.
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
 import { createOpenAiCompatibleProvider } from "../model/openai-compatible.ts";
 import { BudgetExceededError } from "../model/spend-tracker.ts";
+import { sanitizeExternalExecutorStepRequest } from "./s2-adapter-helpers.ts";
 import {
-  assertOutboundPromptClean,
   createExecutorStreamRedactors,
   createIsolatedTempDir,
   emitRedactedExecutorEvent,
@@ -188,7 +188,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
   async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {
     const activeRedactor = req.redactor ?? this.redactor;
     const activeScanner = req.scanner ?? this.scanner;
-    assertOutboundPromptClean(activeScanner, req);
+    req = sanitizeExternalExecutorStepRequest(req, activeScanner, activeRedactor);
     if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before pi session");
 
     if (!this.hasCustomSessionFactory && !this.configureModelRuntime && req.isolationLauncher) {

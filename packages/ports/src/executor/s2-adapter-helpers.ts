@@ -1,22 +1,42 @@
 import crypto from "node:crypto";
-import type { ImageContent, TextContent, ToolCall } from "@earendil-works/pi-ai";
-import type { S2PromptBundle } from "../../../contracts/src/index.ts";
-import type {
-  S2HistoryMessage,
-  S2LifecycleEvent,
-  S2ToolBackend,
-  S2ToolDescriptor,
+import {
+  isContextOverflow,
+  isRecoverableLength,
+  isRetryableAssistantError,
+  retryDelayMs,
+  type AssistantMessage,
+  type ImageContent,
+  type TextContent,
+  type ToolCall,
+} from "@earendil-works/pi-ai";
+import type { S2PromptBundle, S2SoftHarnessPolicy } from "../../../contracts/src/index.ts";
+import {
+  clampRetryDelayMs,
+  isFailClosedNonRetryableError,
+  type S2FailureDecision,
+  type S2HistoryMessage,
+  type S2LifecycleEvent,
+  type S2ModelStepResult,
+  type S2OutcomeDecision,
+  type S2ToolBackend,
+  type S2ToolDescriptor,
 } from "../../../cognition/src/index.ts";
 import type { CapToken, Microkernel, Right } from "../../../kernel/src/index.ts";
-import type { OutputRedactor } from "../../../secrets/src/index.ts";
+import type { OutputRedactor, PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import {
+  BudgetExceededError,
   createStreamingChunkRedactor,
+  extractRetryAfterMs,
+  ModelTurnFailedError,
   type ModelTurnMessage,
   type TurnToolDefinition,
 } from "../model/index.ts";
 import {
+  assertOutboundPromptClean,
   emitRedactedExecutorEvent,
   redactExecutorText,
+  redactOutboundWireText,
+  redactOutboundWireUnknown,
   type ExecutorEvent,
   type ExecutorStepRequest,
 } from "./types.ts";
@@ -154,6 +174,86 @@ export function redactUnknownForHistory(value: unknown, redactor: OutputRedactor
   return value;
 }
 
+export function redactSectionsForWire(
+  sections: Readonly<Record<string, string>> | undefined,
+  redactor: OutputRedactor | undefined,
+  outboundRedactor: OutputRedactor | undefined,
+): Record<string, string> | undefined {
+  if (!sections) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(sections)) {
+    out[k] = redactOutboundWireText(v, redactor, outboundRedactor);
+  }
+  return out;
+}
+
+export function redactModelHistoryForWire(
+  history: readonly ModelTurnMessage[] | undefined,
+  redactor: OutputRedactor | undefined,
+  outboundRedactor: OutputRedactor | undefined,
+): ModelTurnMessage[] | undefined {
+  if (!history || history.length === 0) return undefined;
+  return history.map((m) => {
+    if (m.role === "system") {
+      const safeSections = m.sections
+        ? Object.fromEntries(
+            Object.entries(m.sections).map(([k, v]) => [
+              k,
+              typeof v === "string" ? redactOutboundWireText(v, redactor, outboundRedactor) : v,
+            ]),
+          )
+        : undefined;
+      return {
+        ...m,
+        content: redactOutboundWireText(m.content, redactor, outboundRedactor),
+        ...(safeSections ? { sections: safeSections } : {}),
+      };
+    }
+    const safeContent =
+      typeof m.content === "string"
+        ? redactOutboundWireText(m.content, redactor, outboundRedactor)
+        : m.content.map((b) =>
+            b.type === "text" ? { ...b, text: redactOutboundWireText(b.text, redactor, outboundRedactor) } : b,
+          );
+    if (m.role === "assistant" && m.toolCalls) {
+      return {
+        ...m,
+        content: safeContent,
+        toolCalls: m.toolCalls.map((tc) => ({
+          ...tc,
+          arguments: redactOutboundWireUnknown(tc.arguments, redactor, outboundRedactor) as ToolCall["arguments"],
+        })),
+      };
+    }
+    return { ...m, content: safeContent } as ModelTurnMessage;
+  });
+}
+
+/**
+ * Pre-dispatch outbound gate for external CLI adapters (`pi`/`claude`/`codex`/`acp`):
+ * runs caller-authorized `assertOutboundPromptClean` FIRST, then silently scrubs any remaining
+ * foreign-space / global Vault secrets into anonymous `[REDACTED]` so 0 plaintext bytes reach CLI workers (`RT2-W2-B3`).
+ */
+export function sanitizeExternalExecutorStepRequest(
+  req: ExecutorStepRequest,
+  scanner: PreSendSecretScanner | undefined,
+  activeRedactor: OutputRedactor | undefined,
+): ExecutorStepRequest {
+  assertOutboundPromptClean(scanner ?? req.scanner, req);
+  const red = activeRedactor ?? req.redactor;
+  const outRed = req.outboundRedactor;
+  return {
+    ...req,
+    staticSystemPrefix: redactOutboundWireText(req.staticSystemPrefix, red, outRed),
+    ...(req.staticSystemSections
+      ? { staticSystemSections: redactSectionsForWire(req.staticSystemSections, red, outRed) }
+      : {}),
+    dynamicContext: req.dynamicContext ? redactOutboundWireText(req.dynamicContext, red, outRed) : req.dynamicContext,
+    prompt: redactOutboundWireText(req.prompt, red, outRed),
+    ...(req.history ? { history: redactModelHistoryForWire(req.history, red, outRed) } : {}),
+  };
+}
+
 export function s2HistoryToModel(
   s2History: readonly S2HistoryMessage[],
   initialUserIndex: number,
@@ -161,13 +261,22 @@ export function s2HistoryToModel(
   redactor: OutputRedactor | undefined,
   extraTrailingToolsRemoved?: ReadonlyArray<{ name: string }>,
   promptBundle?: S2PromptBundle,
+  outboundRedactor?: OutputRedactor,
 ): ModelTurnMessage[] {
   const mapped: ModelTurnMessage[] = s2History.map((m, idx) => {
     if (m.role === "system") {
+      const safeSections = m.sections
+        ? Object.fromEntries(
+            Object.entries(m.sections).map(([k, v]) => [
+              k,
+              typeof v === "string" ? redactOutboundWireText(v, redactor, outboundRedactor) : v,
+            ]),
+          )
+        : undefined;
       return {
         role: "system",
-        content: m.content,
-        ...(m.sections ? { sections: { ...m.sections } } : {}),
+        content: redactOutboundWireText(m.content, redactor, outboundRedactor),
+        ...(safeSections ? { sections: safeSections } : {}),
         ...(m.toolsAdded && m.toolsAdded.length > 0 ? { toolsAdded: toTurnToolDefs(m.toolsAdded, promptBundle) } : {}),
         ...(m.toolsRemoved && m.toolsRemoved.length > 0 ? { toolsRemoved: [...m.toolsRemoved] } : {}),
         timestampMs: m.timestampMs,
@@ -178,7 +287,7 @@ export function s2HistoryToModel(
         role: "toolResult",
         toolCallId: m.toolCallId ?? `tc_${idx}`,
         toolName: m.toolName ?? "tool",
-        content: redactExecutorText(m.content, redactor),
+        content: redactOutboundWireText(m.content, redactor, outboundRedactor),
         isError: m.isError,
         timestampMs: m.timestampMs,
       };
@@ -188,23 +297,24 @@ export function s2HistoryToModel(
         type: "toolCall",
         id: tc.id,
         name: tc.name,
-        arguments: redactUnknownForHistory(tc.arguments, redactor) as ToolCall["arguments"],
+        arguments: redactOutboundWireUnknown(tc.arguments, redactor, outboundRedactor) as ToolCall["arguments"],
       }));
       return {
         role: "assistant",
-        content: redactExecutorText(m.content, redactor),
+        content: redactOutboundWireText(m.content, redactor, outboundRedactor),
         ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
         timestampMs: m.timestampMs,
       };
     }
+    const safeUserText = redactOutboundWireText(m.content, redactor, outboundRedactor);
     if (idx === initialUserIndex && images && images.length > 0) {
       return {
         role: "user",
-        content: [{ type: "text", text: m.content }, ...images],
+        content: [{ type: "text", text: safeUserText }, ...images],
         timestampMs: m.timestampMs,
       };
     }
-    return { role: "user", content: m.content, timestampMs: m.timestampMs };
+    return { role: "user", content: safeUserText, timestampMs: m.timestampMs };
   });
 
   if (extraTrailingToolsRemoved && extraTrailingToolsRemoved.length > 0) {
@@ -285,6 +395,145 @@ export function createS2LifecycleForwarder(
         durationMs: ev.durationMs,
         outputSha256: ev.outputSha256,
       });
+    } else if (ev.type === "s2_status") {
+      emitRedactedExecutorEvent(onEvent, redactor, {
+        type: "s2_status",
+        kind: ev.kind,
+        detail: ev.detail.slice(0, 1000),
+        ...(ev.attempt !== undefined ? { attempt: ev.attempt } : {}),
+        ...(ev.maxAttempts !== undefined ? { maxAttempts: ev.maxAttempts } : {}),
+      });
+    } else if (ev.type === "steering_delivered") {
+      emitRedactedExecutorEvent(onEvent, redactor, {
+        type: "s2_status",
+        kind: "steering",
+        detail: `Steering delivered (${ev.count} message(s))`,
+      });
+    } else if (ev.type === "followup_delivered") {
+      emitRedactedExecutorEvent(onEvent, redactor, {
+        type: "s2_status",
+        kind: "followup",
+        detail: `Follow-up delivered (${ev.count} message(s))`,
+      });
     }
+  };
+}
+
+function toPiAiAssistantMessage(params: {
+  provider: string;
+  modelId: string;
+  api?: string;
+  stopReason: AssistantMessage["stopReason"];
+  errorMessage?: string;
+  usage?: { input: number; output: number; cacheRead: number; cacheWrite: number; totalTokens: number };
+}): AssistantMessage {
+  const u = params.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
+  return {
+    role: "assistant",
+    content: [],
+    api: (params.api ?? "openai-responses") as AssistantMessage["api"],
+    provider: params.provider as AssistantMessage["provider"],
+    model: params.modelId,
+    usage: {
+      input: u.input,
+      output: u.output,
+      cacheRead: u.cacheRead,
+      cacheWrite: u.cacheWrite,
+      totalTokens: u.totalTokens,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: params.stopReason,
+    ...(params.errorMessage ? { errorMessage: params.errorMessage } : {}),
+    timestamp: Date.now(),
+  };
+}
+
+/**
+ * Rank-7 `@earendil-works/pi-ai` failure & outcome classifier adhering strictly to the 5-tier priority
+ * (`Fatal -> ContextOverflow -> W1.4 TruncatedToolCall -> Pure-Text RecoverableLength -> Transient Retry`).
+ */
+export function createPiAiS2RecoveryClassifiers(params: {
+  provider: string;
+  modelId: string;
+  contextWindow: number;
+  desiredMaxOutput: number;
+  randomFn?: () => number;
+}): {
+  classifyError: (err: unknown, attempt: number, policy: S2SoftHarnessPolicy) => S2FailureDecision;
+  classifyResult: (result: S2ModelStepResult, rawToolCallCount: number, policy: S2SoftHarnessPolicy) => S2OutcomeDecision;
+} {
+  return {
+    classifyError(err: unknown, attempt: number, policy: S2SoftHarnessPolicy): S2FailureDecision {
+      const msgText = err instanceof Error ? err.message : String(err);
+      if (err instanceof BudgetExceededError || isFailClosedNonRetryableError(err)) {
+        return { action: "fatal", reason: msgText };
+      }
+      if (err instanceof ModelTurnFailedError) {
+        if (err.isSpendError || err.terminalAssistantMeta.stopReason === "aborted") {
+          return { action: "fatal", reason: msgText };
+        }
+      }
+      const meta = err instanceof ModelTurnFailedError ? err.terminalAssistantMeta : null;
+      const assistantMsg = toPiAiAssistantMessage({
+        provider: meta?.provider ?? params.provider,
+        modelId: meta?.modelId ?? params.modelId,
+        api: meta?.api,
+        stopReason: meta?.stopReason ?? "error",
+        errorMessage: meta?.errorMessage ?? msgText,
+        usage: meta?.usage,
+      });
+
+      // Priority 2: Context overflow -> L2 compaction & recovery
+      if (isContextOverflow(assistantMsg, params.contextWindow)) {
+        return { action: "overflow_compact", reason: msgText };
+      }
+
+      // Priority 5: Retryable transient provider/transport error -> single-step backoff retry
+      if (isRetryableAssistantError(assistantMsg)) {
+        const piDelay = retryDelayMs(
+          { baseDelayMs: policy.retry.baseDelayMs, maxAgentDelayMs: policy.retry.maxDelayMs },
+          attempt,
+        );
+        const retryAfterMs = err instanceof ModelTurnFailedError ? err.retryAfterMs : extractRetryAfterMs(err);
+        return {
+          action: "retry",
+          delayMs: clampRetryDelayMs(piDelay, retryAfterMs, policy.retry, params.randomFn),
+          reason: msgText,
+        };
+      }
+
+      return { action: "fatal", reason: msgText };
+    },
+
+    classifyResult(result: S2ModelStepResult, rawToolCallCount: number): S2OutcomeDecision {
+      // Priority 3: W1.4 priority (`stopReason === "length"` with partial tool calls) — NEVER hijack into L2 compaction!
+      if (result.stopReason === "length" && rawToolCallCount > 0) {
+        return { action: "w14_truncated_tool_calls" };
+      }
+      const u = result.usage;
+      const assistantMsg = toPiAiAssistantMessage({
+        provider: params.provider,
+        modelId: params.modelId,
+        stopReason: (result.stopReason as AssistantMessage["stopReason"]) || "stop",
+        usage: u
+          ? {
+              input: u.inputTokens,
+              output: u.outputTokens,
+              cacheRead: u.cacheReadTokens,
+              cacheWrite: u.cacheWriteTokens,
+              totalTokens: u.inputTokens + u.outputTokens + u.cacheReadTokens + u.cacheWriteTokens,
+            }
+          : undefined,
+      });
+      // Priority 2: Silent context overflow
+      if (isContextOverflow(assistantMsg, params.contextWindow)) {
+        return { action: "overflow_compact", reason: "silent_context_overflow" };
+      }
+      // Priority 4: Pure-text recoverable length truncation (`rawCalls.length === 0`)
+      if (rawToolCallCount === 0 && isRecoverableLength(assistantMsg, params.desiredMaxOutput)) {
+        return { action: "overflow_compact", reason: "recoverable_length_truncation" };
+      }
+      return { action: "ok" };
+    },
   };
 }

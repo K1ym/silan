@@ -259,9 +259,41 @@ export const S2ExecutionTraceSchema = z
     remainingFuel: z.number().int().nonnegative(),
     promptBundleHash: Sha256HexSchema.optional(),
     policyHash: Sha256HexSchema.optional(),
+    retriesExecuted: z.number().int().nonnegative().optional(),
+    overflowRecoveries: z.number().int().nonnegative().optional(),
+    l2CompactionsTriggered: z.number().int().nonnegative().optional(),
+    steeringDeliveredCount: z.number().int().nonnegative().optional(),
+    followUpsDeliveredCount: z.number().int().nonnegative().optional(),
   })
   .strict();
 export type S2ExecutionTrace = z.infer<typeof S2ExecutionTraceSchema>;
+
+export const S2_CONTROL_MESSAGE_MAX_BYTES = 32 * 1024;
+
+const S2ControlMessageTextSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(S2_CONTROL_MESSAGE_MAX_BYTES)
+  .refine(
+    (s) => Buffer.byteLength(s, "utf8") <= S2_CONTROL_MESSAGE_MAX_BYTES,
+    `Message exceeds maximum UTF-8 byte ceiling (${S2_CONTROL_MESSAGE_MAX_BYTES} bytes)`,
+  );
+
+export const S2SteerRequestBodySchema = z
+  .object({
+    message: S2ControlMessageTextSchema,
+    mode: z.enum(["all", "one-at-a-time"]).optional(),
+  })
+  .strict();
+export type S2SteerRequestBody = z.infer<typeof S2SteerRequestBodySchema>;
+
+export const S2FollowUpRequestBodySchema = z
+  .object({
+    message: S2ControlMessageTextSchema,
+  })
+  .strict();
+export type S2FollowUpRequestBody = z.infer<typeof S2FollowUpRequestBodySchema>;
 
 export const UpdateTrustCellEnvelopeInputSchema = z
   .object({

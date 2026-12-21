@@ -1,6 +1,11 @@
 import { renderSafePromptTemplate } from "../../../packages/cognition/src/index.ts";
-import type { ExecutorEvent } from "../../../packages/ports/src/executor/index.ts";
+import {
+  redactModelHistoryForWire,
+  redactOutboundWireText,
+  type ExecutorEvent,
+} from "../../../packages/ports/src/executor/index.ts";
 import type { ModelPort, ModelStreamHandle, ModelTurnRequest, ModelTurnResult } from "../../../packages/ports/src/model/index.ts";
+import type { OutputRedactor } from "../../../packages/secrets/src/index.ts";
 import { buildTurnRedactor, formatSseFrame } from "./runtime-tools.ts";
 
 export function buildLocalSpaceContextReply(params: {
@@ -119,6 +124,8 @@ export async function ensureNonEmptySingleTurnResult(params: {
   modelPort: ModelPort;
   baseReq: ModelTurnRequest;
   turnRedactor: ReturnType<typeof buildTurnRedactor>;
+  /** Full-Vault redactor for anonymous outbound wire scrubbing (`RT2-W2-B1` / `QA-R2-W2-B1`). */
+  outboundRedactor?: OutputRedactor;
   locale: "zh" | "en";
   noToolContinuationTemplate?: string;
   checkBasis: () => { ok: true } | { ok: false; status: number; payload: Record<string, unknown> };
@@ -142,7 +149,20 @@ export async function ensureNonEmptySingleTurnResult(params: {
         locale,
         params.noToolContinuationTemplate,
       );
-      const retryHandle = modelPort.streamTurn(retryReq);
+      const authRed = turnRedactor.executorRedactor;
+      const outRed = params.outboundRedactor;
+      const scrubbedRetryReq: ModelTurnRequest = {
+        ...retryReq,
+        staticSystemPrefix: redactOutboundWireText(retryReq.staticSystemPrefix, authRed, outRed),
+        ...(retryReq.dynamicContext !== undefined
+          ? { dynamicContext: redactOutboundWireText(retryReq.dynamicContext, authRed, outRed) }
+          : {}),
+        userText: redactOutboundWireText(retryReq.userText, authRed, outRed),
+        ...(retryReq.history !== undefined
+          ? { history: redactModelHistoryForWire(retryReq.history, authRed, outRed) }
+          : {}),
+      };
+      const retryHandle = modelPort.streamTurn(scrubbedRetryReq);
       if (params.emitTextDelta || params.emitThinkingDelta) {
         for await (const ev of retryHandle.events) {
           if (ev.type === "text_delta" || ev.type === "thinking_delta") {

@@ -178,12 +178,12 @@ export function buildTranscriptPiContext(params: {
       break;
     }
   }
-  const isToolContinuationOnly =
-    lastNonSystemRole === "toolResult" &&
+  const isHistoryContinuationOnly =
+    (lastNonSystemRole === "toolResult" || lastNonSystemRole === "user") &&
     userTextPayload.length === 0 &&
     (!images || images.length === 0);
 
-  if (!isToolContinuationOnly) {
+  if (!isHistoryContinuationOnly) {
     const userContent: string | Array<TextContent | ImageContent> =
       images && images.length > 0 ? [{ type: "text", text: userTextPayload }, ...images] : userTextPayload;
     messages.push({ role: "user", content: userContent, timestamp: nowMs });

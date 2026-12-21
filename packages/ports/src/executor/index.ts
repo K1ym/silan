@@ -10,6 +10,12 @@ export * from "./failover.ts";
 export * from "./model-adapter.ts";
 export * from "./pi-adapter.ts";
 export * from "./s2-adapter.ts";
+export {
+  createPiAiS2RecoveryClassifiers,
+  normalizeToolCallId,
+  redactModelHistoryForWire,
+  sanitizeExternalExecutorStepRequest,
+} from "./s2-adapter-helpers.ts";
 export * from "./types.ts";
 
 /**
