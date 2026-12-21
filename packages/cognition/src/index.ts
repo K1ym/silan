@@ -23,6 +23,7 @@ export * from "./runtime.ts";
 export * from "./s2-aci.ts";
 export * from "./s2-coedit-saga.ts";
 export * from "./s2-compaction.ts";
+export * from "./s2-file-patch.ts";
 export * from "./s2-folding.ts";
 export * from "./s2-kernel-helpers.ts";
 export * from "./s2-kernel.ts";

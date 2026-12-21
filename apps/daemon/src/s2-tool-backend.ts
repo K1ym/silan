@@ -8,14 +8,17 @@ import {
 } from "../../../packages/cognition/src/index.ts";
 import {
   S2SuspendedFiberStateSchema,
+  S2_HARD_KERNEL_CEILINGS,
   attenuateBotCapPreset,
   type S2SuspendedFiberState,
 } from "../../../packages/contracts/src/index.ts";
 import type { Right } from "../../../packages/kernel/src/index.ts";
 import { NoteNotFoundError } from "../../../packages/notes/src/index.ts";
+import { createStreamingChunkRedactor } from "../../../packages/ports/src/model/index.ts";
 import {
   computeHarnessClosureHash,
   runSandboxedScriptAsync,
+  type BwrapRoBindMount,
 } from "../../../packages/sandbox/src/index.ts";
 import {
   scrubSecretPatterns,
@@ -24,6 +27,7 @@ import {
 } from "../../../packages/secrets/src/index.ts";
 import { computeSpaceMandateFingerprint } from "./routes-trust-cells.ts";
 import { resolveMemoryReadAccess } from "./runtime-bot-turn.ts";
+import { searchMountedSpaceFiles, validateDocSearchArgs } from "./s2-doc-search.ts";
 import {
   S2_CONFIRM_PROGRAM_HASH,
   abortS2RunsForTarget,
@@ -49,19 +53,9 @@ export {
 export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBackend {
   const { deps, auth, space, bot, actorId, runId } = params;
   const isShared = space?.spaceKind === "shared";
-  const fallbackRedactor =
-    isShared && space
-      ? deps.getRedactorForSpace(space.id)
-      : auth.isHuman
-        ? deps.getRedactorForAuth(auth)
-        : space
-          ? deps.getRedactorForSpace(space.id)
-          : deps.getRedactorForAuth(auth);
-  const redactor = isShared
-    ? (params.redactor ?? fallbackRedactor)
-    : params.redactor && (params.redactor.size() > 0 || fallbackRedactor.size() === 0)
-      ? params.redactor
-      : fallbackRedactor;
+  const namedRedactor = space
+    ? deps.getRedactorForSpace(space.id)
+    : deps.getRedactorForAuth({ ...auth, spaceId: null });
   const firewall =
     params.leakFirewall ??
     (isShared && space
@@ -71,8 +65,31 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         : space
           ? deps.getLeakFirewallForSpace(space.id)
           : deps.getLeakFirewallForAuth(auth));
-  const redactText = (s: string) => scrubSecretPatterns(redactor.size() > 0 ? redactor.redactText(s) : s);
-  const sagaBackend = space ? createS2BatchSagaBackend({ ...params, space, redactor, leakFirewall: firewall }) : null;
+  const redactText = (s: string) => {
+    let out = namedRedactor.size() > 0 ? namedRedactor.redactText(s) : s;
+    if (params.redactor && params.redactor !== namedRedactor && params.redactor.size() > 0) {
+      out = params.redactor.redactText(out, { anonymous: true });
+    }
+    if (deps.redactor && deps.redactor !== namedRedactor && deps.redactor.size() > 0) {
+      out = deps.redactor.redactText(out, { anonymous: true });
+    }
+    return scrubSecretPatterns(out);
+  };
+  const makeStreamRedactor = () => {
+    const primary = createStreamingChunkRedactor(namedRedactor, {
+      outboundRedactor: deps.redactor !== namedRedactor ? deps.redactor : undefined,
+      scrubUnregisteredPatterns: true,
+    });
+    const extra =
+      params.redactor && params.redactor !== namedRedactor && params.redactor !== deps.redactor
+        ? createStreamingChunkRedactor(undefined, { outboundRedactor: params.redactor })
+        : null;
+    return {
+      push: (c: string) => { const p = primary.push(c); return extra ? (p ? extra.push(p) : "") : p; },
+      flush: () => { const p = primary.flush(); return extra ? `${p ? extra.push(p) : ""}${extra.flush()}` : p; },
+    };
+  };
+  const sagaBackend = space ? createS2BatchSagaBackend({ ...params, space, redactor: params.redactor, leakFirewall: firewall }) : null;
   const noteAuthor: "silan" | "persona" = bot || !auth.isHuman ? "persona" : "silan";
 
   return {
@@ -156,7 +173,8 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
       const target = path.isAbsolute(args.path!) ? args.path! : path.resolve(mounts[0]!, args.path!);
       try {
         const read = port.readFile(target);
-        const lines = read.text.split("\n");
+        const lines = read.text.length === 0 ? [] : read.text.split("\n");
+        if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
         const startIdx = Math.max(0, args.startLine - 1);
         const slice = lines.slice(startIdx, startIdx + args.maxLines);
         return {
@@ -189,35 +207,25 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
       }
     },
 
-    async docSearch(args) {
-      const qLower = args.query.toLowerCase();
-      const fileHits: Array<{ path: string; line: number; snippet: string }> = [];
+    async docSearch(args, ctx) {
+      validateDocSearchArgs(args);
+      let fileSearchRes: Awaited<ReturnType<typeof searchMountedSpaceFiles>> | null = null;
       if (args.sources.includes("files") && space && space.mountedFolders.length > 0) {
-        const port = createS2FolderPort(deps, space);
-        const mounts = port.getMountedFolders();
-        for (const root of mounts) {
-          const scanned = port.scanDirBounded(root, { maxEntries: 200 });
-          for (const entry of scanned.entries) {
-            if (fileHits.length >= args.limit) break;
-            if (entry.kind !== "file" || (entry.sizeBytes ?? 0) > 256 * 1024) continue;
-            try {
-              const r = port.readFile(entry.path);
-              const lines = r.text.split("\n");
-              const relPath = path.relative(root, entry.path) || entry.name;
-              for (let i = 0; i < lines.length && fileHits.length < args.limit; i++) {
-                if (lines[i]!.toLowerCase().includes(qLower)) {
-                  fileHits.push({
-                    path: relPath,
-                    line: i + 1,
-                    snippet: redactText(lines[i]!.slice(0, 240)),
-                  });
-                }
-              }
-            } catch {
-              continue;
-            }
-          }
-        }
+        deps.kernel.getActiveKekBuffer(space.compartmentId);
+        const timeoutMs =
+          ctx.policyTools?.docSearchTimeoutMs ??
+          deps.s2AssetRegistry?.getSnapshot().policy.tools.docSearchTimeoutMs ??
+          5_000;
+        fileSearchRes = await searchMountedSpaceFiles({
+          args,
+          mountedFolders: space.mountedFolders,
+          secretsDir: deps.kekManager.secretsDir,
+          kernelDir: deps.kernel.dir,
+          timeoutMs,
+          signal: ctx.signal,
+          redactText,
+          onProgress: (delta) => ctx.onProgress?.({ stream: "progress", delta }),
+        });
       }
 
       const noteHits =
@@ -241,12 +249,37 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
               }))
           : [];
 
-      return { query: args.query, files: fileHits, notes: noteHits, memory: memoryHits };
+      return {
+        query: redactText(args.query),
+        engine: fileSearchRes?.engine ?? "node",
+        truncated: fileSearchRes?.truncated ?? false,
+        ...(fileSearchRes?.timedOut ? { timedOut: true } : {}),
+        files: fileSearchRes?.hits ?? [],
+        notes: noteHits,
+        memory: memoryHits,
+      };
     },
 
     async sandboxCompute(args, ctx) {
       const tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "silan-s2-sbx-")));
       if (process.platform !== "win32") fs.chmodSync(tmpDir, 0o700);
+      const policyTools = ctx.policyTools ?? deps.s2AssetRegistry?.getSnapshot().policy.tools;
+      const mountReadOnly = args.mountWorkspaceReadOnly ?? policyTools?.sandboxMountReadOnlyDefault ?? true;
+      const timeoutMs = Math.min(
+        args.timeoutMs ?? policyTools?.sandboxDefaultTimeoutMs ?? 8_000,
+        S2_HARD_KERNEL_CEILINGS.absoluteMaxSandboxTimeoutMs,
+      );
+      let roBindMounts: BwrapRoBindMount[] | undefined;
+      if (mountReadOnly && space && space.mountedFolders.length > 0) {
+        deps.kernel.getActiveKekBuffer(space.compartmentId);
+        const mounts = createS2FolderPort(deps, space).getMountedFolders();
+        roBindMounts = mounts.map((hostPath, idx) => ({
+          hostPath,
+          sandboxPath: `/workspace/mounts/${idx}`,
+        }));
+      }
+      const outRedactor = makeStreamRedactor();
+      const errRedactor = makeStreamRedactor();
       try {
         const isPy = args.language === "python";
         const scriptFile = path.join(tmpDir, isPy ? "compute.py" : "compute.mjs");
@@ -254,22 +287,40 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         const argv = isPy
           ? ["python3", scriptFile]
           : [fs.realpathSync(process.execPath), scriptFile];
-        const sbx = await runSandboxedScriptAsync({
-          workspaceDir: tmpDir,
-          commandArgv: argv,
-          stdinText: args.stdin,
-          timeoutMs: args.timeoutMs,
-          signal: ctx.signal,
-          requireHardIsolation: true,
-          silanDataDir: deps.dataDir,
-        });
+        let sbx: Awaited<ReturnType<typeof runSandboxedScriptAsync>>;
+        try {
+          sbx = await runSandboxedScriptAsync({
+            workspaceDir: tmpDir,
+            commandArgv: argv,
+            stdinText: args.stdin,
+            timeoutMs,
+            signal: ctx.signal,
+            requireHardIsolation: true,
+            silanDataDir: deps.dataDir,
+            roBindMounts,
+            onStdoutChunk: (chunk) => {
+              const safe = outRedactor.push(chunk);
+              if (safe) ctx.onProgress?.({ stream: "stdout", delta: safe });
+            },
+            onStderrChunk: (chunk) => {
+              const safe = errRedactor.push(chunk);
+              if (safe) ctx.onProgress?.({ stream: "stderr", delta: safe });
+            },
+          });
+        } finally {
+          const remOut = outRedactor.flush();
+          if (remOut) ctx.onProgress?.({ stream: "stdout", delta: remOut });
+          const remErr = errRedactor.flush();
+          if (remErr) ctx.onProgress?.({ stream: "stderr", delta: remErr });
+        }
         return {
           isolationMode: sbx.isolationMode,
           verdict: sbx.verdict,
           exitCode: sbx.exitCode,
           stdout: redactText(sbx.stdout),
           stderr: redactText(sbx.stderr),
-          ...(sbx.rejectReason ? { rejectReason: sbx.rejectReason } : {}),
+          mountedDirs: roBindMounts?.map((m) => m.sandboxPath) ?? [],
+          ...(sbx.rejectReason ? { rejectReason: redactText(sbx.rejectReason) } : {}),
         };
       } finally {
         try {
@@ -336,7 +387,7 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         status: outcome.status,
         batchId: outcome.batchId,
         fiberId: outcome.fiberId,
-        summary: outcome.manifest.summary,
+        summary: redactText(outcome.manifest.summary),
         unifiedDiffs: outcome.unifiedDiffs,
         ...(outcome.error ? { error: outcome.error } : {}),
       };
