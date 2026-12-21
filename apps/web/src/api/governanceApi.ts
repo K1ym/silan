@@ -1,7 +1,7 @@
 /**
- * Silan v0.4 Governance & Security API Client (17 routes):
+ * Silan v0.4/v0.5 Governance & Security API Client (18 routes):
  * - Secrets pre-send scan & post-send accident scrub (2)
- * - Trust amortization capability cells (6)
+ * - Trust amortization capability cells & bounded envelope update (7)
  * - Mandates CRUD & authority flip (4)
  * - Deliberation flip (1)
  * - Workstream contract drift scan, list & ack (3)
@@ -32,6 +32,7 @@ import type {
   ScrubAccidentInput,
   ScrubAccidentResult,
 } from "../lib/v04Contracts.ts";
+import type { UpdateTrustCellEnvelopeInput } from "../lib/v05Contracts.ts";
 
 const enc = encodeURIComponent;
 
@@ -50,7 +51,7 @@ export function scrubSecretAccident(
   return requester.request<ScrubAccidentResult>("POST", "/api/secrets/scrub-accident", body);
 }
 
-// --- Trust Amortization Capability Cells (6) ---
+// --- Trust Amortization Capability Cells & Envelope Update (7) ---
 export function listSpaceTrustCells(
   spaceId: string,
   requester: JsonRequester = silanClient,
@@ -109,6 +110,18 @@ export function resetTrustCell(
     "POST",
     `/api/trust-cells/${enc(cellId)}/reset`,
     {},
+  );
+}
+
+export function updateTrustCellEnvelope(
+  cellId: string,
+  body: UpdateTrustCellEnvelopeInput,
+  requester: JsonRequester = silanClient,
+): Promise<{ cell: CapabilityCell; widened: boolean }> {
+  return requester.request<{ cell: CapabilityCell; widened: boolean }>(
+    "PATCH",
+    `/api/trust-cells/${enc(cellId)}/envelope`,
+    body,
   );
 }
 

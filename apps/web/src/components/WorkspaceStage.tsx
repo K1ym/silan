@@ -7,6 +7,7 @@ import { BotStudioWorkspace } from "@/features/bots/BotStudioWorkspace";
 import { KnowledgeWorkspace, type KnowledgeJump } from "@/features/knowledge/KnowledgeWorkspace";
 import { NowWorkspace } from "@/features/now/NowWorkspace";
 import { PlaybooksWorkspace } from "@/features/playbooks/PlaybooksWorkspace";
+import type { SharedSpaceForgetReceiptPayload } from "@/features/shared/SharedSpaceForgetModal";
 import type { FolderWorkbenchTab } from "@/features/space/SpaceHomeView";
 import { SpaceWorkspace } from "@/features/space/SpaceWorkspace";
 import type { useSilanStore } from "@/hooks/useSilanStore";
@@ -89,6 +90,7 @@ export function WorkspaceStage({
   onRecordRuling,
   onRecordMemory,
   onOpenSettings,
+  onForgetReceipt,
   onNotify,
 }: {
   store: ReturnType<typeof useSilanStore>;
@@ -150,6 +152,7 @@ export function WorkspaceStage({
   onRecordRuling: (chosen: string, flipCondition: string, meta?: TurnSaveMeta) => Promise<boolean>;
   onRecordMemory: (quote: string, meta?: TurnSaveMeta) => Promise<boolean>;
   onOpenSettings: () => void;
+  onForgetReceipt?: (payload: SharedSpaceForgetReceiptPayload) => void;
   onNotify: (msg: string) => void;
 }) {
   const handleSubmitPrompt = useCallback(
@@ -247,6 +250,7 @@ export function WorkspaceStage({
         activeSpaceId={effectiveSpaceId}
         notesBySpace={store.notesBySpace}
         onSelectSpace={onOpenSpaceStudio}
+        onEnsureSpaceLoaded={store.ensureSpaceLoaded}
         onNotify={onNotify}
       />
     );
@@ -289,6 +293,7 @@ export function WorkspaceStage({
         onClearDraftRestore={onClearDraftRestore}
         onSelectPersona={onSelectPersona}
         onSelectSpace={onSelectSpaceFromChin}
+        onOpenSpaceStudio={onOpenSpaceStudio}
         onReturnToSpaceHome={onReturnToSpaceHome}
         onSelectThread={onSelectSessionThread}
         onSetWorkbenchOpen={onSetWorkbenchOpen}
@@ -304,6 +309,7 @@ export function WorkspaceStage({
         onRecordRuling={onRecordRuling}
         onRecordMemory={onRecordMemory}
         onOpenSettings={onOpenSettings}
+        onForgetReceipt={onForgetReceipt}
         onNotify={onNotify}
       />
     );

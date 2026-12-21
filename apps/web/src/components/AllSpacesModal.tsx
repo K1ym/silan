@@ -6,8 +6,10 @@ import {
   FolderPlus,
   MagnifyingGlass,
   PushPin,
+  UsersThree,
   X,
 } from "@/ui/icons";
+import { SharedSpaceCreateJoinModal } from "@/features/shared/SharedSpaceCreateJoinModal";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
 import { Input } from "@/ui/Input";
@@ -54,6 +56,7 @@ function AllSpacesModalDialog({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"active" | "archived">("active");
   const [creating, setCreating] = useState(false);
+  const [sharedModalOpen, setSharedModalOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newFolder, setNewFolder] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -65,6 +68,7 @@ function AllSpacesModalDialog({
     if (!open) return;
     setQuery("");
     setCreating(false);
+    setSharedModalOpen(false);
     setNewName("");
     setNewFolder("");
     const raf = window.requestAnimationFrame(() => inputRef.current?.focus());
@@ -107,6 +111,7 @@ function AllSpacesModalDialog({
   };
 
   return (
+    <>
     <OverlayModal
       open={open}
       label="全部空间与归档目录"
@@ -123,6 +128,10 @@ function AllSpacesModalDialog({
           </p>
         </div>
         <div className="flex items-center gap-1.5">
+          <Button variant="quiet" size="sm" onClick={() => setSharedModalOpen(true)}>
+            <UsersThree size={14} />
+            <span>共享空间</span>
+          </Button>
           <Button variant="secondary" size="sm" onClick={() => setCreating((v) => !v)}>
             <FolderPlus size={14} />
             <span>{creating ? "收起" : "新建空间"}</span>
@@ -231,13 +240,20 @@ function AllSpacesModalDialog({
                     <span
                       className={cn(
                         "flex size-8 shrink-0 items-center justify-center rounded-row text-ui font-medium",
-                        activeSpaceId === sp.id ? "bg-ink text-surface" : "bg-inset text-ink-2 shadow-hairline",
+                        sp.spaceKind === "shared"
+                          ? activeSpaceId === sp.id ? "bg-accent text-surface" : "bg-accent-tint text-accent-ink"
+                          : activeSpaceId === sp.id ? "bg-ink text-surface" : "bg-inset text-ink-2 shadow-hairline",
                       )}
                     >
-                      {sp.isCode ? <Code size={14} /> : sp.monogram}
+                      {sp.spaceKind === "shared" ? <UsersThree size={14} /> : sp.isCode ? <Code size={14} /> : sp.monogram}
                     </span>
                     <div className="min-w-0">
-                      <div className="truncate text-ui font-medium text-ink">{sp.name}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-ui font-medium text-ink">{sp.name}</span>
+                        {sp.spaceKind === "shared" && (
+                          <span className="shrink-0 rounded-badge bg-accent-tint px-1.5 py-0.5 text-micro font-medium text-accent-ink">共享</span>
+                        )}
+                      </div>
                       <div className="mt-0.5 truncate font-mono text-meta text-ink-3">
                         {sp.mountedFolders[0] ?? sp.description ?? sp.id}
                       </div>
@@ -279,5 +295,17 @@ function AllSpacesModalDialog({
         )}
       </div>
     </OverlayModal>
+    <SharedSpaceCreateJoinModal
+      open={sharedModalOpen}
+      initialTab="create"
+      spaces={spaces}
+      onSelectSpace={(id) => {
+        onSelectSpace(id);
+        onClose();
+      }}
+      onNotify={onNotify}
+      onClose={() => setSharedModalOpen(false)}
+    />
+    </>
   );
 }

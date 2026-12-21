@@ -156,6 +156,10 @@ export async function runAddDeliberation(
   }
 }
 
+export function deriveAsciiSpaceSlug(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "space";
+}
+
 export async function runCreateSpace(
   client: SilanDaemonClient,
   input: { name: string; description?: string; mountedFolder?: string },
@@ -166,7 +170,7 @@ export async function runCreateSpace(
   if (redactAllSecrets(`${name}\n${input.description ?? ""}\n${input.mountedFolder ?? ""}`).redactedCount > 0) {
     return { ok: false, message: "检测到疑似明文凭据，已阻止创建空间" };
   }
-  const slug = slugifyIdentifier(name, "space");
+  const slug = deriveAsciiSpaceSlug(name);
   try {
     const res = await client.createSpace({
       id: `${slug}-${Date.now().toString(36).slice(-4)}`,

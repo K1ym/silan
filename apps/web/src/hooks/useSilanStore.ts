@@ -60,6 +60,7 @@ import {
   type AuthSessionInfo,
   type BotRecord,
   type DaemonSyncState,
+  type ExecutorFailoverEvent,
   type MemoryConflict,
   type SpaceDeliberation,
   type SpaceItem,
@@ -89,6 +90,7 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
   const [spaceBotsBySpace, setSpaceBotsBySpace] = useState<Record<string, DaemonSpaceBot[]>>({});
   const [workstreamsBySpace, setWorkstreamsBySpace] = useState<Record<string, DaemonWorkstream[]>>({});
   const [autoRuleReceipt, setAutoRuleReceipt] = useState<AutoRuleReceiptEvent | null>(null);
+  const [executorFailover, setExecutorFailover] = useState<ExecutorFailoverEvent | null>(null);
   const [botEpochTick, setBotEpochTick] = useState(0);
 
   const botPolicyLatestRef = useRef<Record<string, BotDisclosurePolicy>>({});
@@ -300,6 +302,7 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     setSpaceBotsBySpace({});
     setWorkstreamsBySpace({});
     setAutoRuleReceipt(null);
+    setExecutorFailover(null);
   }, [queryClient]);
 
   useEffect(() => {
@@ -319,6 +322,17 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
         if (disposed) return;
         const receipt = extractAutoRuleReceipt(ev);
         if (receipt) setAutoRuleReceipt(receipt);
+        if (ev.type === "executor.failover") {
+          const p = ev.payload ?? {};
+          setExecutorFailover({
+            id: `${ev.cursor}-${ev.timestampMs}`,
+            spaceId: ev.spaceId ?? null,
+            fromHarness: typeof p.fromHarness === "string" ? p.fromHarness : (typeof p.from === "string" ? p.from : "codex"),
+            toHarness: typeof p.toHarness === "string" ? p.toHarness : (typeof p.to === "string" ? p.to : "claude"),
+            reason: typeof p.reason === "string" && p.reason ? p.reason : "额度或限流触发自动接续",
+            tsMs: ev.timestampMs || Date.now(),
+          });
+        }
         const invPlan = applyDaemonEventToQueryClient(queryClient, ev, { onFullReset: () => silanClient.resetCursor() });
         const spaceIdsToRefetch: string[] = [];
         if (invPlan.fullReset) {
@@ -506,6 +520,7 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
   }, []);
 
   const dismissAutoRuleReceipt = useCallback(() => setAutoRuleReceipt(null), []);
+  const dismissExecutorFailover = useCallback(() => setExecutorFailover(null), []);
   const bumpBotEpochTick = useCallback(() => setBotEpochTick((n) => n + 1), []);
   const setDaemonOffline = useCallback(() => setDaemonStatus("offline"), []);
 
@@ -532,6 +547,7 @@ export function useSilanStore(opts?: UseSilanStoreOptions) {
     persistedThreads, activeCommitmentsCount, pendingNowCount,
     vaultKeys, pairedDevices, privacyAudit, spendSummary, providerOverview, modelSettings, sectionErrors,
     autoRuleReceipt, dismissAutoRuleReceipt,
+    executorFailover, dismissExecutorFailover,
     togglePinSpace, isPersonaAllowedInSpace,
     ...actions,
   };

@@ -1,0 +1,3575 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Silan v0.5 · 3–5 人共享空间与隐私边界交互原型</title>
+  <style>
+    @font-face {
+      font-family: "Outfit";
+      src: local("Outfit"), local("Outfit Regular");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Outfit";
+      src: local("Outfit Medium"), local("Outfit");
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "IBM Plex Mono";
+      src: local("IBM Plex Mono"), local("IBM Plex Mono Regular");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      --font-display: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+      --page: #ffffff;
+      --canvas: #fbfbfb;
+      --surface: #ffffff;
+      --inset: #f4f4f6;
+      --hover: rgba(17, 17, 19, 0.042);
+      --hover-2: rgba(17, 17, 19, 0.078);
+
+      /* Accessible achromatic neutral ink ramp (>= 5.5:1 on white, canvas & inset) */
+      --ink: #111113;
+      --ink-2: #3d3d44;
+      --ink-3: #52525b;
+      --ink-4: #5a5a64;
+
+      --line: #e8e8ee;
+      --line-strong: #d4d4dc;
+      --line-subtle: #f1f1f5;
+
+      /* Single signature brand color: Forget-Me-Not Cobalt */
+      --accent: #2f5fa8;
+      --accent-ink: #254c88;
+      --accent-tint: rgba(47, 95, 168, 0.09);
+      --accent-line: rgba(47, 95, 168, 0.36);
+
+      /* Restrained mineral semantic hues (high contrast >= 5.5:1) */
+      --ochre: #c8963e;
+      --ochre-ink: #745002;
+      --ochre-tint: rgba(200, 150, 62, 0.10);
+      --ochre-line: rgba(200, 150, 62, 0.38);
+
+      --moss: #346638;
+      --moss-ink: #2c5e31;
+      --moss-tint: rgba(52, 102, 56, 0.09);
+      --moss-line: rgba(52, 102, 56, 0.30);
+
+      --brick: #ab4235;
+      --brick-ink: #9c3428;
+      --brick-tint: rgba(171, 66, 53, 0.08);
+      --brick-line: rgba(171, 66, 53, 0.32);
+
+      --scrim: rgba(14, 14, 15, 0.26);
+      --shadow-popover: 0 0 0 1px var(--line-strong), 0 14px 34px -8px rgba(17, 17, 19, 0.14);
+      --shadow-dialog: 0 24px 64px -12px rgba(17, 17, 19, 0.22), 0 4px 16px rgba(17, 17, 19, 0.06);
+
+      --r-tag: 4px;
+      --r-control: 6px;
+      --r-row: 8px;
+      --r-card: 12px;
+      --r-dialog: 16px;
+
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --dur-fast: 135ms;
+      --dur-base: 200ms;
+    }
+
+    html.dark,
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --page: #0e0e0f;
+      --canvas: #121214;
+      --surface: #18181b;
+      --inset: #1f1f24;
+      --hover: rgba(255, 255, 255, 0.052);
+      --hover-2: rgba(255, 255, 255, 0.092);
+
+      --ink: #f4f4f5;
+      --ink-2: #c8c8d2;
+      --ink-3: #a8a8b4;
+      --ink-4: #9c9ca8;
+
+      --line: rgba(255, 255, 255, 0.09);
+      --line-strong: rgba(255, 255, 255, 0.16);
+      --line-subtle: rgba(255, 255, 255, 0.06);
+
+      --accent: #76b4fa;
+      --accent-ink: #9cc6fb;
+      --accent-tint: rgba(118, 180, 250, 0.14);
+      --accent-line: rgba(118, 180, 250, 0.42);
+
+      --ochre: #e2b66d;
+      --ochre-ink: #e8c27d;
+      --ochre-tint: rgba(226, 182, 109, 0.12);
+      --ochre-line: rgba(226, 182, 109, 0.38);
+
+      --moss: #72b676;
+      --moss-ink: #86ca8a;
+      --moss-tint: rgba(114, 182, 118, 0.12);
+      --moss-line: rgba(114, 182, 118, 0.34);
+
+      --brick: #e8897e;
+      --brick-ink: #f09c92;
+      --brick-tint: rgba(232, 137, 126, 0.12);
+      --brick-line: rgba(232, 137, 126, 0.36);
+
+      --scrim: rgba(0, 0, 0, 0.58);
+      --shadow-popover: 0 0 0 1px var(--line-strong), 0 16px 40px rgba(0, 0, 0, 0.58);
+      --shadow-dialog: 0 28px 72px -12px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow-x: hidden;
+      background: var(--page);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.56;
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+    }
+
+    button, input, textarea, select { font-family: inherit; color: inherit; }
+    button { border: 0; background: none; padding: 0; cursor: pointer; }
+    button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid var(--accent-line);
+      outline-offset: 2px;
+    }
+    .mono, code { font-family: var(--font-mono); font-weight: 400 !important; }
+
+    /* ── Prototype Inspect Bar (outside product chrome) ── */
+    .proto-bar {
+      height: 36px;
+      background: var(--page);
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 12px;
+      flex-shrink: 0;
+      z-index: 45;
+      min-width: 0;
+    }
+    .proto-left, .proto-right {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .proto-left::-webkit-scrollbar, .proto-right::-webkit-scrollbar { display: none; }
+    .proto-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-4);
+      white-space: nowrap;
+      margin-right: 4px;
+      flex-shrink: 0;
+    }
+    .proto-sep {
+      width: 1px;
+      height: 12px;
+      background: var(--line);
+      margin: 0 3px;
+      flex-shrink: 0;
+    }
+    .proto-seg {
+      display: inline-flex;
+      align-items: center;
+      background: var(--inset);
+      border-radius: 6px;
+      padding: 2px;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+    .proto-btn {
+      height: 23px;
+      padding: 0 8px;
+      border-radius: 5px;
+      font-size: 11.5px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .proto-btn:hover { color: var(--ink); background: var(--hover); }
+    .proto-btn.active { background: var(--surface); color: var(--ink); font-weight: 500; box-shadow: 0 1px 2px rgba(17, 17, 19, 0.08); }
+    .proto-right .proto-btn.active { background: var(--inset); box-shadow: none; }
+
+    /* ── Full-Height Flex Stage (100% height, zero viewport-height units) ── */
+    .stage-root {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+    }
+    .viewport-host {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      justify-content: center;
+      align-items: stretch;
+      background: var(--page);
+      overflow: hidden;
+    }
+    .viewport-host.frame-mobile {
+      background: var(--inset);
+      padding: 12px 0;
+    }
+    .app-shell {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      background: var(--page);
+      position: relative;
+      overflow: hidden;
+    }
+    .viewport-host.frame-mobile .app-shell {
+      width: 390px;
+      max-width: 100%;
+      border-radius: 22px;
+      border: 1px solid var(--line-strong);
+      box-shadow: 0 20px 50px -16px rgba(17, 17, 19, 0.16);
+    }
+
+    /* ── Left Sidebar ── */
+    .sidebar {
+      width: 236px;
+      flex-shrink: 0;
+      background: var(--canvas);
+      border-right: 1px solid var(--line-subtle);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      z-index: 32;
+    }
+    .sidebar-head {
+      height: 46px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .brand-lockup {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand-wordmark {
+      font-family: var(--font-display);
+      font-size: 15.5px;
+      font-weight: 400;
+      color: var(--ink);
+    }
+    .sidebar-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 8px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .nav-group { display: flex; flex-direction: column; gap: 2px; }
+    .nav-section-head {
+      padding: 0 10px 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .nav-section-title {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-4);
+    }
+    .nav-mini-add {
+      height: 20px;
+      padding: 0 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .nav-mini-add:hover { background: var(--hover); color: var(--ink); }
+
+    .nav-item {
+      height: 32px;
+      padding: 0 10px;
+      border-radius: var(--r-row);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--ink-2);
+      text-align: left;
+      width: 100%;
+      min-width: 0;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .nav-item:hover { background: var(--hover); color: var(--ink); }
+    .nav-item.active { background: var(--hover-2); color: var(--ink); font-weight: 500; }
+    .nav-item svg { color: var(--ink-3); flex-shrink: 0; }
+    .nav-item.active svg { color: var(--accent-ink); }
+    .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .space-mark {
+      width: 18px;
+      height: 18px;
+      border-radius: 5px;
+      background: var(--inset);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--ink-3);
+      flex-shrink: 0;
+    }
+    .nav-item.active .space-mark { background: var(--ink); color: var(--page); }
+    .space-mark.shared-mark {
+      background: var(--accent-tint);
+      color: var(--accent-ink);
+    }
+    .nav-item.active .space-mark.shared-mark {
+      background: var(--accent);
+      color: #ffffff;
+    }
+    html[data-theme="dark"] .nav-item.active .space-mark.shared-mark {
+      color: #0e0e0f;
+    }
+    .space-count {
+      font-size: 11.5px;
+      color: var(--ink-4);
+      flex-shrink: 0;
+    }
+    .nav-item.active .space-count { color: var(--ink-3); }
+
+    .sidebar-foot {
+      border-top: 1px solid var(--line-subtle);
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+
+    /* ── Main Stage & Topbar ── */
+    .main-stage {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      background: var(--page);
+      overflow: hidden;
+    }
+    .topbar {
+      height: 48px;
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+      border-bottom: 1px solid var(--line-subtle);
+      background: var(--page);
+      z-index: 30;
+    }
+    .topbar-left, .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .topbar-left { flex: 1; }
+    .topbar-right { flex-shrink: 0; }
+
+    .space-heading {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .space-title {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--ink);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .space-kind-tag {
+      height: 20px;
+      padding: 0 7px;
+      border-radius: 4px;
+      background: var(--accent-tint);
+      color: var(--accent-ink);
+      font-size: 11px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .icon-btn {
+      height: 28px;
+      min-width: 28px;
+      padding: 0 8px;
+      border-radius: var(--r-control);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      font-size: 12.5px;
+      color: var(--ink-3);
+      white-space: nowrap;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .icon-btn:hover { background: var(--hover); color: var(--ink); }
+    .icon-btn.active { background: var(--accent-tint); color: var(--accent-ink); }
+    .mobile-menu-btn { display: none; }
+
+    /* Privacy Boundary Seal & Popover */
+    .seal-anchor { position: relative; }
+    .privacy-seal-btn {
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 999px;
+      border: 1px solid var(--moss-line);
+      background: var(--moss-tint);
+      color: var(--moss-ink);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+      transition: background var(--dur-fast), border-color var(--dur-fast);
+    }
+    .privacy-seal-btn:hover { border-color: var(--moss); }
+    .seal-text-short { display: none; }
+    .seal-popover {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 8px);
+      width: 316px;
+      background: var(--surface);
+      border-radius: var(--r-card);
+      box-shadow: var(--shadow-popover);
+      padding: 14px 16px;
+      z-index: 42;
+      display: none;
+      text-align: left;
+    }
+    .viewport-host.frame-mobile .seal-popover,
+    .app-shell.is-mobile .seal-popover { width: 268px; right: -42px; }
+    .seal-popover.open { display: block; animation: fadeUp 120ms var(--ease-out); }
+    .seal-pop-head {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+      margin-bottom: 8px;
+    }
+    .seal-pop-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      line-height: 1.5;
+    }
+    .seal-pop-list li {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+    }
+    .seal-pop-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--moss);
+      margin-top: 7px;
+      flex-shrink: 0;
+    }
+    .seal-pop-meta {
+      margin-top: 10px;
+      padding-top: 9px;
+      border-top: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--ink-3);
+    }
+
+    /* Restrained 3-5 Member Avatar Stack */
+    .avatar-stack-btn {
+      height: 30px;
+      padding: 0 8px 0 4px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background var(--dur-fast), border-color var(--dur-fast);
+    }
+    .avatar-stack-btn:hover, .avatar-stack-btn.active {
+      background: var(--hover);
+      border-color: var(--line-strong);
+    }
+    .avatar-stack {
+      display: inline-flex;
+      align-items: center;
+    }
+    .avatar-circle {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 1.5px solid var(--page);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10.5px;
+      font-weight: 500;
+      margin-left: -6px;
+      flex-shrink: 0;
+      position: relative;
+    }
+    .avatar-circle:first-child { margin-left: 0; }
+    .av-glaze-cobalt { background: var(--accent-tint); color: var(--accent-ink); }
+    .av-glaze-stone { background: var(--inset); color: var(--ink-2); }
+    .av-glaze-moss { background: var(--moss-tint); color: var(--moss-ink); }
+    .av-glaze-ochre { background: var(--ochre-tint); color: var(--ochre-ink); }
+    .avatar-count {
+      font-size: 12px;
+      color: var(--ink-3);
+      white-space: nowrap;
+    }
+
+    /* ── Workspace Body ── */
+    .workspace-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      position: relative;
+      overflow: hidden;
+    }
+    .main-column {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* Quiet Sub-Toolbar inside Shared Space */
+    .subbar {
+      padding: 10px 24px;
+      border-bottom: 1px solid var(--line-subtle);
+      background: var(--page);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+    .subbar-tabs {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .sub-tab {
+      height: 27px;
+      padding: 0 10px;
+      border-radius: var(--r-control);
+      font-size: 12.5px;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+    .sub-tab:hover { background: var(--hover); color: var(--ink); }
+    .sub-tab.active { background: var(--inset); color: var(--ink); font-weight: 500; }
+    .subbar-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* Buttons */
+    .btn {
+      height: 29px;
+      padding: 0 11px;
+      border-radius: var(--r-control);
+      font-size: 12.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast), opacity var(--dur-fast);
+    }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+    }
+    html[data-theme="dark"] .btn-primary { color: #0e0e0f; }
+    .btn-primary:hover:not(:disabled) { opacity: 0.92; }
+    .btn-ink {
+      background: var(--ink);
+      color: var(--page);
+    }
+    .btn-ink:hover:not(:disabled) { opacity: 0.9; }
+    .btn-outline {
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      color: var(--ink);
+    }
+    .btn-outline:hover:not(:disabled) { background: var(--hover); }
+    .btn-ghost {
+      color: var(--ink-3);
+    }
+    .btn-ghost:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+    .btn-danger-outline {
+      background: var(--surface);
+      border: 1px solid var(--brick-line);
+      color: var(--brick-ink);
+    }
+    .btn-danger-outline:hover:not(:disabled) { background: var(--brick-tint); }
+    .btn-danger {
+      background: var(--brick);
+      color: #ffffff;
+    }
+    html[data-theme="dark"] .btn-danger { color: #140a09; }
+    .btn-sm { height: 26px; padding: 0 9px; font-size: 12px; }
+
+    /* Scrollable Editorial Canvas */
+    .canvas-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+    }
+    .canvas-inner {
+      width: 100%;
+      max-width: 740px;
+      margin: 0 auto;
+      padding: 24px 24px 44px;
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+
+    /* Personal Solo Calm Canvas */
+    .solo-hero {
+      padding: 18px 0 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .solo-kicker {
+      font-size: 12px;
+      color: var(--ink-4);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .editorial-h1 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 22px;
+      font-weight: 500;
+      color: var(--ink);
+      letter-spacing: -0.01em;
+    }
+    .editorial-lead {
+      margin: 0;
+      font-size: 14.5px;
+      line-height: 1.68;
+      color: var(--ink-2);
+    }
+    .calm-sheet {
+      border: 1px solid var(--line);
+      border-radius: var(--r-card);
+      background: var(--surface);
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .sheet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--line-subtle);
+    }
+    .sheet-title-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .sheet-title {
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+    .sheet-meta {
+      font-size: 12px;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .rev-pill {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--inset);
+      color: var(--ink-2);
+    }
+
+    /* Dynamic Note Paragraphs */
+    .note-paragraphs {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .note-para {
+      padding: 10px 12px;
+      border-radius: var(--r-row);
+      border: 1px solid transparent;
+      transition: background var(--dur-fast), border-color var(--dur-fast);
+    }
+    .note-para:hover {
+      background: var(--canvas);
+      border-color: var(--line-subtle);
+    }
+    .note-para-body {
+      margin: 0;
+      font-size: 15px;
+      line-height: 26px;
+      color: var(--ink);
+    }
+    .note-para-foot {
+      margin-top: 6px;
+      font-size: 11.5px;
+      color: var(--ink-4);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* ── Gentle 2-Column 409 Conflict Draft Card ── */
+    .conflict-card {
+      border: 1px solid var(--ochre-line);
+      border-radius: var(--r-card);
+      background: var(--surface);
+      overflow: hidden;
+      animation: fadeUp 160ms var(--ease-out);
+    }
+    .conflict-head {
+      padding: 12px 16px;
+      background: var(--ochre-tint);
+      border-bottom: 1px solid var(--ochre-line);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .conflict-title-block {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .conflict-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ochre-ink);
+    }
+    .conflict-sub {
+      font-size: 12.5px;
+      color: var(--ink-2);
+    }
+    .conflict-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      border-bottom: 1px solid var(--line-subtle);
+    }
+    .conflict-col {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+    .conflict-col + .conflict-col {
+      border-left: 1px solid var(--line-subtle);
+      background: var(--canvas);
+    }
+    .conflict-col-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-2);
+    }
+    .conflict-author {
+      font-size: 11.5px;
+      font-weight: 400;
+      color: var(--ink-4);
+    }
+    .conflict-prose {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: var(--ink);
+    }
+    .conflict-foot {
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      background: var(--surface);
+    }
+    .conflict-hint {
+      font-size: 12px;
+      color: var(--ink-3);
+    }
+    .conflict-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* ── Shared Timeline & Excerpt Feed ── */
+    .section-head-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .section-h2 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .feed-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .feed-item {
+      border: 1px solid var(--line);
+      border-radius: var(--r-card);
+      background: var(--surface);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .feed-item.is-excerpt {
+      border-left: 2.5px solid var(--accent);
+    }
+    .feed-item.is-system {
+      background: var(--canvas);
+      border-color: var(--line-subtle);
+      padding: 10px 14px;
+    }
+    .feed-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .feed-author {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+    .tag-pill {
+      height: 20px;
+      padding: 0 7px;
+      border-radius: var(--r-tag);
+      font-size: 11px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+    .tag-cobalt { background: var(--accent-tint); color: var(--accent-ink); }
+    .tag-moss { background: var(--moss-tint); color: var(--moss-ink); }
+    .tag-ochre { background: var(--ochre-tint); color: var(--ochre-ink); }
+    .tag-brick { background: var(--brick-tint); color: var(--brick-ink); }
+    .tag-neutral { background: var(--inset); color: var(--ink-2); }
+    .feed-title {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+    .feed-body {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: var(--ink-2);
+    }
+    .feed-meta {
+      font-size: 11.5px;
+      color: var(--ink-4);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* ── Right Member Roster Drawer (Closed by Default) ── */
+    .drawer-scrim {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: var(--scrim);
+      z-index: 24;
+    }
+    .member-drawer {
+      width: 368px;
+      flex-shrink: 0;
+      background: var(--canvas);
+      border-left: 1px solid var(--line-subtle);
+      display: none;
+      flex-direction: column;
+      min-height: 0;
+      z-index: 28;
+    }
+    .member-drawer.open { display: flex; }
+    .drawer-head {
+      height: 48px;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .drawer-title { font-size: 13.5px; font-weight: 500; color: var(--ink); }
+    .drawer-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 14px 16px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .drawer-summary {
+      padding: 12px;
+      border-radius: var(--r-row);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .drawer-kv {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .drawer-k { font-size: 11.5px; color: var(--ink-4); }
+    .drawer-v { font-size: 13px; font-weight: 500; color: var(--ink); }
+
+    .member-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .member-card {
+      padding: 11px 12px;
+      border-radius: var(--r-row);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .member-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .member-id {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+    .member-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .member-name-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .member-name {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+    .member-sync {
+      font-size: 11.5px;
+      color: var(--ink-3);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .status-dot.online { background: var(--moss); }
+    .status-dot.offline { background: var(--ochre); }
+    .status-dot.evicted { background: var(--ink-4); }
+
+    .evict-confirm-box {
+      padding: 10px 11px;
+      border-radius: 7px;
+      background: var(--brick-tint);
+      border: 1px solid var(--brick-line);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--ink-2);
+      line-height: 1.5;
+    }
+    .evict-confirm-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+    .disclosure-banner {
+      padding: 11px 12px;
+      border-radius: var(--r-row);
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      font-size: 12px;
+      line-height: 1.55;
+      color: var(--ink-2);
+    }
+
+    /* Offline Host Failover Escape Hatch */
+    .failover-box {
+      padding: 12px;
+      border-radius: var(--r-row);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .failover-box.alert {
+      border-color: var(--ochre-line);
+      background: var(--ochre-tint);
+    }
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .switch-label {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+    .switch-sub {
+      font-size: 11.5px;
+      color: var(--ink-3);
+    }
+    .toggle-pill {
+      width: 36px;
+      height: 20px;
+      border-radius: 999px;
+      background: var(--line-strong);
+      position: relative;
+      flex-shrink: 0;
+      transition: background var(--dur-fast);
+    }
+    .toggle-pill[aria-checked="true"] { background: var(--accent); }
+    .toggle-knob {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #ffffff;
+      transition: transform var(--dur-fast) var(--ease-out);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+    }
+    .toggle-pill[aria-checked="true"] .toggle-knob { transform: translateX(16px); }
+
+    .drawer-foot {
+      padding: 12px 16px;
+      border-top: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* ── Modals (Zero vh Units) ── */
+    .modal-backdrop {
+      position: absolute;
+      inset: 0;
+      background: var(--scrim);
+      z-index: 60;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      width: min(560px, 100%);
+      max-height: calc(100% - 16px);
+      background: var(--surface);
+      border-radius: var(--r-dialog);
+      box-shadow: var(--shadow-dialog);
+      border: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      animation: fadeUp 150ms var(--ease-out);
+    }
+    .modal-head {
+      padding: 15px 18px;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .modal-title {
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--ink);
+      margin: 0;
+    }
+    .modal-tabs {
+      padding: 8px 18px 0;
+      border-bottom: 1px solid var(--line-subtle);
+      display: flex;
+      gap: 6px;
+      flex-shrink: 0;
+      overflow-x: auto;
+    }
+    .modal-tab {
+      padding: 6px 2px 9px;
+      margin-right: 12px;
+      font-size: 13px;
+      color: var(--ink-3);
+      border-bottom: 2px solid transparent;
+      white-space: nowrap;
+      transition: color var(--dur-fast), border-color var(--dur-fast);
+    }
+    .modal-tab:hover { color: var(--ink); }
+    .modal-tab.active { color: var(--accent-ink); border-bottom-color: var(--accent); font-weight: 500; }
+    .modal-body {
+      padding: 16px 18px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-height: 0;
+    }
+    .modal-foot {
+      padding: 12px 18px;
+      border-top: 1px solid var(--line-subtle);
+      background: var(--canvas);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+
+    /* Forms */
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field-label { font-size: 12.5px; font-weight: 500; color: var(--ink-2); }
+    .field-hint { font-size: 11.5px; color: var(--ink-4); }
+    .input, .textarea, .select {
+      width: 100%;
+      border: 1px solid var(--line-strong);
+      border-radius: var(--r-control);
+      background: var(--page);
+      color: var(--ink);
+      padding: 8px 10px;
+      font-size: 13.5px;
+      line-height: 1.5;
+    }
+    .textarea { resize: vertical; min-height: 86px; }
+    .cap-group {
+      display: inline-flex;
+      gap: 6px;
+    }
+    .cap-btn {
+      height: 30px;
+      min-width: 52px;
+      padding: 0 10px;
+      border-radius: var(--r-control);
+      border: 1px solid var(--line-strong);
+      background: var(--page);
+      font-size: 12.5px;
+      color: var(--ink-2);
+    }
+    .cap-btn.active {
+      border-color: var(--accent);
+      background: var(--accent-tint);
+      color: var(--accent-ink);
+      font-weight: 500;
+    }
+
+    /* Invite Token & Pure SVG QR */
+    .invite-grid {
+      display: grid;
+      grid-template-columns: 152px 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+    .qr-card {
+      padding: 10px;
+      border-radius: var(--r-card);
+      border: 1px solid var(--line);
+      background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+    .qr-caption {
+      font-size: 11px;
+      line-height: 1.4;
+      color: #52525b;
+      text-align: center;
+    }
+    .token-box {
+      padding: 9px 11px;
+      border-radius: var(--r-control);
+      border: 1px solid var(--line);
+      background: var(--inset);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink);
+      word-break: break-all;
+      line-height: 1.5;
+    }
+
+    /* Mode B Disclosure Meter & Source Picker */
+    .step-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--ink-4);
+    }
+    .step-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--inset);
+      color: var(--ink-3);
+    }
+    .step-chip.active { background: var(--accent-tint); color: var(--accent-ink); font-weight: 500; }
+    .trust-strip {
+      padding: 9px 12px;
+      border-radius: var(--r-row);
+      border: 1px solid var(--moss-line);
+      background: var(--moss-tint);
+      color: var(--moss-ink);
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      line-height: 1.45;
+    }
+    .trust-strip.warn {
+      border-color: var(--brick-line);
+      background: var(--brick-tint);
+      color: var(--brick-ink);
+    }
+    .source-list {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .source-card {
+      padding: 10px 11px;
+      border-radius: var(--r-row);
+      border: 1px solid var(--line);
+      background: var(--page);
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      transition: border-color var(--dur-fast), background var(--dur-fast);
+    }
+    .source-card:hover { background: var(--hover); }
+    .source-card.active {
+      border-color: var(--accent);
+      background: var(--accent-tint);
+    }
+    .source-title { font-size: 12.5px; font-weight: 500; color: var(--ink); }
+    .source-sub { font-size: 11.5px; color: var(--ink-3); }
+    .quota-bar-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 10px 12px;
+      border-radius: var(--r-row);
+      border: 1px solid var(--line);
+      background: var(--canvas);
+    }
+    .quota-bar-track {
+      height: 5px;
+      border-radius: 999px;
+      background: var(--line);
+      overflow: hidden;
+    }
+    .quota-bar-fill {
+      height: 100%;
+      background: var(--accent);
+      border-radius: 999px;
+      transition: width var(--dur-base) var(--ease-out);
+    }
+    .excerpt-preview {
+      padding: 13px 15px;
+      border-radius: var(--r-row);
+      border: 1px solid var(--line-strong);
+      background: var(--page);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    /* 4-State Honest Forget Outcome List */
+    .outcome-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .outcome-row {
+      padding: 11px 12px;
+      border-radius: var(--r-row);
+      border: 1px solid var(--line);
+      background: var(--canvas);
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .outcome-row.is-shred { border-color: var(--moss-line); background: var(--moss-tint); }
+    .outcome-row.is-evicted { border-color: var(--ochre-line); background: var(--ochre-tint); }
+    .outcome-idx {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-2);
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .outcome-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .outcome-label { font-size: 12.5px; font-weight: 500; color: var(--ink); }
+    .outcome-desc { font-size: 12px; color: var(--ink-2); line-height: 1.5; }
+    .ack-label {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      line-height: 1.5;
+      cursor: pointer;
+    }
+    .ack-label input { margin-top: 3px; accent-color: var(--brick); }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%) translateY(8px);
+      background: var(--ink);
+      color: var(--page);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 150ms ease, transform 150ms ease;
+      z-index: 95;
+      max-width: min(440px, calc(100% - 24px));
+      text-align: center;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(3px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* ── Responsive: 728px Tablet/Compact & 390px Mobile ── */
+    @media (max-width: 960px) {
+      .member-drawer.open {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: min(352px, 90%);
+        box-shadow: -12px 0 32px rgba(17, 17, 19, 0.16);
+      }
+      .app-shell.drawer-is-open .drawer-scrim { display: block; }
+    }
+    @media (max-width: 780px) {
+      .proto-tag { display: none; }
+      .sidebar { width: 196px; }
+      .topbar { padding: 0 12px; }
+      .subbar { padding: 10px 16px; }
+      .canvas-inner { padding: 18px 16px 32px; }
+      .seal-text-full { display: none; }
+      .seal-text-short { display: inline; }
+    }
+    @media (max-width: 640px) {
+      .conflict-grid { grid-template-columns: 1fr; }
+      .conflict-col + .conflict-col { border-left: 0; border-top: 1px solid var(--line-subtle); }
+      .invite-grid { grid-template-columns: 1fr; }
+      .source-list { grid-template-columns: 1fr; }
+    }
+
+    /* Mobile Drawer Rules (both .frame-mobile preview & real <= 560px viewport) */
+    .viewport-host.frame-mobile .mobile-menu-btn,
+    .app-shell.is-mobile .mobile-menu-btn { display: inline-flex; }
+    .viewport-host.frame-mobile .seal-text-full,
+    .app-shell.is-mobile .seal-text-full { display: none; }
+    .viewport-host.frame-mobile .seal-text-short,
+    .app-shell.is-mobile .seal-text-short { display: inline; }
+    .viewport-host.frame-mobile .space-kind-tag,
+    .app-shell.is-mobile .space-kind-tag { display: none; }
+    .viewport-host.frame-mobile .conflict-grid,
+    .app-shell.is-mobile .conflict-grid { grid-template-columns: 1fr; }
+    .viewport-host.frame-mobile .conflict-col + .conflict-col,
+    .app-shell.is-mobile .conflict-col + .conflict-col { border-left: 0; border-top: 1px solid var(--line-subtle); }
+    .viewport-host.frame-mobile .invite-grid,
+    .app-shell.is-mobile .invite-grid { grid-template-columns: 1fr; }
+    .viewport-host.frame-mobile .source-list,
+    .app-shell.is-mobile .source-list { grid-template-columns: 1fr; }
+
+    .viewport-host.frame-mobile .sidebar,
+    .app-shell.is-mobile .sidebar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 248px;
+      z-index: 36;
+      transform: translateX(-100%);
+      transition: transform 190ms var(--ease-out);
+      box-shadow: none;
+    }
+    .viewport-host.frame-mobile .sidebar.mobile-open,
+    .app-shell.is-mobile .sidebar.mobile-open {
+      z-index: 36;
+      transform: translateX(0);
+      box-shadow: 12px 0 36px rgba(17, 17, 19, 0.20);
+    }
+    .viewport-host.frame-mobile .app-shell.mobile-scrim-on .drawer-scrim,
+    .app-shell.is-mobile.mobile-scrim-on .drawer-scrim { display: block; z-index: 34; }
+    .viewport-host.frame-mobile .member-drawer.open,
+    .app-shell.is-mobile .member-drawer.open {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      border-left: 0;
+    }
+    .viewport-host.frame-mobile .topbar,
+    .app-shell.is-mobile .topbar { padding: 0 10px; gap: 6px; }
+    .viewport-host.frame-mobile .subbar,
+    .app-shell.is-mobile .subbar { padding: 8px 12px; }
+    .viewport-host.frame-mobile .canvas-inner,
+    .app-shell.is-mobile .canvas-inner { padding: 16px 12px 28px; }
+
+    @media (max-width: 560px) {
+      .hide-on-small { display: none !important; }
+      .proto-btn { padding: 0 6px; font-size: 11px; }
+      .mobile-menu-btn { display: inline-flex; }
+      .sidebar {
+        position: absolute;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: 248px;
+        z-index: 36;
+        transform: translateX(-100%);
+        transition: transform 190ms var(--ease-out);
+      }
+      .sidebar.mobile-open { transform: translateX(0); }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-root">
+    <!-- Top Prototype Inspect & Scenario Switcher Bar -->
+    <header class="proto-bar" aria-label="原型场景切换栏">
+      <div class="proto-left">
+        <span class="proto-tag">SHARED SPACE · v0.5</span>
+        <div class="proto-seg" role="group" aria-label="单人零干扰与共享模式切换">
+          <button type="button" class="proto-btn" id="modeSoloBtn" data-scenario="solo">纯个人模式（0 共享空间）</button>
+          <button type="button" class="proto-btn active" id="modeSharedBtn" data-scenario="shared">3–5 人共享空间模式</button>
+        </div>
+      </div>
+      <div class="proto-right">
+        <button type="button" class="proto-btn active hide-on-small" data-vp="desktop">1280</button>
+        <button type="button" class="proto-btn hide-on-small" data-vp="mobile">390</button>
+        <span class="proto-sep hide-on-small"></span>
+        <button type="button" class="proto-btn active" data-theme="light">浅色</button>
+        <button type="button" class="proto-btn" data-theme="dark">深色</button>
+      </div>
+    </header>
+
+    <div id="viewportHost" class="viewport-host">
+      <div id="appShell" class="app-shell">
+        <div id="drawerScrim" class="drawer-scrim"></div>
+
+        <!-- Left Sidebar -->
+        <aside id="sidebar" class="sidebar" aria-label="空间导航">
+          <div class="sidebar-head">
+            <div class="brand-lockup">
+              <svg width="20" height="20" viewBox="0 0 1024 1024" aria-hidden="true">
+                <defs>
+                  <clipPath id="sl-sh-sq"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+                  <linearGradient id="sl-sh-bg" x1="0.1" y1="0" x2="0.9" y2="1">
+                    <stop offset="0%" stop-color="#356BC0"/><stop offset="100%" stop-color="#244E91"/>
+                  </linearGradient>
+                </defs>
+                <g clip-path="url(#sl-sh-sq)">
+                  <rect width="1024" height="1024" fill="url(#sl-sh-bg)"/>
+                  <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+                  <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+                </g>
+              </svg>
+              <span class="brand-wordmark">Silan</span>
+            </div>
+            <button type="button" class="icon-btn" id="newSpaceBtn" title="新建空间" aria-label="新建空间">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
+
+          <div class="sidebar-scroll" id="sidebarNav"></div>
+
+          <div class="sidebar-foot">
+            <button type="button" class="nav-item" id="sidebarCreateEntry" data-open-space-modal="create">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              <span class="nav-label" id="sidebarCreateLabel">新建空间</span>
+            </button>
+          </div>
+        </aside>
+
+        <!-- Main Workspace Stage -->
+        <main class="main-stage">
+          <header class="topbar" id="topbar"></header>
+
+          <div class="workspace-body">
+            <div class="main-column">
+              <div id="subbarMount"></div>
+              <div class="canvas-scroll" id="canvasScroll">
+                <div class="canvas-inner" id="canvasInner"></div>
+              </div>
+            </div>
+
+            <!-- Right Member Roster Drawer (Shared Space Only, Closed by Default) -->
+            <aside id="memberDrawer" class="member-drawer" aria-label="成员与密钥边界"></aside>
+          </div>
+        </main>
+
+        <!-- Modal 1: Create / Invite / Join Shared Space -->
+        <div id="spaceModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="spaceModalTitle">
+          <div class="modal-card" id="spaceModalCard"></div>
+        </div>
+
+        <!-- Modal 2: Mode B Minimum-Disclosure Excerpt Gate -->
+        <div id="modeBModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modeBModalTitle">
+          <div class="modal-card" id="modeBModalCard"></div>
+        </div>
+
+        <!-- Modal 3: Honest 4-State Leave / Forget Shared Space -->
+        <div id="forgetModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="forgetModalTitle">
+          <div class="modal-card" id="forgetModalCard"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* ── Deterministic Inline SVG QR Matrix Generator (Zero External Libs) ── */
+      function buildDeterministicQrSvg(seedText) {
+        const size = 21;
+        const grid = Array.from({ length: size }, () => Array(size).fill(false));
+
+        function drawFinder(ox, oy) {
+          for (let y = 0; y < 7; y++) {
+            for (let x = 0; x < 7; x++) {
+              const border = x === 0 || x === 6 || y === 0 || y === 6;
+              const core = x >= 2 && x <= 4 && y >= 2 && y <= 4;
+              grid[oy + y][ox + x] = border || core;
+            }
+          }
+        }
+        drawFinder(0, 0);
+        drawFinder(size - 7, 0);
+        drawFinder(0, size - 7);
+
+        // Timing patterns
+        for (let i = 8; i < size - 8; i++) {
+          grid[6][i] = i % 2 === 0;
+          grid[i][6] = i % 2 === 0;
+        }
+
+        // Deterministic hash fill for remaining modules
+        let h = 2166136261;
+        for (let i = 0; i < seedText.length; i++) {
+          h ^= seedText.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        for (let y = 0; y < size; y++) {
+          for (let x = 0; x < size; x++) {
+            const inTopLeft = x < 8 && y < 8;
+            const inTopRight = x >= size - 8 && y < 8;
+            const inBottomLeft = x < 8 && y >= size - 8;
+            if (inTopLeft || inTopRight || inBottomLeft || x === 6 || y === 6) continue;
+            h ^= (x * 31 + y * 17);
+            h = Math.imul(h, 16777619);
+            grid[y][x] = ((h >>> 0) % 100) < 48;
+          }
+        }
+
+        let d = "";
+        for (let y = 0; y < size; y++) {
+          for (let x = 0; x < size; x++) {
+            if (grid[y][x]) {
+              d += `M${x + 1},${y + 1}h1v1h-1z`;
+            }
+          }
+        }
+        const vb = size + 2;
+        return `<svg width="124" height="124" viewBox="0 0 ${vb} ${vb}" role="img" aria-label="离线邀请示意码"><rect width="${vb}" height="${vb}" fill="#FFFFFF"/><path d="${d}" fill="#111113"/></svg>`;
+      }
+
+      /* ── Initial Data Factories ── */
+      function createPersonalSpaces() {
+        return [
+          {
+            id: "sp-book",
+            kind: "personal",
+            name: "书稿写作",
+            mark: "书",
+            description: "非虚构长文提纲、采访手记与个人随笔，仅保存在本机个人区。",
+            noteTitle: "第四章 · 线下社区的真实留存观察",
+            noteRevision: 8,
+            paragraphs: [
+              { id: "pb1", text: "过去三个月走访了六位独立店主和创作者，他们最担心的并不是工具功能少，而是工作记录和私人生活混在一起，随时可能误发给外部协作者。", author: "你", time: "昨天 21:14" },
+              { id: "pb2", text: "好的个人空间应当默认安静。只有当自己需要与他人对齐某一段结论时，才手动摘录几句发出去，其余草稿永远留在原地。", author: "你", time: "今天 09:05" }
+            ],
+            memories: [
+              {
+                id: "mem-book-1",
+                title: "访谈提炼：小团队最在意的 3 项协作底线",
+                fullPreview: "原始采访含个人日记与受访者私下吐槽。可分享结论：1）成员上限保持在 3–5 人最轻量；2）不要把个人笔记默认暴露给团队；3）成员离开时如实说明历史副本边界。",
+                suggestedExcerpt: "走访六位独立创作者后的 3 条共识：小团队协作控制在 3–5 人最无负担；个人笔记默认与协作区完全隔离；成员离开或关闭空间时，应清楚告知历史副本的真实边界。"
+              },
+              {
+                id: "mem-book-2",
+                title: "春季读者沙龙选题备忘",
+                fullPreview: "含个人稿费与家庭行程安排。可分享结论：三场主题分别聚焦「个人知识整理」「小店日常复盘」「低噪音协作」。",
+                suggestedExcerpt: "春季分享提纲建议围绕三项具体场景展开：个人日常记录、小店周期复盘，以及 3–5 人低噪音协作流程。"
+              }
+            ]
+          },
+          {
+            id: "sp-finance",
+            kind: "personal",
+            name: "个人财务",
+            mark: "财",
+            description: "个人收支归档、税务备忘与储蓄计划，默认完全隔离。",
+            noteTitle: "第二季度现金流与备货预算草稿",
+            noteRevision: 5,
+            paragraphs: [
+              { id: "pf1", text: "本季度个人备用金保持 6 个月开销不变，不挪用至新品试产预算。个人储蓄卡尾号与家庭固定支出明细保留在此空间内，不参与任何共享同步。", author: "你", time: "3 天前" },
+              { id: "pf2", text: "若春季上新首批试单超过 120 件，优先采用分批结款，首付比例控制在 30% 以内，避免压货风险。", author: "你", time: "昨天 18:40" }
+            ],
+            memories: [
+              {
+                id: "mem-fin-1",
+                title: "第二季度试单预算上限建议",
+                fullPreview: "原笔记包含个人储蓄余额与个人卡号，仅摘录可共享的预算口径。",
+                suggestedExcerpt: "第二季度首批试单预算建议控制在 2.8 万元以内，首付比例不超过 30%，待首周试卖数据回流后再决定补单批次。"
+              },
+              {
+                id: "mem-fin-2",
+                title: "物流与包装耗材比价结论",
+                fullPreview: "原笔记包含个人发票抬头与私下议价记录，仅摘录单件成本区间。",
+                suggestedExcerpt: "三家包装供应商比价结果：牛皮纸礼盒配棉布袋单套 6.4 元（300 套起订），交期 5 个工作日，综合最稳妥。"
+              }
+            ]
+          }
+        ];
+      }
+
+      function createSharedSpaces() {
+        return [
+          {
+            id: "sh-release",
+            kind: "shared",
+            name: "产品发布小组",
+            mark: "发",
+            description: "4 人核心小组，同步春季发布排期、对外文案定稿与用户反馈动态笔记。",
+            keyEpoch: 3,
+            maxMembers: 5,
+            usedDisclosureUnits: 3,
+            maxDisclosureUnits: 64,
+            relayEnabled: false,
+            simHostOffline: false,
+            evictDisclosureNotice: "",
+            members: [
+              { pubId: "pub-self", name: "你（小安）", short: "安", glaze: "av-glaze-cobalt", role: "host", status: "active", sync: "online", keyEpochAck: 3, isSelf: true },
+              { pubId: "pub-linxi", name: "林溪", short: "溪", glaze: "av-glaze-moss", role: "member", status: "active", sync: "online", keyEpochAck: 3 },
+              { pubId: "pub-zhouming", name: "周明", short: "明", glaze: "av-glaze-stone", role: "member", status: "active", sync: "online", keyEpochAck: 3 },
+              { pubId: "pub-chenyue", name: "陈悦", short: "悦", glaze: "av-glaze-ochre", role: "member", status: "active", sync: "offline", keyEpochAck: 3 },
+              { pubId: "pub-linyuan", name: "林远", short: "远", glaze: "av-glaze-stone", role: "member", status: "evicted", sync: "offline", keyEpochAck: 2 }
+            ],
+            noteTitle: "春季发布周节奏与对外口径 · 动态笔记",
+            noteRevision: 4,
+            noteParagraphs: [
+              {
+                id: "nr1",
+                text: "发布节奏确定为「周二上午开放静默试用，周四下午发布完整说明」，避免在同一天叠加客服答疑与渠道宣发。",
+                author: "你",
+                time: "今天 10:12"
+              },
+              {
+                id: "nr2",
+                text: "面向首批邀请用户的指引控制在 1 页以内，只讲三件最常做的事：整理手头资料、共建动态笔记，以及如何随时撤回或彻底遗忘。",
+                author: "林溪",
+                time: "昨天 19:25"
+              }
+            ],
+            conflict: null,
+            feed: [
+              {
+                id: "fd-1",
+                kind: "excerpt",
+                author: "林溪",
+                authorShort: "溪",
+                glaze: "av-glaze-moss",
+                title: "首批 20 位体验者回访摘录",
+                body: "多数体验者最认可「纯个人使用时界面没有任何多人元素」，建议在发布说明首段保留这条承诺，并配一张纯个人与共享模式的对比示意。",
+                keyEpoch: 3,
+                time: "2 小时前",
+                sourceNote: "单向摘录 · 消耗 1 披露配额"
+              },
+              {
+                id: "fd-2",
+                kind: "system",
+                title: "成员密钥代次已同步至 #3",
+                body: "林远已于昨日移出本空间，剩余 4 位成员已完成密钥代次 #3 确认。",
+                keyEpoch: 3,
+                time: "昨天 16:40"
+              }
+            ]
+          },
+          {
+            id: "sh-shop",
+            kind: "shared",
+            name: "小店春装上新",
+            mark: "店",
+            description: "3 位合伙人共用，核对春装首批选品、门店陈列与补单节点。",
+            keyEpoch: 3,
+            maxMembers: 5,
+            usedDisclosureUnits: 2,
+            maxDisclosureUnits: 64,
+            relayEnabled: true,
+            simHostOffline: false,
+            evictDisclosureNotice: "",
+            members: [
+              { pubId: "pub-self", name: "你（小安）", short: "安", glaze: "av-glaze-cobalt", role: "host", status: "active", sync: "online", keyEpochAck: 3, isSelf: true },
+              { pubId: "pub-linxi", name: "林溪", short: "溪", glaze: "av-glaze-moss", role: "member", status: "active", sync: "online", keyEpochAck: 3 },
+              { pubId: "pub-chenyue", name: "陈悦", short: "悦", glaze: "av-glaze-ochre", role: "member", status: "active", sync: "offline", keyEpochAck: 3 },
+              { pubId: "pub-linyuan", name: "林远", short: "远", glaze: "av-glaze-stone", role: "member", status: "evicted", sync: "offline", keyEpochAck: 2 }
+            ],
+            noteTitle: "三月春装首批陈列与补货安排 · 动态笔记",
+            noteRevision: 4,
+            noteParagraphs: [
+              {
+                id: "sn1",
+                text: "橱窗主推亚麻长风衣与浅蓝棉衬衫两套搭配，周六早 9 点前完成熨烫上杆，价签统一使用哑光白卡纸。",
+                author: "你",
+                time: "今天 09:30"
+              },
+              {
+                id: "sn2",
+                text: "首批每款仅备 15 件试卖，周日晚盘点尺码缺口后再向合作工坊下第二批补单，不提前囤积 S/XL 偏码。",
+                author: "林溪",
+                time: "昨天 20:10"
+              }
+            ],
+            conflict: null,
+            feed: [
+              {
+                id: "sfd-1",
+                kind: "excerpt",
+                author: "你",
+                authorShort: "安",
+                glaze: "av-glaze-cobalt",
+                title: "包装耗材比价单向摘录",
+                body: "牛皮纸礼盒配棉布袋单套 6.4 元（300 套起订），交期 5 个工作日，已确认作为本季上新包装方案。",
+                keyEpoch: 3,
+                time: "昨天 17:15",
+                sourceNote: "单向摘录 · 消耗 1 披露配额"
+              }
+            ]
+          }
+        ];
+      }
+
+      const state = {
+        theme: "light",
+        vp: "desktop",
+        scenario: "shared", // "solo" | "shared"
+        mobileNavOpen: false,
+        memberDrawerOpen: false,
+        sealPopoverOpen: false,
+        activeView: "all", // "all" | "note" | "feed"
+        personalSpaces: createPersonalSpaces(),
+        sharedSpaces: createSharedSpaces(),
+        activeSpaceId: "sh-release",
+
+        // Member roster transient states
+        confirmEvictPubId: null,
+        confirmPromoteHost: false,
+
+        // Space Modal (Create / Invite / Join)
+        spaceModal: {
+          open: false,
+          tab: "create", // "create" | "invite" | "join"
+          createName: "",
+          createDesc: "",
+          createCap: 5,
+          createRelay: false,
+          inviteTargetId: "sh-release",
+          inviteHint: "",
+          inviteTtl: 300,
+          inviteToken: "",
+          inviteRemainingSec: 0,
+          inviteTimer: null,
+          joinBundle: "",
+          joinDisplayName: "小安"
+        },
+
+        // Mode B Minimum-Disclosure Modal
+        modeB: {
+          open: false,
+          step: 1, // 1 | 2
+          sourceSpaceId: "sp-finance",
+          sourceMemoryId: "mem-fin-1",
+          title: "",
+          excerptText: ""
+        },
+
+        // Forget 4-State Modal
+        forget: {
+          open: false,
+          step: 1, // 1 (confirm) | 2 (receipt)
+          ackChecked: false,
+          targetSpaceName: "",
+          receipt: null
+        }
+      };
+
+      function esc(str) {
+        return String(str ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => el.classList.remove("show"), 2600);
+      }
+
+      function visibleSharedSpaces() {
+        return state.scenario === "solo" ? [] : state.sharedSpaces;
+      }
+
+      function getActiveSpace() {
+        const all = [...state.personalSpaces, ...visibleSharedSpaces()];
+        let found = all.find((s) => s.id === state.activeSpaceId);
+        if (!found) {
+          found = visibleSharedSpaces()[0] || state.personalSpaces[0];
+          state.activeSpaceId = found.id;
+        }
+        return found;
+      }
+
+      function activeMembersOf(space) {
+        return (space.members || []).filter((m) => m.status === "active");
+      }
+
+      function evictedMembersOf(space) {
+        return (space.members || []).filter((m) => m.status === "evicted");
+      }
+
+      function hasSecretPattern(text) {
+        return /(?:sk-[a-z0-9]{6,}|slnsh_[a-z0-9]{6,}|slnmcp_[a-z0-9]{6,}|BEGIN PRIVATE KEY|尾号\s*\d{4})/i.test(text || "");
+      }
+
+      function formatCountdown(sec) {
+        const m = Math.floor(sec / 60);
+        const s = sec % 60;
+        return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+      }
+
+      /* ── Responsive & Scrim ── */
+      function syncScrim() {
+        const shell = document.getElementById("appShell");
+        shell.classList.toggle("mobile-scrim-on", state.mobileNavOpen);
+        shell.classList.toggle("drawer-is-open", state.memberDrawerOpen);
+      }
+
+      function setMobileNav(open) {
+        state.mobileNavOpen = open;
+        document.getElementById("sidebar").classList.toggle("mobile-open", open);
+        syncScrim();
+      }
+
+      function syncResponsive() {
+        const isNarrow = window.innerWidth <= 560 || state.vp === "mobile";
+        document.getElementById("appShell").classList.toggle("is-mobile", isNarrow);
+        if (!isNarrow && state.mobileNavOpen) setMobileNav(false);
+      }
+
+      /* ── Render Sidebar (Proving Solo Zero-Noise Invariant!) ── */
+      function renderSidebar() {
+        const nav = document.getElementById("sidebarNav");
+        const shared = visibleSharedSpaces();
+        const active = getActiveSpace();
+        const createLabel = document.getElementById("sidebarCreateLabel");
+
+        if (shared.length === 0) {
+          // SOLO ZERO-NOISE INVARIANT: Flat personal spaces, ZERO "个人空间 / 共享空间" split headers, ZERO member counts!
+          createLabel.textContent = "新建空间";
+          nav.innerHTML = `
+            <div class="nav-group" data-sidebar-mode="solo-flat">
+              <div class="nav-section-head">
+                <span class="nav-section-title">空间</span>
+              </div>
+              ${state.personalSpaces.map((sp) => `
+                <button type="button" class="nav-item ${sp.id === active.id ? "active" : ""}" data-select-space="${sp.id}">
+                  <span class="space-mark">${esc(sp.mark)}</span>
+                  <span class="nav-label">${esc(sp.name)}</span>
+                </button>
+              `).join("")}
+            </div>
+          `;
+          return;
+        }
+
+        // SHARED MODE: Graceful split into 个人空间 and 共享空间
+        createLabel.textContent = "新建或加入共享空间";
+        nav.innerHTML = `
+          <div class="nav-group" data-sidebar-section="personal">
+            <div class="nav-section-head">
+              <span class="nav-section-title">个人空间</span>
+            </div>
+            ${state.personalSpaces.map((sp) => `
+              <button type="button" class="nav-item ${sp.id === active.id ? "active" : ""}" data-select-space="${sp.id}">
+                <span class="space-mark">${esc(sp.mark)}</span>
+                <span class="nav-label">${esc(sp.name)}</span>
+              </button>
+            `).join("")}
+          </div>
+
+          <div class="nav-group" data-sidebar-section="shared">
+            <div class="nav-section-head">
+              <span class="nav-section-title">共享空间</span>
+              <button type="button" class="nav-mini-add" data-open-space-modal="create" title="创建或加入共享空间">+ 添加</button>
+            </div>
+            ${shared.map((sp) => {
+              const count = activeMembersOf(sp).length;
+              return `
+                <button type="button" class="nav-item ${sp.id === active.id ? "active" : ""}" data-select-space="${sp.id}">
+                  <span class="space-mark shared-mark">${esc(sp.mark)}</span>
+                  <span class="nav-label">${esc(sp.name)}</span>
+                  <span class="space-count">${count}人</span>
+                </button>
+              `;
+            }).join("")}
+          </div>
+        `;
+      }
+
+      /* ── Render Topbar (Zero clutter in Solo / Personal Space) ── */
+      function renderTopbar() {
+        const bar = document.getElementById("topbar");
+        const space = getActiveSpace();
+        const isShared = space.kind === "shared";
+        const activeMembers = isShared ? activeMembersOf(space) : [];
+
+        bar.innerHTML = `
+          <div class="topbar-left">
+            <button type="button" class="icon-btn mobile-menu-btn" id="mobileMenuBtn" aria-label="展开导航">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h12"/></svg>
+            </button>
+            <div class="space-heading">
+              <span class="space-title">${esc(space.name)}</span>
+              ${isShared ? `<span class="space-kind-tag">共享空间 · 密钥代次 #${space.keyEpoch}</span>` : ""}
+            </div>
+          </div>
+
+          <div class="topbar-right">
+            ${isShared ? `
+              <div class="seal-anchor">
+                <button type="button" class="privacy-seal-btn" id="privacySealBtn" aria-expanded="${state.sealPopoverOpen}" title="个人私密记忆已隔离">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3l7 3v5.5c0 4.4-2.9 8.1-7 9.5-4.1-1.4-7-5.1-7-9.5V6l7-3Z"/>
+                    <path d="M9.2 12.2l1.9 1.9 3.8-4"/>
+                  </svg>
+                  <span class="seal-text-full">个人私密记忆已隔离</span>
+                  <span class="seal-text-short">已隔离</span>
+                </button>
+                <div id="privacySealPopover" class="seal-popover ${state.sealPopoverOpen ? "open" : ""}" role="region" aria-label="私密隔离边界说明">
+                  <div class="seal-pop-head">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--moss)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4.4-2.9 8.1-7 9.5-4.1-1.4-7-5.1-7-9.5V6l7-3Z"/></svg>
+                    <span>个人私密记忆严格隔离</span>
+                  </div>
+                  <ul class="seal-pop-list">
+                    <li><span class="seal-pop-dot"></span><span>个人空间、个人长期记忆、密钥库与个人协作者记忆均不参与本共享空间的任何读取或同步。</span></li>
+                    <li><span class="seal-pop-dot"></span><span>需要引用个人结论时，仅通过「从个人空间摘录分享」经你逐字核对后单向发布。</span></li>
+                  </ul>
+                  <div class="seal-pop-meta">
+                    <span>当前密钥代次 #${space.keyEpoch}</span>
+                    <span>端到端同步 · 已完成</span>
+                  </div>
+                </div>
+              </div>
+
+              <button type="button" class="avatar-stack-btn ${state.memberDrawerOpen ? "active" : ""}" id="memberStackBtn" aria-label="打开成员名册（${activeMembers.length} 人）">
+                <span class="avatar-stack">
+                  ${activeMembers.slice(0, 5).map((m) => `
+                    <span class="avatar-circle ${m.glaze}" title="${esc(m.name)}">${esc(m.short)}</span>
+                  `).join("")}
+                </span>
+                <span class="avatar-count">${activeMembers.length}/${space.maxMembers}</span>
+              </button>
+            ` : `
+              <button type="button" class="icon-btn" data-toast-msg="当前为纯个人空间，所有笔记与记忆仅保存在本机">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+                <span>仅本机可见</span>
+              </button>
+            `}
+          </div>
+        `;
+      }
+
+      /* ── Render Subbar & Main Canvas ── */
+      function renderMainCanvas() {
+        const subMount = document.getElementById("subbarMount");
+        const inner = document.getElementById("canvasInner");
+        const space = getActiveSpace();
+
+        if (space.kind === "personal") {
+          subMount.innerHTML = "";
+          inner.innerHTML = `
+            <section class="solo-hero">
+              <div class="solo-kicker">
+                <span>个人空间 · 本机私密区</span>
+              </div>
+              <h1 class="editorial-h1">${esc(space.name)}</h1>
+              <p class="editorial-lead">${esc(space.description)}</p>
+            </section>
+
+            <section class="calm-sheet">
+              <div class="sheet-head">
+                <div class="sheet-title-wrap">
+                  <span class="sheet-title">${esc(space.noteTitle)}</span>
+                  <span class="sheet-meta">
+                    <span>动态笔记</span>
+                    <span class="rev-pill">版本 #${space.noteRevision}</span>
+                    <span>本机已保存</span>
+                  </span>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm" data-toast-msg="已将当前段落纳入本空间记忆引用">保存快照</button>
+              </div>
+              <div class="note-paragraphs">
+                ${space.paragraphs.map((p) => `
+                  <div class="note-para">
+                    <p class="note-para-body">${esc(p.text)}</p>
+                    <div class="note-para-foot">
+                      <span>${esc(p.author)} · ${esc(p.time)}</span>
+                      <span>仅本机可读</span>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+            </section>
+
+            <section class="calm-sheet">
+              <div class="sheet-head">
+                <div class="sheet-title-wrap">
+                  <span class="sheet-title">本空间近期记忆引用</span>
+                  <span class="sheet-meta">仅用于当前个人空间推理，绝不跨空间泄露</span>
+                </div>
+              </div>
+              <div class="feed-list">
+                ${space.memories.map((m) => `
+                  <div class="feed-item">
+                    <div class="feed-title">${esc(m.title)}</div>
+                    <p class="feed-body">${esc(m.fullPreview)}</p>
+                  </div>
+                `).join("")}
+              </div>
+            </section>
+          `;
+          return;
+        }
+
+        // Shared Space Sub-toolbar
+        subMount.innerHTML = `
+          <div class="subbar">
+            <div class="subbar-tabs" role="tablist" aria-label="共享空间视图">
+              <button type="button" class="sub-tab ${state.activeView === "all" ? "active" : ""}" data-view="all">全部视图</button>
+              <button type="button" class="sub-tab ${state.activeView === "note" ? "active" : ""}" data-view="note">动态笔记</button>
+              <button type="button" class="sub-tab ${state.activeView === "feed" ? "active" : ""}" data-view="feed">摘录与同步 (${space.feed.length})</button>
+            </div>
+            <div class="subbar-actions">
+              <button type="button" class="btn btn-primary btn-sm" id="openModeBBtn">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+                <span>从个人空间摘录分享</span>
+              </button>
+              <button type="button" class="btn btn-outline btn-sm" id="openInviteQuickBtn">邀请成员</button>
+              <button type="button" class="btn btn-danger-outline btn-sm" id="openForgetBtn">离开 / 彻底遗忘</button>
+            </div>
+          </div>
+        `;
+
+        const showNote = state.activeView === "all" || state.activeView === "note";
+        const showFeed = state.activeView === "all" || state.activeView === "feed";
+
+        let html = "";
+
+        if (showNote) {
+          html += `
+            <section class="calm-sheet" aria-label="共享动态笔记">
+              <div class="sheet-head">
+                <div class="sheet-title-wrap">
+                  <span class="sheet-title">${esc(space.noteTitle)}</span>
+                  <span class="sheet-meta">
+                    <span class="rev-pill" id="noteRevisionBadge">版本 #${space.noteRevision}</span>
+                    <span>已与 ${activeMembersOf(space).filter((m) => m.sync === "online").length} 位在线成员同步</span>
+                  </span>
+                </div>
+                <button type="button" class="btn btn-outline btn-sm" id="simConflictBtn">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M12 4.5v15"/></svg>
+                  <span>模拟多人同时编辑冲突（409）</span>
+                </button>
+              </div>
+
+              ${space.conflict ? renderConflictCardHtml(space.conflict) : ""}
+
+              <div class="note-paragraphs" id="sharedNoteParagraphs">
+                ${space.noteParagraphs.map((p) => `
+                  <div class="note-para">
+                    <p class="note-para-body">${esc(p.text)}</p>
+                    <div class="note-para-foot">
+                      <span>编辑者：${esc(p.author)} · ${esc(p.time)}</span>
+                      <span>段落已落定</span>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+            </section>
+          `;
+        }
+
+        if (showFeed) {
+          html += `
+            <section style="display:flex;flex-direction:column;gap:12px;" aria-label="共享动态与单向摘录">
+              <div class="section-head-row">
+                <h2 class="section-h2">
+                  <span>共享动态与单向摘录</span>
+                  <span class="tag-pill tag-neutral">披露配额 ${space.usedDisclosureUnits} / ${space.maxDisclosureUnits}</span>
+                </h2>
+                <button type="button" class="btn btn-ghost btn-sm" id="syncPullBtn">拉取最新同步</button>
+              </div>
+              <div class="feed-list" id="sharedFeedList">
+                ${space.feed.map((item) => {
+                  if (item.kind === "system") {
+                    return `
+                      <div class="feed-item is-system">
+                        <div class="feed-top">
+                          <span class="feed-author">${esc(item.title)}</span>
+                          <span class="feed-meta">${esc(item.time)}</span>
+                        </div>
+                        <p class="feed-body">${esc(item.body)}</p>
+                      </div>
+                    `;
+                  }
+                  return `
+                    <article class="feed-item is-excerpt">
+                      <div class="feed-top">
+                        <div class="feed-author">
+                          <span class="avatar-circle ${item.glaze}" style="margin-left:0;">${esc(item.authorShort)}</span>
+                          <span>${esc(item.author)}</span>
+                          <span class="tag-pill tag-cobalt">单向摘录</span>
+                        </div>
+                        <span class="feed-meta">密钥代次 #${item.keyEpoch} · ${esc(item.time)}</span>
+                      </div>
+                      <div class="feed-title">${esc(item.title)}</div>
+                      <p class="feed-body">${esc(item.body)}</p>
+                      <div class="feed-meta">
+                        <span>${esc(item.sourceNote)}</span>
+                        <span>原个人空间保持隔离</span>
+                      </div>
+                    </article>
+                  `;
+                }).join("")}
+              </div>
+            </section>
+          `;
+        }
+
+        inner.innerHTML = html;
+      }
+
+      function renderConflictCardHtml(c) {
+        return `
+          <div class="conflict-card" id="conflictDraftCard" role="region" aria-label="多人同时编辑冲突草稿卡">
+            <div class="conflict-head">
+              <div class="conflict-title-block">
+                <span class="conflict-badge">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+                  <span>检测到同时编辑冲突 · 等待确认</span>
+                </span>
+                <span class="conflict-sub">你基于版本 #${c.expectedRevision} 提交的修改与远端版本 #${c.actualRevision} 存在差异，请按段落决定保留方式。</span>
+              </div>
+              <span class="tag-pill tag-ochre">版本 #${c.expectedRevision} → #${c.actualRevision}</span>
+            </div>
+
+            <div class="conflict-grid">
+              <div class="conflict-col">
+                <div class="conflict-col-head">
+                  <span>你的本地草稿（基于版本 #${c.expectedRevision}）</span>
+                  <span class="conflict-author">你 · 刚刚本地拟稿</span>
+                </div>
+                <p class="conflict-prose">${esc(c.localText)}</p>
+              </div>
+              <div class="conflict-col">
+                <div class="conflict-col-head">
+                  <span>成员林溪的最新保存（版本 #${c.actualRevision}）</span>
+                  <span class="conflict-author">林溪 · 2 分钟前保存</span>
+                </div>
+                <p class="conflict-prose">${esc(c.remoteText)}</p>
+              </div>
+            </div>
+
+            <div class="conflict-foot">
+              <span class="conflict-hint">按完整段落择一或合并提交，不保留杂乱字符级标记</span>
+              <div class="conflict-actions">
+                <button type="button" class="btn btn-outline btn-sm" id="resolveKeepRemoteBtn" data-resolve-conflict="remote">保留对方段落</button>
+                <button type="button" class="btn btn-outline btn-sm" id="resolveKeepLocalBtn" data-resolve-conflict="local">保留我的修改</button>
+                <button type="button" class="btn btn-primary btn-sm" id="resolveMergeBtn" data-resolve-conflict="merge">合并后以版本 #${c.actualRevision} 重提</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      /* ── Render Member Roster Drawer (2-Role + Offline Host Failover Escape Hatch) ── */
+      function renderMemberDrawer() {
+        const drawer = document.getElementById("memberDrawer");
+        const space = getActiveSpace();
+        if (space.kind !== "shared") {
+          state.memberDrawerOpen = false;
+          drawer.classList.remove("open");
+          drawer.innerHTML = "";
+          syncScrim();
+          return;
+        }
+
+        drawer.classList.toggle("open", state.memberDrawerOpen);
+        syncScrim();
+        if (!state.memberDrawerOpen) return;
+
+        const activeMembers = activeMembersOf(space);
+        const evictedMembers = evictedMembersOf(space);
+        const selfMember = activeMembers.find((m) => m.isSelf);
+        const selfIsHost = selfMember && selfMember.role === "host" && !space.simHostOffline;
+
+        // When simulating long-term offline host, display the non-self host (or first non-self member) as offline host and self as active member
+        const offlineHostTarget = activeMembers.find((m) => m.role === "host" && !m.isSelf)
+          || activeMembers.find((m) => !m.isSelf);
+        const displayMembers = activeMembers.map((m) => {
+          if (!space.simHostOffline) return m;
+          if (m.isSelf) return { ...m, role: "member", sync: "online" };
+          if (offlineHostTarget && m.pubId === offlineHostTarget.pubId) {
+            return { ...m, role: "host", sync: "offline", offlineHours: 76 };
+          }
+          return m;
+        });
+
+        drawer.innerHTML = `
+          <div class="drawer-head">
+            <div class="drawer-title">成员与密钥边界</div>
+            <button type="button" class="icon-btn" id="closeMemberDrawerBtn" aria-label="关闭成员抽屉">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>
+
+          <div class="drawer-body">
+            <div class="drawer-summary">
+              <div class="drawer-kv">
+                <span class="drawer-k">成员规模（上限 5 人）</span>
+                <span class="drawer-v">${activeMembers.length} / ${space.maxMembers} 人在线协作</span>
+              </div>
+              <div class="drawer-kv" style="text-align:right;">
+                <span class="drawer-k">当前空间密钥</span>
+                <span class="drawer-v mono" id="drawerKeyEpoch">密钥代次 #${space.keyEpoch}</span>
+              </div>
+            </div>
+
+            ${space.evictDisclosureNotice ? `
+              <div class="disclosure-banner" id="evictDisclosureBanner" role="status">
+                <strong style="display:block;margin-bottom:3px;color:var(--ink);">密钥已轮换至代次 #${space.keyEpoch}</strong>
+                <span>${esc(space.evictDisclosureNotice)}</span>
+              </div>
+            ` : ""}
+
+            <div class="member-list">
+              ${displayMembers.map((m) => {
+                const isHost = m.role === "host";
+                const canEvict = selfIsHost && !m.isSelf;
+                const askingEvict = state.confirmEvictPubId === m.pubId;
+                return `
+                  <div class="member-card" data-member-id="${m.pubId}">
+                    <div class="member-row">
+                      <div class="member-id">
+                        <span class="avatar-circle ${m.glaze}" style="margin-left:0;width:28px;height:28px;font-size:12px;">${esc(m.short)}</span>
+                        <div class="member-info">
+                          <div class="member-name-line">
+                            <span class="member-name">${esc(m.name)}</span>
+                            <span class="tag-pill ${isHost ? "tag-cobalt" : "tag-neutral"}">${isHost ? "空间主持者" : "空间成员"}</span>
+                          </div>
+                          <div class="member-sync">
+                            <span class="status-dot ${m.sync === "online" ? "online" : "offline"}"></span>
+                            <span>${m.offlineHours ? `离线已超 ${m.offlineHours} 小时` : (m.sync === "online" ? "在线已同步" : "离线待重连")} · 代次 #${m.keyEpochAck}</span>
+                          </div>
+                        </div>
+                      </div>
+                      ${canEvict && !askingEvict ? `
+                        <button type="button" class="btn btn-ghost btn-sm" data-ask-evict="${m.pubId}">移出</button>
+                      ` : ""}
+                    </div>
+
+                    ${askingEvict ? `
+                      <div class="evict-confirm-box" role="alertdialog" aria-label="确认移出成员">
+                        <span>确认将 <strong>${esc(m.name)}</strong> 移出空间？移出后空间密钥立即轮换至 <strong>代次 #${space.keyEpoch + 1}</strong>，对方无法解密后续增量；移出前已下载的历史副本无法远程召回。</span>
+                        <div class="evict-confirm-actions">
+                          <button type="button" class="btn btn-outline btn-sm" data-cancel-evict="1">取消</button>
+                          <button type="button" class="btn btn-danger btn-sm" data-confirm-evict="${m.pubId}">确认移出并轮换</button>
+                        </div>
+                      </div>
+                    ` : ""}
+                  </div>
+                `;
+              }).join("")}
+            </div>
+
+            ${evictedMembers.length > 0 ? `
+              <div style="display:flex;flex-direction:column;gap:6px;">
+                <span class="nav-section-title" style="padding:0;">历史已移出记录（仅本地留痕）</span>
+                ${evictedMembers.map((em) => `
+                  <div class="member-card" style="background:var(--canvas);padding:9px 11px;">
+                    <div class="member-row">
+                      <span class="member-name" style="color:var(--ink-2);font-weight:400;">${esc(em.name)}</span>
+                      <span class="tag-pill tag-neutral">已移出 · 止于代次 #${em.keyEpochAck}</span>
+                    </div>
+                    <span class="switch-sub">移出前已获取的历史副本无法远程召回，后续增量均不可解密。</span>
+                  </div>
+                `).join("")}
+              </div>
+            ` : ""}
+
+            <!-- Offline Host Failover Escape Hatch -->
+            <div class="failover-box ${space.simHostOffline ? "alert" : ""}">
+              <div class="switch-row">
+                <div>
+                  <div class="switch-label">模拟主持者长期离线</div>
+                  <div class="switch-sub">演练原主持者失联后的手动接管逃生舱</div>
+                </div>
+                <button type="button" class="toggle-pill" id="simHostOfflineToggle" role="switch" aria-checked="${space.simHostOffline}" aria-label="模拟主持者长期离线">
+                  <span class="toggle-knob"></span>
+                </button>
+              </div>
+
+              ${space.simHostOffline ? `
+                <div style="display:flex;flex-direction:column;gap:8px;padding-top:6px;border-top:1px solid var(--ochre-line);">
+                  <div style="font-size:12px;color:var(--ink-2);line-height:1.55;">
+                    原空间主持者长时间处于离线状态。你可以手动将当前设备上的本地副本接管为新主持者，并向其余成员广播新的密钥代次。
+                  </div>
+                  ${!state.confirmPromoteHost ? `
+                    <button type="button" class="btn btn-ink btn-sm" id="promoteHostBtn">将本地副本接管为新主持者</button>
+                  ` : `
+                    <div class="evict-confirm-box" style="background:var(--surface);border-color:var(--ochre-line);">
+                      <span>确认接管为 <strong>空间主持者</strong>？本操作将把空间密钥轮换至 <strong>代次 #${space.keyEpoch + 1}</strong>，并通知在线成员同步新主持者身份。</span>
+                      <div class="evict-confirm-actions">
+                        <button type="button" class="btn btn-outline btn-sm" id="cancelPromoteHostBtn">取消</button>
+                        <button type="button" class="btn btn-primary btn-sm" id="confirmPromoteHostBtn">确认接管并轮换密钥</button>
+                      </div>
+                    </div>
+                  `}
+                </div>
+              ` : ""}
+            </div>
+          </div>
+
+          <div class="drawer-foot">
+            <button type="button" class="btn btn-outline btn-sm" data-open-space-modal="invite">生成邀请码</button>
+            <button type="button" class="btn btn-danger-outline btn-sm" data-open-forget="1">离开 / 彻底遗忘</button>
+          </div>
+        `;
+      }
+
+      /* ── Render Modal 1: Create / Invite / Join Shared Space ── */
+      function ensureInviteToken() {
+        const sm = state.spaceModal;
+        if (!sm.inviteToken) {
+          const rnd = Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-6);
+          sm.inviteToken = `slnsh_${rnd}`;
+          sm.inviteRemainingSec = sm.inviteTtl;
+        }
+        clearInterval(sm.inviteTimer);
+        sm.inviteTimer = setInterval(() => {
+          if (!state.spaceModal.open || state.spaceModal.tab !== "invite") return;
+          if (state.spaceModal.inviteRemainingSec > 0) {
+            state.spaceModal.inviteRemainingSec--;
+            const el = document.getElementById("inviteCountdown");
+            if (el) el.textContent = formatCountdown(state.spaceModal.inviteRemainingSec);
+          }
+        }, 1000);
+      }
+
+      function renderSpaceModal() {
+        const backdrop = document.getElementById("spaceModal");
+        const card = document.getElementById("spaceModalCard");
+        const sm = state.spaceModal;
+        backdrop.classList.toggle("open", sm.open);
+        if (!sm.open) {
+          clearInterval(sm.inviteTimer);
+          return;
+        }
+
+        const sharedList = visibleSharedSpaces();
+        const targetSpace = sharedList.find((s) => s.id === sm.inviteTargetId) || sharedList[0] || null;
+        if (sm.tab === "invite" && targetSpace) {
+          if (sm.inviteTargetId !== targetSpace.id) {
+            sm.inviteTargetId = targetSpace.id;
+            sm.inviteToken = "";
+          }
+          ensureInviteToken();
+        } else {
+          clearInterval(sm.inviteTimer);
+          if (!targetSpace) sm.inviteToken = "";
+        }
+
+        const inviteBundleObj = targetSpace ? {
+          spaceId: targetSpace.id,
+          name: targetSpace.name,
+          inviteToken: sm.inviteToken,
+          keyEpoch: targetSpace.keyEpoch,
+          displayNameHint: sm.inviteHint || undefined
+        } : null;
+        const inviteBundleStr = inviteBundleObj ? JSON.stringify(inviteBundleObj) : "";
+
+        card.innerHTML = `
+          <div class="modal-head">
+            <h2 class="modal-title" id="spaceModalTitle">共享空间 · 创建、邀请与加入</h2>
+            <button type="button" class="icon-btn" data-close-modal="space" aria-label="关闭弹窗">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>
+          <div class="modal-tabs" role="tablist">
+            <button type="button" class="modal-tab ${sm.tab === "create" ? "active" : ""}" data-space-tab="create">创建共享空间</button>
+            <button type="button" class="modal-tab ${sm.tab === "invite" ? "active" : ""}" data-space-tab="invite">生成一次性邀请码</button>
+            <button type="button" class="modal-tab ${sm.tab === "join" ? "active" : ""}" data-space-tab="join">加入共享空间</button>
+          </div>
+
+          ${sm.tab === "create" ? `
+            <div class="modal-body">
+              <div class="field">
+                <label class="field-label" for="createSpaceNameInput">共享空间名称</label>
+                <input id="createSpaceNameInput" class="input" type="text" placeholder="例如：周末市集筹备、春季播客选题" value="${esc(sm.createName)}" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="createSpaceDescInput">简短说明（可选）</label>
+                <input id="createSpaceDescInput" class="input" type="text" placeholder="说明你们要一起沉淀的动态笔记或事务范围" value="${esc(sm.createDesc)}" />
+              </div>
+              <div class="field">
+                <span class="field-label">成员人数上限（2–5 人小团队）</span>
+                <div class="cap-group">
+                  ${[2, 3, 4, 5].map((n) => `
+                    <button type="button" class="cap-btn ${sm.createCap === n ? "active" : ""}" data-set-cap="${n}">${n} 人</button>
+                  `).join("")}
+                </div>
+                <span class="field-hint">保持小范围高信任协作，所有成员默认仅看到本空间内容，个人空间严格隔离。</span>
+              </div>
+              <div class="switch-row" style="padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-row);background:var(--canvas);">
+                <div>
+                  <div class="switch-label">开启盲中继辅助同步（可选）</div>
+                  <div class="switch-sub">成员跨网络无法直连时协助转发端到端密文，中继节点无法解密内容</div>
+                </div>
+                <button type="button" class="toggle-pill" id="toggleCreateRelay" role="switch" aria-checked="${sm.createRelay}" aria-label="开启盲中继辅助同步">
+                  <span class="toggle-knob"></span>
+                </button>
+              </div>
+            </div>
+            <div class="modal-foot">
+              <span class="field-hint">创建后你将担任本空间的「空间主持者」</span>
+              <div style="display:inline-flex;gap:6px;">
+                <button type="button" class="btn btn-outline" data-close-modal="space">取消</button>
+                <button type="button" class="btn btn-primary" id="submitCreateSpaceBtn">创建共享空间</button>
+              </div>
+            </div>
+          ` : sm.tab === "invite" ? `
+            <div class="modal-body">
+              ${targetSpace ? `
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                  <div class="field">
+                    <label class="field-label" for="inviteTargetSelect">目标共享空间</label>
+                    <select id="inviteTargetSelect" class="select">
+                      ${sharedList.map((s) => `<option value="${s.id}" ${s.id === targetSpace.id ? "selected" : ""}>${esc(s.name)}（${activeMembersOf(s).length}/${s.maxMembers}人）</option>`).join("")}
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="inviteHintInput">对方称呼备注（可选）</label>
+                    <input id="inviteHintInput" class="input" type="text" placeholder="例如：阿南" value="${esc(sm.inviteHint)}" />
+                  </div>
+                </div>
+
+                <div class="invite-grid">
+                  <div class="qr-card">
+                    ${buildDeterministicQrSvg(inviteBundleStr)}
+                    <div class="qr-caption">离线邀请示意码（实机运行由 uqr 实时编码当前邀请串）</div>
+                  </div>
+                  <div style="display:flex;flex-direction:column;gap:10px;min-width:0;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                      <span class="field-label">一次性邀请口令</span>
+                      <span class="tag-pill tag-ochre">有效倒计时 <span id="inviteCountdown" class="mono">${formatCountdown(sm.inviteRemainingSec)}</span></span>
+                    </div>
+                    <div class="token-box" id="inviteTokenDisplay">${esc(sm.inviteToken)}</div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                      <button type="button" class="btn btn-outline btn-sm" id="copyInviteBundleBtn">复制邀请串</button>
+                      <button type="button" class="btn btn-ghost btn-sm" id="regenInviteBtn">刷新口令</button>
+                    </div>
+                    <span class="field-hint">每位成员加入后口令立即失效，并同步至密钥代次 #${targetSpace.keyEpoch}。</span>
+                  </div>
+                </div>
+              ` : `
+                <div class="disclosure-banner">当前还没有共享空间，请先在「创建共享空间」中创建一个空间。</div>
+              `}
+            </div>
+            <div class="modal-foot">
+              <span class="field-hint">仅限当面扫码或通过可信私聊发送</span>
+              <button type="button" class="btn btn-outline" data-close-modal="space">完成</button>
+            </div>
+          ` : `
+            <div class="modal-body">
+              <div class="field">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <label class="field-label" for="joinBundleInput">粘贴邀请串或一次性口令（slnsh_*）</label>
+                  <button type="button" class="btn btn-ghost btn-sm" id="fillSampleJoinBtn">填入示例邀请串</button>
+                </div>
+                <textarea id="joinBundleInput" class="textarea mono" placeholder='{"spaceId":"sh-studio","name":"周末播客小组","inviteToken":"slnsh_..."}'>${esc(sm.joinBundle)}</textarea>
+              </div>
+              <div class="field">
+                <label class="field-label" for="joinDisplayNameInput">你在该空间显示的称呼</label>
+                <input id="joinDisplayNameInput" class="input" type="text" value="${esc(sm.joinDisplayName)}" />
+              </div>
+              <div class="trust-strip">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4.4-2.9 8.1-7 9.5-4.1-1.4-7-5.1-7-9.5V6l7-3Z"/></svg>
+                <span>加入后你的个人空间与个人记忆依然完全隔离，不会被其他成员看到。</span>
+              </div>
+            </div>
+            <div class="modal-foot">
+              <span class="field-hint">将以「空间成员」身份加入并自动拉取最新快照</span>
+              <div style="display:inline-flex;gap:6px;">
+                <button type="button" class="btn btn-outline" data-close-modal="space">取消</button>
+                <button type="button" class="btn btn-primary" id="submitJoinSpaceBtn">加入共享空间</button>
+              </div>
+            </div>
+          `}
+        `;
+      }
+
+      /* ── Render Modal 2: Mode B Minimum-Disclosure Excerpt Gate ── */
+      function initModeBSelection(spaceId, memoryId) {
+        const ps = state.personalSpaces.find((s) => s.id === spaceId) || state.personalSpaces[0];
+        const mem = ps.memories.find((m) => m.id === memoryId) || ps.memories[0];
+        state.modeB.sourceSpaceId = ps.id;
+        state.modeB.sourceMemoryId = mem.id;
+        state.modeB.title = mem.title;
+        state.modeB.excerptText = mem.suggestedExcerpt;
+      }
+
+      function renderModeBModal() {
+        const backdrop = document.getElementById("modeBModal");
+        const card = document.getElementById("modeBModalCard");
+        const mb = state.modeB;
+        backdrop.classList.toggle("open", mb.open);
+        if (!mb.open) return;
+
+        const targetSpace = getActiveSpace();
+        if (targetSpace.kind !== "shared") {
+          mb.open = false;
+          backdrop.classList.remove("open");
+          return;
+        }
+        const srcSpace = state.personalSpaces.find((s) => s.id === mb.sourceSpaceId) || state.personalSpaces[0];
+        const leakDetected = hasSecretPattern(mb.excerptText);
+        const afterUnits = Math.min(targetSpace.maxDisclosureUnits, targetSpace.usedDisclosureUnits + 1);
+        const pct = Math.round((afterUnits / targetSpace.maxDisclosureUnits) * 100);
+
+        card.innerHTML = `
+          <div class="modal-head">
+            <h2 class="modal-title" id="modeBModalTitle">从个人空间摘录分享 · 最低披露边界</h2>
+            <button type="button" class="icon-btn" data-close-modal="modeB" aria-label="关闭摘录弹窗">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>
+
+          <div class="modal-body">
+            <div class="step-strip">
+              <span class="step-chip ${mb.step === 1 ? "active" : ""}">1. 本地私密起草</span>
+              <span>→</span>
+              <span class="step-chip ${mb.step === 2 ? "active" : ""}">2. 待确认 · 单向发布核验</span>
+            </div>
+
+            ${mb.step === 1 ? `
+              <div class="trust-strip">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+                <span>本地私密草稿 · 尚未离开本机 · 不会暴露其余个人记忆</span>
+              </div>
+
+              <div class="field">
+                <span class="field-label">选择个人来源空间</span>
+                <div class="cap-group">
+                  ${state.personalSpaces.map((ps) => `
+                    <button type="button" class="cap-btn ${ps.id === srcSpace.id ? "active" : ""}" data-modeb-space="${ps.id}">${esc(ps.name)}</button>
+                  `).join("")}
+                </div>
+              </div>
+
+              <div class="field">
+                <span class="field-label">选择可摘录的个人笔记 / 记忆</span>
+                <div class="source-list">
+                  ${srcSpace.memories.map((mem) => `
+                    <button type="button" class="source-card ${mem.id === mb.sourceMemoryId ? "active" : ""}" data-modeb-mem="${mem.id}">
+                      <span class="source-title">${esc(mem.title)}</span>
+                      <span class="source-sub">${esc(mem.fullPreview.slice(0, 42))}…</span>
+                    </button>
+                  `).join("")}
+                </div>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="modeBTitleInput">摘录标题</label>
+                <input id="modeBTitleInput" class="input" type="text" value="${esc(mb.title)}" />
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="modeBTextInput">最低披露摘录正文（仅发布下方文字）</label>
+                <textarea id="modeBTextInput" class="textarea">${esc(mb.excerptText)}</textarea>
+                <span class="field-hint">你可以继续删减不需要公开的细节；原个人笔记与个人财务记录不会被附加。</span>
+              </div>
+            ` : `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <span class="tag-pill tag-ochre">待确认 · 单向跨区发布</span>
+                <span class="field-hint">目标空间：${esc(targetSpace.name)}（${activeMembersOf(targetSpace).length} 位成员可见）</span>
+              </div>
+
+              <div class="excerpt-preview">
+                <div class="feed-title">${esc(mb.title)}</div>
+                <p class="feed-body" style="color:var(--ink);">${esc(mb.excerptText)}</p>
+                <div class="feed-meta">来源空间已隐藏 · 仅发布以上精确文本</div>
+              </div>
+
+              <div class="quota-bar-wrap">
+                <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;">
+                  <span style="font-weight:500;color:var(--ink);">本次消耗 1 / ${targetSpace.maxDisclosureUnits} 披露配额</span>
+                  <span style="color:var(--ink-3);">发布后累计 ${afterUnits} / ${targetSpace.maxDisclosureUnits}</span>
+                </div>
+                <div class="quota-bar-track">
+                  <div class="quota-bar-fill" style="width:${pct}%;"></div>
+                </div>
+              </div>
+
+              <div class="trust-strip ${leakDetected ? "warn" : ""}" id="modeBLeakCheck">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4.4-2.9 8.1-7 9.5-4.1-1.4-7-5.1-7-9.5V6l7-3Z"/><path d="M9.2 12.2l1.9 1.9 3.8-4"/></svg>
+                <span>${leakDetected ? "检测到疑似密钥或银行尾号字段，建议返回上一步脱敏后再发布。" : "敏感凭证检查已通过 · 未发现密钥、账号或个人私密标记"}</span>
+              </div>
+            `}
+          </div>
+
+          <div class="modal-foot">
+            ${mb.step === 1 ? `
+              <span class="field-hint">草稿阶段不消耗披露配额</span>
+              <div style="display:inline-flex;gap:6px;">
+                <button type="button" class="btn btn-outline" data-close-modal="modeB">取消</button>
+                <button type="button" class="btn btn-primary" id="modeBNextBtn">下一步：核验披露边界</button>
+              </div>
+            ` : `
+              <button type="button" class="btn btn-ghost btn-sm" id="modeBBackBtn">返回修改草稿</button>
+              <div style="display:inline-flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-outline" id="modeBCancelReleaseBtn">取消并释放配额</button>
+                <button type="button" class="btn btn-primary" id="modeBPublishBtn" ${leakDetected ? "disabled" : ""}>确认单向发布到共享空间</button>
+              </div>
+            `}
+          </div>
+        `;
+      }
+
+      /* ── Render Modal 3: Honest 4-State Leave / Forget Shared Space ── */
+      function buildForgetOutcomeData(space) {
+        const onlinePeers = activeMembersOf(space).filter((m) => !m.isSelf && m.sync === "online").map((m) => m.name);
+        const offlinePeers = activeMembersOf(space).filter((m) => !m.isSelf && m.sync !== "online").map((m) => m.name);
+        const evictedPeers = evictedMembersOf(space).map((m) => m.name);
+        return {
+          onlineText: onlinePeers.length ? onlinePeers.join("、") : "当前无其他在线成员",
+          offlineText: offlinePeers.length ? offlinePeers.join("、") : "无离线待处理成员",
+          evictedText: evictedPeers.length ? evictedPeers.join("、") : "无历史移出成员",
+          hasOnline: onlinePeers.length > 0,
+          hasOffline: offlinePeers.length > 0,
+          hasEvicted: evictedPeers.length > 0
+        };
+      }
+
+      function renderForgetModal() {
+        const backdrop = document.getElementById("forgetModal");
+        const card = document.getElementById("forgetModalCard");
+        const fg = state.forget;
+        backdrop.classList.toggle("open", fg.open);
+        if (!fg.open) return;
+
+        if (fg.step === 1) {
+          const space = getActiveSpace();
+          if (space.kind !== "shared") {
+            fg.open = false;
+            backdrop.classList.remove("open");
+            return;
+          }
+          const d = buildForgetOutcomeData(space);
+          card.innerHTML = `
+            <div class="modal-head">
+              <h2 class="modal-title" id="forgetModalTitle">离开并彻底遗忘「${esc(space.name)}」</h2>
+              <button type="button" class="icon-btn" data-close-modal="forget" aria-label="关闭弹窗">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>
+            <div class="modal-body">
+              <p class="feed-body" style="color:var(--ink-2);">
+                执行彻底遗忘将立即销毁本机密钥与本地副本，并向空间内其他成员发出签名销毁指令。以下 4 项结果将按真实加密边界分别生效：
+              </p>
+
+              <div class="outcome-list" data-forget-phase="preview">
+                <div class="outcome-row is-shred" data-outcome="shredded">
+                  <span class="outcome-idx">1</span>
+                  <div class="outcome-copy">
+                    <span class="outcome-label">本地销毁状态</span>
+                    <span class="outcome-desc">本地密钥与投影将立即彻底销毁（0 字节残留）</span>
+                  </div>
+                </div>
+                <div class="outcome-row" data-outcome="acknowledged">
+                  <span class="outcome-idx">2</span>
+                  <div class="outcome-copy">
+                    <span class="outcome-label">在线成员回执</span>
+                    <span class="outcome-desc">${esc(d.onlineText)}${d.hasOnline ? "（在线，将实时接收并返回签名销毁回执）" : ""}</span>
+                  </div>
+                </div>
+                <div class="outcome-row" data-outcome="pending">
+                  <span class="outcome-idx">3</span>
+                  <div class="outcome-copy">
+                    <span class="outcome-label">离线成员待处理</span>
+                    <span class="outcome-desc">${esc(d.offlineText)}${d.hasOffline ? "（离线中，重连后自动执行本地销毁）" : ""}</span>
+                  </div>
+                </div>
+                <div class="outcome-row is-evicted" data-outcome="evicted">
+                  <span class="outcome-idx">4</span>
+                  <div class="outcome-copy">
+                    <span class="outcome-label">历史移出成员诚实告知</span>
+                    <span class="outcome-desc">${esc(d.evictedText)}${d.hasEvicted ? "（移出前已获取的历史副本无法通过密码学远程召回）" : ""}</span>
+                  </div>
+                </div>
+              </div>
+
+              <label class="ack-label">
+                <input type="checkbox" id="forgetAckCheckbox" ${fg.ackChecked ? "checked" : ""} />
+                <span>我已了解本机副本将不可恢复，且历史移出成员在移出前已下载的副本无法通过密码学远程召回。</span>
+              </label>
+            </div>
+            <div class="modal-foot">
+              <span class="field-hint">不影响你的任何个人空间</span>
+              <div style="display:inline-flex;gap:6px;">
+                <button type="button" class="btn btn-outline" data-close-modal="forget">取消</button>
+                <button type="button" class="btn btn-danger" id="confirmForgetBtn" ${fg.ackChecked ? "" : "disabled"}>确认彻底遗忘</button>
+              </div>
+            </div>
+          `;
+          return;
+        }
+
+        // Step 2: Post-Forget Honest 4-State Receipt
+        const r = fg.receipt;
+        card.innerHTML = `
+          <div class="modal-head">
+            <h2 class="modal-title" id="forgetModalTitle">已完成彻底遗忘 · 「${esc(fg.targetSpaceName)}」</h2>
+            <button type="button" class="icon-btn" id="closeForgetReceiptTopBtn" aria-label="关闭回执">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>
+          <div class="modal-body">
+            <div style="display:flex;align-items:center;gap:14px;padding:8px 4px 2px;">
+              <svg width="64" height="46" viewBox="0 0 80 56" fill="none" aria-hidden="true">
+                <rect x="6" y="10" width="28" height="36" rx="5" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.5"/>
+                <line x1="42" y1="6" x2="42" y2="50" stroke="var(--accent)" stroke-width="1.6" stroke-dasharray="3 3"/>
+                <circle cx="56" cy="20" r="2" fill="var(--accent)" fill-opacity="0.55"/>
+                <circle cx="65" cy="28" r="1.5" fill="var(--accent)" fill-opacity="0.35"/>
+                <circle cx="58" cy="36" r="1.5" fill="var(--accent)" fill-opacity="0.25"/>
+              </svg>
+              <div>
+                <div style="font-size:14px;font-weight:500;color:var(--ink);">彻底遗忘回执已落定</div>
+                <div style="font-size:12px;color:var(--ink-3);margin-top:2px;">所有 4 类加密边界状态均已如实记录，你的个人空间与个人记忆未受任何影响。</div>
+              </div>
+            </div>
+
+            <div class="outcome-list" id="forgetReceiptOutcomes" data-forget-phase="receipt">
+              <div class="outcome-row is-shred" data-outcome="shredded">
+                <span class="outcome-idx">1</span>
+                <div class="outcome-copy">
+                  <span class="outcome-label">本地销毁状态</span>
+                  <span class="outcome-desc">本地密钥与投影已彻底销毁（0 字节残留）</span>
+                </div>
+              </div>
+              <div class="outcome-row" data-outcome="acknowledged">
+                <span class="outcome-idx">2</span>
+                <div class="outcome-copy">
+                  <span class="outcome-label">在线成员回执</span>
+                  <span class="outcome-desc">${esc(r.onlineText)}${r.hasOnline ? "（已收到签名销毁回执）" : ""}</span>
+                </div>
+              </div>
+              <div class="outcome-row" data-outcome="pending">
+                <span class="outcome-idx">3</span>
+                <div class="outcome-copy">
+                  <span class="outcome-label">离线成员待处理</span>
+                  <span class="outcome-desc">${esc(r.offlineText)}${r.hasOffline ? "（离线中，重连后自动执行本地销毁）" : ""}</span>
+                </div>
+              </div>
+              <div class="outcome-row is-evicted" data-outcome="evicted">
+                <span class="outcome-idx">4</span>
+                <div class="outcome-copy">
+                  <span class="outcome-label">历史移出成员诚实告知</span>
+                  <span class="outcome-desc">${esc(r.evictedText)}${r.hasEvicted ? "（移出前已获取的历史副本无法通过密码学远程召回）" : ""}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button type="button" class="btn btn-ghost btn-sm" id="restoreDemoSpacesBtn">恢复演示共享空间</button>
+            <button type="button" class="btn btn-ink" id="closeForgetReceiptBtn">完成并关闭</button>
+          </div>
+        `;
+      }
+
+      function renderAll() {
+        document.getElementById("modeSoloBtn").classList.toggle("active", state.scenario === "solo");
+        document.getElementById("modeSharedBtn").classList.toggle("active", state.scenario === "shared");
+        renderSidebar();
+        renderTopbar();
+        renderMainCanvas();
+        renderMemberDrawer();
+        renderSpaceModal();
+        renderModeBModal();
+        renderForgetModal();
+      }
+
+      /* ── Event Delegation ── */
+      document.addEventListener("click", (e) => {
+        const btn = e.target.closest("button");
+
+        // Close seal popover if clicking outside it
+        if (state.sealPopoverOpen && !e.target.closest(".seal-anchor")) {
+          state.sealPopoverOpen = false;
+          renderTopbar();
+        }
+
+        // Scrim closes mobile nav or member drawer
+        if (e.target.id === "drawerScrim") {
+          setMobileNav(false);
+          state.memberDrawerOpen = false;
+          renderAll();
+          return;
+        }
+
+        // Modal backdrop click closes modal
+        if (e.target.classList.contains("modal-backdrop")) {
+          if (e.target.id === "spaceModal") { state.spaceModal.open = false; renderSpaceModal(); }
+          if (e.target.id === "modeBModal") { state.modeB.open = false; renderModeBModal(); }
+          if (e.target.id === "forgetModal") { state.forget.open = false; renderForgetModal(); }
+          return;
+        }
+
+        if (!btn) return;
+
+        // Theme switch
+        if (btn.hasAttribute("data-theme")) {
+          state.theme = btn.getAttribute("data-theme");
+          document.documentElement.setAttribute("data-theme", state.theme);
+          document.documentElement.classList.toggle("dark", state.theme === "dark");
+          document.querySelectorAll("[data-theme]").forEach((b) => b.classList.toggle("active", b === btn));
+          return;
+        }
+
+        // Viewport preview switch
+        if (btn.hasAttribute("data-vp")) {
+          state.vp = btn.getAttribute("data-vp");
+          document.getElementById("viewportHost").classList.toggle("frame-mobile", state.vp === "mobile");
+          document.querySelectorAll("[data-vp]").forEach((b) => b.classList.toggle("active", b === btn));
+          syncResponsive();
+          return;
+        }
+
+        // Scenario switch (Solo Zero-Noise vs 3-5 Person Shared Space)
+        if (btn.hasAttribute("data-scenario")) {
+          const next = btn.getAttribute("data-scenario");
+          state.scenario = next;
+          state.memberDrawerOpen = false;
+          state.sealPopoverOpen = false;
+          state.confirmEvictPubId = null;
+          state.confirmPromoteHost = false;
+          state.spaceModal.open = false;
+          state.spaceModal.inviteToken = "";
+          clearInterval(state.spaceModal.inviteTimer);
+          state.modeB.open = false;
+          state.modeB.step = 1;
+          state.forget.open = false;
+          state.forget.step = 1;
+          if (next === "solo") {
+            state.activeSpaceId = state.personalSpaces[0].id;
+            showToast("已切换至纯个人模式（0 共享空间 · 零视觉噪音）");
+          } else {
+            if (state.sharedSpaces.length === 0) state.sharedSpaces = createSharedSpaces();
+            state.activeSpaceId = state.sharedSpaces[0].id;
+            showToast("已切换至 3–5 人共享空间模式");
+          }
+          renderAll();
+          return;
+        }
+
+        // Mobile sidebar toggle
+        if (btn.id === "mobileMenuBtn") {
+          setMobileNav(!state.mobileNavOpen);
+          return;
+        }
+
+        // Space selection
+        if (btn.hasAttribute("data-select-space")) {
+          state.activeSpaceId = btn.getAttribute("data-select-space");
+          state.sealPopoverOpen = false;
+          state.confirmEvictPubId = null;
+          state.confirmPromoteHost = false;
+          setMobileNav(false);
+          const sp = getActiveSpace();
+          if (sp.kind !== "shared") state.memberDrawerOpen = false;
+          renderAll();
+          return;
+        }
+
+        // Topbar privacy seal popover
+        if (btn.id === "privacySealBtn") {
+          state.sealPopoverOpen = !state.sealPopoverOpen;
+          renderTopbar();
+          return;
+        }
+
+        // Topbar member stack -> Member Roster Drawer
+        if (btn.id === "memberStackBtn") {
+          state.memberDrawerOpen = !state.memberDrawerOpen;
+          state.sealPopoverOpen = false;
+          renderTopbar();
+          renderMemberDrawer();
+          return;
+        }
+        if (btn.id === "closeMemberDrawerBtn") {
+          state.memberDrawerOpen = false;
+          renderTopbar();
+          renderMemberDrawer();
+          return;
+        }
+
+        // Subbar view switch
+        if (btn.hasAttribute("data-view")) {
+          state.activeView = btn.getAttribute("data-view");
+          renderMainCanvas();
+          return;
+        }
+
+        // Manual sync pull
+        if (btn.id === "syncPullBtn") {
+          showToast("已拉取最新增量 · 所有在线成员同步已完成");
+          return;
+        }
+
+        // Open Space Modal (create / invite / join)
+        if (btn.id === "newSpaceBtn" || btn.hasAttribute("data-open-space-modal") || btn.id === "openInviteQuickBtn") {
+          const tab = btn.id === "openInviteQuickBtn" ? "invite" : (btn.getAttribute("data-open-space-modal") || "create");
+          state.spaceModal.open = true;
+          state.spaceModal.tab = tab;
+          const active = getActiveSpace();
+          const sharedList = visibleSharedSpaces();
+          const nextTargetId = active.kind === "shared" ? active.id : (sharedList[0]?.id || "");
+          if (nextTargetId !== state.spaceModal.inviteTargetId) {
+            state.spaceModal.inviteTargetId = nextTargetId;
+            state.spaceModal.inviteToken = "";
+            clearInterval(state.spaceModal.inviteTimer);
+          }
+          setMobileNav(false);
+          renderSpaceModal();
+          return;
+        }
+        if (btn.hasAttribute("data-space-tab")) {
+          state.spaceModal.tab = btn.getAttribute("data-space-tab");
+          renderSpaceModal();
+          return;
+        }
+        if (btn.hasAttribute("data-set-cap")) {
+          state.spaceModal.createCap = Number(btn.getAttribute("data-set-cap"));
+          renderSpaceModal();
+          return;
+        }
+        if (btn.id === "toggleCreateRelay") {
+          state.spaceModal.createRelay = !state.spaceModal.createRelay;
+          renderSpaceModal();
+          return;
+        }
+        if (btn.id === "submitCreateSpaceBtn") {
+          const nameEl = document.getElementById("createSpaceNameInput");
+          const descEl = document.getElementById("createSpaceDescInput");
+          const name = (nameEl?.value || "").trim() || "周末共创小组";
+          const desc = (descEl?.value || "").trim() || "3–5 人小范围共享空间，仅同步主动放入此空间的动态笔记与摘录。";
+          const newId = `sh-${Date.now().toString(36)}`;
+          const newSpace = {
+            id: newId,
+            kind: "shared",
+            name,
+            mark: name.slice(0, 1),
+            description: desc,
+            keyEpoch: 1,
+            maxMembers: state.spaceModal.createCap,
+            usedDisclosureUnits: 0,
+            maxDisclosureUnits: 64,
+            relayEnabled: state.spaceModal.createRelay,
+            simHostOffline: false,
+            evictDisclosureNotice: "",
+            members: [
+              { pubId: "pub-self", name: "你（小安）", short: "安", glaze: "av-glaze-cobalt", role: "host", status: "active", sync: "online", keyEpochAck: 1, isSelf: true }
+            ],
+            noteTitle: `${name} · 动态笔记`,
+            noteRevision: 1,
+            noteParagraphs: [
+              { id: `np-${Date.now()}`, text: "空间已就绪。邀请 2–5 位成员加入后，你们可以在此共编动态笔记，或从各自的个人空间单向摘录结论。", author: "你", time: "刚刚" }
+            ],
+            conflict: null,
+            feed: [
+              { id: `sys-${Date.now()}`, kind: "system", title: "已创建共享空间（密钥代次 #1）", body: `成员上限 ${state.spaceModal.createCap} 人${state.spaceModal.createRelay ? " · 已开启盲中继辅助同步" : " · 仅点对点直连同步"}。`, keyEpoch: 1, time: "刚刚" }
+            ]
+          };
+          state.scenario = "shared";
+          state.sharedSpaces.push(newSpace);
+          state.activeSpaceId = newId;
+          state.spaceModal.open = false;
+          state.spaceModal.createName = "";
+          state.spaceModal.createDesc = "";
+          renderAll();
+          showToast(`已创建共享空间「${name}」`);
+          return;
+        }
+        if (btn.id === "regenInviteBtn") {
+          state.spaceModal.inviteToken = "";
+          ensureInviteToken();
+          renderSpaceModal();
+          showToast("已生成新的一次性邀请口令");
+          return;
+        }
+        if (btn.id === "copyInviteBundleBtn") {
+          btn.textContent = "已复制";
+          setTimeout(() => { if (document.body.contains(btn)) btn.textContent = "复制邀请串"; }, 1400);
+          showToast("已复制一次性邀请串");
+          return;
+        }
+        if (btn.id === "fillSampleJoinBtn") {
+          state.spaceModal.joinBundle = JSON.stringify({
+            spaceId: "sh-podcast",
+            name: "周末播客共创",
+            inviteToken: "slnsh_demo9k4m2p7q",
+            keyEpoch: 2
+          });
+          renderSpaceModal();
+          return;
+        }
+        if (btn.id === "submitJoinSpaceBtn") {
+          const raw = (document.getElementById("joinBundleInput")?.value || "").trim();
+          const nick = (document.getElementById("joinDisplayNameInput")?.value || "").trim() || "小安";
+          if (!raw) {
+            showToast("请先粘贴邀请串，或点击「填入示例邀请串」");
+            return;
+          }
+          let parsedName = "周末播客共创";
+          let parsedEpoch = 2;
+          try {
+            const obj = JSON.parse(raw);
+            if (obj.name) parsedName = String(obj.name);
+            if (obj.keyEpoch) parsedEpoch = Number(obj.keyEpoch) || 2;
+          } catch (_) {
+            if (raw.startsWith("slnsh_")) parsedName = "受邀共享空间";
+          }
+          const jid = `sh-join-${Date.now().toString(36)}`;
+          state.scenario = "shared";
+          state.sharedSpaces.push({
+            id: jid,
+            kind: "shared",
+            name: parsedName,
+            mark: parsedName.slice(0, 1),
+            description: "已通过一次性邀请口令加入的 3–5 人共享空间。",
+            keyEpoch: parsedEpoch,
+            maxMembers: 5,
+            usedDisclosureUnits: 1,
+            maxDisclosureUnits: 64,
+            relayEnabled: false,
+            simHostOffline: false,
+            evictDisclosureNotice: "",
+            members: [
+              { pubId: "pub-host-ext", name: "林溪", short: "溪", glaze: "av-glaze-moss", role: "host", status: "active", sync: "online", keyEpochAck: parsedEpoch },
+              { pubId: "pub-self", name: `你（${nick}）`, short: nick.slice(-1), glaze: "av-glaze-cobalt", role: "member", status: "active", sync: "online", keyEpochAck: parsedEpoch, isSelf: true },
+              { pubId: "pub-chenyue", name: "陈悦", short: "悦", glaze: "av-glaze-ochre", role: "member", status: "active", sync: "offline", keyEpochAck: parsedEpoch }
+            ],
+            noteTitle: `${parsedName} · 共享动态笔记`,
+            noteRevision: 2,
+            noteParagraphs: [
+              { id: `jp-${Date.now()}`, text: "本季共录制 4 期节目，每期提前三天在动态笔记里核对提纲与嘉宾问题，录完后统一整理文字稿。", author: "林溪", time: "昨天" }
+            ],
+            conflict: null,
+            feed: [
+              { id: `jfd-${Date.now()}`, kind: "system", title: `你已加入「${parsedName}」`, body: `已核验密钥代次 #${parsedEpoch}，个人空间保持完全隔离。`, keyEpoch: parsedEpoch, time: "刚刚" }
+            ]
+          });
+          state.activeSpaceId = jid;
+          state.spaceModal.open = false;
+          state.spaceModal.joinBundle = "";
+          renderAll();
+          showToast(`已加入共享空间「${parsedName}」`);
+          return;
+        }
+
+        // Member Eviction (2-step)
+        if (btn.hasAttribute("data-ask-evict")) {
+          state.confirmEvictPubId = btn.getAttribute("data-ask-evict");
+          renderMemberDrawer();
+          return;
+        }
+        if (btn.hasAttribute("data-cancel-evict")) {
+          state.confirmEvictPubId = null;
+          renderMemberDrawer();
+          return;
+        }
+        if (btn.hasAttribute("data-confirm-evict")) {
+          const pubId = btn.getAttribute("data-confirm-evict");
+          const space = getActiveSpace();
+          const target = space.members.find((m) => m.pubId === pubId);
+          if (target) {
+            target.status = "evicted";
+            target.sync = "offline";
+            space.keyEpoch += 1;
+            activeMembersOf(space).forEach((m) => { m.keyEpochAck = space.keyEpoch; });
+            space.evictDisclosureNotice = `后续所有增量已切换至新密钥代次（#${space.keyEpoch}），被移出成员（${target.name}）无法解密；移出前已下载的历史副本无法远程召回。`;
+            space.feed.unshift({
+              id: `ev-${Date.now()}`,
+              kind: "system",
+              title: `已移出成员 ${target.name} · 密钥轮换至 #${space.keyEpoch}`,
+              body: space.evictDisclosureNotice,
+              keyEpoch: space.keyEpoch,
+              time: "刚刚"
+            });
+            state.confirmEvictPubId = null;
+            renderAll();
+            showToast(`已移出 ${target.name}，密钥代次已升级至 #${space.keyEpoch}`);
+          }
+          return;
+        }
+
+        // Offline Host Failover Escape Hatch
+        if (btn.id === "simHostOfflineToggle") {
+          const space = getActiveSpace();
+          space.simHostOffline = !space.simHostOffline;
+          state.confirmPromoteHost = false;
+          renderMemberDrawer();
+          return;
+        }
+        if (btn.id === "promoteHostBtn") {
+          state.confirmPromoteHost = true;
+          renderMemberDrawer();
+          return;
+        }
+        if (btn.id === "cancelPromoteHostBtn") {
+          state.confirmPromoteHost = false;
+          renderMemberDrawer();
+          return;
+        }
+        if (btn.id === "confirmPromoteHostBtn") {
+          const space = getActiveSpace();
+          space.simHostOffline = false;
+          state.confirmPromoteHost = false;
+          space.keyEpoch += 1;
+          space.members.forEach((m) => {
+            if (m.status === "active") {
+              m.role = m.isSelf ? "host" : "member";
+              m.keyEpochAck = space.keyEpoch;
+            }
+          });
+          space.feed.unshift({
+            id: `pr-${Date.now()}`,
+            kind: "system",
+            title: `你已接管为新空间主持者 · 密钥代次 #${space.keyEpoch}`,
+            body: "已从本地副本完成主持者接管并轮换密钥代次，在线成员已同步最新主持者身份。",
+            keyEpoch: space.keyEpoch,
+            time: "刚刚"
+          });
+          renderAll();
+          showToast(`已接管为空间主持者，密钥代次已更新为 #${space.keyEpoch}`);
+          return;
+        }
+
+        // Mode B Minimum-Disclosure Modal
+        if (btn.id === "openModeBBtn") {
+          state.modeB.open = true;
+          state.modeB.step = 1;
+          initModeBSelection(state.modeB.sourceSpaceId, state.modeB.sourceMemoryId);
+          renderModeBModal();
+          return;
+        }
+        if (btn.hasAttribute("data-modeb-space")) {
+          const sid = btn.getAttribute("data-modeb-space");
+          const ps = state.personalSpaces.find((s) => s.id === sid);
+          if (ps) initModeBSelection(ps.id, ps.memories[0].id);
+          renderModeBModal();
+          return;
+        }
+        if (btn.hasAttribute("data-modeb-mem")) {
+          initModeBSelection(state.modeB.sourceSpaceId, btn.getAttribute("data-modeb-mem"));
+          renderModeBModal();
+          return;
+        }
+        if (btn.id === "modeBNextBtn") {
+          const tEl = document.getElementById("modeBTitleInput");
+          const bEl = document.getElementById("modeBTextInput");
+          state.modeB.title = (tEl?.value || "").trim() || "个人摘录分享";
+          state.modeB.excerptText = (bEl?.value || "").trim();
+          if (!state.modeB.excerptText) {
+            showToast("请填写需要分享的最低披露摘录内容");
+            return;
+          }
+          state.modeB.step = 2;
+          renderModeBModal();
+          return;
+        }
+        if (btn.id === "modeBBackBtn") {
+          state.modeB.step = 1;
+          renderModeBModal();
+          return;
+        }
+        if (btn.id === "modeBCancelReleaseBtn") {
+          state.modeB.open = false;
+          state.modeB.step = 1;
+          renderModeBModal();
+          showToast("已取消单向发布并释放本次披露配额");
+          return;
+        }
+        if (btn.id === "modeBPublishBtn") {
+          const space = getActiveSpace();
+          space.usedDisclosureUnits = Math.min(space.maxDisclosureUnits, space.usedDisclosureUnits + 1);
+          space.feed.unshift({
+            id: `ex-${Date.now()}`,
+            kind: "excerpt",
+            author: "你（小安）",
+            authorShort: "安",
+            glaze: "av-glaze-cobalt",
+            title: state.modeB.title,
+            body: state.modeB.excerptText,
+            keyEpoch: space.keyEpoch,
+            time: "刚刚",
+            sourceNote: `单向摘录 · 已消耗 ${space.usedDisclosureUnits} / ${space.maxDisclosureUnits} 披露配额`
+          });
+          state.modeB.open = false;
+          state.modeB.step = 1;
+          renderAll();
+          showToast("已单向发布摘录至共享空间（消耗 1 披露配额）");
+          return;
+        }
+
+        // Dynamic Note 409 Conflict Simulation & Resolution
+        if (btn.id === "simConflictBtn") {
+          const space = getActiveSpace();
+          const baseRev = space.noteRevision;
+          const remoteRev = baseRev + 1;
+          space.conflict = {
+            expectedRevision: baseRev,
+            actualRevision: remoteRev,
+            localText: space.id === "sh-shop"
+              ? "首批每款备 18 件试卖，周六晚加一次晚间盘点，若中码售出过半即提前向工坊预约周一加裁。"
+              : "面向首批邀请用户的指引控制在 1 页以内，重点补充「纯个人模式零干扰」与「单向摘录分享」两张实际截图，周三晚前定稿。",
+            remoteText: space.id === "sh-shop"
+              ? "首批每款仅备 15 件试卖，周日晚统一盘点尺码缺口后再向合作工坊下第二批补单，优先保证棉衬衫 M 码不断货。"
+              : "面向首批邀请用户的指引控制在 1 页以内，只讲三件最常做的事：整理资料、共编动态笔记、随时彻底遗忘；客服常见问题单独另起一页。",
+            mergedText: space.id === "sh-shop"
+              ? "首批每款备 15 件试卖（棉衬衫 M 码优先保障），周六晚先看售罄率，周日晚统一汇总后向工坊下第二批补单。"
+              : "面向首批邀请用户的指引控制在 1 页以内，保留三件核心场景并配「纯个人与共享边界」对比图，客服常见问题另起附页，周三晚前定稿。"
+          };
+          renderMainCanvas();
+          showToast(`已触发同时编辑冲突（版本 #${baseRev} → #${remoteRev}）`);
+          return;
+        }
+        if (btn.hasAttribute("data-resolve-conflict")) {
+          const choice = btn.getAttribute("data-resolve-conflict");
+          const space = getActiveSpace();
+          const c = space.conflict;
+          if (!c) return;
+          const targetIdx = Math.min(1, space.noteParagraphs.length - 1);
+          if (choice === "remote") {
+            space.noteRevision = c.actualRevision;
+            space.noteParagraphs[targetIdx] = { id: `nr-r-${Date.now()}`, text: c.remoteText, author: "林溪", time: "刚刚（已保留对方版本）" };
+            showToast(`已保留林溪段落，同步至版本 #${space.noteRevision}`);
+          } else if (choice === "local") {
+            space.noteRevision = c.actualRevision + 1;
+            space.noteParagraphs[targetIdx] = { id: `nr-l-${Date.now()}`, text: c.localText, author: "你", time: "刚刚（已覆盖提交）" };
+            showToast(`已保留你的修改，重提为版本 #${space.noteRevision}`);
+          } else {
+            space.noteRevision = c.actualRevision + 1;
+            space.noteParagraphs[targetIdx] = { id: `nr-m-${Date.now()}`, text: c.mergedText, author: "你 · 与林溪合并", time: "刚刚（合并重提）" };
+            showToast(`已合并双方段落，以版本 #${c.actualRevision} 重提为版本 #${space.noteRevision}`);
+          }
+          space.conflict = null;
+          renderMainCanvas();
+          return;
+        }
+
+        // Honest 4-State Forget Shared Space Modal
+        if (btn.id === "openForgetBtn" || btn.hasAttribute("data-open-forget")) {
+          const space = getActiveSpace();
+          if (space.kind !== "shared") return;
+          state.forget.open = true;
+          state.forget.step = 1;
+          state.forget.ackChecked = false;
+          state.forget.targetSpaceName = space.name;
+          state.forget.receipt = null;
+          renderForgetModal();
+          return;
+        }
+        if (btn.id === "confirmForgetBtn") {
+          const space = getActiveSpace();
+          if (space.kind !== "shared") return;
+          state.forget.targetSpaceName = space.name;
+          state.forget.receipt = buildForgetOutcomeData(space);
+          state.forget.step = 2;
+          state.sharedSpaces = state.sharedSpaces.filter((s) => s.id !== space.id);
+          state.memberDrawerOpen = false;
+          if (state.sharedSpaces.length === 0) {
+            state.scenario = "solo";
+            state.activeSpaceId = state.personalSpaces[0].id;
+          } else {
+            state.activeSpaceId = state.sharedSpaces[0].id;
+          }
+          renderAll();
+          showToast(`已完成「${state.forget.targetSpaceName}」彻底遗忘`);
+          return;
+        }
+        if (btn.id === "closeForgetReceiptBtn" || btn.id === "closeForgetReceiptTopBtn") {
+          state.forget.open = false;
+          renderForgetModal();
+          return;
+        }
+        if (btn.id === "restoreDemoSpacesBtn") {
+          state.sharedSpaces = createSharedSpaces();
+          state.scenario = "shared";
+          state.activeSpaceId = state.sharedSpaces[0].id;
+          state.forget.open = false;
+          renderAll();
+          showToast("已恢复演示共享空间");
+          return;
+        }
+
+        // Generic modal close
+        if (btn.hasAttribute("data-close-modal")) {
+          const which = btn.getAttribute("data-close-modal");
+          if (which === "space") { state.spaceModal.open = false; renderSpaceModal(); }
+          if (which === "modeB") { state.modeB.open = false; renderModeBModal(); }
+          if (which === "forget") { state.forget.open = false; renderForgetModal(); }
+          return;
+        }
+
+        if (btn.hasAttribute("data-toast-msg")) {
+          showToast(btn.getAttribute("data-toast-msg"));
+        }
+      });
+
+      document.addEventListener("change", (e) => {
+        if (e.target.id === "inviteTargetSelect") {
+          state.spaceModal.inviteTargetId = e.target.value;
+          state.spaceModal.inviteToken = "";
+          renderSpaceModal();
+        }
+        if (e.target.id === "forgetAckCheckbox") {
+          state.forget.ackChecked = e.target.checked;
+          const confirmBtn = document.getElementById("confirmForgetBtn");
+          if (confirmBtn) confirmBtn.disabled = !state.forget.ackChecked;
+        }
+      });
+
+      document.addEventListener("input", (e) => {
+        if (e.target.id === "createSpaceNameInput") state.spaceModal.createName = e.target.value;
+        if (e.target.id === "createSpaceDescInput") state.spaceModal.createDesc = e.target.value;
+        if (e.target.id === "inviteHintInput") state.spaceModal.inviteHint = e.target.value;
+        if (e.target.id === "joinBundleInput") state.spaceModal.joinBundle = e.target.value;
+        if (e.target.id === "joinDisplayNameInput") state.spaceModal.joinDisplayName = e.target.value;
+        if (e.target.id === "modeBTitleInput") state.modeB.title = e.target.value;
+        if (e.target.id === "modeBTextInput") state.modeB.excerptText = e.target.value;
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          if (state.spaceModal.open) { state.spaceModal.open = false; renderSpaceModal(); }
+          else if (state.modeB.open) { state.modeB.open = false; renderModeBModal(); }
+          else if (state.forget.open) { state.forget.open = false; renderForgetModal(); }
+          else if (state.sealPopoverOpen) { state.sealPopoverOpen = false; renderTopbar(); }
+          else if (state.memberDrawerOpen) { state.memberDrawerOpen = false; renderTopbar(); renderMemberDrawer(); }
+          else if (state.mobileNavOpen) { setMobileNav(false); }
+        }
+      });
+
+      window.addEventListener("resize", syncResponsive);
+      syncResponsive();
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

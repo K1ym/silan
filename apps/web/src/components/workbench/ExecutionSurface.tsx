@@ -7,6 +7,7 @@ import { CleanRoomPanel } from "@/components/workbench/CleanRoomPanel";
 import { CollaborationPanel } from "@/components/workbench/CollaborationPanel";
 import { ManagedBrowserPanel } from "@/components/workbench/ManagedBrowserPanel";
 import { PlanStepsPanel } from "@/components/workbench/PlanStepsPanel";
+import { S2WorkbenchSection } from "@/components/workbench/S2WorkbenchSection";
 import { VerificationRecipesPanel } from "@/components/workbench/VerificationRecipesPanel";
 import { interpretCancelEffectOutcome } from "@/hooks/daemonActions";
 import { describeEffectState, summarizeEffectAction } from "@/lib/effectCopy";
@@ -242,6 +243,7 @@ export function ExecutionSurface({
                 </div>
               )}
             </section>
+            <S2WorkbenchSection spaceId={effectiveSpaceId} space={space} onNotify={onNotify} />
           </div>
         )}
 

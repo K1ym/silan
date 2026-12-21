@@ -33,6 +33,7 @@ export function NoteArtifactStage({
       key={note.id}
       spaceId={space.id}
       spaceName={space.name}
+      spaceKind={space.spaceKind}
       note={note}
       compact
       onNoteSaved={(updated) => {

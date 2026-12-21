@@ -1,8 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowsInSimple, ArrowsOutSimple, ChatText, Code, GearSix, MagnifyingGlass, Moon,
-  NotePencil, Plus, SidebarSimple, Sun, Trash, X,
+  NotePencil, SidebarSimple, Sun, Trash, X,
 } from "@/ui/icons";
+import { SidebarSpacesList } from "@/features/shared/SidebarSpacesList";
 import { GlideMenu } from "@/ui/GlideMenu";
 import { SilanLogo } from "@/ui/SilanLogo";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
@@ -366,57 +367,16 @@ export const ExpandedNavigation = memo(function ExpandedNavigation(p: SidebarSha
       </GlideMenu>
 
       <div className="mt-4 min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-4 mb-1.5 flex items-center justify-between text-meta font-medium tracking-caps text-ink-3">
-          <span>空间</span>
-          <button type="button" onClick={p.onOpenAllSpaces} className="transition-colors hover:text-ink">全部</button>
-        </div>
-
-        {p.spaces.length === 0 ? (
-          <div className="mat-card-dashed mx-3 rounded-popover px-3 py-2.5">
-            <p className="text-meta text-ink-3">当前尚未创建空间</p>
-            <button type="button" onClick={p.onOpenAllSpaces} className="mt-1.5 inline-flex items-center gap-1 text-ui font-medium text-accent-ink hover:underline">
-              <Plus size={13} />
-              <span>新建第一个空间</span>
-            </button>
-          </div>
-        ) : (
-          <GlideMenu rowSelector="[data-row]" highlightClassName="mx-2 rounded-row bg-hover-2" className="group/glide flex flex-col gap-0.5">
-            {p.spaces.map((space) => {
-              const selected = p.activeSpaceId === space.id;
-              const pageActive = isSpaceView && selected;
-              const nestedThreads = selected ? (threadsBySpace.get(space.id) ?? []).slice(0, 3) : [];
-              return (
-                <div key={space.id}>
-                  <button
-                    data-row
-                    type="button"
-                    aria-current={pageActive ? "page" : undefined}
-                    aria-pressed={selected}
-                    onPointerEnter={() => p.onPrefetchSpace?.(space.id)}
-                    onFocus={() => p.onPrefetchSpace?.(space.id)}
-                    onClick={() => p.onSelectSpace(space.id)}
-                    className={cn(
-                      "relative z-10 mx-2 flex h-9 w-[calc(100%-16px)] items-center gap-2.5 rounded-row px-2.5 text-left transition-colors duration-micro",
-                      pageActive && "bg-hover-2 group-hover/glide:bg-transparent",
-                    )}
-                  >
-                    <span className={cn("flex size-5 shrink-0 items-center justify-center rounded-badge text-micro font-medium", selected ? "bg-ink text-surface" : "bg-inset text-ink-3")}>
-                      {space.isCode ? <Code size={11.5} /> : space.monogram}
-                    </span>
-                    <span className={cn("min-w-0 flex-1 truncate text-ui", pageActive ? "font-medium text-ink" : selected ? "text-ink" : "text-ink-2")}>
-                      {space.name}
-                    </span>
-                  </button>
-                  {nestedThreads.length > 0 && (
-                    <div className="mt-0.5 mb-1 ml-6 mr-2 flex flex-col gap-0.5 border-l border-line pl-2">
-                      {nestedThreads.map((th) => renderThreadRow(th, "nested"))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </GlideMenu>
-        )}
+        <SidebarSpacesList
+          spaces={p.spaces}
+          activeSpaceId={p.activeSpaceId}
+          isSpaceView={isSpaceView}
+          threadsBySpace={threadsBySpace}
+          onSelectSpace={p.onSelectSpace}
+          onPrefetchSpace={p.onPrefetchSpace}
+          onOpenAllSpaces={p.onOpenAllSpaces}
+          renderThreadRow={renderThreadRow}
+        />
 
         {standaloneThreads.length > 0 && (
           <div className="mt-4">

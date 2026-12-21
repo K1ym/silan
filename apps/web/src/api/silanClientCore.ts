@@ -4,6 +4,7 @@
  */
 
 import type { SpaceCapabilities } from "../lib/v04Contracts.ts";
+import type { FailoverCandidate } from "../lib/v05Contracts.ts";
 import { SilanApiError, SilanHttpBase, type DaemonSseEvent } from "./silanTransport.ts";
 import {
   fetchSpaceSnapshot,
@@ -351,7 +352,15 @@ export class SilanCoreClient extends SilanHttpBase {
 
   botDirectTurn(
     botId: string,
-    payload: { prompt: string; conversationId?: string; includeArchived?: boolean; locale?: "zh" | "en"; thinkingEffort?: string },
+    payload: {
+      prompt: string;
+      conversationId?: string;
+      includeArchived?: boolean;
+      locale?: "zh" | "en";
+      thinkingEffort?: string;
+      harness?: BotHarness;
+      fallbackCandidates?: FailoverCandidate[];
+    },
   ) {
     return this.request<BotDirectTurnResponse>(
       "POST",
@@ -362,7 +371,15 @@ export class SilanCoreClient extends SilanHttpBase {
 
   streamBotDirectTurn(
     botId: string,
-    payload: { prompt: string; conversationId?: string; includeArchived?: boolean; locale?: "zh" | "en"; thinkingEffort?: string },
+    payload: {
+      prompt: string;
+      conversationId?: string;
+      includeArchived?: boolean;
+      locale?: "zh" | "en";
+      thinkingEffort?: string;
+      harness?: BotHarness;
+      fallbackCandidates?: FailoverCandidate[];
+    },
     onEvent: (ev: DaemonSseEvent) => void,
     signal?: AbortSignal,
   ) {
@@ -451,10 +468,43 @@ export class SilanCoreClient extends SilanHttpBase {
     );
   }
 
-  attachSpaceBot(spaceId: string, payload: { botId: string; roleLabel?: string; status?: "active" | "muted" }) {
+  attachSpaceBot(
+    spaceId: string,
+    payload: {
+      botId: string;
+      roleLabel?: string;
+      status?: "active" | "muted";
+      providerOverride?: string;
+      modelOverride?: string;
+      harnessOverride?: BotHarness;
+      capCeiling?: BotCapPreset;
+      disclosureOverride?: Partial<BotDisclosurePolicy>;
+      autoAttached?: boolean;
+    },
+  ) {
     return this.request<{ spaceBot: DaemonSpaceBot }>(
       "POST",
       `/api/spaces/${encodeURIComponent(spaceId)}/bots`,
+      payload,
+    );
+  }
+
+  updateSpaceBot(
+    spaceId: string,
+    botId: string,
+    payload: {
+      roleLabel?: string | null;
+      status?: "active" | "muted";
+      providerOverride?: string | null;
+      modelOverride?: string | null;
+      harnessOverride?: BotHarness | null;
+      capCeiling?: BotCapPreset;
+      disclosureOverride?: Partial<BotDisclosurePolicy> | null;
+    },
+  ) {
+    return this.request<{ spaceBot: DaemonSpaceBot }>(
+      "PATCH",
+      `/api/spaces/${encodeURIComponent(spaceId)}/bots/${encodeURIComponent(botId)}`,
       payload,
     );
   }
@@ -504,6 +554,8 @@ export class SilanCoreClient extends SilanHttpBase {
     disclosedCompartmentIds?: string[];
     locale?: "zh" | "en";
     thinkingEffort?: string;
+    harness?: BotHarness;
+    fallbackCandidates?: FailoverCandidate[];
   }) {
     return this.request<RuntimeTurnResponse>("POST", "/api/runtime/turn", {
       ...payload,
@@ -525,6 +577,8 @@ export class SilanCoreClient extends SilanHttpBase {
       disclosedCompartmentIds?: string[];
       locale?: "zh" | "en";
       thinkingEffort?: string;
+      harness?: BotHarness;
+      fallbackCandidates?: FailoverCandidate[];
     },
     onEvent: (ev: DaemonSseEvent) => void,
     signal?: AbortSignal,

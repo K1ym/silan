@@ -1,19 +1,54 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, WarningCircle, X } from "@/ui/icons";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
-import type { DaemonMarginNote, DaemonNoteConflictDiff } from "@/api/silanTypes";
+import { silanClient } from "@/api/silanClient";
+import { editSharedSpaceNote } from "@/api/sharedSpacesApi";
+import type { DaemonMarginNote, DaemonNote, DaemonNoteConflictDiff } from "@/api/silanTypes";
+import { submitNoteEditBatches, type NoteEditBatchPayload } from "@/features/notes/noteBlockDiff";
+import { SharedSpaceConflictCard } from "@/features/shared/SharedSpaceConflictCard";
+import type { SharedSpaceConflictDraftCard } from "@/lib/v05Contracts";
 
 export type NoteConflictState = {
   message: string;
   actualRevision?: number;
   conflicts: DaemonNoteConflictDiff[];
+  sharedConflictCard?: SharedSpaceConflictDraftCard;
+  targetBlockId?: string;
 };
 
+export async function submitDynamicNoteBatches(
+  spaceKind: "personal" | "shared" | undefined,
+  spaceId: string,
+  noteId: string,
+  batches: readonly NoteEditBatchPayload[],
+  title?: string,
+): Promise<DaemonNote | null> {
+  if (spaceKind === "shared" && batches.length === 1 && batches[0].operations.length === 1) {
+    const op = batches[0].operations[0];
+    if ((op.op === "update" || op.op === "insert") && op.content.trim().length > 0) {
+      const targetBlockId = op.op === "update" ? op.blockId : undefined;
+      const cleanTitle = (batches[0].title ?? title)?.trim();
+      try {
+        const res = await editSharedSpaceNote(spaceId, noteId, {
+          baseRevision: batches[0].baseRevision,
+          ...(targetBlockId ? { blockId: targetBlockId } : {}),
+          content: op.content,
+          ...(cleanTitle ? { title: cleanTitle } : {}),
+        });
+        return res.note;
+      } catch (err) {
+        if (targetBlockId && err && typeof err === "object") {
+          (err as { __targetBlockId?: string }).__targetBlockId = targetBlockId;
+        }
+        throw err;
+      }
+    }
+  }
+  return submitNoteEditBatches((spId, nId, payload) => silanClient.editNote(spId, nId, payload), spaceId, noteId, batches);
+}
+
 export function NoteMarginNotesPopover({
-  marginNotes,
-  busy,
-  onAccept,
-  onDismiss,
+  marginNotes, busy, onAccept, onDismiss,
 }: {
   marginNotes: readonly DaemonMarginNote[];
   busy: boolean;
@@ -26,13 +61,9 @@ export function NoteMarginNotesPopover({
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) setOpen(false);
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
+    const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
@@ -46,9 +77,7 @@ export function NoteMarginNotesPopover({
   return (
     <div ref={containerRef} className="relative">
       <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
+        type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
         className="inline-flex h-7 items-center gap-1.5 rounded-control bg-amber-tint px-2.5 text-meta font-medium text-amber transition-opacity hover:opacity-90"
       >
         <SilanUiIcon name="margin-note" size={13} />
@@ -59,12 +88,7 @@ export function NoteMarginNotesPopover({
         <div className="mat-glass-chrome anim-pop-in absolute top-full right-0 z-30 mt-2 w-80 max-w-[90vw] rounded-card p-3">
           <div className="mb-2 flex items-center justify-between border-b border-line-soft pb-2">
             <span className="text-ui font-medium text-ink">纸边边注</span>
-            <button
-              type="button"
-              aria-label="关闭边注列表"
-              onClick={() => setOpen(false)}
-              className="flex size-6 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink"
-            >
+            <button type="button" aria-label="关闭边注列表" onClick={() => setOpen(false)} className="flex size-6 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink">
               <X size={13} />
             </button>
           </div>
@@ -74,25 +98,13 @@ export function NoteMarginNotesPopover({
                 <div className="text-ui font-medium text-ink">{mn.title}</div>
                 <p className="mt-1 text-meta leading-relaxed text-ink-2">{mn.body}</p>
                 {mn.evidenceQuote && (
-                  <p className="mt-1 border-l-2 border-line-amber pl-2 text-micro text-ink-3">
-                    依据：{mn.evidenceQuote}
-                  </p>
+                  <p className="mt-1 border-l-2 border-line-amber pl-2 text-micro text-ink-3">依据：{mn.evidenceQuote}</p>
                 )}
                 <div className="mt-2 flex items-center justify-end gap-1.5">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void onDismiss(mn)}
-                    className="h-6.5 rounded-control px-2 text-micro text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40"
-                  >
+                  <button type="button" disabled={busy} onClick={() => void onDismiss(mn)} className="h-6.5 rounded-control px-2 text-micro text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40">
                     暂不需要
                   </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void onAccept(mn)}
-                    className="inline-flex h-6.5 items-center gap-1 rounded-control bg-ink px-2 text-micro font-medium text-surface transition-opacity hover:opacity-90 disabled:opacity-40"
-                  >
+                  <button type="button" disabled={busy} onClick={() => void onAccept(mn)} className="inline-flex h-6.5 items-center gap-1 rounded-control bg-ink px-2 text-micro font-medium text-surface transition-opacity hover:opacity-90 disabled:opacity-40">
                     <Check size={11} weight="bold" />
                     <span>采纳为新段落</span>
                   </button>
@@ -107,32 +119,37 @@ export function NoteMarginNotesPopover({
 }
 
 export function NoteConflictBanner({
-  conflict,
-  busy,
-  onReplayMine,
-  onAdoptLatest,
-  onAppendAsNewBlocks,
+  conflict, busy, onReplayMine, onAdoptLatest, onAppendAsNewBlocks, onResolveShared,
 }: {
   conflict: NoteConflictState;
   busy: boolean;
   onReplayMine: () => Promise<void>;
   onAdoptLatest: () => Promise<void>;
   onAppendAsNewBlocks: () => Promise<void>;
+  onResolveShared?: (content: string) => Promise<void>;
 }) {
+  if (conflict.sharedConflictCard) {
+    const card = conflict.sharedConflictCard;
+    return (
+      <SharedSpaceConflictCard
+        card={card}
+        targetBlockId={conflict.targetBlockId}
+        busy={busy}
+        onAdoptRemote={onAdoptLatest}
+        onKeepLocal={() => (onResolveShared ? onResolveShared(card.localProposedMarkdown) : onReplayMine())}
+        onMergeSubmit={(merged) => (onResolveShared ? onResolveShared(merged) : onReplayMine())}
+      />
+    );
+  }
   return (
-    <div
-      role="alert"
-      className="mt-4 rounded-card border border-line-amber bg-amber-tint p-3.5 text-ui text-ink"
-    >
+    <div role="alert" className="mt-4 rounded-card border border-line-amber bg-amber-tint p-3.5 text-ui text-ink">
       <div className="flex items-start gap-2">
         <WarningCircle size={16} className="mt-0.5 shrink-0 text-amber" />
         <div className="min-w-0 flex-1">
           <div className="font-medium text-ink">
             发现并发修订冲突{conflict.actualRevision ? `（最新为 v${conflict.actualRevision}）` : ""}
           </div>
-          <p className="mt-0.5 text-meta text-ink-2">
-            你的本地草稿已完整保留，未发生覆盖。请选择以下任一恢复方式：
-          </p>
+          <p className="mt-0.5 text-meta text-ink-2">你的本地草稿已完整保留，未发生覆盖。请选择以下任一恢复方式：</p>
         </div>
       </div>
 
@@ -154,28 +171,13 @@ export function NoteConflictBanner({
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void onReplayMine()}
-          className="h-7 rounded-control bg-ink px-2.5 text-meta font-medium text-surface transition-opacity hover:opacity-90 disabled:opacity-40"
-        >
+        <button type="button" disabled={busy} onClick={() => void onReplayMine()} className="h-7 rounded-control bg-ink px-2.5 text-meta font-medium text-surface transition-opacity hover:opacity-90 disabled:opacity-40">
           保留我的改动并重放
         </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void onAdoptLatest()}
-          className="h-7 rounded-control bg-surface px-2.5 text-meta font-medium text-ink shadow-hairline transition-colors hover:bg-hover disabled:opacity-40"
-        >
+        <button type="button" disabled={busy} onClick={() => void onAdoptLatest()} className="h-7 rounded-control bg-surface px-2.5 text-meta font-medium text-ink shadow-hairline transition-colors hover:bg-hover disabled:opacity-40">
           采用最新修订
         </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void onAppendAsNewBlocks()}
-          className="h-7 rounded-control bg-surface px-2.5 text-meta text-ink-2 shadow-hairline transition-colors hover:bg-hover hover:text-ink disabled:opacity-40"
-        >
+        <button type="button" disabled={busy} onClick={() => void onAppendAsNewBlocks()} className="h-7 rounded-control bg-surface px-2.5 text-meta text-ink-2 shadow-hairline transition-colors hover:bg-hover hover:text-ink disabled:opacity-40">
           将冲突内容存为新段落块
         </button>
       </div>

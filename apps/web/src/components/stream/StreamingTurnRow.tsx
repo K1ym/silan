@@ -1,7 +1,9 @@
 import { memo, useEffect, useMemo } from "react";
 import { AgentTurnBody, markTurnStreamed } from "@/components/stream/AgentTurnBody";
 import { LoadingState } from "@/ui/ai/LoadingState";
+import { S2ExecutionTimeline } from "@/ui/ai/S2ExecutionTimeline";
 import { StreamingText } from "@/ui/ai/StreamingText";
+import { isS2ToolName } from "@/lib/s2TimelineSummary";
 import { useStreamStore, deriveStreamPhase, type StreamingToolCall, type StreamTurnPhase } from "@/stores/useStreamStore";
 import { AgentTotem } from "@/ui/AgentTotem";
 import { SilanLogo, type SilanMotionState } from "@/ui/SilanLogo";
@@ -53,6 +55,11 @@ export const StreamingTurnRow = memo(function StreamingTurnRow({
   const mappedTools = useMemo(
     () => (buffer && buffer.toolCalls.length > 0 ? buffer.toolCalls.map(toAgentToolCall) : []),
     [buffer?.toolCalls],
+  );
+  const hasS2Tools = useMemo(() => mappedTools.some((t) => isS2ToolName(t.name)), [mappedTools]);
+  const nonS2Tools = useMemo(
+    () => (hasS2Tools ? mappedTools.filter((t) => !isS2ToolName(t.name)) : mappedTools),
+    [hasS2Tools, mappedTools],
   );
   const thinkingKeys = useMemo(
     () => [buffer?.turnId, threadId ? `stream:${threadId}` : null],
@@ -116,8 +123,17 @@ export const StreamingTurnRow = memo(function StreamingTurnRow({
         isStreaming={isStreaming}
         hasAnswerText={Boolean(buffer?.text)}
         thinkingKeys={thinkingKeys}
-        toolCalls={mappedTools}
+        toolCalls={nonS2Tools}
       >
+        {hasS2Tools && (
+          <S2ExecutionTimeline
+            liveTools={mappedTools}
+            isStreaming={isStreaming}
+            harness={speaker?.harness ?? "s2"}
+            spaceId={inFlight?.spaceId ?? buffer?.spaceId ?? null}
+          />
+        )}
+
         {showQuietPhaseMark && (
           <div className="flex items-center gap-2 text-meta text-ink-3">
             <SilanLogo size={20} variant="quarter-glass" state={logoState} className="shrink-0" />

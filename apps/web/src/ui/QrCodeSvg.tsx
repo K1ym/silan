@@ -17,7 +17,12 @@ export type QrSvgMatrixPath = {
 export function buildQrSvgPath(value: string): QrSvgMatrixPath {
   const trimmed = value.trim();
   if (!trimmed) return { path: "", viewSize: 1, moduleCount: 0 };
-  const rows = encode(trimmed, { ecc: "M", border: 0 }).data;
+  let rows: boolean[][];
+  try {
+    rows = encode(trimmed, { ecc: "M", border: 0 }).data;
+  } catch {
+    return { path: "", viewSize: 1, moduleCount: 0 };
+  }
   const size = rows.length;
   const segments: string[] = [];
   let moduleCount = 0;

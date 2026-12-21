@@ -210,6 +210,7 @@ export function SettingsModal(p: SettingsModalProps) {
                   audit={p.privacyAudit}
                   spendSummary={p.spendSummary}
                   auditError={p.sectionErrors.privacy}
+                  onShredCompartment={p.onShredCompartment}
                   onRefreshDaemon={p.onRefreshDaemon}
                   onLogout={p.onLogout}
                   onNotify={p.onNotify}
