@@ -124,10 +124,26 @@ export const S2BatchFilePatchSchema = z
   });
 export type S2BatchFilePatch = z.infer<typeof S2BatchFilePatchSchema>;
 
+const ISO_8601_DATE_OR_TIMESTAMP_RX =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+const S2IsoDateTimeSchema = z
+  .string()
+  .trim()
+  .min(10)
+  .max(64)
+  .refine(
+    (v) => ISO_8601_DATE_OR_TIMESTAMP_RX.test(v) && Number.isFinite(Date.parse(v)),
+    "Must be a valid ISO-8601 date or timestamp string",
+  );
+
+export const S2DocSearchSourceSchema = z.enum(["files", "notes", "memory", "history"]);
+export type S2DocSearchSource = z.infer<typeof S2DocSearchSourceSchema>;
+
 export const S2DocSearchArgsSchema = z
   .object({
     query: z.string().trim().min(1).max(500),
-    sources: z.array(z.enum(["files", "notes", "memory"])).min(1).max(3).default(["files", "notes", "memory"]),
+    sources: z.array(S2DocSearchSourceSchema).min(1).max(4).default(["files", "notes", "memory"]),
     limit: z.number().int().min(1).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxDocSearchLimit).default(15),
     mode: z.enum(["literal", "regex"]).default("literal"),
     ignoreCase: z.boolean().default(true),
@@ -135,8 +151,17 @@ export const S2DocSearchArgsSchema = z
     glob: z.string().trim().min(1).max(256).optional(),
     contextLines: z.number().int().min(0).max(5).default(0),
     excludeDirs: z.array(z.string().trim().min(1).max(128)).max(32).optional(),
+    sinceIso: S2IsoDateTimeSchema.optional(),
+    untilIso: S2IsoDateTimeSchema.optional(),
+    conversationId: IdSchema.optional(),
+    includeTraces: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.sinceIso !== undefined && v.untilIso !== undefined && Date.parse(v.sinceIso) > Date.parse(v.untilIso)) {
+      ctx.addIssue({ code: "custom", path: ["untilIso"], message: "untilIso must be >= sinceIso" });
+    }
+  });
 export type S2DocSearchArgs = z.infer<typeof S2DocSearchArgsSchema>;
 
 const S2_CONTRACT_UTF8_ENCODER = new TextEncoder();

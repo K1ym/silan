@@ -39,9 +39,11 @@ import {
   scrubAndRepairPersistedHistory,
 } from "./trajectory-store.ts";
 import { listBotTurnsPaginatedInDb } from "../stores/settings.ts";
-import type { DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
+import type { DaemonAuthContext, RouteMemoryWikiDeps, RouteSafeDaemonDeps, RouteStorageCoreDeps } from "../types.ts";
 
-export function collectShreddedExclusions(deps: RouteSafeDaemonDeps): {
+export function collectShreddedExclusions(
+  deps: Pick<RouteStorageCoreDeps, "store"> & Pick<RouteMemoryWikiDeps, "memoryStore">,
+): {
   excludedBotIds: Set<string>;
   excludedCompartmentIds: Set<string>;
 } {

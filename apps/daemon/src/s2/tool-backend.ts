@@ -28,6 +28,7 @@ import {
 import { computeSpaceMandateFingerprint } from "../services/trust-cells.ts";
 import { resolveMemoryReadAccess } from "../runtime/bot-turn.ts";
 import { searchMountedSpaceFiles, validateDocSearchArgs } from "./doc-search.ts";
+import { readSovereignHistoryTurnWindow, searchSovereignHistory } from "./history-search.ts";
 import {
   S2_CONFIRM_PROGRAM_HASH,
   abortS2RunsForTarget,
@@ -134,6 +135,18 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
     },
 
     async docReadWindow(args) {
+      if (args.targetKind === "history_turn") {
+        return readSovereignHistoryTurnWindow({
+          deps,
+          auth,
+          space,
+          bot: bot ?? null,
+          memoryCtx: params.memoryCtx,
+          args,
+          redactText,
+        });
+      }
+
       if (args.targetKind === "note") {
         if (!space) throw new Error("SpaceRequiredForNoteRead");
         const note = deps.noteStore.getNote(args.noteId!);
@@ -249,14 +262,32 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
               }))
           : [];
 
+      const historySearchRes = args.sources.includes("history")
+        ? await searchSovereignHistory({
+            deps,
+            auth,
+            space,
+            bot: bot ?? null,
+            memoryCtx: params.memoryCtx,
+            args,
+            redactText,
+            timeoutMs:
+              ctx.policyTools?.docSearchTimeoutMs ??
+              deps.s2AssetRegistry?.getSnapshot().policy.tools.docSearchTimeoutMs ??
+              5_000,
+            signal: ctx.signal,
+          })
+        : null;
+
       return {
         query: redactText(args.query),
         engine: fileSearchRes?.engine ?? "node",
-        truncated: fileSearchRes?.truncated ?? false,
-        ...(fileSearchRes?.timedOut ? { timedOut: true } : {}),
+        truncated: Boolean(fileSearchRes?.truncated || historySearchRes?.truncated),
+        ...(fileSearchRes?.timedOut || historySearchRes?.timedOut ? { timedOut: true } : {}),
         files: fileSearchRes?.hits ?? [],
         notes: noteHits,
         memory: memoryHits,
+        ...(historySearchRes ? { history: historySearchRes.hits } : {}),
       };
     },
 

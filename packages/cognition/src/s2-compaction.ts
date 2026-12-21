@@ -131,6 +131,8 @@ function collectToolCallTargets(
   if (call.name === "doc_read_window") {
     if (pathVal) { manifest.readFiles.add(pathVal); manifest.evictedReadTargets.add(`file:${pathVal}`); }
     if (noteVal) { manifest.touchedNotes.add(noteVal); manifest.evictedReadTargets.add(`note:${noteVal}`); }
+    const turnVal = typeof args.turnId === "string" && args.turnId.trim() ? args.turnId.trim() : null;
+    if (turnVal) { manifest.evictedReadTargets.add(`history_turn:${turnVal}`); }
   } else if (call.name === "doc_search") {
     if (typeof args.query === "string" && args.query.trim()) {
       manifest.evictedReadTargets.add(`search:${args.query.trim()}`);

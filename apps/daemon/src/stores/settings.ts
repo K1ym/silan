@@ -14,6 +14,7 @@ import {
 } from "../../../../packages/ports/src/model/index.ts";
 import type { BotChatTurnRecord } from "./bots.ts";
 import { collectDaemonExcludedState, filterExcludedCitations } from "./shred-purge.ts";
+import { optimizeTurnsFtsIfExists } from "./turn-history-fts.ts";
 import type { ChatTurnCitation, ChatTurnRow } from "./mappers.ts";
 import { mapChatTurnRow, safeParseJson } from "./mappers.ts";
 import type { DaemonDefaultModelConfig } from "../types.ts";
@@ -318,6 +319,7 @@ export function deleteSpaceConversationWithTurnIdsInDb(
   const res = db
     .prepare(`DELETE FROM chat_turns WHERE space_id = ? AND conversation_id = ?`)
     .run(spaceId, conversationId);
+  if (Number(res.changes) > 0) optimizeTurnsFtsIfExists(db);
   return { deletedTurns: Number(res.changes), deletedTurnIds: rows.map((r) => r.id) };
 }
 
@@ -444,6 +446,7 @@ export function deleteBotConversationWithTurnIdsInDb(
   const res = db
     .prepare(`DELETE FROM bot_chat_turns WHERE bot_id = ? AND conversation_id = ?`)
     .run(botId, conversationId);
+  if (Number(res.changes) > 0) optimizeTurnsFtsIfExists(db);
   return { deletedTurns: Number(res.changes), deletedTurnIds: rows.map((r) => r.id) };
 }
 

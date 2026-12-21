@@ -8,6 +8,7 @@ import { purgeSpaceConnectorsInTx } from "./connectors.ts";
 import { purgeSpaceMcpAttachmentsInTx } from "./mcp.ts";
 import { scrubSpaceFromMcpMemoryEventsInTx } from "./mcp-memory.ts";
 import { purgeSpaceNodesInTx } from "./nodes.ts";
+import { purgeTurnsFtsInTx } from "./turn-history-fts.ts";
 import type { PendingShredCompartment } from "../types.ts";
 
 export interface StoreTxHelpers {
@@ -156,7 +157,9 @@ export function purgeDaemonCompartmentData(
   let deletedChatTurns = 0;
   let deletedEvents = 0;
   const collabEntityIds: string[] = [];
+  let purgedBotId: string | null = null;
 
+  db.exec("PRAGMA secure_delete = ON;");
   db.exec("BEGIN IMMEDIATE");
   try {
     if (spaceId) {
@@ -204,6 +207,7 @@ export function purgeDaemonCompartmentData(
         .prepare(`SELECT id, name, handle FROM bots WHERE compartment_id = ?`)
         .get(validCompartment) as { id: string; name: string; handle: string } | undefined;
       if (botRow) {
+        purgedBotId = botRow.id;
         const botCollab = purgeBotCollaborationsInTx(db, validCompartment, botRow.id);
         collabEntityIds.push(...botCollab.touchedRunIds, ...botCollab.deletedRoundIds);
         db.prepare(`DELETE FROM space_bots WHERE bot_id = ?`).run(botRow.id);
@@ -282,6 +286,8 @@ export function purgeDaemonCompartmentData(
       const ph = chunk.map(() => "?").join(", ");
       deletedEvents += Number(db.prepare(`DELETE FROM daemon_events WHERE entity_id IN (${ph})`).run(...chunk).changes);
     }
+    // Belt-and-suspenders purge + FTS5 segment optimize so 0 raw bytes survive after WAL TRUNCATE + VACUUM.
+    purgeTurnsFtsInTx(db, { compartmentId: validCompartment, spaceId, botId: purgedBotId });
     // Record durable shredded-compartment tombstone (zero new tables) to block post-shred chat_turns writes.
     db.prepare(`INSERT OR REPLACE INTO daemon_meta(key, value) VALUES (?, ?)`).run(
       `shredded_compartment:${validCompartment}`,
