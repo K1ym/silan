@@ -99,6 +99,16 @@ import {
   type PurgeDaemonCompartmentResult,
   type StoreTxHelpers,
 } from "./shred-purge.ts";
+import {
+  ensureTurnsFtsSchema,
+  getRawConversationTurnForReadInDb,
+  searchRawConversationTurnsInDb,
+  type RawConversationTurnHit,
+  type RawConversationTurnRecord,
+  type RawConversationTurnSearchOptions,
+  type RawConversationTurnSearchResult,
+  type RawTurnSearchScope,
+} from "./turn-history-fts.ts";
 
 export {
   collectDaemonExcludedState,
@@ -107,6 +117,11 @@ export {
   truncateEventText,
   type ExcludedShredState,
   type PurgeDaemonCompartmentResult,
+  type RawConversationTurnHit,
+  type RawConversationTurnRecord,
+  type RawConversationTurnSearchOptions,
+  type RawConversationTurnSearchResult,
+  type RawTurnSearchScope,
   type StoreTxHelpers,
 };
 
@@ -344,6 +359,7 @@ export class DaemonStore {
     this.bots = new BotStore(this.txHelpers());
     this.collaborations = new CollaborationStore(this.txHelpers());
     ensureChatHistorySchema(this.db);
+    ensureTurnsFtsSchema(this.db);
     this.contracts = new ContractDriftStore(this.txHelpers());
     this.isolated = new IsolatedRunStore(this.txHelpers());
     this.mcp = new McpConnectorStore(this.txHelpers());
@@ -824,8 +840,18 @@ export class DaemonStore {
   listCommitments(spaceId?: string): Commitment[] { return listCommitmentsInDb(this.db, spaceId); }
   getCommitment(id: string): Commitment | undefined { return getCommitmentInDb(this.db, id); }
   updateCommitment(id: string, raw: UpdateCommitmentInput, authorityEpoch: number): Commitment | undefined { return updateCommitmentInDb(this.txHelpers(), id, raw, authorityEpoch); }
-  recordChatTurn(input: Omit<ChatTurnRecord, "id" | "createdAtMs"> & { id?: string }): ChatTurnRecord { return recordChatTurnInDb(this.db, { ...input, createdAtMs: this.nowMs() }); }
+  recordChatTurn(input: Omit<ChatTurnRecord, "id" | "createdAtMs"> & { id?: string; createdAtMs?: number }): ChatTurnRecord { return recordChatTurnInDb(this.db, { ...input, createdAtMs: input.createdAtMs ?? this.nowMs() }); }
   listChatTurns(spaceId: string, conversationId?: string, limit = 50): ChatTurnRecord[] { return listChatTurnsInDb(this.db, spaceId, conversationId, limit); }
+  searchRawConversationTurns(scope: RawTurnSearchScope, opts: RawConversationTurnSearchOptions): RawConversationTurnSearchResult {
+    return searchRawConversationTurnsInDb(this.db, scope, opts);
+  }
+  getRawConversationTurnForRead(
+    scope: RawTurnSearchScope,
+    turnId: string,
+    opts?: { conversationId?: string; excludedBotIds?: ReadonlySet<string>; excludedCompartmentIds?: ReadonlySet<string> },
+  ): RawConversationTurnRecord | null {
+    return getRawConversationTurnForReadInDb(this.db, scope, turnId, opts);
+  }
   updateChatTurnReply(spaceId: string, turnId: string, assistantReply: string): void {
     this.db.prepare(`UPDATE chat_turns SET assistant_reply = ? WHERE space_id = ? AND id = ?`).run(assistantReply, spaceId, turnId);
   }

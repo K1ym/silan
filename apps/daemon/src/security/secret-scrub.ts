@@ -9,6 +9,7 @@ import { assertArtifactsDirIntegrity } from "../../../../packages/ports/src/effe
 import { EncryptedPreimageStore } from "../../../../packages/ports/src/fs/index.ts";
 import { getPatternOnlyLeakFirewall, OutputRedactor, secureDeleteFile } from "../../../../packages/secrets/src/index.ts";
 import { isUnrestrictedHuman } from "../routes/helpers.ts";
+import { optimizeTurnsFtsIfExists } from "../stores/turn-history-fts.ts";
 import type { DaemonAuthContext, DaemonRouterDeps } from "../types.ts";
 
 const SPACE_ARTIFACT_CATEGORIES = ["connectors", "evidence", "handoffs", "nodes", "sessions"] as const;
@@ -537,6 +538,7 @@ export function executePostSendSecretScrub(params: {
   // 1. Atomic sweep across daemon.sqlite
   const daemonDb = deps.store.getDatabase();
   const allowMountedBotPrivate = isUnrestrictedHuman(auth) && params.includeMountedBotPrivateHistory === true;
+  daemonDb.exec("PRAGMA secure_delete = ON;");
   daemonDb.exec("BEGIN IMMEDIATE");
   try {
     counts.daemon_chat_turns = scrubRows(
@@ -600,6 +602,9 @@ export function executePostSendSecretScrub(params: {
       daemonDb, "preference_sample_sets", "id", ["payload_json"],
       "space_id = ? OR compartment_id = ?", [space.id, space.compartmentId], scrub,
     );
+    if (counts.daemon_chat_turns > 0 || counts.daemon_bot_chat_turns > 0) {
+      optimizeTurnsFtsIfExists(daemonDb);
+    }
     daemonDb.exec("COMMIT");
   } catch (err) {
     daemonDb.exec("ROLLBACK");

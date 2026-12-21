@@ -31,16 +31,18 @@ export const DEFAULT_S2_PROMPT_BUNDLE: S2PromptBundle = Object.freeze(
       },
       doc_read_window: {
         snippet:
-          "Read bounded line windows of mounted files (returns sha256 and existed state) or Dynamic Note sections (returns baseRevision).",
+          "Read bounded line windows of mounted files (returns sha256 and existed state), Dynamic Note sections (returns baseRevision), or lossless conversation history turns (targetKind: history_turn with turnId).",
         guidelines: [
           "Always inspect a file or note with doc_read_window before proposing edits so sha256 and baseRevision stay exact.",
+          "After locating a hit with doc_search(sources: [\"history\"]), inspect the bounded turn text and paired trace excerpts via doc_read_window(targetKind: \"history_turn\", turnId).",
         ],
       },
       doc_search: {
         snippet:
-          "Search across mounted workspace files, Dynamic Notes, and Space memory projections without spawning a host shell.",
+          "Search across mounted workspace files, Dynamic Notes, Space memory projections, and (opt-in sources: [\"history\"]) lossless conversation history & encrypted S2 tool traces without spawning a host shell.",
         guidelines: [
           "Prefer doc_search to locate specific terms, figures, or quotes across large workspaces before opening full windows.",
+          "Include \"history\" in doc_search sources when searching for exact error messages, buried tool outputs, or verbatim quotes from earlier sessions not captured in distilled memory.",
         ],
       },
       recall_evidence: {

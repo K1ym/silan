@@ -53,10 +53,13 @@ export type S2DocCatalogArgs = z.infer<typeof S2DocCatalogArgsSchema>;
 
 export const S2DocReadWindowArgsSchema = z
   .object({
-    targetKind: z.enum(["file", "note"]),
+    targetKind: z.enum(["file", "note", "history_turn"]),
     path: z.string().trim().min(1).max(2048).optional(),
     noteId: IdSchema.optional(),
     sectionId: z.string().trim().min(1).max(256).optional(),
+    turnId: IdSchema.optional(),
+    conversationId: IdSchema.optional(),
+    includeTraces: z.boolean().optional(),
     startLine: z.number().int().min(1).max(1_000_000).default(1),
     maxLines: z.number().int().min(1).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines).default(120),
   })
@@ -67,6 +70,9 @@ export const S2DocReadWindowArgsSchema = z
     }
     if (v.targetKind === "note" && !v.noteId) {
       ctx.addIssue({ code: "custom", message: "noteId is required when targetKind is 'note'" });
+    }
+    if (v.targetKind === "history_turn" && !v.turnId) {
+      ctx.addIssue({ code: "custom", message: "turnId is required when targetKind is 'history_turn'" });
     }
   });
 export type S2DocReadWindowArgs = z.infer<typeof S2DocReadWindowArgsSchema>;
@@ -135,14 +141,17 @@ export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
   },
   {
     name: "doc_read_window",
-    description: `Read a bounded line window (<= ${S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines} lines) of a mounted file (returns sha256 + existed) or a Dynamic Note section (returns baseRevision).`,
+    description: `Read a bounded line window (<= ${S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines} lines) of a mounted file (returns sha256 + existed), a Dynamic Note section (returns baseRevision), or a lossless conversation history turn (targetKind='history_turn' with turnId and optional paired S2 trace excerpts).`,
     parameters: {
       type: "object",
       properties: {
-        targetKind: { type: "string", enum: ["file", "note"] },
+        targetKind: { type: "string", enum: ["file", "note", "history_turn"] },
         path: { type: "string" },
         noteId: { type: "string" },
         sectionId: { type: "string" },
+        turnId: { type: "string" },
+        conversationId: { type: "string" },
+        includeTraces: { type: "boolean" },
         startLine: { type: "integer", minimum: 1 },
         maxLines: { type: "integer", minimum: 1, maximum: S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines },
       },
@@ -155,12 +164,13 @@ export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
   },
   {
     name: "doc_search",
-    description: "Search across mounted files, Dynamic Notes FTS5, and Space memory projections without spawning a host shell.",
+    description:
+      "Search across mounted files, Dynamic Notes FTS5, Space memory projections, and (opt-in sources: ['history']) read-only lossless conversation history & encrypted S2 tool traces without spawning a host shell. Include 'history' in sources to locate exact error codes, buried tool outputs, or verbatim quotes from earlier sessions not captured in distilled memory.",
     parameters: {
       type: "object",
       properties: {
         query: { type: "string" },
-        sources: { type: "array", items: { type: "string", enum: ["files", "notes", "memory"] } },
+        sources: { type: "array", items: { type: "string", enum: ["files", "notes", "memory", "history"] } },
         limit: { type: "integer", minimum: 1, maximum: S2_HARD_KERNEL_CEILINGS.absoluteMaxDocSearchLimit },
         mode: { type: "string", enum: ["literal", "regex"] },
         ignoreCase: { type: "boolean" },
@@ -168,6 +178,11 @@ export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
         glob: { type: "string" },
         contextLines: { type: "integer", minimum: 0, maximum: 5 },
         excludeDirs: { type: "array", items: { type: "string" } },
+        sinceIso: { type: "string" },
+        untilIso: { type: "string" },
+        conversationId: { type: "string" },
+        includeTraces: { type: "boolean" },
+        excludeSuperseded: { type: "boolean" },
       },
       required: ["query"],
     },

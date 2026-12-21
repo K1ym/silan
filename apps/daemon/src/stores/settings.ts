@@ -5,6 +5,7 @@ import {
   type RuntimeModelSettings,
   type SpeakerAttribution,
 } from "../../../../packages/contracts/src/index.ts";
+import { runStrictWalTruncateAndVacuum } from "../../../../packages/memory/src/index.ts";
 import {
   DEFAULT_OPENAI_COMPATIBLE_PROVIDER,
   DEFAULT_PROVIDER_PROBE_DESCRIPTORS,
@@ -14,6 +15,7 @@ import {
 } from "../../../../packages/ports/src/model/index.ts";
 import type { BotChatTurnRecord } from "./bots.ts";
 import { collectDaemonExcludedState, filterExcludedCitations } from "./shred-purge.ts";
+import { optimizeTurnsFtsIfExists } from "./turn-history-fts.ts";
 import type { ChatTurnCitation, ChatTurnRow } from "./mappers.ts";
 import { mapChatTurnRow, safeParseJson } from "./mappers.ts";
 import type { DaemonDefaultModelConfig } from "../types.ts";
@@ -312,13 +314,47 @@ export function deleteSpaceConversationWithTurnIdsInDb(
   spaceId: string,
   conversationId: string,
 ): { deletedTurns: number; deletedTurnIds: string[] } {
-  const rows = db
-    .prepare(`SELECT id FROM chat_turns WHERE space_id = ? AND conversation_id = ?`)
-    .all(spaceId, conversationId) as Array<{ id: string }>;
-  const res = db
-    .prepare(`DELETE FROM chat_turns WHERE space_id = ? AND conversation_id = ?`)
-    .run(spaceId, conversationId);
-  return { deletedTurns: Number(res.changes), deletedTurnIds: rows.map((r) => r.id) };
+  const inOuterTx = db.isTransaction;
+  if (!inOuterTx) db.exec("PRAGMA secure_delete = ON;");
+  let deletedTurns = 0;
+  let deletedTurnIds: string[] = [];
+  const runBody = () => {
+    const rows = db
+      .prepare(`SELECT id FROM chat_turns WHERE space_id = ? AND conversation_id = ?`)
+      .all(spaceId, conversationId) as Array<{ id: string }>;
+    deletedTurnIds = rows.map((r) => r.id);
+    const res = db
+      .prepare(`DELETE FROM chat_turns WHERE space_id = ? AND conversation_id = ?`)
+      .run(spaceId, conversationId);
+    deletedTurns = Number(res.changes);
+    if (deletedTurns > 0) optimizeTurnsFtsIfExists(db);
+  };
+  if (inOuterTx) {
+    db.exec("SAVEPOINT silan_delete_space_conv");
+    try {
+      runBody();
+      db.exec("RELEASE SAVEPOINT silan_delete_space_conv");
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK TO SAVEPOINT silan_delete_space_conv");
+        db.exec("RELEASE SAVEPOINT silan_delete_space_conv");
+      } catch { /* keep original error */ }
+      throw err;
+    }
+  } else {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      runBody();
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+    if (deletedTurns > 0) {
+      runStrictWalTruncateAndVacuum(db, `daemon:delete_space_conv:${spaceId}:${conversationId}`);
+    }
+  }
+  return { deletedTurns, deletedTurnIds };
 }
 
 export function deleteSpaceConversationInDb(
@@ -438,13 +474,47 @@ export function deleteBotConversationWithTurnIdsInDb(
   botId: string,
   conversationId: string,
 ): { deletedTurns: number; deletedTurnIds: string[] } {
-  const rows = db
-    .prepare(`SELECT id FROM bot_chat_turns WHERE bot_id = ? AND conversation_id = ?`)
-    .all(botId, conversationId) as Array<{ id: string }>;
-  const res = db
-    .prepare(`DELETE FROM bot_chat_turns WHERE bot_id = ? AND conversation_id = ?`)
-    .run(botId, conversationId);
-  return { deletedTurns: Number(res.changes), deletedTurnIds: rows.map((r) => r.id) };
+  const inOuterTx = db.isTransaction;
+  if (!inOuterTx) db.exec("PRAGMA secure_delete = ON;");
+  let deletedTurns = 0;
+  let deletedTurnIds: string[] = [];
+  const runBody = () => {
+    const rows = db
+      .prepare(`SELECT id FROM bot_chat_turns WHERE bot_id = ? AND conversation_id = ?`)
+      .all(botId, conversationId) as Array<{ id: string }>;
+    deletedTurnIds = rows.map((r) => r.id);
+    const res = db
+      .prepare(`DELETE FROM bot_chat_turns WHERE bot_id = ? AND conversation_id = ?`)
+      .run(botId, conversationId);
+    deletedTurns = Number(res.changes);
+    if (deletedTurns > 0) optimizeTurnsFtsIfExists(db);
+  };
+  if (inOuterTx) {
+    db.exec("SAVEPOINT silan_delete_bot_conv");
+    try {
+      runBody();
+      db.exec("RELEASE SAVEPOINT silan_delete_bot_conv");
+    } catch (err) {
+      try {
+        db.exec("ROLLBACK TO SAVEPOINT silan_delete_bot_conv");
+        db.exec("RELEASE SAVEPOINT silan_delete_bot_conv");
+      } catch { /* keep original error */ }
+      throw err;
+    }
+  } else {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      runBody();
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+    if (deletedTurns > 0) {
+      runStrictWalTruncateAndVacuum(db, `daemon:delete_bot_conv:${botId}:${conversationId}`);
+    }
+  }
+  return { deletedTurns, deletedTurnIds };
 }
 
 export function deleteBotConversationInDb(
