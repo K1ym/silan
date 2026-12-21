@@ -1,6 +1,6 @@
 # Silan Design Principles · 交互与信息披露原则
 
-> **状态**：Track A-0 设计原则（持续随 Lev 确认演进；作为高保真原型与 `apps/web` 实现的评审门禁）。
+> **状态**：Design Charter v2.0（2026-12-21 升级：融入「全局优雅」「成熟底座 × Silan Token 反手搓」「Lobe UI 对齐 11 类组件体系」「思考流与克制微质感宪章」；持续随 Lev 确认演进，作为 `@silan/ui`、`apps/ui-docs` 与 `apps/web` 的设计门禁）。
 > **品牌与文案基线**：所有视觉资产、色彩字体、产品术语与文本气质严格对齐 [`../brand/BRAND_GUIDELINES.md`](../brand/BRAND_GUIDELINES.md)（克制、成熟、平实、可靠；统一使用「动态笔记」「待确认」「记忆引用」「隐私与权限」「协作者 / 代理」「流程」「彻底遗忘」「边注」「模型路由」）。
 > **定位**：约束所有页面的信息密度、视觉节奏与交互克制，防止个人 Agent OS 滑向传统聊天侧边栏壳或高噪音监控仪表盘。
 
@@ -71,7 +71,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **待确认 / 外发申请** | **0 占位**（完全不出现） | 存在不可逆外发/写入等待确认 | 直接贴合在底部 `PromptBar` 上方呈紧凑申请条（可原位预览正文、暂缓或一键 `确认执行 ⏎`） | 确认/暂缓后立刻退场，有运行任务则平滑切为迷你工作面条 |
 | **进行中的对话与后台代理** | **0 占位**（空闲空间零子行） | 有后台异步处理、托管浏览器执行或等待回复的 1v1 对话 | **直接嵌套挂在左侧栏各自所属空间之下**（细竖线子行），并在底部 `PromptBar` 上方以迷你工作面条提示；点开右侧「Silan 的工作面」实时查看、接管或回放每一步 | 已完成后自动脱离空间子行并落入 `最近`，无活跃任务即零占位 |
-| **前提翻案 / 双向承诺 / 输入法捕获** | **0 占位**（静默入库可查） | 前提被新证据推翻、承诺临期、或刚捕获高信号事项 | `此刻` 页按内容形态精准呈现（翻案用旧→新双栏对比卡；承诺与输入法用双列轻便签），避免千篇一律的横条列表 | 处理/忽略后收折为 1 行安静回执或退场 |
+| **前提翻案 / 双向跟进 / 输入法捕获** | **0 占位**（静默入库可查） | 前提被新证据推翻、承诺临期、或刚捕获高信号事项 | `Today` 主窗口按内容形态精准呈现（翻案用旧→新双栏对比卡；「我来跟进 / 对方跟进」与输入法捕获用双列轻便签），避免千篇一律的横条列表 | 处理/忽略后收折为 1 行安静回执或退场 |
 | **15–50+ 空间目录** | 左侧只保留常驻置顶空间 + 有处理中任务的临时浮出空间 | 点击 `全部 N` 或按 `⌘K` | 进入「全部空间」全览或瞬切面板（按推进中/等待/归档分组） | 选中后瞬切并收合 |
 | **空间状态与动态笔记 / 无边画布 / 文件** | 进入空间围绕核心对话，以极简线索按空间内容自然浮出脉络与文件夹对象 | 点击任意对象或对话中的对象锚点 | 动态笔记/无边画布/推演/表格/Diff 全幅通高展开；需要对照或查看代理执行时滑出右侧「Silan 的工作面」 | 关闭右侧工作面即回归单画幅沉浸 |
 | **协作对话流（空间内）** | 专注写作模式下收为底部极简 `PromptBar`（不硬占半屏） | 主动提问、选中文本唤起动作、或点开伴随栏 | 平滑滑出伴随流（或切为居中对话主角）；句内轻代理产出后**自动折成紧凑卡** | 收折后回到纯画布 + 底部 `PromptBar` |
@@ -84,12 +84,39 @@
 
 ---
 
-## 四、视觉质感、品牌规范与组件复用红线（对齐 `BRAND_GUIDELINES.md`）
+## 四、视觉质感、Token 驱动与克制微质感宪章（对齐 `BRAND_GUIDELINES.md`）
 
 1. **通透纯白主画布与无嵌套原则（Luminous White & Anti-Nesting）**：浅色主画布采用纯白 `#FFFFFF`、极淡中性侧栏 `#FBFBFB` 与轻托盘细线立骨，避免叠压多层重灰导致画面发闷，不在已有面板内重复套白盒子；深色采用纯中性黑曜石（`#0E0E0F` 画布 / `#121214` 侧栏）。
-2. **克制建筑感边角与单点用色（95% 纯中性黑白灰 + 勿忘我钴蓝 `#2F5FA8`）**：
-   - 统一语义圆角体系（小徽标/标签 `4px`，按钮 `6px`，分段控件与托盘保持同心圆角），避免泛滥的胶囊大按钮；
+2. **单一 Token 真源与克制建筑感用色（95% 纯中性黑白灰 + 勿忘我钴蓝 `#2F5FA8`）**：
+   - 全站所有组件与第三方无样式原语统一消费 [`packages/ui/src/styles/tokens.css`](../../packages/ui/src/styles/tokens.css) 单一 CSS 变量控制面板（明暗双极自动派生 tint、阴影与玻璃边缘，禁止散落硬编码色值）；
+   - 统一语义同心圆角体系（由 `--radius-scale` 统一缩放：小徽标 `4px`，按钮 `6px`，行项 `8px`，卡片 `12px`，抽屉/浮层同心递增），避免泛滥的胶囊大按钮；
    - **唯一品牌主色为勿忘我钴蓝 `#2F5FA8`**（深色选中态 `#76B4FA`），单屏至多一处大面积钴蓝，且液态玻璃四分之一勿忘我锚点专属 Silan 主脑；
    - **暖琥珀 `#C8963E`（浅色正文 `#745002` / 深色 `#E2B66D`）**单屏严格克制使用，仅作待确认或翻案微标，绝不涂满卡片顶边、头像或进度条；成功苔绿 `#437746` 仅用于已验证终态；错误砖红 `#AB4235` 仅用于未完成或高危越限。
-3. **品牌字栈与清晰对比度**：严格遵循 `BRAND_GUIDELINES.md` §4——标题/计数/日期用自托管 `Outfit`（400–500），元信息/时间戳/短码用 `IBM Plex Mono`（严格 400 weight，不加粗），正文与中文内容使用宿主系统无衬线字体并启用 `tabular-nums`，确保各级辅字清晰易读。
-4. **图标与原语统一复用**：`90%` 通用图标采用 `@phosphor-icons/react`（默认 `regular` 1.5px，选中态 `duotone` 钴蓝）+ `10%` Silan 核心领域 18 枚定制图标（`ui/SilanUiIcon.tsx`）+ 哑光瓷石图腾（`ui/AgentTotem.tsx`）；所有界面统一复用 `apps/web/src/ui/` 原语与 `foundation.css` / `materials.css` 单一 CSS 设计系统，不按页面重复造散装样式。
+3. **克制型建筑微质感（允许）vs 营销炫光（禁止）**：
+   - **允许并提倡的克制微质感**：`ProgressiveBlur`（滚动边缘柔化渐隐）、`ScrollShadow`、`GlideHighlight`（物理跟随激活底托）、`DotGrid`（无边画布与空白面极淡点阵纸纹）、`HairlineDivider`（亚像素结构分隔线）、`Skeleton`（瓷面低对比静默骨架）、`TextShimmer`（思考中低对比扫光）。
+   - **坚决禁止的营销与炫光噪音**：官网营销级极光背景（`AuroraBackground`）、流体噪点渐变（`FluidGradient`/`Grainient`）、霓虹聚光灯发光卡（`Spotlight`）、炫彩渐变大按钮、3D 渲染场景、Logo 跑马灯与卡通 3D 表情。
+4. **原生刷新率 VSync 与冷静动效纪律**：
+   - **严禁写死 `60fps` / `16ms` 帧预算**——滚动贴合、流式合批与过渡动画必须尊重宿主显示器原生刷新率（`60Hz–240Hz`）并走 `requestAnimationFrame`；
+   - 高频微交互 `≤ 150ms`，抽屉/面板 `≤ 220ms`，以 `transform` / `opacity` 优先，严格服从 `prefers-reduced-motion`。
+5. **品牌字栈、图标与单一真源**：严格遵循 `BRAND_GUIDELINES.md` §4 & §8——标题/计数/日期用自托管 `Outfit`（400–500），元信息/时间戳/短码用 `IBM Plex Mono`（严格 400 weight，不加粗），正文与中文使用宿主系统无衬线字体并启用 `tabular-nums`；图标采用 `90%` `@phosphor-icons/react`（`regular` 1.5px / 选中 `duotone` 钴蓝）+ `10%` 18 枚 Silan 核心领域图标 + 哑光瓷石图腾；所有界面统一消费 `@silan/ui`（`packages/ui`），零散装重复样式。
+
+---
+
+## 五、组件选型、反手搓与思考流升级宪章（Adopt Headless, Own the Tokens）
+
+1. **反手搓铁律（Mature Primitives + Silan Tokens）**：
+   - 严禁手搓通用交互状态机、无障碍焦点陷阱、键盘导航、浮层防裁切、拖拽分栏、流式 Markdown 解析或智能贴底滚动引擎；
+   - 统一在纯 Props-Only 的 `@silan/ui`（`packages/ui`，零业务 Store/IO）中引入**一流成熟、宽松开源许可（MIT / Apache-2.0）、原生兼容 React 19** 的 headless 或组合式原语，再以 Silan CSS Token 统一换皮；`apps/web` 与 `apps/ui-docs` 直接消费同一份组件源码。
+2. **锁定成熟开源底座矩阵**：
+   - **交互与表单原语**：`@base-ui/react`（MIT，React 19 原生：`Accordion`, `Avatar`, `Checkbox`, `Collapsible`, `Combobox`, `ContextMenu`, `Dialog`, `Drawer`, `Menu`, `Popover`, `Progress`, `RadioGroup`, `ScrollArea`, `Select`, `Separator`, `Slider`, `Switch`, `Tabs`, `Toast`, `ToggleGroup`, `Tooltip`）；
+   - **动效与排序手势**：`motion`（MIT：`layoutId` 共享过渡、弹簧物理、`Reorder`）；
+   - **布局、日历、命令与轻提示**：`react-resizable-panels`（MIT）、`@floating-ui/dom`（MIT）、`@daypicker/react` + `date-fns`（MIT）、`cmdk`（MIT）、`sonner`（MIT）；
+   - **富文本与流式渲染**：`@tiptap/*`（MIT）、`streamdown` + `@streamdown/cjk`（Apache-2.0）、`shiki`（MIT）、`use-stick-to-bottom`（MIT）。
+3. **思考流与推理执行流宪章（Reasoning & Chain-of-Thought Stream）**：
+   - **禁止用简陋 `<pre>` 文本框承载模型思考流**；采用 **`streamdown` + `@streamdown/cjk`**（流式 Markdown 安全渲染，原生容忍未闭合语法）+ **`use-stick-to-bottom`**（流式智能贴底，用户手动上翻即放手、滚回底部自动续粘）+ **`@base-ui/react/collapsible`**，并吸收 **Vercel `ai-elements`（Apache-2.0）与 `prompt-kit`（MIT）** 的成熟组合式架构：
+     - **连续推理流（`Reasoning` / 升级版 `ThinkingState`）**：思考中自动展开、低对比 `TextShimmer`（「思考中」）+ 实时 `ElapsedTime` + 顶底 `ProgressiveBlur` 柔化 + 智能贴底；正文输出启动后自动优雅收折为单行「已思考 X.Xs」，展开后仍保留完整富文本/列表/行内代码排版；
+     - **多步推理链路（`ChainOfThought`）**：以统一纵线步骤树收敛「阶段思考 → 工具调用 → 记忆检索来源 → 沙箱输出 → 子结果」，状态严格对齐 `思考中 / 处理中 / 等待确认 / 已完成 / 未完成`，无缝衔接 Silan 2PC **待确认**、运行中软插话与零明文凭据脱敏。
+4. **组件文档站科学分类标准（对齐 Lobe UI 11 组）**：
+   - `apps/ui-docs` 统一按「交互职责 × 领域」正交组织（不再按工程文件夹堆砌）：
+     `0. Design Tokens（设计规范板）` · `1. General（通用）` · `2. Layout（布局）` · `3. Navigation（导航）` · `4. Data Entry（数据录入）` · `5. Data Display（数据与富媒体）` · `6. Feedback（反馈与浮层）` · `7. AI & Chat（对话、思考流与执行流）` · `8. A2UI（声明式动态卡片 / SurfaceSpec）` · `9. Workspace & Sovereignty（工作区与主权边界）` · `10. Brand & Craft Effects（品牌与克制微质感）`。
+   - 保留 Silan 独有的 **Tab 2 确定性 UX 体验台** 与 **Tab 3 外部开源组件 A/B 试验槽**，持续以可视化实机手感驱动 UI 演进。
