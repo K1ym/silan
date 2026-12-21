@@ -20,6 +20,7 @@ export default defineConfig({
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),
     },
+    dedupe: ["react", "react-dom", "motion", "@base-ui/react"],
   },
   server: {
     host: "127.0.0.1",

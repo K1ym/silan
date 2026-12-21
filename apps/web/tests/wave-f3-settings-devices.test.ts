@@ -78,7 +78,7 @@ test("Wave F3-1: buildQrSvgPath & QrCodeSvg render pure uqr matrix SVG with 4-mo
   assert.match(html, /<path d="M4 4h1v1h-1z/);
   assert.match(html, /fill="currentColor"/);
 
-  const qrSrc = fs.readFileSync(path.join(srcRoot, "ui/QrCodeSvg.tsx"), "utf8");
+  const qrSrc = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/primitives/QrCodeSvg.tsx"), "utf8");
   assert.doesNotMatch(qrSrc, /dangerouslySetInnerHTML|\.innerHTML|renderSVG/);
 });
 
@@ -266,6 +266,8 @@ test("Wave F3-5: SettingsModal 6-tab structure, lazy wiring & strict LOC caps ac
   assert.match(modalSrc, /name="devices"/);
   assert.match(modalSrc, /tab === "connections" &&/);
 
+  const qrImplLoc = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/primitives/QrCodeSvg.tsx"), "utf8").trimEnd().split("\n").length;
+  assert.ok(qrImplLoc <= 85, `packages/ui/src/primitives/QrCodeSvg.tsx exceeds Wave F3 LOC cap: ${qrImplLoc} > 85`);
   const caps: Record<string, number> = {
     "ui/QrCodeSvg.tsx": 85,
     "features/settings/ModelOnboardingPanel.tsx": 340,

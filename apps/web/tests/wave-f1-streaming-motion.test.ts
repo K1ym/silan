@@ -440,7 +440,20 @@ test("Wave F1-5: Structural invariants & tight LOC caps across Wave F1-Core file
   const wbSrc = fs.readFileSync(path.join(srcRoot, "features/space/FolderWorkbench.tsx"), "utf8");
   assert.doesNotMatch(wbSrc, /key=\{p\.activeTab\}/);
   assert.doesNotMatch(wbSrc, /\bRobot\b/);
-  const glideSrc = fs.readFileSync(path.join(srcRoot, "ui/GlideMenu.tsx"), "utf8");
+  const uiSrcRoot = path.resolve(srcRoot, "../../../packages/ui/src");
+  const uiCaps: Record<string, number> = {
+    "lib/motionPresets.ts": 80,
+    "primitives/SilanMotionProvider.tsx": 60,
+    "lib/streamPacing.ts": 100,
+    "ai/ThinkingState.tsx": 95,
+    "ai/ToolChips.tsx": 145,
+    "ai/LoadingState.tsx": 65,
+  };
+  for (const [rel, maxLoc] of Object.entries(uiCaps)) {
+    const lines = fs.readFileSync(path.join(uiSrcRoot, rel), "utf8").trimEnd().split("\n").length;
+    assert.ok(lines <= maxLoc, `packages/ui/src/${rel} exceeded LOC cap: ${lines} > ${maxLoc}`);
+  }
+  const glideSrc = fs.readFileSync(path.join(uiSrcRoot, "primitives/GlideMenu.tsx"), "utf8");
   assert.doesNotMatch(glideSrc, /\bglide-indicator\b/);
 });
 
@@ -658,8 +671,8 @@ test("Codex Bug #7: Single unified stream phase, zero nested role=status, and de
   assert.equal(statusRoleMatches.length, 1, "StreamingTurnRow must have strictly 1 non-nested sr-only role=status");
   assert.match(streamingRowSrc, /sr-only[^>]*role="status"/, "role=status must be an isolated sr-only phase announcer");
 
-  const loadingSrc = stripComments(fs.readFileSync(path.join(srcRoot, "ui/ai/LoadingState.tsx"), "utf8"));
-  assert.doesNotMatch(loadingSrc, /role="status"/, "LoadingState must not emit unconditional nested role=status");
+  const uiLoadingSrc = stripComments(fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/ai/LoadingState.tsx"), "utf8"));
+  assert.doesNotMatch(uiLoadingSrc, /role="status"/, "LoadingState must not emit unconditional nested role=status");
 
   const chromeSrc = fs.readFileSync(path.join(srcRoot, "components/stream/TurnChrome.tsx"), "utf8");
   assert.doesNotMatch(chromeSrc, /ThinkingDisclosure|ToolActivityRow/, "dead parallel TurnChrome exports must be removed");

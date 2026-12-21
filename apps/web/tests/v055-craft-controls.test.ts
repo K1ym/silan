@@ -63,14 +63,17 @@ function walkTsFiles(dir: string): string[] {
   });
 }
 
-test("W1-B-1: ZERO native <select> elements remain anywhere across apps/web/src/**", () => {
+test("W1-B-1: ZERO native <select> elements remain anywhere across apps/web/src/** and packages/ui/src/**", () => {
+  const uiSrcRoot = path.resolve(srcRoot, "../../../packages/ui/src");
   const hits: string[] = [];
-  for (const file of walkTsFiles(srcRoot)) {
-    const rel = path.relative(srcRoot, file).replace(/\\/g, "/");
-    const content = fs.readFileSync(file, "utf8");
-    const code = content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
-    if (/<select\b/.test(code)) {
-      hits.push(rel);
+  for (const [label, root] of [["apps/web/src", srcRoot], ["packages/ui/src", uiSrcRoot]] as const) {
+    for (const file of walkTsFiles(root)) {
+      const rel = `${label}/${path.relative(root, file).replace(/\\/g, "/")}`;
+      const content = fs.readFileSync(file, "utf8");
+      const code = content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+      if (/<select\b/.test(code)) {
+        hits.push(rel);
+      }
     }
   }
   assert.deepEqual(hits, [], `Native <select> found in: ${hits.join(", ")}`);
@@ -127,7 +130,7 @@ test("W1-B-3: All 5 canonical EmptyStateIllustration variants render with var(--
     assert.doesNotMatch(html, /--silan-accent-brand/, `${kind} must not reference undefined --silan-accent-brand`);
   }
 
-  const illSrc = fs.readFileSync(path.join(srcRoot, "ui/EmptyStateIllustration.tsx"), "utf8");
+  const illSrc = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/brand/EmptyStateIllustration.tsx"), "utf8");
   assert.doesNotMatch(illSrc, /\bstrokeWidth=\{/, "must write strokeWidth as string literal to satisfy ui-invariants");
 });
 

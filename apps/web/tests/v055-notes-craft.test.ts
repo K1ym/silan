@@ -223,8 +223,10 @@ test("W1-A Word Count, Multi-Line Auto-Growing Title & 390px Table Scroll CSS", 
   assert.match(editorSrc, /liveWordCount/, "Meta bar must render live word count");
 
   const craftCss = fs.readFileSync(path.join(srcRoot, "styles/prose-editor-craft.css"), "utf8");
+  const uiComponentsCss = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/styles/components.css"), "utf8");
   assert.match(craftCss, /\.tableWrapper[\s\S]*max-width:\s*100%[\s\S]*overflow-x:\s*auto/, "Table wrapper must scroll horizontally for 390px viewports");
   assert.doesNotMatch(craftCss, /@import\s+["']tailwindcss|rgba\(|backdrop-blur|cubic-bezier\(/);
+  assert.doesNotMatch(uiComponentsCss, /@import\s+["']tailwindcss|rgba\(|backdrop-blur|cubic-bezier\(/);
 });
 
 test("W1-A Margin Note blockId Anchoring Helper", () => {

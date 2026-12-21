@@ -172,33 +172,7 @@
   color: var(--red);
 }
 
-/* ── Paper-Edge Margin Anchors & Highlighting ───────────────────────────── */
-.silan-edge-margins {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-top: 14px;
-}
-.silan-edge-margin-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 220px;
-  height: 26px;
-  padding: 0 9px;
-  border: var(--border-hairline) solid var(--line-amber);
-  border-radius: var(--radius-badge);
-  background: var(--amber-tint);
-  color: var(--amber);
-  font-size: var(--text-micro);
-  font-weight: var(--weight-ui);
-  transition: background-color var(--dur-micro) ease, border-color var(--dur-micro) ease;
-}
-.silan-edge-margin-chip:hover,
-.silan-edge-margin-chip[data-active="true"] {
-  background: color-mix(in oklab, var(--amber-tint) 85%, var(--amber) 15%);
-}
+/* ── Paper-Edge Margin Anchor Highlighting (shared chips live in @silan/ui/styles/components.css) ── */
 .silan-tiptap .ProseMirror [data-has-margin-note="true"] {
   border-left-color: var(--line-amber);
 }

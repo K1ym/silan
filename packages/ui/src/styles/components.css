@@ -1,0 +1,125 @@
+/* ── Resizable Right Workbench Separator (Quiet Floating Pill Grip) ────── */
+.silan-resize-sep {
+  position: relative;
+  width: 10px;
+  cursor: col-resize;
+  background: transparent;
+  outline: none;
+}
+
+.silan-resize-sep::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 40px;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  background: transparent;
+  transition: background var(--dur-fast) ease;
+}
+
+.silan-resize-sep:hover::after,
+.silan-resize-sep[data-separator="hover"]::after {
+  background: var(--line-accent);
+}
+
+.silan-resize-sep:focus-visible::after,
+.silan-resize-sep[data-separator="active"]::after {
+  background: var(--accent);
+}
+
+/* ── Tucked Tray (Nested Above Composer) ────────────────────────────────── */
+.silan-tucked-tray {
+  margin: 0 12px -1px;
+  border-bottom: 0;
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+}
+
+/* ── cmdk Command Palette Styling ───────────────────────────────────────── */
+.silan-cmdk [cmdk-group-heading] {
+  padding: 6px 10px 4px;
+  font-size: var(--text-micro);
+  font-weight: var(--weight-ui);
+  letter-spacing: var(--tracking-caps);
+  color: var(--ink-4);
+}
+
+.silan-cmdk [cmdk-item] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-row);
+  color: var(--ink-2);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--dur-micro) ease, color var(--dur-micro) ease;
+}
+
+.silan-cmdk [cmdk-item][data-selected="true"] {
+  background: var(--hover-2);
+  color: var(--ink);
+}
+
+.silan-cmdk [cmdk-empty] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 16px;
+  font-size: var(--text-ui);
+  color: var(--ink-3);
+}
+
+/* ── Range Slider & Hairline Controls ───────────────────────────────────── */
+.silan-range {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* ── Sonner Unstyled Toast Surface ──────────────────────────────────────── */
+.silan-toast-item {
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(440px, calc(100% - 24px));
+  padding: 8px 14px;
+  border-radius: var(--radius-row);
+  background: var(--ink);
+  color: var(--page);
+  font-size: var(--text-ui);
+  font-weight: var(--weight-ui);
+  box-shadow: var(--silan-shadow-raised);
+}
+
+.silan-edge-margins {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+}
+.silan-edge-margin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  height: 26px;
+  padding: 0 9px;
+  border: var(--border-hairline) solid var(--line-amber);
+  border-radius: var(--radius-badge);
+  background: var(--amber-tint);
+  color: var(--amber);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-ui);
+  transition: background-color var(--dur-micro) ease, border-color var(--dur-micro) ease;
+}
+.silan-edge-margin-chip:hover,
+.silan-edge-margin-chip[data-active="true"] {
+  background: color-mix(in oklab, var(--amber-tint) 85%, var(--amber) 15%);
+}

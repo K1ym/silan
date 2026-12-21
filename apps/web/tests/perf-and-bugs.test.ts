@@ -438,17 +438,18 @@ test("B-5, B-6, B-7 & NB-1..5: LOC ratchets (wsQueryPatcher <= 100, daemonIncrem
   const cmSrc = fs.readFileSync(path.join(srcRoot, "features/space/LazyCodeDiffSurface.tsx"), "utf8");
   assert.doesNotMatch(cmSrc, /行代码/, "LazyCodeDiffSurface must stay domain-neutral (NB-5)");
 
+  const uiSrcRoot = path.resolve(srcRoot, "../../../packages/ui/src");
   const cssSrc = fs.readFileSync(path.join(srcRoot, "styles/foundation.css"), "utf8");
   assert.doesNotMatch(cssSrc, /\.cv-mem-group\b/, "unused .cv-mem-group selector must be removed (NB-5)");
 
-  const logoSrc = fs.readFileSync(path.join(srcRoot, "ui/SilanLogo.tsx"), "utf8");
+  const logoSrc = fs.readFileSync(path.join(uiSrcRoot, "brand/SilanLogo.tsx"), "utf8");
   assert.doesNotMatch(logoSrc, /<feGaussianBlur\b/);
-  const agentMotionCss = fs.readFileSync(path.join(srcRoot, "styles/silan-agent-motion.css"), "utf8");
+  const agentMotionCss = fs.readFileSync(path.join(uiSrcRoot, "styles/silan-agent-motion.css"), "utf8");
   assert.doesNotMatch(agentMotionCss, /\[data-agent-state="idle"\]\s+\.silan-totem-blink\s*\{[^}]*infinite/);
   const sidebarSrc = fs.readFileSync(path.join(srcRoot, "components/Sidebar.tsx"), "utf8");
   assert.doesNotMatch(sidebarSrc, /transition-\[width\]/);
   assert.doesNotMatch(wbSrc, /transition-\[width\]/);
-  const materialsCss = fs.readFileSync(path.join(srcRoot, "styles/materials.css"), "utf8");
+  const materialsCss = fs.readFileSync(path.join(uiSrcRoot, "styles/materials.css"), "utf8");
   assert.match(materialsCss, /\[data-perf-mode="smooth"\]/);
   assert.match(materialsCss, /contain:\s*layout style paint/);
   const paletteSrc = fs.readFileSync(path.join(srcRoot, "components/CommandPalette.tsx"), "utf8");
@@ -1150,8 +1151,9 @@ test("Phase2A: modelErrorTranslator <= 85 LOC, error translations, ?view=setting
   }
 
   // Structural checks: Base UI overlays, cmdk palette, Sidebar hover prefetch, zero raw HTTP route copy in settings
-  const modalSrc = fs.readFileSync(path.join(srcRoot, "ui/OverlayModal.tsx"), "utf8");
-  const sheetSrc = fs.readFileSync(path.join(srcRoot, "ui/OverlaySheet.tsx"), "utf8");
+  const uiSrcRoot = path.resolve(srcRoot, "../../../packages/ui/src");
+  const modalSrc = fs.readFileSync(path.join(uiSrcRoot, "primitives/OverlayModal.tsx"), "utf8");
+  const sheetSrc = fs.readFileSync(path.join(uiSrcRoot, "primitives/OverlaySheet.tsx"), "utf8");
   assert.match(modalSrc, /@base-ui\/react\/dialog/);
   assert.match(sheetSrc, /@base-ui\/react\/drawer/);
 

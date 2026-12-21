@@ -1,12 +1,9 @@
 import { memo } from "react";
+import { usePacedText } from "@silan/ui/core";
+import { useSilanReducedMotion } from "@silan/ui/motion";
 import { StreamingMarkdown } from "@/components/stream/StreamingMarkdown";
-import { usePacedText } from "@/lib/streamPacing";
-import { useSilanReducedMotion } from "@/ui/SilanMotionProvider";
 
-/**
- * Composes `StreamingMarkdown` + native VSync `usePacedText` + unified reduced-motion.
- * Behavioral reference to Beautiful UI `StreamingText`, strictly using Silan tokens.
- */
+/** Composes `StreamingMarkdown` + VSync `usePacedText` from `@silan/ui/core`. */
 export const StreamingText = memo(function StreamingText({
   content,
   isStreaming = false,
@@ -20,9 +17,7 @@ export const StreamingText = memo(function StreamingText({
 }) {
   const reducedMotion = useSilanReducedMotion();
   const visibleContent = usePacedText(content, isStreaming, reducedMotion);
-
   if (!visibleContent) return null;
-
   return (
     <StreamingMarkdown
       content={visibleContent}

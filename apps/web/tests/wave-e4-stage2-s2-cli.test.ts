@@ -186,13 +186,15 @@ test("Wave E4-S2-2: SpaceWorktreeFallbackControl progressive disclosure returns 
 });
 
 test("Wave E4-S2-3: S2ExecutionTimeline uses @base-ui/react Collapsible, rAF coalescing & renders collapsed summary + batch card", () => {
+  const uiSrcRoot = path.resolve(srcRoot, "../../../packages/ui/src");
+  const uiTimelineSrc = fs.readFileSync(path.join(uiSrcRoot, "ai/ExecutionTimeline.tsx"), "utf8");
   const timelineSrc = fs.readFileSync(path.join(srcRoot, "ui/ai/S2ExecutionTimeline.tsx"), "utf8");
-  assert.match(timelineSrc, /@base-ui\/react\/collapsible/);
-  assert.match(timelineSrc, /Collapsible\.Root/);
-  assert.match(timelineSrc, /Collapsible\.Trigger/);
-  assert.match(timelineSrc, /Collapsible\.Panel/);
-  assert.match(timelineSrc, /useSilanReducedMotion/);
-  assert.match(timelineSrc, /requestAnimationFrame/);
+  assert.match(uiTimelineSrc, /@base-ui\/react\/collapsible/);
+  assert.match(uiTimelineSrc, /Collapsible\.Root/);
+  assert.match(uiTimelineSrc, /Collapsible\.Trigger/);
+  assert.match(uiTimelineSrc, /Collapsible\.Panel/);
+  assert.match(uiTimelineSrc, /useSilanReducedMotion/);
+  assert.match(uiTimelineSrc, /requestAnimationFrame/);
   assert.match(timelineSrc, /extractS2WakeRejected/);
 
   const timelineHtml = renderWithQuery(
@@ -300,7 +302,7 @@ test("Wave E4-S2-3: S2ExecutionTimeline uses @base-ui/react Collapsible, rAF coa
 
   const batchCardSrc = fs.readFileSync(path.join(srcRoot, "ui/ai/S2BatchConfirmCard.tsx"), "utf8");
   assert.match(batchCardSrc, /setLocalStatus\(null\).*manifest\?\.batchId,\s*manifest\?\.status,\s*manifest\?\.updatedAtMs/s);
-  assert.match(timelineSrc, /useEffect\(\(\)\s*=>\s*\(\)\s*=>\s*\{[\s\S]*cancelAnimationFrame\(rafRef\.current\)/);
+  assert.match(uiTimelineSrc, /useEffect\(\(\)\s*=>\s*\(\)\s*=>\s*\{[\s\S]*cancelAnimationFrame\(rafRef\.current\)/);
 
   const failoverHtml = renderToStaticMarkup(
     React.createElement(ExecutorFailoverNotice, {
@@ -332,6 +334,23 @@ test("Wave E4-S2-4: Exact LOC caps, zero unsafe HTML / static CodeMirror / banne
     "features/bots/BotStudioWorkspace.tsx": 470,
     "components/AppOverlays.tsx": 230,
   };
+
+  const uiSrcRoot = path.resolve(srcRoot, "../../../packages/ui/src");
+  const uiCaps: Record<string, number> = {
+    "ai/ExecutionTimeline.tsx": 240,
+    "ai/BatchConfirmCard.tsx": 240,
+    "ai/ChannelFailoverNotice.tsx": 110,
+  };
+  for (const [rel, maxLoc] of Object.entries(uiCaps)) {
+    const raw = fs.readFileSync(path.join(uiSrcRoot, rel), "utf8");
+    const rawLines = raw.split("\n").length;
+    const trimLines = raw.trimEnd().split("\n").length;
+    assert.ok(rawLines <= maxLoc, `packages/ui/src/${rel} exceeded raw LOC cap: ${rawLines} > ${maxLoc}`);
+    assert.ok(trimLines <= maxLoc, `packages/ui/src/${rel} exceeded trim LOC cap: ${trimLines} > ${maxLoc}`);
+    assert.doesNotMatch(raw, /dangerouslySetInnerHTML|\.innerHTML\s*=/, `packages/ui/src/${rel} must never use innerHTML`);
+    assert.doesNotMatch(raw, /from\s+["']@codemirror\//, `packages/ui/src/${rel} must not statically import @codemirror/*`);
+    assert.doesNotMatch(raw, /\b(?:Robot|Sparkle)\b/, `packages/ui/src/${rel} must not use banned Robot/Sparkle icons`);
+  }
 
   for (const [rel, maxLoc] of Object.entries(caps)) {
     const raw = fs.readFileSync(path.join(srcRoot, rel), "utf8");
