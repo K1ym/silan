@@ -1,5 +1,29 @@
 export { LoadingState } from "./ai/LoadingState.tsx";
-export { ThinkingState } from "./ai/ThinkingState.tsx";
+export {
+  ThinkingState,
+  Reasoning,
+  ReasoningTrigger,
+  ReasoningContent,
+  type ThinkingStateProps,
+  type ReasoningProps,
+  type ReasoningTriggerProps,
+  type ReasoningContentProps,
+} from "./ai/ThinkingState.tsx";
+export {
+  CHAIN_OF_THOUGHT_STATUS_LABELS,
+  ChainOfThought,
+  ChainOfThoughtHeader,
+  ChainOfThoughtContent,
+  ChainOfThoughtStep,
+  ChainOfThoughtSearchResults,
+  type ChainOfThoughtStepStatus,
+  type ChainOfThoughtProps,
+  type ChainOfThoughtHeaderProps,
+  type ChainOfThoughtContentProps,
+  type ChainOfThoughtStepProps,
+  type ChainOfThoughtSearchResultItem,
+  type ChainOfThoughtSearchResultsProps,
+} from "./ai/ChainOfThought.tsx";
 export { ApprovalCard, type ApprovalCardProps } from "./ai/ApprovalCard.tsx";
 export { ChannelFailoverNotice, describeFailoverReason, type ChannelFailoverNoticeProps } from "./ai/ChannelFailoverNotice.tsx";
 export { ToolChips, applyRedactor, type ToolChipsProps } from "./ai/ToolChips.tsx";

@@ -47,3 +47,131 @@ export { Descriptions, type DescriptionsProps } from "./primitives/Descriptions.
 export { TokenTag, type TokenTagProps } from "./primitives/TokenTag.tsx";
 export { EditableText, type EditableTextProps } from "./primitives/EditableText.tsx";
 export { Snippet, type SnippetProps } from "./primitives/Snippet.tsx";
+
+export { TextShimmer, type TextShimmerProps, type TextShimmerElement } from "./primitives/TextShimmer.tsx";
+export { ProgressiveBlur, type ProgressiveBlurProps, type ProgressiveBlurEdge, type ProgressiveBlurSurface } from "./primitives/ProgressiveBlur.tsx";
+export { BackBottom, type BackBottomProps } from "./primitives/BackBottom.tsx";
+export { DotGrid, type DotGridProps } from "./primitives/DotGrid.tsx";
+export { GlideHighlight, type GlideHighlightProps, type GlideHighlightVariant } from "./primitives/GlideHighlight.tsx";
+export { OpticalSurface, FrostedPanel, type OpticalSurfaceProps, type OpticalSurfaceVariant, type OpticalSurfacePadding } from "./primitives/OpticalSurface.tsx";
+
+export { Divider, type DividerProps, type DividerOrientation, type DividerLabelAlign } from "./primitives/Divider.tsx";
+export {
+  ResizablePanelGroup,
+  ResizablePanel,
+  ResizableHandle,
+  useGroupRef,
+  usePanelRef,
+  type ResizablePanelGroupProps,
+  type ResizablePanelProps,
+  type ResizableHandleProps,
+  type GroupImperativeHandle,
+  type PanelImperativeHandle,
+  type Layout,
+  type PanelSize,
+} from "./primitives/ResizablePanels.tsx";
+export {
+  Tabs,
+  TabsRoot,
+  TabsList,
+  TabsTrigger,
+  TabsContent,
+  SimpleTabs,
+  type TabsProps,
+  type TabsRootProps,
+  type TabsListProps,
+  type TabsTriggerProps,
+  type TabsContentProps,
+  type TabsVariant,
+  type TabsSize,
+  type TabItem,
+  type SimpleTabsProps,
+} from "./primitives/Tabs.tsx";
+export {
+  Accordion,
+  AccordionItem,
+  AccordionTrigger,
+  AccordionContent,
+  type AccordionProps,
+  type AccordionItemProps,
+  type AccordionTriggerProps,
+  type AccordionContentProps,
+  type AccordionVariant,
+} from "./primitives/Accordion.tsx";
+export {
+  Breadcrumb,
+  BreadcrumbList,
+  BreadcrumbSeparator,
+  type BreadcrumbItem,
+  type BreadcrumbProps,
+  type BreadcrumbListProps,
+  type BreadcrumbSeparatorProps,
+} from "./primitives/Breadcrumb.tsx";
+export {
+  ContextMenu,
+  ContextMenuTrigger,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuGroup,
+  ContextMenuGroupLabel,
+  type ContextMenuEntry,
+  type ContextMenuProps,
+  type ContextMenuTriggerProps,
+  type ContextMenuContentProps,
+  type ContextMenuItemProps,
+  type ContextMenuSeparatorProps,
+  type ContextMenuGroupProps,
+  type ContextMenuGroupLabelProps,
+} from "./primitives/ContextMenu.tsx";
+export { Toc, type TocHeadingItem, type TocProps } from "./primitives/Toc.tsx";
+
+export { TextArea, type TextAreaProps } from "./primitives/TextArea.tsx";
+export { Checkbox, CheckboxGroup, type CheckboxProps, type CheckboxGroupProps } from "./primitives/Checkbox.tsx";
+export {
+  RadioGroup,
+  RadioItem,
+  type RadioGroupProps,
+  type RadioItemProps,
+  type RadioOption,
+  type RadioGroupVariant,
+} from "./primitives/RadioGroup.tsx";
+export { Slider, type SliderProps, type SliderValueType } from "./primitives/Slider.tsx";
+export { SearchBar, type SearchBarProps } from "./primitives/SearchBar.tsx";
+export {
+  Combobox,
+  type ComboboxOption,
+  type ComboboxProps,
+  type ComboboxSingleProps,
+  type ComboboxMultipleProps,
+} from "./primitives/Combobox.tsx";
+export { HotkeyInput, type HotkeyInputProps } from "./primitives/HotkeyInput.tsx";
+
+export {
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+  PopoverTitle,
+  PopoverDescription,
+  PopoverClose,
+  type PopoverProps,
+  type PopoverTriggerProps,
+  type PopoverContentProps,
+  type PopoverTitleProps,
+  type PopoverDescriptionProps,
+  type PopoverCloseProps,
+} from "./primitives/Popover.tsx";
+export { Alert, type AlertProps, type AlertTone } from "./primitives/Alert.tsx";
+export { Skeleton, type SkeletonProps, type SkeletonVariant } from "./primitives/Skeleton.tsx";
+export { Progress, type ProgressProps, type ProgressSize } from "./primitives/Progress.tsx";
+export {
+  Avatar,
+  AvatarGroup,
+  type AvatarProps,
+  type AvatarGroupProps,
+  type AvatarSize,
+  type AvatarTone,
+} from "./primitives/Avatar.tsx";
+export { FileTypeIcon, resolveFileKind, type FileKind, type FileTypeIconProps } from "./primitives/FileTypeIcon.tsx";
+export { DiffStat, type DiffStatProps } from "./primitives/DiffStat.tsx";
+export { StatCard, MetricStrip, type StatCardProps, type MetricStripProps } from "./primitives/StatCard.tsx";

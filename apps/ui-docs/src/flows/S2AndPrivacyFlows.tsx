@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ApprovalCard, BatchConfirmCard, ChannelFailoverNotice, CitationPillGroup, EmptyReplyNotice,
+  ApprovalCard, BatchConfirmCard, ChainOfThought, ChainOfThoughtContent, ChainOfThoughtHeader,
+  ChainOfThoughtSearchResults, ChainOfThoughtStep, ChannelFailoverNotice, CitationPillGroup, EmptyReplyNotice,
   ExecutionTimeline, PasteSecretCardView, PromptBarView, StreamingMarkdown, ThinkingState, ToolChips,
   buildMaskedSecretPreview, formatRedactedPasteInsertion, redactAllSecrets,
-  type ApprovalItem, type BatchConfirmItem, type CitationItem, type ExecutionStepItem,
-  type PendingSecretMeta, type PromptBarSubmitPayload, type ToolCallDisplayItem,
+  type ApprovalItem, type BatchConfirmItem, type ChainOfThoughtStepStatus, type CitationItem,
+  type ExecutionStepItem, type PendingSecretMeta, type PromptBarSubmitPayload, type ToolCallDisplayItem,
 } from "@silan/ui/ai";
 import { Empty } from "@silan/ui/brand";
-import { Badge, Button, CodeDiff, ElapsedTime, OverlayModal, OverlaySheet } from "@silan/ui/core";
+import { Badge, Button, CodeDiff, DiffStat, ElapsedTime, OverlayModal, OverlaySheet, SegmentedControl } from "@silan/ui/core";
 import { ArrowCounterClockwise, CheckCircle, Key, List, Lock, PaperPlaneTilt, Play, ShieldCheck, ShieldWarning, Trash } from "@silan/ui/icons";
 import {
   AppTopbarView, ExpandedNavigationView, TrustCellCard, TuckedTrayView,
@@ -19,31 +20,60 @@ import type { FlowJourneyProps } from "./TodayAndNoteFlows";
 /* ── Journey 2 · S2ExecutionSteerFlow（完整 S2 执行与打断） ─────────────── */
 
 type S2Phase = "idle" | "running" | "awaiting_approval" | "applying" | "completed" | "undone";
+type S2TraceView = "cot" | "timeline";
 
-const S2_STARTER_TASKS = [
-  "整理季度复盘纪要并同步更新两份共享笔记",
-  "汇总本周待跟进清单并生成发送前草稿",
-  "核对预算明细表中的变动并标出差异项",
-] as const;
+const S2_STARTER_TASKS = ["整理季度复盘纪要并同步更新两份共享笔记", "汇总本周待跟进清单并生成发送前草稿", "核对预算明细表中的变动并标出差异项"] as const;
+const S2_QUICK_STEERS = ["保留原表格备注列，只更新汇总行", "补充 140g 哑粉抽检色卡验收标准", "将交期确认节点提前至本周五 16:00"] as const;
+
+const S2_SOURCES: readonly (CitationItem & { excerpt: string })[] = [
+  { id: "s2-summary", label: "季度复盘-摘要.md", source: "季度复盘 · 第 2 节", excerpt: "当前摘要包含秋季画册打样进展与印厂核对占位行，末尾备注列为人工手写批注区。" },
+  { id: "s2-quote", label: "青禾印务报价记录", source: "产品设计室 · 05-13", excerpt: "青禾印务确认内页 140g 哑粉方案，标准交期 7 个工作日，大货前抽检 3 本色卡。" },
+  { id: "s2-protected", label: "人工保护块清单", source: "共编守则 · 2 处只读区", excerpt: "受保护人工块（第 4 段批注与签收说明）锁定只读，自动化补丁必须绕行且不得覆盖。" },
+];
+
+const S2_STEP3_META: Record<S2Phase, { status: ChainOfThoughtStepStatus; label: string; desc: string }> = {
+  idle: { status: "waiting", label: "待停靠", desc: "差异推演完成后自动停靠于此边界等待确认" },
+  running: { status: "waiting", label: "待停靠", desc: "差异推演完成后自动停靠于此边界等待确认" },
+  awaiting_approval: { status: "waiting", label: "待确认", desc: "已暂停于写入边界，核对下方差异后即可原子提交（支持一键撤回）" },
+  applying: { status: "working", label: "原子写入中", desc: "正在执行两阶段原子提交并保存回退快照…" },
+  completed: { status: "done", label: "已原子提交", desc: "2 份动态笔记已原子提交，回退快照完好就绪" },
+  undone: { status: "done", label: "已一键撤回", desc: "全部改动已原子撤回至执行前快照" },
+};
 
 const S2_DIFF_BEFORE = ["# 季度复盘摘要", "- 已完成：秋季画册打样流程梳理", "- 待跟进：印厂报价核对（尚未汇总）", "- 备注列：保留原手写批注区"].join("\n");
-
 const buildS2DiffAfter = (steerNote: string | null) =>
   ["# 季度复盘摘要", "- 已完成：秋季画册打样流程梳理（确认 140g 哑粉方案）", "- 待跟进：青禾印务 7 工作日交期已核对，待发送确认单", steerNote ? `- 备注列：按插话指令处理 → ${steerNote}` : "- 备注列：保留原手写批注区并补充色卡抽检说明"].join("\n");
+
+const BASE_REASONING_CHUNKS = 8;
+function buildS2ReasoningChunks(taskTitle: string, steers: readonly string[]): string[] {
+  const chunks = [
+    `**目标拆解**：围绕「${taskTitle}」检索关联空间记忆与受保护块清单。`,
+    "\n\n已核查的关键上下文：\n- 读取 `季度复盘-摘要.md`：定位第 2 节印厂交期与批注区",
+    "\n- 比对 `青禾印务报价记录`：确认 **140g 哑粉方案** 与 7 工作日排期",
+    "\n- 校验 `人工保护块清单`：锁定 2 处手写段落，保持只读不覆写",
+    "\n\n**本地沙箱推演**：\n- 在 `two_phase_commit` 沙箱预演 `季度复盘-摘要.md` 与 `待跟进事项.md` 增量补丁",
+    "\n- 统计行级变更：`+4` 行新增、`-2` 行替换，零触碰受保护人工段落",
+    "\n- 生成执行前完整快照，确保提交后支持一键原子撤回",
+    "\n\n> 校验通过：即将在 **2PC 写入边界** 停靠，等待确认后原子提交。",
+  ];
+  steers.forEach((msg, idx) => chunks.push(`\n\n**软插话 #${idx + 1} 实时并入**：「${msg}」`, "\n- 已动态重算 `季度复盘-摘要.md` 备注列补丁，原人工段落保持未触碰。"));
+  return chunks;
+}
+
+const S2_BATCH_STATUS: Record<S2Phase, { status: string; label: string; tone: BatchConfirmItem["statusTone"] }> = {
+  idle: { status: "staged", label: "待准备", tone: "neutral" },
+  running: { status: "staged", label: "预备中", tone: "accent" },
+  awaiting_approval: { status: "staged", label: "2PC 待确认", tone: "amber" },
+  applying: { status: "applying", label: "正在写入", tone: "accent" },
+  completed: { status: "committed", label: "已原子写入", tone: "green" },
+  undone: { status: "undone", label: "已一键撤回", tone: "neutral" },
+};
 
 function buildS2BatchItem(phase: S2Phase, steerNote: string | null): BatchConfirmItem {
   const afterSummary = buildS2DiffAfter(steerNote);
   const diffLines = ["@@ -1,4 +1,4 @@", " # 季度复盘摘要", "-- 已完成：秋季画册打样流程梳理", "+- 已完成：秋季画册打样流程梳理（确认 140g 哑粉方案）", "-- 待跟进：印厂报价核对（尚未汇总）", "+- 待跟进：青禾印务 7 工作日交期已核对，待发送确认单", steerNote ? `+- 备注列：按插话指令处理 → ${steerNote}` : "+- 备注列：保留原手写批注区并补充色卡抽检说明"].join("\n");
   const followupDiff = ["@@ -1,3 +1,4 @@", " ## 本周跟进清单", " - [x] 核对纸样色差标准", "+- [ ] 寄送 3 本大货抽检色卡至产品设计室"].join("\n");
-  const stMap: Record<S2Phase, { status: string; label: string; tone: BatchConfirmItem["statusTone"] }> = {
-    idle: { status: "staged", label: "待准备", tone: "neutral" },
-    running: { status: "staged", label: "预备中", tone: "accent" },
-    awaiting_approval: { status: "staged", label: "2PC 待确认", tone: "amber" },
-    applying: { status: "applying", label: "正在写入", tone: "accent" },
-    completed: { status: "committed", label: "已原子写入", tone: "green" },
-    undone: { status: "undone", label: "已一键撤回", tone: "neutral" },
-  };
-  const st = stMap[phase];
+  const st = S2_BATCH_STATUS[phase];
   return {
     batchId: "batch-s2-q2-sync", summary: `批量更新 2 份动态笔记${steerNote ? "（已融合软插话约束）" : ""}`,
     totalTargets: 2, status: st.status, statusLabel: st.label, statusTone: st.tone,
@@ -56,41 +86,74 @@ function buildS2BatchItem(phase: S2Phase, steerNote: string | null): BatchConfir
 export function S2ExecutionSteerFlow({ scenario, resetNonce, notify }: FlowJourneyProps) {
   const [phase, setPhase] = useState<S2Phase>("running");
   const [taskTitle, setTaskTitle] = useState<string>(S2_STARTER_TASKS[0]);
-  const [runStep, setRunStep] = useState(1);
-  const [startedAtMs, setStartedAtMs] = useState(() => Date.now() - 1800);
+  const [startedAtMs, setStartedAtMs] = useState(() => Date.now() - 400);
+  const [thinkingElapsedMs, setThinkingElapsedMs] = useState<number | null>(null);
+  const [thinkingOpen, setThinkingOpen] = useState(true);
+  const [reasoningCount, setReasoningCount] = useState(1);
   const [steers, setSteers] = useState<string[]>([]);
+  const [activeSourceId, setActiveSourceId] = useState<string | null>(null);
+  const [traceView, setTraceView] = useState<S2TraceView>("cot");
   const [draft, setDraft] = useState("");
   const [rateLimitActive, setRateLimitActive] = useState(false);
   const [streamReveal, setStreamReveal] = useState(0);
 
+  const reasoningChunks = useMemo(() => buildS2ReasoningChunks(taskTitle, steers), [taskTitle, steers]);
+  const streamedReasoning = useMemo(() => reasoningChunks.slice(0, reasoningCount).join(""), [reasoningChunks, reasoningCount]);
+  const runStep = phase === "idle" ? 0 : phase !== "running" ? 3 : reasoningCount <= 3 ? 1 : reasoningCount <= 6 ? 2 : 3;
+
   const startNewRun = (title: string) => {
-    setTaskTitle(title); setSteers([]); setRateLimitActive(false); setStartedAtMs(Date.now());
-    setRunStep(1); setStreamReveal(0); setPhase("running");
+    setTaskTitle(title); setSteers([]); setActiveSourceId(null); setRateLimitActive(false);
+    setStartedAtMs(Date.now()); setThinkingElapsedMs(null); setThinkingOpen(true); setReasoningCount(1); setStreamReveal(0); setPhase("running");
+  };
+  const injectSteer = (rawMessage: string) => {
+    const clean = rawMessage.trim();
+    if (!clean) return false;
+    setSteers((cur) => [...cur, clean]);
+    if (phase === "awaiting_approval") { setThinkingElapsedMs(null); setThinkingOpen(true); setPhase("running"); }
+    return true;
+  };
+  const pauseAtBoundary = (notice: string) => {
+    setThinkingElapsedMs((cur) => cur ?? Math.max(1200, Date.now() - startedAtMs));
+    setPhase("awaiting_approval"); notify(notice);
+  };
+  const selectSource = (id: string, prefix: string) => {
+    setActiveSourceId((cur) => (cur === id ? null : id));
+    notify(`${prefix}：${S2_SOURCES.find((s) => s.id === id)?.label ?? id}`);
   };
 
   useEffect(() => {
-    setDraft(""); setSteers([]); setStreamReveal(0);
-    if (scenario === "empty") { setPhase("idle"); setRateLimitActive(false); setRunStep(0); }
-    else if (scenario === "approval_pending") { setTaskTitle(S2_STARTER_TASKS[0]); setPhase("awaiting_approval"); setRunStep(3); setStartedAtMs(Date.now() - 4200); setRateLimitActive(false); }
-    else if (scenario === "rate_limit_429") { setTaskTitle(S2_STARTER_TASKS[0]); setPhase("idle"); setRateLimitActive(true); setRunStep(1); }
-    else { setTaskTitle(S2_STARTER_TASKS[0]); setPhase("running"); setRunStep(1); setStartedAtMs(Date.now() - 1200); setRateLimitActive(false); }
+    setDraft(""); setSteers([]); setActiveSourceId(null); setStreamReveal(0);
+    if (scenario === "empty") { setPhase("idle"); setRateLimitActive(false); setReasoningCount(0); setThinkingElapsedMs(null); setThinkingOpen(false); }
+    else if (scenario === "approval_pending") { setTaskTitle(S2_STARTER_TASKS[0]); setPhase("awaiting_approval"); setReasoningCount(BASE_REASONING_CHUNKS); setStartedAtMs(Date.now() - 4200); setThinkingElapsedMs(4200); setThinkingOpen(false); setRateLimitActive(false); }
+    else if (scenario === "rate_limit_429") { setTaskTitle(S2_STARTER_TASKS[0]); setPhase("idle"); setRateLimitActive(true); setReasoningCount(0); setThinkingElapsedMs(null); setThinkingOpen(false); }
+    else { setTaskTitle(S2_STARTER_TASKS[0]); setPhase("running"); setReasoningCount(1); setStartedAtMs(Date.now() - 400); setThinkingElapsedMs(null); setThinkingOpen(true); setRateLimitActive(false); }
   }, [scenario, resetNonce]);
 
   useEffect(() => {
     if (phase !== "running") return;
-    const timer = globalThis.setTimeout(() => { if (runStep < 3) setRunStep((s) => s + 1); else setPhase("awaiting_approval"); }, scenario === "slow_stream" ? 2600 : 1400);
+    const timer = globalThis.setTimeout(() => {
+      if (reasoningCount < reasoningChunks.length) setReasoningCount((c) => c + 1);
+      else { setThinkingElapsedMs(Math.max(1200, Date.now() - startedAtMs)); setPhase("awaiting_approval"); }
+    }, scenario === "slow_stream" ? 950 : 480);
     return () => globalThis.clearTimeout(timer);
-  }, [phase, runStep, scenario]);
+  }, [phase, reasoningCount, reasoningChunks.length, scenario, startedAtMs]);
 
   useEffect(() => {
     if (phase !== "applying") return;
-    const timer = globalThis.setTimeout(() => { setPhase("completed"); setStreamReveal(1); notify("2PC 批量写入已完成，随时可一键撤回"); }, scenario === "slow_stream" ? 1800 : 750);
+    const timer = globalThis.setTimeout(() => {
+      setThinkingElapsedMs((cur) => cur ?? Math.max(1200, Date.now() - startedAtMs));
+      setThinkingOpen(false); setPhase("completed"); setStreamReveal(1);
+      notify("2PC 批量写入已完成，思考过程已自动折叠，随时可一键撤回");
+    }, scenario === "slow_stream" ? 1800 : 750);
     return () => globalThis.clearTimeout(timer);
-  }, [phase, scenario, notify]);
+  }, [phase, scenario, notify, startedAtMs]);
 
   const finalAnswerSegments = useMemo(() => {
-    const steerLine = steers.length > 0 ? `并严格按你的运行中插话「${steers[steers.length - 1]}」更新备注列` : "并完整保留了人工撰写块";
-    return [`已完成 **${taskTitle}** 的两阶段确认写入，${steerLine}。`, "本次变更涉及 2 份动态笔记，均生成可逆快照。如需恢复写入前状态，可直接点击下方「一键撤回本轮全部改动」。"];
+    const steerLine = steers.length > 0 ? `并严格按运行中软插话「${steers[steers.length - 1]}」更新备注列` : "并完整保留了人工撰写受保护块";
+    return [
+      `已完成 **${taskTitle}** 的两阶段确认写入，已核对 [mem:s2-summary|季度复盘-摘要.md] 与 [mem:s2-quote|青禾印务报价记录]，${steerLine}。`,
+      "本次变更涉及 2 份动态笔记（`+4 / -2` 行），均已生成可逆快照。如需恢复写入前状态，可点击下方「一键撤回本轮全部改动」。",
+    ];
   }, [steers, taskTitle]);
 
   useEffect(() => {
@@ -99,38 +162,34 @@ export function S2ExecutionSteerFlow({ scenario, resetNonce, notify }: FlowJourn
     return () => globalThis.clearTimeout(timer);
   }, [phase, streamReveal, finalAnswerSegments.length, scenario]);
 
+  const latestSteer = steers.length > 0 ? steers[steers.length - 1]! : null;
+  const nextQuickSteer = S2_QUICK_STEERS[steers.length % S2_QUICK_STEERS.length]!;
+  const isActiveRun = phase === "running" || phase === "applying";
+  const activeSource = S2_SOURCES.find((s) => s.id === activeSourceId) ?? null;
+  const cotHeaderStatus: ChainOfThoughtStepStatus = phase === "running" ? (runStep < 2 ? "thinking" : "working") : phase === "awaiting_approval" ? "waiting" : phase === "applying" ? "working" : "done";
+  const step3Meta = S2_STEP3_META[phase];
+
   const steps = useMemo<ExecutionStepItem[]>(() => {
     const base: ExecutionStepItem[] = [
-      { id: "st-read", stepIndex: 0, title: "读取「季度复盘」与「产品设计室」相关笔记索引", status: runStep >= 2 ? "done" : "running", statusLabel: runStep >= 2 ? "已完成" : "读取中", statusTone: runStep >= 2 ? "green" : "accent", durationMs: runStep >= 2 ? 420 : undefined },
-      { id: "st-diff", stepIndex: 1, title: "在受限本地沙箱生成两阶段差异预览", status: runStep >= 3 ? "done" : runStep === 2 ? "running" : "waiting", statusLabel: runStep >= 3 ? "已就绪" : runStep === 2 ? "计算中" : "排队中", statusTone: runStep >= 3 ? "green" : runStep === 2 ? "accent" : "neutral", durationMs: runStep >= 3 ? 680 : undefined, isSandbox: true, outputPreview: "sandbox: diff --staged 2 files (+4 -2 lines), human-authored blocks untouched." },
+      { id: "st-read", stepIndex: 0, title: "检索空间记忆与历史笔记（3 处来源）", status: runStep >= 2 ? "done" : "running", statusLabel: runStep >= 2 ? "已完成" : "检索中", statusTone: runStep >= 2 ? "green" : "accent", durationMs: runStep >= 2 ? 420 : undefined },
+      { id: "st-diff", stepIndex: 1, title: "在本地沙箱推演差异补丁（+4 / -2）", status: runStep >= 3 ? "done" : runStep === 2 ? "running" : "waiting", statusLabel: runStep >= 3 ? "已就绪" : runStep === 2 ? "推演中" : "排队中", statusTone: runStep >= 3 ? "green" : runStep === 2 ? "accent" : "neutral", durationMs: runStep >= 3 ? 680 : undefined, isSandbox: true, outputPreview: "sandbox: diff --staged 2 files (+4 -2 lines), human-authored blocks untouched." },
     ];
-    steers.forEach((msg, idx) => base.push({ id: `st-steer-${idx}`, stepIndex: base.length, title: `软插话已接管：${msg}`, status: "done", statusLabel: "已并入", statusTone: "accent", durationMs: 120 }));
-    if (phase === "awaiting_approval" || phase === "applying" || phase === "completed" || phase === "undone") {
-      base.push({
-        id: "st-2pc", stepIndex: base.length, title: "2PC 写入边界确认与原子提交",
-        status: phase === "completed" ? "done" : phase === "applying" ? "running" : "waiting",
-        statusLabel: phase === "completed" ? "已提交" : phase === "undone" ? "已撤回" : phase === "applying" ? "写入中" : "待确认",
-        statusTone: phase === "completed" ? "green" : phase === "applying" ? "accent" : phase === "undone" ? "neutral" : "amber",
-        durationMs: phase === "completed" ? 310 : undefined,
-      });
-    }
+    steers.forEach((msg, idx) => base.push({ id: `st-steer-${idx}`, stepIndex: base.length, title: `软插话已并入：${msg}`, status: "done", statusLabel: "已并入", statusTone: "accent", durationMs: 120 }));
+    base.push({ id: "st-2pc", stepIndex: base.length, title: "2PC 写入边界停靠与原子提交", status: phase === "completed" || phase === "undone" ? "done" : phase === "applying" ? "running" : "waiting", statusLabel: step3Meta.label, statusTone: phase === "completed" ? "green" : phase === "applying" ? "accent" : phase === "undone" ? "neutral" : "amber", durationMs: phase === "completed" ? 310 : undefined });
     return base;
-  }, [phase, runStep, steers]);
+  }, [phase, runStep, steers, step3Meta.label]);
 
   const tools = useMemo<ToolCallDisplayItem[]>(() => [
     { key: "t-read", name: "read_notes", label: "读取空间笔记 2 份", isReadKind: true, status: runStep >= 2 ? "completed" : "running", argsDetail: '{ "space": "季度复盘", "targets": ["季度复盘-摘要.md", "待跟进事项.md"] }', resultDetail: "成功载入 2 份文档，检测到 2 处受保护的人工撰写块。" },
-    { key: "t-stage", name: "stage_patch", label: "生成 2PC 变更预览", status: phase === "awaiting_approval" || phase === "applying" || phase === "completed" || phase === "undone" ? "completed" : runStep >= 2 ? "running" : "requested", argsDetail: '{ "mode": "two_phase_commit", "reversible": true }', resultDetail: "已生成原子补丁与回退快照，等待人工确认后提交。" },
+    { key: "t-stage", name: "stage_patch", label: "生成 2PC 变更预览", status: phase === "awaiting_approval" || phase === "applying" || phase === "completed" || phase === "undone" ? "completed" : runStep >= 2 ? "running" : "requested", argsDetail: '{ "mode": "two_phase_commit", "reversible": true }', resultDetail: "已生成原子补丁（+4 / -2）与回退快照，等待确认后提交。" },
   ], [phase, runStep]);
 
-  const latestSteer = steers.length > 0 ? steers[steers.length - 1]! : null;
   const approvalCardItem: ApprovalItem = {
-    id: "apr-s2-2pc",
-    statusLabel: phase === "awaiting_approval" ? "待确认" : phase === "applying" ? "执行中" : phase === "completed" ? "已批准" : "已撤回",
+    id: "apr-s2-2pc", statusLabel: phase === "awaiting_approval" ? "待确认" : phase === "applying" ? "执行中" : phase === "completed" ? "已批准" : "已撤回",
     statusTone: phase === "awaiting_approval" ? "amber" : phase === "completed" ? "green" : "neutral",
     actionable: phase === "awaiting_approval", inProgress: phase === "applying",
     title: "写入 2 份动态笔记并更新索引", subtitle: "两阶段提交（2PC）暂停于写入边界，确认后执行并保留一键撤回能力",
-    target: "季度复盘-摘要.md · 待跟进事项.md",
-    outcomeDetail: latestSteer ? `已纳入运行中插话约束：「${latestSteer}」` : "已避开全部人工撰写块。",
+    target: "季度复盘-摘要.md · 待跟进事项.md", outcomeDetail: latestSteer ? `已纳入运行中插话约束：「${latestSteer}」` : "已避开全部人工撰写块。",
   };
 
   return (
@@ -146,7 +205,7 @@ export function S2ExecutionSteerFlow({ scenario, resetNonce, notify }: FlowJourn
         <div className="rounded-drawer border border-line-soft bg-surface p-5">
           <Empty
             kind="welcome" compact title="从下方发起一条可随时插话与撤回的 S2 执行任务"
-            description="执行过程透明展示思考计时与工具步骤，并在任何写入边界停下等待你的确认。"
+            description="执行过程透明展示流式思考、思考链检索与差异预览，并在写入边界停下等待你的确认。"
             action={<div className="flex flex-wrap justify-center gap-1.5">{S2_STARTER_TASKS.map((t) => <Button key={t} variant="secondary" size="xs" onClick={() => startNewRun(t)}><Play size={11} /><span>{t}</span></Button>)}</div>}
           />
         </div>
@@ -157,30 +216,68 @@ export function S2ExecutionSteerFlow({ scenario, resetNonce, notify }: FlowJourn
               <div className="text-micro text-ink-4">当前执行目标</div>
               <div className="truncate text-ui font-medium text-ink">{taskTitle}</div>
             </div>
-            <div className="flex items-center gap-2">
-              <ElapsedTime running={phase === "running" || phase === "applying"} startedAtMs={startedAtMs} prefix="耗时" />
-              {phase === "running" && <Button variant="secondary" size="xs" onClick={() => setDraft("保留原表格备注列，只更新汇总行")}><PaperPlaneTilt size={11.5} /><span>填入软插话示例</span></Button>}
+            <div className="flex flex-wrap items-center gap-2">
+              <ElapsedTime running={isActiveRun} startedAtMs={startedAtMs} elapsedMs={isActiveRun ? undefined : (thinkingElapsedMs ?? undefined)} prefix="耗时" />
+              <SegmentedControl options={["cot", "timeline"] as const} value={traceView} onChange={setTraceView} labels={{ cot: "思考链", timeline: "时间线" }} />
+              {(phase === "running" || phase === "awaiting_approval") && (
+                <Button variant="secondary" size="xs" onClick={() => { if (injectSteer(nextQuickSteer)) notify(`软插话已实时并入：「${nextQuickSteer}」`); }}>
+                  <PaperPlaneTilt size={11.5} /><span>{phase === "running" ? "发送软插话" : "插话修订补丁"}</span>
+                </Button>
+              )}
               {(phase === "completed" || phase === "undone") && <Button variant="quiet" size="xs" onClick={() => startNewRun(taskTitle)}><ArrowCounterClockwise size={11.5} /><span>再跑一轮</span></Button>}
             </div>
           </div>
 
-          <ThinkingState
-            thinking={latestSteer ? `1. 已读取两份目标动态笔记并锁定受保护的人工段落。\n2. 收到运行中软插话：「${latestSteer}」，已动态调整差异补丁。\n3. 准备在 2PC 边界暂停并等待确认。` : "1. 正在比对「季度复盘」与「待跟进事项」的最新修订。\n2. 跳过人工撰写受保护块，仅草拟可逆增量差异。\n3. 即将进入 2PC 待确认阶段。"}
-            isStreaming={phase === "running"} hasAnswerText={phase === "completed"} startedAtMs={startedAtMs} showElapsed
-          />
+          <ThinkingState thinking={streamedReasoning} isStreaming={phase === "running"} hasAnswerText={phase === "completed"} expanded={thinkingOpen} onToggle={setThinkingOpen} startedAtMs={startedAtMs} elapsedMs={thinkingElapsedMs ?? undefined} showElapsed maxHeightClass="max-h-36" />
 
-          <ExecutionTimeline
-            summaryLine={`S2 受控执行 · ${steps.length} 个步骤${steers.length > 0 ? ` · 含 ${steers.length} 条软插话` : ""}`}
-            statusLabel={phase === "running" ? "执行中" : phase === "awaiting_approval" ? "等待确认" : phase === "applying" ? "原子提交中" : phase === "completed" ? "已完成" : "已撤回"}
-            statusTone={phase === "completed" ? "green" : phase === "awaiting_approval" ? "amber" : phase === "undone" ? "neutral" : "accent"}
-            harnessLabel="S2 · 本地沙箱" steps={steps} isStreaming={phase === "running" || phase === "applying"} canInterject={phase === "running"} defaultOpen
-            onInterject={(approved, note) => {
-              if (approved && note) { setSteers((cur) => [...cur, note]); notify(`已通过时间线插话：「${note}」`); }
-              else if (!approved) { setPhase("awaiting_approval"); notify("已暂停自动推进并停靠于 2PC 确认卡"); }
-            }}
-          />
+          {phase === "completed" && (
+            <div className="rounded-row border border-line-soft bg-canvas px-3.5 py-2.5">
+              <StreamingMarkdown content={finalAnswerSegments.slice(0, Math.max(1, streamReveal)).join("\n\n")} isStreaming={streamReveal < finalAnswerSegments.length} onSelectCitation={(cid) => selectSource(cid, "已定位记忆来源")} />
+            </div>
+          )}
 
-          <ToolChips items={tools} />
+          {traceView === "cot" ? (
+            <div className="rounded-row border border-line-soft bg-canvas px-3.5 py-2.5">
+              <ChainOfThought defaultOpen isStreaming={isActiveRun} redactor={redactAllSecrets}>
+                <ChainOfThoughtHeader status={cotHeaderStatus} stepCount={3 + steers.length} startedAtMs={startedAtMs} elapsedMs={isActiveRun ? undefined : (thinkingElapsedMs ?? undefined)} label={`S2 思考与工具链${steers.length > 0 ? ` · 含 ${steers.length} 条软插话` : ""}`} />
+                <ChainOfThoughtContent>
+                  <ChainOfThoughtStep title="检索空间记忆与历史笔记" status={runStep >= 2 ? "done" : "thinking"} statusLabel={runStep >= 2 ? "已命中 3 处" : "检索中"} description="定位「季度复盘」与「产品设计室」相关文档及人工保护段落" startedAtMs={runStep < 2 ? startedAtMs : undefined} durationMs={runStep >= 2 ? 420 : undefined} defaultOpen>
+                    <ChainOfThoughtSearchResults items={S2_SOURCES} activeId={activeSourceId} label="检索命中来源" onSelect={(id) => selectSource(id, "查看来源摘录")} />
+                    {activeSource && <div className="rounded-control border border-line-accent bg-accent-tint px-2.5 py-1.5 text-micro leading-relaxed text-ink-2">{activeSource.excerpt}</div>}
+                  </ChainOfThoughtStep>
+
+                  <ChainOfThoughtStep title="在本地沙箱推演差异补丁" status={runStep >= 3 ? "done" : runStep === 2 ? "working" : "waiting"} statusLabel={runStep >= 3 ? "补丁已就绪" : runStep === 2 ? "推演中" : "等待中"} description="只读沙箱预演 2 份动态笔记增量补丁，确保受保护人工段落零覆写" durationMs={runStep >= 3 ? 680 : undefined} defaultOpen>
+                    <ChainOfThoughtContent
+                      argsDetail='{ "mode": "two_phase_commit", "targets": ["季度复盘-摘要.md", "待跟进事项.md"], "preserveHumanBlocks": true }'
+                      outputPreview={latestSteer ? `sandbox: staged 2 files (+4 -2 lines), steer applied: ${latestSteer}` : "sandbox: staged 2 files (+4 -2 lines), 2 human-authored blocks untouched."}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line-soft bg-surface px-2.5 py-1.5">
+                        <span className="font-mono font-normal text-micro text-ink-3">季度复盘-摘要.md · 待跟进事项.md</span>
+                        <DiffStat added={4} removed={2} />
+                      </div>
+                    </ChainOfThoughtContent>
+                  </ChainOfThoughtStep>
+
+                  {steers.map((msg, idx) => {
+                    const steerStreaming = phase === "running" && reasoningCount < BASE_REASONING_CHUNKS + (idx + 1) * 2;
+                    return <ChainOfThoughtStep key={`cot-steer-${idx}`} title={`软插话已并入：${msg}`} status={steerStreaming ? "working" : "done"} statusLabel={steerStreaming ? "并入中" : "软插话已并入"} durationMs={steerStreaming ? undefined : 120} description="运行中实时生效，未打断沙箱推演并已同步重算待确认补丁" icon={<PaperPlaneTilt size={12.5} className="shrink-0 text-accent-ink" />} />;
+                  })}
+
+                  <ChainOfThoughtStep title="2PC 写入边界停靠" status={step3Meta.status} statusLabel={step3Meta.label} description={step3Meta.desc} durationMs={phase === "completed" || phase === "undone" ? 310 : undefined} isLast />
+                </ChainOfThoughtContent>
+              </ChainOfThought>
+            </div>
+          ) : (
+            <ExecutionTimeline
+              summaryLine={`S2 受控执行 · ${steps.length} 个步骤${steers.length > 0 ? ` · 含 ${steers.length} 条软插话` : ""}`}
+              statusLabel={phase === "running" ? "执行中" : phase === "awaiting_approval" ? "等待确认" : phase === "applying" ? "原子提交中" : phase === "completed" ? "已完成" : "已撤回"}
+              statusTone={phase === "completed" ? "green" : phase === "awaiting_approval" ? "amber" : phase === "undone" ? "neutral" : "accent"}
+              harnessLabel="S2 · 本地沙箱" steps={steps} isStreaming={isActiveRun} canInterject={phase === "running"} redactor={redactAllSecrets} defaultOpen
+              onInterject={(approved, note) => { if (approved && note && injectSteer(note)) notify(`已通过时间线插话：「${note}」`); else if (!approved) pauseAtBoundary("已暂停自动推进并停靠于 2PC 确认卡"); }}
+            />
+          )}
+
+          <ToolChips items={tools} redactor={redactAllSecrets} />
 
           {(phase === "awaiting_approval" || phase === "applying" || phase === "completed" || phase === "undone") && (
             <div className="flex flex-col gap-3 border-t border-line-soft pt-3">
@@ -189,20 +286,14 @@ export function S2ExecutionSteerFlow({ scenario, resetNonce, notify }: FlowJourn
               <BatchConfirmCard item={buildS2BatchItem(phase, latestSteer)} defaultContinueRun onApprove={() => setPhase("applying")} onReject={() => { setPhase("idle"); notify("已拒绝本次批量改动，全部文件保持原状"); }} onUndo={() => { setPhase("undone"); notify("已一键撤回本轮全部改动，恢复执行前快照"); }} />
             </div>
           )}
-
-          {phase === "completed" && (
-            <div className="rounded-row border border-line-soft bg-canvas px-3.5 py-2.5">
-              <StreamingMarkdown content={finalAnswerSegments.slice(0, Math.max(1, streamReveal)).join("\n\n")} isStreaming={streamReveal < finalAnswerSegments.length} />
-            </div>
-          )}
         </div>
       ) : null}
 
       <PromptBarView
         mode={phase === "idle" ? "hero" : "docked"} value={draft} onChange={setDraft}
         busy={phase === "running"} activeRunId={phase === "running" ? "run-s2-demo" : null}
-        onSteerRun={(message) => { setSteers((cur) => [...cur, message]); return { queued: true, detail: `软插话已排队并融入当前步骤：「${message}」` }; }}
-        onStop={() => { setPhase("awaiting_approval"); notify("已中止自动步骤并保留已生成的安全预览"); }}
+        onSteerRun={(message) => { injectSteer(message); return { queued: true, detail: `软插话已排队并融入当前步骤：「${message}」` }; }}
+        onStop={() => pauseAtBoundary("已中止自动步骤并保留已生成的安全预览")}
         onSubmit={(payload: PromptBarSubmitPayload) => { const clean = payload.text.trim(); if (!clean) return false; startNewRun(clean); notify("已启动 S2 受控执行流程"); return true; }}
         onNotify={notify} hideChin
         placeholder={phase === "running" ? "运行中可直接输入软插话指令（例如：保留原备注列），回车即并入当前执行…" : "输入新任务启动 S2 受控执行，或点击上方示例快速体验…"}

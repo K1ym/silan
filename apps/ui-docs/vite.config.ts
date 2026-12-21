@@ -19,7 +19,9 @@ export default defineConfig({
       "@phosphor-icons/react",
       "cmdk",
       "date-fns",
+      "react-resizable-panels",
       "streamdown",
+      "use-stick-to-bottom",
     ],
   },
   server: {

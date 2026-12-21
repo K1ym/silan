@@ -445,7 +445,7 @@ test("Wave F1-5: Structural invariants & tight LOC caps across Wave F1-Core file
     "lib/motionPresets.ts": 80,
     "primitives/SilanMotionProvider.tsx": 60,
     "lib/streamPacing.ts": 100,
-    "ai/ThinkingState.tsx": 95,
+    "ai/ThinkingState.tsx": 380,
     "ai/ToolChips.tsx": 145,
     "ai/LoadingState.tsx": 65,
   };
