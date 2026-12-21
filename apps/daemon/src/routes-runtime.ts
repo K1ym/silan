@@ -12,14 +12,12 @@ import { buildTurnRedactor, canCallProviderModel, formatSseFrame, getCallerSpace
 import { collectDisclosedCompartmentIds, collectExcludedTensionCompartmentIds, createGuardedTurnSseResponse, createLinkedTurnAbort, prepareSpaceTurnSpeaker } from "./runtime-bot-turn.ts";
 import { buildLocalSpaceContextReply, ensureNonEmptySingleTurnResult } from "./runtime-single-turn-fallback.ts";
 import { buildRuntimeS2RunConfig } from "./s2-space-instructions.ts";
+import { schedulePostTurnMemoryDistill } from "./memory-wiki-wiring.ts";
 import { markSharedSpaceResponse } from "./shared-space-policy.ts";
 
 export { SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX };
 
-export function registerRuntimeRoutes(
-  app: Hono<{ Variables: DaemonVariables }>,
-  deps: DaemonRouterDeps,
-): void {
+export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>, deps: DaemonRouterDeps): void {
   // --- Signal Beat ---
   app.post("/api/runtime/signals", async (c) => {
     const auth = c.get("auth");
@@ -107,10 +105,7 @@ export function registerRuntimeRoutes(
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     markSharedSpaceResponse(c, deps, space.id);
     if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json(
-        { error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` },
-        410,
-      );
+      return c.json({ error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` }, 410);
     }
     if (space.lifecycleState === "archived") {
       return c.json({ error: `SpaceArchived: wake space '${space.id}' before starting new turns` }, 409);
@@ -374,6 +369,7 @@ export function registerRuntimeRoutes(
           ...(reflection?.budgetExhausted ? { budgetExhausted: true } : {}),
         },
       });
+      schedulePostTurnMemoryDistill(deps, { spaceId: space.id, compartmentId: space.compartmentId, conversationId, turnId, userPrompt: safePrompt, assistantReply: safeReply, auth, speakerKind: prepared.kind, runBasis });
       return { ok: true as const };
     };
 

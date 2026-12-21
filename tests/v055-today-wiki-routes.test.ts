@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -6,8 +7,11 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai";
 import { Hono } from "hono";
 import { createDaemon } from "../apps/daemon/src/index.ts";
+import { getPostTurnDistillDiagnostics, schedulePostTurnMemoryDistill } from "../apps/daemon/src/memory-wiki-wiring.ts";
+import { captureRunBasis } from "../apps/daemon/src/runtime-basis.ts";
 import { registerModelCatalogRoutes } from "../apps/daemon/src/routes-model-catalog.ts";
 import { registerTodayAndMountRoutes } from "../apps/daemon/src/routes-today.ts";
 import { registerMemoryV2Routes, registerWikiRoutes } from "../apps/daemon/src/routes-wiki.ts";
@@ -1794,5 +1798,881 @@ test("M2-R2-HARDENING: closes RT-R2-B1..B3 & RT-R2-NB1..NB3 on live isolated dae
   } finally {
     await daemon.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("M2-W2: post-turn non-blocking MemCell distill hook (JSON & SSE), RT-R3-NB1, guards & daemon.close() safety", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-m2-w2-post-turn-"));
+  const authToken = "tok_m2_w2_post_turn_test_998877";
+  const faux = fauxProvider({ api: "openai-responses", provider: "faux-m2-w2" });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  faux.setResponses([
+    () => fauxAssistantMessage([fauxText("已记录冷萃报价与跟进事项。")]),
+    () => fauxAssistantMessage([fauxText("SSE 已确认烘焙温度参数。")]),
+    () => fauxAssistantMessage([fauxText("重复消息已收到。")]),
+    () => fauxAssistantMessage([fauxText("好的，没问题。")]),
+    () => fauxAssistantMessage([fauxText("好的，已帮你审阅第 1 章节奏。")]),
+  ]);
+
+  const daemon = await createDaemon({
+    host: "127.0.0.1",
+    port: 0,
+    dataDir: tmpDir,
+    authToken,
+    models,
+    defaultModel: { provider: faux.provider.id, modelId: faux.models[0]!.id },
+    disableExternalHarnesses: true,
+    watchS2Assets: false,
+  });
+
+  const api = async (urlPath: string, init: RequestInit = {}) => {
+    const res = await fetch(`${daemon.url}${urlPath}`, {
+      ...init,
+      headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
+    });
+    const text = await res.text();
+    let json: unknown = null;
+    try { json = JSON.parse(text); } catch { /* SSE / raw */ }
+    return { status: res.status, json, text };
+  };
+
+  const waitUntil = async (pred: () => boolean, timeoutMs = 2000): Promise<void> => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (pred()) return;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  };
+
+  const listSpaceMemories = (spaceId: string) =>
+    daemon.memoryStore
+      .getDatabase()
+      .prepare(`SELECT id, compartment_id, provenance, content, source_ref FROM memory_entries WHERE space_id = ? AND is_head = 1`)
+      .all(spaceId) as Array<{ id: string; compartment_id: string; provenance: string; content: string; source_ref: string | null }>;
+
+  try {
+    const spA = daemon.store.createSpace(
+      { name: "冷萃供应链", description: "咖啡浓缩液与冷链采购", status: "active", mountedFolders: [], tags: ["供应链"] },
+      daemon.kernel.getAuthorityEpoch(),
+    );
+    const spB = daemon.store.createSpace(
+      { name: "独立隔离空间B", description: "不相关空间", status: "active", mountedFolders: [], tags: ["其他"] },
+      daemon.kernel.getAuthorityEpoch(),
+    );
+    const spArchived = daemon.store.createSpace(
+      { name: "已归档测试空间", description: "归档", status: "active", mountedFolders: [], tags: ["归档"] },
+      daemon.kernel.getAuthorityEpoch(),
+    );
+    assert.equal((await api(`/api/spaces/${spArchived.id}/archive`, { method: "POST", body: JSON.stringify({ reason: "m2-w2" }) })).status, 200);
+
+    const spShredPending = daemon.store.createSpace(
+      { name: "待遗忘锁定空间", description: "Hold-gated", status: "active", mountedFolders: [], tags: ["遗忘"] },
+      daemon.kernel.getAuthorityEpoch(),
+    );
+    const holdRec = await api(`/api/compartments/${spShredPending.compartmentId}/records`, {
+      method: "POST",
+      body: JSON.stringify({ plaintext: "m2-w2 hold record" }),
+    });
+    assert.equal(holdRec.status, 201);
+    assert.equal(
+      (await api("/api/holds", { method: "POST", body: JSON.stringify({ recordId: (holdRec.json as { record: { id: string } }).record.id, holder: "audit:m2w2" }) })).status,
+      201,
+    );
+    const shredPendingRes = await api(`/api/compartments/${spShredPending.compartmentId}/shred`, { method: "POST" });
+    assert.ok(shredPendingRes.status === 200 || shredPendingRes.status === 202);
+
+    // 1. JSON mode /api/runtime/turn -> non-blocking MemCell distill (fact + 我来跟进 & 对方跟进 commitments)
+    const jsonPrompt = "冷萃浓缩液供应商最新报价涨至 78 元/升。我来跟进：周四前核对冷链物流协议。对方跟进：等工厂寄出新版检测报告。";
+    const turnJson = await api("/api/runtime/turn", {
+      method: "POST",
+      body: JSON.stringify({ spaceId: spA.id, conversationId: "conv_m2w2_1", prompt: jsonPrompt }),
+    });
+    assert.equal(turnJson.status, 200);
+
+    await waitUntil(() => {
+      const mems = listSpaceMemories(spA.id);
+      const cmts = daemon.commitmentStore.listCommitments({ spaceId: spA.id });
+      return mems.length >= 1 && cmts.length >= 2;
+    });
+
+    const memsAfterJson = listSpaceMemories(spA.id);
+    assert.ok(memsAfterJson.length >= 1, "JSON /api/runtime/turn MUST auto-distill inferred MemCell");
+    assert.ok(memsAfterJson.every((m) => m.provenance === "inferred" && m.compartment_id === spA.compartmentId && m.source_ref?.startsWith("chat_turn:turn_")));
+    assert.equal(listSpaceMemories(spB.id).length, 0, "Zero cross-space pollution into spB");
+
+    const cmtsAfterJson = daemon.commitmentStore.listCommitments({ spaceId: spA.id });
+    assert.ok(cmtsAfterJson.some((c) => c.direction === "owed_by_me" && c.status === "proposed"), "Expected proposed 我来跟进 commitment");
+    assert.ok(cmtsAfterJson.some((c) => c.direction === "owed_to_me" && c.status === "proposed"), "Expected proposed 对方跟进 commitment");
+
+    // 2. stream: true SSE mode /api/runtime/turn -> non-blocking MemCell distill on SSE commit path
+    const ssePrompt = "春季冷萃豆烘焙曲线锁定为 204 度出豆，静置 48 小时后封装。";
+    const turnSse = await api("/api/runtime/turn", {
+      method: "POST",
+      body: JSON.stringify({ spaceId: spA.id, conversationId: "conv_m2w2_1", prompt: ssePrompt, stream: true }),
+    });
+    assert.equal(turnSse.status, 200);
+    assert.ok(turnSse.text.includes("event: done"), "SSE stream must emit done frame cleanly");
+
+    const countBeforeSseDistill = memsAfterJson.length;
+    await waitUntil(() => listSpaceMemories(spA.id).length > countBeforeSseDistill);
+    const memsAfterSse = listSpaceMemories(spA.id);
+    assert.ok(memsAfterSse.some((m) => m.content.includes("204")), "SSE /api/runtime/turn MUST auto-distill MemCell");
+
+    // 3. Idempotent SHA-256 watermark deduplication across repeated identical turn prompts + direct watermark inspection (NB3)
+    const memCountBeforeDup = memsAfterSse.length;
+    const cmtCountBeforeDup = daemon.commitmentStore.listCommitments({ spaceId: spA.id }).length;
+    const wmRowsBefore = daemon.memoryStore
+      .getDatabase()
+      .prepare(`SELECT source_kind, source_id, last_content_hash FROM ingest_watermarks WHERE compartment_id = ?`)
+      .all(spA.compartmentId) as Array<{ source_kind: string; source_id: string; last_content_hash: string }>;
+    assert.ok(wmRowsBefore.length >= 2, "Expected ingest_watermarks rows for both JSON and SSE turns");
+    const expectedJsonHash = crypto.createHash("sha256").update(jsonPrompt.split("。").filter(Boolean).map((s) => `${s}。`).join("\n"), "utf8").digest("hex");
+    assert.ok(wmRowsBefore.some((r) => r.source_kind === "chat_turn" && r.source_id.startsWith("turn_") && r.last_content_hash === expectedJsonHash));
+
+    const dupTurn = await api("/api/runtime/turn", {
+      method: "POST",
+      body: JSON.stringify({ spaceId: spA.id, conversationId: "conv_m2w2_1", prompt: jsonPrompt, stream: true }),
+    });
+    assert.equal(dupTurn.status, 200);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(listSpaceMemories(spA.id).length, memCountBeforeDup, "Repeated turn prompt MUST be deduplicated by ingest_watermarks");
+    assert.equal(daemon.commitmentStore.listCommitments({ spaceId: spA.id }).length, cmtCountBeforeDup, "Repeated turn prompt MUST NOT duplicate proposed commitments");
+
+    // 4. Low-entropy chitchat & ephemeral imperative commands skipped (0 new memories)
+    const chitchatTurn = await api("/api/runtime/turn", {
+      method: "POST",
+      body: JSON.stringify({ spaceId: spA.id, conversationId: "conv_m2w2_1", prompt: "收到，好的 👍" }),
+    });
+    assert.equal(chitchatTurn.status, 200);
+    const imperativeTurn = await api("/api/runtime/turn", {
+      method: "POST",
+      body: JSON.stringify({ spaceId: spA.id, conversationId: "conv_m2w2_1", prompt: "Review chapter 1 pacing" }),
+    });
+    assert.equal(imperativeTurn.status, 200);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(listSpaceMemories(spA.id).length, memCountBeforeDup);
+
+    // 5. Secret text blocked (dynamic literal to satisfy Push Protection) — both HTTP gate & direct hook defense-in-depth
+    const syntheticKey = ["sk", "proj", `M2W2SyntheticKey${"9876543210AbCdEf".repeat(2)}`].join("-");
+    const secretTurn = await api("/api/runtime/turn", {
+      method: "POST",
+      body: JSON.stringify({ spaceId: spA.id, conversationId: "conv_m2w2_1", prompt: `记录接口密钥 ${syntheticKey} 预算 99 元` }),
+    });
+    assert.equal(secretTurn.status, 400);
+    assert.equal((secretTurn.json as { error: string }).error, "SecretPasteBlocked");
+
+    // Direct hook defense-in-depth: post-schedule TOCTOU (runBasis epoch flip + archive + ShredPending) & secret scan (NB3)
+    const mockDeps = {
+      store: daemon.store,
+      memoryStore: daemon.memoryStore,
+      commitmentStore: daemon.commitmentStore,
+      kernel: daemon.kernel,
+      scanner: daemon.scanner,
+      getScannerForSpace: () => daemon.scanner,
+      nowMs: () => Date.now(),
+    } as unknown as DaemonRouterDeps;
+    const humanAuth: DaemonAuthContext = { ok: true, principal: "human:owner", isHuman: true };
+    const spToctou = daemon.store.createSpace(
+      { name: "TOCTOU测试空间", description: "先调度后归档与升代", status: "active", mountedFolders: [], tags: ["toctou"] },
+      daemon.kernel.getAuthorityEpoch(),
+    );
+    const liveBasis = captureRunBasis(mockDeps, spToctou);
+    schedulePostTurnMemoryDistill(mockDeps, {
+      spaceId: spToctou.id, compartmentId: spToctou.compartmentId, conversationId: "conv_toctou", turnId: "turn_toctou_flip",
+      userPrompt: "实时升代竞态报价 199 元不应落记忆。", auth: humanAuth, speakerKind: "silan", runBasis: liveBasis,
+    });
+    // Mutate authority epoch synchronously BEFORE setImmediate executes -> validateRunBasis must abort!
+    daemon.kernel.bumpAuthorityEpoch(true);
+
+    schedulePostTurnMemoryDistill(mockDeps, {
+      spaceId: spA.id, compartmentId: spA.compartmentId, conversationId: "conv_direct", turnId: "turn_sec_direct",
+      userPrompt: `测试直调秘密拦截 ${syntheticKey} 报价 88 元`, auth: humanAuth, speakerKind: "silan",
+    });
+    schedulePostTurnMemoryDistill(mockDeps, {
+      spaceId: spArchived.id, compartmentId: spArchived.compartmentId, conversationId: "conv_arch", turnId: "turn_arch_direct",
+      userPrompt: "归档空间冷链报价 66 元不应落记忆", auth: humanAuth, speakerKind: "silan",
+    });
+    schedulePostTurnMemoryDistill(mockDeps, {
+      spaceId: spShredPending.id, compartmentId: spShredPending.compartmentId, conversationId: "conv_shred", turnId: "turn_shred_direct",
+      userPrompt: "待遗忘空间报价 55 元不应落记忆", auth: humanAuth, speakerKind: "silan",
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(listSpaceMemories(spToctou.id).length, 0, "Stale runBasis flipped before setImmediate MUST abort distill");
+    assert.equal(listSpaceMemories(spA.id).length, memCountBeforeDup);
+    assert.equal(listSpaceMemories(spArchived.id).length, 0);
+    assert.equal(
+      Number((daemon.memoryStore.getDatabase().prepare(`SELECT COUNT(*) AS c FROM memory_entries WHERE compartment_id = ?`).get(spShredPending.compartmentId) as { c: number }).c),
+      0,
+    );
+
+    // 6. Archived (409) & ShredPending (410) HTTP /api/runtime/turn rejected cleanly
+    assert.equal((await api("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spArchived.id, prompt: "归档测试 123 元" }) })).status, 409);
+    assert.equal((await api("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spShredPending.id, prompt: "遗忘测试 456 元" }) })).status, 410);
+
+    // 7. RT-R3-NB1: Unscoped POST /api/wiki/compile {} MUST return 410 when cmp_personal is ShredPending OR Shredded
+    const persRec = await api("/api/compartments/cmp_personal/records", {
+      method: "POST",
+      body: JSON.stringify({ plaintext: "m2-w2 personal hold anchor" }),
+    });
+    assert.equal(persRec.status, 201);
+    const persHold = await api("/api/holds", {
+      method: "POST",
+      body: JSON.stringify({ recordId: (persRec.json as { record: { id: string } }).record.id, holder: "audit:rt-r3-nb1" }),
+    });
+    assert.equal(persHold.status, 201);
+    const holdId = (persHold.json as { holdId: string }).holdId;
+    const shredPersPending = await api("/api/compartments/cmp_personal/shred", { method: "POST" });
+    assert.ok(shredPersPending.status === 200 || shredPersPending.status === 202);
+
+    const compilePendingEmpty = await api("/api/wiki/compile", { method: "POST", body: JSON.stringify({}) });
+    assert.equal(compilePendingEmpty.status, 410, "RT-R3-NB1: POST /api/wiki/compile {} MUST return 410 while cmp_personal is ShredPending");
+    assert.equal(getDailyWikiCompileSpendUsd(daemon.memoryStore.getDatabase()), 0, "410 compile MUST charge $0 spend");
+
+    // Release hold -> cmp_personal becomes permanently Shredded; POST /api/wiki/compile {} MUST STILL return 410
+    const releaseRes = await api(`/api/holds/${holdId}/release`, { method: "POST", body: JSON.stringify({}) });
+    assert.equal(releaseRes.status, 200);
+    const compileShreddedEmpty = await api("/api/wiki/compile", { method: "POST", body: JSON.stringify({}) });
+    assert.equal(compileShreddedEmpty.status, 410, "RT-R3-NB1: POST /api/wiki/compile {} MUST return 410 after cmp_personal is permanently Shredded");
+  } finally {
+    await daemon.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 8. M2-W2 Red-Team R1 regressions: B1 (8,000-digit O(1) schedule), B2 (70-line bounded extraction + 0 self-conflicts),
+  //    B3/QA-W2-NB1 (src:turn tag never becomes Wiki title & cross-turn clustering works), NB1 (65k prompt), NB2 (per-segment + shared commitments),
+  //    NB3 (JSON + SSE shutdown races, non-human, @Bot, Mode A Shared Space)
+  const hardTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-m2-w2-rt-hardening-"));
+  const agentToken = "tok_m2_w2_agent_nonhuman";
+  let isoSpaceIdRef = "";
+  const hardDaemon = await createDaemon({
+    host: "127.0.0.1",
+    port: 0,
+    dataDir: hardTmpDir,
+    authToken,
+    disableExternalHarnesses: true,
+    watchS2Assets: false,
+    authenticator: (req) => {
+      if (req.authorization === `Bearer ${authToken}`) return { ok: true, principal: "human:owner", isHuman: true };
+      if (req.authorization === `Bearer ${agentToken}` && isoSpaceIdRef) {
+        return { ok: true, principal: "agent:worker", isHuman: false, spaceId: isoSpaceIdRef };
+      }
+      return { ok: false };
+    },
+  });
+  const hApi = async (urlPath: string, init: RequestInit = {}, token = authToken) => {
+    const res = await fetch(`${hardDaemon.url}${urlPath}`, {
+      ...init,
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(init.headers ?? {}) },
+    });
+    const text = await res.text();
+    let json: unknown = null;
+    try { json = JSON.parse(text); } catch { /* SSE/raw */ }
+    return { status: res.status, json, text };
+  };
+  const listHardMems = (spaceId: string) =>
+    hardDaemon.memoryStore
+      .getDatabase()
+      .prepare(`SELECT id, title, content, tags_json, compartment_id FROM memory_entries WHERE space_id = ? AND is_head = 1`)
+      .all(spaceId) as Array<{ id: string; title: string; content: string; tags_json: string; compartment_id: string }>;
+
+  try {
+    const spPrice = hardDaemon.store.createSpace(
+      { name: "价目表与长文本测试", description: "B1/B2/NB1/NB2", status: "active", mountedFolders: [], tags: ["价目"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+    );
+    const spWikiCluster = hardDaemon.store.createSpace(
+      { name: "木材采购台账", description: "B3 跨回合聚类", status: "active", mountedFolders: [], tags: ["采购"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+    );
+    const spShared = hardDaemon.store.createSpace(
+      { name: "ModeA共享空间", description: "共享隔离", status: "active", mountedFolders: [], tags: ["共享"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+      { spaceKind: "shared" },
+    );
+
+    // B1: 8,000-digit numeric reference MUST schedule synchronously in < 10ms (O(1)) and never stall event loop
+    const longDigits = `订单编号 ${"9".repeat(8000)} 无需记录`;
+    const mockHardDeps = {
+      store: hardDaemon.store,
+      memoryStore: hardDaemon.memoryStore,
+      commitmentStore: hardDaemon.commitmentStore,
+      kernel: hardDaemon.kernel,
+      scanner: hardDaemon.scanner,
+      getScannerForSpace: () => hardDaemon.scanner,
+      nowMs: () => Date.now(),
+    } as unknown as DaemonRouterDeps;
+    const tSched0 = performance.now();
+    schedulePostTurnMemoryDistill(mockHardDeps, {
+      spaceId: spPrice.id, compartmentId: spPrice.compartmentId, conversationId: "conv_b1", turnId: "turn_b1_digits",
+      userPrompt: longDigits, auth: { ok: true, principal: "human:owner", isHuman: true }, speakerKind: "silan",
+    });
+    const schedMs = performance.now() - tSched0;
+    assert.ok(schedMs < 10, `B1: schedulePostTurnMemoryDistill MUST be O(1) (< 10ms), got ${schedMs.toFixed(2)}ms`);
+
+    // B2: 70-line retail price list MUST stay bounded (<= 6 facts) with 0 intra-turn self-conflicts
+    const priceLines = Array.from({ length: 70 }, (_, i) => `品项${i + 1}：手工甜点配送报价 ${20 + i} 元/盒。`).join("\n");
+    const tB2Start = performance.now();
+    assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spPrice.id, prompt: priceLines }) })).status, 200);
+    await waitUntil(() => listHardMems(spPrice.id).length > 0);
+    await new Promise((r) => setTimeout(r, 80));
+    const b2Elapsed = performance.now() - tB2Start;
+    const priceMems = listHardMems(spPrice.id);
+    assert.ok(priceMems.length >= 1 && priceMems.length <= 6, `B2: 70-line price list must be bounded <= 6 facts, got ${priceMems.length}`);
+    const priceConflicts = hardDaemon.memoryStore.listConflictCandidates({ spaceId: spPrice.id, status: "pending" });
+    assert.equal(priceConflicts.length, 0, `B2: sibling lines in one price list MUST create 0 self-conflicts, got ${priceConflicts.length}`);
+    assert.ok(b2Elapsed < 1000, `B2: bounded post-turn extraction must stay fast, got ${b2Elapsed.toFixed(0)}ms`);
+
+    // NB1: 65,000-char prompt containing a durable preference at the end MUST distill (not silently dropped by 64k schema cap)
+    const spLong = hardDaemon.store.createSpace(
+      { name: "长文本偏好空间", description: "NB1", status: "active", mountedFolders: [], tags: ["长文"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+    );
+    const longPrefPrompt = `${"Background reference note line.\n".repeat(2050)}I prefer oat milk for morning standups and budget is $250/month.`;
+    assert.ok(longPrefPrompt.length > 64_000);
+    assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spLong.id, prompt: longPrefPrompt }) })).status, 200);
+    await waitUntil(() => listHardMems(spLong.id).length >= 1);
+    assert.ok(listHardMems(spLong.id).some((m) => m.content.includes("oat milk")), "NB1: 65k+ prompt preference must distill cleanly");
+
+    // NB2: Shared commitment cues work & pure questions + ephemeral commands are rejected per segment
+    const spNb2 = hardDaemon.store.createSpace(
+      { name: "语义信号过滤空间", description: "NB2", status: "active", mountedFolders: [], tags: ["信号"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+    );
+    assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spNb2.id, prompt: "What is the price of tea?\nReview chapter 1 pacing" }) })).status, 200);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(listHardMems(spNb2.id).length, 0, "NB2: pure question + ephemeral command must yield 0 memories");
+
+    assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spNb2.id, prompt: "等客户明天回复签收文件。周五前提交季度报告。" }) })).status, 200);
+    await waitUntil(() => hardDaemon.commitmentStore.listCommitments({ spaceId: spNb2.id }).length >= 2);
+    const nb2Cmts = hardDaemon.commitmentStore.listCommitments({ spaceId: spNb2.id });
+    assert.ok(nb2Cmts.some((c) => c.direction === "owed_to_me"), "NB2: 等客户明天回复签收文件 must propose owed_to_me");
+    assert.ok(nb2Cmts.some((c) => c.direction === "owed_by_me"), "NB2: 周五前提交季度报告 must propose owed_by_me");
+
+    // B3 & QA-W2-NB1: Two separate turns on `桦木采购` MUST cluster into a Wiki page titled `桦木采购`, NEVER `turn:turn_...`
+    assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spWikiCluster.id, prompt: "桦木采购：东北桦木当前报价 4200 元/立方米。" }) })).status, 200);
+    assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spWikiCluster.id, prompt: "桦木采购：烘干含水率锁定在 10% 以下再入库。" }) })).status, 200);
+    await waitUntil(() => listHardMems(spWikiCluster.id).length >= 2);
+    for (const m of listHardMems(spWikiCluster.id)) {
+      const tags = JSON.parse(m.tags_json) as string[];
+      assert.ok(tags.every((t) => !t.startsWith("turn:")), `B3: internal turn tag must use src:turn: prefix, got ${tags.join(",")}`);
+    }
+    const wikiCompile = await hApi("/api/wiki/compile", { method: "POST", body: JSON.stringify({}) });
+    assert.equal(wikiCompile.status, 200);
+    const wikiPages = (await hApi("/api/wiki/pages")).json as { pages: Array<{ title: string }> };
+    assert.ok(wikiPages.pages.some((p) => p.title.includes("桦木采购")), "B3/QA-W2-NB1: cross-turn memories must cluster under 桦木采购");
+    assert.ok(wikiPages.pages.every((p) => !p.title.startsWith("turn:")), `B3: Wiki titles must NEVER be turn:<id>, got ${wikiPages.pages.map((p) => p.title).join(",")}`);
+
+    // NB3: Non-human agent token, @Bot turn, and Mode A Shared Space isolation
+    const spIso = hardDaemon.store.createSpace(
+      { name: "主体隔离验证空间", description: "NB3", status: "active", mountedFolders: [], tags: ["隔离"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+    );
+    isoSpaceIdRef = spIso.id;
+    assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spIso.id, prompt: "非人类测试报价 500 元/件。" }) }, agentToken)).status, 200);
+    const botCreate = await hApi("/api/bots", { method: "POST", body: JSON.stringify({ name: "隔离测试助理", handle: "iso_bot", personaPrompt: "测试", tags: [] }) });
+    assert.equal(botCreate.status, 201);
+    const isoBot = (botCreate.json as { bot: { id: string } }).bot;
+    assert.equal((await hApi(`/api/spaces/${spIso.id}/bots`, { method: "POST", body: JSON.stringify({ botId: isoBot.id }) })).status, 201);
+    assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spIso.id, prompt: "@iso_bot 报价 600 元/件。" }) })).status, 200);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(listHardMems(spIso.id).length, 0, "NB3: non-human and @Bot turns must not distill into space compartment");
+
+    assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spShared.id, prompt: "共享门店原料预算锁定 8800 元。" }) })).status, 200);
+    await waitUntil(() => listHardMems(spShared.id).length >= 1);
+    const sharedMems = listHardMems(spShared.id);
+    assert.ok(sharedMems.length >= 1, "NB3: Mode A Shared Space turn MUST store at least 1 distilled memory");
+    assert.ok(sharedMems.every((m) => m.compartment_id === spShared.compartmentId));
+    const personalMemSearch = await hApi("/api/memory/hybrid-search", { method: "POST", body: JSON.stringify({ query: "8800" }) });
+    assert.equal(personalMemSearch.status, 200);
+    assert.equal(personalMemSearch.text.includes("8800"), false, "NB3: Mode A distilled memory must never leak to personal search");
+
+    // R2-B1 & R3-NB1: Populated Space (200 existing ~3KB memories) + 70-line price list MUST NOT stall a 1ms timer through watermark completion
+    const spPop = hardDaemon.store.createSpace(
+      { name: "满载记忆历史空间", description: "R2-B1 200条长记忆不阻塞事件循环", status: "active", mountedFolders: [], tags: ["性能"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+    );
+    const fillerBody = "这是一段用于性能基线测试的历史归档背景文字，包含多种日常项目记录与常规操作说明。".repeat(80);
+    const popNow = Date.now();
+    const popDb = hardDaemon.memoryStore.getDatabase();
+    const insPop = popDb.prepare(
+      `INSERT INTO memory_entries(id, lineage_id, revision, is_head, compartment_id, scope, space_id, layer, title, content, valid_from, recorded_at, provenance, world_scope, evidence_quote, confidence, pinned, decay_score, lifecycle_state, tags_json)
+       VALUES (?, ?, 1, 1, ?, 'space', ?, 'L2', ?, ?, ?, ?, 'inferred', 'real', ?, 0.8, 0, 1.0, 'active', '[]')`,
+    );
+    popDb.exec("BEGIN IMMEDIATE");
+    for (let i = 0; i < 200; i++) {
+      insPop.run(`mem_pop_${i}`, `lin_pop_${i}`, spPop.compartmentId, spPop.id, `历史记录${i}`, `${fillerBody} 编号${i}`, popNow - i * 1000, popNow - i * 1000, `引文${i}`);
+    }
+    popDb.exec("COMMIT");
+
+    let maxLoopLagMs = 0;
+    let lastTick = performance.now();
+    const lagTimer = setInterval(() => {
+      const nowTick = performance.now();
+      const lag = nowTick - lastTick - 1;
+      if (lag > maxLoopLagMs) maxLoopLagMs = lag;
+      lastTick = nowTick;
+    }, 1);
+    try {
+      const tPop0 = performance.now();
+      assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spPop.id, prompt: priceLines }) })).status, 200);
+      await waitUntil(() => {
+        const wm = popDb.prepare(`SELECT COUNT(*) AS c FROM ingest_watermarks WHERE compartment_id = ?`).get(spPop.compartmentId) as { c: number };
+        return wm.c >= 1 && listHardMems(spPop.id).length >= 206;
+      });
+      const popTotalMs = performance.now() - tPop0;
+      assert.equal(listHardMems(spPop.id).length, 206, "R2-B1/R3-NB1: populated-space turn must finish all 6 facts + watermark");
+      assert.ok(popTotalMs < 800, `R2-B1: populated-space post-turn distill should complete quickly (<800ms), got ${popTotalMs.toFixed(1)}ms`);
+      assert.ok(maxLoopLagMs < 150, `R2-B1: populated-space post-turn distill must not stall 1ms event-loop timer (maxLag=${maxLoopLagMs.toFixed(1)}ms)`);
+    } finally {
+      clearInterval(lagTimer);
+    }
+
+    // R2-B2 & R3-B3: Manual POST /api/memory/distill keeps full b569b03 compatibility (all 25 facts + commitment, >900-char conflict, 5 prior conflicts uncapped)
+    const spManual = hardDaemon.store.createSpace(
+      { name: "手动提炼空间", description: "R2-B2/R3-B3 保持手动提炼完整无截断", status: "active", mountedFolders: [], tags: ["手动"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+    );
+    const manualLines = [
+      ...Array.from({ length: 24 }, (_, i) => `观察项${i + 1}：手工批次${i + 1}合格率 ${90 + (i % 9)}%。`),
+      "周五前提交季度报告。",
+    ].join("\n");
+    const manualRes = await hApi("/api/memory/distill", {
+      method: "POST",
+      body: JSON.stringify({
+        spaceId: spManual.id,
+        items: [{ sourceKind: "daily_note", sourceId: "note_25_obs", compartmentId: spManual.compartmentId, spaceId: spManual.id, text: manualLines }],
+      }),
+    });
+    assert.equal(manualRes.status, 200);
+    const manualBody = (manualRes.json as { result: { createdMemoryIds: string[]; proposedCommitments: unknown[] } }).result;
+    assert.equal(manualBody.createdMemoryIds.length, 25, `R2-B2: manual distill must preserve all 25 facts, got ${manualBody.createdMemoryIds.length}`);
+    assert.equal(manualBody.proposedCommitments.length, 1, "R2-B2: manual distill must preserve 25th-line commitment");
+
+    // R3-B3(a) & R4-NB1: Manual price change after >900 characters in a SINGLE uninterrupted segment must still detect 1 conflict
+    const spManualLong = hardDaemon.store.createSpace(
+      { name: "手动长文冲突空间", description: "R3-B3a", status: "active", mountedFolders: [], tags: ["长文冲突"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+    );
+    const longPreamble = "这是一段用于记录供应商历史沟通细节的背景说明文字，".repeat(42);
+    assert.ok(longPreamble.length > 900 && !/[。！？!?\n]/.test(longPreamble), "R4-NB1: preamble must be uninterrupted single segment");
+    assert.equal((await hApi("/api/memory/distill", {
+      method: "POST",
+      body: JSON.stringify({
+        spaceId: spManualLong.id,
+        items: [{ sourceKind: "daily_note", sourceId: "long_v1", compartmentId: spManualLong.compartmentId, spaceId: spManualLong.id, title: "胡桃木报价", text: `${longPreamble}胡桃木单价 68 元/块` }],
+      }),
+    })).status, 200);
+    const persistedLongManual = listHardMems(spManualLong.id);
+    assert.equal(persistedLongManual.length, 1);
+    assert.ok(persistedLongManual[0]!.content.indexOf("68") > 900, "R4-NB1: persisted manual price offset must exceed 900 chars");
+    const longConflictRes = await hApi("/api/memory/distill", {
+      method: "POST",
+      body: JSON.stringify({
+        spaceId: spManualLong.id,
+        items: [{ sourceKind: "daily_note", sourceId: "long_v2", compartmentId: spManualLong.compartmentId, spaceId: spManualLong.id, title: "胡桃木报价", text: `${longPreamble}胡桃木单价 92 元/块` }],
+      }),
+    });
+    assert.equal(longConflictRes.status, 200);
+    assert.equal(
+      (longConflictRes.json as { result: { conflictCandidateIds: string[] } }).result.conflictCandidateIds.length,
+      1,
+      "R3-B3: manual price change after >900 chars must detect 1 conflict",
+    );
+
+    // R3-B3(b): Manual price change against 5 prior prices must detect all 5 conflicts (no unconditional 4-conflict ceiling)
+    const spManualFive = hardDaemon.store.createSpace(
+      { name: "手动五冲突空间", description: "R3-B3b", status: "active", mountedFolders: [], tags: ["五冲突"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+    );
+    for (let pi = 0; pi < 5; pi++) {
+      assert.equal((await hApi("/api/memory/distill", {
+        method: "POST",
+        body: JSON.stringify({
+          spaceId: spManualFive.id,
+          items: [{ sourceKind: "daily_note", sourceId: `five_p_${pi}`, compartmentId: spManualFive.compartmentId, spaceId: spManualFive.id, title: "樱桃木报价", text: `樱桃木单价 ${51 + pi} 元/块` }],
+        }),
+      })).status, 200);
+    }
+    const fiveConflictRes = await hApi("/api/memory/distill", {
+      method: "POST",
+      body: JSON.stringify({
+        spaceId: spManualFive.id,
+        items: [{ sourceKind: "daily_note", sourceId: "five_p_new", compartmentId: spManualFive.compartmentId, spaceId: spManualFive.id, title: "樱桃木报价", text: "樱桃木单价 99 元/块" }],
+      }),
+    });
+    assert.equal(fiveConflictRes.status, 200);
+    assert.equal(
+      (fiveConflictRes.json as { result: { conflictCandidateIds: string[] } }).result.conflictCandidateIds.length,
+      5,
+      "R3-B3: manual price change against 5 prior prices must detect all 5 conflicts",
+    );
+
+    // R3-B3(c) & R4-NB1: Post-turn price change after >480 characters in a SINGLE uninterrupted segment must still detect conflict
+    const spPostLongConflict = hardDaemon.store.createSpace(
+      { name: "回合长文冲突空间", description: "R3-B3c", status: "active", mountedFolders: [], tags: ["回合冲突"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+    );
+    const pad520 = "门店日常盘点与仓库整理记录背景信息摘要，".repeat(28);
+    assert.ok(pad520.length > 500 && !/[。！？!?\n]/.test(pad520), "R4-NB1: post-turn preamble must be uninterrupted single segment");
+    assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spPostLongConflict.id, prompt: `${pad520}松木板材单价 68 元/张` }) })).status, 200);
+    await waitUntil(() => listHardMems(spPostLongConflict.id).length >= 1);
+    const persistedPostLong = listHardMems(spPostLongConflict.id);
+    assert.equal(persistedPostLong.length, 1);
+    assert.ok(persistedPostLong[0]!.content.indexOf("68") > 480, "R4-NB1: persisted post-turn price offset must exceed 480 chars");
+    assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spPostLongConflict.id, prompt: `${pad520}松木板材单价改为 92 元/张` }) })).status, 200);
+    await waitUntil(() => {
+      const c = popDb.prepare(`SELECT COUNT(*) AS c FROM memory_conflict_candidates WHERE compartment_id = ? AND status = 'pending'`).get(spPostLongConflict.compartmentId) as { c: number };
+      return c.c >= 1;
+    });
+    const postLongConflicts = popDb
+      .prepare(`SELECT COUNT(*) AS c FROM memory_conflict_candidates WHERE compartment_id = ? AND status = 'pending'`)
+      .get(spPostLongConflict.compartmentId) as { c: number };
+    assert.ok(postLongConflicts.c >= 1, "R3-B3: post-turn price change after >480 chars must detect conflict");
+
+    // R4-B4: Leading decimal prices (12.50 USD / 19.50 USD) MUST NOT be stripped by bullet-prefix regex
+    const spDecPrice = hardDaemon.store.createSpace(
+      { name: "小数报价保真空间", description: "R4-B4", status: "active", mountedFolders: [], tags: ["小数报价"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+    );
+    assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spDecPrice.id, prompt: "12.50 USD per box for maple planks." }) })).status, 200);
+    await waitUntil(() => listHardMems(spDecPrice.id).length >= 1);
+    assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spDecPrice.id, prompt: "19.50 USD per box for maple planks." }) })).status, 200);
+    await waitUntil(() => listHardMems(spDecPrice.id).length >= 2);
+    const decMems = listHardMems(spDecPrice.id);
+    assert.equal(decMems.length, 2, "R4-B4: 12.50 USD and 19.50 USD must stay distinct facts");
+    assert.ok(decMems.some((m) => m.content.includes("12.50 USD")), "R4-B4: 12.50 USD must not be corrupted to 50 USD");
+    assert.ok(decMems.some((m) => m.content.includes("19.50 USD")), "R4-B4: 19.50 USD must not be corrupted to 50 USD");
+    const decConflicts = popDb
+      .prepare(`SELECT COUNT(*) AS c FROM memory_conflict_candidates WHERE compartment_id = ? AND status = 'pending'`)
+      .get(spDecPrice.compartmentId) as { c: number };
+    assert.equal(decConflicts.c, 1, "R4-B4: 12.50 USD vs 19.50 USD must produce 1 conflict candidate");
+
+    // R4-B3: Idle daemon (ZERO polling timer / ZERO setInterval) MUST complete populated-space yields promptly
+    const spIdle = hardDaemon.store.createSpace(
+      { name: "空闲守护进程推进空间", description: "R4-B3", status: "active", mountedFolders: [], tags: ["空闲推进"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+    );
+    popDb.exec("BEGIN IMMEDIATE");
+    for (let i = 0; i < 200; i++) {
+      insPop.run(`mem_idle_${i}`, `lin_idle_${i}`, spIdle.compartmentId, spIdle.id, `空闲历史${i}`, `${fillerBody} 空闲${i}`, popNow - i * 1000, popNow - i * 1000, `空闲引文${i}`);
+    }
+    popDb.exec("COMMIT");
+    assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spIdle.id, prompt: priceLines }) })).status, 200);
+    // Single passive wait — NO setInterval or short polling loop prodding libuv!
+    await new Promise((r) => setTimeout(r, 700));
+    const idleWm = popDb.prepare(`SELECT COUNT(*) AS c FROM ingest_watermarks WHERE compartment_id = ?`).get(spIdle.compartmentId) as { c: number };
+    assert.equal(listHardMems(spIdle.id).length, 206, "R4-B3: idle daemon must finish all 6 facts without polling timer");
+    assert.equal(idleWm.c, 1, "R4-B3: idle daemon must write watermark without polling timer");
+
+    // R4-B2: Partial failure (3 concurrent turns with fault on 3rd insert) & archive-wake replay MUST recover with exact 6 unique facts and 0 spurious conflicts
+    const spFault = hardDaemon.store.createSpace(
+      { name: "部分失败幂等恢复空间", description: "R4-B2a", status: "active", mountedFolders: [], tags: ["恢复"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+    );
+    const faultPrompt = [
+      "红松报价：当前 111 元/张。",
+      "白橡报价：当前 222 元/张。",
+      "黑胡桃报价：当前 333 元/张。",
+      "水曲柳报价：当前 444 元/张。",
+      "柚木报价：当前 555 元/张。",
+      "我来跟进明天核对全部板材报价 666 元。",
+    ].join("\n");
+    const origFaultUpsert = hardDaemon.memoryStore.upsertEntry.bind(hardDaemon.memoryStore);
+    let faultCalls = 0;
+    let injectedFault = false;
+    hardDaemon.memoryStore.upsertEntry = ((entryInput) => {
+      if (entryInput.spaceId === spFault.id) {
+        faultCalls += 1;
+        if (faultCalls === 3 && !injectedFault) {
+          injectedFault = true;
+          throw new Error("SQLITE_BUSY: synthetic transient write fault");
+        }
+      }
+      return origFaultUpsert(entryInput);
+    }) as typeof hardDaemon.memoryStore.upsertEntry;
+    try {
+      const faultRes = await Promise.all([
+        hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spFault.id, prompt: faultPrompt }) }),
+        hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spFault.id, prompt: faultPrompt }) }),
+        hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spFault.id, prompt: faultPrompt }) }),
+      ]);
+      assert.ok(faultRes.every((r) => r.status === 200));
+      await waitUntil(() => {
+        const wm = popDb.prepare(`SELECT COUNT(*) AS c FROM ingest_watermarks WHERE compartment_id = ?`).get(spFault.compartmentId) as { c: number };
+        return wm.c >= 1;
+      });
+      await new Promise((r) => setTimeout(r, 100));
+      assert.equal(injectedFault, true);
+      assert.equal(listHardMems(spFault.id).length, 6, `R4-B2a: fault recovery must yield exact 6 unique facts, got ${listHardMems(spFault.id).length}`);
+      const faultConflicts = popDb.prepare(`SELECT COUNT(*) AS c FROM memory_conflict_candidates WHERE compartment_id = ?`).get(spFault.compartmentId) as { c: number };
+      assert.equal(faultConflicts.c, 0, `R4-B2a: fault recovery must yield 0 spurious conflicts, got ${faultConflicts.c}`);
+      assert.equal(hardDaemon.commitmentStore.listCommitments({ spaceId: spFault.id }).length, 1, "R4-B2a: fault recovery must yield 1 commitment");
+    } finally {
+      hardDaemon.memoryStore.upsertEntry = origFaultUpsert;
+    }
+
+    // R4-B1: Queued manual POST /api/memory/distill waiting behind in-flight turn MUST abort with 409/410 when archived or ShredPending
+    for (const qMode of ["archive", "shred_pending"] as const) {
+      const spQ = hardDaemon.store.createSpace(
+        { name: `排队手动止写空间_${qMode}`, description: "R4-B1", status: "active", mountedFolders: [], tags: ["排队"] },
+        hardDaemon.kernel.getAuthorityEpoch(),
+      );
+      let qHeldRecId: string | null = null;
+      if (qMode === "shred_pending") {
+        const r = await hApi(`/api/compartments/${spQ.compartmentId}/records`, { method: "POST", body: JSON.stringify({ plaintext: "R4-B1 hold anchor" }) });
+        assert.equal(r.status, 201);
+        qHeldRecId = (r.json as { record: { id: string } }).record.id;
+        assert.equal((await hApi("/api/holds", { method: "POST", body: JSON.stringify({ recordId: qHeldRecId, holder: "r4-b1" }) })).status, 201);
+      }
+      const qPrompt = [
+        "黄铜报价：当前 71 元/件。",
+        "白钢报价：当前 82 元/件。",
+        "锌合金报价：当前 93 元/件。",
+        "钛合金报价：当前 104 元/件。",
+        "紫铜报价：当前 115 元/件。",
+        "我来跟进明天确认金属配件报价 126 元。",
+      ].join("\n");
+      const qSourceId = `turn_${crypto.createHash("sha256").update(qPrompt, "utf8").digest("hex").slice(0, 16)}`;
+      const origQUpsert = hardDaemon.memoryStore.upsertEntry.bind(hardDaemon.memoryStore);
+      let qCount = 0;
+      let queuedManualPromise: Promise<{ status: number; text: string; json: unknown }> | null = null;
+      hardDaemon.memoryStore.upsertEntry = ((entryInput) => {
+        const res = origQUpsert(entryInput);
+        if (entryInput.spaceId === spQ.id) {
+          qCount += 1;
+          if (qCount === 1 && !queuedManualPromise) {
+            // Queue manual distill on the SAME sourceId while post-turn holds the lock!
+            queuedManualPromise = hApi("/api/memory/distill", {
+              method: "POST",
+              body: JSON.stringify({
+                spaceId: spQ.id,
+                items: [{ sourceKind: "chat_turn", sourceId: qSourceId, compartmentId: spQ.compartmentId, spaceId: spQ.id, text: qPrompt }],
+              }),
+            });
+          } else if (qCount === 3) {
+            if (qMode === "archive") {
+              hardDaemon.memoryStore.archiveCompartmentMemories(spQ.compartmentId);
+              hardDaemon.store.bots.archiveSpace(spQ.id, hardDaemon.kernel.getAuthorityEpoch(), "r4-b1");
+            } else if (qHeldRecId) {
+              hardDaemon.store.markPendingShredCompartment(spQ.compartmentId, spQ.id, [qHeldRecId]);
+              hardDaemon.kernel.shredRecord(qHeldRecId);
+            }
+          }
+        }
+        return res;
+      }) as typeof hardDaemon.memoryStore.upsertEntry;
+      try {
+        assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spQ.id, prompt: qPrompt }) })).status, 200);
+        await waitUntil(() => queuedManualPromise !== null);
+        const manualQueuedRes = await queuedManualPromise!;
+        assert.equal(manualQueuedRes.status, qMode === "archive" ? 409 : 410, `R4-B1 (${qMode}): queued manual distill must reject with ${qMode === "archive" ? 409 : 410}, got ${manualQueuedRes.status}`);
+        const activeAfterQ = popDb
+          .prepare(`SELECT COUNT(*) AS c FROM memory_entries WHERE space_id = ? AND lifecycle_state = 'active'`)
+          .get(spQ.id) as { c: number };
+        if (qMode === "archive") {
+          assert.equal(activeAfterQ.c, 0, "R4-B1 (archive): queued manual distill must write 0 new active facts");
+        } else {
+          assert.equal(listHardMems(spQ.id).length, 3, "R4-B1 (shred_pending): queued manual distill must write 0 additional facts");
+        }
+        assert.equal(hardDaemon.commitmentStore.listCommitments({ spaceId: spQ.id }).length, 0, `R4-B1 (${qMode}): 0 commitments may be written`);
+        const qWm = popDb.prepare(`SELECT COUNT(*) AS c FROM ingest_watermarks WHERE compartment_id = ?`).get(spQ.compartmentId) as { c: number };
+        assert.equal(qWm.c, 0, `R4-B1 (${qMode}): 0 watermarks may be written`);
+      } finally {
+        hardDaemon.memoryStore.upsertEntry = origQUpsert;
+      }
+    }
+
+    // R3-B2: Concurrent identical 6-fact HTTP turns MUST coalesce via in-flight source lock (exact 6 memories, 0 conflicts, 1 watermark)
+    const spConcurrent = hardDaemon.store.createSpace(
+      { name: "并发同内容去重空间", description: "R3-B2", status: "active", mountedFolders: [], tags: ["并发"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+    );
+    const sixFactPrompt = [
+      "松木报价：当前 41 元/张。",
+      "玻璃报价：当前 52 元/片。",
+      "油漆报价：当前 63 元/桶。",
+      "胶水报价：当前 74 元/瓶。",
+      "铰链报价：当前 85 元/副。",
+      "拉手报价：当前 96 元/套。",
+    ].join("\n");
+    const [concA, concB] = await Promise.all([
+      hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spConcurrent.id, prompt: sixFactPrompt }) }),
+      hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spConcurrent.id, prompt: sixFactPrompt }) }),
+    ]);
+    assert.equal(concA.status, 200);
+    assert.equal(concB.status, 200);
+    await waitUntil(() => {
+      const wm = popDb.prepare(`SELECT COUNT(*) AS c FROM ingest_watermarks WHERE compartment_id = ?`).get(spConcurrent.compartmentId) as { c: number };
+      return wm.c >= 1;
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(listHardMems(spConcurrent.id).length, 6, `R3-B2: concurrent identical turns must write exactly 6 facts, got ${listHardMems(spConcurrent.id).length}`);
+    const concConflicts = popDb
+      .prepare(`SELECT COUNT(*) AS c FROM memory_conflict_candidates WHERE compartment_id = ?`)
+      .get(spConcurrent.compartmentId) as { c: number };
+    assert.equal(concConflicts.c, 0, `R3-B2: concurrent identical turns must create 0 spurious conflicts, got ${concConflicts.c}`);
+    const concWms = popDb
+      .prepare(`SELECT COUNT(*) AS c FROM ingest_watermarks WHERE compartment_id = ?`)
+      .get(spConcurrent.compartmentId) as { c: number };
+    assert.equal(concWms.c, 1, "R3-B2: concurrent identical turns must write 1 watermark");
+
+    // R3-B1: Mid-yield archive and Hold-gated ShredPending MUST halt remaining facts, commitments, and watermark writes
+    for (const mode of ["archive", "shred_pending"] as const) {
+      const spMid = hardDaemon.store.createSpace(
+        { name: `中断验证空间_${mode}`, description: "R3-B1", status: "active", mountedFolders: [], tags: ["中断"] },
+        hardDaemon.kernel.getAuthorityEpoch(),
+      );
+      let heldRecordId: string | null = null;
+      if (mode === "shred_pending") {
+        const recRes = await hApi(`/api/compartments/${spMid.compartmentId}/records`, {
+          method: "POST",
+          body: JSON.stringify({ plaintext: "R3-B1 legal-hold anchor record" }),
+        });
+        assert.equal(recRes.status, 201);
+        heldRecordId = (recRes.json as { record: { id: string } }).record.id;
+        const holdRes = await hApi("/api/holds", {
+          method: "POST",
+          body: JSON.stringify({ recordId: heldRecordId, holder: "r3-b1-qa" }),
+        });
+        assert.equal(holdRes.status, 201);
+      }
+      const midPrompt = [
+        "钢板报价：当前 101 元/张。",
+        "铝材报价：当前 202 元/根。",
+        "铜线报价：当前 303 元/卷。",
+        "螺丝报价：当前 404 元/盒。",
+        "垫片报价：当前 505 元/袋。",
+        "我来跟进明天确认全部五金清单报价 606 元。",
+      ].join("\n");
+      const origUpsert = hardDaemon.memoryStore.upsertEntry.bind(hardDaemon.memoryStore);
+      let persistedForMid = 0;
+      let triggeredCut = false;
+      hardDaemon.memoryStore.upsertEntry = ((entryInput) => {
+        const res = origUpsert(entryInput);
+        if (entryInput.spaceId === spMid.id) {
+          persistedForMid += 1;
+          if (persistedForMid === 2 && !triggeredCut) {
+            triggeredCut = true;
+            if (mode === "archive") {
+              hardDaemon.store.bots.archiveSpace(spMid.id, hardDaemon.kernel.getAuthorityEpoch(), "r3-b1");
+            } else if (heldRecordId) {
+              hardDaemon.store.markPendingShredCompartment(spMid.compartmentId, spMid.id, [heldRecordId]);
+              hardDaemon.kernel.shredRecord(heldRecordId);
+            }
+          }
+        }
+        return res;
+      }) as typeof hardDaemon.memoryStore.upsertEntry;
+      try {
+        assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spMid.id, prompt: midPrompt }) })).status, 200);
+        await waitUntil(() => triggeredCut);
+        await new Promise((r) => setTimeout(r, 100));
+        assert.equal(listHardMems(spMid.id).length, 2, `R3-B1 (${mode}): distillation must stop at 2 facts after mid-yield ${mode}, got ${listHardMems(spMid.id).length}`);
+        assert.equal(hardDaemon.commitmentStore.listCommitments({ spaceId: spMid.id }).length, 0, `R3-B1 (${mode}): 0 commitments may be written after mid-yield ${mode}`);
+        const midWm = popDb.prepare(`SELECT COUNT(*) AS c FROM ingest_watermarks WHERE compartment_id = ?`).get(spMid.compartmentId) as { c: number };
+        assert.equal(midWm.c, 0, `R3-B1 (${mode}): 0 watermarks may be written after mid-yield ${mode}`);
+        if (mode === "archive") {
+          // R4-B2b: Wake space and replay identical turn -> must complete to exact 6 unique facts, 0 conflicts, 1 commitment, 1 watermark!
+          hardDaemon.memoryStore.archiveCompartmentMemories(spMid.compartmentId);
+          hardDaemon.memoryStore.wakeCompartmentMemories(spMid.compartmentId);
+          hardDaemon.store.bots.wakeSpace(spMid.id, hardDaemon.kernel.getAuthorityEpoch(), "r4-b2b");
+          hardDaemon.memoryStore.upsertEntry = origUpsert;
+          assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spMid.id, prompt: midPrompt }) })).status, 200);
+          await waitUntil(() => {
+            const wm = popDb.prepare(`SELECT COUNT(*) AS c FROM ingest_watermarks WHERE compartment_id = ?`).get(spMid.compartmentId) as { c: number };
+            return wm.c >= 1;
+          });
+          assert.equal(listHardMems(spMid.id).length, 6, `R4-B2b: wake+replay must yield exact 6 unique facts, got ${listHardMems(spMid.id).length}`);
+          const wakeConflicts = popDb.prepare(`SELECT COUNT(*) AS c FROM memory_conflict_candidates WHERE compartment_id = ?`).get(spMid.compartmentId) as { c: number };
+          assert.equal(wakeConflicts.c, 0, `R4-B2b: wake+replay must yield 0 spurious conflicts, got ${wakeConflicts.c}`);
+          assert.equal(hardDaemon.commitmentStore.listCommitments({ spaceId: spMid.id }).length, 1, "R4-B2b: wake+replay must yield 1 commitment");
+        }
+      } finally {
+        hardDaemon.memoryStore.upsertEntry = origUpsert;
+      }
+    }
+
+    // R2-NB1: Preference at the tail of a 1,952-char segment MUST NOT be chopped off by 1,500-char head truncation
+    const spSegTail = hardDaemon.store.createSpace(
+      { name: "长段尾部偏好空间", description: "R2-NB1", status: "active", mountedFolders: [], tags: ["尾部"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+    );
+    const tailSegPrompt = `${"background narrative context ".repeat(65)}I prefer single-origin washed Ethiopian beans`;
+    assert.ok(tailSegPrompt.length > 1800 && tailSegPrompt.length < 2200);
+    assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spSegTail.id, prompt: tailSegPrompt }) })).status, 200);
+    await waitUntil(() => listHardMems(spSegTail.id).length >= 1);
+    assert.ok(listHardMems(spSegTail.id).some((m) => m.content.includes("washed Ethiopian beans")), "R2-NB1: tail preference in >1500-char segment must be preserved");
+
+    // R2-NB2: Semicolon commitment burst in a single post-turn MUST be bounded <= 6 proposed commitments
+    const spCmtBurst = hardDaemon.store.createSpace(
+      { name: "承诺限流空间", description: "R2-NB2", status: "active", mountedFolders: [], tags: ["承诺"] },
+      hardDaemon.kernel.getAuthorityEpoch(),
+    );
+    const cmtBurstPrompt = Array.from({ length: 40 }, (_, i) => `我来跟进确认物料清单第${i + 1}号`).join("；");
+    assert.equal((await hApi("/api/runtime/turn", { method: "POST", body: JSON.stringify({ spaceId: spCmtBurst.id, prompt: cmtBurstPrompt }) })).status, 200);
+    await waitUntil(() => hardDaemon.commitmentStore.listCommitments({ spaceId: spCmtBurst.id }).length >= 1);
+    await new Promise((r) => setTimeout(r, 80));
+    const burstCmts = hardDaemon.commitmentStore.listCommitments({ spaceId: spCmtBurst.id });
+    assert.ok(burstCmts.length >= 1 && burstCmts.length <= 6, `R2-NB2: post-turn commitments must be bounded <= 6, got ${burstCmts.length}`);
+  } finally {
+    await hardDaemon.close();
+    fs.rmSync(hardTmpDir, { recursive: true, force: true });
+  }
+
+  // 9. Mid-yield & immediate daemon.close() race safety for BOTH JSON AND SSE (`stream: true`) multi-fact turns (0 unhandled rejections, 0 unexpected errors)
+  const multiFactClosePrompt = [
+    "快速关闭竞态测试一：纸箱报价 39 元/箱。",
+    "快速关闭竞态测试二：胶带报价 19 元/卷。",
+    "快速关闭竞态测试三：气泡膜报价 29 元/捆。",
+    "快速关闭竞态测试四：标签纸报价 49 元/盒。",
+    "快速关闭竞态测试五：托盘报价 89 元/个。",
+    "我来跟进明天确认全部包装耗材样品报价 99 元。",
+  ].join("\n");
+  for (const useStream of [false, true]) {
+    const closeTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `silan-m2-w2-close-${useStream ? "sse" : "json"}-`));
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on("unhandledRejection", onUnhandled);
+    const diagBefore = getPostTurnDistillDiagnostics();
+    const closeDaemon = await createDaemon({
+      host: "127.0.0.1",
+      port: 0,
+      dataDir: closeTmpDir,
+      authToken,
+      disableExternalHarnesses: true,
+      watchS2Assets: false,
+    });
+    try {
+      const spRace = closeDaemon.store.createSpace(
+        { name: "关闭竞态空间", description: "验证多事实中断与立即关闭", status: "active", mountedFolders: [], tags: ["竞态"] },
+        closeDaemon.kernel.getAuthorityEpoch(),
+      );
+      const origCloseUpsert = closeDaemon.memoryStore.upsertEntry.bind(closeDaemon.memoryStore);
+      let closePromise: Promise<void> | null = null;
+      closeDaemon.memoryStore.upsertEntry = ((entryInput) => {
+        const res = origCloseUpsert(entryInput);
+        if (!closePromise && entryInput.spaceId === spRace.id) {
+          closePromise = closeDaemon.close();
+        }
+        return res;
+      }) as typeof closeDaemon.memoryStore.upsertEntry;
+      const raceRes = await fetch(`${closeDaemon.url}/api/runtime/turn`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ spaceId: spRace.id, prompt: multiFactClosePrompt, stream: useStream }),
+      });
+      assert.equal(raceRes.status, 200);
+      await raceRes.text();
+      await waitUntil(() => closePromise !== null);
+      await (closePromise ?? closeDaemon.close());
+      await new Promise((r) => setTimeout(r, 80));
+      assert.equal(unhandled.length, 0, `mid-yield daemon.close() (${useStream ? "SSE" : "JSON"}) MUST produce 0 unhandled rejections`);
+      assert.equal(getPostTurnDistillDiagnostics().failedUnexpected, diagBefore.failedUnexpected, "Mid-yield shutdown race must never record unexpected failure");
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      await closeDaemon.close().catch(() => {});
+      fs.rmSync(closeTmpDir, { recursive: true, force: true });
+    }
   }
 });

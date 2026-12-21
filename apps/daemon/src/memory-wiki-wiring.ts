@@ -1,5 +1,12 @@
 import crypto from "node:crypto";
 import {
+  distillMemCells,
+  findCommitmentSignalIndex,
+  hasCommitmentSignal,
+  isLowEntropyChitchat,
+  splitMemCellSegments,
+} from "../../../packages/cognition/src/memory-distiller.ts";
+import {
   COMMITMENT_DIRECTION_LABELS,
   DailyCalendarMonthSummarySchema,
   DailySnapshotSchema,
@@ -38,7 +45,10 @@ import {
   loadBuiltinModelCatalog,
 } from "../../../packages/ports/src/model/index.ts";
 import type { DaemonRouterDeps } from "./routes.ts";
+import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded, validateRunBasis } from "./runtime-basis.ts";
+import { getCallerSpaceScanner } from "./runtime-tools.ts";
 import { listSharedSpaceCompartmentIds } from "./shared-space-policy.ts";
+import type { DaemonAuthContext } from "./types.ts";
 
 function utcDayFromMs(tsMs: number): string {
   return new Date(tsMs).toISOString().slice(0, 10);
@@ -401,4 +411,176 @@ export function createDaemonHybridMemoryPort(deps: DaemonRouterDeps): HybridMemo
       });
     },
   };
+}
+
+const POST_TURN_MAX_SEGMENTS = 6;
+const POST_TURN_MAX_COMMITMENTS = 6;
+const POST_TURN_MAX_SEGMENT_CHARS = 1_500;
+const POST_TURN_MAX_TOTAL_CHARS = 4_000;
+const POST_TURN_MAX_CONFLICTS = 8;
+const POST_TURN_MAX_CONFLICTS_PER_FACT = 4;
+const POST_TURN_MAX_CONFLICT_HEADS = 40;
+const POST_TURN_CONFLICT_HEAD_MAX_CHARS = 1_500;
+
+const POST_TURN_CUE_RX =
+  /(?:记住|备忘|决定|确定|采用|锁定|禁止|绝不|严禁|取消|改为|切换为|偏好|习惯|喜欢|常用|报价|预算|售价|成本|单价|\b(?:decided|confirmed|agreed|locked|switched\s+to|prefer|preference|always\s+use|avoid\s+using|never|forbidden|budget|price|cost|deadline|remember\s+that|note\s+that|keep\s+in\s+mind)\b)/i;
+const POST_TURN_METRIC_RX =
+  /(?:[$€£¥]\s*\d|(?<!\d)\d{1,12}(?:\.\d{1,4})?\s*(?:%|℃|元|块|美元|人民币|度|小时|分钟|天|周|月|年|公斤|千克|克|升|毫升|箱|件|套)|(?<!\d)\d{1,12}(?:\.\d{1,4})?\s*(?:kg|mg|ml|km|ms|usd|rmb|cny|hours?|hrs?|days?|weeks?|months?)\b|\b\d{4}-\d{2}-\d{2}\b)/i;
+const PURE_QUESTION_END_RX = /[?？]\s*$/;
+const EXPECTED_SHUTDOWN_ERR_RX = /database is not open|not open|closed|SQLITE_MISUSE|CompartmentShredded/i;
+
+const postTurnDiagnostics = { skippedShutdownOrRace: 0, failedUnexpected: 0 };
+
+/** Returns secret-free diagnostic counters for post-turn MemCell distillation. */
+export function getPostTurnDistillDiagnostics(): { skippedShutdownOrRace: number; failedUnexpected: number } {
+  return { ...postTurnDiagnostics };
+}
+
+function isEligiblePostTurnSegment(segment: string): boolean {
+  if (isLowEntropyChitchat(segment)) return false;
+  if (hasCommitmentSignal(segment)) return true;
+  if (PURE_QUESTION_END_RX.test(segment)) return false;
+  return POST_TURN_CUE_RX.test(segment) || POST_TURN_METRIC_RX.test(segment);
+}
+
+function findPostTurnSignalIndex(text: string): number {
+  const cIdx = findCommitmentSignalIndex(text);
+  if (cIdx >= 0) return cIdx;
+  if (PURE_QUESTION_END_RX.test(text)) return -1;
+  const mCue = POST_TURN_CUE_RX.exec(text);
+  const mMet = POST_TURN_METRIC_RX.exec(text);
+  if (mCue && mMet) return Math.min(mCue.index, mMet.index);
+  return mCue ? mCue.index : mMet ? mMet.index : -1;
+}
+
+function sliceAroundSignal(cand: string, maxLen: number): string | null {
+  if (isLowEntropyChitchat(cand)) return null;
+  const sigIdx = findPostTurnSignalIndex(cand);
+  if (sigIdx < 0) return null;
+  if (cand.length <= maxLen) return cand;
+  const start = Math.max(0, Math.min(sigIdx - Math.floor(maxLen / 3), cand.length - maxLen));
+  const win = cand.slice(start, start + maxLen).trim();
+  return win && isEligiblePostTurnSegment(win) ? win : null;
+}
+
+function collectEligiblePostTurnText(promptText: string): string | null {
+  const segments = splitMemCellSegments(promptText);
+  const picked: string[] = [];
+  let totalChars = 0;
+  for (const rawSeg of segments) {
+    if (picked.length >= POST_TURN_MAX_SEGMENTS) break;
+    const candidates =
+      rawSeg.length > 8_000
+        ? [rawSeg.slice(0, 4_000).trim(), rawSeg.slice(-4_000).trim()]
+        : [rawSeg];
+    for (const cand of candidates) {
+      if (picked.length >= POST_TURN_MAX_SEGMENTS) break;
+      if (!cand) continue;
+      const remaining = POST_TURN_MAX_TOTAL_CHARS - totalChars - (picked.length > 0 ? 1 : 0);
+      if (remaining < 8) break;
+      const budget = Math.min(POST_TURN_MAX_SEGMENT_CHARS, remaining);
+      const bounded = sliceAroundSignal(cand, budget);
+      if (!bounded) continue;
+      picked.push(bounded);
+      totalChars += bounded.length + (picked.length > 1 ? 1 : 0);
+    }
+  }
+  return picked.length > 0 ? picked.join("\n") : null;
+}
+
+export interface SchedulePostTurnMemoryDistillInput {
+  spaceId: string;
+  compartmentId: string;
+  conversationId: string;
+  turnId: string;
+  userPrompt: string;
+  assistantReply?: string;
+  auth: DaemonAuthContext;
+  speakerKind?: "silan" | "bot";
+  runBasis?: Parameters<typeof validateRunBasis>[1];
+}
+
+/**
+ * Non-blocking post-turn MemCell distillation hook for `/api/runtime/turn` (JSON & SSE).
+ * Performs O(1) synchronous scheduling; defers signal filtering, hashing, secret scan, and bounded
+ * extraction into a referenced `setImmediate` (so idle daemons never stall). Strictly space-scoped (`chat_turn`), SHA-256 watermark
+ * idempotent, skips non-human / `@Bot` / low-entropy / archived / dropped / shredded / `ShredPending`
+ * targets, and exits silently on `daemon.close()` or DB shutdown races with zero unhandled rejections.
+ */
+export function schedulePostTurnMemoryDistill(
+  deps: DaemonRouterDeps,
+  params: SchedulePostTurnMemoryDistillInput,
+): void {
+  if (!params.auth.isHuman || params.speakerKind === "bot" || !params.userPrompt) return;
+
+  setImmediate(() => {
+    void (async () => {
+      try {
+        const promptText = params.userPrompt.trim();
+        if (!promptText) return;
+        const isTargetEligible = (): boolean => {
+          const cur = deps.store.getSpace(params.spaceId);
+          if (!cur || cur.compartmentId !== params.compartmentId) return false;
+          if (cur.lifecycleState !== "active" || cur.status === "dropped") return false;
+          if (isSpaceCompartmentShredded(deps, cur) || isCompartmentShreddedAnywhere(deps, cur.compartmentId)) return false;
+          if (params.runBasis && !validateRunBasis(deps, params.runBasis).ok) return false;
+          return true;
+        };
+        if (!isTargetEligible()) return;
+        const space = deps.store.getSpace(params.spaceId)!;
+
+        // Scan full prompt text for secrets BEFORE slicing eligible segments (zero oversized-prompt blind spot).
+        const scanner = getCallerSpaceScanner(deps, params.auth, space);
+        if (!scanner.scan(promptText).clean) return;
+
+        const eligibleText = collectEligiblePostTurnText(promptText);
+        if (!eligibleText) return;
+
+        const contentDigest = crypto.createHash("sha256").update(eligibleText, "utf8").digest("hex").slice(0, 16);
+        const sourceId = `turn_${contentDigest}`;
+        const turnTag = `src:turn:${params.turnId.slice(0, 52)}`;
+
+        await distillMemCells(
+          {
+            db: deps.memoryStore.getDatabase(),
+            memoryStore: deps.memoryStore,
+            commitmentStore: deps.commitmentStore,
+            scanSecret: (t) => scanner.scan(t),
+            strictCompartmentIds: listSharedSpaceCompartmentIds(deps),
+            maxFactsPerItem: POST_TURN_MAX_SEGMENTS,
+            maxCommitmentsPerItem: POST_TURN_MAX_COMMITMENTS,
+            maxConflictsPerItem: POST_TURN_MAX_CONFLICTS,
+            maxConflictsPerFact: POST_TURN_MAX_CONFLICTS_PER_FACT,
+            maxConflictHeadScan: POST_TURN_MAX_CONFLICT_HEADS,
+            conflictHeadMaxChars: POST_TURN_CONFLICT_HEAD_MAX_CHARS,
+            skipSiblingConflicts: true,
+            yieldBetweenFacts: true,
+            shouldContinue: isTargetEligible,
+            nowMs: deps.nowMs,
+          },
+          {
+            spaceId: space.id,
+            compartmentId: space.compartmentId,
+            items: [
+              {
+                sourceKind: "chat_turn",
+                sourceId,
+                compartmentId: space.compartmentId,
+                spaceId: space.id,
+                conversationId: params.conversationId,
+                text: eligibleText,
+                createdAtMs: deps.nowMs(),
+                tags: [turnTag],
+              },
+            ],
+            maxItems: 1,
+          },
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "";
+        if (EXPECTED_SHUTDOWN_ERR_RX.test(msg)) postTurnDiagnostics.skippedShutdownOrRace += 1;
+        else postTurnDiagnostics.failedUnexpected += 1;
+      }
+    })();
+  });
 }
