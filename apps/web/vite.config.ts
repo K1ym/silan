@@ -38,6 +38,12 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     allowedHosts: ALLOWED_DEV_HOSTS,
+    fs: {
+      allow: [
+        path.resolve(import.meta.dirname, "."),
+        path.resolve(import.meta.dirname, "../../packages/ui"),
+      ],
+    },
     proxy: {
       "/health": {
         target: DAEMON_TARGET,
