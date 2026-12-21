@@ -298,6 +298,68 @@
   color: var(--red);
 }
 
+/* Composer & Turn Chrome Shared Layout Primitives */
+.composer-textarea:focus-visible,
+.palette-input:focus-visible,
+.sidebar-search-input:focus-visible {
+  outline: none;
+}
+
+@supports (field-sizing: content) {
+  .composer-textarea {
+    field-sizing: content;
+    max-height: 168px;
+  }
+}
+
+.turn-actions-wrap {
+  container-type: inline-size;
+}
+
+.turn-action-secondary {
+  display: inline-flex;
+}
+
+.turn-action-overflow {
+  display: none;
+}
+
+@container (max-width: 520px) {
+  .turn-action-secondary {
+    display: none;
+  }
+
+  .turn-action-overflow {
+    display: inline-flex;
+  }
+}
+
+.material-fan {
+  position: relative;
+  display: inline-block;
+  width: 15px;
+  height: 13px;
+}
+
+.material-fan-sheet {
+  position: absolute;
+  inset: 0;
+  width: 9px;
+  height: 11px;
+  margin: auto;
+  border-radius: 2px;
+  background: var(--surface);
+  border: var(--border-hairline) solid var(--line-strong);
+  transition: transform var(--dur-sheet) var(--ease-rail);
+}
+
+.material-fan-sheet:nth-child(1) { transform: translateX(-2px) rotate(-5deg); }
+.material-fan-sheet:nth-child(2) { transform: translateX(0px) rotate(0deg); }
+.material-fan-sheet:nth-child(3) { transform: translateX(2px) rotate(5deg); }
+.group\/fan:hover .material-fan-sheet:nth-child(1) { transform: translate(-3.5px, -0.5px) rotate(-13deg); }
+.group\/fan:hover .material-fan-sheet:nth-child(2) { transform: translateY(-1px) rotate(0deg); }
+.group\/fan:hover .material-fan-sheet:nth-child(3) { transform: translate(3.5px, -0.5px) rotate(13deg); }
+
 @media (max-width: 768px), (pointer: coarse) {
   .today-day-btn {
     min-height: 40px;
