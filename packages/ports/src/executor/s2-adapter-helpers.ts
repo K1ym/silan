@@ -9,7 +9,7 @@ import {
   type TextContent,
   type ToolCall,
 } from "@earendil-works/pi-ai";
-import type { S2PromptBundle, S2SoftHarnessPolicy } from "../../../contracts/src/index.ts";
+import type { S2PersistedVaultEntry, S2PromptBundle, S2SoftHarnessPolicy } from "../../../contracts/src/index.ts";
 import {
   clampRetryDelayMs,
   isFailClosedNonRetryableError,
@@ -117,6 +117,13 @@ export function modelHistoryToS2(history: readonly ModelTurnMessage[] | undefine
   if (!history || history.length === 0) return [];
   const out: S2HistoryMessage[] = [];
   for (const m of history) {
+    const prov = {
+      ...(m.producerBotId !== undefined ? { producerBotId: m.producerBotId } : {}),
+      ...(m.producerCompartmentId !== undefined ? { producerCompartmentId: m.producerCompartmentId } : {}),
+      ...(m.contributingBotIds?.length ? { contributingBotIds: [...m.contributingBotIds] } : {}),
+      ...(m.contributingCompartmentIds?.length ? { contributingCompartmentIds: [...m.contributingCompartmentIds] } : {}),
+      ...(m.isCurrentTurn !== undefined ? { isCurrentTurn: m.isCurrentTurn } : {}),
+    };
     if (m.role === "system") {
       out.push({
         role: "system",
@@ -124,6 +131,7 @@ export function modelHistoryToS2(history: readonly ModelTurnMessage[] | undefine
         ...(m.sections ? { sections: { ...m.sections } } : {}),
         ...(m.toolsRemoved ? { toolsRemoved: [...m.toolsRemoved] } : {}),
         timestampMs: m.timestampMs,
+        ...prov,
       });
       continue;
     }
@@ -142,6 +150,7 @@ export function modelHistoryToS2(history: readonly ModelTurnMessage[] | undefine
         toolName: m.toolName,
         isError: m.isError,
         timestampMs: m.timestampMs,
+        ...prov,
       });
     } else if (m.role === "assistant") {
       out.push({
@@ -153,25 +162,21 @@ export function modelHistoryToS2(history: readonly ModelTurnMessage[] | undefine
           arguments: tc.arguments,
         })),
         timestampMs: m.timestampMs,
+        ...prov,
       });
     } else {
-      out.push({ role: "user", content: text, timestampMs: m.timestampMs });
+      out.push({ role: "user", content: text, timestampMs: m.timestampMs, ...prov });
     }
   }
   return out;
 }
 
-export function redactUnknownForHistory(value: unknown, redactor: OutputRedactor | undefined): unknown {
-  if (typeof value === "string") return redactExecutorText(value, redactor);
-  if (Array.isArray(value)) return value.map((v) => redactUnknownForHistory(v, redactor));
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = redactUnknownForHistory(v, redactor);
-    }
-    return out;
-  }
-  return value;
+export function redactUnknownForHistory(
+  value: unknown,
+  redactor: OutputRedactor | undefined,
+  outboundRedactor?: OutputRedactor,
+): unknown {
+  return redactOutboundWireUnknown(value, redactor, outboundRedactor);
 }
 
 export function redactSectionsForWire(
@@ -335,6 +340,7 @@ export function s2HistoryToModel(
 export function createS2LifecycleForwarder(
   onEvent: ((ev: ExecutorEvent) => void) | undefined,
   redactor: OutputRedactor | undefined,
+  outboundRedactor?: OutputRedactor,
 ): (ev: S2LifecycleEvent) => void {
   const streamRedactors = new Map<
     string,
@@ -349,7 +355,7 @@ export function createS2LifecycleForwarder(
         toolName: ev.toolName,
         callId: ev.callId,
         stepIndex: ev.stepIndex,
-      });
+      }, outboundRedactor);
     } else if (ev.type === "tool_update") {
       const key = `${ev.callId}:${ev.stream}`;
       let entry = streamRedactors.get(key);
@@ -358,7 +364,7 @@ export function createS2LifecycleForwarder(
           callId: ev.callId,
           toolName: ev.toolName,
           stream: ev.stream,
-          redactor: createStreamingChunkRedactor(redactor, { scrubUnregisteredPatterns: true }),
+          redactor: createStreamingChunkRedactor(redactor, { scrubUnregisteredPatterns: true, outboundRedactor }),
         };
         streamRedactors.set(key, entry);
       }
@@ -370,7 +376,7 @@ export function createS2LifecycleForwarder(
           callId: ev.callId,
           stream: ev.stream,
           delta: safeDelta,
-        });
+        }, outboundRedactor);
       }
     } else if (ev.type === "tool_end") {
       for (const [key, entry] of [...streamRedactors.entries()]) {
@@ -384,7 +390,7 @@ export function createS2LifecycleForwarder(
             callId: entry.callId,
             stream: entry.stream,
             delta: tail,
-          });
+          }, outboundRedactor);
         }
       }
       emitRedactedExecutorEvent(onEvent, redactor, {
@@ -394,7 +400,7 @@ export function createS2LifecycleForwarder(
         status: ev.status,
         durationMs: ev.durationMs,
         outputSha256: ev.outputSha256,
-      });
+      }, outboundRedactor);
     } else if (ev.type === "s2_status") {
       emitRedactedExecutorEvent(onEvent, redactor, {
         type: "s2_status",
@@ -402,19 +408,19 @@ export function createS2LifecycleForwarder(
         detail: ev.detail.slice(0, 1000),
         ...(ev.attempt !== undefined ? { attempt: ev.attempt } : {}),
         ...(ev.maxAttempts !== undefined ? { maxAttempts: ev.maxAttempts } : {}),
-      });
+      }, outboundRedactor);
     } else if (ev.type === "steering_delivered") {
       emitRedactedExecutorEvent(onEvent, redactor, {
         type: "s2_status",
         kind: "steering",
         detail: `Steering delivered (${ev.count} message(s))`,
-      });
+      }, outboundRedactor);
     } else if (ev.type === "followup_delivered") {
       emitRedactedExecutorEvent(onEvent, redactor, {
         type: "s2_status",
         kind: "followup",
         detail: `Follow-up delivered (${ev.count} message(s))`,
-      });
+      }, outboundRedactor);
     }
   };
 }
@@ -536,4 +542,28 @@ export function createPiAiS2RecoveryClassifiers(params: {
       return { action: "ok" };
     },
   };
+}
+
+/** Preserves original producerBotId/producerCompartmentId on hydrated entries while stamping newly created entries. */
+export function stampVaultEntriesWithOrigin(
+  exported: ReadonlyArray<Omit<S2PersistedVaultEntry, "producerBotId" | "producerCompartmentId">> | undefined,
+  initial: readonly S2PersistedVaultEntry[] | undefined,
+  botId: string | null | undefined,
+  botCompartmentId: string | null | undefined,
+): S2PersistedVaultEntry[] | undefined {
+  if (!exported) return undefined;
+  const hydratedMeta = new Map(
+    (initial ?? []).map((e) => [
+      e.resultId,
+      { producerBotId: e.producerBotId ?? null, producerCompartmentId: e.producerCompartmentId ?? null },
+    ]),
+  );
+  return exported.map((e) => {
+    const orig = hydratedMeta.get(e.resultId);
+    return {
+      ...e,
+      producerBotId: orig ? orig.producerBotId : (botId ?? null),
+      producerCompartmentId: orig ? orig.producerCompartmentId : (botCompartmentId ?? null),
+    };
+  });
 }

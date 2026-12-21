@@ -26,6 +26,7 @@ export * from "./s2-compaction.ts";
 export * from "./s2-folding.ts";
 export * from "./s2-kernel-helpers.ts";
 export * from "./s2-kernel.ts";
+export * from "./s2-middleware.ts";
 export * from "./s2-policy.ts";
 export * from "./s2-prompt.ts";
 export * from "./s2-recovery.ts";

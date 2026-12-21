@@ -307,7 +307,12 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
           cap: params.s2Cap,
           allowedRights: effectiveCap.allowedRights as Right[],
           allowFileWrite: effectiveCap.allowFileWrite && space !== null,
-          allowedToolNames: params.baseStepReq.allowedTools.length > 0 ? params.baseStepReq.allowedTools : undefined,
+          allowedToolNames:
+            params.baseStepReq.authorizedTools !== undefined
+              ? params.baseStepReq.authorizedTools
+              : params.baseStepReq.allowedTools.length > 0
+                ? params.baseStepReq.allowedTools
+                : undefined,
           redactor: attemptRedactor,
           outboundRedactor: deps.redactor,
           signal: params.baseStepReq.signal,

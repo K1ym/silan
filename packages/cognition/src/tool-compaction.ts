@@ -32,6 +32,8 @@ export interface CompactOldestOptions {
   count?: number;
   /** Preview character budget inside the compacted stub (default 120). */
   previewChars?: number;
+  /** Tool name hinted inside compacted stubs (defaults to vault's `recallToolName` or `"recall_evidence"`). */
+  recallToolName?: string;
   nowMs?: number;
 }
 
@@ -65,6 +67,7 @@ export interface ToolResultVaultOptions {
   spaceId?: string;
   beatId?: string;
   estimateTokens?: (text: string) => number;
+  recallToolName?: string;
 }
 
 function buildCompactStub(entry: {
@@ -74,13 +77,15 @@ function buildCompactStub(entry: {
   totalChars: number;
   totalLines: number;
   previewChars: number;
+  recallToolName?: string;
 }): string {
+  const recallToolName = entry.recallToolName?.trim() || "recall_evidence";
   const flatPreview = entry.fullContent.replace(/\s+/g, " ").trim();
   const preview =
     flatPreview.length > entry.previewChars
       ? `${Array.from(flatPreview).slice(0, Math.max(1, entry.previewChars - 1)).join("")}…`
       : flatPreview;
-  return `[compacted tool_result id=${entry.resultId} tool=${entry.toolName} chars=${entry.totalChars} lines=${entry.totalLines} preview="${preview}" — call recallToolResult("${entry.resultId}", { offset, limit }) to inspect]`;
+  return `[compacted tool_result id=${entry.resultId} tool=${entry.toolName} chars=${entry.totalChars} lines=${entry.totalLines} preview="${preview}" — call ${recallToolName}("${entry.resultId}", { offset, limit }) to inspect]`;
 }
 
 /**
@@ -93,11 +98,13 @@ export class ToolResultVault {
   private readonly items = new Map<string, StoredToolResult>();
   private readonly insertionOrder: string[] = [];
   private readonly tokenEstimator: (text: string) => number;
+  private readonly defaultRecallToolName: string;
 
   constructor(opts?: ToolResultVaultOptions) {
     this.spaceId = opts?.spaceId;
     this.beatId = opts?.beatId ?? `beat_${crypto.randomBytes(8).toString("hex")}`;
     this.tokenEstimator = opts?.estimateTokens ?? estimateMemoryTokens;
+    this.defaultRecallToolName = opts?.recallToolName?.trim() || "recall_evidence";
   }
 
   recordToolResult(params: {
@@ -150,6 +157,42 @@ export class ToolResultVault {
     this.insertionOrder.length = 0;
   }
 
+  hydrateEntries(
+    entries: ReadonlyArray<{
+      resultId: string;
+      toolName: string;
+      rawContent: string;
+      inlineContent: string;
+      compacted: boolean;
+      totalChars: number;
+      totalLines: number;
+      recordedAtMs: number;
+    }>,
+  ): number {
+    let hydrated = 0;
+    for (const e of entries) {
+      if (this.items.has(e.resultId)) continue;
+      const fullTokens = this.tokenEstimator(e.rawContent);
+      const inlineTokens = this.tokenEstimator(e.inlineContent);
+      this.items.set(e.resultId, {
+        resultId: e.resultId,
+        toolName: e.toolName,
+        fullContent: e.rawContent,
+        inlineContent: e.inlineContent,
+        totalChars: e.totalChars,
+        totalLines: e.totalLines,
+        fullTokens,
+        inlineTokens,
+        compacted: e.compacted,
+        recordedAtMs: e.recordedAtMs,
+        compactedAtMs: e.compacted ? e.recordedAtMs : null,
+      });
+      this.insertionOrder.push(e.resultId);
+      hydrated += 1;
+    }
+    return hydrated;
+  }
+
   getTotalInlineTokens(): number {
     let total = 0;
     for (const item of this.items.values()) {
@@ -194,6 +237,7 @@ export class ToolResultVault {
         totalChars: entry.totalChars,
         totalLines: entry.totalLines,
         previewChars,
+        recallToolName: opts.recallToolName?.trim() || this.defaultRecallToolName,
       });
       const stubTokens = this.tokenEstimator(stub);
       const nextInline = stubTokens < entry.inlineTokens ? stub : entry.inlineContent;

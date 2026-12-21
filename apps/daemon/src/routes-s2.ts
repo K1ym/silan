@@ -1,7 +1,6 @@
 import type { Hono } from "hono";
 import { z } from "zod";
 import {
-  resumeSuspendedBatchCoEdit,
   stageOrExecuteCoEditBatch,
   undoBatchCoEdit,
 } from "../../../packages/cognition/src/index.ts";
@@ -13,11 +12,14 @@ import {
   attenuateBotCapPreset,
 } from "../../../packages/contracts/src/index.ts";
 import type { Right } from "../../../packages/kernel/src/index.ts";
+import { redactOutboundWireText } from "../../../packages/ports/src/executor/index.ts";
+import { createLinkedTurnAbort } from "./runtime-bot-turn.ts";
 import { deriveActorId, parseJsonBody, resolveAuthorizedSpaceId } from "./route-helpers.ts";
 import { registerS2AssetRoutes } from "./routes-s2-assets.ts";
 import { registerS2ControlRoutes } from "./routes-s2-control.ts";
 import { resolveFileWriteTrustActor } from "./routes-trust-cells.ts";
 import { isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import { executeS2FiberResume } from "./s2-resume-runner.ts";
 import { createS2BatchSagaBackend, mintSpaceS2Cap } from "./s2-tool-backend.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./types.ts";
 
@@ -25,6 +27,8 @@ const ResumeS2FiberBodySchema = z
   .object({
     approved: z.boolean(),
     reason: z.string().trim().max(500).optional(),
+    continueRun: z.boolean().default(false),
+    stream: z.boolean().default(false),
   })
   .strict();
 
@@ -233,40 +237,67 @@ export function registerS2Routes(
     const parsed = await parseJsonBody(c.req.raw, ResumeS2FiberBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
 
-    try {
-      const backend = createS2BatchSagaBackend({
-        deps,
-        auth,
-        space,
-        actorId: deriveActorId(auth),
-        runId: null,
+    if (parsed.data.stream && parsed.data.continueRun) {
+      const enc = new TextEncoder();
+      const linked = createLinkedTurnAbort(c.req.raw.signal);
+      const sseAuthRed = deps.getRedactorForSpace(space.id);
+      const emitFrame = (controller: ReadableStreamDefaultController<Uint8Array>, ev: string, data: unknown) => {
+        try {
+          controller.enqueue(enc.encode(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`));
+        } catch {
+          // stream closed by client
+        }
+      };
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          void (async () => {
+            try {
+              const outcome = await executeS2FiberResume({
+                deps, auth, space, fiberId,
+                approved: parsed.data.approved, reason: parsed.data.reason,
+                continueRun: true, signal: linked.controller.signal,
+                onExecutorEvent: (ev) => {
+                  if (ev.type === "tool_start" || ev.type === "tool_update" || ev.type === "tool_end" || ev.type === "s2_status") {
+                    emitFrame(controller, ev.type, ev);
+                  }
+                },
+                onModelStreamEvent: (ev) => {
+                  if (ev.type === "text_delta" || ev.type === "thinking_delta") {
+                    emitFrame(controller, ev.type, { delta: ev.delta });
+                  }
+                },
+              });
+              if (outcome.httpStatus !== 200) {
+                emitFrame(controller, "error", { status: outcome.httpStatus, ...outcome.body });
+              } else {
+                emitFrame(controller, "done", outcome.body);
+              }
+            } catch (err) {
+              const safeErr = redactOutboundWireText(err instanceof Error ? err.message : String(err), sseAuthRed, deps.redactor);
+              emitFrame(controller, "error", { error: safeErr });
+            } finally {
+              linked.cleanup();
+              try { controller.close(); } catch { /* already closed */ }
+            }
+          })();
+        },
+        cancel() {
+          if (!linked.controller.signal.aborted) linked.controller.abort(new Error("ClientDisconnected"));
+          linked.cleanup();
+        },
       });
-      const cap = mintSpaceS2Cap({
-        deps,
-        spaceId: space.id,
-        compartmentId: space.compartmentId,
-        subject: deriveActorId(auth),
-        allowedRights: ["ReadPlain", "Propose", "Commit"],
-        allowFileWrite: true,
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" },
       });
-      const outcome = await resumeSuspendedBatchCoEdit({
-        fiberId,
-        approved: parsed.data.approved,
-        reason: parsed.data.reason,
-        backend,
-        kernel: deps.kernel,
-        trustCellStore: deps.trustCellStore,
-        cap,
-        signal: c.req.raw.signal,
-      });
-      if (outcome.status === "wake_rejected") {
-        return c.json(outcome, 409);
-      }
-      return c.json(outcome, 200);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return c.json({ error: msg }, mapS2ErrorStatus(msg));
     }
+
+    const outcome = await executeS2FiberResume({
+      deps, auth, space, fiberId,
+      approved: parsed.data.approved, reason: parsed.data.reason,
+      continueRun: parsed.data.continueRun, signal: c.req.raw.signal,
+    });
+    return c.json(outcome.body, outcome.httpStatus);
   });
 
   app.post("/api/spaces/:id/s2/batches/:batchId/undo", async (c) => {

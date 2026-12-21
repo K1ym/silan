@@ -337,7 +337,7 @@ export class OutputRedactor {
    * - If any merged match straddles `safeEnd`, pulls the cut backward to that span's `start` so
    *   overlapping literal / `%XX` / Base64 secrets merge identically to batch `redactText()`.
    */
-  redactSafeStreamingPrefix(buf: string): { emitted: string; remainder: string } {
+  redactSafeStreamingPrefix(buf: string, opts?: { anonymous?: boolean }): { emitted: string; remainder: string } {
     const maxLen = this.maxPatternLength();
     if (!buf || maxLen === 0) return { emitted: buf, remainder: "" };
 
@@ -370,7 +370,7 @@ export class OutputRedactor {
     for (const s of merged) {
       if (s.end > cut) break;
       if (s.start > cursor) emitted += buf.slice(cursor, s.start);
-      emitted += `[REDACTED:${s.name}]`;
+      emitted += opts?.anonymous ? "[REDACTED]" : `[REDACTED:${s.name}]`;
       cursor = s.end;
     }
     if (cursor < cut) emitted += buf.slice(cursor, cut);
@@ -399,7 +399,7 @@ export class OutputRedactor {
     }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
-      out[k] = this.redactUnknown(v, seen);
+      out[this.redactText(k)] = this.redactUnknown(v, seen);
     }
     return out as T;
   }

@@ -31,6 +31,7 @@ import {
   redactSectionsForWire,
   redactUnknownForHistory,
   s2HistoryToModel,
+  stampVaultEntriesWithOrigin,
   toTurnToolDefs,
 } from "./s2-adapter-helpers.ts";
 import {
@@ -121,13 +122,13 @@ export class S2ExecutorAdapter implements ExecutorPort {
     const userText = req.outputSchema
       ? `${req.prompt}\n\nRespond with a valid JSON object matching this schema:\n${JSON.stringify(req.outputSchema)}`
       : req.prompt;
+    const isResumedRun = Boolean(req.s2InitialHistory && req.s2InitialHistory.length > 0);
     const initialUserPayload = req.dynamicContext ? `${req.dynamicContext}\n\n${userText}` : userText;
-    const baseHistory = modelHistoryToS2(req.history);
-    const initialUserIndex = baseHistory.length;
-    const initialHistory: S2HistoryMessage[] = [
-      ...baseHistory,
-      { role: "user", content: initialUserPayload, timestampMs: startMs },
-    ];
+    const baseHistory = isResumedRun ? [] : modelHistoryToS2(req.history);
+    const initialUserIndex = isResumedRun ? -1 : baseHistory.length;
+    const initialHistory: S2HistoryMessage[] = isResumedRun
+      ? req.s2InitialHistory!.map((m) => ({ ...m }))
+      : [...baseHistory, { role: "user", content: initialUserPayload, timestampMs: startMs, isCurrentTurn: true, producerBotId: req.botId ?? null, producerCompartmentId: req.botCompartmentId ?? null }];
 
     let totalInputTokens = 0;
     let totalOutputTokens = 0;
@@ -166,13 +167,20 @@ export class S2ExecutorAdapter implements ExecutorPort {
     let initialMountedToolNames: readonly string[] | undefined =
       req.initialMountedTools !== undefined ? req.initialMountedTools : undefined;
     if (initialMountedToolNames === undefined && req.explicitWeight === "lightweight") {
-      const authDescs = filterS2ToolsForCapabilities({
-        spaceId: req.spaceId,
-        allowFileWrite: effectiveAllowFileWrite,
-        allowedRights: effectiveAllowedRights,
-        allowedToolNames: authorizedToolNames,
-      });
-      const actDesc = getS2ToolDescriptor("activate_tools");
+      const authDescs = req.s2ToolRegistry
+        ? req.s2ToolRegistry.filterForCapabilities({
+            spaceId: req.spaceId,
+            allowFileWrite: effectiveAllowFileWrite,
+            allowedRights: effectiveAllowedRights,
+            allowedToolNames: authorizedToolNames,
+          })
+        : filterS2ToolsForCapabilities({
+            spaceId: req.spaceId,
+            allowFileWrite: effectiveAllowFileWrite,
+            allowedRights: effectiveAllowedRights,
+            allowedToolNames: authorizedToolNames,
+          });
+      const actDesc = req.s2ToolRegistry?.get("activate_tools")?.descriptor ?? getS2ToolDescriptor("activate_tools");
       const preSelected = selectLightweightToolsWithActivation({
         allTools: toTurnToolDefs(authDescs, req.s2PromptBundle),
         activateTool: actDesc ? toTurnToolDefs([actDesc], req.s2PromptBundle)[0] : null,
@@ -186,7 +194,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
     const passthroughTurnTools =
       req.turnTools && req.turnTools.length > 0 ? req.turnTools : undefined;
     const useSectionedPrompt = Boolean(req.s2PromptBundle || req.staticSystemSections);
-    const forwardLifecycle = createS2LifecycleForwarder(req.onEvent, activeRedactor);
+    const forwardLifecycle = createS2LifecycleForwarder(req.onEvent, activeRedactor, outboundRedactor);
     const resolvedWindowMeta = this.opts.modelPort.resolveContextWindow(req.provider, req.modelId);
     const resolvedContextWindow = req.s2ContextWindowOverride ?? resolvedWindowMeta.contextWindow;
     const catalogMaxTokens = resolvedWindowMeta.maxTokens;
@@ -248,6 +256,9 @@ export class S2ExecutorAdapter implements ExecutorPort {
         signal: req.signal,
         validateRunBasis: req.validateRunBasis,
         steerQueue: req.s2SteerQueue,
+        toolRegistry: req.s2ToolRegistry,
+        middlewares: req.s2Middlewares,
+        initialVaultEntries: req.s2InitialVaultEntries,
         recovery: {
           contextWindow: resolvedContextWindow,
           desiredMaxOutput: resolvedDesiredMaxOutput,
@@ -364,9 +375,10 @@ export class S2ExecutorAdapter implements ExecutorPort {
               thinkingEffort: req.thinkingEffort,
               explicitWeight:
                 req.explicitWeight ?? (leadingTools.length > 0 ? "heavyweight" : "lightweight"),
-              // RT2-W1-B3: Prevent a conflicting second pruning pass in ModelPort after `sections.tools` is locked.
+              // RT2-W1-B3 + RT4-W1-NB1: Prevent conflicting pruning for sectioned S2 prompts, while keeping
+              // passthrough legacy tool whitelists strictly subject to `lightweightToolBudgetTokens`.
               maxLightweightToolTokens:
-                useSectionedPrompt || hasTranscriptDeltas
+                (useSectionedPrompt || hasTranscriptDeltas) && !usePassthroughTools
                   ? Math.max(
                       req.s2Policy?.routing.lightweightToolBudgetTokens ?? 1500,
                       estimateToolSchemaTokens(leadingTools) + 1,
@@ -392,7 +404,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
             };
 
             handle =
-              stepIndex === 0 && !hasL2Checkpoint
+              stepIndex === 0 && !hasL2Checkpoint && !isResumedRun
                 ? this.opts.modelPort.streamTurn({
                     ...common,
                     dynamicContext: req.dynamicContext
@@ -421,7 +433,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
             if (stepKeyBuf) zeroBuffer(stepKeyBuf);
           }
 
-          const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor);
+          const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor, outboundRedactor);
           try {
             for await (const ev of handle.events) {
               if (ev.type === "text_delta") {
@@ -450,15 +462,15 @@ export class S2ExecutorAdapter implements ExecutorPort {
               for (const tc of normalizedRawCalls) {
                 const safeCall: ToolCall = {
                   ...tc,
-                  arguments: redactUnknownForHistory(tc.arguments, activeRedactor) as ToolCall["arguments"],
+                  arguments: redactUnknownForHistory(tc.arguments, activeRedactor, outboundRedactor) as ToolCall["arguments"],
                 };
                 allToolCalls.push(safeCall);
                 req.onModelStreamEvent?.({ type: "tool_call", toolCall: safeCall });
               }
             }
             return {
-              text: redactExecutorText(turn.text, activeRedactor),
-              thinking: redactExecutorText(turn.thinking, activeRedactor),
+              text: redactOutboundWireText(turn.text, activeRedactor, outboundRedactor),
+              thinking: redactOutboundWireText(turn.thinking, activeRedactor, outboundRedactor),
               // Keep raw `tc.arguments` for internal Ring-1.5/backend execution so OutboundLeakFirewall fails closed
               // on secret exfiltration attempts; `s2HistoryToModel` recursively redacts arguments before step >= 1 upstream.
               toolCalls: normalizedRawCalls.map((tc) => ({
@@ -486,8 +498,8 @@ export class S2ExecutorAdapter implements ExecutorPort {
         },
       });
 
-      const safeText = redactExecutorText(loopRes.text, activeRedactor);
-      const safeThinking = redactExecutorText(loopRes.thinking, activeRedactor);
+      const safeText = redactOutboundWireText(loopRes.text, activeRedactor, outboundRedactor);
+      const safeThinking = redactOutboundWireText(loopRes.thinking, activeRedactor, outboundRedactor);
       const durationMs = Math.max(0, this.nowMs() - startMs);
       const totalTokens = totalInputTokens + totalOutputTokens;
       const denom = totalInputTokens + totalCacheReadTokens;
@@ -495,9 +507,10 @@ export class S2ExecutorAdapter implements ExecutorPort {
 
       // Tool lifecycle (`tool_start`/`tool_update`/`tool_end`) was already emitted in real time via `onLifecycleEvent`.
       const toolTranscripts: ExecutorToolTranscript[] = loopRes.trace.toolCalls.map((t) => {
-        const excerpt = redactExecutorText(
+        const excerpt = redactOutboundWireText(
           `${t.toolName}(${t.status}${t.batchId ? `, batch=${t.batchId}` : ""}${t.fiberId ? `, fiber=${t.fiberId}` : ""})`,
           activeRedactor,
+          outboundRedactor,
         );
         const status: ExecutorToolTranscript["status"] =
           t.status === "blocked" ? "blocked" : t.status === "error" ? "error" : "ok";
@@ -558,14 +571,20 @@ export class S2ExecutorAdapter implements ExecutorPort {
         s2Trace: loopRes.trace,
         batchIds: loopRes.batchIds,
         suspendedFiberId: loopRes.suspendedFiberId,
+        s2History: loopRes.history,
+        s2VaultEntries: stampVaultEntriesWithOrigin(loopRes.vaultEntries, req.s2InitialVaultEntries, req.botId, req.botCompartmentId),
+        s2MountedToolNames: loopRes.mountedToolNames,
+        s2AuthorizedToolNames: loopRes.authorizedToolNames,
+        s2PendingToolCallId: loopRes.pendingToolCallId ?? null,
+        s2PendingToolName: loopRes.pendingToolName ?? null,
       };
     } catch (err) {
       emitAggregatedUsage("estimated");
       emitRedactedExecutorEvent(req.onEvent, activeRedactor, {
         type: "status",
         state: "error",
-        detail: redactExecutorText(err instanceof Error ? err.message : String(err), activeRedactor),
-      });
+        detail: redactOutboundWireText(err instanceof Error ? err.message : String(err), activeRedactor, outboundRedactor),
+      }, outboundRedactor);
       throw err;
     }
   }

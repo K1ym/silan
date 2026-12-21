@@ -215,8 +215,15 @@ export const S2SuspendedFiberStateSchema = z
     programHash: Sha256HexSchema,
     spaceId: SpaceIdSchema,
     compartmentId: CompartmentIdSchema,
-    kind: z.enum(["batch_coedit", "confirmation"]),
+    kind: z.enum(["batch_coedit", "confirmation", "mcp_effect"]),
     batchId: IdSchema.nullable().default(null),
+    effectId: IdSchema.nullable().optional(),
+    connectorId: IdSchema.nullable().optional(),
+    toolName: z.string().trim().min(1).max(128).nullable().optional(),
+    pendingToolCallId: z.string().trim().min(1).max(128).nullable().optional(),
+    conversationId: IdSchema.nullable().optional(),
+    turnId: IdSchema.nullable().optional(),
+    hasResumeSnapshot: z.boolean().optional(),
     summary: z.string().trim().min(1).max(1000),
     unifiedDiffs: z.array(z.object({ target: z.string(), diff: z.string() }).strict()).max(S2_MAX_COEDIT_TARGETS).default([]),
     authorityEpoch: z.number().int().min(1),
@@ -294,6 +301,142 @@ export const S2FollowUpRequestBodySchema = z
   })
   .strict();
 export type S2FollowUpRequestBody = z.infer<typeof S2FollowUpRequestBodySchema>;
+
+export const S2_MAX_PERSISTED_VAULT_ENTRIES = 128;
+export const S2_MAX_PERSISTED_VAULT_BYTES = 4 * 1024 * 1024;
+export const S2_PERSISTED_TRAJECTORY_MAX_TURNS = 4;
+export const S2_PERSISTED_TRAJECTORY_MAX_TOKENS = 8_000;
+
+export const S2PersistedToolCallSchema = z
+  .object({
+    id: z.string().trim().min(1).max(128),
+    name: z.string().trim().min(1).max(128),
+    arguments: z.record(z.string(), z.unknown()),
+  })
+  .strict();
+export type S2PersistedToolCall = z.infer<typeof S2PersistedToolCallSchema>;
+
+export const S2PersistedHistoryMessageSchema = z
+  .object({
+    role: z.enum(["system", "user", "assistant", "toolResult"]),
+    content: z.string(),
+    sections: z.record(z.string(), z.string().nullable()).optional(),
+    toolsAddedNames: z.array(z.string().trim().min(1).max(128)).optional(),
+    toolsRemovedNames: z.array(z.string().trim().min(1).max(128)).optional(),
+    toolCalls: z.array(S2PersistedToolCallSchema).optional(),
+    toolCallId: z.string().trim().min(1).max(128).optional(),
+    toolName: z.string().trim().min(1).max(128).optional(),
+    isError: z.boolean().optional(),
+    timestampMs: NonNegativeEpochMsSchema.optional(),
+    producerBotId: IdSchema.nullable().optional(),
+    producerCompartmentId: CompartmentIdSchema.nullable().optional(),
+    contributingBotIds: z.array(IdSchema).optional(),
+    contributingCompartmentIds: z.array(CompartmentIdSchema).optional(),
+    isCurrentTurn: z.boolean().optional(),
+  })
+  .strict();
+export type S2PersistedHistoryMessage = z.infer<typeof S2PersistedHistoryMessageSchema>;
+
+export const S2PersistedVaultEntrySchema = z
+  .object({
+    resultId: IdSchema,
+    toolName: z.string().trim().min(1).max(128),
+    rawContent: z.string(),
+    inlineContent: z.string(),
+    compacted: z.boolean(),
+    totalChars: z.number().int().nonnegative(),
+    totalLines: z.number().int().nonnegative(),
+    recordedAtMs: NonNegativeEpochMsSchema,
+    producerBotId: IdSchema.nullable().default(null),
+    producerCompartmentId: CompartmentIdSchema.nullable().default(null),
+  })
+  .strict();
+export type S2PersistedVaultEntry = z.infer<typeof S2PersistedVaultEntrySchema>;
+
+export const S2PersistedVaultSnapshotSchema = z
+  .object({
+    version: z.literal(1),
+    conversationId: IdSchema,
+    spaceId: SpaceIdSchema.nullable().default(null),
+    botId: IdSchema.nullable().default(null),
+    compartmentId: CompartmentIdSchema,
+    updatedAtMs: NonNegativeEpochMsSchema,
+    entries: z.array(S2PersistedVaultEntrySchema).max(S2_MAX_PERSISTED_VAULT_ENTRIES),
+  })
+  .strict();
+export type S2PersistedVaultSnapshot = z.infer<typeof S2PersistedVaultSnapshotSchema>;
+
+export const S2PersistedTurnTrajectorySchema = z
+  .object({
+    version: z.literal(1),
+    turnId: IdSchema,
+    runId: IdSchema,
+    conversationId: IdSchema,
+    spaceId: SpaceIdSchema.nullable().default(null),
+    botId: IdSchema.nullable().default(null),
+    botCompartmentId: CompartmentIdSchema.nullable().default(null),
+    compartmentId: CompartmentIdSchema,
+    actorId: IdSchema,
+    promptBundleHash: Sha256HexSchema.optional(),
+    policyHash: Sha256HexSchema.optional(),
+    messages: z.array(S2PersistedHistoryMessageSchema),
+    trace: S2ExecutionTraceSchema,
+    createdAtMs: NonNegativeEpochMsSchema,
+  })
+  .strict();
+export type S2PersistedTurnTrajectory = z.infer<typeof S2PersistedTurnTrajectorySchema>;
+
+export const S2ResumeWorkspaceSummarySchema = z
+  .object({
+    spaceName: z.string().optional(),
+    mountedFolderCount: z.number().int().nonnegative().optional(),
+    noteCount: z.number().int().nonnegative().optional(),
+    connectorCount: z.number().int().nonnegative().optional(),
+    capabilitiesSummary: z.array(z.string()).optional(),
+  })
+  .strict();
+
+export const S2ResumeSnapshotSchema = z
+  .object({
+    version: z.literal(1),
+    fiberId: IdSchema,
+    runId: IdSchema,
+    turnId: IdSchema,
+    conversationId: IdSchema,
+    spaceId: SpaceIdSchema,
+    compartmentId: CompartmentIdSchema,
+    botId: IdSchema.nullable().default(null),
+    botCompartmentId: CompartmentIdSchema.nullable().default(null),
+    actorId: IdSchema,
+    actorScope: z.string().trim().min(1).max(160),
+    provider: z.string().trim().min(1).max(128),
+    modelId: z.string().trim().min(1).max(200),
+    turnWeight: z.enum(["lightweight", "heavyweight"]),
+    thinkingEffort: z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]).optional(),
+    maxTokens: z.number().int().positive().max(1_000_000).optional(),
+    staticSystemPrefix: z.string(),
+    staticSystemSections: z.record(z.string(), z.string()).optional(),
+    dynamicContext: z.string().default(""),
+    workspaceSummary: S2ResumeWorkspaceSummarySchema.optional(),
+    spaceInstructions: z.string().optional(),
+    pendingToolCallId: z.string().trim().min(1).max(128),
+    pendingToolName: z.string().trim().min(1).max(128),
+    history: z.array(S2PersistedHistoryMessageSchema),
+    mountedToolNames: z.array(z.string().trim().min(1).max(128)),
+    authorizedToolNames: z.array(z.string().trim().min(1).max(128)),
+    promptBundleHash: Sha256HexSchema,
+    policyHash: Sha256HexSchema,
+    authorityEpoch: z.number().int().min(1),
+    mandateFingerprint: Sha256HexSchema,
+    priorStepsExecuted: z.number().int().nonnegative(),
+    priorCostUsd: z.number().finite().nonnegative().default(0),
+    maxSpendUsdPerTurn: z.number().finite().nonnegative().nullable().default(null),
+    turnHistoryStartIndex: z.number().int().nonnegative().default(0),
+    vaultSnapshot: z.array(S2PersistedVaultEntrySchema).max(S2_MAX_PERSISTED_VAULT_ENTRIES).default([]),
+    createdAtMs: NonNegativeEpochMsSchema,
+  })
+  .strict();
+export type S2ResumeSnapshot = z.infer<typeof S2ResumeSnapshotSchema>;
 
 export const UpdateTrustCellEnvelopeInputSchema = z
   .object({

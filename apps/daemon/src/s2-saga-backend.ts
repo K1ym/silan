@@ -34,7 +34,6 @@ import {
 } from "../../../packages/ports/src/fs/index.ts";
 import {
   scrubSecretPatterns,
-  secureDeleteFile,
   type OutboundLeakFirewall,
   type OutputRedactor,
 } from "../../../packages/secrets/src/index.ts";
@@ -46,6 +45,8 @@ import {
 } from "./runtime-basis.ts";
 import type { DaemonStore } from "./store.ts";
 import type { ActiveS2RunAbort, DaemonAuthContext, DaemonRouterDeps } from "./types.ts";
+
+export { purgeBotOwnedSpaceS2Artifacts } from "./s2-trajectory-store.ts";
 
 export const S2_CONFIRM_PROGRAM_HASH = crypto
   .createHash("sha256")
@@ -224,7 +225,7 @@ export function createS2BatchSagaBackend(
       if (params.validateRunBasis) return params.validateRunBasis();
       return { ok: true };
     },
-    validateOriginatingActor: ({ botId, botCompartmentId, filesCount }) => {
+    validateOriginatingActor: ({ botId, botCompartmentId, filesCount, notesCount }) => {
       if (botCompartmentId && isCompartmentShreddedAnywhere(deps, botCompartmentId)) {
         return { ok: false, shredded: true, reason: `bot compartment '${botCompartmentId}' was crypto-shredded` };
       }
@@ -242,7 +243,12 @@ export function createS2BatchSagaBackend(
         return { ok: false, shredded: false, reason: `BotNotActiveInSpace: '${botId}'` };
       }
       const effCap = attenuateBotCapPreset(curBot.capPreset, mount.capCeiling);
-      if (!effCap.allowedRights.includes("Commit") || (filesCount > 0 && !effCap.allowFileWrite)) {
+      const needsCommit = filesCount > 0 || notesCount > 0;
+      if (
+        (needsCommit && !effCap.allowedRights.includes("Commit")) ||
+        (!needsCommit && !effCap.allowedRights.includes("Propose")) ||
+        (filesCount > 0 && !effCap.allowFileWrite)
+      ) {
         return { ok: false, shredded: false, reason: `CapCeilingDenied: bot '${botId}' no longer holds required write capability` };
       }
       return { ok: true };
@@ -521,75 +527,4 @@ export async function recoverIncompleteS2BatchesOnStartup(deps: DaemonRouterDeps
     }
   }
   return results;
-}
-
-/**
- * Securely wipes Space-scoped `batch_*.enc.json` and `s2_fiber_*.enc.json` session artifacts owned
- * by a crypto-shredded Bot, records zero-identity hashed fiber tombstones for 410 enforcement, and
- * returns all purged entity IDs so caller purges Bot-authored `daemon_events` (`RT-B3`, `RT2-B3`).
- */
-export function purgeBotOwnedSpaceS2Artifacts(params: {
-  dataDir: string;
-  kernel: Microkernel;
-  store: DaemonStore;
-  botId: string;
-  botCompartmentId: string;
-}): { purgedCount: number; purgedEntityIds: string[] } {
-  const envStore = new CompartmentEnvelopeStore({ dataDir: params.dataDir, kernel: params.kernel });
-  const artifactsRoot = path.join(path.resolve(params.dataDir), "artifacts");
-  const purgedEntityIds = new Set<string>();
-  const purgedFiberKeys = new Set<string>();
-  let deleted = 0;
-  for (const space of params.store.listSpaces({ includeArchived: true })) {
-    const cmp = space.compartmentId;
-    try {
-      assertArtifactsDirIntegrity(params.dataDir, cmp);
-    } catch {
-      continue;
-    }
-    for (const prefix of ["batch_", "s2_fiber_"]) {
-      let ids: string[];
-      try {
-        ids = envStore.listCompartmentArtifactIds(cmp, "sessions", prefix);
-      } catch {
-        continue;
-      }
-      for (const id of ids) {
-        try {
-          const obj = envStore.loadCompartmentArtifact<Record<string, unknown>>(cmp, "sessions", id);
-          if (!obj) continue;
-          const own = obj.ownership as { ownerBotId?: string | null } | undefined;
-          const matchesBot =
-            own?.ownerBotId === params.botId ||
-            obj.botId === params.botId ||
-            obj.botCompartmentId === params.botCompartmentId;
-          if (!matchesBot) continue;
-          if (typeof obj.batchId === "string" && obj.batchId.length > 0) purgedEntityIds.add(obj.batchId);
-          if (typeof obj.fiberId === "string" && obj.fiberId.length > 0) {
-            purgedEntityIds.add(obj.fiberId);
-            purgedFiberKeys.add(`${SHREDDED_S2_FIBER_META_PREFIX}${hashS2FiberId(space.id, obj.fiberId)}`);
-          }
-          const filePath = path.join(artifactsRoot, cmp, "sessions", `${id}.enc.json`);
-          const st = fs.lstatSync(filePath);
-          if (!st.isSymbolicLink() && st.isFile() && st.nlink === 1) {
-            if (process.platform !== "win32" && (st.mode & 0o077) !== 0) fs.chmodSync(filePath, 0o600);
-            secureDeleteFile(filePath);
-            deleted += 1;
-          } else if (st.isSymbolicLink() || st.isFile()) {
-            fs.unlinkSync(filePath);
-            deleted += 1;
-          }
-        } catch {
-          continue;
-        }
-      }
-    }
-  }
-  if (purgedFiberKeys.size > 0) {
-    const stmt = params.store.getDatabase().prepare(`INSERT OR REPLACE INTO daemon_meta(key, value) VALUES (?, '1')`);
-    for (const key of purgedFiberKeys) {
-      stmt.run(key);
-    }
-  }
-  return { purgedCount: deleted, purgedEntityIds: [...purgedEntityIds] };
 }

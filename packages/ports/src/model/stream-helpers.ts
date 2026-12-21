@@ -263,13 +263,23 @@ export function extractAssistantMessageParts(msg: AssistantMessage): {
 
 export function createStreamingChunkRedactor(
   redactor?: OutputRedactor,
-  opts?: { scrubUnregisteredPatterns?: boolean },
+  opts?: { scrubUnregisteredPatterns?: boolean; outboundRedactor?: OutputRedactor },
 ): {
   push(chunk: string): string;
   flush(): string;
 } {
   let buf = "";
+  let outBuf = "";
+  const outboundRedactor = opts?.outboundRedactor;
   const patternScrubber = opts?.scrubUnregisteredPatterns ? createPatternStreamingScrubber() : null;
+  const pushOutbound = (chunk: string): string => {
+    if (!chunk) return "";
+    if (!outboundRedactor || outboundRedactor.size() === 0) return chunk;
+    outBuf += chunk;
+    const step = outboundRedactor.redactSafeStreamingPrefix(outBuf, { anonymous: true });
+    outBuf = step.remainder;
+    return step.emitted;
+  };
   return {
     push(chunk: string): string {
       if (!chunk) return "";
@@ -281,7 +291,9 @@ export function createStreamingChunkRedactor(
         mid = step.emitted;
       }
       if (!mid) return "";
-      return patternScrubber ? patternScrubber.push(mid) : mid;
+      const afterOut = pushOutbound(mid);
+      if (!afterOut) return "";
+      return patternScrubber ? patternScrubber.push(afterOut) : afterOut;
     },
     flush(): string {
       let mid = "";
@@ -289,11 +301,16 @@ export function createStreamingChunkRedactor(
         mid = redactor ? redactor.redactText(buf) : buf;
         buf = "";
       }
+      let afterOut = mid ? pushOutbound(mid) : "";
+      if (outBuf) {
+        afterOut += outboundRedactor ? outboundRedactor.redactText(outBuf, { anonymous: true }) : outBuf;
+        outBuf = "";
+      }
       if (patternScrubber) {
-        const p1 = mid ? patternScrubber.push(mid) : "";
+        const p1 = afterOut ? patternScrubber.push(afterOut) : "";
         return `${p1}${patternScrubber.flush()}`;
       }
-      return mid;
+      return afterOut;
     },
   };
 }

@@ -71,9 +71,12 @@ export class McpConnectorManager {
     this.nowMs = opts.nowMs ?? (() => Date.now());
   }
 
-  private redact(text: string): string {
+  private redact(text: string, callerRedactor?: OutputRedactor): string {
     let out = text;
-    if (this.opts.redactor && this.opts.redactor.size() > 0) out = this.opts.redactor.redactText(out);
+    if (callerRedactor && callerRedactor.size() > 0) out = callerRedactor.redactText(out);
+    if (this.opts.redactor && this.opts.redactor.size() > 0) {
+      out = callerRedactor ? this.opts.redactor.redactText(out, { anonymous: true }) : this.opts.redactor.redactText(out);
+    }
     return scrubSecretPatterns(out, this.opts.scanner);
   }
 
@@ -204,8 +207,13 @@ export class McpConnectorManager {
     return listed.tools;
   }
 
-  private formatRedactedToolResult(raw: unknown): { content: unknown; resultSha256: string } {
-    const redactedText = this.redact(JSON.stringify(raw ?? {}));
+  private formatRedactedToolResult(raw: unknown, callerRedactor?: OutputRedactor): { content: unknown; resultSha256: string } {
+    let out = JSON.stringify(raw ?? {});
+    if (callerRedactor && callerRedactor.size() > 0) out = callerRedactor.redactText(out);
+    if (this.opts.redactor && this.opts.redactor.size() > 0) {
+      out = callerRedactor ? this.opts.redactor.redactText(out, { anonymous: true }) : this.opts.redactor.redactText(out);
+    }
+    const redactedText = scrubSecretPatterns(out, this.opts.scanner);
     let parsed: unknown = redactedText;
     try { parsed = JSON.parse(redactedText); } catch { /* keep string */ }
     return { content: parsed, resultSha256: sha256Hex(redactedText) };
@@ -218,8 +226,9 @@ export class McpConnectorManager {
     toolName: string;
     args: Record<string, unknown>;
     capCeiling?: BotCapPreset;
+    redactor?: OutputRedactor;
   }): Promise<Record<string, unknown>> {
-    const { connector, spaceId, compartmentId, toolName, args, capCeiling } = params;
+    const { connector, spaceId, compartmentId, toolName, args, capCeiling, redactor } = params;
     if (!connector.allowedSpaceIds.includes(spaceId)) throw new McpPortError("ConnectorNotAttachedToSpace", "Connector not attached to space", 403);
     const inst = this.instances.get(instanceKey(connector.id, spaceId));
     if (!inst) throw new McpPortError("ConnectorNotConnected", `Connector '${connector.id}' not connected for space '${spaceId}'`, 409);
@@ -254,7 +263,7 @@ export class McpConnectorManager {
         preWatermark: `sha256:${witnessSha256}`, payload: { witnessSha256 },
         cap: mintMcpEffectCap(this.opts.kernel, spaceId, compartmentId), cost: { money: 0 }, taintLabels: ["space_context"], authorizedByHuman: false,
       });
-      const safeSummary = this.redact(`MCP tool '${toolName}' on connector '${connector.label}'`).slice(0, 500);
+      const safeSummary = this.redact(`MCP tool '${toolName}' on connector '${connector.label}'`, redactor).slice(0, 500);
       this.opts.envelopeStore.saveEffectEnvelope({
         version: 1, effectId, spaceId, compartmentId, portId: MCP_CONNECTOR_PORT_ID, sinkId: MCP_EXTERNAL_SINK_ID,
         effectClass: "irreversible", summary: safeSummary, witnessSha256,
@@ -265,7 +274,7 @@ export class McpConnectorManager {
       return { staged: true, effectId, state: "Prepared", effectClass: decision.effectClass, reason: decision.reason, witnessSha256, summary: safeSummary };
     }
 
-    const formatted = this.formatRedactedToolResult(await inst.client.callTool({ name: toolName, arguments: args }));
+    const formatted = this.formatRedactedToolResult(await inst.client.callTool({ name: toolName, arguments: args }), redactor);
     return { executed: true, effectClass: decision.effectClass, reason: decision.reason, result: formatted.content, resultSha256: formatted.resultSha256 };
   }
 
@@ -275,8 +284,9 @@ export class McpConnectorManager {
     compartmentId: string;
     effectId: string;
     overrideArgs?: Record<string, unknown>;
+    redactor?: OutputRedactor;
   }): Promise<{ effectId: string; state: string; witnessSha256: string; result: unknown; resultSha256: string }> {
-    const { connector, spaceId, compartmentId, effectId, overrideArgs } = params;
+    const { connector, spaceId, compartmentId, effectId, overrideArgs, redactor } = params;
     const effect = this.opts.kernel.getEffect(effectId);
     if (!effect) throw new McpPortError("EffectNotFound", `Effect '${effectId}' not found`, 404);
     if (effect.port_id !== MCP_CONNECTOR_PORT_ID) throw new McpPortError("EffectPortMismatch", "Effect port mismatch", 409);
@@ -306,7 +316,7 @@ export class McpConnectorManager {
 
     let formatted = { content: null as unknown, resultSha256: sha256Hex("") };
     const disp = await this.opts.kernel.dispatchExternalEffect(effectId, async () => {
-      formatted = this.formatRedactedToolResult(await inst.client.callTool({ name: payload.toolName, arguments: effectiveArgs }));
+      formatted = this.formatRedactedToolResult(await inst.client.callTool({ name: payload.toolName, arguments: effectiveArgs }), redactor);
       return { ok: true, witness: { witnessSha256: liveWitnessSha256, resultSha256: formatted.resultSha256 } };
     });
     this.opts.onEffectDispatched?.({ effectId, spaceId, portId: MCP_CONNECTOR_PORT_ID, sinkId: MCP_EXTERNAL_SINK_ID, state: disp.state });
