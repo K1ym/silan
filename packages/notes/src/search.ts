@@ -7,6 +7,7 @@ import {
   runStrictWalTruncateAndVacuum,
   scoreTextMatch,
 } from "../../memory/src/index.ts";
+import { purgeCompartmentCanvasesInTx } from "./canvas-store.ts";
 import { extractBlockIndexText } from "./markdown.ts";
 import { writeNoteProjectionInTx } from "./mounts.ts";
 import { mapNoteBlockRow, type NoteBlockRow, type NoteRow } from "./schema.ts";
@@ -228,6 +229,7 @@ export function purgeCompartmentNotes(
 
   const execDelete = (): PurgeCompartmentNotesResult => {
     const nowMs = Date.now();
+    const canvasPurge = purgeCompartmentCanvasesInTx(db, validCompartment);
     let deletedWikiLinks = Number(
       db.prepare(`DELETE FROM note_wiki_links WHERE src_compartment_id = ? OR dst_compartment_id = ?`).run(validCompartment, validCompartment).changes,
     );
@@ -275,11 +277,16 @@ export function purgeCompartmentNotes(
       strippedCompiledBlocks,
       deletedWikiLinks,
       strippedNoteIds,
+      deletedCanvases: canvasPurge.deletedCanvases,
+      deletedCanvasNodes: canvasPurge.deletedCanvasNodes,
+      deletedCanvasEdges: canvasPurge.deletedCanvasEdges,
+      deletedCanvasFtsRows: canvasPurge.deletedCanvasFtsRows,
     };
   };
 
   if (opts?.inExistingTx) return execDelete();
 
+  db.exec("PRAGMA secure_delete = ON;");
   let result: PurgeCompartmentNotesResult;
   db.exec("BEGIN IMMEDIATE");
   try {

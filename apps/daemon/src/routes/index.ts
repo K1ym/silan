@@ -19,6 +19,7 @@ import { registerPrivacyAndBackupRoutes } from "./backup.ts";
 import { registerBotDirectTurnRoutes } from "./bot-turn.ts";
 import { registerBotRoutes } from "./bots.ts";
 import { registerBrowserRoutes } from "./browser.ts";
+import { registerCanvasRoutes } from "./canvases.ts";
 import { registerCognitionRoutes } from "./cognition.ts";
 import { registerCollaborationRoutes } from "./collaborations.ts";
 import { registerConnectorRoutes } from "./connectors.ts";
@@ -177,6 +178,7 @@ export function createDaemonRouter(deps: DaemonDeps): Hono<{ Variables: DaemonVa
   registerIsolatedRunRoutes(app, deps);
   registerMemoryRoutes(app, deps);
   registerNoteRoutes(app, deps);
+  registerCanvasRoutes(app, deps);
   registerTodayAndMountRoutes(app, deps, {
     todayPort: createDaemonTodayNotePort(deps),
     mountPort: createDaemonNoteMountPort(deps),

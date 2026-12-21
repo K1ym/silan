@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { NoteBlockSchema, NoteDocumentSchema, NoteSectionSchema } from "../../contracts/src/v03-cognition.ts";
 import { NoteSpaceMountSchema, NoteWikiLinkSchema } from "../../contracts/src/v055-memory-wiki.ts";
 import { ftsTableNeedsTrigramUpgrade, runFtsMigrationInSavepoint } from "../../memory/src/index.ts";
+import { initCanvasSchema } from "./canvas-schema.ts";
 import { extractBlockIndexText } from "./markdown.ts";
 import type {
   NoteBlock,
@@ -273,6 +274,7 @@ export function initNotesSchema(db: DatabaseSync): void {
   `);
 
   ensureNoteFtsTrigram(db);
+  initCanvasSchema(db);
 }
 
 function createNoteFtsTable(db: DatabaseSync): void {

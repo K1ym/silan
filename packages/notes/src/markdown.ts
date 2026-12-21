@@ -6,6 +6,7 @@ import {
   NoteSectionSchema,
 } from "../../contracts/src/v03-cognition.ts";
 import { SurfaceBlockPayloadSchema } from "../../contracts/src/v055-memory-wiki.ts";
+import { SurfaceSpecV1Schema, surfaceSpecToCleanMarkdown } from "../../contracts/src/v055-surface.ts";
 import { estimateMemoryTokens } from "../../memory/src/index.ts";
 import type {
   ExportMarkdownOptions,
@@ -56,21 +57,27 @@ function formatCodeContent(content: string): string {
 function formatSurfaceMarkdown(content: string): string {
   const normalized = content.replace(/\r\n/g, "\n").trim();
   try {
-    const parsed = SurfaceBlockPayloadSchema.safeParse(JSON.parse(normalized));
-    if (parsed.success) return parsed.data.fallbackMarkdown.replace(/\r\n/g, "\n").trim();
+    const raw = JSON.parse(normalized);
+    const v1 = SurfaceSpecV1Schema.safeParse(raw);
+    if (v1.success) return surfaceSpecToCleanMarkdown(v1.data);
+    const legacy = SurfaceBlockPayloadSchema.safeParse(raw);
+    if (legacy.success) return legacy.data.fallbackMarkdown.replace(/\r\n/g, "\n").trim();
   } catch {
     // Non-JSON plain fallback text
   }
   return normalized;
 }
 
-/** Extracts human-readable searchable text for a note block (returns title/summary/fallbackMarkdown for surface blocks). */
+/** Extracts human-readable searchable text for a note block (returns clean Markdown for SurfaceSpecV1 / legacy surface blocks). */
 export function extractBlockIndexText(kind: NoteBlockKind, content: string): string {
   if (kind !== "surface") return content;
   try {
-    const parsed = SurfaceBlockPayloadSchema.safeParse(JSON.parse(content));
-    if (parsed.success) {
-      return [parsed.data.title, parsed.data.summary ?? "", parsed.data.fallbackMarkdown].filter(Boolean).join("\n");
+    const raw = JSON.parse(content);
+    const v1 = SurfaceSpecV1Schema.safeParse(raw);
+    if (v1.success) return surfaceSpecToCleanMarkdown(v1.data);
+    const legacy = SurfaceBlockPayloadSchema.safeParse(raw);
+    if (legacy.success) {
+      return [legacy.data.title, legacy.data.summary ?? "", legacy.data.fallbackMarkdown].filter(Boolean).join("\n");
     }
   } catch {
     // Fall back to raw text
@@ -330,7 +337,7 @@ function makeSectionId(noteId: string, headingBlockId: string | null): string {
 function summarizeBlocks(blocks: readonly NoteBlock[]): string {
   const nonHeading = blocks
     .filter((b) => b.kind !== "heading" && b.kind !== "divider")
-    .map((b) => b.content.replace(/\s+/g, " ").trim())
+    .map((b) => extractBlockIndexText(b.kind, b.content).replace(/\s+/g, " ").trim())
     .filter((t) => t.length > 0)
     .join(" ");
   if (!nonHeading) return "";
