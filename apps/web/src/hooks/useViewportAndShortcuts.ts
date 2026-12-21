@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type RefObject } from "react";
+import type { ActiveAppView } from "@/types/domain";
 
 const IS_MAC =
   typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform ?? "");
@@ -40,6 +41,9 @@ export function useViewportAndShortcuts({
   settingsModalOpen,
   setSettingsModalOpen,
   setFocusTrigger,
+  onNavigateView,
+  onNewChat,
+  onOpenShortcuts,
   mobileMenuBtnRef,
   railExpandBtnRef,
 }: {
@@ -53,6 +57,9 @@ export function useViewportAndShortcuts({
   settingsModalOpen: boolean;
   setSettingsModalOpen: (fn: (cur: boolean) => boolean) => void;
   setFocusTrigger: (fn: (n: number) => number) => void;
+  onNavigateView?: (view: ActiveAppView) => void;
+  onNewChat?: () => void;
+  onOpenShortcuts?: () => void;
   mobileMenuBtnRef: RefObject<HTMLButtonElement | null>;
   railExpandBtnRef: RefObject<HTMLButtonElement | null>;
 }) {
@@ -115,6 +122,13 @@ export function useViewportAndShortcuts({
       if (e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229) return;
       const mod = IS_MAC ? e.metaKey && !e.ctrlKey && !e.altKey : e.ctrlKey && !e.metaKey && !e.altKey;
       const modalBlocking = navSheetOpen || isOverlayWorkbench || extraModalOpen;
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable) ||
+        Boolean(target?.closest?.(".cm-editor"));
 
       if (mod && e.key === ",") {
         e.preventDefault();
@@ -126,10 +140,43 @@ export function useViewportAndShortcuts({
         return;
       }
 
+      if (mod && e.key === "/" && !isEditable && !modalBlocking && !commandOpen) {
+        e.preventDefault();
+        if (onOpenShortcuts) onOpenShortcuts();
+        else {
+          setCommandOpen(() => false);
+          setNavSheetOpen(false);
+          setSettingsModalOpen((o) => !o);
+        }
+        return;
+      }
+
       if (mod && e.key.toLowerCase() === "k" && !modalBlocking && !settingsModalOpen) {
         e.preventDefault();
         setCommandOpen((o) => !o);
         return;
+      }
+
+      if (mod && e.shiftKey && e.key.toLowerCase() === "n" && !modalBlocking && !settingsModalOpen && !commandOpen) {
+        e.preventDefault();
+        onNewChat?.();
+        return;
+      }
+
+      if (mod && !e.shiftKey && !modalBlocking && !settingsModalOpen && !commandOpen && onNavigateView) {
+        const viewByDigit: Record<string, ActiveAppView> = {
+          "1": "home",
+          "2": "now",
+          "3": "knowledge",
+          "4": "bots",
+          "5": "playbooks",
+        };
+        const targetView = viewByDigit[e.key];
+        if (targetView) {
+          e.preventDefault();
+          onNavigateView(targetView);
+          return;
+        }
       }
 
       const isBackslash = e.key === "\\" || e.key === "|" || e.code === "Backslash";
@@ -141,13 +188,6 @@ export function useViewportAndShortcuts({
       }
 
       if (commandOpen || settingsModalOpen || modalBlocking) return;
-
-      const target = e.target as HTMLElement | null;
-      const isEditable =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        Boolean(target?.isContentEditable);
 
       if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !isEditable) {
         e.preventDefault();
@@ -166,6 +206,9 @@ export function useViewportAndShortcuts({
     setNavSheetOpen,
     setSettingsModalOpen,
     setFocusTrigger,
+    onNavigateView,
+    onNewChat,
+    onOpenShortcuts,
     toggleWorkbench,
   ]);
 

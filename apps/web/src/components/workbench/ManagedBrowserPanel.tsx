@@ -8,6 +8,7 @@ import type { ConversationTurn } from "@/types/domain";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
+import { SelectField } from "@/ui/SelectField";
 
 const SAFE_URL_RE = /https?:\/\/[^\s)）\]】"'<>]+/g;
 
@@ -167,11 +168,7 @@ export function ManagedBrowserPanel({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              <select aria-label="页面操作类型" value={actionKind} onChange={(e) => setActionKind(e.target.value as BrowserActionKind)} className="h-7 rounded-control border border-line bg-surface px-2 text-meta text-ink outline-none">
-                <option value="click">点击元素</option>
-                <option value="fill">填写字段</option>
-                <option value="get_text">读取文本</option>
-              </select>
+              <SelectField ariaLabel="页面操作类型" size="sm" value={actionKind} onValueChange={(v) => setActionKind(v as BrowserActionKind)} options={[{ value: "click", label: "点击元素" }, { value: "fill", label: "填写字段" }, { value: "get_text", label: "读取文本" }]} />
               <Input uiSize="xs" tone="surface" className="flex-1" placeholder="目标选择器或元素标识" value={selectorInput} onChange={(e) => setSelectorInput(e.target.value)} />
               {actionKind === "fill" && <Input uiSize="xs" tone="surface" placeholder="填写内容" value={textInput} onChange={(e) => setTextInput(e.target.value)} />}
               <Button size="xs" variant="secondary" disabled={busy} onClick={() => handleRunAction(actionKind)}>发起动作</Button>

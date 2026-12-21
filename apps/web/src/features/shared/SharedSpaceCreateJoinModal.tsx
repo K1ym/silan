@@ -13,6 +13,7 @@ import { IconButton } from "@/ui/IconButton";
 import { Input } from "@/ui/Input";
 import { OverlayModal } from "@/ui/OverlayModal";
 import { QrCodeSvg } from "@/ui/QrCodeSvg";
+import { SelectField } from "@/ui/SelectField";
 import { cn } from "@/lib/cn";
 
 export type SharedSpaceModalTab = "create" | "invite" | "join";
@@ -238,10 +239,7 @@ function SharedSpaceCreateJoinDialog({
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
                 <label className="text-meta font-medium text-ink-2" htmlFor="sh-invite-target">目标共享空间</label>
-                <select id="sh-invite-target" value={targetSpaceId} onChange={(e) => { setTargetSpaceId(e.target.value); setInvite(null); setHandoffJson(""); setAdmitError(""); }}
-                  className="h-8.5 rounded-control border border-line bg-field px-2.5 text-ui text-ink outline-none focus:border-line-strong">
-                  {activeSharedSpaces.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
+                <SelectField id="sh-invite-target" ariaLabel="目标共享空间" tone="field" className="w-full" value={targetSpaceId} onValueChange={(v) => { setTargetSpaceId(v); setInvite(null); setHandoffJson(""); setAdmitError(""); }} options={activeSharedSpaces.map((s) => ({ value: s.id, label: s.name }))} />
               </div>
               <div className="flex flex-col gap-1.5">
                 <label className="text-meta font-medium text-ink-2" htmlFor="sh-invite-hint">对方称呼备注（可选）</label>

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import { Popover } from "@base-ui/react/popover";
 import { Check, WarningCircle, X } from "@/ui/icons";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
 import { silanClient } from "@/api/silanClient";
@@ -48,73 +49,78 @@ export async function submitDynamicNoteBatches(
 }
 
 export function NoteMarginNotesPopover({
-  marginNotes, busy, onAccept, onDismiss,
+  marginNotes, busy, onAccept, onDismiss, onLocateBlock, onHoverBlock,
 }: {
   marginNotes: readonly DaemonMarginNote[];
   busy: boolean;
   onAccept: (mn: DaemonMarginNote) => Promise<void>;
   onDismiss: (mn: DaemonMarginNote) => Promise<void>;
+  onLocateBlock?: (blockId: string) => void;
+  onHoverBlock?: (blockId: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
 
   if (marginNotes.length === 0) return null;
 
   return (
-    <div ref={containerRef} className="relative">
-      <button
-        type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
-        className="inline-flex h-7 items-center gap-1.5 rounded-control bg-amber-tint px-2.5 text-meta font-medium text-amber transition-opacity hover:opacity-90"
-      >
+    <Popover.Root open={open} onOpenChange={(next) => { setOpen(next); if (!next) onHoverBlock?.(null); }}>
+      <Popover.Trigger className="inline-flex h-7 items-center gap-1.5 rounded-control bg-amber-tint px-2.5 text-meta font-medium text-amber transition-opacity hover:opacity-90">
         <SilanUiIcon name="margin-note" size={13} />
         <span className="tabular-nums">{marginNotes.length} 条边注</span>
-      </button>
+      </Popover.Trigger>
 
-      {open && (
-        <div className="mat-glass-chrome anim-pop-in absolute top-full right-0 z-30 mt-2 w-80 max-w-[90vw] rounded-card p-3">
-          <div className="mb-2 flex items-center justify-between border-b border-line-soft pb-2">
-            <span className="text-ui font-medium text-ink">纸边边注</span>
-            <button type="button" aria-label="关闭边注列表" onClick={() => setOpen(false)} className="flex size-6 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink">
-              <X size={13} />
-            </button>
-          </div>
-          <div className="flex max-h-72 flex-col gap-2.5 overflow-y-auto">
-            {marginNotes.map((mn) => (
-              <div key={mn.id} className="rounded-row border border-line-soft bg-page p-2.5">
-                <div className="text-ui font-medium text-ink">{mn.title}</div>
-                <p className="mt-1 text-meta leading-relaxed text-ink-2">{mn.body}</p>
-                {mn.evidenceQuote && (
-                  <p className="mt-1 border-l-2 border-line-amber pl-2 text-micro text-ink-3">依据：{mn.evidenceQuote}</p>
-                )}
-                <div className="mt-2 flex items-center justify-end gap-1.5">
-                  <button type="button" disabled={busy} onClick={() => void onDismiss(mn)} className="h-6.5 rounded-control px-2 text-micro text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40">
-                    暂不需要
-                  </button>
-                  <button type="button" disabled={busy} onClick={() => void onAccept(mn)} className="inline-flex h-6.5 items-center gap-1 rounded-control bg-ink px-2 text-micro font-medium text-surface transition-opacity hover:opacity-90 disabled:opacity-40">
-                    <Check size={11} weight="bold" />
-                    <span>采纳为新段落</span>
-                  </button>
+      <Popover.Portal>
+        <Popover.Positioner side="bottom" align="end" sideOffset={8} className="z-40">
+          <Popover.Popup className="mat-glass-chrome anim-pop-in w-80 max-w-[90vw] rounded-card p-3">
+            <div className="mb-2 flex items-center justify-between border-b border-line-soft pb-2">
+              <span className="text-ui font-medium text-ink">纸边边注</span>
+              <Popover.Close
+                aria-label="关闭边注列表"
+                className="flex size-6 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink"
+              >
+                <X size={13} />
+              </Popover.Close>
+            </div>
+            <div className="flex max-h-72 flex-col gap-2.5 overflow-y-auto">
+              {marginNotes.map((mn) => (
+                <div
+                  key={mn.id}
+                  onMouseEnter={() => onHoverBlock?.(mn.blockId)}
+                  onMouseLeave={() => onHoverBlock?.(null)}
+                  className="rounded-row border border-line-soft bg-page p-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="text-ui font-medium text-ink">{mn.title}</div>
+                    {mn.blockId && onLocateBlock && (
+                      <button
+                        type="button"
+                        onClick={() => { onLocateBlock(mn.blockId!); setOpen(false); }}
+                        className="shrink-0 rounded-control px-1.5 py-0.5 text-micro text-accent-ink transition-colors hover:bg-accent-tint"
+                      >
+                        定位段落
+                      </button>
+                    )}
+                  </div>
+                  <p className="mt-1 text-meta leading-relaxed text-ink-2">{mn.body}</p>
+                  {mn.evidenceQuote && (
+                    <p className="mt-1 border-l-2 border-line-amber pl-2 text-micro text-ink-3">依据：{mn.evidenceQuote}</p>
+                  )}
+                  <div className="mt-2 flex items-center justify-end gap-1.5">
+                    <button type="button" disabled={busy} onClick={() => void onDismiss(mn)} className="h-6.5 rounded-control px-2 text-micro text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:opacity-40">
+                      暂不需要
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => void onAccept(mn)} className="inline-flex h-6.5 items-center gap-1 rounded-control bg-ink px-2 text-micro font-medium text-surface transition-opacity hover:opacity-90 disabled:opacity-40">
+                      <Check size={11} weight="bold" />
+                      <span>采纳为新段落</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
+              ))}
+            </div>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 

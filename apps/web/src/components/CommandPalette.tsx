@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Command } from "cmdk";
-import { GearSix, MagnifyingGlass, Moon, NotePencil, Sun } from "@/ui/icons";
+import { GearSix, MagnifyingGlass, Moon, NotePencil, Sun, X } from "@/ui/icons";
 import { silanClient } from "@/api/silanClient";
 import type { DaemonSearchHit } from "@/api/silanTypes";
 import type { CommandJumpTarget } from "@/hooks/useSilanSession";
 import { matchesPaletteQuery } from "@/hooks/daemonSlices";
 import { botRecordToPersona } from "@/hooks/storeDefaults";
+import { EmptyStateIllustration } from "@/ui/EmptyStateIllustration";
 import { OverlayModal } from "@/ui/OverlayModal";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
+import { Tooltip } from "@/ui/Tooltip";
 import { AgentTotem } from "@/ui/AgentTotem";
 import { SilanLogo } from "@/ui/SilanLogo";
 import type {
@@ -131,7 +133,7 @@ function CommandPaletteDialog(p: CommandPaletteProps) {
     }
     for (const c of p.commitments) {
       if (c.done) continue;
-      addUnique({ id: `cm-${c.id}`, group: "裁决与承诺", label: c.title, hint: `${spaceMap[c.spaceId] ?? c.spaceId} · ${c.direction === "owed_by_me" ? "我承诺" : "待跟进"}`, icon: <SilanUiIcon name="commitment" size={14.5} className="text-ink-3" />, run: () => p.onJumpEntity({ kind: "commitment", commitmentId: c.id, nonce: Date.now() }) });
+      addUnique({ id: `cm-${c.id}`, group: "裁决与承诺", label: c.title, hint: `${spaceMap[c.spaceId] ?? c.spaceId} · ${c.direction === "owed_by_me" ? "我来跟进" : "对方跟进"}`, icon: <SilanUiIcon name="commitment" size={14.5} className="text-ink-3" />, run: () => p.onJumpEntity({ kind: "commitment", commitmentId: c.id, nonce: Date.now() }) });
     }
     const q = query.trim();
     const liveSpaceIds = new Set(p.spaces.map((s) => s.id));
@@ -197,12 +199,21 @@ function CommandPaletteDialog(p: CommandPaletteProps) {
             aria-label="搜索命令或实体"
             className="palette-input min-w-0 flex-1 bg-transparent text-base text-ink placeholder:text-ink-3"
           />
+          {query && (
+            <Tooltip content="清空搜索">
+              <button type="button" aria-label="清空搜索" onClick={() => setQuery("")} className="flex size-7 items-center justify-center rounded-control text-ink-3 hover:bg-hover hover:text-ink max-sm:size-10">
+                <X size={13.5} />
+              </button>
+            </Tooltip>
+          )}
           <kbd className="rounded-badge bg-page px-1.5 py-0.5 font-mono text-micro text-ink-3 shadow-keycap">ESC</kbd>
         </div>
         <Command.List className="max-h-[340px] overflow-y-auto bg-surface p-1.5">
           <Command.Empty>
-            <SilanUiIcon name="memory" size={15} />
-            <span>未找到匹配内容</span>
+            <div className="flex flex-col items-center gap-1 py-4 text-center">
+              <EmptyStateIllustration kind="no-results" compact label="未找到匹配内容" />
+              <span className="text-ui text-ink-3">未找到匹配内容</span>
+            </div>
           </Command.Empty>
           {grouped.map(([groupName, items]) => (
             <Command.Group key={groupName} heading={groupName}>

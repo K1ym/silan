@@ -3,6 +3,7 @@ import { Archive, ArrowCounterClockwise, PencilSimple, Trash } from "@/ui/icons"
 import type { UpdateMemoryPayload } from "@/api/silanTypes";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
+import { SelectField } from "@/ui/SelectField";
 import type { ActionOutcome, WhiteBoxMemory } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
@@ -68,16 +69,7 @@ export const MemoryRowItem = memo(function MemoryRowItem({
           <div className="mt-2.5 flex flex-col gap-2">
             <div className="flex items-center gap-2">
               <Input uiSize="sm" tone="page" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} aria-label="编辑记忆标题" className="min-w-0 flex-1" />
-              <select
-                aria-label="选择记忆层级"
-                value={editLayer}
-                onChange={(e) => setEditLayer(e.target.value as "L0" | "L1" | "L2")}
-                className="h-8 rounded-control border border-line bg-page px-2 font-mono text-meta text-ink outline-none"
-              >
-                <option value="L0">L0</option>
-                <option value="L1">L1</option>
-                <option value="L2">L2</option>
-              </select>
+              <SelectField ariaLabel="选择记忆层级" tone="page" className="w-20 font-mono" value={editLayer} onValueChange={(v) => setEditLayer(v as "L0" | "L1" | "L2")} options={[{ value: "L0", label: "L0" }, { value: "L1", label: "L1" }, { value: "L2", label: "L2" }]} />
             </div>
             <textarea
               rows={3}

@@ -14,6 +14,7 @@ import { SilanLogo } from "@/ui/SilanLogo";
 import { AgentTotem } from "@/ui/AgentTotem";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
+import { SelectField } from "@/ui/SelectField";
 import { Switch } from "@/ui/Switch";
 import { cn } from "@/lib/cn";
 
@@ -388,17 +389,7 @@ export function BotStudioWorkspace({
                       <div className="mt-3 grid gap-3 border-t border-line-soft pt-3 sm:grid-cols-2">
                         <div>
                           <label className="mb-1.5 block text-meta text-ink-3" htmlFor={`harness-${bot.id}`}>默认执行核</label>
-                          <select
-                            id={`harness-${bot.id}`}
-                            disabled={busyBotId === bot.id}
-                            value={bot.defaultHarness ?? "model"}
-                            onChange={(e) => void handleUpdateHarness(bot, e.target.value)}
-                            className="h-7.5 w-full rounded-control border border-line bg-surface px-2 text-meta text-ink"
-                          >
-                            {WELL_KNOWN_BOT_HARNESSES.map((h) => (
-                              <option key={h} value={h}>{HARNESS_OPTION_LABELS[h] ?? formatHarnessLabel(h)}</option>
-                            ))}
-                          </select>
+                          <SelectField id={`harness-${bot.id}`} ariaLabel="默认执行核" size="sm" disabled={busyBotId === bot.id} className="w-full" value={bot.defaultHarness ?? "model"} onValueChange={(v) => void handleUpdateHarness(bot, v)} options={WELL_KNOWN_BOT_HARNESSES.map((h) => ({ value: h, label: HARNESS_OPTION_LABELS[h] ?? formatHarnessLabel(h) }))} />
                         </div>
                         <div>
                           <div className="mb-1.5 flex items-center justify-between text-meta text-ink-3">

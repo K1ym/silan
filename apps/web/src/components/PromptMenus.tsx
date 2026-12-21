@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Popover } from "@base-ui/react/popover";
 import { motion } from "motion/react";
 import { Check } from "@/ui/icons";
 import { AgentTotem } from "@/ui/AgentTotem";
@@ -80,6 +81,7 @@ export function TokenPopover({
   onHoverIdx,
   onPickMention,
   onPickSlash,
+  onClose,
 }: {
   id?: string;
   placement: "below" | "above";
@@ -90,8 +92,10 @@ export function TokenPopover({
   onHoverIdx: (idx: number) => void;
   onPickMention: (item: RealMentionItem) => void;
   onPickSlash: (insert: string) => void;
+  onClose?: () => void;
 }) {
   const reducedMotion = useSilanReducedMotion();
+  const anchorRef = useRef<HTMLSpanElement>(null);
   const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [box, setBox] = useState<{ top: number; height: number } | null>(null);
   const count = kind === "at" ? mentions.length : commands.length;
@@ -102,7 +106,7 @@ export function TokenPopover({
     el?.scrollIntoView({ block: "nearest" });
   }, [activeIdx, count, kind]);
 
-  return (
+  const listBody = (
     <motion.div
       id={id}
       role="listbox"
@@ -111,8 +115,8 @@ export function TokenPopover({
       initial={reducedMotion ? false : "hidden"}
       animate="visible"
       className={cn(
-        "mat-glass-chrome absolute inset-x-0 z-30 max-h-60 overflow-y-auto rounded-popover p-1",
-        placement === "below" ? "top-full mt-2 origin-top" : "bottom-full mb-2 origin-bottom",
+        "mat-glass-chrome max-h-60 w-[var(--anchor-width)] overflow-y-auto rounded-popover p-1",
+        placement === "below" ? "origin-top" : "origin-bottom",
       )}
     >
       <div className="relative">
@@ -136,7 +140,7 @@ export function TokenPopover({
               onMouseDown={(e) => e.preventDefault()}
               onMouseEnter={() => onHoverIdx(idx)}
               onClick={() => onPickMention(item)}
-              className="relative z-10 flex h-8 w-full items-center gap-2.5 rounded-row px-2.5 text-left"
+              className="relative z-10 flex h-8 w-full items-center gap-2.5 rounded-row px-2.5 text-left max-sm:min-h-10"
             >
               <span className="flex size-4.5 shrink-0 items-center justify-center text-ink-3">
                 {item.persona ? (
@@ -163,7 +167,7 @@ export function TokenPopover({
               onMouseDown={(e) => e.preventDefault()}
               onMouseEnter={() => onHoverIdx(idx)}
               onClick={() => onPickSlash(item.insert)}
-              className="relative z-10 flex h-8 w-full items-center gap-2.5 rounded-row px-2.5 text-left"
+              className="relative z-10 flex h-8 w-full items-center gap-2.5 rounded-row px-2.5 text-left max-sm:min-h-10"
             >
               <span className="font-mono text-ui text-ink">{item.cmd}</span>
               <span className="min-w-0 flex-1 truncate text-ui text-ink-3">{item.hint}</span>
@@ -175,6 +179,27 @@ export function TokenPopover({
         )}
       </div>
     </motion.div>
+  );
+
+  return (
+    <>
+      <span ref={anchorRef} aria-hidden className="pointer-events-none absolute inset-0" />
+      <Popover.Root open modal={false} onOpenChange={(next) => { if (!next) onClose?.(); }}>
+        <Popover.Portal>
+          <Popover.Positioner
+            anchor={anchorRef}
+            side={placement === "below" ? "bottom" : "top"}
+            align="start"
+            sideOffset={8}
+            className="z-40"
+          >
+            <Popover.Popup initialFocus={false} finalFocus={false} className="outline-none">
+              {listBody}
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+    </>
   );
 }
 
@@ -192,44 +217,62 @@ export function PersonaMenu({
   onClose: () => void;
 }) {
   const reducedMotion = useSilanReducedMotion();
+  const anchorRef = useRef<HTMLSpanElement>(null);
   const { refs, handleKeyDown } = useRovingMenu(personas.length, onClose);
 
   return (
-    <motion.div
-      role="menu"
-      aria-label="选择对话对象"
-      onKeyDown={handleKeyDown}
-      variants={popoverVariants}
-      initial={reducedMotion ? false : "hidden"}
-      animate="visible"
-      className={cn(
-        "mat-glass-chrome absolute left-0 z-30 w-64 rounded-popover p-1",
-        placement === "below" ? "top-full mt-2 origin-top-left" : "bottom-full mb-2 origin-bottom-left",
-      )}
-    >
-      {personas.map((p, idx) => (
-        <button
-          key={p.id}
-          ref={(el) => { refs.current[idx] = el; }}
-          role="menuitemradio"
-          aria-checked={p.id === currentId}
-          type="button"
-          onClick={() => onSelect(p)}
-          className="flex w-full items-center gap-2 rounded-row px-2.5 py-1.5 text-left transition-colors hover:bg-hover focus-visible:bg-hover"
-        >
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 text-ui font-medium text-ink">
-              <span className="truncate">{p.name}</span>
-              {p.handle && (
-                <span className="font-mono text-micro font-normal text-ink-3">{p.handle}</span>
-              )}
-            </div>
-            <div className="truncate text-meta text-ink-3">{p.roleLabel}</div>
-          </div>
-          {p.id === currentId && <Check size={14} weight="bold" className="shrink-0 text-accent-ink" />}
-        </button>
-      ))}
-    </motion.div>
+    <>
+      <span ref={anchorRef} aria-hidden className="pointer-events-none absolute inset-0" />
+      <Popover.Root open modal={false} onOpenChange={(next) => { if (!next) onClose(); }}>
+        <Popover.Portal>
+          <Popover.Positioner
+            anchor={anchorRef}
+            side={placement === "below" ? "bottom" : "top"}
+            align="start"
+            sideOffset={8}
+            className="z-40"
+          >
+            <Popover.Popup initialFocus={false} finalFocus={false} className="outline-none">
+              <motion.div
+                role="menu"
+                aria-label="选择对话对象"
+                onKeyDown={handleKeyDown}
+                variants={popoverVariants}
+                initial={reducedMotion ? false : "hidden"}
+                animate="visible"
+                className={cn(
+                  "mat-glass-chrome w-64 rounded-popover p-1",
+                  placement === "below" ? "origin-top-left" : "origin-bottom-left",
+                )}
+              >
+                {personas.map((p, idx) => (
+                  <button
+                    key={p.id}
+                    ref={(el) => { refs.current[idx] = el; }}
+                    role="menuitemradio"
+                    aria-checked={p.id === currentId}
+                    type="button"
+                    onClick={() => onSelect(p)}
+                    className="flex w-full items-center gap-2 rounded-row px-2.5 py-1.5 text-left transition-colors hover:bg-hover focus-visible:bg-hover max-sm:min-h-10"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-ui font-medium text-ink">
+                        <span className="truncate">{p.name}</span>
+                        {p.handle && (
+                          <span className="font-mono text-micro font-normal text-ink-3">{p.handle}</span>
+                        )}
+                      </div>
+                      <div className="truncate text-meta text-ink-3">{p.roleLabel}</div>
+                    </div>
+                    {p.id === currentId && <Check size={14} weight="bold" className="shrink-0 text-accent-ink" />}
+                  </button>
+                ))}
+              </motion.div>
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+    </>
   );
 }
 
@@ -247,47 +290,65 @@ export function SpaceMenu({
   onClose: () => void;
 }) {
   const reducedMotion = useSilanReducedMotion();
+  const anchorRef = useRef<HTMLSpanElement>(null);
   const { refs, handleKeyDown } = useRovingMenu(spaces.length + 1, onClose);
 
   return (
-    <motion.div
-      role="menu"
-      aria-label="切换归属空间"
-      onKeyDown={handleKeyDown}
-      variants={popoverVariants}
-      initial={reducedMotion ? false : "hidden"}
-      animate="visible"
-      className={cn(
-        "mat-glass-chrome absolute left-0 z-30 w-56 rounded-popover p-1",
-        placement === "below" ? "top-full mt-2 origin-top-left" : "bottom-full mb-2 origin-bottom-left",
-      )}
-    >
-      <button
-        ref={(el) => { refs.current[0] = el; }}
-        role="menuitemradio"
-        aria-checked={activeSpaceId === null}
-        type="button"
-        onClick={() => onSelect(null)}
-        className="flex h-8 w-full items-center justify-between rounded-row px-2.5 text-left text-ui text-ink transition-colors hover:bg-hover focus-visible:bg-hover"
-      >
-        <span>无归属 · 单次提问</span>
-        {activeSpaceId === null && <Check size={13.5} weight="bold" className="text-accent-ink" />}
-      </button>
-      {spaces.length > 0 && <div className="my-1 h-px bg-line" />}
-      {spaces.map((s, idx) => (
-        <button
-          key={s.id}
-          ref={(el) => { refs.current[idx + 1] = el; }}
-          role="menuitemradio"
-          aria-checked={activeSpaceId === s.id}
-          type="button"
-          onClick={() => onSelect(s.id)}
-          className="flex h-8 w-full items-center justify-between rounded-row px-2.5 text-left text-ui text-ink transition-colors hover:bg-hover focus-visible:bg-hover"
-        >
-          <span className="truncate">{s.name}</span>
-          {activeSpaceId === s.id && <Check size={13.5} weight="bold" className="text-accent-ink" />}
-        </button>
-      ))}
-    </motion.div>
+    <>
+      <span ref={anchorRef} aria-hidden className="pointer-events-none absolute inset-0" />
+      <Popover.Root open modal={false} onOpenChange={(next) => { if (!next) onClose(); }}>
+        <Popover.Portal>
+          <Popover.Positioner
+            anchor={anchorRef}
+            side={placement === "below" ? "bottom" : "top"}
+            align="start"
+            sideOffset={8}
+            className="z-40"
+          >
+            <Popover.Popup initialFocus={false} finalFocus={false} className="outline-none">
+              <motion.div
+                role="menu"
+                aria-label="切换归属空间"
+                onKeyDown={handleKeyDown}
+                variants={popoverVariants}
+                initial={reducedMotion ? false : "hidden"}
+                animate="visible"
+                className={cn(
+                  "mat-glass-chrome w-56 rounded-popover p-1",
+                  placement === "below" ? "origin-top-left" : "origin-bottom-left",
+                )}
+              >
+                <button
+                  ref={(el) => { refs.current[0] = el; }}
+                  role="menuitemradio"
+                  aria-checked={activeSpaceId === null}
+                  type="button"
+                  onClick={() => onSelect(null)}
+                  className="flex h-8 w-full items-center justify-between rounded-row px-2.5 text-left text-ui text-ink transition-colors hover:bg-hover focus-visible:bg-hover max-sm:min-h-10"
+                >
+                  <span>无归属 · 单次提问</span>
+                  {activeSpaceId === null && <Check size={13.5} weight="bold" className="text-accent-ink" />}
+                </button>
+                {spaces.length > 0 && <div className="my-1 h-px bg-line" />}
+                {spaces.map((s, idx) => (
+                  <button
+                    key={s.id}
+                    ref={(el) => { refs.current[idx + 1] = el; }}
+                    role="menuitemradio"
+                    aria-checked={activeSpaceId === s.id}
+                    type="button"
+                    onClick={() => onSelect(s.id)}
+                    className="flex h-8 w-full items-center justify-between rounded-row px-2.5 text-left text-ui text-ink transition-colors hover:bg-hover focus-visible:bg-hover max-sm:min-h-10"
+                  >
+                    <span className="truncate">{s.name}</span>
+                    {activeSpaceId === s.id && <Check size={13.5} weight="bold" className="text-accent-ink" />}
+                  </button>
+                ))}
+              </motion.div>
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+    </>
   );
 }

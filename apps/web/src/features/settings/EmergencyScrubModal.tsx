@@ -6,6 +6,7 @@ import type { SpaceItem } from "@/types/domain";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
 import { OverlayModal } from "@/ui/OverlayModal";
+import { SelectField } from "@/ui/SelectField";
 
 const STORE_LABELS: Record<string, string> = {
   daemon_chat_turns: "空间对话记录", daemon_bot_chat_turns: "协作者独立对话",
@@ -124,9 +125,7 @@ export function EmergencyScrubModal({
         {activeSpaces.length > 0 && (
           <div>
             <label htmlFor="scrub-space" className="mb-1 block text-micro text-ink-3">目标空间</label>
-            <select id="scrub-space" value={spaceId} onChange={(e) => setSpaceId(e.target.value)} className="h-8 w-full rounded-control border border-line bg-field px-2 text-ui text-ink outline-none focus:border-accent">
-              {activeSpaces.map((sp) => <option key={sp.id} value={sp.id}>{sp.name}</option>)}
-            </select>
+            <SelectField id="scrub-space" ariaLabel="目标空间" tone="field" className="w-full" value={spaceId} onValueChange={setSpaceId} options={activeSpaces.map((sp) => ({ value: sp.id, label: sp.name }))} />
           </div>
         )}
 

@@ -143,14 +143,18 @@ export async function executeStreamedTurn<
   const handleEvent = (ev: DaemonSseEvent) => {
     if (ev.type === "meta") {
       if (store && streamKey) {
+        const runId = ev.runId ?? (typeof ev.data.runId === "string" && ev.data.runId ? ev.data.runId : null);
         const cur = useStreamStore.getState().buffers[streamKey];
-        if (!cur || (!cur.text && !cur.thinking && cur.toolCalls.length === 0)) {
+        if (!cur || (!cur.text && !cur.thinking && cur.toolCalls.length === 0 && cur.liveSteps.length === 0 && !cur.runtimeNotice)) {
           store.startStream(streamKey, {
             turnId: typeof ev.data.turnId === "string" ? ev.data.turnId : null,
             spaceId: typeof ev.data.spaceId === "string" ? ev.data.spaceId : spaceId,
             conversationId:
               typeof ev.data.conversationId === "string" ? ev.data.conversationId : (conversationId ?? null),
+            runId,
           });
+        } else if (runId) {
+          store.setRunId(streamKey, runId);
         }
       }
     } else if (ev.type === "thinking_delta") {
@@ -163,6 +167,17 @@ export async function executeStreamedTurn<
       const normalized = normalizeAgentToolCall(ev.toolCall, "requested");
       upsertToolCall(accumulatedToolCalls, normalized);
       if (store && streamKey) store.pushToolCall(streamKey, toStoreToolCall(normalized));
+    } else if (ev.type === "tool_start") {
+      if (store && streamKey) store.startToolStep(streamKey, { callId: ev.callId, toolName: ev.toolName, stepIndex: ev.stepIndex });
+    } else if (ev.type === "tool_update") {
+      if (store && streamKey) store.appendToolStepUpdate(streamKey, ev.callId, ev.delta);
+    } else if (ev.type === "tool_end") {
+      if (store && streamKey) store.finishToolStep(streamKey, { callId: ev.callId, toolName: ev.toolName, status: ev.status, durationMs: ev.durationMs, outputSha256: ev.outputSha256 });
+    } else if (ev.type === "s2_status") {
+      if (store && streamKey) {
+        if (ev.runId) store.setRunId(streamKey, ev.runId);
+        store.setRuntimeNotice(streamKey, { kind: ev.kind, detail: ev.detail, attempt: ev.attempt, maxAttempts: ev.maxAttempts, atMs: Date.now() });
+      }
     } else if (ev.type === "done") {
       const raw = ev.data as Record<string, unknown>;
       const rawReply = typeof raw.replyText === "string" ? raw.replyText : "";

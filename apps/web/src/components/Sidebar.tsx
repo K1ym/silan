@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  ArrowsInSimple, ArrowsOutSimple, ChatText, Code, GearSix, MagnifyingGlass, Moon,
+  ArrowsInSimple, ArrowsOutSimple, CalendarDots, ChatText, Code, GearSix, MagnifyingGlass, Moon,
   NotePencil, SidebarSimple, Sun, Trash, X,
 } from "@/ui/icons";
 import { SidebarSpacesList } from "@/features/shared/SidebarSpacesList";
@@ -120,7 +120,13 @@ export const NavigationRail = memo(function NavigationRail(p: SidebarSharedProps
             onClick={p.onNewChat}
           />
           <RailBtn icon={<MagnifyingGlass size={17} />} label="全局搜索" onClick={p.onOpenCommand} />
-          <RailBtn icon={<SilanUiIcon name="commitment" size={18} active={p.activeView === "now"} />} label="此刻" active={p.activeView === "now"} dot={p.pendingCount > 0} onClick={() => p.onNavigateView("now")} />
+          <RailBtn
+            icon={<CalendarDots size={17} weight={p.activeView === "now" ? "duotone" : "regular"} className={p.activeView === "now" ? "text-accent" : undefined} />}
+            label="Today"
+            active={p.activeView === "now"}
+            dot={p.pendingCount > 0}
+            onClick={() => p.onNavigateView("now")}
+          />
           <RailBtn icon={<SilanUiIcon name="memory" size={18} active={p.activeView === "knowledge"} />} label="知识" active={p.activeView === "knowledge"} onClick={() => p.onNavigateView("knowledge")} />
           <RailBtn icon={<SilanUiIcon name="agent" size={18} active={p.activeView === "bots"} />} label="协作者" active={p.activeView === "bots"} onClick={() => p.onNavigateView("bots")} />
           <RailBtn icon={<SilanUiIcon name="playbook" size={18} active={p.activeView === "playbooks"} />} label="流程" active={p.activeView === "playbooks"} onClick={() => p.onNavigateView("playbooks")} />
@@ -340,8 +346,8 @@ export const ExpandedNavigation = memo(function ExpandedNavigation(p: SidebarSha
           onClick={p.onNewChat}
         />
         <ExpandedRow
-          icon={<SilanUiIcon name="commitment" size={16.5} active={p.activeView === "now"} />}
-          label="此刻"
+          icon={<CalendarDots size={16} weight={p.activeView === "now" ? "duotone" : "regular"} className={p.activeView === "now" ? "text-accent" : undefined} />}
+          label="Today"
           active={p.activeView === "now"}
           count={p.pendingCount > 0 ? String(p.pendingCount) : undefined}
           onClick={() => p.onNavigateView("now")}

@@ -10,7 +10,9 @@ import { ContextSurface } from "@/components/workbench/ContextSurface";
 import { DocumentSurface } from "@/components/workbench/DocumentSurface";
 import { ExecutionSurface, type ExecutionSubTab } from "@/components/workbench/ExecutionSurface";
 import type { FolderWorkbenchTab } from "@/features/space/SpaceHomeView";
+import { EmptyStateIllustration } from "@/ui/EmptyStateIllustration";
 import { IconButton } from "@/ui/IconButton";
+import { Tooltip } from "@/ui/Tooltip";
 import type {
   ActionOutcome, BotRecord, ConversationTurn, NoteBlock, Persona,
   SpaceCommitment, SpaceDeliberation, SpaceItem, SpaceNote, WhiteBoxMemory, WorkbenchTarget,
@@ -157,18 +159,15 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
         )}
         <div className="flex shrink-0 items-center gap-0.5">
           {p.onToggleWide && (
-            <IconButton
-              size="xs"
-              aria-label={p.isWide ? "恢复标准工作面宽度" : "加宽右侧工作面"}
-              title={p.isWide ? "恢复标准宽度" : "加宽工作面"}
-              onClick={p.onToggleWide}
-            >
-              {p.isWide ? <ArrowsInSimple size={14} /> : <ArrowsOutSimple size={14} />}
-            </IconButton>
+            <Tooltip content={p.isWide ? "恢复标准宽度" : "加宽工作面"}>
+              <IconButton size="xs" aria-label={p.isWide ? "恢复标准工作面宽度" : "加宽右侧工作面"} onClick={p.onToggleWide}>
+                {p.isWide ? <ArrowsInSimple size={14} /> : <ArrowsOutSimple size={14} />}
+              </IconButton>
+            </Tooltip>
           )}
-          <IconButton size="xs" aria-label="关闭右侧工作面" title="关闭 (Esc)" onClick={p.onClose}>
-            <X size={14.5} />
-          </IconButton>
+          <Tooltip content="关闭 (Esc)">
+            <IconButton size="xs" aria-label="关闭右侧工作面" onClick={p.onClose}><X size={14.5} /></IconButton>
+          </Tooltip>
         </div>
       </div>
 
@@ -190,7 +189,10 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
       {p.activeTab === "commitments" && (
         <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
           {p.commitments.length === 0 && p.deliberations.length === 0 ? (
-            <div className="py-8 text-center text-meta text-ink-3">当前空间暂无承诺或裁决记录</div>
+            <div className="flex flex-col items-center py-8 text-center text-meta text-ink-3">
+              <EmptyStateIllustration kind="no-results" compact label="当前空间暂无跟进事项或裁决记录" />
+              <span className="mt-1">当前空间暂无跟进事项或裁决记录</span>
+            </div>
           ) : (
             <div className="flex flex-col gap-5">
               {p.commitments.length > 0 && (
@@ -210,7 +212,7 @@ function FolderWorkbenchInner(p: FolderWorkbenchProps) {
                         <div className="min-w-0 flex-1">
                           <div className={cn("text-ui", c.done ? "text-ink-4 line-through" : "text-ink")}>{c.title}</div>
                           <div className="text-micro text-ink-3">
-                            {c.direction === "owed_by_me" ? "我承诺" : "待对方交付"}{c.counterparty ? ` · ${c.counterparty}` : ""}
+                            {c.direction === "owed_by_me" ? "我来跟进" : "对方跟进"}{c.counterparty ? ` · ${c.counterparty}` : ""}
                           </div>
                         </div>
                       </button>

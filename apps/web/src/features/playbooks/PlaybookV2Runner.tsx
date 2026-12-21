@@ -8,6 +8,7 @@ import type { SpaceNote } from "@/types/domain";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
+import { SelectField } from "@/ui/SelectField";
 import { Switch } from "@/ui/Switch";
 import { cn } from "@/lib/cn";
 import { PlaybookV2TrendSparkline } from "@/features/playbooks/PlaybookV2TrendSparkline";
@@ -201,7 +202,7 @@ export function PlaybookV2Runner({ spaceId, playbook, runs, spaceNotes, onRunUpd
                       </div>
                     );
                   })()}
-                  {slot.slotType === "note_ref" && <select id={fieldId} value={String(val ?? "")} onChange={(e) => setVal(slot.name, e.target.value)} className="h-8 w-full rounded-control border border-line bg-canvas px-2.5 text-meta text-ink outline-none focus:border-line-strong"><option value="">请选择一篇动态笔记</option>{spaceNotes.map((n) => <option key={n.id} value={n.id}>{n.title}</option>)}</select>}
+                  {slot.slotType === "note_ref" && <SelectField id={fieldId} ariaLabel={slot.description || slot.name} tone="canvas" className="w-full" value={String(val ?? "")} onValueChange={(v) => setVal(slot.name, v)} options={[{ value: "", label: "请选择一篇动态笔记" }, ...spaceNotes.map((n) => ({ value: n.id, label: n.title }))]} />}
                   {slot.slotType === "table_rules" && (() => {
                     const rows = (Array.isArray(val) ? val : []) as TableRuleRow[];
                     const patchRow = (idx: number, patch: Partial<TableRuleRow>) => setVal(slot.name, rows.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
@@ -211,7 +212,7 @@ export function PlaybookV2Runner({ spaceId, playbook, runs, spaceNotes, onRunUpd
                           <div key={row.id} className="space-y-1.5 rounded-control border border-line-soft bg-canvas p-2">
                             <div className="grid grid-cols-[1fr_auto_auto] gap-1.5">
                               <Input uiSize="xs" tone="surface" placeholder="规则名称" aria-label={`规则名称 ${idx + 1}`} value={row.label} onChange={(e) => patchRow(idx, { label: e.target.value })} />
-                              <select aria-label={`运算方式 ${idx + 1}`} value={row.operation} onChange={(e) => patchRow(idx, { operation: e.target.value as RecalcRuleOperation })} className="h-7 rounded-control border border-line bg-surface px-2 text-meta text-ink outline-none focus:border-line-strong">{RULE_OPS.map((op) => <option key={op.value} value={op.value}>{op.label}</option>)}</select>
+                              <SelectField ariaLabel={`运算方式 ${idx + 1}`} size="sm" value={row.operation} onValueChange={(v) => patchRow(idx, { operation: v as RecalcRuleOperation })} options={RULE_OPS} />
                               <Button size="xs" variant="quiet" aria-label="移除规则" onClick={() => setVal(slot.name, rows.filter((_, i) => i !== idx))}><Trash size={12} /></Button>
                             </div>
                             <div className="grid gap-1.5 sm:grid-cols-3">
@@ -235,7 +236,7 @@ export function PlaybookV2Runner({ spaceId, playbook, runs, spaceNotes, onRunUpd
                       </div>
                     );
                   })()}
-                  {slot.slotType === "enum" && <select id={fieldId} value={String(val ?? "")} onChange={(e) => setVal(slot.name, e.target.value)} className="h-8 w-full rounded-control border border-line bg-canvas px-2.5 text-meta text-ink outline-none focus:border-line-strong">{(slot.enumValues ?? []).map((opt) => <option key={opt} value={opt}>{opt}</option>)}</select>}
+                  {slot.slotType === "enum" && <SelectField id={fieldId} ariaLabel={slot.description || slot.name} tone="canvas" className="w-full" value={String(val ?? "")} onValueChange={(v) => setVal(slot.name, v)} options={(slot.enumValues ?? []).map((opt) => ({ value: opt, label: opt }))} />}
                   {slot.slotType === "number" && <Input id={fieldId} uiSize="sm" tone="canvas" type="number" step="any" value={typeof val === "number" ? String(val) : ""} onChange={(e) => setVal(slot.name, e.target.value === "" ? undefined : Number(e.target.value))} />}
                   {slot.slotType === "boolean" && <div className="flex items-center justify-between gap-3 rounded-control border border-line-soft bg-canvas px-3 py-2"><span className="text-meta text-ink-2">{slot.description || slot.name}</span><Switch checked={Boolean(val)} onChange={(next) => setVal(slot.name, next)} label={slot.description || slot.name} /></div>}
                   {(slot.slotType === "string" || slot.slotType === "folder_glob") && <Input id={fieldId} uiSize="sm" tone="canvas" placeholder={slot.slotType === "folder_glob" ? "例如 docs/**/*.md" : "输入内容"} value={String(val ?? "")} onChange={(e) => setVal(slot.name, e.target.value)} />}

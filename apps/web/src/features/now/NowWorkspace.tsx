@@ -273,7 +273,7 @@ export function NowWorkspace({
               <section className="grid gap-6 sm:grid-cols-2">
                 <div>
                   <div className="mb-2.5 text-meta font-medium text-ink-3">
-                    我承诺推进 ({mineCommits.length})
+                    我来跟进 ({mineCommits.length})
                   </div>
                   <div className="mat-card divide-y divide-line-soft rounded-drawer px-3.5">
                     {mineCommits.length === 0 ? (
@@ -299,7 +299,7 @@ export function NowWorkspace({
 
                 <div>
                   <div className="mb-2.5 text-meta font-medium text-ink-3">
-                    对方承诺待跟进 ({owedCommits.length})
+                    对方跟进 ({owedCommits.length})
                   </div>
                   <div className="mat-card divide-y divide-line-soft rounded-drawer px-3.5">
                     {owedCommits.length === 0 ? (

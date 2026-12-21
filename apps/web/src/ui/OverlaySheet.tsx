@@ -45,7 +45,7 @@ export function OverlaySheet({
             ref={containerRef}
             aria-label={label}
             className={cn(
-              "relative z-10 h-full outline-none",
+              "relative z-10 h-full max-w-[calc(100vw-16px)] outline-none",
               side === "right" ? "anim-slide-right" : "anim-slide-left",
               className,
             )}

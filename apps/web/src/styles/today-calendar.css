@@ -1,0 +1,207 @@
+/* Silan v0.5.5-W1 Today V1 Day/Week/Month Calendar & Paper Layout Styles (owned by W1-C) */
+
+.today-rdp {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.today-rdp-months,
+.today-rdp-month {
+  width: 100%;
+}
+
+.today-rdp-grid {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.today-rdp-weekdays {
+  border-bottom: var(--border-hairline) solid transparent;
+}
+
+.today-rdp-weekday {
+  padding: 0 0 6px;
+  text-align: center;
+  font-size: var(--text-micro);
+  font-weight: var(--weight-body);
+  color: var(--ink-4);
+}
+
+.today-rdp-day {
+  padding: 1px 0;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.today-day-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  min-height: 36px;
+  border-radius: var(--radius-row);
+  color: var(--ink-2);
+  background: transparent;
+  transition:
+    background-color var(--dur-fast) var(--ease-out-strong),
+    color var(--dur-fast) var(--ease-out-strong);
+}
+
+.today-day-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.today-day-btn[data-outside="true"] {
+  color: var(--ink-4);
+  opacity: 0.42;
+}
+
+.today-day-num {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  font-family: var(--font-display);
+  font-size: var(--text-ui);
+  line-height: 1;
+  transition:
+    background-color var(--dur-fast) var(--ease-out-strong),
+    color var(--dur-fast) var(--ease-out-strong);
+}
+
+.today-day-btn:hover .today-day-num {
+  background: var(--hover-2);
+  color: var(--ink);
+}
+
+.today-day-btn[data-today="true"]:not([data-selected="true"]) .today-day-num {
+  color: var(--accent-ink);
+  background: var(--accent-tint);
+  font-weight: var(--weight-ui);
+}
+
+.today-day-btn[data-selected="true"] .today-day-num {
+  background: var(--accent);
+  color: var(--page);
+  font-weight: var(--weight-ui);
+  box-shadow: 0 2px 8px -2px color-mix(in oklab, var(--accent) 48%, transparent);
+}
+
+.today-week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.today-week-grid .today-day-btn {
+  min-height: 54px;
+  padding: 4px 2px;
+}
+
+.today-week-grid .today-day-num {
+  width: 28px;
+  height: 28px;
+  font-size: var(--text-base);
+}
+
+.today-dot-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 4px;
+}
+
+.today-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+}
+
+.today-dot--followup {
+  background: var(--accent);
+}
+
+.today-dot--schedule {
+  background: var(--green);
+}
+
+.today-dot--note {
+  background: var(--ink-4);
+}
+
+/* Routine-inspired quiet schedule row with hairline left accent bar */
+.today-schedule-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  margin-inline: -6px;
+  border-radius: var(--radius-row);
+  transition: background-color var(--dur-fast) var(--ease-out-strong);
+}
+
+.today-schedule-row::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 9px;
+  bottom: 9px;
+  width: 2.5px;
+  border-radius: 999px;
+  background: var(--accent);
+  opacity: 0.72;
+}
+
+.today-schedule-row:hover {
+  background: var(--hover);
+}
+
+.today-schedule-log-btn {
+  opacity: 0;
+  transition:
+    opacity var(--dur-fast) var(--ease-out-strong),
+    background-color var(--dur-fast) var(--ease-out-strong),
+    color var(--dur-fast) var(--ease-out-strong);
+}
+
+.today-schedule-row:hover .today-schedule-log-btn,
+.today-schedule-row:focus-within .today-schedule-log-btn {
+  opacity: 1;
+}
+
+/* Calm borderless editorial writing textarea */
+.today-note-textarea {
+  caret-color: var(--accent);
+  transition: box-shadow var(--dur-fast) var(--ease-out-strong);
+}
+
+.today-note-textarea:focus {
+  box-shadow: -2px 0 var(--page), -4px 0 var(--line-accent);
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .today-day-btn {
+    min-height: 40px;
+  }
+
+  .today-schedule-log-btn {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .today-day-btn,
+  .today-day-num,
+  .today-schedule-row,
+  .today-schedule-log-btn,
+  .today-note-textarea {
+    transition: none;
+  }
+}

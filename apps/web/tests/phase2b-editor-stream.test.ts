@@ -47,7 +47,7 @@ const {
   generateBlockId,
   noteBlocksToTiptapDoc,
   SilanBlockMetaExtension,
-  SilanTableBlockNode,
+  NoteTableKit,
   tiptapDocToNoteBlocks,
 } = await import("../src/features/notes/noteBlockAdapter.ts");
 const {
@@ -105,7 +105,7 @@ test("Phase2B-Adapter: lossless 7-kind NoteBlock <-> Tiptap JSON round-trip, hea
   assert.equal(doc.content?.length, input.length);
   assert.equal(doc.content?.[3]?.type, "taskList");
   assert.equal(doc.content?.[4]?.attrs?.language, "typescript");
-  assert.equal(doc.content?.[6]?.type, "silanTableBlock");
+  assert.equal(doc.content?.[6]?.type, "table");
   assert.equal(doc.content?.[7]?.type, "horizontalRule");
 
   const roundTripped = tiptapDocToNoteBlocks(doc);
@@ -456,7 +456,7 @@ test("FE2B-B4: keepOnSplit:false on all block meta attrs & appendTransaction per
     assert.equal(globalAttrs[0].attributes[key].keepOnSplit, false, `${key} must set keepOnSplit: false`);
   }
 
-  const schema = getSchema([StarterKit, SilanBlockMetaExtension, SilanTableBlockNode]);
+  const schema = getSchema([StarterKit, SilanBlockMetaExtension, NoteTableKit]);
   const plugins = SilanBlockMetaExtension.config.addProseMirrorPlugins?.call({
     name: "silanBlockMeta", options: {}, storage: {}, editor: {} as never, type: null, parent: null,
   }) ?? [];

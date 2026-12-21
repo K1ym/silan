@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Menu } from "@base-ui/react/menu";
 import { CaretDown, Check, Copy } from "@/ui/icons";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
 import { Input } from "@/ui/Input";
@@ -39,7 +40,6 @@ export function TurnActions({
   const [flipText, setFlipText] = useState("");
   const [memDone, setMemDone] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -48,22 +48,6 @@ export function TurnActions({
   }, [menuOpen, onMenuOpenChange]);
 
   useEffect(() => () => { if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current); }, []);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [menuOpen]);
 
   if (!hasAnswerText && turn.citations.length === 0) return null;
 
@@ -143,14 +127,8 @@ export function TurnActions({
               <span>{copied ? "已复制" : "复制"}</span>
             </button>
 
-            <div ref={menuRef} className="relative">
-              <button
-                type="button"
-                aria-haspopup="menu"
-                aria-expanded={menuOpen}
-                onClick={() => setMenuOpen((v) => !v)}
-                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-control px-2 text-ink-3 transition-colors hover:bg-hover hover:text-ink"
-              >
+            <Menu.Root open={menuOpen} onOpenChange={setMenuOpen}>
+              <Menu.Trigger className="inline-flex h-7 shrink-0 items-center gap-1 rounded-control px-2 text-ink-3 transition-colors hover:bg-hover hover:text-ink">
                 {anyDistilled ? (
                   <Check size={12} weight="bold" className="text-green" />
                 ) : (
@@ -158,49 +136,44 @@ export function TurnActions({
                 )}
                 <span>沉淀</span>
                 <CaretDown size={11} className="text-ink-4" />
-              </button>
+              </Menu.Trigger>
 
-              {menuOpen && (
-                <div
-                  role="menu"
-                  aria-label="沉淀本轮回复"
-                  className="mat-glass-chrome anim-pop-in absolute top-full right-0 z-20 mt-1 flex w-40 flex-col rounded-popover p-1"
-                >
-                  {turn.turnSpaceId && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={savingNote}
-                      onClick={() => void triggerSaveNote()}
-                      className="flex h-8 items-center gap-2 rounded-row px-2 text-left text-ui text-ink-2 transition-colors hover:bg-hover hover:text-ink disabled:opacity-50"
-                    >
-                      {saved ? <Check size={12.5} weight="bold" className="text-green" /> : <SilanUiIcon name="dynamic-note" size={13} />}
-                      <span>{saved ? "已沉淀为动态笔记" : "沉淀为动态笔记"}</span>
-                    </button>
-                  )}
-                  {turn.turnSpaceId && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={openRuling}
-                      className="flex h-8 items-center gap-2 rounded-row px-2 text-left text-ui text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-                    >
-                      {rulingDone ? <Check size={12.5} weight="bold" className="text-green" /> : <SilanUiIcon name="deliberate" size={13} />}
-                      <span>{rulingDone ? "已记录裁决" : "记录裁决"}</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => void triggerMemory()}
-                    className="flex h-8 items-center gap-2 rounded-row px-2 text-left text-ui text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+              <Menu.Portal>
+                <Menu.Positioner side="bottom" align="end" sideOffset={4} className="z-30">
+                  <Menu.Popup
+                    aria-label="沉淀本轮回复"
+                    className="mat-glass-chrome anim-pop-in flex w-40 flex-col rounded-popover p-1 outline-none"
                   >
-                    {memDone ? <Check size={12.5} weight="bold" className="text-green" /> : <SilanUiIcon name="memory" size={13} />}
-                    <span>{memDone ? "已记入记忆" : "记入记忆"}</span>
-                  </button>
-                </div>
-              )}
-            </div>
+                    {turn.turnSpaceId && (
+                      <Menu.Item
+                        disabled={savingNote}
+                        onClick={() => void triggerSaveNote()}
+                        className="flex h-8 cursor-pointer items-center gap-2 rounded-row px-2 text-left text-ui text-ink-2 transition-colors outline-none data-[highlighted]:bg-hover data-[highlighted]:text-ink data-[disabled]:opacity-50"
+                      >
+                        {saved ? <Check size={12.5} weight="bold" className="text-green" /> : <SilanUiIcon name="dynamic-note" size={13} />}
+                        <span>{saved ? "已沉淀为动态笔记" : "沉淀为动态笔记"}</span>
+                      </Menu.Item>
+                    )}
+                    {turn.turnSpaceId && (
+                      <Menu.Item
+                        onClick={openRuling}
+                        className="flex h-8 cursor-pointer items-center gap-2 rounded-row px-2 text-left text-ui text-ink-2 transition-colors outline-none data-[highlighted]:bg-hover data-[highlighted]:text-ink"
+                      >
+                        {rulingDone ? <Check size={12.5} weight="bold" className="text-green" /> : <SilanUiIcon name="deliberate" size={13} />}
+                        <span>{rulingDone ? "已记录裁决" : "记录裁决"}</span>
+                      </Menu.Item>
+                    )}
+                    <Menu.Item
+                      onClick={() => void triggerMemory()}
+                      className="flex h-8 cursor-pointer items-center gap-2 rounded-row px-2 text-left text-ui text-ink-2 transition-colors outline-none data-[highlighted]:bg-hover data-[highlighted]:text-ink"
+                    >
+                      {memDone ? <Check size={12.5} weight="bold" className="text-green" /> : <SilanUiIcon name="memory" size={13} />}
+                      <span>{memDone ? "已记入记忆" : "记入记忆"}</span>
+                    </Menu.Item>
+                  </Menu.Popup>
+                </Menu.Positioner>
+              </Menu.Portal>
+            </Menu.Root>
           </div>
         )}
       </div>

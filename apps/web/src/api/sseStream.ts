@@ -8,10 +8,14 @@
 import { createParser } from "eventsource-parser";
 
 export type DaemonSseEvent =
-  | { type: "meta"; data: Record<string, unknown> }
+  | { type: "meta"; runId?: string; data: Record<string, unknown> }
   | { type: "thinking_delta"; delta: string }
   | { type: "text_delta"; delta: string }
   | { type: "tool_call"; toolCall: Record<string, unknown> }
+  | { type: "tool_start"; callId: string; toolName: string; stepIndex?: number; data: Record<string, unknown> }
+  | { type: "tool_update"; callId: string; toolName?: string; stream?: string; delta: string; data: Record<string, unknown> }
+  | { type: "tool_end"; callId: string; toolName?: string; status: "done" | "error"; durationMs?: number; outputSha256?: string; data: Record<string, unknown> }
+  | { type: "s2_status"; kind: string; detail: string; attempt?: number; maxAttempts?: number; runId?: string; data: Record<string, unknown> }
   | { type: "executor"; data: Record<string, unknown> }
   | { type: "round"; data: Record<string, unknown> }
   | { type: "done"; data: Record<string, unknown> }
@@ -21,6 +25,19 @@ export type CollaborationSseEvent = Extract<
   DaemonSseEvent,
   { type: "meta" | "executor" | "round" | "done" | "error" }
 >;
+
+function readNonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function readFiniteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function normalizeToolEndStatus(raw: unknown): "done" | "error" {
+  if (raw === "error" || raw === "failed" || raw === "blocked") return "error";
+  return "done";
+}
 
 function dispatchParsedSse(
   eventName: string | undefined,
@@ -44,8 +61,67 @@ function dispatchParsedSse(
       parsed.toolCall && typeof parsed.toolCall === "object" ? parsed.toolCall : parsed
     ) as Record<string, unknown>;
     onEvent({ type: "tool_call", toolCall: tc });
+  } else if (kind === "tool_start") {
+    const callId = readNonEmptyString(parsed.callId);
+    const toolName = readNonEmptyString(parsed.toolName);
+    if (callId && toolName) {
+      const stepIndex = readFiniteNumber(parsed.stepIndex);
+      onEvent({
+        type: "tool_start",
+        callId,
+        toolName,
+        ...(stepIndex !== undefined ? { stepIndex } : {}),
+        data: parsed,
+      });
+    }
+  } else if (kind === "tool_update") {
+    const callId = readNonEmptyString(parsed.callId);
+    if (callId && typeof parsed.delta === "string") {
+      const toolName = readNonEmptyString(parsed.toolName);
+      const stream = readNonEmptyString(parsed.stream);
+      onEvent({
+        type: "tool_update",
+        callId,
+        ...(toolName ? { toolName } : {}),
+        ...(stream ? { stream } : {}),
+        delta: parsed.delta,
+        data: parsed,
+      });
+    }
+  } else if (kind === "tool_end") {
+    const callId = readNonEmptyString(parsed.callId);
+    if (callId) {
+      const toolName = readNonEmptyString(parsed.toolName);
+      const durationMs = readFiniteNumber(parsed.durationMs);
+      const outputSha256 = readNonEmptyString(parsed.outputSha256);
+      onEvent({
+        type: "tool_end",
+        callId,
+        ...(toolName ? { toolName } : {}),
+        status: normalizeToolEndStatus(parsed.status),
+        ...(durationMs !== undefined ? { durationMs } : {}),
+        ...(outputSha256 ? { outputSha256 } : {}),
+        data: parsed,
+      });
+    }
+  } else if (kind === "s2_status") {
+    const statusKind = readNonEmptyString(parsed.kind) ?? "status";
+    const detail = typeof parsed.detail === "string" ? parsed.detail : "";
+    const attempt = readFiniteNumber(parsed.attempt);
+    const maxAttempts = readFiniteNumber(parsed.maxAttempts);
+    const runId = readNonEmptyString(parsed.runId);
+    onEvent({
+      type: "s2_status",
+      kind: statusKind,
+      detail,
+      ...(attempt !== undefined ? { attempt } : {}),
+      ...(maxAttempts !== undefined ? { maxAttempts } : {}),
+      ...(runId ? { runId } : {}),
+      data: parsed,
+    });
   } else if (kind === "meta") {
-    onEvent({ type: "meta", data: parsed });
+    const runId = readNonEmptyString(parsed.runId);
+    onEvent({ type: "meta", ...(runId ? { runId } : {}), data: parsed });
   } else if (kind === "executor") {
     onEvent({ type: "executor", data: parsed });
   } else if (kind === "round") {

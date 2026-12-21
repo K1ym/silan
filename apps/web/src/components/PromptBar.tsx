@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ArrowUp, CaretDown, Plus, Stop } from "@/ui/icons";
+import { ArrowUp, CaretDown, PaperPlaneTilt, Plus, Stop } from "@/ui/icons";
 import { AttachedChipRow } from "@/components/AttachedChipRow";
 import { ComposerChin } from "@/components/ComposerChin";
 import { buildMaskedSecretPreview, formatRedactedPasteInsertion, PasteSecretCard, type PendingSecretMeta } from "@/components/PasteSecretCard";
@@ -7,11 +7,14 @@ import { PersonaMenu, PROMPT_TEMPLATES, TokenPopover, type RealMentionItem } fro
 import { ThinkingEffortPopover } from "@/components/ThinkingEffortPopover";
 import { botRecordToPersona } from "@/hooks/storeDefaults";
 import { usePromptComposer, type InterceptedSecretPaste } from "@/hooks/usePromptComposer";
+import { scrubSteerMessageFixpoint } from "@/api/s2SteerApi";
 import { parseTokenAtCaret } from "@/lib/promptHelpers";
 import type { ResolvedThinkingCapability } from "@/lib/thinkingCatalog";
 import type { ThinkingEffort } from "@/lib/v04Contracts";
+import type { PromptSteeringProps } from "@/lib/v055Contracts";
 import { draftScopeKey } from "@/stores/useDraftStore";
 import { MAIN_BRAIN_PERSONA, type AttachedChip, type BotRecord, type Persona, type SpaceItem, type SpaceNote, type VaultKeyRecord } from "@/types/domain";
+import { Tooltip } from "@/ui/Tooltip";
 import { cn } from "@/lib/cn";
 
 export type { AttachedChip };
@@ -20,10 +23,11 @@ type OverlayKind = "at" | "slash" | "persona" | "space" | "thinking" | null;
 
 export function PromptBar({
   mode, persona, spaces, activeSpaceId, activeSpaceNotes, bots, busy = false,
+  activeRunId = null, steeringBusy = false, onSteerRun,
   focusTrigger, dismissOverlaySignal, draftRestore = null, onClearDraftRestore,
   thinkingCapability = null, thinkingEffort, onChangeThinkingEffort, onStopGeneration, vaultKeys, onRefreshVault,
   onSelectPersona, onSelectSpace, onOpenDocuments, onOverlayChange, onNotify, onSubmit,
-}: {
+}: PromptSteeringProps & {
   mode: "hero" | "docked";
   persona: Persona;
   spaces: SpaceItem[];
@@ -139,14 +143,12 @@ export function PromptBar({
 
   useEffect(() => {
     if (!hasOverlay) return;
-    const onPointerDown = (e: PointerEvent) => { if (rootRef.current && !rootRef.current.contains(e.target as Node)) dismissOverlay(); };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); dismissOverlay("textarea"); }
     };
-    document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown, true);
-    return () => { document.removeEventListener("pointerdown", onPointerDown); document.removeEventListener("keydown", onKeyDown, true); };
+    return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [hasOverlay, dismissOverlay]);
 
   const spliceToken = (replacement: string) => {
@@ -173,6 +175,33 @@ export function PromptBar({
     spliceToken("");
   };
 
+  const canSteer = Boolean(busy && activeRunId && onSteerRun);
+  const canSubmitSteer = canSteer && !steeringBusy && composer.draft.trim().length > 0;
+  const submitSteer = useCallback(async () => {
+    if (!onSteerRun || !activeRunId || steeringBusy) return;
+    const raw = composer.draft.trim();
+    if (!raw) return;
+    const { cleaned, redactedCount } = scrubSteerMessageFixpoint(raw);
+    if (redactedCount > 0) composer.markSecretRedacted(redactedCount);
+    if (!cleaned.trim()) {
+      onNotify?.("检测到疑似明文凭据，已拦截插话发送");
+      return;
+    }
+    try {
+      const res = await onSteerRun(cleaned);
+      if (res?.queued) {
+        composer.setDraft("");
+        composer.setCaret(0);
+        handleSubmitted();
+        onNotify?.(res.detail || "已将插话加入当前执行队列");
+      } else if (res?.detail) {
+        onNotify?.(res.detail);
+      }
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : "运行中插话发送失败");
+    }
+  }, [activeRunId, composer, handleSubmitted, onNotify, onSteerRun, steeringBusy]);
+
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (tokenKind) {
@@ -186,7 +215,7 @@ export function PromptBar({
       }
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); dismissOverlay("textarea"); return; }
     }
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void composer.submitNow(); }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (canSteer) void submitSteer(); else void composer.submitNow(); }
   };
 
   const applyInterceptReplacement = (meta: PendingSecretMeta, replacement: string) => {
@@ -231,54 +260,27 @@ export function PromptBar({
             aria-controls={tokenKind ? "silan-token-listbox" : undefined}
             aria-activedescendant={tokenKind && tokenCount > 0 ? `silan-token-listbox-opt-${activeIdx}` : undefined}
             aria-autocomplete="list"
-            placeholder={
-              persona.isRole
-                ? `直接向 ${persona.name} 提问…`
-                : activeSpace
-                  ? `在「${activeSpace.name}」里发问，输入 @ 召唤协作者，/ 调用指令…`
-                  : "直接提问，或输入 @ 选择专属协作者…"
-            }
+            placeholder={persona.isRole ? `直接向 ${persona.name} 提问…` : activeSpace ? `在「${activeSpace.name}」里发问，输入 @ 召唤协作者，/ 调用指令…` : "直接提问，或输入 @ 选择专属协作者…"}
             aria-label="输入给 Silan 的消息"
-            className={cn(
-              "composer-textarea w-full resize-none bg-transparent text-read leading-6 text-ink placeholder:text-ink-3 max-sm:text-subhead",
-              compact ? "min-h-[26px]" : "min-h-[54px]",
-            )}
+            className={cn("composer-textarea w-full resize-none bg-transparent text-read leading-6 text-ink placeholder:text-ink-3 max-sm:text-subhead", compact ? "min-h-[26px]" : "min-h-[54px]")}
           />
 
           <div className="mt-1.5 flex items-center justify-between gap-2">
             <div className="-ml-1.5 flex items-center gap-0.5">
-              <button
-                type="button"
-                aria-label="引用协作者或动态笔记"
-                aria-expanded={overlay === "at"}
-                onClick={() => setOverlay((cur) => (cur === "at" ? null : "at"))}
-                className="flex size-7.5 items-center justify-center rounded-full text-ink-3 transition-colors hover:bg-hover hover:text-ink max-sm:size-9"
-              >
-                <Plus size={16} />
-              </button>
+              <Tooltip content="引用协作者或动态笔记 (@)">
+                <button type="button" aria-label="引用协作者或动态笔记" aria-expanded={overlay === "at"} onClick={() => setOverlay((cur) => (cur === "at" ? null : "at"))} className="flex size-7.5 items-center justify-center rounded-full text-ink-3 transition-colors hover:bg-hover hover:text-ink max-sm:min-h-10 max-sm:min-w-10">
+                  <Plus size={16} />
+                </button>
+              </Tooltip>
 
               <div className="relative">
-                <button
-                  ref={personaBtnRef}
-                  type="button"
-                  aria-haspopup="menu"
-                  aria-expanded={overlay === "persona"}
-                  onClick={() => setOverlay((cur) => (cur === "persona" ? null : "persona"))}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-ui font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink max-sm:h-9"
-                >
+                <button ref={personaBtnRef} type="button" aria-haspopup="menu" aria-expanded={overlay === "persona"} onClick={() => setOverlay((cur) => (cur === "persona" ? null : "persona"))} className="inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-ui font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink max-sm:min-h-10">
                   {persona.blindReview && <span className="size-1.5 rounded-full bg-amber" />}
                   <span>{persona.name}</span>
                   <CaretDown size={11.5} className="text-ink-3" />
                 </button>
-
                 {overlay === "persona" && (
-                  <PersonaMenu
-                    placement={placement}
-                    personas={activePersonas}
-                    currentId={persona.id}
-                    onSelect={(p) => { onSelectPersona(p); dismissOverlay("persona"); }}
-                    onClose={() => dismissOverlay("persona")}
-                  />
+                  <PersonaMenu placement={placement} personas={activePersonas} currentId={persona.id} onSelect={(p) => { onSelectPersona(p); dismissOverlay("persona"); }} onClose={() => dismissOverlay("persona")} />
                 )}
               </div>
 
@@ -289,23 +291,29 @@ export function PromptBar({
               />
             </div>
 
-            {busy && onStopGeneration ? (
-              <button
-                type="button" aria-label="停止生成" title="停止生成" onClick={onStopGeneration}
-                className="flex size-8 items-center justify-center rounded-full bg-ink text-surface shadow-send transition-[background-color,color,transform] duration-fast active:scale-[0.94] max-sm:size-9"
-              >
-                <Stop size={13.5} weight="fill" />
-              </button>
-            ) : (
-              <button
-                type="button" aria-label="发送" disabled={!composer.canSend} onClick={() => void composer.submitNow()}
-                className={cn(
-                  "flex size-8 items-center justify-center rounded-full transition-[background-color,color,transform] duration-fast enabled:active:scale-[0.94] max-sm:size-9",
-                  composer.canSend ? "bg-ink text-surface shadow-send" : "bg-inset text-ink-3",
+            {busy && (onStopGeneration || canSteer) ? (
+              <div className="flex items-center gap-1.5">
+                {canSteer && (
+                  <Tooltip content="在当前运行中插入纠偏指令">
+                    <button type="button" aria-label="运行中插话" disabled={!canSubmitSteer} onClick={() => void submitSteer()} className={cn("inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-meta font-medium transition-colors max-sm:min-h-10", canSubmitSteer ? "border-line-accent bg-accent-tint text-accent-ink hover:bg-hover" : "border-line bg-inset text-ink-4")}>
+                      <PaperPlaneTilt size={12.5} /><span>{steeringBusy ? "发送中…" : "插话"}</span>
+                    </button>
+                  </Tooltip>
                 )}
-              >
-                <ArrowUp size={15} weight="bold" />
-              </button>
+                {onStopGeneration && (
+                  <Tooltip content="停止生成">
+                    <button type="button" aria-label="停止生成" onClick={onStopGeneration} className="flex size-8 items-center justify-center rounded-full bg-ink text-surface shadow-send transition-[background-color,color,transform] duration-fast active:scale-[0.94] max-sm:min-h-10 max-sm:min-w-10">
+                      <Stop size={13.5} weight="fill" />
+                    </button>
+                  </Tooltip>
+                )}
+              </div>
+            ) : (
+              <Tooltip content="发送 (Enter)">
+                <button type="button" aria-label="发送" disabled={!composer.canSend} onClick={() => void composer.submitNow()} className={cn("flex size-8 items-center justify-center rounded-full transition-[background-color,color,transform] duration-fast enabled:active:scale-[0.94] max-sm:min-h-10 max-sm:min-w-10", composer.canSend ? "bg-ink text-surface shadow-send" : "bg-inset text-ink-3")}>
+                  <ArrowUp size={15} weight="bold" />
+                </button>
+              </Tooltip>
             )}
           </div>
 
@@ -313,6 +321,7 @@ export function PromptBar({
             <TokenPopover
               placement={placement} kind={tokenKind} mentions={mentionRows} commands={slashRows}
               activeIdx={activeIdx} onHoverIdx={setActiveIdx} onPickMention={handlePickMention} onPickSlash={spliceToken}
+              onClose={() => dismissOverlay("textarea")}
             />
           )}
       </div>

@@ -5,6 +5,7 @@ import { AuthGateScreen } from "@/components/AuthGateScreen";
 import { ExpandedNavigation, NavigationRail, type SidebarSharedProps } from "@/components/Sidebar";
 import { WorkspaceStage } from "@/components/WorkspaceStage";
 import { FolderWorkbench } from "@/features/space/FolderWorkbench";
+import type { SettingsTabId } from "@/features/settings/SettingsModal";
 import type { SharedSpaceForgetReceiptPayload } from "@/features/shared/SharedSpaceForgetModal";
 import type { FolderWorkbenchTab } from "@/features/space/SpaceHomeView";
 import { WorkbenchSplitShell } from "@/features/space/SpaceWorkspace";
@@ -30,9 +31,18 @@ export function App() {
   const workbenchBtnRef = useRef<HTMLButtonElement>(null);
   const [highlightedRulingId, setHighlightedRulingId] = useState<string | null>(null);
   const [forgetReceipt, setForgetReceipt] = useState<SharedSpaceForgetReceiptPayload | null>(null);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>("general");
 
   const extraModalOpen = s.allSpacesOpen || s.settingsModalOpen || Boolean(forgetReceipt);
   const topModalOpen = extraModalOpen || s.commandOpen;
+
+  const onNewChat = useCallback(() => s.startFreshSession({ preserveSpace: true }), [s.startFreshSession]);
+  const onOpenShortcuts = useCallback(() => {
+    s.setCommandOpen(false);
+    s.setNavSheetOpen(false);
+    setSettingsInitialTab("shortcuts");
+    s.setSettingsModalOpen(true);
+  }, [s.setCommandOpen, s.setNavSheetOpen, s.setSettingsModalOpen]);
 
   const {
     tier,
@@ -54,6 +64,9 @@ export function App() {
     settingsModalOpen: s.settingsModalOpen,
     setSettingsModalOpen: s.setSettingsModalOpen,
     setFocusTrigger: s.setFocusTrigger,
+    onNavigateView: s.navigateView,
+    onNewChat,
+    onOpenShortcuts,
     mobileMenuBtnRef,
     railExpandBtnRef,
   });
@@ -64,13 +77,11 @@ export function App() {
     s.setWorkbenchOpen(false);
     if (!isDesktop) window.requestAnimationFrame(() => workbenchBtnRef.current?.focus());
   }, [isDesktop, s.setWorkbenchOpen]);
-
-  const onNewChat = useCallback(() => s.startFreshSession({ preserveSpace: true }), [s.startFreshSession]);
   const onOpenAllSpacesNav = useCallback(() => { s.setNavSheetOpen(false); s.setAllSpacesOpen(true); }, [s.setNavSheetOpen, s.setAllSpacesOpen]);
   const onOpenAllSpacesDirect = useCallback(() => s.setAllSpacesOpen(true), [s.setAllSpacesOpen]);
   const onOpenCommandNav = useCallback(() => { s.setNavSheetOpen(false); s.setCommandOpen(true); }, [s.setNavSheetOpen, s.setCommandOpen]);
-  const onOpenSettingsModal = useCallback(() => { s.setNavSheetOpen(false); s.setSettingsModalOpen(true); }, [s.setNavSheetOpen, s.setSettingsModalOpen]);
-  const onCloseSettingsModal = useCallback(() => s.setSettingsModalOpen(false), [s.setSettingsModalOpen]);
+  const onOpenSettingsModal = useCallback(() => { s.setNavSheetOpen(false); setSettingsInitialTab("general"); s.setSettingsModalOpen(true); }, [s.setNavSheetOpen, s.setSettingsModalOpen]);
+  const onCloseSettingsModal = useCallback(() => { s.setSettingsModalOpen(false); setSettingsInitialTab("general"); }, [s.setSettingsModalOpen]);
   const onSelectSessionThreadNav = useCallback((t: Parameters<typeof s.handleSelectSessionThread>[0]) => { void s.handleSelectSessionThread(t); }, [s.handleSelectSessionThread]);
   const onDeleteSessionThreadNav = useCallback((t: Parameters<typeof s.handleDeleteSessionThread>[0]) => { void s.handleDeleteSessionThread(t); }, [s.handleDeleteSessionThread]);
   const onOpenMobileMenu = useCallback(() => s.setNavSheetOpen(true), [s.setNavSheetOpen]);
@@ -242,6 +253,7 @@ export function App() {
                   inFlight={s.inFlight}
                   loadingThread={s.loadingThread}
                   isBusy={s.isBusy}
+                  steering={s.steering}
                   flowerState={s.flowerMotionState}
                   knowledgeJump={s.knowledgeJump}
                   rulingJump={s.rulingJump}
@@ -331,6 +343,7 @@ export function App() {
           commandOpen={s.commandOpen}
           allSpacesOpen={s.allSpacesOpen}
           settingsModalOpen={s.settingsModalOpen}
+          settingsInitialTab={settingsInitialTab}
           activeSpaceId={s.effectiveSpaceId}
           spaces={s.store.spaces}
           bots={s.store.bots}

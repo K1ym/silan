@@ -11,6 +11,7 @@ import {
 } from "@/ui/icons";
 import { SharedSpaceCreateJoinModal } from "@/features/shared/SharedSpaceCreateJoinModal";
 import { Button } from "@/ui/Button";
+import { EmptyStateIllustration } from "@/ui/EmptyStateIllustration";
 import { IconButton } from "@/ui/IconButton";
 import { Input } from "@/ui/Input";
 import { OverlayModal } from "@/ui/OverlayModal";
@@ -215,8 +216,9 @@ function AllSpacesModalDialog({
 
       <div className="min-h-0 flex-1 overflow-y-auto bg-surface p-3">
         {visible.length === 0 ? (
-          <div className="py-12 text-center text-ui text-ink-3">
-            {filter === "active" ? "暂无匹配的活跃空间" : "暂无已归档空间"}
+          <div className="flex flex-col items-center py-8 text-center text-ui text-ink-3">
+            <EmptyStateIllustration kind={q ? "no-results" : "welcome"} compact label={filter === "active" ? "暂无匹配的活跃空间" : "暂无已归档空间"} />
+            <span className="mt-1">{filter === "active" ? "暂无匹配的活跃空间" : "暂无已归档空间"}</span>
           </div>
         ) : (
           <div className="divide-y divide-line-soft">

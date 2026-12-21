@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo } from "react";
 import { AgentTurnBody, markTurnStreamed } from "@/components/stream/AgentTurnBody";
 import { LoadingState } from "@/ui/ai/LoadingState";
 import { S2ExecutionTimeline } from "@/ui/ai/S2ExecutionTimeline";
+import { S2LiveStepList } from "@/ui/ai/S2LiveStepList";
 import { StreamingText } from "@/ui/ai/StreamingText";
 import { isS2ToolName } from "@/lib/s2TimelineSummary";
 import { useStreamStore, deriveStreamPhase, type StreamingToolCall, type StreamTurnPhase } from "@/stores/useStreamStore";
@@ -49,8 +50,17 @@ export const StreamingTurnRow = memo(function StreamingTurnRow({
   onSelectCitation?: (citationId: string) => void;
 }) {
   const buffer = useStreamStore((s) => (threadId ? s.buffers[threadId] : undefined));
+  const liveSteps = buffer?.liveSteps ?? [];
+  const runtimeNotice = buffer?.runtimeNotice ?? null;
   const hasStream = Boolean(
-    buffer && (buffer.status === "streaming" || buffer.text || buffer.thinking || buffer.toolCalls.length > 0 || buffer.error),
+    buffer &&
+      (buffer.status === "streaming" ||
+        buffer.text ||
+        buffer.thinking ||
+        buffer.toolCalls.length > 0 ||
+        liveSteps.length > 0 ||
+        runtimeNotice ||
+        buffer.error),
   );
   const mappedTools = useMemo(
     () => (buffer && buffer.toolCalls.length > 0 ? buffer.toolCalls.map(toAgentToolCall) : []),
@@ -81,6 +91,7 @@ export const StreamingTurnRow = memo(function StreamingTurnRow({
     text: buffer?.text,
     thinking: buffer?.thinking,
     toolCalls: mappedTools,
+    liveSteps,
   });
 
   // Stop Forget-Me-Not / totem thinking animation immediately once prose text begins streaming.
@@ -93,7 +104,10 @@ export const StreamingTurnRow = memo(function StreamingTurnRow({
   const showHeader = isRole || multiSpeaker || Boolean(speaker?.handle && speaker.handle !== "@silan");
   const showWaitingLine = isStreaming && phase === "waiting";
   const showQuietPhaseMark = !showHeader && isStreaming && (phase === "waiting" || phase === "thinking" || phase === "working");
-  const workingLabel = mappedTools.some((t) => t.status === "running") ? "处理中" : "等待工具处理";
+  const workingLabel =
+    mappedTools.some((t) => t.status === "running") || liveSteps.some((s) => s.status === "running")
+      ? "处理中"
+      : "等待工具处理";
   const visiblePhaseLabel = phase === "working" ? workingLabel : PHASE_COPY[phase].visible;
 
   return (
@@ -128,10 +142,16 @@ export const StreamingTurnRow = memo(function StreamingTurnRow({
         {hasS2Tools && (
           <S2ExecutionTimeline
             liveTools={mappedTools}
+            liveSteps={liveSteps}
+            runtimeNotice={runtimeNotice}
             isStreaming={isStreaming}
             harness={speaker?.harness ?? "s2"}
             spaceId={inFlight?.spaceId ?? buffer?.spaceId ?? null}
           />
+        )}
+
+        {!hasS2Tools && (liveSteps.length > 0 || runtimeNotice) && (
+          <S2LiveStepList steps={liveSteps} notice={runtimeNotice} isStreaming={isStreaming} />
         )}
 
         {showQuietPhaseMark && (

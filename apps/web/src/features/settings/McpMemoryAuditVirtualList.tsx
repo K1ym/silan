@@ -5,6 +5,7 @@ import type { PrivacyAuditResponse } from "@/api/silanTypes";
 import type { McpMemoryClient } from "@/lib/v05Contracts";
 import type { SpaceItem } from "@/types/domain";
 import { Button } from "@/ui/Button";
+import { SelectField } from "@/ui/SelectField";
 import { cn } from "@/lib/cn";
 
 export type AuditLogEntry = PrivacyAuditResponse["memoryAccessLog"][number];
@@ -132,24 +133,8 @@ export function McpMemoryAuditVirtualList({
             {label}
           </button>
         ))}
-        <select
-          aria-label="按空间筛选审计日志"
-          value={spaceId}
-          onChange={(e) => setSpaceId(e.target.value)}
-          className="h-7 max-w-[140px] rounded-control border border-line bg-surface px-2 text-meta text-ink outline-none focus:border-accent"
-        >
-          <option value="all">全部空间</option>
-          {spaces.map((sp) => <option key={sp.id} value={sp.id}>{sp.name}</option>)}
-        </select>
-        <select
-          aria-label="按客户端筛选审计日志"
-          value={clientId}
-          onChange={(e) => setClientId(e.target.value)}
-          className="h-7 max-w-[140px] rounded-control border border-line bg-surface px-2 text-meta text-ink outline-none focus:border-accent"
-        >
-          <option value="all">全部客户端</option>
-          {mergedClients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
+        <SelectField ariaLabel="按空间筛选审计日志" size="sm" className="max-w-[150px]" value={spaceId} onValueChange={setSpaceId} options={[{ value: "all", label: "全部空间" }, ...spaces.map((sp) => ({ value: sp.id, label: sp.name }))]} />
+        <SelectField ariaLabel="按客户端筛选审计日志" size="sm" className="max-w-[150px]" value={clientId} onValueChange={setClientId} options={[{ value: "all", label: "全部客户端" }, ...mergedClients.map((c) => ({ value: c.id, label: c.name }))]} />
         <input
           type="search"
           aria-label="筛选审计日志"

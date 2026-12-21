@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { HardDrive, Keyboard, SlidersHorizontal, X } from "@/ui/icons";
-import { prefersReducedMotion } from "@/hooks/storeDefaults";
+import { useSilanReducedMotion } from "@/ui/SilanMotionProvider";
 import type {
   DaemonConnectionStatus,
   PrivacyAuditResponse,
@@ -80,7 +80,7 @@ export function SettingsModal(p: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTabId>(p.initialTab ?? "general");
   const daemonReady = p.daemonState === "ready";
   const activeMeta = SETTINGS_NAV_TABS.find((t) => t.id === tab) ?? SETTINGS_NAV_TABS[0];
-  const reduced = prefersReducedMotion();
+  const reduced = useSilanReducedMotion();
 
   useEffect(() => {
     if (p.open && p.initialTab) setTab(p.initialTab);

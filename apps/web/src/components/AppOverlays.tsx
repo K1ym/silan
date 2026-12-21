@@ -8,7 +8,7 @@ import { AllSpacesModal } from "@/components/AllSpacesModal";
 import { AutoRuleReceiptToast, type AutoRuleReceiptEvent } from "@/components/AutoRuleReceiptToast";
 import { CommandPalette } from "@/components/CommandPalette";
 import { SharedSpaceForgetReceiptModal, type SharedSpaceForgetReceiptPayload } from "@/features/shared/SharedSpaceForgetModal";
-import { SettingsModal } from "@/features/settings/SettingsModal";
+import { SettingsModal, type SettingsTabId } from "@/features/settings/SettingsModal";
 import { ExecutorFailoverNotice } from "@/ui/ai/ExecutorFailoverNotice";
 import type { DaemonSectionErrors } from "@/hooks/daemonHydrate";
 import type { CommandJumpTarget } from "@/hooks/useSilanSession";
@@ -23,6 +23,7 @@ export const AppOverlays = memo(function AppOverlays({
   commandOpen,
   allSpacesOpen,
   settingsModalOpen,
+  settingsInitialTab,
   activeSpaceId,
   spaces,
   bots,
@@ -72,6 +73,7 @@ export const AppOverlays = memo(function AppOverlays({
   commandOpen: boolean;
   allSpacesOpen: boolean;
   settingsModalOpen: boolean;
+  settingsInitialTab?: SettingsTabId;
   activeSpaceId: string | null;
   spaces: SpaceItem[];
   bots: BotRecord[];
@@ -187,6 +189,7 @@ export const AppOverlays = memo(function AppOverlays({
 
       <SettingsModal
         open={settingsModalOpen}
+        initialTab={settingsInitialTab}
         activeSpaceId={activeSpaceId}
         bots={bots}
         themeMode={themeMode}

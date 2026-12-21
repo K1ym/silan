@@ -6,6 +6,7 @@ import type {
 } from "@/api/silanTypes";
 import { ModelOnboardingPanel, toggleCapabilityLevel } from "@/features/settings/ModelOnboardingPanel";
 import { findScopedVaultSecret } from "@/features/settings/PrivacyModals";
+import { S2HarnessPolicyPanel } from "@/features/settings/S2HarnessPolicyPanel";
 import { translateModelError } from "@/lib/modelErrorTranslator";
 import { redactAllSecrets } from "@/lib/promptHelpers";
 import {
@@ -15,6 +16,7 @@ import type { ThinkingEffort } from "@/lib/v04Contracts";
 import type { ActionOutcome, BotRecord, VaultKeyRecord } from "@/types/domain";
 import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
+import { SelectField } from "@/ui/SelectField";
 import { Switch } from "@/ui/Switch";
 import { cn } from "@/lib/cn";
 
@@ -388,10 +390,7 @@ export function ModelRoutingSection({
             <div className="mt-0.5 text-meta text-ink-3">思考深度在对话输入框按轮次切换；协作者可单独指定模型</div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <select aria-label="默认对话模型" disabled={!daemonReady} value={selectedValue} onChange={(e) => void handleDefaultSelect(e.target.value)} className="h-8 min-w-[180px] max-w-[220px] rounded-control border border-line-strong bg-surface px-2.5 text-ui text-ink outline-none focus:border-accent">
-              <option value="">自动选择已就绪模型</option>
-              {modelOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-            </select>
+            <SelectField ariaLabel="默认对话模型" disabled={!daemonReady} className="min-w-[180px] max-w-[220px]" value={selectedValue} onValueChange={(v) => void handleDefaultSelect(v)} options={[{ value: "", label: "自动选择已就绪模型" }, ...modelOptions]} />
             <Button variant="secondary" size="sm" disabled={!daemonReady} onClick={() => setOnboardingOpen(true)}><Plus size={12.5} /><span>连接新模型服务</span></Button>
           </div>
         </div>
@@ -539,6 +538,7 @@ export function ModelRoutingSection({
           )}
         </div>
       )}
+      <S2HarnessPolicyPanel daemonReady={daemonReady} onNotify={onNotify} />
     </div>
   );
 }

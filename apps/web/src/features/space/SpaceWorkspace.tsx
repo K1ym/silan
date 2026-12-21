@@ -9,6 +9,7 @@ import { SpaceHomeView, type FolderWorkbenchTab } from "@/features/space/SpaceHo
 import { SpaceNoteView } from "@/features/space/SpaceNoteView";
 import { SharedSpaceWorkspaceChrome } from "@/features/shared/SharedSpaceWorkspaceChrome";
 import type { SharedSpaceForgetReceipt } from "@/lib/v05Contracts";
+import type { PromptSteeringProps } from "@/lib/v055Contracts";
 import type { ResolvedThinkingCapability } from "@/lib/thinkingCatalog";
 import type { ThinkingEffort } from "@/lib/v04Contracts";
 import { useUiStore } from "@/stores/useUiStore";
@@ -111,6 +112,7 @@ export type SpaceWorkspaceProps = {
   inFlight: { prompt: string; speaker: Persona; spaceId: string | null; startedAtMs: number } | null;
   loadingThread?: boolean;
   isBusy: boolean;
+  steering?: PromptSteeringProps;
   persona: Persona;
   sessionKey: number;
   spaceResetNonce?: number;
@@ -322,6 +324,7 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
               activeSpaceNotes={p.notes}
               bots={p.bots}
               busy={p.isBusy}
+              {...p.steering}
               focusTrigger={p.focusTrigger}
               dismissOverlaySignal={p.dismissOverlaySignal}
               draftRestore={p.draftRestore}
