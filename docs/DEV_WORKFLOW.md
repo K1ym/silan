@@ -2,12 +2,13 @@
 
 > Operational collaboration & release cadence. Evolves with project phases without modifying the timeless root `AGENTS.md`. Only Lev amends governance authority (with date).
 
-## 0. Architectural Elegance Standard (Lev Mandate, 2026-12-21)
-- **Pure Core vs. Thin Wiring (Zero Welded Mudballs)**:
-  - **Frontend**: Reusable presentational UI lives in pure Props-only `packages/ui` (`@silan/ui`, zero Zustand / TanStack Query / `silanClient` / backend imports); `apps/web` stays a thin state/data wiring shell; `apps/ui-docs` consumes the exact same `@silan/ui` components directly for live visual craft & deterministic UX flow tuning.
-  - **Backend**: Domain logic and SQL live strictly in pure Ring-1.5/storage modules (`packages/*` and dedicated daemon service/store folders); HTTP routes (`apps/daemon`) stay thin request-parse/auth/dispatch adapters with **zero raw SQL (`.prepare`/`.exec`)** and narrow per-domain dependency slices instead of wide god-objects.
-- **Natural Domain Cohesion Over Artificial Line-Splitting**: Organize into clean domain subdirectories (`routes/`, `stores/`, `runtime/`, `s2/`, `security/`, etc.) rather than 100-file flat folders or artificial `-ext`/`-v03` suffix splits done merely to squeeze under `600 LOC`.
-- **Clean Adoption & Visual/UX Verifiability**: Adopt mature permissive OSS components behind thin ports, compare candidates visually & interactively in real UX flows before promoting them, and keep core primitives domain-neutral and hot-configurable.
+## 0. Global Architectural Elegance Standard (Lev Mandate, 2026-12-21)
+- **Global Optimum Over Local Suboptimization (System-Level Simplicity)**: The sum of local optimums is NOT the global optimum (Ackoff / Theory of Constraints). Optimize for end-to-end user journey coherence and total cross-layer cost of change—never dogmatic single-file purity that bloats global indirection.
+- **Deep Modules & Composition Over Prop-Explosion**:
+  - **Frontend**: High-frequency, reusable, and craft-critical UI lives in pure Props-only `packages/ui` (`@silan/ui`, zero Zustand / TanStack Query / `silanClient` / backend imports); keep local 60fps interaction state (hover, selection, drag, editor physics) inside UI components and emit clean domain intents; one-off low-frequency modals/forms compose cleanly out of `@silan/ui` primitives in `apps/web` instead of manufacturing bloated 20-prop pass-through wrappers; `apps/ui-docs` consumes `@silan/ui` directly for live visual craft & deterministic UX flow tuning.
+  - **Backend**: Domain logic and SQL live strictly in pure Ring-1.5/storage modules (`packages/*` and dedicated daemon `stores/`/`services/`); HTTP routes (`apps/daemon/routes/`) stay thin with **zero raw SQL (`.prepare`/`.exec`)**—use direct `Route → Store` for simple ops and add a `Service` only when real multi-store/2PC/streaming orchestration exists (no empty Java-style pass-through layers).
+- **Natural Domain Cohesion Over Line-Packing Tetris**: Aim softly for `~250–500` LOC per cohesive module with a `900` LOC hard ceiling (`BOUNDARY-1`) to stop god-files without ever forcing artificial `-ext`/`-v03` splits; group daemon modules into clean domain subdirectories (`routes/`, `stores/`, `services/`, `s2/`, `runtime/`, `security/`).
+- **End-to-End Coherence & Clean Adoption**: Keep concepts, names, error semantics, and state machines aligned straight through Data → Contract → `@silan/ui` → UX Flow; adopt mature permissive OSS behind thin ports, validate visually & interactively in real UX flows, and keep core primitives domain-neutral and hot-configurable.
 - **Right-Sized Review Cadence**: Security/kernel/data/backend invariants retain mandatory independent Red-Team + QA sign-off; pure visual UI documentation & Craft Lab (`apps/ui-docs`) iterations waive Red-Team overhead in favor of `tsc`/`build`/`BOUNDARY` gates + direct live human review by Lev.
 
 ## 1. Roles

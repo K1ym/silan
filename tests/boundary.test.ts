@@ -61,14 +61,18 @@ function detectLayer(absPath: string): string | null {
   return null;
 }
 
-test("BOUNDARY-1: Every source file under packages/*/src and apps/*/src (.ts/.tsx) stays <= 600 LOC", () => {
+// Soft cohesion target is ~250-500 LOC; 900 LOC hard ceiling prevents runaway god-files
+// without forcing artificial `-ext` / `-v03` line-packing splits (Global Elegance > Local Suboptimization).
+const HARD_SOURCE_LOC_CEILING = 900;
+
+test(`BOUNDARY-1: Every source file under packages/*/src and apps/*/src (.ts/.tsx) stays <= ${HARD_SOURCE_LOC_CEILING} LOC`, () => {
   const files = collectSourceFiles();
   assert.ok(files.length >= 12, `Expected full Wave 1 source files, found ${files.length}`);
   const offenders: string[] = [];
   for (const f of files) {
     const lineCount = fs.readFileSync(f, "utf8").split("\n").length;
-    if (lineCount > 600) {
-      offenders.push(`${path.relative(ROOT, f)}: ${lineCount} lines (> 600)`);
+    if (lineCount > HARD_SOURCE_LOC_CEILING) {
+      offenders.push(`${path.relative(ROOT, f)}: ${lineCount} lines (> ${HARD_SOURCE_LOC_CEILING})`);
     }
   }
   assert.deepStrictEqual(offenders, [], `Source file ratchet violated:\n${offenders.join("\n")}`);

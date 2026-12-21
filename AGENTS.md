@@ -10,7 +10,7 @@
   - Ring-1.5 (Cognition): memory semantics, mandates, deliberations, attention; never bypasses Ring-0 to touch external I/O directly.
   - Ring-2 (Ports & Clients): thin, replaceable adapters and UIs.
 - **Closure test**: If enforcing safety forces Ring-0 to learn a business noun, fix the abstraction—never hack the kernel.
-- **Pure-Core vs. Thin-Wiring Elegance**: Never weld presentation, business logic, and I/O together—UI components (`packages/ui`) carry zero app state/IO, domain engines (`packages/*`) carry zero HTTP/FS/UI coupling, and thin shells (`apps/web`, `apps/daemon` routes) only wire state/transport (zero raw SQL in routes; group cleanly by domain instead of flat dumps or `-ext`/`-v03` splits).
+- **Global Elegance over Local Suboptimization**: Optimize for system-wide simplicity, end-to-end UX coherence, and low total cost of change—never dogmatic local purity. Build deep modules: UI primitives & core surfaces (`packages/ui`) carry zero app state/IO while one-off views compose them cleanly (no 20-prop pass-through shells); domain engines (`packages/*`) carry zero HTTP/FS/UI coupling; thin shells (`apps/web`, `apps/daemon` routes) wire state/transport with zero raw SQL in routes and natural domain cohesion (no flat dumps or artificial `-ext`/`-v03` line-packing splits).
 
 ## Behavioral Rules (Anti-Drift)
 - **Read before editing; contract before implementation.** Never invent APIs or assume file state.
