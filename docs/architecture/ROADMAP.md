@@ -1,6 +1,6 @@
 # Silan Master Roadmap (Product + Engineering Unified)
 
-> **Status**: Active Authoritative Roadmap (governed & updated with Lev, 2026-12-21; reflects `v0.5` full-stack completion, active `v0.5.1` `S2` Harness v2, new pre-0.6 craft/wiki/canvas wave `v0.5.5`, `v0.6` desktop/distribution release, and `v1.0` cross-user federation + `S3` long-term kickoff).
+> **Status**: Active Authoritative Roadmap (governed & updated with Lev, 2026-12-21; reflects `v0.5` full-stack completion, **`v0.5.1` `S2` Harness v2 full completion (`b569b03`)**, active `v0.5.5` craft/`Today`/Memory 2.0/Wiki/`@silan/ui` Studio/Canvas wave, `v0.6` desktop + Skydive-class Computer Use & distribution release, and `v1.0` cross-user federation + `S3` long-term kickoff).
 > **Feature Map**: [`FEATURE_MAP.md`](./FEATURE_MAP.md) (63 atomic features `F-01`–`F-09` with versions, priorities, status & anti-feature list).
 > **Product Companion**: [`PRODUCT_CAPABILITIES.md`](./PRODUCT_CAPABILITIES.md) (8 product pillars & daily journeys) · [`../brand/BRAND_GUIDELINES.md`](../brand/BRAND_GUIDELINES.md) (brand identity, visual tokens, canonical terminology & calm voice).
 > **Engineering Companion**: [`TECH_STACK.md`](./TECH_STACK.md) (verified stack, package DAG, Ring-0/1.5 boundary) · [`WORKSTREAMS_AND_MEMORY_EVOLUTION.md`](./WORKSTREAMS_AND_MEMORY_EVOLUTION.md) (first-class bots, workstreams, disclosure memory & kernel-backed clean-room isolated runs).

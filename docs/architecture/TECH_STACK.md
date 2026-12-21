@@ -6,7 +6,7 @@
 
 ## 1. Monorepo Package Layout & Strict One-Way DAG
 
-All source files under `packages/*/src/**/*.ts` obey the automated `<= 600 LOC` ratchet and one-way import gate (`tests/boundary.test.ts`).
+All source files under `packages/*/src/**/*.ts(x)` and `apps/*/src/**/*.ts(x)` obey the `1,000 LOC` cohesion self-audit threshold (`COHESIVE_FILE_ALLOWLIST` for justified single-concept deep modules) and strict one-way import DAG (`tests/boundary.test.ts`).
 
 ```text
 silan/
@@ -19,14 +19,17 @@ silan/
 │  ├─ memory/      [Ring-1.5] Rebuildable 5-scope disclosure memory projection, CJK trigram FTS5, L0/L1/L2 budgeter, archive/wake forgetting, access log, shred subscriber (`v0.5.5`: Memory 2.0 + Personal Wiki).
 │  ├─ notes/       [Ring-1.5] Canonical block-note store (base_revision lock, block authorship, Markdown export; zero UI deps; `v0.5.5`: Personal Wiki + Infinite Canvas & Surface block integration).
 │  ├─ cognition/   [Ring-1.5] SituationFrame, LivingSynthesis, TensionCard, Deliberation, Commitment, PlanSteps, Trust Amortization, S2 self-hosted loop, Playbook V2.
-│  └─ ports/       [Ring-2]   Thin ExecutorPorts: pi-ai model gateway, plain-folder 2PC + encrypted pre-image, 4-CLI lossless handoff, Playwright, MCP, Email/CalDAV, IME-M5, Nodes & E2EE Relay.
+│  ├─ ports/       [Ring-2]   Thin ExecutorPorts: pi-ai model gateway, model catalog & EmbeddingPort, plain-folder 2PC + encrypted pre-image, 4-CLI lossless handoff, MCP, Email/CalDAV, IME-M5, Nodes & E2EE Relay (legacy Playwright demoted in `v0.6`).
+│  └─ ui/          [Ring-2 UI] Pure Props-only `@silan/ui` component library (zero app state/IO; `/core /brand /ai /workspace /tokens`, in progress).
 ├─ config/
-│  └─ s2/          [Assets]   Externalized hot-reload Markdown prompts & JSON soft harness policies (`v0.5.1` W1).
+│  ├─ s2/          [Assets]   Externalized hot-reload Markdown prompts & JSON soft harness policies (`v0.5.1`).
+│  └─ models/      [Assets]   Builtin 35-model `chat / embedding / rerank / asr` capability & pricing catalog (`v0.5.5`).
 ├─ apps/
-│  ├─ daemon/      [Host]     Single-authoritative daemon (Hono HTTP + SSE + monotonic WS + `/mcp/memory` + restart reconciliation + narrow-scope pairing/IME-M5 + Node dispatch + S2 asset loader).
+│  ├─ daemon/      [Host]     Single-authoritative daemon (Hono HTTP + SSE + monotonic WS + `/mcp/memory` + restart reconciliation + narrow-scope pairing/IME-M5 + Node dispatch + S2 asset loader + `rg` doc search).
 │  ├─ cli/         [Entry 1]  Headless terminal client & cross-window relay CLI (`brief` / `get` / `decide` / `remember`).
-│  ├─ web/         [Entry 2]  Responsive desktop + mobile UI (React 19 + Vite 8 + Tailwind 4 + Query/Zustand + Tiptap v3 + Base UI; `v0.4–v0.5` shipped; new major surfaces remain prototype-first gated).
-│  └─ desktop/     [v0.6]     <= 300 LOC thin shell (default Electron) wrapping apps/web + local daemon + global hotkey/tray.
+│  ├─ web/         [Entry 2]  Responsive desktop + mobile thin state-wiring UI over `@silan/ui` (React 19 + Vite 8 + Tailwind 4 + Query/Zustand + Tiptap v3 + Base UI; VSync 60–240Hz).
+│  ├─ ui-docs/     [Studio]   Living 3-Tab Design & UX Studio over `@silan/ui` (Component & Token Tuner / Deterministic UX Flows / OSS Adopt Lab, in progress).
+│  └─ desktop/     [v0.6]     Thin Electron shell wrapping `apps/web` + local daemon + global hotkey/tray + `WebContentsView` CDP + Skydive-class `DesktopUsePort` / `LiveScreenPort`.
 └─ evals/          [Verify]   Equal-budget blind evals (vs raw CLI + STATE.md) + continuity/secret/erasure/lightweight regressions.
 ```
 
