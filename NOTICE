@@ -1,0 +1,34 @@
+Silan — Personal Agent OS
+Copyright 2026 Lev Nyo (K1ym) and Silan Contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+Repository: https://github.com/K1ym/silan
+
+===========================================================================
+TRADEMARK AND BRAND IDENTITY NOTICE (Apache License 2.0, Section 6)
+===========================================================================
+
+The Apache License, Version 2.0 governs the source code of Silan, but does
+NOT grant any license or permission to use the trade names, trademarks,
+service marks, or brand assets of Silan.
+
+All rights in and to the following brand assets are expressly reserved by
+Lev Nyo (K1ym):
+
+  - The product name "Silan" / "SILAN" / "思兰"
+  - The Canon C-B "Quarter Forget-Me-Not in Liquid Glass" visual mark,
+    app icons, wordmarks, social banners, and brand artwork (docs/brand/)
+  - Official distribution branding implying endorsement or affiliation
+
+You may freely fork, modify, self-host, and redistribute the source code
+under the Apache License 2.0, provided that modified distributions, hosted
+services, or derivative products use a distinct name and distinct visual
+identity (except for factual attribution such as "Based on Silan" as
+permitted by Section 6 of the Apache License 2.0).
+
+===========================================================================
+BUNDLED THIRD-PARTY NOTICES
+===========================================================================
+
+- Outfit and IBM Plex Mono self-hosted font subsets are distributed under
+  the SIL Open Font License, Version 1.1 (OFL-1.1).

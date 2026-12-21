@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-label="Silan — Personal Agent OS · Memory · Judgement · Action">
+  <defs>
+    <clipPath id="banner-clip-dark">
+      <rect width="1280" height="320" rx="20"/>
+    </clipPath>
+    <linearGradient id="bg-dark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0E0E0F"/>
+      <stop offset="65%" stop-color="#111216"/>
+      <stop offset="100%" stop-color="#121825"/>
+    </linearGradient>
+    <radialGradient id="ambient-dark" cx="0.86" cy="0.86" r="0.54">
+      <stop offset="0%" stop-color="#4A8CE8" stop-opacity="0.28"/>
+      <stop offset="48%" stop-color="#2F5FA8" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#0E0E0F" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="top-sheen-dark" cx="0.22" cy="0.05" r="0.55">
+      <stop offset="0%" stop-color="#76B4FA" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#0E0E0F" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="icon-sq-dark">
+      <rect width="1024" height="1024" rx="225.28"/>
+    </clipPath>
+    <linearGradient id="icon-bg-dark" x1="0.1" y1="0" x2="0.88" y2="1">
+      <stop offset="0%" stop-color="#3E79D4"/>
+      <stop offset="52%" stop-color="#2F5FA8"/>
+      <stop offset="100%" stop-color="#18366B"/>
+    </linearGradient>
+    <radialGradient id="icon-caustic-dark" cx="0.68" cy="0.68" r="0.5">
+      <stop offset="0%" stop-color="#9BD4FF" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#18366B" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="quad-dark">
+      <rect width="896" height="896"/>
+    </clipPath>
+    <linearGradient id="petal-side-dark" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#76B4FA" stop-opacity="0.72"/>
+      <stop offset="52%" stop-color="#3A72C8" stop-opacity="0.84"/>
+      <stop offset="100%" stop-color="#1E4588" stop-opacity="0.78"/>
+    </linearGradient>
+    <linearGradient id="petal-top-dark" x1="0.10" y1="0" x2="0.90" y2="1">
+      <stop offset="0%" stop-color="#A0D2FF" stop-opacity="0.82"/>
+      <stop offset="52%" stop-color="#4A88E2" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#2755A2" stop-opacity="0.82"/>
+    </linearGradient>
+    <linearGradient id="rim-dark" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/>
+      <stop offset="52%" stop-color="#BAE2FF" stop-opacity="0.58"/>
+      <stop offset="100%" stop-color="#4E8AE0" stop-opacity="0.42"/>
+    </linearGradient>
+    <pattern id="dot-grid-dark" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1" fill="#FFFFFF" fill-opacity="0.06"/>
+    </pattern>
+  </defs>
+
+  <g clip-path="url(#banner-clip-dark)">
+    <rect width="1280" height="320" fill="url(#bg-dark)"/>
+    <rect width="1280" height="320" fill="url(#dot-grid-dark)"/>
+    <rect width="1280" height="320" fill="url(#ambient-dark)"/>
+    <rect width="1280" height="320" fill="url(#top-sheen-dark)"/>
+
+    <!-- Corner Canon C-B Quarter Forget-Me-Not growing seamlessly from the bottom-right corner -->
+    <g transform="translate(832 -128) scale(0.5)">
+      <g clip-path="url(#quad-dark)">
+        <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="url(#petal-side-dark)"/>
+        <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="url(#petal-top-dark)"/>
+        <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81" fill="none" stroke="url(#rim-dark)" stroke-width="10"/>
+        <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69" fill="none" stroke="url(#rim-dark)" stroke-width="11"/>
+      </g>
+    </g>
+
+    <!-- Left Brand Lockup -->
+    <g transform="translate(88 86)">
+      <g transform="scale(0.06640625)">
+        <g clip-path="url(#icon-sq-dark)">
+          <rect width="1024" height="1024" fill="url(#icon-bg-dark)"/>
+          <rect width="1024" height="1024" fill="url(#icon-caustic-dark)"/>
+          <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.64"/>
+          <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.96"/>
+          <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-opacity="0.72"/>
+          <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-opacity="0.96"/>
+          <rect x="10" y="10" width="1004" height="1004" rx="216" fill="none" stroke="rgba(255,255,255,0.24)" stroke-width="16"/>
+        </g>
+      </g>
+
+      <text x="92" y="54" fill="#F4F4F5" font-family="'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="56" font-weight="500" letter-spacing="-0.02em">Silan</text>
+
+      <rect x="232" y="21" width="166" height="30" rx="6" fill="#76B4FA" fill-opacity="0.14" stroke="#76B4FA" stroke-opacity="0.30" stroke-width="1"/>
+      <text x="315" y="40.5" text-anchor="middle" fill="#9CC9FC" font-family="'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="400" letter-spacing="0.04em">PERSONAL AGENT OS</text>
+
+      <text x="2" y="114" fill="#C4C4CE" font-family="'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="22" font-weight="400" letter-spacing="0.01em">Memory · Judgement · Action</text>
+
+      <text x="2" y="150" fill="#9696A1" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Segoe UI', sans-serif" font-size="15.5" font-weight="400">Her memory carries the past, her judgement answers the present, her actions take part in the future.</text>
+    </g>
+
+    <rect x="0.5" y="0.5" width="1279" height="319" rx="19.5" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="1"/>
+  </g>
+</svg>

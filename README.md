@@ -1,45 +1,148 @@
-# Silan
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/readme-banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/brand/readme-banner-light.svg" />
+    <img src="./docs/brand/readme-banner-light.svg" alt="Silan — Personal Agent OS · Memory · Judgement · Action" width="100%" />
+  </picture>
+</p>
 
-Silan is a clean-room, local-first personal Agent OS built on a closed 5-mechanism microkernel (`V / A / R / E / P`) and a closed `7+1` orchestration calculus.
+<p align="center">
+  <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
+</p>
 
-## Architecture Layers
+<p align="center">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-2F5FA8.svg?style=flat-square" alt="License: Apache-2.0" /></a>
+  <img src="https://img.shields.io/badge/Node.js-%E2%89%A524-111113.svg?style=flat-square" alt="Node.js >= 24" />
+  <img src="https://img.shields.io/badge/UI-React_19_%2B_Base_UI-2F5FA8.svg?style=flat-square" alt="React 19 + Base UI" />
+  <img src="https://img.shields.io/badge/Architecture-4--Ring_Microkernel-111113.svg?style=flat-square" alt="4-Ring Microkernel" />
+  <a href="./docs/architecture/ROADMAP.md"><img src="https://img.shields.io/badge/Stage-v0.5.5_Active-376139.svg?style=flat-square" alt="Stage: v0.5.5 Active" /></a>
+</p>
 
-1. **Ring-0 (`packages/kernel`)** — Closed microkernel with zero business vocabulary:
-   - `V` Versioned Evidence DAG, AES-256-GCM envelope encryption, salted commitment chain, DEK-grouped Hold-vs-Shred, FTS5/WAL purge, ternary dependency closure (`lfp` + actual causal closure).
-   - `A` Principals, compartments, monotonic full-descriptor capability attenuation, dual-clock HWM rollback defense, RAM KEK physical zeroing.
-   - `R` Conserved multi-dimensional reservations (`Spent + Reserved <= Limit`, `Reserved >= Exposure`), source-bound disclosure meter, `fencing_token`.
-   - `E` Mediated 2PC effect gate (POSIX file CAS + `fsync(tmp+dir)` + `fs_uuid` + `.silan-conflict-*`; non-idempotent external sink ABA guard + `OutcomeUnknown`; ballast `ENOSPC` self-rescue).
-   - `P` Uniform `TransducerPort` ABI, port-derived effect ceilings, preemptive Control Ring vs bounded Telemetry Ring coalescer, `<30ms` synchronous hot bypass.
-2. **Ring-1 (`packages/vm`)** — Closed `7+1` orchestration combinators (`pure`, `invoke`, `seq`, `branch`, `parReduce`, `awaitWake`, `loopBounded`, `handleTighten`) + non-blocking `runShadowTap` + projected `lowView`.
-3. **Sandbox & Referee (`packages/sandbox`)** — Linux `bwrap --unshare-all` (`--unshare-net`, `--tmpfs /home`, allowlist `--ro-bind` workspace mounts with fail-closed deep sensitive masking for `.git`/`.env`/`node_modules`/hardlinks/40-hop symlinks) zero-ambient-authority async runner with `AbortSignal`, whitelist env, `node_modules` fingerprinting, and `HarnessClosureHash` referee verification.
-4. **Ring-1.5 (`packages/{contracts,secrets,memory,notes,cognition}`)** — Silan cognitive core (`SituationFrame`, `LivingSynthesis`, `TensionCard`, `Deliberation`, `Commitment`, `S2` Harness v2 self-hosted execution loop with middleware/True Resume/local file patching, Playbook V2, `MemCell` distiller & sleep-time Personal Wiki compiler), 5-scope disclosure memory (`global`/`space`/`conversation`/`bot`/`botInSpace`) with `512d Int8` hybrid vector+FTS5 recall, `archive`/`wake` formalized forgetting & 0-byte `Vec2Text` vector Forget, zero-plaintext credential vault & Aho-Corasick outbound leak firewall, and canonical block notes with multi-space zero-copy mounts (`note_space_mounts`), `Today` daily notes, `"surface"` blocks, and `[[wikilinks]]`.
-5. **Ring-2 (`packages/ports`, plus in-flight `packages/ui`)** — Thin verified adapters (`@earendil-works/pi-ai` multi-model gateway, 35-model builtin catalog & gateway Embedding auto-detect, plain-folder 2PC undo, 4-CLI lossless handoff & `--unshare-all` confinement, Email/CalDAV/MCP connectors, `silan-ime` M5 ES256 DPoP, multi-machine nodes & E2EE standby relay; legacy `@playwright/mcp` scheduled for `v0.6` demotion in favor of Electron `WebContentsView` CDP + Skydive-class `DesktopUsePort` / `LiveScreenPort`); plus pure Props-only `@silan/ui` (`packages/ui`, zero app state/IO, in progress).
-6. **Externalized Assets (`config/{s2,models}/`)** — Hot-reloadable Markdown prompts & JSON soft harness policies (`config/s2/`, 5-layer zero-migration overrides + fail-closed kernel ceilings) and builtin `chat / embedding / rerank / asr` model capability/pricing catalog (`config/models/model-catalog.json`).
-7. **Host & Clients (`apps/{daemon,cli,web,ui-docs,desktop}`)** — Single-authoritative daemon (Hono HTTP + SSE + monotonic WS + `/mcp/memory` + `rg` doc search), headless CLI, responsive React 19 Agent OS web UI (`v0.4–v0.5` + `v0.5.5-W1` `Today` V1 & craft polish shipped), living 3-Tab Design & UX Studio (`apps/ui-docs`, in progress), and planned `v0.6` Electron desktop thin shell with Skydive-class real-time screen/voice collaboration.
+---
 
-## Quick Verification
+> **Silan keeps the understanding, experiences, and work with you that are worth continuing.**
+> *Her memory carries the past, her judgement answers the present, her actions take part in the future.*
 
-Requires Node.js >= 24 (tested on Node 26 with native TypeScript execution and built-in `node:sqlite`).
+Chat windows forget. Cloud assistants own your context. Unbounded agents act without your consent.
+
+**Silan** is a clean-room, local-first **Personal Agent OS** governing your long-term memory, notes, and mediated execution — built for **real long-term human retention, never demo theater**, and designed for every personal user (writers, researchers, founders, designers, PMs, learners, and developers alike).
+
+---
+
+## Why Silan
+
+| Pillar | What Silan Actually Guarantees |
+| :--- | :--- |
+| **White-Box Memory & True 0-Byte Forget** | 5-scope disclosure memory (`global / space / conversation / bot / botInSpace`), `512d Int8` hybrid vector + CJK FTS5 recall, automatic post-turn `MemCell` distillation, and sleep-time **Personal Wiki** compilation (`≤ 5%` daily budget, human-block protection, quiet **Margin Notes**). When you click **Forget**, Ring-0 destroys keys and purges **0 residual bytes** across SQLite, WAL, SHM, and vector embeddings (defending against `Vec2Text` inversion). |
+| **Sovereign Execution & Zero-Plaintext Secrets** | Every irreversible external action pauses at a calm **Needs Confirmation (`2PC`)** boundary with automatic invalidation if underlying premises change. Accidental secret pastes are intercepted before entering context, vaulted with zero plaintext echo, and protected by an Aho-Corasick outbound leak firewall + `bwrap --unshare-all` workspace sandboxing with fail-closed sensitive masking. |
+| **Calm Human-First Workspace** | **Today** main window (calendar + zero-friction daily notes + neutral *My Follow-ups / Awaiting Others* commitments + condition-gated attention with zero empty-box clutter), multi-space zero-copy **Dynamic Notes**, first-class isolated **Agents** with porcelain totems, and repeatable **Playbooks**. |
+| **Self-Hosted `S2` Harness & Multi-CLI Interop** | Hot-reloadable externalized Markdown prompts & JSON soft policies (`config/s2/`, 5-layer zero-migration overrides bounded by immutable kernel ceilings), middleware/MCP tool registry, KEK-encrypted trajectory & True Resume, local file patching — plus lossless handoff & `--unshare-all` confinement for **Codex**, **Claude Code**, **Pi**, and **Antigravity ACP**. |
+| **Pure `@silan/ui` & Living Design Studio** | Mature React 19 headless primitives (`@base-ui/react`, `streamdown`, `motion`, `@tiptap`, `@daypicker/react`) skinned strictly through one CSS token control panel (`packages/ui`), paired with an interactive 3-Tab **Design & UX Studio** (`apps/ui-docs`) for deterministic end-to-end UX tuning. |
+| **Mechanized 4-Ring Closure** | Strict one-way DAG verified by **7 automated architectural boundary gates** (`BOUNDARY-1..5`, `BOUNDARY-UI`, `BOUNDARY-ROUTE-NO-SQL`): zero business nouns in Ring-0, zero external npm dependencies in Ring-0/1, zero raw SQL in HTTP routes, and zero app state/IO in `@silan/ui`. |
+
+---
+
+## 4-Ring Architecture
+
+```mermaid
+flowchart TD
+    R2["Ring-2 · Thin Ports & Clients<br/>apps/web · apps/ui-docs · apps/cli · apps/daemon (7 domain dirs) · packages/ui · packages/ports"]
+    R15["Ring-1.5 · Cognition & Knowledge<br/>packages/cognition (S2 Harness, Playbooks, Wiki, Distillation) · packages/memory · packages/notes · packages/secrets · packages/contracts"]
+    R1["Ring-1 · Closed Orchestration (Zero Deps)<br/>packages/vm (7+1 Combinators, Non-Blocking Shadow Taps, LowView)"]
+    R0["Ring-0 · Sovereign Microkernel (Zero Deps, Zero Business Nouns)<br/>packages/kernel (V Evidence DAG & Crypto Erasure · A Authority & IFC · R Conserved Budgets · E 2PC Effects · P TransducerPort ABI)"]
+
+    R2 --> R15
+    R15 --> R1
+    R1 --> R0
+```
+
+- **Closure Test**: If enforcing safety ever forces Ring-0 to learn a business noun, we fix the abstraction — never hack the kernel.
+- **Global Elegance over Local Suboptimization**: Deep modules, zero pass-through boilerplate, native display VSync (`60–240Hz`), and zero raw SQL in HTTP route handlers.
+
+---
+
+## Repository Layout
+
+```text
+silan/
+├── packages/
+│   ├── kernel/         # Ring-0: V/A/R/E/P microkernel (zero external deps, zero business nouns)
+│   ├── vm/             # Ring-1: closed 7+1 orchestration calculus (zero external deps)
+│   ├── sandbox/        # Linux bwrap --unshare-all isolated runner & fail-closed mount masking
+│   ├── contracts/      # Domain-neutral Zod contracts & immutable S2 kernel ceilings
+│   ├── secrets/        # Zero-plaintext credential vault & Aho-Corasick outbound leak firewall
+│   ├── memory/         # 5-scope disclosure memory, 512d Int8 hybrid recall & 0-byte Forget
+│   ├── notes/          # Dynamic Notes, multi-space zero-copy mounts, Today daily notes & Wiki blocks
+│   ├── cognition/      # S2 Harness v2, MemCell distiller, sleep-time Personal Wiki compiler, Playbooks
+│   ├── ports/          # Multi-model pi-ai gateway, 4-CLI handoff, Email/CalDAV/MCP, silan-ime M5
+│   └── ui/             # Pure Props-only @silan/ui design system (Base UI + single CSS token panel)
+├── apps/
+│   ├── daemon/         # Single-authoritative local daemon (routes/ stores/ services/ s2/ runtime/ security/ connectors/)
+│   ├── web/            # Responsive React 19 Personal Agent OS client
+│   ├── ui-docs/        # Living 3-Tab Silan Design & UX Studio
+│   └── cli/            # Headless CLI client
+├── config/
+│   ├── s2/             # Hot-reloadable Markdown prompts & JSON soft harness policies
+│   └── models/         # Built-in chat / embedding / rerank / ASR capability & pricing catalog
+├── evals/              # Deterministic cognitive & S2 harness resilience benchmarks
+├── tests/              # 329+ integration/security/fuzz/boundary tests (+ 149 web tests)
+└── docs/               # Architecture specs, brand guidelines, design charter & frontier research
+```
+
+---
+
+## Quick Start & Verification
+
+Requires **Node.js ≥ 24** (tested on Node 26 with native TypeScript execution and built-in `node:sqlite`).
 
 ```bash
+# 1. Install dependencies
+npm install
+
+# 2. Typecheck & all 7 architectural/brand boundary gates
 npx tsc --noEmit
 npm run test:boundary && node --test tests/brand-boundary.test.ts
+
+# 3. Full backend, kernel, UI & web test suites
 npm test
+npm --prefix packages/ui test
 npm --prefix apps/web test
+
+# 4. Offline deterministic S2 Harness resilience benchmark (23/23)
 node evals/v0.5-s2-benchmark/run.ts
 ```
 
+Run the interactive **Silan Design & UX Studio** locally (zero backend required):
+
+```bash
+npm --prefix apps/ui-docs run dev
+```
+
+---
+
+## Roadmap Snapshot
+
+- **`v0.1 – v0.4` (Shipped)**: Ring-0/1 formal microkernel, 5-scope memory & cryptographic Forget, zero-plaintext credential vault, Dynamic Notes, First-Class Bots, and React 19 Web OS.
+- **`v0.5 – v0.5.1` (Shipped)**: Universal Agent OS connectors (Email / CalDAV / MCP / multi-machine nodes / `silan-ime` M5), 4-CLI lossless handoff & `bwrap` confinement, and full **S2 Harness v2** (11/11 targets, externalized hot-reloadable prompts/policies, 23/23 offline resilience benchmark).
+- **`v0.5.5` (Active)**: Craft polish & **Today** V1 (shipped), **Memory 2.0 + Personal Wiki + Multi-Space Mounts** (shipped), **`@silan/ui` + Design & UX Studio** (shipped), **Backend 7-Domain Elegance Governance** (shipped); in progress: lossless S2 `history` search & ablation, Lobe-aligned UI taxonomy + upgraded Reasoning/ChainOfThought stream, and Infinite Canvas (`.canvas` / `@xyflow/react`) × declarative `SurfaceSpec`.
+- **`v0.6` (Planned)**: Electron thin desktop shell (`≤ 300 LOC`) with `WebContentsView` CDP + next-gen on-demand **Skydive-class Computer Use** (read-only Cobalt `Guide` overlay, physical takeover + double-`Esc`, visual QA testing mode), cross-platform packaging, and peripheral client closure.
+- **`v1.0` (Planned)**: Bilingual polish, 14-day real daily-driver gate, and long-horizon local decision model foundation.
+
+---
+
 ## Documentation
 
-- [AGENTS.md](./AGENTS.md) — Fixed one-page operating rules, strict 4-ring closure, and **Global Elegance over Local Suboptimization**.
-- [docs/DEV_WORKFLOW.md](./docs/DEV_WORKFLOW.md) — Global Elegance standard (Deep Modules, VSync 60–240Hz, `1,000 LOC` cohesion self-audit), sweet-spot parallelism, and tiered verification gates.
-- [docs/brand/BRAND_GUIDELINES.md](./docs/brand/BRAND_GUIDELINES.md) — Brand identity, visual tokens, canonical product terminology, and calm copy discipline.
-- [docs/design/DESIGN_PRINCIPLES.md](./docs/design/DESIGN_PRINCIPLES.md) — Conditional progressive disclosure, visual rhythm, and interaction design principles.
-- [docs/architecture/FEATURE_MAP.md](./docs/architecture/FEATURE_MAP.md) — Canonical 9-domain / 63-feature map (`F-01`–`F-09`) with milestones, priorities, status, and anti-feature list.
-- [docs/architecture/PRODUCT_CAPABILITIES.md](./docs/architecture/PRODUCT_CAPABILITIES.md) — 8 product pillars & daily user journeys.
-- [docs/architecture/ROADMAP.md](./docs/architecture/ROADMAP.md) — Unified 4-track product + engineering roadmap (`v0.1.1 → v0.5.5 → v0.6 → v1.0 + S3`).
-- [docs/architecture/WORKSTREAMS_AND_MEMORY_EVOLUTION.md](./docs/architecture/WORKSTREAMS_AND_MEMORY_EVOLUTION.md) — Settled architectural contract for First-Class Bots, Workstreams, Disclosure Memory, Formalized Forgetting, and Kernel-Backed Clean-Room Isolated Runs (`v0.3.1-backend` → `v0.4`, shipped).
-- [docs/architecture/TECH_STACK.md](./docs/architecture/TECH_STACK.md) — Verified dependencies, package DAG, Ring-0/1.5 contract, and `silan-ime` M5 pairing.
-- [docs/architecture/KERNEL_SPEC.md](./docs/architecture/KERNEL_SPEC.md) — Ring-0 / Ring-1 formal contract & closing axioms.
-- [docs/architecture/KERNEL_LIMITS.md](./docs/architecture/KERNEL_LIMITS.md) — Explicit physical & mathematical boundaries.
-- [docs/plans/](./docs/plans/) — Milestone execution plans (`v0.1.1` → `v0.5.5` & `s2-harness-v2`) · [docs/research/](./docs/research/) — Frontier paper & clean-adoption OSS research archive.
+- [**AGENTS.md**](./AGENTS.md) — Timeless one-page architecture invariants & Global Elegance rules.
+- [**docs/DEV_WORKFLOW.md**](./docs/DEV_WORKFLOW.md) — Deep modules, VSync `60–240Hz` discipline, and verification gates.
+- [**docs/brand/BRAND_GUIDELINES.md**](./docs/brand/BRAND_GUIDELINES.md) — Visual anchor (Canon C-B Quarter Forget-Me-Not), tokens, and calm copy discipline.
+- [**docs/design/DESIGN_PRINCIPLES.md**](./docs/design/DESIGN_PRINCIPLES.md) — Design Charter v2.0 (conditional progressive disclosure, adopt-headless tokens, frosted craft, Reasoning stream).
+- [**docs/architecture/ROADMAP.md**](./docs/architecture/ROADMAP.md) · [**FEATURE_MAP.md**](./docs/architecture/FEATURE_MAP.md) · [**PRODUCT_CAPABILITIES.md**](./docs/architecture/PRODUCT_CAPABILITIES.md)
+- [**docs/architecture/KERNEL_SPEC.md**](./docs/architecture/KERNEL_SPEC.md) · [**KERNEL_LIMITS.md**](./docs/architecture/KERNEL_LIMITS.md) · [**TECH_STACK.md**](./docs/architecture/TECH_STACK.md)
+- [**docs/plans/**](./docs/plans/) · [**docs/research/**](./docs/research/) — Execution plans & frontier research archive.
+
+---
+
+## License & Trademark
+
+- **Source Code**: Licensed under the [**Apache License, Version 2.0**](./LICENSE).
+- **Trademarks & Brand Assets**: As stated in Section 6 of the Apache License 2.0 and our [**NOTICE**](./NOTICE) file, the **Silan / 思兰** name, tagline, and **Quarter Forget-Me-Not in Liquid Glass** (Canon C-B) visual identity remain reserved trademarks of the author (`Lev Nyo / K1ym`). Forks and derivative distributions are welcome under Apache-2.0 with a distinct name and distinct branding.
