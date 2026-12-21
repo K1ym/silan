@@ -129,7 +129,7 @@ test("F3-2: SelectionActions strictly uses @floating-ui/dom with zero hand-rolle
   assert.equal(isValidSelectionText(" a "), false);
   assert.equal(isValidSelectionText("核心结论"), true);
 
-  const selSrc = fs.readFileSync(path.join(srcRoot, "components/stream/SelectionActions.tsx"), "utf8");
+  const selSrc = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/ai/SelectionActions.tsx"), "utf8");
   assert.match(
     selSrc,
     /import\s*\{[^}]*computePosition[^}]*flip[^}]*inline[^}]*offset[^}]*shift[^}]*\}\s*from\s*["']@floating-ui\/dom["']/,
@@ -253,8 +253,8 @@ test("F3-4: PasteSecretCard never leaks raw plaintext in DOM, offers 3 actions &
   assert.match(composerSrc, /onInterceptSecretPaste\?:/);
   assert.match(composerSrc, /if\s*\(onInterceptSecretPaste\)\s*\{/);
 
-  const promptSrc = fs.readFileSync(path.join(srcRoot, "components/PromptBar.tsx"), "utf8");
-  assert.match(promptSrc, /<PasteSecretCard\b/);
+  const promptSrc = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/ai/PromptBarView.tsx"), "utf8");
+  assert.match(promptSrc, /<PasteSecretCardView\b/);
   assert.match(promptSrc, /<ThinkingEffortPopover\b/);
   assert.match(promptSrc, /aria-label="停止生成"/);
   assert.match(promptSrc, /<Stop\b/);
@@ -307,7 +307,7 @@ test("F3-5: Sidebar includes 5th Playbooks nav entry & touch-visible 2-step dele
   assert.match(expandedHtml, /pointer-coarse:opacity-100/);
   assert.match(expandedHtml, /aria-label="删除对话 十月共读节奏"/);
 
-  const sidebarSrc = fs.readFileSync(path.join(srcRoot, "components/Sidebar.tsx"), "utf8");
+  const sidebarSrc = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/workspace/SidebarView.tsx"), "utf8");
   assert.match(sidebarSrc, /aria-label=\{`确认删除对话 \$\{thread\.title\}`\}/);
   assert.match(sidebarSrc, /删除？/);
   assert.match(sidebarSrc, /nextDeleteConfirmId/);

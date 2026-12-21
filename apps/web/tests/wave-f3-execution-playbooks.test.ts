@@ -229,7 +229,7 @@ test("Wave F3-3: FolderWorkbench single-tier header, lazy CodeMirror, ExecutionS
   assert.match(execSrc, /subTab === "cleanroom" && <CleanRoomPanel/);
   assert.match(execSrc, /subTab === "collab" && <CollaborationPanel/);
 
-  const traySrc = fs.readFileSync(path.join(srcRoot, "components/TuckedTray.tsx"), "utf8");
+  const traySrc = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/workspace/TuckedTrayView.tsx"), "utf8");
   assert.match(traySrc, /break-words whitespace-normal/);
   assert.match(traySrc, /查看全文/);
 

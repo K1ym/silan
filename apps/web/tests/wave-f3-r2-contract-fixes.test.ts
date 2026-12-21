@@ -141,7 +141,7 @@ test("Wave F3 R3 (QA-R2-B1, QA-R2-NB1, R2-NB1..R2-NB4): homogeneous override opt
   const browser = fs.readFileSync(path.join(srcRoot, "components/workbench/ManagedBrowserPanel.tsx"), "utf8");
   assert.match(browser, /PreDispatchStateDrifted/, "R2-NB2: clear stagedEffectId on 409 state drift");
 
-  const plans = fs.readFileSync(path.join(srcRoot, "components/workbench/PlanStepsPanel.tsx"), "utf8");
+  const plans = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/workspace/PlanStepsView.tsx"), "utf8");
   assert.match(plans, /runCanDispatch/, "R2-NB3: gate step dispatch on runnable run status");
   assert.match(plans, /ps === "superseded" \|\| ps === "skipped"/, "R2-NB3: allow superseded/skipped incoming edges");
 

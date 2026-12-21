@@ -1,8 +1,9 @@
+import { HeroStageView, type HeroStageAction } from "@silan/ui/workspace";
 import { Folder, Plus, SidebarSimple } from "@/ui/icons";
 import { PromptBar } from "@/components/PromptBar";
 import type { ResolvedThinkingCapability } from "@/lib/thinkingCatalog";
 import type { ThinkingEffort } from "@/lib/v04Contracts";
-import { SilanLogo, type SilanMotionState } from "@/ui/SilanLogo";
+import type { SilanMotionState } from "@/ui/SilanLogo";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
 import type {
   AttachedChip,
@@ -12,15 +13,8 @@ import type {
   SpaceNote,
   VaultKeyRecord,
 } from "@/types/domain";
-import { cn } from "@/lib/cn";
 
-/**
- * Serene Zero-Mock Home Stage:
- * - Official Canon C-B Frameless Liquid Glass Quarter Forget-Me-Not (52px)
- * - Clean Outfit / CJK editorial heading strictly reflecting real Space/Bot state
- * - Optical Liquid Glass rimmed composer + sculpted chin
- * - Real contextual entry chips (zero fake demo quick-actions!)
- */
+/** Thin domain wrapper over `@silan/ui/workspace` `HeroStageView` + `PromptBar`. */
 export function HeroStage({
   sessionKey,
   persona,
@@ -88,119 +82,81 @@ export function HeroStage({
       ? `${activeSpace.name}`
       : "此刻想理清什么？";
 
-  const subtext = persona.isRole
+  const subtitle = persona.isRole
     ? persona.isolationNote ?? persona.roleLabel
     : activeSpace?.description || (activeSpace ? "所有笔记、裁决与本地语境已就绪" : "选择空间沉淀长期记忆，或直接发起单次提问");
 
+  const actions: HeroStageAction[] =
+    spaces.length === 0
+      ? [
+          {
+            id: "new-space",
+            label: "新建空间",
+            icon: <Plus size={14} />,
+            onClick: onOpenAllSpaces,
+            emphasize: true,
+          },
+        ]
+      : [
+          ...(activeSpace
+            ? [
+                {
+                  id: "documents",
+                  label: `动态笔记 (${activeSpaceNotes.length})`,
+                  icon: <SilanUiIcon name="dynamic-note" size={14} />,
+                  onClick: onOpenDocuments,
+                },
+                {
+                  id: "files",
+                  label: `本地文件 (${activeSpace.mountedFolders.length})`,
+                  icon: <Folder size={13.5} />,
+                  onClick: onOpenFiles,
+                },
+              ]
+            : []),
+          {
+            id: "workbench",
+            label: "打开工作台",
+            icon: <SidebarSimple size={13.5} className="scale-x-[-1]" />,
+            onClick: onOpenWorkbench,
+          },
+        ];
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5">
-      <div className="anim-fade-up mx-auto my-auto flex w-full max-w-[660px] flex-col items-center py-8 pb-16 md:pb-24">
-        {/* Official Canon C-B Frameless Liquid Glass Quarter Forget-Me-Not */}
-        <div className="mb-7 flex flex-col items-center text-center">
-          <div className="mb-3.5 flex items-center justify-center">
-            {persona.isRole && persona.monogram ? (
-              <div className="flex size-11 items-center justify-center rounded-drawer bg-surface font-display text-title font-heading text-ink shadow-card">
-                {persona.monogram}
-              </div>
-            ) : (
-              <SilanLogo size={52} variant="quarter-glass" state={flowerState} />
-            )}
-          </div>
-
-          <h1
-            key={heading}
-            className="anim-fade-up font-display text-display font-title tracking-display leading-display text-ink md:text-display-lg"
-          >
-            {heading}
-          </h1>
-          <p className="mt-1.5 max-w-[480px] text-ui text-ink-3">{subtext}</p>
-        </div>
-
-        {/* Liquid Glass Rimmed Composer + Real Scope Chin */}
-        <div className="w-full" style={{ viewTransitionName: "composer" }}>
-          <PromptBar
-            key={sessionKey}
-            mode="hero"
-            persona={persona}
-            spaces={spaces}
-            activeSpaceId={activeSpaceId}
-            activeSpaceNotes={activeSpaceNotes}
-            bots={bots}
-            busy={busy}
-            focusTrigger={focusTrigger}
-            dismissOverlaySignal={dismissOverlaySignal}
-            draftRestore={draftRestore}
-            onClearDraftRestore={onClearDraftRestore}
-            thinkingCapability={thinkingCapability}
-            thinkingEffort={thinkingEffort}
-            onChangeThinkingEffort={onChangeThinkingEffort}
-            onStopGeneration={onStopGeneration}
-            vaultKeys={vaultKeys}
-            onRefreshVault={onRefreshVault}
-            onSelectPersona={onSelectPersona}
-            onSelectSpace={onSelectSpace}
-            onOpenDocuments={onOpenDocuments}
-            onOverlayChange={onOverlayChange}
-            onNotify={onNotify}
-            onSubmit={onSubmitPrompt}
-          />
-        </div>
-
-        {/* Quiet Real Utility Triggers (Zero mock prompt theater) */}
-        <div
-          aria-hidden={heroOverlayOpen}
-          className={cn(
-            "mt-5 flex flex-wrap items-center justify-center gap-1.5 transition-opacity duration-fast",
-            heroOverlayOpen && "pointer-events-none opacity-0",
-          )}
-        >
-          {spaces.length === 0 ? (
-            <button
-              type="button"
-              tabIndex={heroOverlayOpen ? -1 : 0}
-              onClick={onOpenAllSpaces}
-              className="inline-flex h-8.5 items-center gap-1.5 rounded-full px-3 text-ui text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-            >
-              <Plus size={14} />
-              <span>新建空间</span>
-            </button>
-          ) : (
-            <>
-              {activeSpace && (
-                <button
-                  type="button"
-                  tabIndex={heroOverlayOpen ? -1 : 0}
-                  onClick={onOpenDocuments}
-                  className="inline-flex h-8.5 items-center gap-1.5 rounded-full px-3 text-ui text-ink-3 transition-colors hover:bg-hover hover:text-ink"
-                >
-                  <SilanUiIcon name="dynamic-note" size={14} />
-                  <span>动态笔记 ({activeSpaceNotes.length})</span>
-                </button>
-              )}
-              {activeSpace && (
-                <button
-                  type="button"
-                  tabIndex={heroOverlayOpen ? -1 : 0}
-                  onClick={onOpenFiles}
-                  className="inline-flex h-8.5 items-center gap-1.5 rounded-full px-3 text-ui text-ink-3 transition-colors hover:bg-hover hover:text-ink"
-                >
-                  <Folder size={13.5} />
-                  <span>本地文件 ({activeSpace.mountedFolders.length})</span>
-                </button>
-              )}
-              <button
-                type="button"
-                tabIndex={heroOverlayOpen ? -1 : 0}
-                onClick={onOpenWorkbench}
-                className="inline-flex h-8.5 items-center gap-1.5 rounded-full px-3 text-ui text-ink-3 transition-colors hover:bg-hover hover:text-ink"
-              >
-                <SidebarSimple size={13.5} className="scale-x-[-1]" />
-                <span>打开工作台</span>
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
+    <HeroStageView
+      heading={heading}
+      subtitle={subtitle}
+      flowerState={flowerState}
+      monogram={persona.isRole && persona.monogram ? persona.monogram : null}
+      overlayOpen={heroOverlayOpen}
+      actions={actions}
+    >
+      <PromptBar
+        key={sessionKey}
+        mode="hero"
+        persona={persona}
+        spaces={spaces}
+        activeSpaceId={activeSpaceId}
+        activeSpaceNotes={activeSpaceNotes}
+        bots={bots}
+        busy={busy}
+        focusTrigger={focusTrigger}
+        dismissOverlaySignal={dismissOverlaySignal}
+        draftRestore={draftRestore}
+        onClearDraftRestore={onClearDraftRestore}
+        thinkingCapability={thinkingCapability}
+        thinkingEffort={thinkingEffort}
+        onChangeThinkingEffort={onChangeThinkingEffort}
+        onStopGeneration={onStopGeneration}
+        vaultKeys={vaultKeys}
+        onRefreshVault={onRefreshVault}
+        onSelectPersona={onSelectPersona}
+        onSelectSpace={onSelectSpace}
+        onOpenDocuments={onOpenDocuments}
+        onOverlayChange={onOverlayChange}
+        onNotify={onNotify}
+        onSubmit={onSubmitPrompt}
+      />
+    </HeroStageView>
   );
 }

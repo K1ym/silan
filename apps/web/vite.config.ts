@@ -20,7 +20,18 @@ export default defineConfig({
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),
     },
-    dedupe: ["react", "react-dom", "motion", "@base-ui/react"],
+    dedupe: [
+      "react",
+      "react-dom",
+      "motion",
+      "@base-ui/react",
+      "@daypicker/react",
+      "@floating-ui/dom",
+      "@phosphor-icons/react",
+      "cmdk",
+      "date-fns",
+      "streamdown",
+    ],
   },
   server: {
     host: "127.0.0.1",

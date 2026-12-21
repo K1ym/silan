@@ -264,13 +264,15 @@ test("W1-B-5: S2HarnessPolicyPanel / s2AssetsApi full-policy deep-clone preserve
 
 test("W1-B-6: PromptBar wires PromptSteeringProps, keeps <Stop & aria-label=\"停止生成\", and retains draft when queued === false", () => {
   const promptSrc = fs.readFileSync(path.join(srcRoot, "components/PromptBar.tsx"), "utf8");
+  const uiPromptSrc = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/ai/PromptBarView.tsx"), "utf8");
   assert.match(promptSrc, /PromptSteeringProps/);
   assert.match(promptSrc, /onSteerRun/);
-  assert.match(promptSrc, /scrubSteerMessageFixpoint\(raw\)/);
-  assert.match(promptSrc, /aria-label="运行中插话"/);
-  assert.match(promptSrc, /插话/);
-  assert.match(promptSrc, /if \(res\?\.queued\)/, "must clear draft ONLY when queued === true");
-  assert.match(promptSrc, /aria-label="停止生成"/);
-  assert.match(promptSrc, /<Stop\b/);
+  assert.match(uiPromptSrc, /scrubMessageFixpoint\(raw\)/);
+  assert.match(uiPromptSrc, /aria-label="运行中插话"/);
+  assert.match(uiPromptSrc, /插话/);
+  assert.match(uiPromptSrc, /if \(res\?\.queued\)/, "must clear draft ONLY when queued === true");
+  assert.match(uiPromptSrc, /aria-label="停止生成"/);
+  assert.match(uiPromptSrc, /<Stop\b/);
   assert.doesNotMatch(promptSrc, /document\.addEventListener\("pointerdown"/);
+  assert.doesNotMatch(uiPromptSrc, /document\.addEventListener\("pointerdown"/);
 });

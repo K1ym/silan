@@ -1,4 +1,4 @@
-/* Silan v0.5.5-W1 Today V1 Day/Week/Month Calendar & Paper Layout Styles (owned by W1-C) */
+/* Silan UI Workspace Surfaces: Today Calendar & Dynamic Note Menu Styles */
 
 .today-rdp {
   width: 100%;
@@ -135,7 +135,6 @@
   background: var(--ink-4);
 }
 
-/* Routine-inspired quiet schedule row with hairline left accent bar */
 .today-schedule-row {
   position: relative;
   display: flex;
@@ -176,7 +175,6 @@
   opacity: 1;
 }
 
-/* Calm borderless editorial writing textarea */
 .today-note-textarea {
   caret-color: var(--accent);
   transition: box-shadow var(--dur-fast) var(--ease-out-strong);
@@ -184,6 +182,120 @@
 
 .today-note-textarea:focus {
   box-shadow: -2px 0 var(--page), -4px 0 var(--line-accent);
+}
+
+/* Selection & Table BubbleMenu */
+.silan-bubble-menu {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: calc(100vw - 24px);
+  padding: 4px;
+  border-radius: var(--radius-popover);
+}
+
+.silan-bubble-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 6px;
+  border-radius: var(--radius-control);
+  color: var(--ink-2);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-ui);
+  transition: background-color var(--dur-micro) ease, color var(--dur-micro) ease;
+}
+
+.silan-bubble-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.silan-bubble-btn[data-active="true"] {
+  background: var(--accent-tint);
+  color: var(--accent-ink);
+}
+
+.silan-bubble-btn-label {
+  padding: 0 7px;
+  white-space: nowrap;
+}
+
+.silan-bubble-btn-danger:hover {
+  background: var(--red-tint);
+  color: var(--red);
+}
+
+.silan-bubble-sep {
+  width: var(--border-hairline);
+  height: 16px;
+  margin: 0 3px;
+  background: var(--line);
+}
+
+.silan-bubble-input {
+  width: 196px;
+  max-width: 55vw;
+  height: 26px;
+  padding: 0 8px;
+  border: var(--border-hairline) solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--page);
+  color: var(--ink);
+  font-size: var(--text-meta);
+  outline: none;
+}
+
+.silan-bubble-input:focus {
+  border-color: var(--line-accent);
+}
+
+/* DragHandle Trigger & Block Action Menu */
+.silan-drag-handle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-control);
+  color: inherit;
+  cursor: grab;
+}
+
+.silan-drag-handle-btn:active {
+  cursor: grabbing;
+}
+
+.silan-block-menu-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-row);
+  color: var(--ink-2);
+  font-size: var(--text-ui);
+  text-align: left;
+  transition: background-color var(--dur-micro) ease, color var(--dur-micro) ease;
+}
+
+.silan-block-menu-item:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.silan-block-menu-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.silan-block-menu-danger:hover:not(:disabled) {
+  background: var(--red-tint);
+  color: var(--red);
 }
 
 @media (max-width: 768px), (pointer: coarse) {

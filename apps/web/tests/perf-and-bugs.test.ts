@@ -1157,10 +1157,10 @@ test("Phase2A: modelErrorTranslator <= 85 LOC, error translations, ?view=setting
   assert.match(modalSrc, /@base-ui\/react\/dialog/);
   assert.match(sheetSrc, /@base-ui\/react\/drawer/);
 
-  const cmdkSrc = fs.readFileSync(path.join(srcRoot, "components/CommandPalette.tsx"), "utf8");
+  const cmdkSrc = fs.readFileSync(path.join(uiSrcRoot, "workspace/CommandPaletteView.tsx"), "utf8");
   assert.match(cmdkSrc, /from\s+["']cmdk["']/);
 
-  const sideSrc = fs.readFileSync(path.join(srcRoot, "components/Sidebar.tsx"), "utf8");
+  const sideSrc = fs.readFileSync(path.join(uiSrcRoot, "workspace/SidebarView.tsx"), "utf8");
   assert.match(sideSrc, /onPointerEnter.*onPrefetchSpace/);
 
   const privModalsSrc = fs.readFileSync(path.join(srcRoot, "features/settings/PrivacyModals.tsx"), "utf8");
@@ -1314,11 +1314,12 @@ test("Phase2A R2 Fixes (FE2A-R2-B1, FE2A-B4, FE2A-R2-NB1/NB2): mergeWorkspaceEff
   assert.equal(matchesPaletteQuery("generic 笔记", ["Generic Title", "动态笔记"]), true);
   assert.equal(matchesPaletteQuery("ZEBRA_FTS_BODY_9911", ["Generic Title", "Alpha · v1"]), false);
   const paletteSrc = fs.readFileSync(path.join(srcRoot, "components/CommandPalette.tsx"), "utf8");
-  assert.match(paletteSrc, /shouldFilter=\{false\}/);
+  const paletteViewSrc = fs.readFileSync(path.resolve(srcRoot, "../../../packages/ui/src/workspace/CommandPaletteView.tsx"), "utf8");
+  assert.match(paletteViewSrc, /shouldFilter=\{false\}/);
   assert.match(paletteSrc, /serverResult\.matchedQuery\s*===\s*q/);
   assert.match(paletteSrc, /serverMatchedIds\.has\(r\.id\)/);
-  assert.match(paletteSrc, /value=\{item\.id\}/, "Command.Item must use immutable item.id so 180ms FTS hint enrichment never drops aria-selected/Enter (FE2A-R3-B1)");
-  assert.match(paletteSrc, /value=\{activeValue\}/, "Command root must control activeValue with fallback to renderedIds[0] (FE2A-R3-B1)");
+  assert.match(paletteViewSrc, /value=\{item\.id\}/, "Command.Item must use immutable item.id so 180ms FTS hint enrichment never drops aria-selected/Enter (FE2A-R3-B1)");
+  assert.match(paletteViewSrc, /value=\{activeValue\}/, "Command root must control activeValue with fallback to renderedIds[0] (FE2A-R3-B1)");
 
   // 6. FE2A-R2-NB1: SpaceWorkspace guards [p.space.id] reset with prevSpaceIdRef so StrictMode keeps highlight
   const wsSrc = fs.readFileSync(path.join(srcRoot, "features/space/SpaceWorkspace.tsx"), "utf8");
