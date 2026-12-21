@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Toaster, toast } from "sonner";
 import { SilanMotionProvider } from "@silan/ui/motion";
 import {
+  CATEGORY_META,
   DEFAULT_TOKEN_TUNE,
   buildTokenCssVars,
   isTokenTuneDirty,
@@ -20,7 +21,7 @@ import { OssAdoptLabPage, type OssExperimentId } from "./experiments/OssAdoptLab
 
 const JOURNEY_SEARCH_META: readonly { id: UxJourneyId; label: string; subtitle: string; keywords: readonly string[] }[] = [
   { id: "today", label: "01 · 早晨打开 Today", subtitle: "日历回溯、随手记、挂载空间推荐与个人 Wiki 安静回执撤销", keywords: ["today", "日历", "随手记", "wiki", "跟进"] },
-  { id: "s2", label: "02 · 完整 S2 执行与打断", subtitle: "实时思考计时、工具步骤、中途软插话、2PC 待确认与一键撤回", keywords: ["s2", "steering", "插话", "待确认", "diff", "执行"] },
+  { id: "s2", label: "02 · 完整 S2 执行与打断", subtitle: "升级版 Reasoning 流式思考、ChainOfThought 多步链路、软插话与 2PC 待确认", keywords: ["s2", "reasoning", "chain", "steering", "插话", "待确认", "diff", "执行"] },
   { id: "note", label: "03 · 动态笔记共编与冲突", subtitle: "斜杠菜单、真表格、划词浮栏、纸边边注与共享修订冲突卡", keywords: ["动态笔记", "斜杠", "表格", "边注", "冲突"] },
   { id: "privacy", label: "04 · 隐私边界与彻底遗忘", subtitle: "误贴密钥拦截脱敏、信任单元边界与彻底遗忘诚实空态", keywords: ["隐私", "密钥", "遗忘", "信任单元", "安全"] },
   { id: "mobile", label: "05 · 移动端 390px 单手实操", subtitle: "390px 抽屉导航、托盘待确认、引用展开与单手输入体验", keywords: ["390px", "移动端", "单手", "抽屉"] },
@@ -39,7 +40,7 @@ export function App() {
   });
   const [activeTab, setActiveTab] = useState<StudioTab>("craft");
   const [viewport, setViewport] = useState<StudioViewport>("desktop");
-  const [selectedStoryId, setSelectedStoryId] = useState<string>(() => ALL_STORIES[0]?.id ?? "button");
+  const [selectedStoryId, setSelectedStoryId] = useState<string>(() => ALL_STORIES[0]?.id ?? "design-tokens");
   const [activeJourney, setActiveJourney] = useState<UxJourneyId>("today");
   const [activeExperiment, setActiveExperiment] = useState<OssExperimentId>("totem-avatar");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -122,12 +123,20 @@ export function App() {
     ];
 
     for (const st of ALL_STORIES) {
+      const cat = CATEGORY_META[st.category];
       items.push({
         id: `story-${st.id}`,
         group: "组件",
         label: `${st.titleZh} (${st.name})`,
-        subtitle: `${st.importPath} · ${st.summary}`,
-        keywords: [...(st.keywords ?? []), st.tier, st.name, st.titleZh],
+        subtitle: `${cat.label} · ${st.importPath} · ${st.summary}`,
+        keywords: [
+          ...(st.keywords ?? []),
+          st.category,
+          cat.label,
+          cat.shortEn,
+          st.name,
+          st.titleZh,
+        ],
         onSelect: () => {
           setSelectedStoryId(st.id);
           setActiveTab("craft");

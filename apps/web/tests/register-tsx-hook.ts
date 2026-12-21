@@ -46,6 +46,7 @@ const REANCHOR_BARE_PREFIXES = [
   "@streamdown/",
   "shiki",
   "react-resizable-panels",
+  "use-stick-to-bottom",
 ];
 
 function shouldReanchorToWeb(spec: string): boolean {

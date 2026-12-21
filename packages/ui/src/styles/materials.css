@@ -70,6 +70,61 @@
   contain: layout style;
 }
 
+.mat-frosted-panel {
+  position: relative;
+  background: var(--glass-solid);
+  border: var(--border-hairline) solid var(--line);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    var(--silan-shadow-card);
+  contain: layout style;
+}
+
+.mat-optical-surface {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(
+      115% 95% at 100% 0%,
+      color-mix(in oklab, var(--accent) 11%, transparent) 0%,
+      color-mix(in oklab, var(--accent) 3%, transparent) 44%,
+      transparent 72%
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--surface) 96%, var(--page)) 0%,
+      var(--surface) 100%
+    );
+  border: var(--border-hairline) solid color-mix(in oklab, var(--accent) 22%, var(--line));
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    var(--silan-shadow-card);
+  contain: layout style;
+}
+
+.mat-optical-halo {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(
+      90% 110% at 96% 100%,
+      color-mix(in oklab, var(--accent) 16%, transparent) 0%,
+      color-mix(in oklab, var(--accent) 5%, transparent) 46%,
+      transparent 76%
+    ),
+    radial-gradient(
+      70% 80% at 6% 0%,
+      color-mix(in oklab, var(--accent) 6%, transparent) 0%,
+      transparent 65%
+    ),
+    var(--surface);
+  border: var(--border-hairline) solid color-mix(in oklab, var(--accent) 28%, var(--line));
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    var(--silan-shadow-raised);
+  contain: layout style;
+}
+
 .mat-composer {
   border-radius: var(--radius-composer);
   background: var(--composer);
@@ -115,6 +170,12 @@
     backdrop-filter: blur(calc(8px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
     -webkit-backdrop-filter: blur(calc(8px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
   }
+
+  .mat-frosted-panel {
+    background: var(--glass-fill);
+    backdrop-filter: blur(calc(14px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+    -webkit-backdrop-filter: blur(calc(14px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+  }
 }
 
 /* Tablet / Phone GPU budget cap */
@@ -135,7 +196,8 @@
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   .mat-glass-chrome,
   .mat-glass-rail,
-  .mat-sheet-header {
+  .mat-sheet-header,
+  .mat-frosted-panel {
     background: var(--glass-solid);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -149,9 +211,11 @@
 [data-transparency="reduced"] .mat-glass-chrome,
 [data-transparency="reduced"] .mat-glass-rail,
 [data-transparency="reduced"] .mat-sheet-header,
+[data-transparency="reduced"] .mat-frosted-panel,
 [data-perf-mode="smooth"] .mat-glass-chrome,
 [data-perf-mode="smooth"] .mat-glass-rail,
-[data-perf-mode="smooth"] .mat-sheet-header {
+[data-perf-mode="smooth"] .mat-sheet-header,
+[data-perf-mode="smooth"] .mat-frosted-panel {
   background: var(--glass-solid);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;

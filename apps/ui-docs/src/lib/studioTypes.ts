@@ -2,38 +2,135 @@ import type { ReactNode } from "react";
 
 export type StudioTab = "craft" | "flows" | "lab";
 export type StudioViewport = "desktop" | "mobile";
-export type ComponentTier = "core" | "brand" | "ai" | "workspace";
 export type StudioDensity = "compact" | "comfortable" | "spacious";
 
-export const TIER_META: Record<
-  ComponentTier,
-  { label: string; badge: string; importPath: string; description: string }
+/**
+ * Lobe UI–aligned 11-group orthogonal taxonomy (Design Charter v2.0 §五.4).
+ */
+export type ComponentCategory =
+  | "tokens"
+  | "general"
+  | "layout"
+  | "navigation"
+  | "data-entry"
+  | "data-display"
+  | "feedback"
+  | "ai-chat"
+  | "a2ui"
+  | "workspace"
+  | "brand-craft";
+
+export type ComponentTier = ComponentCategory;
+
+export const CATEGORY_ORDER: readonly ComponentCategory[] = [
+  "tokens",
+  "general",
+  "layout",
+  "navigation",
+  "data-entry",
+  "data-display",
+  "feedback",
+  "ai-chat",
+  "a2ui",
+  "workspace",
+  "brand-craft",
+];
+
+export const CATEGORY_META: Record<
+  ComponentCategory,
+  { index: string; label: string; shortEn: string; badge: string; importPath: string; description: string }
 > = {
-  core: {
-    label: "基础原语",
+  tokens: {
+    index: "0",
+    label: "0. Design Tokens",
+    shortEn: "Design Tokens",
+    badge: "@silan/ui/tokens",
+    importPath: "@silan/ui/tokens",
+    description: "单一 CSS 变量规范板：勿忘我钴蓝与语义色、双极中性阶梯、同心圆角、磨砂折射材质、字栈与 VSync 动效",
+  },
+  general: {
+    index: "1",
+    label: "1. General",
+    shortEn: "通用",
     badge: "@silan/ui/core",
     importPath: "@silan/ui/core",
-    description: "按钮、表单、浮层、计时、代码差异与滚动边缘等通用交互积木",
+    description: "按钮、动作图标组、复制片段、键盘徽标、行内编辑与通用标签原语",
   },
-  brand: {
-    label: "品牌与图腾",
-    badge: "@silan/ui/brand",
-    importPath: "@silan/ui/brand",
-    description: "勿忘我标准标志与自然动效、瓷石协作者图腾、18 枚领域图标与空态插画",
+  layout: {
+    index: "2",
+    label: "2. Layout",
+    shortEn: "布局",
+    badge: "@silan/ui/core",
+    importPath: "@silan/ui/core",
+    description: "发丝分隔线、可拖拽分栏、瓷面容器、滚动边缘渐隐与回底浮钮",
   },
-  ai: {
-    label: "AI 与代理原语",
+  navigation: {
+    index: "3",
+    label: "3. Navigation",
+    shortEn: "导航",
+    badge: "@silan/ui/core",
+    importPath: "@silan/ui/core",
+    description: "无障碍标签页、手风琴、面包屑、右键菜单、滑动高亮与动态笔记目录大纲",
+  },
+  "data-entry": {
+    index: "4",
+    label: "4. Data Entry",
+    shortEn: "数据录入",
+    badge: "@silan/ui/core",
+    importPath: "@silan/ui/core",
+    description: "输入框、自增高文本域、复选/单选/开关、滑块、搜索栏、多选空间 Combobox 与快捷键录制",
+  },
+  "data-display": {
+    index: "5",
+    label: "5. Data Display",
+    shortEn: "数据展示",
+    badge: "@silan/ui/core",
+    importPath: "@silan/ui/core",
+    description: "头像组、文件语义图标、键值描述、代码差异与变更比例条、实时计时、平滑数字与二维码",
+  },
+  feedback: {
+    index: "6",
+    label: "6. Feedback",
+    shortEn: "反馈与浮层",
+    badge: "@silan/ui/core",
+    importPath: "@silan/ui/core",
+    description: "语义轻横幅、进度条、低对比瓷面骨架屏、模态弹窗、抽屉、气泡浮层与品牌空态插画",
+  },
+  "ai-chat": {
+    index: "7",
+    label: "7. AI & Chat",
+    shortEn: "对话与思考流",
     badge: "@silan/ui/ai",
     importPath: "@silan/ui/ai",
-    description: "对话输入框、思考与执行时间线、待确认边界、记忆引用、边注与跟进",
+    description: "流式 Reasoning 思考流、多步 ChainOfThought 链路、输入框、2PC 待确认、工具芯片、记忆引用、边注与密钥防漏",
+  },
+  a2ui: {
+    index: "8",
+    label: "8. A2UI",
+    shortEn: "声明式动态卡片",
+    badge: "@silan/ui/core",
+    importPath: "@silan/ui/core",
+    description: "面向未来动态界面生成的声明式指标卡（StatCard / MetricStrip）与 SurfaceSpec 组合画布",
   },
   workspace: {
-    label: "工作区复合视图",
+    index: "9",
+    label: "9. Workspace & Sovereignty",
+    shortEn: "工作区与主权边界",
     badge: "@silan/ui/workspace",
     importPath: "@silan/ui/workspace",
-    description: "纯 Props 驱动的侧栏、命令检索、Today、动态笔记浮栏、信任单元与计划视图",
+    description: "侧栏、顶栏、命令检索、折入托盘、动态笔记共编浮栏、Today 日历、信任单元、冲突合并与设置外壳",
+  },
+  "brand-craft": {
+    index: "10",
+    label: "10. Brand & Craft Effects",
+    shortEn: "品牌与高级光感材质",
+    badge: "@silan/ui/brand",
+    importPath: "@silan/ui/brand",
+    description: "勿忘我自然动效标志、1,152 瓷石协作者图腾、18 枚领域图标、高级磨砂/日光折射光感面板与微质感原语",
   },
 };
+
+export const TIER_META = CATEGORY_META;
 
 export type StoryControlSpec =
   | { key: string; label: string; kind: "boolean" }
@@ -66,10 +163,11 @@ export interface ComponentStoryEntry<P extends Record<string, unknown> = Record<
   id: string;
   name: string;
   titleZh: string;
-  tier: ComponentTier;
+  category: ComponentCategory;
   importPath: string;
   summary: string;
   keywords?: readonly string[];
+  isTokensBoard?: boolean;
   initialProps: P;
   controls: readonly StoryControlSpec[];
   api: readonly PropApiRow[];
@@ -117,13 +215,14 @@ export function buildTokenCssVars(state: TokenTuneState, dark: boolean): Record<
   const vars: Record<string, string> = {};
   if (state.radiusScale !== 1) {
     const r = (base: number) => `${Math.round(base * state.radiusScale * 10) / 10}px`;
-    vars["--radius-badge"] = r(6);
-    vars["--radius-control"] = r(8);
-    vars["--radius-row"] = r(10);
-    vars["--radius-popover"] = r(14);
-    vars["--radius-card"] = r(16);
-    vars["--radius-drawer"] = r(18);
-    vars["--radius-sheet"] = r(22);
+    vars["--radius-scale"] = String(state.radiusScale);
+    vars["--radius-badge"] = r(4);
+    vars["--radius-control"] = r(6);
+    vars["--radius-row"] = r(8);
+    vars["--radius-popover"] = r(10);
+    vars["--radius-card"] = r(12);
+    vars["--radius-drawer"] = r(14);
+    vars["--radius-sheet"] = r(20);
   }
   if (state.borderContrast !== 1) {
     const pct = Math.round(Math.min(28, Math.max(4, (dark ? 12 : 10) * state.borderContrast)));
@@ -150,11 +249,11 @@ export function buildTokenCssVars(state: TokenTuneState, dark: boolean): Record<
     vars["--accent-ink"] = vars["--accent"];
   }
   if (state.leadingScale !== 1) {
-    vars["--leading-ui"] = String(Math.round(1.45 * state.leadingScale * 100) / 100);
-    vars["--leading-prose"] = String(Math.round(1.7 * state.leadingScale * 100) / 100);
+    vars["--leading-ui"] = String(Math.round(1.5 * state.leadingScale * 100) / 100);
+    vars["--leading-prose"] = String(Math.round(1.66 * state.leadingScale * 100) / 100);
   }
   if (state.shadowDepth !== 1) {
-    vars["--shadow-card"] =
+    vars["--silan-shadow-card"] =
       state.shadowDepth === 0
         ? "0 0 0 1px var(--line)"
         : `0 ${Math.round(8 * state.shadowDepth)}px ${Math.round(24 * state.shadowDepth)}px -8px color-mix(in oklab, var(--ink) ${Math.round(9 * state.shadowDepth)}%, transparent), 0 0 0 1px var(--line)`;

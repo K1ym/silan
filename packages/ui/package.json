@@ -40,7 +40,8 @@
     "@floating-ui/dom": "^1.8.1",
     "@streamdown/cjk": "^1.0.7",
     "shiki": "^4.6.1",
-    "streamdown": "^2.8.3"
+    "streamdown": "^2.8.3",
+    "use-stick-to-bottom": "^1.1.6"
   },
   "peerDependenciesMeta": {
     "@daypicker/react": { "optional": true },
@@ -51,7 +52,8 @@
     "react-resizable-panels": { "optional": true },
     "shiki": { "optional": true },
     "sonner": { "optional": true },
-    "streamdown": { "optional": true }
+    "streamdown": { "optional": true },
+    "use-stick-to-bottom": { "optional": true }
   },
   "devDependencies": {
     "@base-ui/react": "^1.10.0",
@@ -72,6 +74,7 @@
     "shiki": "^4.6.1",
     "sonner": "^2.0.8",
     "streamdown": "^2.8.3",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "use-stick-to-bottom": "^1.1.6"
   }
 }

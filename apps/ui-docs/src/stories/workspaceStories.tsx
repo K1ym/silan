@@ -3,10 +3,10 @@ import { Badge, Button, Hotkey, Input, SegmentedControl, Switch } from "@silan/u
 import { SilanLogo, type SilanMotionState } from "@silan/ui/brand";
 import {
   AgentTurnHeader, ApprovalCard, AttachedChipRow, BatchConfirmCard, ChannelFailoverNotice,
-  CitationPill, CitationPillGroup, ComposerChinView, EmptyReplyNotice, ExecutionStepList,
-  ExecutionTimeline, FollowUpList, FollowUpPill, LoadingState, MarginNoteCard,
+  ChatTurnFrame, CitationPill, CitationPillGroup, ComposerChinView, EmptyReplyNotice,
+  ExecutionStepList, ExecutionTimeline, FollowUpList, FollowUpPill, MarginNoteCard,
   PasteSecretCardView, PromptBarView, ShikiCodeBlock, StreamingMarkdown, StreamingText,
-  ThinkingEffortPopover, ThinkingState, ToolChips, TurnActionBar, UserMessageBubble,
+  ThinkingEffortPopover, ToolChips, TurnActionBar, UserMessageBubble,
   type ApprovalItem, type AttachedChipItem, type BatchConfirmItem, type ExecutionStepItem,
   type FollowUpItem, type MarginNoteStatus, type PendingSecretMeta, type PromptMentionItem,
   type PromptPersonaOption, type PromptSpaceOption, type ThinkingEffort, type ToolCallDisplayItem,
@@ -70,7 +70,7 @@ const SAMPLE_MD = `本次秋季展览的动线已结合 [记忆:mem-light|场馆
 const SAMPLE_STEPS: readonly ExecutionStepItem[] = [
   { id: "st-1", stepIndex: 0, title: "读取空间内 4 份动态笔记与照明参数", status: "done", statusLabel: "已完成", statusTone: "green", durationMs: 420 },
   { id: "st-2", stepIndex: 1, title: "在受限沙箱校验预算合计与工期冲突", status: "done", statusLabel: "已复算", statusTone: "green", durationMs: 1280, isSandbox: true, outputPreview: "total_items=14 | budget_delta=+0.0% | conflicts=0" },
-  { id: "st-3", stepIndex: 2, title: "生成两份动态笔记修订补丁等待确认", status: "running", statusLabel: "进行中", statusTone: "accent", startedAtMs: Date.now() - 3200 },
+  { id: "st-3", stepIndex: 2, title: "生成两份动态笔记修订补丁等待确认", status: "running", statusLabel: "处理中", statusTone: "accent", startedAtMs: Date.now() - 3200 },
 ];
 const SAMPLE_TOOLS: readonly ToolCallDisplayItem[] = [
   { key: "tc1", name: "read_note", label: "读取 展馆平面图.md", groupName: "资料读取", isReadKind: true, status: "completed", resultDetail: "已读取 18 行结构化尺寸" },
@@ -102,24 +102,14 @@ function PromptBarDemo({ mode, busy, blindReview, showSpace, hideChin, notify }:
   );
 }
 
-function ApprovalCardDemo({ compact, busy, spaceName, notify }: { compact: boolean; busy: boolean; spaceName: string; notify: (m: string) => void }) {
+function ApprovalSuiteDemo({ compact, busy, spaceName, showBatch, notify }: { compact: boolean; busy: boolean; spaceName: string; showBatch: boolean; notify: (m: string) => void }) {
   const [st, setSt] = useState<"pending" | "authorized" | "cancelled" | "snoozed">("pending");
+  const [batchState, setBatchState] = useState<"staged" | "committed" | "undone" | "rejected">("staged");
   const item: ApprovalItem = st === "pending"
     ? { id: "apr-1", statusLabel: "待确认", statusTone: "amber", actionable: true, title: "发送展馆灯光确认邮件", subtitle: "将向合作灯光工作室发送 1 封附带时间表的邮件", target: "lighting@gallery-partner.example", outcomeDetail: "正文包含周五 14:00 试灯时段与 3200K 色温要求。" }
     : st === "authorized"
       ? { id: "apr-1", statusLabel: "已授权执行中", statusTone: "accent", actionable: false, inProgress: true, title: "发送展馆灯光确认邮件", subtitle: "已获得你的确认授权，系统正在外发并等待回执", target: "lighting@gallery-partner.example", outcomeDetail: "回执编号：tx-2026-1018-09" }
       : { id: "apr-1", statusLabel: st === "cancelled" ? "已取消" : "已暂缓", statusTone: "neutral", actionable: false, title: "发送展馆灯光确认邮件", subtitle: st === "cancelled" ? "你已明确取消此外部动作，未发生外发" : "已本地暂缓，稍后可在 Today 再次审阅", target: "lighting@gallery-partner.example" };
-  return (
-    <div className="flex flex-col gap-2">
-      <ApprovalCard item={item} spaceName={spaceName} busy={busy} compact={compact} onAuthorize={() => { setSt("authorized"); notify("已确认执行，等待外发回执"); }} onCancel={() => { setSt("cancelled"); notify("已取消本次外发动作"); }} onSnooze={() => { setSt("snoozed"); notify("已暂缓待确认项"); }} />
-      {st !== "pending" && <div className="flex justify-end"><Button size="xs" variant="quiet" onClick={() => setSt("pending")}>重置为待确认</Button></div>}
-    </div>
-  );
-}
-
-function ExecutionSuiteDemo({ status, defaultOpen, canInterject, compact, notify }: { status: "running" | "done" | "waiting" | "error"; defaultOpen: boolean; canInterject: boolean; compact: boolean; notify: (m: string) => void }) {
-  const [batchState, setBatchState] = useState<"staged" | "committed" | "undone" | "rejected">("staged");
-  const stMeta = { running: { label: "执行中", tone: "accent" as const }, done: { label: "已完成", tone: "green" as const }, waiting: { label: "等待确认", tone: "amber" as const }, error: { label: "需复核", tone: "red" as const } }[status];
   const batchItem: BatchConfirmItem = {
     batchId: "batch-exhibit-01", summary: "批量更新 2 份动态笔记的布展时段与纸张参数", totalTargets: 2, status: batchState,
     statusLabel: batchState === "staged" ? "待确认" : batchState === "committed" ? "已写入" : batchState === "undone" ? "已撤回" : "已拒绝",
@@ -133,6 +123,23 @@ function ExecutionSuiteDemo({ status, defaultOpen, canInterject, compact, notify
   };
   return (
     <div className="flex flex-col gap-3">
+      <ApprovalCard item={item} spaceName={spaceName} busy={busy} compact={compact} onAuthorize={() => { setSt("authorized"); notify("已确认执行，等待外发回执"); }} onCancel={() => { setSt("cancelled"); notify("已取消本次外发动作"); }} onSnooze={() => { setSt("snoozed"); notify("已暂缓待确认项"); }} />
+      {st !== "pending" && <div className="flex justify-end"><Button size="xs" variant="quiet" onClick={() => setSt("pending")}>重置外部待确认卡</Button></div>}
+      {showBatch && (
+        <>
+          <BatchConfirmCard item={batchItem} compact={compact} onApprove={(c) => { setBatchState("committed"); notify(c ? "已批准写入并继续执行" : "已批准写入 2 份对象"); }} onReject={() => { setBatchState("rejected"); notify("已拒绝本次批量改动"); }} onUndo={() => { setBatchState("undone"); notify("已一键撤回本轮全部改动"); }} />
+          {batchState !== "staged" && <div className="flex justify-end"><Button size="xs" variant="quiet" onClick={() => setBatchState("staged")}>重置批量确认卡</Button></div>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ExecutionSuiteDemo({ status, defaultOpen, canInterject, failoverReason, notify }: { status: "running" | "done" | "waiting" | "error"; defaultOpen: boolean; canInterject: boolean; failoverReason: string; notify: (m: string) => void }) {
+  const [showFailover, setShowFailover] = useState(true);
+  const stMeta = { running: { label: "处理中", tone: "accent" as const }, done: { label: "已完成", tone: "green" as const }, waiting: { label: "等待确认", tone: "amber" as const }, error: { label: "未完成", tone: "red" as const } }[status];
+  return (
+    <div className="flex flex-col gap-3">
       <ExecutionTimeline
         summaryLine="整理秋季展览排期并校验 2 份动态笔记修订" statusLabel={stMeta.label} statusTone={stMeta.tone}
         harnessLabel="sandbox-v2" steps={SAMPLE_STEPS} isStreaming={status === "running"} canInterject={canInterject} defaultOpen={defaultOpen}
@@ -142,8 +149,15 @@ function ExecutionSuiteDemo({ status, defaultOpen, canInterject, compact, notify
         }}
       />
       <ToolChips items={SAMPLE_TOOLS} />
-      <BatchConfirmCard item={batchItem} compact={compact} onApprove={(c) => { setBatchState("committed"); notify(c ? "已批准写入并继续执行" : "已批准写入 2 份对象"); }} onReject={() => { setBatchState("rejected"); notify("已拒绝本次批量改动"); }} onUndo={() => { setBatchState("undone"); notify("已一键撤回本轮全部改动"); }} />
-      {batchState !== "staged" && <div className="flex justify-end"><Button size="xs" variant="quiet" onClick={() => setBatchState("staged")}>重置批量确认卡</Button></div>}
+      <div className="rounded-card border border-line-soft bg-canvas p-3">
+        <div className="mb-1.5 text-micro text-ink-4">独立步骤列表（ExecutionStepList · 含上下文整理提示）</div>
+        <ExecutionStepList steps={SAMPLE_STEPS.slice(0, 2)} notice={{ label: "上下文整理", detail: "已归并 3 份早期草稿以保留核心照明约束", attempt: 1, maxAttempts: 2 }} compact />
+      </div>
+      {showFailover ? (
+        <ChannelFailoverNotice variant="inline" item={{ id: "fo-1", fromLabel: "主通道", toLabel: "备用通道", reasonCopy: failoverReason }} onDismiss={() => { setShowFailover(false); notify("已收起通道切换回执"); }} />
+      ) : (
+        <div className="flex justify-end"><Button size="xs" variant="quiet" onClick={() => setShowFailover(true)}>恢复通道切换回执</Button></div>
+      )}
     </div>
   );
 }
@@ -256,7 +270,7 @@ function HeroTrayDemo({ trayTier, flowerState, heading, notify }: { trayTier: st
         <div className="flex flex-col">
           <TuckedTrayView
             approval={trayTier === "p0-approval" ? { id: "t-apr", stateLabel: "待确认", actionable: true, title: "发送展馆试灯日程邮件", subtitle: "1 封外部邮件", target: "studio@lighting.example", outcomeDetail: "周五 14:00 到场核对 3200K 轨道灯" } : null}
-            activeExecution={trayTier === "p1-execution" ? { id: "t-exec", label: "执行中", detail: "正在汇总 4 份空间动态笔记并比对排期冲突…", tone: "accent", actionLabel: "查看步骤" } : null}
+            activeExecution={trayTier === "p1-execution" ? { id: "t-exec", label: "处理中", detail: "正在汇总 4 份空间动态笔记并比对排期冲突…", tone: "accent", actionLabel: "查看步骤" } : null}
             persona={trayTier === "p1-isolation" ? { name: "独立盲审协作者", roleLabel: "仅可见当前选中段落，不读取个人长期记忆", isRole: true, blindReview: true } : null}
             activePlan={trayTier === "p15-plan" ? { id: "t-plan", goal: "完成秋季画册印前核查", verifiedCount: 2, totalCount: 4, status: "running" } : null}
             followup={trayTier === "p2-followup" ? { id: "t-fu", title: "跟进：确认场馆无障碍语音导览牌安装位", status: "waiting", actionLabel: "继续处理" } : null}
@@ -380,10 +394,10 @@ function GovernancePlanDemo({ cellState, planStatus, defaultShowDiff, notify }: 
   );
 }
 
-export const AI_WORKSPACE_STORIES: readonly ComponentStoryEntry[] = [
+export const WORKSPACE_AND_CHAT_STORIES: readonly ComponentStoryEntry[] = [
   defineStory({
     id: "prompt-bar", name: "PromptBarView, ComposerChinView, AttachedChipRow, ThinkingEffortPopover", titleZh: "瓷面对话输入框与下巴栏",
-    tier: "ai", importPath: "@silan/ui/ai", summary: "支持 @ 引用、/ 指令、粘贴凭据拦截、思考深度菜单与空间材料扇形的完整瓷面输入器。", keywords: ["prompt", "composer", "chin", "chips", "thinking", "输入框"],
+    category: "ai-chat", importPath: "@silan/ui/ai", summary: "支持 @ 引用、/ 指令、粘贴凭据拦截、思考深度菜单与空间材料扇形的完整瓷面输入器。", keywords: ["prompt", "composer", "chin", "chips", "thinking", "输入框"],
     initialProps: { mode: "docked" as "hero" | "docked", busy: false, blindReview: false, showSpace: true, hideChin: false },
     controls: [sel("mode", "排布模式", [["docked", "底部停靠 docked"], ["hero", "首页居中 hero"]]), bool("busy", "运行中 busy"), bool("blindReview", "独立盲审舱"), bool("showSpace", "挂载空间"), bool("hideChin", "隐藏下巴栏")],
     api: [api("mode", '"hero" | "docked"', '"docked"', "首页展开态或底部紧凑停靠态"), api("chips / onChipsChange", "AttachedChipItem[]", "[]", "引用动态笔记、本地文件或凭据脱敏标签条"), api("supportedThinkingEfforts", "ThinkingEffort[]", "undefined", "声明支持的思考深度档位（为空自动隐藏）"), api("onSubmit", "(payload) => void", "undefined", "提交已通过明文凭据防线的消息载荷")],
@@ -402,38 +416,12 @@ export const AI_WORKSPACE_STORIES: readonly ComponentStoryEntry[] = [
   }),
 
   defineStory({
-    id: "thinking-loading", name: "ThinkingState, LoadingState, ChannelFailoverNotice", titleZh: "思考过程、加载态与通道切换回执",
-    tier: "ai", importPath: "@silan/ui/ai", summary: "去卡片化左侧细线思考折叠条、克制单行加载指示器与无损通道切换回执。", keywords: ["thinking", "loading", "failover", "思考", "加载", "通道"],
-    initialProps: { isStreaming: true, hasAnswerText: false, expanded: true, showElapsed: true, failoverReason: "rate_limited" },
-    controls: [bool("isStreaming", "流式思考 isStreaming"), bool("hasAnswerText", "正文已到达"), bool("expanded", "展开思考内容"), bool("showElapsed", "显示毫秒计时"), sel("failoverReason", "切换原因", [["rate_limited", "频率受限"], ["quota_exhausted", "额度用尽"], ["overloaded", "负载过高"], ["auth_expired", "凭据过期"]])],
-    api: [api("thinking", "string", "required", "思考过程正文，空串不渲染"), api("isStreaming / hasAnswerText", "boolean", "false", "正文到达前自动展开并闪烁钴蓝点"), api("item", "FailoverNoticeItem | null", "null", "ChannelFailoverNotice 通道无缝接续数据")],
-    renderPreview: (p, ctx) => (
-      <div className="flex flex-col gap-3.5">
-        <ThinkingState thinking={"1. 先核对秋季展览空间内 4 份最新动态笔记的时间戳。\n2. 对比 135g 无涂布哑光纸与原有印刷报价的差额。\n3. 准备结构化修订草案，暂不触发任何外部发送。"} isStreaming={p.isStreaming} hasAnswerText={p.hasAnswerText} expanded={p.expanded} showElapsed={p.showElapsed} startedAtMs={Date.now() - 4800} />
-        <LoadingState label="正在读取本地空间记忆索引…" compact />
-        <ChannelFailoverNotice variant="inline" item={{ id: "fo-1", fromLabel: "主通道", toLabel: "备用通道", reasonCopy: p.failoverReason }} onDismiss={() => ctx.notify("已收起通道切换回执")} />
-      </div>
-    ),
-    renderMatrix: () => makeMatrix([
-      <ThinkingState thinking="核对空间动态笔记并归纳下一步。" hasAnswerText elapsedMs={2400} />,
-      <LoadingState label="正在连接本地宿主…" compact />,
-      <ThinkingState thinking="展开阅读完整推理链条。" expanded elapsedMs={3100} />,
-      <div className="opacity-50"><LoadingState label="当前无后台任务" compact /></div>,
-      <ThinkingState thinking="正在流式检索 12 条相关记忆…" isStreaming startedAtMs={Date.now() - 2500} />,
-      <ChannelFailoverNotice variant="inline" item={{ id: "e1", fromLabel: "通道 A", toLabel: "通道 B", reasonCopy: "auth_expired" }} />,
-      <ThinkingState expanded thinking="正在逐条交叉核验秋季独立摄影展布展动线、灯光色温标准、画册纸张报价以及场馆无障碍通行规范之间的潜在冲突。" elapsedMs={14800} />,
-      <ChannelFailoverNotice variant="inline" item={{ id: "m1", fromLabel: "主通道", toLabel: "本地备路", reasonCopy: "overloaded" }} />,
-    ]),
-    buildCode: (p) => `import { ThinkingState, LoadingState, ChannelFailoverNotice } from "@silan/ui/ai";\n\n<ThinkingState thinking="正在核对空间资料…" isStreaming={${p.isStreaming}} expanded={${p.expanded}} showElapsed={${p.showElapsed}} />\n<LoadingState label="正在读取…" compact />`,
-  }),
-
-  defineStory({
-    id: "approval-card", name: "ApprovalCard", titleZh: "外部动作待确认卡片",
-    tier: "ai", importPath: "@silan/ui/ai", summary: "诚实区分「暂缓 / 取消 / 确认执行」的外发门禁卡片，授权后立即切换为不重复索权的执行回执态。", keywords: ["approval", "gate", "confirm", "待确认", "确认执行"],
-    initialProps: { compact: false, busy: false, spaceName: "秋季展览空间" },
-    controls: [bool("compact", "紧凑模式 compact"), bool("busy", "处理中 busy"), txt("spaceName", "所属空间名")],
-    api: [api("item", "ApprovalItem", "required", "待确认动作元数据与状态语义"), api("onAuthorize / onCancel / onSnooze", "(id: string) => void", "undefined", "三路诚实动作回调"), api("compact", "boolean", "false", "抽屉内无边框紧凑排布")],
-    renderPreview: (p, ctx) => <ApprovalCardDemo {...p} notify={ctx.notify} />,
+    id: "approval-card", name: "ApprovalCard, BatchConfirmCard", titleZh: "2PC 外发待确认与批量共改确认卡",
+    category: "ai-chat", importPath: "@silan/ui/ai", summary: "诚实区分「暂缓 / 取消 / 确认执行」的外发门禁卡，以及支持多文件 Diff 审阅与一键原子撤回的批量确认卡。", keywords: ["approval", "batch", "gate", "confirm", "diff", "undo", "待确认", "批量确认"],
+    initialProps: { compact: false, busy: false, spaceName: "秋季展览空间", showBatch: true },
+    controls: [bool("compact", "紧凑模式 compact"), bool("busy", "处理中 busy"), bool("showBatch", "同时展示 BatchConfirmCard"), txt("spaceName", "所属空间名")],
+    api: [api("item (ApprovalCard)", "ApprovalItem", "required", "外部动作待确认元数据与状态语义"), api("onAuthorize / onCancel / onSnooze", "(id: string) => void", "undefined", "三路诚实确认门禁回调"), api("item (BatchConfirmCard)", "BatchConfirmItem | null", "null", "多对象统一 Diff 标签页与原子撤回状态"), api("onApprove / onReject / onUndo", "() => void", "undefined", "批量写入确认、拒绝与一键撤回动作")],
+    renderPreview: (p, ctx) => <ApprovalSuiteDemo {...p} notify={ctx.notify} />,
     renderMatrix: () => makeMatrix([
       <ApprovalCard compact item={{ id: "1", statusLabel: "待确认", statusTone: "amber", actionable: true, title: "发送日历邀请", subtitle: "给 2 位协作摄影师" }} onAuthorize={() => undefined} onCancel={() => undefined} />,
       <ApprovalCard compact item={{ id: "2", statusLabel: "待确认", statusTone: "amber", actionable: true, title: "导出展览清单 PDF", subtitle: "写入桌面文件夹" }} onSnooze={() => undefined} onAuthorize={() => undefined} />,
@@ -442,17 +430,17 @@ export const AI_WORKSPACE_STORIES: readonly ComponentStoryEntry[] = [
       <ApprovalCard compact item={{ id: "5", statusLabel: "已授权执行中", statusTone: "accent", actionable: false, inProgress: true, title: "外发试灯时间表", subtitle: "等待远端服务器回执" }} />,
       <ApprovalCard compact item={{ id: "6", statusLabel: "已拦截", statusTone: "red", actionable: false, title: "外发含敏感凭据正文", subtitle: "策略门禁已阻止发送", outcomeDetail: "检测到未脱敏令牌字段" }} />,
       <ApprovalCard compact spaceName="二零二六秋季独立摄影展筹备空间" item={{ id: "7", statusLabel: "待确认", statusTone: "amber", actionable: true, title: "向三家印务工坊同步最终无涂布哑光纸画册打样规格说明与交付时间表", subtitle: "包含 3 个附件与 1 份修订摘要", target: "mailto:print-studio-east@example.org" }} onAuthorize={() => undefined} onCancel={() => undefined} />,
-      <ApprovalCard compact item={{ id: "8", statusLabel: "待确认", statusTone: "amber", actionable: true, title: "确认写入 2 份笔记", subtitle: "支持一键撤回" }} onSnooze={() => undefined} onCancel={() => undefined} onAuthorize={() => undefined} />,
+      <BatchConfirmCard compact item={{ batchId: "b390", summary: "批量修订 2 份动态笔记", totalTargets: 2, status: "staged", statusLabel: "待确认", statusTone: "amber", canDecide: true, canUndo: false, tabs: [{ id: "t1", label: "动线.md", bytesChanged: 42, diff: "@@ -1 +1 @@\n-旧时段\n+新时段" }] }} onApprove={() => undefined} onReject={() => undefined} />,
     ]),
-    buildCode: (p) => `import { ApprovalCard } from "@silan/ui/ai";\n\n<ApprovalCard item={approvalItem} spaceName="${p.spaceName}" compact={${p.compact}} busy={${p.busy}} onAuthorize={handleAuthorize} onCancel={handleCancel} onSnooze={handleSnooze} />`,
+    buildCode: (p) => `import { ApprovalCard, BatchConfirmCard } from "@silan/ui/ai";\n\n<ApprovalCard item={approvalItem} spaceName="${p.spaceName}" compact={${p.compact}} busy={${p.busy}} onAuthorize={handleAuthorize} onCancel={handleCancel} onSnooze={handleSnooze} />\n${p.showBatch ? `<BatchConfirmCard item={batchItem} compact={${p.compact}} onApprove={approveBatch} onReject={rejectBatch} onUndo={undoBatch} />` : ""}`,
   }),
 
   defineStory({
-    id: "execution-timeline", name: "ExecutionTimeline, ExecutionStepList, ToolChips, BatchConfirmCard", titleZh: "执行时间线、工具胶囊与批量共改",
-    tier: "ai", importPath: "@silan/ui/ai", summary: "单行默认折叠执行时间线、沙箱输出抽屉、自动归组读取类工具芯片以及 2PC 批量差异确认与原子撤回。", keywords: ["timeline", "steps", "toolchips", "batch", "diff", "执行", "沙箱"],
-    initialProps: { status: "running" as "running" | "done" | "waiting" | "error", defaultOpen: true, canInterject: true, compact: false },
-    controls: [sel("status", "执行状态", [["running", "运行中 running"], ["done", "已完成 done"], ["waiting", "待确认 waiting"], ["error", "异常 error"]]), bool("defaultOpen", "默认展开步骤"), bool("canInterject", "允许暂停/插话"), bool("compact", "紧凑批量卡")],
-    api: [api("steps / liveSteps", "ExecutionStepItem[]", "[]", "步骤明细列表，支持沙箱输出折叠"), api("canInterject / onInterject", "boolean / fn", "false", "执行中软插话或暂停中止控制"), api("items (ToolChips)", "ToolCallDisplayItem[]", "required", "超过 3 项同类读取自动归并"), api("item (BatchConfirmCard)", "BatchConfirmItem | null", "null", "多对象统一 Diff 确认与原子撤回")],
+    id: "execution-timeline", name: "ExecutionTimeline, ExecutionStepList, ToolChips, ChannelFailoverNotice", titleZh: "执行时间线、工具胶囊与通道回执",
+    category: "ai-chat", importPath: "@silan/ui/ai", summary: "单行默认折叠执行时间线、沙箱输出步骤列表、自动归组读取工具胶囊，以及无损通道切换回执。", keywords: ["timeline", "steps", "toolchips", "failover", "执行", "沙箱", "通道"],
+    initialProps: { status: "running" as "running" | "done" | "waiting" | "error", defaultOpen: true, canInterject: true, failoverReason: "rate_limited" },
+    controls: [sel("status", "执行状态", [["running", "处理中 running"], ["done", "已完成 done"], ["waiting", "等待确认 waiting"], ["error", "未完成 error"]]), bool("defaultOpen", "默认展开步骤"), bool("canInterject", "允许暂停/插话"), sel("failoverReason", "通道切换原因", [["rate_limited", "频率受限"], ["quota_exhausted", "额度用尽"], ["overloaded", "负载过高"], ["auth_expired", "凭据过期"]])],
+    api: [api("steps / liveSteps", "ExecutionStepItem[]", "[]", "ExecutionTimeline / ExecutionStepList 步骤明细，支持沙箱输出折叠"), api("canInterject / onInterject", "boolean / fn", "false", "执行中软插话或暂停中止控制"), api("items (ToolChips)", "ToolCallDisplayItem[]", "required", "超过 3 项同类读取自动归并，自动经过 SecretRedactor 脱敏"), api("item (ChannelFailoverNotice)", "FailoverNoticeItem | null", "null", "通道无损接续切换回执横幅")],
     renderPreview: (p, ctx) => <ExecutionSuiteDemo {...p} notify={ctx.notify} />,
     renderMatrix: () => makeMatrix([
       <ExecutionTimeline summaryLine="核对空间资料" statusLabel="已完成" statusTone="green" steps={SAMPLE_STEPS.slice(0, 1)} />,
@@ -460,31 +448,53 @@ export const AI_WORKSPACE_STORIES: readonly ComponentStoryEntry[] = [
       <ExecutionStepList steps={SAMPLE_STEPS.slice(0, 2)} compact />,
       <ExecutionTimeline summaryLine="只读归档记录" statusLabel="已归档" statusTone="neutral" />,
       <ExecutionStepList steps={[SAMPLE_STEPS[2]!]} notice={{ label: "上下文整理", detail: "压缩早期草稿", attempt: 1, maxAttempts: 2 }} isStreaming compact />,
-      <ExecutionTimeline summaryLine="写入阶段发生冲突" statusLabel="已回滚" statusTone="red" settledCopy={{ status: "failed", text: "检测到远端并发修改，未提交本地改动。" }} />,
+      <ChannelFailoverNotice variant="inline" item={{ id: "e1", fromLabel: "主通道", toLabel: "备用通道", reasonCopy: "auth_expired" }} />,
       <ToolChips items={SAMPLE_TOOLS} />,
-      <BatchConfirmCard compact item={{ batchId: "b390", summary: "批量修订 2 份动态笔记", totalTargets: 2, status: "staged", statusLabel: "待确认", statusTone: "amber", canDecide: true, canUndo: false, tabs: [{ id: "t1", label: "动线.md", bytesChanged: 42, diff: "@@ -1 +1 @@\n-旧时段\n+新时段" }] }} onApprove={() => undefined} onReject={() => undefined} />,
+      <ChannelFailoverNotice variant="inline" item={{ id: "m1", fromLabel: "主通道", toLabel: "本地备路", reasonCopy: "overloaded" }} />,
     ]),
-    buildCode: (p) => `import { ExecutionTimeline, ToolChips, BatchConfirmCard } from "@silan/ui/ai";\n\n<ExecutionTimeline summaryLine="整理空间排期" statusLabel="执行中" statusTone="accent" defaultOpen={${p.defaultOpen}} canInterject={${p.canInterject}} steps={steps} />`,
+    buildCode: (p) => `import { ExecutionTimeline, ExecutionStepList, ToolChips, ChannelFailoverNotice } from "@silan/ui/ai";\n\n<ExecutionTimeline summaryLine="整理空间排期" statusLabel="处理中" statusTone="accent" defaultOpen={${p.defaultOpen}} canInterject={${p.canInterject}} steps={steps} />\n<ToolChips items={toolCalls} />\n<ChannelFailoverNotice variant="inline" item={{ id: "fo", fromLabel: "主通道", toLabel: "备用通道", reasonCopy: "${p.failoverReason}" }} />`,
   }),
 
   defineStory({
-    id: "streaming-prose", name: "StreamingMarkdown, StreamingText, ShikiCodeBlock, CitationPill, TurnChromeView, EmptyReplyNotice", titleZh: "流式正文、代码块、记忆引用与轮次外壳",
-    tier: "ai", importPath: "@silan/ui/ai", summary: "面向 CJK 排版的流式 Markdown 渲染、静谧代码块、可点击记忆引用胶囊、沉淀裁决动作栏与空回复重试提示。", keywords: ["markdown", "stream", "shiki", "citation", "turn", "prose", "正文", "引用"],
+    id: "streaming-prose", name: "StreamingMarkdown, StreamingText, ShikiCodeBlock, CitationPill, TurnActionBar, EmptyReplyNotice, ChatTurnFrame", titleZh: "流式正文、代码块、记忆引用与对话轮次框架",
+    category: "ai-chat", importPath: "@silan/ui/ai", summary: "由 ChatTurnFrame 统一编排用户气泡、CJK 流式 Markdown、静谧代码块、可点击记忆引用胶囊、沉淀裁决动作栏与空回复提示。", keywords: ["markdown", "stream", "shiki", "citation", "turn", "chatturnframe", "prose", "正文", "引用"],
     initialProps: { isStreaming: false, showLineNumbers: true, stopReason: "toolUse", showEmptyNotice: false },
     controls: [bool("isStreaming", "流式输入态"), bool("showLineNumbers", "代码块行号"), bool("showEmptyNotice", "显示空回复提示"), sel("stopReason", "空回复原因", [["toolUse", "toolUse 仅工具调用"], ["length", "length 达长度上限"], ["aborted", "aborted 已中止"], ["error", "error 响应中断"]])],
-    api: [api("content", "string", "required", "支持 [记忆:id|标题] 自动转为可点击 CitationPill"), api("showLineNumbers", "boolean", "false", "ShikiCodeBlock / StreamingMarkdown 行号开关"), api("onRecordRuling", "(chosen, flip) => boolean", "undefined", "TurnActionBar 行内裁决记录器"), api("stopReason", "string", "undefined", "EmptyReplyNotice 领域中立停止原因")],
+    api: [api("ChatTurnFrame", 'role: "user" | "agent"', "required", "组合式轮次外壳，统一编排 UserMessageBubble / AgentTurnBody / EmptyReplyNotice / TurnActionBar"), api("content (StreamingMarkdown/Text)", "string", "required", "支持 [记忆:id|标题] 自动转为可点击 CitationPill"), api("showLineNumbers", "boolean", "false", "ShikiCodeBlock / StreamingMarkdown 行号开关"), api("onRecordRuling", "(chosen, flip) => boolean", "undefined", "TurnActionBar 行内裁决记录器")],
     renderPreview: (p, ctx) => (
       <div className="flex flex-col gap-3.5">
-        <UserMessageBubble text="请结合之前的照明备忘和动线记录，给出最终布展检查项。" chips={[{ id: "uc1", label: "秋季展览空间" }]} />
-        <div className="group/turn flex flex-col gap-2.5 rounded-card border border-line bg-surface p-4">
-          <AgentTurnHeader speakerName="Silan" speakerHandle="@silan" icon={<SilanLogo size={18} variant="cobalt" />} />
-          {p.showEmptyNotice ? (
-            <EmptyReplyNotice stopReason={p.stopReason} onRetry={() => ctx.notify("已触发本轮重新生成")} />
-          ) : (
-            <StreamingText content={SAMPLE_MD} isStreaming={p.isStreaming} dark={ctx.dark} showLineNumbers={p.showLineNumbers} onSelectCitation={(id) => ctx.notify(`打开记忆引用详情：${id}`)} onNotify={ctx.notify} />
-          )}
-          <CitationPillGroup items={[{ id: "mem-light", label: "场馆照明备忘", source: "10月12日" }, { id: "mem-flow", label: "上届观众动线", source: "空间记忆" }]} onSelect={(id) => ctx.notify(`定位引用：${id}`)} />
-          <TurnActionBar copyContent={SAMPLE_MD} citationCount={2} isLatest canSaveToNote canRecordRuling onInspectCitations={() => ctx.notify("展开 2 条记忆引用")} onSaveToNote={() => { ctx.notify("已沉淀为动态笔记"); return true; }} onRecordRuling={(c) => { ctx.notify(`已记录裁决：${c}`); return true; }} onRecordMemory={() => { ctx.notify("已记入长期记忆"); return true; }} onNotify={ctx.notify} />
+        <ChatTurnFrame role="user" text="请结合之前的照明备忘和动线记录，给出最终布展检查项。" chips={[{ id: "uc1", label: "秋季展览空间" }]} />
+        <div className="rounded-card border border-line bg-surface p-4">
+          <ChatTurnFrame
+            role="agent"
+            showHeader
+            speakerName="Silan"
+            speakerHandle="@silan"
+            headerIcon={<SilanLogo size={18} variant="cobalt" />}
+            isStreaming={p.isStreaming}
+            answerText={p.showEmptyNotice ? "" : SAMPLE_MD}
+            dark={ctx.dark}
+            showCodeLineNumbers={p.showLineNumbers}
+            onSelectCitation={(id) => ctx.notify(`打开记忆引用详情：${id}`)}
+            onNotify={ctx.notify}
+            emptyReply={p.showEmptyNotice ? { stopReason: p.stopReason, onRetry: () => ctx.notify("已触发本轮重新生成") } : null}
+            actions={{
+              copyContent: SAMPLE_MD,
+              citationCount: 2,
+              isLatest: true,
+              canSaveToNote: true,
+              canRecordRuling: true,
+              onInspectCitations: () => ctx.notify("展开 2 条记忆引用"),
+              onSaveToNote: () => { ctx.notify("已沉淀为动态笔记"); return true; },
+              onRecordRuling: (c) => { ctx.notify(`已记录裁决：${c}`); return true; },
+              onRecordMemory: () => { ctx.notify("已记入长期记忆"); return true; },
+              onNotify: ctx.notify,
+            }}
+          >
+            {!p.showEmptyNotice && (
+              <CitationPillGroup items={[{ id: "mem-light", label: "场馆照明备忘", source: "10月12日" }, { id: "mem-flow", label: "上届观众动线", source: "空间记忆" }]} onSelect={(id) => ctx.notify(`定位引用：${id}`)} />
+            )}
+          </ChatTurnFrame>
         </div>
       </div>
     ),
@@ -493,17 +503,17 @@ export const AI_WORKSPACE_STORIES: readonly ComponentStoryEntry[] = [
       <CitationPill id="m-h" label="场馆照明备忘" active />,
       <ShikiCodeBlock code={"const warmth = 3200;\nconst cri = 95;"} lang="ts" showLineNumbers />,
       <EmptyReplyNotice stopReason="aborted" disabled />,
-      <StreamingMarkdown content="正在整理印刷纸样与预算核对清单…" isStreaming />,
+      <StreamingText content="正在整理印刷纸样与预算核对清单…" isStreaming />,
       <EmptyReplyNotice stopReason="error" onRetry={() => undefined} />,
       <UserMessageBubble text="请帮我把上周独立书店巡展筹备会里确认的三项展台尺寸规范和宣传折页印刷要求整理成一份可直接发给布展团队的核查清单。" />,
-      <div className="flex flex-col gap-2"><AgentTurnHeader speakerName="Silan" autoAttachedBot /><CitationPill id="m390" label="动态笔记 · 动线" /><EmptyReplyNotice stopReason="length" onRetry={() => undefined} /></div>,
+      <div className="flex flex-col gap-2"><AgentTurnHeader speakerName="Silan" autoAttachedBot /><TurnActionBar copyContent="核对完成" citationCount={1} /><EmptyReplyNotice stopReason="length" onRetry={() => undefined} /></div>,
     ]),
-    buildCode: (p) => `import { StreamingText, CitationPillGroup, TurnActionBar } from "@silan/ui/ai";\n\n<StreamingText content={markdown} isStreaming={${p.isStreaming}} showLineNumbers={${p.showLineNumbers}} onSelectCitation={openCitation} />`,
+    buildCode: (p) => `import { ChatTurnFrame, CitationPillGroup } from "@silan/ui/ai";\n\n<ChatTurnFrame role="user" text="请给出最终布展检查项。" />\n<ChatTurnFrame role="agent" showHeader answerText={markdown} isStreaming={${p.isStreaming}} showCodeLineNumbers={${p.showLineNumbers}} onSelectCitation={openCitation} actions={{ copyContent: markdown, citationCount: 2, isLatest: true }} />`,
   }),
 
   defineStory({
     id: "paste-secret", name: "PasteSecretCardView", titleZh: "粘贴边界明文凭据拦截卡",
-    tier: "ai", importPath: "@silan/ui/ai", summary: "安全不变式：明文凭据绝不进入 React State 或 DOM，仅展示脱敏掩码并提供存入密钥库 / 仅脱敏 / 撤销三路处置。", keywords: ["secret", "paste", "vault", "redact", "密钥", "拦截", "安全"],
+    category: "ai-chat", importPath: "@silan/ui/ai", summary: "安全不变式：明文凭据绝不进入 React State 或 DOM，仅展示脱敏掩码并提供存入密钥库 / 仅脱敏 / 撤销三路处置。", keywords: ["secret", "paste", "vault", "redact", "密钥", "拦截", "安全"],
     initialProps: { saving: false, redactedCount: 1, hasError: false },
     controls: [bool("saving", "写入中 saving"), rng("redactedCount", "拦截数量", 1, 4, 1), bool("hasError", "模拟写入异常")],
     api: [api("intercept", "PendingSecretMeta | null", "null", "仅含脱敏 maskedHint 与脱敏后文本，绝不含明文"), api("consumeRawSecret", "() => string", "required", "一次性 Ref 消费器，仅在确认存库瞬间提取"), api("onInsertVaultRef", "(secretName, meta) => void", "required", "存库成功后插入 {{secret:NAME}} 占位符")],
@@ -527,7 +537,7 @@ export const AI_WORKSPACE_STORIES: readonly ComponentStoryEntry[] = [
 
   defineStory({
     id: "margin-followup", name: "MarginNoteCard, FollowUpPill, FollowUpList", titleZh: "边注建议卡与双向跟进清单",
-    tier: "ai", importPath: "@silan/ui/ai", summary: "支持采纳 / 连续 2 次忽略静默归档的边注卡片，以及「我来跟进 / 对方跟进」双列清单。", keywords: ["margin", "followup", "todo", "边注", "跟进", "清单"],
+    category: "ai-chat", importPath: "@silan/ui/ai", summary: "支持采纳 / 连续 2 次忽略静默归档的边注卡片，以及「我来跟进 / 对方跟进」双列清单。", keywords: ["margin", "followup", "todo", "边注", "跟进", "清单"],
     initialProps: { layout: "split" as "split" | "flat", compact: false, showCompleted: false },
     controls: [sel("layout", "跟进排布", [["split", "双向分栏 split"], ["flat", "单列平铺 flat"]]), bool("compact", "紧凑密度 compact"), bool("showCompleted", "默认展开已完成")],
     api: [api("status (MarginNoteCard)", '"pending" | "accepted" | "dismissed"', '"pending"', "边注审阅生命周期状态"), api("dismissCount / archiveThreshold", "number", "0 / 2", "连续忽略达到阈值自动静默归档"), api("direction (FollowUpItem)", '"mine" | "theirs"', "required", "我来跟进 / 对方跟进方向标识")],
@@ -547,7 +557,7 @@ export const AI_WORKSPACE_STORIES: readonly ComponentStoryEntry[] = [
 
   defineStory({
     id: "sidebar-topbar", name: "NavigationRailView, ExpandedNavigationView, AppTopbarView, CommandPaletteView", titleZh: "导航窄轨、浮层侧栏、顶栏与命令检索",
-    tier: "workspace", importPath: "@silan/ui/workspace", summary: "纯 Props 驱动的液态玻璃窄轨 / 展开侧栏（支持单人零噪点与共享空间分组）、48px 顶栏及真实 cmdk 检索弹窗。", keywords: ["sidebar", "rail", "topbar", "command", "palette", "侧栏", "导航", "顶栏"],
+    category: "workspace", importPath: "@silan/ui/workspace", summary: "纯 Props 驱动的液态玻璃窄轨 / 展开侧栏（支持单人零噪点与共享空间分组）、48px 顶栏及真实 cmdk 检索弹窗。", keywords: ["sidebar", "rail", "topbar", "command", "palette", "侧栏", "导航", "顶栏"],
     initialProps: { activeView: "home" as SidebarNavKey, daemonState: "ready" as AppTopbarDaemonState, includeShared: true, pendingCount: 2 },
     controls: [sel("activeView", "当前视图", [["home", "对话 home"], ["now", "Today now"], ["knowledge", "知识 knowledge"], ["bots", "协作者 bots"], ["playbooks", "流程 playbooks"], ["space", "空间 space"]]), sel("daemonState", "宿主连接态", [["ready", "就绪 ready"], ["connecting", "连接中 connecting"], ["offline", "离线 offline"], ["denied", "鉴权失败 denied"]]), bool("includeShared", "包含共享空间分组"), rng("pendingCount", "Today 待办角标", 0, 9, 1)],
     api: [api("activeView", '"home" | "now" | "knowledge" | "bots" | "playbooks" | "space"', "required", "当前激活主导航项"), api("daemonState", '"connecting" | "unauthenticated" | "ready" | "denied" | "offline" | "error"', '"ready"', "顶栏诚实宿主健康指示"), api("groups (CommandPaletteView)", "CommandPaletteGroup[]", "required", "分组检索结果，支持快捷键与空态插画")],
@@ -567,7 +577,7 @@ export const AI_WORKSPACE_STORIES: readonly ComponentStoryEntry[] = [
 
   defineStory({
     id: "hero-tray", name: "HeroStageView, TuckedTrayView", titleZh: "瓷白首页舞台与 5 级单槽托盘",
-    tier: "workspace", importPath: "@silan/ui/workspace", summary: "严格满足单槽仲裁优先级（P0 待确认 > P1 执行/盲审 > P1.5 计划 > P2 跟进 > P3 引用）的贴合托盘与无框勿忘我首页舞台。", keywords: ["hero", "tray", "tucked", "priority", "首页", "托盘"],
+    category: "workspace", importPath: "@silan/ui/workspace", summary: "严格满足单槽仲裁优先级（P0 待确认 > P1 执行/盲审 > P1.5 计划 > P2 跟进 > P3 引用）的贴合托盘与无框勿忘我首页舞台。", keywords: ["hero", "tray", "tucked", "priority", "首页", "托盘"],
     initialProps: { trayTier: "p0-approval", flowerState: "idle" as SilanMotionState, heading: "此刻想理清什么？" },
     controls: [sel("trayTier", "托盘优先级档位", [["p0-approval", "P0 · 待确认门禁"], ["p1-execution", "P1 · 实时执行中"], ["p1-isolation", "P1 · 协作者盲审隔离"], ["p15-plan", "P1.5 · 活跃计划"], ["p2-followup", "P2 · 跟进提醒"], ["p3-quote", "P3 · 选区引用"], ["idle", "空闲隐藏（零噪音）"]]), sel("flowerState", "勿忘我动效态", [["idle", "idle"], ["wind", "wind"], ["thinking", "thinking"], ["working", "working"], ["done", "done"]]), txt("heading", "主标题 heading")],
     api: [api("flowerState", "SilanMotionState", '"idle"', "驱动 52px 无框液态玻璃勿忘我动效"), api("resolveTuckedTrayMode", "(input) => TuckedTrayMode", "pure fn", "纯函数优先级仲裁，任意时刻至多展示 1 条托盘")],
@@ -577,7 +587,7 @@ export const AI_WORKSPACE_STORIES: readonly ComponentStoryEntry[] = [
       <TuckedTrayView followup={{ id: "f1", title: "跟进：核对纸张报价", status: "pending" }} onSelectFollowup={() => undefined} />,
       <TuckedTrayView activePlan={{ id: "p1", goal: "完成印前核查", verifiedCount: 2, totalCount: 4, status: "running" }} onOpenPlan={() => undefined} />,
       <TuckedTrayView persona={{ name: "盲审协作者", roleLabel: "隔离只读", isRole: true, blindReview: true }} onResetPersona={() => undefined} />,
-      <TuckedTrayView activeExecution={{ label: "执行中", detail: "正在比对 4 份动态笔记…", tone: "accent" }} />,
+      <TuckedTrayView activeExecution={{ label: "处理中", detail: "正在比对 4 份动态笔记…", tone: "accent" }} />,
       <TuckedTrayView approval={{ id: "a1", stateLabel: "待确认", actionable: true, title: "发送外部试灯邮件", target: "studio@example.com" }} onAuthorize={() => undefined} onCancel={() => undefined} />,
       <TuckedTrayView activePlan={{ id: "p2", goal: "统筹二零二六秋季独立摄影展画册印前校对与多方场馆排期", verifiedCount: 3, totalCount: 6, status: "replanning" }} onOpenPlan={() => undefined} />,
       <TuckedTrayView approval={{ id: "a2", stateLabel: "待确认", actionable: true, title: "确认写入 2 份笔记" }} onSnooze={() => undefined} onAuthorize={() => undefined} />,
@@ -587,7 +597,7 @@ export const AI_WORKSPACE_STORIES: readonly ComponentStoryEntry[] = [
 
   defineStory({
     id: "note-craft", name: "NoteBubbleMenuView, NoteSlashMenuView, NoteBlockMenuView, NoteEdgeMarginsView", titleZh: "动态笔记浮栏、斜杠菜单与纸边边注",
-    tier: "workspace", importPath: "@silan/ui/workspace", summary: "划词格式与表格工具栏、内联/定位 `/` 斜杠插入菜单、区块转换手柄及纸边钴蓝边注锚点。", keywords: ["note", "bubble", "slash", "block", "margin", "动态笔记", "斜杠", "浮栏"],
+    category: "workspace", importPath: "@silan/ui/workspace", summary: "划词格式与表格工具栏、内联/定位 `/` 斜杠插入菜单、区块转换手柄及纸边钴蓝边注锚点。", keywords: ["note", "bubble", "slash", "block", "margin", "动态笔记", "斜杠", "浮栏"],
     initialProps: { inTable: false, hasSelection: true, canConvert: true, deleteAllowed: true },
     controls: [bool("hasSelection", "存在文本选区"), bool("inTable", "位于表格内 inTable"), bool("canConvert", "允许区块转换"), bool("deleteAllowed", "允许删除区块")],
     api: [api("activeMarks", "NoteBubbleActiveMarks", "required", "当前选区激活的标题与行内格式状态"), api("inline (NoteSlashMenuView)", "boolean", "false", "内联渲染或通过 Floating UI 自动跟随光标定位"), api("items (NoteEdgeMarginsView)", "NoteMarginItem[]", "required", "按段落分组的纸边钴蓝边注锚点")],
@@ -607,7 +617,7 @@ export const AI_WORKSPACE_STORIES: readonly ComponentStoryEntry[] = [
 
   defineStory({
     id: "today-suite", name: "TodayCalendarView, TodayDayCard", titleZh: "Today 日历与每日随手记套件",
-    tier: "workspace", importPath: "@silan/ui/workspace", summary: "月 / 周 / 日三模中文日历、日程一键记入随手记、推荐空间路由与单行个人 Wiki 安静回执撤回。", keywords: ["today", "calendar", "daycard", "wiki", "日历", "随手记"],
+    category: "workspace", importPath: "@silan/ui/workspace", summary: "月 / 周 / 日三模中文日历、日程一键记入随手记、推荐空间路由与单行个人 Wiki 安静回执撤回。", keywords: ["today", "calendar", "daycard", "wiki", "日历", "随手记"],
     initialProps: { mode: "month" as TodayCalendarMode, hasPersonalSpace: true, showReceipt: true, saving: false },
     controls: [sel("mode", "日历粒度", [["month", "月视图 month"], ["week", "周视图 week"], ["day", "日视图 day"]]), bool("hasPersonalSpace", "存在个人空间"), bool("showReceipt", "展示安静回执"), bool("saving", "保存中 saving")],
     api: [api("mode / onChangeMode", '"month" | "week" | "day"', "required", "日历视图粒度切换"), api("onLogEventToNote", "(ev) => void", "undefined", "将单条日程直接转入当日随手记"), api("receipt", "TodayDayReceipt | null", "null", "个人 Wiki 安静写入回执与一键撤回")],
@@ -631,7 +641,7 @@ export const AI_WORKSPACE_STORIES: readonly ComponentStoryEntry[] = [
 
   defineStory({
     id: "governance-plan", name: "TrustCellCard, SharedConflictCard, PlanStepsView", titleZh: "信任单元、共享冲突合并与计划树",
-    tier: "workspace", importPath: "@silan/ui/workspace", summary: "1–10 文件能力封套调高预警、409 双栏修订冲突无损合并，以及支持证伪与局部重规划的多步计划树。", keywords: ["trust", "envelope", "conflict", "plan", "assumption", "信任单元", "冲突", "计划"],
+    category: "workspace", importPath: "@silan/ui/workspace", summary: "1–10 文件能力封套调高预警、409 双栏修订冲突无损合并，以及支持证伪与局部重规划的多步计划树。", keywords: ["trust", "envelope", "conflict", "plan", "assumption", "信任单元", "冲突", "计划"],
     initialProps: { cellState: "amortized" as TrustCellState, planStatus: "replanning" as PlanRunStatus, defaultShowDiff: false },
     controls: [sel("cellState", "信任单元状态", [["amortized", "生效中 amortized"], ["learning", "学习中 learning"], ["frozen_by_user", "已冻结 frozen"], ["revoked", "已撤销 revoked"]]), sel("planStatus", "计划运行态", [["running", "进行中 running"], ["replanning", "待重规划 replanning"], ["hysteresis_blocked", "防震荡门禁 hysteresis"], ["completed", "已完成 completed"]]), bool("defaultShowDiff", "冲突卡默认展开 Diff")],
     api: [api("cell / onSaveEnvelope", "TrustCellItem / fn", "required", "单次文件上限调高时自动浮现琥珀色安全提示"), api("card (SharedConflictCard)", "SharedConflictDraft", "required", "409 baseRevision 双栏对照与无损增量合并"), api("bundle (PlanStepsView)", "PlanBundleData | null", "null", "步骤状态、因果边与可证伪前提假设树")],
@@ -655,7 +665,7 @@ export const AI_WORKSPACE_STORIES: readonly ComponentStoryEntry[] = [
 
   defineStory({
     id: "settings-surfaces", name: "SettingsSection, SettingsRow, ConnectorCard", titleZh: "设置分组与连接器卡片",
-    tier: "workspace", importPath: "@silan/ui/workspace", summary: "组合优先的深模块设置外壳：统一分组标题、状态点、连接器边界展开与危险区布局，杜绝弹窗样板膨胀。", keywords: ["settings", "connector", "mcp", "设置", "连接器", "设备"],
+    category: "workspace", importPath: "@silan/ui/workspace", summary: "组合优先的深模块设置外壳：统一分组标题、状态点、连接器边界展开与危险区布局，杜绝弹窗样板膨胀。", keywords: ["settings", "connector", "mcp", "设置", "连接器", "设备"],
     initialProps: { statusTone: "green" as "green" | "amber" | "red" | "neutral", showDetails: true, dangerTone: false },
     controls: [
       sel("statusTone", "连接状态色", [["green", "已连接 green"], ["amber", "需重授权 amber"], ["red", "已停用 red"], ["neutral", "已暂停 neutral"]]),
