@@ -5,15 +5,20 @@ import type { SharedSpaceConflictDraftCard } from "@/lib/v05Contracts";
 
 export type SharedSpaceConflictCardProps = {
   card: SharedSpaceConflictDraftCard;
+  targetBlockId?: string;
   busy?: boolean;
   onAdoptRemote: () => Promise<void> | void;
   onKeepLocal: () => Promise<void> | void;
   onMergeSubmit: (mergedMarkdown: string) => Promise<void> | void;
 };
 
-export function buildDefaultMergedMarkdown(card: SharedSpaceConflictDraftCard): string {
-  const remote = card.remoteCurrentMarkdown.trim();
+export function buildDefaultMergedMarkdown(
+  card: SharedSpaceConflictDraftCard,
+  targetBlockId?: string,
+): string {
   const local = card.localProposedMarkdown.trim();
+  if (!targetBlockId) return local;
+  const remote = card.remoteCurrentMarkdown.trim();
   if (!remote) return local;
   if (!local || remote === local) return remote;
   return `${remote}\n\n${local}`;
@@ -24,18 +29,19 @@ export function buildDefaultMergedMarkdown(card: SharedSpaceConflictDraftCard): 
  */
 export function SharedSpaceConflictCard({
   card,
+  targetBlockId,
   busy = false,
   onAdoptRemote,
   onKeepLocal,
   onMergeSubmit,
 }: SharedSpaceConflictCardProps) {
   const [editingMerge, setEditingMerge] = useState(false);
-  const [mergedDraft, setMergedDraft] = useState(() => buildDefaultMergedMarkdown(card));
+  const [mergedDraft, setMergedDraft] = useState(() => buildDefaultMergedMarkdown(card, targetBlockId));
 
   useEffect(() => {
     setEditingMerge(false);
-    setMergedDraft(buildDefaultMergedMarkdown(card));
-  }, [card.noteId, card.expectedRevision, card.actualRevision, card.localProposedMarkdown, card.remoteCurrentMarkdown]);
+    setMergedDraft(buildDefaultMergedMarkdown(card, targetBlockId));
+  }, [card.noteId, card.expectedRevision, card.actualRevision, card.localProposedMarkdown, card.remoteCurrentMarkdown, targetBlockId]);
 
   return (
     <section
@@ -84,7 +90,11 @@ export function SharedSpaceConflictCard({
       {editingMerge && (
         <div className="mt-3 rounded-row border border-line bg-page p-3">
           <div className="mb-1.5 flex items-center justify-between text-meta">
-            <span className="font-medium text-ink">合并后提交内容（将基于 v{card.actualRevision} 写入）</span>
+            <span className="font-medium text-ink">
+              {targetBlockId
+                ? `合并后提交内容（将基于 v${card.actualRevision} 原位更新该段落）`
+                : `增量补入内容（将基于 v${card.actualRevision} 追加为新段落，不重复远端正文）`}
+            </span>
             <button
               type="button"
               onClick={() => setEditingMerge(false)}
@@ -112,12 +122,19 @@ export function SharedSpaceConflictCard({
           <Button variant="secondary" size="xs" disabled={busy} onClick={() => void onAdoptRemote()}>
             采用远端最新
           </Button>
-          <Button variant="secondary" size="xs" disabled={busy} onClick={() => void onKeepLocal()}>
-            以本地草稿覆盖
-          </Button>
+          {targetBlockId && (
+            <Button
+              variant="secondary"
+              size="xs"
+              disabled={busy || !card.localProposedMarkdown.trim()}
+              onClick={() => void onKeepLocal()}
+            >
+              以本地草稿覆盖
+            </Button>
+          )}
           {!editingMerge ? (
             <Button variant="primary" size="xs" disabled={busy} onClick={() => setEditingMerge(true)}>
-              合并并以 v{card.actualRevision} 重提
+              {targetBlockId ? `合并并以 v${card.actualRevision} 重提` : `以本地增量补入并重提 v${card.actualRevision}`}
             </Button>
           ) : (
             <Button
@@ -126,7 +143,7 @@ export function SharedSpaceConflictCard({
               disabled={busy || !mergedDraft.trim()}
               onClick={() => void onMergeSubmit(mergedDraft)}
             >
-              确认合并并重提
+              {targetBlockId ? "确认合并并重提" : "确认增量补入并重提"}
             </Button>
           )}
         </div>

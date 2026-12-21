@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowClockwise, CaretDown, CaretRight, Plus } from "@/ui/icons";
 import { reflectPlaybookV2 } from "@/api/playbooksV2Api";
@@ -22,6 +22,7 @@ export interface PlaybooksWorkspaceProps {
   activeSpaceId: string | null;
   notesBySpace: Record<string, SpaceNote[]>;
   onSelectSpace?: (spaceId: string) => void;
+  onEnsureSpaceLoaded?: (spaceId: string) => Promise<void> | void;
   onNotify: (msg: string) => void;
 }
 
@@ -53,7 +54,7 @@ export function summarizeDeepReadResult(result: Record<string, unknown>): { labe
 }
 
 export function PlaybooksWorkspace({
-  daemonReady, spaces, activeSpaceId, notesBySpace, onSelectSpace, onNotify,
+  daemonReady, spaces, activeSpaceId, notesBySpace, onSelectSpace, onEnsureSpaceLoaded, onNotify,
 }: PlaybooksWorkspaceProps) {
   const uid = useId();
   const queryClient = useQueryClient();
@@ -75,6 +76,13 @@ export function PlaybooksWorkspace({
   const [reflecting, setReflecting] = useState(false);
   const [reflectNotice, setReflectNotice] = useState<string | null>(null);
   const [v1Open, setV1Open] = useState<boolean | null>(null);
+
+  const ensureSpaceRef = useRef(onEnsureSpaceLoaded);
+  ensureSpaceRef.current = onEnsureSpaceLoaded;
+
+  useEffect(() => {
+    if (daemonReady && effectiveSpaceId) void ensureSpaceRef.current?.(effectiveSpaceId);
+  }, [daemonReady, effectiveSpaceId]);
 
   useEffect(() => {
     setSelectedV2Id(null);
@@ -234,6 +242,7 @@ export function PlaybooksWorkspace({
         {effectiveSpaceId && resolvedPlaybook && (
           <div className="space-y-4">
             <PlaybookV2ReflectCard
+              key={resolvedPlaybook.id}
               spaceId={effectiveSpaceId}
               playbook={resolvedPlaybook}
               proposals={resolvedProposals}

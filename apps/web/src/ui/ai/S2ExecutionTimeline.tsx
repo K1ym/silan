@@ -5,7 +5,7 @@ import { CaretDown, CaretRight, CodeBlock, Pause, Play, Warning } from "@/ui/ico
 import { extractS2WakeRejected, resumeS2Fiber } from "@/api/s2Api";
 import { queryKeys } from "@/lib/queryKeys";
 import { describeS2Status, formatHarnessLabel, formatS2ToolLabel, summarizeS2Trace } from "@/lib/s2TimelineSummary";
-import type { S2ExecutionTrace, S2WakeRejectedOutcome } from "@/lib/v05Contracts";
+import type { S2ExecutionTrace, S2FiberResumeOutcome, S2WakeRejectedOutcome } from "@/lib/v05Contracts";
 import type { AgentToolCall } from "@/types/domain";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
@@ -13,29 +13,23 @@ import { useSilanReducedMotion } from "@/ui/SilanMotionProvider";
 import { cn } from "@/lib/cn";
 
 type DisplayStep = { id: string; toolName: string; status: string; durationMs?: number; preview?: string };
+type SettledTimelineState = { status: "completed" | "rejected" | "failed"; text: string };
 
-/**
- * Calm 1-line default-collapsed S2 execution timeline (`@base-ui/react` Collapsible).
- * Coalesces rapid live updates via `requestAnimationFrame` and respects `useSilanReducedMotion()`.
- */
+export function describeTimelineResumeOutcome(res: S2FiberResumeOutcome, note = ""): SettledTimelineState & { toast: string } {
+  const suffix = note ? `：${note}` : "";
+  if (res.status === "committed" || res.status === "confirmed") return { status: "completed", text: `已按指示继续执行${suffix}`, toast: "已按指示继续执行" };
+  if (res.status === "rejected") return { status: "rejected", text: `已按插话暂停并中止本轮改动${suffix}`, toast: "已按插话暂停并中止本轮改动" };
+  if (res.status === "compensation_incomplete") return { status: "failed", text: `补偿未完成，请核查文件状态${res.error ? `：${res.error}` : ""}`, toast: "补偿未完成，请核查文件状态" };
+  if (res.status === "rolled_back") return { status: "failed", text: `执行回滚，未提交改动${res.error ? `：${res.error}` : ""}`, toast: "执行回滚，未提交改动" };
+  return { status: "failed", text: `执行未完成${suffix}`, toast: "执行未完成" };
+}
+
+/** Calm 1-line default-collapsed S2 execution timeline (`@base-ui/react` Collapsible + rAF coalescing). */
 export const S2ExecutionTimeline = memo(function S2ExecutionTimeline({
-  trace = null,
-  liveTools = [],
-  isStreaming = false,
-  harness = "s2",
-  spaceId = null,
-  suspendedFiberId = null,
-  onNotify,
-  onFiberResumed,
+  trace = null, liveTools = [], isStreaming = false, harness = "s2", spaceId = null, suspendedFiberId = null, onNotify, onFiberResumed,
 }: {
-  trace?: S2ExecutionTrace | null;
-  liveTools?: readonly AgentToolCall[];
-  isStreaming?: boolean;
-  harness?: string | null;
-  spaceId?: string | null;
-  suspendedFiberId?: string | null;
-  onNotify?: (msg: string) => void;
-  onFiberResumed?: () => void;
+  trace?: S2ExecutionTrace | null; liveTools?: readonly AgentToolCall[]; isStreaming?: boolean; harness?: string | null;
+  spaceId?: string | null; suspendedFiberId?: string | null; onNotify?: (msg: string) => void; onFiberResumed?: () => void;
 }) {
   const reducedMotion = useSilanReducedMotion();
   const queryClient = useQueryClient();
@@ -45,7 +39,7 @@ export const S2ExecutionTimeline = memo(function S2ExecutionTimeline({
   const [interjectionText, setInterjectionText] = useState("");
   const [busyAction, setBusyAction] = useState<"approve" | "pause" | null>(null);
   const [wakeRejected, setWakeRejected] = useState<S2WakeRejectedOutcome | null>(null);
-  const [settledNote, setSettledNote] = useState<string | null>(null);
+  const [settled, setSettled] = useState<SettledTimelineState | null>(null);
 
   const [snap, setSnap] = useState(() => ({ trace, liveTools }));
   const rafRef = useRef<number | null>(null);
@@ -54,6 +48,10 @@ export const S2ExecutionTimeline = memo(function S2ExecutionTimeline({
 
   useEffect(() => {
     if (!isStreaming || typeof globalThis.requestAnimationFrame !== "function") {
+      if (rafRef.current !== null && typeof globalThis.cancelAnimationFrame === "function") {
+        globalThis.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
       setSnap({ trace, liveTools });
       return;
     }
@@ -62,13 +60,14 @@ export const S2ExecutionTimeline = memo(function S2ExecutionTimeline({
       rafRef.current = null;
       setSnap({ trace: latestRef.current.trace, liveTools: latestRef.current.liveTools });
     });
-    return () => {
-      if (rafRef.current !== null && typeof globalThis.cancelAnimationFrame === "function") {
-        globalThis.cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-    };
   }, [isStreaming, trace, liveTools]);
+
+  useEffect(() => () => {
+    if (rafRef.current !== null && typeof globalThis.cancelAnimationFrame === "function") {
+      globalThis.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
 
   const effectiveTrace = isStreaming ? snap.trace : trace;
   const effectiveLiveTools = isStreaming ? snap.liveTools : liveTools;
@@ -85,50 +84,30 @@ export const S2ExecutionTimeline = memo(function S2ExecutionTimeline({
   }, [effectiveTrace, effectiveLiveTools]);
 
   const fiberId = suspendedFiberId ?? effectiveTrace?.suspendedFiberId ?? null;
-  const derivedRawStatus = settledNote
-    ? "completed"
-    : fiberId
-      ? "suspended"
-      : isStreaming
-        ? "running"
-        : steps.some((s) => s.status === "error" || s.status === "failed" || s.status === "blocked")
-          ? "failed"
-          : "completed";
+  const derivedRawStatus = settled ? settled.status : fiberId ? "suspended" : isStreaming ? "running"
+    : steps.some((s) => s.status === "error" || s.status === "failed" || s.status === "blocked") ? "failed" : "completed";
   const statusInfo = describeS2Status(derivedRawStatus);
   const summaryLine = summarizeS2Trace(effectiveTrace, effectiveLiveTools);
   const harnessLabel = formatHarnessLabel(harness);
 
   const handleInterjectSubmit = async (approved: boolean) => {
     if (!spaceId || !fiberId || busyAction) return;
-    setBusyAction(approved ? "approve" : "pause");
-    setWakeRejected(null);
+    setBusyAction(approved ? "approve" : "pause"); setWakeRejected(null);
     const trimmed = interjectionText.trim();
     try {
-      const res = await resumeS2Fiber(spaceId, fiberId, {
-        approved,
-        reason: trimmed || (approved ? undefined : "用户暂停并插话调整方向"),
-      });
-      const label = res.status === "rejected" ? "已按插话暂停并中止本轮改动" : "已按指示继续执行";
-      setSettledNote(trimmed ? `${label}：${trimmed}` : label);
-      setInterjectOpen(false);
-      setInterjectionText("");
+      const res = await resumeS2Fiber(spaceId, fiberId, { approved, reason: trimmed || (approved ? undefined : "用户暂停并插话调整方向") });
+      const next = describeTimelineResumeOutcome(res, trimmed);
+      setSettled({ status: next.status, text: next.text }); setInterjectOpen(false); setInterjectionText("");
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.s2Batches(spaceId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.spaceSnapshot(spaceId) }),
       ]);
-      onNotify?.(label);
-      onFiberResumed?.();
+      onNotify?.(next.toast); onFiberResumed?.();
     } catch (err) {
       const rej = extractS2WakeRejected(err);
-      if (rej) {
-        setWakeRejected(rej);
-        onNotify?.("该暂停点已过期或已被处理，无需重复操作");
-      } else {
-        onNotify?.(`操作失败：${err instanceof Error ? err.message : "未知错误"}`);
-      }
-    } finally {
-      setBusyAction(null);
-    }
+      if (rej) { setWakeRejected(rej); onNotify?.("该暂停点已过期或已被处理，无需重复操作"); }
+      else onNotify?.(`操作失败：${err instanceof Error ? err.message : "未知错误"}`);
+    } finally { setBusyAction(null); }
   };
 
   return (
@@ -142,7 +121,7 @@ export const S2ExecutionTimeline = memo(function S2ExecutionTimeline({
           <div className="flex shrink-0 items-center gap-1.5">
             <Badge tone={statusInfo.tone} pill>{statusInfo.label}</Badge>
             <Badge tone="neutral" mono>{harnessLabel}</Badge>
-            {fiberId && spaceId && !settledNote && !wakeRejected && (
+            {fiberId && spaceId && !settled && !wakeRejected && (
               <Button size="xs" variant="secondary" onClick={() => setInterjectOpen((v) => !v)}>
                 <Pause size={11.5} /><span>暂停 / 插话</span>
               </Button>
@@ -198,7 +177,7 @@ export const S2ExecutionTimeline = memo(function S2ExecutionTimeline({
         </Collapsible.Panel>
       </Collapsible.Root>
 
-      {interjectOpen && fiberId && spaceId && !settledNote && (
+      {interjectOpen && fiberId && spaceId && !settled && (
         <div className="mt-2.5 rounded-row border border-line-amber bg-amber-tint p-2.5">
           <div className="mb-1.5 text-meta font-medium text-ink">暂停并插话指示</div>
           <div className="flex flex-wrap items-center gap-2">
@@ -227,7 +206,11 @@ export const S2ExecutionTimeline = memo(function S2ExecutionTimeline({
         </div>
       )}
 
-      {settledNote && <div className="mt-2 rounded-row bg-surface px-2.5 py-1.5 text-meta text-ink-2">{settledNote}</div>}
+      {settled && (
+        <div role={settled.status === "failed" ? "alert" : "status"} className={cn("mt-2 rounded-row px-2.5 py-1.5 text-meta", settled.status === "failed" ? "border border-line-danger bg-red-tint text-red" : "bg-surface text-ink-2")}>
+          {settled.text}
+        </div>
+      )}
     </div>
   );
 });

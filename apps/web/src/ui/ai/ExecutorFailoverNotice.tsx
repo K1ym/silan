@@ -26,10 +26,12 @@ export function ExecutorFailoverNotice({
   event,
   onDismiss,
   variant = "floating",
+  offsetForSiblingToast = false,
 }: {
   event: ExecutorFailoverEvent | null;
   onDismiss?: () => void;
   variant?: "floating" | "inline";
+  offsetForSiblingToast?: boolean;
 }) {
   if (!event) return null;
 
@@ -42,6 +44,7 @@ export function ExecutorFailoverNotice({
       role="status"
       aria-live="polite"
       data-executor-failover={event.id}
+      style={variant === "floating" && offsetForSiblingToast ? { bottom: "7.5rem" } : undefined}
       className={cn(
         variant === "floating"
           ? "silan-auto-receipt anim-fade-up p-3.5"

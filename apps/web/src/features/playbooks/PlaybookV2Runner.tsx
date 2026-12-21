@@ -12,7 +12,15 @@ import { Switch } from "@/ui/Switch";
 import { cn } from "@/lib/cn";
 import { PlaybookV2TrendSparkline } from "@/features/playbooks/PlaybookV2TrendSparkline";
 
-export interface TableRuleRow { id: string; label: string; expression: string }
+export type RecalcRuleOperation = "equals" | "sum" | "diff" | "product" | "ratio";
+export interface TableRuleRow {
+  id: string; label: string; operation: RecalcRuleOperation;
+  operandKeys: string; targetKey: string; expectedValue: string;
+}
+const RULE_OPS: ReadonlyArray<{ value: RecalcRuleOperation; label: string }> = [
+  { value: "equals", label: "等于" }, { value: "sum", label: "求和" },
+  { value: "diff", label: "差值" }, { value: "product", label: "乘积" }, { value: "ratio", label: "比值" },
+];
 export interface PlaybookV2RunnerProps {
   spaceId: string; playbook: PlaybookDefinitionV2; runs: readonly PlaybookRunV2[];
   spaceNotes: SpaceNote[]; onRunUpdated?: (run: PlaybookRunV2) => void; onNotify: (msg: string) => void;
@@ -50,10 +58,19 @@ export function serializePlaybookInputs(playbook: PlaybookDefinitionV2, draft: R
   for (const s of playbook.inputs) {
     const val = draft[s.name];
     if (s.slotType === "table_rules") {
-      const valid = ((Array.isArray(val) ? val : []) as TableRuleRow[]).filter((r) => r.label.trim()).map((r) => ({
-        id: r.id, label: r.label.trim(), operation: "equals" as const,
-        operandKeys: r.expression.split(/[,，、]+/).map((x) => x.trim()).filter(Boolean), expression: r.expression.trim(),
-      }));
+      const valid = ((Array.isArray(val) ? val : []) as TableRuleRow[])
+        .filter((r) => r.label.trim())
+        .map((r) => {
+          const operandKeys = (r.operandKeys ?? "").split(/[,，、]+/).map((x) => x.trim()).filter(Boolean);
+          const targetKey = (r.targetKey ?? "").trim();
+          const rawExp = (r.expectedValue ?? "").trim();
+          const parsedExp = rawExp === "" ? Number.NaN : Number(rawExp);
+          return {
+            id: r.id, label: r.label.trim(), operation: r.operation || ("equals" as const), operandKeys,
+            ...(targetKey ? { targetKey } : {}),
+            ...(Number.isFinite(parsedExp) ? { expectedValue: parsedExp } : {}),
+          };
+        });
       if (valid.length > 0 || s.required) out[s.name] = valid;
     } else if (s.slotType === "number") {
       if (typeof val === "number" && Number.isFinite(val)) out[s.name] = val;
@@ -188,15 +205,22 @@ export function PlaybookV2Runner({ spaceId, playbook, runs, spaceNotes, onRunUpd
                     const rows = (Array.isArray(val) ? val : []) as TableRuleRow[];
                     const patchRow = (idx: number, patch: Partial<TableRuleRow>) => setVal(slot.name, rows.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
                     return (
-                      <div className="space-y-1.5">
+                      <div className="space-y-2">
                         {rows.map((row, idx) => (
-                          <div key={row.id} className="grid grid-cols-[1fr_1fr_auto] gap-1.5">
-                            <Input uiSize="xs" tone="canvas" placeholder="规则项名称" aria-label={`规则项 ${idx + 1}`} value={row.label} onChange={(e) => patchRow(idx, { label: e.target.value })} />
-                            <Input uiSize="xs" tone="canvas" placeholder="核对标准或字段" aria-label={`核对标准 ${idx + 1}`} value={row.expression} onChange={(e) => patchRow(idx, { expression: e.target.value })} />
-                            <Button size="xs" variant="quiet" aria-label="移除规则" onClick={() => setVal(slot.name, rows.filter((_, i) => i !== idx))}><Trash size={12} /></Button>
+                          <div key={row.id} className="space-y-1.5 rounded-control border border-line-soft bg-canvas p-2">
+                            <div className="grid grid-cols-[1fr_auto_auto] gap-1.5">
+                              <Input uiSize="xs" tone="surface" placeholder="规则名称" aria-label={`规则名称 ${idx + 1}`} value={row.label} onChange={(e) => patchRow(idx, { label: e.target.value })} />
+                              <select aria-label={`运算方式 ${idx + 1}`} value={row.operation} onChange={(e) => patchRow(idx, { operation: e.target.value as RecalcRuleOperation })} className="h-7 rounded-control border border-line bg-surface px-2 text-meta text-ink outline-none focus:border-line-strong">{RULE_OPS.map((op) => <option key={op.value} value={op.value}>{op.label}</option>)}</select>
+                              <Button size="xs" variant="quiet" aria-label="移除规则" onClick={() => setVal(slot.name, rows.filter((_, i) => i !== idx))}><Trash size={12} /></Button>
+                            </div>
+                            <div className="grid gap-1.5 sm:grid-cols-3">
+                              <Input uiSize="xs" tone="surface" placeholder="来源字段，如 rev_q1, rev_q2" aria-label={`来源字段 ${idx + 1}`} value={row.operandKeys} onChange={(e) => patchRow(idx, { operandKeys: e.target.value })} />
+                              <Input uiSize="xs" tone="surface" placeholder="目标核对字段，如 rev_total" aria-label={`目标核对字段 ${idx + 1}`} value={row.targetKey} onChange={(e) => patchRow(idx, { targetKey: e.target.value })} />
+                              <Input uiSize="xs" tone="surface" type="number" step="any" placeholder="期望数值（选填）" aria-label={`期望数值 ${idx + 1}`} value={row.expectedValue} onChange={(e) => patchRow(idx, { expectedValue: e.target.value })} />
+                            </div>
                           </div>
                         ))}
-                        <Button id={fieldId} size="xs" variant="quiet" onClick={() => setVal(slot.name, [...rows, { id: `rule_${Date.now().toString(36)}_${rows.length}`, label: "", expression: "" }])}><Plus size={11} />新增一条规则</Button>
+                        <Button id={fieldId} size="xs" variant="quiet" onClick={() => setVal(slot.name, [...rows, { id: `rule_${Date.now().toString(36)}_${rows.length}`, label: "", operation: "equals", operandKeys: "", targetKey: "", expectedValue: "" }])}><Plus size={11} />新增一条规则</Button>
                       </div>
                     );
                   })()}

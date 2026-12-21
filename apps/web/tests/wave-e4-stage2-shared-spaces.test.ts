@@ -41,11 +41,20 @@ module.registerHooks({
 });
 
 const { SidebarSpacesList, hasSharedSpaces } = await import("../src/features/shared/SidebarSpacesList.tsx");
-const { SharedSpaceWorkspaceChrome } = await import("../src/features/shared/SharedSpaceWorkspaceChrome.tsx");
+const { SharedSpaceWorkspaceChrome, computeUsedDisclosureUnits } = await import("../src/features/shared/SharedSpaceWorkspaceChrome.tsx");
 const { SharedSpaceHeaderChrome } = await import("../src/features/shared/SharedSpaceHeaderChrome.tsx");
 const { SharedSpaceConflictCard, buildDefaultMergedMarkdown } = await import("../src/features/shared/SharedSpaceConflictCard.tsx");
-const { SharedSpaceForgetFourStates } = await import("../src/features/shared/SharedSpaceForgetModal.tsx");
-const { NoteConflictBanner } = await import("../src/features/notes/NoteMarginAndConflict.tsx");
+const {
+  SharedSpaceForgetFourStates,
+  SharedSpaceForgetReceiptModal,
+  buildReceiptStateCopy,
+} = await import("../src/features/shared/SharedSpaceForgetModal.tsx");
+const {
+  encodeEnvelopeB64,
+  parsePeerJoinInput,
+  parsePeerPublicCard,
+} = await import("../src/features/shared/SharedSpaceCreateJoinModal.tsx");
+const { NoteConflictBanner, submitDynamicNoteBatches } = await import("../src/features/notes/NoteMarginAndConflict.tsx");
 
 const noop = () => {};
 const asyncNoop = async () => {};
@@ -198,7 +207,7 @@ test("E4-S2C-3: SharedSpaceForgetModal honest 4-state outcomes render all 4 boun
   }
 });
 
-test("E4-S2C-4: SharedSpaceConflictCard 2-column 409 card & NoteConflictBanner delegation", () => {
+test("E4-S2C-4: SharedSpaceConflictCard 2-column 409 card, targetBlockId non-duplication & NoteConflictBanner delegation (B-2)", () => {
   const card = {
     noteId: "note_1",
     spaceId: sharedSpaceItem.id,
@@ -209,9 +218,35 @@ test("E4-S2C-4: SharedSpaceConflictCard 2-column 409 card & NoteConflictBanner d
     conflicts: [{ reason: "RevisionMismatch" }],
     createdAtMs: 1000,
   };
-  assert.equal(buildDefaultMergedMarkdown(card), "远端段落：周四下午 4 点发布。\n\n本地段落：周四下午 3 点发布。");
+  // With targetBlockId: merges remote + local for in-place block update
+  assert.equal(buildDefaultMergedMarkdown(card, "blk_1"), "远端段落：周四下午 4 点发布。\n\n本地段落：周四下午 3 点发布。");
+  // Without targetBlockId (insert fallback): strictly localProposedMarkdown, NEVER duplicates remoteCurrentMarkdown
+  assert.equal(buildDefaultMergedMarkdown(card), "本地段落：周四下午 3 点发布。");
+  assert.equal(buildDefaultMergedMarkdown(card).includes(card.remoteCurrentMarkdown), false);
 
-  const cardHtml = renderToStaticMarkup(
+  const blockCardHtml = renderToStaticMarkup(
+    React.createElement(SharedSpaceConflictCard, {
+      card,
+      targetBlockId: "blk_1",
+      busy: false,
+      onAdoptRemote: asyncNoop,
+      onKeepLocal: asyncNoop,
+      onMergeSubmit: asyncNoop,
+    }),
+  );
+  assert.match(blockCardHtml, /data-shared-conflict-card="true"/);
+  assert.match(blockCardHtml, /data-conflict-col="local"/);
+  assert.match(blockCardHtml, /data-conflict-col="remote"/);
+  assert.match(blockCardHtml, /v4 → v5/);
+  assert.match(blockCardHtml, /你的本地草稿/);
+  assert.match(blockCardHtml, /远端最新修订/);
+  assert.match(blockCardHtml, /本地段落：周四下午 3 点发布。/);
+  assert.match(blockCardHtml, /远端段落：周四下午 4 点发布。/);
+  assert.match(blockCardHtml, /采用远端最新/);
+  assert.match(blockCardHtml, /以本地草稿覆盖/);
+  assert.match(blockCardHtml, /合并并以 v5 重提/);
+
+  const insertFallbackHtml = renderToStaticMarkup(
     React.createElement(SharedSpaceConflictCard, {
       card,
       busy: false,
@@ -220,21 +255,12 @@ test("E4-S2C-4: SharedSpaceConflictCard 2-column 409 card & NoteConflictBanner d
       onMergeSubmit: asyncNoop,
     }),
   );
-  assert.match(cardHtml, /data-shared-conflict-card="true"/);
-  assert.match(cardHtml, /data-conflict-col="local"/);
-  assert.match(cardHtml, /data-conflict-col="remote"/);
-  assert.match(cardHtml, /v4 → v5/);
-  assert.match(cardHtml, /你的本地草稿/);
-  assert.match(cardHtml, /远端最新修订/);
-  assert.match(cardHtml, /本地段落：周四下午 3 点发布。/);
-  assert.match(cardHtml, /远端段落：周四下午 4 点发布。/);
-  assert.match(cardHtml, /采用远端最新/);
-  assert.match(cardHtml, /以本地草稿覆盖/);
-  assert.match(cardHtml, /合并并以 v5 重提/);
+  assert.match(insertFallbackHtml, /以本地增量补入并重提 v5/);
+  assert.doesNotMatch(insertFallbackHtml, /以本地草稿覆盖/);
 
   const bannerHtml = renderToStaticMarkup(
     React.createElement(NoteConflictBanner, {
-      conflict: { message: "NoteRevisionConflict", actualRevision: 5, conflicts: [], sharedConflictCard: card },
+      conflict: { message: "NoteRevisionConflict", actualRevision: 5, conflicts: [], sharedConflictCard: card, targetBlockId: "blk_1" },
       busy: false,
       onReplayMine: asyncNoop,
       onAdoptLatest: asyncNoop,
@@ -242,23 +268,149 @@ test("E4-S2C-4: SharedSpaceConflictCard 2-column 409 card & NoteConflictBanner d
     }),
   );
   assert.match(bannerHtml, /data-shared-conflict-card="true"/, "NoteConflictBanner must render SharedSpaceConflictCard when sharedConflictCard is set");
+  assert.match(bannerHtml, /合并并以 v5 重提/);
+});
+
+test("E4-S2C-R2: Regression gates for B-2 (workbench spaceKind + empty block fallback), B-3 (Host/Peer 2-step), NB-4 (Mode B preview/quota), QA B1/NB2 & RT NB-5", async () => {
+  // B-2: NoteArtifactStage forwards spaceKind into DynamicNoteEditor
+  const artifactStageSrc = fs.readFileSync(path.join(srcRoot, "components/workbench/NoteArtifactStage.tsx"), "utf8");
+  assert.match(artifactStageSrc, /spaceKind=\{space\.spaceKind\}/, "NoteArtifactStage must pass spaceKind into DynamicNoteEditor");
+
+  // B-2: submitDynamicNoteBatches falls back cleanly to standard editNote when shared block content is empty ("")
+  const origFetch = globalThis.fetch;
+  const calledUrls: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === "string" ? input : input.toString();
+    calledUrls.push(url);
+    return new Response(
+      JSON.stringify({
+        note: {
+          id: "n1", spaceId: sharedSpaceItem.id, compartmentId: "cmp_sh1", title: "共享笔记",
+          revision: 2, blocks: [], tags: [], createdAtMs: 1, updatedAtMs: 2,
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }) as typeof fetch;
+  try {
+    await submitDynamicNoteBatches("shared", sharedSpaceItem.id, "n1", [
+      { baseRevision: 1, operations: [{ op: "update", blockId: "blk_1", content: "   " }] },
+    ], "共享笔记");
+    assert.equal(calledUrls.length, 1);
+    assert.match(calledUrls[0], /\/api\/spaces\/shspc_release\/notes\/n1\/edits$/, "empty shared block update must fall back to /api/spaces/.../edits instead of 400");
+
+    // Non-empty single-block shared update routes through /api/shared-spaces/.../edits and attaches __targetBlockId on 409
+    calledUrls.length = 0;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      calledUrls.push(typeof input === "string" ? input : input.toString());
+      return new Response(
+        JSON.stringify({ error: "NoteRevisionConflict", message: "conflict", conflictCard: { noteId: "n1", spaceId: sharedSpaceItem.id, expectedRevision: 1, actualRevision: 2, localProposedMarkdown: "新内容", remoteCurrentMarkdown: "远端", conflicts: [], createdAtMs: 1 } }),
+        { status: 409, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    let caught: unknown = null;
+    try {
+      await submitDynamicNoteBatches("shared", sharedSpaceItem.id, "n1", [
+        { baseRevision: 1, operations: [{ op: "update", blockId: "blk_target_9", content: "新内容" }] },
+      ], "   ");
+    } catch (err) { caught = err; }
+    assert.match(calledUrls[0], /\/api\/shared-spaces\/shspc_release\/notes\/n1\/edits$/);
+    assert.equal((caught as { __targetBlockId?: string })?.__targetBlockId, "blk_target_9");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // B-3: Host rejects self pubId (never demotes Host) & Peer parses handoff bundle vs raw slnsh_* invite
+  const hostPubId = "pub_host_self_1234";
+  assert.throws(
+    () => parsePeerPublicCard(JSON.stringify({ pubId: hostPubId, displayName: "Host", ed25519PubB64: "e".repeat(24), x25519PubB64: "x".repeat(24) }), hostPubId, ""),
+    /不能将本机主持者身份作为新成员重复加入/,
+  );
+  const validPeer = parsePeerPublicCard(
+    JSON.stringify({ pubId: "pub_peer_bob_5678", displayName: "Bob", ed25519PubB64: "e".repeat(24), x25519PubB64: "x".repeat(24) }),
+    hostPubId,
+    "Fallback",
+  );
+  assert.equal(validPeer.pubId, "pub_peer_bob_5678");
+  assert.equal(validPeer.displayName, "Bob");
+
+  const encoded = encodeEnvelopeB64({ msgType: "SPACE_KEY_ROTATION", v: 1 });
+  assert.deepEqual(JSON.parse(Buffer.from(encoded, "base64").toString("utf8")), { msgType: "SPACE_KEY_ROTATION", v: 1 });
+
+  const rawInviteRes = parsePeerJoinInput("slnsh_onetime_token_1234567890");
+  assert.equal(rawInviteRes.kind, "invite_only");
+  assert.match(rawInviteRes.message, /本机成员公钥名片/);
+
+  const peerBundleRes = parsePeerJoinInput(JSON.stringify({
+    spaceId: sharedSpaceItem.id, name: "协作组", hostPubId, hostEd25519PubB64: "e".repeat(24), hostX25519PubB64: "x".repeat(24),
+    keyEpoch: 2, wrappedSpaceKeyB64: encoded, members: [],
+  }));
+  assert.equal(peerBundleRes.kind, "peer_bundle");
+  assert.equal(peerBundleRes.payload.spaceId, sharedSpaceItem.id);
+
+  const createJoinSrc = fs.readFileSync(path.join(srcRoot, "features/shared/SharedSpaceCreateJoinModal.tsx"), "utf8");
+  assert.match(createJoinSrc, /joinSharedSpaceAsPeer/);
+  assert.match(createJoinSrc, /不能将本机主持者身份作为新成员重复加入/);
+
+  // NB-4: Byte-based Mode B disclosure quota & Mode B modal separate title/body redaction + safe cancel
+  assert.equal(
+    computeUsedDisclosureUnits([
+      { status: "published", excerptText: "a".repeat(2049) }, // 3 units
+      { status: "staged", excerptText: "你好" },              // 1 unit
+      { status: "cancelled", excerptText: "x".repeat(4096) }, // 0 units
+      { status: "private", excerptText: "y".repeat(4096) },   // 0 units
+    ]),
+    4,
+  );
+  const modeBSrc = fs.readFileSync(path.join(srcRoot, "features/shared/SharedSpaceModeBModal.tsx"), "utf8");
+  assert.match(modeBSrc, /redactAllSecrets\(previewTitle\)/);
+  assert.match(modeBSrc, /redactAllSecrets\(previewBody\)/);
+  assert.doesNotMatch(modeBSrc, /cancelPreDispatch:\s*true/, "Unstaged Mode B cancel must never call cancelPreDispatch:true on secret-blocked drafts");
+
+  // QA B1 + QA NB2 + RT NB-5: Standalone SharedSpaceForgetReceiptModal export, zero raw ShredPending, removeQueries before invalidate
+  assert.equal(typeof SharedSpaceForgetReceiptModal, "function");
+  const pendingCopy = buildReceiptStateCopy(
+    {
+      spaceId: sharedSpaceItem.id, compartmentId: "cmp_sh1", localPurgeStatus: "ShredPending",
+      acknowledgedPeerPurges: [], pendingOfflinePeers: ["pub_2"], evictedWithoutRemoteRecall: ["pub_3"],
+      honestForgetDisclosure: "honest", tombstonedAtMs: 1234,
+    },
+    new Map([["pub_2", "林溪"], ["pub_3", "陈悦"]]),
+  );
+  assert.equal(pendingCopy.localStatus, "待彻底销毁（存在保留锁）");
+  assert.doesNotMatch(pendingCopy.localStatus, /ShredPending/);
+
+  const forgetSrc = fs.readFileSync(path.join(srcRoot, "features/shared/SharedSpaceForgetModal.tsx"), "utf8");
+  assert.doesNotMatch(forgetSrc, /ShredPending/, "SharedSpaceForgetModal must not leak raw English ShredPending");
+  assert.match(forgetSrc, /export function SharedSpaceForgetReceiptModal\b/);
+  assert.match(forgetSrc, /queryClient\.removeQueries\(\{\s*queryKey:\s*queryKeys\.spaceSnapshot\(spaceId\)\s*\}\)/);
+  assert.match(forgetSrc, /queryClient\.removeQueries\(\{\s*queryKey:\s*queryKeys\.sharedSpaceDetail\(spaceId\)\s*\}\)/);
+  assert.doesNotMatch(forgetSrc, /invalidateQueries\(\{\s*queryKey:\s*queryKeys\.sharedSpaceDetail\(spaceId\)/);
+
+  const chromeSrc = fs.readFileSync(path.join(srcRoot, "features/shared/SharedSpaceWorkspaceChrome.tsx"), "utf8");
+  assert.match(chromeSrc, /onForgetReceipt\?:/);
+  assert.match(chromeSrc, /onReceiptReady=\{onForgetReceipt\}/);
+
+  const wsSrc = fs.readFileSync(path.join(srcRoot, "features/space/SpaceWorkspace.tsx"), "utf8");
+  assert.match(wsSrc, /onForgetReceipt\?:/);
+  assert.match(wsSrc, /onForgetReceipt=\{p\.onForgetReceipt\}/);
 });
 
 test("E4-S2C-5: Strict LOC caps, zero /ws/shared, zero innerHTML, zero RBAC/IAM & real QrCodeSvg wiring", () => {
   const caps: Record<string, number> = {
     "features/shared/SidebarSpacesList.tsx": 140,
     "features/shared/SharedSpaceHeaderChrome.tsx": 160,
-    "features/shared/SharedSpaceCreateJoinModal.tsx": 280,
+    "features/shared/SharedSpaceCreateJoinModal.tsx": 330,
     "features/shared/SharedSpaceMembersDrawer.tsx": 260,
-    "features/shared/SharedSpaceModeBModal.tsx": 260,
-    "features/shared/SharedSpaceConflictCard.tsx": 180,
-    "features/shared/SharedSpaceForgetModal.tsx": 220,
-    "features/shared/SharedSpaceWorkspaceChrome.tsx": 180,
+    "features/shared/SharedSpaceModeBModal.tsx": 270,
+    "features/shared/SharedSpaceConflictCard.tsx": 200,
+    "features/shared/SharedSpaceForgetModal.tsx": 250,
+    "features/shared/SharedSpaceWorkspaceChrome.tsx": 185,
     "components/Sidebar.tsx": 480,
     "components/AllSpacesModal.tsx": 340,
-    "features/space/SpaceWorkspace.tsx": 410,
+    "features/space/SpaceWorkspace.tsx": 415,
     "features/space/SpaceNoteView.tsx": 80,
-    "features/notes/NoteMarginAndConflict.tsx": 220,
+    "features/notes/NoteMarginAndConflict.tsx": 240,
     "features/notes/DynamicNoteEditor.tsx": 360,
   };
 

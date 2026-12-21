@@ -8,6 +8,7 @@ import { pickVisibleTrayEffect, TuckedTray } from "@/components/TuckedTray";
 import { SpaceHomeView, type FolderWorkbenchTab } from "@/features/space/SpaceHomeView";
 import { SpaceNoteView } from "@/features/space/SpaceNoteView";
 import { SharedSpaceWorkspaceChrome } from "@/features/shared/SharedSpaceWorkspaceChrome";
+import type { SharedSpaceForgetReceipt } from "@/lib/v05Contracts";
 import type { ResolvedThinkingCapability } from "@/lib/thinkingCatalog";
 import type { ThinkingEffort } from "@/lib/v04Contracts";
 import { useUiStore } from "@/stores/useUiStore";
@@ -148,6 +149,7 @@ export type SpaceWorkspaceProps = {
   onRecordRuling: (chosen: string, flipCondition: string, meta?: TurnSaveMeta) => Promise<boolean>;
   onRecordMemory: (quote: string, meta?: TurnSaveMeta) => Promise<boolean>;
   onOpenSettings: () => void;
+  onForgetReceipt?: (payload: { spaceName: string; receipt: SharedSpaceForgetReceipt }) => void;
   onNotify: (msg: string) => void;
 };
 
@@ -254,6 +256,7 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
       space={p.space}
       spaces={p.spaces}
       onSelectSpace={(id) => (id && p.onOpenSpaceStudio ? p.onOpenSpaceStudio(id) : p.onSelectSpace(id))}
+      onForgetReceipt={p.onForgetReceipt}
       onNotify={p.onNotify}
     />
   ) : null;

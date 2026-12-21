@@ -1,35 +1,22 @@
 import { memo } from "react";
 import { Toaster } from "sonner";
 import type {
-  DaemonConnectionStatus,
-  PrivacyAuditResponse,
-  ProviderProbeOverview,
-  RuntimeModelSettings,
-  RuntimeModelSettingsResponse,
-  SpendSummaryResponse,
+  DaemonConnectionStatus, PrivacyAuditResponse, ProviderProbeOverview,
+  RuntimeModelSettings, RuntimeModelSettingsResponse, SpendSummaryResponse,
 } from "@/api/silanTypes";
 import { AllSpacesModal } from "@/components/AllSpacesModal";
 import { AutoRuleReceiptToast, type AutoRuleReceiptEvent } from "@/components/AutoRuleReceiptToast";
 import { CommandPalette } from "@/components/CommandPalette";
+import { SharedSpaceForgetReceiptModal, type SharedSpaceForgetReceiptPayload } from "@/features/shared/SharedSpaceForgetModal";
 import { SettingsModal } from "@/features/settings/SettingsModal";
 import { ExecutorFailoverNotice } from "@/ui/ai/ExecutorFailoverNotice";
 import type { DaemonSectionErrors } from "@/hooks/daemonHydrate";
 import type { CommandJumpTarget } from "@/hooks/useSilanSession";
 import type { ThemeMode } from "@/hooks/useViewportAndShortcuts";
 import type {
-  ActionOutcome,
-  AuthSessionInfo,
-  BotRecord,
-  DaemonSyncState,
-  ExecutorFailoverEvent,
-  PairedDeviceRecord,
-  Persona,
-  SpaceCommitment,
-  SpaceDeliberation,
-  SpaceItem,
-  SpaceNote,
-  VaultKeyRecord,
-  WhiteBoxMemory,
+  ActionOutcome, AuthSessionInfo, BotRecord, DaemonSyncState, ExecutorFailoverEvent,
+  PairedDeviceRecord, Persona, SpaceCommitment, SpaceDeliberation, SpaceItem,
+  SpaceNote, VaultKeyRecord, WhiteBoxMemory,
 } from "@/types/domain";
 
 export const AppOverlays = memo(function AppOverlays({
@@ -61,6 +48,8 @@ export const AppOverlays = memo(function AppOverlays({
   onDismissAutoRuleReceipt,
   executorFailover,
   onDismissExecutorFailover,
+  forgetReceipt,
+  onCloseForgetReceipt,
   onCloseCommand,
   onCloseAllSpaces,
   onOpenSettings,
@@ -108,6 +97,8 @@ export const AppOverlays = memo(function AppOverlays({
   onDismissAutoRuleReceipt?: () => void;
   executorFailover?: ExecutorFailoverEvent | null;
   onDismissExecutorFailover?: () => void;
+  forgetReceipt?: SharedSpaceForgetReceiptPayload | null;
+  onCloseForgetReceipt?: () => void;
   onCloseCommand: () => void;
   onCloseAllSpaces: () => void;
   onOpenSettings: () => void;
@@ -146,7 +137,20 @@ export const AppOverlays = memo(function AppOverlays({
       )}
 
       {executorFailover && onDismissExecutorFailover && (
-        <ExecutorFailoverNotice event={executorFailover} onDismiss={onDismissExecutorFailover} />
+        <ExecutorFailoverNotice
+          event={executorFailover}
+          offsetForSiblingToast={Boolean(autoRuleReceipt && onDismissAutoRuleReceipt)}
+          onDismiss={onDismissExecutorFailover}
+        />
+      )}
+
+      {forgetReceipt && onCloseForgetReceipt && (
+        <SharedSpaceForgetReceiptModal
+          open
+          spaceName={forgetReceipt.spaceName}
+          receipt={forgetReceipt.receipt}
+          onClose={onCloseForgetReceipt}
+        />
       )}
 
       <CommandPalette

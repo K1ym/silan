@@ -43,6 +43,7 @@ const { PlaybookV2TrendSparkline } = await import("../src/features/playbooks/Pla
 const { PlaybookV2Runner, buildInitialPlaybookInputs, serializePlaybookInputs } = await import("../src/features/playbooks/PlaybookV2Runner.tsx");
 const { PlaybookV2ReflectCard, formatPlaybookPatchOp } = await import("../src/features/playbooks/PlaybookV2ReflectCard.tsx");
 const { normalizePlaybookSlug } = await import("../src/features/playbooks/PlaybookV2CrystallizeModal.tsx");
+const { mergeTemplateCaps } = await import("../src/features/playbooks/PlaybookV1DeepReadCard.tsx");
 const { PlaybooksWorkspace, isDeepReadRecalcPlaybook, summarizeDeepReadResult } = await import("../src/features/playbooks/PlaybooksWorkspace.tsx");
 const { isPlaybookVersionConflictError } = await import("../src/api/playbooksV2Api.ts");
 const { SilanApiError } = await import("../src/api/silanTransport.ts");
@@ -157,10 +158,14 @@ test("Wave E4 S2-B (2): PlaybookV2Runner renders domain-neutral structured input
 
   const serialized = serializePlaybookInputs(samplePlaybook, {
     ...init,
-    recalcRules: [{ id: "rule_1", label: "总计核对", expression: "小计A, 小计B" }],
+    recalcRules: [
+      { id: "rule_1", label: "总计核对", operation: "sum", operandKeys: "rev_q1, rev_q2", targetKey: "rev_total", expectedValue: "" },
+      { id: "rule_2", label: "毛利阈值", operation: "ratio", operandKeys: "gross_profit, rev_total", targetKey: "", expectedValue: "0.42" },
+    ],
   });
   assert.deepEqual(serialized.recalcRules, [
-    { id: "rule_1", label: "总计核对", operation: "equals", operandKeys: ["小计A", "小计B"], expression: "小计A, 小计B" },
+    { id: "rule_1", label: "总计核对", operation: "sum", operandKeys: ["rev_q1", "rev_q2"], targetKey: "rev_total" },
+    { id: "rule_2", label: "毛利阈值", operation: "ratio", operandKeys: ["gross_profit", "rev_total"], expectedValue: 0.42 },
   ]);
 
   // Idle state: ZERO runs -> ZERO fake "已通过" / "已完成" badges, ZERO <textarea>
@@ -274,6 +279,24 @@ test("Wave E4 S2-B (3): PlaybookV2ReflectCard formats patch ops in plain Chinese
   assert.match(conflictHtml, /加载最新版本并重新比对/);
   assert.match(conflictHtml, /批准并发布 v2/);
   assert.match(conflictHtml, /拒绝/);
+
+  // NB-3: When no pending proposal exists but conflictMsg is present, show amber warning (never green CheckCircle / 已完成)
+  const noPendingConflictHtml = renderToStaticMarkup(
+    wrapQuery(
+      React.createElement(PlaybookV2ReflectCard, {
+        spaceId: "sp-1",
+        playbook: samplePlaybook,
+        proposals: [],
+        initialConflictMessage: "基线版本已过期",
+        onPublished: () => {},
+        onReloadLatest: async () => {},
+        onNotify: () => {},
+      }),
+    ),
+  );
+  assert.match(noPendingConflictHtml, /基线版本已过期/);
+  assert.match(noPendingConflictHtml, /text-amber/);
+  assert.doesNotMatch(noPendingConflictHtml, /已完成/);
 });
 
 test("Wave E4 S2-B (4): PlaybooksWorkspace preserves v0.4 exports, unique DOM ids, crystallize slug rules & strict LOC / brand caps", () => {
@@ -302,10 +325,27 @@ test("Wave E4 S2-B (4): PlaybooksWorkspace preserves v0.4 exports, unique DOM id
   const ids = [...wsHtml.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
   assert.equal(ids.length, new Set(ids).size, `Duplicate DOM ids found: ${ids.join(", ")}`);
 
+  // NB-2: mergeTemplateCaps preserves allowedFallbackProviders
+  const mergedCaps = mergeTemplateCaps(
+    { verificationRecipes: [], reviewRecipes: [], remoteComputeGates: [], allowedFallbackProviders: ["anthropic", "openai"] },
+    {
+      id: "tpl-1", label: "核验模板", audience: "通用", summary: "模板",
+      capabilities: { verificationRecipes: [{ id: "r1", label: "清单", kind: "checklist" }], reviewRecipes: [], remoteComputeGates: [] },
+    },
+  );
+  assert.deepEqual(mergedCaps.allowedFallbackProviders, ["anthropic", "openai"]);
+
+  // NB-3 & QA NB3: no hardcoded default-sandbox-check, keyed reflect card, onEnsureSpaceLoaded hook
+  const modalSrc = fs.readFileSync(path.join(srcRoot, "features/playbooks/PlaybookV2CrystallizeModal.tsx"), "utf8");
+  assert.doesNotMatch(modalSrc, /default-sandbox-check/);
+  const wsSrc = fs.readFileSync(path.join(srcRoot, "features/playbooks/PlaybooksWorkspace.tsx"), "utf8");
+  assert.match(wsSrc, /<PlaybookV2ReflectCard[\s\S]*key=\{resolvedPlaybook\.id\}/);
+  assert.match(wsSrc, /onEnsureSpaceLoaded\?:/);
+
   const caps: Record<string, number> = {
     "features/playbooks/PlaybookV1DeepReadCard.tsx": 180,
     "features/playbooks/PlaybookV2TrendSparkline.tsx": 60,
-    "features/playbooks/PlaybookV2Runner.tsx": 280,
+    "features/playbooks/PlaybookV2Runner.tsx": 305,
     "features/playbooks/PlaybookV2ReflectCard.tsx": 200,
     "features/playbooks/PlaybookV2CrystallizeModal.tsx": 200,
     "features/playbooks/PlaybooksWorkspace.tsx": 340,

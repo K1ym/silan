@@ -265,7 +265,7 @@ export function useMemoriesQuery(opts?: { enabled?: boolean; limit?: number }) {
 }
 
 export function usePrivacyAuditQuery(opts?: { enabled?: boolean; limit?: number }) {
-  const limit = opts?.limit ?? 40;
+  const limit = opts?.limit ?? 500;
   return useQuery<PrivacyAuditResponse>({
     queryKey: queryKeys.privacyAudit,
     enabled: opts?.enabled ?? false,

@@ -1,8 +1,10 @@
 import { useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { ArrowClockwise } from "@/ui/icons";
 import type { PrivacyAuditResponse } from "@/api/silanTypes";
 import type { McpMemoryClient } from "@/lib/v05Contracts";
 import type { SpaceItem } from "@/types/domain";
+import { Button } from "@/ui/Button";
 import { cn } from "@/lib/cn";
 
 export type AuditLogEntry = PrivacyAuditResponse["memoryAccessLog"][number];
@@ -27,6 +29,15 @@ function formatBytes(bytes?: number | null): string {
   return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
 }
 
+export function sortAuditEntriesNewestFirst(entries: readonly AuditLogEntry[]): AuditLogEntry[] {
+  return [...entries].sort((a, b) => {
+    const tsDiff = (b.tsMs ?? b.timestampMs ?? 0) - (a.tsMs ?? a.timestampMs ?? 0);
+    if (tsDiff !== 0) return tsDiff;
+    const idDiff = Number(b.id) - Number(a.id);
+    return Number.isFinite(idDiff) && idDiff !== 0 ? idDiff : String(b.id).localeCompare(String(a.id));
+  });
+}
+
 export function filterMemoryAccessLog(
   entries: readonly AuditLogEntry[],
   filter: { status: AuditStatusFilter; spaceId: string; clientId: string; search: string },
@@ -34,7 +45,7 @@ export function filterMemoryAccessLog(
   clientNameById: ReadonlyMap<string, string>,
 ): AuditLogEntry[] {
   const q = filter.search.trim().toLowerCase();
-  return entries.filter((entry) => {
+  return sortAuditEntriesNewestFirst(entries).filter((entry) => {
     if (filter.status === "allowed" && !entry.allowed) return false;
     if (filter.status === "denied" && entry.allowed) return false;
     if (filter.spaceId !== "all" && entry.targetSpaceId !== filter.spaceId) return false;
@@ -50,17 +61,21 @@ export function filterMemoryAccessLog(
 }
 
 /**
- * Virtualized `memory_access_log` audit viewer (`@tanstack/react-virtual`, `<= 195 LOC`).
+ * Virtualized `memory_access_log` audit viewer (`@tanstack/react-virtual`, `<= 210 LOC`).
  * Zero raw query plaintext — displays only `sha256:` prefix of `queryDigestSha256`.
  */
 export function McpMemoryAuditVirtualList({
   audit,
   spaces,
   clients = [],
+  refreshing = false,
+  onRefresh,
 }: {
   audit: PrivacyAuditResponse | null;
   spaces: SpaceItem[];
   clients?: McpMemoryClient[];
+  refreshing?: boolean;
+  onRefresh?: () => void;
 }) {
   const [status, setStatus] = useState<AuditStatusFilter>("all");
   const [spaceId, setSpaceId] = useState("all");
@@ -92,7 +107,15 @@ export function McpMemoryAuditVirtualList({
     <div>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-meta">
         <span className="text-ink-3">查询摘要（<span className="font-mono">SHA-256</span>，不存明文查询词）· 零明文令牌</span>
-        <span className="font-mono text-micro text-ink-4 tabular-nums">{filtered.length} / {entries.length} 条记录</span>
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-micro text-ink-4 tabular-nums">{filtered.length} / {entries.length} 条记录</span>
+          {onRefresh && (
+            <Button variant="secondary" size="xs" disabled={refreshing} onClick={onRefresh}>
+              <ArrowClockwise size={12} className={refreshing ? "animate-spin" : undefined} />
+              <span>{refreshing ? "刷新中…" : "刷新"}</span>
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="mb-2.5 flex flex-wrap items-center gap-1.5">

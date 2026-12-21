@@ -13,6 +13,7 @@ export type NoteConflictState = {
   actualRevision?: number;
   conflicts: DaemonNoteConflictDiff[];
   sharedConflictCard?: SharedSpaceConflictDraftCard;
+  targetBlockId?: string;
 };
 
 export async function submitDynamicNoteBatches(
@@ -24,14 +25,23 @@ export async function submitDynamicNoteBatches(
 ): Promise<DaemonNote | null> {
   if (spaceKind === "shared" && batches.length === 1 && batches[0].operations.length === 1) {
     const op = batches[0].operations[0];
-    if (op.op === "update" || op.op === "insert") {
-      const res = await editSharedSpaceNote(spaceId, noteId, {
-        baseRevision: batches[0].baseRevision,
-        ...(op.op === "update" ? { blockId: op.blockId } : {}),
-        content: op.content,
-        title: batches[0].title ?? title,
-      });
-      return res.note;
+    if ((op.op === "update" || op.op === "insert") && op.content.trim().length > 0) {
+      const targetBlockId = op.op === "update" ? op.blockId : undefined;
+      const cleanTitle = (batches[0].title ?? title)?.trim();
+      try {
+        const res = await editSharedSpaceNote(spaceId, noteId, {
+          baseRevision: batches[0].baseRevision,
+          ...(targetBlockId ? { blockId: targetBlockId } : {}),
+          content: op.content,
+          ...(cleanTitle ? { title: cleanTitle } : {}),
+        });
+        return res.note;
+      } catch (err) {
+        if (targetBlockId && err && typeof err === "object") {
+          (err as { __targetBlockId?: string }).__targetBlockId = targetBlockId;
+        }
+        throw err;
+      }
     }
   }
   return submitNoteEditBatches((spId, nId, payload) => silanClient.editNote(spId, nId, payload), spaceId, noteId, batches);
@@ -123,6 +133,7 @@ export function NoteConflictBanner({
     return (
       <SharedSpaceConflictCard
         card={card}
+        targetBlockId={conflict.targetBlockId}
         busy={busy}
         onAdoptRemote={onAdoptLatest}
         onKeepLocal={() => (onResolveShared ? onResolveShared(card.localProposedMarkdown) : onReplayMine())}

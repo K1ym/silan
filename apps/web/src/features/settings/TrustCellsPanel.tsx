@@ -46,11 +46,12 @@ function describeEventKind(kind: TrustCellEventKind): string {
 }
 
 function formatEventTime(ts: number): string {
-  try {
-    return new Date(ts).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-  } catch {
-    return "";
-  }
+  try { return new Date(ts).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }); }
+  catch { return ""; }
+}
+
+export function reconcileTrustCellSpaceId(selectedSpaceId: string | null, activeSpaces: readonly Pick<SpaceItem, "id">[], defaultSpaceId: string | null): string | null {
+  return !selectedSpaceId || !activeSpaces.some((s) => s.id === selectedSpaceId) ? defaultSpaceId : selectedSpaceId;
 }
 
 /**
@@ -77,19 +78,21 @@ export function TrustCellsPanel({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [eventsByCell, setEventsByCell] = useState<Record<string, { loading: boolean; events: CapabilityCellEvent[]; error?: string }>>({});
 
+  const selectedIsActive = Boolean(selectedSpaceId && activeSpaces.some((s) => s.id === selectedSpaceId));
+  const effectiveSpaceId = reconcileTrustCellSpaceId(selectedSpaceId, activeSpaces, defaultSpaceId);
+
   useEffect(() => {
-    if (!selectedSpaceId && defaultSpaceId) setSelectedSpaceId(defaultSpaceId);
-  }, [defaultSpaceId, selectedSpaceId]);
+    if ((!selectedSpaceId || !selectedIsActive) && selectedSpaceId !== defaultSpaceId) {
+      setSelectedSpaceId(defaultSpaceId);
+      setExpandedId(null);
+    }
+  }, [defaultSpaceId, selectedIsActive, selectedSpaceId]);
 
   const queryClient = useQueryClient();
-  const cellsQuery = useTrustCellsQuery(selectedSpaceId, {
-    enabled: daemonReady && Boolean(selectedSpaceId),
-  });
+  const cellsQuery = useTrustCellsQuery(effectiveSpaceId, { enabled: daemonReady && Boolean(effectiveSpaceId) });
 
   const invalidate = async () => {
-    if (selectedSpaceId) {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.trustCells(selectedSpaceId) });
-    }
+    if (effectiveSpaceId) await queryClient.invalidateQueries({ queryKey: queryKeys.trustCells(effectiveSpaceId) });
   };
 
   const runAction = async (cell: CapabilityCell, kind: "freeze" | "reset" | "revoke") => {
@@ -135,7 +138,7 @@ export function TrustCellsPanel({
         {activeSpaces.length > 1 && (
           <select
             aria-label="筛选规则所属空间"
-            value={selectedSpaceId ?? ""}
+            value={effectiveSpaceId ?? ""}
             onChange={(e) => { setSelectedSpaceId(e.target.value || null); setExpandedId(null); }}
             className="h-7 max-w-[160px] rounded-control border border-line bg-surface px-2 text-meta font-normal text-ink outline-none focus:border-accent"
           >
@@ -144,7 +147,7 @@ export function TrustCellsPanel({
         )}
       </div>
 
-      {!selectedSpaceId ? (
+      {!effectiveSpaceId ? (
         <div className="py-3 text-meta text-ink-3">创建空间后，日常重复确认的低风险操作可在此管理自动授权规则。</div>
       ) : cellsQuery.isLoading ? (
         <div className="py-3 text-meta text-ink-3">正在读取自动处理规则…</div>

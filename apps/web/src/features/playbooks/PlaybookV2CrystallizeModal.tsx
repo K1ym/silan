@@ -28,7 +28,7 @@ const INPUT_PRESETS: ReadonlyArray<{ key: string; label: string; slot: PlaybookI
 
 const PREDICATE_PRESETS: ReadonlyArray<{ kind: PlaybookAcceptancePredicate["kind"]; label: string; build: () => PlaybookAcceptancePredicate }> = [
   { kind: "deterministic_assertion", label: "确定性断言", build: () => ({ id: "pred_det", kind: "deterministic_assertion", label: "全部步骤核验通过且无漏项", required: true, expression: "all_steps_verified" }) },
-  { kind: "sandbox_recipe", label: "沙箱配方", build: () => ({ id: "pred_sandbox", kind: "sandbox_recipe", label: "隔离沙箱确定性复算通过", required: true, recipeName: "default-sandbox-check" }) },
+  { kind: "sandbox_recipe", label: "沙箱配方", build: () => ({ id: "pred_sandbox", kind: "sandbox_recipe", label: "隔离沙箱确定性复算通过", required: true }) },
   { kind: "isolated_rubric_review", label: "洁净室盲审", build: () => ({ id: "pred_rubric", kind: "isolated_rubric_review", label: "独立视角核查引用与口径一致", required: true, rubric: "核查关键数据、引用来源与结论一致性", minPassScore: 0.75 }) },
   { kind: "human_signoff", label: "人工签收", build: () => ({ id: "pred_signoff", kind: "human_signoff", label: "关键归档前保留最终人工确认边界", required: true, prompt: "请核对核验摘要无误后点击确认签收" }) },
 ];

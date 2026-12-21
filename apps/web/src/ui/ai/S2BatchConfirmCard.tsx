@@ -1,13 +1,11 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowCounterClockwise, Check, CheckCircle, GitDiff, Warning, X } from "@/ui/icons";
 import { extractS2WakeRejected, resumeS2Fiber, undoS2Batch } from "@/api/s2Api";
 import { useS2BatchQuery } from "@/hooks/useV05DomainQueries";
 import { queryKeys } from "@/lib/queryKeys";
-import {
-  describeBatchUndoOutcome, describeS2Status, formatHarnessLabel, parseUnifiedDiffLines, type BatchUndoCopy,
-} from "@/lib/s2TimelineSummary";
-import type { BatchCoEditManifest, S2WakeRejectedOutcome } from "@/lib/v05Contracts";
+import { describeBatchUndoOutcome, describeS2Status, formatHarnessLabel, parseUnifiedDiffLines, type BatchUndoCopy } from "@/lib/s2TimelineSummary";
+import type { BatchCoEditManifest, S2FiberResumeOutcome, S2WakeRejectedOutcome } from "@/lib/v05Contracts";
 import type { ConversationTurn } from "@/types/domain";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
@@ -21,6 +19,18 @@ function buildDiffTabs(m: BatchCoEditManifest): DiffTab[] {
     ...m.files.map((f) => ({ id: `file:${f.path}`, label: `文件 · ${f.path}`, diff: f.unifiedDiff, bytesChanged: f.bytesChanged })),
     ...m.notes.map((n) => ({ id: `note:${n.noteId}`, label: `动态笔记 · ${n.title || n.noteId}`, diff: n.unifiedDiff, bytesChanged: n.bytesChanged })),
   ];
+}
+
+export function describeBatchResumeOutcome(res: S2FiberResumeOutcome): {
+  nextStatus: BatchCoEditManifest["status"] | null; toast: string; failureNotice: string | null; wakeRejected: S2WakeRejectedOutcome | null;
+} {
+  if (res.status === "committed") return { nextStatus: "committed", toast: "已批准并完成本轮批量改动", failureNotice: null, wakeRejected: null };
+  if (res.status === "confirmed") return { nextStatus: "committed", toast: "已确认并完成处理", failureNotice: null, wakeRejected: null };
+  if (res.status === "rejected") return { nextStatus: "rejected", toast: "已拒绝本轮批量改动", failureNotice: null, wakeRejected: null };
+  if (res.status === "rolled_back") return { nextStatus: "rolled_back", toast: "执行回滚，未提交改动", failureNotice: res.error ? `执行回滚，未提交改动：${res.error}` : "执行回滚，未提交改动。", wakeRejected: null };
+  if (res.status === "compensation_incomplete") return { nextStatus: "compensation_incomplete", toast: "补偿未完成，请核查文件状态", failureNotice: res.error ? `补偿未完成，请核查文件状态：${res.error}` : "补偿未完成，请核查文件状态。", wakeRejected: null };
+  if (res.status === "wake_rejected") return { nextStatus: null, toast: "该确认请求已失效或已被处理", failureNotice: null, wakeRejected: res };
+  return { nextStatus: "staged", toast: "仍处于等待确认状态", failureNotice: res.error ?? null, wakeRejected: null };
 }
 
 /** Unified Batch Co-Edit Confirmation & Atomic Undo Card (`F-06.01`). */
@@ -40,6 +50,8 @@ export const S2BatchConfirmCard = memo(function S2BatchConfirmCard({
   const [localStatus, setLocalStatus] = useState<BatchCoEditManifest["status"] | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const tabs = useMemo(() => (manifest ? buildDiffTabs(manifest) : []), [manifest]);
+
+  useEffect(() => { setLocalStatus(null); }, [manifest?.batchId, manifest?.status, manifest?.updatedAtMs]);
 
   if (!manifest) {
     return batchQuery.isLoading ? <div className="rounded-row border border-line-soft bg-canvas px-3 py-2 text-meta text-ink-3">正在载入批量改动详情…</div> : null;
@@ -61,14 +73,15 @@ export const S2BatchConfirmCard = memo(function S2BatchConfirmCard({
 
   const handleDecision = async (approved: boolean) => {
     if (!manifest.fiberId || busy) return;
-    setBusy(approved ? "approve" : "reject");
-    setWakeRejected(null);
-    setErrMsg(null);
+    setBusy(approved ? "approve" : "reject"); setWakeRejected(null); setErrMsg(null);
     try {
       const res = await resumeS2Fiber(spaceId, manifest.fiberId, { approved, ...(approved ? {} : { reason: "用户拒绝本次批量共改" }) });
-      if (res.status === "committed" || res.status === "rejected" || res.status === "rolled_back") setLocalStatus(res.status);
+      const outcome = describeBatchResumeOutcome(res);
+      if (outcome.wakeRejected) setWakeRejected(outcome.wakeRejected);
+      if (outcome.nextStatus) setLocalStatus(outcome.nextStatus);
+      if (outcome.failureNotice) setErrMsg(outcome.failureNotice);
       await invalidateRelated();
-      onNotify?.(approved ? "已批准并完成本轮批量改动" : "已拒绝本次批量改动");
+      onNotify?.(outcome.toast);
     } catch (err) {
       const rej = extractS2WakeRejected(err);
       if (rej) { setWakeRejected(rej); onNotify?.("该确认请求已失效或已被处理"); }
@@ -78,19 +91,15 @@ export const S2BatchConfirmCard = memo(function S2BatchConfirmCard({
 
   const handleUndo = async () => {
     if (busy) return;
-    setBusy("undo");
-    setErrMsg(null);
+    setBusy("undo"); setErrMsg(null);
     try {
       const res = await undoS2Batch(spaceId, manifest.batchId);
       const copy = describeBatchUndoOutcome(res);
-      setUndoCopy(copy);
-      setLocalStatus(res.status);
-      await invalidateRelated();
-      onNotify?.(copy.title);
+      setUndoCopy(copy); setLocalStatus(res.status);
+      await invalidateRelated(); onNotify?.(copy.title);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "撤回失败";
-      setErrMsg(msg);
-      onNotify?.(`一键撤回失败：${msg}`);
+      setErrMsg(msg); onNotify?.(`一键撤回失败：${msg}`);
     } finally { setBusy(null); }
   };
 
@@ -171,7 +180,12 @@ export const S2BatchConfirmCard = memo(function S2BatchConfirmCard({
         </div>
       )}
 
-      {errMsg && <p className="mt-2 text-meta text-red">{errMsg}</p>}
+      {(errMsg || effectiveStatus === "rolled_back" || effectiveStatus === "compensation_incomplete") && (
+        <div role="alert" className="mt-2.5 flex items-start gap-1.5 rounded-row border border-line-danger bg-red-tint px-2.5 py-2 text-meta text-red">
+          <Warning size={13.5} className="mt-0.5 shrink-0" />
+          <span>{errMsg ?? (effectiveStatus === "compensation_incomplete" ? "补偿未完成，请核查文件状态。" : "执行回滚，未提交改动。")}</span>
+        </div>
+      )}
 
       <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5">
         {effectiveStatus === "staged" && manifest.fiberId && !wakeRejected && (

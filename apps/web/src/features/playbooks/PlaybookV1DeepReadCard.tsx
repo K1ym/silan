@@ -26,13 +26,14 @@ const RECIPE_KIND_LABELS: Record<VerificationRecipe["kind"], string> = {
   checklist: "人工核对清单", sandbox_command: "隔离校验命令", artifact_schema: "成果结构核验", external_gate: "外部确认边界",
 };
 
-function mergeTemplateCaps(cur: SpaceCapabilities | undefined, tpl: StarterSpaceRecipeTemplate): SpaceCapabilities {
+export function mergeTemplateCaps(cur: SpaceCapabilities | undefined, tpl: StarterSpaceRecipeTemplate): SpaceCapabilities {
   const existing = cur?.verificationRecipes ?? [];
   const ids = new Set(existing.map((r) => r.id));
   return {
     verificationRecipes: [...existing, ...tpl.capabilities.verificationRecipes.filter((r) => !ids.has(r.id))],
     reviewRecipes: cur?.reviewRecipes ?? tpl.capabilities.reviewRecipes,
     remoteComputeGates: cur?.remoteComputeGates ?? tpl.capabilities.remoteComputeGates,
+    allowedFallbackProviders: cur?.allowedFallbackProviders ?? [],
     ...(cur?.worktreeIsolation ? { worktreeIsolation: cur.worktreeIsolation } : tpl.capabilities.worktreeIsolation ? { worktreeIsolation: tpl.capabilities.worktreeIsolation } : {}),
   };
 }
@@ -79,10 +80,8 @@ export function PlaybookV1DeepReadCard(p: PlaybookV1DeepReadCardProps) {
     try {
       const res = await runDeepReadRecalcPlaybook(p.effectiveSpaceId, { noteIds: validNoteIds.length > 0 ? validNoteIds : undefined, sources });
       setPbResults((c) => ({ ...c, [pb.id]: res.result ?? {} })); p.onNotify(`已完成「${pb.name}」流程运行`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "流程运行失败";
-      setPbErrors((c) => ({ ...c, [pb.id]: msg })); p.onNotify(`流程运行失败：${msg}`);
-    } finally { setBusy((b) => ({ ...b, runPb: undefined })); }
+    } catch (err) { const msg = err instanceof Error ? err.message : "流程运行失败"; setPbErrors((c) => ({ ...c, [pb.id]: msg })); p.onNotify(`流程运行失败：${msg}`); }
+    finally { setBusy((b) => ({ ...b, runPb: undefined })); }
   };
   const handleUpcastV1 = async (pb: PlaybookDefinition) => {
     if (!p.effectiveSpaceId || busy.upcast) return;

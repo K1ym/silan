@@ -154,7 +154,7 @@ export function DynamicNoteEditor({
             setSaveState("idle");
             if (err instanceof SilanApiError && err.status === 409) {
               const rawConflicts = Array.isArray(err.details?.conflicts) ? (err.details.conflicts as DaemonNoteConflictDiff[]) : [];
-              const nextConflict: NoteConflictState = { message: err.message, actualRevision: typeof err.details?.actualRevision === "number" ? err.details.actualRevision : undefined, conflicts: rawConflicts, sharedConflictCard: extractSharedConflictCard(err) ?? undefined };
+              const nextConflict: NoteConflictState = { message: err.message, actualRevision: typeof err.details?.actualRevision === "number" ? err.details.actualRevision : undefined, conflicts: rawConflicts, sharedConflictCard: extractSharedConflictCard(err) ?? undefined, targetBlockId: (err as { __targetBlockId?: string }).__targetBlockId };
               conflictRef.current = nextConflict; setConflict(nextConflict); onNotifyRef.current("检测到并发修订冲突，本地改动已保留");
             } else { onNotifyRef.current(err instanceof Error ? err.message : "动态笔记保存失败"); }
           } else { onNotifyRef.current(err instanceof Error ? `原笔记保存失败：${err.message}` : "原笔记保存失败，改动可能未同步"); }
@@ -338,9 +338,9 @@ export function DynamicNoteEditor({
                 if (applyServerDoc(updated, startGen, startNonce)) onNotifyRef.current(`已将 ${appendedCount} 处冲突内容另存为新段落块`);
               }, "另存新段落失败")}
               onResolveShared={(content) => runAction(async () => {
-                const c = conflict.sharedConflictCard; if (!c) return;
-                const g = coordRef.current.editGen, n = coordRef.current.nonce;
-                const res = await editSharedSpaceNote(spaceId, note.id, { baseRevision: c.actualRevision, content, title: titleRef.current });
+                const c = conflict.sharedConflictCard; if (!c || !content.trim()) return;
+                const g = coordRef.current.editGen, n = coordRef.current.nonce, cleanTitle = titleRef.current.trim();
+                const res = await editSharedSpaceNote(spaceId, note.id, { baseRevision: c.actualRevision, ...(conflict.targetBlockId ? { blockId: conflict.targetBlockId } : {}), content, ...(cleanTitle ? { title: cleanTitle } : {}) });
                 if (res.note && applyServerDoc(res.note, g, n)) onNotifyRef.current(`已基于 v${c.actualRevision} 提交共享空间修订`);
               }, "提交共享空间修订失败")}
             />

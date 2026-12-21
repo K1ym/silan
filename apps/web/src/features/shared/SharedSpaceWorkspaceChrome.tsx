@@ -4,18 +4,30 @@ import { pullSharedSpaceSync } from "@/api/sharedSpacesApi";
 import { useSharedSpaceDetailQuery } from "@/hooks/useV05DomainQueries";
 import { queryKeys } from "@/lib/queryKeys";
 import { SharedSpaceCreateJoinModal, type SharedSpaceModalTab } from "@/features/shared/SharedSpaceCreateJoinModal";
-import { SharedSpaceForgetModal } from "@/features/shared/SharedSpaceForgetModal";
+import { SharedSpaceForgetModal, type SharedSpaceForgetReceiptPayload } from "@/features/shared/SharedSpaceForgetModal";
 import { SharedSpaceHeaderChrome } from "@/features/shared/SharedSpaceHeaderChrome";
 import { SharedSpaceMembersDrawer } from "@/features/shared/SharedSpaceMembersDrawer";
 import { SharedSpaceModeBModal } from "@/features/shared/SharedSpaceModeBModal";
+import type { SharedSpacePrivateDraft } from "@/lib/v05Contracts";
 import type { SpaceItem } from "@/types/domain";
 
 export type SharedSpaceWorkspaceChromeProps = {
   space: SpaceItem;
   spaces: SpaceItem[];
   onSelectSpace: (spaceId: string | null) => void;
+  onForgetReceipt?: (payload: SharedSpaceForgetReceiptPayload) => void;
   onNotify: (msg: string) => void;
 };
+
+/** Byte-based Mode B disclosure quota matching `apps/daemon/src/shared-space-mode-b.ts:321`. */
+export function computeUsedDisclosureUnits(
+  drafts: readonly Pick<SharedSpacePrivateDraft, "status" | "excerptText">[],
+): number {
+  const enc = new TextEncoder();
+  return drafts
+    .filter((d) => d.status === "published" || d.status === "staged")
+    .reduce((sum, d) => sum + Math.max(1, Math.ceil(enc.encode(d.excerptText ?? "").length / 1024)), 0);
+}
 
 /**
  * Solo Zero-Noise Guard:
@@ -31,6 +43,7 @@ function SharedSpaceWorkspaceChromeActive({
   space,
   spaces,
   onSelectSpace,
+  onForgetReceipt,
   onNotify,
 }: SharedSpaceWorkspaceChromeProps) {
   const queryClient = useQueryClient();
@@ -48,7 +61,7 @@ function SharedSpaceWorkspaceChromeActive({
   const sharedSpace = detailQuery.data?.sharedSpace ?? null;
   const selfPubId = detailQuery.data?.selfIdentity.pubId ?? null;
   const usedDisclosureUnits = useMemo(
-    () => (detailQuery.data?.drafts ?? []).filter((d) => d.status === "published" || d.status === "staged").length,
+    () => computeUsedDisclosureUnits(detailQuery.data?.drafts ?? []),
     [detailQuery.data?.drafts],
   );
 
@@ -119,6 +132,7 @@ function SharedSpaceWorkspaceChromeActive({
         spaceName={space.name}
         sharedSpace={sharedSpace}
         selfPubId={selfPubId}
+        onReceiptReady={onForgetReceipt}
         onForgotten={() => onSelectSpace(personalSpaces[0]?.id ?? null)}
         onNotify={onNotify}
         onClose={() => setForgetOpen(false)}

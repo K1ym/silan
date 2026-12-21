@@ -52,10 +52,11 @@ const {
   parseUnifiedDiffLines,
   summarizeS2Trace,
 } = await import("../src/lib/s2TimelineSummary.ts");
-const { S2ExecutionTimeline } = await import("../src/ui/ai/S2ExecutionTimeline.tsx");
-const { S2BatchConfirmCard } = await import("../src/ui/ai/S2BatchConfirmCard.tsx");
+const { S2ExecutionTimeline, describeTimelineResumeOutcome } = await import("../src/ui/ai/S2ExecutionTimeline.tsx");
+const { S2BatchConfirmCard, describeBatchResumeOutcome } = await import("../src/ui/ai/S2BatchConfirmCard.tsx");
 const { ExecutorFailoverNotice } = await import("../src/ui/ai/ExecutorFailoverNotice.tsx");
-const { SpaceWorktreeFallbackControl } = await import("../src/features/space/SpaceWorktreeFallbackControl.tsx");
+const { SpaceWorktreeFallbackControl, mergeCapabilities } = await import("../src/features/space/SpaceWorktreeFallbackControl.tsx");
+const { deriveAsciiSpaceSlug, runCreateSpace } = await import("../src/hooks/daemonActions.ts");
 
 function renderWithQuery(node: React.ReactElement): string {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -155,6 +156,21 @@ test("Wave E4-S2-2: SpaceWorktreeFallbackControl progressive disclosure returns 
   assert.equal(SpaceWorktreeFallbackControl({ space: writingSpace }), null);
   assert.equal(renderWithQuery(React.createElement(SpaceWorktreeFallbackControl, { space: writingSpace })), "");
 
+  // B-1: Non-code personal space WITH a mounted document folder must STILL return null (never show 代码工作区 / 隔离分支写入)
+  const mountedWritingSpace: SpaceItem = { ...writingSpace, id: "sp-write-folder", mountedFolders: ["/Users/demo/notes"] };
+  assert.equal(SpaceWorktreeFallbackControl({ space: mountedWritingSpace }), null);
+  assert.equal(renderWithQuery(React.createElement(SpaceWorktreeFallbackControl, { space: mountedWritingSpace })), "");
+
+  // B-1: Keyed remount on space.id + mergeCapabilities must NOT inject worktreeIsolation when only toggling fallback providers
+  const ctrlSrc = fs.readFileSync(path.join(srcRoot, "features/space/SpaceWorktreeFallbackControl.tsx"), "utf8");
+  assert.match(ctrlSrc, /<SpaceWorktreeFallbackControlInner\s+key=\{space\.id\}/);
+  const onlyProviders = mergeCapabilities(undefined, { allowedFallbackProviders: ["anthropic"] });
+  assert.deepEqual(onlyProviders.allowedFallbackProviders, ["anthropic"]);
+  assert.equal(onlyProviders.worktreeIsolation, undefined);
+  const withWorktree = mergeCapabilities(onlyProviders, { allowNativeCliWorktreeWrite: true });
+  assert.equal(withWorktree.worktreeIsolation?.allowNativeCliWorktreeWrite, true);
+  assert.deepEqual(withWorktree.allowedFallbackProviders, ["anthropic"]);
+
   const codeSpace: SpaceItem = {
     ...writingSpace,
     id: "sp-code",
@@ -253,6 +269,39 @@ test("Wave E4-S2-3: S2ExecutionTimeline uses @base-ui/react Collapsible, rAF coa
   );
   assert.match(committedHtml, /一键撤回本轮全部改动/);
 
+  // B-5: Honest status handling for rolled_back / compensation_incomplete / rejected + localStatus reset on manifest updates
+  const rbOut = describeBatchResumeOutcome({ status: "rolled_back", batchId: "batch-1", fiberId: "fib-1", manifest: sampleBatch, unifiedDiffs: [], error: "disk full" });
+  assert.equal(rbOut.nextStatus, "rolled_back");
+  assert.match(rbOut.toast, /执行回滚/);
+  assert.doesNotMatch(rbOut.toast, /已批准并完成/);
+  assert.match(rbOut.failureNotice ?? "", /disk full/);
+
+  const ciOut = describeBatchResumeOutcome({ status: "compensation_incomplete", batchId: "batch-1", fiberId: "fib-1", manifest: sampleBatch, unifiedDiffs: [], error: "partial restore" });
+  assert.equal(ciOut.nextStatus, "compensation_incomplete");
+  assert.match(ciOut.toast, /补偿未完成/);
+  assert.doesNotMatch(ciOut.toast, /已批准并完成/);
+
+  const rejOut = describeBatchResumeOutcome({ status: "rejected", batchId: "batch-1", fiberId: "fib-1" });
+  assert.equal(rejOut.nextStatus, "rejected");
+  assert.match(rejOut.toast, /已拒绝/);
+
+  const rbHtml = renderWithQuery(React.createElement(S2BatchConfirmCard, { spaceId: "sp-1", batch: { ...sampleBatch, status: "rolled_back" } }));
+  assert.match(rbHtml, /role="alert"/);
+  assert.match(rbHtml, /执行回滚，未提交改动/);
+
+  const tlRej = describeTimelineResumeOutcome({ status: "rejected", fiberId: "fib-1", batchId: null }, "先停一下");
+  assert.equal(tlRej.status, "rejected");
+  const tlRb = describeTimelineResumeOutcome({ status: "rolled_back", batchId: "batch-1", fiberId: "fib-1", manifest: sampleBatch, unifiedDiffs: [], error: "conflict" });
+  assert.equal(tlRb.status, "failed");
+  assert.match(tlRb.text, /执行回滚/);
+  const tlCi = describeTimelineResumeOutcome({ status: "compensation_incomplete", batchId: "batch-1", fiberId: "fib-1", manifest: sampleBatch, unifiedDiffs: [] });
+  assert.equal(tlCi.status, "failed");
+  assert.match(tlCi.text, /补偿未完成/);
+
+  const batchCardSrc = fs.readFileSync(path.join(srcRoot, "ui/ai/S2BatchConfirmCard.tsx"), "utf8");
+  assert.match(batchCardSrc, /setLocalStatus\(null\).*manifest\?\.batchId,\s*manifest\?\.status,\s*manifest\?\.updatedAtMs/s);
+  assert.match(timelineSrc, /useEffect\(\(\)\s*=>\s*\(\)\s*=>\s*\{[\s\S]*cancelAnimationFrame\(rafRef\.current\)/);
+
   const failoverHtml = renderToStaticMarkup(
     React.createElement(ExecutorFailoverNotice, {
       event: {
@@ -315,4 +364,31 @@ test("Wave E4-S2-4: Exact LOC caps, zero unsafe HTML / static CodeMirror / banne
 
   const convSrc = fs.readFileSync(path.join(srcRoot, "components/ConversationStream.tsx"), "utf8");
   assert.match(convSrc, /<S2TurnAttachment/);
+});
+
+test("Wave E4-S2-5 (QA B3-FE): runCreateSpace derives strictly ASCII-safe space id for CJK space names", async () => {
+  const SAFE_SEGMENT_RX = /^[A-Za-z0-9._:+-]{1,128}$/;
+  assert.equal(deriveAsciiSpaceSlug("代码重构工作区"), "space");
+  assert.equal(deriveAsciiSpaceSlug("My Project 2026!"), "my-project-2026");
+
+  let sentId = "";
+  const fakeClient = {
+    createSpace: async (payload: { id: string; name: string }) => {
+      sentId = payload.id;
+      return {
+        space: {
+          id: payload.id,
+          name: payload.name,
+          compartmentId: `cmp_${payload.id}`,
+          lifecycleState: "active",
+          mountedFolders: [],
+          updatedAtMs: 1000,
+        },
+      };
+    },
+  } as never;
+  const outcome = await runCreateSpace(fakeClient, { name: "代码重构工作区" }, async () => true);
+  assert.equal(outcome.ok, true);
+  assert.match(sentId, /^space-[a-z0-9]{1,4}$/);
+  assert.match(`cmp_${sentId}`, SAFE_SEGMENT_RX);
 });

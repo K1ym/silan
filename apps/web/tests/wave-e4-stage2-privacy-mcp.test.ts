@@ -53,8 +53,11 @@ const {
 const {
   filterMemoryAccessLog,
   formatAuditDigestPrefix,
+  McpMemoryAuditVirtualList,
+  sortAuditEntriesNewestFirst,
 } = await import("../src/features/settings/McpMemoryAuditVirtualList.tsx");
-const { PRIVACY_SUB_TABS } = await import("../src/features/settings/PrivacyConsoleSection.tsx");
+const { buildForgetReceipt, PRIVACY_SUB_TABS } = await import("../src/features/settings/PrivacyConsoleSection.tsx");
+const { reconcileTrustCellSpaceId } = await import("../src/features/settings/TrustCellsPanel.tsx");
 const { SETTINGS_NAV_TABS } = await import("../src/features/settings/SettingsModal.tsx");
 const { buildMcpMemoryConnectionSnippets } = await import("../src/api/mcpMemoryApi.ts");
 
@@ -223,8 +226,8 @@ test("E4-S2D-4: MC-V1 wrapping 5 sub-tabs in PrivacyConsoleSection, strict 6-tab
     "features/settings/TrustCellEnvelopeControl.tsx": 115,
     "features/settings/McpMemoryClientModal.tsx": 240,
     "features/settings/McpMemoryProposalsPanel.tsx": 195,
-    "features/settings/McpMemoryAuditVirtualList.tsx": 195,
-    "features/settings/McpMemorySection.tsx": 250,
+    "features/settings/McpMemoryAuditVirtualList.tsx": 210,
+    "features/settings/McpMemorySection.tsx": 255,
     "features/settings/PrivacyVaultAndBudgetBlock.tsx": 175,
     "features/settings/TrustCellsPanel.tsx": 230,
     "features/settings/PrivacyConsoleSection.tsx": 330,
@@ -238,4 +241,106 @@ test("E4-S2D-4: MC-V1 wrapping 5 sub-tabs in PrivacyConsoleSection, strict 6-tab
     assert.doesNotMatch(content, /dangerouslySetInnerHTML|\.innerHTML\b|renderSVG/, `Forbidden HTML/SVG string API in ${rel}`);
     assert.doesNotMatch(content, /\bRobot\b|\bSparkle\b/, `Forbidden icon in ${rel}`);
   }
+});
+
+test("E4-S2R2-1 (QA B2-FE): audit default limit=500, newest-first sort + numeric id tie-breaker, tab-switch refetch & manual refresh button", () => {
+  const queriesSrc = fs.readFileSync(path.join(srcRoot, "hooks/useWorkspaceQueries.ts"), "utf8");
+  assert.match(queriesSrc, /export function usePrivacyAuditQuery[\s\S]*const limit = opts\?\.limit \?\? 500;/);
+
+  const unsorted = [
+    {
+      id: 2, tsMs: 1_766_000_010_000, actorId: "mcp-1", clientId: "mcp-1", operation: "mcp_memory_read",
+      toolName: "memory_search", layer: "L2", callerSpaceId: null, targetSpaceId: "sp-a", crossSpace: false,
+      allowed: true, resultCount: 1, responseBytes: 100, latencyMs: 5, queryDigestSha256: "aaa",
+    },
+    {
+      id: 10, tsMs: 1_766_000_010_000, actorId: "mcp-1", clientId: "mcp-1", operation: "mcp_memory_read",
+      toolName: "memory_search", layer: "L2", callerSpaceId: null, targetSpaceId: "sp-a", crossSpace: false,
+      allowed: true, resultCount: 2, responseBytes: 200, latencyMs: 6, queryDigestSha256: "bbb",
+    },
+    {
+      id: 1, tsMs: 1_766_000_000_000, actorId: "mcp-1", clientId: "mcp-1", operation: "mcp_memory_read",
+      toolName: "memory_search", layer: "L2", callerSpaceId: null, targetSpaceId: "sp-a", crossSpace: false,
+      allowed: true, resultCount: 1, responseBytes: 100, latencyMs: 4, queryDigestSha256: "ccc",
+    },
+    {
+      id: 5, timestampMs: 1_766_000_020_000, actorId: "mcp-2", clientId: "mcp-2", operation: "mcp_memory_read",
+      toolName: "memory_get", layer: "L2", callerSpaceId: null, targetSpaceId: "sp-a", crossSpace: false,
+      allowed: true, resultCount: 1, responseBytes: 150, latencyMs: 3, queryDigestSha256: "ddd",
+    },
+  ];
+  assert.deepEqual(
+    sortAuditEntriesNewestFirst(unsorted).map((e) => e.id),
+    [5, 10, 2, 1],
+    "newest timestamp first, numeric descending id tie-breaker (10 before 2)",
+  );
+  assert.deepEqual(
+    filterMemoryAccessLog(unsorted, { status: "all", spaceId: "all", clientId: "all", search: "" }, new Map(), new Map()).map((e) => e.id),
+    [5, 10, 2, 1],
+    "filterMemoryAccessLog must return entries sorted newest-first",
+  );
+
+  const html = renderToStaticMarkup(
+    React.createElement(McpMemoryAuditVirtualList, {
+      audit: null,
+      spaces: [],
+      refreshing: false,
+      onRefresh: () => {},
+    }),
+  );
+  assert.match(html, />刷新</, "manual refresh button must render when onRefresh is provided");
+
+  const privacySrc = fs.readFileSync(path.join(srcRoot, "features/settings/PrivacyConsoleSection.tsx"), "utf8");
+  assert.match(privacySrc, /useEffect\(\(\) => \{\s*if \(subTab === "audit" && daemonReady\) void queryClient\.invalidateQueries\(\{ queryKey: queryKeys\.privacyAudit \}\);/);
+  assert.match(privacySrc, /<McpMemoryAuditVirtualList[\s\S]*onRefresh=\{\(\) => void refreshPrivacyAudit\(\)\}/);
+});
+
+test("E4-S2R2-2 (RT NB-5): honest revoked-client hide copy, honest Legal-Hold shred receipt & TrustCellsPanel deleted-space reset", () => {
+  const mcpSrc = fs.readFileSync(path.join(srcRoot, "features/settings/McpMemorySection.tsx"), "utf8");
+  assert.match(mcpSrc, />隐藏记录</);
+  assert.match(mcpSrc, /已在当前视图隐藏该已吊销客户端（本机审计留痕保持完整）/);
+  assert.doesNotMatch(mcpSrc, />移除记录<|已移除已吊销客户端记录/);
+
+  const target = {
+    name: "税务空间",
+    affectedClientNames: ["Claude"],
+    autoRevokedClientNames: ["Claude"],
+    pendingProposalCount: 2,
+  };
+  const heldPendingFalse = buildForgetReceipt(target, {
+    ok: false,
+    message: "隔离舱 cmp-1 存在 1 条冻结保全：密钥尚未销毁，已登记待碎队列（保全解除后自动完成）",
+  });
+  assert.equal(heldPendingFalse?.pending, true);
+  assert.match(heldPendingFalse?.text ?? "", /冻结保全/);
+  assert.doesNotMatch(heldPendingFalse?.text ?? "", /零残留/);
+
+  const heldPendingTrue = buildForgetReceipt(target, {
+    ok: true,
+    message: "Legal Hold 保留锁生效中，已登记 pending shred",
+  });
+  assert.equal(heldPendingTrue?.pending, true);
+  assert.doesNotMatch(heldPendingTrue?.text ?? "", /零残留/);
+
+  const cleanShred = buildForgetReceipt(target, {
+    ok: true,
+    message: "已完成不可逆彻底遗忘：cmp-1",
+  });
+  assert.equal(cleanShred?.pending, false);
+  assert.match(cleanShred?.text ?? "", /零残留/);
+
+  const privacySrc = fs.readFileSync(path.join(srcRoot, "features/settings/PrivacyConsoleSection.tsx"), "utf8");
+  assert.match(privacySrc, /queryClient\.removeQueries\(\{ queryKey: queryKeys\.spaceSnapshot\(forgetTarget\.spaceId\) \}\)/);
+  assert.match(privacySrc, /queryClient\.invalidateQueries\(\{ queryKey: queryKeys\.mcpMemoryClients \}\)/);
+  assert.match(privacySrc, /queryClient\.invalidateQueries\(\{ queryKey: queryKeys\.mcpMemoryProposals\(\) \}\)/);
+  assert.match(privacySrc, /queryClient\.invalidateQueries\(\{ queryKey: queryKeys\.privacyAudit \}\)/);
+
+  const activeSpaces = [{ id: "sp-2" }, { id: "sp-3" }];
+  assert.equal(reconcileTrustCellSpaceId("sp-deleted", activeSpaces, "sp-2"), "sp-2", "deleted space must reset to defaultSpaceId");
+  assert.equal(reconcileTrustCellSpaceId(null, activeSpaces, "sp-2"), "sp-2", "null selection must initialize to defaultSpaceId");
+  assert.equal(reconcileTrustCellSpaceId("sp-deleted", [], null), null, "deleted last space must reset to null");
+  assert.equal(reconcileTrustCellSpaceId("sp-3", activeSpaces, "sp-2"), "sp-3", "valid active selection must be preserved");
+
+  const trustSrc = fs.readFileSync(path.join(srcRoot, "features/settings/TrustCellsPanel.tsx"), "utf8");
+  assert.match(trustSrc, /!selectedSpaceId \|\| !activeSpaces\.some\(\(s\) => s\.id === selectedSpaceId\)|!selectedSpaceId \|\| !selectedIsActive/);
 });

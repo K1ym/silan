@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowClockwise, CheckCircle, Warning } from "@/ui/icons";
 import { isPlaybookVersionConflictError, resolvePlaybookV2Proposal } from "@/api/playbooksV2Api";
@@ -73,18 +73,25 @@ export function PlaybookV2ReflectCard({
   const [conflictMsg, setConflictMsg] = useState<string | null>(initialConflictMessage);
   const [reloading, setReloading] = useState(false);
 
+  useEffect(() => {
+    setConflictMsg(initialConflictMessage);
+  }, [playbook.id, playbook.version, initialConflictMessage]);
+
   const pending = proposals.find((p) => p.status === "pending") ?? null;
   const latestApproved = !pending ? proposals.find((p) => p.status === "approved" && p.publishedVersion === playbook.version) : null;
 
   if (!pending) {
     if (!reflectNotice && !latestApproved && !conflictMsg) return null;
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line bg-canvas px-4 py-3 text-meta text-ink-2">
+      <div className={conflictMsg
+        ? "flex flex-wrap items-center justify-between gap-2 rounded-card border border-line-amber bg-amber-tint px-4 py-3 text-meta text-ink"
+        : "flex flex-wrap items-center justify-between gap-2 rounded-card border border-line bg-canvas px-4 py-3 text-meta text-ink-2"}
+      >
         <div className="flex items-center gap-2">
-          <CheckCircle size={14} className="shrink-0 text-green" />
-          <span>{reflectNotice || (latestApproved ? `已发布流程新版本 v${playbook.version}，后续运行将默认使用最新结构。` : conflictMsg)}</span>
+          {conflictMsg ? <Warning size={14} className="shrink-0 text-amber" /> : <CheckCircle size={14} className="shrink-0 text-green" />}
+          <span>{conflictMsg || reflectNotice || `已发布流程新版本 v${playbook.version}，后续运行将默认使用最新结构。`}</span>
         </div>
-        {latestApproved && <Badge tone="green">已完成</Badge>}
+        {!conflictMsg && latestApproved && <Badge tone="green">已完成</Badge>}
       </div>
     );
   }

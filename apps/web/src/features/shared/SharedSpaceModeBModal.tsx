@@ -61,8 +61,10 @@ function SharedSpaceModeBDialog({
   const previewBody = draft?.excerptText ?? excerptText;
   const estUnits = useMemo(() => estimateUnits(previewBody), [previewBody]);
   const afterUnits = Math.min(maxUnits, usedDisclosureUnits + estUnits);
-  const leakCheck = useMemo(() => redactAllSecrets(`${previewTitle}\n${previewBody}`), [previewTitle, previewBody]);
-  const leakDetected = leakCheck.redactedCount > 0;
+  const titleLeak = useMemo(() => redactAllSecrets(previewTitle), [previewTitle]);
+  const bodyLeak = useMemo(() => redactAllSecrets(previewBody), [previewBody]);
+  const redactedCount = titleLeak.redactedCount + bodyLeak.redactedCount;
+  const leakDetected = redactedCount > 0;
 
   const handlePickNote = (note: DaemonNote) => {
     setSelectedNoteId(note.id);
@@ -106,10 +108,16 @@ function SharedSpaceModeBDialog({
 
   const handleCancelRelease = async () => {
     if (busy) return;
+    if (!stagedEffectId) {
+      setDraft(null);
+      setStagedEffectId(null);
+      onNotify("已取消单向摘录草稿（未占用披露配额）");
+      onClose();
+      return;
+    }
     setBusy(true);
     try {
-      if (stagedEffectId) await cancelSharedSpaceEffect(sharedSpaceId, stagedEffectId);
-      else if (draft) await publishSharedSpaceExcerpt(sharedSpaceId, { draftId: draft.id, cancelPreDispatch: true });
+      await cancelSharedSpaceEffect(sharedSpaceId, stagedEffectId);
       setDraft(null); setStagedEffectId(null);
       onNotify("已取消本次摘录并释放全部披露配额（0 消耗）");
       onClose();
@@ -192,8 +200,8 @@ function SharedSpaceModeBDialog({
               <span className="text-ink-3">目标空间：{sharedSpaceName}（{Math.max(1, activeCount)} 位成员可见）</span>
             </div>
             <div className="rounded-card border border-line bg-canvas p-3.5">
-              <div className="text-ui font-medium text-ink">{previewTitle}</div>
-              <p className="mt-1.5 whitespace-pre-wrap text-meta leading-relaxed text-ink">{leakCheck.cleaned}</p>
+              <div className="text-ui font-medium text-ink">{titleLeak.cleaned}</div>
+              <p className="mt-1.5 whitespace-pre-wrap text-meta leading-relaxed text-ink">{bodyLeak.cleaned}</p>
               <div className="mt-2 border-t border-line-soft pt-2 text-micro text-ink-3">来源个人空间已隐藏 · 仅发布以上精确文本</div>
             </div>
             <div className="rounded-row border border-line bg-surface p-3">
@@ -207,7 +215,7 @@ function SharedSpaceModeBDialog({
             </div>
             <div className={cn("flex items-center gap-2 rounded-row border px-3 py-2 text-meta", leakDetected ? "border-line-danger bg-red-tint text-red" : "border-line bg-green-tint text-green")}>
               {leakDetected ? <ShieldWarning size={15} className="shrink-0" /> : <ShieldCheck size={15} className="shrink-0" />}
-              <span>{leakDetected ? `检测到 ${leakCheck.redactedCount} 处疑似明文密钥或凭据，已阻止发布，请返回修改后再提交。` : "敏感凭据检查已通过 · 未发现密钥或个人敏感凭据"}</span>
+              <span>{leakDetected ? `检测到 ${redactedCount} 处疑似明文密钥或凭据，已阻止发布，请返回修改后再提交。` : "敏感凭据检查已通过 · 未发现密钥或个人敏感凭据"}</span>
             </div>
           </>
         )}

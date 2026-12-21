@@ -5,6 +5,7 @@ import { AuthGateScreen } from "@/components/AuthGateScreen";
 import { ExpandedNavigation, NavigationRail, type SidebarSharedProps } from "@/components/Sidebar";
 import { WorkspaceStage } from "@/components/WorkspaceStage";
 import { FolderWorkbench } from "@/features/space/FolderWorkbench";
+import type { SharedSpaceForgetReceiptPayload } from "@/features/shared/SharedSpaceForgetModal";
 import type { FolderWorkbenchTab } from "@/features/space/SpaceHomeView";
 import { WorkbenchSplitShell } from "@/features/space/SpaceWorkspace";
 import { useSilanSession } from "@/hooks/useSilanSession";
@@ -28,8 +29,9 @@ export function App() {
   const navSheetRef = useRef<HTMLDivElement>(null);
   const workbenchBtnRef = useRef<HTMLButtonElement>(null);
   const [highlightedRulingId, setHighlightedRulingId] = useState<string | null>(null);
+  const [forgetReceipt, setForgetReceipt] = useState<SharedSpaceForgetReceiptPayload | null>(null);
 
-  const extraModalOpen = s.allSpacesOpen || s.settingsModalOpen;
+  const extraModalOpen = s.allSpacesOpen || s.settingsModalOpen || Boolean(forgetReceipt);
   const topModalOpen = extraModalOpen || s.commandOpen;
 
   const {
@@ -81,6 +83,7 @@ export function App() {
   const onCollapseDesktop = useCallback(() => s.setDesktopCollapsed(true), [s.setDesktopCollapsed]);
   const onCloseCommand = useCallback(() => s.setCommandOpen(false), [s.setCommandOpen]);
   const onCloseAllSpaces = useCallback(() => s.setAllSpacesOpen(false), [s.setAllSpacesOpen]);
+  const onCloseForgetReceipt = useCallback(() => setForgetReceipt(null), []);
   const onSelectSpaceOverlay = useCallback((id: string | null) => (id ? s.handleOpenSpaceStudio(id) : s.handleSelectSpaceFromChin(null)), [s.handleOpenSpaceStudio, s.handleSelectSpaceFromChin]);
   const onSelectPersonaOverlay = useCallback((p: Persona) => s.startFreshSession({ nextPersona: p, preserveSpace: true }), [s.startFreshSession]);
   const onOpenWorkbenchNote = useCallback(
@@ -279,6 +282,7 @@ export function App() {
                   onRecordRuling={s.recordChatRuling}
                   onRecordMemory={s.recordChatMemory}
                   onOpenSettings={onOpenSettingsModal}
+                  onForgetReceipt={setForgetReceipt}
                   onNotify={s.setToast}
                 />
               </>
@@ -352,6 +356,8 @@ export function App() {
           onDismissAutoRuleReceipt={s.store.dismissAutoRuleReceipt}
           executorFailover={s.store.executorFailover}
           onDismissExecutorFailover={s.store.dismissExecutorFailover}
+          forgetReceipt={forgetReceipt}
+          onCloseForgetReceipt={onCloseForgetReceipt}
           onCloseCommand={onCloseCommand}
           onCloseAllSpaces={onCloseAllSpaces}
           onOpenSettings={onOpenSettingsModal}

@@ -108,16 +108,16 @@ export function McpMemorySection({
     } finally { setBusyId(null); }
   };
 
-  const removeRevokedRecord = async (client: McpMemoryClient) => {
+  const hideRevokedRecord = async (client: McpMemoryClient) => {
     if (!daemonReady || busyId) return;
     setBusyId(client.id);
     try {
       await deleteMcpMemoryClient(client.id);
       setDismissedIds((cur) => (cur.includes(client.id) ? cur : [...cur, client.id]));
       await invalidateClients();
-      onNotify(`已移除已吊销客户端记录「${client.name}」`);
+      onNotify("已在当前视图隐藏该已吊销客户端（本机审计留痕保持完整）");
     } catch (err) {
-      onNotify(`移除记录失败：${err instanceof Error ? err.message : "未知错误"}`);
+      onNotify(`隐藏记录失败：${err instanceof Error ? err.message : "未知错误"}`);
     } finally { setBusyId(null); }
   };
 
@@ -157,7 +157,7 @@ export function McpMemorySection({
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-1">
                     {isRevoked ? (
-                      <Button variant="quiet" size="xs" disabled={!daemonReady || busy} onClick={() => void removeRevokedRecord(cl)}>移除记录</Button>
+                      <Button variant="quiet" size="xs" disabled={!daemonReady || busy} onClick={() => void hideRevokedRecord(cl)}>隐藏记录</Button>
                     ) : (
                       <>
                         <Button variant="secondary" size="xs" disabled={!daemonReady || busy} onClick={() => openSpaceEditor(cl)}>{isEditing ? "收起空间" : "调整空间"}</Button>

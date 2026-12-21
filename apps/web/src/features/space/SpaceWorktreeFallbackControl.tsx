@@ -24,22 +24,23 @@ const DEFAULT_WORKTREE: WorktreeIsolationConfig = {
   requireOutboundLeakFirewall: true,
 };
 
-function mergeCapabilities(
+export function mergeCapabilities(
   cur: SpaceCapabilities | undefined,
   patch: { allowedFallbackProviders?: string[]; allowNativeCliWorktreeWrite?: boolean },
 ): SpaceCapabilities {
-  const baseWorktree = cur?.worktreeIsolation ?? DEFAULT_WORKTREE;
+  const nextWorktree =
+    patch.allowNativeCliWorktreeWrite !== undefined
+      ? {
+          ...(cur?.worktreeIsolation ?? DEFAULT_WORKTREE),
+          allowNativeCliWorktreeWrite: patch.allowNativeCliWorktreeWrite,
+        }
+      : cur?.worktreeIsolation;
   return {
     verificationRecipes: cur?.verificationRecipes ?? [],
     reviewRecipes: cur?.reviewRecipes ?? [],
     remoteComputeGates: cur?.remoteComputeGates ?? [],
     allowedFallbackProviders: patch.allowedFallbackProviders ?? cur?.allowedFallbackProviders ?? [],
-    worktreeIsolation: {
-      ...baseWorktree,
-      ...(patch.allowNativeCliWorktreeWrite !== undefined
-        ? { allowNativeCliWorktreeWrite: patch.allowNativeCliWorktreeWrite }
-        : {}),
-    },
+    ...(nextWorktree ? { worktreeIsolation: nextWorktree } : {}),
   };
 }
 
@@ -50,8 +51,8 @@ export interface SpaceWorktreeFallbackControlProps {
 
 /** Progressive Disclosure Guard: returns `null` on personal non-code spaces (ZERO worktree UI). */
 export function SpaceWorktreeFallbackControl({ space, onNotify }: SpaceWorktreeFallbackControlProps) {
-  if (!space || (!space.isCode && space.mountedFolders.length === 0)) return null;
-  return <SpaceWorktreeFallbackControlInner space={space} onNotify={onNotify} />;
+  if (!space || (!space.isCode && !space.capabilities?.worktreeIsolation?.enabled)) return null;
+  return <SpaceWorktreeFallbackControlInner key={space.id} space={space} onNotify={onNotify} />;
 }
 
 function SpaceWorktreeFallbackControlInner({ space, onNotify }: { space: SpaceItem; onNotify?: (msg: string) => void }) {

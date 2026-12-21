@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { DownloadSimple, ShieldWarning } from "@/ui/icons";
 import type { PrivacyAuditResponse, SpendSummaryResponse } from "@/api/silanTypes";
@@ -37,24 +37,29 @@ type ForgetSpaceTarget = {
   auditCount: number;
 };
 
+export function buildForgetReceipt(
+  target: Pick<ForgetSpaceTarget, "name" | "affectedClientNames" | "autoRevokedClientNames" | "pendingProposalCount">,
+  res: ActionOutcome,
+): { pending: boolean; text: string } | null {
+  const msg = (res.message ?? "").trim();
+  if (/pending|legal\s*hold|待碎|保全|保留锁|尚未销毁/i.test(msg)) return { pending: true, text: msg };
+  if (!res.ok) return null;
+  const autoNote = target.autoRevokedClientNames.length > 0
+    ? `自动吊销 ${target.autoRevokedClientNames.length} 个空权限客户端`
+    : "无空权限客户端需吊销";
+  return {
+    pending: false,
+    text: `已彻底遗忘「${target.name}」：联动更新 ${target.affectedClientNames.length} 个客户端授权（${autoNote}），清理 ${target.pendingProposalCount} 条待确认提议，零残留。`,
+  };
+}
+
 /**
  * Floating Settings Tab 4 (`隐私与权限`, `<= 330 LOC`):
- * Responsive wrapping 5 sub-tabs (`MC-V1`) hosting Trust Cells (1..10 envelope) + Vault/Budget,
- * External Memory MCP, Proposal Queue, Virtualized Audit Log & Linked Space Zero-Residue Forget.
+ * Responsive wrapping 5 sub-tabs (`MC-V1`) hosting Trust Cells, Memory MCP, Proposals, Audit & Forget.
  */
 export function PrivacyConsoleSection({
-  daemonReady,
-  spaces,
-  activeSpaceId,
-  pairedDevices: _pairedDevices,
-  vaultKeys,
-  audit,
-  spendSummary,
-  auditError,
-  onShredCompartment,
-  onRefreshDaemon,
-  onLogout,
-  onNotify,
+  daemonReady, spaces, activeSpaceId, pairedDevices: _pairedDevices, vaultKeys, audit,
+  spendSummary, auditError, onShredCompartment, onRefreshDaemon, onLogout, onNotify,
 }: {
   daemonReady: boolean;
   spaces: SpaceItem[];
@@ -75,13 +80,22 @@ export function PrivacyConsoleSection({
   const [forgetTarget, setForgetTarget] = useState<ForgetSpaceTarget | null>(null);
   const [typedSpaceName, setTypedSpaceName] = useState("");
   const [shredding, setShredding] = useState(false);
-  const [forgetReceipt, setForgetReceipt] = useState<string | null>(null);
+  const [refreshingAudit, setRefreshingAudit] = useState(false);
+  const [forgetReceipt, setForgetReceipt] = useState<{ pending: boolean; text: string } | null>(null);
 
   const queryClient = useQueryClient();
   const pendingProposalsQuery = useMcpMemoryProposalsQuery({ enabled: daemonReady, status: "pending" });
-  const clientsQuery = useMcpMemoryClientsQuery({
-    enabled: daemonReady && (subTab === "audit" || subTab === "forget"),
-  });
+  const clientsQuery = useMcpMemoryClientsQuery({ enabled: daemonReady && (subTab === "audit" || subTab === "forget") });
+
+  useEffect(() => {
+    if (subTab === "audit" && daemonReady) void queryClient.invalidateQueries({ queryKey: queryKeys.privacyAudit });
+  }, [subTab, daemonReady, queryClient]);
+
+  const refreshPrivacyAudit = async () => {
+    if (!daemonReady || refreshingAudit) return;
+    setRefreshingAudit(true);
+    try { await queryClient.invalidateQueries({ queryKey: queryKeys.privacyAudit }); } finally { setRefreshingAudit(false); }
+  };
 
   const activeSpaces = spaces.filter((s) => s.lifecycleState !== "archived");
   const pendingProposals = pendingProposalsQuery.data ?? [];
@@ -126,26 +140,21 @@ export function PrivacyConsoleSection({
     setShredding(true);
     try {
       const res = await onShredCompartment(forgetTarget.compartmentId);
+      const receipt = buildForgetReceipt(forgetTarget, res);
+      if (receipt && !receipt.pending) {
+        queryClient.removeQueries({ queryKey: queryKeys.spaceSnapshot(forgetTarget.spaceId) });
+      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.mcpMemoryClients }),
         queryClient.invalidateQueries({ queryKey: queryKeys.mcpMemoryProposals() }),
         queryClient.invalidateQueries({ queryKey: queryKeys.privacyAudit }),
       ]);
       await onRefreshDaemon();
-      if (res.ok) {
-        const autoNote = forgetTarget.autoRevokedClientNames.length > 0
-          ? `自动吊销 ${forgetTarget.autoRevokedClientNames.length} 个空权限客户端`
-          : "无空权限客户端需吊销";
-        setForgetReceipt(
-          `已彻底遗忘「${forgetTarget.name}」：联动更新 ${forgetTarget.affectedClientNames.length} 个客户端授权（${autoNote}），清理 ${forgetTarget.pendingProposalCount} 条待确认提议，零残留。`,
-        );
-      }
+      if (receipt) setForgetReceipt(receipt);
       setForgetTarget(null);
       setTypedSpaceName("");
       onNotify(res.message);
-    } finally {
-      setShredding(false);
-    }
+    } finally { setShredding(false); }
   };
 
   return (
@@ -217,7 +226,7 @@ export function PrivacyConsoleSection({
               <span>导出 JSON</span>
             </Button>
           </div>
-          <McpMemoryAuditVirtualList audit={audit} spaces={spaces} clients={mcpClients} />
+          <McpMemoryAuditVirtualList audit={audit} spaces={spaces} clients={mcpClients} refreshing={refreshingAudit} onRefresh={() => void refreshPrivacyAudit()} />
         </div>
       )}
 
@@ -228,8 +237,8 @@ export function PrivacyConsoleSection({
             彻底遗忘将销毁空间加密密钥，并联动移除所有外部 Memory MCP 客户端的该空间授权（空权限客户端自动吊销）与待确认提议。
           </p>
           {forgetReceipt && (
-            <div className="mb-3 rounded-r-control border-l-2 border-green bg-green-tint px-3 py-2 text-meta text-ink">
-              {forgetReceipt}
+            <div className={cn("mb-3 rounded-r-control border-l-2 px-3 py-2 text-meta text-ink", forgetReceipt.pending ? "border-amber bg-amber-tint" : "border-green bg-green-tint")}>
+              {forgetReceipt.text}
             </div>
           )}
           <div className="divide-y divide-line-soft">
