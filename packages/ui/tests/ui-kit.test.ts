@@ -33,14 +33,25 @@ import {
   ApprovalCard,
   BatchConfirmCard,
   ChannelFailoverNotice,
+  CitationPill,
   ExecutionStepList,
   ExecutionTimeline,
+  FollowUpList,
   LoadingState,
+  MarginNoteCard,
+  PasteSecretCardView,
   ThinkingState,
   ToolChips,
   applyRedactor,
 } from "../src/ai.ts";
-import { Block } from "../src/workspace.ts";
+import {
+  Block,
+  ConnectorCard,
+  SettingsRow,
+  SettingsSection,
+  TodayCalendarView,
+  TuckedTrayView,
+} from "../src/workspace.ts";
 
 test("Wave U1 @silan/ui core, brand, ai & workspace primitives SSR cleanly", () => {
   assert.equal(cn("text-ui", "text-meta"), "text-meta");
@@ -120,6 +131,52 @@ test("Wave U1 @silan/ui core, brand, ai & workspace primitives SSR cleanly", () 
             tabs: [{ id: "n1", label: "动态笔记", diff: "+新内容", bytesChanged: 9 }],
           },
         }),
+        React.createElement(CitationPill, { id: "c1", label: "来源：周报笔记" }),
+        React.createElement(MarginNoteCard, {
+          id: "m1",
+          body: "建议补充季度数据",
+          status: "pending",
+          onAccept: () => {},
+          onDismiss: () => {},
+        }),
+        React.createElement(FollowUpList, {
+          items: [{ id: "fu1", title: "发确认邮件", direction: "mine", status: "open" }],
+          onToggle: () => {},
+        }),
+        React.createElement(PasteSecretCardView, {
+          intercept: {
+            maskedHint: "sk-••••9876",
+            redactedCount: 1,
+            cleanedText: "测试",
+            start: 0,
+            end: 0,
+            prevDraft: "",
+          },
+          activeSpaceId: "sp-1",
+          consumeRawSecret: () => "sk-fake",
+          onInsertVaultRef: () => {},
+          onInsertRedacted: () => {},
+          onCancel: () => {},
+        }),
+        React.createElement(TodayCalendarView, {
+          selectedDate: new Date(2026, 9, 18),
+          todayDate: new Date(2026, 9, 18),
+          mode: "week",
+          onSelectDate: () => {},
+          onChangeMode: () => {},
+        }),
+        React.createElement(TuckedTrayView, {
+          mode: {
+            kind: "quote",
+            quote: "核心结论引用",
+          },
+        }),
+        React.createElement(
+          SettingsSection,
+          { title: "已连接" },
+          React.createElement(SettingsRow, { title: "外观", description: "瓷白 / 曜石" }),
+          React.createElement(ConnectorCard, { title: "本地文档 MCP", statusLabel: "已连接", statusTone: "green" }),
+        ),
       ),
     ),
   );
@@ -129,5 +186,7 @@ test("Wave U1 @silan/ui core, brand, ai & workspace primitives SSR cleanly", () 
   assert.match(html, /data-silan-control="select-trigger"/);
   assert.match(html, /确认执行/);
   assert.match(html, /批量更新 1 份笔记/);
+  assert.match(html, /本地文档 MCP/);
+  assert.match(html, /sk-••••9876/);
   assert.doesNotMatch(html, /role="status"[^>]*正在处理/);
 });

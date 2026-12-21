@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Badge, Button, Input } from "@silan/ui/core";
+import { Badge, Button, Hotkey, Input, SegmentedControl, Switch } from "@silan/ui/core";
 import { SilanLogo, type SilanMotionState } from "@silan/ui/brand";
 import {
   AgentTurnHeader, ApprovalCard, AttachedChipRow, BatchConfirmCard, ChannelFailoverNotice,
@@ -12,10 +12,10 @@ import {
   type PromptPersonaOption, type PromptSpaceOption, type ThinkingEffort, type ToolCallDisplayItem,
 } from "@silan/ui/ai";
 import {
-  AppTopbarView, CommandPaletteView, ExpandedNavigationView, HeroStageView,
+  AppTopbarView, CommandPaletteView, ConnectorCard, ExpandedNavigationView, HeroStageView,
   NOTE_SLASH_MENU_ITEMS, NavigationRailView, NoteBlockMenuView, NoteBubbleMenuView,
-  NoteEdgeMarginsView, NoteSlashMenuView, PlanStepsView, SharedConflictCard,
-  TodayCalendarView, TodayDayCard, TrustCellCard, TuckedTrayView,
+  NoteEdgeMarginsView, NoteSlashMenuView, PlanStepsView, SettingsRow, SettingsSection,
+  SharedConflictCard, TodayCalendarView, TodayDayCard, TrustCellCard, TuckedTrayView,
   filterNoteSlashItems, formatCalendarDateKey,
   type AppTopbarDaemonState, type NoteBubbleActiveMarks, type NoteMarginItem,
   type PlanBundleData, type PlanRunStatus, type SidebarNavKey, type SidebarSpaceItem,
@@ -651,5 +651,57 @@ export const AI_WORKSPACE_STORIES: readonly ComponentStoryEntry[] = [
       ]);
     },
     buildCode: (p) => `import { TrustCellCard, SharedConflictCard, PlanStepsView } from "@silan/ui/workspace";\n\n<TrustCellCard cell={{ ...cell, state: "${p.cellState}" }} onSaveEnvelope={saveEnvelope} />\n<PlanStepsView bundle={planBundle} onFalsifyAssumption={falsify} />`,
+  }),
+
+  defineStory({
+    id: "settings-surfaces", name: "SettingsSection, SettingsRow, ConnectorCard", titleZh: "设置分组与连接器卡片",
+    tier: "workspace", importPath: "@silan/ui/workspace", summary: "组合优先的深模块设置外壳：统一分组标题、状态点、连接器边界展开与危险区布局，杜绝弹窗样板膨胀。", keywords: ["settings", "connector", "mcp", "设置", "连接器", "设备"],
+    initialProps: { statusTone: "green" as "green" | "amber" | "red" | "neutral", showDetails: true, dangerTone: false },
+    controls: [
+      sel("statusTone", "连接状态色", [["green", "已连接 green"], ["amber", "需重授权 amber"], ["red", "已停用 red"], ["neutral", "已暂停 neutral"]]),
+      bool("showDetails", "展开工具边界详情"),
+      bool("dangerTone", "危险区红字标题"),
+    ],
+    api: [
+      api("SettingsSection", "title / action / tone / dividerTop", "divided=true", "设置分区外壳与发丝线列表容器"),
+      api("SettingsRow", "title / description / statusDot / control", "children?", "通用设置项单行组合布局"),
+      api("ConnectorCard", "title / statusLabel / statusTone / actions / details", "subtitleMono?", "邮箱、日历、MCP 与设备统一展示行"),
+    ],
+    renderPreview: (p, ctx) => (
+      <div className="w-full max-w-2xl rounded-card border border-line bg-surface px-4 py-2">
+        <SettingsSection
+          title={p.dangerTone ? "彻底遗忘（不可恢复）" : "已连接服务与外观偏好"}
+          tone={p.dangerTone ? "danger" : "default"}
+          action={<Button size="xs" variant="secondary" onClick={() => ctx.notify("打开添加连接弹窗")}>添加</Button>}
+        >
+          <SettingsRow
+            title="微提示音与快捷键"
+            description="组合使用 Switch、SegmentedControl 与 Hotkey 原语"
+            control={<div className="flex items-center gap-2"><Hotkey keys={["⌘", ","]} /><Switch checked onChange={() => ctx.notify("已切换微提示音")} label="微提示音" /></div>}
+          />
+          <ConnectorCard
+            title="本地文档检索 MCP"
+            statusLabel={p.statusTone === "green" ? "已连接" : p.statusTone === "amber" ? "需重新授权" : p.statusTone === "red" ? "已停用" : "已暂停"}
+            statusTone={p.statusTone}
+            badge={<Badge tone="neutral">MCP · 写入需确认</Badge>}
+            subtitle="npx -y @modelcontextprotocol/server-filesystem ~/Docs"
+            subtitleMono
+            actions={<Button size="xs" variant="quiet" onClick={() => ctx.notify("已触发连接同步")}>同步</Button>}
+            details={p.showDetails ? <div className="py-1 font-mono text-micro text-ink-2">read_file · list_directory（仅只读边界）</div> : undefined}
+          />
+        </SettingsSection>
+      </div>
+    ),
+    renderMatrix: () => makeMatrix([
+      <SettingsRow title="外观" description="纯白 / 曜石 / 跟随系统" control={<SegmentedControl options={["light", "dark"] as const} value="light" onChange={() => undefined} labels={{ light: "浅色", dark: "深色" }} />} />,
+      <ConnectorCard title="工作邮箱" statusLabel="已连接" statusTone="green" subtitle="team@silan.local · 邮箱" actions={<Button size="xs" variant="quiet">同步</Button>} />,
+      <SettingsRow title="全局检索" control={<Hotkey keys={["⌘", "K"]} />} />,
+      <ConnectorCard title="离线执行节点" statusLabel="已停用" statusTone="neutral" subtitle="局域网节点 · 0 空间" actions={<Button size="xs" variant="quiet" disabled>吊销</Button>} />,
+      <SettingsRow statusDot="accent" title="正在同步本机宿主…" description="等待实时通道握手" control={<Button size="xs" variant="secondary" disabled>同步中</Button>} />,
+      <ConnectorCard title="日历账号" statusLabel="需重新授权" statusTone="amber" subtitle="OAuth 令牌已过期" actions={<Button size="xs" variant="secondary">重新授权</Button>} />,
+      <SettingsSection title="彻底遗忘（不可恢复）" tone="danger" description="销毁隔离舱加密密钥并清除全部投影。"><SettingsRow title="独立摄影展归档空间与跨季度素材库" description="存在 1 项保全冻结" control={<Button size="xs" variant="secondary" disabled>保全锁定中</Button>} /></SettingsSection>,
+      <ConnectorCard title="Silan 输入法" badge={<Badge tone="neutral">移动端</Badge>} subtitle="个人空间 · 刚刚活跃" actions={<Button size="xs" variant="quiet" className="text-red">撤销</Button>} />,
+    ]),
+    buildCode: (p) => `import { SettingsSection, SettingsRow, ConnectorCard } from "@silan/ui/workspace";\nimport { Badge, Button } from "@silan/ui/core";\n\n<SettingsSection title="已连接" tone="${p.dangerTone ? "danger" : "default"}">\n  <ConnectorCard title="本地文档检索 MCP" statusTone="${p.statusTone}" statusLabel="已连接" badge={<Badge>MCP</Badge>} />\n</SettingsSection>`,
   }),
 ];

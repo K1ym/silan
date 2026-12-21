@@ -307,37 +307,61 @@ const FORBIDDEN_UI_KIT_PATH_FRAGMENTS = [
   "@/hooks/",
 ] as const;
 
+function checkUiKitSpecifier(spec: string, fromFile: string): string | null {
+  const rel = path.relative(ROOT, fromFile);
+  if (isNodeBuiltin(spec)) {
+    return `${rel} imported Node builtin '${spec}'`;
+  }
+  if (
+    FORBIDDEN_UI_KIT_PACKAGES.some((bad) => spec === bad || spec.startsWith(`${bad}/`)) ||
+    FORBIDDEN_UI_KIT_PATH_FRAGMENTS.some((frag) => spec.includes(frag))
+  ) {
+    return `${rel} imported forbidden app/state/backend dependency '${spec}'`;
+  }
+  if (spec.startsWith(".")) {
+    const targetLayer = detectLayer(path.resolve(path.dirname(fromFile), spec));
+    if (targetLayer !== "packages/ui") {
+      return `${rel} escaped packages/ui boundary via '${spec}' (resolved layer: ${targetLayer ?? "outside"})`;
+    }
+  }
+  return null;
+}
+
 test("BOUNDARY-UI: packages/ui/src remains 100% pure Props-Only UI (0 apps/web, zustand, react-query, silanClient, Node builtins, or backend rings)", () => {
   const uiDir = path.join(ROOT, "packages", "ui", "src");
   const uiFiles = walkTsFiles(uiDir);
   const violations: string[] = [];
 
   for (const f of uiFiles) {
-    const rel = path.relative(ROOT, f);
     const src = fs.readFileSync(f, "utf8");
     const specs = extractModuleSpecifiers(src);
     for (const spec of specs) {
-      if (isNodeBuiltin(spec)) {
-        violations.push(`${rel} imported Node builtin '${spec}'`);
-        continue;
-      }
-      if (
-        FORBIDDEN_UI_KIT_PACKAGES.some((bad) => spec === bad || spec.startsWith(`${bad}/`)) ||
-        FORBIDDEN_UI_KIT_PATH_FRAGMENTS.some((frag) => spec.includes(frag))
-      ) {
-        violations.push(`${rel} imported forbidden app/state/backend dependency '${spec}'`);
-        continue;
-      }
-      if (spec.startsWith(".")) {
-        const targetLayer = detectLayer(path.resolve(path.dirname(f), spec));
-        if (targetLayer !== "packages/ui") {
-          violations.push(`${rel} escaped packages/ui boundary via '${spec}' (resolved layer: ${targetLayer ?? "outside"})`);
-        }
-      }
+      const err = checkUiKitSpecifier(spec, f);
+      if (err) violations.push(err);
     }
   }
 
-  // Negative extractor check: side-effect import followed by named import must not swallow the first specifier
+  // Negative extractor & anti-regression checks: verify forbidden imports fail closed
+  const probeFile = path.join(uiDir, "index.ts");
+  for (const badSpec of [
+    "zustand",
+    "zustand/react",
+    "@tanstack/react-query",
+    "node:fs",
+    "fs",
+    "@/api/silanClient",
+    "../../../apps/web/src/App.tsx",
+    "../../kernel/src/index.ts",
+    "../../contracts/src/index.ts",
+  ]) {
+    assert.ok(
+      checkUiKitSpecifier(badSpec, probeFile) !== null,
+      `BOUNDARY-UI must reject forbidden specifier '${badSpec}'`,
+    );
+  }
+  assert.equal(checkUiKitSpecifier("./primitives/Button.tsx", probeFile), null);
+  assert.equal(checkUiKitSpecifier("@phosphor-icons/react/dist/csr/ArrowsClockwise", probeFile), null);
+
   const extracted = extractModuleSpecifiers(`import "@silan/ui/ai";\nimport { ok } from "./ok.ts";\nimport "fs";\nimport { b } from "./b.ts";`);
   assert.ok(extracted.includes("@silan/ui/ai"), "extractModuleSpecifiers must capture side-effect @silan/ui/ai");
   assert.ok(extracted.includes("fs"), "extractModuleSpecifiers must capture unprefixed Node builtin fs");

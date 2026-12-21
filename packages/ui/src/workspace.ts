@@ -131,3 +131,13 @@ export {
   type PlanBundleData,
   type PlanStepsViewProps,
 } from "./workspace/PlanStepsView.tsx";
+export {
+  SettingsSection,
+  SettingsRow,
+  type SettingsSectionProps,
+  type SettingsRowProps,
+} from "./workspace/SettingsSection.tsx";
+export {
+  ConnectorCard,
+  type ConnectorCardProps,
+} from "./workspace/ConnectorCard.tsx";

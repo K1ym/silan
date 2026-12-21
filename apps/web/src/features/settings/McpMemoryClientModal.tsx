@@ -6,11 +6,7 @@ import { copyText } from "@/lib/copyText";
 import { queryKeys } from "@/lib/queryKeys";
 import { DEFAULT_MCP_MEMORY_READ_SCOPES, type McpMemoryScope } from "@/lib/v05Contracts";
 import type { SpaceItem } from "@/types/domain";
-import { Button } from "@/ui/Button";
-import { Input } from "@/ui/Input";
-import { OverlayModal } from "@/ui/OverlayModal";
-import { Switch } from "@/ui/Switch";
-import { cn } from "@/lib/cn";
+import { Button, Input, OverlayModal, SegmentedControl, Switch, cn } from "@silan/ui/core";
 
 type ReadScope = Exclude<McpMemoryScope, "memory:propose">;
 
@@ -194,10 +190,12 @@ export function McpMemoryClientModal({
             )}
             <div>
               <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                <div role="tablist" aria-label="接入配置类型" className="inline-flex rounded-control bg-inset p-0.5">
-                  <button type="button" role="tab" aria-selected={snippetTab === "http"} onClick={() => setSnippetTab("http")} className={cn("rounded-badge px-2.5 py-1 text-meta transition-colors", snippetTab === "http" ? "bg-surface font-medium text-ink shadow-hairline" : "text-ink-3 hover:text-ink")}>Streamable HTTP</button>
-                  <button type="button" role="tab" aria-selected={snippetTab === "stdio"} onClick={() => setSnippetTab("stdio")} className={cn("rounded-badge px-2.5 py-1 text-meta transition-colors", snippetTab === "stdio" ? "bg-surface font-medium text-ink shadow-hairline" : "text-ink-3 hover:text-ink")}>stdio 桥接</button>
-                </div>
+                <SegmentedControl
+                  options={["http", "stdio"] as const}
+                  value={snippetTab}
+                  onChange={setSnippetTab}
+                  labels={{ http: "Streamable HTTP", stdio: "stdio 桥接" }}
+                />
                 <Button variant="secondary" size="xs" onClick={() => void copyText(activeSnippet).then((ok) => onNotify(ok ? "已复制接入配置片段" : "无法写入剪贴板，请手动复制"))}>
                   <Copy size={12} /><span>复制配置片段</span>
                 </Button>

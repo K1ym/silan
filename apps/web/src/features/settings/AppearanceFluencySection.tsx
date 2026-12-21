@@ -1,13 +1,18 @@
 import { useEffect, useState } from "react";
+import { Button, SegmentedControl, Switch } from "@silan/ui/core";
+import { SettingsRow } from "@silan/ui/workspace";
 import { ArrowsClockwise, SpeakerHigh } from "@/ui/icons";
 import type { DaemonConnectionStatus } from "@/api/silanTypes";
 import type { ThemeMode } from "@/hooks/useViewportAndShortcuts";
 import { isMicroSoundEnabled, playSoundCue } from "@/lib/soundCues";
 import { useUiStore, type PerfMode } from "@/stores/useUiStore";
 import type { AuthSessionInfo, DaemonSyncState } from "@/types/domain";
-import { Button } from "@/ui/Button";
-import { Switch } from "@/ui/Switch";
-import { cn } from "@/lib/cn";
+
+const THEME_OPTIONS: readonly ThemeMode[] = ["light", "dark", "system"];
+const THEME_LABELS: Record<ThemeMode, string> = { light: "浅色", dark: "深色", system: "跟随系统" };
+
+const PERF_OPTIONS: readonly PerfMode[] = ["balanced", "smooth"];
+const PERF_LABELS: Record<PerfMode, string> = { balanced: "标准", smooth: "高帧率轻量" };
 
 function readBoolPref(key: string): boolean {
   try {
@@ -66,58 +71,42 @@ export function AppearanceFluencySection({
 
   return (
     <div className="divide-y divide-line-soft">
-      <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
-        <div className="min-w-0 flex-1">
-          <div className="text-base text-ink">外观</div>
-          <div className="mt-0.5 text-meta text-ink-3">纯白、黑曜或跟随系统外观自动切换</div>
-        </div>
-        <div role="group" aria-label="外观模式" className="mat-segmented inline-flex items-center gap-0.5 rounded-row p-0.5">
-          {([{ id: "light", label: "浅色" }, { id: "dark", label: "深色" }, { id: "system", label: "跟随系统" }] as const).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              aria-pressed={themeMode === opt.id}
-              onClick={() => onChangeThemeMode(opt.id)}
-              className={cn("h-6.5 rounded-control px-2.5 text-meta transition-colors", themeMode === opt.id ? "bg-surface font-medium text-ink shadow-pill" : "text-ink-3 hover:text-ink")}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      <SettingsRow
+        title="外观"
+        description="纯白、黑曜或跟随系统外观自动切换"
+        control={
+          <SegmentedControl
+            options={THEME_OPTIONS}
+            value={themeMode}
+            onChange={onChangeThemeMode}
+            labels={THEME_LABELS}
+          />
+        }
+      />
 
-      <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
-        <div className="min-w-0 flex-1">
-          <div className="text-base text-ink">界面流畅度</div>
-          <div className="mt-0.5 text-meta text-ink-3">高帧率轻量模式关闭背景模糊与多余动效，减少设备负载并保持原生高刷流畅滚动</div>
-        </div>
-        <div role="group" aria-label="界面流畅度" className="mat-segmented inline-flex items-center gap-0.5 rounded-row p-0.5">
-          {([{ id: "balanced", label: "标准" }, { id: "smooth", label: "高帧率轻量" }] as const).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              aria-pressed={perfMode === opt.id}
-              onClick={() => handlePerfChange(opt.id)}
-              className={cn("h-6.5 rounded-control px-2.5 text-meta transition-colors", perfMode === opt.id ? "bg-surface font-medium text-ink shadow-pill" : "text-ink-3 hover:text-ink")}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      <SettingsRow
+        title="界面流畅度"
+        description="高帧率轻量模式关闭背景模糊与多余动效，减少设备负载并保持原生高刷流畅滚动"
+        control={
+          <SegmentedControl
+            options={PERF_OPTIONS}
+            value={perfMode}
+            onChange={handlePerfChange}
+            labels={PERF_LABELS}
+          />
+        }
+      />
 
-      <div className="flex items-center justify-between gap-4 py-3.5">
-        <div className="min-w-0 flex-1">
-          <div className="text-base text-ink">减弱动态效果</div>
-          <div className="mt-0.5 text-meta text-ink-3">关闭浮层与视图切换过渡动画</div>
-        </div>
-        <Switch checked={reducedMotion} onChange={setReducedMotion} label="减弱动态效果" />
-      </div>
+      <SettingsRow
+        title="减弱动态效果"
+        description="关闭浮层与视图切换过渡动画"
+        control={<Switch checked={reducedMotion} onChange={setReducedMotion} label="减弱动态效果" />}
+      />
 
-      <div className="flex items-center justify-between gap-4 py-3.5">
-        <div className="min-w-0 flex-1">
-          <div className="text-base text-ink">微提示音（水与瓷）</div>
-          <div className="mt-0.5 flex items-center gap-2 text-meta text-ink-3">
+      <SettingsRow
+        title="微提示音（水与瓷）"
+        description={
+          <span className="inline-flex flex-wrap items-center gap-2">
             <span>任务完成或等待确认时发出极轻提示音</span>
             <button
               type="button"
@@ -130,42 +119,49 @@ export function AppearanceFluencySection({
               <SpeakerHigh size={12} />
               <span>试听</span>
             </button>
-          </div>
-        </div>
-        <Switch
-          checked={soundEnabled}
-          onChange={(v) => {
-            setSoundEnabled(v);
-            try { window.localStorage?.setItem("silan-micro-sound", String(v)); } catch { /* ignore */ }
-            if (v) playSoundCue("confirm", { force: true });
-          }}
-          label="微提示音"
-        />
-      </div>
+          </span>
+        }
+        control={
+          <Switch
+            checked={soundEnabled}
+            onChange={(v) => {
+              setSoundEnabled(v);
+              try { window.localStorage?.setItem("silan-micro-sound", String(v)); } catch { /* ignore */ }
+              if (v) playSoundCue("confirm", { force: true });
+            }}
+            label="微提示音"
+          />
+        }
+      />
 
-      <div className="flex flex-wrap items-center justify-between gap-3 py-3.5">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 text-base text-ink">
-            <span aria-hidden className={cn("size-1.5 rounded-full", daemonReady ? "bg-green" : "bg-red")} />
-            <span>{daemonReady ? "本机 Silan 宿主在线" : "本机宿主未就绪"}</span>
-          </div>
-          <div className="mt-0.5 font-mono text-micro text-ink-3">
-            {daemonReady ? `${daemonVersion ?? "v0.4"} · ${authSession?.principal ?? "human"} · 实时通道${daemonStatus === "connected" ? "正常" : "重连中"}` : "请确认本机 Silan 宿主正在运行"}
-          </div>
-        </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={syncing}
-          onClick={() => {
-            setSyncing(true);
-            void onRefreshDaemon().then((ok) => { setSyncing(false); onNotify(ok ? "已同步最新宿主状态" : "连接本机宿主失败"); });
-          }}
-        >
-          <ArrowsClockwise size={12.5} className={syncing ? "animate-spin" : ""} />
-          <span>同步</span>
-        </Button>
-      </div>
+      <SettingsRow
+        statusDot={daemonReady ? "green" : "red"}
+        title={daemonReady ? "本机 Silan 宿主在线" : "本机宿主未就绪"}
+        description={
+          <span className="font-mono text-micro">
+            {daemonReady
+              ? `${daemonVersion ?? "v0.4"} · ${authSession?.principal ?? "human"} · 实时通道${daemonStatus === "connected" ? "正常" : "重连中"}`
+              : "请确认本机 Silan 宿主正在运行"}
+          </span>
+        }
+        control={
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={syncing}
+            onClick={() => {
+              setSyncing(true);
+              void onRefreshDaemon().then((ok) => {
+                setSyncing(false);
+                onNotify(ok ? "已同步最新宿主状态" : "连接本机宿主失败");
+              });
+            }}
+          >
+            <ArrowsClockwise size={12.5} className={syncing ? "animate-spin" : ""} />
+            <span>同步</span>
+          </Button>
+        }
+      />
     </div>
   );
 }
