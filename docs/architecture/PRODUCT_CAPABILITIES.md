@@ -18,7 +18,7 @@ Silan is a **local-first personal Agent OS for everyone**—built for writers, l
 ## 2. Eight Core Product Pillars
 
 ### Pillar 1 — Unified Calm Workspace & Dynamic Notes (New OS Interaction Paradigm)
-- **Not a chat-window clone**: Redesign interaction paradigm and information hierarchy (Track A-0, prototypes approved by Lev before React code) so four first-class realities coexist cleanly: *dynamic notes & workspace artifacts*, *concurrent running agents*, *commitments & items needing confirmation*, and *fluid dialogue*.
+- **Not a chat-window clone**: Built on the Track A-0 paradigm (approved interactive prototypes before React layout implementation) so four first-class realities coexist cleanly: *dynamic notes & workspace artifacts*, *concurrent running agents*, *commitments & items needing confirmation*, and *fluid dialogue* (expanding in `v0.5.5` with feel-first polish, governed OSS Infinite Canvas, and declarative `SurfaceSpec` cards).
 - **Co-editable dynamic notes + plain local folders**: Work directly inside existing user folders (PDFs, spreadsheets, docs, images, code) and co-edit dynamic notes without overwriting human edits (`base_revision` locking).
 - **Act-first reversible / 1-card confirmation for irreversible actions**: Internal reversible edits execute immediately with 1-click conflict-safe undo; external/money/irreversible actions advance to the last inch and present one calm confirmation card.
 - **Preference Calibration Samples** (optional preference feature): When intent is hard to verbalize ("feels off"), present 2–3 single-dimension contrast samples to choose from and persist the revealed tacit preference inside that specific space.
@@ -28,7 +28,7 @@ Silan is a **local-first personal Agent OS for everyone**—built for writers, l
 - **Judgment lineage & flip alerts**: Records rejected alternatives, supporting evidence, and explicit flip conditions; when new facts break an earlier assumption, alerts you and auto-revokes stale undispatched approvals.
 - **Zero-keyword cross-domain recall**: Recognizes structural analogies across unrelated spaces without shared keywords; stays silent when no genuine match exists.
 - **Margin Notes**: Event-driven quiet edge annotations triggered on draft close, new folder material, or review date—never edits main drafts, never pops up, auto-archives after 2 ignores.
-- **White-box, governable, archive-and-wake memory**: Visible memory citations per turn, clear ownership across Spaces and Agents, instant edit/archive/de-weight to keep active context clean (formalized forgetting: dormant by default and wakeable on demand, never destructive data loss), with physical cryptographic forgetting reserved strictly for explicit irreversible sensitive-data removal.
+- **White-box, governable, archive-and-wake memory (evolving into Living Personal Wiki in `v0.5.5`)**: Visible memory citations per turn, clear ownership across Spaces and Agents, instant edit/archive/de-weight to keep active context clean (formalized forgetting: dormant by default and wakeable on demand, never destructive data loss), with physical cryptographic forgetting reserved strictly for explicit irreversible sensitive-data removal—and evolving in `v0.5.5` toward silent distillation, hybrid semantic retrieval, and an auto-compiled, human-coeditable Personal Wiki unifying memory, notes, and knowledge.
 
 ### Pillar 3 — Omni-Entry Capture & Multi-Device Continuity
 - **60-second onboarding**: Auto-detect available models/keys; drop a messy folder in Minute 1 to get a usable living plan immediately.
@@ -55,7 +55,7 @@ Silan is a **local-first personal Agent OS for everyone**—built for writers, l
 - **High-difficulty repeatable Playbooks & Small-Team Shared Spaces**: Turn recurring complex workflows into adaptive reusable Playbooks; 3–5 person teams share a Space, Playbooks, and acceptance standards while every member's private memory stays strictly personal.
 
 ### Pillar 7 — Commitments, Privacy & Access & Credential Vault
-- **Bidirectional Commitment Ledger**: Unified tracking of "promised by me" and "owed to me" across 4 postures (*drive / watch / prep-to-last-inch / witness-only*); surfaces only on real change or deadline.
+- **Bidirectional Commitment Ledger**: Unified tracking of outgoing commitments and incoming follow-ups across 4 postures (*drive / watch / prep-to-last-inch / witness-only*); surfaces only on real change or deadline.
 - **User-visible Privacy & Access**: One clear view of every connected device, IME, agent, and external tool—what memories they accessed, what files they touched, one-click revoke, and explicit irreversible **Forget**.
 - **Zero-plaintext Credential Vault**: Dedicated secure cards or external secret refs; pre-send secret interception; honest rotation warning + full local scrub if pasted by mistake; local secrets never sync off-machine.
 - **Data sovereignty**: One-click encrypted backup, lossless machine restore, and open Markdown+JSON export at any time.

@@ -250,7 +250,7 @@ node docs/brand/generator/build-specimen.mjs
 
 ## 12. Integration Guide for `apps/web`
 
-1. Import `docs/brand/fonts/silan-fonts.css`, `docs/brand/tokens/tokens.css`, `docs/brand/svg/motion/silan-motion.css`, `docs/brand/svg/agents/silan-agent-motion.css`, and `docs/brand/svg/ui/silan-ui-icons.css` (or copy into `apps/web/src/styles/` once Track A-0 unlocks).
+1. Import `docs/brand/fonts/silan-fonts.css`, `docs/brand/tokens/tokens.css`, `docs/brand/svg/motion/silan-motion.css`, `docs/brand/svg/agents/silan-agent-motion.css`, and `docs/brand/svg/ui/silan-ui-icons.css` (maintained in `apps/web/src/styles/` as the single visual source of truth).
 2. Wire `docs/brand/svg/icon/silan-favicon.svg`, `export/web/favicon.ico`, and `export/web/apple-touch-icon.png` into HTML head metadata.
 3. Use `silan-icon-32.svg` (`20px`) + `silan-wordmark.svg` in the sidebar header, and `silan-quarter-glass.svg` / `silan-quarter-glass-dark.svg` (`40px`) for centered Home hero.
 4. For live Silan states, inline `svg/motion/silan-mark-frameless.svg` (or `silan-mark.svg`) and bind `data-silan-state="idle | wind | dew | bloom | water | thinking | working | done"`.
