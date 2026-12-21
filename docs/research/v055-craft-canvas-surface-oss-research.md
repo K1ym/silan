@@ -402,23 +402,32 @@ flowchart LR
 
 ---
 
-## 7. 需要 Lev 确认的 3 个关键技术取舍点
+## 7. Lev 已确认的关键技术取舍与后端统一抽象原则（2026-12-21 定案）
 
-本调研已完成全量技术与许可证核验，以下 **3 项可影响长期生态或数据结构形态的取舍** 提请 Lev 确认后，即可进入 Wave 1 交互原型与实施方案编制：
+以下 **3 项关键技术取舍** 及 **1 项后端统一抽象原则** 已由 Lev 于 2026-12-21 正式确认（全部按推荐方案 **选项 A** 落地），可直接作为 Wave 1 交互原型与实施方案编制的锁定输入：
 
-### 取舍 1 · `@xyflow/react` 隐藏角标的品牌与商业赞助策略
+### 取舍 1 · `@xyflow/react` 隐藏角标的品牌与商业赞助策略 — **已选定：选项 A**
 - **客观核验事实**：`@xyflow/react` 为纯 **MIT 许可**，客户端零遥测信标；法律上可自由设置 `proOptions={{ hideAttribution: true }}`。但维护团队的公开社区倡议为「个人/开源项目可自由隐藏；商业盈利产品隐藏角标请订阅 React Flow Pro」。
-- **选项 A（推荐）**：采纳 `@xyflow/react` v13（MIT）并封装在 `SilanCanvasPort` 后，当前个人自用/开源阶段开启 `hideAttribution: true` 保持瓷白纯净界面，同时写入治理记录——未来 Silan 商业化发布时正式采购 React Flow Pro 赞助支持开源生态。
-- **选项 B**：在商业化前于无边画布右下角保留极低存在感灰调角标（如 `opacity-35`），规避一切社区观感争议。
+- **✅ 已定案（选项 A）**：采纳 `@xyflow/react` v13（MIT）并封装在 `SilanCanvasPort` 后，当前个人自用/开源阶段开启 `hideAttribution: true` 保持瓷白纯净界面，同时写入治理记录——未来 Silan 商业化发布时正式采购 React Flow Pro 赞助支持开源生态。
+- **未选方案（选项 B）**：在商业化前于无边画布右下角保留极低存在感灰调角标（如 `opacity-35`）。
 
-### 取舍 2 · `SurfaceSpec` 图表原语（`DataSeriesChart`）懒加载引擎：`@visx/xychart` v4 vs. `recharts` v3
-- **选项 A（推荐 · 轻盈与瓷白美学优先）**：选用 **`@visx/xychart` v4**（MIT，原生 React 19，`~35–45 KB` gzip 懒加载）。体量不到 Recharts 一半，原生 SVG 极易以 Silan CSS 变量精准控制 1px 细线与勿忘我钴蓝，适合折线、柱状、面积、散点等 90% 个人数据可视化场景（微型趋势线继续用现有 `<= 60 LOC` 内联 SVG）。
-- **选项 B（交付速度与图表全品类优先）**：选用 **`recharts` v3**（MIT，原生 React 19，`~97–120 KB` gzip 懒加载）。生态最成熟、声明式 JSX 开发最快且天然覆盖雷达/组合图等复杂形态；因完全懒加载隔离，不含图表的页面依然 `0 KB` 负担。
+### 取舍 2 · `SurfaceSpec` 图表原语（`DataSeriesChart`）懒加载引擎 — **已选定：选项 A（`@visx/xychart` v4）**
+- **✅ 已定案（选项 A · 轻盈与瓷白美学优先）**：选用 **`@visx/xychart` v4**（MIT，原生 React 19，`~35–45 KB` gzip 懒加载；后续若需饼图/环图再按需增补极轻的 `@visx/shape`）。体量不到 Recharts 一半，原生 SVG 极易以 Silan CSS 变量精准控制 1px 细线与勿忘我钴蓝，在对话流、动态笔记、无边画布缩放节点与 `Today` 紧凑小组件中尺寸稳定，配合 `ParameterTuner` 滑块实时重算 `60fps` 零抽搐（微型趋势线继续用现有 `<= 60 LOC` 内联 SVG）。
+- **未选方案（选项 B）**：`recharts` v3（MIT，原生 React 19，`~97–120 KB` gzip 懒加载）。因 `SurfaceSpecV1` 契约与前端渲染引擎解耦，未来若需补充复杂雷达/树图仍可无损替换或扩展渲染器。
 
-### 取舍 3 · `Today` 模块排序自由度 & 持久化结构（随手记 + `SurfaceSpec` 落盘）
-- **3A · `Today` 自定义小组件布局自由度与排序引擎**：
-  - **选项 A（推荐 · 瓷白克制双区栈）**：仅开放「标准全宽 / 半宽等宽」两档规整形态 + 开关与跨区拖拽排序（Phase A 抽屉内用已装 `motion` `Reorder` 零增量，Phase B 原位拖拽用 **`@atlaskit/pragmatic-drag-and-drop`** Apache-2.0 `~3–5 KB` 或 `@dnd-kit/react@0.5.0` MIT），天然保住 `1280/728/390` 呼吸留白，不引入 `react-grid-layout` 2D 自由像素缩放。
-  - **选项 B（自由 Bento 仪表盘）**：采纳 `react-grid-layout`（MIT，`~28 KB` gzip），允许自由拖拽与任意行列缩放卡片（但需额外约束移动端断点和视觉防杂乱守则）。
-- **3B · `Today`「今日随手记」与 `SurfaceSpec` 在 `packages/notes` 中的存储形态**：
-  - **选项 A（推荐 · 一等持久化）**：`Today` 随手记作为一等 `NoteDocument`（归属保留的个人日脉隔舱 `cmp_daily` + `daily:YYYY-MM-DD` 标签，支持日/周/月回溯、FTS5 搜索、Markdown 导出与 0 字节**彻底遗忘**）；`SurfaceSpec` 在 `NOTE_BLOCK_KINDS` 中增量新增 `"surface"` 块（导出纯净 Markdown，应用内活态 `NodeView`）。
-  - **选项 B（零 Schema 迁移折中）**：`Today` 随手记暂存本地轻草稿直到主动沉淀；`SurfaceSpec` 复用既有 `kind: "code"`（` ```silan-surface ` 围栏），零 SQLite `CHECK` 迁移但导出纯净 Markdown 需额外清洗层。
+### 取舍 3 · `Today` 模块排序自由度 & 持久化结构 — **已选定：3A 选项 A + 3B 选项 A**
+- **3A · `Today` 自定义小组件布局自由度与排序引擎 — ✅ 已定案（选项 A · 瓷白克制双区栈）**：
+  - 仅开放「标准全宽 / 半宽等宽」两档规整形态 + 开关与跨区拖拽排序（Phase A 抽屉内用已装 `motion` `Reorder` 零增量，Phase B 原位拖拽用 **`@atlaskit/pragmatic-drag-and-drop`** Apache-2.0 `~3–5 KB` 或 `@dnd-kit/react@0.5.0` MIT），天然保住 `1280/728/390` 呼吸留白，不引入 `react-grid-layout` 2D 自由像素缩放。
+- **3B · `Today`「今日随手记」与 `SurfaceSpec` 在 `packages/notes` 中的存储形态 — ✅ 已定案（选项 A · 一等持久化）**：
+  - `Today` 随手记作为一等 `NoteDocument`（归属保留的个人日脉隔舱 `cmp_daily` + `daily:YYYY-MM-DD` 标签，支持日/周/月回溯、FTS5 搜索、Markdown 导出与 0 字节**彻底遗忘**）；`SurfaceSpec` 在 `NOTE_BLOCK_KINDS` 中增量新增 `"surface"` 块（导出纯净 Markdown，应用内活态 `NodeView`）。
+
+### 7.4 后端统一抽象原则（Lev 2026-12-21 确认：**「外层主权抽象统一，内层拓扑分治」**）
+
+针对后端将动态笔记、`Today` 随手记/主窗口、无边画布与 `SurfaceSpec` 纳入**同一抽象体**的复用路线，确认采用以下边界清晰的分层实现，严防“宽表大泥球”与数据双写：
+
+1. **外层统一受治理认知工作面信封（写一次，全形态自动继承）**：
+   - 收口于 `packages/notes`（Ring-1.5 认知域；Ring-0 仍保持零业务名词，严格通过闭合测试），共享统一主权与生命周期：`id`、`kind`、`(spaceId, compartmentId)` 归属与单事务 0 字节**彻底遗忘**、通用子项级 `baseRevision` 乐观锁变基 + 人类写保护、统一 FTS5 `trigram` 全文检索、统一 `provenance` / 跨对象引用与 `TuckedTray` 反向追问。
+2. **内层按真实物理拓扑分治（各持最简洁无损数据结构，经统一 `id` 互指组合）**：
+   - **1D 线性文档（动态笔记 + `Today` 今日随手记）**：直接复用 `notes` + `note_blocks` + `note_sections`（仅增量支持 `kind: "surface"` 与 `daily:YYYY-MM-DD` 日期标记，零重复建表，保住 GFM Markdown 无损往返）；
+   - **2D 空间图（无边画布）**：同域下用独立干净的 `canvas_nodes` + `canvas_edges` 承载坐标、分组与有向连线，1:1 无损映射 **Obsidian JSON Canvas 1.0（`.canvas`）**，通过 `ref_id` 直指任意笔记或 `SurfaceSpec` 实现改一处双端同步；
+   - **轻聚合视口（`Today` 主窗口）**：不复制也不拥有待确认、日程、我来跟进/对方跟进或随手记的业务真相源，仅持久化极轻的「内置模块开关/排序 + 钉选 `surfaceId` 引用列表」，全部数据按需引用各自唯一真相源，彻底消除状态漂移。
