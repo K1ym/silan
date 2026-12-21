@@ -15,6 +15,7 @@ import {
 } from "./route-helpers.ts";
 import { listVisibleRing0Effects } from "./routes-effects.ts";
 import { DAEMON_VERSION, type DaemonRouterDeps, type DaemonVariables } from "./routes.ts";
+import { derivePersonalSpaceCompartmentId } from "./types.ts";
 import {
   isBotCompartmentShredded,
   isCompartmentShreddedAnywhere,
@@ -107,7 +108,7 @@ export function registerWorkspaceBootstrapRoutes(
     }
     if (!unrestricted && auth.spaceId) {
       const boundSpace = deps.store.getSpace(auth.spaceId);
-      const fallbackCmp = auth.spaceId === "global" ? "cmp_space_global" : `cmp_${auth.spaceId}`;
+      const fallbackCmp = derivePersonalSpaceCompartmentId(auth.spaceId);
       if (
         (boundSpace && isSpaceCompartmentShredded(deps, boundSpace)) ||
         isCompartmentShreddedAnywhere(deps, boundSpace?.compartmentId ?? fallbackCmp)

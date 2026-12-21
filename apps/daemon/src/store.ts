@@ -41,7 +41,7 @@ import { McpMemoryStore } from "./store-mcp-memory.ts";
 import { ExecutorAttemptStore } from "./store-attempts.ts";
 import { NodeStore } from "./store-nodes.ts";
 import { ensureChatHistorySchema } from "./store-settings.ts";
-import { isReservedCompartmentId } from "./types.ts";
+import { derivePersonalSpaceCompartmentId, isReservedCompartmentId, isSafeCompartmentPathSegment } from "./types.ts";
 import {
   clearCompartmentRecordsInDb, clearPendingShredCompartmentInDb, createCommitmentInDb,
   getCommitmentInDb, getPendingShredCompartmentInDb, isDaemonCompartmentShreddedInDb,
@@ -205,7 +205,10 @@ export class DaemonStore {
     const now = this.nowMs();
     const id = input.id ?? `spc_${crypto.randomUUID()}`;
     const spaceKind: Space["spaceKind"] = opts?.spaceKind ?? "personal";
-    const compartmentId = input.compartmentId ?? (id === "global" ? "cmp_space_global" : `cmp_${id}`);
+    if (input.compartmentId !== undefined && !isSafeCompartmentPathSegment(input.compartmentId)) {
+      throw new Error(`InvalidCompartmentId: '${input.compartmentId}' must be 1..128 safe ASCII chars without '..'`);
+    }
+    const compartmentId = input.compartmentId ?? derivePersonalSpaceCompartmentId(id);
     if (isReservedCompartmentId(compartmentId) || compartmentId === "cmp_global") {
       throw new Error(`ReservedCompartmentId: '${compartmentId}' is reserved for system/global/isolated internals`);
     }

@@ -155,6 +155,11 @@ export function registerPrivacyAndBackupRoutes(
     }
     const rawLimit = Number(c.req.query("limit") ?? "100");
     const limit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, Math.floor(rawLimit))) : 100;
+    const rawOrder = c.req.query("order");
+    if (rawOrder !== undefined && rawOrder !== "asc" && rawOrder !== "desc") {
+      return c.json({ error: "InvalidOrder: expected 'asc' or 'desc'" }, 400);
+    }
+    const order: "asc" | "desc" = rawOrder ?? "desc";
 
     const ring0Audit = inspectRing0AuditSummary(deps.kernel.dbPath, Math.min(limit, 200));
     const spaces = deps.store.listSpaces({ includeArchived: true });
@@ -169,7 +174,7 @@ export function registerPrivacyAndBackupRoutes(
       imeAuthorityEpoch: deps.imePairing.getImeAuthorityEpoch(),
       imeDevices: deps.imePairing.listDeviceSessions({ includeRevoked: true }),
       mcpMemoryClients: deps.store.mcpMemory.listClients(),
-      memoryAccessLog: deps.memoryStore.queryAccessLog({ limit }),
+      memoryAccessLog: deps.memoryStore.queryAccessLog({ limit, order }),
       spend: deps.store.getSpendSummary(),
       fileEffects: ring0Audit.effects,
       pendingShredCompartments: pendingShreds,
