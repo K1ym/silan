@@ -350,6 +350,8 @@ export function App() {
           pairedDevices={s.store.pairedDevices}
           autoRuleReceipt={s.store.autoRuleReceipt}
           onDismissAutoRuleReceipt={s.store.dismissAutoRuleReceipt}
+          executorFailover={s.store.executorFailover}
+          onDismissExecutorFailover={s.store.dismissExecutorFailover}
           onCloseCommand={onCloseCommand}
           onCloseAllSpaces={onCloseAllSpaces}
           onOpenSettings={onOpenSettingsModal}

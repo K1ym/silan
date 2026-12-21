@@ -1,16 +1,12 @@
 import { useState } from "react";
-import {
-  Archive,
-  ArrowCounterClockwise,
-  CaretDown,
-  CaretRight,
-  ChatText,
-  Check,
-  MagnifyingGlass,
-  Plus,
-  X,
-} from "@/ui/icons";
+import { useQueryClient } from "@tanstack/react-query";
+import { Archive, ArrowCounterClockwise, CaretDown, CaretRight, ChatText, Check, MagnifyingGlass, Plus, X } from "@/ui/icons";
+import { silanClient } from "@/api/silanClient";
+import { WELL_KNOWN_BOT_HARNESSES, type BotCapPreset, type BotHarness } from "@/api/silanTypes";
+import { FALLBACK_PROVIDER_OPTIONS } from "@/features/space/SpaceWorktreeFallbackControl";
 import { botRecordToPersona } from "@/hooks/storeDefaults";
+import { queryKeys } from "@/lib/queryKeys";
+import { formatHarnessLabel } from "@/lib/s2TimelineSummary";
 import type { ActionOutcome, BotRecord, Persona, SpaceItem } from "@/types/domain";
 import { copyText } from "@/lib/copyText";
 import { redactAllSecrets } from "@/lib/promptHelpers";
@@ -20,6 +16,16 @@ import { Button } from "@/ui/Button";
 import { Input } from "@/ui/Input";
 import { Switch } from "@/ui/Switch";
 import { cn } from "@/lib/cn";
+
+const HARNESS_OPTION_LABELS: Record<string, string> = {
+  s2: "S2 自有执行核", model: "内置模型引擎", builtin: "内置模型引擎", codex: "Codex 执行器",
+  claude: "Claude 执行器", pi: "Pi 执行器", acp: "ACP 协议", antigravity: "Antigravity 执行器", browser: "受控浏览器",
+};
+
+const DEFAULT_CAP_PRESET: BotCapPreset = {
+  allowedRights: ["ReadPlain", "Propose"], allowFileWrite: false, allowBrowser: false,
+  allowExternalEgress: false, maxSpendUsdPerTurn: 1, allowedFallbackProviders: [],
+};
 
 /**
  * Calm Hairline Collaborators Directory (`BotStudioWorkspace.tsx`):
@@ -48,12 +54,14 @@ export function BotStudioWorkspace({
   onStartChatWithPersona: (persona: Persona, preferredSpaceId?: string | null) => void;
   onNotify: (msg: string) => void;
 }) {
+  const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [newSpecialty, setNewSpecialty] = useState("");
+  const [busyBotId, setBusyBotId] = useState<string | null>(null);
 
   const archivedCount = bots.filter((b) => b.lifecycleState === "archived").length;
   const activeSpaces = spaces.filter((s) => s.lifecycleState !== "archived");
@@ -98,6 +106,33 @@ export function BotStudioWorkspace({
           : `当前环境无法写入剪贴板，请手动输入 ${handle}`,
       ),
     );
+  };
+
+  const handleUpdateHarness = async (bot: BotRecord, nextHarness: BotHarness) => {
+    if (busyBotId || bot.isMainBrain) return;
+    setBusyBotId(bot.id);
+    try {
+      await silanClient.updateBot(bot.id, { defaultHarness: nextHarness });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBootstrap });
+      onNotify(`已将「${bot.name}」执行器切换为 ${HARNESS_OPTION_LABELS[nextHarness] ?? formatHarnessLabel(nextHarness)}`);
+    } catch (err) {
+      onNotify(`更新执行器失败：${err instanceof Error ? err.message : "未知错误"}`);
+    } finally { setBusyBotId(null); }
+  };
+
+  const handleToggleFallbackProvider = async (bot: BotRecord, providerId: string) => {
+    if (busyBotId || bot.isMainBrain) return;
+    setBusyBotId(bot.id);
+    try {
+      const baseCap = bot.capPreset ?? DEFAULT_CAP_PRESET;
+      const cur = baseCap.allowedFallbackProviders ?? [];
+      const next = cur.includes(providerId) ? cur.filter((p) => p !== providerId) : [...cur, providerId];
+      await silanClient.updateBot(bot.id, { capPreset: { ...baseCap, allowedFallbackProviders: next } });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.workspaceBootstrap });
+      onNotify(next.length === 0 ? `已恢复「${bot.name}」默认拒绝备用切换` : `已更新「${bot.name}」备用通道白名单（${next.length} 项）`);
+    } catch (err) {
+      onNotify(`更新备用供应商失败：${err instanceof Error ? err.message : "未知错误"}`);
+    } finally { setBusyBotId(null); }
   };
 
   return (
@@ -318,7 +353,7 @@ export function BotStudioWorkspace({
                         <span>参与空间</span>
                         {bot.capPreset && (
                           <span className="font-mono text-micro tabular-nums">
-                            {bot.defaultHarness === "model" || !bot.defaultHarness ? "默认协作者引擎" : bot.defaultHarness} · 单轮花费上限 ${bot.capPreset.maxSpendUsdPerTurn}
+                            {HARNESS_OPTION_LABELS[bot.defaultHarness ?? "model"] ?? formatHarnessLabel(bot.defaultHarness)} · 单轮花费上限 ${bot.capPreset.maxSpendUsdPerTurn}
                           </span>
                         )}
                       </div>
@@ -348,6 +383,48 @@ export function BotStudioWorkspace({
                         })}
                       </div>
                     </div>
+
+                    {!bot.isMainBrain && !isArchived && (
+                      <div className="mt-3 grid gap-3 border-t border-line-soft pt-3 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1.5 block text-meta text-ink-3" htmlFor={`harness-${bot.id}`}>默认执行核</label>
+                          <select
+                            id={`harness-${bot.id}`}
+                            disabled={busyBotId === bot.id}
+                            value={bot.defaultHarness ?? "model"}
+                            onChange={(e) => void handleUpdateHarness(bot, e.target.value)}
+                            className="h-7.5 w-full rounded-control border border-line bg-surface px-2 text-meta text-ink"
+                          >
+                            {WELL_KNOWN_BOT_HARNESSES.map((h) => (
+                              <option key={h} value={h}>{HARNESS_OPTION_LABELS[h] ?? formatHarnessLabel(h)}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <div className="mb-1.5 flex items-center justify-between text-meta text-ink-3">
+                            <span>备用切换白名单</span>
+                            <span className="text-micro">{(bot.capPreset?.allowedFallbackProviders?.length ?? 0) === 0 ? "默认拒绝" : `允许 ${bot.capPreset?.allowedFallbackProviders?.length} 家`}</span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {FALLBACK_PROVIDER_OPTIONS.map((opt) => {
+                              const on = Boolean(bot.capPreset?.allowedFallbackProviders?.includes(opt.id));
+                              return (
+                                <button
+                                  key={opt.id} type="button" disabled={busyBotId === bot.id} aria-pressed={on}
+                                  onClick={() => void handleToggleFallbackProvider(bot, opt.id)}
+                                  className={cn(
+                                    "inline-flex h-6.5 items-center gap-1 rounded-control border px-2 text-micro transition-colors disabled:opacity-45",
+                                    on ? "border-line-accent bg-accent-tint font-medium text-accent-ink" : "border-line bg-surface text-ink-3 hover:bg-hover hover:text-ink",
+                                  )}
+                                >
+                                  {on && <Check size={10.5} weight="bold" />}<span>{opt.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {!bot.isMainBrain && (
                       <div className="mt-3 flex justify-end border-t border-line-soft pt-2.5">

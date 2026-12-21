@@ -1,4 +1,5 @@
 import type { SpaceCapabilities } from "@/lib/v04Contracts";
+import type { S2ExecutionTrace } from "@/lib/v05Contracts";
 import type {
   BotCapPreset,
   BotHarness,
@@ -223,6 +224,11 @@ export type ConversationTurn =
       speakerBotId?: string | null;
       turnSpaceId?: string | null;
       speakerHarness?: string;
+      executedHarness?: string;
+      handoffIds?: string[];
+      s2Trace?: S2ExecutionTrace;
+      batchIds?: string[];
+      suspendedFiberId?: string | null;
       autoAttachedBot?: boolean;
       matchedMention?: string | null;
       liveMode: "model" | "local_context_only";
@@ -272,6 +278,15 @@ export type WorkbenchTarget =
   | { kind: "file"; spaceId: string; path?: string }
   | { kind: "execution"; turnId?: string; effectId?: string }
   | { kind: "context"; turnId?: string };
+
+export type ExecutorFailoverEvent = {
+  id: string;
+  spaceId: string | null;
+  fromHarness: string;
+  toHarness: string;
+  reason: string;
+  tsMs: number;
+};
 
 export type ActionOutcome<T = undefined> = {
   ok: boolean;

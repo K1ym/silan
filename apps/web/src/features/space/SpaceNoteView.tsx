@@ -11,6 +11,7 @@ import type { ActionOutcome, NoteBlock, SpaceNote } from "@/types/domain";
  */
 export function SpaceNoteView({
   spaceName,
+  spaceKind,
   note,
   onSaveBlocks: _onSaveBlocks,
   onDeleteNote,
@@ -18,6 +19,7 @@ export function SpaceNoteView({
   onNotify,
 }: {
   spaceName: string;
+  spaceKind?: "personal" | "shared";
   note: SpaceNote;
   onSaveBlocks?: (
     blocks: NoteBlock[],
@@ -34,6 +36,7 @@ export function SpaceNoteView({
       key={note.id}
       spaceId={note.spaceId}
       spaceName={spaceName}
+      spaceKind={spaceKind}
       note={note}
       onNoteSaved={(updated) => {
         queryClient.setQueryData<SpaceSnapshotResponse>(queryKeys.spaceSnapshot(note.spaceId), (prev) =>

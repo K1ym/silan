@@ -289,6 +289,7 @@ export function WorkspaceStage({
         onClearDraftRestore={onClearDraftRestore}
         onSelectPersona={onSelectPersona}
         onSelectSpace={onSelectSpaceFromChin}
+        onOpenSpaceStudio={onOpenSpaceStudio}
         onReturnToSpaceHome={onReturnToSpaceHome}
         onSelectThread={onSelectSessionThread}
         onSetWorkbenchOpen={onSetWorkbenchOpen}

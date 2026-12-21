@@ -7,6 +7,7 @@ import { PromptBar } from "@/components/PromptBar";
 import { pickVisibleTrayEffect, TuckedTray } from "@/components/TuckedTray";
 import { SpaceHomeView, type FolderWorkbenchTab } from "@/features/space/SpaceHomeView";
 import { SpaceNoteView } from "@/features/space/SpaceNoteView";
+import { SharedSpaceWorkspaceChrome } from "@/features/shared/SharedSpaceWorkspaceChrome";
 import type { ResolvedThinkingCapability } from "@/lib/thinkingCatalog";
 import type { ThinkingEffort } from "@/lib/v04Contracts";
 import { useUiStore } from "@/stores/useUiStore";
@@ -131,6 +132,7 @@ export type SpaceWorkspaceProps = {
   onClearDraftRestore?: () => void;
   onSelectPersona: (persona: Persona) => void;
   onSelectSpace: (spaceId: string | null) => void;
+  onOpenSpaceStudio?: (spaceId: string) => void;
   onReturnToSpaceHome: () => void;
   onSelectThread: (thread: SessionThreadSummary) => void;
   onSetWorkbenchOpen: (open: boolean) => void;
@@ -246,11 +248,22 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
   );
   const handleTriggerCreateNote = useCallback(() => { void handleCreateNote(); }, [handleCreateNote]);
 
+  const isSharedSpace = p.space.spaceKind === "shared";
+  const sharedChrome = isSharedSpace ? (
+    <SharedSpaceWorkspaceChrome
+      space={p.space}
+      spaces={p.spaces}
+      onSelectSpace={(id) => (id && p.onOpenSpaceStudio ? p.onOpenSpaceStudio(id) : p.onSelectSpace(id))}
+      onNotify={p.onNotify}
+    />
+  ) : null;
+
   if (openNote) {
     return (
       <SpaceNoteView
         key={openNote.id}
         spaceName={p.space.name}
+        spaceKind={p.space.spaceKind}
         note={openNote}
         onSaveBlocks={(blocks, rev) => p.onUpdateNoteBlocks(p.space.id, openNote.id, blocks, rev)}
         onDeleteNote={p.onDeleteNote ? () => p.onDeleteNote!(p.space.id, openNote.id) : undefined}
@@ -263,6 +276,7 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
   if (inConversation) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-page">
+        {sharedChrome}
         <div className="flex h-10 shrink-0 items-center border-b border-line-soft px-4 md:px-6">
           <button type="button" onClick={p.onReturnToSpaceHome} className="inline-flex h-7 items-center gap-1.5 rounded-control px-2 text-ui text-ink-3 transition-colors hover:bg-hover hover:text-ink">
             <ArrowLeft size={13.5} />
@@ -327,7 +341,7 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
     );
   }
 
-  return (
+  const homeView = (
     <SpaceHomeView
       key={p.space.id}
       sessionKey={p.sessionKey}
@@ -366,4 +380,15 @@ export function SpaceWorkspace(p: SpaceWorkspaceProps) {
       onNotify={p.onNotify}
     />
   );
+
+  if (sharedChrome) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col bg-page">
+        {sharedChrome}
+        {homeView}
+      </div>
+    );
+  }
+
+  return homeView;
 }

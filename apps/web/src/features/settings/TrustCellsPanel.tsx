@@ -4,6 +4,7 @@ import { CaretDown, CaretRight } from "@/ui/icons";
 import {
   freezeTrustCell, listTrustCellEvents, resetTrustCell, revokeTrustCell,
 } from "@/api/governanceApi";
+import { TrustCellEnvelopeControl } from "@/features/settings/TrustCellEnvelopeControl";
 import { useTrustCellsQuery } from "@/hooks/useV04DomainQueries";
 import { queryKeys } from "@/lib/queryKeys";
 import type { CapabilityCell, CapabilityCellEvent, TrustCellEventKind } from "@/lib/v04Contracts";
@@ -184,6 +185,15 @@ export function TrustCellsPanel({
                     )}
                   </div>
                 </div>
+                {!isRevoked && (
+                  <TrustCellEnvelopeControl
+                    cellId={cell.id}
+                    spaceId={cell.spaceId}
+                    savedMaxFiles={cell.envelope.maxFilesPerAction}
+                    daemonReady={daemonReady}
+                    onNotify={onNotify}
+                  />
+                )}
                 {openLog && (
                   <div className="mt-2.5 ml-2 border-l border-line-strong pl-3 text-meta">
                     {evState?.loading ? (

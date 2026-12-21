@@ -62,6 +62,7 @@ export function getV05DomainInvalidationKeys(ev: DaemonEventFrame): readonly V05
       queryKeys.mcpMemoryClients, queryKeys.mcpMemoryProposals(), queryKeys.sharedSpaces,
       sp ? queryKeys.sharedSpaceDetail(sp) : (["sharedSpaceDetail"] as const),
       sp ? queryKeys.s2Batches(sp) : (["s2Batches"] as const),
+      sp ? (["s2Batch", sp] as const) : (["s2Batch"] as const),
       sp ? queryKeys.playbooksV2(sp) : (["playbooksV2"] as const),
       sp ? (["playbookV2Detail", sp] as const) : (["playbookV2Detail"] as const),
       sp ? (["playbookV2Runs", sp] as const) : (["playbookV2Runs"] as const),

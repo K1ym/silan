@@ -12,6 +12,7 @@ import { AllSpacesModal } from "@/components/AllSpacesModal";
 import { AutoRuleReceiptToast, type AutoRuleReceiptEvent } from "@/components/AutoRuleReceiptToast";
 import { CommandPalette } from "@/components/CommandPalette";
 import { SettingsModal } from "@/features/settings/SettingsModal";
+import { ExecutorFailoverNotice } from "@/ui/ai/ExecutorFailoverNotice";
 import type { DaemonSectionErrors } from "@/hooks/daemonHydrate";
 import type { CommandJumpTarget } from "@/hooks/useSilanSession";
 import type { ThemeMode } from "@/hooks/useViewportAndShortcuts";
@@ -20,6 +21,7 @@ import type {
   AuthSessionInfo,
   BotRecord,
   DaemonSyncState,
+  ExecutorFailoverEvent,
   PairedDeviceRecord,
   Persona,
   SpaceCommitment,
@@ -57,6 +59,8 @@ export const AppOverlays = memo(function AppOverlays({
   pairedDevices,
   autoRuleReceipt,
   onDismissAutoRuleReceipt,
+  executorFailover,
+  onDismissExecutorFailover,
   onCloseCommand,
   onCloseAllSpaces,
   onOpenSettings,
@@ -102,6 +106,8 @@ export const AppOverlays = memo(function AppOverlays({
   pairedDevices: PairedDeviceRecord[];
   autoRuleReceipt?: AutoRuleReceiptEvent | null;
   onDismissAutoRuleReceipt?: () => void;
+  executorFailover?: ExecutorFailoverEvent | null;
+  onDismissExecutorFailover?: () => void;
   onCloseCommand: () => void;
   onCloseAllSpaces: () => void;
   onOpenSettings: () => void;
@@ -137,6 +143,10 @@ export const AppOverlays = memo(function AppOverlays({
           onDismiss={onDismissAutoRuleReceipt}
           onNotify={onNotify}
         />
+      )}
+
+      {executorFailover && onDismissExecutorFailover && (
+        <ExecutorFailoverNotice event={executorFailover} onDismiss={onDismissExecutorFailover} />
       )}
 
       <CommandPalette

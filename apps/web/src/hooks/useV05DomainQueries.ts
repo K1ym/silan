@@ -7,7 +7,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { listMcpMemoryClients, listMcpMemoryProposals } from "../api/mcpMemoryApi.ts";
 import { getPlaybookV2Detail, listPlaybookV2Runs, listSpacePlaybooksV2 } from "../api/playbooksV2Api.ts";
-import { listS2Batches } from "../api/s2Api.ts";
+import { getS2Batch, listS2Batches } from "../api/s2Api.ts";
 import {
   getSharedSpaceDetail,
   listSharedSpaces,
@@ -46,6 +46,19 @@ export function s2BatchesQueryOptions(spaceId: string | null, opts: V05LazyQuery
 
 export function useS2BatchesQuery(spaceId: string | null, opts: V05LazyQueryOpts) {
   return useQuery(s2BatchesQueryOptions(spaceId, opts));
+}
+
+export function s2BatchQueryOptions(spaceId: string | null, batchId: string | null, opts: V05LazyQueryOpts) {
+  return queryOptions<BatchCoEditManifest>({
+    queryKey: spaceId && batchId ? queryKeys.s2Batch(spaceId, batchId) : (["s2Batch", "__none__"] as const),
+    enabled: Boolean(spaceId && batchId) && opts.enabled,
+    staleTime: V05_DOMAIN_STALE_MS,
+    queryFn: async () => (await getS2Batch(spaceId!, batchId!, opts.requester)).batch,
+  });
+}
+
+export function useS2BatchQuery(spaceId: string | null, batchId: string | null, opts: V05LazyQueryOpts) {
+  return useQuery(s2BatchQueryOptions(spaceId, batchId, opts));
 }
 
 // 2. Space Playbooks V2 List

@@ -9,6 +9,7 @@ import { StreamingMarkdown } from "@/components/stream/StreamingMarkdown";
 import { StreamingTurnRow } from "@/components/stream/StreamingTurnRow";
 import { TurnActions } from "@/components/stream/TurnChrome";
 import { LoadingState } from "@/ui/ai/LoadingState";
+import { S2TurnAttachment } from "@/ui/ai/S2BatchConfirmCard";
 import { SilanLogo } from "@/ui/SilanLogo";
 import { useSilanReducedMotion } from "@/ui/SilanMotionProvider";
 import { SilanUiIcon } from "@/ui/SilanUiIcon";
@@ -80,6 +81,7 @@ const CommittedTurnRow = memo(function CommittedTurnRow({
       thinking={turn.thinking} isStreaming={false} hasAnswerText={hasAnswerText}
       thinkingKeys={thinkingKeys} toolCalls={turn.toolCalls} animate={shouldAnimate}
     >
+      <S2TurnAttachment turn={turn} onNotify={onNotify} />
       {isLocalOnly && turn.content.kind === "local-context" ? (
         <div className="mat-card rounded-card p-4">
           <div className="flex items-start justify-between gap-3">

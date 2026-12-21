@@ -8,6 +8,7 @@ import TaskItem from "@tiptap/extension-task-item";
 import { DragHandle } from "@tiptap/extension-drag-handle-react";
 import { ArrowLeft, Check, DotsSixVertical, DownloadSimple, Trash } from "@/ui/icons";
 import { SilanApiError, silanClient } from "@/api/silanClient";
+import { editSharedSpaceNote, extractSharedConflictCard } from "@/api/sharedSpacesApi";
 import type { DaemonMarginNote, DaemonNote, DaemonNoteConflictDiff } from "@/api/silanTypes";
 import { copyText } from "@/lib/copyText";
 import { redactAllSecrets } from "@/lib/promptHelpers";
@@ -15,14 +16,14 @@ import {
   normalizeDaemonBlock, noteBlocksToTiptapDoc, SilanBlockMetaExtension,
   SilanTableBlockNode, tiptapDocToNoteBlocks, type CanonicalNoteBlock,
 } from "@/features/notes/noteBlockAdapter";
-import { buildEditNoteBatches, submitNoteEditBatches } from "@/features/notes/noteBlockDiff";
+import { buildEditNoteBatches } from "@/features/notes/noteBlockDiff";
 import {
   acceptMarginNoteAsNewBlock, appendConflictAsNewBlocks, fallbackCanonicalBlocks,
   replayLocalNoteEdits, serializeCanonicalNoteMarkdown,
 } from "@/features/notes/noteEditorActions";
 import { NoteSaveCoordinator } from "@/features/notes/noteSaveCoordinator";
 import { createSlashCommandExtension, NoteSlashMenuPopover, type SlashMenuState } from "@/features/notes/NoteSlashMenu";
-import { NoteConflictBanner, NoteMarginNotesPopover, type NoteConflictState } from "@/features/notes/NoteMarginAndConflict";
+import { NoteConflictBanner, NoteMarginNotesPopover, submitDynamicNoteBatches, type NoteConflictState } from "@/features/notes/NoteMarginAndConflict";
 import type { ActionOutcome, SpaceNote } from "@/types/domain";
 import { cn } from "@/lib/cn";
 
@@ -30,9 +31,9 @@ type NoteSnapshot = { blocks: CanonicalNoteBlock[]; title: string };
 const hasSecretInSnap = (s: NoteSnapshot) => redactAllSecrets(`${s.title}\n${s.blocks.map((b) => b.content).join("\n")}`).redactedCount > 0;
 
 export function DynamicNoteEditor({
-  spaceId, spaceName, note, compact = false, onNoteSaved, onDeleteNote, onBack, onNotify,
+  spaceId, spaceName, spaceKind, note, compact = false, onNoteSaved, onDeleteNote, onBack, onNotify,
 }: {
-  spaceId: string; spaceName: string; note: SpaceNote; compact?: boolean;
+  spaceId: string; spaceName: string; spaceKind?: "personal" | "shared"; note: SpaceNote; compact?: boolean;
   onNoteSaved?: (updated: DaemonNote) => void;
   onDeleteNote?: () => Promise<ActionOutcome>;
   onBack?: () => void;
@@ -128,7 +129,7 @@ export function DynamicNoteEditor({
         const token = coord.beginSave(ackRev, { spaceId: targetSpaceId, noteId: targetNoteId, editGen: curEditGen, nonce: curNonce });
         if (coord.isCurrent(token)) setSaveState("saving");
         try {
-          const updated = await submitNoteEditBatches((spId, nId, payload) => silanClient.editNote(spId, nId, payload), token.spaceId, token.noteId, batches);
+          const updated = await submitDynamicNoteBatches(spaceKind, token.spaceId, token.noteId, batches, curSnap.title);
           const { accepted, clearedDirty } = coord.finishSave(token, Boolean(updated));
           if (updated) {
             if (coord.observeRevision(token.spaceId, token.noteId, updated.revision)) onNoteSavedRef.current?.(updated);
@@ -153,7 +154,7 @@ export function DynamicNoteEditor({
             setSaveState("idle");
             if (err instanceof SilanApiError && err.status === 409) {
               const rawConflicts = Array.isArray(err.details?.conflicts) ? (err.details.conflicts as DaemonNoteConflictDiff[]) : [];
-              const nextConflict = { message: err.message, actualRevision: typeof err.details?.actualRevision === "number" ? err.details.actualRevision : undefined, conflicts: rawConflicts };
+              const nextConflict: NoteConflictState = { message: err.message, actualRevision: typeof err.details?.actualRevision === "number" ? err.details.actualRevision : undefined, conflicts: rawConflicts, sharedConflictCard: extractSharedConflictCard(err) ?? undefined };
               conflictRef.current = nextConflict; setConflict(nextConflict); onNotifyRef.current("检测到并发修订冲突，本地改动已保留");
             } else { onNotifyRef.current(err instanceof Error ? err.message : "动态笔记保存失败"); }
           } else { onNotifyRef.current(err instanceof Error ? `原笔记保存失败：${err.message}` : "原笔记保存失败，改动可能未同步"); }
@@ -165,7 +166,7 @@ export function DynamicNoteEditor({
     })();
     inFlightFlushRef.current = run;
     return run;
-  }, [reconcileDeferredExternal]);
+  }, [reconcileDeferredExternal, spaceKind]);
 
   const flushOutgoingSnapshot = useCallback((outSpaceId: string, outNoteId: string, prevBlocks: CanonicalNoteBlock[], prevTitle: string, baseRev: number) => {
     const coord = coordRef.current;
@@ -229,11 +230,7 @@ export function DynamicNoteEditor({
     dom.addEventListener("compositionstart", onCompStart); dom.addEventListener("compositionend", onCompEnd); dom.addEventListener("keydown", onKeyDown);
     return () => { dom.removeEventListener("compositionstart", onCompStart); dom.removeEventListener("compositionend", onCompEnd); dom.removeEventListener("keydown", onKeyDown); };
   }, [editor, scheduleFlush, flushEdits, reconcileDeferredExternal]);
-
-  const runAction = async (fn: () => Promise<void>, errFallback: string) => {
-    if (busy) return; setBusy(true);
-    try { await fn(); } catch (err) { onNotifyRef.current(err instanceof Error ? err.message : errFallback); } finally { setBusy(false); }
-  };
+  const runAction = async (fn: () => Promise<void>, errFallback: string) => { if (busy) return; setBusy(true); try { await fn(); } catch (err) { onNotifyRef.current(err instanceof Error ? err.message : errFallback); } finally { setBusy(false); } };
   const handleBackClick = async () => {
     if (!onBack) return;
     if (coordRef.current.dirty || coordRef.current.hasPendingTimer() || inFlightFlushRef.current) {
@@ -340,6 +337,12 @@ export function DynamicNoteEditor({
                 const { note: updated, appendedCount } = await appendConflictAsNewBlocks(spaceId, note.id, tiptapDocToNoteBlocks(editor.getJSON()));
                 if (applyServerDoc(updated, startGen, startNonce)) onNotifyRef.current(`已将 ${appendedCount} 处冲突内容另存为新段落块`);
               }, "另存新段落失败")}
+              onResolveShared={(content) => runAction(async () => {
+                const c = conflict.sharedConflictCard; if (!c) return;
+                const g = coordRef.current.editGen, n = coordRef.current.nonce;
+                const res = await editSharedSpaceNote(spaceId, note.id, { baseRevision: c.actualRevision, content, title: titleRef.current });
+                if (res.note && applyServerDoc(res.note, g, n)) onNotifyRef.current(`已基于 v${c.actualRevision} 提交共享空间修订`);
+              }, "提交共享空间修订失败")}
             />
           )}
           <div className="silan-tiptap relative mt-7">
