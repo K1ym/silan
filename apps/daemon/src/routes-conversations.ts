@@ -3,9 +3,10 @@ import { IdSchema } from "../../../packages/contracts/src/index.ts";
 import { isUnrestrictedHuman, resolveAuthorizedSpaceId } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "./runtime-basis.ts";
+import { purgeConversationS2Artifacts } from "./s2-trajectory-store.ts";
 import {
-  deleteBotConversationInDb,
-  deleteSpaceConversationInDb,
+  deleteBotConversationWithTurnIdsInDb,
+  deleteSpaceConversationWithTurnIdsInDb,
   listBotConversationsInDb,
   listBotTurnsPaginatedInDb,
   listSpaceConversationsInDb,
@@ -140,7 +141,14 @@ export function registerConversationRoutes(
     const convId = c.req.param("convId");
     if (!IdSchema.safeParse(convId).success) return c.json({ error: "InvalidConversationId" }, 400);
 
-    const deletedTurns = deleteSpaceConversationInDb(deps.store.getDatabase(), space.id, convId);
+    const { deletedTurns, deletedTurnIds } = deleteSpaceConversationWithTurnIdsInDb(deps.store.getDatabase(), space.id, convId);
+    purgeConversationS2Artifacts({
+      dataDir: deps.dataDir,
+      kernel: deps.kernel,
+      compartmentId: space.compartmentId,
+      conversationId: convId,
+      deletedTurnIds,
+    });
     deps.store.emitEvent({
       type: "conversation.deleted",
       spaceId: space.id,
@@ -211,7 +219,14 @@ export function registerConversationRoutes(
     const convId = c.req.param("convId");
     if (!IdSchema.safeParse(convId).success) return c.json({ error: "InvalidConversationId" }, 400);
 
-    const deletedTurns = deleteBotConversationInDb(deps.store.getDatabase(), bot.id, convId);
+    const { deletedTurns, deletedTurnIds } = deleteBotConversationWithTurnIdsInDb(deps.store.getDatabase(), bot.id, convId);
+    purgeConversationS2Artifacts({
+      dataDir: deps.dataDir,
+      kernel: deps.kernel,
+      compartmentId: bot.compartmentId,
+      conversationId: convId,
+      deletedTurnIds,
+    });
     deps.store.emitEvent({
       type: "conversation.deleted",
       spaceId: null,

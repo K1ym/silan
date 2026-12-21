@@ -13,9 +13,10 @@ import {
 } from "../../contracts/src/index.ts";
 
 export type S2ToolEffectClass = "pure_read" | "reversible" | "irreversible";
+export type S2BuiltinToolName = S2ToolName;
 
 export interface S2ToolDescriptor {
-  readonly name: S2ToolName;
+  readonly name: string;
   readonly description: string;
   readonly parameters: Record<string, unknown>;
   readonly effectClass: S2ToolEffectClass;
@@ -24,6 +25,9 @@ export interface S2ToolDescriptor {
   readonly priority: number;
   readonly requiresFileWrite?: boolean;
   readonly requiresSpace?: boolean;
+  readonly source?: "builtin" | "mcp" | "plugin";
+  readonly connectorId?: string;
+  readonly rawToolName?: string;
 }
 
 export const S2DocCatalogArgsSchema = z

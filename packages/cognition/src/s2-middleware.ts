@@ -1,0 +1,251 @@
+import { capAllows, type ActionDescriptor, type Right } from "../../kernel/src/index.ts";
+import { invoke, type Program } from "../../vm/src/index.ts";
+import type { S2FilesPatchBatchInput, S2NoteEditOp, S2SoftHarnessPolicy, S2ToolName } from "../../contracts/src/index.ts";
+import {
+  S2_TOOL_DESCRIPTORS, validateS2ToolArgs,
+  type S2ActivateToolsArgs, type S2DocCatalogArgs, type S2DocReadWindowArgs, type S2DocSearchArgs,
+  type S2NotePatchBlocksArgs, type S2RecallEvidenceArgs, type S2RequestConfirmationArgs,
+  type S2SandboxComputeArgs, type S2ToolBackend, type S2ToolDescriptor, type S2ToolEffectClass,
+  type S2ToolInvocationContext, type S2VerifyRecipeArgs,
+} from "./s2-aci.ts";
+import type { S2ChunkFolder } from "./s2-folding.ts";
+import {
+  applyActivateToolsRequest, assertActiveRun, clampS2TraceToolName, formatToolPayload, isFatalControlError, makeToolFailure,
+  sha256Text, S2ExecutionAbortError, type RunS2KernelResult, type S2HistoryMessage,
+  type S2LifecycleEvent, type S2ModelStepInput, type S2ToolCallInput, type SingleToolExecOutcome,
+} from "./s2-kernel-helpers.ts";
+
+export const S2_SAFE_TOOL_NAME_RX = /^[a-zA-Z0-9_-]{1,64}$/;
+
+export type S2ExecutableToolOutcome =
+  | { readonly ok: true; readonly output: unknown; readonly suspendedFiberId?: string | null; readonly batchId?: string; readonly activatedTools?: readonly S2ToolDescriptor[] }
+  | { readonly ok: false; readonly deniedError: string };
+
+export interface S2ToolRuntimeEnv {
+  readonly backend: S2ToolBackend; readonly folder: S2ChunkFolder;
+  readonly mountedToolMap: Map<string, S2ToolDescriptor>; readonly mountedTools: S2ToolDescriptor[];
+  readonly authorizedToolMap: ReadonlyMap<string, S2ToolDescriptor>; readonly policyTools?: S2SoftHarnessPolicy["tools"];
+}
+
+export interface S2ExecutableTool {
+  readonly descriptor: S2ToolDescriptor;
+  validateArgs(rawArgs: unknown, policyTools?: S2SoftHarnessPolicy["tools"]): { readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly error: string };
+  execute(args: unknown, invCtx: S2ToolInvocationContext, env: S2ToolRuntimeEnv): Promise<S2ExecutableToolOutcome>;
+}
+
+export interface S2MiddlewareContext {
+  readonly runId: string; readonly spaceId: string | null; readonly compartmentId: string; readonly stepIndex: number;
+}
+
+type S2BeforeToolDecision =
+  | { readonly allow: true; readonly arguments?: Record<string, unknown> }
+  | { readonly allow: false; readonly reason: string };
+
+export interface S2Middleware {
+  readonly name: string;
+  prepareNextTurn?(params: { ctx: S2MiddlewareContext; history: S2HistoryMessage[]; mountedTools: readonly S2ToolDescriptor[] }): Promise<void> | void;
+  prepareRequest?(params: { ctx: S2MiddlewareContext; stepInput: S2ModelStepInput }): Promise<S2ModelStepInput> | S2ModelStepInput;
+  beforeToolCall?(params: { ctx: S2MiddlewareContext; call: S2ToolCallInput; descriptor: S2ToolDescriptor }): Promise<S2BeforeToolDecision> | S2BeforeToolDecision;
+  afterToolCall?(params: { ctx: S2MiddlewareContext; call: S2ToolCallInput; descriptor: S2ToolDescriptor; outcome: SingleToolExecOutcome }): Promise<SingleToolExecOutcome> | SingleToolExecOutcome;
+  finishTurn?(params: { ctx: S2MiddlewareContext; result: RunS2KernelResult }): Promise<void> | void;
+}
+
+export class S2ToolRegistry {
+  private readonly tools = new Map<string, S2ExecutableTool>();
+
+  register(tool: S2ExecutableTool): void {
+    const { name } = tool.descriptor;
+    if (!S2_SAFE_TOOL_NAME_RX.test(name)) throw new Error(`InvalidS2ToolName: '${name}'`);
+    if (this.tools.has(name)) throw new Error(`DuplicateS2ToolName: '${name}' already registered`);
+    this.tools.set(name, tool);
+  }
+  registerMany(tools: readonly S2ExecutableTool[]): void { for (const t of tools) this.register(t); }
+  has(name: string): boolean { return this.tools.has(name); }
+  get(name: string): S2ExecutableTool | undefined { return this.tools.get(name); }
+  listDescriptors(): S2ToolDescriptor[] { return [...this.tools.values()].map((t) => t.descriptor); }
+
+  filterForCapabilities(params: {
+    spaceId: string | null; allowFileWrite: boolean; allowedRights: readonly Right[];
+    allowedToolNames?: readonly string[]; includeActivateTools?: boolean;
+  }): S2ToolDescriptor[] {
+    const rightSet = new Set<Right>(params.allowedRights);
+    const nameFilter = params.allowedToolNames ? new Set(params.allowedToolNames) : null;
+    return this.listDescriptors().filter((tool) => {
+      if (tool.name === "activate_tools" && !params.includeActivateTools && !(nameFilter && nameFilter.has("activate_tools"))) return false;
+      if (tool.requiresSpace && params.spaceId === null) return false;
+      if (tool.requiresFileWrite && !params.allowFileWrite) return false;
+      if (!rightSet.has(tool.requiredRight)) return false;
+      if (nameFilter && !nameFilter.has(tool.name)) return false;
+      return true;
+    });
+  }
+}
+
+type BuiltinExecutor = (args: unknown, invCtx: S2ToolInvocationContext, env: S2ToolRuntimeEnv) => Promise<S2ExecutableToolOutcome>;
+
+const BUILTIN_TOOL_EXECUTORS: Record<S2ToolName, BuiltinExecutor> = {
+  doc_catalog: async (a, c, e) => ({ ok: true, output: await e.backend.docCatalog(a as S2DocCatalogArgs, c) }),
+  doc_read_window: async (a, c, e) => ({ ok: true, output: await e.backend.docReadWindow(a as S2DocReadWindowArgs, c) }),
+  doc_search: async (a, c, e) => ({ ok: true, output: await e.backend.docSearch(a as S2DocSearchArgs, c) }),
+  recall_evidence: async (a, _c, e) => {
+    const r = a as S2RecallEvidenceArgs;
+    return { ok: true, output: e.folder.recall(r.resultId, { unit: r.unit, offset: r.offset, limit: r.limit }) };
+  },
+  activate_tools: async (a, _c, e) => {
+    const act = applyActivateToolsRequest({
+      toolNames: (a as S2ActivateToolsArgs).toolNames,
+      mountedToolMap: e.mountedToolMap, mountedTools: e.mountedTools, authorizedToolMap: e.authorizedToolMap,
+    });
+    if (!act.ok) return { ok: false, deniedError: `ToolActivationDenied: unauthorized tools [${act.denied.join(", ")}]` };
+    return {
+      ok: true,
+      output: { ok: true, activated: act.added.map((t) => t.name), alreadyMounted: act.alreadyMounted, denied: act.denied },
+      ...(act.added.length > 0 ? { activatedTools: act.added } : {}),
+    };
+  },
+  sandbox_compute: async (a, c, e) => ({ ok: true, output: await e.backend.sandboxCompute(a as S2SandboxComputeArgs, c) }),
+  note_patch_blocks: async (a, c, e) => ({ ok: true, output: await e.backend.notePatchBlocks(a as S2NotePatchBlocksArgs & { operations: S2NoteEditOp[] }, c) }),
+  files_patch_batch: async (a, c, e) => {
+    const r = await e.backend.filesPatchBatch(a as S2FilesPatchBatchInput, c);
+    return { ok: true, output: r, batchId: r.batchId, suspendedFiberId: r.status === "suspended" && r.fiberId ? r.fiberId : null };
+  },
+  verify_recipe: async (a, c, e) => ({ ok: true, output: await e.backend.verifyRecipe(a as S2VerifyRecipeArgs, c) }),
+  request_confirmation: async (a, c, e) => {
+    const r = await e.backend.requestConfirmation(a as S2RequestConfirmationArgs, c);
+    return { ok: true, output: r, suspendedFiberId: r.fiberId };
+  },
+};
+
+export function createBuiltinS2ToolRegistry(): S2ToolRegistry {
+  const registry = new S2ToolRegistry();
+  for (const descriptor of S2_TOOL_DESCRIPTORS) {
+    const name = descriptor.name as S2ToolName;
+    registry.register({ descriptor, validateArgs: (raw, pt) => validateS2ToolArgs(name, raw, pt), execute: BUILTIN_TOOL_EXECUTORS[name] });
+  }
+  return registry;
+}
+
+export function buildSkippedToolCallOutcome(params: {
+  stepIndex: number; call: S2ToolCallInput; effectClass: S2ToolEffectClass;
+  reason: "SkippedDueToSuspension" | "SkippedDueToSteering";
+}): SingleToolExecOutcome {
+  return {
+    callId: params.call.id, toolName: params.call.name,
+    content: JSON.stringify({ ok: false, skipped: true, reason: params.reason }),
+    isError: false, suspendedFiberId: null,
+    trace: { stepIndex: params.stepIndex, callId: params.call.id, toolName: clampS2TraceToolName(params.call.name), effectClass: params.effectClass, status: "blocked", durationMs: 0, compacted: false },
+  };
+}
+
+export function runS2ToolCall(params: {
+  call: S2ToolCallInput; stepIndex: number; callSignal: AbortSignal;
+  runId: string; spaceId: string | null; compartmentId: string; targetResource: string;
+  registry: S2ToolRegistry; middlewares?: readonly S2Middleware[]; env: S2ToolRuntimeEnv;
+  validateRunBasis?: () => { ok: true } | { ok: false; reason: string };
+  onLifecycleEvent?: (ev: S2LifecycleEvent) => void; nowMs: () => number;
+}): Program<SingleToolExecOutcome> {
+  const { call, stepIndex, env, nowMs } = params;
+  const activeDesc = env.mountedToolMap.get(call.name);
+  const executable = params.registry.get(call.name);
+  const knownDesc = activeDesc ?? executable?.descriptor ?? env.authorizedToolMap.get(call.name);
+  const action: ActionDescriptor = {
+    right: activeDesc ? activeDesc.requiredRight : "ReadPlain",
+    target: params.targetResource, purpose: `s2_tool:${call.name}`, worldScope: "real",
+  };
+  const finish = (outcome: SingleToolExecOutcome) => {
+    params.onLifecycleEvent?.({
+      type: "tool_end", stepIndex, callId: outcome.callId, toolName: outcome.toolName,
+      status: outcome.trace.status, durationMs: outcome.trace.durationMs, outputSha256: sha256Text(outcome.content),
+    });
+    return { value: outcome, taint: "L_public" as const };
+  };
+  const failOutcome = (toolName: string, effectClass: S2ToolEffectClass, status: "error" | "blocked", error: string, started: number) =>
+    makeToolFailure({ stepIndex, callId: call.id, toolName, effectClass, status, durationMs: nowMs() - started, error });
+
+  return invoke<SingleToolExecOutcome>(action, async (ctx) => {
+    const started = nowMs();
+    assertActiveRun({ signal: params.callSignal, validateRunBasis: params.validateRunBasis, ctx });
+    params.onLifecycleEvent?.({ type: "tool_start", stepIndex, callId: call.id, toolName: call.name });
+
+    if (!activeDesc || !executable) {
+      const error = !activeDesc && env.authorizedToolMap.has(call.name)
+        ? `ToolDeferred: '${call.name}' is authorized but not yet mounted; call activate_tools({"toolNames":["${call.name}"]}) first`
+        : `ToolUnavailable: '${call.name}' is not enabled for this Space or capability ceiling`;
+      return finish(failOutcome(call.name, knownDesc?.effectClass ?? "pure_read", "blocked", error, started));
+    }
+
+    const mwCtx: S2MiddlewareContext = { runId: params.runId, spaceId: params.spaceId, compartmentId: params.compartmentId, stepIndex };
+    const middlewares = params.middlewares ?? [];
+    let effectiveCall: S2ToolCallInput = call;
+    for (const mw of middlewares) {
+      if (!mw.beforeToolCall) continue;
+      let decision: S2BeforeToolDecision;
+      try {
+        decision = await mw.beforeToolCall({ ctx: mwCtx, call: effectiveCall, descriptor: activeDesc });
+      } catch (err) {
+        if (isFatalControlError(err)) throw err;
+        decision = { allow: false, reason: err instanceof Error ? err.message : String(err) };
+      }
+      if (!decision.allow) return finish(failOutcome(activeDesc.name, activeDesc.effectClass, "blocked", decision.reason, started));
+      if (decision.arguments !== undefined) effectiveCall = { ...effectiveCall, arguments: decision.arguments };
+    }
+
+    const validated = executable.validateArgs(effectiveCall.arguments, env.policyTools);
+    if (!validated.ok) return finish(failOutcome(activeDesc.name, activeDesc.effectClass, "error", validated.error, started));
+
+    if (activeDesc.effectClass !== "pure_read") {
+      assertActiveRun({ signal: params.callSignal, validateRunBasis: params.validateRunBasis, ctx });
+      if (!capAllows(ctx.cap, action, ctx.kernel.clock.bootNowMs(), ctx.kernel.getAuthorityEpoch())) {
+        throw new S2ExecutionAbortError("StaleRunBasis", `InvokeCapDenied:${action.right}@${action.target}`);
+      }
+    }
+
+    let acceptingUpdates = true;
+    let outcome: SingleToolExecOutcome;
+    try {
+      const invCtx: S2ToolInvocationContext = {
+        signal: params.callSignal, stepIndex, callId: call.id, cap: ctx.cap,
+        onProgress: (u) => {
+          if (acceptingUpdates && u.delta) {
+            params.onLifecycleEvent?.({ type: "tool_update", stepIndex, callId: call.id, toolName: activeDesc.name, stream: u.stream, delta: u.delta });
+          }
+        },
+      };
+      const dispatched = await executable.execute(validated.data, invCtx, env);
+      if (!dispatched.ok) {
+        outcome = failOutcome(activeDesc.name, activeDesc.effectClass, "blocked", dispatched.deniedError, started);
+      } else {
+        const { output, batchId, activatedTools } = dispatched;
+        const suspendedFiberId = dispatched.suspendedFiberId ?? null;
+        const statusVal = typeof output === "object" && output !== null && "status" in output ? (output as { status?: string }).status : undefined;
+        const isError = statusVal === "rolled_back" || statusVal === "compensation_incomplete";
+        outcome = {
+          callId: call.id, toolName: activeDesc.name, content: formatToolPayload(output), isError, suspendedFiberId, batchId, activatedTools,
+          trace: {
+            stepIndex, callId: call.id, toolName: activeDesc.name, effectClass: activeDesc.effectClass,
+            status: suspendedFiberId ? "suspended" : isError ? "error" : "ok",
+            durationMs: Math.max(0, nowMs() - started), compacted: false,
+            ...(batchId ? { batchId } : {}), ...(suspendedFiberId ? { fiberId: suspendedFiberId } : {}),
+          },
+        };
+      }
+    } catch (err) {
+      if (isFatalControlError(err)) throw err;
+      outcome = failOutcome(activeDesc.name, activeDesc.effectClass, "error", err instanceof Error ? err.message : String(err), started);
+    } finally {
+      acceptingUpdates = false;
+    }
+
+    for (const mw of middlewares) {
+      if (!mw.afterToolCall) continue;
+      try {
+        outcome = await mw.afterToolCall({ ctx: mwCtx, call: effectiveCall, descriptor: activeDesc, outcome });
+      } catch (err) {
+        if (isFatalControlError(err)) throw err;
+        outcome = failOutcome(activeDesc.name, activeDesc.effectClass, "error", err instanceof Error ? err.message : String(err), started);
+        break;
+      }
+    }
+    return finish(outcome);
+  });
+}

@@ -13,7 +13,15 @@ import type { ResolvedContextWindow } from "./context-window.ts";
 import type { SpendPersistenceStore } from "./spend-tracker.ts";
 import type { ToolSelectionResult, TurnToolDefinition } from "./turn-routing.ts";
 
-export type ModelTurnMessage =
+export interface ModelTurnMessageProvenance {
+  producerBotId?: string | null;
+  producerCompartmentId?: string | null;
+  contributingBotIds?: readonly string[];
+  contributingCompartmentIds?: readonly string[];
+  isCurrentTurn?: boolean;
+}
+
+export type ModelTurnMessage = (
   | {
       role: "system";
       content: string;
@@ -40,7 +48,9 @@ export type ModelTurnMessage =
       content: string | Array<TextContent | ImageContent>;
       isError?: boolean;
       timestampMs?: number;
-    };
+    }
+) &
+  ModelTurnMessageProvenance;
 
 export interface ModelTurnRequest {
   provider: string;

@@ -307,15 +307,26 @@ export function listSpaceTurnsPaginatedInDb(
   });
 }
 
+export function deleteSpaceConversationWithTurnIdsInDb(
+  db: DatabaseSync,
+  spaceId: string,
+  conversationId: string,
+): { deletedTurns: number; deletedTurnIds: string[] } {
+  const rows = db
+    .prepare(`SELECT id FROM chat_turns WHERE space_id = ? AND conversation_id = ?`)
+    .all(spaceId, conversationId) as Array<{ id: string }>;
+  const res = db
+    .prepare(`DELETE FROM chat_turns WHERE space_id = ? AND conversation_id = ?`)
+    .run(spaceId, conversationId);
+  return { deletedTurns: Number(res.changes), deletedTurnIds: rows.map((r) => r.id) };
+}
+
 export function deleteSpaceConversationInDb(
   db: DatabaseSync,
   spaceId: string,
   conversationId: string,
 ): number {
-  const res = db
-    .prepare(`DELETE FROM chat_turns WHERE space_id = ? AND conversation_id = ?`)
-    .run(spaceId, conversationId);
-  return Number(res.changes);
+  return deleteSpaceConversationWithTurnIdsInDb(db, spaceId, conversationId).deletedTurns;
 }
 
 export function listBotConversationsInDb(db: DatabaseSync, botId: string): ConversationSummary[] {
@@ -422,13 +433,24 @@ export function listBotTurnsPaginatedInDb(
   }));
 }
 
+export function deleteBotConversationWithTurnIdsInDb(
+  db: DatabaseSync,
+  botId: string,
+  conversationId: string,
+): { deletedTurns: number; deletedTurnIds: string[] } {
+  const rows = db
+    .prepare(`SELECT id FROM bot_chat_turns WHERE bot_id = ? AND conversation_id = ?`)
+    .all(botId, conversationId) as Array<{ id: string }>;
+  const res = db
+    .prepare(`DELETE FROM bot_chat_turns WHERE bot_id = ? AND conversation_id = ?`)
+    .run(botId, conversationId);
+  return { deletedTurns: Number(res.changes), deletedTurnIds: rows.map((r) => r.id) };
+}
+
 export function deleteBotConversationInDb(
   db: DatabaseSync,
   botId: string,
   conversationId: string,
 ): number {
-  const res = db
-    .prepare(`DELETE FROM bot_chat_turns WHERE bot_id = ? AND conversation_id = ?`)
-    .run(botId, conversationId);
-  return Number(res.changes);
+  return deleteBotConversationWithTurnIdsInDb(db, botId, conversationId).deletedTurns;
 }

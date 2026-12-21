@@ -9,13 +9,21 @@ import type {
   ExecutorCapabilities,
   ExecutorEvent,
   S2ExecutionTrace,
+  S2PersistedVaultEntry,
   S2PromptBundle,
   S2SoftHarnessPolicy,
   ThinkingEffort,
   TurnWeight,
 } from "../../../contracts/src/index.ts";
 import type { CapToken, Microkernel } from "../../../kernel/src/index.ts";
-import type { S2MessageQueue, S2PromptWorkspaceSummary, S2ToolBackend } from "../../../cognition/src/index.ts";
+import type {
+  S2HistoryMessage,
+  S2MessageQueue,
+  S2Middleware,
+  S2PromptWorkspaceSummary,
+  S2ToolBackend,
+  S2ToolRegistry,
+} from "../../../cognition/src/index.ts";
 import {
   getPatternOnlySecretScanner,
   scrubSecretPatterns,
@@ -127,6 +135,12 @@ export interface ExecutorStepRequest {
   s2SteerQueue?: S2MessageQueue;
   /** Wave S2-W2 Target #6: Optional context window override for deterministic overflow / proactive compaction testing. */
   s2ContextWindowOverride?: number;
+  /** Wave S2-W3 Target #8: Optional pluggable S2 tool registry (e.g. builtin + Space MCP tools) & middlewares. */
+  s2ToolRegistry?: S2ToolRegistry;
+  s2Middlewares?: readonly S2Middleware[];
+  /** Wave S2-W3 Target #7: Optional pre-assembled S2 history (True Resume / rich cross-turn) & hydrated vault entries. */
+  s2InitialHistory?: readonly S2HistoryMessage[];
+  s2InitialVaultEntries?: readonly S2PersistedVaultEntry[];
   /** Full authorized tool set (distinct from initial `allowedTools` mount when deferred activation is active). */
   authorizedTools?: readonly string[];
   /** Optional initial mounted subset for step 0; remaining `authorizedTools` stay deferred for `activate_tools`. */
@@ -202,6 +216,13 @@ export interface ExecutorStepResult {
   s2Trace?: S2ExecutionTrace;
   batchIds?: string[];
   suspendedFiberId?: string | null;
+  /** Wave S2-W3 Target #7: Structured S2 history, vault entries, and active tool/suspension state for persistence & True Resume. */
+  s2History?: S2HistoryMessage[];
+  s2VaultEntries?: S2PersistedVaultEntry[];
+  s2MountedToolNames?: string[];
+  s2AuthorizedToolNames?: string[];
+  s2PendingToolCallId?: string | null;
+  s2PendingToolName?: string | null;
 }
 
 export interface ExecutorPort {
@@ -228,13 +249,14 @@ export function resolveStepApiKeyBuffer(req: Pick<ExecutorStepRequest, "credenti
 export function createExecutorStreamRedactors(
   onEvent: ((ev: ExecutorEvent) => void) | undefined,
   redactor: OutputRedactor | undefined,
+  outboundRedactor?: OutputRedactor,
 ): {
   pushDelta: (chunk: string) => string;
   pushThinking: (chunk: string) => string;
   flushAll: () => { deltaTail: string; thinkingTail: string };
 } {
-  const deltaStream = createStreamingChunkRedactor(redactor, { scrubUnregisteredPatterns: true });
-  const thinkingStream = createStreamingChunkRedactor(redactor, { scrubUnregisteredPatterns: true });
+  const deltaStream = createStreamingChunkRedactor(redactor, { scrubUnregisteredPatterns: true, outboundRedactor });
+  const thinkingStream = createStreamingChunkRedactor(redactor, { scrubUnregisteredPatterns: true, outboundRedactor });
   let flushed = false;
   return {
     pushDelta(chunk: string): string {
@@ -352,7 +374,8 @@ export function redactOutboundWireUnknown(
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = redactOutboundWireUnknown(v, authorizedRedactor, outboundVaultRedactor);
+      const safeKey = redactOutboundWireText(k, authorizedRedactor, outboundVaultRedactor);
+      out[safeKey] = redactOutboundWireUnknown(v, authorizedRedactor, outboundVaultRedactor);
     }
     return out;
   }
@@ -363,18 +386,20 @@ export function emitRedactedExecutorEvent(
   onEvent: ((ev: ExecutorEvent) => void) | undefined,
   redactor: OutputRedactor | undefined,
   ev: ExecutorEvent,
+  outboundRedactor?: OutputRedactor,
 ): void {
   if (!onEvent) return;
+  const scrub = (s: string) => redactOutboundWireText(s, redactor, outboundRedactor);
   if (ev.type === "delta" || ev.type === "thinking") {
-    onEvent({ ...ev, text: redactExecutorText(ev.text, redactor) });
+    onEvent({ ...ev, text: scrub(ev.text) });
   } else if (ev.type === "status") {
-    onEvent({ ...ev, ...(ev.detail !== undefined ? { detail: redactExecutorText(ev.detail, redactor) } : {}) });
+    onEvent({ ...ev, ...(ev.detail !== undefined ? { detail: scrub(ev.detail) } : {}) });
   } else if (ev.type === "tool_update") {
-    onEvent({ ...ev, delta: redactExecutorText(ev.delta, redactor) });
+    onEvent({ ...ev, delta: scrub(ev.delta) });
   } else if (ev.type === "s2_status") {
-    onEvent({ ...ev, detail: redactExecutorText(ev.detail, redactor) });
+    onEvent({ ...ev, detail: scrub(ev.detail) });
   } else if (ev.type === "permission_staged") {
-    onEvent({ ...ev, summary: redactExecutorText(ev.summary, redactor) });
+    onEvent({ ...ev, summary: scrub(ev.summary) });
   } else {
     onEvent(ev);
   }

@@ -168,4 +168,41 @@ export class S2ChunkFolder {
       totalVaultEntries: this.vault.size(),
     };
   }
+
+  exportVaultEntries(): Array<{
+    resultId: string;
+    toolName: string;
+    rawContent: string;
+    inlineContent: string;
+    compacted: boolean;
+    totalChars: number;
+    totalLines: number;
+    recordedAtMs: number;
+  }> {
+    return this.vault.list().map((e) => ({
+      resultId: e.resultId,
+      toolName: e.toolName,
+      rawContent: e.fullContent,
+      inlineContent: e.inlineContent,
+      compacted: e.compacted,
+      totalChars: e.totalChars,
+      totalLines: e.totalLines,
+      recordedAtMs: e.recordedAtMs,
+    }));
+  }
+
+  hydrateVaultEntries(
+    entries: ReadonlyArray<{
+      resultId: string;
+      toolName: string;
+      rawContent: string;
+      inlineContent: string;
+      compacted: boolean;
+      totalChars: number;
+      totalLines: number;
+      recordedAtMs: number;
+    }>,
+  ): number {
+    return this.vault.hydrateEntries(entries);
+  }
 }

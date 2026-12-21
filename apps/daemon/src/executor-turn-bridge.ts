@@ -42,6 +42,7 @@ import type { OutputRedactor, PreSendSecretScanner } from "../../../packages/sec
 import { executeStepWithSafeFailover, EXTERNAL_CLI_HARNESSES } from "./executor-failover-runner.ts";
 import { buildRuntimeS2RunConfig, type RuntimeS2RunConfig } from "./s2-space-instructions.ts";
 import { createS2ToolBackend, mintSpaceS2Cap } from "./s2-tool-backend.ts";
+import { persistS2TurnOutcome, prepareS2TurnHydrationAndMcp } from "./s2-turn-persistence.ts";
 import { getCallerSpaceScanner, SILAN_TURN_TOOLS } from "./runtime-tools.ts";
 import { filterToolsForBot, filterToolsForPreparedSpeaker, type PreparedSpaceTurnSpeaker } from "./runtime-bot-turn.ts";
 import type { DaemonAuthContext, DaemonRouterDeps } from "./types.ts";
@@ -148,7 +149,7 @@ export function selectStandaloneTurnTools(params: {
   const activeBot = params.prepared?.bot ?? params.bot ?? null;
   const whitelist = activeBot?.toolWhitelist ?? [];
   const hasExplicitLegacyOnlyWhitelist =
-    whitelist.length > 0 && whitelist.every((name) => !S2_TOOL_NAME_SET.has(name));
+    whitelist.length > 0 && whitelist.every((name) => !S2_TOOL_NAME_SET.has(name) && !name.startsWith("mcp__"));
 
   if (params.executedHarness === "model" || hasExplicitLegacyOnlyWhitelist) {
     const effectiveAllTools = params.prepared
@@ -265,6 +266,7 @@ export function startStandaloneExecutorTurn(params: {
   toolSelection: ToolSelectionResult;
   effectiveAllTools: readonly TurnToolDefinition[];
   usingLegacyToolSet: boolean;
+  mutableAllowedToolNames?: Set<string>;
   maxTokens?: number;
   apiKey?: string;
   redactor?: OutputRedactor;
@@ -467,41 +469,50 @@ export function startStandaloneExecutorTurn(params: {
     ]),
   ];
 
-  const resultPromise: Promise<ModelTurnResult> = executeStepWithSafeFailover({
-    deps,
-    auth: params.auth,
-    space,
-    bot,
-    compartmentId,
-    sourceCompartmentIds,
-    primary: { harness: executedHarness, provider: params.provider, modelId: params.modelId },
-    fallbackCandidates: params.fallbackCandidates,
-    baseStepReq: stepReq,
-    s2Backend,
-    s2Cap,
-    effectiveCap,
-    turnWeight: params.turnWeight,
-    toolSelection: params.toolSelection,
-    redactor: params.redactor,
-    scanner: effectiveScanner,
-    validateRunBasis: params.validateRunBasis,
-    setMutationHook: (hook) => {
-      activeOnBeforeMutation = hook;
-    },
-    onModelStreamEvent: (ev) => {
-      if (ev.type === "done" || ev.type === "error") return;
-      pushEvent(ev);
-    },
-    onStreamReady: () => resolveReady(),
-  })
-    .then((outcome) => {
-      resolveReady();
-      stepResult = outcome.stepResult;
-      finalExecutedHarness = outcome.executedHarness;
-      finalHandoffIds = outcome.handoffIds;
-      pushEvent({ type: "done", result: outcome.modelTurnResult });
-      return outcome.modelTurnResult;
-    })
+  const resultPromise: Promise<ModelTurnResult> = (async () => {
+    if (needsS2Backend) {
+      const prepared = await prepareS2TurnHydrationAndMcp({
+        deps, auth: params.auth, space, bot, compartmentId, conversationId: params.conversationId,
+        runId, turnId: params.turnId, turnWeight: params.turnWeight, usingLegacyToolSet: params.usingLegacyToolSet,
+        capCeiling: effectiveCap, policy: s2RunConfig.policy, history: params.history,
+        baseAuthorizedTools: stepReq.authorizedTools ?? [], baseInitialMountedTools: stepReq.initialMountedTools ?? [],
+        redactor: params.redactor, onBeforeMutatingEffect: (ref) => activeOnBeforeMutation?.(ref),
+      });
+      if (prepared.s2ToolRegistry) stepReq.s2ToolRegistry = prepared.s2ToolRegistry;
+      stepReq.authorizedTools = prepared.authorizedTools;
+      stepReq.initialMountedTools = prepared.initialMountedTools;
+      if (params.mutableAllowedToolNames) {
+        for (const name of prepared.authorizedTools) params.mutableAllowedToolNames.add(name);
+      }
+      stepReq.history = prepared.enrichedHistory;
+      if (prepared.initialVaultEntries.length > 0) stepReq.s2InitialVaultEntries = prepared.initialVaultEntries;
+    }
+    const outcome = await executeStepWithSafeFailover({
+      deps, auth: params.auth, space, bot, compartmentId, sourceCompartmentIds,
+      primary: { harness: executedHarness, provider: params.provider, modelId: params.modelId },
+      fallbackCandidates: params.fallbackCandidates, baseStepReq: stepReq, s2Backend, s2Cap, effectiveCap,
+      turnWeight: params.turnWeight, toolSelection: params.toolSelection, redactor: params.redactor,
+      scanner: effectiveScanner, validateRunBasis: params.validateRunBasis,
+      setMutationHook: (hook) => { activeOnBeforeMutation = hook; },
+      onModelStreamEvent: (ev) => { if (ev.type !== "done" && ev.type !== "error") pushEvent(ev); },
+      onStreamReady: () => resolveReady(),
+    });
+    persistS2TurnOutcome({
+      deps, space, bot, compartmentId, conversationId: params.conversationId, turnId: params.turnId,
+      runId, actorId: params.actorId, actorScope: effectiveActorScope, provider: outcome.stepResult.provider,
+      modelId: outcome.stepResult.modelId, turnWeight: params.turnWeight, thinkingEffort: params.thinkingEffort,
+      maxTokens: params.maxTokens, maxSpendUsdPerTurn: effectiveCap.maxSpendUsdPerTurn ?? null,
+      staticSystemPrefix: stepReq.staticSystemPrefix, dynamicContext: params.dynamicContext,
+      s2RunConfig, stepResult: outcome.stepResult, redactor: params.redactor,
+      validateRunBasis: params.validateRunBasis,
+    });
+    resolveReady();
+    stepResult = outcome.stepResult;
+    finalExecutedHarness = outcome.executedHarness;
+    finalHandoffIds = outcome.handoffIds;
+    pushEvent({ type: "done", result: outcome.modelTurnResult });
+    return outcome.modelTurnResult;
+  })()
     .catch((err) => {
       streamFailure = err;
       rejectReady(err);

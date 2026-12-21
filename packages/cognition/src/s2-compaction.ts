@@ -383,10 +383,22 @@ export async function runL2ConversationCompaction(params: {
     }
   }
   const finalBody = summaryBody ?? buildDeterministicCheckpointSummary(nonSystemCompacted);
+  const contribBotIds = new Set<string>();
+  const contribCmpIds = new Set<string>();
+  for (const m of nonSystemCompacted) {
+    if (m.producerBotId) contribBotIds.add(m.producerBotId);
+    if (m.producerCompartmentId) contribCmpIds.add(m.producerCompartmentId);
+    if (m.contributingBotIds) for (const b of m.contributingBotIds) contribBotIds.add(b);
+    if (m.contributingCompartmentIds) for (const c of m.contributingCompartmentIds) contribCmpIds.add(c);
+  }
+  const allCurrentTurn = nonSystemCompacted.length > 0 && nonSystemCompacted.every((m) => m.isCurrentTurn !== false);
   const checkpointMsg: S2HistoryMessage = {
     role: "user",
     content: `${S2_CHECKPOINT_MARKER}\n${finalBody}\n\n${formatManifestXml(manifest)}`,
     timestampMs: params.nowMs(),
+    isCurrentTurn: allCurrentTurn,
+    ...(contribBotIds.size > 0 ? { contributingBotIds: [...contribBotIds] } : {}),
+    ...(contribCmpIds.size > 0 ? { contributingCompartmentIds: [...contribCmpIds] } : {}),
   };
 
   history.splice(0, history.length, checkpointMsg, ...preservedSystemDeltas, ...recentSlice);

@@ -499,7 +499,7 @@ export function registerRuntimeRoutes(
         fallbackCandidates: body.fallbackCandidates, sourceCompartmentIds: runBasis.disclosedCompartmentIds,
         staticSystemPrefix: turnReq.staticSystemPrefix, dynamicContext, prompt: body.prompt, history,
         ...(parsedAttachments && parsedAttachments.images.length > 0 ? { images: parsedAttachments.images } : {}),
-        thinkingEffort: turnReq.thinkingEffort, turnWeight, toolSelection, effectiveAllTools, usingLegacyToolSet,
+        thinkingEffort: turnReq.thinkingEffort, turnWeight, toolSelection, effectiveAllTools, usingLegacyToolSet, mutableAllowedToolNames: allowedToolNames,
         maxTokens: body.maxTokens, apiKey, redactor: turnRedactor.executorRedactor,
         scanner: scannerToUse,
         s2RunConfig, memoryCtx: prepared.memoryCtx, abortController: turnAbort.controller,
