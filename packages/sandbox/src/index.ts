@@ -3,15 +3,18 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import {
   assertWorkspaceNotSensitive,
   buildBwrapProbeArgs,
   buildHardenedBwrapSpec,
   SensitiveWorkspacePathError,
 } from "./bwrap-args.ts";
+import { SandboxMountMaskOverflowError, type BwrapRoBindMount } from "./mount-mask.ts";
 
 export {
   assertAuthProfileDirIntegrity,
+  assertSafeCliBindEntry,
   assertWorkspaceNotSensitive,
   AuthProfileIntegrityError,
   buildBwrapProbeArgs,
@@ -21,6 +24,13 @@ export {
   type CliIsolationBwrapParams,
   type HardenedBwrapSpec,
 } from "./bwrap-args.ts";
+export {
+  collectSensitiveMountMaskArgs,
+  SANDBOX_MOUNT_MASK_MAX_DEPTH,
+  SANDBOX_MOUNT_MASK_MAX_DIRS,
+  SandboxMountMaskOverflowError,
+  type BwrapRoBindMount,
+} from "./mount-mask.ts";
 
 export type SandboxIsolationMode =
   | "bwrap-minroot-seccomp"
@@ -52,6 +62,11 @@ export interface RunSandboxedScriptParams {
   silanDataDir?: string;
   writableWorktree?: boolean;
   bwrapBinary?: string;
+  roBindMounts?: ReadonlyArray<BwrapRoBindMount>;
+  mountMaskMaxDepth?: number;
+  mountMaskMaxDirs?: number;
+  onStdoutChunk?: (chunk: string) => void;
+  onStderrChunk?: (chunk: string) => void;
 }
 
 const MAX_PIPE_BYTES = 64 * 1024;
@@ -168,18 +183,55 @@ function clampTimeout(timeoutMs?: number): number {
   return Math.max(100, Math.min(MAX_TIMEOUT_MS, Math.floor(raw)));
 }
 
-function attachCappedStream(stream: NodeJS.ReadableStream | null, maxBytes: number): { read(): string } {
-  const chunks: Buffer[] = [];
+function attachCappedStream(
+  stream: NodeJS.ReadableStream | null,
+  maxBytes: number,
+  onChunk?: (chunk: string) => void,
+): { read(): string } {
+  const decoder = new StringDecoder("utf8");
+  const parts: string[] = [];
   let collected = 0;
-  stream?.on("data", (chunk: Buffer) => {
-    if (collected >= maxBytes) return;
+  let emittedBytes = 0;
+  let truncated = false;
+  let flushed = false;
+  const emit = (text: string) => {
+    if (text.length === 0) return;
+    emittedBytes += Buffer.byteLength(text, "utf8");
+    parts.push(text);
+    if (onChunk) {
+      try {
+        onChunk(text);
+      } catch {
+        // observer failures must never crash child execution
+      }
+    }
+  };
+  const flush = () => {
+    if (flushed) return;
+    flushed = true;
+    if (truncated) return;
+    const tail = decoder.end();
+    if (tail.length > 0 && emittedBytes + Buffer.byteLength(tail, "utf8") <= maxBytes) {
+      emit(tail);
+    }
+  };
+  stream?.on("data", (chunk: Buffer | string) => {
+    if (collected >= maxBytes) {
+      truncated = true;
+      return;
+    }
+    const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
     const remaining = maxBytes - collected;
-    const slice = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk;
-    chunks.push(slice);
+    const slice = buf.byteLength > remaining ? ((truncated = true), buf.subarray(0, remaining)) : buf;
     collected += slice.byteLength;
+    emit(decoder.write(slice));
   });
+  stream?.once("end", flush);
   return {
-    read: () => Buffer.concat(chunks).toString("utf8"),
+    read: () => {
+      flush();
+      return parts.join("");
+    },
   };
 }
 
@@ -191,10 +243,11 @@ function attachCappedStream(stream: NodeJS.ReadableStream | null, maxBytes: numb
 export async function runSandboxedScriptAsync(params: RunSandboxedScriptParams): Promise<SandboxResult> {
   const bwrapBinary = params.bwrapBinary ?? "bwrap";
   const requireHardIsolation = params.requireHardIsolation ?? true;
+  const hasRoBindMounts = Boolean(params.roBindMounts && params.roBindMounts.length > 0);
   const hasBwrap = await probeBwrapAvailableAsync(bwrapBinary);
   const mode: SandboxIsolationMode = hasBwrap ? "bwrap-minroot-unshare-all" : "degraded-audit-only";
 
-  if (!hasBwrap && requireHardIsolation) {
+  if (!hasBwrap && (requireHardIsolation || hasRoBindMounts)) {
     return {
       isolationMode: "degraded-audit-only",
       exitCode: null,
@@ -251,9 +304,18 @@ export async function runSandboxedScriptAsync(params: RunSandboxedScriptParams):
         silanDataDir: params.silanDataDir,
         writableWorktree: params.writableWorktree,
         commandArgv: cmdArgv,
+        roBindMounts: params.roBindMounts,
+        mountMaskMaxDepth: params.mountMaskMaxDepth,
+        mountMaskMaxDirs: params.mountMaskMaxDirs,
       });
     } catch (err) {
-      if (err instanceof SensitiveWorkspacePathError) {
+      if (err instanceof SensitiveWorkspacePathError || err instanceof SandboxMountMaskOverflowError) {
+        const rejectReason =
+          err instanceof SensitiveWorkspacePathError
+            ? "SensitiveWorkspacePathDenied"
+            : err.message.startsWith("SandboxMountMaskOverflow")
+              ? err.message
+              : `SandboxMountMaskOverflow: ${err.message}`;
         return {
           isolationMode: mode,
           exitCode: null,
@@ -261,7 +323,7 @@ export async function runSandboxedScriptAsync(params: RunSandboxedScriptParams):
           stderr: "",
           nodeModulesIntact: true,
           verdict: "reject",
-          rejectReason: "SensitiveWorkspacePathDenied",
+          rejectReason,
         };
       }
       throw err;
@@ -303,8 +365,8 @@ export async function runSandboxedScriptAsync(params: RunSandboxedScriptParams):
           child.stdin.on("error", () => {});
           child.stdin.end(stdinBuf);
         }
-        const outCap = attachCappedStream(child.stdout, MAX_PIPE_BYTES);
-        const errCap = attachCappedStream(child.stderr, MAX_PIPE_BYTES);
+        const outCap = attachCappedStream(child.stdout, MAX_PIPE_BYTES, params.onStdoutChunk);
+        const errCap = attachCappedStream(child.stderr, MAX_PIPE_BYTES, params.onStderrChunk);
         let settled = false;
         let wasAborted = false;
         let reaperTimer: NodeJS.Timeout | null = null;
@@ -385,9 +447,10 @@ export async function runSandboxedScriptAsync(params: RunSandboxedScriptParams):
  */
 export function runSandboxedScript(params: RunSandboxedScriptParams): SandboxResult {
   const bwrapBinary = params.bwrapBinary ?? "bwrap";
+  const hasRoBindMounts = Boolean(params.roBindMounts && params.roBindMounts.length > 0);
   const hasBwrap = probeBwrapAvailable(bwrapBinary);
   const mode: SandboxIsolationMode = hasBwrap ? "bwrap-minroot-unshare-all" : "degraded-audit-only";
-  if (!hasBwrap && params.requireHardIsolation === true) {
+  if (!hasBwrap && (params.requireHardIsolation === true || hasRoBindMounts)) {
     return {
       isolationMode: "degraded-audit-only",
       exitCode: null,
@@ -440,9 +503,18 @@ export function runSandboxedScript(params: RunSandboxedScriptParams): SandboxRes
         silanDataDir: params.silanDataDir,
         writableWorktree: params.writableWorktree,
         commandArgv: cmdArgv,
+        roBindMounts: params.roBindMounts,
+        mountMaskMaxDepth: params.mountMaskMaxDepth,
+        mountMaskMaxDirs: params.mountMaskMaxDirs,
       });
     } catch (err) {
-      if (err instanceof SensitiveWorkspacePathError) {
+      if (err instanceof SensitiveWorkspacePathError || err instanceof SandboxMountMaskOverflowError) {
+        const rejectReason =
+          err instanceof SensitiveWorkspacePathError
+            ? "SensitiveWorkspacePathDenied"
+            : err.message.startsWith("SandboxMountMaskOverflow")
+              ? err.message
+              : `SandboxMountMaskOverflow: ${err.message}`;
         return {
           isolationMode: mode,
           exitCode: null,
@@ -450,7 +522,7 @@ export function runSandboxedScript(params: RunSandboxedScriptParams): SandboxRes
           stderr: "",
           nodeModulesIntact: true,
           verdict: "reject",
-          rejectReason: "SensitiveWorkspacePathDenied",
+          rejectReason,
         };
       }
       throw err;

@@ -24,7 +24,7 @@ export interface S2PreflightFileResult {
   currentExisted: boolean;
   currentContent: string;
   currentSha256: string | null;
-  bytesChanged: number;
+  bytesChanged?: number;
 }
 
 export interface S2PreflightNoteResult {
@@ -62,7 +62,7 @@ export interface S2BatchSagaBackend {
     patch: S2BatchNotePatch,
     authorOverride?: { noteAuthor: "silan" | "persona"; actorId: string },
   ): Promise<S2PreflightNoteResult>;
-  inspectOutboundLeak(content: string, targetLabel: string): { allowed: boolean; reason?: string };
+  inspectOutboundLeak(content: string, targetLabel: string, baselineContent?: string): { allowed: boolean; reason?: string };
   saveBatchManifest(manifest: BatchCoEditManifest): void;
   loadBatchManifest(batchId: string): BatchCoEditManifest | undefined;
   listBatchManifests(): BatchCoEditManifest[];

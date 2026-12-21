@@ -205,6 +205,7 @@ export function runS2ToolCall(params: {
     try {
       const invCtx: S2ToolInvocationContext = {
         signal: params.callSignal, stepIndex, callId: call.id, cap: ctx.cap,
+        policyTools: env.policyTools,
         onProgress: (u) => {
           if (acceptingUpdates && u.delta) {
             params.onLifecycleEvent?.({ type: "tool_update", stepIndex, callId: call.id, toolName: activeDesc.name, stream: u.stream, delta: u.delta });

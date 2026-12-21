@@ -196,13 +196,17 @@ export function createS2BatchSagaBackend(
   const firewall =
     params.leakFirewall ??
     (isShared || !auth.isHuman ? deps.getLeakFirewallForSpace(space.id) : deps.getLeakFirewallForAuth(auth));
-  const fallbackRedactor =
-    isShared || !auth.isHuman ? deps.getRedactorForSpace(space.id) : deps.getRedactorForAuth(auth);
-  const redactor = isShared
-    ? (params.redactor ?? fallbackRedactor)
-    : params.redactor && (params.redactor.size() > 0 || fallbackRedactor.size() === 0)
-      ? params.redactor
-      : fallbackRedactor;
+  const namedRedactor = deps.getRedactorForSpace(space.id);
+  const redactDiffText = (diff: string): string => {
+    let out = namedRedactor.size() > 0 ? namedRedactor.redactText(diff) : diff;
+    if (params.redactor && params.redactor !== namedRedactor && params.redactor.size() > 0) {
+      out = params.redactor.redactText(out, { anonymous: true });
+    }
+    if (deps.redactor && deps.redactor !== namedRedactor && deps.redactor.size() > 0) {
+      out = deps.redactor.redactText(out, { anonymous: true });
+    }
+    return scrubSecretPatterns(out);
+  };
   const getPort = () => createS2FolderPort(deps, space);
 
   return {
@@ -253,7 +257,7 @@ export function createS2BatchSagaBackend(
       }
       return { ok: true };
     },
-    redactDiffText: (diff) => scrubSecretPatterns(redactor.size() > 0 ? redactor.redactText(diff) : diff),
+    redactDiffText,
     withSpaceBatchMutex: (fn) => withSpaceBatchMutex(space.id, fn),
     async preflightFile(patch) {
       const port = getPort();
@@ -305,10 +309,10 @@ export function createS2BatchSagaBackend(
       }
 
       const mountRoot = resolveMountRootForPath(mounts, canonicalPath);
-      const bytesChanged = Math.max(
-        Buffer.byteLength(patch.newContent, "utf8"),
-        Buffer.byteLength(currentContent, "utf8"),
-      );
+      const bytesChanged =
+        patch.newContent !== undefined
+          ? Math.max(Buffer.byteLength(patch.newContent, "utf8"), Buffer.byteLength(currentContent, "utf8"))
+          : 0;
       return { canonicalPath, mountRoot, currentExisted, currentContent, currentSha256, bytesChanged };
     },
     async preflightNote(patch, authorOverride) {
@@ -344,10 +348,30 @@ export function createS2BatchSagaBackend(
       );
       return { currentRevision: note.revision, currentTitle: note.title, currentRendered, previewRendered, bytesChanged };
     },
-    inspectOutboundLeak(content) {
+    inspectOutboundLeak(content, _label, baselineContent) {
       const verdict = firewall.inspect(content);
-      if (verdict.action === "block") {
+      if (verdict.action !== "block") return { allowed: true };
+      const highFindings = verdict.findings.filter((f) => f.confidence === "high");
+      if (baselineContent === undefined) {
         return { allowed: false, reason: verdict.findings.map((f) => f.kind).join(",") || "outbound_leak_blocked" };
+      }
+      const keyOf = (f: { ruleId: string; kind: string; view: string; secretName?: string; maskedPreview: string }) =>
+        `${f.ruleId}\0${f.kind}\0${f.view}\0${f.secretName ?? f.maskedPreview}`;
+      const baseCounts = new Map<string, number>();
+      for (const bf of firewall.inspect(baselineContent).findings) {
+        if (bf.confidence !== "high") continue;
+        const k = keyOf(bf);
+        baseCounts.set(k, (baseCounts.get(k) ?? 0) + 1);
+      }
+      const newlyBlocked: string[] = [];
+      for (const f of highFindings) {
+        const k = keyOf(f);
+        const rem = baseCounts.get(k) ?? 0;
+        if (rem > 0) baseCounts.set(k, rem - 1);
+        else newlyBlocked.push(f.kind);
+      }
+      if (newlyBlocked.length > 0) {
+        return { allowed: false, reason: [...new Set(newlyBlocked)].join(",") || "outbound_leak_blocked" };
       }
       return { allowed: true };
     },

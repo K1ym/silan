@@ -7,6 +7,7 @@ import {
   SpaceIdSchema,
 } from "./common.ts";
 import { NoteBlockKindSchema, NoteBlockSchema } from "./v03-cognition.ts";
+import { S2_HARD_KERNEL_CEILINGS } from "./v05-s2-policy.ts";
 
 export const S2NoteEditOpSchema = z.discriminatedUnion("op", [
   z
@@ -69,15 +70,96 @@ export const S2FileExpectedPreStateSchema = z
   });
 export type S2FileExpectedPreState = z.infer<typeof S2FileExpectedPreStateSchema>;
 
+export const S2FileTextEditSchema = z
+  .object({
+    oldText: z.string().min(1).max(256 * 1024),
+    newText: z.string().max(256 * 1024),
+  })
+  .strict();
+export type S2FileTextEdit = z.infer<typeof S2FileTextEditSchema>;
+
+export const S2FileLineEditSchema = z
+  .object({
+    startLine: z.number().int().min(1).max(1_000_000),
+    endLine: z.number().int().min(1).max(1_000_000),
+    newText: z.string().max(256 * 1024),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.endLine < v.startLine) {
+      ctx.addIssue({ code: "custom", path: ["endLine"], message: "endLine must be >= startLine" });
+    }
+  });
+export type S2FileLineEdit = z.infer<typeof S2FileLineEditSchema>;
+
 export const S2BatchFilePatchSchema = z
   .object({
     path: z.string().trim().min(1).max(2048),
-    newContent: z.string().max(4 * 1024 * 1024),
+    newContent: z.string().max(4 * 1024 * 1024).optional(),
+    edits: z.array(S2FileTextEditSchema).min(1).max(32).optional(),
+    lineEdits: z.array(S2FileLineEditSchema).min(1).max(32).optional(),
     expectedPreState: S2FileExpectedPreStateSchema,
     createParents: z.boolean().default(true),
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    const modeCount = [
+      v.newContent !== undefined,
+      v.edits !== undefined,
+      v.lineEdits !== undefined,
+    ].filter(Boolean).length;
+    if (modeCount !== 1) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Exactly one of 'newContent', 'edits', or 'lineEdits' must be provided",
+      });
+    }
+    if (!v.expectedPreState.existed && v.newContent === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["newContent"],
+        message: "Partial 'edits' or 'lineEdits' require an existing file (expectedPreState.existed=true)",
+      });
+    }
+  });
 export type S2BatchFilePatch = z.infer<typeof S2BatchFilePatchSchema>;
+
+export const S2DocSearchArgsSchema = z
+  .object({
+    query: z.string().trim().min(1).max(500),
+    sources: z.array(z.enum(["files", "notes", "memory"])).min(1).max(3).default(["files", "notes", "memory"]),
+    limit: z.number().int().min(1).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxDocSearchLimit).default(15),
+    mode: z.enum(["literal", "regex"]).default("literal"),
+    ignoreCase: z.boolean().default(true),
+    subdir: z.string().trim().min(1).max(1024).optional(),
+    glob: z.string().trim().min(1).max(256).optional(),
+    contextLines: z.number().int().min(0).max(5).default(0),
+    excludeDirs: z.array(z.string().trim().min(1).max(128)).max(32).optional(),
+  })
+  .strict();
+export type S2DocSearchArgs = z.infer<typeof S2DocSearchArgsSchema>;
+
+const S2_CONTRACT_UTF8_ENCODER = new TextEncoder();
+
+export const S2SandboxComputeArgsSchema = z
+  .object({
+    language: z
+      .enum(["node", "python", "python3"])
+      .default("node")
+      .transform((v): "node" | "python" => (v === "python3" ? "python" : v)),
+    code: z.string().min(1).max(64_000),
+    stdin: z
+      .string()
+      .refine(
+        (v) => S2_CONTRACT_UTF8_ENCODER.encode(v).byteLength <= S2_HARD_KERNEL_CEILINGS.absoluteMaxSandboxStdinBytes,
+        `stdin exceeds maximum ${S2_HARD_KERNEL_CEILINGS.absoluteMaxSandboxStdinBytes} UTF-8 bytes`,
+      )
+      .optional(),
+    timeoutMs: z.number().int().min(100).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxSandboxTimeoutMs).default(8_000),
+    mountWorkspaceReadOnly: z.boolean().optional(),
+  })
+  .strict();
+export type S2SandboxComputeArgs = z.infer<typeof S2SandboxComputeArgsSchema>;
 
 export const S2BatchNotePatchSchema = z
   .object({
