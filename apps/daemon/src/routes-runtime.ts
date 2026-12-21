@@ -11,6 +11,7 @@ import { buildStaleRunBasisPayload, captureRunBasis, isSpaceCompartmentShredded,
 import { buildTurnRedactor, canCallProviderModel, formatSseFrame, getScannerForAuth, resolveProviderApiKey, scrubSecretPatterns, SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX } from "./runtime-tools.ts";
 import { collectDisclosedCompartmentIds, collectExcludedTensionCompartmentIds, createGuardedTurnSseResponse, createLinkedTurnAbort, prepareSpaceTurnSpeaker } from "./runtime-bot-turn.ts";
 import { buildLocalSpaceContextReply, ensureNonEmptySingleTurnResult } from "./runtime-single-turn-fallback.ts";
+import { buildRuntimeS2RunConfig } from "./s2-space-instructions.ts";
 import { markSharedSpaceResponse } from "./shared-space-policy.ts";
 
 export { SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX };
@@ -206,6 +207,14 @@ export function registerRuntimeRoutes(
     });
     if (!harnessRes.ok) return c.json({ error: harnessRes.error }, harnessRes.status);
     prepared.speaker = { ...prepared.speaker, harness: harnessRes.speakerHarness };
+    const s2RunConfig = buildRuntimeS2RunConfig({
+      registry: deps.s2AssetRegistry,
+      dataDir: deps.dataDir,
+      space,
+      botId: prepared.bot?.id ?? null,
+      redactor: space.spaceKind === "shared" ? deps.getRedactorForSpace(space.id) : deps.redactor,
+      scanner: space.spaceKind === "shared" ? deps.getScannerForSpace(space.id) : deps.scanner,
+    });
     const {
       effectiveAllTools,
       toolSelection,
@@ -218,6 +227,8 @@ export function registerRuntimeRoutes(
       spaceId: space.id,
       isHuman: auth.isHuman,
       prepared,
+      maxLightweightTokens: s2RunConfig.policy.routing.lightweightToolBudgetTokens,
+      promptBundle: s2RunConfig.promptBundle,
     });
 
     // 4. Zero-LLM deterministic context assembly AFTER Reflection Beat (dynamic slot ONLY — static prefix untouched!)
@@ -466,7 +477,7 @@ export function registerRuntimeRoutes(
       modelId: modelId!,
       spaceId: space.id,
       taskId: body.taskId,
-      staticSystemPrefix: STATIC_SILAN_SYSTEM_PREFIX,
+      staticSystemPrefix: s2RunConfig.promptBundle.systemPreamble || STATIC_SILAN_SYSTEM_PREFIX,
       dynamicContext,
       userText: body.prompt,
       ...(parsedAttachments && parsedAttachments.images.length > 0 ? { images: parsedAttachments.images } : {}),
@@ -486,17 +497,19 @@ export function registerRuntimeRoutes(
         turnId, space, bot: prepared.bot, spaceBot: prepared.spaceBot, actorId, conversationId,
         taskId: body.taskId, provider: provider ?? harnessRes.executedHarness, modelId: modelId ?? harnessRes.executedHarness,
         fallbackCandidates: body.fallbackCandidates, sourceCompartmentIds: runBasis.disclosedCompartmentIds,
-        staticSystemPrefix: STATIC_SILAN_SYSTEM_PREFIX, dynamicContext, prompt: body.prompt, history,
+        staticSystemPrefix: turnReq.staticSystemPrefix, dynamicContext, prompt: body.prompt, history,
         ...(parsedAttachments && parsedAttachments.images.length > 0 ? { images: parsedAttachments.images } : {}),
         thinkingEffort: turnReq.thinkingEffort, turnWeight, toolSelection, effectiveAllTools, usingLegacyToolSet,
-        maxTokens: body.maxTokens, apiKey, redactor: turnRedactor.executorRedactor, scanner: scannerToUse,
-        memoryCtx: prepared.memoryCtx, abortController: turnAbort.controller,
+        maxTokens: body.maxTokens, apiKey, redactor: turnRedactor.executorRedactor,
+        scanner: space.spaceKind === "shared" ? deps.getScannerForSpace(space.id) : deps.scanner,
+        s2RunConfig, memoryCtx: prepared.memoryCtx, abortController: turnAbort.controller,
         validateRunBasis: () => {
           const check = validateRunBasis(deps, runBasis);
           return check.ok ? { ok: true } : { ok: false, reason: check.reason };
         },
       });
       const handle = bridged.handle;
+      const runMeta = { ...meta, runId: bridged.runId, promptBundleHash: bridged.promptBundleHash, policyHash: bridged.policyHash };
       const attachS2Meta = () => {
         const sr = bridged.getStepResult();
         const fm = bridged.getFailoverMeta();
@@ -511,12 +524,13 @@ export function registerRuntimeRoutes(
 
       if (body.stream) {
         await bridged.ready;
-        const safeMeta = turnRedactor.redactUnknown(meta);
+        const safeMeta = turnRedactor.redactUnknown(runMeta);
         return createGuardedTurnSseResponse({
           handle,
           safeMeta,
           turnRedactor,
           allowedToolNames,
+          subscribeExecutorEvents: bridged.subscribeExecutorEvents,
           checkBasis: checkSpaceBasis,
           commit: (replyText) => {
             const committed = commitTurnIfBasisValid("model", replyText);
@@ -528,7 +542,8 @@ export function registerRuntimeRoutes(
           onEmptyResult: (sr, emit) =>
             ensureNonEmptySingleTurnResult({
               primaryResult: sr, modelPort: deps.modelPort, baseReq: turnReq, turnRedactor,
-              locale: effectiveLocale, checkBasis: checkSpaceBasis, signal: turnAbort.controller.signal,
+              locale: effectiveLocale, noToolContinuationTemplate: s2RunConfig.promptBundle.templates.noToolContinuation,
+              checkBasis: checkSpaceBasis, signal: turnAbort.controller.signal,
               emitTextDelta: emit.textDelta, emitThinkingDelta: emit.thinkingDelta,
             }),
           buildDonePayload: (safeResult) => ({
@@ -546,7 +561,8 @@ export function registerRuntimeRoutes(
       const filteredResult = { ...rawSafeResult, toolCalls: rawSafeResult.toolCalls.filter((tc) => allowedToolNames.has(tc.name)) };
       const ensured = await ensureNonEmptySingleTurnResult({
         primaryResult: filteredResult, modelPort: deps.modelPort, baseReq: turnReq, turnRedactor,
-        locale: effectiveLocale, checkBasis: checkSpaceBasis, signal: turnAbort.controller.signal,
+        locale: effectiveLocale, noToolContinuationTemplate: s2RunConfig.promptBundle.templates.noToolContinuation,
+        checkBasis: checkSpaceBasis, signal: turnAbort.controller.signal,
       });
       if (!ensured.ok) {
         turnRedactor.clear();
@@ -554,7 +570,7 @@ export function registerRuntimeRoutes(
         return c.json(ensured.payload, ensured.status as 409);
       }
       const safeResult = ensured.result;
-      const safeMeta = turnRedactor.redactUnknown(meta);
+      const safeMeta = turnRedactor.redactUnknown(runMeta);
       const committed = commitTurnIfBasisValid("model", safeResult.text);
       turnRedactor.clear();
       turnAbort.cleanup();

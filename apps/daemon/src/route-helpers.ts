@@ -69,15 +69,26 @@ export function deriveActorId(auth: DaemonAuthContext): string {
   return `${role}:${principal}`;
 }
 
+type PrivilegedSpaceCapShape = {
+  capabilities?: {
+    worktreeIsolation?: { allowNativeCliWorktreeWrite?: boolean; requireOutboundLeakFirewall?: boolean };
+    allowedFallbackProviders?: string[];
+    customInstructions?: string;
+    instructionFiles?: string[];
+    harnessPolicyOverride?: unknown;
+  } | null;
+};
+
 /**
- * Enforces unrestricted human authority for Wave E2 privileged Space capability mutations:
- * 1. Any creation or `false -> true` transition of `allowNativeCliWorktreeWrite`.
+ * Enforces unrestricted human authority for privileged Space capability mutations (`Wave E2` + `Wave S2-W1`):
+ * 1. Any creation or `false -> true` transition of `allowNativeCliWorktreeWrite` or disabling `requireOutboundLeakFirewall`.
  * 2. Any creation or change to `allowedFallbackProviders`.
+ * 3. Any creation or change to `harnessPolicyOverride`, `instructionFiles`, or `customInstructions` (`RT-W1-B6`).
  */
 export function assertSpacePrivilegedCapabilitiesAuth(
   auth: DaemonAuthContext,
-  existing: { capabilities?: { worktreeIsolation?: { allowNativeCliWorktreeWrite?: boolean; requireOutboundLeakFirewall?: boolean }; allowedFallbackProviders?: string[] } } | null,
-  input: { capabilities?: { worktreeIsolation?: { allowNativeCliWorktreeWrite?: boolean; requireOutboundLeakFirewall?: boolean }; allowedFallbackProviders?: string[] } | null },
+  existing: PrivilegedSpaceCapShape | null,
+  input: PrivilegedSpaceCapShape,
 ): { ok: true } | { ok: false; error: string } {
   const prevWorktreeWrite = Boolean(existing?.capabilities?.worktreeIsolation?.allowNativeCliWorktreeWrite);
   const nextWorktreeWrite =
@@ -111,6 +122,17 @@ export function assertSpacePrivilegedCapabilitiesAuth(
       ok: false,
       error: "SovereignGateDenied: updating allowedFallbackProviders requires unrestricted human authority",
     };
+  }
+  for (const field of ["harnessPolicyOverride", "instructionFiles", "customInstructions"] as const) {
+    const prevVal = JSON.stringify(existing?.capabilities?.[field] ?? null);
+    const nextVal =
+      input.capabilities === undefined ? prevVal : JSON.stringify(input.capabilities?.[field] ?? null);
+    if (nextVal !== prevVal && !isUnrestrictedHuman(auth)) {
+      return {
+        ok: false,
+        error: `SovereignGateDenied: modifying capabilities.${field} requires unrestricted human authority`,
+      };
+    }
   }
   return { ok: true };
 }

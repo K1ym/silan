@@ -3,6 +3,7 @@ import type {
   Api,
   AssistantMessage,
   CacheRetention,
+  Context,
   Model,
   Models,
   SimpleStreamOptions,
@@ -15,9 +16,13 @@ import type { OutputRedactor } from "../../../secrets/src/index.ts";
 import type { ResolvedContextWindow } from "./context-window.ts";
 import { resolveContextWindow } from "./context-window.ts";
 import { OpenAiCompatibleGatewayRegistry } from "./model-gateways.ts";
+import {
+  buildTranscriptPiContext,
+  estimateModelTurnInputTokens,
+  prepareCacheSafePromptSlots,
+} from "./model-transcript.ts";
 import { estimateConservativeTurnCostUsd, SpendTracker } from "./spend-tracker.ts";
 import {
-  buildPiContext,
   computeFinalTurnUsageSummary,
   createStreamingChunkRedactor,
   extractAssistantMessageParts,
@@ -27,7 +32,7 @@ import {
   validateTurnRequestBounds,
 } from "./stream-helpers.ts";
 import type { ToolSelectionResult } from "./turn-routing.ts";
-import { buildCacheSafePrompt, classifyTurnWeight, estimateTokens, selectTurnTools } from "./turn-routing.ts";
+import { classifyTurnWeight, selectTurnTools } from "./turn-routing.ts";
 import type {
   ModelPortOptions,
   ModelProbeResult,
@@ -146,11 +151,8 @@ export class ModelPort {
   }
 
   streamTurn(req: ModelTurnRequest): ModelStreamHandle {
-    // 1. Enforce static prompt prefix cache safety (zero minute/second timestamps)
-    const promptSlots = buildCacheSafePrompt({
-      staticPrefix: req.staticSystemPrefix,
-      dynamicContext: req.dynamicContext,
-    });
+    // 1. Enforce cache-safe system prefix (supports both flat staticSystemPrefix and named staticSystemSections)
+    const promptSlots = prepareCacheSafePromptSlots(req);
 
     // 2. Classify turn weight & apply 2-tier lazy tool mounting
     const hasAttachments = (req.images?.length ?? 0) > 0;
@@ -173,7 +175,7 @@ export class ModelPort {
     const model = foundModel;
     const contextWindow = this.resolveContextWindow(bounds.provider, bounds.modelId);
 
-    // 4. Compute effective thinking level & reserve conservative worst-case spend pre-flight
+    // 4. Compute effective thinking level, build transcript context, & reserve conservative spend pre-flight
     let effectiveReasoning: ThinkingLevel | undefined;
     if (req.thinkingEffort && req.thinkingEffort !== "off" && model.reasoning) {
       const clamped = clampThinkingLevel(model, req.thinkingEffort);
@@ -182,18 +184,23 @@ export class ModelPort {
       }
     }
 
-    const historyTokens = (req.history ?? []).reduce((sum, h) => {
-      const tcTok = h.role === "assistant" && h.toolCalls?.length ? estimateTokens(JSON.stringify(h.toolCalls)) : 0;
-      if (typeof h.content === "string") return sum + estimateTokens(h.content) + tcTok;
-      return sum + tcTok + h.content.reduce((s, b) => s + (b.type === "text" ? estimateTokens(b.text) : 1000), 0);
-    }, 0);
-    const estInputTokens =
-      estimateTokens(promptSlots.systemPrompt) +
-      estimateTokens(promptSlots.dynamicTurnContext ?? "") +
-      estimateTokens(req.userText) +
-      toolSelection.estimatedTokens +
-      historyTokens +
-      (req.images?.length ?? 0) * 1000;
+    const piContext = buildTranscriptPiContext({
+      model,
+      promptSlots,
+      userText: req.userText,
+      images: req.images,
+      history: req.history,
+      toolSelection,
+      nowMs: this.nowMs(),
+    });
+    const estInputTokens = estimateModelTurnInputTokens({
+      piContext,
+      promptSlots,
+      userText: req.userText,
+      imagesCount: req.images?.length ?? 0,
+      history: req.history,
+      toolSelection,
+    });
     const conservativeCost = estimateConservativeTurnCostUsd({
       model,
       estimatedInputTokens: estInputTokens,
@@ -214,7 +221,7 @@ export class ModelPort {
         model,
         bounds,
         contextWindow,
-        promptSlots,
+        piContext,
         turnWeight,
         toolSelection,
         estInputTokens,
@@ -234,7 +241,7 @@ export class ModelPort {
       model: Model<Api>;
       bounds: NormalizedTurnBounds;
       contextWindow: ResolvedContextWindow;
-      promptSlots: { systemPrompt: string; dynamicTurnContext?: string };
+      piContext: Context;
       turnWeight: TurnWeight;
       toolSelection: ToolSelectionResult;
       estInputTokens: number;
@@ -247,25 +254,13 @@ export class ModelPort {
       model,
       bounds,
       contextWindow,
-      promptSlots,
+      piContext,
       turnWeight,
       toolSelection,
       estInputTokens,
       effectiveReasoning,
       releaseReservation,
     } = prepared;
-
-    // 5. Build pi-ai Context (dynamic slot appended to user turn, never mutating static systemPrompt)
-    const now = this.nowMs();
-    const piContext = buildPiContext({
-      model,
-      promptSlots,
-      userText: req.userText,
-      images: req.images,
-      history: req.history,
-      toolSelection,
-      nowMs: now,
-    });
 
     const linkedAbort = linkAbortSignal(req.signal);
     const streamOptions: SimpleStreamOptions = {

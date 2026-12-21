@@ -51,14 +51,20 @@ export function estimateToolSchemaTokens(tools: readonly TurnToolDefinition[]): 
   return total;
 }
 
-const GREETING_OR_ACK_RX =
-  /^(?:hi|hello|hey|yo|sup|ok|okay|k|yes|yeah|yep|no|nope|sure|thanks|thank you|thx|got it|sounds good|continue|go on|good morning|good night|ping|你好|您好|嗨|哈喽|早|早安|晚安|收到|好的|好|行|嗯|明白|知道了|谢谢|感谢|继续|没问题|确认|可以)[!！.。?？~～\s]*$/i;
+const GREETING_CLAUSE =
+  "(?:hi|hello|hey|yo|sup|ok|okay|k|yes|yeah|yep|no|nope|sure|thanks|thank you|thx|got it|sounds good|continue|go on|good morning|good night|ping|你好|您好|嗨|哈喽|早|早安|晚安|收到|好的|好|行|嗯|明白|知道了|谢谢|感谢|继续|没问题|确认|可以)";
+
+const GREETING_OR_ACK_RX = new RegExp(
+  `^${GREETING_CLAUSE}(?:[,，!！.。?？~～\\s]+${GREETING_CLAUSE}){0,2}[,，!！.。?？~～\\s]*$`,
+  "i",
+);
 
 const HEAVY_INTENT_RX =
   /(?:```|https?:\/\/|\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+|\.[a-z0-9]{1,5}\b|\b(?:analyze|analyse|refactor|review|compare|calculate|summarize|write|edit|patch|search|read|debug|plan|design|audit|implement|fix|build|test|run|execute|deploy|convert|parse|extract|fetch|translate|schedule|budget|draft|proofread|polish|rewrite|outline)\b|分析|整理|复算|总结|修改|重构|搜索|读取|对比|审计|实现|修复|执行|解析|提取|草拟|核对|生成|翻译|润色|规划|排期|报价|记账|改写|起草|预算|核算|校对)/i;
 
 /**
- * Classifies a user turn into lightweight (greeting / quick ack) vs heavyweight (tool/file/analysis).
+ * Classifies a user turn into lightweight (pure greeting / quick ack) vs heavyweight (full tools).
+ * Short natural-language requests (e.g. "算下本月毛利", "update my notes") route to heavyweight so tools are never silently stripped.
  */
 export function classifyTurnWeight(input: ClassifyTurnWeightInput): TurnWeight {
   if (input.explicitWeight) return input.explicitWeight;
@@ -68,11 +74,6 @@ export function classifyTurnWeight(input: ClassifyTurnWeightInput): TurnWeight {
   if (trimmed.length === 0) return "lightweight";
   if (GREETING_OR_ACK_RX.test(trimmed)) return "lightweight";
   if (HEAVY_INTENT_RX.test(trimmed)) return "heavyweight";
-
-  const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
-  if (trimmed.length <= 40 && wordCount <= 8) {
-    return "lightweight";
-  }
   return "heavyweight";
 }
 
@@ -127,9 +128,52 @@ export function selectTurnTools(
   };
 }
 
+/**
+ * Selects lightweight S2 tools while guaranteeing 1:1 parity with `activate_tools` whenever ANY
+ * authorized tool (heavy OR core) is deferred by tier or budget (`RT2-W1-B3`).
+ */
+export function selectLightweightToolsWithActivation(params: {
+  allTools: readonly TurnToolDefinition[];
+  activateTool?: TurnToolDefinition | null;
+  canActivate: boolean;
+  maxLightweightTokens?: number;
+}): ToolSelectionResult {
+  const maxTokens = params.maxLightweightTokens ?? LIGHTWEIGHT_TOOL_SCHEMA_TOKEN_BUDGET;
+  const baseAll = params.allTools.filter((t) => t.name !== "activate_tools");
+  const initial = selectTurnTools(baseAll, "lightweight", { maxLightweightTokens: maxTokens });
+  if (initial.tools.length >= baseAll.length || !params.canActivate || !params.activateTool) {
+    return initial;
+  }
+  const act = params.activateTool;
+  const selected: TurnToolDefinition[] = [act];
+  let runningTokens = estimateToolSchemaTokens([act]);
+  const coreCandidates = baseAll
+    .filter((t) => t.tier === "core")
+    .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+  const dropped: string[] = [];
+  for (const tool of coreCandidates) {
+    const cost = estimateToolSchemaTokens([tool]);
+    if (runningTokens + cost < maxTokens) {
+      selected.push(tool);
+      runningTokens += cost;
+    } else {
+      dropped.push(tool.name);
+    }
+  }
+  for (const t of baseAll) {
+    if (t.tier !== "core") dropped.push(t.name);
+  }
+  return {
+    weight: "lightweight",
+    tools: selected,
+    estimatedTokens: runningTokens,
+    droppedToolNames: dropped,
+  };
+}
+
 const VOLATILE_TIMESTAMP_PATTERNS: ReadonlyArray<{ label: string; rx: RegExp }> = [
   { label: "ISO datetime with minute/second", rx: /\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?/ },
-  { label: "Clock time HH:MM", rx: /\b(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:\s?(?:AM|PM|UTC|GMT|Z))?\b/i },
+  { label: "Clock time HH:MM", rx: /(?<![.\d])\b(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:\s?(?:AM|PM|UTC|GMT|Z))?\b/i },
   { label: "Dynamic current-time label", rx: /(?:current[_\s-]?time|timestamp|now_ms|当前时间)\s*[:=]\s*\S+/i },
   { label: "Unix epoch millisecond timestamp", rx: /\b1[6-9]\d{11}\b/ },
   { label: "Unix epoch second timestamp", rx: /\b1[6-9]\d{8}\b/ },
@@ -145,6 +189,26 @@ export function assertStaticPrefixCacheSafe(staticPrefix: string): void {
       throw new Error(
         `StaticPrefixCacheViolation: static system prefix must not contain volatile timestamps (${rule.label})`,
       );
+    }
+  }
+}
+
+const SYSTEM_STATIC_SECTION_KEYS: ReadonlySet<string> = new Set([
+  "preamble",
+  "tools",
+  "rules",
+  "model",
+]);
+
+/**
+ * Validates system-owned static prompt sections (`preamble`, `tools`, `rules`, `model`) for volatile timestamps.
+ * User/Space post-prefix sections (`workspace`, `space_instructions`) are intentionally exempt so natural
+ * human text (e.g. opening hours "09:00-21:00") never crashes a turn.
+ */
+export function assertStaticSectionsCacheSafe(sections: Readonly<Record<string, string>>): void {
+  for (const [key, value] of Object.entries(sections)) {
+    if (SYSTEM_STATIC_SECTION_KEYS.has(key) && value) {
+      assertStaticPrefixCacheSafe(value);
     }
   }
 }

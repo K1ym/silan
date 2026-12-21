@@ -36,6 +36,7 @@ import type {
 } from "../../../packages/secrets/src/index.ts";
 import type { CognitionPurgeCounters } from "./route-helpers.ts";
 import type { BrowserSessionManager } from "./session-auth.ts";
+import type { S2AssetRegistry } from "./s2-asset-loader.ts";
 import type { DaemonStore } from "./store.ts";
 
 export type StartupPhase =
@@ -129,6 +130,10 @@ export interface DaemonConfig {
   allowedOrigins?: readonly string[];
   /** Optional built SPA static directory served on single origin after `/health`, `/oauth/*`, and `/api/*`. */
   webDistDir?: string;
+  /** Enable debounced directory-level fs.watch hot-reload for `<dataDir>/prompts/` & `harness-policy.json` (default `true`). */
+  watchS2Assets?: boolean;
+  /** Optional override directory for bundled default `config/s2/` prompt/policy assets (tests). */
+  s2DefaultAssetsDir?: string;
   onStartupPhase?: (phase: StartupPhase) => void;
 }
 
@@ -241,6 +246,7 @@ export interface DaemonHandle {
   readonly nodeHub: PrimaryNodeHub;
   readonly sharedSpaces: SharedSpaceStore;
   readonly sharedSpaceHub: SharedSpaceHub;
+  readonly s2AssetRegistry: S2AssetRegistry;
   /** Returns a SpendPersistenceStore adapter wiring ModelPort directly to daemon.sqlite across restarts. */
   createModelSpendStore(): SpendPersistenceStore;
   close(): Promise<void>;
@@ -342,6 +348,7 @@ export interface DaemonRouterDeps {
   allowedOrigins?: readonly string[];
   webDistDir?: string;
   startupReport: DaemonStartupReport;
+  s2AssetRegistry?: S2AssetRegistry;
   syncRedactor: () => void;
   nowMs: () => number;
 }

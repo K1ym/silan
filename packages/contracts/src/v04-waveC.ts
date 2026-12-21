@@ -305,14 +305,40 @@ export const ExecutorEventSchema = z.discriminatedUnion("type", [
     .strict(),
   z.object({ type: z.literal("delta"), text: z.string() }).strict(),
   z.object({ type: z.literal("thinking"), text: z.string() }).strict(),
-  z.object({ type: z.literal("tool_start"), toolName: z.string().min(1).max(128), callId: IdSchema }).strict(),
+  z
+    .object({
+      type: z.literal("tool_start"),
+      toolName: z.string().min(1).max(128),
+      callId: IdSchema,
+      stepIndex: z.number().int().nonnegative().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("tool_update"),
+      toolName: z.string().min(1).max(128),
+      callId: IdSchema,
+      stream: z.enum(["stdout", "stderr", "progress"]),
+      delta: z.string().max(16_384),
+    })
+    .strict(),
   z
     .object({
       type: z.literal("tool_end"),
       toolName: z.string().min(1).max(128),
       callId: IdSchema,
-      status: z.enum(["ok", "error", "blocked"]),
+      status: z.enum(["ok", "error", "blocked", "suspended"]),
       outputSha256: Sha256HexSchema,
+      durationMs: z.number().int().nonnegative().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("s2_status"),
+      kind: z.enum(["retry", "compaction", "steering", "followup"]),
+      detail: z.string().max(1000),
+      attempt: z.number().int().positive().optional(),
+      maxAttempts: z.number().int().positive().optional(),
     })
     .strict(),
   z.object({ type: z.literal("permission_staged"), effectId: IdSchema, summary: z.string().max(1000) }).strict(),

@@ -14,6 +14,7 @@ import type {
 import { calculateCost } from "@earendil-works/pi-ai";
 import { IdSchema, SpaceIdSchema } from "../../../contracts/src/index.ts";
 import { createPatternStreamingScrubber, type OutputRedactor } from "../../../secrets/src/index.ts";
+import { buildTranscriptPiContext } from "./model-transcript.ts";
 import type { ModelTurnMessage, ModelTurnRequest, ModelTurnUsageSummary } from "./types.ts";
 import type { ToolSelectionResult } from "./turn-routing.ts";
 
@@ -90,94 +91,18 @@ export function validateTurnRequestBounds(
 
 export function buildPiContext(params: {
   model: Model<Api>;
-  promptSlots: { systemPrompt: string; dynamicTurnContext?: string };
+  promptSlots: {
+    systemPrompt: string;
+    staticSystemSections?: Readonly<Record<string, string>>;
+    dynamicTurnContext?: string;
+  };
   userText: string;
   images?: readonly ImageContent[];
   history?: readonly ModelTurnMessage[];
   toolSelection: ToolSelectionResult;
   nowMs: number;
 }): Context {
-  const { model, promptSlots, userText, images, history, toolSelection, nowMs } = params;
-  const messages: Message[] = [];
-  for (const h of history ?? []) {
-    if (h.role === "user") {
-      messages.push({ role: "user", content: h.content, timestamp: h.timestampMs ?? nowMs });
-    } else if (h.role === "toolResult") {
-      const blocks: Array<TextContent | ImageContent> =
-        typeof h.content === "string" ? [{ type: "text", text: h.content }] : [...h.content];
-      messages.push({
-        role: "toolResult",
-        toolCallId: h.toolCallId,
-        toolName: h.toolName,
-        content: blocks,
-        isError: h.isError === true,
-        timestamp: h.timestampMs ?? nowMs,
-      });
-    } else {
-      const text =
-        typeof h.content === "string"
-          ? h.content
-          : h.content
-              .filter((b): b is TextContent => b.type === "text")
-              .map((b) => b.text)
-              .join("");
-      const contentBlocks: Array<TextContent | ToolCall> = [];
-      if (text.length > 0 || !h.toolCalls || h.toolCalls.length === 0) {
-        contentBlocks.push({ type: "text", text });
-      }
-      if (h.toolCalls && h.toolCalls.length > 0) {
-        for (const tc of h.toolCalls) contentBlocks.push(tc);
-      }
-      messages.push({
-        role: "assistant",
-        content: contentBlocks,
-        api: model.api,
-        provider: model.provider,
-        model: model.id,
-        usage: {
-          input: 0,
-          output: 0,
-          cacheRead: 0,
-          cacheWrite: 0,
-          totalTokens: 0,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-        },
-        stopReason: h.toolCalls && h.toolCalls.length > 0 ? "toolUse" : "stop",
-        timestamp: h.timestampMs ?? nowMs,
-      });
-    }
-  }
-
-  const userTextPayload = promptSlots.dynamicTurnContext
-    ? `${promptSlots.dynamicTurnContext}\n\n${userText}`
-    : userText;
-
-  const isToolContinuationOnly =
-    messages.length > 0 &&
-    messages[messages.length - 1].role === "toolResult" &&
-    userTextPayload.length === 0 &&
-    (!images || images.length === 0);
-
-  if (!isToolContinuationOnly) {
-    const userContent: string | Array<TextContent | ImageContent> =
-      images && images.length > 0 ? [{ type: "text", text: userTextPayload }, ...images] : userTextPayload;
-    messages.push({ role: "user", content: userContent, timestamp: nowMs });
-  }
-
-  const piTools: Tool[] | undefined =
-    toolSelection.tools.length > 0
-      ? toolSelection.tools.map((t) => ({
-          name: t.name,
-          description: t.description,
-          parameters: t.parameters,
-        }))
-      : undefined;
-
-  return {
-    systemPrompt: promptSlots.systemPrompt,
-    messages,
-    tools: piTools,
-  };
+  return buildTranscriptPiContext(params);
 }
 
 function toSafeNonNegInt(n: number | undefined): number {

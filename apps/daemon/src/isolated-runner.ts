@@ -447,12 +447,15 @@ export async function executeIsolatedRun(
     };
 
     const executeModelCall = async (userPrompt: string, signal: AbortSignal): Promise<string> => {
+      const cleanroomPrefix =
+        deps.s2AssetRegistry?.getSnapshot().prompts.templates.cleanroomReview ??
+        ISOLATED_CLEAN_ROOM_SYSTEM_PREFIX;
       const handle = deps.modelPort.streamTurn({
         provider,
         modelId,
         spaceId: null,
         taskId: `${ISOLATED_RUN_TASK_PREFIX}${run.id}`,
-        staticSystemPrefix: ISOLATED_CLEAN_ROOM_SYSTEM_PREFIX,
+        staticSystemPrefix: cleanroomPrefix,
         dynamicContext: undefined,
         userText: userPrompt,
         history: [],

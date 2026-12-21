@@ -42,6 +42,7 @@ export const S2_TOOL_NAMES = [
   "doc_read_window",
   "doc_search",
   "recall_evidence",
+  "activate_tools",
   "sandbox_compute",
   "note_patch_blocks",
   "files_patch_batch",
@@ -256,6 +257,8 @@ export const S2ExecutionTraceSchema = z
     toolCalls: z.array(S2ToolCallTraceSchema).default([]),
     pcTaint: z.enum(["L_public", "L_secret"]).default("L_public"),
     remainingFuel: z.number().int().nonnegative(),
+    promptBundleHash: Sha256HexSchema.optional(),
+    policyHash: Sha256HexSchema.optional(),
   })
   .strict();
 export type S2ExecutionTrace = z.infer<typeof S2ExecutionTraceSchema>;

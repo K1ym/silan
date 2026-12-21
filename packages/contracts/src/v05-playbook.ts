@@ -2,6 +2,7 @@ import { z } from "zod";
 import { CompartmentIdSchema, IdSchema, NonNegativeEpochMsSchema, Sha256HexSchema, SpaceIdSchema } from "./common.ts";
 import { IsolationMaskConfigSchema } from "./v04-waveB-isolated.ts";
 import { PlanEffectClassSchema, PlanStepActionKindSchema, PlanStepExecutorBindingSchema } from "./v04-waveD1.ts";
+import { S2SoftHarnessPolicyOverrideSchema } from "./v05-s2-policy.ts";
 
 export const PLAYBOOK_INPUT_SLOT_TYPES = [
   "source_bundle",
@@ -58,6 +59,7 @@ export const PlaybookStepV2Schema = z
     requiredInputs: z.array(z.string().trim().min(1).max(64)).max(16).default([]),
     dependsOn: z.array(IdSchema).max(16).default([]),
     replanHint: z.string().trim().min(1).max(400).optional(),
+    harnessPolicyOverride: S2SoftHarnessPolicyOverrideSchema.optional(),
   })
   .strict();
 export type PlaybookStepV2 = z.infer<typeof PlaybookStepV2Schema>;

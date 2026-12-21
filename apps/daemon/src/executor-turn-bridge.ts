@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import {
   filterS2ToolsForCapabilities,
+  getS2ToolDescriptor,
   S2_TOOL_DESCRIPTORS,
 } from "../../../packages/cognition/src/index.ts";
 import {
@@ -12,6 +13,7 @@ import {
   type Bot,
   type BotCapPreset,
   type FailoverCandidate,
+  type S2PromptBundle,
   type Space,
   type SpaceBot,
   type ThinkingEffort,
@@ -20,11 +22,13 @@ import {
 import type { Right } from "../../../packages/kernel/src/index.ts";
 import type { MemoryAccessContext } from "../../../packages/memory/src/index.ts";
 import {
+  type ExecutorEvent,
   type ExecutorStepRequest,
   type ExecutorStepResult,
 } from "../../../packages/ports/src/executor/index.ts";
 import {
   resolveContextWindow,
+  selectLightweightToolsWithActivation,
   selectTurnTools,
   type ModelStreamEvent,
   type ModelStreamHandle,
@@ -35,6 +39,7 @@ import {
 } from "../../../packages/ports/src/model/index.ts";
 import type { OutputRedactor, PreSendSecretScanner } from "../../../packages/secrets/src/index.ts";
 import { executeStepWithSafeFailover, EXTERNAL_CLI_HARNESSES } from "./executor-failover-runner.ts";
+import { buildRuntimeS2RunConfig, type RuntimeS2RunConfig } from "./s2-space-instructions.ts";
 import { createS2ToolBackend, mintSpaceS2Cap } from "./s2-tool-backend.ts";
 import { SILAN_TURN_TOOLS } from "./runtime-tools.ts";
 import { filterToolsForBot, filterToolsForPreparedSpeaker, type PreparedSpaceTurnSpeaker } from "./runtime-bot-turn.ts";
@@ -110,11 +115,12 @@ export function resolveStandaloneTurnHarness(params: {
 }
 
 function s2DescriptorsToTurnTools(
-  descs: typeof S2_TOOL_DESCRIPTORS,
+  descs: readonly (typeof S2_TOOL_DESCRIPTORS)[number][],
+  promptBundle?: S2PromptBundle,
 ): TurnToolDefinition[] {
   return descs.map((d) => ({
     name: d.name,
-    description: d.description,
+    description: promptBundle?.toolPrompts[d.name]?.description?.trim() || d.description,
     parameters: d.parameters,
     tier: d.tier,
     priority: d.priority,
@@ -129,6 +135,8 @@ export function selectStandaloneTurnTools(params: {
   isHuman?: boolean;
   prepared?: PreparedSpaceTurnSpeaker;
   bot?: Bot | null;
+  maxLightweightTokens?: number;
+  promptBundle?: S2PromptBundle;
 }): {
   effectiveAllTools: TurnToolDefinition[];
   toolSelection: ToolSelectionResult;
@@ -147,7 +155,9 @@ export function selectStandaloneTurnTools(params: {
       : activeBot
         ? filterToolsForBot(SILAN_TURN_TOOLS, activeBot)
         : [...SILAN_TURN_TOOLS];
-    const toolSelection = selectTurnTools(effectiveAllTools, params.turnWeight);
+    const toolSelection = selectTurnTools(effectiveAllTools, params.turnWeight, {
+      maxLightweightTokens: params.maxLightweightTokens,
+    });
     const allowedToolNames = new Set(toolSelection.tools.map((t) => t.name));
     const droppedToolNames = SILAN_TURN_TOOLS.filter((t) => !allowedToolNames.has(t.name)).map((t) => t.name);
     return {
@@ -180,10 +190,29 @@ export function selectStandaloneTurnTools(params: {
     allowedRights: capPreset.allowedRights as Right[],
     allowedToolNames: whitelist.length > 0 ? whitelist : undefined,
   });
-  const effectiveAllTools = s2DescriptorsToTurnTools(s2Filtered);
-  const toolSelection = selectTurnTools(effectiveAllTools, params.turnWeight);
-  const allowedToolNames = new Set(toolSelection.tools.map((t) => t.name));
-  const droppedToolNames = S2_TOOL_DESCRIPTORS.filter((t) => !allowedToolNames.has(t.name)).map((t) => t.name);
+  const effectiveAllTools = s2DescriptorsToTurnTools(s2Filtered, params.promptBundle);
+  // RT-W1-B5 / QA-W1-B3 / RT2-W1-B3: Whenever ANY authorized tool (heavy OR core) is deferred by tier/budget,
+  // unconditionally reserve `activate_tools` first and fill remaining budget with core tools for 1:1 parity.
+  const actDesc = getS2ToolDescriptor("activate_tools");
+  const toolSelection =
+    params.turnWeight === "lightweight"
+      ? selectLightweightToolsWithActivation({
+          allTools: effectiveAllTools,
+          activateTool: actDesc ? s2DescriptorsToTurnTools([actDesc], params.promptBundle)[0] : null,
+          canActivate: capPreset.allowedRights.includes("ReadPlain"),
+          maxLightweightTokens: params.maxLightweightTokens,
+        })
+      : selectTurnTools(effectiveAllTools, params.turnWeight, {
+          maxLightweightTokens: params.maxLightweightTokens,
+        });
+  const allowedToolNames = new Set(effectiveAllTools.map((t) => t.name));
+  if (toolSelection.tools.some((t) => t.name === "activate_tools")) {
+    allowedToolNames.add("activate_tools");
+  }
+  const mountedSet = new Set(toolSelection.tools.map((t) => t.name));
+  const droppedToolNames = S2_TOOL_DESCRIPTORS.filter(
+    (t) => t.name !== "activate_tools" && !mountedSet.has(t.name),
+  ).map((t) => t.name);
   return {
     effectiveAllTools,
     toolSelection,
@@ -194,8 +223,12 @@ export function selectStandaloneTurnTools(params: {
 }
 
 export interface BridgedTurnExecution {
+  readonly runId: string;
+  readonly promptBundleHash: string;
+  readonly policyHash: string;
   readonly handle: ModelStreamHandle;
   readonly ready: Promise<void>;
+  subscribeExecutorEvents(listener: (ev: ExecutorEvent) => void): () => void;
   getStepResult(): ExecutorStepResult | null;
   getFailoverMeta(): { executedHarness: string; handoffIds: string[] };
 }
@@ -235,6 +268,8 @@ export function startStandaloneExecutorTurn(params: {
   apiKey?: string;
   redactor?: OutputRedactor;
   scanner?: PreSendSecretScanner;
+  /** Pre-locked Run-Scoped S2 config captured once at turn entry (prevents dual `getSnapshot()` races). */
+  s2RunConfig?: RuntimeS2RunConfig;
   memoryCtx?: MemoryAccessContext;
   validateRunBasis: () => { ok: true } | { ok: false; reason: string };
   abortController: AbortController;
@@ -242,6 +277,17 @@ export function startStandaloneExecutorTurn(params: {
   const { deps, executedHarness, space, bot } = params;
   const runId = `run_${params.turnId}`;
   const compartmentId = space?.compartmentId ?? bot?.compartmentId ?? "system:audit";
+  // Run-Scoped immutable snapshot lock: reuse caller-locked config when provided (single `getSnapshot()` per turn).
+  const s2RunConfig =
+    params.s2RunConfig ??
+    buildRuntimeS2RunConfig({
+      registry: deps.s2AssetRegistry,
+      dataDir: deps.dataDir,
+      space,
+      botId: bot?.id ?? null,
+      redactor: params.redactor,
+      scanner: params.scanner,
+    });
   const capPreset: BotCapPreset = bot
     ? attenuateBotCapPreset(bot.capPreset, params.spaceBot?.capCeiling)
     : params.auth.isHuman
@@ -267,6 +313,8 @@ export function startStandaloneExecutorTurn(params: {
       : capPreset;
 
   const queue: Array<ModelStreamEvent | { type: "__end__" }> = [];
+  const bufferedExecutorEvents: ExecutorEvent[] = [];
+  let executorEventListener: ((ev: ExecutorEvent) => void) | null = null;
   let notify: (() => void) | null = null;
   let streamEnded = false;
   let streamFailure: unknown = null;
@@ -347,7 +395,7 @@ export function startStandaloneExecutorTurn(params: {
     botCompartmentId: bot?.compartmentId,
     provider: params.provider,
     modelId: params.modelId,
-    staticSystemPrefix: params.staticSystemPrefix,
+    staticSystemPrefix: s2RunConfig.promptBundle.systemPreamble || params.staticSystemPrefix,
     dynamicContext: params.dynamicContext,
     prompt: params.prompt,
     turnKind: params.turnKind,
@@ -359,6 +407,8 @@ export function startStandaloneExecutorTurn(params: {
     explicitWeight: params.turnWeight,
     turnTools: params.usingLegacyToolSet ? params.effectiveAllTools : params.toolSelection.tools,
     allowedTools: params.toolSelection.tools.map((t) => t.name),
+    authorizedTools: params.usingLegacyToolSet ? [] : params.effectiveAllTools.map((t) => t.name),
+    initialMountedTools: params.usingLegacyToolSet ? [] : params.toolSelection.tools.map((t) => t.name),
     capCeiling: effectiveCap,
     mountedFolders: space?.mountedFolders ?? [],
     maxTokens: params.maxTokens,
@@ -369,7 +419,24 @@ export function startStandaloneExecutorTurn(params: {
     s2Backend,
     s2Kernel: deps.kernel,
     s2Cap,
+    s2Policy: s2RunConfig.policy,
+    s2PromptBundle: s2RunConfig.promptBundle,
+    s2PromptBundleHash: s2RunConfig.promptBundleHash,
+    s2PolicyHash: s2RunConfig.policyHash,
+    s2WorkspaceSummary: s2RunConfig.workspaceSummary,
+    s2SpaceInstructions: s2RunConfig.spaceInstructions,
     validateRunBasis: params.validateRunBasis,
+    onEvent: (ev) => {
+      if (
+        ev.type === "tool_start" ||
+        ev.type === "tool_update" ||
+        ev.type === "tool_end" ||
+        ev.type === "s2_status"
+      ) {
+        if (executorEventListener) executorEventListener(ev);
+        else if (bufferedExecutorEvents.length < 256) bufferedExecutorEvents.push(ev);
+      }
+    },
     onModelStreamEvent: (ev) => {
       if (ev.type === "done" || ev.type === "error") return;
       pushEvent(ev);
@@ -463,6 +530,9 @@ export function startStandaloneExecutorTurn(params: {
   };
 
   return {
+    runId,
+    promptBundleHash: s2RunConfig.promptBundleHash,
+    policyHash: s2RunConfig.policyHash,
     handle: {
       turnWeight: params.turnWeight,
       toolSelection: params.toolSelection,
@@ -471,6 +541,16 @@ export function startStandaloneExecutorTurn(params: {
       result: () => resultPromise,
     },
     ready,
+    subscribeExecutorEvents(listener: (ev: ExecutorEvent) => void): () => void {
+      executorEventListener = listener;
+      while (bufferedExecutorEvents.length > 0) {
+        const queued = bufferedExecutorEvents.shift()!;
+        listener(queued);
+      }
+      return () => {
+        if (executorEventListener === listener) executorEventListener = null;
+      };
+    },
     getStepResult: () => stepResult,
     getFailoverMeta: () => ({ executedHarness: finalExecutedHarness, handoffIds: [...finalHandoffIds] }),
   };

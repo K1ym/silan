@@ -10,7 +10,7 @@ export const S2_FOLD_SOFT_INLINE_TOKENS = 6_000;
 export const S2_FOLD_TARGET_TOKENS = 2_400;
 
 export interface S2FoldableHistoryEntry {
-  role: "user" | "assistant" | "toolResult";
+  role: "system" | "user" | "assistant" | "toolResult";
   content: string;
   toolCallId?: string;
   toolName?: string;

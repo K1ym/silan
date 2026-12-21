@@ -28,6 +28,7 @@ import {
 import { deriveActorId, isUnrestrictedHuman, parseJsonBody } from "./route-helpers.ts";
 import type { DaemonRouterDeps, DaemonVariables } from "./routes.ts";
 import { isBotCompartmentShredded, isCompartmentShreddedAnywhere } from "./runtime-basis.ts";
+import { buildRuntimeS2RunConfig } from "./s2-space-instructions.ts";
 import {
   collectDisclosedCompartmentIds,
   collectLiveMemoryExclusions,
@@ -111,6 +112,14 @@ export function registerBotDirectTurnRoutes(
     const conversationId = body.conversationId ?? `bconv_${crypto.randomUUID()}`;
     const turnId = `bturn_${crypto.randomUUID()}`;
     const turnWeight = classifyTurnWeight({ text: body.prompt, explicitWeight: body.explicitWeight });
+    const s2RunConfig = buildRuntimeS2RunConfig({
+      registry: deps.s2AssetRegistry,
+      dataDir: deps.dataDir,
+      space: null,
+      botId: bot.id,
+      redactor: deps.redactor,
+      scanner: deps.scanner,
+    });
     const {
       effectiveAllTools,
       toolSelection,
@@ -122,6 +131,8 @@ export function registerBotDirectTurnRoutes(
       spaceId: null,
       isHuman: auth.isHuman,
       bot,
+      maxLightweightTokens: s2RunConfig.policy.routing.lightweightToolBudgetTokens,
+      promptBundle: s2RunConfig.promptBundle,
     });
     const effectiveTools = toolSelection.tools;
 
@@ -333,7 +344,7 @@ export function registerBotDirectTurnRoutes(
       provider: provider!,
       modelId: modelId!,
       spaceId: null,
-      staticSystemPrefix: STATIC_SILAN_SYSTEM_PREFIX,
+      staticSystemPrefix: s2RunConfig.promptBundle.systemPreamble || STATIC_SILAN_SYSTEM_PREFIX,
       dynamicContext,
       userText: body.prompt,
       history,
@@ -361,7 +372,7 @@ export function registerBotDirectTurnRoutes(
         modelId: modelId ?? harnessRes.executedHarness,
         fallbackCandidates: body.fallbackCandidates,
         sourceCompartmentIds: assembledCmps,
-        staticSystemPrefix: STATIC_SILAN_SYSTEM_PREFIX,
+        staticSystemPrefix: botTurnReq.staticSystemPrefix,
         dynamicContext,
         prompt: body.prompt,
         history,
@@ -374,6 +385,7 @@ export function registerBotDirectTurnRoutes(
         apiKey,
         redactor: turnRedactor.executorRedactor,
         scanner: deps.scanner,
+        s2RunConfig,
         memoryCtx,
         validateRunBasis: () => {
           const b = checkBotTurnBasis();
@@ -382,6 +394,7 @@ export function registerBotDirectTurnRoutes(
         abortController: turnAbort.controller,
       });
       const handle = bridged.handle;
+      const runMeta = { ...meta, runId: bridged.runId, promptBundleHash: bridged.promptBundleHash, policyHash: bridged.policyHash };
       const attachS2Meta = () => {
         const sr = bridged.getStepResult();
         const fm = bridged.getFailoverMeta();
@@ -406,6 +419,7 @@ export function registerBotDirectTurnRoutes(
           baseReq: botTurnReq,
           turnRedactor,
           locale: effectiveLocale,
+          noToolContinuationTemplate: s2RunConfig.promptBundle.templates.noToolContinuation,
           checkBasis: checkBotTurnBasis,
           signal: turnAbort.controller.signal,
         });
@@ -422,7 +436,7 @@ export function registerBotDirectTurnRoutes(
           return c.json(committed.payload, committed.status);
         }
         const payload = turnRedactor.redactUnknown({
-          ...meta,
+          ...runMeta,
           ...attachS2Meta(),
           mode: "model" as const,
           modelResult: safeResult,
@@ -432,12 +446,13 @@ export function registerBotDirectTurnRoutes(
         return c.json(payload);
       }
       await bridged.ready;
-      const safeMeta = turnRedactor.redactUnknown({ ...meta, mode: "model" });
+      const safeMeta = turnRedactor.redactUnknown({ ...runMeta, mode: "model" });
       return createGuardedTurnSseResponse({
         handle,
         safeMeta,
         turnRedactor,
         allowedToolNames,
+        subscribeExecutorEvents: bridged.subscribeExecutorEvents,
         checkBasis: checkBotTurnBasis,
         commit: (replyText) => commitBotTurnIfBasisValid("model", replyText),
         onInvalidate: () => turnAbort.controller.abort(),
@@ -450,6 +465,7 @@ export function registerBotDirectTurnRoutes(
             baseReq: botTurnReq,
             turnRedactor,
             locale: effectiveLocale,
+            noToolContinuationTemplate: s2RunConfig.promptBundle.templates.noToolContinuation,
             checkBasis: checkBotTurnBasis,
             signal: turnAbort.controller.signal,
             emitTextDelta: emit.textDelta,

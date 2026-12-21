@@ -51,6 +51,7 @@ test("BOUNDARY-5: Active UI, CLI, plans & v0.4 prototypes contain ZERO banned le
     ...walkMatchingFiles(path.join(ROOT, "apps", "cli", "src"), new Set([".ts"])),
     ...walkMatchingFiles(path.join(ROOT, "docs", "plans"), new Set([".md"])),
     ...walkMatchingFiles(path.join(ROOT, "docs", "design", "prototypes"), new Set([".html"])),
+    ...walkMatchingFiles(path.join(ROOT, "config", "s2"), new Set([".md", ".json"])),
   ].filter((absPath) => {
     const rel = path.relative(ROOT, absPath).split(path.sep).join("/");
     return !ARCHIVED_PROTOTYPE_EXCLUSIONS.has(rel);

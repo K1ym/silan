@@ -1,95 +1,37 @@
 import crypto from "node:crypto";
-import { capAllows, type ActionDescriptor, type CapToken, type Microkernel, type Right } from "../../kernel/src/index.ts";
+import { capAllows, type ActionDescriptor, type Right } from "../../kernel/src/index.ts";
 import {
   branch, createExecContext, emitObservedEvent, handleTighten, invoke, loopBounded, parReduce, pure,
   type ExecContext, type Program,
 } from "../../vm/src/index.ts";
 import {
   S2ExecutionTraceSchema,
-  type S2ExecutionTrace, type S2FilesPatchBatchInput, type S2NoteEditOp, type S2ToolCallTrace, type S2ToolName,
+  type S2FilesPatchBatchInput, type S2NoteEditOp, type S2ToolCallTrace, type S2ToolName,
 } from "../../contracts/src/index.ts";
 import {
   filterS2ToolsForCapabilities, getS2ToolDescriptor, validateS2ToolArgs,
-  type S2DocCatalogArgs, type S2DocReadWindowArgs, type S2DocSearchArgs, type S2NotePatchBlocksArgs,
-  type S2RecallEvidenceArgs, type S2RequestConfirmationArgs, type S2SandboxComputeArgs,
-  type S2ToolBackend, type S2ToolDescriptor, type S2VerifyRecipeArgs,
+  type S2ActivateToolsArgs, type S2DocCatalogArgs, type S2DocReadWindowArgs, type S2DocSearchArgs,
+  type S2NotePatchBlocksArgs, type S2RecallEvidenceArgs, type S2RequestConfirmationArgs,
+  type S2SandboxComputeArgs, type S2ToolDescriptor, type S2VerifyRecipeArgs,
 } from "./s2-aci.ts";
-import { S2ChunkFolder, type S2FoldableHistoryEntry } from "./s2-folding.ts";
+import { S2ChunkFolder } from "./s2-folding.ts";
+import {
+  applyActivateToolsRequest, assertActiveRun, buildTightenedS2Cap, computeS2VmFuel,
+  formatToolPayload, isFatalControlError, makeToolFailure, recordTruncatedToolStep, sha256Text,
+  S2ExecutionAbortError, S2_DEFAULT_MAX_TOOL_STEPS, S2_HARD_MAX_TOOL_STEPS,
+  type RunS2KernelParams, type RunS2KernelResult, type S2HistoryMessage, type S2LifecycleEvent,
+  type S2ModelStepInput, type S2ModelStepResult, type S2ToolCallInput, type SingleToolExecOutcome,
+} from "./s2-kernel-helpers.ts";
+import {
+  computePolicyHash, computePromptBundleHash, DEFAULT_S2_PROMPT_BUNDLE, DEFAULT_S2_SOFT_HARNESS_POLICY,
+} from "./s2-policy.ts";
+import { buildS2SystemPromptSections, diffSystemPromptSections } from "./s2-prompt.ts";
 
-export const S2_DEFAULT_MAX_TOOL_STEPS = 12;
-export const S2_HARD_MAX_TOOL_STEPS = 24;
-
-export class S2ExecutionAbortError extends Error {
-  readonly code: "S2Aborted" | "StaleRunBasis";
-  constructor(code: "S2Aborted" | "StaleRunBasis", message: string) {
-    super(message);
-    this.name = "S2ExecutionAbortError";
-    this.code = code;
-  }
-}
-
-export interface S2ToolCallInput {
-  readonly id: string;
-  readonly name: string;
-  readonly arguments: Record<string, unknown>;
-}
-
-export interface S2HistoryMessage extends S2FoldableHistoryEntry {
-  role: "user" | "assistant" | "toolResult";
-  content: string;
-  toolCalls?: readonly S2ToolCallInput[];
-  toolCallId?: string;
-  toolName?: string;
-  isError?: boolean;
-  timestampMs?: number;
-}
-
-export interface S2ModelStepResult {
-  readonly text: string;
-  readonly thinking: string;
-  readonly toolCalls: readonly S2ToolCallInput[];
-  readonly stopReason: string;
-}
-
-export interface S2ModelStepInput {
-  readonly stepIndex: number;
-  readonly history: readonly S2HistoryMessage[];
-  readonly tools: readonly S2ToolDescriptor[];
-  readonly signal: AbortSignal;
-}
-
-export interface RunS2KernelParams {
-  readonly runId?: string;
-  readonly spaceId: string | null;
-  readonly compartmentId: string;
-  readonly kernel: Microkernel;
-  readonly cap: CapToken;
-  readonly allowedRights: readonly Right[];
-  readonly allowFileWrite: boolean;
-  readonly allowedToolNames?: readonly string[];
-  /** When true, non-S2 tool calls (e.g., legacy single-turn tool names) exit cleanly to the caller fallback. */
-  readonly passthroughNonS2ToolCalls?: boolean;
-  readonly initialHistory: readonly S2HistoryMessage[];
-  readonly maxToolSteps?: number;
-  readonly chunkSteps?: number;
-  readonly softInlineTokenCeiling?: number;
-  readonly targetTokens?: number;
-  readonly signal?: AbortSignal;
-  readonly validateRunBasis?: () => { ok: true } | { ok: false; reason: string };
-  readonly callModel: (input: S2ModelStepInput) => Promise<S2ModelStepResult>;
-  readonly backend: S2ToolBackend;
-  readonly nowMs?: () => number;
-}
-
-export interface RunS2KernelResult {
-  readonly text: string;
-  readonly thinking: string;
-  readonly stopReason: string;
-  readonly suspendedFiberId: string | null;
-  readonly batchIds: string[];
-  readonly history: S2HistoryMessage[];
-  readonly trace: S2ExecutionTrace;
-}
+export {
+  S2ExecutionAbortError, S2_DEFAULT_MAX_TOOL_STEPS, S2_HARD_MAX_TOOL_STEPS,
+  type RunS2KernelParams, type RunS2KernelResult, type S2HistoryMessage, type S2LifecycleEvent,
+  type S2ModelStepInput, type S2ModelStepResult, type S2ToolCallInput,
+};
 
 interface LoopState {
   readonly history: S2HistoryMessage[];
@@ -98,113 +40,10 @@ interface LoopState {
   stopReason: string;
   modelCalls: number;
   stepsExecuted: number;
+  consecutiveLengthTruncations: number;
   suspendedFiberId: string | null;
   readonly batchIds: string[];
   readonly toolTraces: S2ToolCallTrace[];
-}
-
-interface SingleToolExecOutcome {
-  readonly callId: string;
-  readonly toolName: string;
-  readonly content: string;
-  readonly isError: boolean;
-  readonly suspendedFiberId: string | null;
-  readonly batchId?: string;
-  readonly trace: S2ToolCallTrace;
-}
-
-function isFatalControlError(err: unknown): boolean {
-  if (err instanceof S2ExecutionAbortError) return true;
-  if (!(err instanceof Error)) return false;
-  if (err.name === "AbortError" || err.name === "BudgetExceededError") return true;
-  return /^(FiberCancelled|FuelExhausted|InvokeCapDenied|ClockRollbackTrap|StaleRunBasis|S2Aborted|SecretLeakBlocked|BudgetExceeded)/.test(
-    err.message,
-  );
-}
-
-function assertActiveRun(params: {
-  signal?: AbortSignal;
-  validateRunBasis?: () => { ok: true } | { ok: false; reason: string };
-  ctx: ExecContext;
-}): void {
-  if (params.ctx.cancelled.value || params.signal?.aborted) {
-    params.ctx.cancelled.value = true;
-    throw new S2ExecutionAbortError("S2Aborted", "S2 execution aborted");
-  }
-  if (params.validateRunBasis) {
-    const basis = params.validateRunBasis();
-    if (!basis.ok) {
-      params.ctx.cancelled.value = true;
-      throw new S2ExecutionAbortError("StaleRunBasis", `StaleRunBasis: ${basis.reason}`);
-    }
-  }
-}
-
-function formatToolPayload(value: unknown): string {
-  if (typeof value === "string") return value;
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
-}
-
-function makeToolFailure(params: {
-  stepIndex: number;
-  callId: string;
-  toolName: string;
-  effectClass: "pure_read" | "reversible" | "irreversible";
-  status: "error" | "blocked";
-  durationMs: number;
-  error: string;
-}): SingleToolExecOutcome {
-  return {
-    callId: params.callId,
-    toolName: params.toolName,
-    content: JSON.stringify({ ok: false, error: params.error }),
-    isError: true,
-    suspendedFiberId: null,
-    trace: {
-      stepIndex: params.stepIndex,
-      callId: params.callId,
-      toolName: params.toolName,
-      effectClass: params.effectClass,
-      status: params.status,
-      durationMs: Math.max(0, params.durationMs),
-      compacted: false,
-    },
-  };
-}
-
-function buildTightenedS2Cap(
-  parentCap: CapToken,
-  allowedRights: readonly Right[],
-  spaceId: string | null,
-): Omit<CapToken, "parentId"> {
-  const permitted = new Set<Right>(allowedRights);
-  // Retain VM baseline ReadPlain (when granted on parentCap) so Ring-1 invoke fuel/clock checks for
-  // s2_model_step & unavailable-tool blocked outcomes never crash 502; actual ReadPlain ACI tools stay
-  // strictly gated by filterS2ToolsForCapabilities(params.allowedRights).
-  permitted.add("ReadPlain");
-  // Bot Home (`spaceId === null`) is strictly read-and-propose.
-  if (spaceId === null) {
-    permitted.delete("Commit");
-  }
-  const filteredActions: ActionDescriptor[] = parentCap.allowedActions.filter((a) =>
-    permitted.has(a.right),
-  );
-  return {
-    id: `${parentCap.id}:s2`,
-    issuer: parentCap.issuer,
-    subject: `${parentCap.subject}:s2`,
-    compartment: parentCap.compartment,
-    allowedActions: filteredActions,
-    issuedEpoch: parentCap.issuedEpoch,
-    execExpiresBootMs: parentCap.execExpiresBootMs,
-    kekExpiresBootMs: parentCap.kekExpiresBootMs,
-    worldScope: parentCap.worldScope,
-    maxDisclosureBits: parentCap.maxDisclosureBits,
-  };
 }
 
 /**
@@ -216,23 +55,67 @@ function buildTightenedS2Cap(
 export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<RunS2KernelResult> {
   const runId = params.runId ?? `s2run_${crypto.randomBytes(8).toString("hex")}`;
   const now = params.nowMs ?? (() => Date.now());
+  const policy = params.policy ?? DEFAULT_S2_SOFT_HARNESS_POLICY;
+  const promptBundle = params.promptBundle ?? DEFAULT_S2_PROMPT_BUNDLE;
+  const promptBundleHash = params.promptBundleHash ?? computePromptBundleHash(promptBundle);
+  const policyHash = params.policyHash ?? computePolicyHash(policy);
+
   const maxToolSteps = Math.max(
     1,
-    Math.min(S2_HARD_MAX_TOOL_STEPS, Math.floor(params.maxToolSteps ?? S2_DEFAULT_MAX_TOOL_STEPS)),
+    Math.min(S2_HARD_MAX_TOOL_STEPS, Math.floor(params.maxToolSteps ?? policy.loop.maxToolSteps)),
   );
-  const activeTools = filterS2ToolsForCapabilities({
+  const maxConsecutiveTruncations = policy.loop.maxConsecutiveLengthTruncations;
+
+  const authorizedTools = filterS2ToolsForCapabilities({
     spaceId: params.spaceId,
     allowFileWrite: params.allowFileWrite,
     allowedRights: params.allowedRights,
-    allowedToolNames: params.allowedToolNames,
+    allowedToolNames: params.authorizedToolNames ?? params.allowedToolNames,
   });
-  const activeToolMap = new Map<string, S2ToolDescriptor>(activeTools.map((t) => [t.name, t]));
+  const authorizedToolMap = new Map<string, S2ToolDescriptor>(authorizedTools.map((t) => [t.name, t]));
+
+  const initialMountFilter = params.initialMountedToolNames ? new Set(params.initialMountedToolNames) : null;
+  const mountedTools: S2ToolDescriptor[] = initialMountFilter
+    ? authorizedTools.filter((t) => initialMountFilter.has(t.name))
+    : [...authorizedTools];
+  const mountedToolMap = new Map<string, S2ToolDescriptor>(mountedTools.map((t) => [t.name, t]));
+
+  const getDeferredTools = (): S2ToolDescriptor[] =>
+    authorizedTools.filter((t) => !mountedToolMap.has(t.name));
+
+  // Auto-mount `activate_tools` whenever authorized tools are deferred (zero extra tokens when all tools are mounted).
+  const activateToolDesc = getS2ToolDescriptor("activate_tools");
+  if (
+    activateToolDesc &&
+    getDeferredTools().length > 0 &&
+    !mountedToolMap.has("activate_tools") &&
+    params.allowedRights.includes("ReadPlain")
+  ) {
+    mountedTools.push(activateToolDesc);
+    mountedToolMap.set(activateToolDesc.name, activateToolDesc);
+  }
+
+  const initialSystemSections = Object.freeze(
+    buildS2SystemPromptSections({
+      promptBundle,
+      mountedTools,
+      deferredTools: getDeferredTools(),
+      extraGuidelines: params.extraGuidelines,
+      modelInfo: params.modelInfo,
+      workspaceSummary: params.workspaceSummary,
+      spaceInstructions: params.spaceInstructions,
+      extraSections: params.extraSections,
+    }),
+  );
+  const initialToolsSnapshot: readonly S2ToolDescriptor[] = Object.freeze([...mountedTools]);
+  let currentSystemSections: Record<string, string> = { ...initialSystemSections };
+
   const folder = new S2ChunkFolder({
     spaceId: params.spaceId ?? undefined,
     beatId: runId,
-    chunkSteps: params.chunkSteps,
-    softInlineTokenCeiling: params.softInlineTokenCeiling,
-    targetTokens: params.targetTokens,
+    chunkSteps: params.chunkSteps ?? policy.folding.chunkSteps,
+    softInlineTokenCeiling: params.softInlineTokenCeiling ?? policy.folding.softInlineTokenCeiling,
+    targetTokens: params.targetTokens ?? policy.folding.targetTokens,
   });
 
   const runAbort = new AbortController();
@@ -240,17 +123,29 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
     ? AbortSignal.any([params.signal, runAbort.signal])
     : runAbort.signal;
 
-  const execCtx = createExecContext(params.kernel, params.cap, Math.max(64, maxToolSteps * 16));
+  const vmFuel = computeS2VmFuel(maxToolSteps, policy.loop.maxFollowUpTurns);
+  const execCtx = createExecContext(params.kernel, params.cap, vmFuel);
   const targetResource = params.spaceId ? `space:${params.spaceId}` : `compartment:${params.compartmentId}`;
+
+  const emitToolEnd = (stepIndex: number, outcome: SingleToolExecOutcome): void => {
+    params.onLifecycleEvent?.({
+      type: "tool_end",
+      stepIndex,
+      callId: outcome.callId,
+      toolName: outcome.toolName,
+      status: outcome.trace.status,
+      durationMs: outcome.trace.durationMs,
+      outputSha256: sha256Text(outcome.content),
+    });
+  };
 
   const executeSingleTool = (
     call: S2ToolCallInput,
     stepIndex: number,
     callSignal: AbortSignal,
   ): Program<SingleToolExecOutcome> => {
-    const activeDesc = activeToolMap.get(call.name);
+    const activeDesc = mountedToolMap.get(call.name);
     const knownDesc = activeDesc ?? getS2ToolDescriptor(call.name);
-    // Unavailable/disallowed tools run under ReadPlain so Ring-1 fuel/clock checks apply without crashing with 502 InvokeCapDenied!
     const right: Right = activeDesc ? activeDesc.requiredRight : "ReadPlain";
     const action: ActionDescriptor = {
       right,
@@ -262,40 +157,40 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
     return invoke<SingleToolExecOutcome>(action, async (ctx) => {
       const started = now();
       assertActiveRun({ signal: callSignal, validateRunBasis: params.validateRunBasis, ctx });
+      params.onLifecycleEvent?.({ type: "tool_start", stepIndex, callId: call.id, toolName: call.name });
 
       if (!activeDesc) {
-        return {
-          value: makeToolFailure({
-            stepIndex,
-            callId: call.id,
-            toolName: call.name,
-            effectClass: knownDesc?.effectClass ?? "pure_read",
-            status: "blocked",
-            durationMs: now() - started,
-            error: `ToolUnavailable: '${call.name}' is not enabled for this Space or capability ceiling`,
-          }),
-          taint: "L_public",
-        };
+        const fail = makeToolFailure({
+          stepIndex,
+          callId: call.id,
+          toolName: call.name,
+          effectClass: knownDesc?.effectClass ?? "pure_read",
+          status: "blocked",
+          durationMs: now() - started,
+          error: authorizedToolMap.has(call.name)
+            ? `ToolDeferred: '${call.name}' is authorized but not yet mounted; call activate_tools({"toolNames":["${call.name}"]}) first`
+            : `ToolUnavailable: '${call.name}' is not enabled for this Space or capability ceiling`,
+        });
+        emitToolEnd(stepIndex, fail);
+        return { value: fail, taint: "L_public" };
       }
       const desc = activeDesc;
 
-      const validated = validateS2ToolArgs(desc.name as S2ToolName, call.arguments);
+      const validated = validateS2ToolArgs(desc.name as S2ToolName, call.arguments, policy.tools);
       if (!validated.ok) {
-        return {
-          value: makeToolFailure({
-            stepIndex,
-            callId: call.id,
-            toolName: desc.name,
-            effectClass: desc.effectClass,
-            status: "error",
-            durationMs: now() - started,
-            error: validated.error,
-          }),
-          taint: "L_public",
-        };
+        const fail = makeToolFailure({
+          stepIndex,
+          callId: call.id,
+          toolName: desc.name,
+          effectClass: desc.effectClass,
+          status: "error",
+          durationMs: now() - started,
+          error: validated.error,
+        });
+        emitToolEnd(stepIndex, fail);
+        return { value: fail, taint: "L_public" };
       }
 
-      // Revalidate basis & live epoch cap right before any mutating or confirmation call!
       if (desc.effectClass !== "pure_read") {
         assertActiveRun({ signal: callSignal, validateRunBasis: params.validateRunBasis, ctx });
         if (!capAllows(ctx.cap, action, ctx.kernel.clock.bootNowMs(), ctx.kernel.getAuthorityEpoch())) {
@@ -303,11 +198,29 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
         }
       }
 
+      let acceptingUpdates = true;
       try {
-        const invCtx = { signal: callSignal, stepIndex, callId: call.id, cap: ctx.cap };
+        const invCtx = {
+          signal: callSignal,
+          stepIndex,
+          callId: call.id,
+          cap: ctx.cap,
+          onProgress: (update: { stream: "stdout" | "stderr" | "progress"; delta: string }) => {
+            if (!acceptingUpdates || !update.delta) return;
+            params.onLifecycleEvent?.({
+              type: "tool_update",
+              stepIndex,
+              callId: call.id,
+              toolName: desc.name,
+              stream: update.stream,
+              delta: update.delta,
+            });
+          },
+        };
         let output: unknown;
         let suspendedFiberId: string | null = null;
         let batchId: string | undefined;
+        let activatedTools: S2ToolDescriptor[] | undefined;
 
         switch (desc.name) {
           case "doc_catalog": output = await params.backend.docCatalog(validated.data as S2DocCatalogArgs, invCtx); break;
@@ -316,6 +229,31 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
           case "recall_evidence": {
             const r = validated.data as S2RecallEvidenceArgs;
             output = folder.recall(r.resultId, { unit: r.unit, offset: r.offset, limit: r.limit });
+            break;
+          }
+          case "activate_tools": {
+            const req = validated.data as S2ActivateToolsArgs;
+            const act = applyActivateToolsRequest({
+              toolNames: req.toolNames,
+              mountedToolMap,
+              mountedTools,
+              authorizedToolMap,
+            });
+            if (!act.ok) {
+              const fail = makeToolFailure({
+                stepIndex,
+                callId: call.id,
+                toolName: desc.name,
+                effectClass: desc.effectClass,
+                status: "blocked",
+                durationMs: now() - started,
+                error: `ToolActivationDenied: unauthorized tools [${act.denied.join(", ")}]`,
+              });
+              emitToolEnd(stepIndex, fail);
+              return { value: fail, taint: "L_public" };
+            }
+            if (act.added.length > 0) activatedTools = act.added;
+            output = { ok: true, activated: act.added.map((t) => t.name), alreadyMounted: act.alreadyMounted, denied: act.denied };
             break;
           }
           case "sandbox_compute": output = await params.backend.sandboxCompute(validated.data as S2SandboxComputeArgs, invCtx); break;
@@ -345,42 +283,43 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
           ((output as { status?: string }).status === "rolled_back" ||
             (output as { status?: string }).status === "compensation_incomplete");
 
-        return {
-          value: {
-            callId: call.id,
-            toolName: desc.name,
-            content: formatToolPayload(output),
-            isError,
-            suspendedFiberId,
-            batchId,
-            trace: {
-              stepIndex,
-              callId: call.id,
-              toolName: desc.name,
-              effectClass: desc.effectClass,
-              status: suspendedFiberId ? "suspended" : isError ? "error" : "ok",
-              durationMs: Math.max(0, now() - started),
-              compacted: false,
-              ...(batchId ? { batchId } : {}),
-              ...(suspendedFiberId ? { fiberId: suspendedFiberId } : {}),
-            },
-          },
-          taint: "L_public",
-        };
-      } catch (err) {
-        if (isFatalControlError(err)) throw err;
-        return {
-          value: makeToolFailure({
+        const outcome: SingleToolExecOutcome = {
+          callId: call.id,
+          toolName: desc.name,
+          content: formatToolPayload(output),
+          isError,
+          suspendedFiberId,
+          batchId,
+          activatedTools,
+          trace: {
             stepIndex,
             callId: call.id,
             toolName: desc.name,
             effectClass: desc.effectClass,
-            status: "error",
-            durationMs: now() - started,
-            error: err instanceof Error ? err.message : String(err),
-          }),
-          taint: "L_public",
+            status: suspendedFiberId ? "suspended" : isError ? "error" : "ok",
+            durationMs: Math.max(0, now() - started),
+            compacted: false,
+            ...(batchId ? { batchId } : {}),
+            ...(suspendedFiberId ? { fiberId: suspendedFiberId } : {}),
+          },
         };
+        emitToolEnd(stepIndex, outcome);
+        return { value: outcome, taint: "L_public" };
+      } catch (err) {
+        if (isFatalControlError(err)) throw err;
+        const fail = makeToolFailure({
+          stepIndex,
+          callId: call.id,
+          toolName: desc.name,
+          effectClass: desc.effectClass,
+          status: "error",
+          durationMs: now() - started,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        emitToolEnd(stepIndex, fail);
+        return { value: fail, taint: "L_public" };
+      } finally {
+        acceptingUpdates = false;
       }
     });
   };
@@ -392,6 +331,7 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
     stopReason: "stop",
     modelCalls: 0,
     stepsExecuted: 0,
+    consecutiveLengthTruncations: 0,
     suspendedFiberId: null,
     batchIds: [],
     toolTraces: [],
@@ -400,9 +340,10 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
   const loopProgram = loopBounded<LoopState>(maxToolSteps + 1, initialState, (state, iter) => {
     return async (ctx) => {
       assertActiveRun({ signal: rootSignal, validateRunBasis: params.validateRunBasis, ctx });
+      params.onLifecycleEvent?.({ type: "step_start", stepIndex: iter });
 
       const reachedToolLimit = iter >= maxToolSteps;
-      const stepTools = reachedToolLimit ? [] : activeTools;
+      const stepTools = reachedToolLimit ? [] : [...mountedTools];
       const modelOut = await invoke(
         { right: "ReadPlain", target: targetResource, purpose: "s2_model_step", worldScope: "real" },
         async (invCtx) => {
@@ -411,6 +352,9 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
             stepIndex: iter,
             history: state.history,
             tools: stepTools,
+            initialTools: initialToolsSnapshot,
+            systemSections: currentSystemSections,
+            initialSystemSections,
             signal: rootSignal,
           });
           return { value: res, taint: "L_public" as const };
@@ -419,6 +363,37 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
 
       state.modelCalls += 1;
       const rawCalls = reachedToolLimit ? [] : modelOut.value.toolCalls;
+
+      // W1.4: Truncated tool-call defense (`stopReason === "length"` with partial tool calls).
+      // Never execute potentially half-baked tool calls; return structured error toolResults so the model recovers.
+      if (modelOut.value.stopReason === "length" && rawCalls.length > 0) {
+        state.consecutiveLengthTruncations += 1;
+        recordTruncatedToolStep({
+          stepIndex: iter,
+          modelOut: modelOut.value,
+          rawCalls,
+          history: state.history,
+          toolTraces: state.toolTraces,
+          resolveEffectClass: (name) => (mountedToolMap.get(name) ?? getS2ToolDescriptor(name))?.effectClass ?? "pure_read",
+          onLifecycleEvent: params.onLifecycleEvent,
+          nowMs: now,
+        });
+        state.stepsExecuted += 1;
+        params.onLifecycleEvent?.({ type: "step_end", stepIndex: iter, toolCallCount: rawCalls.length });
+        if (state.consecutiveLengthTruncations >= maxConsecutiveTruncations) {
+          state.stopReason = "length";
+          state.finalText =
+            modelOut.value.text.trim().length > 0
+              ? modelOut.value.text
+              : "工具调用因输出长度上限连续截断，已停止执行。请拆分任务或缩小单次改动范围后重试。";
+          state.finalThinking = modelOut.value.thinking;
+          return { value: { done: true, next: state }, taint: modelOut.taint };
+        }
+        return { value: { done: false, next: state }, taint: modelOut.taint };
+      }
+
+      state.consecutiveLengthTruncations = 0;
+
       const shouldStopWithoutToolLoop =
         rawCalls.length === 0 ||
         modelOut.value.stopReason === "stop" ||
@@ -431,6 +406,7 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
           state.finalText = modelOut.value.text;
           state.finalThinking = modelOut.value.thinking;
           state.stopReason = modelOut.value.stopReason;
+          params.onLifecycleEvent?.({ type: "step_end", stepIndex: iter, toolCallCount: 0 });
           return { value: { done: true, next: state }, taint: modelOut.taint };
         },
         async (branchCtx) => {
@@ -444,13 +420,12 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
           const allPureRead =
             calls.length > 1 &&
             calls.every((c) => {
-              const d = activeToolMap.get(c.name);
-              return d?.effectClass === "pure_read";
+              const d = mountedToolMap.get(c.name);
+              return d?.effectClass === "pure_read" && d.name !== "activate_tools";
             });
 
           let outcomes: SingleToolExecOutcome[];
           if (allPureRead) {
-            // Immediate < 200ms sibling cancellation via platform-native AbortSignal.any (ZERO Rank-7 import!).
             const batchAbort = new AbortController();
             const siblingSignal = AbortSignal.any([rootSignal, batchAbort.signal]);
             const branchPrograms = calls.map((c) => {
@@ -476,6 +451,7 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
           }
 
           let suspendedFiberId: string | null = null;
+          const newlyActivatedAll: S2ToolDescriptor[] = [];
           for (const out of outcomes) {
             const historyIndex = state.history.length;
             const stored = folder.recordOutput({
@@ -500,6 +476,32 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
             if (out.suspendedFiberId) {
               suspendedFiberId = out.suspendedFiberId;
             }
+            if (out.activatedTools && out.activatedTools.length > 0) {
+              newlyActivatedAll.push(...out.activatedTools);
+            }
+          }
+
+          // Cache-preserving append-only system delta after `activate_tools` expands mounted tools.
+          if (newlyActivatedAll.length > 0) {
+            const nextSections = buildS2SystemPromptSections({
+              promptBundle,
+              mountedTools,
+              deferredTools: getDeferredTools(),
+              extraGuidelines: params.extraGuidelines,
+              modelInfo: params.modelInfo,
+              workspaceSummary: params.workspaceSummary,
+              spaceInstructions: params.spaceInstructions,
+              extraSections: params.extraSections,
+            });
+            const sectionDelta = diffSystemPromptSections(currentSystemSections, nextSections);
+            currentSystemSections = nextSections;
+            state.history.push({
+              role: "system",
+              content: "",
+              ...(sectionDelta ? { sections: sectionDelta } : {}),
+              toolsAdded: newlyActivatedAll,
+              timestampMs: now(),
+            });
           }
 
           state.stepsExecuted += 1;
@@ -516,6 +518,8 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
               }
             }
           }
+
+          params.onLifecycleEvent?.({ type: "step_end", stepIndex: iter, toolCallCount: outcomes.length });
 
           if (suspendedFiberId) {
             state.suspendedFiberId = suspendedFiberId;
@@ -549,6 +553,8 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
       toolCalls: finalTagged.value.toolTraces,
       pcTaint: finalTagged.taint,
       remainingFuel: Math.max(0, execCtx.rootFuelRemaining.value),
+      promptBundleHash,
+      policyHash,
     });
 
     return {

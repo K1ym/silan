@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "systemPreambleFile": "system-preamble.md",
+  "toolsFile": "tools.json",
+  "compactionFile": "compaction.md",
+  "compactionUpdateFile": "compaction-update.md",
+  "templates": {
+    "cleanroomReview": "templates/cleanroom-review.md",
+    "collaborationFraming": "templates/collaboration-framing.md",
+    "reflectionGuidance": "templates/reflection-guidance.md",
+    "rewriteAssist": "templates/rewrite-assist.md",
+    "noToolContinuation": "templates/no-tool-continuation.md"
+  }
+}

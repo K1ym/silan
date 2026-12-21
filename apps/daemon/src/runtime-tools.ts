@@ -1,3 +1,4 @@
+import { DEFAULT_S2_SYSTEM_PREAMBLE } from "../../../packages/cognition/src/index.ts";
 import type { ModelGatewayConfig } from "../../../packages/contracts/src/index.ts";
 import {
   assertStaticPrefixCacheSafe,
@@ -33,11 +34,7 @@ export function getScannerForAuth(
 }
 
 /** Static Silan OS prompt prefix — strictly free of volatile timestamps to preserve prompt caching. */
-export const STATIC_SILAN_SYSTEM_PREFIX = [
-  "You are Silan, a local-first personal Agent OS governing context and execution.",
-  "Follow verified Living Synthesis constraints, honor human-stated rules and negations verbatim, and cite memory evidence quotes.",
-  "Never echo raw credentials or secrets. Surface invalidated assumptions when counter-evidence triggers a deliberation flip.",
-].join("\n");
+export const STATIC_SILAN_SYSTEM_PREFIX = DEFAULT_S2_SYSTEM_PREAMBLE;
 
 assertStaticPrefixCacheSafe(STATIC_SILAN_SYSTEM_PREFIX);
 

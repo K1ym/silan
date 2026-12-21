@@ -9,11 +9,13 @@ import type {
   ExecutorCapabilities,
   ExecutorEvent,
   S2ExecutionTrace,
+  S2PromptBundle,
+  S2SoftHarnessPolicy,
   ThinkingEffort,
   TurnWeight,
 } from "../../../contracts/src/index.ts";
 import type { CapToken, Microkernel } from "../../../kernel/src/index.ts";
-import type { S2ToolBackend } from "../../../cognition/src/index.ts";
+import type { S2PromptWorkspaceSummary, S2ToolBackend } from "../../../cognition/src/index.ts";
 import {
   getPatternOnlySecretScanner,
   scrubSecretPatterns,
@@ -88,6 +90,7 @@ export interface ExecutorStepRequest {
   provider: string;
   modelId: string;
   staticSystemPrefix: string;
+  staticSystemSections?: Readonly<Record<string, string>>;
   dynamicContext: string;
   prompt: string;
   /** Optional standalone turn metadata (`Wave E1`). */
@@ -112,6 +115,18 @@ export interface ExecutorStepRequest {
   s2ChunkSteps?: number;
   s2SoftInlineTokenCeiling?: number;
   s2TargetTokens?: number;
+  /** Run-scoped S2 v2 locked policy, prompt bundle, hashes, and frozen Space instructions (Wave S2-W1). */
+  s2Policy?: S2SoftHarnessPolicy;
+  s2PromptBundle?: S2PromptBundle;
+  s2PromptBundleHash?: string;
+  s2PolicyHash?: string;
+  s2WorkspaceSummary?: S2PromptWorkspaceSummary;
+  s2SpaceInstructions?: string;
+  s2ExtraGuidelines?: readonly string[];
+  /** Full authorized tool set (distinct from initial `allowedTools` mount when deferred activation is active). */
+  authorizedTools?: readonly string[];
+  /** Optional initial mounted subset for step 0; remaining `authorizedTools` stay deferred for `activate_tools`. */
+  initialMountedTools?: readonly string[];
   resumeSessionId?: string;
   outputSchema?: Record<string, unknown>;
   allowedTools: readonly string[];
@@ -257,10 +272,38 @@ export function buildWhitelistedEnv(extra: Record<string, string | undefined> = 
 
 export function assertOutboundPromptClean(
   scanner: PreSendSecretScanner | undefined,
-  req: Pick<ExecutorStepRequest, "staticSystemPrefix" | "dynamicContext" | "prompt">,
+  req: Partial<
+    Pick<
+      ExecutorStepRequest,
+      | "staticSystemPrefix"
+      | "staticSystemSections"
+      | "s2SpaceInstructions"
+      | "s2WorkspaceSummary"
+      | "s2ExtraGuidelines"
+      | "s2PromptBundle"
+      | "dynamicContext"
+      | "prompt"
+    >
+  >,
 ): void {
   const active = scanner ?? getPatternOnlySecretScanner();
-  for (const segment of [req.staticSystemPrefix, req.dynamicContext, req.prompt]) {
+  const segments: Array<string | undefined> = [
+    req.staticSystemPrefix,
+    ...(req.staticSystemSections ? Object.values(req.staticSystemSections) : []),
+    req.s2SpaceInstructions,
+    req.s2WorkspaceSummary?.spaceName,
+    ...(req.s2WorkspaceSummary?.capabilitiesSummary ?? []),
+    ...(req.s2ExtraGuidelines ?? []),
+    req.dynamicContext,
+    req.prompt,
+  ];
+  if (req.s2PromptBundle) {
+    segments.push(req.s2PromptBundle.systemPreamble);
+    for (const entry of Object.values(req.s2PromptBundle.toolPrompts)) {
+      segments.push(entry.snippet, entry.description, ...entry.guidelines);
+    }
+  }
+  for (const segment of segments) {
     if (!segment) continue;
     const res = active.scan(segment);
     if (!res.clean) {
@@ -285,6 +328,10 @@ export function emitRedactedExecutorEvent(
     onEvent({ ...ev, text: redactExecutorText(ev.text, redactor) });
   } else if (ev.type === "status") {
     onEvent({ ...ev, ...(ev.detail !== undefined ? { detail: redactExecutorText(ev.detail, redactor) } : {}) });
+  } else if (ev.type === "tool_update") {
+    onEvent({ ...ev, delta: redactExecutorText(ev.delta, redactor) });
+  } else if (ev.type === "s2_status") {
+    onEvent({ ...ev, detail: redactExecutorText(ev.detail, redactor) });
   } else if (ev.type === "permission_staged") {
     onEvent({ ...ev, summary: redactExecutorText(ev.summary, redactor) });
   } else {

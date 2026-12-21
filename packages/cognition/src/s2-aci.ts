@@ -4,9 +4,11 @@ import {
   IdSchema,
   S2FilesPatchBatchInputSchema,
   S2NoteEditOpSchema,
+  S2_HARD_KERNEL_CEILINGS,
   S2_MAX_COEDIT_TARGETS,
   type S2FilesPatchBatchInput,
   type S2NoteEditOp,
+  type S2SoftHarnessPolicy,
   type S2ToolName,
 } from "../../contracts/src/index.ts";
 
@@ -41,7 +43,7 @@ export const S2DocReadWindowArgsSchema = z
     noteId: IdSchema.optional(),
     sectionId: z.string().trim().min(1).max(256).optional(),
     startLine: z.number().int().min(1).max(1_000_000).default(1),
-    maxLines: z.number().int().min(1).max(200).default(120),
+    maxLines: z.number().int().min(1).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines).default(120),
   })
   .strict()
   .superRefine((v, ctx) => {
@@ -58,10 +60,17 @@ export const S2DocSearchArgsSchema = z
   .object({
     query: z.string().trim().min(1).max(500),
     sources: z.array(z.enum(["files", "notes", "memory"])).min(1).max(3).default(["files", "notes", "memory"]),
-    limit: z.number().int().min(1).max(50).default(15),
+    limit: z.number().int().min(1).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxDocSearchLimit).default(15),
   })
   .strict();
 export type S2DocSearchArgs = z.infer<typeof S2DocSearchArgsSchema>;
+
+export const S2ActivateToolsArgsSchema = z
+  .object({
+    toolNames: z.array(z.string().trim().min(1).max(64)).min(1).max(32),
+  })
+  .strict();
+export type S2ActivateToolsArgs = z.infer<typeof S2ActivateToolsArgsSchema>;
 
 export const S2RecallEvidenceArgsSchema = z
   .object({
@@ -90,7 +99,7 @@ export const S2SandboxComputeArgsSchema = z
         `stdin exceeds maximum ${S2_SANDBOX_STDIN_MAX_UTF8_BYTES} UTF-8 bytes`,
       )
       .optional(),
-    timeoutMs: z.number().int().min(100).max(15_000).default(5_000),
+    timeoutMs: z.number().int().min(100).max(S2_HARD_KERNEL_CEILINGS.absoluteMaxSandboxTimeoutMs).default(8_000),
   })
   .strict();
 export type S2SandboxComputeArgs = z.infer<typeof S2SandboxComputeArgsSchema>;
@@ -125,7 +134,7 @@ export type S2RequestConfirmationArgs = z.infer<typeof S2RequestConfirmationArgs
 export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
   {
     name: "doc_catalog",
-    description: "List bounded workspace files, Living Notes outlines, and connector summaries in the active Space.",
+    description: "List bounded workspace files, Dynamic Note outlines, and connector summaries in the active Space.",
     parameters: {
       type: "object",
       properties: {
@@ -142,7 +151,7 @@ export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
   },
   {
     name: "doc_read_window",
-    description: "Read a bounded line window (<= 200 lines) of a mounted file (returns sha256 + existed) or a Living Note section (returns baseRevision).",
+    description: `Read a bounded line window (<= ${S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines} lines) of a mounted file (returns sha256 + existed) or a Dynamic Note section (returns baseRevision).`,
     parameters: {
       type: "object",
       properties: {
@@ -151,7 +160,7 @@ export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
         noteId: { type: "string" },
         sectionId: { type: "string" },
         startLine: { type: "integer", minimum: 1 },
-        maxLines: { type: "integer", minimum: 1, maximum: 200 },
+        maxLines: { type: "integer", minimum: 1, maximum: S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines },
       },
       required: ["targetKind"],
     },
@@ -162,13 +171,13 @@ export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
   },
   {
     name: "doc_search",
-    description: "Search across mounted files, Living Notes FTS5, and Space memory projections without spawning a host shell.",
+    description: "Search across mounted files, Dynamic Notes FTS5, and Space memory projections without spawning a host shell.",
     parameters: {
       type: "object",
       properties: {
         query: { type: "string" },
         sources: { type: "array", items: { type: "string", enum: ["files", "notes", "memory"] } },
-        limit: { type: "integer", minimum: 1, maximum: 50 },
+        limit: { type: "integer", minimum: 1, maximum: S2_HARD_KERNEL_CEILINGS.absoluteMaxDocSearchLimit },
       },
       required: ["query"],
     },
@@ -196,6 +205,21 @@ export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
     priority: 85,
   },
   {
+    name: "activate_tools",
+    description: "Activate additional authorized Space or workspace tools on demand when needed for the current task.",
+    parameters: {
+      type: "object",
+      properties: {
+        toolNames: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 32 },
+      },
+      required: ["toolNames"],
+    },
+    effectClass: "pure_read",
+    requiredRight: "ReadPlain",
+    tier: "core",
+    priority: 110,
+  },
+  {
     name: "sandbox_compute",
     description: "Run an isolated zero-network Node or Python computation script for deterministic math, tables, CSV, or validation.",
     parameters: {
@@ -204,7 +228,7 @@ export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
         language: { type: "string", enum: ["node", "python"] },
         code: { type: "string" },
         stdin: { type: "string" },
-        timeoutMs: { type: "integer", minimum: 100, maximum: 15000 },
+        timeoutMs: { type: "integer", minimum: 100, maximum: S2_HARD_KERNEL_CEILINGS.absoluteMaxSandboxTimeoutMs },
       },
       required: ["code"],
     },
@@ -215,7 +239,7 @@ export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
   },
   {
     name: "note_patch_blocks",
-    description: "Apply structured block edits to a Living Note with strict baseRevision and human-block protection.",
+    description: "Apply structured block edits to a Dynamic Note with strict baseRevision and human-block protection.",
     parameters: {
       type: "object",
       properties: {
@@ -235,7 +259,7 @@ export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
   },
   {
     name: "files_patch_batch",
-    description: `Apply an atomic all-or-nothing co-edit across up to ${S2_MAX_COEDIT_TARGETS} mounted files and Living Notes with expectedPreState, unified diff preview, and 1-click undo.`,
+    description: `Apply an atomic all-or-nothing co-edit across up to ${S2_MAX_COEDIT_TARGETS} mounted files and Dynamic Notes with expectedPreState, unified diff preview, and 1-click undo.`,
     parameters: {
       type: "object",
       properties: {
@@ -300,10 +324,18 @@ export function filterS2ToolsForCapabilities(params: {
   allowFileWrite: boolean;
   allowedRights: readonly Right[];
   allowedToolNames?: readonly string[];
+  includeActivateTools?: boolean;
 }): S2ToolDescriptor[] {
   const rightSet = new Set<Right>(params.allowedRights);
   const nameFilter = params.allowedToolNames ? new Set(params.allowedToolNames) : null;
   return S2_TOOL_DESCRIPTORS.filter((tool) => {
+    if (
+      tool.name === "activate_tools" &&
+      !params.includeActivateTools &&
+      !(nameFilter && nameFilter.has("activate_tools"))
+    ) {
+      return false;
+    }
     if (tool.requiresSpace && params.spaceId === null) return false;
     if (tool.requiresFileWrite && !params.allowFileWrite) return false;
     if (!rightSet.has(tool.requiredRight)) return false;
@@ -315,15 +347,22 @@ export function filterS2ToolsForCapabilities(params: {
 export function validateS2ToolArgs(
   toolName: S2ToolName,
   rawArgs: unknown,
+  policyTools?: S2SoftHarnessPolicy["tools"],
 ):
   | { ok: true; data: unknown }
   | { ok: false; error: string } {
-  const obj = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {};
+  const obj = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? { ...(rawArgs as Record<string, unknown>) } : {};
+  if (policyTools) {
+    if (toolName === "doc_read_window" && obj.maxLines === undefined) obj.maxLines = policyTools.docReadDefaultLines;
+    if (toolName === "doc_search" && obj.limit === undefined) obj.limit = policyTools.docSearchDefaultLimit;
+    if (toolName === "sandbox_compute" && obj.timeoutMs === undefined) obj.timeoutMs = policyTools.sandboxDefaultTimeoutMs;
+  }
   const parsers: Record<S2ToolName, z.ZodTypeAny> = {
     doc_catalog: S2DocCatalogArgsSchema,
     doc_read_window: S2DocReadWindowArgsSchema,
     doc_search: S2DocSearchArgsSchema,
     recall_evidence: S2RecallEvidenceArgsSchema,
+    activate_tools: S2ActivateToolsArgsSchema,
     sandbox_compute: S2SandboxComputeArgsSchema,
     note_patch_blocks: S2NotePatchBlocksArgsSchema,
     files_patch_batch: S2FilesPatchBatchInputSchema,
@@ -337,7 +376,24 @@ export function validateS2ToolArgs(
       error: `Invalid arguments for ${toolName}: ${parsed.error.issues.map((i) => `${i.path.join(".") || "root"}: ${i.message}`).join("; ")}`,
     };
   }
+  if (policyTools) {
+    const data = parsed.data as Record<string, unknown>;
+    if (toolName === "doc_read_window" && typeof data.maxLines === "number") {
+      data.maxLines = Math.min(data.maxLines, policyTools.docReadMaxLines);
+    }
+    if (toolName === "doc_search" && typeof data.limit === "number") {
+      data.limit = Math.min(data.limit, policyTools.docSearchMaxLimit);
+    }
+    if (toolName === "sandbox_compute" && typeof data.timeoutMs === "number") {
+      data.timeoutMs = Math.min(data.timeoutMs, S2_HARD_KERNEL_CEILINGS.absoluteMaxSandboxTimeoutMs);
+    }
+  }
   return { ok: true, data: parsed.data };
+}
+
+export interface S2ToolProgressUpdate {
+  readonly stream: "stdout" | "stderr" | "progress";
+  readonly delta: string;
 }
 
 export interface S2ToolInvocationContext {
@@ -345,6 +401,7 @@ export interface S2ToolInvocationContext {
   readonly stepIndex: number;
   readonly callId: string;
   readonly cap: CapToken;
+  readonly onProgress?: (update: S2ToolProgressUpdate) => void;
 }
 
 export interface S2BatchToolResult {

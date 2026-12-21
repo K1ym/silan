@@ -15,6 +15,14 @@ import type { ToolSelectionResult, TurnToolDefinition } from "./turn-routing.ts"
 
 export type ModelTurnMessage =
   | {
+      role: "system";
+      content: string;
+      sections?: Record<string, string | null>;
+      toolsAdded?: readonly TurnToolDefinition[];
+      toolsRemoved?: ReadonlyArray<{ name: string }>;
+      timestampMs?: number;
+    }
+  | {
       role: "user";
       content: string | Array<TextContent | ImageContent>;
       timestampMs?: number;
@@ -41,6 +49,8 @@ export interface ModelTurnRequest {
   taskId?: string;
   /** Static system prompt prefix — strictly forbidden to include minute/second timestamps. */
   staticSystemPrefix: string;
+  /** Optional named, ordered cache-preserving system sections (replaces flat `staticSystemPrefix` in leading `SystemMessage`). */
+  staticSystemSections?: Readonly<Record<string, string>>;
   /** Dynamic per-turn context (e.g. SituationFrame); injected outside static prefix to preserve prompt cache. */
   dynamicContext?: string;
   userText: string;
