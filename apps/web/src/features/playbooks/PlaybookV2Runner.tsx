@@ -70,7 +70,8 @@ export function serializePlaybookInputs(playbook: PlaybookDefinitionV2, draft: R
             ...(targetKey ? { targetKey } : {}),
             ...(Number.isFinite(parsedExp) ? { expectedValue: parsedExp } : {}),
           };
-        });
+        })
+        .filter((r) => r.operandKeys.length > 0);
       if (valid.length > 0 || s.required) out[s.name] = valid;
     } else if (s.slotType === "number") {
       if (typeof val === "number" && Number.isFinite(val)) out[s.name] = val;

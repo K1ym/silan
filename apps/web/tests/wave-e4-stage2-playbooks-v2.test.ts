@@ -161,6 +161,7 @@ test("Wave E4 S2-B (2): PlaybookV2Runner renders domain-neutral structured input
     recalcRules: [
       { id: "rule_1", label: "总计核对", operation: "sum", operandKeys: "rev_q1, rev_q2", targetKey: "rev_total", expectedValue: "" },
       { id: "rule_2", label: "毛利阈值", operation: "ratio", operandKeys: "gross_profit, rev_total", targetKey: "", expectedValue: "0.42" },
+      { id: "rule_empty_ops", label: "缺操作数行", operation: "sum", operandKeys: " , ， ", targetKey: "rev_total", expectedValue: "" },
     ],
   });
   assert.deepEqual(serialized.recalcRules, [

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, GitBranch, ShieldCheck, Warning } from "@/ui/icons";
 import { silanClient } from "@/api/silanClient";
@@ -60,6 +60,8 @@ function SpaceWorktreeFallbackControlInner({ space, onNotify }: { space: SpaceIt
   const [capsOverride, setCapsOverride] = useState<SpaceCapabilities | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmEnableOpen, setConfirmEnableOpen] = useState(false);
+
+  useEffect(() => { setCapsOverride(null); }, [space.capabilities]);
 
   const effectiveCaps = capsOverride ?? space.capabilities;
   const allowedProviders = effectiveCaps?.allowedFallbackProviders ?? [];

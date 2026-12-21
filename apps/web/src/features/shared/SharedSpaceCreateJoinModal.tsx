@@ -273,13 +273,12 @@ function SharedSpaceCreateJoinDialog({
                   {admitError && <div role="alert" className="rounded-control border border-line-danger bg-red-tint px-2.5 py-1.5 text-meta text-red">{admitError}</div>}
                   <div className="flex justify-end"><Button variant="primary" size="xs" disabled={busy || !peerCardRaw.trim()} onClick={() => void handleAdmitPeer()}>{busy ? "签发中…" : "核验公钥并签发入群包"}</Button></div>
                   {handoffJson && (
-                    <div className="mt-1 grid gap-3 rounded-row border border-line-accent bg-canvas p-3 sm:grid-cols-[auto_1fr]">
-                      <QrCodeSvg value={handoffJson} size={116} label="加密入群包二维码" />
-                      <div className="flex min-w-0 flex-col justify-between gap-2">
-                        <div className="text-meta font-medium text-ink">加密入群包已就绪（请发给新成员）</div>
-                        <div className="max-h-16 overflow-y-auto rounded-control border border-line bg-page px-2 py-1 font-mono text-micro break-all text-ink-2">{handoffJson}</div>
-                        <div><Button variant="secondary" size="xs" onClick={() => void copyText(handoffJson).then((ok) => onNotify(ok ? "已复制加密入群包" : "剪贴板写入不可用"))}><Copy size={12} /><span>复制加密入群包</span></Button></div>
+                    <div className="mt-1 flex flex-col gap-2 rounded-row border border-line-accent bg-canvas p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-meta font-medium text-ink">加密入群包已就绪（请复制发给新成员）</span>
+                        <Button variant="secondary" size="xs" onClick={() => void copyText(handoffJson).then((ok) => onNotify(ok ? "已复制加密入群包" : "剪贴板写入不可用"))}><Copy size={12} /><span>复制加密入群包</span></Button>
                       </div>
+                      <div className="max-h-24 overflow-y-auto rounded-control border border-line bg-page px-2.5 py-1.5 font-mono text-micro break-all text-ink-2">{handoffJson}</div>
                     </div>
                   )}
                 </div>

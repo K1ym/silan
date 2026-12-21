@@ -149,6 +149,7 @@ export const AppOverlays = memo(function AppOverlays({
           open
           spaceName={forgetReceipt.spaceName}
           receipt={forgetReceipt.receipt}
+          memberNames={forgetReceipt.memberNames}
           onClose={onCloseForgetReceipt}
         />
       )}

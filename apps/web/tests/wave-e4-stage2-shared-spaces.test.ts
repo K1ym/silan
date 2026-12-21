@@ -48,6 +48,7 @@ const {
   SharedSpaceForgetFourStates,
   SharedSpaceForgetReceiptModal,
   buildReceiptStateCopy,
+  formatForgetReceiptHeading,
 } = await import("../src/features/shared/SharedSpaceForgetModal.tsx");
 const {
   encodeEnvelopeB64,
@@ -55,6 +56,7 @@ const {
   parsePeerPublicCard,
 } = await import("../src/features/shared/SharedSpaceCreateJoinModal.tsx");
 const { NoteConflictBanner, submitDynamicNoteBatches } = await import("../src/features/notes/NoteMarginAndConflict.tsx");
+const { buildQrSvgPath } = await import("../src/ui/QrCodeSvg.tsx");
 
 const noop = () => {};
 const asyncNoop = async () => {};
@@ -351,6 +353,12 @@ test("E4-S2C-R2: Regression gates for B-2 (workbench spaceKind + empty block fal
   const createJoinSrc = fs.readFileSync(path.join(srcRoot, "features/shared/SharedSpaceCreateJoinModal.tsx"), "utf8");
   assert.match(createJoinSrc, /joinSharedSpaceAsPeer/);
   assert.match(createJoinSrc, /不能将本机主持者身份作为新成员重复加入/);
+  assert.doesNotMatch(createJoinSrc, /<QrCodeSvg[^>]*value=\{handoffJson\}/, "B-R2-1: oversized >3KB handoffJson must never be passed to QrCodeSvg");
+  // B-R2-1: buildQrSvgPath degrades gracefully on oversized >3KB payloads without throwing
+  const hugeQr = buildQrSvgPath("x".repeat(3500));
+  assert.deepEqual(hugeQr, { path: "", viewSize: 1, moduleCount: 0 });
+  const normalQr = buildQrSvgPath("silan-invite-token-ok");
+  assert.ok(normalQr.path.length > 0 && normalQr.moduleCount > 0);
 
   // NB-4: Byte-based Mode B disclosure quota & Mode B modal separate title/body redaction + safe cancel
   assert.equal(
@@ -377,8 +385,31 @@ test("E4-S2C-R2: Regression gates for B-2 (workbench spaceKind + empty block fal
     },
     new Map([["pub_2", "林溪"], ["pub_3", "陈悦"]]),
   );
+  assert.equal(pendingCopy.localTitle, "本地待彻底销毁（存在保留锁）");
   assert.equal(pendingCopy.localStatus, "待彻底销毁（存在保留锁）");
   assert.doesNotMatch(pendingCopy.localStatus, /ShredPending/);
+
+  // NB-R2-1 & NB-R2-2: hoisted receipt preserves memberNames and renders truthful ShredPending heading/row-1 title
+  const pendingReceipt = {
+    spaceId: sharedSpaceItem.id, compartmentId: "cmp_sh1", localPurgeStatus: "ShredPending" as const,
+    acknowledgedPeerPurges: [], pendingOfflinePeers: ["pub_2"], evictedWithoutRemoteRecall: ["pub_3"],
+    honestForgetDisclosure: "honest", tombstonedAtMs: 1234,
+  };
+  assert.equal(formatForgetReceiptHeading("产品发布小组", pendingReceipt), "已提交彻底遗忘申请 · 「产品发布小组」");
+  assert.equal(
+    formatForgetReceiptHeading("产品发布小组", { ...pendingReceipt, localPurgeStatus: "Shredded" }),
+    "已完成彻底遗忘 · 「产品发布小组」",
+  );
+  const pendingFourStatesHtml = renderToStaticMarkup(
+    React.createElement(SharedSpaceForgetFourStates, { phase: "receipt", ...pendingCopy }),
+  );
+  assert.match(pendingFourStatesHtml, /本地待彻底销毁（存在保留锁）/);
+  assert.doesNotMatch(pendingFourStatesHtml, /本地已彻底销毁/);
+  assert.match(pendingFourStatesHtml, /林溪/);
+  assert.match(pendingFourStatesHtml, /陈悦/);
+
+  const overlaysSrc = fs.readFileSync(path.join(srcRoot, "components/AppOverlays.tsx"), "utf8");
+  assert.match(overlaysSrc, /memberNames=\{forgetReceipt\.memberNames\}/);
 
   const forgetSrc = fs.readFileSync(path.join(srcRoot, "features/shared/SharedSpaceForgetModal.tsx"), "utf8");
   assert.doesNotMatch(forgetSrc, /ShredPending/, "SharedSpaceForgetModal must not leak raw English ShredPending");

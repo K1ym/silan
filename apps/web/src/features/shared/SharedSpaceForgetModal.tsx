@@ -9,41 +9,36 @@ import { IconButton } from "@/ui/IconButton";
 import { OverlayModal } from "@/ui/OverlayModal";
 
 export type SharedSpaceForgetReceiptPayload = {
-  spaceName: string;
-  receipt: SharedSpaceForgetReceipt;
+  spaceName: string; receipt: SharedSpaceForgetReceipt; memberNames?: Record<string, string>;
 };
 
 export type SharedSpaceForgetModalProps = {
-  open: boolean;
-  spaceId: string;
-  spaceName: string;
-  sharedSpace: SharedSpace | null;
-  selfPubId?: string | null;
-  initialReceipt?: SharedSpaceForgetReceipt | null;
+  open: boolean; spaceId: string; spaceName: string; sharedSpace: SharedSpace | null;
+  selfPubId?: string | null; initialReceipt?: SharedSpaceForgetReceipt | null;
   onReceiptReady?: (payload: SharedSpaceForgetReceiptPayload) => void;
-  onForgotten: () => void;
-  onNotify: (msg: string) => void;
-  onClose: () => void;
+  onForgotten: () => void; onNotify: (msg: string) => void; onClose: () => void;
 };
 
 export type SharedSpaceForgetReceiptModalProps = {
-  open: boolean;
-  spaceName: string;
-  receipt: SharedSpaceForgetReceipt | null;
-  memberNames?: Record<string, string>;
-  onClose: () => void;
+  open: boolean; spaceName: string; receipt: SharedSpaceForgetReceipt | null;
+  memberNames?: Record<string, string>; onClose: () => void;
 };
+
+export function formatForgetReceiptHeading(spaceName: string, receipt: SharedSpaceForgetReceipt): string {
+  return receipt.localPurgeStatus === "Shredded" ? `已完成彻底遗忘 · 「${spaceName}」` : `已提交彻底遗忘申请 · 「${spaceName}」`;
+}
 
 function formatPeers(pubIds: readonly string[], names: Map<string, string>, empty: string): string {
   return pubIds.length === 0 ? empty : pubIds.map((id) => names.get(id) ?? id.slice(0, 10)).join("、");
 }
 
 export function buildReceiptStateCopy(receipt: SharedSpaceForgetReceipt, names: Map<string, string>) {
+  const isShredded = receipt.localPurgeStatus === "Shredded";
   return {
-    localStatus:
-      receipt.localPurgeStatus === "Shredded"
-        ? "本地密钥与投影已彻底销毁（0 字节残留）"
-        : "待彻底销毁（存在保留锁）",
+    localTitle: isShredded ? "本地已彻底销毁" : "本地待彻底销毁（存在保留锁）",
+    localStatus: isShredded
+      ? "本地密钥与投影已彻底销毁（0 字节残留）"
+      : "待彻底销毁（存在保留锁）",
     acknowledgedText:
       receipt.acknowledgedPeerPurges.length > 0
         ? `${formatPeers(receipt.acknowledgedPeerPurges, names, "")}（已收到签名销毁回执）`
@@ -60,16 +55,17 @@ export function buildReceiptStateCopy(receipt: SharedSpaceForgetReceipt, names: 
 }
 
 export function SharedSpaceForgetFourStates({
-  phase, localStatus, acknowledgedText, pendingOfflineText, evictedText,
+  phase, localTitle = "本地已彻底销毁", localStatus, acknowledgedText, pendingOfflineText, evictedText,
 }: {
   phase: "preview" | "receipt";
+  localTitle?: string;
   localStatus: string;
   acknowledgedText: string;
   pendingOfflineText: string;
   evictedText: string;
 }) {
   const rows = [
-    { key: "shredded", idx: "1", title: "本地已彻底销毁", desc: localStatus, tone: "border-line-danger bg-red-tint" },
+    { key: "shredded", idx: "1", title: localTitle, desc: localStatus, tone: "border-line-danger bg-red-tint" },
     { key: "acknowledged", idx: "2", title: "在线成员已确认回执", desc: acknowledgedText, tone: "border-line bg-surface" },
     { key: "pending", idx: "3", title: "离线成员待重连处理", desc: pendingOfflineText, tone: "border-line bg-surface" },
     { key: "evicted", idx: "4", title: "曾移出成员历史副本无法远程召回", desc: evictedText, tone: "border-line-amber bg-amber-tint" },
@@ -98,12 +94,13 @@ export function SharedSpaceForgetReceiptModal({
 }: SharedSpaceForgetReceiptModalProps) {
   if (!open || !receipt) return null;
   const copy = buildReceiptStateCopy(receipt, new Map(Object.entries(memberNames ?? {})));
+  const heading = formatForgetReceiptHeading(spaceName, receipt);
   return (
-    <OverlayModal open={open} label={`已完成彻底遗忘 · ${spaceName}`} maxWidthClass="max-w-[540px]" panelClassName="flex max-h-[84%] flex-col" onClose={onClose}>
+    <OverlayModal open={open} label={heading} maxWidthClass="max-w-[540px]" panelClassName="flex max-h-[84%] flex-col" onClose={onClose}>
       <div className="flex items-center justify-between border-b border-line-soft px-5 py-3.5">
         <div className="flex items-center gap-2">
           <ShieldSlash size={16} className="text-red" />
-          <h2 className="text-subhead font-medium text-ink">已完成彻底遗忘 · 「{spaceName}」</h2>
+          <h2 className="text-subhead font-medium text-ink">{heading}</h2>
         </div>
         <IconButton shape="control" aria-label="关闭回执弹窗" onClick={onClose}><X size={15} /></IconButton>
       </div>
@@ -155,7 +152,7 @@ function SharedSpaceForgetDialog({
     setBusy(true);
     try {
       const res = await forgetSharedSpace(spaceId);
-      onReceiptReady?.({ spaceName, receipt: res.receipt });
+      onReceiptReady?.({ spaceName, receipt: res.receipt, memberNames: Object.fromEntries(nameMap) });
       purgeStaleSpaceQueries();
       if (onReceiptReady) {
         onForgotten();
@@ -164,7 +161,11 @@ function SharedSpaceForgetDialog({
       } else {
         setReceipt(res.receipt);
       }
-      onNotify(`已完成「${spaceName}」的本地彻底遗忘`);
+      onNotify(
+        res.receipt.localPurgeStatus === "Shredded"
+          ? `已完成「${spaceName}」的本地彻底遗忘`
+          : `已提交「${spaceName}」的彻底遗忘请求（受保留锁约束待销毁）`,
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "彻底遗忘共享空间失败");
     } finally {
@@ -189,7 +190,7 @@ function SharedSpaceForgetDialog({
         <div className="flex items-center gap-2">
           <ShieldSlash size={16} className="text-red" />
           <h2 className="text-subhead font-medium text-ink">
-            {receipt ? `已完成彻底遗忘 · 「${spaceName}」` : `离开并彻底遗忘「${spaceName}」`}
+            {receipt ? formatForgetReceiptHeading(spaceName, receipt) : `离开并彻底遗忘「${spaceName}」`}
           </h2>
         </div>
         <IconButton shape="control" aria-label="关闭弹窗" onClick={handleDone}><X size={15} /></IconButton>
