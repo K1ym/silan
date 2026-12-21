@@ -17,6 +17,7 @@ import {
   type MemoryAccessContext,
 } from "../../../packages/memory/src/index.ts";
 import type { ModelStreamHandle, ModelTurnResult } from "../../../packages/ports/src/model/index.ts";
+import { scrubSecretPatterns } from "../../../packages/secrets/src/index.ts";
 import { deriveActorId, isReservedCompartmentId, isUnrestrictedHuman, resolveAuthorizedSpaceId } from "./route-helpers.ts";
 import type { DaemonRouterDeps } from "./routes.ts";
 import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "./runtime-basis.ts";
@@ -478,6 +479,12 @@ export function prepareSpaceTurnSpeaker(
     grantedCompartmentIds,
   };
 
+  const outRedactor = params.space.spaceKind === "shared" ? deps.getRedactorForSpace(params.space.id) : deps.redactor;
+  const outScanner = params.space.spaceKind === "shared" ? deps.getScannerForSpace(params.space.id) : deps.scanner;
+  const safeSpaceName = scrubSecretPatterns(
+    scrubSecretPatterns(outRedactor.size() > 0 ? outRedactor.redactText(params.space.name) : params.space.name, outScanner),
+  );
+
   return {
     ok: true,
     prepared: {
@@ -489,7 +496,7 @@ export function prepareSpaceTurnSpeaker(
       mentions: resolved.mentions,
       speaker: buildSpeakerAttribution({ bot: resolved.bot, spaceBot, provider, model: modelId }),
       memoryCtx,
-      botFraming: buildBotSystemFraming({ bot: resolved.bot, spaceBot, spaceName: params.space.name }),
+      botFraming: buildBotSystemFraming({ bot: resolved.bot, spaceBot, spaceName: safeSpaceName }),
       effectiveProvider: provider,
       effectiveModelId: modelId,
       effectiveDisclosure,

@@ -1,3 +1,5 @@
+import { renderSafePromptTemplate } from "../../../packages/cognition/src/index.ts";
+import type { ExecutorEvent } from "../../../packages/ports/src/executor/index.ts";
 import type { ModelPort, ModelStreamHandle, ModelTurnRequest, ModelTurnResult } from "../../../packages/ports/src/model/index.ts";
 import { buildTurnRedactor, formatSseFrame } from "./runtime-tools.ts";
 
@@ -70,11 +72,18 @@ export function buildEmptyModelReplyFallback(locale: "zh" | "en", stopReason: st
     : "模型本次未返回可见正文内容。请重试，或在设置中调整输出上限或思考深度。";
 }
 
-function buildNoToolContinuationReq(baseReq: ModelTurnRequest, toolNames: readonly string[], locale: "zh" | "en"): ModelTurnRequest {
-  const note =
-    locale === "en"
-      ? `[Single-turn reply mode] Direct tool execution (${toolNames.join(", ") || "tools"}) is unavailable in this turn. Answer the user directly in clear prose using the context already provided above.`
-      : `[单轮直接回复模式] 当前回合无法执行工具调用（${toolNames.join("、") || "工具"}）。请直接基于上方已提供的上下文用自然语言完整回答用户，不要再次调用工具。`;
+function buildNoToolContinuationReq(
+  baseReq: ModelTurnRequest,
+  toolNames: readonly string[],
+  locale: "zh" | "en",
+  template?: string,
+): ModelTurnRequest {
+  const joinedTools = toolNames.join(locale === "en" ? ", " : "、") || (locale === "en" ? "tools" : "工具");
+  const note = template?.trim()
+    ? renderSafePromptTemplate(template.trim(), { toolNames: joinedTools })
+    : locale === "en"
+      ? `[Single-turn reply mode] Direct tool execution (${joinedTools}) is unavailable in this turn. Answer the user directly in clear prose using the context already provided above.`
+      : `[单轮直接回复模式] 当前回合无法执行工具调用（${joinedTools}）。请直接基于上方已提供的上下文用自然语言完整回答用户，不要再次调用工具。`;
   return {
     ...baseReq,
     tools: [],
@@ -111,6 +120,7 @@ export async function ensureNonEmptySingleTurnResult(params: {
   baseReq: ModelTurnRequest;
   turnRedactor: ReturnType<typeof buildTurnRedactor>;
   locale: "zh" | "en";
+  noToolContinuationTemplate?: string;
   checkBasis: () => { ok: true } | { ok: false; status: number; payload: Record<string, unknown> };
   signal: AbortSignal;
   emitTextDelta?: (delta: string) => void;
@@ -130,6 +140,7 @@ export async function ensureNonEmptySingleTurnResult(params: {
         baseReq,
         primaryResult.toolCalls.map((tc) => tc.name),
         locale,
+        params.noToolContinuationTemplate,
       );
       const retryHandle = modelPort.streamTurn(retryReq);
       if (params.emitTextDelta || params.emitThinkingDelta) {
@@ -270,6 +281,7 @@ export function createGuardedTurnSseResponse(params: {
   commit: (replyText: string) => { ok: true } | { ok: false; status: number; payload: Record<string, unknown> };
   onInvalidate: () => void;
   onFinally: () => void;
+  subscribeExecutorEvents?: (listener: (ev: ExecutorEvent) => void) => () => void;
   formatError: (err: unknown, rawMessage: string) => Record<string, unknown>;
   buildDonePayload: (safeResult: ModelTurnResult) => Record<string, unknown>;
   onEmptyResult?: (
@@ -279,14 +291,66 @@ export function createGuardedTurnSseResponse(params: {
 }): Response {
   const enc = new TextEncoder();
   let closed = false;
+  let streamClosed = false;
+  let unsubscribeExec: (() => void) | null = null;
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
+      const closeStream = () => {
+        closed = true;
+        if (streamClosed) return;
+        streamClosed = true;
+        try { controller.close(); } catch { /* already closed */ }
+      };
       const send = (ev: string, data: unknown) => {
         if (closed) return;
-        try { controller.enqueue(enc.encode(formatSseFrame(ev, data))); } catch { closed = true; }
+        try { controller.enqueue(enc.encode(formatSseFrame(ev, data))); } catch { closeStream(); }
       };
       try {
         send("meta", params.safeMeta);
+        if (params.subscribeExecutorEvents) {
+          unsubscribeExec = params.subscribeExecutorEvents((ev) => {
+            if (closed) return;
+            const basis = params.checkBasis();
+            if (!basis.ok) {
+              params.onInvalidate();
+              send("error", { ...basis.payload, status: basis.status });
+              closeStream();
+              return;
+            }
+            if (ev.type === "tool_start") {
+              send("tool_start", {
+                callId: ev.callId,
+                toolName: ev.toolName,
+                ...(ev.stepIndex !== undefined ? { stepIndex: ev.stepIndex } : {}),
+              });
+            } else if (ev.type === "tool_update") {
+              const safeDelta = params.turnRedactor.redactText(ev.delta);
+              if (safeDelta) {
+                send("tool_update", {
+                  callId: ev.callId,
+                  toolName: ev.toolName,
+                  stream: ev.stream,
+                  delta: safeDelta,
+                });
+              }
+            } else if (ev.type === "tool_end") {
+              send("tool_end", {
+                callId: ev.callId,
+                toolName: ev.toolName,
+                status: ev.status,
+                ...(ev.durationMs !== undefined ? { durationMs: ev.durationMs } : {}),
+                outputSha256: ev.outputSha256,
+              });
+            } else if (ev.type === "s2_status") {
+              send("s2_status", {
+                kind: ev.kind,
+                detail: params.turnRedactor.redactText(ev.detail),
+                ...(ev.attempt !== undefined ? { attempt: ev.attempt } : {}),
+                ...(ev.maxAttempts !== undefined ? { maxAttempts: ev.maxAttempts } : {}),
+              });
+            }
+          });
+        }
         for await (const ev of params.handle.events) {
           if (closed) break;
           if (ev.type === "text_delta" || ev.type === "thinking_delta" || ev.type === "tool_call") {
@@ -355,16 +419,18 @@ export function createGuardedTurnSseResponse(params: {
         if (!basis.ok) send("error", { ...basis.payload, status: basis.status });
         else send("error", params.formatError(err, err instanceof Error ? err.message : "StreamFailed"));
       } finally {
+        unsubscribeExec?.();
+        unsubscribeExec = null;
         params.turnRedactor.clear();
         params.onFinally();
-        if (!closed) {
-          closed = true;
-          try { controller.close(); } catch { /* already closed */ }
-        }
+        closeStream();
       }
     },
     cancel() {
       closed = true;
+      streamClosed = true;
+      unsubscribeExec?.();
+      unsubscribeExec = null;
       params.onInvalidate();
     },
   });

@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "loop": {
+    "maxToolSteps": 12,
+    "maxFollowUpTurns": 4,
+    "maxConsecutiveLengthTruncations": 2,
+    "steeringMode": "all",
+    "followUpMode": "all"
+  },
+  "folding": {
+    "chunkSteps": 4,
+    "softInlineTokenCeiling": 6000,
+    "targetTokens": 2400
+  },
+  "retry": {
+    "enabled": true,
+    "maxRetries": 3,
+    "baseDelayMs": 1000,
+    "maxDelayMs": 15000,
+    "jitterRatio": 0.15
+  },
+  "compaction": {
+    "enabled": true,
+    "reserveTokensRatio": 0.2,
+    "reserveTokensCap": 16384,
+    "keepRecentTokensRatio": 0.25,
+    "keepRecentTokensCap": 20000,
+    "maxOverflowRecoveryPerRun": 1,
+    "livelockRepeatThreshold": 2
+  },
+  "routing": {
+    "lightweightToolBudgetTokens": 1500,
+    "deferMcpToolThreshold": 6,
+    "deferMcpSchemaTokenCeiling": 1200
+  },
+  "tools": {
+    "docReadDefaultLines": 120,
+    "docReadMaxLines": 200,
+    "docSearchDefaultLimit": 20,
+    "docSearchMaxLimit": 100,
+    "docSearchTimeoutMs": 5000,
+    "sandboxDefaultTimeoutMs": 8000,
+    "sandboxMountReadOnlyDefault": true
+  }
+}

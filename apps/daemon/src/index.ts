@@ -24,6 +24,8 @@ import {
 } from "./bootstrap-stores.ts";
 import type { SharedSpaceStore } from "./store-shared-spaces.ts";
 import { abortCollaborationsForTarget, createWaveC1Runtime } from "./collaboration-bootstrap.ts";
+import { createS2AssetRegistry, type S2AssetRegistry } from "./s2-asset-loader.ts";
+import { abortAllActiveDaemonRuns, createS2AssetAuditLogger } from "./s2-space-instructions.ts";
 import { abortS2RunsForTarget, createDaemonS2Factories, recoverIncompleteS2BatchesOnStartup } from "./s2-tool-backend.ts";
 import { createReadOnlyFolderSnapshotProvider } from "./folder-snapshot.ts";
 import { createNodeHonoHandler, normalizeOriginConfig } from "./http-bridge.ts";
@@ -105,6 +107,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let waveC2: WaveC2Runtime | null = null;
   let nodeHub: PrimaryNodeHub | null = null;
   let sharedSpaceHubClose: (() => void) | null = null;
+  let s2AssetRegistry: S2AssetRegistry | null = null;
   let server: http.Server | null = null;
   const activeIsolatedRunAborts = new Map<string, AbortController>();
   const activeCollaborationLocks = new Set<string>();
@@ -117,6 +120,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   const { redactor, leakFirewall, syncRedactor, getRedactorForAuth, getRedactorForSpace, getLeakFirewallForAuth, getLeakFirewallForSpace, getScannerForSpace } = redactorMgr;
 
   const closeAllStores = () => {
+    s2AssetRegistry?.close();
     redactorMgr.clearAll();
     leakFirewall.clearKnownSecrets();
     pendingTrustEffectMeta.clear();
@@ -133,14 +137,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   };
 
   const cleanupOnAbort = async () => {
-    for (const ctrl of activeIsolatedRunAborts.values()) ctrl.abort(new Error("DaemonShuttingDown"));
-    activeIsolatedRunAborts.clear();
-    for (const entry of activeCollaborationAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
-    activeCollaborationAborts.clear();
-    for (const entry of activeS2RunAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
-    activeS2RunAborts.clear();
-    for (const entry of activeConnectorAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
-    activeConnectorAborts.clear();
+    abortAllActiveDaemonRuns({ activeIsolatedRunAborts, activeCollaborationAborts, activeS2RunAborts, activeConnectorAborts });
     sharedSpaceHubClose?.();
     if (nodeHub) await nodeHub.closeAll().catch(() => {});
     if (waveC2) await waveC2.closeAll().catch(() => {});
@@ -439,6 +436,11 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     });
     sharedSpaceHubClose = () => waveE3.sharedSpaceHub.close();
     const activeWaveC2 = waveC2;
+    s2AssetRegistry = createS2AssetRegistry({
+      dataDir, defaultAssetsDir: config.s2DefaultAssetsDir, scanner, redactor,
+      watch: config.watchS2Assets, nowMs, onAuditReload: createS2AssetAuditLogger(activeKernelRef, nowMs),
+    });
+    const activeS2Assets = s2AssetRegistry;
     const routerDeps: DaemonRouterDeps = {
       dataDir,
       daemonHost: host,
@@ -489,6 +491,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       allowedOrigins: originConfig.allowedOrigins,
       webDistDir: config.webDistDir,
       startupReport,
+      s2AssetRegistry: activeS2Assets,
       syncRedactor,
       nowMs,
     };
@@ -565,20 +568,14 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       envelopeStore: waveC1.envelopeStore, executorRegistry: waveC1.executorRegistry,
       browserPort: activeWaveC2.browserPort, mcpManager: activeWaveC2.mcpManager,
       nodeHub: activeNodeHub, sharedSpaces: waveE3.sharedSpaces, sharedSpaceHub: waveE3.sharedSpaceHub,
+      s2AssetRegistry: activeS2Assets,
       createModelSpendStore() {
         return activeStoreRef.createSpendStore(() => activeKernelRef.getAuthorityEpoch());
       },
       async close(): Promise<void> {
         if (closed) return;
         closed = true;
-        for (const ctrl of activeIsolatedRunAborts.values()) ctrl.abort(new Error("DaemonShuttingDown"));
-        activeIsolatedRunAborts.clear();
-        for (const entry of activeCollaborationAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
-        activeCollaborationAborts.clear();
-        for (const entry of activeS2RunAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
-        activeS2RunAborts.clear();
-        for (const entry of activeConnectorAborts.values()) entry.controller.abort(new Error("DaemonShuttingDown"));
-        activeConnectorAborts.clear();
+        abortAllActiveDaemonRuns({ activeIsolatedRunAborts, activeCollaborationAborts, activeS2RunAborts, activeConnectorAborts });
         waveE3.sharedSpaceHub.close();
         await activeNodeHub.closeAll();
         await activeWaveC2.closeAll();

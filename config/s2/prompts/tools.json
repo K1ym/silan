@@ -1,0 +1,62 @@
+{
+  "doc_catalog": {
+    "snippet": "Inspect mounted workspace files, Dynamic Note outlines, and available connector summaries before guessing paths.",
+    "guidelines": [
+      "Check doc_catalog or doc_search before assuming file paths or note IDs."
+    ]
+  },
+  "doc_read_window": {
+    "snippet": "Read bounded line windows of mounted files (returns sha256 and existed state) or Dynamic Note sections (returns baseRevision).",
+    "guidelines": [
+      "Always inspect a file or note with doc_read_window before proposing edits so sha256 and baseRevision stay exact."
+    ]
+  },
+  "doc_search": {
+    "snippet": "Search across mounted workspace files, Dynamic Notes, and Space memory projections without spawning a host shell.",
+    "guidelines": [
+      "Prefer doc_search to locate specific terms, figures, or quotes across large workspaces before opening full windows."
+    ]
+  },
+  "recall_evidence": {
+    "snippet": "Losslessly read back paginated chunks of any previously folded tool result by resultId.",
+    "guidelines": [
+      "When a tool output has been folded into a compact stub, call recall_evidence with the exact resultId to inspect details."
+    ]
+  },
+  "activate_tools": {
+    "snippet": "Activate additional authorized Space or workspace tools on demand when the user request requires capabilities not yet mounted.",
+    "guidelines": [
+      "If a task requires a listed deferred capability, call activate_tools with the exact tool names first."
+    ]
+  },
+  "sandbox_compute": {
+    "snippet": "Run isolated zero-network Node or Python computations for exact arithmetic, tables, CSV reconciliation, or structured validation.",
+    "guidelines": [
+      "Use sandbox_compute for non-trivial arithmetic, totals, percentages, ledger checks, or data transformations instead of mental math."
+    ]
+  },
+  "note_patch_blocks": {
+    "snippet": "Apply structured block updates to a Dynamic Note with baseRevision concurrency protection and human-block safeguards.",
+    "guidelines": [
+      "Pass the exact baseRevision read from doc_read_window when updating a Dynamic Note."
+    ]
+  },
+  "files_patch_batch": {
+    "snippet": "Stage or commit an atomic co-edit across mounted files and Dynamic Notes with expectedPreState verification, unified diff preview, and one-click undo.",
+    "guidelines": [
+      "Keep files_patch_batch atomic and supply exact expectedPreState (existed and sha256) for every target file."
+    ]
+  },
+  "verify_recipe": {
+    "snippet": "Run a Space-configured verification recipe inside the isolated sandbox and return deterministic pass/fail evidence.",
+    "guidelines": [
+      "Run verify_recipe after material edits whenever a relevant Space verification recipe is configured."
+    ]
+  },
+  "request_confirmation": {
+    "snippet": "Pause cleanly and request human confirmation before an irreversible or high-impact step.",
+    "guidelines": [
+      "Call request_confirmation before irreversible actions or when human judgment is explicitly required."
+    ]
+  }
+}

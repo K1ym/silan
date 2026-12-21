@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { IdSchema } from "./common.ts";
 import { IsolatedRecipeTagSchema, IsolationMaskConfigSchema } from "./v04-waveB-isolated.ts";
+import { S2SoftHarnessPolicyOverrideSchema } from "./v05-s2-policy.ts";
 
 export const VerificationRecipeKindSchema = z.enum([
   "checklist",
@@ -82,6 +83,18 @@ export const WorktreeIsolationConfigSchema = z
   .strict();
 export type WorktreeIsolationConfig = z.infer<typeof WorktreeIsolationConfigSchema>;
 
+const SAFE_TOP_LEVEL_INSTRUCTION_FILE_RX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(?:md|txt)$/i;
+
+const SpaceInstructionFileNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .refine(
+    (s) => SAFE_TOP_LEVEL_INSTRUCTION_FILE_RX.test(s) && !s.includes(".."),
+    "instructionFiles entry must be a top-level non-dotfile .md or .txt filename (no paths or dotfiles)",
+  );
+
 export const SpaceCapabilitiesSchema = z
   .object({
     verificationRecipes: z.array(VerificationRecipeSchema).max(32).default([]),
@@ -89,6 +102,9 @@ export const SpaceCapabilitiesSchema = z
     remoteComputeGates: z.array(RemoteComputeGateSchema).max(16).default([]),
     worktreeIsolation: WorktreeIsolationConfigSchema.optional(),
     allowedFallbackProviders: z.array(z.string().trim().min(1).max(64)).max(16).default([]),
+    customInstructions: z.string().max(16_000).optional(),
+    instructionFiles: z.array(SpaceInstructionFileNameSchema).max(8).optional(),
+    harnessPolicyOverride: S2SoftHarnessPolicyOverrideSchema.optional(),
   })
   .strict();
 export type SpaceCapabilities = z.infer<typeof SpaceCapabilitiesSchema>;

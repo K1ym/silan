@@ -1,10 +1,10 @@
-import crypto from "node:crypto";
-import type { ImageContent, TextContent, ToolCall } from "@earendil-works/pi-ai";
+import type { ToolCall } from "@earendil-works/pi-ai";
 import {
+  filterS2ToolsForCapabilities,
+  getS2ToolDescriptor,
   runS2ExecutionLoop,
   type S2HistoryMessage,
   type S2ToolBackend,
-  type S2ToolDescriptor,
 } from "../../../cognition/src/index.ts";
 import type { CapToken, Microkernel, Right } from "../../../kernel/src/index.ts";
 import {
@@ -14,11 +14,21 @@ import {
 } from "../../../secrets/src/index.ts";
 import {
   BudgetExceededError,
+  estimateToolSchemaTokens,
+  selectLightweightToolsWithActivation,
   type ModelPort,
-  type ModelTurnMessage,
   type ModelTurnResult,
-  type TurnToolDefinition,
 } from "../model/index.ts";
+import {
+  createNoopReadOnlyBackend,
+  createS2LifecycleForwarder,
+  defaultS2Cap,
+  modelHistoryToS2,
+  normalizeToolCallId,
+  redactUnknownForHistory,
+  s2HistoryToModel,
+  toTurnToolDefs,
+} from "./s2-adapter-helpers.ts";
 import {
   assertOutboundPromptClean,
   createExecutorStreamRedactors,
@@ -43,149 +53,6 @@ export interface S2ExecutorAdapterOptions {
   redactor?: OutputRedactor;
   scanner?: PreSendSecretScanner;
   nowMs?: () => number;
-}
-
-function defaultS2Cap(kernel: Microkernel, req: ExecutorStepRequest, allowFileWrite: boolean): CapToken {
-  const bootNow = kernel.clock.bootNowMs();
-  const rights: Right[] = (req.capCeiling.allowedRights as Right[]).filter(
-    (r) => r === "ReadPlain" || r === "Propose" || (r === "Commit" && req.spaceId !== null),
-  );
-  if (!rights.includes("ReadPlain")) rights.push("ReadPlain");
-  const target = req.spaceId ? `space:${req.spaceId}` : `compartment:${req.compartmentId}`;
-  return {
-    id: `cap_s2_${crypto.randomUUID().slice(0, 12)}`,
-    issuer: "s2-executor",
-    subject: req.botId ?? "brain",
-    compartment: req.compartmentId,
-    allowedActions: rights.flatMap((right) => [
-      { right, target, purpose: "*", worldScope: "real" as const },
-      ...(right === "Commit" && allowFileWrite && req.spaceId !== null
-        ? [{ right, target: "*", purpose: "file_write", worldScope: "real" as const }]
-        : []),
-    ]),
-    issuedEpoch: kernel.getAuthorityEpoch(),
-    execExpiresBootMs: bootNow + 10 * 60_000,
-    kekExpiresBootMs: bootNow + 10 * 60_000,
-    worldScope: "real",
-    maxDisclosureBits: 0,
-  };
-}
-
-function createNoopReadOnlyBackend(): S2ToolBackend {
-  const fail = (name: string): Promise<never> =>
-    Promise.reject(new Error(`S2BackendNotConfigured: '${name}' requires a daemon Space backend`));
-  return {
-    docCatalog: () => fail("doc_catalog"),
-    docReadWindow: () => fail("doc_read_window"),
-    docSearch: () => fail("doc_search"),
-    sandboxCompute: () => fail("sandbox_compute"),
-    notePatchBlocks: () => fail("note_patch_blocks"),
-    filesPatchBatch: () => fail("files_patch_batch"),
-    verifyRecipe: () => fail("verify_recipe"),
-    requestConfirmation: () => fail("request_confirmation"),
-  };
-}
-
-function modelHistoryToS2(history: readonly ModelTurnMessage[] | undefined): S2HistoryMessage[] {
-  if (!history || history.length === 0) return [];
-  return history.map((m) => {
-    const text =
-      typeof m.content === "string"
-        ? m.content
-        : m.content
-            .filter((b): b is TextContent => b.type === "text")
-            .map((b) => b.text)
-            .join("");
-    if (m.role === "toolResult") {
-      return {
-        role: "toolResult",
-        content: text,
-        toolCallId: m.toolCallId,
-        toolName: m.toolName,
-        isError: m.isError,
-        timestampMs: m.timestampMs,
-      };
-    }
-    if (m.role === "assistant") {
-      return {
-        role: "assistant",
-        content: text,
-        toolCalls: m.toolCalls?.map((tc) => ({
-          id: tc.id,
-          name: tc.name,
-          arguments: tc.arguments,
-        })),
-        timestampMs: m.timestampMs,
-      };
-    }
-    return { role: "user", content: text, timestampMs: m.timestampMs };
-  });
-}
-
-function redactUnknownForHistory(value: unknown, redactor: OutputRedactor | undefined): unknown {
-  if (typeof value === "string") return redactExecutorText(value, redactor);
-  if (Array.isArray(value)) return value.map((v) => redactUnknownForHistory(v, redactor));
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = redactUnknownForHistory(v, redactor);
-    }
-    return out;
-  }
-  return value;
-}
-
-function s2HistoryToModel(
-  s2History: readonly S2HistoryMessage[],
-  initialUserIndex: number,
-  images: readonly ImageContent[] | undefined,
-  redactor: OutputRedactor | undefined,
-): ModelTurnMessage[] {
-  return s2History.map((m, idx) => {
-    if (m.role === "toolResult") {
-      return {
-        role: "toolResult",
-        toolCallId: m.toolCallId ?? `tc_${idx}`,
-        toolName: m.toolName ?? "tool",
-        content: redactExecutorText(m.content, redactor),
-        isError: m.isError,
-        timestampMs: m.timestampMs,
-      };
-    }
-    if (m.role === "assistant") {
-      const toolCalls: ToolCall[] | undefined = m.toolCalls?.map((tc) => ({
-        type: "toolCall",
-        id: tc.id,
-        name: tc.name,
-        arguments: redactUnknownForHistory(tc.arguments, redactor) as ToolCall["arguments"],
-      }));
-      return {
-        role: "assistant",
-        content: redactExecutorText(m.content, redactor),
-        ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
-        timestampMs: m.timestampMs,
-      };
-    }
-    if (idx === initialUserIndex && images && images.length > 0) {
-      return {
-        role: "user",
-        content: [{ type: "text", text: m.content }, ...images],
-        timestampMs: m.timestampMs,
-      };
-    }
-    return { role: "user", content: m.content, timestampMs: m.timestampMs };
-  });
-}
-
-function toTurnToolDefs(tools: readonly S2ToolDescriptor[]): TurnToolDefinition[] {
-  return tools.map((t) => ({
-    name: t.name,
-    description: t.description,
-    parameters: t.parameters,
-    tier: t.tier,
-    priority: t.priority,
-    requiresFileWrite: t.requiresFileWrite,
-  }));
 }
 
 /**
@@ -262,7 +129,6 @@ export class S2ExecutorAdapter implements ExecutorPort {
     let totalCacheWriteTokens = 0;
     let totalCostUsd = 0;
     let anyUsageObserved = false;
-    let sawErrorOrAbort = false;
     let lastTurnResult: ModelTurnResult | null = null;
     const allToolCalls: ToolCall[] = [];
 
@@ -281,13 +147,40 @@ export class S2ExecutorAdapter implements ExecutorPort {
       });
     };
 
-    const allowedRights = effectiveAllowedRights;
-    const allowedToolNames =
-      req.allowedTools && req.allowedTools.length > 0 ? req.allowedTools : undefined;
+    // RT3-W1-B1: Preserve explicit empty `authorizedTools: []` / `initialMountedTools: []` (0 authorized tools)
+    // instead of coercing to `undefined` ("all tools"), while keeping legacy `allowedTools` non-empty fallback.
+    const authorizedToolNames =
+      req.authorizedTools !== undefined
+        ? req.authorizedTools
+        : req.allowedTools && req.allowedTools.length > 0
+          ? req.allowedTools
+          : undefined;
+    // RT-W1-B5: Pre-compute lightweight initialMountedToolNames (with activate_tools at priority 110) when caller
+    // invokes S2ExecutorAdapter directly with `explicitWeight: "lightweight"` and omits `initialMountedTools`.
+    let initialMountedToolNames: readonly string[] | undefined =
+      req.initialMountedTools !== undefined ? req.initialMountedTools : undefined;
+    if (initialMountedToolNames === undefined && req.explicitWeight === "lightweight") {
+      const authDescs = filterS2ToolsForCapabilities({
+        spaceId: req.spaceId,
+        allowFileWrite: effectiveAllowFileWrite,
+        allowedRights: effectiveAllowedRights,
+        allowedToolNames: authorizedToolNames,
+      });
+      const actDesc = getS2ToolDescriptor("activate_tools");
+      const preSelected = selectLightweightToolsWithActivation({
+        allTools: toTurnToolDefs(authDescs, req.s2PromptBundle),
+        activateTool: actDesc ? toTurnToolDefs([actDesc], req.s2PromptBundle)[0] : null,
+        canActivate: effectiveAllowedRights.includes("ReadPlain"),
+        maxLightweightTokens: req.s2Policy?.routing.lightweightToolBudgetTokens,
+      });
+      initialMountedToolNames = preSelected.tools.map((t) => t.name);
+    }
     const isStandaloneTurn =
       req.turnKind === "space_runtime" || req.turnKind === "bot_direct";
     const passthroughTurnTools =
       req.turnTools && req.turnTools.length > 0 ? req.turnTools : undefined;
+    const useSectionedPrompt = Boolean(req.s2PromptBundle || req.staticSystemSections);
+    const forwardLifecycle = createS2LifecycleForwarder(req.onEvent, activeRedactor);
 
     try {
       const loopRes = await runS2ExecutionLoop({
@@ -296,20 +189,30 @@ export class S2ExecutorAdapter implements ExecutorPort {
         compartmentId: req.compartmentId,
         kernel,
         cap,
-        allowedRights,
+        allowedRights: effectiveAllowedRights,
         allowFileWrite: effectiveAllowFileWrite,
-        allowedToolNames,
+        authorizedToolNames,
+        initialMountedToolNames,
         passthroughNonS2ToolCalls: isStandaloneTurn,
         initialHistory,
+        policy: req.s2Policy,
+        promptBundle: req.s2PromptBundle,
+        promptBundleHash: req.s2PromptBundleHash,
+        policyHash: req.s2PolicyHash,
+        modelInfo: { provider: req.provider, modelId: req.modelId },
+        workspaceSummary: req.s2WorkspaceSummary,
+        spaceInstructions: req.s2SpaceInstructions,
+        extraGuidelines: req.s2ExtraGuidelines,
         maxToolSteps: req.maxToolSteps,
         chunkSteps: req.s2ChunkSteps,
         softInlineTokenCeiling: req.s2SoftInlineTokenCeiling,
         targetTokens: req.s2TargetTokens,
         signal: req.signal,
         validateRunBasis: req.validateRunBasis,
+        onLifecycleEvent: forwardLifecycle,
         backend,
         nowMs: this.nowMs,
-        callModel: async ({ stepIndex, history, tools, signal }) => {
+        callModel: async ({ stepIndex, history, tools, initialTools, initialSystemSections, signal }) => {
           if (turnCapUsd !== null && totalCostUsd >= turnCapUsd) {
             throw new BudgetExceededError("task", totalCostUsd, turnCapUsd);
           }
@@ -317,22 +220,63 @@ export class S2ExecutorAdapter implements ExecutorPort {
           let handle: ReturnType<ModelPort["streamTurn"]>;
           try {
             const apiKeyStr = stepKeyBuf ? stepKeyBuf.toString("utf8") : undefined;
-            const turnTools =
+            const usePassthroughTools =
               stepIndex === 0 &&
               passthroughTurnTools &&
-              (tools.length === 0 || passthroughTurnTools.every((t) => !tools.some((s) => s.name === t.name)))
-                ? passthroughTurnTools
-                : toTurnToolDefs(tools);
+              (tools.length === 0 || passthroughTurnTools.every((t) => !tools.some((s) => s.name === t.name)));
+            const hasTranscriptDeltas = history.some((h) => h.role === "system");
+            // Keep leading `SystemMessage` byte-identical across steps when sectioned prompt / deltas are active!
+            const leadingTools = usePassthroughTools
+              ? passthroughTurnTools
+              : useSectionedPrompt || hasTranscriptDeltas
+                ? toTurnToolDefs(initialTools, req.s2PromptBundle)
+                : toTurnToolDefs(tools, req.s2PromptBundle);
+            const trailingToolsRemoved =
+              (useSectionedPrompt || hasTranscriptDeltas) && tools.length === 0 && initialTools.length > 0
+                ? [...new Set([
+                    ...initialTools.map((t) => t.name),
+                    ...history.flatMap((h) => (h.role === "system" && h.toolsAdded ? h.toolsAdded.map((t) => t.name) : [])),
+                  ])].map((name) => ({ name }))
+                : undefined;
+
+            const staticSystemSections = useSectionedPrompt
+              ? (req.staticSystemSections ?? initialSystemSections)
+              : undefined;
+            // RT-W1-B3: Scan final rendered staticSystemSections & any mid-run system section deltas before dispatch.
+            const deltaSectionTexts: Record<string, string> = {};
+            history.forEach((h, hIdx) => {
+              if (h.role === "system" && h.sections) {
+                for (const [k, v] of Object.entries(h.sections)) {
+                  if (typeof v === "string") deltaSectionTexts[`delta_${hIdx}_${k}`] = v;
+                }
+              }
+            });
+            assertOutboundPromptClean(activeScanner, {
+              staticSystemSections: {
+                ...(staticSystemSections ?? {}),
+                ...deltaSectionTexts,
+              },
+            });
+
             const common = {
               provider: req.provider,
               modelId: req.modelId,
               spaceId: req.spaceId,
               taskId: req.taskId ?? `s2:${req.runId}`,
               staticSystemPrefix: req.staticSystemPrefix,
-              tools: turnTools,
+              ...(staticSystemSections ? { staticSystemSections } : {}),
+              tools: leadingTools,
               thinkingEffort: req.thinkingEffort,
               explicitWeight:
-                req.explicitWeight ?? (turnTools.length > 0 ? "heavyweight" : "lightweight"),
+                req.explicitWeight ?? (leadingTools.length > 0 ? "heavyweight" : "lightweight"),
+              // RT2-W1-B3: Prevent a conflicting second pruning pass in ModelPort after `sections.tools` is locked.
+              maxLightweightToolTokens:
+                useSectionedPrompt || hasTranscriptDeltas
+                  ? Math.max(
+                      req.s2Policy?.routing.lightweightToolBudgetTokens ?? 1500,
+                      estimateToolSchemaTokens(leadingTools) + 1,
+                    )
+                  : req.s2Policy?.routing.lightweightToolBudgetTokens,
               maxTokens: req.maxTokens,
               apiKey: apiKeyStr,
               onSpendSettled: (record: {
@@ -365,7 +309,14 @@ export class S2ExecutorAdapter implements ExecutorPort {
                     ...common,
                     dynamicContext: undefined,
                     userText: "",
-                    history: s2HistoryToModel(history, initialUserIndex, req.images, activeRedactor),
+                    history: s2HistoryToModel(
+                      history,
+                      initialUserIndex,
+                      req.images,
+                      activeRedactor,
+                      trailingToolsRemoved,
+                      req.s2PromptBundle,
+                    ),
                   });
             if (stepIndex === 0) req.onStreamReady?.();
           } finally {
@@ -381,20 +332,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
               } else if (ev.type === "thinking_delta") {
                 const safe = streamRedactors.pushThinking(ev.delta);
                 if (safe) req.onModelStreamEvent?.({ type: "thinking_delta", delta: safe });
-              } else if (ev.type === "tool_call") {
-                const safeToolCall: ToolCall = {
-                  ...ev.toolCall,
-                  arguments: redactUnknownForHistory(ev.toolCall.arguments, activeRedactor) as ToolCall["arguments"],
-                };
-                allToolCalls.push(safeToolCall);
-                req.onModelStreamEvent?.({ type: "tool_call", toolCall: safeToolCall });
-                emitRedactedExecutorEvent(req.onEvent, activeRedactor, {
-                  type: "tool_start",
-                  toolName: ev.toolCall.name,
-                  callId: ev.toolCall.id,
-                });
               } else if (ev.type === "error") {
-                sawErrorOrAbort = true;
                 const tail = streamRedactors.flushAll();
                 if (tail.thinkingTail) req.onModelStreamEvent?.({ type: "thinking_delta", delta: tail.thinkingTail });
                 if (tail.deltaTail) req.onModelStreamEvent?.({ type: "text_delta", delta: tail.deltaTail });
@@ -410,10 +348,26 @@ export class S2ExecutorAdapter implements ExecutorPort {
             if (turnCapUsd !== null && totalCostUsd > turnCapUsd) {
               throw new BudgetExceededError("task", totalCostUsd, turnCapUsd);
             }
+            const normalizedRawCalls = turn.toolCalls.map((tc, idx) => ({
+              ...tc,
+              id: normalizeToolCallId(tc.id, stepIndex, idx),
+            }));
+            if (turn.stopReason !== "length") {
+              for (const tc of normalizedRawCalls) {
+                const safeCall: ToolCall = {
+                  ...tc,
+                  arguments: redactUnknownForHistory(tc.arguments, activeRedactor) as ToolCall["arguments"],
+                };
+                allToolCalls.push(safeCall);
+                req.onModelStreamEvent?.({ type: "tool_call", toolCall: safeCall });
+              }
+            }
             return {
               text: redactExecutorText(turn.text, activeRedactor),
               thinking: redactExecutorText(turn.thinking, activeRedactor),
-              toolCalls: turn.toolCalls.map((tc) => ({
+              // Keep raw `tc.arguments` for internal Ring-1.5/backend execution so OutboundLeakFirewall fails closed
+              // on secret exfiltration attempts; `s2HistoryToModel` recursively redacts arguments before step >= 1 upstream.
+              toolCalls: normalizedRawCalls.map((tc) => ({
                 id: tc.id,
                 name: tc.name,
                 arguments: tc.arguments,
@@ -421,7 +375,6 @@ export class S2ExecutorAdapter implements ExecutorPort {
               stopReason: turn.stopReason,
             };
           } catch (err) {
-            sawErrorOrAbort = true;
             streamRedactors.flushAll();
             try {
               await handle.result();
@@ -440,6 +393,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
       const denom = totalInputTokens + totalCacheReadTokens;
       const cachedRatio = denom > 0 ? totalCacheReadTokens / denom : 0;
 
+      // Tool lifecycle (`tool_start`/`tool_update`/`tool_end`) was already emitted in real time via `onLifecycleEvent`.
       const toolTranscripts: ExecutorToolTranscript[] = loopRes.trace.toolCalls.map((t) => {
         const excerpt = redactExecutorText(
           `${t.toolName}(${t.status}${t.batchId ? `, batch=${t.batchId}` : ""}${t.fiberId ? `, fiber=${t.fiberId}` : ""})`,
@@ -447,13 +401,6 @@ export class S2ExecutorAdapter implements ExecutorPort {
         );
         const status: ExecutorToolTranscript["status"] =
           t.status === "blocked" ? "blocked" : t.status === "error" ? "error" : "ok";
-        emitRedactedExecutorEvent(req.onEvent, activeRedactor, {
-          type: "tool_end",
-          toolName: t.toolName,
-          callId: t.callId,
-          status,
-          outputSha256: sha256Text(excerpt),
-        });
         return { toolName: t.toolName, status, outputSha256: sha256Text(excerpt), excerpt };
       });
 
@@ -513,7 +460,6 @@ export class S2ExecutorAdapter implements ExecutorPort {
         suspendedFiberId: loopRes.suspendedFiberId,
       };
     } catch (err) {
-      sawErrorOrAbort = true;
       emitAggregatedUsage("estimated");
       emitRedactedExecutorEvent(req.onEvent, activeRedactor, {
         type: "status",

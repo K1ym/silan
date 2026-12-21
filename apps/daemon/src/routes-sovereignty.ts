@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import { z } from "zod";
-import { detectPreferredLocale } from "../../../packages/cognition/src/index.ts";
+import { detectPreferredLocale, renderSafePromptTemplate } from "../../../packages/cognition/src/index.ts";
 import {
   CLIPPER_MAX_BYTES_CEILING,
   CLIPPER_MAX_REDIRECTS_CEILING,
@@ -420,6 +420,24 @@ export function registerSovereigntyRoutes(
     }
 
     const buildRewritePrompt = (): string => {
+      const rewriteTemplate = deps.s2AssetRegistry?.getSnapshot().prompts.templates.rewriteAssist;
+      if (rewriteTemplate) {
+        const instructionHeader =
+          effectiveLocale === "zh"
+            ? body.instruction
+              ? "请按以下要求改写内容："
+              : "请清晰、简洁地改写以下内容，保留原意："
+            : body.instruction
+              ? "Rewrite according to these instructions:"
+              : "Rewrite clearly and concisely while preserving the original meaning:";
+        const sourceHeader = effectiveLocale === "zh" ? "原文：" : "Original text:";
+        return renderSafePromptTemplate(rewriteTemplate, {
+          instructionHeader,
+          instruction: body.instruction ?? "",
+          sourceHeader,
+          text: body.text,
+        }).trim();
+      }
       if (effectiveLocale === "zh") {
         return body.instruction
           ? `请按以下要求改写内容：\n${body.instruction}\n\n原文：\n${body.text}`
