@@ -232,7 +232,7 @@ export function buildTokenCssVars(state: TokenTuneState, dark: boolean): Record<
     vars["--line-strong"] = `color-mix(in oklab, ${mixBase} ${strongPct}%, transparent)`;
   }
   if (state.surfaceLift !== 0) {
-    const basePage = dark ? "#0e0e0f" : "#ffffff";
+    const basePage = dark ? "#09090b" : "#ffffff";
     const liftMix = dark ? "#ffffff" : "#0e0e0f";
     const amt = Math.min(8, Math.max(1, Math.abs(state.surfaceLift)));
     vars["--canvas"] = `color-mix(in oklab, ${basePage} ${100 - amt}%, ${liftMix})`;

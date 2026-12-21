@@ -10,6 +10,7 @@ import {
   ActionIcon,
   ActionIconGroup,
   Alert,
+  AmbientBackdrop,
   AnimatedNumber,
   Avatar,
   AvatarGroup,
@@ -54,11 +55,13 @@ import {
   ScrollShadow,
   SearchBar,
   SelectField,
+  ShowcaseHero,
   SilanMotionProvider,
   SimpleTabs,
   Skeleton,
   Slider,
   Snippet,
+  SpotlightCard,
   StatCard,
   Switch,
   TextArea,
@@ -233,6 +236,8 @@ test("Wave U1 @silan/ui core, brand, ai & workspace primitives SSR cleanly", () 
         React.createElement(DotGrid, null, React.createElement(GlideHighlight, { layoutId: "test-glide" })),
         React.createElement(OpticalSurface, { variant: "refraction" }, "日光折射"),
         React.createElement(FrostedPanel, null, "磨砂玻璃"),
+        React.createElement(AmbientBackdrop, { tone: "cobalt" }, React.createElement(SpotlightCard, { variant: "frosted" }, "镜面高光卡")),
+        React.createElement(ShowcaseHero, { title: "Silan Design System", subtitle: "本地优先设计语言" }),
         React.createElement(Divider, { label: "分隔" }),
         React.createElement(
           ResizablePanelGroup,
@@ -313,5 +318,7 @@ test("Wave U1 @silan/ui core, brand, ai & workspace primitives SSR cleanly", () 
   assert.match(html, /sk-••••9876/);
   assert.match(html, /多步推理链路/);
   assert.match(html, /日光折射/);
+  assert.match(html, /镜面高光卡/);
+  assert.match(html, /Silan Design System/);
   assert.doesNotMatch(html, /role="status"[^>]*正在处理/);
 });

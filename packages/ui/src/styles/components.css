@@ -75,10 +75,9 @@
   color: var(--ink-3);
 }
 
-/* ── Range Slider & Hairline Controls ───────────────────────────────────── */
+/* ── Range Slider & Hairline Controls (full track/thumb styling in materials.css) ── */
 .silan-range {
   accent-color: var(--accent);
-  cursor: pointer;
 }
 
 /* ── Sonner Unstyled Toast Surface ──────────────────────────────────────── */

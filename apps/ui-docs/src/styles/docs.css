@@ -8,9 +8,14 @@
 
 /* Silan Design & UX Studio Craft Canvas & Viewport Frame */
 .studio-stage-grid {
-  background-color: var(--page);
+  background-color: var(--canvas);
+  background-image: radial-gradient(circle, var(--line) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.dark .studio-stage-grid {
+  background-color: var(--canvas);
   background-image: radial-gradient(circle, var(--line-soft) 1px, transparent 1px);
-  background-size: 18px 18px;
 }
 
 .studio-mobile-bezel {
@@ -19,7 +24,7 @@
   border: var(--border-hairline) solid var(--line-strong);
   border-radius: var(--radius-sheet);
   background: var(--page);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--silan-shadow-raised);
   overflow: hidden;
 }
 
@@ -27,7 +32,7 @@
   font-family: var(--font-mono);
   font-weight: 400;
   font-size: var(--text-meta);
-  line-height: 1.6;
+  line-height: 1.65;
   tab-size: 2;
 }
 

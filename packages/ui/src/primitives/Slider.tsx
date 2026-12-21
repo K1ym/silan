@@ -22,12 +22,11 @@ export interface SliderProps<T extends SliderValueType = number> {
 }
 
 const THUMB_CLASS =
-  "size-4 rounded-full border border-line-strong bg-surface shadow-thumb outline-none transition-transform duration-micro hover:border-ink-3 focus-visible:ring-2 focus-visible:ring-ring-accent has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring-accent data-[dragging]:scale-110 data-[dragging]:border-accent";
+  "size-3.5 rounded-full border border-accent bg-surface shadow-thumb outline-none transition-transform duration-micro hover:scale-110 focus-visible:ring-2 focus-visible:ring-ring-accent has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring-accent data-[dragging]:scale-115 data-[dragging]:ring-2 data-[dragging]:ring-ring-accent";
 
 /**
  * Headless Silan Slider primitive wrapping `@base-ui/react/slider`.
- * Cleanly supports both single scalar `number` values and `[min, max]` range tuples,
- * with SSR-safe indexed thumbs and optional tabular-nums live readout.
+ * Slim 4px recessed rail with Forget-Me-Not Cobalt fill and precision 14px porcelain thumb.
  */
 export function Slider<T extends SliderValueType = number>({
   value,
@@ -87,7 +86,7 @@ export function Slider<T extends SliderValueType = number>({
             <span />
           )}
           {showValue && (
-            <BaseSlider.Value className="text-meta text-ink-3 tabular-nums">
+            <BaseSlider.Value className="font-mono text-meta font-normal text-ink-3 tabular-nums">
               {(formattedValues, rawValues) => {
                 if (formatValue) {
                   return rawValues.length > 1
@@ -102,7 +101,7 @@ export function Slider<T extends SliderValueType = number>({
       )}
 
       <BaseSlider.Control className="flex w-full cursor-pointer touch-none select-none items-center py-2 max-sm:min-h-10 data-[disabled]:cursor-not-allowed">
-        <BaseSlider.Track className="h-1.5 w-full rounded-full bg-inset">
+        <BaseSlider.Track className="h-1 w-full rounded-full bg-line-strong">
           <BaseSlider.Indicator className="rounded-full bg-accent" />
           <BaseSlider.Thumb
             index={0}

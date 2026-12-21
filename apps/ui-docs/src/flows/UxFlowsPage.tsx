@@ -42,19 +42,19 @@ const JOURNEYS: readonly {
     id: "s2",
     step: "02",
     title: "S2 执行与打断",
-    summary: "实时思考计时 · 展开工具步骤 · 运行中软插话 · 2PC 确认与一键撤回",
+    summary: "流式思考与多步推理链 · 运行中软插话 · 2PC 确认与一键撤回",
   },
   {
     id: "note",
     step: "03",
     title: "动态笔记共编",
-    summary: "格式与表格浮栏 · / 区块菜单 · 人工块保护 · 边注 2 次忽略归档 · 409 冲突",
+    summary: "格式与表格浮栏 · / 区块菜单 · 人工块保护 · 边注 2 次忽略归档",
   },
   {
     id: "privacy",
     step: "04",
     title: "隐私边界与遗忘",
-    summary: "粘贴凭据脱敏拦截 · 信任单元封套调档 · 彻底遗忘二次确认与诚实空态",
+    summary: "粘贴凭据脱敏拦截 · 信任单元封套调档 · 彻底遗忘二次确认",
   },
   {
     id: "mobile",
@@ -67,7 +67,7 @@ const JOURNEYS: readonly {
 /**
  * Tab 2 · Interactive UX Flows Studio Page.
  * Hosts 5 zero-backend deterministic journeys composed from real `@silan/ui` components,
- * paired with the floating bottom `UxDirectorBar` scenario injector.
+ * with generous bottom clearance (`pb-28`) so the floating frosted `UxDirectorBar` never overlaps content.
  */
 export function UxFlowsPage({
   activeJourney,
@@ -75,7 +75,6 @@ export function UxFlowsPage({
   dark,
   onToggleDark,
   viewport,
-  onViewportChange,
   notify,
 }: UxFlowsPageProps) {
   const [scenario, setScenario] = useState<UxDirectorScenario>("normal");
@@ -109,11 +108,11 @@ export function UxFlowsPage({
   const wrapInMobileFrame = viewport === "mobile" && activeJourney !== "mobile";
 
   return (
-    <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-5 px-4 pt-5 pb-12 sm:px-6">
+    <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-6 pt-2 pb-28">
       {/* 5-Journey Selector Strip */}
       <nav
         aria-label="核心交互体验流程选择"
-        className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5"
+        className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5"
       >
         {JOURNEYS.map((j) => {
           const active = j.id === activeJourney;
@@ -125,16 +124,16 @@ export function UxFlowsPage({
               data-journey-tab={j.id}
               onClick={() => onSelectJourney(j.id)}
               className={cn(
-                "flex flex-col items-start gap-1 rounded-card border px-3.5 py-2.5 text-left transition-colors duration-fast",
+                "flex flex-col items-start gap-1.5 rounded-card px-4 py-3 text-left transition-colors duration-fast",
                 active
-                  ? "border-line-accent bg-accent-tint shadow-hairline"
-                  : "border-line bg-surface hover:bg-hover",
+                  ? "bg-accent-tint ring-1 ring-inset ring-line-accent"
+                  : "bg-canvas hover:bg-hover",
               )}
             >
               <div className="flex w-full items-center justify-between gap-2">
                 <span
                   className={cn(
-                    "font-mono font-normal text-micro tabular-nums",
+                    "font-mono text-meta font-normal tabular-nums",
                     active ? "text-accent-ink" : "text-ink-4",
                   )}
                 >
@@ -142,64 +141,72 @@ export function UxFlowsPage({
                 </span>
                 {active && <span aria-hidden="true" className="size-1.5 rounded-full bg-accent" />}
               </div>
-              <div className={cn("text-ui font-medium", active ? "text-ink" : "text-ink-2")}>
+              <div className={cn("text-ui font-heading", active ? "text-ink" : "text-ink-2")}>
                 {j.title}
               </div>
-              <p className="line-clamp-2 text-micro leading-relaxed text-ink-3">{j.summary}</p>
+              <p className="line-clamp-2 text-meta leading-ui text-ink-3">{j.summary}</p>
             </button>
           );
         })}
       </nav>
 
-      {/* Active Journey Context Banner */}
-      <header className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line-soft bg-canvas px-4 py-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <SilanUiIcon name="playbook" size={14} active />
-            <span className="font-mono font-normal text-meta text-accent-ink tabular-nums">
+      {/* Borderless Editorial Journey Header */}
+      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-line-soft pb-4">
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <SilanUiIcon name="playbook" size={16} active />
+            <span className="font-mono text-meta font-normal text-accent-ink tabular-nums">
               {currentJourney.step}
             </span>
-            <h2 className="font-display text-subhead font-heading text-ink">
+            <h2 className="font-display text-heading font-heading tracking-heading text-ink">
               {currentJourney.title}
             </h2>
-            <Badge tone={scenario === "rate_limit_429" ? "red" : scenario === "approval_pending" ? "amber" : "accent"} pill>
+            <Badge
+              tone={
+                scenario === "rate_limit_429"
+                  ? "red"
+                  : scenario === "approval_pending"
+                    ? "amber"
+                    : "accent"
+              }
+              pill
+            >
               当前场景：{currentScenarioMeta.label}
             </Badge>
           </div>
-          <p className="mt-1 text-meta text-ink-3">{currentJourney.summary}</p>
+          <p className="text-base text-ink-2">{currentJourney.summary}</p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 text-micro text-ink-4">
+        <div className="flex shrink-0 items-center gap-2 text-meta text-ink-4">
           <span>零后端确定性状态机</span>
           <span>·</span>
           <span>实时组合 @silan/ui 真实组件</span>
         </div>
       </header>
 
-      {/* Interactive Journey Stage */}
-      <main
+      {/* Spacious Interactive Journey Stage */}
+      <section
+        aria-label="交互旅程舞台"
         className={cn(
-          "studio-stage-grid rounded-sheet border border-line-soft p-4 sm:p-6",
+          "studio-stage-grid rounded-sheet p-5 ring-1 ring-inset ring-line-soft sm:p-8",
           activeJourney === "mobile" && "flex justify-center",
         )}
       >
         {activeJourney === "mobile" ? (
           renderJourneyStage()
         ) : wrapInMobileFrame ? (
-          <div className="studio-mobile-bezel mx-auto p-3.5">{renderJourneyStage()}</div>
+          <div className="studio-mobile-bezel mx-auto p-4">{renderJourneyStage()}</div>
         ) : (
           <div className="mx-auto w-full max-w-[1160px]">{renderJourneyStage()}</div>
         )}
-      </main>
+      </section>
 
-      {/* Floating Bottom UX Director Bar */}
+      {/* Floating Frosted Glass UX Director Dock */}
       <UxDirectorBar
         scenario={scenario}
         onScenarioChange={handleScenarioChange}
         dark={dark}
         onToggleDark={onToggleDark}
-        viewport={viewport}
-        onViewportChange={onViewportChange}
         onResetJourney={handleResetJourney}
       />
     </div>
