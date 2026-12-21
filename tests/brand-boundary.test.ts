@@ -25,6 +25,9 @@ const BANNED_BRAND_TERMS: ReadonlyArray<string> = [
   "张总",
   "陈总",
   "渠道返点",
+  "被欠着",
+  "我欠别人",
+  "别人欠我",
 ];
 
 // Historical pre-v0.4 prototype archived for reference only

@@ -109,6 +109,7 @@ Self-hosted SIL OFL 1.1 subsets live in [`fonts/`](./fonts/) (`~46 KB` total, lo
 | ~~擦除~~ | **彻底遗忘** | Forget | Connects Ring-0 cryptographic erasure directly to Forget-Me-Not |
 | ~~旁注提醒~~ | **边注** | Margin Note | Quiet, non-intrusive edge annotations |
 | ~~多 AI 中继~~ | **模型路由** | Model Routing | Neutral provider & model orchestration |
+| ~~被欠着 / 我欠别人 / 别人欠我~~ | **我来跟进 / 对方跟进** | My Follow-ups / Awaiting Others | Neutral, calm bidirectional commitment labels (zero debt or legal tone) |
 
 ### Live Execution Status Copy
 
