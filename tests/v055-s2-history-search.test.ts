@@ -1679,6 +1679,274 @@ test("W2.5-10 (B4 + NB1..NB4 Adversarial): Superseded-lineage governance, empty 
   }
 });
 
+test("W2.5-11 (Red-Team R2 Hardening): closes R2-B1 (>1000-turn oracle + shrinkage bisection), R2-B2 (nested-tx delete), R2-B3 (cross-bot botInSpace/conv superseded isolation), and R2-NB1 (cap truncation)", async () => {
+  const dataDir = makeTempDir("silan-w25-r2-");
+  const daemon = await createDaemon({ dataDir, port: 0, disableExternalHarnesses: true });
+  const tok = daemon.authToken!;
+  try {
+    const spA = (await apiPostJsonHelper(daemon.url, tok, "/api/spaces", { name: "R2 Space A" })).json.space as { id: string; compartmentId: string };
+    const spB = (await apiPostJsonHelper(daemon.url, tok, "/api/spaces", { name: "R2 Space B" })).json.space as { id: string; compartmentId: string };
+    const bot1 = (await apiPostJsonHelper(daemon.url, tok, "/api/bots", { name: "R2Bot1", handle: "r2b1", personaPrompt: "Bot 1" })).json.bot as { id: string; compartmentId: string };
+    const bot2 = (await apiPostJsonHelper(daemon.url, tok, "/api/bots", { name: "R2Bot2", handle: "r2b2", personaPrompt: "Bot 2" })).json.bot as { id: string; compartmentId: string };
+    await apiPostJsonHelper(daemon.url, tok, `/api/spaces/${spA.id}/bots`, { botId: bot1.id });
+    await apiPostJsonHelper(daemon.url, tok, `/api/spaces/${spA.id}/bots`, { botId: bot2.id });
+
+    const spaceBSecret = ["SpaceB", "_CrOracleSecret_", "918273", "XYZ999"].join("");
+    assert.equal(
+      (await apiJson(daemon.url, tok, "POST", "/api/secrets", { name: "R2_SPB_TOK", value: spaceBSecret, spaceId: spB.id })).status,
+      201,
+    );
+
+    const db = daemon.store.getDatabase();
+    // R2-B1 Vector 1A & R2-NB1: Seed 1 old secret turn + 1,005 newer turns (> MAX_REGEX_SCAN_TURNS = 1000)
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const ins = db.prepare(
+        `INSERT INTO chat_turns(id, space_id, compartment_id, conversation_id, turn_weight, user_prompt, assistant_reply, created_at_ms)
+         VALUES (?, ?, ?, ?, 'lightweight', ?, ?, ?)`,
+      );
+      ins.run("turn_old_secret_r2", spA.id, spA.compartmentId, "conv_r2_a", `hello ${spaceBSecret}`, "ack", 1_000);
+      for (let i = 0; i < 100; i += 1) {
+        ins.run(`turn_hello_${i}`, spA.id, spA.compartmentId, "conv_r2_a", `hello world ${i}`, "ok", 2_000 + i);
+      }
+      for (let i = 0; i < 905; i += 1) {
+        ins.run(`turn_filler_${i}`, spA.id, spA.compartmentId, "conv_r2_a", `filler note ${i}`, "ok", 10_000 + i);
+      }
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+
+    const anonRedact = (s: string) => daemon.redactor.redactText(s, { anonymous: true });
+    const deps = { dataDir, kernel: daemon.kernel, store: daemon.store, memoryStore: daemon.memoryStore };
+    const authHuman = { ok: true, principal: "human:local", isHuman: true };
+    const spaceAObj = daemon.store.getSpace(spA.id)!;
+
+    const oracleTrue = await searchSovereignHistory({
+      deps,
+      auth: authHuman,
+      space: spaceAObj,
+      bot: null,
+      args: S2DocSearchArgsSchema.parse({ query: "hello REDACTED SpaceB_Cr", sources: ["history"], limit: 5, includeTraces: false }),
+      redactText: anonRedact,
+    });
+    const oracleFalse = await searchSovereignHistory({
+      deps,
+      auth: authHuman,
+      space: spaceAObj,
+      bot: null,
+      args: S2DocSearchArgsSchema.parse({ query: "hello REDACTED WrongGuess", sources: ["history"], limit: 5, includeTraces: false }),
+      redactText: anonRedact,
+    });
+    assert.deepStrictEqual(oracleTrue.hits, oracleFalse.hits, "R2-B1 (1A): >1000-turn search must have zero raw FTS5 secret oracle");
+    assert.equal(oracleTrue.hits.some((h) => h.turnId === "turn_old_secret_r2"), false);
+    // R2-NB1: 1,006 turns > 1,000 cap must surface truncated=true even with 0 hits
+    assert.equal(oracleTrue.truncated, true, "R2-NB1: 1000-turn scan cap must propagate truncated=true");
+
+    // R2-B1 Vector 1B: 150 repeated long secrets shrink redacted text by >4096 chars before secret straddling 266,240
+    const repeatedSecrets = `${spaceBSecret} `.repeat(220);
+    const padLen = Math.max(0, 266_220 - repeatedSecrets.length);
+    const giantPayload = `${repeatedSecrets}${"a".repeat(padLen)}MARKER_1B_9 ${spaceBSecret} TAIL_OK`;
+    saveS2TurnTrajectory({
+      dataDir,
+      kernel: daemon.kernel,
+      trajectory: {
+        version: 1,
+        turnId: "turn_r2_shrink_trace",
+        runId: "run_r2_shrink",
+        conversationId: "conv_r2_shrink",
+        spaceId: spA.id,
+        botId: null,
+        botCompartmentId: null,
+        compartmentId: spA.compartmentId,
+        actorId: "human:local",
+        messages: [
+          { role: "user", content: "run shrink probe" },
+          { role: "toolResult", toolName: "sandbox_compute", content: giantPayload },
+        ],
+        trace: makeFakeExecutionTrace("run_r2_shrink"),
+        createdAtMs: Date.now(),
+      },
+    });
+    const shrinkRes = await searchSovereignHistory({
+      deps,
+      auth: authHuman,
+      space: spaceAObj,
+      bot: null,
+      args: S2DocSearchArgsSchema.parse({ query: "MARKER_1B_9", sources: ["history"], conversationId: "conv_r2_shrink" }),
+      redactText: anonRedact,
+    });
+    assert.equal(shrinkRes.hits.length, 1);
+    assert.equal(shrinkRes.hits[0]!.snippet.includes("SpaceB_Cr"), false, "R2-B1 (1B): shrinkage bisection must NEVER leak secret prefix");
+    assert.equal(shrinkRes.hits[0]!.snippet.includes("[REDACTED]"), true);
+
+    // R2-B2: Calling deleteSpaceConversationWithTurnIds / deleteBotConversationWithTurnIds INSIDE an outer transaction must NOT crash
+    daemon.store.recordChatTurn({
+      id: "turn_r2_nested_sp",
+      spaceId: spB.id,
+      compartmentId: spB.compartmentId,
+      conversationId: "conv_r2_nested_sp",
+      turnWeight: "lightweight",
+      userPrompt: "nested tx delete space",
+      assistantReply: "ok",
+      provider: "local",
+      modelId: "test",
+    });
+    daemon.store.bots.recordBotChatTurn({
+      id: "turn_r2_nested_bot",
+      botId: bot1.id,
+      compartmentId: bot1.compartmentId,
+      conversationId: "conv_r2_nested_bot",
+      turnWeight: "lightweight",
+      userPrompt: "nested tx delete bot",
+      assistantReply: "ok",
+      provider: "local",
+      modelId: "test",
+      harness: "s2",
+    });
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const delSp = daemon.store.deleteSpaceConversationWithTurnIds(spB.id, "conv_r2_nested_sp");
+      const delBot = daemon.store.deleteBotConversationWithTurnIds(bot1.id, "conv_r2_nested_bot");
+      assert.equal(delSp.deletedTurns, 1);
+      assert.equal(delBot.deletedTurns, 1);
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+
+    // R2-B3: Cross-bot `botInSpace` and foreign `conversation` superseded quotes must NOT leak across bots or scopes
+    const now = Date.now();
+    daemon.store.recordChatTurn({
+      id: "turn_r2_b3_probe",
+      spaceId: spB.id,
+      compartmentId: spB.compartmentId,
+      conversationId: "conv_r2_b3",
+      turnWeight: "lightweight",
+      userPrompt: "check BOT1_PRIVATE_QUOTE_7788 and CONV_OTHER_QUOTE_9911",
+      assistantReply: "noted",
+      provider: "local",
+      modelId: "test",
+      createdAtMs: now,
+    });
+    daemon.memoryStore.upsertEntry({
+      id: "mem_r2_bot1_v1",
+      lineageId: "lin_r2_bot1_priv",
+      compartmentId: spB.compartmentId,
+      scope: "botInSpace",
+      spaceId: spB.id,
+      botId: bot1.id,
+      layer: "L1",
+      title: "Bot1 Private v1",
+      content: "Old BOT1_PRIVATE_QUOTE_7788",
+      provenance: "verified",
+      evidenceQuote: "BOT1_PRIVATE_QUOTE_7788",
+      confidence: 0.9,
+      recordedAtMs: now - 2000,
+    });
+    daemon.memoryStore.upsertEntry({
+      id: "mem_r2_bot1_v2",
+      lineageId: "lin_r2_bot1_priv",
+      compartmentId: spB.compartmentId,
+      scope: "botInSpace",
+      spaceId: spB.id,
+      botId: bot1.id,
+      layer: "L1",
+      title: "Bot1 Private v2",
+      content: "New BOT1_PRIVATE_QUOTE_NEW",
+      provenance: "verified",
+      evidenceQuote: "BOT1_PRIVATE_QUOTE_NEW",
+      confidence: 0.95,
+      recordedAtMs: now - 1000,
+    });
+    daemon.memoryStore.upsertEntry({
+      id: "mem_r2_conv_v1",
+      lineageId: "lin_r2_conv_other",
+      compartmentId: spB.compartmentId,
+      scope: "conversation",
+      spaceId: spB.id,
+      conversationId: "conv_other_foreign",
+      layer: "L1",
+      title: "Other Conv v1",
+      content: "Old CONV_OTHER_QUOTE_9911",
+      provenance: "verified",
+      evidenceQuote: "CONV_OTHER_QUOTE_9911",
+      confidence: 0.9,
+      recordedAtMs: now - 2000,
+    });
+    daemon.memoryStore.upsertEntry({
+      id: "mem_r2_conv_v2",
+      lineageId: "lin_r2_conv_other",
+      compartmentId: spB.compartmentId,
+      scope: "conversation",
+      spaceId: spB.id,
+      conversationId: "conv_other_foreign",
+      layer: "L1",
+      title: "Other Conv v2",
+      content: "New CONV_OTHER_QUOTE_NEW",
+      provenance: "verified",
+      evidenceQuote: "CONV_OTHER_QUOTE_NEW",
+      confidence: 0.95,
+      recordedAtMs: now - 1000,
+    });
+
+    await apiPostJsonHelper(daemon.url, tok, `/api/spaces/${spB.id}/bots`, { botId: bot1.id });
+    await apiPostJsonHelper(daemon.url, tok, `/api/spaces/${spB.id}/bots`, { botId: bot2.id });
+    const spaceBObj = daemon.store.getSpace(spB.id)!;
+    const bot1Obj = daemon.store.bots.getBot(bot1.id)!;
+    const bot2Obj = daemon.store.bots.getBot(bot2.id)!;
+
+    // Bot 2 must NOT see Bot 1's botInSpace superseded quote
+    const bot2Res = await searchSovereignHistory({
+      deps,
+      auth: { ok: true, principal: `bot:${bot2.id}`, isHuman: false, spaceId: spB.id },
+      space: spaceBObj,
+      bot: bot2Obj,
+      args: S2DocSearchArgsSchema.parse({ query: "BOT1_PRIVATE_QUOTE_7788", sources: ["history"], conversationId: "conv_r2_b3" }),
+      redactText: (s) => s,
+    });
+    assert.equal(bot2Res.hits.length, 1);
+    assert.equal(bot2Res.hits[0]!.superseded, undefined, "R2-B3: Bot 2 must NOT observe Bot 1's botInSpace superseded quote");
+
+    // Bot 1 CAN see its own botInSpace superseded quote
+    const bot1Res = await searchSovereignHistory({
+      deps,
+      auth: { ok: true, principal: `bot:${bot1.id}`, isHuman: false, spaceId: spB.id },
+      space: spaceBObj,
+      bot: bot1Obj,
+      args: S2DocSearchArgsSchema.parse({ query: "BOT1_PRIVATE_QUOTE_7788", sources: ["history"], conversationId: "conv_r2_b3" }),
+      redactText: (s) => s,
+    });
+    assert.equal(bot1Res.hits[0]!.superseded, true, "R2-B3: Bot 1 must still observe its own botInSpace superseded quote");
+
+    // Foreign conversation superseded quote must NOT leak into conv_r2_b3
+    const convRes = await searchSovereignHistory({
+      deps,
+      auth: authHuman,
+      space: spaceBObj,
+      bot: null,
+      args: S2DocSearchArgsSchema.parse({ query: "CONV_OTHER_QUOTE_9911", sources: ["history"], conversationId: "conv_r2_b3" }),
+      redactText: (s) => s,
+    });
+    assert.equal(convRes.hits[0]!.superseded, undefined, "R2-B3: Foreign conversation superseded quote must NOT leak");
+
+    // excludedCompartmentIds direct check on memoryStore.listSupersededEvidenceQuotes
+    assert.deepStrictEqual(
+      daemon.memoryStore.listSupersededEvidenceQuotes(spB.compartmentId, {
+        excludedCompartmentIds: new Set([spB.compartmentId]),
+        callerBotId: bot1.id,
+      }),
+      [],
+      "R2-B3: excludedCompartmentIds must fail closed",
+    );
+  } finally {
+    await daemon.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 async function apiPostJsonHelper(baseUrl: string, token: string, urlPath: string, body: unknown) {
   const res = await apiJson(baseUrl, token, "POST", urlPath, body);
   assert.equal(res.status, 201, `Expected 201 for POST ${urlPath}, got ${res.status}`);

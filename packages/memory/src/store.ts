@@ -176,20 +176,40 @@ export class MemoryProjectionStore {
   /**
    * Lists distinct non-empty `evidence_quote` values from superseded (`is_head = 0`) revisions
    * inside `compartmentId` whose lineage has an active (`is_head = 1`) head in the same compartment.
-   * Fail-closed on shredded compartments and respects `excludedBotIds`.
+   * Fail-closed on shredded / excluded compartments, enforces `bot` / `botInSpace` & `conversation`
+   * scope isolation (zero cross-bot or foreign-conversation oracle), and respects `excludedBotIds`.
    */
   listSupersededEvidenceQuotes(
     compartmentId: string,
-    opts?: { excludedBotIds?: ReadonlySet<string> },
+    opts?: {
+      excludedBotIds?: ReadonlySet<string>;
+      excludedCompartmentIds?: ReadonlySet<string>;
+      callerBotId?: string | null;
+      conversationId?: string;
+    },
   ): string[] {
-    if (isCompartmentShreddedInDb(this.db, compartmentId)) return [];
+    if (opts?.excludedCompartmentIds?.has(compartmentId) || isCompartmentShreddedInDb(this.db, compartmentId)) {
+      return [];
+    }
     const excludedBots = opts?.excludedBotIds ? [...opts.excludedBotIds] : [];
     const params: Array<string> = [compartmentId];
-    let botClause = "";
+    let clauses = "";
     if (excludedBots.length > 0) {
       const ph = excludedBots.map(() => "?").join(", ");
-      botClause = ` AND (old_e.bot_id IS NULL OR old_e.bot_id NOT IN (${ph})) AND (head_e.bot_id IS NULL OR head_e.bot_id NOT IN (${ph}))`;
+      clauses += ` AND (old_e.bot_id IS NULL OR old_e.bot_id NOT IN (${ph})) AND (head_e.bot_id IS NULL OR head_e.bot_id NOT IN (${ph}))`;
       params.push(...excludedBots, ...excludedBots);
+    }
+    if (opts?.callerBotId) {
+      clauses += ` AND (old_e.scope NOT IN ('bot', 'botInSpace') OR old_e.bot_id = ?) AND (head_e.scope NOT IN ('bot', 'botInSpace') OR head_e.bot_id = ?)`;
+      params.push(opts.callerBotId, opts.callerBotId);
+    } else {
+      clauses += ` AND old_e.scope NOT IN ('bot', 'botInSpace') AND head_e.scope NOT IN ('bot', 'botInSpace')`;
+    }
+    if (opts?.conversationId) {
+      clauses += ` AND (old_e.scope != 'conversation' OR old_e.conversation_id = ?) AND (head_e.scope != 'conversation' OR head_e.conversation_id = ?)`;
+      params.push(opts.conversationId, opts.conversationId);
+    } else {
+      clauses += ` AND old_e.scope != 'conversation' AND head_e.scope != 'conversation'`;
     }
     const rows = this.db
       .prepare(
@@ -203,7 +223,7 @@ export class MemoryProjectionStore {
          WHERE old_e.compartment_id = ?
            AND old_e.is_head = 0
            AND length(trim(old_e.evidence_quote)) >= 3
-           AND trim(old_e.evidence_quote) != trim(head_e.evidence_quote)${botClause}
+           AND trim(old_e.evidence_quote) != trim(head_e.evidence_quote)${clauses}
          ORDER BY old_e.recorded_at DESC
          LIMIT 500`,
       )

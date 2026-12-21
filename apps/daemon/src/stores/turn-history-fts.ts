@@ -644,68 +644,69 @@ export function searchRawConversationTurnsInDb(
     for (const r of rows) addCandidate(r, "substring");
   };
 
-  if (rawCodePoints >= 3) {
-    // Tier 1: Exact literal substring via trigram FTS5
-    runFts(quoteFtsTerm(parsed.raw));
-  } else {
-    // Pure 1-2 char literal (e.g. CJK "锁", "报价", ASCII "v2", "é")
-    runLike([parsed.raw], "AND");
-    if (
-      ignoreCase &&
-      hitMap.size < limit &&
-      /[^\x00-\x7f]/.test(parsed.raw) &&
-      parsed.raw.toLowerCase() !== parsed.raw.toUpperCase()
-    ) {
-      // Bounded scan for non-ASCII 1-2 char Unicode case folding (SQLite LIKE only folds ASCII)
+  if (redactText) {
+    // Zero-oracle post-redaction path (R2-B1): when `redactText` is provided, NEVER pre-filter or rank
+    // on unredacted SQLite/FTS5/LIKE text (which would otherwise create an oracle beyond MAX_REGEX_SCAN_TURNS
+    // or under BM25 ranking). Evaluate strictly over the deterministic bounded scope window post-redaction.
+    if (!opts.signal?.aborted && Date.now() < deadlineMs) {
       const recentRows = db
         .prepare(
-          `SELECT t.* FROM ${tableName} t WHERE ${whereSql} ORDER BY t.created_at_ms DESC, t.rowid DESC LIMIT ?`,
+          `SELECT t.* FROM ${tableName} t
+           WHERE ${whereSql}
+           ORDER BY t.created_at_ms DESC, t.rowid DESC
+           LIMIT ?`,
         )
-        .all(...baseParams, MAX_REGEX_SCAN_TURNS) as unknown as RawTurnRow[];
-      for (const r of recentRows) addCandidate(r, "substring");
+        .all(...baseParams, MAX_REGEX_SCAN_TURNS + 1) as unknown as RawTurnRow[];
+      if (recentRows.length > MAX_REGEX_SCAN_TURNS) {
+        scanCapped = true;
+      }
+      const boundedRows = scanCapped ? recentRows.slice(0, MAX_REGEX_SCAN_TURNS) : recentRows;
+      for (const r of boundedRows) {
+        if (opts.signal?.aborted || Date.now() >= deadlineMs) break;
+        addCandidate(r, redactedMatchKind);
+      }
     }
-  }
+  } else {
+    if (rawCodePoints >= 3) {
+      // Tier 1: Exact literal substring via trigram FTS5
+      runFts(quoteFtsTerm(parsed.raw));
+    } else {
+      // Pure 1-2 char literal (e.g. CJK "锁", "报价", ASCII "v2", "é")
+      runLike([parsed.raw], "AND");
+      if (
+        ignoreCase &&
+        hitMap.size < limit &&
+        /[^\x00-\x7f]/.test(parsed.raw) &&
+        parsed.raw.toLowerCase() !== parsed.raw.toUpperCase()
+      ) {
+        // Bounded scan for non-ASCII 1-2 char Unicode case folding (SQLite LIKE only folds ASCII)
+        const recentRows = db
+          .prepare(
+            `SELECT t.* FROM ${tableName} t WHERE ${whereSql} ORDER BY t.created_at_ms DESC, t.rowid DESC LIMIT ?`,
+          )
+          .all(...baseParams, MAX_REGEX_SCAN_TURNS) as unknown as RawTurnRow[];
+        for (const r of recentRows) addCandidate(r, "substring");
+      }
+    }
 
-  if (ignoreCase) {
-    // Tier 2: Multi-token AND intersection (handles tokens separated across prompt/reply)
-    if (hitMap.size < limit && parsed.longTokens.length > 0 && (parsed.allTokens.length > 1 || parsed.raw !== parsed.longTokens[0])) {
-      runFts(parsed.longTokens.map(quoteFtsTerm).join(" "), parsed.shortTokens, "AND");
-    } else if (hitMap.size < limit && parsed.shortTokens.length > 1) {
-      runLike(parsed.shortTokens, "AND");
-    }
+    if (ignoreCase) {
+      // Tier 2: Multi-token AND intersection (handles tokens separated across prompt/reply)
+      if (hitMap.size < limit && parsed.longTokens.length > 0 && (parsed.allTokens.length > 1 || parsed.raw !== parsed.longTokens[0])) {
+        runFts(parsed.longTokens.map(quoteFtsTerm).join(" "), parsed.shortTokens, "AND");
+      } else if (hitMap.size < limit && parsed.shortTokens.length > 1) {
+        runLike(parsed.shortTokens, "AND");
+      }
 
-    // Tier 3: Relaxed OR fallback for multi-token queries or unspaced long CJK phrases
-    if (hitMap.size < limit && parsed.longTokens.length > 1) {
-      runFts(parsed.longTokens.map(quoteFtsTerm).join(" OR "));
-    }
-    if (hitMap.size < limit && parsed.cjkTrigrams.length > 0) {
-      runFts(parsed.cjkTrigrams.map(quoteFtsTerm).join(" OR "));
-    }
-    if (hitMap.size === 0 && parsed.cjkBigrams.length > 0) {
-      runLike(parsed.cjkBigrams, "OR");
-    }
-  }
-
-  // Zero-oracle sweep: when redactText is active, unconditionally evaluate up to MAX_REGEX_SCAN_TURNS
-  // unseen scoped turns post-redaction so raw FTS5 matches can NEVER short-circuit or alter hit sets,
-  // ordering, scores, matchKind, or truncation flags (even when limit=1 or query mentions `[REDACTED]`).
-  if (redactText && !opts.signal?.aborted && Date.now() < deadlineMs) {
-    const recentRows = db
-      .prepare(
-        `SELECT t.* FROM ${tableName} t
-         WHERE ${whereSql}
-         ORDER BY t.created_at_ms DESC, t.rowid DESC
-         LIMIT ?`,
-      )
-      .all(...baseParams, MAX_REGEX_SCAN_TURNS + 1) as unknown as RawTurnRow[];
-    if (recentRows.length > MAX_REGEX_SCAN_TURNS) {
-      scanCapped = true;
-    }
-    const boundedRows = scanCapped ? recentRows.slice(0, MAX_REGEX_SCAN_TURNS) : recentRows;
-    for (const r of boundedRows) {
-      if (opts.signal?.aborted || Date.now() >= deadlineMs) break;
-      if (evaluatedIds.has(r.id)) continue;
-      addCandidate(r, redactedMatchKind);
+      // Tier 3: Relaxed OR fallback for multi-token queries or unspaced long CJK phrases
+      if (hitMap.size < limit && parsed.longTokens.length > 1) {
+        runFts(parsed.longTokens.map(quoteFtsTerm).join(" OR "));
+      }
+      if (hitMap.size < limit && parsed.cjkTrigrams.length > 0) {
+        runFts(parsed.cjkTrigrams.map(quoteFtsTerm).join(" OR "));
+      }
+      if (hitMap.size === 0 && parsed.cjkBigrams.length > 0) {
+        runLike(parsed.cjkBigrams, "OR");
+      }
     }
   }
 

@@ -52,7 +52,6 @@ import { collectShreddedExclusions } from "./turn-persistence.ts";
 const MAX_SCANNED_TRACES = 200;
 const MAX_SCANNED_VAULTS = 64;
 const MAX_ENTRY_SCAN_CHARS = 256 * 1024;
-const REDACT_OVERLAP_CHARS = 4096;
 const SUPERSEDED_SCORE_MULTIPLIER = 0.35;
 const MAX_SNIPPET_CHARS = 300;
 const REGEX_LINE_BATCH_SIZE = 128;
@@ -462,7 +461,12 @@ export async function searchSovereignHistory(
 
   const excludeSuperseded = args.excludeSuperseded === true;
   const supersededQuotes = deps.memoryStore
-    .listSupersededEvidenceQuotes(access.compartmentId, { excludedBotIds: access.excludedBotIds })
+    .listSupersededEvidenceQuotes(access.compartmentId, {
+      excludedBotIds: access.excludedBotIds,
+      excludedCompartmentIds: access.excludedCompartmentIds,
+      callerBotId: access.botId,
+      conversationId: args.conversationId,
+    })
     .map((q) => redactText(q).replace(/\s+/g, " ").trim().toLowerCase())
     .filter((q) => q.length >= 3 && !/^\[redacted(?::[^\]]+)?\]$/.test(q));
   const isTextSuperseded = (safeText: string): boolean => {
@@ -475,13 +479,10 @@ export async function searchSovereignHistory(
     rawText: string,
     alreadyRedacted = false,
   ): { matched: boolean; snippet: string; score: number; safeText: string } => {
-    // Redact with a +4096 overlap window BEFORE clamping to MAX_ENTRY_SCAN_CHARS so secrets straddling
-    // the 256 KiB boundary are redacted intact rather than bisected.
-    const preRedact =
-      rawText.length > MAX_ENTRY_SCAN_CHARS + REDACT_OVERLAP_CHARS
-        ? truncateUtf16Safe(rawText, MAX_ENTRY_SCAN_CHARS + REDACT_OVERLAP_CHARS)
-        : rawText;
-    const redactedFull = alreadyRedacted ? preRedact : redactText(preRedact);
+    // Redact the intact string FIRST (persisted trace/vault entries are already size-capped and
+    // OutputRedactor is linear Aho-Corasick) before clamping to MAX_ENTRY_SCAN_CHARS, preventing
+    // any outer-cut secret bisection even when earlier redactions shrink string length (R2-B1).
+    const redactedFull = alreadyRedacted ? rawText : redactText(rawText);
     const safeText =
       redactedFull.length > MAX_ENTRY_SCAN_CHARS
         ? truncateUtf16Safe(redactedFull, MAX_ENTRY_SCAN_CHARS)
@@ -521,7 +522,7 @@ export async function searchSovereignHistory(
   if (turnRes.timedOut) {
     timedOut = true;
     truncated = true;
-  } else if (turnRes.truncated && turnRes.hits.length >= turnQueryLimit) {
+  } else if (turnRes.truncated) {
     truncated = true;
   }
 
@@ -564,12 +565,19 @@ export async function searchSovereignHistory(
   // 2. Encrypted compartment S2 traces (`s2_trace_*.enc.json`) & vaults (`s2_vault_*.enc.json`)
   const includeTraces = args.includeTraces ?? true;
   let dirIntact = false;
-  if (includeTraces && !signal?.aborted && !budget.exhausted && !timedOut && Date.now() < deadlineMs) {
-    try {
-      assertArtifactsDirIntegrity(deps.dataDir, access.compartmentId);
-      dirIntact = true;
-    } catch {
-      dirIntact = false;
+  if (includeTraces) {
+    if (signal?.aborted) {
+      truncated = true;
+    } else if (budget.exhausted || timedOut || Date.now() >= deadlineMs) {
+      timedOut = true;
+      truncated = true;
+    } else {
+      try {
+        assertArtifactsDirIntegrity(deps.dataDir, access.compartmentId);
+        dirIntact = true;
+      } catch {
+        dirIntact = false;
+      }
     }
   }
 
@@ -603,7 +611,8 @@ export async function searchSovereignHistory(
       if (!matchesTimeWindow(traj.createdAtMs, sinceMs, untilMs)) continue;
 
       for (const msg of traj.messages) {
-        if (signal?.aborted || Date.now() >= deadlineMs || budget.exhausted || timedOut) break;
+        if (signal?.aborted) { truncated = true; break; }
+        if (Date.now() >= deadlineMs || budget.exhausted || timedOut) { timedOut = true; truncated = true; break; }
         if (msg.role === "system") continue;
         if (isPersistedOriginExcluded(msg, access.excludedBotIds, access.excludedCompartmentIds)) continue;
         const msgTs = msg.timestampMs ?? traj.createdAtMs;
@@ -634,7 +643,8 @@ export async function searchSovereignHistory(
         }
         if (msg.toolCalls && msg.toolCalls.length > 0) {
           for (const tc of msg.toolCalls) {
-            if (signal?.aborted || Date.now() >= deadlineMs || budget.exhausted || timedOut) break;
+            if (signal?.aborted) { truncated = true; break; }
+            if (Date.now() >= deadlineMs || budget.exhausted || timedOut) { timedOut = true; truncated = true; break; }
             const callText = `${tc.name} ${JSON.stringify(tc.arguments)}`;
             const m = matchRedacted(callText);
             if (!m.matched) continue;
@@ -695,7 +705,8 @@ export async function searchSovereignHistory(
       if (snap.botId && access.excludedBotIds.has(snap.botId)) continue;
 
       for (const entry of snap.entries) {
-        if (signal?.aborted || Date.now() >= deadlineMs || budget.exhausted || timedOut) break;
+        if (signal?.aborted) { truncated = true; break; }
+        if (Date.now() >= deadlineMs || budget.exhausted || timedOut) { timedOut = true; truncated = true; break; }
         if (
           isPersistedOriginExcluded(
             {
