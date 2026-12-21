@@ -1,0 +1,583 @@
+import crypto from "node:crypto";
+import type { ImageContent } from "@earendil-works/pi-ai";
+import {
+  filterS2ToolsForCapabilities,
+  getS2ToolDescriptor,
+  S2MessageQueue,
+  S2_TOOL_DESCRIPTORS,
+} from "../../../../packages/cognition/src/index.ts";
+import {
+  DEFAULT_BOT_CAP_PRESET,
+  attenuateBotCapPreset,
+  normalizeBotHarness,
+  S2_TOOL_NAMES,
+  type Bot,
+  type BotCapPreset,
+  type FailoverCandidate,
+  type S2PromptBundle,
+  type Space,
+  type SpaceBot,
+  type ThinkingEffort,
+  type TurnWeight,
+} from "../../../../packages/contracts/src/index.ts";
+import type { Right } from "../../../../packages/kernel/src/index.ts";
+import type { MemoryAccessContext } from "../../../../packages/memory/src/index.ts";
+import {
+  type ExecutorEvent,
+  type ExecutorStepRequest,
+  type ExecutorStepResult,
+} from "../../../../packages/ports/src/executor/index.ts";
+import {
+  resolveContextWindow,
+  selectLightweightToolsWithActivation,
+  selectTurnTools,
+  type ModelStreamEvent,
+  type ModelStreamHandle,
+  type ModelTurnMessage,
+  type ModelTurnResult,
+  type ToolSelectionResult,
+  type TurnToolDefinition,
+} from "../../../../packages/ports/src/model/index.ts";
+import type { OutputRedactor, PreSendSecretScanner } from "../../../../packages/secrets/src/index.ts";
+import { executeStepWithSafeFailover, EXTERNAL_CLI_HARNESSES } from "./executor-failover-runner.ts";
+import { buildRuntimeS2RunConfig, type RuntimeS2RunConfig } from "../s2/space-instructions.ts";
+import { createS2ToolBackend, mintSpaceS2Cap } from "../s2/tool-backend.ts";
+import { persistS2TurnOutcome, prepareS2TurnHydrationAndMcp } from "../s2/turn-persistence.ts";
+import { getCallerSpaceScanner, SILAN_TURN_TOOLS } from "./tools.ts";
+import { filterToolsForBot, filterToolsForPreparedSpeaker, type PreparedSpaceTurnSpeaker } from "./bot-turn.ts";
+import type { DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
+
+const S2_TOOL_NAME_SET = new Set<string>(S2_TOOL_NAMES);
+
+export type StandaloneHarnessResolution =
+  | {
+      ok: true;
+      executedHarness: string;
+      speakerHarness: string;
+      isExternal: boolean;
+    }
+  | {
+      ok: false;
+      status: 501;
+      error: string;
+    };
+
+/**
+ * Wave E2 Standalone Routing Gate (`Plan §3.7` + `§4.3`):
+ * 1. Explicit per-turn external harness (`body.harness` in `codex`/`claude`/`pi`/`acp`/`antigravity`):
+ *    - If `disableExternalHarnesses === true` (zero-CLI benchmark mode): fail closed `501 ExternalHarnessDisabled`.
+ *    - Otherwise route directly through Wave E2 `--unshare-all` OS confinement + Unix-socket MCP bridge!
+ * 2. Legacy stored Bot preference (`body.harness` omitted, stored harness is external slug e.g. `"claude"`):
+ *    - Preserve v0.4 compatibility (`executedHarness: "model"`, `speakerHarness: configuredHarness`).
+ * 3. Built-in `"s2"` / `"model"`: route directly to `S2ExecutorAdapter` / `ModelExecutorAdapter`.
+ */
+export function resolveStandaloneTurnHarness(params: {
+  requestedHarness?: string;
+  configuredHarness?: string;
+  disableExternalHarnesses?: boolean;
+}): StandaloneHarnessResolution {
+  if (params.requestedHarness !== undefined) {
+    const norm = normalizeBotHarness(params.requestedHarness);
+    if (norm === "s2" || norm === "model") {
+      return { ok: true, executedHarness: norm, speakerHarness: norm, isExternal: false };
+    }
+    if (EXTERNAL_CLI_HARNESSES.has(norm)) {
+      if (params.disableExternalHarnesses) {
+        return {
+          ok: false,
+          status: 501,
+          error: `ExternalHarnessDisabled: harness '${params.requestedHarness}' is disabled in zero-CLI mode`,
+        };
+      }
+      return { ok: true, executedHarness: norm, speakerHarness: norm, isExternal: true };
+    }
+    return {
+      ok: false,
+      status: 501,
+      error: `ExternalHarnessUnsupported: unknown harness '${params.requestedHarness}'`,
+    };
+  }
+
+  if (!params.configuredHarness) {
+    return { ok: true, executedHarness: "s2", speakerHarness: "s2", isExternal: false };
+  }
+  const normCfg = normalizeBotHarness(params.configuredHarness);
+  if (normCfg === "s2" || normCfg === "model") {
+    return { ok: true, executedHarness: normCfg, speakerHarness: normCfg, isExternal: false };
+  }
+  if (EXTERNAL_CLI_HARNESSES.has(normCfg) || normCfg.length > 0) {
+    return {
+      ok: true,
+      executedHarness: "model",
+      speakerHarness: params.configuredHarness,
+      isExternal: false,
+    };
+  }
+  return { ok: true, executedHarness: "s2", speakerHarness: "s2", isExternal: false };
+}
+
+function s2DescriptorsToTurnTools(
+  descs: readonly (typeof S2_TOOL_DESCRIPTORS)[number][],
+  promptBundle?: S2PromptBundle,
+): TurnToolDefinition[] {
+  return descs.map((d) => ({
+    name: d.name,
+    description: promptBundle?.toolPrompts[d.name]?.description?.trim() || d.description,
+    parameters: d.parameters,
+    tier: d.tier,
+    priority: d.priority,
+    requiresFileWrite: d.requiresFileWrite,
+  }));
+}
+
+export function selectStandaloneTurnTools(params: {
+  executedHarness: string;
+  turnWeight: TurnWeight;
+  spaceId: string | null;
+  isHuman?: boolean;
+  prepared?: PreparedSpaceTurnSpeaker;
+  bot?: Bot | null;
+  maxLightweightTokens?: number;
+  promptBundle?: S2PromptBundle;
+}): {
+  effectiveAllTools: TurnToolDefinition[];
+  toolSelection: ToolSelectionResult;
+  allowedToolNames: Set<string>;
+  droppedToolNames: string[];
+  usingLegacyToolSet: boolean;
+} {
+  const activeBot = params.prepared?.bot ?? params.bot ?? null;
+  const whitelist = activeBot?.toolWhitelist ?? [];
+  const hasExplicitLegacyOnlyWhitelist =
+    whitelist.length > 0 && whitelist.every((name) => !S2_TOOL_NAME_SET.has(name) && !name.startsWith("mcp__"));
+
+  if (params.executedHarness === "model" || hasExplicitLegacyOnlyWhitelist) {
+    const effectiveAllTools = params.prepared
+      ? filterToolsForPreparedSpeaker(SILAN_TURN_TOOLS, params.prepared)
+      : activeBot
+        ? filterToolsForBot(SILAN_TURN_TOOLS, activeBot)
+        : [...SILAN_TURN_TOOLS];
+    const toolSelection = selectTurnTools(effectiveAllTools, params.turnWeight, {
+      maxLightweightTokens: params.maxLightweightTokens,
+    });
+    const allowedToolNames = new Set(toolSelection.tools.map((t) => t.name));
+    const droppedToolNames = SILAN_TURN_TOOLS.filter((t) => !allowedToolNames.has(t.name)).map((t) => t.name);
+    return {
+      effectiveAllTools,
+      toolSelection,
+      allowedToolNames,
+      droppedToolNames,
+      usingLegacyToolSet: true,
+    };
+  }
+
+  const activeSpaceBot = params.prepared?.spaceBot ?? null;
+  const isHumanCaller = params.isHuman !== false;
+  const capPreset: BotCapPreset = activeBot
+    ? attenuateBotCapPreset(activeBot.capPreset, activeSpaceBot?.capCeiling)
+    : isHumanCaller
+      ? {
+          ...DEFAULT_BOT_CAP_PRESET,
+          allowFileWrite: params.spaceId !== null,
+          allowedRights: params.spaceId !== null ? ["ReadPlain", "Propose", "Commit"] : ["ReadPlain", "Propose"],
+        }
+      : {
+          ...DEFAULT_BOT_CAP_PRESET,
+          allowFileWrite: false,
+          allowedRights: ["ReadPlain"],
+        };
+  const s2Filtered = filterS2ToolsForCapabilities({
+    spaceId: params.spaceId,
+    allowFileWrite: capPreset.allowFileWrite && params.spaceId !== null,
+    allowedRights: capPreset.allowedRights as Right[],
+    allowedToolNames: whitelist.length > 0 ? whitelist : undefined,
+  });
+  const effectiveAllTools = s2DescriptorsToTurnTools(s2Filtered, params.promptBundle);
+  // RT-W1-B5 / QA-W1-B3 / RT2-W1-B3: Whenever ANY authorized tool (heavy OR core) is deferred by tier/budget,
+  // unconditionally reserve `activate_tools` first and fill remaining budget with core tools for 1:1 parity.
+  const actDesc = getS2ToolDescriptor("activate_tools");
+  const toolSelection =
+    params.turnWeight === "lightweight"
+      ? selectLightweightToolsWithActivation({
+          allTools: effectiveAllTools,
+          activateTool: actDesc ? s2DescriptorsToTurnTools([actDesc], params.promptBundle)[0] : null,
+          canActivate: capPreset.allowedRights.includes("ReadPlain"),
+          maxLightweightTokens: params.maxLightweightTokens,
+        })
+      : selectTurnTools(effectiveAllTools, params.turnWeight, {
+          maxLightweightTokens: params.maxLightweightTokens,
+        });
+  const allowedToolNames = new Set(effectiveAllTools.map((t) => t.name));
+  if (toolSelection.tools.some((t) => t.name === "activate_tools")) {
+    allowedToolNames.add("activate_tools");
+  }
+  const mountedSet = new Set(toolSelection.tools.map((t) => t.name));
+  const droppedToolNames = S2_TOOL_DESCRIPTORS.filter(
+    (t) => t.name !== "activate_tools" && !mountedSet.has(t.name),
+  ).map((t) => t.name);
+  return {
+    effectiveAllTools,
+    toolSelection,
+    allowedToolNames,
+    droppedToolNames,
+    usingLegacyToolSet: false,
+  };
+}
+
+export interface BridgedTurnExecution {
+  readonly runId: string;
+  readonly promptBundleHash: string;
+  readonly policyHash: string;
+  readonly handle: ModelStreamHandle;
+  readonly ready: Promise<void>;
+  subscribeExecutorEvents(listener: (ev: ExecutorEvent) => void): () => void;
+  getStepResult(): ExecutorStepResult | null;
+  getFailoverMeta(): { executedHarness: string; handoffIds: string[] };
+}
+
+/**
+ * Bridges standalone `/api/runtime/turn` and `/api/bots/:id/turn` through `deps.executorRegistry`
+ * (`S2ExecutorAdapter`, `ModelExecutorAdapter`, and confined Wave E2 external CLI harnesses)
+ * with safe-checkpoint failover (`HandoffBundleV1` + `executor_attempts`).
+ */
+export function startStandaloneExecutorTurn(params: {
+  deps: RouteSafeDaemonDeps;
+  auth: DaemonAuthContext;
+  executedHarness: string;
+  turnKind: "space_runtime" | "bot_direct";
+  turnId: string;
+  space: Space | null;
+  bot: Bot | null;
+  spaceBot?: SpaceBot | null;
+  actorId: string;
+  conversationId: string;
+  taskId?: string;
+  provider: string;
+  modelId: string;
+  fallbackCandidates?: readonly FailoverCandidate[];
+  sourceCompartmentIds?: readonly string[];
+  staticSystemPrefix: string;
+  dynamicContext: string;
+  prompt: string;
+  history: readonly ModelTurnMessage[];
+  images?: readonly ImageContent[];
+  thinkingEffort?: ThinkingEffort;
+  turnWeight: TurnWeight;
+  toolSelection: ToolSelectionResult;
+  effectiveAllTools: readonly TurnToolDefinition[];
+  usingLegacyToolSet: boolean;
+  mutableAllowedToolNames?: Set<string>;
+  maxTokens?: number;
+  apiKey?: string;
+  redactor?: OutputRedactor;
+  scanner?: PreSendSecretScanner;
+  /** Pre-locked Run-Scoped S2 config captured once at turn entry (prevents dual `getSnapshot()` races). */
+  s2RunConfig?: RuntimeS2RunConfig;
+  memoryCtx?: MemoryAccessContext;
+  validateRunBasis: () => { ok: true } | { ok: false; reason: string };
+  abortController: AbortController;
+}): BridgedTurnExecution {
+  const { deps, executedHarness, space, bot } = params;
+  const runId = `run_${params.turnId}`;
+  const compartmentId = space?.compartmentId ?? bot?.compartmentId ?? "system:audit";
+  const effectiveScanner = getCallerSpaceScanner(deps, params.auth, space);
+  // Run-Scoped immutable snapshot lock: reuse caller-locked config when provided (single `getSnapshot()` per turn).
+  const s2RunConfig =
+    params.s2RunConfig ??
+    buildRuntimeS2RunConfig({
+      registry: deps.s2AssetRegistry,
+      dataDir: deps.dataDir,
+      space,
+      botId: bot?.id ?? null,
+      redactor: params.redactor,
+      scanner: effectiveScanner,
+    });
+  const capPreset: BotCapPreset = bot
+    ? attenuateBotCapPreset(bot.capPreset, params.spaceBot?.capCeiling)
+    : params.auth.isHuman
+      ? {
+          ...DEFAULT_BOT_CAP_PRESET,
+          allowFileWrite: space !== null,
+          allowedRights: space !== null ? ["ReadPlain", "Propose", "Commit"] : ["ReadPlain", "Propose"],
+        }
+      : {
+          ...DEFAULT_BOT_CAP_PRESET,
+          allowFileWrite: false,
+          allowedRights: ["ReadPlain"],
+        };
+  const nonHumanAgentScope = `agent:${params.auth.principal?.trim() || "unknown"}`;
+  const effectiveActorScope = bot ? `bot:${bot.id}` : params.auth.isHuman ? "silan:brain" : nonHumanAgentScope;
+  const effectiveCap: BotCapPreset =
+    space === null
+      ? {
+          ...capPreset,
+          allowFileWrite: false,
+          allowedRights: capPreset.allowedRights.filter((r) => r === "ReadPlain" || r === "Propose"),
+        }
+      : capPreset;
+
+  const queue: Array<ModelStreamEvent | { type: "__end__" }> = [];
+  const bufferedExecutorEvents: ExecutorEvent[] = [];
+  let executorEventListener: ((ev: ExecutorEvent) => void) | null = null;
+  let notify: (() => void) | null = null;
+  let streamEnded = false;
+  let streamFailure: unknown = null;
+  let stepResult: ExecutorStepResult | null = null;
+  let finalExecutedHarness = executedHarness;
+  let finalHandoffIds: string[] = [];
+  let readySettled = false;
+  let resolveReady!: () => void;
+  let rejectReady!: (err: unknown) => void;
+  const ready = new Promise<void>((res, rej) => {
+    resolveReady = () => {
+      if (readySettled) return;
+      readySettled = true;
+      res();
+    };
+    rejectReady = (err: unknown) => {
+      if (readySettled) return;
+      readySettled = true;
+      rej(err);
+    };
+  });
+  ready.catch(() => {});
+
+  const pushEvent = (ev: ModelStreamEvent | { type: "__end__" }) => {
+    queue.push(ev);
+    if (notify) {
+      const wake = notify;
+      notify = null;
+      wake();
+    }
+  };
+
+  const needsS2Backend =
+    executedHarness === "s2" ||
+    EXTERNAL_CLI_HARNESSES.has(executedHarness) ||
+    Boolean(params.fallbackCandidates?.some((c) => c.harness === "s2" || EXTERNAL_CLI_HARNESSES.has(c.harness)));
+
+  const steerQueue = needsS2Backend
+    ? new S2MessageQueue({
+        steeringMode: s2RunConfig.policy.loop.steeringMode,
+        followUpMode: s2RunConfig.policy.loop.followUpMode,
+        nowMs: deps.nowMs,
+      })
+    : undefined;
+
+  deps.activeS2RunAborts.set(runId, {
+    spaceId: space?.id ?? null,
+    botId: bot?.id ?? null,
+    ownerActorId: params.actorId,
+    controller: params.abortController,
+    steerQueue,
+  });
+
+  let activeOnBeforeMutation: ((effectRef: string) => void) | null = null;
+  const s2Backend = needsS2Backend
+    ? createS2ToolBackend({
+        deps,
+        auth: params.auth,
+        space,
+        bot,
+        actorId: params.actorId,
+        actorScope: effectiveActorScope,
+        runId,
+        memoryCtx: params.memoryCtx,
+        redactor: params.redactor,
+        ...(space?.spaceKind === "shared" ? { leakFirewall: deps.getLeakFirewallForSpace(space.id) } : {}),
+        validateRunBasis: params.validateRunBasis,
+        onBeforeMutatingEffect: (effectRef) => activeOnBeforeMutation?.(effectRef),
+      })
+    : undefined;
+
+  const s2Cap = needsS2Backend
+    ? mintSpaceS2Cap({
+        deps,
+        spaceId: space?.id ?? null,
+        compartmentId,
+        subject: bot ? `bot:${bot.id}` : params.auth.isHuman ? "brain" : nonHumanAgentScope,
+        allowedRights: effectiveCap.allowedRights as Right[],
+        allowFileWrite: effectiveCap.allowFileWrite && space !== null,
+      })
+    : undefined;
+
+  const stepReq: ExecutorStepRequest = {
+    runId,
+    spaceId: space?.id ?? null,
+    compartmentId,
+    botId: bot?.id ?? null,
+    botCompartmentId: bot?.compartmentId,
+    provider: params.provider,
+    modelId: params.modelId,
+    staticSystemPrefix: s2RunConfig.promptBundle.systemPreamble || params.staticSystemPrefix,
+    dynamicContext: params.dynamicContext,
+    prompt: params.prompt,
+    turnKind: params.turnKind,
+    taskId: params.taskId,
+    conversationId: params.conversationId,
+    history: params.history,
+    images: params.images,
+    thinkingEffort: params.thinkingEffort,
+    explicitWeight: params.turnWeight,
+    turnTools: params.usingLegacyToolSet ? params.effectiveAllTools : params.toolSelection.tools,
+    allowedTools: params.toolSelection.tools.map((t) => t.name),
+    authorizedTools: params.usingLegacyToolSet ? [] : params.effectiveAllTools.map((t) => t.name),
+    initialMountedTools: params.usingLegacyToolSet ? [] : params.toolSelection.tools.map((t) => t.name),
+    capCeiling: effectiveCap,
+    mountedFolders: space?.mountedFolders ?? [],
+    maxTokens: params.maxTokens,
+    maxCostUsd: effectiveCap.maxSpendUsdPerTurn,
+    apiKey: params.apiKey,
+    redactor: params.redactor,
+    outboundRedactor: deps.redactor,
+    scanner: effectiveScanner,
+    s2Backend,
+    s2Kernel: deps.kernel,
+    s2Cap,
+    s2Policy: s2RunConfig.policy,
+    s2PromptBundle: s2RunConfig.promptBundle,
+    s2PromptBundleHash: s2RunConfig.promptBundleHash,
+    s2PolicyHash: s2RunConfig.policyHash,
+    s2WorkspaceSummary: s2RunConfig.workspaceSummary,
+    s2SpaceInstructions: s2RunConfig.spaceInstructions,
+    s2SteerQueue: steerQueue,
+    validateRunBasis: params.validateRunBasis,
+    onEvent: (ev) => {
+      if (
+        ev.type === "tool_start" ||
+        ev.type === "tool_update" ||
+        ev.type === "tool_end" ||
+        ev.type === "s2_status"
+      ) {
+        if (executorEventListener) executorEventListener(ev);
+        else if (bufferedExecutorEvents.length < 256) bufferedExecutorEvents.push(ev);
+      }
+    },
+    onModelStreamEvent: (ev) => {
+      if (ev.type === "done" || ev.type === "error") return;
+      pushEvent(ev);
+    },
+    onStreamReady: () => resolveReady(),
+    signal: params.abortController.signal,
+  };
+
+  const sourceCompartmentIds = [
+    ...new Set([
+      compartmentId,
+      ...(bot?.compartmentId ? [bot.compartmentId] : []),
+      ...(params.sourceCompartmentIds ?? []),
+    ]),
+  ];
+
+  const resultPromise: Promise<ModelTurnResult> = (async () => {
+    if (needsS2Backend) {
+      const prepared = await prepareS2TurnHydrationAndMcp({
+        deps, auth: params.auth, space, bot, compartmentId, conversationId: params.conversationId,
+        runId, turnId: params.turnId, turnWeight: params.turnWeight, usingLegacyToolSet: params.usingLegacyToolSet,
+        capCeiling: effectiveCap, policy: s2RunConfig.policy, history: params.history,
+        baseAuthorizedTools: stepReq.authorizedTools ?? [], baseInitialMountedTools: stepReq.initialMountedTools ?? [],
+        redactor: params.redactor, onBeforeMutatingEffect: (ref) => activeOnBeforeMutation?.(ref),
+      });
+      if (prepared.s2ToolRegistry) stepReq.s2ToolRegistry = prepared.s2ToolRegistry;
+      stepReq.authorizedTools = prepared.authorizedTools;
+      stepReq.initialMountedTools = prepared.initialMountedTools;
+      if (params.mutableAllowedToolNames) {
+        for (const name of prepared.authorizedTools) params.mutableAllowedToolNames.add(name);
+      }
+      stepReq.history = prepared.enrichedHistory;
+      if (prepared.initialVaultEntries.length > 0) stepReq.s2InitialVaultEntries = prepared.initialVaultEntries;
+    }
+    const outcome = await executeStepWithSafeFailover({
+      deps, auth: params.auth, space, bot, compartmentId, sourceCompartmentIds,
+      primary: { harness: executedHarness, provider: params.provider, modelId: params.modelId },
+      fallbackCandidates: params.fallbackCandidates, baseStepReq: stepReq, s2Backend, s2Cap, effectiveCap,
+      turnWeight: params.turnWeight, toolSelection: params.toolSelection, redactor: params.redactor,
+      scanner: effectiveScanner, validateRunBasis: params.validateRunBasis,
+      setMutationHook: (hook) => { activeOnBeforeMutation = hook; },
+      onModelStreamEvent: (ev) => { if (ev.type !== "done" && ev.type !== "error") pushEvent(ev); },
+      onStreamReady: () => resolveReady(),
+    });
+    persistS2TurnOutcome({
+      deps, space, bot, compartmentId, conversationId: params.conversationId, turnId: params.turnId,
+      runId, actorId: params.actorId, actorScope: effectiveActorScope, provider: outcome.stepResult.provider,
+      modelId: outcome.stepResult.modelId, turnWeight: params.turnWeight, thinkingEffort: params.thinkingEffort,
+      maxTokens: params.maxTokens, maxSpendUsdPerTurn: effectiveCap.maxSpendUsdPerTurn ?? null,
+      staticSystemPrefix: stepReq.staticSystemPrefix, dynamicContext: params.dynamicContext,
+      s2RunConfig, stepResult: outcome.stepResult, redactor: params.redactor,
+      validateRunBasis: params.validateRunBasis,
+    });
+    resolveReady();
+    stepResult = outcome.stepResult;
+    finalExecutedHarness = outcome.executedHarness;
+    finalHandoffIds = outcome.handoffIds;
+    pushEvent({ type: "done", result: outcome.modelTurnResult });
+    return outcome.modelTurnResult;
+  })()
+    .catch((err) => {
+      streamFailure = err;
+      rejectReady(err);
+      throw err;
+    })
+    .finally(() => {
+      steerQueue?.close();
+      deps.activeS2RunAborts.delete(runId);
+      streamEnded = true;
+      pushEvent({ type: "__end__" });
+    });
+
+  // Prevent unhandled rejection when caller iterates events before awaiting result()
+  resultPromise.catch(() => {});
+
+  const contextWindow = resolveContextWindow({
+    provider: params.provider,
+    modelId: params.modelId,
+  });
+
+  const events: AsyncIterable<ModelStreamEvent> = {
+    async *[Symbol.asyncIterator]() {
+      while (true) {
+        while (queue.length > 0) {
+          const item = queue.shift()!;
+          if (item.type === "__end__") {
+            if (streamFailure) throw streamFailure;
+            return;
+          }
+          yield item;
+        }
+        if (streamEnded) {
+          if (streamFailure) throw streamFailure;
+          return;
+        }
+        await new Promise<void>((resolve) => {
+          notify = resolve;
+        });
+      }
+    },
+  };
+
+  return {
+    runId,
+    promptBundleHash: s2RunConfig.promptBundleHash,
+    policyHash: s2RunConfig.policyHash,
+    handle: {
+      turnWeight: params.turnWeight,
+      toolSelection: params.toolSelection,
+      contextWindow,
+      events,
+      result: () => resultPromise,
+    },
+    ready,
+    subscribeExecutorEvents(listener: (ev: ExecutorEvent) => void): () => void {
+      executorEventListener = listener;
+      while (bufferedExecutorEvents.length > 0) {
+        const queued = bufferedExecutorEvents.shift()!;
+        listener(queued);
+      }
+      return () => {
+        if (executorEventListener === listener) executorEventListener = null;
+      };
+    },
+    getStepResult: () => stepResult,
+    getFailoverMeta: () => ({ executedHarness: finalExecutedHarness, handoffIds: [...finalHandoffIds] }),
+  };
+}

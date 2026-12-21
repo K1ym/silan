@@ -22,7 +22,7 @@ import { attenuateBotCapPreset } from "../packages/contracts/src/index.ts";
 import { Microkernel } from "../packages/kernel/src/index.ts";
 import { PlainFolderPort, PreStateMismatchError } from "../packages/ports/src/fs/index.ts";
 import { createDaemon } from "../apps/daemon/src/index.ts";
-import { createS2BatchSagaBackend, mintSpaceS2Cap } from "../apps/daemon/src/s2-saga-backend.ts";
+import { createS2BatchSagaBackend, mintSpaceS2Cap } from "../apps/daemon/src/s2/saga-backend.ts";
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));

@@ -15,7 +15,7 @@ import {
 import { WebSocket } from "ws";
 import { runCli } from "../apps/cli/src/index.ts";
 import { createDaemon } from "../apps/daemon/src/index.ts";
-import { canonicalJson } from "../apps/daemon/src/isolated-runner.ts";
+import { canonicalJson } from "../apps/daemon/src/runtime/isolated-runner.ts";
 import type {
   DaemonEvent,
   IsolatedRunManifest,

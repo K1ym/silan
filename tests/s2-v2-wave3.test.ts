@@ -34,7 +34,7 @@ import {
   startEphemeralMcpBridge,
 } from "../packages/ports/src/index.ts";
 import { createDaemon, type DaemonAuthContext } from "../apps/daemon/src/index.ts";
-import { sanitizeMcpS2ToolName } from "../apps/daemon/src/s2-mcp-plugin.ts";
+import { sanitizeMcpS2ToolName } from "../apps/daemon/src/s2/mcp-plugin.ts";
 import {
   buildTraceArtifactId,
   buildVaultArtifactId,
@@ -42,7 +42,7 @@ import {
   loadRecentS2Trajectories,
   loadS2ResumeSnapshot,
   saveS2ConversationVault,
-} from "../apps/daemon/src/s2-trajectory-store.ts";
+} from "../apps/daemon/src/s2/trajectory-store.ts";
 
 const HUMAN_TOKEN = "silan_w3_human_token_0123456789";
 const SCOPED_A_TOKEN = "silan_w3_scoped_a_token_0123456789";

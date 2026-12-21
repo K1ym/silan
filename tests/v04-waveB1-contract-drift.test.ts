@@ -12,7 +12,7 @@ import {
   isSafeGlobPattern,
   matchGlob,
   recordFileMutationContractDrift,
-} from "../apps/daemon/src/workstream-contracts.ts";
+} from "../apps/daemon/src/services/workstream-contracts.ts";
 import {
   ContractDriftAlertSchema,
   type ContractDriftAlert,

@@ -1,0 +1,461 @@
+import { renderSafePromptTemplate } from "../../../../packages/cognition/src/index.ts";
+import {
+  redactModelHistoryForWire,
+  redactOutboundWireText,
+  type ExecutorEvent,
+} from "../../../../packages/ports/src/executor/index.ts";
+import type { ModelPort, ModelStreamHandle, ModelTurnRequest, ModelTurnResult } from "../../../../packages/ports/src/model/index.ts";
+import type { OutputRedactor } from "../../../../packages/secrets/src/index.ts";
+import { buildTurnRedactor, formatSseFrame } from "./tools.ts";
+
+export function buildLocalSpaceContextReply(params: {
+  locale: "zh" | "en";
+  spaceName: string;
+  spaceCompartmentId: string;
+  speakerKind: "silan" | "bot";
+  bot?: { name: string; handle: string; compartmentId: string } | null;
+  l0Entries: ReadonlyArray<{ title: string; botId?: string | null; compartmentId: string }>;
+  activeMandateSummary?: string | null;
+  synthesisRevision?: number | null;
+  triggeredFlipsCount: number;
+  topTensionSkeleton?: string | null;
+}): string {
+  const summaryEntries =
+    params.speakerKind === "silan"
+      ? params.l0Entries.filter((e) => !e.botId && e.compartmentId === params.spaceCompartmentId)
+      : params.l0Entries.filter(
+          (e) => e.compartmentId === params.spaceCompartmentId || e.compartmentId === params.bot?.compartmentId,
+        );
+  const speakerLabel =
+    params.speakerKind === "bot" && params.bot
+      ? `${params.bot.name} (@${params.bot.handle})`
+      : params.locale === "zh"
+        ? "Silan 主助手"
+        : "Silan";
+  if (params.locale === "zh") {
+    const lines = [
+      "当前尚未配置可用的云端模型密钥，已为你整理好本地工作区上下文（本地笔记、记忆搜索与记录均可离线使用）。",
+      `当前工作区：${params.spaceName}（对话角色：${speakerLabel}）`,
+    ];
+    if (params.activeMandateSummary) lines.push(`当前目标与约束：${params.activeMandateSummary}`);
+    if (params.synthesisRevision) lines.push(`已载入工作区现状摘要（第 ${params.synthesisRevision} 版）`);
+    if (summaryEntries.length > 0) {
+      lines.push(`已参考 ${summaryEntries.length} 条本地记忆：${summaryEntries.map((e) => e.title).join("、")}`);
+    }
+    if (params.triggeredFlipsCount > 0) {
+      lines.push(`重要提醒：检测到 ${params.triggeredFlipsCount} 项关键决策前提已变化，建议先复核后再继续推进。`);
+    }
+    if (params.topTensionSkeleton) lines.push(`跨领域参考思路：${params.topTensionSkeleton}`);
+    lines.push("如需启用智能回复，请在设置中配置模型服务或 API Key。");
+    return lines.join("\n");
+  }
+  const lines = [
+    "No live model API key is configured yet. Your local workspace context is ready, and notes, memory search, and records remain fully available offline.",
+    `Workspace: ${params.spaceName} (Speaker: ${speakerLabel})`,
+  ];
+  if (params.activeMandateSummary) lines.push(`Active goal constraint: ${params.activeMandateSummary}`);
+  if (params.synthesisRevision) lines.push(`Workspace summary loaded (revision ${params.synthesisRevision})`);
+  if (summaryEntries.length > 0) {
+    lines.push(`Referenced ${summaryEntries.length} local memory item(s): ${summaryEntries.map((e) => e.title).join(", ")}`);
+  }
+  if (params.triggeredFlipsCount > 0) {
+    lines.push(`Important notice: ${params.triggeredFlipsCount} key decision assumption(s) changed — please review before proceeding.`);
+  }
+  if (params.topTensionSkeleton) lines.push(`Related cross-domain pattern: ${params.topTensionSkeleton}`);
+  lines.push("To enable live AI replies, configure a model provider or API key in Settings.");
+  return lines.join("\n");
+}
+
+export function buildEmptyModelReplyFallback(locale: "zh" | "en", stopReason: string, hadToolCalls: boolean): string {
+  if (locale === "en") {
+    return hadToolCalls || stopReason === "toolUse"
+      ? "The model attempted a tool call without returning text. Please retry or phrase your question directly using the workspace context."
+      : "The model completed without returning visible reply text. Please retry or adjust the output limit / thinking depth in Settings.";
+  }
+  return hadToolCalls || stopReason === "toolUse"
+    ? "模型本次尝试调用工具而未返回正文。请重试，或直接基于当前空间上下文提问。"
+    : "模型本次未返回可见正文内容。请重试，或在设置中调整输出上限或思考深度。";
+}
+
+function buildNoToolContinuationReq(
+  baseReq: ModelTurnRequest,
+  toolNames: readonly string[],
+  locale: "zh" | "en",
+  template?: string,
+): ModelTurnRequest {
+  const joinedTools = toolNames.join(locale === "en" ? ", " : "、") || (locale === "en" ? "tools" : "工具");
+  const note = template?.trim()
+    ? renderSafePromptTemplate(template.trim(), { toolNames: joinedTools })
+    : locale === "en"
+      ? `[Single-turn reply mode] Direct tool execution (${joinedTools}) is unavailable in this turn. Answer the user directly in clear prose using the context already provided above.`
+      : `[单轮直接回复模式] 当前回合无法执行工具调用（${joinedTools}）。请直接基于上方已提供的上下文用自然语言完整回答用户，不要再次调用工具。`;
+  return {
+    ...baseReq,
+    tools: [],
+    dynamicContext: baseReq.dynamicContext ? `${baseReq.dynamicContext}\n\n${note}` : note,
+  };
+}
+
+function mergeUsage(a: ModelTurnResult["usage"], b: ModelTurnResult["usage"]): ModelTurnResult["usage"] {
+  const inputTokens = a.inputTokens + b.inputTokens;
+  const outputTokens = a.outputTokens + b.outputTokens;
+  const cacheReadTokens = a.cacheReadTokens + b.cacheReadTokens;
+  const cacheWriteTokens = a.cacheWriteTokens + b.cacheWriteTokens;
+  const totalPrompt = inputTokens + cacheReadTokens + cacheWriteTokens;
+  return {
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    totalTokens: a.totalTokens + b.totalTokens,
+    cachedRatio: totalPrompt > 0 ? Math.min(1, cacheReadTokens / totalPrompt) : 0,
+    costUsd: Number((a.costUsd + b.costUsd).toFixed(8)),
+  };
+}
+
+/**
+ * Ensures single-turn `model` paths never emit an empty `replyText: ""` bubble (`E0-S3`):
+ * on `stopReason === "toolUse"` or `toolCalls.length > 0` with blank text, runs at most 1 bounded
+ * no-tool continuation (`tools: []`), streaming deltas when in SSE mode, and falls back to a
+ * concise localized message if still empty. Preserves `primaryResult.mountedToolNames`.
+ */
+export async function ensureNonEmptySingleTurnResult(params: {
+  primaryResult: ModelTurnResult;
+  modelPort: ModelPort;
+  baseReq: ModelTurnRequest;
+  turnRedactor: ReturnType<typeof buildTurnRedactor>;
+  /** Full-Vault redactor for anonymous outbound wire scrubbing (`RT2-W2-B1` / `QA-R2-W2-B1`). */
+  outboundRedactor?: OutputRedactor;
+  locale: "zh" | "en";
+  noToolContinuationTemplate?: string;
+  checkBasis: () => { ok: true } | { ok: false; status: number; payload: Record<string, unknown> };
+  signal: AbortSignal;
+  emitTextDelta?: (delta: string) => void;
+  emitThinkingDelta?: (delta: string) => void;
+}): Promise<{ ok: true; result: ModelTurnResult } | { ok: false; status: number; payload: Record<string, unknown> }> {
+  const { primaryResult, modelPort, baseReq, turnRedactor, locale, checkBasis, signal } = params;
+  if (primaryResult.text.trim().length > 0) return { ok: true, result: primaryResult };
+
+  const hadToolCalls = primaryResult.stopReason === "toolUse" || primaryResult.toolCalls.length > 0;
+  let followUp: ModelTurnResult | null = null;
+
+  if (hadToolCalls && !signal.aborted) {
+    const basis = checkBasis();
+    if (!basis.ok) return basis;
+    try {
+      const retryReq = buildNoToolContinuationReq(
+        baseReq,
+        primaryResult.toolCalls.map((tc) => tc.name),
+        locale,
+        params.noToolContinuationTemplate,
+      );
+      const authRed = turnRedactor.executorRedactor;
+      const outRed = params.outboundRedactor;
+      const scrubbedRetryReq: ModelTurnRequest = {
+        ...retryReq,
+        staticSystemPrefix: redactOutboundWireText(retryReq.staticSystemPrefix, authRed, outRed),
+        ...(retryReq.dynamicContext !== undefined
+          ? { dynamicContext: redactOutboundWireText(retryReq.dynamicContext, authRed, outRed) }
+          : {}),
+        userText: redactOutboundWireText(retryReq.userText, authRed, outRed),
+        ...(retryReq.history !== undefined
+          ? { history: redactModelHistoryForWire(retryReq.history, authRed, outRed) }
+          : {}),
+      };
+      const retryHandle = modelPort.streamTurn(scrubbedRetryReq);
+      if (params.emitTextDelta || params.emitThinkingDelta) {
+        for await (const ev of retryHandle.events) {
+          if (ev.type === "text_delta" || ev.type === "thinking_delta") {
+            const b = checkBasis();
+            if (!b.ok) return b;
+            if (ev.type === "text_delta" && params.emitTextDelta) {
+              const safe = turnRedactor.pushText(ev.delta);
+              if (safe) params.emitTextDelta(safe);
+            } else if (ev.type === "thinking_delta" && params.emitThinkingDelta) {
+              const safe = turnRedactor.pushThinking(ev.delta);
+              if (safe) params.emitThinkingDelta(safe);
+            }
+          } else if (ev.type === "done") {
+            followUp = turnRedactor.redactUnknown(ev.result);
+          }
+        }
+      } else {
+        followUp = turnRedactor.redactUnknown(await retryHandle.result());
+      }
+    } catch {
+      followUp = null;
+    }
+  }
+
+  // Drain any held-back continuation streaming buffers so failed/empty retries never leak trailing fragments after fallback.
+  const flushedThink = params.emitThinkingDelta ? turnRedactor.flushThinking() : "";
+  const flushedText = params.emitTextDelta ? turnRedactor.flushText() : "";
+  const hasFollowUpText = Boolean(followUp?.text.trim());
+  if (hasFollowUpText) {
+    if (flushedThink && params.emitThinkingDelta) params.emitThinkingDelta(flushedThink);
+    if (flushedText && params.emitTextDelta) params.emitTextDelta(flushedText);
+  }
+
+  const finalText = hasFollowUpText
+    ? followUp!.text
+    : buildEmptyModelReplyFallback(locale, primaryResult.stopReason, hadToolCalls);
+  if (!hasFollowUpText && params.emitTextDelta) {
+    params.emitTextDelta(finalText);
+  }
+  return {
+    ok: true,
+    result: {
+      ...primaryResult,
+      text: finalText,
+      thinking: followUp?.thinking ? `${primaryResult.thinking}${followUp.thinking}` : primaryResult.thinking,
+      stopReason: followUp?.text.trim() ? followUp.stopReason : primaryResult.stopReason,
+      usage: followUp ? mergeUsage(primaryResult.usage, followUp.usage) : primaryResult.usage,
+      latencyMs: primaryResult.latencyMs + (followUp?.latencyMs ?? 0),
+    },
+  };
+}
+
+/** Isomorphic SSE response builder for `POST /api/quick-summon` (`stream: true`, `E0-S2`). */
+export function createQuickSummonSseResponse(params: {
+  handle?: ModelStreamHandle;
+  meta: Record<string, unknown>;
+  staticReply?: { text?: string; donePayload: Record<string, unknown> };
+  turnRedactor?: ReturnType<typeof buildTurnRedactor>;
+  onAbort?: () => void;
+  onFinally?: () => void;
+  formatError?: (err: unknown, rawMessage: string) => Record<string, unknown>;
+  buildDonePayload?: (replyText: string) => Record<string, unknown>;
+}): Response {
+  const enc = new TextEncoder();
+  let closed = false;
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (ev: string, data: unknown) => {
+        if (closed) return;
+        try { controller.enqueue(enc.encode(formatSseFrame(ev, data))); } catch { closed = true; }
+      };
+      try {
+        send("meta", params.meta);
+        if (params.staticReply) {
+          if (params.staticReply.text) send("text_delta", { delta: params.staticReply.text });
+          send("done", params.staticReply.donePayload);
+          return;
+        }
+        if (!params.handle || !params.turnRedactor) return;
+        for await (const ev of params.handle.events) {
+          if (closed) break;
+          if (ev.type === "text_delta") {
+            const safe = params.turnRedactor.pushText(ev.delta);
+            if (safe) send("text_delta", { delta: safe });
+          } else if (ev.type === "thinking_delta") {
+            const safe = params.turnRedactor.pushThinking(ev.delta);
+            if (safe) send("thinking_delta", { delta: safe });
+          } else if (ev.type === "done") {
+            const tailThink = params.turnRedactor.flushThinking();
+            if (tailThink) send("thinking_delta", { delta: tailThink });
+            const tailText = params.turnRedactor.flushText();
+            if (tailText) send("text_delta", { delta: tailText });
+            const safeText = params.turnRedactor.redactText(ev.result.text);
+            send("done", params.buildDonePayload ? params.buildDonePayload(safeText) : { ...params.meta, replyText: safeText });
+          } else if (ev.type === "error") {
+            const tailText = params.turnRedactor.flushText();
+            if (tailText) send("text_delta", { delta: tailText });
+            const errPayload = params.formatError ? params.formatError(new Error(ev.errorMessage), ev.errorMessage) : { error: ev.errorMessage };
+            send("error", errPayload);
+          }
+        }
+      } catch (err) {
+        const raw = err instanceof Error ? err.message : "QuickSummonStreamFailed";
+        send("error", params.formatError ? params.formatError(err, raw) : { error: raw });
+      } finally {
+        params.turnRedactor?.clear();
+        params.onFinally?.();
+        if (!closed) {
+          closed = true;
+          try { controller.close(); } catch { /* already closed */ }
+        }
+      }
+    },
+    cancel() {
+      closed = true;
+      params.onAbort?.();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" },
+  });
+}
+
+/**
+ * Shared SSE stream pipe enforcing mid-stream RunBasis/crypto-shred checks BEFORE emitting deltas
+ * or flushing tails, allowlist filtering of model-emitted tool calls, split-chunk secret redaction,
+ * `ReadableStream.cancel()` disconnect abort, and optional non-empty `E0-S3` continuation.
+ */
+export function createGuardedTurnSseResponse(params: {
+  handle: ModelStreamHandle;
+  safeMeta: Record<string, unknown>;
+  turnRedactor: ReturnType<typeof buildTurnRedactor>;
+  allowedToolNames: ReadonlySet<string>;
+  checkBasis: () => { ok: true } | { ok: false; status: number; payload: Record<string, unknown> };
+  commit: (replyText: string) => { ok: true } | { ok: false; status: number; payload: Record<string, unknown> };
+  onInvalidate: () => void;
+  onFinally: () => void;
+  subscribeExecutorEvents?: (listener: (ev: ExecutorEvent) => void) => () => void;
+  formatError: (err: unknown, rawMessage: string) => Record<string, unknown>;
+  buildDonePayload: (safeResult: ModelTurnResult) => Record<string, unknown>;
+  onEmptyResult?: (
+    safeResult: ModelTurnResult,
+    emit: { textDelta: (d: string) => void; thinkingDelta: (d: string) => void },
+  ) => Promise<{ ok: true; result: ModelTurnResult } | { ok: false; status: number; payload: Record<string, unknown> }>;
+}): Response {
+  const enc = new TextEncoder();
+  let closed = false;
+  let streamClosed = false;
+  let unsubscribeExec: (() => void) | null = null;
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const closeStream = () => {
+        closed = true;
+        if (streamClosed) return;
+        streamClosed = true;
+        try { controller.close(); } catch { /* already closed */ }
+      };
+      const send = (ev: string, data: unknown) => {
+        if (closed) return;
+        try { controller.enqueue(enc.encode(formatSseFrame(ev, data))); } catch { closeStream(); }
+      };
+      try {
+        send("meta", params.safeMeta);
+        if (params.subscribeExecutorEvents) {
+          unsubscribeExec = params.subscribeExecutorEvents((ev) => {
+            if (closed) return;
+            const basis = params.checkBasis();
+            if (!basis.ok) {
+              params.onInvalidate();
+              send("error", { ...basis.payload, status: basis.status });
+              closeStream();
+              return;
+            }
+            if (ev.type === "tool_start") {
+              send("tool_start", {
+                callId: ev.callId,
+                toolName: ev.toolName,
+                ...(ev.stepIndex !== undefined ? { stepIndex: ev.stepIndex } : {}),
+              });
+            } else if (ev.type === "tool_update") {
+              const safeDelta = params.turnRedactor.redactText(ev.delta);
+              if (safeDelta) {
+                send("tool_update", {
+                  callId: ev.callId,
+                  toolName: ev.toolName,
+                  stream: ev.stream,
+                  delta: safeDelta,
+                });
+              }
+            } else if (ev.type === "tool_end") {
+              send("tool_end", {
+                callId: ev.callId,
+                toolName: ev.toolName,
+                status: ev.status,
+                ...(ev.durationMs !== undefined ? { durationMs: ev.durationMs } : {}),
+                outputSha256: ev.outputSha256,
+              });
+            } else if (ev.type === "s2_status") {
+              send("s2_status", {
+                kind: ev.kind,
+                detail: params.turnRedactor.redactText(ev.detail),
+                ...(ev.attempt !== undefined ? { attempt: ev.attempt } : {}),
+                ...(ev.maxAttempts !== undefined ? { maxAttempts: ev.maxAttempts } : {}),
+              });
+            }
+          });
+        }
+        for await (const ev of params.handle.events) {
+          if (closed) break;
+          if (ev.type === "text_delta" || ev.type === "thinking_delta" || ev.type === "tool_call") {
+            const basis = params.checkBasis();
+            if (!basis.ok) {
+              params.onInvalidate();
+              send("error", { ...basis.payload, status: basis.status });
+              break;
+            }
+            if (ev.type === "text_delta") {
+              const safeDelta = params.turnRedactor.pushText(ev.delta);
+              if (safeDelta) send("text_delta", { delta: safeDelta });
+            } else if (ev.type === "thinking_delta") {
+              const safeThink = params.turnRedactor.pushThinking(ev.delta);
+              if (safeThink) send("thinking_delta", { delta: safeThink });
+            } else if (params.allowedToolNames.has(ev.toolCall.name)) {
+              send("tool_call", { toolCall: params.turnRedactor.redactUnknown(ev.toolCall) });
+            }
+          } else if (ev.type === "done") {
+            const rawSafeResult = params.turnRedactor.redactUnknown(ev.result);
+            let safeResult: ModelTurnResult = {
+              ...rawSafeResult,
+              toolCalls: rawSafeResult.toolCalls.filter((tc) => params.allowedToolNames.has(tc.name)),
+            };
+            const tailThink = params.turnRedactor.flushThinking();
+            if (tailThink) send("thinking_delta", { delta: tailThink });
+            const tailText = params.turnRedactor.flushText();
+            if (tailText) send("text_delta", { delta: tailText });
+            if (safeResult.text.trim().length === 0 && params.onEmptyResult) {
+              const resolved = await params.onEmptyResult(safeResult, {
+                textDelta: (d) => send("text_delta", { delta: d }),
+                thinkingDelta: (d) => send("thinking_delta", { delta: d }),
+              });
+              if (!resolved.ok) {
+                params.onInvalidate();
+                send("error", { ...resolved.payload, status: resolved.status });
+                break;
+              }
+              const fThink = params.turnRedactor.flushThinking();
+              if (fThink) send("thinking_delta", { delta: fThink });
+              const fText = params.turnRedactor.flushText();
+              if (fText) send("text_delta", { delta: fText });
+              safeResult = resolved.result;
+            }
+            const committed = params.commit(safeResult.text);
+            if (!committed.ok) {
+              params.onInvalidate();
+              send("error", { ...committed.payload, status: committed.status });
+              break;
+            }
+            send("done", params.buildDonePayload(safeResult));
+          } else if (ev.type === "error") {
+            const basis = params.checkBasis();
+            if (!basis.ok) {
+              params.onInvalidate();
+              send("error", { ...basis.payload, status: basis.status });
+              break;
+            }
+            const tailText = params.turnRedactor.flushText();
+            if (tailText) send("text_delta", { delta: tailText });
+            send("error", params.formatError(new Error(ev.errorMessage), ev.errorMessage));
+          }
+        }
+      } catch (err) {
+        const basis = params.checkBasis();
+        if (!basis.ok) send("error", { ...basis.payload, status: basis.status });
+        else send("error", params.formatError(err, err instanceof Error ? err.message : "StreamFailed"));
+      } finally {
+        unsubscribeExec?.();
+        unsubscribeExec = null;
+        params.turnRedactor.clear();
+        params.onFinally();
+        closeStream();
+      }
+    },
+    cancel() {
+      closed = true;
+      streamClosed = true;
+      unsubscribeExec?.();
+      unsubscribeExec = null;
+      params.onInvalidate();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" },
+  });
+}

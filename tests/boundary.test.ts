@@ -378,3 +378,46 @@ test("BOUNDARY-UI: packages/ui/src remains 100% pure Props-Only UI (0 apps/web, 
   assert.ok(extracted.includes("fs"), "extractModuleSpecifiers must capture unprefixed Node builtin fs");
   assert.deepStrictEqual(violations, [], `Pure @silan/ui boundary violations:\n${violations.join("\n")}`);
 });
+
+test("BOUNDARY-ROUTE-NO-SQL: HTTP routes (apps/daemon/src/routes/**) execute ZERO raw SQL and never touch raw DB handles", () => {
+  const routesDir = path.join(ROOT, "apps", "daemon", "src", "routes");
+  const routeFiles = walkTsFiles(routesDir);
+  assert.ok(routeFiles.length >= 20, `Expected daemon route files under ${routesDir}, found ${routeFiles.length}`);
+
+  const forbiddenSqlPatterns: ReadonlyArray<{ label: string; rx: RegExp }> = [
+    { label: ".prepare(", rx: /\.prepare\s*\(/ },
+    { label: ".exec(", rx: /\.exec\s*\(/ },
+    { label: "node:sqlite", rx: /["']node:sqlite["']/ },
+    { label: "DatabaseSync", rx: /\bDatabaseSync\b/ },
+    { label: ".getDatabase(", rx: /\.getDatabase\s*\(/ },
+    { label: "bracket DB access", rx: /\[\s*["'`](?:getDatabase|prepare|exec)["'`]\s*\]/ },
+  ];
+  const forbiddenRawDepsRx =
+    /\b(?:DaemonRouterDeps|DaemonDeps|StorageCoreDeps|MemoryWikiDeps|NotesDeps|ConnectorsDeps|DaemonStore|MemoryProjectionStore|NoteStore|CommitmentStore|ImePairingService)\b/;
+  const hits: string[] = [];
+
+  for (const f of routeFiles) {
+    const rel = path.relative(ROOT, f).split(path.sep).join("/");
+    const stripped = fs
+      .readFileSync(f, "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
+      .replace(/\/\/[^\n]*/g, "");
+    const lines = stripped.split("\n");
+    lines.forEach((line, idx) => {
+      for (const { label, rx } of forbiddenSqlPatterns) {
+        if (rx.test(line)) {
+          hits.push(`${rel}:${idx + 1} forbidden raw SQL / DB handle pattern '${label}'`);
+        }
+      }
+      if (rel !== "apps/daemon/src/routes/index.ts" && forbiddenRawDepsRx.test(line)) {
+        hits.push(`${rel}:${idx + 1} ordinary route imported raw-DB deps slice (${line.trim()})`);
+      }
+    });
+  }
+
+  assert.deepStrictEqual(
+    hits,
+    [],
+    `Route layer SQL / raw-DB boundary violations detected:\n${hits.join("\n")}`,
+  );
+});
