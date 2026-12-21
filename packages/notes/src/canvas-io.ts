@@ -8,7 +8,7 @@ import {
   type CanvasNodeInput,
   type JsonCanvas10File,
 } from "../../contracts/src/v055-canvas.ts";
-import { surfaceSpecToCleanMarkdown } from "../../contracts/src/v055-surface.ts";
+import { surfaceSpecToCleanMarkdown, type SurfaceSpecV1 } from "../../contracts/src/v055-surface.ts";
 import type { NoteBlockAuthor } from "../../contracts/src/v03-cognition.ts";
 import { NoteValidationError } from "./types.ts";
 
@@ -39,14 +39,44 @@ export interface NormalizedCanvasImportDraft {
   nowMs?: number;
 }
 
-function stripNodeServerFields(node: CanvasNode): CanvasNodeInput {
+function sanitizeImportedSurfaceSpec(spec: SurfaceSpecV1, targetSpaceId: string): SurfaceSpecV1 {
+  let nextBinding = spec.binding;
+  if (nextBinding && nextBinding.spaceId !== undefined && nextBinding.spaceId !== targetSpaceId) {
+    const { spaceId: _dropped, ...rest } = nextBinding;
+    nextBinding = rest;
+  }
+
+  let nextProvenance = spec.provenance;
+  if (nextProvenance && nextProvenance.spaceId !== undefined && nextProvenance.spaceId !== targetSpaceId) {
+    const { spaceId: _dropped, ...rest } = nextProvenance;
+    nextProvenance = Object.keys(rest).length > 0 ? rest : undefined;
+  }
+
+  if (nextBinding === spec.binding && nextProvenance === spec.provenance) return spec;
+  const out: SurfaceSpecV1 = { ...spec };
+  if (nextBinding !== undefined) out.binding = nextBinding;
+  else delete out.binding;
+  if (nextProvenance !== undefined) out.provenance = nextProvenance;
+  else delete out.provenance;
+  return out;
+}
+
+function stripNodeServerFields(node: CanvasNode, targetSpaceId: string): CanvasNodeInput {
+  const sanitizedSurface =
+    node.silan?.surfaceSpec !== undefined
+      ? sanitizeImportedSurfaceSpec(node.silan.surfaceSpec, targetSpaceId)
+      : undefined;
+  const safeRefSpaceId =
+    node.silan?.refSpaceId !== undefined && node.silan.refSpaceId === targetSpaceId
+      ? node.silan.refSpaceId
+      : undefined;
   const cleanSilan = node.silan
     ? {
         ...(node.silan.refNoteId !== undefined ? { refNoteId: node.silan.refNoteId } : {}),
         ...(node.silan.refSurfaceId !== undefined ? { refSurfaceId: node.silan.refSurfaceId } : {}),
-        ...(node.silan.refSpaceId !== undefined ? { refSpaceId: node.silan.refSpaceId } : {}),
+        ...(safeRefSpaceId !== undefined ? { refSpaceId: safeRefSpaceId } : {}),
         ...(node.silan.sourceRef !== undefined ? { sourceRef: node.silan.sourceRef } : {}),
-        ...(node.silan.surfaceSpec !== undefined ? { surfaceSpec: node.silan.surfaceSpec } : {}),
+        ...(sanitizedSurface !== undefined ? { surfaceSpec: sanitizedSurface } : {}),
       }
     : undefined;
   const hasSilan = cleanSilan !== undefined && Object.keys(cleanSilan).length > 0;
@@ -152,7 +182,7 @@ export function parseJsonCanvas10ForImport(input: ImportJsonCanvasInput): Normal
     title,
     kind,
     tags,
-    nodes: file.nodes.map(stripNodeServerFields),
+    nodes: file.nodes.map((node) => stripNodeServerFields(node, input.spaceId)),
     edges: file.edges.map(stripEdgeServerFields),
     author: input.author,
     actorId: input.actorId,

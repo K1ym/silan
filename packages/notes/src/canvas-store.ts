@@ -146,6 +146,15 @@ function normalizeNodeRowFromInput(params: {
 }): CanvasNodeRow {
   const parsed = CanvasNodeInputSchema.parse(params.node);
   const silan = parsed.silan;
+  if (silan?.refSpaceId !== undefined && silan.refSpaceId !== params.spaceId) {
+    throw new NoteBoundaryError(parsed.id, params.spaceId, silan.refSpaceId);
+  }
+  if (silan?.surfaceSpec?.binding?.spaceId !== undefined && silan.surfaceSpec.binding.spaceId !== params.spaceId) {
+    throw new NoteBoundaryError(parsed.id, params.spaceId, silan.surfaceSpec.binding.spaceId);
+  }
+  if (silan?.surfaceSpec?.provenance?.spaceId !== undefined && silan.surfaceSpec.provenance.spaceId !== params.spaceId) {
+    throw new NoteBoundaryError(parsed.id, params.spaceId, silan.surfaceSpec.provenance.spaceId);
+  }
   const textContent =
     parsed.type === "text"
       ? parsed.text.trim().length === 0 && silan?.surfaceSpec
@@ -475,6 +484,12 @@ export function applyCanvasPatchInDb(
   });
 }
 
+/**
+ * Hard-deletes a canvas, its nodes/edges/op-log, and optimizes `canvas_fts`.
+ * Always enables `PRAGMA secure_delete = ON`. When invoked inside an existing outer transaction
+ * (`db.isTransaction === true`), uses a `SAVEPOINT` and relies on the outer caller to run
+ * `runStrictWalTruncateAndVacuum` after `COMMIT` for 0-byte physical erasure.
+ */
 export function deleteCanvasInDb(
   db: DatabaseSync,
   canvasId: string,
@@ -483,7 +498,7 @@ export function deleteCanvasInDb(
 ): DeleteCanvasResult {
   const validCanvasId = IdSchema.parse(canvasId);
   const inOuterTx = db.isTransaction;
-  if (!inOuterTx) db.exec("PRAGMA secure_delete = ON;");
+  db.exec("PRAGMA secure_delete = ON;");
 
   const { result } = runWithTxOrSavepoint(db, "silan_delete_canvas", () => {
     const row = db

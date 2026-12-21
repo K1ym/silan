@@ -116,7 +116,8 @@ function collectStringsForSecretScan(value: unknown, out: string[] = [], depth =
     return out;
   }
   if (typeof value === "object") {
-    for (const v of Object.values(value as Record<string, unknown>)) {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k.length > 0) out.push(k);
       collectStringsForSecretScan(v, out, depth + 1);
     }
   }
@@ -185,25 +186,31 @@ interface ResolvedRefNoteSummary {
 }
 
 /**
- * Resolves ONLY same-space, same-compartment, non-shredded note summaries for canvas `refNoteId`s.
- * Cross-space note IDs are NEVER resolved (zero existence oracle or metadata leak).
+ * Resolves visible note summaries for canvas `refNoteId`s:
+ * - In Mode A Shared Spaces (`strictCompartmentId !== null`): resolves strictly same-space, same-compartment notes only.
+ * - In Personal Spaces (`strictCompartmentId === null`): resolves same-space and mounted `personal_mountable` notes
+ *   via `noteStore.getNote(..., { spaceId })` (rejecting unmounted cross-space notes via `NoteBoundaryError`).
+ * Shredded / `ShredPending` compartments are never resolved.
  */
 function resolveSameSpaceRefNotes(
   deps: CanvasRouteDeps,
   space: Space,
   canvas: CanvasDocument,
+  strictCompartmentId: string | null,
 ): Record<string, ResolvedRefNoteSummary> {
   const refIds = new Set<string>();
   for (const node of canvas.nodes) {
     const rid = node.silan?.refNoteId;
     if (rid) refIds.add(rid);
   }
-  const refNotes: Record<string, ResolvedRefNoteSummary> = {};
+  const refNotes: Record<string, ResolvedRefNoteSummary> = Object.create(null) as Record<string, ResolvedRefNoteSummary>;
   for (const noteId of refIds) {
     try {
       const note = deps.noteStore.getNote(noteId, { spaceId: space.id });
       if (!note) continue;
-      if (note.spaceId !== space.id || note.compartmentId !== space.compartmentId) continue;
+      if (strictCompartmentId !== null) {
+        if (note.spaceId !== space.id || note.compartmentId !== strictCompartmentId) continue;
+      }
       if (isCompartmentShreddedAnywhere(deps, note.compartmentId)) continue;
       refNotes[note.id] = {
         id: note.id,
@@ -465,12 +472,12 @@ export function registerCanvasRoutes(
   app.get("/api/spaces/:spaceId/canvases/:canvasId", (c) => {
     const resolved = resolveActiveSpace(c, c.req.param("spaceId"));
     if (!resolved.ok) return resolved.res;
-    const { space } = resolved;
+    const { space, strictCompartmentId } = resolved;
     const canvasId = c.req.param("canvasId");
     try {
       const canvas = deps.noteStore.getCanvas(canvasId, { spaceId: space.id });
       if (!canvas) return c.json({ error: "CanvasNotFound", code: "canvas_not_found" }, 404);
-      const refNotes = resolveSameSpaceRefNotes(deps, space, canvas);
+      const refNotes = resolveSameSpaceRefNotes(deps, space, canvas, strictCompartmentId);
       return c.json({ canvas, refNotes });
     } catch (err) {
       return mapCanvasError(c, err);

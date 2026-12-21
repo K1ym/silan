@@ -8,7 +8,7 @@ import { SurfaceSpecV1Schema } from "./v055-surface.ts";
 // ============================================================================
 
 const CONTROL_CHAR_RX = /[\u0000-\u001f\u007f]/;
-const ENCODED_TRAVERSAL_RX = /(?:%2e|%2f|%5c|%00)/i;
+const ENCODED_TRAVERSAL_RX = /(?:%25(?:2e|2f|5c|00)|%2e|%2f|%5c|%00)/i;
 const WINDOWS_DRIVE_RX = /^[a-zA-Z]:/;
 const URL_SCHEME_RX = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
@@ -38,12 +38,12 @@ export const CANVAS_BACKGROUND_STYLES = ["cover", "ratio", "repeat"] as const;
 export const CanvasBackgroundStyleSchema = z.enum(CANVAS_BACKGROUND_STYLES);
 export type CanvasBackgroundStyle = z.infer<typeof CanvasBackgroundStyleSchema>;
 
-/** Validates a safe relative canvas file/background path (strictly rejects `..`, NUL, control chars, leading `/`, drive prefixes, and backslashes). */
+/** Validates a safe relative canvas file/background path (strictly rejects `..`, NUL, control chars, leading `/` or `~`, drive prefixes, encoded traversal, and backslashes). */
 export function isSafeCanvasFilePath(raw: string): boolean {
   if (raw.length === 0 || raw.length > 1024) return false;
   if (CONTROL_CHAR_RX.test(raw)) return false;
   if (raw.includes("\\")) return false;
-  if (raw.startsWith("/")) return false;
+  if (raw.startsWith("/") || raw.startsWith("~")) return false;
   if (WINDOWS_DRIVE_RX.test(raw)) return false;
   if (URL_SCHEME_RX.test(raw)) return false;
   if (ENCODED_TRAVERSAL_RX.test(raw)) return false;

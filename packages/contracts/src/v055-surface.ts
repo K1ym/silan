@@ -36,6 +36,24 @@ const SafeSurfaceKeySchema = z
   .refine((v) => !CONTROL_CHAR_RX.test(v), "Key must not contain control characters")
   .refine((v) => !isForbiddenSurfaceIdentifier(v), "Forbidden identifier");
 
+function strictSafeRecord<K extends z.ZodType<string>, V extends z.ZodTypeAny>(keySchema: K, valueSchema: V) {
+  return z
+    .unknown()
+    .superRefine((val, ctx) => {
+      if (!val || typeof val !== "object" || Array.isArray(val)) return;
+      for (const key of Object.keys(val as Record<string, unknown>)) {
+        if (isForbiddenSurfaceIdentifier(key)) {
+          ctx.addIssue({
+            code: "custom",
+            path: [key],
+            message: `Forbidden identifier '${key}' in record keys`,
+          });
+        }
+      }
+    })
+    .pipe(z.record(keySchema, valueSchema));
+}
+
 // --- 8 Declarative Primitive Schemas ---
 
 const SurfaceScalarSchema = z.union([
@@ -59,9 +77,9 @@ export const StructuredTablePrimitiveSchema = z
   .object({
     kind: z.literal("structured_table"),
     columns: z.array(StructuredTableColumnSchema).min(1).max(24),
-    rows: z.array(z.record(SafeSurfaceKeySchema, SurfaceScalarSchema)).max(500),
+    rows: z.array(strictSafeRecord(SafeSurfaceKeySchema, SurfaceScalarSchema)).max(500),
     caption: z.string().trim().min(1).max(300).optional(),
-    summaryRow: z.record(SafeSurfaceKeySchema, SurfaceScalarSchema).optional(),
+    summaryRow: strictSafeRecord(SafeSurfaceKeySchema, SurfaceScalarSchema).optional(),
   })
   .strict()
   .superRefine((val, ctx) => {
@@ -79,9 +97,14 @@ export const StructuredTablePrimitiveSchema = z
     });
   });
 
+const SafeComparisonOptionIdSchema = IdSchema.refine(
+  (v) => !isForbiddenSurfaceIdentifier(v),
+  "Forbidden identifier",
+);
+
 export const ComparisonOptionSchema = z
   .object({
-    id: IdSchema,
+    id: SafeComparisonOptionIdSchema,
     label: z.string().trim().min(1).max(160),
     subtitle: z.string().trim().min(1).max(240).optional(),
     recommended: z.boolean().optional(),
@@ -93,7 +116,7 @@ export const ComparisonCriterionSchema = z
     id: IdSchema,
     label: z.string().trim().min(1).max(160),
     weight: z.number().finite().min(0).max(100).optional(),
-    values: z.record(IdSchema, z.string().trim().max(500)),
+    values: strictSafeRecord(SafeComparisonOptionIdSchema, z.string().trim().max(500)),
   })
   .strict();
 
@@ -403,9 +426,10 @@ const SurfaceStateValueSchema = z.union([
   z.array(z.string().max(128)).max(32),
 ]);
 
-export const SurfaceStateSchema = z
-  .record(SafeSurfaceKeySchema, SurfaceStateValueSchema)
-  .refine((rec) => Object.keys(rec).length <= 64, "Surface state exceeds max 64 entries");
+export const SurfaceStateSchema = strictSafeRecord(SafeSurfaceKeySchema, SurfaceStateValueSchema).refine(
+  (rec) => Object.keys(rec).length <= 64,
+  "Surface state exceeds max 64 entries",
+);
 export type SurfaceState = z.infer<typeof SurfaceStateSchema>;
 
 export const SurfaceProvenanceSchema = z
@@ -419,6 +443,7 @@ export const SurfaceProvenanceSchema = z
 export type SurfaceProvenance = z.infer<typeof SurfaceProvenanceSchema>;
 
 export const SURFACE_SPEC_MAX_BYTES = 128 * 1024;
+const UTF8_ENCODER = new TextEncoder();
 
 export const SurfaceSpecV1Schema = z
   .object({
@@ -434,11 +459,11 @@ export const SurfaceSpecV1Schema = z
   })
   .strict()
   .superRefine((val, ctx) => {
-    const serialized = JSON.stringify(val);
-    if (serialized.length > SURFACE_SPEC_MAX_BYTES) {
+    const serializedBytes = UTF8_ENCODER.encode(JSON.stringify(val)).length;
+    if (serializedBytes > SURFACE_SPEC_MAX_BYTES) {
       ctx.addIssue({
         code: "custom",
-        message: `SurfaceSpecV1 exceeds max serialized size (${SURFACE_SPEC_MAX_BYTES} bytes)`,
+        message: `SurfaceSpecV1 exceeds max serialized size (${SURFACE_SPEC_MAX_BYTES} UTF-8 bytes)`,
       });
     }
   });
@@ -469,7 +494,9 @@ function formatDirectionLabel(dir: "owed_by_me" | "owed_to_me"): string {
 
 function renderCodeBlock(text: string, lang?: string): string {
   const normalized = text.replace(/\r\n/g, "\n");
-  const fence = normalized.includes("```") ? "~~~~" : "```";
+  const backtickRuns = normalized.match(/`+/g);
+  const maxRun = backtickRuns ? Math.max(...backtickRuns.map((run) => run.length)) : 0;
+  const fence = "`".repeat(Math.max(3, maxRun + 1));
   const safeLang = lang ? lang.replace(/[^A-Za-z0-9_+-]/g, "") : "";
   return `${fence}${safeLang}\n${normalized}\n${fence}`;
 }

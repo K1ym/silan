@@ -563,5 +563,5 @@ export function evaluateSafeSurfaceFormula(expr: string, values: Readonly<Record
   const parsed = parseSurfaceFormulaInternal(expr, allowedKeys);
   if (!parsed.ok) return null;
   const out = evalAstNode(parsed.ast, safeVars);
-  return Number.isFinite(out) ? out : null;
+  return Number.isFinite(out) ? (out === 0 ? 0 : out) : null;
 }

@@ -207,6 +207,16 @@ export function purgeCompartmentCanvasesInTx(db: DatabaseSync, compartmentId: st
      WHERE ref_note_id IN (SELECT id FROM notes WHERE compartment_id = ?)`,
   ).run(validCompartment);
 
+  db.prepare(
+    `UPDATE canvas_nodes
+     SET ref_space_id = NULL
+     WHERE ref_space_id IN (
+       SELECT DISTINCT space_id FROM canvases WHERE compartment_id = ?
+       UNION
+       SELECT DISTINCT space_id FROM notes WHERE compartment_id = ?
+     )`,
+  ).run(validCompartment, validCompartment);
+
   const ftsDel = db.prepare(`DELETE FROM canvas_fts WHERE compartment_id = ?`).run(validCompartment);
   db.prepare(`DELETE FROM canvas_op_log WHERE compartment_id = ?`).run(validCompartment);
   const edgeDel = db.prepare(`DELETE FROM canvas_edges WHERE compartment_id = ?`).run(validCompartment);

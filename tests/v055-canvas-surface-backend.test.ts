@@ -8,10 +8,13 @@ import type { DaemonAuthContext, DaemonAuthRequest } from "../apps/daemon/src/ty
 import {
   CanvasDocumentSchema,
   JsonCanvas10FileSchema,
+  PERSONAL_KNOWLEDGE_COMPARTMENT_ID,
+  PERSONAL_KNOWLEDGE_SPACE_ID,
   SURFACE_DATA_BINDING_SOURCES,
   SurfaceDataBindingSchema,
   SurfaceSpecV1Schema,
   evaluateSafeSurfaceFormula,
+  isSafeCanvasFilePath,
   surfaceSpecToCleanMarkdown,
   validateSafeSurfaceFormula,
   type JsonCanvas10File,
@@ -1323,6 +1326,520 @@ test("W3-HTTP-1 & W3-FORGET-1: Live daemon canvas & surface routes, isolation, S
       scanDbFilesForMarker(dir, "cognition.sqlite", keepSpaceBMarker) > 0,
       "Space B surviving canvas must remain intact on disk after Space A shred",
     );
+  } finally {
+    await daemon.close().catch(() => undefined);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// 5. Red-Team R1 Adversarial Hardening Regressions (B1..B4 & NB1..NB4, NB6)
+// ============================================================================
+
+test("W3-R1-NB: Contract hardening regressions (NB1 forbidden comparison ids, NB2 -0 normalization, NB3 UTF-8 byte cap & dynamic code fence, NB6 tilde & double-encoded path rejection)", () => {
+  // NB1: ComparisonOptionSchema & ComparisonCriterionSchema reject __proto__ / constructor / prototype
+  for (const badId of ["__proto__", "constructor", "prototype"]) {
+    const badOpt = SurfaceSpecV1Schema.safeParse({
+      version: 1,
+      id: "surf_nb1_opt",
+      title: "NB1 Opt",
+      primitive: {
+        kind: "comparison_matrix",
+        options: [
+          { id: badId, label: "Bad" },
+          { id: "opt_ok", label: "Good" },
+        ],
+        criteria: [{ id: "c1", label: "Cost", values: { opt_ok: "low" } }],
+      },
+    });
+    assert.equal(badOpt.success, false, `Expected ComparisonOption id '${badId}' to be rejected`);
+
+    const badCritVal = SurfaceSpecV1Schema.safeParse({
+      version: 1,
+      id: "surf_nb1_val",
+      title: "NB1 Val",
+      primitive: {
+        kind: "comparison_matrix",
+        options: [
+          { id: "opt_1", label: "One" },
+          { id: "opt_2", label: "Two" },
+        ],
+        criteria: [{ id: "c1", label: "Cost", values: { [badId]: "injected", opt_1: "ok" } }],
+      },
+    });
+    assert.equal(badCritVal.success, false, `Expected ComparisonCriterion values key '${badId}' to be rejected`);
+  }
+
+  // NB2: -0 normalizes strictly to +0 in evaluateSafeSurfaceFormula
+  const negZeroLiteral = evaluateSafeSurfaceFormula("-0", {});
+  assert.ok(Object.is(negZeroLiteral, 0), `Expected +0, got ${String(negZeroLiteral)}`);
+  const negZeroMul = evaluateSafeSurfaceFormula("-1 * a", { a: 0 });
+  assert.ok(Object.is(negZeroMul, 0), `Expected +0 from -1 * 0, got ${String(negZeroMul)}`);
+
+  // NB3a: UTF-8 byte cap rejects multi-byte CJK payload whose JS string length <= 128 KiB but UTF-8 byte size > 128 KiB
+  const cjkChunk = "汉".repeat(25_000); // 25k chars = 75,000 UTF-8 bytes
+  const oversizedUtf8 = SurfaceSpecV1Schema.safeParse({
+    version: 1,
+    id: "surf_utf8_cap",
+    title: "Oversized UTF-8",
+    primitive: {
+      kind: "diff_preview",
+      contentType: "prose",
+      beforeText: cjkChunk, // 75 KB UTF-8
+      afterText: cjkChunk, // 75 KB UTF-8 -> total > 150 KB UTF-8, while JS .length ~ 50k < 131,072
+    },
+  });
+  assert.equal(oversizedUtf8.success, false, "UTF-8 byte length > 128 KiB must be rejected");
+
+  // NB3b: Dynamic backtick fence strictly exceeds longest backtick run inside code block
+  const nestedFenceSpec = SurfaceSpecV1Schema.parse({
+    version: 1,
+    id: "surf_fence_nb3",
+    title: "Fence Escape Test",
+    primitive: {
+      kind: "diff_preview",
+      contentType: "code",
+      language: "md",
+      beforeText: "````ts\nconst x = 1;\n````",
+      afterText: "`````ts\nconst x = 2;\n`````",
+    },
+  });
+  const fenceMd = surfaceSpecToCleanMarkdown(nestedFenceSpec);
+  assert.ok(fenceMd.includes("`````md\n````ts\n"), `Expected 5-backtick fence for 4-backtick body:\n${fenceMd}`);
+  assert.ok(fenceMd.includes("``````md\n`````ts\n"), `Expected 6-backtick fence for 5-backtick body:\n${fenceMd}`);
+
+  // NB6: Reject leading `~` and double-encoded traversal `%25(?:2e|2f|5c|00)` in canvas file paths
+  for (const badPath of [
+    "~/.ssh/id_rsa",
+    "~root/notes.md",
+    "notes/%252e%252e/secret.md",
+    "notes/%252fsecret.md",
+    "notes/%255csecret.md",
+    "notes/%2500null.md",
+  ]) {
+    assert.equal(isSafeCanvasFilePath(badPath), false, `Expected NB6 path to be rejected: ${badPath}`);
+  }
+});
+
+test("W3-R1-B1..B4: Adversarial regressions for post-send canvas scrub (B1+NB6), secret keys scan (B2), cross-space refSpaceId/binding/provenance blocking & import stripping (B3), and mounted personal_mountable refNotes (B4)", async () => {
+  const dir = makeTempDir("silan-v055-canvas-r1-");
+  const HUMAN_TOKEN = "tok_r1_human_admin_0123456789";
+  const AGENT_A_TOKEN = "tok_r1_agent_space_a_0123456789";
+
+  let spaceAId = "";
+  const authenticator = (req: DaemonAuthRequest): DaemonAuthContext => {
+    const authHeader = req.authorization ?? "";
+    const tok = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    if (tok === HUMAN_TOKEN) return { ok: true, principal: "lev", isHuman: true, authMethod: "header" };
+    if (tok === AGENT_A_TOKEN) {
+      return { ok: true, principal: "silan:worker", isHuman: false, spaceId: spaceAId, authMethod: "header" };
+    }
+    return { ok: false };
+  };
+
+  const daemon = await createDaemon({
+    dataDir: dir,
+    host: "127.0.0.1",
+    port: 0,
+    authenticator,
+    disableExternalHarnesses: true,
+    watchS2Assets: false,
+  });
+
+  const api = async (
+    method: string,
+    routePath: string,
+    opts?: { token?: string | null; body?: unknown },
+  ): Promise<{ status: number; text: string; json: Record<string, unknown> | null }> => {
+    const headers: Record<string, string> = {};
+    const token = opts?.token === undefined ? HUMAN_TOKEN : opts.token;
+    if (token) headers.authorization = `Bearer ${token}`;
+    if (opts?.body !== undefined) headers["content-type"] = "application/json";
+    const res = await fetch(`${daemon.url}${routePath}`, {
+      method,
+      headers,
+      body: opts?.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+    const text = await res.text();
+    let json: Record<string, unknown> | null = null;
+    try {
+      json = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      json = null;
+    }
+    return { status: res.status, text, json };
+  };
+
+  try {
+    const spaceA = daemon.store.createSpace({ name: "R1 Space A", status: "active", mountedFolders: [], tags: [] }, 1);
+    const spaceB = daemon.store.createSpace({ name: "R1 Space B", status: "active", mountedFolders: [], tags: [] }, 1);
+    const sharedSpace = daemon.store.createSpace(
+      { name: "R1 Shared Space", status: "active", mountedFolders: [], tags: [] },
+      1,
+      { spaceKind: "shared" },
+    );
+    spaceAId = spaceA.id;
+
+    // ------------------------------------------------------------------
+    // B2: Secret-shaped provider key placed as JSON OBJECT KEY in state & structured_table.rows[0]
+    // ------------------------------------------------------------------
+    const keyCanary = buildDynamicSecretCanary();
+    const buildKeySmuggleNode = (id: string) => ({
+      id,
+      type: "text" as const,
+      x: 0,
+      y: 0,
+      width: 260,
+      height: 160,
+      text: "harmless node text",
+      silan: {
+        surfaceSpec: {
+          version: 1 as const,
+          id: `surf_${id}`,
+          title: "Harmless Table",
+          primitive: {
+            kind: "structured_table" as const,
+            columns: [{ key: "item", label: "Item" }],
+            rows: [{ item: "ok", [keyCanary]: "v" }],
+          },
+          state: { [keyCanary]: true },
+        },
+      },
+    });
+
+    const b2Create = await api("POST", `/api/spaces/${spaceA.id}/canvases`, {
+      body: { title: "B2 Key Smuggle Create", nodes: [buildKeySmuggleNode("n_b2_create")] },
+    });
+    assert.equal(b2Create.status, 400);
+    assert.equal(b2Create.json?.error, "SecretPasteBlocked");
+
+    // Seed clean canvas for PATCH test
+    const cleanForPatch = await api("POST", `/api/spaces/${spaceA.id}/canvases`, {
+      body: {
+        id: "cnv_b2_base",
+        title: "Clean Base",
+        nodes: [{ id: "n_clean", type: "text", x: 0, y: 0, width: 200, height: 100, text: "clean" }],
+      },
+    });
+    assert.equal(cleanForPatch.status, 201);
+
+    const b2Patch = await api("PATCH", `/api/spaces/${spaceA.id}/canvases/cnv_b2_base`, {
+      body: {
+        baseRevision: 1,
+        operations: [{ op: "upsert_node", node: buildKeySmuggleNode("n_b2_patch") }],
+      },
+    });
+    assert.equal(b2Patch.status, 400);
+    assert.equal(b2Patch.json?.error, "SecretPasteBlocked");
+
+    const b2Import = await api("POST", `/api/spaces/${spaceA.id}/canvases/import`, {
+      body: { nodes: [buildKeySmuggleNode("n_b2_import")], edges: [] },
+    });
+    assert.equal(b2Import.status, 400);
+    assert.equal(b2Import.json?.error, "SecretPasteBlocked");
+
+    // ------------------------------------------------------------------
+    // B3: Cross-space refSpaceId / surfaceSpec.binding.spaceId / provenance.spaceId forgery
+    // ------------------------------------------------------------------
+    const b3Cases: Array<{ label: string; silan: Record<string, unknown> }> = [
+      { label: "refSpaceId", silan: { refSpaceId: spaceB.id } },
+      {
+        label: "surfaceSpec.binding.spaceId",
+        silan: {
+          surfaceSpec: {
+            version: 1,
+            id: "surf_b3_bind",
+            title: "Forged Binding",
+            primitive: { kind: "metric_strip", metrics: [{ id: "m1", label: "M", value: 1 }] },
+            binding: { source: "space_notes", spaceId: spaceB.id },
+          },
+        },
+      },
+      {
+        label: "surfaceSpec.provenance.spaceId",
+        silan: {
+          surfaceSpec: {
+            version: 1,
+            id: "surf_b3_prov",
+            title: "Forged Provenance",
+            primitive: { kind: "metric_strip", metrics: [{ id: "m1", label: "M", value: 1 }] },
+            provenance: { spaceId: spaceB.id },
+          },
+        },
+      },
+    ];
+
+    for (const tc of b3Cases) {
+      const createRes = await api("POST", `/api/spaces/${spaceA.id}/canvases`, {
+        token: AGENT_A_TOKEN,
+        body: {
+          title: `Forged ${tc.label}`,
+          nodes: [{ id: "n_forge_b3", type: "text", x: 0, y: 0, width: 200, height: 100, text: "x", silan: tc.silan }],
+        },
+      });
+      assert.equal(createRes.status, 403, `Create with foreign ${tc.label} must return 403, got ${createRes.status}: ${createRes.text}`);
+
+      const patchRes = await api("PATCH", `/api/spaces/${spaceA.id}/canvases/cnv_b2_base`, {
+        token: AGENT_A_TOKEN,
+        body: {
+          baseRevision: 1,
+          operations: [
+            {
+              op: "upsert_node",
+              node: { id: "n_forge_patch", type: "text", x: 50, y: 50, width: 200, height: 100, text: "x", silan: tc.silan },
+            },
+          ],
+        },
+      });
+      assert.equal(patchRes.status, 403, `Patch with foreign ${tc.label} must return 403, got ${patchRes.status}: ${patchRes.text}`);
+    }
+
+    // Mode A Shared Space .canvas import MUST strip foreign refSpaceId, binding.spaceId, provenance.spaceId
+    const b3ImportShared = await api("POST", `/api/spaces/${sharedSpace.id}/canvases/import`, {
+      body: {
+        title: "Imported Into Shared Space",
+        canvas: {
+          nodes: [
+            {
+              id: "n_imp_shared",
+              type: "text",
+              x: 0,
+              y: 0,
+              width: 260,
+              height: 160,
+              text: "Shared import node",
+              silan: {
+                refSpaceId: spaceA.id,
+                surfaceSpec: {
+                  version: 1,
+                  id: "surf_imp_shared",
+                  title: "Shared Surface",
+                  primitive: { kind: "metric_strip", metrics: [{ id: "m1", label: "Count", value: 4 }] },
+                  binding: { source: "space_notes", spaceId: spaceA.id },
+                  provenance: { spaceId: spaceA.id, sourceRef: "turn:orig" },
+                },
+              },
+            },
+          ],
+          edges: [],
+        },
+      },
+    });
+    assert.equal(b3ImportShared.status, 201, `Shared import failed: ${b3ImportShared.text}`);
+    const importedShared = CanvasDocumentSchema.parse(b3ImportShared.json?.canvas);
+    const impSilan = importedShared.nodes[0].silan;
+    assert.equal(impSilan?.refSpaceId, undefined, "Foreign refSpaceId must be stripped on import");
+    assert.equal(impSilan?.surfaceSpec?.binding?.spaceId, undefined, "Foreign binding.spaceId must be stripped on import");
+    assert.equal(impSilan?.surfaceSpec?.provenance?.spaceId, undefined, "Foreign provenance.spaceId must be stripped on import");
+    assert.equal(impSilan?.surfaceSpec?.provenance?.sourceRef, "turn:orig", "Non-space provenance fields should be preserved");
+
+    // ------------------------------------------------------------------
+    // B4: Mounted personal_mountable note resolves in Personal Space A, NOT unmounted Space B or Mode A Shared Space
+    // ------------------------------------------------------------------
+    const personalMountable = daemon.noteStore.createNote({
+      id: "note_personal_mountable_b4",
+      spaceId: PERSONAL_KNOWLEDGE_SPACE_ID,
+      compartmentId: PERSONAL_KNOWLEDGE_COMPARTMENT_ID,
+      title: "Personal Cookbook Reference",
+      ownershipMode: "personal_mountable",
+      author: "user",
+      actorId: "human:lev",
+      blocks: [{ id: "blk_pm1", kind: "paragraph", content: "Reusable fermentation ratios" }],
+    });
+    const noteBExclusive = daemon.noteStore.createNote({
+      id: "note_space_b_exclusive_b4",
+      spaceId: spaceB.id,
+      compartmentId: spaceB.compartmentId,
+      title: "Space B Private Roadmap",
+      ownershipMode: "space_exclusive",
+      author: "user",
+      actorId: "human:lev",
+      blocks: [{ id: "blk_sb1", kind: "paragraph", content: "Confidential Space B plan" }],
+    });
+
+    const mountRes = await api("PUT", `/api/notes/${personalMountable.id}/mounts`, {
+      body: { mounts: [{ spaceId: spaceA.id, mountScope: "page" }] },
+    });
+    assert.equal(mountRes.status, 200, `Mounting personal note into Space A failed: ${mountRes.text}`);
+
+    const cnvB4Personal = await api("POST", `/api/spaces/${spaceA.id}/canvases`, {
+      body: {
+        id: "cnv_b4_personal",
+        title: "Personal Space Canvas With Mounted Note",
+        nodes: [
+          { id: "n_m1", type: "text", x: 0, y: 0, width: 240, height: 120, text: "Mounted ref", silan: { refNoteId: personalMountable.id } },
+          { id: "n_m2", type: "text", x: 280, y: 0, width: 240, height: 120, text: "Unmounted Space B ref", silan: { refNoteId: noteBExclusive.id } },
+        ],
+      },
+    });
+    assert.equal(cnvB4Personal.status, 201);
+
+    const getB4Personal = await api("GET", `/api/spaces/${spaceA.id}/canvases/cnv_b4_personal`);
+    assert.equal(getB4Personal.status, 200);
+    const personalRefNotes = getB4Personal.json?.refNotes as Record<string, { title: string; spaceId: string }>;
+    assert.equal(personalRefNotes[personalMountable.id]?.title, "Personal Cookbook Reference");
+    assert.equal(personalRefNotes[noteBExclusive.id], undefined, "Unmounted Space B note must NOT resolve in Space A");
+
+    const cnvB4Shared = await api("POST", `/api/spaces/${sharedSpace.id}/canvases`, {
+      body: {
+        id: "cnv_b4_shared",
+        title: "Shared Space Canvas Ref Guard",
+        nodes: [
+          { id: "n_sm1", type: "text", x: 0, y: 0, width: 240, height: 120, text: "Attempt personal mount ref", silan: { refNoteId: personalMountable.id } },
+        ],
+      },
+    });
+    assert.equal(cnvB4Shared.status, 201);
+
+    const getB4Shared = await api("GET", `/api/spaces/${sharedSpace.id}/canvases/cnv_b4_shared`);
+    assert.equal(getB4Shared.status, 200);
+    const sharedRefNotesB4 = getB4Shared.json?.refNotes as Record<string, unknown>;
+    assert.equal(
+      sharedRefNotesB4[personalMountable.id],
+      undefined,
+      "Mode A Shared Space MUST NOT resolve cross-compartment personal_mountable notes",
+    );
+
+    // ------------------------------------------------------------------
+    // B1 + NB6: Post-send secret scrub across canvases, nodes, edges, surfaceSpec (values & keys),
+    // canvas_fts, and note_fts (using extractBlockIndexText) -> 0 raw bytes & 0 trigrams on disk!
+    // ------------------------------------------------------------------
+    const accidentSecret = "ZQ94W7X8K2M5P1N6";
+    const uniqueTrigrams = ["ZQ9", "94W", "W7X", "8K2", "M5P", "1N6"];
+
+    const surfaceWithAccident = SurfaceSpecV1Schema.parse({
+      version: 1,
+      id: "surf_b1_accident",
+      title: `Quarterly Sheet ${accidentSecret}`,
+      summary: `Leaked summary ${accidentSecret}`,
+      primitive: {
+        kind: "structured_table",
+        columns: [
+          { key: "vendor", label: "Vendor" },
+          { key: `col_${accidentSecret}`, label: "Note" },
+        ],
+        rows: [{ vendor: `Acme ${accidentSecret}`, [`col_${accidentSecret}`]: "urgent" }],
+      },
+      state: { [`st_${accidentSecret}`]: `val_${accidentSecret}` },
+    });
+
+    // Also create a Dynamic Note `"surface"` block with the accidental secret to verify NB6 in scrubNotesInTx
+    daemon.noteStore.createNote({
+      id: "note_b1_surface_nb6",
+      spaceId: spaceA.id,
+      compartmentId: spaceA.compartmentId,
+      title: `Brief ${accidentSecret}`,
+      author: "user",
+      actorId: "human:lev",
+      blocks: [{ id: "blk_b1_surf", kind: "surface", content: JSON.stringify(surfaceWithAccident) }],
+    });
+
+    const createAccidentCanvas = await api("POST", `/api/spaces/${spaceA.id}/canvases`, {
+      body: {
+        id: "cnv_b1_accident",
+        title: `Board ${accidentSecret}`,
+        tags: [`tag_${accidentSecret}`, "clean_tag"],
+        nodes: [
+          {
+            id: "n_acc_text",
+            type: "text",
+            x: 0,
+            y: 0,
+            width: 280,
+            height: 160,
+            text: `Accidentally pasted ${accidentSecret} here`,
+            silan: {
+              sourceRef: `turn:${accidentSecret}`,
+              surfaceSpec: surfaceWithAccident,
+            },
+          },
+          {
+            id: "n_acc_grp",
+            type: "group",
+            x: 320,
+            y: 0,
+            width: 260,
+            height: 180,
+            label: `Group ${accidentSecret}`,
+          },
+          {
+            id: "n_acc_file",
+            type: "file",
+            x: 0,
+            y: 220,
+            width: 220,
+            height: 100,
+            file: `notes/${accidentSecret}.md`,
+            subpath: `#sec-${accidentSecret}`,
+          },
+          {
+            id: "n_acc_link",
+            type: "link",
+            x: 320,
+            y: 220,
+            width: 220,
+            height: 100,
+            url: `https://example.com/view?ref=${accidentSecret}`,
+          },
+        ],
+        edges: [
+          {
+            id: "e_acc_1",
+            fromNode: "n_acc_text",
+            toNode: "n_acc_grp",
+            label: `Edge ${accidentSecret}`,
+            silan: { relationKind: `rel_${accidentSecret}` },
+          },
+        ],
+      },
+    });
+    assert.equal(createAccidentCanvas.status, 201, `Create accident canvas failed: ${createAccidentCanvas.text}`);
+
+    const scrubRes = await api("POST", "/api/secrets/scrub-accident", {
+      body: { spaceId: spaceA.id, literalText: accidentSecret },
+    });
+    assert.equal(scrubRes.status, 200, `Scrub failed: ${scrubRes.text}`);
+    const counts = scrubRes.json?.scrubbedCountByStore as Record<string, number>;
+    assert.ok((counts.cognition_canvases ?? 0) >= 1, `Expected cognition_canvases >= 1, got ${JSON.stringify(counts)}`);
+    assert.ok((counts.cognition_notes ?? 0) >= 1, `Expected cognition_notes >= 1, got ${JSON.stringify(counts)}`);
+
+    // GET canvas & search return ZERO occurrences of the scrubbed secret
+    const getScrubbed = await api("GET", `/api/spaces/${spaceA.id}/canvases/cnv_b1_accident`);
+    assert.equal(getScrubbed.status, 200);
+    assert.equal(getScrubbed.text.includes(accidentSecret), false, "Scrubbed canvas response must not contain accident secret");
+    for (const tri of uniqueTrigrams) {
+      assert.equal(getScrubbed.text.includes(tri), false, `Scrubbed canvas response must not contain trigram ${tri}`);
+    }
+
+    const searchScrubbed = await api("GET", `/api/spaces/${spaceA.id}/canvases?q=${encodeURIComponent(accidentSecret)}`);
+    assert.equal(searchScrubbed.status, 200);
+    assert.equal((searchScrubbed.json?.hits as unknown[]).length, 0);
+
+    for (const tri of uniqueTrigrams) {
+      const searchTri = await api("GET", `/api/spaces/${spaceA.id}/canvases?q=${encodeURIComponent(tri)}`);
+      assert.equal(searchTri.status, 200);
+      assert.equal((searchTri.json?.hits as unknown[]).length, 0, `canvas_fts must not match scrubbed trigram '${tri}'`);
+    }
+
+    // NB6: Rebuilt note_fts for the scrubbed `"surface"` note block uses extractBlockIndexText (zero raw JSON discriminator leak)
+    const rawJsonInNoteFts = daemon.noteStore.searchNotes({ query: "structured_table", spaceId: spaceA.id });
+    assert.equal(rawJsonInNoteFts.length, 0, "scrubNotesInTx must index surface blocks via extractBlockIndexText (zero raw JSON)");
+
+    // Close daemon and binary-scan cognition.sqlite / -wal / -shm for 0 residual secret bytes & 0 trigrams!
+    await daemon.close();
+
+    assert.equal(
+      scanDbFilesForMarker(dir, "cognition.sqlite", accidentSecret),
+      0,
+      "Post-send scrub must leave 0 raw secret bytes across cognition.sqlite/-wal/-shm",
+    );
+    for (const tri of uniqueTrigrams) {
+      assert.equal(
+        scanDbFilesForMarker(dir, "cognition.sqlite", tri),
+        0,
+        `Post-send scrub must leave 0 residual 3-char trigram '${tri}' bytes across cognition.sqlite/-wal/-shm`,
+      );
+    }
   } finally {
     await daemon.close().catch(() => undefined);
     fs.rmSync(dir, { recursive: true, force: true });
