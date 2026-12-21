@@ -10,14 +10,12 @@ import {
   ScrollShadow,
   SegmentedControl,
   SelectField,
-  Snippet,
   Switch,
+  cn,
 } from "@silan/ui/core";
 import {
   ArrowCounterClockwise,
   Code,
-  Desktop,
-  DeviceMobile,
   List,
   MagnifyingGlass,
   SlidersHorizontal,
@@ -104,43 +102,45 @@ function CatalogSidebarBody({
   }, [query]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <div className="flex h-full min-h-0 flex-col gap-3.5">
       <div className="relative">
         <MagnifyingGlass
-          size={13.5}
-          className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-4"
+          size={14}
+          className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-4"
         />
         <Input
           uiSize="sm"
-          tone="surface"
+          tone="field"
           value={filterText}
           onChange={(e) => onFilterTextChange(e.target.value)}
-          placeholder={`筛选 11 组 / ${ALL_STORIES.length} 条目…`}
+          placeholder={`筛选 ${ALL_STORIES.length} 组规范…`}
           aria-label="筛选组件目录"
-          className="pl-8 pr-7"
+          className="pl-8.5 pr-7"
         />
         {filterText && (
           <button
             type="button"
             aria-label="清空筛选"
             onClick={() => onFilterTextChange("")}
-            className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 items-center justify-center rounded-control text-ink-4 hover:bg-hover hover:text-ink"
+            className="absolute top-1/2 right-2 flex size-5 -translate-y-1/2 items-center justify-center rounded-control text-ink-4 hover:bg-hover hover:text-ink"
           >
-            <X size={11.5} />
+            <X size={12} />
           </button>
         )}
       </div>
 
-      <ScrollShadow className="min-h-0 flex-1 pr-0.5">
+      <ScrollShadow className="min-h-0 flex-1 pr-1">
         {grouped.length === 0 ? (
-          <p className="px-2 py-6 text-center text-meta text-ink-4">未匹配到组件</p>
+          <p className="px-2 py-8 text-center text-ui text-ink-4">未匹配到组件</p>
         ) : (
-          <div className="flex flex-col gap-4 pb-3">
+          <div className="flex flex-col gap-5 pb-6">
             {grouped.map(({ category, meta, items }) => (
               <div key={category} className="flex flex-col gap-1">
-                <div className="flex items-center justify-between gap-2 px-2 text-micro text-ink-4">
+                <div className="flex items-center justify-between gap-2 px-2.5 pb-0.5 text-meta text-ink-4">
                   <span className="truncate font-medium text-ink-3">{meta.label}</span>
-                  <span className="shrink-0 font-mono font-normal tabular-nums">{items.length}</span>
+                  <span className="shrink-0 font-mono text-micro font-normal tabular-nums text-ink-4">
+                    {items.length}
+                  </span>
                 </div>
                 <GlideMenu className="flex flex-col gap-0.5">
                   {items.map((st) => {
@@ -151,19 +151,21 @@ function CatalogSidebarBody({
                         type="button"
                         data-menu-row
                         aria-current={active ? "page" : undefined}
+                        title={`${st.titleZh} · ${st.name}`}
                         onClick={() => onSelect(st.id)}
-                        className={`relative z-10 flex w-full flex-col gap-0.5 rounded-row px-2.5 py-2 text-left transition-colors ${
+                        className={cn(
+                          "relative z-10 flex h-9 w-full items-center justify-between gap-2 rounded-row px-3 text-left transition-colors duration-fast",
                           active
-                            ? "bg-accent-tint text-accent-ink"
-                            : "text-ink-2 hover:text-ink"
-                        }`}
+                            ? "bg-accent-tint font-medium text-accent-ink before:absolute before:top-2 before:bottom-2 before:left-0 before:w-0.5 before:rounded-full before:bg-accent"
+                            : "text-ink-2 hover:text-ink",
+                        )}
                       >
-                        <span className={`truncate text-ui ${active ? "font-medium" : ""}`}>
-                          {st.titleZh}
-                        </span>
-                        <span className="truncate font-mono text-micro font-normal text-ink-4">
-                          {st.name}
-                        </span>
+                        <span className="truncate text-ui">{st.titleZh}</span>
+                        {st.isTokensBoard && (
+                          <span className="shrink-0 font-mono text-micro font-normal text-accent-ink">
+                            CSS
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -190,8 +192,8 @@ function ControlFieldRow({
 }) {
   if (spec.kind === "boolean") {
     return (
-      <div className="flex items-center justify-between gap-2 py-1">
-        <span className="text-meta text-ink-2">{spec.label}</span>
+      <div className="flex items-center justify-between gap-3 py-2">
+        <span className="text-ui text-ink-2">{spec.label}</span>
         <Switch checked={Boolean(value)} label={spec.label} onChange={(next) => onChange(next)} />
       </div>
     );
@@ -202,8 +204,8 @@ function ControlFieldRow({
     const useSegmented =
       spec.options.length <= 3 && spec.options.every((opt) => opt.label.length <= 8);
     return (
-      <div className="flex flex-col gap-1.5 py-1">
-        <span className="text-meta text-ink-2">{spec.label}</span>
+      <div className="flex flex-col gap-2 py-2">
+        <span className="text-ui text-ink-2">{spec.label}</span>
         {useSegmented ? (
           <SegmentedControl
             options={spec.options.map((o) => o.value)}
@@ -230,10 +232,10 @@ function ControlFieldRow({
   if (spec.kind === "range") {
     const numVal = typeof value === "number" ? value : spec.min;
     return (
-      <div className="flex flex-col gap-1.5 py-1">
+      <div className="flex flex-col gap-2 py-2">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-meta text-ink-2">{spec.label}</span>
-          <span className="font-mono text-micro font-normal text-ink-3 tabular-nums">
+          <span className="text-ui text-ink-2">{spec.label}</span>
+          <span className="font-mono text-meta font-normal text-ink-3 tabular-nums">
             {numVal}
             {spec.unit ?? ""}
           </span>
@@ -253,8 +255,8 @@ function ControlFieldRow({
   }
 
   return (
-    <div className="flex flex-col gap-1.5 py-1">
-      <label htmlFor={`ctrl-${storyId}-${spec.key}`} className="text-meta text-ink-2">
+    <div className="flex flex-col gap-2 py-2">
+      <label htmlFor={`ctrl-${storyId}-${spec.key}`} className="text-ui text-ink-2">
         {spec.label}
       </label>
       <Input
@@ -274,7 +276,6 @@ export function ComponentLabPage({
   onSelectStory,
   dark,
   viewport,
-  onViewportChange,
   notify,
   onJumpToTab,
 }: ComponentLabPageProps) {
@@ -325,14 +326,14 @@ export function ComponentLabPage({
   const catMeta = CATEGORY_META[story.category];
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-4 lg:flex-row lg:items-start lg:gap-5">
+    <div className="flex min-w-0 flex-1 flex-col gap-6 lg:flex-row lg:items-start lg:gap-8">
       {/* Mobile Catalog Trigger (< 1024px) */}
-      <div className="flex items-center justify-between gap-2 rounded-card border border-line bg-surface px-3 py-2 lg:hidden">
+      <div className="flex items-center justify-between gap-3 border-b border-line-soft pb-3 lg:hidden">
         <Button size="sm" variant="secondary" onClick={() => setDrawerOpen(true)}>
           <List size={15} />
           <span>11 组目录 ({ALL_STORIES.length})</span>
         </Button>
-        <div className="flex min-w-0 items-center gap-1.5 text-meta text-ink-2">
+        <div className="flex min-w-0 items-center gap-2 text-meta text-ink-2">
           <Badge tone="accent" pill>{catMeta.label}</Badge>
           <span className="truncate font-medium text-ink">{story.titleZh}</span>
         </div>
@@ -345,14 +346,14 @@ export function ComponentLabPage({
         label="组件目录导航"
         onClose={() => setDrawerOpen(false)}
       >
-        <div className="mat-sheet flex h-full w-76 max-w-full flex-col gap-3 rounded-sheet p-3.5">
-          <div className="flex items-center justify-between border-b border-line-soft pb-2.5">
+        <div className="mat-sheet flex h-full w-80 max-w-full flex-col gap-3 rounded-sheet p-4">
+          <div className="flex items-center justify-between border-b border-line-soft pb-3">
             <div className="flex items-center gap-2">
-              <span className="text-ui font-medium text-ink">11 组组件目录</span>
+              <span className="text-subhead font-heading text-ink">11 组目录</span>
               <Badge tone="neutral" mono>{ALL_STORIES.length}</Badge>
             </div>
             <IconButton size="xs" aria-label="关闭组件目录" onClick={() => setDrawerOpen(false)}>
-              <X size={14} />
+              <X size={15} />
             </IconButton>
           </div>
           <CatalogSidebarBody
@@ -367,10 +368,11 @@ export function ComponentLabPage({
         </div>
       </OverlaySheet>
 
-      {/* Desktop Left 11-Group Catalog Sidebar (>= 1024px) */}
+      {/* Borderless Editorial 11-Group Sidebar (>= 1024px) */}
       <aside
         aria-label="组件目录"
-        className="hidden w-68 shrink-0 flex-col rounded-card border border-line bg-surface p-3 lg:sticky lg:top-16 lg:flex lg:max-h-[760px]"
+        className="hidden w-68 shrink-0 flex-col border-r border-line-soft pr-5 lg:sticky lg:top-20 lg:flex lg:max-h-[calc(100%-1rem)]"
+        style={{ maxHeight: "760px" }}
       >
         <CatalogSidebarBody
           selectedStoryId={story.id}
@@ -380,75 +382,68 @@ export function ComponentLabPage({
         />
       </aside>
 
-      {/* Main Craft Workspace */}
-      <div className="flex min-w-0 flex-1 flex-col gap-4">
-        {/* Component / Spec Header */}
-        <section className="rounded-card border border-line bg-surface p-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
+      {/* Open, De-Boxed Craft Workspace */}
+      <div className="flex min-w-0 flex-1 flex-col gap-7 pb-10">
+        {/* Borderless Editorial Header — direct on canvas with single bottom hairline */}
+        <header className="flex flex-col gap-4 border-b border-line-soft pb-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0 flex-1 space-y-2">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <Badge tone="accent" pill>{catMeta.label}</Badge>
-                <h1 className="font-display text-title font-heading text-ink">{story.titleZh}</h1>
-                <span className="font-mono text-meta font-normal text-ink-3">{story.name}</span>
+                <span className="font-mono text-meta font-normal text-ink-4">
+                  {story.importPath}
+                </span>
               </div>
-              <p className="mt-1.5 text-ui leading-prose text-ink-2">{story.summary}</p>
+              <h1 className="font-display text-heading font-heading leading-heading tracking-heading text-ink">
+                {story.titleZh}
+              </h1>
+              <p className="max-w-3xl text-base leading-prose text-ink-2">
+                {story.summary}
+              </p>
             </div>
 
-            {!story.isTokensBoard && (
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {!story.isTokensBoard && (
                 <SegmentedControl
                   options={["playground", "matrix"] as const}
                   value={viewMode}
                   labels={{ playground: "单组件游乐场", matrix: "8 联状态矩阵墙" }}
                   onChange={setViewMode}
                 />
-              </div>
-            )}
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-line-soft pt-3">
-            <Snippet
-              label="导入"
-              code={importCode}
-              onCopied={(ok) => notify(ok ? "已复制导入语句" : "复制失败")}
-              className="min-w-0 flex-1"
-            />
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Button
-                size="xs"
-                variant={viewport === "desktop" ? "secondary" : "quiet"}
-                onClick={() => onViewportChange("desktop")}
-                aria-pressed={viewport === "desktop"}
-              >
-                <Desktop size={12.5} />
-                <span>桌面</span>
-              </Button>
-              <Button
-                size="xs"
-                variant={viewport === "mobile" ? "secondary" : "quiet"}
-                onClick={() => onViewportChange("mobile")}
-                aria-pressed={viewport === "mobile"}
-              >
-                <DeviceMobile size={12.5} />
-                <span>390px</span>
-              </Button>
+              )}
               {onJumpToTab && (
-                <Button size="xs" variant="quiet" onClick={() => onJumpToTab("flows")}>
+                <Button size="sm" variant="quiet" onClick={() => onJumpToTab("flows")}>
                   前往实景体验
                 </Button>
               )}
             </div>
           </div>
-        </section>
+
+          {/* Clean Borderless-Feel Import Strip (No Box-Inside-Box) */}
+          <div className="flex min-w-0 items-center justify-between gap-3 rounded-row bg-canvas px-3.5 py-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-x-auto [scrollbar-width:none]">
+              <span className="shrink-0 text-meta text-ink-4">导入</span>
+              <code className="min-w-0 whitespace-nowrap font-mono text-meta font-normal text-ink">
+                {importCode}
+              </code>
+            </div>
+            <CopyButton
+              text={importCode}
+              size="xs"
+              ariaLabel="复制导入语句"
+              onCopied={(ok) => notify(ok ? "已复制导入语句" : "复制失败")}
+            />
+          </div>
+        </header>
 
         {story.isTokensBoard ? (
           viewport === "mobile" ? (
             <div className="studio-mobile-bezel mx-auto">
-              <div className="flex items-center justify-between border-b border-line-soft bg-canvas px-3.5 py-1.5 text-micro text-ink-4">
+              <div className="flex items-center justify-between border-b border-line-soft bg-canvas px-4 py-2 text-meta text-ink-4">
                 <span className="font-mono font-normal">390px · Design Tokens</span>
                 <span>Silan Mobile</span>
               </div>
-              <div className="p-3.5">
+              <div className="p-4">
                 <DesignTokensBoard dark={dark} notify={notify} />
               </div>
             </div>
@@ -457,19 +452,19 @@ export function ComponentLabPage({
           )
         ) : viewMode === "playground" ? (
           <>
-            {/* Interactive Stage + Live Props Controls */}
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
+            {/* Spacious Interactive Stage + Open Live Props Rail */}
+            <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_308px] xl:gap-8">
               <section
                 aria-label="组件交互画布"
-                className="studio-stage-grid flex min-h-64 min-w-0 flex-col justify-center rounded-card border border-line p-4 md:p-6"
+                className="studio-stage-grid flex min-h-72 min-w-0 flex-col justify-center rounded-drawer p-7 ring-1 ring-inset ring-line-soft md:p-10"
               >
                 {viewport === "mobile" ? (
                   <div className="studio-mobile-bezel mx-auto">
-                    <div className="flex items-center justify-between border-b border-line-soft bg-canvas px-3.5 py-1.5 text-micro text-ink-4">
+                    <div className="flex items-center justify-between border-b border-line-soft bg-canvas px-4 py-2 text-meta text-ink-4">
                       <span className="font-mono font-normal">390px · 窄屏压力视口</span>
                       <span>Silan Mobile</span>
                     </div>
-                    <div key={story.id} className="p-3.5">
+                    <div key={story.id} className="p-4">
                       {story.renderPreview(activeProps, renderCtx)}
                     </div>
                   </div>
@@ -482,11 +477,11 @@ export function ComponentLabPage({
 
               <aside
                 aria-label="实时属性调控"
-                className="flex flex-col rounded-card border border-line bg-surface p-4"
+                className="flex flex-col xl:border-l xl:border-line-soft xl:pl-6"
               >
-                <div className="mb-3 flex items-center justify-between gap-2 border-b border-line-soft pb-2.5">
-                  <div className="flex items-center gap-1.5 text-ui font-medium text-ink">
-                    <SlidersHorizontal size={14} className="text-accent-ink" />
+                <div className="mb-3 flex items-center justify-between gap-2 border-b border-line-soft pb-3">
+                  <div className="flex items-center gap-2 text-ui font-heading text-ink">
+                    <SlidersHorizontal size={15} className="text-accent-ink" />
                     <span>实时属性调控</span>
                   </div>
                   <Button
@@ -495,7 +490,7 @@ export function ComponentLabPage({
                     disabled={!dirty}
                     onClick={handleResetProps}
                   >
-                    <ArrowCounterClockwise size={11.5} />
+                    <ArrowCounterClockwise size={12.5} />
                     <span>重置默认</span>
                   </Button>
                 </div>
@@ -514,13 +509,13 @@ export function ComponentLabPage({
               </aside>
             </div>
 
-            {/* Code & TypeScript API Inspector */}
-            <section className="rounded-card border border-line bg-surface">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft px-4 py-2.5">
+            {/* De-Boxed Code & TypeScript API Inspector */}
+            <section className="flex flex-col gap-3 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-soft pb-3">
                 <SegmentedControl
                   options={["code", "api"] as const}
                   value={inspectorTab}
-                  labels={{ code: "TSX 代码", api: "TypeScript API 属性表" }}
+                  labels={{ code: "TSX 代码示例", api: "TypeScript API 属性表" }}
                   onChange={setInspectorTab}
                 />
                 {inspectorTab === "code" && (
@@ -534,10 +529,10 @@ export function ComponentLabPage({
               </div>
 
               {inspectorTab === "code" ? (
-                <div className="bg-canvas p-4">
-                  <div className="mb-1.5 flex items-center gap-1.5 text-micro text-ink-4">
-                    <Code size={12.5} />
-                    <span>随右侧属性调控实时更新（IBM Plex Mono 400）</span>
+                <div className="rounded-card bg-canvas p-5">
+                  <div className="mb-2 flex items-center gap-1.5 text-meta text-ink-4">
+                    <Code size={13.5} />
+                    <span>随右侧属性调控实时更新 · IBM Plex Mono 400</span>
                   </div>
                   <pre className="studio-code-pre overflow-x-auto whitespace-pre text-ink">
                     <code>{generatedCode}</code>
@@ -545,22 +540,30 @@ export function ComponentLabPage({
                 </div>
               ) : (
                 <ScrollShadow orientation="horizontal" className="w-full">
-                  <table className="w-full min-w-[540px] border-collapse text-left text-meta">
+                  <table className="w-full min-w-[540px] border-collapse text-left text-ui">
                     <thead>
-                      <tr className="border-b border-line-soft bg-canvas text-micro text-ink-4">
-                        <th className="px-4 py-2.5 font-medium">属性名</th>
-                        <th className="px-4 py-2.5 font-medium">TypeScript 类型</th>
-                        <th className="px-4 py-2.5 font-medium">默认值</th>
-                        <th className="px-4 py-2.5 font-medium">说明</th>
+                      <tr className="border-b border-line text-meta text-ink-4">
+                        <th className="py-3 pr-4 font-medium">属性名</th>
+                        <th className="py-3 pr-4 font-medium">TypeScript 类型</th>
+                        <th className="py-3 pr-4 font-medium">默认值</th>
+                        <th className="py-3 font-medium">说明</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-line-soft">
                       {story.api.map((row) => (
                         <tr key={row.name} className="align-top">
-                          <td className="px-4 py-2.5 font-mono font-normal text-accent-ink">{row.name}</td>
-                          <td className="px-4 py-2.5 font-mono font-normal text-ink-2">{row.type}</td>
-                          <td className="px-4 py-2.5 font-mono font-normal text-ink-3">{row.defaultValue}</td>
-                          <td className="px-4 py-2.5 text-ink-2">{row.description}</td>
+                          <td className="py-3 pr-4 font-mono text-meta font-normal text-accent-ink">
+                            {row.name}
+                          </td>
+                          <td className="py-3 pr-4 font-mono text-meta font-normal text-ink-2">
+                            {row.type}
+                          </td>
+                          <td className="py-3 pr-4 font-mono text-meta font-normal text-ink-3">
+                            {row.defaultValue}
+                          </td>
+                          <td className="py-3 text-ui leading-prose text-ink-2">
+                            {row.description}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -571,22 +574,22 @@ export function ComponentLabPage({
           </>
         ) : (
           /* 8-Cell State Matrix Wall */
-          <section aria-label="8 联状态矩阵墙" className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-row border border-line-soft bg-canvas px-3.5 py-2 text-meta text-ink-3">
+          <section aria-label="8 联状态矩阵墙" className="flex flex-col gap-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-ui text-ink-3">
               <span>
-                8 联状态矩阵墙 · 同屏对照默认、悬停、聚焦、禁用、加载、异常、长中文高密度与 390px 窄屏压力态
+                同屏对照默认、悬停、聚焦、禁用、加载、异常、长中文高密度与 390px 窄屏压力态
               </span>
               <Badge tone="neutral" mono>8 / 8 状态</Badge>
             </div>
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
               {matrixCells.map((cell, idx) => (
                 <article
                   key={`${story.id}-${cell.id}`}
-                  className="flex min-w-0 flex-col overflow-hidden rounded-card border border-line bg-surface"
+                  className="flex min-w-0 flex-col gap-2.5"
                 >
-                  <header className="flex items-center justify-between gap-2 border-b border-line-soft bg-canvas px-3.5 py-2">
+                  <header className="flex items-center justify-between gap-2 px-0.5">
                     <div className="flex min-w-0 items-center gap-2">
-                      <span className="font-mono text-micro font-normal text-ink-4 tabular-nums">
+                      <span className="font-mono text-meta font-normal text-ink-4 tabular-nums">
                         0{idx + 1}
                       </span>
                       <span className="truncate text-ui font-medium text-ink">{cell.label}</span>
@@ -597,9 +600,9 @@ export function ComponentLabPage({
                       </Badge>
                     )}
                   </header>
-                  <div className="studio-stage-grid flex min-h-32 flex-1 items-center p-4">
+                  <div className="studio-stage-grid flex min-h-36 flex-1 items-center rounded-card p-6 ring-1 ring-inset ring-line-soft">
                     {cell.narrow ? (
-                      <div className="studio-mobile-bezel mx-auto p-3">{cell.node}</div>
+                      <div className="studio-mobile-bezel mx-auto p-3.5">{cell.node}</div>
                     ) : (
                       <div className="w-full min-w-0">{cell.node}</div>
                     )}

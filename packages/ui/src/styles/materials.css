@@ -1,10 +1,9 @@
 /* ──────────────────────────────────────────────────────────────────────────
- * Silan Single-Source Material, Typography & Motion System (`materials.css`)
+ * Silan Single-Source Material, Optical Glass & Motion System (`materials.css`)
  *
- * ALL translucent Liquid Glass, floating architectural sheets, cards, scrims,
- * and UI entrance/glide animations are strictly driven by the Master Dials
- * in `foundation.css` (`--glass-blur-scale`, `--border-hairline`, `--dur-*`,
- * `--weight-*`, `--radius-scale`).
+ * ALL translucent Liquid Glass, floating architectural sheets, frosted panels,
+ * optical refraction surfaces, ambient backdrops, cursor spotlights, and UI
+ * entrance/glide animations are strictly driven by Master Dials in `tokens.css`.
  * ────────────────────────────────────────────────────────────────────────── */
 
 .mat-page {
@@ -51,7 +50,7 @@
   box-shadow: var(--silan-shadow-segmented);
 }
 
-/* ── 4. Unified Liquid Glass Chrome (Driven by Master Dials) ────────────── */
+/* ── 4. Unified Liquid Glass Chrome & Optical Surfaces ──────────────────── */
 .mat-glass-chrome {
   background: var(--glass-solid);
   border: var(--border-hairline) solid var(--glass-edge);
@@ -73,10 +72,10 @@
 .mat-frosted-panel {
   position: relative;
   background: var(--glass-solid);
-  border: var(--border-hairline) solid var(--line);
+  border: var(--border-hairline) solid var(--glass-frosted-edge);
   box-shadow:
     inset 0 1px 0 var(--glass-highlight),
-    var(--silan-shadow-card);
+    var(--glass-shadow);
   contain: layout style;
 }
 
@@ -85,17 +84,17 @@
   overflow: hidden;
   background:
     radial-gradient(
-      115% 95% at 100% 0%,
-      color-mix(in oklab, var(--accent) 11%, transparent) 0%,
-      color-mix(in oklab, var(--accent) 3%, transparent) 44%,
-      transparent 72%
+      118% 92% at 96% 0%,
+      color-mix(in oklab, var(--accent) 15%, transparent) 0%,
+      color-mix(in oklab, var(--accent) 5%, transparent) 44%,
+      transparent 74%
     ),
     linear-gradient(
       180deg,
-      color-mix(in oklab, var(--surface) 96%, var(--page)) 0%,
+      color-mix(in oklab, var(--surface) 92%, var(--page)) 0%,
       var(--surface) 100%
     );
-  border: var(--border-hairline) solid color-mix(in oklab, var(--accent) 22%, var(--line));
+  border: var(--border-hairline) solid color-mix(in oklab, var(--accent) 26%, var(--line));
   box-shadow:
     inset 0 1px 0 var(--glass-highlight),
     var(--silan-shadow-card);
@@ -107,22 +106,207 @@
   overflow: hidden;
   background:
     radial-gradient(
-      90% 110% at 96% 100%,
-      color-mix(in oklab, var(--accent) 16%, transparent) 0%,
-      color-mix(in oklab, var(--accent) 5%, transparent) 46%,
-      transparent 76%
+      95% 115% at 95% 96%,
+      color-mix(in oklab, var(--accent) 20%, transparent) 0%,
+      color-mix(in oklab, var(--accent) 6%, transparent) 48%,
+      transparent 78%
     ),
     radial-gradient(
-      70% 80% at 6% 0%,
-      color-mix(in oklab, var(--accent) 6%, transparent) 0%,
-      transparent 65%
+      76% 88% at 4% 0%,
+      color-mix(in oklab, var(--accent) 9%, transparent) 0%,
+      transparent 66%
     ),
     var(--surface);
-  border: var(--border-hairline) solid color-mix(in oklab, var(--accent) 28%, var(--line));
+  border: var(--border-hairline) solid color-mix(in oklab, var(--accent) 32%, var(--line));
   box-shadow:
     inset 0 1px 0 var(--glass-highlight),
     var(--silan-shadow-raised);
   contain: layout style;
+}
+
+/* ── 4b. Ambient Backdrop (Daylight Cobalt / Deep Obsidian Optical Stage) ─ */
+.mat-ambient-backdrop {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--canvas);
+  background-image:
+    radial-gradient(
+      64% 80% at 86% 18%,
+      color-mix(in oklab, var(--accent) 22%, transparent) 0%,
+      color-mix(in oklab, var(--accent) 8%, transparent) 42%,
+      transparent 74%
+    ),
+    radial-gradient(
+      52% 68% at 14% 92%,
+      color-mix(in oklab, var(--accent) 14%, transparent) 0%,
+      color-mix(in oklab, var(--accent) 4%, transparent) 48%,
+      transparent 76%
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--page) 84%, var(--canvas)) 0%,
+      var(--canvas) 100%
+    );
+}
+
+.mat-ambient-backdrop[data-ambient-tone="porcelain"] {
+  background-image:
+    radial-gradient(
+      70% 80% at 88% 14%,
+      color-mix(in oklab, var(--accent) 12%, transparent) 0%,
+      transparent 68%
+    ),
+    radial-gradient(
+      62% 72% at 12% 90%,
+      color-mix(in oklab, var(--ink) 5%, transparent) 0%,
+      transparent 68%
+    ),
+    linear-gradient(180deg, var(--page) 0%, var(--canvas) 100%);
+}
+
+.mat-ambient-backdrop[data-ambient-tone="studio"] {
+  background-image:
+    radial-gradient(
+      66% 84% at 78% 12%,
+      color-mix(in oklab, var(--accent) 28%, transparent) 0%,
+      color-mix(in oklab, var(--accent) 10%, transparent) 42%,
+      transparent 72%
+    ),
+    radial-gradient(
+      56% 70% at 20% 84%,
+      color-mix(in oklab, var(--accent) 18%, transparent) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      42% 52% at 52% 48%,
+      color-mix(in oklab, var(--green) 8%, transparent) 0%,
+      transparent 70%
+    ),
+    var(--canvas);
+}
+
+.mat-ambient-backdrop[data-ambient-intensity="subtle"] {
+  background-image:
+    radial-gradient(
+      58% 72% at 86% 16%,
+      color-mix(in oklab, var(--accent) 11%, transparent) 0%,
+      transparent 70%
+    ),
+    linear-gradient(180deg, var(--page) 0%, var(--canvas) 100%);
+}
+
+.mat-ambient-backdrop[data-ambient-intensity="vivid"] {
+  background-image:
+    radial-gradient(
+      66% 88% at 84% 16%,
+      color-mix(in oklab, var(--accent) 40%, transparent) 0%,
+      color-mix(in oklab, var(--accent) 18%, transparent) 44%,
+      transparent 74%
+    ),
+    radial-gradient(
+      54% 72% at 14% 88%,
+      color-mix(in oklab, var(--accent) 26%, transparent) 0%,
+      color-mix(in oklab, var(--accent) 9%, transparent) 48%,
+      transparent 76%
+    ),
+    radial-gradient(
+      38% 48% at 48% 24%,
+      color-mix(in oklab, var(--accent) 20%, transparent) 0%,
+      transparent 72%
+    ),
+    var(--canvas);
+}
+
+.dark .mat-ambient-backdrop {
+  background-color: var(--page);
+  background-image:
+    radial-gradient(
+      62% 80% at 84% 16%,
+      color-mix(in oklab, var(--accent) 22%, transparent) 0%,
+      color-mix(in oklab, var(--accent) 7%, transparent) 44%,
+      transparent 74%
+    ),
+    radial-gradient(
+      50% 66% at 14% 92%,
+      color-mix(in oklab, var(--accent) 13%, transparent) 0%,
+      transparent 72%
+    ),
+    linear-gradient(180deg, #0d0d11 0%, var(--page) 100%);
+}
+
+.dark .mat-ambient-backdrop[data-ambient-intensity="vivid"] {
+  background-image:
+    radial-gradient(
+      64% 84% at 82% 16%,
+      color-mix(in oklab, var(--accent) 30%, transparent) 0%,
+      color-mix(in oklab, var(--accent) 11%, transparent) 44%,
+      transparent 74%
+    ),
+    radial-gradient(
+      54% 70% at 16% 88%,
+      color-mix(in oklab, var(--accent) 18%, transparent) 0%,
+      transparent 72%
+    ),
+    linear-gradient(180deg, #0e1017 0%, var(--page) 100%);
+}
+
+.mat-ambient-grid {
+  background-image: radial-gradient(circle, var(--line-strong) 1px, transparent 1px);
+  background-size: 22px 22px;
+  mask-image: radial-gradient(ellipse 84% 76% at 50% 42%, #000 35%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 84% 76% at 50% 42%, #000 35%, transparent 100%);
+}
+
+/* ── 4c. SpotlightCard Specular Pointer Refraction ──────────────────────── */
+.mat-spotlight-card {
+  position: relative;
+  overflow: hidden;
+  --spot-x: 50%;
+  --spot-y: 0%;
+  --spot-opacity: 0;
+  transition:
+    border-color var(--dur-fast) var(--ease-out-strong),
+    box-shadow var(--dur-base) var(--ease-out-strong);
+}
+
+.mat-spotlight-card::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  opacity: var(--spot-opacity);
+  background: radial-gradient(
+    360px circle at var(--spot-x) var(--spot-y),
+    color-mix(in oklab, var(--accent) 14%, transparent) 0%,
+    color-mix(in oklab, var(--accent) 4%, transparent) 38%,
+    transparent 70%
+  );
+  transition: opacity var(--dur-base) var(--ease-out-strong);
+}
+
+.dark .mat-spotlight-card::before {
+  background: radial-gradient(
+    380px circle at var(--spot-x) var(--spot-y),
+    color-mix(in oklab, var(--accent) 20%, rgba(255, 255, 255, 0.08)) 0%,
+    color-mix(in oklab, var(--accent) 6%, transparent) 42%,
+    transparent 72%
+  );
+}
+
+.mat-spotlight-card:hover {
+  border-color: color-mix(in oklab, var(--accent) 34%, var(--line-strong));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mat-spotlight-card::before {
+    display: none;
+  }
+}
+
+[data-reduced-motion="true"] .mat-spotlight-card::before {
+  display: none;
 }
 
 .mat-composer {
@@ -147,7 +331,51 @@
   box-shadow: var(--silan-shadow-composer-focus);
 }
 
-/* ── 5. Unified Overlay Scrim ───────────────────────────────────────────── */
+/* ── 5. Refined Native Range Track & Porcelain Thumb ────────────────────── */
+.silan-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--line-strong);
+  outline: none;
+  cursor: pointer;
+}
+
+.silan-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
+  box-shadow: var(--silan-shadow-thumb);
+  transition: transform var(--dur-micro) var(--ease-out-strong), box-shadow var(--dur-micro) ease;
+}
+
+.silan-range::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+  box-shadow: 0 0 0 3px var(--accent-tint), var(--silan-shadow-thumb);
+}
+
+.silan-range::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--line-strong);
+}
+
+.silan-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
+  box-shadow: var(--silan-shadow-thumb);
+  transition: transform var(--dur-micro) var(--ease-out-strong);
+}
+
+/* ── 6. Unified Overlay Scrim ───────────────────────────────────────────── */
 .mat-scrim {
   background: var(--scrim-fill);
 }
@@ -155,35 +383,61 @@
 @supports (backdrop-filter: blur(1px)) {
   .mat-glass-chrome {
     background: var(--glass-fill);
-    backdrop-filter: blur(calc(8px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
-    -webkit-backdrop-filter: blur(calc(8px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+    backdrop-filter: blur(calc(16px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+    -webkit-backdrop-filter: blur(calc(16px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
   }
 
   .mat-glass-rail {
     background: var(--glass-rail-fill);
-    backdrop-filter: blur(calc(10px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
-    -webkit-backdrop-filter: blur(calc(10px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+    backdrop-filter: blur(calc(14px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+    -webkit-backdrop-filter: blur(calc(14px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
   }
 
   .mat-sheet-header {
     background: var(--sheet-header-fill);
-    backdrop-filter: blur(calc(8px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
-    -webkit-backdrop-filter: blur(calc(8px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+    backdrop-filter: blur(calc(12px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+    -webkit-backdrop-filter: blur(calc(12px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
   }
 
   .mat-frosted-panel {
-    background: var(--glass-fill);
-    backdrop-filter: blur(calc(14px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
-    -webkit-backdrop-filter: blur(calc(14px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+    background: var(--glass-frosted-fill);
+    backdrop-filter: blur(calc(20px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+    -webkit-backdrop-filter: blur(calc(20px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
+      inset 0 0 0 0.5px rgba(255, 255, 255, 0.34),
+      var(--glass-shadow);
+  }
+
+  .dark .mat-frosted-panel {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.14),
+      inset 0 0 0 0.5px rgba(255, 255, 255, 0.06),
+      var(--glass-shadow);
+  }
+
+  .mat-optical-surface {
+    background:
+      radial-gradient(
+        118% 92% at 96% 0%,
+        color-mix(in oklab, var(--accent) 16%, transparent) 0%,
+        color-mix(in oklab, var(--accent) 5%, transparent) 44%,
+        transparent 74%
+      ),
+      var(--glass-fill);
+    backdrop-filter: blur(calc(16px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+    -webkit-backdrop-filter: blur(calc(16px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
   }
 }
 
 /* Tablet / Phone GPU budget cap */
 @media (pointer: coarse) {
   .mat-glass-chrome,
-  .mat-glass-rail {
-    backdrop-filter: blur(calc(6px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
-    -webkit-backdrop-filter: blur(calc(6px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+  .mat-glass-rail,
+  .mat-frosted-panel,
+  .mat-optical-surface {
+    backdrop-filter: blur(calc(8px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
+    -webkit-backdrop-filter: blur(calc(8px * var(--glass-blur-scale))) saturate(var(--glass-saturate));
   }
 
   .mat-sheet-header {
@@ -197,7 +451,8 @@
   .mat-glass-chrome,
   .mat-glass-rail,
   .mat-sheet-header,
-  .mat-frosted-panel {
+  .mat-frosted-panel,
+  .mat-optical-surface {
     background: var(--glass-solid);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -212,10 +467,12 @@
 [data-transparency="reduced"] .mat-glass-rail,
 [data-transparency="reduced"] .mat-sheet-header,
 [data-transparency="reduced"] .mat-frosted-panel,
+[data-transparency="reduced"] .mat-optical-surface,
 [data-perf-mode="smooth"] .mat-glass-chrome,
 [data-perf-mode="smooth"] .mat-glass-rail,
 [data-perf-mode="smooth"] .mat-sheet-header,
-[data-perf-mode="smooth"] .mat-frosted-panel {
+[data-perf-mode="smooth"] .mat-frosted-panel,
+[data-perf-mode="smooth"] .mat-optical-surface {
   background: var(--glass-solid);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;

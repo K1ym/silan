@@ -54,6 +54,19 @@ export { BackBottom, type BackBottomProps } from "./primitives/BackBottom.tsx";
 export { DotGrid, type DotGridProps } from "./primitives/DotGrid.tsx";
 export { GlideHighlight, type GlideHighlightProps, type GlideHighlightVariant } from "./primitives/GlideHighlight.tsx";
 export { OpticalSurface, FrostedPanel, type OpticalSurfaceProps, type OpticalSurfaceVariant, type OpticalSurfacePadding } from "./primitives/OpticalSurface.tsx";
+export {
+  AmbientBackdrop,
+  type AmbientBackdropProps,
+  type AmbientBackdropTone,
+  type AmbientBackdropIntensity,
+} from "./primitives/AmbientBackdrop.tsx";
+export {
+  SpotlightCard,
+  type SpotlightCardProps,
+  type SpotlightCardVariant,
+  type SpotlightCardPadding,
+} from "./primitives/SpotlightCard.tsx";
+export { ShowcaseHero, type ShowcaseHeroProps } from "./primitives/ShowcaseHero.tsx";
 
 export { Divider, type DividerProps, type DividerOrientation, type DividerLabelAlign } from "./primitives/Divider.tsx";
 export {

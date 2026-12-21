@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
-  Badge, Button, Descriptions, DiffStat, DotGrid, FrostedPanel, GlideHighlight,
-  MetricStrip, OpticalSurface, Progress, ProgressiveBlur, Snippet, StatCard, TextShimmer,
-  type GlideHighlightVariant, type OpticalSurfacePadding, type OpticalSurfaceVariant,
-  type ProgressiveBlurSurface, type SecretRedactor, type SilanTone,
+  AmbientBackdrop, Badge, Button, Descriptions, DiffStat, DotGrid, FrostedPanel, GlideHighlight,
+  MetricStrip, OpticalSurface, Progress, ProgressiveBlur, ShowcaseHero, Snippet, SpotlightCard,
+  StatCard, TextShimmer,
+  type AmbientBackdropIntensity, type AmbientBackdropTone, type GlideHighlightVariant,
+  type OpticalSurfacePadding, type OpticalSurfaceVariant, type ProgressiveBlurSurface,
+  type SecretRedactor, type SilanTone,
 } from "@silan/ui/core";
 import {
   AgentTotem, SilanLogo, TOTEM_EYES, TOTEM_GAZES, TOTEM_GLAZES, TOTEM_SHAPES,
@@ -141,18 +143,18 @@ function ReasoningStreamDemo({ showElapsed, showLoadingState, maxHeightClass, su
 
   const hasAnswerText = phase === "answered";
   return (
-    <div className="flex flex-col gap-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-row border border-line-soft bg-canvas px-3 py-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button size="xs" variant="primary" onClick={startStream}><Play size={12} /><span>模拟流式思考</span></Button>
-          <Button size="xs" variant="secondary" onClick={beginAnswer} disabled={hasAnswerText}><ArrowRight size={12} /><span>开始输出正文（自动收折）</span></Button>
-          <Button size="xs" variant="quiet" onClick={resetDemo}><ArrowClockwise size={12} /><span>重置</span></Button>
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-soft pb-3.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="primary" onClick={startStream}><Play size={13} /><span>模拟流式思考</span></Button>
+          <Button size="sm" variant="secondary" onClick={beginAnswer} disabled={hasAnswerText}><ArrowRight size={13} /><span>开始输出正文（自动收折）</span></Button>
+          <Button size="sm" variant="quiet" onClick={resetDemo}><ArrowClockwise size={13} /><span>重置</span></Button>
         </div>
         <Badge tone={hasAnswerText ? "green" : "accent"} pill>
           {hasAnswerText ? "正文已到达 · 自动收折" : phase === "streaming" ? `流式推演中 (${chunkCount}/${REASONING_CHUNKS.length})` : "流式展开预览"}
         </Badge>
       </div>
-      <div className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4">
+      <div className="flex flex-col gap-4 rounded-card bg-surface p-6 shadow-card">
         <ThinkingState
           key={runId} thinking={REASONING_CHUNKS.slice(0, chunkCount).join("")}
           isStreaming={phase === "streaming" || phase === "ready"} hasAnswerText={hasAnswerText}
@@ -162,10 +164,10 @@ function ReasoningStreamDemo({ showElapsed, showLoadingState, maxHeightClass, su
         {showLoadingState && !hasAnswerText && (
           <LoadingState label={phase === "streaming" ? "正在流式推演并校验空间记忆索引…" : "等待正文首个片段到达…"} compact />
         )}
-        {hasAnswerText && <div className="border-t border-line-soft pt-3"><StreamingMarkdown content={REASONING_ANSWER_MD} /></div>}
+        {hasAnswerText && <div className="border-t border-line-soft pt-4"><StreamingMarkdown content={REASONING_ANSWER_MD} /></div>}
       </div>
-      <div className="rounded-row border border-line-soft bg-page px-3.5 py-2.5">
-        <div className="mb-1.5 text-micro text-ink-4">组合原语直调（Reasoning + ReasoningTrigger + ReasoningContent · surface="{surface}"）</div>
+      <div className="pt-1">
+        <div className="mb-2 text-meta text-ink-4">组合原语直调（Reasoning + ReasoningTrigger + ReasoningContent · surface="{surface}"）</div>
         <Reasoning defaultOpen={false} isStreaming={false} elapsedMs={1620}>
           <ReasoningTrigger doneLabel="查看独立 Reasoning 组合原语" showElapsed={showElapsed} />
           <ReasoningContent surface={surface} maxHeightClass="max-h-28" markdown="组合原语允许宿主自定义 `ReasoningTrigger` 标题与 `ProgressiveBlur` 表面色（`page` / `surface` / `canvas`）。" />
@@ -191,39 +193,39 @@ function ChainOfThoughtDemo({ defaultOpen, enableRedactor, simulateError, showEl
   const headerStatus: ChainOfThoughtStepStatus = simulateError ? "error" : stage >= 4 ? "done" : stage === 3 ? "waiting" : stage === 2 ? "working" : "thinking";
 
   return (
-    <div className="flex flex-col gap-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-row border border-line-soft bg-canvas px-3 py-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button size="xs" variant="primary" onClick={() => setStage((s) => Math.min(4, s + 1))} disabled={stage >= 4}><ArrowRight size={12} /><span>推进下一步 ({stage}/4)</span></Button>
-          <Button size="xs" variant="quiet" onClick={() => { setStage(1); notify("已重置思考链至第 1 步"); }}><ArrowClockwise size={12} /><span>重置</span></Button>
-          <Button size="xs" variant={effectiveRedact ? "secondary" : "danger"} onClick={() => { setRedactOn((v) => !v); notify(!effectiveRedact ? "已启用 SecretRedactor Fail-Closed 脱敏" : "已关闭脱敏（仅演示对照）"); }}>
-            {effectiveRedact ? <ShieldCheck size={12} /> : <ShieldWarning size={12} />}<span>SecretRedactor 脱敏：{effectiveRedact ? "已开启" : "已关闭"}</span>
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line-soft pb-3.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="primary" onClick={() => setStage((s) => Math.min(4, s + 1))} disabled={stage >= 4}><ArrowRight size={13} /><span>推进下一步 ({stage}/4)</span></Button>
+          <Button size="sm" variant="quiet" onClick={() => { setStage(1); notify("已重置思考链至第 1 步"); }}><ArrowClockwise size={13} /><span>重置</span></Button>
+          <Button size="sm" variant={effectiveRedact ? "secondary" : "danger"} onClick={() => { setRedactOn((v) => !v); notify(!effectiveRedact ? "已启用 SecretRedactor Fail-Closed 脱敏" : "已关闭脱敏（仅演示对照）"); }}>
+            {effectiveRedact ? <ShieldCheck size={13} /> : <ShieldWarning size={13} />}<span>SecretRedactor：{effectiveRedact ? "已开启" : "已关闭"}</span>
           </Button>
         </div>
         <Badge tone={effectiveRedact ? "green" : "amber"} pill>{effectiveRedact ? "Fail-Closed 脱敏生效" : "未脱敏对照态"}</Badge>
       </div>
-      <div className="rounded-card border border-line bg-surface p-4">
+      <div className="rounded-card bg-surface p-6 shadow-card">
         <ChainOfThought defaultOpen={defaultOpen} isStreaming={stage < 4 && !simulateError} redactor={effectiveRedact ? DEMO_REDACTOR : undefined}>
           <ChainOfThoughtHeader status={headerStatus} label="秋季展览布展方案 · 多步推理与受限沙箱核验" stepCount={stage} elapsedMs={stage >= 4 ? 4120 : undefined} startedAtMs={stage < 4 ? Date.now() - 2300 : undefined} showElapsed={showElapsed} />
           <ChainOfThoughtContent>
-            <ChainOfThoughtStep title="检索秋季展览空间记忆与纸样引用" status={stepStatus(1)} durationMs={420} defaultOpen icon={<MagnifyingGlass size={13} className="text-ink-3" />} description="按空间范围匹配最近 14 天内的照明备忘、观众动线与印务报价。">
+            <ChainOfThoughtStep title="检索秋季展览空间记忆与纸样引用" status={stepStatus(1)} durationMs={420} defaultOpen icon={<MagnifyingGlass size={14} className="text-ink-3" />} description="按空间范围匹配最近 14 天内的照明备忘、观众动线与印务报价。">
               <ChainOfThoughtSearchResults items={COT_CITATIONS} activeId={activeCite} onSelect={(id) => { setActiveCite(id); notify(`已聚焦记忆引用：${id}`); }} />
             </ChainOfThoughtStep>
             {stage >= 2 && (
-              <ChainOfThoughtStep title="读取日历同步连接参数（自动经过 SecretRedactor 脱敏）" status={stepStatus(2)} durationMs={680} defaultOpen icon={<TerminalWindow size={13} className="text-ink-3" />} argsDetail={'caldav.fetch --endpoint="https://cal.studio.local/autumn" --auth="demo_tok_caldav_9f2a8c1e"'}>
+              <ChainOfThoughtStep title="读取日历同步连接参数（自动经过 SecretRedactor 脱敏）" status={stepStatus(2)} durationMs={680} defaultOpen icon={<TerminalWindow size={14} className="text-ink-3" />} argsDetail={'caldav.fetch --endpoint="https://cal.studio.local/autumn" --auth="demo_tok_caldav_9f2a8c1e"'}>
                 <ChainOfThoughtContent outputPreview="events_loaded=3 | next_walkthrough=Fri 14:00 | credentials_exposed=0" />
               </ChainOfThoughtStep>
             )}
             {stage >= 3 && (
-              <ChainOfThoughtStep title="在受限沙箱校验预算合计与工期冲突" status={stepStatus(3)} durationMs={1280} defaultOpen icon={<Cpu size={13} className="text-ink-3" />} description={simulateError ? "预算校验脚本返回工期重叠，已停止继续写入。" : "核对 14 项布展物料与 135g 哑光纸单价浮额。"} outputPreview={simulateError ? "ERR_SCHEDULE_OVERLAP: lighting_test collides with delivery_window" : "total_items=14 | budget_delta=+1.8% | conflicts=0 | status=OK"} />
+              <ChainOfThoughtStep title="在受限沙箱校验预算合计与工期冲突" status={stepStatus(3)} durationMs={1280} defaultOpen icon={<Cpu size={14} className="text-ink-3" />} description={simulateError ? "预算校验脚本返回工期重叠，已停止继续写入。" : "核对 14 项布展物料与 135g 哑光纸单价浮额。"} outputPreview={simulateError ? "ERR_SCHEDULE_OVERLAP: lighting_test collides with delivery_window" : "total_items=14 | budget_delta=+1.8% | conflicts=0 | status=OK"} />
             )}
             {stage >= 4 && (
-              <ChainOfThoughtStep title="整理两份动态笔记修订草案并交由用户确认" status={simulateError ? "error" : "done"} durationMs={340} isLast icon={<Brain size={13} className="text-ink-3" />} description="全部改动保持本地可逆，外部日历与邮件动作须经确认门禁。" />
+              <ChainOfThoughtStep title="整理两份动态笔记修订草案并交由用户确认" status={simulateError ? "error" : "done"} durationMs={340} isLast icon={<Brain size={14} className="text-ink-3" />} description="全部改动保持本地可逆，外部日历与邮件动作须经确认门禁。" />
             )}
           </ChainOfThoughtContent>
         </ChainOfThought>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 text-micro text-ink-3">
+      <div className="flex flex-wrap items-center gap-2 text-meta text-ink-3">
         <span>规范五态文案：</span>
         {(Object.entries(CHAIN_OF_THOUGHT_STATUS_LABELS) as [ChainOfThoughtStepStatus, string][]).map(([k, lbl]) => (
           <Badge key={k} tone={k === "done" ? "green" : k === "error" ? "red" : k === "waiting" ? "amber" : "accent"}>{lbl}</Badge>
@@ -296,76 +298,146 @@ function A2uiMetricsDemo({ columns, compact, animated, showSpecJson, deltaTone, 
   );
 }
 
-function CraftEffectsDemo({ variant, padding, interactive, dotGap, shimmerActive, glideVariant, notify }: { variant: OpticalSurfaceVariant; padding: OpticalSurfacePadding; interactive: boolean; dotGap: number; shimmerActive: boolean; glideVariant: GlideHighlightVariant; notify: (m: string) => void }) {
+function CraftEffectsDemo({
+  variant,
+  padding,
+  interactive,
+  backdropTone,
+  backdropIntensity,
+  shimmerActive,
+  glideVariant,
+  notify,
+}: {
+  variant: OpticalSurfaceVariant;
+  padding: OpticalSurfacePadding;
+  interactive: boolean;
+  backdropTone: AmbientBackdropTone;
+  backdropIntensity: AmbientBackdropIntensity;
+  shimmerActive: boolean;
+  glideVariant: GlideHighlightVariant;
+  notify: (m: string) => void;
+}) {
   const railId = useId();
   const [activeTab, setActiveTab] = useState("optics");
-  const navItems = [{ id: "optics", label: "日光折射" }, { id: "frosted", label: "磨砂玻璃" }, { id: "shimmer", label: "微流光" }, { id: "blur", label: "边缘渐隐" }] as const;
+  const navItems = [
+    { id: "optics", label: "折射" },
+    { id: "frosted", label: "磨砂" },
+    { id: "spotlight", label: "追光" },
+    { id: "blur", label: "渐隐" },
+  ] as const;
 
   return (
-    <div className="flex flex-col gap-4">
-      <DotGrid gap={dotGap} className="overflow-hidden rounded-sheet border border-line bg-canvas p-5">
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-between px-6 opacity-35 select-none" aria-hidden="true">
-          <span className="font-display text-heading font-title tracking-display text-accent">SILAN OPTICS</span>
-          <span className="font-mono text-micro text-ink-3">#2F5FA8 · PORCELAIN / OBSIDIAN</span>
+    <div className="flex flex-col gap-5">
+      {/* Live AmbientBackdrop stage so 20px frosted glass refraction is immediately tangible */}
+      <AmbientBackdrop tone={backdropTone} intensity={backdropIntensity} className="p-6 md:p-8">
+        <div
+          className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 select-none px-6 text-center opacity-22"
+          aria-hidden="true"
+        >
+          <span className="font-display text-display-lg font-title tracking-display text-accent">
+            SILAN OPTICAL GLASS
+          </span>
         </div>
-        <div className="relative z-10 grid grid-cols-1 gap-3.5 md:grid-cols-2">
-          <OpticalSurface variant={variant} padding={padding} interactive={interactive}>
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2"><Badge tone="accent" pill>OpticalSurface · {variant}</Badge><span className="font-mono text-micro text-ink-4">padding="{padding}"</span></div>
-              <div className="text-subhead font-medium text-ink">日光勿忘我钴蓝折射层</div>
-              <p className="text-meta leading-prose text-ink-2">严控单光源微弱折射与 1px 发丝折边，无廉价霓虹外发光；在无障碍减弱透明模式下自动回退实体瓷面。</p>
-            </div>
-          </OpticalSurface>
+
+        <div className="relative z-10 grid grid-cols-1 gap-4 md:grid-cols-2">
           <FrostedPanel padding={padding} interactive={interactive}>
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2"><Badge tone="neutral" pill>FrostedPanel · 磨砂浮层</Badge><SilanLogo variant="quarter-glass" size={20} state="wind" /></div>
-              <div className="text-subhead font-medium text-ink">液态磨砂玻璃浮板</div>
-              <p className="text-meta leading-prose text-ink-2">透过背层建筑点阵与标题轮廓呈现真实景深磨砂，在纯瓷白（#FFFFFF）与曜石黑（#0E0E0F）下皆清晰通透。</p>
+            <div className="flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <Badge tone="neutral" pill>FrostedPanel · 20px 液态磨砂</Badge>
+                <SilanLogo variant="quarter-glass" size={24} state="wind" />
+              </div>
+              <div className="font-display text-subhead font-heading text-ink">通透毛玻璃浮层</div>
+              <p className="text-ui leading-prose text-ink-2">
+                直接悬浮于 AmbientBackdrop 光场之上，透过 20px 柔焦与 180% 色彩饱和度呈现真实折射层次，自动兼容减弱透明偏好。
+              </p>
             </div>
           </FrostedPanel>
+
+          <SpotlightCard variant={variant === "porcelain" ? "surface" : variant === "frosted" ? "frosted" : "refraction"} padding={padding} interactive={interactive}>
+            <div className="flex flex-col gap-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Badge tone="accent" pill>SpotlightCard · 镜面追光</Badge>
+                <span className="font-mono text-micro font-normal text-ink-4">{variant}</span>
+              </div>
+              <div className="font-display text-subhead font-heading text-ink">指针光学高光卡片</div>
+              <p className="text-ui leading-prose text-ink-2">
+                纯 CSS 变量驱动原生 60–240Hz 指针高光跟随，柔和克制的勿忘我日光折射感，绝无廉价紫粉霓虹噪音。
+              </p>
+            </div>
+          </SpotlightCard>
         </div>
-        <div className="relative z-10 mt-3.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+
+        <div className="relative z-10 mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {(["frosted", "refraction", "cobalt-halo", "porcelain"] as const).map((v) => (
-            <OpticalSurface key={v} variant={v} padding="sm" interactive onClick={() => notify(`预览材质变体：${v}`)} className="cursor-pointer">
-              <div className="font-mono text-micro text-ink">{v}</div>
-              <div className="mt-0.5 text-micro text-ink-3">{v === "frosted" ? "磨砂半透" : v === "refraction" ? "日光微折射" : v === "cobalt-halo" ? "钴蓝浅光晕" : "纯正瓷面"}</div>
+            <OpticalSurface
+              key={v}
+              variant={v}
+              padding="sm"
+              interactive
+              onClick={() => notify(`查看材质变体：${v}`)}
+              className="cursor-pointer"
+            >
+              <div className="font-mono text-meta font-normal text-ink">{v}</div>
+              <div className="mt-1 text-meta text-ink-3">
+                {v === "frosted" ? "20px 液态磨砂" : v === "refraction" ? "日光微折射" : v === "cobalt-halo" ? "钴蓝柔晕" : "纯正瓷面"}
+              </div>
             </OpticalSurface>
           ))}
         </div>
-      </DotGrid>
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <div className="flex flex-col justify-between gap-3 rounded-card border border-line bg-surface p-3.5">
+      </AmbientBackdrop>
+
+      {/* ShowcaseHero compact preview + micro-craft trio */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="flex flex-col justify-between gap-4 rounded-card bg-surface p-5 shadow-card">
           <div>
-            <div className="mb-1.5 text-micro text-ink-4">GlideHighlight 弹簧滑移高亮（variant="{glideVariant}"）</div>
-            <div className="inline-flex rounded-full border border-line-soft bg-canvas p-1">
+            <div className="mb-2 text-meta text-ink-4">GlideHighlight 弹簧滑移高亮（variant="{glideVariant}"）</div>
+            <div className="inline-flex flex-wrap rounded-full bg-inset p-1">
               {navItems.map((it) => {
                 const active = activeTab === it.id;
                 return (
-                  <button key={it.id} type="button" onClick={() => { setActiveTab(it.id); notify(`GlideHighlight 滑移至：${it.label}`); }} className={`relative z-10 px-3 py-1 text-meta transition-colors ${active ? "text-ink font-medium" : "text-ink-3 hover:text-ink-2"}`}>
-                    {active && <GlideHighlight layoutId={`craft-glide-${railId}`} variant={glideVariant} />}{it.label}
+                  <button
+                    key={it.id}
+                    type="button"
+                    onClick={() => { setActiveTab(it.id); notify(`GlideHighlight 滑移至：${it.label}`); }}
+                    className={`relative z-10 whitespace-nowrap px-3.5 py-1.5 text-meta transition-colors ${active ? "font-medium text-ink" : "text-ink-3 hover:text-ink-2"}`}
+                  >
+                    {active && <GlideHighlight layoutId={`craft-glide-${railId}`} variant={glideVariant} />}
+                    {it.label}
                   </button>
                 );
               })}
             </div>
           </div>
-          <div className="flex items-center justify-between border-t border-line-soft pt-2.5">
+          <div className="flex items-center justify-between border-t border-line-soft pt-3">
             <TextShimmer active={shimmerActive} className="text-ui">正在以低对比流光推演空间记忆索引…</TextShimmer>
             <Badge tone={shimmerActive ? "accent" : "neutral"}>{shimmerActive ? "Shimmer 开" : "静态克制"}</Badge>
           </div>
         </div>
-        <div className="relative overflow-hidden rounded-card border border-line bg-surface p-3">
-          <div className="mb-1 text-micro text-ink-4">ProgressiveBlur 光学滚动边缘渐隐</div>
+
+        <div className="relative overflow-hidden rounded-card bg-surface p-5 shadow-card">
+          <div className="mb-2 text-meta text-ink-4">ProgressiveBlur 光学滚动边缘渐隐</div>
           <div className="relative h-24 overflow-hidden">
             <ProgressiveBlur edge="top" size={20} surface="surface" visible />
-            <div className="h-full overflow-y-auto space-y-1.5 py-2 pr-1 text-meta text-ink-2">
-              <div>01 · 建筑点阵画布（DotGrid）</div><div>02 · 勿忘我日光折射（OpticalSurface）</div>
-              <div>03 · 液态磨砂浮板（FrostedPanel）</div><div>04 · 低对比文字流光（TextShimmer）</div>
-              <div>05 · GPU 弹簧高亮（GlideHighlight）</div>
+            <div className="h-full space-y-1.5 overflow-y-auto py-2 pr-1 text-ui text-ink-2">
+              <div>01 · AmbientBackdrop 勿忘我光场底布</div>
+              <div>02 · FrostedPanel 20px 液态磨砂浮板</div>
+              <div>03 · SpotlightCard 原生帧率镜面高光</div>
+              <div>04 · ShowcaseHero 编辑级大留白首屏</div>
+              <div>05 · GlideHighlight 物理弹簧滑移底托</div>
             </div>
             <ProgressiveBlur edge="bottom" size={24} surface="surface" visible />
           </div>
         </div>
       </div>
+
+      <ShowcaseHero
+        backdropTone={backdropTone}
+        backdropIntensity="subtle"
+        eyebrow={<Badge tone="accent" pill>ShowcaseHero 原语</Badge>}
+        title="大留白编辑级首屏排布"
+        subtitle="开箱即用的官网与发布展示首屏骨架，承载 34–44px 大字重标题与浮动光学视窗。"
+        actions={<Button size="sm" variant="primary" onClick={() => notify("已触发 ShowcaseHero 行动按钮")}>立即体验</Button>}
+      />
     </div>
   );
 }
@@ -484,23 +556,23 @@ export const AI_A2UI_BRAND_STORIES: readonly ComponentStoryEntry[] = [
   }),
 
   defineStory({
-    id: "craft-effects", name: "OpticalSurface, FrostedPanel, DotGrid, TextShimmer, GlideHighlight, ProgressiveBlur", titleZh: "磨砂玻璃、折射光感与微质感",
-    category: "brand-craft", importPath: "@silan/ui/core", summary: "Silan 瓷白/曜石光学材质与微质感体系：以建筑点阵承托磨砂玻璃与勿忘我日光折射，辅以克制流光、GPU 滑移高亮与滚动边缘渐隐。", keywords: ["optical", "frosted", "glass", "refraction", "dotgrid", "shimmer", "glide", "blur", "磨砂玻璃", "折射", "光感"],
-    initialProps: { variant: "refraction" as OpticalSurfaceVariant, padding: "md" as OpticalSurfacePadding, interactive: true, dotGap: 20, shimmerActive: true, glideVariant: "pill" as GlideHighlightVariant },
-    controls: [sel("variant", "OpticalSurface 材质", [["frosted", "frosted 磨砂玻璃"], ["refraction", "refraction 日光折射"], ["cobalt-halo", "cobalt-halo 钴蓝浅光晕"], ["porcelain", "porcelain 纯正瓷面"]]), sel("padding", "内边距 padding", [["sm", "sm"], ["md", "md"], ["lg", "lg"]]), bool("interactive", "悬停折边 interactive"), rng("dotGap", "DotGrid 点阵间距", 12, 32, 4, "px"), bool("shimmerActive", "激活 TextShimmer 流光"), sel("glideVariant", "GlideHighlight 形态", [["pill", "pill 胶囊"], ["row", "row 行底"], ["underline", "underline 底线"]])],
-    api: [api("variant (OpticalSurface)", '"frosted" | "refraction" | "cobalt-halo" | "porcelain"', '"frosted"', "四种瓷面/磨砂/日光钴蓝折射材质，遵循无障碍减透明回退"), api("gap (DotGrid)", "number", "20", "建筑点阵像素步距（自动适配亮暗双主题）"), api("active (TextShimmer)", "boolean", "true", "低对比编辑流光，reduced-motion 下自动降级静态文字"), api("layoutId / variant (GlideHighlight)", 'string / "pill" | "row" | "underline"', '"pill"', "基于 Motion layoutId 的 GPU 弹簧滑移指示器")],
+    id: "craft-effects", name: "AmbientBackdrop, FrostedPanel, SpotlightCard, ShowcaseHero, OpticalSurface, DotGrid, TextShimmer, GlideHighlight, ProgressiveBlur", titleZh: "磨砂玻璃、光场与镜面高光",
+    category: "brand-craft", importPath: "@silan/ui/core", summary: "Apple / Linear 级光学材质体系：以 AmbientBackdrop 勿忘我日光/曜石光场承托 20px FrostedPanel 液态磨砂、rAF 追光 SpotlightCard 与 ShowcaseHero 编辑级首屏。", keywords: ["optical", "frosted", "glass", "refraction", "ambient", "spotlight", "hero", "dotgrid", "shimmer", "glide", "blur", "磨砂玻璃", "折射", "光感"],
+    initialProps: { variant: "refraction" as OpticalSurfaceVariant, padding: "md" as OpticalSurfacePadding, interactive: true, backdropTone: "studio" as AmbientBackdropTone, backdropIntensity: "vivid" as AmbientBackdropIntensity, shimmerActive: true, glideVariant: "pill" as GlideHighlightVariant },
+    controls: [sel("backdropTone", "AmbientBackdrop 光场色调", [["cobalt", "钴蓝 cobalt"], ["studio", "展台 studio"], ["porcelain", "瓷光 porcelain"]]), sel("backdropIntensity", "光场强度 intensity", [["subtle", "柔和 subtle"], ["balanced", "均衡 balanced"], ["vivid", "充沛 vivid"]]), sel("variant", "SpotlightCard 材质", [["frosted", "磨砂 frosted"], ["refraction", "折射 refraction"], ["cobalt-halo", "光晕 cobalt-halo"], ["porcelain", "瓷面 porcelain"]]), sel("padding", "内边距 padding", [["sm", "sm"], ["md", "md"], ["lg", "lg"]]), bool("interactive", "启用光学追光 interactive"), bool("shimmerActive", "激活 TextShimmer 流光"), sel("glideVariant", "GlideHighlight 形态", [["pill", "pill 胶囊"], ["row", "row 行底"], ["underline", "underline 底线"]])],
+    api: [api("AmbientBackdrop", 'tone / intensity / grid / botanicalShapes', 'tone="cobalt"', "勿忘我钴蓝与曜石光场底布，令磨砂玻璃展现真实景深折射"), api("SpotlightCard", 'variant / padding / interactive', 'variant="surface"', "rAF 原生刷新率指针镜面高光卡片，零紫粉霓虹噪音"), api("ShowcaseHero", 'eyebrow / title / subtitle / actions / visual', 'backdropTone="cobalt"', "34–44px 大字重无边框编辑级首屏排布原语"), api("FrostedPanel / OpticalSurface", 'variant / padding / interactive', 'variant="frosted"', "20px 柔焦 + 180% 饱和度液态毛玻璃与日光折边")],
     renderPreview: (p, ctx) => <CraftEffectsDemo {...p} notify={ctx.notify} />,
     renderMatrix: () => makeMatrix([
-      <OpticalSurface variant="frosted" padding="sm"><span className="text-meta text-ink">frosted 磨砂玻璃面板</span></OpticalSurface>,
-      <OpticalSurface variant="refraction" padding="sm" interactive><span className="text-meta text-ink">refraction 悬停钴蓝折边</span></OpticalSurface>,
+      <AmbientBackdrop tone="cobalt" intensity="vivid" className="p-3"><FrostedPanel padding="sm"><span className="text-meta text-ink">FrostedPanel 20px 液态磨砂</span></FrostedPanel></AmbientBackdrop>,
+      <SpotlightCard variant="refraction" padding="sm" interactive><span className="text-meta text-ink">SpotlightCard 悬停镜面折光</span></SpotlightCard>,
       <OpticalSurface variant="cobalt-halo" padding="sm" className="ring-2 ring-ring-accent"><span className="text-meta text-ink">cobalt-halo 聚焦光晕层</span></OpticalSurface>,
       <OpticalSurface variant="porcelain" padding="sm" className="opacity-55"><span className="text-meta text-ink-3">porcelain 静态减弱态</span></OpticalSurface>,
       <div className="flex items-center gap-2"><TextShimmer active className="text-meta">正在计算光学折射层…</TextShimmer><Badge tone="accent">流光中</Badge></div>,
       <OpticalSurface variant="porcelain" padding="sm" className="border-line-danger"><span className="text-meta text-red">减弱透明模式已接管实底回退</span></OpticalSurface>,
-      <DotGrid gap={16} className="rounded-card border border-line bg-canvas p-2.5"><FrostedPanel padding="sm"><span className="text-meta text-ink">纯瓷白与曜石黑双极背景下的长中文磨砂玻璃浮板与折射高光边界验证</span></FrostedPanel></DotGrid>,
-      <DotGrid gap={16} className="rounded-card border border-line bg-canvas p-2.5"><OpticalSurface variant="refraction" padding="sm"><span className="text-meta text-ink">390px 移动端折射卡</span></OpticalSurface></DotGrid>,
+      <AmbientBackdrop tone="studio" intensity="balanced" className="p-3"><FrostedPanel padding="sm"><span className="text-meta text-ink">纯瓷白与深曜石双极光场下的长中文磨砂玻璃浮板与折射高光边界验证</span></FrostedPanel></AmbientBackdrop>,
+      <DotGrid gap={16} className="rounded-card bg-canvas p-2.5"><OpticalSurface variant="refraction" padding="sm"><span className="text-meta text-ink">390px 移动端折射卡</span></OpticalSurface></DotGrid>,
     ]),
-    buildCode: (p) => `import { DotGrid, OpticalSurface, FrostedPanel, TextShimmer, GlideHighlight, ProgressiveBlur } from "@silan/ui/core";\n\n<DotGrid gap={${p.dotGap}} className="rounded-sheet p-5">\n  <OpticalSurface variant="${p.variant}" padding="${p.padding}"${p.interactive ? " interactive" : ""}>\n    <TextShimmer active={${p.shimmerActive}}>日光勿忘我钴蓝折射层</TextShimmer>\n  </OpticalSurface>\n</DotGrid>`,
+    buildCode: (p) => `import { AmbientBackdrop, FrostedPanel, SpotlightCard, ShowcaseHero } from "@silan/ui/core";\n\n<AmbientBackdrop tone="${p.backdropTone}" intensity="${p.backdropIntensity}" className="p-8">\n  <FrostedPanel padding="${p.padding}">液态磨砂浮板</FrostedPanel>\n  <SpotlightCard variant="${p.variant === "porcelain" ? "surface" : p.variant === "frosted" ? "frosted" : "refraction"}" padding="${p.padding}"${p.interactive ? " interactive" : ""}>镜面追光卡</SpotlightCard>\n</AmbientBackdrop>`,
   }),
 
   defineStory({

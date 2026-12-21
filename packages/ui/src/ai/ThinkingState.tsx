@@ -33,12 +33,12 @@ const REASONING_MD_COMPONENTS: Components = {
     <blockquote className="my-1 border-l border-line-strong pl-2.5 text-ink-3">{children}</blockquote>
   ),
   code: ({ children, className }) => (
-    <code className={cn("rounded-badge bg-inset px-1 py-0.5 font-mono text-micro text-ink-2", className)}>
+    <code className={cn("rounded-badge bg-inset px-1.5 py-0.5 font-mono text-meta text-ink-2", className)}>
       {children}
     </code>
   ),
   pre: ({ children }) => (
-    <pre className="my-1.5 overflow-x-auto rounded-control bg-inset p-2 font-mono text-micro text-ink-2">
+    <pre className="my-2 overflow-x-auto rounded-row bg-inset px-3 py-2 font-mono text-meta text-ink-2">
       {children}
     </pre>
   ),
@@ -119,7 +119,11 @@ export function Reasoning({
         open={currentOpen}
         onOpenChange={handleOpenChange}
         data-streaming={isStreaming ? "true" : undefined}
-        className={cn("border-l border-line-strong pl-3", className)}
+        className={cn(
+          "border-l-2 pl-3.5 transition-colors duration-base",
+          isStreaming ? "border-line-accent" : "border-line-strong",
+          className,
+        )}
       >
         {children}
       </Collapsible.Root>
@@ -159,7 +163,7 @@ export function ReasoningTrigger({
   return (
     <Collapsible.Trigger
       className={cn(
-        "flex w-full items-center justify-between gap-2 py-0.5 text-left text-meta leading-ui text-ink-3",
+        "flex w-full items-center justify-between gap-2 py-1 text-left text-ui font-medium leading-ui text-ink-2",
         "transition-colors duration-fast hover:text-ink",
         className,
       )}

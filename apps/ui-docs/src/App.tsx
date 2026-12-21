@@ -45,7 +45,6 @@ export function App() {
   const [activeExperiment, setActiveExperiment] = useState<OssExperimentId>("totem-avatar");
   const [searchOpen, setSearchOpen] = useState(false);
   const [tunerOpen, setTunerOpen] = useState(false);
-  const [welcomeOpen, setWelcomeOpen] = useState(true);
   const [tokenTune, setTokenTune] = useState<TokenTuneState>(DEFAULT_TOKEN_TUNE);
 
   const notify = useCallback((msg: string) => {
@@ -193,14 +192,13 @@ export function App() {
           onOpenSearch={() => setSearchOpen(true)}
         />
 
-        <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col px-4 py-4 md:px-6 md:py-5">
-          {activeTab === "craft" && welcomeOpen && (
-            <div className="mb-4">
+        <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8">
+          {activeTab === "craft" && (
+            <div className="mb-8">
               <OverviewWelcome
                 totalStories={ALL_STORIES.length}
                 onJumpStory={(id) => {
                   setSelectedStoryId(id);
-                  setWelcomeOpen(false);
                 }}
                 onJumpTab={(tab) => setActiveTab(tab)}
               />

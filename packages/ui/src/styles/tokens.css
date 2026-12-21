@@ -27,19 +27,20 @@
   --radius-scale: 1;              /* 0 = sharp architectural, 1 = Canon porcelain, 1.25 = soft */
   --border-hairline: 1px;         /* Global card/sheet/input border width */
   --glass-rim-width: 1.5px;       /* Composer optical refraction rim width */
-  --glass-blur-scale: 1;          /* 0 = solid zero-blur, 1 = restrained glass, 1.5 = deep frosted */
-  --glass-saturate: 112%;         /* Backdrop saturation boost */
-  --glass-alpha-chrome: 88%;      /* Floating modal/popover translucency */
-  --glass-alpha-rail: 86%;        /* Left glass rail translucency */
-  --glass-alpha-header: 72%;      /* Sticky sheet header translucency */
-  --glass-tint-strength: 13%;     /* Accent edge tint on glass surfaces */
+  --glass-blur-scale: 1;          /* 0 = solid zero-blur, 1 = refined liquid glass, 1.5 = deep frosted */
+  --glass-saturate: 180%;         /* Apple-grade backdrop color richness */
+  --glass-alpha-chrome: 78%;      /* Floating modal/popover/dock translucency */
+  --glass-alpha-frosted: 68%;     /* Showcase frosted panel translucency */
+  --glass-alpha-rail: 82%;        /* Left glass rail translucency */
+  --glass-alpha-header: 76%;      /* Sticky header translucency */
+  --glass-tint-strength: 16%;     /* Subtle cobalt edge refraction on glass surfaces */
   --motion-scale: 1;              /* 0.7 = snappy, 1 = Canon calm, 1.35 = relaxed */
 
   /* 2. Typography & Visual Weight Master Dials (Outfit 100..900 unlocked) */
   --weight-body: 400;             /* Prose, inputs, body copy */
   --weight-ui: 500;               /* Buttons, active tabs, nav items, labels */
-  --weight-heading: 500;          /* Section & card headings (H2/H3) */
-  --weight-display: 500;          /* Hero & workspace H1 titles */
+  --weight-heading: 600;          /* Section & card headings (H2/H3) */
+  --weight-display: 600;          /* Hero & workspace H1 titles */
   --weight-strong: 600;           /* Markdown strong emphasis */
 
   /* 3. Icon & Control Weight Master Dials */
@@ -56,33 +57,33 @@
 
   /* 5. Base Neutral Porcelain Palette (Light) */
   --page: #ffffff;
-  --canvas: #fbfbfb;
+  --canvas: #fafafa;
   --surface: #ffffff;
   --composer: #ffffff;
   --bubble: #f4f4f6;
-  --inset: #f4f4f6;
-  --field: #f5f5f6;
-  --hover: rgba(17, 17, 19, 0.044);
-  --hover-2: rgba(17, 17, 19, 0.076);
+  --inset: #f3f3f6;
+  --field: #f5f5f7;
+  --hover: rgba(17, 17, 19, 0.042);
+  --hover-2: rgba(17, 17, 19, 0.075);
 
-  --ink: #111113;
-  --ink-2: #4a4a50;
-  --ink-3: #616169;
-  --ink-4: #65656d;
+  --ink: #0f0f12;
+  --ink-2: #44444c;
+  --ink-3: #64646e;
+  --ink-4: #787882;
 
-  --line: #e9e9ee;
-  --line-strong: #d6d6de;
-  --line-soft: #f1f1f5;
+  --line: rgba(17, 17, 19, 0.085);
+  --line-strong: rgba(17, 17, 19, 0.155);
+  --line-soft: rgba(17, 17, 19, 0.052);
 
   /* 6. Signature Accent & Mineral Status Hues (Change --accent to recolor globally) */
   --accent: #2f5fa8;
-  --accent-ink: #254c88;
-  --amber: #745002;
-  --green: #376139;
-  --red: #a34743;
+  --accent-ink: #244b87;
+  --amber: #7c5404;
+  --green: #326036;
+  --red: #a3433e;
   --red-solid: #9e433f;
   --on-danger: #ffffff;
-  --control-active: var(--ink);
+  --control-active: var(--accent);
 
   /* 7. Auto-Derived Tints, Borders, Rings & Brand Tile Stops */
   --accent-tint: color-mix(in oklab, var(--accent) 9%, var(--page));
@@ -90,12 +91,12 @@
   --green-tint: color-mix(in oklab, var(--green) 9%, var(--page));
   --red-tint: color-mix(in oklab, var(--red) 9%, var(--page));
 
-  --line-accent: color-mix(in oklab, var(--accent) 55%, transparent);
-  --line-danger: color-mix(in oklab, var(--red) 30%, transparent);
-  --line-amber: color-mix(in oklab, var(--amber) 35%, transparent);
-  --line-selected: color-mix(in oklab, var(--ink) 45%, transparent);
-  --ring-accent: color-mix(in oklab, var(--accent) 40%, transparent);
-  --ring-selected: color-mix(in oklab, var(--ink) 15%, transparent);
+  --line-accent: color-mix(in oklab, var(--accent) 52%, transparent);
+  --line-danger: color-mix(in oklab, var(--red) 32%, transparent);
+  --line-amber: color-mix(in oklab, var(--amber) 34%, transparent);
+  --line-selected: color-mix(in oklab, var(--ink) 42%, transparent);
+  --ring-accent: color-mix(in oklab, var(--accent) 38%, transparent);
+  --ring-selected: color-mix(in oklab, var(--ink) 14%, transparent);
 
   --brand-tile-top: color-mix(in oklab, var(--accent) 88%, white);
   --brand-tile-mid: var(--accent);
@@ -104,187 +105,211 @@
   /* 8. Auto-Derived Surface & Liquid Glass Tokens */
   --glass-solid: var(--surface);
   --glass-fill: color-mix(in oklab, var(--glass-solid) var(--glass-alpha-chrome), transparent);
+  --glass-frosted-fill: color-mix(in oklab, var(--glass-solid) var(--glass-alpha-frosted), transparent);
   --glass-rail-fill: color-mix(in oklab, var(--canvas) var(--glass-alpha-rail), transparent);
   --sheet-header-fill: color-mix(in oklab, var(--glass-solid) var(--glass-alpha-header), transparent);
-  --card-subtle-fill: color-mix(in oklab, var(--canvas) 62%, var(--page));
-  --card-inset-fill: color-mix(in oklab, var(--canvas) 78%, var(--page));
+  --card-subtle-fill: color-mix(in oklab, var(--canvas) 72%, var(--page));
+  --card-inset-fill: color-mix(in oklab, var(--inset) 70%, var(--page));
   --segmented-fill: color-mix(in oklab, var(--inset) 88%, transparent);
-  --scrim-fill: rgba(17, 17, 19, 0.24);
-  --scrim-solid: rgba(17, 17, 19, 0.34);
+  --scrim-fill: rgba(15, 15, 18, 0.24);
+  --scrim-solid: rgba(15, 15, 18, 0.34);
 
-  --glass-edge: color-mix(in oklab, var(--accent) var(--glass-tint-strength), transparent);
-  --glass-highlight: rgba(255, 255, 255, 0.96);
-  --glass-shadow: 0 8px 24px rgba(17, 17, 19, 0.07), 0 1px 3px rgba(17, 17, 19, 0.04);
+  --glass-edge: color-mix(in oklab, var(--accent) var(--glass-tint-strength), var(--line));
+  --glass-frosted-edge: color-mix(in oklab, white 68%, var(--line-strong));
+  --glass-highlight: rgba(255, 255, 255, 0.94);
+  --glass-shadow:
+    0 12px 32px -10px rgba(15, 15, 18, 0.085),
+    0 2px 6px rgba(15, 15, 18, 0.04);
   --glass-rim-idle: linear-gradient(
     145deg,
-    color-mix(in oklab, var(--accent) 20%, transparent) 0%,
-    rgba(17, 17, 19, 0.08) 46%,
+    color-mix(in oklab, var(--accent) 22%, transparent) 0%,
+    rgba(17, 17, 19, 0.07) 46%,
     color-mix(in oklab, var(--accent) 14%, transparent) 100%
   );
   --glass-rim-focus: linear-gradient(
     145deg,
-    color-mix(in oklab, var(--accent) 38%, transparent) 0%,
-    color-mix(in oklab, var(--accent) 26%, white) 50%,
-    color-mix(in oklab, var(--accent) 28%, transparent) 100%
+    color-mix(in oklab, var(--accent) 40%, transparent) 0%,
+    color-mix(in oklab, var(--accent) 28%, white) 50%,
+    color-mix(in oklab, var(--accent) 30%, transparent) 100%
   );
 
   /* 9. Named Elevation & Specular Shadow Tokens (Zero raw hexes) */
   --silan-shadow-hairline: 0 0 0 var(--border-hairline) var(--line);
   --silan-shadow-sheet:
-    inset 0 1px 0 rgba(255, 255, 255, 0.74),
-    0 1px 2px rgba(24, 24, 27, 0.04),
-    0 12px 32px -12px rgba(24, 24, 27, 0.09);
-  --silan-shadow-segmented: inset 0 1px 2px rgba(24, 24, 27, 0.03);
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 1px 2px rgba(15, 15, 18, 0.04),
+    0 14px 36px -12px rgba(15, 15, 18, 0.095);
+  --silan-shadow-segmented: inset 0 1px 2px rgba(15, 15, 18, 0.035);
   --silan-shadow-btn:
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
     0 0 0 var(--border-hairline) var(--line-strong),
-    0 1px 2px rgba(17, 17, 19, 0.05);
-  --silan-shadow-btn-primary: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(17, 17, 19, 0.14);
-  --silan-shadow-thumb: 0 1px 2px rgba(17, 17, 19, 0.22);
-  --silan-shadow-chin: inset 0 8px 10px -7px rgba(17, 17, 19, 0.08), 0 1px 2px rgba(17, 17, 19, 0.025);
-  --silan-shadow-rail-active: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+    0 1px 2px rgba(15, 15, 18, 0.045);
+  --silan-shadow-btn-primary:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 1px 2px rgba(15, 15, 18, 0.15);
+  --silan-shadow-thumb:
+    0 1px 3px rgba(15, 15, 18, 0.18),
+    0 0 0 0.5px rgba(15, 15, 18, 0.06);
+  --silan-shadow-chin:
+    inset 0 8px 10px -7px rgba(15, 15, 18, 0.075),
+    0 1px 2px rgba(15, 15, 18, 0.025);
+  --silan-shadow-rail-active: inset 0 1px 0 rgba(255, 255, 255, 0.58);
   --silan-shadow-card:
     inset 0 1px 0 rgba(255, 255, 255, 0.94),
     0 0 0 var(--border-hairline) var(--line),
-    var(--shadow-sm);
+    0 2px 6px -1px rgba(15, 15, 18, 0.035),
+    0 8px 20px -8px rgba(15, 15, 18, 0.045);
   --silan-shadow-composer:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
     0 0 0 var(--border-hairline) var(--line-strong),
-    0 2px 6px rgba(17, 17, 19, 0.032),
-    0 10px 26px -10px rgba(17, 17, 19, 0.055);
+    0 2px 6px rgba(15, 15, 18, 0.032),
+    0 10px 26px -10px rgba(15, 15, 18, 0.055);
   --silan-shadow-composer-focus:
     inset 0 1px 0 rgba(255, 255, 255, 1),
-    0 0 0 var(--border-hairline) color-mix(in oklab, var(--accent) 42%, var(--line-strong)),
+    0 0 0 var(--border-hairline) color-mix(in oklab, var(--accent) 44%, var(--line-strong)),
     0 0 0 3px color-mix(in oklab, var(--accent) 13%, transparent),
-    0 10px 28px -10px rgba(17, 17, 19, 0.065);
+    0 10px 28px -10px rgba(15, 15, 18, 0.065);
   --silan-shadow-raised:
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
     0 0 0 var(--border-hairline) var(--line-strong),
-    var(--shadow-md);
+    0 10px 30px -10px rgba(15, 15, 18, 0.1),
+    0 2px 6px rgba(15, 15, 18, 0.04);
   --silan-shadow-overlay:
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    0 0 0 var(--border-hairline) color-mix(in oklab, var(--accent) 12%, transparent),
-    var(--shadow-lg);
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 0 0 var(--border-hairline) color-mix(in oklab, var(--accent) 14%, var(--line)),
+    0 18px 44px -12px rgba(15, 15, 18, 0.14),
+    0 4px 12px -2px rgba(15, 15, 18, 0.05);
   --silan-shadow-keycap: 0 1px 0 var(--line-strong), 0 0 0 var(--border-hairline) var(--line);
   --silan-shadow-pill:
     inset 0 1px 0 rgba(255, 255, 255, 0.92),
     0 0 0 var(--border-hairline) var(--line),
-    0 1px 2px rgba(17, 17, 19, 0.03);
+    0 1px 2px rgba(15, 15, 18, 0.03);
   --silan-shadow-pill-hover:
     inset 0 1px 0 rgba(255, 255, 255, 0.98),
     0 0 0 var(--border-hairline) var(--line-strong),
-    0 4px 12px -2px rgba(17, 17, 19, 0.06);
+    0 4px 12px -2px rgba(15, 15, 18, 0.06);
   --silan-shadow-send:
     inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    0 1px 2px rgba(17, 17, 19, 0.26),
-    0 4px 10px -2px rgba(17, 17, 19, 0.14);
+    0 1px 2px rgba(15, 15, 18, 0.26),
+    0 4px 10px -2px rgba(15, 15, 18, 0.14);
 }
 
 .dark {
-  --page: #0e0e0f;
-  --canvas: #121214;
-  --surface: #18181b;
-  --composer: #1c1c20;
-  --bubble: #212126;
-  --inset: #151519;
-  --field: #202025;
+  /* Deep Obsidian spatial hierarchy (Linear / Apple dark depth) */
+  --page: #09090b;
+  --canvas: #101013;
+  --surface: #16161a;
+  --composer: #1a1a1f;
+  --bubble: #1f1f25;
+  --inset: #0d0d10;
+  --field: #1b1b20;
   --hover: rgba(255, 255, 255, 0.055);
   --hover-2: rgba(255, 255, 255, 0.095);
 
-  --ink: #f4f4f5;
-  --ink-2: #a8a8b2;
-  --ink-3: #9696a1;
-  --ink-4: #90909b;
+  --ink: #f5f5f7;
+  --ink-2: #b4b4be;
+  --ink-3: #90909c;
+  --ink-4: #767683;
 
   --line: rgba(255, 255, 255, 0.085);
   --line-strong: rgba(255, 255, 255, 0.16);
   --line-soft: rgba(255, 255, 255, 0.05);
 
   --accent: #76b4fa;
-  --accent-ink: #9cc9fc;
+  --accent-ink: #a2cdfd;
   --amber: #e2b66d;
   --green: #69a67d;
-  --red: #c97974;
+  --red: #d07f7a;
   --red-solid: #9e433f;
   --control-active: var(--accent);
 
-  /* Re-derive tints & glass cleanly for Obsidian dark surface */
-  --accent-tint: color-mix(in oklab, var(--accent) 13%, transparent);
+  /* Re-derive tints & liquid glass cleanly for deep Obsidian surface */
+  --accent-tint: color-mix(in oklab, var(--accent) 14%, transparent);
   --amber-tint: color-mix(in oklab, var(--amber) 12%, transparent);
   --green-tint: color-mix(in oklab, var(--green) 12%, transparent);
   --red-tint: color-mix(in oklab, var(--red) 12%, transparent);
 
-  --glass-alpha-chrome: 90%;
-  --glass-alpha-rail: 88%;
-  --glass-tint-strength: 16%;
-  --card-subtle-fill: color-mix(in oklab, var(--surface) 56%, var(--page));
-  --card-inset-fill: color-mix(in oklab, var(--canvas) 78%, var(--page));
-  --segmented-fill: rgba(255, 255, 255, 0.05);
-  --scrim-fill: rgba(0, 0, 0, 0.36);
-  --scrim-solid: rgba(0, 0, 0, 0.52);
+  --glass-alpha-chrome: 76%;
+  --glass-alpha-frosted: 60%;
+  --glass-alpha-rail: 80%;
+  --glass-tint-strength: 18%;
+  --card-subtle-fill: color-mix(in oklab, var(--surface) 64%, var(--page));
+  --card-inset-fill: color-mix(in oklab, var(--inset) 84%, var(--page));
+  --segmented-fill: rgba(255, 255, 255, 0.048);
+  --scrim-fill: rgba(0, 0, 0, 0.44);
+  --scrim-solid: rgba(0, 0, 0, 0.62);
 
-  --glass-highlight: rgba(255, 255, 255, 0.11);
-  --glass-shadow: 0 8px 28px rgba(0, 0, 0, 0.44), 0 1px 3px rgba(0, 0, 0, 0.28);
+  --glass-edge: color-mix(in oklab, var(--accent) var(--glass-tint-strength), rgba(255, 255, 255, 0.11));
+  --glass-frosted-edge: rgba(255, 255, 255, 0.13);
+  --glass-highlight: rgba(255, 255, 255, 0.12);
+  --glass-shadow:
+    0 18px 46px -14px rgba(0, 0, 0, 0.68),
+    0 2px 6px rgba(0, 0, 0, 0.36);
   --glass-rim-idle: linear-gradient(
     145deg,
-    color-mix(in oklab, var(--accent) 26%, transparent) 0%,
-    rgba(255, 255, 255, 0.09) 48%,
-    color-mix(in oklab, var(--accent) 16%, transparent) 100%
+    color-mix(in oklab, var(--accent) 28%, transparent) 0%,
+    rgba(255, 255, 255, 0.1) 48%,
+    color-mix(in oklab, var(--accent) 18%, transparent) 100%
   );
   --glass-rim-focus: linear-gradient(
     145deg,
-    color-mix(in oklab, var(--accent) 44%, transparent) 0%,
-    rgba(255, 255, 255, 0.16) 50%,
-    color-mix(in oklab, var(--accent) 30%, transparent) 100%
+    color-mix(in oklab, var(--accent) 46%, transparent) 0%,
+    rgba(255, 255, 255, 0.18) 50%,
+    color-mix(in oklab, var(--accent) 32%, transparent) 100%
   );
 
   --silan-shadow-sheet:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
-    0 12px 36px -12px rgba(0, 0, 0, 0.52);
-  --silan-shadow-segmented: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 18px 48px -14px rgba(0, 0, 0, 0.68);
+  --silan-shadow-segmented: inset 0 1px 2px rgba(0, 0, 0, 0.28);
   --silan-shadow-btn:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
     0 0 0 var(--border-hairline) var(--line-strong),
-    0 1px 2px rgba(0, 0, 0, 0.35);
-  --silan-shadow-btn-primary: none;
-  --silan-shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.42);
-  --silan-shadow-chin: inset 0 8px 10px -7px rgba(0, 0, 0, 0.65);
-  --silan-shadow-rail-active: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    0 2px 4px rgba(0, 0, 0, 0.4);
+  --silan-shadow-btn-primary:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 2px 6px rgba(0, 0, 0, 0.35);
+  --silan-shadow-thumb:
+    0 1px 3px rgba(0, 0, 0, 0.5),
+    0 0 0 0.5px rgba(255, 255, 255, 0.12);
+  --silan-shadow-chin: inset 0 8px 10px -7px rgba(0, 0, 0, 0.7);
+  --silan-shadow-rail-active: inset 0 1px 0 rgba(255, 255, 255, 0.11);
   --silan-shadow-card:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
     0 0 0 var(--border-hairline) var(--line),
-    0 2px 8px rgba(0, 0, 0, 0.28);
+    0 8px 24px -10px rgba(0, 0, 0, 0.52);
   --silan-shadow-composer:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
     0 0 0 var(--border-hairline) var(--line-strong),
-    0 6px 22px rgba(0, 0, 0, 0.42);
+    0 10px 30px -8px rgba(0, 0, 0, 0.55);
   --silan-shadow-composer-focus:
-    inset 0 1px 0 rgba(255, 255, 255, 0.11),
-    0 0 0 var(--border-hairline) color-mix(in oklab, var(--accent) 48%, var(--line-strong)), 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent),
-    0 8px 26px rgba(0, 0, 0, 0.5);
+    inset 0 1px 0 rgba(255, 255, 255, 0.13),
+    0 0 0 var(--border-hairline) color-mix(in oklab, var(--accent) 50%, var(--line-strong)),
+    0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent),
+    0 12px 34px -8px rgba(0, 0, 0, 0.62);
   --silan-shadow-raised:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
     0 0 0 var(--border-hairline) var(--line-strong),
-    0 4px 18px rgba(0, 0, 0, 0.38);
+    0 14px 36px -10px rgba(0, 0, 0, 0.6);
   --silan-shadow-overlay:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 0 0 var(--border-hairline) color-mix(in oklab, var(--accent) 18%, transparent),
-    0 14px 36px rgba(0, 0, 0, 0.56);
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    0 0 0 var(--border-hairline) color-mix(in oklab, var(--accent) 20%, rgba(255, 255, 255, 0.1)),
+    0 22px 52px -14px rgba(0, 0, 0, 0.72);
   --silan-shadow-keycap:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 1px 0 rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 1px 0 rgba(0, 0, 0, 0.52),
     0 0 0 var(--border-hairline) var(--line);
   --silan-shadow-pill:
-    inset 0 1px 0 rgba(255, 255, 255, 0.055),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
     0 0 0 var(--border-hairline) var(--line),
-    0 1px 2px rgba(0, 0, 0, 0.26);
+    0 1px 2px rgba(0, 0, 0, 0.3);
   --silan-shadow-pill-hover:
-    inset 0 1px 0 rgba(255, 255, 255, 0.095),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
     0 0 0 var(--border-hairline) var(--line-strong),
-    0 4px 14px rgba(0, 0, 0, 0.4);
+    0 6px 18px -4px rgba(0, 0, 0, 0.48);
   --silan-shadow-send:
     inset 0 1px 0 rgba(255, 255, 255, 0.4),
-    0 2px 6px rgba(0, 0, 0, 0.45);
+    0 2px 6px rgba(0, 0, 0, 0.5);
 }
 
 @theme inline {
@@ -352,28 +377,28 @@
   --font-weight-semibold: var(--weight-strong);
 
   /* Global Semantic Line-Height & Tracking Tokens */
-  --leading-display: 1.26;
-  --leading-heading: 1.3;
+  --leading-display: 1.15;
+  --leading-heading: 1.24;
   --leading-ui: 1.5;
   --leading-composer: 1.58;
-  --leading-prose: 1.66;
-  --leading-read: 1.76;
+  --leading-prose: 1.68;
+  --leading-read: 1.78;
 
-  --tracking-display: -0.015em;
-  --tracking-heading: -0.01em;
-  --tracking-caps: 0.02em;
+  --tracking-display: -0.025em;
+  --tracking-heading: -0.018em;
+  --tracking-caps: 0.025em;
 
-  /* Complete Semantic Type Scale */
-  --text-micro: 10.5px;
-  --text-meta: 11.5px;
-  --text-ui: 12.5px;
-  --text-base: 14px;
-  --text-read: 15px;
-  --text-subhead: 16px;
-  --text-title: 18px;
-  --text-heading: 22px;
-  --text-display: 28px;
-  --text-display-lg: 32px;
+  /* Complete Semantic Type Scale (Linear / Lobe UI / Apple Modern Readability) */
+  --text-micro: 11px;
+  --text-meta: 12.5px;
+  --text-ui: 13.5px;
+  --text-base: 14.5px;
+  --text-read: 15.5px;
+  --text-subhead: 17px;
+  --text-title: 20px;
+  --text-heading: 26px;
+  --text-display: 34px;
+  --text-display-lg: 44px;
 
   /* Auto-Derived Concentric Radius Scale (Controlled globally by --radius-scale) */
   --radius-badge: calc(4px * var(--radius-scale));

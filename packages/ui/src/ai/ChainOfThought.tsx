@@ -87,12 +87,12 @@ function StepDetailBlocks({ safeArgs, safeOutput }: { safeArgs: string; safeOutp
   return (
     <>
       {safeArgs && (
-        <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-control bg-inset px-2.5 py-1.5 font-mono text-micro text-ink-3">
+        <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-row bg-inset px-3 py-2 font-mono text-meta leading-ui text-ink-2">
           {safeArgs}
         </pre>
       )}
       {safeOutput && (
-        <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-control border border-line-soft bg-canvas px-2.5 py-1.5 font-mono text-micro text-ink-2">
+        <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all border-l-2 border-line-strong bg-transparent py-1 pl-3 font-mono text-meta leading-ui text-ink-2">
           {safeOutput}
         </pre>
       )}
@@ -179,8 +179,8 @@ export function ChainOfThoughtHeader({
   return (
     <Collapsible.Trigger
       className={cn(
-        "flex w-full items-center justify-between gap-2 py-1 text-left text-meta leading-ui text-ink-2",
-        "transition-colors duration-fast hover:text-ink",
+        "flex w-full items-center justify-between gap-2.5 py-1.5 text-left text-ui font-medium leading-ui text-ink",
+        "transition-colors duration-fast hover:text-accent-ink",
         className,
       )}
     >
@@ -343,9 +343,9 @@ export const ChainOfThoughtStep = memo(function ChainOfThoughtStep({
   const hasExpandableBody = Boolean(children || safeArgs || safeOutput);
 
   const titleNode = isThinking ? (
-    <TextShimmer active className="truncate text-ui leading-ui">{safeTitle}</TextShimmer>
+    <TextShimmer active className="truncate text-ui font-medium leading-ui">{safeTitle}</TextShimmer>
   ) : (
-    <span className="truncate text-ui leading-ui text-ink">{safeTitle}</span>
+    <span className="truncate text-ui font-medium leading-ui text-ink">{safeTitle}</span>
   );
 
   const metaNode = (
@@ -356,28 +356,28 @@ export const ChainOfThoughtStep = memo(function ChainOfThoughtStep({
   );
 
   return (
-    <div data-step-status={status} className={cn("group/cot-step flex gap-2.5", className)}>
+    <div data-step-status={status} className={cn("group/cot-step flex gap-3", className)}>
       <div className="flex w-4 shrink-0 flex-col items-center">
         <span className="flex h-5 items-center justify-center">{icon ?? renderStatusMarker(status, reducedMotion)}</span>
         {!isLast && (
-          <span aria-hidden="true" className="my-0.5 w-0 flex-1 border-l border-line-strong group-last/cot-step:hidden" />
+          <span aria-hidden="true" className="my-1 w-0 flex-1 border-l border-line-strong group-last/cot-step:hidden" />
         )}
       </div>
 
-      <div className="min-w-0 flex-1 pb-3 group-last/cot-step:pb-0">
+      <div className="min-w-0 flex-1 pb-4 group-last/cot-step:pb-0">
         {hasExpandableBody ? (
           <Collapsible.Root open={currentOpen} onOpenChange={handleOpenChange}>
-            <Collapsible.Trigger className="flex w-full items-center justify-between gap-2 text-left transition-colors duration-fast hover:text-ink">
-              <span className="inline-flex min-w-0 items-center gap-1">
+            <Collapsible.Trigger className="flex w-full items-center justify-between gap-2.5 text-left transition-colors duration-fast hover:text-ink">
+              <span className="inline-flex min-w-0 items-center gap-1.5">
                 {titleNode}
-                {currentOpen ? <CaretDown size={11} className="shrink-0 text-ink-4" /> : <CaretRight size={11} className="shrink-0 text-ink-4" />}
+                {currentOpen ? <CaretDown size={12} className="shrink-0 text-ink-4" /> : <CaretRight size={12} className="shrink-0 text-ink-4" />}
               </span>
               {metaNode}
             </Collapsible.Trigger>
-            {safeDescription && <p className="mt-0.5 text-meta leading-ui text-ink-3">{safeDescription}</p>}
+            {safeDescription && <p className="mt-1 text-meta leading-prose text-ink-3">{safeDescription}</p>}
             <Collapsible.Panel className={cn("overflow-hidden", !reducedMotion && "transition-[height,opacity] duration-fast ease-out")}>
               <InsideStepContext.Provider value={true}>
-                <div className="mt-1.5 flex flex-col gap-1.5">
+                <div className="mt-2.5 flex flex-col gap-2">
                   <StepDetailBlocks safeArgs={safeArgs} safeOutput={safeOutput} />
                   {children}
                 </div>
@@ -386,11 +386,11 @@ export const ChainOfThoughtStep = memo(function ChainOfThoughtStep({
           </Collapsible.Root>
         ) : (
           <>
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex min-w-0 items-center gap-1">{titleNode}</span>
+            <div className="flex items-center justify-between gap-2.5">
+              <span className="inline-flex min-w-0 items-center gap-1.5">{titleNode}</span>
               {metaNode}
             </div>
-            {safeDescription && <p className="mt-0.5 text-meta leading-ui text-ink-3">{safeDescription}</p>}
+            {safeDescription && <p className="mt-1 text-meta leading-prose text-ink-3">{safeDescription}</p>}
           </>
         )}
       </div>
