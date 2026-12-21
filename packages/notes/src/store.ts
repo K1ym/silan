@@ -13,6 +13,25 @@ import {
   WikiPageStatusSchema,
 } from "../../contracts/src/v055-memory-wiki.ts";
 import {
+  applyCanvasPatchInDb,
+  createCanvasInDb,
+  deleteCanvasInDb,
+  exportJsonCanvas10FromDb,
+  getCanvasFromDb,
+  importJsonCanvas10InDb,
+  listCanvasesFromDb,
+  searchCanvasesInDb,
+  type ApplyCanvasPatchInput,
+  type ApplyCanvasPatchResult,
+  type CanvasSearchHit,
+  type CreateCanvasInput,
+  type DeleteCanvasResult,
+  type ListCanvasesOptions,
+  type SearchCanvasesParams,
+} from "./canvas-store.ts";
+import type { ImportJsonCanvasInput } from "./canvas-io.ts";
+import type { CanvasDocument, CanvasSummary, JsonCanvas10File } from "../../contracts/src/v055-canvas.ts";
+import {
   applyBatchNoteEditsInTx,
   restoreBatchNoteSnapshotsInTx,
   type BatchNoteEditItem,
@@ -476,6 +495,7 @@ export class NoteStore {
           `UPDATE note_wiki_links SET dst_note_id = NULL, dst_compartment_id = NULL, resolved = 0 WHERE dst_note_id = ?`,
         )
         .run(validNoteId);
+      this.db.prepare(`UPDATE canvas_nodes SET ref_note_id = NULL WHERE ref_note_id = ?`).run(validNoteId);
       this.db.prepare(`DELETE FROM note_fts WHERE note_id = ?`).run(validNoteId);
       this.db.exec(`INSERT INTO note_fts(note_fts) VALUES('optimize')`);
       const blkDel = this.db.prepare(`DELETE FROM note_blocks WHERE note_id = ?`).run(validNoteId);
@@ -489,6 +509,38 @@ export class NoteStore {
         deletedBlocks: Number(blkDel.changes),
       };
     });
+  }
+
+  createCanvas(input: CreateCanvasInput): CanvasDocument {
+    return createCanvasInDb(this.db, input, this.nowMs);
+  }
+
+  getCanvas(canvasId: string, opts?: { spaceId?: string }): CanvasDocument | null {
+    return getCanvasFromDb(this.db, canvasId, opts);
+  }
+
+  listCanvases(opts?: ListCanvasesOptions): CanvasSummary[] {
+    return listCanvasesFromDb(this.db, opts);
+  }
+
+  applyCanvasPatch(canvasId: string, input: ApplyCanvasPatchInput): ApplyCanvasPatchResult {
+    return applyCanvasPatchInDb(this.db, canvasId, input, this.nowMs);
+  }
+
+  deleteCanvas(canvasId: string, spaceId?: string, opts?: { skipVacuum?: boolean }): DeleteCanvasResult {
+    return deleteCanvasInDb(this.db, canvasId, spaceId, opts);
+  }
+
+  searchCanvases(params: SearchCanvasesParams): CanvasSearchHit[] {
+    return searchCanvasesInDb(this.db, params);
+  }
+
+  exportJsonCanvas10(canvasId: string, opts?: { spaceId?: string }): JsonCanvas10File {
+    return exportJsonCanvas10FromDb(this.db, canvasId, opts);
+  }
+
+  importJsonCanvas10(input: ImportJsonCanvasInput): CanvasDocument {
+    return importJsonCanvas10InDb(this.db, input, this.nowMs);
   }
 
   purgeCompartmentNotes(

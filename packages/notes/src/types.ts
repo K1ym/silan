@@ -276,4 +276,8 @@ export interface PurgeCompartmentNotesResult {
   strippedCompiledBlocks: number;
   deletedWikiLinks: number;
   strippedNoteIds: string[];
+  deletedCanvases?: number;
+  deletedCanvasNodes?: number;
+  deletedCanvasEdges?: number;
+  deletedCanvasFtsRows?: number;
 }

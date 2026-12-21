@@ -2,9 +2,25 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { ScrubAccidentResult, Space } from "../../../../packages/contracts/src/index.ts";
+import {
+  isSafeCanvasFilePath,
+  isSafeCanvasLinkUrl,
+  SurfaceSpecV1Schema,
+  type ScrubAccidentResult,
+  type Space,
+} from "../../../../packages/contracts/src/index.ts";
 import { runStrictWalTruncateAndVacuum } from "../../../../packages/memory/src/index.ts";
-import { computeBlockContentHash, deriveNoteSections, type NoteBlock } from "../../../../packages/notes/src/index.ts";
+import {
+  computeBlockContentHash,
+  deriveNoteSections,
+  extractBlockIndexText,
+  mapCanvasDocument,
+  rebuildCanvasFtsInTx,
+  type CanvasEdgeRow,
+  type CanvasNodeRow,
+  type CanvasRow,
+  type NoteBlock,
+} from "../../../../packages/notes/src/index.ts";
 import { assertArtifactsDirIntegrity } from "../../../../packages/ports/src/effects/index.ts";
 import { EncryptedPreimageStore } from "../../../../packages/ports/src/fs/index.ts";
 import { getPatternOnlyLeakFirewall, OutputRedactor, secureDeleteFile } from "../../../../packages/secrets/src/index.ts";
@@ -33,9 +49,11 @@ export function scrubValueRecursive(val: unknown, scrub: (s: string) => string, 
     let changed = false;
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      const nextKey = scrub(k);
+      if (nextKey !== k) changed = true;
       const res = scrubValueRecursive(v, scrub, depth + 1);
       if (res.changed) changed = true;
-      out[k] = res.value;
+      Object.defineProperty(out, nextKey, { value: res.value, enumerable: true, writable: true, configurable: true });
     }
     return { value: out, changed };
   }
@@ -410,7 +428,16 @@ function scrubNotesInTx(db: DatabaseSync, compartmentId: string, scrub: (s: stri
       } else {
         for (const blk of blocksWithSections) {
           const secTitle = blk.sectionId ? (secTitleById.get(blk.sectionId) ?? nextTitle) : nextTitle;
-          insFts.run(note.id, blk.id, blk.sectionId ?? "", note.space_id, note.compartment_id, nextTitle, secTitle, blk.content);
+          insFts.run(
+            note.id,
+            blk.id,
+            blk.sectionId ?? "",
+            note.space_id,
+            note.compartment_id,
+            nextTitle,
+            secTitle,
+            extractBlockIndexText(blk.kind, blk.content),
+          );
         }
       }
     }
@@ -418,6 +445,240 @@ function scrubNotesInTx(db: DatabaseSync, compartmentId: string, scrub: (s: stri
 
   if (scrubbedCount > 0 && hasTable(db, "note_fts")) {
     db.exec(`INSERT INTO note_fts(note_fts) VALUES('optimize')`);
+  }
+  return scrubbedCount;
+}
+
+function scrubCanvasTagsJson(tagsJson: string, scrub: (s: string) => string): { nextJson: string; changed: boolean } {
+  try {
+    const parsed = JSON.parse(tagsJson) as unknown;
+    const res = scrubValueRecursive(parsed, scrub);
+    if (!res.changed) return { nextJson: tagsJson, changed: false };
+    const normalized = Array.isArray(res.value)
+      ? [
+          ...new Set(
+            res.value
+              .filter((v): v is string => typeof v === "string")
+              .map((v) => v.trim().slice(0, 64))
+              .filter((v) => v.length > 0),
+          ),
+        ].slice(0, 32)
+      : [];
+    return { nextJson: JSON.stringify(normalized), changed: true };
+  } catch {
+    const scrubbed = scrub(tagsJson);
+    return { nextJson: scrubbed, changed: scrubbed !== tagsJson };
+  }
+}
+
+function scrubSurfaceSpecJson(
+  rawJson: string | null,
+  scrub: (s: string) => string,
+): { nextJson: string | null; changed: boolean } {
+  if (rawJson === null) return { nextJson: null, changed: false };
+  try {
+    const parsed = JSON.parse(rawJson) as unknown;
+    const res = scrubValueRecursive(parsed, scrub);
+    if (!res.changed) return { nextJson: rawJson, changed: false };
+    const validated = SurfaceSpecV1Schema.safeParse(res.value);
+    return {
+      nextJson: validated.success ? JSON.stringify(validated.data) : null,
+      changed: true,
+    };
+  } catch {
+    const next = scrub(rawJson);
+    if (next === rawJson) return { nextJson: rawJson, changed: false };
+    return { nextJson: null, changed: true };
+  }
+}
+
+function scrubCanvasesInTx(cogDb: DatabaseSync, space: Space, scrub: (s: string) => string): number {
+  if (!hasTable(cogDb, "canvases")) return 0;
+  const hasNodes = hasTable(cogDb, "canvas_nodes");
+  const hasEdges = hasTable(cogDb, "canvas_edges");
+  const hasFts = hasTable(cogDb, "canvas_fts");
+
+  const canvasRows = cogDb
+    .prepare(`SELECT * FROM canvases WHERE compartment_id = ? OR space_id = ?`)
+    .all(space.compartmentId, space.id) as unknown as CanvasRow[];
+  let scrubbedCount = 0;
+
+  for (const canvas of canvasRows) {
+    let dirty = false;
+    const rawNextTitle = scrub(canvas.title);
+    const nextTitle = rawNextTitle.trim().slice(0, 300) || "[REDACTED:ACCIDENT]";
+    const tagsRes = scrubCanvasTagsJson(canvas.tags_json, scrub);
+    if (rawNextTitle !== canvas.title || tagsRes.changed) {
+      cogDb
+        .prepare(`UPDATE canvases SET title = ?, tags_json = ? WHERE id = ?`)
+        .run(nextTitle, tagsRes.nextJson, canvas.id);
+      dirty = true;
+    }
+
+    const updatedNodes: CanvasNodeRow[] = [];
+    if (hasNodes) {
+      const nodeRows = cogDb
+        .prepare(`SELECT * FROM canvas_nodes WHERE canvas_id = ? ORDER BY z_index ASC, id ASC`)
+        .all(canvas.id) as unknown as CanvasNodeRow[];
+
+      for (const n of nodeRows) {
+        let nodeChanged = false;
+        let nextText = n.text_content;
+        if (nextText !== null) {
+          const scrubbed = scrub(nextText);
+          if (scrubbed !== nextText) {
+            nextText = scrubbed.slice(0, 64_000);
+            nodeChanged = true;
+          }
+        }
+        let nextGroupLabel = n.group_label;
+        if (nextGroupLabel !== null) {
+          const scrubbed = scrub(nextGroupLabel);
+          if (scrubbed !== nextGroupLabel) {
+            nextGroupLabel = scrubbed.slice(0, 500);
+            nodeChanged = true;
+          }
+        }
+        let nextSourceRef = n.source_ref;
+        if (nextSourceRef !== null) {
+          const scrubbed = scrub(nextSourceRef);
+          if (scrubbed !== nextSourceRef) {
+            nextSourceRef = scrubbed.trim().slice(0, 512) || null;
+            nodeChanged = true;
+          }
+        }
+        let nextFilePath = n.file_path;
+        if (nextFilePath !== null) {
+          const scrubbed = scrub(nextFilePath);
+          if (scrubbed !== nextFilePath) {
+            const candidate = scrubbed.replace(/[:\\]/g, "_").trim().slice(0, 1024);
+            nextFilePath = isSafeCanvasFilePath(candidate) ? candidate : "redacted/accident.md";
+            nodeChanged = true;
+          }
+        }
+        let nextSubpath = n.subpath;
+        if (nextSubpath !== null) {
+          const scrubbed = scrub(nextSubpath);
+          if (scrubbed !== nextSubpath) {
+            const trimmed = scrubbed.trim();
+            nextSubpath = (trimmed.startsWith("#") ? trimmed : `#${trimmed || "redacted"}`).slice(0, 256);
+            nodeChanged = true;
+          }
+        }
+        let nextLinkUrl = n.link_url;
+        if (nextLinkUrl !== null) {
+          const scrubbed = scrub(nextLinkUrl);
+          if (scrubbed !== nextLinkUrl) {
+            const candidate = scrubbed.trim().slice(0, 2048);
+            nextLinkUrl = isSafeCanvasLinkUrl(candidate) ? candidate : "https://redacted.invalid/accident";
+            nodeChanged = true;
+          }
+        }
+        let nextBackground = n.background;
+        if (nextBackground !== null) {
+          const scrubbed = scrub(nextBackground);
+          if (scrubbed !== nextBackground) {
+            const candidate = scrubbed.replace(/[:\\]/g, "_").trim().slice(0, 1024);
+            nextBackground = isSafeCanvasFilePath(candidate) ? candidate : null;
+            nodeChanged = true;
+          }
+        }
+        const surfaceRes = scrubSurfaceSpecJson(n.surface_spec_json, scrub);
+        if (surfaceRes.changed) nodeChanged = true;
+
+        const nextRow: CanvasNodeRow = {
+          ...n,
+          text_content: nextText,
+          group_label: nextGroupLabel,
+          source_ref: nextSourceRef,
+          file_path: nextFilePath,
+          subpath: nextSubpath,
+          link_url: nextLinkUrl,
+          background: nextBackground,
+          surface_spec_json: surfaceRes.nextJson,
+        };
+        if (nodeChanged) {
+          cogDb
+            .prepare(
+              `UPDATE canvas_nodes
+               SET text_content = ?, group_label = ?, source_ref = ?, file_path = ?,
+                   subpath = ?, link_url = ?, background = ?, surface_spec_json = ?
+               WHERE canvas_id = ? AND id = ?`,
+            )
+            .run(
+              nextRow.text_content,
+              nextRow.group_label,
+              nextRow.source_ref,
+              nextRow.file_path,
+              nextRow.subpath,
+              nextRow.link_url,
+              nextRow.background,
+              nextRow.surface_spec_json,
+              canvas.id,
+              n.id,
+            );
+          dirty = true;
+        }
+        updatedNodes.push(nextRow);
+      }
+    }
+
+    const updatedEdges: CanvasEdgeRow[] = [];
+    if (hasEdges) {
+      const edgeRows = cogDb
+        .prepare(`SELECT * FROM canvas_edges WHERE canvas_id = ? ORDER BY id ASC`)
+        .all(canvas.id) as unknown as CanvasEdgeRow[];
+
+      for (const e of edgeRows) {
+        let edgeChanged = false;
+        let nextLabel = e.label;
+        if (nextLabel !== null) {
+          const scrubbed = scrub(nextLabel);
+          if (scrubbed !== nextLabel) {
+            nextLabel = scrubbed.slice(0, 500);
+            edgeChanged = true;
+          }
+        }
+        let nextRelKind = e.relation_kind;
+        if (nextRelKind !== null) {
+          const scrubbed = scrub(nextRelKind);
+          if (scrubbed !== nextRelKind) {
+            nextRelKind = scrubbed.trim().slice(0, 64) || null;
+            edgeChanged = true;
+          }
+        }
+        const nextRow: CanvasEdgeRow = { ...e, label: nextLabel, relation_kind: nextRelKind };
+        if (edgeChanged) {
+          cogDb
+            .prepare(`UPDATE canvas_edges SET label = ?, relation_kind = ? WHERE canvas_id = ? AND id = ?`)
+            .run(nextRow.label, nextRow.relation_kind, canvas.id, e.id);
+          dirty = true;
+        }
+        updatedEdges.push(nextRow);
+      }
+    }
+
+    if (!dirty && hasFts) {
+      const ftsRows = cogDb
+        .prepare(`SELECT title, label, content FROM canvas_fts WHERE canvas_id = ?`)
+        .all(canvas.id) as Array<{ title: string; label: string; content: string }>;
+      if (ftsRows.some((r) => scrub(r.title) !== r.title || scrub(r.label) !== r.label || scrub(r.content) !== r.content)) {
+        dirty = true;
+      }
+    }
+
+    if (!dirty) continue;
+    scrubbedCount += 1;
+
+    if (hasFts) {
+      const nextCanvasRow: CanvasRow = { ...canvas, title: nextTitle, tags_json: tagsRes.nextJson };
+      const nextDoc = mapCanvasDocument(nextCanvasRow, updatedNodes, updatedEdges);
+      rebuildCanvasFtsInTx(cogDb, nextDoc);
+    }
+  }
+
+  if (scrubbedCount > 0 && hasFts) {
+    cogDb.exec(`INSERT INTO canvas_fts(canvas_fts) VALUES('optimize')`);
   }
   return scrubbedCount;
 }
@@ -524,6 +785,7 @@ export function executePostSendSecretScrub(params: {
     daemon_mandates_deliberations: 0,
     cognition_memory: 0,
     cognition_notes: 0,
+    cognition_canvases: 0,
     cognition_checkpoints: 0,
     cognition_batch_items: 0,
     cognition_synthesis: 0,
@@ -613,6 +875,7 @@ export function executePostSendSecretScrub(params: {
 
   // 2. Atomic sweep across cognition.sqlite
   const cogDb = deps.memoryStore.getDatabase();
+  cogDb.exec("PRAGMA secure_delete = ON;");
   cogDb.exec("BEGIN IMMEDIATE");
   try {
     const memRows = cogDb
@@ -640,6 +903,7 @@ export function executePostSendSecretScrub(params: {
     if (counts.cognition_memory > 0) cogDb.exec(`INSERT INTO memory_fts(memory_fts) VALUES('optimize')`);
 
     counts.cognition_notes = scrubNotesInTx(cogDb, space.compartmentId, scrub);
+    counts.cognition_canvases = scrubCanvasesInTx(cogDb, space, scrub);
     counts.cognition_checkpoints = scrubRows(
       cogDb, "conversation_checkpoints", "conversation_id", ["summary_text", "snapshot_json"],
       "space_id = ? OR conversation_id IN (SELECT conversation_id FROM checkpoint_compartments WHERE compartment_id = ?)",
