@@ -61,21 +61,36 @@ function detectLayer(absPath: string): string | null {
   return null;
 }
 
-// Soft cohesion target is ~250-500 LOC; 900 LOC hard ceiling prevents runaway god-files
-// without forcing artificial `-ext` / `-v03` line-packing splits (Global Elegance > Local Suboptimization).
-const HARD_SOURCE_LOC_CEILING = 900;
+// Soft self-audit threshold is 600 LOC; files above 900 LOC fail only when unreviewed.
+// If a deeply cohesive single-concept module genuinely belongs together above 900 LOC,
+// record it explicitly in COHESIVE_FILE_ALLOWLIST with a concrete architectural reason
+// (Global Elegance > arbitrary line-packing `-ext`/`-v03` splits).
+const SOFT_AUDIT_LOC_THRESHOLD = 600;
+const REVIEWED_LOC_THRESHOLD = 900;
+const COHESIVE_FILE_ALLOWLIST: Readonly<Record<string, string>> = {
+  // Example: "packages/contracts/src/foo.ts": "Single cohesive declarative schema catalog",
+};
 
-test(`BOUNDARY-1: Every source file under packages/*/src and apps/*/src (.ts/.tsx) stays <= ${HARD_SOURCE_LOC_CEILING} LOC`, () => {
+test(`BOUNDARY-1: Source files above ${REVIEWED_LOC_THRESHOLD} LOC require explicit cohesion justification (soft self-audit at ${SOFT_AUDIT_LOC_THRESHOLD} LOC)`, () => {
   const files = collectSourceFiles();
   assert.ok(files.length >= 12, `Expected full Wave 1 source files, found ${files.length}`);
   const offenders: string[] = [];
+  const advisories: string[] = [];
   for (const f of files) {
+    const rel = path.relative(ROOT, f).split(path.sep).join("/");
     const lineCount = fs.readFileSync(f, "utf8").split("\n").length;
-    if (lineCount > HARD_SOURCE_LOC_CEILING) {
-      offenders.push(`${path.relative(ROOT, f)}: ${lineCount} lines (> ${HARD_SOURCE_LOC_CEILING})`);
+    if (lineCount > REVIEWED_LOC_THRESHOLD && !COHESIVE_FILE_ALLOWLIST[rel]) {
+      offenders.push(
+        `${rel}: ${lineCount} lines (> ${REVIEWED_LOC_THRESHOLD}; split cleanly by domain OR justify in COHESIVE_FILE_ALLOWLIST)`,
+      );
+    } else if (lineCount > SOFT_AUDIT_LOC_THRESHOLD && !COHESIVE_FILE_ALLOWLIST[rel]) {
+      advisories.push(`${rel}: ${lineCount} lines`);
     }
   }
-  assert.deepStrictEqual(offenders, [], `Source file ratchet violated:\n${offenders.join("\n")}`);
+  if (advisories.length > 0) {
+    console.log(`[BOUNDARY-1 advisory > ${SOFT_AUDIT_LOC_THRESHOLD} LOC, self-audit cohesion]: ${advisories.join(", ")}`);
+  }
+  assert.deepStrictEqual(offenders, [], `Unjustified oversized source files:\n${offenders.join("\n")}`);
 });
 
 const FORBIDDEN_PACKAGE_EXACT = new Set([
