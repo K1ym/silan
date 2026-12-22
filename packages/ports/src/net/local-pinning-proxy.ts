@@ -189,14 +189,15 @@ export class LocalPinningProxy {
       this.policy.onBlocked?.({ target: rawTarget, reason: "origin_not_allowlisted" });
       return writeRawHttpError(clientSocket, 403, "Forbidden");
     }
+    const checkFetchMeta = this.policy.enforceBrowserFetchMetadata !== false;
     let validated;
     try {
       validated = await resolveAndValidateHost({
         scheme: "connect:", hostname, port,
         originHeader: typeof req.headers.origin === "string" ? req.headers.origin : undefined,
         refererHeader: typeof req.headers.referer === "string" ? req.headers.referer : undefined,
-        secFetchMode: typeof req.headers["sec-fetch-mode"] === "string" ? req.headers["sec-fetch-mode"] : undefined,
-        secFetchSite: typeof req.headers["sec-fetch-site"] === "string" ? req.headers["sec-fetch-site"] : undefined,
+        secFetchMode: checkFetchMeta && typeof req.headers["sec-fetch-mode"] === "string" ? req.headers["sec-fetch-mode"] : undefined,
+        secFetchSite: checkFetchMeta && typeof req.headers["sec-fetch-site"] === "string" ? req.headers["sec-fetch-site"] : undefined,
         ...this.policy,
       });
     } catch (err) {
@@ -210,17 +211,19 @@ export class LocalPinningProxy {
         this.policy.onBlocked?.({ target: rawTarget, reason: "cross_origin_local_connect" });
         return writeRawHttpError(clientSocket, 403, "Forbidden");
       }
-      if (this.closed || clientSocket.destroyed) return;
-      clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      establishedSent = true;
-      const peek = await peekAllowlistedConnectTunnel({ clientSocket, head, hostname, port, allowlist: this.policy.localAllowlist });
-      if (!peek.allowed) {
-        this.policy.onBlocked?.({ target: rawTarget, reason: peek.reason });
-        writeRawHttpError(clientSocket, 403, "Forbidden");
-        clientSocket.once("finish", () => clientSocket.destroy());
-        return;
+      if (checkFetchMeta) {
+        if (this.closed || clientSocket.destroyed) return;
+        clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        establishedSent = true;
+        const peek = await peekAllowlistedConnectTunnel({ clientSocket, head, hostname, port, allowlist: this.policy.localAllowlist });
+        if (!peek.allowed) {
+          this.policy.onBlocked?.({ target: rawTarget, reason: peek.reason });
+          writeRawHttpError(clientSocket, 403, "Forbidden");
+          clientSocket.once("finish", () => clientSocket.destroy());
+          return;
+        }
+        initialPayload = peek.buffered;
       }
-      initialPayload = peek.buffered;
     }
     const upstream = net.connect({ host: validated.pinnedIp, port, family: validated.family }, () => {
       if (this.closed || clientSocket.destroyed) { upstream.destroy(); return; }

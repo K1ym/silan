@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/readme-banner-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="./docs/brand/readme-banner-light.svg" />
-    <img src="./docs/brand/readme-banner-light.svg" alt="Silan — Personal Agent OS · Memory · Judgement · Action" width="100%" />
+    <img src="./docs/brand/readme-banner-light.svg" alt="Silan — Agentic OS · Memory · Judgement · Action" width="100%" />
   </picture>
 </p>
 
@@ -11,6 +11,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/K1ym/silan/actions/workflows/ci.yml"><img src="https://github.com/K1ym/silan/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-2F5FA8.svg?style=flat-square" alt="License: Apache-2.0" /></a>
   <img src="https://img.shields.io/badge/Node.js-%E2%89%A524-111113.svg?style=flat-square" alt="Node.js >= 24" />
   <img src="https://img.shields.io/badge/UI-React_19_%2B_Base_UI-2F5FA8.svg?style=flat-square" alt="React 19 + Base UI" />
@@ -25,7 +26,7 @@
 
 Chat windows forget. Cloud assistants own your context. Unbounded agents act without your consent.
 
-**Silan** is a clean-room, local-first **Personal Agent OS** governing your long-term memory, notes, and mediated execution — built for **real long-term human retention, never demo theater**, and designed for every personal user (writers, researchers, founders, designers, PMs, learners, and developers alike).
+**Silan** is an open-source **Agentic OS** where humans and agents share one working environment — paired with an architecturally decoupled native agent whose memory, judgement, and actions compound over time. Built for **real long-term retention, never demo theater**, and open to every personal user (writers, researchers, founders, designers, PMs, learners, and developers alike).
 
 ---
 
@@ -36,7 +37,7 @@ Chat windows forget. Cloud assistants own your context. Unbounded agents act wit
 | **White-Box Memory & True 0-Byte Forget** | 5-scope disclosure memory (`global / space / conversation / bot / botInSpace`), `512d Int8` hybrid vector + CJK FTS5 recall, automatic post-turn `MemCell` distillation, and sleep-time **Personal Wiki** compilation (`≤ 5%` daily budget, human-block protection, quiet **Margin Notes**). When you click **Forget**, Ring-0 destroys keys and purges **0 residual bytes** across SQLite, WAL, SHM, and vector embeddings (defending against `Vec2Text` inversion). |
 | **Sovereign Execution & Zero-Plaintext Secrets** | Every irreversible external action pauses at a calm **Needs Confirmation (`2PC`)** boundary with automatic invalidation if underlying premises change. Accidental secret pastes are intercepted before entering context, vaulted with zero plaintext echo, and protected by an Aho-Corasick outbound leak firewall + `bwrap --unshare-all` workspace sandboxing with fail-closed sensitive masking. |
 | **Calm Human-First Workspace** | **Today** main window (calendar + zero-friction daily notes + neutral *My Follow-ups / Awaiting Others* commitments + condition-gated attention with zero empty-box clutter), multi-space zero-copy **Dynamic Notes**, first-class isolated **Agents** with porcelain totems, and repeatable **Playbooks**. |
-| **Self-Hosted `S2` Harness & Multi-CLI Interop** | Hot-reloadable externalized Markdown prompts & JSON soft policies (`config/s2/`, 5-layer zero-migration overrides bounded by immutable kernel ceilings), middleware/MCP tool registry, KEK-encrypted trajectory & True Resume, local file patching — plus lossless handoff & `--unshare-all` confinement for **Codex**, **Claude Code**, **Pi**, and **Antigravity ACP**. |
+| **Self-Hosted `S2` Harness & Multi-CLI Interop** | Hot-reloadable externalized Markdown prompts & JSON soft policies (`config/s2/`, 5-layer zero-migration overrides bounded by immutable kernel ceilings), middleware/MCP tool registry, KEK-encrypted trajectory & True Resume, local file patching — plus native **`@openai/codex-sdk`**, **Claude Code**, **Pi**, and **Antigravity ACP** lossless handoff & `--unshare-all` confinement. |
 | **Pure `@silan/ui` & Living Design Studio** | Mature React 19 headless primitives (`@base-ui/react`, `streamdown`, `motion`, `@tiptap`, `@daypicker/react`) skinned strictly through one CSS token control panel (`packages/ui`), paired with an interactive 3-Tab **Design & UX Studio** (`apps/ui-docs`) for deterministic end-to-end UX tuning. |
 | **Mechanized 4-Ring Closure** | Strict one-way DAG verified by **7 automated architectural boundary gates** (`BOUNDARY-1..5`, `BOUNDARY-UI`, `BOUNDARY-ROUTE-NO-SQL`): zero business nouns in Ring-0, zero external npm dependencies in Ring-0/1, zero raw SQL in HTTP routes, and zero app state/IO in `@silan/ui`. |
 
@@ -78,14 +79,14 @@ silan/
 │   └── ui/             # Pure Props-only @silan/ui design system (Base UI + single CSS token panel)
 ├── apps/
 │   ├── daemon/         # Single-authoritative local daemon (routes/ stores/ services/ s2/ runtime/ security/ connectors/)
-│   ├── web/            # Responsive React 19 Personal Agent OS client
+│   ├── web/            # Responsive React 19 Agentic OS client
 │   ├── ui-docs/        # Living 3-Tab Silan Design & UX Studio
 │   └── cli/            # Headless CLI client
 ├── config/
 │   ├── s2/             # Hot-reloadable Markdown prompts & JSON soft harness policies
 │   └── models/         # Built-in chat / embedding / rerank / ASR capability & pricing catalog
 ├── evals/              # Deterministic cognitive & S2 harness resilience benchmarks
-├── tests/              # 329+ integration/security/fuzz/boundary tests (+ 149 web tests)
+├── tests/              # 348 integration/security/fuzz/boundary tests (+ 149 web tests)
 └── docs/               # Architecture specs, brand guidelines, design charter & frontier research
 ```
 
@@ -93,7 +94,7 @@ silan/
 
 ## Quick Start & Verification
 
-Requires **Node.js ≥ 24** (tested on Node 26 with native TypeScript execution and built-in `node:sqlite`).
+Requires **Node.js ≥ 24** (verified in CI on Node 24 and locally on Node 26 with native TypeScript execution and built-in `node:sqlite`).
 
 ```bash
 # 1. Install dependencies
@@ -124,7 +125,7 @@ npm --prefix apps/ui-docs run dev
 
 - **`v0.1 – v0.4` (Shipped)**: Ring-0/1 formal microkernel, 5-scope memory & cryptographic Forget, zero-plaintext credential vault, Dynamic Notes, First-Class Bots, and React 19 Web OS.
 - **`v0.5 – v0.5.1` (Shipped)**: Universal Agent OS connectors (Email / CalDAV / MCP / multi-machine nodes / `silan-ime` M5), 4-CLI lossless handoff & `bwrap` confinement, and full **S2 Harness v2** (11/11 targets, externalized hot-reloadable prompts/policies, 23/23 offline resilience benchmark).
-- **`v0.5.5` (Active)**: Craft polish & **Today** V1 (shipped), **Memory 2.0 + Personal Wiki + Multi-Space Mounts** (shipped), **`@silan/ui` + Design & UX Studio** (shipped), **Backend 7-Domain Elegance Governance** (shipped); in progress: lossless S2 `history` search & ablation, Lobe-aligned UI taxonomy + upgraded Reasoning/ChainOfThought stream, and Infinite Canvas (`.canvas` / `@xyflow/react`) × declarative `SurfaceSpec`.
+- **`v0.5.5` (Active — `v0.5.5-rc.1`)**: **Today** V1 (shipped), **Memory 2.0 + Personal Wiki + Multi-Space Mounts** (shipped), lossless S2 `history` search & 3-way ablation (`v0.5.5-W2.5`, shipped), **`@silan/ui` + Lobe-aligned Design & UX Studio + Reasoning stream** (shipped), **Backend 7-Domain Elegance Governance** (shipped), and **Infinite Canvas (`.canvas`) + declarative `SurfaceSpecV1` backend foundation** (`v0.5.5-W3-BE`, shipped); in progress: `v0.5.5-W3-FE` canvas/surface frontend wiring.
 - **`v0.6` (Planned)**: Electron thin desktop shell (`≤ 300 LOC`) with `WebContentsView` CDP + next-gen on-demand **Skydive-class Computer Use** (read-only Cobalt `Guide` overlay, physical takeover + double-`Esc`, visual QA testing mode), cross-platform packaging, and peripheral client closure.
 - **`v1.0` (Planned)**: Bilingual polish, 14-day real daily-driver gate, and long-horizon local decision model foundation.
 
@@ -134,6 +135,7 @@ npm --prefix apps/ui-docs run dev
 
 - [**Product direction**](./docs/PRODUCT_DIRECTION.md) (中文) — What should stay with you as your devices, models and tools change?
 - [**AGENTS.md**](./AGENTS.md) — Timeless one-page architecture invariants & Global Elegance rules.
+- [**SECURITY.md**](./SECURITY.md) — Vulnerability disclosure policy and security boundary scope.
 - [**docs/DEV_WORKFLOW.md**](./docs/DEV_WORKFLOW.md) — Deep modules, VSync `60–240Hz` discipline, and verification gates.
 - [**docs/brand/BRAND_GUIDELINES.md**](./docs/brand/BRAND_GUIDELINES.md) — Visual anchor (Canon C-B Quarter Forget-Me-Not), tokens, and calm copy discipline.
 - [**docs/design/DESIGN_PRINCIPLES.md**](./docs/design/DESIGN_PRINCIPLES.md) — Design Charter v2.0 (conditional progressive disclosure, adopt-headless tokens, frosted craft, Reasoning stream).

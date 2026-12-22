@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/readme-banner-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="./docs/brand/readme-banner-light.svg" />
-    <img src="./docs/brand/readme-banner-light.svg" alt="Silan — Personal Agent OS · Memory · Judgement · Action" width="100%" />
+    <img src="./docs/brand/readme-banner-light.svg" alt="Silan — Agentic OS · Memory · Judgement · Action" width="100%" />
   </picture>
 </p>
 
@@ -11,6 +11,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/K1ym/silan/actions/workflows/ci.yml"><img src="https://github.com/K1ym/silan/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-2F5FA8.svg?style=flat-square" alt="License: Apache-2.0" /></a>
   <img src="https://img.shields.io/badge/Node.js-%E2%89%A524-111113.svg?style=flat-square" alt="Node.js >= 24" />
   <img src="https://img.shields.io/badge/UI-React_19_%2B_Base_UI-2F5FA8.svg?style=flat-square" alt="React 19 + Base UI" />
@@ -25,7 +26,7 @@
 
 聊天窗口转头就忘，云端助手拿走了你的语境主权，失控代理会在你不知情时越界操作。
 
-**Silan（思兰）** 是一款从零构建、本地优先的 **个人 Agent OS**，统一治理你的长期记忆、动态笔记与受控执行——**为真实、长期的人类留存而造，拒绝演示剧场**；面向所有个人用户（创作者、研究者、创业者、设计师、产品经理、学习者与开发者），而非只为程序员而设的工具壳。
+**Silan（思兰）** 是一款开源的 **Agentic OS（智能体操作系统）**，让人与智能体共同使用同一个工作环境，并内置一位在架构上明确解耦的原生智能体，使记忆、判断与行动随时间持续沉淀——**为真实、长期的人类留存而造，拒绝演示剧场**；面向所有个人用户（创作者、研究者、创业者、设计师、产品经理、学习者与开发者），而非只为程序员而设的工具壳。
 
 ---
 
@@ -36,7 +37,7 @@
 | **白盒记忆与物理级「彻底遗忘」** | 5 层披露边界记忆（`global / space / conversation / bot / botInSpace`）、`512d Int8` 混合向量 + 中文 FTS5 召回、回合后无阻塞 `MemCell` 自动提炼，以及睡眠期自动编译的**个人 Wiki**（`≤ 5%` 日预算硬顶、人类编辑块永不覆写、冲突转为安静**边注**）。点击**彻底遗忘**时，Ring-0 销毁密钥并在 SQLite / WAL / SHM / 向量索引中做到 **0 字节物理清零**（防范 `Vec2Text` 向量反演）。 |
 | **受控执行与零明文隐私边界** | 所有不可逆外部动作统一停在冷静的**待确认（`2PC`）**边界，前提被新证据推翻时自动作废旧申请；误贴密钥在进入上下文前原位拦截入库、零明文回显，配合 Aho-Corasick 出站泄漏防火墙与 `bwrap --unshare-all` 沙箱（深度遮蔽 `.git` / `.env` / 硬链接 / 40 跳符号链接）。 |
 | **平静、以人为先的工作台** | **`Today`** 主窗口（轻日历 + 零摩擦今日随手记 + 中性双向跟进**「我来跟进 / 对方跟进」** + 条件浮出、无事零空框）、跨空间零拷贝挂载的**动态笔记**、带哑光瓷石图腾的一等隔离**协作者**，以及可复用的多步**流程**。 |
-| **自托管 `S2` Harness 与多 CLI 协同** | 外部化可热更新的 Markdown 提示词与 JSON 软策略（`config/s2/`，5 层零迁移覆写 + 不可逾越的内核硬安全顶盖）、中间件与 Space MCP 工具注册表、KEK 加密轨迹与 True Resume、局部文件补丁编辑——同时支持 **Codex / Claude Code / Pi / Antigravity ACP** 的无损交接与强隔离运行。 |
+| **自托管 `S2` Harness 与多 CLI 协同** | 外部化可热更新的 Markdown 提示词与 JSON 软策略（`config/s2/`，5 层零迁移覆写 + 不可逾越的内核硬安全顶盖）、中间件与 Space MCP 工具注册表、KEK 加密轨迹与 True Resume、局部文件补丁编辑——同时原生集成 **`@openai/codex-sdk`**，并支持 **Codex / Claude Code / Pi / Antigravity ACP** 的无损交接与强隔离运行。 |
 | **纯组件库 `@silan/ui` 与活体体验台** | 基于成熟 React 19 无样式底座（`@base-ui/react`、`streamdown`、`motion`、`@tiptap`、`@daypicker/react`）以单一 CSS Token 面板统一换皮，零业务状态与 IO 耦合，并配套三页签 **Silan Design & UX Studio**（`apps/ui-docs`）支持确定性端到端体验调优。 |
 | **机械化 4 环闭合架构** | 由 **7 道自动化边界门禁**（`BOUNDARY-1..5`、`BOUNDARY-UI`、`BOUNDARY-ROUTE-NO-SQL`）守卫严格单向依赖：Ring-0 零业务名词、Ring-0/1 零外部 npm 依赖、HTTP 路由零裸 SQL、`@silan/ui` 零应用状态依赖。 |
 
@@ -78,14 +79,14 @@ silan/
 │   └── ui/             # 纯 Props-Only @silan/ui 设计系统（Base UI + 单一 CSS Token 面板）
 ├── apps/
 │   ├── daemon/         # 单权威本地守护进程（routes/ stores/ services/ s2/ runtime/ security/ connectors/）
-│   ├── web/            # 响应式 React 19 个人 Agent OS 前端
+│   ├── web/            # 响应式 React 19 Agentic OS 前端
 │   ├── ui-docs/        # 活体三页签 Silan Design & UX Studio
 │   └── cli/            # 无头 CLI 客户端
 ├── config/
 │   ├── s2/             # 可热更新 Markdown 提示词与 JSON 软策略资产
 │   └── models/         # 内置 chat / embedding / rerank / ASR 模型能力与价格目录
 ├── evals/              # 确定性认知与 S2 Harness 实战韧性评测基准
-├── tests/              # 329+ 后端/内核/安全/模糊/边界测试（+ 149 项前端测试）
+├── tests/              # 348 项后端/内核/安全/模糊/边界测试（+ 149 项前端测试）
 └── docs/               # 架构规范、品牌视觉指南、设计宪章与前沿调研归档
 ```
 
@@ -93,7 +94,7 @@ silan/
 
 ## 快速验证与启动
 
-需要 **Node.js ≥ 24**（已在 Node 26 原生 TypeScript 与内置 `node:sqlite` 环境通过实测）。
+需要 **Node.js ≥ 24**（已在 CI 的 Node 24 与本地 Node 26 原生 TypeScript 和内置 `node:sqlite` 环境通过实测）。
 
 ```bash
 # 1. 安装依赖
@@ -124,7 +125,7 @@ npm --prefix apps/ui-docs run dev
 
 - **`v0.1 – v0.4`（已交付）**：Ring-0/1 形式化微内核、5 作用域记忆与彻底遗忘、零明文密钥库、动态笔记、一等协作者与 React 19 Web 工作台。
 - **`v0.5 – v0.5.1`（已交付）**：通用外设与连接器（邮件 / CalDAV / MCP / 多机节点 / `silan-ime` M5）、4-CLI 无损交接与 `bwrap` 隔离，以及完整 **S2 Harness v2**（11/11 靶点、热更新提示词与策略、23/23 韧性基准）。
-- **`v0.5.5`（推进中）**：前端手感打磨与 **`Today` V1**（已合入）、**记忆 2.0 + 个人 Wiki + 多空间挂载**（已合入）、**`@silan/ui` + Design & UX Studio**（已合入）、**后端 7 领域目录全局优雅治理**（已合入）；进行中：S2 只读无损 `history` 原档检索与消融评测、对齐 Lobe UI 分类 + 成熟思考流升级、无边画布（`.canvas` / `@xyflow/react`）× 声明式 `SurfaceSpec`。
+- **`v0.5.5`（推进中 · `v0.5.5-rc.1`）**：前端手感打磨与 **`Today` V1**（已合入）、**记忆 2.0 + 个人 Wiki + 多空间挂载**（已合入）、S2 只读无损 `history` 原档检索与三路消融评测（`v0.5.5-W2.5`，已合入）、**`@silan/ui` + Lobe 对齐的 Design & UX Studio + 思考流升级**（已合入）、**后端 7 领域目录全局优雅治理**（已合入），以及**无边画布（`.canvas`）× 声明式 `SurfaceSpecV1` 后端底座**（`v0.5.5-W3-BE`，已合入）；进行中：`v0.5.5-W3-FE` 画布与声明式界面前端接线。
 - **`v0.6`（规划中）**：Electron 原生薄壳（`≤ 300 LOC`）+ `WebContentsView` CDP + 新一代按需 **Skydive 级桌面操控与实时看屏指导**（含前端视觉与交互 QA 测试模式）、跨平台安装与安全回滚更新、周边入口闭环。
 - **`v1.0`（规划中）**：全站双语精细打磨、14 天真实主力日常门禁与长期本地决策小模型沉淀。
 
@@ -134,6 +135,7 @@ npm --prefix apps/ui-docs run dev
 
 - [**产品方向**](./docs/PRODUCT_DIRECTION.md) — 三年后，换过设备、模型和工具，你还希望 Silan 记得什么、能接着做什么？
 - [**AGENTS.md**](./AGENTS.md) — 永恒单页架构宪章、4 环闭合测试与「全局优雅」原则。
+- [**SECURITY.md**](./SECURITY.md) — 漏洞披露通道与安全边界说明。
 - [**docs/DEV_WORKFLOW.md**](./docs/DEV_WORKFLOW.md) — 全局优雅标准（深模块、VSync `60–240Hz`）与分层验收门禁。
 - [**docs/brand/BRAND_GUIDELINES.md**](./docs/brand/BRAND_GUIDELINES.md) — 品牌视觉锚点（Canon C-B 四分之一液态玻璃勿忘我）、色板与标准术语表。
 - [**docs/design/DESIGN_PRINCIPLES.md**](./docs/design/DESIGN_PRINCIPLES.md) — 设计宪章 v2.0（条件渐进披露、反手搓成熟底座、高级磨砂微质感与思考流规范）。
