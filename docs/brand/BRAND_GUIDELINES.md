@@ -9,8 +9,8 @@
 
 ## 1. Brand Core & Visual Anchor
 
-- **What Silan is**: A personal Agent OS governing personal context, long-term memory, notes/canvas, and mediated execution. Built for real long-term human retention, never demo theater. *(Public-facing brand banners and social covers intentionally omit technical deployment labels such as "local-first", focusing strictly on `Personal Agent OS` and `Memory · Judgement · Action`.)*
-- **Brand Persona**: Quiet steward × personal co-pilot × local sovereignty. Calm, clear, dependable, poised—never cutesy, never theatrical, never generic AI sparkles.
+- **What Silan is**: A personal Agent OS governing personal context, long-term memory, notes/canvas, and mediated execution. Built for real long-term human retention, never demo theater. *(Public-facing brand banners and social covers omit technical deployment labels such as "local-first"; where data runs is a product setting, not part of the brand. They focus strictly on `Personal Agent OS` and `Memory · Judgement · Action`.)*
+- **Brand Persona**: Quiet steward × personal co-pilot. Calm, clear, dependable, poised—never cutesy, never theatrical, never generic AI sparkles.
 - **Visual Anchor (一句话视觉锚点)**: **右下角的一枚四分之一液态玻璃勿忘我** — *A quarter forget-me-not crafted in Liquid Glass, resting quietly in the bottom-right corner.*
   - **Forget-Me-Not (勿忘我)**: Memory—remembering what deserves to continue.
   - **Quarter-Crop in the Bottom-Right Corner**: While you work, Silan stays at the edge, never hijacking the center. Cropping to a quarter avoids the decorative clutter of a full 5-petal flower and creates architectural calm.
@@ -101,7 +101,7 @@ Self-hosted SIL OFL 1.1 subsets live in [`fonts/`](./fonts/) (`~46 KB` total, lo
 | Legacy / Avoid | Canonical 中文 | Canonical English | Notes |
 | --- | --- | --- | --- |
 | ~~活笔记 / 活对象~~ | **动态笔记** | Dynamic Note | Co-editable notes evolving continuously with context |
-| ~~待拍板~~ | **待确认** | Needs Confirmation | Calm, sovereign boundary before irreversible actions |
+| ~~待拍板~~ | **待确认** | Needs Confirmation | Calm pause before irreversible actions |
 | ~~实名溯源~~ | **记忆引用** | Memory Citation | Transparent per-turn memory attribution |
 | ~~隐私掌控~~ | **隐私与权限** | Privacy & Access | Clear visibility & instant revoke without heavy tone |
 | ~~分身委派~~ | **协作者 / 代理** | Agents | Lightweight delegated specialists (`F-05.04`) |
@@ -144,7 +144,7 @@ Implemented in [`svg/motion/silan-mark.svg`](./svg/motion/silan-mark.svg) (boxed
 Implemented deterministically in [`generator/agent-totem-kit.mjs`](./generator/agent-totem-kit.mjs) (zero-dependency pure ESM, ready for direct import into `apps/web`), with 8 static presets exported under [`svg/agents/`](./svg/agents/) and optional live micro-motion in [`svg/agents/silan-agent-motion.css`](./svg/agents/silan-agent-motion.css).
 
 - **Design Discipline (Grok Bot × Meta Muse × Silan)**:
-  - **Sovereign Master Separation**: Pure **Forget-Me-Not Cobalt (`#2F5FA8`) Liquid Glass Canon C-B** belongs **exclusively** to Silan (`主记忆 / 总管`). Sub-agents and lightweight persona templates (`F-05.04`) never clone the cobalt flower tile.
+  - **Master Mark Separation**: Pure **Forget-Me-Not Cobalt (`#2F5FA8`) Liquid Glass Canon C-B** belongs **exclusively** to Silan (`主记忆 / 总管`). Sub-agents and lightweight persona templates (`F-05.04`) never clone the cobalt flower tile.
   - **"Faces, Not Roles"**: Each agent identity is assembled from tactile **matte Japanese porcelain / stone silhouettes** + minimalist mouthless eyes with a micro catchlight dot—warm and recognizable at `20px` in sidebars without cartoonish mouths or sharp polygon clutter (**no triangles, no hexagons, no stars**).
 - **Composable / Random Assembly Matrix (`8 × 8 × 6 × 3 = 1,152` curated safe combinations)**:
   - **8 Organic Shapes** (`TOTEM_SHAPES`): `pebble` (卵石), `pillow` (方枕), `arch` (拱门), `capsule` (横囊), `bell` (瓷铃), `cloud` (云瓣), `drop` (露石), `crest` (柔盾).
@@ -195,7 +195,7 @@ Implemented deterministically in [`generator/empty-state-kit.mjs`](./generator/e
 | --- | --- | --- |
 | `silan-empty-welcome.svg` | 空白空间（Fresh Space） | Clean blank page frame with Silan's quarter Forget-Me-Not resting calmly in the bottom-right corner |
 | `silan-empty-no-results.svg` | 记忆 / 搜索无匹配 | Separated Dual-Focus optical lenses over a quiet dashed horizon |
-| `silan-empty-approval-gate.svg` | 待确认 · 不可逆边界 | Staged local draft paused cleanly at a sovereign Cobalt approval seal before crossing externally |
+| `silan-empty-approval-gate.svg` | 待确认 · 不可逆边界 | Staged local draft paused cleanly at a Cobalt approval seal before crossing externally |
 | `silan-empty-forgotten.svg` | 彻底遗忘完成 | Memory block cleanly dissolving across a vertical Ring-0 erasure plane into clear air |
 | `silan-empty-offline-relay.svg` | 模型离线 · 静默降级 | Intact luminous local workspace while the external model bridge rests gracefully paused |
 
