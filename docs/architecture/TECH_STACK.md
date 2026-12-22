@@ -1,6 +1,6 @@
 # Silan Clean-Room Tech Stack & Architecture Contracts
 
-> **Status**: Verified baseline (updated 2026-12-21 after `v0.5` full-stack, `v0.5.1` `S2` Harness v2 W1–W4 `b569b03`, `v0.5.5-W1` Craft/`Today` `ee4643c`, and `v0.5.5-W2` `M2-W1` `87a63ef`; zero `@t3tools/*` imports; zero GPL/AGPL/MPL-2.0/commercial-lock core dependencies; every external library wrapped behind a thin local Port).
+> **Status**: Verified baseline (updated 2026-12-22 after `v0.5` full-stack, `v0.5.1` `S2` Harness v2 W1–W4 `b569b03`, `v0.5.5-W1` Craft/`Today` `ee4643c`, `v0.5.5-W2` `4e0ff1a`, `v0.5.5-W2.5` `a1643fe`, and `v0.5.5-W3-BE` `853f38a`; zero `@t3tools/*` imports; zero GPL/AGPL/MPL-2.0/commercial-lock core dependencies; every external library wrapped behind a thin local Port).
 
 ---
 
@@ -112,14 +112,15 @@ To prevent Ring-0 cryptographic erasure from conflicting with fast Ring-1.5 rela
 
 ### 3.3 Pi components and S2 evaluation
 
-**2026-12-22** · Use the [handoff task](../plans/agentic-os.md#先试一次交接) to identify a specific execution problem. Compare a single replaceable component with the current S2 path. The [earlier T3 fork](../plans/authorization-journey.md#如何避免再次继承整套产品假设) illustrates the cost of maintaining a product fork.
+**2026-12-22** · Run a timeboxed read-only/sandbox PoC ([`P0-PoC`](../plans/agentic-os.md#今天能派什么)) **before A2 locks backend resume and background-execution contracts**, comparing replaceable Pi components against extending `S2` on the [handoff task](../plans/agentic-os.md#先试一次交接) and disconnect/remote scenarios. The [earlier T3 fork](../plans/authorization-journey.md#如何避免再次继承整套产品假设) illustrates the cost of maintaining a product fork.
 
 | Component | Status from [manifest](../../package.json), [lockfile](../../package-lock.json) and source | Responsibility |
 | --- | --- | --- |
 | `@earendil-works/pi-ai` | Direct dependency, locked 1.10.0 (MIT) | [ModelPort](../../packages/ports/src/model/model-port.ts) uses it for model access and streaming. [S2](../../packages/ports/src/executor/s2-adapter.ts#L66) runs its own loop over this port and the frozen VM. |
 | `@earendil-works/pi-coding-agent` | Direct dependency, locked 1.10.0 (MIT) | The optional [Pi executor](../../packages/ports/src/executor/pi-adapter.ts#L116) runs its own [worker](../../packages/ports/src/executor/pi-worker-entry.ts#L16). |
 | `pi-agent-core`, `pi-tui`, `pi-mcp`, `pi-codemode`, `pi-schema`, `pi-telemetry` | Transitive dependencies | Direct integration needs a separate evaluation. |
-| `@earendil-works/pi-durable` | [Research only](../plans/authorization-journey.md#如何避免再次继承整套产品假设), experimental 1.11.0 (MIT). No installation or trial in this baseline. | Candidate for suspension, wake-up and recovery. Silan checks identity, current access, budget and committed effects on every resume. |
+| `@earendil-works/pi-durable` | [Research candidate](../plans/authorization-journey.md#如何避免再次继承整套产品假设), experimental 1.11.0 (MIT). Not installed or trialed in this baseline. | Timeboxed `P0-PoC` candidate for background task lifecycle, suspension, wake-up and crash recovery. Silan keeps authority over identity, current access, budget, Forget and committed effects on every resume. |
+| `@earendil-works/pi-env` *(+ `pi-roam` as UX/shared-workspace reference)* | Research candidate (MIT). Not installed or trialed in this baseline. | Timeboxed `P0-PoC` candidate for managed terminals, processes, SSH and remote device execution behind a replaceable Ring-2 port (`F-06.06`), avoiding duplicate remote-execution plumbing while preserving Silan authorization and revocation. |
 
 Silan owns user data, task state, permission decisions, revocation, Forget and the user experience. Keep replaceable execution components behind thin ports. Compare identical inputs, model, permissions, budget and interruptions. Record whether each run produces the correct files and the final explanation after the human correction. Include an unassisted default run.
 

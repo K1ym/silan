@@ -13,7 +13,7 @@
 
 - **One name, two responsibilities.** In the [product direction](../PRODUCT_DIRECTION.md), Silan names the system that keeps the record of work and the native agent who works with you. The system reports what happened. She explains why it matters and suggests what to do next. Deployment choices belong in settings.
 - **Voice and persona.** “Silan，暂且这么叫你。” The initial voice uses 她 / she. Leave room for people to shape how Silan speaks with them. Aim for **有理解力、有主见、有分寸**. Give the writer space, challenge a shaky assumption and speak up when a deadline changes.
-- **Visual direction.** Evaluate composition, type, light and brand recognition independently of how easily people complete a task. Test a quiet workspace, a detailed result and a launch image against the [design principles](../design/DESIGN_PRINCIPLES.md).
+- **Visual direction & exploration scope.** Evaluate composition, type, light and brand recognition independently of how easily people complete a task. Test a quiet workspace, a detailed result and a launch image against the [design principles](../design/DESIGN_PRINCIPLES.md). **Locked vs. explorable boundary**: only the Ring-0 Canon C-B logo geometry (§2) and canonical product terminology/copy guardrails (§5) are strictly frozen; the shipped `95%` achromatic ratio, single-cobalt-field cap, paper/glass material defaults and edge-only framing in §1/§3 are **current shipped baselines** that independent visual exploration prototypes may intentionally challenge for Lev's review before updating this guide.
 - **Visual Anchor (一句话视觉锚点)**: **右下角的一枚四分之一液态玻璃勿忘我** — *A quarter forget-me-not crafted in Liquid Glass, resting quietly in the bottom-right corner.*
   - **Forget-Me-Not (勿忘我)**: Memory—remembering what deserves to continue.
   - **Quarter-Crop in the Bottom-Right Corner**: While you work, Silan stays at the edge, never hijacking the center. Cropping to a quarter avoids the decorative clutter of a full 5-petal flower and creates architectural calm.
@@ -61,7 +61,7 @@ As long as the Ring-0 C-B structure does not deform, the following surface attri
 ## 3. Color System
 
 The product color tokens live in [tokens.css](../../packages/ui/src/styles/tokens.css).
-The product UI stays **95% pure achromatic neutral** (zero warm/cool tint); **Forget-Me-Not Cobalt (`#2F5FA8`)** is the single signature brand color.
+In the **current shipped production baseline**, the product UI stays **95% pure achromatic neutral** (zero warm/cool tint), with **Forget-Me-Not Cobalt (`#2F5FA8`)** as the single signature brand color (independent visual exploration prototypes may test bolder color/material balance across the three test scenes before proposing token updates).
 
 | Role | Name | Hex | Usage |
 | --- | --- | --- | --- |
@@ -156,17 +156,17 @@ Use [AgentTotem](../../packages/ui/src/brand/AgentTotem.tsx) and the shared [age
   - **8 Architectural Ceramic Glazes** (`TOTEM_GLAZES`): `glacier` (冰瓷), `obsidian` (曜石), `celadon` (青瓷), `limestone` (石灰), `mist` (雾紫), `bone` (骨白), `slate` (青灰), `clay` (陶土)—all tested for crisp contrast on both `#FFFFFF` and `#0E0E0F`.
   - **6 Mouthless Eye Expressions** (`TOTEM_EYES`): `calm`, `focused`, `serene`, `observant`, `curious`, `gentle`.
   - **3 Gaze Postures** (`TOTEM_GAZES`): `center`, `left`, `right`.
-- **Programmatic Usage (`apps/web`)**:
+- **Programmatic Usage (`apps/web` / `@silan/ui/brand`)**:
 
-```js
-import { renderAgentTotemSvg, resolveTotemSpec, randomTotemSpec } from "./agent-totem-kit.mjs";
+```tsx
+import { AgentTotem, resolveTotemSpec } from "@silan/ui/brand";
 
 // 1. Deterministic assembly from an agent ID or name
-const svg = renderAgentTotemSvg({ seed: "research-mirror" }, { size: 32, state: "thinking" });
+const spec = resolveTotemSpec("research-mirror");
+<AgentTotem seed="research-mirror" size={32} state="thinking" />;
 
-// 2. Freely customized or shuffled assembly
-const custom = renderAgentTotemSvg({ shape: "bell", glaze: "celadon", eyes: "curious", gaze: "right" });
-const shuffled = renderAgentTotemSvg(randomTotemSpec());
+// 2. Freely customized assembly
+<AgentTotem spec={{ shape: "bell", glaze: "celadon", eyes: "curious", gaze: "right" }} size={32} />;
 ```
 
 ---
@@ -183,11 +183,11 @@ Never hand-redraw 500 generic utility icons, and never ship raw generic AI clich
   - **Optical Grid Spec**: `24×24` viewBox, `20×20` live optical area (`2px` padding), `stroke-width="1.5"`, `stroke-linecap="round"`, `stroke-linejoin="round"`, standalone-safe `opacity="0"` on `.silan-ui-duotone`.
   - **Complete 18-Icon Roster**: `memory` (记忆), `dynamic-note` (动态笔记), `canvas` (无边画布), `approval` (待确认), `commitment` (承诺), `agent` (协作者), `space` (空间), `privacy` (隐私与权限), `forget` (彻底遗忘), `citation` (记忆引用), `deliberate` (深度思考 · 双焦透镜), `playbook` (流程), `margin-note` (边注), `devices` (多端设备), `quick-summon` (随处呼出), `model-routing` (模型路由), `secret-vault` (密钥库), `federation` (联邦协作).
 
-```js
-import { renderSilanUiIconSvg } from "./ui-icon-kit.mjs";
+```tsx
+import { SilanUiIcon } from "@silan/ui/brand";
 
-const regular = renderSilanUiIconSvg("memory", { size: 18, variant: "regular" });
-const active  = renderSilanUiIconSvg("deliberate", { size: 18, variant: "duotone" });
+<SilanUiIcon name="memory" size={18} variant="regular" />;
+<SilanUiIcon name="deliberate" size={18} variant="duotone" active />;
 ```
 
 ---

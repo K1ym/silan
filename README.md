@@ -86,7 +86,7 @@ silan/
 │   ├── s2/             # Hot-reloadable Markdown prompts & JSON soft harness policies
 │   └── models/         # Built-in chat / embedding / rerank / ASR capability & pricing catalog
 ├── evals/              # Deterministic cognitive & S2 harness resilience benchmarks
-├── tests/              # 348 integration/security/fuzz/boundary tests (+ 149 web tests)
+├── tests/              # 352 integration/security/fuzz/boundary tests (+ 149 web tests)
 └── docs/               # Architecture specs, brand guidelines, design charter & frontier research
 ```
 
@@ -125,7 +125,7 @@ npm --prefix apps/ui-docs run dev
 
 - **`v0.1 – v0.4` (Shipped)**: Ring-0/1 formal microkernel, 5-scope memory & cryptographic Forget, zero-plaintext credential vault, Dynamic Notes, First-Class Bots, and React 19 Web OS.
 - **`v0.5 – v0.5.1` (Shipped)**: Universal Agent OS connectors (Email / CalDAV / MCP / multi-machine nodes / `silan-ime` M5), 4-CLI lossless handoff & `bwrap` confinement, and full **S2 Harness v2** (11/11 targets, externalized hot-reloadable prompts/policies, 23/23 offline resilience benchmark).
-- **`v0.5.5` (Active — `v0.5.5-rc.1`)**: **Today** V1 (shipped), **Memory 2.0 + Personal Wiki + Multi-Space Mounts** (shipped), lossless S2 `history` search & 3-way ablation (`v0.5.5-W2.5`, shipped), **`@silan/ui` + Lobe-aligned Design & UX Studio + Reasoning stream** (shipped), **Backend 7-Domain Elegance Governance** (shipped), and **Infinite Canvas (`.canvas`) + declarative `SurfaceSpecV1` backend foundation** (`v0.5.5-W3-BE`, shipped); in progress: `v0.5.5-W3-FE` canvas/surface frontend wiring.
+- **`v0.5.5` (Active — `v0.5.5-rc.1`)**: **Today** V1 (shipped), **Memory 2.0 + Personal Wiki + Multi-Space Mounts** (shipped), lossless S2 `history` search & 3-way ablation (`v0.5.5-W2.5`, shipped), **`@silan/ui` + Lobe-aligned Design & UX Studio + Reasoning stream** (shipped), **Backend 7-Domain Elegance Governance** (shipped), and **Infinite Canvas (`.canvas`) + declarative `SurfaceSpecV1` backend foundation** (`v0.5.5-W3-BE`, shipped); next per [`ROADMAP.md#direction-review`](./docs/architecture/ROADMAP.md#direction-review): `v0.5.5-W3-FE` starts with the shared-work handoff prototype & minimal handoff closure (`A1-1 → A1-2`) alongside a timeboxed S2 vs. Pi (`pi-durable` / `pi-env`) evaluation, wiring Canvas/SurfaceSpec/Wiki/Today V2 in order of verified user journeys.
 - **`v0.6` (Planned)**: Electron thin desktop shell (`≤ 300 LOC`) with `WebContentsView` CDP + next-gen on-demand **Skydive-class Computer Use** (read-only Cobalt `Guide` overlay, physical takeover + double-`Esc`, visual QA testing mode), cross-platform packaging, and peripheral client closure.
 - **`v1.0` (Planned)**: Bilingual polish, 14-day real daily-driver gate, and long-horizon local decision model foundation.
 

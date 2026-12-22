@@ -53,12 +53,24 @@ test("Winter issue: separate initial context from evidence retrieved in a fresh 
     post("/api/runtime/turn", { spaceId: space.id, conversationId, prompt, explicitWeight: "heavyweight" });
   const original = await ask("paper_choice", choice);
   assert.equal(original.replyText, reply);
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    const res = await fetch(`${daemon.url}/api/memory?spaceId=${encodeURIComponent(space.id)}`, {
+      headers: { authorization: `Bearer ${daemon.authToken}` },
+    });
+    if (res.ok && (await res.text()).includes("哑光纸")) break;
+    await new Promise((r) => setTimeout(r, 15));
+  }
   const followUp = await ask("continue_issue", "接着弄冬季刊。");
   assert.equal(followUp.executedHarness, "s2");
   assert.match(initial, /接着弄冬季刊/);
   assert.match(retrieved, /paper_choice/);
+  const baselineInitial = new Set(["哑光纸", "灯下反光"]);
   for (const marker of markers) {
     t.diagnostic(`${marker}: initial=${initial.includes(marker)}, scripted history search=${retrieved.includes(marker)}`);
+    if (baselineInitial.has(marker)) {
+      assert.ok(initial.includes(marker), `Baseline initial context regressed; missing: ${marker}`);
+    }
     assert.ok(retrieved.includes(marker), `Missing evidence in history search: ${marker}`);
   }
 });
