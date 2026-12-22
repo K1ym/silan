@@ -16,8 +16,10 @@ jobs:
           cache: "npm"
       - name: Install dependencies
         run: npm ci
-      - name: Install bubblewrap for real sandbox verification
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      - name: Install system sandbox, search, and browser dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y bubblewrap ripgrep
+          npx playwright-core install chromium
       - name: Typecheck workspace
         run: npx tsc --noEmit
       - name: Run full boundary, kernel, v0.2, and v0.3 test suites

@@ -17,6 +17,7 @@ import {
   DEFAULT_BOT_CAP_PRESET,
   type BotCapPreset,
 } from "../packages/contracts/src/index.ts";
+import { LocalPinningProxy } from "../packages/ports/src/index.ts";
 import {
   AcpExecutorAdapter,
   ClaudeCliExecutorAdapter,
@@ -1213,5 +1214,72 @@ for (const e of events) process.stdout.write(JSON.stringify(e) + "\\n");
     fs.rmSync(dataDir, { recursive: true, force: true });
     fs.rmSync(mountDir, { recursive: true, force: true });
     fs.rmSync(fakeBinDir, { recursive: true, force: true });
+  }
+});
+
+test("E2-8: LocalPinningProxy CONNECT tunnel honors enforceBrowserFetchMetadata=false for Node 24 CLI gateways while keeping browser Origin guard strict", async () => {
+  const gw = http.createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json", connection: "close" });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  await new Promise<void>((r) => gw.listen(0, "127.0.0.1", r));
+  const gwPort = (gw.address() as net.AddressInfo).port;
+  const gwOrigin = `http://127.0.0.1:${gwPort}`;
+
+  const runConnectPost = (proxy: LocalPinningProxy, targetPort: number): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const auth = Buffer.from(`${proxy.username}:${proxy.password}`, "utf8").toString("base64");
+      const sock = net.connect({ host: "127.0.0.1", port: proxy.port }, () => {
+        sock.write(
+          `CONNECT 127.0.0.1:${targetPort} HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nProxy-Authorization: Basic ${auth}\r\n\r\n`,
+        );
+      });
+      let established = false;
+      let buf = "";
+      sock.on("data", (chunk) => {
+        buf += chunk.toString("utf8");
+        if (!established && buf.includes("\r\n\r\n")) {
+          const firstLine = buf.split("\r\n", 1)[0] ?? "";
+          if (!firstLine.includes("200")) {
+            sock.destroy();
+            resolve(buf);
+            return;
+          }
+          established = true;
+          buf = buf.slice(buf.indexOf("\r\n\r\n") + 4);
+          sock.write(`POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}`);
+        }
+      });
+      sock.on("end", () => resolve(buf));
+      sock.on("error", reject);
+    });
+
+  const cliProxy = new LocalPinningProxy({
+    localAllowlist: [gwOrigin],
+    allowedOrigins: [{ hostname: "127.0.0.1", port: gwPort }],
+    enforceBrowserFetchMetadata: false,
+  });
+  const browserProxy = new LocalPinningProxy({
+    localAllowlist: [gwOrigin],
+    allowedOrigins: [{ hostname: "127.0.0.1", port: gwPort }],
+    enforceBrowserFetchMetadata: true,
+  });
+  await cliProxy.start();
+  await browserProxy.start();
+  try {
+    const cliResp = await runConnectPost(cliProxy, gwPort);
+    assert.ok(cliResp.startsWith("HTTP/1.1 200"), `CLI CONNECT without Origin must succeed for allowlisted gateway, got: ${cliResp}`);
+    assert.ok(cliResp.includes('{"ok":true}'));
+
+    const cliDenied = await runConnectPost(cliProxy, gwPort === 65000 ? 65001 : 65000);
+    assert.ok(cliDenied.startsWith("HTTP/1.1 403"), `CLI CONNECT to non-allowlisted port must still be rejected 403, got: ${cliDenied}`);
+
+    const browserResp = await runConnectPost(browserProxy, gwPort);
+    assert.ok(browserResp.startsWith("HTTP/1.1 403"), `Browser CONNECT without Origin must remain rejected 403, got: ${browserResp}`);
+  } finally {
+    await cliProxy.close();
+    await browserProxy.close();
+    gw.closeAllConnections?.();
+    gw.close();
   }
 });
