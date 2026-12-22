@@ -7,7 +7,7 @@
 
 ## 1. Product Identity
 
-Silan is a **personal Agent OS** for people who want to pick up work they care about over time. The [product direction](../PRODUCT_DIRECTION.md) describes what should carry over when a person changes conversations, devices, models or tools.
+The [product direction](../PRODUCT_DIRECTION.md) pairs an **Agentic OS** with a native agent, both named Silan. People can work directly on the same material they entrust to the agent. The system keeps the authoritative record of work, access and effects. The agent brings judgement, remembers reasons and coordinates action within that access. The [next three demonstrations](../plans/agentic-os.md) test this division of responsibility.
 
 - **Understanding** keeps choices, reasons and later corrections connected to their sources.
 - **Continuity** makes the current result, remaining work and open decisions available within the user's current permissions.
@@ -31,7 +31,7 @@ Local-first operation gives people a choice of where to run Silan. Remote comput
 - **Judgment lineage & flip alerts**: Records rejected alternatives, supporting evidence, and explicit flip conditions; when new facts break an earlier assumption, alerts you and auto-revokes stale undispatched approvals.
 - **Zero-keyword cross-domain recall**: Recognizes structural analogies across unrelated spaces without shared keywords; stays silent when no genuine match exists.
 - **Margin Notes**: Event-driven quiet edge annotations triggered on draft close, new folder material, or review date—never edits main drafts, never pops up, auto-archives after 2 ignores.
-- **White-box, governable, archive-and-wake memory & Living Personal Wiki (`v0.5.5`)**: Three-layer memory hierarchy combining **immutable raw conversation & encrypted S2 tool traces** (lossless ground truth via Ring-0 filtered read-only `"history"` search so frontier models never lose edge errors or exact quotes), **`512d Int8` hybrid semantic+FTS5 `MemCell` hot cache** (low-latency L0/L1 context + single-head `is_head` proactive-interference eviction + 0-byte `Vec2Text` physical Forget), and **auto-compiled, human-coeditable Personal Wiki** (zero touch to human blocks, 1-click batch undo, builtin 35-model catalog with automatic gateway Embedding detection).
+- **White-box, governable, archive-and-wake memory & Living Personal Wiki (`v0.5.5`)**: Three-layer memory hierarchy combining **conversation history and encrypted S2 tool traces** (scoped read-only search can recover exact quotes. [A fresh conversation](../../tests/decision-continuity.test.ts) may need an explicit history lookup to find an exception), **`512d Int8` hybrid semantic+FTS5 `MemCell` hot cache** (low-latency L0/L1 context + single-head `is_head` proactive-interference eviction + 0-byte `Vec2Text` physical Forget), and **auto-compiled, human-coeditable Personal Wiki** (zero touch to human blocks, 1-click batch undo, builtin 35-model catalog with automatic gateway Embedding detection).
 - **Minimal Output & Bounded Absence Triggers**: Guided by the rule that *AI may consume more attention only when it leaves the human spending less*—bounded absence alerts apply strictly to user-confirmed `My Follow-ups / Awaiting Others` commitments and key projects, weak-signal margin notes require `>= 2` verbatim `evidenceQuote`s, and 2 ignores auto-archive silently.
 
 ### Pillar 3 — Omni-Entry Capture & Multi-Device Continuity

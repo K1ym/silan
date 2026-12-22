@@ -11,8 +11,8 @@
 
 The [product direction](../PRODUCT_DIRECTION.md) gives the persona a practical test. Can people see what Silan remembered, what changed and what she has already prepared for them? Give their writing room while they work. When they return to compare finished options, let the work and its differences take focus.
 
-- **What Silan is**: A personal Agent OS governing personal context, long-term memory, notes/canvas, and mediated execution. Built for real long-term human retention, never demo theater. *(Public-facing brand banners and social covers omit technical deployment labels such as "local-first"; where data runs is a product setting, not part of the brand. They focus strictly on `Personal Agent OS` and `Memory · Judgement · Action`.)*
-- **Brand Persona**: Quiet steward × personal co-pilot. Calm, clear, dependable, poised—never cutesy, never theatrical, never generic AI sparkles.
+- **Product direction**. Silan names both the operating environment and the agent who works with you. The proposed signature is **Silan / Agentic OS / Memory · Judgement · Action**. Existing public assets retain `Personal Agent OS` until a separate brand decision. Deployment choices and engineering details stay out of the signature.
+- **Voice and persona**. 有理解力、有主见、有分寸。She can give the writer quiet space, challenge an assumption or speak up when a deadline changes. Leave room for the person to shape how she addresses them. A calm visual presence can support all three behaviors.
 - **Visual Anchor (一句话视觉锚点)**: **右下角的一枚四分之一液态玻璃勿忘我** — *A quarter forget-me-not crafted in Liquid Glass, resting quietly in the bottom-right corner.*
   - **Forget-Me-Not (勿忘我)**: Memory—remembering what deserves to continue.
   - **Quarter-Crop in the Bottom-Right Corner**: While you work, Silan stays at the edge, never hijacking the center. Cropping to a quarter avoids the decorative clutter of a full 5-petal flower and creates architectural calm.
