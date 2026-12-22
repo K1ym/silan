@@ -1,82 +1,69 @@
-# Silan Product Capability Map
+# 在 Silan 里能做什么
 
-> **Audience**: Product owner (Lev), design/prototype threads, and control threads evaluating whether engineering work actually delivers user value.
-> **Rule**: Plain factual language only—zero marketing hype, zero internal architecture jargon on user-facing surfaces. Product terminology and voice align strictly with [`../brand/BRAND_GUIDELINES.md`](../brand/BRAND_GUIDELINES.md) §5 (*Dynamic Note*, *Needs Confirmation*, *Memory Citation*, *Privacy & Access*, *Agents*, *Playbook*, *Forget*, *Margin Note*, *Model Routing*).
+[产品方向](../PRODUCT_DIRECTION.md) · [路线图](ROADMAP.md#direction-review) · [本轮执行页](../plans/agentic-os.md) · [功能地图](FEATURE_MAP.md)
 
----
+Silan 是智能体操作系统（Agentic OS），原生智能体也叫 Silan。人可以直接使用空间里的资料和工具，也可以让她代办。系统记录谁对哪份成果做了什么，原生智能体理解原因、给出判断，在授权范围内协调工作。
 
-## 1. Product Identity
+这页按人的任务描述产品。**已有依据**只覆盖写明的入口和条件。**待验证**是还要让人亲自走通的部分。逐项状态以功能地图为准，开发次序看路线图。
 
-The [product direction](../PRODUCT_DIRECTION.md) pairs an **Agentic OS** with a native agent, both named Silan. People can work directly on the same material they entrust to the agent. The system keeps the authoritative record of work, access and effects. The agent brings judgement, remembers reasons and coordinates action within that access. The [next three demonstrations](../plans/agentic-os.md) test this division of responsibility.
+## 一件事怎样从我手里交给她，再交回我手里
 
-- **Understanding** keeps choices, reasons and later corrections connected to their sources.
-- **Continuity** makes the current result, remaining work and open decisions available within the user's current permissions.
-- **Action** uses authorized resources to produce something the person can inspect, correct and, where possible, undo.
-- **Experience** gives the person's work room and brings changes to their attention when a decision matters.
+编辑在准备冬季刊。她希望 Silan 帮忙核对两篇稿件，自己保留最终决定。用下面四步检查她们是否在做同一件事。
 
-Local-first operation gives people a choice of where to run Silan. Remote compute, cloud models and collaboration are optional. The pillars below include goals and work in progress. See the [feature map](./FEATURE_MAP.md) for delivery status.
+| 编辑要做什么 | 已有依据 | 待验证 |
+| --- | --- | --- |
+| 直接打开核对说明，改一处日期 | [动态笔记](../../apps/web/src/components/workbench/DocumentSurface.tsx#L153)有编辑入口。挂载文件在这个工作区走[只读预览](../../apps/web/src/components/workbench/FilePreviewStage.tsx#L28) | 从工作结果回到原笔记，手改后保存、重开，仍能找到这份说明 |
+| 让 Silan 继续检查 | [笔记共写](../../tests/v03-notes.test.ts#L192)允许她追加建议，保护人写的段落。[双文件测试](../../tests/authorization-journey.test.ts)验证批改、撤回和冲突保护 | 她读到手改后的日期，继续核对并指出还缺什么。核对失败时仍能看见已发生的改动 |
+| 第二天换个对话继续 | [接续测试](../../tests/decision-continuity.test.ts)中，脚本指定检索历史后能找到选纸依据、本期例外和未发草稿的说法 | 不提示检索方法也能找回依据，分清惯例和例外。邮件状态要查实际记录，记录不足时说明未知 |
+| 下期自己再算一次报价 | [存储测试](../../tests/quote-tool-journey.test.ts)能重开同一工具的数据并重新计算，能拒绝覆盖人工修改 | 从空间再次打开工具，断开模型仍可使用。按新规则算第二份报价，原报价和用户改价都保留 |
 
----
+每一步都要能回答三个问题。现在用的是哪一份？哪些事情确实发生了？接下来谁能继续？暂时拿不到答案时，界面应明确标出缺口。
 
-## 2. Eight Core Product Pillars
+## 八类日常任务
 
-### Pillar 1 — Unified Calm Workspace, `Today` & Dynamic Notes (New OS Interaction Paradigm)
-- **Not a chat-window clone**: Built on the Track A-0 paradigm so five first-class realities coexist cleanly: calm **`Today`** daily rhythm & calendar, *dynamic notes & workspace artifacts* (with multi-space zero-copy mounts), *concurrent running agents*, *commitments & items needing confirmation*, and *fluid dialogue* (expanding in `v0.5.5` with pure `@silan/ui` + living Design & UX Studio, governed OSS Infinite Canvas, and declarative `SurfaceSpec` cards).
-- **Co-editable dynamic notes + plain local folders**: Work directly inside existing user folders (PDFs, spreadsheets, docs, images, code) and co-edit dynamic notes without overwriting human edits (`base_revision` locking).
-- **File edits and confirmation**. Silan can undo a batch and preserve later manual edits. A new personal space still asks repeatedly for multi-file edits. The [F-01.07 target](../plans/authorization-journey.md) is to edit within an explicitly granted scope without repeat prompts. Keep a separate decision for sending, payment or irreversible actions.
-- **Preference Calibration Samples** (optional preference feature): When intent is hard to verbalize ("feels off"), present 2–3 single-dimension contrast samples to choose from and persist the revealed tacit preference inside that specific space.
+### 1. 打开空间，找到手上的事
 
-### Pillar 2 — Compounding Cross-Context Brain
-- **Continuity goal**. Keep progress, file edits, open questions and preferences available across conversations. [Disconnecting a live turn](../../apps/daemon/src/routes/runtime.ts#L450) can currently interrupt it before the conversation is saved.
-- **Judgment lineage & flip alerts**: Records rejected alternatives, supporting evidence, and explicit flip conditions; when new facts break an earlier assumption, alerts you and auto-revokes stale undispatched approvals.
-- **Zero-keyword cross-domain recall**: Recognizes structural analogies across unrelated spaces without shared keywords; stays silent when no genuine match exists.
-- **Margin Notes**: Event-driven quiet edge annotations triggered on draft close, new folder material, or review date—never edits main drafts, never pops up, auto-archives after 2 ignores.
-- **White-box, governable, archive-and-wake memory & Living Personal Wiki (`v0.5.5`)**: Three-layer memory hierarchy combining **conversation history and encrypted S2 tool traces** (scoped read-only search can recover exact quotes. [A fresh conversation](../../tests/decision-continuity.test.ts) may need an explicit history lookup to find an exception), **`512d Int8` hybrid semantic+FTS5 `MemCell` hot cache** (low-latency L0/L1 context + single-head `is_head` proactive-interference eviction + 0-byte `Vec2Text` physical Forget), and **auto-compiled, human-coeditable Personal Wiki** (zero touch to human blocks, 1-click batch undo, builtin 35-model catalog with automatic gateway Embedding detection).
-- **Minimal Output & Bounded Absence Triggers**: Guided by the rule that *AI may consume more attention only when it leaves the human spending less*—bounded absence alerts apply strictly to user-confirmed `My Follow-ups / Awaiting Others` commitments and key projects, weak-signal margin notes require `>= 2` verbatim `evidenceQuote`s, and 2 ignores auto-archive silently.
+从「今天」看有变化的事项和日程，回到空间里的动态笔记、文件和进行中的工作。第一次打开文件夹时，帮助用户认识内容和可做的事。用户说不清偏好时可以比较几份只改变一个因素的样例。画布、多空间挂载和交互工具要分别验证人能否打开、修改和再次使用。
 
-### Pillar 3 — Omni-Entry Capture & Multi-Device Continuity
-- **60-second onboarding**: Auto-detect available models/keys; drop a messy folder in Minute 1 to get a usable living plan immediately.
-- **Silan IME (`K1ym/silan-ime` M5)**: Standalone offline Rime + on-device streaming voice keyboard that comes alive when paired via narrow-scope hardware-bound QR pairing—app-aware voice polish, context-aware completion, select-to-rewrite, in-box "Ask Silan" with memory citations, and automatic capture of verbal/chat commitments (excluding password/banking fields; sync opt-in; instant revoke).
-- **Desktop global summon & web clipper**: Call Silan from any desktop app (quick ask, rewrite selection, global voice-to-text, clip webpage/text directly into a space).
-- **Mobile & sleep continuity**: Responsive mobile web connects to the same host; optional lightweight encrypted standby relay holds notifications/captures when the main desktop sleeps.
+### 2. 记住为什么，也听得进更正
 
-### Pillar 4 — Multimodal Understanding, Search & Cost Sovereignty
-- **Native multimodal intake**: Screenshots/images, long PDFs, spreadsheets/CSVs, voice memos/meeting transcripts.
-- **Global instant search (`Cmd+K`)** across conversations, living notes, local file summaries, memories, commitments, and past deliberations.
-- **Periodic reflection review**: Weekly/project digest of key judgments, assumptions validated or overturned, and open commitments—turning daily work into human cognitive growth.
-- **Transparent routing & spend guardrails**: Automatic light/heavy model routing, clear token/cost ledger per space/task, daily spend caps, and graceful offline/rate-limit degradation.
+用户能查看记忆引用、归档、唤醒和纠正。她能解释选择、被否决的方案和成立条件。条件改变时指出影响，无关的旧事留在原处。边注、个人 Wiki 和跨领域联想要说明来源，也要尊重共享空间与私人记忆的边界。单次例外不应变成长期偏好。
 
-### Pillar 5 — Neutral Model Routing, First-Class Agents & Kernel-Backed Clean-Room Isolation
-- **Zero vendor lock-in**: Mix API keys and pluggable agent harnesses (e.g., `Codex`, `Claude Code`, `Pi`, `Antigravity`, or custom harness slugs); switch providers mid-task without losing memory, judgment history, or file progress.
-- **First-Class Agents (Bots) under one All-Knowing Silan Brain**: Agents stand alongside Spaces as first-class citizens with dedicated Ring-0 compartments, distinct personas, preferred models/harnesses, private long-term memory, and a calm **Agent Home** (neither a cluttered console nor a cramped config sheet). Start every Space zero-friction with Silan Brain alone, summon any Agent via `@` on demand, and let the All-Knowing Brain govern cross-boundary disclosure and attenuated permissions downward.
-- **External-grounded heterogeneous multi-agent collaboration & Kernel-Backed Clean-Room Isolated Runs**: Multi-agent tasks stay grounded via real external evidence (files, browser captures, script/test runs, plus domain-agnostic advisory `verifyHint` drift alerts), heterogeneous models/harnesses, and Ring-0 turn/budget ceilings—never ungrounded circular dialogue. The timeless OS primitive **Kernel-Backed Clean-Room Isolated Run (`sealed_runs` / `cmp_isolated_*`)** provides ephemeral Ring-0 compartments (`sensitive: true, indexInFts: false`), fresh `attenuateCap` read-only closures, configurable identity/path masking, optional seal-before-reveal (default auto-shred of raw input & mapping upon reveal), non-broadcasting spend accounting, recoverable parent-child cascade shred, and byte-identical non-interference. **Blind review, anonymous resume screening, devil's advocate, and fresh-eyes reader** sit cleanly as user-customizable Space recipes / guided templates on top of this general primitive—never a hardcoded engineering-only feature—with trust amortization over time.
+### 3. 换个入口，仍能回到原来的工作
 
-### Pillar 6 — Real-World Execution, On-Demand Code Support & Team Repeatable Playbooks
-- **Built-in execution**. Silan supports search, sandboxed calculation, batch edits with undo, steering and live policy reloads. The backend can [continue a suspended task on request](../../apps/daemon/src/s2/resume-runner.ts#L210). The Web batch card defaults to applying the edit only. [Showing the actual outcome of the remaining work](../plans/authorization-journey.md) is still pending.
-- **Real-world connectors & On-Demand Skydive-class desktop collaboration**: Email, Calendar, mainstream MCP tools, and conversational triggers / portable `.md` Space recipes (`v0.6`). Legacy Playwright browser delegation (`v0.4`) evolves in `v0.6` into strictly **on-demand** embedded Electron `WebContentsView` CDP + cross-OS native desktop control (`DesktopUsePort`: OS Accessibility Tree + Visual Grounding) + model-neutral real-time video/audio `LiveScreenPort` with default read-only Cobalt `Guide` overlays, instant physical human takeover, anti-spoof Ring-0 confirmation, and a flagship **automated frontend/desktop visual & interactive QA testing** mode (never 24/7 ambient recording).
-- **On-demand Code & Pluggable Remote Compute Support**: Appears **only** inside spaces with code/compute capabilities enabled (`isCodeSpace` preserved as a backward-compatible field while moving toward composable Space capabilities): syntax-highlighted Diff, Space-configurable verification & clean-room review recipes, pluggable remote compute gates, and leak-checked fast-forward merge—subservient to personal Agent OS calm, never turning Silan into a heavy multi-agent IDE console.
-- **Multi-machine nodes (partial)**. Pairing and dispatch are available. The default CLI worker returns an input digest. Running actual workloads on another machine remains open under [F-06.06](./FEATURE_MAP.md).
-- **High-difficulty repeatable Playbooks & Small-Team Shared Spaces**: Turn recurring complex workflows into adaptive reusable Playbooks; 3–5 person teams share a Space, Playbooks, and acceptance standards while every member's private memory stays strictly personal.
+用户可以从手机、输入法、网页摘录或桌面呼出进入同一件事。分别验证设备配对、捕获、回到成果、主机休眠时的行为和撤销访问。移动网页可用、服务端能配对、Android 真机能接续和桌面全局呼出各有自己的验收范围。桌面打包与真机补验见路线图。
 
-### Pillar 7 — Commitments, Privacy & Access & Credential Vault
-- **Bidirectional Commitment Ledger (My Follow-ups / Awaiting Others · 我来跟进 / 对方跟进)**: Unified neutral tracking of outgoing and incoming follow-ups across 4 postures (*drive / watch / prep-to-last-inch / witness-only*); surfaces in `Today` only on real change or deadline.
-- **User-visible Privacy & Access**: One clear view of every connected device, IME, agent, and external tool—what memories they accessed, what files they touched, one-click revoke, and explicit irreversible **Forget**.
-- **Zero-plaintext Credential Vault**: Dedicated secure cards or external secret refs; pre-send secret interception; honest rotation warning + full local scrub if pasted by mistake; local secrets never sync off-machine.
-- **Data sovereignty**: One-click encrypted backup, lossless machine restore, and open Markdown+JSON export at any time.
+### 4. 核对资料、数字和花费
 
-### Pillar 8 — Cross-Person Agent OS Collaboration
-- Sovereign agent-to-agent coordination between independent Silan users (proposals, material handoffs, acceptance receipts, obligation tracking, dispute resolution).
-- Strict sovereignty firewall: peer messages enter as untrusted external claims (`peer_asserted`), private spaces remain invisible, and outbound sharing enforces minimum disclosure.
+从截图、PDF、表格、语音和会议记录定位原文，必要时复算。通过全局搜索、周期复盘和来源引用检查结论。语音识别需要可用的提供方。展示实际模型、已知成本、剩余预算和中断原因。预算耗尽、离线或限流时，保留已完成部分。计算报价与实际付款分别处理。
 
----
+### 5. 选择合适的协作者
 
-## 3. Product Promise ↔ Kernel Guarantee Alignment
+可以直接找 Silan，也能按需邀请其他智能体或切换模型。现有 [Space 与 Bot 契约](WORKSTREAMS_AND_MEMORY_EVOLUTION.md)规定各自能看到的记忆与可用工具。独立复核可用受限材料进行盲审。换协作者后核对原有成果、决定和权限，不能从熟悉的语气推断她获得了更多访问权。
 
-| User-Visible Product Promise | Underlying Enforced Mechanism |
-| :--- | :--- |
-| "Archived or paused context stays out of my way, yet can be woken on demand (and explicit sensitive-data destruction truly purges)" | Archive/decay active-context governance for everyday hygiene; Ring-0 compartment crypto-shredding + atomic Ring-1.5 projection purge reserved for explicit irreversible secret/NDA destruction |
-| "Undo preserves my subsequent manual edits" | Encrypted pre-image and conflict-aware restore. [Batch policy](../../packages/cognition/src/s2-coedit-saga.ts#L204) separately decides whether to ask before editing. |
-| "If I change my mind, pending actions stop immediately" | Mandate flip advances Ring-0 `authority_epoch` + `v0.1.1` lease/hash/state checks |
-| "My keyboard helps everywhere without seeing my PC files or private vault" | Narrow `ime:*` capabilities + hardware-bound ES256 DPoP + instant revocation |
-| "Heavy agents and self-hosting won't leak private docs or corrupt main" | Isolated worktrees + `bwrap` read-only referee + outbound leak firewall + RAM-only credential leases |
-| "The interface stays refined, calm, and coherent" | Track A-0 paradigm redesign + Lev prototype approval gate before React code |
+### 6. 交代工作，回来检查，留下可复用的方法
+
+现有执行器支持搜索、计算、批改和撤回。[后端可按请求续跑](../../apps/daemon/src/s2/resume-runner.ts#L210)，Web 批改卡默认只应用改动。[断开连接](../../apps/daemon/src/routes/runtime.ts#L450)可能打断当前工作。独立完成、重新接手与停止仍需验证。
+
+邮件、日历、MCP 和按需的代码工具服务于具体任务。跨设备执行还要在第二台机器上验证产物，默认 CLI 节点当前只回传输入摘要。桌面协同需由人主动开启并可立即接手。重复流程可沉淀为 Playbook，重复计算先用现有工具验证第二次使用。
+
+### 7. 管理承诺、权限和个人资料
+
+用「我来跟进」和「对方跟进」区分责任。日常工作尽量在已授范围内完成，明确区分批准一次、持续允许、撤销未来访问和撤回已做的修改。用户可以查看凭据与访问范围，选择归档、彻底遗忘、备份、恢复或导出。涉及实际付款时，展示对象、金额与周期，由本人决定。
+
+### 8. 与别人一起完成工作
+
+小团队可以围绕共享空间、流程和验收条件协作，成员的私人材料仍受各自权限约束。不同用户的独立 Silan 实例之间委托、交接材料和确认收讫属于后续版本。对方的消息可以提供线索，不能替本地用户授权。
+
+## 核对承诺时看什么
+
+| 要检验的承诺 | 必须分开的证据 | 功能地图 |
+| --- | --- | --- |
+| 我接得回来 | 原件可见、可直接编辑、保存后仍可打开、她按最新版本继续 | F-01.03、F-01.05–07 |
+| 我改主意仍有用 | 撤销权限阻止后续动作，撤回保护手改，已外发的后果单独说明 | F-01.07–08、F-02.03、F-08.04 |
+| 她记得我说过什么 | 旧记录仍在、当前允许查看、主动找到、正确应用、纠正后不沿用旧结论 | F-02.01–06、F-05.03 |
+| 我离开以后仍有进展 | 切页、断网、主动停止和重启分别核对实际产物、重复动作与费用 | F-04.05–06、F-06.01、F-08.05–06 |
+| 我能选择在哪里做 | 本地、远程机器和共享空间分别验证访问边界、结果与撤权 | F-04.02–04、F-05.07、F-06.06、F-07.03–06 |
+| 我的资料仍由我掌握 | 归档后的可见性、彻底遗忘、凭据保护和换机恢复分别验证 | F-02.06、F-08.02–04、F-08.07 |
+
+交互文案遵循[品牌规范](../brand/BRAND_GUIDELINES.md)。独立评审[视觉质量](../design/DESIGN_PRINCIPLES.md)和真实操作过程，分别保留结论。

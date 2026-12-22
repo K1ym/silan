@@ -19,12 +19,15 @@
 - **Independent Reviewer / Red-Team**: Never self-certify high-risk changes; triggered by change tier below.
 
 ## 2. Six-Step Task Loop
-1. **3-Line Brief**: Every task brief states:
-   - Single concrete goal. For product work, use the [product direction](./PRODUCT_DIRECTION.md) to identify what the person wants to accomplish and where they lose progress.
-   - Explicit Non-Goals (>= 2). State what stays under the user's control.
-   - Exact green command + real end-to-end verification path. Name the observable result that would make us change course.
 
-   Start product planning with the [current demonstrations and agent briefs](./plans/agentic-os.md). [Worked example for F-01.07](./plans/authorization-journey.md). Start with the user's task in a fresh space. Record the initial permissions, how often the user must intervene, the actual files produced and what survives undo. Report tests with pre-granted access or automated approvals separately. For a dependency trial, repeat the task after removing the candidate and check that the user can still recover the result and revoke access.
+For product changes, read the [direction](./PRODUCT_DIRECTION.md) and [user tasks](./architecture/PRODUCT_CAPABILITIES.md), then take the next brief from the [roadmap](./architecture/ROADMAP.md#direction-review). Follow the plan it links. The [feature map](./architecture/FEATURE_MAP.md) records delivery evidence. Older plans explain past decisions. Check the branch and baseline commit before dispatch so a fresh thread can see the same plan and tests.
+
+1. **3-Line Brief**: Every task brief states:
+   - Single concrete goal. For product work, name the user, the original task, the item they work on and the first point where progress breaks. Include the existing feature ID when applicable.
+   - Explicit Non-Goals (>= 2). State what stays under the user's control.
+   - Exact green command + real end-to-end verification path. Identify the starting permissions, expected result, failure case and the observation that would change the plan.
+
+   In the [handoff example](./plans/agentic-os.md#先试一次交接), the person edits the same item and hands it back. Verify its identity, version and contents before and after. Count interruptions separately from tool calls and batch suspensions. For [authorization work](./plans/authorization-journey.md), start in a fresh space and repeat with explicit access and after revocation. For a dependency trial, remove the candidate and check that the person can still recover the result and revoke access.
 2. **Pre-Task Dedicated Research & Full-Fidelity Migration Gate (Approved by Lev, 2026-12-19)**:
    - Before drafting a plan, prototype, or code for any minor version (`v0.4.1 → v0.4.2`), milestone wave, or non-trivial subsystem, dispatch a **dedicated read-only Research Subagent** (`delegate_task`, `role: "research"`, with live verification), classified cleanly into two tracks:
      - **Frontier / Cognitive & Algorithmic Capabilities** (e.g., memory evolution, assumption-tree replanning, trust amortization, clean-room eval, `S3` small decision models): survey the **most cutting-edge SOTA academic papers & empirical literature** first—grounding designs in proven mechanisms and ablations rather than guesswork.
@@ -65,7 +68,8 @@
    - **L3 (Milestone Freeze / Tag)**: Full `npm test` + 3-layer end-to-end verification + **independent Red-Team subagent `APPROVE`** + real dogfooding pass + `KERNEL_LIMITS.md` honesty audit.
 6. **Definition of Done & Hygiene**:
    - `Done = clean commit + required tier gates green + real verification pass`.
-   - Revisit the task from the brief. If the original obstacle remains, document where and why in the plan, keep the [feature status](./architecture/FEATURE_MAP.md) honest and take any proposed change of priority to the [roadmap](./architecture/ROADMAP.md#direction-review).
+   - For product work, put one reproducible record in the linked plan. Include the commit, task, default entry point, authority and budget, human interventions, resulting artifact, failure recovery, verification commands and untested scope. Separate simulated replies, direct storage calls, pre-granted access and scripted approvals from default user journeys.
+   - Revisit the brief from the user's entry point. Update the [feature status](./architecture/FEATURE_MAP.md) only for the path demonstrated. If the person still has to reconstruct the work, record the first gap and keep the full journey open. A reviewed plan or a prototype can establish readiness for its next step. Delivery requires evidence from the running product. Take changes in priority to the [roadmap](./architecture/ROADMAP.md#direction-review).
    - Immediately remove merged worktrees (`git worktree remove`) and delete merged local branches right after post-merge verification passes to prevent disk bloat and stale-branch confusion.
 
 ## 3. Merge & Release Authority (Approved by Lev, 2026-12-17)

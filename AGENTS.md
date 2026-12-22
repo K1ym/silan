@@ -1,7 +1,7 @@
 # AGENTS.md
 
-> Silan is a local-first personal Agent OS governing context and execution.
-> Optimize for real long-term human retention, never demo theater. See [product direction and trade-offs](docs/PRODUCT_DIRECTION.md).
+> Silan is an Agentic OS and the name of its native agent. People and agents share the same work. The system governs state, permissions and effects. The agent brings understanding and judgement within those limits.
+> Keep local-first operation and optimize for long-term human use. Start with [product direction](docs/PRODUCT_DIRECTION.md) and the [current priorities and plan](docs/architecture/ROADMAP.md#direction-review).
 
 ## Architecture Invariants
 - **Strict 4-ring layering**:

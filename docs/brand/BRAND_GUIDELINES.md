@@ -1,6 +1,6 @@
 # Silan Brand Identity & Visual Asset Guidelines
 
-> **Silan 暂且这么叫你** — _Silan, as I will call you for now._
+> **Silan，暂且这么叫你。** — _Silan, as I will call you for now._
 >
 > Silan 与你维持值得延续的理解、经历和事情。她的记忆承接过去，判断回应当下，行动参与未来。
 > *(Silan keeps the understanding, experiences, and work with you that are worth continuing. Her memory carries the past, her judgement answers the present, her actions take part in the future.)*
@@ -9,10 +9,11 @@
 
 ## 1. Brand Core & Visual Anchor
 
-The [product direction](../PRODUCT_DIRECTION.md) gives the persona a practical test. Can people see what Silan remembered, what changed and what she has already prepared for them? Give their writing room while they work. When they return to compare finished options, let the work and its differences take focus.
+**Silan / Agentic OS / Memory · Judgement · Action**
 
-- **Product direction**. Silan names both the operating environment and the agent who works with you. The proposed signature is **Silan / Agentic OS / Memory · Judgement · Action**. Existing public assets retain `Personal Agent OS` until a separate brand decision. Deployment choices and engineering details stay out of the signature.
-- **Voice and persona**. 有理解力、有主见、有分寸。She can give the writer quiet space, challenge an assumption or speak up when a deadline changes. Leave room for the person to shape how she addresses them. A calm visual presence can support all three behaviors.
+- **One name, two responsibilities.** In the [product direction](../PRODUCT_DIRECTION.md), Silan names the system that keeps the record of work and the native agent who works with you. The system reports what happened. She explains why it matters and suggests what to do next. Deployment choices belong in settings.
+- **Voice and persona.** “Silan，暂且这么叫你。” The initial voice uses 她 / she. Leave room for people to shape how Silan speaks with them. Aim for **有理解力、有主见、有分寸**. Give the writer space, challenge a shaky assumption and speak up when a deadline changes.
+- **Visual direction.** Evaluate composition, type, light and brand recognition independently of how easily people complete a task. Test a quiet workspace, a detailed result and a launch image against the [design principles](../design/DESIGN_PRINCIPLES.md).
 - **Visual Anchor (一句话视觉锚点)**: **右下角的一枚四分之一液态玻璃勿忘我** — *A quarter forget-me-not crafted in Liquid Glass, resting quietly in the bottom-right corner.*
   - **Forget-Me-Not (勿忘我)**: Memory—remembering what deserves to continue.
   - **Quarter-Crop in the Bottom-Right Corner**: While you work, Silan stays at the edge, never hijacking the center. Cropping to a quarter avoids the decorative clutter of a full 5-petal flower and creates architectural calm.
@@ -26,7 +27,7 @@ Mirroring Silan's software architecture, brand assets strictly separate **immuta
 
 ### Ring-0 Brand Invariants (NEVER Change)
 
-All production icons, favicons, lockups, tray marks, and animated states are generated deterministically from one canonical mathematical model (**Canon C-B: Exact Twin-Circle Cordate**) in [`generator/generate-brand-svgs.mjs`](./generator/generate-brand-svgs.mjs):
+Icons, favicons, lockups, tray marks and motion follow **Canon C-B (Exact Twin-Circle Cordate)**. The product renders the mark with [SilanLogo](../../packages/ui/src/brand/SilanLogo.tsx).
 
 | Parameter | Exact Invariant | Notes |
 | --- | --- | --- |
@@ -59,7 +60,7 @@ As long as the Ring-0 C-B structure does not deform, the following surface attri
 
 ## 3. Color System
 
-Defined in [`tokens/tokens.css`](./tokens/tokens.css) and [`tokens/palette.json`](./tokens/palette.json).
+The product color tokens live in [tokens.css](../../packages/ui/src/styles/tokens.css).
 The product UI stays **95% pure achromatic neutral** (zero warm/cool tint); **Forget-Me-Not Cobalt (`#2F5FA8`)** is the single signature brand color.
 
 | Role | Name | Hex | Usage |
@@ -77,9 +78,9 @@ The product UI stays **95% pure achromatic neutral** (zero warm/cool tint); **Fo
 
 ## 4. Typography & Wordmark
 
-Self-hosted SIL OFL 1.1 subsets live in [`fonts/`](./fonts/) (`~46 KB` total, loaded via [`fonts/silan-fonts.css`](./fonts/silan-fonts.css)).
+The Web client serves [Outfit and IBM Plex Mono](../../apps/web/public/fonts/) locally. [Font declarations](../../packages/ui/src/styles/tokens.css#L2) specify the file names and fallback behavior.
 
-- **Wordmark (`Silan` / `SILAN`)**: Set in **Outfit** (outlined vector SVGs in [`svg/wordmark/`](./svg/wordmark/) require no installed fonts).
+- **Wordmark (`Silan` / `SILAN`)**. Set in **Outfit**. Outline the lettering in standalone vector exports.
   - Title case `Silan`: weight `400`, tracking `0`.
   - All caps `SILAN`: weight `500`, tracking `+0.12em`.
   - Never use lowercase `silan`; never italicize; never embed a full 5-petal flower inside the `i`.
@@ -87,7 +88,7 @@ Self-hosted SIL OFL 1.1 subsets live in [`fonts/`](./fonts/) (`~46 KB` total, lo
   - **Display headings, counts, dates**: `--font-silan-display` (`Outfit` 400–500, falling back to host sans).
   - **Metadata tags, timestamps, short codes (`12px`)**: `--font-silan-mono` (`IBM Plex Mono` 400 only; never bolded to 500/600).
   - **Body copy, CJK text, chat streams, notes, code**: Host system font stack (`--font-sans`, `--font-mono`); no bundled CJK webfonts. Use `tabular-nums` for aligned numbers.
-- **Lockup Geometry** ([`svg/lockup/`](./svg/lockup/)):
+- **Lockup Geometry**
   - Horizontal lockup pairs the C-B squircle icon (`1.35×` cap height for `Silan`, `1.46×` for `SILAN`) on the left with a gap of `0.34×` icon width.
   - Clear space: `0.25×` icon width around standalone icons; `1×` cap height around wordmarks and lockups.
 
@@ -95,8 +96,10 @@ Self-hosted SIL OFL 1.1 subsets live in [`fonts/`](./fonts/) (`~46 KB` total, lo
 
 ## 5. Product Terminology, Voice & Copy Discipline
 
-- **Tone**: Calm, adult, factual, and dependable—matching modern macOS / Notion / Linear restraint. Zero translation-ese ("活笔记"), zero theatrical jargon ("剧本"), zero workplace slang ("拍板"), zero overly colloquial filler ("做完了 / 没做成"), and zero fake urgency or gamified praise.
-- **Silan's voice**: Says 我 / 你 (`I` / `you`). States facts plainly. Never invents shared history, unperformed actions, or physical feelings. When sincerely asked, never denies being an AI.
+- **System UI copy**. Interface chrome, labels, receipts, permissions, and status copy stay calm, adult, factual, and dependable, matching modern macOS / Notion / Linear restraint. Avoid translation-ese ("活笔记"), theatrical jargon ("剧本"), workplace slang ("拍板"), overly colloquial filler ("做完了 / 没做成"), fake urgency, and gamified praise. Keep recorded system facts distinct from agent suggestions and unshipped capabilities.
+- **Silan's voice.** Use 我 / 你 (`I` / `you`). Cite sources, acknowledge corrections and distinguish a suggestion from an action. Never invent a shared history, a completed action or a physical sensation. Be honest about being an AI. A change of persona confers no additional permissions.
+
+For a partially completed task, a system receipt might read “两篇稿件已更新，核对说明尚未完成。” Silan may add “我看到了你改的打样日期，核对时会用周一。” Use the second sentence only after she has read the saved change.
 
 ### Canonical Product Terminology
 
@@ -127,7 +130,7 @@ Self-hosted SIL OFL 1.1 subsets live in [`fonts/`](./fonts/) (`~46 KB` total, lo
 
 ## 6. Motion & Natural Flower Behavior System
 
-Implemented in [`svg/motion/silan-mark.svg`](./svg/motion/silan-mark.svg) (boxed Cobalt Liquid Glass), [`svg/motion/silan-mark-frameless.svg`](./svg/motion/silan-mark-frameless.svg) (frameless naked petals for `#FFFFFF` / `#0E0E0F` inline chat & hero surfaces), and [`svg/motion/silan-motion.css`](./svg/motion/silan-motion.css) via `data-silan-state="..."` (pure GPU transforms & opacity only).
+[SilanLogo](../../packages/ui/src/brand/SilanLogo.tsx#L62) binds `data-silan-state` to the shared [motion styles](../../packages/ui/src/styles/silan-motion.css).
 
 - **Design Principle**: All legacy 2D print-misregistration plates (Ochre/Brick offset layers) are permanently retired. Motion observes **real natural behaviors of a Forget-Me-Not** in Liquid Glass, preserving Ring-0 C-B geometry without ever collapsing into a lone isolated petal or exposing the full 5-petal flower.
 - **`idle`**: Quiet stillness in exact Canon C-B (`0` running animations).
@@ -143,10 +146,10 @@ Implemented in [`svg/motion/silan-mark.svg`](./svg/motion/silan-mark.svg) (boxed
 
 ## 7. Multi-Agent / Persona Visual System (Composable Porcelain Totems)
 
-Implemented deterministically in [`generator/agent-totem-kit.mjs`](./generator/agent-totem-kit.mjs) (zero-dependency pure ESM, ready for direct import into `apps/web`), with 8 static presets exported under [`svg/agents/`](./svg/agents/) and optional live micro-motion in [`svg/agents/silan-agent-motion.css`](./svg/agents/silan-agent-motion.css).
+Use [AgentTotem](../../packages/ui/src/brand/AgentTotem.tsx) and the shared [agent motion styles](../../packages/ui/src/styles/silan-agent-motion.css).
 
 - **Design Discipline (Grok Bot × Meta Muse × Silan)**:
-  - **Master Mark Separation**: Pure **Forget-Me-Not Cobalt (`#2F5FA8`) Liquid Glass Canon C-B** belongs **exclusively** to Silan (`主记忆 / 总管`). Sub-agents and lightweight persona templates (`F-05.04`) never clone the cobalt flower tile.
+  - **Master Mark Separation**. Pure **Forget-Me-Not Cobalt (`#2F5FA8`) Liquid Glass Canon C-B** belongs **exclusively** to Silan (the Agentic OS and its native agent). Sub-agents and lightweight persona templates (`F-05.04`) never clone the cobalt flower tile.
   - **"Faces, Not Roles"**: Each agent identity is assembled from tactile **matte Japanese porcelain / stone silhouettes** + minimalist mouthless eyes with a micro catchlight dot—warm and recognizable at `20px` in sidebars without cartoonish mouths or sharp polygon clutter (**no triangles, no hexagons, no stars**).
 - **Composable / Random Assembly Matrix (`8 × 8 × 6 × 3 = 1,152` curated safe combinations)**:
   - **8 Organic Shapes** (`TOTEM_SHAPES`): `pebble` (卵石), `pillow` (方枕), `arch` (拱门), `capsule` (横囊), `bell` (瓷铃), `cloud` (云瓣), `drop` (露石), `crest` (柔盾).
@@ -176,7 +179,7 @@ Never hand-redraw 500 generic utility icons, and never ship raw generic AI clich
   - **Default / Inactive State**: `weight="regular"` (`1.5px` optical stroke, rounded geometry harmonizing with `Outfit` & Canon C-B petals, monochrome neutral `currentColor`).
   - **Active / Selected State**: `weight="duotone"` in Forget-Me-Not Cobalt (`#2F5FA8` light / `#76B4FA` dark), activating a `16–18%` translucent optical wash that echoes Silan's Liquid Glass petals throughout the UI.
 - **10% Bespoke Silan Core Domain Icons (18 icons)**:
-  - Implemented deterministically in [`generator/ui-icon-kit.mjs`](./generator/ui-icon-kit.mjs), exported as static SVGs in [`svg/ui/silan-ui-*.svg`](./svg/ui/), and styled via [`svg/ui/silan-ui-icons.css`](./svg/ui/silan-ui-icons.css).
+  - Use [SilanUiIcon](../../packages/ui/src/brand/SilanUiIcon.tsx) and the shared [icon styles](../../packages/ui/src/styles/silan-ui-icons.css).
   - **Optical Grid Spec**: `24×24` viewBox, `20×20` live optical area (`2px` padding), `stroke-width="1.5"`, `stroke-linecap="round"`, `stroke-linejoin="round"`, standalone-safe `opacity="0"` on `.silan-ui-duotone`.
   - **Complete 18-Icon Roster**: `memory` (记忆), `dynamic-note` (动态笔记), `canvas` (无边画布), `approval` (待确认), `commitment` (承诺), `agent` (协作者), `space` (空间), `privacy` (隐私与权限), `forget` (彻底遗忘), `citation` (记忆引用), `deliberate` (深度思考 · 双焦透镜), `playbook` (流程), `margin-note` (边注), `devices` (多端设备), `quick-summon` (随处呼出), `model-routing` (模型路由), `secret-vault` (密钥库), `federation` (联邦协作).
 
@@ -191,7 +194,7 @@ const active  = renderSilanUiIconSvg("deliberate", { size: 18, variant: "duotone
 
 ## 9. Empty States & Trust-Boundary Micro-Illustrations
 
-Implemented deterministically in [`generator/empty-state-kit.mjs`](./generator/empty-state-kit.mjs) and exported as 5 standalone adaptive SVGs (`160×112` viewBox) under [`svg/empty/`](./svg/empty/). All 5 use `currentColor` + `--silan-cobalt` so they adapt seamlessly to Pure White (`#FFFFFF`) and Pure Obsidian (`#0E0E0F`) without emoji or cartoon clipart:
+The five illustrations are available through [EmptyStateIllustration](../../packages/ui/src/brand/EmptyStateIllustration.tsx).
 
 | File | Scenario | Visual Metaphor |
 | --- | --- | --- |
@@ -205,7 +208,7 @@ Implemented deterministically in [`generator/empty-state-kit.mjs`](./generator/e
 
 ## 10. "Water & Porcelain" Micro-Sound Palette (Optional Desktop / Web Cues)
 
-Implemented as a zero-asset pure Web Audio API synthesizer in [`generator/sound-kit.mjs`](./generator/sound-kit.mjs) (default opt-in / mute-aware, strict peak amplitude `≤ 0.14`):
+The following table is a design reference for optional sounds. The [Web client](../../apps/web/src/lib/soundCues.ts) currently supports `confirm`, `attention` and `done`. It requires opt-in and uses its own profiles.
 
 | Cue ID | 中文名 | Trigger | Acoustic Character |
 | --- | --- | --- | --- |
@@ -216,20 +219,15 @@ Implemented as a zero-asset pure Web Audio API synthesizer in [`generator/sound-
 
 ---
 
-## 11. Living Specimen Book, Asset Inventory & Regeneration
+## 11. Brand assets and reference inventory
 
-Open [`SPECIMEN.html`](./SPECIMEN.html) directly in any browser (zero CDN, self-contained) to inspect every mark, live natural motion state, composable porcelain totem, UI icon, empty-state UI prototype, and synthesized sound cue interactively.
+The active [light](./readme-banner-light.svg) and [dark](./readme-banner-dark.svg) README banners live here. Use the [UI Studio](../../apps/ui-docs/src/stories/aiA2uiBrandStories.tsx) to inspect the shared components.
 
-All **63 canonical SVGs** under [`svg/`](./svg/), all **34 lossless raster packages** under [`export/`](./export/), and [`SPECIMEN.html`](./SPECIMEN.html) are generated deterministically from code (zero hand-edited drift):
-
-```bash
-node docs/brand/generator/generate-brand-svgs.mjs
-node docs/brand/generator/build-raster-assets.mjs
-node docs/brand/generator/build-specimen.mjs
-```
+The inventory below preserves the intended design package. Only the README banners are checked into this directory alongside this guide. The specimen, generators and export directories are references for asset production. For application work use the sources in §12.
 
 | Directory | Contents |
 | --- | --- |
+| `readme-banner-{light,dark}.svg` | Active repository README banners (`1280×320`, `Silan / Agentic OS / Memory · Judgement · Action`) |
 | `SPECIMEN.html` | Self-contained interactive living brand manual & `Track A-0` component rhythm specimen |
 | `generator/` | `generate-brand-svgs.mjs`, `agent-totem-kit.mjs`, `ui-icon-kit.mjs`, `empty-state-kit.mjs`, `sound-kit.mjs`, `build-raster-assets.mjs`, `build-specimen.mjs` |
 | `svg/icon/` | `silan-icon.svg` (Cobalt master), `-dark.svg` (Obsidian), `-light.svg` (Porcelain), `-mono.svg`, `-32.svg` (UI LOD), `silan-favicon.svg` (16px) |
@@ -251,12 +249,9 @@ node docs/brand/generator/build-specimen.mjs
 
 ---
 
-## 12. Integration Guide for `@silan/ui` & `apps/web`
+## 12. Integration Guide for `@silan/ui` and `apps/web`
 
-1. Maintain the single visual CSS source of truth under `packages/ui/src/styles/` (`tokens.css`, `materials.css`, `silan-motion.css`, `silan-agent-motion.css`, `silan-ui-icons.css`, mirroring `docs/brand/` tokens & fonts) and consume `@silan/ui` across both `apps/web` and `apps/ui-docs`. All adopted headless open-source UI primitives (`@base-ui/react`, `streamdown`, `motion`, `react-resizable-panels`, `@daypicker/react`, `cmdk`, `sonner`) must skin exclusively through these Silan CSS tokens.
-2. Wire `docs/brand/svg/icon/silan-favicon.svg`, `export/web/favicon.ico`, and `export/web/apple-touch-icon.png` into HTML head metadata.
-3. Use `silan-icon-32.svg` (`20px`) + `silan-wordmark.svg` in the sidebar header, and `silan-quarter-glass.svg` / `silan-quarter-glass-dark.svg` (`40px`) for centered Home hero.
-4. For live Silan states, inline `svg/motion/silan-mark-frameless.svg` (or `silan-mark.svg`) and bind `data-silan-state="idle | wind | dew | bloom | water | thinking | working | done"`.
-5. For multi-agent / persona badges (`F-05.04`), import `docs/brand/generator/agent-totem-kit.mjs` directly to deterministically hash or let users freely assemble/shuffle `shape × glaze × eyes × gaze` porcelain totems.
-6. For in-app UI icons, adopt `@phosphor-icons/react` (`weight="regular"` inactive, `weight="duotone"` Cobalt active) for general utility actions and import `docs/brand/generator/ui-icon-kit.mjs` (or `svg/ui/silan-ui-*.svg`) for the 18 Silan core domain concepts.
-7. For empty states, irreversible confirmation boundaries, and optional acoustic cues, import `docs/brand/generator/empty-state-kit.mjs` and `docs/brand/generator/sound-kit.mjs`.
+1. Use the [shared styles](../../packages/ui/src/styles/) for tokens, materials and motion. Keep the [font files](../../apps/web/public/fonts/) local.
+2. [Web metadata](../../apps/web/index.html#L9) links to the [SVG favicon](../../apps/web/public/favicon.svg), [ICO favicon](../../apps/web/public/favicon.ico) and [Apple touch icon](../../apps/web/public/apple-touch-icon.png).
+3. Use the [`@silan/ui/brand` exports](../../packages/ui/src/brand.ts) for SilanLogo, AgentTotem, SilanUiIcon and EmptyStateIllustration. Keep the application state in the caller. Use [general utility icons](../../packages/ui/src/icons.ts) for common actions.
+4. Use the [Web sound preferences and cues](../../apps/web/src/lib/soundCues.ts) for optional feedback. Every decision and outcome must remain legible with sound off.

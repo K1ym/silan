@@ -58,7 +58,7 @@ To prevent Ring-0 cryptographic erasure from conflicting with fast Ring-1.5 rela
 | :--- | :--- | :--- | :--- |
 | Schema & Validation | `zod` (v4, MIT) | Unified runtime validation, RPC contracts, and LLM tool schemas | Zero Effect-TS framework lock-in |
 | Daemon HTTP + Realtime | `hono` + `ws` (MIT) | Thin, fast, zero-magic transport for web, mobile, IME, and Nodes | Routes stay thin adapters over `packages/*` |
-| Multi-Provider LLM (`S1/S2`) | `@earendil-works/pi-ai` (MIT) | Unified streaming, thinking effort, prompt-cache accounting, cost telemetry across providers | Wrapped in `ModelPort`; official `openai` / `@anthropic-ai/sdk` / `@google/genai` (Apache-2.0) kept as direct fallback |
+| Multi-Provider LLM (`S1/S2`) | `@earendil-works/pi-ai` (MIT) | Unified streaming, thinking effort, prompt-cache accounting, cost telemetry across providers | Wrapped in `ModelPort`. See [Pi components and S2 evaluation](#33-pi-components-and-s2-evaluation) for the dependency boundary |
 | Local Storage & Search | Node.js built-in `node:sqlite` + FTS5 (`sqlite-vec` MIT/Apache optional later) | Zero native C++ build fragility; clean WAL/VACUUM/secure_delete control | Phase 1 uses FTS5 + decay + structural predicates; reserve `memory_embeddings` table without bundling ONNX |
 | Heavy Executors, Legacy Managed Browser & MCP (`v0.4` Wave C) | `@openai/codex-sdk` (Apache-2.0), `@earendil-works/pi-coding-agent` (MIT), `@agentclientprotocol/sdk` (Apache-2.0), `@playwright/mcp` (`createConnection` + `InMemoryTransport`, Apache-2.0) + `playwright-core` (Apache-2.0), `@modelcontextprotocol/sdk` (`OAuthClientProvider`, `StreamableHTTPClientTransport`, MIT), `modelcontextprotocol/registry` `server.json` (MIT) | Official permissive SDKs behind streaming `ExecutorPort` and 1-click OAuth MCP connectors; `@anthropic-ai/claude-agent-sdk` is strictly prohibited (`BOUNDARY-2`)—bridge `claude` CLI via isolated zero-SDK subprocess flags | External CLIs are optional heavy tools beside `S2`; **`@playwright/mcp` / `playwright-core` is scheduled for demotion in `v0.6`** out of primary desktop execution into optional headless-VPS fallback & dev-only visual QA (replaced on desktop by Electron `WebContentsView` CDP + Skydive-class `DesktopUsePort`) |
 | Email, Calendar & OAuth Connectors (`v0.4` Second-Half) | `imapflow@2.12.2` (MIT) + `mailparser@3.15.4` (MIT) + `nodemailer@10.6.7` (MIT-0); `tsdav@2.5.0` (MIT) + `node-ical@0.27.7` (Apache-2.0) + `rrule@2.8.1` (BSD-3-Clause) + `ical-generator@11.1.4` (MIT) + `oauth4webapi@3.8.9` (MIT, 0-dep) | Spec-complete `CONDSTORE`/`UIDVALIDITY`/`IDLE` (DNS-pinned raw TCP sockets), CalDAV `sync-token` (RFC 6578), offline `.ics` parsing + bounded recurrence rules (`<= 500`/event, no `FREQ=SECONDLY`), and zero-dep WebCrypto PKCE (`S256`) OAuth without heavy cloud SDK bloat, deprecated `arctic`, or MPL-2.0 `ical.js` | Outbound sends & calendar writes stay strictly gated behind Ring-0 2PC (`Needs Confirmation / 待确认`, `Export` cap) + Outbound Leak Firewall |
@@ -109,6 +109,29 @@ To prevent Ring-0 cryptographic erasure from conflicting with fast Ring-1.5 rela
 | **`basic-memory` / `Windmill` / `Zed` / `Restate` / `n8n` / `Dify`** | **AGPL-3.0 / GPL-3.0 / BSL-1.1 / SUL / Modified-Apache** (`v0.5` clean-room study ONLY — zero install, zero code copy) | Clean-room Silan `McpServer` (`silan://` resources), `AcpExecutorAdapter` (`fs/*` mediation), and `PlaybookDefinitionV2` over `PlanStore` |
 | **`ts-mls` / `@assistant-ui/react`** | **Evaluated & Rejected (`v0.5`)** — unaudited MLS overkill for 3–5 users; duplicates faster `useStreamStore` pipeline | Host-mediated pairwise `E2eeEnvelopeV1` re-keying and existing `useStreamStore` + `streamdown` |
 | **`tldraw` / `BlockSuite` / `elkjs` / `Yjs` / `expr-eval` / `filtrex` / `mathjs` / `react-grid-layout`** | **Evaluated & Excluded (`v0.5.5` Research)** — `tldraw` non-OSI commercial watermark; `BlockSuite` `MPL-2.0`; `elkjs` `EPL-2.0/GPL-3.0` + `2MB+`; `Yjs` tombstone resurrection conflicts with 0-byte Forget; `expr-eval` CVE-2025-12735/13204 RCE; `filtrex` `new Function()` CSP break; `mathjs` bloat + CVE-2026-41139; `react-grid-layout` 2D dashboard bloat | Governed lazy `@xyflow/react` v13 (MIT) + `@dagrejs/dagre` (MIT), Obsidian JSON Canvas 1.0 + SQLite node rebasing + `zundo` (MIT), `jsep@1.6.0` (MIT, `MemberExpression` banned), and `motion` `Reorder` / `@atlaskit/pragmatic-drag-and-drop` (Apache-2.0) |
+
+### 3.3 Pi components and S2 evaluation
+
+**2026-12-22** · Use the [handoff task](../plans/agentic-os.md#先试一次交接) to identify a specific execution problem. Compare a single replaceable component with the current S2 path. The [earlier T3 fork](../plans/authorization-journey.md#如何避免再次继承整套产品假设) illustrates the cost of maintaining a product fork.
+
+| Component | Status from [manifest](../../package.json), [lockfile](../../package-lock.json) and source | Responsibility |
+| --- | --- | --- |
+| `@earendil-works/pi-ai` | Direct dependency, locked 1.10.0 (MIT) | [ModelPort](../../packages/ports/src/model/model-port.ts) uses it for model access and streaming. [S2](../../packages/ports/src/executor/s2-adapter.ts#L66) runs its own loop over this port and the frozen VM. |
+| `@earendil-works/pi-coding-agent` | Direct dependency, locked 1.10.0 (MIT) | The optional [Pi executor](../../packages/ports/src/executor/pi-adapter.ts#L116) runs its own [worker](../../packages/ports/src/executor/pi-worker-entry.ts#L16). |
+| `pi-agent-core`, `pi-tui`, `pi-mcp`, `pi-codemode`, `pi-schema`, `pi-telemetry` | Transitive dependencies | Direct integration needs a separate evaluation. |
+| `@earendil-works/pi-durable` | [Research only](../plans/authorization-journey.md#如何避免再次继承整套产品假设), experimental 1.11.0 (MIT). No installation or trial in this baseline. | Candidate for suspension, wake-up and recovery. Silan checks identity, current access, budget and committed effects on every resume. |
+
+Silan owns user data, task state, permission decisions, revocation, Forget and the user experience. Keep replaceable execution components behind thin ports. Compare identical inputs, model, permissions, budget and interruptions. Record whether each run produces the correct files and the final explanation after the human correction. Include an unassisted default run.
+
+| Evaluation Dimension | Required Evidence & Pass Bar |
+| --- | --- |
+| Interruptions | Count forced human pauses, re-prompts, and decision clarity on the default path. |
+| Duplicate effects | Verify replay, duplicate confirmation, and crash recovery keep committed writes, external dispatches, and spend charges idempotent and block blind retry on unknown outcomes. |
+| Human handoff and takeover | Separate applied edits from unfinished follow-up work, preserve manual edits on undo, and keep artifact inspection, explicit stop, and direct completion working. |
+| Exit and removal | Removing the candidate must keep produced artifacts readable, preserve revocation, 0-byte Forget, and undo, and allow returning to `S2` with one authorization source of truth. |
+| Long-term maintenance cost | Measure adapter surface, upstream maintenance, security and redaction upkeep, and total code and test ownership over time. |
+
+Keep the existing path if the gain is unproven or removing the component breaks these checks. Record the trade-off and rollback path in the relevant plan before dependency review. Preserve the Ring-0/1 freeze and established contracts.
 
 ---
 

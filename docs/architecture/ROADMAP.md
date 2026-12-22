@@ -1,17 +1,17 @@
 # Silan Master Roadmap (Product + Engineering Unified)
 
-> **Status**: Active Authoritative Roadmap (governed & updated with Lev, 2026-12-21; reflects `v0.5` full-stack completion, **`v0.5.1` `S2` Harness v2 full completion (`b569b03`)**, active `v0.5.5` craft/`Today`/Memory 2.0/Wiki/`@silan/ui` Studio/Canvas wave, `v0.6` desktop + Skydive-class Computer Use & distribution release, and `v1.0` cross-user federation + `S3` long-term kickoff).
-> [**Product direction**](../PRODUCT_DIRECTION.md) guides trade-offs across tracks. The [current direction review](#direction-review) lists proposals and what would change the plan.
-> **Feature Map**: [`FEATURE_MAP.md`](./FEATURE_MAP.md) (63 atomic features `F-01`–`F-09` with versions, priorities, status & anti-feature list).
-> **Product Companion**: [`PRODUCT_CAPABILITIES.md`](./PRODUCT_CAPABILITIES.md) (8 product pillars & daily journeys) · [`../brand/BRAND_GUIDELINES.md`](../brand/BRAND_GUIDELINES.md) (brand identity, visual tokens, canonical terminology & calm voice).
+> **Current work · 2026-12-22**　`v0.5.5-W3-FE` starts with one handoff prototype. Read the [order of work](#direction-review) and the [brief for the next control thread](../plans/agentic-os.md). The full W3 feature list is a backlog.
+>
+> [Product direction](../PRODUCT_DIRECTION.md) defines the long-term goal. [Product capabilities](./PRODUCT_CAPABILITIES.md) describe what people should be able to do. This roadmap sets the order. The [feature map](./FEATURE_MAP.md) records what has actually been verified.
+> [Brand and terminology](../brand/BRAND_GUIDELINES.md) and [design principles](../design/DESIGN_PRINCIPLES.md) guide prototypes.
 > **Engineering Companion**: [`TECH_STACK.md`](./TECH_STACK.md) (verified stack, package DAG, Ring-0/1.5 boundary) · [`WORKSTREAMS_AND_MEMORY_EVOLUTION.md`](./WORKSTREAMS_AND_MEMORY_EVOLUTION.md) (first-class bots, workstreams, disclosure memory & kernel-backed clean-room isolated runs).
-> **Execution Plans & Research**: [`../plans/`](../plans/) (`v0.1.1` → `v0.5` & `s2-harness-v2`) · [`../research/`](../research/) (`v0.4`, `v0.5`, `s2-harness-v2`, plus active `v0.5.5` Memory/Wiki & Craft/Canvas OSS research).
+> [Execution plans](../plans/) · [Research](../research/)
 
 ---
 
 ## 0. Non-Negotiable Ground Rules
 
-1. **Personal Agent OS First**: Silan governs **context** (dynamic notes, local folders, white-box memory, commitments, multi-device captures) and **execution** (neutral model routing, reversible local actions, irreversible last-inch confirmations, cross-person agent collaboration). Optimize for long-term human retention and cognitive growth, never demo theater.
+1. **Shared work in an Agentic OS.** People can act directly, delegate to Silan and take over the same work. The system keeps the authoritative state, permission boundaries and record of effects. The native agent uses context and judgement to advance the work. Preserve local-first operation and explicit control of consequential actions.
 2. **Frontend Prototype-First Gate (Lev Mandate, 2026-12-17)**:
    - Do **NOT** fall back to a generic "chat column + folder tree" layout.
    - Keep the restrained, clean, high-whitespace visual ethos, but redesign the **Agent OS interaction paradigm, information hierarchy, and visual craft** from first principles.
@@ -28,7 +28,7 @@
 
 ## 1. Four Parallel Evolution Tracks
 
-Instead of a single linear queue, Silan evolves across four coordinated tracks:
+These tracks group engineering work across releases. The [current order of work](#direction-review) determines dispatch. The A, B and C cards in the plan each draw on several tracks.
 
 | Track | Scope | Active Milestones |
 | :--- | :--- | :--- |
@@ -125,8 +125,10 @@ Instead of a single linear queue, Silan evolves across four coordinated tracks:
   - **W3 (`512f408`)**: Pluggable `S2Middleware`/`S2ToolRegistry` + Space external MCP unification into `S2` (2PC `mcp_effect`) + KEK-encrypted multi-turn trajectory/`ToolResultVault` persistence & post-approval True Resume.
   - **W4 (`b569b03`)**: `sandbox_compute` safe `--ro-bind` workspace mounts with Fail-Closed deep sensitive masking (`mount-mask.ts`), `files_patch_batch` local `edits`/`lineEdits` with incremental leak firewall, `doc_search` `rg --json` + semantically equivalent Node fallback, 23-case offline resilience CI gate (`23/23` PASS), and fail-closed `--live` real-LLM benchmark runner.
 
-### `v0.5.5` (In Progress — W1–W2.5 & W3-BE All Merged, `@silan/ui` Studio U1–U6 Merged `5df19aa`, Daemon Governance Merged `89eac7c`; Ready for W3 Frontend Prototype-First) — Feel-First UI Polish, Memory 2.0 × Personal Wiki & Clean-Adoption Infinite Canvas / Declarative UI
-- **Core Bet**: Before desktop packaging (`v0.6`), make Silan feel unmistakably crisp in everyday hands (**polish feel first, then enhance**), transform fragmented memory into a compounding **Personal Wiki / Living Knowledge Base**, establish a living visual UI craft workbench (`@silan/ui` + interactive showcase/Craft Lab), and unify **Conversation ↔ Dynamic Notes ↔ Infinite Canvas** via mature permissive-licensed OSS components under Silan governance.
+### `v0.5.5` (In progress) — Shared work and handoff in W3-FE
+
+W1–W2.5, W3-BE, the UI Studio (`5df19aa`) and daemon governance (`89eac7c`) are merged. The next product test is whether someone can entrust work to Silan, edit a result themselves and have Silan continue from that edit.
+
 - **Delivered / Active**:
   - **Pre-Task Research (Completed & Approved)**: [`memory-v2-personal-wiki-research.md`](../research/memory-v2-personal-wiki-research.md) and [`v055-craft-canvas-surface-oss-research.md`](../research/v055-craft-canvas-surface-oss-research.md).
   - **Stage 1 (`v0.5.5-W1`, Completed & Deployed Live `ee4643c`)**: `Today` V1 main window (`@daypicker/react` + Daily Note), Tiptap real tables / bubble menu / block menu / slash menu / paper-edge margin notes, 23/23 Base UI selects, 5 brand empty-state micro-illustrations, unified「我来跟进 / 对方跟进」copy, and `S2` live SSE/steering/policy UI (`149/149` web tests).
@@ -135,25 +137,28 @@ Instead of a single linear queue, Silan evolves across four coordinated tracks:
   - **Backend Global-Elegance Governance (Completed & Merged `89eac7c`, `9f7e942`)**: Pure structural refactor (`329/329` root tests + `149/149` web tests + `7/7` boundary gates green, zero Ring-0/1 edits) reorganizing `apps/daemon/src/` from 113 flat files into 5 root files + 7 domain subdirectories (`routes/`, `stores/`, `services/`, `s2/`, `runtime/`, `security/`, `connectors/`), zeroing all 22 route SQL calls with mechanical gate `BOUNDARY-ROUTE-NO-SQL`, eliminating `-ext`/`-v03` forced splits, and slicing `DaemonDeps` with compile-time route-safe store narrowing.
   - **Memory Lossless Backstop & Bitter Lesson Ablation (`v0.5.5-W2.5`, Completed & Merged — Red-Team R3 `APPROVE` `a1643fe`)**: Establishes the explicit **3-Layer Memory Hierarchy** (*Immutable Raw Turns & Encrypted S2 Traces = Lossless Ground Truth* + *`MemCell`/Vectors = Rebuildable Low-Latency Hot Cache & Proactive-Interference Guard* + *Personal Wiki = Human-Coeditable White-Box View*) guided by the **Deterministic Structural Edge Principle** (corroborated by Google `SpannerCG`'s ~96% deterministic compiler/syntax edges vs <4% synthesized—favor explicit `[[wikilinks]]`, `note_space_mounts`, `source_ref`, and calendar/follow-up links over noisy LLM triplet extraction): shipped Ring-0 compartment-filtered read-only `"history"` search (`doc_search` / `doc_read_window(targetKind: "history_turn")` + `turns_fts` + decrypted space-scoped S2 traces/vaults, zero-oracle post-redaction matching, compartment/bot/conversation-scoped superseded-lineage governance, 0-byte Forget across shred/delete/scrub, `340/340` root tests PASS) and offline honest Bitter Lesson 3-way ablation benchmark (`evals/v0.5.5-history-ablation/run.ts`: Mode C **100%** across Recall@5, Buried-Detail, Semantic Recall & Stale/Forgotten Safety at `6.62ms` median). *(Strictly bounded Absence Triggers queued cleanly alongside W3.)*
   - **Stage 3 Backend (`v0.5.5-W3-BE`, Completed & Merged — Red-Team R2 `APPROVE` `853f38a`)**: Shipped Obsidian JSON Canvas 1.0 (`.canvas`) storage engine in `packages/notes` (`canvases` / `canvas_nodes` / `canvas_edges` / `canvas_op_log` / `canvas_fts`, sub-item optimistic-lock auto-rebase + `409 RevisionConflict` + `403 HumanBlockProtected`, lossless `.canvas` import/export, 0-byte physical forgetting across compartment shred, single canvas delete & post-send secret scrub), complete declarative **`SurfaceSpecV1`** contracts (8 primitives + zero-`eval` recursive-descent formula AST validator/evaluator + clean GFM Markdown export & FTS5 indexing), and thin zero-SQL HTTP routes (`/api/spaces/:id/canvases/**` + `POST /api/surfaces/validate`, `347/347` root tests + `7/7` boundary gates PASS, 0 new npm deps, 0 new `DAEMON_EVENT_TYPES`).
-  - **Stage 3 Frontend (`v0.5.5-W3-FE`, Next — Prototype-First Gated)**: Memory 2.0 / Personal Wiki / Multi-Space Mount / Infinite Canvas (`@xyflow/react`) / `SurfaceSpec` (`@tanstack/react-table` + `@visx/xychart` + `jsep`) / `Today` V2 customizable widgets frontend wiring & bounded Absence Triggers.
+  - **Stage 3 Frontend (`v0.5.5-W3-FE`)** begins with the prototype below. Existing research and approvals for individual components remain in place.
 
 #### Direction review
 
-**2026-12-22 · Proposed validation order for W3-FE.** The scheduled stage above stands. Use the [Agentic OS execution plan](../plans/agentic-os.md) to select the next slice. One person should be able to work directly and delegate in the same space. Scope the first prototype around taking over a real task. Bring any change in release scope to Lev.
+**2026-12-22 · 先验证同一份工作能交出去、接回来、再交给她。** 首张卡是 [A1](../plans/agentic-os.md#今天能派什么)。从编辑核对冬季刊两篇稿件开始，审批是工作中的一次决定。用同一篇动态笔记检验双方交接，用两份挂载文件检验批改和撤回，分别记录结果。
 
-| Order | What to demonstrate | What would change the plan |
+| 顺序 | 交付判断 | 到这一步再决定什么 |
 | --- | --- | --- |
-| 1 · Delegate and take over | F-01.07 / F-06.01. Start with [two drafts and one decision](../plans/authorization-journey.md). Show what changed, whether work continued and what needs the person. Then test fewer interruptions and working away from the page. | If a successful edit can hide an unfinished task, fix that handoff first. Treat explicit scope, revocation, spend and stop as separate checks. |
-| 2 · Continue a shared decision | F-02.01–03. Reopen the winter issue in a fresh conversation. Preserve the reason, a one-time exception and the unsent draft. | Trace missing evidence through storage, retrieval and actual model input before extending memory. |
-| 3 · Use a personal tool again | W3 Canvas / SurfaceSpec. Reprice a second order without a model, then ask for a change while retaining manual edits. | Observe a second use. Keep a simpler editable artifact if it meets the need. Defer an App platform. |
+| **现在 · 共同工作现场** | A1 在当前页区分已应用的改动和后续工作。人能找到成果、亲手修正、交回同一份笔记，原型需显示前后版本和失败路径 | 先复现、制作原型、评审和试用。若要靠复制内容、寻找旧对话或覆盖手改才能继续，先解决这处中断 |
+| **接着 · 独立办事** | A2 验证重新打开后能找到有效暂停点。再验证明确授权范围内连续执行、撤销、断线、停止与费用上限 | 恢复查询、授权生命周期与后台执行分别决策。以真实任务的完成率、重复打断及重复执行为依据，保留未授权对照 |
+| **随后 · 长期理解** | B 用新对话、不同措辞和模型验证原因、例外、纠正及可核对的动作状态 | 按第一处缺失的证据选择记忆、检索或交互改动。能搜到旧对话只说明来源可查 |
+| **再验证 · 个性化工具** | C 由人再次打开报价工具，断开模型仍能计算。采用新规则后两份报价和人工改价仍在 | 可编辑成果足够时沿用。只有重复使用的真实需求才推动通用应用能力 |
 
-Executor and visual choices support these demonstrations. Compare Pi components with S2 only against a specific failure, under the same model, budget and faults. [Test removal](../plans/authorization-journey.md#如何避免再次继承整套产品假设) before adoption. Keep second-machine verification under F-06.06. Test [visual principles](../design/DESIGN_PRINCIPLES.md) in the working and result views. Public branding, authorization defaults and runtime migration remain separate decisions.
+**并行范围**　B、C 现阶段只补证据。视觉探索单独评审作品质量和品牌辨识度。工程验证使用[同条件的 S2 与 Pi 对照](../plans/authorization-journey.md#如何避免再次继承整套产品假设)，先说明遇到的执行缺口。两个方向都不自动启动全量改造。
 
-Record scheduling decisions here and evidence in the linked plans. Update the [feature map](./FEATURE_MAP.md) only for outcomes actually verified.
+**W3-FE 候选范围**　Memory 2.0、Personal Wiki、多空间挂载、Canvas、SurfaceSpec、Today V2 和缺席提醒保留在本阶段候选清单。每次只从中选择能解决上表实际阻碍的部分。[技术栈](./TECH_STACK.md)记录组件选择。原有内核、权限默认值与后续版本边界保持不变。
+
+**推进依据**　主控在[执行页](../plans/agentic-os.md)记录同一任务、产物和未测范围。实际结果写回[功能地图](./FEATURE_MAP.md)，排期变化在此记录。下文的版本目标不构成本轮派工。
 
 ### `v0.6` (Planned — Re-Prioritized Daily-Driver Release) — Desktop Thin Shell, Next-Gen Skydive-Class Computer Use, Packaging & 14-Day Daily-Driver Gate
-- **Core Bet**: Become Lev's primary daily personal Agent OS across desktop, mobile capture, and everyday local work (moved ahead of cross-user federation per Lev, 2026-12-21), upgrading Silan's execution hands beyond legacy browser-only Playwright loops into native cross-app desktop + real-time screen collaboration.
-- **Product Capabilities Delivered**:
+- **Core Bet**: Become Lev's daily Agentic OS across desktop, mobile capture, and everyday local work (moved ahead of cross-user federation per Lev, 2026-12-21), upgrading Silan's execution hands beyond legacy browser-only Playwright loops into native cross-app desktop + real-time screen collaboration.
+- **Planned capabilities**
   - `F-09.01` `apps/desktop` thin native shell (default Electron loading `apps/web` + managed local daemon + global summon/voice hotkey completing `F-03.04` + system tray).
   - **Next-Gen Computer Use (`F-06.02` Evolution — Retiring `@playwright/mcp` as Primary Desktop Hand)**:
     - **Embedded Zero-Install Browser**: Electron built-in `WebContentsView` + `webContents.debugger` (CDP) with isolated per-Space `persist:` sessions, live watch & 1-click human takeover inside Silan (eliminating the ~280MB end-user Playwright Chromium bundle; `@playwright/mcp` demoted strictly to optional headless-VPS fallback and dev-only automated visual QA);
@@ -166,9 +171,9 @@ Record scheduling decisions here and evidence in the linked plans. Update the [f
   - **Peripheral Entry Closure**: `K1ym/silan-ime` Android M5 real-device QR pairing & assist verification (`F-04.02–04.04`) + browser web clipper extension (`F-03.05`).
 - **Falsification Gate**: 14 consecutive days as primary daily driver across everyday notes, plain folders, `silan-ime`, and heavy execution without regressing to raw CLIs.
 
-### `v1.0` (Planned) — Cross-User Personal Agent OS Federation & `S3` Long-Term Kickoff
+### `v1.0` (Planned) — Cross-User Silan Federation & `S3` Long-Term Kickoff
 - **Core Bet**: Two independent humans' Silan instances reliably coordinate work without surrendering privacy or execution sovereignty, while laying the data-gated foundation for local small decision models (`S3`).
-- **Product Capabilities Delivered**:
+- **Planned capabilities**
   - **Cross-User Federation (`F-07.04`–`F-07.06`)**: Sovereign bidirectional **`Commitment` Protocol** (propose / acknowledge / accept / fulfill / release / dispute unifying outgoing commitments and incoming follow-ups), inbound airlock (`peer_asserted` untrusted input never directly triggering local actions), and outbound minimum-disclosure gate with Ring-0 privacy budget accounting.
   - **`S3` Local Small Decision Models Long-Term Kickoff (`F-09.05`, Data-Gated)**: Begins long-term preparation—opt-in local anonymized `Deliberation` & human-correction trajectory collection, frozen replay evaluation sets, and Ring-1 `ShadowTap` shadow-scoring plumbing for signal triage, tension extraction, analogy pre-filtering, and lightweight verification (**facts never enter weights**; live switchover strictly gated on beating cloud baseline on frozen replay sets).
 - **Falsification Gate**: `>= 3` real cross-user handoffs between two separate Silan installations; 100% block rate on peer privilege escalation; 0 leakage of private space context; reproducible `S3` shadow-replay data pipeline with zero privacy leakage.
