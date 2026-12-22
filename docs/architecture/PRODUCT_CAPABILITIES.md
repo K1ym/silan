@@ -7,11 +7,14 @@
 
 ## 1. Product Identity
 
-Silan is a **local-first personal Agent OS for everyone**—built for writers, learners, shop owners, marketers, designers, illustrators, parents, product managers, and developers alike—that governs your **context** and **execution**:
-- Calm, domain-neutral workspace for everyday thinking, writing, planning, and local folder work (specialized domain tools appear strictly on demand, never forced onto universal views);
-- Compounding personal brain that remembers *why* you decided something, not merely what you said;
-- Multi-AI neutral orchestrator that coordinates multiple models, devices, and specialized agents on real files;
-- Sovereign personal representative that collaborates with teammates and other people's Silan instances without leaking private context.
+Silan is a **personal Agent OS** for people who want to pick up work they care about over time. The [product direction](../PRODUCT_DIRECTION.md) describes what should carry over when a person changes conversations, devices, models or tools.
+
+- **Understanding** keeps choices, reasons and later corrections connected to their sources.
+- **Continuity** makes the current result, remaining work and open decisions available within the user's current permissions.
+- **Action** uses authorized resources to produce something the person can inspect, correct and, where possible, undo.
+- **Experience** gives the person's work room and brings changes to their attention when a decision matters.
+
+Local-first operation gives people a choice of where to run Silan. Remote compute, cloud models and collaboration are optional. The pillars below include goals and work in progress. See the [feature map](./FEATURE_MAP.md) for delivery status.
 
 ---
 

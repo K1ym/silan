@@ -132,6 +132,7 @@ npm --prefix apps/ui-docs run dev
 
 ## Documentation
 
+- [**Product direction**](./docs/PRODUCT_DIRECTION.md) (中文) — What should stay with you as your devices, models and tools change?
 - [**AGENTS.md**](./AGENTS.md) — Timeless one-page architecture invariants & Global Elegance rules.
 - [**docs/DEV_WORKFLOW.md**](./docs/DEV_WORKFLOW.md) — Deep modules, VSync `60–240Hz` discipline, and verification gates.
 - [**docs/brand/BRAND_GUIDELINES.md**](./docs/brand/BRAND_GUIDELINES.md) — Visual anchor (Canon C-B Quarter Forget-Me-Not), tokens, and calm copy discipline.

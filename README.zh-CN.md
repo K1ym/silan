@@ -132,6 +132,7 @@ npm --prefix apps/ui-docs run dev
 
 ## 核心文档导航
 
+- [**产品方向**](./docs/PRODUCT_DIRECTION.md) — 三年后，换过设备、模型和工具，你还希望 Silan 记得什么、能接着做什么？
 - [**AGENTS.md**](./AGENTS.md) — 永恒单页架构宪章、4 环闭合测试与「全局优雅」原则。
 - [**docs/DEV_WORKFLOW.md**](./docs/DEV_WORKFLOW.md) — 全局优雅标准（深模块、VSync `60–240Hz`）与分层验收门禁。
 - [**docs/brand/BRAND_GUIDELINES.md**](./docs/brand/BRAND_GUIDELINES.md) — 品牌视觉锚点（Canon C-B 四分之一液态玻璃勿忘我）、色板与标准术语表。

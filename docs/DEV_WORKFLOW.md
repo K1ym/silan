@@ -20,9 +20,9 @@
 
 ## 2. Six-Step Task Loop
 1. **3-Line Brief**: Every task brief states:
-   - Single concrete goal
-   - Explicit Non-Goals (>= 2)
-   - Exact green command + real end-to-end verification path
+   - Single concrete goal. For product work, use the [product direction](./PRODUCT_DIRECTION.md) to identify what the person wants to accomplish and where they lose progress.
+   - Explicit Non-Goals (>= 2). State what stays under the user's control.
+   - Exact green command + real end-to-end verification path. Name the observable result that would make us change course.
 
    [Worked example for F-01.07](./plans/authorization-journey.md). Start with the user's task in a fresh space. Record the initial permissions, how often the user must intervene, the actual files produced and what survives undo. Report tests with pre-granted access or automated approvals separately. For a dependency trial, repeat the task after removing the candidate and check that the user can still recover the result and revoke access.
 2. **Pre-Task Dedicated Research & Full-Fidelity Migration Gate (Approved by Lev, 2026-12-19)**:
@@ -65,6 +65,7 @@
    - **L3 (Milestone Freeze / Tag)**: Full `npm test` + 3-layer end-to-end verification + **independent Red-Team subagent `APPROVE`** + real dogfooding pass + `KERNEL_LIMITS.md` honesty audit.
 6. **Definition of Done & Hygiene**:
    - `Done = clean commit + required tier gates green + real verification pass`.
+   - Revisit the task from the brief. If the original obstacle remains, document where and why in the plan, keep the [feature status](./architecture/FEATURE_MAP.md) honest and take any proposed change of priority to the [roadmap](./architecture/ROADMAP.md#direction-review).
    - Immediately remove merged worktrees (`git worktree remove`) and delete merged local branches right after post-merge verification passes to prevent disk bloat and stale-branch confusion.
 
 ## 3. Merge & Release Authority (Approved by Lev, 2026-12-17)

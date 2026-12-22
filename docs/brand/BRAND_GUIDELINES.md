@@ -9,6 +9,8 @@
 
 ## 1. Brand Core & Visual Anchor
 
+The [product direction](../PRODUCT_DIRECTION.md) gives the persona a practical test. Can people see what Silan remembered, what changed and what she has already prepared for them? Give their writing room while they work. When they return to compare finished options, let the work and its differences take focus.
+
 - **What Silan is**: A personal Agent OS governing personal context, long-term memory, notes/canvas, and mediated execution. Built for real long-term human retention, never demo theater. *(Public-facing brand banners and social covers omit technical deployment labels such as "local-first"; where data runs is a product setting, not part of the brand. They focus strictly on `Personal Agent OS` and `Memory · Judgement · Action`.)*
 - **Brand Persona**: Quiet steward × personal co-pilot. Calm, clear, dependable, poised—never cutesy, never theatrical, never generic AI sparkles.
 - **Visual Anchor (一句话视觉锚点)**: **右下角的一枚四分之一液态玻璃勿忘我** — *A quarter forget-me-not crafted in Liquid Glass, resting quietly in the bottom-right corner.*

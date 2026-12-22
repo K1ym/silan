@@ -1,7 +1,7 @@
 # AGENTS.md
 
 > Silan is a local-first personal Agent OS governing context and execution.
-> Optimize for real long-term human retention, never demo theater.
+> Optimize for real long-term human retention, never demo theater. See [product direction and trade-offs](docs/PRODUCT_DIRECTION.md).
 
 ## Architecture Invariants
 - **Strict 4-ring layering**:
