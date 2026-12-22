@@ -23,6 +23,8 @@
    - Single concrete goal
    - Explicit Non-Goals (>= 2)
    - Exact green command + real end-to-end verification path
+
+   [Worked example for F-01.07](./plans/authorization-journey.md). Start with the user's task in a fresh space. Record the initial permissions, how often the user must intervene, the actual files produced and what survives undo. Report tests with pre-granted access or automated approvals separately. For a dependency trial, repeat the task after removing the candidate and check that the user can still recover the result and revoke access.
 2. **Pre-Task Dedicated Research & Full-Fidelity Migration Gate (Approved by Lev, 2026-12-19)**:
    - Before drafting a plan, prototype, or code for any minor version (`v0.4.1 → v0.4.2`), milestone wave, or non-trivial subsystem, dispatch a **dedicated read-only Research Subagent** (`delegate_task`, `role: "research"`, with live verification), classified cleanly into two tracks:
      - **Frontier / Cognitive & Algorithmic Capabilities** (e.g., memory evolution, assumption-tree replanning, trust amortization, clean-room eval, `S3` small decision models): survey the **most cutting-edge SOTA academic papers & empirical literature** first—grounding designs in proven mechanisms and ablations rather than guesswork.
