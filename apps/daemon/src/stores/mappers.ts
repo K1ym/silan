@@ -79,6 +79,9 @@ export interface SpendRow {
   id: string;
   space_id: string | null;
   task_id: string | null;
+  run_id?: string | null;
+  turn_id?: string | null;
+  usage_origin?: SpendRecord["usageOrigin"] | null;
   provider: string;
   model: string;
   input_tokens: number;
@@ -281,6 +284,9 @@ export function mapSpendRow(r: SpendRow): SpendRecord {
     id: r.id,
     spaceId: r.space_id,
     taskId: r.task_id ?? undefined,
+    ...(r.run_id != null ? { runId: r.run_id } : {}),
+    ...(r.turn_id != null ? { turnId: r.turn_id } : {}),
+    ...(r.usage_origin != null ? { usageOrigin: r.usage_origin } : {}),
     provider: r.provider,
     model: r.model,
     inputTokens: r.input_tokens,
@@ -341,7 +347,38 @@ export function mapChatTurnRow(r: ChatTurnRow): ChatTurnRecord {
   };
 }
 
-export function initDaemonSchema(db: DatabaseSync, initialBudget?: Partial<SpendBudgetConfig>): void {
+/**
+ * Adds nullable detached-run spend columns (`run_id`, `turn_id`, `usage_origin`) and partial indexes
+ * to `spend_records`. Invoked ONLY when `enableDetachedRuns === true` (zero ALTER TABLE when disabled).
+ */
+export function ensureDetachedSpendSchema(db: DatabaseSync): void {
+  const spendCols = new Set(
+    (db.prepare(`PRAGMA table_info(spend_records)`).all() as Array<{ name: string }>).map((col) => col.name),
+  );
+  if (!spendCols.has("run_id")) {
+    db.exec(`ALTER TABLE spend_records ADD COLUMN run_id TEXT`);
+  }
+  if (!spendCols.has("turn_id")) {
+    db.exec(`ALTER TABLE spend_records ADD COLUMN turn_id TEXT`);
+  }
+  if (!spendCols.has("usage_origin")) {
+    db.exec(`ALTER TABLE spend_records ADD COLUMN usage_origin TEXT`);
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_spend_records_space_run
+      ON spend_records(space_id, run_id, recorded_at_ms ASC)
+      WHERE run_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_spend_records_space_turn
+      ON spend_records(space_id, turn_id, recorded_at_ms ASC)
+      WHERE turn_id IS NOT NULL;
+  `);
+}
+
+export function initDaemonSchema(
+  db: DatabaseSync,
+  initialBudget?: Partial<SpendBudgetConfig>,
+  options?: { enableDetachedRuns?: boolean },
+): void {
   const budget = SpendBudgetConfigSchema.parse({
     dailyLimitUsd: initialBudget?.dailyLimitUsd ?? 25,
     perTaskLimitUsd: initialBudget?.perTaskLimitUsd ?? 5,
@@ -490,6 +527,10 @@ export function initDaemonSchema(db: DatabaseSync, initialBudget?: Partial<Spend
   }
   if (!spaceCols.some((col) => col.name === "space_kind")) {
     db.exec(`ALTER TABLE spaces ADD COLUMN space_kind TEXT NOT NULL DEFAULT 'personal'`);
+  }
+
+  if (options?.enableDetachedRuns === true) {
+    ensureDetachedSpendSchema(db);
   }
 
   db.prepare(`INSERT OR IGNORE INTO daemon_meta(key, value) VALUES ('daily_limit_usd', ?)`).run(

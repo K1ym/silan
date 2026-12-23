@@ -3,6 +3,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import {
   filterS2ToolsForCapabilities,
   getS2ToolDescriptor,
+  getS2ToolDescriptors,
   S2MessageQueue,
   S2_TOOL_DESCRIPTORS,
 } from "../../../../packages/cognition/src/index.ts";
@@ -39,12 +40,22 @@ import {
   type TurnToolDefinition,
 } from "../../../../packages/ports/src/model/index.ts";
 import type { OutputRedactor, PreSendSecretScanner } from "../../../../packages/secrets/src/index.ts";
-import { executeStepWithSafeFailover, EXTERNAL_CLI_HARNESSES } from "./executor-failover-runner.ts";
-import { buildRuntimeS2RunConfig, type RuntimeS2RunConfig } from "../s2/space-instructions.ts";
-import { createS2ToolBackend, mintSpaceS2Cap } from "../s2/tool-backend.ts";
+import { executeStepWithSafeFailover, EXTERNAL_CLI_HARNESSES, type SafeFailoverRunResult } from "./executor-failover-runner.ts";
+import {
+  buildExplicitDirectoryGrantGuidelines,
+  buildRuntimeS2RunConfig,
+  type RuntimeS2RunConfig,
+} from "../s2/space-instructions.ts";
+import {
+  createS2ToolBackend,
+  mintSpaceS2Cap,
+  resolveSpaceOwnerGrantEligible,
+  scopeAuthToSpace,
+} from "../s2/tool-backend.ts";
 import { persistS2TurnOutcome, prepareS2TurnHydrationAndMcp } from "../s2/turn-persistence.ts";
-import { getCallerSpaceScanner, SILAN_TURN_TOOLS } from "./tools.ts";
+import { buildTurnRedactor, getCallerSpaceScanner, SILAN_TURN_TOOLS } from "./tools.ts";
 import { filterToolsForBot, filterToolsForPreparedSpeaker, type PreparedSpaceTurnSpeaker } from "./bot-turn.ts";
+import type { DetachedAttemptEffectSummary } from "../stores/attempts.ts";
 import type { DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
 
 const S2_TOOL_NAME_SET = new Set<string>(S2_TOOL_NAMES);
@@ -139,6 +150,7 @@ export function selectStandaloneTurnTools(params: {
   bot?: Bot | null;
   maxLightweightTokens?: number;
   promptBundle?: S2PromptBundle;
+  enableExplicitDirectoryGrants?: boolean;
 }): {
   effectiveAllTools: TurnToolDefinition[];
   toolSelection: ToolSelectionResult;
@@ -191,6 +203,7 @@ export function selectStandaloneTurnTools(params: {
     allowFileWrite: capPreset.allowFileWrite && params.spaceId !== null,
     allowedRights: capPreset.allowedRights as Right[],
     allowedToolNames: whitelist.length > 0 ? whitelist : undefined,
+    enableExplicitDirectoryGrants: params.enableExplicitDirectoryGrants === true,
   });
   const effectiveAllTools = s2DescriptorsToTurnTools(s2Filtered, params.promptBundle);
   // RT-W1-B5 / QA-W1-B3 / RT2-W1-B3: Whenever ANY authorized tool (heavy OR core) is deferred by tier/budget,
@@ -231,6 +244,8 @@ export interface BridgedTurnExecution {
   readonly handle: ModelStreamHandle;
   readonly ready: Promise<void>;
   subscribeExecutorEvents(listener: (ev: ExecutorEvent) => void): () => void;
+  /** Wakes & detaches any active `handle.events` SSE observer without aborting the underlying run (`B1`). */
+  detachObserver(): void;
   getStepResult(): ExecutorStepResult | null;
   getFailoverMeta(): { executedHarness: string; handoffIds: string[] };
 }
@@ -276,11 +291,35 @@ export function startStandaloneExecutorTurn(params: {
   memoryCtx?: MemoryAccessContext;
   validateRunBasis: () => { ok: true } | { ok: false; reason: string };
   abortController: AbortController;
+  /** Optional A3-2a-1 detached execution hooks (omitted on default legacy sync/SSE turns). */
+  initialAttemptId?: string;
+  deferCompletedSettlement?: boolean;
+  onExecutorEvent?: (ev: ExecutorEvent) => void;
+  onBeforeDispatchedEffect?: (effectId: string) => void;
+  onBeforeProviderDispatch?: () => void;
+  getEffectSummary?: () => DetachedAttemptEffectSummary;
+  onDetachedFinalize?: (ctx: {
+    outcome: SafeFailoverRunResult;
+    stepResult: ExecutorStepResult;
+    modelTurnResult: ModelTurnResult;
+    attemptId: string;
+    persistDefaultOutcome: () => void;
+  }) => Promise<{ finalResult: ModelTurnResult }>;
+  onDetachedCleanup?: () => void;
 }): BridgedTurnExecution {
   const { deps, executedHarness, space, bot } = params;
   const runId = `run_${params.turnId}`;
   const compartmentId = space?.compartmentId ?? bot?.compartmentId ?? "system:audit";
   const effectiveScanner = getCallerSpaceScanner(deps, params.auth, space);
+  // Keep space-bound execution carriers strictly space-scoped (matching `resume-runner.ts`):
+  // named redaction + leak firewall + auth are scoped to `space.id`, while `ownerGrantEligible`
+  // is derived once from the original request `auth` as a read-only boolean fact.
+  const spaceScopedTurnRedactor =
+    space && typeof deps.getRedactorForSpace === "function"
+      ? buildTurnRedactor(deps.getRedactorForSpace(space.id), params.apiKey)
+      : null;
+  const effectiveRedactor = spaceScopedTurnRedactor ? spaceScopedTurnRedactor.executorRedactor : params.redactor;
+  const s2ExecutionAuth = scopeAuthToSpace(params.auth, space);
   // Run-Scoped immutable snapshot lock: reuse caller-locked config when provided (single `getSnapshot()` per turn).
   const s2RunConfig =
     params.s2RunConfig ??
@@ -289,7 +328,7 @@ export function startStandaloneExecutorTurn(params: {
       dataDir: deps.dataDir,
       space,
       botId: bot?.id ?? null,
-      redactor: params.redactor,
+      redactor: effectiveRedactor,
       scanner: effectiveScanner,
     });
   const capPreset: BotCapPreset = bot
@@ -320,6 +359,7 @@ export function startStandaloneExecutorTurn(params: {
   const bufferedExecutorEvents: ExecutorEvent[] = [];
   let executorEventListener: ((ev: ExecutorEvent) => void) | null = null;
   let notify: (() => void) | null = null;
+  let observerDetached = false;
   let streamEnded = false;
   let streamFailure: unknown = null;
   let stepResult: ExecutorStepResult | null = null;
@@ -342,13 +382,26 @@ export function startStandaloneExecutorTurn(params: {
   });
   ready.catch(() => {});
 
-  const pushEvent = (ev: ModelStreamEvent | { type: "__end__" }) => {
-    queue.push(ev);
+  const wakeObserver = () => {
     if (notify) {
       const wake = notify;
       notify = null;
       wake();
     }
+  };
+
+  const pushEvent = (ev: ModelStreamEvent | { type: "__end__" }) => {
+    if (observerDetached) return;
+    queue.push(ev);
+    wakeObserver();
+  };
+
+  const detachObserver = () => {
+    observerDetached = true;
+    queue.length = 0;
+    bufferedExecutorEvents.length = 0;
+    executorEventListener = null;
+    wakeObserver();
   };
 
   const needsS2Backend =
@@ -372,19 +425,42 @@ export function startStandaloneExecutorTurn(params: {
     steerQueue,
   });
 
+  const ownerGrantEligible = resolveSpaceOwnerGrantEligible({
+    deps,
+    auth: params.auth,
+    space,
+    bot,
+    actorId: params.actorId,
+    actorScope: effectiveActorScope,
+  });
+  const enableExplicitDirectoryGrants = ownerGrantEligible && !params.usingLegacyToolSet;
+  const explicitTurnToolMap = enableExplicitDirectoryGrants
+    ? new Map(
+        s2DescriptorsToTurnTools(
+          getS2ToolDescriptors({ enableExplicitDirectoryGrants: true }),
+          s2RunConfig.promptBundle,
+        ).map((t) => [t.name, t]),
+      )
+    : null;
+  const projectedTurnTools = params.usingLegacyToolSet
+    ? params.effectiveAllTools
+    : explicitTurnToolMap
+      ? params.toolSelection.tools.map((t) => explicitTurnToolMap.get(t.name) ?? t)
+      : params.toolSelection.tools;
   let activeOnBeforeMutation: ((effectRef: string) => void) | null = null;
   const s2Backend = needsS2Backend
     ? createS2ToolBackend({
         deps,
-        auth: params.auth,
+        auth: s2ExecutionAuth,
+        ownerGrantEligible,
         space,
         bot,
         actorId: params.actorId,
         actorScope: effectiveActorScope,
         runId,
         memoryCtx: params.memoryCtx,
-        redactor: params.redactor,
-        ...(space?.spaceKind === "shared" ? { leakFirewall: deps.getLeakFirewallForSpace(space.id) } : {}),
+        redactor: effectiveRedactor,
+        ...(space ? { leakFirewall: deps.getLeakFirewallForSpace(space.id) } : {}),
         validateRunBasis: params.validateRunBasis,
         onBeforeMutatingEffect: (effectRef) => activeOnBeforeMutation?.(effectRef),
       })
@@ -419,7 +495,7 @@ export function startStandaloneExecutorTurn(params: {
     images: params.images,
     thinkingEffort: params.thinkingEffort,
     explicitWeight: params.turnWeight,
-    turnTools: params.usingLegacyToolSet ? params.effectiveAllTools : params.toolSelection.tools,
+    turnTools: projectedTurnTools,
     allowedTools: params.toolSelection.tools.map((t) => t.name),
     authorizedTools: params.usingLegacyToolSet ? [] : params.effectiveAllTools.map((t) => t.name),
     initialMountedTools: params.usingLegacyToolSet ? [] : params.toolSelection.tools.map((t) => t.name),
@@ -428,7 +504,7 @@ export function startStandaloneExecutorTurn(params: {
     maxTokens: params.maxTokens,
     maxCostUsd: effectiveCap.maxSpendUsdPerTurn,
     apiKey: params.apiKey,
-    redactor: params.redactor,
+    redactor: effectiveRedactor,
     outboundRedactor: deps.redactor,
     scanner: effectiveScanner,
     s2Backend,
@@ -440,15 +516,18 @@ export function startStandaloneExecutorTurn(params: {
     s2PolicyHash: s2RunConfig.policyHash,
     s2WorkspaceSummary: s2RunConfig.workspaceSummary,
     s2SpaceInstructions: s2RunConfig.spaceInstructions,
+    ...(enableExplicitDirectoryGrants ? { s2ExtraGuidelines: buildExplicitDirectoryGrantGuidelines() } : {}),
     s2SteerQueue: steerQueue,
     validateRunBasis: params.validateRunBasis,
     onEvent: (ev) => {
+      params.onExecutorEvent?.(ev);
       if (
         ev.type === "tool_start" ||
         ev.type === "tool_update" ||
         ev.type === "tool_end" ||
         ev.type === "s2_status"
       ) {
+        if (observerDetached) return;
         if (executorEventListener) executorEventListener(ev);
         else if (bufferedExecutorEvents.length < 256) bufferedExecutorEvents.push(ev);
       }
@@ -472,11 +551,12 @@ export function startStandaloneExecutorTurn(params: {
   const resultPromise: Promise<ModelTurnResult> = (async () => {
     if (needsS2Backend) {
       const prepared = await prepareS2TurnHydrationAndMcp({
-        deps, auth: params.auth, space, bot, compartmentId, conversationId: params.conversationId,
+        deps, auth: s2ExecutionAuth, space, bot, compartmentId, conversationId: params.conversationId,
         runId, turnId: params.turnId, turnWeight: params.turnWeight, usingLegacyToolSet: params.usingLegacyToolSet,
         capCeiling: effectiveCap, policy: s2RunConfig.policy, history: params.history,
         baseAuthorizedTools: stepReq.authorizedTools ?? [], baseInitialMountedTools: stepReq.initialMountedTools ?? [],
-        redactor: params.redactor, onBeforeMutatingEffect: (ref) => activeOnBeforeMutation?.(ref),
+        enableExplicitDirectoryGrants,
+        redactor: effectiveRedactor, onBeforeMutatingEffect: (ref) => activeOnBeforeMutation?.(ref),
       });
       if (prepared.s2ToolRegistry) stepReq.s2ToolRegistry = prepared.s2ToolRegistry;
       stepReq.authorizedTools = prepared.authorizedTools;
@@ -491,29 +571,60 @@ export function startStandaloneExecutorTurn(params: {
       deps, auth: params.auth, space, bot, compartmentId, sourceCompartmentIds,
       primary: { harness: executedHarness, provider: params.provider, modelId: params.modelId },
       fallbackCandidates: params.fallbackCandidates, baseStepReq: stepReq, s2Backend, s2Cap, effectiveCap,
-      turnWeight: params.turnWeight, toolSelection: params.toolSelection, redactor: params.redactor,
+      turnWeight: params.turnWeight, toolSelection: params.toolSelection, redactor: effectiveRedactor,
       scanner: effectiveScanner, validateRunBasis: params.validateRunBasis,
       setMutationHook: (hook) => { activeOnBeforeMutation = hook; },
       onModelStreamEvent: (ev) => { if (ev.type !== "done" && ev.type !== "error") pushEvent(ev); },
       onStreamReady: () => resolveReady(),
+      initialAttemptId: params.initialAttemptId,
+      deferCompletedSettlement: params.deferCompletedSettlement,
+      turnId: params.turnId,
+      onBeforeDispatchedEffect: params.onBeforeDispatchedEffect,
+      onBeforeProviderDispatch: params.onBeforeProviderDispatch,
+      getEffectSummary: params.getEffectSummary,
     });
-    persistS2TurnOutcome({
-      deps, space, bot, compartmentId, conversationId: params.conversationId, turnId: params.turnId,
-      runId, actorId: params.actorId, actorScope: effectiveActorScope, provider: outcome.stepResult.provider,
-      modelId: outcome.stepResult.modelId, turnWeight: params.turnWeight, thinkingEffort: params.thinkingEffort,
-      maxTokens: params.maxTokens, maxSpendUsdPerTurn: effectiveCap.maxSpendUsdPerTurn ?? null,
-      staticSystemPrefix: stepReq.staticSystemPrefix, dynamicContext: params.dynamicContext,
-      s2RunConfig, stepResult: outcome.stepResult, redactor: params.redactor,
-      validateRunBasis: params.validateRunBasis,
-    });
-    resolveReady();
+    const persistDefaultOutcome = () =>
+      persistS2TurnOutcome({
+        deps, space, bot, compartmentId, conversationId: params.conversationId, turnId: params.turnId,
+        runId, actorId: params.actorId, actorScope: effectiveActorScope, provider: outcome.stepResult.provider,
+        modelId: outcome.stepResult.modelId, turnWeight: params.turnWeight, thinkingEffort: params.thinkingEffort,
+        maxTokens: params.maxTokens, maxSpendUsdPerTurn: effectiveCap.maxSpendUsdPerTurn ?? null,
+        staticSystemPrefix: stepReq.staticSystemPrefix, dynamicContext: params.dynamicContext,
+        s2RunConfig, stepResult: outcome.stepResult, redactor: effectiveRedactor,
+        validateRunBasis: params.validateRunBasis,
+      });
     stepResult = outcome.stepResult;
     finalExecutedHarness = outcome.executedHarness;
     finalHandoffIds = outcome.handoffIds;
-    pushEvent({ type: "done", result: outcome.modelTurnResult });
-    return outcome.modelTurnResult;
+    let finalModelResult = outcome.modelTurnResult;
+    if (params.onDetachedFinalize) {
+      const finalized = await params.onDetachedFinalize({
+        outcome,
+        stepResult: outcome.stepResult,
+        modelTurnResult: outcome.modelTurnResult,
+        attemptId: outcome.attemptId,
+        persistDefaultOutcome,
+      });
+      finalModelResult = finalized.finalResult;
+    } else {
+      persistDefaultOutcome();
+    }
+    resolveReady();
+    pushEvent({ type: "done", result: finalModelResult });
+    return finalModelResult;
   })()
     .catch((err) => {
+      if (params.initialAttemptId && deps.store.attempts.isDetachedStorageEnabled()) {
+        try {
+          const isDirty = deps.store.attempts.hasDispatchedEffects(params.initialAttemptId);
+          deps.store.attempts.settleDetachedAttempt(params.initialAttemptId, {
+            status: isDirty ? "failed_dirty" : "failed_clean",
+            ...(params.getEffectSummary ? { effectSummary: params.getEffectSummary() } : {}),
+          });
+        } catch {
+          // Ignore if already settled or DB closed after shutdown drain timeout
+        }
+      }
       streamFailure = err;
       rejectReady(err);
       throw err;
@@ -521,6 +632,8 @@ export function startStandaloneExecutorTurn(params: {
     .finally(() => {
       steerQueue?.close();
       deps.activeS2RunAborts.delete(runId);
+      spaceScopedTurnRedactor?.clear();
+      try { params.onDetachedCleanup?.(); } catch { /* ignore */ }
       streamEnded = true;
       pushEvent({ type: "__end__" });
     });
@@ -535,8 +648,9 @@ export function startStandaloneExecutorTurn(params: {
 
   const events: AsyncIterable<ModelStreamEvent> = {
     async *[Symbol.asyncIterator]() {
-      while (true) {
+      while (!observerDetached) {
         while (queue.length > 0) {
+          if (observerDetached) return;
           const item = queue.shift()!;
           if (item.type === "__end__") {
             if (streamFailure) throw streamFailure;
@@ -544,6 +658,7 @@ export function startStandaloneExecutorTurn(params: {
           }
           yield item;
         }
+        if (observerDetached) return;
         if (streamEnded) {
           if (streamFailure) throw streamFailure;
           return;
@@ -568,6 +683,7 @@ export function startStandaloneExecutorTurn(params: {
     },
     ready,
     subscribeExecutorEvents(listener: (ev: ExecutorEvent) => void): () => void {
+      if (observerDetached) return () => {};
       executorEventListener = listener;
       while (bufferedExecutorEvents.length > 0) {
         const queued = bufferedExecutorEvents.shift()!;
@@ -577,6 +693,7 @@ export function startStandaloneExecutorTurn(params: {
         if (executorEventListener === listener) executorEventListener = null;
       };
     },
+    detachObserver,
     getStepResult: () => stepResult,
     getFailoverMeta: () => ({ executedHarness: finalExecutedHarness, handoffIds: [...finalHandoffIds] }),
   };

@@ -1,12 +1,17 @@
 import type { Context, Hono } from "hono";
 import { IdSchema } from "../../../../packages/contracts/src/index.ts";
 import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "../runtime/basis.ts";
+import { isIdentifiedHumanOwner } from "../runtime/detached-runs.ts";
+import { buildDetachedRunStatus } from "../s2/run-status.ts";
 import { purgeConversationS2Artifacts } from "../s2/trajectory-store.ts";
-import type { DaemonVariables, RouteMemoryWikiDeps, RouteStorageCoreDeps } from "../types.ts";
-import { isUnrestrictedHuman, resolveAuthorizedSpaceId } from "./helpers.ts";
+import { mergeDetachedConversationSummaries } from "../stores/attempts.ts";
+import type { DaemonVariables, RouteMemoryWikiDeps, RouteSafeDaemonDeps } from "../types.ts";
+import { withTurnRecovery, type RecoveryDeps } from "../s2/turn-recovery.ts";
+import { deriveActorId, isUnrestrictedHuman, resolveAuthorizedSpaceId } from "./helpers.ts";
 
-type ConversationRouteDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store"> &
-  Pick<RouteMemoryWikiDeps, "memoryStore">;
+type ConversationRouteDeps = RecoveryDeps &
+  Pick<RouteMemoryWikiDeps, "memoryStore"> &
+  Partial<Pick<RouteSafeDaemonDeps, "enableDetachedRuns" | "noteStore" | "getRedactorForSpace" | "redactor">>;
 
 function parseTurnsQuery(
   c: Context<{ Variables: DaemonVariables }>,
@@ -82,8 +87,9 @@ export function registerConversationRoutes(
 ): void {
   // --- Space Conversations & Turns ---
   app.get("/api/spaces/:id/conversations", (c) => {
+    const auth = c.get("auth");
     const spaceId = c.req.param("id");
-    const scope = resolveAuthorizedSpaceId(c.get("auth"), spaceId);
+    const scope = resolveAuthorizedSpaceId(auth, spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
@@ -91,7 +97,24 @@ export function registerConversationRoutes(
       return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
     }
     const exclusions = collectSpaceHistoryExclusions(deps);
-    const conversations = deps.store.listSpaceConversations(space.id, exclusions);
+    const persisted = deps.store.listSpaceConversations(space.id, exclusions);
+    const actor = deriveActorId(auth);
+    const detached =
+      deps.enableDetachedRuns === true &&
+      deps.store.attempts.isDetachedStorageEnabled() &&
+      isUnrestrictedHuman(auth) &&
+      isIdentifiedHumanOwner(actor) &&
+      space.spaceKind === "personal" &&
+      space.status === "active" &&
+      space.lifecycleState === "active" &&
+      space.archivedAtMs === null
+        ? deps.store.attempts.listDetachedConversationSummariesForOwner({
+            spaceId: space.id,
+            ownerActorId: actor,
+            limit: 200,
+          })
+        : [];
+    const conversations = mergeDetachedConversationSummaries(persisted, detached);
     return c.json({ spaceId: space.id, conversations });
   });
 
@@ -113,10 +136,52 @@ export function registerConversationRoutes(
       beforeMs: q.beforeMs,
       ...exclusions,
     });
+    const auth = c.get("auth");
+    const actor = deriveActorId(auth);
+    const recover = c.req.query("includeRecovery") === "1" && isUnrestrictedHuman(auth) &&
+      actor !== "human:unknown" && actor !== "human:anonymous";
+    const includeRuns =
+      c.req.query("includeRunStatus") === "1" &&
+      deps.enableDetachedRuns === true &&
+      deps.store.attempts.isDetachedStorageEnabled() &&
+      Boolean(deps.noteStore && deps.getRedactorForSpace && deps.redactor) &&
+      isUnrestrictedHuman(auth) &&
+      isIdentifiedHumanOwner(actor) &&
+      space.spaceKind === "personal" &&
+      space.status === "active" &&
+      space.lifecycleState === "active" &&
+      space.archivedAtMs === null;
+    const runs = includeRuns
+      ? deps.store.attempts
+          .listDetachedRunsForOwner({
+            spaceId: space.id,
+            ownerActorId: actor,
+            conversationId: q.conversationId,
+            limit: q.limit,
+          })
+          .map((attempt) =>
+            buildDetachedRunStatus(
+              {
+                dataDir: deps.dataDir,
+                kernel: deps.kernel,
+                store: deps.store,
+                envelopeStore: deps.envelopeStore,
+                noteStore: deps.noteStore!,
+                getRedactorForSpace: deps.getRedactorForSpace!,
+                redactor: deps.redactor!,
+              },
+              space,
+              attempt,
+            ),
+          )
+      : undefined;
     return c.json({
       spaceId: space.id,
       conversationId: q.conversationId ?? null,
-      turns,
+      turns: recover && q.conversationId
+        ? withTurnRecovery(deps, space, q.conversationId, actor, turns, exclusions)
+        : turns,
+      ...(runs !== undefined ? { runs } : {}),
     });
   });
 
@@ -144,6 +209,9 @@ export function registerConversationRoutes(
       conversationId: convId,
       deletedTurnIds,
     });
+    if (deps.enableDetachedRuns === true && deps.store.attempts.isDetachedStorageEnabled()) {
+      deps.store.attempts.purgeByConversation(space.id, convId);
+    }
     deps.store.emitEvent({
       type: "conversation.deleted",
       spaceId: space.id,

@@ -17,6 +17,8 @@ export interface CognitionPurgeCounters {
   planRuns: number;
   planSteps: number;
   capabilityCells: number;
+  workspaceGrants?: number;
+  workspaceGrantIds?: string[];
   playbookEntityIds?: string[];
 }
 

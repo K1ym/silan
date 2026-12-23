@@ -1,0 +1,158 @@
+# Silan 架构取舍与演进契约
+
+[产品方向](../PRODUCT_DIRECTION.md) · [用户旅程](../product/JOURNEYS.md) · [当前可用](../product/NOW.md) · [路线图](ROADMAP.md#direction-review) · [研发与验收](../DEV_WORKFLOW.md)
+
+配套规范：[内核规范](KERNEL_SPEC.md) · [内核边界](KERNEL_LIMITS.md) · [技术栈](TECH_STACK.md) · [工作流与记忆演进](WORKSTREAMS_AND_MEMORY_EVOLUTION.md) · [功能地图](FEATURE_MAP.md)
+
+本文是 Silan 六份活契约之一，回答**系统职责边界、现状断层、保留/合并/替换判断与分阶段演进路径**。本轮实现遵守[四环约束](../../AGENTS.md)与 `kernel-v0.1.1` 冻结；作为独立架构审计，本文同时保留对未来取舍的质疑，并为每项判断注明**可推翻该建议的条件**。交互体验与工程架构共同设计，复杂度由团队吸收。
+
+**区分现状、提案与验收**（对齐[研发与验收](../DEV_WORKFLOW.md#2-six-step-task-loop)）：文中**现状**除另有注明外，均基于基线 `930c732` 及当前工作区代码的 **源码推断**；**提案**为未落地的架构建议，`A1-2` 仍待评审；**验收**严格区分原型、确定性测试、真实运行与未测。[F-01.07](FEATURE_MAP.md) 在显式授权与撤权完整验收前保持部分交付 `[~]`。主线检验真实持续托付，以 Lev 的日常复杂研究、普通人生活事务与成果演进相互校验（冬季刊仅为其中一个具体用例）。
+
+---
+
+## 1. 系统职责与现状边界
+
+### 1.1 三个核心对象的工程落位（现状）
+
+| 核心对象 | 长期职责 | 当前工程落位（源码核对） | 当前主要断层 |
+| --- | --- | --- | --- |
+| **Space** | 长期工作的隔离边界、授权范围与记忆容器 | `daemon.sqlite`（`spaces`、挂载目录、`capabilities`、`mandates`、`deliberations`）+ Ring-0 `compartment_id` + `cognition.sqlite`（`living_synthesis`、`deliberation_search_docs`） | 权限与边界分散在 `capabilities`、`TrustCell` 与短期票据中，尚未收敛为显式工作区托付记录；**挂载目录本身不是授权** |
+| **Agent** | Silan 原生智能体与 Space 挂载 Bot；有理解、判断与可见范围，人格不等于权限 | `daemon.sqlite`（`bots`、`space_bots`）+ `cognition.sqlite` 记忆与检索视图 + `ExecutorPort` | 运行态依赖内存映射与流式请求周期，缺少持久化的任务归属对象 |
+| **Artifact（含 App）** | 人机共事的可读、可改、可撤回成果；App 延续 Artifact 身份、数据、手改与版本，演化不扩权 | `cognition.sqlite`（`notes`、`note_blocks`、`canvases`、`playbooks` / `playbook_runs`）+ 挂载文件夹（`PlainFolderPort`）+ `SurfaceSpec` | 笔记存在直写与批次两条不对称写链；前端编辑器保存相邻段落会降级 `surface` 块；App 现阶段优先复用 `SurfaceSpec` / `Playbook`，不另建第二套对象或插件协议 |
+
+### 1.2 四环边界与机械门禁实际检查范围（现状）
+
+按 [tests/boundary.test.ts](../../tests/boundary.test.ts) 实际执行的 6 项测试核对：
+
+- **Ring-0（内核，冻结 `v0.1.1`）**：`packages/kernel`，`BOUNDARY-2/3` 强制零业务词表、零外部 npm 依赖（仅允许 `node:*` 内置模块）；负责加密记录、保全/遗忘、本地文件与外部效果的两阶段提交状态机、任务挂起/唤醒与资源账本。
+- **Ring-1（编排，冻结）**：`packages/vm`，`BOUNDARY-3` 强制仅依赖 `packages/kernel` 且零外部 npm 依赖；提供薄异步组合子控制流。
+- **Ring-1.5（契约、密钥与认知领域）**：单向分层依赖 `contracts → secrets → memory → notes → cognition`。按 `BOUNDARY-3/4` 实际检查：`packages/contracts` 独立且仅允许依赖 `zod`、禁硬编码开发工具命令；`packages/cognition` 与 `packages/memory` 禁止直接导入 `node:(fs|http|https|net|dgram|child_process)`；`packages/notes` 源码亦无 `node:fs`/`node:http` 导入；而 **`packages/secrets` 的 [fs-atomic.ts](../../packages/secrets/src/fs-atomic.ts)、[kek-manager.ts](../../packages/secrets/src/kek-manager.ts) 与 [credential-vault.ts](../../packages/secrets/src/credential-vault.ts) 实际使用 `node:fs`**（用于密钥与凭证的原子落盘，不在 `BOUNDARY-3` 禁 `node:fs` 列表内）。
+- **Ring-2（端口、守护进程与前端）**：`packages/ports`、`packages/sandbox`、`packages/ui`、`apps/{daemon,cli,web,ui-docs}`。
+  - `BOUNDARY-UI` 强制 `packages/ui` 不依赖 Node 内置模块、应用状态库（`zustand` / `@tanstack/react-query`）、服务接口或 `apps/web`，即**零应用状态与业务 I/O**；但交互原语（如 [EditableText.tsx#L41-L42](../../packages/ui/src/primitives/EditableText.tsx#L41-L42)）保留组件局部状态。
+  - `BOUNDARY-ROUTE-NO-SQL` 强制 `apps/daemon/src/routes/**` 零原生 SQL 与零原始数据库句柄，普通路由不引入原始存储切片。
+  - `BOUNDARY-1` 对超过 1,000 行的源文件要求内聚复核或显式白名单登记。
+- **本地存储现状**：单机当前使用多个 SQLite 库（`kernel.sqlite`、`daemon.sqlite`、`cognition.sqlite`、`ime.sqlite`、`clipper.sqlite`、`vault-meta.sqlite`、`daemon.lock.sqlite`）加三类加密产物目录（`preimages/`、`artifacts/<cmp>/`、`secrets/`）。本文**不预设分库或合库**，按事务一致性与遗忘成本逐项判断。
+
+---
+
+## 2. 七大架构面审计与取舍（现状 → 提案）
+
+> 坚持**不预设换引擎、不预设分库、不预设删除 VM**。所有建议均区分**当前冻结期内可行项**与**证据触发后的演进项**。
+
+| 架构面 | 判断 | 源码依据（现状） | 演进提案 | 可推翻本判断的条件 |
+| --- | --- | --- | --- | --- |
+| **1. 四环分层** | **保留**（收敛 `daemon` 胶水） | [boundary.test.ts](../../tests/boundary.test.ts) 有效阻止业务词表与反向依赖进入内核；实际摩擦主要在 `apps/daemon` 承担过多跨库编排（多存储遗忘扇出、多套费用账本）及 `apps/web` 未直接消费 `packages/contracts`。 | 本轮维持单向分层不变；逐步在 Ring-2 内收拢运行控制与遗忘注册表，并为 Web 补上单一契约来源（归入 A2/后续契约收口，不进 A1-2）。 | 若跨设备同步或新运行时导致大量能力被迫绕过 Ring-1.5 在 `daemon` 重建状态且无法靠调整包边界解决，则重审 Ring-1.5 / Ring-2 切分。 |
+| **2. 微内核 (`packages/kernel`)** | **保留**（本轮冻结；未来按复现做 L2 微调） | 生产核心承重：`getAuthorityEpoch`、文件与外部效果两阶段提交、`suspendFiber`/`claimAndValidateWake`、KEK 管理、`shredRecord`/保全、`validateChain`、`capAllows`。同时有 4 个生产零引用休眠接口（`reconcileExternalEffect`、`getEgressLog`、`ftsSearch`、`wasBallastReleased`），以及三处结构局限：**全局单一授权版本号 `authority_epoch`**（[store.ts#L161](../../packages/kernel/src/store.ts#L161)）、**全局单一分区版本号 `compartment_epoch`**（[store.ts#L420-L423](../../packages/kernel/src/store.ts#L420-L423) + [effects.ts#L574-L580](../../packages/kernel/src/effects.ts#L574-L580)）、仅存内存的披露计数 `disclosureBySecret`（[effects.ts#L59](../../packages/kernel/src/effects.ts#L59)）。 | 本轮不改内核，先在上层接通外部效果查证与外发日志审计；若多 Space 并发或盲测揭示（[isolated-reveal.ts#L156-L157](../../apps/daemon/src/runtime/isolated-reveal.ts#L156-L157)）真实复现“跨 Space 误杀暂停任务”，再走 L2 审批将版本号拆分为按域/按分区管理并持久化披露计数。 | 若改分域版本号与持久披露需要大面积重写内核并破坏简洁性，或实测中全局版本号未造成跨 Space 阻塞，则调整演进方向或维持冻结。 |
+| **3. VM (`packages/vm`)** | **保留并按实效补实/清理**（不预设删除） | `packages/vm` 是薄异步组合子控制层而非字节码沙箱。**实际承重**：[s2-kernel.ts](../../packages/cognition/src/s2-kernel.ts) 与 [s2-middleware.ts](../../packages/cognition/src/s2-middleware.ts) 借其守住步数燃料上限、每步时钟与能力检查、并发只读与入口能力收紧。**空转部分**：污点传播在 S2 中未接通——[s2-kernel.ts#L252](../../packages/cognition/src/s2-kernel.ts#L252) 与 [s2-middleware.ts#L160](../../packages/cognition/src/s2-middleware.ts#L160) 恒返回 `taint: "L_public"`；`awaitWake`（0 生产引用，同步挂起即唤醒）无法用于异步审批；`runShadowTap`（0 引用，预留 v1.0 S3）；[plans.ts#L444-L457](../../apps/daemon/src/routes/plans.ts#L444-L457) 与 [shared-space-mode-b.ts#L277-L302](../../apps/daemon/src/routes/shared-space-mode-b.ts#L277-L302) 属读后套壳调用。 | 本轮不动 `packages/vm`，先在 S2 接通真实污点标签传递并清理仪式化调用；结合[本地对照](../research/execution-recovery.md)与后续维护成本再评估继续保留作为统一守门层，还是在 L2 评审中由更薄守卫合并替代。 | 若接通污点后 VM 能统一守护 S2 与候选执行器，则巩固保留；若 `P0-PoC` 显示外部执行底座使其沦为透传壳层且徒增维护成本，则再议退役。 |
+| **4. 执行器替换 (`ExecutorPort`)** | **保留抽象、瘦身请求参数、优先验证 S2**（不预设换引擎） | [executor/types.ts#L228-L234](../../packages/ports/src/executor/types.ts#L228-L234) 与 [failover.ts](../../packages/ports/src/executor/failover.ts)（有未清副作用时禁止切换）边界清晰，可插拔 S2、单轮模型与外部 CLI；但 `ExecutorStepRequest`（[types.ts#L92-L188](../../packages/ports/src/executor/types.ts#L92-L188)）混入大量 S2 内部装配字段。远端节点默认执行器（[node-worker.ts#L57](../../packages/ports/src/nodes/node-worker.ts#L57)）目前仅回显输入摘要。 | [本地实验](../research/execution-recovery.md)未证明替换能降低总体成本。建议把 S2 专用依赖收回适配器内部；远端节点落地真实产物执行后再验 `F-06.06`。 | 若候选引擎产生第二套无法与内核核对的权限/效果状态，或移除依赖后无法取回成果与遗忘，直接否决接入；若扩展 S2 维护代价明显高于局部组件，则局部替换。 |
+| **5. 授权体系** | **合并收敛（归入 A3/后续提案，不改当前生产策略）** | 现状权限分散于 `capabilities`、`TrustCell`（默认单批限 1 项且混计文件与笔记）、`BotCapPreset`、临时票据与 MCP 策略；`note_patch_blocks` 绕开 `TrustCell`；[routes/trust-cells.ts#L51-L91](../../apps/daemon/src/routes/trust-cells.ts#L51-L91) 冻结/撤权未中止在跑任务。尚未落地 Default B 显式托付对象。 | **提案**：引入单一显式托付契约（记录主体、范围、预算、期限与退出方式），范围内默认高自主 Default B；**明确历史点击、登录、目录/笔记挂载与外来内容均不授权**；将 `TrustCell` 收敛为下属风控计数器。硬守五类边界确认（首次扩权、真实付款/提预算、对外不可逆承诺、受不可信输入污染后外发、越界）与**停止 / 撤权 / 撤回 / 遗忘**四分控制。**候选方案（未批准）**：评估独立钱包连接器与可选事先限额，但必须计入浏览器/终端/MCP 等其他花钱渠道的独立拦截，不把限额视为已开通。 | 若显式托付对象在“未授权对照 → 托付后单/双文件各六批 → 撤权重试”中仍出现误弹确认或越权漏拦，则调整范围粒度与默认阈值。 |
+| **6. 任务与效果归属** | **先统一任务查询（A2/A3 备选）** | 现状无持久化的统一任务实体：运行中止句柄仅在内存；`chat_turns`（[stores/settings.ts#L294](../../apps/daemon/src/stores/settings.ts#L294)）不关联 `batchIds` 或 `suspendedFiberId`；费用与配额分散在 `daemon.sqlite`、`kernel.sqlite` 与 `cognition.sqlite` 四张表。 | A2/A3 先从现有记录组装只读视图，缺少持久关联时再评估 `runs` 与递增游标事件日志，按 `runId` 关联对话、主体、授权、批次、暂停点、外部效果、费用与成果版本，先提供只读查询契约再支持续跑。 | 若 `P0-PoC` 选定的底座自带可核对、可遗忘的事件日志，可直接映射为只读归属视图，避免重复落盘。 |
+| **7. 前后端协同** | **保留 `@silan/ui` 与 `WsHub`；A1-2 先修保真与回执，A2/后续再收敛契约源** | `@silan/ui` 保持零应用状态/业务 I/O，[ws-hub.ts](../../apps/daemon/src/runtime/ws-hub.ts) 游标补齐机制成熟。现状四处断层：1) [v05Contracts.ts#L12-L84](../../apps/web/src/lib/v05Contracts.ts#L12-L84) 手工镜像类型已漂移（缺 `activate_tools`、`mcp_effect`、`continueRun` 与续跑返回字段），迫使 [s2Api.ts#L76](../../apps/web/src/api/s2Api.ts#L76) 临时兼容；2) [S2ExecutionTimeline.tsx#L136](../../apps/web/src/ui/ai/S2ExecutionTimeline.tsx#L136) 与 [S2BatchConfirmCard.tsx#L39](../../apps/web/src/ui/ai/S2BatchConfirmCard.tsx#L39) 对失败/未续跑/再暂停状态呈现失真；3) [noteBlockAdapter.ts#L68-L96](../../apps/web/src/features/notes/noteBlockAdapter.ts#L68-L96) 缺 `surface` 块分支，保存相邻段落会降级为 `paragraph`；4) [v05WsInvalidationMap.ts#L20-L31](../../apps/web/src/lib/v05WsInvalidationMap.ts#L20-L31) 与 [wsQueryPatcher.ts#L14](../../apps/web/src/lib/wsQueryPatcher.ts#L14) 覆盖批次与空间快照，但 S2 写笔记不发 `note.updated`。 | **A1-2 最小范围**：只做诚实回执（动作与后续任务分开显示）、`note.updated` 广播、原笔记直达跳转与 `surface` 块保护。**后续提案（非 A1-2）**：用 `packages/contracts` 浏览器安全导出或自动生成类型取代 Web 手工镜像并加漂移门禁。 | 若浏览器构建无法直接消费 `packages/contracts`，则改为脚本从 Zod 自动生成只读类型并加 CI 差异检查，仍禁手工维护两份定义。 |
+
+---
+
+## 3. 六条关键链路源码深审
+
+### 3.1 笔记直写与批次两条链
+
+- **现状（源码推断）**：
+  - **直写链 `note_patch_blocks`**（[s2-aci.ts#L288-L306](../../packages/cognition/src/s2-aci.ts#L288-L306) → [tool-backend.ts#L420-L465](../../apps/daemon/src/s2/tool-backend.ts#L420-L465)）：校验写入权限、防泄密防火墙、`baseRevision` 版本锁与人工段落保护后直调 `noteStore.applyEdits`。
+  - **批次链 `files_patch_batch`**（[tool-backend.ts#L467-L488](../../apps/daemon/src/s2/tool-backend.ts#L467-L488) → [s2-coedit-saga.ts](../../packages/cognition/src/s2-coedit-saga.ts) → [saga-backend.ts#L731-L760](../../apps/daemon/src/s2/saga-backend.ts#L731-L760)）：加密暂存清单 → 过 `TrustCell` → 事务提交笔记并保存改前快照 → 经内核两阶段提交写文件，支持回滚与冲突安全撤回。
+- **发现的断层**：
+  1. **事件缺口（A1-2 范围内）**：直写链（[tool-backend.ts#L444-L464](../../apps/daemon/src/s2/tool-backend.ts#L444-L464)）与批次链（[saga-backend.ts#L731-L754](../../apps/daemon/src/s2/saga-backend.ts#L731-L754)）均未发出 `note.updated`（仅人工路由 [routes/notes.ts#L416-L422](../../apps/daemon/src/routes/notes.ts#L416-L422) 发出），界面无法直接感知智能体改稿刷新。
+  2. **治理与撤回不对称（A2/A3 备选）**：同一篇笔记走直写可绕开 `TrustCell` 且无撤回快照，走批次则计入单批上限。
+  3. **多空间挂载笔记不可见（后续按需修复）**：[tool-backend.ts#L423](../../apps/daemon/src/s2/tool-backend.ts#L423) 硬检 `existing.spaceId !== space.id`，阻断了已挂载到当前 Space 的个人笔记；未来放开时须校验**显式读写授权（挂载本身不等于授权）**。
+- **提案与证伪条件**：**A1-2** 仅补发 `note.updated` 并区分“批次撤回”与“单独保存的笔记”；**A2/A3 备选**再合并统一风控与笔记直写撤回快照。若合并管线引入明显延迟或破坏 `baseRevision` 冲突语义，则保持独立入口、抽取共享后置钩子。
+
+### 3.2 MCP 读取与云模型外发
+
+- **现状（源码推断）**：
+  - **MCP 分级**（[policy-mapper.ts#L41-L51](../../packages/ports/src/mcp/policy-mapper.ts#L41-L51) → [mcp/index.ts#L244-L280](../../packages/ports/src/mcp/index.ts#L244-L280)）：声明只读且非破坏的工具（除非第三方确认写策略）直接执行，不走内核外部效果暂存与 `egress_log`；写工具暂存时硬编码 `taintLabels: ["space_context"]`（[mcp/index.ts#L264](../../packages/ports/src/mcp/index.ts#L264)）。
+  - **云模型外发**（[s2-adapter.ts#L417-L430](../../packages/ports/src/executor/s2-adapter.ts#L417-L430) → [model-port.ts#L296](../../packages/ports/src/model/model-port.ts#L296)）：做密钥扫描与脱敏后直调 `@earendil-works/pi-ai`，不经过内核 `Export` 校验或 `egress_log`。
+  - **污点断链**：MCP 读取结果返回 S2 时，[s2-middleware.ts#L160](../../packages/cognition/src/s2-middleware.ts#L160) 恒标为 `L_public`。
+- **发现的断层（双向风险，尚未实测攻击样本）**：① 空间私有正文（非密钥）可能作为参数发给自称只读的远程 MCP；② 读取不可信外部 MCP/网页内容后，因未标记“受外部污染”，后续写操作或再次外发不会触发**污染后外发确认**；③ 云模型外发与 `getEgressLog` 尚未接入统一的隐私审计视图。
+- **提案与证伪条件**：在 S2 启用“公开 / 空间私有 / 外部不可信”三态污点追踪；远程只读 MCP 接触私有或受污染上下文时受显式外发范围约束并记入审计；受外部不可信内容污染后的外发与越界写入强制轻量确认。若将全部只读 MCP 标为不可信在日常任务中造成频繁误打断，则按连接器信任级别与实际数据依赖细化污点，不取消污染后外发确认。
+
+### 3.3 SSE 与任务解耦
+
+- **现状（源码推断）**：
+  - [routes/runtime.ts#L450](../../apps/daemon/src/routes/runtime.ts#L450)、[routes/bot-turn.ts#L326](../../apps/daemon/src/routes/bot-turn.ts#L326)、[routes/s2.ts#L488-L575](../../apps/daemon/src/routes/s2.ts#L488-L575) 与 [single-turn-fallback.ts#L449-L455](../../apps/daemon/src/runtime/single-turn-fallback.ts#L449-L455) 均把当前请求的 `AbortController` 绑定到 HTTP 请求中止信号与 SSE `ReadableStream.cancel()`。
+  - 前端 [useThreadStream.ts#L54-L58](../../apps/web/src/hooks/useThreadStream.ts#L54-L58) 在切换会话、组件卸载与点击停止时调用同一 `clearActiveStream()` 主动中止请求；后端暂无独立的 `POST .../stop` 接口。
+- **严格区分（避免夸大）**：按源码推断，**当连接真正断开或组件卸载触发主动 abort 时**，当前流式任务会被中止；但 **Daemon 进程本身仍存活**，此前已提交到磁盘/数据库的成果并不会消失；而浏览器切标签页、退后台与不同页面跳转是否必然断连，**尚未经真实浏览器复现**。此外，若在流式续跑期间连接断开，由于快照在续跑前已被消费（见 3.4），存在已提交批次但后续步骤丢失的风险。
+- **提案（归入 P0-PoC / A3）与证伪条件**：将任务执行生命周期从 HTTP 流中解耦，由 Daemon 托管任务并写入可重连的递增事件流（复用 [ws-hub.ts](../../apps/daemon/src/runtime/ws-hub.ts) 游标协议），前端切页/断连只断开订阅不发中止；新增独立 `stop` 接口区分“主动停止”与“连接关闭”；进程重启后将未完任务标记为中断，先核对内核未决效果、禁自动重放。若 `P0-PoC` 实测纯文本单轮问答走持久日志导致首字延迟明显恶化，可为无副作用纯问答保留轻量直通路径，仅对含工具/续跑任务启用托管运行。
+
+### 3.4 Bot 与审批续跑
+
+- **现状（源码推断，含 A1 验收基线核对）**：
+  - 值得保留的安全骨架：[resume-runner.ts#L473-L525](../../apps/daemon/src/s2/resume-runner.ts#L473-L525) 在续跑前重新核验原发起 Bot 存活、未卸载、未遗忘，并按实时权限上限重新收紧工具集、剔除已遗忘来源条目。
+  - 发现的断层：
+    1. **回执失真（A1-2 范围内）**：[routes/s2.ts#L42](../../apps/daemon/src/routes/s2.ts#L42) 默认不自动续跑，[resume-runner.ts#L415](../../apps/daemon/src/s2/resume-runner.ts#L415) 在未请求续跑时删除快照并返回动作结果；[A1 验收基线](ROADMAP.md#a1-验收基线)已在真实 daemon + 脚本模型中复现：时间线与批改卡未把动作结果与后续任务分开展示，且会误把未续跑、续跑失败或再次暂停渲染成继续/完成。
+    2. **续跑生命周期与上下文断层（归入 A2 / P0-PoC 备选，不改 A1-2 范围）**：[resume-runner.ts#L449](../../apps/daemon/src/s2/resume-runner.ts#L449) 在执行续跑前即永久删快照（断连或崩溃后不可再续）；批准时用户附言未写回模型上下文（[resume-runner.ts#L533](../../apps/daemon/src/s2/resume-runner.ts#L533) 仅拒绝时写入）；续跑复用挂起前冻结的系统与动态上下文（[resume-runner.ts#L643-L645](../../apps/daemon/src/s2/resume-runner.ts#L643-L645)），不自动感知暂停期间的人工改稿；`memAccess` 失败静默传 `undefined`（[resume-runner.ts#L550](../../apps/daemon/src/s2/resume-runner.ts#L550)）；续跑完结未触发后台记忆整理（对照 [routes/runtime.ts#L372](../../apps/daemon/src/routes/runtime.ts#L372)）；全局版本号变更会令无关 Space 暂停态永久失效（[effects.ts#L574-L580](../../packages/kernel/src/effects.ts#L574-L580)）；会话历史返回（[stores/settings.ts#L294](../../apps/daemon/src/stores/settings.ts#L294)）不带暂停点与批次关联。
+- **提案与证伪条件**：**A1-2** 只修正时间线与两处批改卡的诚实回执与不误导展示，不改动默认续跑选项与后端快照生命周期；**A2** 按 `P0-PoC` 结论设计只读恢复查询、双端单次生效确认、续跑达稳态后再清理快照、透传批准附言并注入人工改动摘要。若刷新全量上下文导致模型重复已完成动作或缓存命中大降，则改为保持前缀稳定、仅追加紧凑的“暂停期间人工变更”增量提示。
+
+### 3.5 短期授权续租与撤权
+
+- **现状（源码推断，未做 24 小时连续运行复现）**：
+
+| 凭证 / 租约 | 源码位置 | 默认期限 | 自动续租 | 撤权实时性 | 源码推断的风险（待实测） |
+| --- | --- | --- | --- | --- | --- |
+| 分区 KEK（内存解锁） | [kek-manager.ts#L14](../../packages/secrets/src/kek-manager.ts#L14)、[daemon/index.ts#L173](../../apps/daemon/src/index.ts#L173) | 24 小时 | 无 | 遗忘时清零 | 启动解锁一次且未见续租定时器；按 [store.ts#L142-L145](../../packages/kernel/src/store.ts#L142-L145) 推断，进程连续存活超 24h 后 KEK 会被清零，需要该 KEK 的读写与唤醒可能报过期（**尚未经 24h 长驻复现**） |
+| 单文件暂存效果 | [plain-folder-port.ts#L32](../../packages/ports/src/fs/plain-folder-port.ts#L32) | 60 秒 | 无 | 依赖全局版本号 | 人工审阅稍慢易过期 |
+| MCP 写暂存效果 | [transport-builder.ts#L46](../../packages/ports/src/mcp/transport-builder.ts#L46) | 300 秒 | 无 | 全局版本号 + 启动代际 | 离页片刻易过期；按源码推断重启推进 `boot_epoch` 后旧票据会被拒（待重启实测） |
+| S2 执行票据 `CapToken` | [saga-backend.ts#L138](../../apps/daemon/src/s2/saga-backend.ts#L138) | 10 分钟 | 无 | 内存中止 / 全局版本号 | 长任务超时可能在执行步内被拒 |
+| 浏览器 Session / 令牌 | [session-auth.ts#L7](../../apps/daemon/src/security/session-auth.ts#L7) | 7 天（纯内存） | 无 | 重启即清，缺单端撤权 | 不绑定授权版本号；静态 `daemon.token` 无过期 |
+| 外部记忆 MCP 令牌 | [stores/mcp-memory.ts#L160-L163](../../apps/daemon/src/stores/mcp-memory.ts#L160-L163) | 永不过期（`NULL`） | 不适用 | `revokeClient` 即刻失效 | 缺少默认短期期限与轮换 |
+| IME 设备令牌 | [ime/pairing.ts#L41](../../packages/ports/src/ime/pairing.ts#L41) | 1h 访问 + 30d 滚动 | **有** | **独立 `ime_authority_epoch`，秒级单/全设备撤权** | **当前最佳参考实现** |
+| 远端节点租约 | [routes/nodes.ts#L332-L369](../../apps/daemon/src/routes/nodes.ts#L332-L369) | 受上限约束 | 无 | 推送签名撤租消息 | 离线节点依赖租约自然到期兜底 |
+
+- **核心断层**：① KEK 缺受控续租路径（源码推断风险，直接影响日用目标，需先复现再修）；② [routes/trust-cells.ts#L51-L91](../../apps/daemon/src/routes/trust-cells.ts#L51-L91) 冻结/撤权未调用 `abortS2RunsForTarget`，在跑任务不会立即停住；③ 全局 `authority_epoch` 过粗，IME 已被迫单建域级版本号；④ 给人确认的业务意图有效期与给机器执行的短票据混为一谈。
+- **提案（归入 A3 / 后续）与证伪条件**：先对 24h KEK 过期做可控时钟复现，再增加绑定钥匙串/锁屏状态的受控续租；将撤权统一接入中止在跑任务与清理未生效暂存态；中期借鉴 IME 引入按空间/按授权的分域版本号，将短命执行票据与用户显式托付解耦（托付有效且未撤权时由心跳续签短票据，撤权即停且旧权限不可续跑）。若自动续租在系统锁屏后仍允许静默解密，则必须收紧到系统解锁事件或空闲锁定阈值。
+
+### 3.6 跨来源派生数据遗忘
+
+- **现状（源码推断）**：
+  - 单分区遗忘基础扎实：[compartment-shred.ts](../../apps/daemon/src/services/compartment-shred.ts) 先落 `pending_shred_compartments` 意图，遵守内核保全阻断，执行多库 `secure_delete`、FTS5 优化与严格 WAL 截断/压缩，并已在 5 处建立来源关联表（笔记块、旁注、Wiki 编译批、记忆检查点及 Bot 产物清洗）。
+- **发现的断层（源码推断，跨 Space 残留待测试复现）**：
+  1. **多存储手工扇出易漏**：内核共享 DEK 机制（`reuseDekFromRecordId`，[store.ts#L226](../../packages/kernel/src/store.ts#L226)）生产零引用，当前依赖 [bootstrap-stores.ts#L146-L171](../../apps/daemon/src/bootstrap-stores.ts#L146-L171) 手工逐表接入。
+  2. **跨 Space 读取后的对话与轨迹残留**：遗忘源 Space 时，[shred-purge.ts#L189](../../apps/daemon/src/stores/shred-purge.ts#L189) 仅清理他区 `chat_turns` 的引用字段而保留派生答复与全文索引；[compartment-shred.ts#L249-L258](../../apps/daemon/src/services/compartment-shred.ts#L249-L258) 仅在销毁 Bot 时清理跨区 S2 轨迹，遗忘 Space 时未扫他区 S2 轨迹与快照。
+  3. **跨 Space 记忆/综合/张力卡物理残留**：[lineage-closure.ts](../../apps/daemon/src/services/lineage-closure.ts) 在查询期用三值闭包拦截发布，但未物理清除存活 Space 中经 `derived_from` 派生的记忆、向量与综合记录。
+  4. **非 Wiki 写入的挂载笔记与画布缺来源登记**：仅 [personal-wiki-compiler.ts#L433](../../packages/cognition/src/personal-wiki-compiler.ts#L433) 登记 `note_block_source_compartments`；[canvas-search.ts#L204-L218](../../packages/notes/src/canvas-search.ts#L204-L218) 仅置空存活画布引用字段，不清洗节点内已拷贝的派生文本。
+  5. **全局 `compartment_epoch` 误杀**：任意分区遗忘（含盲测揭示销毁临时分区）推进全局版本号，源码路径会令其他 Space 暂停任务永久失效。
+  6. **已知物理边界（诚实披露）**：见 [KERNEL_LIMITS.md](KERNEL_LIMITS.md) 与 `F-07.03`（内核效果表保留路径审计字符串、共享空间外发副本无法远程物理销毁、存储介质磨损均衡与系统备份不在应用层担保范围）。
+- **提案与证伪条件**：近期不破冻结，先建立统一 `ShredParticipant` 注册表防遗漏，补齐遗忘 Space 时的跨区轨迹/派生对话/派生记忆与挂载块来源清理，并在 [tests/physical-edges.test.ts](../../tests/physical-edges.test.ts) 补跨 Space 遗忘回归测试；中期按复现证据在 L2 评估分分区版本号或按需启用共享 DEK。若全量跨区扫描导致遗忘耗时过长或锁竞争严重，则改为按来源分区建统一派生索引表替代扫描。
+
+---
+
+## 4. 分阶段演进路径（按拟议范围评审，不预设换引擎 / 分库 / 删 VM）
+
+| 阶段 | 对齐路线图 | 范围边界 | 冻结约束 |
+| --- | --- | --- | --- |
+| **近期 · 最小交接闭环** | **A1-2**（拟议范围，待评审） | **四项拟议改动**　① 回执（区分已发生动作与后续任务，杜绝误报成功）；② 事件（`note_patch_blocks` 等补发 `note.updated`）；③ 跳转（同一暂停点一次决定，可回原笔记按新版本继续）；④ 块保护（`noteBlockAdapter` 保留 `surface` 块）。另须核对[并发重放](ROADMAP.md#a1-验收基线)，不得删除另一端新增的段落。**不改默认续跑、不改授权策略、不加撤销快照或新任务契约。** | 严守 Ring-0/1 冻结 |
+| 执行底座 · 本机对照已完成 | P0-PoC | [实验记录](../research/execution-recovery.md)支持先验证扩展 S2，暂缓引入两项 Pi 组件。仍需实测真实跨机、费用核对与跨来源遗忘 | 不改变当前依赖或内核 |
+| **中期 · 恢复、托付与解耦** | **A2 / A3 备选** | 待评审的方向：A2 只读恢复查询、双端单次生效、续跑生命周期与上下文保鲜、Web 单一契约来源；A3 显式 Default B 托付（含笔记直写与批次统一风控及撤销快照评估）、SSE 与任务解耦及显式 `stop`、KEK 受控续租与撤权即停、S2 污点传播与跨区遗忘补缺。 | 严守 Ring-0/1 冻结 |
+| **远期 · 证据驱动微调** | **v0.6 日用 → v1.0** | 仅在上层出现具体失败复现且经独立双签与 Lev 批准后，才评估 L2 内核微调（分域版本号、持久披露计数、外部效果查证闭环）、远端节点真实执行与基于 `SurfaceSpec`/`Playbook` 的个人 App 演进。 | 须上层复现 + 双签 + Lev 批准 |
+
+---
+
+## 5. 待 Lev 决定的不可逆架构与契约议题
+
+以下重大取舍均保留给 Lev 基于实测证据决定，本轮不擅自修改生产策略或核心契约：
+
+1. **执行底座的长期承诺**　[本地对照](../research/execution-recovery.md)支持先延伸 S2。只有在上游能减少长期维护、授权与效果保持单一归属、组件退出后仍能恢复与遗忘时，再评估正式接入。
+2. **Default B 显式托付的存量迁移与边界**：存量已挂载空间默认不自动升级为已托付；确定首次明确托付的默认期限、预算上限与扩权提示方式。
+3. **付款控制与独立钱包连接器（候选方案，尚未批准）**：是否引入独立钱包连接器及可选事先限额；明确额度并非默认开通，且浏览器、终端、第三方 MCP 等其他渠道的付款、订阅与提预算仍须独立强确认与硬限制。
+4. **远程只读 MCP 与云模型默认外发策略**：接触 Space 私有内容或受外部不可信内容污染时，采用连接器级显式勾选 + 污染后外发确认，还是每次传出私有片段前确认。
+5. **Ring-0 演进窗口（L2 不可逆契约）**：若多 Space 并发与盲测揭示真实复现全局版本号跨区误杀，是否批准小范围 L2 内核升级（分域版本号 + 持久化披露计数）。
+6. **个人软件**　App 延续 Artifact 身份、数据、版本与权限边界。先复用 `SurfaceSpec` 和 `Playbook`。若真实旅程证实能力不足，再提请评估受限运行时。
+
+---
+
+## 6. 验收状态与未测边界
+
+| 证据级别 | 已核验内容 | 边界与说明 |
+| --- | --- | --- |
+| 原型 | [冬季刊交接](../design/prototypes/agentic-os-handoff.html) | 验证信息呈现与操作流，不代替生产浏览器验收 |
+| 确定性测试 | [架构门禁](../../tests/boundary.test.ts)与[交接复现](ROADMAP.md#a1-验收基线) | 脚本安排了模型调用，不能证明自主判断 |
+| **源码推断** | 本文 §1–§3 的链路剖析（含 SSE 连接中止机制、KEK 24h 无续租、MCP/云模型双向污点断链、跨 Space 遗忘缺口等），均已核对对应源码路径与行号。 | 静态分析不等于已实测复现，不得替代真实验收。 |
+| 真实运行 | [执行实验](../research/execution-recovery.md)在隔离目录运行本地进程并注入故障 | 浏览器切页、真实云模型、长驻授权过期与跨设备实机联调待验收 |
+| 未测 | 显式托付、同范围重用和撤权，双端接管，短期授权续租，跨空间清理索引与派生副本 | 逐项核对原件、事件与权限。[F-01.07](FEATURE_MAP.md) 保持部分交付 |

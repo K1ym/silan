@@ -27,6 +27,7 @@ import type {
   DaemonSpace,
   DaemonSpaceBot,
   DaemonWorkstream,
+  DetachedRunStatusView,
   PersistedBotTurn,
   PersistedSpaceTurn,
   QuickSummonResponse,
@@ -379,6 +380,7 @@ export class SilanCoreClient extends SilanHttpBase {
       thinkingEffort?: string;
       harness?: BotHarness;
       fallbackCandidates?: FailoverCandidate[];
+      detachOnDisconnect?: boolean; clientRequestId?: string;
     },
     onEvent: (ev: DaemonSseEvent) => void,
     signal?: AbortSignal,
@@ -401,14 +403,17 @@ export class SilanCoreClient extends SilanHttpBase {
 
   listSpaceTurns(
     spaceId: string,
-    opts?: { conversationId?: string; limit?: number; beforeMs?: number },
+    opts?: { conversationId?: string; limit?: number; beforeMs?: number; includeRecovery?: boolean; includeRunStatus?: boolean },
   ) {
     const params = new URLSearchParams();
-    if (opts?.conversationId) params.set("conversationId", opts.conversationId);
+    const conversationId = opts?.conversationId?.trim();
+    if (opts?.includeRecovery && conversationId) params.set("includeRecovery", "1");
+    if (opts?.includeRunStatus && conversationId) params.set("includeRunStatus", "1");
+    if (conversationId) params.set("conversationId", conversationId);
     if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
     if (opts?.beforeMs !== undefined) params.set("beforeMs", String(opts.beforeMs));
     const q = params.toString();
-    return this.request<{ spaceId: string; conversationId: string | null; turns: PersistedSpaceTurn[] }>(
+    return this.request<{ spaceId: string; conversationId: string | null; turns: PersistedSpaceTurn[]; runs?: DetachedRunStatusView[] }>(
       "GET",
       `/api/spaces/${encodeURIComponent(spaceId)}/turns${q ? `?${q}` : ""}`,
     );
@@ -556,6 +561,7 @@ export class SilanCoreClient extends SilanHttpBase {
     thinkingEffort?: string;
     harness?: BotHarness;
     fallbackCandidates?: FailoverCandidate[];
+    detachOnDisconnect?: boolean; clientRequestId?: string;
   }) {
     return this.request<RuntimeTurnResponse>("POST", "/api/runtime/turn", {
       ...payload,
@@ -579,6 +585,7 @@ export class SilanCoreClient extends SilanHttpBase {
       thinkingEffort?: string;
       harness?: BotHarness;
       fallbackCandidates?: FailoverCandidate[];
+      detachOnDisconnect?: boolean; clientRequestId?: string;
     },
     onEvent: (ev: DaemonSseEvent) => void,
     signal?: AbortSignal,

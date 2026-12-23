@@ -2,7 +2,7 @@
 
 > **状态**：Phase 1 方案草案（已完整融合 Lev 补充核心目标 #11：Prompt 与 Loop 策略外置化 + 安全热更新；待独立跨模型 Plan Review `VERDICT: APPROVE` 及 Lev 批准后按波次启动实施；当前 `0` 实现代码修改）。
 > **工作分支**：`feat/s2-harness-v2`（基于 `origin/main` `1572ebd` 独立 worktree）。
-> **调研依据**：[`docs/research/s2-harness-v2-research.md`](../research/s2-harness-v2-research.md)、[`docs/research/v0.5-research.md`](../research/v0.5-research.md)、[`docs/architecture/TECH_STACK.md`](../architecture/TECH_STACK.md)、[`docs/brand/BRAND_GUIDELINES.md`](../brand/BRAND_GUIDELINES.md) §5。
+> **调研依据**：[`docs/research/s2-harness-v2-research.md`](../research/s2-harness-v2-research.md)、[`docs/research/v0.5-research.md`](../research/v0.5-research.md)、[`docs/architecture/TECH_STACK.md`](../../architecture/TECH_STACK.md)、[`docs/brand/BRAND_GUIDELINES.md`](../../brand/BRAND_GUIDELINES.md) §5。
 
 ---
 

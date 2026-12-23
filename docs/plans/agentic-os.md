@@ -2,7 +2,7 @@
 
 [产品方向](../PRODUCT_DIRECTION.md) · [路线图与排期](../architecture/ROADMAP.md#direction-review) · [功能交付记录](../architecture/FEATURE_MAP.md)
 
-**这一轮聚焦一件事，同时提前收口一项关键选型。** 用冬季刊的一次交接检验共同工作现场：你看到两份稿子改到了哪里，亲手纠正核对说明，把同一份说明交回给她。执行上拆为 **`A1-1`（复现、原型与契约锁定）** 与 **`A1-2`（原型签字后的最小交接闭环实现）**，并并行启动 **`P0-PoC`（S2 vs Pi Durable / Pi Env 限时选型）**，在 A2 锁定恢复契约前先判生死。
+**战役一的验收样例**　看清两份稿子改到了哪里，亲手纠正核对说明，把同一份说明交回给她。当前证据见[交接断点](../product/NOW.md#31-交接回执笔记保真与续跑断点)。本页给出复现与拟议验收条件，实施与视觉审批分别记录。
 
 [W3-FE 的开发顺序](../architecture/ROADMAP.md#direction-review)从这次交接开始。后续的自主执行、长期理解和个性化工具都要沿用同一份工作，分别验证离开后能否继续、下次能否正确理解、再次使用时能否保留手改。
 
@@ -33,29 +33,15 @@
 
 ## 今天能派什么
 
-**评审范围**　2026-12-22，原计划与测试见 `aff0815`，原计划第二轮复核通过，记录见 `a8b3557`。随后增加动态笔记交接验证与独立复审修补：将 A1 拆清为 `A1-1`（取证、原型与契约锁定）和 `A1-2`（含笔记刷新/跳转与 `surface` 块保护的最小交接闭环），补回 `P0-PoC`（S2 vs Pi Durable / Pi Env）并置于 A2 前，授权提案同步补回空间/专用设备级充分授权（YOLO）选项交 Lev 决定。
+原计划与测试见 `aff0815`，原计划第二轮复核见 `a8b3557`。后续补充笔记交接与执行实验。历史审批不覆盖新增范围。
 
-**现在可派 `A1-1` 与 `P0-PoC`。** `A1-2` 的数据/契约/单测层可在计划复核通过后按[双轨规则](../DEV_WORKFLOW.md#2-six-step-task-loop)先行，视觉 UI 实现须等 `A1-1` 原型经 Lev 签字；B、C 仅补充只读证据。三项产品验收均未完成。
-
-**给下一位主控的开工指令，可直接复制**
-
-> 读 docs/architecture/ROADMAP.md 的 Direction review 和 docs/plans/agentic-os.md。并行启动两件事：① 做 **A1-1**：用同一次真实暂停对照两个入口和磁盘，在 `docs/design/prototypes/agentic-os-handoff.html` 走通「打开核对说明 → 我改周一 → 她按周一继续」，交回可重跑的失败复现、原型、原件前后差异及 `A1-2` 契约草案；② 做 **P0-PoC**：1–2 天只读/沙箱对照「扩展 S2」与「接入 `pi-durable` / `pi-env`」的后台续跑、崩溃恢复与远程执行能力，在 A2 锁契约前给出去留结论。B、C 只补只读证据。本轮不改授权默认值与人工段落保护，视觉 UI 等 Lev 审过原型再动工。
-
-| 卡片 | 已复核的事实 | 下一步的边界 |
-| --- | --- | --- |
-| A1-1 · 复现、原型与契约 | 新目录连续六批，单文件暂停 5 次，双文件 6 次。[测试](../../tests/authorization-journey.test.ts)覆盖文件和撤回。时间线把未续跑、续跑失败、再次暂停都显示为已继续 | 交出失败复现、原型与 `S2FiberResumeOutcome` / 笔记交接契约草案。分开记暂停、点击和整项交付 |
-| A1-2 · 最小交接闭环 | [tool-backend.ts](../../apps/daemon/src/s2/tool-backend.ts#L389) 修改笔记不发 `note.updated`；[noteBlockAdapter.ts](../../apps/web/src/features/notes/noteBlockAdapter.ts#L68) 保存可能将 `surface` 块降级为 `paragraph`；对话结果无直达原笔记入口 | 原型签字后落地：修诚实回执（含 `@silan/ui` 与 `ui-docs` 下游同步）、补发 `note.updated`、加结果跳原笔记入口、独立修复 `surface` 块保护 |
-| P0-PoC · S2 vs Pi 选型 | `pi-durable`（后台续跑/恢复）与 `pi-env`（终端/SSH/远程设备）均未安装实测；[CLI 节点](../../apps/cli/src/commands-nodes.ts#L118)当前仅回传输入摘要 | 限时 1–2 天只读/沙箱同条件对照，验证替换与退出条件，在 **A2 锁契约前** 决定后台续跑与远程执行归属 |
-| B · 一次例外 | [换对话实测](../../tests/decision-continuity.test.ts)首轮可见 2/5 线索（哑光纸、灯下反光），漏掉例外、恢复条件和未发草稿；指定搜索历史后可得 5/5 | 观察她是否主动查证，换种说法再试，核对真实发送记录 |
-| C · 第二份报价 | [关库重开](../../tests/quote-tool-journey.test.ts)后单价还在，改数量能从 240 算到 360。两次计算共用一个结果，旧报价尚未独立保存 | 衔接 A1-2 的 `surface` 块保护后，继续只读验证界面直接报价、提议改规则与保留两份记录 |
+- **A1（数据/事件修复已落地，历史基线作回归对照）**　`930c732` 历史基线（[交接脚本](../research/handoff.mjs)、[验收基线](../architecture/ROADMAP.md#a1-验收基线)）复现的回执误报、`surface` 降级、并发误删与 `note.updated` 缺失已由工作区数据与事件层修复（[a1-receipts.test.ts](../../apps/web/tests/a1-receipts.test.ts)、[a1-note-integrity.test.ts](../../apps/web/tests/a1-note-integrity.test.ts)、[a1-note-events.test.ts](../../tests/a1-note-events.test.ts)）；浏览器直达原件、真实模型主动重读与独立交付复核待补。
+- **A2（个人单批恢复已过隔离验收）**　个人空间本人主智能体单 `batch_coedit` 暂停点的只读找回（`includeRecovery=1`）、一次确认提交与原地更新完整正文已过隔离 daemon 与真实浏览器验收（模拟模型，[a2-turn-recovery.test.ts](../../tests/a2-turn-recovery.test.ts)、[Web a2-turn-recovery.test.ts](../../apps/web/tests/a2-turn-recovery.test.ts)）；不含 `mcp_effect`/Bot/共享空间与跨标签未发起方正文实时推送。
+- **A3-1 / A3-2（隔离验收与独立复核已过，生产默认未改）**　`A3-1`（`explicit_default_b` 对话内确认/`until_revoked`/`finite` 优先、C1–C3，见[授权页](authorization-journey.md)）与 `A3-2a/2b/2c`（`enableDetachedRuns=true` 主动停/离页继续、审批后 `/resume` 脱离、双进程 `SIGKILL` 对账 `interrupted` 不自动继续、本地受限 `bwrap`/回环 MCP，见下文）已在临时测试配置下通过隔离实测与旧卡/撤权/切空间独立复核（完整证据与未测边界以[当前可用](../product/NOW.md#31-交接回执笔记保真与续跑断点)为准）；生产默认维持关闭且零存量迁移，[F-01.07](../architecture/FEATURE_MAP.md#L42) 保持 `[~]`。B、C 暂只补证据；三次完整产品验收均未完成。
 
 ### A1　看清结果，接手改，再交回（`A1-1` 取证与原型 → `A1-2` 最小交接闭环）
 
-> 给执行 Agent（`A1-1`）　从新个人空间的真实对话出发，用两份稿子与一篇「冬季刊核对说明」复现一次批准后的全部结果与笔记交接断点。给出两个入口一致的回执对照和可接手的下一步。
->
-> `A1-1` 不改变默认续跑、授权范围、内核或后台生命周期。保留拒绝、过期、回滚和旧服务行为。
->
-> 跑下方 A 组。交付失败用例、响应与界面逐项对照及原件差异，标明真实复现或模拟。主控据此制作 `docs/design/prototypes/agentic-os-handoff.html`，展示从结果回到原笔记、保存纠正、继续和遇到冲突。原型通过审批后按下方分工推进 `A1-2`。
+核对两类组件、三处入口。时间线和对话下方的批改卡之外，[工作台](../../apps/web/src/components/workbench/S2WorkbenchSection.tsx#L66)也显示批改卡。用同一暂停点验证从任一处决定后，其他入口及时失效且能看到后续结果。保留拒绝、过期、回滚和旧服务行为。原型不改变生产默认续跑、授权、内核或任务生命周期。
 
 **回执分两行判断。** 第一行说已经发生的动作，第二行说剩余的任务。两行可以同时成立。核对[动作结果](../../apps/daemon/src/s2/resume-runner.ts#L137)、[是否续跑](../../apps/daemon/src/s2/resume-runner.ts#L210)和[后续响应](../../apps/daemon/src/s2/resume-runner.ts#L320)。
 
@@ -68,23 +54,15 @@
 | 无新暂停点 | 展示实际答复。零剩余步数、空答复或缺产物都不能单凭成功标记结案。对照两份文件、核对说明和第一行动作结果验收 |
 | 双端同时答复、权限或数据失效 | 区分[已处理或已彻底遗忘](../../apps/daemon/src/s2/resume-runner.ts#L51)与[唤醒被拒](../../apps/web/src/api/s2Api.ts#L100)。前者分别按 409 刷新已有结果、410 停止并清理失效展示。不要把所有冲突归作重复答复 |
 
-**A1-2 最小交接闭环包含两条互补改动。** ① **诚实回执**：对照[时间线](../../apps/web/src/ui/ai/S2ExecutionTimeline.tsx#L99)和[批改卡](../../apps/web/src/ui/ai/S2BatchConfirmCard.tsx#L27)，同一暂停点只需一次决定，附言未传达时不能表示已采纳，未知时不承诺一定可继续，并同步更新 `@silan/ui` 与 `apps/ui-docs` 下游消费方；② **动态笔记交接最小修复**：在[智能体编辑入口](../../apps/daemon/src/s2/tool-backend.ts#L389)补发与[笔记路由](../../apps/daemon/src/routes/notes.ts#L417)同构的 `note.updated` 事件、为对话/回执补上直达对应动态笔记的打开入口，并独立修复[笔记编解码](../../apps/web/src/features/notes/noteBlockAdapter.ts#L68)避免保存相邻段落时把 `surface` 块降级为 `paragraph`。[复现记录](authorization-journey.md)列出入口、返回值与文件差异。
+**A1-2 范围**　[时间线](../../apps/web/src/ui/ai/S2ExecutionTimeline.tsx#L99)与[批改卡](../../apps/web/src/ui/ai/S2BatchConfirmCard.tsx#L27)共享结果判断。附言未传达时不能表示已采纳。核对[直写](../../apps/daemon/src/s2/tool-backend.ts#L389)和[批次](../../apps/daemon/src/s2/saga-backend.ts#L426)两条路径的 `note.updated` 与原件跳转。编辑相邻日期后重读 `surface` 的 ID、类型、参数、公式和归属。另一端同时加段落时检查[冲突重放](../../apps/web/src/features/notes/noteBlockDiff.ts#L75)，发现删除无关段落即停止，以免覆盖并发工作。
 
-**A2 由主控在 `P0-PoC` 结论落地后单列只读契约提案。** [快照标记](../../apps/daemon/src/s2/turn-persistence.ts#L406)属于内部暂停状态，[批次清单](../../packages/contracts/src/v05-s2.ts#L288)没有这一信息。不能根据任务编号、暂停编号或客户端缓存推断。先提出在当前身份和权限下如何查询关联批次、有效暂停点与可尝试续跑的依据，覆盖快照过期、已消费、旧服务和撤权。说明兼容与回退，评审通过再实现。后端恢复时仍要重新核验。明确是独立批次时只提供应用改动。
+**A2 只读恢复契约已落地并过隔离验收（限个人单 `batch_coedit`）。** [快照标记](../../apps/daemon/src/s2/turn-persistence.ts#L406)属内部暂停状态，[批次清单](../../packages/contracts/src/v05-s2.ts#L288)不直接暴露；现由只读 `GET /api/spaces/:id/turns?includeRecovery=1` 经 [turn-recovery.ts#L60](../../apps/daemon/src/s2/turn-recovery.ts#L60) 校验归属与完整性并由正式 `/resume` 复验。独立批次、已消费/过期、共享/归档、Bot 与 `mcp_effect` 均排除。
 
-**A1 之后按以下次序验证。** 具体策略见[分步计划](authorization-journey.md#执行顺序)。授权生命周期、存量规则、迁移与回退未定前，保持现状。
+**A1 之后按以下次序推进（现状同步）**，授权细节见[分步计划](authorization-journey.md#执行顺序)，生产默认保持不变：
 
-1. **回来能接上。** `A2` 结合 `P0-PoC` 结论验证重进对话还能找到暂停点、选择继续、得到最终说明。当前[历史返回](../../apps/daemon/src/stores/settings.ts#L294)缺少批次和暂停点关联。先核对真实产物，避免重做。
-2. **范围内少打断与充分授权。** 对齐[三档授权提案](authorization-journey.md#2-再让授权范围内的工作免重复确认并支持显式开启充分授权)交 Lev 决定：明确区分「仅本次」、个人目录持续允许（同范围六轮目标 0 次重复确认，事后可查可撤），以及用户主动为指定空间或专用设备开启的**充分授权（YOLO 模式，大幅减少中途打断，诚实告知边界与一键停权）**。**真实花钱（付款、购买、订阅、提高预算上限）与扩大访问范围始终强制确认**；外部不可信内容（网页/邮件/他人消息）永不继承自主授权；保留未授权对照，不根据同意次数推定新权限。
-3. **离开能继续，叫停能停住。** 按 `P0-PoC` 选定的恢复底座分别验收切页、断网、主动停止、重启、撤权和结果未知。记录已执行的动作、最后费用及恢复后的版本。
-
-### P0-PoC　S2 vs Pi Durable / Pi Env 限时选型（A2 前收口）
-
-> 给研究/验证 Agent　1–2 天只读/沙箱对照（不改动主仓生产契约与 `package.json` 正式依赖）。在独立临时目录跑通同一份冬季刊长任务、断线/进程重启恢复及远程设备执行，正面对比「扩展现有 S2」与「经薄端口引入 `pi-durable` / `pi-env`」。
->
-> 不整仓分叉，不动 Ring-0/1，不引入第二套独立权限真相源。
->
-> 交付同模型/同预算下的对照表：任务完成率、被迫中断次数、崩溃重放重复副作用风险、撤权与 0 字节遗忘兼容性、撤出组件后的可恢复性及长期维护面，给出“扩 S2 / 局部接 Pi / 放弃”的明确建议，作为 A2/A3 锁定契约的前置依据。
+1. **回来能接上（A2 已过隔离验收）。** 隔离 daemon 与真实浏览器（模拟模型）已验通重进找回有效暂停点、一次确认提交并原地更新完整正文、旧按钮失效；结果未知禁重放。
+2. **范围内少打断（A3-1 隔离验收与独立复核已过，默认未切）。** 保留未授权对照、单次不晋级、对话内显式 `until_revoked`/`finite` 托付与 C3 自然语言撤权及旧卡同步（模拟模型与 4 篇合成稿，详见[明确托付验收](authorization-journey.md#2-明确托付后验证范围与退出)与[当前可用](../product/NOW.md)）；默认维持 `legacy_trust_cell`。
+3. **离开能继续，叫停能停住（A3-2 隔离验收与独立复核已过，默认未切）。** 已验普通后台离页/UI 停止、审批后 `202` 离页重进、运行中目录撤权、短期凭证到期重验、本地受限工具、双进程 `SIGKILL` 对账（`interrupted` 不自动继续）及刷新/切空间丢终态通知时序修复（未重跑整套浏览器；详据见[当前可用](../product/NOW.md#31-交接回执笔记保真与续跑断点)）；默认维持 `enableDetachedRuns=false`。
 
 ### B　换对话后带回原因和进度
 
@@ -118,26 +96,81 @@
 
 ## 主控如何组织执行
 
-**一轮集中交付一个用户能验收的闭环。** 主控先推进 `A1-1`（锁定响应样本、原件版本、契约与原型）并并行发起 `P0-PoC`。通过[现有评审流程](../DEV_WORKFLOW.md#2-six-step-task-loop)后按双轨推进 `A1-2`：纯数据/后端事件/块保护与单测可在计划通过后先行，视觉/布局组件改动严格等待 Lev 签字批准 `A1-1` 原型。
+**集成责任**　主控核对[Web 类型](../../apps/web/src/lib/v05Contracts.ts#L79)、[对话状态](../../apps/web/src/hooks/useThreadStream.ts#L31)、[对话流](../../apps/web/src/components/ConversationStream.tsx#L84)与工作台入口，负责端到端交付。开工时按改动分配唯一写入人。遵守[局部门禁](../../apps/web/tests/wave-e4-stage2-s2-cli.test.ts#L325)，按领域组织逻辑。
 
-| 负责人 | 唯一写入范围与交接（含硬 LOC 红线提示） |
+| 核对面 | 受影响的文件与行为 |
 | --- | --- |
-| 主控 | 负责 `A1-1` 原型、`P0-PoC` 汇总和[Web 类型](../../apps/web/src/lib/v05Contracts.ts#L79)契约锁定。`A1-2` 集成[对话状态](../../apps/web/src/hooks/useThreadStream.ts#L31)、[对话流](../../apps/web/src/components/ConversationStream.tsx#L84)（**硬上限 `308/320` 行，仅余 12 行，新增逻辑须抽 helper**）、[工作区入口](../../apps/web/src/components/workbench/S2WorkbenchSection.tsx#L67)及结果直达原笔记接线。A2 待 `P0-PoC` 收口后单列评审 |
-| 数据与笔记交接 Agent | [请求与兼容](../../apps/web/src/api/s2Api.ts#L66)和拟新增的 `apps/web/src/lib/s2ResumeOutcome.ts`（沿用[已有摘要](../../apps/web/src/lib/s2TimelineSummary.ts)且**严守 `92/100` 行上限，仅余 8 行**，约束见[门禁](../../apps/web/tests/wave-e4-stage2-s2-cli.test.ts#L325)）；后端在[智能体笔记编辑入口](../../apps/daemon/src/s2/tool-backend.ts#L389)补发 `note.updated` 事件；前端独立修复[笔记编解码](../../apps/web/src/features/notes/noteBlockAdapter.ts#L68)防止保存相邻段落时把 `surface` 块降级为 `paragraph` |
-| 交互与组件库 Agent | [时间线适配](../../apps/web/src/ui/ai/S2ExecutionTimeline.tsx)、[批改适配](../../apps/web/src/ui/ai/S2BatchConfirmCard.tsx)、[纯时间线](../../packages/ui/src/ai/ExecutionTimeline.tsx#L13)（**硬上限 `218/240` 行，仅余 22 行**）、[纯批改卡](../../packages/ui/src/ai/BatchConfirmCard.tsx#L170)、[对应展示类型](../../packages/ui/src/lib/types.ts#L83)，并同步其直接下游：[AgentTurnBody](../../packages/ui/src/ai/AgentTurnBody.tsx#L14)、[@silan/ui/ai 导出](../../packages/ui/src/ai.ts#L31)、[ui-kit 测试](../../packages/ui/tests/ui-kit.test.ts#L168)、[S2 流程台](../../apps/ui-docs/src/flows/S2AndPrivacyFlows.tsx#L271)与[工作区故事](../../apps/ui-docs/src/stories/workspaceStories.tsx#L130)。视觉实现等原型通过 |
-| 场景测试 Agent | 独占[兼容与组件渲染测试](../../apps/web/tests/v055-s2-stream.test.ts#L277)、[回执与 LOC 门禁测试](../../apps/web/tests/wave-e4-stage2-s2-cli.test.ts#L294)、[笔记块回归测试](../../apps/web/tests/v055-notes-craft.test.ts)、[恢复用例](../../tests/s2-v2-wave3.test.ts#L830)与[笔记事件用例](../../tests/v03-notes.test.ts#L192)。交叉验证拒绝后仍续跑、回滚后有答复、再次暂停、双端同时处理、`note.updated` 广播与 `surface` 块保留 |
+| 数据与笔记 | [请求与兼容](../../apps/web/src/api/s2Api.ts#L66)、[已有摘要](../../apps/web/src/lib/s2TimelineSummary.ts)、笔记更新事件、缓存和[编解码](../../apps/web/src/features/notes/noteBlockAdapter.ts#L68) |
+| 交互与组件库 | [时间线适配](../../apps/web/src/ui/ai/S2ExecutionTimeline.tsx)、[批改适配](../../apps/web/src/ui/ai/S2BatchConfirmCard.tsx)、[纯时间线](../../packages/ui/src/ai/ExecutionTimeline.tsx#L13)、[纯批改卡](../../packages/ui/src/ai/BatchConfirmCard.tsx#L170)、[对应展示类型](../../packages/ui/src/lib/types.ts#L83)，并同步其直接下游：[AgentTurnBody](../../packages/ui/src/ai/AgentTurnBody.tsx#L14)、[@silan/ui/ai 导出](../../packages/ui/src/ai.ts#L31)、[ui-kit 测试](../../packages/ui/tests/ui-kit.test.ts#L168)、[S2 流程台](../../apps/ui-docs/src/flows/S2AndPrivacyFlows.tsx#L271)与[工作区故事](../../apps/ui-docs/src/stories/workspaceStories.tsx#L130)。视觉实现等原型通过 |
+| 场景测试 | [兼容与组件渲染测试](../../apps/web/tests/v055-s2-stream.test.ts#L277)、[回执与 LOC 门禁测试](../../apps/web/tests/wave-e4-stage2-s2-cli.test.ts#L294)、[笔记块回归测试](../../apps/web/tests/v055-notes-craft.test.ts)、[恢复用例](../../tests/s2-v2-wave3.test.ts#L830)与[笔记事件用例](../../tests/v03-notes.test.ts#L192)。交叉验证拒绝后仍续跑、回滚后有答复、再次暂停、双端同时处理、`note.updated` 广播与 `surface` 块保留 |
 
-主控在 `docs/design/prototypes/agentic-os-handoff.html` 制作 `A1-1` 原型。原型生成后执行 `node scripts/verify-prototype.mjs docs/design/prototypes/agentic-os-handoff.html` 及品牌检查，覆盖 1280、728、390 三种宽度与明暗两色，再提交独立评审和 Lev 试用。当前没有该原型。
+每轮用写作者、店主、开发者的等价任务复核，分别看稿件、价目表、项目文件。独立 QA 从默认入口重走，涉及权限和数据的改动保留独立安全审查。
 
-`P0-PoC`、B、C 均为只读/沙箱验证，各交一份结果给主控汇总，不并行改主仓共享文件。每轮用写作者、店主、开发者的等价任务复核，分别看稿件、价目表、项目文件。独立 QA 从默认入口重走，涉及权限和数据的改动保留独立安全审查。Lev 决定排期、三档授权默认值（含充分授权边界）、不可逆契约和最终试用结论。
+### 2026-12-22 · A1 到 A2 数据与交接契约（A1 数据/事件层已落地 · A2 个人单批恢复已过隔离验收）
+
+基线 `930c732` 加当前工作区。以下 A1 数据/事件修复与 A2 个人单批恢复均已落地并通过隔离测试（保留默认 `continueRun: false`、人工保护、旧服兼容与冻结内核，浏览器直达原件入口与独立交付复核待补）：
+
+| 唯一写入范围 | 已落地行为与验证证据（均用模拟模型与临时隔离目录） |
+| --- | --- |
+| Web 回执 · `s2Api.ts`、`v05Contracts.ts`、`s2ResumeOutcome.ts`、`useS2Decision.ts`、两处 `ui/ai/S2*.tsx` 与 [a1-receipts.test.ts](../../apps/web/tests/a1-receipts.test.ts)（7/7） | 动作与后续两行分离，新暂停优先，拒绝/失败/未知单列且不伪称采纳附言；三入口共享 Query 单飞状态，409 刷新、410 清失效，旧服兼容不盲重试。 |
+| Web 笔记 · `features/notes/`（`noteBlockAdapter`、`noteBlockDiff`、`noteConflictReplay`、`noteSurfaceGuard`、`noteEditorActions`）与 [a1-note-integrity.test.ts](../../apps/web/tests/a1-note-integrity.test.ts)（6/6） | 三方冲突规划仅重放不冲突本地变更，远端新增与 `surface` 块保真；同块冲突或基线不全即停保双方。 |
+| daemon 笔记 · `s2/{note-events,tool-backend,saga-backend}.ts` 与 [a1-note-events.test.ts](../../tests/a1-note-events.test.ts)（4/4） | 直写、批写与实际恢复后发出真实单调版本 `note.updated`；失败/未恢复静默；独立笔记不随稿件批次撤回。 |
+| A2 恢复 · `routes/conversations.ts`、`s2/turn-recovery.ts`、`useThreadStream.ts`、`useS2Decision.ts` 与 [a2-turn-recovery.test.ts](../../tests/a2-turn-recovery.test.ts)（4/4）+ [Web a2-turn-recovery.test.ts](../../apps/web/tests/a2-turn-recovery.test.ts)（5/5） | 隔离 daemon + 真实浏览器验通本人活跃个人空间主智能体单 `batch_coedit` 暂停点的只读找回、一次确认提交与原地更新完整正文（切视图与侧栏重进一致、旧按钮失效、重进 `recovery: null`）；排除 `mcp_effect`、Bot、共享/归档空间与跨标签未发起方正文实时推送。 |
+
+- **A2 只读约束（保持不变）**：[conversations.ts#L122](../../apps/daemon/src/routes/conversations.ts#L122) 仅在 `conversationId` 明确且 `includeRecovery=1` 时调用 [turn-recovery.ts#L60](../../apps/daemon/src/s2/turn-recovery.ts#L60) 核验 `suspended` + `staged` + `hasResumeSnapshot` + `manifestDigestSha256` + 授权/预算一致性，不跑模型、不消费唤醒、不靠客户端缓存补齐；权限失效、已消费、`OutcomeUnknown`、非本人或旧服均省略恢复对象，由正式 `/resume` 复验。
+
+<a id="2026-12-23--a3-2-后台执行与恢复实施计划a3-2a2b2c-隔离后端与-web-单元已落地--生产默认未改--web-联调与交付复核待追补"></a>
+### 2026-12-23 · A3-2 后台执行与恢复实施计划（`A3-2a/2b/2c` 隔离验收与独立复核已过 · 生产默认未改）
+
+基于 `930c732` 加当前工作区、[运行中任务实测补遗](../research/execution-recovery.md#a3-运行中任务现状实测补遗--2026-12-23)与独立复核/实测。**总约束（生产默认未改）**：生产默认维持 `authorizationMode="legacy_trust_cell"`（[index.ts#L205](../../apps/daemon/src/index.ts#L205)）与 `enableDetachedRuns=false`（[index.ts#L196](../../apps/daemon/src/index.ts#L196)）；禁止对真实存量库执行迁移；不建新表、不造通用任务系统、不增新视觉/DOM、不改冻结 Ring-0/1、不扩大主机/网络/外部权限。**产品口径**：正常聊天交代工作，缺授权时对话内出简短卡片（非设置页流程），确认后同一任务继续；持续托付未指定期限为显式 `until_revoked`（持续有效，直到你撤销，有限期 `finite` 优先，单次不晋级，绝不因缺字段/旧记录/含糊输出升永久且严禁永久执行凭证）；**停止本次、撤权、撤回、遗忘四分独立，离页不是停止，崩溃对账只落 `interrupted` 不自动继续，任何未知结果禁止自动重放**；端到端托付与撤权验收前 [F-01.07](../architecture/FEATURE_MAP.md#L42) 保持 `[~]` 部分交付。
+
+#### 1. `A3-2a` 现状台账（已实装含真实 `SIGKILL` 验收，默认关闭）
+
+- **已实现并实测通过（仅 `enableDetachedRuns=true` + 临时数据 + 模拟模型生效）**：
+  - `A3-2a-0`：显式 `POST /api/spaces/:id/s2/runs/:runId/stop`（[s2-runs.ts#L219-L474](../../apps/daemon/src/routes/s2-runs.ts#L219-L474)）、`ActiveS2RunAbort.abortReason`、`aborted` 防覆写、Web [s2RunApi.ts#L282](../../apps/web/src/api/s2RunApi.ts#L282) 与 [useThreadStream.ts#L59](../../apps/web/src/hooks/useThreadStream.ts#L59) `detachStreamView`/`stopRun` 拆分（[a3-stop-run.test.ts](../../tests/a3-stop-run.test.ts)、[a3-detach-stop.test.ts](../../apps/web/tests/a3-detach-stop.test.ts)）。
+  - `A3-2a-1`：普通个人空间主智能体 S2 回合受理防重（[attempts.ts#L541-L585](../../apps/daemon/src/stores/attempts.ts#L541-L585)、[detached-runs.ts#L73-L136](../../apps/daemon/src/runtime/detached-runs.ts#L73-L136)，关闭默认零 `ALTER TABLE`/零访问新列、传新字段返 `501`）；断 SSE 后台续跑、共享 `turnRedactor` 归后台 `.finally()` 清空、真正 committed 后才写唯一 `chat_turns`（停止/失败/中断零假对话）；只读实况 `GET /api/spaces/:id/s2/runs/:runId`（[s2-runs.ts#L148-L218](../../apps/daemon/src/routes/s2-runs.ts#L148-L218)）与 `GET /api/spaces/:id/turns?includeRunStatus=1` 顶层 `runs[]`（[conversations.ts#L125](../../apps/daemon/src/routes/conversations.ts#L125) → [run-status.ts#L131](../../apps/daemon/src/s2/run-status.ts#L131)）；费用真实派发前标 `cost_state='unsettled'` 与 `unavailable` 永久锁存（不改旧 `taskId` 预算语义）；`daemon.close()` 排水与启动孤儿对账（[detached-runs.ts#L192](../../apps/daemon/src/runtime/detached-runs.ts#L192)）；单测见 [a3-detached-attempts-store.test.ts](../../tests/a3-detached-attempts-store.test.ts)、[a3-spend.test.ts](../../tests/a3-spend.test.ts)、[a3-detached-runs.test.ts](../../tests/a3-detached-runs.test.ts)。
+  - **真实双 OS 进程 `SIGKILL` 实测通过（模拟模型）**：隔离临时目录 Step 1 `note_patch_blocks` 落盘 `rev 1→2`（`$0.016` `reported`）、Step 2 在途收 `text_delta` 时 `SIGKILL` 子进程，同数据重启自动收敛为 **`interrupted(daemon_restart)`（绝不自动继续）**、`replayForbidden:true`、`knownCostUsd:0.016`、`costState:"unsettled"`、`turns:[]`（零假对话）、`rev 2` 完整保留、同 `clientRequestId` 重试零重放（`stream:false` `200 deduplicated:true`、`stream:true` 仅 `meta+error` 无 `done`、异参 `409`）、`/stop` 幂等 `200(interrupted)`、0 幽灵任务。
+- **仍未测项**：① `files_patch_batch` 多文件写盘中段双 OS 进程 `SIGKILL`；② `bwrap` 运行中直接对 daemon 发 `SIGKILL` 的宿主机孤儿核对；③ 真实外网、云端模型与计费、外部 CLI、`ManagedBrowserPort`/`WebClipperPort` 运行与生产默认切换。
+
+<a id="2-a3-2b-隔离实现状态后端-e2e-与-web-单元已落地web-最终联调与独立交付复核待追补"></a>
+#### 2. `A3-2b` 隔离实现状态（隔离验收与独立复核已过 · 生产默认未改）
+
+沿用现有 `executor_attempts`、`run-status.ts`、`s2-runs.ts`、`detached-runs.ts`、`s2RunApi.ts`、`useS2Decision.ts`、`s2ResumeOutcome.ts`、`WsHub` 与 `workspace-grants.ts`，**零新表、零新视觉、默认开关维持关闭**：
+
+1. **后端能力发现与 `/resume` 两段离页解耦（已落地并过隔离 daemon E2E，[a3-detached-resume-e2e.test.ts](../../tests/a3-detached-resume-e2e.test.ts) 4/4；联跑 `a3-detached-runs` / `a3-workspace-grants` 17/17）**：
+   - [WorkspaceHealthSummarySchema](../../packages/contracts/src/v04-workspace-bootstrap.ts#L25) + [GET /api/workspace/bootstrap](../../apps/daemon/src/routes/workspace-bootstrap.ts#L313-L322) 仅在 `enableDetachedRuns === true` 时输出 `health.detachedRunsEnabled: true`（不暴露给未鉴权 `/health`，旧服缺省 `false`）。
+   - [ResumeS2FiberBodySchema](../../apps/daemon/src/routes/s2.ts#L38-L55) 支持可选 `detachOnDisconnect?: boolean`（缺省 `false`），Phase 1 前验全量闸门（关闭 `501`、非个人空间/非本人/归属不匹配 `403`、缺 `continueRun: true`/Bot/`grantRevokeProposal` 或 `grantDecision.mode === "revoke"` 返 `400 UnsupportedDetachedOption`——**C3 撤权不支持脱离，保持同步只读零工具**）。
+   - Phase 1 同步校验落盘；仅 Phase 2 真正启动时 `stream: false` 返 `202` `{ ...resumeOutcome, continuationDetached: true, continuationRunId, continuationAttemptId, continuationStatus: "running", ... }`（拒绝/回滚/`OutcomeUnknown`/预检失败返 `200`）；`stream: true` 先推 `action_settled` 再流式推续跑，断 SSE 仅 `detachObserver()` 不中止后台。
+2. **运行中目录撤权、短期到期重验与多 attempt 聚合（已落地并通过上述 daemon E2E）**：
+   - Phase 2 复用 [attempts.ts#L599](../../apps/daemon/src/stores/attempts.ts#L599)（`createFailoverAttempt`）+ `activeS2RunAborts`（登记 `activeGrantIds`/`activeMountRoots`）+ `turnRedactor.clear()` 归后台 `.finally()`；运行中目录撤权与 `finite` 到期重验仅中止目标目录并落 `aborted(authority_revoked)`，保已提交批与同空间他目录。
+   - [run-status.ts#L131](../../apps/daemon/src/s2/run-status.ts#L131) 按 `runId` 聚合全部 attempt 效应与单调 `costState`（`unsettled > estimated > reported > none`），并将内核 `Dispatched` 与 `OutcomeUnknown` 一并计入 `unknownEffectIds` + `replayForbidden: true`。
+3. **Web 非视觉双门控、只读同步与时间线收口（隔离验收与独立复核已过，[a3-detach-stop.test.ts](../../apps/web/tests/a3-detach-stop.test.ts) + [a3-once-confirm.test.ts](../../apps/web/tests/a3-once-confirm.test.ts)）**：
+   - 前端镜像 [workspaceTypes.ts#L23](../../apps/web/src/api/workspaceTypes.ts#L23) 增 `detachedRunsEnabled?: boolean`；仅当客户端非视觉开关与 `health.detachedRunsEnabled === true` 双门控成立且限本人活跃个人空间主智能体普通回合时，[daemonTurnDispatch.ts#L229](../../apps/web/src/hooks/daemonTurnDispatch.ts#L229) 与 [s2Api.ts#L76](../../apps/web/src/api/s2Api.ts#L76) 才传 `detachOnDisconnect: true`（C3 撤权不传；旧服 `400` 最多仅剥离 `detachOnDisconnect`，严禁剥离 `grantDecision`）。
+   - 已修复首次渲染 `abort`、C2/C3 确认前重进可见、已提交卡重显与撤回角标状态；首帧 `meta` 即记 `conversationId`/`runId`，离页与 `deduplicated_running` 不回草稿；[s2RunApi.ts#L282](../../apps/web/src/api/s2RunApi.ts#L282)、[#L475](../../apps/web/src/api/s2RunApi.ts#L475) 兼容 `"interrupted"` 并在 `stopRun`/WS/重进/窗口聚焦时只读刷新 `runs[]` 与 `useS2Decision`（[useS2Decision.ts#L182](../../apps/web/src/hooks/useS2Decision.ts#L182) + [s2ResumeOutcome.ts#L677](../../apps/web/src/lib/s2ResumeOutcome.ts#L677) 表达 `running_detached` 并同步撤权旧卡状态，零伪成功、零空 `turns[]`）；[detachedRunSync.ts#L640-L658](../../apps/web/src/hooks/detachedRunSync.ts#L640-L658) 补修刷新/切空间期间丢终态通知（可控时序旧红新绿，未重跑整套浏览器）。
+
+#### 3. `A3-2c` 本地受限终端与联网边界（实测基线、已收口真值与硬限制）
+
+**仅限本地受限工具**，绝不开放宿主机 Shell、绝不放宽只读挂载、绝不新增联网/外部写权限：
+
+| 受限路径（已核实 + 本地无害实测） | 已验证基线与当前工作区已收口真值（零外网、本地回环桩） | 硬范围限制与仍未测项（只能收窄，绝不扩权） |
+| --- | --- | --- |
+| **终端沙箱** · [S2_TOOL_NAMES](../../packages/contracts/src/v05-s2.ts#L47-L59) 无宿主 Shell，仅 [sandbox_compute](../../apps/daemon/src/s2/tool-backend.ts#L346) 与 [verify_recipe](../../apps/daemon/src/s2/tool-backend.ts#L493) 强制 `requireHardIsolation: true` 走 [runSandboxedScriptAsync](../../packages/sandbox/src/index.ts#L332-L429) 与只读 `--ro-bind`（[bwrap-args.ts#L181](../../packages/sandbox/src/bwrap-args.ts#L181)、[#L193](../../packages/sandbox/src/bwrap-args.ts#L193)） | **已实测**：宿主 `/usr/bin/bwrap --unshare-all` `rc=0`；`sandbox_compute`（ESM 只读挂载，不接 CJS `require`）与 `verify_recipe` 跑通；运行中 `/stop` 45 ms 收敛 `stopped`。<br>**已收口真值**（[a3-detached-resume-e2e.test.ts](../../tests/a3-detached-resume-e2e.test.ts) `A3-2c`）：[tool-backend.ts#L399-L400](../../apps/daemon/src/s2/tool-backend.ts#L399-L400)、[#L519-L520](../../apps/daemon/src/s2/tool-backend.ts#L519-L520) 在中止时抛 `S2Aborted: SandboxAborted`，[run-status.ts#L105-L128](../../apps/daemon/src/s2/run-status.ts#L105-L128) 将中止工具归一化为 `"error"`（不再记 `"ok"`） | **未测**：缺 `bwrap` `HardSandboxUnavailable` 与沙箱运行中 `SIGKILL` daemon 后宿主进程表孤儿核对。缺沙箱或进程树回收未过线时后台禁用且绝不降级裸宿主；重启绝不宣称重连终端 |
+| **联网与外部写** · S2 无内置 HTTP/搜索/浏览器工具（`ManagedBrowserPort`/`WebClipperPort` 未接入 S2）；MCP 经 [ssrf-dispatcher](../../packages/ports/src/mcp/transport-builder.ts#L112) + [classifyMcpToolCall](../../packages/ports/src/mcp/policy-mapper.ts#L24-L40) + [mcp-plugin.ts#L148-L215](../../apps/daemon/src/s2/mcp-plugin.ts#L148-L215) Ring-0 2PC；污点仍硬编码 `L_public`（[s2-middleware.ts#L160](../../packages/cognition/src/s2-middleware.ts#L160)） | **已实测**：无 `localAllowlist` 拒 `403 SsrfBlocked`；加白名单后只读 MCP 直跑、写工具 2PC 暂停/拒绝零外发；批准派发中段断连内核落 `OutcomeUnknown`、`GET /runs/:runId` 披露 `unknownEffectIds` + `replayForbidden:true`、重调 `/resume` 返 `409` 零重放。<br>**已收口真值**（[a3-detached-resume-e2e.test.ts](../../tests/a3-detached-resume-e2e.test.ts) `A3-2c`）：[resume-runner.ts#L334-L377](../../apps/daemon/src/s2/resume-runner.ts#L334-L377) 透出 `effectState`（核对 `disp.state` 与 Ring-0），`OutcomeUnknown`/`Dispatched` 必附 `replayForbidden:true` 并设 `haltContinuationReason` 停续跑（绝不返 `202`） | **保留边界与未测**：`GET /turns?includeRecovery=1`（[turn-recovery.ts#L60](../../apps/daemon/src/s2/turn-recovery.ts#L60)）按设计仅覆盖 `batch_coedit`（`mcp_effect` 返 `recovery:undefined`）；三态污点接通前外部写/发信/付款一律对话内确认，无外部凭据确认的派发禁自动重放；未测真实外网与真实外部服务 |
+
+<a id="4-隔离验收汇总关闭回退与待追补门禁"></a>
+#### 4. 隔离验收收敛、关闭回退与边界
+
+- **隔离验收与独立复核（详据以[当前可用](../product/NOW.md#31-交接回执笔记保真与续跑断点)为准）**：`A3-1`（`explicit_default_b`）与 `A3-2a/2b/2c`（`enableDetachedRuns=true`）在临时测试配置、模拟模型与 4 篇合成稿及本地受限工具下已过后端/Web 隔离测试、Chromium 真实浏览器连续链与末轮增量实测（C1 撤回恢复四稿且徽标与持续托付一致、C3 同浏览器双页清过期操作），旧卡、撤权、切空间独立复核均已通过；浏览器后补修的刷新/切空间丢终态通知已过可控时序旧红新绿、Web 定向 14/14、typecheck 与 [boundary.test.ts](../../tests/boundary.test.ts) 6/6，未再重跑整套浏览器。
+- **关闭与回退**：生产默认维持 `enableDetachedRuns=false`、`authorizationMode="legacy_trust_cell"`、Web 后台选项默认关闭（零存量库迁移、旧服 `400/404/405/501` 兼容退回同步流，不剥离 `grantDecision`）。任意时刻关闭开关即完整回退。
+- **边界与未测项**：`A3-1`/`A3-2` 共享文件均 `< 1,000` 行并过 `boundary.test.ts` 与 `tsc`。不承诺崩溃自动续跑、真实云模型、通用外网/宿主终端与两台真机；`files_patch_batch`/沙箱运行中 `SIGKILL`、缺 `bwrap` 降级、浏览器 `finite` 到期与硬边界、真实验用、生产库迁移、默认开关切换及 [F-01.07](../architecture/FEATURE_MAP.md#L42) 状态变更均未验收或须另行审批。
 
 ### Build vs. Adopt
 
 | 遇到的问题 | 首选复用与停止条件 |
 | --- | --- |
 | 回执、刷新、交互 | 沿用 S2、现有请求和事件流、[TanStack Query、Base UI](../architecture/TECH_STACK.md#L69) 与 `@silan/ui`。只补结果映射与 `note.updated` 事件对齐。不要另建任务状态库、缓存或审批服务 |
-| 记忆与工具 | 先沿[记忆研究](../research/memory-v2-personal-wiki-research.md)核对来源和检索。复用 NoteStore、Canvas、SurfaceSpec、[已有编辑器和批准的候选组件](../research/v055-craft-canvas-surface-oss-research.md)。Playbook 只在重复流程需要时使用。避免另写公式解析器 |
-| 执行、恢复与远程设备 | 在 `P0-PoC`（A2 锁契约前）用同一任务、模型、预算和断线/重启故障对照 S2 与 `pi-durable` / `pi-env`。记录完成率、打断、重复副作用和接入维护成本。[移除候选后](authorization-journey.md#如何避免再次继承整套产品假设)仍能读成果、撤权、遗忘和切回原路径。否则停止。避免从整套上游产品分叉 |
+| 记忆与工具 | 先沿[记忆研究](../research/memory-v2-personal-wiki-research.md)核对来源和检索。复用 NoteStore、Canvas、SurfaceSpec、[已有编辑器和批准的候选组件](../research/v055-craft-canvas-surface-oss-research.md)。Playbook 只在重复流程需要时使用。复用[现有公式解析器](../../packages/contracts/src/v055-surface-formula.ts)，`jsep` 仅为历史候选 |
+| 执行、恢复与远程设备 | 沿[本地实验](../research/execution-recovery.md)补真实设备与成本证据，用同一任务、模型、预算和断线/重启故障对照 S2 与 `pi-durable` / `pi-env`。记录完成率、打断、重复副作用和接入维护成本。[移除候选后](authorization-journey.md#如何避免再次继承整套产品假设)仍能读成果、撤权、遗忘和切回原路径。否则停止。避免从整套上游产品分叉 |
 
 ### 复核命令
 
@@ -145,6 +178,8 @@
 
 ```sh
 # A
+node scripts/verify-prototype.mjs docs/design/prototypes/agentic-os-handoff.html
+node --import ./apps/web/tests/register-tsx-hook.ts docs/research/handoff.mjs
 node --test tests/authorization-journey.test.ts tests/s2-v2-wave3.test.ts tests/v03-notes.test.ts
 (cd apps/web && node --import ./tests/register-tsx-hook.ts --test tests/wave-e4-stage2-s2-cli.test.ts tests/v055-s2-stream.test.ts)
 # B
@@ -154,11 +189,11 @@ node --test tests/quote-tool-journey.test.ts tests/v055-canvas-surface-backend.t
 (cd apps/web && node --import ./tests/register-tsx-hook.ts --test tests/v055-notes-craft.test.ts tests/wave-e4-stage2-playbooks-v2.test.ts)
 # 组件库与共同检查
 npm --prefix packages/ui test
-node --test tests/brand-boundary.test.ts tests/boundary.test.ts
+node --test tests/documentation.test.ts tests/brand-boundary.test.ts tests/boundary.test.ts
 npx tsc --noEmit
 (cd packages/ui && npm run typecheck)
 (cd apps/web && npm run typecheck)
 (cd apps/ui-docs && npm run typecheck)
 ```
 
-**每次交回一条可复核的记录**　基线提交和任务 → 默认入口、身份、权限与预算 → 人被迫介入的次数和原因 → 实际产物、手改与失败恢复 → 复现命令、通过和未测范围 → 建议继续、缩小或停止。主控把结论回填到对应卡片，改排期写路线图，交付证据写功能地图。无法指出改善了哪次真实接手的工作，先放入[候选清单](../architecture/ROADMAP.md#3-parking-lot-out-of-scope-until-triggered)。
+**每次交回一条可复核的记录**　基线提交和任务 → 默认入口、身份、权限与预算 → 人被迫介入的次数和原因 → 实际产物、手改与失败恢复 → 复现命令、通过和未测范围 → 建议继续、缩小或停止。主控把断点回填到[当前可用](../product/NOW.md)，改排期写路线图，交付证据写功能地图。无法指出改善了哪次真实接手的工作，先放入[候选清单](../architecture/ROADMAP.md#3-parking-lot-out-of-scope-until-triggered)。

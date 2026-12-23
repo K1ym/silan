@@ -5,8 +5,35 @@ import {
   type ExecutorEvent,
 } from "../../../../packages/ports/src/executor/index.ts";
 import type { ModelPort, ModelStreamHandle, ModelTurnRequest, ModelTurnResult } from "../../../../packages/ports/src/model/index.ts";
-import type { OutputRedactor } from "../../../../packages/secrets/src/index.ts";
+import { createPatternStreamingScrubber, type OutputRedactor } from "../../../../packages/secrets/src/index.ts";
 import { buildTurnRedactor, formatSseFrame } from "./tools.ts";
+
+function createObserverLocalScrubber(executorRedactor: OutputRedactor) {
+  let carry = "";
+  const patternScrubber = createPatternStreamingScrubber();
+  return {
+    push(chunk: string): string {
+      if (!chunk) return "";
+      let mid = chunk;
+      if (executorRedactor.size() > 0) {
+        carry += chunk;
+        const r = executorRedactor.redactSafeStreamingPrefix(carry);
+        carry = r.remainder;
+        mid = r.emitted;
+      }
+      return mid ? patternScrubber.push(mid) : "";
+    },
+    flush(): string {
+      let mid = "";
+      if (carry) {
+        mid = executorRedactor.size() > 0 ? executorRedactor.redactText(carry) : carry;
+        carry = "";
+      }
+      const p1 = mid ? patternScrubber.push(mid) : "";
+      return `${p1}${patternScrubber.flush()}`;
+    },
+  };
+}
 
 export function buildLocalSpaceContextReply(params: {
   locale: "zh" | "en";
@@ -308,8 +335,24 @@ export function createGuardedTurnSseResponse(params: {
     safeResult: ModelTurnResult,
     emit: { textDelta: (d: string) => void; thinkingDelta: (d: string) => void },
   ) => Promise<{ ok: true; result: ModelTurnResult } | { ok: false; status: number; payload: Record<string, unknown> }>;
+  /**
+   * When `true` (A3-2a-1 `detachOnDisconnect: true`), disconnecting SSE ONLY unsubscribes & wakes the observer:
+   * it NEVER calls `onInvalidate()`, NEVER clears the shared `turnRedactor`, and keeps local chunk buffers isolated (`B1`).
+   */
+  detachedMode?: boolean;
+  /** Invoked on `ReadableStream.cancel()` in `detachedMode` to wake & exit the observer iterator cleanly. */
+  onObserverDetach?: () => void;
+  /** When `true`, `done` was already committed by the background completion chain so SSE skips re-committing (`B4`). */
+  skipCommitInSse?: boolean;
 }): Response {
   const enc = new TextEncoder();
+  const isDetached = params.detachedMode === true;
+  const localText = isDetached ? createObserverLocalScrubber(params.turnRedactor.executorRedactor) : null;
+  const localThink = isDetached ? createObserverLocalScrubber(params.turnRedactor.executorRedactor) : null;
+  const pushText = (d: string) => (localText ? localText.push(d) : params.turnRedactor.pushText(d));
+  const flushText = () => (localText ? localText.flush() : params.turnRedactor.flushText());
+  const pushThinking = (d: string) => (localThink ? localThink.push(d) : params.turnRedactor.pushThinking(d));
+  const flushThinking = () => (localThink ? localThink.flush() : params.turnRedactor.flushThinking());
   let closed = false;
   let streamClosed = false;
   let unsubscribeExec: (() => void) | null = null;
@@ -381,24 +424,28 @@ export function createGuardedTurnSseResponse(params: {
               break;
             }
             if (ev.type === "text_delta") {
-              const safeDelta = params.turnRedactor.pushText(ev.delta);
+              const safeDelta = pushText(ev.delta);
               if (safeDelta) send("text_delta", { delta: safeDelta });
             } else if (ev.type === "thinking_delta") {
-              const safeThink = params.turnRedactor.pushThinking(ev.delta);
+              const safeThink = pushThinking(ev.delta);
               if (safeThink) send("thinking_delta", { delta: safeThink });
             } else if (params.allowedToolNames.has(ev.toolCall.name)) {
               send("tool_call", { toolCall: params.turnRedactor.redactUnknown(ev.toolCall) });
             }
           } else if (ev.type === "done") {
+            const tailThink = flushThinking();
+            if (tailThink) send("thinking_delta", { delta: tailThink });
+            const tailText = flushText();
+            if (tailText) send("text_delta", { delta: tailText });
+            if (params.skipCommitInSse) {
+              send("done", params.buildDonePayload(ev.result));
+              continue;
+            }
             const rawSafeResult = params.turnRedactor.redactUnknown(ev.result);
             let safeResult: ModelTurnResult = {
               ...rawSafeResult,
               toolCalls: rawSafeResult.toolCalls.filter((tc) => params.allowedToolNames.has(tc.name)),
             };
-            const tailThink = params.turnRedactor.flushThinking();
-            if (tailThink) send("thinking_delta", { delta: tailThink });
-            const tailText = params.turnRedactor.flushText();
-            if (tailText) send("text_delta", { delta: tailText });
             if (safeResult.text.trim().length === 0 && params.onEmptyResult) {
               const resolved = await params.onEmptyResult(safeResult, {
                 textDelta: (d) => send("text_delta", { delta: d }),
@@ -409,9 +456,9 @@ export function createGuardedTurnSseResponse(params: {
                 send("error", { ...resolved.payload, status: resolved.status });
                 break;
               }
-              const fThink = params.turnRedactor.flushThinking();
+              const fThink = flushThinking();
               if (fThink) send("thinking_delta", { delta: fThink });
-              const fText = params.turnRedactor.flushText();
+              const fText = flushText();
               if (fText) send("text_delta", { delta: fText });
               safeResult = resolved.result;
             }
@@ -429,20 +476,26 @@ export function createGuardedTurnSseResponse(params: {
               send("error", { ...basis.payload, status: basis.status });
               break;
             }
-            const tailText = params.turnRedactor.flushText();
+            const tailText = flushText();
             if (tailText) send("text_delta", { delta: tailText });
             send("error", params.formatError(new Error(ev.errorMessage), ev.errorMessage));
           }
         }
       } catch (err) {
-        const basis = params.checkBasis();
-        if (!basis.ok) send("error", { ...basis.payload, status: basis.status });
-        else send("error", params.formatError(err, err instanceof Error ? err.message : "StreamFailed"));
+        if (!closed) {
+          const basis = params.checkBasis();
+          if (!basis.ok) send("error", { ...basis.payload, status: basis.status });
+          else send("error", params.formatError(err, err instanceof Error ? err.message : "StreamFailed"));
+        }
       } finally {
         unsubscribeExec?.();
         unsubscribeExec = null;
-        params.turnRedactor.clear();
-        params.onFinally();
+        if (!isDetached) {
+          params.turnRedactor.clear();
+          params.onFinally();
+        } else {
+          params.onObserverDetach?.();
+        }
         closeStream();
       }
     },
@@ -451,7 +504,11 @@ export function createGuardedTurnSseResponse(params: {
       streamClosed = true;
       unsubscribeExec?.();
       unsubscribeExec = null;
-      params.onInvalidate();
+      if (isDetached) {
+        params.onObserverDetach?.();
+      } else {
+        params.onInvalidate();
+      }
     },
   });
   return new Response(stream, {

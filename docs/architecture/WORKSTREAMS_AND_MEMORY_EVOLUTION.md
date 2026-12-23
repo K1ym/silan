@@ -1,6 +1,6 @@
 # Silan First-Class Bots, Workstreams, Disclosure Memory & Multi-Bot Evolution Spec
 
-> **Status**: Settled & Shipped Architectural Contract (approved by Lev, 2026-12-18; `v0.3.1-backend`, `v0.4` Waves A/B/C, and `v0.5` full-stack are **Completed & Live**; next-stage Memory 2.0 × Personal Wiki research for `v0.5.5` builds directly on top of these invariants without breaking them).
+> **Historical scope** · Approved 2026-12-18. This describes the v0.3.1–v0.5 workstream and memory design. Check [current capabilities](../product/NOW.md) and [architecture](ARCHITECTURE.md) for shipped paths and unresolved continuity issues.
 > **Ring-0 / Ring-1 Guarantee**: Zero changes to frozen `packages/kernel/src/*` or `packages/vm/src/*`.
 > **Execution Track**: Route A — Backend-first progression (`v0.4` Wave A → Wave B → Wave C) verified via Daemon + CLI + Automated Tests + Independent QA & Red-Team before frontend merge.
 > **Core Verifiable Promises**:

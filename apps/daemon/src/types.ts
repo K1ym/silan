@@ -13,8 +13,16 @@ import type {
   S2MessageQueue,
   TensionCardStore,
   TrustCellStore,
+  WorkspaceGrantStore,
 } from "../../../packages/cognition/src/index.ts";
-import type { RuntimeModelSettings, ScrubAccidentResult, Space, SpendBudgetConfig, TrustCellEnvelope } from "../../../packages/contracts/src/index.ts";
+import type {
+  RuntimeModelSettings,
+  S2AuthorizationMode,
+  ScrubAccidentResult,
+  Space,
+  SpendBudgetConfig,
+  TrustCellEnvelope,
+} from "../../../packages/contracts/src/index.ts";
 import type { ClockSource, EffectState, KernelConfig, Microkernel } from "../../../packages/kernel/src/index.ts";
 import type { MemoryProjectionStore } from "../../../packages/memory/src/index.ts";
 import type { NoteStore } from "../../../packages/notes/src/index.ts";
@@ -78,6 +86,8 @@ export interface DaemonAuthRequest {
 }
 
 export type DaemonAuthenticator = (req: DaemonAuthRequest) => Promise<DaemonAuthContext> | DaemonAuthContext;
+
+export type DaemonAuthorizationMode = S2AuthorizationMode;
 
 export interface DaemonDefaultModelConfig {
   provider: string;
@@ -143,6 +153,10 @@ export interface DaemonConfig {
   watchS2Assets?: boolean;
   /** Optional override directory for bundled default `config/s2/` prompt/policy assets (tests). */
   s2DefaultAssetsDir?: string;
+  /** Optional S2 authorization mode; defaults to `"legacy_trust_cell"` (production strategy unchanged). */
+  authorizationMode?: DaemonAuthorizationMode;
+  /** Optional A3-2a-1 detached run storage/execution gate; defaults to `false` (zero schema changes when disabled). */
+  enableDetachedRuns?: boolean;
   onStartupPhase?: (phase: StartupPhase) => void;
 }
 
@@ -156,6 +170,7 @@ export interface DaemonStartupReport {
   reconciledEffects: Array<{ effectId: string; state: EffectState; outcomeDetail: string }>;
   reconciledCollaborations?: string[];
   recoveredS2Batches?: Array<{ spaceId: string; batchId: string; fromStatus: string; toStatus: string }>;
+  reconciledDetachedAttempts?: Array<{ attemptId: string; runId: string; spaceId: string | null; stopReason: string }>;
   deferredPendingShreds?: Array<{ compartmentId: string; error: string }>;
   skippedGateways?: Array<{ id: string; providerId: string; code: string; reason: string }>;
 }
@@ -197,6 +212,7 @@ export interface UnifiedCompartmentShredOutcome {
   purgedPlanRuns?: number;
   purgedPlanSteps?: number;
   purgedCapabilityCells?: number;
+  purgedWorkspaceGrants?: number;
   purgedImeEvents: number;
   purgedImeCommitments: number;
   purgedClippedSources: number;
@@ -239,6 +255,7 @@ export interface DaemonHandle {
   readonly planStore: PlanStore;
   readonly playbookStore: PlaybookV2Store;
   readonly trustCellStore: TrustCellStore;
+  readonly workspaceGrantStore: WorkspaceGrantStore;
   readonly preferenceRecorder: PreferenceRecorder<DaemonAuthRequest>;
   readonly synthesisStore: LivingSynthesisStore;
   readonly tensionStore: TensionCardStore;
@@ -273,12 +290,17 @@ export interface ActiveCollaborationAbort {
   controller: AbortController;
 }
 
+export type ActiveS2RunAbortReason = "user_stop" | "authority_revoked" | "shutdown";
+
 export interface ActiveS2RunAbort {
   spaceId: string | null;
   botId: string | null;
   ownerActorId?: string;
   controller: AbortController;
   steerQueue?: S2MessageQueue;
+  abortReason?: ActiveS2RunAbortReason;
+  activeGrantIds?: Set<string>;
+  activeMountRoots?: Set<string>;
 }
 
 export interface PendingTrustEffectMeta {
@@ -391,6 +413,7 @@ export interface CognitionRuntimeDeps {
   planStore: PlanStore;
   playbookStore: PlaybookV2Store;
   trustCellStore: TrustCellStore;
+  workspaceGrantStore?: WorkspaceGrantStore;
   pendingTrustEffectMeta: Map<string, PendingTrustEffectMeta>;
   cognitiveRuntime: CognitiveRuntime;
   modelPort: ModelPort;
@@ -410,6 +433,8 @@ export interface CognitionRuntimeDeps {
 export interface S2Deps {
   activeS2RunAborts: Map<string, ActiveS2RunAbort>;
   s2AssetRegistry?: S2AssetRegistry;
+  authorizationMode?: DaemonAuthorizationMode;
+  enableDetachedRuns?: boolean;
 }
 
 /** Route-safe external ports & connectors slice (no raw `imePairing.getDatabase()` handle). */

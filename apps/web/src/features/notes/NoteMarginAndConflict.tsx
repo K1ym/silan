@@ -26,7 +26,7 @@ export async function submitDynamicNoteBatches(
 ): Promise<DaemonNote | null> {
   if (spaceKind === "shared" && batches.length === 1 && batches[0].operations.length === 1) {
     const op = batches[0].operations[0];
-    if ((op.op === "update" || op.op === "insert") && op.content.trim().length > 0) {
+    if ((op.op === "update" || op.op === "insert") && op.kind !== "surface" && op.content.trim().length > 0) {
       const targetBlockId = op.op === "update" ? op.blockId : undefined;
       const cleanTitle = (batches[0].title ?? title)?.trim();
       try {

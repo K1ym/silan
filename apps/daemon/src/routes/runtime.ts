@@ -12,6 +12,14 @@ import { buildTurnRedactor, canCallProviderModel, formatSseFrame, getCallerSpace
 import { collectDisclosedCompartmentIds, collectExcludedTensionCompartmentIds, createGuardedTurnSseResponse, createLinkedTurnAbort, prepareSpaceTurnSpeaker } from "../runtime/bot-turn.ts";
 import { buildLocalSpaceContextReply, ensureNonEmptySingleTurnResult } from "../runtime/single-turn-fallback.ts";
 import { buildRuntimeS2RunConfig } from "../s2/space-instructions.ts";
+import { buildDeduplicatedDetachedSseResponse, buildDetachedRunStatus } from "../s2/run-status.ts";
+import {
+  DetachedEffectSummaryCollector,
+  isDetachedTurnRequested,
+  resolveDetachedStopReason,
+  trackDetachedRunPromise,
+  validateDetachedTurnAdmission,
+} from "../runtime/detached-runs.ts";
 import { schedulePostTurnMemoryDistill } from "../services/memory-wiki.ts";
 import { markSharedSpaceResponse } from "../security/shared-space-policy.ts";
 
@@ -137,9 +145,64 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     const now = deps.nowMs();
     const actorId = deriveActorId(auth);
     const isHumanCaller = auth.isHuman === true;
+    const detachedRequested = isDetachedTurnRequested(body);
     const conversationId = body.conversationId ?? `conv_${crypto.randomUUID()}`;
     const turnId = `turn_${crypto.randomUUID()}`;
+    const candidateRunId = `run_${turnId}`;
+    let acceptedAttemptId: string | null = null;
+    if (detachedRequested) {
+      const admission = validateDetachedTurnAdmission({ deps, auth, actorId, space, body });
+      if (!admission.ok) return c.json({ error: admission.error }, admission.status);
+      const acceptRes = deps.store.attempts.acceptDetachedAttempt({
+        runId: candidateRunId,
+        turnId,
+        conversationId,
+        spaceId: space.id,
+        ownerActorId: actorId,
+        clientRequestId: body.clientRequestId ?? null,
+        requestDigestSha256: admission.requestDigestSha256,
+        botId: null,
+        sourceCompartmentIds: [space.compartmentId],
+      });
+      if (acceptRes.outcome === "conflict") {
+        return c.json(
+          {
+            error: "IdempotencyConflict: clientRequestId already used with a different request payload",
+            existingRunId: acceptRes.existingRunId,
+            existingAttemptId: acceptRes.existingAttemptId,
+          },
+          409,
+        );
+      }
+      if (acceptRes.outcome === "deduplicated") {
+        const view = buildDetachedRunStatus(deps, space, acceptRes.attempt);
+        const streamCursor = deps.store.getLatestCursor();
+        if (body.stream) return buildDeduplicatedDetachedSseResponse(view, streamCursor);
+        return c.json(
+          {
+            accepted: true,
+            deduplicated: true,
+            detached: body.detachOnDisconnect === true,
+            streamCursor,
+            status: view.runStatus,
+            ...view,
+          },
+          view.runStatus === "running" ? 202 : 200,
+        );
+      }
+      acceptedAttemptId = acceptRes.attempt.attemptId;
+    }
 
+    const settleAcceptedFailedClean = () => {
+      if (!acceptedAttemptId) return;
+      try {
+        deps.store.attempts.settleDetachedAttempt(acceptedAttemptId, { status: "failed_clean" });
+      } catch {
+        // Ignore if already settled or DB closed
+      }
+    };
+
+    try {
     // 2. Turn weight classification & 2-tier lazy tool mounting (< 1500t lightweight)
     const effectiveHasAttachments = body.hasAttachments || (body.attachments?.length ?? 0) > 0;
     const turnWeight = classifyTurnWeight({
@@ -187,7 +250,10 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       disclosedMemoryIds: body.disclosedMemoryIds,
       disclosedCompartmentIds: body.disclosedCompartmentIds,
     });
-    if (!speakerRes.ok) return c.json({ error: speakerRes.error }, speakerRes.status);
+    if (!speakerRes.ok) {
+      settleAcceptedFailedClean();
+      return c.json({ error: speakerRes.error }, speakerRes.status);
+    }
     const prepared = speakerRes.prepared;
     if (prepared.bot) {
       runBasis.botId = prepared.bot.id;
@@ -200,7 +266,10 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         : undefined,
       disableExternalHarnesses: deps.disableExternalHarnesses,
     });
-    if (!harnessRes.ok) return c.json({ error: harnessRes.error }, harnessRes.status);
+    if (!harnessRes.ok) {
+      settleAcceptedFailedClean();
+      return c.json({ error: harnessRes.error }, harnessRes.status);
+    }
     prepared.speaker = { ...prepared.speaker, harness: harnessRes.speakerHarness };
     const s2RunConfig = buildRuntimeS2RunConfig({
       registry: deps.s2AssetRegistry,
@@ -417,10 +486,32 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       const replyText = turnRedactor.redactText(buildLocalReply());
       const committed = commitTurnIfBasisValid("local_context_only", replyText);
       if (!committed.ok) {
+        settleAcceptedFailedClean();
         turnRedactor.clear();
         return c.json(committed.stalePayload, 409);
       }
-      const payload = turnRedactor.redactUnknown({ ...meta, mode: "local_context_only" as const, modelResult: null, replyText });
+      if (acceptedAttemptId) {
+        deps.store.attempts.settleDetachedAttempt(acceptedAttemptId, { status: "completed" });
+      }
+      const detachedLocalExtras = acceptedAttemptId
+        ? {
+            runId: candidateRunId,
+            attemptId: acceptedAttemptId,
+            accepted: true,
+            deduplicated: false,
+            detached: body.detachOnDisconnect === true,
+            status: "completed" as const,
+            runStatus: "completed" as const,
+            streamCursor: deps.store.getLatestCursor(),
+          }
+        : {};
+      const payload = turnRedactor.redactUnknown({
+        ...meta,
+        ...detachedLocalExtras,
+        mode: "local_context_only" as const,
+        modelResult: null,
+        replyText,
+      });
       turnRedactor.clear();
       if (body.stream) {
         const enc = new TextEncoder();
@@ -447,7 +538,17 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       { role: "assistant" as const, content: t.assistantReply, timestampMs: t.createdAtMs },
     ]);
 
-    const turnAbort = createLinkedTurnAbort(c.req.raw.signal);
+    const detachOnDisconnect = acceptedAttemptId !== null && body.detachOnDisconnect === true;
+    const turnAbort = detachOnDisconnect
+      ? { controller: new AbortController(), cleanup: () => {} }
+      : createLinkedTurnAbort(c.req.raw.signal);
+    const effectCollector = acceptedAttemptId ? new DetachedEffectSummaryCollector() : null;
+    let backgroundOwnsRedactor = false;
+    let cleanupPending = false;
+    const releaseTurnResources = () => {
+      turnRedactor.clear();
+      turnAbort.cleanup();
+    };
     const formatTurnError = (err: unknown, rawMsg: string) => {
       const errorInfo = turnRedactor.redactUnknown(
         mapModelErrorToPlainInfo(err, {
@@ -488,6 +589,16 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     };
 
     try {
+      const settleStaleOrAbortedBeforeCommit = (attemptId: string, basisReason: string) => {
+        const isRevoked = basisReason === "authority_epoch_advanced";
+        const isDirty = deps.store.attempts.hasDispatchedEffects(attemptId);
+        deps.store.attempts.settleDetachedAttempt(attemptId, {
+          status: isRevoked ? "aborted" : isDirty ? "failed_dirty" : "failed_clean",
+          stopReason: isRevoked ? "authority_flipped" : null,
+          ...(effectCollector ? { effectSummary: effectCollector.snapshot() } : {}),
+        });
+      };
+
       const bridged = startStandaloneExecutorTurn({
         deps, auth, executedHarness: harnessRes.executedHarness, turnKind: "space_runtime",
         turnId, space, bot: prepared.bot, spaceBot: prepared.spaceBot, actorId, conversationId,
@@ -503,9 +614,117 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
           const check = validateRunBasis(deps, runBasis);
           return check.ok ? { ok: true } : { ok: false, reason: check.reason };
         },
+        ...(acceptedAttemptId
+          ? {
+              initialAttemptId: acceptedAttemptId,
+              deferCompletedSettlement: true,
+              onExecutorEvent: (ev) => effectCollector?.observeExecutorEvent(ev),
+              onBeforeDispatchedEffect: (ref) => effectCollector?.observeDispatchedEffect(ref),
+              getEffectSummary: () => effectCollector!.snapshot(),
+              onDetachedCleanup: () => {
+                if (backgroundOwnsRedactor) releaseTurnResources();
+                else cleanupPending = true;
+              },
+              onDetachedFinalize: async ({ stepResult, modelTurnResult, attemptId, persistDefaultOutcome }) => {
+                if (turnAbort.controller.signal.aborted) {
+                  deps.store.attempts.settleDetachedAttempt(attemptId, {
+                    status: "aborted",
+                    stopReason: resolveDetachedStopReason(deps.activeS2RunAborts.get(candidateRunId), turnAbort.controller.signal),
+                    effectSummary: effectCollector!.snapshot(),
+                  });
+                  throw new Error("S2Aborted: run aborted before commit");
+                }
+                const preBasis = validateRunBasis(deps, runBasis);
+                if (!preBasis.ok) {
+                  settleStaleOrAbortedBeforeCommit(attemptId, preBasis.reason);
+                  throw new Error(`StaleRunBasis: ${preBasis.reason}`);
+                }
+                persistDefaultOutcome();
+                const rawSafeResult = turnRedactor.redactUnknown(modelTurnResult);
+                const filteredResult = {
+                  ...rawSafeResult,
+                  toolCalls: rawSafeResult.toolCalls.filter((tc) => allowedToolNames.has(tc.name)),
+                };
+                let contDispatched = false;
+                let contSettled = false;
+                const contBaseReq = {
+                  ...turnReq,
+                  runId: candidateRunId,
+                  turnId,
+                  onBeforeProviderDispatch: () => {
+                    contDispatched = true;
+                    try { deps.store.attempts.markAttemptCostDispatchStarted(attemptId); } catch { /* ignore */ }
+                  },
+                  onSpendSettled: (rec: { usageOrigin?: "reported" | "estimated" | "unavailable" }) => {
+                    contSettled = true;
+                    try { deps.store.attempts.recordAttemptStepCostSettled(attemptId, rec.usageOrigin ?? "reported"); } catch { /* ignore */ }
+                  },
+                } as typeof turnReq;
+                const ensured = await ensureNonEmptySingleTurnResult({
+                  primaryResult: filteredResult,
+                  modelPort: deps.modelPort,
+                  baseReq: contBaseReq,
+                  turnRedactor,
+                  outboundRedactor: deps.redactor,
+                  locale: effectiveLocale,
+                  noToolContinuationTemplate: s2RunConfig.promptBundle.templates.noToolContinuation,
+                  checkBasis: checkSpaceBasis,
+                  signal: turnAbort.controller.signal,
+                });
+                if (contDispatched && !contSettled) {
+                  try { deps.store.attempts.latchAttemptCostUnsettled(attemptId); } catch { /* ignore */ }
+                }
+                if (!ensured.ok) {
+                  const basisNow = validateRunBasis(deps, runBasis);
+                  settleStaleOrAbortedBeforeCommit(attemptId, !basisNow.ok ? basisNow.reason : "basis_invalid");
+                  throw new Error(`StaleRunBasis: ${!basisNow.ok ? basisNow.reason : "basis_invalid"}`);
+                }
+                if (turnAbort.controller.signal.aborted) {
+                  deps.store.attempts.settleDetachedAttempt(attemptId, {
+                    status: "aborted",
+                    stopReason: resolveDetachedStopReason(deps.activeS2RunAborts.get(candidateRunId), turnAbort.controller.signal),
+                    effectSummary: effectCollector!.snapshot(),
+                  });
+                  throw new Error("S2Aborted: run aborted before commit");
+                }
+                const committed = commitTurnIfBasisValid("model", ensured.result.text);
+                if (!committed.ok) {
+                  const basisNow = validateRunBasis(deps, runBasis);
+                  settleStaleOrAbortedBeforeCommit(attemptId, !basisNow.ok ? basisNow.reason : "basis_invalid");
+                  throw new Error(`StaleRunBasis: ${!basisNow.ok ? basisNow.reason : "basis_invalid"}`);
+                }
+                effectCollector!.recordFinalMeta({
+                  batchIds: stepResult.batchIds,
+                  suspendedFiberId: stepResult.suspendedFiberId ?? null,
+                });
+                deps.store.attempts.settleDetachedAttempt(attemptId, {
+                  status: "completed",
+                  suspendedFiberId: stepResult.suspendedFiberId ?? null,
+                  effectSummary: effectCollector!.snapshot(),
+                });
+                return { finalResult: ensured.result };
+              },
+            }
+          : {}),
       });
       const handle = bridged.handle;
-      const runMeta = { ...meta, runId: bridged.runId, promptBundleHash: bridged.promptBundleHash, policyHash: bridged.policyHash };
+      if (acceptedAttemptId) {
+        trackDetachedRunPromise(deps.activeS2RunAborts, handle.result());
+      }
+      const runMeta = {
+        ...meta,
+        runId: bridged.runId,
+        promptBundleHash: bridged.promptBundleHash,
+        policyHash: bridged.policyHash,
+        ...(acceptedAttemptId
+          ? {
+              attemptId: acceptedAttemptId,
+              detached: detachOnDisconnect,
+              deduplicated: false,
+              streamCursor: deps.store.getLatestCursor(),
+            }
+          : {}),
+      };
       const attachS2Meta = () => {
         const sr = bridged.getStepResult();
         const fm = bridged.getFailoverMeta();
@@ -518,9 +737,34 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         };
       };
 
+      if (detachOnDisconnect && !body.stream) {
+        await bridged.ready;
+        const streamCursor = deps.store.getLatestCursor();
+        const payload = turnRedactor.redactUnknown({
+          accepted: true,
+          deduplicated: false,
+          detached: true,
+          runId: bridged.runId,
+          turnId,
+          attemptId: acceptedAttemptId,
+          conversationId,
+          spaceId: space.id,
+          status: "running" as const,
+          runStatus: "running" as const,
+          streamCursor,
+        });
+        backgroundOwnsRedactor = true;
+        if (cleanupPending) releaseTurnResources();
+        return c.json(payload, 202);
+      }
+
       if (body.stream) {
         await bridged.ready;
         const safeMeta = turnRedactor.redactUnknown(runMeta);
+        if (detachOnDisconnect) {
+          backgroundOwnsRedactor = true;
+          if (cleanupPending) releaseTurnResources();
+        }
         return createGuardedTurnSseResponse({
           handle,
           safeMeta,
@@ -534,6 +778,9 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
           },
           onInvalidate: () => turnAbort.controller.abort(),
           onFinally: () => turnAbort.cleanup(),
+          detachedMode: detachOnDisconnect,
+          onObserverDetach: detachOnDisconnect ? () => bridged.detachObserver() : undefined,
+          skipCommitInSse: acceptedAttemptId !== null,
           formatError: formatTurnError,
           onEmptyResult: (sr, emit) =>
             ensureNonEmptySingleTurnResult({
@@ -553,6 +800,11 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       }
 
       const rawResult = await handle.result();
+      if (acceptedAttemptId) {
+        const safeMeta = turnRedactor.redactUnknown(runMeta);
+        releaseTurnResources();
+        return c.json({ ...safeMeta, ...attachS2Meta(), mode: "model" as const, modelResult: rawResult, replyText: rawResult.text });
+      }
       const rawSafeResult = turnRedactor.redactUnknown(rawResult);
       const filteredResult = { ...rawSafeResult, toolCalls: rawSafeResult.toolCalls.filter((tc) => allowedToolNames.has(tc.name)) };
       const ensured = await ensureNonEmptySingleTurnResult({
@@ -561,18 +813,17 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         checkBasis: checkSpaceBasis, signal: turnAbort.controller.signal,
       });
       if (!ensured.ok) {
-        turnRedactor.clear();
-        turnAbort.cleanup();
+        releaseTurnResources();
         return c.json(ensured.payload, ensured.status as 409);
       }
       const safeResult = ensured.result;
       const safeMeta = turnRedactor.redactUnknown(runMeta);
       const committed = commitTurnIfBasisValid("model", safeResult.text);
-      turnRedactor.clear();
-      turnAbort.cleanup();
+      releaseTurnResources();
       if (!committed.ok) return c.json(committed.stalePayload, 409);
       return c.json({ ...safeMeta, ...attachS2Meta(), mode: "model" as const, modelResult: safeResult, replyText: safeResult.text });
     } catch (err) {
+      settleAcceptedFailedClean();
       turnAbort.cleanup();
       const basis = checkSpaceBasis();
       if (!basis.ok) {
@@ -590,6 +841,10 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
           ? (payload.errorInfo.httpStatus as 400 | 401 | 402 | 403 | 404 | 429 | 502 | 503)
           : 502;
       return c.json(payload, status);
+    }
+    } catch (err) {
+      settleAcceptedFailedClean();
+      throw err;
     }
   });
 }

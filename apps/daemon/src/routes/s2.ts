@@ -12,6 +12,8 @@ import {
   S2SoftHarnessPolicySchema,
   S2SteerRequestBodySchema,
   S2_MAX_COEDIT_TARGETS,
+  WorkspaceGrantDecisionSchema,
+  WorkspaceGrantRequestedTermSchema,
   attenuateBotCapPreset,
 } from "../../../../packages/contracts/src/index.ts";
 import type { Right } from "../../../../packages/kernel/src/index.ts";
@@ -21,7 +23,13 @@ import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "../runtime
 import { createLinkedTurnAbort } from "../runtime/bot-turn.ts";
 import { getCallerSpaceScanner } from "../runtime/tools.ts";
 import { executeS2FiberResume } from "../s2/resume-runner.ts";
-import { createS2BatchSagaBackend, mintSpaceS2Cap } from "../s2/tool-backend.ts";
+import { isS2FiberShredded } from "../s2/saga-backend.ts";
+import {
+  createS2BatchSagaBackend,
+  mintSpaceS2Cap,
+  resolveSpaceOwnerGrantEligible,
+  scopeAuthToSpace,
+} from "../s2/tool-backend.ts";
 import { markSharedSpaceResponse } from "../security/shared-space-policy.ts";
 import { resolveFileWriteTrustActor } from "../services/trust-cells.ts";
 import type { DaemonVariables, RouteSafeDaemonDeps } from "../types.ts";
@@ -33,14 +41,27 @@ const ResumeS2FiberBodySchema = z
     reason: z.string().trim().max(500).optional(),
     continueRun: z.boolean().default(false),
     stream: z.boolean().default(false),
+    grantDecision: WorkspaceGrantDecisionSchema.optional(),
+    detachOnDisconnect: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    if (!v.approved && v.grantDecision !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["grantDecision"],
+        message: "grantDecision cannot be provided when approved is false",
+      });
+    }
+  });
 
 const StageS2BatchBodySchema = z
   .object({
     summary: z.string().trim().min(1).max(500),
     files: z.array(S2BatchFilePatchSchema).max(S2_MAX_COEDIT_TARGETS).default([]),
     notes: z.array(S2BatchNotePatchSchema).max(S2_MAX_COEDIT_TARGETS).default([]),
+    proposeDirectoryGrant: z.boolean().optional(),
+    requestedTerm: WorkspaceGrantRequestedTermSchema.optional(),
     botId: IdSchema.optional(),
     forceAsk: z.boolean().optional(),
     ineligibleReason: z.string().trim().min(1).max(200).optional(),
@@ -76,11 +97,19 @@ function mapS2ErrorStatus(msg: string): 400 | 403 | 404 | 409 | 410 | 422 {
   if (
     msg.includes("PreStateMismatch") ||
     msg.includes("NoteRevisionConflict") ||
+    msg.includes("RevisionConflict") ||
     msg.includes("FiberAlreadySettled") ||
     msg.includes("BatchManifestNotStaged") ||
     msg.includes("BatchNotUndoable") ||
     msg.includes("StaleRunBasis") ||
-    msg.includes("SpaceArchived")
+    msg.includes("SpaceArchived") ||
+    msg.includes("GrantProposalDigestMismatch") ||
+    msg.includes("GrantProposalExpired") ||
+    msg.includes("GrantProposalScopeMismatch") ||
+    msg.includes("GrantMountRootNotMounted") ||
+    msg.includes("GrantSupersededByReentrust") ||
+    msg.includes("ActiveGrantAlreadyExists") ||
+    msg.includes("DuplicateSourceFiberConflict")
   ) {
     return 409;
   }
@@ -111,14 +140,17 @@ export function registerS2Routes(
     if (isSpaceCompartmentShredded(deps, space)) {
       return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
     }
+    const spaceRed = deps.getRedactorForSpace(space.id);
     const backend = createS2BatchSagaBackend({
       deps,
-      auth,
+      auth: scopeAuthToSpace(auth, space),
+      ownerGrantEligible: false,
       space,
       actorId: deriveActorId(auth),
       runId: null,
+      redactor: spaceRed,
+      leakFirewall: deps.getLeakFirewallForSpace(space.id),
     });
-    const spaceRed = deps.getRedactorForSpace(space.id);
     return c.json(redactOutboundWireUnknown({ batches: backend.listBatchManifests() }, spaceRed, deps.redactor));
   });
 
@@ -133,17 +165,85 @@ export function registerS2Routes(
     if (isSpaceCompartmentShredded(deps, space)) {
       return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
     }
+    const spaceRed = deps.getRedactorForSpace(space.id);
     const backend = createS2BatchSagaBackend({
       deps,
-      auth,
+      auth: scopeAuthToSpace(auth, space),
+      ownerGrantEligible: false,
       space,
       actorId: deriveActorId(auth),
       runId: null,
+      redactor: spaceRed,
+      leakFirewall: deps.getLeakFirewallForSpace(space.id),
     });
     const batch = backend.loadBatchManifest(batchId);
     if (!batch || batch.spaceId !== space.id) return c.json({ error: "BatchManifestNotFound" }, 404);
-    const spaceRed = deps.getRedactorForSpace(space.id);
     return c.json(redactOutboundWireUnknown({ batch }, spaceRed, deps.redactor));
+  });
+
+  app.get("/api/spaces/:id/s2/fibers/:fiberId", (c) => {
+    const spaceId = c.req.param("id");
+    const fiberId = c.req.param("fiberId");
+    const auth = c.get("auth");
+    const scope = resolveAuthorizedSpaceId(auth, spaceId);
+    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
+    const space = deps.store.getSpace(spaceId);
+    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    if (isSpaceCompartmentShredded(deps, space)) {
+      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+    }
+    if (isS2FiberShredded(deps.store, space.id, fiberId)) {
+      return c.json({ error: `CompartmentShredded: originating compartment for fiber '${fiberId}' was crypto-shredded` }, 410);
+    }
+    const spaceRed = deps.getRedactorForSpace(space.id);
+    const backend = createS2BatchSagaBackend({
+      deps,
+      auth: scopeAuthToSpace(auth, space),
+      ownerGrantEligible: false,
+      space,
+      actorId: deriveActorId(auth),
+      runId: null,
+      redactor: spaceRed,
+      leakFirewall: deps.getLeakFirewallForSpace(space.id),
+    });
+    const fiber = backend.loadSuspendedFiber(fiberId);
+    if (!fiber || fiber.spaceId !== space.id) return c.json({ error: `SuspendedFiberNotFound: '${fiberId}'` }, 404);
+    if (fiber.ownership.ownerBotId) {
+      const bot = deps.store.bots.getBot(fiber.ownership.ownerBotId);
+      if (bot && isBotCompartmentShredded(deps, bot)) {
+        return c.json({ error: `CompartmentShredded: bot '${bot.id}' was crypto-shredded` }, 410);
+      }
+    }
+    return c.json(
+      redactOutboundWireUnknown(
+        {
+          fiber: {
+            fiberId: fiber.fiberId,
+            spaceId: fiber.spaceId,
+            kind: fiber.kind,
+            status: fiber.status,
+            batchId: fiber.batchId,
+            summary: fiber.summary,
+            unifiedDiffs: fiber.unifiedDiffs,
+            authorityEpoch: fiber.authorityEpoch,
+            mandateFingerprint: fiber.mandateFingerprint,
+            hasResumeSnapshot: Boolean(fiber.hasResumeSnapshot),
+            ...(fiber.staleReason !== undefined ? { staleReason: fiber.staleReason } : {}),
+            ...(fiber.explicitOnceEligible !== undefined ? { explicitOnceEligible: fiber.explicitOnceEligible } : {}),
+            ...(fiber.grantProposal !== undefined ? { grantProposal: fiber.grantProposal } : {}),
+            ...(fiber.grantRevokeProposal !== undefined ? { grantRevokeProposal: fiber.grantRevokeProposal } : {}),
+            ...(fiber.targetMountRoot !== undefined ? { targetMountRoot: fiber.targetMountRoot } : {}),
+            ...(fiber.conversationId !== undefined ? { conversationId: fiber.conversationId } : {}),
+            ...(fiber.turnId !== undefined ? { turnId: fiber.turnId } : {}),
+            ...(fiber.toolName !== undefined ? { toolName: fiber.toolName } : {}),
+            createdAtMs: fiber.createdAtMs,
+            updatedAtMs: fiber.updatedAtMs,
+          },
+        },
+        spaceRed,
+        deps.redactor,
+      ),
+    );
   });
 
   app.post("/api/spaces/:id/s2/batches", async (c) => {
@@ -188,14 +288,27 @@ export function registerS2Routes(
     const effectiveForceAsk = !auth.isHuman && !bot ? true : forceAsk;
 
     try {
-      const backend = createS2BatchSagaBackend({
+      const actorId = deriveActorId(auth);
+      const spaceRed = deps.getRedactorForSpace(space.id);
+      const ownerGrantEligible = resolveSpaceOwnerGrantEligible({
         deps,
         auth,
         space,
         bot,
-        actorId: deriveActorId(auth),
+        actorId,
+        actorScope: effectiveActorScope,
+      });
+      const backend = createS2BatchSagaBackend({
+        deps,
+        auth: scopeAuthToSpace(auth, space),
+        ownerGrantEligible,
+        space,
+        bot,
+        actorId,
         actorScope: effectiveActorScope,
         runId: null,
+        redactor: spaceRed,
+        leakFirewall: deps.getLeakFirewallForSpace(space.id),
       });
       const cap = mintSpaceS2Cap({
         deps,
@@ -215,7 +328,6 @@ export function registerS2Routes(
         ineligibleReason,
         signal: c.req.raw.signal,
       });
-      const spaceRed = deps.getRedactorForSpace(space.id);
       return c.json(redactOutboundWireUnknown(outcome, spaceRed, deps.redactor), outcome.status === "suspended" ? 202 : 200);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -245,25 +357,172 @@ export function registerS2Routes(
     const parsed = await parseJsonBody(c.req.raw, ResumeS2FiberBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
 
+    const callerActorId = deriveActorId(auth);
+    const callerIsVerifiedOwner =
+      isUnrestrictedHuman(auth) && callerActorId !== "human:unknown" && callerActorId !== "human:anonymous";
+    const detachRequested = parsed.data.detachOnDisconnect === true;
+
+    let peekFiberForGates: ReturnType<ReturnType<typeof createS2BatchSagaBackend>["loadSuspendedFiber"]> | undefined = undefined;
+    const loadPeekFiber = () => {
+      if (peekFiberForGates !== undefined) return peekFiberForGates;
+      const peekBackend = createS2BatchSagaBackend({
+        deps,
+        auth: scopeAuthToSpace(auth, space),
+        ownerGrantEligible: false,
+        space,
+        actorId: callerActorId,
+        runId: null,
+        redactor: deps.getRedactorForSpace(space.id),
+        leakFirewall: deps.getLeakFirewallForSpace(space.id),
+      });
+      try {
+        peekFiberForGates = peekBackend.loadSuspendedFiber(fiberId);
+      } catch {
+        peekFiberForGates = undefined;
+      }
+      return peekFiberForGates;
+    };
+
+    if (detachRequested) {
+      if (deps.enableDetachedRuns !== true || !deps.store.attempts.isDetachedStorageEnabled()) {
+        return c.json({ error: "DetachedExecutionDisabled: enableDetachedRuns is disabled" }, 501);
+      }
+      if (!callerIsVerifiedOwner) {
+        return c.json(
+          { error: "SovereignGateDenied: detached resume requires an identified unrestricted human owner" },
+          403,
+        );
+      }
+      if (space.spaceKind !== "personal" || space.status !== "active" || space.lifecycleState !== "active" || space.archivedAtMs !== null) {
+        return c.json(
+          { error: "SpaceScopeUnsupported: detached resume is only supported in active personal spaces" },
+          403,
+        );
+      }
+      if (parsed.data.continueRun !== true) {
+        return c.json(
+          { error: "UnsupportedDetachedOption: detachOnDisconnect requires continueRun: true" },
+          400,
+        );
+      }
+      if (parsed.data.grantDecision?.mode === "revoke") {
+        return c.json(
+          { error: "UnsupportedDetachedOption: directory grant revocation does not support detachOnDisconnect" },
+          400,
+        );
+      }
+      const peekFiber = loadPeekFiber();
+      if (peekFiber && peekFiber.spaceId === space.id) {
+        if (peekFiber.ownership.ownerBotId !== null) {
+          return c.json(
+            { error: "UnsupportedDetachedOption: detached resume does not support bot fibers" },
+            400,
+          );
+        }
+        if (peekFiber.grantRevokeProposal != null) {
+          return c.json(
+            { error: "UnsupportedDetachedOption: directory grant revocation does not support detachOnDisconnect" },
+            400,
+          );
+        }
+        if (peekFiber.ownership.runId) {
+          const inspected = deps.store.attempts.inspectDetachedRunOwnership(space.id, peekFiber.ownership.runId);
+          if (inspected.found && inspected.attempt.ownerActorId && inspected.attempt.ownerActorId !== callerActorId) {
+            return c.json(
+              { error: "RunOwnershipMismatch: cannot detach-resume another principal's S2 run" },
+              403,
+            );
+          }
+        }
+      }
+    }
+
+    if (parsed.data.grantDecision !== undefined) {
+      if (!callerIsVerifiedOwner) {
+        return c.json(
+          { error: "SovereignGateDenied: resolving a standing workspace grant decision requires verified unrestricted human authority" },
+          403,
+        );
+      }
+      if (deps.authorizationMode !== "explicit_default_b") {
+        return c.json(
+          { error: "SovereignGateDenied: standing workspace grants require explicit_default_b authorization mode" },
+          403,
+        );
+      }
+      if (space.spaceKind !== "personal" || space.status !== "active" || space.lifecycleState !== "active" || space.archivedAtMs !== null) {
+        return c.json(
+          { error: "SovereignGateDenied: standing workspace grants are only supported in active personal spaces" },
+          403,
+        );
+      }
+    } else if (deps.authorizationMode === "explicit_default_b") {
+      const peekFiber = loadPeekFiber();
+      if (peekFiber && peekFiber.spaceId === space.id) {
+        const hasOwnerProposal = peekFiber.grantProposal != null;
+        const hasRevokeProposal = peekFiber.grantRevokeProposal != null;
+        const requiresVerifiedOwner = hasOwnerProposal || hasRevokeProposal || peekFiber.explicitOnceEligible === true;
+        if (
+          requiresVerifiedOwner &&
+          (!callerIsVerifiedOwner ||
+            (hasOwnerProposal && peekFiber.grantProposal!.ownerActorId !== callerActorId) ||
+            (hasRevokeProposal && peekFiber.grantRevokeProposal!.ownerActorId !== callerActorId))
+        ) {
+          return c.json(
+            { error: "SovereignGateDenied: resolving an owner explicit confirmation requires verified unrestricted human authority" },
+            403,
+          );
+        }
+        if (peekFiber.status === "suspended" && hasRevokeProposal && parsed.data.approved) {
+          return c.json(
+            {
+              error:
+                "GrantRevokeDecisionRequired: confirming a directory grant revocation requires grantDecision with mode 'revoke'",
+            },
+            400,
+          );
+        }
+      }
+    }
+
     if (parsed.data.stream && parsed.data.continueRun) {
       const enc = new TextEncoder();
-      const linked = createLinkedTurnAbort(c.req.raw.signal);
+      const linked = detachRequested ? null : createLinkedTurnAbort(c.req.raw.signal);
       const sseAuthRed = deps.getRedactorForSpace(space.id);
+      let observerClosed = false;
+      let detachObserverFn: (() => void) | null = null;
+      let resolveObserverClosed!: () => void;
+      const observerClosedPromise = new Promise<void>((res) => { resolveObserverClosed = res; });
       const emitFrame = (controller: ReadableStreamDefaultController<Uint8Array>, ev: string, data: unknown) => {
+        if (observerClosed) return;
         try {
           controller.enqueue(enc.encode(`event: ${ev}\ndata: ${JSON.stringify(data)}\n\n`));
         } catch {
-          // stream closed by client
+          observerClosed = true;
+          detachObserverFn?.();
+          resolveObserverClosed();
         }
       };
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           void (async () => {
             try {
+              let detachedCompletion: Promise<{ httpStatus: number; body: Record<string, unknown> }> | null = null;
               const outcome = await executeS2FiberResume({
                 deps, auth, space, fiberId,
                 approved: parsed.data.approved, reason: parsed.data.reason,
-                continueRun: true, signal: linked.controller.signal,
+                continueRun: true, grantDecision: parsed.data.grantDecision,
+                detachOnDisconnect: detachRequested,
+                stream: true,
+                signal: linked ? linked.controller.signal : undefined,
+                onPhase1Settled: (settled) => {
+                  emitFrame(controller, "action_settled", settled);
+                },
+                onDetachedReady: ({ detachObserver, completion }) => {
+                  detachObserverFn = detachObserver;
+                  detachedCompletion = completion;
+                  if (observerClosed) detachObserver();
+                },
                 onExecutorEvent: (ev) => {
                   if (ev.type === "tool_start" || ev.type === "tool_update" || ev.type === "tool_end" || ev.type === "s2_status") {
                     emitFrame(controller, ev.type, ev);
@@ -275,7 +534,20 @@ export function registerS2Routes(
                   }
                 },
               });
-              if (outcome.httpStatus !== 200) {
+              if (outcome.httpStatus === 202 && detachedCompletion) {
+                const completion = detachedCompletion as Promise<{ httpStatus: number; body: Record<string, unknown> }>;
+                const raced = await Promise.race([
+                  completion.then((finalOutcome) => ({ kind: "done" as const, finalOutcome })),
+                  observerClosedPromise.then(() => ({ kind: "detached" as const })),
+                ]);
+                if (raced.kind === "done" && !observerClosed) {
+                  if (raced.finalOutcome.httpStatus !== 200) {
+                    emitFrame(controller, "error", { status: raced.finalOutcome.httpStatus, ...raced.finalOutcome.body });
+                  } else {
+                    emitFrame(controller, "done", raced.finalOutcome.body);
+                  }
+                }
+              } else if (outcome.httpStatus !== 200) {
                 emitFrame(controller, "error", { status: outcome.httpStatus, ...outcome.body });
               } else {
                 emitFrame(controller, "done", outcome.body);
@@ -284,14 +556,24 @@ export function registerS2Routes(
               const safeErr = redactOutboundWireText(err instanceof Error ? err.message : String(err), sseAuthRed, deps.redactor);
               emitFrame(controller, "error", { error: safeErr });
             } finally {
-              linked.cleanup();
+              linked?.cleanup();
+              if (!observerClosed) {
+                observerClosed = true;
+                resolveObserverClosed();
+              }
               try { controller.close(); } catch { /* already closed */ }
             }
           })();
         },
         cancel() {
-          if (!linked.controller.signal.aborted) linked.controller.abort(new Error("ClientDisconnected"));
-          linked.cleanup();
+          observerClosed = true;
+          resolveObserverClosed();
+          if (detachRequested) {
+            detachObserverFn?.();
+          } else if (linked) {
+            if (!linked.controller.signal.aborted) linked.controller.abort(new Error("ClientDisconnected"));
+            linked.cleanup();
+          }
         },
       });
       return new Response(stream, {
@@ -303,7 +585,10 @@ export function registerS2Routes(
     const outcome = await executeS2FiberResume({
       deps, auth, space, fiberId,
       approved: parsed.data.approved, reason: parsed.data.reason,
-      continueRun: parsed.data.continueRun, signal: c.req.raw.signal,
+      continueRun: parsed.data.continueRun, grantDecision: parsed.data.grantDecision,
+      detachOnDisconnect: detachRequested,
+      stream: false,
+      signal: detachRequested ? undefined : c.req.raw.signal,
     });
     return c.json(outcome.body, outcome.httpStatus);
   });
@@ -327,19 +612,22 @@ export function registerS2Routes(
     }
 
     try {
+      const spaceRed = deps.getRedactorForSpace(space.id);
       const backend = createS2BatchSagaBackend({
         deps,
-        auth,
+        auth: scopeAuthToSpace(auth, space),
+        ownerGrantEligible: false,
         space,
         actorId: deriveActorId(auth),
         runId: null,
+        redactor: spaceRed,
+        leakFirewall: deps.getLeakFirewallForSpace(space.id),
       });
       const outcome = await undoBatchCoEdit({
         batchId,
         backend,
         trustCellStore: deps.trustCellStore,
       });
-      const spaceRed = deps.getRedactorForSpace(space.id);
       return c.json(redactOutboundWireUnknown(outcome, spaceRed, deps.redactor), 200);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

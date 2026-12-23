@@ -293,6 +293,7 @@ export class ModelPort {
     const startMs = this.nowMs();
     let piStream: ReturnType<Models["streamSimple"]>;
     try {
+      req.onBeforeProviderDispatch?.();
       piStream = models.streamSimple(model, piContext, streamOptions);
     } catch (err) {
       releaseOnce(true);
@@ -311,12 +312,12 @@ export class ModelPort {
     const self = this;
     let sawProviderActivity = false;
     let emittedOutputChars = 0;
-    let spendRecordPromise: Promise<SpendRecord | null> | null = null;
+    let spendRecordPromise: Promise<SpendRecord> | null = null;
 
     const recordTurnSpendOnce = (
       msg: AssistantMessage | undefined,
       allowActivityFallback: boolean,
-    ): Promise<SpendRecord | null> => {
+    ): Promise<SpendRecord> => {
       if (spendRecordPromise) return spendRecordPromise;
       spendRecordPromise = (async () => {
         const usageSummary = computeFinalTurnUsageSummary({
@@ -327,14 +328,13 @@ export class ModelPort {
           emittedOutputChars,
           estInputTokens,
         });
-        if (!usageSummary) {
-          spendSettledCleanly = true;
-          return null;
-        }
         const recorded = await self.spendTracker.recordSpend({
           id: `sp_${crypto.randomUUID()}`,
           spaceId: bounds.spaceId,
           taskId: bounds.taskId,
+          ...(bounds.runId !== undefined ? { runId: bounds.runId } : {}),
+          ...(bounds.turnId !== undefined ? { turnId: bounds.turnId } : {}),
+          usageOrigin: usageSummary.usageOrigin,
           provider: bounds.provider,
           model: bounds.modelId,
           inputTokens: usageSummary.inputTokens,
@@ -350,11 +350,12 @@ export class ModelPort {
         try { req.onSpendSettled?.(recorded); } catch { /* observer error never blocks spend settlement */ }
         return recorded;
       })();
+      spendRecordPromise.catch(() => {});
       return spendRecordPromise;
     };
 
-    // Background settlement ensures unconsumed or cancelled handles still record billed usage
-    // before releasing the in-flight reservation.
+    // Background settlement ensures unconsumed, cancelled, or rejected handles still record billed/unavailable
+    // usage before releasing the in-flight reservation (reservation stays held if recordSpend throws).
     void piStream.result().then(
       async (msg) => {
         const isFailure = msg.stopReason === "error" || msg.stopReason === "aborted";
@@ -366,8 +367,14 @@ export class ModelPort {
           releaseOnce();
         }
       },
-      () => {
-        releaseOnce();
+      async () => {
+        try {
+          await recordTurnSpendOnce(undefined, true);
+        } catch {
+          // Active consumers surface persistence failures via generateEvents; reservation stays held fail-closed.
+        } finally {
+          releaseOnce();
+        }
       },
     );
 
@@ -443,18 +450,35 @@ export class ModelPort {
           linkedAbort.controller.abort(err instanceof Error ? err : new Error(String(err)));
         }
         let settledMsg: AssistantMessage | null = null;
+        let spendErr: unknown = null;
         try {
           settledMsg = await piStream.result();
-          await recordTurnSpendOnce(settledMsg, true);
         } catch {
-          // Best-effort settlement on unexpected stream throw
+          // Stream rejected without producing an AssistantMessage; settle spend as estimated/unavailable below.
+        }
+        try {
+          await recordTurnSpendOnce(settledMsg ?? undefined, true);
+        } catch (e) {
+          spendErr = e;
         }
         releaseOnce();
-        const msg = self.sanitizeError(err);
-        if (err instanceof BudgetExceededError || err instanceof ModelTurnFailedError) {
+        const effectiveErr = spendErr ?? err;
+        const msg = self.sanitizeError(effectiveErr);
+        if (!spendErr && (err instanceof BudgetExceededError || err instanceof ModelTurnFailedError)) {
           rejectResult(err);
         } else {
-          rejectResult(makeModelTurnFailedError({ message: msg, msg: settledMsg, provider: bounds.provider, modelId: bounds.modelId, stopReason: wasAborted ? "aborted" : (settledMsg?.stopReason ?? "error"), rawRetrySource: err, cause: err }));
+          rejectResult(
+            makeModelTurnFailedError({
+              message: msg,
+              msg: settledMsg,
+              provider: bounds.provider,
+              modelId: bounds.modelId,
+              stopReason: wasAborted ? "aborted" : (settledMsg?.stopReason ?? "error"),
+              rawRetrySource: spendErr ? undefined : err,
+              isSpendError: Boolean(spendErr),
+              cause: effectiveErr,
+            }),
+          );
         }
         yield { type: "error", errorMessage: msg };
       } finally {
@@ -464,11 +488,16 @@ export class ModelPort {
             linkedAbort.controller.abort(new Error("StreamAbandonedByCaller"));
           }
           // Keep reservation held until piStream actually settles and its usage is recorded!
+          let settledMsg: AssistantMessage | undefined;
           try {
-            const settledMsg = await piStream.result();
+            settledMsg = await piStream.result();
+          } catch {
+            // Stream rejected on early caller exit; settle spend as estimated/unavailable below.
+          }
+          try {
             await recordTurnSpendOnce(settledMsg, true);
           } catch {
-            // Best-effort settlement on early caller exit
+            // Best-effort settlement on early caller exit; reservation stays held fail-closed if recordSpend threw.
           }
           rejectResult(new Error("StreamAbandonedByCaller"));
         }
@@ -479,12 +508,16 @@ export class ModelPort {
     async function finalizeAssistantMessage(msg: AssistantMessage): Promise<ModelTurnResult> {
       const endMs = self.nowMs();
       const parts = extractAssistantMessageParts(msg);
-      const usageSummary = summarizeModelUsage(model, msg.usage);
       const spendRecord = await recordTurnSpendOnce(msg, false);
       releaseOnce();
       if (!spendRecord) {
         throw new Error("SpendRecordUnavailable: completed turn failed to record spend");
       }
+      const baseUsage = summarizeModelUsage(model, msg.usage);
+      const usageSummary = {
+        ...baseUsage,
+        ...(spendRecord.usageOrigin ? { usageOrigin: spendRecord.usageOrigin } : {}),
+      };
 
       return {
         provider: bounds.provider,

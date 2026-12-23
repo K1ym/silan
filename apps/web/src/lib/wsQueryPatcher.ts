@@ -11,7 +11,7 @@ import { getV04DomainInvalidationKeys } from "@/lib/wsInvalidationMap";
 export type QueryInvalidationPlan = { fullReset: boolean; keys: readonly (readonly unknown[])[] };
 
 const NOOP = new Set(["daemon.started", "secret.scan_blocked", "backup.exported", "backup.open_exported", "clip.created"]);
-const SPACE_PREFIXES = ["note.", "margin_note.", "deliberation.", "mandate.", "synthesis.", "tension.", "workstream.", "plan.", "trust_cell.", "connector.", "batch_coedit."];
+const SPACE_PREFIXES = ["note.", "margin_note.", "deliberation.", "mandate.", "synthesis.", "tension.", "workstream.", "plan.", "trust_cell.", "workspace_grant.", "connector.", "batch_coedit."];
 
 const plan = (keys: readonly (readonly unknown[])[], fullReset = false): QueryInvalidationPlan => ({ fullReset, keys });
 const spaceOnly = (spaceId: string | null) => [spaceId ? queryKeys.spaceSnapshot(spaceId) : queryKeys.allSpaceSnapshots];

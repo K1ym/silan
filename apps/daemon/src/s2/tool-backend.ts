@@ -9,6 +9,7 @@ import {
 import {
   S2SuspendedFiberStateSchema,
   S2_HARD_KERNEL_CEILINGS,
+  WORKSPACE_GRANT_MAIN_AGENT_ACTOR_SCOPE,
   attenuateBotCapPreset,
   type S2SuspendedFiberState,
 } from "../../../../packages/contracts/src/index.ts";
@@ -26,9 +27,11 @@ import {
   type OutputRedactor,
 } from "../../../../packages/secrets/src/index.ts";
 import { computeSpaceMandateFingerprint } from "../services/trust-cells.ts";
+import { proposeDirectoryGrantOrRevokeConfirmation } from "../services/workspace-grants.ts";
 import { resolveMemoryReadAccess } from "../runtime/bot-turn.ts";
 import { searchMountedSpaceFiles, validateDocSearchArgs } from "./doc-search.ts";
 import { readSovereignHistoryTurnWindow, searchSovereignHistory } from "./history-search.ts";
+import { emitS2NoteUpdatedEvents } from "./note-events.ts";
 import {
   S2_CONFIRM_PROGRAM_HASH,
   abortS2RunsForTarget,
@@ -36,6 +39,8 @@ import {
   createS2FolderPort,
   mintSpaceS2Cap,
   recoverIncompleteS2BatchesOnStartup,
+  resolveSpaceOwnerGrantEligible,
+  scopeAuthToSpace,
   withSpaceBatchMutex,
   type CreateS2BackendParams,
 } from "./saga-backend.ts";
@@ -47,25 +52,36 @@ export {
   createS2BatchSagaBackend,
   mintSpaceS2Cap,
   recoverIncompleteS2BatchesOnStartup,
+  resolveSpaceOwnerGrantEligible,
+  scopeAuthToSpace,
   withSpaceBatchMutex,
   type CreateS2BackendParams,
 };
 
 export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBackend {
   const { deps, auth, space, bot, actorId, runId } = params;
-  const isShared = space?.spaceKind === "shared";
+  const effectiveAuth = scopeAuthToSpace(auth, space);
+  const resolvedOwnerGrantEligible =
+    params.ownerGrantEligible !== undefined
+      ? params.ownerGrantEligible
+      : resolveSpaceOwnerGrantEligible({
+          deps,
+          auth,
+          space,
+          bot,
+          actorId,
+          actorScope: params.actorScope,
+        });
   const namedRedactor = space
     ? deps.getRedactorForSpace(space.id)
-    : deps.getRedactorForAuth({ ...auth, spaceId: null });
+    : deps.getRedactorForAuth({ ...effectiveAuth, spaceId: null });
   const firewall =
     params.leakFirewall ??
-    (isShared && space
-      ? deps.getLeakFirewallForSpace(space.id)
-      : auth.isHuman
-        ? deps.getLeakFirewallForAuth(auth)
-        : space
-          ? deps.getLeakFirewallForSpace(space.id)
-          : deps.getLeakFirewallForAuth(auth));
+    (space
+      ? typeof deps.getLeakFirewallForSpace === "function"
+        ? deps.getLeakFirewallForSpace(space.id)
+        : deps.getLeakFirewallForAuth(effectiveAuth)
+      : deps.getLeakFirewallForAuth(effectiveAuth));
   const redactText = (s: string) => {
     let out = namedRedactor.size() > 0 ? namedRedactor.redactText(s) : s;
     if (params.redactor && params.redactor !== namedRedactor && params.redactor.size() > 0) {
@@ -90,8 +106,17 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
       flush: () => { const p = primary.flush(); return extra ? `${p ? extra.push(p) : ""}${extra.flush()}` : p; },
     };
   };
-  const sagaBackend = space ? createS2BatchSagaBackend({ ...params, space, redactor: params.redactor, leakFirewall: firewall }) : null;
-  const noteAuthor: "silan" | "persona" = bot || !auth.isHuman ? "persona" : "silan";
+  const sagaBackend = space
+    ? createS2BatchSagaBackend({
+        ...params,
+        auth: effectiveAuth,
+        ownerGrantEligible: resolvedOwnerGrantEligible,
+        space,
+        redactor: params.redactor,
+        leakFirewall: firewall,
+      })
+    : null;
+  const noteAuthor: "silan" | "persona" = bot || !effectiveAuth.isHuman ? "persona" : "silan";
 
   return {
     async docCatalog(args) {
@@ -131,14 +156,41 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
               transport: c.transport,
             }))
           : [];
-      return { spaceId: space?.id ?? null, files, notes, connectors };
+      const includeGrants =
+        args.includeGrants === true &&
+        space !== null &&
+        deps.authorizationMode === "explicit_default_b" &&
+        sagaBackend?.isExplicitDefaultBEligible?.() === true &&
+        deps.workspaceGrantStore?.hasSchema() === true;
+      const grants = includeGrants
+        ? deps.workspaceGrantStore!
+            .listGrants(space.id, { activeOnly: true })
+            .filter(
+              (g) =>
+                g.ownerActorId === actorId &&
+                g.actorScope === WORKSPACE_GRANT_MAIN_AGENT_ACTOR_SCOPE,
+            )
+            .map((g) => ({
+              grantId: g.id,
+              canonicalMountRoot: redactText(g.canonicalMountRoot),
+              grantVersion: g.grantVersion,
+              term: g.term,
+            }))
+        : undefined;
+      return {
+        spaceId: space?.id ?? null,
+        files,
+        notes,
+        connectors,
+        ...(grants !== undefined ? { grants } : {}),
+      };
     },
 
     async docReadWindow(args) {
       if (args.targetKind === "history_turn") {
         return readSovereignHistoryTurnWindow({
           deps,
-          auth,
+          auth: effectiveAuth,
           space,
           bot: bot ?? null,
           memoryCtx: params.memoryCtx,
@@ -265,7 +317,7 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
       const historySearchRes = args.sources.includes("history")
         ? await searchSovereignHistory({
             deps,
-            auth,
+            auth: effectiveAuth,
             space,
             bot: bot ?? null,
             memoryCtx: params.memoryCtx,
@@ -344,6 +396,9 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
           const remErr = errRedactor.flush();
           if (remErr) ctx.onProgress?.({ stream: "stderr", delta: remErr });
         }
+        if (ctx.signal?.aborted || sbx.rejectReason === "SandboxAborted") {
+          throw new Error("S2Aborted: SandboxAborted");
+        }
         return {
           isolationMode: sbx.isolationMode,
           verdict: sbx.verdict,
@@ -391,8 +446,15 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         operations: args.operations,
         author: noteAuthor,
         actorId,
+        spaceId: space.id,
         title: args.title,
         tags: args.tags,
+      });
+      emitS2NoteUpdatedEvents({
+        deps,
+        notes: [updated],
+        source: "note_patch_blocks",
+        redactErrorMessage: redactText,
       });
       return {
         noteId: updated.id,
@@ -420,6 +482,10 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
         fiberId: outcome.fiberId,
         summary: redactText(outcome.manifest.summary),
         unifiedDiffs: outcome.unifiedDiffs,
+        ...(outcome.explicitOnceEligible !== undefined ? { explicitOnceEligible: outcome.explicitOnceEligible } : {}),
+        ...(outcome.manifest.grantId !== undefined ? { grantId: outcome.manifest.grantId } : {}),
+        ...(outcome.manifest.grantVersion !== undefined ? { grantVersion: outcome.manifest.grantVersion } : {}),
+        ...(outcome.grantProposal !== undefined ? { grantProposal: outcome.grantProposal } : {}),
         ...(outcome.error ? { error: outcome.error } : {}),
       };
     },
@@ -450,6 +516,9 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
           requireHardIsolation: true,
           silanDataDir: deps.dataDir,
         });
+        if (ctx.signal?.aborted || sbx.rejectReason === "SandboxAborted") {
+          throw new Error("S2Aborted: SandboxAborted");
+        }
         return {
           passed: sbx.verdict === "accept",
           recipeId: recipe.id,
@@ -474,13 +543,31 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
       if (!space || !sagaBackend) {
         throw new Error("SpaceRequiredForConfirmation: request_confirmation requires a Space");
       }
-      const leakSample = [args.summary, args.details ?? ""].filter((s) => s.length > 0).join("\n");
+      const leakSample = [args.summary, args.details ?? "", args.entrustmentTargetPath ?? ""]
+        .filter((s) => s.length > 0)
+        .join("\n");
       const verdict = firewall.inspect(leakSample);
       if (verdict.action === "block") {
         throw new Error(
           `SecretLeakBlocked: ${verdict.findings.map((f) => f.kind).join(",") || "secret detected in request_confirmation"}`,
         );
       }
+
+      // S3 C2/C3: explicit standing directory entrustment or revocation proposal without fabricating any empty batch.
+      // Ordinary `request_confirmation` (`proposeDirectoryGrant !== true && proposeDirectoryRevoke !== true`) stays 100% unchanged below.
+      if (args.proposeDirectoryGrant === true || args.proposeDirectoryRevoke === true) {
+        return proposeDirectoryGrantOrRevokeConfirmation({
+          deps,
+          space,
+          bot,
+          actorId,
+          runId,
+          sagaBackend,
+          args,
+          onBeforeMutatingEffect: params.onBeforeMutatingEffect,
+        });
+      }
+
       const fiberId = `fib_s2_${crypto.randomBytes(8).toString("hex")}`;
       const ts = deps.nowMs();
       const epoch = deps.kernel.getAuthorityEpoch();

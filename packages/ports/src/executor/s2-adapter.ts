@@ -7,6 +7,7 @@ import {
   type S2HistoryMessage,
   type S2ToolBackend,
 } from "../../../cognition/src/index.ts";
+import type { SpendRecord } from "../../../contracts/src/index.ts";
 import type { CapToken, Microkernel, Right } from "../../../kernel/src/index.ts";
 import {
   zeroBuffer,
@@ -48,6 +49,7 @@ import {
   type ExecutorStepRequest,
   type ExecutorStepResult,
   type ExecutorToolTranscript,
+  type UsageOrigin,
 } from "./types.ts";
 
 export interface S2ExecutorAdapterOptions {
@@ -135,23 +137,78 @@ export class S2ExecutorAdapter implements ExecutorPort {
     let totalCacheReadTokens = 0;
     let totalCacheWriteTokens = 0;
     let totalCostUsd = 0;
-    let anyUsageObserved = false;
+    let dispatchedProviderCalls = 0;
+    let settledProviderCalls = 0;
+    let sawReportedUsage = false;
+    let sawEstimatedUsage = false;
+    let sawUnavailableUsage = false;
+    let emittedForCurrentState = false;
     let lastTurnResult: ModelTurnResult | null = null;
     const allToolCalls: ToolCall[] = [];
 
     const turnCapUsd =
       Number.isFinite(req.maxCostUsd) && req.maxCostUsd > 0 ? req.maxCostUsd : null;
 
-    const emitAggregatedUsage = (origin: "reported" | "estimated"): void => {
-      if (!anyUsageObserved) return;
-      req.onUsageObserved?.({
-        inputTokens: totalInputTokens,
-        outputTokens: totalOutputTokens,
-        cacheReadTokens: totalCacheReadTokens,
-        cacheWriteTokens: totalCacheWriteTokens,
-        costUsd: totalCostUsd,
-        usageOrigin: origin,
-      });
+    const resolveAggregatedUsageOrigin = (): UsageOrigin => {
+      if (dispatchedProviderCalls === 0 && settledProviderCalls === 0) return "unavailable";
+      if (sawUnavailableUsage || settledProviderCalls < dispatchedProviderCalls) return "unavailable";
+      if (sawEstimatedUsage) return "estimated";
+      if (sawReportedUsage) return "reported";
+      return "unavailable";
+    };
+
+    const emitAggregatedUsage = (): UsageOrigin => {
+      const origin = resolveAggregatedUsageOrigin();
+      if (dispatchedProviderCalls > 0 || settledProviderCalls > 0) {
+        emittedForCurrentState = true;
+        req.onUsageObserved?.({
+          inputTokens: totalInputTokens,
+          outputTokens: totalOutputTokens,
+          cacheReadTokens: totalCacheReadTokens,
+          cacheWriteTokens: totalCacheWriteTokens,
+          costUsd: totalCostUsd,
+          usageOrigin: origin,
+        });
+      }
+      return origin;
+    };
+
+    const handleBeforeProviderDispatch = (): void => {
+      req.onBeforeProviderDispatch?.();
+      dispatchedProviderCalls += 1;
+      emittedForCurrentState = false;
+    };
+
+    const recordSettledStepSpend = (record: SpendRecord): void => {
+      settledProviderCalls += 1;
+      const origin: UsageOrigin =
+        record.usageOrigin ??
+        (record.costUsd > 0 ||
+        record.inputTokens > 0 ||
+        record.outputTokens > 0 ||
+        record.cacheReadTokens > 0 ||
+        record.cacheWriteTokens > 0
+          ? "reported"
+          : "unavailable");
+      if (origin === "unavailable") {
+        sawUnavailableUsage = true;
+      } else {
+        if (origin === "estimated") sawEstimatedUsage = true;
+        else sawReportedUsage = true;
+        totalInputTokens += record.inputTokens;
+        totalOutputTokens += record.outputTokens;
+        totalCacheReadTokens += record.cacheReadTokens;
+        totalCacheWriteTokens += record.cacheWriteTokens;
+        totalCostUsd += record.costUsd;
+      }
+      emitAggregatedUsage();
+    };
+
+    const latchIfDispatchedWithoutSettlement = (beforeDispatched: number, beforeSettled: number): void => {
+      if (dispatchedProviderCalls > beforeDispatched && settledProviderCalls === beforeSettled) {
+        sawUnavailableUsage = true;
+        emitAggregatedUsage();
+      }
     };
 
     // RT3-W1-B1: Preserve explicit empty `authorizedTools: []` / `initialMountedTools: []` (0 authorized tools)
@@ -272,12 +329,16 @@ export class S2ExecutorAdapter implements ExecutorPort {
             const scrubbedUserPrompt = redactOutboundWireText(userPrompt, activeRedactor, outboundRedactor);
             assertOutboundPromptClean(activeScanner, { staticSystemPrefix: systemPrompt, prompt: scrubbedUserPrompt });
             const keyBuf = resolveStepApiKeyBuffer(req);
+            const beforeDispatched = dispatchedProviderCalls;
+            const beforeSettled = settledProviderCalls;
             try {
               const summaryTurn = await this.opts.modelPort.completeTurn({
                 provider: req.provider,
                 modelId: req.modelId,
                 spaceId: req.spaceId,
                 taskId: resolvedTaskId,
+                runId: req.runId,
+                ...(req.turnId !== undefined ? { turnId: req.turnId } : {}),
                 staticSystemPrefix: systemPrompt,
                 userText: scrubbedUserPrompt,
                 tools: [],
@@ -285,18 +346,13 @@ export class S2ExecutorAdapter implements ExecutorPort {
                 cacheRetention: "none",
                 maxTokens: Math.min(1024, req.s2Policy?.compaction.reserveTokensCap ?? 16_000),
                 apiKey: keyBuf ? keyBuf.toString("utf8") : undefined,
-                onSpendSettled: (rec) => {
-                  anyUsageObserved = true;
-                  totalInputTokens += rec.inputTokens;
-                  totalOutputTokens += rec.outputTokens;
-                  totalCacheReadTokens += rec.cacheReadTokens;
-                  totalCacheWriteTokens += rec.cacheWriteTokens;
-                  totalCostUsd += rec.costUsd;
-                },
+                onBeforeProviderDispatch: handleBeforeProviderDispatch,
+                onSpendSettled: recordSettledStepSpend,
                 signal,
               });
               return redactExecutorText(summaryTurn.text, activeRedactor);
             } finally {
+              latchIfDispatchedWithoutSettlement(beforeDispatched, beforeSettled);
               if (keyBuf) zeroBuffer(keyBuf);
             }
           },
@@ -309,11 +365,14 @@ export class S2ExecutorAdapter implements ExecutorPort {
             throw new BudgetExceededError("task", totalCostUsd, turnCapUsd);
           }
           const stepKeyBuf = resolveStepApiKeyBuffer(req);
+          const beforeDispatched = dispatchedProviderCalls;
+          const beforeSettled = settledProviderCalls;
           let handle: ReturnType<ModelPort["streamTurn"]>;
           try {
             const apiKeyStr = stepKeyBuf ? stepKeyBuf.toString("utf8") : undefined;
             const usePassthroughTools =
               stepIndex === 0 &&
+              req.maxToolSteps !== 0 &&
               passthroughTurnTools &&
               (tools.length === 0 || passthroughTurnTools.every((t) => !tools.some((s) => s.name === t.name)));
             const hasTranscriptDeltas = history.some((h) => h.role === "system");
@@ -369,6 +428,8 @@ export class S2ExecutorAdapter implements ExecutorPort {
               modelId: req.modelId,
               spaceId: req.spaceId,
               taskId: resolvedTaskId,
+              runId: req.runId,
+              ...(req.turnId !== undefined ? { turnId: req.turnId } : {}),
               staticSystemPrefix: redactOutboundWireText(req.staticSystemPrefix, activeRedactor, outboundRedactor),
               ...(staticSystemSections ? { staticSystemSections } : {}),
               tools: leadingTools,
@@ -386,20 +447,8 @@ export class S2ExecutorAdapter implements ExecutorPort {
                   : req.s2Policy?.routing.lightweightToolBudgetTokens,
               maxTokens: req.maxTokens,
               apiKey: apiKeyStr,
-              onSpendSettled: (record: {
-                inputTokens: number;
-                outputTokens: number;
-                cacheReadTokens: number;
-                cacheWriteTokens: number;
-                costUsd: number;
-              }) => {
-                anyUsageObserved = true;
-                totalInputTokens += record.inputTokens;
-                totalOutputTokens += record.outputTokens;
-                totalCacheReadTokens += record.cacheReadTokens;
-                totalCacheWriteTokens += record.cacheWriteTokens;
-                totalCostUsd += record.costUsd;
-              },
+              onBeforeProviderDispatch: handleBeforeProviderDispatch,
+              onSpendSettled: recordSettledStepSpend,
               signal,
             };
 
@@ -429,6 +478,9 @@ export class S2ExecutorAdapter implements ExecutorPort {
                     ),
                   });
             if (stepIndex === 0) req.onStreamReady?.();
+          } catch (err) {
+            latchIfDispatchedWithoutSettlement(beforeDispatched, beforeSettled);
+            throw err;
           } finally {
             if (stepKeyBuf) zeroBuffer(stepKeyBuf);
           }
@@ -493,6 +545,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
             } catch {
               // Ensure ModelPort spend settles before propagating
             }
+            latchIfDispatchedWithoutSettlement(beforeDispatched, beforeSettled);
             throw err;
           }
         },
@@ -517,7 +570,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
         return { toolName: t.toolName, status, outputSha256: sha256Text(excerpt), excerpt };
       });
 
-      emitAggregatedUsage("reported");
+      const finalUsageOrigin = emittedForCurrentState ? resolveAggregatedUsageOrigin() : emitAggregatedUsage();
       emitRedactedExecutorEvent(req.onEvent, activeRedactor, {
         type: "usage",
         inputTokens: totalInputTokens,
@@ -541,6 +594,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
               totalTokens,
               cachedRatio,
               costUsd: totalCostUsd,
+              usageOrigin: finalUsageOrigin,
             },
             latencyMs: durationMs,
           }
@@ -563,7 +617,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
           costUsd: totalCostUsd,
           durationMs,
         },
-        usageOrigin: anyUsageObserved ? "reported" : "unavailable",
+        usageOrigin: finalUsageOrigin,
         harness: "s2",
         provider: req.provider,
         modelId: req.modelId,
@@ -579,7 +633,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
         s2PendingToolName: loopRes.pendingToolName ?? null,
       };
     } catch (err) {
-      emitAggregatedUsage("estimated");
+      if (!emittedForCurrentState) emitAggregatedUsage();
       emitRedactedExecutorEvent(req.onEvent, activeRedactor, {
         type: "status",
         state: "error",

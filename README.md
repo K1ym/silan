@@ -35,7 +35,7 @@ Chat windows forget. Separate tools split your work from your agents. Unbounded 
 | Pillar | What Silan Focuses On |
 | :--- | :--- |
 | **Shared Working Environment & Hand-Off** | *"I do it in Silan"* and *"I ask Silan to do it"* happen on the same work: multi-space zero-copy **Dynamic Notes** (human-block protection, optimistic locking), **Today** main window, Infinite Canvas & declarative `SurfaceSpec` foundations, first-class isolated **Agents**, and repeatable **Playbooks**. |
-| **Long-Term White-Box Memory & True 0-Byte Forget** | 5-scope disclosure memory (`global / space / conversation / bot / botInSpace`), `512d Int8` hybrid vector + CJK FTS5 recall, lossless history search, post-turn `MemCell` distillation, and sleep-time **Personal Wiki** compilation (`≤ 5%` daily budget, quiet **Margin Notes**). Clicking **Forget** destroys Ring-0 keys and purges **0 residual bytes** across SQLite, WAL, SHM, and vector embeddings. |
+| **Long-Term Memory and Forgetting** | 5-scope disclosure memory (`global / space / conversation / bot / botInSpace`), `512d Int8` hybrid vector + CJK FTS5 recall, lossless history search, post-turn `MemCell` distillation, and sleep-time **Personal Wiki** compilation (`≤ 5%` daily budget, quiet **Margin Notes**). **Forget** destroys compartment keys. Kernel tests verify removal of plaintext samples from SQLite, WAL and FTS5. [Cross-space derivatives](docs/product/NOW.md) still need verification. [Physical limits](docs/architecture/KERNEL_LIMITS.md) apply to backups, exports and swap. |
 | **Calm Autonomy, Clear Boundaries & Zero-Plaintext Secrets** | Built so you can delegate freely and take back control anytime: moving routine reversible edits toward low-friction execution with honest receipts and conflict-safe 1-click undo, while guarding consequential boundaries (real spend, scope expansion, irreversible external actions) behind Ring-0 `2PC` **Needs Confirmation**, zero-plaintext secret vaulting, Aho-Corasick leak firewall, and `bwrap --unshare-all` sandboxing. |
 | **Governed `S2` Core & Replaceable Execution Ecosystem** | Built-in `S2` governed core (hot-reloadable prompts/policies bounded by immutable kernel ceilings, KEK-encrypted trajectory & True Resume, MCP tool registry) paired with `@earendil-works/pi-ai` and replaceable heavy executors (**Codex / Claude Code / Pi / Antigravity ACP**) under `--unshare-all` confinement — avoiding monolithic upstream forks. |
 | **Pure `@silan/ui` & Living Design Studio** | Mature React 19 headless primitives (`@base-ui/react`, `streamdown`, `motion`, `@tiptap`, `@daypicker/react`) skinned strictly through one CSS token control panel (`packages/ui`), paired with an interactive 3-Tab **Design & UX Studio** (`apps/ui-docs`) for deterministic end-to-end UX tuning. |
@@ -72,7 +72,7 @@ silan/
 │   ├── sandbox/        # Linux bwrap --unshare-all isolated runner & fail-closed mount masking
 │   ├── contracts/      # Domain-neutral Zod contracts & immutable S2 kernel ceilings
 │   ├── secrets/        # Zero-plaintext credential vault & Aho-Corasick outbound leak firewall
-│   ├── memory/         # 5-scope disclosure memory, 512d Int8 hybrid recall & 0-byte Forget
+│   ├── memory/         # 5-scope disclosure memory, 512d Int8 hybrid recall and scoped deletion
 │   ├── notes/          # Dynamic Notes, multi-space zero-copy mounts, Today daily notes & Wiki blocks
 │   ├── cognition/      # S2 Harness v2, MemCell distiller, sleep-time Personal Wiki compiler, Playbooks
 │   ├── ports/          # Multi-model pi-ai gateway, 4-CLI handoff, Email/CalDAV/MCP, silan-ime M5
@@ -86,7 +86,7 @@ silan/
 │   ├── s2/             # Hot-reloadable Markdown prompts & JSON soft harness policies
 │   └── models/         # Built-in chat / embedding / rerank / ASR capability & pricing catalog
 ├── evals/              # Deterministic cognitive & S2 harness resilience benchmarks
-├── tests/              # 352 integration/security/fuzz/boundary tests (+ 149 web tests)
+├── tests/              # Integration, security, fuzz and boundary tests. Web tests live in apps/web/tests.
 └── docs/               # Architecture specs, brand guidelines, design charter & frontier research
 ```
 
@@ -122,13 +122,9 @@ npm --prefix apps/ui-docs run dev
 ---
 
 ## Roadmap Snapshot
+Check [current capabilities and limits](docs/product/NOW.md) against [user journeys](docs/product/JOURNEYS.md). The [roadmap](docs/architecture/ROADMAP.md#direction-review) starts with handing back the same work. High autonomy after explicit delegation is the goal. Production grants and revocation still need verification.
 
-- **`v0.1 – v0.4` (Shipped)**: Ring-0/1 formal microkernel, 5-scope memory & cryptographic Forget, zero-plaintext credential vault, Dynamic Notes, First-Class Bots, and React 19 Web OS.
-- **`v0.5 – v0.5.1` (Shipped Foundations)**: Connectors & protocols (Email / CalDAV / MCP / multi-machine node pairing / `silan-ime` M5 server), 4-CLI lossless handoff & `bwrap` confinement, and **S2 Harness v2** backend foundation (11/11 targets, externalized hot-reloadable prompts/policies, 23/23 offline resilience benchmark; end-to-end journey verification tracked honestly in [`FEATURE_MAP.md`](./docs/architecture/FEATURE_MAP.md)).
-- **`v0.5.5` (Active — `v0.5.5-rc.1`)**: **Today** V1, **Memory 2.0 + Personal Wiki + Multi-Space Mounts**, lossless S2 `history` search (`W2.5`), **`@silan/ui` + Design & UX Studio + Reasoning stream**, **Backend 7-Domain Governance**, and **Infinite Canvas (`.canvas`) + `SurfaceSpecV1` backend** (`W3-BE`) merged; next per [`ROADMAP.md#direction-review`](./docs/architecture/ROADMAP.md#direction-review): `W3-FE` starts from the shared-work handoff prototype & minimal handoff closure (`A1-1 → A1-2`), wiring Canvas/SurfaceSpec/Wiki/Today V2 in order of verified user journeys.
-- **`v0.6` (Planned — Daily-Driver Agentic OS)**: Production graduation of shared handoff, simplified three-tier authorization (with hard spend & scope gates), decoupled background runs, cross-session understanding, reusable personalized tools, real local/remote device execution, thin Electron desktop shell (`≤ 300 LOC`), multi-platform packaging, bilingual polish, `silan-ime` Android real-device closure, and 14-day daily-driver gate.
-- **`v0.7` (Planned — Proactivity & Next-Gen Computer Use)**: Proactive triggers & portable recipes, Electron `WebContentsView` CDP + on-demand **Skydive-class Computer Use** (read-only Cobalt `Guide` overlay, physical takeover + double-`Esc`, visual QA mode), and optional pluggable self-hosting recipes.
-- **`v1.0` (Planned — Federation & `S3` Kickoff)**: Cross-user Silan Federation (sovereign Commitment Protocol + inbound airlock + minimum disclosure) and data-gated local small decision model (`S3`) foundation.
+The [winter issue prototype](docs/design/prototypes/agentic-os-handoff.html) is for review. Run `node scripts/verify-prototype.mjs docs/design/prototypes/agentic-os-handoff.html` for preflight. Production UI changes require independent review and Lev’s approval.
 
 ---
 
@@ -140,9 +136,9 @@ npm --prefix apps/ui-docs run dev
 - [**docs/DEV_WORKFLOW.md**](./docs/DEV_WORKFLOW.md) — Deep modules, VSync `60–240Hz` discipline, and verification gates.
 - [**docs/brand/BRAND_GUIDELINES.md**](./docs/brand/BRAND_GUIDELINES.md) — Visual anchor (Canon C-B Quarter Forget-Me-Not), tokens, and calm copy discipline.
 - [**docs/design/DESIGN_PRINCIPLES.md**](./docs/design/DESIGN_PRINCIPLES.md) — Design Charter v2.0 (conditional progressive disclosure, adopt-headless tokens, frosted craft, Reasoning stream).
-- [**docs/architecture/ROADMAP.md**](./docs/architecture/ROADMAP.md) · [**FEATURE_MAP.md**](./docs/architecture/FEATURE_MAP.md) · [**PRODUCT_CAPABILITIES.md**](./docs/architecture/PRODUCT_CAPABILITIES.md)
+- [**docs/architecture/ROADMAP.md**](./docs/architecture/ROADMAP.md) · [**FEATURE_MAP.md**](./docs/architecture/FEATURE_MAP.md) · [**ARCHITECTURE.md**](./docs/architecture/ARCHITECTURE.md)
 - [**docs/architecture/KERNEL_SPEC.md**](./docs/architecture/KERNEL_SPEC.md) · [**KERNEL_LIMITS.md**](./docs/architecture/KERNEL_LIMITS.md) · [**TECH_STACK.md**](./docs/architecture/TECH_STACK.md)
-- [**docs/plans/**](./docs/plans/) · [**docs/research/**](./docs/research/) — Execution plans & frontier research archive.
+- [Active plans](docs/plans/) · [Research](docs/research/) · [Historical index](docs/archive/README.md)
 
 ---
 

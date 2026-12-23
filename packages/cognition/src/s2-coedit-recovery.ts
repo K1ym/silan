@@ -1,16 +1,35 @@
 import type { CapToken, Microkernel } from "../../kernel/src/index.ts";
+import {
+  WORKSPACE_GRANT_EFFECT_CLASS,
+  WORKSPACE_GRANT_FILES_PATCH_BATCH_ACTION_CLASS,
+  WORKSPACE_GRANT_MAIN_AGENT_ACTOR_SCOPE,
+  WorkspaceGrantProposalSchema,
+  WorkspaceGrantRevokeProposalSchema,
+  type WorkspaceGrantDecision,
+  type WorkspaceGrantOutcome,
+  type WorkspaceGrantProposal,
+  type WorkspaceGrantRevokeOutcome,
+  type WorkspaceGrantRevokeProposal,
+} from "../../contracts/src/index.ts";
 import type { TrustCellStore } from "./trust-cells-store.ts";
 import { commitPreparedManifest } from "./s2-coedit-commit.ts";
 import {
   computeCoEditManifestDigest,
+  normalizeStaleReason,
   type CoEditStageOutcome,
   type S2BatchSagaBackend,
 } from "./s2-coedit-types.ts";
+import {
+  computeWorkspaceGrantProposalDigest,
+  computeWorkspaceGrantRevokeProposalDigest,
+  validateWorkspaceGrantTerm,
+} from "./workspace-grant-eval.ts";
 
 export async function resumeSuspendedBatchCoEdit(params: {
   fiberId: string;
   approved: boolean;
   reason?: string;
+  grantDecision?: WorkspaceGrantDecision;
   workerId?: string;
   backend: S2BatchSagaBackend;
   kernel: Microkernel;
@@ -20,7 +39,15 @@ export async function resumeSuspendedBatchCoEdit(params: {
 }): Promise<
   | CoEditStageOutcome
   | { status: "rejected"; fiberId: string; batchId: string | null }
-  | { status: "confirmed"; fiberId: string; batchId: null }
+  | {
+      status: "confirmed";
+      fiberId: string;
+      batchId: null;
+      grantOutcome?: WorkspaceGrantOutcome;
+      grantRevokeOutcome?: WorkspaceGrantRevokeOutcome;
+      /** Internal post-mutex handoff so lockless 3-step revocation runs strictly outside `withSpaceBatchMutex`. */
+      pendingRevokeProposal?: WorkspaceGrantRevokeProposal;
+    }
   | { status: "wake_rejected"; fiberId: string; wakeState: string; reason?: string }
 > {
   const { fiberId, approved, backend, kernel, trustCellStore, cap, signal } = params;
@@ -33,6 +60,14 @@ export async function resumeSuspendedBatchCoEdit(params: {
         throw new Error(`CompartmentShredded: originating compartment for fiber '${fiberId}' was crypto-shredded`);
       }
       throw new Error(`SuspendedFiberNotFound: '${fiberId}'`);
+    }
+    if (fiber.status === "stale") {
+      return {
+        status: "wake_rejected",
+        fiberId,
+        wakeState: "NeedsReauthorization",
+        reason: normalizeStaleReason(fiber.staleReason) ?? "FiberStale",
+      };
     }
     if (fiber.status !== "suspended") {
       throw new Error(`FiberAlreadySettled: '${fiberId}' is '${fiber.status}'`);
@@ -67,6 +102,9 @@ export async function resumeSuspendedBatchCoEdit(params: {
     }
 
     if (!approved) {
+      if (params.grantDecision !== undefined) {
+        throw new Error("ValidationError: grantDecision cannot be provided when approved is false");
+      }
       const ts = now();
       fiber.status = "rejected";
       fiber.updatedAtMs = ts;
@@ -91,6 +129,7 @@ export async function resumeSuspendedBatchCoEdit(params: {
     if (actorCheck && !actorCheck.ok) {
       const tsStale = now();
       fiber.status = "stale";
+      fiber.staleReason = normalizeStaleReason(actorCheck.reason);
       fiber.updatedAtMs = tsStale;
       backend.saveSuspendedFiber(fiber);
       if (manifest) {
@@ -99,6 +138,264 @@ export async function resumeSuspendedBatchCoEdit(params: {
         backend.saveBatchManifest(manifest);
       }
       return { status: "wake_rejected", fiberId, wakeState: "NeedsReauthorization", reason: actorCheck.reason };
+    }
+
+    const preBasis = backend.validateRunBasis();
+    if (!preBasis.ok) {
+      fiber.status = "stale";
+      fiber.staleReason = normalizeStaleReason(preBasis.reason);
+      fiber.updatedAtMs = now();
+      backend.saveSuspendedFiber(fiber);
+      return { status: "wake_rejected", fiberId, wakeState: "NeedsReauthorization", reason: preBasis.reason };
+    }
+
+    const epochMatches = backend.authorityEpoch() === fiber.authorityEpoch;
+    if (epochMatches && backend.mandateFingerprint() !== fiber.mandateFingerprint) {
+      fiber.status = "stale";
+      fiber.staleReason = "MandateFingerprintChanged";
+      fiber.updatedAtMs = now();
+      backend.saveSuspendedFiber(fiber);
+      return { status: "wake_rejected", fiberId, wakeState: "NeedsReauthorization", reason: "MandateFingerprintChanged" };
+    }
+
+    // S3 pre-wake validation of explicit standing grant entrustment/revocation decisions (zero writes before CAS).
+    let validatedProposal: WorkspaceGrantProposal | null = null;
+    let validatedRevokeProposal: WorkspaceGrantRevokeProposal | null = null;
+    let alreadyRevokedOutcome: WorkspaceGrantRevokeOutcome | null = null;
+    const hasRevokeProposal = fiber.grantRevokeProposal != null;
+    if (hasRevokeProposal) {
+      if (params.grantDecision === undefined) {
+        throw new Error("GrantRevokeDecisionRequired: confirming a directory grant revocation requires grantDecision with mode 'revoke'");
+      }
+      if (params.grantDecision.mode !== "revoke") {
+        throw new Error("GrantDecisionModeMismatch: directory grant revocation confirmation requires grantDecision.mode 'revoke'");
+      }
+      if (fiber.kind !== "confirmation" || fiber.batchId !== null || manifest !== undefined) {
+        throw new Error("GrantRevokeProposalInvalid: directory grant revocation proposal is only valid on confirmation fibers");
+      }
+      if (backend.authorizationMode !== "explicit_default_b") {
+        throw new Error("SovereignGateDenied: standing workspace grants are disabled");
+      }
+      if (backend.ownerGrantEligible !== true || backend.isExplicitDefaultBEligible?.() !== true) {
+        throw new Error("SovereignGateDenied: revoking a directory grant requires verified owner human authority in an active personal space");
+      }
+      const parsedRevoke = WorkspaceGrantRevokeProposalSchema.safeParse(fiber.grantRevokeProposal);
+      if (!parsedRevoke.success) {
+        throw new Error("GrantProposalInvalid: stored workspace grant revocation proposal failed schema validation");
+      }
+      const proposal = parsedRevoke.data;
+      const expectedDigest = computeWorkspaceGrantRevokeProposalDigest({
+        spaceId: proposal.spaceId,
+        ownerActorId: proposal.ownerActorId,
+        actorScope: proposal.actorScope,
+        actionClass: proposal.actionClass,
+        effectClass: proposal.effectClass,
+        grantId: proposal.grantId,
+        expectedGrantVersion: proposal.expectedGrantVersion,
+        canonicalMountRoot: proposal.canonicalMountRoot,
+        term: proposal.term,
+        authorityEpoch: proposal.authorityEpoch,
+        mandateFingerprint: proposal.mandateFingerprint,
+      });
+      if (
+        expectedDigest !== proposal.proposalDigestSha256 ||
+        params.grantDecision.proposalDigestSha256 !== proposal.proposalDigestSha256
+      ) {
+        throw new Error("GrantProposalDigestMismatch: grantDecision digest does not match server revoke proposal");
+      }
+      if (
+        proposal.spaceId !== backend.spaceId ||
+        proposal.ownerActorId !== backend.actorId ||
+        proposal.actorScope !== WORKSPACE_GRANT_MAIN_AGENT_ACTOR_SCOPE ||
+        proposal.actionClass !== WORKSPACE_GRANT_FILES_PATCH_BATCH_ACTION_CLASS ||
+        proposal.effectClass !== WORKSPACE_GRANT_EFFECT_CLASS ||
+        proposal.authorityEpoch !== fiber.authorityEpoch ||
+        proposal.mandateFingerprint !== fiber.mandateFingerprint
+      ) {
+        throw new Error("GrantProposalScopeMismatch: revoke proposal scope or authority basis diverged from active space/fiber");
+      }
+      if (!backend.getWorkspaceGrantById || !backend.findActiveWorkspaceGrant) {
+        throw new Error("WorkspaceGrantStoreDisabled: standing grant lookup is unavailable");
+      }
+      const checkNow = now();
+      const targetGrant = backend.getWorkspaceGrantById(proposal.grantId);
+      const liveActiveOnRoot = backend.findActiveWorkspaceGrant(proposal.canonicalMountRoot);
+      const targetMatchesExpectedActive = Boolean(
+        targetGrant &&
+          targetGrant.spaceId === backend.spaceId &&
+          targetGrant.canonicalMountRoot === proposal.canonicalMountRoot &&
+          targetGrant.status === "active" &&
+          targetGrant.grantVersion === proposal.expectedGrantVersion,
+      );
+      if (targetMatchesExpectedActive) {
+        validatedRevokeProposal = proposal;
+      } else if (
+        liveActiveOnRoot &&
+        (liveActiveOnRoot.id !== proposal.grantId || liveActiveOnRoot.grantVersion !== proposal.expectedGrantVersion)
+      ) {
+        fiber.status = "stale";
+        fiber.staleReason = "GrantSupersededByReentrust";
+        fiber.updatedAtMs = checkNow;
+        backend.saveSuspendedFiber(fiber);
+        return {
+          status: "wake_rejected",
+          fiberId,
+          wakeState: "NeedsReauthorization",
+          reason: "GrantSupersededByReentrust",
+        };
+      } else if (
+        targetGrant &&
+        targetGrant.spaceId === backend.spaceId &&
+        targetGrant.canonicalMountRoot === proposal.canonicalMountRoot &&
+        (targetGrant.status === "revoked" || targetGrant.status === "expired")
+      ) {
+        alreadyRevokedOutcome = {
+          status: "already_revoked",
+          grantId: targetGrant.id,
+          grantVersion: targetGrant.grantVersion,
+          canonicalMountRoot: targetGrant.canonicalMountRoot,
+        };
+      } else {
+        fiber.status = "stale";
+        fiber.staleReason = "WorkspaceGrantNotFound";
+        fiber.updatedAtMs = checkNow;
+        backend.saveSuspendedFiber(fiber);
+        return {
+          status: "wake_rejected",
+          fiberId,
+          wakeState: "NeedsReauthorization",
+          reason: "WorkspaceGrantNotFound",
+        };
+      }
+    } else if (params.grantDecision !== undefined) {
+      if (params.grantDecision.mode === "revoke") {
+        throw new Error("GrantRevokeProposalMissing: suspended confirmation has no server-derived directory grant revocation proposal");
+      }
+      if (backend.authorizationMode !== "explicit_default_b") {
+        throw new Error("SovereignGateDenied: standing workspace grants are disabled");
+      }
+      if (backend.ownerGrantEligible !== true || backend.isExplicitDefaultBEligible?.() !== true) {
+        throw new Error("SovereignGateDenied: entrusting a directory grant requires verified owner human authority in an active personal space");
+      }
+      const rawProposal =
+        fiber.kind === "batch_coedit"
+          ? (manifest?.grantProposal ?? fiber.grantProposal ?? null)
+          : (fiber.grantProposal ?? null);
+      if (!rawProposal) {
+        throw new Error("GrantProposalMissing: suspended confirmation has no server-derived workspace grant proposal");
+      }
+      if (
+        manifest?.grantProposal &&
+        fiber.grantProposal &&
+        manifest.grantProposal.proposalDigestSha256 !== fiber.grantProposal.proposalDigestSha256
+      ) {
+        throw new Error("GrantProposalDigestMismatch: fiber and batch manifest grant proposals diverged");
+      }
+      const parsedProposal = WorkspaceGrantProposalSchema.safeParse(rawProposal);
+      if (!parsedProposal.success) {
+        throw new Error("GrantProposalInvalid: stored workspace grant proposal failed schema validation");
+      }
+      const proposal = parsedProposal.data;
+      const expectedDigest = computeWorkspaceGrantProposalDigest({
+        spaceId: proposal.spaceId,
+        ownerActorId: proposal.ownerActorId,
+        actorScope: proposal.actorScope,
+        actionClass: proposal.actionClass,
+        effectClass: proposal.effectClass,
+        canonicalMountRoot: proposal.canonicalMountRoot,
+        authorityEpoch: proposal.authorityEpoch,
+        mandateFingerprint: proposal.mandateFingerprint,
+        term: proposal.term,
+      });
+      if (
+        expectedDigest !== proposal.proposalDigestSha256 ||
+        params.grantDecision.mode !== "entrust" ||
+        params.grantDecision.proposalDigestSha256 !== proposal.proposalDigestSha256
+      ) {
+        throw new Error("GrantProposalDigestMismatch: grantDecision digest does not match server proposal");
+      }
+      if (
+        proposal.spaceId !== backend.spaceId ||
+        proposal.ownerActorId !== backend.actorId ||
+        proposal.actorScope !== WORKSPACE_GRANT_MAIN_AGENT_ACTOR_SCOPE ||
+        proposal.actionClass !== WORKSPACE_GRANT_FILES_PATCH_BATCH_ACTION_CLASS ||
+        proposal.effectClass !== WORKSPACE_GRANT_EFFECT_CLASS
+      ) {
+        throw new Error("GrantProposalScopeMismatch: proposal scope does not match active space or owner");
+      }
+      if (
+        proposal.authorityEpoch !== fiber.authorityEpoch ||
+        proposal.mandateFingerprint !== fiber.mandateFingerprint
+      ) {
+        throw new Error("GrantProposalScopeMismatch: proposal authority basis diverged from suspended fiber");
+      }
+      const checkNow = now();
+      const termValid = validateWorkspaceGrantTerm(
+        { term: proposal.term, grantedAtMs: Math.min(fiber.createdAtMs, checkNow) },
+        checkNow,
+      );
+      if (!termValid.ok) {
+        throw new Error(`GrantProposalExpired: workspace grant proposal term is invalid (${termValid.reason})`);
+      }
+      if (!backend.isActiveCanonicalMountRoot?.(proposal.canonicalMountRoot)) {
+        throw new Error(`GrantMountRootNotMounted: '${proposal.canonicalMountRoot}' is not an active mounted folder`);
+      }
+      if (manifest) {
+        if (
+          manifest.explicitOnceEligible !== true ||
+          manifest.notes.length > 0 ||
+          manifest.files.length < 1 ||
+          manifest.targetScope !== proposal.canonicalMountRoot
+        ) {
+          throw new Error("GrantProposalScopeMismatch: batch manifest is not eligible for single-directory grant");
+        }
+      }
+      if (!backend.createWorkspaceGrantFromProposal) {
+        throw new Error("WorkspaceGrantStoreDisabled: standing grant persistence is unavailable");
+      }
+      validatedProposal = proposal;
+    }
+
+    if (signal?.aborted) {
+      throw new Error("S2CoEditAborted: execution cancelled before commit");
+    }
+
+    // Preflight files & notes BEFORE consuming Ring-0 wake so version conflicts do not burn the wake
+    // or mutate fiber/manifest state, preserving the rejection path and preventing stale-baseline execution.
+    if (manifest && epochMatches) {
+      for (const f of manifest.files) {
+        const pre = await backend.preflightFile({
+          path: f.path,
+          newContent: f.newContent,
+          expectedPreState: f.expectedPreState,
+          createParents: f.createParents,
+        });
+        if (pre.canonicalPath !== f.canonicalPath) {
+          throw new Error(`PreStateMismatch: canonical path drifted for '${f.path}'`);
+        }
+        const existingEffState = backend.getKernelEffectState(f.preassignedEffectId);
+        if (existingEffState === "OutcomeUnknown" || existingEffState === "Dispatched") {
+          throw new Error(
+            `PreStateMismatch: preassigned effect '${f.preassignedEffectId}' is already in state ${existingEffState}`,
+          );
+        }
+      }
+      for (const n of manifest.notes) {
+        await backend.preflightNote(
+          {
+            noteId: n.noteId,
+            baseRevision: n.baseRevision,
+            operations: n.operations,
+            title: n.title,
+            tags: n.tags,
+          },
+          { noteAuthor: manifest.noteAuthor, actorId: manifest.actorId },
+        );
+      }
+    }
+
+    if (signal?.aborted) {
+      throw new Error("S2CoEditAborted: execution cancelled before commit");
     }
 
     const wake = kernel.claimAndValidateWake({
@@ -111,6 +408,7 @@ export async function resumeSuspendedBatchCoEdit(params: {
     });
     if (!wake.ok) {
       fiber.status = "stale";
+      fiber.staleReason = normalizeStaleReason(wake.reason ?? wake.state);
       fiber.updatedAtMs = now();
       backend.saveSuspendedFiber(fiber);
       return { status: "wake_rejected", fiberId, wakeState: wake.state, reason: wake.reason };
@@ -119,12 +417,14 @@ export async function resumeSuspendedBatchCoEdit(params: {
     const basis = backend.validateRunBasis();
     if (!basis.ok) {
       fiber.status = "stale";
+      fiber.staleReason = normalizeStaleReason(basis.reason);
       fiber.updatedAtMs = now();
       backend.saveSuspendedFiber(fiber);
       return { status: "wake_rejected", fiberId, wakeState: "NeedsReauthorization", reason: basis.reason };
     }
     if (backend.mandateFingerprint() !== fiber.mandateFingerprint) {
       fiber.status = "stale";
+      fiber.staleReason = "MandateFingerprintChanged";
       fiber.updatedAtMs = now();
       backend.saveSuspendedFiber(fiber);
       return { status: "wake_rejected", fiberId, wakeState: "NeedsReauthorization", reason: "MandateFingerprintChanged" };
@@ -144,35 +444,36 @@ export async function resumeSuspendedBatchCoEdit(params: {
     });
 
     if (!manifest) {
+      if (alreadyRevokedOutcome) {
+        return { status: "confirmed", fiberId, batchId: null, grantRevokeOutcome: alreadyRevokedOutcome };
+      }
+      if (validatedRevokeProposal) {
+        return { status: "confirmed", fiberId, batchId: null, pendingRevokeProposal: validatedRevokeProposal };
+      }
+      if (validatedProposal && backend.createWorkspaceGrantFromProposal) {
+        let grantOutcome: WorkspaceGrantOutcome;
+        try {
+          grantOutcome = backend.createWorkspaceGrantFromProposal({
+            proposal: validatedProposal,
+            sourceFiberId: fiberId,
+            sourceBatchId: null,
+          });
+        } catch (err) {
+          grantOutcome = {
+            status: "failed",
+            reason: (err instanceof Error ? err.message : String(err)).slice(0, 500) || "grant_persist_failed",
+          };
+        }
+        return { status: "confirmed", fiberId, batchId: null, grantOutcome };
+      }
       return { status: "confirmed", fiberId, batchId: null };
-    }
-
-    for (const f of manifest.files) {
-      await backend.preflightFile({
-        path: f.path,
-        newContent: f.newContent,
-        expectedPreState: f.expectedPreState,
-        createParents: f.createParents,
-      });
-    }
-    for (const n of manifest.notes) {
-      await backend.preflightNote(
-        {
-          noteId: n.noteId,
-          baseRevision: n.baseRevision,
-          operations: n.operations,
-          title: n.title,
-          tags: n.tags,
-        },
-        { noteAuthor: manifest.noteAuthor, actorId: manifest.actorId },
-      );
     }
 
     manifest.status = "committing";
     manifest.updatedAtMs = now();
     backend.saveBatchManifest(manifest);
 
-    return commitPreparedManifest({
+    const commitOutcome = await commitPreparedManifest({
       manifest,
       backend,
       kernel,
@@ -181,6 +482,23 @@ export async function resumeSuspendedBatchCoEdit(params: {
       authorizedByHuman: true,
       signal,
     });
+    if (commitOutcome.status === "committed" && validatedProposal && backend.createWorkspaceGrantFromProposal) {
+      let grantOutcome: WorkspaceGrantOutcome;
+      try {
+        grantOutcome = backend.createWorkspaceGrantFromProposal({
+          proposal: validatedProposal,
+          sourceFiberId: fiberId,
+          sourceBatchId: manifest.batchId,
+        });
+      } catch (err) {
+        grantOutcome = {
+          status: "failed",
+          reason: (err instanceof Error ? err.message : String(err)).slice(0, 500) || "grant_persist_failed",
+        };
+      }
+      return { ...commitOutcome, grantOutcome };
+    }
+    return commitOutcome;
   });
 }
 

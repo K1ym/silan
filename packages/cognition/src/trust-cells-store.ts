@@ -411,6 +411,50 @@ export class TrustCellStore {
     });
   }
 
+  /**
+   * Batch-revokes specific Trust Cells by ID with optional `inExistingTx: true` so callers sharing
+   * `cognition.sqlite` (e.g. atomic WorkspaceGrant revocation) never nest `BEGIN IMMEDIATE`.
+   */
+  revokeCellsByIds(params: {
+    spaceId: string;
+    cellIds: readonly string[];
+    authorityEpoch: number;
+    reason?: string;
+    inExistingTx?: boolean;
+  }): CapabilityCell[] {
+    const uniqueIds = [...new Set(params.cellIds.map((id) => id.trim()).filter(Boolean))];
+    if (uniqueIds.length === 0) return [];
+    const now = this.nowMs();
+    const reason = (params.reason ?? "Revoked by user").trim() || "Revoked by user";
+    const exec = (): CapabilityCell[] => {
+      const revoked: CapabilityCell[] = [];
+      for (const cellId of uniqueIds) {
+        const cell = this.getCell(cellId);
+        if (!cell || cell.spaceId !== params.spaceId || cell.state === "revoked") continue;
+        const nextReq = computeEscalatedThreshold(cell.requiredConfirmations);
+        this.db
+          .prepare(
+            `UPDATE capability_cells
+             SET state = 'revoked', consecutive_confirmations = 0, required_confirmations = ?,
+                 total_overturns = total_overturns + 1, revoked_reason = ?, updated_at_ms = ?
+             WHERE id = ? AND space_id = ?`,
+          )
+          .run(nextReq, reason, now, cell.id, params.spaceId);
+        const updated = this.getCell(cell.id)!;
+        this.insertEvent(
+          updated,
+          "human_reject",
+          { bytesChanged: 0, filesCount: 0, costUsd: 0, opsInWindow: updated.opsInWindow },
+          params.authorityEpoch,
+          now,
+        );
+        revoked.push(updated);
+      }
+      return revoked;
+    };
+    return params.inExistingTx ? exec() : this.runInTx(exec);
+  }
+
   resetCell(cellId: string, authorityEpoch: number, mandateFingerprint: string): CapabilityCell | undefined {
     const now = this.nowMs();
     return this.runInTx(() => {

@@ -72,6 +72,8 @@ export const RuntimeTurnBodySchema = z
     disclosedMemoryIds: z.array(IdSchema).max(32).optional(),
     disclosedCompartmentIds: z.array(CompartmentIdSchema).max(16).optional(),
     locale: z.enum(["zh", "en"]).optional(),
+    clientRequestId: IdSchema.optional(),
+    detachOnDisconnect: z.boolean().optional(),
   })
   .strict();
 

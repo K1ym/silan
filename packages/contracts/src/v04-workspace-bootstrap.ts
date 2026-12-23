@@ -30,6 +30,7 @@ export const WorkspaceHealthSummarySchema = z
     chainValid: z.boolean(),
     authorityEpoch: z.number().int().nonnegative(),
     latestCursor: z.number().int().nonnegative(),
+    detachedRunsEnabled: z.boolean().optional(),
   })
   .strict();
 export type WorkspaceHealthSummary = z.infer<typeof WorkspaceHealthSummarySchema>;

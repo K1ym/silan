@@ -1,3 +1,4 @@
+import { parseDetachedRunStatusView, preferFresherDetachedRun } from "@/api/s2RunApi";
 import type {
   BotDirectTurnResponse,
   DaemonBot,
@@ -8,6 +9,7 @@ import type {
   DaemonNoteBlockKind,
   DaemonSpace,
   DaemonSpaceBot,
+  DetachedRunStatusView,
   PersistedBotTurn,
   PersistedSpaceTurn,
   QuickSummonResponse,
@@ -320,10 +322,11 @@ export function buildLiveAgentTurn(
   res: RuntimeTurnResponse | BotDirectTurnResponse,
   extras?: StreamedTurnExtras,
 ): Extract<ConversationTurn, { role: "agent" }> {
-  const isBotSpeaker = res.speaker.kind === "bot";
-  const speakerTitle = isBotSpeaker ? (res.speaker.botName ?? "协作者") : "Silan";
-  const autoAttached = "autoAttachedBot" in res && res.autoAttachedBot;
-  const matchedMention = "matchedMention" in res ? res.matchedMention : null;
+  const speaker = res.speaker ?? { kind: "silan" as const, harness: "s2" };
+  const isBotSpeaker = speaker.kind === "bot";
+  const speakerTitle = isBotSpeaker ? (speaker.botName ?? "协作者") : "Silan";
+  const autoAttached = "autoAttachedBot" in res && res.autoAttachedBot === true;
+  const matchedMention = "matchedMention" in res ? (res.matchedMention ?? null) : null;
   const citations = Array.isArray(res.memoryCitations) ? res.memoryCitations : [];
   const usage = res.modelResult?.usage;
   const thinking = extras?.thinking?.trim()
@@ -341,10 +344,10 @@ export function buildLiveAgentTurn(
     id: res.turnId,
     role: "agent",
     speaker: speakerTitle,
-    speakerHandle: isBotSpeaker && res.speaker.botHandle ? `@${res.speaker.botHandle}` : undefined,
-    speakerBotId: isBotSpeaker ? (res.speaker.botId ?? ("botId" in res ? res.botId : null)) : null,
+    speakerHandle: isBotSpeaker && speaker.botHandle ? `@${speaker.botHandle}` : undefined,
+    speakerBotId: isBotSpeaker ? (speaker.botId ?? ("botId" in res ? res.botId : null)) : null,
     turnSpaceId: "spaceId" in res ? res.spaceId : null,
-    speakerHarness: res.speaker.harness,
+    speakerHarness: speaker.harness,
     executedHarness: res.executedHarness,
     handoffIds: res.handoffIds,
     s2Trace: res.s2Trace,
@@ -384,9 +387,12 @@ export function buildLiveAgentTurn(
  */
 export function mapPersistedTurnsToConversation(
   rows: readonly (PersistedSpaceTurn | PersistedBotTurn)[],
-  ctx: { spaceId: string | null; bot?: BotRecord | null },
+  ctx: { spaceId: string | null; bot?: BotRecord | null; conversationId?: string | null; allowRecovery?: boolean },
 ): ConversationTurn[] {
   const out: ConversationTurn[] = [];
+  const spaceId = ctx.spaceId?.trim() || null;
+  const expectedConvId = ctx.conversationId?.trim() || null;
+  const allowRecovery = ctx.allowRecovery !== false;
   for (const row of rows) {
     out.push({
       id: `u-${row.id}`,
@@ -395,6 +401,7 @@ export function mapPersistedTurnsToConversation(
       createdAtMs: row.createdAtMs,
     });
     const isBotSpeaker = row.speaker?.kind === "bot" || Boolean(ctx.bot && !ctx.bot.isMainBrain);
+    const hasBotAttribution = isBotSpeaker || Boolean(row.speaker?.botId);
     const speakerName =
       row.speaker?.kind === "bot"
         ? (row.speaker.botName ?? ctx.bot?.name ?? "Bot")
@@ -411,6 +418,14 @@ export function mapPersistedTurnsToConversation(
     const mode: "model" | "local_context_only" =
       row.mode ?? (row.provider && row.modelId ? "model" : "local_context_only");
     const citations = Array.isArray(row.citations) ? row.citations : [];
+    const convMatches = !expectedConvId || row.conversationId === expectedConvId;
+    const hint = allowRecovery && spaceId && !hasBotAttribution && convMatches ? row.recovery : undefined;
+    const batchId =
+      hint && typeof hint === "object" && typeof hint.batchId === "string" ? hint.batchId.trim() : "";
+    const suspendedFiberId =
+      hint && typeof hint === "object" && typeof hint.suspendedFiberId === "string"
+        ? hint.suspendedFiberId.trim()
+        : "";
 
     out.push({
       id: row.id,
@@ -418,7 +433,8 @@ export function mapPersistedTurnsToConversation(
       speaker: speakerName,
       speakerHandle,
       speakerBotId: isBotSpeaker ? (row.speaker?.botId ?? ctx.bot?.id ?? null) : null,
-      turnSpaceId: ctx.spaceId,
+      turnSpaceId: spaceId,
+      ...(batchId && suspendedFiberId ? { batchIds: [batchId], suspendedFiberId } : {}),
       speakerHarness: row.speaker?.harness ?? ("harness" in row ? row.harness : undefined),
       liveMode: mode,
       isRole: isBotSpeaker,
@@ -440,6 +456,27 @@ export function mapPersistedTurnsToConversation(
     });
   }
   return out;
+}
+
+/**
+ * Pure mapper for top-level `runs[]` from `GET /api/spaces/:id/turns?includeRunStatus=1`.
+ * Strictly enforces `(spaceId, conversationId)` binding and never fabricates empty `turns[]` rows.
+ */
+export function mapPersistedDetachedRuns(
+  rawRuns: readonly unknown[] | undefined,
+  ctx: { spaceId: string | null; conversationId?: string | null; allowRuns?: boolean },
+): DetachedRunStatusView[] {
+  const spaceId = ctx.spaceId?.trim() || null;
+  const conversationId = ctx.conversationId?.trim() || null;
+  if (!ctx.allowRuns || !spaceId || !conversationId || !Array.isArray(rawRuns)) return [];
+  const byRunId = new Map<string, DetachedRunStatusView>();
+  for (const item of rawRuns) {
+    const parsed = parseDetachedRunStatusView(item);
+    if (!parsed || parsed.spaceId !== spaceId || parsed.conversationId !== conversationId) continue;
+    const prev = byRunId.get(parsed.runId);
+    byRunId.set(parsed.runId, prev ? preferFresherDetachedRun(prev, parsed) : parsed);
+  }
+  return Array.from(byRunId.values()).sort((a, b) => b.startedAtMs - a.startedAtMs || a.runId.localeCompare(b.runId));
 }
 
 export function buildQuickSummonTurn(

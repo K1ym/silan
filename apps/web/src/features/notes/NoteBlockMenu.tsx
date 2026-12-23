@@ -42,7 +42,7 @@ export function NoteBlockMenu({
   };
 
   const handleConvert = (target: NoteBlockConvertTarget) => {
-    if (!block || !focusBlock(block.pos)) return;
+    if (!block || !block.editable || !focusBlock(block.pos)) return;
     if (target === "paragraph") editor.chain().focus().setParagraph().run();
     else if (target === "h1") editor.chain().focus().setHeading({ level: 1 }).run();
     else if (target === "h2") editor.chain().focus().setHeading({ level: 2 }).run();
@@ -88,7 +88,7 @@ export function NoteBlockMenu({
       .run();
   };
 
-  const canConvert = Boolean(block && NOTE_BLOCK_CONVERTIBLE_TYPES.has(block.nodeType));
+  const canConvert = Boolean(block && block.editable && NOTE_BLOCK_CONVERTIBLE_TYPES.has(block.nodeType));
   const deleteAllowed = Boolean(
     block && canDeleteNoteBlock({ docChildCount: editor.state.doc.childCount, editable: block.editable }),
   );

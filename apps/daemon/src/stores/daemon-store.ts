@@ -50,6 +50,7 @@ import { IsolatedRunStore } from "./isolated.ts";
 import {
   insertSpendRecord,
   queryDailySpendUsd,
+  queryRunSpendSummary,
   querySpendSummary,
   queryTaskSpendUsd,
   readSpendBudget,
@@ -327,6 +328,7 @@ export interface DaemonStoreOptions {
   dataDir: string;
   nowMs?: () => number;
   initialBudget?: Partial<SpendBudgetConfig>;
+  enableDetachedRuns?: boolean;
   onEventCommitted?: (event: DaemonEvent) => void;
 }
 
@@ -347,6 +349,7 @@ export class DaemonStore {
   readonly nodes: NodeStore;
   private readonly db: DatabaseSync;
   private readonly nowMs: () => number;
+  private readonly enableDetachedRuns: boolean;
   private onEventCommitted?: (event: DaemonEvent) => void;
   private closed = false;
 
@@ -354,8 +357,9 @@ export class DaemonStore {
     this.dbPath = path.join(opts.dataDir, "daemon.sqlite");
     this.db = new DatabaseSync(this.dbPath);
     this.nowMs = opts.nowMs ?? (() => Date.now());
+    this.enableDetachedRuns = opts.enableDetachedRuns === true;
     this.onEventCommitted = opts.onEventCommitted;
-    initDaemonSchema(this.db, opts.initialBudget);
+    initDaemonSchema(this.db, opts.initialBudget, { enableDetachedRuns: this.enableDetachedRuns });
     this.bots = new BotStore(this.txHelpers());
     this.collaborations = new CollaborationStore(this.txHelpers());
     ensureChatHistorySchema(this.db);
@@ -364,7 +368,9 @@ export class DaemonStore {
     this.isolated = new IsolatedRunStore(this.txHelpers());
     this.mcp = new McpConnectorStore(this.txHelpers());
     this.mcpMemory = new McpMemoryStore(this.db, this.nowMs);
-    this.attempts = new ExecutorAttemptStore(this.db, this.nowMs);
+    this.attempts = new ExecutorAttemptStore(this.db, this.nowMs, {
+      enableDetachedRuns: opts.enableDetachedRuns === true,
+    });
     this.connectors = new ConnectorStore(this.txHelpers());
     this.nodes = new NodeStore(this.txHelpers());
   }
@@ -824,7 +830,7 @@ export class DaemonStore {
 
   getSpendBudget(): SpendBudgetConfig { return readSpendBudget(this.db); }
   setSpendBudget(raw: SpendBudgetConfig): SpendBudgetConfig { return writeSpendBudget(this.db, raw); }
-  recordSpend(raw: SpendRecord, authorityEpoch: number, opts?: { enforceBudget?: boolean; suppressEvent?: boolean; idempotent?: boolean }): SpendRecord { return insertSpendRecord(this.txHelpers(), raw, authorityEpoch, opts); }
+  recordSpend(raw: SpendRecord, authorityEpoch: number, opts?: { enforceBudget?: boolean; suppressEvent?: boolean; idempotent?: boolean }): SpendRecord { return insertSpendRecord(this.txHelpers(), raw, authorityEpoch, opts, { enableDetachedRuns: this.enableDetachedRuns }); }
   getSpendSummary(opts?: { spaceId?: string | null; utcDay?: string; scopedDaily?: boolean; excludeIsolatedRuns?: boolean }) { return querySpendSummary(this.db, this.nowMs, opts); }
   getDailySpendUsd(utcDay: string): number { return queryDailySpendUsd(this.db, utcDay); }
   getTaskSpendUsd(taskId: string): number { return queryTaskSpendUsd(this.db, taskId); }
@@ -851,6 +857,15 @@ export class DaemonStore {
     opts?: { conversationId?: string; excludedBotIds?: ReadonlySet<string>; excludedCompartmentIds?: ReadonlySet<string> },
   ): RawConversationTurnRecord | null {
     return getRawConversationTurnForReadInDb(this.db, scope, turnId, opts);
+  }
+  getChatTurnById(spaceId: string, turnId: string): ChatTurnRecord | null {
+    const row = this.db
+      .prepare(`SELECT * FROM chat_turns WHERE space_id = ? AND id = ? LIMIT 1`)
+      .get(spaceId, turnId) as unknown as ChatTurnRow | undefined;
+    return row ? mapChatTurnRow(row) : null;
+  }
+  queryRunSpendTotals(spaceId: string, runId: string, turnId?: string | null) {
+    return queryRunSpendSummary(this.db, spaceId, runId, { enableDetachedRuns: this.enableDetachedRuns, turnId });
   }
   updateChatTurnReply(spaceId: string, turnId: string, assistantReply: string): void {
     this.db.prepare(`UPDATE chat_turns SET assistant_reply = ? WHERE space_id = ? AND id = ?`).run(assistantReply, spaceId, turnId);

@@ -21,6 +21,10 @@ import {
 } from "../security/shared-space-policy.ts";
 import { pausePlansOnAuthorityFlip } from "../services/plans.ts";
 import { revokeTrustCellsOnFlip } from "../services/trust-cells.ts";
+import {
+  revokeSpaceWorkspaceGrantsOnFlip,
+  revokeWorkspaceGrantsOnUnmount,
+} from "../services/workspace-grants.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
 import { inspectRing0CompartmentRecords } from "../stores/ring0-inspect.ts";
 import {
@@ -44,11 +48,11 @@ import {
   resolveAuthorizedSpaceId,
 } from "./helpers.ts";
 
-type CoreRouteDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store" | "nowMs"> &
+type CoreRouteDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store" | "envelopeStore" | "nowMs"> &
   Pick<AuthSecurityDeps, "kekManager" | "vault" | "getRedactorForAuth" | "getRedactorForSpace"> &
   Pick<SpaceConversationDeps, "shredCompartment" | "teardownSpaceExternalPorts"> &
   Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries" | "deliberationSearchStore"> &
-  Pick<CognitionRuntimeDeps, "modelPort" | "planStore" | "trustCellStore" | "activeCollaborationAborts"> &
+  Pick<CognitionRuntimeDeps, "modelPort" | "planStore" | "trustCellStore" | "workspaceGrantStore" | "activeCollaborationAborts"> &
   Pick<S2Deps, "activeS2RunAborts"> &
   Pick<RouteConnectorsDeps, "nodeHub">;
 
@@ -185,6 +189,13 @@ export function registerCoreRoutes(
     if (!privCap.ok) return c.json({ error: privCap.error }, 403);
     const updated = deps.store.updateSpace(targetId, parsed.data, deps.kernel.getAuthorityEpoch());
     if (!updated) return c.json({ error: "SpaceNotFound" }, 404);
+    if (parsed.data.mountedFolders !== undefined) {
+      await revokeWorkspaceGrantsOnUnmount({
+        deps,
+        space: updated,
+        newMountedFolders: updated.mountedFolders,
+      });
+    }
     return c.json({ space: updated });
   });
 
@@ -290,6 +301,7 @@ export function registerCoreRoutes(
     deps.teardownSpaceExternalPorts(existing.spaceId);
     pausePlansOnAuthorityFlip(deps, existing.spaceId, authorityEpoch);
     revokeTrustCellsOnFlip(deps, existing.spaceId, authorityEpoch, `Mandate ${existing.id} flipped`);
+    revokeSpaceWorkspaceGrantsOnFlip(deps, existing.spaceId, authorityEpoch, `Mandate ${existing.id} flipped`);
     const flipped = deps.store.flipMandate(existing.id, parsed.data, authorityEpoch);
     return c.json({ mandate: flipped, previousEpoch, authorityEpoch });
   });
@@ -372,6 +384,7 @@ export function registerCoreRoutes(
     deps.teardownSpaceExternalPorts(existing.spaceId);
     pausePlansOnAuthorityFlip(deps, existing.spaceId, authorityEpoch);
     revokeTrustCellsOnFlip(deps, existing.spaceId, authorityEpoch, `Deliberation ${existing.id} flipped`);
+    revokeSpaceWorkspaceGrantsOnFlip(deps, existing.spaceId, authorityEpoch, `Deliberation ${existing.id} flipped`);
     const flipped = deps.store.flipDeliberation(existing.id, parsed.data, authorityEpoch);
     if (!flipped) {
       return c.json({ error: "DeliberationAlreadyFlipped" }, 409);

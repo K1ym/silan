@@ -32,7 +32,8 @@ export type DaemonNoteBlockKind =
   | "code"
   | "quote"
   | "table"
-  | "divider";
+  | "divider"
+  | "surface";
 
 export type DaemonHealth = {
   ok: boolean;

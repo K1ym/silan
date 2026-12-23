@@ -197,6 +197,8 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
   let purgedPlanRuns = 0;
   let purgedPlanSteps = 0;
   let purgedCapabilityCells = 0;
+  let purgedWorkspaceGrants = 0;
+  let purgedWorkspaceGrantIds: string[] = [];
   let purgedImeEvents = 0;
   let purgedImeCommitments = 0;
   let purgedClippedSources = 0;
@@ -282,6 +284,8 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
     purgeCountersRef.planRuns = 0;
     purgeCountersRef.planSteps = 0;
     purgeCountersRef.capabilityCells = 0;
+    purgeCountersRef.workspaceGrants = 0;
+    purgeCountersRef.workspaceGrantIds = [];
     purgeCountersRef.playbookEntityIds = [];
     try {
       const memPurge = memoryStore.purgeCompartmentProjection(compartmentId, { botId: owningBot?.id });
@@ -300,6 +304,8 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
       purgedPlanRuns = purgeCountersRef.planRuns;
       purgedPlanSteps = purgeCountersRef.planSteps;
       purgedCapabilityCells = purgeCountersRef.capabilityCells;
+      purgedWorkspaceGrants = purgeCountersRef.workspaceGrants ?? 0;
+      purgedWorkspaceGrantIds = [...(purgeCountersRef.workspaceGrantIds ?? [])];
     } catch (err) {
       stageErrors.push(err);
     }
@@ -386,6 +392,7 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
           ...botTargets.extraEntityIds,
           ...purgedS2EntityIds,
           ...extraAttemptEntityIds,
+          ...purgedWorkspaceGrantIds,
           ...(purgeCountersRef.playbookEntityIds ?? []),
         ],
       });
@@ -429,6 +436,7 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
     purgedPlanRuns,
     purgedPlanSteps,
     purgedCapabilityCells,
+    ...(purgedWorkspaceGrants > 0 ? { purgedWorkspaceGrants } : {}),
     purgedImeEvents,
     purgedImeCommitments,
     purgedClippedSources,

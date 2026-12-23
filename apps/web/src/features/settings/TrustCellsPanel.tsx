@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { SelectField } from "@silan/ui/core";
 import {
   TrustCellListView,
   type TrustCellEventsState,
@@ -12,9 +13,11 @@ import {
   revokeTrustCell,
   updateTrustCellEnvelope,
 } from "@/api/governanceApi";
+import { useWorkspaceGrantsQuery } from "@/hooks/useS2Decision";
 import { useTrustCellsQuery } from "@/hooks/useV04DomainQueries";
 import { queryKeys } from "@/lib/queryKeys";
 import type { SpaceItem } from "@/types/domain";
+import { validateWorkspaceGrantTerm } from "@/ui/ai/s2GrantProposal";
 
 export function reconcileTrustCellSpaceId(
   selectedSpaceId: string | null,
@@ -60,6 +63,7 @@ export function TrustCellsPanel({
 
   const queryClient = useQueryClient();
   const cellsQuery = useTrustCellsQuery(effectiveSpaceId, { enabled: daemonReady && Boolean(effectiveSpaceId) });
+  const grantsQuery = useWorkspaceGrantsQuery(effectiveSpaceId, { enabled: daemonReady && Boolean(effectiveSpaceId) });
 
   const invalidate = async (spaceId = effectiveSpaceId) => {
     if (spaceId) await queryClient.invalidateQueries({ queryKey: queryKeys.trustCells(spaceId) });
@@ -124,26 +128,70 @@ export function TrustCellsPanel({
     }
   };
 
+  const cells = cellsQuery.data ?? [];
+  const activeGrantsCount =
+    grantsQuery.data?.spaceId === effectiveSpaceId && grantsQuery.data?.authorizationMode === "explicit_default_b"
+      ? grantsQuery.data.grants.filter(
+          (g) => g.status === "active" && validateWorkspaceGrantTerm(g.term).status === "valid",
+        ).length
+      : 0;
+  const showHonestEmpty = Boolean(effectiveSpaceId && activeSpaces.length > 0 && !cellsQuery.isLoading && cells.length === 0);
+
+  if (showHonestEmpty) {
+    return (
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 pb-1.5 text-meta font-medium text-ink-4">
+          <span>生效授权（自动处理规则）</span>
+          {activeSpaces.length > 1 && (
+            <SelectField
+              ariaLabel="筛选规则所属空间"
+              size="sm"
+              className="max-w-44 font-normal"
+              value={effectiveSpaceId ?? ""}
+              onValueChange={(v) => {
+                setSelectedSpaceId(v || null);
+                setExpandedId(null);
+              }}
+              options={activeSpaces.map((sp) => ({ value: sp.id, label: sp.name }))}
+            />
+          )}
+        </div>
+        <div className="py-3 text-meta leading-relaxed text-ink-3">
+          {activeGrantsCount > 0
+            ? `当前空间暂无旧版自动处理规则；另有 ${activeGrantsCount} 项通过对话开启的目录持续托付正在生效，请回到对应对话卡片中查看或收回。`
+            : "当前空间暂无生效中的自动处理规则；通过对话开启的目录持续托付请在对应对话卡片中查看或收回。"}
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <TrustCellListView
-      spaces={activeSpaces}
-      selectedSpaceId={effectiveSpaceId}
-      onSelectSpace={(id) => {
-        setSelectedSpaceId(id);
-        setExpandedId(null);
-      }}
-      cells={cellsQuery.data ?? []}
-      loading={cellsQuery.isLoading}
-      disabled={!daemonReady}
-      busyCellId={busyId}
-      savingEnvelopeCellId={savingEnvelopeId}
-      expandedCellId={expandedId}
-      eventsByCell={eventsByCell}
-      onToggleEvents={(cellId, nextOpen) => void handleToggleEvents(cellId, nextOpen)}
-      onFreezeToggle={(cell, unfreeze) => runAction(cell, "freeze", unfreeze)}
-      onReset={(cell) => runAction(cell, "reset")}
-      onRevoke={(cell) => runAction(cell, "revoke")}
-      onSaveEnvelope={handleSaveEnvelope}
-    />
+    <div>
+      <TrustCellListView
+        spaces={activeSpaces}
+        selectedSpaceId={effectiveSpaceId}
+        onSelectSpace={(id) => {
+          setSelectedSpaceId(id);
+          setExpandedId(null);
+        }}
+        cells={cells}
+        loading={cellsQuery.isLoading}
+        disabled={!daemonReady}
+        busyCellId={busyId}
+        savingEnvelopeCellId={savingEnvelopeId}
+        expandedCellId={expandedId}
+        eventsByCell={eventsByCell}
+        onToggleEvents={(cellId, nextOpen) => void handleToggleEvents(cellId, nextOpen)}
+        onFreezeToggle={(cell, unfreeze) => runAction(cell, "freeze", unfreeze)}
+        onReset={(cell) => runAction(cell, "reset")}
+        onRevoke={(cell) => runAction(cell, "revoke")}
+        onSaveEnvelope={handleSaveEnvelope}
+      />
+      {activeGrantsCount > 0 && (
+        <p className="pt-1 text-micro leading-relaxed text-ink-3">
+          另有 {activeGrantsCount} 项通过对话开启的目录持续托付正在生效，可在对应对话卡片中原地收回。
+        </p>
+      )}
+    </div>
   );
 }

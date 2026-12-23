@@ -44,22 +44,68 @@ export interface BatchCoEditNoteRecord {
 }
 export interface BatchCoEditOwnership { ownerSpaceId: string; ownerBotId: string | null; runId: string | null }
 
+export const WORKSPACE_GRANT_MAX_FINITE_EXPIRES_AT_MS = 253_402_300_799_999;
+export type WorkspaceGrantDurationKind = "until_revoked" | "finite";
+export type WorkspaceGrantTerm = { kind: "until_revoked" } | { kind: "finite"; expiresAtMs: number };
+export interface WorkspaceGrantProposal {
+  spaceId: string; ownerActorId: string; actorScope: "silan:brain";
+  actionClass: "s2.files_patch_batch"; effectClass: "reversible"; canonicalMountRoot: string;
+  authorityEpoch: number; mandateFingerprint: string; term: WorkspaceGrantTerm; proposalDigestSha256: string;
+}
+export interface WorkspaceGrantRevokeProposal {
+  spaceId: string; ownerActorId: string; actorScope: "silan:brain";
+  actionClass: "s2.files_patch_batch"; effectClass: "reversible";
+  grantId: string; expectedGrantVersion: number; canonicalMountRoot: string;
+  term: WorkspaceGrantTerm; authorityEpoch: number; mandateFingerprint: string; proposalDigestSha256: string;
+}
+export type WorkspaceGrantDecision =
+  | { mode: "entrust"; proposalDigestSha256: string }
+  | { mode: "revoke"; proposalDigestSha256: string };
+export type WorkspaceGrantOutcome =
+  | { status: "created"; grantId: string; grantVersion: number; term: WorkspaceGrantTerm }
+  | { status: "failed"; reason: string };
+export type WorkspaceGrantRevokeOutcome =
+  | { status: "revoked"; grantId: string; grantVersion: number; canonicalMountRoot: string; abortedRunCount?: number; staledFiberIds?: string[] }
+  | { status: "already_revoked"; grantId: string; grantVersion: number; canonicalMountRoot: string }
+  | { status: "failed"; reason: string };
+
+export type S2AuthorizationMode = "legacy_trust_cell" | "explicit_default_b";
 export interface BatchCoEditManifest {
   manifestVersion: 1; batchId: string; spaceId: string; compartmentId: string; summary: string;
   fiberId: string | null; fiberGeneration: number; programHash: string; actorScope: string;
   noteAuthor: "silan" | "persona"; actorId: string; botId: string | null; botCompartmentId: string | null;
   targetScope: string; manifestDigestSha256: string; authorityEpoch: number; mandateFingerprint: string;
-  trustCellEligible: boolean; trustCellId: string | null; status: BatchCoEditStatus;
+  trustCellEligible: boolean; trustCellId: string | null;
+  authorizationMode?: S2AuthorizationMode; explicitOnceEligible?: boolean;
+  grantId?: string | null; grantVersion?: number | null; grantProposal?: WorkspaceGrantProposal | null;
+  status: BatchCoEditStatus;
   files: BatchCoEditFileRecord[]; notes: BatchCoEditNoteRecord[]; priorNoteSnapshots: S2PriorNoteSnapshot[];
   notesRestored: boolean; ambiguousEffectIds: string[]; conflictPaths: string[];
   ownership: BatchCoEditOwnership; createdAtMs: number; updatedAtMs: number;
 }
 export interface S2SuspendedFiberState {
   version: 1; fiberId: string; generation: number; programHash: string; spaceId: string; compartmentId: string;
-  kind: "batch_coedit" | "confirmation"; batchId: string | null; summary: string;
+  kind: "batch_coedit" | "confirmation" | "mcp_effect"; batchId: string | null;
+  effectId?: string | null; connectorId?: string | null; toolName?: string | null;
+  pendingToolCallId?: string | null; conversationId?: string | null; turnId?: string | null;
+  hasResumeSnapshot?: boolean; summary: string;
   unifiedDiffs: { target: string; diff: string }[]; authorityEpoch: number; mandateFingerprint: string;
-  status: "suspended" | "resumed" | "rejected" | "stale"; ownership: BatchCoEditOwnership;
-  createdAtMs: number; updatedAtMs: number;
+  status: "suspended" | "resumed" | "rejected" | "stale"; staleReason?: string | null;
+  explicitOnceEligible?: boolean; grantId?: string | null; grantVersion?: number | null;
+  grantProposal?: WorkspaceGrantProposal | null; grantRevokeProposal?: WorkspaceGrantRevokeProposal | null;
+  targetMountRoot?: string | null;
+  ownership: BatchCoEditOwnership; createdAtMs: number; updatedAtMs: number;
+}
+/** Projected wire shape returned by `GET /api/spaces/:id/s2/fibers/:fiberId` (compatible with full `S2SuspendedFiberState`). */
+export interface S2FiberReadSummary {
+  fiberId: string; spaceId: string; kind: "batch_coedit" | "confirmation" | "mcp_effect";
+  status: "suspended" | "resumed" | "rejected" | "stale"; batchId: string | null; summary: string;
+  unifiedDiffs: { target: string; diff: string }[]; authorityEpoch: number; mandateFingerprint: string;
+  hasResumeSnapshot?: boolean; staleReason?: string | null; explicitOnceEligible?: boolean;
+  grantProposal?: WorkspaceGrantProposal | null; grantRevokeProposal?: WorkspaceGrantRevokeProposal | null;
+  targetMountRoot?: string | null;
+  conversationId?: string | null; turnId?: string | null; toolName?: string | null;
+  ownership?: BatchCoEditOwnership; createdAtMs: number; updatedAtMs: number;
 }
 export interface S2ToolCallTrace {
   stepIndex: number; callId: string; toolName: string; effectClass: "pure_read" | "reversible" | "irreversible";
@@ -77,11 +123,23 @@ export interface CoEditStageOutcome {
   unifiedDiffs: { target: string; diff: string }[]; error?: string;
 }
 export interface S2WakeRejectedOutcome { status: "wake_rejected"; fiberId: string; wakeState: string; reason?: string }
-export type S2FiberResumeOutcome =
+export interface S2McpDispatchedOutcome {
+  status: "dispatched"; fiberId: string; kind?: "mcp_effect"; effectId?: string;
+  connectorId?: string; toolName?: string | null; witnessSha256?: string; effectState?: string; result?: unknown;
+}
+export interface S2FiberContinuationFields {
+  continuationCompleted?: boolean; continuationError?: string; replyText?: string;
+  continuationDetached?: boolean; continuationRunId?: string; continuationAttemptId?: string;
+  toolsRemoved?: string[]; s2Trace?: S2ExecutionTrace; batchIds?: string[]; suspendedFiberId?: string | null;
+  grantOutcome?: WorkspaceGrantOutcome; grantRevokeOutcome?: WorkspaceGrantRevokeOutcome;
+}
+export type S2FiberResumeActionOutcome =
   | CoEditStageOutcome
-  | { status: "rejected"; fiberId: string; batchId: string | null }
+  | { status: "rejected"; fiberId: string; batchId?: string | null; kind?: "mcp_effect"; effectId?: string | null }
   | { status: "confirmed"; fiberId: string; batchId: null }
-  | S2WakeRejectedOutcome;
+  | S2McpDispatchedOutcome;
+export type S2FiberResumeSuccessOutcome = S2FiberResumeActionOutcome & S2FiberContinuationFields;
+export type S2FiberResumeOutcome = S2FiberResumeSuccessOutcome | S2WakeRejectedOutcome;
 export interface S2BatchUndoOutcome {
   status: "undone" | "undo_partial_conflict"; alreadyUndone: boolean; batchId: string;
   conflictPaths: string[]; revokedCellIds: string[];

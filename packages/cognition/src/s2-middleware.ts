@@ -2,11 +2,11 @@ import { capAllows, type ActionDescriptor, type Right } from "../../kernel/src/i
 import { invoke, type Program } from "../../vm/src/index.ts";
 import type { S2FilesPatchBatchInput, S2NoteEditOp, S2SoftHarnessPolicy, S2ToolName } from "../../contracts/src/index.ts";
 import {
-  S2_TOOL_DESCRIPTORS, validateS2ToolArgs,
+  getS2ToolDescriptors, validateS2ToolArgs,
   type S2ActivateToolsArgs, type S2DocCatalogArgs, type S2DocReadWindowArgs, type S2DocSearchArgs,
   type S2NotePatchBlocksArgs, type S2RecallEvidenceArgs, type S2RequestConfirmationArgs,
-  type S2SandboxComputeArgs, type S2ToolBackend, type S2ToolDescriptor, type S2ToolEffectClass,
-  type S2ToolInvocationContext, type S2VerifyRecipeArgs,
+  type S2SandboxComputeArgs, type S2ToolBackend, type S2ToolDescriptor, type S2ToolDescriptorModeOptions,
+  type S2ToolEffectClass, type S2ToolInvocationContext, type S2VerifyRecipeArgs,
 } from "./s2-aci.ts";
 import type { S2ChunkFolder } from "./s2-folding.ts";
 import {
@@ -112,13 +112,13 @@ const BUILTIN_TOOL_EXECUTORS: Record<S2ToolName, BuiltinExecutor> = {
   verify_recipe: async (a, c, e) => ({ ok: true, output: await e.backend.verifyRecipe(a as S2VerifyRecipeArgs, c) }),
   request_confirmation: async (a, c, e) => {
     const r = await e.backend.requestConfirmation(a as S2RequestConfirmationArgs, c);
-    return { ok: true, output: r, suspendedFiberId: r.fiberId };
+    return { ok: true, output: r, suspendedFiberId: r.suspended ? r.fiberId : null };
   },
 };
 
-export function createBuiltinS2ToolRegistry(): S2ToolRegistry {
+export function createBuiltinS2ToolRegistry(opts?: S2ToolDescriptorModeOptions): S2ToolRegistry {
   const registry = new S2ToolRegistry();
-  for (const descriptor of S2_TOOL_DESCRIPTORS) {
+  for (const descriptor of getS2ToolDescriptors(opts)) {
     const name = descriptor.name as S2ToolName;
     registry.register({ descriptor, validateArgs: (raw, pt) => validateS2ToolArgs(name, raw, pt), execute: BUILTIN_TOOL_EXECUTORS[name] });
   }

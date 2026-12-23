@@ -143,6 +143,19 @@ export interface RuntimeS2RunConfig {
   readonly workspaceSummary?: S2PromptWorkspaceSummary;
 }
 
+/**
+ * Concise mode-gated guidelines injected strictly when `authorizationMode === "explicit_default_b"`
+ * AND `ownerGrantEligible === true` (never in `legacy_trust_cell`, Bot turns, shared spaces, or revoke continuations).
+ */
+export function buildExplicitDirectoryGrantGuidelines(): readonly string[] {
+  return [
+    "Default to one-off edits with files_patch_batch (omit proposeDirectoryGrant) unless the user explicitly asks for ongoing directory authority.",
+    "Only when the user explicitly requests ongoing directory authority, pass proposeDirectoryGrant=true with an explicit requestedTerm (use { kind: 'finite', durationMs } whenever a finite duration is stated; use { kind: 'until_revoked' } only when ongoing authority is requested without a time limit). Use files_patch_batch for edit+entrust or request_confirmation for entrust-only, and never claim authority is granted before human card confirmation.",
+    "When the user asks to check or revoke standing directory authority in chat, first call doc_catalog({ includeGrants: true }) to inspect live active grants, then call request_confirmation({ proposeDirectoryRevoke: true, entrustmentTargetPath? }) to show an in-chat confirmation card; ask a clarifying question if multiple grants are ambiguous.",
+    "Never direct the user to a Settings page for directory entrustment or revocation, and never claim a grant has been revoked before the user confirms the in-chat card.",
+  ];
+}
+
 /** Codepoint-safe UTF-8 byte-ceiling slicer (never splits multi-byte codepoints into U+FFFD). */
 function sliceUtf8Safe(text: string, maxBytes: number): string {
   if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;

@@ -11,8 +11,10 @@ import {
   PlaybookV2Store,
   purgeCompartmentIngestWatermarksInTx,
   purgeCompartmentWikiBatchesInTx,
+  purgeCompartmentWorkspaceGrantsInTx,
   TensionCardStore,
   TrustCellStore,
+  WorkspaceGrantStore,
 } from "../../../packages/cognition/src/index.ts";
 import type { Microkernel } from "../../../packages/kernel/src/index.ts";
 import { deleteNoteEmbeddingsInTx, MemoryProjectionStore } from "../../../packages/memory/src/index.ts";
@@ -98,6 +100,8 @@ export function createInitialPurgeCounters(): CognitionPurgeCounters {
     planRuns: 0,
     planSteps: 0,
     capabilityCells: 0,
+    workspaceGrants: 0,
+    workspaceGrantIds: [],
   };
 }
 
@@ -113,6 +117,7 @@ export interface DaemonCognitionStores {
   planStore: PlanStore;
   playbookStore: PlaybookV2Store;
   trustCellStore: TrustCellStore;
+  workspaceGrantStore: WorkspaceGrantStore;
   close(): void;
 }
 
@@ -121,6 +126,7 @@ export function initializeCognitionStores(params: {
   store: DaemonStore;
   nowMs: () => number;
   purgeCountersRef: CognitionPurgeCounters;
+  enableWorkspaceGrants?: boolean;
   onExtraPurgeInTx?: (cmpId: string, botId: string | undefined) => void;
 }): DaemonCognitionStores {
   const { dataDir, store, nowMs, purgeCountersRef, onExtraPurgeInTx } = params;
@@ -167,6 +173,9 @@ export function initializeCognitionStores(params: {
       const pbRes = playbookStore?.purgeCompartment(cmpId, { botId: owningBot?.id, inExistingTx: true });
       purgeCountersRef.playbookEntityIds = pbRes?.deletedEntityIds ?? [];
       purgeCountersRef.capabilityCells = trustCellStore?.purgeCompartment(cmpId, { botId: owningBot?.id, inExistingTx: true }) ?? 0;
+      const wgRes = purgeCompartmentWorkspaceGrantsInTx(db, cmpId, { spaceId: store.getSpaceByCompartment(cmpId)?.id });
+      purgeCountersRef.workspaceGrants = wgRes.deletedGrants;
+      purgeCountersRef.workspaceGrantIds = wgRes.deletedGrantIds;
       onExtraPurgeInTx?.(cmpId, owningBot?.id);
     },
   });
@@ -189,6 +198,11 @@ export function initializeCognitionStores(params: {
   planStore = new PlanStore({ db: cognitionDb, nowMs });
   playbookStore = new PlaybookV2Store({ db: cognitionDb, nowMs });
   trustCellStore = new TrustCellStore({ db: cognitionDb, nowMs });
+  const workspaceGrantStore = new WorkspaceGrantStore({
+    db: cognitionDb,
+    nowMs,
+    enableSchemaInit: params.enableWorkspaceGrants === true,
+  });
 
   // Backfill existing deliberations & legacy daemon commitments into Ring-1.5 FTS5 indexes
   for (const sp of store.listSpaces({ includeArchived: true })) {
@@ -216,6 +230,7 @@ export function initializeCognitionStores(params: {
     planStore,
     playbookStore,
     trustCellStore,
+    workspaceGrantStore,
     close() {
       deliberationSearchStore?.close();
       marginNoteStore?.close();

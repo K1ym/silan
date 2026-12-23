@@ -27,6 +27,7 @@ export type WorkspaceHealthSummary = {
   chainValid: boolean;
   authorityEpoch: number;
   latestCursor: number;
+  detachedRunsEnabled?: boolean;
 };
 
 export type WorkspaceSessionSummary = {

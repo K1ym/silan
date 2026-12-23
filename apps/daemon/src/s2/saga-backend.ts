@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   S2_COEDIT_DEFAULT_PRESTATE_BUDGET_BYTES,
+  computeShortLivedBatchCapTtlMs,
   recoverIncompleteBatchCoEdits,
   type S2BatchSagaBackend,
 } from "../../../../packages/cognition/src/index.ts";
@@ -13,6 +14,7 @@ import {
   type BatchCoEditManifest,
   type Bot,
   type DaemonEventType,
+  type S2AuthorizationMode,
   type Space,
 } from "../../../../packages/contracts/src/index.ts";
 import type { CapToken, Microkernel, Right } from "../../../../packages/kernel/src/index.ts";
@@ -29,6 +31,7 @@ import {
   assertArtifactsDirIntegrity,
 } from "../../../../packages/ports/src/effects/index.ts";
 import {
+  PathGuard,
   PlainFolderPort,
   PreStateMismatchError,
 } from "../../../../packages/ports/src/fs/index.ts";
@@ -37,14 +40,21 @@ import {
   type OutboundLeakFirewall,
   type OutputRedactor,
 } from "../../../../packages/secrets/src/index.ts";
+import { deriveActorId, isUnrestrictedHuman } from "../routes/helpers.ts";
 import { computeSpaceMandateFingerprint } from "../services/trust-cells.ts";
 import {
   isBotCompartmentShredded,
   isCompartmentShreddedAnywhere,
   isSpaceCompartmentShredded,
 } from "../runtime/basis.ts";
+import { emitS2NoteUpdatedEvents } from "./note-events.ts";
 import type { DaemonStore } from "../stores/daemon-store.ts";
-import type { ActiveS2RunAbort, DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
+import type {
+  ActiveS2RunAbort,
+  ActiveS2RunAbortReason,
+  DaemonAuthContext,
+  RouteSafeDaemonDeps,
+} from "../types.ts";
 
 export { purgeBotOwnedSpaceS2Artifacts } from "./trajectory-store.ts";
 
@@ -75,19 +85,50 @@ export async function withSpaceBatchMutex<T>(spaceId: string, fn: () => Promise<
   }
 }
 
+const AUTHORITY_REVOCATION_ABORT_REASONS = new Set([
+  "AuthorityFlipped",
+  "MandateFlipped",
+  "DeliberationFlipped",
+  "BotArchived",
+  "SpaceBotMuted",
+  "SpaceBotDetached",
+  "TrustCellFrozen",
+  "TrustCellRevoked",
+  "GrantRevoked",
+]);
+
 export function abortS2RunsForTarget(
   aborts: Map<string, ActiveS2RunAbort> | undefined,
-  target: { spaceId?: string; botId?: string },
+  target: {
+    spaceId?: string;
+    botId?: string | null;
+    ownerActorId?: string;
+    excludeAgentOwners?: boolean;
+  },
   reason: string,
+  opts?: { abortReason?: ActiveS2RunAbortReason },
 ): void {
   if (!aborts) return;
-  if (target.spaceId === undefined && target.botId === undefined) return;
+  if (
+    target.spaceId === undefined &&
+    target.botId === undefined &&
+    target.ownerActorId === undefined
+  ) {
+    return;
+  }
+  const resolvedAbortReason: ActiveS2RunAbortReason | undefined =
+    opts?.abortReason ?? (AUTHORITY_REVOCATION_ABORT_REASONS.has(reason) ? "authority_revoked" : undefined);
   for (const entry of aborts.values()) {
     const matchSpace = target.spaceId === undefined || entry.spaceId === target.spaceId;
     const matchBot = target.botId === undefined || entry.botId === target.botId;
-    if (matchSpace && matchBot) {
+    const matchOwner = target.ownerActorId === undefined || entry.ownerActorId === target.ownerActorId;
+    const matchNotAgent = !target.excludeAgentOwners || !entry.ownerActorId?.startsWith("agent:");
+    if (matchSpace && matchBot && matchOwner && matchNotAgent) {
       entry.steerQueue?.close();
       if (!entry.controller.signal.aborted) {
+        if (resolvedAbortReason && entry.abortReason === undefined) {
+          entry.abortReason = resolvedAbortReason;
+        }
         entry.controller.abort(new Error(reason));
       }
     }
@@ -102,9 +143,44 @@ export function mintSpaceS2Cap(params: {
   allowedRights: readonly Right[];
   allowFileWrite?: boolean;
   ttlMs?: number;
+  /** Optional strict wall-clock expiration ceiling (ms); never rounds up past this deadline. */
+  maxExpiresAtMs?: number;
+  /** Optional strict relative TTL ceiling (ms); allows lifetimes down to 1ms when passed. */
+  strictMaxTtlMs?: number;
 }): CapToken {
   const bootNow = params.deps.kernel.clock.bootNowMs();
-  const ttl = Math.max(30_000, params.ttlMs ?? 10 * 60_000);
+  let ttl = Math.max(30_000, params.ttlMs ?? 10 * 60_000);
+  let strictCeilingMs: number | null = null;
+  if (params.maxExpiresAtMs !== undefined) {
+    if (!Number.isFinite(params.maxExpiresAtMs)) {
+      throw new Error("CapExpirationInvalid: maxExpiresAtMs must be a finite timestamp");
+    }
+    const wallNow = params.deps.kernel.clock.wallNowMs();
+    strictCeilingMs = Math.floor(params.maxExpiresAtMs - wallNow);
+  }
+  if (params.strictMaxTtlMs !== undefined) {
+    if (!Number.isFinite(params.strictMaxTtlMs)) {
+      throw new Error("CapExpirationInvalid: strictMaxTtlMs must be a finite duration");
+    }
+    const maxTtl = Math.floor(params.strictMaxTtlMs);
+    strictCeilingMs = strictCeilingMs === null ? maxTtl : Math.min(strictCeilingMs, maxTtl);
+  }
+  if (strictCeilingMs !== null) {
+    if (strictCeilingMs <= 0) {
+      throw new Error(
+        `CapDeadlineExpired: strict cap expiration deadline already passed (remainingMs=${strictCeilingMs})`,
+      );
+    }
+    const requestedTtl =
+      params.ttlMs !== undefined && Number.isFinite(params.ttlMs)
+        ? Math.max(1, Math.floor(params.ttlMs))
+        : 10 * 60_000;
+    ttl = Math.max(1, Math.min(requestedTtl, strictCeilingMs));
+  }
+  const expiresBootMs = bootNow + ttl;
+  if (!Number.isSafeInteger(expiresBootMs) || expiresBootMs < bootNow) {
+    throw new Error("CapExpirationInvalid: cap expiration overflows safe boot timestamp");
+  }
   const rights = new Set<Right>(params.allowedRights);
   rights.add("ReadPlain");
   if (params.spaceId === null) rights.delete("Commit");
@@ -120,8 +196,8 @@ export function mintSpaceS2Cap(params: {
       ...(canWriteFiles ? [{ right: "Commit" as const, target: "*", purpose: "file_write", worldScope: "real" as const }] : []),
     ],
     issuedEpoch: params.deps.kernel.getAuthorityEpoch(),
-    execExpiresBootMs: bootNow + ttl,
-    kekExpiresBootMs: bootNow + ttl,
+    execExpiresBootMs: expiresBootMs,
+    kekExpiresBootMs: expiresBootMs,
     worldScope: "real",
     maxDisclosureBits: 0,
   };
@@ -158,6 +234,11 @@ function renderBlocksForDiff(title: string, blocks: readonly NoteBlock[]): strin
 export interface CreateS2BackendParams {
   deps: RouteSafeDaemonDeps;
   auth: DaemonAuthContext;
+  /**
+   * Read-only server-computed owner eligibility boolean (derived from original request auth at route boundary).
+   * Keeps space-scoped execution backends isolated without passing raw unrestricted `auth` to executors/tools.
+   */
+  ownerGrantEligible?: boolean;
   space: Space | null;
   bot?: Bot | null;
   actorId: string;
@@ -168,6 +249,51 @@ export interface CreateS2BackendParams {
   leakFirewall?: OutboundLeakFirewall;
   validateRunBasis?: () => { ok: true } | { ok: false; reason: string };
   onBeforeMutatingEffect?: (effectRef: string) => void;
+}
+
+/**
+ * Downgrades a Space execution carrier's `DaemonAuthContext` to `space.id` without widening
+ * an already-scoped or cross-space caller. Leaves non-space contexts (`space === null`, e.g. Bot Home) unchanged.
+ */
+export function scopeAuthToSpace(auth: DaemonAuthContext, space: Space | null): DaemonAuthContext {
+  if (!space) return auth;
+  if (auth.spaceId !== undefined && auth.spaceId !== space.id) return auth;
+  return { ...auth, spaceId: space.id };
+}
+
+/**
+ * Derives the server-verified read-only `ownerGrantEligible` fact from the original request `auth`
+ * BEFORE downgrading the execution carrier with `scopeAuthToSpace`.
+ * A space-scoped token (`auth.spaceId !== undefined`) never satisfies `isUnrestrictedHuman(auth)`
+ * and can never impersonate the owner.
+ */
+export function resolveSpaceOwnerGrantEligible(params: {
+  deps: Pick<RouteSafeDaemonDeps, "authorizationMode">;
+  auth: DaemonAuthContext;
+  space: Space | null;
+  bot?: Bot | null;
+  actorId: string;
+  actorScope?: string;
+}): boolean {
+  const { deps, auth, space, bot, actorId, actorScope } = params;
+  if (deps.authorizationMode !== "explicit_default_b") return false;
+  if (!space || (bot !== null && bot !== undefined)) return false;
+  if (!isUnrestrictedHuman(auth)) return false;
+  const authActorId = deriveActorId(auth);
+  if (
+    authActorId === "human:unknown" ||
+    authActorId === "human:anonymous" ||
+    actorId !== authActorId
+  ) {
+    return false;
+  }
+  if (actorScope !== undefined && actorScope !== "silan:brain") return false;
+  return (
+    space.spaceKind === "personal" &&
+    space.status === "active" &&
+    space.lifecycleState === "active" &&
+    space.archivedAtMs === null
+  );
 }
 
 const SHREDDED_S2_FIBER_META_PREFIX = "shredded_s2_fiber_sha256:";
@@ -188,10 +314,12 @@ export function createS2BatchSagaBackend(
   const actorScope =
     params.actorScope ??
     (bot ? `bot:${bot.id}` : auth.isHuman ? "silan:brain" : `agent:${auth.principal?.trim() || "unknown"}`);
-  const isShared = space.spaceKind === "shared";
+  const spaceScopedAuth = scopeAuthToSpace(auth, space);
   const firewall =
     params.leakFirewall ??
-    (isShared || !auth.isHuman ? deps.getLeakFirewallForSpace(space.id) : deps.getLeakFirewallForAuth(auth));
+    (typeof deps.getLeakFirewallForSpace === "function"
+      ? deps.getLeakFirewallForSpace(space.id)
+      : deps.getLeakFirewallForAuth(spaceScopedAuth));
   const namedRedactor = deps.getRedactorForSpace(space.id);
   const redactDiffText = (diff: string): string => {
     let out = namedRedactor.size() > 0 ? namedRedactor.redactText(diff) : diff;
@@ -203,7 +331,40 @@ export function createS2BatchSagaBackend(
     }
     return scrubSecretPatterns(out);
   };
-  const getPort = () => createS2FolderPort(deps, space);
+  const getPort = () => createS2FolderPort(deps, deps.store.getSpace(space.id) ?? space);
+  const authorizationMode: S2AuthorizationMode = deps.authorizationMode ?? "legacy_trust_cell";
+  const authActorId = deriveActorId(auth);
+  const authMatchesSpaceHuman =
+    auth.isHuman === true &&
+    actorId === authActorId &&
+    (auth.spaceId === undefined || auth.spaceId === space.id);
+  const derivedOwnerEligible =
+    params.ownerGrantEligible !== undefined
+      ? params.ownerGrantEligible === true && authMatchesSpaceHuman
+      : isUnrestrictedHuman(auth) &&
+        authMatchesSpaceHuman &&
+        authActorId !== "human:unknown" &&
+        authActorId !== "human:anonymous";
+  const ownerGrantEligible =
+    authorizationMode === "explicit_default_b" &&
+    derivedOwnerEligible &&
+    (bot === null || bot === undefined) &&
+    actorScope === "silan:brain" &&
+    actorId.startsWith("human:") &&
+    actorId !== "human:unknown" &&
+    actorId !== "human:anonymous";
+
+  const isExplicitDefaultBEligible = (): boolean => {
+    if (!ownerGrantEligible) return false;
+    const liveSpace = deps.store.getSpace(space.id);
+    return Boolean(
+      liveSpace &&
+        liveSpace.spaceKind === "personal" &&
+        liveSpace.status === "active" &&
+        liveSpace.lifecycleState === "active" &&
+        liveSpace.archivedAtMs === null,
+    );
+  };
 
   return {
     spaceId: space.id,
@@ -215,6 +376,150 @@ export function createS2BatchSagaBackend(
     botId: bot?.id ?? null,
     botCompartmentId: bot?.compartmentId ?? null,
     runId,
+    authorizationMode,
+    ownerGrantEligible,
+    isExplicitDefaultBEligible,
+    getWorkspaceGrantEvalContext: () => {
+      const liveSpace = deps.store.getSpace(space.id) ?? space;
+      let budgetExhausted = false;
+      if (typeof deps.store.getSpendSummary === "function") {
+        try {
+          const summary = deps.store.getSpendSummary({ excludeIsolatedRuns: true });
+          budgetExhausted = summary.remainingDailyUsd <= 0;
+        } catch {
+          budgetExhausted = false;
+        }
+      }
+      return {
+        isUnrestrictedHuman: ownerGrantEligible,
+        callerActorId: actorId,
+        spaceKind: liveSpace.spaceKind,
+        spaceStatus: liveSpace.status,
+        spaceLifecycleState: liveSpace.lifecycleState,
+        spaceArchivedAtMs: liveSpace.archivedAtMs,
+        compartmentShredded: isSpaceCompartmentShredded(deps, liveSpace),
+        clockTrapped: deps.kernel.isClockTrapped(),
+        budgetExhausted,
+      };
+    },
+    findActiveWorkspaceGrant: (canonicalMountRoot) =>
+      deps.workspaceGrantStore?.findActiveGrant({ spaceId: space.id, canonicalMountRoot }),
+    getWorkspaceGrantById: (grantId) => deps.workspaceGrantStore?.getGrant(grantId),
+    listActiveWorkspaceGrants: () =>
+      deps.workspaceGrantStore?.listGrants(space.id, { activeOnly: true }) ?? [],
+    verifyActiveWorkspaceGrant: ({
+      grantId,
+      grantVersion,
+      canonicalMountRoot,
+      authorityEpoch,
+      mandateFingerprint,
+      nowMs,
+    }) => {
+      if (!deps.workspaceGrantStore) return { ok: false, reason: "grant_store_disabled" };
+      const check = deps.workspaceGrantStore.verifyActiveGrantVersion({
+        expectedRef: { grantId, grantVersion },
+        expectedSpaceId: space.id,
+        expectedCompartmentId: space.compartmentId,
+        expectedOwnerActorId: actorId,
+        expectedCanonicalMountRoot: canonicalMountRoot,
+        currentAuthorityEpoch: authorityEpoch,
+        currentMandateFingerprint: mandateFingerprint,
+        clockTrapped: deps.kernel.isClockTrapped(),
+        nowMs,
+      });
+      return check.ok ? { ok: true } : { ok: false, reason: check.reason };
+    },
+    attenuateBatchCapForGrant: ({ baseCap, grant, nowMs }) => {
+      const bootNow = deps.kernel.clock.bootNowMs();
+      const baseCapRemainingMs = baseCap.execExpiresBootMs - bootNow;
+      const ttlRes = computeShortLivedBatchCapTtlMs({ grant, nowMs, baseCapRemainingMs });
+      if (!ttlRes.ok) return { ok: false, reason: ttlRes.reason };
+      try {
+        const minted = mintSpaceS2Cap({
+          deps,
+          spaceId: space.id,
+          compartmentId: space.compartmentId,
+          subject: baseCap.subject,
+          allowedRights: ["ReadPlain", "Propose", "Commit"],
+          allowFileWrite: true,
+          ttlMs: ttlRes.ttlMs,
+          strictMaxTtlMs: ttlRes.strictMaxTtlMs,
+          ...(ttlRes.maxExpiresAtMs !== null ? { maxExpiresAtMs: ttlRes.maxExpiresAtMs } : {}),
+        });
+        const execExpiresBootMs = Math.min(minted.execExpiresBootMs, baseCap.execExpiresBootMs);
+        const kekExpiresBootMs = Math.min(minted.kekExpiresBootMs, baseCap.kekExpiresBootMs);
+        if (execExpiresBootMs <= bootNow || kekExpiresBootMs <= bootNow) {
+          return { ok: false, reason: "cap_expired" };
+        }
+        return {
+          ok: true,
+          cap: {
+            ...minted,
+            execExpiresBootMs,
+            kekExpiresBootMs,
+          },
+        };
+      } catch (err) {
+        return { ok: false, reason: err instanceof Error ? err.message : "cap_attenuation_failed" };
+      }
+    },
+    isActiveCanonicalMountRoot: (canonicalMountRoot) => {
+      const liveSpace = deps.store.getSpace(space.id);
+      if (!liveSpace || liveSpace.mountedFolders.length === 0) return false;
+      try {
+        const guard = new PathGuard({
+          mountedFolders: liveSpace.mountedFolders,
+          secretsDir: deps.kekManager.secretsDir,
+          preimageDir: path.join(deps.dataDir, "preimages"),
+          kernelDir: deps.kernel.dir,
+        });
+        return guard.getCanonicalMounts().includes(canonicalMountRoot);
+      } catch {
+        return false;
+      }
+    },
+    createWorkspaceGrantFromProposal: ({ proposal, sourceFiberId, sourceBatchId }) => {
+      if (!deps.workspaceGrantStore || !deps.workspaceGrantStore.hasSchema()) {
+        return { status: "failed", reason: "WorkspaceGrantStoreDisabled" };
+      }
+      const created = deps.workspaceGrantStore.createGrant({
+        compartmentId: space.compartmentId,
+        spaceId: proposal.spaceId,
+        ownerActorId: proposal.ownerActorId,
+        actorScope: proposal.actorScope,
+        actionClass: proposal.actionClass,
+        effectClass: proposal.effectClass,
+        canonicalMountRoot: proposal.canonicalMountRoot,
+        authorityEpoch: proposal.authorityEpoch,
+        mandateFingerprint: proposal.mandateFingerprint,
+        term: proposal.term,
+        sourceFiberId,
+        sourceBatchId,
+        proposalDigestSha256: proposal.proposalDigestSha256,
+      });
+      if (created.event) {
+        deps.store.emitEvent(created.event);
+      }
+      return {
+        status: "created",
+        grantId: created.grant.id,
+        grantVersion: created.grant.grantVersion,
+        term: created.grant.term,
+      };
+    },
+    noteActiveRunGrantScope: ({ grantId, canonicalMountRoot }) => {
+      if (!runId || !deps.activeS2RunAborts) return;
+      const entry = deps.activeS2RunAborts.get(runId);
+      if (!entry) return;
+      if (grantId) {
+        entry.activeGrantIds ??= new Set();
+        entry.activeGrantIds.add(grantId);
+      }
+      if (canonicalMountRoot) {
+        entry.activeMountRoots ??= new Set();
+        entry.activeMountRoots.add(canonicalMountRoot);
+      }
+    },
     authorityEpoch: () => deps.kernel.getAuthorityEpoch(),
     mandateFingerprint: () => computeSpaceMandateFingerprint(deps.store, space.id),
     prestateBudgetBytes: () => deps.prestateBudgetBytes ?? S2_COEDIT_DEFAULT_PRESTATE_BUDGET_BYTES,
@@ -433,16 +738,34 @@ export function createS2BatchSagaBackend(
             operations: it.operations,
             author: it.author,
             actorId: it.actorId,
+            spaceId: space.id,
             title: it.title,
             tags: it.tags,
           },
         })),
       );
+      emitS2NoteUpdatedEvents({
+        deps,
+        notes: applied.map((a) => a.updated),
+        source: "batch_apply",
+        redactErrorMessage: redactDiffText,
+      });
       return applied.map((a) => a.priorSnapshot);
     },
     restoreNoteBatch(items) {
-      const res = deps.noteStore.restoreBatchSnapshots(items);
+      const res = deps.noteStore.restoreBatchSnapshots(
+        items.map((it) => ({
+          ...it,
+          spaceId: space.id,
+        })),
+      );
       if (res.status === "Restored") {
+        emitS2NoteUpdatedEvents({
+          deps,
+          notes: res.restored,
+          source: "batch_restore",
+          redactErrorMessage: redactDiffText,
+        });
         return { status: "Restored", restoredCount: res.restored.length };
       }
       return res;

@@ -1,6 +1,6 @@
 # 在 Silan 里能做什么
 
-[产品方向](../PRODUCT_DIRECTION.md) · [路线图](ROADMAP.md#direction-review) · [本轮执行页](../plans/agentic-os.md) · [功能地图](FEATURE_MAP.md)
+[产品方向](../../PRODUCT_DIRECTION.md) · [路线图](../../architecture/ROADMAP.md#direction-review) · [本轮执行页](../../plans/agentic-os.md) · [功能地图](../../architecture/FEATURE_MAP.md)
 
 Silan 是智能体操作系统（Agentic OS），原生智能体也叫 Silan。人可以直接使用空间里的资料和工具，也可以让她代办。系统记录谁对哪份成果做了什么，原生智能体理解原因、给出判断，在授权范围内协调工作。
 
@@ -12,10 +12,10 @@ Silan 是智能体操作系统（Agentic OS），原生智能体也叫 Silan。�
 
 | 编辑要做什么 | 已有依据 | 待验证 |
 | --- | --- | --- |
-| 直接打开核对说明，改一处日期 | [动态笔记](../../apps/web/src/components/workbench/DocumentSurface.tsx#L153)有编辑入口。挂载文件在这个工作区走[只读预览](../../apps/web/src/components/workbench/FilePreviewStage.tsx#L28) | 从工作结果回到原笔记，手改后保存、重开，仍能找到这份说明 |
-| 让 Silan 继续检查 | [笔记共写](../../tests/v03-notes.test.ts#L192)允许她追加建议，保护人写的段落。[双文件测试](../../tests/authorization-journey.test.ts)验证批改、撤回和冲突保护 | 她读到手改后的日期，继续核对并指出还缺什么。核对失败时仍能看见已发生的改动 |
-| 第二天换个对话继续 | [接续测试](../../tests/decision-continuity.test.ts)中，脚本指定检索历史后能找到选纸依据、本期例外和未发草稿的说法 | 不提示检索方法也能找回依据，分清惯例和例外。邮件状态要查实际记录，记录不足时说明未知 |
-| 下期自己再算一次报价 | [存储测试](../../tests/quote-tool-journey.test.ts)能重开同一工具的数据并重新计算，能拒绝覆盖人工修改 | 从空间再次打开工具，断开模型仍可使用。按新规则算第二份报价，原报价和用户改价都保留 |
+| 直接打开核对说明，改一处日期 | [动态笔记](../../../apps/web/src/components/workbench/DocumentSurface.tsx#L153)有编辑入口。挂载文件在这个工作区走[只读预览](../../../apps/web/src/components/workbench/FilePreviewStage.tsx#L28) | 从工作结果回到原笔记，手改后保存、重开，仍能找到这份说明 |
+| 让 Silan 继续检查 | [笔记共写](../../../tests/v03-notes.test.ts#L192)允许她追加建议，保护人写的段落。[双文件测试](../../../tests/authorization-journey.test.ts)验证批改、撤回和冲突保护 | 她读到手改后的日期，继续核对并指出还缺什么。核对失败时仍能看见已发生的改动 |
+| 第二天换个对话继续 | [接续测试](../../../tests/decision-continuity.test.ts)中，脚本指定检索历史后能找到选纸依据、本期例外和未发草稿的说法 | 不提示检索方法也能找回依据，分清惯例和例外。邮件状态要查实际记录，记录不足时说明未知 |
+| 下期自己再算一次报价 | [存储测试](../../../tests/quote-tool-journey.test.ts)能重开同一工具的数据并重新计算，能拒绝覆盖人工修改 | 从空间再次打开工具，断开模型仍可使用。按新规则算第二份报价，原报价和用户改价都保留 |
 
 每一步都要能回答三个问题。现在用的是哪一份？哪些事情确实发生了？接下来谁能继续？暂时拿不到答案时，界面应明确标出缺口。
 
@@ -39,11 +39,11 @@ Silan 是智能体操作系统（Agentic OS），原生智能体也叫 Silan。�
 
 ### 5. 选择合适的协作者
 
-可以直接找 Silan，也能按需邀请其他智能体或切换模型。现有 [Space 与 Bot 契约](WORKSTREAMS_AND_MEMORY_EVOLUTION.md)规定各自能看到的记忆与可用工具。独立复核可用受限材料进行盲审。换协作者后核对原有成果、决定和权限，不能从熟悉的语气推断她获得了更多访问权。
+可以直接找 Silan，也能按需邀请其他智能体或切换模型。现有 [Space 与 Bot 契约](../../architecture/WORKSTREAMS_AND_MEMORY_EVOLUTION.md)规定各自能看到的记忆与可用工具。独立复核可用受限材料进行盲审。换协作者后核对原有成果、决定和权限，不能从熟悉的语气推断她获得了更多访问权。
 
 ### 6. 交代工作，回来检查，留下可复用的方法
 
-现有执行器支持搜索、计算、批改和撤回。[后端可按请求续跑](../../apps/daemon/src/s2/resume-runner.ts#L210)，Web 批改卡默认只应用改动。[断开连接](../../apps/daemon/src/routes/runtime.ts#L450)可能打断当前工作。独立完成、重新接手与停止仍需验证。
+现有执行器支持搜索、计算、批改和撤回。[后端可按请求续跑](../../../apps/daemon/src/s2/resume-runner.ts#L210)，Web 批改卡默认只应用改动。[断开连接](../../../apps/daemon/src/routes/runtime.ts#L450)可能打断当前工作。独立完成、重新接手与停止仍需验证。
 
 邮件、日历、MCP 和按需的代码工具服务于具体任务。跨设备执行还要在第二台机器上验证产物，默认 CLI 节点当前只回传输入摘要。桌面协同需由人主动开启并可立即接手。重复流程可沉淀为 Playbook，重复计算先用现有工具验证第二次使用。
 
@@ -66,4 +66,4 @@ Silan 是智能体操作系统（Agentic OS），原生智能体也叫 Silan。�
 | 我能选择在哪里做 | 本地、远程机器和共享空间分别验证访问边界、结果与撤权 | F-04.02–04、F-05.07、F-06.06、F-07.03–06 |
 | 我的资料仍由我掌握 | 归档后的可见性、彻底遗忘、凭据保护和换机恢复分别验证 | F-02.06、F-08.02–04、F-08.07 |
 
-交互文案遵循[品牌规范](../brand/BRAND_GUIDELINES.md)。独立评审[视觉质量](../design/DESIGN_PRINCIPLES.md)和真实操作过程，分别保留结论。
+交互文案遵循[品牌规范](../../brand/BRAND_GUIDELINES.md)。独立评审[视觉质量](../../design/DESIGN_PRINCIPLES.md)和真实操作过程，分别保留结论。

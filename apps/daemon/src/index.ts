@@ -3,6 +3,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { CognitiveRuntime, createPreferenceRecorder } from "../../../packages/cognition/src/index.ts";
+import { S2AuthorizationModeSchema } from "../../../packages/contracts/src/index.ts";
 import { Microkernel } from "../../../packages/kernel/src/index.ts";
 import { AudioMemoPort } from "../../../packages/ports/src/audio/index.ts";
 import { WebClipperPort } from "../../../packages/ports/src/clipper/index.ts";
@@ -24,6 +25,7 @@ import {
 } from "./bootstrap-stores.ts";
 import type { SharedSpaceStore } from "./stores/shared-spaces.ts";
 import { abortCollaborationsForTarget, createWaveC1Runtime } from "./runtime/collaboration-bootstrap.ts";
+import { drainDetachedDaemonRuns, reconcileOrphanedS2AttemptsOnStartup } from "./runtime/detached-runs.ts";
 import { createS2AssetRegistry, type S2AssetRegistry } from "./s2/asset-loader.ts";
 import { abortAllActiveDaemonRuns, createS2AssetAuditLogger } from "./s2/space-instructions.ts";
 import { abortS2RunsForTarget, createDaemonS2Factories, recoverIncompleteS2BatchesOnStartup } from "./s2/tool-backend.ts";
@@ -37,6 +39,7 @@ import { deriveActorId, executeCompartmentShred } from "./routes/helpers.ts";
 import { createDaemonRouter } from "./routes/index.ts";
 import { pausePlansOnAuthorityFlip } from "./services/plans.ts";
 import { revokeTrustCellsOnFlip } from "./services/trust-cells.ts";
+import { revokeSpaceWorkspaceGrantsOnFlip } from "./services/workspace-grants.ts";
 import { executePostSendSecretScrub } from "./security/secret-scrub.ts";
 import { purgeTombstonedSharedRecordProjections } from "./services/shared-space-ingest.ts";
 import { BrowserSessionManager } from "./security/session-auth.ts";
@@ -190,13 +193,16 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     });
 
     // Initialize DaemonStore, Ring-1.5 Projection Stores, CognitiveRuntime, ModelPort, Vault & Auth
+    const enableDetachedRuns = config.enableDetachedRuns === true;
     store = new DaemonStore({
       dataDir,
       nowMs,
       initialBudget: config.spendBudget,
+      enableDetachedRuns,
     });
     rehydrateExecutionNodePorts(kernel, store);
 
+    const authorizationMode = S2AuthorizationModeSchema.parse(config.authorizationMode ?? "legacy_trust_cell");
     let sharedSpacesRef: SharedSpaceStore | undefined;
     const purgeCountersRef = createInitialPurgeCounters();
     cogStores = initializeCognitionStores({
@@ -204,6 +210,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       store,
       nowMs,
       purgeCountersRef,
+      enableWorkspaceGrants: authorizationMode === "explicit_default_b",
       onExtraPurgeInTx: (cmpId) => sharedSpacesRef?.purgeCognitionInTx(cmpId, store?.getSpaceByCompartment(cmpId)?.id),
     });
     const {
@@ -218,6 +225,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       planStore,
       playbookStore,
       trustCellStore,
+      workspaceGrantStore,
     } = cogStores;
     const activeStoreRef = store;
 
@@ -241,6 +249,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         nodeHub?.fenceSpaceLeases(currentDlb.spaceId, newEpoch, "AuthorityFlipped");
         pausePlansOnAuthorityFlip({ kernel: activeKernelRef, store: activeStoreRef, planStore, dataDir }, currentDlb.spaceId, newEpoch);
         revokeTrustCellsOnFlip({ store: activeStoreRef, trustCellStore }, currentDlb.spaceId, newEpoch, "Authority flipped via deliberation");
+        revokeSpaceWorkspaceGrantsOnFlip({ store: activeStoreRef, trustCellStore, workspaceGrantStore }, currentDlb.spaceId, newEpoch, "Authority flipped via deliberation");
         const flipped = activeStoreRef.flipDeliberation(
           event.deliberationId,
           { flipConditionId: event.flipConditionId, triggerEvidence: safeEv, flipLinkedMandate: true },
@@ -467,7 +476,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       noteStore,
       commitmentStore,
       marginNoteStore,
-      deliberationSearchStore, planStore, playbookStore, trustCellStore,
+      deliberationSearchStore, planStore, playbookStore, trustCellStore, workspaceGrantStore,
       pendingTrustEffectMeta, preferenceRecorder, synthesisStore, tensionStore, cognitiveRuntime,
       imePairing, imeInbox, clipperPort, audioPort, folderSnapshotProvider, modelPort,
       envelopeStore: waveC1.envelopeStore, executorRegistry: waveC1.executorRegistry,
@@ -508,12 +517,23 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       webDistDir: config.webDistDir,
       startupReport,
       s2AssetRegistry: activeS2Assets,
+      authorizationMode,
+      enableDetachedRuns,
       syncRedactor,
       nowMs,
     };
     routerDepsRef = routerDeps;
     const recoveredS2Batches = await recoverIncompleteS2BatchesOnStartup(routerDeps);
     if (recoveredS2Batches.length > 0) startupReport.recoveredS2Batches = recoveredS2Batches;
+    const reconciledDetached = reconcileOrphanedS2AttemptsOnStartup(routerDeps);
+    if (reconciledDetached.length > 0) {
+      startupReport.reconciledDetachedAttempts = reconciledDetached.map((r) => ({
+        attemptId: r.attemptId,
+        runId: r.runId,
+        spaceId: r.spaceId,
+        stopReason: r.stopReason,
+      }));
+    }
     const app = createDaemonRouter(routerDeps);
 
     // Phase 5: Bind HTTP + WS transport ONLY after all Ring-0 & KEK checks succeed
@@ -579,7 +599,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       commitmentStore,
       marginNoteStore,
       deliberationSearchStore,
-      planStore, playbookStore, trustCellStore, preferenceRecorder, synthesisStore, tensionStore, cognitiveRuntime,
+      planStore, playbookStore, trustCellStore, workspaceGrantStore, preferenceRecorder, synthesisStore, tensionStore, cognitiveRuntime,
       imePairing, imeInbox, clipperPort, audioPort, modelPort,
       envelopeStore: waveC1.envelopeStore, executorRegistry: waveC1.executorRegistry,
       browserPort: activeWaveC2.browserPort, mcpManager: activeWaveC2.mcpManager,
@@ -591,7 +611,11 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       async close(): Promise<void> {
         if (closed) return;
         closed = true;
+        for (const entry of activeS2RunAborts.values()) {
+          if (entry.abortReason === undefined) entry.abortReason = "shutdown";
+        }
         abortAllActiveDaemonRuns({ activeIsolatedRunAborts, activeCollaborationAborts, activeS2RunAborts, activeConnectorAborts });
+        await drainDetachedDaemonRuns(activeS2RunAborts, 3_000);
         waveE3.sharedSpaceHub.close();
         await activeNodeHub.closeAll();
         await activeWaveC2.closeAll();

@@ -4,6 +4,7 @@ import { marked, type Tokens } from "marked";
 import type { DaemonNoteBlock, DaemonNoteBlockKind } from "@/api/silanTypes";
 import { formatCodeBlockContent, listTokenToTiptap, parseCodeBlockContent, parseInline, tiptapNodeToMarkdown } from "@/features/notes/noteMarkdownCodec";
 import { gfmTableToTiptap, NoteTableKit, tiptapTableToGfm } from "@/features/notes/noteTableCodec";
+import { decodeSurfaceTiptapNode, encodeSurfaceBlockToTiptap, isProtectedSurfaceAttrs, isProtectedSurfaceTransactionAllowed, isSurfaceTiptapNode } from "@/features/notes/noteSurfaceGuard";
 export { NoteTableKit };
 
 export type CanonicalNoteBlock = {
@@ -13,8 +14,8 @@ export type CanonicalNoteBlock = {
 
 const BLOCK_TYPES = ["heading", "paragraph", "bulletList", "orderedList", "taskList", "codeBlock", "blockquote", "horizontalRule", "table"];
 const BLOCK_SET = new Set(BLOCK_TYPES);
-const META_DOM: Record<string, string | null> = { blockId: "data-block-id", author: "data-block-author", actorId: null, revision: null, contentHash: null, sourceRef: "data-source-ref", codeFence: null, editable: null };
-const CLEARED = { author: null, actorId: null, revision: null, contentHash: null, sourceRef: null, codeFence: null, editable: null };
+const META_DOM: Record<string, string | null> = { blockId: "data-block-id", author: "data-block-author", actorId: null, revision: null, contentHash: null, sourceRef: "data-source-ref", codeFence: null, editable: null, blockKind: null, surfaceContent: null };
+const CLEARED = { author: null, actorId: null, revision: null, contentHash: null, sourceRef: null, codeFence: null, editable: null, blockKind: null, surfaceContent: null };
 const blockMetaKey = new PluginKey("silanBlockMetaIds");
 const clampH = (n?: number | null) => Math.min(6, Math.max(1, Number(n) || 2));
 
@@ -35,6 +36,7 @@ export const SilanBlockMetaExtension = Extension.create({
   }],
   addProseMirrorPlugins: () => [new Plugin({
     key: blockMetaKey,
+    filterTransaction: isProtectedSurfaceTransactionAllowed,
     appendTransaction(trs, oldState, newState) {
       if (!trs.some((tr) => tr.docChanged)) return null;
       const oldNonEmpty = new Set<string>();
@@ -43,7 +45,7 @@ export const SilanBlockMetaExtension = Extension.create({
       newState.doc.forEach((node, offset) => { items.push({ node, pos: offset, attrs: { ...node.attrs }, dirty: false }); });
       for (let i = 0; i < items.length - 1; i += 1) {
         const cur = items[i], nxt = items[i + 1], cid = String(cur.attrs.blockId ?? "").trim(), nid = String(nxt.attrs.blockId ?? "").trim();
-        if (cid && oldNonEmpty.has(cid) && cur.node && nxt.node && cur.node.type.name !== "horizontalRule" && !cur.node.textContent.length && nxt.node.textContent.length > 0 && (!nid || nid === cid)) {
+        if (cid && oldNonEmpty.has(cid) && cur.node && nxt.node && !isProtectedSurfaceAttrs(cur.attrs) && !isProtectedSurfaceAttrs(nxt.attrs) && cur.node.type.name !== "horizontalRule" && !cur.node.textContent.length && nxt.node.textContent.length > 0 && (!nid || nid === cid)) {
           for (const k of Object.keys(META_DOM)) nxt.attrs[k] = cur.attrs[k] ?? null;
           Object.assign(cur.attrs, CLEARED, { blockId: generateBlockId() }); cur.dirty = nxt.dirty = true;
         }
@@ -68,6 +70,7 @@ export const normalizeDaemonBlock = (b: DaemonNoteBlock): CanonicalNoteBlock => 
 export function noteBlocksToTiptapDoc(blocks: readonly CanonicalNoteBlock[]): JSONContent {
   const content: JSONContent[] = blocks.map((b) => {
     const attrs = { blockId: b.id, author: b.author, actorId: b.actorId ?? null, revision: b.revision ?? null, contentHash: b.contentHash ?? null, sourceRef: b.sourceRef ?? null, codeFence: null as string | null };
+    if (b.kind === "surface") return encodeSurfaceBlockToTiptap(b, attrs);
     if (b.kind === "heading") return { type: "heading", attrs: { ...attrs, level: clampH(b.headingLevel) }, content: parseInline(b.content) };
     if (b.kind === "divider") return { type: "horizontalRule", attrs };
     if (b.kind === "table") return gfmTableToTiptap(b.content, attrs);
@@ -85,6 +88,7 @@ export function tiptapDocToNoteBlocks(doc: JSONContent): CanonicalNoteBlock[] {
     const a = node.attrs ?? {}, rawId = typeof a.blockId === "string" && a.blockId.trim() ? a.blockId.trim() : null;
     const isFresh = !rawId || seen.has(rawId), id = isFresh ? generateBlockId() : rawId; seen.add(id);
     const meta = isFresh ? { author: "user" as const } : { author: (a.author as CanonicalNoteBlock["author"]) || "user", actorId: (a.actorId as string) || undefined, revision: typeof a.revision === "number" ? a.revision : undefined, contentHash: (a.contentHash as string) || undefined, sourceRef: (a.sourceRef as string) || undefined };
+    if (!isFresh && isSurfaceTiptapNode(node)) return decodeSurfaceTiptapNode(node, id, meta, plain(node));
     if (node.type === "heading") return { id, kind: "heading", headingLevel: clampH(a.level as number), content: tiptapNodeToMarkdown({ type: "paragraph", content: node.content }), ...meta };
     if (node.type === "horizontalRule") return { id, kind: "divider", headingLevel: null, content: "---", ...meta };
     if (node.type === "table") return { id, kind: "table", headingLevel: null, content: tiptapTableToGfm(node), ...meta };

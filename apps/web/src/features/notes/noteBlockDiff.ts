@@ -1,5 +1,9 @@
 import type { DaemonNote, DaemonNoteBlockKind } from "@/api/silanTypes";
-import { normalizeDaemonBlock, type CanonicalNoteBlock } from "@/features/notes/noteBlockAdapter";
+import type { CanonicalNoteBlock } from "@/features/notes/noteBlockAdapter";
+import { planConflictReplay, type ConflictReplayBlockedReason, type ConflictReplayMeta, type ConflictReplayPlan, type NoteReplayBaseSnapshot } from "@/features/notes/noteConflictReplay";
+import { selectMetadataOnlyOp } from "@/features/notes/noteSurfaceGuard";
+export { planConflictReplay };
+export type { ConflictReplayBlockedReason, ConflictReplayMeta, ConflictReplayPlan, NoteReplayBaseSnapshot };
 
 export const MAX_EDIT_OPS_PER_BATCH = 256;
 
@@ -56,10 +60,7 @@ export function buildEditNoteBatches(
   const titleChanged = Boolean(meta.title && meta.title.trim() && meta.title !== meta.prevTitle);
   const tagsChanged = Boolean(meta.tags && JSON.stringify(meta.tags) !== JSON.stringify(meta.prevTags ?? []));
   if (ops.length === 0 && !titleChanged && !tagsChanged) return [];
-  if (ops.length === 0) {
-    const first = nextBlocks[0] ?? prevBlocks[0];
-    ops.push(first ? { op: "update", blockId: first.id, content: first.content } : { op: "insert", afterBlockId: null, kind: "paragraph", headingLevel: null, content: "" });
-  }
+  if (ops.length === 0) ops.push(selectMetadataOnlyOp(prevBlocks, nextBlocks));
   const batches: NoteEditBatchPayload[] = [];
   for (let i = 0; i < ops.length; i += MAX_EDIT_OPS_PER_BATCH) {
     batches.push({
@@ -73,11 +74,10 @@ export function buildEditNoteBatches(
 }
 
 export function computeConflictReplayPayload(
-  latestDoc: DaemonNote, localBlocks: readonly CanonicalNoteBlock[], meta?: { title?: string; tags?: string[] },
+  latestDoc: DaemonNote, localBlocks: readonly CanonicalNoteBlock[], meta?: ConflictReplayMeta,
 ): NoteEditBatchPayload[] {
-  return buildEditNoteBatches(latestDoc.blocks.map(normalizeDaemonBlock), localBlocks, {
-    baseRevision: latestDoc.revision, title: meta?.title, prevTitle: latestDoc.title, tags: meta?.tags, prevTags: latestDoc.tags,
-  });
+  const plan = planConflictReplay(latestDoc, localBlocks, meta);
+  return plan.status === "ready" ? plan.batches : [];
 }
 
 export async function submitNoteEditBatches(

@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import {
   SpaceIdSchema,
+  SpaceSnapshotResponseSchema,
   WorkspaceBootstrapResponseSchema,
   type Bot,
   type Space,
@@ -12,6 +13,7 @@ import {
   isCompartmentShreddedAnywhere,
   isSpaceCompartmentShredded,
 } from "../runtime/basis.ts";
+import { isIdentifiedHumanOwner } from "../runtime/detached-runs.ts";
 import { PRE_REDACTED_SENTINEL_SPACE_ID, redactBySpaceScope } from "../security/shared-space-policy.ts";
 import {
   buildSpaceSnapshot,
@@ -19,10 +21,18 @@ import {
   collectPerSpaceAggregateCounts,
   filterLiveDriftAlerts,
 } from "../services/workspace-snapshot.ts";
+import { mergeDetachedConversationSummaries } from "../stores/attempts.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
 import { listVisibleRing0Effects } from "../stores/effects.ts";
-import { derivePersonalSpaceCompartmentId, type DaemonVariables, type RouteSafeDaemonDeps } from "../types.ts";
+import type { ConversationSummary } from "../stores/settings.ts";
 import {
+  derivePersonalSpaceCompartmentId,
+  type DaemonAuthContext,
+  type DaemonVariables,
+  type RouteSafeDaemonDeps,
+} from "../types.ts";
+import {
+  deriveActorId,
   isReservedCompartmentId,
   isUnrestrictedHuman,
   resolveAuthorizedSpaceId,
@@ -31,6 +41,24 @@ import { DAEMON_VERSION } from "./index.ts";
 
 const DUE_SOON_WINDOW_MS = 48 * 60 * 60 * 1000;
 const PENDING_APPROVAL_STATES = new Set(["Prepared", "Authorized"]);
+
+function isDetachedConversationListEligible(
+  deps: RouteSafeDaemonDeps,
+  auth: DaemonAuthContext,
+  actorId: string,
+  space: Space,
+): boolean {
+  return (
+    deps.enableDetachedRuns === true &&
+    deps.store.attempts.isDetachedStorageEnabled() &&
+    isUnrestrictedHuman(auth) &&
+    isIdentifiedHumanOwner(actorId) &&
+    space.spaceKind === "personal" &&
+    space.status === "active" &&
+    space.lifecycleState === "active" &&
+    space.archivedAtMs === null
+  );
+}
 
 function parseBoundedIntQuery(
   raw: string | undefined,
@@ -92,6 +120,30 @@ export function registerWorkspaceBootstrapRoutes(
       memoryLimit: memLimitRes.value,
       conversationLimit: convLimitRes.value,
     });
+    const actor = deriveActorId(auth);
+    if (isDetachedConversationListEligible(deps, auth, actor, space)) {
+      const detached = deps.store.attempts.listDetachedConversationSummariesForOwner({
+        spaceId: space.id,
+        ownerActorId: actor,
+        limit: 200,
+      });
+      if (detached.length > 0) {
+        const persisted = deps.store.listSpaceConversations(space.id, collectHistoryExclusions(deps));
+        const merged = mergeDetachedConversationSummaries(persisted, detached);
+        if (merged.length > persisted.length) {
+          return c.json(
+            SpaceSnapshotResponseSchema.parse({
+              ...snapshot,
+              conversations: merged.slice(0, convLimitRes.value),
+              counts: {
+                ...snapshot.counts,
+                conversations: merged.length,
+              },
+            }),
+          );
+        }
+      }
+    }
     return c.json(snapshot);
   });
 
@@ -207,6 +259,27 @@ export function registerWorkspaceBootstrapRoutes(
     }
     allUnackedDrift.sort((a, b) => b.eventCursor - a.eventCursor);
 
+    const actor = deriveActorId(auth);
+    const spaceConversationsById = new Map<string, ConversationSummary[]>();
+    const detachedOnlyCountBySpace = new Map<string, number>();
+    for (const sp of activeSpaces) {
+      const persisted = deps.store.listSpaceConversations(sp.id, historyExcl);
+      if (isDetachedConversationListEligible(deps, auth, actor, sp)) {
+        const detached = deps.store.attempts.listDetachedConversationSummariesForOwner({
+          spaceId: sp.id,
+          ownerActorId: actor,
+          limit: 200,
+        });
+        const merged = mergeDetachedConversationSummaries(persisted, detached);
+        spaceConversationsById.set(sp.id, merged);
+        if (merged.length > persisted.length) {
+          detachedOnlyCountBySpace.set(sp.id, merged.length - persisted.length);
+        }
+      } else {
+        spaceConversationsById.set(sp.id, persisted);
+      }
+    }
+
     const spacesSummary = returnedSpaces.map((sp) => {
       const mountedBotIds = (mountedBotsBySpace.get(sp.id) ?? []).filter((bid) => visibleBotIds.has(bid));
       return {
@@ -219,7 +292,7 @@ export function registerWorkspaceBootstrapRoutes(
           workstreams: agg.wsCounts.get(sp.id) ?? 0,
           bots: mountedBotIds.length,
           openCommitments: agg.openCmtCounts.get(sp.id) ?? 0,
-          conversations: agg.convCounts.get(sp.id) ?? 0,
+          conversations: (agg.convCounts.get(sp.id) ?? 0) + (detachedOnlyCountBySpace.get(sp.id) ?? 0),
           unackedDriftAlerts: driftBySpace.get(sp.id)?.length ?? 0,
         },
       };
@@ -264,7 +337,7 @@ export function registerWorkspaceBootstrapRoutes(
 
     const recentThreads: WorkspaceThreadSummary[] = [];
     for (const sp of activeSpaces) {
-      for (const conv of deps.store.listSpaceConversations(sp.id, historyExcl)) {
+      for (const conv of spaceConversationsById.get(sp.id) ?? []) {
         recentThreads.push({ scopeKind: "space", spaceId: sp.id, botId: null, ...conv });
       }
     }
@@ -275,7 +348,7 @@ export function registerWorkspaceBootstrapRoutes(
         }
       }
     }
-    recentThreads.sort((a, b) => b.lastTurnAtMs - a.lastTurnAtMs);
+    recentThreads.sort((a, b) => b.lastTurnAtMs - a.lastTurnAtMs || a.conversationId.localeCompare(b.conversationId));
 
     // 5. Spend summary (always excludes clean-room isolated runs) & zero-plaintext vault metadata summary
     const rawSpend = deps.store.getSpendSummary(
@@ -296,7 +369,7 @@ export function registerWorkspaceBootstrapRoutes(
       ? deps.imePairing.listDeviceSessions({ includeRevoked: false }).length
       : 0;
 
-    const activeSpaceSnapshot = activeSpace
+    let activeSpaceSnapshot = activeSpace
       ? buildSpaceSnapshot(deps, auth, activeSpace, {
           includeArchived,
           includeFiles,
@@ -304,6 +377,24 @@ export function registerWorkspaceBootstrapRoutes(
           conversationLimit: 30,
         })
       : null;
+    if (
+      activeSpaceSnapshot &&
+      activeSpace &&
+      isDetachedConversationListEligible(deps, auth, actor, activeSpace) &&
+      (detachedOnlyCountBySpace.get(activeSpace.id) ?? 0) > 0
+    ) {
+      const mergedConvs = spaceConversationsById.get(activeSpace.id);
+      if (mergedConvs) {
+        activeSpaceSnapshot = {
+          ...activeSpaceSnapshot,
+          conversations: mergedConvs.slice(0, 30),
+          counts: {
+            ...activeSpaceSnapshot.counts,
+            conversations: mergedConvs.length,
+          },
+        };
+      }
+    }
 
     const latestCursor = deps.store.getLatestCursor();
     const response: WorkspaceBootstrapResponse = WorkspaceBootstrapResponseSchema.parse({
@@ -317,6 +408,9 @@ export function registerWorkspaceBootstrapRoutes(
         chainValid: deps.startupReport.chainValid,
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
         latestCursor,
+        ...(auth.ok && deps.enableDetachedRuns === true && deps.store.attempts.isDetachedStorageEnabled()
+          ? { detachedRunsEnabled: true }
+          : {}),
       },
       session: {
         authenticated: true,

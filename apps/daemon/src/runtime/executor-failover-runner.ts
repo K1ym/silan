@@ -8,6 +8,7 @@ import {
 import type {
   Bot,
   BotCapPreset,
+  ExecutorAttemptStatus,
   FailoverCandidate,
   HandoffBundleV1,
   Space,
@@ -41,7 +42,60 @@ import {
   validateRunBasis,
   type RunBasisSnapshot,
 } from "./basis.ts";
-import type { DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
+import { deriveActorId } from "../routes/helpers.ts";
+import type {
+  DetachedAttemptEffectSummary,
+  DetachedAttemptStopReason,
+  ObservedAttemptAbortReason,
+} from "../stores/attempts.ts";
+import type { ActiveS2RunAbort, DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
+
+function mapAbortReasonToStopReason(reason: ObservedAttemptAbortReason | null): DetachedAttemptStopReason | null {
+  if (reason === "user_stop") return "user_stop";
+  if (reason === "authority_revoked") return "authority_revoked";
+  if (reason === "shutdown") return "daemon_shutdown";
+  if (reason === "signal_aborted") return "signal_aborted";
+  return null;
+}
+
+function resolveObservedAbortReason(
+  activeRun: ActiveS2RunAbort | undefined,
+  signal: AbortSignal | undefined,
+  err: unknown,
+): ObservedAttemptAbortReason | null {
+  if (activeRun?.abortReason) return activeRun.abortReason;
+  const reason = signal?.reason;
+  const reasonMsg = reason instanceof Error ? reason.message : typeof reason === "string" ? reason : "";
+  if (signal?.aborted) {
+    if (/^DaemonShuttingDown\b/.test(reasonMsg)) return "shutdown";
+    if (/\bGrantRevoked\b|workspace_grant_invalid:/i.test(reasonMsg)) return "authority_revoked";
+    return "signal_aborted";
+  }
+  const errMsg = err instanceof Error ? err.message : String(err ?? "");
+  if (/\bGrantRevoked\b|workspace_grant_invalid:/i.test(errMsg)) return "authority_revoked";
+  const isAbortErr =
+    (err instanceof Error &&
+      (err.name === "AbortError" ||
+        /^(?:S2Aborted|ExecutorAborted|StoppedByUser|DaemonShuttingDown|GrantRevoked)\b/.test(err.message))) ||
+    /\bS2 execution aborted\b/i.test(errMsg);
+  if (!isAbortErr) return null;
+  if (/^DaemonShuttingDown\b/.test(errMsg)) return "shutdown";
+  return "signal_aborted";
+}
+
+function redactFallbackError(err: unknown, fallbackKeyRedactor: OutputRedactor | null): unknown {
+  if (!fallbackKeyRedactor) return err;
+  if (err instanceof Error) {
+    const safeMsg = fallbackKeyRedactor.redactText(err.message);
+    if (safeMsg !== err.message) {
+      const redactedErr = new Error(safeMsg);
+      redactedErr.name = err.name;
+      return redactedErr;
+    }
+    return err;
+  }
+  return new Error(fallbackKeyRedactor.redactText(String(err ?? "")));
+}
 
 export const EXTERNAL_CLI_HARNESSES = new Set(["codex", "claude", "pi", "acp", "antigravity"]);
 
@@ -221,6 +275,14 @@ export interface SafeFailoverRunParams {
   setMutationHook?: (hook: ((effectRef: string) => void) | null) => void;
   onModelStreamEvent?: (ev: ModelStreamEvent) => void;
   onStreamReady?: () => void;
+  /** Optional A3-2a-1 accepted attempt ID reused on primary attempt `idx === 0` (zero duplicate row). */
+  initialAttemptId?: string;
+  /** When `true`, leaves `completed` settlement to the caller's detached commit chain (`B4`). */
+  deferCompletedSettlement?: boolean;
+  turnId?: string;
+  onBeforeDispatchedEffect?: (effectId: string) => void;
+  onBeforeProviderDispatch?: () => void;
+  getEffectSummary?: () => DetachedAttemptEffectSummary;
 }
 
 export interface SafeFailoverRunResult {
@@ -228,6 +290,7 @@ export interface SafeFailoverRunResult {
   modelTurnResult: ModelTurnResult;
   executedHarness: string;
   handoffIds: string[];
+  attemptId: string;
 }
 
 /**
@@ -251,6 +314,9 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
 
   for (let idx = 0; idx < candidates.length; idx++) {
     const cand = candidates[idx]!;
+    if (idx > 0 && params.baseStepReq.signal?.aborted) {
+      throw new Error("ExecutorAborted: run aborted before failover attempt");
+    }
     const basisCheck = params.validateRunBasis();
     if (!basisCheck.ok) {
       throw new Error(`StaleRunBasis: ${basisCheck.reason}`);
@@ -280,16 +346,48 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
       return merged;
     })();
 
-    const attempt = deps.store.attempts.createAttempt({
-      runId: params.baseStepReq.runId,
+    const reuseAcceptedAttempt = Boolean(
+      idx === 0 && params.initialAttemptId && deps.store.attempts.isDetachedStorageEnabled(),
+    );
+    const attempt = reuseAcceptedAttempt
+      ? deps.store.attempts.prepareAcceptedAttemptForExecution({
+          attemptId: params.initialAttemptId!,
+          runId: params.baseStepReq.runId,
+          spaceId: space?.id ?? null,
+          botId: bot?.id ?? null,
+          extraSourceCompartmentIds: params.sourceCompartmentIds,
+        })
+      : deps.store.attempts.createAttempt({
+          runId: params.baseStepReq.runId,
+          spaceId: space?.id ?? null,
+          botId: bot?.id ?? null,
+          sourceCompartmentIds: params.sourceCompartmentIds,
+        });
+    deps.store.attempts.bindSignalAttempt(params.baseStepReq.signal, attempt.attemptId);
+    const runOwnerActorId =
+      deps.activeS2RunAborts.get(params.baseStepReq.runId)?.ownerActorId ?? deriveActorId(auth);
+    deps.store.attempts.recordRunRuntimeMeta({
       spaceId: space?.id ?? null,
+      runId: params.baseStepReq.runId,
       botId: bot?.id ?? null,
-      sourceCompartmentIds: params.sourceCompartmentIds,
+      ownerActorId: runOwnerActorId,
     });
-    const dispatchedEffectIds: string[] = [];
+    const dispatchedEffectIds: string[] = [...attempt.dispatchedEffectIds];
     const recordDispatched = (effectId: string) => {
       if (!dispatchedEffectIds.includes(effectId)) dispatchedEffectIds.push(effectId);
       deps.store.attempts.recordDispatchedEffect(attempt.attemptId, effectId);
+      params.onBeforeDispatchedEffect?.(effectId);
+    };
+    let stepDispatched = false;
+    let anyUsageObserved = false;
+    let unsettledDispatchPending = false;
+    const markProviderDispatch = () => {
+      stepDispatched = true;
+      unsettledDispatchPending = true;
+      if (reuseAcceptedAttempt) {
+        try { deps.store.attempts.markAttemptCostDispatchStarted(attempt.attemptId); } catch { /* ignore */ }
+      }
+      params.onBeforeProviderDispatch?.();
     };
 
     let sockDir: { dir: string; cleanup: () => void } | null = null;
@@ -297,6 +395,9 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
     let worktreeHandle: ReturnType<typeof createEphemeralWorktree> | null = null;
 
     try {
+      if (params.baseStepReq.signal?.aborted) {
+        throw new Error("ExecutorAborted: run aborted before execution");
+      }
       params.setMutationHook?.(recordDispatched);
       if (isExternal && params.s2Backend && params.s2Cap) {
         sockDir = createIsolatedTempDir("silan-step-mcp-");
@@ -344,6 +445,18 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
         apiKey: attemptApiKey,
         redactor: attemptRedactor,
         onDispatchedEffect: recordDispatched,
+        ...(params.turnId ? { turnId: params.turnId } : {}),
+        ...(reuseAcceptedAttempt || params.onBeforeProviderDispatch
+          ? { onBeforeProviderDispatch: markProviderDispatch }
+          : {}),
+        onUsageObserved: (usage) => {
+          anyUsageObserved = true;
+          unsettledDispatchPending = usage.usageOrigin === "unavailable";
+          params.baseStepReq.onUsageObserved?.(usage);
+          if (reuseAcceptedAttempt) {
+            try { deps.store.attempts.recordAttemptStepCostSettled(attempt.attemptId, usage.usageOrigin); } catch { /* ignore */ }
+          }
+        },
         ...(isExternal
           ? {
               isolationLauncher: deps.executorIsolationLauncher,
@@ -382,6 +495,9 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
       }
 
       if (worktreeHandle && params.s2Backend && params.s2Cap && space) {
+        if (params.baseStepReq.signal?.aborted) {
+          throw new Error("ExecutorAborted: run aborted before worktree commit");
+        }
         const fw = deps.getLeakFirewallForSpace(space.id);
         const collected = worktreeHandle.collectFilePatches({ leakFirewall: fw });
         if (collected.patches.length > 0) {
@@ -396,7 +512,20 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
         }
       }
 
-      deps.store.attempts.settleAttempt(attempt.attemptId, "completed");
+      if (!params.deferCompletedSettlement) {
+        const settledCompleted = deps.store.attempts.settleAttempt(attempt.attemptId, "completed");
+        if (settledCompleted) {
+          deps.store.attempts.recordRunRuntimeMeta(
+            {
+              spaceId: space?.id ?? null,
+              runId: params.baseStepReq.runId,
+              botId: bot?.id ?? null,
+              ownerActorId: deps.activeS2RunAborts.get(params.baseStepReq.runId)?.ownerActorId ?? runOwnerActorId,
+            },
+            { clearAbortReason: true },
+          );
+        }
+      }
       const modelTurnResult =
         stepRes.modelTurnResult ??
         synthesizeModelTurnResultFromExecutor({
@@ -417,12 +546,59 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
       if (isExternal && !stepRes.modelTurnResult) {
         params.onModelStreamEvent?.({ type: "done", result: modelTurnResult });
       }
-      return { stepResult: stepRes, modelTurnResult, executedHarness: cand.harness, handoffIds };
+      return {
+        stepResult: stepRes,
+        modelTurnResult,
+        executedHarness: cand.harness,
+        handoffIds,
+        attemptId: attempt.attemptId,
+      };
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err ?? "");
-      const isDirty = dispatchedEffectIds.length > 0 || /OutcomeUnknown|failed_dirty/i.test(errMsg);
-      const attemptStatus = isDirty ? "failed_dirty" : "failed_clean";
-      deps.store.attempts.settleAttempt(attempt.attemptId, attemptStatus);
+      const activeRun = deps.activeS2RunAborts.get(params.baseStepReq.runId);
+      const isOutcomeUnknown = /OutcomeUnknown|failed_dirty/i.test(errMsg);
+      const abortReason = resolveObservedAbortReason(activeRun, params.baseStepReq.signal, err);
+      const isAborted = !isOutcomeUnknown && abortReason !== null;
+      const isDirty = dispatchedEffectIds.length > 0 || isOutcomeUnknown;
+      const attemptStatus: ExecutorAttemptStatus = isAborted
+        ? "aborted"
+        : isDirty
+          ? "failed_dirty"
+          : "failed_clean";
+      try {
+        if (reuseAcceptedAttempt) {
+          if (stepDispatched && (!anyUsageObserved || unsettledDispatchPending)) {
+            deps.store.attempts.latchAttemptCostUnsettled(attempt.attemptId);
+          }
+          const rawSummary = params.getEffectSummary?.();
+          const terminalSummary = rawSummary
+            ? {
+                ...rawSummary,
+                tools: rawSummary.tools.map((t) => (t.status === "running" ? { ...t, status: "error" as const } : t)),
+              }
+            : undefined;
+          deps.store.attempts.settleDetachedAttempt(attempt.attemptId, {
+            status: attemptStatus,
+            stopReason: isAborted ? mapAbortReasonToStopReason(abortReason) : null,
+            ...(terminalSummary ? { effectSummary: terminalSummary } : {}),
+          });
+        } else {
+          deps.store.attempts.settleAttempt(attempt.attemptId, attemptStatus);
+        }
+        deps.store.attempts.recordRunRuntimeMeta({
+          spaceId: space?.id ?? null,
+          runId: params.baseStepReq.runId,
+          botId: bot?.id ?? null,
+          ownerActorId: activeRun?.ownerActorId ?? runOwnerActorId,
+          ...(isAborted && abortReason ? { abortReason } : {}),
+        });
+      } catch {
+        // Safe exit if DB already closed after bounded shutdown drain timeout
+      }
+
+      if (attemptStatus === "aborted") {
+        throw redactFallbackError(err, fallbackKeyRedactor);
+      }
 
       const nextCand = candidates[idx + 1] ?? null;
       const hasTargetAdapter = Boolean(
@@ -438,19 +614,7 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
         hasTargetAdapter,
       });
       if (!decision.allowed || !nextCand || !decision.reason) {
-        if (fallbackKeyRedactor) {
-          if (err instanceof Error) {
-            const safeMsg = fallbackKeyRedactor.redactText(err.message);
-            if (safeMsg !== err.message) {
-              const redactedErr = new Error(safeMsg);
-              redactedErr.name = err.name;
-              throw redactedErr;
-            }
-          } else {
-            throw new Error(fallbackKeyRedactor.redactText(String(err ?? "")));
-          }
-        }
-        throw err;
+        throw redactFallbackError(err, fallbackKeyRedactor);
       }
 
       const mandates = space ? deps.store.listMandates(space.id) : [];

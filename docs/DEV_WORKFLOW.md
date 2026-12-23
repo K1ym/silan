@@ -1,79 +1,78 @@
-# Silan Development Workflow
+# Silan 研发与验收
 
-> Operational collaboration & release cadence. Evolves with project phases without modifying the timeless root `AGENTS.md`. Only Lev amends governance authority (with date).
+Lev 决定愿景与体验，工程团队负责结构、速度、长期维护和端到端交付。只有 Lev 能修改治理权限，变更注明日期。历史授权可通过 `git show 930c732:docs/DEV_WORKFLOW.md` 核对。根目录 [AGENTS.md](../AGENTS.md) 保留长期约束。
 
 ## 0. Global Architectural Elegance Standard (Lev Mandate, 2026-12-21)
-- **Global Optimum Over Local Suboptimization (System-Level Simplicity)**: The sum of local optimums is NOT the global optimum (Ackoff / Theory of Constraints). Optimize for end-to-end user journey coherence and total cross-layer cost of change—never dogmatic single-file purity that bloats global indirection.
-- **Deep Modules & Composition Over Prop-Explosion**:
-  - **Frontend**: High-frequency, reusable, and craft-critical UI lives in pure Props-only `packages/ui` (`@silan/ui`, zero Zustand / TanStack Query / `silanClient` / backend imports); keep local VSync-paced interaction state (hover, selection, drag, editor physics—driven by native display refresh rate `requestAnimationFrame` & time-based springs across 60–240Hz, never hardcoded 60fps/16ms assumptions) inside UI components and emit clean domain intents; one-off low-frequency modals/forms compose cleanly out of `@silan/ui` primitives in `apps/web` instead of manufacturing bloated 20-prop pass-through wrappers; `apps/ui-docs` consumes `@silan/ui` directly for live visual craft & deterministic UX flow tuning.
-  - **Backend**: Domain logic and SQL live strictly in pure Ring-1.5/storage modules (`packages/*` and dedicated daemon `stores/`/`services/`); HTTP routes (`apps/daemon/routes/`) stay thin with **zero raw SQL (`.prepare`/`.exec`)**—use direct `Route → Store` for simple ops and add a `Service` only when real multi-store/2PC/streaming orchestration exists (no empty Java-style pass-through layers).
-- **Natural Domain Cohesion Over Line-Packing Tetris**: Use a single `1,000 LOC` self-audit threshold (`BOUNDARY-1`)—silent below `1,000`, and genuinely cohesive single-concept modules above `1,000 LOC` are explicitly permitted via a 1-line `COHESIVE_FILE_ALLOWLIST` reason; never manufacture artificial `-ext`/`-v03` splits; group daemon modules into clean domain subdirectories (`routes/`, `stores/`, `services/`, `s2/`, `runtime/`, `security/`).
-- **End-to-End Coherence & Clean Adoption**: Keep concepts, names, error semantics, and state machines aligned straight through Data → Contract → `@silan/ui` → UX Flow; adopt mature permissive OSS behind thin ports, validate visually & interactively in real UX flows, and keep core primitives domain-neutral and hot-configurable.
-- **Right-Sized Review Cadence**: Security/kernel/data/backend invariants retain mandatory independent Red-Team + QA sign-off; pure visual UI documentation & Craft Lab (`apps/ui-docs`) iterations waive Red-Team overhead in favor of `tsc`/`build`/`BOUNDARY` gates + direct live human review by Lev.
+
+从人要完成的事反推交互、状态和工程边界。拿同一份产物核对数据、契约、组件与真实操作中的名称、错误和恢复行为。优化系统总改动成本，由团队承担复杂度。保持通用能力和产品规模，避免把行业流程写入核心。
+
+- **界面**　高频、复用和体验关键组件放 `packages/ui`。只收数据与意图回调，不接应用状态或 I/O。悬停、选择、拖动和编辑可用局部状态。运动按 `requestAnimationFrame` 和真实时间计算，覆盖 60–240 Hz。低频表单在 `apps/web` 组合，`apps/ui-docs` 直接消费组件。
+- **后端**　领域包不接 HTTP、文件系统和 UI。SQL 归存储层，`apps/daemon/src/routes` 禁止原始 SQL。简单操作直连 Store，多存储、两阶段提交或流式编排才引入 Service。按领域聚合。
+- **可维护性**　遵守[分层和依赖门禁](../tests/boundary.test.ts)。文件超过 1,000 行按职责复核，确属单一概念时在 `COHESIVE_FILE_ALLOWLIST` 写明理由。保留更严格的局部门禁，禁止为行数机械拆文件。
 
 ## 1. Roles
-- **Lev (Decision Owner)**: Sets direction, approves irreversible decisions (kernel changes, breaking contracts, destructive ops, milestone tags/releases), performs real dogfooding sign-off, and holds sole authority over constitutional amendments.
-- **Control Thread (Fresh Per Minor Milestone)**: Breaks down briefs, dispatches dedicated pre-task research, isolates parallel work, enforces ring boundaries, reviews & integrates changes. Never silently switches models.
-- **Research Subagent (Dedicated Pre-Task Read-Only)**: Surveys best-in-class open-source references, verifies permissive licenses and real APIs online, and benchmarks full-fidelity optimal migration options before planning or coding begins.
-- **Execution Agents (Isolated Branch / Worktree)**: Execute scoped briefs only. Never mutate Ring-0 contracts in parallel across concurrent branches; never sneak out-of-scope ideas into an active branch.
-- **Independent Reviewer / Red-Team**: Never self-certify high-risk changes; triggered by change tier below.
+
+- **Lev** 决定方向、真实试用结论、生产视觉、不可逆变更和发布。架构分叉、破坏性数据操作、内核和不兼容契约须事前确认。
+- **主控** 每个小版本从共同基线出发，锁定共享接口、独占文件和验证路径。负责集成、检查各组原始证据与未测项，向 Lev 交付一个可以亲手验证的结果。研究、执行、独立评审、黑盒 QA 按问题分工，禁止自审代替独立签字。
+- **本轮协作约定（2026-12-22）** 主控和工作组使用可单独接管、停止的顶层对话。按 Lev 指定的模型与档位执行，不静默替换。先对齐理解，再按缺口决定新增窗口。主控记录链接并读取原对话结果。共享目录内各组只写分配的文件，保护原有和并行改动。
 
 ## 2. Six-Step Task Loop
 
-For product changes, read the [direction](./PRODUCT_DIRECTION.md) and [user tasks](./architecture/PRODUCT_CAPABILITIES.md), then take the next brief from the [roadmap](./architecture/ROADMAP.md#direction-review). Follow the plan it links. The [feature map](./architecture/FEATURE_MAP.md) records delivery evidence. Older plans explain past decisions. Check the branch and baseline commit before dispatch so a fresh thread can see the same plan and tests.
+六份活契约各回答一个问题。[方向](PRODUCT_DIRECTION.md)定义为什么做，[旅程](product/JOURNEYS.md)定义人如何验收，[现状](product/NOW.md)说明今天能用到哪里，[路线图](architecture/ROADMAP.md#direction-review)决定先后，[架构](architecture/ARCHITECTURE.md)解释系统职责与取舍，本页约定如何交付。[功能地图](architecture/FEATURE_MAP.md)保留功能编号与核验证据。计划、研究、源码和试验记录按需引用，旧排期不自动续期。
 
-1. **3-Line Brief**: Every task brief states:
-   - Single concrete goal. For product work, name the user, the original task, the item they work on and the first point where progress breaks. Include the existing feature ID when applicable.
-   - Explicit Non-Goals (>= 2). State what stays under the user's control.
-   - Exact green command + real end-to-end verification path. Identify the starting permissions, expected result, failure case and the observation that would change the plan.
+新接手先读方向和路线图的 Direction review。产品与设计按旅程找具体任务，研发按架构找责任边界，验收从现状追到功能编号、源码与复现命令。只加载相关章节和最近的目录规则。[历史索引](archive/README.md)用于追溯背景。
 
-   In the [handoff example](./plans/agentic-os.md#先试一次交接), the person edits the same item and hands it back. Verify its identity, version and contents before and after. Count interruptions separately from tool calls and batch suspensions. For [authorization work](./plans/authorization-journey.md), start in a fresh space and repeat with explicit access and after revocation. For a dependency trial, remove the candidate and check that the person can still recover the result and revoke access.
-2. **Pre-Task Dedicated Research & Full-Fidelity Migration Gate (Approved by Lev, 2026-12-19)**:
-   - Before drafting a plan, prototype, or code for any minor version (`v0.4.1 → v0.4.2`), milestone wave, or non-trivial subsystem, dispatch a **dedicated read-only Research Subagent** (`delegate_task`, `role: "research"`, with live verification), classified cleanly into two tracks:
-     - **Frontier / Cognitive & Algorithmic Capabilities** (e.g., memory evolution, assumption-tree replanning, trust amortization, clean-room eval, `S3` small decision models): survey the **most cutting-edge SOTA academic papers & empirical literature** first—grounding designs in proven mechanisms and ablations rather than guesswork.
-     - **Engineering & Product Feature Development** (e.g., workspace UX, editors, executors, managed browser, MCP, mail/calendar, nodes/relay, sandboxing): survey the **1–N most advanced, best-in-class open-source reference projects** regardless of license, then separate legal execution into two clean paths:
-       - **Direct Dependency Adoption (`Adopt`)**: Strictly permissive-licensed libraries (`MIT` / `Apache-2.0` / `BSD` / `ISC`) installed behind thin Silan ports.
-       - **Clean-Room Reference & Full-Fidelity Rebuild (`Study & Clean-Room Migrate`)**: Non-permissive or source-available projects (`GPL` / `AGPL` / core `MPL-2.0` / source-available / commercial-locked) are **explicitly welcome as research references**—never install them as core dependencies or copy code verbatim, instead extract their strongest architecture, UX, algorithms, and edge-case handling into a clean-room, full-fidelity Silan implementation.
-   - **Optimal Full-Fidelity Migration Over Minimal Mock**: Translate verified research directly into the **most complete, elegant, and highest-performance** solution—rejecting stripped-down "minimal toy simulations" that create rework—while strictly preserving Ring-0/1 freeze, the `1,000 LOC` cohesion self-audit (`BOUNDARY-1`), and universal human-first neutrality.
-   - Feed the research conclusions straight into Step 3 (`Build vs. Adopt`, Prototypes, Plan, and `docs/architecture/TECH_STACK.md` updates), then chain directly into Plan Review, Isolated Execution, and Dual Sign-Off.
-   - **Repo-Persisted Research Reuse (Approved by Lev, 2026-12-19)**: Persist durable milestone research summaries in `docs/research/<milestone-topic>.md` (synced with `docs/architecture/TECH_STACK.md`) so fresh control threads and sub-waves within the same minor version reuse verified findings directly instead of re-researching settled domains. Trigger fresh pre-task research only when entering a new minor milestone, frontier paper domain, or unsettled subsystem.
-3. **Contract, Plan & Prototype First**:
-   - Backend/cross-layer work updates TypeScript schemas (`packages/contracts`) or SQLite migrations before implementation.
-   - **Source-Line Anchoring & Shift-Left Mechanical Pre-Flight (Approved by Lev, 2026-12-19)**:
-     - Any Plan or Prototype referencing existing HTTP/WS routes, Zod schemas, or CSS tokens/attributes MUST verify them via `rg` and cite concrete `file:line` anchors—never write routes or payload shapes from memory.
-     - Before invoking Plan or Prototype Review, run mechanical pre-flight checks: `node --test tests/brand-boundary.test.ts` (zero banned legacy terms) and, for HTML prototypes, `node scripts/verify-prototype.mjs <prototype.html>` (`0` `vh` units, `0` external CDN requests, `1280/728/390 × light/dark` zero overflow & zero console/page errors, plus `elementFromPoint` clickability checks on open drawers/modals).
-   - **Plan-Stage Anti-Hand-Rolling Gate (Approved by Lev, 2026-12-19)**: Every milestone, new subsystem, or `apps/web` plan MUST include a **Build vs. Adopt** table (grounded in Step 2 research) mapping each non-trivial technical concern (parsing, protocols/auth, network guards, client state/cache, event streams, UI primitives) to either a verified permissive-licensed library in `docs/architecture/TECH_STACK.md` or an explicit exemption (Ring-0/1 zero-dep invariant, or Silan-specific glue `<= 100 LOC`). Before implementation begins, run a **fresh-context independent Plan Review** (`delegate_task`, bounded to 1–2 passes) specifically checking whether the plan's spec, constraints, or acceptance cases nudge execution agents into hand-rolling commodities or settling for minimal toy mocks.
-   - **Plan-Stage Universal-Human Gate (Approved by Lev, 2026-12-19)**: Every new capability, contract, schema, or UI plan MUST be checked against at least two non-developer personas (e.g., writer/learner, local shop owner/marketer, designer/illustrator, parent/home organizer, PM) alongside developers—keeping OS primitives domain-neutral, using open validated identifiers over closed tool/profession enums, and surfacing specialized tools on demand rather than forcing developer workflows onto universal views.
-   - **Frontend Prototype-First Rule & Two-Lane Decoupling (Approved by Lev, 2026-12-17; refined 2026-12-19)**:
-     - **Visual / Layout UI Layer (`apps/web/src/features/**`, `components/**`, `styles/**`)**: Strictly locked until high-fidelity interactive HTML prototypes (desktop `1280px` + inline `728px` + mobile `390px`, light & dark, realistic high-density content) pass pre-flight + independent review and are explicitly approved by Lev.
-     - **Pure Data / Transport / Cache Plumbing (`apps/web/src/api/**`, `hooks/**`, `stores/**`, `apps/web/tests/**`, zero visual/DOM/CSS layout changes)**: May begin in parallel once the Frontend Plan passes independent Plan Review (`APPROVE`, `0` Blocking), while keeping all visual/layout components untouched until prototype sign-off.
-     - All prototypes, UI copy, and product documentation MUST follow the canonical terminology, visual tokens, and calm voice in [`docs/brand/BRAND_GUIDELINES.md`](./brand/BRAND_GUIDELINES.md) §5.
-4. **Isolated Execution, Dependency Pre-Locking & Sweet-Spot Subagent Parallelism (Refined 2026-12-21)**:
-   - Run in an isolated branch/worktree; record newly discovered ideas in `docs/architecture/ROADMAP.md` Parking Lot.
-   - **Single Dependency Owner**: When a wave introduces approved npm packages from `docs/architecture/TECH_STACK.md`, install and commit `package.json` + `package-lock.json` (with `BOUNDARY-2` green) once on `main` *before* fanning out parallel worktrees that would otherwise collide on lockfiles.
-   - **Sweet-Spot Disjoint Parallel Subagent Mode (Approved by Lev, 2026-12-21)**: Inside a feature worktree, maximize velocity while suppressing collisions and rework by running at the **sweet spot of `3–4` parallel coding subagents** (never `>= 6` competing on hub files, never 1 serial agent grinding through unrelated modules):
-     1. **Contract-First Lock**: Before fanning out, the Lead thread locks the thin shared contracts/store interfaces first;
-     2. **Disjoint File Ownership Matrix**: The Plan MUST assign every edited/created file to at most ONE subagent (`0` shared hub files—such as `App.tsx`, `Sidebar.tsx`, `routes.ts`, or `index.ts`—inside parallel subagent briefs);
-     3. **Single Lead Integrator**: Only the Lead thread wires the shared hub files after parallel lanes land;
-     4. **Shift-Left Pre-Flight**: Before firing parallel Independent Red-Team + Black-Box QA, the Lead runs a strict local self-audit (`tsc`, `BOUNDARY-1..5`, `1,000 LOC` cohesion gate, unit tests, build/smoke) to close mechanical/edge defects upfront and converge dual sign-off in `1–2` rounds.
-   - **Tier-S Fast-Track**: Strictly scoped minor tasks (`<= 2` files, `0` new dependencies, `0` schema/Ring-0/public-contract changes—e.g. single-point bug fix or lightweight adapter bridge) may skip Step 2 dedicated research and formal Plan Review, running `3-Line Brief → Isolated Edit → Local Green + 1 Independent Cross-Model Red-Team Pass` (never skipping independent review).
-5. **Tiered Verification Gates & Parallel Dual Sign-Off (Approved by Lev, 2026-12-17; refined 2026-12-19)**:
-   - **Universal Version Acceptance Gate**: **Every version/milestone's feature delivery MUST pass an independent cross-model Red-Team subagent (`delegate_task`) review (`APPROVE`, 0 blocking) before acceptance, merge to `main`, or tagging.** No self-certification.
-   - **Parallel Dual Sign-Off & Delta-Scoped R2**: Once an execution branch clears local green checks (`tsc`, `boundary`, `npm test`, `eval:v02`), launch **Independent Cross-Model Red-Team** AND **Independent Black-Box QA** **in parallel** so code/security flaws and real runtime/browser defects are fixed together in one pass. On R2+, Red-Team scopes strictly to `git diff <r1_sha>..<r2_sha>` plus closed-finding regression invariants, and QA re-runs impacted scenarios plus fast regression.
-   - **Standardized Subagent Handoff Header**: Every execution, review, and QA subagent report MUST open with a concise `<= 15`-line executive header (`Verdict / Branch / Commit SHA / Blocking Count / Gate Pass Counts / Changed Files & Max LOC`) before detailed evidence.
-   - **Code-Stage Anti-Hand-Rolling Audit (Approved by Lev, 2026-12-19)**: Every Red-Team review MUST flag any newly introduced `> 100 LOC` hand-rolled commodity infrastructure outside Ring-0/1 (parsers, crypto/JWT, CIDR/SSRF, CLI arg parsing, UI primitives, fetch/cache/reconnect loops) lacking an approved Plan exemption as a **blocking** finding.
-   - **Code & UI Anti-Dev-Chauvinism Audit (Approved by Lev, 2026-12-19)**: Red-Team reviews MUST flag as **blocking** any new closed enum, core schema, or universal UI surface that hardcodes developer-only shell commands, single-profession rigid workflows, temporary tool brands, or raw engineering jargon when a domain-neutral primitive or on-demand recipe suffices.
-   - **L1 (Ring-1.5 Cognition / Ring-2 Ports / UI changes)**: Layer unit tests + `npm run test:boundary` + `tests/brand-boundary.test.ts` + real end-to-end verification pass + **independent cross-model Red-Team subagent `APPROVE`** before version acceptance.
-   - **L2 (Ring-0 Kernel / Ring-1 VM / security, erasure, 2PC invariants)**: Full `npm test` (boundary + fault injection + physical edges + 100k properties + SQLite fuzzing) + **independent cross-model Red-Team subagent `APPROVE`**.
-   - **L3 (Milestone Freeze / Tag)**: Full `npm test` + 3-layer end-to-end verification + **independent Red-Team subagent `APPROVE`** + real dogfooding pass + `KERNEL_LIMITS.md` honesty audit.
-6. **Definition of Done & Hygiene**:
-   - `Done = clean commit + required tier gates green + real verification pass`.
-   - For product work, put one reproducible record in the linked plan. Include the commit, task, default entry point, authority and budget, human interventions, resulting artifact, failure recovery, verification commands and untested scope. Separate simulated replies, direct storage calls, pre-granted access and scripted approvals from default user journeys.
-   - Revisit the brief from the user's entry point. Update the [feature status](./architecture/FEATURE_MAP.md) only for the path demonstrated. If the person still has to reconstruct the work, record the first gap and keep the full journey open. A reviewed plan or a prototype can establish readiness for its next step. Delivery requires evidence from the running product. Take changes in priority to the [roadmap](./architecture/ROADMAP.md#direction-review).
-   - Immediately remove merged worktrees (`git worktree remove`) and delete merged local branches right after post-merge verification passes to prevent disk bloat and stale-branch confusion.
+每次交接写清基线、已验证到哪一步、第一处断点、未测项和下一项决定。变更只更新对应的权威页，其余页面链接过去。新证据先更新功能行和现状，排期变动再改路线图。归档前迁出有效约束与未结问题，检查入链、锚点和测试引用。运行 `node --test tests/documentation.test.ts tests/brand-boundary.test.ts`，另由新上下文从入口找出当前可用范围、下一步与审批条件。
+
+### 1 · 三行简报
+
+1. 写清谁从哪个默认入口操作哪份原件，第一次受阻在哪里，关联哪个功能编号。
+2. 列至少两项不做的事，写明谁保留决定权、独占文件与基线提交。
+3. 给出可复制命令、真人验收路径、初始权限与预算、预期产物、失败用例和会推翻方案的观察。
+
+### 2 · 先核实再选型
+
+新小版本、里程碑波次、前沿问题或重要子系统，在计划、原型和实现前安排专人只读研究。复用同版本已核验结论。认知方案查论文、实测与消融，工程方案比对领先项目、许可、真实 API、集成与移除代价。持久结论放 [research](research/)，选型同步[技术栈](architecture/TECH_STACK.md)。
+
+Ring-0/1 保持零外部依赖。其他层优先用 MIT、Apache-2.0、BSD、ISC 等许可的成熟库，经薄接口接入。其他许可可研究其行为与边界，独立实现，不复制源码或作为核心依赖。用同一任务检验完整能力、性能、故障恢复及退出后数据可读、可撤权、可遗忘。脚本模拟单列。
+
+### 3 · 契约、计划和原型
+
+- 先核对源码，引用路由、Zod、CSS 等须用 `rg` 验证并标 `file:line`。后端或跨层变更先写契约或迁移、兼容与回退。新能力用至少两类非开发者和开发者的等价任务检查，专业流程按需进入配方。
+- 每个里程碑、新子系统或 Web 计划列 **Build vs. Adopt** 表。逐项列库与依据，例外限 Ring-0/1 或至多 100 行的 Silan 专用衔接代码。独立计划评审用新上下文核对复用、约束、失败场景和真实验收，目标 1–2 轮。阻塞项清零且 APPROVE 后才能实施。
+- 评审前运行 `node --test tests/brand-boundary.test.ts`。交互原型另跑 `node scripts/verify-prototype.mjs <prototype.html>`。检查 1280、728、390 三种宽度与亮暗色、真实密集内容、零视口高度单位、零外部请求、零溢出和零控制台或页面错误。对展开的抽屉、弹层做命中检查，手动或脚本走完操作。遵守[品牌术语](brand/BRAND_GUIDELINES.md)。
+- **双轨门禁**　计划通过后可做独立的纯数据、传输、缓存和测试工作。视觉、布局、DOM 和样式改动须等高保真原型通过预检、独立评审与 Lev 明确批准。旧组件获批不等于新流程获批。
+
+### 4 · 隔离执行与集成
+
+默认用独立分支或工作树。批准的新依赖由一人先统一版本与锁文件，BOUNDARY-2 通过并按合并权限进入共同基线后再并行。复杂波次通常分 3–4 个互不重叠的执行范围，避免六组以上争用入口。一个文件一个写入人，主控最后接共享入口。禁止并行修改内核契约。范围外想法进[候选清单](architecture/ROADMAP.md#3-parking-lot-out-of-scope-until-triggered)。
+
+### 5 · 分级验证与独立签字
+
+先自检类型、BOUNDARY-1..5、对应单测、构建与冒烟。版本交付在本地 `tsc`、边界、`npm test` 和 `npm run eval:v02` 通过后并行做独立跨模型评审与黑盒 QA。复审聚焦变更差异、原问题回归和受影响旅程。报告前 15 行内列结论、分支、提交、阻塞数、通过数、文件与最大行数。安全、内核、数据和后端不变量必须独立双签。所有版本验收、合并与打标前须取得跨模型 APPROVE 且零阻塞。
+
+| 级别 | 最低要求 |
+| --- | --- |
+| Tier-S | 至多两文件，无新依赖、模式、Ring-0 或公开契约变化。可省专门研究与正式计划评审，仍需简报、隔离修改、本地通过和一次独立跨模型评审 |
+| L1 · 认知、端口、界面 | 分层单测、`npm run test:boundary`、品牌检查、真实端到端验证与跨模型评审。仅纯视觉文档与 Craft Lab 迭代可用类型、构建、边界和 Lev 实看替代专项红队评审 |
+| L2 · 内核、VM、安全、遗忘、两阶段提交 | 完整 `npm test`，含故障注入、物理边界、十万次属性验证与 SQLite 模糊测试，独立双签。冻结内核另需上层失败复现 |
+| L3 · 冻结与打标 | 完整测试、三层端到端验收、独立评审与 QA、真实试用、[内核限制](architecture/KERNEL_LIMITS.md)核对 |
+
+评审阻塞项包括无批准例外的百行以上自制通用基础设施、核心封闭枚举或通用界面固化单一职业与工具、模拟掉待验证不变量、静默降级和空跑门禁。自动检查与独立签字分别记录。
+
+### 6 · 交付证据
+
+在对应计划留一条可复核记录，附基线与变更、入口、主体、权限、生效范围、预算、中断原因、产物标识与前后版本、失败恢复、复现命令和未测项。按[交接样例](plans/agentic-os.md#先试一次交接)分开统计暂停、点击与工具调用。涉及权限时从新空间依次验证未托付、首次明确托付、同范围重用、越界、到期与撤权。切页、断线、进程重启、停止、撤回和遗忘分别核对。
+
+| 证据 | 允许得出的结论 |
+| --- | --- |
+| 原型演示 | 操作、信息与视觉是否可理解 |
+| 确定性测试 | 指定输入下已验证的行为。标明脚本模型、预授权、自动批准或直调存储 |
+| 真实运行 | 只覆盖实际经过的进程、设备、入口和产物。真实 daemon 搭配脚本模型不能证明模型判断或默认 Web 体验 |
+| 未测 | 写出缺口和下一条可推翻判断的测试。源码推断、未运行分支和无结果的外部动作不得升级为通过 |
+
+交付要求干净提交、对应门禁通过与真实验证。只更新已证明路径的功能状态，完整旅程仍受阻则记录第一处断点。合并复验后及时清理本任务已合并的工作树和本地分支，保留他人工作。
 
 ## 3. Merge & Release Authority (Approved by Lev, 2026-12-17)
-- **L1 routine changes**: Once all L1 gates pass, the control thread may merge to `main` and report concisely.
-- **L2 kernel/contract changes & L3 milestone freezes/tags**: Require explicit Lev sign-off before merging/tagging.
-- **Milestone cadence**: Timebox each minor milestone to 1–2 weeks with a real dogfoodable exit criterion, tag on `main`, and start a fresh control thread for the next milestone.
-- **Release specifics** (target OS builds, preview channels) live in `docs/RELEASE.md` once packaging starts.
+
+L1 常规变更在全部门禁通过后由主控合并到 main 并汇报。L2 内核与契约、L3 冻结和标签均须 Lev 明确批准。小版本按 1–2 周规划，以能真实试用为出口，在 main 打标后交给新主控。打包阶段在 `docs/RELEASE.md` 记录发布平台与预览渠道。具体任务更严格的禁推送、禁部署或限写范围继续生效。

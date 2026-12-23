@@ -1,11 +1,17 @@
 import { z } from "zod";
 import { IdSchema, NonNegativeEpochMsSchema, SafeNameSchema, SpaceIdSchema, TurnWeightSchema } from "./common.ts";
 
+export const UsageOriginSchema = z.enum(["reported", "estimated", "unavailable"]);
+export type UsageOrigin = z.infer<typeof UsageOriginSchema>;
+
 export const SpendRecordSchema = z
   .object({
     id: IdSchema,
     spaceId: SpaceIdSchema.nullable().default(null),
     taskId: IdSchema.optional(),
+    runId: IdSchema.optional(),
+    turnId: IdSchema.optional(),
+    usageOrigin: UsageOriginSchema.optional(),
     provider: z.string().trim().min(1).max(64),
     model: z.string().trim().min(1).max(128),
     inputTokens: z.number().int().nonnegative(),
@@ -179,6 +185,8 @@ export const DAEMON_EVENT_TYPES = [
   "plan.deliberation_flip_candidate",
   "trust_cell.auto_executed",
   "trust_cell.revoked",
+  "workspace_grant.created",
+  "workspace_grant.revoked",
   "secret.accident_scrubbed",
   "connector.synced",
   "connector.draft_staged",

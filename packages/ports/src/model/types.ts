@@ -6,7 +6,7 @@ import type {
   TextContent,
   ToolCall,
 } from "@earendil-works/pi-ai";
-import type { SpendBudgetConfig, SpendRecord, ThinkingEffort, TurnWeight } from "../../../contracts/src/index.ts";
+import type { SpendBudgetConfig, SpendRecord, ThinkingEffort, TurnWeight, UsageOrigin } from "../../../contracts/src/index.ts";
 import type { OutputRedactor } from "../../../secrets/src/index.ts";
 import type { OpenAiCompatibleConfig } from "./openai-compatible.ts";
 import type { ResolvedContextWindow } from "./context-window.ts";
@@ -57,6 +57,8 @@ export interface ModelTurnRequest {
   modelId: string;
   spaceId?: string | null;
   taskId?: string;
+  runId?: string;
+  turnId?: string;
   /** Static system prompt prefix — strictly forbidden to include minute/second timestamps. */
   staticSystemPrefix: string;
   /** Optional named, ordered cache-preserving system sections (replaces flat `staticSystemPrefix` in leading `SystemMessage`). */
@@ -76,6 +78,8 @@ export interface ModelTurnRequest {
   sessionId?: string;
   apiKey?: string;
   estimatedMinCostUsd?: number;
+  /** Optional hook invoked strictly after local pre-flight & budget reserve pass, right before calling `models.streamSimple`. */
+  onBeforeProviderDispatch?: () => void;
   /** Optional observer invoked synchronously when `ModelPort.recordTurnSpendOnce` persists spend (success, error, or abort). */
   onSpendSettled?: (record: SpendRecord) => void;
   signal?: AbortSignal;
@@ -96,6 +100,7 @@ export interface ModelTurnUsageSummary {
   totalTokens: number;
   cachedRatio: number;
   costUsd: number;
+  usageOrigin?: UsageOrigin;
 }
 
 export interface ModelTerminalAssistantMeta {

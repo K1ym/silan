@@ -194,6 +194,7 @@ export async function prepareS2TurnHydrationAndMcp(params: {
   history: readonly ModelTurnMessage[];
   baseAuthorizedTools: readonly string[];
   baseInitialMountedTools: readonly string[];
+  enableExplicitDirectoryGrants?: boolean;
   redactor?: OutputRedactor;
   onBeforeMutatingEffect?: (effectRef: string) => void;
 }): Promise<{
@@ -257,7 +258,9 @@ export async function prepareS2TurnHydrationAndMcp(params: {
     return { authorizedTools, initialMountedTools, enrichedHistory, initialVaultEntries };
   }
 
-  const registry = createBuiltinS2ToolRegistry();
+  const registry = createBuiltinS2ToolRegistry({
+    enableExplicitDirectoryGrants: params.enableExplicitDirectoryGrants === true,
+  });
   if (space !== null) {
     const mcp = await discoverSpaceMcpS2Tools({
       deps, space, bot, auth: params.auth, runId: params.runId, conversationId, turnId: params.turnId,

@@ -12,7 +12,7 @@ import type {
   Usage,
 } from "@earendil-works/pi-ai";
 import { calculateCost } from "@earendil-works/pi-ai";
-import { IdSchema, SpaceIdSchema } from "../../../contracts/src/index.ts";
+import { IdSchema, SpaceIdSchema, type UsageOrigin } from "../../../contracts/src/index.ts";
 import { createPatternStreamingScrubber, type OutputRedactor } from "../../../secrets/src/index.ts";
 import { buildTranscriptPiContext } from "./model-transcript.ts";
 import type { ModelTurnMessage, ModelTurnRequest, ModelTurnUsageSummary } from "./types.ts";
@@ -23,6 +23,8 @@ export interface NormalizedTurnBounds {
   modelId: string;
   spaceId: string | null;
   taskId: string | undefined;
+  runId: string | undefined;
+  turnId: string | undefined;
   cacheRetention: CacheRetention;
 }
 
@@ -61,6 +63,24 @@ export function validateTurnRequestBounds(
     taskId = parsedTask.data;
   }
 
+  let runId: string | undefined;
+  if (req.runId !== undefined) {
+    const parsedRun = IdSchema.safeParse(req.runId);
+    if (!parsedRun.success) {
+      throw new Error("InvalidRunId: runId must be a valid identifier (1..128 chars, no control chars)");
+    }
+    runId = parsedRun.data;
+  }
+
+  let turnId: string | undefined;
+  if (req.turnId !== undefined) {
+    const parsedTurn = IdSchema.safeParse(req.turnId);
+    if (!parsedTurn.success) {
+      throw new Error("InvalidTurnId: turnId must be a valid identifier (1..128 chars, no control chars)");
+    }
+    turnId = parsedTurn.data;
+  }
+
   const cacheRetention = req.cacheRetention ?? defaultCacheRetention;
   if (cacheRetention !== "none" && cacheRetention !== "short" && cacheRetention !== "long") {
     throw new Error("InvalidCacheRetention: cacheRetention must be 'none', 'short', or 'long'");
@@ -86,7 +106,7 @@ export function validateTurnRequestBounds(
     }
   }
 
-  return { provider, modelId, spaceId, taskId, cacheRetention };
+  return { provider, modelId, spaceId, taskId, runId, turnId, cacheRetention };
 }
 
 export function buildPiContext(params: {
@@ -150,14 +170,29 @@ export function summarizeModelUsage(model: Model<Api>, usage: Usage | undefined)
   };
 }
 
+export interface FinalTurnUsageSummary extends ModelTurnUsageSummary {
+  usageOrigin: UsageOrigin;
+}
+
+const UNAVAILABLE_USAGE_SUMMARY: FinalTurnUsageSummary = {
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  totalTokens: 0,
+  cachedRatio: 0,
+  costUsd: 0,
+  usageOrigin: "unavailable",
+};
+
 /**
- * Computes the final spend usage summary for either a completed turn or a failed/aborted/abandoned turn.
- * For failed/aborted turns:
- * - Always preserves provider-reported usage (e.g., Anthropic message_start input tokens).
- * - If output tokens were reported as 0 despite observed streamed output, adds an estimated output count.
- * - If the provider reported 0 usage (e.g., trailing-usage OpenAI streams cut short mid-response)
- *   after provider activity had already begun, falls back to estimated input + streamed output tokens.
- * - Returns null only when a failed/aborted turn reported 0 usage and had zero provider activity.
+ * Computes the final spend usage summary and honest `usageOrigin` for either a completed turn
+ * or a failed/aborted/rejected/abandoned turn:
+ * - Provider-reported usage (`tokens > 0`, including `$0` free models, or `costUsd > 0`) -> `"reported"`.
+ * - Failed/aborted turn with partial reported input + estimated streamed output, OR no reported usage
+ *   with observed provider activity and non-zero estimatable tokens -> `"estimated"`.
+ * - Completed turn with all-0 usage, OR failed/rejected turn with zero provider activity or
+ *   all-0 unestimatable tokens -> `"unavailable"` (never returns `null` and never misreports unknown as verified `$0`).
  */
 export function computeFinalTurnUsageSummary(params: {
   model: Model<Api>;
@@ -166,7 +201,7 @@ export function computeFinalTurnUsageSummary(params: {
   sawProviderActivity: boolean;
   emittedOutputChars: number;
   estInputTokens: number;
-}): ModelTurnUsageSummary | null {
+}): FinalTurnUsageSummary {
   const { model, msg, allowActivityFallback, sawProviderActivity, emittedOutputChars, estInputTokens } = params;
   let usageSummary = summarizeModelUsage(model, msg?.usage);
   const parts = msg ? extractAssistantMessageParts(msg) : null;
@@ -184,10 +219,10 @@ export function computeFinalTurnUsageSummary(params: {
 
   if (allowActivityFallback) {
     if (!hasReportedUsage) {
-      if (!hadActivity) return null;
+      if (!hadActivity) return { ...UNAVAILABLE_USAGE_SUMMARY };
       const estOut = observedOutputChars > 0 ? Math.max(1, Math.ceil(observedOutputChars / 4)) : 0;
       const input = Math.max(0, Math.ceil(estInputTokens));
-      if (input === 0 && estOut === 0) return null;
+      if (input === 0 && estOut === 0) return { ...UNAVAILABLE_USAGE_SUMMARY };
       usageSummary = summarizeModelUsage(model, {
         input,
         output: estOut,
@@ -196,7 +231,9 @@ export function computeFinalTurnUsageSummary(params: {
         totalTokens: input + estOut,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       });
-    } else if (usageSummary.outputTokens === 0 && observedOutputChars > 0) {
+      return { ...usageSummary, usageOrigin: "estimated" };
+    }
+    if (usageSummary.outputTokens === 0 && observedOutputChars > 0) {
       const estOut = Math.max(1, Math.ceil(observedOutputChars / 4));
       const recomputed = summarizeModelUsage(model, {
         input: usageSummary.inputTokens,
@@ -207,14 +244,19 @@ export function computeFinalTurnUsageSummary(params: {
           usageSummary.inputTokens + estOut + usageSummary.cacheReadTokens + usageSummary.cacheWriteTokens,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       });
-      usageSummary = {
+      return {
         ...recomputed,
         costUsd: Math.max(usageSummary.costUsd, recomputed.costUsd),
+        usageOrigin: "estimated",
       };
     }
+    return { ...usageSummary, usageOrigin: "reported" };
   }
 
-  return usageSummary;
+  return {
+    ...usageSummary,
+    usageOrigin: hasReportedUsage ? "reported" : "unavailable",
+  };
 }
 
 export function linkAbortSignal(external?: AbortSignal): {

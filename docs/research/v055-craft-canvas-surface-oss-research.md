@@ -246,7 +246,7 @@
 | **自动排版：`elkjs`** | 活跃 · **`EPL-2.0 / GPL-3.0`** | 无关 | **`2–8 MB` min** | 需塞入 Web Worker 防卡顿 | 弱传染协议 + 兆字节包体 | **🚫 红线禁装** |
 
 > **关键说明（为何在 `v0.5` 拒绝 `@xyflow/react`，而在 `v0.5.5` 推荐按需引入）**：
-> `v0.5`（[`docs/research/v0.5-research.md:191`](./v0.5-research.md#L191)）拒绝的是在 **流程（Playbook V2）表单页** 强塞节点连线图（增加普通人门槛并拖累核心包）；而在 `v0.5.5` 的 **无边画布** 场景中，平移/缩放/吸附/贝塞尔连线/视口虚拟化正是核心物理需求，且通过 `React.lazy` 严格隔离后，**不使用无边画布的用户与所有核心页面仍保持 `0 KB` 额外下载成本**。
+> `v0.5`（[`docs/research/v0.5-research.md:191`](../archive/research/v0.5-research.md#L191)）拒绝的是在 **流程（Playbook V2）表单页** 强塞节点连线图（增加普通人门槛并拖累核心包）；而在 `v0.5.5` 的 **无边画布** 场景中，平移/缩放/吸附/贝塞尔连线/视口虚拟化正是核心物理需求，且通过 `React.lazy` 严格隔离后，**不使用无边画布的用户与所有核心页面仍保持 `0 KB` 额外下载成本**。
 
 ---
 
@@ -340,19 +340,19 @@ flowchart LR
 
 ## 5. 主题 D · 与 `S2 Harness v2` 前端接线衔接（最小无侵入方案）
 
-对照 [`docs/plans/s2-harness-v2-plan.md`](../plans/s2-harness-v2-plan.md) §6 及已合入 `0a0bf36` 的 `S2-W1` 真实后端路由（[`apps/daemon/src/runtime-single-turn-fallback.ts:320-352`](../../apps/daemon/src/runtime-single-turn-fallback.ts#L320-L352)、[`apps/daemon/src/routes-s2-assets.ts:18-94`](../../apps/daemon/src/routes-s2-assets.ts#L18-L94)），在 Wave 1「先打磨手感」阶段即可用 **4 处极薄、零视觉噪音的增量接线** 顺滑承接 `S2-W1..W3` 全能力：
+对照 [`docs/plans/s2-harness-v2-plan.md`](../archive/plans/s2-harness-v2-plan.md) §6 及已合入 `0a0bf36` 的 `S2-W1` 真实后端路由（`apps/daemon/src/runtime-single-turn-fallback.ts:320-352`（历史 `0a0bf36:apps/daemon/src/runtime-single-turn-fallback.ts#L320-L352`）、`apps/daemon/src/routes-s2-assets.ts:18-94`（历史 `0a0bf36:apps/daemon/src/routes-s2-assets.ts#L18-L94`）），在 Wave 1「先打磨手感」阶段即可用 **4 处极薄、零视觉噪音的增量接线** 顺滑承接 `S2-W1..W3` 全能力：
 
 1. **SSE 传输与流式缓冲薄扩展（纯数据层，零 DOM 改动）**：
    - [`apps/web/src/api/sseStream.ts:10-58`](../../apps/web/src/api/sseStream.ts#L10-L58)：`DaemonSseEvent` 增量识别 `tool_start`、`tool_update`、`tool_end`、`s2_status` 四种新事件帧（向后 100% 兼容既有 `tool_call`）；
    - [`apps/web/src/hooks/daemonTurnDispatch.ts:144-166`](../../apps/web/src/hooks/daemonTurnDispatch.ts#L144-L166)：从 `meta` 帧捕获 `runId`、`promptBundleHash`、`policyHash`，并将 `tool_start/update/end`、`s2_status` 同步推进 `useStreamStore`；
    - [`apps/web/src/stores/useStreamStore.ts:9-36`](../../apps/web/src/stores/useStreamStore.ts#L9-L36)：`StreamingTurnState` 增补 `runId`、`s2Status`；`StreamingToolCall` 增补 `stepIndex`、`durationMs`、`startedAtMs` 与 `rAF` 合并的有界实时输出尾窗（`liveOutputTail <= 4 KiB`），确保高频 `sandbox_compute` / `doc_search` 进度流 `0` 掉帧且 `0` 无关组件重渲。
 2. **`S2ExecutionTimeline` 丝滑升级（保持 1 行默认收折克制形态）**：
-   - [`apps/web/src/ui/ai/S2ExecutionTimeline.tsx:113-179`](../../apps/web/src/ui/ai/S2ExecutionTimeline.tsx#L113-L179)：
+   - `apps/web/src/ui/ai/S2ExecutionTimeline.tsx:113-179`（历史 `0a0bf36:apps/web/src/ui/ai/S2ExecutionTimeline.tsx#L113-L179`）：
      - 折叠态 1 行摘要在流式运行中平滑展示当前活跃步骤 + `IBM Plex Mono 400` 实时耗时（如 `沙箱确定性复算 · 1.9s`），`activate_tools` 静默归类为「按需展开授权工具」，不污染主摘要；
      - 收到 `s2_status` 时在标题行下方仅浮出 1 行极轻中性/琥珀提示条（`retry`：「通道暂忙，正在第 1/3 次原步重试，已保留前序成果」；`compaction`：「已自动摘要早期轨迹，保留文件与笔记清单」；`steering`：「已收到插话指示，将在下一步生效」；`followup`：「正在衔接后续追问」），状态结束自动消隐；
      - 展开态每步展示真实 `durationMs` + 极细耗时比例条，点开「实时输出」可流式查看已脱敏的 `tool_update` 尾窗。
 3. **运行中软插话（Steering）与审批原地续跑（True Resume）无侵入融入 `PromptBar`**：
-   - **现状痛点**：[`PromptBar.tsx:292-298`](../../apps/web/src/components/PromptBar.tsx#L292-L298) 与 [`useThreadStream.ts:83`](../../apps/web/src/hooks/useThreadStream.ts#L83) 在 `busy === true` 时锁定发送，用户纠偏只能按 `Stop` 硬中断重来。
+   - **现状痛点**：`PromptBar.tsx:292-298`（历史 `0a0bf36:apps/web/src/components/PromptBar.tsx#L292-L298`） 与 [`useThreadStream.ts:83`](../../apps/web/src/hooks/useThreadStream.ts#L83) 在 `busy === true` 时锁定发送，用户纠偏只能按 `Stop` 硬中断重来。
    - **无侵入升级**：当 `activeStream.runId` 存在且正在运行 `S2` 时，**保持 `PromptBar` 输入框可自由打字**：
      - 输入框为空时：右侧保持现有 `Stop` 按钮（`0` 视觉变化）；
      - 用户键入纠偏指令时：按钮区优雅浮出主动作 **`插话纠偏 ⏎`**（调用 `POST /api/spaces/:id/s2/runs/:runId/steer` 或 `/api/bots/:id/s2/runs/:runId/steer`）+ 轻副动作 **`结束后追问`**（`follow-up`），同时保留 `Stop` 按钮；排队成功后在 `TuckedTray` 闪现安静计数回执（`已排入 1 条纠偏指示`），绝不抢占主屏。

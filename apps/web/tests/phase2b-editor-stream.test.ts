@@ -246,17 +246,26 @@ test("Phase2B-Diff: minimal insert/update/delete/move, zero forged author keys, 
   }) as typeof fetch;
 
   try {
-    const replayed = await replayLocalNoteEdits(
-      "sp1",
-      "n1",
-      [{ id: "blk_remote", kind: "paragraph", headingLevel: null, content: "本地覆盖", author: "user" }],
-      "最新标题",
+    const mine = [{ ...latestDoc.blocks[0], content: "本地覆盖", author: "user" as const }];
+    await assert.rejects(
+      replayLocalNoteEdits("sp1", "n1", mine, "最新标题"),
+      { name: "NoteConflictReplayBlockedError", reason: "missing_base" },
     );
+    assert.deepEqual(calls.map(c => c.method), ["GET"], "missing edit base must block a blind overwrite");
+    calls.length = 0;
+    // The remote title changed since v8, while only the local paragraph changed.
+    const replayed = await replayLocalNoteEdits("sp1", "n1", mine, "原始标题", {
+      revision: 8, blocks: latestDoc.blocks, title: "原始标题", tags: [],
+    });
     assert.equal(replayed.revision, 10);
     assert.equal(calls[0].method, "GET");
     assert.ok(calls[0].url.endsWith("/api/spaces/sp1/notes/n1"), "replay MUST fetch latestDoc first");
     assert.equal(calls[1].method, "POST");
     assert.equal((calls[1].body as { baseRevision: number }).baseRevision, 9);
+    assert.equal((calls[1].body as { title?: string }).title, undefined);
+    assert.deepEqual((calls[1].body as { operations: unknown[] }).operations, [
+      { op: "update", blockId: "blk_remote", content: "本地覆盖" },
+    ]);
 
     calls.length = 0;
     await acceptMarginNoteAsNewBlock("sp1", "n1", {

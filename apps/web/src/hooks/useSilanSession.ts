@@ -10,6 +10,7 @@ import {
   scrubSettingsViewFromUrl,
   scrubStaleSpaceFromUrl,
 } from "@/hooks/storeDefaults";
+import { buildDetachedInFlightProjection } from "@/hooks/detachedRunSync";
 import { useSilanStore } from "@/hooks/useSilanStore";
 import { useThreadStream } from "@/hooks/useThreadStream";
 import { useWorkbenchState } from "@/hooks/useWorkbenchState";
@@ -109,15 +110,18 @@ export function useSilanSession() {
     startFreshSessionRef,
   });
 
-  const isFreshHome = activeView === "home" && ts.turns.length === 0 && !ts.inFlight && !ts.loadingThread;
+  const effectiveInFlight = useMemo(() => ts.inFlight ?? buildDetachedInFlightProjection(ts.activeDetachedRun, persona), [ts.inFlight, ts.activeDetachedRun, persona]);
+  const isFreshHome = activeView === "home" && ts.turns.length === 0 && !effectiveInFlight && !ts.loadingThread;
   const effectiveSpaceId = isFreshHome ? activeSpaceId : threadSpaceId;
   const activeSpace = useMemo(() => store.spaces.find((s) => s.id === effectiveSpaceId) ?? null, [store.spaces, effectiveSpaceId]);
-  const isBusy = ts.inFlight !== null;
-  const activeRunId = useStreamStore((st) => (ts.activeStreamKey ? (st.buffers[ts.activeStreamKey]?.runId ?? null) : null));
+  const isBusy = effectiveInFlight !== null;
+  const activeStreamOrDetachedKey = ts.activeStreamKey ?? ts.detachedStreamKey;
+  const liveRunId = useStreamStore((st) => (activeStreamOrDetachedKey ? (st.buffers[activeStreamOrDetachedKey]?.runId ?? null) : null));
+  const activeRunId = liveRunId ?? ts.activeDetachedRun?.runId ?? null;
   const [steeringBusy, setSteeringBusy] = useState(false);
   const onSteerRun = useCallback<NonNullable<PromptSteeringProps["onSteerRun"]>>(
     async (message, mode) => {
-      const fl = ts.inFlight;
+      const fl = effectiveInFlight;
       const botId = fl?.speaker.isRole ? (fl.speaker.botId ?? fl.speaker.id) : null;
       const target = fl?.spaceId ? ({ kind: "space", id: fl.spaceId } as const) : botId ? ({ kind: "bot", id: botId } as const) : null;
       setSteeringBusy(true);
@@ -125,7 +129,7 @@ export function useSilanSession() {
         return await dispatchS2SteerForPrompt(target, activeRunId, message, mode);
       } finally { setSteeringBusy(false); }
     },
-    [activeRunId, ts.inFlight],
+    [activeRunId, effectiveInFlight],
   );
   const steering = useMemo<PromptSteeringProps>(() => ({ activeRunId, steeringBusy, onSteerRun }), [activeRunId, steeringBusy, onSteerRun]);
   const thinkingCapability = useMemo(
@@ -159,7 +163,7 @@ export function useSilanSession() {
     activeSpaces: store.activeSpaces,
     notesBySpace: store.notesBySpace,
     turns: ts.turns,
-    hasActiveInFlight: ts.inFlight !== null,
+    hasActiveInFlight: effectiveInFlight !== null,
     pendingEffectsCount: store.pendingEffectsCount,
     onBeforeOpen: dismissHeroOverlays,
   });
@@ -167,7 +171,7 @@ export function useSilanSession() {
   useEffect(() => { setUiWorkbenchOpen(wb.workbenchOpen); }, [wb.workbenchOpen, setUiWorkbenchOpen]);
   useEffect(() => { if (!settingsModalOpen) scrubSettingsViewFromUrl(); }, [settingsModalOpen]);
 
-  const flowerMotionState: SilanMotionState = ts.inFlight ? "thinking" : ts.justDonePulse ? "done" : "idle";
+  const flowerMotionState: SilanMotionState = effectiveInFlight ? "thinking" : ts.justDonePulse ? "done" : "idle";
 
   useEffect(() => {
     if (store.daemonState !== "unauthenticated") return;
@@ -354,8 +358,9 @@ export function useSilanSession() {
     persona, setPersona, activeSpaceId, effectiveSpaceId, activeSpace, activeView,
     knowledgeJump, rulingJump, commitJump, sessionKey, spaceResetNonce,
     turns: ts.turns, sessionThreads: ts.sessionThreads, activeSessionId: ts.activeSessionId,
-    activeThreadId: ts.activeStreamKey ?? ts.activeSessionId,
-    inFlight: ts.inFlight, loadingThread: ts.loadingThread, isFreshHome, isBusy, steering, flowerMotionState, ...wb,
+    activeThreadId: activeStreamOrDetachedKey ?? ts.activeSessionId,
+    inFlight: effectiveInFlight, loadingThread: ts.loadingThread, isFreshHome, isBusy, steering, flowerMotionState, ...wb,
+    threadRuns: ts.threadRuns, activeDetachedRun: ts.activeDetachedRun, stopRun: ts.stopRun, refreshThreadRuns: ts.refreshThreadRuns,
     commandOpen, setCommandOpen, settingsModalOpen, setSettingsModalOpen,
     folderTab, setFolderTab, allSpacesOpen, setAllSpacesOpen, heroOverlayOpen, setHeroOverlayOpen,
     focusTrigger, setFocusTrigger, dismissOverlaySignal, setDismissOverlaySignal,

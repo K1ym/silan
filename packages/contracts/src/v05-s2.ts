@@ -8,6 +8,12 @@ import {
 } from "./common.ts";
 import { NoteBlockKindSchema, NoteBlockSchema } from "./v03-cognition.ts";
 import { S2_HARD_KERNEL_CEILINGS } from "./v05-s2-policy.ts";
+import {
+  WorkspaceGrantMountRootSchema,
+  WorkspaceGrantProposalSchema,
+  WorkspaceGrantRequestedTermSchema,
+  WorkspaceGrantRevokeProposalSchema,
+} from "./v055-workspace-grants.ts";
 
 export const S2NoteEditOpSchema = z.discriminatedUnion("op", [
   z
@@ -203,6 +209,8 @@ export const S2FilesPatchBatchInputSchema = z
     summary: z.string().trim().min(1).max(500),
     files: z.array(S2BatchFilePatchSchema).max(S2_MAX_COEDIT_TARGETS).default([]),
     notes: z.array(S2BatchNotePatchSchema).max(S2_MAX_COEDIT_TARGETS).default([]),
+    proposeDirectoryGrant: z.boolean().optional(),
+    requestedTerm: WorkspaceGrantRequestedTermSchema.optional(),
   })
   .strict()
   .superRefine((v, ctx) => {
@@ -280,6 +288,9 @@ export const BatchCoEditOwnershipSchema = z
   })
   .strict();
 
+export const S2AuthorizationModeSchema = z.enum(["legacy_trust_cell", "explicit_default_b"]);
+export type S2AuthorizationMode = z.infer<typeof S2AuthorizationModeSchema>;
+
 export const BatchCoEditManifestSchema = z
   .object({
     manifestVersion: z.literal(1),
@@ -301,6 +312,11 @@ export const BatchCoEditManifestSchema = z
     mandateFingerprint: Sha256HexSchema,
     trustCellEligible: z.boolean(),
     trustCellId: IdSchema.nullable().default(null),
+    authorizationMode: S2AuthorizationModeSchema.optional(),
+    explicitOnceEligible: z.boolean().optional(),
+    grantId: IdSchema.nullable().optional(),
+    grantVersion: z.number().int().min(1).nullable().optional(),
+    grantProposal: WorkspaceGrantProposalSchema.nullable().optional(),
     status: BatchCoEditStatusSchema,
     files: z.array(BatchCoEditFileRecordSchema).max(S2_MAX_COEDIT_TARGETS),
     notes: z.array(BatchCoEditNoteRecordSchema).max(S2_MAX_COEDIT_TARGETS),
@@ -337,11 +353,34 @@ export const S2SuspendedFiberStateSchema = z
     authorityEpoch: z.number().int().min(1),
     mandateFingerprint: Sha256HexSchema,
     status: z.enum(["suspended", "resumed", "rejected", "stale"]).default("suspended"),
+    staleReason: z.string().trim().min(1).max(500).nullable().optional(),
+    explicitOnceEligible: z.boolean().optional(),
+    grantId: IdSchema.nullable().optional(),
+    grantVersion: z.number().int().min(1).nullable().optional(),
+    grantProposal: WorkspaceGrantProposalSchema.nullable().optional(),
+    grantRevokeProposal: WorkspaceGrantRevokeProposalSchema.nullable().optional(),
+    targetMountRoot: WorkspaceGrantMountRootSchema.nullable().optional(),
     ownership: BatchCoEditOwnershipSchema,
     createdAtMs: NonNegativeEpochMsSchema,
     updatedAtMs: NonNegativeEpochMsSchema,
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.grantProposal != null && v.grantRevokeProposal != null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["grantRevokeProposal"],
+        message: "grantProposal and grantRevokeProposal are mutually exclusive",
+      });
+    }
+    if (v.grantRevokeProposal != null && (v.kind !== "confirmation" || v.batchId !== null)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["grantRevokeProposal"],
+        message: "grantRevokeProposal is only valid on confirmation fibers with batchId === null",
+      });
+    }
+  });
 export type S2SuspendedFiberState = z.infer<typeof S2SuspendedFiberStateSchema>;
 
 export const S2ToolCallTraceSchema = z

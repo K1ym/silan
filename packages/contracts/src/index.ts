@@ -25,3 +25,4 @@ export * from "./v05-shared-space.ts";
 export * from "./v055-memory-wiki.ts";
 export * from "./v055-surface.ts";
 export * from "./v055-canvas.ts";
+export * from "./v055-workspace-grants.ts";

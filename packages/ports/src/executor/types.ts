@@ -14,6 +14,7 @@ import type {
   S2SoftHarnessPolicy,
   ThinkingEffort,
   TurnWeight,
+  UsageOrigin,
 } from "../../../contracts/src/index.ts";
 import type { CapToken, Microkernel } from "../../../kernel/src/index.ts";
 import type {
@@ -41,9 +42,7 @@ import type {
 } from "../model/types.ts";
 import type { TurnToolDefinition } from "../model/turn-routing.ts";
 
-export type { ExecutorCapabilities, ExecutorEvent };
-
-export type UsageOrigin = "reported" | "estimated" | "unavailable";
+export type { ExecutorCapabilities, ExecutorEvent, UsageOrigin };
 
 export type ExecutorIsolationMode = "bwrap-minroot-unshare-all" | "degraded-audit-only";
 
@@ -104,6 +103,7 @@ export interface ExecutorStepRequest {
   /** Optional standalone turn metadata (`Wave E1`). */
   turnKind?: "space_runtime" | "bot_direct" | "collaboration";
   taskId?: string;
+  turnId?: string;
   conversationId?: string;
   history?: readonly ModelTurnMessage[];
   images?: readonly ImageContent[];
@@ -181,6 +181,8 @@ export interface ExecutorStepRequest {
   authProfileDir?: string;
   /** Wave E2: Invoked BEFORE dispatching any external or file mutation effect for dirty-attempt tracking. */
   onDispatchedEffect?: (effectId: string) => void;
+  /** Invoked strictly after local pre-flight & budget reserve pass, right before each real upstream provider dispatch. */
+  onBeforeProviderDispatch?: () => void;
   /** Incremental & exit usage observer invoked BEFORE `executeStep` resolves or rejects (`C1-H6`). */
   onUsageObserved?: (usage: ObservedUsageTelemetry) => void;
   onEvent?: (ev: ExecutorEvent) => void;

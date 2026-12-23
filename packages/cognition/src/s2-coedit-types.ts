@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { CapToken } from "../../kernel/src/index.ts";
 import type {
   BatchCoEditManifest,
+  S2AuthorizationMode,
   S2BatchFilePatch,
   S2BatchNotePatch,
   S2FileExpectedPreState,
@@ -9,6 +10,9 @@ import type {
   S2PriorNoteSnapshot,
   S2SuspendedFiberState,
   TrustCellObservedMetrics,
+  WorkspaceGrant,
+  WorkspaceGrantOutcome,
+  WorkspaceGrantProposal,
 } from "../../contracts/src/index.ts";
 
 export const S2_COEDIT_ACTION_CLASS = "s2.files_patch_batch";
@@ -45,6 +49,47 @@ export interface S2BatchSagaBackend {
   readonly botId: string | null;
   readonly botCompartmentId: string | null;
   readonly runId: string | null;
+  readonly authorizationMode?: S2AuthorizationMode;
+  /** Server-derived read-only owner eligibility boolean (never exposes raw unrestricted auth to executors). */
+  readonly ownerGrantEligible?: boolean;
+  isExplicitDefaultBEligible?(): boolean;
+  getWorkspaceGrantEvalContext?(): {
+    readonly isUnrestrictedHuman: boolean;
+    readonly callerActorId: string;
+    readonly spaceKind: string;
+    readonly spaceStatus: string;
+    readonly spaceLifecycleState: string;
+    readonly spaceArchivedAtMs: number | null;
+    readonly compartmentShredded: boolean;
+    readonly clockTrapped: boolean;
+    readonly budgetExhausted: boolean;
+  };
+  findActiveWorkspaceGrant?(canonicalMountRoot: string): WorkspaceGrant | undefined;
+  getWorkspaceGrantById?(grantId: string): WorkspaceGrant | undefined;
+  listActiveWorkspaceGrants?(): WorkspaceGrant[];
+  verifyActiveWorkspaceGrant?(params: {
+    readonly grantId: string;
+    readonly grantVersion: number;
+    readonly canonicalMountRoot: string;
+    readonly authorityEpoch: number;
+    readonly mandateFingerprint: string;
+    readonly nowMs: number;
+  }): { readonly ok: true } | { readonly ok: false; readonly reason: string };
+  attenuateBatchCapForGrant?(params: {
+    readonly baseCap: CapToken;
+    readonly grant: WorkspaceGrant;
+    readonly nowMs: number;
+  }): { readonly ok: true; readonly cap: CapToken } | { readonly ok: false; readonly reason: string };
+  isActiveCanonicalMountRoot?(canonicalMountRoot: string): boolean;
+  createWorkspaceGrantFromProposal?(params: {
+    readonly proposal: WorkspaceGrantProposal;
+    readonly sourceFiberId: string;
+    readonly sourceBatchId: string | null;
+  }): WorkspaceGrantOutcome;
+  noteActiveRunGrantScope?(params: {
+    readonly grantId?: string | null;
+    readonly canonicalMountRoot?: string | null;
+  }): void;
   authorityEpoch(): number;
   mandateFingerprint(): string;
   prestateBudgetBytes(): number;
@@ -115,6 +160,9 @@ export interface CoEditStageOutcome {
   readonly fiberId: string | null;
   readonly manifest: BatchCoEditManifest;
   readonly unifiedDiffs: Array<{ target: string; diff: string }>;
+  readonly explicitOnceEligible?: boolean;
+  readonly grantProposal?: WorkspaceGrantProposal | null;
+  readonly grantOutcome?: WorkspaceGrantOutcome;
   readonly error?: string;
 }
 
@@ -189,4 +237,36 @@ export function buildUnifiedDiffList(
     ...manifest.files.map((f) => ({ target: f.path, diff: f.unifiedDiff })),
     ...manifest.notes.map((n) => ({ target: `note:${n.noteId}`, diff: n.unifiedDiff })),
   ];
+}
+
+export function normalizeStaleReason(reason?: string | null): string | undefined {
+  if (typeof reason !== "string") return undefined;
+  const trimmed = reason.trim();
+  if (trimmed.length === 0) return undefined;
+  return trimmed.length <= 500 ? trimmed : trimmed.slice(0, 500);
+}
+
+/**
+ * Pure A3-1 S1 eligibility predicate (independent of legacy `trustCellEligible`):
+ * strictly limited to explicit_default_b mode for verified owner human in an active personal Space,
+ * main agent `silan:brain` (no Bot), reversible single-mount pure-file batch within ceilings without `forceAsk`.
+ */
+export function isExplicitSingleFolderFileBatchEligible(params: {
+  backend: Pick<S2BatchSagaBackend, "authorizationMode" | "isExplicitDefaultBEligible" | "botId" | "actorScope">;
+  filesCount: number;
+  notesCount: number;
+  mountRootCount: number;
+  hasOversize: boolean;
+  ineligibleReason?: string;
+  forceAsk?: boolean;
+  maxTargets: number;
+}): boolean {
+  if (params.backend.authorizationMode !== "explicit_default_b") return false;
+  if (!params.backend.isExplicitDefaultBEligible?.()) return false;
+  if (params.backend.botId !== null || params.backend.actorScope !== "silan:brain") return false;
+  if (params.filesCount < 1 || params.notesCount > 0) return false;
+  if (params.mountRootCount !== 1) return false;
+  if (params.hasOversize || params.filesCount > params.maxTargets) return false;
+  if (params.ineligibleReason || params.forceAsk) return false;
+  return true;
 }

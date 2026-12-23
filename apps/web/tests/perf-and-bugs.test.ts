@@ -171,6 +171,8 @@ test("B-1 & Step1-WS: Exhaustive 1-to-1 check across ALL 99 backend DAEMON_EVENT
     "plan.deliberation_flip_candidate": { keys: [spKey] },
     "trust_cell.auto_executed": { keys: [spKey] },
     "trust_cell.revoked": { keys: [spKey] },
+    "workspace_grant.created": { keys: [spKey] },
+    "workspace_grant.revoked": { keys: [spKey] },
     "connector.synced": { keys: [spKey] },
     "connector.draft_staged": { keys: [spKey] },
     "connector.dispatched": { keys: [spKey] },

@@ -124,6 +124,7 @@ export type ConversationSummary = {
 };
 
 export type PersistedSpaceTurn = {
+  recovery?: { batchId: string; suspendedFiberId: string };
   id: string;
   conversationId: string;
   turnWeight: "lightweight" | "heavyweight";
@@ -139,6 +140,86 @@ export type PersistedSpaceTurn = {
 
 export type PersistedBotTurn = PersistedSpaceTurn & {
   harness: BotHarness;
+};
+
+export type DetachedPublicRunStatus =
+  | "running"
+  | "suspended"
+  | "completed"
+  | "stopped"
+  | "revoked"
+  | "interrupted"
+  | "failed_clean"
+  | "failed_dirty";
+
+export type DetachedRunCostState = "reported" | "estimated" | "unsettled" | "none";
+
+export type ObservedBatchEffect = {
+  batchId: string;
+  status: string;
+  summary: string;
+  fiberId: string | null;
+  filesCount: number;
+  notesCount: number;
+  undoable: boolean;
+  conflictPaths: string[];
+  ambiguousEffectIds: string[];
+};
+
+export type ObservedNoteEffect = {
+  noteId: string;
+  title: string;
+  revision: number;
+  updatedAtMs: number;
+};
+
+export type ObservedToolEffect = {
+  callId?: string;
+  toolName: string;
+  status: "running" | "ok" | "error" | "blocked" | "suspended";
+  stepIndex?: number;
+};
+
+export type DetachedRunCommittedTurnSummary = {
+  id: string;
+  conversationId: string;
+  assistantReply: string;
+  mode: string | null;
+  createdAtMs: number;
+};
+
+export type DetachedRunStatusView = {
+  runId: string;
+  attemptId: string;
+  attemptCount?: number;
+  spaceId: string;
+  conversationId: string | null;
+  turnId: string | null;
+  clientRequestId: string | null;
+  attemptStatus: string;
+  runStatus: DetachedPublicRunStatus;
+  stopReason: string | null;
+  suspendedFiberId: string | null;
+  replayForbidden: boolean;
+  startedAtMs: number;
+  endedAtMs: number | null;
+  knownCostUsd: number;
+  costState: DetachedRunCostState;
+  dispatchedEffectIds: string[];
+  unknownEffectIds: string[];
+  batches: ObservedBatchEffect[];
+  notes: ObservedNoteEffect[];
+  tools: ObservedToolEffect[];
+  hasCommittedTurn: boolean;
+  replyText: string | null;
+  turn: DetachedRunCommittedTurnSummary | null;
+};
+
+export type ListSpaceTurnsResponse = {
+  spaceId: string;
+  conversationId: string | null;
+  turns: PersistedSpaceTurn[];
+  runs?: DetachedRunStatusView[];
 };
 
 export type SpaceMountEntry = {

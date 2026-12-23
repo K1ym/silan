@@ -137,6 +137,31 @@ export async function commitPreparedManifest(params: {
   if (!basis.ok) {
     throw new Error(`StaleRunBasis: ${basis.reason}`);
   }
+  const verifyBoundGrantLive = (): { ok: true } | { ok: false; reason: string } => {
+    if (!manifest.grantId || !manifest.grantVersion || authorizedByHuman) return { ok: true };
+    if (!backend.verifyActiveWorkspaceGrant) {
+      return { ok: false, reason: "workspace_grant_verifier_unavailable" };
+    }
+    return backend.verifyActiveWorkspaceGrant({
+      grantId: manifest.grantId,
+      grantVersion: manifest.grantVersion,
+      canonicalMountRoot: manifest.targetScope,
+      authorityEpoch: manifest.authorityEpoch,
+      mandateFingerprint: manifest.mandateFingerprint,
+      nowMs: now(),
+    });
+  };
+  const preGrantCheck = verifyBoundGrantLive();
+  if (!preGrantCheck.ok) {
+    return rollbackManifestLive({
+      manifest,
+      failedFileIndex: -1,
+      errorMessage: `StaleRunBasis: workspace grant invalidated (${preGrantCheck.reason})`,
+      backend,
+      kernel,
+      now,
+    });
+  }
 
   if (manifest.notes.length > 0) {
     try {
@@ -201,6 +226,17 @@ export async function commitPreparedManifest(params: {
         now,
       });
     }
+    const stepGrantCheck = verifyBoundGrantLive();
+    if (!stepGrantCheck.ok) {
+      return rollbackManifestLive({
+        manifest,
+        failedFileIndex: i,
+        errorMessage: `StaleRunBasis: workspace grant invalidated (${stepGrantCheck.reason})`,
+        backend,
+        kernel,
+        now,
+      });
+    }
 
     try {
       const res = await backend.writeFileWithEffect({
@@ -245,7 +281,10 @@ export async function commitPreparedManifest(params: {
 
   const metrics = buildManifestMetrics(manifest);
   const currentEpoch = backend.authorityEpoch();
-  if (manifest.trustCellEligible) {
+  const skipTrustCell =
+    backend.authorizationMode === "explicit_default_b" ||
+    manifest.authorizationMode === "explicit_default_b";
+  if (!skipTrustCell && manifest.trustCellEligible) {
     if (authorizedByHuman) {
       const confirmedCell = trustCellStore.recordHumanConfirm({
         spaceId: manifest.spaceId,

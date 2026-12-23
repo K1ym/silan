@@ -8,8 +8,7 @@ import type { DaemonMarginNote, DaemonNote, DaemonNoteConflictDiff } from "@/api
 import { copyText } from "@/lib/copyText";
 import { redactAllSecrets } from "@/lib/promptHelpers";
 import { normalizeDaemonBlock, noteBlocksToTiptapDoc, tiptapDocToNoteBlocks, type CanonicalNoteBlock } from "@/features/notes/noteBlockAdapter";
-import { buildEditNoteBatches } from "@/features/notes/noteBlockDiff";
-import { acceptMarginNoteAsNewBlock, appendConflictAsNewBlocks, fallbackCanonicalBlocks, replayLocalNoteEdits, serializeCanonicalNoteMarkdown } from "@/features/notes/noteEditorActions";
+import { acceptMarginNoteAsNewBlock, appendConflictAsNewBlocks, fallbackCanonicalBlocks, NoteConflictReplayBlockedError, prepareSafeNoteSaveBatches, replayLocalNoteEdits, serializeCanonicalNoteMarkdown } from "@/features/notes/noteEditorActions";
 import { createNoteEditorExtensions, extractPlainTextFromBlocks, extractPlainTextFromDoc, formatNoteWordCount, shouldTitleEnterFocusEditor, syncTitleTextareaHeight } from "@/features/notes/noteCraftExtensions";
 import { NoteSaveCoordinator } from "@/features/notes/noteSaveCoordinator";
 import { createSlashCommandExtension, NoteSlashMenuPopover, type SlashMenuState } from "@/features/notes/NoteSlashMenu";
@@ -22,6 +21,7 @@ import { cn } from "@/lib/cn";
 
 type NoteSnapshot = { blocks: CanonicalNoteBlock[]; title: string };
 const hasSecretInSnap = (s: NoteSnapshot) => redactAllSecrets(`${s.title}\n${s.blocks.map((b) => b.content).join("\n")}`).redactedCount > 0;
+const hasReliableRawBlocks = (n: SpaceNote) => Array.isArray(n.rawBlocks) && (n.rawBlocks.length > 0 || n.blocks.length === 0);
 
 export function DynamicNoteEditor({
   spaceId, spaceName, spaceKind, note, compact = false, onNoteSaved, onDeleteNote, onBack, onNotify,
@@ -46,6 +46,7 @@ export function DynamicNoteEditor({
   const coordRef = useRef<NoteSaveCoordinator<NoteSnapshot>>(new NoteSaveCoordinator(spaceId, note.id, note.revision));
   const serverBlocksRef = useRef<CanonicalNoteBlock[]>(initialCanonical);
   const serverTitleRef = useRef(note.title); const serverRevRef = useRef(note.revision);
+  const serverTagsRef = useRef<string[]>(note.tags ?? []); const serverBaseReliableRef = useRef<boolean>(hasReliableRawBlocks(note));
   const deferredExternalNoteRef = useRef<SpaceNote | null>(null);
   const titleRef = useRef(note.title); titleRef.current = title;
   const titleInputRef = useRef<HTMLTextAreaElement>(null);
@@ -72,8 +73,9 @@ export function DynamicNoteEditor({
   useAnchoredMarginHighlights(editorHostRef, marginNotes, hoveredMarginBlockId);
   useEffect(() => { syncTitleTextareaHeight(titleInputRef.current); }, [title, compact]);
 
-  const hydrateCleanDoc = useCallback((canonical: CanonicalNoteBlock[], nextTitle: string, nextRev: number) => {
+  const hydrateCleanDoc = useCallback((canonical: CanonicalNoteBlock[], nextTitle: string, nextRev: number, nextTags: readonly string[] = serverTagsRef.current, reliable = true) => {
     serverBlocksRef.current = canonical; serverTitleRef.current = nextTitle; serverRevRef.current = nextRev;
+    serverTagsRef.current = [...nextTags]; serverBaseReliableRef.current = reliable;
     coordRef.current.observeRevision(spaceIdRef.current, noteRef.current.id, nextRev);
     setTitle(nextTitle); setRevision(nextRev);
     const nextJson = noteBlocksToTiptapDoc(canonical);
@@ -86,7 +88,7 @@ export function DynamicNoteEditor({
     const d = deferredExternalNoteRef.current;
     if (!d || d.id !== noteRef.current.id || !coordRef.current.canApplyExternalUpdate(spaceIdRef.current, d.id, d.revision, serverRevRef.current)) return;
     deferredExternalNoteRef.current = null;
-    hydrateCleanDoc(fallbackCanonicalBlocks(d), d.title, d.revision);
+    hydrateCleanDoc(fallbackCanonicalBlocks(d), d.title, d.revision, d.tags ?? [], hasReliableRawBlocks(d));
   }, [hydrateCleanDoc]);
 
   const applyServerDoc = useCallback((doc: DaemonNote, startEditGen?: number, startNonce?: number): boolean => {
@@ -94,7 +96,7 @@ export function DynamicNoteEditor({
     if (coord.observeRevision(spaceIdRef.current, doc.id, doc.revision)) onNoteSavedRef.current?.(doc);
     if (startEditGen !== undefined && !coord.canApplyServerDoc(startEditGen, startNonce)) { onNotifyRef.current("检测到新的本地输入，已保留你的改动，未覆盖编辑区"); return false; }
     coord.dirty = false; conflictRef.current = null; deferredExternalNoteRef.current = null;
-    setConflict(null); setConfirmLeaveDirty(false); hydrateCleanDoc(doc.blocks.map(normalizeDaemonBlock), doc.title, doc.revision);
+    setConflict(null); setConfirmLeaveDirty(false); hydrateCleanDoc(doc.blocks.map(normalizeDaemonBlock), doc.title, doc.revision, doc.tags, true);
     return true;
   }, [hydrateCleanDoc]);
 
@@ -114,7 +116,9 @@ export function DynamicNoteEditor({
       let ackBlocks = baseBlocks, ackTitle = baseTitle, ackRev = baseRev, ok = true;
       let curSnap: NoteSnapshot | null = snap, curEditGen = snapEditGen, curNonce = snapNonce;
       while (curSnap) {
-        const batches = buildEditNoteBatches(ackBlocks, curSnap.blocks, { baseRevision: ackRev, title: curSnap.title, prevTitle: ackTitle });
+        const prepared = prepareSafeNoteSaveBatches(ackBlocks, curSnap.blocks, { baseRevision: ackRev, title: curSnap.title, prevTitle: ackTitle });
+        if (!prepared.ok) { coord.clearPending(targetSpaceId, targetNoteId); ok = false; onNotifyRef.current(prepared.message); break; }
+        const batches = prepared.batches;
         if (batches.length === 0) {
           if (curNonce === coord.nonce && targetSpaceId === coord.activeSpaceId && targetNoteId === coord.activeNoteId && coord.editGen === curEditGen && !coord.hasPending(targetSpaceId, targetNoteId)) {
             coord.dirty = false; reconcileDeferredExternal();
@@ -133,6 +137,7 @@ export function DynamicNoteEditor({
             ackBlocks = updated.blocks.map(normalizeDaemonBlock); ackTitle = updated.title; ackRev = updated.revision;
             if (accepted) {
               serverBlocksRef.current = ackBlocks; serverTitleRef.current = ackTitle; serverRevRef.current = ackRev;
+              serverTagsRef.current = [...updated.tags]; serverBaseReliableRef.current = true;
               setRevision(ackRev); conflictRef.current = null; setConflict(null); setConfirmLeaveDirty(false);
               setSaveState(clearedDirty ? "saved" : "idle");
             }
@@ -195,7 +200,7 @@ export function DynamicNoteEditor({
       coord.switchContext(spaceId, note.id, note.revision);
       spaceIdRef.current = spaceId; isComposingRef.current = false; deferredExternalNoteRef.current = null;
       setSaveState("idle"); conflictRef.current = null; setConflict(null); setConfirmLeaveDirty(false);
-      hydrateCleanDoc(fallbackCanonicalBlocks(note), note.title, note.revision);
+      hydrateCleanDoc(fallbackCanonicalBlocks(note), note.title, note.revision, note.tags ?? [], hasReliableRawBlocks(note));
     }
     let alive = true;
     void silanClient.listMarginNotes(spaceId, note.id).then((res) => { if (alive) setMarginNotes(res.marginNotes.filter((m) => m.status === "open")); }).catch(() => {});
@@ -206,7 +211,7 @@ export function DynamicNoteEditor({
     const coord = coordRef.current; coord.observeRevision(spaceId, note.id, note.revision);
     if (note.revision <= serverRevRef.current) return;
     if (coord.canApplyExternalUpdate(spaceId, note.id, note.revision, serverRevRef.current)) {
-      deferredExternalNoteRef.current = null; hydrateCleanDoc(fallbackCanonicalBlocks(note), note.title, note.revision);
+      deferredExternalNoteRef.current = null; hydrateCleanDoc(fallbackCanonicalBlocks(note), note.title, note.revision, note.tags ?? [], hasReliableRawBlocks(note));
     } else if (!deferredExternalNoteRef.current || note.revision > deferredExternalNoteRef.current.revision) {
       deferredExternalNoteRef.current = note;
     }
@@ -227,6 +232,7 @@ export function DynamicNoteEditor({
     dom.addEventListener("compositionstart", onCompStart); dom.addEventListener("compositionend", onCompEnd); dom.addEventListener("keydown", onKeyDown);
     return () => { dom.removeEventListener("compositionstart", onCompStart); dom.removeEventListener("compositionend", onCompEnd); dom.removeEventListener("keydown", onKeyDown); };
   }, [editor, scheduleFlush, flushEdits, reconcileDeferredExternal]);
+  const currentReplayBase = () => ({ revision: serverRevRef.current, blocks: serverBlocksRef.current, title: serverTitleRef.current, tags: serverTagsRef.current, reliable: serverBaseReliableRef.current });
   const runAction = async (fn: () => Promise<void>, errFallback: string) => { if (busy) return; setBusy(true); try { await fn(); } catch (err) { onNotifyRef.current(err instanceof Error ? err.message : errFallback); } finally { setBusy(false); } };
   const handleAcceptMargin = (mn: DaemonMarginNote) => runAction(async () => {
     if (coordRef.current.dirty || coordRef.current.hasPendingTimer()) await flushEdits();
@@ -309,9 +315,16 @@ export function DynamicNoteEditor({
               conflict={conflict} busy={busy}
               onReplayMine={() => runAction(async () => {
                 if (!editor) return;
+                coordRef.current.cancelTimer();
                 const startGen = coordRef.current.editGen, startNonce = coordRef.current.nonce;
-                const updated = await replayLocalNoteEdits(spaceId, note.id, tiptapDocToNoteBlocks(editor.getJSON()), titleRef.current);
-                if (applyServerDoc(updated, startGen, startNonce)) onNotifyRef.current("已基于最新修订重放并保存你的改动");
+                try {
+                  const updated = await replayLocalNoteEdits(spaceId, note.id, tiptapDocToNoteBlocks(editor.getJSON()), titleRef.current.trim() || serverTitleRef.current, currentReplayBase());
+                  if (applyServerDoc(updated, startGen, startNonce)) onNotifyRef.current("已基于最新修订重放并保存你的改动");
+                } catch (err) {
+                  if (!(err instanceof NoteConflictReplayBlockedError)) throw err;
+                  const nextConflict: NoteConflictState = { message: err.message, actualRevision: err.latestDoc.revision, conflicts: err.conflicts };
+                  conflictRef.current = nextConflict; setConflict(nextConflict); onNotifyRef.current(err.message);
+                }
               }, "重放改动失败")}
               onAdoptLatest={() => runAction(async () => {
                 const startGen = coordRef.current.editGen, startNonce = coordRef.current.nonce;
@@ -321,7 +334,7 @@ export function DynamicNoteEditor({
               onAppendAsNewBlocks={() => runAction(async () => {
                 if (!editor) return;
                 const startGen = coordRef.current.editGen, startNonce = coordRef.current.nonce;
-                const { note: updated, appendedCount } = await appendConflictAsNewBlocks(spaceId, note.id, tiptapDocToNoteBlocks(editor.getJSON()));
+                const { note: updated, appendedCount } = await appendConflictAsNewBlocks(spaceId, note.id, tiptapDocToNoteBlocks(editor.getJSON()), currentReplayBase());
                 if (applyServerDoc(updated, startGen, startNonce)) onNotifyRef.current(`已将 ${appendedCount} 处冲突内容另存为新段落块`);
               }, "另存新段落失败")}
               onResolveShared={(content) => runAction(async () => {

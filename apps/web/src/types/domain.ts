@@ -229,6 +229,8 @@ export type ConversationTurn =
       s2Trace?: S2ExecutionTrace;
       batchIds?: string[];
       suspendedFiberId?: string | null;
+      reentryGrantFiberId?: string;
+      reentryBatchIds?: string[];
       autoAttachedBot?: boolean;
       matchedMention?: string | null;
       liveMode: "model" | "local_context_only";

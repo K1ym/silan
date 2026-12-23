@@ -40,3 +40,5 @@ export * from "./tension.ts";
 export * from "./tool-compaction.ts";
 export * from "./trust-cells-eval.ts";
 export * from "./trust-cells-store.ts";
+export * from "./workspace-grant-eval.ts";
+export * from "./workspace-grant-store.ts";

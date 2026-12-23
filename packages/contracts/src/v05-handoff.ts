@@ -3,6 +3,7 @@ import {
   CompartmentIdSchema,
   IdSchema,
   NonNegativeEpochMsSchema,
+  Sha256HexSchema,
   SpaceIdSchema,
 } from "./common.ts";
 import { BotHarnessSchema } from "./v04-bots.ts";
@@ -110,8 +111,12 @@ export const ExecutorAttemptStatusSchema = z.enum([
   "failed_dirty",
   "aborted",
   "failed_over",
+  "interrupted",
 ]);
 export type ExecutorAttemptStatus = z.infer<typeof ExecutorAttemptStatusSchema>;
+
+export const ExecutorAttemptCostStateSchema = z.enum(["unsettled", "reported", "estimated"]);
+export type ExecutorAttemptCostState = z.infer<typeof ExecutorAttemptCostStateSchema>;
 
 export const ExecutorAttemptRecordSchema = z
   .object({
@@ -125,6 +130,15 @@ export const ExecutorAttemptRecordSchema = z
     dispatchedEffectIds: z.array(IdSchema).max(128),
     startedAtMs: NonNegativeEpochMsSchema,
     endedAtMs: NonNegativeEpochMsSchema.nullable(),
+    clientRequestId: IdSchema.nullable().optional(),
+    requestDigestSha256: Sha256HexSchema.nullable().optional(),
+    conversationId: IdSchema.nullable().optional(),
+    turnId: IdSchema.nullable().optional(),
+    ownerActorId: IdSchema.nullable().optional(),
+    stopReason: z.string().trim().min(1).max(64).nullable().optional(),
+    costState: ExecutorAttemptCostStateSchema.nullable().optional(),
+    suspendedFiberId: IdSchema.nullable().optional(),
+    effectSummaryJson: z.string().max(32_000).nullable().optional(),
   })
   .strict();
 export type ExecutorAttemptRecord = z.infer<typeof ExecutorAttemptRecordSchema>;

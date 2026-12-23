@@ -1,14 +1,64 @@
 import type { Hono } from "hono";
 import { z } from "zod";
-import { UpdateTrustCellEnvelopeInputSchema } from "../../../../packages/contracts/src/index.ts";
+import { S2_COEDIT_ACTION_CLASS } from "../../../../packages/cognition/src/index.ts";
+import {
+  UpdateTrustCellEnvelopeInputSchema,
+  type CapabilityCell,
+} from "../../../../packages/contracts/src/index.ts";
 import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "../runtime/basis.ts";
+import { abortS2RunsForTarget } from "../s2/saga-backend.ts";
 import { computeSpaceMandateFingerprint, isTrustCellShredded } from "../services/trust-cells.ts";
-import type { CognitionRuntimeDeps, DaemonVariables, RouteMemoryWikiDeps, RouteStorageCoreDeps } from "../types.ts";
+import type {
+  CognitionRuntimeDeps,
+  DaemonVariables,
+  RouteMemoryWikiDeps,
+  RouteStorageCoreDeps,
+  S2Deps,
+} from "../types.ts";
 import { parseJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
 
 type TrustCellRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store"> &
   Pick<RouteMemoryWikiDeps, "memoryStore"> &
-  Pick<CognitionRuntimeDeps, "trustCellStore">;
+  Pick<CognitionRuntimeDeps, "trustCellStore"> &
+  Partial<Pick<S2Deps, "activeS2RunAborts">>;
+
+/**
+ * Narrows freeze/revoke run-abort wiring strictly to matching `s2.files_patch_batch` actors so
+ * non-S2 cells (`plain_folder.reversible_write`), unfreeze requests, and unrelated bots/agents
+ * are never aborted. Limitation: `ActiveS2RunAbort` tracks `(spaceId, botId, ownerActorId)`
+ * without per-folder `targetScope`, so concurrent same-actor S2 runs on another mount root in
+ * the same space cannot be separated until run-scope tracking lands.
+ */
+function abortS2RunsForTrustCell(
+  aborts: S2Deps["activeS2RunAborts"] | undefined,
+  cell: Pick<CapabilityCell, "spaceId" | "botId" | "actorScope" | "actionClass">,
+  reason: "TrustCellFrozen" | "TrustCellRevoked",
+): void {
+  if (cell.actionClass !== S2_COEDIT_ACTION_CLASS) return;
+  if (cell.botId !== null) {
+    abortS2RunsForTarget(aborts, { spaceId: cell.spaceId, botId: cell.botId }, reason, {
+      abortReason: "authority_revoked",
+    });
+    return;
+  }
+  if (cell.actorScope === "silan:brain") {
+    abortS2RunsForTarget(
+      aborts,
+      { spaceId: cell.spaceId, botId: null, excludeAgentOwners: true },
+      reason,
+      { abortReason: "authority_revoked" },
+    );
+    return;
+  }
+  if (cell.actorScope.startsWith("agent:")) {
+    abortS2RunsForTarget(
+      aborts,
+      { spaceId: cell.spaceId, botId: null, ownerActorId: cell.actorScope },
+      reason,
+      { abortReason: "authority_revoked" },
+    );
+  }
+}
 
 const FreezeBodySchema = z.object({ unfreeze: z.boolean().default(false) }).strict();
 const RevokeBodySchema = z.object({ reason: z.string().trim().min(1).max(500).default("Revoked by user") }).strict();
@@ -62,6 +112,9 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
       : { ok: true as const, data: { unfreeze: false } };
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
     const updated = deps.trustCellStore.freezeCell(cell.id, deps.kernel.getAuthorityEpoch(), parsed.data.unfreeze);
+    if (updated && !parsed.data.unfreeze) {
+      abortS2RunsForTrustCell(deps.activeS2RunAborts, updated, "TrustCellFrozen");
+    }
     return c.json({ cell: updated });
   });
 
@@ -79,6 +132,7 @@ export function registerTrustCellRoutes(app: Hono<{ Variables: DaemonVariables }
     const epoch = deps.kernel.getAuthorityEpoch();
     const updated = deps.trustCellStore.revokeCell(cell.id, epoch, parsed.data.reason);
     if (updated) {
+      abortS2RunsForTrustCell(deps.activeS2RunAborts, updated, "TrustCellRevoked");
       deps.store.emitEvent({
         type: "trust_cell.revoked",
         spaceId: cell.spaceId,

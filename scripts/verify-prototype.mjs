@@ -13,12 +13,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import WebSocket from "ws";
-
-const BANNED_BRAND_TERMS = [
-  "活笔记", "活对象", "活剧本", "活文件夹", "待拍板", "拍板",
-  "实名溯源", "隐私掌控", "分身委派", "剧本", "擦除",
-  "旁注提醒", "多 AI 中继", "做完了", "没做成", "张总", "陈总", "渠道返点",
-];
+import { BANNED_BRAND_TERMS } from "./brand-terms.ts";
 
 const CHROME_CANDIDATES = [
   process.env.SILAN_CHROME_BIN,

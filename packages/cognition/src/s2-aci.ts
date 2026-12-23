@@ -8,12 +8,15 @@ import {
   S2SandboxComputeArgsSchema,
   S2_HARD_KERNEL_CEILINGS,
   S2_MAX_COEDIT_TARGETS,
+  WorkspaceGrantRequestedTermSchema,
   type S2DocSearchArgs,
   type S2FilesPatchBatchInput,
   type S2NoteEditOp,
   type S2SandboxComputeArgs,
   type S2SoftHarnessPolicy,
   type S2ToolName,
+  type WorkspaceGrantProposal,
+  type WorkspaceGrantRevokeProposal,
 } from "../../contracts/src/index.ts";
 
 export {
@@ -47,6 +50,7 @@ export const S2DocCatalogArgsSchema = z
     maxEntries: z.number().int().min(1).max(500).default(120),
     includeNotes: z.boolean().default(true),
     includeConnectors: z.boolean().default(true),
+    includeGrants: z.boolean().optional(),
   })
   .strict();
 export type S2DocCatalogArgs = z.infer<typeof S2DocCatalogArgsSchema>;
@@ -117,212 +121,285 @@ export const S2RequestConfirmationArgsSchema = z
   .object({
     summary: z.string().trim().min(1).max(1000),
     details: z.string().max(4000).optional(),
+    proposeDirectoryGrant: z.boolean().optional(),
+    proposeDirectoryRevoke: z.boolean().optional(),
+    requestedTerm: WorkspaceGrantRequestedTermSchema.optional(),
+    entrustmentTargetPath: z.string().trim().min(1).max(2048).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.proposeDirectoryGrant === true && v.proposeDirectoryRevoke === true) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["proposeDirectoryRevoke"],
+        message: "proposeDirectoryGrant and proposeDirectoryRevoke cannot both be true",
+      });
+    }
+    if (v.proposeDirectoryRevoke === true && v.requestedTerm !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["requestedTerm"],
+        message: "requestedTerm cannot be provided when proposeDirectoryRevoke is true",
+      });
+    }
+  });
 export type S2RequestConfirmationArgs = z.infer<typeof S2RequestConfirmationArgsSchema>;
 
-export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = [
-  {
-    name: "doc_catalog",
-    description: "List bounded workspace files, Dynamic Note outlines, and connector summaries in the active Space.",
-    parameters: {
-      type: "object",
-      properties: {
-        subdir: { type: "string" },
-        maxEntries: { type: "integer", minimum: 1, maximum: 500 },
-        includeNotes: { type: "boolean" },
-        includeConnectors: { type: "boolean" },
-      },
-    },
-    effectClass: "pure_read",
-    requiredRight: "ReadPlain",
-    tier: "core",
-    priority: 100,
-  },
-  {
-    name: "doc_read_window",
-    description: `Read a bounded line window (<= ${S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines} lines) of a mounted file (returns sha256 + existed), a Dynamic Note section (returns baseRevision), or a lossless conversation history turn (targetKind='history_turn' with turnId and optional paired S2 trace excerpts).`,
-    parameters: {
-      type: "object",
-      properties: {
-        targetKind: { type: "string", enum: ["file", "note", "history_turn"] },
-        path: { type: "string" },
-        noteId: { type: "string" },
-        sectionId: { type: "string" },
-        turnId: { type: "string" },
-        conversationId: { type: "string" },
-        includeTraces: { type: "boolean" },
-        startLine: { type: "integer", minimum: 1 },
-        maxLines: { type: "integer", minimum: 1, maximum: S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines },
-      },
-      required: ["targetKind"],
-    },
-    effectClass: "pure_read",
-    requiredRight: "ReadPlain",
-    tier: "core",
-    priority: 95,
-  },
-  {
-    name: "doc_search",
-    description:
-      "Search across mounted files, Dynamic Notes FTS5, Space memory projections, and (opt-in sources: ['history']) read-only lossless conversation history & encrypted S2 tool traces without spawning a host shell. Include 'history' in sources to locate exact error codes, buried tool outputs, or verbatim quotes from earlier sessions not captured in distilled memory.",
-    parameters: {
-      type: "object",
-      properties: {
-        query: { type: "string" },
-        sources: { type: "array", items: { type: "string", enum: ["files", "notes", "memory", "history"] } },
-        limit: { type: "integer", minimum: 1, maximum: S2_HARD_KERNEL_CEILINGS.absoluteMaxDocSearchLimit },
-        mode: { type: "string", enum: ["literal", "regex"] },
-        ignoreCase: { type: "boolean" },
-        subdir: { type: "string" },
-        glob: { type: "string" },
-        contextLines: { type: "integer", minimum: 0, maximum: 5 },
-        excludeDirs: { type: "array", items: { type: "string" } },
-        sinceIso: { type: "string" },
-        untilIso: { type: "string" },
-        conversationId: { type: "string" },
-        includeTraces: { type: "boolean" },
-        excludeSuperseded: { type: "boolean" },
-      },
-      required: ["query"],
-    },
-    effectClass: "pure_read",
-    requiredRight: "ReadPlain",
-    tier: "core",
-    priority: 90,
-  },
-  {
-    name: "recall_evidence",
-    description: "Paginated lossless read-back of a previously compacted tool output by resultId.",
-    parameters: {
-      type: "object",
-      properties: {
-        resultId: { type: "string" },
-        unit: { type: "string", enum: ["chars", "lines"] },
-        offset: { type: "integer", minimum: 0 },
-        limit: { type: "integer", minimum: 1, maximum: 64000 },
-      },
-      required: ["resultId"],
-    },
-    effectClass: "pure_read",
-    requiredRight: "ReadPlain",
-    tier: "core",
-    priority: 85,
-  },
-  {
-    name: "activate_tools",
-    description: "Activate additional authorized Space or workspace tools on demand when needed for the current task.",
-    parameters: {
-      type: "object",
-      properties: {
-        toolNames: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 32 },
-      },
-      required: ["toolNames"],
-    },
-    effectClass: "pure_read",
-    requiredRight: "ReadPlain",
-    tier: "core",
-    priority: 110,
-  },
-  {
-    name: "sandbox_compute",
-    description: "Run an isolated zero-network Node or Python script with optional read-only Space folder mounts (/workspace/mounts/0..N) for deterministic math, tables, CSV, or validation.",
-    parameters: {
-      type: "object",
-      properties: {
-        language: { type: "string", enum: ["node", "python"] },
-        code: { type: "string" },
-        stdin: { type: "string" },
-        timeoutMs: { type: "integer", minimum: 100, maximum: S2_HARD_KERNEL_CEILINGS.absoluteMaxSandboxTimeoutMs },
-        mountWorkspaceReadOnly: { type: "boolean" },
-      },
-      required: ["code"],
-    },
-    effectClass: "pure_read",
-    requiredRight: "ReadPlain",
-    tier: "heavy",
-    priority: 80,
-  },
-  {
-    name: "note_patch_blocks",
-    description: "Apply structured block edits to a Dynamic Note with strict baseRevision and human-block protection.",
-    parameters: {
-      type: "object",
-      properties: {
-        noteId: { type: "string" },
-        baseRevision: { type: "integer", minimum: 1 },
-        operations: { type: "array" },
-        title: { type: "string" },
-        tags: { type: "array", items: { type: "string" } },
-      },
-      required: ["noteId", "baseRevision", "operations"],
-    },
-    effectClass: "reversible",
-    requiredRight: "Commit",
-    tier: "heavy",
-    priority: 75,
-    requiresSpace: true,
-  },
-  {
-    name: "files_patch_batch",
-    description: `Apply an atomic all-or-nothing co-edit across up to ${S2_MAX_COEDIT_TARGETS} mounted files (full newContent, local text edits, or 1-based lineEdits) and Dynamic Notes with expectedPreState, unified diff preview, and 1-click undo.`,
-    parameters: {
-      type: "object",
-      properties: {
-        summary: { type: "string" },
-        files: { type: "array", maxItems: S2_MAX_COEDIT_TARGETS },
-        notes: { type: "array", maxItems: S2_MAX_COEDIT_TARGETS },
-      },
-      required: ["summary"],
-    },
-    effectClass: "reversible",
-    requiredRight: "Commit",
-    tier: "heavy",
-    priority: 70,
-    requiresFileWrite: true,
-    requiresSpace: true,
-  },
-  {
-    name: "verify_recipe",
-    description: "Execute a configured Space verification recipe in the isolated sandbox and return deterministic pass/fail + harness hash.",
-    parameters: {
-      type: "object",
-      properties: {
-        recipeId: { type: "string" },
-        recipeName: { type: "string" },
-      },
-    },
-    effectClass: "pure_read",
-    requiredRight: "ReadPlain",
-    tier: "heavy",
-    priority: 65,
-    requiresSpace: true,
-  },
-  {
-    name: "request_confirmation",
-    description: "Pause execution cleanly and emit a human confirmation card before an irreversible or high-impact step.",
-    parameters: {
-      type: "object",
-      properties: {
-        summary: { type: "string" },
-        details: { type: "string" },
-      },
-      required: ["summary"],
-    },
-    effectClass: "irreversible",
-    requiredRight: "Propose",
-    tier: "heavy",
-    priority: 60,
-    requiresSpace: true,
-  },
-] as const;
+export interface S2ToolDescriptorModeOptions {
+  readonly enableExplicitDirectoryGrants?: boolean;
+}
 
-const S2_TOOL_BY_NAME = new Map<string, S2ToolDescriptor>(
-  S2_TOOL_DESCRIPTORS.map((d) => [d.name, d]),
+const REQUESTED_TERM_JSON_SCHEMA = {
+  type: "object",
+  properties: {
+    kind: { type: "string", enum: ["until_revoked", "finite"] },
+    durationMs: { type: "integer", minimum: 1 },
+  },
+  required: ["kind"],
+} as const;
+
+function buildS2ToolDescriptors(enableExplicitDirectoryGrants: boolean): readonly S2ToolDescriptor[] {
+  return Object.freeze<S2ToolDescriptor[]>([
+    {
+      name: "doc_catalog",
+      description: enableExplicitDirectoryGrants
+        ? "List bounded workspace files, Dynamic Note outlines, connector summaries, and (when includeGrants=true) active standing directory grants in the active Space."
+        : "List bounded workspace files, Dynamic Note outlines, and connector summaries in the active Space.",
+      parameters: {
+        type: "object",
+        properties: {
+          subdir: { type: "string" },
+          maxEntries: { type: "integer", minimum: 1, maximum: 500 },
+          includeNotes: { type: "boolean" },
+          includeConnectors: { type: "boolean" },
+          ...(enableExplicitDirectoryGrants ? { includeGrants: { type: "boolean" } } : {}),
+        },
+      },
+      effectClass: "pure_read",
+      requiredRight: "ReadPlain",
+      tier: "core",
+      priority: 100,
+    },
+    {
+      name: "doc_read_window",
+      description: `Read a bounded line window (<= ${S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines} lines) of a mounted file (returns sha256 + existed), a Dynamic Note section (returns baseRevision), or a lossless conversation history turn (targetKind='history_turn' with turnId and optional paired S2 trace excerpts).`,
+      parameters: {
+        type: "object",
+        properties: {
+          targetKind: { type: "string", enum: ["file", "note", "history_turn"] },
+          path: { type: "string" },
+          noteId: { type: "string" },
+          sectionId: { type: "string" },
+          turnId: { type: "string" },
+          conversationId: { type: "string" },
+          includeTraces: { type: "boolean" },
+          startLine: { type: "integer", minimum: 1 },
+          maxLines: { type: "integer", minimum: 1, maximum: S2_HARD_KERNEL_CEILINGS.absoluteMaxDocReadLines },
+        },
+        required: ["targetKind"],
+      },
+      effectClass: "pure_read",
+      requiredRight: "ReadPlain",
+      tier: "core",
+      priority: 95,
+    },
+    {
+      name: "doc_search",
+      description:
+        "Search across mounted files, Dynamic Notes FTS5, Space memory projections, and (opt-in sources: ['history']) read-only lossless conversation history & encrypted S2 tool traces without spawning a host shell. Include 'history' in sources to locate exact error codes, buried tool outputs, or verbatim quotes from earlier sessions not captured in distilled memory.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string" },
+          sources: { type: "array", items: { type: "string", enum: ["files", "notes", "memory", "history"] } },
+          limit: { type: "integer", minimum: 1, maximum: S2_HARD_KERNEL_CEILINGS.absoluteMaxDocSearchLimit },
+          mode: { type: "string", enum: ["literal", "regex"] },
+          ignoreCase: { type: "boolean" },
+          subdir: { type: "string" },
+          glob: { type: "string" },
+          contextLines: { type: "integer", minimum: 0, maximum: 5 },
+          excludeDirs: { type: "array", items: { type: "string" } },
+          sinceIso: { type: "string" },
+          untilIso: { type: "string" },
+          conversationId: { type: "string" },
+          includeTraces: { type: "boolean" },
+          excludeSuperseded: { type: "boolean" },
+        },
+        required: ["query"],
+      },
+      effectClass: "pure_read",
+      requiredRight: "ReadPlain",
+      tier: "core",
+      priority: 90,
+    },
+    {
+      name: "recall_evidence",
+      description: "Paginated lossless read-back of a previously compacted tool output by resultId.",
+      parameters: {
+        type: "object",
+        properties: {
+          resultId: { type: "string" },
+          unit: { type: "string", enum: ["chars", "lines"] },
+          offset: { type: "integer", minimum: 0 },
+          limit: { type: "integer", minimum: 1, maximum: 64000 },
+        },
+        required: ["resultId"],
+      },
+      effectClass: "pure_read",
+      requiredRight: "ReadPlain",
+      tier: "core",
+      priority: 85,
+    },
+    {
+      name: "activate_tools",
+      description: "Activate additional authorized Space or workspace tools on demand when needed for the current task.",
+      parameters: {
+        type: "object",
+        properties: {
+          toolNames: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 32 },
+        },
+        required: ["toolNames"],
+      },
+      effectClass: "pure_read",
+      requiredRight: "ReadPlain",
+      tier: "core",
+      priority: 110,
+    },
+    {
+      name: "sandbox_compute",
+      description: "Run an isolated zero-network Node or Python script with optional read-only Space folder mounts (/workspace/mounts/0..N) for deterministic math, tables, CSV, or validation.",
+      parameters: {
+        type: "object",
+        properties: {
+          language: { type: "string", enum: ["node", "python"] },
+          code: { type: "string" },
+          stdin: { type: "string" },
+          timeoutMs: { type: "integer", minimum: 100, maximum: S2_HARD_KERNEL_CEILINGS.absoluteMaxSandboxTimeoutMs },
+          mountWorkspaceReadOnly: { type: "boolean" },
+        },
+        required: ["code"],
+      },
+      effectClass: "pure_read",
+      requiredRight: "ReadPlain",
+      tier: "heavy",
+      priority: 80,
+    },
+    {
+      name: "note_patch_blocks",
+      description: "Apply structured block edits to a Dynamic Note with strict baseRevision and human-block protection.",
+      parameters: {
+        type: "object",
+        properties: {
+          noteId: { type: "string" },
+          baseRevision: { type: "integer", minimum: 1 },
+          operations: { type: "array" },
+          title: { type: "string" },
+          tags: { type: "array", items: { type: "string" } },
+        },
+        required: ["noteId", "baseRevision", "operations"],
+      },
+      effectClass: "reversible",
+      requiredRight: "Commit",
+      tier: "heavy",
+      priority: 75,
+      requiresSpace: true,
+    },
+    {
+      name: "files_patch_batch",
+      description: enableExplicitDirectoryGrants
+        ? `Apply an atomic all-or-nothing co-edit across up to ${S2_MAX_COEDIT_TARGETS} mounted files (full newContent, local text edits, or 1-based lineEdits) and Dynamic Notes with expectedPreState, unified diff preview, and 1-click undo. Leave proposeDirectoryGrant omitted for one-off edits; pass proposeDirectoryGrant=true with explicit requestedTerm only when the user explicitly requests ongoing directory authority.`
+        : `Apply an atomic all-or-nothing co-edit across up to ${S2_MAX_COEDIT_TARGETS} mounted files (full newContent, local text edits, or 1-based lineEdits) and Dynamic Notes with expectedPreState, unified diff preview, and 1-click undo.`,
+      parameters: {
+        type: "object",
+        properties: {
+          summary: { type: "string" },
+          files: { type: "array", maxItems: S2_MAX_COEDIT_TARGETS },
+          notes: { type: "array", maxItems: S2_MAX_COEDIT_TARGETS },
+          ...(enableExplicitDirectoryGrants
+            ? {
+                proposeDirectoryGrant: { type: "boolean" },
+                requestedTerm: REQUESTED_TERM_JSON_SCHEMA,
+              }
+            : {}),
+        },
+        required: ["summary"],
+      },
+      effectClass: "reversible",
+      requiredRight: "Commit",
+      tier: "heavy",
+      priority: 70,
+      requiresFileWrite: true,
+      requiresSpace: true,
+    },
+    {
+      name: "verify_recipe",
+      description: "Execute a configured Space verification recipe in the isolated sandbox and return deterministic pass/fail + harness hash.",
+      parameters: {
+        type: "object",
+        properties: {
+          recipeId: { type: "string" },
+          recipeName: { type: "string" },
+        },
+      },
+      effectClass: "pure_read",
+      requiredRight: "ReadPlain",
+      tier: "heavy",
+      priority: 65,
+      requiresSpace: true,
+    },
+    {
+      name: "request_confirmation",
+      description: enableExplicitDirectoryGrants
+        ? "Pause execution cleanly and emit a human confirmation card before an irreversible or high-impact step, an explicit standing directory entrustment proposal (proposeDirectoryGrant=true with explicit requestedTerm), or an explicit directory grant revocation proposal (proposeDirectoryRevoke=true, optional entrustmentTargetPath)."
+        : "Pause execution cleanly and emit a human confirmation card before an irreversible or high-impact step.",
+      parameters: {
+        type: "object",
+        properties: {
+          summary: { type: "string" },
+          details: { type: "string" },
+          ...(enableExplicitDirectoryGrants
+            ? {
+                proposeDirectoryGrant: { type: "boolean" },
+                proposeDirectoryRevoke: { type: "boolean" },
+                requestedTerm: REQUESTED_TERM_JSON_SCHEMA,
+                entrustmentTargetPath: { type: "string" },
+              }
+            : {}),
+        },
+        required: ["summary"],
+      },
+      effectClass: "irreversible",
+      requiredRight: "Propose",
+      tier: "heavy",
+      priority: 60,
+      requiresSpace: true,
+    },
+  ]);
+}
+
+const S2_TOOL_DESCRIPTORS_NEUTRAL: readonly S2ToolDescriptor[] = buildS2ToolDescriptors(false);
+const S2_TOOL_DESCRIPTORS_EXPLICIT_GRANTS: readonly S2ToolDescriptor[] = buildS2ToolDescriptors(true);
+
+/** Mode-neutral default builtin S2 tool descriptors (explicit directory grant/revoke parameters pruned). */
+export const S2_TOOL_DESCRIPTORS: readonly S2ToolDescriptor[] = S2_TOOL_DESCRIPTORS_NEUTRAL;
+
+const S2_TOOL_BY_NAME_NEUTRAL = new Map<string, S2ToolDescriptor>(
+  S2_TOOL_DESCRIPTORS_NEUTRAL.map((d) => [d.name, d]),
+);
+const S2_TOOL_BY_NAME_EXPLICIT_GRANTS = new Map<string, S2ToolDescriptor>(
+  S2_TOOL_DESCRIPTORS_EXPLICIT_GRANTS.map((d) => [d.name, d]),
 );
 
-export function getS2ToolDescriptor(name: string): S2ToolDescriptor | undefined {
-  return S2_TOOL_BY_NAME.get(name);
+export function getS2ToolDescriptors(opts?: S2ToolDescriptorModeOptions): readonly S2ToolDescriptor[] {
+  return opts?.enableExplicitDirectoryGrants === true
+    ? S2_TOOL_DESCRIPTORS_EXPLICIT_GRANTS
+    : S2_TOOL_DESCRIPTORS_NEUTRAL;
+}
+
+export function getS2ToolDescriptor(name: string, opts?: S2ToolDescriptorModeOptions): S2ToolDescriptor | undefined {
+  return opts?.enableExplicitDirectoryGrants === true
+    ? S2_TOOL_BY_NAME_EXPLICIT_GRANTS.get(name)
+    : S2_TOOL_BY_NAME_NEUTRAL.get(name);
 }
 
 export function filterS2ToolsForCapabilities(params: {
@@ -331,10 +408,14 @@ export function filterS2ToolsForCapabilities(params: {
   allowedRights: readonly Right[];
   allowedToolNames?: readonly string[];
   includeActivateTools?: boolean;
+  enableExplicitDirectoryGrants?: boolean;
 }): S2ToolDescriptor[] {
   const rightSet = new Set<Right>(params.allowedRights);
   const nameFilter = params.allowedToolNames ? new Set(params.allowedToolNames) : null;
-  return S2_TOOL_DESCRIPTORS.filter((tool) => {
+  const descriptors = getS2ToolDescriptors({
+    enableExplicitDirectoryGrants: params.enableExplicitDirectoryGrants === true,
+  });
+  return descriptors.filter((tool) => {
     if (
       tool.name === "activate_tools" &&
       !params.includeActivateTools &&
@@ -420,14 +501,29 @@ export interface S2BatchToolResult {
   readonly fiberId?: string | null;
   readonly summary: string;
   readonly unifiedDiffs?: Array<{ target: string; diff: string }>;
+  readonly explicitOnceEligible?: boolean;
+  readonly grantId?: string | null;
+  readonly grantVersion?: number | null;
+  readonly grantProposal?: WorkspaceGrantProposal | null;
   readonly error?: string;
 }
 
-export interface S2ConfirmationToolResult {
-  readonly suspended: true;
-  readonly fiberId: string;
-  readonly summary: string;
-}
+export type S2ConfirmationToolResult =
+  | {
+      readonly suspended: true;
+      readonly fiberId: string;
+      readonly summary: string;
+      readonly grantProposal?: WorkspaceGrantProposal;
+      readonly grantRevokeProposal?: WorkspaceGrantRevokeProposal;
+    }
+  | {
+      readonly suspended: false;
+      readonly fiberId: null;
+      readonly summary: string;
+      readonly needsClarification: true;
+      readonly reason: string;
+      readonly availableMountRoots?: readonly string[];
+    };
 
 /** Abstract Rank-6 tool backend injected by Rank-8 daemon (`apps/daemon/src/s2-tool-backend.ts`). */
 export interface S2ToolBackend {
