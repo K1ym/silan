@@ -250,11 +250,84 @@ function buildZipArchive(files: ReadonlyArray<{ readonly name: string; readonly 
   return Buffer.concat([...localParts, cdBuf, eocd]);
 }
 
+function isXmlAttrNameStart(code: number): boolean {
+  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || code === 0x5f;
+}
+
+function isXmlAttrNameChar(code: number): boolean {
+  return (
+    isXmlAttrNameStart(code) ||
+    (code >= 0x30 && code <= 0x39) ||
+    code === 0x3a ||
+    code === 0x2e ||
+    code === 0x2d
+  );
+}
+
+function isXmlWsCode(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
+}
+
 function parseXmlAttrs(attrRaw: string): Record<string, string> {
   const attrs: Record<string, string> = Object.create(null);
-  const rx = /([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-  for (let m = rx.exec(attrRaw); m !== null; m = rx.exec(attrRaw)) attrs[m[1]!] = decodeXmlEntities(m[2] ?? m[3] ?? "");
+  let i = 0;
+  const len = attrRaw.length;
+  while (i < len) {
+    while (i < len && !isXmlAttrNameStart(attrRaw.charCodeAt(i))) i += 1;
+    if (i >= len) break;
+    const nameStart = i;
+    i += 1;
+    while (i < len && isXmlAttrNameChar(attrRaw.charCodeAt(i))) i += 1;
+    const name = attrRaw.slice(nameStart, i);
+    while (i < len && isXmlWsCode(attrRaw.charCodeAt(i))) i += 1;
+    if (i >= len || attrRaw.charCodeAt(i) !== 0x3d) continue; // '='
+    i += 1;
+    while (i < len && isXmlWsCode(attrRaw.charCodeAt(i))) i += 1;
+    if (i >= len) break;
+    const quoteCode = attrRaw.charCodeAt(i);
+    if (quoteCode !== 0x22 && quoteCode !== 0x27) continue; // '"' or "'"
+    const quoteChar = quoteCode === 0x22 ? '"' : "'";
+    const closeIdx = attrRaw.indexOf(quoteChar, i + 1);
+    if (closeIdx < 0) break;
+    attrs[name] = decodeXmlEntities(attrRaw.slice(i + 1, closeIdx));
+    i = closeIdx + 1;
+  }
   return attrs;
+}
+
+function stripQuotedAndBracketedFormatSegments(formatCode: string): string {
+  let out = "";
+  let i = 0;
+  let noMoreQuote = false;
+  let noMoreBracket = false;
+  while (i < formatCode.length) {
+    const ch = formatCode[i]!;
+    if (ch === '"' && !noMoreQuote) {
+      const closeIdx = formatCode.indexOf('"', i + 1);
+      if (closeIdx < 0) {
+        noMoreQuote = true;
+        out += ch;
+        i += 1;
+      } else {
+        i = closeIdx + 1;
+      }
+      continue;
+    }
+    if (ch === "[" && !noMoreBracket) {
+      const closeIdx = formatCode.indexOf("]", i + 1);
+      if (closeIdx < 0) {
+        noMoreBracket = true;
+        out += ch;
+        i += 1;
+      } else {
+        i = closeIdx + 1;
+      }
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
 }
 
 function isXmlTagNameBoundary(ch: string | undefined): boolean {
@@ -343,12 +416,13 @@ function parseDateStyleIndices(xml: string | undefined): Set<number> {
   if (!xml) return dateStyles;
   assertSafeXml(xml, "xl/styles.xml");
   const customDateFmtIds = new Set<number>();
-  const nfRx = /<numFmt\b([^>]*)\/?>/g;
-  for (let nf = nfRx.exec(xml); nf !== null; nf = nfRx.exec(xml)) {
-    const attrs = parseXmlAttrs(nf[1]!);
+  forEachXmlElement(xml, "numFmt", (attrsRaw) => {
+    const attrs = parseXmlAttrs(attrsRaw);
     const id = Number(attrs.numFmtId);
-    if (Number.isInteger(id) && /[ymd]/i.test((attrs.formatCode ?? "").replace(/"[^"]*"|\[[^\]]*\]/g, ""))) customDateFmtIds.add(id);
-  }
+    if (Number.isInteger(id) && /[ymd]/i.test(stripQuotedAndBracketedFormatSegments(attrs.formatCode ?? ""))) {
+      customDateFmtIds.add(id);
+    }
+  });
   let cellXfsInner: string | null = null;
   forEachXmlElement(xml, "cellXfs", (_attrsRaw, inner) => {
     if (cellXfsInner === null && inner !== null) cellXfsInner = inner;
@@ -376,10 +450,9 @@ function resolveWorkbookSheets(entries: Map<string, Buffer>): Array<{ name: stri
   if (relsBuf) {
     const relsXml = relsBuf.toString("utf8");
     assertSafeXml(relsXml, "xl/_rels/workbook.xml.rels");
-    const relRx = /<Relationship\b([^>]*)\/?>/g;
-    for (let m = relRx.exec(relsXml); m !== null; m = relRx.exec(relsXml)) {
-      const attrs = parseXmlAttrs(m[1]!);
-      if (!attrs.Id || !attrs.Target) continue;
+    forEachXmlElement(relsXml, "Relationship", (attrsRaw) => {
+      const attrs = parseXmlAttrs(attrsRaw);
+      if (!attrs.Id || !attrs.Target) return;
       if (attrs.Target.includes("\u0000") || attrs.Target.includes("\\") || attrs.Target.split("/").some((seg) => seg === "..")) {
         throw new Error(`XlsxPathTraversalDenied: traversal segment in workbook relationship '${attrs.Target}'`);
       }
@@ -387,22 +460,21 @@ function resolveWorkbookSheets(entries: Map<string, Buffer>): Array<{ name: stri
         attrs.Id,
         attrs.Target.startsWith("/") ? assertSafeZipEntryName(attrs.Target.slice(1)) : assertSafeZipEntryName(path.posix.join("xl", attrs.Target)),
       );
-    }
+    });
   }
   const sheets: Array<{ name: string; sheetPath: string }> = [];
   const wbBuf = entries.get("xl/workbook.xml");
   if (wbBuf) {
     const wbXml = wbBuf.toString("utf8");
     assertSafeXml(wbXml, "xl/workbook.xml");
-    const shRx = /<sheet\b([^>]*)\/?>/g;
     let fallbackIdx = 1;
-    for (let m = shRx.exec(wbXml); m !== null; m = shRx.exec(wbXml)) {
-      const attrs = parseXmlAttrs(m[1]!);
+    forEachXmlElement(wbXml, "sheet", (attrsRaw) => {
+      const attrs = parseXmlAttrs(attrsRaw);
       const rid = attrs["r:id"] ?? attrs.id;
       const target = (rid ? relsById.get(rid) : undefined) ?? `xl/worksheets/sheet${fallbackIdx}.xml`;
       if (entries.has(target)) sheets.push({ name: attrs.name?.trim() || `Sheet${fallbackIdx}`, sheetPath: target });
       fallbackIdx += 1;
-    }
+    });
   }
   if (sheets.length === 0) {
     [...entries.keys()]

@@ -307,7 +307,13 @@ export function parseTextAttachment(params: {
     .replace(/^\uFEFF/, "")
     .replace(/\r\n?/g, "\n")
     .split("\n")
-    .map((line) => line.replace(/[ \t]+$/g, ""))
+    .map((line) => {
+      let end = line.length;
+      while (end > 0 && (line.charCodeAt(end - 1) === 0x20 || line.charCodeAt(end - 1) === 0x09)) {
+        end -= 1;
+      }
+      return end === line.length ? line : line.slice(0, end);
+    })
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();

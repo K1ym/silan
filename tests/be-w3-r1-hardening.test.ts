@@ -430,6 +430,63 @@ test("R1-M1 & Minor 3: PDF O(N) DoS & >70k UTF-16BE, .xlsx XlsxCellLimitExceeded
     assert.equal(out.sheets[0]!.rowCount, 0);
   }
 
+  // R3-M1: Remaining 5 O(N^2) regex payloads (<numFmt, <Relationship, <sheet, formatCode [/", PDF trailing-space) must all finish < 150ms
+  const emptySheetXml = Buffer.from(`<worksheet><sheetData/></worksheet>`);
+  const r3XlsxCases: ReadonlyArray<readonly [string, Buffer]> = [
+    [
+      "unclosed <numFmt",
+      buildRawZip([
+        { name: "xl/workbook.xml", data: wbXml },
+        { name: "xl/_rels/workbook.xml.rels", data: relsXml },
+        { name: "xl/styles.xml", data: Buffer.from(`<styleSheet>${"<numFmt ".repeat(30_000)}</styleSheet>`) },
+        { name: "xl/worksheets/sheet1.xml", data: emptySheetXml },
+      ]),
+    ],
+    [
+      "unclosed <Relationship",
+      buildRawZip([
+        { name: "xl/workbook.xml", data: wbXml },
+        { name: "xl/_rels/workbook.xml.rels", data: Buffer.from(`<Relationships>${"<Relationship ".repeat(30_000)}</Relationships>`) },
+        { name: "xl/worksheets/sheet1.xml", data: emptySheetXml },
+      ]),
+    ],
+    [
+      "unclosed <sheet",
+      buildRawZip([
+        { name: "xl/workbook.xml", data: Buffer.from(`<workbook><sheets>${"<sheet ".repeat(30_000)}</sheets></workbook>`) },
+        { name: "xl/_rels/workbook.xml.rels", data: relsXml },
+        { name: "xl/worksheets/sheet1.xml", data: emptySheetXml },
+      ]),
+    ],
+    [
+      "unclosed formatCode [ and \"",
+      buildRawZip([
+        { name: "xl/workbook.xml", data: wbXml },
+        { name: "xl/_rels/workbook.xml.rels", data: relsXml },
+        {
+          name: "xl/styles.xml",
+          data: Buffer.from(
+            `<styleSheet><numFmts><numFmt numFmtId="164" formatCode="${"[".repeat(30_000)}"/><numFmt numFmtId="165" formatCode='${'"'.repeat(30_000)}'/></numFmts><cellXfs><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>`,
+          ),
+        },
+        { name: "xl/worksheets/sheet1.xml", data: emptySheetXml },
+      ]),
+    ],
+  ];
+  for (const [label, zipBuf] of r3XlsxCases) {
+    const ts = Date.now();
+    const out = parseXlsxAttachment({ data: zipBuf });
+    const elapsed = Date.now() - ts;
+    assert.ok(elapsed < 150, `R3-M1 XLSX ${label} took ${elapsed}ms (must be < 150ms O(N))`);
+    assert.equal(out.sheets[0]!.rowCount, 0);
+  }
+  const spaceLinePdf = Buffer.from(`%PDF-1.7\n(${" ".repeat(50_000)}x) Tj\n%%EOF`, "latin1");
+  const tSpace = Date.now();
+  const spaceParsed = await parsePdfAttachment({ data: spaceLinePdf, maxChars: 60_000 });
+  const spaceElapsed = Date.now() - tSpace;
+  assert.ok(spaceElapsed < 150, `R3-M1 PDF trailing-space line took ${spaceElapsed}ms (must be < 150ms O(N))`);
+  assert.equal(spaceParsed.text, "x");
+
   // Minor 3: sandboxed-artifact-handler CSV with __proto__/constructor headers safe
   const tmpDir = makeTempDir("silan-r1-csv-");
   t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
