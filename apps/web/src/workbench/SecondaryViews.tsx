@@ -1,4 +1,5 @@
-import { Suspense, lazy, useMemo } from "react";
+import { Suspense, lazy, useMemo, useRef } from "react";
+import type { CompartmentShreddedError } from "@silan/contracts";
 import { GovernanceView } from "../features/governance/GovernanceView.tsx";
 import { SpacesView } from "../features/spaces/SpacesView.tsx";
 import type { SilanDaemonClient } from "../transport/daemon-client.ts";
@@ -44,6 +45,10 @@ export interface SecondaryViewsProps {
   onStopActiveRun: () => void;
   onRequestUndoDemo: () => void;
   onOpenForgetSpace: (spaceId: string) => void;
+  onShredded410: (
+    shredded: CompartmentShreddedError,
+    hint?: { readonly spaceId?: string; readonly compartmentId?: string },
+  ) => void;
   onNotify: (message: string) => void;
   onReturnToChat: () => void;
 }
@@ -88,10 +93,19 @@ export function SecondaryViews({
   onStopActiveRun,
   onRequestUndoDemo,
   onOpenForgetSpace,
+  onShredded410,
   onNotify,
   onReturnToChat,
 }: SecondaryViewsProps) {
-  const w3aClient = useMemo(() => createW3aClient(daemonClient), [daemonClient]);
+  const onShredded410Ref = useRef(onShredded410);
+  onShredded410Ref.current = onShredded410;
+  const w3aClient = useMemo(
+    () =>
+      createW3aClient(daemonClient, {
+        onShredded410: (shredded, hint) => onShredded410Ref.current(shredded, hint),
+      }),
+    [daemonClient],
+  );
 
   if (tab === "feed") {
     return (
@@ -99,6 +113,7 @@ export function SecondaryViews({
         <TodayView
           connectionMode={connectionMode}
           daemonClient={daemonClient}
+          w3aClient={w3aClient}
           activeSpace={activeSpace}
           feedReceipts={feedReceipts}
           commitments={commitments}
@@ -119,6 +134,7 @@ export function SecondaryViews({
         <WikiMemoryView
           connectionMode={connectionMode}
           daemonClient={daemonClient}
+          w3aClient={w3aClient}
           activeSpace={activeSpace}
           onNotify={onNotify}
           onReturnToChat={onReturnToChat}

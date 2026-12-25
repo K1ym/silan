@@ -347,5 +347,9 @@ export function createDemoPinnedWidgets(): TodayPinnedWidget[] {
 }
 
 export function isCommitmentCompleted(cm: Pick<LedgerCommitment, "status">): boolean {
-  return cm.status === "fulfilled" || cm.status === "released";
+  return cm.status === "fulfilled";
+}
+
+export function isCommitmentReleased(cm: Pick<LedgerCommitment, "status">): boolean {
+  return cm.status === "released";
 }

@@ -59,25 +59,39 @@ export function CognitionGrowthSection({
   );
   const [loadingGrowth, setLoadingGrowth] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [tensionsError, setTensionsError] = useState<string | null>(null);
 
   const loadGrowthData = useCallback(async () => {
     if (!isLive) {
       setTrialMemories(createDemoMemories().filter((m) => extractTrialPreferenceFromMemory(m) !== null));
       setSpaceTensions(createDemoTensions(activeSpaceId ?? "sp_flower_shop"));
       setReflection(createDemoReflection(activeSpaceId));
+      setTensionsError(null);
+      setErrorMsg(null);
       return;
     }
     setLoadingGrowth(true);
     setErrorMsg(null);
+    setTensionsError(null);
     try {
-      const [memRes, refRes, tensionRes] = await Promise.all([
+      const [memRes, refRes, tensionSettled] = await Promise.all([
         w3a.listMemories({ spaceId: activeSpaceId ?? undefined, allowCrossSpace: !activeSpaceId, limit: 50 }),
         w3a.getReflectionDigest({ spaceId: activeSpaceId ?? undefined, windowKind: reflectionKind }),
-        activeSpaceId ? w3a.listSpaceTensions(activeSpaceId).catch(() => ({ cards: [] })) : Promise.resolve({ cards: [] }),
+        activeSpaceId
+          ? w3a.listSpaceTensions(activeSpaceId).then(
+              (value) => ({ ok: true as const, value }),
+              (reason: unknown) => ({ ok: false as const, reason }),
+            )
+          : Promise.resolve({ ok: true as const, value: { cards: [] as readonly TensionCard[] } }),
       ]);
       setTrialMemories(memRes.entries.filter((m) => extractTrialPreferenceFromMemory(m) !== null));
       setReflection(refRes.digest);
-      setSpaceTensions(tensionRes.cards);
+      if (tensionSettled.ok) {
+        setSpaceTensions(tensionSettled.value.cards);
+      } else {
+        setSpaceTensions([]);
+        setTensionsError(describeDaemonError(tensionSettled.reason, "加载当前空间跨领域联想卡片失败"));
+      }
     } catch (err) {
       setErrorMsg(describeDaemonError(err, "加载认知成长与复盘数据失败"));
     } finally {
@@ -372,6 +386,18 @@ export function CognitionGrowthSection({
           <h2 className="w3a-card-title">跨领域结构联想</h2>
           <p className="w3a-card-sub">剥离私人细节后提取结构性经验，在保证空间隐私隔离的前提下为你提供跨场景参考。</p>
         </div>
+
+        {tensionsError ? (
+          <div className="w3a-banner w3a-banner-danger" role="alert" data-tensions-error="">
+            <div className="w3a-banner-left">
+              <Icon name="alert-circle" size="xs" />
+              <span>{tensionsError}</span>
+            </div>
+            <Button size="sm" variant="ghost" onClick={() => void loadGrowthData()}>
+              重试
+            </Button>
+          </div>
+        ) : null}
 
         <div className="w3a-inline-form">
           <div className="w3a-inline-form-grow">

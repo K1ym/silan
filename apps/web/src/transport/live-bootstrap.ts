@@ -413,7 +413,7 @@ export async function refreshSpacesFromDaemon(host: LiveBootstrapHost): Promise<
         mountedFolders: sp.mountedFolders,
         members: activeMembers,
         isolationBoundaryNote: isShared
-          ? "仅共享约定交付物，你的个人记忆与私人底价默认隔离。"
+          ? "仅共享约定交付物，你的个人记忆与私密信息默认隔离。"
           : "本机私人空间，资料仅保存在你的设备内。",
       };
     });

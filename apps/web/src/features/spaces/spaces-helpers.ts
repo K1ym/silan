@@ -5,7 +5,7 @@ import type {
 } from "../../transport/w3a-types.ts";
 
 export const SHARED_ISOLATION_DISCLOSURE =
-  "仅共享明确发布的约定交付物，你的个人记忆、草稿与私人底价默认隔离在本机空间。";
+  "仅共享明确发布的约定交付物，你的个人记忆、草稿与私密信息默认隔离在本机空间。";
 
 export function formatSharedMemberRole(role: "host" | "member"): string {
   return role === "host" ? "创建者" : "协作者";

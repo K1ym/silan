@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DaemonApiError, SilanDaemonClient, createW3aClient } from "../src/transport/index.ts";
+import { extractTrialPreferenceFromMemory } from "../src/features/wiki-memory/wiki-memory-helpers.ts";
+import {
+  DaemonApiError,
+  SilanDaemonClient,
+  createW3aClient,
+  isShareWithdrawn409,
+} from "../src/transport/index.ts";
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const DAEMON_URL = env.SILAN_W3A_DAEMON_URL;
@@ -181,6 +187,16 @@ test("[FE-W3a · Wiki & Memory 2.0] verifies bidirectional wikilinks, retrieval 
   assert.equal(promoted.promoted, true);
   assert.equal(promoted.status, "promoted");
 
+  // [B-2] Re-reading memories after promotion MUST NOT classify the promoted L0 entry as a pending trial item
+  const memAfterPromote = await w3a.listMemories({ spaceId, limit: 50 });
+  const promotedRecord = memAfterPromote.entries.find((e) => e.id === promoted.memoryEntry.id);
+  assert.ok(promotedRecord, "Promoted preference L0 memory must exist in space memory list");
+  assert.equal(
+    extractTrialPreferenceFromMemory(promotedRecord),
+    null,
+    "Promoted L0 preference entry must be excluded from pending trial preference list",
+  );
+
   // Reflection digest
   const digest = await w3a.getReflectionDigest({ spaceId, windowKind: "weekly" });
   assert.equal(digest.digest.windowKind, "weekly");
@@ -290,4 +306,30 @@ test("[FE-W3a · Playbook/Policy Rollback & Shared Spaces] reads Playbook V2 ver
   const forgot = await w3a.forgetSharedSpace(createdShared.sharedSpace.spaceId);
   assert.equal(forgot.receipt.spaceId, createdShared.sharedSpace.spaceId);
   assert.ok(forgot.receipt.honestForgetDisclosure.length > 0);
+
+  // [M-1] BE-W3 withdraw-share: blocks incremental sync while keeping local copy + second withdraw returns 409 share_already_withdrawn
+  const withdrawable = await w3a.createSharedSpace({
+    name: "可撤回共享测试空间",
+    description: "验证 BE-W3 withdraw-share 与本地副本保留",
+    maxMembers: 4,
+  });
+  const withdrawn = await w3a.withdrawSharedSpace(withdrawable.sharedSpace.spaceId, {
+    withdrawWholeSpace: true,
+    reason: "联调撤回共享验证",
+  });
+  assert.equal(withdrawn.receipt.spaceId, withdrawable.sharedSpace.spaceId);
+  assert.equal(withdrawn.receipt.shareWithdrawn, true);
+  assert.equal(withdrawn.receipt.wholeSpaceWithdrawn, true);
+  assert.equal(withdrawn.receipt.incrementalSyncBlocked, true);
+  assert.equal(withdrawn.receipt.previouslyDisclosedCannotBeRecalled, true);
+  assert.ok(withdrawn.receipt.honestBoundaryNote.length > 0);
+  assert.ok(withdrawn.receipt.newKeyEpoch >= 2);
+
+  await assert.rejects(
+    () =>
+      w3a.withdrawSharedSpace(withdrawable.sharedSpace.spaceId, {
+        withdrawWholeSpace: true,
+      }),
+    (err: unknown) => isShareWithdrawn409(err),
+  );
 });

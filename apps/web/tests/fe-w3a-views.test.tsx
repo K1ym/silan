@@ -2,7 +2,10 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BackgroundBudgetPanel } from "../src/features/governance/BackgroundBudgetPanel.tsx";
+import { GovernanceView } from "../src/features/governance/GovernanceView.tsx";
 import { TodayView } from "../src/features/today/TodayView.tsx";
+import { WikiSection } from "../src/features/wiki-memory/WikiSection.tsx";
+import { createThreadStateLedger } from "../src/state/index.ts";
 import { SilanDaemonClient, WorkspaceController, createW3aClient } from "../src/transport/index.ts";
 import { SilanWorkbenchApp } from "../src/workbench/App.tsx";
 import { DEMO_SPACE_HOME } from "../src/workbench/demo-seed.ts";
@@ -63,8 +66,10 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
     await user.type(mineInput, "整理本周老顾客鲜花偏好{Enter}");
     expect(todayRoot.textContent).toContain("整理本周老顾客鲜花偏好");
 
-    // Controlled pinned widgets strictly <= 4
-    expect(todayRoot.querySelectorAll("[data-today-widget]").length).toBeLessThanOrEqual(4);
+    // [m-3] Controlled pinned widgets strictly > 0 (demo) and <= 4
+    const pinnedCards = todayRoot.querySelectorAll("[data-pinned-widget]");
+    expect(pinnedCards.length).toBeGreaterThan(0);
+    expect(pinnedCards.length).toBeLessThanOrEqual(4);
 
     controller.dispose();
     cleanup();
@@ -137,9 +142,9 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
       return el!;
     });
 
-    // Header honest retrieval availability badge (zero dev/ops jargon)
+    // [m-3] Header honest retrieval availability badge matches exact UI copy (zero dev/ops jargon)
     const retrievalBadge = wmRoot.querySelector("[data-header-retrieval-badge]");
-    expect(retrievalBadge?.textContent).toMatch(/关键词检索|混合语义检索/);
+    expect(retrievalBadge?.textContent).toMatch(/本机关键词检索|语义 \+ 关键词联合检索/);
 
     // Click inline [[wikilink]] to jump directly to linked page
     const wikiLinkBtn = wmRoot.querySelector<HTMLButtonElement>("[data-wikilink-target]");
@@ -322,15 +327,277 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
     await user.click(sharedPanel.querySelector<HTMLButtonElement>("[data-shared-invite-btn]")!);
     expect(sharedPanel.querySelector("[data-shared-invite-box]")?.textContent).toContain("silan-invite-demo");
 
-    // Verify withdraw shared space confirmation dialog opens cleanly
-    await user.click(sharedPanel.querySelector<HTMLButtonElement>("[data-withdraw-shared-btn]")!);
-    const withdrawDlg = await waitFor(() => {
-      const dlg = document.querySelector<HTMLElement>("[data-withdraw-confirm-dialog]");
+    // [M-1] Verify separate "撤回共享（保留本地副本）" and "彻底清理本地副本…" dialogs
+    await user.click(sharedPanel.querySelector<HTMLButtonElement>("[data-forget-shared-local-btn]")!);
+    const forgetLocalDlg = await waitFor(() => {
+      const dlg = document.querySelector<HTMLElement>("[data-forget-shared-local-dialog]");
       expect(dlg).toBeTruthy();
       return dlg!;
     });
-    await user.click(within(withdrawDlg).getByRole("button", { name: "取消" }));
+    await user.click(within(forgetLocalDlg).getByRole("button", { name: "取消" }));
+
+    await user.click(sharedPanel.querySelector<HTMLButtonElement>("[data-withdraw-share-btn]")!);
+    const withdrawShareDlg = await waitFor(() => {
+      const dlg = document.querySelector<HTMLElement>("[data-withdraw-share-dialog]");
+      expect(dlg).toBeTruthy();
+      return dlg!;
+    });
+    await user.click(within(withdrawShareDlg).getByRole("button", { name: "确认撤回共享" }));
+    await waitFor(() => {
+      expect(sharedPanel.querySelector("[data-share-withdraw-receipt]")?.textContent).toContain("共享已撤回");
+    });
 
     controller.dispose();
+  });
+
+  it("[B-1 / B-3 / M-2 / M-3] enforces live Governance honesty, 410 ledger tombstoning, D3③ budget bounds, and Wiki 409 ConflictPreservedUserEdit", async () => {
+    const user = userEvent.setup();
+
+    // 1. [B-3] SilanW3aClient propagates HTTP 410 compartment_shredded directly into ThreadStateLedger.reconcileShredded410
+    const ledger = createThreadStateLedger();
+    ledger.registerThread("sp_shred_test", "conv_1", { compartmentId: "cmp_shred_test", initialCursor: 1 });
+    const mock410Fetch: typeof fetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          code: "compartment_shredded",
+          error: "Compartment shredded",
+          compartmentId: "cmp_shred_test",
+          shreddedSpaceId: "sp_shred_test",
+        }),
+        { status: 410, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const daemon410 = new SilanDaemonClient({ baseUrl: "http://127.0.0.1:4999", fetchImpl: mock410Fetch });
+    const w3a410 = createW3aClient(daemon410, {
+      onShredded410: (shredded, hint) => ledger.reconcileShredded410(shredded, hint),
+    });
+    await expect(w3a410.listMemories({ spaceId: "sp_shred_test" })).rejects.toThrow();
+    expect(ledger.getSnapshot().shreddedSpaceIds).toContain("sp_shred_test");
+
+    // 2. [B-1] GovernanceView in live mode surfaces commitment errors and NEVER falls back to local demo toggle
+    const localToggleSpy = vi.fn();
+    let patchCount = 0;
+    const mockGovFetch: typeof fetch = vi.fn(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/api/commitments") && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            commitments: [
+              {
+                id: "cmt_live_1",
+                spaceId: "sp_live",
+                compartmentId: "cmp_live",
+                direction: "owed_by_me",
+                posture: "explicit",
+                status: "accepted",
+                title: "提交正式合同确认稿",
+                createdAtMs: Date.now(),
+                updatedAtMs: Date.now(),
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/commitments/") && init?.method === "PATCH") {
+        patchCount += 1;
+        return new Response(JSON.stringify({ error: "Backend write refused" }), {
+          status: 500,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/api/memory/background-budget")) {
+        return new Response(
+          JSON.stringify({
+            policy: {
+              enabled: true,
+              paused: false,
+              runSchedule: "idle_auto",
+              routeMode: "direct_model",
+              dailyReminderLimitUsd: 2,
+              monthlyReminderLimitUsd: 20,
+              exemptMeteredRatioCapForSubscriptionOrLocal: true,
+              billingSource: "metered_api",
+              promptState: "confirmed_active",
+              lastThresholdInquiryAtMs: null,
+              allowSilentOverThresholdSpend: false,
+            },
+            customized: true,
+            spend: {
+              dayKey: "2026-05-18",
+              monthKey: "2026-05",
+              dailySpentUsd: 0,
+              monthlySpentUsd: 0,
+              dailyMeteredSpentUsd: 0,
+              monthlyMeteredSpentUsd: 0,
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/s2/policy/snapshots")) {
+        return new Response(JSON.stringify({ snapshots: [], activePolicyHash: "abc123", versionSeq: 1 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ playbooks: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    const govClient = createW3aClient(
+      new SilanDaemonClient({ baseUrl: "http://127.0.0.1:4999", fetchImpl: mockGovFetch }),
+    );
+    const { container: govContainer } = render(
+      <GovernanceView
+        connectionMode="live"
+        client={govClient}
+        activeSpace={{
+          id: "sp_live",
+          name: "真实空间",
+          description: "",
+          compartmentId: "cmp_live",
+          kind: "personal",
+          mountedFolders: [],
+          members: [],
+          isolationBoundaryNote: "",
+        }}
+        commitments={[]}
+        grants={[]}
+        liveRunning={false}
+        onToggleCommitment={localToggleSpy}
+        onRevokeGrant={() => {}}
+        onStopActiveRun={() => {}}
+        onRequestUndoDemo={() => {}}
+        onOpenForgetSpace={() => {}}
+        onReturnToChat={() => {}}
+        onNotify={() => {}}
+      />,
+    );
+
+    const liveCheckbox = await waitFor(() => {
+      const cb = govContainer.querySelector<HTMLElement>('[data-gov-commitment="cmt_live_1"] [role="checkbox"]');
+      expect(cb).toBeTruthy();
+      return cb!;
+    });
+    await user.click(liveCheckbox);
+    await waitFor(() => {
+      expect(patchCount).toBe(1);
+      expect(govContainer.querySelector("[data-commitments-error]")).toBeTruthy();
+    });
+    expect(localToggleSpy).not.toHaveBeenCalled();
+    expect(liveCheckbox.getAttribute("aria-checked")).toBe("false");
+    cleanup();
+
+    // 3. [M-2] BackgroundBudgetPanel blocks 0, 0.001 (rounds to 0), and > 10000 daily limit locally before PATCH
+    const budgetPatchSpy = vi.fn();
+    const mockBudgetFetch: typeof fetch = vi.fn(async (_input, init) => {
+      if (init?.method === "PATCH") {
+        budgetPatchSpy();
+        return new Response("{}", { status: 500 });
+      }
+      return new Response(
+        JSON.stringify({
+          policy: {
+            enabled: false,
+            paused: false,
+            runSchedule: "on_demand_only",
+            routeMode: "deterministic_only",
+            dailyReminderLimitUsd: 1,
+            monthlyReminderLimitUsd: 10,
+            exemptMeteredRatioCapForSubscriptionOrLocal: true,
+            billingSource: "none",
+            promptState: "awaiting_first_enable",
+            lastThresholdInquiryAtMs: null,
+            allowSilentOverThresholdSpend: false,
+          },
+          customized: false,
+          spend: {
+            dayKey: "2026-05-18",
+            monthKey: "2026-05",
+            dailySpentUsd: 0,
+            monthlySpentUsd: 0,
+            dailyMeteredSpentUsd: 0,
+            monthlyMeteredSpentUsd: 0,
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    const budgetClient = createW3aClient(
+      new SilanDaemonClient({ baseUrl: "http://127.0.0.1:4999", fetchImpl: mockBudgetFetch }),
+    );
+    const { container: budgetContainer } = render(
+      <BackgroundBudgetPanel connectionMode="live" client={budgetClient} onNotify={() => {}} />,
+    );
+    const dailyInput = await waitFor(() => {
+      const el = budgetContainer.querySelector<HTMLInputElement>("[data-budget-daily-input]");
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    for (const invalidVal of ["0", "0.001", "10001"]) {
+      await user.clear(dailyInput);
+      await user.type(dailyInput, invalidVal);
+      await user.click(budgetContainer.querySelector<HTMLButtonElement>("[data-budget-save-btn]")!);
+      expect(budgetContainer.querySelector("[data-budget-error]")).toBeTruthy();
+    }
+    expect(budgetPatchSpy).not.toHaveBeenCalled();
+    cleanup();
+
+    // 4. [M-3] WikiSection treats HTTP 409 ConflictPreservedUserEdit as mild preservation notice, not red error
+    const wikiNotices: string[] = [];
+    const mockWikiFetch: typeof fetch = vi.fn(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/api/wiki/compile")) {
+        return new Response(
+          JSON.stringify({
+            batch: {
+              batchId: "batch_409_test",
+              createdNoteIds: [],
+              updatedNoteIds: ["n1"],
+              createdLinkCount: 0,
+              receiptSummary: "ok",
+            },
+            lint: { scannedPages: 1, totalLinks: 0, unresolvedCount: 0, orphanCount: 0, brokenSourceRefCount: 0, issues: [] },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/wiki/undo-batch/")) {
+        return new Response(
+          JSON.stringify({ status: "ConflictPreservedUserEdit", batchId: "batch_409_test" }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/wiki/lint")) {
+        return new Response(
+          JSON.stringify({ scannedPages: 0, totalLinks: 0, unresolvedCount: 0, orphanCount: 0, brokenSourceRefCount: 0, issues: [] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ pages: [], marginNotes: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    const wikiClient = createW3aClient(
+      new SilanDaemonClient({ baseUrl: "http://127.0.0.1:4999", fetchImpl: mockWikiFetch }),
+    );
+    const { container: wikiContainer } = render(
+      <WikiSection isLive={true} w3a={wikiClient} activeSpaceId="sp_live" onNotify={(m) => wikiNotices.push(m)} />,
+    );
+    await user.click(wikiContainer.querySelector<HTMLButtonElement>("[data-wiki-compile-btn]")!);
+    const undoBtn = await waitFor(() => {
+      const btn = within(wikiContainer).getByRole("button", { name: "一键撤销整理" });
+      expect(btn).toBeTruthy();
+      return btn;
+    });
+    await user.click(undoBtn);
+    await waitFor(() => {
+      expect(wikiNotices.some((n) => n.includes("已保留你的手改内容"))).toBe(true);
+    });
+    expect(wikiContainer.querySelector('[role="alert"]')).toBeNull();
   });
 });

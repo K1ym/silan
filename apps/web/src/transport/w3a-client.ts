@@ -1,4 +1,6 @@
+import type { CompartmentShreddedError } from "@silan/contracts";
 import type { SilanDaemonClient } from "./daemon-client.ts";
+import { DaemonApiError } from "./types.ts";
 import type {
   BackgroundBudgetResponseView,
   BestEmbeddingResolutionView,
@@ -54,21 +56,70 @@ import type {
   WikiLintReport,
   WikiPageStatus,
   WikiUndoResult,
+  WithdrawSharedSpaceBody,
+  WithdrawSharedSpaceResponseView,
 } from "./w3a-types.ts";
 
+export type W3aShredded410Handler = (
+  shredded: CompartmentShreddedError,
+  hint?: { readonly spaceId?: string; readonly compartmentId?: string },
+) => void;
+
+export interface SilanW3aClientOptions {
+  readonly onShredded410?: W3aShredded410Handler;
+}
+
+export function isShareWithdrawn409(err: unknown): boolean {
+  if (!(err instanceof DaemonApiError) || err.status !== 409) return false;
+  if (err.code === "share_withdrawn" || err.code === "share_already_withdrawn") return true;
+  const body = err.body as { readonly code?: string; readonly shareWithdrawn?: boolean } | null;
+  return (
+    body?.shareWithdrawn === true ||
+    body?.code === "share_withdrawn" ||
+    body?.code === "share_already_withdrawn"
+  );
+}
+
 /**
- * Strongly typed FE-W3a feature transport client wired 1:1 to verified BE-W1 + BE-W2 Daemon routes:
- * - Today (`/api/today/*`, `/api/commitments*`)
- * - Personal Wiki & Margin Notes (`/api/wiki/*`, `/api/margin-notes*`)
- * - Memory 2.0 & Cognitive Growth (`/api/memory/*`, `/api/spaces/:id/preference-samples*`, `/api/tensions*`, `/api/reflection*`)
- * - Governance (`/api/memory/background-budget`, `/api/spaces/:id/playbooks/v2/*`, `/api/s2/policy/*`)
- * - Shared Spaces & Collaborations (`/api/shared-spaces*`, `/api/spaces/:id/collaborations`)
+ * Strongly typed FE-W3a feature transport client wired 1:1 to verified BE-W1 + BE-W2 + BE-W3 Daemon routes.
+ * Routes every HTTP 410 `compartment_shredded` error into `onShredded410` (ThreadStateLedger tombstoning)
+ * before rethrowing so no workbench can bypass Rule 3 erasure closure.
  */
 export class SilanW3aClient {
   private readonly daemon: SilanDaemonClient;
+  private readonly onShredded410?: W3aShredded410Handler;
 
-  constructor(daemon: SilanDaemonClient) {
+  constructor(daemon: SilanDaemonClient, options: SilanW3aClientOptions = {}) {
     this.daemon = daemon;
+    this.onShredded410 = options.onShredded410;
+  }
+
+  /** Allows callers (e.g. SharedSpacePanel after `forget` returns `Shredded`) to trigger ledger tombstoning directly. */
+  reportShredded410(
+    shredded: CompartmentShreddedError,
+    hint?: { readonly spaceId?: string; readonly compartmentId?: string },
+  ): void {
+    this.onShredded410?.(shredded, hint);
+  }
+
+  private async request<T>(
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+    path: string,
+    opts?: {
+      query?: Record<string, string | number | boolean | undefined>;
+      body?: unknown;
+      signal?: AbortSignal;
+    },
+    hint?: { readonly spaceId?: string; readonly compartmentId?: string },
+  ): Promise<T> {
+    try {
+      return await this.daemon.sendJson<T>(method, path, opts);
+    } catch (err) {
+      if (err instanceof DaemonApiError && err.shredded410) {
+        this.onShredded410?.(err.shredded410, hint);
+      }
+      throw err;
+    }
   }
 
   // ── 1. Today & Commitments ────────────────────────────────────────────────
@@ -77,7 +128,7 @@ export class SilanW3aClient {
     month: DailyMonthKey,
     opts?: { includeArchived?: boolean; signal?: AbortSignal },
   ): Promise<DailyCalendarMonthSummary> {
-    return this.daemon.sendJson<DailyCalendarMonthSummary>("GET", "/api/today/calendar", {
+    return this.request<DailyCalendarMonthSummary>("GET", "/api/today/calendar", {
       query: {
         month,
         includeArchived: opts?.includeArchived ? "true" : undefined,
@@ -90,7 +141,7 @@ export class SilanW3aClient {
     date: DailyDateKey,
     opts?: { ensure?: boolean; signal?: AbortSignal },
   ): Promise<DailySnapshot> {
-    return this.daemon.sendJson<DailySnapshot>("GET", `/api/today/note/${encodeURIComponent(date)}`, {
+    return this.request<DailySnapshot>("GET", `/api/today/note/${encodeURIComponent(date)}`, {
       query: { ensure: opts?.ensure ? "true" : undefined },
       signal: opts?.signal,
     });
@@ -101,7 +152,7 @@ export class SilanW3aClient {
     input: UpsertDailyNoteInput,
     signal?: AbortSignal,
   ): Promise<{ note: NoteDocument }> {
-    return this.daemon.sendJson<{ note: NoteDocument }>(
+    return this.request<{ note: NoteDocument }>(
       "PUT",
       `/api/today/note/${encodeURIComponent(date)}`,
       { body: input, signal },
@@ -115,15 +166,20 @@ export class SilanW3aClient {
     openOnly?: boolean;
     signal?: AbortSignal;
   }): Promise<{ commitments: readonly LedgerCommitment[] }> {
-    return this.daemon.sendJson("GET", "/api/commitments", {
-      query: {
-        spaceId: opts?.spaceId,
-        direction: opts?.direction,
-        status: opts?.status,
-        openOnly: opts?.openOnly ? "true" : undefined,
+    return this.request(
+      "GET",
+      "/api/commitments",
+      {
+        query: {
+          spaceId: opts?.spaceId,
+          direction: opts?.direction,
+          status: opts?.status,
+          openOnly: opts?.openOnly ? "true" : undefined,
+        },
+        signal: opts?.signal,
       },
-      signal: opts?.signal,
-    });
+      opts?.spaceId ? { spaceId: opts.spaceId } : undefined,
+    );
   }
 
   getSurfacingCommitments(opts?: {
@@ -132,24 +188,31 @@ export class SilanW3aClient {
     markSurfaced?: boolean;
     signal?: AbortSignal;
   }): Promise<{ items: readonly SurfacingCommitmentItemView[] }> {
-    return this.daemon.sendJson("GET", "/api/commitments/surfacing", {
-      query: {
-        spaceId: opts?.spaceId,
-        dueSoonWindowMs: opts?.dueSoonWindowMs,
-        markSurfaced: opts?.markSurfaced === false ? "false" : undefined,
+    return this.request(
+      "GET",
+      "/api/commitments/surfacing",
+      {
+        query: {
+          spaceId: opts?.spaceId,
+          dueSoonWindowMs: opts?.dueSoonWindowMs,
+          markSurfaced: opts?.markSurfaced === false ? "false" : undefined,
+        },
+        signal: opts?.signal,
       },
-      signal: opts?.signal,
-    });
+      opts?.spaceId ? { spaceId: opts.spaceId } : undefined,
+    );
   }
 
   createCommitment(
     input: CreateCommitmentRequestInput,
     signal?: AbortSignal,
   ): Promise<{ commitment: LedgerCommitment }> {
-    return this.daemon.sendJson("POST", "/api/commitments", {
-      body: input,
-      signal,
-    });
+    return this.request(
+      "POST",
+      "/api/commitments",
+      { body: input, signal },
+      { spaceId: input.spaceId },
+    );
   }
 
   patchCommitment(
@@ -157,7 +220,7 @@ export class SilanW3aClient {
     input: PatchCommitmentRequestInput,
     signal?: AbortSignal,
   ): Promise<{ commitment: LedgerCommitment }> {
-    return this.daemon.sendJson("PATCH", `/api/commitments/${encodeURIComponent(commitmentId)}`, {
+    return this.request("PATCH", `/api/commitments/${encodeURIComponent(commitmentId)}`, {
       body: input,
       signal,
     });
@@ -171,43 +234,52 @@ export class SilanW3aClient {
     status?: WikiPageStatus;
     signal?: AbortSignal;
   }): Promise<{ pages: readonly NoteDocument[] }> {
-    return this.daemon.sendJson("GET", "/api/wiki/pages", {
-      query: {
-        spaceId: opts?.spaceId,
-        q: opts?.q,
-        status: opts?.status,
+    return this.request(
+      "GET",
+      "/api/wiki/pages",
+      {
+        query: {
+          spaceId: opts?.spaceId,
+          q: opts?.q,
+          status: opts?.status,
+        },
+        signal: opts?.signal,
       },
-      signal: opts?.signal,
-    });
+      opts?.spaceId ? { spaceId: opts.spaceId } : undefined,
+    );
   }
 
   getNoteById(noteId: string, signal?: AbortSignal): Promise<{ note: NoteDocument }> {
-    return this.daemon.sendJson("GET", `/api/notes/${encodeURIComponent(noteId)}`, { signal });
+    return this.request("GET", `/api/notes/${encodeURIComponent(noteId)}`, { signal });
   }
 
   getWikiBacklinks(noteId: string, signal?: AbortSignal): Promise<NoteBacklinkSummary> {
-    return this.daemon.sendJson("GET", `/api/wiki/pages/${encodeURIComponent(noteId)}/backlinks`, { signal });
+    return this.request("GET", `/api/wiki/pages/${encodeURIComponent(noteId)}/backlinks`, { signal });
   }
 
   getWikiLint(spaceId?: string, signal?: AbortSignal): Promise<WikiLintReport> {
-    return this.daemon.sendJson("GET", "/api/wiki/lint", {
-      query: { spaceId },
-      signal,
-    });
+    return this.request(
+      "GET",
+      "/api/wiki/lint",
+      { query: { spaceId }, signal },
+      spaceId ? { spaceId } : undefined,
+    );
   }
 
   compileWiki(
     input: { spaceId?: string; maxItems?: number; autoTriggered?: boolean; useUserBudgetPolicy?: boolean } = {},
     signal?: AbortSignal,
   ): Promise<WikiCompileResponseView> {
-    return this.daemon.sendJson("POST", "/api/wiki/compile", {
-      body: input,
-      signal,
-    });
+    return this.request(
+      "POST",
+      "/api/wiki/compile",
+      { body: input, signal },
+      input.spaceId ? { spaceId: input.spaceId } : undefined,
+    );
   }
 
   undoWikiBatch(batchId: string, signal?: AbortSignal): Promise<WikiUndoResult> {
-    return this.daemon.sendJson("POST", `/api/wiki/undo-batch/${encodeURIComponent(batchId)}`, {
+    return this.request("POST", `/api/wiki/undo-batch/${encodeURIComponent(batchId)}`, {
       body: {},
       signal,
     });
@@ -219,14 +291,19 @@ export class SilanW3aClient {
     includeClosed?: boolean;
     signal?: AbortSignal;
   }): Promise<{ marginNotes: readonly MarginNote[] }> {
-    return this.daemon.sendJson("GET", "/api/margin-notes", {
-      query: {
-        spaceId: opts?.spaceId,
-        noteId: opts?.noteId,
-        includeClosed: opts?.includeClosed ? "true" : undefined,
+    return this.request(
+      "GET",
+      "/api/margin-notes",
+      {
+        query: {
+          spaceId: opts?.spaceId,
+          noteId: opts?.noteId,
+          includeClosed: opts?.includeClosed ? "true" : undefined,
+        },
+        signal: opts?.signal,
       },
-      signal: opts?.signal,
-    });
+      opts?.spaceId ? { spaceId: opts.spaceId } : undefined,
+    );
   }
 
   actOnMarginNote(
@@ -234,7 +311,7 @@ export class SilanW3aClient {
     action: "accept" | "dismiss" | "ignore",
     signal?: AbortSignal,
   ): Promise<{ marginNote: MarginNote }> {
-    return this.daemon.sendJson("POST", `/api/margin-notes/${encodeURIComponent(marginNoteId)}/${action}`, {
+    return this.request("POST", `/api/margin-notes/${encodeURIComponent(marginNoteId)}/${action}`, {
       body: {},
       signal,
     });
@@ -247,13 +324,18 @@ export class SilanW3aClient {
     modelId?: string;
     signal?: AbortSignal;
   }): Promise<HybridRetrievalAvailabilityView> {
-    return this.daemon.sendJson("GET", "/api/memory/retrieval-availability", {
-      query: {
-        spaceId: opts?.spaceId,
-        modelId: opts?.modelId,
+    return this.request(
+      "GET",
+      "/api/memory/retrieval-availability",
+      {
+        query: {
+          spaceId: opts?.spaceId,
+          modelId: opts?.modelId,
+        },
+        signal: opts?.signal,
       },
-      signal: opts?.signal,
-    });
+      opts?.spaceId ? { spaceId: opts.spaceId } : undefined,
+    );
   }
 
   getBestEmbedding(opts?: {
@@ -262,7 +344,7 @@ export class SilanW3aClient {
     modelId?: string;
     signal?: AbortSignal;
   }): Promise<BestEmbeddingResolutionView> {
-    return this.daemon.sendJson("GET", "/api/settings/model/best-embedding", {
+    return this.request("GET", "/api/settings/model/best-embedding", {
       query: {
         provider: opts?.provider,
         gatewayId: opts?.gatewayId,
@@ -282,18 +364,23 @@ export class SilanW3aClient {
     offset?: number;
     signal?: AbortSignal;
   }): Promise<PaginatedMemoriesResponseView> {
-    return this.daemon.sendJson("GET", "/api/memory", {
-      query: {
-        spaceId: opts?.spaceId,
-        allowCrossSpace: opts?.allowCrossSpace ? "true" : undefined,
-        layer: opts?.layer && opts.layer.length > 0 ? opts.layer.join(",") : undefined,
-        scope: opts?.scope && opts.scope.length > 0 ? opts.scope.join(",") : undefined,
-        includeArchived: opts?.includeArchived ? "true" : undefined,
-        limit: opts?.limit,
-        offset: opts?.offset,
+    return this.request(
+      "GET",
+      "/api/memory",
+      {
+        query: {
+          spaceId: opts?.spaceId,
+          allowCrossSpace: opts?.allowCrossSpace ? "true" : undefined,
+          layer: opts?.layer && opts.layer.length > 0 ? opts.layer.join(",") : undefined,
+          scope: opts?.scope && opts.scope.length > 0 ? opts.scope.join(",") : undefined,
+          includeArchived: opts?.includeArchived ? "true" : undefined,
+          limit: opts?.limit,
+          offset: opts?.offset,
+        },
+        signal: opts?.signal,
       },
-      signal: opts?.signal,
-    });
+      opts?.spaceId ? { spaceId: opts.spaceId } : undefined,
+    );
   }
 
   hybridSearchMemories(
@@ -307,28 +394,32 @@ export class SilanW3aClient {
     },
     signal?: AbortSignal,
   ): Promise<HybridMemorySearchResult> {
-    return this.daemon.sendJson("POST", "/api/memory/hybrid-search", {
-      body: input,
-      signal,
-    });
+    return this.request(
+      "POST",
+      "/api/memory/hybrid-search",
+      { body: input, signal },
+      input.spaceId ? { spaceId: input.spaceId } : undefined,
+    );
   }
 
   deleteMemoryPermanently(memoryId: string, signal?: AbortSignal): Promise<DeleteMemoryResponseView> {
-    return this.daemon.sendJson("DELETE", `/api/memory/${encodeURIComponent(memoryId)}`, { signal });
+    return this.request("DELETE", `/api/memory/${encodeURIComponent(memoryId)}`, { signal });
   }
 
   runIdleConsolidation(
     input: { spaceId?: string } = {},
     signal?: AbortSignal,
   ): Promise<IdleConsolidateResponseView> {
-    return this.daemon.sendJson("POST", "/api/memory/consolidate", {
-      body: input,
-      signal,
-    });
+    return this.request(
+      "POST",
+      "/api/memory/consolidate",
+      { body: input, signal },
+      input.spaceId ? { spaceId: input.spaceId } : undefined,
+    );
   }
 
   undoConsolidationBatch(batchId: string, signal?: AbortSignal): Promise<UndoConsolidationResponseView> {
-    return this.daemon.sendJson("POST", `/api/memory/consolidate/${encodeURIComponent(batchId)}/undo`, {
+    return this.request("POST", `/api/memory/consolidate/${encodeURIComponent(batchId)}/undo`, {
       body: {},
       signal,
     });
@@ -339,10 +430,12 @@ export class SilanW3aClient {
     input: CreatePreferenceSamplesInput,
     signal?: AbortSignal,
   ): Promise<{ sampleSet: PreferenceSampleSet; detection: unknown }> {
-    return this.daemon.sendJson("POST", `/api/spaces/${encodeURIComponent(spaceId)}/preference-samples`, {
-      body: input,
-      signal,
-    });
+    return this.request(
+      "POST",
+      `/api/spaces/${encodeURIComponent(spaceId)}/preference-samples`,
+      { body: input, signal },
+      { spaceId },
+    );
   }
 
   choosePreferenceSample(
@@ -350,10 +443,12 @@ export class SilanW3aClient {
     input: ChoosePreferenceSampleInput,
     signal?: AbortSignal,
   ): Promise<RecordPreferenceChoiceResponseView> {
-    return this.daemon.sendJson("POST", `/api/spaces/${encodeURIComponent(spaceId)}/preference-samples/choose`, {
-      body: input,
-      signal,
-    });
+    return this.request(
+      "POST",
+      `/api/spaces/${encodeURIComponent(spaceId)}/preference-samples/choose`,
+      { body: input, signal },
+      { spaceId },
+    );
   }
 
   promotePreferenceSample(
@@ -361,15 +456,21 @@ export class SilanW3aClient {
     input: PromotePreferenceSampleInput,
     signal?: AbortSignal,
   ): Promise<PromotePreferenceSampleResponseView> {
-    return this.daemon.sendJson(
+    return this.request(
       "POST",
       `/api/spaces/${encodeURIComponent(spaceId)}/preferences/samples/promote`,
       { body: input, signal },
+      { spaceId },
     );
   }
 
   listSpaceTensions(spaceId: string, signal?: AbortSignal): Promise<{ cards: readonly TensionCard[] }> {
-    return this.daemon.sendJson("GET", `/api/spaces/${encodeURIComponent(spaceId)}/tensions`, { signal });
+    return this.request(
+      "GET",
+      `/api/spaces/${encodeURIComponent(spaceId)}/tensions`,
+      { signal },
+      { spaceId },
+    );
   }
 
   retrieveTensions(
@@ -383,10 +484,12 @@ export class SilanW3aClient {
     },
     signal?: AbortSignal,
   ): Promise<TensionRetrieveResponseView> {
-    return this.daemon.sendJson("POST", "/api/tensions/retrieve", {
-      body: input,
-      signal,
-    });
+    return this.request(
+      "POST",
+      "/api/tensions/retrieve",
+      { body: input, signal },
+      input.spaceId ? { spaceId: input.spaceId } : undefined,
+    );
   }
 
   getReflectionDigest(opts?: {
@@ -394,26 +497,31 @@ export class SilanW3aClient {
     windowKind?: ReflectionWindowKind;
     signal?: AbortSignal;
   }): Promise<{ digest: ReflectionDigest }> {
-    return this.daemon.sendJson("GET", "/api/reflection", {
-      query: {
-        spaceId: opts?.spaceId,
-        windowKind: opts?.windowKind ?? "weekly",
+    return this.request(
+      "GET",
+      "/api/reflection",
+      {
+        query: {
+          spaceId: opts?.spaceId,
+          windowKind: opts?.windowKind ?? "weekly",
+        },
+        signal: opts?.signal,
       },
-      signal: opts?.signal,
-    });
+      opts?.spaceId ? { spaceId: opts.spaceId } : undefined,
+    );
   }
 
   // ── 4. Governance: D3③ Budget, Playbook V2 & S2 Policy Rollback ───────────
 
   getBackgroundBudget(signal?: AbortSignal): Promise<BackgroundBudgetResponseView> {
-    return this.daemon.sendJson("GET", "/api/memory/background-budget", { signal });
+    return this.request("GET", "/api/memory/background-budget", { signal });
   }
 
   updateBackgroundBudget(
     input: UpdateBackgroundBudgetInput,
     opts?: { method?: "PATCH" | "PUT"; signal?: AbortSignal },
   ): Promise<BackgroundBudgetResponseView> {
-    return this.daemon.sendJson(opts?.method ?? "PATCH", "/api/memory/background-budget", {
+    return this.request(opts?.method ?? "PATCH", "/api/memory/background-budget", {
       body: input,
       signal: opts?.signal,
     });
@@ -426,23 +534,30 @@ export class SilanW3aClient {
     playbooks: readonly PlaybookDefinitionV2[];
     upcastedBuiltin?: readonly PlaybookDefinitionV2[];
   }> {
-    return this.daemon.sendJson("GET", `/api/spaces/${encodeURIComponent(spaceId)}/playbooks/v2`, {
-      query: {
-        allVersions: opts?.allVersions ? "true" : undefined,
-        includeUpcastV1: opts?.includeUpcastV1 ? "true" : undefined,
+    return this.request(
+      "GET",
+      `/api/spaces/${encodeURIComponent(spaceId)}/playbooks/v2`,
+      {
+        query: {
+          allVersions: opts?.allVersions ? "true" : undefined,
+          includeUpcastV1: opts?.includeUpcastV1 ? "true" : undefined,
+        },
+        signal: opts?.signal,
       },
-      signal: opts?.signal,
-    });
+      { spaceId },
+    );
   }
 
   upcastBuiltinPlaybookV1(
     spaceId: string,
     signal?: AbortSignal,
   ): Promise<{ playbook: PlaybookDefinitionV2; alreadyUpcasted: boolean }> {
-    return this.daemon.sendJson("POST", `/api/spaces/${encodeURIComponent(spaceId)}/playbooks/v2/upcast-v1`, {
-      body: {},
-      signal,
-    });
+    return this.request(
+      "POST",
+      `/api/spaces/${encodeURIComponent(spaceId)}/playbooks/v2/upcast-v1`,
+      { body: {}, signal },
+      { spaceId },
+    );
   }
 
   listPlaybookVersions(
@@ -450,10 +565,11 @@ export class SilanW3aClient {
     slug: string,
     signal?: AbortSignal,
   ): Promise<PlaybookVersionsResponseView> {
-    return this.daemon.sendJson(
+    return this.request(
       "GET",
       `/api/spaces/${encodeURIComponent(spaceId)}/playbooks/v2/${encodeURIComponent(slug)}/versions`,
       { signal },
+      { spaceId },
     );
   }
 
@@ -463,22 +579,23 @@ export class SilanW3aClient {
     targetVersion?: number,
     signal?: AbortSignal,
   ): Promise<PlaybookRollbackResponseView> {
-    return this.daemon.sendJson(
+    return this.request(
       "POST",
       `/api/spaces/${encodeURIComponent(spaceId)}/playbooks/v2/${encodeURIComponent(slug)}/rollback`,
       {
         body: targetVersion !== undefined ? { targetVersion } : {},
         signal,
       },
+      { spaceId },
     );
   }
 
   listS2PolicySnapshots(signal?: AbortSignal): Promise<S2PolicySnapshotsResponseView> {
-    return this.daemon.sendJson("GET", "/api/s2/policy/snapshots", { signal });
+    return this.request("GET", "/api/s2/policy/snapshots", { signal });
   }
 
   rollbackS2Policy(snapshotId?: string, signal?: AbortSignal): Promise<S2PolicyRollbackResponseView> {
-    return this.daemon.sendJson("POST", "/api/s2/policy/rollback", {
+    return this.request("POST", "/api/s2/policy/rollback", {
       body: snapshotId ? { snapshotId } : {},
       signal,
     });
@@ -487,29 +604,37 @@ export class SilanW3aClient {
   // ── 5. Spaces, Shared Spaces & Collaborations ─────────────────────────────
 
   listSpaces(includeArchived = false, signal?: AbortSignal): Promise<{ spaces: readonly Space[] }> {
-    return this.daemon.listSpaces(includeArchived, signal);
+    return this.request("GET", "/api/spaces", {
+      query: includeArchived ? { includeArchived: "true" } : undefined,
+      signal,
+    });
   }
 
   createPersonalSpace(
     input: { name: string; description?: string; tags?: string[] },
     signal?: AbortSignal,
   ): Promise<{ space: Space }> {
-    return this.daemon.createSpace(input, signal);
+    return this.request("POST", "/api/spaces", { body: input, signal });
   }
 
   listSharedSpacesFull(signal?: AbortSignal): Promise<SharedSpacesFullListResponseView> {
-    return this.daemon.sendJson("GET", "/api/shared-spaces", { signal });
+    return this.request("GET", "/api/shared-spaces", { signal });
   }
 
   createSharedSpace(
     input: CreateSharedSpaceRequestInput,
     signal?: AbortSignal,
   ): Promise<{ space: Space; sharedSpace: SharedSpace }> {
-    return this.daemon.sendJson("POST", "/api/shared-spaces", { body: input, signal });
+    return this.request("POST", "/api/shared-spaces", { body: input, signal });
   }
 
   getSharedSpaceDetail(spaceId: string, signal?: AbortSignal): Promise<SharedSpaceDetailResponseView> {
-    return this.daemon.sendJson("GET", `/api/shared-spaces/${encodeURIComponent(spaceId)}`, { signal });
+    return this.request(
+      "GET",
+      `/api/shared-spaces/${encodeURIComponent(spaceId)}`,
+      { signal },
+      { spaceId },
+    );
   }
 
   createSharedSpaceInvite(
@@ -517,10 +642,12 @@ export class SilanW3aClient {
     input: { displayNameHint?: string; ttlSeconds?: number } = {},
     signal?: AbortSignal,
   ): Promise<SharedSpaceInviteResponseView> {
-    return this.daemon.sendJson("POST", `/api/shared-spaces/${encodeURIComponent(spaceId)}/invites`, {
-      body: input,
-      signal,
-    });
+    return this.request(
+      "POST",
+      `/api/shared-spaces/${encodeURIComponent(spaceId)}/invites`,
+      { body: input, signal },
+      { spaceId },
+    );
   }
 
   evictSharedSpaceMember(
@@ -528,27 +655,52 @@ export class SilanW3aClient {
     input: { pubId: string; reason?: string },
     signal?: AbortSignal,
   ): Promise<SharedSpaceEvictResponseView> {
-    return this.daemon.sendJson("POST", `/api/shared-spaces/${encodeURIComponent(spaceId)}/evict`, {
-      body: input,
-      signal,
-    });
+    return this.request(
+      "POST",
+      `/api/shared-spaces/${encodeURIComponent(spaceId)}/evict`,
+      { body: input, signal },
+      { spaceId },
+    );
+  }
+
+  withdrawSharedSpace(
+    spaceId: string,
+    input: WithdrawSharedSpaceBody = {},
+    signal?: AbortSignal,
+  ): Promise<WithdrawSharedSpaceResponseView> {
+    return this.request(
+      "POST",
+      `/api/shared-spaces/${encodeURIComponent(spaceId)}/withdraw-share`,
+      { body: input, signal },
+      { spaceId },
+    );
   }
 
   forgetSharedSpace(spaceId: string, signal?: AbortSignal): Promise<SharedSpaceForgetResponseView> {
-    return this.daemon.sendJson("POST", `/api/shared-spaces/${encodeURIComponent(spaceId)}/forget`, {
-      body: {},
-      signal,
-    });
+    return this.request(
+      "POST",
+      `/api/shared-spaces/${encodeURIComponent(spaceId)}/forget`,
+      { body: {}, signal },
+      { spaceId },
+    );
   }
 
   listSpaceCollaborations(
     spaceId: string,
     signal?: AbortSignal,
   ): Promise<{ collaborations: readonly SpaceCollaborationSummaryItemView[] }> {
-    return this.daemon.sendJson("GET", `/api/spaces/${encodeURIComponent(spaceId)}/collaborations`, { signal });
+    return this.request(
+      "GET",
+      `/api/spaces/${encodeURIComponent(spaceId)}/collaborations`,
+      { signal },
+      { spaceId },
+    );
   }
 }
 
-export function createW3aClient(daemon: SilanDaemonClient): SilanW3aClient {
-  return new SilanW3aClient(daemon);
+export function createW3aClient(
+  daemon: SilanDaemonClient,
+  options: SilanW3aClientOptions = {},
+): SilanW3aClient {
+  return new SilanW3aClient(daemon, options);
 }

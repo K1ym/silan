@@ -52,14 +52,28 @@ function draftFromBudget(data: BackgroundBudgetResponseView): BudgetDraftState {
   };
 }
 
-function parseOptionalNonNegNumber(raw: string): { ok: true; value: number | null } | { ok: false; message: string } {
+const MAX_DAILY_LIMIT_USD = 10_000;
+const MAX_MONTHLY_LIMIT_USD = 100_000;
+
+function parseOptionalPositiveLimit(
+  raw: string,
+  label: string,
+  maxUsd: number,
+): { ok: true; value: number | null } | { ok: false; message: string } {
   const trimmed = raw.trim();
   if (!trimmed) return { ok: true, value: null };
   const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    return { ok: false, message: "提醒上限必须为大于等于 0 的数字，或留空表示不设限。" };
+  if (!Number.isFinite(parsed)) {
+    return { ok: false, message: `${label}必须为有效数字，或留空表示不设限。` };
   }
-  return { ok: true, value: Math.round(parsed * 100) / 100 };
+  const rounded = Math.round(parsed * 100) / 100;
+  if (rounded <= 0) {
+    return { ok: false, message: `${label}必须大于 0（至少 $0.01），或留空表示不设限。` };
+  }
+  if (rounded > maxUsd) {
+    return { ok: false, message: `${label}不能超过 $${maxUsd.toLocaleString("en-US")}。` };
+  }
+  return { ok: true, value: rounded };
 }
 
 /**
@@ -175,12 +189,12 @@ export function BackgroundBudgetPanel({
   };
 
   const handleSavePolicy = async () => {
-    const dailyParsed = parseOptionalNonNegNumber(draft.dailyLimitText);
+    const dailyParsed = parseOptionalPositiveLimit(draft.dailyLimitText, "日度提醒上限", MAX_DAILY_LIMIT_USD);
     if (!dailyParsed.ok) {
       setErrorMsg(dailyParsed.message);
       return;
     }
-    const monthlyParsed = parseOptionalNonNegNumber(draft.monthlyLimitText);
+    const monthlyParsed = parseOptionalPositiveLimit(draft.monthlyLimitText, "月度提醒上限", MAX_MONTHLY_LIMIT_USD);
     if (!monthlyParsed.ok) {
       setErrorMsg(monthlyParsed.message);
       return;
@@ -194,7 +208,11 @@ export function BackgroundBudgetPanel({
       return;
     }
 
-    const activating = draft.enabled && (!data?.policy.enabled || data.policy.promptState === "unprompted");
+    const activating =
+      draft.enabled &&
+      (!data?.policy.enabled ||
+        data.policy.promptState === "unprompted" ||
+        data.policy.promptState === "awaiting_first_enable");
     await applyMutation(
       {
         enabled: draft.enabled,
@@ -388,8 +406,9 @@ export function BackgroundBudgetPanel({
                   id="w3a-budget-daily"
                   size="sm"
                   type="number"
-                  step="0.1"
-                  min="0"
+                  step="0.01"
+                  min="0.01"
+                  max={String(MAX_DAILY_LIMIT_USD)}
                   value={draft.dailyLimitText}
                   onValueChange={(val) => setDraft((prev) => ({ ...prev, dailyLimitText: val }))}
                   placeholder="例如 1.50"
@@ -406,7 +425,8 @@ export function BackgroundBudgetPanel({
                   size="sm"
                   type="number"
                   step="0.5"
-                  min="0"
+                  min="0.01"
+                  max={String(MAX_MONTHLY_LIMIT_USD)}
                   value={draft.monthlyLimitText}
                   onValueChange={(val) => setDraft((prev) => ({ ...prev, monthlyLimitText: val }))}
                   placeholder="例如 15.00"

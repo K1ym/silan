@@ -144,7 +144,7 @@ export function TodayCalendarBar({
               <span key={w}>{w}</span>
             ))}
           </div>
-          <div className="w3a-cal-strip" role="grid" aria-label="月度日迹网格">
+          <div className="w3a-cal-strip" role="group" aria-label="月度日迹日期">
             {monthCells.map(({ dateKey, inMonth }) => {
               const isSelected = dateKey === selectedDate;
               const isToday = dateKey === todayKey;

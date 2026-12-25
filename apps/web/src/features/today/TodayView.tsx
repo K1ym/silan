@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Badge, Button, Checkbox, Icon, IconButton, Input } from "@silan/ui";
 import type { SilanDaemonClient } from "../../transport/daemon-client.ts";
 import { describeDaemonError } from "../../transport/live-actions.ts";
-import { createW3aClient } from "../../transport/w3a-client.ts";
+import { createW3aClient, type SilanW3aClient } from "../../transport/w3a-client.ts";
 import type {
   DailyCalendarDaySummary,
   DailyDateKey,
@@ -26,6 +26,7 @@ import {
   deriveLivePinnedWidgetsFromNotes,
   formatDateHeading,
   isCommitmentCompleted,
+  isCommitmentReleased,
   MAX_PINNED_WIDGETS,
   toLocalDateKey,
   toMonthKey,
@@ -36,6 +37,7 @@ import {
 export interface TodayViewProps {
   connectionMode: ConnectionMode;
   daemonClient: SilanDaemonClient;
+  w3aClient?: SilanW3aClient;
   activeSpace: WorkbenchSpaceItem | null;
   feedReceipts: readonly FeedReceiptItem[];
   commitments: readonly TaskCommitmentItem[];
@@ -50,6 +52,7 @@ export interface TodayViewProps {
 export function TodayView({
   connectionMode,
   daemonClient,
+  w3aClient,
   activeSpace,
   feedReceipts,
   commitments,
@@ -61,7 +64,7 @@ export function TodayView({
   onReturnToChat,
 }: TodayViewProps) {
   const isLive = connectionMode === "live";
-  const w3a = useMemo(() => createW3aClient(daemonClient), [daemonClient]);
+  const w3a = useMemo(() => w3aClient ?? createW3aClient(daemonClient), [daemonClient, w3aClient]);
   const todayKey = useMemo(() => toLocalDateKey(), []);
 
   const [granularity, setGranularity] = useState<TodayCalendarGranularity>("week");
@@ -91,7 +94,12 @@ export function TodayView({
   const [pinnedIds, setPinnedIds] = useState<string[] | null>(null);
 
   useEffect(() => {
-    if (!isLive) {
+    if (isLive) {
+      setDaySummaries({});
+      setSnapshot(null);
+      setLiveCommitments([]);
+      setSurfacingItems([]);
+    } else {
       setDemoCommitments(commitments);
     }
   }, [commitments, isLive]);
@@ -249,6 +257,10 @@ export function TodayView({
   };
 
   const handleToggleLiveCommitment = async (cm: LedgerCommitment) => {
+    if (isCommitmentReleased(cm)) {
+      onNotify("该跟进项已取消（终态），无需再修改状态。");
+      return;
+    }
     const completed = isCommitmentCompleted(cm);
     setErrorMsg(null);
     try {
@@ -472,7 +484,7 @@ export function TodayView({
               <Input
                 value={quickNoteDraft}
                 onValueChange={setQuickNoteDraft}
-                placeholder="记下一句想法、临时决定或到货提醒，按回车即存…"
+                placeholder="记下一句想法、临时决定或待办提醒，按回车即存…"
                 aria-label="今日随手记输入"
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
@@ -501,7 +513,9 @@ export function TodayView({
               <span className="w3a-card-title">我来跟进</span>
               <Badge variant="soft" tone="neutral">
                 {isLive
-                  ? (mineItems as LedgerCommitment[]).filter((c) => !isCommitmentCompleted(c)).length
+                  ? (mineItems as LedgerCommitment[]).filter(
+                      (c) => !isCommitmentCompleted(c) && !isCommitmentReleased(c),
+                    ).length
                   : (mineItems as TaskCommitmentItem[]).filter((c) => !c.completed).length}{" "}
                 项进行中
               </Badge>
@@ -535,18 +549,22 @@ export function TodayView({
             {mineItems.length === 0 ? (
               <p className="w3a-muted">暂无我来跟进的待办事项。</p>
             ) : isLive ? (
-              (mineItems as LedgerCommitment[]).map((cm) => (
-                <div key={cm.id} className="wb-ctx-row" data-today-commitment={cm.id}>
-                  <Checkbox
-                    checked={isCommitmentCompleted(cm)}
-                    onCheckedChange={() => void handleToggleLiveCommitment(cm)}
-                    label={cm.title}
-                  />
-                  <span className="wb-ctx-role">
-                    {cm.dueAtMs ? new Date(cm.dueAtMs).toLocaleDateString("zh-CN") : "进行中"}
-                  </span>
-                </div>
-              ))
+              (mineItems as LedgerCommitment[]).map((cm) => {
+                const released = isCommitmentReleased(cm);
+                return (
+                  <div key={cm.id} className="wb-ctx-row" data-today-commitment={cm.id}>
+                    <Checkbox
+                      checked={isCommitmentCompleted(cm) || released}
+                      disabled={released}
+                      onCheckedChange={() => void handleToggleLiveCommitment(cm)}
+                      label={cm.title}
+                    />
+                    <span className="wb-ctx-role">
+                      {released ? "已取消" : cm.dueAtMs ? new Date(cm.dueAtMs).toLocaleDateString("zh-CN") : "进行中"}
+                    </span>
+                  </div>
+                );
+              })
             ) : (
               (mineItems as TaskCommitmentItem[]).map((cm) => (
                 <div key={cm.id} className="wb-ctx-row" data-today-commitment={cm.id}>
@@ -571,7 +589,9 @@ export function TodayView({
               <span className="w3a-card-title">对方跟进</span>
               <Badge variant="soft" tone="neutral">
                 {isLive
-                  ? (theirsItems as LedgerCommitment[]).filter((c) => !isCommitmentCompleted(c)).length
+                  ? (theirsItems as LedgerCommitment[]).filter(
+                      (c) => !isCommitmentCompleted(c) && !isCommitmentReleased(c),
+                    ).length
                   : (theirsItems as TaskCommitmentItem[]).filter((c) => !c.completed).length}{" "}
                 项等待回复
               </Badge>
@@ -605,18 +625,22 @@ export function TodayView({
             {theirsItems.length === 0 ? (
               <p className="w3a-muted">暂无等待对方反馈的事项。</p>
             ) : isLive ? (
-              (theirsItems as LedgerCommitment[]).map((cm) => (
-                <div key={cm.id} className="wb-ctx-row" data-today-commitment={cm.id}>
-                  <Checkbox
-                    checked={isCommitmentCompleted(cm)}
-                    onCheckedChange={() => void handleToggleLiveCommitment(cm)}
-                    label={cm.counterparty ? `${cm.counterparty} · ${cm.title}` : cm.title}
-                  />
-                  <span className="wb-ctx-role">
-                    {cm.dueAtMs ? new Date(cm.dueAtMs).toLocaleDateString("zh-CN") : "等待中"}
-                  </span>
-                </div>
-              ))
+              (theirsItems as LedgerCommitment[]).map((cm) => {
+                const released = isCommitmentReleased(cm);
+                return (
+                  <div key={cm.id} className="wb-ctx-row" data-today-commitment={cm.id}>
+                    <Checkbox
+                      checked={isCommitmentCompleted(cm) || released}
+                      disabled={released}
+                      onCheckedChange={() => void handleToggleLiveCommitment(cm)}
+                      label={cm.counterparty ? `${cm.counterparty} · ${cm.title}` : cm.title}
+                    />
+                    <span className="wb-ctx-role">
+                      {released ? "已取消" : cm.dueAtMs ? new Date(cm.dueAtMs).toLocaleDateString("zh-CN") : "等待中"}
+                    </span>
+                  </div>
+                );
+              })
             ) : (
               (theirsItems as TaskCommitmentItem[]).map((cm) => (
                 <div key={cm.id} className="wb-ctx-row" data-today-commitment={cm.id}>
@@ -648,10 +672,13 @@ export function TodayView({
 
           {loading ? (
             <div className="w3a-empty-box">正在同步当日记录…</div>
-          ) : dayBlocks.length === 0 && distilledMemories.length === 0 && wikiUpdates.length === 0 && feedReceipts.length === 0 ? (
-            <div className="w3a-empty-box">
+          ) : dayBlocks.length === 0 &&
+            distilledMemories.length === 0 &&
+            wikiUpdates.length === 0 &&
+            (selectedDate !== todayKey || feedReceipts.length === 0) ? (
+            <div className="w3a-empty-box" data-today-empty-timeline="">
               <Icon name="calendar" size="md" />
-              <span>{selectedDate} 暂无记录。上方随手记输入一句即可开始记录今天。</span>
+              <span>{selectedDate} 暂无记录。上方随手记输入一句即可开始记录当天。</span>
             </div>
           ) : (
             <div className="w3a-stack-sm">

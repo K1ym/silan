@@ -3,6 +3,7 @@ import { Badge, Button, Icon, Input } from "@silan/ui";
 import { cx } from "@silan/ui/foundation";
 import type { SilanW3aClient } from "../../transport/w3a-client.ts";
 import { describeDaemonError } from "../../transport/live-actions.ts";
+import { DaemonApiError } from "../../transport/types.ts";
 import type {
   MarginNote,
   NoteBacklinkSummary,
@@ -192,6 +193,15 @@ export function WikiSection({ isLive, w3a, activeSpaceId, onNotify }: WikiSectio
         onNotify("检测到你已手动修订部分页面，已保留你的手改内容未做覆盖。");
       }
     } catch (err) {
+      if (
+        err instanceof DaemonApiError &&
+        err.status === 409 &&
+        (err.body as { readonly status?: string } | null)?.status === "ConflictPreservedUserEdit"
+      ) {
+        setLastBatchId(null);
+        onNotify("检测到你已手动修订部分页面，已保留你的手改内容未做覆盖。");
+        return;
+      }
       const msg = describeDaemonError(err, "撤销知识页整理失败");
       setErrorMsg(msg);
       onNotify(msg);
@@ -312,7 +322,9 @@ export function WikiSection({ isLive, w3a, activeSpaceId, onNotify }: WikiSectio
                     onClick={() => setSelectedPageId(p.id)}
                   >
                     <span className="w3a-wiki-nav-title">{p.title}</span>
-                    <Badge variant="outline">{formatWikiStatusLabel(p.wikiStatus)}</Badge>
+                    <span className="w3a-wiki-nav-meta">
+                      <Badge variant="outline">{formatWikiStatusLabel(p.wikiStatus)}</Badge>
+                    </span>
                   </button>
                 );
               })}

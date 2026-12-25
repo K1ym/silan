@@ -15,7 +15,10 @@ import type {
   TaskCommitmentItem,
   WorkbenchSpaceItem,
 } from "../../workbench/types.ts";
-import { isCommitmentCompleted } from "../today/today-helpers.ts";
+import {
+  isCommitmentCompleted,
+  isCommitmentReleased,
+} from "../today/today-helpers.ts";
 
 const BackgroundBudgetPanel = lazy(() =>
   import("./BackgroundBudgetPanel.tsx").then((m) => ({ default: m.BackgroundBudgetPanel })),
@@ -62,18 +65,29 @@ export function GovernanceView({
   onNotify,
 }: GovernanceViewProps) {
   const isLive = connectionMode === "live";
-  const [liveCommitments, setLiveCommitments] = useState<readonly LedgerCommitment[] | null>(null);
+  const [liveCommitments, setLiveCommitments] = useState<readonly LedgerCommitment[] | null>(() =>
+    isLive ? [] : null,
+  );
+  const [commitmentsLoading, setCommitmentsLoading] = useState(isLive);
+  const [commitmentsError, setCommitmentsError] = useState<string | null>(null);
 
   const loadLiveCommitments = useCallback(async () => {
     if (!isLive) {
       setLiveCommitments(null);
+      setCommitmentsError(null);
+      setCommitmentsLoading(false);
       return;
     }
+    setLiveCommitments([]);
+    setCommitmentsLoading(true);
+    setCommitmentsError(null);
     try {
       const res = await client.listCommitments({ spaceId: activeSpace?.id });
       setLiveCommitments(res.commitments);
-    } catch {
-      // Keep bootstrap commitments fallback if space commitments endpoint is unavailable
+    } catch (err) {
+      setCommitmentsError(describeDaemonError(err, "读取跟进承诺列表失败"));
+    } finally {
+      setCommitmentsLoading(false);
     }
   }, [activeSpace?.id, client, isLive]);
 
@@ -82,15 +96,22 @@ export function GovernanceView({
   }, [loadLiveCommitments]);
 
   const handleToggleItem = async (id: string) => {
-    if (!isLive || !liveCommitments) {
+    if (!isLive) {
       onToggleCommitment(id);
       return;
     }
-    const target = liveCommitments.find((c) => c.id === id);
+    const target = liveCommitments?.find((c) => c.id === id) ?? null;
     if (!target) {
-      onToggleCommitment(id);
+      const msg = "未找到对应跟进承诺，请刷新列表后再试。";
+      setCommitmentsError(msg);
+      onNotify(msg);
       return;
     }
+    if (isCommitmentReleased(target)) {
+      onNotify("该跟进项已取消（终态），无需再修改状态。");
+      return;
+    }
+    setCommitmentsError(null);
     try {
       let updated: LedgerCommitment;
       if (isCommitmentCompleted(target)) {
@@ -104,21 +125,31 @@ export function GovernanceView({
       setLiveCommitments((prev) => (prev ? prev.map((c) => (c.id === updated.id ? updated : c)) : prev));
       onNotify(isCommitmentCompleted(updated) ? `已完成跟进项「${updated.title}」。` : `已重新打开「${updated.title}」。`);
     } catch (err) {
-      onNotify(describeDaemonError(err, "更新跟进状态失败"));
+      const msg = describeDaemonError(err, "更新跟进状态失败");
+      setCommitmentsError(msg);
+      onNotify(msg);
     }
   };
 
-  const displayCommitments: readonly TaskCommitmentItem[] =
-    isLive && liveCommitments
-      ? liveCommitments.map((c) => ({
-          id: c.id,
-          spaceId: c.spaceId,
-          title: c.title,
-          owner: c.direction === "owed_to_me" ? "theirs" : "mine",
-          dueLabel: c.dueAtMs ? new Date(c.dueAtMs).toLocaleDateString("zh-CN") : c.counterparty ?? "无截止日",
-          completed: isCommitmentCompleted(c),
-        }))
-      : commitments;
+  interface GovernanceCommitmentRow extends TaskCommitmentItem {
+    readonly released?: boolean;
+  }
+
+  const displayCommitments: readonly GovernanceCommitmentRow[] = isLive
+    ? (liveCommitments ?? []).map((c) => ({
+        id: c.id,
+        spaceId: c.spaceId,
+        title: c.title,
+        owner: c.direction === "owed_to_me" ? "theirs" : "mine",
+        dueLabel: isCommitmentReleased(c)
+          ? "已取消"
+          : c.dueAtMs
+            ? new Date(c.dueAtMs).toLocaleDateString("zh-CN")
+            : c.counterparty ?? "无截止日",
+        completed: isCommitmentCompleted(c) || isCommitmentReleased(c),
+        released: isCommitmentReleased(c),
+      }))
+    : commitments;
 
   const mine = displayCommitments.filter((c) => c.owner === "mine");
   const theirs = displayCommitments.filter((c) => c.owner === "theirs");
@@ -191,17 +222,32 @@ export function GovernanceView({
         {/* 2. Followups + Standing Workspace Grants */}
         <div className="w3a-grid-2">
           <section className="wb-section-card" aria-label="跟进清单">
+            {commitmentsError ? (
+              <div className="w3a-banner w3a-banner-danger" role="alert" data-commitments-error="">
+                <div className="w3a-banner-left">
+                  <Icon name="alert-circle" size="xs" />
+                  <span>{commitmentsError}</span>
+                </div>
+                <Button size="sm" variant="ghost" onClick={() => void loadLiveCommitments()}>
+                  重试
+                </Button>
+              </div>
+            ) : null}
+
             <div className="wb-ctx-sec-head">
               <span>我来跟进</span>
               <span>{mine.filter((c) => !c.completed).length} 项待办</span>
             </div>
-            {mine.length === 0 ? (
+            {commitmentsLoading && mine.length === 0 ? (
+              <p className="wb-ctx-note">正在读取当前空间跟进事项…</p>
+            ) : mine.length === 0 ? (
               <p className="wb-ctx-note">目前没有待你跟进的事项。</p>
             ) : (
               mine.map((item) => (
-                <div key={item.id} className="wb-ctx-row">
+                <div key={item.id} className="wb-ctx-row" data-gov-commitment={item.id}>
                   <Checkbox
                     checked={item.completed}
+                    disabled={item.released}
                     onCheckedChange={() => void handleToggleItem(item.id)}
                     label={item.title}
                   />
@@ -214,13 +260,16 @@ export function GovernanceView({
               <span>对方跟进</span>
               <span>{theirs.filter((c) => !c.completed).length} 项等待</span>
             </div>
-            {theirs.length === 0 ? (
+            {commitmentsLoading && theirs.length === 0 ? (
+              <p className="wb-ctx-note">正在读取等待对方跟进的事项…</p>
+            ) : theirs.length === 0 ? (
               <p className="wb-ctx-note">目前没有等待对方回复的跟进项。</p>
             ) : (
               theirs.map((item) => (
-                <div key={item.id} className="wb-ctx-row">
+                <div key={item.id} className="wb-ctx-row" data-gov-commitment={item.id}>
                   <Checkbox
                     checked={item.completed}
+                    disabled={item.released}
                     onCheckedChange={() => void handleToggleItem(item.id)}
                     label={item.title}
                   />

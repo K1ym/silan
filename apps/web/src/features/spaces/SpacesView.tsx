@@ -125,7 +125,7 @@ export function SpacesView({
           <div>
             <h1 className="wb-page-title">空间与协作者</h1>
             <p className="wb-page-sub">
-              个人私人空间与 3–5 人共享空间天然隔离：只共享你明确约定的交付物，私人底价与个人记忆默认留在本机。
+              个人私人空间与 3–5 人共享空间天然隔离：只共享你明确约定的交付物，个人记忆与私密信息默认留在本机。
             </p>
           </div>
           <div className="w3a-page-actions">
@@ -162,7 +162,7 @@ export function SpacesView({
         <section className="w3a-stack" aria-label="共享空间清单" data-shared-spaces-section="">
           <div className="w3a-row">
             <h2 className="w3a-card-title">3–5 人共享空间（{sharedSpaces.length}）</h2>
-            <span className="w3a-muted">仅共享约定交付物，个人记忆与私人底价默认隔离</span>
+            <span className="w3a-muted">仅共享约定交付物，个人记忆与私密信息默认隔离</span>
           </div>
           {sharedSpaces.length === 0 ? (
             <div className="w3a-empty-box">

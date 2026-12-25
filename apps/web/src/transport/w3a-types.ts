@@ -36,6 +36,7 @@ import type {
   SharedSpaceMember,
   SharedSpacePrivateDraft,
   SharedSpaceSyncRecord,
+  SharedSpaceWithdrawalReceipt,
   Space,
   TensionCard,
   TensionPredicate,
@@ -43,6 +44,7 @@ import type {
   WikiLintReport,
   WikiPageStatus,
   WikiUndoResult,
+  WithdrawSharedSpaceBody,
 } from "@silan/contracts";
 
 // ── Today & Commitments ──────────────────────────────────────────────────────
@@ -200,7 +202,7 @@ export interface PromotePreferenceSampleInput {
 
 export interface PromotePreferenceSampleResponseView {
   readonly promoted: boolean;
-  readonly status: "trial_buffered" | "promoted";
+  readonly status: "trial" | "promoted";
   readonly recurrenceCount: number;
   readonly memoryEntry: MemoryListEntryView;
   readonly synthesisRevision?: number;
@@ -351,6 +353,11 @@ export interface SharedSpaceForgetResponseView {
   readonly shredOutcome: Record<string, unknown>;
 }
 
+export interface WithdrawSharedSpaceResponseView {
+  readonly receipt: SharedSpaceWithdrawalReceipt;
+  readonly sharedSpace: SharedSpace;
+}
+
 export interface SpaceCollaborationSummaryItemView {
   readonly run: {
     readonly id: string;
@@ -404,6 +411,7 @@ export type {
   SharedSpaceMember,
   SharedSpacePrivateDraft,
   SharedSpaceSyncRecord,
+  SharedSpaceWithdrawalReceipt,
   Space,
   TensionCard,
   TensionPredicate,
@@ -411,4 +419,5 @@ export type {
   WikiLintReport,
   WikiPageStatus,
   WikiUndoResult,
+  WithdrawSharedSpaceBody,
 };

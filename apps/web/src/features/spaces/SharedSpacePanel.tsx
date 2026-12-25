@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertDialog, Badge, Button, Dialog, Icon, Input, Select } from "@silan/ui";
 import { describeDaemonError } from "../../transport/live-actions.ts";
-import type { SilanW3aClient } from "../../transport/w3a-client.ts";
+import { isShareWithdrawn409, type SilanW3aClient } from "../../transport/w3a-client.ts";
 import type {
   SharedSpace,
   SharedSpaceDetailResponseView,
   SharedSpaceForgetReceipt,
   SharedSpaceInviteResponseView,
   SharedSpaceMember,
+  SharedSpaceWithdrawalReceipt,
   SpaceCollaborationSummaryItemView,
 } from "../../transport/w3a-types.ts";
 import type { ConnectionMode } from "../../workbench/types.ts";
@@ -31,7 +32,8 @@ export interface SharedSpacePanelProps {
 
 /**
  * 3–5 Person Shared Space Collaboration & Isolation Panel.
- * 1:1 wired to `/api/shared-spaces*` and `/api/spaces/:id/collaborations`.
+ * 1:1 wired to `/api/shared-spaces*`, `POST /:id/withdraw-share` (BE-W3), `POST /:id/forget`,
+ * and `/api/spaces/:id/collaborations`.
  */
 export function SharedSpacePanel({
   connectionMode,
@@ -44,6 +46,7 @@ export function SharedSpacePanel({
   const [loading, setLoading] = useState(isLive);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [collabError, setCollabError] = useState<string | null>(null);
   const [sharedSpaces, setSharedSpaces] = useState<readonly SharedSpace[]>(() =>
     isLive ? [] : createDemoSharedSpacesBundle().list.sharedSpaces,
   );
@@ -53,6 +56,9 @@ export function SharedSpacePanel({
   const [selectedSpaceId, setSelectedSpaceId] = useState<string>(() =>
     isLive ? "" : (createDemoSharedSpacesBundle().list.sharedSpaces[0]?.spaceId ?? ""),
   );
+  const selectedSpaceIdRef = useRef<string>(selectedSpaceId);
+  selectedSpaceIdRef.current = selectedSpaceId;
+
   const [detail, setDetail] = useState<SharedSpaceDetailResponseView | null>(() => {
     if (isLive) return null;
     const bundle = createDemoSharedSpacesBundle();
@@ -70,9 +76,11 @@ export function SharedSpacePanel({
   // Invite & honest receipts
   const [latestInvite, setLatestInvite] = useState<SharedSpaceInviteResponseView | null>(null);
   const [evictionDisclosure, setEvictionDisclosure] = useState<string | null>(null);
+  const [withdrawReceipt, setWithdrawReceipt] = useState<SharedSpaceWithdrawalReceipt | null>(null);
   const [forgetReceipt, setForgetReceipt] = useState<SharedSpaceForgetReceipt | null>(null);
   const [pendingEvictMember, setPendingEvictMember] = useState<SharedSpaceMember | null>(null);
-  const [withdrawConfirmOpen, setWithdrawConfirmOpen] = useState(false);
+  const [withdrawShareConfirmOpen, setWithdrawShareConfirmOpen] = useState(false);
+  const [forgetLocalConfirmOpen, setForgetLocalConfirmOpen] = useState(false);
 
   const loadSharedSpaceDetail = useCallback(
     async (spaceId: string) => {
@@ -90,7 +98,11 @@ export function SharedSpacePanel({
         setDetail(res);
         if (res.selfIdentity?.pubId) setSelfPubId(res.selfIdentity.pubId);
       } catch (err) {
-        setErrorMsg(describeDaemonError(err, "读取共享空间详情失败"));
+        setErrorMsg(
+          isShareWithdrawn409(err)
+            ? "该共享空间已撤回共享，增量同步已永久停止。"
+            : describeDaemonError(err, "读取共享空间详情失败"),
+        );
       }
     },
     [client, isLive],
@@ -106,25 +118,39 @@ export function SharedSpacePanel({
       setDetail(firstId ? (bundle.detailsById[firstId] ?? null) : null);
       setCollaborations(bundle.collaborations);
       setErrorMsg(null);
+      setCollabError(null);
       setLoading(false);
       return;
     }
 
     setLoading(true);
     setErrorMsg(null);
+    setCollabError(null);
     try {
-      const [listRes, collabRes] = await Promise.all([
+      const [listRes, collabSettled] = await Promise.all([
         client.listSharedSpacesFull(),
         activeSpaceId
-          ? client.listSpaceCollaborations(activeSpaceId).catch(() => ({ collaborations: [] }))
-          : Promise.resolve({ collaborations: [] }),
+          ? client.listSpaceCollaborations(activeSpaceId).then(
+              (value) => ({ ok: true as const, value }),
+              (reason: unknown) => ({ ok: false as const, reason }),
+            )
+          : Promise.resolve({
+              ok: true as const,
+              value: { collaborations: [] as readonly SpaceCollaborationSummaryItemView[] },
+            }),
       ]);
       const activeList = listRes.sharedSpaces.filter((s) => s.status !== "tombstoned");
       setSharedSpaces(activeList);
       setSelfPubId(listRes.selfIdentity?.pubId ?? null);
-      setCollaborations(collabRes.collaborations);
+      if (collabSettled.ok) {
+        setCollaborations(collabSettled.value.collaborations);
+      } else {
+        setCollaborations([]);
+        setCollabError(describeDaemonError(collabSettled.reason, "读取当前空间协作记录失败"));
+      }
+      const prevSelected = selectedSpaceIdRef.current;
       const targetId =
-        activeList.find((s) => s.spaceId === selectedSpaceId)?.spaceId ??
+        activeList.find((s) => s.spaceId === prevSelected)?.spaceId ??
         activeList[0]?.spaceId ??
         "";
       setSelectedSpaceId(targetId);
@@ -138,7 +164,7 @@ export function SharedSpacePanel({
     } finally {
       setLoading(false);
     }
-  }, [activeSpaceId, client, isLive, loadSharedSpaceDetail, selectedSpaceId]);
+  }, [activeSpaceId, client, isLive, loadSharedSpaceDetail]);
 
   useEffect(() => {
     void loadSharedSpaces();
@@ -210,6 +236,7 @@ export function SharedSpacePanel({
       setNewName("");
       setNewDesc("");
       setSelectedSpaceId(res.sharedSpace.spaceId);
+      selectedSpaceIdRef.current = res.sharedSpace.spaceId;
       await onRefreshSpaces();
       await loadSharedSpaces();
       onNotify(`已新建共享空间「${res.sharedSpace.name}」，可随时生成临时邀请口令。`);
@@ -241,7 +268,9 @@ export function SharedSpacePanel({
       setLatestInvite(res);
       onNotify("已生成 5 分钟有效的共享空间邀请口令。");
     } catch (err) {
-      const msg = describeDaemonError(err, "生成邀请口令失败");
+      const msg = isShareWithdrawn409(err)
+        ? "该共享空间已撤回共享，不能再生成新的邀请口令。"
+        : describeDaemonError(err, "生成邀请口令失败");
       setErrorMsg(msg);
       onNotify(msg);
     } finally {
@@ -283,7 +312,9 @@ export function SharedSpacePanel({
       await onRefreshSpaces();
       onNotify(`已移出协作者「${member.displayName}」，共享密钥已轮换至第 ${res.keyEpoch} 代。`);
     } catch (err) {
-      const msg = describeDaemonError(err, `移出「${member.displayName}」失败`);
+      const msg = isShareWithdrawn409(err)
+        ? "该共享空间已撤回共享，无需再单独移出成员。"
+        : describeDaemonError(err, `移出「${member.displayName}」失败`);
       setErrorMsg(msg);
       onNotify(msg);
     } finally {
@@ -291,10 +322,64 @@ export function SharedSpacePanel({
     }
   };
 
-  const handleConfirmWithdrawShared = async () => {
+  /** BE-W3: Withdraw sharing — rotates key & blocks future sync while keeping local copy intact. */
+  const handleConfirmWithdrawShare = async () => {
     if (!detail) return;
     const targetSpace = detail.sharedSpace;
-    setWithdrawConfirmOpen(false);
+    setWithdrawShareConfirmOpen(false);
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      if (!isLive) {
+        const now = Date.now();
+        setWithdrawReceipt({
+          spaceId: targetSpace.spaceId,
+          compartmentId: targetSpace.compartmentId,
+          shareWithdrawn: true,
+          wholeSpaceWithdrawn: true,
+          newKeyEpoch: targetSpace.keyEpoch + 1,
+          revokedMemberPubIds: targetSpace.members
+            .filter((m) => m.status === "active" && m.pubId !== selfPubId)
+            .map((m) => m.pubId),
+          incrementalSyncBlocked: true,
+          revokedMemberOrShareAtMs: now,
+          previouslyDisclosedCannotBeRecalled: true,
+          honestBoundaryNote:
+            "已撤回共享并轮换密钥：后续增量同步与推送已立即阻断，你的本机历史副本仍完好保留；对方此前已接收的历史副本无法远程收回。",
+        });
+        setSharedSpaces((prev) => prev.filter((s) => s.spaceId !== targetSpace.spaceId));
+        setDetail(null);
+        setSelectedSpaceId("");
+        setLatestInvite(null);
+        onNotify(`已撤回「${targetSpace.name}」的共享同步，本机副本已保留。`);
+        return;
+      }
+
+      const res = await client.withdrawSharedSpace(targetSpace.spaceId, {
+        withdrawWholeSpace: true,
+        reason: "空间所有者主动撤回共享",
+      });
+      setWithdrawReceipt(res.receipt);
+      setLatestInvite(null);
+      await onRefreshSpaces();
+      await loadSharedSpaces();
+      onNotify(`已撤回「${targetSpace.name}」的共享同步，本机历史副本保持完好。`);
+    } catch (err) {
+      const msg = isShareWithdrawn409(err)
+        ? "该共享空间此前已完成撤回，增量同步已处于阻断状态。"
+        : describeDaemonError(err, "撤回共享失败");
+      setErrorMsg(msg);
+      onNotify(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Physical local erasure of shared space compartment & key (`POST /api/shared-spaces/:id/forget`). */
+  const handleConfirmForgetLocal = async () => {
+    if (!detail) return;
+    const targetSpace = detail.sharedSpace;
+    setForgetLocalConfirmOpen(false);
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -315,18 +400,29 @@ export function SharedSpacePanel({
         setSharedSpaces((prev) => prev.filter((s) => s.spaceId !== targetSpace.spaceId));
         setDetail(null);
         setSelectedSpaceId("");
-        onNotify(`已撤回共享并清理本机「${targetSpace.name}」副本。`);
+        onNotify(`已物理清理本机「${targetSpace.name}」副本。`);
         return;
       }
 
       const res = await client.forgetSharedSpace(targetSpace.spaceId);
       setForgetReceipt(res.receipt);
       setLatestInvite(null);
+      if (res.receipt.localPurgeStatus === "Shredded") {
+        client.reportShredded410(
+          {
+            code: "compartment_shredded",
+            error: "Shared space locally shredded",
+            compartmentId: res.receipt.compartmentId,
+            shreddedSpaceId: res.receipt.spaceId,
+          },
+          { spaceId: res.receipt.spaceId, compartmentId: res.receipt.compartmentId },
+        );
+      }
       await onRefreshSpaces();
       await loadSharedSpaces();
-      onNotify(`已撤回共享并清理本机「${targetSpace.name}」副本。`);
+      onNotify(`已物理清理本机「${targetSpace.name}」副本与共享密钥。`);
     } catch (err) {
-      const msg = describeDaemonError(err, "撤回共享并清理本地副本失败");
+      const msg = describeDaemonError(err, "彻底清理本地共享副本失败");
       setErrorMsg(msg);
       onNotify(msg);
     } finally {
@@ -364,11 +460,14 @@ export function SharedSpacePanel({
       </div>
 
       {errorMsg ? (
-        <div className="w3a-banner w3a-banner-danger" role="alert">
+        <div className="w3a-banner w3a-banner-danger" role="alert" data-shared-space-error="">
           <div className="w3a-banner-left">
             <Icon name="alert-circle" size="xs" />
             <span>{errorMsg}</span>
           </div>
+          <Button size="sm" variant="ghost" onClick={() => void loadSharedSpaces()}>
+            重试
+          </Button>
         </div>
       ) : null}
 
@@ -377,6 +476,18 @@ export function SharedSpacePanel({
           <div className="w3a-banner-left">
             <Icon name="info" size="xs" />
             <span>{evictionDisclosure}</span>
+          </div>
+        </div>
+      ) : null}
+
+      {withdrawReceipt ? (
+        <div className="w3a-banner w3a-banner-warn" role="status" data-share-withdraw-receipt="">
+          <div className="w3a-banner-left">
+            <Icon name="shield" size="xs" />
+            <span>
+              共享已撤回（新密钥第 {withdrawReceipt.newKeyEpoch} 代 · 增量同步已阻断）：
+              {withdrawReceipt.honestBoundaryNote}
+            </span>
           </div>
         </div>
       ) : null}
@@ -514,17 +625,30 @@ export function SharedSpacePanel({
                     ))
                   )}
 
+                  <div className="w3a-divider" />
+
                   <div className="w3a-row">
-                    <span className="w3a-muted">需要结束这段共享协作？</span>
-                    <Button
-                      size="sm"
-                      variant="danger-ghost"
-                      disabled={busy}
-                      data-withdraw-shared-btn=""
-                      onClick={() => setWithdrawConfirmOpen(true)}
-                    >
-                      撤回共享并清理本地副本…
-                    </Button>
+                    <span className="w3a-muted">结束共享或物理清理</span>
+                    <div className="w3a-page-actions">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={busy}
+                        data-withdraw-share-btn=""
+                        onClick={() => setWithdrawShareConfirmOpen(true)}
+                      >
+                        撤回共享（保留本地副本）
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger-ghost"
+                        disabled={busy}
+                        data-forget-shared-local-btn=""
+                        onClick={() => setForgetLocalConfirmOpen(true)}
+                      >
+                        彻底清理本地副本…
+                      </Button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -533,7 +657,20 @@ export function SharedSpacePanel({
         </div>
       )}
 
-      {collaborations.length > 0 ? (
+      {collabError ? (
+        <>
+          <div className="w3a-divider" />
+          <div className="w3a-banner w3a-banner-danger" role="alert" data-collab-error="">
+            <div className="w3a-banner-left">
+              <Icon name="alert-circle" size="xs" />
+              <span>{collabError}</span>
+            </div>
+            <Button size="sm" variant="ghost" onClick={() => void loadSharedSpaces()}>
+              重试
+            </Button>
+          </div>
+        </>
+      ) : collaborations.length > 0 ? (
         <>
           <div className="w3a-divider" />
           <div className="w3a-stack-sm">
@@ -664,23 +801,46 @@ export function SharedSpacePanel({
         </AlertDialog.Portal>
       </AlertDialog.Root>
 
-      {/* Withdraw / Forget Shared Space Confirmation */}
-      <AlertDialog.Root open={withdrawConfirmOpen} onOpenChange={setWithdrawConfirmOpen}>
+      {/* Withdraw Share Confirmation (Stops sync, preserves local copy) */}
+      <AlertDialog.Root open={withdrawShareConfirmOpen} onOpenChange={setWithdrawShareConfirmOpen}>
         <AlertDialog.Portal>
-          <AlertDialog.Content data-withdraw-confirm-dialog="">
-            <AlertDialog.Eyebrow tone="danger">不可逆 · 撤回共享并清理本地副本</AlertDialog.Eyebrow>
+          <AlertDialog.Content data-withdraw-share-dialog="">
+            <AlertDialog.Eyebrow tone="warning">撤回共享 · 停止后续同步</AlertDialog.Eyebrow>
             <AlertDialog.Title>
-              确认撤回共享并清理「{detail?.sharedSpace.name ?? ""}」的本地副本？
+              确认撤回「{detail?.sharedSpace.name ?? ""}」的共享同步？
             </AlertDialog.Title>
             <AlertDialog.Description>
-              确认后会立即停止共享同步并物理清理你本机中此共享空间的记录与密钥。其他协作者设备上先前已离线保存的副本无法远程删除。
+              撤回后会立即轮换密钥并阻断后续所有增量同步，你的本机历史副本会完好保留；其他协作者此前已接收的历史副本无法远程收回或删除。
             </AlertDialog.Description>
             <AlertDialog.Footer split>
               <AlertDialog.Cancel render={<Button variant="secondary" />}>取消</AlertDialog.Cancel>
               <AlertDialog.Action
-                render={<Button variant="danger" onClick={() => void handleConfirmWithdrawShared()} />}
+                render={<Button variant="primary" onClick={() => void handleConfirmWithdrawShare()} />}
               >
-                确认撤回并清理
+                确认撤回共享
+              </AlertDialog.Action>
+            </AlertDialog.Footer>
+          </AlertDialog.Content>
+        </AlertDialog.Portal>
+      </AlertDialog.Root>
+
+      {/* Forget Local Shared Space Confirmation (Physical local erasure) */}
+      <AlertDialog.Root open={forgetLocalConfirmOpen} onOpenChange={setForgetLocalConfirmOpen}>
+        <AlertDialog.Portal>
+          <AlertDialog.Content data-forget-shared-local-dialog="">
+            <AlertDialog.Eyebrow tone="danger">不可逆 · 彻底清理本地副本与密钥</AlertDialog.Eyebrow>
+            <AlertDialog.Title>
+              确认物理清理「{detail?.sharedSpace.name ?? ""}」的本地副本？
+            </AlertDialog.Title>
+            <AlertDialog.Description>
+              确认后会立即停止共享同步并从你的设备中物理清除此共享空间的全部记录与密钥，重启亦无法找回。其他协作者设备上先前已离线保存的副本无法远程删除。
+            </AlertDialog.Description>
+            <AlertDialog.Footer split>
+              <AlertDialog.Cancel render={<Button variant="secondary" />}>取消</AlertDialog.Cancel>
+              <AlertDialog.Action
+                render={<Button variant="danger" onClick={() => void handleConfirmForgetLocal()} />}
+              >
+                确认物理清理
               </AlertDialog.Action>
             </AlertDialog.Footer>
           </AlertDialog.Content>

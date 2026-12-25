@@ -23,6 +23,9 @@ export interface MemoryV2SectionProps {
   activeSpaceId: string | null;
   availability: HybridRetrievalAvailabilityView | null;
   bestEmbedding: BestEmbeddingResolutionView | null;
+  availabilityLoading?: boolean;
+  availabilityError?: string | null;
+  onRetryAvailability?: () => void;
   onNotify: (message: string) => void;
 }
 
@@ -32,6 +35,9 @@ export function MemoryV2Section({
   activeSpaceId,
   availability,
   bestEmbedding,
+  availabilityLoading = false,
+  availabilityError = null,
+  onRetryAvailability,
   onNotify,
 }: MemoryV2SectionProps) {
   const [layerFilter, setLayerFilter] = useState<"all" | MemoryLayer>("all");
@@ -216,15 +222,40 @@ export function MemoryV2Section({
             <Icon name="search" size="xs" />
             <span className="w3a-card-title">当前检索模式</span>
           </div>
-          <Badge
-            variant="soft"
-            tone={availability?.retrievalMode === "hybrid" ? "success" : "neutral"}
-            data-retrieval-mode={availability?.retrievalMode ?? "lexical_only"}
-          >
-            {availability ? formatRetrievalModeLabel(availability.retrievalMode) : "检测中…"}
-          </Badge>
+          <div className="w3a-page-actions">
+            <Badge
+              variant="soft"
+              tone={
+                availabilityError && !availability
+                  ? "warning"
+                  : availability?.retrievalMode === "hybrid"
+                    ? "success"
+                    : "neutral"
+              }
+              data-retrieval-mode={availability?.retrievalMode ?? (availabilityError ? "error" : "checking")}
+            >
+              {availability
+                ? formatRetrievalModeLabel(availability.retrievalMode)
+                : availabilityError
+                  ? "检测失败"
+                  : availabilityLoading
+                    ? "检测中…"
+                    : "未检测"}
+            </Badge>
+            {availabilityError && onRetryAvailability ? (
+              <Button size="sm" variant="ghost" data-retry-availability-btn="" onClick={onRetryAvailability}>
+                重试检测
+              </Button>
+            ) : null}
+          </div>
         </div>
-        <p className="w3a-muted">{formatRetrievalExplanation(availability, bestEmbedding)}</p>
+        {availabilityError ? (
+          <p className="w3a-muted" role="alert" data-availability-error="">
+            {availabilityError}
+          </p>
+        ) : (
+          <p className="w3a-muted">{formatRetrievalExplanation(availability, bestEmbedding)}</p>
+        )}
       </section>
 
       {/* Search & Filters */}

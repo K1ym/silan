@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import type { CompartmentShreddedError } from "@silan/contracts";
 import { Button, Tooltip, cx } from "@silan/ui";
 import { WorkspaceController } from "../transport/workspace-controller.ts";
 import { BottomCommandDock } from "./BottomCommandDock.tsx";
@@ -165,6 +166,16 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
       controller.resizeRightWorkbench(nextWidthPx, viewportWidth);
     },
     [controller, viewportWidth],
+  );
+
+  const handleShredded410 = useCallback(
+    (
+      shredded: CompartmentShreddedError,
+      hint?: { readonly spaceId?: string; readonly compartmentId?: string },
+    ) => {
+      controller.ledger.reconcileShredded410(shredded, hint);
+    },
+    [controller],
   );
 
   const showScrim = !canDockRight && (mobileLeftOpen || state.rightWorkbenchOpen);
@@ -346,6 +357,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
               onStopActiveRun={() => void controller.stopActiveRun()}
               onRequestUndoDemo={() => void controller.undoLastBatch()}
               onOpenForgetSpace={(spaceId) => controller.openForgetSpaceDialog(spaceId)}
+              onShredded410={handleShredded410}
               onNotify={(message) => controller.showToast(message)}
               onReturnToChat={() => controller.setPrimaryTab("chat")}
             />

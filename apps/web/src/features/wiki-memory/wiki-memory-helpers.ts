@@ -125,8 +125,12 @@ export function extractTrialPreferenceFromMemory(
   entry: MemoryListEntryView,
 ): { dimension: PreferenceDimension; level: string } | null {
   const tags = entry.tags ?? [];
-  const isTrial = tags.some((t) => t === "preference:trial" || t.startsWith("trial:"));
-  if (!isTrial && entry.layer === "L0" && entry.pinned) return null;
+  if (tags.includes("preference:promoted") || (entry.layer === "L0" && entry.pinned)) {
+    return null;
+  }
+  if (!tags.includes("preference:trial")) {
+    return null;
+  }
   let dim: PreferenceDimension | null = null;
   let level: string | null = null;
   for (const tag of tags) {
