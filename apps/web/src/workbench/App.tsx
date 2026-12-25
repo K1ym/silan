@@ -392,8 +392,8 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
           onCloseTab={(tabId) => controller.closeRightTab(tabId)}
           onCloseWorkbench={() => controller.toggleRightWorkbench(false)}
           onNoteSubTabChange={(noteId, tab) => controller.setNoteSubTab(noteId, tab)}
-          onSaveNoteParagraph={(noteId, blockId, content) =>
-            void controller.saveNoteParagraph(noteId, blockId, content)
+          onSaveNoteParagraph={(noteId, blockId, content, baseRevision) =>
+            void controller.saveNoteParagraph(noteId, blockId, content, baseRevision)
           }
           onAcknowledgeNoteReread={(noteId) => controller.acknowledgeNoteReread(noteId)}
           onUpdateSurfaceQty={(noteId, blockId, delta) =>

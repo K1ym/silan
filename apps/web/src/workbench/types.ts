@@ -138,6 +138,7 @@ export interface MessageApprovalModel {
   readonly kind: "grant_or_action" | "c3_revoke";
   readonly horizon: ApprovalTimeHorizon;
   readonly allowInPlaceTermOverride: boolean;
+  readonly allowedTermOverridePresets?: readonly ApprovalTermOverridePreset[];
   readonly proposedPreset: ApprovalTermOverridePreset;
   readonly selectedPreset: ApprovalTermOverridePreset;
   readonly customExpiresAtMs?: number;
@@ -151,6 +152,7 @@ export interface MessageApprovalModel {
   readonly activeRunCount?: number;
   readonly grantId?: string;
   readonly proposalDigestSha256?: string;
+  readonly hasResumeSnapshot?: boolean;
 }
 
 export interface MessageAwayPyramidModel {
@@ -389,6 +391,7 @@ export interface WorkbenchState {
   readonly liveActivity: WorkbenchLiveActivityState;
   readonly fiberDecisions: Readonly<Record<string, ApprovalDecisionState>>;
   readonly fiberRevokeProposals?: Readonly<Record<string, FiberRevokeProposalMeta>>;
+  readonly fiberSnapshotFlags?: Readonly<Record<string, boolean>>;
   readonly feedReceipts: readonly FeedReceiptItem[];
   readonly memories: readonly MemoryInsightItem[];
   readonly commitments: readonly TaskCommitmentItem[];

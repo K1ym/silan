@@ -146,8 +146,10 @@ export function OverlaysAndModals({
         <Dialog.Portal>
           <Dialog.Content aria-label="快捷指令与跳转" data-command-palette="">
             <Dialog.Header>
-              <Dialog.Title>快捷指令</Dialog.Title>
-              <Dialog.Description>快速切换对话、空间或展开右侧工作台。</Dialog.Description>
+              <div>
+                <Dialog.Title>快捷指令</Dialog.Title>
+                <Dialog.Description>快速切换对话、空间或展开右侧工作台。</Dialog.Description>
+              </div>
             </Dialog.Header>
             <Dialog.Body>
               <div className="wb-settings-grid">
@@ -299,10 +301,12 @@ export function OverlaysAndModals({
         <Dialog.Portal>
           <Dialog.Content aria-label="偏好设置与已授权设备" data-settings-dialog="">
             <Dialog.Header>
-              <Dialog.Title>偏好与设备</Dialog.Title>
-              <Dialog.Description>
-                界面外观、动效偏好、已授权个人设备与本机连接状态。
-              </Dialog.Description>
+              <div>
+                <Dialog.Title>偏好与设备</Dialog.Title>
+                <Dialog.Description>
+                  界面外观、动效偏好、已授权个人设备与本机连接状态。
+                </Dialog.Description>
+              </div>
             </Dialog.Header>
             <Dialog.Body>
               <div className="wb-settings-grid">
@@ -398,10 +402,12 @@ export function OverlaysAndModals({
         <Dialog.Portal>
           <Dialog.Content aria-label="连接本机工作区" data-auth-dialog="">
             <Dialog.Header>
-              <Dialog.Title>连接本机 Silan 工作区</Dialog.Title>
-              <Dialog.Description>
-                {connectionMessage ?? "输入本机访问口令后即可与你的真实空间和动态笔记实时同步。"}
-              </Dialog.Description>
+              <div>
+                <Dialog.Title>连接本机 Silan 工作区</Dialog.Title>
+                <Dialog.Description data-auth-message="">
+                  {connectionMessage ?? "输入本机访问口令后即可与你的真实空间和动态笔记实时同步。"}
+                </Dialog.Description>
+              </div>
             </Dialog.Header>
             <Dialog.Body>
               <Input

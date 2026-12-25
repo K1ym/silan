@@ -23,6 +23,8 @@ import {
   executeLiveResolveNoteConflict,
   executeLiveSaveNoteParagraph,
   executeLiveStopRun,
+  executeLiveUndoLastBatch,
+  hydrateSuspendedFiberDetail,
   reconcileLiveRunStatus,
   type LiveActionContext,
 } from "./live-actions.ts";
@@ -166,6 +168,7 @@ export class WorkspaceController {
       showToast: (msg) => this.showToast(msg),
       refreshThreadTurns: (spaceId, conversationId) =>
         refreshThreadTurnsFromDaemon(this.bootstrapHost(), spaceId, conversationId),
+      refreshGrants: (spaceId) => refreshGrantsFromDaemon(this.bootstrapHost(), spaceId),
     };
   }
 
@@ -269,6 +272,14 @@ export class WorkspaceController {
           typeof ev.payload.runId === "string"
         ) {
           void reconcileLiveRunStatus(this.liveCtx(), ev.spaceId, ev.payload.runId);
+        } else if (ev.type === "s2.fiber_suspended" && ev.spaceId) {
+          const fiberId = typeof ev.payload.fiberId === "string" ? ev.payload.fiberId : ev.entityId;
+          const convId =
+            this.state.threads.find((t) => t.spaceId === ev.spaceId)?.conversationId ??
+            this.getActiveThread()?.conversationId;
+          if (fiberId && convId) {
+            void hydrateSuspendedFiberDetail(this.liveCtx(), ev.spaceId, convId, fiberId);
+          }
         }
       },
       onNoteEvent: (ev) => {
@@ -680,32 +691,7 @@ export class WorkspaceController {
 
   async undoLastBatch(): Promise<boolean> {
     if (this.state.connectionMode === "live") {
-      const spaceId = this.state.activeSpaceId;
-      let batchId = this.state.lastBatchId;
-      try {
-        if (!batchId && spaceId) {
-          const listed = await this.client.listS2Batches(spaceId);
-          const undoableStatuses = new Set<string>(["committed", "partially_applied"]);
-          const candidate = [...listed.batches]
-            .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
-            .find((b) => undoableStatuses.has(b.status));
-          batchId = candidate?.batchId ?? null;
-        }
-        if (!spaceId || !batchId) {
-          this.showToast("当前空间没有可撤回的批量修改记录。");
-          return false;
-        }
-        await this.client.undoS2Batch(spaceId, batchId);
-        this.patch({ lastBatchId: null });
-        this.showToast("已按份核验文件摘要并撤回上一轮批量修改。");
-        return true;
-      } catch (err) {
-        if (err instanceof DaemonApiError && err.shredded410) {
-          this.ledger.reconcileShredded410(err.shredded410, { spaceId });
-        }
-        this.showToast(describeDaemonError(err, "撤回本轮修改失败"));
-        return false;
-      }
+      return executeLiveUndoLastBatch(this.liveCtx());
     }
     this.showToast("已按份核验文件摘要：你手改过的段落完好保留，其余变更已可安全回退。");
     return true;
@@ -719,9 +705,14 @@ export class WorkspaceController {
     this.patch({ notes: { ...this.state.notes, [noteId]: { ...note, activeTab } } });
   }
 
-  async saveNoteParagraph(noteId: string, blockId: string, nextContent: string): Promise<boolean> {
+  async saveNoteParagraph(
+    noteId: string,
+    blockId: string,
+    nextContent: string,
+    baseRevisionOverride?: number,
+  ): Promise<boolean> {
     if (this.state.connectionMode === "live") {
-      return executeLiveSaveNoteParagraph(this.liveCtx(), noteId, blockId, nextContent);
+      return executeLiveSaveNoteParagraph(this.liveCtx(), noteId, blockId, nextContent, baseRevisionOverride);
     }
     const local = reduceSaveNoteLocally(this.state, noteId, blockId, nextContent);
     if (!local) return false;

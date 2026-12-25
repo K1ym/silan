@@ -175,7 +175,7 @@ export function BottomCommandDock({
                 <span className="wb-docked-strip-left">
                   <StatusDot status={liveActivity.status} showLabel={false} />
                   <span className="wb-docked-strip-title">
-                    右侧实况运行中 · {liveActivity.elapsedLabel}
+                    {isRunning ? `右侧实况运行中 · ${liveActivity.elapsedLabel}` : `右侧实况已停靠 · ${liveActivity.elapsedLabel}`}
                   </span>
                 </span>
                 <Button

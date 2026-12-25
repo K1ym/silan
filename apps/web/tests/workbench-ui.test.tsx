@@ -216,4 +216,57 @@ describe("Silan Main Workbench React 19 UI (Stage 5 #S1–#S4 = AAAA + Muse)", (
 
     controller.dispose();
   });
+
+  it("renders 待确认 indicator on main_inbox thread row when pending approval exists and clears on settle", async () => {
+    const user = userEvent.setup();
+    const { controller, container } = mountApp(1280);
+    const snap = controller.getSnapshot();
+    const mainThread = snap.threads.find((t) => t.kind === "main_inbox")!;
+    const sideApproval = snap.threads
+      .flatMap((t) => t.messages)
+      .find((m) => m.approval?.kind === "grant_or_action")!.approval!;
+
+    // Register and attach a pending approval to main_inbox so SidebarList displays 待确认 and settles cleanly via ledger
+    act(() => {
+      controller.ledger.registerApprovalCard(
+        mainThread.spaceId,
+        mainThread.conversationId,
+        {
+          fiberId: "fiber_main_pending_01",
+          kind: "confirmation",
+          summary: sideApproval.question,
+          approvalHorizon: { kind: "once_this_turn", promotesToStandingGrant: false },
+        },
+        Date.now(),
+      );
+      const cur = controller.getSnapshot();
+      (controller as unknown as { patch: (p: unknown) => void }).patch({
+        activeThreadId: mainThread.id,
+        threads: cur.threads.map((t) =>
+          t.id === mainThread.id
+            ? {
+                ...t,
+                messages: [
+                  ...t.messages,
+                  {
+                    id: "m_main_pending_1",
+                    kind: "assistant_deep" as const,
+                    timestampLabel: "刚刚",
+                    approval: { ...sideApproval, fiberId: "fiber_main_pending_01" },
+                  },
+                ],
+              }
+            : t,
+        ),
+      });
+    });
+
+    const mainRow = container.querySelector<HTMLElement>(`[data-thread-row="${mainThread.id}"]`)!;
+    expect(mainRow.textContent).toContain("待确认");
+
+    await user.click(container.querySelector<HTMLElement>('[data-fiber-id="fiber_main_pending_01"] [data-approval-action="approve"]')!);
+    expect(mainRow.textContent).not.toContain("待确认");
+
+    controller.dispose();
+  });
 });

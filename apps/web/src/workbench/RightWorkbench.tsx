@@ -37,7 +37,7 @@ export interface RightWorkbenchProps {
   onCloseTab: (tabId: string) => void;
   onCloseWorkbench: () => void;
   onNoteSubTabChange: (noteId: string, tab: "body" | "history" | "info") => void;
-  onSaveNoteParagraph: (noteId: string, blockId: string, content: string) => void;
+  onSaveNoteParagraph: (noteId: string, blockId: string, content: string, baseRevision?: number) => void;
   onAcknowledgeNoteReread: (noteId: string) => void;
   onUpdateSurfaceQty: (noteId: string, blockId: string, delta: number) => void;
   onTriggerSampleConflict: (noteId: string) => void;
@@ -323,7 +323,9 @@ export function RightWorkbench({
               note={activeNote}
               isOfflineDemo={isOfflineDemo}
               onTabChange={(t) => onNoteSubTabChange(activeNote.id, t)}
-              onSaveParagraph={(blockId, content) => onSaveNoteParagraph(activeNote.id, blockId, content)}
+              onSaveParagraph={(blockId, content, baseRevision) =>
+                onSaveNoteParagraph(activeNote.id, blockId, content, baseRevision)
+              }
               onAcknowledgeReread={() => onAcknowledgeNoteReread(activeNote.id)}
               onUpdateSurfaceQty={(blockId, delta) => onUpdateSurfaceQty(activeNote.id, blockId, delta)}
               onTriggerSampleConflict={() => onTriggerSampleConflict(activeNote.id)}

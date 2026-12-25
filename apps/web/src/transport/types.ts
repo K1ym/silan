@@ -218,6 +218,7 @@ export interface SuspendedFiberDetail {
   readonly conversationId?: string | null;
   readonly turnId?: string | null;
   readonly toolName?: string | null;
+  readonly hasResumeSnapshot?: boolean;
 }
 
 export interface StageS2BatchRequestInput {

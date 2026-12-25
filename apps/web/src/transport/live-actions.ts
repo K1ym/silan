@@ -1,10 +1,16 @@
 import type { ApprovalTermOverridePreset, ThreeWayConflictBlockItem } from "@silan/ui";
+import type { ApprovalTimeHorizon } from "@silan/contracts";
 import type { ThreadStateLedger } from "../state/index.ts";
 import type { WorkbenchState, WorkbenchThreadItem } from "../workbench/types.ts";
 import type { SilanDaemonClient } from "./daemon-client.ts";
-import { buildRevokeGrantDecision, mapDaemonNote, presetToGrantDecision } from "./daemon-hydration.ts";
+import {
+  buildRevokeGrantDecision,
+  computeDiffHighlightRange,
+  mapDaemonNote,
+  presetToGrantDecision,
+} from "./daemon-hydration.ts";
 import { findRealEntryIdForFiber } from "./ledger-projection.ts";
-import { DaemonApiError } from "./types.ts";
+import { DaemonApiError, type SuspendedFiberDetail } from "./types.ts";
 
 export interface LiveActionContext {
   readonly client: SilanDaemonClient;
@@ -13,6 +19,19 @@ export interface LiveActionContext {
   readonly patch: (next: Partial<WorkbenchState>) => void;
   readonly showToast: (msg: string) => void;
   readonly refreshThreadTurns: (spaceId: string, conversationId: string) => Promise<void>;
+  readonly refreshGrants?: (spaceId: string) => Promise<void>;
+}
+
+export function deriveFiberApprovalHorizon(fiber: SuspendedFiberDetail): ApprovalTimeHorizon {
+  if (fiber.approvalHorizon) return fiber.approvalHorizon;
+  const term = fiber.grantProposal?.term;
+  if (term?.kind === "until_revoked") {
+    return { kind: "until_revoked", excludesExternalAndPayment: true, revocable: true };
+  }
+  if (term?.kind === "finite") {
+    return { kind: "finite", expiresAtMs: term.expiresAtMs, revocable: true };
+  }
+  return { kind: "once_this_turn", promotesToStandingGrant: false };
 }
 
 export function describeDaemonError(err: unknown, fallback: string): string {
@@ -361,9 +380,14 @@ export async function hydrateSuspendedFiberDetail(
   if (ctx.ledger.getSnapshot().shreddedSpaceIds.includes(spaceId)) return;
   try {
     const { fiber } = await ctx.client.getS2Fiber(spaceId, fiberId);
-    if (fiber.grantRevokeProposal) {
-      ctx.patch({
-        fiberRevokeProposals: {
+    if (fiber.status !== "suspended") return;
+    const targetConversationId = fiber.conversationId ?? conversationId;
+    const nextSnapshotFlags = {
+      ...(ctx.getState().fiberSnapshotFlags ?? {}),
+      [fiber.fiberId]: Boolean(fiber.hasResumeSnapshot),
+    };
+    const nextRevokeProposals = fiber.grantRevokeProposal
+      ? {
           ...(ctx.getState().fiberRevokeProposals ?? {}),
           [fiber.fiberId]: {
             grantId: fiber.grantRevokeProposal.grantId,
@@ -371,17 +395,20 @@ export async function hydrateSuspendedFiberDetail(
             term: fiber.grantRevokeProposal.term,
             proposalDigestSha256: fiber.grantRevokeProposal.proposalDigestSha256,
           },
-        },
-      });
-    }
+        }
+      : undefined;
+    ctx.patch({
+      fiberSnapshotFlags: nextSnapshotFlags,
+      ...(nextRevokeProposals ? { fiberRevokeProposals: nextRevokeProposals } : {}),
+    });
     ctx.ledger.registerApprovalCard(
       spaceId,
-      conversationId,
+      targetConversationId,
       {
         fiberId: fiber.fiberId,
         kind: fiber.kind,
         summary: fiber.summary,
-        approvalHorizon: fiber.approvalHorizon ?? { kind: "once_this_turn", promotesToStandingGrant: false },
+        approvalHorizon: deriveFiberApprovalHorizon(fiber),
         ...(fiber.targetMountRoot ? { targetMountRoot: fiber.targetMountRoot } : {}),
         ...(fiber.batchId ? { batchId: fiber.batchId } : {}),
         ...(fiber.grantProposal ? { grantProposal: fiber.grantProposal } : {}),
@@ -465,9 +492,10 @@ export async function executeLiveDecideApproval(
           ? presetToGrantDecision(opts.preset, digest, opts.customExpiresAtMs)
           : undefined;
 
+    const shouldContinueRun = approved && approvalModel?.hasResumeSnapshot !== false;
     const res = await ctx.client.resumeS2Fiber(thread.spaceId, fiberId, {
       approved,
-      continueRun: approved,
+      continueRun: shouldContinueRun,
       grantDecision,
     });
     ctx.ledger.reconcileResumeResponse(
@@ -480,6 +508,13 @@ export async function executeLiveDecideApproval(
     );
     if (res.batchId) {
       ctx.patch({ lastBatchId: res.batchId });
+    }
+    if (
+      res.grantOutcome?.status === "created" ||
+      res.grantRevokeOutcome?.status === "revoked" ||
+      (approved && (opts?.isRevoke || grantDecision?.mode === "entrust"))
+    ) {
+      await ctx.refreshGrants?.(thread.spaceId);
     }
     ctx.showToast(
       opts?.isRevoke
@@ -514,12 +549,14 @@ export async function executeLiveSaveNoteParagraph(
   noteId: string,
   blockId: string,
   nextContent: string,
+  baseRevisionOverride?: number,
 ): Promise<boolean> {
   const note = ctx.getState().notes[noteId];
   if (!note) return false;
+  const baseRevision = baseRevisionOverride ?? note.revision;
   try {
     const res = await ctx.client.editNote(note.spaceId, note.id, {
-      baseRevision: note.revision,
+      baseRevision,
       operations: [{ op: "update", blockId, content: nextContent }],
     });
     ctx.patch({
@@ -537,16 +574,45 @@ export async function executeLiveSaveNoteParagraph(
   } catch (err) {
     if (handleShred410IfPresent(ctx, err, note.spaceId)) return false;
     if (err instanceof DaemonApiError && err.conflict409?.code === "revision_conflict") {
-      const conflicts: ThreeWayConflictBlockItem[] = (err.conflict409.conflicts ?? []).map((c) => ({
-        blockId: c.blockId,
-        conflictKind: c.kind,
-        humanVersion: { text: nextContent, savedAtLabel: "刚刚手改" },
-        agentProposal: {
-          text: c.currentContent ?? c.attemptedContent ?? "",
-          baseRevision: err.conflict409?.expectedRevision ?? note.revision,
-        },
-        resolutionState: "unresolved",
-      }));
+      const serverConflicts = err.conflict409.conflicts ?? [];
+      const fallbackBlock = note.blocks.find((b) => b.id === blockId);
+      const conflicts: ThreeWayConflictBlockItem[] =
+        serverConflicts.length > 0
+          ? serverConflicts.map((c) => {
+              const agentText = c.currentContent ?? c.attemptedContent ?? fallbackBlock?.content ?? "";
+              return {
+                blockId: c.blockId,
+                conflictKind: c.kind,
+                humanVersion: {
+                  text: nextContent,
+                  savedAtLabel: "刚刚手改",
+                  highlightRange: computeDiffHighlightRange(nextContent, agentText),
+                },
+                agentProposal: {
+                  text: agentText,
+                  baseRevision: err.conflict409?.expectedRevision ?? baseRevision,
+                  highlightRange: computeDiffHighlightRange(agentText, nextContent),
+                },
+                resolutionState: "unresolved",
+              };
+            })
+          : [
+              {
+                blockId,
+                conflictKind: "modified",
+                humanVersion: {
+                  text: nextContent,
+                  savedAtLabel: "刚刚手改",
+                  highlightRange: computeDiffHighlightRange(nextContent, fallbackBlock?.content ?? ""),
+                },
+                agentProposal: {
+                  text: fallbackBlock?.content ?? "",
+                  baseRevision: err.conflict409.expectedRevision ?? baseRevision,
+                  highlightRange: computeDiffHighlightRange(fallbackBlock?.content ?? "", nextContent),
+                },
+                resolutionState: "unresolved",
+              },
+            ];
       ctx.patch({
         notes: {
           ...ctx.getState().notes,
@@ -554,8 +620,8 @@ export async function executeLiveSaveNoteParagraph(
             ...note,
             syncState: { kind: "conflict_pending", conflictCount: Math.max(1, conflicts.length) },
             conflict409: {
-              baseRevision: err.conflict409.expectedRevision ?? note.revision,
-              currentRevision: err.conflict409.actualRevision ?? note.revision + 1,
+              baseRevision: err.conflict409.expectedRevision ?? baseRevision,
+              currentRevision: err.conflict409.actualRevision ?? Math.max(note.revision, baseRevision + 1),
               preservedCleanBlockCount: Math.max(1, note.blocks.length - conflicts.length),
               blocks: conflicts,
             },
@@ -615,6 +681,51 @@ export async function executeLiveResolveNoteConflict(
   } catch (err) {
     if (handleShred410IfPresent(ctx, err, note.spaceId)) return false;
     ctx.showToast(describeDaemonError(err, "写回冲突合并版本失败"));
+    return false;
+  }
+}
+
+export async function executeLiveUndoLastBatch(ctx: LiveActionContext): Promise<boolean> {
+  const spaceId = ctx.getState().activeSpaceId;
+  if (!spaceId) {
+    ctx.showToast("当前空间没有可撤回的批量修改记录。");
+    return false;
+  }
+  try {
+    const listed = await ctx.client.listS2Batches(spaceId);
+    const undoableStatuses = new Set<string>(["committed", "partially_applied"]);
+    const candidate = listed.batches
+      .map((batch, idx) => ({ batch, idx }))
+      .filter(({ batch }) => undoableStatuses.has(batch.status))
+      .sort(
+        (a, b) =>
+          b.batch.updatedAtMs - a.batch.updatedAtMs ||
+          b.batch.createdAtMs - a.batch.createdAtMs ||
+          b.idx - a.idx,
+      )[0]?.batch;
+    const batchId = candidate?.batchId ?? null;
+    if (!batchId) {
+      ctx.patch({ lastBatchId: null });
+      ctx.showToast("当前空间没有可撤回的批量修改记录。");
+      return false;
+    }
+    await ctx.client.undoS2Batch(spaceId, batchId);
+    const refreshedNotes = await ctx.client.listNotes(spaceId).catch(() => null);
+    const curNotes = ctx.getState().notes;
+    const nextNotes = refreshedNotes
+      ? {
+          ...curNotes,
+          ...Object.fromEntries(
+            refreshedNotes.notes.map((n) => [n.id, mapDaemonNote(n, curNotes[n.id], "已撤回并同步")]),
+          ),
+        }
+      : curNotes;
+    ctx.patch({ lastBatchId: null, notes: nextNotes });
+    ctx.showToast("已按份核验文件摘要并撤回上一轮批量修改。");
+    return true;
+  } catch (err) {
+    if (handleShred410IfPresent(ctx, err, spaceId)) return false;
+    ctx.showToast(describeDaemonError(err, "撤回本轮修改失败"));
     return false;
   }
 }

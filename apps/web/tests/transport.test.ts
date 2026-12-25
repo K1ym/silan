@@ -729,3 +729,329 @@ test("[R2-m1] cross-space workspace_grant WS event does not overwrite active spa
     controller.dispose();
   }
 });
+
+test("[FE-W2b] mapDaemonNote hydrates surfaceMeta cleanly and preserves conflict409 / manual_edit_unread on WS refresh", async () => {
+  const { mapDaemonNote, computeDiffHighlightRange } = await import("../src/transport/daemon-hydration.ts");
+  const now = Date.now();
+  const mapped = mapDaemonNote({
+    id: "note_live_s1",
+    spaceId: "sp_1",
+    compartmentId: "cmp_sp_1",
+    title: "验收笔记",
+    revision: 1,
+    sections: [],
+    tags: [],
+    createdAtMs: now,
+    updatedAtMs: now,
+    blocks: [
+      {
+        id: "b1",
+        noteId: "note_live_s1",
+        sectionId: null,
+        position: 0,
+        kind: "paragraph",
+        headingLevel: null,
+        content: "初始内容",
+        contentHash: "h1",
+        author: "user",
+        attribution: { author: "user", actorId: "human:local-session", createdAtMs: now, updatedAtMs: now, revision: 1 },
+      },
+      {
+        id: "b_surf",
+        noteId: "note_live_s1",
+        sectionId: null,
+        position: 1,
+        kind: "surface",
+        headingLevel: null,
+        content: JSON.stringify({
+          title: "测算模块",
+          formula: "单价 × 数量",
+          unitPrice: 120,
+          quantity: 5,
+          unitLabel: "件",
+          lossRate: 0.05,
+        }),
+        contentHash: "h2",
+        author: "persona",
+        attribution: { author: "persona", actorId: "silan:brain", createdAtMs: now, updatedAtMs: now, revision: 1 },
+      },
+    ],
+  });
+  assert.equal(mapped.blocks[1]?.surfaceMeta?.title, "测算模块");
+  assert.equal(mapped.blocks[1]?.surfaceMeta?.unitPrice, 120);
+  assert.equal(mapped.blocks[1]?.surfaceMeta?.quantity, 5);
+
+  // Preserve manual_edit_unread on same-revision self-echo and preserve active conflict409
+  const withConflict = {
+    ...mapped,
+    syncState: { kind: "conflict_pending" as const, conflictCount: 1 },
+    conflict409: {
+      baseRevision: 1,
+      currentRevision: 2,
+      preservedCleanBlockCount: 1,
+      blocks: [buildSample409ConflictBlock(1)],
+    },
+  };
+  const afterWs = mapDaemonNote(
+    {
+      id: "note_live_s1",
+      spaceId: "sp_1",
+      compartmentId: "cmp_sp_1",
+      title: "验收笔记",
+      revision: 2,
+      sections: [],
+      tags: [],
+      createdAtMs: now,
+      updatedAtMs: now + 1000,
+      blocks: [
+        {
+          id: "b1",
+          noteId: "note_live_s1",
+          sectionId: null,
+          position: 0,
+          kind: "paragraph",
+          headingLevel: null,
+          content: "服务端更新",
+          contentHash: "h3",
+          author: "persona",
+          attribution: { author: "persona", actorId: "silan:brain", createdAtMs: now, updatedAtMs: now + 1000, revision: 2 },
+        },
+      ],
+    },
+    withConflict,
+  );
+  assert.equal(afterWs.syncState.kind, "conflict_pending");
+  assert.ok(afterWs.conflict409, "Unresolved 409 conflict panel must not be wiped by WS note.updated");
+  assert.deepEqual(computeDiffHighlightRange("白玫瑰人工修订", "白玫瑰服务端修订"), [3, 5]);
+});
+
+test("[FE-W2b] projectLedgerIntoWorkbenchState ignores stale demo threads in liveActivity and localizes non-trivial receipts", () => {
+  const ledger = createThreadStateLedger();
+  // Register a ghost offline_demo thread with a suspended fiber
+  ledger.registerThread("space_flower", "conv_main", { compartmentId: "cmp_demo", initialCursor: 0 });
+  ledger.registerApprovalCard(
+    "space_flower",
+    "conv_main",
+    {
+      fiberId: "fiber_demo_ghost",
+      kind: "confirmation",
+      summary: "花店示范审批",
+      approvalHorizon: { kind: "once_this_turn", promotesToStandingGrant: false },
+    },
+    1000,
+  );
+
+  // Register real live space/thread with a clean completed run AND a stopped run
+  const spaceId = "sp_live_real";
+  const convId = "conv_live_1";
+  const threadId = makeThreadId(spaceId, convId);
+  ledger.registerThread(spaceId, convId, { compartmentId: "cmp_live_real", initialCursor: 1 });
+  ledger.reconcileRunStatus(
+    {
+      runId: "run_clean_1",
+      attemptId: "att_clean_1",
+      attemptCount: 1,
+      spaceId,
+      conversationId: convId,
+      turnId: "turn_clean_1",
+      clientRequestId: null,
+      attemptStatus: "completed",
+      runStatus: "completed",
+      stopReason: null,
+      suspendedFiberId: null,
+      replayForbidden: false,
+      startedAtMs: 1800,
+      endedAtMs: 2000,
+      knownCostUsd: 0,
+      costState: "none",
+      effectState: "none",
+      dispatchedEffectIds: [],
+      unknownEffectIds: [],
+      batches: [],
+      notes: [],
+      touchedNotes: [],
+      tools: [],
+      hasCommittedTurn: true,
+      replyText: "已为你整理好当前空间摘要，所有本地笔记均可直接编辑。",
+      turn: {
+        id: "turn_clean_1",
+        conversationId: convId,
+        assistantReply: "已为你整理好当前空间摘要，所有本地笔记均可直接编辑。",
+        mode: null,
+        createdAtMs: 2000,
+      },
+      twoLineReceipt: { actionLine: "已完成整理。", remainingLine: "无剩余任务。" },
+      pyramidSummary: {
+        headline: "已为你整理好当前空间摘要，所有本地笔记均可直接编辑。",
+        artifactRefs: [],
+        evidenceBullets: ["已完成整理"],
+        pendingDecision: null,
+      },
+      snapshotCursor: 2,
+    },
+    2100,
+  );
+  ledger.reconcileRunStatus(
+    {
+      runId: "run_stopped_2",
+      attemptId: "att_stopped_2",
+      attemptCount: 1,
+      spaceId,
+      conversationId: convId,
+      turnId: "turn_stopped_2",
+      clientRequestId: null,
+      attemptStatus: "interrupted",
+      runStatus: "interrupted",
+      stopReason: "user_stop",
+      suspendedFiberId: null,
+      replayForbidden: false,
+      startedAtMs: 2800,
+      endedAtMs: 3000,
+      knownCostUsd: 0,
+      costState: "none",
+      effectState: "none",
+      dispatchedEffectIds: [],
+      unknownEffectIds: [],
+      batches: [],
+      notes: [],
+      touchedNotes: [],
+      tools: [],
+      hasCommittedTurn: true,
+      replyText: "已中途停止。",
+      turn: {
+        id: "turn_stopped_2",
+        conversationId: convId,
+        assistantReply: "已中途停止。",
+        mode: null,
+        createdAtMs: 3000,
+      },
+      twoLineReceipt: { actionLine: "已停止任务。", remainingLine: "剩余 1 项未写入。" },
+      snapshotCursor: 3,
+    },
+    3100,
+  );
+
+  const base = createInitialWorkbenchState("http://127.0.0.1:4799");
+  const liveState = {
+    ...base,
+    connectionMode: "live" as const,
+    activeSpaceId: spaceId,
+    activeThreadId: threadId,
+    liveActivity: { ...base.liveActivity, visible: false, runId: null, stepLabel: "" },
+    spaces: [{ ...base.spaces[0]!, id: spaceId, compartmentId: "cmp_live_real" }],
+    threads: [{ ...base.threads[0]!, id: threadId, spaceId, conversationId: convId, messages: [] }],
+  };
+
+  const projected = projectLedgerIntoWorkbenchState(liveState, ledger.getSnapshot());
+  assert.equal(projected.liveActivity.visible, false, "Ghost demo thread in ledger must NEVER trigger liveActivity bar");
+  const msgs = projected.threads[0]!.messages;
+  const cleanAssistant = msgs.find((m) => m.runId === "run_clean_1" && m.kind !== "user_turn");
+  const stoppedAssistant = msgs.find((m) => m.runId === "run_stopped_2" && m.kind !== "user_turn");
+  assert.ok(cleanAssistant, "Clean completed run message must project");
+  assert.ok(stoppedAssistant, "Stopped run message must project");
+  assert.equal(cleanAssistant.receipt, undefined, "Clean completed turn must not render noisy TwoLineReceipt");
+  assert.equal(cleanAssistant.awayReport, undefined, "Redundant pyramidSummary identical to reply must be suppressed");
+  assert.equal(stoppedAssistant.receipt?.statusTag, "已中断", "Non-trivial receipt statusTag must be localized Chinese");
+});
+
+test("[FE-W2b] undoLastBatch always discovers newest undoable batch in activeSpaceId over stale lastBatchId", async () => {
+  const spaceId = "sp_undo_live";
+  const base = createInitialWorkbenchState("http://127.0.0.1:4799");
+  const liveState = {
+    ...base,
+    connectionMode: "live" as const,
+    activeSpaceId: spaceId,
+    lastBatchId: "batch_old_file",
+    spaces: [{ ...base.spaces[0]!, id: spaceId, compartmentId: "cmp_undo" }],
+    threads: [{ ...base.threads[0]!, id: makeThreadId(spaceId, "conv_1"), spaceId, conversationId: "conv_1" }],
+    notes: {},
+  };
+
+  const undoneIds: string[] = [];
+  let notesRefreshed = false;
+  const controller = new WorkspaceController({
+    baseUrl: "http://127.0.0.1:4799",
+    initialState: liveState,
+    autoConnect: false,
+    fetchImpl: async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith(`/api/spaces/${spaceId}/s2/batches`) && (init?.method ?? "GET") === "GET") {
+        return new Response(
+          JSON.stringify({
+            batches: [
+              { batchId: "batch_old_file", status: "committed", createdAtMs: 1000, updatedAtMs: 1000 },
+              { batchId: "batch_newest_note", status: "committed", createdAtMs: 2000, updatedAtMs: 2500 },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      const undoMatch = url.match(/\/s2\/batches\/([^/]+)\/undo$/);
+      if (undoMatch) {
+        undoneIds.push(undoMatch[1]!);
+        return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url.endsWith(`/api/spaces/${spaceId}/notes`)) {
+        notesRefreshed = true;
+        return new Response(JSON.stringify({ notes: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 404 });
+    },
+  });
+
+  try {
+    const ok = await controller.undoLastBatch();
+    assert.equal(ok, true);
+    assert.deepEqual(undoneIds, ["batch_newest_note"], "Must undo newest space batch, NOT stale lastBatchId");
+    assert.equal(notesRefreshed, true, "Must refresh space notes after undoS2Batch");
+  } finally {
+    controller.dispose();
+  }
+});
+
+test("[FE-W2b] deriveFiberApprovalHorizon derives valid horizon from grantProposal.term when daemon omits approvalHorizon", async () => {
+  const { deriveFiberApprovalHorizon } = await import("../src/transport/live-actions.ts");
+  const untilRevoked = deriveFiberApprovalHorizon({
+    fiberId: "fib_1",
+    spaceId: "sp_1",
+    kind: "batch_coedit",
+    status: "suspended",
+    batchId: "b_1",
+    summary: "目录持续托付",
+    grantProposal: {
+      spaceId: "sp_1",
+      ownerActorId: "human:local-session",
+      actorScope: "silan:brain",
+      actionClass: "s2.files_patch_batch",
+      effectClass: "reversible",
+      canonicalMountRoot: "/tmp/dir",
+      authorityEpoch: 1,
+      mandateFingerprint: "a".repeat(64),
+      term: { kind: "until_revoked" },
+      proposalDigestSha256: "a".repeat(64),
+    },
+  });
+  assert.equal(untilRevoked.kind, "until_revoked");
+
+  const finite = deriveFiberApprovalHorizon({
+    fiberId: "fib_2",
+    spaceId: "sp_1",
+    kind: "batch_coedit",
+    status: "suspended",
+    batchId: "b_2",
+    summary: "7 天托付",
+    grantProposal: {
+      spaceId: "sp_1",
+      ownerActorId: "human:local-session",
+      actorScope: "silan:brain",
+      actionClass: "s2.files_patch_batch",
+      effectClass: "reversible",
+      canonicalMountRoot: "/tmp/dir",
+      authorityEpoch: 1,
+      mandateFingerprint: "b".repeat(64),
+      term: { kind: "finite", expiresAtMs: Date.now() + 86_400_000 },
+      proposalDigestSha256: "b".repeat(64),
+    },
+  });
+  assert.equal(finite.kind, "finite");
+});

@@ -1,5 +1,6 @@
 import type {
   ApprovalDecisionState,
+  ApprovalTermOverridePreset,
   HonestReceiptKind,
   LiveActivityStatus,
   LiveActivityStepItem,
@@ -71,16 +72,36 @@ function formatGrantTermSummary(term: FiberRevokeProposalMeta["term"]): string {
     : `有限期 · 至 ${new Date(term.expiresAtMs).toLocaleDateString("zh-CN")}`;
 }
 
+function inferPresetFromContractHorizon(
+  horizon: NonNullable<FiberLockRecord["cardMeta"]>["approvalHorizon"],
+): ApprovalTermOverridePreset {
+  if (horizon.kind === "until_revoked") return "until_revoked";
+  if (horizon.kind === "finite") {
+    const remainingMs = horizon.durationMs ?? Math.max(0, horizon.expiresAtMs - Date.now());
+    if (remainingMs <= 36 * 60 * 60 * 1000) return "today";
+    if (remainingMs >= 25 * 24 * 60 * 60 * 1000) return "30d";
+    return "7d";
+  }
+  return "once_this_turn";
+}
+
 function projectLedgerEntriesToMessages(
   threadSnap: ThreadViewSnapshot,
   fiberLocks: Readonly<Record<string, FiberLockRecord>>,
   existingMessages: readonly WorkbenchMessageItem[],
   fiberRevokeProposals: Readonly<Record<string, FiberRevokeProposalMeta>> = {},
+  fiberSnapshotFlags: Readonly<Record<string, boolean>> = {},
 ): WorkbenchMessageItem[] {
   const existingApprovalsByFiber = new Map<string, MessageApprovalModel>();
   const existingUserByEntryId = new Map<string, WorkbenchMessageItem>();
   const existingUserByRunId = new Map<string, WorkbenchMessageItem>();
   const pendingOptimisticUsers: WorkbenchMessageItem[] = [];
+  const lockByEntryId = new Map<string, FiberLockRecord>();
+  for (const lock of Object.values(fiberLocks)) {
+    if (lock.spaceId === threadSnap.spaceId && lock.conversationId === threadSnap.conversationId && lock.entryId) {
+      lockByEntryId.set(lock.entryId, lock);
+    }
+  }
 
   for (const m of existingMessages) {
     if (m.approval) {
@@ -151,10 +172,26 @@ function projectLedgerEntriesToMessages(
       description: t.status === "suspended" ? "等待你确认后继续" : undefined,
     }));
 
-    const hasReceipt =
-      Boolean(entryView.twoLineReceipt) ||
+    const terminalStatusTagMap: Readonly<Record<TerminalRunOutcome, string>> = {
+      completed: "已完成",
+      stopped: "已停止",
+      revoked: "已收回权限",
+      interrupted: "已中断",
+      failed_clean: "未能完成",
+      failed_dirty: "部分已写入",
+      rejected: "已取消",
+      rolled_back: "已回退",
+      compensation_incomplete: "回退待核对",
+      outcome_unknown: "结果待确认",
+      continuation_incomplete: "后续步骤待续",
+    };
+
+    const hasPendingSuspension = Boolean(entryView.twoLineReceipt?.pendingSuspension);
+    const isNonTrivialOutcome =
       Boolean(entryView.terminalOutcome && entryView.terminalOutcome !== "completed") ||
-      !entryView.canReplay;
+      !entryView.canReplay ||
+      hasPendingSuspension;
+    const hasReceipt = isNonTrivialOutcome;
 
     const receipt = hasReceipt
       ? {
@@ -171,47 +208,65 @@ function projectLedgerEntriesToMessages(
             (!entryView.canReplay ? "需由你人工核对结果后再决定下一步。" : "无未完成遗留项。"),
           replayForbidden: !entryView.canReplay,
           replayForbiddenReason: entryView.replayLockedReason ?? undefined,
-          statusTag: entryView.terminalOutcome ?? undefined,
+          statusTag: entryView.terminalOutcome
+            ? (terminalStatusTagMap[entryView.terminalOutcome] ?? "已结算")
+            : undefined,
         }
       : undefined;
 
-    const awayReport = entryView.pyramidSummary
-      ? {
-          eyebrowLabel: "离页完成汇报",
-          elapsedLabel: "已完成",
-          headline: entryView.pyramidSummary.headline,
-          evidenceBullets: entryView.pyramidSummary.evidenceBullets.map((text, idx) => ({
-            id: `${entry.entryId}_ev_${idx}`,
-            lead: `依据 ${idx + 1}`,
-            text,
-          })),
-          immediateApprovalBypass:
-            entryView.pyramidSummary.pendingDecision?.urgency === "immediate_approval",
-          immediateApprovalPrompt: entryView.pyramidSummary.pendingDecision?.prompt,
-          artifacts: entryView.pyramidSummary.artifactRefs.map((ref) => ({
-            id: ref.id,
-            tabId: ref.kind === "note" ? `tab_note_${ref.id}` : "tab_files_live",
-            kind: ref.kind,
-            title: ref.label,
-            metaLabel: ref.revision ? `第 ${ref.revision} 版` : "原件",
-          })),
-        }
-      : undefined;
+    const matchedTurnReply =
+      matchedTurnIdx !== undefined ? (messages[matchedTurnIdx]?.text ?? "").trim() : streamingText.trim();
+    const pyramid = entryView.pyramidSummary;
+    const pyramidRedundantWithReply =
+      pyramid !== null &&
+      pyramid.artifactRefs.length === 0 &&
+      !pyramid.pendingDecision &&
+      matchedTurnReply.length > 0 &&
+      matchedTurnReply.startsWith(pyramid.headline.trim().slice(0, 48));
 
-    const cardMeta = entry.suspendedFiberId ? (fiberLocks[entry.suspendedFiberId]?.cardMeta ?? null) : null;
-    const prevApproval = entry.suspendedFiberId ? existingApprovalsByFiber.get(entry.suspendedFiberId) : undefined;
+    const awayReport =
+      pyramid && !pyramidRedundantWithReply
+        ? {
+            eyebrowLabel: "离页完成汇报",
+            elapsedLabel: "已完成",
+            headline: pyramid.headline,
+            evidenceBullets: pyramid.evidenceBullets.map((text, idx) => ({
+              id: `${entry.entryId}_ev_${idx}`,
+              lead: `依据 ${idx + 1}`,
+              text,
+            })),
+            immediateApprovalBypass:
+              pyramid.pendingDecision?.urgency === "immediate_approval",
+            immediateApprovalPrompt: pyramid.pendingDecision?.prompt,
+            artifacts: pyramid.artifactRefs.map((ref) => ({
+              id: ref.id,
+              tabId: ref.kind === "note" ? `tab_note_${ref.id}` : "tab_files_live",
+              kind: ref.kind,
+              title: ref.label,
+              metaLabel: ref.revision ? `第 ${ref.revision} 版` : "原件",
+            })),
+          }
+        : undefined;
+
+    const effectiveFiberId = entry.suspendedFiberId ?? lockByEntryId.get(entry.entryId)?.fiberId ?? null;
+    const cardMeta = effectiveFiberId ? (fiberLocks[effectiveFiberId]?.cardMeta ?? null) : null;
+    const prevApproval = effectiveFiberId ? existingApprovalsByFiber.get(effectiveFiberId) : undefined;
     const inlineRevokeProposal =
       (cardMeta as { grantRevokeProposal?: FiberRevokeProposalMeta | null } | null)?.grantRevokeProposal ?? null;
-    const revokeProposal = entry.suspendedFiberId
-      ? (fiberRevokeProposals[entry.suspendedFiberId] ?? inlineRevokeProposal)
+    const revokeProposal = effectiveFiberId
+      ? (fiberRevokeProposals[effectiveFiberId] ?? inlineRevokeProposal)
       : null;
 
     let approval: MessageApprovalModel | undefined = prevApproval;
-    if (entry.suspendedFiberId && (revokeProposal || cardMeta)) {
+    if (effectiveFiberId && (revokeProposal || cardMeta)) {
+      const hasResumeSnapshot =
+        effectiveFiberId in fiberSnapshotFlags
+          ? fiberSnapshotFlags[effectiveFiberId]
+          : prevApproval?.hasResumeSnapshot;
       if (revokeProposal) {
         const folderDisplayName = extractMountDisplayName(revokeProposal.canonicalMountRoot);
         approval = {
-          fiberId: entry.suspendedFiberId,
+          fiberId: effectiveFiberId,
           entryId: entry.entryId,
           kind: "c3_revoke",
           horizon: cardMeta?.approvalHorizon ?? prevApproval?.horizon ?? { kind: "once_this_turn" },
@@ -226,29 +281,21 @@ function projectLedgerEntriesToMessages(
           folderDisplayName,
           currentTermSummary: prevApproval?.currentTermSummary ?? formatGrantTermSummary(revokeProposal.term),
           activeRunCount: prevApproval?.activeRunCount ?? 0,
+          hasResumeSnapshot,
         };
       } else if (cardMeta) {
+        const defaultPreset = inferPresetFromContractHorizon(cardMeta.approvalHorizon);
         approval = {
-          fiberId: entry.suspendedFiberId,
+          fiberId: effectiveFiberId,
           entryId: entry.entryId,
           kind: prevApproval?.kind ?? "grant_or_action",
           horizon: prevApproval?.horizon ?? cardMeta.approvalHorizon,
           allowInPlaceTermOverride:
             prevApproval?.allowInPlaceTermOverride ?? Boolean(cardMeta.allowInPlaceTermOverride),
-          proposedPreset:
-            prevApproval?.proposedPreset ??
-            (cardMeta.approvalHorizon.kind === "until_revoked"
-              ? "until_revoked"
-              : cardMeta.approvalHorizon.kind === "finite"
-                ? "7d"
-                : "once_this_turn"),
-          selectedPreset:
-            prevApproval?.selectedPreset ??
-            (cardMeta.approvalHorizon.kind === "until_revoked"
-              ? "until_revoked"
-              : cardMeta.approvalHorizon.kind === "finite"
-                ? "7d"
-                : "once_this_turn"),
+          allowedTermOverridePresets:
+            cardMeta.allowedTermOverridePresets ?? prevApproval?.allowedTermOverridePresets,
+          proposedPreset: prevApproval?.proposedPreset ?? defaultPreset,
+          selectedPreset: prevApproval?.selectedPreset ?? defaultPreset,
           customExpiresAtMs: prevApproval?.customExpiresAtMs,
           question: cardMeta.summary,
           boundarySummary:
@@ -266,6 +313,7 @@ function projectLedgerEntriesToMessages(
           currentTermSummary: prevApproval?.currentTermSummary,
           activeRunCount: prevApproval?.activeRunCount,
           isTermEdited: prevApproval?.isTermEdited,
+          hasResumeSnapshot,
         };
       }
     }
@@ -346,11 +394,16 @@ function projectLiveActivityFromLedger(
   ledgerSnap: LedgerStoreSnapshot,
   prevLive: WorkbenchLiveActivityState,
   activeThreadId: string,
+  validThreadIds: ReadonlySet<string>,
 ): WorkbenchLiveActivityState {
-  // Prefer an active/running/stopping entry in activeThread, else any active entry across threads
+  // Prefer an active/running/stopping entry in activeThread, else any active entry across valid live threads
+  // (strictly ignoring stale offline_demo threads that may still exist in ledger before live hydration).
+  const activeLedgerThread = validThreadIds.has(activeThreadId) ? ledgerSnap.threads[activeThreadId] : undefined;
   const orderedThreads = [
-    ...(ledgerSnap.threads[activeThreadId] ? [ledgerSnap.threads[activeThreadId]!] : []),
-    ...Object.values(ledgerSnap.threads).filter((t) => t.threadId !== activeThreadId),
+    ...(activeLedgerThread ? [activeLedgerThread] : []),
+    ...Object.values(ledgerSnap.threads).filter(
+      (t) => t.threadId !== activeThreadId && validThreadIds.has(t.threadId),
+    ),
   ];
 
   for (const thread of orderedThreads) {
@@ -378,6 +431,19 @@ function projectLiveActivityFromLedger(
                 : "queued",
       }));
 
+      const resolvedStepLabel =
+        phase === "stopping"
+          ? "已发出停止指令，等待本机确认结算…"
+          : phase === "suspended"
+            ? "等待你确认后继续…"
+            : ev.terminalOutcome === "stopped"
+              ? "已停止本轮处理 · 已保存成果完好保留"
+              : ev.terminalOutcome === "completed"
+                ? "本轮处理已完成"
+                : prevLive.stepLabel && prevLive.stepLabel !== "处理中 · 正在同步本机进展"
+                  ? prevLive.stepLabel
+                  : ev.streamProgress.toolProgress.at(-1)?.toolName || prevLive.stepLabel || "正在整理本机上下文…";
+
       return {
         ...prevLive,
         visible: true,
@@ -387,17 +453,13 @@ function projectLiveActivityFromLedger(
         threadId: thread.threadId,
         status: mapThreadPhaseToLiveStatus(phase, ev.terminalOutcome),
         paused: phase === "stopping" || ev.terminalOutcome === "stopped",
-        title: phase === "stopping" ? "正在停止本轮任务…" : (prevLive.title || "正在处理你的请求"),
-        stepLabel:
+        title:
           phase === "stopping"
-            ? "已发出停止指令，等待本机确认结算…"
-            : ev.terminalOutcome === "stopped"
-              ? "已停止本轮处理 · 已保存成果完好保留"
-              : ev.terminalOutcome === "completed"
-                ? "本轮处理已完成"
-                : prevLive.stepLabel && prevLive.stepLabel !== "处理中 · 正在同步本机进展"
-                  ? prevLive.stepLabel
-                  : ev.streamProgress.toolProgress.at(-1)?.toolName ?? prevLive.stepLabel ?? "正在整理本机上下文…",
+            ? "正在停止本轮任务…"
+            : phase === "suspended"
+              ? (prevLive.title || "待你确认的操作")
+              : (prevLive.title || "正在处理你的请求"),
+        stepLabel: resolvedStepLabel,
         steps: steps.length > 0 ? steps : prevLive.steps,
       };
     }
@@ -451,6 +513,7 @@ export function projectLedgerIntoWorkbenchState(
         ledgerSnap.fiberLocks,
         thread.messages,
         state.fiberRevokeProposals ?? {},
+        state.fiberSnapshotFlags ?? {},
       );
       const hasPending = ledgerThread.pendingApprovals.length > 0;
       const hasRunning = ledgerThread.entries.some(
@@ -480,9 +543,10 @@ export function projectLedgerIntoWorkbenchState(
       ? state.activeThreadId
       : (threads[0]?.id ?? "");
 
+  const validThreadIds = new Set(threads.map((t) => t.id));
   const liveActivity =
     state.connectionMode === "live"
-      ? projectLiveActivityFromLedger(ledgerSnap, state.liveActivity, activeThreadId)
+      ? projectLiveActivityFromLedger(ledgerSnap, state.liveActivity, activeThreadId, validThreadIds)
       : state.liveActivity;
 
   const forgetDialogSpaceId =

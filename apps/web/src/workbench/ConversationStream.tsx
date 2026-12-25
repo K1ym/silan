@@ -277,6 +277,7 @@ export function ConversationStream({
                       decisionState={decisionState}
                       horizon={approval.horizon}
                       allowInPlaceTermOverride={approval.allowInPlaceTermOverride}
+                      allowedTermOverridePresets={approval.allowedTermOverridePresets}
                       proposedPreset={approval.proposedPreset}
                       selectedPreset={approval.selectedPreset}
                       customExpiresAtMs={approval.customExpiresAtMs}

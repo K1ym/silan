@@ -15,7 +15,7 @@ export interface RightNoteViewProps {
   note: WorkbenchNoteItem;
   isOfflineDemo: boolean;
   onTabChange: (tab: NoteCoAuthorTab) => void;
-  onSaveParagraph: (blockId: string, content: string) => void;
+  onSaveParagraph: (blockId: string, content: string, baseRevision?: number) => void;
   onAcknowledgeReread: () => void;
   onUpdateSurfaceQty: (blockId: string, delta: number) => void;
   onTriggerSampleConflict: () => void;
@@ -45,23 +45,26 @@ export function RightNoteView({
   onResolveConflict,
 }: RightNoteViewProps) {
   const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
+  const [editingBaseRevision, setEditingBaseRevision] = useState<number | null>(null);
   const [draftText, setDraftText] = useState("");
   const [manualMergeBlockId, setManualMergeBlockId] = useState<string | null>(null);
   const [manualMergeText, setManualMergeText] = useState("");
 
   const startEdit = (blockId: string, currentText: string) => {
     setEditingBlockId(blockId);
+    setEditingBaseRevision(note.revision);
     setDraftText(currentText);
   };
 
   const commitEdit = () => {
     if (!editingBlockId) return;
-    onSaveParagraph(editingBlockId, draftText);
+    onSaveParagraph(editingBlockId, draftText, editingBaseRevision ?? note.revision);
     setEditingBlockId(null);
+    setEditingBaseRevision(null);
   };
 
   const hasConflict = Boolean(note.conflict409 && note.conflict409.blocks.length > 0);
-  const adjacentSurfaceBlock = note.blocks.find((b) => b.kind === "surface" && b.surfaceMeta);
+  const adjacentSurfaceBlock = note.blocks.find((b) => b.kind === "surface");
 
   return (
     <NoteCoAuthorHeader
@@ -136,8 +139,16 @@ export function RightNoteView({
               );
             }
 
-            if (block.kind === "surface" && block.surfaceMeta) {
-              const meta = block.surfaceMeta;
+            if (block.kind === "surface") {
+              const meta = block.surfaceMeta ?? {
+                title: "离线可运行模块",
+                formulaSummary: block.content,
+                unitPrice: 0,
+                quantity: 0,
+                totalLabel: "",
+                offlineReady: true,
+              };
+              const hasCalcStepper = meta.unitPrice > 0 && meta.quantity > 0;
               return (
                 <section
                   key={block.id}
@@ -152,26 +163,28 @@ export function RightNoteView({
                     </Badge>
                   </div>
                   <div className="wb-surface-formula">{meta.formulaSummary}</div>
-                  <div className="wb-surface-calc-row">
-                    <div className="wb-stepper" role="group" aria-label="调整补货扎数">
-                      <IconButton
-                        size="sm"
-                        aria-label="减少一扎"
-                        onClick={() => onUpdateSurfaceQty(block.id, -1)}
-                      >
-                        <Icon name="minus" size="xs" />
-                      </IconButton>
-                      <span className="wb-ctx-tabular">{meta.quantity} 扎</span>
-                      <IconButton
-                        size="sm"
-                        aria-label="增加一扎"
-                        onClick={() => onUpdateSurfaceQty(block.id, 1)}
-                      >
-                        <Icon name="plus" size="xs" />
-                      </IconButton>
+                  {hasCalcStepper ? (
+                    <div className="wb-surface-calc-row">
+                      <div className="wb-stepper" role="group" aria-label="调整补货扎数">
+                        <IconButton
+                          size="sm"
+                          aria-label="减少一扎"
+                          onClick={() => onUpdateSurfaceQty(block.id, -1)}
+                        >
+                          <Icon name="minus" size="xs" />
+                        </IconButton>
+                        <span className="wb-ctx-tabular">{meta.quantity} 扎</span>
+                        <IconButton
+                          size="sm"
+                          aria-label="增加一扎"
+                          onClick={() => onUpdateSurfaceQty(block.id, 1)}
+                        >
+                          <Icon name="plus" size="xs" />
+                        </IconButton>
+                      </div>
+                      <span className="wb-surface-total">{meta.totalLabel}</span>
                     </div>
-                    <span className="wb-surface-total">{meta.totalLabel}</span>
-                  </div>
+                  ) : null}
                 </section>
               );
             }
@@ -188,7 +201,14 @@ export function RightNoteView({
                       rows={4}
                     />
                     <div className="wb-note-editor-actions">
-                      <Button size="sm" variant="ghost" onClick={() => setEditingBlockId(null)}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setEditingBlockId(null);
+                          setEditingBaseRevision(null);
+                        }}
+                      >
                         取消
                       </Button>
                       <Button size="sm" variant="primary" onClick={commitEdit}>

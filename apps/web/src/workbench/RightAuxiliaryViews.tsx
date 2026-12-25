@@ -213,7 +213,15 @@ export function RightAuxiliaryViews({
       <div className="wb-live-head">
         <div className="wb-live-head-top">
           <StatusDot status={liveActivity.status} showLabel={false} />
-          <div className="wb-surface-title">Silan 正在处理 · {liveActivity.deviceName}</div>
+          <div className="wb-surface-title">
+            {liveActivity.status === "done"
+              ? `本轮实况已完成 · ${liveActivity.deviceName}`
+              : liveActivity.status === "error"
+                ? `执行需要人工处理 · ${liveActivity.deviceName}`
+                : liveActivity.status === "waiting"
+                  ? `等待你确认后继续 · ${liveActivity.deviceName}`
+                  : `Silan 正在处理 · ${liveActivity.deviceName}`}
+          </div>
         </div>
 
         <div className="wb-live-head-sub">

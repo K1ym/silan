@@ -22,6 +22,7 @@ import type {
   TaskCommitmentItem,
   WorkbenchFileItem,
   WorkbenchMessageItem,
+  WorkbenchNoteBlock,
   WorkbenchNoteItem,
   WorkbenchSpaceItem,
   WorkbenchState,
@@ -244,11 +245,93 @@ export function mapDaemonSpaces(
   }));
 }
 
+function parseDaemonSurfaceMeta(
+  content: string,
+  existingMeta?: WorkbenchNoteBlock["surfaceMeta"],
+): NonNullable<WorkbenchNoteBlock["surfaceMeta"]> {
+  const trimmed = content.trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const title =
+        typeof parsed.title === "string" && parsed.title.trim().length > 0
+          ? parsed.title.trim()
+          : (existingMeta?.title ?? "离线可运行模块");
+      const formulaSummary =
+        typeof parsed.formulaSummary === "string" && parsed.formulaSummary.trim().length > 0
+          ? parsed.formulaSummary.trim()
+          : typeof parsed.summary === "string" && parsed.summary.trim().length > 0
+            ? parsed.summary.trim()
+            : typeof parsed.description === "string" && parsed.description.trim().length > 0
+              ? parsed.description.trim()
+              : (existingMeta?.formulaSummary ?? trimmed);
+      const unitPrice = typeof parsed.unitPrice === "number" && Number.isFinite(parsed.unitPrice) ? parsed.unitPrice : 0;
+      const quantity = typeof parsed.quantity === "number" && Number.isFinite(parsed.quantity) ? parsed.quantity : 0;
+      const totalLabel =
+        typeof parsed.totalLabel === "string"
+          ? parsed.totalLabel
+          : unitPrice > 0 && quantity > 0
+            ? `¥${(unitPrice * quantity * 1.03).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+            : "";
+      return {
+        title,
+        formulaSummary,
+        unitPrice,
+        quantity,
+        totalLabel,
+        offlineReady: parsed.offlineReady !== false,
+      };
+    } catch {
+      // Fall through to plain-text surface metadata
+    }
+  }
+  return (
+    existingMeta ?? {
+      title: "离线可运行模块",
+      formulaSummary: trimmed || "交互式扩展模块（离线可用）",
+      unitPrice: 0,
+      quantity: 0,
+      totalLabel: "",
+      offlineReady: true,
+    }
+  );
+}
+
+export function computeDiffHighlightRange(
+  primary: string,
+  other: string,
+): readonly [number, number] | undefined {
+  if (!primary || primary === other) return undefined;
+  let prefix = 0;
+  const minLen = Math.min(primary.length, other.length);
+  while (prefix < minLen && primary[prefix] === other[prefix]) {
+    prefix += 1;
+  }
+  let suffix = 0;
+  while (
+    suffix < minLen - prefix &&
+    primary[primary.length - 1 - suffix] === other[other.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const end = primary.length - suffix;
+  return end > prefix ? [prefix, end] : undefined;
+}
+
 export function mapDaemonNote(
   note: NoteDocument,
   existing?: WorkbenchNoteItem,
   updatedLabel = "已与本机同步",
 ): WorkbenchNoteItem {
+  const existingBlocksById = new Map((existing?.blocks ?? []).map((b) => [b.id, b]));
+  const hasUnresolvedConflict = Boolean(
+    existing?.conflict409?.blocks.some((b) => b.resolutionState === "unresolved"),
+  );
+  const preserveManualUnread =
+    existing !== undefined &&
+    existing.revision === note.revision &&
+    existing.syncState.kind === "manual_edit_unread";
+
   return {
     id: note.id,
     spaceId: note.spaceId,
@@ -259,13 +342,20 @@ export function mapDaemonNote(
       minute: "2-digit",
     }),
     activeTab: existing?.activeTab ?? "body",
-    syncState: { kind: "synced", updatedLabel },
-    blocks: note.blocks.map((b) => ({
-      id: b.id,
-      kind: b.kind === "heading" || b.kind === "list" || b.kind === "surface" ? b.kind : "paragraph",
-      content: b.content,
-    })),
-    conflict409: existing?.conflict409 ?? null,
+    syncState: hasUnresolvedConflict || preserveManualUnread
+      ? existing!.syncState
+      : { kind: "synced", updatedLabel },
+    blocks: note.blocks.map((b) => {
+      const kind = b.kind === "heading" || b.kind === "list" || b.kind === "surface" ? b.kind : "paragraph";
+      const prevBlock = existingBlocksById.get(b.id);
+      return {
+        id: b.id,
+        kind,
+        content: b.content,
+        ...(kind === "surface" ? { surfaceMeta: parseDaemonSurfaceMeta(b.content, prevBlock?.surfaceMeta) } : {}),
+      };
+    }),
+    conflict409: hasUnresolvedConflict ? existing?.conflict409 ?? null : null,
     history: existing?.history ?? [
       { revision: note.revision, summary: "最新已保存版本", atLabel: "当前", authorLabel: "本机记录" },
     ],

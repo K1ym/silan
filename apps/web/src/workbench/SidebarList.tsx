@@ -83,18 +83,31 @@ export function SidebarList({
         {/* Pinned Main Chat (Inbox) */}
         {mainThread && (!q || mainThread.title.toLowerCase().includes(q)) ? (
           <div className="wb-sb-group">
-            <button
-              type="button"
-              className={cx("wb-sb-row", activeThreadId === mainThread.id && "is-active")}
-              data-thread-row={mainThread.id}
-              onClick={() => onSelectThread(mainThread.id)}
-            >
-              <span className="wb-sb-row-left">
-                <Icon name="message-square" size="xs" />
-                <span className="wb-sb-row-text">{mainThread.title}</span>
-              </span>
-              <span className="wb-sb-meta">总管</span>
-            </button>
+            {(() => {
+              const mainPending = threadHasPendingApproval(mainThread);
+              return (
+                <button
+                  type="button"
+                  className={cx("wb-sb-row", activeThreadId === mainThread.id && "is-active")}
+                  data-thread-row={mainThread.id}
+                  onClick={() => onSelectThread(mainThread.id)}
+                >
+                  <span className="wb-sb-row-left">
+                    {mainPending ? (
+                      <StatusDot status="waiting" showLabel={false} />
+                    ) : (
+                      <Icon name="message-square" size="xs" />
+                    )}
+                    <span className="wb-sb-row-text">{mainThread.title}</span>
+                  </span>
+                  {mainPending ? (
+                    <span className="wb-sb-meta-warn">待确认</span>
+                  ) : (
+                    <span className="wb-sb-meta">总管</span>
+                  )}
+                </button>
+              );
+            })()}
           </div>
         ) : null}
 

@@ -1,6 +1,6 @@
 import type { ConversationTurnsResponse } from "@silan/contracts";
 import type { ThreadStateLedger } from "../state/index.ts";
-import type { WorkbenchState } from "../workbench/types.ts";
+import type { FiberRevokeProposalMeta, WorkbenchState } from "../workbench/types.ts";
 import type { SilanDaemonClient } from "./daemon-client.ts";
 import {
   buildLiveRightTabs,
@@ -15,6 +15,7 @@ import {
   mapDaemonSpendSummary,
 } from "./daemon-hydration.ts";
 import { projectLedgerIntoWorkbenchState } from "./ledger-projection.ts";
+import { deriveFiberApprovalHorizon } from "./live-actions.ts";
 import { DaemonApiError } from "./types.ts";
 
 export interface LiveBootstrapHost {
@@ -23,6 +24,74 @@ export interface LiveBootstrapHost {
   readonly getState: () => WorkbenchState;
   readonly replaceState: (next: WorkbenchState) => void;
   readonly patch: (next: Partial<WorkbenchState>) => void;
+}
+
+async function hydrateSuspendedFibersFromTurns(
+  host: LiveBootstrapHost,
+  spaceId: string,
+  conversationId: string,
+  turnsResp: ConversationTurnsResponse,
+): Promise<{
+  revokeProposals: Record<string, FiberRevokeProposalMeta>;
+  snapshotFlags: Record<string, boolean>;
+}> {
+  const fiberIds = new Set<string>();
+  for (const run of turnsResp.runs ?? []) {
+    if (run.runStatus === "suspended" && run.suspendedFiberId) {
+      fiberIds.add(run.suspendedFiberId);
+    }
+  }
+  if (turnsResp.recovery?.suspendedFiberId) {
+    fiberIds.add(turnsResp.recovery.suspendedFiberId);
+  }
+  for (const turn of turnsResp.turns) {
+    if (turn.recovery?.suspendedFiberId) {
+      fiberIds.add(turn.recovery.suspendedFiberId);
+    }
+  }
+
+  const revokeProposals: Record<string, FiberRevokeProposalMeta> = {};
+  const snapshotFlags: Record<string, boolean> = {};
+  for (const fiberId of fiberIds) {
+    try {
+      const { fiber } = await host.client.getS2Fiber(spaceId, fiberId);
+      if (fiber.status !== "suspended") continue;
+      snapshotFlags[fiber.fiberId] = Boolean(fiber.hasResumeSnapshot);
+      if (fiber.grantRevokeProposal) {
+        revokeProposals[fiber.fiberId] = {
+          grantId: fiber.grantRevokeProposal.grantId,
+          canonicalMountRoot: fiber.grantRevokeProposal.canonicalMountRoot,
+          term: fiber.grantRevokeProposal.term,
+          proposalDigestSha256: fiber.grantRevokeProposal.proposalDigestSha256,
+        };
+      }
+      host.ledger.registerApprovalCard(
+        spaceId,
+        fiber.conversationId ?? conversationId,
+        {
+          fiberId: fiber.fiberId,
+          kind: fiber.kind,
+          summary: fiber.summary,
+          approvalHorizon: deriveFiberApprovalHorizon(fiber),
+          ...(fiber.targetMountRoot ? { targetMountRoot: fiber.targetMountRoot } : {}),
+          ...(fiber.batchId ? { batchId: fiber.batchId } : {}),
+          ...(fiber.grantProposal ? { grantProposal: fiber.grantProposal } : {}),
+          ...(fiber.allowInPlaceTermOverride ? { allowInPlaceTermOverride: true } : {}),
+          ...(fiber.allowedTermOverridePresets && fiber.allowedTermOverridePresets.length > 0
+            ? { allowedTermOverridePresets: [...fiber.allowedTermOverridePresets] }
+            : {}),
+          ...(fiber.entrustmentScopeCandidate ? { entrustmentScopeCandidate: fiber.entrustmentScopeCandidate } : {}),
+        },
+        Date.now(),
+      );
+    } catch (err) {
+      if (err instanceof DaemonApiError && err.shredded410) {
+        host.ledger.reconcileShredded410(err.shredded410, { spaceId });
+        break;
+      }
+    }
+  }
+  return { revokeProposals, snapshotFlags };
 }
 
 /**
@@ -73,6 +142,8 @@ export async function hydrateWorkspaceFromDaemon(
   const grantsRes = await host.client.listGrants(activeSpaceId, { activeOnly: true }).catch(() => null);
 
   const turnsByConv: Record<string, ConversationTurnsResponse> = {};
+  const fiberRevokeProposals: Record<string, FiberRevokeProposalMeta> = {};
+  const fiberSnapshotFlags: Record<string, boolean> = {};
   for (const conv of snap.conversations.slice(0, 6)) {
     host.ledger.registerThread(activeSpaceId, conv.conversationId, {
       compartmentId: activeSpace.compartmentId,
@@ -88,6 +159,9 @@ export async function hydrateWorkspaceFromDaemon(
     if (turnsResp) {
       turnsByConv[conv.conversationId] = turnsResp;
       host.ledger.reconcileConversationTurns(turnsResp, Date.now());
+      const hydrated = await hydrateSuspendedFibersFromTurns(host, activeSpaceId, conv.conversationId, turnsResp);
+      Object.assign(fiberRevokeProposals, hydrated.revokeProposals);
+      Object.assign(fiberSnapshotFlags, hydrated.snapshotFlags);
     }
   }
 
@@ -121,6 +195,8 @@ export async function hydrateWorkspaceFromDaemon(
         rightTabs,
         activeRightTabId: rightTabs[0]?.id ?? null,
         rightTabMruOrder: rightTabs.map((t) => t.id),
+        fiberRevokeProposals,
+        fiberSnapshotFlags,
         devices,
         commitments,
         spendSummaryMonthlyLabel,
@@ -139,6 +215,12 @@ export async function hydrateSpaceOnDemandFromDaemon(
     const snap = await host.client.getSpaceSnapshot(spaceId, { includeFiles: true });
     const grantsRes = await host.client.listGrants(spaceId, { activeOnly: true }).catch(() => null);
     const turnsByConv: Record<string, ConversationTurnsResponse> = {};
+    const fiberRevokeProposals: Record<string, FiberRevokeProposalMeta> = {
+      ...(host.getState().fiberRevokeProposals ?? {}),
+    };
+    const fiberSnapshotFlags: Record<string, boolean> = {
+      ...(host.getState().fiberSnapshotFlags ?? {}),
+    };
     const spaceObj = host.getState().spaces.find((s) => s.id === spaceId);
     for (const conv of snap.conversations.slice(0, 6)) {
       host.ledger.registerThread(spaceId, conv.conversationId, {
@@ -155,6 +237,9 @@ export async function hydrateSpaceOnDemandFromDaemon(
       if (turnsResp) {
         turnsByConv[conv.conversationId] = turnsResp;
         host.ledger.reconcileConversationTurns(turnsResp, Date.now());
+        const hydrated = await hydrateSuspendedFibersFromTurns(host, spaceId, conv.conversationId, turnsResp);
+        Object.assign(fiberRevokeProposals, hydrated.revokeProposals);
+        Object.assign(fiberSnapshotFlags, hydrated.snapshotFlags);
       }
     }
     const nextNotes = { ...host.getState().notes };
@@ -167,19 +252,28 @@ export async function hydrateSpaceOnDemandFromDaemon(
         initialCursor: host.ledger.getSnapshot().highWaterCursor,
       });
     }
-    const otherThreads = host.getState().threads.filter((t) => t.spaceId !== spaceId);
+    const curState = host.getState();
+    const otherThreads = curState.threads.filter((t) => t.spaceId !== spaceId);
     const rightTabs = buildLiveRightTabs(snap.notes, mappedFiles.length > 0);
-    host.patch({
-      threads: [...spaceThreads, ...otherThreads],
-      activeThreadId: spaceThreads[0]?.id ?? host.getState().activeThreadId,
-      notes: nextNotes,
-      files: mappedFiles,
-      selectedFileId: mappedFiles[0]?.id ?? null,
-      grants: mapDaemonGrants(grantsRes?.grants ?? []),
-      rightTabs,
-      activeRightTabId: rightTabs[0]?.id ?? null,
-      rightTabMruOrder: rightTabs.map((t) => t.id),
-    });
+    host.replaceState(
+      projectLedgerIntoWorkbenchState(
+        {
+          ...curState,
+          threads: [...spaceThreads, ...otherThreads],
+          activeThreadId: spaceThreads[0]?.id ?? curState.activeThreadId,
+          notes: nextNotes,
+          files: mappedFiles,
+          selectedFileId: mappedFiles[0]?.id ?? null,
+          grants: mapDaemonGrants(grantsRes?.grants ?? []),
+          rightTabs,
+          activeRightTabId: rightTabs[0]?.id ?? null,
+          rightTabMruOrder: rightTabs.map((t) => t.id),
+          fiberRevokeProposals,
+          fiberSnapshotFlags,
+        },
+        host.ledger.getSnapshot(),
+      ),
+    );
   } catch (err) {
     if (err instanceof DaemonApiError && err.shredded410) {
       host.ledger.reconcileShredded410(err.shredded410, { spaceId });
@@ -201,6 +295,23 @@ export async function refreshThreadTurnsFromDaemon(
       includeRecovery: true,
     });
     host.ledger.reconcileConversationTurns(turnsResp, Date.now());
+    const hydrated = await hydrateSuspendedFibersFromTurns(host, spaceId, conversationId, turnsResp);
+    if (
+      Object.keys(hydrated.revokeProposals).length > 0 ||
+      Object.keys(hydrated.snapshotFlags).length > 0
+    ) {
+      const cur = host.getState();
+      host.replaceState(
+        projectLedgerIntoWorkbenchState(
+          {
+            ...cur,
+            fiberRevokeProposals: { ...(cur.fiberRevokeProposals ?? {}), ...hydrated.revokeProposals },
+            fiberSnapshotFlags: { ...(cur.fiberSnapshotFlags ?? {}), ...hydrated.snapshotFlags },
+          },
+          host.ledger.getSnapshot(),
+        ),
+      );
+    }
   } catch (err) {
     if (err instanceof DaemonApiError && err.shredded410) {
       host.ledger.reconcileShredded410(err.shredded410, { spaceId });
