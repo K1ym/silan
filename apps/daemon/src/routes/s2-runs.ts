@@ -1,9 +1,12 @@
 import type { Hono } from "hono";
 import { z } from "zod";
 import {
+  DetachedRunStatusViewSchema,
   IdSchema,
   S2PersistedTurnTrajectorySchema,
+  S2RunStopResponseSchema,
   type ExecutorAttemptRecord,
+  type S2RunStopResponse,
   type Space,
 } from "../../../../packages/contracts/src/index.ts";
 import { assertArtifactsDirIntegrity } from "../../../../packages/ports/src/effects/index.ts";
@@ -12,6 +15,7 @@ import { buildDetachedRunStatus } from "../s2/run-status.ts";
 import { buildTraceArtifactId } from "../s2/trajectory-store.ts";
 import { markSharedSpaceResponse } from "../security/shared-space-policy.ts";
 import type { AttemptRunRuntimeMeta, DetachedAttemptRecord, ObservedAttemptAbortReason } from "../stores/attempts.ts";
+import { buildCompartmentShredded410Body, buildStructured409Body } from "../stores/cursor-monotonic.ts";
 import type { ActiveS2RunAbort, DaemonVariables, RouteSafeDaemonDeps } from "../types.ts";
 import {
   containsForbiddenClientAuthField,
@@ -21,6 +25,10 @@ import {
 } from "./helpers.ts";
 
 const StopS2RunBodySchema = z.object({}).strict();
+
+function readSnapshotCursor(deps: RouteSafeDaemonDeps): number | undefined {
+  return typeof deps.store.getLatestCursor === "function" ? deps.store.getLatestCursor() : undefined;
+}
 
 function isIdentifiedHumanActor(actorId: string | undefined): actorId is string {
   return Boolean(actorId && actorId !== "human:unknown" && actorId !== "human:anonymous" && actorId.startsWith("human:"));
@@ -82,58 +90,66 @@ function buildTerminalStopPayload(params: {
   attempt: ExecutorAttemptRecord | DetachedAttemptRecord;
   activeEntry?: ActiveS2RunAbort;
   runtimeMeta?: AttemptRunRuntimeMeta | null;
-}): Record<string, unknown> {
-  const { spaceId, runId, attempt, activeEntry, runtimeMeta } = params;
-  const persistedStopReason = "stopReason" in attempt ? (attempt.stopReason ?? undefined) : undefined;
+  snapshotCursor?: number;
+}): S2RunStopResponse {
+  const { spaceId, runId, attempt, activeEntry, runtimeMeta, snapshotCursor } = params;
+  const rawStopReason = "stopReason" in attempt ? attempt.stopReason : undefined;
+  const persistedStopReason =
+    typeof rawStopReason === "string" && rawStopReason.trim().length > 0 ? rawStopReason.trim().slice(0, 64) : undefined;
+  const cursorField = snapshotCursor !== undefined ? { snapshotCursor } : {};
   if (attempt.status === "completed") {
-    return {
+    return S2RunStopResponseSchema.parse({
       ok: true,
       runId,
       spaceId,
-      state: "completed" as const,
+      state: "completed",
       stopRequested: false,
       alreadyTerminal: true,
       attemptStatus: attempt.status,
-    };
+      ...cursorField,
+    });
   }
   if (attempt.status === "interrupted") {
-    return {
+    return S2RunStopResponseSchema.parse({
       ok: true,
       runId,
       spaceId,
-      state: "interrupted" as const,
+      state: "interrupted",
       stopRequested: false,
       alreadyTerminal: true,
       attemptStatus: attempt.status,
       ...(persistedStopReason ? { stopReason: persistedStopReason } : {}),
-    };
+      ...cursorField,
+    });
   }
   if (attempt.status === "aborted") {
     const abortReason =
       mapStopReasonToAbortReason(persistedStopReason) ??
       runtimeMeta?.abortReason ??
       (activeEntry?.controller.signal.aborted ? resolveActiveAbortReason(activeEntry) : activeEntry?.abortReason);
-    return {
+    return S2RunStopResponseSchema.parse({
       ok: true,
       runId,
       spaceId,
-      state: "aborted" as const,
+      state: "aborted",
       stopRequested: false,
       alreadyTerminal: true,
       attemptStatus: attempt.status,
       ...(abortReason ? { abortReason } : {}),
       ...(persistedStopReason ? { stopReason: persistedStopReason } : {}),
-    };
+      ...cursorField,
+    });
   }
-  return {
+  return S2RunStopResponseSchema.parse({
     ok: true,
     runId,
     spaceId,
-    state: "failed" as const,
+    state: "failed",
     stopRequested: false,
     alreadyTerminal: true,
     attemptStatus: attempt.status,
-  };
+    ...cursorField,
+  });
 }
 
 /**
@@ -178,7 +194,14 @@ export function registerS2RunRoutes(
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     markSharedSpaceResponse(c, deps, space.id);
     if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: readSnapshotCursor(deps),
+        }),
+        410,
+      );
     }
     if (space.spaceKind !== "personal") {
       return c.json(
@@ -188,7 +211,13 @@ export function registerS2RunRoutes(
     }
     if (space.status !== "active" || space.lifecycleState !== "active" || space.archivedAtMs !== null) {
       return c.json(
-        { error: `SpaceArchived: wake space '${space.id}' before inspecting S2 runs` },
+        buildStructured409Body({
+          code: "space_archived",
+          error: `SpaceArchived: wake space '${space.id}' before inspecting S2 runs`,
+          spaceId: space.id,
+          runId,
+          snapshotCursor: readSnapshotCursor(deps),
+        }),
         409,
       );
     }
@@ -214,7 +243,10 @@ export function registerS2RunRoutes(
         403,
       );
     }
-    return c.json(buildDetachedRunStatus(deps, space, attempt), 200);
+    const statusView = DetachedRunStatusViewSchema.parse(
+      buildDetachedRunStatus(deps, space, attempt, { snapshotCursor: readSnapshotCursor(deps) }),
+    );
+    return c.json(statusView, 200);
   });
   app.post("/api/spaces/:id/s2/runs/:runId/stop", async (c) => {
     const auth = c.get("auth");
@@ -277,7 +309,14 @@ export function registerS2RunRoutes(
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     markSharedSpaceResponse(c, deps, space.id);
     if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: readSnapshotCursor(deps),
+        }),
+        410,
+      );
     }
     if (space.spaceKind !== "personal") {
       return c.json(
@@ -287,7 +326,13 @@ export function registerS2RunRoutes(
     }
     if (space.status !== "active" || space.lifecycleState !== "active" || space.archivedAtMs !== null) {
       return c.json(
-        { error: `SpaceArchived: wake space '${space.id}' before controlling S2 runs` },
+        buildStructured409Body({
+          code: "space_archived",
+          error: `SpaceArchived: wake space '${space.id}' before controlling S2 runs`,
+          spaceId: space.id,
+          runId,
+          snapshotCursor: readSnapshotCursor(deps),
+        }),
         409,
       );
     }
@@ -327,7 +372,14 @@ export function registerS2RunRoutes(
       if (boundAttempt && boundAttempt.status !== "running") {
         const runtimeMeta = deps.store.attempts.getRunRuntimeMeta(space.id, runId);
         return c.json(
-          buildTerminalStopPayload({ spaceId: space.id, runId, attempt: boundAttempt, activeEntry, runtimeMeta }),
+          buildTerminalStopPayload({
+            spaceId: space.id,
+            runId,
+            attempt: boundAttempt,
+            activeEntry,
+            runtimeMeta,
+            snapshotCursor: readSnapshotCursor(deps),
+          }),
           200,
         );
       }
@@ -346,17 +398,19 @@ export function registerS2RunRoutes(
           abortReason: activeReason,
         });
         activeEntry.controller.abort(new Error("StoppedByUser"));
+        const snapshotCursor = readSnapshotCursor(deps);
         return c.json(
-          {
+          S2RunStopResponseSchema.parse({
             ok: true,
             runId,
             spaceId: space.id,
-            state: "stop_requested" as const,
+            state: "stop_requested",
             stopRequested: activeReason === "user_stop",
             alreadyTerminal: false,
             attemptStatus: boundAttempt?.status ?? "running",
             abortReason: activeReason,
-          },
+            ...(snapshotCursor !== undefined ? { snapshotCursor } : {}),
+          }),
           202,
         );
       }
@@ -369,17 +423,19 @@ export function registerS2RunRoutes(
         ownerActorId: activeEntry.ownerActorId,
         abortReason: observedReason,
       });
+      const snapshotCursor = readSnapshotCursor(deps);
       return c.json(
-        {
+        S2RunStopResponseSchema.parse({
           ok: true,
           runId,
           spaceId: space.id,
-          state: "stop_requested" as const,
+          state: "stop_requested",
           stopRequested: observedReason === "user_stop",
           alreadyTerminal: false,
           attemptStatus: boundAttempt?.status ?? "running",
           abortReason: observedReason,
-        },
+          ...(snapshotCursor !== undefined ? { snapshotCursor } : {}),
+        }),
         202,
       );
     }
@@ -468,7 +524,13 @@ export function registerS2RunRoutes(
     }
 
     return c.json(
-      buildTerminalStopPayload({ spaceId: space.id, runId, attempt: latestAttempt, runtimeMeta }),
+      buildTerminalStopPayload({
+        spaceId: space.id,
+        runId,
+        attempt: latestAttempt,
+        runtimeMeta,
+        snapshotCursor: readSnapshotCursor(deps),
+      }),
       200,
     );
   });

@@ -1,5 +1,18 @@
 import { resolveTurnSpeaker } from "../../../../packages/cognition/src/index.ts";
-import type { ExecutorEvent, Space } from "../../../../packages/contracts/src/index.ts";
+import {
+  DetachedPublicRunStatusSchema,
+  type DaemonEvent,
+  type DetachedPublicRunStatus,
+  type DetachedRunCostState,
+  type DetachedRunEffectState,
+  type ExecutorEvent,
+  type OutboxDeliveryBatch,
+  type OutboxDeliveryItem,
+  type PyramidSummary,
+  type S2TouchedNoteRef,
+  type Space,
+  type TwoLineReceipt,
+} from "../../../../packages/contracts/src/index.ts";
 import type { z } from "zod";
 import { isUnrestrictedHuman } from "../routes/helpers.ts";
 import {
@@ -8,6 +21,12 @@ import {
   type DetachedAttemptStopReason,
   type ReconciledOrphanedAttempt,
 } from "../stores/attempts.ts";
+import type {
+  EnqueueOutboxItemInput,
+  EnqueueOutboxItemResult,
+  FlushOutboxOptions,
+  OutboxDeliveryStore,
+} from "../stores/outbox-delivery.ts";
 import type { ActiveS2RunAbort, DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
 import { isBotCompartmentShredded, type RuntimeTurnBodySchema } from "./basis.ts";
 
@@ -275,4 +294,262 @@ export class DetachedEffectSummaryCollector {
       unknownEffectIds: [...this.unknownEffectIds].slice(0, 128),
     };
   }
+}
+
+// ============================================================================
+// C-1 / C-2 Detached Run Lifecycle & Outbox Watermark Event Emitters
+// ============================================================================
+
+export interface DetachedRunEventEmitterDeps {
+  readonly store: Pick<
+    RouteSafeDaemonDeps["store"],
+    "emitEvent" | "getLatestCursor" | "getSpace" | "isCompartmentShredded"
+  >;
+  readonly kernel: Pick<RouteSafeDaemonDeps["kernel"], "getAuthorityEpoch">;
+  readonly memoryStore?: Pick<RouteSafeDaemonDeps["memoryStore"], "isCompartmentShredded">;
+}
+
+function canEmitForLiveSpace(deps: DetachedRunEventEmitterDeps, spaceId: string): boolean {
+  try {
+    const liveSpace = deps.store.getSpace(spaceId);
+    if (!liveSpace) return false;
+    if (liveSpace.status === "dropped" && liveSpace.name === "[shredded]") return false;
+    if (deps.store.isCompartmentShredded(liveSpace.compartmentId)) return false;
+    if (deps.memoryStore?.isCompartmentShredded(liveSpace.compartmentId)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function emitS2RunStartedEvent(
+  deps: DetachedRunEventEmitterDeps,
+  params: {
+    readonly spaceId: string;
+    readonly runId: string;
+    readonly attemptId: string;
+    readonly conversationId?: string | null;
+    readonly turnId?: string | null;
+    readonly clientRequestId?: string | null;
+    readonly resumedFromFiberId?: string | null;
+  },
+): DaemonEvent | null {
+  if (!canEmitForLiveSpace(deps, params.spaceId)) return null;
+  return deps.store.emitEvent({
+    type: "s2.run_started",
+    spaceId: params.spaceId,
+    entityId: params.runId,
+    authorityEpoch: deps.kernel.getAuthorityEpoch(),
+    payload: {
+      runId: params.runId,
+      attemptId: params.attemptId,
+      runStatus: "running",
+      ...(params.conversationId ? { conversationId: params.conversationId } : {}),
+      ...(params.turnId ? { turnId: params.turnId } : {}),
+      ...(params.clientRequestId ? { clientRequestId: params.clientRequestId } : {}),
+      ...(params.resumedFromFiberId ? { resumedFromFiberId: params.resumedFromFiberId } : {}),
+    },
+  });
+}
+
+export function emitS2RunUpdatedEvent(
+  deps: DetachedRunEventEmitterDeps,
+  params: {
+    readonly spaceId: string;
+    readonly runId: string;
+    readonly attemptId?: string;
+    readonly conversationId?: string | null;
+    readonly turnId?: string | null;
+    readonly runStatus: DetachedPublicRunStatus;
+    readonly phase?: string;
+    readonly suspendedFiberId?: string | null;
+    readonly toolName?: string;
+    readonly stepIndex?: number;
+  },
+): DaemonEvent | null {
+  if (!canEmitForLiveSpace(deps, params.spaceId)) return null;
+  const runStatus = DetachedPublicRunStatusSchema.parse(params.runStatus);
+  return deps.store.emitEvent({
+    type: "s2.run_updated",
+    spaceId: params.spaceId,
+    entityId: params.runId,
+    authorityEpoch: deps.kernel.getAuthorityEpoch(),
+    payload: {
+      runId: params.runId,
+      runStatus,
+      ...(params.attemptId ? { attemptId: params.attemptId } : {}),
+      ...(params.conversationId ? { conversationId: params.conversationId } : {}),
+      ...(params.turnId ? { turnId: params.turnId } : {}),
+      ...(params.phase ? { phase: params.phase } : {}),
+      ...(params.suspendedFiberId !== undefined ? { suspendedFiberId: params.suspendedFiberId } : {}),
+      ...(params.toolName ? { toolName: params.toolName } : {}),
+      ...(params.stepIndex !== undefined ? { stepIndex: params.stepIndex } : {}),
+    },
+  });
+}
+
+export function emitS2RunSettledEvent(
+  deps: DetachedRunEventEmitterDeps,
+  params: {
+    readonly spaceId: string;
+    readonly runId: string;
+    readonly attemptId?: string;
+    readonly conversationId?: string | null;
+    readonly turnId?: string | null;
+    readonly runStatus: Exclude<DetachedPublicRunStatus, "running">;
+    readonly stopReason?: string | null;
+    readonly suspendedFiberId?: string | null;
+    readonly replayForbidden?: boolean;
+    readonly effectState?: DetachedRunEffectState;
+    readonly costState?: DetachedRunCostState;
+    readonly knownCostUsd?: number;
+    readonly hasCommittedTurn?: boolean;
+    readonly twoLineReceipt?: TwoLineReceipt;
+    readonly pyramidSummary?: PyramidSummary;
+    readonly touchedNotes?: readonly S2TouchedNoteRef[];
+  },
+): DaemonEvent | null {
+  if (!canEmitForLiveSpace(deps, params.spaceId)) return null;
+  const runStatus = DetachedPublicRunStatusSchema.parse(params.runStatus);
+  return deps.store.emitEvent({
+    type: "s2.run_settled",
+    spaceId: params.spaceId,
+    entityId: params.runId,
+    authorityEpoch: deps.kernel.getAuthorityEpoch(),
+    payload: {
+      runId: params.runId,
+      runStatus,
+      ...(params.attemptId ? { attemptId: params.attemptId } : {}),
+      ...(params.conversationId ? { conversationId: params.conversationId } : {}),
+      ...(params.turnId ? { turnId: params.turnId } : {}),
+      ...(params.stopReason !== undefined ? { stopReason: params.stopReason } : {}),
+      ...(params.suspendedFiberId !== undefined ? { suspendedFiberId: params.suspendedFiberId } : {}),
+      ...(params.replayForbidden !== undefined ? { replayForbidden: params.replayForbidden } : {}),
+      ...(params.effectState !== undefined ? { effectState: params.effectState } : {}),
+      ...(params.costState !== undefined ? { costState: params.costState } : {}),
+      ...(params.knownCostUsd !== undefined ? { knownCostUsd: params.knownCostUsd } : {}),
+      ...(params.hasCommittedTurn !== undefined ? { hasCommittedTurn: params.hasCommittedTurn } : {}),
+      ...(params.twoLineReceipt !== undefined ? { twoLineReceipt: params.twoLineReceipt } : {}),
+      ...(params.pyramidSummary !== undefined ? { pyramidSummary: params.pyramidSummary } : {}),
+      ...(params.touchedNotes !== undefined ? { touchedNotes: params.touchedNotes } : {}),
+    },
+  });
+}
+
+export function emitOutboxItemEnqueuedEvent(
+  deps: DetachedRunEventEmitterDeps,
+  item: OutboxDeliveryItem,
+): DaemonEvent | null {
+  if (!canEmitForLiveSpace(deps, item.spaceId)) return null;
+  return deps.store.emitEvent({
+    type: "outbox.item_enqueued",
+    spaceId: item.spaceId,
+    entityId: item.itemId,
+    authorityEpoch: deps.kernel.getAuthorityEpoch(),
+    payload: {
+      itemId: item.itemId,
+      runId: item.runId,
+      ...(item.attemptId ? { attemptId: item.attemptId } : {}),
+      spaceId: item.spaceId,
+      conversationId: item.conversationId,
+      ...(item.turnId !== undefined ? { turnId: item.turnId } : {}),
+      runStatus: item.runStatus,
+      disposition: item.disposition,
+      eventCursor: item.eventCursor,
+      enqueuedAtMs: item.enqueuedAtMs,
+      suspendedFiberId: item.suspendedFiberId,
+      replayForbidden: item.replayForbidden,
+    },
+  });
+}
+
+export function emitOutboxBatchDeliveredEvent(
+  deps: DetachedRunEventEmitterDeps,
+  batch: OutboxDeliveryBatch,
+): DaemonEvent | null {
+  if (!canEmitForLiveSpace(deps, batch.spaceId)) return null;
+  return deps.store.emitEvent({
+    type: "outbox.batch_delivered",
+    spaceId: batch.spaceId,
+    entityId: batch.batchId,
+    authorityEpoch: deps.kernel.getAuthorityEpoch(),
+    payload: {
+      batchId: batch.batchId,
+      spaceId: batch.spaceId,
+      conversationId: batch.conversationId,
+      deliveredThroughCursor: batch.deliveredThroughCursor,
+      lastBatchDeliveredAtMs: batch.lastBatchDeliveredAtMs,
+      coalesceWindowMs: batch.coalesceWindowMs,
+      disposition: batch.disposition,
+      itemIds: batch.items.map((item) => item.itemId),
+      hasPendingApproval:
+        batch.disposition === "immediate_approval" || batch.items.some((item) => item.suspendedFiberId !== null),
+      items: batch.items,
+    },
+  });
+}
+
+/**
+ * Enqueues a detached run outcome into `OutboxDeliveryStore`, emits `outbox.item_enqueued`,
+ * immediately flushes `immediate_approval` (0ms) or silent `suppressed_no_new_finding` audit watermarks,
+ * and broadcasts `outbox.batch_delivered` for user-facing batches (suppressing noisy user pushes on `suppressed_no_new_finding`).
+ */
+export function enqueueAndDispatchDetachedRunToOutbox(params: {
+  readonly deps: DetachedRunEventEmitterDeps;
+  readonly outbox: OutboxDeliveryStore;
+  readonly item: Omit<EnqueueOutboxItemInput, "eventCursor"> & { readonly eventCursor?: number };
+  readonly flushOptions?: FlushOutboxOptions;
+  /** Default `false`: silent `suppressed_no_new_finding` updates audit watermark without disturbing WS subscribers. */
+  readonly emitSuppressedEvent?: boolean;
+}): {
+  readonly enqueueResult: EnqueueOutboxItemResult;
+  readonly enqueuedEvent: DaemonEvent | null;
+  readonly deliveredBatch: OutboxDeliveryBatch | null;
+  readonly deliveredEvent: DaemonEvent | null;
+} {
+  const eventCursor = params.item.eventCursor ?? params.deps.store.getLatestCursor();
+  const enqueueResult = params.outbox.enqueueItem({
+    ...params.item,
+    eventCursor,
+  });
+  let enqueuedEvent: DaemonEvent | null = null;
+  if (enqueueResult.outcome === "enqueued" && enqueueResult.item.disposition !== "suppressed_no_new_finding") {
+    enqueuedEvent = emitOutboxItemEnqueuedEvent(params.deps, enqueueResult.item);
+  }
+  const deliveredBatch = params.outbox.flushConversation(
+    enqueueResult.item.spaceId,
+    enqueueResult.item.conversationId,
+    {
+      ...params.flushOptions,
+      snapshotCursor: params.flushOptions?.snapshotCursor ?? params.deps.store.getLatestCursor(),
+    },
+  );
+  let deliveredEvent: DaemonEvent | null = null;
+  if (
+    deliveredBatch &&
+    (deliveredBatch.disposition !== "suppressed_no_new_finding" || params.emitSuppressedEvent === true)
+  ) {
+    deliveredEvent = emitOutboxBatchDeliveredEvent(params.deps, deliveredBatch);
+  }
+  return { enqueueResult, enqueuedEvent, deliveredBatch, deliveredEvent };
+}
+
+/** Sweeps all due conversation outbox batches and emits `outbox.batch_delivered` for user-facing deliveries. */
+export function flushDueOutboxBatchesAndBroadcast(params: {
+  readonly deps: DetachedRunEventEmitterDeps;
+  readonly outbox: OutboxDeliveryStore;
+  readonly flushOptions?: FlushOutboxOptions;
+  readonly emitSuppressedEvent?: boolean;
+}): Array<{ readonly batch: OutboxDeliveryBatch; readonly event: DaemonEvent | null }> {
+  const batches = params.outbox.flushDueBatches({
+    ...params.flushOptions,
+    snapshotCursor: params.flushOptions?.snapshotCursor ?? params.deps.store.getLatestCursor(),
+  });
+  return batches.map((batch) => ({
+    batch,
+    event:
+      batch.disposition !== "suppressed_no_new_finding" || params.emitSuppressedEvent === true
+        ? emitOutboxBatchDeliveredEvent(params.deps, batch)
+        : null,
+  }));
 }

@@ -3,13 +3,17 @@ import {
   WORKSPACE_GRANT_EFFECT_CLASS,
   WORKSPACE_GRANT_FILES_PATCH_BATCH_ACTION_CLASS,
   WORKSPACE_GRANT_MAIN_AGENT_ACTOR_SCOPE,
+  WORKSPACE_GRANT_MAX_FINITE_EXPIRES_AT_MS,
+  WorkspaceGrantDecisionSchema,
   WorkspaceGrantProposalSchema,
   WorkspaceGrantRevokeProposalSchema,
+  WorkspaceGrantTermSchema,
   type WorkspaceGrantDecision,
   type WorkspaceGrantOutcome,
   type WorkspaceGrantProposal,
   type WorkspaceGrantRevokeOutcome,
   type WorkspaceGrantRevokeProposal,
+  type WorkspaceGrantTerm,
 } from "../../contracts/src/index.ts";
 import type { TrustCellStore } from "./trust-cells-store.ts";
 import { commitPreparedManifest } from "./s2-coedit-commit.ts";
@@ -167,7 +171,13 @@ export async function resumeSuspendedBatchCoEdit(params: {
       if (params.grantDecision === undefined) {
         throw new Error("GrantRevokeDecisionRequired: confirming a directory grant revocation requires grantDecision with mode 'revoke'");
       }
-      if (params.grantDecision.mode !== "revoke") {
+      const parsedRevokeDecision = WorkspaceGrantDecisionSchema.safeParse(params.grantDecision);
+      if (!parsedRevokeDecision.success) {
+        throw new Error(
+          `ValidationError: invalid grantDecision (${parsedRevokeDecision.error.issues[0]?.message ?? "invalid"})`,
+        );
+      }
+      if (parsedRevokeDecision.data.mode !== "revoke") {
         throw new Error("GrantDecisionModeMismatch: directory grant revocation confirmation requires grantDecision.mode 'revoke'");
       }
       if (fiber.kind !== "confirmation" || fiber.batchId !== null || manifest !== undefined) {
@@ -268,8 +278,20 @@ export async function resumeSuspendedBatchCoEdit(params: {
         };
       }
     } else if (params.grantDecision !== undefined) {
-      if (params.grantDecision.mode === "revoke") {
+      const parsedDecision = WorkspaceGrantDecisionSchema.safeParse(params.grantDecision);
+      if (!parsedDecision.success) {
+        throw new Error(
+          `ValidationError: invalid grantDecision (${parsedDecision.error.issues[0]?.message ?? "invalid"})`,
+        );
+      }
+      const decision = parsedDecision.data;
+      if (decision.mode === "revoke") {
         throw new Error("GrantRevokeProposalMissing: suspended confirmation has no server-derived directory grant revocation proposal");
+      }
+      if (fiber.approvalHorizon?.kind === "irreversible_immediate") {
+        throw new Error(
+          "GrantIrreversibleOverrideForbidden: irreversible_immediate confirmations forbid standing grant decisions or term overrides",
+        );
       }
       if (backend.authorizationMode !== "explicit_default_b") {
         throw new Error("SovereignGateDenied: standing workspace grants are disabled");
@@ -309,8 +331,7 @@ export async function resumeSuspendedBatchCoEdit(params: {
       });
       if (
         expectedDigest !== proposal.proposalDigestSha256 ||
-        params.grantDecision.mode !== "entrust" ||
-        params.grantDecision.proposalDigestSha256 !== proposal.proposalDigestSha256
+        decision.proposalDigestSha256 !== proposal.proposalDigestSha256
       ) {
         throw new Error("GrantProposalDigestMismatch: grantDecision digest does not match server proposal");
       }
@@ -329,31 +350,69 @@ export async function resumeSuspendedBatchCoEdit(params: {
       ) {
         throw new Error("GrantProposalScopeMismatch: proposal authority basis diverged from suspended fiber");
       }
-      const checkNow = now();
-      const termValid = validateWorkspaceGrantTerm(
-        { term: proposal.term, grantedAtMs: Math.min(fiber.createdAtMs, checkNow) },
-        checkNow,
-      );
-      if (!termValid.ok) {
-        throw new Error(`GrantProposalExpired: workspace grant proposal term is invalid (${termValid.reason})`);
-      }
-      if (!backend.isActiveCanonicalMountRoot?.(proposal.canonicalMountRoot)) {
-        throw new Error(`GrantMountRootNotMounted: '${proposal.canonicalMountRoot}' is not an active mounted folder`);
-      }
-      if (manifest) {
-        if (
-          manifest.explicitOnceEligible !== true ||
-          manifest.notes.length > 0 ||
-          manifest.files.length < 1 ||
-          manifest.targetScope !== proposal.canonicalMountRoot
-        ) {
-          throw new Error("GrantProposalScopeMismatch: batch manifest is not eligible for single-directory grant");
+      if (decision.mode === "once") {
+        // Explicit C-3 in-place downgrade to single-turn execution: commit batch ONLY, zero standing grant created.
+        validatedProposal = null;
+      } else {
+        const checkNow = now();
+        let effectiveTerm: WorkspaceGrantTerm = proposal.term;
+        if (decision.overrideTerm !== undefined) {
+          const parsedOverride = WorkspaceGrantTermSchema.safeParse(decision.overrideTerm);
+          if (!parsedOverride.success) {
+            throw new Error("ValidationError: overrideTerm failed WorkspaceGrantTermSchema validation");
+          }
+          if (
+            parsedOverride.data.kind === "finite" &&
+            parsedOverride.data.expiresAtMs > WORKSPACE_GRANT_MAX_FINITE_EXPIRES_AT_MS
+          ) {
+            throw new Error("ValidationError: overrideTerm expiresAtMs exceeds WORKSPACE_GRANT_MAX_FINITE_EXPIRES_AT_MS");
+          }
+          if (parsedOverride.data.kind === "finite" && parsedOverride.data.expiresAtMs <= checkNow) {
+            throw new Error("GrantProposalExpired: workspace grant overrideTerm is already expired relative to server clock");
+          }
+          const overrideValid = validateWorkspaceGrantTerm(
+            { term: parsedOverride.data, grantedAtMs: Math.min(fiber.createdAtMs, checkNow) },
+            checkNow,
+          );
+          if (!overrideValid.ok) {
+            throw new Error(`GrantProposalExpired: workspace grant overrideTerm is invalid (${overrideValid.reason})`);
+          }
+          effectiveTerm = parsedOverride.data;
+        } else {
+          const termValid = validateWorkspaceGrantTerm(
+            { term: proposal.term, grantedAtMs: Math.min(fiber.createdAtMs, checkNow) },
+            checkNow,
+          );
+          if (!termValid.ok) {
+            throw new Error(`GrantProposalExpired: workspace grant proposal term is invalid (${termValid.reason})`);
+          }
+        }
+        if (!backend.isActiveCanonicalMountRoot?.(proposal.canonicalMountRoot)) {
+          throw new Error(`GrantMountRootNotMounted: '${proposal.canonicalMountRoot}' is not an active mounted folder`);
+        }
+        if (manifest) {
+          if (
+            manifest.explicitOnceEligible !== true ||
+            manifest.notes.length > 0 ||
+            manifest.files.length < 1 ||
+            manifest.targetScope !== proposal.canonicalMountRoot
+          ) {
+            throw new Error("GrantProposalScopeMismatch: batch manifest is not eligible for single-directory grant");
+          }
+        }
+        if (!backend.createWorkspaceGrantFromProposal) {
+          throw new Error("WorkspaceGrantStoreDisabled: standing grant persistence is unavailable");
+        }
+        if (decision.overrideTerm !== undefined) {
+          const { approvalHorizon: _dropHorizon, ...proposalWithoutHorizon } = proposal;
+          validatedProposal = WorkspaceGrantProposalSchema.parse({
+            ...proposalWithoutHorizon,
+            term: effectiveTerm,
+          });
+        } else {
+          validatedProposal = proposal;
         }
       }
-      if (!backend.createWorkspaceGrantFromProposal) {
-        throw new Error("WorkspaceGrantStoreDisabled: standing grant persistence is unavailable");
-      }
-      validatedProposal = proposal;
     }
 
     if (signal?.aborted) {

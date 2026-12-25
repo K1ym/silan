@@ -12,7 +12,9 @@ import {
   stripIpv6MappedPrefix,
 } from "../http-bridge.ts";
 import type { BrowserSessionManager } from "../security/session-auth.ts";
+import { getLatestMonotonicDaemonCursor } from "../stores/cursor-monotonic.ts";
 import type { DaemonStore } from "../stores/daemon-store.ts";
+import type { OutboxDeliveryStore } from "../stores/outbox-delivery.ts";
 import type { DaemonAuthContext, DaemonAuthenticator } from "../types.ts";
 
 const MAX_WS_CLIENTS = 64;
@@ -50,6 +52,7 @@ export class WsHub {
   private readonly trustedProxies?: boolean | readonly string[];
   private readonly publicOrigin?: string;
   private readonly allowedOrigins?: readonly string[];
+  private outbox?: OutboxDeliveryStore;
   private readonly clients = new Set<TrackedClient>();
   private closed = false;
 
@@ -58,6 +61,7 @@ export class WsHub {
     authenticator: DaemonAuthenticator;
     getRedactorForAuth: (auth: DaemonAuthContext) => OutputRedactor;
     sessionManager?: BrowserSessionManager;
+    outbox?: OutboxDeliveryStore;
     bindHost?: string;
     trustedProxies?: boolean | readonly string[];
     publicOrigin?: string;
@@ -67,11 +71,29 @@ export class WsHub {
     this.authenticator = params.authenticator;
     this.getRedactorForAuth = params.getRedactorForAuth;
     this.sessionManager = params.sessionManager;
+    this.outbox = params.outbox;
     this.bindHost = params.bindHost ?? "127.0.0.1";
     this.trustedProxies = params.trustedProxies;
     this.publicOrigin = params.publicOrigin;
     this.allowedOrigins = params.allowedOrigins;
     this.wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
+  }
+
+  /** Attaches an optional A3 `OutboxDeliveryStore` so WS clients can inspect conversation delivery watermarks. */
+  attachOutboxStore(outbox: OutboxDeliveryStore): void {
+    this.outbox = outbox;
+  }
+
+  /** Returns the strictly monotonic latest daemon cursor (never regresses after crypto-shred deletes). */
+  getLatestMonotonicCursor(): number {
+    try {
+      if (typeof this.store.getDatabase === "function") {
+        return getLatestMonotonicDaemonCursor(this.store.getDatabase());
+      }
+    } catch {
+      // Fallback to store cursor accessor for synthetic test stores
+    }
+    return this.store.getLatestCursor();
   }
 
   private finishUpgrade(
@@ -127,7 +149,7 @@ export class WsHub {
       return;
     }
 
-    let afterCursor = this.store.getLatestCursor();
+    let afterCursor = this.getLatestMonotonicCursor();
     const rawAfter = url.searchParams.get("afterCursor");
     if (rawAfter !== null) {
       if (!/^\d+$/.test(rawAfter)) {
@@ -230,8 +252,16 @@ export class WsHub {
   }
 
   private eventVisibleToClient(client: TrackedClient, ev: DaemonEvent): boolean {
+    if (!client.auth.isHuman && (ev.type.startsWith("s2.run_") || ev.type.startsWith("outbox."))) {
+      return false;
+    }
     if (client.scopedSpaceId === undefined) return true;
     if (!client.auth.isHuman && ev.type.startsWith("isolated_run.")) return false;
+    if (ev.type === "compartment.shredded" && ev.spaceId === null) {
+      const shreddedSpaceId =
+        typeof ev.payload.shreddedSpaceId === "string" ? ev.payload.shreddedSpaceId : null;
+      return shreddedSpaceId !== null && shreddedSpaceId === client.scopedSpaceId;
+    }
     return ev.spaceId === client.scopedSpaceId;
   }
 
@@ -266,6 +296,7 @@ export class WsHub {
       }
     }
     client.pending = [];
+    client.lastSentCursor = Math.max(client.lastSentCursor, this.getLatestMonotonicCursor());
     client.mode = "live";
     this.sendJson(client, { type: "synced", cursor: client.lastSentCursor });
   }
@@ -294,15 +325,38 @@ export class WsHub {
     });
     ws.on("message", (raw) => {
       try {
-        const parsed = JSON.parse(raw.toString("utf8")) as { type?: string; afterCursor?: unknown };
+        const parsed = JSON.parse(raw.toString("utf8")) as {
+          type?: string;
+          afterCursor?: unknown;
+          spaceId?: unknown;
+          conversationId?: unknown;
+        };
         if (parsed.type === "ping") {
-          this.sendJson(client, { type: "pong", cursor: this.store.getLatestCursor() });
+          this.sendJson(client, { type: "pong", cursor: this.getLatestMonotonicCursor() });
         } else if (parsed.type === "subscribe") {
           const nextAfter =
             typeof parsed.afterCursor === "number" && Number.isSafeInteger(parsed.afterCursor) && parsed.afterCursor >= 0
               ? parsed.afterCursor
               : 0;
           this.catchUpClient(client, nextAfter);
+        } else if (parsed.type === "outbox_cursor") {
+          if (
+            !client.auth.isHuman ||
+            typeof parsed.spaceId !== "string" ||
+            typeof parsed.conversationId !== "string" ||
+            (client.scopedSpaceId !== undefined && client.scopedSpaceId !== parsed.spaceId)
+          ) {
+            this.sendJson(client, { type: "error", message: "Forbidden outbox_cursor query" });
+            return;
+          }
+          const outboxCursor = this.outbox?.getCursor(parsed.spaceId, parsed.conversationId) ?? null;
+          this.sendJson(client, {
+            type: "outbox_cursor",
+            spaceId: parsed.spaceId,
+            conversationId: parsed.conversationId,
+            outboxCursor,
+            snapshotCursor: this.getLatestMonotonicCursor(),
+          });
         }
       } catch {
         this.sendJson(client, { type: "error", message: "Invalid JSON message" });

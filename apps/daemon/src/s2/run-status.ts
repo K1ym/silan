@@ -1,7 +1,15 @@
 import {
   BatchCoEditManifestSchema,
+  DetachedRunStatusViewSchema,
   S2SuspendedFiberStateSchema,
+  type ApprovalTimeHorizon,
+  type DetachedPublicRunStatus,
+  type DetachedRunEffectState,
+  type DetachedRunStatusView,
+  type ObservedBatchEffect,
+  type ObservedNoteEffect,
   type Space,
+  type TwoLineReceiptPendingSuspension,
 } from "../../../../packages/contracts/src/index.ts";
 import { assertArtifactsDirIntegrity } from "../../../../packages/ports/src/effects/index.ts";
 import { redactOutboundWireUnknown } from "../../../../packages/ports/src/executor/index.ts";
@@ -9,69 +17,17 @@ import { formatSseFrame } from "../runtime/tools.ts";
 import { computeSpaceMandateFingerprint } from "../services/trust-cells.ts";
 import type { DetachedAttemptCostState, DetachedAttemptEffectSummary, DetachedAttemptRecord } from "../stores/attempts.ts";
 import type { AuthSecurityDeps, RouteNotesDeps, RouteStorageCoreDeps } from "../types.ts";
+import { buildPyramidSummary, buildTwoLineReceipt } from "./resume-delta-context.ts";
 import { isS2FiberShredded } from "./saga-backend.ts";
+import { collectDetachedRunTouchedNotes } from "./turn-recovery.ts";
 
-export type DetachedPublicRunStatus =
-  | "running"
-  | "suspended"
-  | "completed"
-  | "stopped"
-  | "revoked"
-  | "interrupted"
-  | "failed_clean"
-  | "failed_dirty";
-
-export interface ObservedBatchEffect {
-  readonly batchId: string;
-  readonly status: string;
-  readonly summary: string;
-  readonly fiberId: string | null;
-  readonly filesCount: number;
-  readonly notesCount: number;
-  readonly undoable: boolean;
-  readonly conflictPaths: string[];
-  readonly ambiguousEffectIds: string[];
-}
-
-export interface ObservedNoteEffect {
-  readonly noteId: string;
-  readonly title: string;
-  readonly revision: number;
-  readonly updatedAtMs: number;
-}
-
-export interface DetachedRunStatusView {
-  readonly runId: string;
-  readonly attemptId: string;
-  readonly attemptCount: number;
-  readonly spaceId: string;
-  readonly conversationId: string | null;
-  readonly turnId: string | null;
-  readonly clientRequestId: string | null;
-  readonly attemptStatus: DetachedAttemptRecord["status"];
-  readonly runStatus: DetachedPublicRunStatus;
-  readonly stopReason: string | null;
-  readonly suspendedFiberId: string | null;
-  readonly replayForbidden: boolean;
-  readonly startedAtMs: number;
-  readonly endedAtMs: number | null;
-  readonly knownCostUsd: number;
-  readonly costState: DetachedAttemptCostState | "none";
-  readonly dispatchedEffectIds: string[];
-  readonly unknownEffectIds: string[];
-  readonly batches: ObservedBatchEffect[];
-  readonly notes: ObservedNoteEffect[];
-  readonly tools: DetachedAttemptEffectSummary["tools"];
-  readonly hasCommittedTurn: boolean;
-  readonly replyText: string | null;
-  readonly turn: {
-    readonly id: string;
-    readonly conversationId: string;
-    readonly assistantReply: string;
-    readonly mode: string | null;
-    readonly createdAtMs: number;
-  } | null;
-}
+export type {
+  DetachedPublicRunStatus,
+  DetachedRunEffectState,
+  DetachedRunStatusView,
+  ObservedBatchEffect,
+  ObservedNoteEffect,
+};
 
 export type RunStatusReadDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store" | "envelopeStore"> &
   Pick<RouteNotesDeps, "noteStore"> &
@@ -107,7 +63,13 @@ function mergeMonotonicCostState(
 }
 
 type LiveSuspendedFiberProbe =
-  | { readonly state: "suspended" }
+  | {
+      readonly state: "suspended";
+      readonly kind: "batch_coedit" | "confirmation" | "mcp_effect";
+      readonly summary: string;
+      readonly batchId: string | null;
+      readonly approvalHorizon?: ApprovalTimeHorizon;
+    }
   | { readonly state: "resumed" }
   | { readonly state: "rejected" }
   | { readonly state: "stale"; readonly staleReason: string | null }
@@ -169,7 +131,13 @@ function probeLiveSuspendedFiber(
     if (fiber.mandateFingerprint !== computeSpaceMandateFingerprint(deps.store, space.id)) {
       return { state: "stale", staleReason: "MandateFingerprintChanged" };
     }
-    return { state: "suspended" };
+    return {
+      state: "suspended",
+      kind: fiber.kind,
+      summary: fiber.summary,
+      batchId: fiber.batchId ?? null,
+      ...(fiber.approvalHorizon ? { approvalHorizon: fiber.approvalHorizon } : {}),
+    };
   } catch {
     return { state: "missing" };
   }
@@ -213,10 +181,16 @@ function mergeAttemptTools(
  * - Dispatched effects, batches, notes, tools, and `Dispatched`/`OutcomeUnknown` Ring-0 states across ALL attempts.
  * - Strictly monotonic `costState` (`unsettled > estimated > reported > none`) across all attempts + `spend_records`.
  */
+export interface BuildDetachedRunStatusOptions {
+  /** Optional authoritative monotonic `snapshotCursor` (defaults to `deps.store.getLatestCursor()`). */
+  readonly snapshotCursor?: number;
+}
+
 export function buildDetachedRunStatus(
   deps: RunStatusReadDeps,
   space: Space,
   attempt: DetachedAttemptRecord,
+  opts?: BuildDetachedRunStatusOptions,
 ): DetachedRunStatusView {
   const rawAttempts = deps.store.attempts.isDetachedStorageEnabled()
     ? deps.store.attempts.listDetachedAttemptsForRun(space.id, attempt.runId)
@@ -341,9 +315,18 @@ export function buildDetachedRunStatus(
 
   const hasAmbiguousBatch = batches.some((b) => b.status === "ambiguous" || b.ambiguousEffectIds.length > 0);
   const hasUnverifiedEffects = unknownEffectSet.size > 0 || hasAmbiguousBatch;
+  let livePendingSuspension: TwoLineReceiptPendingSuspension | null = null;
   if (latestAttempt.status !== "running" && effectiveSuspendedFiberId !== null) {
     const liveFiber = probeLiveSuspendedFiber(deps, space, latestAttempt, effectiveSuspendedFiberId, artifactsDirIntact);
-    if (liveFiber.state !== "suspended") {
+    if (liveFiber.state === "suspended") {
+      livePendingSuspension = {
+        fiberId: effectiveSuspendedFiberId,
+        kind: liveFiber.kind,
+        summary: liveFiber.summary,
+        batchId: liveFiber.batchId,
+        ...(liveFiber.approvalHorizon ? { approvalHorizon: liveFiber.approvalHorizon } : {}),
+      };
+    } else {
       clearedStaleFiberId = effectiveSuspendedFiberId;
       effectiveSuspendedFiberId = null;
       if (baseRunStatus === "suspended") {
@@ -420,6 +403,62 @@ export function buildDetachedRunStatus(
     unknownEffectIds.length > 0 ||
     hasAmbiguousBatch;
 
+  const touchedNotes = collectDetachedRunTouchedNotes({
+    deps,
+    space,
+    attempts: orderedAttempts,
+    actorId: latestAttempt.ownerActorId,
+    turnId: effectiveTurnId,
+  });
+
+  const effectState: DetachedRunEffectState =
+    unknownEffectIds.length > 0 || hasAmbiguousBatch
+      ? "outcome_unknown"
+      : batches.some((b) => b.status === "compensation_incomplete")
+        ? "compensation_incomplete"
+        : batches.length > 0 && batches.every((b) => b.status === "rolled_back")
+          ? "rolled_back"
+          : batches.some((b) => b.status === "committed" || b.status === "undone" || b.status === "undo_partial_conflict") ||
+              touchedNotes.length > 0 ||
+              notes.length > 0
+            ? "confirmed"
+            : batches.some((b) => b.status === "staged")
+              ? "staged"
+              : dispatchedEffectIds.length > 0
+                ? "dispatched"
+                : "none";
+
+  const normalizedStopReason =
+    typeof effectiveStopReason === "string" && effectiveStopReason.trim().length > 0
+      ? effectiveStopReason.trim().slice(0, 64)
+      : null;
+
+  const twoLineReceipt = buildTwoLineReceipt({
+    runStatus,
+    stopReason: normalizedStopReason,
+    effectState,
+    replayForbidden,
+    unknownEffectIds,
+    batches,
+    touchedNotes,
+    notes,
+    pendingSuspension: livePendingSuspension,
+  });
+
+  const pyramidSummary = buildPyramidSummary({
+    replyText: committedTurn ? committedTurn.assistantReply : null,
+    runStatus,
+    twoLineReceipt,
+    touchedNotes,
+    notes,
+    batches,
+    suspendedFiberId: effectiveSuspendedFiberId,
+    pendingSuspension: livePendingSuspension,
+  });
+
+  const snapshotCursor =
+    opts?.snapshotCursor ?? (typeof deps.store.getLatestCursor === "function" ? deps.store.getLatestCursor() : undefined);
+
   const rawView: DetachedRunStatusView = {
     runId: latestAttempt.runId,
     attemptId: latestAttempt.attemptId,
@@ -430,17 +469,19 @@ export function buildDetachedRunStatus(
     clientRequestId: effectiveClientRequestId,
     attemptStatus: latestAttempt.status,
     runStatus,
-    stopReason: effectiveStopReason,
+    stopReason: normalizedStopReason,
     suspendedFiberId: effectiveSuspendedFiberId,
     replayForbidden,
     startedAtMs: earliestAttempt.startedAtMs,
     endedAtMs: latestAttempt.endedAtMs,
     knownCostUsd: spend.knownCostUsd,
     costState,
+    effectState,
     dispatchedEffectIds,
     unknownEffectIds,
     batches,
     notes,
+    touchedNotes,
     tools: mergeAttemptTools(orderedAttempts, runStatus !== "running", clearedStaleFiberId),
     hasCommittedTurn: committedTurn !== null,
     replyText: committedTurn ? committedTurn.assistantReply : null,
@@ -453,8 +494,12 @@ export function buildDetachedRunStatus(
           createdAtMs: committedTurn.createdAtMs,
         }
       : null,
+    ...(snapshotCursor !== undefined ? { snapshotCursor } : {}),
+    twoLineReceipt,
+    pyramidSummary,
   };
-  return redactOutboundWireUnknown(rawView, deps.getRedactorForSpace(space.id), deps.redactor) as DetachedRunStatusView;
+  const redacted = redactOutboundWireUnknown(rawView, deps.getRedactorForSpace(space.id), deps.redactor);
+  return DetachedRunStatusViewSchema.parse(redacted);
 }
 
 /**
@@ -477,6 +522,7 @@ export function buildDeduplicatedDetachedSseResponse(
     spaceId: view.spaceId,
     status: view.runStatus,
     runStatus: view.runStatus,
+    snapshotCursor: streamCursor,
     streamCursor,
   };
   const stream = new ReadableStream<Uint8Array>({
