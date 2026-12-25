@@ -1,11 +1,12 @@
 import crypto from "node:crypto";
 import {
-  branch, createExecContext, emitObservedEvent, handleTighten, invoke, loopBounded, parReduce, pure,
+  branch, createExecContext, emitObservedEvent, handleTighten, invoke, joinTaint, loopBounded, parReduce, pure,
   type ExecContext,
 } from "../../vm/src/index.ts";
 import {
   S2ExecutionTraceSchema,
   S2_HARD_KERNEL_CEILINGS,
+  type S2TaintState,
   type S2ToolCallTrace,
 } from "../../contracts/src/index.ts";
 import type { S2ToolDescriptor } from "./s2-aci.ts";
@@ -31,7 +32,13 @@ import {
   type S2StepRecoveryCounters,
 } from "./s2-recovery.ts";
 import { injectQueuedMessages } from "./s2-steering.ts";
+import {
+  deriveInitialS2TaintFromHistory,
+  foldS2TaintToVmLevel,
+  toKernelTaintLabels,
+} from "./s2-taint-lattice.ts";
 
+export * from "./s2-taint-lattice.ts";
 export {
   S2ExecutionAbortError, S2_DEFAULT_MAX_TOOL_STEPS, S2_HARD_MAX_TOOL_STEPS,
   type RunS2KernelParams, type RunS2KernelResult, type S2HistoryMessage, type S2LifecycleEvent,
@@ -50,6 +57,7 @@ interface LoopState {
   suspendedFiberId: string | null;
   pendingToolCallId: string | null;
   pendingToolName: string | null;
+  s2TaintState: S2TaintState;
   readonly batchIds: string[];
   readonly toolTraces: S2ToolCallTrace[];
 }
@@ -141,8 +149,12 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
     ? AbortSignal.any([params.signal, runAbort.signal])
     : runAbort.signal;
 
+  const initialS2Taint = deriveInitialS2TaintFromHistory(params.initialHistory);
+  const taintRef: { current: S2TaintState } = { current: initialS2Taint };
+
   const vmFuel = computeS2VmFuel(Math.max(1, maxToolSteps), policy.loop.maxFollowUpTurns);
   const execCtx = createExecContext(params.kernel, params.cap, vmFuel);
+  execCtx.pcTaint = foldS2TaintToVmLevel(initialS2Taint);
   const targetResource = params.spaceId ? `space:${params.spaceId}` : `compartment:${params.compartmentId}`;
   const toolRuntimeEnv = {
     backend: params.backend,
@@ -151,6 +163,7 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
     mountedTools,
     authorizedToolMap,
     policyTools: policy.tools,
+    taintRef,
   };
 
   const executeSingleTool = (call: S2ToolCallInput, stepIndex: number, callSignal: AbortSignal) =>
@@ -182,6 +195,7 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
     suspendedFiberId: null,
     pendingToolCallId: null,
     pendingToolName: null,
+    s2TaintState: initialS2Taint,
     batchIds: [],
     toolTraces: [],
   };
@@ -203,6 +217,8 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
         spaceId: params.spaceId,
         compartmentId: params.compartmentId,
         stepIndex: iter,
+        s2TaintState: state.s2TaintState,
+        taintLabels: toKernelTaintLabels(state.s2TaintState),
       };
       for (const mw of middlewares) {
         if (mw.prepareNextTurn) {
@@ -212,7 +228,7 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
 
       const reachedToolLimit = state.stepsExecuted >= maxToolSteps;
       const stepTools = reachedToolLimit ? [] : [...mountedTools];
-      let stepTaint = ctx.pcTaint;
+      let stepTaint = joinTaint(ctx.pcTaint, foldS2TaintToVmLevel(state.s2TaintState));
       const stepOutcome = await callModelWithStepRecovery({
         stepIndex: iter,
         reachedToolLimit,
@@ -249,10 +265,10 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
                 }
               }
               const res = await params.callModel(stepInput);
-              return { value: res, taint: "L_public" as const };
+              return { value: res, taint: foldS2TaintToVmLevel(state.s2TaintState) };
             },
           )(ctx);
-          stepTaint = out.taint;
+          stepTaint = joinTaint(stepTaint, out.taint);
           return out.value;
         },
       });
@@ -361,6 +377,7 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
             });
 
           let outcomes: SingleToolExecOutcome[];
+          let batchVmTaint = joinTaint(branchCtx.pcTaint, stepTaint);
           if (allPureRead) {
             const batchAbort = new AbortController();
             const siblingSignal = AbortSignal.any([rootSignal, batchAbort.signal]);
@@ -377,12 +394,14 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
             });
             const reduced = await parReduce(branchPrograms, (rs) => rs.map((r) => r.value))(branchCtx);
             outcomes = reduced.value;
+            batchVmTaint = joinTaint(batchVmTaint, reduced.taint);
           } else {
             outcomes = [];
             for (let i = 0; i < calls.length; i += 1) {
               const c = calls[i]!;
-              const one = await executeSingleTool(c, iter, rootSignal)(branchCtx);
+              const one = await executeSingleTool(c, iter, rootSignal)({ ...branchCtx, pcTaint: batchVmTaint });
               outcomes.push(one.value);
+              batchVmTaint = joinTaint(batchVmTaint, one.taint);
               if (one.value.suspendedFiberId) {
                 state.pendingToolCallId = one.value.callId;
                 state.pendingToolName = one.value.toolName;
@@ -453,6 +472,9 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
           livelockGuard.recordStepToolOutcomes(calls, outcomes);
           params.onLifecycleEvent?.({ type: "step_end", stepIndex: iter, toolCallCount: outcomes.length });
 
+          state.s2TaintState = taintRef.current;
+          const nextVmTaint = joinTaint(batchVmTaint, foldS2TaintToVmLevel(state.s2TaintState));
+
           if (suspendedFiberId) {
             state.suspendedFiberId = suspendedFiberId;
             state.stopReason = "suspended";
@@ -461,7 +483,7 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
                 ? modelOutVal.text
                 : "已暂停等待你的确认（待确认卡片已生成）。";
             emitObservedEvent(branchCtx, "s2:suspended", { fiberId: suspendedFiberId }, "L_public");
-            return { value: { done: true, next: state }, taint: branchCtx.pcTaint };
+            return { value: { done: true, next: state }, taint: nextVmTaint };
           }
 
           // Inner loop (Steering injection point): strictly after all paired toolResults, before next LLM call!
@@ -471,7 +493,7 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
             history: state.history, nowMs: now, onDelivered: (ev) => params.onLifecycleEvent?.(ev),
           });
 
-          return { value: { done: false, next: state }, taint: branchCtx.pcTaint };
+          return { value: { done: false, next: state }, taint: nextVmTaint };
         },
       )(ctx);
     };
@@ -481,6 +503,8 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
   try {
     const finalTagged = await handleTighten(tightened, loopProgram)(execCtx);
     const foldStats = folder.getStats();
+    const finalS2Taint = finalTagged.value.s2TaintState;
+    const finalPcTaint = joinTaint(finalTagged.taint, foldS2TaintToVmLevel(finalS2Taint));
     const trace = S2ExecutionTraceSchema.parse({
       runId,
       stepsExecuted: finalTagged.value.stepsExecuted,
@@ -490,7 +514,8 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
       suspendedFiberId: finalTagged.value.suspendedFiberId,
       batchIds: finalTagged.value.batchIds,
       toolCalls: finalTagged.value.toolTraces,
-      pcTaint: finalTagged.taint,
+      pcTaint: finalPcTaint,
+      s2TaintState: finalS2Taint,
       remainingFuel: Math.max(0, execCtx.rootFuelRemaining.value),
       promptBundleHash,
       policyHash,
@@ -520,6 +545,8 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
       spaceId: params.spaceId,
       compartmentId: params.compartmentId,
       stepIndex: finalTagged.value.stepsExecuted,
+      s2TaintState: finalS2Taint,
+      taintLabels: toKernelTaintLabels(finalS2Taint),
     };
     for (const mw of middlewares) {
       if (mw.finishTurn) await mw.finishTurn({ ctx: finishCtx, result });

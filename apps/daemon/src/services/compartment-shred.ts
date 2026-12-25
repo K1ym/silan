@@ -19,6 +19,15 @@ import type { CognitionPurgeCounters } from "../routes/helpers.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
 import { inspectRing0CompartmentRecords } from "../stores/ring0-inspect.ts";
 import { collectBotShredTargets, inspectRing0RecordsByIds } from "./shred-bot-records.ts";
+import {
+  collectPrePurgeSourceSnapshot,
+  createBuiltinCrossSpaceShredParticipants,
+  getDefaultShredParticipantRegistry,
+  ShredParticipantRegistry,
+  type ShredParticipant,
+  type ShredParticipantContext,
+} from "./shred-participants.ts";
+import { purgeDaemonCompartmentData } from "../stores/shred-purge.ts";
 import type { DaemonStore } from "../stores/daemon-store.ts";
 import type { SharedSpaceStore } from "../stores/shared-spaces.ts";
 import type { ActiveCollaborationAbort, ActiveS2RunAbort, UnifiedCompartmentShredOutcome } from "../types.ts";
@@ -39,6 +48,7 @@ export interface ExecuteCompartmentShredParams {
   activeCollaborationAborts?: Map<string, ActiveCollaborationAbort>;
   activeS2RunAborts?: Map<string, ActiveS2RunAbort>;
   onTeardownSpace?: (spaceId: string) => void;
+  shredParticipants?: ShredParticipantRegistry | readonly ShredParticipant[];
 }
 
 /**
@@ -234,6 +244,44 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
 
     const stageErrors: unknown[] = [];
 
+    const effectiveParticipants = new ShredParticipantRegistry();
+    for (const builtin of createBuiltinCrossSpaceShredParticipants()) {
+      effectiveParticipants.register(builtin, { replace: true });
+    }
+    const externalParticipants =
+      params.shredParticipants instanceof ShredParticipantRegistry
+        ? params.shredParticipants.list()
+        : Array.isArray(params.shredParticipants)
+          ? params.shredParticipants
+          : getDefaultShredParticipantRegistry().list();
+    for (const ext of externalParticipants) {
+      effectiveParticipants.register(ext, { replace: true });
+    }
+
+    const sourceSnapshot = collectPrePurgeSourceSnapshot({
+      cognitionDb: memoryStore.getDatabase(),
+      daemonDb: store.getDatabase(),
+      compartmentId,
+      spaceId: owningSpace?.id ?? null,
+      botId: owningBot?.id ?? null,
+    });
+    const participantCtx: ShredParticipantContext = {
+      compartmentId,
+      spaceId: owningSpace?.id ?? null,
+      botId: owningBot?.id ?? null,
+      dataDir,
+      kernel,
+      store,
+      memoryStore,
+      sourceSnapshot,
+      extraEntityIds: new Set<string>(),
+    };
+
+    const preParticipantReport = effectiveParticipants.runAll(participantCtx, { phase: "pre_store_purge" });
+    for (const errItem of preParticipantReport.errors) {
+      stageErrors.push(errItem.error);
+    }
+
     try {
       const preRes = purgeCompartmentPreimagesChecked(preimageDir, compartmentId);
       purgedPreimageFiles = preRes.purgedCount;
@@ -386,15 +434,30 @@ export function executeCompartmentShred(params: ExecuteCompartmentShredParams): 
       stageErrors.push(err);
     }
 
+    const postParticipantReport = effectiveParticipants.runAll(participantCtx, { phase: "post_store_purge" });
+    for (const errItem of postParticipantReport.errors) {
+      stageErrors.push(errItem.error);
+    }
+
+    const derivedSourceIds = new Set<string>([
+      ...sourceSnapshot.sourceMemoryIds,
+      ...sourceSnapshot.sourceNoteIds,
+      ...sourceSnapshot.derivedMemoryIds,
+    ]);
+
     try {
-      const daemonPurge = store.purgeCompartmentData(compartmentId, owningSpace?.id ?? null, {
+      const daemonPurge = purgeDaemonCompartmentData(store.getDatabase(), compartmentId, owningSpace?.id ?? null, {
         extraEntityIds: [
           ...botTargets.extraEntityIds,
           ...purgedS2EntityIds,
           ...extraAttemptEntityIds,
           ...purgedWorkspaceGrantIds,
           ...(purgeCountersRef.playbookEntityIds ?? []),
+          ...participantCtx.extraEntityIds,
         ],
+        derivedConversationIds: sourceSnapshot.derivedConversationIds,
+        derivedSourceIds,
+        derivedTurnIds: sourceSnapshot.derivedTurnIds,
       });
       purgedDaemonMandates = daemonPurge.deletedMandates;
       purgedDaemonDeliberations = daemonPurge.deletedDeliberations;

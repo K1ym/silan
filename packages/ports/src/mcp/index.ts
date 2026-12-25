@@ -4,7 +4,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Tool as McpTool } from "@modelcontextprotocol/sdk/types.js";
-import type { BotCapPreset, McpConnectorConfig } from "../../../contracts/src/index.ts";
+import { toKernelTaintLabels } from "../../../cognition/src/s2-taint-lattice.ts";
+import type { BotCapPreset, McpConnectorConfig, S2TaintState } from "../../../contracts/src/index.ts";
 import type { Microkernel } from "../../../kernel/src/index.ts";
 import { scrubSecretPatterns, type CredentialVault, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
@@ -227,8 +228,10 @@ export class McpConnectorManager {
     args: Record<string, unknown>;
     capCeiling?: BotCapPreset;
     redactor?: OutputRedactor;
+    taintLabels?: readonly string[];
+    s2TaintState?: S2TaintState;
   }): Promise<Record<string, unknown>> {
-    const { connector, spaceId, compartmentId, toolName, args, capCeiling, redactor } = params;
+    const { connector, spaceId, compartmentId, toolName, args, capCeiling, redactor, taintLabels, s2TaintState } = params;
     if (!connector.allowedSpaceIds.includes(spaceId)) throw new McpPortError("ConnectorNotAttachedToSpace", "Connector not attached to space", 403);
     const inst = this.instances.get(instanceKey(connector.id, spaceId));
     if (!inst) throw new McpPortError("ConnectorNotConnected", `Connector '${connector.id}' not connected for space '${spaceId}'`, 409);
@@ -253,25 +256,59 @@ export class McpConnectorManager {
     });
     if (!decision.allowed) throw new McpPortError(decision.reason, `MCP tool '${toolName}' blocked: ${decision.reason}`, 403);
 
-    if (decision.requires2PC) {
+    const explicitTaintLabels: string[] = [];
+    const seenTaint = new Set<string>();
+    const addTaintLabel = (label: string) => {
+      const clean = label.trim();
+      if (!clean || seenTaint.has(clean)) return;
+      seenTaint.add(clean);
+      explicitTaintLabels.push(clean);
+    };
+    if (s2TaintState) {
+      for (const lbl of toKernelTaintLabels(s2TaintState)) addTaintLabel(lbl);
+    }
+    if (taintLabels) {
+      for (const lbl of taintLabels) {
+        if (typeof lbl === "string") addTaintLabel(lbl);
+      }
+    }
+    const effectiveTaintLabels = explicitTaintLabels.length > 0 ? explicitTaintLabels : ["space_context"];
+    const requiresTainted2PC =
+      s2TaintState?.integrity === "external_untrusted" ||
+      explicitTaintLabels.includes("external_untrusted") ||
+      (explicitTaintLabels.includes("space_private") && explicitTaintLabels.includes("external_untrusted"));
+
+    if (decision.requires2PC || requiresTainted2PC) {
       const witnessSha256 = computeMcpArgsWitnessSha256({ connectorId: connector.id, spaceId, toolName, args, targetDigest });
       const effectId = `eff_mcp_${crypto.randomUUID().slice(0, 12)}`;
-      this.opts.kernel.prepareExternalEffect({
-        effectId, portId: MCP_CONNECTOR_PORT_ID, declaredClass: "irreversible",
+      const prepared = this.opts.kernel.prepareExternalEffect({
+        effectId, portId: MCP_CONNECTOR_PORT_ID, declaredClass: decision.requires2PC ? "irreversible" : decision.effectClass,
         mutexTuple: sha256Hex(`${spaceId}:${MCP_EXTERNAL_SINK_ID}:${connector.id}:${witnessSha256}`),
         sinkId: MCP_EXTERNAL_SINK_ID, idempotent: false, probeMode: "monotonic_cursor",
         preWatermark: `sha256:${witnessSha256}`, payload: { witnessSha256 },
-        cap: mintMcpEffectCap(this.opts.kernel, spaceId, compartmentId), cost: { money: 0 }, taintLabels: ["space_context"], authorizedByHuman: false,
+        cap: mintMcpEffectCap(this.opts.kernel, spaceId, compartmentId), cost: { money: 0 },
+        taintLabels: effectiveTaintLabels, authorizedByHuman: false,
       });
+      const reason = decision.requires2PC ? decision.reason : "TaintedExternalEgressRequires2PC";
       const safeSummary = this.redact(`MCP tool '${toolName}' on connector '${connector.label}'`, redactor).slice(0, 500);
       this.opts.envelopeStore.saveEffectEnvelope({
         version: 1, effectId, spaceId, compartmentId, portId: MCP_CONNECTOR_PORT_ID, sinkId: MCP_EXTERNAL_SINK_ID,
-        effectClass: "irreversible", summary: safeSummary, witnessSha256,
-        payload: { connectorId: connector.id, toolName, args, targetDigest, reason: decision.reason },
+        effectClass: prepared.effectiveClass === "pure_read" ? "irreversible" : prepared.effectiveClass,
+        summary: safeSummary, witnessSha256,
+        payload: { connectorId: connector.id, toolName, args, targetDigest, reason, taintLabels: effectiveTaintLabels },
         createdAtMs: this.nowMs(),
       });
       this.opts.onEffectPrepared?.({ effectId, spaceId, portId: MCP_CONNECTOR_PORT_ID, sinkId: MCP_EXTERNAL_SINK_ID, witnessSha256 });
-      return { staged: true, effectId, state: "Prepared", effectClass: decision.effectClass, reason: decision.reason, witnessSha256, summary: safeSummary };
+      return {
+        staged: true,
+        effectId,
+        state: prepared.state,
+        effectClass: prepared.effectiveClass,
+        reason,
+        taintLabels: effectiveTaintLabels,
+        witnessSha256,
+        summary: safeSummary,
+      };
     }
 
     const formatted = this.formatRedactedToolResult(await inst.client.callTool({ name: toolName, arguments: args }), redactor);

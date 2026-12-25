@@ -23,6 +23,10 @@ import {
 import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { collectLiveMemoryExclusions } from "../runtime/bot-turn.ts";
 import { getScannerForAuth } from "../runtime/tools.ts";
+import {
+  inspectSensitiveWritePayload,
+  resolveSensitiveWriteFirewall,
+} from "../security/sensitive-write-guard.ts";
 import { getSharedSpaceStrictCompartment, markSharedSpaceResponse } from "../security/shared-space-policy.ts";
 import type {
   AuthSecurityDeps,
@@ -35,6 +39,7 @@ import type {
 
 type NoteRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store"> &
   Pick<AuthSecurityDeps, "scanner" | "getScannerForSpace"> &
+  Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">> &
   Pick<RouteMemoryWikiDeps, "memoryStore" | "marginNoteStore"> &
   Pick<RouteNotesDeps, "noteStore">;
 
@@ -203,10 +208,26 @@ export function registerNoteRoutes(
   app: Hono<{ Variables: DaemonVariables }>,
   deps: NoteRouteDeps,
 ): void {
-  const scanText = (auth: DaemonAuthContext, spaceId: string, source: string, text: string) => {
-    const scanner =
-      getSharedSpaceStrictCompartment(deps, spaceId) !== null ? deps.getScannerForSpace(spaceId) : getScannerForAuth(deps, auth);
-    const scanRes = scanner.scan(text);
+  const scanText = (
+    auth: DaemonAuthContext,
+    spaceId: string,
+    source: string,
+    texts: readonly (string | null | undefined)[],
+    sourceKind: "note" | "export" = "note",
+  ) => {
+    const isShared = getSharedSpaceStrictCompartment(deps, spaceId) !== null;
+    const scanner = isShared ? deps.getScannerForSpace(spaceId) : getScannerForAuth(deps, auth);
+    const firewall = resolveSensitiveWriteFirewall(
+      deps,
+      auth,
+      { id: spaceId, spaceKind: isShared ? "shared" : "personal" },
+    );
+    const scanRes = inspectSensitiveWritePayload({
+      firewall,
+      scanner,
+      texts,
+      sourceKind,
+    });
     if (!scanRes.clean) {
       deps.store.emitEvent({
         type: "secret.scan_blocked",
@@ -290,12 +311,12 @@ export function registerNoteRoutes(
     }
 
     const body = parsed.data;
-    const scanSample = [
+    const scanRes = scanText(auth, space.id, "note.create", [
       body.title,
-      body.markdown ?? "",
+      body.markdown,
       ...(body.blocks?.map((b) => b.content) ?? []),
-    ].join("\n");
-    const scanRes = scanText(auth, space.id, "note.create", scanSample);
+      ...(body.tags ?? []),
+    ]);
     if (!scanRes.clean) {
       return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
     }
@@ -393,11 +414,11 @@ export function registerNoteRoutes(
       return c.json({ error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
     }
 
-    const scanSample = [
-      parsed.data.title ?? "",
-      ...parsed.data.operations.map((op) => ("content" in op ? op.content : "")),
-    ].join("\n");
-    const scanRes = scanText(auth, resolved.spaceId, "note.edit", scanSample);
+    const scanRes = scanText(auth, resolved.spaceId, "note.edit", [
+      parsed.data.title,
+      ...parsed.data.operations.map((op) => ("content" in op ? op.content : undefined)),
+      ...(parsed.data.tags ?? []),
+    ]);
     if (!scanRes.clean) {
       return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
     }
@@ -439,7 +460,9 @@ export function registerNoteRoutes(
     try {
       const doc = deps.noteStore.getNote(noteId, { spaceId: resolved.spaceId });
       if (!doc) return c.json({ error: "NoteNotFound" }, 404);
-      const markdown = deps.noteStore.exportMarkdown(noteId, { spaceId: resolved.spaceId, includeAnchors });
+      const rawMarkdown = deps.noteStore.exportMarkdown(noteId, { spaceId: resolved.spaceId, includeAnchors });
+      const exportCheck = scanText(c.get("auth"), resolved.spaceId, "note.export_md", [rawMarkdown], "export");
+      const markdown = exportCheck.clean ? rawMarkdown : exportCheck.scrubbedText;
       return c.json({ noteId: doc.id, spaceId: doc.spaceId, revision: doc.revision, includeAnchors, markdown });
     } catch (err) {
       return mapNoteError(c, err);
@@ -474,7 +497,11 @@ export function registerNoteRoutes(
       return c.json({ error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
     }
 
-    const scanRes = scanText(auth, resolved.spaceId, "note.import_md", `${parsed.data.title ?? ""}\n${parsed.data.markdown}`);
+    const scanRes = scanText(auth, resolved.spaceId, "note.import_md", [
+      parsed.data.title,
+      parsed.data.markdown,
+      ...(parsed.data.tags ?? []),
+    ]);
     if (!scanRes.clean) {
       return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
     }

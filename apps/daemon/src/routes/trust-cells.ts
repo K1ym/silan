@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { S2_COEDIT_ACTION_CLASS } from "../../../../packages/cognition/src/index.ts";
@@ -5,8 +6,8 @@ import {
   UpdateTrustCellEnvelopeInputSchema,
   type CapabilityCell,
 } from "../../../../packages/contracts/src/index.ts";
+import { canonicalizeBestEffort, isPathWithin } from "../../../../packages/ports/src/fs/index.ts";
 import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "../runtime/basis.ts";
-import { abortS2RunsForTarget } from "../s2/saga-backend.ts";
 import { computeSpaceMandateFingerprint, isTrustCellShredded } from "../services/trust-cells.ts";
 import type {
   CognitionRuntimeDeps,
@@ -22,42 +23,99 @@ type TrustCellRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store"> &
   Pick<CognitionRuntimeDeps, "trustCellStore"> &
   Partial<Pick<S2Deps, "activeS2RunAborts">>;
 
+function safeCanonicalizeAbsoluteScope(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || (!path.isAbsolute(trimmed) && !/^[A-Za-z]:[\\/]/.test(trimmed))) {
+    return null;
+  }
+  try {
+    return canonicalizeBestEffort(trimmed);
+  } catch {
+    return null;
+  }
+}
+
+function doesRunMountScopeMatchTarget(
+  activeMountRoots: ReadonlySet<string> | undefined,
+  targetScope: string,
+): { shouldAbort: boolean; conservative: boolean } {
+  // Fail-closed: active same-space runs that have not reported any mount roots must be conservatively aborted.
+  if (!activeMountRoots || activeMountRoots.size === 0) {
+    return { shouldAbort: true, conservative: true };
+  }
+  const canonicalTarget = safeCanonicalizeAbsoluteScope(targetScope);
+  if (!canonicalTarget) {
+    return { shouldAbort: true, conservative: true };
+  }
+  for (const rawRoot of activeMountRoots) {
+    const canonicalRoot = safeCanonicalizeAbsoluteScope(rawRoot);
+    if (!canonicalRoot) {
+      return { shouldAbort: true, conservative: true };
+    }
+    if (
+      canonicalRoot === canonicalTarget ||
+      isPathWithin(canonicalTarget, canonicalRoot) ||
+      isPathWithin(canonicalRoot, canonicalTarget)
+    ) {
+      return { shouldAbort: true, conservative: false };
+    }
+  }
+  return { shouldAbort: false, conservative: false };
+}
+
+export interface TrustCellRunAbortReport {
+  readonly abortedRunCount: number;
+  readonly conservativeAbortCount: number;
+  readonly skippedOtherDirCount: number;
+}
+
 /**
- * Narrows freeze/revoke run-abort wiring strictly to matching `s2.files_patch_batch` actors so
- * non-S2 cells (`plain_folder.reversible_write`), unfreeze requests, and unrelated bots/agents
- * are never aborted. Limitation: `ActiveS2RunAbort` tracks `(spaceId, botId, ownerActorId)`
- * without per-folder `targetScope`, so concurrent same-actor S2 runs on another mount root in
- * the same space cannot be separated until run-scope tracking lands.
+ * Precisely aborts active `s2.files_patch_batch` runs matching `(spaceId, actorScope, targetScope)`
+ * via `ActiveS2RunAbort.activeMountRoots`:
+ * - Matches exact, ancestor, or descendant canonical directory scopes (including symlinks).
+ * - Fail-closed: conservatively aborts matching same-space runs with missing/empty `activeMountRoots`.
+ * - Preserves concurrent runs explicitly scoped to unrelated directories.
  */
-function abortS2RunsForTrustCell(
+export function abortS2RunsForTrustCell(
   aborts: S2Deps["activeS2RunAborts"] | undefined,
-  cell: Pick<CapabilityCell, "spaceId" | "botId" | "actorScope" | "actionClass">,
+  cell: Pick<CapabilityCell, "spaceId" | "botId" | "actorScope" | "actionClass" | "targetScope">,
   reason: "TrustCellFrozen" | "TrustCellRevoked",
-): void {
-  if (cell.actionClass !== S2_COEDIT_ACTION_CLASS) return;
-  if (cell.botId !== null) {
-    abortS2RunsForTarget(aborts, { spaceId: cell.spaceId, botId: cell.botId }, reason, {
-      abortReason: "authority_revoked",
-    });
-    return;
+): TrustCellRunAbortReport {
+  const report = { abortedRunCount: 0, conservativeAbortCount: 0, skippedOtherDirCount: 0 };
+  if (!aborts || cell.actionClass !== S2_COEDIT_ACTION_CLASS) return report;
+
+  for (const entry of aborts.values()) {
+    if (entry.spaceId !== cell.spaceId) continue;
+
+    let actorMatches = false;
+    if (cell.botId !== null) {
+      actorMatches = entry.botId === cell.botId;
+    } else if (cell.actorScope === "silan:brain") {
+      actorMatches = entry.botId === null && !entry.ownerActorId?.startsWith("agent:");
+    } else if (cell.actorScope.startsWith("agent:")) {
+      actorMatches = entry.botId === null && entry.ownerActorId === cell.actorScope;
+    }
+    if (!actorMatches) continue;
+
+    const scopeMatch = doesRunMountScopeMatchTarget(entry.activeMountRoots, cell.targetScope);
+    if (!scopeMatch.shouldAbort) {
+      report.skippedOtherDirCount += 1;
+      continue;
+    }
+
+    entry.steerQueue?.close();
+    if (!entry.controller.signal.aborted) {
+      if (entry.abortReason === undefined) {
+        entry.abortReason = "authority_revoked";
+      }
+      entry.controller.abort(new Error(reason));
+      report.abortedRunCount += 1;
+      if (scopeMatch.conservative) {
+        report.conservativeAbortCount += 1;
+      }
+    }
   }
-  if (cell.actorScope === "silan:brain") {
-    abortS2RunsForTarget(
-      aborts,
-      { spaceId: cell.spaceId, botId: null, excludeAgentOwners: true },
-      reason,
-      { abortReason: "authority_revoked" },
-    );
-    return;
-  }
-  if (cell.actorScope.startsWith("agent:")) {
-    abortS2RunsForTarget(
-      aborts,
-      { spaceId: cell.spaceId, botId: null, ownerActorId: cell.actorScope },
-      reason,
-      { abortReason: "authority_revoked" },
-    );
-  }
+  return report;
 }
 
 const FreezeBodySchema = z.object({ unfreeze: z.boolean().default(false) }).strict();

@@ -98,37 +98,117 @@ export function filterExcludedCitations<T extends { compartmentId?: string; botI
   });
 }
 
-function scrubTableCitationsInDb(
+function isIdWordChar(ch: string | undefined): boolean {
+  return ch !== undefined && /[A-Za-z0-9_-]/.test(ch);
+}
+
+function containsBoundedId(text: string | null | undefined, id: string): boolean {
+  if (!text || !id) return false;
+  let pos = 0;
+  while ((pos = text.indexOf(id, pos)) !== -1) {
+    const before = pos > 0 ? text[pos - 1] : undefined;
+    const after = pos + id.length < text.length ? text[pos + id.length] : undefined;
+    if (!isIdWordChar(before) && !isIdWordChar(after)) return true;
+    pos += id.length;
+  }
+  return false;
+}
+
+function purgeDerivedTurnsInDb(
   db: DatabaseSync,
   tableName: "chat_turns" | "bot_chat_turns",
-  compartmentId: string,
-  botId?: string,
-): void {
-  if (!hasSqliteTable(db, tableName)) return;
+  params: {
+    compartmentId: string;
+    spaceId?: string | null;
+    botId?: string | null;
+    derivedConversationIds?: ReadonlySet<string>;
+    derivedSourceIds?: ReadonlySet<string>;
+    derivedTurnIds?: ReadonlySet<string>;
+  },
+): { deletedCount: number; deletedTurnIds: string[] } {
+  if (!hasSqliteTable(db, tableName)) return { deletedCount: 0, deletedTurnIds: [] };
   const rows = db
-    .prepare(`SELECT id, citations_json FROM ${tableName} WHERE citations_json IS NOT NULL AND citations_json != '[]'`)
-    .all() as Array<{ id: string; citations_json: string }>;
-  if (rows.length === 0) return;
-  const updateStmt = db.prepare(`UPDATE ${tableName} SET citations_json = ? WHERE id = ?`);
-  for (const row of rows) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(row.citations_json);
-    } catch {
-      continue;
+    .prepare(
+      `SELECT id, conversation_id, user_prompt, assistant_reply, citations_json
+       FROM ${tableName}
+       WHERE compartment_id != ?`,
+    )
+    .all(params.compartmentId) as Array<{
+    id: string;
+    conversation_id: string;
+    user_prompt: string;
+    assistant_reply: string;
+    citations_json: string | null;
+  }>;
+  if (rows.length === 0) return { deletedCount: 0, deletedTurnIds: [] };
+
+  const deletedTurnIds: string[] = [];
+  const delRowStmt = db.prepare(`DELETE FROM ${tableName} WHERE id = ?`);
+  const hasFts = hasSqliteTable(db, "turns_fts");
+  const sourceTable = tableName === "chat_turns" ? "space" : "bot";
+  const delFtsStmt = hasFts
+    ? db.prepare(`DELETE FROM turns_fts WHERE turn_id = ? AND source_table = ?`)
+    : null;
+
+  const textReferencesForgotten = (text: string | null | undefined): boolean => {
+    if (!text) return false;
+    if (containsBoundedId(text, params.compartmentId)) return true;
+    if (params.spaceId && containsBoundedId(text, params.spaceId)) return true;
+    if (params.derivedSourceIds) {
+      for (const sid of params.derivedSourceIds) {
+        if (containsBoundedId(text, sid)) return true;
+      }
     }
-    if (!Array.isArray(parsed)) continue;
-    const filtered = parsed.filter((item) => {
-      if (!item || typeof item !== "object") return true;
-      const rec = item as { compartmentId?: unknown; botId?: unknown };
-      if (typeof rec.compartmentId === "string" && rec.compartmentId === compartmentId) return false;
-      if (botId && typeof rec.botId === "string" && rec.botId === botId) return false;
-      return true;
-    });
-    if (filtered.length !== parsed.length) {
-      updateStmt.run(JSON.stringify(filtered), row.id);
+    return false;
+  };
+
+  for (const row of rows) {
+    let isDerived =
+      Boolean(params.derivedTurnIds?.has(row.id)) ||
+      Boolean(params.derivedConversationIds?.has(row.conversation_id));
+
+    if (!isDerived && row.citations_json && row.citations_json !== "[]") {
+      try {
+        const parsed = JSON.parse(row.citations_json);
+        if (Array.isArray(parsed)) {
+          isDerived = parsed.some((item) => {
+            if (!item || typeof item !== "object") return false;
+            const rec = item as Record<string, unknown>;
+            if (rec.compartmentId === params.compartmentId || rec.sourceCompartmentId === params.compartmentId) {
+              return true;
+            }
+            if (params.spaceId && (rec.spaceId === params.spaceId || rec.sourceSpaceId === params.spaceId)) {
+              return true;
+            }
+            if (params.botId && rec.botId === params.botId) return true;
+            if (typeof rec.id === "string" && params.derivedSourceIds?.has(rec.id)) return true;
+            return false;
+          });
+        }
+      } catch {
+        // ignore malformed JSON
+      }
+    }
+
+    if (!isDerived) {
+      isDerived = textReferencesForgotten(row.user_prompt) || textReferencesForgotten(row.assistant_reply);
+    }
+
+    if (isDerived) {
+      const ch = Number(delRowStmt.run(row.id).changes);
+      if (ch > 0) deletedTurnIds.push(row.id);
+      delFtsStmt?.run(row.id, sourceTable);
     }
   }
+
+  return { deletedCount: deletedTurnIds.length, deletedTurnIds };
+}
+
+export interface PurgeDaemonCompartmentOptions {
+  extraEntityIds?: readonly string[];
+  derivedConversationIds?: Iterable<string>;
+  derivedSourceIds?: Iterable<string>;
+  derivedTurnIds?: Iterable<string>;
 }
 
 export interface PurgeDaemonCompartmentResult {
@@ -140,23 +220,27 @@ export interface PurgeDaemonCompartmentResult {
 }
 
 /**
- * Atomically purges all daemon.sqlite plaintext records & events associated with a shredded
- * compartment (and its owning Space), followed by strict WAL TRUNCATE + VACUUM so 0 plaintext
- * bytes survive in daemon.sqlite or daemon.sqlite-wal.
+ * Atomically purges all daemon.sqlite plaintext records, cross-space derived turns/FTS5 entries,
+ * and events associated with a shredded compartment (and its owning Space), followed by strict
+ * WAL TRUNCATE + VACUUM so 0 plaintext bytes survive in daemon.sqlite or daemon.sqlite-wal.
  */
 export function purgeDaemonCompartmentData(
   db: DatabaseSync,
   compartmentId: string,
   spaceId: string | null,
-  opts?: { extraEntityIds?: readonly string[] },
+  opts?: PurgeDaemonCompartmentOptions,
 ): PurgeDaemonCompartmentResult {
   const validCompartment = IdSchema.parse(compartmentId);
+  const derivedConversationIds = opts?.derivedConversationIds ? new Set(opts.derivedConversationIds) : undefined;
+  const derivedSourceIds = opts?.derivedSourceIds ? new Set(opts.derivedSourceIds) : undefined;
+  const derivedTurnIds = opts?.derivedTurnIds ? new Set(opts.derivedTurnIds) : undefined;
   let deletedMandates = 0;
   let deletedDeliberations = 0;
   let deletedCommitments = 0;
   let deletedChatTurns = 0;
   let deletedEvents = 0;
   const collabEntityIds: string[] = [];
+  const derivedEntityIds: string[] = [];
   let purgedBotId: string | null = null;
 
   db.exec("PRAGMA secure_delete = ON;");
@@ -186,8 +270,22 @@ export function purgeDaemonCompartmentData(
           .prepare(`DELETE FROM chat_turns WHERE compartment_id = ? OR space_id = ?`)
           .run(validCompartment, spaceId).changes,
       );
-      scrubTableCitationsInDb(db, "chat_turns", validCompartment);
-      scrubTableCitationsInDb(db, "bot_chat_turns", validCompartment);
+      const derivedSpaceTurns = purgeDerivedTurnsInDb(db, "chat_turns", {
+        compartmentId: validCompartment,
+        spaceId,
+        derivedConversationIds,
+        derivedSourceIds,
+        derivedTurnIds,
+      });
+      const derivedBotTurns = purgeDerivedTurnsInDb(db, "bot_chat_turns", {
+        compartmentId: validCompartment,
+        spaceId,
+        derivedConversationIds,
+        derivedSourceIds,
+        derivedTurnIds,
+      });
+      deletedChatTurns += derivedSpaceTurns.deletedCount;
+      derivedEntityIds.push(...derivedSpaceTurns.deletedTurnIds, ...derivedBotTurns.deletedTurnIds);
       deletedEvents = Number(
         db
           .prepare(`DELETE FROM daemon_events WHERE space_id = ? OR entity_id = ? OR json_extract(payload_json, '$.compartmentId') = ?`)
@@ -234,8 +332,22 @@ export function purgeDaemonCompartmentData(
             )
             .run(validCompartment, botRow.id).changes,
         );
-        scrubTableCitationsInDb(db, "chat_turns", validCompartment, botRow.id);
-        scrubTableCitationsInDb(db, "bot_chat_turns", validCompartment, botRow.id);
+        const derivedSpaceTurns = purgeDerivedTurnsInDb(db, "chat_turns", {
+          compartmentId: validCompartment,
+          botId: botRow.id,
+          derivedConversationIds,
+          derivedSourceIds,
+          derivedTurnIds,
+        });
+        const derivedBotTurns = purgeDerivedTurnsInDb(db, "bot_chat_turns", {
+          compartmentId: validCompartment,
+          botId: botRow.id,
+          derivedConversationIds,
+          derivedSourceIds,
+          derivedTurnIds,
+        });
+        deletedChatTurns += derivedSpaceTurns.deletedCount;
+        derivedEntityIds.push(...derivedSpaceTurns.deletedTurnIds, ...derivedBotTurns.deletedTurnIds);
         deletedEvents = Number(
           db
             .prepare(
@@ -272,8 +384,20 @@ export function purgeDaemonCompartmentData(
         deletedChatTurns = Number(
           db.prepare(`DELETE FROM chat_turns WHERE compartment_id = ?`).run(validCompartment).changes,
         );
-        scrubTableCitationsInDb(db, "chat_turns", validCompartment);
-        scrubTableCitationsInDb(db, "bot_chat_turns", validCompartment);
+        const derivedSpaceTurns = purgeDerivedTurnsInDb(db, "chat_turns", {
+          compartmentId: validCompartment,
+          derivedConversationIds,
+          derivedSourceIds,
+          derivedTurnIds,
+        });
+        const derivedBotTurns = purgeDerivedTurnsInDb(db, "bot_chat_turns", {
+          compartmentId: validCompartment,
+          derivedConversationIds,
+          derivedSourceIds,
+          derivedTurnIds,
+        });
+        deletedChatTurns += derivedSpaceTurns.deletedCount;
+        derivedEntityIds.push(...derivedSpaceTurns.deletedTurnIds, ...derivedBotTurns.deletedTurnIds);
         deletedEvents = Number(
           db
             .prepare(
@@ -284,7 +408,7 @@ export function purgeDaemonCompartmentData(
         );
       }
     }
-    const extraIds = [...new Set([...(opts?.extraEntityIds ?? []), ...collabEntityIds].filter(Boolean))];
+    const extraIds = [...new Set([...(opts?.extraEntityIds ?? []), ...collabEntityIds, ...derivedEntityIds].filter(Boolean))];
     for (let i = 0; i < extraIds.length; i += 400) {
       const chunk = extraIds.slice(i, i + 400);
       const ph = chunk.map(() => "?").join(", ");
