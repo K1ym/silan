@@ -1,6 +1,7 @@
 export * from "./bitemporal.ts";
 export * from "./budget.ts";
 export { isCompartmentShreddedInDb, runStrictWalTruncateAndVacuum } from "./checkpoints.ts";
+export * from "./cjk-clustering-guard.ts";
 export * from "./consolidation.ts";
 export {
   assertConflictUndoNotExcluded,

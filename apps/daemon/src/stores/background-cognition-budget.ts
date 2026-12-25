@@ -49,6 +49,8 @@ export interface RecordBackgroundSpendInput {
   readonly billingSource: BackgroundCognitionBillingSource;
   readonly costUsd: number;
   readonly requestId?: string;
+  readonly spaceId?: string | null;
+  readonly compartmentId?: string | null;
   readonly nowMs?: number;
 }
 
@@ -97,18 +99,39 @@ export function initBackgroundCognitionBudgetSchema(db: DatabaseSync): void {
       billing_source TEXT NOT NULL,
       cost_usd REAL NOT NULL CHECK(cost_usd >= 0),
       request_id TEXT,
+      space_id TEXT,
+      compartment_id TEXT,
       recorded_at_ms INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_bg_cog_spend_day ON background_cognition_spend_ledger(day_key);
     CREATE INDEX IF NOT EXISTS idx_bg_cog_spend_month ON background_cognition_spend_ledger(month_key);
   `);
+  const cols = new Set(
+    (db.prepare(`PRAGMA table_info(background_cognition_spend_ledger)`).all() as Array<{ name: string }>).map(
+      (c) => c.name,
+    ),
+  );
+  if (!cols.has("space_id")) db.exec(`ALTER TABLE background_cognition_spend_ledger ADD COLUMN space_id TEXT`);
+  if (!cols.has("compartment_id")) {
+    db.exec(`ALTER TABLE background_cognition_spend_ledger ADD COLUMN compartment_id TEXT`);
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_bg_cog_spend_compartment ON background_cognition_spend_ledger(compartment_id)`);
 }
 
 export class BackgroundCognitionBudgetStore {
   private readonly db: DatabaseSync;
   private readonly ownsDb: boolean;
   private readonly nowMs: () => number;
-  private readonly activeTasks = new Map<string, { taskKind: BackgroundCognitionTaskKind; controller: AbortController; startedAtMs: number }>();
+  private readonly activeTasks = new Map<
+    string,
+    {
+      taskKind: BackgroundCognitionTaskKind;
+      controller: AbortController;
+      startedAtMs: number;
+      spaceId: string | null;
+      compartmentId: string | null;
+    }
+  >();
   private closed = false;
 
   constructor(opts: { db?: DatabaseSync; dbPath?: string; nowMs?: () => number } = {}) {
@@ -286,10 +309,20 @@ export class BackgroundCognitionBudgetStore {
     const now = input.nowMs ?? this.nowMs();
     this.db
       .prepare(
-        `INSERT INTO background_cognition_spend_ledger(day_key, month_key, task_kind, billing_source, cost_usd, request_id, recorded_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO background_cognition_spend_ledger(day_key, month_key, task_kind, billing_source, cost_usd, request_id, space_id, compartment_id, recorded_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(toUtcDayKey(now), toUtcMonthKey(now), taskKind, billingSource, cost, input.requestId ?? null, now);
+      .run(
+        toUtcDayKey(now),
+        toUtcMonthKey(now),
+        taskKind,
+        billingSource,
+        cost,
+        input.requestId ?? null,
+        input.spaceId ?? null,
+        input.compartmentId ?? null,
+        now,
+      );
   }
 
   /**
@@ -421,10 +454,17 @@ export class BackgroundCognitionBudgetStore {
   beginBackgroundTask(
     taskKind: BackgroundCognitionTaskKind,
     taskId = `bg_${crypto.randomUUID().slice(0, 12)}`,
+    scope?: { readonly spaceId?: string | null; readonly compartmentId?: string | null },
   ): ActiveBackgroundTaskLease {
     const controller = new AbortController();
     const startedAtMs = this.nowMs();
-    this.activeTasks.set(taskId, { taskKind, controller, startedAtMs });
+    this.activeTasks.set(taskId, {
+      taskKind,
+      controller,
+      startedAtMs,
+      spaceId: scope?.spaceId ?? null,
+      compartmentId: scope?.compartmentId ?? null,
+    });
     return {
       taskId,
       taskKind,
@@ -434,6 +474,80 @@ export class BackgroundCognitionBudgetStore {
         this.activeTasks.delete(taskId);
       },
     };
+  }
+
+  /** Immediately aborts active background tasks bound to a compartment/space (or unscoped personal-wide tasks). */
+  abortTasksForCompartment(
+    compartmentId: string,
+    spaceId?: string | null,
+    reason = "CompartmentShredded",
+  ): number {
+    let aborted = 0;
+    for (const [id, task] of [...this.activeTasks.entries()]) {
+      const matches =
+        task.compartmentId === compartmentId ||
+        (spaceId != null && task.spaceId === spaceId) ||
+        (task.compartmentId === null && task.spaceId === null);
+      if (!matches) continue;
+      if (!task.controller.signal.aborted) {
+        task.controller.abort(new Error(`BackgroundYielded:${reason}`));
+        aborted += 1;
+      }
+      this.activeTasks.delete(id);
+    }
+    return aborted;
+  }
+
+  /**
+   * Aborts active tasks for `compartmentId` and strips all space/compartment/request identifiers
+   * from `background_cognition_spend_ledger` (0-byte residue while preserving numeric spend totals).
+   */
+  purgeCompartment(
+    compartmentId: string,
+    opts?: { readonly spaceId?: string | null; readonly extraRequestIds?: Iterable<string> },
+  ): { readonly abortedTasks: number; readonly scrubbedLedgerRows: number } {
+    const abortedTasks = this.abortTasksForCompartment(compartmentId, opts?.spaceId ?? null, "CompartmentShredded");
+    let scrubbedLedgerRows = 0;
+    const extraIds = new Set<string>();
+    if (opts?.extraRequestIds) {
+      for (const id of opts.extraRequestIds) {
+        if (id && id.trim()) extraIds.add(id.trim());
+      }
+    }
+    this.db.exec("PRAGMA secure_delete = ON;");
+    const res1 = opts?.spaceId
+      ? this.db
+          .prepare(
+            `UPDATE background_cognition_spend_ledger
+             SET compartment_id = NULL, space_id = NULL, request_id = NULL
+             WHERE compartment_id = ? OR space_id = ?`,
+          )
+          .run(compartmentId, opts.spaceId)
+      : this.db
+          .prepare(
+            `UPDATE background_cognition_spend_ledger
+             SET compartment_id = NULL, space_id = NULL, request_id = NULL
+             WHERE compartment_id = ?`,
+          )
+          .run(compartmentId);
+    scrubbedLedgerRows += Number(res1.changes);
+
+    const rows = this.db
+      .prepare(`SELECT id, request_id FROM background_cognition_spend_ledger WHERE request_id IS NOT NULL`)
+      .all() as Array<{ id: number; request_id: string }>;
+    const scrubById = this.db.prepare(
+      `UPDATE background_cognition_spend_ledger SET compartment_id = NULL, space_id = NULL, request_id = NULL WHERE id = ?`,
+    );
+    for (const r of rows) {
+      const hit =
+        r.request_id.includes(compartmentId) ||
+        (opts?.spaceId ? r.request_id.includes(opts.spaceId) : false) ||
+        extraIds.has(r.request_id);
+      if (hit) {
+        scrubbedLedgerRows += Number(scrubById.run(r.id).changes);
+      }
+    }
+    return { abortedTasks, scrubbedLedgerRows };
   }
 
   /** Immediately yields all active background cognition tasks on foreground user activity via `AbortController`. */

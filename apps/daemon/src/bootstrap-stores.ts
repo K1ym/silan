@@ -16,14 +16,20 @@ import {
   TrustCellStore,
   WorkspaceGrantStore,
 } from "../../../packages/cognition/src/index.ts";
+import {
+  PERSONAL_KNOWLEDGE_COMPARTMENT_ID,
+} from "../../../packages/contracts/src/index.ts";
 import type { Microkernel } from "../../../packages/kernel/src/index.ts";
 import { deleteNoteEmbeddingsInTx, MemoryProjectionStore } from "../../../packages/memory/src/index.ts";
 import { NoteStore } from "../../../packages/notes/src/index.ts";
 import {
   CALDAV_WRITE_PORT_ID,
+  ControlledBackgroundCognitionPort,
   EMAIL_SMTP_PORT_ID,
   SHARED_SPACE_SYNC_PORT_ID,
   type CompartmentEnvelopeStore,
+  type ExecutorRegistry,
+  type ModelPort,
   type NetDnsLookupFn,
   type NodeIdentityKeypair,
 } from "../../../packages/ports/src/index.ts";
@@ -36,11 +42,16 @@ import {
   type CredentialVault,
 } from "../../../packages/secrets/src/index.ts";
 import { registerAcpExecutorPort } from "./runtime/collaboration-bootstrap.ts";
+import { DaemonExecutorIsolationLauncher } from "./runtime/executor-isolation-launcher.ts";
 import type { PrimaryNodeHub } from "./connectors/node-hub.ts";
 import { SharedSpaceHub } from "./services/shared-space-hub.ts";
 import { purgeTombstonedSharedRecordProjections } from "./services/shared-space-ingest.ts";
-import { getDefaultShredParticipantRegistry } from "./services/shred-participants.ts";
+import {
+  attachBackgroundCognitionBudgetStoreForShred,
+  getDefaultShredParticipantRegistry,
+} from "./services/shred-participants.ts";
 import { ActiveWorkStore } from "./s2/active-work-store.ts";
+import { BackgroundCognitionBudgetStore } from "./stores/background-cognition-budget.ts";
 import { BrainExecutorSessionStore } from "./stores/brain-executor-sessions.ts";
 import { OutboxDeliveryStore } from "./stores/outbox-delivery.ts";
 import { SharedSpaceStore } from "./stores/shared-spaces.ts";
@@ -578,6 +589,134 @@ export function initializeContinuityAndOutboxStores(params: {
     activeWorkStore,
     detach() {
       continuityStoresByDaemonStore.delete(params.store);
+    },
+  };
+}
+
+export interface DaemonBackgroundCognitionServices {
+  readonly backgroundCognitionBudgetStore: BackgroundCognitionBudgetStore;
+  readonly backgroundCognitionPort: ControlledBackgroundCognitionPort;
+  close(): void;
+}
+
+/**
+ * Instantiates the shared `BackgroundCognitionBudgetStore` (on `daemon.sqlite`) and
+ * hard-locked `ControlledBackgroundCognitionPort` enforcing all six `D3③` guardrails:
+ * mandatory `requireHardIsolation: true` bwrap launcher, real `OutboundLeakFirewall`,
+ * dual-layer global+space `OutputRedactor`, compartment/shred authorization, and budget gate.
+ */
+export function initializeBackgroundCognitionServices(params: {
+  dataDir: string;
+  daemonHost: string;
+  getDaemonPort: () => number;
+  store: DaemonStore;
+  memoryStore: MemoryProjectionStore;
+  executorRegistry: ExecutorRegistry;
+  modelPort: ModelPort;
+  leakFirewall: OutboundLeakFirewall;
+  redactor: OutputRedactor;
+  globalRedactor: OutputRedactor;
+  scanner: PreSendSecretScanner;
+  defaultModel?: { provider: string; modelId: string };
+  nowMs: () => number;
+}): DaemonBackgroundCognitionServices {
+  const { store, memoryStore, nowMs } = params;
+  const backgroundCognitionBudgetStore = new BackgroundCognitionBudgetStore({
+    db: store.getDatabase(),
+    nowMs,
+  });
+  const detachShred = attachBackgroundCognitionBudgetStoreForShred(store, backgroundCognitionBudgetStore);
+  const hardIsolationLauncher = new DaemonExecutorIsolationLauncher({
+    requireHardIsolation: true,
+    silanDataDir: params.dataDir,
+    daemonHost: params.daemonHost,
+    getDaemonPort: params.getDaemonPort,
+  });
+  const isCompartmentBlocked = (cmpId: string): boolean =>
+    store.isCompartmentShredded(cmpId) ||
+    memoryStore.isCompartmentShredded(cmpId) ||
+    store.getPendingShredCompartment(cmpId) !== null;
+
+  const backgroundCognitionPort = new ControlledBackgroundCognitionPort({
+    mode: "controlled_harness",
+    executorRegistry: params.executorRegistry,
+    isolationLauncher: hardIsolationLauncher,
+    modelPort: params.modelPort,
+    leakFirewall: params.leakFirewall,
+    redactor: params.globalRedactor,
+    outboundRedactor: params.redactor,
+    scanner: params.scanner,
+    ...(params.defaultModel ? { directModelFallback: params.defaultModel } : {}),
+    authorizeCompartments: ({ spaceId, compartmentId, sourceCompartmentIds }) => {
+      if (isCompartmentBlocked(compartmentId)) {
+        return { allowed: false, reason: `CompartmentShredded: '${compartmentId}'` };
+      }
+      for (const srcCmp of sourceCompartmentIds) {
+        if (isCompartmentBlocked(srcCmp)) {
+          return { allowed: false, reason: `SourceCompartmentShredded: '${srcCmp}'` };
+        }
+      }
+      if (spaceId !== null) {
+        const sp = store.getSpace(spaceId);
+        if (!sp || sp.status === "dropped" || sp.lifecycleState !== "active") {
+          return { allowed: false, reason: `SpaceUnavailable: '${spaceId}'` };
+        }
+        if (sp.compartmentId !== compartmentId) {
+          return { allowed: false, reason: "SpaceCompartmentMismatch" };
+        }
+        if (sourceCompartmentIds.some((c) => c !== sp.compartmentId)) {
+          return { allowed: false, reason: "CrossSpaceCompartmentDenied: sourceCompartmentIds must match target space" };
+        }
+        return { allowed: true };
+      }
+      if (compartmentId !== PERSONAL_KNOWLEDGE_COMPARTMENT_ID) {
+        return { allowed: false, reason: "UnscopedCompartmentDenied" };
+      }
+      for (const srcCmp of sourceCompartmentIds) {
+        if (srcCmp === PERSONAL_KNOWLEDGE_COMPARTMENT_ID) continue;
+        const ownerSp = store.getSpaceByCompartment(srcCmp);
+        if (ownerSp && (ownerSp.spaceKind === "shared" || ownerSp.status === "dropped" || ownerSp.lifecycleState !== "active")) {
+          return { allowed: false, reason: `CrossSpaceCompartmentDenied: '${srcCmp}' cannot enter personal wiki background inference` };
+        }
+      }
+      return { allowed: true };
+    },
+    evaluateBudget: ({ taskKind, estimatedCostUsd, nowMs: evalNow }) => {
+      const decision = backgroundCognitionBudgetStore.evaluateBudgetGate({
+        taskKind,
+        estimatedCostUsd,
+        isManualOnDemand: true,
+        nowMs: evalNow,
+      });
+      return decision.allowed
+        ? { allowed: true }
+        : {
+            allowed: false,
+            status: decision.status === "skipped_paused" ? "skipped_paused" : "skipped_budget_inquiry",
+            reason: decision.reason,
+          };
+    },
+    onSpendRecorded: ({ requestId, taskKind, costUsd, billingSource, spaceId, compartmentId, nowMs: recNow }) => {
+      backgroundCognitionBudgetStore.recordSpend({
+        requestId,
+        taskKind,
+        costUsd,
+        billingSource,
+        spaceId,
+        compartmentId,
+        nowMs: recNow,
+      });
+    },
+    nowMs,
+  });
+
+  return {
+    backgroundCognitionBudgetStore,
+    backgroundCognitionPort,
+    close() {
+      backgroundCognitionBudgetStore.abortAllForForegroundActivity("daemon_shutdown");
+      backgroundCognitionBudgetStore.close();
+      detachShred();
     },
   };
 }

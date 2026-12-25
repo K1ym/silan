@@ -10,7 +10,6 @@ import {
   S2BatchNotePatchSchema,
   S2FollowUpRequestBodySchema,
   S2ResumeRequestBodySchema,
-  S2SoftHarnessPolicySchema,
   S2SteerRequestBodySchema,
   S2_MAX_COEDIT_TARGETS,
   WorkspaceGrantRequestedTermSchema,
@@ -18,7 +17,6 @@ import {
 } from "../../../../packages/contracts/src/index.ts";
 import type { Right } from "../../../../packages/kernel/src/index.ts";
 import { redactOutboundWireText, redactOutboundWireUnknown } from "../../../../packages/ports/src/executor/index.ts";
-import { scrubSecretPatterns } from "../../../../packages/secrets/src/index.ts";
 import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { createLinkedTurnAbort } from "../runtime/bot-turn.ts";
 import { getCallerSpaceScanner } from "../runtime/tools.ts";
@@ -32,10 +30,12 @@ import {
   scopeAuthToSpace,
 } from "../s2/tool-backend.ts";
 import { markSharedSpaceResponse } from "../security/shared-space-policy.ts";
+import { scheduleUserOverrideFeedback } from "../services/memory-wiki.ts";
 import { resolveFileWriteTrustActor } from "../services/trust-cells.ts";
 import { buildCompartmentShredded410Body } from "../stores/cursor-monotonic.ts";
 import type { DaemonVariables, RouteSafeDaemonDeps } from "../types.ts";
-import { deriveActorId, isUnrestrictedHuman, parseJsonBody, readRawJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
+import { deriveActorId, isUnrestrictedHuman, parseJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
+import { registerS2AssetRoutes } from "./s2-assets.ts";
 
 const StageS2BatchBodySchema = z
   .object({
@@ -676,94 +676,27 @@ export function registerS2Routes(
         redactor: spaceRed,
         leakFirewall: deps.getLeakFirewallForSpace(space.id),
       });
+      const priorManifest = backend.loadBatchManifest(batchId);
       const outcome = await undoBatchCoEdit({
         batchId,
         backend,
         trustCellStore: deps.trustCellStore,
       });
+      if (priorManifest) {
+        scheduleUserOverrideFeedback(deps, {
+          spaceId: space.id,
+          auth,
+          feedbackKind: "undo_ai_edit",
+          targetTitle: priorManifest.summary || `Batch ${batchId}`,
+          previousContent: priorManifest.summary || `AI co-edit batch ${batchId}`,
+          sourceRef: `s2_batch_undo:${batchId}`,
+        });
+      }
       return c.json(redactOutboundWireUnknown(outcome, spaceRed, deps.redactor), 200);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const safeErr = redactOutboundWireText(msg, deps.getRedactorForSpace(space.id), deps.redactor);
       return c.json({ error: safeErr }, mapS2ErrorStatus(msg));
-    }
-  });
-}
-
-function registerS2AssetRoutes(
-  app: Hono<{ Variables: DaemonVariables }>,
-  deps: RouteSafeDaemonDeps,
-): void {
-  app.get("/api/settings/s2-assets", (c) => {
-    if (!isUnrestrictedHuman(c.get("auth"))) {
-      return c.json(
-        { error: "SovereignGateDenied: reading S2 harness assets requires unrestricted human authority" },
-        403,
-      );
-    }
-    if (!deps.s2AssetRegistry) return c.json({ error: "S2AssetRegistryUnavailable" }, 503);
-    const snap = deps.s2AssetRegistry.getSnapshot();
-    return c.json({
-      versionSeq: snap.versionSeq,
-      loadedAtMs: snap.loadedAtMs,
-      promptBundleHash: snap.promptBundleHash,
-      policyHash: snap.policyHash,
-      policy: snap.policy,
-      slotSources: snap.slotSources,
-      lastReloadError: snap.lastReloadError,
-      promptSlots: {
-        toolPromptNames: Object.keys(snap.prompts.toolPrompts),
-        templateNames: Object.keys(snap.prompts.templates),
-      },
-    });
-  });
-
-  app.post("/api/settings/s2-assets/reload", async (c) => {
-    if (!isUnrestrictedHuman(c.get("auth"))) {
-      return c.json(
-        { error: "SovereignGateDenied: reloading S2 harness assets requires unrestricted human authority" },
-        403,
-      );
-    }
-    if (!deps.s2AssetRegistry) return c.json({ error: "S2AssetRegistryUnavailable" }, 503);
-    const outcome = await deps.s2AssetRegistry.reloadNow();
-    return c.json(outcome, outcome.ok ? 200 : 422);
-  });
-
-  app.put("/api/settings/s2-policy", async (c) => {
-    if (!isUnrestrictedHuman(c.get("auth"))) {
-      return c.json(
-        { error: "SovereignGateDenied: updating S2 harness policy requires unrestricted human authority" },
-        403,
-      );
-    }
-    if (!deps.s2AssetRegistry) return c.json({ error: "S2AssetRegistryUnavailable" }, 503);
-    const scrubMsg = (raw: string): string => {
-      const r1 = deps.redactor.size() > 0 ? deps.redactor.redactText(raw) : raw;
-      return scrubSecretPatterns(scrubSecretPatterns(r1, deps.scanner));
-    };
-    const rawRes = await readRawJsonBody(c.req.raw);
-    if (!rawRes.ok) {
-      return c.json({ error: "InvalidJsonBody: expected S2SoftHarnessPolicy JSON object" }, 400);
-    }
-    const parsed = S2SoftHarnessPolicySchema.safeParse(rawRes.raw);
-    if (!parsed.success) {
-      return c.json(
-        {
-          error: "InvalidS2HarnessPolicy",
-          issues: parsed.error.issues.map((i) => ({ path: scrubMsg(i.path.join(".")), message: scrubMsg(i.message) })),
-        },
-        400,
-      );
-    }
-    try {
-      const outcome = await deps.s2AssetRegistry.writeAndReloadPolicy(parsed.data);
-      if (!outcome.ok) return c.json(outcome, 422);
-      const snap = deps.s2AssetRegistry.getSnapshot();
-      return c.json({ ...outcome, policy: snap.policy });
-    } catch (err) {
-      const msg = scrubMsg(err instanceof Error ? err.message : String(err));
-      return c.json({ error: msg }, 400);
     }
   });
 }

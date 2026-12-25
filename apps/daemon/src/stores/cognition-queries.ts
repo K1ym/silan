@@ -2,12 +2,14 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   PlaybookV2Store,
   compilePersonalWiki,
+  compilePersonalWikiWithBudget,
   distillMemCells,
   getWikiCompileBatchById,
   lintPersonalWiki,
   undoWikiCompileBatch,
   type CommitmentStore,
   type MarginNoteStore,
+  type PersonalWikiCompilerDeps,
 } from "../../../../packages/cognition/src/index.ts";
 import { createMemoryStoreImeLookup } from "../../../../packages/ports/src/ime/index.ts";
 import type {
@@ -351,6 +353,23 @@ export class CognitionQueryStore {
     input: WikiCompileInput,
   ) {
     return compilePersonalWiki(
+      {
+        db: this.db,
+        memoryStore: this.memoryStore,
+        ...params,
+        noteStore: params.noteStore as NoteStore,
+      },
+      input,
+    );
+  }
+
+  compilePersonalWikiWithBudget(
+    params: Omit<PersonalWikiCompilerDeps, "db" | "memoryStore" | "noteStore"> & {
+      noteStore: RouteSafeNoteStore;
+    },
+    input: WikiCompileInput,
+  ) {
+    return compilePersonalWikiWithBudget(
       {
         db: this.db,
         memoryStore: this.memoryStore,

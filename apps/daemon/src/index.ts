@@ -17,11 +17,13 @@ import {
   createInitialPurgeCounters,
   createRedactorManager,
   createSharedSpaceStoreWithBootRecovery,
+  initializeBackgroundCognitionServices,
   initializeCognitionStores,
   initializeContinuityAndOutboxStores,
   initializeSharedSpaceRuntime,
   registerDaemonPorts,
   sweepShreddedSharedRecordsOnStartup,
+  type DaemonBackgroundCognitionServices,
   type DaemonCognitionStores,
   type DaemonContinuityAndOutboxStores,
 } from "./bootstrap-stores.ts";
@@ -114,6 +116,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let store: DaemonStore | null = null;
   let cogStores: DaemonCognitionStores | null = null;
   let continuityStores: DaemonContinuityAndOutboxStores | null = null;
+  let bgCognition: DaemonBackgroundCognitionServices | null = null;
   let imePairing: ImePairingService | null = null;
   let imeInbox: ImeEventInbox | null = null;
   let clipperPort: WebClipperPort | null = null;
@@ -142,6 +145,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     unsubscribeSessionLockSignal = null;
     outboxFlushScheduler?.stop();
     outboxFlushScheduler = null;
+    bgCognition?.close();
+    bgCognition = null;
     s2AssetRegistry?.close();
     redactorMgr.clearAll();
     leakFirewall.clearKnownSecrets();
@@ -165,6 +170,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     unsubscribeSessionLockSignal = null;
     outboxFlushScheduler?.stop();
     outboxFlushScheduler = null;
+    bgCognition?.backgroundCognitionBudgetStore.abortAllForForegroundActivity("daemon_shutdown");
     abortAllActiveDaemonRuns({ activeIsolatedRunAborts, activeCollaborationAborts, activeS2RunAborts, activeConnectorAborts });
     sharedSpaceHubClose?.();
     if (nodeHub) await nodeHub.closeAll().catch(() => {});
@@ -345,6 +351,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         };
       },
       memoryStore,
+      synthesisStore,
       nowMs,
     });
 
@@ -424,6 +431,22 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       antigravityArgs: config.antigravityArgs, antigravityAuthProfileDir: config.antigravityAuthProfileDir,
       ...createDaemonS2Factories(() => routerDepsRef),
     });
+    bgCognition = initializeBackgroundCognitionServices({
+      dataDir,
+      daemonHost: host,
+      getDaemonPort: () => boundPort,
+      store,
+      memoryStore,
+      executorRegistry: waveC1.executorRegistry,
+      modelPort,
+      leakFirewall,
+      redactor,
+      globalRedactor: getRedactorForAuth({ ok: true, isHuman: true, spaceId: null }),
+      scanner,
+      defaultModel: config.defaultModel,
+      nowMs,
+    });
+    const { backgroundCognitionBudgetStore, backgroundCognitionPort } = bgCognition;
     sharedSpacesRef = createSharedSpaceStoreWithBootRecovery({ kernel, store, memoryStore, envelopeStore: waveC1.envelopeStore, nowMs });
     const deferredPendingShreds = recoverPendingShredsOnStartup({ kernel, kekManager, store, activeIsolatedRunAborts, nowMs }, runShredForCompartment);
     sweepShreddedSharedRecordsOnStartup({ kernel, store, memoryStore, sharedSpaces: sharedSpacesRef });
@@ -508,6 +531,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       marginNoteStore,
       deliberationSearchStore, planStore, playbookStore, trustCellStore, workspaceGrantStore,
       pendingTrustEffectMeta, preferenceRecorder, synthesisStore, tensionStore, cognitiveRuntime,
+      backgroundCognitionBudgetStore, backgroundCognitionPort,
       imePairing, imeInbox, clipperPort, audioPort, folderSnapshotProvider, modelPort,
       envelopeStore: waveC1.envelopeStore, executorRegistry: waveC1.executorRegistry,
       executorIsolationLauncher: waveC1.executorIsolationLauncher,
@@ -659,6 +683,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       outboxDeliveryStore,
       brainExecutorSessions,
       activeWorkStore,
+      backgroundCognitionBudgetStore,
+      backgroundCognitionPort,
       renewUnlockedKeks(params) {
         return activeKekRef.renewUnlockedKeks({
           ...params,
@@ -683,6 +709,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         unsubscribeSessionLockSignal = null;
         outboxFlushScheduler?.stop();
         outboxFlushScheduler = null;
+        backgroundCognitionBudgetStore.abortAllForForegroundActivity("daemon_shutdown");
         for (const entry of activeS2RunAborts.values()) {
           if (entry.abortReason === undefined) entry.abortReason = "shutdown";
         }

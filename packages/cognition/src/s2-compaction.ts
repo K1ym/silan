@@ -367,6 +367,7 @@ export async function runL2ConversationCompaction(params: {
     ) {
       const next = advanceOneAtomicBoundary(history, cutIndex);
       if (next <= cutIndex) break;
+      if (!params.emergencyOverflow && !history.slice(next).some((m) => m.role !== "system")) break;
       cutIndex = next;
     }
   }

@@ -487,6 +487,9 @@ export function sanitizeExternalExecutorStepRequest(
     ...(req.activeWorkContextBlock !== undefined
       ? { activeWorkContextBlock: redactOutboundWireText(req.activeWorkContextBlock, red, outRed) }
       : {}),
+    ...(req.externalActiveConstraintsBlock !== undefined
+      ? { externalActiveConstraintsBlock: redactOutboundWireText(req.externalActiveConstraintsBlock, red, outRed) }
+      : {}),
     prompt: redactOutboundWireText(req.prompt, red, outRed),
     ...(req.history ? { history: redactModelHistoryForWire(req.history, red, outRed) } : {}),
   };

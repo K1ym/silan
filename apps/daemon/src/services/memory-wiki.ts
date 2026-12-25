@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
 import {
+  isB2EligibleSegment,
   planB2PostTurnDistillation,
+  recordUserOverrideFeedback,
   toMemCellFactDrafts,
-} from "../../../../packages/cognition/src/b2-semantic-distill.ts";
+} from "../../../../packages/cognition/src/index.ts";
 import {
   COMMITMENT_DIRECTION_LABELS,
   DailyCalendarMonthSummarySchema,
@@ -45,6 +47,7 @@ import {
 import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded, validateRunBasis } from "../runtime/basis.ts";
 import { collectLiveMemoryExclusions } from "../runtime/bot-turn.ts";
 import { getCallerSpaceScanner } from "../runtime/tools.ts";
+import { inspectSensitiveWritePayload, resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
 import { getSharedSpaceStrictCompartment, listSharedSpaceCompartmentIds } from "../security/shared-space-policy.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
 import type {
@@ -59,6 +62,11 @@ type WikiExclusionDeps = Pick<RouteStorageCoreDeps, "store"> & Pick<RouteMemoryW
 type PostTurnDistillDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "nowMs"> &
   Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries" | "commitmentStore"> &
   Pick<AuthSecurityDeps, "getScannerForSpace" | "scanner">;
+type UserOverrideFeedbackDeps = Pick<RouteStorageCoreDeps, "kernel" | "store"> &
+  Partial<Pick<RouteStorageCoreDeps, "nowMs">> &
+  Pick<RouteMemoryWikiDeps, "memoryStore"> &
+  Pick<AuthSecurityDeps, "getScannerForSpace" | "scanner"> &
+  Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">>;
 
 export function collectWikiExclusions(
   deps: WikiExclusionDeps,
@@ -584,4 +592,101 @@ export function schedulePostTurnMemoryDistill(
       }
     })();
   });
+}
+
+export interface ScheduleUserOverrideFeedbackInput {
+  readonly spaceId: string;
+  readonly auth: DaemonAuthContext;
+  readonly feedbackKind: "undo_ai_edit" | "manual_override" | "reject_suggestion";
+  readonly targetTitle: string;
+  readonly previousContent: string;
+  readonly overrideContent?: string;
+  readonly userReason?: string;
+  readonly sourceRef?: string;
+}
+
+/**
+ * Non-blocking B2 user-override / batch-undo feedback distillation hook for notes and co-edit undos.
+ * Uses real `OutboundLeakFirewall` + space `PreSendSecretScanner` + live shred checks; zero external I/O,
+ * never blocks or fails the primary save/undo response.
+ */
+export function scheduleUserOverrideFeedback(
+  deps: UserOverrideFeedbackDeps,
+  params: ScheduleUserOverrideFeedbackInput,
+): void {
+  if (!params.auth.isHuman || !params.spaceId || params.spaceId === PERSONAL_KNOWLEDGE_SPACE_ID) return;
+  const prevTrimmed = params.previousContent.trim();
+  const nextTrimmed = (params.overrideContent ?? "").trim();
+  if (!prevTrimmed && !nextTrimmed) return;
+
+  setImmediate(() => {
+    try {
+      const space = deps.store.getSpace(params.spaceId);
+      if (!space || space.lifecycleState !== "active" || space.status === "dropped") return;
+      if (isSpaceCompartmentShredded(deps, space) || isCompartmentShreddedAnywhere(deps, space.compartmentId)) return;
+
+      const scanner = getCallerSpaceScanner(deps, params.auth, space);
+      const firewall = resolveSensitiveWriteFirewall(deps, params.auth, space);
+      const scanSecret = (text: string): { clean: boolean } => {
+        const res = inspectSensitiveWritePayload({ firewall, scanner, texts: [text], sourceKind: "memory" });
+        return { clean: res.clean };
+      };
+      recordUserOverrideFeedback(
+        deps.memoryStore,
+        {
+          spaceId: space.id,
+          compartmentId: space.compartmentId,
+          feedbackKind: params.feedbackKind,
+          targetTitle: params.targetTitle,
+          previousContent: prevTrimmed || "[empty]",
+          ...(nextTrimmed ? { overrideContent: nextTrimmed } : {}),
+          ...(params.userReason ? { userReason: params.userReason } : {}),
+          ...(params.sourceRef ? { sourceRef: params.sourceRef } : {}),
+          nowMs: deps.nowMs ? deps.nowMs() : Date.now(),
+        },
+        { scanSecret },
+      );
+    } catch {
+      // Non-blocking best-effort feedback: never disrupt save/undo or leave unhandled errors
+    }
+  });
+}
+
+/** Extracts up to 3 meaningful human override diffs (AI-block overrides or B2-cue manual edits) and schedules feedback. */
+export function scheduleNoteOverrideFeedbackFromDiff(
+  deps: UserOverrideFeedbackDeps,
+  params: {
+    readonly auth: DaemonAuthContext;
+    readonly spaceId: string;
+    readonly priorNote: NoteDocument | null;
+    readonly updatedNote: NoteDocument;
+  },
+): void {
+  if (!params.auth.isHuman || !params.priorNote || params.spaceId === PERSONAL_KNOWLEDGE_SPACE_ID) return;
+  const updatedById = new Map(params.updatedNote.blocks.map((b) => [b.id, b]));
+  let scheduled = 0;
+
+  for (const prevBlock of params.priorNote.blocks) {
+    if (scheduled >= 3) break;
+    const prevText = prevBlock.content.trim();
+    if (!prevText) continue;
+    const nextBlock = updatedById.get(prevBlock.id);
+    const nextText = nextBlock ? nextBlock.content.trim() : "";
+    if (nextBlock && prevText === nextText) continue;
+
+    const overrodeAiBlock = prevBlock.author !== "user";
+    const carriesB2Cue = Boolean(nextText && isB2EligibleSegment(nextText, "user_prompt"));
+    if (!overrodeAiBlock && !carriesB2Cue) continue;
+
+    scheduleUserOverrideFeedback(deps, {
+      spaceId: params.spaceId,
+      auth: params.auth,
+      feedbackKind: overrodeAiBlock && !nextBlock ? "undo_ai_edit" : "manual_override",
+      targetTitle: params.updatedNote.title,
+      previousContent: prevText,
+      overrideContent: nextText || undefined,
+      sourceRef: `note_override:${params.updatedNote.id}:${prevBlock.id}:rev${params.updatedNote.revision}`,
+    });
+    scheduled += 1;
+  }
 }

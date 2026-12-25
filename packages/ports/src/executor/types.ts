@@ -100,6 +100,8 @@ export interface ExecutorStepRequest {
   nativeSessionSlotKey?: string;
   /** Optional domain-neutral active-work tail context block appended deterministically at the prompt tail. */
   activeWorkContextBlock?: string;
+  /** Optional tail-appended external active constraints / exceptions / overturn premises block (never in staticSystemPrefix). */
+  externalActiveConstraintsBlock?: string;
   /** Optional delegation nesting depth (0 = root turn, 1 = direct child delegation; >=2 rejected by guard). */
   delegationDepth?: number;
   provider: string;
@@ -367,6 +369,7 @@ export function assertOutboundPromptClean(
       | "s2PromptBundle"
       | "dynamicContext"
       | "activeWorkContextBlock"
+      | "externalActiveConstraintsBlock"
       | "prompt"
       | "history"
     >
@@ -383,6 +386,7 @@ export function assertOutboundPromptClean(
     ...(req.s2ExtraGuidelines ?? []),
     req.dynamicContext,
     req.activeWorkContextBlock,
+    req.externalActiveConstraintsBlock,
     ...selectedHistory.map((e) => e.text),
     req.prompt,
   ];

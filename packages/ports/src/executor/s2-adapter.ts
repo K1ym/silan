@@ -95,12 +95,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
     const outboundRedactor = req.outboundRedactor;
     const activeScanner = req.scanner ?? this.opts.scanner;
     assertOutboundPromptClean(activeScanner, req);
-    const rawExternalConstraints = (
-      req as ExecutorStepRequest & { externalActiveConstraintsBlock?: string }
-    ).externalActiveConstraintsBlock;
-    if (rawExternalConstraints && rawExternalConstraints.trim().length > 0) {
-      assertOutboundPromptClean(activeScanner, { dynamicContext: rawExternalConstraints });
-    }
+    const rawExternalConstraints = req.externalActiveConstraintsBlock;
     const scrubbedExternalConstraints =
       rawExternalConstraints && rawExternalConstraints.trim().length > 0
         ? redactOutboundWireText(rawExternalConstraints, activeRedactor, outboundRedactor).trim()

@@ -12,6 +12,7 @@ import { buildTurnRedactor, canCallProviderModel, formatSseFrame, getCallerSpace
 import { collectDisclosedCompartmentIds, collectExcludedTensionCompartmentIds, createGuardedTurnSseResponse, createLinkedTurnAbort, prepareSpaceTurnSpeaker } from "../runtime/bot-turn.ts";
 import { buildLocalSpaceContextReply, ensureNonEmptySingleTurnResult } from "../runtime/single-turn-fallback.ts";
 import { buildRuntimeS2RunConfig } from "../s2/space-instructions.ts";
+import { buildTurnExternalActiveConstraints, collectLiveSpaceActiveBlockers } from "../s2/active-blockers.ts";
 import { buildDeduplicatedDetachedSseResponse, buildDetachedRunStatus } from "../s2/run-status.ts";
 import {
   DetachedEffectSummaryCollector,
@@ -155,6 +156,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     }
 
     const turnStartMs = performance.now();
+    deps.backgroundCognitionBudgetStore?.abortAllForForegroundActivity(`foreground_turn:${space.id}`);
     const now = deps.nowMs();
     const actorId = deriveActorId(auth);
     const isHumanCaller = auth.isHuman === true;
@@ -319,14 +321,25 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
 
     // 4. Zero-LLM deterministic context assembly AFTER Reflection Beat (dynamic slot ONLY — static prefix untouched!)
     const sitStartMs = performance.now();
+    const spaceMandates = deps.store.listMandates(space.id);
+    const spaceCommitments = deps.commitmentStore.listCommitments({ spaceId: space.id });
+    const spaceDeliberations = deps.store.listDeliberations(space.id);
+    const synthesis = deps.synthesisStore.getLatest(space.id);
+    const activeBlockers = collectLiveSpaceActiveBlockers(deps, space, now, {
+      mandates: spaceMandates,
+      commitments: spaceCommitments,
+      deliberations: spaceDeliberations,
+      synthesis,
+    });
     const situationFrame = buildSituationFrame({
       spaceId: space.id,
       nowMs: now,
       mountedFolders: space.mountedFolders,
       folderProvider: deps.folderSnapshotProvider,
-      mandates: deps.store.listMandates(space.id),
-      commitments: deps.commitmentStore.listCommitments({ spaceId: space.id }),
-      deliberations: deps.store.listDeliberations(space.id),
+      mandates: spaceMandates,
+      commitments: spaceCommitments,
+      deliberations: spaceDeliberations,
+      activeBlockers,
     });
     const situationSlot = renderSituationFrameDynamicSlot(
       situationFrame,
@@ -345,7 +358,19 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
           l1.items,
         );
     if (disclosedCmps.length > 0) runBasis.disclosedCompartmentIds = disclosedCmps;
-    const synthesis = deps.synthesisStore.getLatest(space.id);
+    const externalActiveConstraintsBlock =
+      buildTurnExternalActiveConstraints({
+        spaceId: space.id,
+        nowMs: now,
+        synthesis,
+        l0Entries: l0.entries,
+        l1Items: l1.items,
+        mandates: spaceMandates,
+        deliberations: spaceDeliberations,
+        activeWork: deps.activeWorkStore?.getActiveWork(space.id, conversationId) ?? null,
+        activeBlockers,
+        maxTokens: s2RunConfig.policy.compaction.externalConstraintsMaxTokens ?? 500,
+      }).text || undefined;
 
     const allowCrossSpaceTensions =
       space.spaceKind !== "shared" &&
@@ -659,6 +684,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         taskId: body.taskId, provider: provider ?? harnessRes.executedHarness, modelId: modelId ?? harnessRes.executedHarness,
         fallbackCandidates: body.fallbackCandidates, sourceCompartmentIds: runBasis.disclosedCompartmentIds,
         staticSystemPrefix: turnReq.staticSystemPrefix, dynamicContext, prompt: body.prompt, history,
+        ...(externalActiveConstraintsBlock ? { externalActiveConstraintsBlock } : {}),
         ...(parsedAttachments && parsedAttachments.images.length > 0 ? { images: parsedAttachments.images } : {}),
         thinkingEffort: turnReq.thinkingEffort, turnWeight, toolSelection, effectiveAllTools, usingLegacyToolSet, mutableAllowedToolNames: allowedToolNames,
         maxTokens: body.maxTokens, apiKey, redactor: turnRedactor.executorRedactor,

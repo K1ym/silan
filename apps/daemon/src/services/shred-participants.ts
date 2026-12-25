@@ -26,6 +26,7 @@ import {
 } from "../../../../packages/ports/src/effects/index.ts";
 import { secureDeleteFile } from "../../../../packages/secrets/src/index.ts";
 import { isPersistedOriginExcluded, scrubAndRepairPersistedHistory } from "../s2/trajectory-store.ts";
+import type { BackgroundCognitionBudgetStore } from "../stores/background-cognition-budget.ts";
 import type { DaemonStore } from "../stores/daemon-store.ts";
 
 export type ShredParticipantPhase = "pre_store_purge" | "post_store_purge";
@@ -591,11 +592,97 @@ function purgeCrossSpaceS2ArtifactsParticipant(): ShredParticipant {
   };
 }
 
+const budgetStoreByDaemonStore = new WeakMap<DaemonStore, BackgroundCognitionBudgetStore>();
+
+/** Attaches a daemon's shared `BackgroundCognitionBudgetStore` for compartment shred abort + identifier scrubbing. */
+export function attachBackgroundCognitionBudgetStoreForShred(
+  store: DaemonStore,
+  budgetStore: BackgroundCognitionBudgetStore,
+): () => void {
+  budgetStoreByDaemonStore.set(store, budgetStore);
+  return () => {
+    if (budgetStoreByDaemonStore.get(store) === budgetStore) {
+      budgetStoreByDaemonStore.delete(store);
+    }
+  };
+}
+
+function purgeBackgroundCognitionBudgetParticipant(): ShredParticipant {
+  return {
+    id: "builtin:background-cognition-budget",
+    priority: 35,
+    phase: "post_store_purge",
+    purge(ctx) {
+      const extraIds = new Set<string>([
+        ...ctx.extraEntityIds,
+        ...ctx.sourceSnapshot.sourceMemoryIds,
+        ...ctx.sourceSnapshot.sourceNoteIds,
+        ...ctx.sourceSnapshot.derivedMemoryIds,
+      ]);
+      const attached = budgetStoreByDaemonStore.get(ctx.store);
+      if (attached) {
+        const res = attached.purgeCompartment(ctx.compartmentId, {
+          spaceId: ctx.spaceId,
+          extraRequestIds: extraIds,
+        });
+        return {
+          scrubbedItems: res.scrubbedLedgerRows + res.abortedTasks,
+          detail: { abortedTasks: res.abortedTasks, scrubbedLedgerRows: res.scrubbedLedgerRows },
+        };
+      }
+      // Fallback when executeCompartmentShred runs directly without bootstrap attachment: scrub daemon.sqlite directly.
+      const db = ctx.store.getDatabase();
+      if (!hasSqliteTable(db, "background_cognition_spend_ledger")) return { scrubbedItems: 0 };
+      let scrubbedItems = 0;
+      withSecureTx(db, () => {
+        const cols = new Set(
+          (db.prepare(`PRAGMA table_info(background_cognition_spend_ledger)`).all() as Array<{ name: string }>).map(
+            (c) => c.name,
+          ),
+        );
+        if (cols.has("compartment_id") && cols.has("space_id")) {
+          const r = ctx.spaceId
+            ? db
+                .prepare(
+                  `UPDATE background_cognition_spend_ledger
+                   SET compartment_id = NULL, space_id = NULL, request_id = NULL
+                   WHERE compartment_id = ? OR space_id = ?`,
+                )
+                .run(ctx.compartmentId, ctx.spaceId)
+            : db
+                .prepare(
+                  `UPDATE background_cognition_spend_ledger
+                   SET compartment_id = NULL, space_id = NULL, request_id = NULL
+                   WHERE compartment_id = ?`,
+                )
+                .run(ctx.compartmentId);
+          scrubbedItems += Number(r.changes);
+        }
+        const rows = db
+          .prepare(`SELECT id, request_id FROM background_cognition_spend_ledger WHERE request_id IS NOT NULL`)
+          .all() as Array<{ id: number; request_id: string }>;
+        const scrubStmt = db.prepare(`UPDATE background_cognition_spend_ledger SET request_id = NULL WHERE id = ?`);
+        for (const row of rows) {
+          if (
+            containsBoundedIdentifier(row.request_id, ctx.compartmentId) ||
+            (ctx.spaceId && containsBoundedIdentifier(row.request_id, ctx.spaceId)) ||
+            extraIds.has(row.request_id)
+          ) {
+            scrubbedItems += Number(scrubStmt.run(row.id).changes);
+          }
+        }
+      });
+      return { scrubbedItems };
+    },
+  };
+}
+
 /** Returns built-in cross-space derived erasure participants executed automatically by `executeCompartmentShred`. */
 export function createBuiltinCrossSpaceShredParticipants(): ShredParticipant[] {
   return [
     purgeCrossSpaceDerivedMemoryParticipant(),
     purgeCrossSpaceCanvasDerivedTextParticipant(),
     purgeCrossSpaceS2ArtifactsParticipant(),
+    purgeBackgroundCognitionBudgetParticipant(),
   ];
 }

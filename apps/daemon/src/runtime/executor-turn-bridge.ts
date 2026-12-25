@@ -276,6 +276,7 @@ export function startStandaloneExecutorTurn(params: {
   sourceCompartmentIds?: readonly string[];
   staticSystemPrefix: string;
   dynamicContext: string;
+  externalActiveConstraintsBlock?: string;
   prompt: string;
   history: readonly ModelTurnMessage[];
   images?: readonly ImageContent[];
@@ -492,6 +493,9 @@ export function startStandaloneExecutorTurn(params: {
     botId: bot?.id ?? null,
     botCompartmentId: bot?.compartmentId,
     ...(activeWorkContextBlock ? { activeWorkContextBlock } : {}),
+    ...(params.externalActiveConstraintsBlock
+      ? { externalActiveConstraintsBlock: params.externalActiveConstraintsBlock }
+      : {}),
     provider: params.provider,
     modelId: params.modelId,
     staticSystemPrefix: s2RunConfig.promptBundle.systemPreamble || params.staticSystemPrefix,

@@ -6,6 +6,7 @@ import {
 } from "../../../../packages/cognition/src/index.ts";
 import {
   LIVING_SYNTHESIS_SECTIONS,
+  S2SuspendedFiberStateSchema,
   type Commitment,
   type Deliberation,
   type LivingSynthesis,
@@ -13,9 +14,11 @@ import {
   type PlanRun,
   type PlanStep,
   type S2SuspendedFiberState,
+  type Space,
   type WorkspaceGrant,
 } from "../../../../packages/contracts/src/index.ts";
 import type { L1CatalogItem, ProjectedMemoryEntry } from "../../../../packages/memory/src/index.ts";
+import type { RouteSafeDaemonDeps } from "../types.ts";
 import type { ActiveWorkState } from "./active-work-store.ts";
 
 export const DEFAULT_ACTIVE_BLOCKERS_MAX_ITEMS = 6;
@@ -481,4 +484,82 @@ export function buildTurnExternalActiveConstraints(
     },
     includedCounts: tail.includedCounts,
   };
+}
+
+/**
+ * Daemon-side read-only collector for live `activeBlockers` (`F-02.01`) without raw SQL in routes.
+ * Aggregates live suspended S2 fibers, workspace grants, plan runs/steps, commitments, deliberations,
+ * mandates, and synthesis blockers for `buildSituationFrame({ ..., activeBlockers })`.
+ */
+export function collectLiveSpaceActiveBlockers(
+  deps: Pick<
+    RouteSafeDaemonDeps,
+    "envelopeStore" | "planStore" | "workspaceGrantStore" | "store" | "commitmentStore" | "synthesisStore"
+  >,
+  space: Pick<Space, "id" | "compartmentId">,
+  nowMs: number,
+  preloaded?: {
+    readonly mandates?: readonly Mandate[];
+    readonly commitments?: readonly Commitment[];
+    readonly deliberations?: readonly Deliberation[];
+    readonly synthesis?: LivingSynthesis | null;
+  },
+): string[] {
+  const suspendedFibers: SuspendedFiberBlockerView[] = [];
+  try {
+    const fiberArtIds = deps.envelopeStore.listCompartmentArtifactIds(space.compartmentId, "sessions", "s2_fiber_");
+    for (const artId of fiberArtIds.slice(0, 24)) {
+      try {
+        const raw = deps.envelopeStore.loadCompartmentArtifact<unknown>(space.compartmentId, "sessions", artId);
+        const parsed = S2SuspendedFiberStateSchema.safeParse(raw);
+        if (parsed.success && parsed.data.spaceId === space.id && parsed.data.status === "suspended") {
+          suspendedFibers.push({
+            fiberId: parsed.data.fiberId,
+            spaceId: parsed.data.spaceId,
+            kind: parsed.data.kind,
+            status: parsed.data.status,
+            summary: parsed.data.summary,
+            updatedAtMs: parsed.data.updatedAtMs,
+          });
+        }
+      } catch {
+        // Ignore unreadable/corrupt individual fiber artifact
+      }
+    }
+  } catch {
+    // Ignore when compartment has no sessions dir yet
+  }
+
+  let workspaceGrants: WorkspaceGrantBlockerView[] = [];
+  try {
+    workspaceGrants = deps.workspaceGrantStore?.listGrants(space.id) ?? [];
+  } catch {
+    workspaceGrants = [];
+  }
+
+  let planRuns: PlanRun[] = [];
+  const planSteps: PlanStep[] = [];
+  try {
+    planRuns = deps.planStore.listPlanRuns(space.id);
+    for (const run of planRuns) {
+      if (CLOSED_PLAN_RUN_STATUSES.has(run.status)) continue;
+      const bundle = deps.planStore.getPlanRunBundle(run.id);
+      if (bundle) planSteps.push(...bundle.steps);
+    }
+  } catch {
+    planRuns = [];
+  }
+
+  return collectSpaceActiveBlockers({
+    spaceId: space.id,
+    nowMs,
+    suspendedFibers,
+    workspaceGrants,
+    planRuns,
+    planSteps,
+    commitments: preloaded?.commitments ?? deps.commitmentStore.listCommitments({ spaceId: space.id }),
+    deliberations: preloaded?.deliberations ?? deps.store.listDeliberations(space.id),
+    mandates: preloaded?.mandates ?? deps.store.listMandates(space.id),
+    synthesis: preloaded?.synthesis !== undefined ? preloaded.synthesis : deps.synthesisStore.getLatest(space.id),
+  });
 }

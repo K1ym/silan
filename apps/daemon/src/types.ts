@@ -16,6 +16,7 @@ import type {
   WorkspaceGrantStore,
 } from "../../../packages/cognition/src/index.ts";
 import type {
+  BackgroundCognitionInferencePort,
   DaemonEvent,
   OutboxDeliveryBatch,
   RuntimeModelSettings,
@@ -33,7 +34,13 @@ import type { ClipperHttpTransport, DnsLookupFn, WebClipperPort } from "../../..
 import type { CompartmentEnvelopeStore } from "../../../packages/ports/src/effects/index.ts";
 import type { ExecutorIsolationLauncher, ExecutorPort, ExecutorRegistry } from "../../../packages/ports/src/executor/index.ts";
 import type { ImeAuthContext, ImeEventInbox, ImePairingService } from "../../../packages/ports/src/ime/index.ts";
-import type { ConnectorOAuthManager, ManagedBrowserPort, McpConnectorManager, NetDnsLookupFn } from "../../../packages/ports/src/index.ts";
+import type {
+  ConnectorOAuthManager,
+  ControlledBackgroundCognitionPort,
+  ManagedBrowserPort,
+  McpConnectorManager,
+  NetDnsLookupFn,
+} from "../../../packages/ports/src/index.ts";
 import type { ModelPort, SpendPersistenceStore } from "../../../packages/ports/src/model/index.ts";
 import type { PrimaryNodeHub } from "./connectors/node-hub.ts";
 import type { SharedSpaceHub } from "./services/shared-space-hub.ts";
@@ -51,6 +58,7 @@ import type { CognitionPurgeCounters } from "./routes/helpers.ts";
 import type { BrowserSessionManager } from "./security/session-auth.ts";
 import type { ActiveWorkStore } from "./s2/active-work-store.ts";
 import type { S2AssetRegistry } from "./s2/asset-loader.ts";
+import type { BackgroundCognitionBudgetStore } from "./stores/background-cognition-budget.ts";
 import type { BrainExecutorSessionStore } from "./stores/brain-executor-sessions.ts";
 import type { CognitionQueryStore } from "./stores/cognition-queries.ts";
 import type { DaemonStore } from "./stores/daemon-store.ts";
@@ -293,6 +301,8 @@ export interface DaemonHandle {
   readonly outboxDeliveryStore: OutboxDeliveryStore;
   readonly brainExecutorSessions: BrainExecutorSessionStore;
   readonly activeWorkStore: ActiveWorkStore;
+  readonly backgroundCognitionBudgetStore: BackgroundCognitionBudgetStore;
+  readonly backgroundCognitionPort: ControlledBackgroundCognitionPort;
   /** Controlled KEK TTL renewal bound to an unlocked keychain and active user session (locks & zeroes KEKs on lock/idle). */
   renewUnlockedKeks(params: Omit<RenewUnlockedKeksParams, "kernel">): RenewUnlockedKeksResult;
   /** Deterministic clock-driven outbox flush & WS broadcast helper for detached runs. */
@@ -415,6 +425,8 @@ export interface RouteMemoryWikiDeps {
   marginNoteStore: MarginNoteStore;
   deliberationSearchStore: DeliberationSearchStore;
   preferenceRecorder: PreferenceRecorder<DaemonAuthRequest>;
+  backgroundCognitionBudgetStore?: BackgroundCognitionBudgetStore;
+  backgroundCognitionPort?: BackgroundCognitionInferencePort;
 }
 
 /** Full internal Memory & Wiki slice (adds raw `MemoryProjectionStore` & `CommitmentStore` for store/service wiring). */

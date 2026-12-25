@@ -99,6 +99,33 @@ const REVERT_EXTRACT_RX =
   /(下期恢复[^，。；,.!?！？]{0,40}|下次恢复[^，。；,.!?！？]{0,40}|下轮恢复[^，。；,.!?！？]{0,40}|之后恢复[^，。；,.!?！？]{0,40}|revert\s+(?:next|after)[^,.;!?]{0,50})/i;
 const RATIONALE_EXTRACT_RX =
   /(因为[^。；!?！？]{2,80}|由于[^。；!?！？]{2,80}|\bbecause\s+[^.!?]{3,100})/i;
+const RATIONALE_FOLLOWUP_RX =
+  /(?:是因为|因为|由于|原因是|之所以|为了避免|免得|\b(?:because|due\s+to|the\s+reason\s+is|that'?s\s+why)\b)/i;
+
+function mergeCrossSentenceRationales(segments: readonly string[], maxLen: number): string[] {
+  const merged: string[] = [];
+  for (const seg of segments) {
+    const prev = merged.length > 0 ? merged[merged.length - 1]! : null;
+    const isStandaloneNewDecision =
+      CURRENT_PERIOD_EXCEPTION_RX.test(seg) ||
+      DRAFT_STATUS_RX.test(seg) ||
+      LONG_TERM_PREFERENCE_RX.test(seg) ||
+      hasCommitmentSignal(seg);
+    if (
+      prev !== null &&
+      !isStandaloneNewDecision &&
+      !PURE_QUESTION_END_RX.test(seg) &&
+      RATIONALE_FOLLOWUP_RX.test(seg) &&
+      isB2EligibleSegment(prev, "user_prompt") &&
+      prev.length + 1 + seg.length <= maxLen
+    ) {
+      merged[merged.length - 1] = `${prev} ${seg}`;
+      continue;
+    }
+    merged.push(seg);
+  }
+  return merged;
+}
 
 const OWED_TO_ME_RX =
   /(?:对方跟进|等[^\s，。,.!?！？]{1,18}(?:回复|发|寄|确认|提供|反馈|报价|送)|让[^\s，。,.!?！？]{1,18}(?:寄|发|确认|提供|跟进|安排)|待[^\s，。,.!?！？]{1,14}(?:回复|确认|寄)|waiting\s+on\s+[^,.!?]{1,40}\s+to\b|waiting\s+for\s+[^,.!?]{1,40}\s+to\b|expecting\s+[^,.!?]{1,40}\s+from\b|owed[_\s]+to[_\s]+me)/i;
@@ -282,7 +309,9 @@ export function planB2PostTurnDistillation(input: {
   const collectFromText = (rawText: string, role: B2DistillSourceRole, slotBudget: number) => {
     const trimmed = rawText.trim();
     if (!trimmed) return;
-    const segments = splitMemCellSegments(trimmed);
+    const rawSegments = splitMemCellSegments(trimmed);
+    const segments =
+      role === "user_prompt" ? mergeCrossSentenceRationales(rawSegments, maxSegmentChars) : rawSegments;
     let addedForRole = 0;
     for (const rawSeg of segments) {
       if (candidates.length >= maxSegments || addedForRole >= slotBudget) break;

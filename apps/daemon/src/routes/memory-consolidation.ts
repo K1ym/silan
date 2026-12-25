@@ -252,6 +252,8 @@ export function registerMemoryConsolidationRoutes(
           billingSource: activeUserPolicy.billingSource,
           costUsd: result.batch.estimatedCostUsd,
           requestId: result.batch.batchId,
+          spaceId: effectiveSpaceId ?? null,
+          compartmentId: effectiveCompartmentId ?? null,
           nowMs: deps.nowMs(),
         });
       }

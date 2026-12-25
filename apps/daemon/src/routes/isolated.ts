@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Hono } from "hono";
-import type { z } from "zod";
+import { z } from "zod";
 import {
   CreateIsolatedRunInputSchema,
   ExecuteIsolatedRunInputSchema,
@@ -10,6 +10,7 @@ import {
   IsolatedRunManifestSchema,
   IsolatedRunOutputSchema,
   IsolationMaskConfigSchema,
+  S2TaintStateSchema,
   type IsolatedRunManifest,
   type IsolatedRunOutput,
 } from "../../../../packages/contracts/src/index.ts";
@@ -18,6 +19,7 @@ import { PreSendSecretScanner } from "../../../../packages/secrets/src/index.ts"
 import { enforceExpiredIsolatedRetentions, shredSingleIsolatedRun } from "../runtime/isolated-cascade.ts";
 import { revealExecutedIsolatedRun } from "../runtime/isolated-reveal.ts";
 import { canonicalJson, executeIsolatedRun, scrubIsolatedText } from "../runtime/isolated-runner.ts";
+import { evaluateCleanRoomReviewTier } from "../runtime/review-tier-policy.ts";
 import {
   isUnrestrictedHuman,
   parseJsonBody,
@@ -29,6 +31,35 @@ import { getPatternOnlySecretScanner } from "../runtime/tools.ts";
 import { DAEMON_PORT_ID, type DaemonAuthContext } from "../types.ts";
 
 const MAX_ARTIFACT_CHARS = 500_000;
+
+const ReviewTierEvaluationBodySchema = z
+  .object({
+    deliverableKind: z
+      .enum([
+        "read_only_query",
+        "qa_reply",
+        "draft_tweak",
+        "structured_rewrite",
+        "batch_edit",
+        "external_send",
+        "public_publish",
+        "payment_or_budget",
+        "formal_quote_finalization",
+        "high_risk_decision",
+      ])
+      .optional(),
+    effectClass: z.enum(["pure_read", "reversible", "irreversible"]).optional(),
+    isExternalEgress: z.boolean().optional(),
+    isPublicRelease: z.boolean().optional(),
+    involvesFinancialOrQuoteCommitment: z.boolean().optional(),
+    isHighRiskDecision: z.boolean().optional(),
+    targetCount: z.number().int().min(0).max(10_000).optional(),
+    isStructuredRewrite: z.boolean().optional(),
+    taintState: S2TaintStateSchema.optional(),
+    explicitReviewRequested: z.boolean().optional(),
+    anomalySignals: z.array(z.string().trim().min(1).max(200)).max(32).optional(),
+  })
+  .strict();
 
 async function parseOptionalJsonBody<T extends z.ZodType>(
   req: Request,
@@ -125,6 +156,14 @@ export function registerIsolatedRunRoutes(
   app: Hono<{ Variables: DaemonVariables }>,
   deps: RouteSafeDaemonDeps,
 ): void {
+  // --- Read-only cost-of-error clean-room review tier evaluation (Tier 0 / Tier 1 / Tier 2) ---
+  app.post("/api/isolated-runs/review-tier", async (c) => {
+    const parsed = await parseOptionalJsonBody(c.req.raw, ReviewTierEvaluationBodySchema);
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    const decision = evaluateCleanRoomReviewTier(parsed.data);
+    return c.json(decision, 200);
+  });
+
   // --- Create isolated clean-room run ---
   app.post("/api/isolated-runs", async (c) => {
     const auth = c.get("auth");

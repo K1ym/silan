@@ -1,4 +1,5 @@
 import type { Context, Hono } from "hono";
+import { z } from "zod";
 import {
   HybridMemorySearchInputSchema,
   IdSchema,
@@ -21,6 +22,7 @@ import {
   markSharedSpaceResponse,
 } from "../security/shared-space-policy.ts";
 import { collectWikiExclusions, filterVisibleMarginNotes } from "../services/memory-wiki.ts";
+import { resolveBackgroundCognitionBudgetStore } from "../stores/background-cognition-budget.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
 import type {
   AuthSecurityDeps,
@@ -32,8 +34,20 @@ import type {
 
 type WikiRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "nowMs"> &
   Pick<AuthSecurityDeps, "scanner" | "getScannerForSpace"> &
-  Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries" | "commitmentStore" | "marginNoteStore"> &
+  Pick<
+    RouteMemoryWikiDeps,
+    | "memoryStore"
+    | "cognitionQueries"
+    | "commitmentStore"
+    | "marginNoteStore"
+    | "backgroundCognitionBudgetStore"
+    | "backgroundCognitionPort"
+  > &
   Pick<RouteNotesDeps, "noteStore">;
+
+const WikiCompileRequestBodySchema = WikiCompileInputSchema.extend({
+  useUserBudgetPolicy: z.boolean().optional(),
+}).strict();
 import {
   canAccessCompartment,
   deriveActorId,
@@ -209,12 +223,12 @@ export function registerWikiRoutes(
     if (rawText.trim().length > 0) {
       try { rawBody = JSON.parse(rawText); } catch { return c.json({ error: "InvalidJsonBody" }, 400); }
     }
-    const parsed = WikiCompileInputSchema.safeParse(rawBody);
+    const parsed = WikiCompileRequestBodySchema.safeParse(rawBody);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       return c.json({ error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
     }
-    const body = parsed.data;
+    const { useUserBudgetPolicy: requestedUserBudget, ...body } = parsed.data;
     if (body.compartmentId && isReservedCompartmentId(body.compartmentId)) return c.json({ error: "ReservedCompartmentId" }, 403);
 
     let effectiveSpaceId: string | undefined = body.spaceId;
@@ -262,6 +276,73 @@ export function registerWikiRoutes(
     const exclusions = collectWikiExclusions(deps, { allowSharedSpaceId: effectiveSpaceId ?? null });
 
     try {
+      const budgetStore = resolveBackgroundCognitionBudgetStore(deps);
+      const useUserBudgetPolicy =
+        budgetStore.hasCustomPolicy() ||
+        requestedUserBudget === true ||
+        c.req.query("useUserBudgetPolicy") === "true";
+
+      if (useUserBudgetPolicy) {
+        const policy = budgetStore.getPolicy();
+        const spend = budgetStore.getSpendSnapshot(deps.nowMs());
+        const lease = budgetStore.beginBackgroundTask("wiki_compile", undefined, {
+          spaceId: effectiveSpaceId ?? null,
+          compartmentId: shredCheckCmp,
+        });
+        const signal = AbortSignal.any([lease.signal, c.req.raw.signal]);
+        let compiled;
+        try {
+          compiled = await resolveCognitionQueries(deps).compilePersonalWikiWithBudget(
+            {
+              noteStore: deps.noteStore,
+              marginNoteStore: deps.marginNoteStore,
+              wikiStorage: ports.wikiStorage,
+              defaultDailyBudgetUsd: deps.store.getSpendBudget().dailyLimitUsd,
+              excludedCompartmentIds: exclusions.excludedCompartmentIds,
+              excludedBotIds: exclusions.excludedBotIds,
+              strictCompartmentIds: listSharedSpaceCompartmentIds(deps),
+              budgetPolicy: policy,
+              monthlySpendUsd: spend.monthlySpentUsd,
+              inferencePort: deps.backgroundCognitionPort,
+              signal,
+              nowMs: deps.nowMs,
+            },
+            { ...body, spaceId: effectiveSpaceId, compartmentId: effectiveCompartmentId },
+          );
+        } finally {
+          lease.finish();
+        }
+        const { result } = compiled;
+        if (result.batch.estimatedCostUsd > 0) {
+          budgetStore.recordSpend({
+            taskKind: "wiki_compile",
+            billingSource: policy.billingSource,
+            costUsd: result.batch.estimatedCostUsd,
+            requestId: result.batch.batchId,
+            spaceId: effectiveSpaceId ?? null,
+            compartmentId: shredCheckCmp,
+            nowMs: deps.nowMs(),
+          });
+        }
+        deps.store.emitEvent({
+          type: "memory.consolidated", spaceId: effectiveSpaceId ?? null, entityId: result.batch.batchId,
+          authorityEpoch: deps.kernel.getAuthorityEpoch(),
+          payload: {
+            kind: "personal_wiki_compile", createdNoteCount: result.batch.createdNoteIds.length,
+            updatedNoteCount: result.batch.updatedNoteIds.length, marginNoteCount: result.batch.createdMarginNoteIds.length,
+            stoppedReason: result.batch.stoppedReason, budgetStatus: compiled.budgetStatus,
+          },
+        });
+        return c.json({
+          batch: result.batch,
+          lint: result.lint,
+          budgetStatus: compiled.budgetStatus,
+          exemptFromMeteredRatioCap: compiled.exemptFromMeteredRatioCap,
+          reason: compiled.reason,
+          ...(compiled.inferenceResult ? { inferenceResult: compiled.inferenceResult } : {}),
+        });
+      }
+
       const result = await resolveCognitionQueries(deps).compilePersonalWiki(
         {
           noteStore: deps.noteStore,

@@ -39,10 +39,16 @@ import type {
 } from "../types.ts";
 
 type DailyRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store"> &
+  Partial<Pick<RouteStorageCoreDeps, "nowMs">> &
   Pick<AuthSecurityDeps, "getRedactorForAuth" | "getRedactorForSpace" | "scanner" | "getScannerForSpace"> &
   Pick<
     RouteMemoryWikiDeps,
-    "memoryStore" | "cognitionQueries" | "commitmentStore" | "deliberationSearchStore" | "marginNoteStore"
+    | "memoryStore"
+    | "cognitionQueries"
+    | "commitmentStore"
+    | "deliberationSearchStore"
+    | "marginNoteStore"
+    | "backgroundCognitionBudgetStore"
   > &
   Pick<RouteNotesDeps, "noteStore">;
 import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "../runtime/basis.ts";
@@ -486,19 +492,48 @@ export function registerDailyRoutes(
     }
 
     try {
-      const result = await deps.marginNoteStore.evaluateTrigger({
-        spaceId: space.id,
-        compartmentId: space.compartmentId,
-        noteId: body.noteId,
-        sectionId: body.sectionId ?? null,
-        blockId: body.blockId ?? null,
-        trigger: body.trigger,
-        triggerSummary: body.triggerSummary,
-        triggerText: body.triggerText,
-        noteReader: deps.noteStore,
-        dailyBudgetUsd: body.dailyBudgetUsd,
-        estimatedCostUsd: body.estimatedCostUsd,
-      });
+      const budgetStore = deps.backgroundCognitionBudgetStore;
+      const customBudget = budgetStore?.hasCustomPolicy() ? budgetStore : null;
+      const now = deps.nowMs ? deps.nowMs() : Date.now();
+      const customPolicy = customBudget ? customBudget.getPolicy() : undefined;
+      const customMonthlySpend = customBudget ? customBudget.getSpendSnapshot(now).monthlySpentUsd : undefined;
+      const lease = customBudget
+        ? customBudget.beginBackgroundTask("margin_notes", undefined, {
+            spaceId: space.id,
+            compartmentId: space.compartmentId,
+          })
+        : null;
+      let result;
+      try {
+        result = await deps.marginNoteStore.evaluateTrigger({
+          spaceId: space.id,
+          compartmentId: space.compartmentId,
+          noteId: body.noteId,
+          sectionId: body.sectionId ?? null,
+          blockId: body.blockId ?? null,
+          trigger: body.trigger,
+          triggerSummary: body.triggerSummary,
+          triggerText: body.triggerText,
+          noteReader: deps.noteStore,
+          dailyBudgetUsd: body.dailyBudgetUsd,
+          estimatedCostUsd: body.estimatedCostUsd,
+          ...(customPolicy ? { budgetPolicy: customPolicy, monthlySpendUsd: customMonthlySpend } : {}),
+          ...(lease ? { signal: AbortSignal.any([lease.signal, c.req.raw.signal]) } : {}),
+        });
+      } finally {
+        lease?.finish();
+      }
+      if (customBudget && customPolicy && result.created && result.spentCostUsd > 0) {
+        customBudget.recordSpend({
+          taskKind: "margin_notes",
+          billingSource: customPolicy.billingSource,
+          costUsd: result.spentCostUsd,
+          requestId: result.marginNote?.id,
+          spaceId: space.id,
+          compartmentId: space.compartmentId,
+          nowMs: now,
+        });
+      }
       if (result.created && result.marginNote) {
         deps.store.emitEvent({
           type: "margin_note.created",

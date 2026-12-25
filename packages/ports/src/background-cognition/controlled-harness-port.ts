@@ -80,6 +80,8 @@ export interface ControlledBackgroundCognitionPortOptions {
     readonly taskKind: BackgroundCognitionTaskKind;
     readonly costUsd: number;
     readonly billingSource: BackgroundCognitionBudgetPolicy["billingSource"];
+    readonly spaceId?: string | null;
+    readonly compartmentId?: string;
     readonly nowMs: number;
   }) => void;
   readonly directModelFallback?: { readonly provider: string; readonly modelId: string; readonly apiKey?: string };
@@ -297,7 +299,7 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
 
     this.opts.onSpendRecorded?.({
       requestId: req.requestId, taskKind: req.taskKind, costUsd: turnRes.usage.costUsd,
-      billingSource: req.budgetPolicy.billingSource, nowMs: this.nowMs(),
+      billingSource: req.budgetPolicy.billingSource, spaceId: req.spaceId, compartmentId: req.compartmentId, nowMs: this.nowMs(),
     });
     return BackgroundCognitionInferenceResultSchema.parse({
       requestId: req.requestId, routeModeUsed: "direct_model", status: "completed",
@@ -483,7 +485,7 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
 
         this.opts.onSpendRecorded?.({
           requestId: req.requestId, taskKind: req.taskKind, costUsd: stepRes.usage.costUsd,
-          billingSource: req.budgetPolicy.billingSource, nowMs: this.nowMs(),
+          billingSource: req.budgetPolicy.billingSource, spaceId: req.spaceId, compartmentId: req.compartmentId, nowMs: this.nowMs(),
         });
         return BackgroundCognitionInferenceResultSchema.parse({
           requestId: req.requestId, routeModeUsed: "controlled_harness", status: "completed",

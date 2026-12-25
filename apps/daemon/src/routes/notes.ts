@@ -28,6 +28,7 @@ import {
   resolveSensitiveWriteFirewall,
 } from "../security/sensitive-write-guard.ts";
 import { getSharedSpaceStrictCompartment, markSharedSpaceResponse } from "../security/shared-space-policy.ts";
+import { scheduleNoteOverrideFeedbackFromDiff } from "../services/memory-wiki.ts";
 import type {
   AuthSecurityDeps,
   DaemonAuthContext,
@@ -38,6 +39,7 @@ import type {
 } from "../types.ts";
 
 type NoteRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store"> &
+  Partial<Pick<RouteStorageCoreDeps, "nowMs">> &
   Pick<AuthSecurityDeps, "scanner" | "getScannerForSpace"> &
   Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">> &
   Pick<RouteMemoryWikiDeps, "memoryStore" | "marginNoteStore"> &
@@ -427,6 +429,10 @@ export function registerNoteRoutes(
     }
 
     const { author, actorId } = deriveNoteAuthor(auth);
+    const priorNote =
+      author === "user" && resolved.spaceId !== PERSONAL_KNOWLEDGE_SPACE_ID
+        ? deps.noteStore.getNote(noteId, { spaceId: resolved.spaceId })
+        : null;
     try {
       const note = deps.noteStore.applyEdits(noteId, {
         baseRevision: parsed.data.baseRevision,
@@ -444,6 +450,9 @@ export function registerNoteRoutes(
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
         payload: { title: note.title, revision: note.revision, blockCount: note.blocks.length },
       });
+      if (priorNote) {
+        scheduleNoteOverrideFeedbackFromDiff(deps, { auth, spaceId: resolved.spaceId, priorNote, updatedNote: note });
+      }
       return c.json({ note });
     } catch (err) {
       return mapNoteError(c, err);
@@ -510,6 +519,10 @@ export function registerNoteRoutes(
     }
 
     const { author, actorId } = deriveNoteAuthor(auth);
+    const priorNote =
+      author === "user" && resolved.spaceId !== PERSONAL_KNOWLEDGE_SPACE_ID
+        ? deps.noteStore.getNote(noteId, { spaceId: resolved.spaceId })
+        : null;
     try {
       const note = deps.noteStore.importMarkdownIntoNote(noteId, {
         baseRevision: parsed.data.baseRevision,
@@ -527,6 +540,9 @@ export function registerNoteRoutes(
         authorityEpoch: deps.kernel.getAuthorityEpoch(),
         payload: { title: note.title, revision: note.revision, blockCount: note.blocks.length },
       });
+      if (priorNote) {
+        scheduleNoteOverrideFeedbackFromDiff(deps, { auth, spaceId: resolved.spaceId, priorNote, updatedNote: note });
+      }
       return c.json({ note });
     } catch (err) {
       return mapNoteError(c, err);
