@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode, Ref } from "react";
-import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon, StatusDot } from "../../components/index.ts";
 import { cx } from "../../foundation/index.ts";
 import styles from "./ThinkingChain.module.css";
@@ -9,7 +9,10 @@ export type ThinkingChainStatus = "thinking" | "working" | "done" | "partial" | 
 
 interface ThinkingChainCtx {
   open: boolean;
-  panelId: string;
+  timelinePanelId: string;
+  reasoningPanelId: string;
+  controlledIds: string | undefined;
+  registerPanel: (id: string) => () => void;
   status: ThinkingChainStatus;
   summaryLabel: string;
   elapsedLabel?: string;
@@ -72,10 +75,19 @@ function ThinkingChainRoot({
   ...rest
 }: ThinkingChainProps) {
   const autoId = useId();
-  const panelId = `silan-chain-panel-${autoId}`;
+  const timelinePanelId = `silan-chain-timeline-${autoId}`;
+  const reasoningPanelId = `silan-chain-reasoning-${autoId}`;
+  const [mountedPanelIds, setMountedPanelIds] = useState<string[]>([]);
   const isControlled = controlledOpen !== undefined;
   const userToggledRef = useRef(false);
   const prevStatusRef = useRef<ThinkingChainStatus>(status);
+
+  const registerPanel = useCallback((id: string) => {
+    setMountedPanelIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    return () => {
+      setMountedPanelIds((prev) => prev.filter((item) => item !== id));
+    };
+  }, []);
 
   const [uncontrolledOpen, setUncontrolledOpen] = useState<boolean>(() =>
     defaultOpen !== undefined ? defaultOpen : shouldStayExpanded(status, hasFailures),
@@ -99,15 +111,32 @@ function ThinkingChainRoot({
 
   const open = isControlled ? controlledOpen : uncontrolledOpen;
 
-  const toggle = () => {
+  const toggle = useCallback(() => {
     const next = !open;
     userToggledRef.current = true;
     if (!isControlled) setUncontrolledOpen(next);
     onOpenChange?.(next);
-  };
+  }, [open, isControlled, onOpenChange]);
+
+  const controlledIds = mountedPanelIds.length > 0 ? mountedPanelIds.join(" ") : undefined;
+
+  const ctxValue = useMemo<ThinkingChainCtx>(
+    () => ({
+      open,
+      timelinePanelId,
+      reasoningPanelId,
+      controlledIds,
+      registerPanel,
+      status,
+      summaryLabel,
+      elapsedLabel,
+      toggle,
+    }),
+    [open, timelinePanelId, reasoningPanelId, controlledIds, registerPanel, status, summaryLabel, elapsedLabel, toggle],
+  );
 
   return (
-    <ThinkingChainContext.Provider value={{ open, panelId, status, summaryLabel, elapsedLabel, toggle }}>
+    <ThinkingChainContext.Provider value={ctxValue}>
       <div
         ref={ref}
         data-thinking-chain=""
@@ -139,7 +168,7 @@ function ThinkingChainTrigger({
       ref={ref}
       type={type}
       aria-expanded={ctx ? ctx.open : undefined}
-      aria-controls={ctx?.panelId}
+      aria-controls={ctx?.controlledIds}
       className={cx(styles.trigger, className)}
       onClick={(event) => {
         ctx?.toggle();
@@ -165,11 +194,17 @@ function ThinkingChainTimeline({ ref, className, children, ...rest }: ThinkingCh
   const ctx = useContext(ThinkingChainContext);
   const open = ctx ? ctx.open : true;
 
+  useLayoutEffect(() => {
+    if (!ctx) return;
+    return ctx.registerPanel(ctx.timelinePanelId);
+  }, [ctx?.registerPanel, ctx?.timelinePanelId]);
+
   return (
     <div
-      id={ctx?.panelId}
-      data-chain-panel=""
+      id={ctx?.timelinePanelId}
+      data-chain-panel="timeline"
       aria-hidden={!open || undefined}
+      inert={!open}
       className={cx(styles.collapse, open && styles.collapseOpen)}
     >
       <div className={styles.collapseInner}>
@@ -185,11 +220,17 @@ function ThinkingChainReasoningTrace({ ref, className, children, ...rest }: Thin
   const ctx = useContext(ThinkingChainContext);
   const open = ctx ? ctx.open : true;
 
+  useLayoutEffect(() => {
+    if (!ctx) return;
+    return ctx.registerPanel(ctx.reasoningPanelId);
+  }, [ctx?.registerPanel, ctx?.reasoningPanelId]);
+
   return (
     <div
-      id={ctx?.panelId}
-      data-chain-panel=""
+      id={ctx?.reasoningPanelId}
+      data-chain-panel="reasoning"
       aria-hidden={!open || undefined}
+      inert={!open}
       className={cx(styles.collapse, open && styles.collapseOpen)}
     >
       <div className={styles.collapseInner}>

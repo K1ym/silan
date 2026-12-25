@@ -334,6 +334,11 @@
           "required": false
         },
         {
+          "name": "streamingAnnouncement",
+          "type": "string",
+          "required": false
+        },
+        {
           "name": "streamText",
           "type": "string",
           "required": false

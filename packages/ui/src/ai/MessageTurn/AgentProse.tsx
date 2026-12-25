@@ -1,4 +1,4 @@
-import type { HTMLAttributes, ReactNode, Ref } from "react";
+import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode, Ref } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Button, Icon, Popover } from "../../components/index.ts";
 import { clampDeltaSeconds, cx, prefersReducedMotion } from "../../foundation/index.ts";
@@ -12,12 +12,15 @@ export interface AgentProseProps extends HTMLAttributes<HTMLDivElement> {
   streamText?: string;
   /** Characters revealed per second when streaming streamText. Defaults to 42. */
   streamCharsPerSec?: number;
+  /** Optional status text announced once when streaming begins (throttled polite region). */
+  streamingAnnouncement?: string;
   /** Optional completion summary announced to assistive tech when streaming finishes. */
   completedAnnouncement?: string;
   children?: ReactNode;
 }
 
-export interface AgentProseCitationProps {
+export interface AgentProseCitationProps
+  extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type" | "children"> {
   ref?: Ref<HTMLButtonElement>;
   label: string;
   sourceTitle: string;
@@ -30,7 +33,6 @@ export interface AgentProseCitationProps {
   onForgetCitation?: () => void;
   openSourceLabel?: string;
   forgetLabel?: string;
-  className?: string;
 }
 
 export interface AgentProseTableProps extends HTMLAttributes<HTMLDivElement> {
@@ -65,6 +67,7 @@ function AgentProseRoot({
   reducedMotion,
   streamText,
   streamCharsPerSec = 42,
+  streamingAnnouncement = "Silan 正在生成回复",
   completedAnnouncement,
   className,
   children,
@@ -76,7 +79,9 @@ function AgentProseRoot({
   );
   const progressRef = useRef<number>(revealedCount);
   const prevStreamingRef = useRef<boolean>(streaming);
-  const [liveAnnouncement, setLiveAnnouncement] = useState<string>("");
+  const [liveAnnouncement, setLiveAnnouncement] = useState<string>(() =>
+    streaming ? streamingAnnouncement : "",
+  );
 
   useEffect(() => {
     if (streamText === undefined) return;
@@ -112,14 +117,15 @@ function AgentProseRoot({
     };
   }, [streamText, streaming, effectiveReduced, streamCharsPerSec]);
 
+  // Throttled polite announcements: announce start once and completion summary once (never per-rAF frame)
   useEffect(() => {
-    if (prevStreamingRef.current && !streaming && completedAnnouncement) {
-      setLiveAnnouncement(completedAnnouncement);
-    } else if (streaming) {
-      setLiveAnnouncement("");
+    if (prevStreamingRef.current && !streaming) {
+      setLiveAnnouncement(completedAnnouncement ?? "");
+    } else if (!prevStreamingRef.current && streaming) {
+      setLiveAnnouncement(streamingAnnouncement);
     }
     prevStreamingRef.current = streaming;
-  }, [streaming, completedAnnouncement]);
+  }, [streaming, streamingAnnouncement, completedAnnouncement]);
 
   return (
     <div
@@ -131,7 +137,7 @@ function AgentProseRoot({
     >
       {children}
       {streamText !== undefined ? (
-        <p aria-live={streaming ? "polite" : undefined}>
+        <p>
           <span className={styles.streamTail}>{streamText.slice(0, revealedCount)}</span>
           {streaming ? (
             <span
@@ -143,7 +149,7 @@ function AgentProseRoot({
         </p>
       ) : null}
       {liveAnnouncement ? (
-        <span className={styles.srOnly} aria-live="polite">
+        <span className={styles.srOnly} aria-live="polite" aria-atomic="true">
           {liveAnnouncement}
         </span>
       ) : null}
@@ -165,12 +171,13 @@ function AgentProseCitation({
   openSourceLabel = "打开来源",
   forgetLabel = "遗忘此记忆",
   className,
+  ...rest
 }: AgentProseCitationProps) {
   return (
     <Popover.Root open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
       <Popover.Trigger
         ref={ref}
-        render={<button type="button" className={cx(styles.citationTrigger, className)} />}
+        render={<button type="button" className={cx(styles.citationTrigger, className)} {...rest} />}
       >
         <Icon name="bookmark" size="xs" />
         <span>{label}</span>

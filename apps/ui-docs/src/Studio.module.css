@@ -243,6 +243,9 @@
     line-height: var(--type-micro-lh);
     font-variant-numeric: tabular-nums lining-nums;
     color: var(--color-text-tertiary);
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   .sectionList {
@@ -275,6 +278,8 @@
     align-items: center;
     gap: var(--space-2);
     flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
   }
 
   .cardTitle {

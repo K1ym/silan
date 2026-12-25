@@ -176,22 +176,53 @@
     }
   }
 
-  /* In-place seamless Grid expansion (0fr <-> 1fr, zero detached popup) */
+  /* In-place seamless Grid expansion (0fr <-> 1fr, zero detached popup) + visibility guard */
   .panelGrid {
     display: grid;
     grid-template-rows: 0fr;
     opacity: 0;
+    visibility: hidden;
     transition:
       grid-template-rows var(--duration-exit-fast) var(--ease-in),
-      opacity var(--duration-exit-fast) var(--ease-in);
+      opacity var(--duration-exit-fast) var(--ease-in),
+      visibility 0ms linear var(--duration-exit-fast);
   }
 
   .shellExpanded .panelGrid {
     grid-template-rows: 1fr;
     opacity: 1;
+    visibility: visible;
     transition:
       grid-template-rows var(--duration-popover-in) var(--ease-out),
-      opacity var(--duration-popover-in) var(--ease-out);
+      opacity var(--duration-popover-in) var(--ease-out),
+      visibility 0ms linear 0ms;
+  }
+
+  /* Reduced motion: pure opacity fade without grid-template-rows geometry animation */
+  [data-motion="reduced"] .panelGrid {
+    transition:
+      opacity var(--duration-exit-fast) var(--ease-in),
+      visibility 0ms linear var(--duration-exit-fast);
+  }
+
+  [data-motion="reduced"] .shellExpanded .panelGrid {
+    transition:
+      opacity var(--duration-popover-in) var(--ease-out),
+      visibility 0ms linear 0ms;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-motion="full"]) .panelGrid {
+      transition:
+        opacity var(--duration-exit-fast) var(--ease-in),
+        visibility 0ms linear var(--duration-exit-fast);
+    }
+
+    :root:not([data-motion="full"]) .shellExpanded .panelGrid {
+      transition:
+        opacity var(--duration-popover-in) var(--ease-out),
+        visibility 0ms linear 0ms;
+    }
   }
 
   .panelClip {
@@ -318,5 +349,17 @@
     gap: var(--space-1-5);
     flex-wrap: wrap;
     margin-left: auto;
+  }
+
+  @media (pointer: coarse), (max-width: 599px) {
+    .headRow,
+    .headTrigger {
+      min-height: 44px;
+    }
+
+    .quickLink {
+      position: relative;
+      min-height: 44px;
+    }
   }
 }

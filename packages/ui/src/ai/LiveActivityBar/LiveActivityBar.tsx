@@ -427,6 +427,7 @@ function LiveActivityPanel({
       id={ctx?.panelId}
       data-live-panel=""
       aria-hidden={!expanded || undefined}
+      inert={!expanded}
       className={styles.panelGrid}
     >
       <div className={styles.panelClip}>

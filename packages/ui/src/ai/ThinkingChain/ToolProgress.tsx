@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode, Ref } from "react";
-import { useCallback, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../../components/index.ts";
 import { cx } from "../../foundation/index.ts";
 import { AiSourceIcon, type AiSourceIconSpec, resolveAiSourceIconState } from "../SourceIcon/AiSourceIcon.tsx";
@@ -56,11 +56,12 @@ export interface ToolProgressStepProps extends HTMLAttributes<HTMLDivElement> {
   children?: ReactNode;
 }
 
-export interface ToolProgressSourceChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> {
+export interface ToolProgressSourceChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type" | "onClick"> {
   ref?: Ref<HTMLButtonElement>;
   label: string;
   sourceIcon?: AiSourceIconSpec | null;
   type?: "button" | "submit" | "reset";
+  onClick?: ButtonHTMLAttributes<HTMLButtonElement>["onClick"];
 }
 
 export interface ToolProgressStopActionProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> {
@@ -90,8 +91,9 @@ function ToolProgressSourceChip({
   ...rest
 }: ToolProgressSourceChipProps) {
   if (!onClick) {
+    const spanProps = rest as HTMLAttributes<HTMLSpanElement>;
     return (
-      <span className={cx(styles.chip, styles.chipStatic, className)}>
+      <span className={cx(styles.chip, styles.chipStatic, className)} {...spanProps}>
         <AiSourceIcon spec={sourceIcon} size={14} />
         <span>{label}</span>
       </span>
@@ -119,6 +121,15 @@ function ToolProgressStopAction({
   ...rest
 }: ToolProgressStopActionProps) {
   const [instantStopping, setInstantStopping] = useState(false);
+  const prevStoppingRef = useRef(stopping);
+
+  useEffect(() => {
+    if (prevStoppingRef.current && !stopping) {
+      setInstantStopping(false);
+    }
+    prevStoppingRef.current = stopping;
+  }, [stopping]);
+
   const isStopping = stopping || instantStopping;
   const isBlocked = disabled || isStopping;
 
@@ -193,12 +204,15 @@ function ToolProgressStep({
   const detailOpen = isControlled ? controlledDetailOpen : uncontrolledOpen;
 
   const { node: resolvedIconNode, url: resolvedIconUrl } = resolveAiSourceIconState(sourceIcon);
-  const hasCandidateSourceIcon = (status === "complete" || status === "error") && (resolvedIconNode !== null || resolvedIconUrl !== null);
-  const [sourceIconVisible, setSourceIconVisible] = useState(hasCandidateSourceIcon);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const canTrySource =
+    (status === "complete" || status === "error") && (resolvedIconNode !== null || resolvedIconUrl !== null);
+  const showSourceNode =
+    canTrySource && (resolvedIconNode !== null || (resolvedIconUrl !== null && failedUrl !== resolvedIconUrl));
 
-  const handlePresenceChange = useCallback((visible: boolean) => {
-    setSourceIconVisible(visible);
-  }, []);
+  useEffect(() => {
+    setFailedUrl((prev) => (prev && prev !== resolvedIconUrl ? null : prev));
+  }, [resolvedIconUrl]);
 
   const hasDetailContent = Boolean(
     detail?.inputSummary || detail?.outputSummary || detail?.errorSummary || children,
@@ -213,16 +227,16 @@ function ToolProgressStep({
   };
 
   const fallback = renderStatusFallbackNode(status);
-  const showSourceNode = hasCandidateSourceIcon && sourceIconVisible;
   const primaryNode = showSourceNode ? (
-    <AiSourceIcon spec={sourceIcon} size={16} onPresenceChange={handlePresenceChange} />
+    <AiSourceIcon
+      spec={sourceIcon}
+      size={16}
+      onLoadError={() => {
+        if (resolvedIconUrl) setFailedUrl(resolvedIconUrl);
+      }}
+    />
   ) : (
-    <>
-      {hasCandidateSourceIcon ? (
-        <AiSourceIcon spec={sourceIcon} size={16} onPresenceChange={handlePresenceChange} />
-      ) : null}
-      {fallback.node}
-    </>
+    fallback.node
   );
 
   return (

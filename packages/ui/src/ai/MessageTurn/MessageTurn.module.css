@@ -98,7 +98,8 @@
     margin: 0;
   }
 
-  .prose p + p {
+  .prose p + p,
+  .prose > * + p {
     margin-top: var(--space-3);
   }
 
@@ -132,6 +133,7 @@
 
   /* Inline memory citation trigger & Level 3 solid Popover body */
   .citationTrigger {
+    position: relative;
     appearance: none;
     border: 0;
     display: inline-flex;
@@ -426,7 +428,13 @@
   @media (pointer: coarse), (max-width: 599px) {
     .actionBtn,
     .codeCopyBtn {
-      min-height: 36px;
+      min-height: 44px;
+    }
+
+    .citationTrigger::after {
+      content: "";
+      position: absolute;
+      inset: -12px -4px;
     }
   }
 }

@@ -643,3 +643,294 @@ describe("ArtifactRefCard (#A4 = A, silent-hide thumb) & TakeoverBanner (3 hones
     expect(onSecondary).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("R1 Audit Regressions (B1, M3-M5, m2-m7)", () => {
+  it("[B1 & m6] ToolProgress.Step falls back stably once on broken image without infinite remount loop, and AiSourceIcon ignores empty string", () => {
+    const { container: emptyIconContainer } = render(<AiSourceIcon iconNode="   " />);
+    expect(emptyIconContainer.innerHTML).toBe("");
+
+    const { container, rerender } = render(
+      <ToolProgress>
+        <ToolProgress.Step
+          status="complete"
+          title="读取外部报价"
+          sourceIcon={{ kind: "provider", label: "坏图源", cachedAssetUrl: "https://broken.example.test/icon.png" }}
+          isLast
+        />
+        <ToolProgress.SourceChip label="静态芯片" data-testid="static-chip" />
+      </ToolProgress>,
+    );
+
+    expect(screen.getByTestId("static-chip")).toBeTruthy();
+    const brokenImg = container.querySelector("img");
+    expect(brokenImg).toBeTruthy();
+    fireEvent.error(brokenImg!);
+
+    // Broken image is permanently replaced by check fallback without re-creating <img>
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector('[data-icon-name="check"]')).toBeTruthy();
+
+    // Switching to a fresh valid URL mounts cleanly again
+    rerender(
+      <ToolProgress>
+        <ToolProgress.Step
+          status="complete"
+          title="读取外部报价"
+          sourceIcon={{
+            kind: "provider",
+            label: "恢复源",
+            cachedAssetUrl: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E",
+          }}
+          isLast
+        />
+      </ToolProgress>,
+    );
+    expect(container.querySelector("img")).toBeTruthy();
+
+    // ToolProgress.StopAction resets internal stopping lock when external stopping returns to false
+    const onStop = vi.fn();
+    const { rerender: rerenderStop } = render(<ToolProgress.StopAction stopping={false} onStop={onStop} />);
+    const stopBtn = screen.getByRole("button", { name: "停止" }) as HTMLButtonElement;
+    fireEvent.click(stopBtn);
+    expect(stopBtn.disabled).toBe(true);
+    rerenderStop(<ToolProgress.StopAction stopping={true} onStop={onStop} />);
+    rerenderStop(<ToolProgress.StopAction stopping={false} onStop={onStop} />);
+    expect((screen.getByRole("button", { name: "停止" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("[M4 & m5] PromptBar clamps slash active index after filter narrowing, supports controlled slashOpen, outside click, combobox ARIA, and SubmitOrStopButton rest", () => {
+    const onSlashOpenChange = vi.fn();
+    const onSelect = vi.fn();
+
+    function ControlledSlashHarness() {
+      const [value, setValue] = useState("");
+      const [slashOpen, setSlashOpen] = useState(false);
+      return (
+        <div>
+          <button type="button" data-testid="outside-btn">
+            外部区域
+          </button>
+          <PromptBar
+            value={value}
+            onValueChange={setValue}
+            slashOpen={slashOpen}
+            onSlashOpenChange={(next) => {
+              onSlashOpenChange(next);
+              setSlashOpen(next);
+            }}
+            slashCommands={[
+              { id: "c1", command: "/总结", label: "总结笔记" },
+              { id: "c2", command: "/对比", label: "对比报价" },
+              { id: "c3", command: "/拟稿", label: "拟定草稿" },
+            ]}
+            onSlashCommandSelect={(cmd) => {
+              onSelect(cmd.command);
+              setValue(`${cmd.command} `);
+            }}
+          >
+            <PromptBar.Input />
+            <PromptBar.Toolbar trailingSlot={<PromptBar.SubmitOrStopButton data-testid="submit-rest" />} />
+          </PromptBar>
+        </div>
+      );
+    }
+
+    render(<ControlledSlashHarness />);
+    expect(screen.getByTestId("submit-rest")).toBeTruthy();
+    const combobox = screen.getByRole("combobox", { name: "给 Silan 的指令输入" }) as HTMLTextAreaElement;
+
+    // Controlled slashOpen receives true when "/" is typed
+    fireEvent.change(combobox, { target: { value: "/" } });
+    expect(onSlashOpenChange).toHaveBeenLastCalledWith(true);
+    expect(combobox.getAttribute("aria-expanded")).toBe("true");
+    expect(combobox.getAttribute("aria-activedescendant")).toContain("opt-c1");
+
+    // Highlight index 2, then narrow filter to 1 result -> index clamps cleanly to 0
+    fireEvent.keyDown(combobox, { key: "ArrowDown" });
+    fireEvent.keyDown(combobox, { key: "ArrowDown" });
+    expect(combobox.getAttribute("aria-activedescendant")).toContain("opt-c3");
+
+    fireEvent.change(combobox, { target: { value: "/总" } });
+    expect(combobox.getAttribute("aria-activedescendant")).toContain("opt-c1");
+    fireEvent.keyDown(combobox, { key: "ArrowDown" });
+    fireEvent.keyDown(combobox, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith("/总结");
+
+    // Esc closes slash menu and returns focus to textarea
+    fireEvent.change(combobox, { target: { value: "/" } });
+    expect(screen.getByRole("listbox", { name: "常用指令" })).toBeTruthy();
+    fireEvent.keyDown(combobox, { key: "Escape" });
+    expect(screen.queryByRole("listbox", { name: "常用指令" })).toBeNull();
+    expect(document.activeElement).toBe(combobox);
+
+    // Clicking outside closes slash menu
+    fireEvent.change(combobox, { target: { value: "/对" } });
+    expect(screen.getByRole("listbox", { name: "常用指令" })).toBeTruthy();
+    fireEvent.pointerDown(screen.getByTestId("outside-btn"));
+    expect(screen.queryByRole("listbox", { name: "常用指令" })).toBeNull();
+  });
+
+  it("[M5 & m2] ApprovalCard isolates loading to clicked button, preserves focus, resets on fiberId change, re-edits custom_date, and omits leading dot on Card 4", async () => {
+    const onApprove = vi.fn();
+    const onReject = vi.fn();
+    const onOnce = vi.fn();
+
+    const { rerender } = render(
+      <ApprovalCard
+        fiberId="fiber-irrev-1"
+        decisionState="pending"
+        horizon={{
+          kind: "irreversible_immediate",
+          actionKind: "payment",
+          amountDisplay: "¥1,480.00",
+          recurrence: "one_time",
+          taintedByExternalInput: true,
+        }}
+        question="确认支付采购款？"
+        onApprove={onApprove}
+        onReject={onReject}
+      />,
+    );
+
+    // No leading separator dot when recipientOrTarget is absent
+    const factsEl = screen.getByText(/¥1,480\.00/).closest("p")!;
+    expect(factsEl.textContent?.trim().startsWith("·")).toBe(false);
+
+    // Clicking 保留草稿 puts loading ONLY on cancel button (NOT 立即发送) and preserves focus
+    const rejectBtn = screen.getByRole("button", { name: /保留草稿/ });
+    const approveBtn = screen.getByRole("button", { name: "立即发送" });
+    rejectBtn.focus();
+    fireEvent.click(rejectBtn);
+    expect(onReject).toHaveBeenCalledTimes(1);
+    expect(rejectBtn.getAttribute("data-loading")).toBe("true");
+    expect(approveBtn.getAttribute("data-loading")).toBeNull();
+    expect(approveBtn.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(rejectBtn);
+
+    // Switching fiberId resets pendingAction, detailsOpen, and uncontrolled preset cleanly
+    rerender(
+      <ApprovalCard
+        fiberId="fiber-finite-2"
+        decisionState="pending"
+        horizon={{ kind: "finite" }}
+        allowInPlaceTermOverride
+        proposedPreset="7d"
+        referenceDateIso="2026-12-25"
+        question="允许整理新目录？"
+        detailsSlot="目录详情内容"
+        onApprove={onApprove}
+        onApproveOnceFallback={onOnce}
+        onReject={onReject}
+      />,
+    );
+
+    const onceBtn = screen.getByRole("button", { name: "仅本次" });
+    const confirm7d = screen.getByRole("button", { name: "授权 7 天" });
+    expect(confirm7d.getAttribute("data-loading")).toBeNull();
+    expect(confirm7d.getAttribute("aria-disabled")).toBeNull();
+
+    // Apply custom_date once, then re-edit via 修改日期 button
+    fireEvent.click(screen.getByRole("combobox", { name: /调整授权期限/ }));
+    const optCustom = await screen.findByRole("option", { name: "自定义到期日…" });
+    fireEvent.pointerDown(optCustom);
+    fireEvent.click(optCustom);
+    fireEvent.change(screen.getByLabelText(/选择授权到期日/), { target: { value: "2027-02-10" } });
+    fireEvent.click(screen.getByRole("button", { name: "应用到期日" }));
+    expect(screen.getByRole("button", { name: "授权至 2 月 10 日" })).toBeTruthy();
+
+    // Second edit of custom_date works seamlessly via 修改日期
+    fireEvent.click(screen.getByRole("button", { name: "修改日期" }));
+    fireEvent.change(screen.getByLabelText(/选择授权到期日/), { target: { value: "2027-03-15" } });
+    fireEvent.click(screen.getByRole("button", { name: "应用到期日" }));
+    expect(screen.getByRole("button", { name: "授权至 3 月 15 日" })).toBeTruthy();
+
+    // Clicking 仅本次 isolates loading to 仅本次 and preserves focus
+    onceBtn.focus();
+    fireEvent.click(onceBtn);
+    expect(onOnce).toHaveBeenCalledTimes(1);
+    expect(onceBtn.getAttribute("data-loading")).toBe("true");
+    expect(screen.getByRole("button", { name: "授权至 3 月 15 日" }).getAttribute("data-loading")).toBeNull();
+    expect(document.activeElement).toBe(onceBtn);
+  });
+
+  it("[M3, m4 & m5] AgentProse cancels rAF on unmount with throttled srOnly live region, Citation forwards rest, and collapsed panels set inert", () => {
+    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame");
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 42);
+
+    try {
+      const { container, unmount } = render(
+        <>
+          <AgentProse streaming reducedMotion={false} streamText="逐字流式内容">
+            <AgentProse.Citation
+              data-testid="cite-rest"
+              label="引用"
+              sourceTitle="笔记"
+              evidenceQuote="证据段落"
+            />
+          </AgentProse>
+
+          <ThinkingChain status="done" summaryLabel="已完成 2 步" elapsedLabel="4 秒">
+            <ThinkingChain.Trigger />
+            <ThinkingChain.Timeline>
+              <ToolProgress.Step status="complete" title="步骤一" isLast />
+            </ThinkingChain.Timeline>
+            <ThinkingChain.ReasoningTrace>
+              <p>内部思考</p>
+            </ThinkingChain.ReasoningTrace>
+          </ThinkingChain>
+        </>,
+      );
+
+      expect(screen.getByTestId("cite-rest")).toBeTruthy();
+      // Streaming <p> itself must NOT carry aria-live; only throttled srOnly live region does
+      const streamParagraph = container.querySelector("[data-agent-prose] p");
+      expect(streamParagraph?.getAttribute("aria-live")).toBeNull();
+      expect(container.querySelector('[aria-live="polite"]')).toBeTruthy();
+
+      // ThinkingChain collapsed panels are inert and have distinct IDs
+      const timelinePanel = container.querySelector('[data-chain-panel="timeline"]') as HTMLElement;
+      const reasoningPanel = container.querySelector('[data-chain-panel="reasoning"]') as HTMLElement;
+      expect(timelinePanel.id).not.toBe(reasoningPanel.id);
+      expect(timelinePanel.hasAttribute("inert")).toBe(true);
+      expect(reasoningPanel.hasAttribute("inert")).toBe(true);
+
+      // Expanding removes inert
+      fireEvent.click(screen.getByRole("button", { name: /已完成 2 步/ }));
+      expect(timelinePanel.hasAttribute("inert")).toBe(false);
+
+      unmount();
+      expect(cancelSpy).toHaveBeenCalledWith(42);
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+    }
+  });
+
+  it("[M3 & m7] LiveActivityBar sets inert when collapsed and triggers quickAction & manual dismiss in done state", () => {
+    const onQuickOpen = vi.fn();
+    const onDismiss = vi.fn();
+
+    const { container } = render(
+      <LiveActivityBar
+        status="done"
+        defaultExpanded={false}
+        stepLabel="3 份报价单已整理完成"
+        quickAction={{ label: "打开原件", onClick: onQuickOpen }}
+        onDismiss={onDismiss}
+      >
+        <LiveActivityBar.Panel onOpenArtifact={() => {}} onTakeover={() => {}} />
+      </LiveActivityBar>,
+    );
+
+    const panel = container.querySelector("[data-live-panel]") as HTMLElement;
+    expect(panel.hasAttribute("inert")).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "打开原件" }));
+    expect(onQuickOpen).toHaveBeenCalledTimes(1);
+    expect(panel.hasAttribute("inert")).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭已完成状态条" }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+});
+

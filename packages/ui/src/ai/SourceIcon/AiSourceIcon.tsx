@@ -44,7 +44,9 @@ const SIZE_CLASS: Readonly<Record<AiSourceIconSize, string>> = {
 };
 
 function hasRenderableNode(node: ReactNode): boolean {
-  return node !== null && node !== undefined && typeof node !== "boolean";
+  if (node === null || node === undefined || typeof node === "boolean") return false;
+  if (typeof node === "string") return node.trim().length > 0;
+  return true;
 }
 
 export function resolveAiSourceIconState(
@@ -83,6 +85,10 @@ export function AiSourceIcon({
 }: AiSourceIconProps) {
   const { node, url, label } = resolveAiSourceIconState(spec, src, iconNode);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFailedUrl((prev) => (prev && prev !== url ? null : prev));
+  }, [url]);
 
   const showNode = node !== null;
   const showImage = !showNode && url !== null && failedUrl !== url;
@@ -125,6 +131,9 @@ export function AiSourceIcon({
           draggable={false}
           decoding="async"
           className={styles.img}
+          onLoad={() => {
+            setFailedUrl(null);
+          }}
           onError={() => {
             setFailedUrl(url);
             onLoadError?.();

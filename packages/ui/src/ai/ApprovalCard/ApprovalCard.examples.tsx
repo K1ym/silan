@@ -39,6 +39,7 @@ export function FourTierApprovalMatrix() {
         horizon={{ kind: "once_this_turn", scopeLabel: "读书笔记", targetCount: 2 }}
         allowInPlaceTermOverride
         proposedPreset="once_this_turn"
+        referenceDateIso="2026-12-25"
         question="允许 Silan 本次修改「读书笔记」中的 2 篇草稿？"
         detailsSlot="涉及文件：「阅读摘录-第3章.md」「书评草稿.md」· 仅限当前回合写入，不包含删除或对外发送。"
         onApprove={() => setC1State("settled")}
@@ -70,6 +71,7 @@ export function FourTierApprovalMatrix() {
         horizon={{ kind: "until_revoked" }}
         allowInPlaceTermOverride
         proposedPreset="until_revoked"
+        referenceDateIso="2026-12-25"
         question="允许 Silan 持续整理「花店进货单」目录？"
         detailsSlot="范围：本地目录「花店进货单」读写与核价更新 · 可随时在「隐私与权限」一键收回。"
         onApprove={() => setC3State("settled")}

@@ -120,12 +120,9 @@
   }
 
   .irrevFacts {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-1) var(--space-2);
+    margin: 0;
     font-size: var(--type-ui-size);
-    line-height: 20px;
+    line-height: 21px;
     color: var(--color-text-secondary);
   }
 
@@ -134,14 +131,20 @@
     color: var(--color-text-primary);
   }
 
+  .irrevSegment {
+    display: inline;
+  }
+
   .irrevVia {
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    vertical-align: bottom;
   }
 
   .irrevSep {
     color: var(--color-text-tertiary);
+    margin: 0 5px;
   }
 
   .tabular {
@@ -149,6 +152,7 @@
   }
 
   .detailToggleBtn {
+    position: relative;
     appearance: none;
     border: 0;
     background-color: transparent;
@@ -242,10 +246,24 @@
     display: inline-flex;
   }
 
+  .horizonTrigger {
+    min-height: 28px;
+  }
+
   @media (pointer: coarse), (max-width: 599px) {
     .customDateInput {
       font-size: 16px;
       min-height: 44px;
+    }
+
+    .horizonTrigger {
+      min-height: 44px;
+    }
+
+    .detailToggleBtn::after {
+      content: "";
+      position: absolute;
+      inset: -12px -6px;
     }
   }
 }

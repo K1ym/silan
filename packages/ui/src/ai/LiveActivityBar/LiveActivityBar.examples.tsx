@@ -90,25 +90,27 @@ export function UnifiedSameWidthDockedBar() {
   const copy = COPY_BY_STATUS[status];
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <SegmentedControl
-          size="sm"
-          variant="recessed"
-          aria-label="切换实时五态"
-          value={status}
-          onValueChange={(next) => {
-            setStatus(next as LiveActivityStatus);
-            setPaused(false);
-            setDismissed(false);
-          }}
-        >
-          <SegmentedControl.Item value="thinking">思考中</SegmentedControl.Item>
-          <SegmentedControl.Item value="working">处理中</SegmentedControl.Item>
-          <SegmentedControl.Item value="waiting">等待确认</SegmentedControl.Item>
-          <SegmentedControl.Item value="done">已完成</SegmentedControl.Item>
-          <SegmentedControl.Item value="error">未完成</SegmentedControl.Item>
-        </SegmentedControl>
+    <div style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", maxWidth: "100%" }}>
+        <div style={{ maxWidth: "100%", overflowX: "auto" }}>
+          <SegmentedControl
+            size="sm"
+            variant="recessed"
+            aria-label="切换实时五态"
+            value={status}
+            onValueChange={(next) => {
+              setStatus(next as LiveActivityStatus);
+              setPaused(false);
+              setDismissed(false);
+            }}
+          >
+            <SegmentedControl.Item value="thinking">思考中</SegmentedControl.Item>
+            <SegmentedControl.Item value="working">处理中</SegmentedControl.Item>
+            <SegmentedControl.Item value="waiting">等待确认</SegmentedControl.Item>
+            <SegmentedControl.Item value="done">已完成</SegmentedControl.Item>
+            <SegmentedControl.Item value="error">未完成</SegmentedControl.Item>
+          </SegmentedControl>
+        </div>
 
         <Button size="sm" variant="secondary" onClick={() => setExpanded((prev) => !prev)}>
           {expanded ? "收起为 40px 唇条" : "原地展开等宽面板"}

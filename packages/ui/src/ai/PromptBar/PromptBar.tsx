@@ -1,4 +1,5 @@
 import type {
+  ButtonHTMLAttributes,
   HTMLAttributes,
   KeyboardEvent,
   ReactNode,
@@ -42,8 +43,10 @@ interface PromptBarCtx {
   focusInput: () => void;
   registerTextarea: (el: HTMLTextAreaElement | null) => void;
   slashCommands: readonly PromptBarSlashCommand[];
+  hasSlashCommands: boolean;
   slashOpen: boolean;
   slashActiveIndex: number;
+  activeOptionId: string | undefined;
   setSlashActiveIndex: (idx: number) => void;
   closeSlash: (restoreFocus?: boolean) => void;
   selectSlashCommand: (cmd: PromptBarSlashCommand) => void;
@@ -92,12 +95,12 @@ export interface PromptBarToolbarProps extends HTMLAttributes<HTMLDivElement> {
   children?: ReactNode;
 }
 
-export interface PromptBarSubmitOrStopButtonProps {
+export interface PromptBarSubmitOrStopButtonProps
+  extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type" | "children" | "aria-label"> {
   ref?: Ref<HTMLButtonElement>;
   sendLabel?: string;
   stopLabel?: string;
   stoppingLabel?: string;
-  className?: string;
 }
 
 function PromptBarRoot({
@@ -126,7 +129,17 @@ function PromptBarRoot({
   const isSlashControlled = controlledSlashOpen !== undefined;
   const [uncontrolledSlashOpen, setUncontrolledSlashOpen] = useState(false);
   const [slashActiveIndex, setSlashActiveIndex] = useState(0);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const assignRootRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      wrapRef.current = node;
+      if (typeof ref === "function") ref(node);
+      else if (ref && "current" in ref) ref.current = node;
+    },
+    [ref],
+  );
 
   const filteredCommands = useMemo(() => {
     if (slashCommands.length === 0) return [];
@@ -141,8 +154,17 @@ function PromptBarRoot({
     );
   }, [slashCommands, value]);
 
-  const slashOpen =
-    filteredCommands.length > 0 && (isSlashControlled ? controlledSlashOpen : uncontrolledSlashOpen);
+  const rawSlashOpen = isSlashControlled ? controlledSlashOpen : uncontrolledSlashOpen;
+  const slashOpen = filteredCommands.length > 0 && rawSlashOpen;
+  const safeActiveIndex =
+    filteredCommands.length > 0 ? Math.min(Math.max(0, slashActiveIndex), filteredCommands.length - 1) : 0;
+  const activeCommand = slashOpen ? filteredCommands[safeActiveIndex] : undefined;
+  const activeOptionId = activeCommand ? `${slashListId}-opt-${activeCommand.id}` : undefined;
+
+  // Reset highlighted slash option when query or filtered command set changes
+  useEffect(() => {
+    setSlashActiveIndex(0);
+  }, [value, filteredCommands.length]);
 
   const setSlashOpen = useCallback(
     (next: boolean) => {
@@ -152,6 +174,21 @@ function PromptBarRoot({
     },
     [isSlashControlled, onSlashOpenChange],
   );
+
+  // Dismiss slash command panel on outside pointer interaction
+  useEffect(() => {
+    if (!slashOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && wrapRef.current && !wrapRef.current.contains(target)) {
+        setSlashOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+    };
+  }, [slashOpen, setSlashOpen]);
 
   const focusInput = useCallback(() => {
     textareaRef.current?.focus();
@@ -171,14 +208,14 @@ function PromptBarRoot({
       onValueChange?.(next);
       if (slashCommands.length > 0) {
         const shouldOpen = next.startsWith("/") && !next.includes("\n");
-        if (shouldOpen !== uncontrolledSlashOpen && !isSlashControlled) {
-          setUncontrolledSlashOpen(shouldOpen);
+        if (shouldOpen !== rawSlashOpen) {
+          if (!isSlashControlled) setUncontrolledSlashOpen(shouldOpen);
           onSlashOpenChange?.(shouldOpen);
-          if (shouldOpen) setSlashActiveIndex(0);
         }
+        setSlashActiveIndex(0);
       }
     },
-    [isValueControlled, onValueChange, slashCommands.length, uncontrolledSlashOpen, isSlashControlled, onSlashOpenChange],
+    [isValueControlled, onValueChange, slashCommands.length, rawSlashOpen, isSlashControlled, onSlashOpenChange],
   );
 
   const derivedPhase: PromptBarPhase =
@@ -222,8 +259,10 @@ function PromptBarRoot({
       focusInput,
       registerTextarea,
       slashCommands: filteredCommands,
+      hasSlashCommands: slashCommands.length > 0,
       slashOpen,
-      slashActiveIndex,
+      slashActiveIndex: safeActiveIndex,
+      activeOptionId,
       setSlashActiveIndex,
       closeSlash,
       selectSlashCommand,
@@ -238,8 +277,10 @@ function PromptBarRoot({
       focusInput,
       registerTextarea,
       filteredCommands,
+      slashCommands.length,
       slashOpen,
-      slashActiveIndex,
+      safeActiveIndex,
+      activeOptionId,
       closeSlash,
       selectSlashCommand,
       slashListId,
@@ -249,7 +290,7 @@ function PromptBarRoot({
   return (
     <PromptBarContext.Provider value={ctx}>
       <div
-        ref={ref}
+        ref={assignRootRef}
         data-prompt-bar=""
         data-phase={derivedPhase}
         data-docked-top={dockedTop ? "true" : undefined}
@@ -267,10 +308,11 @@ function PromptBarRoot({
             {filteredCommands.map((cmd, idx) => (
               <button
                 key={cmd.id}
+                id={`${slashListId}-opt-${cmd.id}`}
                 type="button"
                 role="option"
-                aria-selected={idx === slashActiveIndex}
-                data-highlighted={idx === slashActiveIndex ? "true" : undefined}
+                aria-selected={idx === safeActiveIndex}
+                data-highlighted={idx === safeActiveIndex ? "true" : undefined}
                 className={styles.slashItem}
                 onMouseEnter={() => setSlashActiveIndex(idx)}
                 onClick={() => selectSlashCommand(cmd)}
@@ -422,7 +464,7 @@ function PromptBarInput({
       }
       if (event.key === "Enter" && len > 0) {
         event.preventDefault();
-        const picked = ctx.slashCommands[ctx.slashActiveIndex];
+        const picked = ctx.slashCommands[Math.min(ctx.slashActiveIndex, len - 1)];
         if (picked) ctx.selectSlashCommand(picked);
         return;
       }
@@ -452,10 +494,13 @@ function PromptBarInput({
       value={value}
       disabled={isDisabled}
       placeholder={placeholder}
+      role={ctx?.hasSlashCommands ? "combobox" : rest.role}
       aria-label={rest["aria-label"] ?? "给 Silan 的指令输入"}
-      aria-expanded={ctx?.slashOpen || undefined}
+      aria-haspopup={ctx?.hasSlashCommands ? "listbox" : undefined}
+      aria-expanded={ctx?.hasSlashCommands ? ctx.slashOpen : undefined}
       aria-controls={ctx?.slashOpen ? ctx.slashListId : undefined}
-      aria-autocomplete={ctx && ctx.slashCommands.length > 0 ? "list" : undefined}
+      aria-autocomplete={ctx?.hasSlashCommands ? "list" : undefined}
+      aria-activedescendant={ctx?.slashOpen ? ctx.activeOptionId : undefined}
       className={cx(styles.textarea, className)}
       style={{ maxHeight: maxHeightPx, ...style }}
       onChange={(event) => ctx?.setValue(event.target.value)}
@@ -498,6 +543,8 @@ function PromptBarSubmitOrStopButton({
   stopLabel = "停止生成",
   stoppingLabel = "正在停止…",
   className,
+  onClick,
+  ...rest
 }: PromptBarSubmitOrStopButtonProps) {
   const ctx = useContext(PromptBarContext);
   const phase = ctx?.phase ?? "idle";
@@ -512,7 +559,11 @@ function PromptBarSubmitOrStopButton({
         aria-label={stopLabel}
         data-prompt-action="stop"
         className={className}
-        onClick={() => ctx?.stop()}
+        onClick={(event) => {
+          ctx?.stop();
+          onClick?.(event);
+        }}
+        {...rest}
       >
         <Icon name="square" size="xs" weight="solid" />
       </IconButton>
@@ -531,6 +582,7 @@ function PromptBarSubmitOrStopButton({
         aria-disabled="true"
         data-prompt-action="stopping"
         className={className}
+        {...rest}
       >
         <span className={styles.stoppingDot} aria-hidden="true" />
       </IconButton>
@@ -548,7 +600,11 @@ function PromptBarSubmitOrStopButton({
       aria-label={sendLabel}
       data-prompt-action="send"
       className={cx(isDisabled && styles.submitBtnDisabled, className)}
-      onClick={() => ctx?.submit()}
+      onClick={(event) => {
+        ctx?.submit();
+        onClick?.(event);
+      }}
+      {...rest}
     >
       <Icon name="arrow-up" size="sm" />
     </IconButton>

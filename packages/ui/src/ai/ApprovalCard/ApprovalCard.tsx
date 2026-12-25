@@ -98,7 +98,13 @@ const DEFAULT_PRESETS: readonly ApprovalTermOverridePreset[] = [
   "until_revoked",
 ];
 
-const DEFAULT_REFERENCE_ISO = "2026-12-25";
+function getTodayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
 
 function parseIsoDateUtc(iso: string): Date | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
@@ -126,7 +132,7 @@ function formatUtcChineseMonthDay(ms: number): string {
 }
 
 function addUtcDays(baseIso: string, days: number): { iso: string; md: string; ms: number } {
-  const base = parseIsoDateUtc(baseIso) ?? parseIsoDateUtc(DEFAULT_REFERENCE_ISO)!;
+  const base = parseIsoDateUtc(baseIso) ?? parseIsoDateUtc(getTodayIsoDate())!;
   const ms = base.getTime() + days * 86_400_000;
   return {
     iso: formatUtcIsoDate(ms),
@@ -276,7 +282,7 @@ export function ApprovalCard({
   selectedPreset: controlledPreset,
   customExpiresAtMs,
   isTermEdited: isTermEditedProp,
-  referenceDateIso = DEFAULT_REFERENCE_ISO,
+  referenceDateIso: referenceDateIsoProp,
   sourceIcon,
   question,
   boundarySummary,
@@ -300,6 +306,7 @@ export function ApprovalCard({
   const dateInputId = useId();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const dateInputRef = useRef<HTMLInputElement | null>(null);
+  const referenceDateIso = useMemo(() => referenceDateIsoProp ?? getTodayIsoDate(), [referenceDateIsoProp]);
 
   const isIrreversible = horizon.kind === "irreversible_immediate";
   const canOverride = !isIrreversible && allowInPlaceTermOverride && decisionState === "pending";
@@ -317,7 +324,8 @@ export function ApprovalCard({
   const [customDateError, setCustomDateError] = useState<string | null>(null);
   const [prevPresetBeforeCustom, setPrevPresetBeforeCustom] = useState<ApprovalTermOverridePreset>(proposedPreset);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [instantLock, setInstantLock] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"approve" | "reject" | "once_fallback" | null>(null);
+  const prevFiberIdRef = useRef<string>(fiberId);
 
   useEffect(() => {
     if (customExpiresAtMs !== undefined) {
@@ -327,13 +335,29 @@ export function ApprovalCard({
     }
   }, [customExpiresAtMs]);
 
-  // Reset 0ms instant anti-double-click lock when decision state settles or fiber changes
+  // Reset all transient card state whenever fiberId switches to a new confirmation fiber
+  useEffect(() => {
+    if (prevFiberIdRef.current !== fiberId) {
+      prevFiberIdRef.current = fiberId;
+      setPendingAction(null);
+      setDetailsOpen(false);
+      setCustomDateOpen(false);
+      setCustomDateError(null);
+      setUncontrolledPreset(proposedPreset);
+      setPrevPresetBeforeCustom(proposedPreset);
+      const resetIso = customExpiresAtMs ? formatUtcIsoDate(customExpiresAtMs) : addUtcDays(referenceDateIso, 14).iso;
+      setCustomDateIso(resetIso);
+      setDraftDateIso(resetIso);
+    }
+  }, [fiberId, proposedPreset, customExpiresAtMs, referenceDateIso]);
+
+  // Clear local pending action once backend decisionState moves out of pending
   useEffect(() => {
     if (decisionState !== "pending") {
-      setInstantLock(false);
+      setPendingAction(null);
       setCustomDateOpen(false);
     }
-  }, [decisionState, fiberId]);
+  }, [decisionState]);
 
   const isEdited = isTermEditedProp ?? (!isIrreversible && effectivePreset !== proposedPreset);
   const finiteMs = horizon.kind === "finite" && !isEdited ? horizon.expiresAtMs : undefined;
@@ -342,8 +366,8 @@ export function ApprovalCard({
     [effectivePreset, referenceDateIso, customDateIso, finiteMs],
   );
 
-  const isLocked = decisionState !== "pending" || instantLock;
-  const isInFlight = decisionState === "in_flight" || instantLock;
+  const isLocked = decisionState !== "pending" || pendingAction !== null;
+  const isInFlight = decisionState === "in_flight" || pendingAction !== null;
 
   const presetOptions = useMemo(() => {
     const allowed = new Set(allowedTermOverridePresets);
@@ -371,14 +395,21 @@ export function ApprovalCard({
     [referenceDateIso, customDateIso, finiteMs],
   );
 
+  const openCustomDateEditor = () => {
+    if (isIrreversible || isLocked) return;
+    if (effectivePreset !== "custom_date") {
+      setPrevPresetBeforeCustom(effectivePreset);
+    }
+    setDraftDateIso(customDateIso);
+    setCustomDateError(null);
+    setCustomDateOpen(true);
+    setTimeout(() => dateInputRef.current?.focus(), 0);
+  };
+
   const handlePresetChange = (nextVal: string) => {
     const nextPreset = nextVal as ApprovalTermOverridePreset;
     if (nextPreset === "custom_date") {
-      setPrevPresetBeforeCustom(effectivePreset);
-      setDraftDateIso(customDateIso);
-      setCustomDateError(null);
-      setCustomDateOpen(true);
-      setTimeout(() => dateInputRef.current?.focus(), 0);
+      openCustomDateEditor();
       return;
     }
     setCustomDateOpen(false);
@@ -412,9 +443,12 @@ export function ApprovalCard({
     triggerRef.current?.focus();
   };
 
-  const triggerGuardedAction = (action: () => void) => {
+  const triggerGuardedAction = (
+    kind: "approve" | "reject" | "once_fallback",
+    action: () => void,
+  ) => {
     if (isLocked) return;
-    setInstantLock(true);
+    setPendingAction(kind);
     action();
   };
 
@@ -429,14 +463,14 @@ export function ApprovalCard({
 
     if (event.key === "Escape") {
       event.preventDefault();
-      triggerGuardedAction(onReject);
+      triggerGuardedAction("reject", onReject);
       return;
     }
 
     // Card 4 (irreversible_immediate) strictly forbids Enter shortcut submission!
     if (event.key === "Enter" && !isIrreversible && presetCfg.isOneShot && !isInteractiveTarget) {
       event.preventDefault();
-      triggerGuardedAction(onApprove);
+      triggerGuardedAction("approve", onApprove);
     }
   };
 
@@ -490,6 +524,7 @@ export function ApprovalCard({
                 tone={presetCfg.tone}
                 aria-label={`调整授权期限：${presetCfg.topLabel}`}
                 leading={<Icon name={presetCfg.icon} size="sm" />}
+                className={styles.horizonTrigger}
               >
                 <span className={styles.tabular}>{presetCfg.topLabel}</span>
               </Select.Trigger>
@@ -526,6 +561,17 @@ export function ApprovalCard({
             <span data-term-edited-badge="" className={styles.editedMark}>
               已调整
             </span>
+          ) : null}
+
+          {!isIrreversible && canOverride && effectivePreset === "custom_date" && !customDateOpen ? (
+            <button
+              type="button"
+              data-edit-custom-date=""
+              className={styles.detailToggleBtn}
+              onClick={openCustomDateEditor}
+            >
+              修改日期
+            </button>
           ) : null}
         </div>
 
@@ -579,43 +625,49 @@ export function ApprovalCard({
       {/* Row 2: Main approval question */}
       <h3 className={styles.question}>{question}</h3>
 
-      {/* Row 3: Boundary & facts (zero model runtime quota; Card 4 preserves real transaction facts) */}
+      {/* Row 3: Boundary & facts (zero model runtime quota; Card 4 preserves real transaction facts without dangling dots) */}
       {isIrreversible ? (
-        <div className={styles.irrevFacts}>
-          {horizon.recipientOrTarget ? (
-            <span className={styles.irrevVia}>
-              <AiSourceIcon spec={sourceIcon} size={16} />
-              <span>
-                {horizon.serviceLabel ? `经由 ${horizon.serviceLabel} 发给 ` : "发给 "}
-                <strong>{horizon.recipientOrTarget}</strong>
+        <p className={styles.irrevFacts}>
+          {(() => {
+            const segments: ReactNode[] = [];
+            if (horizon.recipientOrTarget) {
+              segments.push(
+                <span key="recipient" className={styles.irrevVia}>
+                  <AiSourceIcon spec={sourceIcon} size={16} />
+                  <span>
+                    {horizon.serviceLabel ? `经由 ${horizon.serviceLabel} 发给 ` : "发给 "}
+                    <strong>{horizon.recipientOrTarget}</strong>
+                  </span>
+                </span>,
+              );
+            }
+            if (horizon.amountDisplay) {
+              const recText = formatRecurrenceCopy(horizon.recurrence, horizon.recurrenceLabel);
+              segments.push(
+                <span key="amount" className={styles.irrevSegment}>
+                  涉及 <strong className={styles.tabular}>{horizon.amountDisplay}</strong>
+                  {recText ? `（${recText}）` : null}
+                </span>,
+              );
+            }
+            if (horizon.taintedByExternalInput) {
+              segments.push(
+                <span key="tainted" className={styles.irrevSegment}>
+                  {horizon.taintedNote ?? "正文含外部网页引用。"}
+                </span>,
+              );
+            }
+            return segments.map((seg, idx) => (
+              <span key={idx} className={styles.irrevSegment}>
+                {idx > 0 ? (
+                  <span className={styles.irrevSep} aria-hidden="true">
+                    ·
+                  </span>
+                ) : null}
+                {seg}
               </span>
-            </span>
-          ) : null}
-
-          {horizon.amountDisplay ? (
-            <>
-              {horizon.recipientOrTarget ? (
-                <span className={styles.irrevSep} aria-hidden="true">
-                  ·
-                </span>
-              ) : null}
-              <span>
-                涉及 <strong className={styles.tabular}>{horizon.amountDisplay}</strong>
-                {formatRecurrenceCopy(horizon.recurrence, horizon.recurrenceLabel)
-                  ? `（${formatRecurrenceCopy(horizon.recurrence, horizon.recurrenceLabel)}）`
-                  : null}
-              </span>
-            </>
-          ) : null}
-
-          {horizon.taintedByExternalInput ? (
-            <>
-              <span className={styles.irrevSep} aria-hidden="true">
-                ·
-              </span>
-              <span>{horizon.taintedNote ?? "正文含外部网页引用。"}</span>
-            </>
-          ) : null}
+            ));
+          })()}
 
           {detailsSlot ? (
             <button
@@ -628,7 +680,7 @@ export function ApprovalCard({
               {detailsOpen ? resolvedCollapseLabel : resolvedDetailsLabel}
             </button>
           ) : null}
-        </div>
+        </p>
       ) : (
         <div className={styles.subRow}>
           <AiSourceIcon spec={sourceIcon} size={16} />
@@ -655,47 +707,59 @@ export function ApprovalCard({
 
       {/* Row 4: Action bar or settled / stale / rejected footer */}
       {decisionState === "pending" || decisionState === "in_flight" ? (
-        <div className={styles.actions}>
-          {showOnceFallback ? (
-            <Button
-              variant="secondary"
-              shape="pill"
-              size="md"
-              disabled={isInFlight}
-              data-approval-action="once-fallback"
-              onClick={() => triggerGuardedAction(onApproveOnceFallback!)}
-            >
-              {approveOnceLabel}
-            </Button>
-          ) : null}
+        (() => {
+          const approveLoading =
+            pendingAction === "approve" || (decisionState === "in_flight" && pendingAction === null);
+          const rejectLoading = pendingAction === "reject";
+          const onceLoading = pendingAction === "once_fallback";
 
-          <div className={styles.actionsRight}>
-            <Button
-              variant="secondary"
-              shape="pill"
-              size="md"
-              shortcut={showCancelShortcut ? "Esc" : undefined}
-              disabled={isInFlight}
-              data-approval-action="reject"
-              onClick={() => triggerGuardedAction(onReject)}
-            >
-              {resolvedCancelLabel}
-            </Button>
+          return (
+            <div className={styles.actions}>
+              {showOnceFallback ? (
+                <Button
+                  variant="secondary"
+                  shape="pill"
+                  size="md"
+                  loading={onceLoading}
+                  aria-disabled={isInFlight && !onceLoading ? "true" : undefined}
+                  data-approval-action="once-fallback"
+                  onClick={() => triggerGuardedAction("once_fallback", onApproveOnceFallback!)}
+                >
+                  {approveOnceLabel}
+                </Button>
+              ) : null}
 
-            {/* Locked #A2 = A: single Cerulean accent primary confirm button across all 4 tiers */}
-            <Button
-              variant="accent"
-              shape="pill"
-              size="md"
-              shortcut={showConfirmShortcut ? "↵" : undefined}
-              loading={isInFlight}
-              data-approval-action="approve"
-              onClick={() => triggerGuardedAction(onApprove)}
-            >
-              {resolvedConfirmLabel}
-            </Button>
-          </div>
-        </div>
+              <div className={styles.actionsRight}>
+                <Button
+                  variant="secondary"
+                  shape="pill"
+                  size="md"
+                  shortcut={showCancelShortcut ? "Esc" : undefined}
+                  loading={rejectLoading}
+                  aria-disabled={isInFlight && !rejectLoading ? "true" : undefined}
+                  data-approval-action="reject"
+                  onClick={() => triggerGuardedAction("reject", onReject)}
+                >
+                  {resolvedCancelLabel}
+                </Button>
+
+                {/* Locked #A2 = A: single Cerulean accent primary confirm button across all 4 tiers */}
+                <Button
+                  variant="accent"
+                  shape="pill"
+                  size="md"
+                  shortcut={showConfirmShortcut ? "↵" : undefined}
+                  loading={approveLoading}
+                  aria-disabled={isInFlight && !approveLoading ? "true" : undefined}
+                  data-approval-action="approve"
+                  onClick={() => triggerGuardedAction("approve", onApprove)}
+                >
+                  {resolvedConfirmLabel}
+                </Button>
+              </div>
+            </div>
+          );
+        })()
       ) : (
         <div className={styles.settledRow} data-approval-settled="">
           <span className={styles.settledMsg}>
