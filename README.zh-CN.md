@@ -35,7 +35,7 @@
 | **长期白盒记忆与遗忘** | 5 层披露边界记忆（`global / space / conversation / bot / botInSpace`）、`512d Int8` 混合向量 + 中文 FTS5 召回、无损历史原档检索、回合后无阻塞 `MemCell` 提炼与睡眠期**个人 Wiki** 编译（`≤ 5%` 日预算、安静**边注**）。**彻底遗忘**会销毁分区密钥。内核测试验证了 SQLite、WAL 与 FTS5 中的样本明文清理。[跨空间派生副本](docs/product/NOW.md)仍需验证，备份、导出与系统交换区另受[物理边界](docs/architecture/KERNEL_LIMITS.md)限制。 |
 | **放心放手、守住底线与零明文隐私** | 把人从频繁审批中解放出来：推动已授权范围内的可恢复改动低摩擦执行、诚实回执与冲突安全一键撤回；把真实花钱、扩大访问范围与不可逆外发守在 Ring-0 `2PC` **待确认**边界内，并配套零明文密钥库、Aho-Corasick 出站泄漏防火墙与 `bwrap --unshare-all` 沙箱。 |
 | **受控 `S2` 执行核与可替换执行生态** | 内置受控 `S2` 执行核（热更新 Markdown 提示词与 JSON 软策略 + 内核硬安全顶盖、KEK 加密轨迹与 True Resume、Space MCP 工具注册表），同时通过 `@earendil-works/pi-ai` 与可替换重型执行器端口原生调度 **Codex / Claude Code / Pi / Antigravity ACP**，拒绝整仓分叉绑定。 |
-| **七层设计系统与新前端主工作台（`FE-W2a @ 71aedbe` + `BE-W2 @ c05bd4b` 已合入）** | 在旧前端退役（保留 6 个独立 Logo）后，**`FE-W2a`（真实 React 19 + Vite 8 `apps/web` 主窗口对接 `BE-W1` HTTP/WS，R3 独立对抗 `APPROVE` 0/0/0）已于 `origin/main @ 71aedbe` 线性合入**（基线已含 L2 双签的后端 **`BE-W1` + `BE-W2 @ c05bd4b`**）：**Gate v2 机器门禁**（`docs/design/ui-manifest.json` `schemaVersion: 2`，`assets = 6 / tokens = 232 / components = 50`）、5/5 全阶段设计定稿（含阶段 5 [主窗口与 Meta Muse 双端同构融合](docs/design/pages/README.md) `#S1–#S4 = AAAA`）、`packages/ui` 全 6 层（`65/65`）、`apps/ui-docs` 零业务 Studio（`0 chunk warnings`）、`apps/web` 主工作台（`40/40 + 6/6 + 2/2` 隔离 Daemon E2E，隔离构建输出 `.silan/dist-next/` `0 chunk warnings`）及根目录 `npm test`（`506/506` + 三套评测基准 PASS `NFR=0`）全绿。当前并行推进 **`FE-W2b`（Gate G2 真实浏览器 + 隔离 Daemon 全链路闭环验收）** 与后端 **`BE-W3`**；线上 `apps/web/dist/`、`:4731`（`fd0f6d0`）与生产默认开关零改动。 |
+| **七层设计系统与新前端主工作台（`FE-W2 @ 69e4d73` 隔离 Gate G2 全绿 + `BE-W2 @ c05bd4b` 已合入）** | 在旧前端退役（保留 6 个独立 Logo）后，**`FE-W2`（`W2a + W2b @ 69e4d73` 真实 Chromium + 真实隔离 Daemon Gate G2 A1–A4 全链路验收，独立反假绿评审 `APPROVE`，修 12 项真实联调 Bug 清零 4 项 Minor）已线性合入**（基线已含 L2 双签的后端 **`BE-W1` + `BE-W2 @ c05bd4b`**）：**Gate v2 机器门禁**（`docs/design/ui-manifest.json` `schemaVersion: 2`，`assets = 6 / tokens = 232 / components = 50`）、5/5 全阶段设计定稿（含阶段 5 [主窗口与 Meta Muse 双端同构融合](docs/design/pages/README.md) `#S1–#S4 = AAAA`）、`packages/ui` 全 6 层（`65/65`）、`apps/ui-docs` 零业务 Studio（`0 chunk warnings`）、`apps/web` 主工作台（`46/46 + 8/8 + 2/2` + `test:e2e:g2` PASS，隔离构建输出 `.silan/dist-next/` `0 chunk warnings`）及根目录 `npm test`（`506/506` + 三套评测基准 PASS `NFR=0`）全绿。当前前端已启动 **`FE-W3a`（Today / 个人 Wiki / 记忆 2.0 与 `D3③` 预算治理中心实装）** 并与后端最后波次 **`BE-W3`** 并行推进；真模型 1 次冒烟待配 LLM Key，线上 `apps/web/dist/`、`:4731`（`fd0f6d0`）与生产默认开关零改动。 |
 | **机械化 4 环闭合架构与 CI** | 由自动化边界门禁（`BOUNDARY-1..5`、`BOUNDARY-UI`、`BOUNDARY-ROUTE-NO-SQL`、`tsconfig.contracts-browser.json` 与设计系统 Gate v2）守卫全仓单向依赖：Ring-0 零业务名词、Ring-0/1 零外部 npm 依赖、HTTP 路由零裸 SQL；CI `verify-frontend` 已覆盖 `packages/ui`、`apps/web`、`apps/ui-docs` 三端自动检查，并落地零云端密钥 [Staging 发布脚本](scripts/deploy-staging.sh)。 |
 
 ---
@@ -76,7 +76,7 @@ silan/
 ├── apps/
 │   ├── daemon/         # 单权威本地守护进程（routes/ stores/ services/ s2/ runtime/ security/ connectors/）
 │   └── cli/            # 无头 CLI 客户端
-│                       # （71aedbe FE-W2a 与 c05bd4b BE-W2 合入：packages/ui [232 Tokens/50 组件 65/65]、apps/web [React 19+Vite 8 主工作台 40+6+2，输出 .silan/dist-next/ 0 warnings，apps/web/dist/ 不动]、apps/ui-docs [Studio 0 warnings]；FE-W2b Gate G2 闭环与 BE-W3 并行）
+│                       # （69e4d73 FE-W2 隔离 Gate G2 全绿与 c05bd4b BE-W2 合入：packages/ui [232 Tokens/50 组件 65/65]、apps/web [46+8+2 + test:e2e:g2 PASS，输出 .silan/dist-next/ 0 warnings，apps/web/dist/ 不动]、apps/ui-docs [Studio 0 warnings]；FE-W3a 与 BE-W3 并行）
 ├── config/
 │   ├── s2/             # 可热更新 Markdown 提示词与 JSON 软策略资产
 │   └── models/         # 内置 chat / embedding / rerank / ASR 模型能力与价格目录
@@ -89,7 +89,7 @@ silan/
 
 ## 快速验证与启动
 
-需要 **Node.js ≥ 24**（已在 CI 的 Node 24 与本地 Node 26 原生 TypeScript 和内置 `node:sqlite` 环境通过实测）。CI 自动运行 `verify`（后端、内核、离线样张、Gate v2，根目录 `506/506`）与 `verify-frontend`（`packages/ui` `65/65`、`apps/web` `40+6+2` 隔离构建至 `.silan/dist-next/`、`apps/ui-docs` 三端；`FE-W2b` Gate G2 浏览器闭环验收中，已部署 `fd0f6d0` `apps/web/dist/` 不动）：
+需要 **Node.js ≥ 24**（已在 CI 的 Node 24 与本地 Node 26 原生 TypeScript 和内置 `node:sqlite` 环境通过实测）。CI 自动运行 `verify`（后端、内核、离线样张、Gate v2，根目录 `506/506`）与 `verify-frontend`（`packages/ui` `65/65`、`apps/web` `46+8+2` + `test:e2e:g2` 真 Chromium Gate G2 PASS 隔离构建至 `.silan/dist-next/`、`apps/ui-docs` 三端；`FE-W3a` 已启动，真模型 1 次冒烟与 Lev 切换放行单列，已部署 `fd0f6d0` `apps/web/dist/` 不动）：
 
 ```bash
 # 1. 安装依赖
@@ -111,7 +111,7 @@ node evals/v0.5-s2-benchmark/run.ts
 ## 演进路线概览
 先看[当前可用与限制](docs/product/NOW.md)，按[用户旅程](docs/product/JOURNEYS.md)核对真实体验。[路线图](docs/architecture/ROADMAP.md#direction-review)从接回同一份工作开始。明确托付后默认高自主是产品方向，生产授权与撤权尚待验收；工作树旧前端源资产已退役（已部署 `fd0f6d0` 保持不动）。
 
-旧 HTML 原型（历史快照见 [`fd0f6d0`](https://github.com/K1ym/silan/blob/fd0f6d0/docs/design/prototypes/agentic-os-handoff.html)）已退役，不再约束未来视觉；在 `origin/main @ 71aedbe`，**`FE-W2a`（真实 React 19 + Vite 8 `apps/web` 主窗口对接 `BE-W1` HTTP/WS，R3 独立对抗 `APPROVE` 0/0/0）与 L2 双签后端 `BE-W1` + `BE-W2 @ c05bd4b` 已全量合入**：[设计系统](docs/design/DESIGN_SYSTEM.md)运行 **Gate v2**（`schemaVersion: 2`，`assets = 6 / tokens = 232 / components = 50`）、定稿 5/5 全阶段（含[阶段 5 主窗口与 Meta Muse 双端同构](docs/design/pages/README.md) `#S1–#S4 = AAAA`）、`packages/ui`（`65/65`）、`apps/web`（`40/40 + 6/6 + 2/2` 隔离 Daemon E2E，隔离构建输出 `.silan/dist-next/` `0 chunk warnings`）、`apps/ui-docs` Studio（`0 chunk warnings`）与根目录 `npm test`（`506/506` + 三套评测基准 PASS `NFR=0`）全绿。当前按[演进实施计划](docs/plans/silan-evolution-plan.md)与[2026-12 标杆综合报告](docs/research/agentic-os-benchmarks-synthesis-2026-12.md)并行推进 **`FE-W2b`（Gate G2 真实浏览器 + 隔离 Daemon 全链路闭环验收）** 与后端 **`BE-W3`**；生产默认 `legacy_trust_cell` / `enableDetachedRuns=false` 与已部署 `fd0f6d0`（`:4731`、`apps/web/dist/`）保持不动。
+旧 HTML 原型（历史快照见 [`fd0f6d0`](https://github.com/K1ym/silan/blob/fd0f6d0/docs/design/prototypes/agentic-os-handoff.html)）已退役，不再约束未来视觉；在 `origin/main @ 69e4d73`，**`FE-W2`（`W2a + W2b` 确定性隔离真服务 + 真 Chromium Gate G2 A1–A4 全链路验收，反假绿 `APPROVE`，修 12 项联调 Bug 清零 4 项 Minor）与 L2 双签后端 `BE-W1` + `BE-W2 @ c05bd4b` 已全量合入**：[设计系统](docs/design/DESIGN_SYSTEM.md)运行 **Gate v2**（`schemaVersion: 2`，`assets = 6 / tokens = 232 / components = 50`）、定稿 5/5 全阶段（含[阶段 5 主窗口与 Meta Muse 双端同构](docs/design/pages/README.md) `#S1–#S4 = AAAA`）、`packages/ui`（`65/65`）、`apps/web`（`46/46 + 8/8 + 2/2` + `test:e2e:g2` PASS，隔离构建输出 `.silan/dist-next/` `0 chunk warnings`）、`apps/ui-docs` Studio（`0 chunk warnings`）与根目录 `npm test`（`506/506` + 三套评测基准 PASS `NFR=0`）全绿。当前按[演进实施计划](docs/plans/silan-evolution-plan.md)与[2026-12 标杆综合报告](docs/research/agentic-os-benchmarks-synthesis-2026-12.md)并行推进 **`FE-W3a`（Today / 个人 Wiki / 记忆 2.0 与 `D3③` 预算治理中心实装）** 与后端最后波次 **`BE-W3`**；真模型 1 次冒烟（待配 LLM Key）、生产默认 `legacy_trust_cell` / `enableDetachedRuns=false` 与已部署 `fd0f6d0`（`:4731`、`apps/web/dist/`）保持不动待 Lev 放行切换。
 
 ---
 
@@ -122,7 +122,7 @@ node evals/v0.5-s2-benchmark/run.ts
 - [**SECURITY.md**](./SECURITY.md) — 漏洞披露通道与安全边界说明。
 - [**docs/DEV_WORKFLOW.md**](./docs/DEV_WORKFLOW.md) — 全局优雅标准（深模块、VSync `60–240Hz`）与分层验收门禁。
 - [**docs/brand/BRAND_GUIDELINES.md**](./docs/brand/BRAND_GUIDELINES.md) — 冻结的 Ring-0 Logo 几何规范（Canon C-B 四分之一勿忘我）与标准术语表；旧 UI Token 与非 Logo 资产已退役（`fd0f6d0` 历史）。
-- [**docs/design/DESIGN_SYSTEM.md**](./docs/design/DESIGN_SYSTEM.md) — 七层前端逻辑架构、AI 工程约束、Gate v2（`oxc-parser` + `postcss`，`assets = 6 / tokens = 232 / components = 50`，`65/65`）、5/5 全阶段定稿（[基础](./docs/design/foundations/color.md)/[组件](./docs/design/components/README.md)/[智能体组件](./docs/design/ai/README.md)/[交互模式](./docs/design/patterns/README.md)/[页面](./docs/design/pages/README.md)）、`FE-W2a @ 71aedbe` 主工作台已合入，正进 `FE-W2b` Gate G2 闭环验收。
+- [**docs/design/DESIGN_SYSTEM.md**](./docs/design/DESIGN_SYSTEM.md) — 七层前端逻辑架构、AI 工程约束、Gate v2（`oxc-parser` + `postcss`，`assets = 6 / tokens = 232 / components = 50`，`65/65`）、5/5 全阶段定稿（[基础](./docs/design/foundations/color.md)/[组件](./docs/design/components/README.md)/[智能体组件](./docs/design/ai/README.md)/[交互模式](./docs/design/patterns/README.md)/[页面](./docs/design/pages/README.md)）、`FE-W2 @ 69e4d73` 隔离 Gate G2 全绿，已启动 `FE-W3a`。
 - [**docs/architecture/ROADMAP.md**](./docs/architecture/ROADMAP.md) · [**FEATURE_MAP.md**](./docs/architecture/FEATURE_MAP.md) · [**ARCHITECTURE.md**](./docs/architecture/ARCHITECTURE.md)
 - [**docs/architecture/KERNEL_SPEC.md**](./docs/architecture/KERNEL_SPEC.md) · [**KERNEL_LIMITS.md**](./docs/architecture/KERNEL_LIMITS.md) · [**TECH_STACK.md**](./docs/architecture/TECH_STACK.md)
 - [演进实施计划](docs/plans/silan-evolution-plan.md) · [2026-12 标杆综合报告](docs/research/agentic-os-benchmarks-synthesis-2026-12.md) · [发布与 Staging](docs/RELEASE.md) · [执行与复现](docs/plans/) · [研究证据](docs/research/) · [历史索引](docs/archive/README.md)
