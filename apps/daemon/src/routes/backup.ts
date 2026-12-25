@@ -14,6 +14,13 @@ import {
   restoreEncryptedBackup,
   RestoreTargetNotEmptyError,
 } from "../../../../packages/ports/src/backup/index.ts";
+import {
+  createPreUpgradeSnapshot,
+  isValidUpgradeSnapshotId,
+  listPreUpgradeSnapshots,
+  rollbackToPreUpgradeSnapshot,
+  UpgradeSnapshotError,
+} from "../../../../packages/ports/src/backup/upgrade-snapshot.ts";
 import { ImePairingError } from "../../../../packages/ports/src/ime/index.ts";
 import { OutputRedactor, secureDeleteFile } from "../../../../packages/secrets/src/index.ts";
 import { buildCompartmentShreddedEventDraft } from "../stores/cursor-monotonic.ts";
@@ -77,6 +84,15 @@ const BackupRestoreBodySchema = z
 const OpenExportBodySchema = z
   .object({
     outputDir: z.string().trim().min(1).max(4096),
+  })
+  .strict();
+
+const UpgradeSnapshotCreateBodySchema = z
+  .object({
+    fromVersion: z.string().trim().min(1).max(128).default("current"),
+    toVersion: z.string().trim().min(1).max(128),
+    snapshotId: z.string().trim().min(1).max(96).optional(),
+    maxSnapshots: z.number().int().min(1).max(5).optional(),
   })
   .strict();
 
@@ -461,6 +477,72 @@ export function registerPrivacyAndBackupRoutes(
       const msg = err instanceof Error ? err.message : "OpenExportFailed";
       if (msg.startsWith("ExportTargetNotEmpty:")) return c.json({ error: msg, code: "export_target_not_empty" }, 409);
       return c.json({ error: msg }, 400);
+    }
+  });
+
+  // --- Pre-Upgrade SQLite / Secrets Atomic Snapshots & Rollback (`F-09.03`) ---
+  app.post("/api/system/upgrade-snapshots", async (c) => {
+    if (!isUnrestrictedHuman(c.get("auth"))) {
+      return c.json({ error: "SovereignGateDenied: pre-upgrade snapshot creation requires unrestricted human authority" }, 403);
+    }
+    const parsed = await parseJsonBody(c.req.raw, UpgradeSnapshotCreateBodySchema);
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    if (parsed.data.snapshotId !== undefined && !isValidUpgradeSnapshotId(parsed.data.snapshotId)) {
+      return c.json({ error: "InvalidSnapshotId" }, 400);
+    }
+    try {
+      const snapshot = createPreUpgradeSnapshot({
+        dataDir: deps.dataDir,
+        fromVersion: parsed.data.fromVersion,
+        toVersion: parsed.data.toVersion,
+        snapshotId: parsed.data.snapshotId,
+        maxSnapshots: parsed.data.maxSnapshots,
+        nowMs: deps.nowMs,
+      });
+      return c.json({ snapshot }, 201);
+    } catch (err) {
+      if (err instanceof UpgradeSnapshotError) {
+        if (err.code === "invalid_snapshot_id") return c.json({ error: "InvalidSnapshotId" }, 400);
+        if (err.code === "snapshot_already_exists") return c.json({ error: "UpgradeSnapshotAlreadyExists" }, 409);
+        return c.json({ error: err.code, message: err.message }, 400);
+      }
+      return c.json({ error: "UpgradeSnapshotCreateFailed" }, 500);
+    }
+  });
+
+  app.get("/api/system/upgrade-snapshots", (c) => {
+    if (!isUnrestrictedHuman(c.get("auth"))) {
+      return c.json({ error: "SovereignGateDenied: listing pre-upgrade snapshots requires unrestricted human authority" }, 403);
+    }
+    try {
+      return c.json({ snapshots: listPreUpgradeSnapshots({ dataDir: deps.dataDir }) });
+    } catch (err) {
+      if (err instanceof UpgradeSnapshotError) return c.json({ error: err.code, message: err.message }, 400);
+      return c.json({ error: "UpgradeSnapshotListFailed" }, 500);
+    }
+  });
+
+  app.post("/api/system/upgrade-snapshots/:snapshotId/rollback", (c) => {
+    if (!isUnrestrictedHuman(c.get("auth"))) {
+      return c.json({ error: "SovereignGateDenied: pre-upgrade rollback requires unrestricted human authority" }, 403);
+    }
+    const rawId = c.req.param("snapshotId");
+    if (!isValidUpgradeSnapshotId(rawId)) {
+      return c.json({ error: "InvalidSnapshotId" }, 400);
+    }
+    try {
+      const rollback = rollbackToPreUpgradeSnapshot({ dataDir: deps.dataDir, snapshotId: rawId });
+      return c.json({ rollback });
+    } catch (err) {
+      if (err instanceof UpgradeSnapshotError) {
+        if (err.code === "invalid_snapshot_id") return c.json({ error: "InvalidSnapshotId" }, 400);
+        if (err.code === "not_found") return c.json({ error: "UpgradeSnapshotNotFound" }, 404);
+        if (err.code === "integrity_failed" || err.code === "post_rollback_checksum_mismatch" || err.code === "sqlite_integrity_failed") {
+          return c.json({ error: err.code, message: err.message }, 422);
+        }
+        return c.json({ error: err.code, message: err.message }, 400);
+      }
+      return c.json({ error: "UpgradeSnapshotRollbackFailed" }, 500);
     }
   });
 }

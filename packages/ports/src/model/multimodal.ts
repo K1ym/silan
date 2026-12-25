@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import zlib from "node:zlib";
 import type { ImageContent } from "@earendil-works/pi-ai";
 
 export const ALLOWED_IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;
@@ -6,6 +7,10 @@ export type AllowedImageMimeType = (typeof ALLOWED_IMAGE_MIME_TYPES)[number];
 
 export const DEFAULT_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_MAX_PDF_BYTES = 25 * 1024 * 1024;
+export const DEFAULT_MAX_PDF_STREAM_UNCOMPRESSED_BYTES = 4 * 1024 * 1024;
+export const DEFAULT_MAX_PDF_TOTAL_UNCOMPRESSED_BYTES = 16 * 1024 * 1024;
+export const DEFAULT_MAX_PDF_STREAMS = 256;
+export const DEFAULT_MAX_PDF_COMPRESSION_RATIO = 200;
 export const DEFAULT_MAX_TABULAR_BYTES = 10 * 1024 * 1024;
 export const DEFAULT_MAX_TEXT_CHARS = 200_000;
 export const DEFAULT_MAX_CSV_PREVIEW_ROWS = 50;
@@ -51,10 +56,14 @@ export interface ParsedPdfAttachment {
   byteLength: number;
   sha256: string;
   extracted: boolean;
+  isScannedImageOnly: boolean;
   requiresExternalExtractor: boolean;
   text: string;
   truncated: boolean;
   omittedChars: number;
+  hasCompressedStreams?: boolean;
+  decompressedBytes?: number;
+  extractedVia?: "native" | "extractor" | "ocr" | "none";
 }
 
 export type PdfTextExtractor = (buffer: Buffer, filename?: string) => Promise<string> | string;
@@ -306,58 +315,398 @@ export function parseTextAttachment(params: {
   };
 }
 
+const STRICT_UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const STREAM_MARKER = Buffer.from("stream", "ascii");
+const ENDSTREAM_MARKER = Buffer.from("endstream", "ascii");
+
+function isPdfDelimiterOrSpace(code: number | undefined): boolean {
+  if (code === undefined) return true;
+  return (
+    code <= 0x20 ||
+    code === 0x28 || // (
+    code === 0x29 || // )
+    code === 0x3c || // <
+    code === 0x3e || // >
+    code === 0x5b || // [
+    code === 0x5d || // ]
+    code === 0x2f // /
+  );
+}
+
+function decodeUtf16BeBytes(bytes: Buffer): string {
+  const start = bytes.byteLength >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff ? 2 : 0;
+  const units: number[] = [];
+  for (let i = start; i + 1 < bytes.byteLength; i += 2) {
+    units.push((bytes[i]! << 8) | bytes[i + 1]!);
+  }
+  return String.fromCharCode(...units);
+}
+
+function decodePdfBytesToText(bytes: Buffer): string {
+  if (bytes.byteLength === 0) return "";
+  if (bytes.byteLength >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return decodeUtf16BeBytes(bytes);
+  }
+  try {
+    return STRICT_UTF8_DECODER.decode(bytes);
+  } catch {
+    return bytes.toString("latin1");
+  }
+}
+
+function decodePdfHexString(rawHex: string): string {
+  const clean = rawHex.replace(/\s+/g, "");
+  if (clean.length === 0 || !/^[0-9a-fA-F]+$/.test(clean)) return "";
+  const padded = clean.length % 2 === 1 ? `${clean}0` : clean;
+  const bytes = Buffer.from(padded, "hex");
+  return decodePdfBytesToText(bytes);
+}
+
+function readPdfLiteralString(latin: string, startIdx: number): { value: string; nextIdx: number } | null {
+  if (latin[startIdx] !== "(") return null;
+  const bytes: number[] = [];
+  let depth = 1;
+  let j = startIdx + 1;
+  while (j < latin.length && depth > 0) {
+    const ch = latin[j]!;
+    if (ch === "\\") {
+      const next = latin[j + 1];
+      if (next === undefined) return null;
+      if (next === "\r") {
+        j += latin[j + 2] === "\n" ? 3 : 2;
+        continue;
+      }
+      if (next === "\n") {
+        j += 2;
+        continue;
+      }
+      if (next >= "0" && next <= "7") {
+        let oct = next;
+        let step = 2;
+        if (latin[j + 2] && latin[j + 2]! >= "0" && latin[j + 2]! <= "7") {
+          oct += latin[j + 2]!;
+          step = 3;
+          if (latin[j + 3] && latin[j + 3]! >= "0" && latin[j + 3]! <= "7") {
+            oct += latin[j + 3]!;
+            step = 4;
+          }
+        }
+        bytes.push(parseInt(oct, 8) & 0xff);
+        j += step;
+        continue;
+      }
+      if (next === "n") bytes.push(0x0a);
+      else if (next === "r") bytes.push(0x0d);
+      else if (next === "t") bytes.push(0x09);
+      else if (next === "b") bytes.push(0x08);
+      else if (next === "f") bytes.push(0x0c);
+      else bytes.push(next.charCodeAt(0) & 0xff);
+      j += 2;
+      continue;
+    }
+    if (ch === "(") {
+      depth += 1;
+      bytes.push(0x28);
+      j += 1;
+      continue;
+    }
+    if (ch === ")") {
+      depth -= 1;
+      j += 1;
+      if (depth > 0) bytes.push(0x29);
+      continue;
+    }
+    bytes.push(ch.charCodeAt(0) & 0xff);
+    j += 1;
+  }
+  if (depth !== 0) return null;
+  return { value: decodePdfBytesToText(Buffer.from(bytes)), nextIdx: j };
+}
+
+function readPdfHexToken(latin: string, startIdx: number): { value: string; nextIdx: number } | null {
+  if (latin[startIdx] !== "<" || latin[startIdx + 1] === "<") return null;
+  const end = latin.indexOf(">", startIdx + 1);
+  if (end < 0) return null;
+  const inner = latin.slice(startIdx + 1, end);
+  if (inner.trim().length > 0 && !/^[0-9a-fA-F\s]+$/.test(inner)) return null;
+  return { value: decodePdfHexString(inner), nextIdx: end + 1 };
+}
+
+function skipPdfWs(latin: string, idx: number): number {
+  let k = idx;
+  while (k < latin.length) {
+    const code = latin.charCodeAt(k);
+    if (code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d || code === 0x0c || code === 0x00) {
+      k += 1;
+    } else if (code === 0x25) {
+      // PDF line comment `%...`
+      while (k < latin.length && latin[k] !== "\n" && latin[k] !== "\r") k += 1;
+    } else {
+      break;
+    }
+  }
+  return k;
+}
+
+function matchTextShowOperator(latin: string, idx: number): number {
+  const k = skipPdfWs(latin, idx);
+  if (latin[k] === "T" && latin[k + 1] === "j" && isPdfDelimiterOrSpace(latin.charCodeAt(k + 2))) {
+    return k + 2;
+  }
+  if (latin[k] === "'" || latin[k] === '"') {
+    return k + 1;
+  }
+  return -1;
+}
+
 /**
- * O(N) linear literal-string extractor for uncompressed PDF `(...) Tj` text operators.
- * Compressed/scanned PDFs transparently signal requiresExternalExtractor=true unless a hook is injected.
+ * O(N) linear extractor for PDF text operators: `(...) Tj`, `<FEFF...> Tj`, and `[ ... ] TJ`.
  */
-function extractUncompressedPdfStrings(buf: Buffer): string {
+function extractPdfTextOperators(buf: Buffer): string {
   const latin = buf.toString("latin1");
   const chunks: string[] = [];
   let i = 0;
+
   while (i < latin.length) {
-    if (latin[i] !== "(") {
-      i += 1;
+    const ch = latin[i]!;
+    if (ch === "%") {
+      while (i < latin.length && latin[i] !== "\n" && latin[i] !== "\r") i += 1;
       continue;
     }
-    let j = i + 1;
-    let out = "";
-    let closed = false;
-    while (j < latin.length) {
-      const ch = latin[j];
-      if (ch === "\\") {
-        const next = latin[j + 1];
-        if (next === undefined) break;
-        if (next === "n") out += "\n";
-        else if (next === "r") out += "\r";
-        else if (next === "t") out += "\t";
-        else out += next;
-        j += 2;
-      } else if (ch === ")") {
-        closed = true;
-        j += 1;
-        break;
-      } else if (ch === "(") {
-        // Unescaped nested/malformed literal start -> bail out linearly
-        break;
-      } else {
-        out += ch;
-        j += 1;
-      }
-    }
-    if (closed) {
-      let k = j;
-      while (k < latin.length && (latin[k] === " " || latin[k] === "\t" || latin[k] === "\r" || latin[k] === "\n")) {
-        k += 1;
-      }
-      if (latin[k] === "T" && latin[k + 1] === "j") {
-        if (out.trim().length > 0) chunks.push(out);
-        i = k + 2;
+
+    if (ch === "(") {
+      const lit = readPdfLiteralString(latin, i);
+      if (lit) {
+        const afterOp = matchTextShowOperator(latin, lit.nextIdx);
+        if (afterOp >= 0) {
+          if (lit.value.trim().length > 0) chunks.push(lit.value);
+          i = afterOp;
+          continue;
+        }
+        i = lit.nextIdx;
         continue;
       }
+    } else if (ch === "<" && latin[i + 1] !== "<") {
+      const hex = readPdfHexToken(latin, i);
+      if (hex) {
+        const afterOp = matchTextShowOperator(latin, hex.nextIdx);
+        if (afterOp >= 0) {
+          if (hex.value.trim().length > 0) chunks.push(hex.value);
+          i = afterOp;
+          continue;
+        }
+        i = hex.nextIdx;
+        continue;
+      }
+    } else if (ch === "[") {
+      let j = i + 1;
+      let combined = "";
+      let closed = false;
+      while (j < latin.length) {
+        j = skipPdfWs(latin, j);
+        const cur = latin[j];
+        if (cur === undefined) break;
+        if (cur === "]") {
+          closed = true;
+          j += 1;
+          break;
+        }
+        if (cur === "(") {
+          const lit = readPdfLiteralString(latin, j);
+          if (!lit) break;
+          combined += lit.value;
+          j = lit.nextIdx;
+        } else if (cur === "<" && latin[j + 1] !== "<") {
+          const hex = readPdfHexToken(latin, j);
+          if (!hex) break;
+          combined += hex.value;
+          j = hex.nextIdx;
+        } else if (cur === "-" || cur === "+" || cur === "." || (cur >= "0" && cur <= "9")) {
+          const numStart = j;
+          j += 1;
+          while (j < latin.length && ((latin[j]! >= "0" && latin[j]! <= "9") || latin[j] === ".")) j += 1;
+          const kern = Number(latin.slice(numStart, j));
+          if (Number.isFinite(kern) && kern <= -180 && combined.length > 0 && !combined.endsWith(" ")) {
+            combined += " ";
+          }
+        } else {
+          break;
+        }
+      }
+      if (closed) {
+        const opIdx = skipPdfWs(latin, j);
+        if (latin[opIdx] === "T" && latin[opIdx + 1] === "J" && isPdfDelimiterOrSpace(latin.charCodeAt(opIdx + 2))) {
+          if (combined.trim().length > 0) chunks.push(combined);
+          i = opIdx + 2;
+          continue;
+        }
+      }
     }
-    i = Math.max(i + 1, j);
+
+    i += 1;
   }
+
   return chunks.join("\n");
+}
+
+function isZlibLimitError(err: unknown): boolean {
+  if (err instanceof RangeError) return true;
+  if (err && typeof err === "object") {
+    const code = (err as { code?: unknown }).code;
+    if (code === "ERR_BUFFER_TOO_LARGE" || code === "ERR_BUFFER_OUT_OF_BOUNDS") return true;
+  }
+  const msg = err instanceof Error ? err.message : "";
+  return /maxOutputLength|larger than|buffer.*too large/i.test(msg);
+}
+
+function findPrecedingPdfDict(buf: Buffer, streamIdx: number): string {
+  const windowStart = Math.max(0, streamIdx - 4096);
+  const windowStr = buf.subarray(windowStart, streamIdx).toString("latin1");
+  const endDict = windowStr.lastIndexOf(">>");
+  if (endDict < 0) return "";
+  let depth = 0;
+  for (let i = endDict + 1; i >= 1; i -= 1) {
+    if (windowStr[i] === ">" && windowStr[i - 1] === ">") {
+      depth += 1;
+      i -= 1;
+    } else if (windowStr[i] === "<" && windowStr[i - 1] === "<") {
+      depth -= 1;
+      if (depth === 0) return windowStr.slice(i - 1, endDict + 2);
+      i -= 1;
+    }
+  }
+  return "";
+}
+
+function inflateFlateStreamBounded(rawSlice: Buffer, maxOutputLength: number): Buffer | null {
+  try {
+    return zlib.inflateSync(rawSlice, { maxOutputLength });
+  } catch (err) {
+    if (isZlibLimitError(err)) {
+      throw new Error(`PdfDecompressionLimitExceeded: FlateDecode stream exceeds ${maxOutputLength} byte cap`);
+    }
+  }
+  try {
+    return zlib.inflateRawSync(rawSlice, { maxOutputLength });
+  } catch (err) {
+    if (isZlibLimitError(err)) {
+      throw new Error(`PdfDecompressionLimitExceeded: raw FlateDecode stream exceeds ${maxOutputLength} byte cap`);
+    }
+    return null;
+  }
+}
+
+function containsImageSubtype(buf: Buffer): boolean {
+  return /\/Subtype\s*\/Image(?![A-Za-z0-9_])/.test(buf.toString("latin1"));
+}
+
+function extractPdfNativeContent(
+  buf: Buffer,
+  opts: {
+    maxStreamUncompressedBytes: number;
+    maxTotalUncompressedBytes: number;
+    maxStreams: number;
+    maxCompressionRatio: number;
+  },
+): {
+  text: string;
+  hasImageStreams: boolean;
+  hasCompressedStreams: boolean;
+  decompressedBytes: number;
+} {
+  const chunks: string[] = [];
+  let hasImageStreams = containsImageSubtype(buf);
+  let hasCompressedStreams = false;
+  let decompressedBytes = 0;
+  let streamCount = 0;
+  let pos = 0;
+
+  while (pos < buf.byteLength) {
+    const sIdx = buf.indexOf(STREAM_MARKER, pos);
+    if (sIdx < 0) break;
+
+    const prevByte = sIdx > 0 ? buf[sIdx - 1] : 0x20;
+    const afterStart = sIdx + STREAM_MARKER.byteLength;
+    let bodyStart = -1;
+    if (buf[afterStart] === 0x0d && buf[afterStart + 1] === 0x0a) bodyStart = afterStart + 2;
+    else if (buf[afterStart] === 0x0a || buf[afterStart] === 0x0d) bodyStart = afterStart + 1;
+
+    if (!isPdfDelimiterOrSpace(prevByte) || bodyStart < 0) {
+      pos = afterStart;
+      continue;
+    }
+
+    const eIdx = buf.indexOf(ENDSTREAM_MARKER, bodyStart);
+    if (eIdx < 0) break;
+
+    streamCount += 1;
+    if (streamCount > opts.maxStreams) {
+      throw new Error(`PdfDecompressionLimitExceeded: stream count exceeds cap ${opts.maxStreams}`);
+    }
+
+    let bodyEnd = eIdx;
+    if (bodyEnd >= bodyStart + 2 && buf[bodyEnd - 2] === 0x0d && buf[bodyEnd - 1] === 0x0a) bodyEnd -= 2;
+    else if (bodyEnd >= bodyStart + 1 && (buf[bodyEnd - 1] === 0x0a || buf[bodyEnd - 1] === 0x0d)) bodyEnd -= 1;
+
+    const rawSlice = buf.subarray(bodyStart, Math.max(bodyStart, bodyEnd));
+    const dictText = findPrecedingPdfDict(buf, sIdx);
+    const isImageStream = /\/Subtype\s*\/Image(?![A-Za-z0-9_])/.test(dictText);
+    if (isImageStream) {
+      hasImageStreams = true;
+      pos = eIdx + ENDSTREAM_MARKER.byteLength;
+      continue;
+    }
+
+    const isFlate = /\/Filter\s*(?:\/FlateDecode(?![A-Za-z0-9_])|\[[^\]]*\/FlateDecode(?![A-Za-z0-9_]))/.test(dictText);
+    const hasFilter = /\/Filter\b/.test(dictText);
+
+    if (isFlate) {
+      hasCompressedStreams = true;
+      const remainingTotal = opts.maxTotalUncompressedBytes - decompressedBytes;
+      const streamCap = Math.min(opts.maxStreamUncompressedBytes, remainingTotal);
+      if (streamCap <= 0) {
+        throw new Error(
+          `PdfDecompressionLimitExceeded: total decompressed PDF bytes exceed cap ${opts.maxTotalUncompressedBytes}`,
+        );
+      }
+      const inflated = inflateFlateStreamBounded(rawSlice, streamCap);
+      if (inflated) {
+        if (
+          inflated.byteLength >= 65_536 &&
+          (rawSlice.byteLength === 0 || inflated.byteLength / rawSlice.byteLength > opts.maxCompressionRatio)
+        ) {
+          throw new Error(
+            `PdfDecompressionLimitExceeded: compression ratio exceeds cap ${opts.maxCompressionRatio}x`,
+          );
+        }
+        decompressedBytes += inflated.byteLength;
+        if (decompressedBytes > opts.maxTotalUncompressedBytes) {
+          throw new Error(
+            `PdfDecompressionLimitExceeded: total decompressed PDF bytes exceed cap ${opts.maxTotalUncompressedBytes}`,
+          );
+        }
+        const extracted = extractPdfTextOperators(inflated);
+        if (extracted) chunks.push(extracted);
+      }
+    } else if (!hasFilter) {
+      const extracted = extractPdfTextOperators(rawSlice);
+      if (extracted) chunks.push(extracted);
+    }
+
+    pos = eIdx + ENDSTREAM_MARKER.byteLength;
+  }
+
+  if (streamCount === 0) {
+    const inlineText = extractPdfTextOperators(buf);
+    if (inlineText) chunks.push(inlineText);
+  }
+
+  return {
+    text: chunks.join("\n"),
+    hasImageStreams,
+    hasCompressedStreams,
+    decompressedBytes,
+  };
 }
 
 export async function parsePdfAttachment(params: {
@@ -365,7 +714,12 @@ export async function parsePdfAttachment(params: {
   filename?: string;
   maxBytes?: number;
   maxChars?: number;
+  maxStreamUncompressedBytes?: number;
+  maxTotalUncompressedBytes?: number;
+  maxStreams?: number;
+  maxCompressionRatio?: number;
   extractor?: PdfTextExtractor;
+  ocrExtractor?: PdfTextExtractor;
 }): Promise<ParsedPdfAttachment> {
   const maxBytes = params.maxBytes ?? DEFAULT_MAX_PDF_BYTES;
   if (params.data.byteLength < 5 || params.data.subarray(0, 5).toString("ascii") !== "%PDF-") {
@@ -376,12 +730,50 @@ export async function parsePdfAttachment(params: {
   }
 
   const sha256 = crypto.createHash("sha256").update(params.data).digest("hex");
-  const rawExtracted = params.extractor
-    ? await params.extractor(params.data, params.filename)
-    : extractUncompressedPdfStrings(params.data);
+
+  if (params.extractor) {
+    const rawExtracted = await params.extractor(params.data, params.filename);
+    const normalized = parseTextAttachment({
+      text: rawExtracted,
+      format: "text",
+      filename: params.filename,
+      maxChars: params.maxChars,
+    });
+    const extracted = normalized.text.length > 0;
+    const isScannedImageOnly = !extracted && containsImageSubtype(params.data);
+    return {
+      kind: "pdf",
+      filename: params.filename,
+      byteLength: params.data.byteLength,
+      sha256,
+      extracted,
+      isScannedImageOnly,
+      requiresExternalExtractor: false,
+      text: normalized.text,
+      truncated: normalized.truncated,
+      omittedChars: normalized.omittedChars,
+      extractedVia: extracted ? "extractor" : "none",
+    };
+  }
+
+  const native = extractPdfNativeContent(params.data, {
+    maxStreamUncompressedBytes: params.maxStreamUncompressedBytes ?? DEFAULT_MAX_PDF_STREAM_UNCOMPRESSED_BYTES,
+    maxTotalUncompressedBytes: params.maxTotalUncompressedBytes ?? DEFAULT_MAX_PDF_TOTAL_UNCOMPRESSED_BYTES,
+    maxStreams: params.maxStreams ?? DEFAULT_MAX_PDF_STREAMS,
+    maxCompressionRatio: params.maxCompressionRatio ?? DEFAULT_MAX_PDF_COMPRESSION_RATIO,
+  });
+
+  const isScannedImageOnly = native.hasImageStreams && native.text.trim().length === 0;
+  let finalRaw = native.text;
+  let extractedVia: "native" | "ocr" | "none" = native.text.trim().length > 0 ? "native" : "none";
+
+  if (isScannedImageOnly && params.ocrExtractor) {
+    finalRaw = await params.ocrExtractor(params.data, params.filename);
+    if (finalRaw.trim().length > 0) extractedVia = "ocr";
+  }
 
   const normalized = parseTextAttachment({
-    text: rawExtracted,
+    text: finalRaw,
     format: "text",
     filename: params.filename,
     maxChars: params.maxChars,
@@ -394,9 +786,13 @@ export async function parsePdfAttachment(params: {
     byteLength: params.data.byteLength,
     sha256,
     extracted,
-    requiresExternalExtractor: !extracted && !params.extractor,
+    isScannedImageOnly,
+    requiresExternalExtractor: !extracted,
     text: normalized.text,
     truncated: normalized.truncated,
     omittedChars: normalized.omittedChars,
+    hasCompressedStreams: native.hasCompressedStreams,
+    decompressedBytes: native.decompressedBytes,
+    extractedVia: extracted ? extractedVia : "none",
   };
 }

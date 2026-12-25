@@ -9,6 +9,7 @@ import {
   ConnectorSyncBodySchema,
   CreateConnectorAccountBodySchema,
   DispatchConnectorDraftBodySchema,
+  IdSchema,
   StageConnectorDraftBodySchema,
 } from "../../../../packages/contracts/src/index.ts";
 import { sha256Hex } from "../../../../packages/kernel/src/index.ts";
@@ -24,11 +25,22 @@ import { acquireEnvLease, secureDeleteFile } from "../../../../packages/secrets/
 import {
   assertSameConfiguredCalDavOrigin,
   buildConnectorPolicy,
+  cancelStagedConnectorDraft,
   dispatchConnectorDraft,
   mapConnectorError,
   secretNameForAccount,
   stageConnectorDraft,
+  verifyStagedEmailDraft,
 } from "../connectors/dispatch.ts";
+import {
+  listPaymentApprovals,
+  PAYMENT_APPROVAL_STATUSES,
+  proposePaymentApproval,
+  ProposePaymentApprovalBodySchema,
+  resolvePaymentApproval,
+  ResolvePaymentApprovalBodySchema,
+  type PaymentApprovalStatus,
+} from "../connectors/payment-approval.ts";
 import { isUnrestrictedHuman, parseJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
 import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import type { DaemonVariables, RouteSafeDaemonDeps } from "../types.ts";
@@ -517,6 +529,76 @@ export function registerConnectorRoutes(
       draftId: parsed.data.draftId,
       effectId: parsed.data.effectId,
     });
+    return c.json(res.body, res.status);
+  });
+
+  // --- Email Draft Pre-Send Verification & Sovereign Cancel (`F-03.06`) ---
+  app.get("/api/connectors/drafts/:draftId/preview", async (c) => {
+    const res = await verifyStagedEmailDraft({ deps, auth: c.get("auth"), draftId: c.req.param("draftId") });
+    return c.json(res.body, res.status);
+  });
+
+  app.post("/api/connectors/drafts/:draftId/cancel", (c) => {
+    const res = cancelStagedConnectorDraft({ deps, auth: c.get("auth"), draftId: c.req.param("draftId") });
+    return c.json(res.body, res.status);
+  });
+
+  // --- Simulated Payee Payment / Subscription / Budget-Increase Human Confirmation (`F-01.08`) ---
+  app.post("/api/connectors/payments/propose", async (c) => {
+    const auth = c.get("auth");
+    const parsed = await parseJsonBody(c.req.raw, ProposePaymentApprovalBodySchema);
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    const scope = resolveAuthorizedSpaceId(auth, parsed.data.spaceId);
+    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
+    const space = deps.store.getSpace(parsed.data.spaceId);
+    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    if (isSpaceCompartmentShredded(deps, space)) return c.json({ error: "CompartmentShredded" }, 410);
+    if (space.lifecycleState === "archived") return c.json({ error: "SpaceArchived" }, 409);
+    const res = proposePaymentApproval({ deps, auth, space, input: parsed.data });
+    return c.json(res.body, res.status);
+  });
+
+  app.get("/api/connectors/payments", (c) => {
+    const auth = c.get("auth");
+    const rawSpaceId = c.req.query("spaceId") || undefined;
+    const rawStatus = c.req.query("status") || undefined;
+    if (rawStatus && !PAYMENT_APPROVAL_STATUSES.includes(rawStatus as PaymentApprovalStatus)) {
+      return c.json({ error: "InvalidPaymentStatus" }, 400);
+    }
+    const rawLimit = Number(c.req.query("limit") ?? "100");
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.floor(rawLimit))) : 100;
+    const status = rawStatus as PaymentApprovalStatus | undefined;
+
+    if (isUnrestrictedHuman(auth)) {
+      const listed = listPaymentApprovals({ deps, spaceId: rawSpaceId, status, limit });
+      if (!rawSpaceId) {
+        c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+        return c.json({
+          payments: listed.payments.map((p) => redactBySpaceScope(deps, auth, p, p.spaceId)),
+          budget: listed.budget,
+        });
+      }
+      return c.json(listed);
+    }
+    const scope = resolveAuthorizedSpaceId(auth, rawSpaceId);
+    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
+    if (!scope.spaceId) return c.json({ payments: [], budget: null });
+    return c.json(listPaymentApprovals({ deps, spaceId: scope.spaceId, status, limit }));
+  });
+
+  app.post("/api/connectors/payments/:id/resolve", async (c) => {
+    const auth = c.get("auth");
+    if (!auth.isHuman) {
+      return c.json(
+        { error: "SovereignGateDenied: resolving payment or budget proposals strictly requires human confirmation" },
+        403,
+      );
+    }
+    const requestId = c.req.param("id");
+    if (!IdSchema.safeParse(requestId).success) return c.json({ error: "InvalidPaymentRequestId" }, 400);
+    const parsed = await parseJsonBody(c.req.raw, ResolvePaymentApprovalBodySchema);
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    const res = await resolvePaymentApproval({ deps, auth, requestId, input: parsed.data });
     return c.json(res.body, res.status);
   });
 }
