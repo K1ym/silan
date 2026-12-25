@@ -1,6 +1,11 @@
 import crypto from "node:crypto";
 import { WebSocket } from "ws";
-import type { E2eeEnvelopeV1 } from "../../../contracts/src/index.ts";
+import {
+  RelaySessionControlSchema,
+  type E2eeEnvelopeV1,
+  type RelaySessionControl,
+  type RelaySessionRole,
+} from "../../../contracts/src/index.ts";
 import {
   E2eeReplayGuard,
   openE2eeEnvelope,
@@ -8,7 +13,17 @@ import {
   type NodeIdentityKeypair,
   type NodePublicIdentity,
 } from "./e2ee-envelope.ts";
+import {
+  NodeMonotoneStateStore,
+  type MonotoneRejectionRecord,
+  type PrimaryMonotoneWatermarks,
+} from "./node-monotone-state.ts";
+import {
+  createSandboxedArtifactTaskHandler,
+  type SandboxedArtifactHandlerOptions,
+} from "./sandboxed-artifact-handler.ts";
 import { buildRelayAuthHeaders } from "../relay/relay-auth.ts";
+import { RELAY_CLOSE_CODE_REPLACED } from "../relay/standby-relay.ts";
 
 export interface NodeTaskDispatchPayload {
   leaseId: string;
@@ -21,6 +36,7 @@ export interface NodeTaskDispatchPayload {
 }
 
 export interface NodeTaskExecutionContext {
+  nodeId?: string;
   leaseId: string;
   fencingToken: number;
   authorityEpoch: number;
@@ -40,9 +56,30 @@ export interface ExecutionNodeWorkerOptions {
   transportMode: "direct_private" | "standby_relay";
   directWsUrl?: string;
   relayWsUrl?: string;
+  relayRole?: RelaySessionRole;
   heartbeatIntervalMs?: number;
   taskHandler?: NodeTaskHandler;
+  /** When provided (and no custom `taskHandler` is given), activates the real sandboxed artifact executor. */
+  allowedRoots?: readonly string[];
+  artifactHandlerOptions?: Omit<SandboxedArtifactHandlerOptions, "allowedRoots" | "nodeId" | "nowMs">;
+  /** Optional `0600` file path for persistent per-`primaryPubId` `(minAcceptedFencingToken, minAuthorityEpoch)` bounds. */
+  stateFilePath?: string;
+  onSessionControl?: (control: RelaySessionControl) => void;
   nowMs?: () => number;
+}
+
+export interface ExecutionNodeConnectOptions {
+  reclaim?: boolean;
+  afterCursor?: number;
+  fencingToken?: number;
+  authorityEpoch?: number;
+  deviceLabel?: string;
+}
+
+interface CachedLeaseFrame {
+  cursorSeq: number;
+  msgType: "TASK_CHUNK" | "TASK_RESULT";
+  payload: Record<string, unknown>;
 }
 
 interface ActiveWorkerLease {
@@ -51,8 +88,17 @@ interface ActiveWorkerLease {
   authorityEpoch: number;
   controller: AbortController;
   nextCursorSeq: number;
-  sentFrames: Array<{ cursorSeq: number; msgType: "TASK_CHUNK" | "TASK_RESULT"; payload: Record<string, unknown> }>;
+  sentFrames: CachedLeaseFrame[];
 }
+
+interface CompletedLeaseFrameCache {
+  leaseId: string;
+  fencingToken: number;
+  authorityEpoch: number;
+  sentFrames: CachedLeaseFrame[];
+}
+
+const MAX_COMPLETED_LEASE_CACHE = 64;
 
 const DEFAULT_TASK_HANDLER: NodeTaskHandler = async (task, ctx) => {
   if (ctx.signal.aborted) throw new Error("LeaseAborted");
@@ -61,10 +107,12 @@ const DEFAULT_TASK_HANDLER: NodeTaskHandler = async (task, ctx) => {
 };
 
 /**
- * Stateless remote Execution Node worker (`silan node`, `F-06.06`).
+ * Remote Execution Node worker (`silan node`, `F-06.06`, `C-5`).
  * Connects via direct private WS (`/ws/nodes`) OR blind encrypted standby relay (`/ws/relay`),
- * verifies primary's E2EE envelopes, executes bounded `pure_read`/`reversible` tasks, echoes
- * `(fencingToken, authorityEpoch, cursorSeq)`, supports `RESUME(leaseId, lastAckedCursorSeq)`,
+ * verifies primary's E2EE envelopes, enforces persisted per-`primaryPubId` monotonic
+ * `(minAcceptedFencingToken, minAuthorityEpoch)` bounds across restarts, stops auto-reconnect and
+ * heartbeats on `session_control` `replaced`, executes bounded real-artifact tasks inside `allowedRoots`,
+ * echoes `(fencingToken, authorityEpoch, cursorSeq)`, supports `RESUME(leaseId, lastAckedCursorSeq)`,
  * and aborts immediately on signed `REVOKE_LEASE`.
  */
 export class ExecutionNodeWorker {
@@ -74,15 +122,21 @@ export class ExecutionNodeWorker {
   private readonly transportMode: "direct_private" | "standby_relay";
   private readonly directWsUrl?: string;
   private readonly relayWsUrl?: string;
+  private readonly relayRole: RelaySessionRole;
   private readonly heartbeatIntervalMs: number;
   private readonly taskHandler: NodeTaskHandler;
   private readonly nowMs: () => number;
+  private readonly onSessionControl?: (control: RelaySessionControl) => void;
   private readonly replayGuard = new E2eeReplayGuard();
+  private readonly monotoneState: NodeMonotoneStateStore;
   private readonly activeLeases = new Map<string, ActiveWorkerLease>();
+  private readonly completedLeaseFrames = new Map<string, CompletedLeaseFrameCache>();
   private readonly seqByLease = new Map<string, number>();
   private ws: WebSocket | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private closed = false;
+  private autoReconnectStopped = false;
+  private lastSessionControl: RelaySessionControl | null = null;
   readonly revokedLeaseIds: string[] = [];
 
   constructor(opts: ExecutionNodeWorkerOptions) {
@@ -92,9 +146,53 @@ export class ExecutionNodeWorker {
     this.transportMode = opts.transportMode;
     this.directWsUrl = opts.directWsUrl;
     this.relayWsUrl = opts.relayWsUrl;
+    this.relayRole = opts.relayRole ?? "node_worker";
     this.heartbeatIntervalMs = opts.heartbeatIntervalMs ?? 15_000;
-    this.taskHandler = opts.taskHandler ?? DEFAULT_TASK_HANDLER;
     this.nowMs = opts.nowMs ?? (() => Date.now());
+    this.onSessionControl = opts.onSessionControl;
+    this.monotoneState = new NodeMonotoneStateStore({
+      filePath: opts.stateFilePath,
+      nowMs: this.nowMs,
+    });
+    if (opts.taskHandler) {
+      this.taskHandler = opts.taskHandler;
+    } else if (opts.allowedRoots && opts.allowedRoots.length > 0) {
+      this.taskHandler = createSandboxedArtifactTaskHandler({
+        ...opts.artifactHandlerOptions,
+        allowedRoots: opts.allowedRoots,
+        nodeId: opts.nodeId,
+        nowMs: this.nowMs,
+      });
+    } else {
+      this.taskHandler = DEFAULT_TASK_HANDLER;
+    }
+  }
+
+  isAutoReconnectStopped(): boolean {
+    return this.autoReconnectStopped;
+  }
+
+  getLastSessionControl(): RelaySessionControl | null {
+    return this.lastSessionControl ? { ...this.lastSessionControl } : null;
+  }
+
+  getMonotoneGuardStats(): {
+    rejectedCount: number;
+    recentRejections: MonotoneRejectionRecord[];
+    watermarks: PrimaryMonotoneWatermarks | null;
+  } {
+    return {
+      rejectedCount: this.monotoneState.getRejectionCount(),
+      recentRejections: this.monotoneState.getRecentRejections(),
+      watermarks: this.monotoneState.getWatermarks(this.primaryIdentity.pubId),
+    };
+  }
+
+  private stopHeartbeatTimer(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
   }
 
   private nextSeq(leaseId: string | null): number {
@@ -120,14 +218,48 @@ export class ExecutionNodeWorker {
     }
   }
 
-  async connect(): Promise<void> {
+  async connect(connectOpts: ExecutionNodeConnectOptions = {}): Promise<void> {
     if (this.closed) throw new Error("NodeWorkerClosed");
-    const targetUrl =
-      this.transportMode === "standby_relay"
-        ? `${this.relayWsUrl}?pubId=${encodeURIComponent(this.identity.pubId)}`
-        : `${this.directWsUrl}?nodeId=${encodeURIComponent(this.nodeId)}&pubId=${encodeURIComponent(this.identity.pubId)}`;
-    if (!targetUrl || targetUrl.startsWith("undefined")) {
-      throw new Error(`MissingTransportUrl for mode '${this.transportMode}'`);
+    if (this.autoReconnectStopped && !connectOpts.reclaim) {
+      throw new Error("AutoReconnectStopped: session was replaced; explicit reclaim required");
+    }
+    if (connectOpts.reclaim) {
+      this.autoReconnectStopped = false;
+    }
+
+    let targetUrl: string;
+    if (this.transportMode === "standby_relay") {
+      if (!this.relayWsUrl) {
+        throw new Error(`MissingTransportUrl for mode '${this.transportMode}'`);
+      }
+      const qs = new URLSearchParams({
+        pubId: this.identity.pubId,
+        role: this.relayRole,
+      });
+      if (connectOpts.afterCursor && connectOpts.afterCursor > 0) {
+        qs.set("afterCursor", String(connectOpts.afterCursor));
+      }
+      if (connectOpts.fencingToken && connectOpts.fencingToken >= 1) {
+        qs.set("fencingToken", String(connectOpts.fencingToken));
+      }
+      if (connectOpts.authorityEpoch && connectOpts.authorityEpoch >= 1) {
+        qs.set("authorityEpoch", String(connectOpts.authorityEpoch));
+      }
+      if (connectOpts.deviceLabel) {
+        qs.set("deviceLabel", connectOpts.deviceLabel);
+      }
+      targetUrl = `${this.relayWsUrl}?${qs.toString()}`;
+    } else {
+      if (!this.directWsUrl) {
+        throw new Error(`MissingTransportUrl for mode '${this.transportMode}'`);
+      }
+      targetUrl = `${this.directWsUrl}?nodeId=${encodeURIComponent(this.nodeId)}&pubId=${encodeURIComponent(this.identity.pubId)}`;
+    }
+
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      const prev = this.ws;
+      this.ws = null;
+      try { prev.close(1000, "Reconnecting"); } catch { prev.terminate(); }
     }
 
     await new Promise<void>((resolve, reject) => {
@@ -148,16 +280,24 @@ export class ExecutionNodeWorker {
       ws.once("open", onOpen);
       ws.once("error", onErr);
       ws.on("message", (raw) => this.handleRawFrame(raw.toString("utf8")));
-      ws.on("close", () => {
+      ws.on("close", (code) => {
         if (this.ws === ws) this.ws = null;
+        if (code === RELAY_CLOSE_CODE_REPLACED) {
+          this.autoReconnectStopped = true;
+          this.stopHeartbeatTimer();
+        }
       });
     });
 
-    this.heartbeatTimer = setInterval(() => this.emitHeartbeats(), this.heartbeatIntervalMs);
-    this.heartbeatTimer.unref?.();
+    this.stopHeartbeatTimer();
+    if (!this.autoReconnectStopped) {
+      this.heartbeatTimer = setInterval(() => this.emitHeartbeats(), this.heartbeatIntervalMs);
+      this.heartbeatTimer.unref?.();
+    }
   }
 
   private emitHeartbeats(): void {
+    if (this.autoReconnectStopped || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     const now = this.nowMs();
     for (const lease of this.activeLeases.values()) {
       if (lease.controller.signal.aborted) continue;
@@ -177,12 +317,30 @@ export class ExecutionNodeWorker {
   }
 
   private handleRawFrame(raw: string): void {
-    let msg: { type?: string; envelope?: unknown };
+    let msg: { type?: string; envelope?: unknown; control?: unknown };
     try {
-      msg = JSON.parse(raw) as { type?: string; envelope?: unknown };
+      msg = JSON.parse(raw) as { type?: string; envelope?: unknown; control?: unknown };
     } catch {
       return;
     }
+
+    if (msg.type === "session_control" && msg.control) {
+      const parsed = RelaySessionControlSchema.safeParse(msg.control);
+      if (!parsed.success) return;
+      this.lastSessionControl = parsed.data;
+      if (parsed.data.state === "replaced") {
+        this.autoReconnectStopped = true;
+        this.stopHeartbeatTimer();
+        const sock = this.ws;
+        if (sock && (sock.readyState === WebSocket.OPEN || sock.readyState === WebSocket.CONNECTING)) {
+          this.ws = null;
+          try { sock.close(RELAY_CLOSE_CODE_REPLACED, "replaced"); } catch { sock.terminate(); }
+        }
+      }
+      this.onSessionControl?.(parsed.data);
+      return;
+    }
+
     if (msg.type !== "envelope" || !msg.envelope) return;
 
     let opened: { envelope: E2eeEnvelopeV1; payload: Record<string, unknown> };
@@ -192,6 +350,7 @@ export class ExecutionNodeWorker {
         expectedSender: this.primaryIdentity,
         replayGuard: this.replayGuard,
         nowMs: this.nowMs(),
+        deferReplayCommit: true,
       });
     } catch {
       const rawEnvId = (msg.envelope as { envelopeId?: unknown }).envelopeId;
@@ -206,10 +365,30 @@ export class ExecutionNodeWorker {
     }
 
     const { envelope, payload } = opened;
+    // Strict persistent monotonic lower-bound check BEFORE executing any control or task (`C-5`).
+    const mono = this.monotoneState.checkAndAdvance(
+      envelope.senderPubId,
+      envelope.fencingToken,
+      envelope.authorityEpoch,
+      { msgType: envelope.msgType, leaseId: envelope.leaseId },
+    );
+    if (!mono.accepted) {
+      return;
+    }
+
+    this.replayGuard.recordAccepted(
+      envelope.senderPubId,
+      envelope.leaseId,
+      envelope.nonceB64,
+      envelope.seqNo,
+      envelope.expiresAtMs,
+    );
+
     if (envelope.msgType === "REVOKE_LEASE") {
       const targetLeaseId = envelope.leaseId ?? (typeof payload.leaseId === "string" ? payload.leaseId : null);
       if (targetLeaseId) {
         this.revokedLeaseIds.push(targetLeaseId);
+        this.completedLeaseFrames.delete(targetLeaseId);
         const active = this.activeLeases.get(targetLeaseId);
         if (active) {
           active.controller.abort(new Error("LeaseRevokedByPrimary"));
@@ -222,18 +401,20 @@ export class ExecutionNodeWorker {
     if (envelope.msgType === "RESUME") {
       const targetLeaseId = envelope.leaseId;
       const lastAcked = typeof payload.lastAckedCursorSeq === "number" ? payload.lastAckedCursorSeq : 0;
-      const active = targetLeaseId ? this.activeLeases.get(targetLeaseId) : undefined;
-      if (active) {
-        for (const f of active.sentFrames) {
+      const source = targetLeaseId
+        ? (this.activeLeases.get(targetLeaseId) ?? this.completedLeaseFrames.get(targetLeaseId))
+        : undefined;
+      if (source) {
+        for (const f of source.sentFrames) {
           if (f.cursorSeq > lastAcked) {
             const resealed = sealE2eeEnvelope({
               sender: this.identity,
               recipient: this.primaryIdentity,
               msgType: f.msgType,
-              leaseId: active.leaseId,
-              fencingToken: active.fencingToken,
-              authorityEpoch: active.authorityEpoch,
-              seqNo: this.nextSeq(active.leaseId),
+              leaseId: source.leaseId,
+              fencingToken: source.fencingToken,
+              authorityEpoch: source.authorityEpoch,
+              seqNo: this.nextSeq(source.leaseId),
               expiresAtMs: this.nowMs() + 60_000,
               payload: f.payload,
             });
@@ -246,6 +427,24 @@ export class ExecutionNodeWorker {
 
     if (envelope.msgType === "TASK_DISPATCH" && envelope.leaseId) {
       void this.executeDispatchedTask(envelope, payload as unknown as NodeTaskDispatchPayload);
+    }
+  }
+
+  private recordCompletedLeaseCache(state: ActiveWorkerLease): void {
+    if (state.sentFrames.length === 0) return;
+    if (this.completedLeaseFrames.has(state.leaseId)) {
+      this.completedLeaseFrames.delete(state.leaseId);
+    }
+    this.completedLeaseFrames.set(state.leaseId, {
+      leaseId: state.leaseId,
+      fencingToken: state.fencingToken,
+      authorityEpoch: state.authorityEpoch,
+      sentFrames: [...state.sentFrames],
+    });
+    while (this.completedLeaseFrames.size > MAX_COMPLETED_LEASE_CACHE) {
+      const oldest = this.completedLeaseFrames.keys().next().value;
+      if (oldest === undefined) break;
+      this.completedLeaseFrames.delete(oldest);
     }
   }
 
@@ -297,6 +496,7 @@ export class ExecutionNodeWorker {
 
     try {
       const output = await this.taskHandler(task, {
+        nodeId: this.nodeId,
         leaseId,
         fencingToken: state.fencingToken,
         authorityEpoch: state.authorityEpoch,
@@ -312,16 +512,16 @@ export class ExecutionNodeWorker {
       }
     } finally {
       clearTimeout(timer);
+      if (!controller.signal.aborted && !this.revokedLeaseIds.includes(leaseId)) {
+        this.recordCompletedLeaseCache(state);
+      }
       this.activeLeases.delete(leaseId);
     }
   }
 
   async close(): Promise<void> {
     this.closed = true;
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
+    this.stopHeartbeatTimer();
     for (const active of this.activeLeases.values()) active.controller.abort(new Error("NodeWorkerStopping"));
     this.activeLeases.clear();
     if (this.ws) {

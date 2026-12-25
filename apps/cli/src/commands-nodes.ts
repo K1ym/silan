@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -15,7 +16,7 @@ import { formatKeyValues, formatTable } from "./format.ts";
 const NODE_USAGE = [
   "Usage:",
   "  silan node pair-token --spaces <s1,s2> [--max-effect <pure_read|reversible>] [--ttl <sec>]",
-  "  silan node start --name <n> --pair-token <tok> [--mode <direct_private|standby_relay>] [--relay <url>] [--key-file <p>] [--once]",
+  "  silan node start --name <n> --pair-token <tok> [--mode <direct_private|standby_relay>] [--relay <url>] [--key-file <p>] [--allowed-root <dir>] [--state-dir <dir>] [--once]",
   "  silan node list [--space <id>] [--include-revoked]",
   "  silan node status <spaceId>",
   "  silan node dispatch <spaceId> <nodeId> [--kind <k>] [--effect <pure_read|reversible>] [--payload '<json>'] [--ttl-ms <n>]",
@@ -58,6 +59,8 @@ export async function handleNodeCommand(ctx: CommandContext, rawAfter: readonly 
         mode: { type: "string" },
         relay: { type: "string" },
         "key-file": { type: "string" },
+        "allowed-root": { type: "string", multiple: true },
+        "state-dir": { type: "string" },
         once: { type: "boolean", default: false },
         "include-revoked": { type: "boolean", default: false },
         kind: { type: "string" },
@@ -99,7 +102,25 @@ export async function handleNodeCommand(ctx: CommandContext, rawAfter: readonly 
   if (sub === "start") {
     if (!values.name || !values["pair-token"]) throw new CliUsageError(NODE_USAGE);
     const mode = values.mode === "standby_relay" ? "standby_relay" : "direct_private";
-    const keyPath = values["key-file"] ?? path.join(ctx.globalOpts.dataDir ?? path.join(os.homedir(), ".silan-data"), "secrets", `node-${values.name}.key.json`);
+    const defaultBaseDir = ctx.globalOpts.dataDir ?? path.join(os.homedir(), ".silan-data");
+    const safeNodeSlug = values.name.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64) || "node";
+    const stateDir = path.resolve(values["state-dir"] ?? path.join(defaultBaseDir, "node-state"));
+    const stateFilePath = path.join(stateDir, `${safeNodeSlug}.monotone-state.json`);
+    const rawAllowedRoots = (values["allowed-root"] ?? [])
+      .flatMap((entry) => entry.split(","))
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => path.resolve(s));
+    let allowedRoots: string[];
+    if (rawAllowedRoots.length > 0) {
+      allowedRoots = rawAllowedRoots;
+    } else {
+      const defaultWorkspaceRoot = path.join(stateDir, "workspace");
+      fs.mkdirSync(defaultWorkspaceRoot, { recursive: true, mode: 0o700 });
+      allowedRoots = [defaultWorkspaceRoot];
+    }
+
+    const keyPath = values["key-file"] ?? path.join(defaultBaseDir, "secrets", `node-${safeNodeSlug}.key.json`);
     const identity = loadOrCreateNodeKeypair(keyPath);
     const pairRes = await client.requestJson<{ node: ExecutionNode; primaryIdentity: NodePublicIdentity }>(
       "POST",
@@ -122,6 +143,8 @@ export async function handleNodeCommand(ctx: CommandContext, rawAfter: readonly 
       transportMode: mode,
       directWsUrl: `${baseWs}/ws/nodes`,
       relayWsUrl: relayWs,
+      allowedRoots,
+      stateFilePath,
     });
     await worker.connect();
     if (values.once) {
@@ -134,12 +157,14 @@ export async function handleNodeCommand(ctx: CommandContext, rawAfter: readonly 
       });
     }
     return {
-      data: { node: pairRes.node, pubId: identity.pubId, connected: true },
+      data: { node: pairRes.node, pubId: identity.pubId, connected: true, allowedRoots, stateFilePath },
       text: formatKeyValues([
         ["Node ID", pairRes.node.id],
         ["名称", pairRes.node.name],
         ["模式", mode],
         ["公钥 ID", identity.pubId],
+        ["授权根目录", allowedRoots.join(", ")],
+        ["单调状态文件", stateFilePath],
       ]),
     };
   }

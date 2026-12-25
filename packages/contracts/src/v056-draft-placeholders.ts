@@ -3,42 +3,34 @@ import { IdSchema, NonNegativeEpochMsSchema, SpaceIdSchema } from "./common.ts";
 import { isForbiddenSurfaceIdentifier } from "./v055-surface-formula.ts";
 
 // ============================================================================
-// Silan G1 Draft Placeholders (`@experimental` — Deferred for BE-W3 / G3–G4 Freeze)
-// Reserved type names & draft schemas only; existing `v04-waveD2.ts` and
-// `v055-surface.ts` production contracts remain untouched.
+// Silan C-5 Standby Relay Contracts (Finalized in BE-W3-A) & C1 Surface Draft
+// Preserves `*DraftSchema` aliases for 100% backward compatibility with G1/FE.
 // ============================================================================
 
-/**
- * @experimental Reserved for `BE-W3` / `G4` standby relay single-active takeover (`C-5`).
- * Final wire framing will be locked after two-machine live relay integration.
- */
+/** Standby relay session roles (`C-5`). */
 export const RELAY_SESSION_ROLES = ["primary_host", "client", "node_worker"] as const;
 
-/**
- * @experimental Reserved for `BE-W3` / `G4` standby relay session control (`C-5`).
- */
-export const RelaySessionRoleDraftSchema = z.enum(RELAY_SESSION_ROLES);
-/** @experimental */
-export type RelaySessionRoleDraft = z.infer<typeof RelaySessionRoleDraftSchema>;
+export const RelaySessionRoleSchema = z.enum(RELAY_SESSION_ROLES);
+export type RelaySessionRole = z.infer<typeof RelaySessionRoleSchema>;
+
+/** Standby relay session states (`C-5`). */
+export const RelaySessionStateSchema = z.enum(["active", "replaced"]);
+export type RelaySessionState = z.infer<typeof RelaySessionStateSchema>;
 
 /**
- * @experimental Reserved for `BE-W3` / `G4` standby relay session state (`C-5`).
+ * Single-active `primary_host` takeover control frame (`C-5`, Alma PM-266).
+ * Enforces strictly increasing `replacedByFencingToken > fencingToken` whenever `state === "replaced"`,
+ * and forbids `autoReconnectStopped === false` once replaced.
  */
-export const RelaySessionStateDraftSchema = z.enum(["active", "replaced"]);
-/** @experimental */
-export type RelaySessionStateDraft = z.infer<typeof RelaySessionStateDraftSchema>;
-
-/**
- * @experimental Draft placeholder for single-active `primary_host` takeover control frame (`C-5`).
- * Enforces strictly increasing `replacedByFencingToken > fencingToken` whenever `state === "replaced"`.
- */
-export const RelaySessionControlDraftSchema = z
+export const RelaySessionControlSchema = z
   .object({
-    role: RelaySessionRoleDraftSchema,
-    state: RelaySessionStateDraftSchema,
+    role: RelaySessionRoleSchema,
+    state: RelaySessionStateSchema,
     fencingToken: z.number().int().min(1),
     authorityEpoch: z.number().int().min(1),
     replacedByFencingToken: z.number().int().min(1).optional(),
+    replacedByDeviceLabel: z.string().trim().min(1).max(160).optional(),
+    autoReconnectStopped: z.boolean().optional(),
     sessionId: IdSchema.optional(),
     issuedAtMs: NonNegativeEpochMsSchema.optional(),
   })
@@ -52,32 +44,52 @@ export const RelaySessionControlDraftSchema = z
           message: "replaced state requires replacedByFencingToken > fencingToken",
         });
       }
-    } else if (v.replacedByFencingToken !== undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["replacedByFencingToken"],
-        message: "active state must not include replacedByFencingToken",
-      });
+      if (v.autoReconnectStopped === false) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["autoReconnectStopped"],
+          message: "replaced state must not set autoReconnectStopped to false",
+        });
+      }
+    } else {
+      if (v.replacedByFencingToken !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["replacedByFencingToken"],
+          message: "active state must not include replacedByFencingToken",
+        });
+      }
+      if (v.replacedByDeviceLabel !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["replacedByDeviceLabel"],
+          message: "active state must not include replacedByDeviceLabel",
+        });
+      }
     }
   });
-/** @experimental */
-export type RelaySessionControlDraft = z.infer<typeof RelaySessionControlDraftSchema>;
+export type RelaySessionControl = z.infer<typeof RelaySessionControlSchema>;
 
-/**
- * @experimental Reserved standby E2EE message type extensions (`C-5`).
- * Kept separate from `v04-waveD2.ts` `E2eeMsgTypeSchema` until `BE-W3` live relay wiring
- * so existing exhaustive switches remain unbroken.
- */
-export const STANDBY_E2EE_MSG_TYPE_DRAFTS = [
+/** Standby E2EE message type extensions (`C-5`, aligned with `v04-waveD2.ts` `E2eeMsgTypeSchema`). */
+export const STANDBY_E2EE_MSG_TYPES = [
   "STANDBY_MESSAGE",
   "STANDBY_STOP",
   "STANDBY_ACK",
 ] as const;
 
-/** @experimental */
-export const StandbyE2eeMsgTypeDraftSchema = z.enum(STANDBY_E2EE_MSG_TYPE_DRAFTS);
-/** @experimental */
-export type StandbyE2eeMsgTypeDraft = z.infer<typeof StandbyE2eeMsgTypeDraftSchema>;
+export const StandbyE2eeMsgTypeSchema = z.enum(STANDBY_E2EE_MSG_TYPES);
+export type StandbyE2eeMsgType = z.infer<typeof StandbyE2eeMsgTypeSchema>;
+
+/** Backward-compatible G1 draft aliases (`tests/g1-contracts-freeze.test.ts` & FE-W1/W2). */
+export const RelaySessionRoleDraftSchema = RelaySessionRoleSchema;
+export type RelaySessionRoleDraft = RelaySessionRole;
+export const RelaySessionStateDraftSchema = RelaySessionStateSchema;
+export type RelaySessionStateDraft = RelaySessionState;
+export const RelaySessionControlDraftSchema = RelaySessionControlSchema;
+export type RelaySessionControlDraft = RelaySessionControl;
+export const STANDBY_E2EE_MSG_TYPE_DRAFTS = STANDBY_E2EE_MSG_TYPES;
+export const StandbyE2eeMsgTypeDraftSchema = StandbyE2eeMsgTypeSchema;
+export type StandbyE2eeMsgTypeDraft = StandbyE2eeMsgType;
 
 const SAFE_BINDING_FIELD_RX = /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/;
 const JS_EXPRESSION_PATTERN_RX = /(?:=>|\b(?:eval|Function|new|return|import|window|globalThis)\b|[;{}()`]|https?:\/\/)/i;

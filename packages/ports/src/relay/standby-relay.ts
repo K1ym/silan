@@ -1,8 +1,16 @@
+import crypto from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { Hono } from "hono";
 import { WebSocketServer, type WebSocket } from "ws";
-import { E2eeEnvelopeV1Schema, type E2eeEnvelopeV1 } from "../../../contracts/src/index.ts";
+import {
+  E2eeEnvelopeV1Schema,
+  RelaySessionControlSchema,
+  RelaySessionRoleSchema,
+  type E2eeEnvelopeV1,
+  type RelaySessionControl,
+  type RelaySessionRole,
+} from "../../../contracts/src/index.ts";
 import {
   extractRelayAuthFromRequest,
   RELAY_HDR_ED25519,
@@ -10,6 +18,14 @@ import {
   verifyRelayAuthProof,
   verifyRelayEnvelopeSender,
 } from "./relay-auth.ts";
+
+export const RELAY_CLOSE_CODE_REPLACED = 4001;
+export const RELAY_HDR_SESSION_TOKEN = "x-silan-relay-token";
+
+export interface RelaySessionControlFrame {
+  type: "session_control";
+  control: RelaySessionControl;
+}
 
 export interface OpaqueRelayRecord {
   envelopeId: string;
@@ -52,10 +68,21 @@ export interface StandbyRelayHandle {
     queuedEnvelopeCount: number;
     queuedBytes: number;
     connectedSubscribers: number;
+    activePrimaryHosts: number;
+    replacedTakeoverCount: number;
   };
   /** Exposes opaque mailbox queues strictly for blind-relay zero-plaintext verification. */
   inspectOpaqueQueues(): Record<string, OpaqueRelayRecord[]>;
   close(): Promise<void>;
+}
+
+interface PrimaryHostSlot {
+  ws: WebSocket;
+  sessionId: string;
+  fencingToken: number;
+  authorityEpoch: number;
+  tokenHash: string | null;
+  connectedAtMs: number;
 }
 
 const DEFAULT_TTL_MS = 24 * 60 * 60_000;
@@ -65,10 +92,32 @@ const DEFAULT_MAX_MAILBOXES = 1024;
 const DEFAULT_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_ENVELOPE_BYTES = 2 * 1024 * 1024;
 
+function hashOpaqueToken(rawToken: string | null | undefined): string | null {
+  if (!rawToken) return null;
+  const trimmed = rawToken.trim();
+  if (!trimmed) return null;
+  return crypto.createHash("sha256").update(trimmed, "utf8").digest("hex");
+}
+
+function parsePositiveIntParam(raw: string | null): number | undefined {
+  if (raw === null || raw.trim() === "") return undefined;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > Number.MAX_SAFE_INTEGER) return undefined;
+  return n;
+}
+
+function sanitizeDeviceLabel(raw: string | null): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (!cleaned) return undefined;
+  return cleaned.slice(0, 160);
+}
+
 /**
- * Account-free stateless `hono` + `ws` Blind Encrypted Standby Relay (`F-04.06`).
- * Holds ONLY opaque mailbox queues (`aadHeader` + `XChaCha20-Poly1305` `ciphertextB64`) with strict TTL
- * and per-recipient count/byte quotas; zero plaintext bytes are ever visible to the relay.
+ * Account-free zero-disk `hono` + `ws` Blind Encrypted Standby Relay (`F-04.06`, `C-5`).
+ * Holds ONLY opaque in-memory mailbox queues (`aadHeader` + `XChaCha20-Poly1305` `ciphertextB64`),
+ * SHA-256 token hashes, and strict single-active `primary_host` session slots (Alma PM-266 `replaced`
+ * takeover control frame + close code `4001`); zero plaintext bytes ever touch relay RAM or disk.
  */
 export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): Promise<StandbyRelayHandle> {
   const host = opts.host ?? "127.0.0.1";
@@ -82,7 +131,13 @@ export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): 
 
   const mailboxes = new Map<string, OpaqueRelayRecord[]>();
   const subscribers = new Map<string, Set<WebSocket>>();
+  const primaryHostSlots = new Map<string, PrimaryHostSlot>();
+  const primaryFencingByPubId = new Map<string, number>();
+  const primaryEpochByPubId = new Map<string, number>();
+  const subscriberTokenHashes = new WeakMap<WebSocket, string>();
+  const replacedSockets = new WeakSet<WebSocket>();
   let globalCursor = 0;
+  let replacedTakeoverCount = 0;
 
   const pruneRecipient = (pubId: string) => {
     const list = mailboxes.get(pubId);
@@ -169,7 +224,7 @@ export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): 
     if (subs) {
       const frame = JSON.stringify({ type: "envelope", cursorSeq: record.cursorSeq, envelope: record.envelope });
       for (const ws of subs) {
-        if (ws.readyState === ws.OPEN) ws.send(frame);
+        if (!replacedSockets.has(ws) && ws.readyState === ws.OPEN) ws.send(frame);
       }
     }
     return { ok: true, record };
@@ -192,6 +247,8 @@ export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): 
       queuedEnvelopeCount,
       queuedBytes,
       connectedSubscribers,
+      activePrimaryHosts: primaryHostSlots.size,
+      replacedTakeoverCount,
     };
   };
 
@@ -307,11 +364,110 @@ export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): 
       socket.destroy();
       return;
     }
+    const rawRole = url.searchParams.get("role")?.trim();
+    let role: RelaySessionRole | undefined;
+    if (rawRole) {
+      const parsedRole = RelaySessionRoleSchema.safeParse(rawRole);
+      if (!parsedRole.success) {
+        socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      role = parsedRole.data;
+    }
+    const requestedFencingToken = parsePositiveIntParam(url.searchParams.get("fencingToken"));
+    const requestedAuthorityEpoch = parsePositiveIntParam(url.searchParams.get("authorityEpoch"));
+    const deviceLabel = sanitizeDeviceLabel(url.searchParams.get("deviceLabel"));
+    const hdrTokenRaw = req.headers[RELAY_HDR_SESSION_TOKEN];
+    const rawSessionToken =
+      (Array.isArray(hdrTokenRaw) ? hdrTokenRaw[0] : hdrTokenRaw) ??
+      url.searchParams.get("sessionToken") ??
+      url.searchParams.get("pairToken");
+    const tokenHash = hashOpaqueToken(rawSessionToken);
     const afterCursor = Number(url.searchParams.get("afterCursor") ?? "0") || 0;
+
     wss.handleUpgrade(req, socket, head, (ws) => {
+      if (tokenHash) subscriberTokenHashes.set(ws, tokenHash);
       const set = subscribers.get(pubId) ?? new Set<WebSocket>();
-      set.add(ws);
-      subscribers.set(pubId, set);
+
+      if (role === "primary_host") {
+        const prevFencing = primaryFencingByPubId.get(pubId) ?? 0;
+        const newFencingToken = Math.max(prevFencing + 1, requestedFencingToken ?? 1);
+        primaryFencingByPubId.set(pubId, newFencingToken);
+
+        const prevEpoch = primaryEpochByPubId.get(pubId) ?? 1;
+        const effectiveEpoch = Math.max(prevEpoch, requestedAuthorityEpoch ?? 1);
+        primaryEpochByPubId.set(pubId, effectiveEpoch);
+
+        const sessionId = `rsess_${crypto.randomBytes(10).toString("hex")}`;
+        const issuedAtMs = nowMs();
+        const newSlot: PrimaryHostSlot = {
+          ws,
+          sessionId,
+          fencingToken: newFencingToken,
+          authorityEpoch: effectiveEpoch,
+          tokenHash,
+          connectedAtMs: issuedAtMs,
+        };
+
+        const prevSlot = primaryHostSlots.get(pubId);
+        // Install new active slot BEFORE evicting old slot so old close callbacks cannot clobber it.
+        primaryHostSlots.set(pubId, newSlot);
+
+        if (prevSlot && prevSlot.ws !== ws) {
+          replacedSockets.add(prevSlot.ws);
+          set.delete(prevSlot.ws);
+          replacedTakeoverCount += 1;
+          const replacedControl = RelaySessionControlSchema.parse({
+            role: "primary_host",
+            state: "replaced",
+            fencingToken: prevSlot.fencingToken,
+            authorityEpoch: effectiveEpoch,
+            replacedByFencingToken: newFencingToken,
+            ...(deviceLabel ? { replacedByDeviceLabel: deviceLabel } : {}),
+            autoReconnectStopped: true,
+            sessionId: prevSlot.sessionId,
+            issuedAtMs,
+          });
+          const replacedFrame = JSON.stringify({ type: "session_control", control: replacedControl });
+          const oldWs = prevSlot.ws;
+          if (oldWs.readyState === oldWs.OPEN) {
+            oldWs.send(replacedFrame, () => {
+              try {
+                if (oldWs.readyState === oldWs.OPEN || oldWs.readyState === oldWs.CONNECTING) {
+                  oldWs.close(RELAY_CLOSE_CODE_REPLACED, "replaced");
+                }
+              } catch {
+                oldWs.terminate();
+              }
+            });
+          } else {
+            try {
+              oldWs.close(RELAY_CLOSE_CODE_REPLACED, "replaced");
+            } catch {
+              oldWs.terminate();
+            }
+          }
+        }
+
+        set.add(ws);
+        subscribers.set(pubId, set);
+
+        const activeControl = RelaySessionControlSchema.parse({
+          role: "primary_host",
+          state: "active",
+          fencingToken: newFencingToken,
+          authorityEpoch: effectiveEpoch,
+          sessionId,
+          issuedAtMs,
+        });
+        if (ws.readyState === ws.OPEN) {
+          ws.send(JSON.stringify({ type: "session_control", control: activeControl }));
+        }
+      } else {
+        set.add(ws);
+        subscribers.set(pubId, set);
+      }
 
       pruneRecipient(pubId);
       for (const rec of mailboxes.get(pubId) ?? []) {
@@ -321,6 +477,12 @@ export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): 
       }
 
       ws.on("message", (raw) => {
+        if (replacedSockets.has(ws)) {
+          if (ws.readyState === ws.OPEN) {
+            ws.send(JSON.stringify({ type: "error", error: "SessionReplaced" }));
+          }
+          return;
+        }
         try {
           const msg = JSON.parse(raw.toString("utf8")) as {
             type?: string;
@@ -363,6 +525,10 @@ export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): 
           s.delete(ws);
           if (s.size === 0) subscribers.delete(pubId);
         }
+        if (primaryHostSlots.get(pubId)?.ws === ws) {
+          primaryHostSlots.delete(pubId);
+        }
+        subscriberTokenHashes.delete(ws);
       };
       ws.on("close", cleanup);
       ws.on("error", cleanup);
@@ -398,6 +564,7 @@ export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): 
         }
       }
       subscribers.clear();
+      primaryHostSlots.clear();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
       await new Promise<void>((resolve) => {
         server.closeAllConnections?.();

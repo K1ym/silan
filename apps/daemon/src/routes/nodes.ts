@@ -47,6 +47,15 @@ const SubmitNodeEnvelopeBodySchema = z
   })
   .strict();
 
+const ReclaimRelayBodySchema = z
+  .object({
+    relayUrl: z.string().trim().min(1).max(1024),
+    deviceLabel: z.string().trim().min(1).max(160).optional(),
+    allowPrivateLan: z.boolean().optional(),
+    localAllowlist: z.array(z.string().trim().min(1).max(512)).max(16).optional(),
+  })
+  .strict();
+
 async function validateNodeUrlWithSsrf(
   rawUrl: string | null | undefined,
   policy: {
@@ -440,5 +449,75 @@ export function registerNodeRoutes(
       return c.json({ error: "SovereignGateDenied: relay status requires human authority" }, 403);
     }
     return c.json({ ok: true, ...deps.nodeHub.getRelayStatusSummary() });
+  });
+
+  app.get("/api/nodes/relay-status", (c) => {
+    if (!c.get("auth").isHuman) {
+      return c.json({ error: "SovereignGateDenied: relay status requires human authority" }, 403);
+    }
+    return c.json({ ok: true, ...deps.nodeHub.getRelayStatusSummary() });
+  });
+
+  app.post("/api/nodes/relay/reclaim", async (c) => {
+    if (!isUnrestrictedHuman(c.get("auth"))) {
+      return c.json({ error: "SovereignGateDenied: relay reclaim requires unrestricted human authority" }, 403);
+    }
+    const parsed = await parseJsonBody(c.req.raw, ReclaimRelayBodySchema);
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    if (parsed.data.localAllowlist) {
+      try {
+        assertValidLocalAllowlist(parsed.data.localAllowlist, {
+          daemonHost: deps.daemonHost,
+          daemonPort: deps.getDaemonPort(),
+        });
+      } catch (err) {
+        return c.json(
+          { error: err instanceof Error ? err.message : "InvalidLocalAllowlist" },
+          err instanceof SsrfBlockedError ? 403 : 400,
+        );
+      }
+    }
+    const knownPolicy = deps.nodeHub.getKnownRelayPolicy(parsed.data.relayUrl);
+    const effectivePolicy = {
+      allowPrivateLan: parsed.data.allowPrivateLan ?? knownPolicy?.allowPrivateLan ?? false,
+      localAllowlist: parsed.data.localAllowlist ?? knownPolicy?.localAllowlist ?? [],
+    };
+    const ssrfCheck = await validateNodeUrlWithSsrf(parsed.data.relayUrl, {
+      daemonHost: deps.daemonHost,
+      daemonPort: deps.getDaemonPort(),
+      ...effectivePolicy,
+      dnsLookup: deps.netDnsLookup,
+    });
+    if (!ssrfCheck.ok) return c.json({ error: ssrfCheck.error }, ssrfCheck.status);
+    try {
+      const session = await deps.nodeHub.reclaimPrimaryHostSession(parsed.data.relayUrl, {
+        policy: effectivePolicy,
+        deviceLabel: parsed.data.deviceLabel,
+      });
+      return c.json({ ok: true, session });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : "RelayReclaimFailed" }, 502);
+    }
+  });
+
+  app.get("/api/nodes/standby-inbox", (c) => {
+    const auth = c.get("auth");
+    const rawSpaceId = c.req.query("spaceId") || undefined;
+    const rawLimit = Number(c.req.query("limit") ?? "50");
+    const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(256, rawLimit) : 50;
+    if (isUnrestrictedHuman(auth)) {
+      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
+      const items = deps.nodeHub
+        .listStandbyInbox({ spaceId: rawSpaceId, limit })
+        .map((item) => redactJsonValue(item, deps.getRedactorForAuth(auth)));
+      return c.json({ ok: true, items });
+    }
+    const scope = resolveAuthorizedSpaceId(auth, rawSpaceId);
+    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
+    if (!scope.spaceId) return c.json({ ok: true, items: [] });
+    const items = deps.nodeHub
+      .listStandbyInbox({ spaceId: scope.spaceId, limit })
+      .map((item) => redactJsonValue(item, deps.getRedactorForAuth(auth)));
+    return c.json({ ok: true, items });
   });
 }
