@@ -7,11 +7,29 @@ import {
   NoteBlockSchema,
 } from "../../contracts/src/v03-cognition.ts";
 import {
+  DAILY_COMPARTMENT_ID,
   DailyDateKeySchema,
   NoteOwnershipModeSchema,
   NotePageKindSchema,
   WikiPageStatusSchema,
 } from "../../contracts/src/v055-memory-wiki.ts";
+import { SurfaceDataBindingSchema, SurfaceSpecV1Schema } from "../../contracts/src/v055-surface.ts";
+import {
+  PinTodayWidgetBodySchema,
+  RECOMMENDED_MAX_TODAY_WIDGETS,
+  TodayPinnedWidgetSchema,
+  TodayWidgetListResponseSchema,
+  UpdateTodayWidgetBodySchema,
+  type EvaluateSurfaceBindingResult,
+  type PersonalSoftwareArtifactLayers,
+  type PersonalSoftwareHistoricalRecord,
+  type PinTodayWidgetBody,
+  type ResolveSurfaceRuleEvolutionResult,
+  type SurfaceRuleEvolutionPreview,
+  type TodayPinnedWidget,
+  type TodayWidgetListResponse,
+  type UpdateTodayWidgetBody,
+} from "../../contracts/src/v056-personal-software.ts";
 import {
   applyCanvasPatchInDb,
   createCanvasInDb,
@@ -31,6 +49,67 @@ import {
 } from "./canvas-store.ts";
 import type { ImportJsonCanvasInput } from "./canvas-io.ts";
 import type { CanvasDocument, CanvasSummary, JsonCanvas10File } from "../../contracts/src/v055-canvas.ts";
+import { runStrictWalTruncateAndVacuum } from "../../memory/src/index.ts";
+import {
+  deleteNoteTodayWidgetsInTx,
+  evaluateReadOnlySurfaceBindingInDb,
+  exportPersonalAppMarkdownInDb,
+  getPersonalAppLayersInDb,
+  initPersonalSoftwareSchema,
+  listPersonalAppRecordsInDb,
+  personalSoftwareTableExists,
+  previewRuleEvolutionInDb,
+  purgeCompartmentPersonalSoftwareInTx,
+  resolveRuleEvolutionInDb,
+  runPersonalSoftwareTx,
+  savePersonalAppRecordInDb,
+  type EvaluateReadOnlyBindingInput,
+  type PreviewRuleEvolutionInput,
+  type ResolveRuleEvolutionInput,
+  type SavePersonalAppRecordInput,
+} from "./surface-evolution.ts";
+
+const TODAY_SOFT_CAP_HINT =
+  "Today 建议最多钉选 4 张常用只读卡片以保持轻盈（防仪表盘化）；已为您保留本卡片，可随时取消钉选。";
+
+interface TodayPinnedWidgetRow {
+  id: string; title: string; position: number; space_id: string;
+  compartment_id: string; source_compartment_id: string;
+  canvas_id: string | null; note_id: string | null; node_id: string | null;
+  surface_spec_json: string; binding_json: string | null;
+  pinned_by_actor_id: string; created_at_ms: number; updated_at_ms: number;
+}
+
+export interface ListTodayWidgetsOptions {
+  excludedCompartmentIds?: readonly string[];
+}
+
+export interface PinTodayWidgetInput extends PinTodayWidgetBody {
+  compartmentId?: string;
+  sourceCompartmentId: string;
+  pinnedByActorId: string;
+  excludedCompartmentIds?: readonly string[];
+  nowMs?: number;
+}
+
+export interface PinTodayWidgetResult {
+  widget: TodayPinnedWidget;
+  totalPinned: number;
+  recommendedMaxWidgets: typeof RECOMMENDED_MAX_TODAY_WIDGETS;
+  exceedsRecommendedCap: boolean;
+  softCapHint: string | null;
+}
+
+function mapTodayWidgetRow(row: TodayPinnedWidgetRow): TodayPinnedWidget {
+  return TodayPinnedWidgetSchema.parse({
+    id: row.id, title: row.title, position: row.position, spaceId: row.space_id,
+    compartmentId: row.compartment_id, sourceCompartmentId: row.source_compartment_id,
+    canvasId: row.canvas_id, noteId: row.note_id, nodeId: row.node_id,
+    surfaceSpec: SurfaceSpecV1Schema.parse(JSON.parse(row.surface_spec_json)),
+    binding: row.binding_json ? SurfaceDataBindingSchema.parse(JSON.parse(row.binding_json)) : null,
+    pinnedByActorId: row.pinned_by_actor_id, createdAtMs: row.created_at_ms, updatedAtMs: row.updated_at_ms,
+  });
+}
 import {
   applyBatchNoteEditsInTx,
   restoreBatchNoteSnapshotsInTx,
@@ -120,6 +199,7 @@ export class NoteStore {
     this.db = opts.db ?? new DatabaseSync(this.dbPath!);
     this.nowMs = opts.nowMs ?? (() => Date.now());
     initNotesSchema(this.db);
+    initPersonalSoftwareSchema(this.db);
   }
 
   getDatabase(): DatabaseSync {
@@ -496,6 +576,7 @@ export class NoteStore {
         )
         .run(validNoteId);
       this.db.prepare(`UPDATE canvas_nodes SET ref_note_id = NULL WHERE ref_note_id = ?`).run(validNoteId);
+      deleteNoteTodayWidgetsInTx(this.db, validNoteId);
       this.db.prepare(`DELETE FROM note_fts WHERE note_id = ?`).run(validNoteId);
       this.db.exec(`INSERT INTO note_fts(note_fts) VALUES('optimize')`);
       const blkDel = this.db.prepare(`DELETE FROM note_blocks WHERE note_id = ?`).run(validNoteId);
@@ -543,11 +624,202 @@ export class NoteStore {
     return importJsonCanvas10InDb(this.db, input, this.nowMs);
   }
 
+  getPersonalAppLayers(
+    canvasId: string,
+    nodeId: string,
+    opts?: { spaceId?: string },
+  ): PersonalSoftwareArtifactLayers {
+    return getPersonalAppLayersInDb(this.db, canvasId, nodeId, opts);
+  }
+
+  listPersonalAppRecords(
+    canvasId: string,
+    nodeId: string,
+    opts?: { spaceId?: string },
+  ): PersonalSoftwareHistoricalRecord[] {
+    return listPersonalAppRecordsInDb(this.db, canvasId, nodeId, opts);
+  }
+
+  savePersonalAppRecord(input: SavePersonalAppRecordInput): PersonalSoftwareHistoricalRecord {
+    return savePersonalAppRecordInDb(this.db, input, this.nowMs);
+  }
+
+  previewRuleEvolutionProposal(input: PreviewRuleEvolutionInput): SurfaceRuleEvolutionPreview {
+    return previewRuleEvolutionInDb(this.db, input);
+  }
+
+  resolveRuleEvolutionProposal(input: ResolveRuleEvolutionInput): ResolveSurfaceRuleEvolutionResult {
+    return resolveRuleEvolutionInDb(this.db, input, this.nowMs);
+  }
+
+  exportPersonalAppMarkdown(canvasId: string, nodeId: string, opts?: { spaceId?: string }): string {
+    return exportPersonalAppMarkdownInDb(this.db, canvasId, nodeId, opts);
+  }
+
+  evaluateReadOnlySurfaceBinding(input: EvaluateReadOnlyBindingInput): EvaluateSurfaceBindingResult {
+    return evaluateReadOnlySurfaceBindingInDb(this.db, input, this.nowMs);
+  }
+
+  listPinnedTodayWidgets(opts?: ListTodayWidgetsOptions): TodayWidgetListResponse {
+    if (!personalSoftwareTableExists(this.db, "today_pinned_widgets")) {
+      return TodayWidgetListResponseSchema.parse({
+        widgets: [], recommendedMaxWidgets: RECOMMENDED_MAX_TODAY_WIDGETS, exceedsRecommendedCap: false, softCapHint: null,
+      });
+    }
+    const excluded = [...new Set(opts?.excludedCompartmentIds ?? [])];
+    const where =
+      excluded.length > 0
+        ? `WHERE compartment_id NOT IN (${excluded.map(() => "?").join(", ")}) AND source_compartment_id NOT IN (${excluded.map(() => "?").join(", ")})`
+        : "";
+    const rows = this.db
+      .prepare(`SELECT * FROM today_pinned_widgets ${where} ORDER BY position ASC, created_at_ms ASC, id ASC`)
+      .all(...excluded, ...excluded) as unknown as TodayPinnedWidgetRow[];
+    const widgets = rows.map(mapTodayWidgetRow);
+    const exceedsRecommendedCap = widgets.length > RECOMMENDED_MAX_TODAY_WIDGETS;
+    return TodayWidgetListResponseSchema.parse({
+      widgets, recommendedMaxWidgets: RECOMMENDED_MAX_TODAY_WIDGETS,
+      exceedsRecommendedCap, softCapHint: exceedsRecommendedCap ? TODAY_SOFT_CAP_HINT : null,
+    });
+  }
+
+  getPinnedTodayWidget(widgetId: string): TodayPinnedWidget | null {
+    const validId = IdSchema.parse(widgetId);
+    if (!personalSoftwareTableExists(this.db, "today_pinned_widgets")) return null;
+    const row = this.db
+      .prepare(`SELECT * FROM today_pinned_widgets WHERE id = ?`)
+      .get(validId) as unknown as TodayPinnedWidgetRow | undefined;
+    return row ? mapTodayWidgetRow(row) : null;
+  }
+
+  pinTodayWidget(input: PinTodayWidgetInput): PinTodayWidgetResult {
+    const body = PinTodayWidgetBodySchema.parse({
+      ...(input.id !== undefined ? { id: input.id } : {}),
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.position !== undefined ? { position: input.position } : {}),
+      spaceId: input.spaceId,
+      ...(input.canvasId !== undefined ? { canvasId: input.canvasId } : {}),
+      ...(input.noteId !== undefined ? { noteId: input.noteId } : {}),
+      ...(input.nodeId !== undefined ? { nodeId: input.nodeId } : {}),
+      surfaceSpec: input.surfaceSpec,
+      ...(input.binding !== undefined ? { binding: input.binding } : {}),
+    });
+    const compartmentId = CompartmentIdSchema.parse(input.compartmentId ?? DAILY_COMPARTMENT_ID);
+    const sourceCompartmentId = CompartmentIdSchema.parse(input.sourceCompartmentId);
+    const pinnedByActorId = IdSchema.parse(input.pinnedByActorId);
+    const now = input.nowMs ?? this.nowMs();
+
+    return runPersonalSoftwareTx(this.db, "silan_pin_today_widget", () => {
+      initPersonalSoftwareSchema(this.db);
+      const id = body.id ?? `twdg_${crypto.randomUUID().slice(0, 12)}`;
+      if (this.db.prepare(`SELECT id FROM today_pinned_widgets WHERE id = ?`).get(id)) {
+        throw new NoteValidationError(`DuplicateTodayWidgetId: widget '${id}' already exists`);
+      }
+      const maxRow = this.db.prepare(`SELECT COALESCE(MAX(position), -1) AS mx FROM today_pinned_widgets`).get() as { mx: number };
+      const position = body.position ?? Number(maxRow.mx) + 1;
+      const effectiveBinding = body.binding ?? body.surfaceSpec.binding ?? null;
+      const title = (body.title ?? body.surfaceSpec.title).trim();
+
+      this.db
+        .prepare(
+          `INSERT INTO today_pinned_widgets(id, title, position, space_id, compartment_id, source_compartment_id, canvas_id, note_id, node_id, surface_spec_json, binding_json, pinned_by_actor_id, created_at_ms, updated_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id, title, position, body.spaceId, compartmentId, sourceCompartmentId,
+          body.canvasId ?? null, body.noteId ?? null, body.nodeId ?? null,
+          JSON.stringify(body.surfaceSpec), effectiveBinding ? JSON.stringify(effectiveBinding) : null,
+          pinnedByActorId, now, now,
+        );
+      const row = this.db.prepare(`SELECT * FROM today_pinned_widgets WHERE id = ?`).get(id) as unknown as TodayPinnedWidgetRow;
+      const list = this.listPinnedTodayWidgets({ excludedCompartmentIds: input.excludedCompartmentIds });
+      return {
+        widget: mapTodayWidgetRow(row), totalPinned: list.widgets.length,
+        recommendedMaxWidgets: RECOMMENDED_MAX_TODAY_WIDGETS,
+        exceedsRecommendedCap: list.exceedsRecommendedCap, softCapHint: list.softCapHint,
+      };
+    });
+  }
+
+  updatePinnedTodayWidget(widgetId: string, input: UpdateTodayWidgetBody & { nowMs?: number }): TodayPinnedWidget {
+    const validId = IdSchema.parse(widgetId);
+    const body = UpdateTodayWidgetBodySchema.parse({
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.position !== undefined ? { position: input.position } : {}),
+      ...(input.surfaceSpec !== undefined ? { surfaceSpec: input.surfaceSpec } : {}),
+      ...(input.binding !== undefined ? { binding: input.binding } : {}),
+    });
+    const now = input.nowMs ?? this.nowMs();
+
+    return runPersonalSoftwareTx(this.db, "silan_update_today_widget", () => {
+      initPersonalSoftwareSchema(this.db);
+      const existing = this.db.prepare(`SELECT * FROM today_pinned_widgets WHERE id = ?`).get(validId) as unknown as TodayPinnedWidgetRow | undefined;
+      if (!existing) throw new NoteNotFoundError(validId);
+      if (body.surfaceSpec?.binding?.spaceId !== undefined && body.surfaceSpec.binding.spaceId !== existing.space_id) {
+        throw new NoteBoundaryError(validId, existing.space_id, body.surfaceSpec.binding.spaceId);
+      }
+      if (body.binding && body.binding.spaceId !== undefined && body.binding.spaceId !== existing.space_id) {
+        throw new NoteBoundaryError(validId, existing.space_id, body.binding.spaceId);
+      }
+      const nextBindingJson =
+        body.binding === undefined ? existing.binding_json : body.binding === null ? null : JSON.stringify(body.binding);
+      const nextUpdatedAt = Math.max(existing.updated_at_ms, now);
+      if (body.position !== undefined) {
+        const ordered = (
+          this.db
+            .prepare(`SELECT id FROM today_pinned_widgets ORDER BY position ASC, created_at_ms ASC, id ASC`)
+            .all() as Array<{ id: string }>
+        )
+          .map((r) => r.id)
+          .filter((id) => id !== validId);
+        const targetIdx = Math.min(ordered.length, Math.max(0, body.position));
+        ordered.splice(targetIdx, 0, validId);
+        const updPos = this.db.prepare(`UPDATE today_pinned_widgets SET position = ? WHERE id = ?`);
+        ordered.forEach((id, idx) => updPos.run(idx, id));
+      }
+      this.db
+        .prepare(`UPDATE today_pinned_widgets SET title = ?, surface_spec_json = ?, binding_json = ?, updated_at_ms = ? WHERE id = ?`)
+        .run(
+          body.title ?? existing.title,
+          body.surfaceSpec ? JSON.stringify(body.surfaceSpec) : existing.surface_spec_json,
+          nextBindingJson, nextUpdatedAt, validId,
+        );
+      return mapTodayWidgetRow(this.db.prepare(`SELECT * FROM today_pinned_widgets WHERE id = ?`).get(validId) as unknown as TodayPinnedWidgetRow);
+    });
+  }
+
+  unpinTodayWidget(widgetId: string): { deleted: true; widgetId: string } {
+    const validId = IdSchema.parse(widgetId);
+    return runPersonalSoftwareTx(this.db, "silan_unpin_today_widget", () => {
+      if (!personalSoftwareTableExists(this.db, "today_pinned_widgets")) throw new NoteNotFoundError(validId);
+      const del = this.db.prepare(`DELETE FROM today_pinned_widgets WHERE id = ?`).run(validId);
+      if (Number(del.changes) === 0) throw new NoteNotFoundError(validId);
+      return { deleted: true as const, widgetId: validId };
+    });
+  }
+
   purgeCompartmentNotes(
     compartmentId: string,
     opts?: { inExistingTx?: boolean; skipVacuum?: boolean },
   ): PurgeCompartmentNotesResult {
-    return purgeCompartmentNotes(this.db, compartmentId, opts);
+    const validCmp = CompartmentIdSchema.parse(compartmentId);
+    if (opts?.inExistingTx) {
+      purgeCompartmentPersonalSoftwareInTx(this.db, validCmp);
+      return purgeCompartmentNotes(this.db, validCmp, opts);
+    }
+    this.db.exec("PRAGMA secure_delete = ON;");
+    const res = this.runInTx(() => {
+      purgeCompartmentPersonalSoftwareInTx(this.db, validCmp);
+      return purgeCompartmentNotes(this.db, validCmp, { ...opts, inExistingTx: true });
+    });
+    runStrictWalTruncateAndVacuum(this.db, `notes:${validCmp}`, { skipVacuum: opts?.skipVacuum });
+    return res;
+  }
+
+  purgeCompartment(
+    compartmentId: string,
+    opts?: { inExistingTx?: boolean; skipVacuum?: boolean },
+  ): PurgeCompartmentNotesResult {
+    return this.purgeCompartmentNotes(compartmentId, opts);
   }
 
   close(): void {

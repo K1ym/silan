@@ -396,7 +396,15 @@ export const SurfacePrimitiveSchema = z.discriminatedUnion("kind", [
 ]);
 export type SurfacePrimitive = z.infer<typeof SurfacePrimitiveSchema>;
 
-// --- Controlled Local Read-Only Data Binding (Zero URLs / SQL / Shell) ---
+// --- Controlled Local Read-Only Data Binding (Zero URLs / SQL / Shell / JS) ---
+
+const SAFE_BINDING_FIELD_RX = /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/;
+const SURFACE_BINDING_FORBIDDEN_VALUE_RX =
+  /(?:=>|\b(?:eval|Function|new|return|import|require|window|globalThis|process|__proto__|constructor|prototype)\b|[;{}()`]|(?:https?|ftp|file|javascript|data|vbscript):(?:\/\/)?)/i;
+
+export function isSafeSurfaceBindingValue(value: string): boolean {
+  return !CONTROL_CHAR_RX.test(value) && !SURFACE_BINDING_FORBIDDEN_VALUE_RX.test(value);
+}
 
 export const SURFACE_DATA_BINDING_SOURCES = [
   "commitments",
@@ -404,16 +412,84 @@ export const SURFACE_DATA_BINDING_SOURCES = [
   "wiki_stats",
   "space_notes",
   "space_memory_summary",
+  "note_table",
 ] as const;
 export const SurfaceDataBindingSourceSchema = z.enum(SURFACE_DATA_BINDING_SOURCES);
 export type SurfaceDataBindingSource = z.infer<typeof SurfaceDataBindingSourceSchema>;
 
+export const SURFACE_DATA_BINDING_FILTER_OPS = ["eq", "neq", "in", "gte", "lte", "contains"] as const;
+export const SurfaceDataBindingFilterOpSchema = z.enum(SURFACE_DATA_BINDING_FILTER_OPS);
+export type SurfaceDataBindingFilterOp = z.infer<typeof SurfaceDataBindingFilterOpSchema>;
+
+export const SurfaceDataBindingFieldSchema = z
+  .string()
+  .trim()
+  .regex(SAFE_BINDING_FIELD_RX, "Binding field must be a simple identifier [a-zA-Z_][a-zA-Z0-9_]*")
+  .refine((v) => !isForbiddenSurfaceIdentifier(v), "Forbidden identifier in binding field");
+
+const SurfaceDataBindingSafeStringSchema = z
+  .string()
+  .max(200)
+  .refine(isSafeSurfaceBindingValue, "Arbitrary JavaScript expressions, control chars, or URLs are forbidden in surface data bindings");
+
+export const SurfaceDataBindingFilterValueSchema = z.union([
+  SurfaceDataBindingSafeStringSchema,
+  z.number().finite(),
+  z.boolean(),
+  z.null(),
+  z
+    .array(
+      z
+        .string()
+        .max(128)
+        .refine(
+          isSafeSurfaceBindingValue,
+          "Arbitrary JavaScript expressions, control chars, or URLs are forbidden in surface data bindings",
+        ),
+    )
+    .max(16),
+]);
+export type SurfaceDataBindingFilterValue = z.infer<typeof SurfaceDataBindingFilterValueSchema>;
+
+export const SurfaceDataBindingFilterSchema = z
+  .object({
+    field: SurfaceDataBindingFieldSchema,
+    op: SurfaceDataBindingFilterOpSchema,
+    value: SurfaceDataBindingFilterValueSchema,
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    if (val.op === "in" && !Array.isArray(val.value)) {
+      ctx.addIssue({ code: "custom", path: ["value"], message: "Filter op 'in' requires an array of strings" });
+    }
+    if (val.op === "contains" && typeof val.value !== "string") {
+      ctx.addIssue({ code: "custom", path: ["value"], message: "Filter op 'contains' requires a string value" });
+    }
+    if ((val.op === "gte" || val.op === "lte") && typeof val.value !== "number" && typeof val.value !== "string") {
+      ctx.addIssue({ code: "custom", path: ["value"], message: `Filter op '${val.op}' requires a number or string value` });
+    }
+  });
+export type SurfaceDataBindingFilter = z.infer<typeof SurfaceDataBindingFilterSchema>;
+
+export const SurfaceDataBindingSortSchema = z
+  .object({
+    field: SurfaceDataBindingFieldSchema,
+    direction: z.enum(["asc", "desc"]).default("asc"),
+  })
+  .strict();
+export type SurfaceDataBindingSort = z.infer<typeof SurfaceDataBindingSortSchema>;
+
 export const SurfaceDataBindingSchema = z
   .object({
     source: SurfaceDataBindingSourceSchema,
+    readOnly: z.literal(true).default(true),
+    allowArbitraryJsExpression: z.literal(false).default(false),
     spaceId: SpaceIdSchema.optional(),
+    noteId: IdSchema.optional(),
     limit: z.number().int().min(1).max(100).optional(),
     refreshMode: z.enum(["manual", "on_open", "hourly"]).default("manual"),
+    filters: z.array(SurfaceDataBindingFilterSchema).max(16).optional(),
+    sortBy: SurfaceDataBindingSortSchema.optional(),
   })
   .strict();
 export type SurfaceDataBinding = z.infer<typeof SurfaceDataBindingSchema>;
@@ -509,14 +585,44 @@ function renderProseQuote(text: string): string {
     .join("\n");
 }
 
+export interface SurfaceMarkdownHistoricalRecord {
+  recordId: string;
+  label: string;
+  ruleVersionUsed: number;
+  inputsSnapshot: Readonly<Record<string, number | string | boolean | null>>;
+  derivedOutputs: Readonly<Record<string, number | null>>;
+  savedAtMs: number;
+}
+
+export interface SurfaceMarkdownDegradationOptions {
+  ruleVersion?: number;
+  manualOverrides?: Readonly<Record<string, number | string | boolean | null>>;
+  historicalRecords?: readonly SurfaceMarkdownHistoricalRecord[];
+}
+
+function formatKeyValPairs(rec: Readonly<Record<string, number | string | boolean | null>>): string {
+  const entries = Object.entries(rec).filter(([k]) => !isForbiddenSurfaceIdentifier(k));
+  if (entries.length === 0) return "—";
+  return entries
+    .map(([k, v]) => `${k}=${typeof v === "number" ? formatNumber(v) : v === null ? "—" : String(v)}`)
+    .join(", ");
+}
+
 /**
  * Deterministically converts any validated `SurfaceSpecV1` into clean human-readable GFM Markdown
  * (tables, task lists, metric tables, structured comparisons, formulas) with ZERO raw JSON dumps.
+ * Optional degradation metadata preserves human-locked overrides and frozen historical records losslessly.
  */
-export function surfaceSpecToCleanMarkdown(spec: SurfaceSpecV1): string {
+export function surfaceSpecToCleanMarkdown(
+  spec: SurfaceSpecV1,
+  opts?: SurfaceMarkdownDegradationOptions,
+): string {
   const parts: string[] = [`### ${spec.title.trim()}`];
   if (spec.summary?.trim()) {
     parts.push(spec.summary.trim());
+  }
+  if (opts?.ruleVersion !== undefined) {
+    parts.push(`_Rule version: v${opts.ruleVersion}_`);
   }
 
   const p = spec.primitive;
@@ -566,11 +672,16 @@ export function surfaceSpecToCleanMarkdown(spec: SurfaceSpecV1): string {
       const activeVars: Record<string, number> = Object.create(null) as Record<string, number>;
       const inputLines = ["| Parameter | Value | Range |", "| :--- | ---: | ---: |"];
       for (const inp of p.inputs) {
+        const manualVal =
+          opts?.manualOverrides && Object.prototype.hasOwnProperty.call(opts.manualOverrides, inp.id)
+            ? opts.manualOverrides[inp.id]
+            : undefined;
         const stateOverride =
           spec.state && Object.prototype.hasOwnProperty.call(spec.state, inp.id) ? spec.state[inp.id] : undefined;
+        const chosen = typeof manualVal === "number" && Number.isFinite(manualVal) ? manualVal : stateOverride;
         const effectiveValue =
-          typeof stateOverride === "number" && Number.isFinite(stateOverride)
-            ? Math.min(inp.max, Math.max(inp.min, stateOverride))
+          typeof chosen === "number" && Number.isFinite(chosen)
+            ? Math.min(inp.max, Math.max(inp.min, chosen))
             : inp.value;
         activeVars[inp.id] = effectiveValue;
         const unitSuffix = inp.unit ? ` ${inp.unit}` : "";
@@ -681,6 +792,35 @@ export function surfaceSpecToCleanMarkdown(spec: SurfaceSpecV1): string {
       }
       break;
     }
+  }
+
+  if (opts?.manualOverrides) {
+    const manualEntries = Object.entries(opts.manualOverrides).filter(([k]) => !isForbiddenSurfaceIdentifier(k));
+    if (manualEntries.length > 0) {
+      const lines = [
+        "#### Manual Parameters (Human-Locked)",
+        "| Parameter | Value | Lock |",
+        "| :--- | ---: | :--- |",
+        ...manualEntries.map(
+          ([k, v]) =>
+            `| ${escapeMdCell(k)} | ${escapeMdCell(typeof v === "number" ? formatNumber(v) : v)} | locked_by_human |`,
+        ),
+      ];
+      parts.push(lines.join("\n"));
+    }
+  }
+
+  if (opts?.historicalRecords && opts.historicalRecords.length > 0) {
+    const recLines = [
+      "#### Historical Records",
+      "| Label | Rule | Inputs | Outputs | Saved At |",
+      "| :--- | :---: | :--- | :--- | :--- |",
+      ...opts.historicalRecords.map((rec) => {
+        const savedIso = new Date(rec.savedAtMs).toISOString();
+        return `| ${escapeMdCell(rec.label)} | v${rec.ruleVersionUsed} | ${escapeMdCell(formatKeyValPairs(rec.inputsSnapshot))} | ${escapeMdCell(formatKeyValPairs(rec.derivedOutputs))} | ${escapeMdCell(savedIso)} |`;
+      }),
+    ];
+    parts.push(recLines.join("\n"));
   }
 
   return parts.join("\n\n");

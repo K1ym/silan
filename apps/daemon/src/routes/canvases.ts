@@ -10,6 +10,12 @@ import {
   type Space,
 } from "../../../../packages/contracts/src/index.ts";
 import {
+  EvaluateSurfaceBindingBodySchema,
+  PreviewSurfaceRuleEvolutionBodySchema,
+  ResolveSurfaceRuleEvolutionBodySchema,
+  SavePersonalAppRecordBodySchema,
+} from "../../../../packages/contracts/src/v056-personal-software.ts";
+import {
   HumanBlockProtectedError,
   NoteBoundaryError,
   NoteNotFoundError,
@@ -541,6 +547,182 @@ export function registerCanvasRoutes(
     try {
       const deleted = deps.noteStore.deleteCanvas(canvasId, space.id);
       return c.json(deleted);
+    } catch (err) {
+      return mapCanvasError(c, err);
+    }
+  });
+
+  app.get("/api/spaces/:spaceId/canvases/:canvasId/nodes/:nodeId/records", (c) => {
+    const resolved = resolveActiveSpace(c, c.req.param("spaceId"));
+    if (!resolved.ok) return resolved.res;
+    const { space } = resolved;
+    const canvasId = c.req.param("canvasId");
+    const nodeId = c.req.param("nodeId");
+    try {
+      const layers = deps.noteStore.getPersonalAppLayers(canvasId, nodeId, { spaceId: space.id });
+      return c.json({
+        layers,
+        records: layers.historicalRecordsLayer.records,
+        ruleVersion: layers.ruleLayer.ruleVersion,
+        manualOverrides: layers.humanOverrideLayer.manualOverrides,
+      });
+    } catch (err) {
+      return mapCanvasError(c, err);
+    }
+  });
+
+  app.post("/api/spaces/:spaceId/canvases/:canvasId/nodes/:nodeId/records", async (c) => {
+    const auth = c.get("auth");
+    const resolved = resolveActiveSpace(c, c.req.param("spaceId"));
+    if (!resolved.ok) return resolved.res;
+    const { space } = resolved;
+    const canvasId = c.req.param("canvasId");
+    const nodeId = c.req.param("nodeId");
+
+    const rawRead = await readRawJsonBody(c.req.raw);
+    if (!rawRead.ok) return c.json({ error: rawRead.error }, 400);
+    const forged = hasForbiddenEnvelopeKey(rawRead.raw);
+    if (forged) {
+      return c.json(
+        { error: `SovereignGateDenied: client-supplied '${forged}' is forbidden; authorship is server-derived` },
+        403,
+      );
+    }
+
+    const parsed = SavePersonalAppRecordBodySchema.safeParse(rawRead.raw);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return c.json({ error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
+    }
+    const scanRes = scanPayload(auth, space.id, "surface.record.save", parsed.data);
+    if (!scanRes.clean) {
+      return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
+    }
+    const { actorId } = deriveNoteAuthor(auth);
+    try {
+      const record = deps.noteStore.savePersonalAppRecord({
+        ...parsed.data,
+        canvasId,
+        nodeId,
+        spaceId: space.id,
+        actorId,
+        isHuman: auth.isHuman === true,
+      });
+      return c.json({ record }, 201);
+    } catch (err) {
+      return mapCanvasError(c, err);
+    }
+  });
+
+  app.post("/api/spaces/:spaceId/canvases/:canvasId/nodes/:nodeId/evolve-rules/preview", async (c) => {
+    const auth = c.get("auth");
+    const resolved = resolveActiveSpace(c, c.req.param("spaceId"));
+    if (!resolved.ok) return resolved.res;
+    const { space } = resolved;
+    const canvasId = c.req.param("canvasId");
+    const nodeId = c.req.param("nodeId");
+
+    const rawRead = await readRawJsonBody(c.req.raw);
+    if (!rawRead.ok) return c.json({ error: rawRead.error }, 400);
+    const parsed = PreviewSurfaceRuleEvolutionBodySchema.safeParse(rawRead.raw);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return c.json({ error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
+    }
+    const scanRes = scanPayload(auth, space.id, "surface.evolve.preview", parsed.data);
+    if (!scanRes.clean) {
+      return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
+    }
+    try {
+      const preview = deps.noteStore.previewRuleEvolutionProposal({
+        canvasId,
+        nodeId,
+        spaceId: space.id,
+        proposal: parsed.data.proposal,
+        activeInputValues: parsed.data.activeInputValues,
+      });
+      return c.json({ preview });
+    } catch (err) {
+      return mapCanvasError(c, err);
+    }
+  });
+
+  app.post("/api/spaces/:spaceId/canvases/:canvasId/nodes/:nodeId/evolve-rules/resolve", async (c) => {
+    const auth = c.get("auth");
+    if (!auth.isHuman) {
+      return c.json(
+        { error: "SovereignGateDenied: resolving surface rule evolution requires explicit human authority" },
+        403,
+      );
+    }
+    const resolved = resolveActiveSpace(c, c.req.param("spaceId"));
+    if (!resolved.ok) return resolved.res;
+    const { space } = resolved;
+    const canvasId = c.req.param("canvasId");
+    const nodeId = c.req.param("nodeId");
+
+    const rawRead = await readRawJsonBody(c.req.raw);
+    if (!rawRead.ok) return c.json({ error: rawRead.error }, 400);
+    const parsed = ResolveSurfaceRuleEvolutionBodySchema.safeParse(rawRead.raw);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return c.json({ error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
+    }
+    const scanRes = scanPayload(auth, space.id, "surface.evolve.resolve", parsed.data);
+    if (!scanRes.clean) {
+      return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
+    }
+    const { actorId } = deriveNoteAuthor(auth);
+    try {
+      const result = deps.noteStore.resolveRuleEvolutionProposal({
+        canvasId,
+        nodeId,
+        spaceId: space.id,
+        decision: parsed.data.decision,
+        proposal: parsed.data.proposal,
+        applyToActiveRecord: parsed.data.applyToActiveRecord,
+        activeRecordLabel: parsed.data.activeRecordLabel,
+        activeInputValues: parsed.data.activeInputValues,
+        baseRevision: parsed.data.baseRevision,
+        actorId,
+        isHuman: true,
+      });
+      return c.json({ result });
+    } catch (err) {
+      return mapCanvasError(c, err);
+    }
+  });
+
+  app.post("/api/spaces/:spaceId/surfaces/evaluate-binding", async (c) => {
+    const resolved = resolveActiveSpace(c, c.req.param("spaceId"));
+    if (!resolved.ok) return resolved.res;
+    const { space, strictCompartmentId } = resolved;
+
+    const rawRead = await readRawJsonBody(c.req.raw);
+    if (!rawRead.ok) return c.json({ error: rawRead.error }, 400);
+    const parsed = EvaluateSurfaceBindingBodySchema.safeParse(rawRead.raw);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return c.json({ error: `ValidationError: ${issue?.path.join(".") || "binding"} ${issue?.message ?? "invalid"}` }, 400);
+    }
+    if (parsed.data.binding.spaceId !== undefined && parsed.data.binding.spaceId !== space.id) {
+      return c.json(
+        {
+          error: `SurfaceBindingBoundaryViolation: binding targets space '${parsed.data.binding.spaceId}', not '${space.id}'`,
+          code: "canvas_boundary_violation",
+        },
+        403,
+      );
+    }
+    const excludedCompartmentIds = collectLiveMemoryExclusions(deps).excludedCompartmentIds;
+    try {
+      const evaluation = deps.noteStore.evaluateReadOnlySurfaceBinding({
+        binding: parsed.data.binding,
+        targetSpaceId: space.id,
+        strictCompartmentId,
+        excludedCompartmentIds,
+      });
+      return c.json({ evaluation });
     } catch (err) {
       return mapCanvasError(c, err);
     }
