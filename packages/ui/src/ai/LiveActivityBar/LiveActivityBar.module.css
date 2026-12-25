@@ -318,6 +318,11 @@
     color: var(--color-text-tertiary);
   }
 
+  .stepNode[data-node-kind="dot"] {
+    height: 12px;
+    margin-top: 4px;
+  }
+
   .stepNodeOk {
     color: var(--color-success-text);
   }
@@ -331,7 +336,16 @@
     flex: 1;
     min-height: 8px;
     margin-top: 2px;
+    margin-bottom: -1px;
     background-color: var(--color-border-hairline);
+  }
+
+  .stepNode[data-node-kind="dot"] + .stepLine {
+    margin-top: 1px;
+  }
+
+  .stepRow:has(+ .stepRow [data-node-kind="dot"]) .stepLine {
+    margin-bottom: -3px;
   }
 
   .stepRow[data-last="true"] .stepLine {

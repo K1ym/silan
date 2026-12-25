@@ -28,7 +28,7 @@ export function FourTierApprovalMatrix() {
           复位 4 张确认卡
         </Button>
         <Button size="sm" variant="ghost" onClick={() => setC2State("stale")}>
-          模拟卡 2 过期失效（409 stale）
+          模拟卡 2 前提变更失效
         </Button>
       </div>
 

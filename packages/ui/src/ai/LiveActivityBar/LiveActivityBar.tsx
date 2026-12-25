@@ -132,6 +132,8 @@ function LiveStepRow({
     nodeContent = <span className={styles.queuedRing} aria-hidden="true" />;
   }
 
+  const isDotNode = !showSource && (step.state === "active" || step.state === "queued");
+
   return (
     <div
       role="listitem"
@@ -141,7 +143,12 @@ function LiveStepRow({
       className={styles.stepRow}
     >
       <div className={styles.stepRailCol}>
-        <span className={cx(styles.stepNode, nodeToneClass)}>{nodeContent}</span>
+        <span
+          data-node-kind={isDotNode ? "dot" : "icon"}
+          className={cx(styles.stepNode, nodeToneClass)}
+        >
+          {nodeContent}
+        </span>
         <span className={styles.stepLine} aria-hidden="true" />
       </div>
       <div

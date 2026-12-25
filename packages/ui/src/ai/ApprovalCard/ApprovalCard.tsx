@@ -264,27 +264,6 @@ function defaultSettledCopy(state: ApprovalDecisionState, isIrreversible: boolea
   return "已确认并交由后台处理。";
 }
 
-function ReturnKeyGlyph() {
-  return (
-    <svg
-      width="12"
-      height="12"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-      data-kbd-icon="corner-down-left"
-    >
-      <path d="M9 10 4 15l5 5" />
-      <path d="M20 4v7a4 4 0 0 1-4 4H4" />
-    </svg>
-  );
-}
-
 /**
  * Four-tier permission & external-action confirmation card (receipts-approval-live.md §2, C-3).
  * - Zero traffic-light pills, zero colored banners, zero model runtime cost/quota numbers.
@@ -771,13 +750,7 @@ export function ApprovalCard({
                   variant="accent"
                   shape="pill"
                   size="md"
-                  shortcut={
-                    showConfirmShortcut ? (
-                      <Kbd aria-hidden="true">
-                        <ReturnKeyGlyph />
-                      </Kbd>
-                    ) : undefined
-                  }
+                  shortcut={showConfirmShortcut ? <Kbd aria-hidden="true">↵</Kbd> : undefined}
                   loading={approveLoading}
                   aria-disabled={isInFlight && !approveLoading ? "true" : undefined}
                   data-approval-action="approve"

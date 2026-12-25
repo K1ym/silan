@@ -36,7 +36,7 @@ export function StreamingCodeAndCitation() {
         </p>
         <AgentProse.CodeBlock
           caption="核价口径（已同步至预算表）"
-          languageLabel="formula"
+          languageLabel="核价公式"
           code="预估总价 = 延米单价 × 4.2m + 防潮层加价 + 旧橱柜拆旧预留(¥600)"
           onCopy={(text) => setLastCopied(text)}
         />

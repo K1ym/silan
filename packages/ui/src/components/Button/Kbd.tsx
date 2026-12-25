@@ -7,10 +7,32 @@ export interface KbdProps extends HTMLAttributes<HTMLElement> {
   children: ReactNode;
 }
 
+function ReturnKeyGlyph() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+      data-kbd-icon="corner-down-left"
+    >
+      <path d="M9 10 4 15l5 5" />
+      <path d="M20 4v7a4 4 0 0 1-4 4H4" />
+    </svg>
+  );
+}
+
 export function Kbd({ ref, children, className, ...rest }: KbdProps) {
+  const isReturnGlyph = typeof children === "string" && children.trim() === "↵";
   return (
     <kbd ref={ref} className={cx(styles.kbd, className)} {...rest}>
-      {children}
+      {isReturnGlyph ? <ReturnKeyGlyph /> : children}
     </kbd>
   );
 }

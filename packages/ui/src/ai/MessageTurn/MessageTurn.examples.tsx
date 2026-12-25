@@ -32,7 +32,7 @@ export function ConversationTurnExample() {
               </p>
 
               <h4>四家橱柜报价核对</h4>
-              <AgentProse.Table surfaceNote="纯文本兜底表格 · 结构化交互矩阵预留 Intelligence UI（SurfaceSpec）扩展槽">
+              <AgentProse.Table surfaceNote="纯文本兜底表格 · 预留可运行交互对比扩展槽">
                 <table>
                   <thead>
                     <tr>
