@@ -2,11 +2,11 @@
 
 [产品方向](../PRODUCT_DIRECTION.md) · [品牌规范](../brand/BRAND_GUIDELINES.md) · [用户旅程](../product/JOURNEYS.md) · [研发与验收](../DEV_WORKFLOW.md) · [架构取舍](../architecture/ARCHITECTURE.md)
 
-> **当前阶段：代码门禁 v1（Logo-only）+ 设计基础阶段 `1a` 与阶段 `1b` 前三项已定稿（2026-12-25），动效与文案收尾中**
+> **当前阶段：代码门禁 v1（Logo-only）+ 设计基础阶段 `1a + 1b` 全部 7 项已定稿锁定（2026-12-25），下一步进入阶段 2 基础组件与选型**
 >
 > - **机器门禁与架构底座（v1 已完成）**：七层逻辑架构、本规范文档、AI 工程约束与机器清单契约（`docs/design/ui-manifest.json` + `tests/design-system.test.ts`，由根 `npm test` 自动执行）。
 > - **当前代码与资产真实状态**：工作树内仅存在 **6 个独立静态 Logo 文件**，**零运行时 UI 入口、零公共组件（`components: []`）、零 UI 库选型、零新增依赖**。后端、内核、权限与已部署 `fd0f6d0` 均不变。
-> - **设计基础进展（阶段 `1a` B/B/A + 阶段 `1b` 前三项 A/A/A/A 已锁定，动效与文案收尾中）**：阶段 `1a` [颜色规范](foundations/color.md)与[字体规范](foundations/typography.md)已锁定 **B / B / A**（纯白画布 + 冷润矿物灰、用户消息极淡霁蓝 `#D7EBF8` / `#1D3446`、审批主确认单焦点霁青蓝 `#1D689E` / `#226DA3`，纯色板字阶样张见 [foundations-type-color.html](prototypes/foundations-type-color.html)）；阶段 `1b` 前三项[间距与布局栅格](foundations/spacing-layout.md)、[形状、圆角与层次](foundations/shape-elevation.md)、[图标体系](foundations/iconography.md)及纯基础标尺样张 [foundations-layout-shape-icons.html](prototypes/foundations-layout-shape-icons.html) 已于 2026-12-25 由 Lev 锁定 **A / A / A / A**（`240/1fr(max 680)/400px`、同心圆角 `4–20px`、`16px @ 1.50px`、未来图标库方向 Lucide 暂不装依赖）；最后两项（⑥ 动效 + ⑦ 文案与语气）进行中。
+> - **设计基础已全部定稿锁定（阶段 `1a + 1b` 全部 7 项，2026-12-25 Lev 锁定）**：阶段 `1a` [颜色规范](foundations/color.md)与[字体规范](foundations/typography.md)锁定 **B / B / A**（纯白画布 + 冷润矿物灰、用户消息极淡霁蓝 `#D7EBF8` / `#1D3446`、审批主确认单焦点霁青蓝 `#1D689E` / `#226DA3`，纯色板字阶样张见 [foundations-type-color.html](prototypes/foundations-type-color.html)）；阶段 `1b` 前三项[间距与布局栅格](foundations/spacing-layout.md)、[形状、圆角与层次](foundations/shape-elevation.md)、[图标体系](foundations/iconography.md)及纯基础标尺样张 [foundations-layout-shape-icons.html](prototypes/foundations-layout-shape-icons.html) 锁定 **A / A / A / A**（`240/1fr(max 680)/400px`、同心圆角 `4–20px`、`16px @ 1.50px`、未来图标库方向 Lucide 暂不装依赖）；最后两项[动效规范](foundations/motion.md)与[文案与语气](foundations/voice-copy.md)及样张 [foundations-motion-copy.html](prototypes/foundations-motion-copy.html) 锁定 **`#5–#7 = A / A / A`**（85% 原生 CSS/WAAPI + 按需 `motion` 薄端口暂不装依赖、沉静直达默认零寒暄、取消离页汇报 450 字机械上限、强化审批卡四级时间/有效期区分）。下一步进入**阶段 2 · 基础组件（含开源原语/组件库 Build vs. Adopt 选型与门禁 v1 → v2 前置）**。
 > - **决定权归属**：视觉方向、体验品质、不可逆契约与发布决定权由 **Lev** 保留。
 
 ---
@@ -35,7 +35,7 @@
 
 | 逻辑层 | 职责边界 | 严禁越界 |
 | :--- | :--- | :--- |
-| `foundation` | 语义 Token 契约（界面角色、状态语义、间距/圆角/层级尺度、60–240 Hz VSync 与 `prefers-reduced-motion` 动效规则、无障碍对比度约定）；代码门禁 v1 尚无运行时代码，规范层已锁定阶段 `1a` [颜色](foundations/color.md)/[字体](foundations/typography.md)与阶段 `1b` [间距](foundations/spacing-layout.md)/[形状](foundations/shape-elevation.md)/[图标](foundations/iconography.md)（动效与文案收尾中） | 依赖上层组件、硬编码业务概念或耦合特定后端字段 |
+| `foundation` | 语义 Token 契约（界面角色、状态语义、间距/圆角/层级尺度、60–240 Hz VSync 与 `prefers-reduced-motion` 动效规则、无障碍对比度与文案/术语约定）；代码门禁 v1 尚无运行时代码，规范层已全部定稿锁定阶段 `1a + 1b` 7 项基础（[颜色](foundations/color.md)/[字体](foundations/typography.md)/[间距](foundations/spacing-layout.md)/[形状](foundations/shape-elevation.md)/[图标](foundations/iconography.md)/[动效](foundations/motion.md)/[文案](foundations/voice-copy.md)） | 依赖上层组件、硬编码业务概念或耦合特定后端字段 |
 | `brand` | 冻结的 Ring-0 Canon C-B 勿忘我 Logo 静态资产与未来品牌标识包装，严守 [品牌规范](../brand/BRAND_GUIDELINES.md) §2 & §5 | 引入应用状态、业务 I/O 或偏离规范术语 |
 | `primitives` | 领域中立的底层无障碍交互原语（焦点陷阱与归还、键盘导航、浮层定位、ARIA 语义、Slot 组合接口），作为成熟无头原语的薄端口 | 渗入 Silan 业务词表、固定视觉皮肤或网络/存储访问 |
 | `components` | 领域中立的可复用通用组件（输入、卡片、列表、抽屉、差异对比、状态微标等），消费语义 Token 与插槽 | 直接持有应用 Store、发起请求或决定业务流转 |
@@ -83,7 +83,7 @@
 | 清单校验、文件扫描与测试运行 | **Adopt**：现有 Node.js ≥ 24 内置 `node:test`、`node:fs`、`JSON` | 零新增依赖，复用根 `npm test` |
 | Silan 七层契约、资产登记与 v1 源码防偷跑门禁 | **Build**（极简）：`docs/design/ui-manifest.json` + `tests/design-system.test.ts` | 属 Silan 专属架构不变量，复用现有 `tests/boundary.test.ts`（`BOUNDARY-UI`）与 `tests/brand-boundary.test.ts`（`BOUNDARY-5` / `BOUNDARY-FRONTEND-RESET`），不重复造门禁 |
 | TS AST / 词法导入解析器 | **本批取消（不自造）** | 避免依赖 TypeScript 7 非稳定内部 API 或手写脆弱解析器；v1 以显式源码路径 fail-closed 禁写守住 Logo-only 阶段，进入组件建设前再升级为真实导出 + 示例 + 依赖校验 |
-| UI 组件库、样式方案、图标与 Studio 脚手架 | **代码门禁 v1 暂不选型、不安装** | 遵守第一批代码门禁范围：零组件引入、零新依赖；设计基础规范已按 §8 定稿阶段 `1a`（B/B/A）及阶段 `1b` 前三项（A/A/A/A，未来图标库方向 Lucide 暂不装依赖；动效与文案收尾中），UI 库与工程样式方案待后续独立选型与 Lev 批准 |
+| UI 组件库、样式方案、图标与 Studio 脚手架 | **代码门禁 v1 暂不选型、不安装** | 遵守第一批代码门禁范围：零组件引入、零新依赖；设计基础规范已按 §8 全部定稿锁定阶段 `1a + 1b` 7 项（`1a` B/B/A、`1b` 前三项 A/A/A/A 与后两项 `#5–#7 = A/A/A`，未来图标库方向 Lucide、动效按需薄封装 `motion` 均暂不装依赖），下一步在阶段 2 独立开展开源原语/组件库 Build vs. Adopt 选型与门禁 v1 → v2 升级并提请 Lev 批准 |
 
 ---
 
@@ -172,8 +172,8 @@ npx tsc --noEmit
 | :--- | :--- | :--- | :--- |
 | 0 · 基础总览 | 9 项基础决定与前期视觉探索 | [对标评审（已归档）](../archive/research/foundation-specimen-critique.md)、[旧视觉方向调研（已归档）](../archive/research/visual-direction-references.md)；早期样张与两版颜色探索已[归档](../archive/README.md) | 已归档，由阶段 `1a` 接替 |
 | 1a · 颜色与字体 | 只确定颜色、字体及其渲染质感（已移除过早的三栏界面原型） | [颜色规范](foundations/color.md)、[字体规范](foundations/typography.md) + 纯色板字阶样张 [foundations-type-color.html](prototypes/foundations-type-color.html) | **已锁定核心决策（Lev：B / B / A）** |
-| 1b · 其余基础（进行中） | ③ 间距与布局栅格、④ 形状与层次、⑤ 图标（已定稿）；⑥ 动效、⑦ 文案与语气（收尾中） | 已定稿：[间距与布局栅格](foundations/spacing-layout.md)、[形状、圆角与层次](foundations/shape-elevation.md)、[图标体系](foundations/iconography.md) + 纯基础标尺样张 [foundations-layout-shape-icons.html](prototypes/foundations-layout-shape-icons.html)；⑥ 动效与 ⑦ 文案规范及样张落盘中 | **前三项已锁定（Lev：A / A / A / A：`240/1fr(max 680)/400px`、同心圆角 `4–20px`、`16px @ 1.50px`、未来图标库方向 Lucide 暂不装依赖）；⑥ 动效 + ⑦ 文案进行中** |
-| 2 · 基础组件 | 按依赖顺序逐个建设（按钮、输入、选择、菜单、对话框、列表、标签页……），每个含结构、尺寸、全部状态、无障碍与用法 | 组件规范 + 样张；进入代码实现前先完成门禁 v1 → v2 | 未开始 |
+| 1b · 其余基础（已定稿） | ③ 间距与布局栅格、④ 形状与层次、⑤ 图标、⑥ 动效、⑦ 文案与语气 | [间距与布局栅格](foundations/spacing-layout.md)、[形状、圆角与层次](foundations/shape-elevation.md)、[图标体系](foundations/iconography.md) + [foundations-layout-shape-icons.html](prototypes/foundations-layout-shape-icons.html)；[动效规范](foundations/motion.md)、[文案与语气](foundations/voice-copy.md) + [foundations-motion-copy.html](prototypes/foundations-motion-copy.html) | **已全部定稿锁定（Lev：前三项 A/A/A/A，后两项 `#5–#7 = A/A/A`：取消离页汇报 450 字机械上限、强化审批卡四级时间/有效期区分；未来 Lucide 与按需 `motion` 暂不装依赖）** |
+| 2 · 基础组件 | 按依赖顺序逐个建设（按钮、输入、选择、菜单、对话框、列表、标签页……），每个含结构、尺寸、全部状态、无障碍与用法；同步推进开源原语/组件库 Build vs. Adopt 选型与门禁 v1 → v2 前置升级 | 组件规范 + 样张 + Build vs. Adopt 选型 + 门禁 v1 → v2 | **下一待启动阶段**（代码门禁仍维持 Logo-only v1，`components: []`，零新依赖） |
 | 3 · 智能体组件 | 消息、输入区、思考中、工具进展、确认、成果引用等 | 同上 | 未开始 |
 | 4 · 交互模式 | 人机交接、成果审阅与手改、托付与撤回、跨设备接续等 | 模式规范 + 样张 | 未开始 |
 | 5 · 页面 | 主窗口与各工作面，由前面各层组合而成 | 页面原型 → 生产实现 | 未开始 |
