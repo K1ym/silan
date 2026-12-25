@@ -17,7 +17,6 @@ import {
 } from "../scripts/generate-ui-manifest.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const IGNORED_NAMES = new Set(["node_modules", "dist", "coverage", ".silan", ".DS_Store"]);
 
 function writeFixtureFile(rootDir: string, relPath: string, content: string): void {
   const full = path.join(rootDir, relPath);
@@ -28,14 +27,12 @@ function writeFixtureFile(rootDir: string, relPath: string, content: string): vo
 function createLogoOnlyFixture(t: TestContext): string {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "silan-design-system-v2-"));
   t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
-  const manifestDest = path.join(tmpRoot, MANIFEST_REL_PATH);
-  fs.mkdirSync(path.dirname(manifestDest), { recursive: true });
-  fs.copyFileSync(path.join(ROOT, MANIFEST_REL_PATH), manifestDest);
   for (const rel of CANONICAL_ASSETS) {
     const dest = path.join(tmpRoot, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(path.join(ROOT, rel), dest);
   }
+  regenerateManifestInFixture(tmpRoot);
   return tmpRoot;
 }
 
@@ -355,24 +352,7 @@ function assert7LayerFails(t: TestContext, label: string, mutate: (dir: string) 
   );
 }
 
-function listNonIgnoredFilesUnder(rootDir: string, relDir: string): string[] {
-  const absDir = path.join(rootDir, relDir);
-  if (!fs.existsSync(absDir)) return [];
-  const out: string[] = [];
-  const walk = (dir: string): void => {
-    for (const name of fs.readdirSync(dir).sort()) {
-      if (IGNORED_NAMES.has(name) || name === ".env" || name.startsWith(".env.")) continue;
-      const full = path.join(dir, name);
-      const st = fs.lstatSync(full);
-      if (st.isDirectory()) walk(full);
-      else out.push(path.relative(rootDir, full).split(path.sep).join("/"));
-    }
-  };
-  walk(absDir);
-  return out;
-}
-
-test("DESIGN-SYSTEM-V2: Repository manifest v2, 7-layer contract, 6 retained logos, 0 components reality, and CLI --check pass", () => {
+test("DESIGN-SYSTEM-V2: Repository manifest v2, 7-layer contract, 6 retained logos, FE-W1 populated tokens/components, and CLI --check pass", () => {
   const result = validateDesignSystem(ROOT);
   assert.deepStrictEqual(result.errors, [], `Design system v2 gate failed:\n${result.errors.join("\n")}`);
   assert.ok(result.manifest !== null);
@@ -382,16 +362,35 @@ test("DESIGN-SYSTEM-V2: Repository manifest v2, 7-layer contract, 6 retained log
   assert.deepStrictEqual(result.manifest.primitivesAdapterPackages, [...CANONICAL_PRIMITIVES_ADAPTER_PACKAGES]);
   assert.deepStrictEqual(result.manifest.cssPolicy, CANONICAL_CSS_POLICY);
   assert.deepStrictEqual([...result.manifest.assets].sort(), [...CANONICAL_ASSETS].sort());
-  assert.deepStrictEqual(result.manifest.tokens, []);
-  assert.deepStrictEqual(result.manifest.components, []);
 
-  // Guard Stage 2 precondition: workspace currently retains ONLY the 6 standalone logos (0 components)
-  const actualFrontendFiles = [
-    ...listNonIgnoredFilesUnder(ROOT, "packages/ui"),
-    ...listNonIgnoredFilesUnder(ROOT, "apps/web"),
-    ...listNonIgnoredFilesUnder(ROOT, "apps/ui-docs"),
-  ].sort();
-  assert.deepStrictEqual(actualFrontendFiles, [...CANONICAL_ASSETS].sort());
+  // Guard FE-W1 baseline: populated foundation tokens & Stage-2 core components
+  assert.ok(result.manifest.tokens.length >= 200, `Expected >= 200 tokens, got ${result.manifest.tokens.length}`);
+  for (const token of [
+    "--color-bg-canvas",
+    "--color-accent-solid",
+    "--radius-md",
+    "--weight-medium",
+    "--color-border-specular",
+  ]) {
+    assert.ok(result.manifest.tokens.includes(token), `Missing expected foundation token: ${token}`);
+  }
+
+  assert.ok(
+    result.manifest.components.length >= 23,
+    `Expected >= 23 components, got ${result.manifest.components.length}`,
+  );
+  const componentIds = new Set(result.manifest.components.map((c) => c.id));
+  for (const id of [
+    "brand/SilanLogo",
+    "components/Button",
+    "components/AlertDialog",
+    "components/Select",
+    "components/Tabs",
+    "components/ListRow",
+    "components/SplitPane",
+  ]) {
+    assert.ok(componentIds.has(id), `Missing expected FE-W1 component: ${id}`);
+  }
 
   // Verify generator CLI --check passes directly
   const stdout = execFileSync(process.execPath, [path.join(ROOT, GENERATOR_REL_PATH), "--check"], {
