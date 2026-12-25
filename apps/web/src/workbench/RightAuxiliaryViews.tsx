@@ -1,3 +1,4 @@
+import { Suspense, lazy } from "react";
 import {
   AiSourceIcon,
   Button,
@@ -8,17 +9,33 @@ import {
   ToolProgress,
 } from "@silan/ui";
 import { cx } from "@silan/ui/foundation";
+import type { SilanDaemonClient } from "../transport/daemon-client.ts";
+import type { W3bShredded410Handler } from "../transport/w3b-client.ts";
 import type {
+  ConnectionMode,
   LiveViewLayer,
   RightWorkbenchTabKind,
   WorkbenchArtifactItem,
   WorkbenchBrowserModel,
   WorkbenchFileItem,
   WorkbenchLiveActivityState,
+  WorkbenchNoteItem,
+  WorkbenchSpaceItem,
 } from "./types.ts";
+
+const InfiniteCanvasView = lazy(() =>
+  import("../features/canvas/InfiniteCanvasView.tsx").then((m) => ({
+    default: m.InfiniteCanvasView,
+  })),
+);
 
 export interface RightAuxiliaryViewsProps {
   kind: RightWorkbenchTabKind;
+  connectionMode?: ConnectionMode;
+  daemonClient?: SilanDaemonClient;
+  onShredded410?: W3bShredded410Handler;
+  activeSpace?: WorkbenchSpaceItem | null;
+  notes?: Readonly<Record<string, WorkbenchNoteItem>>;
   mountedFolderLabel: string;
   artifact: WorkbenchArtifactItem;
   files: readonly WorkbenchFileItem[];
@@ -30,6 +47,9 @@ export interface RightAuxiliaryViewsProps {
   activeGrantTermLabel: string | null;
   onArtifactFilterChange: (filter: string) => void;
   onWriteArtifactToNote: () => void;
+  onOpenPersonalSoftwareEvolution?: () => void;
+  onOpenRightTab?: (tabId: string) => void;
+  onNotify?: (message: string) => void;
   onSelectFile: (fileId: string) => void;
   onToggleBrowserTakeover: () => void;
   onTakeoverLiveControl: () => void;
@@ -48,6 +68,11 @@ export interface RightAuxiliaryViewsProps {
  */
 export function RightAuxiliaryViews({
   kind,
+  connectionMode = "offline_demo",
+  daemonClient,
+  onShredded410,
+  activeSpace = null,
+  notes = {},
   mountedFolderLabel,
   artifact,
   files,
@@ -59,6 +84,9 @@ export function RightAuxiliaryViews({
   activeGrantTermLabel,
   onArtifactFilterChange,
   onWriteArtifactToNote,
+  onOpenPersonalSoftwareEvolution,
+  onOpenRightTab,
+  onNotify,
   onSelectFile,
   onToggleBrowserTakeover,
   onTakeoverLiveControl,
@@ -67,6 +95,25 @@ export function RightAuxiliaryViews({
   onUndockLiveToBottom,
   onStopActiveRun,
 }: RightAuxiliaryViewsProps) {
+  if (kind === "canvas" && daemonClient) {
+    return (
+      <div data-right-view="canvas" style={{ height: "100%" }}>
+        <Suspense fallback={<p className="wb-ctx-note">正在按需加载无边画布引擎…</p>}>
+          <InfiniteCanvasView
+            connectionMode={connectionMode}
+            daemonClient={daemonClient}
+            onShredded410={onShredded410}
+            activeSpace={activeSpace}
+            notes={notes}
+            compact
+            onOpenRightTab={onOpenRightTab}
+            onNotify={onNotify ?? (() => {})}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
   if (kind === "artifact") {
     const visibleRows = artifact.rows.filter((row) => row.filterTags.includes(artifact.activeFilter));
     return (
@@ -76,9 +123,21 @@ export function RightAuxiliaryViews({
             <div className="wb-surface-title">{artifact.title}</div>
             <div className="wb-surface-formula">{artifact.subtitle}</div>
           </div>
-          <Button size="sm" variant="secondary" onClick={onWriteArtifactToNote}>
-            写回笔记
-          </Button>
+          <div className="w3b-action-group">
+            {onOpenPersonalSoftwareEvolution ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                data-artifact-open-c1=""
+                onClick={onOpenPersonalSoftwareEvolution}
+              >
+                规则演进…
+              </Button>
+            ) : null}
+            <Button size="sm" variant="secondary" onClick={onWriteArtifactToNote}>
+              写回笔记
+            </Button>
+          </div>
         </div>
 
         <div className="wb-filter-pills" role="group" aria-label="比价口径筛选">

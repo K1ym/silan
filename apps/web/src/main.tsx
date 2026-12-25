@@ -4,6 +4,7 @@ import "@silan/ui/foundation/tokens.css";
 import "./workbench/workbench.css";
 import "./workbench/workbench-panels.css";
 import "./features/w3a-features.css";
+import "./features/w3b-features.css";
 import { makeThreadId } from "./state/index.ts";
 import { WorkspaceController } from "./transport/workspace-controller.ts";
 import { SilanWorkbenchApp } from "./workbench/App.tsx";

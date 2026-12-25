@@ -1,0 +1,880 @@
+import "@xyflow/react/dist/base.css";
+import "./canvas.css";
+import {
+  Background,
+  BackgroundVariant,
+  Controls,
+  MiniMap,
+  Panel,
+  ReactFlow,
+  addEdge,
+  useEdgesState,
+  useNodesState,
+  type Connection,
+  type Edge,
+  type NodeTypes,
+} from "@xyflow/react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Badge, Button, Dialog, Icon, Input, Textarea } from "@silan/ui";
+import { describeDaemonError } from "../../transport/live-actions.ts";
+import type { SilanDaemonClient } from "../../transport/daemon-client.ts";
+import { createW3bClient, type SilanW3bClient, type W3bShredded410Handler } from "../../transport/w3b-client.ts";
+import type {
+  CanvasDocument,
+  CanvasSummary,
+  ResolvedRefNoteSummaryView,
+} from "../../transport/w3b-types.ts";
+import type { ConnectionMode, WorkbenchNoteItem, WorkbenchSpaceItem } from "../../workbench/types.ts";
+import { buildDefaultPricingSurfaceSpec } from "../personal-software/personal-software-helpers.ts";
+import { SilanCanvasNode } from "./CanvasCustomNodes.tsx";
+import {
+  canvasDocToJsonCanvas10,
+  canvasEdgeToFlowEdge,
+  canvasNodeToFlowNode,
+  createDemoCanvasDocument,
+  type SilanFlowNode,
+} from "./canvas-helpers.ts";
+
+const PersonalSoftwareEvolutionPanel = lazy(() =>
+  import("../personal-software/PersonalSoftwareEvolutionPanel.tsx").then((m) => ({
+    default: m.PersonalSoftwareEvolutionPanel,
+  })),
+);
+
+const NODE_TYPES: NodeTypes = {
+  silanCard: SilanCanvasNode,
+};
+
+export interface InfiniteCanvasViewProps {
+  readonly connectionMode: ConnectionMode;
+  readonly daemonClient?: SilanDaemonClient;
+  readonly w3bClient?: SilanW3bClient;
+  readonly onShredded410?: W3bShredded410Handler;
+  readonly activeSpace: WorkbenchSpaceItem | null;
+  readonly notes?: Readonly<Record<string, WorkbenchNoteItem>>;
+  readonly compact?: boolean;
+  readonly onOpenRightTab?: (tabId: string) => void;
+  readonly onClose?: () => void;
+  readonly onNotify: (message: string) => void;
+}
+
+/**
+ * On-demand Lazy Infinite Canvas backed by `@xyflow/react` (MIT) & BE-W3 JSON Canvas 1.0 routes:
+ * - Zero KB in initial `index` chunk (loaded strictly via `React.lazy`).
+ * - 1:1 wired to GET/POST/PATCH `/api/spaces/:spaceId/canvases*`, `/import`, `/export.canvas`.
+ * - Supports dragging/connecting persistence, embedded dynamic note cards, live C1 personal
+ *   software nodes with direct rule evolution, and Obsidian `.canvas` one-click import/export.
+ */
+export function InfiniteCanvasView({
+  connectionMode,
+  daemonClient,
+  w3bClient: injectedW3bClient,
+  onShredded410,
+  activeSpace,
+  notes = {},
+  compact = false,
+  onOpenRightTab,
+  onClose,
+  onNotify,
+}: InfiniteCanvasViewProps) {
+  const isLive = connectionMode === "live";
+  const onShredded410Ref = useRef(onShredded410);
+  onShredded410Ref.current = onShredded410;
+  const w3bClient = useMemo(
+    () =>
+      injectedW3bClient ??
+      createW3bClient(daemonClient!, {
+        onShredded410: (s, h) => onShredded410Ref.current?.(s, h),
+      }),
+    [daemonClient, injectedW3bClient],
+  );
+  const spaceId = activeSpace?.id ?? "";
+  const spaceName = activeSpace?.name ?? "当前空间";
+
+  const [canvases, setCanvases] = useState<readonly CanvasSummary[]>([]);
+  const [activeDoc, setActiveDoc] = useState<CanvasDocument | null>(null);
+  const [refNotes, setRefNotes] = useState<Readonly<Record<string, ResolvedRefNoteSummaryView>>>({});
+  const [nodes, setNodes, onNodesChange] = useNodesState<SilanFlowNode>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+  const [loading, setLoading] = useState(isLive);
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [newCanvasOpen, setNewCanvasOpen] = useState(false);
+  const [newCanvasTitle, setNewCanvasTitle] = useState("思路与资料梳理画布");
+  const [importOpen, setImportOpen] = useState(false);
+  const [importJsonDraft, setImportJsonDraft] = useState("");
+  const [evolutionNodeId, setEvolutionNodeId] = useState<string | null>(null);
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleOpenRefNote = useCallback(
+    (noteId: string) => {
+      onOpenRightTab?.(`tab_note_${noteId}`);
+    },
+    [onOpenRightTab],
+  );
+
+  const activeDocRef = useRef<CanvasDocument | null>(null);
+  activeDocRef.current = activeDoc;
+
+  const handleDeleteNode = useCallback(
+    async (nodeId: string) => {
+      const current = activeDocRef.current;
+      if (!current) return;
+      setErrorMsg(null);
+      if (!isLive) {
+        const nextDoc: CanvasDocument = {
+          ...current,
+          revision: current.revision + 1,
+          nodes: current.nodes.filter((n) => n.id !== nodeId),
+          edges: current.edges.filter((e) => e.fromNode !== nodeId && e.toNode !== nodeId),
+        };
+        setActiveDoc(nextDoc);
+        onNotify("已移除画布卡片。");
+        return;
+      }
+      setBusy(true);
+      try {
+        const patched = await w3bClient.patchCanvas(spaceId, current.id, {
+          baseRevision: current.revision,
+          operations: [{ op: "delete_node", nodeId }],
+        });
+        setActiveDoc(patched.canvas);
+        onNotify("已保存画布变更（移除卡片）。");
+      } catch (err) {
+        const msg = describeDaemonError(err, "移除画布节点失败");
+        setErrorMsg(msg);
+        onNotify(msg);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [isLive, onNotify, spaceId, w3bClient],
+  );
+
+  // Project canonical CanvasDocument into @xyflow/react nodes & edges
+  useEffect(() => {
+    if (!activeDoc) {
+      setNodes([]);
+      setEdges([]);
+      return;
+    }
+    setNodes(
+      activeDoc.nodes.map((node) =>
+        canvasNodeToFlowNode(node, refNotes, {
+          onOpenEvolution: (nid) => setEvolutionNodeId(nid),
+          onOpenRefNote: handleOpenRefNote,
+          onDeleteNode: (nid) => void handleDeleteNode(nid),
+        }),
+      ),
+    );
+    setEdges(activeDoc.edges.map(canvasEdgeToFlowEdge));
+  }, [activeDoc, handleDeleteNode, handleOpenRefNote, refNotes, setEdges, setNodes]);
+
+  const loadCanvasById = useCallback(
+    async (targetCanvasId: string) => {
+      if (!isLive || !spaceId) return;
+      setLoading(true);
+      setErrorMsg(null);
+      try {
+        const detail = await w3bClient.getCanvas(spaceId, targetCanvasId);
+        setActiveDoc(detail.canvas);
+        setRefNotes(detail.refNotes);
+      } catch (err) {
+        setErrorMsg(describeDaemonError(err, "读取画布详情失败"));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [isLive, spaceId, w3bClient],
+  );
+
+  const loadSpaceCanvases = useCallback(async () => {
+    if (!isLive) {
+      const demo = createDemoCanvasDocument(spaceId || "sp_flower_shop");
+      setCanvases([
+        {
+          id: demo.canvas.id,
+          spaceId: demo.canvas.spaceId,
+          compartmentId: demo.canvas.compartmentId,
+          title: demo.canvas.title,
+          kind: demo.canvas.kind,
+          revision: demo.canvas.revision,
+          tags: demo.canvas.tags,
+          nodeCount: demo.canvas.nodes.length,
+          edgeCount: demo.canvas.edges.length,
+          createdAtMs: demo.canvas.createdAtMs,
+          updatedAtMs: demo.canvas.updatedAtMs,
+        },
+      ]);
+      setActiveDoc(demo.canvas);
+      setRefNotes(demo.refNotes);
+      setErrorMsg(null);
+      setLoading(false);
+      return;
+    }
+
+    if (!spaceId) {
+      setCanvases([]);
+      setActiveDoc(null);
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await w3bClient.listCanvases(spaceId);
+      setCanvases(res.canvases);
+      if (res.canvases.length > 0) {
+        const first = res.canvases[0]!;
+        const detail = await w3bClient.getCanvas(spaceId, first.id);
+        setActiveDoc(detail.canvas);
+        setRefNotes(detail.refNotes);
+      } else {
+        setActiveDoc(null);
+        setRefNotes({});
+      }
+    } catch (err) {
+      setErrorMsg(describeDaemonError(err, "读取空间画布清单失败"));
+    } finally {
+      setLoading(false);
+    }
+  }, [isLive, spaceId, w3bClient]);
+
+  useEffect(() => {
+    void loadSpaceCanvases();
+  }, [loadSpaceCanvases]);
+
+  const handleCreateCanvas = async () => {
+    const title = newCanvasTitle.trim();
+    if (!title || busy) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const initialSpec = buildDefaultPricingSurfaceSpec(`surf_cnv_${Date.now().toString(36)}`);
+      if (!isLive) {
+        const now = Date.now();
+        const doc: CanvasDocument = {
+          id: `cnv_demo_${now}`,
+          spaceId: spaceId || "sp_flower_shop",
+          compartmentId: activeSpace?.compartmentId ?? "cmp_flower_shop",
+          title,
+          kind: "freeform",
+          revision: 1,
+          tags: [],
+          nodes: [
+            {
+              id: `node_calc_${now}`,
+              type: "text",
+              x: 80,
+              y: 80,
+              width: 300,
+              height: 190,
+              text: initialSpec.title,
+              silan: { surfaceSpec: initialSpec },
+            },
+          ],
+          edges: [],
+          createdAtMs: now,
+          updatedAtMs: now,
+        };
+        setCanvases((prev) => [
+          {
+            id: doc.id,
+            spaceId: doc.spaceId,
+            compartmentId: doc.compartmentId,
+            title: doc.title,
+            kind: doc.kind,
+            revision: 1,
+            tags: [],
+            nodeCount: 1,
+            edgeCount: 0,
+            createdAtMs: now,
+            updatedAtMs: now,
+          },
+          ...prev,
+        ]);
+        setActiveDoc(doc);
+        setNewCanvasOpen(false);
+        onNotify(`已新建画布「${title}」。`);
+        return;
+      }
+
+      if (!spaceId) {
+        setErrorMsg("请先选择一个有效空间后再新建画布。");
+        return;
+      }
+      const created = await w3bClient.createCanvas(spaceId, {
+        title,
+        kind: "freeform",
+        nodes: [
+          {
+            id: `node_intro_${Date.now().toString(36)}`,
+            type: "text",
+            x: 60,
+            y: 60,
+            width: 280,
+            height: 150,
+            text: `${title}\n拖拽卡片整理思路，也可嵌入动态笔记或个人小工具。`,
+          },
+          {
+            id: `node_tool_${Date.now().toString(36)}`,
+            type: "text",
+            x: 400,
+            y: 60,
+            width: 300,
+            height: 190,
+            text: initialSpec.title,
+            silan: { surfaceSpec: initialSpec },
+          },
+        ],
+        edges: [],
+      });
+      setActiveDoc(created.canvas);
+      const listRes = await w3bClient.listCanvases(spaceId);
+      setCanvases(listRes.canvases);
+      setNewCanvasOpen(false);
+      onNotify(`已在本机新建画布「${created.canvas.title}」。`);
+    } catch (err) {
+      const msg = describeDaemonError(err, "新建画布失败");
+      setErrorMsg(msg);
+      onNotify(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddNode = async (mode: "text" | "note" | "surface") => {
+    if (!activeDoc || busy) return;
+    const offset = activeDoc.nodes.length;
+    const x = 60 + (offset % 3) * 320;
+    const y = 60 + Math.floor(offset / 3) * 210;
+    const newId = `node_${mode}_${Date.now().toString(36)}`;
+    const firstNote = Object.values(notes).find((n) => !spaceId || n.spaceId === spaceId) ?? Object.values(notes)[0];
+
+    const newNode =
+      mode === "surface"
+        ? {
+            id: newId,
+            type: "text" as const,
+            x,
+            y,
+            width: 300,
+            height: 190,
+            text: "个人核价测算小工具",
+            silan: { surfaceSpec: buildDefaultPricingSurfaceSpec(`surf_${Date.now().toString(36)}`) },
+          }
+        : mode === "note" && firstNote
+          ? {
+              id: newId,
+              type: "text" as const,
+              x,
+              y,
+              width: 280,
+              height: 160,
+              text: `${firstNote.title}\n关联动态笔记第 ${firstNote.revision} 版`,
+              silan: { refNoteId: firstNote.id },
+            }
+          : {
+              id: newId,
+              type: "text" as const,
+              x,
+              y,
+              width: 260,
+              height: 140,
+              text: `新思路卡片 #${offset + 1}\n双击整理你的要点，拖动连线建立关联。`,
+            };
+
+    if (!isLive) {
+      setActiveDoc({
+        ...activeDoc,
+        revision: activeDoc.revision + 1,
+        nodes: [...activeDoc.nodes, newNode],
+      });
+      onNotify(mode === "surface" ? "已在画布加入个人小工具节点。" : mode === "note" ? "已嵌入动态笔记卡片。" : "已新增画布卡片。");
+      return;
+    }
+
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const patched = await w3bClient.patchCanvas(spaceId, activeDoc.id, {
+        baseRevision: activeDoc.revision,
+        operations: [{ op: "upsert_node", node: newNode }],
+      });
+      setActiveDoc(patched.canvas);
+      const detail = await w3bClient.getCanvas(spaceId, patched.canvas.id);
+      setRefNotes(detail.refNotes);
+      onNotify("已保存新节点到本机画布。");
+    } catch (err) {
+      const msg = describeDaemonError(err, "添加画布节点失败");
+      setErrorMsg(msg);
+      onNotify(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleNodeDragStop = useCallback(
+    async (_evt: unknown, draggedNode: SilanFlowNode) => {
+      const current = activeDocRef.current;
+      if (!current) return;
+      const x = Math.round(draggedNode.position.x);
+      const y = Math.round(draggedNode.position.y);
+
+      if (!isLive) {
+        setActiveDoc({
+          ...current,
+          revision: current.revision + 1,
+          nodes: current.nodes.map((n) => (n.id === draggedNode.id ? { ...n, x, y } : n)),
+        });
+        return;
+      }
+
+      try {
+        const patched = await w3bClient.patchCanvas(spaceId, current.id, {
+          baseRevision: current.revision,
+          operations: [{ op: "move_node", nodeId: draggedNode.id, x, y }],
+        });
+        setActiveDoc(patched.canvas);
+      } catch (err) {
+        setErrorMsg(describeDaemonError(err, "保存节点拖拽位置失败"));
+      }
+    },
+    [isLive, spaceId, w3bClient],
+  );
+
+  const handleConnect = useCallback(
+    async (connection: Connection) => {
+      const current = activeDocRef.current;
+      if (!current || !connection.source || !connection.target) return;
+      const edgeId = `edge_${Date.now().toString(36)}`;
+      setEdges((eds) => addEdge({ ...connection, id: edgeId, type: "smoothstep" }, eds));
+
+      const newEdge = {
+        id: edgeId,
+        fromNode: connection.source,
+        toNode: connection.target,
+        label: "关联",
+      };
+
+      if (!isLive) {
+        setActiveDoc({
+          ...current,
+          revision: current.revision + 1,
+          edges: [...current.edges, newEdge],
+        });
+        onNotify("已建立节点连线。");
+        return;
+      }
+
+      try {
+        const patched = await w3bClient.patchCanvas(spaceId, current.id, {
+          baseRevision: current.revision,
+          operations: [{ op: "upsert_edge", edge: newEdge }],
+        });
+        setActiveDoc(patched.canvas);
+        onNotify("已保存节点连线到本机画布。");
+      } catch (err) {
+        const msg = describeDaemonError(err, "保存画布连线失败");
+        setErrorMsg(msg);
+        onNotify(msg);
+      }
+    },
+    [isLive, onNotify, setEdges, spaceId, w3bClient],
+  );
+
+  const handleExportObsidianCanvas = async () => {
+    if (!activeDoc || busy) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const jsonCanvas = isLive
+        ? await w3bClient.exportJsonCanvas(spaceId, activeDoc.id)
+        : canvasDocToJsonCanvas10(activeDoc);
+      const text = JSON.stringify(jsonCanvas, null, 2);
+      if (typeof window !== "undefined" && typeof URL.createObjectURL === "function") {
+        const blob = new Blob([text], { type: "application/json;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = `${activeDoc.title.replace(/[^\w\u4e00-\u9fa5.-]+/g, "-") || activeDoc.id}.canvas`;
+        anchor.click();
+        URL.revokeObjectURL(url);
+      }
+      onNotify(`已导出标准 Obsidian JSON Canvas（${jsonCanvas.nodes.length} 个节点）。`);
+    } catch (err) {
+      const msg = describeDaemonError(err, "导出 .canvas 文件失败");
+      setErrorMsg(msg);
+      onNotify(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleImportObsidianCanvas = async () => {
+    const rawText = importJsonDraft.trim();
+    if (!rawText || busy) return;
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawText);
+    } catch {
+      setErrorMsg("导入内容不是有效的 JSON Canvas (.canvas) 格式。");
+      return;
+    }
+
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      if (!isLive) {
+        const obj = parsedJson as { nodes?: CanvasDocument["nodes"]; edges?: CanvasDocument["edges"] };
+        const now = Date.now();
+        const imported: CanvasDocument = {
+          id: `cnv_imp_${now}`,
+          spaceId: spaceId || "sp_flower_shop",
+          compartmentId: activeSpace?.compartmentId ?? "cmp_flower_shop",
+          title: "导入的 Obsidian 画布",
+          kind: "freeform",
+          revision: 1,
+          tags: ["imported"],
+          nodes: Array.isArray(obj.nodes) ? obj.nodes : [],
+          edges: Array.isArray(obj.edges) ? obj.edges : [],
+          createdAtMs: now,
+          updatedAtMs: now,
+        };
+        setActiveDoc(imported);
+        setCanvases((prev) => [
+          {
+            id: imported.id,
+            spaceId: imported.spaceId,
+            compartmentId: imported.compartmentId,
+            title: imported.title,
+            kind: imported.kind,
+            revision: 1,
+            tags: imported.tags,
+            nodeCount: imported.nodes.length,
+            edgeCount: imported.edges.length,
+            createdAtMs: now,
+            updatedAtMs: now,
+          },
+          ...prev,
+        ]);
+        setImportOpen(false);
+        setImportJsonDraft("");
+        onNotify(`已导入 .canvas 画布（${imported.nodes.length} 个节点）。`);
+        return;
+      }
+
+      if (!spaceId) {
+        setErrorMsg("请先选择一个有效空间后再导入画布。");
+        return;
+      }
+      const res = await w3bClient.importJsonCanvas(spaceId, {
+        title: "导入的 Obsidian 画布",
+        canvas: parsedJson as CanvasDocument,
+      });
+      setActiveDoc(res.canvas);
+      const listRes = await w3bClient.listCanvases(spaceId);
+      setCanvases(listRes.canvases);
+      setImportOpen(false);
+      setImportJsonDraft("");
+      onNotify(`已成功导入「${res.canvas.title}」（${res.canvas.nodes.length} 个节点）。`);
+    } catch (err) {
+      const msg = describeDaemonError(err, "导入 .canvas 失败");
+      setErrorMsg(msg);
+      onNotify(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const flowDefaultViewport = useMemo(() => ({ x: 16, y: 16, zoom: compact ? 0.8 : 0.92 }), [compact]);
+
+  return (
+    <div className="w3b-canvas-shell" data-infinite-canvas-view="">
+      <div className="w3b-canvas-toolbar">
+        <div className="w3b-canvas-toolbar-group">
+          {onClose ? (
+            <Button size="sm" variant="ghost" leading={<Icon name="arrow-left" size="xs" />} onClick={onClose}>
+              返回空间
+            </Button>
+          ) : null}
+          <span className="w3a-card-title">无边画布 · {spaceName}</span>
+          {activeDoc ? (
+            <Badge variant="outline" className="w3a-tabular" data-canvas-revision="">
+              第 {activeDoc.revision} 版 · {activeDoc.nodes.length} 卡片
+            </Badge>
+          ) : null}
+        </div>
+
+        <div className="w3b-canvas-toolbar-group">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!activeDoc || busy}
+            data-canvas-add-text=""
+            onClick={() => void handleAddNode("text")}
+          >
+            + 思路卡片
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!activeDoc || busy}
+            data-canvas-add-note=""
+            onClick={() => void handleAddNode("note")}
+          >
+            + 嵌入笔记
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!activeDoc || busy}
+            data-canvas-add-surface=""
+            onClick={() => void handleAddNode("surface")}
+          >
+            + 个人小工具
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            leading={<Icon name="upload" size="xs" />}
+            data-canvas-import-btn=""
+            onClick={() => setImportOpen(true)}
+          >
+            导入 .canvas
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            leading={<Icon name="download" size="xs" />}
+            disabled={!activeDoc || busy}
+            data-canvas-export-btn=""
+            onClick={() => void handleExportObsidianCanvas()}
+          >
+            导出 .canvas
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={busy}
+            data-canvas-new-btn=""
+            onClick={() => setNewCanvasOpen(true)}
+          >
+            新建画布
+          </Button>
+        </div>
+      </div>
+
+      {canvases.length > 0 ? (
+        <div className="w3b-canvas-picker-strip" role="tablist" aria-label="空间画布列表">
+          {canvases.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={activeDoc?.id === item.id}
+              className={`w3b-canvas-tab-btn${activeDoc?.id === item.id ? " is-active" : ""}`}
+              data-canvas-tab={item.id}
+              onClick={() => {
+                if (isLive) void loadCanvasById(item.id);
+              }}
+            >
+              {item.title}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {errorMsg ? (
+        <div className="w3a-banner w3a-banner-danger" role="alert" data-canvas-error="">
+          <div className="w3a-banner-left">
+            <Icon name="alert-circle" size="xs" />
+            <span>{errorMsg}</span>
+          </div>
+          <Button size="sm" variant="ghost" onClick={() => setErrorMsg(null)}>
+            知道了
+          </Button>
+        </div>
+      ) : null}
+
+      {loading ? (
+        <div className="w3a-empty-box">正在加载空间无边画布…</div>
+      ) : !activeDoc ? (
+        <div className="w3a-empty-box" data-canvas-empty="">
+          <Icon name="grid" size="md" />
+          <span>当前空间尚未建立无边画布；点击「新建画布」或导入 Obsidian `.canvas` 即可开始。</span>
+        </div>
+      ) : (
+        <div className="w3b-canvas-stage" data-canvas-stage={activeDoc.id}>
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={NODE_TYPES}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            onNodeDragStop={handleNodeDragStop}
+            onConnect={handleConnect}
+            defaultViewport={flowDefaultViewport}
+            proOptions={{ hideAttribution: true }}
+            fitView
+            fitViewOptions={{ padding: 0.22 }}
+          >
+            <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
+            <Controls showInteractive={false} />
+            {!compact ? (
+              <MiniMap position="top-right" className="w3b-canvas-minimap" pannable zoomable />
+            ) : null}
+            <Panel position="bottom-right">
+              <div className="w3b-canvas-attribution" data-xyflow-attribution="">
+                画布引擎：@xyflow/react (MIT) · 兼容 JSON Canvas 1.0
+              </div>
+            </Panel>
+          </ReactFlow>
+        </div>
+      )}
+
+      {/* New Canvas Dialog */}
+      <Dialog.Root open={newCanvasOpen} onOpenChange={setNewCanvasOpen}>
+        <Dialog.Portal>
+          <Dialog.Content aria-label="新建无边画布" data-new-canvas-dialog="">
+            <Dialog.Header>
+              <div>
+                <Dialog.Title>新建无边画布</Dialog.Title>
+                <Dialog.Description>
+                  遵循开放 JSON Canvas 1.0 标准，随时可导出给 Obsidian 或其他工具继续编辑。
+                </Dialog.Description>
+              </div>
+            </Dialog.Header>
+            <Dialog.Body>
+              <div className="w3b-field-col">
+                <label className="w3b-field-label" htmlFor="w3b-new-canvas-title">
+                  画布名称
+                </label>
+                <Input
+                  id="w3b-new-canvas-title"
+                  size="sm"
+                  value={newCanvasTitle}
+                  onValueChange={setNewCanvasTitle}
+                  placeholder="例如：春季新品筹备看板"
+                  data-new-canvas-title-input=""
+                />
+              </div>
+            </Dialog.Body>
+            <Dialog.Footer split>
+              <Button variant="secondary" onClick={() => setNewCanvasOpen(false)}>
+                取消
+              </Button>
+              <Button
+                variant="primary"
+                loading={busy}
+                disabled={newCanvasTitle.trim().length === 0}
+                data-confirm-new-canvas-btn=""
+                onClick={() => void handleCreateCanvas()}
+              >
+                创建画布
+              </Button>
+            </Dialog.Footer>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* Import Obsidian .canvas Dialog */}
+      <Dialog.Root open={importOpen} onOpenChange={setImportOpen}>
+        <Dialog.Portal>
+          <Dialog.Content aria-label="导入 Obsidian .canvas" data-import-canvas-dialog="">
+            <Dialog.Header>
+              <div>
+                <Dialog.Title>导入 Obsidian `.canvas` 文件</Dialog.Title>
+                <Dialog.Description>
+                  选择本地 `.canvas` 文件或直接粘贴 JSON Canvas 1.0 内容，所有节点与连线将原样导入当前空间。
+                </Dialog.Description>
+              </div>
+            </Dialog.Header>
+            <Dialog.Body>
+              <div className="w3b-panel-stack">
+                <input
+                  ref={importFileInputRef}
+                  type="file"
+                  accept=".canvas,.json,application/json"
+                  className="w3b-dropzone-input"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const text = await file.text();
+                    setImportJsonDraft(text);
+                  }}
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leading={<Icon name="upload" size="xs" />}
+                  onClick={() => importFileInputRef.current?.click()}
+                >
+                  选择本地 .canvas 文件
+                </Button>
+                <Textarea
+                  aria-label="粘贴 .canvas JSON 内容"
+                  value={importJsonDraft}
+                  onValueChange={setImportJsonDraft}
+                  rows={6}
+                  placeholder='{"nodes": [...], "edges": [...]}'
+                  data-import-canvas-textarea=""
+                />
+              </div>
+            </Dialog.Body>
+            <Dialog.Footer split>
+              <Button variant="secondary" onClick={() => setImportOpen(false)}>
+                取消
+              </Button>
+              <Button
+                variant="primary"
+                loading={busy}
+                disabled={importJsonDraft.trim().length === 0}
+                data-confirm-import-canvas-btn=""
+                onClick={() => void handleImportObsidianCanvas()}
+              >
+                导入画布
+              </Button>
+            </Dialog.Footer>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* C1 Rule Evolution Dialog launched directly from a Personal Software canvas node */}
+      {evolutionNodeId && activeDoc ? (
+        <Suspense fallback={null}>
+          <PersonalSoftwareEvolutionPanel
+            open={true}
+            connectionMode={connectionMode}
+            w3bClient={w3bClient}
+            spaceId={spaceId || activeDoc.spaceId}
+            spaceName={spaceName}
+            initialCanvasId={activeDoc.id}
+            initialNodeId={evolutionNodeId}
+            onClose={() => setEvolutionNodeId(null)}
+            onNotify={onNotify}
+            onEvolved={(updatedSpec) => {
+              setActiveDoc((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      revision: prev.revision + 1,
+                      nodes: prev.nodes.map((n) =>
+                        n.id === evolutionNodeId
+                          ? { ...n, silan: { ...(n.silan ?? {}), surfaceSpec: updatedSpec } }
+                          : n,
+                      ),
+                    }
+                  : prev,
+              );
+            }}
+          />
+        </Suspense>
+      ) : null}
+    </div>
+  );
+}
+
+export default InfiniteCanvasView;

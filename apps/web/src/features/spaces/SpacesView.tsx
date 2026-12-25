@@ -1,19 +1,30 @@
 import { Suspense, lazy, useState } from "react";
 import { Badge, Button, Dialog, Icon, Input } from "@silan/ui";
+import type { SilanDaemonClient } from "../../transport/daemon-client.ts";
 import type { SilanW3aClient } from "../../transport/w3a-client.ts";
-import type { ConnectionMode, WorkbenchSpaceItem } from "../../workbench/types.ts";
+import type { SilanW3bClient, W3bShredded410Handler } from "../../transport/w3b-client.ts";
+import type { ConnectionMode, WorkbenchNoteItem, WorkbenchSpaceItem } from "../../workbench/types.ts";
 import { SHARED_ISOLATION_DISCLOSURE } from "./spaces-helpers.ts";
 
 const SharedSpacePanel = lazy(() =>
   import("./SharedSpacePanel.tsx").then((m) => ({ default: m.SharedSpacePanel })),
 );
 
+const InfiniteCanvasView = lazy(() =>
+  import("../canvas/InfiniteCanvasView.tsx").then((m) => ({ default: m.InfiniteCanvasView })),
+);
+
 export interface SpacesViewProps {
   readonly connectionMode: ConnectionMode;
   readonly client: SilanW3aClient;
+  readonly daemonClient?: SilanDaemonClient;
+  readonly w3bClient?: SilanW3bClient;
+  readonly onShredded410?: W3bShredded410Handler;
   readonly activeSpace: WorkbenchSpaceItem | null;
   readonly spaces: readonly WorkbenchSpaceItem[];
+  readonly notes?: Readonly<Record<string, WorkbenchNoteItem>>;
   readonly onSelectSpace: (spaceId: string) => void;
+  readonly onOpenRightTab?: (tabId: string) => void;
   readonly onOpenForgetSpace: (spaceId: string) => void;
   readonly onCreatePersonalSpace: (input: { name: string; description?: string }) => Promise<boolean>;
   readonly onRefreshSpaces: () => Promise<void>;
@@ -31,9 +42,14 @@ export interface SpacesViewProps {
 export function SpacesView({
   connectionMode,
   client,
+  daemonClient,
+  w3bClient,
+  onShredded410,
   activeSpace,
   spaces,
+  notes = {},
   onSelectSpace,
+  onOpenRightTab,
   onOpenForgetSpace,
   onCreatePersonalSpace,
   onRefreshSpaces,
@@ -41,6 +57,7 @@ export function SpacesView({
   onNotify,
 }: SpacesViewProps) {
   const [createOpen, setCreateOpen] = useState(false);
+  const [canvasOpen, setCanvasOpen] = useState(false);
   const [spaceName, setSpaceName] = useState("");
   const [spaceDesc, setSpaceDesc] = useState("");
   const [creating, setCreating] = useState(false);
@@ -102,6 +119,20 @@ export function SpacesView({
           ))}
         </div>
         <div className="wb-ctx-grant-actions">
+          {w3bClient || daemonClient ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              leading={<Icon name="grid" size="xs" />}
+              data-space-open-canvas={space.id}
+              onClick={() => {
+                onSelectSpace(space.id);
+                setCanvasOpen(true);
+              }}
+            >
+              无边画布
+            </Button>
+          ) : null}
           <Button size="sm" variant="secondary" onClick={() => onSelectSpace(space.id)}>
             进入空间
           </Button>
@@ -118,6 +149,34 @@ export function SpacesView({
     </article>
   );
 
+  if (canvasOpen && (w3bClient || daemonClient)) {
+    return (
+      <div className="wb-page-scroll" data-secondary-view="spaces" data-spaces-canvas-mode="true">
+        <div className="w3a-page-wide" style={{ height: "100%" }}>
+          <Suspense
+            fallback={
+              <section className="wb-section-card">
+                <p className="w3a-muted">正在按需加载无边画布引擎…</p>
+              </section>
+            }
+          >
+            <InfiniteCanvasView
+              connectionMode={connectionMode}
+              daemonClient={daemonClient}
+              w3bClient={w3bClient}
+              onShredded410={onShredded410}
+              activeSpace={activeSpace}
+              notes={notes}
+              onOpenRightTab={onOpenRightTab}
+              onClose={() => setCanvasOpen(false)}
+              onNotify={onNotify}
+            />
+          </Suspense>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="wb-page-scroll" data-secondary-view="spaces">
       <div className="w3a-page-wide">
@@ -129,6 +188,17 @@ export function SpacesView({
             </p>
           </div>
           <div className="w3a-page-actions">
+            {w3bClient || daemonClient ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                leading={<Icon name="grid" size="xs" />}
+                data-spaces-open-canvas-btn=""
+                onClick={() => setCanvasOpen(true)}
+              >
+                打开无边画布
+              </Button>
+            ) : null}
             <Button
               size="sm"
               variant="primary"

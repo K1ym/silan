@@ -1,0 +1,305 @@
+/* ============================================================================
+   Silan FE-W3b Feature Surfaces (C1 Evolution · Cross-Device · Connectors/2PC · Upgrade Rollback · PWA Safe Area)
+   100% @silan/ui tokens.css · Zero raw colors/radii · Zero blur · Zero vh
+   ============================================================================ */
+
+/* ── Shared W3b Layout & Cards ── */
+.w3b-panel-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.w3b-subcard {
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  background-color: var(--color-bg-subtle);
+  box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+[data-theme="dark"] .w3b-subcard {
+  background-color: var(--color-bg-embedded-card);
+  box-shadow:
+    inset 0 var(--hairline) 0 0 var(--color-border-specular),
+    inset 0 0 0 var(--hairline) var(--color-border-hairline);
+}
+
+.w3b-elevated-card {
+  border-radius: var(--radius-lg);
+  padding: var(--space-3);
+  background-color: var(--color-bg-elevated);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.w3b-c1-dialog {
+  width: min(740px, calc(100% - 32px));
+  max-width: 740px;
+}
+
+.w3b-formula-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.w3b-formula-code {
+  padding: var(--space-1) var(--space-1-5);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-bg-canvas);
+  box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  font-family: var(--font-mono);
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.w3b-layer-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2-5);
+}
+
+.w3b-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2-5);
+}
+
+.w3b-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.w3b-kv-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  min-width: 0;
+}
+
+.w3b-kv-key {
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.w3b-kv-val {
+  color: var(--color-text-primary);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums lining-nums;
+  white-space: nowrap;
+}
+
+.w3b-kv-val-accent {
+  color: var(--color-accent-text);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.w3b-pill-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.w3b-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding-top: var(--space-2);
+  border-top: var(--hairline) solid var(--color-border-hairline);
+}
+
+.w3b-action-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* ── Today Persisted Widget Controls ── */
+.w3b-widget-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  flex-shrink: 0;
+}
+
+.w3b-widget-space-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  color: var(--color-text-tertiary);
+}
+
+/* ── Multimodal Upload Dropzone & Preview ── */
+.w3b-dropzone {
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  background-color: var(--color-bg-subtle);
+  box-shadow: inset 0 0 0 var(--hairline) var(--color-border-strong);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: var(--space-2);
+  cursor: pointer;
+  transition: background-color var(--duration-micro) var(--ease-standard);
+}
+
+.w3b-dropzone:hover {
+  background-color: var(--color-fill-hover);
+}
+
+.w3b-dropzone-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.w3b-preview-pre {
+  margin: 0;
+  padding: var(--space-2-5);
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-canvas);
+  box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  font-family: var(--font-mono);
+  font-size: var(--type-mono-sm-size);
+  line-height: var(--type-mono-sm-lh);
+  color: var(--color-text-primary);
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ── Payment 2PC & Email Draft Pre-Send Cards ── */
+.w3b-amount-hero {
+  font-size: var(--type-title-md-size);
+  line-height: var(--type-title-md-lh);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.w3b-boundary-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-subtle);
+  box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--color-text-secondary);
+}
+
+.w3b-meter-bar {
+  width: 100%;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background-color: var(--color-fill-active);
+  overflow: hidden;
+}
+
+.w3b-meter-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background-color: var(--color-accent-solid);
+  transition: width var(--duration-fast) var(--ease-out);
+}
+
+.w3b-email-body-box {
+  padding: var(--space-2-5);
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-canvas);
+  box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  font-size: var(--type-body-sm-size);
+  line-height: var(--type-body-lh);
+  color: var(--color-text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.w3b-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2-5);
+}
+
+.w3b-field-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.w3b-field-label {
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-secondary);
+}
+
+/* ── PWA Safe-Area Enhancements (Mobile Notch / Home Indicator) ── */
+@media (max-width: 599px) {
+  .wb-center-topbar {
+    padding-top: calc(var(--space-1-5) + env(safe-area-inset-top, 0px));
+    padding-left: calc(var(--space-3) + env(safe-area-inset-left, 0px));
+    padding-right: calc(var(--space-3) + env(safe-area-inset-right, 0px));
+  }
+
+  .wb-dock-wrap {
+    padding-left: calc(var(--space-3) + env(safe-area-inset-left, 0px));
+    padding-right: calc(var(--space-3) + env(safe-area-inset-right, 0px));
+    padding-bottom: calc(var(--space-2-5) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .wb-mobile-pill-nav {
+    margin-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .wb-right-body {
+    padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .w3b-layer-grid,
+  .w3b-diff-grid,
+  .w3b-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 900px) {
+  .w3b-layer-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

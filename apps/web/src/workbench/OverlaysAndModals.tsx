@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import {
   AuthorizedDeviceListPanel,
   Badge,
@@ -14,14 +14,32 @@ import {
   type RevokedDeviceReceipt,
 } from "@silan/ui";
 import type { MotionMode, ThemeMode } from "@silan/ui/foundation";
+import type { SilanDaemonClient } from "../transport/daemon-client.ts";
+import type { W3bShredded410Handler } from "../transport/w3b-client.ts";
 import type {
   ConnectionMode,
   WorkbenchSpaceItem,
   WorkbenchThreadItem,
 } from "./types.ts";
 
+const CrossDeviceControlPanel = lazy(() =>
+  import("../features/cross-device/CrossDeviceControlPanel.tsx").then((m) => ({
+    default: m.CrossDeviceControlPanel,
+  })),
+);
+
+const UpgradeRollbackPanel = lazy(() =>
+  import("../features/connectors-backup/UpgradeRollbackPanel.tsx").then((m) => ({
+    default: m.UpgradeRollbackPanel,
+  })),
+);
+
 export interface OverlaysAndModalsProps {
   isOfflineDemo: boolean;
+  daemonClient?: SilanDaemonClient;
+  onShredded410?: W3bShredded410Handler;
+  activeSpaceId?: string;
+  onNotify?: (message: string) => void;
   commandPaletteOpen: boolean;
   settingsOpen: boolean;
   authModalOpen: boolean;
@@ -64,6 +82,10 @@ export interface OverlaysAndModalsProps {
  */
 export function OverlaysAndModals({
   isOfflineDemo,
+  daemonClient,
+  onShredded410,
+  activeSpaceId,
+  onNotify,
   commandPaletteOpen,
   settingsOpen,
   authModalOpen,
@@ -99,6 +121,7 @@ export function OverlaysAndModals({
   const [cmdQuery, setCmdQuery] = useState("");
   const [tokenDraft, setTokenDraft] = useState("");
   const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [settingsExtraTab, setSettingsExtraTab] = useState<"none" | "relay" | "backup">("none");
 
   const normalizedQuery = cmdQuery.trim().toLowerCase();
 
@@ -359,6 +382,56 @@ export function OverlaysAndModals({
                   recentlyRevokedReceipt={revokedDeviceReceipt}
                   onRequestRevokeDevice={onRevokeDevice}
                 />
+
+                {daemonClient ? (
+                  <div className="wb-subtle-box">
+                    <div className="wb-settings-row">
+                      <span>跨设备中继与升级快照</span>
+                      <div className="w3b-action-group">
+                        <Button
+                          size="sm"
+                          variant={settingsExtraTab === "relay" ? "primary" : "secondary"}
+                          data-settings-open-relay=""
+                          onClick={() => setSettingsExtraTab((prev) => (prev === "relay" ? "none" : "relay"))}
+                        >
+                          跨设备节点
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant={settingsExtraTab === "backup" ? "primary" : "secondary"}
+                          data-settings-open-backup=""
+                          onClick={() => setSettingsExtraTab((prev) => (prev === "backup" ? "none" : "backup"))}
+                        >
+                          数据保护与回退
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+
+                {daemonClient && settingsExtraTab === "relay" ? (
+                  <Suspense fallback={<p className="w3a-muted">正在读取跨设备节点与中继状态…</p>}>
+                    <CrossDeviceControlPanel
+                      connectionMode={connectionMode}
+                      daemonClient={daemonClient}
+                      onShredded410={onShredded410}
+                      activeSpaceId={activeSpaceId}
+                      compact
+                      onNotify={onNotify ?? (() => {})}
+                    />
+                  </Suspense>
+                ) : null}
+
+                {daemonClient && settingsExtraTab === "backup" ? (
+                  <Suspense fallback={<p className="w3a-muted">正在读取升级前快照…</p>}>
+                    <UpgradeRollbackPanel
+                      connectionMode={connectionMode}
+                      daemonClient={daemonClient}
+                      onShredded410={onShredded410}
+                      onNotify={onNotify ?? (() => {})}
+                    />
+                  </Suspense>
+                ) : null}
 
                 {/* Model spend stays exclusively in Settings, never in daily collaboration cards */}
                 <div className="wb-subtle-box">

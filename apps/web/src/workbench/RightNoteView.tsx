@@ -18,6 +18,7 @@ export interface RightNoteViewProps {
   onSaveParagraph: (blockId: string, content: string, baseRevision?: number) => void;
   onAcknowledgeReread: () => void;
   onUpdateSurfaceQty: (blockId: string, delta: number) => void;
+  onOpenPersonalSoftwareEvolution?: () => void;
   onTriggerSampleConflict: () => void;
   onResolveConflict: (
     blockId: string,
@@ -41,6 +42,7 @@ export function RightNoteView({
   onSaveParagraph,
   onAcknowledgeReread,
   onUpdateSurfaceQty,
+  onOpenPersonalSoftwareEvolution,
   onTriggerSampleConflict,
   onResolveConflict,
 }: RightNoteViewProps) {
@@ -158,9 +160,21 @@ export function RightNoteView({
                 >
                   <div className="wb-surface-head">
                     <span className="wb-surface-title">{meta.title}</span>
-                    <Badge variant="outline" tone="success">
-                      ✓ 模块完好 · 离线可用
-                    </Badge>
+                    <div className="w3b-action-group">
+                      <Badge variant="outline" tone="success">
+                        ✓ 模块完好 · 离线可用
+                      </Badge>
+                      {onOpenPersonalSoftwareEvolution ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          data-note-surface-evolve={block.id}
+                          onClick={onOpenPersonalSoftwareEvolution}
+                        >
+                          规则演进
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
                   <div className="wb-surface-formula">{meta.formulaSummary}</div>
                   {hasCalcStepper ? (

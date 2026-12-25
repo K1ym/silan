@@ -28,6 +28,7 @@ export interface BottomCommandDockProps {
   onDismissLiveActivity: () => void;
   onOpenArtifactTab: (tabId: string) => void;
   onOpenRightTabByKind: (kind: RightWorkbenchTabKind) => void;
+  onOpenMultimodalUpload?: () => void;
   onSelectPromptMode: (modeLabel: string) => void;
   onSelectPromptRoute: (routeLabel: string) => void;
   onNewSidechat: () => void;
@@ -56,6 +57,7 @@ export function BottomCommandDock({
   onDismissLiveActivity,
   onOpenArtifactTab,
   onOpenRightTabByKind,
+  onOpenMultimodalUpload,
   onSelectPromptMode,
   onSelectPromptRoute,
   onNewSidechat,
@@ -91,37 +93,49 @@ export function BottomCommandDock({
           />
           <Menu.Portal>
             <Menu.Content side="top" align="start" sideOffset={8} aria-label="指令与附件选项">
-              <Menu.GroupLabel>附件与原件</Menu.GroupLabel>
-              <Menu.Item
-                leading={<Icon name="paperclip" size="xs" />}
-                onSelect={() => onOpenRightTabByKind("files")}
-              >
-                添加文件或照片
-              </Menu.Item>
-              <Menu.Item
-                leading={<Icon name="file-text" size="xs" />}
-                onSelect={() => onOpenRightTabByKind("note")}
-              >
-                引用动态笔记
-              </Menu.Item>
+              <Menu.Group>
+                <Menu.GroupLabel>附件与原件</Menu.GroupLabel>
+                {onOpenMultimodalUpload ? (
+                  <Menu.Item
+                    leading={<Icon name="upload" size="xs" />}
+                    onSelect={onOpenMultimodalUpload}
+                  >
+                    上传 PDF / 表格 / 图片
+                  </Menu.Item>
+                ) : null}
+                <Menu.Item
+                  leading={<Icon name="paperclip" size="xs" />}
+                  onSelect={() => onOpenRightTabByKind("files")}
+                >
+                  添加文件或照片
+                </Menu.Item>
+                <Menu.Item
+                  leading={<Icon name="file-text" size="xs" />}
+                  onSelect={() => onOpenRightTabByKind("note")}
+                >
+                  引用动态笔记
+                </Menu.Item>
+              </Menu.Group>
               <Menu.Separator />
-              <Menu.GroupLabel>当前空间 · {activeSpaceName}</Menu.GroupLabel>
-              <Menu.Item
-                leading={<Icon name="sliders" size="xs" />}
-                onSelect={() =>
-                  onSelectPromptMode(promptModeLabel === "标准整理" ? "深度核对" : "标准整理")
-                }
-              >
-                整理方式：{promptModeLabel}
-              </Menu.Item>
-              <Menu.Item
-                leading={<Icon name="layers" size="xs" />}
-                onSelect={() =>
-                  onSelectPromptRoute(promptRouteLabel === "自动路由" ? "仅本机处理" : "自动路由")
-                }
-              >
-                处理偏好：{promptRouteLabel}
-              </Menu.Item>
+              <Menu.Group>
+                <Menu.GroupLabel>当前空间 · {activeSpaceName}</Menu.GroupLabel>
+                <Menu.Item
+                  leading={<Icon name="sliders" size="xs" />}
+                  onSelect={() =>
+                    onSelectPromptMode(promptModeLabel === "标准整理" ? "深度核对" : "标准整理")
+                  }
+                >
+                  整理方式：{promptModeLabel}
+                </Menu.Item>
+                <Menu.Item
+                  leading={<Icon name="layers" size="xs" />}
+                  onSelect={() =>
+                    onSelectPromptRoute(promptRouteLabel === "自动路由" ? "仅本机处理" : "自动路由")
+                  }
+                >
+                  处理偏好：{promptRouteLabel}
+                </Menu.Item>
+              </Menu.Group>
               <Menu.Separator />
               <Menu.Item leading={<Icon name="plus" size="xs" />} onSelect={onNewSidechat}>
                 分流为独立支线对话

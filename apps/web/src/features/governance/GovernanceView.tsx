@@ -6,8 +6,10 @@ import {
   Icon,
   type FourControlActionDescriptor,
 } from "@silan/ui";
+import type { SilanDaemonClient } from "../../transport/daemon-client.ts";
 import { describeDaemonError } from "../../transport/live-actions.ts";
 import type { SilanW3aClient } from "../../transport/w3a-client.ts";
+import type { SilanW3bClient, W3bShredded410Handler } from "../../transport/w3b-client.ts";
 import type { LedgerCommitment } from "../../transport/w3a-types.ts";
 import type {
   ConnectionMode,
@@ -28,9 +30,36 @@ const RollbackGovernancePanel = lazy(() =>
   import("./RollbackGovernancePanel.tsx").then((m) => ({ default: m.RollbackGovernancePanel })),
 );
 
+const CrossDeviceControlPanel = lazy(() =>
+  import("../cross-device/CrossDeviceControlPanel.tsx").then((m) => ({
+    default: m.CrossDeviceControlPanel,
+  })),
+);
+
+const PaymentApprovalPanel = lazy(() =>
+  import("../connectors-backup/PaymentApprovalPanel.tsx").then((m) => ({
+    default: m.PaymentApprovalPanel,
+  })),
+);
+
+const EmailDraftPreviewPanel = lazy(() =>
+  import("../connectors-backup/EmailDraftPreviewPanel.tsx").then((m) => ({
+    default: m.EmailDraftPreviewPanel,
+  })),
+);
+
+const UpgradeRollbackPanel = lazy(() =>
+  import("../connectors-backup/UpgradeRollbackPanel.tsx").then((m) => ({
+    default: m.UpgradeRollbackPanel,
+  })),
+);
+
 export interface GovernanceViewProps {
   readonly connectionMode: ConnectionMode;
   readonly client: SilanW3aClient;
+  readonly daemonClient?: SilanDaemonClient;
+  readonly w3bClient?: SilanW3bClient;
+  readonly onShredded410?: W3bShredded410Handler;
   readonly activeSpace: WorkbenchSpaceItem | null;
   readonly commitments: readonly TaskCommitmentItem[];
   readonly grants: readonly ContextGrantItem[];
@@ -52,6 +81,9 @@ export interface GovernanceViewProps {
 export function GovernanceView({
   connectionMode,
   client,
+  daemonClient,
+  w3bClient,
+  onShredded410,
   activeSpace,
   commitments,
   grants,
@@ -343,6 +375,85 @@ export function GovernanceView({
             onNotify={onNotify}
           />
         </Suspense>
+
+        {/* 5. B3 Cross-Device Standby Relay & Authorized Nodes */}
+        {w3bClient || daemonClient ? (
+          <Suspense
+            fallback={
+              <section className="wb-section-card">
+                <p className="w3a-muted">正在加载跨设备轻待命与个人电脑节点控制…</p>
+              </section>
+            }
+          >
+            <CrossDeviceControlPanel
+              connectionMode={connectionMode}
+              daemonClient={daemonClient}
+              w3bClient={w3bClient}
+              onShredded410={onShredded410}
+              activeSpaceId={activeSpace?.id}
+              onNotify={onNotify}
+            />
+          </Suspense>
+        ) : null}
+
+        {/* 6. Payment 2PC Confirmation & Email Draft Pre-Send Verification */}
+        {w3bClient || daemonClient ? (
+          <div className="w3a-grid-2">
+            <Suspense
+              fallback={
+                <section className="wb-section-card">
+                  <p className="w3a-muted">正在加载付款二次确认与限额面板…</p>
+                </section>
+              }
+            >
+              <PaymentApprovalPanel
+                connectionMode={connectionMode}
+                daemonClient={daemonClient}
+                w3bClient={w3bClient}
+                onShredded410={onShredded410}
+                activeSpaceId={activeSpace?.id ?? ""}
+                activeSpaceName={activeSpace?.name ?? "当前空间"}
+                onNotify={onNotify}
+              />
+            </Suspense>
+
+            <Suspense
+              fallback={
+                <section className="wb-section-card">
+                  <p className="w3a-muted">正在加载邮件草稿发前核对…</p>
+                </section>
+              }
+            >
+              <EmailDraftPreviewPanel
+                connectionMode={connectionMode}
+                daemonClient={daemonClient}
+                w3bClient={w3bClient}
+                onShredded410={onShredded410}
+                activeSpaceId={activeSpace?.id ?? ""}
+                onNotify={onNotify}
+              />
+            </Suspense>
+          </div>
+        ) : null}
+
+        {/* 7. Atomic Pre-Upgrade Snapshots & Safe Rollback */}
+        {w3bClient || daemonClient ? (
+          <Suspense
+            fallback={
+              <section className="wb-section-card">
+                <p className="w3a-muted">正在加载数据保护与升级版本回退…</p>
+              </section>
+            }
+          >
+            <UpgradeRollbackPanel
+              connectionMode={connectionMode}
+              daemonClient={daemonClient}
+              w3bClient={w3bClient}
+              onShredded410={onShredded410}
+              onNotify={onNotify}
+            />
+          </Suspense>
+        ) : null}
       </div>
     </div>
   );

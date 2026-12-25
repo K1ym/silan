@@ -114,7 +114,9 @@ export function SecondaryViews({
           connectionMode={connectionMode}
           daemonClient={daemonClient}
           w3aClient={w3aClient}
+          onShredded410={onShredded410}
           activeSpace={activeSpace}
+          spaces={spaces}
           feedReceipts={feedReceipts}
           commitments={commitments}
           notes={notes}
@@ -148,6 +150,8 @@ export function SecondaryViews({
       <GovernanceView
         connectionMode={connectionMode}
         client={w3aClient}
+        daemonClient={daemonClient}
+        onShredded410={onShredded410}
         activeSpace={activeSpace}
         commitments={commitments}
         grants={grants}
@@ -167,9 +171,13 @@ export function SecondaryViews({
     <SpacesView
       connectionMode={connectionMode}
       client={w3aClient}
+      daemonClient={daemonClient}
+      onShredded410={onShredded410}
       activeSpace={activeSpace}
       spaces={spaces}
+      notes={notes}
       onSelectSpace={onSelectSpace}
+      onOpenRightTab={onOpenRightTab}
       onOpenForgetSpace={onOpenForgetSpace}
       onCreatePersonalSpace={onCreatePersonalSpace}
       onRefreshSpaces={onRefreshSpaces}

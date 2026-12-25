@@ -3,7 +3,10 @@ import { Icon, IconButton, Menu, SplitPane, StatusDot, type IconName } from "@si
 import { cx } from "@silan/ui/foundation";
 import { RightAuxiliaryViews } from "./RightAuxiliaryViews.tsx";
 import { RightNoteView } from "./RightNoteView.tsx";
+import type { SilanDaemonClient } from "../transport/daemon-client.ts";
+import type { W3bShredded410Handler } from "../transport/w3b-client.ts";
 import type {
+  ConnectionMode,
   LiveViewLayer,
   RightWorkbenchTabItem,
   RightWorkbenchTabKind,
@@ -12,12 +15,17 @@ import type {
   WorkbenchFileItem,
   WorkbenchLiveActivityState,
   WorkbenchNoteItem,
+  WorkbenchSpaceItem,
 } from "./types.ts";
 
 export interface RightWorkbenchProps {
   open: boolean;
   canDockRight: boolean;
   isOfflineDemo: boolean;
+  connectionMode?: ConnectionMode;
+  daemonClient?: SilanDaemonClient;
+  onShredded410?: W3bShredded410Handler;
+  activeSpace?: WorkbenchSpaceItem | null;
   mountedFolderLabel: string;
   widthPx: number;
   tabs: readonly RightWorkbenchTabItem[];
@@ -49,6 +57,8 @@ export interface RightWorkbenchProps {
   ) => void;
   onArtifactFilterChange: (filter: string) => void;
   onWriteArtifactToNote: () => void;
+  onOpenPersonalSoftwareEvolution?: () => void;
+  onNotify?: (message: string) => void;
   onSelectFile: (fileId: string) => void;
   onToggleBrowserTakeover: () => void;
   onTakeoverLiveControl: () => void;
@@ -64,6 +74,7 @@ const TAB_ICON: Readonly<Record<RightWorkbenchTabKind, IconName>> = {
   files: "folder",
   browser: "external-link",
   live_view: "monitor",
+  canvas: "grid",
 };
 
 const MAX_INLINE_TABS = 4;
@@ -79,6 +90,10 @@ export function RightWorkbench({
   open,
   canDockRight,
   isOfflineDemo,
+  connectionMode,
+  daemonClient,
+  onShredded410,
+  activeSpace,
   mountedFolderLabel,
   widthPx,
   tabs,
@@ -105,6 +120,8 @@ export function RightWorkbench({
   onResolveConflict,
   onArtifactFilterChange,
   onWriteArtifactToNote,
+  onOpenPersonalSoftwareEvolution,
+  onNotify,
   onSelectFile,
   onToggleBrowserTakeover,
   onTakeoverLiveControl,
@@ -307,6 +324,9 @@ export function RightWorkbench({
                   <Menu.Item leading={<Icon name="monitor" size="xs" />} onSelect={() => onAddTab("live_view")}>
                     查看实况进展
                   </Menu.Item>
+                  <Menu.Item leading={<Icon name="grid" size="xs" />} onSelect={() => onAddTab("canvas")}>
+                    打开无边画布
+                  </Menu.Item>
                 </Menu.Content>
               </Menu.Portal>
             </Menu.Root>
@@ -329,6 +349,7 @@ export function RightWorkbench({
               }
               onAcknowledgeReread={() => onAcknowledgeNoteReread(activeNote.id)}
               onUpdateSurfaceQty={(blockId, delta) => onUpdateSurfaceQty(activeNote.id, blockId, delta)}
+              onOpenPersonalSoftwareEvolution={onOpenPersonalSoftwareEvolution}
               onTriggerSampleConflict={() => onTriggerSampleConflict(activeNote.id)}
               onResolveConflict={(blockId, choice, mergedText) =>
                 onResolveConflict(activeNote.id, blockId, choice, mergedText)
@@ -337,6 +358,11 @@ export function RightWorkbench({
           ) : activeTab ? (
             <RightAuxiliaryViews
               kind={activeTab.kind}
+              connectionMode={connectionMode}
+              daemonClient={daemonClient}
+              onShredded410={onShredded410}
+              activeSpace={activeSpace}
+              notes={notes}
               mountedFolderLabel={mountedFolderLabel}
               artifact={artifact}
               files={files}
@@ -348,6 +374,9 @@ export function RightWorkbench({
               activeGrantTermLabel={activeGrantTermLabel}
               onArtifactFilterChange={onArtifactFilterChange}
               onWriteArtifactToNote={onWriteArtifactToNote}
+              onOpenPersonalSoftwareEvolution={onOpenPersonalSoftwareEvolution}
+              onOpenRightTab={onSelectTab}
+              onNotify={onNotify}
               onSelectFile={onSelectFile}
               onToggleBrowserTakeover={onToggleBrowserTakeover}
               onTakeoverLiveControl={onTakeoverLiveControl}

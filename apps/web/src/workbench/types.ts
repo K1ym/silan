@@ -21,7 +21,7 @@ import type {
 import type { MotionMode, ThemeMode } from "@silan/ui/foundation";
 
 export type PrimaryNavTabId = "chat" | "feed" | "memory" | "tasks" | "spaces";
-export type RightWorkbenchTabKind = "note" | "artifact" | "files" | "browser" | "live_view";
+export type RightWorkbenchTabKind = "note" | "artifact" | "files" | "browser" | "live_view" | "canvas";
 export type ThreadDensityKind = "main_inbox" | "sidechat" | "space_thread";
 export type LiveViewLayer = "visual_steps" | "raw_terminal";
 export type ConnectionMode = "checking" | "live" | "auth_required" | "offline_demo";

@@ -1,0 +1,268 @@
+/* ============================================================================
+   Silan FE-W3b Lazy Infinite Canvas (@xyflow/react MIT) Styles
+   Loaded ONLY inside InfiniteCanvasView lazy chunk (0 KB on initial index!)
+   100% @silan/ui tokens.css · Cool mineral dot grid · Zero warm wallpaper · Zero blur · Zero vh
+   ============================================================================ */
+
+.w3b-canvas-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.w3b-canvas-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-bg-elevated);
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+
+.w3b-canvas-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.w3b-canvas-picker-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex-wrap: wrap;
+}
+
+.w3b-canvas-tab-btn {
+  border: 0;
+  padding: var(--space-1) var(--space-2-5);
+  border-radius: var(--radius-full);
+  background-color: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-micro) var(--ease-standard),
+    color var(--duration-micro) var(--ease-standard);
+}
+
+.w3b-canvas-tab-btn:hover {
+  background-color: var(--color-fill-hover);
+  color: var(--color-text-primary);
+}
+
+.w3b-canvas-tab-btn.is-active {
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  font-weight: var(--weight-medium);
+  box-shadow: inset 0 0 0 var(--hairline) var(--color-accent-border);
+}
+
+.w3b-canvas-stage {
+  position: relative;
+  width: 100%;
+  height: 416px;
+  min-height: 416px;
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  background-color: var(--color-bg-subtle);
+  box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+}
+
+[data-theme="dark"] .w3b-canvas-stage {
+  background-color: var(--color-bg-app);
+  box-shadow:
+    inset 0 var(--hairline) 0 0 var(--color-border-specular),
+    inset 0 0 0 var(--hairline) var(--color-border-hairline);
+}
+
+/* Map @xyflow/react base variables strictly to @silan/ui foundation tokens */
+.w3b-canvas-stage .react-flow {
+  --xy-background-color: var(--color-bg-subtle);
+  --xy-background-pattern-dots-color: var(--color-neutral-5);
+  --xy-edge-stroke: var(--color-neutral-6);
+  --xy-edge-stroke-selected: var(--color-accent-solid);
+  --xy-connectionline-stroke: var(--color-accent-solid);
+  --xy-handle-background-color: var(--color-accent-solid);
+  --xy-minimap-background-color: var(--color-bg-elevated);
+  --xy-minimap-mask-background-color: var(--color-fill-hover);
+  --xy-minimap-node-background-color: var(--color-neutral-4);
+  --xy-selection-background-color: var(--color-accent-soft);
+  --xy-selection-border: var(--hairline) solid var(--color-accent-border);
+}
+
+[data-theme="dark"] .w3b-canvas-stage .react-flow {
+  --xy-background-color: var(--color-bg-app);
+  --xy-background-pattern-dots-color: var(--color-neutral-4);
+  --xy-edge-stroke: var(--color-neutral-5);
+}
+
+.w3b-canvas-stage .react-flow__controls {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-elevated);
+  box-shadow: var(--shadow-sm);
+}
+
+.w3b-canvas-stage .react-flow__controls-button {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.w3b-canvas-stage .react-flow__controls-button:hover {
+  background-color: var(--color-fill-hover);
+  color: var(--color-text-primary);
+}
+
+.w3b-canvas-stage .react-flow__controls-button svg {
+  fill: currentColor;
+  max-width: 13px;
+  max-height: 13px;
+}
+
+.w3b-canvas-stage .react-flow__edge-text {
+  fill: var(--color-text-secondary);
+  font-size: var(--type-micro-size);
+}
+
+.w3b-canvas-stage .react-flow__edge-textbg {
+  fill: var(--color-bg-elevated);
+}
+
+.w3b-canvas-node {
+  border-radius: var(--radius-lg);
+  padding: var(--space-3);
+  background-color: var(--color-bg-elevated);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  color: var(--color-text-primary);
+  min-width: 220px;
+}
+
+[data-theme="dark"] .w3b-canvas-node {
+  background-color: var(--color-bg-elevated);
+  box-shadow:
+    inset 0 var(--hairline) 0 0 var(--color-border-specular),
+    inset 0 0 0 var(--hairline) var(--color-border-hairline);
+}
+
+.w3b-canvas-node.is-selected {
+  box-shadow:
+    inset 0 0 0 1.5px var(--color-accent-solid),
+    var(--shadow-md);
+}
+
+.w3b-canvas-node.is-surface {
+  box-shadow:
+    inset 0 0 0 var(--hairline) var(--color-accent-border),
+    var(--shadow-sm);
+}
+
+.w3b-canvas-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1-5);
+}
+
+.w3b-canvas-node-title {
+  font-size: var(--type-body-sm-size);
+  line-height: var(--type-body-sm-lh);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-primary);
+  word-break: break-word;
+}
+
+.w3b-canvas-node-metric {
+  font-size: var(--type-title-sm-size);
+  line-height: var(--type-title-sm-lh);
+  font-weight: var(--weight-semibold);
+  color: var(--color-accent-text);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.w3b-canvas-node-body {
+  margin: 0;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--color-text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.w3b-canvas-node-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1-5);
+  padding-top: var(--space-1);
+  border-top: var(--hairline) solid var(--color-border-hairline);
+}
+
+.w3b-canvas-handle {
+  width: 8px;
+  height: 8px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background-color: var(--color-accent-solid);
+}
+
+/* Restrained MIT Attribution (F-D4 = A) */
+.w3b-canvas-attribution {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-bg-elevated);
+  box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  color: var(--color-text-tertiary);
+}
+
+.w3b-canvas-stage .w3b-canvas-minimap {
+  width: 120px;
+  height: 80px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+@media (max-width: 1400px) {
+  .w3b-canvas-stage .w3b-canvas-minimap {
+    display: none;
+  }
+}
+
+@media (max-width: 599px) {
+  .w3b-canvas-stage {
+    height: 360px;
+    min-height: 360px;
+  }
+
+  .w3b-canvas-node {
+    min-width: 190px;
+  }
+}

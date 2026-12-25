@@ -1,0 +1,642 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Badge, Button, Dialog, Icon, Input } from "@silan/ui";
+import type { SilanDaemonClient } from "../../transport/daemon-client.ts";
+import { describeDaemonError } from "../../transport/live-actions.ts";
+import { createW3bClient, type SilanW3bClient, type W3bShredded410Handler } from "../../transport/w3b-client.ts";
+import type {
+  PersonalSoftwareArtifactLayers,
+  SurfaceRuleEvolutionPreview,
+  SurfaceSpecV1,
+} from "../../transport/w3b-types.ts";
+import type { ConnectionMode } from "../../workbench/types.ts";
+import {
+  buildDefaultPricingSurfaceSpec,
+  buildFreightTierEvolutionProposal,
+  createDemoPersonalSoftwareLayers,
+  formatFormulaParamLabel,
+  simulateDemoEvolutionPreview,
+} from "./personal-software-helpers.ts";
+
+export interface PersonalSoftwareEvolutionPanelProps {
+  readonly open: boolean;
+  readonly connectionMode: ConnectionMode;
+  readonly daemonClient?: SilanDaemonClient;
+  readonly w3bClient?: SilanW3bClient;
+  readonly onShredded410?: W3bShredded410Handler;
+  readonly spaceId: string;
+  readonly spaceName: string;
+  readonly initialCanvasId?: string | null;
+  readonly initialNodeId?: string | null;
+  readonly onClose: () => void;
+  readonly onNotify: (message: string) => void;
+  readonly onEvolved?: (updatedSpec: SurfaceSpecV1, ruleVersion: number) => void;
+}
+
+/**
+ * C1 Personal Software Three-Layer Separation & Zero-Privilege Rule Evolution Panel:
+ * - Layer 1 (Rule Layer): declarative formulas & parameters, zero directory/egress/script privilege delta
+ * - Layer 2 (Human Override Layer): locked `manualOverrides` ALWAYS win over rule updates
+ * - Layer 3 (Immutable Historical Records): past records stay frozen on their original `ruleVersionUsed`
+ *
+ * Wired 1:1 to BE-W3:
+ * - GET/POST `/api/spaces/:spaceId/canvases/:canvasId/nodes/:nodeId/records`
+ * - POST `/api/spaces/:spaceId/canvases/:canvasId/nodes/:nodeId/evolve-rules/preview`
+ * - POST `/api/spaces/:spaceId/canvases/:canvasId/nodes/:nodeId/evolve-rules/resolve`
+ */
+export function PersonalSoftwareEvolutionPanel({
+  open,
+  connectionMode,
+  daemonClient,
+  w3bClient: injectedW3bClient,
+  onShredded410,
+  spaceId,
+  spaceName,
+  initialCanvasId,
+  initialNodeId,
+  onClose,
+  onNotify,
+  onEvolved,
+}: PersonalSoftwareEvolutionPanelProps) {
+  const isLive = connectionMode === "live";
+  const onShredded410Ref = useRef(onShredded410);
+  onShredded410Ref.current = onShredded410;
+  const w3bClient = useMemo(
+    () =>
+      injectedW3bClient ??
+      createW3bClient(daemonClient!, {
+        onShredded410: (s, h) => onShredded410Ref.current?.(s, h),
+      }),
+    [daemonClient, injectedW3bClient],
+  );
+  const [canvasId, setCanvasId] = useState<string | null>(initialCanvasId ?? null);
+  const [nodeId, setNodeId] = useState<string | null>(initialNodeId ?? null);
+  const [spec, setSpec] = useState<SurfaceSpecV1 | null>(null);
+  const [layers, setLayers] = useState<PersonalSoftwareArtifactLayers | null>(null);
+  const [preview, setPreview] = useState<SurfaceRuleEvolutionPreview | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [manualPriceDraft, setManualPriceDraft] = useState("235");
+  const [recordLabelDraft, setRecordLabelDraft] = useState("本周补货手改核价");
+  const [freightDraft, setFreightDraft] = useState("68");
+  const [lastDecisionNote, setLastDecisionNote] = useState<string | null>(null);
+
+  const loadPersonalSoftwareTarget = useCallback(async () => {
+    if (!open) return;
+    setErrorMsg(null);
+    setPreview(null);
+    setLastDecisionNote(null);
+
+    if (!isLive) {
+      const demo = createDemoPersonalSoftwareLayers(spaceId || "sp_flower_shop");
+      setCanvasId(demo.layers.canvasId ?? "cnv_demo_shop");
+      setNodeId(demo.layers.nodeId ?? "node_surface_calc");
+      setSpec(demo.spec);
+      setLayers(demo.layers);
+      const lockedPrice = demo.layers.humanOverrideLayer.manualOverrides.unit_price;
+      if (typeof lockedPrice === "number") setManualPriceDraft(String(lockedPrice));
+      return;
+    }
+
+    if (!spaceId) {
+      setErrorMsg("请先选择一个个人空间后再查看小工具演化记录。");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      let targetCanvasId = initialCanvasId ?? null;
+      let targetNodeId = initialNodeId ?? null;
+      let loadedSpec: SurfaceSpecV1 | null = null;
+
+      if (targetCanvasId && targetNodeId) {
+        const detail = await w3bClient.getCanvas(spaceId, targetCanvasId);
+        const foundNode = detail.canvas.nodes.find((n) => n.id === targetNodeId);
+        if (foundNode?.silan?.surfaceSpec?.primitive.kind === "parameter_tuner") {
+          loadedSpec = foundNode.silan.surfaceSpec;
+        }
+      }
+
+      if (!loadedSpec) {
+        const listRes = await w3bClient.listCanvases(spaceId);
+        for (const summary of listRes.canvases) {
+          const detail = await w3bClient.getCanvas(spaceId, summary.id);
+          const surfaceNode = detail.canvas.nodes.find(
+            (n) => n.silan?.surfaceSpec?.primitive.kind === "parameter_tuner",
+          );
+          if (surfaceNode?.silan?.surfaceSpec) {
+            targetCanvasId = detail.canvas.id;
+            targetNodeId = surfaceNode.id;
+            loadedSpec = surfaceNode.silan.surfaceSpec;
+            break;
+          }
+        }
+      }
+
+      if (!targetCanvasId || !targetNodeId || !loadedSpec) {
+        setCanvasId(null);
+        setNodeId(null);
+        setSpec(null);
+        setLayers(null);
+        return;
+      }
+
+      const recRes = await w3bClient.getPersonalAppRecords(spaceId, targetCanvasId, targetNodeId);
+      setCanvasId(targetCanvasId);
+      setNodeId(targetNodeId);
+      setSpec(loadedSpec);
+      setLayers(recRes.layers);
+      const lockedPrice = recRes.manualOverrides.unit_price;
+      if (typeof lockedPrice === "number") setManualPriceDraft(String(lockedPrice));
+    } catch (err) {
+      setErrorMsg(describeDaemonError(err, "读取个人小工具规则与历史记录失败"));
+    } finally {
+      setLoading(false);
+    }
+  }, [initialCanvasId, initialNodeId, isLive, open, spaceId, w3bClient]);
+
+  useEffect(() => {
+    void loadPersonalSoftwareTarget();
+  }, [loadPersonalSoftwareTarget]);
+
+  const handleBootstrapLiveTool = async () => {
+    if (!isLive || !spaceId || busy) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const initialSpec = buildDefaultPricingSurfaceSpec(`surf_calc_${Date.now().toString(36)}`);
+      const newNodeId = `node_app_${Date.now().toString(36)}`;
+      const created = await w3bClient.createCanvas(spaceId, {
+        title: `${spaceName} · 个人小工具画布`,
+        kind: "freeform",
+        nodes: [
+          {
+            id: newNodeId,
+            type: "text",
+            x: 80,
+            y: 80,
+            width: 320,
+            height: 220,
+            text: initialSpec.title,
+            silan: { surfaceSpec: initialSpec },
+          },
+        ],
+        edges: [],
+      });
+      await w3bClient.savePersonalAppRecord(spaceId, created.canvas.id, newNodeId, {
+        label: "初始核价留存记录",
+        inputOverrides: { unit_price: 240, qty: 12, loss_rate: 0.03 },
+        lockManualOverrides: false,
+        note: "按 v1 初始公式计算并冻结保存。",
+      });
+      const recRes = await w3bClient.getPersonalAppRecords(spaceId, created.canvas.id, newNodeId);
+      setCanvasId(created.canvas.id);
+      setNodeId(newNodeId);
+      setSpec(initialSpec);
+      setLayers(recRes.layers);
+      onNotify("已在当前空间创建可演进的个人核价小工具。");
+    } catch (err) {
+      const msg = describeDaemonError(err, "创建个人小工具失败");
+      setErrorMsg(msg);
+      onNotify(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveRecordAndLockOverride = async () => {
+    if (!layers || !spec || busy) return;
+    const parsedPrice = Number(manualPriceDraft);
+    const label = recordLabelDraft.trim() || "人工覆盖核价记录";
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 10 || parsedPrice > 2000) {
+      setErrorMsg("手改单价需为 10 到 2000 之间的数字。");
+      return;
+    }
+
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      if (!isLive) {
+        const nextRec = {
+          recordId: `rec_demo_${Date.now()}`,
+          label,
+          ruleVersionUsed: layers.ruleLayer.ruleVersion,
+          inputsSnapshot: { unit_price: parsedPrice, qty: 12, loss_rate: 0.03 },
+          derivedOutputs: { subtotal: Number((parsedPrice * 12 * 1.03).toFixed(2)) },
+          manualOverridesSnapshot: { ...layers.humanOverrideLayer.manualOverrides, unit_price: parsedPrice },
+          immutable: true as const,
+          note: "你已锁定该单价，后续新规则不会覆盖手改单价。",
+          savedByActorId: "human:local",
+          savedAtMs: Date.now(),
+        };
+        setLayers({
+          ...layers,
+          humanOverrideLayer: {
+            ...layers.humanOverrideLayer,
+            manualOverrides: { ...layers.humanOverrideLayer.manualOverrides, unit_price: parsedPrice },
+            lockedAtMs: Date.now(),
+          },
+          historicalRecordsLayer: { records: [...layers.historicalRecordsLayer.records, nextRec] },
+        });
+        onNotify(`已锁定手改单价 ¥${parsedPrice} 并留存历史记录。`);
+        return;
+      }
+
+      if (!canvasId || !nodeId) return;
+      await w3bClient.savePersonalAppRecord(spaceId, canvasId, nodeId, {
+        label,
+        inputOverrides: { unit_price: parsedPrice },
+        lockManualOverrides: true,
+        note: `人类手动锁定单价 ¥${parsedPrice}，演进规则时恒优先保留。`,
+      });
+      const refreshed = await w3bClient.getPersonalAppRecords(spaceId, canvasId, nodeId);
+      setLayers(refreshed.layers);
+      setPreview(null);
+      onNotify(`已保存不可变历史记录，并锁定人工覆盖单价 ¥${parsedPrice}。`);
+    } catch (err) {
+      const msg = describeDaemonError(err, "保存历史记录与人工覆盖失败");
+      setErrorMsg(msg);
+      onNotify(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePreviewEvolution = async () => {
+    if (!layers || !spec || busy) return;
+    const freightVal = Number(freightDraft);
+    if (!Number.isFinite(freightVal) || freightVal < 0 || freightVal > 500) {
+      setErrorMsg("冷链运费需为 0 到 500 之间的数字。");
+      return;
+    }
+    const proposal = buildFreightTierEvolutionProposal(freightVal);
+    setBusy(true);
+    setErrorMsg(null);
+    setLastDecisionNote(null);
+    try {
+      if (!isLive) {
+        setPreview(simulateDemoEvolutionPreview(layers, spec, proposal));
+        return;
+      }
+      if (!canvasId || !nodeId) return;
+      const res = await w3bClient.previewSurfaceRuleEvolution(spaceId, canvasId, nodeId, { proposal });
+      setPreview(res.preview);
+    } catch (err) {
+      const msg = describeDaemonError(err, "预览规则演进差异失败");
+      setErrorMsg(msg);
+      onNotify(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResolveEvolution = async (decision: "adopt" | "reject") => {
+    if (!layers || !spec || !preview || busy) return;
+    const freightVal = Number(freightDraft);
+    const proposal = buildFreightTierEvolutionProposal(Number.isFinite(freightVal) ? freightVal : 68);
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      if (!isLive) {
+        if (decision === "adopt") {
+          const nextLayers: PersonalSoftwareArtifactLayers = {
+            ...layers,
+            ruleLayer: {
+              ...layers.ruleLayer,
+              ruleVersion: preview.proposedRuleVersion,
+              extraInputs:
+                preview.previewSpec.primitive.kind === "parameter_tuner"
+                  ? [...preview.previewSpec.primitive.inputs]
+                  : layers.ruleLayer.extraInputs,
+              derivedFormulas:
+                preview.previewSpec.primitive.kind === "parameter_tuner"
+                  ? [...preview.previewSpec.primitive.derived]
+                  : layers.ruleLayer.derivedFormulas,
+              updatedAtMs: Date.now(),
+            },
+          };
+          setSpec(preview.previewSpec);
+          setLayers(nextLayers);
+          setPreview(null);
+          setLastDecisionNote(
+            `已采纳 v${preview.proposedRuleVersion} 新规则：${layers.historicalRecordsLayer.records.length} 条历史记录原样保留，手改单价恒优先。`,
+          );
+          onEvolved?.(preview.previewSpec, preview.proposedRuleVersion);
+          onNotify("已采纳新规则，历史记录与手改单价完好保留。");
+        } else {
+          setPreview(null);
+          setLastDecisionNote(`已拒绝演进提案，继续保留 v${layers.ruleLayer.ruleVersion} 原版规则。`);
+          onNotify("已拒绝新规则提案，原版规则与数据未作改动。");
+        }
+        return;
+      }
+
+      if (!canvasId || !nodeId) return;
+      const res = await w3bClient.resolveSurfaceRuleEvolution(spaceId, canvasId, nodeId, {
+        decision,
+        proposal,
+        applyToActiveRecord: false,
+      });
+      const refreshed = await w3bClient.getPersonalAppRecords(spaceId, canvasId, nodeId);
+      setLayers(refreshed.layers);
+      setSpec(res.result.updatedSpec);
+      setPreview(null);
+      if (decision === "adopt") {
+        setLastDecisionNote(
+          `已采纳 v${res.result.ruleVersion} 新规则：${res.result.untouchedHistoricalRecordCount} 条历史记录原封不动，人工覆盖项已完整保留。`,
+        );
+        onEvolved?.(res.result.updatedSpec, res.result.ruleVersion);
+        onNotify(`已采纳 v${res.result.ruleVersion} 新规则（零新增权限）。`);
+      } else {
+        setLastDecisionNote(`已拒绝演进提案，当前仍为 v${res.result.ruleVersion} 原版规则。`);
+        onNotify("已拒绝演进提案，保留原版规则。");
+      }
+    } catch (err) {
+      const msg = describeDaemonError(err, "提交规则演进决定失败");
+      setErrorMsg(msg);
+      onNotify(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const manualEntries = layers ? Object.entries(layers.humanOverrideLayer.manualOverrides) : [];
+  const records = layers?.historicalRecordsLayer.records ?? [];
+
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Content
+          className="w3b-c1-dialog"
+          aria-label="个人小工具三层分离与规则演进"
+          data-personal-software-dialog=""
+        >
+          <Dialog.Header>
+            <div>
+              <Dialog.Title>个人小工具 · 三层分离与规则演进</Dialog.Title>
+              <Dialog.Description>
+                规则公式、人工覆盖项与历史留存记录彼此独立；演进新规则绝不新增目录或外发权限，也不改写过去记录。
+              </Dialog.Description>
+            </div>
+          </Dialog.Header>
+
+          <Dialog.Body>
+            <div className="w3b-panel-stack">
+              {errorMsg ? (
+                <div className="w3a-banner w3a-banner-danger" role="alert" data-c1-error="">
+                  <div className="w3a-banner-left">
+                    <Icon name="alert-circle" size="xs" />
+                    <span>{errorMsg}</span>
+                  </div>
+                </div>
+              ) : null}
+
+              {lastDecisionNote ? (
+                <div className="w3a-banner w3a-banner-success" role="status" data-c1-decision-note="">
+                  <div className="w3a-banner-left">
+                    <Icon name="check-circle" size="xs" />
+                    <span>{lastDecisionNote}</span>
+                  </div>
+                </div>
+              ) : null}
+
+              {loading ? (
+                <div className="w3a-empty-box">正在读取当前空间的小工具规则与历史记录…</div>
+              ) : !layers || !spec ? (
+                <div className="w3a-empty-box" data-c1-empty-state="">
+                  <Icon name="sliders" size="md" />
+                  <span>「{spaceName}」还没有可演进的个人小工具画布节点。</span>
+                  {isLive ? (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      loading={busy}
+                      data-c1-bootstrap-btn=""
+                      onClick={() => void handleBootstrapLiveTool()}
+                    >
+                      在当前空间建立核价小工具
+                    </Button>
+                  ) : null}
+                </div>
+              ) : (
+                <>
+                  {/* Three-Layer Separation Summary */}
+                  <div className="w3b-layer-grid" data-c1-three-layers="">
+                    <section className="w3b-subcard" aria-label="规则层">
+                      <div className="w3a-row">
+                        <span className="w3a-card-title">① 规则层</span>
+                        <Badge variant="soft" tone="accent" data-c1-rule-version="">
+                          v{layers.ruleLayer.ruleVersion}
+                        </Badge>
+                      </div>
+                      <p className="w3a-muted">声明式安全公式 · 零权限增量</p>
+                      <div className="w3b-kv-list">
+                        {layers.ruleLayer.derivedFormulas.map((der) => (
+                          <div key={der.id} className="w3b-formula-row">
+                            <span className="w3b-kv-key">{der.label}</span>
+                            <code className="w3b-formula-code">{der.formula}</code>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+
+                    <section className="w3b-subcard" aria-label="人工覆盖层" data-c1-overrides-layer="">
+                      <div className="w3a-row">
+                        <span className="w3a-card-title">② 人工覆盖层</span>
+                        <Badge variant="outline">手改恒优先</Badge>
+                      </div>
+                      <p className="w3a-muted">你锁定的参数在规则升级后依然优先生效。</p>
+                      {manualEntries.length === 0 ? (
+                        <span className="w3a-muted">尚未锁定手改参数。</span>
+                      ) : (
+                        <div className="w3b-kv-list">
+                          {manualEntries.map(([k, v]) => (
+                            <div key={k} className="w3b-kv-row" data-c1-override-item={k}>
+                              <span className="w3b-kv-key">{formatFormulaParamLabel(k)}</span>
+                              <span className="w3b-kv-val-accent">{String(v)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+
+                    <section className="w3b-subcard" aria-label="历史留存记录层" data-c1-records-layer="">
+                      <div className="w3a-row">
+                        <span className="w3a-card-title">③ 历史记录层</span>
+                        <Badge variant="outline">{records.length} 条已冻结</Badge>
+                      </div>
+                      <p className="w3a-muted">历史账单按当时版本永久封存，绝不被新规则回写。</p>
+                      <div className="w3b-kv-list">
+                        {records.slice(-3).map((rec) => (
+                          <div key={rec.recordId} className="w3b-kv-row" data-c1-history-record={rec.recordId}>
+                            <span className="w3b-kv-key" title={rec.label}>
+                              {rec.label} (v{rec.ruleVersionUsed})
+                            </span>
+                            <span className="w3b-kv-val">
+                              {Object.values(rec.derivedOutputs)[0] ?? "—"}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  </div>
+
+                  {/* Lock a Human Override & Freeze Record */}
+                  <div className="w3b-subcard" data-c1-lock-form="">
+                    <div className="w3a-row">
+                      <span className="w3a-card-title">锁定人工覆盖单价并留存一条冻结记录</span>
+                      <span className="w3a-muted">验证手改单价在规则演进中不被冲掉</span>
+                    </div>
+                    <div className="w3b-form-grid">
+                      <div className="w3b-field-col">
+                        <label className="w3b-field-label" htmlFor="c1-manual-price">
+                          手改单价（元/扎）
+                        </label>
+                        <Input
+                          id="c1-manual-price"
+                          size="sm"
+                          value={manualPriceDraft}
+                          onValueChange={setManualPriceDraft}
+                          aria-label="手改单价"
+                        />
+                      </div>
+                      <div className="w3b-field-col">
+                        <label className="w3b-field-label" htmlFor="c1-record-label">
+                          留存记录标题
+                        </label>
+                        <Input
+                          id="c1-record-label"
+                          size="sm"
+                          value={recordLabelDraft}
+                          onValueChange={setRecordLabelDraft}
+                          aria-label="留存记录标题"
+                        />
+                      </div>
+                    </div>
+                    <div className="w3b-action-group">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={busy}
+                        data-c1-save-override-btn=""
+                        onClick={() => void handleSaveRecordAndLockOverride()}
+                      >
+                        保存记录并锁定手改单价
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Rule Evolution Preview & Adopt/Reject */}
+                  <div className="w3b-elevated-card" data-c1-evolution-card="">
+                    <div className="w3a-row">
+                      <div>
+                        <div className="w3a-card-title">规则演进提案 · 新增冷链运费公式</div>
+                        <div className="w3a-card-sub">
+                          仅升级纯声明式公式；不请求新增目录授权、不请求外部网络外发、不执行脚本。
+                        </div>
+                      </div>
+                      <Badge variant="soft" tone="success" data-c1-zero-priv-badge="">
+                        零新增权限
+                      </Badge>
+                    </div>
+
+                    <div className="w3a-inline-form">
+                      <div className="w3a-inline-form-grow">
+                        <Input
+                          size="sm"
+                          value={freightDraft}
+                          onValueChange={setFreightDraft}
+                          placeholder="默认冷链运费（元）"
+                          aria-label="默认冷链运费"
+                        />
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={busy}
+                        data-c1-preview-btn=""
+                        onClick={() => void handlePreviewEvolution()}
+                      >
+                        预览规则差异
+                      </Button>
+                    </div>
+
+                    {preview ? (
+                      <div className="w3b-panel-stack" data-c1-evolution-preview="">
+                        <div className="w3b-diff-grid">
+                          <div className="w3b-subcard">
+                            <span className="w3a-card-title">原规则 v{preview.currentRuleVersion} 测算</span>
+                            <div className="w3b-kv-list">
+                              {Object.entries(preview.activeBeforeOutputs).map(([k, v]) => (
+                                <div key={k} className="w3b-kv-row">
+                                  <span className="w3b-kv-key">{formatFormulaParamLabel(k)}</span>
+                                  <span className="w3b-kv-val">{v === null ? "—" : `¥${v}`}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="w3b-subcard">
+                            <span className="w3a-card-title">新规则 v{preview.proposedRuleVersion} 预览</span>
+                            <div className="w3b-kv-list">
+                              {Object.entries(preview.activeAfterOutputs).map(([k, v]) => (
+                                <div key={k} className="w3b-kv-row">
+                                  <span className="w3b-kv-key">{formatFormulaParamLabel(k)}</span>
+                                  <span className="w3b-kv-val-accent">{v === null ? "—" : `¥${v}`}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="w3b-boundary-note">
+                          <Icon name="shield-check" size="xs" />
+                          <span>
+                            预览未落盘；采纳后将原样保留 {preview.untouchedHistoricalRecordIds.length} 条历史记录与{" "}
+                            {Object.keys(preview.preservedHumanOverrides).length} 项手改覆盖，权限增量：无。
+                          </span>
+                        </div>
+
+                        <div className="w3b-action-group">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={busy}
+                            data-c1-reject-btn=""
+                            onClick={() => void handleResolveEvolution("reject")}
+                          >
+                            拒绝并保留原版
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="accent"
+                            loading={busy}
+                            data-c1-adopt-btn=""
+                            onClick={() => void handleResolveEvolution("adopt")}
+                          >
+                            采纳新规则（保留历史记录与手改单价）
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                </>
+              )}
+            </div>
+          </Dialog.Body>
+
+          <Dialog.Footer>
+            <Button variant="secondary" onClick={onClose}>
+              关闭
+            </Button>
+          </Dialog.Footer>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

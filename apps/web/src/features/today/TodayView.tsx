@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Badge, Button, Checkbox, Icon, IconButton, Input } from "@silan/ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Badge, Button, Checkbox, Icon, Input } from "@silan/ui";
 import type { SilanDaemonClient } from "../../transport/daemon-client.ts";
 import { describeDaemonError } from "../../transport/live-actions.ts";
 import { createW3aClient, type SilanW3aClient } from "../../transport/w3a-client.ts";
+import { createW3bClient, type SilanW3bClient, type W3bShredded410Handler } from "../../transport/w3b-client.ts";
 import type {
   DailyCalendarDaySummary,
   DailyDateKey,
@@ -18,27 +19,27 @@ import type {
   WorkbenchNoteItem,
   WorkbenchSpaceItem,
 } from "../../workbench/types.ts";
+import { TodayPinnedWidgetsSection } from "../personal-software/TodayPinnedWidgetsSection.tsx";
 import { TodayCalendarBar } from "./TodayCalendarBar.tsx";
 import {
-  createDemoPinnedWidgets,
   createDemoTodayCalendar,
   createDemoTodaySnapshot,
-  deriveLivePinnedWidgetsFromNotes,
   formatDateHeading,
   isCommitmentCompleted,
   isCommitmentReleased,
-  MAX_PINNED_WIDGETS,
   toLocalDateKey,
   toMonthKey,
   type TodayCalendarGranularity,
-  type TodayPinnedWidget,
 } from "./today-helpers.ts";
 
 export interface TodayViewProps {
   connectionMode: ConnectionMode;
   daemonClient: SilanDaemonClient;
   w3aClient?: SilanW3aClient;
+  w3bClient?: SilanW3bClient;
+  onShredded410?: W3bShredded410Handler;
   activeSpace: WorkbenchSpaceItem | null;
+  spaces?: readonly WorkbenchSpaceItem[];
   feedReceipts: readonly FeedReceiptItem[];
   commitments: readonly TaskCommitmentItem[];
   notes: Readonly<Record<string, WorkbenchNoteItem>>;
@@ -53,10 +54,12 @@ export function TodayView({
   connectionMode,
   daemonClient,
   w3aClient,
+  w3bClient,
+  onShredded410,
   activeSpace,
+  spaces = [],
   feedReceipts,
   commitments,
-  notes,
   onOpenReceipt,
   onToggleDemoCommitment,
   onOpenRightTab,
@@ -64,7 +67,17 @@ export function TodayView({
   onReturnToChat,
 }: TodayViewProps) {
   const isLive = connectionMode === "live";
+  const onShredded410Ref = useRef(onShredded410);
+  onShredded410Ref.current = onShredded410;
   const w3a = useMemo(() => w3aClient ?? createW3aClient(daemonClient), [daemonClient, w3aClient]);
+  const w3b = useMemo(
+    () =>
+      w3bClient ??
+      createW3bClient(daemonClient, {
+        onShredded410: (s, h) => onShredded410Ref.current?.(s, h),
+      }),
+    [daemonClient, w3bClient],
+  );
   const todayKey = useMemo(() => toLocalDateKey(), []);
 
   const [granularity, setGranularity] = useState<TodayCalendarGranularity>("week");
@@ -91,15 +104,19 @@ export function TodayView({
   const [savingFollowup, setSavingFollowup] = useState<"mine" | "theirs" | null>(null);
 
   const [demoCommitments, setDemoCommitments] = useState<readonly TaskCommitmentItem[]>(commitments);
-  const [pinnedIds, setPinnedIds] = useState<string[] | null>(null);
 
+  // Split live-mode reset effect from demo commitments sync effect (FE-W3a review observation)
   useEffect(() => {
     if (isLive) {
       setDaySummaries({});
       setSnapshot(null);
       setLiveCommitments([]);
       setSurfacingItems([]);
-    } else {
+    }
+  }, [isLive]);
+
+  useEffect(() => {
+    if (!isLive) {
       setDemoCommitments(commitments);
     }
   }, [commitments, isLive]);
@@ -347,29 +364,6 @@ export function TodayView({
   const theirsItems = isLive
     ? liveCommitments.filter((c) => c.direction === "owed_to_me" && c.status !== "cancelled")
     : demoCommitments.filter((c) => c.owner === "theirs");
-
-  // Controlled Pinned Widgets (hard cap <= 4)
-  const availableWidgets: readonly TodayPinnedWidget[] = useMemo(
-    () => (isLive ? deriveLivePinnedWidgetsFromNotes(notes) : createDemoPinnedWidgets()),
-    [isLive, notes],
-  );
-  const activePinnedWidgets = useMemo(() => {
-    if (pinnedIds === null) return availableWidgets.slice(0, MAX_PINNED_WIDGETS);
-    return availableWidgets.filter((w) => pinnedIds.includes(w.id)).slice(0, MAX_PINNED_WIDGETS);
-  }, [availableWidgets, pinnedIds]);
-
-  const handleTogglePinWidget = (widgetId: string) => {
-    const current = pinnedIds ?? availableWidgets.slice(0, MAX_PINNED_WIDGETS).map((w) => w.id);
-    if (current.includes(widgetId)) {
-      setPinnedIds(current.filter((id) => id !== widgetId));
-      return;
-    }
-    if (current.length >= MAX_PINNED_WIDGETS) {
-      onNotify(`为保持界面清静，最多钉选 ${MAX_PINNED_WIDGETS} 张小组件。`);
-      return;
-    }
-    setPinnedIds([...current, widgetId]);
-  };
 
   const dayBlocks = snapshot?.note?.blocks ?? [];
   const distilledMemories = snapshot?.distilledMemories ?? [];
@@ -756,57 +750,15 @@ export function TodayView({
           )}
         </section>
 
-        {/* Controlled Pinned Widget Slots (<= 4 cards to avoid dashboard bloat) */}
-        <section className="wb-section-card" aria-label="受控钉选小组件" data-today-pinned-widgets="">
-          <div className="w3a-row">
-            <div>
-              <span className="w3a-card-title">钉选小组件</span>
-              <p className="w3a-card-sub">
-                仅保留最常看的实时测算与日程卡片，最多 {MAX_PINNED_WIDGETS} 张以保持工作面清静。
-              </p>
-            </div>
-            <Badge variant="outline" className="w3a-tabular">
-              {activePinnedWidgets.length} / {MAX_PINNED_WIDGETS}
-            </Badge>
-          </div>
-
-          {activePinnedWidgets.length === 0 ? (
-            <div className="w3a-empty-box">
-              <span>当前空间暂无可钉选的计算或卡片模块；在动态笔记里创建模块后会自动出现在这里。</span>
-            </div>
-          ) : (
-            <div className="w3a-grid-2">
-              {activePinnedWidgets.map((widget) => (
-                <article key={widget.id} className="w3a-widget-card" data-pinned-widget={widget.id}>
-                  <div className="w3a-row">
-                    <span className="wb-surface-title">{widget.title}</span>
-                    <IconButton
-                      size="sm"
-                      aria-label={`取消钉选 ${widget.title}`}
-                      onClick={() => handleTogglePinWidget(widget.id)}
-                    >
-                      <Icon name="pin" size="xs" weight="solid" />
-                    </IconButton>
-                  </div>
-                  <div className="w3a-widget-value">{widget.valueLabel}</div>
-                  <p className="w3a-muted">{widget.summary}</p>
-                  <div className="wb-ctx-grant-foot">
-                    <span>{widget.sourceLabel}</span>
-                    {widget.targetTabId ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => onOpenRightTab(widget.targetTabId!)}
-                      >
-                        打开原件
-                      </Button>
-                    ) : null}
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
+        {/* Controlled Persisted Pinned Widget Slots (<= 4 cards via BE-W3 /api/today/widgets) */}
+        <TodayPinnedWidgetsSection
+          connectionMode={connectionMode}
+          w3bClient={w3b}
+          activeSpace={activeSpace}
+          spaces={spaces}
+          onOpenRightTab={onOpenRightTab}
+          onNotify={onNotify}
+        />
       </div>
     </div>
   );

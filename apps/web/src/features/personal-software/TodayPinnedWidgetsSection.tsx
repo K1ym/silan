@@ -1,0 +1,457 @@
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { Badge, Button, Dialog, Icon, IconButton, Input } from "@silan/ui";
+import { describeDaemonError } from "../../transport/live-actions.ts";
+import type { SilanW3bClient } from "../../transport/w3b-client.ts";
+import type { TodayPinnedWidget } from "../../transport/w3b-types.ts";
+import type { ConnectionMode, WorkbenchSpaceItem } from "../../workbench/types.ts";
+import {
+  buildDefaultPricingSurfaceSpec,
+  createDemoPersistedTodayWidgets,
+  summarizeSurfaceSpecForWidget,
+  TODAY_WIDGET_SOFT_CAP,
+} from "./personal-software-helpers.ts";
+
+const PersonalSoftwareEvolutionPanel = lazy(() =>
+  import("./PersonalSoftwareEvolutionPanel.tsx").then((m) => ({
+    default: m.PersonalSoftwareEvolutionPanel,
+  })),
+);
+
+export interface TodayPinnedWidgetsSectionProps {
+  readonly connectionMode: ConnectionMode;
+  readonly w3bClient: SilanW3bClient;
+  readonly activeSpace: WorkbenchSpaceItem | null;
+  readonly spaces: readonly WorkbenchSpaceItem[];
+  readonly onOpenRightTab: (tabId: string) => void;
+  readonly onNotify: (message: string) => void;
+}
+
+/**
+ * Today Persistent Pinned Widgets Section (BE-W3 `/api/today/widgets` 1:1):
+ * - Loads, pins, reorders, and unpins real persisted widgets via GET/POST/PATCH/DELETE `/api/today/widgets`.
+ * - Enforces <= 4 recommended soft cap with clear cross-space ownership attribution.
+ * - Opens C1 Personal Software Three-Layer Rule Evolution Panel directly from evolvable widgets.
+ */
+export function TodayPinnedWidgetsSection({
+  connectionMode,
+  w3bClient,
+  activeSpace,
+  spaces,
+  onOpenRightTab,
+  onNotify,
+}: TodayPinnedWidgetsSectionProps) {
+  const isLive = connectionMode === "live";
+  const [widgets, setWidgets] = useState<readonly TodayPinnedWidget[]>(() =>
+    isLive ? [] : createDemoPersistedTodayWidgets(activeSpace?.id ?? "sp_flower_shop"),
+  );
+  const [softCapHint, setSoftCapHint] = useState<string | null>(null);
+  const [loading, setLoading] = useState(isLive);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [pinDialogOpen, setPinDialogOpen] = useState(false);
+  const [newTitle, setNewTitle] = useState("花材冷链补货核价器");
+  const [newSummary, setNewSummary] = useState("单价 × 扎数 × (1 + 冷链损耗)，随时在今日页查看");
+  const [pinning, setPinning] = useState(false);
+
+  const [evolutionTarget, setEvolutionTarget] = useState<{
+    readonly spaceId: string;
+    readonly spaceName: string;
+    readonly canvasId: string | null;
+    readonly nodeId: string | null;
+    readonly widgetId?: string;
+  } | null>(null);
+
+  const spaceNameOf = useCallback(
+    (spaceId: string): string => {
+      const found = spaces.find((s) => s.id === spaceId);
+      if (found) return found.name;
+      return spaceId === "personal" ? "个人知识库" : spaceId;
+    },
+    [spaces],
+  );
+
+  const loadWidgets = useCallback(async () => {
+    if (!isLive) {
+      setWidgets(createDemoPersistedTodayWidgets(activeSpace?.id ?? "sp_flower_shop"));
+      setSoftCapHint(null);
+      setErrorMsg(null);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await w3bClient.listTodayWidgets();
+      setWidgets(Array.isArray(res.widgets) ? res.widgets : []);
+      setSoftCapHint(res.softCapHint ?? null);
+    } catch (err) {
+      setErrorMsg(describeDaemonError(err, "读取今日钉选小组件失败"));
+    } finally {
+      setLoading(false);
+    }
+  }, [activeSpace?.id, isLive, w3bClient]);
+
+  useEffect(() => {
+    void loadWidgets();
+  }, [loadWidgets]);
+
+  const handlePinWidget = async () => {
+    const title = newTitle.trim();
+    if (!title || pinning) return;
+
+    if (widgets.length >= TODAY_WIDGET_SOFT_CAP) {
+      const msg = `为保持今日界面清静，建议最多保留 ${TODAY_WIDGET_SOFT_CAP} 张钉选小组件，请先取消一张再添加。`;
+      onNotify(msg);
+      return;
+    }
+
+    const targetPersonalSpace =
+      activeSpace && activeSpace.kind === "personal"
+        ? activeSpace
+        : spaces.find((s) => s.kind === "personal" && !s.archived) ?? null;
+
+    if (activeSpace?.kind === "shared") {
+      const msg = "共享空间内容默认与个人今日视图隔离，不可钉选到个人今日；请先切换到个人空间。";
+      setErrorMsg(msg);
+      onNotify(msg);
+      return;
+    }
+
+    const targetSpaceId = targetPersonalSpace?.id ?? "personal";
+    const spec = {
+      ...buildDefaultPricingSurfaceSpec(`surf_pin_${Date.now().toString(36)}`),
+      title,
+      summary: newSummary.trim() || undefined,
+    };
+
+    setPinning(true);
+    setErrorMsg(null);
+    try {
+      if (!isLive) {
+        const now = Date.now();
+        const created: TodayPinnedWidget = {
+          id: `twdg_demo_${now}`,
+          title,
+          position: widgets.length,
+          spaceId: targetSpaceId,
+          compartmentId: "cmp_daily",
+          sourceCompartmentId: targetPersonalSpace?.compartmentId ?? "cmp_personal",
+          canvasId: "cnv_demo_shop",
+          noteId: null,
+          nodeId: "node_surface_calc",
+          surfaceSpec: spec,
+          binding: null,
+          pinnedByActorId: "human:local",
+          createdAtMs: now,
+          updatedAtMs: now,
+        };
+        setWidgets((prev) => [...prev, created]);
+        setPinDialogOpen(false);
+        onNotify(`已将「${title}」钉选到今日页。`);
+        return;
+      }
+
+      const res = await w3bClient.pinTodayWidget({
+        title,
+        spaceId: targetSpaceId,
+        surfaceSpec: spec,
+      });
+      setWidgets((prev) => [...prev, res.widget].sort((a, b) => a.position - b.position));
+      setSoftCapHint(res.softCapHint);
+      setPinDialogOpen(false);
+      onNotify(`已将「${res.widget.title}」持久化钉选到今日页。`);
+    } catch (err) {
+      const msg = describeDaemonError(err, "钉选小组件失败");
+      setErrorMsg(msg);
+      onNotify(msg);
+    } finally {
+      setPinning(false);
+    }
+  };
+
+  const handleMoveWidget = async (widget: TodayPinnedWidget, direction: -1 | 1) => {
+    const idx = widgets.findIndex((w) => w.id === widget.id);
+    const nextIdx = idx + direction;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= widgets.length || busyId) return;
+
+    setBusyId(widget.id);
+    setErrorMsg(null);
+    try {
+      if (!isLive) {
+        const copy = [...widgets];
+        const [moved] = copy.splice(idx, 1);
+        copy.splice(nextIdx, 0, moved!);
+        setWidgets(copy.map((item, pos) => ({ ...item, position: pos })));
+        onNotify(`已调整「${widget.title}」的展示顺序。`);
+        return;
+      }
+
+      await w3bClient.updateTodayWidget(widget.id, { position: nextIdx });
+      const refreshed = await w3bClient.listTodayWidgets();
+      setWidgets(refreshed.widgets);
+      setSoftCapHint(refreshed.softCapHint);
+      onNotify(`已保存「${widget.title}」的新排序。`);
+    } catch (err) {
+      const msg = describeDaemonError(err, "调整小组件顺序失败");
+      setErrorMsg(msg);
+      onNotify(msg);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleUnpinWidget = async (widget: TodayPinnedWidget) => {
+    if (busyId) return;
+    setBusyId(widget.id);
+    setErrorMsg(null);
+    try {
+      if (!isLive) {
+        setWidgets((prev) => prev.filter((item) => item.id !== widget.id));
+        onNotify(`已从今日页取消钉选「${widget.title}」。`);
+        return;
+      }
+      await w3bClient.unpinTodayWidget(widget.id);
+      setWidgets((prev) => prev.filter((item) => item.id !== widget.id));
+      onNotify(`已从今日页移除「${widget.title}」。`);
+    } catch (err) {
+      const msg = describeDaemonError(err, "取消钉选小组件失败");
+      setErrorMsg(msg);
+      onNotify(msg);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <>
+      <section className="wb-section-card" aria-label="受控钉选小组件" data-today-pinned-widgets="">
+        <div className="w3a-row">
+          <div>
+            <span className="w3a-card-title">钉选小组件</span>
+            <p className="w3a-card-sub">
+              持久化保存在本机，仅保留最常看的实时测算与日程卡片（建议不超过 {TODAY_WIDGET_SOFT_CAP} 张）。
+            </p>
+          </div>
+          <div className="w3b-action-group">
+            <Badge variant="outline" className="w3a-tabular" data-today-widget-count="">
+              {widgets.length} / {TODAY_WIDGET_SOFT_CAP}
+            </Badge>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={widgets.length >= TODAY_WIDGET_SOFT_CAP}
+              data-today-add-widget-btn=""
+              onClick={() => setPinDialogOpen(true)}
+            >
+              钉选小工具
+            </Button>
+          </div>
+        </div>
+
+        {errorMsg ? (
+          <div className="w3a-banner w3a-banner-danger" role="alert" data-today-widgets-error="">
+            <div className="w3a-banner-left">
+              <Icon name="alert-circle" size="xs" />
+              <span>{errorMsg}</span>
+            </div>
+            <Button size="sm" variant="ghost" onClick={() => setErrorMsg(null)}>
+              知道了
+            </Button>
+          </div>
+        ) : null}
+
+        {softCapHint ? (
+          <div className="w3a-banner w3a-banner-warn" role="status" data-today-soft-cap-hint="">
+            <div className="w3a-banner-left">
+              <Icon name="info" size="xs" />
+              <span>{softCapHint}</span>
+            </div>
+          </div>
+        ) : null}
+
+        {loading && widgets.length === 0 ? (
+          <div className="w3a-empty-box">正在读取已钉选的小组件…</div>
+        ) : widgets.length === 0 ? (
+          <div className="w3a-empty-box" data-today-widgets-empty="">
+            <span>尚未钉选小组件；点击右上角「钉选小工具」可将当前空间的核价计算器固定在这里。</span>
+          </div>
+        ) : (
+          <div className="w3a-grid-2">
+            {widgets.map((widget, idx) => {
+              const summary = summarizeSurfaceSpecForWidget(widget.surfaceSpec);
+              const ownerSpaceName = spaceNameOf(widget.spaceId);
+              const isCrossSpace = Boolean(activeSpace && widget.spaceId !== activeSpace.id);
+              return (
+                <article key={widget.id} className="w3a-widget-card" data-pinned-widget={widget.id}>
+                  <div className="w3a-row">
+                    <span className="wb-surface-title">{widget.title}</span>
+                    <div className="w3b-widget-head-actions">
+                      <IconButton
+                        size="sm"
+                        aria-label={`上移 ${widget.title}`}
+                        disabled={idx === 0 || busyId !== null}
+                        data-move-widget-up={widget.id}
+                        onClick={() => void handleMoveWidget(widget, -1)}
+                      >
+                        <Icon name="arrow-up" size="xs" />
+                      </IconButton>
+                      <IconButton
+                        size="sm"
+                        aria-label={`下移 ${widget.title}`}
+                        disabled={idx === widgets.length - 1 || busyId !== null}
+                        data-move-widget-down={widget.id}
+                        onClick={() => void handleMoveWidget(widget, 1)}
+                      >
+                        <Icon name="arrow-down" size="xs" />
+                      </IconButton>
+                      <IconButton
+                        size="sm"
+                        aria-label={`取消钉选 ${widget.title}`}
+                        disabled={busyId !== null}
+                        data-unpin-widget={widget.id}
+                        onClick={() => void handleUnpinWidget(widget)}
+                      >
+                        <Icon name="pin" size="xs" weight="solid" />
+                      </IconButton>
+                    </div>
+                  </div>
+
+                  <div className="w3a-widget-value">{summary.valueLabel}</div>
+                  <p className="w3a-muted">{summary.summary}</p>
+
+                  <div className="wb-ctx-grant-foot">
+                    <span className="w3b-widget-space-tag" data-widget-space-origin={widget.spaceId}>
+                      <Icon name="folder" size="xs" />
+                      <span>
+                        归属：{ownerSpaceName}
+                        {isCrossSpace ? "（跨空间只读）" : ""}
+                      </span>
+                    </span>
+                    <div className="w3b-action-group">
+                      {summary.isEvolvable ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          data-open-c1-evolution={widget.id}
+                          onClick={() =>
+                            setEvolutionTarget({
+                              spaceId: widget.spaceId,
+                              spaceName: ownerSpaceName,
+                              canvasId: widget.canvasId,
+                              nodeId: widget.nodeId,
+                              widgetId: widget.id,
+                            })
+                          }
+                        >
+                          规则演进
+                        </Button>
+                      ) : null}
+                      {widget.noteId ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => onOpenRightTab(`tab_note_${widget.noteId}`)}
+                        >
+                          查看原件
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Pin New Personal Widget Dialog */}
+      <Dialog.Root open={pinDialogOpen} onOpenChange={setPinDialogOpen}>
+        <Dialog.Portal>
+          <Dialog.Content aria-label="钉选个人小工具到今日页" data-pin-widget-dialog="">
+            <Dialog.Header>
+              <div>
+                <Dialog.Title>钉选个人小工具到今日页</Dialog.Title>
+                <Dialog.Description>
+                  仅支持钉选个人空间中的声明式小工具（共享空间默认隔离不混入个人今日视图）。
+                </Dialog.Description>
+              </div>
+            </Dialog.Header>
+            <Dialog.Body>
+              <div className="w3b-panel-stack">
+                <div className="w3b-field-col">
+                  <label className="w3b-field-label" htmlFor="w3b-pin-title">
+                    小组件标题
+                  </label>
+                  <Input
+                    id="w3b-pin-title"
+                    size="sm"
+                    value={newTitle}
+                    onValueChange={setNewTitle}
+                    placeholder="例如：冷链核价测算器"
+                    data-pin-widget-title-input=""
+                  />
+                </div>
+                <div className="w3b-field-col">
+                  <label className="w3b-field-label" htmlFor="w3b-pin-summary">
+                    一句话说明
+                  </label>
+                  <Input
+                    id="w3b-pin-summary"
+                    size="sm"
+                    value={newSummary}
+                    onValueChange={setNewSummary}
+                    placeholder="说明这个小工具关注什么指标"
+                  />
+                </div>
+              </div>
+            </Dialog.Body>
+            <Dialog.Footer split>
+              <Button variant="secondary" onClick={() => setPinDialogOpen(false)}>
+                取消
+              </Button>
+              <Button
+                variant="primary"
+                loading={pinning}
+                disabled={newTitle.trim().length === 0}
+                data-confirm-pin-widget-btn=""
+                onClick={() => void handlePinWidget()}
+              >
+                确认钉选
+              </Button>
+            </Dialog.Footer>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* Lazy-Loaded C1 Personal Software Three-Layer Evolution Dialog */}
+      {evolutionTarget ? (
+        <Suspense fallback={null}>
+          <PersonalSoftwareEvolutionPanel
+            open={true}
+            connectionMode={connectionMode}
+            w3bClient={w3bClient}
+            spaceId={evolutionTarget.spaceId}
+            spaceName={evolutionTarget.spaceName}
+            initialCanvasId={evolutionTarget.canvasId}
+            initialNodeId={evolutionTarget.nodeId}
+            onClose={() => setEvolutionTarget(null)}
+            onNotify={onNotify}
+            onEvolved={(updatedSpec) => {
+              if (!evolutionTarget.widgetId) return;
+              const targetWidgetId = evolutionTarget.widgetId;
+              setWidgets((prev) =>
+                prev.map((w) => (w.id === targetWidgetId ? { ...w, surfaceSpec: updatedSpec } : w)),
+              );
+              if (isLive) {
+                void w3bClient.updateTodayWidget(targetWidgetId, { surfaceSpec: updatedSpec }).catch((err) => {
+                  onNotify(describeDaemonError(err, "同步今日小组件最新公式失败"));
+                });
+              }
+            }}
+          />
+        </Suspense>
+      ) : null}
+    </>
+  );
+}

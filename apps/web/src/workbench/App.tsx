@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { CompartmentShreddedError } from "@silan/contracts";
 import { Button, Tooltip, cx } from "@silan/ui";
+import { describeDaemonError } from "../transport/live-actions.ts";
 import { WorkspaceController } from "../transport/workspace-controller.ts";
 import { BottomCommandDock } from "./BottomCommandDock.tsx";
 import { CenterTopbar } from "./CenterTopbar.tsx";
@@ -11,6 +12,18 @@ import { RightWorkbench } from "./RightWorkbench.tsx";
 import { SecondaryViews } from "./SecondaryViews.tsx";
 import { SidebarList } from "./SidebarList.tsx";
 import type { PrimaryNavTabId } from "./types.ts";
+
+const MultimodalUploadDialog = lazy(() =>
+  import("../features/connectors-backup/MultimodalUploadDialog.tsx").then((m) => ({
+    default: m.MultimodalUploadDialog,
+  })),
+);
+
+const PersonalSoftwareEvolutionPanel = lazy(() =>
+  import("../features/personal-software/PersonalSoftwareEvolutionPanel.tsx").then((m) => ({
+    default: m.PersonalSoftwareEvolutionPanel,
+  })),
+);
 
 export interface SilanWorkbenchAppProps {
   controller: WorkspaceController;
@@ -34,6 +47,8 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
   const [mobileLeftOpen, setMobileLeftOpen] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [streamScrolled, setStreamScrolled] = useState(false);
+  const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
+  const [c1EvolutionOpen, setC1EvolutionOpen] = useState(false);
 
   const canDockRight = viewportWidth >= DESKTOP_DOCK_MIN_PX;
 
@@ -109,7 +124,9 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
           snap.commandPaletteOpen ||
           snap.settingsOpen ||
           snap.authModalOpen ||
-          snap.forgetDialogSpaceId !== null
+          snap.forgetDialogSpaceId !== null ||
+          uploadDialogOpen ||
+          c1EvolutionOpen
         ) {
           return;
         }
@@ -124,7 +141,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [controller, canDockRight, mobileLeftOpen]);
+  }, [controller, canDockRight, mobileLeftOpen, uploadDialogOpen, c1EvolutionOpen]);
 
   const activeThread = controller.getActiveThread();
   const activeSpace = controller.getActiveSpace();
@@ -176,6 +193,40 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
       controller.ledger.reconcileShredded410(shredded, hint);
     },
     [controller],
+  );
+
+  const handleWriteUploadSummaryToNote = useCallback(
+    async (title: string, summaryText: string) => {
+      if (state.connectionMode === "live" && activeSpace) {
+        try {
+          await controller.client.sendJson("POST", `/api/spaces/${encodeURIComponent(activeSpace.id)}/notes`, {
+            body: {
+              title: `附件摘要 · ${title}`,
+              blocks: [{ kind: "paragraph", content: summaryText }],
+              tags: ["attachment"],
+            },
+          });
+          controller.showToast(`已将「${title}」解析摘要写入空间新笔记。`);
+        } catch (err) {
+          controller.showToast(describeDaemonError(err, "写入动态笔记失败"));
+        }
+        return;
+      }
+      const firstNote = Object.values(state.notes)[0];
+      const firstPara = firstNote?.blocks.find((b) => b.kind === "paragraph");
+      if (firstNote && firstPara) {
+        void controller.saveNoteParagraph(
+          firstNote.id,
+          firstPara.id,
+          `${firstPara.content}\n\n${summaryText}`,
+          firstNote.revision,
+        );
+        controller.openRightTab(`tab_note_${firstNote.id}`);
+      } else {
+        controller.showToast(`已整理「${title}」摘要，随时可写入动态笔记。`);
+      }
+    },
+    [activeSpace, controller, state.connectionMode, state.notes],
   );
 
   const showScrim = !canDockRight && (mobileLeftOpen || state.rightWorkbenchOpen);
@@ -380,6 +431,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
             onDismissLiveActivity={() => controller.dismissLiveActivity()}
             onOpenArtifactTab={(tabId) => controller.openRightTab(tabId)}
             onOpenRightTabByKind={(kind) => controller.openRightTabByKind(kind)}
+            onOpenMultimodalUpload={() => setUploadDialogOpen(true)}
             onSelectPromptMode={(modeLabel) => controller.setPromptOptions({ modeLabel })}
             onSelectPromptRoute={(routeLabel) => controller.setPromptOptions({ routeLabel })}
             onNewSidechat={() => controller.createNewSidechat()}
@@ -392,6 +444,10 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
           open={state.rightWorkbenchOpen}
           canDockRight={canDockRight}
           isOfflineDemo={isOfflineDemo}
+          connectionMode={state.connectionMode}
+          daemonClient={controller.client}
+          onShredded410={handleShredded410}
+          activeSpace={activeSpace}
           mountedFolderLabel={mountedFolderLabel}
           widthPx={state.rightWorkbenchWidthPx}
           tabs={state.rightTabs}
@@ -424,6 +480,8 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
           }
           onArtifactFilterChange={(filter) => controller.setArtifactFilter(filter)}
           onWriteArtifactToNote={() => void controller.appendArtifactSummaryToNote()}
+          onOpenPersonalSoftwareEvolution={() => setC1EvolutionOpen(true)}
+          onNotify={(message) => controller.showToast(message)}
           onSelectFile={(fileId) => void controller.selectFile(fileId)}
           onToggleBrowserTakeover={() => controller.toggleBrowserTakeover()}
           onTakeoverLiveControl={() => void controller.takeoverLiveControl()}
@@ -435,6 +493,10 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
 
         <OverlaysAndModals
           isOfflineDemo={isOfflineDemo}
+          daemonClient={controller.client}
+          onShredded410={handleShredded410}
+          activeSpaceId={activeSpace?.id}
+          onNotify={(message) => controller.showToast(message)}
           commandPaletteOpen={state.commandPaletteOpen}
           settingsOpen={state.settingsOpen}
           authModalOpen={state.authModalOpen}
@@ -467,6 +529,45 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
           onSubmitAuthToken={(token) => controller.connectToDaemon(token)}
           onRetryDaemonConnect={() => controller.connectToDaemon()}
         />
+
+        {uploadDialogOpen ? (
+          <Suspense fallback={null}>
+            <MultimodalUploadDialog
+              open={true}
+              connectionMode={state.connectionMode}
+              daemonClient={controller.client}
+              onShredded410={handleShredded410}
+              onClose={() => setUploadDialogOpen(false)}
+              onInsertIntoPrompt={(summaryText) => {
+                const next = state.promptDraft.trim()
+                  ? `${state.promptDraft.trim()}\n\n${summaryText}`
+                  : summaryText;
+                controller.setPromptDraft(next);
+                controller.setPrimaryTab("chat");
+                controller.showToast("已将解析摘要带入对话输入框。");
+              }}
+              onWriteToNote={(title, summaryText) => {
+                void handleWriteUploadSummaryToNote(title, summaryText);
+              }}
+              onNotify={(message) => controller.showToast(message)}
+            />
+          </Suspense>
+        ) : null}
+
+        {c1EvolutionOpen ? (
+          <Suspense fallback={null}>
+            <PersonalSoftwareEvolutionPanel
+              open={true}
+              connectionMode={state.connectionMode}
+              daemonClient={controller.client}
+              onShredded410={handleShredded410}
+              spaceId={activeSpace?.id ?? ""}
+              spaceName={activeSpace?.name ?? "当前空间"}
+              onClose={() => setC1EvolutionOpen(false)}
+              onNotify={(message) => controller.showToast(message)}
+            />
+          </Suspense>
+        ) : null}
 
         {state.toastMessage ? (
           <div className="wb-toast" role="status" aria-live="polite" data-wb-toast="">
