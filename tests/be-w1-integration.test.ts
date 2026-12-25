@@ -151,9 +151,13 @@ test("BE-W1-E2E-1: default 0-DDL, 3-way 60s outbox coalescing, 0ms immediate_app
   const longReply = "结论总览：" + "已完成目录授权更新与笔记同步，无截断约束。".repeat(30);
   assert.ok(longReply.length > 500);
   let capturedContinuationPrompt = "", capturedPrePrefix = "", capturedContPrefix = "";
+  const extractSystemPrefix = (msg: unknown) => {
+    const { timestamp: _t, ...rest } = (msg ?? {}) as Record<string, unknown>;
+    return JSON.stringify(rest);
+  };
   faux.setResponses([
     (ctx) => {
-      capturedPrePrefix = ctx.systemPrompt ?? "";
+      capturedPrePrefix = extractSystemPrefix(ctx.messages[0]);
       return fauxAssistantMessage([fauxToolCall("files_patch_batch", {
         summary: "Update draft.md and propose 7d grant", proposeDirectoryGrant: true,
         requestedTerm: { kind: "finite", durationMs: 7 * 86_400_000 },
@@ -162,7 +166,7 @@ test("BE-W1-E2E-1: default 0-DDL, 3-way 60s outbox coalescing, 0ms immediate_app
       }, { id: "tc_batch_1" })], { stopReason: "toolUse" });
     },
     (ctx) => {
-      capturedContPrefix = ctx.systemPrompt ?? "";
+      capturedContPrefix = extractSystemPrefix(ctx.messages[0]);
       capturedContinuationPrompt = JSON.stringify(ctx.messages);
       return fauxAssistantMessage([fauxToolCall("note_patch_blocks", {
         noteId, baseRevision: 1, operations: [{ op: "insert", afterBlockId: noteBlockId, kind: "paragraph", content: "v1 synced SPEC-7788" }],
@@ -221,6 +225,7 @@ test("BE-W1-E2E-1: default 0-DDL, 3-way 60s outbox coalescing, 0ms immediate_app
   assert.equal(resumeOk.json.approvalNoteApplied, true);
   assert.equal((resumeOk.json.grantOutcome as { status: string; term?: { expiresAtMs?: number } }).status, "created");
   assert.equal((resumeOk.json.grantOutcome as { term?: { expiresAtMs?: number } }).term?.expiresAtMs, override30d);
+  assert.ok(capturedPrePrefix.length > 50, "captured leading SystemMessage must be non-empty");
   assert.equal(capturedContPrefix, capturedPrePrefix, "staticSystemPrefix must stay byte-identical");
   assert.ok(capturedContinuationPrompt.includes("SPEC-7788"), "approval note must reach continuation tail");
   assert.ok(capturedContinuationPrompt.includes("暂停期间人工修改增量"), "manual-edit delta must reach continuation tail");
@@ -269,7 +274,7 @@ test("BE-W1-E2E-2: S2 <-> Pi <-> Codex session slots + active-work continuity, d
     async isAvailable() { return { available: true }; },
     async executeStep(req): Promise<ExecutorStepResult> {
       sink.push(req);
-      return { text: `${harness} reply ok`, sessionId, harness, provider: req.provider, modelId: req.modelId, usage: { inputTokens: 10, outputTokens: 10, costUsd: 0.001, durationMs: 5 } };
+      return { text: `${harness} reply ok`, sessionId, toolTranscripts: [], harness, provider: req.provider, modelId: req.modelId, usage: { inputTokens: 10, outputTokens: 10, costUsd: 0.001, durationMs: 5 } };
     },
   });
   const longTokenText = "HEAD_MARKER_ALPHA " + "middle_payload_token ".repeat(4_800) + " TAIL_MARKER_OMEGA";
@@ -280,7 +285,7 @@ test("BE-W1-E2E-2: S2 <-> Pi <-> Codex session slots + active-work continuity, d
       seenCollabReqs.push(req);
       return {
         text: longTokenText, structuredPayload: { summary: longTokenText, claims: ["c1"], evidence: [] },
-        sessionId: null, harness: "model", provider: req.provider, modelId: req.modelId,
+        toolTranscripts: [], harness: "model", provider: req.provider, modelId: req.modelId,
         usage: { inputTokens: 50, outputTokens: 5000, costUsd: 0.01, durationMs: 5 },
       };
     },
@@ -542,7 +547,7 @@ test("BE-W1-E2E-5: cross-space derived + Brain sessions + active-work + outbox s
       return items.length === 1 ? items : null;
     });
 
-    assert.equal(daemon1.renewUnlockedKeks({ sessionUnlocked: true }).renewed, true);
+    assert.equal(daemon1.renewUnlockedKeks({ sessionUnlocked: true, screenLocked: false, idleExpired: false }).renewed, true);
     cursorBeforeShred = daemon1.store.getLatestCursor();
     assert.ok(cursorBeforeShred > 0);
 
@@ -565,7 +570,7 @@ test("BE-W1-E2E-5: cross-space derived + Brain sessions + active-work + outbox s
     assert.equal(daemon1.outboxDeliveryStore.listPendingItems(spSrc.id, "conv_src_1").length, 0);
     assert.equal(fs.existsSync(nativeSessionFile), false, "Brain native session file must be deleted on shred");
 
-    const locked = daemon1.renewUnlockedKeks({ screenLocked: true });
+    const locked = daemon1.renewUnlockedKeks({ sessionUnlocked: true, screenLocked: true, idleExpired: false });
     assert.equal(locked.renewed, false);
     assert.equal(locked.locked, true);
   } finally {

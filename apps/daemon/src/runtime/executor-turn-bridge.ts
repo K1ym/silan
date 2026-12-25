@@ -598,7 +598,7 @@ export function startStandaloneExecutorTurn(params: {
         runId, actorId: params.actorId, actorScope: effectiveActorScope, provider: outcome.stepResult.provider,
         modelId: outcome.stepResult.modelId, turnWeight: params.turnWeight, thinkingEffort: params.thinkingEffort,
         maxTokens: params.maxTokens, maxSpendUsdPerTurn: effectiveCap.maxSpendUsdPerTurn ?? null,
-        staticSystemPrefix: stepReq.staticSystemPrefix, dynamicContext: params.dynamicContext,
+        staticSystemPrefix: stepReq.staticSystemPrefix, dynamicContext: params.dynamicContext, userPrompt: params.prompt,
         s2RunConfig, stepResult: outcome.stepResult, redactor: effectiveRedactor,
         validateRunBasis: params.validateRunBasis,
       });

@@ -211,7 +211,7 @@ async function main(): Promise<void> {
 
   try {
     const schemaNote = req.outputSchema ? `\n[Output JSON Schema]\n${JSON.stringify(req.outputSchema)}` : "";
-    const historyBlock = !hasResumeSession && typeof req.historyContext === "string" ? req.historyContext.trim() : "";
+    const historyBlock = typeof req.historyContext === "string" ? req.historyContext.trim() : "";
     const promptBody = [
       req.dynamicContext ? `[Context Manifest]\n${req.dynamicContext}` : "",
       historyBlock,

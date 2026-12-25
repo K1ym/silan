@@ -112,6 +112,70 @@ function extractLastAssistantText(session: Pick<AgentSession, "messages">): stri
   return "";
 }
 
+function extractSessionEntryText(entry: SessionEntry): string {
+  const raw = entry as unknown as { type?: string; message?: { content?: unknown } };
+  if (raw.type !== "message" || !raw.message) return "";
+  const content = raw.message.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((b): b is { type?: string; text?: string } => Boolean(b && typeof b === "object"))
+      .filter((b) => typeof b.text === "string")
+      .map((b) => b.text!)
+      .join("");
+  }
+  return "";
+}
+
+function extractHistoryMessageText(msg: ExecutorStepRequest["history"] extends ReadonlyArray<infer T> | undefined ? T : never): string {
+  const content = (msg as { content?: unknown }).content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((b): b is { type?: string; text?: string } => Boolean(b && typeof b === "object"))
+      .filter((b) => b.type === "text" && typeof b.text === "string")
+      .map((b) => b.text!)
+      .join("");
+  }
+  return "";
+}
+
+/**
+ * When resuming a Pi native session after intervening turns executed by another harness
+ * (e.g. `S2 -> Pi -> Codex -> Pi`), returns ONLY the delta history messages newer than
+ * Pi's saved session entries so Pi stays aware of cross-executor turns without duplicating
+ * turns already stored inside `resumeSession.entries`.
+ */
+function buildResumedPiHistoryContext(
+  history: ExecutorStepRequest["history"],
+  resumeSession: { entries: SessionEntry[] } | undefined,
+  currentPrompt: string,
+): string {
+  if (!resumeSession) {
+    return formatExternalExecutorHistory(history, { currentPrompt });
+  }
+  if (!history || history.length === 0) return "";
+  const entryTexts = resumeSession.entries.map(extractSessionEntryText).filter((t) => t.trim().length > 0);
+  if (entryTexts.length === 0) {
+    return formatExternalExecutorHistory(history, { currentPrompt });
+  }
+  let lastCoveredIdx = -1;
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const m = history[i]!;
+    if (m.role !== "user" && m.role !== "assistant") continue;
+    const text = extractHistoryMessageText(m).trim();
+    if (!text) continue;
+    const needle = text.length > 160 ? text.slice(0, 160) : text;
+    if (entryTexts.some((et) => et.includes(needle))) {
+      lastCoveredIdx = i;
+      break;
+    }
+  }
+  if (lastCoveredIdx === -1) return "";
+  const intervening = history.slice(lastCoveredIdx + 1);
+  return intervening.length > 0 ? formatExternalExecutorHistory(intervening, { currentPrompt }) : "";
+}
+
 interface StoredPiSession {
   ownership?: {
     ownerSpaceId?: string | null;
@@ -246,9 +310,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       ? { cwd: req.worktreeDir!, isTemp: false, cleanup: () => {} }
       : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
     const resumeSession = this.loadVerifiedResumeSession(req, sessionTarget);
-    const historyContext = resumeSession
-      ? ""
-      : formatExternalExecutorHistory(req.history, { currentPrompt: req.prompt });
+    const historyContext = buildResumedPiHistoryContext(req.history, resumeSession, req.prompt);
     const activeWorkTailBlock = formatExternalActiveWorkTailBlock(req.activeWorkContextBlock, {
       scanner: activeScanner,
       redactor: activeRedactor,
@@ -426,9 +488,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
     const agentDir = createIsolatedTempDir("silan-pi-agent-");
     const filteredCustomTools = filterPiCustomTools(this.customTools, req.allowedTools, req.capCeiling);
     const resumeSession = this.loadVerifiedResumeSession(req, sessionTarget);
-    const historyContext = resumeSession
-      ? ""
-      : formatExternalExecutorHistory(req.history, { currentPrompt: req.prompt });
+    const historyContext = buildResumedPiHistoryContext(req.history, resumeSession, req.prompt);
     const activeWorkTailBlock = formatExternalActiveWorkTailBlock(req.activeWorkContextBlock, {
       scanner: activeScanner,
       redactor: activeRedactor,

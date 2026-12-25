@@ -661,7 +661,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
                     runStatus: "running",
                     phase: ev.type,
                     toolName: ev.toolName,
-                    ...(ev.stepIndex !== undefined ? { stepIndex: ev.stepIndex } : {}),
+                    ...(ev.type === "tool_start" && ev.stepIndex !== undefined ? { stepIndex: ev.stepIndex } : {}),
                   });
                 }
               },

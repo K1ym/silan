@@ -114,6 +114,40 @@ function containsBoundedId(text: string | null | undefined, id: string): boolean
   return false;
 }
 
+function scrubTableCitationsInDb(
+  db: DatabaseSync,
+  tableName: "chat_turns" | "bot_chat_turns",
+  compartmentId: string,
+  botId?: string,
+): void {
+  if (!hasSqliteTable(db, tableName)) return;
+  const rows = db
+    .prepare(`SELECT id, citations_json FROM ${tableName} WHERE citations_json IS NOT NULL AND citations_json != '[]'`)
+    .all() as Array<{ id: string; citations_json: string }>;
+  if (rows.length === 0) return;
+  const updateStmt = db.prepare(`UPDATE ${tableName} SET citations_json = ? WHERE id = ?`);
+  for (const row of rows) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.citations_json);
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(parsed)) continue;
+    const filtered = parsed.filter((item) => {
+      if (!item || typeof item !== "object") return true;
+      const rec = item as { compartmentId?: unknown; sourceCompartmentId?: unknown; botId?: unknown };
+      if (typeof rec.compartmentId === "string" && rec.compartmentId === compartmentId) return false;
+      if (typeof rec.sourceCompartmentId === "string" && rec.sourceCompartmentId === compartmentId) return false;
+      if (botId && typeof rec.botId === "string" && rec.botId === botId) return false;
+      return true;
+    });
+    if (filtered.length !== parsed.length) {
+      updateStmt.run(JSON.stringify(filtered), row.id);
+    }
+  }
+}
+
 function purgeDerivedTurnsInDb(
   db: DatabaseSync,
   tableName: "chat_turns" | "bot_chat_turns",
@@ -124,6 +158,7 @@ function purgeDerivedTurnsInDb(
     derivedConversationIds?: ReadonlySet<string>;
     derivedSourceIds?: ReadonlySet<string>;
     derivedTurnIds?: ReadonlySet<string>;
+    matchConversationAndCitations?: boolean;
   },
 ): { deletedCount: number; deletedTurnIds: string[] } {
   if (!hasSqliteTable(db, tableName)) return { deletedCount: 0, deletedTurnIds: [] };
@@ -162,12 +197,14 @@ function purgeDerivedTurnsInDb(
     return false;
   };
 
+  const matchConvAndCit = params.matchConversationAndCitations !== false;
   for (const row of rows) {
-    let isDerived =
+    let isDerived = matchConvAndCit && (
       Boolean(params.derivedTurnIds?.has(row.id)) ||
-      Boolean(params.derivedConversationIds?.has(row.conversation_id));
+      Boolean(params.derivedConversationIds?.has(row.conversation_id))
+    );
 
-    if (!isDerived && row.citations_json && row.citations_json !== "[]") {
+    if (matchConvAndCit && !isDerived && row.citations_json && row.citations_json !== "[]") {
       try {
         const parsed = JSON.parse(row.citations_json);
         if (Array.isArray(parsed)) {
@@ -332,19 +369,19 @@ export function purgeDaemonCompartmentData(
             )
             .run(validCompartment, botRow.id).changes,
         );
+        scrubTableCitationsInDb(db, "chat_turns", validCompartment, botRow.id);
+        scrubTableCitationsInDb(db, "bot_chat_turns", validCompartment, botRow.id);
         const derivedSpaceTurns = purgeDerivedTurnsInDb(db, "chat_turns", {
           compartmentId: validCompartment,
           botId: botRow.id,
-          derivedConversationIds,
           derivedSourceIds,
-          derivedTurnIds,
+          matchConversationAndCitations: false,
         });
         const derivedBotTurns = purgeDerivedTurnsInDb(db, "bot_chat_turns", {
           compartmentId: validCompartment,
           botId: botRow.id,
-          derivedConversationIds,
           derivedSourceIds,
-          derivedTurnIds,
+          matchConversationAndCitations: false,
         });
         deletedChatTurns += derivedSpaceTurns.deletedCount;
         derivedEntityIds.push(...derivedSpaceTurns.deletedTurnIds, ...derivedBotTurns.deletedTurnIds);

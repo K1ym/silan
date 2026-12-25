@@ -537,6 +537,7 @@ export function persistS2TurnOutcome(params: {
   maxSpendUsdPerTurn: number | null;
   staticSystemPrefix: string;
   dynamicContext: string;
+  userPrompt?: string;
   s2RunConfig: RuntimeS2RunConfig;
   priorStepsOffset?: number;
   priorCostOffset?: number;
@@ -629,10 +630,7 @@ export function persistS2TurnOutcome(params: {
         addTouchedTargets.push({ kind: "artifact", ref: `batch:${bid}` });
       }
       const turnRecord = deps.store.getChatTurnById(space.id, params.turnId);
-      const rawGoal =
-        turnRecord?.userPrompt ||
-        turnMessages.find((m) => m.role === "user" && m.isCurrentTurn !== false)?.content ||
-        "";
+      const rawGoal = params.userPrompt || turnRecord?.userPrompt || "";
       const scrubbedGoalBase = redactOutboundWireText(rawGoal, params.redactor, deps.redactor).slice(0, 1000);
       const goalGuard = scrubbedGoalBase
         ? inspectExecutorOutputPayload({ firewall: deps.getLeakFirewallForSpace(space.id), texts: [scrubbedGoalBase] })
