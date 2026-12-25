@@ -1,3 +1,3 @@
-Update the existing checkpoint summary with the newly completed steps while preserving all still-relevant goals, constraints, verified facts, and file/note/evidence references.
+Update the existing checkpoint summary with the newly completed steps while preserving all still-relevant goals, standing constraints, current-period exceptions (with expiry/restoration terms), overturn premises, verified facts, draft/delivery status, and file/note/evidence references.
 
-Keep the same four sections (Goal & User Constraints, Completed Progress & Verified Facts, Open Decisions & Remaining Next Steps, Critical Working Context). Never fabricate results or include raw secrets.
+Keep the same four sections (Goal & User Constraints, Completed Progress & Verified Facts, Open Decisions & Remaining Next Steps, Critical Working Context). When exact earlier wording, figures, decision rationales, or draft status are needed later, retrieve them losslessly via `doc_search(sources: ["history"])` and `doc_read_window(targetKind: "history_turn", turnId)`. Never fabricate results or include raw secrets.

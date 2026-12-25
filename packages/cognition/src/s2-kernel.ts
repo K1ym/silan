@@ -33,18 +33,39 @@ import {
 } from "./s2-recovery.ts";
 import { injectQueuedMessages } from "./s2-steering.ts";
 import {
+  clampExternalActiveConstraintsBlock,
+  DEFAULT_EXTERNAL_CONSTRAINTS_MAX_TOKENS,
+  estimateS2MixedTokens,
+  type HysteresisCompactionDiagnostics,
+} from "./s2-hysteresis.ts";
+import {
   deriveApprovedTaintCallKeysFromHistory,
   deriveInitialS2TaintFromHistory,
   foldS2TaintToVmLevel,
   toKernelTaintLabels,
 } from "./s2-taint-lattice.ts";
 
+export * from "./s2-hysteresis.ts";
 export * from "./s2-taint-lattice.ts";
 export {
   S2ExecutionAbortError, S2_DEFAULT_MAX_TOOL_STEPS, S2_HARD_MAX_TOOL_STEPS,
   type RunS2KernelParams, type RunS2KernelResult, type S2HistoryMessage, type S2LifecycleEvent,
   type S2ModelStepInput, type S2ModelStepResult, type S2ToolCallInput,
 };
+
+export interface RunS2ExecutionLoopParams extends RunS2KernelParams {
+  /**
+   * Optional domain-neutral external active constraints / current-period exceptions / overturn premises
+   * tail block (`<= policy.compaction.externalConstraintsMaxTokens ?? 500` tokens).
+   * Never placed into `staticSystemPrefix`/`staticSystemSections`, and excluded from L2 compaction slices
+   * so it attaches dynamically at the tail of every model step with 100% survival across 3+ compactions.
+   */
+  readonly externalActiveConstraintsBlock?: string;
+}
+
+export interface RunS2ExecutionLoopResult extends RunS2KernelResult {
+  readonly compactionDiagnostics?: readonly HysteresisCompactionDiagnostics[];
+}
 
 interface LoopState {
   readonly history: S2HistoryMessage[];
@@ -69,13 +90,20 @@ interface LoopState {
  *
  * Strictly zero `node:fs` / `child_process` / `http` imports (`BOUNDARY-3` Rank 6).
  */
-export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<RunS2KernelResult> {
+export async function runS2ExecutionLoop(params: RunS2ExecutionLoopParams): Promise<RunS2ExecutionLoopResult> {
   const runId = params.runId ?? `s2run_${crypto.randomBytes(8).toString("hex")}`;
   const now = params.nowMs ?? (() => Date.now());
   const policy = params.policy ?? DEFAULT_S2_SOFT_HARNESS_POLICY;
   const promptBundle = params.promptBundle ?? DEFAULT_S2_PROMPT_BUNDLE;
   const promptBundleHash = params.promptBundleHash ?? computePromptBundleHash(promptBundle);
   const policyHash = params.policyHash ?? computePolicyHash(policy);
+  const normalizedExternalConstraints = clampExternalActiveConstraintsBlock(
+    params.externalActiveConstraintsBlock,
+    policy.compaction.externalConstraintsMaxTokens ?? DEFAULT_EXTERNAL_CONSTRAINTS_MAX_TOKENS,
+  );
+  const externalConstraintsTokens = normalizedExternalConstraints
+    ? estimateS2MixedTokens(normalizedExternalConstraints)
+    : 0;
 
   const maxToolSteps = Math.max(
     0,
@@ -208,6 +236,7 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
     retriesExecuted: 0,
     overflowRecoveries: 0,
     l2CompactionsTriggered: 0,
+    compactionDiagnostics: [],
   };
 
   const loopProgram = loopBounded<LoopState>(maxTotalIterations, initialState, (state, iter) => {
@@ -243,6 +272,7 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
         livelockGuard,
         counters: recoveryCounters,
         completedSteps: state.stepsExecuted,
+        externalConstraintsTokens,
         signal: rootSignal,
         validateRunBasis: params.validateRunBasis,
         ctx,
@@ -253,14 +283,28 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
             { right: "ReadPlain", target: targetResource, purpose: "s2_model_step", worldScope: "real" },
             async (invCtx) => {
               assertActiveRun({ signal: rootSignal, validateRunBasis: params.validateRunBasis, ctx: invCtx });
-              let stepInput: S2ModelStepInput = {
+              const stepHistory: readonly S2HistoryMessage[] = normalizedExternalConstraints
+                ? [
+                    ...state.history,
+                    {
+                      role: "user",
+                      content: normalizedExternalConstraints,
+                      timestampMs: now(),
+                      isCurrentTurn: true,
+                    },
+                  ]
+                : state.history;
+              let stepInput: S2ModelStepInput & { readonly externalActiveConstraintsBlock?: string } = {
                 stepIndex: iter,
-                history: state.history,
+                history: stepHistory,
                 tools: stepTools,
                 initialTools: initialToolsSnapshot,
                 systemSections: currentSystemSections,
                 initialSystemSections,
                 signal: rootSignal,
+                ...(normalizedExternalConstraints
+                  ? { externalActiveConstraintsBlock: normalizedExternalConstraints }
+                  : {}),
               };
               for (const mw of middlewares) {
                 if (mw.prepareRequest) {
@@ -529,7 +573,7 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
       followUpsDeliveredCount: finalTagged.value.followUpsDeliveredCount,
     });
 
-    const result: RunS2KernelResult = {
+    const result: RunS2ExecutionLoopResult = {
       text: finalTagged.value.finalText,
       thinking: finalTagged.value.finalThinking,
       stopReason: finalTagged.value.stopReason,
@@ -542,6 +586,9 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
       authorizedToolNames: authorizedTools.map((t) => t.name),
       pendingToolCallId: finalTagged.value.pendingToolCallId,
       pendingToolName: finalTagged.value.pendingToolName,
+      ...(recoveryCounters.compactionDiagnostics && recoveryCounters.compactionDiagnostics.length > 0
+        ? { compactionDiagnostics: recoveryCounters.compactionDiagnostics }
+        : {}),
     };
     const finishCtx: S2MiddlewareContext = {
       runId,

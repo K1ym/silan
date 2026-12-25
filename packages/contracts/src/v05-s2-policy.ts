@@ -66,6 +66,9 @@ const S2SoftCompactionFields = {
     .min(0)
     .max(S2_HARD_KERNEL_CEILINGS.absoluteMaxOverflowRecoveryPerRun),
   livelockRepeatThreshold: z.number().int().min(1).max(6),
+  softCompactionRatio: z.number().finite().min(0.4).max(0.95),
+  hysteresisTargetRatio: z.number().finite().min(0.15).max(0.55),
+  externalConstraintsMaxTokens: z.number().int().min(128).max(1000),
 };
 
 const S2SoftRoutingFields = {
@@ -121,8 +124,24 @@ export const S2SoftCompactionPolicySchema = z
     keepRecentTokensCap: S2SoftCompactionFields.keepRecentTokensCap.default(20_000),
     maxOverflowRecoveryPerRun: S2SoftCompactionFields.maxOverflowRecoveryPerRun.default(1),
     livelockRepeatThreshold: S2SoftCompactionFields.livelockRepeatThreshold.default(2),
+    softCompactionRatio: S2SoftCompactionFields.softCompactionRatio.optional(),
+    hysteresisTargetRatio: S2SoftCompactionFields.hysteresisTargetRatio.optional(),
+    externalConstraintsMaxTokens: S2SoftCompactionFields.externalConstraintsMaxTokens.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((val, ctx) => {
+    if (
+      val.softCompactionRatio !== undefined &&
+      val.hysteresisTargetRatio !== undefined &&
+      val.hysteresisTargetRatio >= val.softCompactionRatio
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["hysteresisTargetRatio"],
+        message: `hysteresisTargetRatio (${val.hysteresisTargetRatio}) must be < softCompactionRatio (${val.softCompactionRatio})`,
+      });
+    }
+  });
 
 export const S2SoftRoutingPolicySchema = z
   .object({
@@ -176,6 +195,17 @@ export const S2SoftHarnessPolicyOverrideSchema = z
           message: `retry.baseDelayMs (${base}) must be <= retry.maxDelayMs (${max})`,
         });
       }
+    }
+    if (
+      val.compaction?.softCompactionRatio !== undefined &&
+      val.compaction?.hysteresisTargetRatio !== undefined &&
+      val.compaction.hysteresisTargetRatio >= val.compaction.softCompactionRatio
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["compaction", "hysteresisTargetRatio"],
+        message: `compaction.hysteresisTargetRatio (${val.compaction.hysteresisTargetRatio}) must be < compaction.softCompactionRatio (${val.compaction.softCompactionRatio})`,
+      });
     }
     if (val.tools) {
       const defLines = val.tools.docReadDefaultLines ?? 120;

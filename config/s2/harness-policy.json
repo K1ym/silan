@@ -26,7 +26,10 @@
     "keepRecentTokensRatio": 0.25,
     "keepRecentTokensCap": 20000,
     "maxOverflowRecoveryPerRun": 1,
-    "livelockRepeatThreshold": 2
+    "livelockRepeatThreshold": 2,
+    "softCompactionRatio": 0.65,
+    "hysteresisTargetRatio": 0.35,
+    "externalConstraintsMaxTokens": 500
   },
   "routing": {
     "lightweightToolBudgetTokens": 1500,

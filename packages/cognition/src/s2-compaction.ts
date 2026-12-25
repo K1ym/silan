@@ -1,7 +1,14 @@
 import type { S2PromptBundle, S2SoftHarnessPolicy } from "../../contracts/src/index.ts";
 import type { S2ChunkFolder } from "./s2-folding.ts";
 import {
+  computeHysteresisCompactionPlan,
+  evaluateHysteresisCompactionOutcome,
+  S2_COMPACTION_HISTORY_RECOVERY_HINT,
+  type HysteresisCompactionDiagnostics,
+} from "./s2-hysteresis.ts";
+import {
   S2ExecutionAbortError,
+  sliceUtf16Safe,
   type S2HistoryMessage,
   type S2LifecycleEvent,
   type S2ToolCallInput,
@@ -228,7 +235,14 @@ function buildDeterministicCheckpointSummary(compacted: readonly S2HistoryMessag
   const latestUser = userMsgs.length > 1 ? userMsgs[userMsgs.length - 1] : undefined;
   const priorCheckpoint = compacted.find((m) => m.role === "user" && m.content.includes(S2_CHECKPOINT_MARKER));
   const lines: string[] = ["Deterministic checkpoint (zero-LLM fallback):"];
-  if (firstUser) lines.push(`- Original goal: ${firstUser.content.slice(0, 600)}`);
+  if (firstUser) {
+    lines.push(`- Original goal: ${firstUser.content.slice(0, 600)}`);
+  } else if (priorCheckpoint) {
+    const priorGoalMatch = /^- Original goal:\s*(.+)$/m.exec(priorCheckpoint.content);
+    if (priorGoalMatch?.[1]) {
+      lines.push(`- Original goal: ${priorGoalMatch[1].slice(0, 400)}`);
+    }
+  }
   if (latestUser && latestUser.content.trim() !== firstUser?.content.trim()) {
     lines.push(`- Latest user instruction: ${latestUser.content.slice(0, 600)}`);
   }
@@ -308,23 +322,54 @@ export async function runL2ConversationCompaction(params: {
   livelockGuard: S2CompactionLivelockGuard;
   emergencyOverflow: boolean;
   completedSteps: number;
+  basePromptTokens?: number;
+  externalConstraintsTokens?: number;
   signal: AbortSignal;
   nowMs: () => number;
   onLifecycleEvent?: (ev: S2LifecycleEvent) => void;
-}): Promise<{ compacted: boolean; livelockTripped: boolean; repeatedTargets: string[]; manifest?: S2CompactionManifest }> {
+}): Promise<{
+  compacted: boolean;
+  livelockTripped: boolean;
+  repeatedTargets: string[];
+  manifest?: S2CompactionManifest;
+  diagnostics?: HysteresisCompactionDiagnostics;
+}> {
   const { history, folder, policy, promptBundle, recovery, livelockGuard } = params;
+  const basePromptTokens = params.basePromptTokens ?? 0;
+  const externalConstraintsTokens = params.externalConstraintsTokens ?? 0;
+  const historyTokensBeforeL1 = estimateS2HistoryTokens(history);
 
   folder.maybeFoldAtBoundary({ completedSteps: params.completedSteps, history, forceBoundary: true, nowMs: params.nowMs() });
   const ctxWindow = recovery?.contextWindow ?? 128_000;
-  const baseKeepRecentTokens = Math.min(
-    policy.compaction.keepRecentTokensCap,
-    Math.max(512, Math.floor(ctxWindow * policy.compaction.keepRecentTokensRatio)),
-  );
+  const plan = computeHysteresisCompactionPlan({
+    contextWindow: ctxWindow,
+    basePromptTokens,
+    externalConstraintsTokens,
+    currentHistoryTokens: estimateS2HistoryTokens(history),
+    policy,
+  });
   const nonSystemHistoryTokens = estimateS2HistoryTokens(history.filter((m) => m.role !== "system"));
   const keepRecentTokens = params.emergencyOverflow
-    ? Math.min(baseKeepRecentTokens, Math.max(128, Math.floor(nonSystemHistoryTokens * 0.35)))
-    : baseKeepRecentTokens;
-  const cutIndex = findSafeCompactionCutIndex(history, keepRecentTokens, params.emergencyOverflow);
+    ? Math.min(plan.keepRecentBudgetTokens, Math.max(128, Math.floor(nonSystemHistoryTokens * 0.35)))
+    : plan.keepRecentBudgetTokens;
+  let cutIndex = findSafeCompactionCutIndex(history, keepRecentTokens, params.emergencyOverflow);
+  if (plan.mode === "hysteresis" && plan.hysteresisTargetTotalTokens !== null) {
+    const recentBudget = Math.max(
+      0,
+      plan.hysteresisTargetTotalTokens -
+        plan.basePromptTokens -
+        plan.externalConstraintsTokens -
+        plan.estimatedCheckpointTokens,
+    );
+    while (
+      cutIndex < history.length &&
+      estimateS2HistoryTokens(history.slice(cutIndex).filter((m) => m.role !== "system")) > recentBudget
+    ) {
+      const next = advanceOneAtomicBoundary(history, cutIndex);
+      if (next <= cutIndex) break;
+      cutIndex = next;
+    }
+  }
   if (cutIndex <= 0) {
     return { compacted: false, livelockTripped: false, repeatedTargets: [] };
   }
@@ -384,7 +429,24 @@ export async function runL2ConversationCompaction(params: {
       summaryBody = null;
     }
   }
-  const finalBody = summaryBody ?? buildDeterministicCheckpointSummary(nonSystemCompacted);
+  let finalBody = summaryBody ?? buildDeterministicCheckpointSummary(nonSystemCompacted);
+  const manifestXml = formatManifestXml(manifest);
+  const buildCheckpointContent = (body: string): string =>
+    `${S2_CHECKPOINT_MARKER}\n${body}\n\n${manifestXml}\n\n${S2_COMPACTION_HISTORY_RECOVERY_HINT}`;
+  if (plan.mode === "hysteresis" && plan.hysteresisTargetTotalTokens !== null) {
+    const retainedTokens = estimateS2HistoryTokens([...preservedSystemDeltas, ...recentSlice]);
+    const shellTokens = estimateS2MessageTokens({ role: "user", content: buildCheckpointContent("") });
+    const maxBodyTokens =
+      plan.hysteresisTargetTotalTokens -
+      plan.basePromptTokens -
+      plan.externalConstraintsTokens -
+      retainedTokens -
+      shellTokens;
+    const bodyTokens = Math.ceil(finalBody.length / 4);
+    if (maxBodyTokens >= 32 && bodyTokens > maxBodyTokens) {
+      finalBody = `${sliceUtf16Safe(finalBody, Math.max(120, maxBodyTokens * 4 - 4)).trimEnd()}…`;
+    }
+  }
   const contribBotIds = new Set<string>();
   const contribCmpIds = new Set<string>();
   for (const m of nonSystemCompacted) {
@@ -396,7 +458,7 @@ export async function runL2ConversationCompaction(params: {
   const allCurrentTurn = nonSystemCompacted.length > 0 && nonSystemCompacted.every((m) => m.isCurrentTurn !== false);
   const checkpointMsg: S2HistoryMessage = {
     role: "user",
-    content: `${S2_CHECKPOINT_MARKER}\n${finalBody}\n\n${formatManifestXml(manifest)}`,
+    content: buildCheckpointContent(finalBody),
     timestampMs: params.nowMs(),
     isCurrentTurn: allCurrentTurn,
     ...(contribBotIds.size > 0 ? { contributingBotIds: [...contribBotIds] } : {}),
@@ -405,10 +467,25 @@ export async function runL2ConversationCompaction(params: {
 
   history.splice(0, history.length, checkpointMsg, ...preservedSystemDeltas, ...recentSlice);
   livelockGuard.recordEvictedTargets(manifest.evictedReadTargets);
+  const preDiagPlan = {
+    ...plan,
+    currentHistoryTokens: historyTokensBeforeL1,
+    totalTokensBefore: historyTokensBeforeL1 + basePromptTokens + externalConstraintsTokens,
+    occupancyBefore: ctxWindow > 0 ? (historyTokensBeforeL1 + basePromptTokens + externalConstraintsTokens) / ctxWindow : 0,
+  };
+  const diagnostics = evaluateHysteresisCompactionOutcome({
+    plan: preDiagPlan,
+    historyTokensAfter: estimateS2HistoryTokens(history),
+    compactedMessageCount: nonSystemCompacted.length,
+  });
+  const detail =
+    diagnostics.mode === "hysteresis"
+      ? `Compacted ${nonSystemCompacted.length} earlier message(s) via hysteresis (${(diagnostics.occupancyBefore * 100).toFixed(1)}% -> ${(diagnostics.occupancyAfter * 100).toFixed(1)}%, trigger=${diagnostics.triggerThresholdTokens}t, target<=${Math.round((diagnostics.hysteresisTargetRatio ?? 0.35) * 100)}%, read=${manifest.readFiles.length}, modified=${manifest.modifiedFiles.length}, vaultRefs=${manifest.vaultRefs.length})`
+      : `Compacted ${nonSystemCompacted.length} earlier message(s) into structured checkpoint (read=${manifest.readFiles.length}, modified=${manifest.modifiedFiles.length}, vaultRefs=${manifest.vaultRefs.length})`;
   params.onLifecycleEvent?.({
     type: "s2_status",
     kind: "compaction",
-    detail: `Compacted ${nonSystemCompacted.length} earlier message(s) into structured checkpoint (read=${manifest.readFiles.length}, modified=${manifest.modifiedFiles.length}, vaultRefs=${manifest.vaultRefs.length})`,
+    detail,
   });
-  return { compacted: true, livelockTripped: false, repeatedTargets: [], manifest };
+  return { compacted: true, livelockTripped: false, repeatedTargets: [], manifest, diagnostics };
 }

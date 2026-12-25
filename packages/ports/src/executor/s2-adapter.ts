@@ -95,6 +95,16 @@ export class S2ExecutorAdapter implements ExecutorPort {
     const outboundRedactor = req.outboundRedactor;
     const activeScanner = req.scanner ?? this.opts.scanner;
     assertOutboundPromptClean(activeScanner, req);
+    const rawExternalConstraints = (
+      req as ExecutorStepRequest & { externalActiveConstraintsBlock?: string }
+    ).externalActiveConstraintsBlock;
+    if (rawExternalConstraints && rawExternalConstraints.trim().length > 0) {
+      assertOutboundPromptClean(activeScanner, { dynamicContext: rawExternalConstraints });
+    }
+    const scrubbedExternalConstraints =
+      rawExternalConstraints && rawExternalConstraints.trim().length > 0
+        ? redactOutboundWireText(rawExternalConstraints, activeRedactor, outboundRedactor).trim()
+        : undefined;
     if (req.signal.aborted) {
       throw new Error("ExecutorAborted: signal already aborted before S2 dispatch");
     }
@@ -316,6 +326,9 @@ export class S2ExecutorAdapter implements ExecutorPort {
         toolRegistry: req.s2ToolRegistry,
         middlewares: req.s2Middlewares,
         initialVaultEntries: req.s2InitialVaultEntries,
+        ...(scrubbedExternalConstraints
+          ? { externalActiveConstraintsBlock: scrubbedExternalConstraints }
+          : {}),
         recovery: {
           contextWindow: resolvedContextWindow,
           desiredMaxOutput: resolvedDesiredMaxOutput,
@@ -453,7 +466,7 @@ export class S2ExecutorAdapter implements ExecutorPort {
             };
 
             handle =
-              stepIndex === 0 && !hasL2Checkpoint && !isResumedRun
+              stepIndex === 0 && !hasL2Checkpoint && !isResumedRun && !scrubbedExternalConstraints
                 ? this.opts.modelPort.streamTurn({
                     ...common,
                     dynamicContext: req.dynamicContext

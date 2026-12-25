@@ -93,11 +93,11 @@ export const DEFAULT_S2_PROMPT_BUNDLE: S2PromptBundle = Object.freeze(
     },
     compaction: {
       systemPrompt:
-        "You summarize multi-step workspace conversations faithfully into concise working checkpoints without dropping constraints, facts, or references.",
+        "You summarize multi-step workspace conversations faithfully into concise working checkpoints without dropping constraints, current-period exceptions, overturn premises, facts, or references.",
       initialPrompt:
-        "Summarize the earlier multi-step conversation into Goal & User Constraints, Completed Progress & Verified Facts, Open Decisions & Remaining Next Steps, and Critical Working Context. Never fabricate results or include raw secrets.",
+        "Summarize the earlier multi-step conversation into Goal & User Constraints (preserving rules, negations, current-period exceptions with restoration terms, and overturn premises), Completed Progress & Verified Facts (including exact numbers and draft/delivery status), Open Decisions & Remaining Next Steps, and Critical Working Context. For verbatim quotes, exact figures, prior decision rationales, or draft status from compacted turns, call doc_search(sources: [\"history\"]) and doc_read_window(targetKind: \"history_turn\", turnId). Never fabricate results or include raw secrets.",
       updatePrompt:
-        "Update the existing checkpoint summary with newly completed steps while preserving all still-relevant goals, constraints, verified facts, and file/note/evidence references.",
+        "Update the existing checkpoint summary with newly completed steps while preserving all still-relevant goals, constraints, current-period exceptions, overturn premises, verified facts, draft/delivery status, and file/note/evidence references. Use doc_search(sources: [\"history\"]) and doc_read_window(targetKind: \"history_turn\", turnId) whenever verbatim history recovery is needed.",
     },
     templates: {},
   }),
@@ -219,12 +219,23 @@ export function resolveScopedS2Policy(
     if (nextTools.docSearchDefaultLimit > nextTools.docSearchMaxLimit) {
       nextTools.docSearchDefaultLimit = Math.max(1, nextTools.docSearchMaxLimit);
     }
+    const nextCompaction = mergeDefined(current.compaction, ov.compaction);
+    if (
+      nextCompaction.softCompactionRatio !== undefined &&
+      nextCompaction.hysteresisTargetRatio !== undefined &&
+      nextCompaction.hysteresisTargetRatio >= nextCompaction.softCompactionRatio
+    ) {
+      nextCompaction.hysteresisTargetRatio = Math.max(
+        0.15,
+        Math.min(0.55, Number((nextCompaction.softCompactionRatio - 0.05).toFixed(4))),
+      );
+    }
     current = {
       schemaVersion: 1,
       loop: mergeDefined(current.loop, ov.loop),
       folding: nextFolding,
       retry: nextRetry,
-      compaction: mergeDefined(current.compaction, ov.compaction),
+      compaction: nextCompaction,
       routing: mergeDefined(current.routing, ov.routing),
       tools: nextTools,
     };

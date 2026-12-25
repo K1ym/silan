@@ -17,6 +17,10 @@ import {
   type S2CompactionSummarizer,
 } from "./s2-compaction.ts";
 import {
+  computeHysteresisCompactionPlan,
+  type HysteresisCompactionDiagnostics,
+} from "./s2-hysteresis.ts";
+import {
   assertActiveRun,
   isFatalControlError,
   S2ExecutionAbortError,
@@ -63,6 +67,7 @@ export interface S2StepRecoveryCounters {
   retriesExecuted: number;
   overflowRecoveries: number;
   l2CompactionsTriggered: number;
+  compactionDiagnostics?: HysteresisCompactionDiagnostics[];
 }
 
 const FATAL_QUOTA_OR_BILLING_RX =
@@ -204,6 +209,7 @@ export async function callModelWithStepRecovery(params: {
   livelockGuard: S2CompactionLivelockGuard;
   counters: S2StepRecoveryCounters;
   completedSteps: number;
+  externalConstraintsTokens?: number;
   signal: AbortSignal;
   validateRunBasis?: () => { ok: true } | { ok: false; reason: string };
   ctx: ExecContext;
@@ -225,25 +231,41 @@ export async function callModelWithStepRecovery(params: {
   );
   const ctxWindow = recovery?.contextWindow ?? 0;
   const basePromptTokens = recovery?.estimatedBasePromptTokens ?? 0;
+  const externalConstraintsTokens = params.externalConstraintsTokens ?? 0;
 
   if (policy.compaction.enabled && ctxWindow > 0) {
-    const reserveTokens = Math.min(
-      policy.compaction.reserveTokensCap,
-      Math.max(512, Math.floor(ctxWindow * policy.compaction.reserveTokensRatio)),
-    );
-    const threshold = Math.max(512, ctxWindow - reserveTokens);
-    const estBefore = estimateS2HistoryTokens(history) + basePromptTokens;
-    if (estBefore > threshold) {
+    const prePlan = computeHysteresisCompactionPlan({
+      contextWindow: ctxWindow,
+      basePromptTokens,
+      externalConstraintsTokens,
+      currentHistoryTokens: estimateS2HistoryTokens(history),
+      policy,
+    });
+    if (prePlan.shouldCompact) {
       folder.maybeFoldAtBoundary({ completedSteps: params.completedSteps, history, forceBoundary: true, nowMs: params.nowMs() });
-      const estAfterL1 = estimateS2HistoryTokens(history) + basePromptTokens;
-      if (estAfterL1 > threshold) {
+      const postL1Plan = computeHysteresisCompactionPlan({
+        contextWindow: ctxWindow,
+        basePromptTokens,
+        externalConstraintsTokens,
+        currentHistoryTokens: estimateS2HistoryTokens(history),
+        policy,
+      });
+      const needsL2 =
+        postL1Plan.mode === "hysteresis" && postL1Plan.hysteresisTargetTotalTokens !== null
+          ? postL1Plan.totalTokensBefore > postL1Plan.hysteresisTargetTotalTokens
+          : postL1Plan.shouldCompact;
+      if (needsL2) {
         const comp = await runL2ConversationCompaction({
           history, folder, policy, promptBundle, recovery, livelockGuard,
           emergencyOverflow: false, completedSteps: params.completedSteps,
+          basePromptTokens, externalConstraintsTokens,
           signal: params.signal, nowMs: params.nowMs, onLifecycleEvent: params.onLifecycleEvent,
         });
         if (comp.livelockTripped) return { kind: "livelock", repeatedTargets: comp.repeatedTargets };
-        if (comp.compacted) counters.l2CompactionsTriggered += 1;
+        if (comp.compacted) {
+          counters.l2CompactionsTriggered += 1;
+          if (comp.diagnostics) counters.compactionDiagnostics?.push(comp.diagnostics);
+        }
       }
     }
   }
@@ -265,12 +287,14 @@ export async function callModelWithStepRecovery(params: {
         const comp = await runL2ConversationCompaction({
           history, folder, policy, promptBundle, recovery, livelockGuard,
           emergencyOverflow: true, completedSteps: params.completedSteps,
+          basePromptTokens, externalConstraintsTokens,
           signal: params.signal, nowMs: params.nowMs, onLifecycleEvent: params.onLifecycleEvent,
         });
         if (comp.livelockTripped) return { kind: "livelock", repeatedTargets: comp.repeatedTargets };
         if (!comp.compacted) throw err;
         counters.l2CompactionsTriggered += 1;
         counters.overflowRecoveries += 1;
+        if (comp.diagnostics) counters.compactionDiagnostics?.push(comp.diagnostics);
         attempt = 0;
         continue;
       }
@@ -321,6 +345,7 @@ export async function callModelWithStepRecovery(params: {
       const comp = await runL2ConversationCompaction({
         history, folder, policy, promptBundle, recovery, livelockGuard,
         emergencyOverflow: true, completedSteps: params.completedSteps,
+        basePromptTokens, externalConstraintsTokens,
         signal: params.signal, nowMs: params.nowMs, onLifecycleEvent: params.onLifecycleEvent,
       });
       if (comp.livelockTripped) {
@@ -335,6 +360,7 @@ export async function callModelWithStepRecovery(params: {
       }
       counters.l2CompactionsTriggered += 1;
       counters.overflowRecoveries += 1;
+      if (comp.diagnostics) counters.compactionDiagnostics?.push(comp.diagnostics);
       attempt = 0;
       continue;
     }
