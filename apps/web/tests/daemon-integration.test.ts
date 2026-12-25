@@ -5,6 +5,7 @@ import {
   DaemonApiError,
   DaemonWsClient,
   SilanDaemonClient,
+  WorkspaceController,
   type WsClientSocket,
 } from "../src/transport/index.ts";
 
@@ -12,6 +13,9 @@ const env = (globalThis as { process?: { env?: Record<string, string | undefined
 const DAEMON_URL = env.SILAN_TEST_DAEMON_URL;
 const DAEMON_TOKEN = env.SILAN_TEST_DAEMON_TOKEN;
 const MOUNT_DIR = env.SILAN_TEST_MOUNT_DIR;
+const SEEDED_GRANT_SPACE_ID = env.SILAN_TEST_GRANT_SPACE_ID;
+const SEEDED_GRANT_ID = env.SILAN_TEST_GRANT_ID;
+const SEEDED_HELD_SPACE_ID = env.SILAN_TEST_HELD_SPACE_ID;
 
 function waitForCondition(check: () => boolean, timeoutMs = 5000): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -30,73 +34,134 @@ function waitForCondition(check: () => boolean, timeoutMs = 5000): Promise<void>
   });
 }
 
-test("FE-W2a real isolated BE-W1 Daemon E2E: auth, bootstrap, files, notes 409 conflict, WS ticket live sync, Rule 6 & 410 shred", async () => {
-  assert.ok(DAEMON_URL, "SILAN_TEST_DAEMON_URL must be provided by isolated test:daemon harness");
-  assert.ok(DAEMON_TOKEN, "SILAN_TEST_DAEMON_TOKEN must be provided by isolated test:daemon harness");
-  assert.ok(MOUNT_DIR, "SILAN_TEST_MOUNT_DIR must be provided by isolated test:daemon harness");
+test("[B-1/B-2/B-3/B-4] WorkspaceController live hydration with real non-empty WorkspaceGrant, zero demo remnants, real file read, real 409 Legal Hold refusal & real 409 note conflict writeback", async () => {
+  assert.ok(DAEMON_URL && DAEMON_TOKEN && MOUNT_DIR, "Isolated daemon env vars required");
+  assert.ok(SEEDED_GRANT_SPACE_ID && SEEDED_GRANT_ID && SEEDED_HELD_SPACE_ID, "Seeded grant & held space IDs required");
   assert.ok(!DAEMON_URL.includes(":4731"), "Isolated test daemon must never touch production port :4731");
 
-  // 1. Health & Auth session contract
+  const controller = new WorkspaceController({
+    baseUrl: DAEMON_URL,
+    autoConnect: false,
+    createWebSocket: (url) => {
+      const WebSocketCtor = globalThis.WebSocket as unknown as new (
+        u: string,
+        opts: { headers: Record<string, string> },
+      ) => WsClientSocket;
+      return new WebSocketCtor(url, { headers: { Origin: DAEMON_URL } });
+    },
+  });
+
+  try {
+    // 1. [B-1] & [B-3] Full WorkspaceController.connectToDaemon with real non-empty WorkspaceGrant
+    const connected = await controller.connectToDaemon(DAEMON_TOKEN);
+    assert.equal(connected, true, "connectToDaemon must succeed cleanly with real non-empty WorkspaceGrant");
+
+    const snap = controller.getSnapshot();
+    assert.equal(snap.connectionMode, "live");
+    assert.equal(snap.connectionError, null);
+    assert.equal(snap.detachedRunsEnabled, true);
+
+    // [B-3] ZERO demo-seed remnants in live mode!
+    assert.equal(snap.spaces.some((s) => s.id === "sp_flower_shop"), false, "Demo space must not leak into live mode");
+    assert.equal(Boolean(snap.notes["note_pricing_01"]), false, "Demo note must not leak into live mode");
+
+    // Ensure activeSpace is SEEDED_GRANT_SPACE_ID regardless of bootstrap space sort order
+    if (controller.getSnapshot().activeSpaceId !== SEEDED_GRANT_SPACE_ID) {
+      controller.selectSpace(SEEDED_GRANT_SPACE_ID);
+      await waitForCondition(() =>
+        controller.getSnapshot().grants.some((g) => g.grantId === SEEDED_GRANT_ID),
+      );
+    }
+
+    const activeSnap = controller.getSnapshot();
+    // [B-1] Real WorkspaceGrant (id + canonicalMountRoot) hydrated accurately
+    const targetGrant = activeSnap.grants.find((g) => g.grantId === SEEDED_GRANT_ID);
+    assert.ok(targetGrant, "Seeded real WorkspaceGrant must hydrate cleanly via g.id");
+    assert.equal(targetGrant.mountRoot, MOUNT_DIR);
+    assert.ok(targetGrant.scopeName.length > 0);
+    assert.equal(targetGrant.status, "active");
+
+    // [B-3] Real mounted file read via controller.selectFile
+    const pricingFile = activeSnap.files.find((f) => f.name === "pricing-list.txt");
+    assert.ok(pricingFile, "Mounted file must hydrate from daemon");
+    await controller.selectFile(pricingFile.id);
+    const updatedFile = controller.getSnapshot().files.find((f) => f.id === pricingFile.id);
+    assert.match(updatedFile?.previewText ?? "", /青禾花艺/);
+
+    // [B-3] Real note creation via controller.addRightTab("note")
+    await controller.addRightTab("note");
+    const createdNoteId = Object.keys(controller.getSnapshot().notes)[0];
+    assert.ok(createdNoteId, "addRightTab('note') must create real persisted note on daemon");
+
+    // [B-2] Real 409 note conflict detection + real server writeback via controller.resolveNoteConflict
+    const noteBefore = controller.getSnapshot().notes[createdNoteId]!;
+    const blockId = noteBefore.blocks[0]!.id;
+    // Simulate concurrent edit on server so controller's revision becomes stale
+    await controller.client.editNote(noteBefore.spaceId, createdNoteId, {
+      baseRevision: noteBefore.revision,
+      operations: [{ op: "update", blockId, content: "服务端并发写入的第 2 版内容" }],
+    });
+    // Controller still holds revision 1 -> saveNoteParagraph triggers REAL HTTP 409 revision_conflict
+    const saveOk = await controller.saveNoteParagraph(createdNoteId, blockId, "用户本地手改内容");
+    assert.equal(saveOk, false);
+    const conflictedNote = controller.getSnapshot().notes[createdNoteId]!;
+    assert.ok(conflictedNote.conflict409, "Real 409 conflict must open ThreeWayConflictPanel state");
+    assert.equal(conflictedNote.conflict409.currentRevision, 2);
+
+    // Resolve conflict -> MUST write back to real daemon with baseRevision=2 -> server advances to rev 3!
+    const resolvedOk = await controller.resolveNoteConflict(createdNoteId, blockId, "kept_human");
+    assert.equal(resolvedOk, true);
+    const verifiedServerNote = await controller.client.getNote(noteBefore.spaceId, createdNoteId);
+    assert.equal(verifiedServerNote.note.revision, 3);
+    assert.equal(verifiedServerNote.note.blocks[0]?.content, "用户本地手改内容");
+
+    // [B-2] Real 409 SpaceHasActiveLegalHold refusal MUST preserve space & never fake shred!
+    const heldForgot = await controller.confirmForgetSpace(SEEDED_HELD_SPACE_ID);
+    assert.equal(heldForgot, false);
+    assert.ok(
+      controller.getSnapshot().spaces.some((s) => s.id === SEEDED_HELD_SPACE_ID),
+      "Space with active Ring-0 Legal Hold MUST remain in UI on 409 refusal",
+    );
+    assert.match(controller.getSnapshot().toastMessage ?? "", /法定保留/);
+  } finally {
+    controller.dispose();
+  }
+});
+
+test("FE-W2a real isolated BE-W1 Daemon low-level protocol E2E: auth, WS ticket live sync, Rule 6 & 410 shred", async () => {
+  assert.ok(DAEMON_URL && DAEMON_TOKEN && MOUNT_DIR);
+
   const unauthClient = new SilanDaemonClient({ baseUrl: DAEMON_URL });
   const health = await unauthClient.getHealth();
   assert.equal(health.ok, true);
   assert.equal(health.chainValid, true);
-
-  const preSession = await unauthClient.getAuthSession();
-  assert.equal(preSession.authenticated, false);
+  assert.equal((await unauthClient.getAuthSession()).authenticated, false);
 
   await assert.rejects(
     () => unauthClient.loginSession("wrong_token_invalid"),
     (err: unknown) => err instanceof DaemonApiError && err.status === 401,
   );
+  assert.equal((await unauthClient.loginSession(DAEMON_TOKEN)).authenticated, true);
 
-  const loginRes = await unauthClient.loginSession(DAEMON_TOKEN);
-  assert.equal(loginRes.authenticated, true);
-
-  // Authenticated client using real Bearer token
   const client = new SilanDaemonClient({
     baseUrl: DAEMON_URL,
     getAuthToken: () => DAEMON_TOKEN,
   });
 
-  const authedSession = await client.getAuthSession();
-  assert.equal(authedSession.authenticated, true);
-
-  // 2. Create real isolated Space with mounted folder + verify bootstrap & files list/read
   const created = await client.createSpace({
-    name: "花店经营测试空间",
-    description: "隔离联调测试空间",
+    name: "可粉碎联调空间",
+    description: "验证真实 WS 与 410 物理清理",
     mountedFolders: [MOUNT_DIR],
   });
   const spaceId = created.space.id;
-  assert.ok(spaceId.length > 0);
-
   const boot = await client.getWorkspaceBootstrap({ includeFiles: true });
-  assert.ok(boot.spaces.some((s) => s.id === spaceId));
 
-  const filesList = await client.listFiles(spaceId);
-  assert.ok(filesList.entries.some((e) => e.name === "pricing-list.txt"));
-
-  const fileRead = await client.readFile(spaceId, `${MOUNT_DIR}/pricing-list.txt`);
-  assert.match(fileRead.content, /青禾花艺/);
-  assert.ok(fileRead.sha256.length === 64);
-
-  // 3. Real grants, privacy audit, settings & shared-spaces read contracts
-  const grantsRes = await client.listGrants(spaceId, { activeOnly: true });
-  assert.equal(grantsRes.spaceId, spaceId);
-  assert.equal(grantsRes.authorizationMode, "explicit_default_b");
-  assert.ok(Array.isArray(grantsRes.grants));
-
-  const audit = await client.getPrivacyAudit();
-  assert.equal(audit.ring0ChainValid, true);
-
-  const shared = await client.listSharedSpaces();
-  assert.ok(Array.isArray(shared.sharedSpaces));
-
-  // 4. Real WS ticket + WebSocket connection wired to ThreadStateLedger
   const ledger = createThreadStateLedger();
   const threadId = makeThreadId(spaceId, "conv_e2e_1");
-  ledger.registerThread(spaceId, "conv_e2e_1", { initialCursor: boot.cursor });
+  ledger.registerThread(spaceId, "conv_e2e_1", {
+    compartmentId: created.space.compartmentId,
+    initialCursor: boot.cursor,
+  });
 
   const receivedNoteEvents: string[] = [];
   const receivedShredEvents: string[] = [];
@@ -106,86 +171,44 @@ test("FE-W2a real isolated BE-W1 Daemon E2E: auth, bootstrap, files, notes 409 c
     client,
     baseUrl: DAEMON_URL,
     createWebSocket: (url) => {
-      // Pass matching canonical Origin header on real Node global WebSocket (mirrors browser ticket handshake)
       const WebSocketCtor = globalThis.WebSocket as unknown as new (
         u: string,
         opts: { headers: Record<string, string> },
       ) => WsClientSocket;
       return new WebSocketCtor(url, { headers: { Origin: DAEMON_URL } });
     },
-    onNoteEvent: (ev) => {
-      receivedNoteEvents.push(`${ev.type}:${ev.entityId ?? ""}`);
-    },
-    onCompartmentShredded: (ev) => {
-      receivedShredEvents.push(String(ev.payload.shreddedSpaceId ?? ""));
-    },
+    onNoteEvent: (ev) => receivedNoteEvents.push(`${ev.type}:${ev.entityId ?? ""}`),
+    onCompartmentShredded: (ev) => receivedShredEvents.push(String(ev.payload.shreddedSpaceId ?? "")),
   });
 
-  await wsClient.connect();
-  await waitForCondition(() => ledger.getSnapshot().connectionState === "connected");
-
-  // 5. Create dynamic note -> edit (rev 1 -> rev 2) -> stale baseRevision 1 triggers real HTTP 409 revision_conflict
-  const noteCreated = await client.createNote(spaceId, {
-    title: "本周补货核价单",
-    blocks: [
-      { id: "blk_1", kind: "paragraph", content: "初始版本：白玫瑰待确认供货商。" },
-    ],
-  });
-  const noteId = noteCreated.note.id;
-  assert.equal(noteCreated.note.revision, 1);
-
-  const editedRev2 = await client.editNote(spaceId, noteId, {
-    baseRevision: 1,
-    operations: [{ op: "update", blockId: "blk_1", content: "第二版：白玫瑰由青禾花艺供货。" }],
-  });
-  assert.equal(editedRev2.note.revision, 2);
-
-  // Verify real WS delivered live note.updated event & advanced monotonic highWaterCursor
-  await waitForCondition(() => receivedNoteEvents.includes(`note.updated:${noteId}`));
-  assert.ok(ledger.getSnapshot().highWaterCursor >= boot.cursor);
-
-  // Trigger real HTTP 409 revision_conflict with stale baseRevision=1
-  let conflict409Caught: DaemonApiError | null = null;
   try {
+    await wsClient.connect();
+    await waitForCondition(() => ledger.getSnapshot().connectionState === "connected");
+
+    const noteCreated = await client.createNote(spaceId, {
+      title: "实时同步核对单",
+      blocks: [{ id: "blk_1", kind: "paragraph", content: "初始版本" }],
+    });
+    const noteId = noteCreated.note.id;
     await client.editNote(spaceId, noteId, {
       baseRevision: 1,
-      operations: [{ op: "update", blockId: "blk_1", content: "过期基线的并发修改" }],
+      operations: [{ op: "update", blockId: "blk_1", content: "第二版" }],
     });
-  } catch (err) {
-    if (err instanceof DaemonApiError) {
-      conflict409Caught = err;
-    }
-  }
-  assert.ok(conflict409Caught !== null, "Stale baseRevision edit must reject with HTTP 409");
-  assert.equal(conflict409Caught.status, 409);
-  assert.equal(conflict409Caught.code, "revision_conflict");
-  assert.equal(conflict409Caught.conflict409?.expectedRevision, 1);
-  assert.equal(conflict409Caught.conflict409?.actualRevision, 2);
-  assert.ok((conflict409Caught.conflict409?.conflicts?.length ?? 0) >= 1);
 
-  // 6. Real Space deletion & crypto-shredding -> WS compartment.shredded + HTTP 410 + Ledger Rule 3 purge
-  await client.deleteSpaceAndShred(spaceId);
-  await waitForCondition(() => receivedShredEvents.includes(spaceId));
+    await waitForCondition(() => receivedNoteEvents.includes(`note.updated:${noteId}`));
+    assert.ok(ledger.getSnapshot().highWaterCursor >= boot.cursor);
 
-  let shredded410Caught: DaemonApiError | null = null;
-  try {
-    await client.getNote(spaceId, noteId);
-  } catch (err) {
-    if (err instanceof DaemonApiError) {
-      shredded410Caught = err;
-    }
+    await client.deleteSpaceAndShred(spaceId);
+    await waitForCondition(() => receivedShredEvents.includes(spaceId));
+    assert.ok(ledger.getSnapshot().shreddedSpaceIds.includes(spaceId));
+    const tombstonedThread = ledger.getSnapshot().threads[threadId];
+    assert.equal(tombstonedThread?.tombstoned, true);
+    assert.equal(tombstonedThread?.entries.length, 0);
+    assert.equal(tombstonedThread?.turns.length, 0);
+    // Rule 3 anti-resurrection: writing a draft to shredded space must be rejected
+    assert.equal(ledger.setDraft(spaceId, "conv_e2e_1", "k", "resurrect").applied, false);
+  } finally {
+    wsClient.disconnect("unmount");
   }
-  assert.ok(shredded410Caught !== null);
-  assert.ok(
-    shredded410Caught.status === 410 || shredded410Caught.status === 404,
-    `Expected 410 or 404 after space shred, got ${shredded410Caught.status}`,
-  );
-  if (shredded410Caught.shredded410) {
-    ledger.reconcileShredded410(shredded410Caught.shredded410, { spaceId });
-    assert.equal(ledger.getSnapshot().threads[threadId], undefined);
-  }
-
-  // 7. Clean observer detach (Rule 6: never calls /stop)
-  wsClient.disconnect("unmount");
   assert.equal(ledger.getSnapshot().connectionState, "disconnected");
 });

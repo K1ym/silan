@@ -38,7 +38,6 @@ export function NavigationRail({
   onOpenSettings,
 }: NavigationRailProps) {
   return (
-    <Tooltip.Provider>
       <nav className="wb-rail" aria-label="主功能导航轨" data-nav-rail="">
         <div className="wb-rail-top">
           <Tooltip content="Silan · 回到主对话" side="right">
@@ -101,7 +100,6 @@ export function NavigationRail({
           </Tooltip>
         </div>
       </nav>
-    </Tooltip.Provider>
   );
 }
 

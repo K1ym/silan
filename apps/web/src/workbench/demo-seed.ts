@@ -19,7 +19,10 @@ export function createInitialWorkbenchState(daemonUrl = ""): WorkbenchState {
   return {
     connectionMode: "offline_demo",
     connectionMessage: null,
+    connectionError: null,
+    detachedRunsEnabled: false,
     daemonUrl,
+    lastBatchId: null,
     sessionPrincipal: "店主（本机）",
     theme: "light",
     motion: "full",
@@ -281,6 +284,7 @@ export function createInitialWorkbenchState(daemonUrl = ""): WorkbenchState {
             },
             approval: {
               fiberId: "fiber_shop_grant_01",
+              entryId: "m_restock_a1",
               kind: "grant_or_action",
               horizon: {
                 kind: "finite",
@@ -479,10 +483,13 @@ export function createInitialWorkbenchState(daemonUrl = ""): WorkbenchState {
     },
     liveActivity: {
       visible: true,
+      spaceId: DEMO_SPACE_SHOP,
+      conversationId: DEMO_CONV_RESTOCK,
       runId: "run_demo_pricing_01",
       threadId: DEMO_THREAD_RESTOCK,
       status: "working",
       paused: false,
+      takenOver: false,
       title: "正在核对 3 份花材报价单并生成比价结论",
       stepLabel: "处理中 · 核对 3 份花材报价单",
       elapsedLabel: "00:18",

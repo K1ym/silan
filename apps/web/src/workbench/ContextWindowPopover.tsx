@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { AiSourceIcon, Button, Icon, StatusDot } from "@silan/ui";
 import { cx } from "@silan/ui/foundation";
 import type { ContextWindowSnapshot } from "./types.ts";
@@ -28,13 +29,19 @@ export function ContextWindowPopover({
   onInspectGrantScope,
   onRevokeGrant,
 }: ContextWindowPopoverProps) {
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    panelRef.current?.focus({ preventScroll: true });
+  }, []);
+
   const clampedPct = Math.max(0, Math.min(100, Math.round(snapshot.usagePercent)));
   const isWarn = clampedPct >= 80;
   const activeAgentCount = snapshot.agents.filter((a) => a.status !== "idle").length;
   const idleAgentCount = snapshot.agents.length - activeAgentCount;
 
   return (
-    <div className="wb-ctx-panel" data-context-window-popover="">
+    <div ref={panelRef} tabIndex={-1} className="wb-ctx-panel" data-context-window-popover="">
       {/* Block 1: Humans collaborating */}
       <section className="wb-ctx-sec" aria-label="当前协作的人">
         <div className="wb-ctx-sec-head">

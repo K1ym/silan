@@ -10,9 +10,12 @@ import type {
   S2RunStopResponse,
   Space,
   SpaceSnapshotResponse,
+  TurnWeight,
   WorkspaceBootstrapResponse,
   WorkspaceConversationSummary,
+  WorkspaceGrant,
   WorkspaceGrantDecision,
+  WorkspaceGrantListResponse,
 } from "@silan/contracts";
 
 export interface AuthSessionResponse {
@@ -34,27 +37,6 @@ export interface DaemonHealthResponse {
 export interface WsTicketResponse {
   readonly ticket: string;
   readonly expiresAtMs: number;
-}
-
-export interface WorkspaceGrantRecord {
-  readonly grantId: string;
-  readonly grantVersion: number;
-  readonly spaceId: string;
-  readonly mountRoot: string;
-  readonly scopeDisplayName?: string;
-  readonly status: "active" | "revoked" | "expired";
-  readonly term:
-    | { readonly kind: "until_revoked" }
-    | { readonly kind: "finite"; readonly expiresAtMs: number };
-  readonly createdAtMs: number;
-  readonly revokedAtMs?: number | null;
-}
-
-export interface SpaceGrantsResponse {
-  readonly spaceId: string;
-  readonly authorizationMode: string;
-  readonly grants: readonly WorkspaceGrantRecord[];
-  readonly snapshotCursor: number;
 }
 
 export interface SpaceFileEntry {
@@ -157,8 +139,13 @@ export interface RuntimeTurnRequestInput {
   readonly stream?: boolean;
   readonly detachOnDisconnect?: boolean;
   readonly clientRequestId?: string;
-  readonly explicitWeight?: "light" | "heavy";
+  readonly explicitWeight?: TurnWeight;
   readonly runReflect?: boolean;
+}
+
+export interface RuntimeTurnJsonResult {
+  readonly status: number;
+  readonly body: Record<string, unknown>;
 }
 
 export interface FiberResumeRequestInput {
@@ -218,6 +205,10 @@ export type {
   S2RunStopResponse,
   Space,
   SpaceSnapshotResponse,
+  TurnWeight,
   WorkspaceBootstrapResponse,
   WorkspaceConversationSummary,
+  WorkspaceGrant,
+  WorkspaceGrantDecision,
+  WorkspaceGrantListResponse,
 };

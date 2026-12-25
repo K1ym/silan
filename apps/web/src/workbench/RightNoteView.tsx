@@ -13,6 +13,7 @@ import type { WorkbenchNoteItem } from "./types.ts";
 
 export interface RightNoteViewProps {
   note: WorkbenchNoteItem;
+  isOfflineDemo: boolean;
   onTabChange: (tab: NoteCoAuthorTab) => void;
   onSaveParagraph: (blockId: string, content: string) => void;
   onAcknowledgeReread: () => void;
@@ -35,6 +36,7 @@ export interface RightNoteViewProps {
  */
 export function RightNoteView({
   note,
+  isOfflineDemo,
   onTabChange,
   onSaveParagraph,
   onAcknowledgeReread,
@@ -59,6 +61,7 @@ export function RightNoteView({
   };
 
   const hasConflict = Boolean(note.conflict409 && note.conflict409.blocks.length > 0);
+  const adjacentSurfaceBlock = note.blocks.find((b) => b.kind === "surface" && b.surfaceMeta);
 
   return (
     <NoteCoAuthorHeader
@@ -81,8 +84,8 @@ export function RightNoteView({
                 baseRevision={note.conflict409.baseRevision}
                 currentRevision={note.conflict409.currentRevision}
                 preservedCleanBlockCount={note.conflict409.preservedCleanBlockCount}
-                adjacentSurfaceIntact
-                adjacentSurfaceLabel="离线含损核价计算器"
+                adjacentSurfaceIntact={Boolean(adjacentSurfaceBlock)}
+                adjacentSurfaceLabel={adjacentSurfaceBlock?.surfaceMeta?.title}
                 conflicts={note.conflict409.blocks}
                 onKeepHuman={(blockId) => onResolveConflict(blockId, "kept_human")}
                 onAcceptAgent={(blockId) => onResolveConflict(blockId, "accepted_agent")}
@@ -224,14 +227,14 @@ export function RightNoteView({
                   编辑正文
                 </button>
               ) : null}
-              {!hasConflict ? (
+              {isOfflineDemo && !hasConflict ? (
                 <button
                   type="button"
                   className="wb-link-neutral"
                   data-demo-conflict-btn=""
                   onClick={onTriggerSampleConflict}
                 >
-                  模拟 409 冲突
+                  演示版本合并
                 </button>
               ) : null}
               <button
@@ -259,7 +262,7 @@ export function RightNoteView({
       ) : (
         <div className="wb-subtle-box">
           <div className="wb-ctx-note">
-            动态笔记采用乐观并发版本保护与本机优先存储；编辑文本段落时，相邻可运行模块保持原位完好，绝不降级覆盖。
+            动态笔记优先保存在你的本机设备内；同时改动时会自动为你保留双方版本，编辑文本段落时相邻可运行模块保持原位完好，绝不覆盖。
           </div>
         </div>
       )}

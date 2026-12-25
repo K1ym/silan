@@ -88,6 +88,9 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
       if (mod && key === "n") {
         event.preventDefault();
         controller.createNewSidechat();
+        window.requestAnimationFrame(() => {
+          document.querySelector<HTMLElement>('textarea[aria-label="给 Silan 发消息"]')?.focus();
+        });
         return;
       }
       if (mod && ["1", "2", "3", "4", "5"].includes(key)) {
@@ -98,11 +101,22 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
         return;
       }
       if (event.key === "Escape") {
+        // [m-5]: Never pierce through higher-layer dialogs/menus that handled Escape
+        if (event.defaultPrevented) return;
+        const snap = controller.getSnapshot();
+        if (
+          snap.commandPaletteOpen ||
+          snap.settingsOpen ||
+          snap.authModalOpen ||
+          snap.forgetDialogSpaceId !== null
+        ) {
+          return;
+        }
         if (mobileLeftOpen) {
           setMobileLeftOpen(false);
-        } else if (controller.getSnapshot().contextPopoverOpen) {
+        } else if (snap.contextPopoverOpen) {
           controller.setContextPopoverOpen(false);
-        } else if (!canDockRight && controller.getSnapshot().rightWorkbenchOpen) {
+        } else if (!canDockRight && snap.rightWorkbenchOpen) {
           controller.toggleRightWorkbench(false);
         }
       }
@@ -166,6 +180,10 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
     spaces: "空间与协作者",
   };
 
+  const isOfflineDemo = state.connectionMode === "offline_demo";
+  const mountedFolderRaw = activeSpace?.mountedFolders[0] ?? "";
+  const mountedFolderLabel =
+    mountedFolderRaw.split(/[\\/]/).filter(Boolean).pop() || activeSpace?.name || "当前空间目录";
   const mainInboxThread = state.threads.find((t) => t.kind === "main_inbox") ?? state.threads[0] ?? null;
 
   return (
@@ -256,7 +274,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
             onContextPopoverOpenChange={(open) => controller.setContextPopoverOpen(open)}
             onToggleRightWorkbench={() => controller.toggleRightWorkbench()}
             onStartFreshThread={() => controller.createNewSidechat()}
-            onInspectGrantScope={() => controller.openRightTab("tab_files_shop")}
+            onInspectGrantScope={() => controller.openRightTabByKind("files")}
             onRevokeGrant={(grantId) => void controller.revokeGrantDirectly(grantId)}
           />
 
@@ -288,6 +306,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
           {state.activePrimaryTab === "chat" ? (
             <ConversationStream
               thread={activeThread}
+              isOfflineDemo={isOfflineDemo}
               observerDisconnected={state.observerDisconnected}
               fiberDecisions={state.fiberDecisions}
               onRetryConnection={() => controller.retryObserverConnection()}
@@ -319,9 +338,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
               onSelectSpace={(spaceId) => controller.selectSpace(spaceId)}
               onRevokeGrant={(grantId) => void controller.revokeGrantDirectly(grantId)}
               onStopActiveRun={() => void controller.stopActiveRun()}
-              onRequestUndoDemo={() =>
-                controller.showToast("已按份核验文件摘要：你手改过的段落完好保留，其余变更已可安全回退。")
-              }
+              onRequestUndoDemo={() => void controller.undoLastBatch()}
               onOpenForgetSpace={(spaceId) => controller.openForgetSpaceDialog(spaceId)}
               onReturnToChat={() => controller.setPrimaryTab("chat")}
             />
@@ -343,6 +360,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
             onLiveDockModeChange={(mode) => controller.setLiveDockMode(mode)}
             onDismissLiveActivity={() => controller.dismissLiveActivity()}
             onOpenArtifactTab={(tabId) => controller.openRightTab(tabId)}
+            onOpenRightTabByKind={(kind) => controller.openRightTabByKind(kind)}
             onSelectPromptMode={(modeLabel) => controller.setPromptOptions({ modeLabel })}
             onSelectPromptRoute={(routeLabel) => controller.setPromptOptions({ routeLabel })}
             onNewSidechat={() => controller.createNewSidechat()}
@@ -354,6 +372,8 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
         <RightWorkbench
           open={state.rightWorkbenchOpen}
           canDockRight={canDockRight}
+          isOfflineDemo={isOfflineDemo}
+          mountedFolderLabel={mountedFolderLabel}
           widthPx={state.rightWorkbenchWidthPx}
           tabs={state.rightTabs}
           activeTabId={state.activeRightTabId}
@@ -384,12 +404,10 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
             controller.resolveNoteConflict(noteId, blockId, choice, mergedText)
           }
           onArtifactFilterChange={(filter) => controller.setArtifactFilter(filter)}
-          onWriteArtifactToNote={() => {
-            controller.openRightTab("tab_note_pricing");
-            controller.showToast("已将最新比价要点写入动态笔记。");
-          }}
-          onSelectFile={(fileId) => controller.selectFile(fileId)}
+          onWriteArtifactToNote={() => void controller.appendArtifactSummaryToNote()}
+          onSelectFile={(fileId) => void controller.selectFile(fileId)}
           onToggleBrowserTakeover={() => controller.toggleBrowserTakeover()}
+          onTakeoverLiveControl={() => void controller.takeoverLiveControl()}
           onLiveViewLayerChange={(layer) => controller.setLiveViewLayer(layer)}
           onToggleLiveTerminal={() => controller.toggleLiveTerminalExpanded()}
           onUndockLiveToBottom={() => controller.setLiveDockMode("collapsed")}
@@ -397,6 +415,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
         />
 
         <OverlaysAndModals
+          isOfflineDemo={isOfflineDemo}
           commandPaletteOpen={state.commandPaletteOpen}
           settingsOpen={state.settingsOpen}
           authModalOpen={state.authModalOpen}

@@ -47,7 +47,7 @@ export function SidebarList({
   const sideThreads = threads.filter(
     (t) =>
       t.kind !== "main_inbox" &&
-      (!q || t.title.toLowerCase().includes(q)),
+      (q ? t.title.toLowerCase().includes(q) : t.spaceId === activeSpaceId),
   );
 
   const threadHasPendingApproval = (thread: WorkbenchThreadItem): boolean =>

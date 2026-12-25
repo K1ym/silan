@@ -16,6 +16,7 @@ import {
   type SpaceSnapshotResponse,
   type WorkspaceBootstrapResponse,
   type WorkspaceConversationSummary,
+  type WorkspaceGrantListResponse,
 } from "@silan/contracts";
 import { consumeSseStream } from "./sse-parser.ts";
 import {
@@ -26,11 +27,11 @@ import {
   type FiberResumeRequestInput,
   type NoteEditOperationInput,
   type PrivacyAuditResponse,
+  type RuntimeTurnJsonResult,
   type RuntimeTurnRequestInput,
   type SharedSpacesListResponse,
   type SpaceFileReadResponse,
   type SpaceFilesListResponse,
-  type SpaceGrantsResponse,
   type SseEventMessage,
   type WsTicketResponse,
 } from "./types.ts";
@@ -121,7 +122,7 @@ export class SilanDaemonClient {
     return headers;
   }
 
-  private async requestJson<T>(
+  private async requestJsonWithStatus<T>(
     method: string,
     pathname: string,
     opts?: {
@@ -129,7 +130,7 @@ export class SilanDaemonClient {
       body?: unknown;
       signal?: AbortSignal;
     },
-  ): Promise<T> {
+  ): Promise<{ status: number; data: T }> {
     const hasBody = opts?.body !== undefined;
     const res = await this.fetchImpl(this.buildUrl(pathname, opts?.query), {
       method,
@@ -170,7 +171,20 @@ export class SilanDaemonClient {
       });
     }
 
-    return parsed as T;
+    return { status: res.status, data: parsed as T };
+  }
+
+  private async requestJson<T>(
+    method: string,
+    pathname: string,
+    opts?: {
+      query?: Record<string, string | number | boolean | undefined | null>;
+      body?: unknown;
+      signal?: AbortSignal;
+    },
+  ): Promise<T> {
+    const { data } = await this.requestJsonWithStatus<T>(method, pathname, opts);
+    return data;
   }
 
   // --- Health & Auth ---
@@ -301,11 +315,12 @@ export class SilanDaemonClient {
 
   // --- Runtime Turn & S2 Runs / Resume / Stop / Undo ---
 
-  runTurnJson(input: RuntimeTurnRequestInput, signal?: AbortSignal): Promise<Record<string, unknown>> {
-    return this.requestJson<Record<string, unknown>>("POST", "/api/runtime/turn", {
+  async runTurnJson(input: RuntimeTurnRequestInput, signal?: AbortSignal): Promise<RuntimeTurnJsonResult> {
+    const { status, data } = await this.requestJsonWithStatus<Record<string, unknown>>("POST", "/api/runtime/turn", {
       body: { ...input, stream: false },
       signal,
     });
+    return { status, body: data };
   }
 
   async runTurnStream(
@@ -386,6 +401,10 @@ export class SilanDaemonClient {
     );
   }
 
+  listS2Batches(spaceId: string, signal?: AbortSignal): Promise<{ batches: ReadonlyArray<Record<string, unknown>> }> {
+    return this.requestJson("GET", `/api/spaces/${encodeURIComponent(spaceId)}/s2/batches`, { signal });
+  }
+
   undoS2Batch(spaceId: string, batchId: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
     return this.requestJson(
       "POST",
@@ -453,8 +472,8 @@ export class SilanDaemonClient {
   listGrants(
     spaceId: string,
     params?: { status?: "active" | "revoked" | "expired"; activeOnly?: boolean; signal?: AbortSignal },
-  ): Promise<SpaceGrantsResponse> {
-    return this.requestJson<SpaceGrantsResponse>("GET", `/api/spaces/${encodeURIComponent(spaceId)}/grants`, {
+  ): Promise<WorkspaceGrantListResponse> {
+    return this.requestJson<WorkspaceGrantListResponse>("GET", `/api/spaces/${encodeURIComponent(spaceId)}/grants`, {
       query: {
         status: params?.status,
         activeOnly: params?.activeOnly ? "1" : undefined,

@@ -1,22 +1,42 @@
-import type { ApprovalTermOverridePreset, ThreeWayConflictBlockItem } from "@silan/ui";
-import type { WorkspaceGrantDecision } from "@silan/contracts";
 import type {
+  ApprovalTermOverridePreset,
+  ApprovalTimeHorizon as UiApprovalTimeHorizon,
+  AuthorizedDeviceItem,
+  ThreeWayConflictBlockItem,
+} from "@silan/ui";
+import type { MotionMode, ThemeMode } from "@silan/ui/foundation";
+import type {
+  ApprovalTimeHorizon as ContractApprovalTimeHorizon,
+  ConversationTurnsResponse,
   NoteDocument,
   SpaceSnapshotResponse,
   WorkspaceBootstrapResponse,
-  WorkspaceGrantRecord,
-} from "./types.ts";
+  WorkspaceGrant,
+  WorkspaceGrantDecision,
+} from "@silan/contracts";
+import { makeThreadId } from "../state/index.ts";
+import type { PrivacyAuditResponse } from "./types.ts";
 import type {
   ContextGrantItem,
+  RightWorkbenchTabItem,
+  TaskCommitmentItem,
   WorkbenchFileItem,
+  WorkbenchMessageItem,
   WorkbenchNoteItem,
   WorkbenchSpaceItem,
+  WorkbenchState,
+  WorkbenchThreadItem,
 } from "../workbench/types.ts";
 
+/**
+ * Converts a UI 6-tier term override preset into the exact `WorkspaceGrantDecision` wire contract.
+ * - `"today"` strictly resolves to local end-of-day `23:59:59.999` (matching copy "今天内有效 · 至 23:59 到期").
+ */
 export function presetToGrantDecision(
   preset: ApprovalTermOverridePreset,
   proposalDigestSha256: string,
   customExpiresAtMs?: number,
+  nowMs = Date.now(),
 ): WorkspaceGrantDecision {
   if (preset === "once_this_turn") {
     return { mode: "once", proposalDigestSha256 };
@@ -29,21 +49,169 @@ export function presetToGrantDecision(
       selectedPreset: "until_revoked",
     };
   }
-  const now = Date.now();
-  const durationMap: Record<string, number> = {
-    today: 24 * 60 * 60 * 1000,
-    "7d": 7 * 24 * 60 * 60 * 1000,
-    "30d": 30 * 24 * 60 * 60 * 1000,
-  };
-  const expiresAtMs =
-    preset === "custom_date" && customExpiresAtMs && customExpiresAtMs > now
-      ? customExpiresAtMs
-      : now + (durationMap[preset] ?? 7 * 24 * 60 * 60 * 1000);
+  let expiresAtMs: number;
+  if (preset === "today") {
+    const d = new Date(nowMs);
+    const endOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).getTime();
+    expiresAtMs = endOfDay > nowMs ? endOfDay : nowMs + 60_000;
+  } else if (preset === "7d") {
+    expiresAtMs = nowMs + 7 * 24 * 60 * 60 * 1000;
+  } else if (preset === "30d") {
+    expiresAtMs = nowMs + 30 * 24 * 60 * 60 * 1000;
+  } else {
+    expiresAtMs =
+      customExpiresAtMs && customExpiresAtMs > nowMs
+        ? customExpiresAtMs
+        : nowMs + 7 * 24 * 60 * 60 * 1000;
+  }
   return {
     mode: "entrust",
     proposalDigestSha256,
     overrideTerm: { kind: "finite", expiresAtMs },
     selectedPreset: preset,
+  };
+}
+
+export function buildRevokeGrantDecision(proposalDigestSha256: string): WorkspaceGrantDecision {
+  return { mode: "revoke", proposalDigestSha256 };
+}
+
+export function toContractApprovalHorizon(horizon: UiApprovalTimeHorizon): ContractApprovalTimeHorizon {
+  if (horizon.kind === "once_this_turn") {
+    return {
+      kind: "once_this_turn",
+      promotesToStandingGrant: false,
+      ...(horizon.scopeLabel ? { scopeLabel: horizon.scopeLabel } : {}),
+      ...(horizon.targetCount !== undefined ? { targetCount: horizon.targetCount } : {}),
+    };
+  }
+  if (horizon.kind === "finite") {
+    return {
+      kind: "finite",
+      expiresAtMs: horizon.expiresAtMs ?? Date.now() + (horizon.durationMs ?? 7 * 24 * 60 * 60 * 1000),
+      revocable: true,
+      ...(horizon.durationMs !== undefined ? { durationMs: horizon.durationMs } : {}),
+    };
+  }
+  if (horizon.kind === "until_revoked") {
+    return {
+      kind: "until_revoked",
+      excludesExternalAndPayment: true,
+      revocable: true,
+    };
+  }
+  return {
+    kind: "irreversible_immediate",
+    actionKind: horizon.actionKind,
+    revocable: false,
+    ...(horizon.recipientOrTarget ? { recipientOrTarget: horizon.recipientOrTarget } : {}),
+    ...(horizon.amountDisplay ? { amountDisplay: horizon.amountDisplay } : {}),
+    ...(horizon.recurrence ? { recurrence: horizon.recurrence } : {}),
+    ...(horizon.taintedByExternalInput !== undefined
+      ? { taintedByExternalInput: horizon.taintedByExternalInput }
+      : {}),
+  };
+}
+
+export function createEmptyLiveWorkbenchState(params: {
+  daemonUrl: string;
+  principal: string;
+  theme: ThemeMode;
+  motion: MotionMode;
+  detachedRunsEnabled: boolean;
+}): WorkbenchState {
+  return {
+    connectionMode: "live",
+    connectionMessage: null,
+    connectionError: null,
+    detachedRunsEnabled: params.detachedRunsEnabled,
+    daemonUrl: params.daemonUrl,
+    lastBatchId: null,
+    sessionPrincipal: params.principal,
+    theme: params.theme,
+    motion: params.motion,
+    activePrimaryTab: "chat",
+    leftListOpen: true,
+    searchQuery: "",
+    channelsExpanded: false,
+    activeSpaceId: "",
+    activeThreadId: "",
+    rightWorkbenchOpen: false,
+    rightWorkbenchWidthPx: 400,
+    rightTabs: [],
+    activeRightTabId: null,
+    rightTabMruOrder: [],
+    liveDockMode: "collapsed",
+    liveViewLayer: "visual_steps",
+    liveTerminalExpanded: false,
+    contextPopoverOpen: false,
+    commandPaletteOpen: false,
+    settingsOpen: false,
+    forgetDialogSpaceId: null,
+    authModalOpen: false,
+    promptDraft: "",
+    promptModeLabel: "标准整理",
+    promptRouteLabel: "自动路由",
+    toastMessage: null,
+    spaces: [],
+    threads: [],
+    channels: [],
+    grants: [],
+    notes: {},
+    artifact: {
+      id: "art_empty",
+      title: "成果视图",
+      subtitle: "当前空间尚未生成结构化成果表",
+      activeFilter: "全部",
+      filters: ["全部"],
+      columns: [],
+      rows: [],
+      sourceCaption: "完成对话整理后，结构化成果会自动展示在这里。",
+    },
+    files: [],
+    selectedFileId: null,
+    browser: {
+      sessionId: null,
+      url: "about:blank",
+      title: "尚未打开外部网页",
+      takenOver: false,
+      taintNotice: "外部网页内容 · 仅作参考读取，发单或改文件前仍会请你确认",
+      items: [],
+    },
+    liveActivity: {
+      visible: false,
+      spaceId: null,
+      conversationId: null,
+      runId: null,
+      threadId: null,
+      status: "done",
+      paused: false,
+      takenOver: false,
+      title: "",
+      stepLabel: "",
+      elapsedLabel: "00:00",
+      scopeLabel: "",
+      deviceName: "本机工作区",
+      steps: [],
+      terminalLines: [],
+    },
+    fiberDecisions: {},
+    feedReceipts: [],
+    memories: [],
+    commitments: [],
+    devices: [
+      {
+        deviceId: "dev_current_local",
+        name: "当前设备（本机工作区）",
+        kind: "desktop",
+        isCurrentDevice: true,
+        presence: "online",
+        statusDetail: "当前会话 · 实时同步中",
+      },
+    ],
+    revokedDeviceReceipt: null,
+    observerDisconnected: false,
+    spendSummaryMonthlyLabel: "今日暂无模型消费记录",
   };
 }
 
@@ -58,6 +226,7 @@ export function mapDaemonSpaces(
     compartmentId: sp.compartmentId,
     kind: sp.spaceKind === "shared" ? "shared" : "personal",
     pinned: true,
+    archived: sp.status !== "active",
     mountedFolders: sp.mountedFolders,
     members: [
       {
@@ -106,46 +275,223 @@ export function mapDaemonNote(
 export function mapDaemonFiles(snap: SpaceSnapshotResponse): WorkbenchFileItem[] {
   return snap.files.mounts.flatMap((m) =>
     m.entries.map((entry, idx) => ({
-      id: `${m.mountId}_${idx}`,
+      id: `${m.mountId}_${idx}_${entry.path}`,
       name: entry.name,
       path: entry.path,
       kind: entry.kind === "directory" ? ("directory" as const) : ("file" as const),
       sizeLabel: entry.sizeBytes != null ? `${Math.max(1, Math.round(entry.sizeBytes / 1024))} KB` : "目录",
       updatedLabel: "已挂载",
       sourceIcon: null,
-      previewText: "点击读取本机挂载文件内容预览。",
+      previewText: entry.kind === "directory" ? "文件夹" : "点击读取本机挂载文件内容预览。",
     })),
   );
 }
 
-export function mapDaemonGrants(grants: readonly WorkspaceGrantRecord[]): ContextGrantItem[] {
-  return grants.map((g) => ({
-    grantId: g.grantId,
-    spaceId: g.spaceId,
-    scopeName: g.scopeDisplayName ?? (g.mountRoot.split("/").pop() || g.mountRoot),
-    mountRoot: g.mountRoot,
-    termLabel:
-      g.term.kind === "until_revoked"
-        ? "持续有效 · 直到你撤销"
-        : `有限期 · 至 ${new Date(g.term.expiresAtMs).toLocaleDateString("zh-CN")}`,
-    exclusionNote: "仅整理此目录，不含外发或付款",
-    status: g.status,
+/**
+ * [B-1] Maps real `@silan/contracts` `WorkspaceGrant` wire objects (`id` + `canonicalMountRoot`).
+ */
+export function mapDaemonGrants(grants: readonly WorkspaceGrant[]): ContextGrantItem[] {
+  return grants.map((g) => {
+    const mountRoot = typeof g.canonicalMountRoot === "string" ? g.canonicalMountRoot : "";
+    const leaf = mountRoot.split(/[\\/]/).filter(Boolean).pop();
+    return {
+      grantId: g.id,
+      spaceId: g.spaceId,
+      scopeName: leaf || mountRoot || "已挂载目录",
+      mountRoot,
+      termLabel:
+        g.term.kind === "until_revoked"
+          ? "持续有效 · 直到你撤销"
+          : `有限期 · 至 ${new Date(g.term.expiresAtMs).toLocaleDateString("zh-CN")}`,
+      exclusionNote: "仅整理此目录，不含外发或付款",
+      status: g.status,
+    };
+  });
+}
+
+export function mapDaemonDevices(audit: PrivacyAuditResponse | null): AuthorizedDeviceItem[] {
+  const current: AuthorizedDeviceItem = {
+    deviceId: "dev_current_local",
+    name: "当前设备（本机工作区）",
+    kind: "desktop",
+    isCurrentDevice: true,
+    presence: "online",
+    statusDetail: "当前会话 · 实时同步中",
+  };
+  if (!audit) return [current];
+  const paired: AuthorizedDeviceItem[] = audit.imeDevices
+    .filter((d) => !d.revokedAtMs)
+    .map((d) => {
+      const p = (d.platform ?? "").toLowerCase();
+      const kind: AuthorizedDeviceItem["kind"] = p.includes("ios") || p.includes("android")
+        ? "phone"
+        : p.includes("ipad") || p.includes("tablet")
+          ? "tablet"
+          : p.includes("mac") || p.includes("laptop")
+            ? "laptop"
+            : "desktop";
+      return {
+        deviceId: d.deviceId,
+        name: d.deviceName?.trim() || `已配对设备 ${d.deviceId.slice(0, 6)}`,
+        kind,
+        isCurrentDevice: false,
+        presence: d.lastSeenAtMs && Date.now() - d.lastSeenAtMs < 5 * 60_000 ? "online" : "offline",
+        statusDetail: d.lastSeenAtMs
+          ? `最近活跃 · ${new Date(d.lastSeenAtMs).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`
+          : "已授权配对设备",
+      };
+    });
+  return [current, ...paired];
+}
+
+export function mapDaemonCommitments(boot: WorkspaceBootstrapResponse): TaskCommitmentItem[] {
+  return boot.commitments.items.map((cm) => ({
+    id: cm.id,
+    spaceId: cm.spaceId,
+    title: cm.title,
+    owner: cm.direction === "owed_by_me" ? "mine" : "theirs",
+    dueLabel: cm.dueAtMs ? new Date(cm.dueAtMs).toLocaleDateString("zh-CN") : "待定",
+    completed: cm.status === "fulfilled" || cm.status === "released",
   }));
 }
 
+export function mapDaemonSpendSummary(boot: WorkspaceBootstrapResponse): string {
+  const daily = boot.spend.dailySpentUsd.toFixed(2);
+  const total = boot.spend.totalSpentUsd.toFixed(2);
+  return `今日 $${daily} · 累计 $${total}`;
+}
+
+export function mapDaemonTurnsToMessages(turnsResp: ConversationTurnsResponse | null): WorkbenchMessageItem[] {
+  if (!turnsResp) return [];
+  const out: WorkbenchMessageItem[] = [];
+  for (const turn of turnsResp.turns) {
+    const timeLabel = new Date(turn.createdAtMs).toLocaleTimeString("zh-CN", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    out.push({
+      id: `${turn.id}_u`,
+      entryId: turn.id,
+      kind: "user_turn",
+      timestampLabel: timeLabel,
+      text: turn.userPrompt,
+    });
+    out.push({
+      id: `${turn.id}_a`,
+      entryId: turn.id,
+      kind: "assistant_deep",
+      timestampLabel: timeLabel,
+      text: turn.assistantReply,
+      citations: turn.citations.map((c) => ({
+        id: c.id,
+        label: c.title,
+        sourceTitle: c.title,
+        evidenceQuote: c.evidenceQuote,
+        scopeLabel: c.scope,
+      })),
+    });
+  }
+  return out;
+}
+
+export function buildLiveSpaceThreads(params: {
+  spaceId: string;
+  snap: SpaceSnapshotResponse;
+  turnsByConv: Readonly<Record<string, ConversationTurnsResponse>>;
+}): WorkbenchThreadItem[] {
+  const { spaceId, snap, turnsByConv } = params;
+  const convs = snap.conversations;
+  if (convs.length === 0) {
+    const convId = `conv_main_${spaceId}`;
+    return [
+      {
+        id: makeThreadId(spaceId, convId),
+        spaceId,
+        conversationId: convId,
+        title: "主对话",
+        kind: "main_inbox",
+        status: "idle",
+        updatedLabel: "刚刚",
+        contextUsagePercent: 0,
+        contextMemorySummary: "全新对话上下文 · 随时告诉 Silan 你想推进的事。",
+        activeAgents: [{ id: "ag_silan", name: "Silan", roleSummary: "原生主智能体", status: "idle" }],
+        recentSourceTouches: [],
+        messages: [],
+      },
+    ];
+  }
+
+  return convs.map((conv, idx) => {
+    const threadId = makeThreadId(spaceId, conv.conversationId);
+    const turnsResp = turnsByConv[conv.conversationId] ?? null;
+    const messages = mapDaemonTurnsToMessages(turnsResp);
+    const firstPrompt = turnsResp?.turns[0]?.userPrompt?.trim();
+    return {
+      id: threadId,
+      spaceId,
+      conversationId: conv.conversationId,
+      title: idx === 0 ? "主对话" : (firstPrompt ? firstPrompt.slice(0, 22) : `对话 ${idx + 1}`),
+      kind: idx === 0 ? "main_inbox" : "sidechat",
+      status: "idle",
+      updatedLabel: new Date(conv.lastTurnAtMs).toLocaleTimeString("zh-CN", {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+      contextUsagePercent: Math.min(95, Math.max(4, conv.turnCount * 6)),
+      contextMemorySummary: `已保存 ${conv.turnCount} 轮本机对话记录`,
+      activeAgents: [{ id: "ag_silan", name: "Silan", roleSummary: "原生主智能体", status: "idle" }],
+      recentSourceTouches: [],
+      messages,
+    };
+  });
+}
+
+export function buildLiveRightTabs(
+  notes: readonly NoteDocument[],
+  hasFiles: boolean,
+): RightWorkbenchTabItem[] {
+  const tabs: RightWorkbenchTabItem[] = [];
+  for (const n of notes.slice(0, 3)) {
+    tabs.push({
+      id: `tab_note_${n.id}`,
+      kind: "note",
+      title: n.title.slice(0, 12),
+      entityId: n.id,
+      closable: true,
+    });
+  }
+  if (hasFiles) {
+    tabs.push({ id: "tab_files_live", kind: "files", title: "文件", closable: true });
+  }
+  return tabs;
+}
+
+/**
+ * [m-1] Computes exact highlight ranges via substring matching so Chinese clauses highlight cleanly.
+ */
 export function buildSample409ConflictBlock(baseRevision: number): ThreeWayConflictBlockItem {
+  const humanText =
+    "主单白玫瑰 A 级继续由青禾花艺供货（¥240.00 / 扎，明早 07:15 到店），洋桔梗改为本地冷库现货自提。";
+  const humanPhrase = "洋桔梗改为本地冷库现货自提";
+  const humanStart = humanText.indexOf(humanPhrase);
+
+  const agentText =
+    "主单白玫瑰 A 级继续由青禾花艺供货（¥240.00 / 扎，明早 07:30 前送达门店冷库），洋桔梗改配森屿次日冷链（¥135.00 / 扎）。";
+  const agentPhrase = "洋桔梗改配森屿次日冷链（¥135.00 / 扎）";
+  const agentStart = agentText.indexOf(agentPhrase);
+
   return {
     blockId: "blk_p1",
     conflictKind: "modified",
     humanVersion: {
-      text: "主单白玫瑰 A 级继续由青禾花艺供货（¥240.00 / 扎，明早 07:15 到店），洋桔梗改为本地冷库现货自提。",
+      text: humanText,
       savedAtLabel: "14:21 手改保存",
-      highlightRange: [34, 48],
+      highlightRange: humanStart >= 0 ? [humanStart, humanStart + humanPhrase.length] : undefined,
     },
     agentProposal: {
-      text: "主单白玫瑰 A 级继续由青禾花艺供货（¥240.00 / 扎，明早 07:30 前送达门店冷库），洋桔梗改配森屿次日冷链（¥135.00 / 扎）。",
+      text: agentText,
       baseRevision,
-      highlightRange: [41, 61],
+      highlightRange: agentStart >= 0 ? [agentStart, agentStart + agentPhrase.length] : undefined,
     },
     resolutionState: "unresolved",
   };

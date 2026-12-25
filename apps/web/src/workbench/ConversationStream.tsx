@@ -6,7 +6,6 @@ import {
   Button,
   C3RevokeConfirmationCard,
   HonestReceipt,
-  Icon,
   MessageTurn,
   ObserverDetachedBanner,
   SilanLogo,
@@ -19,6 +18,7 @@ import type { WorkbenchThreadItem } from "./types.ts";
 
 export interface ConversationStreamProps {
   thread: WorkbenchThreadItem | null;
+  isOfflineDemo: boolean;
   observerDisconnected: boolean;
   fiberDecisions: Readonly<Record<string, ApprovalDecisionState>>;
   onRetryConnection: () => void;
@@ -45,6 +45,7 @@ const STARTER_PROMPTS = [
 
 export function ConversationStream({
   thread,
+  isOfflineDemo,
   observerDisconnected,
   fiberDecisions,
   onRetryConnection,
@@ -246,6 +247,7 @@ export function ConversationStream({
                       immediateApprovalBypass={
                         Boolean(msg.awayReport.immediateApprovalBypass) && decisionState === "pending"
                       }
+                      immediateApprovalTitle="有 1 项需要你现在确认"
                       immediateApprovalPrompt={msg.awayReport.immediateApprovalPrompt}
                       artifacts={msg.awayReport.artifacts.map((art) => ({
                         id: art.id,
@@ -282,7 +284,7 @@ export function ConversationStream({
                       sourceIcon={approval.sourceIcon}
                       question={approval.question}
                       boundarySummary={approval.boundarySummary}
-                      referenceDateIso="2026-12-25"
+                      referenceDateIso={isOfflineDemo ? "2026-12-25" : undefined}
                       detailsSlot={
                         <div>
                           {approval.detailsLines.map((line) => (
@@ -349,12 +351,6 @@ export function ConversationStream({
             );
           })
         )}
-
-        {thread && thread.messages.length > 0 ? (
-          <div aria-hidden="true">
-            <Icon name="minus" size="xs" style={{ opacity: 0 }} />
-          </div>
-        ) : null}
       </div>
     </main>
   );

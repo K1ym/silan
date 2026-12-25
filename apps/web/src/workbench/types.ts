@@ -134,6 +134,7 @@ export interface MessageHonestReceiptModel {
 
 export interface MessageApprovalModel {
   readonly fiberId: string;
+  readonly entryId?: string;
   readonly kind: "grant_or_action" | "c3_revoke";
   readonly horizon: ApprovalTimeHorizon;
   readonly allowInPlaceTermOverride: boolean;
@@ -171,6 +172,8 @@ export interface MessageAwayPyramidModel {
 
 export interface WorkbenchMessageItem {
   readonly id: string;
+  readonly entryId?: string;
+  readonly runId?: string | null;
   readonly kind: "separator" | "user_light" | "assistant_light" | "user_turn" | "assistant_deep";
   readonly timestampLabel?: string;
   readonly text?: string;
@@ -287,10 +290,13 @@ export interface WorkbenchBrowserModel {
 
 export interface WorkbenchLiveActivityState {
   readonly visible: boolean;
+  readonly spaceId: string | null;
+  readonly conversationId: string | null;
   readonly runId: string | null;
   readonly threadId: string | null;
   readonly status: LiveActivityStatus;
   readonly paused: boolean;
+  readonly takenOver?: boolean;
   readonly title: string;
   readonly stepLabel: string;
   readonly elapsedLabel: string;
@@ -334,7 +340,10 @@ export interface TaskCommitmentItem {
 export interface WorkbenchState {
   readonly connectionMode: ConnectionMode;
   readonly connectionMessage: string | null;
+  readonly connectionError: string | null;
+  readonly detachedRunsEnabled: boolean;
   readonly daemonUrl: string;
+  readonly lastBatchId: string | null;
   readonly sessionPrincipal: string | null;
   readonly theme: ThemeMode;
   readonly motion: MotionMode;

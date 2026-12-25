@@ -1,9 +1,7 @@
 import type {
-  ApprovalDecisionState,
   ApprovalTermOverridePreset,
   DockableLiveActivityMode,
   NoteCoAuthorTab,
-  ThreeWayConflictBlockItem,
 } from "@silan/ui";
 import type { MotionMode, ThemeMode } from "@silan/ui/foundation";
 import { createThreadStateLedger, makeThreadId, type ThreadStateLedger } from "../state/index.ts";
@@ -16,13 +14,27 @@ import type {
   WorkbenchState,
 } from "../workbench/types.ts";
 import { SilanDaemonClient } from "./daemon-client.ts";
+import { mapDaemonNote, toContractApprovalHorizon } from "./daemon-hydration.ts";
+import { projectLedgerIntoWorkbenchState } from "./ledger-projection.ts";
 import {
-  mapDaemonFiles,
-  mapDaemonGrants,
-  mapDaemonNote,
-  mapDaemonSpaces,
-  presetToGrantDecision,
-} from "./daemon-hydration.ts";
+  describeDaemonError,
+  executeLiveDecideApproval,
+  executeLivePromptTurn,
+  executeLiveResolveNoteConflict,
+  executeLiveSaveNoteParagraph,
+  executeLiveStopRun,
+  reconcileLiveRunStatus,
+  type LiveActionContext,
+} from "./live-actions.ts";
+import {
+  hydrateSpaceOnDemandFromDaemon,
+  hydrateWorkspaceFromDaemon,
+  refreshGrantsFromDaemon,
+  refreshNoteFromDaemon,
+  refreshThreadTurnsFromDaemon,
+  type LiveBootstrapHost,
+} from "./live-bootstrap.ts";
+import { DaemonApiError } from "./types.ts";
 import {
   reduceAddRightTab,
   reduceCloseRightTab,
@@ -34,8 +46,7 @@ import {
   reduceUpdateApprovalPreset,
   reduceUpdateSurfaceQty,
 } from "./workbench-reducers.ts";
-import { DaemonApiError } from "./types.ts";
-import { DaemonWsClient } from "./ws-client.ts";
+import { DaemonWsClient, type WsClientSocket } from "./ws-client.ts";
 
 export interface WorkspaceControllerOptions {
   readonly baseUrl?: string;
@@ -43,6 +54,7 @@ export interface WorkspaceControllerOptions {
   readonly ledger?: ThreadStateLedger;
   readonly autoConnect?: boolean;
   readonly fetchImpl?: typeof fetch;
+  readonly createWebSocket?: (url: string) => WsClientSocket;
 }
 
 const RIGHT_MIN_PX = 340;
@@ -53,13 +65,14 @@ const STREAM_MIN_PX = 520;
 
 /**
  * React 19 `useSyncExternalStore` controller uniting the 9-rule `ThreadStateLedger`
- * with Stage 5 workbench UI state and real `BE-W1` Daemon HTTP/WS synchronization.
+ * (single source of truth) with Stage 5 workbench UI state and real `BE-W1` Daemon HTTP/WS sync.
  */
 export class WorkspaceController {
   readonly ledger: ThreadStateLedger;
   readonly client: SilanDaemonClient;
 
   private wsClient: DaemonWsClient | null = null;
+  private readonly createWebSocket?: (url: string) => WsClientSocket;
   private state: WorkbenchState;
   private authToken: string | null = null;
   private readonly listeners = new Set<() => void>();
@@ -67,6 +80,7 @@ export class WorkspaceController {
 
   constructor(options: WorkspaceControllerOptions = {}) {
     this.ledger = options.ledger ?? createThreadStateLedger();
+    this.createWebSocket = options.createWebSocket;
     this.client = new SilanDaemonClient({
       baseUrl: options.baseUrl ?? "",
       getAuthToken: () => this.authToken,
@@ -75,16 +89,35 @@ export class WorkspaceController {
     this.state = options.initialState ?? createInitialWorkbenchState(options.baseUrl ?? "");
 
     for (const thread of this.state.threads) {
-      this.ledger.registerThread(thread.spaceId, thread.conversationId, { initialCursor: 0 });
+      const space = this.state.spaces.find((s) => s.id === thread.spaceId);
+      this.ledger.registerThread(thread.spaceId, thread.conversationId, {
+        compartmentId: space?.compartmentId ?? null,
+        initialCursor: 0,
+      });
+      // Register demo approval cards into the real ThreadStateLedger so Rule 4 owns locks everywhere
+      for (const msg of thread.messages) {
+        if (msg.approval && msg.approval.kind === "grant_or_action") {
+          this.ledger.registerApprovalCard(
+            thread.spaceId,
+            thread.conversationId,
+            {
+              fiberId: msg.approval.fiberId,
+              kind: "confirmation",
+              summary: msg.approval.question,
+              approvalHorizon: toContractApprovalHorizon(msg.approval.horizon),
+            },
+            Date.now(),
+          );
+        }
+      }
     }
 
+    // [B-4] Subscribe to ThreadStateLedger as the single source of truth
     this.ledger.subscribe(() => {
-      const snap = this.ledger.getSnapshot();
-      const disconnected =
-        this.state.connectionMode === "live" &&
-        snap.connectionState !== "connected";
-      if (disconnected !== this.state.observerDisconnected) {
-        this.patch({ observerDisconnected: disconnected });
+      const projected = projectLedgerIntoWorkbenchState(this.state, this.ledger.getSnapshot());
+      if (projected !== this.state) {
+        this.state = projected;
+        this.emit();
       }
     });
 
@@ -111,6 +144,31 @@ export class WorkspaceController {
     this.emit();
   }
 
+  private bootstrapHost(): LiveBootstrapHost {
+    return {
+      client: this.client,
+      ledger: this.ledger,
+      getState: () => this.state,
+      replaceState: (next) => {
+        this.state = next;
+        this.emit();
+      },
+      patch: (next) => this.patch(next),
+    };
+  }
+
+  private liveCtx(): LiveActionContext {
+    return {
+      client: this.client,
+      ledger: this.ledger,
+      getState: () => this.state,
+      patch: (next) => this.patch(next),
+      showToast: (msg) => this.showToast(msg),
+      refreshThreadTurns: (spaceId, conversationId) =>
+        refreshThreadTurnsFromDaemon(this.bootstrapHost(), spaceId, conversationId),
+    };
+  }
+
   showToast(message: string): void {
     if (this.toastTimer !== null) clearTimeout(this.toastTimer);
     this.patch({ toastMessage: message });
@@ -120,98 +178,82 @@ export class WorkspaceController {
     }, 2800);
   }
 
-  // --- Real Daemon Bootstrap & Session Auth ---
+  // --- Real Daemon Bootstrap & Session Auth ([B-1], [B-3]) ---
 
   async connectToDaemon(token?: string): Promise<boolean> {
     if (token !== undefined && token.trim().length > 0) {
       this.authToken = token.trim();
     }
-    this.patch({ connectionMode: "checking", connectionMessage: "正在连接本机工作区…" });
+    this.patch({ connectionMode: "checking", connectionMessage: "正在连接本机工作区…", connectionError: null });
 
+    let healthOk = false;
     try {
       const health = await this.client.getHealth();
-      if (!health.ok) {
-        this.patch({
-          connectionMode: "offline_demo",
-          connectionMessage: "本机服务尚未就绪，当前以离线体验模式展示。",
-        });
+      healthOk = health.ok === true;
+    } catch {
+      // Network unreachable -> genuine offline preview fallback
+      this.patch({
+        connectionMode: "offline_demo",
+        connectionMessage: "未检测到运行中的本机服务，当前展示离线体验工作台。",
+        connectionError: null,
+      });
+      return false;
+    }
+
+    if (!healthOk) {
+      this.patch({
+        connectionMode: "offline_demo",
+        connectionMessage: "本机服务尚未就绪，当前以离线体验模式展示。",
+        connectionError: null,
+      });
+      return false;
+    }
+
+    if (this.authToken) {
+      try {
+        await this.client.loginSession(this.authToken);
+      } catch (err) {
+        if (err instanceof DaemonApiError && err.status === 401) {
+          this.authToken = null;
+          this.patch({
+            connectionMode: "auth_required",
+            authModalOpen: true,
+            connectionMessage: "访问凭据未通过验证，请重新输入本机访问口令。",
+            connectionError: null,
+          });
+          return false;
+        }
+        const msg = describeDaemonError(err, "登录本机服务失败");
+        this.patch({ connectionMode: "auth_required", connectionMessage: msg, connectionError: msg });
         return false;
       }
+    }
 
-      if (this.authToken) {
-        try {
-          await this.client.loginSession(this.authToken);
-        } catch (err) {
-          if (err instanceof DaemonApiError && err.status === 401) {
-            this.authToken = null;
-            this.patch({
-              connectionMode: "auth_required",
-              authModalOpen: true,
-              connectionMessage: "访问凭据未通过验证，请重新输入本机访问口令。",
-            });
-            return false;
-          }
-        }
-      }
-
+    try {
       const session = await this.client.getAuthSession();
       if (!session.authenticated) {
         this.patch({
           connectionMode: "auth_required",
           connectionMessage: "已检测到本机服务，登录后可同步实时工作区。",
+          connectionError: null,
         });
         return false;
       }
 
-      await this.hydrateFromBootstrap(session.principal ?? "店主（本机）");
+      await hydrateWorkspaceFromDaemon(this.bootstrapHost(), session.principal ?? "本机用户");
       this.startWsLoop();
       return true;
-    } catch {
+    } catch (err) {
+      // [B-1]: NEVER swallow hydration errors as "offline"! Report honest error cleanly.
+      const msg = describeDaemonError(err, "同步本机工作区数据失败");
       this.patch({
-        connectionMode: "offline_demo",
-        connectionMessage: "未检测到运行中的本机服务，当前展示离线体验工作台。",
+        connectionMode: "auth_required",
+        connectionMessage: msg,
+        connectionError: msg,
       });
+      this.showToast(msg);
       return false;
     }
-  }
-
-  private async hydrateFromBootstrap(principal: string): Promise<void> {
-    const boot = await this.client.getWorkspaceBootstrap({ includeFiles: true });
-    this.ledger.applyWsHubFrame({ type: "synced", cursor: boot.cursor }, Date.now());
-
-    if (boot.spaces.length === 0) {
-      this.patch({
-        connectionMode: "live",
-        connectionMessage: null,
-        sessionPrincipal: principal,
-        authModalOpen: false,
-      });
-      return;
-    }
-
-    const mappedSpaces = mapDaemonSpaces(boot, principal);
-    const activeSpaceId = mappedSpaces[0]!.id;
-    const snap = await this.client.getSpaceSnapshot(activeSpaceId, { includeFiles: true });
-    const grantsRes = await this.client.listGrants(activeSpaceId, { activeOnly: true }).catch(() => null);
-
-    const mappedNotes = { ...this.state.notes };
-    for (const note of snap.notes) {
-      mappedNotes[note.id] = mapDaemonNote(note, mappedNotes[note.id]);
-    }
-    const mappedFiles = mapDaemonFiles(snap);
-    const mappedGrants = mapDaemonGrants(grantsRes?.grants ?? []);
-
-    this.patch({
-      connectionMode: "live",
-      connectionMessage: null,
-      sessionPrincipal: principal,
-      authModalOpen: false,
-      spaces: mappedSpaces,
-      activeSpaceId,
-      notes: mappedNotes,
-      files: mappedFiles.length > 0 ? mappedFiles : this.state.files,
-      grants: mappedGrants,
-    });
   }
 
   private startWsLoop(): void {
@@ -219,72 +261,35 @@ export class WorkspaceController {
     this.wsClient = new DaemonWsClient({
       ledger: this.ledger,
       client: this.client,
+      createWebSocket: this.createWebSocket,
+      onDaemonEvent: (ev) => {
+        if (
+          (ev.type === "s2.run_updated" || ev.type === "s2.run_settled") &&
+          ev.spaceId &&
+          typeof ev.payload.runId === "string"
+        ) {
+          void reconcileLiveRunStatus(this.liveCtx(), ev.spaceId, ev.payload.runId);
+        }
+      },
       onNoteEvent: (ev) => {
         if (ev.spaceId && ev.entityId) {
-          void this.refreshNoteFromDaemon(ev.spaceId, ev.entityId);
+          void refreshNoteFromDaemon(this.bootstrapHost(), ev.spaceId, ev.entityId);
         }
       },
       onCompartmentShredded: (ev) => {
         const shreddedSpaceId =
           typeof ev.payload.shreddedSpaceId === "string" ? ev.payload.shreddedSpaceId : null;
         if (shreddedSpaceId) {
-          this.purgeShreddedSpaceLocalCache(shreddedSpaceId);
+          this.showToast("已物理清理该空间的本地缓存与记录。");
         }
       },
       onGrantEvent: (ev) => {
         if (ev.spaceId) {
-          void this.refreshGrantsFromDaemon(ev.spaceId);
+          void refreshGrantsFromDaemon(this.bootstrapHost(), ev.spaceId);
         }
       },
     });
     void this.wsClient.connect();
-  }
-
-  private async refreshNoteFromDaemon(spaceId: string, noteId: string): Promise<void> {
-    if (this.state.connectionMode !== "live") return;
-    try {
-      const { note } = await this.client.getNote(spaceId, noteId);
-      const existing = this.state.notes[note.id];
-      this.patch({
-        notes: {
-          ...this.state.notes,
-          [note.id]: mapDaemonNote(note, existing, "已实时同步"),
-        },
-      });
-    } catch {
-      // Ignore transient refresh failure; user draft stays preserved
-    }
-  }
-
-  private async refreshGrantsFromDaemon(spaceId: string): Promise<void> {
-    if (this.state.connectionMode !== "live") return;
-    try {
-      const res = await this.client.listGrants(spaceId, { activeOnly: true });
-      this.patch({ grants: mapDaemonGrants(res.grants) });
-    } catch {
-      // Ignore
-    }
-  }
-
-  private purgeShreddedSpaceLocalCache(spaceId: string): void {
-    const remainingSpaces = this.state.spaces.filter((s) => s.id !== spaceId);
-    const remainingThreads = this.state.threads.filter((t) => t.spaceId !== spaceId);
-    const nextNotes: Record<string, (typeof this.state.notes)[string]> = {};
-    for (const [id, note] of Object.entries(this.state.notes)) {
-      if (note.spaceId !== spaceId) nextNotes[id] = note;
-    }
-    const nextSpaceId = remainingSpaces[0]?.id ?? "";
-    const nextThreadId = remainingThreads[0]?.id ?? "";
-    this.patch({
-      spaces: remainingSpaces,
-      threads: remainingThreads,
-      notes: nextNotes,
-      grants: this.state.grants.filter((g) => g.spaceId !== spaceId),
-      activeSpaceId: this.state.activeSpaceId === spaceId ? nextSpaceId : this.state.activeSpaceId,
-      activeThreadId: this.state.activeThreadId.startsWith(`${spaceId}::`) ? nextThreadId : this.state.activeThreadId,
-      forgetDialogSpaceId: null,
-    });
-    this.showToast("已物理清理该空间的本地缓存与记录。");
   }
 
   retryObserverConnection(): void {
@@ -316,8 +321,7 @@ export class WorkspaceController {
   }
 
   toggleLeftList(force?: boolean): void {
-    const next = force !== undefined ? force : !this.state.leftListOpen;
-    this.patch({ leftListOpen: next });
+    this.patch({ leftListOpen: force !== undefined ? force : !this.state.leftListOpen });
   }
 
   setSearchQuery(searchQuery: string): void {
@@ -329,6 +333,7 @@ export class WorkspaceController {
   }
 
   selectSpace(spaceId: string): void {
+    if (this.ledger.getSnapshot().shreddedSpaceIds.includes(spaceId)) return;
     const matchThread = this.state.threads.find((t) => t.spaceId === spaceId) ?? this.state.threads[0];
     this.patch({
       activePrimaryTab: "chat",
@@ -336,23 +341,31 @@ export class WorkspaceController {
       activeThreadId: matchThread ? matchThread.id : this.state.activeThreadId,
       contextPopoverOpen: false,
     });
+    if (this.state.connectionMode === "live") {
+      void hydrateSpaceOnDemandFromDaemon(this.bootstrapHost(), spaceId);
+    }
   }
 
   selectThread(threadId: string): void {
     const target = this.state.threads.find((t) => t.id === threadId);
-    if (!target) return;
+    if (!target || this.ledger.getSnapshot().shreddedSpaceIds.includes(target.spaceId)) return;
     this.patch({
       activePrimaryTab: "chat",
       activeSpaceId: target.spaceId,
       activeThreadId: target.id,
       contextPopoverOpen: false,
     });
+    if (this.state.connectionMode === "live") {
+      void refreshThreadTurnsFromDaemon(this.bootstrapHost(), target.spaceId, target.conversationId);
+    }
   }
 
   createNewSidechat(spaceId?: string): void {
     const targetSpaceId = spaceId ?? this.state.activeSpaceId;
+    if (!targetSpaceId || this.ledger.getSnapshot().shreddedSpaceIds.includes(targetSpaceId)) return;
     const convId = `conv_side_${Date.now()}`;
     const threadId = makeThreadId(targetSpaceId, convId);
+    const space = this.state.spaces.find((s) => s.id === targetSpaceId);
     const nextThread = {
       id: threadId,
       spaceId: targetSpaceId,
@@ -367,20 +380,22 @@ export class WorkspaceController {
       recentSourceTouches: [],
       messages: [],
     };
-    this.ledger.registerThread(targetSpaceId, convId, { initialCursor: this.ledger.getSnapshot().highWaterCursor });
+    this.ledger.registerThread(targetSpaceId, convId, {
+      compartmentId: space?.compartmentId ?? null,
+      initialCursor: this.ledger.getSnapshot().highWaterCursor,
+    });
     this.patch({
       activePrimaryTab: "chat",
       activeSpaceId: targetSpaceId,
       activeThreadId: threadId,
       threads: [nextThread, ...this.state.threads],
-      // #S1 = A: new conversation keeps right workbench quiet & collapsed
       rightWorkbenchOpen: false,
       contextPopoverOpen: false,
     });
     this.showToast("已创建独立支线对话。");
   }
 
-  // --- Right Workbench & Craft Multi-Tabs (#S1 = A, #S2 = A, #S4 = A) ---
+  // --- Right Workbench & Multi-Tabs (#S1 = A, #S2 = A, #S4 = A) ---
 
   toggleRightWorkbench(force?: boolean): void {
     const next = force !== undefined ? force : !this.state.rightWorkbenchOpen;
@@ -394,14 +409,10 @@ export class WorkspaceController {
   resizeRightWorkbench(desiredWidthPx: number, viewportWidthPx: number): void {
     const clamped = Math.max(RIGHT_MIN_PX, Math.min(RIGHT_MAX_PX, Math.round(desiredWidthPx)));
     let nextLeftListOpen = this.state.leftListOpen;
-    // Stage 5 conservation rule: protect center stream >= 520px by auto-collapsing 216px list first while keeping 48px rail
     if (nextLeftListOpen && viewportWidthPx - RIGHT_RAIL_WIDTH_PX - RIGHT_LIST_WIDTH_PX - clamped < STREAM_MIN_PX) {
       nextLeftListOpen = false;
     }
-    this.patch({
-      rightWorkbenchWidthPx: clamped,
-      leftListOpen: nextLeftListOpen,
-    });
+    this.patch({ rightWorkbenchWidthPx: clamped, leftListOpen: nextLeftListOpen });
   }
 
   openRightTab(tabId: string): void {
@@ -409,15 +420,47 @@ export class WorkspaceController {
     if (next) this.patch(next);
   }
 
-  addRightTab(kind: RightWorkbenchTabKind): void {
+  /** [M-6] Opens an existing right tab by semantic kind or creates one if absent (zero hardcoded demo IDs). */
+  openRightTabByKind(kind: RightWorkbenchTabKind): void {
+    const existing = this.state.rightTabs.find((t) => t.kind === kind);
+    if (existing) {
+      this.openRightTab(existing.id);
+      return;
+    }
+    void this.addRightTab(kind);
+  }
+
+  async addRightTab(kind: RightWorkbenchTabKind): Promise<void> {
+    if (kind === "note" && this.state.connectionMode === "live" && this.state.activeSpaceId) {
+      try {
+        const title = `新建笔记 ${this.state.rightTabs.filter((t) => t.kind === "note").length + 1}`;
+        const res = await this.client.createNote(this.state.activeSpaceId, {
+          title,
+          blocks: [{ kind: "paragraph", content: "在这里记录你的想法，Silan 不会覆盖你的手改段落。" }],
+        });
+        const id = `tab_note_${res.note.id}`;
+        this.patch({
+          notes: { ...this.state.notes, [res.note.id]: mapDaemonNote(res.note) },
+          rightWorkbenchOpen: true,
+          rightTabs: [...this.state.rightTabs, { id, kind: "note", title, entityId: res.note.id, closable: true }],
+          activeRightTabId: id,
+          rightTabMruOrder: [id, ...this.state.rightTabMruOrder],
+        });
+        return;
+      } catch (err) {
+        if (err instanceof DaemonApiError && err.shredded410) {
+          this.ledger.reconcileShredded410(err.shredded410, { spaceId: this.state.activeSpaceId });
+        }
+        this.showToast(describeDaemonError(err, "新建动态笔记失败"));
+        return;
+      }
+    }
     this.patch(reduceAddRightTab(this.state, kind));
   }
 
   closeRightTab(tabId: string): void {
     this.patch(reduceCloseRightTab(this.state, tabId));
   }
-
-  // --- Manus 2.0 Live Dock & Right Live View (#P3 = A, #S4 = A) ---
 
   setLiveDockMode(mode: DockableLiveActivityMode): void {
     this.patch(reduceSetLiveDockMode(this.state, mode));
@@ -441,10 +484,28 @@ export class WorkspaceController {
     });
   }
 
-  async stopActiveRun(): Promise<void> {
-    const { liveActivity, activeSpaceId, activeThreadId } = this.state;
-    const runId = liveActivity.runId;
-    // 0ms immediate local lock to stopping / stopped
+  /** [M-7] Manual takeover for Live Computer View — pauses automated steps and switches to user control. */
+  async takeoverLiveControl(): Promise<void> {
+    if (this.state.connectionMode === "live" && this.state.liveActivity.runId) {
+      const ok = await executeLiveStopRun(this.liveCtx());
+      if (!ok) return;
+    }
+    this.patch({
+      liveActivity: {
+        ...this.state.liveActivity,
+        paused: true,
+        takenOver: true,
+        stepLabel: "已由你接管控制 · Silan 已暂停自动操作",
+      },
+    });
+    this.showToast("已切换为由你接管操作，你可以直接编辑动态笔记或查看文件。");
+  }
+
+  async stopActiveRun(): Promise<boolean> {
+    if (this.state.connectionMode === "live") {
+      return executeLiveStopRun(this.liveCtx());
+    }
+    const { liveActivity, activeThreadId } = this.state;
     this.patch({
       liveActivity: {
         ...liveActivity,
@@ -454,19 +515,11 @@ export class WorkspaceController {
       },
       threads: this.state.threads.map((t) => (t.id === activeThreadId ? { ...t, status: "idle" } : t)),
     });
-    if (this.state.connectionMode === "live" && runId) {
-      try {
-        const res = await this.client.stopS2Run(activeSpaceId, runId);
-        const convId = this.getActiveThread()?.conversationId ?? "conv_default";
-        this.ledger.reconcileStopResponse(activeSpaceId, convId, res, Date.now());
-      } catch {
-        // Already stopped or offline
-      }
-    }
     this.showToast("已立即停止当前任务，已保存的笔记与文件完好保留。");
+    return true;
   }
 
-  // --- Prompt Submission ---
+  // --- Prompt Submission & Replay Guard ([B-2], [B-3], [B-4] Rule 9) ---
 
   setPromptDraft(promptDraft: string): void {
     this.patch({ promptDraft });
@@ -479,22 +532,36 @@ export class WorkspaceController {
     });
   }
 
+  requestEntryReplay(entryOrRunId: string): boolean {
+    const thread = this.getActiveThread();
+    if (!thread) return false;
+    const guard = this.ledger.requestReplay(thread.id, entryOrRunId);
+    if (!guard.allowed) {
+      this.showToast("该操作结果尚未完全确认，已锁定禁止自动重放。");
+      return false;
+    }
+    return true;
+  }
+
   async submitPrompt(rawText?: string): Promise<void> {
     const text = (rawText ?? this.state.promptDraft).trim();
     if (!text) return;
     const thread = this.getActiveThread();
     if (!thread) return;
 
+    if (this.state.connectionMode === "live") {
+      await executeLivePromptTurn(this.liveCtx(), thread, text);
+      return;
+    }
+
     const isLightThread = thread.kind === "main_inbox" && text.length <= 80;
     const userMsgId = `msg_u_${Date.now()}`;
     const replyMsgId = `msg_a_${Date.now() + 1}`;
     const timeLabel = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
-
     const userMsg = isLightThread
       ? { id: userMsgId, kind: "user_light" as const, text, timestampLabel: timeLabel }
       : { id: userMsgId, kind: "user_turn" as const, text, timestampLabel: timeLabel };
-
-    const pendingAssistant = isLightThread
+    const assistantMsg = isLightThread
       ? {
           id: replyMsgId,
           kind: "assistant_light" as const,
@@ -510,55 +577,17 @@ export class WorkspaceController {
           thinkingElapsed: "2 秒",
           text: `已收到你的指令：「${text}」。当前工作区已记录该安排，如需写入本机目录或外发信息，仍会先请你确认。`,
         };
-
     this.patch({
       promptDraft: "",
       threads: this.state.threads.map((t) =>
         t.id === thread.id
-          ? {
-              ...t,
-              updatedLabel: "刚刚",
-              status: "done",
-              messages: [...t.messages, userMsg, pendingAssistant],
-            }
+          ? { ...t, updatedLabel: "刚刚", status: "done", messages: [...t.messages, userMsg, assistantMsg] }
           : t,
       ),
     });
-
-    if (this.state.connectionMode === "live") {
-      try {
-        const res = await this.client.runTurnJson({
-          spaceId: thread.spaceId,
-          conversationId: thread.conversationId,
-          prompt: text,
-          detachOnDisconnect: true,
-        });
-        const reply =
-          (typeof res.replyText === "string" && res.replyText) ||
-          (typeof res.assistantReply === "string" && res.assistantReply) ||
-          null;
-        if (reply) {
-          this.patch({
-            threads: this.state.threads.map((t) =>
-              t.id === thread.id
-                ? {
-                    ...t,
-                    messages: t.messages.map((m) => (m.id === replyMsgId ? { ...m, text: reply } : m)),
-                  }
-                : t,
-            ),
-          });
-        }
-      } catch (err) {
-        if (err instanceof DaemonApiError && err.shredded410) {
-          this.ledger.reconcileShredded410(err.shredded410, { spaceId: thread.spaceId });
-          this.purgeShreddedSpaceLocalCache(thread.spaceId);
-        }
-      }
-    }
   }
 
-  // --- Approvals & C3 Revocation (Rule 4 0ms Cross-Entry Lock) ---
+  // --- Approvals, Revocation & Undo ([B-2], [B-4], [M-1]) ---
 
   updateApprovalTermPreset(fiberId: string, preset: ApprovalTermOverridePreset, customExpiresAtMs?: number): void {
     this.patch(reduceUpdateApprovalPreset(this.state, fiberId, preset, customExpiresAtMs));
@@ -568,71 +597,17 @@ export class WorkspaceController {
     fiberId: string,
     approved: boolean,
     opts?: { preset?: ApprovalTermOverridePreset; customExpiresAtMs?: number; isRevoke?: boolean; grantId?: string },
-  ): Promise<void> {
-    const existing = this.state.fiberDecisions[fiberId] ?? "pending";
-    if (existing !== "pending") return;
-
+  ): Promise<boolean> {
     const thread = this.getActiveThread();
-    // 0ms immediate single-decision lock across all surfaces (Rule 4)
-    this.patch({
-      fiberDecisions: { ...this.state.fiberDecisions, [fiberId]: "in_flight" },
-    });
+    if (!thread) return false;
 
-    if (thread) {
-      this.ledger.beginFiberDecision({
-        spaceId: thread.spaceId,
-        conversationId: thread.conversationId,
-        entryId: `entry_${fiberId}`,
-        fiberId,
-        approved,
-        occurredAtMs: Date.now(),
-        sourceSurface: "chat_card",
-      });
+    if (this.state.connectionMode === "live") {
+      return executeLiveDecideApproval(this.liveCtx(), thread, fiberId, approved, opts);
     }
 
-    if (this.state.connectionMode === "live" && thread) {
-      try {
-        if (opts?.isRevoke && opts.grantId && approved) {
-          await this.client.revokeGrant(thread.spaceId, opts.grantId, "用户确认收回目录权限");
-        } else {
-          const approvalModel = thread.messages.find((m) => m.approval?.fiberId === fiberId)?.approval;
-          const grantDecision =
-            approved && opts?.preset && approvalModel?.proposalDigestSha256
-              ? presetToGrantDecision(opts.preset, approvalModel.proposalDigestSha256, opts.customExpiresAtMs)
-              : undefined;
-          const res = await this.client.resumeS2Fiber(thread.spaceId, fiberId, {
-            approved,
-            continueRun: approved,
-            grantDecision,
-          });
-          this.ledger.reconcileResumeResponse(
-            thread.spaceId,
-            thread.conversationId,
-            `entry_${fiberId}`,
-            fiberId,
-            res,
-            Date.now(),
-          );
-        }
-      } catch (err) {
-        if (err instanceof DaemonApiError && err.conflict409) {
-          this.ledger.dispatch(thread.id, {
-            kind: "conflict_409",
-            error: err.conflict409,
-            occurredAtMs: Date.now(),
-          });
-          const nextState: ApprovalDecisionState =
-            err.conflict409.code === "already_settled" ? "settled" : "stale";
-          this.patch({
-            fiberDecisions: { ...this.state.fiberDecisions, [fiberId]: nextState },
-          });
-          this.showToast("这条确认已在其他入口处理或前提已更新。");
-          return;
-        }
-      }
-    }
-
-    const settledState: ApprovalDecisionState = approved ? "settled" : "rejected";
+    const existing = this.state.fiberDecisions[fiberId] ?? "pending";
+    if (existing !== "pending") return false;
+    const settledState = approved ? "settled" : "rejected";
     const nextGrants =
       opts?.isRevoke && approved && opts.grantId
         ? this.state.grants.map((g) => (g.grantId === opts.grantId ? { ...g, status: "revoked" as const } : g))
@@ -647,10 +622,9 @@ export class WorkspaceController {
           : t,
       ),
       feedReceipts: this.state.feedReceipts.map((r) =>
-        r.threadId === thread?.id && r.status === "waiting" ? { ...r, status: "done" } : r,
+        r.threadId === thread.id && r.status === "waiting" ? { ...r, status: "done" } : r,
       ),
     });
-
     this.showToast(
       opts?.isRevoke
         ? approved
@@ -660,99 +634,97 @@ export class WorkspaceController {
           ? "已确认授权，Silan 正在继续整理。"
           : "已取消此次操作。",
     );
+    return true;
   }
 
-  async revokeGrantDirectly(grantId: string): Promise<void> {
+  async revokeGrantDirectly(grantId: string): Promise<boolean> {
     const grant = this.state.grants.find((g) => g.grantId === grantId);
-    if (!grant) return;
+    if (!grant) return false;
     if (this.state.connectionMode === "live") {
       try {
         await this.client.revokeGrant(grant.spaceId, grantId, "用户从上下文浮窗收回权限");
-      } catch {
-        // Fallback to local state update if offline
+      } catch (err) {
+        if (err instanceof DaemonApiError && err.shredded410) {
+          this.ledger.reconcileShredded410(err.shredded410, { spaceId: grant.spaceId });
+        }
+        this.showToast(describeDaemonError(err, "收回目录权限失败"));
+        return false;
       }
     }
     this.patch({
       grants: this.state.grants.map((g) => (g.grantId === grantId ? { ...g, status: "revoked" } : g)),
     });
     this.showToast(`已收回「${grant.scopeName}」目录权限，已保存文件完好保留。`);
+    return true;
   }
 
-  // --- Dynamic Notes Co-Authoring & 409 Three-Way Conflict ---
+  async undoLastBatch(): Promise<boolean> {
+    if (this.state.connectionMode === "live") {
+      const spaceId = this.state.activeSpaceId;
+      let batchId = this.state.lastBatchId;
+      try {
+        if (!batchId && spaceId) {
+          const listed = await this.client.listS2Batches(spaceId);
+          const candidate = listed.batches.find((b) => typeof b.batchId === "string" && b.undoable === true);
+          batchId = typeof candidate?.batchId === "string" ? candidate.batchId : null;
+        }
+        if (!spaceId || !batchId) {
+          this.showToast("当前空间没有可撤回的批量修改记录。");
+          return false;
+        }
+        await this.client.undoS2Batch(spaceId, batchId);
+        this.patch({ lastBatchId: null });
+        this.showToast("已按份核验文件摘要并撤回上一轮批量修改。");
+        return true;
+      } catch (err) {
+        if (err instanceof DaemonApiError && err.shredded410) {
+          this.ledger.reconcileShredded410(err.shredded410, { spaceId });
+        }
+        this.showToast(describeDaemonError(err, "撤回本轮修改失败"));
+        return false;
+      }
+    }
+    this.showToast("已按份核验文件摘要：你手改过的段落完好保留，其余变更已可安全回退。");
+    return true;
+  }
+
+  // --- Dynamic Notes Co-Authoring & 409 Conflict ([B-2], [M-6]) ---
 
   setNoteSubTab(noteId: string, activeTab: NoteCoAuthorTab): void {
     const note = this.state.notes[noteId];
     if (!note) return;
-    this.patch({
-      notes: { ...this.state.notes, [noteId]: { ...note, activeTab } },
-    });
+    this.patch({ notes: { ...this.state.notes, [noteId]: { ...note, activeTab } } });
   }
 
-  async saveNoteParagraph(noteId: string, blockId: string, nextContent: string): Promise<void> {
-    const note = this.state.notes[noteId];
-    if (!note) return;
-
+  async saveNoteParagraph(noteId: string, blockId: string, nextContent: string): Promise<boolean> {
     if (this.state.connectionMode === "live") {
-      try {
-        const res = await this.client.editNote(note.spaceId, note.id, {
-          baseRevision: note.revision,
-          operations: [{ op: "update", blockId, content: nextContent }],
-        });
-        this.patch({
-          notes: {
-            ...this.state.notes,
-            [noteId]: {
-              ...note,
-              revision: res.note.revision,
-              updatedAtLabel: "刚刚",
-              syncState: {
-                kind: "manual_edit_unread",
-                savedRevision: res.note.revision,
-                savedAtLabel: "刚刚",
-              },
-              blocks: note.blocks.map((b) => (b.id === blockId ? { ...b, content: nextContent } : b)),
-              conflict409: null,
-            },
-          },
-        });
-        this.showToast(`已保存第 ${res.note.revision} 版，相邻模块保持完好。`);
-        return;
-      } catch (err) {
-        if (err instanceof DaemonApiError && err.conflict409?.code === "revision_conflict") {
-          const conflicts: ThreeWayConflictBlockItem[] = (err.conflict409.conflicts ?? []).map((c) => ({
-            blockId: c.blockId,
-            conflictKind: c.kind,
-            humanVersion: { text: nextContent, savedAtLabel: "刚刚手改" },
-            agentProposal: {
-              text: c.currentContent ?? c.attemptedContent ?? "",
-              baseRevision: err.conflict409?.expectedRevision ?? note.revision,
-            },
-            resolutionState: "unresolved",
-          }));
-          this.patch({
-            notes: {
-              ...this.state.notes,
-              [noteId]: {
-                ...note,
-                syncState: { kind: "conflict_pending", conflictCount: Math.max(1, conflicts.length) },
-                conflict409: {
-                  baseRevision: err.conflict409.expectedRevision ?? note.revision,
-                  currentRevision: err.conflict409.actualRevision ?? note.revision + 1,
-                  preservedCleanBlockCount: Math.max(1, note.blocks.length - conflicts.length),
-                  blocks: conflicts,
-                },
-              },
-            },
-          });
-          return;
-        }
-      }
+      return executeLiveSaveNoteParagraph(this.liveCtx(), noteId, blockId, nextContent);
     }
-
     const local = reduceSaveNoteLocally(this.state, noteId, blockId, nextContent);
-    if (!local) return;
+    if (!local) return false;
     this.patch(local.patch);
     this.showToast(`已保存第 ${local.nextRevision} 版 · Silan 尚未重读最新版本。`);
+    return true;
+  }
+
+  async appendArtifactSummaryToNote(): Promise<boolean> {
+    const summaryLine = `成果要点（${this.state.artifact.activeFilter}）：${this.state.artifact.sourceCaption}`;
+    const noteTab = this.state.rightTabs.find((t) => t.kind === "note");
+    const targetNote =
+      (noteTab?.entityId ? this.state.notes[noteTab.entityId] : null) ?? Object.values(this.state.notes)[0] ?? null;
+
+    if (!targetNote) {
+      await this.addRightTab("note");
+      return true;
+    }
+    const lastPara = [...targetNote.blocks].reverse().find((b) => b.kind === "paragraph");
+    if (lastPara) {
+      const ok = await this.saveNoteParagraph(targetNote.id, lastPara.id, `${lastPara.content}\n${summaryLine}`);
+      if (ok) this.openRightTabByKind("note");
+      return ok;
+    }
+    this.openRightTabByKind("note");
+    return true;
   }
 
   acknowledgeNoteReread(noteId: string): void {
@@ -772,37 +744,55 @@ export class WorkspaceController {
     if (next) this.patch(next);
   }
 
-  triggerSample409Conflict(noteId = "note_pricing_01"): void {
-    const next = reduceTriggerSampleConflict(this.state, noteId);
+  triggerSample409Conflict(noteId?: string): void {
+    const resolvedId = noteId ?? Object.keys(this.state.notes)[0];
+    if (!resolvedId) return;
+    const next = reduceTriggerSampleConflict(this.state, resolvedId);
     if (next) this.patch(next);
   }
 
-  resolveNoteConflict(
+  async resolveNoteConflict(
     noteId: string,
     blockId: string,
     choice: "kept_human" | "accepted_agent" | "merged_manually",
     mergedText?: string,
-  ): void {
+  ): Promise<boolean> {
+    if (this.state.connectionMode === "live") {
+      return executeLiveResolveNoteConflict(this.liveCtx(), noteId, blockId, choice, mergedText);
+    }
     const res = reduceResolveNoteConflict(this.state, noteId, blockId, choice, mergedText);
-    if (!res) return;
+    if (!res) return false;
     this.patch(res.patch);
     if (res.unresolved === 0) {
       this.showToast(`冲突已解决并保存第 ${res.nextRev} 版，另一版本已保留于历史快照。`);
     }
+    return true;
   }
 
-  // --- Artifact, Files, Browser, Tasks, Overlays & Sovereignty ---
+  // --- Artifact, Files, Browser, Tasks, Overlays & Sovereignty ([B-2], [B-3]) ---
 
   setArtifactFilter(filter: string): void {
     this.patch({ artifact: { ...this.state.artifact, activeFilter: filter } });
   }
 
-  selectFile(fileId: string): void {
+  async selectFile(fileId: string): Promise<void> {
     this.patch({ selectedFileId: fileId });
-  }
-
-  setBrowserUrl(url: string): void {
-    this.patch({ browser: { ...this.state.browser, url } });
+    if (this.state.connectionMode !== "live") return;
+    const file = this.state.files.find((f) => f.id === fileId);
+    if (!file || file.kind !== "file" || !this.state.activeSpaceId) return;
+    try {
+      const read = await this.client.readFile(this.state.activeSpaceId, file.path);
+      this.patch({
+        files: this.state.files.map((f) =>
+          f.id === fileId ? { ...f, previewText: read.content, updatedLabel: "已读取" } : f,
+        ),
+      });
+    } catch (err) {
+      if (err instanceof DaemonApiError && err.shredded410) {
+        this.ledger.reconcileShredded410(err.shredded410, { spaceId: this.state.activeSpaceId });
+      }
+      this.showToast(describeDaemonError(err, "读取文件内容失败"));
+    }
   }
 
   toggleBrowserTakeover(): void {
@@ -837,12 +827,16 @@ export class WorkspaceController {
     this.patch({ forgetDialogSpaceId: spaceId });
   }
 
-  async archiveSpaceById(spaceId: string): Promise<void> {
+  async archiveSpaceById(spaceId: string): Promise<boolean> {
     if (this.state.connectionMode === "live") {
       try {
         await this.client.archiveSpace(spaceId);
-      } catch {
-        // Fallback local archive
+      } catch (err) {
+        if (err instanceof DaemonApiError && err.shredded410) {
+          this.ledger.reconcileShredded410(err.shredded410, { spaceId });
+        }
+        this.showToast(describeDaemonError(err, "归档空间失败"));
+        return false;
       }
     }
     this.patch({
@@ -850,27 +844,49 @@ export class WorkspaceController {
       forgetDialogSpaceId: null,
     });
     this.showToast("已将该空间归档（可随时唤醒恢复）。");
+    return true;
   }
 
-  async confirmForgetSpace(spaceId: string): Promise<void> {
+  async confirmForgetSpace(spaceId: string): Promise<boolean> {
+    const targetSpace = this.state.spaces.find((s) => s.id === spaceId);
     if (this.state.connectionMode === "live") {
       try {
         await this.client.deleteSpaceAndShred(spaceId);
-      } catch {
-        // Proceed with local cache purge on demo/error
+      } catch (err) {
+        // [B-2]: On 409 SpaceHasActiveLegalHold or any error, NEVER purge space or fake success!
+        if (err instanceof DaemonApiError && err.shredded410) {
+          this.ledger.reconcileShredded410(err.shredded410, { spaceId });
+          this.patch({ forgetDialogSpaceId: null });
+          return true;
+        }
+        this.patch({ forgetDialogSpaceId: null });
+        this.showToast(describeDaemonError(err, "彻底遗忘空间失败"));
+        return false;
       }
     }
-    this.purgeShreddedSpaceLocalCache(spaceId);
+    this.ledger.reconcileShredded410(
+      {
+        code: "compartment_shredded",
+        error: "Space shredded",
+        compartmentId: targetSpace?.compartmentId,
+        shreddedSpaceId: spaceId,
+      },
+      { spaceId, compartmentId: targetSpace?.compartmentId },
+    );
+    this.patch({ forgetDialogSpaceId: null });
+    this.showToast("已物理清理该空间的本地缓存与记录。");
+    return true;
   }
 
-  async revokeAuthorizedDevice(deviceId: string): Promise<void> {
+  async revokeAuthorizedDevice(deviceId: string): Promise<boolean> {
     const target = this.state.devices.find((d) => d.deviceId === deviceId);
-    if (!target || target.isCurrentDevice) return;
+    if (!target || target.isCurrentDevice) return false;
     if (this.state.connectionMode === "live") {
       try {
         await this.client.revokeDevice(deviceId);
-      } catch {
-        // Fallback local removal
+      } catch (err) {
+        this.showToast(describeDaemonError(err, `移除「${target.name}」授权失败`));
+        return false;
       }
     }
     this.patch({
@@ -882,14 +898,7 @@ export class WorkspaceController {
       },
     });
     this.showToast(`已立即移除「${target.name}」的访问授权。`);
-  }
-
-  setActiveContextUsageForTest(usagePercent: number): void {
-    this.patch({
-      threads: this.state.threads.map((t) =>
-        t.id === this.state.activeThreadId ? { ...t, contextUsagePercent: usagePercent } : t,
-      ),
-    });
+    return true;
   }
 
   // --- Derived Selectors ---
@@ -910,8 +919,7 @@ export class WorkspaceController {
     );
     return {
       humans: space?.members ?? [],
-      isolationBoundaryNote:
-        space?.isolationBoundaryNote ?? "你的私人记录与个人记忆默认隔离。",
+      isolationBoundaryNote: space?.isolationBoundaryNote ?? "你的私人记录与个人记忆默认隔离。",
       agents: thread?.activeAgents ?? [],
       usagePercent: thread?.contextUsagePercent ?? 0,
       memorySummary: thread?.contextMemorySummary ?? "尚未触发压缩",

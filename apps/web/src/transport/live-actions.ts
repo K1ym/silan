@@ -1,0 +1,475 @@
+import type { ApprovalTermOverridePreset, ThreeWayConflictBlockItem } from "@silan/ui";
+import type { ThreadStateLedger } from "../state/index.ts";
+import type { WorkbenchState, WorkbenchThreadItem } from "../workbench/types.ts";
+import type { SilanDaemonClient } from "./daemon-client.ts";
+import { buildRevokeGrantDecision, mapDaemonNote, presetToGrantDecision } from "./daemon-hydration.ts";
+import { findRealEntryIdForFiber } from "./ledger-projection.ts";
+import { DaemonApiError } from "./types.ts";
+
+export interface LiveActionContext {
+  readonly client: SilanDaemonClient;
+  readonly ledger: ThreadStateLedger;
+  readonly getState: () => WorkbenchState;
+  readonly patch: (next: Partial<WorkbenchState>) => void;
+  readonly showToast: (msg: string) => void;
+  readonly refreshThreadTurns: (spaceId: string, conversationId: string) => Promise<void>;
+}
+
+export function describeDaemonError(err: unknown, fallback: string): string {
+  if (err instanceof DaemonApiError) {
+    if (err.shredded410 || err.status === 410) {
+      return "该空间已彻底遗忘并完成物理清理，无法继续操作。";
+    }
+    if (err.status === 409 && err.message.includes("SpaceHasActiveLegalHold")) {
+      return "该空间存在生效中的法定保留，暂不可彻底遗忘。";
+    }
+    if (err.status === 409 && err.conflict409?.code === "already_settled") {
+      return "这条确认已在其他入口处理完成。";
+    }
+    if (err.status === 409 && err.conflict409?.code === "stale_run_basis") {
+      return "空间前提或权限已变更，原操作已过期，请刷新后重新发起。";
+    }
+    if (err.status === 409 && err.conflict409?.code === "wake_rejected") {
+      return "前置条件已变动，该任务无法从原暂停点继续。";
+    }
+    if (err.status === 401) {
+      return "登录状态已失效，请重新验证本机访问口令。";
+    }
+    if (err.status === 403) {
+      return "当前权限不足，无法执行此操作。";
+    }
+    if (err.status === 404) {
+      return "目标记录不存在或已被移除。";
+    }
+    if (err.status === 402) {
+      return "当前模型用量已达上限，请在设置中调整预算。";
+    }
+    return `${fallback}（${err.message}）`;
+  }
+  if (err instanceof Error && err.message) {
+    return `${fallback}（${err.message}）`;
+  }
+  return fallback;
+}
+
+function handleShred410IfPresent(ctx: LiveActionContext, err: unknown, spaceId?: string): boolean {
+  if (err instanceof DaemonApiError && err.shredded410) {
+    ctx.ledger.reconcileShredded410(err.shredded410, spaceId ? { spaceId } : undefined);
+    ctx.showToast("该空间已彻底遗忘，本地缓存已同步清理。");
+    return true;
+  }
+  return false;
+}
+
+/**
+ * [B-2] & [B-3] Live-mode prompt execution:
+ * - Never pre-inserts a fake completed assistant reply.
+ * - Sends `detachOnDisconnect: true` strictly when `detachedRunsEnabled && space.kind === "personal"`.
+ * - Handles SSE streaming deltas via `ledger.applyStreamFragment(...)` AND HTTP 202 detached run tracking.
+ */
+export async function executeLivePromptTurn(
+  ctx: LiveActionContext,
+  thread: WorkbenchThreadItem,
+  text: string,
+): Promise<boolean> {
+  const snap = ctx.ledger.getSnapshot();
+  if (snap.shreddedSpaceIds.includes(thread.spaceId)) {
+    ctx.showToast("该空间已彻底遗忘，无法发送新消息。");
+    return false;
+  }
+
+  const state = ctx.getState();
+  const activeSpace = state.spaces.find((s) => s.id === thread.spaceId);
+  const detachOnDisconnect = Boolean(state.detachedRunsEnabled && activeSpace?.kind === "personal");
+  const timeLabel = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  const localEntryId = `turn_pending_${Date.now()}`;
+  const clientRequestId = `req_${Date.now()}`;
+
+  // Append ONLY the user prompt; assistant output comes exclusively from real server stream/turns.
+  ctx.patch({
+    promptDraft: "",
+    threads: state.threads.map((t) =>
+      t.id === thread.id
+        ? {
+            ...t,
+            updatedLabel: "刚刚",
+            status: "working",
+            messages: [
+              ...t.messages,
+              { id: `u_${localEntryId}`, entryId: localEntryId, kind: "user_turn", text, timestampLabel: timeLabel },
+            ],
+          }
+        : t,
+    ),
+  });
+
+  let seq = 0;
+  let activeRunId: string | null = null;
+  let receivedAnyStreamEvent = false;
+
+  try {
+    const streamRes = await ctx.client.runTurnStream(
+      {
+        spaceId: thread.spaceId,
+        conversationId: thread.conversationId,
+        prompt: text,
+        stream: true,
+        detachOnDisconnect,
+        clientRequestId,
+      },
+      (frame) => {
+        receivedAnyStreamEvent = true;
+        let payload: Record<string, unknown> = {};
+        try {
+          payload = JSON.parse(frame.data) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        if (typeof payload.runId === "string") {
+          activeRunId = payload.runId;
+        }
+        if (frame.event === "meta" || frame.event === "accepted") {
+          ctx.patch({
+            liveActivity: {
+              ...ctx.getState().liveActivity,
+              visible: true,
+              spaceId: thread.spaceId,
+              conversationId: thread.conversationId,
+              runId: activeRunId,
+              threadId: thread.id,
+              status: "working",
+              paused: false,
+              title: text.slice(0, 32),
+              stepLabel: "处理中 · 正在同步本机进展",
+            },
+          });
+        } else if (frame.event === "delta" || frame.event === "text_delta") {
+          const delta = typeof payload.delta === "string" ? payload.delta : typeof payload.text === "string" ? payload.text : "";
+          if (delta) {
+            seq += 1;
+            ctx.ledger.applyStreamFragment(thread.spaceId, thread.conversationId, {
+              kind: "text",
+              entryId: localEntryId,
+              runId: activeRunId,
+              sequenceNo: seq,
+              delta,
+              receivedAtMs: Date.now(),
+            });
+          }
+        } else if (frame.event === "thinking" || frame.event === "thinking_delta") {
+          const delta = typeof payload.delta === "string" ? payload.delta : "";
+          if (delta) {
+            seq += 1;
+            ctx.ledger.applyStreamFragment(thread.spaceId, thread.conversationId, {
+              kind: "thinking",
+              entryId: localEntryId,
+              runId: activeRunId,
+              sequenceNo: seq,
+              delta,
+              receivedAtMs: Date.now(),
+            });
+          }
+        } else if (frame.event === "tool" && typeof payload.toolName === "string") {
+          seq += 1;
+          ctx.ledger.applyStreamFragment(thread.spaceId, thread.conversationId, {
+            kind: "tool",
+            entryId: localEntryId,
+            runId: activeRunId,
+            sequenceNo: seq,
+            tool: {
+              callId: typeof payload.callId === "string" ? payload.callId : undefined,
+              toolName: payload.toolName,
+              status:
+                payload.status === "ok" || payload.status === "error" || payload.status === "blocked" || payload.status === "suspended"
+                  ? payload.status
+                  : "running",
+            },
+            receivedAtMs: Date.now(),
+          });
+        } else if (frame.event === "error") {
+          const msg = typeof payload.error === "string" ? payload.error : "处理未能完成";
+          ctx.showToast(msg);
+        }
+      },
+    );
+
+    const fb = streamRes.jsonFallback;
+    if (fb && fb.accepted === true && typeof fb.runId === "string") {
+      activeRunId = fb.runId;
+      ctx.patch({
+        liveActivity: {
+          ...ctx.getState().liveActivity,
+          visible: true,
+          spaceId: thread.spaceId,
+          conversationId: thread.conversationId,
+          runId: activeRunId,
+          threadId: thread.id,
+          status: "working",
+          paused: false,
+          title: text.slice(0, 32),
+          stepLabel: "已接收后台任务，等待实况进展…",
+        },
+      });
+      await reconcileLiveRunStatus(ctx, thread.spaceId, activeRunId);
+      return true;
+    }
+
+    if (activeRunId && ctx.getState().detachedRunsEnabled) {
+      await reconcileLiveRunStatus(ctx, thread.spaceId, activeRunId);
+    }
+    if (receivedAnyStreamEvent || fb) {
+      await ctx.refreshThreadTurns(thread.spaceId, thread.conversationId);
+    }
+    return true;
+  } catch (err) {
+    if (handleShred410IfPresent(ctx, err, thread.spaceId)) return false;
+    ctx.patch({
+      threads: ctx.getState().threads.map((t) => (t.id === thread.id ? { ...t, status: "error" } : t)),
+    });
+    ctx.showToast(describeDaemonError(err, "发送消息失败，请稍后重试"));
+    return false;
+  }
+}
+
+export async function reconcileLiveRunStatus(
+  ctx: LiveActionContext,
+  spaceId: string,
+  runId: string,
+): Promise<void> {
+  if (ctx.ledger.getSnapshot().shreddedSpaceIds.includes(spaceId)) return;
+  try {
+    const view = await ctx.client.getS2RunStatus(spaceId, runId);
+    ctx.ledger.reconcileRunStatus(view, Date.now());
+    const lastBatch = view.batches.at(-1)?.batchId ?? null;
+    if (lastBatch) {
+      ctx.patch({ lastBatchId: lastBatch });
+    }
+    if (view.conversationId && view.hasCommittedTurn) {
+      await ctx.refreshThreadTurns(spaceId, view.conversationId);
+    }
+  } catch (err) {
+    handleShred410IfPresent(ctx, err, spaceId);
+  }
+}
+
+/**
+ * [B-2] & [M-1] Honest live-mode approval & C3 revocation settlement:
+ * - Always uses real ledger-registered `entryId` (`findRealEntryIdForFiber`).
+ * - C3 revoke sends `resumeS2Fiber(..., { grantDecision: { mode: "revoke", proposalDigestSha256 } })`.
+ * - Non-409 errors call `ledger.releaseFiberDecision(fiberId)` and NEVER fake `settled`.
+ */
+export async function executeLiveDecideApproval(
+  ctx: LiveActionContext,
+  thread: WorkbenchThreadItem,
+  fiberId: string,
+  approved: boolean,
+  opts?: { preset?: ApprovalTermOverridePreset; customExpiresAtMs?: number; isRevoke?: boolean; grantId?: string },
+): Promise<boolean> {
+  const approvalModel = thread.messages.find((m) => m.approval?.fiberId === fiberId)?.approval;
+  const entryId = findRealEntryIdForFiber(ctx.ledger, thread.id, fiberId) ?? approvalModel?.entryId ?? null;
+  if (!entryId) {
+    ctx.showToast("未找到对应的确认记录，请刷新对话后重试。");
+    return false;
+  }
+
+  const beginRes = ctx.ledger.beginFiberDecision({
+    spaceId: thread.spaceId,
+    conversationId: thread.conversationId,
+    entryId,
+    fiberId,
+    approved,
+    occurredAtMs: Date.now(),
+    sourceSurface: "chat_card",
+  });
+  if (!beginRes.applied) {
+    ctx.showToast("这条确认正在处理中或已完成。");
+    return false;
+  }
+
+  try {
+    const digest = approvalModel?.proposalDigestSha256;
+    const grantDecision =
+      approved && opts?.isRevoke && digest
+        ? buildRevokeGrantDecision(digest)
+        : approved && opts?.preset && digest
+          ? presetToGrantDecision(opts.preset, digest, opts.customExpiresAtMs)
+          : undefined;
+
+    const res = await ctx.client.resumeS2Fiber(thread.spaceId, fiberId, {
+      approved,
+      continueRun: approved,
+      grantDecision,
+    });
+    ctx.ledger.reconcileResumeResponse(
+      thread.spaceId,
+      thread.conversationId,
+      entryId,
+      fiberId,
+      res,
+      Date.now(),
+    );
+    if (res.batchId) {
+      ctx.patch({ lastBatchId: res.batchId });
+    }
+    ctx.showToast(
+      opts?.isRevoke
+        ? approved
+          ? "已立即收回目录持续权限，已保存文件完好保留。"
+          : "已保持当前目录权限。"
+        : approved
+          ? "已确认授权，Silan 正在继续推进。"
+          : "已取消此次操作。",
+    );
+    return true;
+  } catch (err) {
+    if (handleShred410IfPresent(ctx, err, thread.spaceId)) return false;
+    if (err instanceof DaemonApiError && err.conflict409) {
+      ctx.ledger.dispatch(thread.id, {
+        kind: "conflict_409",
+        error: err.conflict409,
+        occurredAtMs: Date.now(),
+      });
+      ctx.showToast(describeDaemonError(err, "这条确认已在其他入口处理或前提已更新"));
+      return false;
+    }
+    // [B-2]: Transient/5xx/404/network error MUST unlock the fiber back to pending!
+    ctx.ledger.releaseFiberDecision(fiberId);
+    ctx.showToast(describeDaemonError(err, "提交确认失败，请稍后重试"));
+    return false;
+  }
+}
+
+export async function executeLiveSaveNoteParagraph(
+  ctx: LiveActionContext,
+  noteId: string,
+  blockId: string,
+  nextContent: string,
+): Promise<boolean> {
+  const note = ctx.getState().notes[noteId];
+  if (!note) return false;
+  try {
+    const res = await ctx.client.editNote(note.spaceId, note.id, {
+      baseRevision: note.revision,
+      operations: [{ op: "update", blockId, content: nextContent }],
+    });
+    ctx.patch({
+      notes: {
+        ...ctx.getState().notes,
+        [noteId]: {
+          ...mapDaemonNote(res.note, note, "已与本机同步"),
+          syncState: { kind: "manual_edit_unread", savedRevision: res.note.revision, savedAtLabel: "刚刚" },
+          conflict409: null,
+        },
+      },
+    });
+    ctx.showToast(`已保存第 ${res.note.revision} 版，相邻模块保持完好。`);
+    return true;
+  } catch (err) {
+    if (handleShred410IfPresent(ctx, err, note.spaceId)) return false;
+    if (err instanceof DaemonApiError && err.conflict409?.code === "revision_conflict") {
+      const conflicts: ThreeWayConflictBlockItem[] = (err.conflict409.conflicts ?? []).map((c) => ({
+        blockId: c.blockId,
+        conflictKind: c.kind,
+        humanVersion: { text: nextContent, savedAtLabel: "刚刚手改" },
+        agentProposal: {
+          text: c.currentContent ?? c.attemptedContent ?? "",
+          baseRevision: err.conflict409?.expectedRevision ?? note.revision,
+        },
+        resolutionState: "unresolved",
+      }));
+      ctx.patch({
+        notes: {
+          ...ctx.getState().notes,
+          [noteId]: {
+            ...note,
+            syncState: { kind: "conflict_pending", conflictCount: Math.max(1, conflicts.length) },
+            conflict409: {
+              baseRevision: err.conflict409.expectedRevision ?? note.revision,
+              currentRevision: err.conflict409.actualRevision ?? note.revision + 1,
+              preservedCleanBlockCount: Math.max(1, note.blocks.length - conflicts.length),
+              blocks: conflicts,
+            },
+          },
+        },
+      });
+      return false;
+    }
+    // [B-2]: Never fall back to local fake revision bump on live server error!
+    ctx.showToast(describeDaemonError(err, "保存动态笔记失败，你的编辑内容未丢失"));
+    return false;
+  }
+}
+
+export async function executeLiveResolveNoteConflict(
+  ctx: LiveActionContext,
+  noteId: string,
+  blockId: string,
+  choice: "kept_human" | "accepted_agent" | "merged_manually",
+  mergedText?: string,
+): Promise<boolean> {
+  const note = ctx.getState().notes[noteId];
+  if (!note?.conflict409) return false;
+  const target = note.conflict409.blocks.find((b) => b.blockId === blockId);
+  const chosenText =
+    choice === "kept_human"
+      ? target?.humanVersion.text
+      : choice === "accepted_agent"
+        ? target?.agentProposal.text
+        : (mergedText ?? target?.humanVersion.text);
+  if (chosenText === undefined) return false;
+
+  try {
+    const res = await ctx.client.editNote(note.spaceId, note.id, {
+      baseRevision: note.conflict409.currentRevision,
+      operations: [{ op: "update", blockId, content: chosenText }],
+    });
+    const nextBlocks = note.conflict409.blocks.map((b) =>
+      b.blockId === blockId ? { ...b, resolutionState: choice } : b,
+    );
+    const unresolved = nextBlocks.filter((b) => b.resolutionState === "unresolved").length;
+    ctx.patch({
+      notes: {
+        ...ctx.getState().notes,
+        [noteId]: {
+          ...mapDaemonNote(res.note, note, `已合并保存第 ${res.note.revision} 版`),
+          syncState:
+            unresolved === 0
+              ? { kind: "synced", updatedLabel: `已合并保存第 ${res.note.revision} 版` }
+              : { kind: "conflict_pending", conflictCount: unresolved },
+          conflict409: unresolved === 0 ? null : { ...note.conflict409, currentRevision: res.note.revision, blocks: nextBlocks },
+        },
+      },
+    });
+    ctx.showToast(`已写回合并结果至第 ${res.note.revision} 版。`);
+    return true;
+  } catch (err) {
+    if (handleShred410IfPresent(ctx, err, note.spaceId)) return false;
+    ctx.showToast(describeDaemonError(err, "写回冲突合并版本失败"));
+    return false;
+  }
+}
+
+export async function executeLiveStopRun(ctx: LiveActionContext): Promise<boolean> {
+  const live = ctx.getState().liveActivity;
+  const spaceId = live.spaceId ?? ctx.getState().activeSpaceId;
+  const conversationId = live.conversationId ?? "conv_default";
+  if (!live.runId || !spaceId) {
+    ctx.showToast("当前没有可停止的后台运行任务。");
+    return false;
+  }
+  try {
+    const res = await ctx.client.stopS2Run(spaceId, live.runId);
+    // [B-4] Rule 7: reconcile real stop response (stop_requested stays stopping until terminal settlement!)
+    ctx.ledger.reconcileStopResponse(spaceId, conversationId, res, Date.now());
+    ctx.showToast(
+      res.alreadyTerminal
+        ? "该任务已结束，已保存的笔记与文件完好保留。"
+        : "已发出停止指令，正在等待本机确认结算。",
+    );
+    return true;
+  } catch (err) {
+    if (handleShred410IfPresent(ctx, err, spaceId)) return false;
+    ctx.showToast(describeDaemonError(err, "停止当前任务失败"));
+    return false;
+  }
+}

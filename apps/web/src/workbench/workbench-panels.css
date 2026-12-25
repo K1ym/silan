@@ -10,6 +10,10 @@
   gap: var(--space-3);
 }
 
+.wb-ctx-panel:focus {
+  outline: none;
+}
+
 .wb-ctx-sec {
   display: flex;
   flex-direction: column;
@@ -244,23 +248,38 @@
 .wb-right-tabs {
   display: flex;
   align-items: stretch;
-  gap: var(--space-2-5);
+  gap: var(--space-2);
   height: var(--topbar-height);
   min-width: 0;
   flex: 1;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
+  overflow: hidden;
 }
 
-.wb-right-tabs::-webkit-scrollbar {
-  display: none;
+.wb-right-tab-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.wb-right-tab-item.is-selected::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background-color: var(--color-text-primary);
 }
 
 .wb-right-tab {
   position: relative;
   border: 0;
   padding: 0 2px;
+  height: 100%;
+  min-width: 0;
   background-color: transparent;
   display: inline-flex;
   align-items: center;
@@ -271,27 +290,30 @@
   font-weight: var(--weight-regular);
   color: var(--color-text-tertiary);
   white-space: nowrap;
-  flex: none;
   cursor: pointer;
+}
+
+.wb-right-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 72px;
 }
 
 .wb-right-tab:hover {
   color: var(--color-text-primary);
 }
 
+.wb-right-tab:focus-visible,
+.wb-right-tab-close:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-accent-solid);
+  outline-offset: var(--focus-ring-offset);
+  border-radius: var(--radius-xs);
+}
+
 .wb-right-tab[aria-selected="true"] {
   font-weight: var(--weight-semibold);
   color: var(--color-text-primary);
-}
-
-.wb-right-tab[aria-selected="true"]::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background-color: var(--color-text-primary);
 }
 
 .wb-right-tab-close {
@@ -305,11 +327,12 @@
   align-items: center;
   justify-content: center;
   color: var(--color-text-tertiary);
+  flex: none;
   cursor: pointer;
 }
 
-.wb-right-tab:hover .wb-right-tab-close,
-.wb-right-tab[aria-selected="true"] .wb-right-tab-close,
+.wb-right-tab-item:hover .wb-right-tab-close,
+.wb-right-tab-item.is-selected .wb-right-tab-close,
 .wb-right-tab-close:focus-visible {
   display: inline-flex;
 }

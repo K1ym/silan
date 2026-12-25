@@ -9,7 +9,7 @@ import {
   type DockableLiveActivityMode,
 } from "@silan/ui";
 import { MobilePillNav } from "./NavigationRail.tsx";
-import type { PrimaryNavTabId, WorkbenchLiveActivityState } from "./types.ts";
+import type { PrimaryNavTabId, RightWorkbenchTabKind, WorkbenchLiveActivityState } from "./types.ts";
 
 export interface BottomCommandDockProps {
   promptDraft: string;
@@ -27,6 +27,7 @@ export interface BottomCommandDockProps {
   onLiveDockModeChange: (mode: DockableLiveActivityMode) => void;
   onDismissLiveActivity: () => void;
   onOpenArtifactTab: (tabId: string) => void;
+  onOpenRightTabByKind: (kind: RightWorkbenchTabKind) => void;
   onSelectPromptMode: (modeLabel: string) => void;
   onSelectPromptRoute: (routeLabel: string) => void;
   onNewSidechat: () => void;
@@ -54,6 +55,7 @@ export function BottomCommandDock({
   onLiveDockModeChange,
   onDismissLiveActivity,
   onOpenArtifactTab,
+  onOpenRightTabByKind,
   onSelectPromptMode,
   onSelectPromptRoute,
   onNewSidechat,
@@ -92,13 +94,13 @@ export function BottomCommandDock({
               <Menu.GroupLabel>附件与原件</Menu.GroupLabel>
               <Menu.Item
                 leading={<Icon name="paperclip" size="xs" />}
-                onSelect={() => onOpenArtifactTab("tab_files_shop")}
+                onSelect={() => onOpenRightTabByKind("files")}
               >
                 添加文件或照片
               </Menu.Item>
               <Menu.Item
                 leading={<Icon name="file-text" size="xs" />}
-                onSelect={() => onOpenArtifactTab("tab_note_pricing")}
+                onSelect={() => onOpenRightTabByKind("note")}
               >
                 引用动态笔记
               </Menu.Item>
@@ -225,14 +227,36 @@ export function BottomCommandDock({
                   }
                   footerActionsSlot={
                     canDockRight ? (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        data-dock-right-btn=""
-                        onClick={() => onLiveDockModeChange("docked_right")}
-                      >
-                        停靠右侧
-                      </Button>
+                      <>
+                        {isRunning ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            data-live-action="pause"
+                            onClick={onStopActiveRun}
+                          >
+                            暂停
+                          </Button>
+                        ) : null}
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          data-dock-right-btn=""
+                          onClick={() => onLiveDockModeChange("docked_right")}
+                        >
+                          停靠右侧
+                        </Button>
+                        {liveActivity.artifactTabId ? (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            data-live-action="open-artifact"
+                            onClick={() => onOpenArtifactTab(liveActivity.artifactTabId!)}
+                          >
+                            直达原件
+                          </Button>
+                        ) : null}
+                      </>
                     ) : undefined
                   }
                 />

@@ -21,6 +21,7 @@ import type {
 } from "./types.ts";
 
 export interface OverlaysAndModalsProps {
+  isOfflineDemo: boolean;
   commandPaletteOpen: boolean;
   settingsOpen: boolean;
   authModalOpen: boolean;
@@ -62,6 +63,7 @@ export interface OverlaysAndModalsProps {
  * - Graceful Local Auth / Connection dialog (cold-start login without white-screen crash)
  */
 export function OverlaysAndModals({
+  isOfflineDemo,
   commandPaletteOpen,
   settingsOpen,
   authModalOpen,
@@ -158,110 +160,122 @@ export function OverlaysAndModals({
                   aria-label="搜索快捷指令"
                 />
 
-                <div className="wb-cmdk-list" role="listbox" aria-label="匹配项目">
-                  <ListRow
-                    surface="plain"
-                    density="compact"
-                    onSelect={() => {
-                      onNewSidechat();
-                      onCloseCommandPalette();
-                    }}
-                  >
-                    <ListRow.Leading>
-                      <Icon name="plus" size="xs" />
-                    </ListRow.Leading>
-                    <ListRow.Title>新建独立支线对话</ListRow.Title>
-                    <ListRow.Trail>
-                      <ListRow.Meta>
-                        <Kbd>⌘N</Kbd>
-                      </ListRow.Meta>
-                    </ListRow.Trail>
-                  </ListRow>
-
-                  <ListRow
-                    surface="plain"
-                    density="compact"
-                    onSelect={() => {
-                      onToggleRightWorkbench();
-                      onCloseCommandPalette();
-                    }}
-                  >
-                    <ListRow.Leading>
-                      <Icon name="panel-right" size="xs" />
-                    </ListRow.Leading>
-                    <ListRow.Title>展开或收起右侧工作台</ListRow.Title>
-                    <ListRow.Trail>
-                      <ListRow.Meta>
-                        <Kbd>⌘.</Kbd>
-                      </ListRow.Meta>
-                    </ListRow.Trail>
-                  </ListRow>
-
-                  <ListRow
-                    surface="plain"
-                    density="compact"
-                    onSelect={() => {
-                      onTriggerSampleConflict();
-                      onCloseCommandPalette();
-                    }}
-                  >
-                    <ListRow.Leading>
-                      <Icon name="git-compare" size="xs" />
-                    </ListRow.Leading>
-                    <ListRow.Title>演练共写双版本合并（409 冲突）</ListRow.Title>
-                  </ListRow>
-
-                  <ListRow
-                    surface="plain"
-                    density="compact"
-                    onSelect={() => {
-                      onCloseCommandPalette();
-                      onOpenSettings();
-                    }}
-                  >
-                    <ListRow.Leading>
-                      <Icon name="settings" size="xs" />
-                    </ListRow.Leading>
-                    <ListRow.Title>打开偏好设置与已授权设备</ListRow.Title>
-                  </ListRow>
-
-                  {matchingThreads.map((thread) => (
+                <div className="wb-cmdk-list" role="list" aria-label="匹配项目">
+                  <div role="listitem">
                     <ListRow
-                      key={thread.id}
                       surface="plain"
                       density="compact"
                       onSelect={() => {
-                        onSelectThread(thread.id);
+                        onNewSidechat();
                         onCloseCommandPalette();
                       }}
                     >
                       <ListRow.Leading>
-                        <Icon name="message-square" size="xs" />
+                        <Icon name="plus" size="xs" />
                       </ListRow.Leading>
-                      <ListRow.Title>{thread.title}</ListRow.Title>
+                      <ListRow.Title>新建独立支线对话</ListRow.Title>
                       <ListRow.Trail>
                         <ListRow.Meta>
-                          <Badge variant="outline">{thread.updatedLabel}</Badge>
+                          <Kbd>⌘N</Kbd>
                         </ListRow.Meta>
                       </ListRow.Trail>
                     </ListRow>
-                  ))}
+                  </div>
 
-                  {matchingSpaces.map((space) => (
+                  <div role="listitem">
                     <ListRow
-                      key={space.id}
                       surface="plain"
                       density="compact"
                       onSelect={() => {
-                        onSelectSpace(space.id);
+                        onToggleRightWorkbench();
                         onCloseCommandPalette();
                       }}
                     >
                       <ListRow.Leading>
-                        <Icon name="folder" size="xs" />
+                        <Icon name="panel-right" size="xs" />
                       </ListRow.Leading>
-                      <ListRow.Title>空间 · {space.name}</ListRow.Title>
+                      <ListRow.Title>展开或收起右侧工作台</ListRow.Title>
+                      <ListRow.Trail>
+                        <ListRow.Meta>
+                          <Kbd>⌘.</Kbd>
+                        </ListRow.Meta>
+                      </ListRow.Trail>
                     </ListRow>
+                  </div>
+
+                  {isOfflineDemo ? (
+                    <div role="listitem">
+                      <ListRow
+                        surface="plain"
+                        density="compact"
+                        onSelect={() => {
+                          onTriggerSampleConflict();
+                          onCloseCommandPalette();
+                        }}
+                      >
+                        <ListRow.Leading>
+                          <Icon name="git-compare" size="xs" />
+                        </ListRow.Leading>
+                        <ListRow.Title>演练共写双版本合并</ListRow.Title>
+                      </ListRow>
+                    </div>
+                  ) : null}
+
+                  <div role="listitem">
+                    <ListRow
+                      surface="plain"
+                      density="compact"
+                      onSelect={() => {
+                        onCloseCommandPalette();
+                        onOpenSettings();
+                      }}
+                    >
+                      <ListRow.Leading>
+                        <Icon name="settings" size="xs" />
+                      </ListRow.Leading>
+                      <ListRow.Title>打开偏好设置与已授权设备</ListRow.Title>
+                    </ListRow>
+                  </div>
+
+                  {matchingThreads.map((thread) => (
+                    <div key={thread.id} role="listitem">
+                      <ListRow
+                        surface="plain"
+                        density="compact"
+                        onSelect={() => {
+                          onSelectThread(thread.id);
+                          onCloseCommandPalette();
+                        }}
+                      >
+                        <ListRow.Leading>
+                          <Icon name="message-square" size="xs" />
+                        </ListRow.Leading>
+                        <ListRow.Title>{thread.title}</ListRow.Title>
+                        <ListRow.Trail>
+                          <ListRow.Meta>
+                            <Badge variant="outline">{thread.updatedLabel}</Badge>
+                          </ListRow.Meta>
+                        </ListRow.Trail>
+                      </ListRow>
+                    </div>
+                  ))}
+
+                  {matchingSpaces.map((space) => (
+                    <div key={space.id} role="listitem">
+                      <ListRow
+                        surface="plain"
+                        density="compact"
+                        onSelect={() => {
+                          onSelectSpace(space.id);
+                          onCloseCommandPalette();
+                        }}
+                      >
+                        <ListRow.Leading>
+                          <Icon name="folder" size="xs" />
+                        </ListRow.Leading>
+                        <ListRow.Title>空间 · {space.name}</ListRow.Title>
+                      </ListRow>
+                    </div>
                   ))}
                 </div>
               </div>

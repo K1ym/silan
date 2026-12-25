@@ -36,20 +36,29 @@ function mountApp(viewportWidth = 1280) {
 }
 
 describe("Silan Main Workbench React 19 UI (Stage 5 #S1–#S4 = AAAA + Muse)", () => {
-  it("keeps right workbench collapsed by default (#S1=A), expands on demand, and uses MRU close fallback (#S2=A)", async () => {
+  it("keeps right workbench collapsed by default (#S1=A), uses non-nested tabs with MRU close (#S2=A, M-5), and uses natural Chinese copy (M-2)", async () => {
     const user = userEvent.setup();
     const { controller, container } = mountApp(1280);
 
     const rightPane = container.querySelector<HTMLElement>("[data-right-workbench]");
     expect(rightPane?.dataset.open).toBe("false");
 
+    // [M-2] Natural Chinese immediate-approval copy (zero internal jargon)
+    expect(container.textContent).toContain("有 1 项需要你现在确认");
+    expect(container.textContent).not.toContain("豁免合批等待");
+
     // Topbar right strictly contains 2 controls
     const topbarRight = container.querySelector<HTMLElement>('[data-topbar-controls="2"]');
     expect(topbarRight?.children.length).toBe(2);
 
-    // Click PanelRight toggle to expand right workbench
+    // Expand right workbench
     await user.click(screen.getByRole("button", { name: "展开右侧工作台" }));
     expect(rightPane?.dataset.open).toBe("true");
+
+    // [M-5] Tab and close buttons are siblings (ZERO nested interactive controls)
+    const noteTab = container.querySelector<HTMLElement>('[data-right-tab="tab_note_pricing"]')!;
+    expect(noteTab.querySelector("button")).toBeNull();
+    expect(noteTab.querySelector('[role="button"]')).toBeNull();
 
     // Switch tab_note_pricing -> tab_files_shop -> tab_browser_qinghe, then close browser -> MRU returns to files
     await user.click(container.querySelector<HTMLElement>('[data-right-tab="tab_files_shop"]')!);
@@ -70,13 +79,11 @@ describe("Silan Main Workbench React 19 UI (Stage 5 #S1–#S4 = AAAA + Muse)", (
     expect(trigger.dataset.ctxWarn).toBe("false");
     expect(trigger.textContent).toBe("");
 
-    // Switch to high-context 84% thread
     const urgentThreadId = makeThreadId(DEMO_SPACE_SHOP, DEMO_CONV_JUNE_ORDER);
     await user.click(container.querySelector<HTMLElement>(`[data-thread-row="${urgentThreadId}"]`)!);
     expect(trigger.dataset.ctxWarn).toBe("true");
     expect(trigger.textContent).toContain("84%");
 
-    // Open 4-block Context Window popover & revoke standing grant
     await user.click(trigger);
     const popover = await screen.findByLabelText("协作与上下文浮窗");
     expect(within(popover).getByText("当前协作的人")).toBeTruthy();
@@ -90,29 +97,40 @@ describe("Silan Main Workbench React 19 UI (Stage 5 #S1–#S4 = AAAA + Muse)", (
     controller.dispose();
   });
 
-  it("supports Manus 2.0 3-state docking into right Live Computer View (#S4=A) with collapsible raw terminal", async () => {
+  it("preserves Pause + Dock + Open Artifact in expanded LiveActivityBar (M-4), docks 5th tab cleanly with overflow menu (M-3), and wires Live takeover separately from Browser (M-7)", async () => {
     const user = userEvent.setup();
     const { controller, container } = mountApp(1280);
 
     // Expand collapsed live activity lip inline
-    const liveTrigger = screen.getByRole("button", { name: "展开任务面板" });
-    await user.click(liveTrigger);
+    await user.click(screen.getByRole("button", { name: "展开任务面板" }));
 
-    // Click explicit "停靠右侧" button
-    const dockBtn = container.querySelector<HTMLElement>("[data-dock-right-btn]");
-    expect(dockBtn).toBeTruthy();
-    await user.click(dockBtn!);
+    // [M-4] All 3 inline actions remain available simultaneously
+    expect(container.querySelector('[data-live-action="pause"]')).toBeTruthy();
+    expect(container.querySelector("[data-dock-right-btn]")).toBeTruthy();
+    expect(container.querySelector('[data-live-action="open-artifact"]')).toBeTruthy();
+
+    // Dock into right workbench -> 5th tab opens overflow menu (<=4 inline tabs, zero half-cut chars!)
+    await user.click(container.querySelector<HTMLElement>("[data-dock-right-btn]")!);
 
     expect(controller.getSnapshot().liveDockMode).toBe("docked_right");
     expect(container.querySelector('[data-right-view="live_view"]')).toBeTruthy();
     expect(container.querySelector("[data-live-docked-strip]")).toBeTruthy();
+    expect(container.querySelectorAll('[role="tab"]').length).toBeLessThanOrEqual(4);
+    expect(container.querySelector("[data-wb-overflow-tabs]")).toBeTruthy();
 
-    // Raw terminal is collapsed by default and opens on click (#S4 = A)
+    // Raw terminal collapsed by default (#S4 = A)
     expect(container.querySelector(".wb-terminal-pre")).toBeNull();
     await user.click(container.querySelector<HTMLElement>(".wb-terminal-toggle")!);
     expect(container.querySelector(".wb-terminal-pre")?.textContent).toBeTruthy();
 
-    // Undock back to bottom dock
+    // [M-7] Live takeover does NOT flip browser.takenOver!
+    const browserTakenBefore = controller.getSnapshot().browser.takenOver;
+    await user.click(container.querySelector<HTMLElement>("[data-live-takeover-btn]")!);
+    expect(controller.getSnapshot().browser.takenOver).toBe(browserTakenBefore);
+    expect(controller.getSnapshot().liveActivity.takenOver).toBe(true);
+    // Paused/taken-over hides Pause button
+    expect(container.querySelector("[data-live-stop-btn]")).toBeNull();
+
     await user.click(container.querySelector<HTMLElement>("[data-undock-live-btn]")!);
     expect(controller.getSnapshot().liveDockMode).toBe("collapsed");
 
@@ -123,20 +141,14 @@ describe("Silan Main Workbench React 19 UI (Stage 5 #S1–#S4 = AAAA + Muse)", (
     const user = userEvent.setup();
     const { controller, container } = mountApp(1280);
 
-    // Sidebar initially shows "待确认" for active restock sidechat
     const restockThreadId = makeThreadId(DEMO_SPACE_SHOP, DEMO_CONV_RESTOCK);
     const sideRow = container.querySelector<HTMLElement>(`[data-thread-row="${restockThreadId}"]`)!;
     expect(sideRow.textContent).toContain("待确认");
 
-    // Approve the fiber card
-    const approveBtn = container.querySelector<HTMLElement>('[data-approval-action="approve"]')!;
-    await user.click(approveBtn);
-
-    // Sidebar immediately clears "待确认"
+    await user.click(container.querySelector<HTMLElement>('[data-approval-action="approve"]')!);
     expect(sideRow.textContent).not.toContain("待确认");
     expect(controller.getSnapshot().fiberDecisions["fiber_shop_grant_01"]).toBe("settled");
 
-    // Submit message through Muse single-row PromptBar
     const input = screen.getByLabelText("给 Silan 发消息");
     await user.type(input, "顺便帮我记一下明早核对冰袋数量{Enter}");
     expect(screen.getByText("顺便帮我记一下明早核对冰袋数量")).toBeTruthy();
@@ -144,7 +156,7 @@ describe("Silan Main Workbench React 19 UI (Stage 5 #S1–#S4 = AAAA + Muse)", (
     controller.dispose();
   });
 
-  it("surfaces inline 409 ThreeWayConflictPanel in right note view and preserves adjacent SurfaceSpec block after resolution", async () => {
+  it("surfaces inline 409 ThreeWayConflictPanel in right note view and preserves adjacent calculator block after resolution", async () => {
     const user = userEvent.setup();
     const { controller, container } = mountApp(1280);
 
@@ -155,21 +167,17 @@ describe("Silan Main Workbench React 19 UI (Stage 5 #S1–#S4 = AAAA + Muse)", (
     expect(container.querySelector('[data-conflict-block="blk_p1"]')).toBeTruthy();
     expect(container.querySelector('[data-surface-block="blk_surface_01"]')).toBeTruthy();
 
-    // Keep human version
-    const keepHumanBtn = container.querySelector<HTMLElement>('[data-conflict-action="keep-human"]')!;
-    await user.click(keepHumanBtn);
-
+    await user.click(container.querySelector<HTMLElement>('[data-conflict-action="keep-human"]')!);
     expect(controller.getSnapshot().notes["note_pricing_01"]?.syncState.kind).toBe("synced");
     expect(container.querySelector('[data-surface-block="blk_surface_01"]')).toBeTruthy();
 
     controller.dispose();
   });
 
-  it("supports secondary views, IrreversibleForgetDialog, Settings AuthorizedDeviceListPanel, Cmd+K, and Mobile 5-Tab isomorphism", async () => {
+  it("supports secondary views, IrreversibleForgetDialog, Settings AuthorizedDeviceListPanel, Cmd+K role=list (M-5), and Mobile 5-Tab isomorphism", async () => {
     const user = userEvent.setup();
     const { controller, container } = mountApp(1280);
 
-    // Desktop rail has 5 primary tabs identical to Mobile 5-icon pill nav
     const desktopTabs = Array.from(container.querySelectorAll("[data-rail-tab]")).map((el) =>
       el.getAttribute("data-rail-tab"),
     );
@@ -179,19 +187,24 @@ describe("Silan Main Workbench React 19 UI (Stage 5 #S1–#S4 = AAAA + Muse)", (
     expect(desktopTabs).toEqual(["chat", "feed", "memory", "tasks", "spaces"]);
     expect(mobileTabs).toEqual(desktopTabs);
 
-    // Switch to Tasks tab -> verify FourControlsBoundaryBar present
+    // Open Cmd+K via sidebar button -> verify compliant role="list"
+    await user.click(screen.getByText("快速跳转与指令"));
+    const palette = document.querySelector("[data-command-palette]")!;
+    expect(palette.querySelector('[role="list"]')).toBeTruthy();
+    expect(palette.querySelector('[role="listbox"]')).toBeNull();
+    expect(palette.textContent).not.toContain("409");
+    await user.click(within(palette as HTMLElement).getByRole("button", { name: "关闭" }));
+
     await user.click(container.querySelector<HTMLElement>('[data-rail-tab="tasks"]')!);
     expect(container.querySelector('[data-secondary-view="tasks"]')).toBeTruthy();
     expect(container.querySelector("[data-four-controls-bar]")).toBeTruthy();
 
-    // Switch to Spaces tab -> trigger IrreversibleForgetDialog -> choose reversible "改为归档"
     await user.click(container.querySelector<HTMLElement>('[data-rail-tab="spaces"]')!);
     await user.click(container.querySelector<HTMLElement>(`[data-space-forget-trigger="${DEMO_SPACE_HOME}"]`)!);
     expect(document.querySelector("[data-irreversible-forget-dialog]")).toBeTruthy();
     await user.click(document.querySelector<HTMLElement>('[data-forget-action="archive"]')!);
     expect(controller.getSnapshot().spaces.find((s) => s.id === DEMO_SPACE_HOME)?.archived).toBe(true);
 
-    // Open Settings -> verify AuthorizedDeviceListPanel & light revoke confirmation
     await user.click(container.querySelector<HTMLElement>('[data-rail-action="settings"]')!);
     expect(document.querySelector("[data-settings-dialog]")).toBeTruthy();
     expect(document.querySelector("[data-authorized-device-panel]")).toBeTruthy();

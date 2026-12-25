@@ -19,6 +19,7 @@ import type {
 
 export interface RightAuxiliaryViewsProps {
   kind: RightWorkbenchTabKind;
+  mountedFolderLabel: string;
   artifact: WorkbenchArtifactItem;
   files: readonly WorkbenchFileItem[];
   selectedFileId: string | null;
@@ -31,6 +32,7 @@ export interface RightAuxiliaryViewsProps {
   onWriteArtifactToNote: () => void;
   onSelectFile: (fileId: string) => void;
   onToggleBrowserTakeover: () => void;
+  onTakeoverLiveControl: () => void;
   onLiveViewLayerChange: (layer: LiveViewLayer) => void;
   onToggleLiveTerminal: () => void;
   onUndockLiveToBottom: () => void;
@@ -46,6 +48,7 @@ export interface RightAuxiliaryViewsProps {
  */
 export function RightAuxiliaryViews({
   kind,
+  mountedFolderLabel,
   artifact,
   files,
   selectedFileId,
@@ -58,6 +61,7 @@ export function RightAuxiliaryViews({
   onWriteArtifactToNote,
   onSelectFile,
   onToggleBrowserTakeover,
+  onTakeoverLiveControl,
   onLiveViewLayerChange,
   onToggleLiveTerminal,
   onUndockLiveToBottom,
@@ -128,7 +132,7 @@ export function RightAuxiliaryViews({
       <section className="wb-section-card" aria-label="挂载目录与文件预览" data-right-view="files">
         <div className="wb-surface-head">
           <div>
-            <div className="wb-surface-title">花店进货单</div>
+            <div className="wb-surface-title">{mountedFolderLabel}</div>
             <div className="wb-surface-formula">
               {files.length} 份文件 · {activeGrantTermLabel ?? "仅只读查看"}
             </div>
@@ -287,12 +291,14 @@ export function RightAuxiliaryViews({
           放回底栏
         </Button>
         <div className="wb-live-footer-right">
-          <Button size="sm" variant="secondary" onClick={onToggleBrowserTakeover}>
-            接管控制
+          <Button size="sm" variant="secondary" data-live-takeover-btn="" onClick={onTakeoverLiveControl}>
+            {liveActivity.takenOver ? "已人工接管" : "接管控制"}
           </Button>
-          <Button size="sm" variant="primary" onClick={onStopActiveRun}>
-            暂停任务
-          </Button>
+          {(liveActivity.status === "working" || liveActivity.status === "thinking") && !liveActivity.paused ? (
+            <Button size="sm" variant="primary" data-live-stop-btn="" onClick={onStopActiveRun}>
+              暂停任务
+            </Button>
+          ) : null}
         </div>
       </div>
     </section>

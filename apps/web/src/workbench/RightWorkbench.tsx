@@ -1,5 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, type KeyboardEvent } from "react";
 import { Icon, IconButton, Menu, SplitPane, StatusDot, type IconName } from "@silan/ui";
+import { cx } from "@silan/ui/foundation";
 import { RightAuxiliaryViews } from "./RightAuxiliaryViews.tsx";
 import { RightNoteView } from "./RightNoteView.tsx";
 import type {
@@ -16,6 +17,8 @@ import type {
 export interface RightWorkbenchProps {
   open: boolean;
   canDockRight: boolean;
+  isOfflineDemo: boolean;
+  mountedFolderLabel: string;
   widthPx: number;
   tabs: readonly RightWorkbenchTabItem[];
   activeTabId: string | null;
@@ -48,6 +51,7 @@ export interface RightWorkbenchProps {
   onWriteArtifactToNote: () => void;
   onSelectFile: (fileId: string) => void;
   onToggleBrowserTakeover: () => void;
+  onTakeoverLiveControl: () => void;
   onLiveViewLayerChange: (layer: LiveViewLayer) => void;
   onToggleLiveTerminal: () => void;
   onUndockLiveToBottom: () => void;
@@ -62,15 +66,20 @@ const TAB_ICON: Readonly<Record<RightWorkbenchTabKind, IconName>> = {
   live_view: "monitor",
 };
 
+const MAX_INLINE_TABS = 4;
+
 /**
  * Craft 3.7.4 cool-mineral multi-content Right Workbench:
  * - #S1 = A: collapsed by default, smooth on-demand expand (400px, resizable 340–640px).
  * - #S2 = A: free plain multi-tabs with MRU close fallback.
- * - @container right-workbench (max-width: 460px) protects narrow widths from cramped 409 diff columns.
+ * - [M-3]: Caps inline tabs to 4 + crisp `···` overflow menu so 400px never clips Chinese characters in half.
+ * - [M-5]: Non-nested sibling tab & close buttons, roving ArrowLeft/ArrowRight keys, focus restore on last-tab close.
  */
 export function RightWorkbench({
   open,
   canDockRight,
+  isOfflineDemo,
+  mountedFolderLabel,
   widthPx,
   tabs,
   activeTabId,
@@ -98,6 +107,7 @@ export function RightWorkbench({
   onWriteArtifactToNote,
   onSelectFile,
   onToggleBrowserTakeover,
+  onTakeoverLiveControl,
   onLiveViewLayerChange,
   onToggleLiveTerminal,
   onUndockLiveToBottom,
@@ -106,6 +116,27 @@ export function RightWorkbench({
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0] ?? null;
   const tabsListRef = useRef<HTMLDivElement | null>(null);
 
+  // [M-3]: Keep at most 4 inline tabs (always including activeTab) and move excess into clean `···` overflow menu
+  const { visibleTabs, overflowTabs } = useMemo(() => {
+    if (tabs.length <= MAX_INLINE_TABS) {
+      return { visibleTabs: tabs, overflowTabs: [] as RightWorkbenchTabItem[] };
+    }
+    const activeIdx = activeTab ? tabs.findIndex((t) => t.id === activeTab.id) : 0;
+    const safeActiveIdx = activeIdx >= 0 ? activeIdx : 0;
+    const pickedIndices = new Set<number>([safeActiveIdx]);
+    // Prefer neighboring / trailing tabs so active + recent tabs fit cleanly with zero mid-char clipping
+    for (let i = tabs.length - 1; i >= 0 && pickedIndices.size < MAX_INLINE_TABS; i -= 1) {
+      pickedIndices.add(i);
+    }
+    const visible: RightWorkbenchTabItem[] = [];
+    const overflow: RightWorkbenchTabItem[] = [];
+    tabs.forEach((tab, idx) => {
+      if (pickedIndices.has(idx)) visible.push(tab);
+      else overflow.push(tab);
+    });
+    return { visibleTabs: visible, overflowTabs: overflow };
+  }, [tabs, activeTab]);
+
   useEffect(() => {
     if (!open || !activeTab) return;
     const el = tabsListRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
@@ -113,6 +144,36 @@ export function RightWorkbench({
       el.scrollIntoView({ inline: "nearest", block: "nearest" });
     }
   }, [open, activeTab?.id]);
+
+  const handleTabListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (visibleTabs.length <= 1) return;
+    const tabButtons = Array.from(tabsListRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []);
+    const focusedIdx = tabButtons.findIndex((btn) => btn === document.activeElement);
+    if (focusedIdx === -1) return;
+
+    let nextIdx: number | null = null;
+    if (event.key === "ArrowRight") nextIdx = (focusedIdx + 1) % tabButtons.length;
+    else if (event.key === "ArrowLeft") nextIdx = (focusedIdx - 1 + tabButtons.length) % tabButtons.length;
+    else if (event.key === "Home") nextIdx = 0;
+    else if (event.key === "End") nextIdx = tabButtons.length - 1;
+
+    if (nextIdx !== null) {
+      event.preventDefault();
+      const targetTab = visibleTabs[nextIdx];
+      tabButtons[nextIdx]?.focus();
+      if (targetTab) onSelectTab(targetTab.id);
+    }
+  };
+
+  const handleCloseTabWithFocus = (tabId: string) => {
+    const isLastTab = tabs.length <= 1;
+    onCloseTab(tabId);
+    if (isLastTab && typeof window !== "undefined") {
+      window.requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>("[data-right-toggle]")?.focus();
+      });
+    }
+  };
 
   const activeNote =
     activeTab?.kind === "note"
@@ -143,14 +204,24 @@ export function RightWorkbench({
         <div className="wb-sheet-handle" aria-hidden="true" />
 
         <header className="wb-right-topbar">
-          <div ref={tabsListRef} className="wb-right-tabs" role="tablist" aria-label="右侧工作台页签">
-            {tabs.map((tab) => {
+          <div
+            ref={tabsListRef}
+            className="wb-right-tabs"
+            role="tablist"
+            aria-label="右侧工作台页签"
+            onKeyDown={handleTabListKeyDown}
+          >
+            {visibleTabs.map((tab) => {
               const selected = activeTab?.id === tab.id;
               return (
-                <div key={tab.id} role="presentation" style={{ display: "inline-flex", alignItems: "stretch" }}>
+                <div
+                  key={tab.id}
+                  className={cx("wb-right-tab-item", selected && "is-selected")}
+                >
                   <button
                     type="button"
                     role="tab"
+                    tabIndex={selected ? 0 : -1}
                     aria-selected={selected}
                     className="wb-right-tab"
                     data-right-tab={tab.id}
@@ -162,36 +233,55 @@ export function RightWorkbench({
                     ) : (
                       <Icon name={TAB_ICON[tab.kind]} size="xs" />
                     )}
-                    <span>{tab.title}</span>
-                    {tab.closable !== false ? (
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        aria-label={`关闭 ${tab.title}`}
-                        className="wb-right-tab-close"
-                        data-close-tab={tab.id}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onCloseTab(tab.id);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            onCloseTab(tab.id);
-                          }
-                        }}
-                      >
-                        <Icon name="x" size="xs" />
-                      </span>
-                    ) : null}
+                    <span className="wb-right-tab-label">{tab.title}</span>
                   </button>
+                  {tab.closable !== false ? (
+                    <button
+                      type="button"
+                      aria-label={`关闭 ${tab.title}`}
+                      className="wb-right-tab-close"
+                      data-close-tab={tab.id}
+                      onClick={() => handleCloseTabWithFocus(tab.id)}
+                    >
+                      <Icon name="x" size="xs" />
+                    </button>
+                  ) : null}
                 </div>
               );
             })}
           </div>
 
           <div className="wb-right-actions">
+            {overflowTabs.length > 0 ? (
+              <Menu.Root>
+                <Menu.Trigger
+                  render={
+                    <IconButton
+                      size="sm"
+                      aria-label={`更多已打开页签（${overflowTabs.length}）`}
+                      tooltip={`更多已打开页签（${overflowTabs.length}）`}
+                      data-wb-overflow-tabs=""
+                    >
+                      <Icon name="more-horizontal" size="xs" />
+                    </IconButton>
+                  }
+                />
+                <Menu.Portal>
+                  <Menu.Content side="bottom" align="end" sideOffset={6} aria-label="更多已打开页签">
+                    {overflowTabs.map((tab) => (
+                      <Menu.Item
+                        key={tab.id}
+                        leading={<Icon name={TAB_ICON[tab.kind]} size="xs" />}
+                        onSelect={() => onSelectTab(tab.id)}
+                      >
+                        {tab.title}
+                      </Menu.Item>
+                    ))}
+                  </Menu.Content>
+                </Menu.Portal>
+              </Menu.Root>
+            ) : null}
+
             <Menu.Root>
               <Menu.Trigger
                 render={
@@ -231,6 +321,7 @@ export function RightWorkbench({
           {activeTab?.kind === "note" && activeNote ? (
             <RightNoteView
               note={activeNote}
+              isOfflineDemo={isOfflineDemo}
               onTabChange={(t) => onNoteSubTabChange(activeNote.id, t)}
               onSaveParagraph={(blockId, content) => onSaveNoteParagraph(activeNote.id, blockId, content)}
               onAcknowledgeReread={() => onAcknowledgeNoteReread(activeNote.id)}
@@ -243,6 +334,7 @@ export function RightWorkbench({
           ) : activeTab ? (
             <RightAuxiliaryViews
               kind={activeTab.kind}
+              mountedFolderLabel={mountedFolderLabel}
               artifact={artifact}
               files={files}
               selectedFileId={selectedFileId}
@@ -255,6 +347,7 @@ export function RightWorkbench({
               onWriteArtifactToNote={onWriteArtifactToNote}
               onSelectFile={onSelectFile}
               onToggleBrowserTakeover={onToggleBrowserTakeover}
+              onTakeoverLiveControl={onTakeoverLiveControl}
               onLiveViewLayerChange={onLiveViewLayerChange}
               onToggleLiveTerminal={onToggleLiveTerminal}
               onUndockLiveToBottom={onUndockLiveToBottom}
