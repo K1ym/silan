@@ -14,6 +14,7 @@
     "./brand": "./src/brand/index.ts",
     "./components": "./src/components/index.ts",
     "./ai": "./src/ai/index.ts",
+    "./patterns": "./src/patterns/index.ts",
     "./logo/silan-logo-cobalt.svg": "./logo/silan-logo-cobalt.svg",
     "./logo/silan-logo-quarter-glass.svg": "./logo/silan-logo-quarter-glass.svg",
     "./logo/silan-logo-mono.svg": "./logo/silan-logo-mono.svg"

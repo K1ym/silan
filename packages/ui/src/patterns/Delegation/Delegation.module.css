@@ -1,0 +1,292 @@
+@layer components {
+  /* ── DelegationControlPattern ── */
+  .delegationRoot {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+    width: 100%;
+    max-width: var(--stream-max-width);
+  }
+
+  .stageBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .stageNote {
+    font-size: var(--type-caption-size);
+    line-height: var(--type-caption-lh);
+    color: var(--color-text-tertiary);
+  }
+
+  .cardSlotWrap {
+    min-width: 0;
+  }
+
+  /* ── C3RevokeConfirmationCard (Locked #P2 = A: neutral primary + amber pure-text eyebrow) ── */
+  .revokeCard {
+    width: 100%;
+    max-width: var(--stream-max-width);
+    background-color: var(--color-bg-elevated);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-md);
+    padding: var(--pad-card-md);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .revokeTopRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  .revokeQuestion {
+    margin: 0;
+    font-size: var(--type-body-size);
+    line-height: 22px;
+    font-weight: var(--weight-semibold);
+    letter-spacing: -0.008em;
+    color: var(--color-text-primary);
+  }
+
+  .revokeSub {
+    margin: 0;
+    font-size: var(--type-ui-size);
+    line-height: 20px;
+    color: var(--color-text-secondary);
+  }
+
+  .detailToggleBtn {
+    appearance: none;
+    border: 0;
+    background-color: transparent;
+    padding: 0 var(--space-0-5);
+    margin-left: var(--space-1);
+    border-radius: var(--radius-xs);
+    font-family: var(--font-sans);
+    font-size: inherit;
+    line-height: inherit;
+    color: var(--color-text-secondary);
+    text-decoration: underline;
+    text-decoration-color: var(--color-border-strong);
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+
+  .detailToggleBtn:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-accent-solid);
+    outline-offset: var(--focus-ring-offset);
+    transition: none;
+  }
+
+  @media (hover: hover) {
+    .detailToggleBtn:hover {
+      color: var(--color-text-primary);
+    }
+  }
+
+  .detailFold {
+    padding: var(--space-2-5) var(--space-3);
+    border-radius: var(--radius-md);
+    background-color: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    font-size: var(--type-caption-size);
+    line-height: 18px;
+    color: var(--color-text-secondary);
+  }
+
+  .revokeActions {
+    margin-top: var(--space-1-5);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .folderChip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    font-size: var(--type-caption-size);
+    line-height: var(--type-caption-lh);
+    color: var(--color-text-tertiary);
+    min-width: 0;
+  }
+
+  .revokeActionsRight {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-left: auto;
+    flex-wrap: wrap;
+  }
+
+  .settledRow {
+    margin-top: var(--space-1-5);
+    padding-top: var(--space-2-5);
+    box-shadow: inset 0 var(--hairline) 0 0 var(--color-border-hairline);
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--type-ui-size);
+    line-height: 19px;
+    color: var(--color-text-secondary);
+  }
+
+  .iconOk {
+    color: var(--color-success-text);
+    display: inline-flex;
+    flex: none;
+  }
+
+  .iconWarn {
+    color: var(--color-warning-text);
+    display: inline-flex;
+    flex: none;
+  }
+
+  .iconMuted {
+    color: var(--color-text-tertiary);
+    display: inline-flex;
+    flex: none;
+  }
+
+  /* ── FourControlsBoundaryBar (2x2 desktop, 1-col mobile, zero traffic-light clutter) ── */
+  .controlsRoot {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+    width: 100%;
+  }
+
+  .controlsGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2-5);
+    min-width: 0;
+  }
+
+  .controlCard {
+    background-color: var(--color-bg-elevated);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    padding: var(--space-3) var(--space-4);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: var(--space-2-5);
+    min-width: 0;
+  }
+
+  .controlHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .controlName {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    font-size: var(--type-ui-size);
+    line-height: 19px;
+    font-weight: var(--weight-semibold);
+    color: var(--color-text-primary);
+  }
+
+  .controlNameDanger {
+    color: var(--color-danger-text);
+  }
+
+  .controlEffect {
+    margin: var(--space-1-5) 0 0 0;
+    font-size: var(--type-caption-size);
+    line-height: 18px;
+    color: var(--color-text-secondary);
+  }
+
+  .controlBoundary {
+    margin: var(--space-1) 0 0 0;
+    font-size: var(--type-micro-size);
+    line-height: 16px;
+    color: var(--color-text-tertiary);
+  }
+
+  .controlFoot {
+    padding-top: var(--space-2);
+    box-shadow: inset 0 var(--hairline) 0 0 var(--color-border-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .controlMeta {
+    font-size: var(--type-micro-size);
+    line-height: var(--type-micro-lh);
+    color: var(--color-text-tertiary);
+  }
+
+  .feedbackWrap {
+    min-width: 0;
+  }
+
+  /* ── IrreversibleForgetDialog footer helper ── */
+  .forgetActionGroup {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .forgetBoundaryNote {
+    display: block;
+    margin-top: var(--space-2);
+    font-size: var(--type-caption-size);
+    line-height: 18px;
+    color: var(--color-text-tertiary);
+  }
+
+  @media (max-width: 599px) {
+    .controlsGrid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .revokeCard {
+      padding: var(--space-4);
+    }
+
+    .revokeActionsRight {
+      width: 100%;
+    }
+
+    .revokeActionsRight > * {
+      flex: 1 1 auto;
+    }
+
+    .forgetActionGroup {
+      width: 100%;
+    }
+
+    .forgetActionGroup > * {
+      flex: 1 1 auto;
+    }
+  }
+}

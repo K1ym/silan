@@ -14,6 +14,7 @@ import { cx } from "@silan/ui/foundation";
 import manifest from "@studio/ui-manifest";
 import type { ComponentType } from "react";
 import { useEffect, useMemo, useState } from "react";
+import { PatternsLab, type SourceIconPreviewMode } from "./PatternsLab.tsx";
 import styles from "./Studio.module.css";
 
 interface ManifestProp {
@@ -41,14 +42,14 @@ interface ManifestComponent {
 }
 
 type ViewportMode = "desktop" | "tablet" | "mobile";
-type ViewSelection = "all" | "tokens" | "layer:ai" | string;
+type ViewSelection = "all" | "tokens" | "layer:ai" | "layer:patterns" | string;
 type ExampleModule = Record<string, ComponentType | undefined>;
 
 const LAYER_LABELS: Readonly<Record<string, string>> = {
-  brand: "Brand · 品牌",
-  components: "Components · 阶段 2 基础组件",
-  ai: "AI · 阶段 3 智能体原生组件",
-  patterns: "Patterns · 复合模式",
+  brand: "品牌标识",
+  components: "阶段 2 · 基础组件",
+  ai: "阶段 3 · 智能体原生组件",
+  patterns: "阶段 4 · 跨组件交互模式",
 };
 
 const rawExampleModules = import.meta.glob<ExampleModule>(
@@ -69,6 +70,7 @@ function readInitialQuery(): {
   preview: boolean;
   theme: ThemeMode;
   motion: MotionMode;
+  srcMode: SourceIconPreviewMode;
   selected: ViewSelection;
   query: string;
 } {
@@ -76,10 +78,12 @@ function readInitialQuery(): {
   const preview = params.get("preview") === "1";
   const rawTheme = params.get("theme");
   const rawMotion = params.get("motion");
+  const rawSrc = params.get("src");
   return {
     preview,
     theme: rawTheme === "dark" ? "dark" : "light",
     motion: rawMotion === "reduced" ? "reduced" : "full",
+    srcMode: rawSrc === "silent" ? "silent" : "cached",
     selected: params.get("selected") ?? "all",
     query: params.get("q") ?? "",
   };
@@ -99,10 +103,10 @@ function ComponentSpecimen({
       <div className={styles.cardHead}>
         <div className={styles.cardTitleRow}>
           <h2 className={styles.cardTitle}>{component.name}</h2>
-          <Badge variant="outline">{component.layer}</Badge>
+          <Badge variant="outline">{LAYER_LABELS[component.layer] ?? component.layer}</Badge>
           {component.slots.length > 0 ? (
             <Badge variant="soft" tone="neutral" radius="tag">
-              Slots: {component.slots.length}
+              插槽 {component.slots.length}
             </Badge>
           ) : null}
         </div>
@@ -136,17 +140,17 @@ function ComponentSpecimen({
           <table className={styles.table}>
             <thead>
               <tr>
-                <th>Prop / Slot</th>
-                <th>Type</th>
-                <th>Required</th>
-                <th>Role</th>
+                <th>属性 / 插槽</th>
+                <th>类型</th>
+                <th>是否必填</th>
+                <th>角色</th>
               </tr>
             </thead>
             <tbody>
               {component.props.length === 0 ? (
                 <tr>
                   <td colSpan={4} className={styles.mono}>
-                    Compound component — inspect sub-part prop types in {component.entry}
+                    组合组件 — 请查看子部件属性定义（{component.entry}）
                   </td>
                 </tr>
               ) : (
@@ -158,10 +162,10 @@ function ComponentSpecimen({
                     <td>
                       {component.slots.includes(prop.name) ? (
                         <Badge variant="soft" tone="accent" radius="tag">
-                          Slot
+                          插槽
                         </Badge>
                       ) : (
-                        <span className={styles.mono}>Prop</span>
+                        <span className={styles.mono}>属性</span>
                       )}
                     </td>
                   </tr>
@@ -180,12 +184,16 @@ function StageContent({
   activeComponent,
   filteredComponents,
   filteredTokens,
+  sourceIconMode,
+  onSourceIconModeChange,
   onInspectComponent,
 }: {
   selected: ViewSelection;
   activeComponent: ManifestComponent | null;
   filteredComponents: readonly ManifestComponent[];
   filteredTokens: readonly string[];
+  sourceIconMode: SourceIconPreviewMode;
+  onSourceIconModeChange: (mode: SourceIconPreviewMode) => void;
   onInspectComponent?: (id: string) => void;
 }) {
   if (selected === "tokens") {
@@ -223,33 +231,49 @@ function StageContent({
   }
 
   const isAiLayerView = selected === "layer:ai";
+  const isPatternsLayerView = selected === "layer:patterns";
   const visibleComponents = isAiLayerView
     ? filteredComponents.filter((c) => c.layer === "ai")
-    : filteredComponents;
+    : isPatternsLayerView
+      ? filteredComponents.filter((c) => c.layer === "patterns")
+      : filteredComponents;
 
   return (
     <>
       <section className={styles.hero}>
         <div className={styles.heroKicker}>
-          Silan Design System · Manifest v{manifest.schemaVersion}
+          Silan 设计系统 · 机器清单 v{manifest.schemaVersion}
         </div>
         <h1 className={styles.heroTitle}>
-          {isAiLayerView ? "阶段 3 智能体原生组件工作台（ai Layer）" : "基础组件与智能体原生组件工作台"}
+          {isPatternsLayerView
+            ? "阶段 4 跨组件交互模式工作台"
+            : isAiLayerView
+              ? "阶段 3 智能体原生组件工作台"
+              : "基础组件、智能体组件与跨组件模式工作台"}
         </h1>
         <p className={styles.heroDesc}>
-          {isAiLayerView
-            ? "覆盖对话流、无框思考时间轴、指令栏、诚实回执与金字塔汇报、四级审批卡、100% 等宽一体实时唇条、原件引用与诚实接管条；零业务状态、零 daemon I/O、零模型运行费用打扰。"
-            : "纯白画布与冷润矿物中性阶梯、唯一单焦点霁青蓝、严格同心圆角、Level 0–3 纯实底阴影与暗态 0.5px 顶高光。零业务状态、零 daemon I/O，直接由 ui-manifest.json 驱动发现。"}
+          {isPatternsLayerView
+            ? "完整落地共写交接与三方冲突、托付生命周期与四分控制、离页续跑与右侧停靠预留、跨设备接续与单机撤权 4 大交互模式；纯属性与插槽组合、零网络与存储副作用、零模型运行费用打扰。"
+            : isAiLayerView
+              ? "覆盖对话流、无框思考时间轴、指令栏、诚实回执与金字塔汇报、四级审批卡、等宽一体实时状态栏、原件引用与诚实接管条；零业务状态、零网络请求、零模型运行费用打扰。"
+              : "纯白画布与冷润矿物中性阶梯、唯一单焦点霁青蓝、严格同心圆角、纯实底阴影与暗态 0.5px 顶高光。零业务状态、零网络请求，直接由机器清单驱动发现。"}
         </p>
         <div className={styles.metaStrip}>
           <span className={styles.metaItem}>纯实底零假毛玻璃</span>
           <span className={styles.metaItem}>16px @ 1.50px 光学线宽</span>
           <span className={styles.metaItem}>桌面 32px / 移动 ≥ 44px 热区</span>
           <span className={cx(styles.metaItem, styles.mono)}>
-            assets={manifest.assets.length} tokens={manifestTokens.length} components={manifestComponents.length}
+            品牌资产 {manifest.assets.length} · 语义变量 {manifestTokens.length} · 组件 {manifestComponents.length}
           </span>
         </div>
       </section>
+
+      {isPatternsLayerView ? (
+        <PatternsLab
+          sourceIconMode={sourceIconMode}
+          onSourceIconModeChange={onSourceIconModeChange}
+        />
+      ) : null}
 
       <div className={styles.sectionList}>
         {visibleComponents.map((comp) => (
@@ -269,6 +293,7 @@ export function App() {
   const initial = useMemo(() => readInitialQuery(), []);
   const [theme, setTheme] = useState<ThemeMode>(initial.theme);
   const [motion, setMotion] = useState<MotionMode>(initial.motion);
+  const [sourceIconMode, setSourceIconMode] = useState<SourceIconPreviewMode>(initial.srcMode);
   const [viewport, setViewport] = useState<ViewportMode>("desktop");
   const [selected, setSelected] = useState<ViewSelection>(initial.selected);
   const [query, setQuery] = useState(initial.query);
@@ -312,6 +337,8 @@ export function App() {
             activeComponent={activeComponent}
             filteredComponents={filteredComponents}
             filteredTokens={filteredTokens}
+            sourceIconMode={sourceIconMode}
+            onSourceIconModeChange={setSourceIconMode}
             onInspectComponent={(id) => setSelected(id)}
           />
         </div>
@@ -319,7 +346,7 @@ export function App() {
     );
   }
 
-  const previewSrc = `?preview=1&theme=${encodeURIComponent(theme)}&motion=${encodeURIComponent(motion)}&selected=${encodeURIComponent(selected)}&q=${encodeURIComponent(query)}`;
+  const previewSrc = `?preview=1&theme=${encodeURIComponent(theme)}&motion=${encodeURIComponent(motion)}&src=${encodeURIComponent(sourceIconMode)}&selected=${encodeURIComponent(selected)}&q=${encodeURIComponent(query)}`;
 
   return (
     <Tooltip.Provider delay={450} timeout={300}>
@@ -394,14 +421,21 @@ export function App() {
             variant={selected === "layer:ai" ? "primary" : "secondary"}
             onClick={() => setSelected("layer:ai")}
           >
-            AI 原生组件 ({manifestComponents.filter((c) => c.layer === "ai").length})
+            智能体原生组件 ({manifestComponents.filter((c) => c.layer === "ai").length})
+          </Button>
+          <Button
+            size="sm"
+            variant={selected === "layer:patterns" ? "primary" : "secondary"}
+            onClick={() => setSelected("layer:patterns")}
+          >
+            跨组件模式 ({manifestComponents.filter((c) => c.layer === "patterns").length})
           </Button>
           <Button
             size="sm"
             variant={selected === "tokens" ? "primary" : "secondary"}
             onClick={() => setSelected("tokens")}
           >
-            Tokens ({manifestTokens.length})
+            语义变量 ({manifestTokens.length})
           </Button>
           {manifestComponents.map((comp) => (
             <Button
@@ -445,25 +479,37 @@ export function App() {
               <ListRow
                 density="compact"
                 current={selected === "layer:ai"}
-                actionLabel="查看 AI 智能体原生组件"
+                actionLabel="查看智能体原生组件"
                 onSelect={() => setSelected("layer:ai")}
                 leading={<Icon name="layers" size="sm" />}
                 meta={String(manifestComponents.filter((c) => c.layer === "ai").length)}
               >
                 <ListRow.Content>
-                  <ListRow.Title>AI 智能体原生组件</ListRow.Title>
+                  <ListRow.Title>智能体原生组件</ListRow.Title>
+                </ListRow.Content>
+              </ListRow>
+              <ListRow
+                density="compact"
+                current={selected === "layer:patterns"}
+                actionLabel="查看跨组件交互模式"
+                onSelect={() => setSelected("layer:patterns")}
+                leading={<Icon name="git-compare" size="sm" />}
+                meta={String(manifestComponents.filter((c) => c.layer === "patterns").length)}
+              >
+                <ListRow.Content>
+                  <ListRow.Title>跨组件交互模式</ListRow.Title>
                 </ListRow.Content>
               </ListRow>
               <ListRow
                 density="compact"
                 current={selected === "tokens"}
-                actionLabel="查看设计基础 Tokens"
+                actionLabel="查看设计基础语义变量"
                 onSelect={() => setSelected("tokens")}
                 leading={<Icon name="sliders" size="sm" />}
                 meta={String(manifestTokens.length)}
               >
                 <ListRow.Content>
-                  <ListRow.Title>语义 Token 清单</ListRow.Title>
+                  <ListRow.Title>语义变量清单</ListRow.Title>
                 </ListRow.Content>
               </ListRow>
             </div>
@@ -499,6 +545,8 @@ export function App() {
                   activeComponent={activeComponent}
                   filteredComponents={filteredComponents}
                   filteredTokens={filteredTokens}
+                  sourceIconMode={sourceIconMode}
+                  onSourceIconModeChange={setSourceIconMode}
                   onInspectComponent={(id) => setSelected(id)}
                 />
               </div>

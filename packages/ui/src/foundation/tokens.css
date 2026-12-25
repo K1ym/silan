@@ -111,6 +111,7 @@
     --color-warning-solid: #A66000;
     --color-warning-text: #8C5000;
     --color-warning-soft: #FDF4E6;
+    --color-warning-border: rgba(166, 96, 0, 0.32);
 
     --color-danger-solid: #C9353B;
     --color-danger-solid-hover: #AD282E;
@@ -406,6 +407,7 @@
     --color-warning-solid: #D8982E;
     --color-warning-text: #F0B454;
     --color-warning-soft: #2C2214;
+    --color-warning-border: rgba(240, 180, 84, 0.36);
 
     --color-danger-solid: #C2383E;
     --color-danger-solid-hover: #D0454B;

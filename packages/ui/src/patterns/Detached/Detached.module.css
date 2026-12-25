@@ -1,0 +1,394 @@
+@layer components {
+  /* ── ObserverDetachedBanner (R6 disconnect = detach only, zero red panic frame) ── */
+  .detachBanner {
+    width: 100%;
+    background-color: var(--color-bg-subtle);
+    border-radius: var(--radius-lg);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    padding: var(--space-3) var(--space-4);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .detachLeft {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2-5);
+    min-width: 0;
+    flex: 1 1 240px;
+  }
+
+  .detachIconWarn {
+    color: var(--color-warning-text);
+    display: inline-flex;
+    margin-top: 2px;
+    flex: none;
+  }
+
+  .detachIconOk {
+    color: var(--color-success-text);
+    display: inline-flex;
+    margin-top: 2px;
+    flex: none;
+  }
+
+  .detachCopy {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .detachTitle {
+    font-size: var(--type-ui-size);
+    line-height: 19px;
+    font-weight: var(--weight-semibold);
+    color: var(--color-text-primary);
+  }
+
+  .detachDesc {
+    margin-top: var(--space-0-5);
+    font-size: var(--type-caption-size);
+    line-height: var(--type-caption-lh);
+    color: var(--color-text-secondary);
+  }
+
+  .detachActions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2-5);
+    flex-wrap: wrap;
+    flex: none;
+  }
+
+  /* ── MultiEntryDecisionSyncGroup (R4 0ms lock + R5 409 calm convergence) ── */
+  .syncRoot {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2-5);
+    min-width: 0;
+    width: 100%;
+  }
+
+  .syncGrid {
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: var(--space-3);
+    align-items: stretch;
+    min-width: 0;
+  }
+
+  .syncGridSingle {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .entryBox {
+    background-color: var(--color-bg-elevated);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    padding: var(--space-3) var(--space-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2-5);
+    min-width: 0;
+  }
+
+  .entryHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    font-size: var(--type-micro-size);
+    line-height: var(--type-micro-lh);
+    font-weight: var(--weight-medium);
+    color: var(--color-text-tertiary);
+  }
+
+  .entrySlot {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .liveBarSlotWrap {
+    min-width: 0;
+  }
+
+  .convergenceStrip {
+    background-color: var(--color-bg-subtle);
+    border-radius: var(--radius-lg);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    padding: var(--space-2-5) var(--space-3);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2-5);
+    flex-wrap: wrap;
+    font-size: var(--type-caption-size);
+    line-height: 18px;
+    color: var(--color-text-secondary);
+  }
+
+  .convergenceLeft {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    flex: 1;
+  }
+
+  .convergenceIconOk {
+    color: var(--color-success-text);
+    display: inline-flex;
+    flex: none;
+  }
+
+  .convergenceIconWarn {
+    color: var(--color-warning-text);
+    display: inline-flex;
+    flex: none;
+  }
+
+  .convergenceIconMuted {
+    color: var(--color-text-tertiary);
+    display: inline-flex;
+    flex: none;
+  }
+
+  .convergenceLink {
+    appearance: none;
+    border: 0;
+    background-color: transparent;
+    padding: var(--space-0-5) var(--space-1);
+    border-radius: var(--radius-xs);
+    font-family: var(--font-sans);
+    font-size: var(--type-caption-size);
+    line-height: var(--type-caption-lh);
+    font-weight: var(--weight-medium);
+    color: var(--color-accent-text);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-0-5);
+    cursor: pointer;
+    white-space: nowrap;
+    flex: none;
+  }
+
+  .convergenceLink:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-accent-solid);
+    outline-offset: var(--focus-ring-offset);
+    transition: none;
+  }
+
+  @media (hover: hover) {
+    .convergenceLink:hover {
+      background-color: var(--color-fill-hover);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+  }
+
+  /* ── DockableLiveActivityShell (Locked #P3 = A: 0px same-width + explicit manual dock-right) ── */
+  .dockShellRoot {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    gap: var(--space-3);
+    width: 100%;
+    min-width: 0;
+  }
+
+  .dockMainCol {
+    flex: 1 1 auto;
+    width: 100%;
+    max-width: var(--stream-max-width);
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .dockControlStrip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: 0 var(--space-1);
+    min-height: 28px;
+  }
+
+  .dockModeHint {
+    font-size: var(--type-micro-size);
+    line-height: var(--type-micro-lh);
+    color: var(--color-text-tertiary);
+  }
+
+  .dockTriggerBtn {
+    appearance: none;
+    border: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    height: 26px;
+    padding: 0 var(--space-2) 0 var(--space-1-5);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-sans);
+    font-size: var(--type-micro-size);
+    line-height: var(--type-micro-lh);
+    font-weight: var(--weight-medium);
+    color: var(--color-text-secondary);
+    background-color: var(--color-fill-hover);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    cursor: pointer;
+    white-space: nowrap;
+    flex: none;
+    transition:
+      background-color var(--duration-hover-out) var(--ease-out),
+      color var(--duration-hover-out) var(--ease-out);
+  }
+
+  .dockTriggerBtn:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-accent-solid);
+    outline-offset: var(--focus-ring-offset);
+    transition: none;
+  }
+
+  @media (hover: hover) {
+    .dockTriggerBtn:hover {
+      background-color: var(--color-fill-active);
+      color: var(--color-text-primary);
+      transition-duration: 0ms;
+    }
+  }
+
+  .dockedRightPane {
+    width: 312px;
+    flex: none;
+    border-radius: var(--radius-xl);
+    background-color: var(--color-bg-elevated);
+    box-shadow: var(--shadow-md);
+    border: 1px dashed var(--color-border-strong);
+    padding: var(--space-3) var(--space-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2-5);
+    min-width: 0;
+  }
+
+  .dockedRightHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .dockedRightNote {
+    margin: 0;
+    font-size: var(--type-caption-size);
+    line-height: var(--type-caption-lh);
+    color: var(--color-text-tertiary);
+  }
+
+  .dockedRightBody {
+    min-width: 0;
+  }
+
+  /* ── AwayReturnPyramidBridge (3-layer pyramid + immediate approval 0ms bypass) ── */
+  .awayRoot {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2-5);
+    width: 100%;
+    max-width: var(--stream-max-width);
+    min-width: 0;
+  }
+
+  .urgentBypassBar {
+    background-color: var(--color-bg-subtle);
+    border-radius: var(--radius-lg);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    padding: var(--space-2-5) var(--space-3);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2-5);
+    flex-wrap: wrap;
+  }
+
+  .urgentBypassLeft {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    min-width: 0;
+    flex: 1 1 220px;
+  }
+
+  .urgentBypassTitle {
+    font-size: var(--type-caption-size);
+    line-height: 18px;
+    font-weight: var(--weight-semibold);
+    color: var(--color-text-primary);
+  }
+
+  .urgentBypassDesc {
+    font-size: var(--type-micro-size);
+    line-height: 16px;
+    color: var(--color-text-secondary);
+    margin-top: var(--space-0-5);
+  }
+
+  .artifactStack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .srOnly {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  [data-motion="reduced"] .dockTriggerBtn {
+    transition: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-motion="full"]) .dockTriggerBtn {
+      transition: none;
+    }
+  }
+
+  @media (max-width: 1023px) {
+    .dockTriggerBtn,
+    .dockedRightPane {
+      display: none;
+    }
+  }
+
+  @media (max-width: 599px) {
+    .syncGrid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .detachBanner {
+      padding: var(--space-3);
+    }
+
+    .entryBox {
+      padding: var(--space-3);
+    }
+
+    .convergenceLink {
+      min-height: 44px;
+    }
+  }
+}

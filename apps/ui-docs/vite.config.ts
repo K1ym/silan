@@ -16,6 +16,8 @@ export default defineConfig({
       "@silan/ui/foundation": path.resolve(repoRoot, "packages/ui/src/foundation/index.ts"),
       "@silan/ui/brand": path.resolve(repoRoot, "packages/ui/src/brand/index.ts"),
       "@silan/ui/components": path.resolve(repoRoot, "packages/ui/src/components/index.ts"),
+      "@silan/ui/ai": path.resolve(repoRoot, "packages/ui/src/ai/index.ts"),
+      "@silan/ui/patterns": path.resolve(repoRoot, "packages/ui/src/patterns/index.ts"),
       "@silan/ui": path.resolve(repoRoot, "packages/ui/src/index.ts"),
       react: path.resolve(__dirname, "node_modules/react"),
       "react-dom": path.resolve(__dirname, "node_modules/react-dom"),
