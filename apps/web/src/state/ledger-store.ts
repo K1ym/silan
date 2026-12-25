@@ -1,6 +1,8 @@
 import {
   ApprovalConfirmationCardMetaSchema,
+  CompartmentShreddedErrorSchema,
   type ApprovalConfirmationCardMeta,
+  type CompartmentShreddedError,
   type ConversationTurnsResponse,
   type DetachedRunStatusView,
   type MonotonicCursor,
@@ -14,17 +16,18 @@ import {
 import {
   asReplayLockedReason,
   findEntryIndex,
+  isNonNullString,
   makeThreadId,
   THREAD_ID_SEPARATOR,
 } from "./helpers.ts";
 import {
-  applyStreamFragmentToStore,
   applyWsHubFrameToStore,
   dispatchThreadEventInternal,
   getOrEnsureThread,
   resolveThread,
   upsertEntryInThread,
 } from "./store-dispatch.ts";
+import { applyStreamFragmentToStore } from "./store-stream.ts";
 import {
   reconcileConversationTurnsInStore,
   reconcileResumeResponseInStore,
@@ -38,6 +41,8 @@ import {
   commitStoreChanges,
   ensurePendingFiberLock,
   isSpaceOrCompartmentShredded,
+  purgeShreddedCompartmentAcrossStore,
+  restoreObserversOnReconnect,
   type InternalStoreState,
 } from "./store-state.ts";
 import type {
@@ -48,7 +53,9 @@ import type {
   LedgerStoreSnapshot,
   ObserverDetachReason,
   RegisterThreadOptions,
+  ReleaseFiberDecisionOptions,
   ReplayGuardResult,
+  Shredded410Context,
   StreamFragmentInput,
   ThreadId,
   ThreadSelector,
@@ -64,7 +71,7 @@ export interface CreateThreadStateLedgerOptions {
 
 /**
  * Zero-framework, pure TypeScript, browser-safe reactive `ThreadStateLedger` store (`FE-W1a`).
- * Exposes immutable referentially-stable snapshots and `subscribe()` directly compatible with
+ * Exposes deep-frozen referentially-stable snapshots and `subscribe()` directly compatible with
  * React 19 `useSyncExternalStore` without any DOM, `window`, `localStorage`, or Node dependencies.
  */
 export function createThreadStateLedger(options: CreateThreadStateLedgerOptions = {}): ThreadStateLedger {
@@ -78,10 +85,12 @@ export function createThreadStateLedger(options: CreateThreadStateLedgerOptions 
     conversationIdIndex: new Map(),
     shreddedCompartmentIds: new Set(),
     shreddedSpaceIds: new Set(),
+    shreddedBotIds: new Set(),
     fiberLocks: new Map(),
     cachedRootSnapshot: null,
     rootListeners: new Set(),
     threadListeners: new Map(),
+    convListeners: new Map(),
   };
 
   return {
@@ -101,13 +110,25 @@ export function createThreadStateLedger(options: CreateThreadStateLedgerOptions 
       };
     },
 
+    // M4: Supports subscribing by plain `conversationId` BEFORE `registerThread(spaceId, conversationId)` is called.
     subscribeThread(selector: ThreadSelector, listener: () => void): () => void {
+      if (typeof selector === "string" && !selector.includes(THREAD_ID_SEPARATOR)) {
+        let convSet = store.convListeners.get(selector);
+        if (!convSet) {
+          convSet = new Set();
+          store.convListeners.set(selector, convSet);
+        }
+        convSet.add(listener);
+        return () => {
+          convSet?.delete(listener);
+          if (convSet && convSet.size === 0) {
+            store.convListeners.delete(selector);
+          }
+        };
+      }
+
       const threadId =
-        typeof selector === "string"
-          ? selector.includes(THREAD_ID_SEPARATOR)
-            ? selector
-            : (resolveThread(store, selector)?.threadId ?? selector)
-          : makeThreadId(selector.spaceId, selector.conversationId);
+        typeof selector === "string" ? selector : makeThreadId(selector.spaceId, selector.conversationId);
       let set = store.threadListeners.get(threadId);
       if (!set) {
         set = new Set();
@@ -123,9 +144,12 @@ export function createThreadStateLedger(options: CreateThreadStateLedgerOptions 
     },
 
     registerThread(spaceId: string, conversationId: string, opts?: RegisterThreadOptions): ThreadViewSnapshot {
-      const { thread, created } = getOrEnsureThread(store, spaceId, conversationId, opts);
-      if (created) {
-        commitStoreChanges(store, new Set([thread.threadId]));
+      const { thread, created, purgedThreads } = getOrEnsureThread(store, spaceId, conversationId, opts);
+      // M4: Commit whenever thread is created OR attaching an already-shredded compartmentId triggers a purge.
+      if (created || purgedThreads.size > 0) {
+        const dirty = new Set<ThreadId>(purgedThreads);
+        if (created) dirty.add(thread.threadId);
+        commitStoreChanges(store, dirty);
       }
       return buildThreadViewSnapshot(store, thread);
     },
@@ -193,10 +217,23 @@ export function createThreadStateLedger(options: CreateThreadStateLedgerOptions 
     },
 
     beginFiberDecision(input: BeginFiberDecisionInput): ThreadLedgerReconcileResult {
-      const { thread } = getOrEnsureThread(store, input.spaceId, input.conversationId);
-      if (thread.ledger.tombstoned || isSpaceOrCompartmentShredded(store, input.spaceId, thread.compartmentId)) {
+      // M4: Reject tombstoned space or already-locked fiber BEFORE creating any phantom thread.
+      const existingThread = resolveThread(store, { spaceId: input.spaceId, conversationId: input.conversationId });
+      if (
+        existingThread?.ledger.tombstoned ||
+        isSpaceOrCompartmentShredded(store, input.spaceId, existingThread?.compartmentId ?? null)
+      ) {
         return {
-          nextState: thread.ledger,
+          nextState: existingThread?.ledger ?? {
+            spaceId: input.spaceId,
+            conversationId: input.conversationId,
+            localAppliedCursor: store.highWaterCursor,
+            shreddedCompartmentIds: [...store.shreddedCompartmentIds],
+            shreddedSpaceIds: [...store.shreddedSpaceIds],
+            entries: [],
+            deliveredOutboxThroughCursor: store.highWaterCursor,
+            tombstoned: true,
+          },
           applied: false,
           triggeredRules: ["R3_TOMBSTONE_PURGE_ON_410"],
           rejectedReason: `Rejected fiber decision '${input.fiberId}': space '${input.spaceId}' is tombstoned`,
@@ -213,7 +250,16 @@ export function createThreadStateLedger(options: CreateThreadStateLedgerOptions 
           existingLock.state === "rejected")
       ) {
         return {
-          nextState: thread.ledger,
+          nextState: existingThread?.ledger ?? {
+            spaceId: input.spaceId,
+            conversationId: input.conversationId,
+            localAppliedCursor: store.highWaterCursor,
+            shreddedCompartmentIds: [...store.shreddedCompartmentIds],
+            shreddedSpaceIds: [...store.shreddedSpaceIds],
+            entries: [],
+            deliveredOutboxThroughCursor: 0,
+            tombstoned: false,
+          },
           applied: false,
           triggeredRules: ["R4_SINGLE_DECISION_PER_FIBER"],
           rejectedReason: `Decision already ${existingLock.state} for suspendedFiberId '${input.fiberId}'`,
@@ -221,9 +267,87 @@ export function createThreadStateLedger(options: CreateThreadStateLedgerOptions 
         };
       }
 
+      if (
+        existingLock &&
+        (existingLock.spaceId !== input.spaceId || existingLock.conversationId !== input.conversationId)
+      ) {
+        return {
+          nextState: existingThread?.ledger ?? {
+            spaceId: input.spaceId,
+            conversationId: input.conversationId,
+            localAppliedCursor: store.highWaterCursor,
+            shreddedCompartmentIds: [...store.shreddedCompartmentIds],
+            shreddedSpaceIds: [...store.shreddedSpaceIds],
+            entries: [],
+            deliveredOutboxThroughCursor: 0,
+            tombstoned: false,
+          },
+          applied: false,
+          triggeredRules: ["R4_SINGLE_DECISION_PER_FIBER"],
+          rejectedReason: `suspendedFiberId '${input.fiberId}' belongs to '${existingLock.spaceId}::${existingLock.conversationId}', not '${input.spaceId}::${input.conversationId}'`,
+          actions: ["none"],
+        };
+      }
+
+      if (!existingThread && !existingLock) {
+        return {
+          nextState: {
+            spaceId: input.spaceId,
+            conversationId: input.conversationId,
+            localAppliedCursor: store.highWaterCursor,
+            shreddedCompartmentIds: [...store.shreddedCompartmentIds],
+            shreddedSpaceIds: [...store.shreddedSpaceIds],
+            entries: [],
+            deliveredOutboxThroughCursor: 0,
+            tombstoned: false,
+          },
+          applied: false,
+          triggeredRules: ["R4_SINGLE_DECISION_PER_FIBER"],
+          rejectedReason: `No active entry found for suspendedFiberId '${input.fiberId}'`,
+          actions: ["none"],
+        };
+      }
+
+      const { thread, created } = getOrEnsureThread(store, input.spaceId, input.conversationId);
+      // M3: If pending lock exists from recovery but no entry holds it yet, materialize entry so approval succeeds.
+      if (
+        existingLock &&
+        existingLock.state === "pending" &&
+        findEntryIndex(thread.ledger.entries, { fiberId: input.fiberId }) === -1
+      ) {
+        const entryId = existingLock.entryId ?? input.entryId;
+        upsertEntryInThread(
+          thread,
+          {
+            entryId,
+            spaceId: input.spaceId,
+            conversationId: input.conversationId,
+            turnId: null,
+            runId: null,
+            phase: "suspended",
+            observerConnected: store.connectionState === "connected",
+            stopRequested: false,
+            replayForbidden: false,
+            suspendedFiberId: input.fiberId,
+            fiberDecisionState: "pending",
+            streamText: "",
+            lastAppliedCursor: thread.ledger.localAppliedCursor,
+            lastUpdatedAtMs: input.occurredAtMs,
+            stopReason: null,
+            appliedOutboxItemIds: [],
+          },
+          -1,
+        );
+      }
+
+      const resolvedEntryId =
+        findEntryIndex(thread.ledger.entries, { fiberId: input.fiberId }) !== -1
+          ? thread.ledger.entries[findEntryIndex(thread.ledger.entries, { fiberId: input.fiberId })]!.entryId
+          : input.entryId;
+
       const { result, dirtyThreads } = dispatchThreadEventInternal(store, thread, {
         kind: "fiber_decision_started",
-        entryId: input.entryId,
+        entryId: resolvedEntryId,
         fiberId: input.fiberId,
         approved: input.approved,
         occurredAtMs: input.occurredAtMs,
@@ -234,7 +358,9 @@ export function createThreadStateLedger(options: CreateThreadStateLedgerOptions 
           fiberId: input.fiberId,
           spaceId: input.spaceId,
           conversationId: input.conversationId,
-          entryId: input.entryId,
+          entryId: resolvedEntryId,
+          botId: existingLock?.botId ?? null,
+          botCompartmentId: existingLock?.botCompartmentId ?? null,
           state: "in_flight",
           approved: input.approved,
           sourceSurface: input.sourceSurface ?? "unknown",
@@ -243,11 +369,101 @@ export function createThreadStateLedger(options: CreateThreadStateLedgerOptions 
           invalidationReason: null,
           cardMeta: existingLock?.cardMeta ?? null,
         });
+        if (created) dirtyThreads.add(thread.threadId);
         dirtyThreads.add(thread.threadId);
         commitStoreChanges(store, dirtyThreads);
       }
 
       return result;
+    },
+
+    // B1: Transient failure unlock (`in_flight -> pending`) preventing permanent deadlock on network timeout/5xx.
+    releaseFiberDecision(fiberId: string, opts?: ReleaseFiberDecisionOptions): LedgerMutationOutcome {
+      const lock = store.fiberLocks.get(fiberId);
+      if (!lock) {
+        return {
+          applied: false,
+          triggeredRules: ["R4_SINGLE_DECISION_PER_FIBER"],
+          rejectedReason: `Unknown suspendedFiberId '${fiberId}'`,
+          actions: ["none"],
+        };
+      }
+      if (isSpaceOrCompartmentShredded(store, lock.spaceId)) {
+        return {
+          applied: false,
+          triggeredRules: ["R3_TOMBSTONE_PURGE_ON_410"],
+          rejectedReason: `Cannot release fiber '${fiberId}': space '${lock.spaceId}' is tombstoned`,
+          actions: ["none"],
+        };
+      }
+      if (lock.state !== "in_flight") {
+        return {
+          applied: false,
+          triggeredRules: ["R4_SINGLE_DECISION_PER_FIBER"],
+          rejectedReason: `Cannot release suspendedFiberId '${fiberId}' in state '${lock.state}' (only 'in_flight' may be released)`,
+          actions: ["none"],
+        };
+      }
+
+      store.fiberLocks.set(fiberId, {
+        ...lock,
+        state: "pending",
+        approved: null,
+        sourceSurface: null,
+        lockedAtMs: null,
+        invalidationReason: opts?.reason ?? null,
+      });
+
+      const dirtyThreads = new Set<ThreadId>();
+      const ts = opts?.occurredAtMs ?? 0;
+      for (const thread of store.threads.values()) {
+        if (thread.spaceId !== lock.spaceId) continue;
+        let mutated = false;
+        const nextEntries = thread.ledger.entries.map((entry) => {
+          if (entry.suspendedFiberId === fiberId && entry.fiberDecisionState === "in_flight") {
+            mutated = true;
+            return {
+              ...entry,
+              fiberDecisionState: "pending" as const,
+              lastUpdatedAtMs: Math.max(entry.lastUpdatedAtMs, ts),
+            };
+          }
+          return entry;
+        });
+        if (mutated) {
+          thread.ledger = { ...thread.ledger, entries: nextEntries };
+          dirtyThreads.add(thread.threadId);
+        }
+      }
+
+      const ownerThread = resolveThread(store, { spaceId: lock.spaceId, conversationId: lock.conversationId });
+      if (ownerThread) dirtyThreads.add(ownerThread.threadId);
+      commitStoreChanges(store, dirtyThreads);
+      return { applied: true, triggeredRules: ["R4_SINGLE_DECISION_PER_FIBER"], actions: ["none"] };
+    },
+
+    // B3: Top-level HTTP 410 CompartmentShredded handler (works even with zero registered threads or bot-only 410).
+    reconcileShredded410(rawError: CompartmentShreddedError, context?: Shredded410Context): LedgerMutationOutcome {
+      const error = CompartmentShreddedErrorSchema.parse(rawError);
+      const isBotOnly = error.shreddedSpaceId === null && isNonNullString(error.shreddedBotId);
+      const targetSpaceId = isBotOnly
+        ? null
+        : (error.shreddedSpaceId ?? context?.spaceId ?? null);
+      const targetCompartmentId = error.compartmentId ?? context?.compartmentId ?? null;
+
+      const purged = purgeShreddedCompartmentAcrossStore(store, {
+        compartmentId: targetCompartmentId,
+        shreddedSpaceId: targetSpaceId,
+        shreddedBotId: error.shreddedBotId ?? null,
+        isBotOnly,
+        cursor: error.snapshotCursor,
+      });
+      commitStoreChanges(store, purged);
+      return {
+        applied: true,
+        triggeredRules: ["R3_TOMBSTONE_PURGE_ON_410"],
+        actions: ["purge_local_cache"],
+      };
     },
 
     registerApprovalCard(
@@ -266,18 +482,17 @@ export function createThreadStateLedger(options: CreateThreadStateLedgerOptions 
         };
       }
 
-      const { thread } = getOrEnsureThread(store, spaceId, conversationId);
-      if (thread.ledger.tombstoned) {
+      // M4: Check tombstoned thread or terminal fiber lock BEFORE creating any phantom thread.
+      const existingThread = resolveThread(store, { spaceId, conversationId });
+      if (existingThread?.ledger.tombstoned) {
         return {
           applied: false,
           triggeredRules: ["R3_TOMBSTONE_PURGE_ON_410"],
-          rejectedReason: `Rejected approval card '${card.fiberId}' for tombstoned thread '${thread.threadId}'`,
+          rejectedReason: `Rejected approval card '${card.fiberId}' for tombstoned thread '${existingThread.threadId}'`,
           actions: ["none"],
         };
       }
 
-      const idx = findEntryIndex(thread.ledger.entries, { fiberId: card.fiberId });
-      const entryId = idx !== -1 ? thread.ledger.entries[idx]!.entryId : `entry_${card.fiberId}`;
       const existingLock = store.fiberLocks.get(card.fiberId);
       if (existingLock && existingLock.state !== "pending" && existingLock.state !== "in_flight") {
         return {
@@ -287,6 +502,10 @@ export function createThreadStateLedger(options: CreateThreadStateLedgerOptions 
           actions: ["none"],
         };
       }
+
+      const { thread } = getOrEnsureThread(store, spaceId, conversationId);
+      const idx = findEntryIndex(thread.ledger.entries, { fiberId: card.fiberId });
+      const entryId = idx !== -1 ? thread.ledger.entries[idx]!.entryId : `entry_${card.fiberId}`;
 
       if (idx === -1) {
         upsertEntryInThread(
@@ -333,15 +552,16 @@ export function createThreadStateLedger(options: CreateThreadStateLedgerOptions 
           actions: ["none"],
         };
       }
-      const { thread } = getOrEnsureThread(store, spaceId, conversationId);
-      if (thread.ledger.tombstoned) {
+      const existingThread = resolveThread(store, { spaceId, conversationId });
+      if (existingThread?.ledger.tombstoned) {
         return {
           applied: false,
           triggeredRules: ["R3_TOMBSTONE_PURGE_ON_410"],
-          rejectedReason: `Rejected draft write for tombstoned thread '${thread.threadId}'`,
+          rejectedReason: `Rejected draft write for tombstoned thread '${existingThread.threadId}'`,
           actions: ["none"],
         };
       }
+      const { thread } = getOrEnsureThread(store, spaceId, conversationId);
       thread.drafts.set(draftKey, content);
       commitStoreChanges(store, new Set([thread.threadId]));
       return { applied: true, triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE"], actions: ["none"] };
@@ -371,6 +591,9 @@ export function createThreadStateLedger(options: CreateThreadStateLedgerOptions 
             }
           }
         }
+      } else if (nextState === "connected") {
+        // M5: Reconnect restores live observation (`detached_running -> streaming`) without touching stopped runs.
+        restoreObserversOnReconnect(store, dirtyThreads);
       }
 
       if (prev !== nextState || dirtyThreads.size > 0) {
@@ -428,7 +651,8 @@ export function createThreadStateLedger(options: CreateThreadStateLedgerOptions 
     },
 
     getFiberLock(fiberId: string): FiberLockRecord | null {
-      return store.fiberLocks.get(fiberId) ?? null;
+      const lock = store.fiberLocks.get(fiberId);
+      return lock ? buildRootSnapshot(store).fiberLocks[fiberId] ?? null : null;
     },
   };
 }

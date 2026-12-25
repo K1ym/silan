@@ -14,6 +14,8 @@ import type {
 } from "@silan/contracts";
 import {
   dedupeAppend,
+  deepFreeze,
+  isNonNullString,
   mergeMonotonicCostState,
   resolveHonestTerminalOutcome,
   resolveReplayLock,
@@ -43,6 +45,8 @@ export interface EntryAuxMeta {
   pyramidSummary: PyramidSummary | null;
   touchedNotes: S2TouchedNoteRef[];
   approvalNoteApplied: boolean | null;
+  botId: string | null;
+  botCompartmentId: string | null;
   streamProgress: StreamProgressState;
 }
 
@@ -77,10 +81,12 @@ export interface InternalStoreState {
   conversationIdIndex: Map<string, Set<ThreadId>>;
   shreddedCompartmentIds: Set<string>;
   shreddedSpaceIds: Set<string>;
+  shreddedBotIds: Set<string>;
   fiberLocks: Map<string, FiberLockRecord>;
   cachedRootSnapshot: LedgerStoreSnapshot | null;
   rootListeners: Set<() => void>;
   threadListeners: Map<ThreadId, Set<() => void>>;
+  convListeners: Map<string, Set<() => void>>;
 }
 
 export function createDefaultEntryAuxMeta(): EntryAuxMeta {
@@ -95,6 +101,8 @@ export function createDefaultEntryAuxMeta(): EntryAuxMeta {
     pyramidSummary: null,
     touchedNotes: [],
     approvalNoteApplied: null,
+    botId: null,
+    botCompartmentId: null,
     streamProgress: {
       thinkingText: "",
       toolProgress: [],
@@ -171,6 +179,16 @@ export function isSpaceOrCompartmentShredded(
   return false;
 }
 
+export function isBotShredded(
+  store: InternalStoreState,
+  botId?: string | null,
+  botCompartmentId?: string | null,
+): boolean {
+  if (botId && store.shreddedBotIds.has(botId)) return true;
+  if (botCompartmentId && store.shreddedCompartmentIds.has(botCompartmentId)) return true;
+  return false;
+}
+
 /** Rule 4: Synchronize global cross-surface fiber lock table without regressing active/settled locks. */
 export function ensurePendingFiberLock(
   store: InternalStoreState,
@@ -179,6 +197,8 @@ export function ensurePendingFiberLock(
     readonly spaceId: string;
     readonly conversationId: string;
     readonly entryId: string | null;
+    readonly botId?: string | null;
+    readonly botCompartmentId?: string | null;
     readonly cardMeta?: ApprovalConfirmationCardMeta | null;
   },
 ): FiberLockRecord {
@@ -187,6 +207,8 @@ export function ensurePendingFiberLock(
     const next: FiberLockRecord = {
       ...existing,
       entryId: existing.entryId ?? params.entryId,
+      botId: params.botId ?? existing.botId,
+      botCompartmentId: params.botCompartmentId ?? existing.botCompartmentId,
       cardMeta: params.cardMeta ?? existing.cardMeta,
     };
     store.fiberLocks.set(params.fiberId, next);
@@ -197,6 +219,8 @@ export function ensurePendingFiberLock(
     spaceId: params.spaceId,
     conversationId: params.conversationId,
     entryId: params.entryId,
+    botId: params.botId ?? null,
+    botCompartmentId: params.botCompartmentId ?? null,
     state: "pending",
     approved: null,
     sourceSurface: null,
@@ -214,12 +238,15 @@ export function syncFiberLocksFromEntries(store: InternalStoreState, thread: Int
     if (entry.suspendedFiberId !== null) {
       const existing = store.fiberLocks.get(entry.suspendedFiberId);
       const entryState = entry.fiberDecisionState ?? "pending";
+      const aux = thread.entryMeta.get(entry.entryId);
       if (!existing) {
         store.fiberLocks.set(entry.suspendedFiberId, {
           fiberId: entry.suspendedFiberId,
           spaceId: thread.spaceId,
           conversationId: thread.conversationId,
           entryId: entry.entryId,
+          botId: aux?.botId ?? null,
+          botCompartmentId: aux?.botCompartmentId ?? null,
           state: entryState,
           approved: null,
           sourceSurface: null,
@@ -232,6 +259,8 @@ export function syncFiberLocksFromEntries(store: InternalStoreState, thread: Int
         store.fiberLocks.set(entry.suspendedFiberId, {
           ...existing,
           entryId: entry.entryId,
+          botId: existing.botId ?? aux?.botId ?? null,
+          botCompartmentId: existing.botCompartmentId ?? aux?.botCompartmentId ?? null,
           state: entryState,
           lockedAtMs: existing.lockedAtMs ?? (entryState === "in_flight" ? entry.lastUpdatedAtMs : null),
           settledAtMs:
@@ -244,33 +273,76 @@ export function syncFiberLocksFromEntries(store: InternalStoreState, thread: Int
 }
 
 /**
- * Rule 3: Physically wipe every cached entry, draft, receipt, conflict, stream buffer,
- * note revision, and approval lock for a shredded compartment/space across the entire store.
+ * B3 / Rule 3: Two-pass closure purge.
+ * - Pass 1 discovers full `(spaceId <-> compartmentId)` closure for non-bot shreds so sibling threads
+ *   lacking `compartmentId` still get wiped and tombstoned together.
+ * - Bot-only shreds (`isBotOnly === true`) record `shreddedBotIds` + `shreddedCompartmentIds` and purge
+ *   ONLY bot-scoped entries/locks without tombstoning the enclosing personal space.
  */
 export function purgeShreddedCompartmentAcrossStore(
   store: InternalStoreState,
   params: {
     readonly compartmentId?: string | null;
     readonly shreddedSpaceId?: string | null;
+    readonly shreddedBotId?: string | null;
+    readonly isBotOnly?: boolean;
     readonly cursor?: MonotonicCursor;
   },
 ): Set<ThreadId> {
   const dirtyThreads = new Set<ThreadId>();
-  if (params.compartmentId) store.shreddedCompartmentIds.add(params.compartmentId);
-  if (params.shreddedSpaceId) store.shreddedSpaceIds.add(params.shreddedSpaceId);
+  const botOnly =
+    params.isBotOnly === true || (params.shreddedSpaceId === null && isNonNullString(params.shreddedBotId));
+
+  if (isNonNullString(params.compartmentId)) store.shreddedCompartmentIds.add(params.compartmentId);
+  if (isNonNullString(params.shreddedBotId)) store.shreddedBotIds.add(params.shreddedBotId);
+  if (!botOnly && isNonNullString(params.shreddedSpaceId)) {
+    store.shreddedSpaceIds.add(params.shreddedSpaceId);
+  }
+
+  // Pass 1: Two-pass closure discovery for non-bot compartment/space shreds.
+  if (!botOnly) {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const thread of store.threads.values()) {
+        const hitSpace = store.shreddedSpaceIds.has(thread.spaceId);
+        const hitComp = thread.compartmentId !== null && store.shreddedCompartmentIds.has(thread.compartmentId);
+        if (hitComp && !hitSpace) {
+          store.shreddedSpaceIds.add(thread.spaceId);
+          changed = true;
+        }
+        if (hitSpace && thread.compartmentId !== null && !hitComp) {
+          store.shreddedCompartmentIds.add(thread.compartmentId);
+          changed = true;
+        }
+      }
+    }
+  }
+
   const nextHighWater = Math.max(store.highWaterCursor, params.cursor ?? 0);
   store.highWaterCursor = nextHighWater;
 
   const shreddedCompartments = [...store.shreddedCompartmentIds];
   const shreddedSpaces = [...store.shreddedSpaceIds];
 
-  for (const [threadId, thread] of store.threads) {
-    const matchesSpace = params.shreddedSpaceId ? thread.spaceId === params.shreddedSpaceId : false;
-    const matchesCompartment =
-      params.compartmentId && thread.compartmentId ? thread.compartmentId === params.compartmentId : false;
-    const alreadyMatchesGlobal = isSpaceOrCompartmentShredded(store, thread.spaceId, thread.compartmentId);
+  // Pass 2: Scrub shredded fiber locks first (both space-shredded AND bot-shredded).
+  const purgedBotFiberIds = new Set<string>();
+  for (const [fiberId, lock] of store.fiberLocks) {
+    const ownerThread = [...store.threads.values()].find(
+      (t) => t.spaceId === lock.spaceId && t.conversationId === lock.conversationId,
+    );
+    const spaceShredded = isSpaceOrCompartmentShredded(store, lock.spaceId, ownerThread?.compartmentId ?? null);
+    const botShredded = isBotShredded(store, lock.botId, lock.botCompartmentId);
+    if (spaceShredded || botShredded) {
+      store.fiberLocks.delete(fiberId);
+      if (botShredded && !spaceShredded) purgedBotFiberIds.add(fiberId);
+    }
+  }
 
-    if (matchesSpace || matchesCompartment || alreadyMatchesGlobal) {
+  // Pass 2b: Wipe all threads belonging to shredded spaces/compartments, and scrub bot entries in surviving threads.
+  for (const [threadId, thread] of store.threads) {
+    const spaceHit = isSpaceOrCompartmentShredded(store, thread.spaceId, thread.compartmentId);
+    if (spaceHit) {
       const threadCursor = Math.max(thread.ledger.localAppliedCursor, params.cursor ?? 0);
       thread.ledger = {
         spaceId: thread.spaceId,
@@ -295,20 +367,77 @@ export function purgeShreddedCompartmentAcrossStore(
       thread.basisStale = false;
       thread.cachedSnapshot = null;
       dirtyThreads.add(threadId);
+      continue;
     }
-  }
 
-  // Physically scrub any fiber locks / confirmation card metadata belonging to the shredded space.
-  for (const [fiberId, lock] of store.fiberLocks) {
-    const ownerThread = [...store.threads.values()].find(
-      (t) => t.spaceId === lock.spaceId && t.conversationId === lock.conversationId,
-    );
-    if (isSpaceOrCompartmentShredded(store, lock.spaceId, ownerThread?.compartmentId ?? null)) {
-      store.fiberLocks.delete(fiberId);
+    // Surviving personal space thread: selectively scrub only bot-shredded entries/fibers & record compartment tombstone.
+    let touchedSurviving = false;
+    const keptEntries: ThreadLedgerEntry[] = [];
+    for (const entry of thread.ledger.entries) {
+      const aux = thread.entryMeta.get(entry.entryId);
+      if (aux && isBotShredded(store, aux.botId, aux.botCompartmentId)) {
+        thread.entryMeta.delete(entry.entryId);
+        touchedSurviving = true;
+        continue;
+      }
+      if (entry.suspendedFiberId !== null && purgedBotFiberIds.has(entry.suspendedFiberId)) {
+        keptEntries.push({
+          ...entry,
+          suspendedFiberId: null,
+          fiberDecisionState: "stale",
+        });
+        touchedSurviving = true;
+        continue;
+      }
+      keptEntries.push(entry);
+    }
+
+    const nextShreddedComps = dedupeAppend(thread.ledger.shreddedCompartmentIds, shreddedCompartments);
+    const nextShreddedSpaces = dedupeAppend(thread.ledger.shreddedSpaceIds, shreddedSpaces);
+    if (
+      touchedSurviving ||
+      nextShreddedComps.length !== thread.ledger.shreddedCompartmentIds.length ||
+      nextShreddedSpaces.length !== thread.ledger.shreddedSpaceIds.length
+    ) {
+      thread.ledger = {
+        ...thread.ledger,
+        localAppliedCursor: Math.max(thread.ledger.localAppliedCursor, params.cursor ?? 0),
+        shreddedCompartmentIds: nextShreddedComps,
+        shreddedSpaceIds: nextShreddedSpaces,
+        entries: keptEntries,
+      };
+      thread.cachedSnapshot = null;
+      dirtyThreads.add(threadId);
     }
   }
 
   return dirtyThreads;
+}
+
+/** M5 / Rule 6: Restore live observation when transport reconnects without touching stopped/terminal entries. */
+export function restoreObserversOnReconnect(store: InternalStoreState, dirtyThreads: Set<ThreadId>): void {
+  for (const thread of store.threads.values()) {
+    if (thread.ledger.tombstoned) continue;
+    let changed = false;
+    const nextEntries = thread.ledger.entries.map((entry) => {
+      if (entry.stopRequested || entry.phase === "stopping" || entry.phase === "settled" || entry.phase === "shredded") {
+        return entry;
+      }
+      if (!entry.observerConnected || entry.phase === "detached_running") {
+        changed = true;
+        return {
+          ...entry,
+          observerConnected: true,
+          phase: entry.phase === "detached_running" ? ("streaming" as const) : entry.phase,
+        };
+      }
+      return entry;
+    });
+    if (changed) {
+      thread.ledger = { ...thread.ledger, entries: nextEntries };
+      dirtyThreads.add(thread.threadId);
+    }
+  }
 }
 
 function buildEntryView(thread: InternalThreadState, entry: ThreadLedgerEntry): ThreadEntryView {
@@ -375,7 +504,7 @@ export function buildThreadViewSnapshot(store: InternalStoreState, thread: Inter
         lock.conversationId === thread.conversationId &&
         (lock.state === "pending" || lock.state === "in_flight")
       ) {
-        pendingApprovals.push(lock);
+        pendingApprovals.push({ ...lock });
       }
     }
   }
@@ -384,9 +513,9 @@ export function buildThreadViewSnapshot(store: InternalStoreState, thread: Inter
   for (const [k, v] of thread.drafts) draftsRecord[k] = v;
 
   const noteRevisionsRecord: Record<string, NoteRevisionRecord> = {};
-  for (const [k, v] of thread.noteRevisions) noteRevisionsRecord[k] = v;
+  for (const [k, v] of thread.noteRevisions) noteRevisionsRecord[k] = { ...v };
 
-  const snapshot: ThreadViewSnapshot = {
+  const snapshot: ThreadViewSnapshot = deepFreeze({
     threadId: thread.threadId,
     spaceId: thread.spaceId,
     conversationId: thread.conversationId,
@@ -402,7 +531,7 @@ export function buildThreadViewSnapshot(store: InternalStoreState, thread: Inter
     basisStale: thread.basisStale,
     lastSnapshotRequestedAtMs: thread.lastSnapshotRequestedAtMs,
     tombstoned: thread.ledger.tombstoned,
-  };
+  });
   thread.cachedSnapshot = snapshot;
   return snapshot;
 }
@@ -417,10 +546,10 @@ export function buildRootSnapshot(store: InternalStoreState): LedgerStoreSnapsho
 
   const fiberLocksRecord: Record<string, FiberLockRecord> = {};
   for (const [fiberId, lock] of store.fiberLocks) {
-    fiberLocksRecord[fiberId] = lock;
+    fiberLocksRecord[fiberId] = { ...lock };
   }
 
-  const snapshot: LedgerStoreSnapshot = {
+  const snapshot: LedgerStoreSnapshot = deepFreeze({
     connectionState: store.connectionState,
     highWaterCursor: store.highWaterCursor,
     lastSyncedAtMs: store.lastSyncedAtMs,
@@ -428,8 +557,9 @@ export function buildRootSnapshot(store: InternalStoreState): LedgerStoreSnapsho
     threads: threadsRecord,
     shreddedCompartmentIds: [...store.shreddedCompartmentIds],
     shreddedSpaceIds: [...store.shreddedSpaceIds],
+    shreddedBotIds: [...store.shreddedBotIds],
     fiberLocks: fiberLocksRecord,
-  };
+  });
   store.cachedRootSnapshot = snapshot;
   return snapshot;
 }
@@ -441,11 +571,28 @@ export function commitStoreChanges(store: InternalStoreState, dirtyThreads: Read
   }
   store.cachedRootSnapshot = null;
 
+  const notifiedThreadListeners = new Set<() => void>();
   for (const threadId of dirtyThreads) {
-    const listeners = store.threadListeners.get(threadId);
-    if (!listeners || listeners.size === 0) continue;
-    for (const listener of [...listeners]) {
-      listener();
+    const byId = store.threadListeners.get(threadId);
+    if (byId) {
+      for (const listener of [...byId]) {
+        if (!notifiedThreadListeners.has(listener)) {
+          notifiedThreadListeners.add(listener);
+          listener();
+        }
+      }
+    }
+    const thread = store.threads.get(threadId);
+    if (thread) {
+      const byConv = store.convListeners.get(thread.conversationId);
+      if (byConv) {
+        for (const listener of [...byConv]) {
+          if (!notifiedThreadListeners.has(listener)) {
+            notifiedThreadListeners.add(listener);
+            listener();
+          }
+        }
+      }
     }
   }
   for (const listener of [...store.rootListeners]) {

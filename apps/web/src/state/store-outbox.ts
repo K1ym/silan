@@ -18,7 +18,7 @@ import {
   mapPublicRunStatusToPhase,
   resolveHonestTerminalOutcome,
 } from "./helpers.ts";
-import { getOrEnsureThread, upsertEntryInThread } from "./store-dispatch.ts";
+import { getOrEnsureThread, resolveThread, upsertEntryInThread } from "./store-dispatch.ts";
 import {
   commitStoreChanges,
   ensurePendingFiberLock,
@@ -31,7 +31,8 @@ import type { LedgerMutationOutcome, OutboxReceiptRecord, ThreadId } from "./typ
 
 /**
  * Rule 8: Idempotent off-page Outbox batch merging with 0ms `immediate_approval` bypass,
- * `TwoLineReceipt`/`PyramidSummary` preservation, and silent `suppressed_no_new_finding` watermark advancement.
+ * `TwoLineReceipt`/`PyramidSummary` preservation, silent `suppressed_no_new_finding` watermark advancement,
+ * and protection against resurrecting already-terminal (`settled`/`rejected`/`stale`) approval fibers.
  */
 export function applyOutboxBatchToStore(
   store: InternalStoreState,
@@ -47,30 +48,35 @@ export function applyOutboxBatchToStore(
     };
   }
 
-  const { thread, created } = getOrEnsureThread(store, batch.spaceId, batch.conversationId);
-  if (thread.ledger.tombstoned) {
+  // M4: Inspect existing thread BEFORE creating to avoid phantom threads on rejected duplicate/shredded batches.
+  const existingThread = resolveThread(store, { spaceId: batch.spaceId, conversationId: batch.conversationId });
+  if (existingThread?.ledger.tombstoned) {
     return {
       applied: false,
       triggeredRules: ["R3_TOMBSTONE_PURGE_ON_410"],
-      rejectedReason: `Rejected outbox batch '${batch.batchId}' for tombstoned thread '${thread.threadId}'`,
+      rejectedReason: `Rejected outbox batch '${batch.batchId}' for tombstoned thread '${existingThread.threadId}'`,
       actions: ["none"],
     };
   }
 
+  if (existingThread) {
+    const preUnseen = batch.items.filter((item) => !existingThread.seenOutboxItemIds.has(item.itemId));
+    const preCursorAdvances = batch.deliveredThroughCursor > existingThread.ledger.deliveredOutboxThroughCursor;
+    const preCursorRegresses = batch.deliveredThroughCursor < existingThread.ledger.deliveredOutboxThroughCursor;
+    if ((existingThread.seenOutboxBatchIds.has(batch.batchId) || preUnseen.length === 0) && !preCursorAdvances) {
+      return {
+        applied: false,
+        triggeredRules: preCursorRegresses
+          ? ["R1_MONOTONIC_CURSOR_FENCE", "R8_IDEMPOTENT_OUTBOX_MERGE"]
+          : ["R8_IDEMPOTENT_OUTBOX_MERGE"],
+        rejectedReason: `Duplicate outbox batch '${batch.batchId}' already merged`,
+        actions: ["none"],
+      };
+    }
+  }
+
+  const { thread, created } = getOrEnsureThread(store, batch.spaceId, batch.conversationId);
   const unseenItems = batch.items.filter((item) => !thread.seenOutboxItemIds.has(item.itemId));
-  const cursorAdvances = batch.deliveredThroughCursor > thread.ledger.deliveredOutboxThroughCursor;
-  const cursorRegresses = batch.deliveredThroughCursor < thread.ledger.deliveredOutboxThroughCursor;
-
-  if ((thread.seenOutboxBatchIds.has(batch.batchId) || unseenItems.length === 0) && !cursorAdvances) {
-    return {
-      applied: false,
-      triggeredRules: cursorRegresses
-        ? ["R1_MONOTONIC_CURSOR_FENCE", "R8_IDEMPOTENT_OUTBOX_MERGE"]
-        : ["R8_IDEMPOTENT_OUTBOX_MERGE"],
-      rejectedReason: `Duplicate outbox batch '${batch.batchId}' already merged`,
-      actions: ["none"],
-    };
-  }
 
   const dirtyThreads = new Set<ThreadId>();
   if (created) dirtyThreads.add(thread.threadId);
@@ -94,12 +100,24 @@ export function applyOutboxBatchToStore(
   }
 
   const newReceipts: OutboxReceiptRecord[] = [];
-  let surfacedImmediateApproval = batch.disposition === "immediate_approval";
+  let surfacedImmediateApproval = false;
 
   for (const item of unseenItems) {
     thread.seenOutboxItemIds.add(item.itemId);
     if (item.disposition === "suppressed_no_new_finding") continue;
-    if (item.disposition === "immediate_approval") surfacedImmediateApproval = true;
+
+    // M5: Never resurrect an already-terminal fiber (`settled`/`rejected`/`stale`) back to `suspended`.
+    const existingLock = item.suspendedFiberId !== null ? store.fiberLocks.get(item.suspendedFiberId) : null;
+    const fiberAlreadyTerminal =
+      existingLock !== null &&
+      existingLock !== undefined &&
+      (existingLock.state === "settled" ||
+        existingLock.state === "rejected" ||
+        existingLock.state === "stale");
+
+    if (item.disposition === "immediate_approval" && !fiberAlreadyTerminal) {
+      surfacedImmediateApproval = true;
+    }
 
     const lockReplay = hasHardReplayLockSignal({
       runStatus: item.runStatus,
@@ -120,7 +138,7 @@ export function applyOutboxBatchToStore(
       eventCursor: item.eventCursor,
       enqueuedAtMs: item.enqueuedAtMs,
       deliveredAtMs: item.deliveredAtMs,
-      suspendedFiberId: item.suspendedFiberId,
+      suspendedFiberId: fiberAlreadyTerminal ? null : item.suspendedFiberId,
       replayForbidden: lockReplay,
       twoLineReceipt: item.twoLineReceipt ?? null,
       pyramidSummary: item.pyramidSummary ?? null,
@@ -134,9 +152,14 @@ export function applyOutboxBatchToStore(
     });
     const existing = idx !== -1 ? thread.ledger.entries[idx]! : null;
     const entryId = existing?.entryId ?? (item.turnId ? `entry_${item.turnId}` : `entry_${item.runId}`);
-    const mappedPhase =
-      item.suspendedFiberId !== null && item.runStatus === "suspended"
-        ? "suspended"
+
+    const existingTerminal = existing !== null && (existing.phase === "settled" || existing.phase === "shredded");
+    const wantsSuspended =
+      item.suspendedFiberId !== null && item.runStatus === "suspended" && !fiberAlreadyTerminal && !existingTerminal;
+    const mappedPhase = wantsSuspended
+      ? "suspended"
+      : fiberAlreadyTerminal || existingTerminal
+        ? (existing?.phase ?? "settled")
         : mapPublicRunStatusToPhase(item.runStatus, existing?.observerConnected ?? true) ?? "settled";
 
     const updatedEntry: ThreadLedgerEntry = {
@@ -149,12 +172,9 @@ export function applyOutboxBatchToStore(
       observerConnected: existing?.observerConnected ?? store.connectionState === "connected",
       stopRequested: existing?.stopRequested ?? false,
       replayForbidden: (existing?.replayForbidden ?? false) || lockReplay,
-      suspendedFiberId: mappedPhase === "suspended" ? item.suspendedFiberId : existing?.suspendedFiberId ?? null,
-      ...(mappedPhase === "suspended" && item.suspendedFiberId
-        ? {
-            fiberDecisionState:
-              store.fiberLocks.get(item.suspendedFiberId)?.state ?? existing?.fiberDecisionState ?? "pending",
-          }
+      suspendedFiberId: wantsSuspended ? item.suspendedFiberId : existing?.suspendedFiberId ?? null,
+      ...(wantsSuspended && item.suspendedFiberId
+        ? { fiberDecisionState: existingLock?.state ?? existing?.fiberDecisionState ?? "pending" }
         : existing?.fiberDecisionState !== undefined
           ? { fiberDecisionState: existing.fiberDecisionState }
           : {}),
@@ -167,19 +187,24 @@ export function applyOutboxBatchToStore(
     upsertEntryInThread(thread, updatedEntry, idx);
 
     const aux = getOrCreateEntryAuxMeta(thread, entryId);
-    aux.runStatus = item.runStatus;
+    const preserveTerminalMeta =
+      (fiberAlreadyTerminal && item.runStatus === "suspended") ||
+      (existingTerminal && (item.runStatus === "running" || item.runStatus === "suspended"));
+    aux.runStatus = preserveTerminalMeta ? aux.runStatus : item.runStatus;
     aux.twoLineReceipt = item.twoLineReceipt ?? aux.twoLineReceipt;
     aux.pyramidSummary = item.pyramidSummary ?? aux.pyramidSummary;
     aux.touchedNotes = mergeTouchedNotes(aux.touchedNotes, item.touchedNotes);
-    aux.terminalOutcome =
-      mappedPhase === "settled"
-        ? resolveHonestTerminalOutcome({
-            runStatus: item.runStatus,
-            replayForbidden: updatedEntry.replayForbidden,
-          })
-        : null;
+    if (!preserveTerminalMeta || aux.terminalOutcome === null) {
+      aux.terminalOutcome =
+        mappedPhase === "settled"
+          ? resolveHonestTerminalOutcome({
+              runStatus: aux.runStatus ?? item.runStatus,
+              replayForbidden: updatedEntry.replayForbidden,
+            }) ?? aux.terminalOutcome
+          : null;
+    }
 
-    if (item.suspendedFiberId !== null) {
+    if (wantsSuspended && item.suspendedFiberId !== null) {
       let cardMeta: ApprovalConfirmationCardMeta | null = null;
       const ps = item.twoLineReceipt?.pendingSuspension;
       if (ps && ps.fiberId === item.suspendedFiberId && ps.approvalHorizon) {

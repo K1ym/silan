@@ -11,6 +11,7 @@ import {
   dedupeActions,
   dedupeAppend,
   dedupeRules,
+  deepClonePlain,
   findEntryIndex,
   isNonNullString,
   makeThreadId,
@@ -21,10 +22,12 @@ import {
 import { createInitialThreadLedgerSnapshot, reconcileThreadLedger } from "./reconcile.ts";
 import {
   commitStoreChanges,
+  ensurePendingFiberLock,
   getOrCreateEntryAuxMeta,
+  isBotShredded,
   isSpaceOrCompartmentShredded,
-  mergeToolSummaryList,
   purgeShreddedCompartmentAcrossStore,
+  restoreObserversOnReconnect,
   syncFiberLocksFromEntries,
   type InternalStoreState,
   type InternalThreadState,
@@ -32,7 +35,6 @@ import {
 import type {
   LedgerMutationOutcome,
   RegisterThreadOptions,
-  StreamFragmentInput,
   ThreadId,
   ThreadSelector,
   WsHubInboundFrame,
@@ -66,32 +68,34 @@ export function getOrEnsureThread(
   spaceId: string,
   conversationId: string,
   options?: RegisterThreadOptions,
-): { thread: InternalThreadState; created: boolean } {
+): { thread: InternalThreadState; created: boolean; purgedThreads: Set<ThreadId> } {
   const threadId = makeThreadId(spaceId, conversationId);
   const existing = store.threads.get(threadId);
   if (existing) {
+    let purgedThreads = new Set<ThreadId>();
     if (options?.compartmentId && !existing.compartmentId) {
       existing.compartmentId = options.compartmentId;
       if (isSpaceOrCompartmentShredded(store, spaceId, options.compartmentId)) {
-        purgeShreddedCompartmentAcrossStore(store, {
+        purgedThreads = purgeShreddedCompartmentAcrossStore(store, {
           compartmentId: options.compartmentId,
           shreddedSpaceId: spaceId,
         });
       }
     }
-    return { thread: existing, created: false };
+    return { thread: existing, created: false, purgedThreads };
   }
 
   const compartmentId = options?.compartmentId ?? null;
   const alreadyShredded = isSpaceOrCompartmentShredded(store, spaceId, compartmentId);
+  const clonedInitial = options?.initialSnapshot ? deepClonePlain(options.initialSnapshot) : null;
   const baseLedger =
-    options?.initialSnapshot && !alreadyShredded
+    clonedInitial && !alreadyShredded
       ? {
-          ...options.initialSnapshot,
-          shreddedCompartmentIds: dedupeAppend(options.initialSnapshot.shreddedCompartmentIds, [
+          ...clonedInitial,
+          shreddedCompartmentIds: dedupeAppend(clonedInitial.shreddedCompartmentIds, [
             ...store.shreddedCompartmentIds,
           ]),
-          shreddedSpaceIds: dedupeAppend(options.initialSnapshot.shreddedSpaceIds, [...store.shreddedSpaceIds]),
+          shreddedSpaceIds: dedupeAppend(clonedInitial.shreddedSpaceIds, [...store.shreddedSpaceIds]),
         }
       : {
           ...createInitialThreadLedgerSnapshot(spaceId, conversationId, options?.initialCursor ?? 0),
@@ -138,7 +142,7 @@ export function getOrEnsureThread(
   if (!thread.ledger.tombstoned) {
     syncFiberLocksFromEntries(store, thread);
   }
-  return { thread, created: true };
+  return { thread, created: true, purgedThreads: new Set() };
 }
 
 export function recordStopLatches(thread: InternalThreadState, runId?: string | null, turnId?: string | null): void {
@@ -146,22 +150,26 @@ export function recordStopLatches(thread: InternalThreadState, runId?: string | 
   if (turnId) thread.stoppedTurnIds.add(turnId);
 }
 
+/** M1: Stop latch is strictly scoped to the stopped `runId` (a distinct newer `runId` is never blocked). */
 export function isRunStopped(
   thread: InternalThreadState,
   entry: ThreadLedgerEntry | null,
   runId?: string | null,
   turnId?: string | null,
 ): boolean {
-  if (
-    entry &&
-    (entry.stopRequested ||
-      entry.phase === "stopping" ||
-      (entry.phase === "settled" && entry.stopReason === "user_stop"))
-  ) {
-    return true;
-  }
   if (runId && thread.stoppedRunIds.has(runId)) return true;
-  if (turnId && thread.stoppedTurnIds.has(turnId)) return true;
+  if (entry) {
+    const distinctNewRun = isNonNullString(runId) && entry.runId !== null && entry.runId !== runId;
+    if (
+      !distinctNewRun &&
+      (entry.stopRequested ||
+        entry.phase === "stopping" ||
+        (entry.phase === "settled" && entry.stopReason === "user_stop"))
+    ) {
+      return true;
+    }
+  }
+  if (!runId && turnId && thread.stoppedTurnIds.has(turnId)) return true;
   return false;
 }
 
@@ -180,10 +188,11 @@ export function upsertEntryInThread(
   };
 }
 
-function updateFiberLockFromConflict(
+function updateFiberLocksFromConflict(
   store: InternalStoreState,
   thread: InternalThreadState,
   event: Extract<ThreadLedgerEvent, { kind: "conflict_409" }>,
+  priorSuspendedByEntry: ReadonlyMap<string, string>,
 ): void {
   const err = event.error;
   const route = routeConflict409(err);
@@ -204,8 +213,17 @@ function updateFiberLockFromConflict(
     thread.basisStale = true;
   }
 
-  const targetFiberId = err.fiberId ?? null;
-  if (targetFiberId) {
+  // M3: Synchronize both explicit `err.fiberId` AND any entry fiber cleared by reconciliation (e.g. stale_run_basis).
+  const affectedFiberIds = new Set<string>();
+  if (isNonNullString(err.fiberId)) affectedFiberIds.add(err.fiberId);
+  for (const entry of thread.ledger.entries) {
+    const priorFiber = priorSuspendedByEntry.get(entry.entryId);
+    if (priorFiber && entry.suspendedFiberId === null) {
+      affectedFiberIds.add(priorFiber);
+    }
+  }
+
+  for (const targetFiberId of affectedFiberIds) {
     const existing = store.fiberLocks.get(targetFiberId);
     if (err.code === "already_settled") {
       store.fiberLocks.set(targetFiberId, {
@@ -213,6 +231,8 @@ function updateFiberLockFromConflict(
         spaceId: thread.spaceId,
         conversationId: thread.conversationId,
         entryId: event.entryId ?? existing?.entryId ?? null,
+        botId: existing?.botId ?? null,
+        botCompartmentId: existing?.botCompartmentId ?? null,
         state: "settled",
         approved: existing?.approved ?? null,
         sourceSurface: existing?.sourceSurface ?? null,
@@ -227,6 +247,8 @@ function updateFiberLockFromConflict(
         spaceId: thread.spaceId,
         conversationId: thread.conversationId,
         entryId: event.entryId ?? existing?.entryId ?? null,
+        botId: existing?.botId ?? null,
+        botCompartmentId: existing?.botCompartmentId ?? null,
         state: "stale",
         approved: existing?.approved ?? null,
         sourceSurface: existing?.sourceSurface ?? null,
@@ -246,29 +268,63 @@ export function dispatchThreadEventInternal(
 ): { result: ThreadLedgerReconcileResult; dirtyThreads: Set<ThreadId> } {
   const dirtyThreads = new Set<ThreadId>();
 
+  // B3: Ensure compartment-matched shreds & bot-only shreds stay 100% consistent between store and return value.
   if (event.kind === "shredded_410") {
-    const result = reconcileThreadLedger(thread.ledger, event);
+    const isBotOnly = event.error.shreddedSpaceId === null && isNonNullString(event.error.shreddedBotId);
+    const baseResult = reconcileThreadLedger(thread.ledger, event);
     const purged = purgeShreddedCompartmentAcrossStore(store, {
-      compartmentId: event.error.compartmentId ?? thread.compartmentId,
-      shreddedSpaceId: event.error.shreddedSpaceId ?? thread.spaceId,
+      compartmentId: event.error.compartmentId ?? (isBotOnly ? null : thread.compartmentId),
+      shreddedSpaceId: event.error.shreddedSpaceId ?? (isBotOnly ? null : thread.spaceId),
+      shreddedBotId: event.error.shreddedBotId ?? null,
+      isBotOnly,
       cursor: event.error.snapshotCursor,
     });
     for (const id of purged) dirtyThreads.add(id);
-    return { result, dirtyThreads };
+    return {
+      result: {
+        ...baseResult,
+        nextState: thread.ledger,
+        actions: thread.ledger.tombstoned || isBotOnly ? ["purge_local_cache"] : baseResult.actions,
+      },
+      dirtyThreads,
+    };
   }
 
   if (event.kind === "ws_event" && event.event.type === "compartment.shredded") {
-    const result = reconcileThreadLedger(thread.ledger, event);
+    const baseResult = reconcileThreadLedger(thread.ledger, event);
     const payload = event.event.payload;
     const compId = isNonNullString(payload.compartmentId) ? payload.compartmentId : event.event.entityId ?? null;
-    const spaceId = isNonNullString(payload.shreddedSpaceId) ? payload.shreddedSpaceId : null;
+    const spaceId = isNonNullString(payload.shreddedSpaceId) ? payload.shreddedSpaceId : event.event.spaceId;
+    const botId = isNonNullString(payload.shreddedBotId) ? payload.shreddedBotId : null;
+    const isBotOnly = spaceId === null && isNonNullString(botId);
     const purged = purgeShreddedCompartmentAcrossStore(store, {
       compartmentId: compId,
       shreddedSpaceId: spaceId,
+      shreddedBotId: botId,
+      isBotOnly,
       cursor: event.event.cursor,
     });
     for (const id of purged) dirtyThreads.add(id);
-    return { result, dirtyThreads };
+    return {
+      result: {
+        ...baseResult,
+        nextState: thread.ledger,
+        actions: thread.ledger.tombstoned || isBotOnly ? ["purge_local_cache"] : baseResult.actions,
+      },
+      dirtyThreads,
+    };
+  }
+
+  // Capture prior suspended fibers before 409 or s2.fiber_resumed reconciliation (B2 / M3).
+  const priorSuspendedByEntry = new Map<string, string>();
+  const priorEntryByFiber = new Map<string, string>();
+  if (event.kind === "conflict_409" || (event.kind === "ws_event" && event.event.type === "s2.fiber_resumed")) {
+    for (const entry of thread.ledger.entries) {
+      if (entry.suspendedFiberId !== null) {
+        priorSuspendedByEntry.set(entry.entryId, entry.suspendedFiberId);
+        priorEntryByFiber.set(entry.suspendedFiberId, entry.entryId);
+      }
+    }
   }
 
   const result = reconcileThreadLedger(thread.ledger, event);
@@ -278,6 +334,8 @@ export function dispatchThreadEventInternal(
     store.highWaterCursor = Math.max(store.highWaterCursor, thread.ledger.localAppliedCursor);
     dirtyThreads.add(thread.threadId);
   }
+
+  let extraActions: ThreadLedgerEffectAction[] = [];
 
   if (result.applied) {
     if (event.kind === "explicit_stop") {
@@ -293,11 +351,11 @@ export function dispatchThreadEventInternal(
         });
         for (const id of purged) dirtyThreads.add(id);
       } else {
-        updateFiberLockFromConflict(store, thread, event);
+        updateFiberLocksFromConflict(store, thread, event, priorSuspendedByEntry);
         dirtyThreads.add(thread.threadId);
       }
     } else if (event.kind === "ws_event") {
-      applyWsSideEffects(store, thread, event.event, dirtyThreads);
+      extraActions = applyWsSideEffects(store, thread, event.event, dirtyThreads, priorEntryByFiber);
     } else if (event.kind === "outbox_batch") {
       for (const id of event.itemIds) thread.seenOutboxItemIds.add(id);
       thread.seenOutboxBatchIds.add(event.batchId);
@@ -308,7 +366,23 @@ export function dispatchThreadEventInternal(
     }
   }
 
-  return { result, dirtyThreads };
+  const finalResult =
+    extraActions.length > 0
+      ? { ...result, actions: dedupeActions([...result.actions, ...extraActions]) }
+      : result;
+  return { result: finalResult, dirtyThreads };
+}
+
+function normalizeEffectState(raw: string | null): DetachedRunStatusView["effectState"] | null {
+  if (!raw) return null;
+  if (raw === "OutcomeUnknown" || raw === "outcome_unknown") return "outcome_unknown";
+  if (raw === "Dispatched" || raw === "dispatched") return "dispatched";
+  if (raw === "Confirmed" || raw === "confirmed") return "confirmed";
+  if (raw === "compensation_incomplete") return "compensation_incomplete";
+  if (raw === "rolled_back") return "rolled_back";
+  if (raw === "staged") return "staged";
+  if (raw === "none") return "none";
+  return null;
 }
 
 function applyWsSideEffects(
@@ -316,12 +390,15 @@ function applyWsSideEffects(
   thread: InternalThreadState,
   daemonEv: Extract<ThreadLedgerEvent, { kind: "ws_event" }>["event"],
   dirtyThreads: Set<ThreadId>,
-): void {
+  priorEntryByFiber: ReadonlyMap<string, string>,
+): ThreadLedgerEffectAction[] {
+  const payload = daemonEv.payload;
+  const botId = isNonNullString(payload.botId) ? payload.botId : null;
+  const botCompartmentId = isNonNullString(payload.botCompartmentId) ? payload.botCompartmentId : null;
+
   if (daemonEv.type === "note.updated") {
-    const noteId = isNonNullString(daemonEv.payload.noteId)
-      ? daemonEv.payload.noteId
-      : daemonEv.entityId ?? null;
-    const revision = typeof daemonEv.payload.revision === "number" ? daemonEv.payload.revision : null;
+    const noteId = isNonNullString(payload.noteId) ? payload.noteId : daemonEv.entityId ?? null;
+    const revision = typeof payload.revision === "number" ? payload.revision : null;
     if (noteId && revision !== null) {
       const prev = thread.noteRevisions.get(noteId);
       if (!prev || revision >= prev.revision) {
@@ -329,33 +406,71 @@ function applyWsSideEffects(
           noteId,
           revision,
           updatedAtMs: daemonEv.timestampMs,
-          source: isNonNullString(daemonEv.payload.source) ? daemonEv.payload.source : null,
+          source: isNonNullString(payload.source) ? payload.source : null,
         });
         dirtyThreads.add(thread.threadId);
       }
     }
-    return;
+    return [];
+  }
+
+  if (daemonEv.type === "outbox.batch_delivered") {
+    // M5: Mirror WS-delivered outbox batch/items into dedup sets so subsequent HTTP fetch never duplicates.
+    if (isNonNullString(payload.batchId)) thread.seenOutboxBatchIds.add(payload.batchId);
+    if (Array.isArray(payload.itemIds)) {
+      for (const id of payload.itemIds) {
+        if (isNonNullString(id)) thread.seenOutboxItemIds.add(id);
+      }
+    }
+    return [];
+  }
+
+  if (daemonEv.type === "s2.fiber_suspended") {
+    const fId = isNonNullString(payload.fiberId)
+      ? payload.fiberId
+      : isNonNullString(payload.suspendedFiberId)
+        ? payload.suspendedFiberId
+        : daemonEv.entityId ?? null;
+    if (fId) {
+      const idx = findEntryIndex(thread.ledger.entries, { fiberId: fId });
+      const entryId = idx !== -1 ? thread.ledger.entries[idx]!.entryId : null;
+      if (entryId && (botId || botCompartmentId)) {
+        const aux = getOrCreateEntryAuxMeta(thread, entryId);
+        aux.botId = botId ?? aux.botId;
+        aux.botCompartmentId = botCompartmentId ?? aux.botCompartmentId;
+      }
+      ensurePendingFiberLock(store, {
+        fiberId: fId,
+        spaceId: thread.spaceId,
+        conversationId: thread.conversationId,
+        entryId,
+        botId,
+        botCompartmentId,
+      });
+      dirtyThreads.add(thread.threadId);
+    }
+    return [];
   }
 
   if (daemonEv.type === "s2.run_settled") {
-    const runId = isNonNullString(daemonEv.payload.runId) ? daemonEv.payload.runId : daemonEv.entityId ?? null;
-    const turnId = isNonNullString(daemonEv.payload.turnId) ? daemonEv.payload.turnId : null;
+    const runId = isNonNullString(payload.runId) ? payload.runId : daemonEv.entityId ?? null;
+    const turnId = isNonNullString(payload.turnId) ? payload.turnId : null;
     const idx = findEntryIndex(thread.ledger.entries, { runId, turnId });
     if (idx !== -1) {
       const entry = thread.ledger.entries[idx]!;
       const aux = getOrCreateEntryAuxMeta(thread, entry.entryId);
-      const runStatus = isNonNullString(daemonEv.payload.runStatus)
-        ? (daemonEv.payload.runStatus as DetachedRunStatusView["runStatus"])
+      const runStatus = isNonNullString(payload.runStatus)
+        ? (payload.runStatus as DetachedRunStatusView["runStatus"])
         : null;
-      const effectState = isNonNullString(daemonEv.payload.effectState)
-        ? (daemonEv.payload.effectState as NonNullable<DetachedRunStatusView["effectState"]>)
-        : null;
-      const unknownIds = Array.isArray(daemonEv.payload.unknownEffectIds)
-        ? daemonEv.payload.unknownEffectIds.filter((id): id is string => isNonNullString(id))
+      const effectState = normalizeEffectState(isNonNullString(payload.effectState) ? payload.effectState : null);
+      const unknownIds = Array.isArray(payload.unknownEffectIds)
+        ? payload.unknownEffectIds.filter((id): id is string => isNonNullString(id))
         : [];
       aux.runStatus = runStatus ?? aux.runStatus;
       aux.effectState = effectState ?? aux.effectState;
       aux.unknownEffectIds = dedupeAppend(aux.unknownEffectIds, unknownIds);
+      aux.botId = botId ?? aux.botId;
+      aux.botCompartmentId = botCompartmentId ?? aux.botCompartmentId;
       aux.terminalOutcome = resolveHonestTerminalOutcome({
         runStatus: aux.runStatus,
         stopReason: entry.stopReason,
@@ -367,24 +482,32 @@ function applyWsSideEffects(
         recordStopLatches(thread, runId, turnId);
       }
     }
-    return;
+    return [];
   }
 
+  // B2: Live `s2.fiber_resumed` settles old fiber (`approved === false` -> `"rejected"`), registers chained
+  // new `suspendedFiberId` lock, and updates `aux` (`runStatus`, `effectState`, `terminalOutcome`, Rule 9).
   if (daemonEv.type === "s2.fiber_resumed") {
-    const fId = isNonNullString(daemonEv.payload.fiberId)
-      ? daemonEv.payload.fiberId
-      : isNonNullString(daemonEv.payload.suspendedFiberId)
-        ? daemonEv.payload.suspendedFiberId
+    const resolvedFiberId = isNonNullString(payload.fiberId) ? payload.fiberId : daemonEv.entityId ?? null;
+    const chainedFiberId =
+      isNonNullString(payload.suspendedFiberId) && payload.suspendedFiberId !== resolvedFiberId
+        ? payload.suspendedFiberId
         : null;
-    if (fId) {
-      const existing = store.fiberLocks.get(fId);
-      store.fiberLocks.set(fId, {
-        fiberId: fId,
+    const approved = typeof payload.approved === "boolean" ? payload.approved : undefined;
+    const runId = isNonNullString(payload.runId) ? payload.runId : null;
+    const turnId = isNonNullString(payload.turnId) ? payload.turnId : null;
+
+    if (resolvedFiberId) {
+      const existing = store.fiberLocks.get(resolvedFiberId);
+      store.fiberLocks.set(resolvedFiberId, {
+        fiberId: resolvedFiberId,
         spaceId: thread.spaceId,
         conversationId: thread.conversationId,
         entryId: existing?.entryId ?? null,
-        state: "settled",
-        approved: existing?.approved ?? null,
+        botId: botId ?? existing?.botId ?? null,
+        botCompartmentId: botCompartmentId ?? existing?.botCompartmentId ?? null,
+        state: approved === false ? "rejected" : "settled",
+        approved: approved ?? existing?.approved ?? null,
         sourceSurface: existing?.sourceSurface ?? null,
         lockedAtMs: existing?.lockedAtMs ?? null,
         settledAtMs: daemonEv.timestampMs,
@@ -392,34 +515,126 @@ function applyWsSideEffects(
         cardMeta: existing?.cardMeta ?? null,
       });
     }
-    return;
+
+    const priorEntryId =
+      (resolvedFiberId ? priorEntryByFiber.get(resolvedFiberId) ?? store.fiberLocks.get(resolvedFiberId)?.entryId : null) ??
+      null;
+    const idx = findEntryIndex(thread.ledger.entries, {
+      entryId: priorEntryId,
+      fiberId: chainedFiberId ?? resolvedFiberId,
+      runId,
+      turnId,
+    });
+    const entry = idx !== -1 ? thread.ledger.entries[idx]! : null;
+    if (chainedFiberId) {
+      ensurePendingFiberLock(store, {
+        fiberId: chainedFiberId,
+        spaceId: thread.spaceId,
+        conversationId: thread.conversationId,
+        entryId: entry?.entryId ?? null,
+        botId,
+        botCompartmentId,
+      });
+    }
+
+    if (entry) {
+      const aux = getOrCreateEntryAuxMeta(thread, entry.entryId);
+      const runStatus = isNonNullString(payload.runStatus)
+        ? (payload.runStatus as DetachedRunStatusView["runStatus"])
+        : null;
+      const rawEffect = isNonNullString(payload.effectState) ? payload.effectState : null;
+      const effectState = normalizeEffectState(rawEffect);
+      const unknownIds = Array.isArray(payload.unknownEffectIds)
+        ? payload.unknownEffectIds.filter((id): id is string => isNonNullString(id))
+        : [];
+      const continuationCompleted =
+        typeof payload.continuationCompleted === "boolean" ? payload.continuationCompleted : undefined;
+
+      aux.runStatus = runStatus ?? aux.runStatus;
+      aux.effectState = effectState ?? aux.effectState;
+      aux.unknownEffectIds = dedupeAppend(aux.unknownEffectIds, unknownIds);
+      aux.botId = botId ?? aux.botId;
+      aux.botCompartmentId = botCompartmentId ?? aux.botCompartmentId;
+      aux.terminalOutcome =
+        entry.phase === "settled"
+          ? resolveHonestTerminalOutcome({
+              runStatus: aux.runStatus,
+              stopReason: entry.stopReason,
+              effectState: rawEffect ?? aux.effectState,
+              unknownEffectIds: aux.unknownEffectIds,
+              replayForbidden: entry.replayForbidden,
+              resumeStatus: approved === false ? "rejected" : null,
+              continuationCompleted,
+            })
+          : null;
+    }
+
+    dirtyThreads.add(thread.threadId);
+    return [];
   }
 
+  // M2: Match `workspace_grant.revoked` by BOTH `staledFiberIds` AND `canonicalMountRoot`!
   if (daemonEv.type === "workspace_grant.revoked") {
-    const staled = Array.isArray(daemonEv.payload.staledFiberIds)
-      ? daemonEv.payload.staledFiberIds.filter((id): id is string => isNonNullString(id))
-      : [];
-    for (const fId of staled) {
-      const existing = store.fiberLocks.get(fId);
-      if (existing) {
+    const staledSet = new Set(
+      Array.isArray(payload.staledFiberIds)
+        ? payload.staledFiberIds.filter((id): id is string => isNonNullString(id))
+        : [],
+    );
+    const revokedRoot = isNonNullString(payload.canonicalMountRoot) ? payload.canonicalMountRoot : null;
+    const newlyStaledFibers = new Set<string>();
+
+    for (const [fId, lock] of store.fiberLocks) {
+      if (lock.spaceId !== thread.spaceId || lock.conversationId !== thread.conversationId) continue;
+      if (lock.state !== "pending" && lock.state !== "in_flight") continue;
+      const matchesMount =
+        revokedRoot !== null &&
+        (lock.cardMeta?.targetMountRoot === revokedRoot ||
+          lock.cardMeta?.grantProposal?.canonicalMountRoot === revokedRoot);
+      if (staledSet.has(fId) || matchesMount) {
         store.fiberLocks.set(fId, {
-          ...existing,
+          ...lock,
           state: "stale",
           settledAtMs: daemonEv.timestampMs,
           invalidationReason: "GrantRevoked",
         });
+        newlyStaledFibers.add(fId);
       }
     }
-    return;
+
+    if (newlyStaledFibers.size > 0) {
+      let entryMutated = false;
+      const nextEntries = thread.ledger.entries.map((entry) => {
+        if (entry.suspendedFiberId !== null && newlyStaledFibers.has(entry.suspendedFiberId)) {
+          entryMutated = true;
+          return {
+            ...entry,
+            fiberDecisionState: "stale" as const,
+            suspendedFiberId: null,
+            lastAppliedCursor: Math.max(entry.lastAppliedCursor, daemonEv.cursor),
+            lastUpdatedAtMs: Math.max(entry.lastUpdatedAtMs, daemonEv.timestampMs),
+          };
+        }
+        return entry;
+      });
+      if (entryMutated) {
+        thread.ledger = { ...thread.ledger, entries: nextEntries };
+      }
+      dirtyThreads.add(thread.threadId);
+      return ["invalidate_fiber_card"];
+    }
+    return [];
   }
 
-  if (daemonEv.type === "space.deleted") {
+  if (daemonEv.type === "space.deleted" || daemonEv.type === "shared_space.tombstoned") {
     const purged = purgeShreddedCompartmentAcrossStore(store, {
+      compartmentId: isNonNullString(payload.compartmentId) ? payload.compartmentId : null,
       shreddedSpaceId: thread.spaceId,
       cursor: daemonEv.cursor,
     });
     for (const id of purged) dirtyThreads.add(id);
   }
+
+  return [];
 }
 
 export function applyWsHubFrameToStore(
@@ -429,17 +644,21 @@ export function applyWsHubFrameToStore(
 ): LedgerMutationOutcome {
   if (frame.type === "synced" || frame.type === "pong") {
     const nextCursor = Math.max(store.highWaterCursor, frame.cursor);
+    const dirtyThreads = new Set<ThreadId>();
+    const errorCleared = frame.type === "synced" && store.lastTransportError !== null;
     const changed =
       store.connectionState !== "connected" ||
       nextCursor !== store.highWaterCursor ||
+      errorCleared ||
       (frame.type === "synced" && receivedAtMs > 0);
     store.connectionState = "connected";
     store.highWaterCursor = nextCursor;
     if (frame.type === "synced") {
       store.lastSyncedAtMs = receivedAtMs > 0 ? receivedAtMs : (store.lastSyncedAtMs ?? 0);
       store.lastTransportError = null;
+      restoreObserversOnReconnect(store, dirtyThreads);
     }
-    if (changed) commitStoreChanges(store, new Set());
+    if (changed || dirtyThreads.size > 0) commitStoreChanges(store, dirtyThreads);
     return { applied: true, triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE"], actions: ["none"] };
   }
 
@@ -455,14 +674,19 @@ export function applyWsHubFrameToStore(
   }
 
   const daemonEv = DaemonEventSchema.parse(frame.event);
+  const payload = daemonEv.payload;
 
+  // B3: Handle ALL tombstone events BEFORE thread lookup so zero-thread spaces still get tombstoned.
   if (daemonEv.type === "compartment.shredded") {
-    const payload = daemonEv.payload;
     const compId = isNonNullString(payload.compartmentId) ? payload.compartmentId : daemonEv.entityId ?? null;
-    const spaceId = isNonNullString(payload.shreddedSpaceId) ? payload.shreddedSpaceId : null;
+    const spaceId = isNonNullString(payload.shreddedSpaceId) ? payload.shreddedSpaceId : daemonEv.spaceId;
+    const botId = isNonNullString(payload.shreddedBotId) ? payload.shreddedBotId : null;
+    const isBotOnly = spaceId === null && isNonNullString(botId);
     const purged = purgeShreddedCompartmentAcrossStore(store, {
       compartmentId: compId,
       shreddedSpaceId: spaceId,
+      shreddedBotId: botId,
+      isBotOnly,
       cursor: daemonEv.cursor,
     });
     commitStoreChanges(store, purged);
@@ -473,6 +697,24 @@ export function applyWsHubFrameToStore(
     };
   }
 
+  if (daemonEv.type === "space.deleted" || daemonEv.type === "shared_space.tombstoned") {
+    const targetSpaceId =
+      daemonEv.spaceId ?? daemonEv.entityId ?? (isNonNullString(payload.spaceId) ? payload.spaceId : null);
+    const compId = isNonNullString(payload.compartmentId) ? payload.compartmentId : null;
+    const purged = purgeShreddedCompartmentAcrossStore(store, {
+      compartmentId: compId,
+      shreddedSpaceId: targetSpaceId,
+      cursor: daemonEv.cursor,
+    });
+    commitStoreChanges(store, purged);
+    return {
+      applied: true,
+      triggeredRules: ["R3_TOMBSTONE_PURGE_ON_410"],
+      actions: ["purge_local_cache"],
+    };
+  }
+
+  // B3: Reject WS events belonging to shredded spaces OR shredded bots / bot compartments.
   if (daemonEv.spaceId !== null && isSpaceOrCompartmentShredded(store, daemonEv.spaceId)) {
     return {
       applied: false,
@@ -481,21 +723,44 @@ export function applyWsHubFrameToStore(
       actions: ["none"],
     };
   }
+  const evBotId = isNonNullString(payload.botId) ? payload.botId : null;
+  const evBotCompId = isNonNullString(payload.botCompartmentId) ? payload.botCompartmentId : null;
+  const evCompId = isNonNullString(payload.compartmentId) ? payload.compartmentId : null;
+  if (isBotShredded(store, evBotId, evBotCompId) || (evCompId !== null && store.shreddedCompartmentIds.has(evCompId))) {
+    return {
+      applied: false,
+      triggeredRules: ["R3_TOMBSTONE_PURGE_ON_410"],
+      rejectedReason: `Rejected WS event '${daemonEv.type}' for shredded bot/compartment '${evBotId ?? evBotCompId ?? evCompId}'`,
+      actions: ["none"],
+    };
+  }
 
-  const payloadConvId = isNonNullString(daemonEv.payload.conversationId) ? daemonEv.payload.conversationId : null;
+  const payloadConvId = isNonNullString(payload.conversationId) ? payload.conversationId : null;
   const isRunOrFiberEvent =
     daemonEv.type === "s2.run_started" ||
     daemonEv.type === "s2.run_updated" ||
     daemonEv.type === "s2.run_settled" ||
     daemonEv.type === "s2.fiber_suspended" ||
     daemonEv.type === "s2.fiber_resumed";
-  const evRunId = isNonNullString(daemonEv.payload.runId) ? daemonEv.payload.runId : daemonEv.entityId ?? null;
-  const evTurnId = isNonNullString(daemonEv.payload.turnId) ? daemonEv.payload.turnId : null;
-  const evFiberId = isNonNullString(daemonEv.payload.suspendedFiberId)
-    ? daemonEv.payload.suspendedFiberId
-    : isNonNullString(daemonEv.payload.fiberId)
-      ? daemonEv.payload.fiberId
+  // B2 + M2: `entityId` is `runId` ONLY for `s2.run_*`; `s2.fiber_resumed` routes by OLD `payload.fiberId ?? entityId`.
+  const evRunId = isNonNullString(payload.runId)
+    ? payload.runId
+    : daemonEv.type.startsWith("s2.run_")
+      ? (daemonEv.entityId ?? null)
       : null;
+  const evTurnId = isNonNullString(payload.turnId) ? payload.turnId : null;
+  const evFiberId =
+    daemonEv.type === "s2.fiber_resumed"
+      ? isNonNullString(payload.fiberId)
+        ? payload.fiberId
+        : (daemonEv.entityId ?? null)
+      : isNonNullString(payload.suspendedFiberId)
+        ? payload.suspendedFiberId
+        : isNonNullString(payload.fiberId)
+          ? payload.fiberId
+          : daemonEv.type === "s2.fiber_suspended"
+            ? (daemonEv.entityId ?? null)
+            : null;
 
   const spaceThreads: InternalThreadState[] = [];
   for (const thread of store.threads.values()) {
@@ -556,146 +821,4 @@ export function applyWsHubFrameToStore(
     ...(anyApplied ? {} : lastRejected ? { rejectedReason: lastRejected } : {}),
     actions: dedupeActions(allActions),
   };
-}
-
-export function applyStreamFragmentToStore(
-  store: InternalStoreState,
-  spaceId: string,
-  conversationId: string,
-  fragment: StreamFragmentInput,
-): LedgerMutationOutcome {
-  if (isSpaceOrCompartmentShredded(store, spaceId)) {
-    return {
-      applied: false,
-      triggeredRules: ["R3_TOMBSTONE_PURGE_ON_410"],
-      rejectedReason: `Rejected stream fragment for shredded space '${spaceId}'`,
-      actions: ["none"],
-    };
-  }
-
-  const { thread, created } = getOrEnsureThread(store, spaceId, conversationId);
-  if (thread.ledger.tombstoned) {
-    return {
-      applied: false,
-      triggeredRules: ["R3_TOMBSTONE_PURGE_ON_410"],
-      rejectedReason: `Rejected stream fragment for tombstoned thread '${thread.threadId}'`,
-      actions: ["none"],
-    };
-  }
-
-  const idx = findEntryIndex(thread.ledger.entries, {
-    entryId: fragment.entryId,
-    runId: fragment.runId ?? null,
-    turnId: fragment.turnId ?? null,
-  });
-  const existing = idx !== -1 ? thread.ledger.entries[idx]! : null;
-
-  if (isRunStopped(thread, existing, fragment.runId, fragment.turnId)) {
-    return {
-      applied: false,
-      triggeredRules: ["R7_DROP_LATE_STREAM_AFTER_STOP"],
-      rejectedReason: "Dropped late stream fragment after explicit user stop",
-      actions: ["none"],
-    };
-  }
-
-  const floorCursor = existing ? existing.lastAppliedCursor : thread.ledger.localAppliedCursor;
-  if (fragment.cursor !== undefined && fragment.cursor < floorCursor) {
-    return {
-      applied: false,
-      triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE"],
-      rejectedReason: `Stream fragment cursor (${fragment.cursor}) < applied cursor (${floorCursor})`,
-      actions: ["none"],
-    };
-  }
-
-  const targetEntryId = existing?.entryId ?? fragment.entryId;
-  const existingAux = thread.entryMeta.get(targetEntryId);
-  if (existingAux && fragment.sequenceNo <= existingAux.streamProgress.lastSequenceNo) {
-    return {
-      applied: false,
-      triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE"],
-      rejectedReason: `Out-of-order/duplicate stream sequenceNo (${fragment.sequenceNo} <= ${existingAux.streamProgress.lastSequenceNo})`,
-      actions: ["none"],
-    };
-  }
-
-  const dirtyThreads = new Set<ThreadId>();
-  if (created) dirtyThreads.add(thread.threadId);
-
-  if (fragment.kind === "text") {
-    const { result, dirtyThreads: sub } = dispatchThreadEventInternal(store, thread, {
-      kind: "stream_chunk",
-      entryId: targetEntryId,
-      runId: fragment.runId,
-      turnId: fragment.turnId,
-      cursor: fragment.cursor,
-      sequenceNo: fragment.sequenceNo,
-      delta: fragment.delta,
-      receivedAtMs: fragment.receivedAtMs,
-    });
-    if (!result.applied) {
-      return {
-        applied: false,
-        triggeredRules: result.triggeredRules,
-        ...(result.rejectedReason ? { rejectedReason: result.rejectedReason } : {}),
-        actions: result.actions,
-      };
-    }
-    const aux = getOrCreateEntryAuxMeta(thread, targetEntryId);
-    aux.streamProgress = { ...aux.streamProgress, lastSequenceNo: fragment.sequenceNo };
-    for (const id of sub) dirtyThreads.add(id);
-    dirtyThreads.add(thread.threadId);
-    commitStoreChanges(store, dirtyThreads);
-    return { applied: true, triggeredRules: result.triggeredRules, actions: result.actions };
-  }
-
-  const nextCursor = Math.max(thread.ledger.localAppliedCursor, fragment.cursor ?? thread.ledger.localAppliedCursor);
-  const nextEntry: ThreadLedgerEntry = existing
-    ? {
-        ...existing,
-        phase: existing.phase === "idle" ? "streaming" : existing.phase,
-        turnId: fragment.turnId ?? existing.turnId,
-        runId: fragment.runId ?? existing.runId,
-        lastAppliedCursor: Math.max(existing.lastAppliedCursor, nextCursor),
-        lastUpdatedAtMs: Math.max(existing.lastUpdatedAtMs, fragment.receivedAtMs),
-      }
-    : {
-        entryId: targetEntryId,
-        spaceId,
-        conversationId,
-        turnId: fragment.turnId ?? null,
-        runId: fragment.runId ?? null,
-        phase: "streaming",
-        observerConnected: store.connectionState === "connected",
-        stopRequested: false,
-        replayForbidden: false,
-        suspendedFiberId: null,
-        streamText: "",
-        lastAppliedCursor: nextCursor,
-        lastUpdatedAtMs: fragment.receivedAtMs,
-        stopReason: null,
-        appliedOutboxItemIds: [],
-      };
-  upsertEntryInThread(thread, nextEntry, idx);
-
-  const aux = getOrCreateEntryAuxMeta(thread, targetEntryId);
-  aux.streamProgress =
-    fragment.kind === "thinking"
-      ? {
-          ...aux.streamProgress,
-          thinkingText: `${aux.streamProgress.thinkingText}${fragment.delta}`,
-          lastSequenceNo: fragment.sequenceNo,
-        }
-      : {
-          ...aux.streamProgress,
-          toolProgress: mergeToolSummaryList(aux.streamProgress.toolProgress, [fragment.tool]),
-          lastSequenceNo: fragment.sequenceNo,
-        };
-
-  thread.ledger = { ...thread.ledger, localAppliedCursor: nextCursor };
-  store.highWaterCursor = Math.max(store.highWaterCursor, nextCursor);
-  dirtyThreads.add(thread.threadId);
-  commitStoreChanges(store, dirtyThreads);
-  return { applied: true, triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE"], actions: ["none"] };
 }

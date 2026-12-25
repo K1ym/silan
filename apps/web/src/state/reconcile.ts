@@ -5,7 +5,7 @@ import type {
   ThreadLedgerReconcileResult,
   ThreadLedgerSnapshot,
 } from "@silan/contracts";
-import { findEntryIndex } from "./helpers.ts";
+import { findEntryIndex, isNonNullString } from "./helpers.ts";
 import {
   applyTombstonePurge,
   reconcileConflict409,
@@ -50,9 +50,17 @@ function reconcileStreamChunk(
     runId: event.runId ?? null,
     turnId: event.turnId ?? null,
   });
-  const existing = idx !== -1 ? state.entries[idx]! : null;
+  const matched = idx !== -1 ? state.entries[idx]! : null;
 
-  // Rule 7: Drop any late stream chunk after explicit user stop.
+  // M1: If chunk carries a distinct newer `runId` than a prior settled/stopped entry, treat as new run.
+  const isDistinctNewRun =
+    matched !== null &&
+    isNonNullString(event.runId) &&
+    matched.runId !== null &&
+    matched.runId !== event.runId;
+  const existing = isDistinctNewRun ? null : matched;
+
+  // Rule 7: Drop any late stream chunk after explicit user stop for the same run.
   if (
     existing &&
     (existing.stopRequested ||
@@ -64,6 +72,17 @@ function reconcileStreamChunk(
       applied: false,
       triggeredRules: ["R7_DROP_LATE_STREAM_AFTER_STOP"],
       rejectedReason: "Dropped late stream chunk after explicit user stop",
+      actions: ["none"],
+    };
+  }
+
+  // m3: Drop late stream chunk arriving after any terminal settlement (`completed` / `interrupted` / `revoked` / `failed`).
+  if (existing && (existing.phase === "settled" || existing.phase === "shredded")) {
+    return {
+      nextState: state,
+      applied: false,
+      triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE"],
+      rejectedReason: `Dropped late stream chunk after terminal settlement for entry '${existing.entryId}'`,
       actions: ["none"],
     };
   }
@@ -86,7 +105,7 @@ function reconcileStreamChunk(
 
   if (!existing) {
     const created: ThreadLedgerEntry = {
-      entryId: event.entryId,
+      entryId: isDistinctNewRun && isNonNullString(event.runId) ? `entry_${event.runId}` : event.entryId,
       spaceId: state.spaceId,
       conversationId: state.conversationId,
       turnId: event.turnId ?? null,
@@ -114,12 +133,14 @@ function reconcileStreamChunk(
     };
   }
 
-  const nextPhase = existing.phase === "idle" ? "streaming" : existing.phase;
+  // M5: Receiving a live stream chunk on a non-stopped `detached_running` or `idle` entry restores live observation.
+  const nextPhase = existing.phase === "idle" || existing.phase === "detached_running" ? "streaming" : existing.phase;
   const updated: ThreadLedgerEntry = {
     ...existing,
     turnId: event.turnId ?? existing.turnId,
     runId: event.runId ?? existing.runId,
     phase: nextPhase,
+    observerConnected: true,
     streamText: `${existing.streamText}${event.delta}`,
     lastAppliedCursor: Math.max(existing.lastAppliedCursor, nextCursor),
     lastUpdatedAtMs: Math.max(existing.lastUpdatedAtMs, event.receivedAtMs),
@@ -193,6 +214,7 @@ function reconcileExplicitStop(
   const alreadySettled = existing.phase === "settled";
   const updated: ThreadLedgerEntry = {
     ...existing,
+    runId: existing.runId ?? event.runId,
     phase: alreadySettled ? "settled" : "stopping",
     stopRequested: true,
     stopReason: existing.stopReason ?? "user_stop",
@@ -276,6 +298,23 @@ function reconcileFiberDecisionStarted(
   };
 }
 
+function handleShredded410Event(
+  state: ThreadLedgerSnapshot,
+  event: Extract<ThreadLedgerEvent, { kind: "shredded_410" }>,
+): ThreadLedgerReconcileResult {
+  // B3: Bot-only 410 (`shreddedSpaceId: null` + `shreddedBotId`) MUST NOT tombstone the personal space.
+  const isBotOnly = event.error.shreddedSpaceId === null && isNonNullString(event.error.shreddedBotId);
+  const affectsCurrent =
+    !isBotOnly && (!isNonNullString(event.error.shreddedSpaceId) || event.error.shreddedSpaceId === state.spaceId);
+  return applyTombstonePurge(state, {
+    compartmentId: event.error.compartmentId ?? null,
+    shreddedSpaceId: event.error.shreddedSpaceId ?? (affectsCurrent ? state.spaceId : null),
+    shreddedBotId: event.error.shreddedBotId ?? null,
+    affectsCurrentThread: affectsCurrent,
+    cursor: event.error.snapshotCursor,
+  });
+}
+
 /**
  * Pure, deterministic, zero-framework 9-rule `ThreadStateLedger` reducer (`FE-W1a`).
  * Directly consumes `@silan/contracts` `ThreadLedgerSnapshot` and `ThreadLedgerEvent` without DOM or Node I/O.
@@ -288,13 +327,14 @@ export function reconcileThreadLedger(
   const isTombstoned = state.tombstoned || state.shreddedSpaceIds.includes(state.spaceId);
   if (isTombstoned) {
     if (event.kind === "shredded_410") {
-      return applyTombstonePurge(state, {
-        compartmentId: event.error.compartmentId ?? null,
-        shreddedSpaceId: event.error.shreddedSpaceId ?? state.spaceId,
-        cursor: event.error.snapshotCursor,
-      });
+      return handleShredded410Event(state, event);
     }
-    if (event.kind === "ws_event" && event.event.type === "compartment.shredded") {
+    if (
+      event.kind === "ws_event" &&
+      (event.event.type === "compartment.shredded" ||
+        event.event.type === "space.deleted" ||
+        event.event.type === "shared_space.tombstoned")
+    ) {
       return reconcileWsEvent(state, event);
     }
     return rejectTombstoned(state, event.kind);
@@ -316,11 +356,7 @@ export function reconcileThreadLedger(
     case "conflict_409":
       return reconcileConflict409(state, event);
     case "shredded_410":
-      return applyTombstonePurge(state, {
-        compartmentId: event.error.compartmentId ?? null,
-        shreddedSpaceId: event.error.shreddedSpaceId ?? state.spaceId,
-        cursor: event.error.snapshotCursor,
-      });
+      return handleShredded410Event(state, event);
     case "outbox_batch":
       return reconcileOutboxBatchEvent(state, event);
   }

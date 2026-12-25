@@ -15,6 +15,7 @@ import {
   isActiveStreamingPhase,
   isLiveNonTerminalPhase,
   isNonNullString,
+  isTerminalPhase,
   mapPublicRunStatusToPhase,
 } from "./helpers.ts";
 
@@ -26,12 +27,14 @@ type OutboxBatchEvent = Extract<ThreadLedgerEvent, { kind: "outbox_batch" }>;
 /**
  * Rule 3: Physically purge all cached thread entries and latch monotonic tombstone
  * so delayed HTTP snapshots or WS frames can never resurrect shredded compartments/spaces.
+ * Bot-only shreds (`shreddedSpaceId: null` + `shreddedBotId`) NEVER tombstone the enclosing personal space.
  */
 export function applyTombstonePurge(
   state: ThreadLedgerSnapshot,
   params: {
     readonly compartmentId?: string | null;
     readonly shreddedSpaceId?: string | null;
+    readonly shreddedBotId?: string | null;
     readonly affectsCurrentThread?: boolean;
     readonly cursor?: number;
     readonly extraRules?: readonly ThreadLedgerRuleId[];
@@ -43,10 +46,12 @@ export function applyTombstonePurge(
     ? dedupeAppend(state.shreddedCompartmentIds, [params.compartmentId])
     : [...state.shreddedCompartmentIds];
 
+  const isBotOnlyShred = params.shreddedSpaceId === null && isNonNullString(params.shreddedBotId);
   const affectsThisSpace =
     params.affectsCurrentThread !== undefined
       ? params.affectsCurrentThread
-      : !isNonNullString(params.shreddedSpaceId) || params.shreddedSpaceId === state.spaceId;
+      : !isBotOnlyShred && (!isNonNullString(params.shreddedSpaceId) || params.shreddedSpaceId === state.spaceId);
+
   const spaceIdToRecord = isNonNullString(params.shreddedSpaceId)
     ? params.shreddedSpaceId
     : affectsThisSpace
@@ -131,8 +136,8 @@ function mergeNonStreamingEntry(
 }
 
 /**
- * Rules 1, 2, 7, 9: Reconcile HTTP/SWR snapshot while preventing stale or pre-terminal snapshots
- * from overwriting live streaming turns.
+ * Rules 1, 2, 7, 9: Reconcile HTTP/SWR snapshot while preventing stale, pre-terminal,
+ * or regressive snapshots from overwriting live streaming or already-settled turns.
  */
 export function reconcileHttpSnapshot(
   state: ThreadLedgerSnapshot,
@@ -164,7 +169,7 @@ export function reconcileHttpSnapshot(
   const localById = new Map(state.entries.map((e) => [e.entryId, e]));
   const mergedEntries: ThreadLedgerEntry[] = [];
   const handledLocalIds = new Set<string>();
-  let protectedLiveStream = false;
+  let protectedEntry = false;
   let lockedReplay = false;
   let mutatedAny = false;
 
@@ -191,23 +196,36 @@ export function reconcileHttpSnapshot(
 
     handledLocalIds.add(local.entryId);
 
-    // Rule 2: Active streaming/stopping turn can ONLY be updated by an authoritative settled/suspended
-    // snapshot with strictly newer cursor and non-older request timestamp.
-    if (isLiveNonTerminalPhase(local.phase)) {
-      const incomingIsAuthoritativeTerminal =
-        (incoming.phase === "settled" || incoming.phase === "suspended") &&
-        incoming.lastAppliedCursor >= local.lastAppliedCursor &&
-        event.snapshotCursor > local.lastAppliedCursor &&
-        event.requestedAtMs >= local.lastUpdatedAtMs;
+    // B5: Terminal monotonicity — a settled entry for the same runId NEVER regresses to non-terminal.
+    const sameRun = local.runId === null || incoming.runId === null || local.runId === incoming.runId;
+    if (isTerminalPhase(local.phase) && sameRun && !isTerminalPhase(incoming.phase)) {
+      protectedEntry = true;
+      mergedEntries.push(local);
+      continue;
+    }
 
-      if (!incomingIsAuthoritativeTerminal) {
-        protectedLiveStream = true;
+    // B5 + Rule 2: Active streaming/stopping turn can ONLY be updated by an authoritative settled/suspended
+    // snapshot. Monotonic server cursor (`snapshotCursor > local.lastAppliedCursor`) takes precedence over
+    // client/server clock skew; equal cursor falls back to `requestedAtMs >= local.lastUpdatedAtMs`.
+    if (isLiveNonTerminalPhase(local.phase)) {
+      const incomingIsAuthoritativeTerminal = incoming.phase === "settled" || incoming.phase === "suspended";
+      const cursorStrictlyNewer =
+        event.snapshotCursor > local.lastAppliedCursor && incoming.lastAppliedCursor >= local.lastAppliedCursor;
+      const sameCursorNewerClock =
+        event.snapshotCursor === local.lastAppliedCursor &&
+        incoming.lastAppliedCursor >= local.lastAppliedCursor &&
+        event.requestedAtMs >= local.lastUpdatedAtMs &&
+        incoming.lastUpdatedAtMs > local.lastUpdatedAtMs;
+
+      if (!incomingIsAuthoritativeTerminal || (!cursorStrictlyNewer && !sameCursorNewerClock)) {
+        protectedEntry = true;
         mergedEntries.push(local);
         continue;
       }
     }
 
     if (incoming.lastAppliedCursor < local.lastAppliedCursor) {
+      protectedEntry = true;
       mergedEntries.push(local);
       continue;
     }
@@ -222,7 +240,7 @@ export function reconcileHttpSnapshot(
   for (const local of state.entries) {
     if (handledLocalIds.has(local.entryId)) continue;
     if (isLiveNonTerminalPhase(local.phase) || local.phase === "suspended") {
-      protectedLiveStream = true;
+      protectedEntry = true;
       mergedEntries.push(local);
     } else if (local.lastAppliedCursor >= event.snapshotCursor) {
       mergedEntries.push(local);
@@ -231,18 +249,18 @@ export function reconcileHttpSnapshot(
     }
   }
 
-  if (protectedLiveStream && !mutatedAny) {
+  if (protectedEntry && !mutatedAny) {
     return {
       nextState: state,
       applied: false,
       triggeredRules: ["R2_REJECT_STALE_HTTP_SNAPSHOT"],
-      rejectedReason: `HTTP snapshot (cursor ${event.snapshotCursor}) rejected to protect active streaming turn`,
+      rejectedReason: `HTTP snapshot (cursor ${event.snapshotCursor}) rejected to protect active or settled turn`,
       actions: ["none"],
     };
   }
 
   const rules: ThreadLedgerRuleId[] = ["R1_MONOTONIC_CURSOR_FENCE"];
-  if (protectedLiveStream) rules.push("R2_REJECT_STALE_HTTP_SNAPSHOT");
+  if (protectedEntry) rules.push("R2_REJECT_STALE_HTTP_SNAPSHOT");
   if (lockedReplay) rules.push("R9_NO_BLIND_REPLAY_ON_INTERRUPTED");
 
   const actions: ThreadLedgerEffectAction[] = lockedReplay ? ["disable_replay_control"] : ["none"];
@@ -265,22 +283,31 @@ export function reconcileHttpSnapshot(
 export function reconcileWsEvent(state: ThreadLedgerSnapshot, ev: WsEvent): ThreadLedgerReconcileResult {
   const daemonEv = ev.event;
 
-  // Rule 3: Post-shred `compartment.shredded` (`spaceId: null`) ALWAYS wins regardless of cursor order.
+  // B3 / Rule 3: `compartment.shredded` (`spaceId: null` post-B1 OR top-level `spaceId` in live security.ts).
   if (daemonEv.type === "compartment.shredded") {
     const payload = daemonEv.payload;
     const compartmentId = isNonNullString(payload.compartmentId) ? payload.compartmentId : daemonEv.entityId ?? null;
-    const shreddedSpaceId = isNonNullString(payload.shreddedSpaceId) ? payload.shreddedSpaceId : null;
+    const shreddedSpaceId = isNonNullString(payload.shreddedSpaceId)
+      ? payload.shreddedSpaceId
+      : daemonEv.spaceId;
+    const shreddedBotId = isNonNullString(payload.shreddedBotId) ? payload.shreddedBotId : null;
     return applyTombstonePurge(state, {
       compartmentId,
       shreddedSpaceId,
+      shreddedBotId,
       affectsCurrentThread: shreddedSpaceId === state.spaceId,
       cursor: daemonEv.cursor,
     });
   }
 
-  if (daemonEv.type === "space.deleted" && (daemonEv.spaceId === state.spaceId || daemonEv.entityId === state.spaceId)) {
+  if (
+    (daemonEv.type === "space.deleted" || daemonEv.type === "shared_space.tombstoned") &&
+    (daemonEv.spaceId === state.spaceId || daemonEv.entityId === state.spaceId)
+  ) {
     return applyTombstonePurge(state, {
+      compartmentId: isNonNullString(daemonEv.payload.compartmentId) ? daemonEv.payload.compartmentId : null,
       shreddedSpaceId: state.spaceId,
+      affectsCurrentThread: true,
       cursor: daemonEv.cursor,
     });
   }
@@ -307,13 +334,6 @@ export function reconcileWsEvent(state: ThreadLedgerSnapshot, ev: WsEvent): Thre
   }
 
   const payload = daemonEv.payload;
-  const runId = isNonNullString(payload.runId) ? payload.runId : daemonEv.entityId ?? null;
-  const turnId = isNonNullString(payload.turnId) ? payload.turnId : null;
-  const fiberId = isNonNullString(payload.suspendedFiberId)
-    ? payload.suspendedFiberId
-    : isNonNullString(payload.fiberId)
-      ? payload.fiberId
-      : null;
 
   if (daemonEv.type === "outbox.batch_delivered") {
     const batchId = isNonNullString(payload.batchId) ? payload.batchId : `ws_outbox_${daemonEv.cursor}`;
@@ -385,158 +405,7 @@ export function reconcileWsEvent(state: ThreadLedgerSnapshot, ev: WsEvent): Thre
     daemonEv.type === "s2.fiber_suspended" ||
     daemonEv.type === "s2.fiber_resumed"
   ) {
-    const idx = findEntryIndex(state.entries, { runId, turnId, fiberId });
-    const existing = idx !== -1 ? state.entries[idx]! : null;
-    const runStatus = isNonNullString(payload.runStatus) ? payload.runStatus : undefined;
-    const stopReason = isNonNullString(payload.stopReason) ? payload.stopReason : null;
-    const effectState = isNonNullString(payload.effectState) ? payload.effectState : null;
-    const unknownEffectIds = Array.isArray(payload.unknownEffectIds)
-      ? payload.unknownEffectIds.filter((id): id is string => isNonNullString(id))
-      : [];
-    const payloadReplayForbidden = payload.replayForbidden === true;
-    const lockReplay = hasHardReplayLockSignal({
-      runStatus,
-      stopReason,
-      replayForbidden: payloadReplayForbidden,
-      effectState,
-      unknownEffectIds,
-    });
-
-    // Rule 7: Never allow late non-terminal `s2.run_updated` (`running`) to revive a stopping run.
-    if (
-      existing &&
-      existing.stopRequested &&
-      existing.phase === "stopping" &&
-      daemonEv.type === "s2.run_updated" &&
-      (runStatus === "running" || runStatus === undefined)
-    ) {
-      return {
-        nextState: {
-          ...state,
-          localAppliedCursor: daemonEv.cursor,
-        },
-        applied: false,
-        triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE", "R7_DROP_LATE_STREAM_AFTER_STOP"],
-        rejectedReason: "Ignored non-terminal run update after explicit user stop",
-        actions: ["none"],
-      };
-    }
-
-    const rules: ThreadLedgerRuleId[] = ["R1_MONOTONIC_CURSOR_FENCE"];
-    const actions: ThreadLedgerEffectAction[] = [];
-
-    if (daemonEv.type === "s2.fiber_resumed") {
-      if (!existing) {
-        return {
-          nextState: { ...state, localAppliedCursor: daemonEv.cursor },
-          applied: true,
-          triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE", "R4_SINGLE_DECISION_PER_FIBER"],
-          actions: ["none"],
-        };
-      }
-      const nextEntries = [...state.entries];
-      nextEntries[idx] = {
-        ...existing,
-        fiberDecisionState: "settled",
-        suspendedFiberId: null,
-        lastAppliedCursor: daemonEv.cursor,
-        lastUpdatedAtMs: Math.max(existing.lastUpdatedAtMs, daemonEv.timestampMs),
-      };
-      return {
-        nextState: { ...state, localAppliedCursor: daemonEv.cursor, entries: nextEntries },
-        applied: true,
-        triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE", "R4_SINGLE_DECISION_PER_FIBER"],
-        actions: ["none"],
-      };
-    }
-
-    const baseEntry: ThreadLedgerEntry = existing ?? {
-      entryId: isNonNullString(payload.entryId)
-        ? payload.entryId
-        : turnId
-          ? `entry_${turnId}`
-          : runId
-            ? `entry_${runId}`
-            : `entry_${daemonEv.cursor}`,
-      spaceId: state.spaceId,
-      conversationId: state.conversationId,
-      turnId,
-      runId,
-      phase: "streaming",
-      observerConnected: true,
-      stopRequested: false,
-      replayForbidden: false,
-      suspendedFiberId: null,
-      streamText: "",
-      lastAppliedCursor: daemonEv.cursor,
-      lastUpdatedAtMs: daemonEv.timestampMs,
-      stopReason: null,
-      appliedOutboxItemIds: [],
-    };
-
-    let nextPhase = baseEntry.phase;
-    let nextSuspendedFiberId = baseEntry.suspendedFiberId;
-    let nextFiberDecisionState = baseEntry.fiberDecisionState;
-
-    if (daemonEv.type === "s2.run_started") {
-      nextPhase = baseEntry.observerConnected ? "streaming" : "detached_running";
-    } else if (daemonEv.type === "s2.fiber_suspended") {
-      nextPhase = "suspended";
-      nextSuspendedFiberId = fiberId ?? baseEntry.suspendedFiberId;
-      if (nextSuspendedFiberId !== baseEntry.suspendedFiberId || nextFiberDecisionState === undefined) {
-        nextFiberDecisionState = "pending";
-      }
-    } else if (daemonEv.type === "s2.run_updated") {
-      const mapped = mapPublicRunStatusToPhase(runStatus, baseEntry.observerConnected);
-      if (mapped) nextPhase = mapped;
-      if (nextPhase === "suspended" && fiberId) {
-        nextSuspendedFiberId = fiberId;
-        if (fiberId !== baseEntry.suspendedFiberId || nextFiberDecisionState === undefined) {
-          nextFiberDecisionState = "pending";
-        }
-      }
-    } else if (daemonEv.type === "s2.run_settled") {
-      nextPhase = runStatus === "suspended" && fiberId ? "suspended" : "settled";
-      nextSuspendedFiberId = nextPhase === "suspended" ? fiberId : null;
-      if (nextPhase === "settled" && baseEntry.suspendedFiberId !== null) {
-        nextFiberDecisionState = "settled";
-      }
-    }
-
-    const nextReplayForbidden = baseEntry.replayForbidden || lockReplay;
-    if (lockReplay) {
-      rules.push("R9_NO_BLIND_REPLAY_ON_INTERRUPTED");
-      actions.push("disable_replay_control");
-    }
-
-    const updatedEntry: ThreadLedgerEntry = {
-      ...baseEntry,
-      turnId: turnId ?? baseEntry.turnId,
-      runId: runId ?? baseEntry.runId,
-      phase: nextPhase,
-      replayForbidden: nextReplayForbidden,
-      suspendedFiberId: nextSuspendedFiberId,
-      ...(nextFiberDecisionState !== undefined ? { fiberDecisionState: nextFiberDecisionState } : {}),
-      stopReason: stopReason ?? baseEntry.stopReason,
-      lastAppliedCursor: daemonEv.cursor,
-      lastUpdatedAtMs: Math.max(baseEntry.lastUpdatedAtMs, daemonEv.timestampMs),
-    };
-
-    const nextEntries =
-      idx !== -1
-        ? state.entries.map((entry, i) => (i === idx ? updatedEntry : entry))
-        : [...state.entries, updatedEntry];
-
-    return {
-      nextState: {
-        ...state,
-        localAppliedCursor: daemonEv.cursor,
-        entries: nextEntries,
-      },
-      applied: true,
-      triggeredRules: dedupeRules(rules),
-      actions: dedupeActions(actions),
-    };
+    return reconcileS2LifecycleWsEvent(state, daemonEv);
   }
 
   // All other valid space events advance monotonic cursor without disturbing live streams.
@@ -548,6 +417,288 @@ export function reconcileWsEvent(state: ThreadLedgerSnapshot, ev: WsEvent): Thre
     applied: true,
     triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE"],
     actions: ["none"],
+  };
+}
+
+function reconcileS2LifecycleWsEvent(
+  state: ThreadLedgerSnapshot,
+  daemonEv: WsEvent["event"],
+): ThreadLedgerReconcileResult {
+  const payload = daemonEv.payload;
+  // M2: Only `s2.run_*` events use `entityId` as `runId`; `s2.fiber_*` events set `entityId === fiberId`.
+  const runId = isNonNullString(payload.runId)
+    ? payload.runId
+    : daemonEv.type.startsWith("s2.run_")
+      ? (daemonEv.entityId ?? null)
+      : null;
+  const turnId = isNonNullString(payload.turnId) ? payload.turnId : null;
+  const runStatus = isNonNullString(payload.runStatus) ? payload.runStatus : undefined;
+  const stopReason = isNonNullString(payload.stopReason) ? payload.stopReason : null;
+  const effectState = isNonNullString(payload.effectState) ? payload.effectState : null;
+  const unknownEffectIds = Array.isArray(payload.unknownEffectIds)
+    ? payload.unknownEffectIds.filter((id): id is string => isNonNullString(id))
+    : [];
+  const lockReplay = hasHardReplayLockSignal({
+    runStatus,
+    stopReason,
+    replayForbidden: payload.replayForbidden === true,
+    effectState,
+    unknownEffectIds,
+  });
+
+  // B2: Live `s2.fiber_resumed` settles OLD `payload.fiberId` (`approved: false` -> `"rejected"`),
+  // supports chained NEW `payload.suspendedFiberId`, `runStatus`, `stopReason`, `effectState`, and Rule 9 hard lock.
+  if (daemonEv.type === "s2.fiber_resumed") {
+    const resolvedFiberId = isNonNullString(payload.fiberId) ? payload.fiberId : daemonEv.entityId ?? null;
+    const chainedFiberId =
+      isNonNullString(payload.suspendedFiberId) && payload.suspendedFiberId !== resolvedFiberId
+        ? payload.suspendedFiberId
+        : null;
+    const approved = typeof payload.approved === "boolean" ? payload.approved : undefined;
+    const settledFiberState = approved === false ? ("rejected" as const) : ("settled" as const);
+
+    const idx = findEntryIndex(state.entries, { fiberId: resolvedFiberId, runId, turnId });
+    const existing = idx !== -1 ? state.entries[idx]! : null;
+
+    const rules: ThreadLedgerRuleId[] = ["R1_MONOTONIC_CURSOR_FENCE", "R4_SINGLE_DECISION_PER_FIBER"];
+    const actions: ThreadLedgerEffectAction[] = [];
+    if (lockReplay) {
+      rules.push("R9_NO_BLIND_REPLAY_ON_INTERRUPTED");
+      actions.push("disable_replay_control");
+    }
+    if (chainedFiberId !== null) {
+      actions.push("surface_immediate_approval");
+    }
+
+    if (!existing && !chainedFiberId && !runStatus && !lockReplay && !runId) {
+      return {
+        nextState: { ...state, localAppliedCursor: daemonEv.cursor },
+        applied: true,
+        triggeredRules: dedupeRules(rules),
+        actions: dedupeActions(actions),
+      };
+    }
+
+    const baseEntry: ThreadLedgerEntry = existing ?? {
+      entryId: isNonNullString(payload.entryId)
+        ? payload.entryId
+        : turnId
+          ? `entry_${turnId}`
+          : runId
+            ? `entry_${runId}`
+            : `entry_${resolvedFiberId ?? daemonEv.cursor}`,
+      spaceId: state.spaceId,
+      conversationId: state.conversationId,
+      turnId,
+      runId,
+      phase: "settled",
+      observerConnected: true,
+      stopRequested: false,
+      replayForbidden: false,
+      suspendedFiberId: null,
+      streamText: "",
+      lastAppliedCursor: daemonEv.cursor,
+      lastUpdatedAtMs: daemonEv.timestampMs,
+      stopReason: null,
+      appliedOutboxItemIds: [],
+    };
+
+    const mappedRunPhase = runStatus ? mapPublicRunStatusToPhase(runStatus, baseEntry.observerConnected) : null;
+    const nextPhase =
+      chainedFiberId !== null
+        ? "suspended"
+        : mappedRunPhase ??
+          (approved === false || lockReplay || payload.continuationCompleted !== undefined
+            ? "settled"
+            : baseEntry.phase === "suspended"
+              ? "settled"
+              : baseEntry.phase);
+
+    const updated: ThreadLedgerEntry = {
+      ...baseEntry,
+      turnId: turnId ?? baseEntry.turnId,
+      runId: runId ?? baseEntry.runId,
+      phase: nextPhase,
+      replayForbidden: baseEntry.replayForbidden || lockReplay,
+      suspendedFiberId: chainedFiberId,
+      fiberDecisionState: chainedFiberId !== null ? "pending" : settledFiberState,
+      stopReason: stopReason ?? baseEntry.stopReason,
+      lastAppliedCursor: daemonEv.cursor,
+      lastUpdatedAtMs: Math.max(baseEntry.lastUpdatedAtMs, daemonEv.timestampMs),
+    };
+
+    const nextEntries =
+      idx !== -1
+        ? state.entries.map((entry, i) => (i === idx ? updated : entry))
+        : [...state.entries, updated];
+
+    return {
+      nextState: { ...state, localAppliedCursor: daemonEv.cursor, entries: nextEntries },
+      applied: true,
+      triggeredRules: dedupeRules(rules),
+      actions: dedupeActions(actions),
+    };
+  }
+
+  // M1: For `s2.run_started`, match strictly by `runId` (or explicit `entryId`), so a brand-new `runId`
+  // starts a fresh non-stopped entry instead of inheriting a prior stopped run's latch.
+  const fiberId = isNonNullString(payload.suspendedFiberId)
+    ? payload.suspendedFiberId
+    : isNonNullString(payload.fiberId)
+      ? payload.fiberId
+      : daemonEv.type === "s2.fiber_suspended"
+        ? (daemonEv.entityId ?? null)
+        : null;
+
+  const explicitEntryId = isNonNullString(payload.entryId) ? payload.entryId : null;
+  const idx =
+    daemonEv.type === "s2.run_started"
+      ? findEntryIndex(state.entries, { entryId: explicitEntryId, runId })
+      : findEntryIndex(state.entries, { entryId: explicitEntryId, runId, turnId, fiberId });
+  const existing = idx !== -1 ? state.entries[idx]! : null;
+
+  // M1 / Rule 7: For a stopped runId (whether `stopping` OR `settled(user_stop)`), drop late non-terminal
+  // `s2.run_updated` and `s2.fiber_suspended` frames WITHOUT mutating `nextState` or firing subscribers.
+  const existingStoppedForSameRun =
+    existing !== null &&
+    (existing.stopRequested ||
+      existing.phase === "stopping" ||
+      (existing.phase === "settled" && existing.stopReason === "user_stop")) &&
+    (runId === null || existing.runId === null || existing.runId === runId);
+
+  if (
+    existingStoppedForSameRun &&
+    ((daemonEv.type === "s2.run_updated" && (runStatus === "running" || runStatus === undefined)) ||
+      daemonEv.type === "s2.fiber_suspended")
+  ) {
+    return {
+      nextState: state,
+      applied: false,
+      triggeredRules: ["R7_DROP_LATE_STREAM_AFTER_STOP"],
+      rejectedReason: `Dropped late '${daemonEv.type}' for explicitly stopped run`,
+      actions: ["none"],
+    };
+  }
+
+  // B5: Terminal monotonicity on WS too — an already-settled runId NEVER regresses to `running`/`suspended`.
+  const existingSettledForSameRun =
+    existing !== null &&
+    isTerminalPhase(existing.phase) &&
+    (runId === null || existing.runId === null || existing.runId === runId);
+  if (
+    existingSettledForSameRun &&
+    ((daemonEv.type === "s2.run_updated" && (runStatus === "running" || runStatus === "suspended" || runStatus === undefined)) ||
+      daemonEv.type === "s2.fiber_suspended")
+  ) {
+    return {
+      nextState: state,
+      applied: false,
+      triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE"],
+      rejectedReason: `Dropped late non-terminal '${daemonEv.type}' over already-settled run`,
+      actions: ["none"],
+    };
+  }
+
+  const rules: ThreadLedgerRuleId[] = ["R1_MONOTONIC_CURSOR_FENCE"];
+  const actions: ThreadLedgerEffectAction[] = [];
+
+  // M1: If `s2.run_started` reuses an entryId with a NEW distinct `runId`, reset old stop/replay latches.
+  const startingFreshRunOnReusedEntry =
+    daemonEv.type === "s2.run_started" && existing !== null && runId !== null && existing.runId !== runId;
+
+  const baseEntry: ThreadLedgerEntry =
+    existing && !startingFreshRunOnReusedEntry
+      ? existing
+      : {
+          entryId:
+            explicitEntryId ??
+            (existing && startingFreshRunOnReusedEntry
+              ? existing.entryId
+              : turnId
+                ? `entry_${turnId}`
+                : runId
+                  ? `entry_${runId}`
+                  : fiberId
+                    ? `entry_${fiberId}`
+                    : `entry_${daemonEv.cursor}`),
+          spaceId: state.spaceId,
+          conversationId: state.conversationId,
+          turnId,
+          runId,
+          phase: "streaming",
+          observerConnected: true,
+          stopRequested: false,
+          replayForbidden: false,
+          suspendedFiberId: null,
+          streamText: "",
+          lastAppliedCursor: daemonEv.cursor,
+          lastUpdatedAtMs: daemonEv.timestampMs,
+          stopReason: null,
+          appliedOutboxItemIds: [],
+        };
+
+  let nextPhase = baseEntry.phase;
+  let nextSuspendedFiberId = baseEntry.suspendedFiberId;
+  let nextFiberDecisionState = baseEntry.fiberDecisionState;
+
+  if (daemonEv.type === "s2.run_started") {
+    nextPhase = baseEntry.observerConnected ? "streaming" : "detached_running";
+  } else if (daemonEv.type === "s2.fiber_suspended") {
+    nextPhase = "suspended";
+    nextSuspendedFiberId = fiberId ?? baseEntry.suspendedFiberId;
+    if (nextSuspendedFiberId !== baseEntry.suspendedFiberId || nextFiberDecisionState === undefined) {
+      nextFiberDecisionState = "pending";
+    }
+  } else if (daemonEv.type === "s2.run_updated") {
+    const mapped = mapPublicRunStatusToPhase(runStatus, baseEntry.observerConnected);
+    if (mapped) nextPhase = mapped;
+    if (nextPhase === "suspended" && fiberId) {
+      nextSuspendedFiberId = fiberId;
+      if (fiberId !== baseEntry.suspendedFiberId || nextFiberDecisionState === undefined) {
+        nextFiberDecisionState = "pending";
+      }
+    }
+  } else if (daemonEv.type === "s2.run_settled") {
+    nextPhase = runStatus === "suspended" && fiberId ? "suspended" : "settled";
+    nextSuspendedFiberId = nextPhase === "suspended" ? fiberId : null;
+    if (nextPhase === "settled" && baseEntry.suspendedFiberId !== null) {
+      nextFiberDecisionState = "settled";
+    }
+  }
+
+  const nextReplayForbidden = baseEntry.replayForbidden || lockReplay;
+  if (lockReplay) {
+    rules.push("R9_NO_BLIND_REPLAY_ON_INTERRUPTED");
+    actions.push("disable_replay_control");
+  }
+
+  const updatedEntry: ThreadLedgerEntry = {
+    ...baseEntry,
+    turnId: turnId ?? baseEntry.turnId,
+    runId: runId ?? baseEntry.runId,
+    phase: nextPhase,
+    replayForbidden: nextReplayForbidden,
+    suspendedFiberId: nextSuspendedFiberId,
+    ...(nextFiberDecisionState !== undefined ? { fiberDecisionState: nextFiberDecisionState } : {}),
+    stopReason: stopReason ?? baseEntry.stopReason,
+    lastAppliedCursor: daemonEv.cursor,
+    lastUpdatedAtMs: Math.max(baseEntry.lastUpdatedAtMs, daemonEv.timestampMs),
+  };
+
+  const nextEntries =
+    idx !== -1
+      ? state.entries.map((entry, i) => (i === idx ? updatedEntry : entry))
+      : [...state.entries, updatedEntry];
+
+  return {
+    nextState: {
+      ...state,
+      localAppliedCursor: daemonEv.cursor,
+      entries: nextEntries,
+    },
+    applied: true,
+    triggeredRules: dedupeRules(rules),
+    actions: dedupeActions(actions),
   };
 }
 
@@ -564,6 +715,7 @@ export function reconcileConflict409(
     return applyTombstonePurge(state, {
       compartmentId: err.capturedBasis?.compartmentId ?? null,
       shreddedSpaceId: err.capturedBasis?.spaceId ?? err.spaceId ?? state.spaceId,
+      affectsCurrentThread: true,
       cursor: err.snapshotCursor,
       extraRules: ["R5_CONFLICT_409_ROUTING"],
     });
@@ -578,10 +730,10 @@ export function reconcileConflict409(
 
   if (err.code === "already_settled") {
     const target = idx !== -1 ? state.entries[idx]! : null;
+    // m1: Guard against `target === null` (`undefined !== null` would evaluate true).
     const fiberInvolved =
       isNonNullString(err.fiberId) ||
-      target?.suspendedFiberId !== null ||
-      target?.fiberDecisionState !== undefined;
+      (target !== null && (target.suspendedFiberId !== null || target.fiberDecisionState !== undefined));
     const nextEntries = target
       ? state.entries.map((entry, i) =>
           i === idx
@@ -729,7 +881,9 @@ export function reconcileOutboxBatchEvent(
     };
   }
 
-  if (newItemIds.length === 0 && !cursorAdvances) {
+  // M5: On an empty thread (no entries yet to store `appliedOutboxItemIds`), deduplicate by watermark.
+  const duplicateOnEmptyThread = state.entries.length === 0 && !cursorAdvances;
+  if (duplicateOnEmptyThread || (newItemIds.length === 0 && !cursorAdvances)) {
     return {
       nextState: state,
       applied: false,

@@ -7,6 +7,7 @@ export {
   reconcileThreadLedger,
 } from "./reconcile.ts";
 export {
+  deepFreeze,
   extractSnapshotCursor,
   hasHardReplayLockSignal,
   isActiveStreamingPhase,
@@ -54,12 +55,14 @@ export type {
   OutboxReceiptRecord,
   PyramidSummary,
   RegisterThreadOptions,
+  ReleaseFiberDecisionOptions,
   ReplayGuardResult,
   ReplayLockedReason,
   ReplayLockInfo,
   S2ResumeResponse,
   S2RunStopResponse,
   S2TouchedNoteRef,
+  Shredded410Context,
   StreamFragmentInput,
   StreamProgressState,
   TerminalRunOutcome,

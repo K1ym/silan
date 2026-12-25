@@ -88,7 +88,7 @@ export type ThreadSelector = ThreadId | ThreadKey;
 /** Rule 6: Transport observation state decoupled from remote run execution lifecycle. */
 export type ConnectionState = "connected" | "reconnecting" | "disconnected";
 
-export type ObserverDetachReason = "tab_hidden" | "unmount" | "network_drop" | "navigation";
+export type ObserverDetachReason = Extract<ThreadLedgerEvent, { kind: "observer_detached" }>["reason"];
 
 /**
  * Honest terminal outcome projection (Rule 9):
@@ -145,6 +145,8 @@ export interface FiberLockRecord {
   readonly spaceId: string;
   readonly conversationId: string;
   readonly entryId: string | null;
+  readonly botId: string | null;
+  readonly botCompartmentId: string | null;
   readonly state: ThreadLedgerFiberDecisionState;
   readonly approved: boolean | null;
   readonly sourceSurface: FiberDecisionSurface | null;
@@ -152,6 +154,17 @@ export interface FiberLockRecord {
   readonly settledAtMs: number | null;
   readonly invalidationReason: string | null;
   readonly cardMeta: ApprovalConfirmationCardMeta | null;
+}
+
+export interface ReleaseFiberDecisionOptions {
+  readonly reason?: string;
+  readonly occurredAtMs?: number;
+}
+
+export interface Shredded410Context {
+  readonly spaceId?: string | null;
+  readonly compartmentId?: string | null;
+  readonly occurredAtMs?: number;
 }
 
 /** Rule 5: Deterministic client routing table for structured HTTP 409 conflicts. */
@@ -243,6 +256,7 @@ export interface LedgerStoreSnapshot {
   readonly threads: Readonly<Record<ThreadId, ThreadViewSnapshot>>;
   readonly shreddedCompartmentIds: readonly string[];
   readonly shreddedSpaceIds: readonly string[];
+  readonly shreddedBotIds: readonly string[];
   readonly fiberLocks: Readonly<Record<string, FiberLockRecord>>;
 }
 
@@ -337,6 +351,8 @@ export interface ThreadStateLedger {
   applyOutboxCursor(cursor: OutboxDeliveryCursor): LedgerMutationOutcome;
   applyStreamFragment(spaceId: string, conversationId: string, fragment: StreamFragmentInput): LedgerMutationOutcome;
   beginFiberDecision(input: BeginFiberDecisionInput): ThreadLedgerReconcileResult;
+  releaseFiberDecision(fiberId: string, options?: ReleaseFiberDecisionOptions): LedgerMutationOutcome;
+  reconcileShredded410(error: CompartmentShreddedError, context?: Shredded410Context): LedgerMutationOutcome;
   registerApprovalCard(
     spaceId: string,
     conversationId: string,

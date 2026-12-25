@@ -16,7 +16,6 @@ import type {
   ReplayLockedReason,
   TerminalRunOutcome,
   ThreadId,
-  ThreadSelector,
 } from "./types.ts";
 
 export const THREAD_ID_SEPARATOR = "::" as const;
@@ -25,17 +24,34 @@ export function makeThreadId(spaceId: string, conversationId: string): ThreadId 
   return `${spaceId}${THREAD_ID_SEPARATOR}${conversationId}`;
 }
 
-export function resolveThreadIdFromSelector(
-  selector: ThreadSelector,
-  knownThreadIds?: ReadonlyMap<string, ThreadId>,
-): ThreadId | null {
-  if (typeof selector !== "string") {
-    return makeThreadId(selector.spaceId, selector.conversationId);
+/** Browser-pure recursive freeze ensuring immutable snapshots for React 19 `useSyncExternalStore`. */
+export function deepFreeze<T>(value: T): T {
+  if (value === null || typeof value !== "object") return value;
+  if (Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      deepFreeze(value[i]);
+    }
+  } else {
+    for (const key of Object.keys(value as Record<string, unknown>)) {
+      deepFreeze((value as Record<string, unknown>)[key]);
+    }
   }
-  if (selector.includes(THREAD_ID_SEPARATOR)) {
-    return selector;
+  return value;
+}
+
+/** Browser-pure deep clone for plain JSON-like structures (defensive isolation against caller mutation). */
+export function deepClonePlain<T>(value: T): T {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => deepClonePlain(item)) as unknown as T;
   }
-  return knownThreadIds?.get(selector) ?? null;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value as Record<string, unknown>)) {
+    out[key] = deepClonePlain((value as Record<string, unknown>)[key]);
+  }
+  return out as T;
 }
 
 export function dedupeAppend<T>(existing: readonly T[], additions: readonly T[]): T[] {
@@ -133,6 +149,8 @@ export function hasHardReplayLockSignal(input: ReplaySignalInput): boolean {
   if (
     input.effectState === "outcome_unknown" ||
     input.effectState === "OutcomeUnknown" ||
+    input.effectState === "dispatched" ||
+    input.effectState === "Dispatched" ||
     input.effectState === "compensation_incomplete"
   ) {
     return true;
@@ -153,6 +171,8 @@ export function resolveReplayLock(input: ReplaySignalInput): ReplayLockInfo {
   if (
     input.effectState === "outcome_unknown" ||
     input.effectState === "OutcomeUnknown" ||
+    input.effectState === "dispatched" ||
+    input.effectState === "Dispatched" ||
     (input.unknownEffectIds?.length ?? 0) > 0 ||
     input.hasAmbiguousBatch === true
   ) {
@@ -205,6 +225,8 @@ export function resolveHonestTerminalOutcome(params: {
   if (
     params.effectState === "outcome_unknown" ||
     params.effectState === "OutcomeUnknown" ||
+    params.effectState === "dispatched" ||
+    params.effectState === "Dispatched" ||
     (params.unknownEffectIds?.length ?? 0) > 0
   ) {
     return "outcome_unknown";
@@ -229,10 +251,12 @@ export function resolveHonestTerminalOutcome(params: {
   if (params.continuationCompleted === false) {
     return "continuation_incomplete";
   }
+  // B4: Normal completed runs with dispatched effects legitimately carry `replayForbidden: true`
+  // (`apps/daemon/src/s2/run-status.ts:414-421`). Preserve `"completed"` while keeping `canReplay: false`.
+  if (params.runStatus === "completed") return "completed";
   if (params.replayForbidden === true) {
     return "outcome_unknown";
   }
-  if (params.runStatus === "completed") return "completed";
   return null;
 }
 

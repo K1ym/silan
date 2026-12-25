@@ -21,6 +21,7 @@ import {
   hasHardReplayLockSignal,
   isLiveNonTerminalPhase,
   isNonNullString,
+  isTerminalPhase,
   mapPublicRunStatusToPhase,
   mergeMonotonicCostState,
   resolveHonestTerminalOutcome,
@@ -29,6 +30,7 @@ import {
   dispatchThreadEventInternal,
   getOrEnsureThread,
   recordStopLatches,
+  resolveThread,
   upsertEntryInThread,
 } from "./store-dispatch.ts";
 import {
@@ -47,7 +49,7 @@ function applySingleRunViewToThread(
   store: InternalStoreState,
   thread: InternalThreadState,
   view: DetachedRunStatusView,
-  snapshotCursor: MonotonicCursor,
+  explicitCursor: MonotonicCursor | undefined,
   requestedAtMs: number,
   dirtyThreads: Set<ThreadId>,
 ): { applied: boolean; rules: ThreadLedgerRuleId[]; actions: ThreadLedgerEffectAction[]; rejectedReason?: string } {
@@ -61,13 +63,39 @@ function applySingleRunViewToThread(
   const actions: ThreadLedgerEffectAction[] = [];
 
   const isTerminalOrSuspended = view.runStatus !== "running";
+  const sameRun = local !== null && (local.runId === null || local.runId === view.runId);
+
+  // B5: Terminal monotonicity — an already-settled run NEVER regresses back to non-terminal `running`.
+  if (local && sameRun && isTerminalPhase(local.phase) && !isTerminalOrSuspended) {
+    return {
+      applied: false,
+      rules: ["R1_MONOTONIC_CURSOR_FENCE", "R2_REJECT_STALE_HTTP_SNAPSHOT"],
+      actions: ["none"],
+      rejectedReason: `Rejected non-terminal run status '${view.runStatus}' over already-settled run '${view.runId}'`,
+    };
+  }
+
+  // B5: Without an explicit cursor, reject stale snapshots older than local entry timestamp.
+  if (local && sameRun && explicitCursor === undefined && requestedAtMs <= local.lastUpdatedAtMs) {
+    return {
+      applied: false,
+      rules: ["R1_MONOTONIC_CURSOR_FENCE", "R2_REJECT_STALE_HTTP_SNAPSHOT"],
+      actions: ["none"],
+      rejectedReason: `Rejected cursorless stale snapshot for '${view.runId}' (requestedAtMs ${requestedAtMs} <= ${local.lastUpdatedAtMs})`,
+    };
+  }
+
+  // B5 + Rule 2: For live streaming/stopping turns, monotonic server cursor (`explicitCursor > local.lastAppliedCursor`)
+  // takes precedence over client/server clock skew; equal or absent cursor falls back to `requestedAtMs`.
   if (local && isLiveNonTerminalPhase(local.phase)) {
-    const canTransition =
-      isTerminalOrSuspended &&
-      snapshotCursor >= local.lastAppliedCursor &&
-      requestedAtMs >= local.lastUpdatedAtMs &&
-      (snapshotCursor > local.lastAppliedCursor || requestedAtMs > local.lastUpdatedAtMs);
-    if (!canTransition) {
+    const cursorStrictlyNewer = explicitCursor !== undefined && explicitCursor > local.lastAppliedCursor;
+    const sameCursorNewerClock =
+      explicitCursor !== undefined &&
+      explicitCursor === local.lastAppliedCursor &&
+      requestedAtMs >= local.lastUpdatedAtMs;
+    const cursorlessNewerClock = explicitCursor === undefined && requestedAtMs > local.lastUpdatedAtMs;
+
+    if (!isTerminalOrSuspended || (!cursorStrictlyNewer && !sameCursorNewerClock && !cursorlessNewerClock)) {
       return {
         applied: false,
         rules: ["R2_REJECT_STALE_HTTP_SNAPSHOT"],
@@ -100,29 +128,41 @@ function applySingleRunViewToThread(
 
   const entryId = local?.entryId ?? (view.turnId ? `entry_${view.turnId}` : `entry_${view.runId}`);
   const existingFiberLock = view.suspendedFiberId ? store.fiberLocks.get(view.suspendedFiberId) : null;
+  const fiberAlreadyTerminal =
+    existingFiberLock !== null &&
+    existingFiberLock !== undefined &&
+    (existingFiberLock.state === "settled" ||
+      existingFiberLock.state === "rejected" ||
+      existingFiberLock.state === "stale");
+
+  const effectiveSuspendedFiberId =
+    nextPhase === "suspended" && view.suspendedFiberId !== null && !fiberAlreadyTerminal
+      ? view.suspendedFiberId
+      : null;
   const nextFiberDecisionState =
-    nextPhase === "suspended" && view.suspendedFiberId !== null
+    effectiveSuspendedFiberId !== null
       ? existingFiberLock?.state ?? local?.fiberDecisionState ?? "pending"
       : local?.fiberDecisionState;
 
+  const nextEntryCursor = Math.max(local?.lastAppliedCursor ?? 0, explicitCursor ?? 0);
   const nextEntry: ThreadLedgerEntry = {
     entryId,
     spaceId: thread.spaceId,
     conversationId: thread.conversationId,
     turnId: view.turnId ?? local?.turnId ?? null,
     runId: view.runId,
-    phase: nextPhase,
+    phase: effectiveSuspendedFiberId === null && nextPhase === "suspended" ? "settled" : nextPhase,
     observerConnected,
     stopRequested:
       (local?.stopRequested ?? false) || view.stopReason === "user_stop" || view.runStatus === "stopped",
     replayForbidden: nextReplayForbidden,
-    suspendedFiberId: nextPhase === "suspended" ? view.suspendedFiberId : null,
+    suspendedFiberId: effectiveSuspendedFiberId,
     ...(nextFiberDecisionState !== undefined ? { fiberDecisionState: nextFiberDecisionState } : {}),
     streamText:
       view.replyText !== null && nextPhase === "settled"
         ? view.replyText
         : local?.streamText ?? view.replyText ?? "",
-    lastAppliedCursor: Math.max(local?.lastAppliedCursor ?? 0, snapshotCursor),
+    lastAppliedCursor: nextEntryCursor,
     lastUpdatedAtMs: Math.max(local?.lastUpdatedAtMs ?? 0, view.endedAtMs ?? view.startedAtMs, requestedAtMs),
     stopReason: view.stopReason ?? local?.stopReason ?? null,
     appliedOutboxItemIds: local ? [...local.appliedOutboxItemIds] : [],
@@ -149,7 +189,7 @@ function applySingleRunViewToThread(
     };
   }
   aux.terminalOutcome =
-    nextPhase === "settled"
+    nextEntry.phase === "settled"
       ? resolveHonestTerminalOutcome({
           runStatus: view.runStatus,
           stopReason: view.stopReason,
@@ -159,22 +199,87 @@ function applySingleRunViewToThread(
         })
       : null;
 
-  if (nextPhase === "suspended" && view.suspendedFiberId !== null) {
+  if (effectiveSuspendedFiberId !== null) {
     ensurePendingFiberLock(store, {
-      fiberId: view.suspendedFiberId,
+      fiberId: effectiveSuspendedFiberId,
       spaceId: thread.spaceId,
       conversationId: thread.conversationId,
       entryId,
     });
   }
 
-  thread.ledger = {
-    ...thread.ledger,
-    localAppliedCursor: Math.max(thread.ledger.localAppliedCursor, snapshotCursor),
-  };
-  store.highWaterCursor = Math.max(store.highWaterCursor, thread.ledger.localAppliedCursor);
+  if (explicitCursor !== undefined) {
+    thread.ledger = {
+      ...thread.ledger,
+      localAppliedCursor: Math.max(thread.ledger.localAppliedCursor, explicitCursor),
+    };
+    store.highWaterCursor = Math.max(store.highWaterCursor, thread.ledger.localAppliedCursor);
+  }
   dirtyThreads.add(thread.threadId);
   return { applied: true, rules: dedupeRules(rules), actions: dedupeActions(actions) };
+}
+
+function ensureRecoverySuspendedEntry(
+  store: InternalStoreState,
+  thread: InternalThreadState,
+  fiberId: string,
+  turnId: string | null,
+  explicitCursor: MonotonicCursor | undefined,
+  requestedAtMs: number,
+): boolean {
+  const existingLock = store.fiberLocks.get(fiberId);
+  if (
+    existingLock &&
+    (existingLock.state === "settled" || existingLock.state === "rejected" || existingLock.state === "stale")
+  ) {
+    return false;
+  }
+
+  const idx = findEntryIndex(thread.ledger.entries, { fiberId, turnId });
+  const existing = idx !== -1 ? thread.ledger.entries[idx]! : null;
+  if (existing && (isTerminalPhase(existing.phase) || existing.stopRequested)) {
+    return false;
+  }
+
+  const entryId = existing?.entryId ?? (turnId ? `entry_${turnId}` : `entry_recovery_${fiberId}`);
+  if (!existing || existing.suspendedFiberId !== fiberId) {
+    const nextEntry: ThreadLedgerEntry = existing
+      ? {
+          ...existing,
+          phase: "suspended",
+          suspendedFiberId: fiberId,
+          fiberDecisionState: existingLock?.state ?? existing.fiberDecisionState ?? "pending",
+          lastAppliedCursor: Math.max(existing.lastAppliedCursor, explicitCursor ?? 0),
+          lastUpdatedAtMs: Math.max(existing.lastUpdatedAtMs, requestedAtMs),
+        }
+      : {
+          entryId,
+          spaceId: thread.spaceId,
+          conversationId: thread.conversationId,
+          turnId,
+          runId: null,
+          phase: "suspended",
+          observerConnected: store.connectionState === "connected",
+          stopRequested: false,
+          replayForbidden: false,
+          suspendedFiberId: fiberId,
+          fiberDecisionState: existingLock?.state ?? "pending",
+          streamText: "",
+          lastAppliedCursor: Math.max(thread.ledger.localAppliedCursor, explicitCursor ?? 0),
+          lastUpdatedAtMs: requestedAtMs,
+          stopReason: null,
+          appliedOutboxItemIds: [],
+        };
+    upsertEntryInThread(thread, nextEntry, idx);
+  }
+
+  ensurePendingFiberLock(store, {
+    fiberId,
+    spaceId: thread.spaceId,
+    conversationId: thread.conversationId,
+    entryId,
+  });
+  return true;
 }
 
 export function reconcileConversationTurnsInStore(
@@ -202,36 +307,43 @@ export function reconcileConversationTurnsInStore(
     };
   }
 
-  const { thread, created } = getOrEnsureThread(store, response.spaceId, conversationId);
-  if (thread.ledger.tombstoned) {
+  // M4: Inspect existing thread BEFORE creating to avoid leaving phantom empty threads on rejected calls.
+  const existingThread = resolveThread(store, { spaceId: response.spaceId, conversationId });
+  if (existingThread?.ledger.tombstoned) {
     return {
       applied: false,
       triggeredRules: ["R3_TOMBSTONE_PURGE_ON_410"],
-      rejectedReason: `Rejected conversation turns snapshot for tombstoned thread '${thread.threadId}'`,
+      rejectedReason: `Rejected conversation turns snapshot for tombstoned thread '${existingThread.threadId}'`,
       actions: ["none"],
     };
   }
 
-  const snapshotCursor = extractSnapshotCursor(response) ?? thread.ledger.localAppliedCursor;
+  const explicitCursor = extractSnapshotCursor(response);
+  if (existingThread) {
+    const hasActiveStream = existingThread.ledger.entries.some((e) => isLiveNonTerminalPhase(e.phase));
+    if (explicitCursor !== undefined && explicitCursor < existingThread.ledger.localAppliedCursor) {
+      return {
+        applied: false,
+        triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE", "R2_REJECT_STALE_HTTP_SNAPSHOT"],
+        rejectedReason: `snapshotCursor (${explicitCursor}) < localAppliedCursor (${existingThread.ledger.localAppliedCursor})${hasActiveStream ? " over active streaming turn" : ""}`,
+        actions: ["none"],
+      };
+    }
+    if (
+      (explicitCursor === undefined || explicitCursor === existingThread.ledger.localAppliedCursor) &&
+      requestedAtMs < existingThread.lastSnapshotRequestedAtMs
+    ) {
+      return {
+        applied: false,
+        triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE", "R2_REJECT_STALE_HTTP_SNAPSHOT"],
+        rejectedReason: `Stale HTTP snapshot requestedAtMs (${requestedAtMs}) < lastSnapshotRequestedAtMs (${existingThread.lastSnapshotRequestedAtMs})`,
+        actions: ["none"],
+      };
+    }
+  }
+
+  const { thread, created } = getOrEnsureThread(store, response.spaceId, conversationId);
   const hasActiveStream = thread.ledger.entries.some((e) => isLiveNonTerminalPhase(e.phase));
-
-  if (snapshotCursor < thread.ledger.localAppliedCursor) {
-    return {
-      applied: false,
-      triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE", "R2_REJECT_STALE_HTTP_SNAPSHOT"],
-      rejectedReason: `snapshotCursor (${snapshotCursor}) < localAppliedCursor (${thread.ledger.localAppliedCursor})${hasActiveStream ? " over active streaming turn" : ""}`,
-      actions: ["none"],
-    };
-  }
-  if (snapshotCursor === thread.ledger.localAppliedCursor && requestedAtMs < thread.lastSnapshotRequestedAtMs) {
-    return {
-      applied: false,
-      triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE", "R2_REJECT_STALE_HTTP_SNAPSHOT"],
-      rejectedReason: `Stale HTTP snapshot requestedAtMs (${requestedAtMs}) < lastSnapshotRequestedAtMs (${thread.lastSnapshotRequestedAtMs})`,
-      actions: ["none"],
-    };
-  }
-
   const dirtyThreads = new Set<ThreadId>();
   if (created) dirtyThreads.add(thread.threadId);
   const allRules: ThreadLedgerRuleId[] = ["R1_MONOTONIC_CURSOR_FENCE"];
@@ -253,25 +365,51 @@ export function reconcileConversationTurnsInStore(
   let anyRunApplied = false;
   let anyRunRejectedForStream = false;
   for (const run of response.runs ?? []) {
-    const res = applySingleRunViewToThread(store, thread, run, snapshotCursor, requestedAtMs, dirtyThreads);
+    const runCursor = extractSnapshotCursor(run) ?? explicitCursor;
+    const res = applySingleRunViewToThread(store, thread, run, runCursor, requestedAtMs, dirtyThreads);
     allRules.push(...res.rules);
     allActions.push(...res.actions);
     if (res.applied) anyRunApplied = true;
     else if (res.rules.includes("R2_REJECT_STALE_HTTP_SNAPSHOT")) anyRunRejectedForStream = true;
   }
 
-  const cursorAdvanced = snapshotCursor > thread.ledger.localAppliedCursor;
+  // M3: Hydrate actionable `suspended` entries for BOTH top-level `response.recovery` and per-turn `turn.recovery`.
+  let anyRecoveryAdded = false;
+  if (response.recovery) {
+    if (ensureRecoverySuspendedEntry(store, thread, response.recovery.suspendedFiberId, null, explicitCursor, requestedAtMs)) {
+      anyRecoveryAdded = true;
+    }
+  }
+  for (const turn of response.turns) {
+    if (turn.recovery) {
+      if (
+        ensureRecoverySuspendedEntry(
+          store,
+          thread,
+          turn.recovery.suspendedFiberId,
+          turn.id,
+          explicitCursor,
+          requestedAtMs,
+        )
+      ) {
+        anyRecoveryAdded = true;
+      }
+    }
+  }
+
+  const cursorAdvanced = explicitCursor !== undefined && explicitCursor > thread.ledger.localAppliedCursor;
   if (
     hasActiveStream &&
     !turnsChanged &&
     !anyRunApplied &&
+    !anyRecoveryAdded &&
     !cursorAdvanced &&
     (anyRunRejectedForStream || (response.runs?.length ?? 0) === 0)
   ) {
     return {
       applied: false,
       triggeredRules: ["R2_REJECT_STALE_HTTP_SNAPSHOT"],
-      rejectedReason: `Conversation turns snapshot (cursor ${snapshotCursor}) rejected to protect active streaming turn`,
+      rejectedReason: `Conversation turns snapshot rejected to protect active streaming turn`,
       actions: ["none"],
     };
   }
@@ -279,20 +417,13 @@ export function reconcileConversationTurnsInStore(
   thread.lastSnapshotRequestedAtMs = Math.max(thread.lastSnapshotRequestedAtMs, requestedAtMs);
   thread.basisStale = false;
 
-  if (response.recovery) {
-    ensurePendingFiberLock(store, {
-      fiberId: response.recovery.suspendedFiberId,
-      spaceId: thread.spaceId,
-      conversationId: thread.conversationId,
-      entryId: null,
-    });
+  if (explicitCursor !== undefined) {
+    thread.ledger = {
+      ...thread.ledger,
+      localAppliedCursor: Math.max(thread.ledger.localAppliedCursor, explicitCursor),
+    };
+    store.highWaterCursor = Math.max(store.highWaterCursor, thread.ledger.localAppliedCursor);
   }
-
-  thread.ledger = {
-    ...thread.ledger,
-    localAppliedCursor: Math.max(thread.ledger.localAppliedCursor, snapshotCursor),
-  };
-  store.highWaterCursor = Math.max(store.highWaterCursor, thread.ledger.localAppliedCursor);
   dirtyThreads.add(thread.threadId);
   commitStoreChanges(store, dirtyThreads);
 
@@ -328,31 +459,44 @@ export function reconcileRunStatusInStore(
     };
   }
 
-  const { thread, created } = getOrEnsureThread(store, view.spaceId, conversationId);
-  if (thread.ledger.tombstoned) {
+  // M4: Inspect existing thread BEFORE creating to avoid phantom threads on rejected calls.
+  const existingThread = resolveThread(store, { spaceId: view.spaceId, conversationId });
+  if (existingThread?.ledger.tombstoned) {
     return {
       applied: false,
       triggeredRules: ["R3_TOMBSTONE_PURGE_ON_410"],
-      rejectedReason: `Rejected run status snapshot for tombstoned thread '${thread.threadId}'`,
+      rejectedReason: `Rejected run status snapshot for tombstoned thread '${existingThread.threadId}'`,
       actions: ["none"],
     };
   }
 
-  const snapshotCursor = extractSnapshotCursor(view) ?? thread.ledger.localAppliedCursor;
-  const hasActiveStream = thread.ledger.entries.some((e) => isLiveNonTerminalPhase(e.phase));
-  if (snapshotCursor < thread.ledger.localAppliedCursor) {
-    return {
-      applied: false,
-      triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE", "R2_REJECT_STALE_HTTP_SNAPSHOT"],
-      rejectedReason: `snapshotCursor (${snapshotCursor}) < localAppliedCursor (${thread.ledger.localAppliedCursor})${hasActiveStream ? " over active streaming turn" : ""}`,
-      actions: ["none"],
-    };
+  const explicitCursor = extractSnapshotCursor(view);
+  if (existingThread) {
+    const hasActiveStream = existingThread.ledger.entries.some((e) => isLiveNonTerminalPhase(e.phase));
+    if (explicitCursor !== undefined && explicitCursor < existingThread.ledger.localAppliedCursor) {
+      return {
+        applied: false,
+        triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE", "R2_REJECT_STALE_HTTP_SNAPSHOT"],
+        rejectedReason: `snapshotCursor (${explicitCursor}) < localAppliedCursor (${existingThread.ledger.localAppliedCursor})${hasActiveStream ? " over active streaming turn" : ""}`,
+        actions: ["none"],
+      };
+    }
+    if (explicitCursor === undefined && requestedAtMs < existingThread.lastSnapshotRequestedAtMs) {
+      return {
+        applied: false,
+        triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE", "R2_REJECT_STALE_HTTP_SNAPSHOT"],
+        rejectedReason: `Stale cursorless run status snapshot (requestedAtMs ${requestedAtMs} < ${existingThread.lastSnapshotRequestedAtMs})`,
+        actions: ["none"],
+      };
+    }
   }
 
+  const { thread, created } = getOrEnsureThread(store, view.spaceId, conversationId);
   const dirtyThreads = new Set<ThreadId>();
   if (created) dirtyThreads.add(thread.threadId);
-  const outcome = applySingleRunViewToThread(store, thread, view, snapshotCursor, requestedAtMs, dirtyThreads);
+  const outcome = applySingleRunViewToThread(store, thread, view, explicitCursor, requestedAtMs, dirtyThreads);
   if (dirtyThreads.size > 0 && outcome.applied) {
+    thread.lastSnapshotRequestedAtMs = Math.max(thread.lastSnapshotRequestedAtMs, requestedAtMs);
     commitStoreChanges(store, dirtyThreads);
   }
   return {
@@ -380,16 +524,17 @@ export function reconcileStopResponseInStore(
     };
   }
 
-  const { thread, created } = getOrEnsureThread(store, spaceId, conversationId);
-  if (thread.ledger.tombstoned) {
+  const existingThread = resolveThread(store, { spaceId, conversationId });
+  if (existingThread?.ledger.tombstoned) {
     return {
       applied: false,
       triggeredRules: ["R3_TOMBSTONE_PURGE_ON_410"],
-      rejectedReason: `Rejected stop response for tombstoned thread '${thread.threadId}'`,
+      rejectedReason: `Rejected stop response for tombstoned thread '${existingThread.threadId}'`,
       actions: ["none"],
     };
   }
 
+  const { thread, created } = getOrEnsureThread(store, spaceId, conversationId);
   const cursor = extractSnapshotCursor(response) ?? thread.ledger.localAppliedCursor;
   const idx = findEntryIndex(thread.ledger.entries, { runId: response.runId });
   const entry = idx !== -1 ? thread.ledger.entries[idx]! : null;
@@ -505,16 +650,17 @@ export function reconcileResumeResponseInStore(
     };
   }
 
-  const { thread, created } = getOrEnsureThread(store, spaceId, conversationId);
-  if (thread.ledger.tombstoned) {
+  const existingThread = resolveThread(store, { spaceId, conversationId });
+  if (existingThread?.ledger.tombstoned) {
     return {
       applied: false,
       triggeredRules: ["R3_TOMBSTONE_PURGE_ON_410"],
-      rejectedReason: `Rejected resume response for tombstoned thread '${thread.threadId}'`,
+      rejectedReason: `Rejected resume response for tombstoned thread '${existingThread.threadId}'`,
       actions: ["none"],
     };
   }
 
+  const { thread, created } = getOrEnsureThread(store, spaceId, conversationId);
   const dirtyThreads = new Set<ThreadId>();
   if (created) dirtyThreads.add(thread.threadId);
   const rules: ThreadLedgerRuleId[] = ["R4_SINGLE_DECISION_PER_FIBER"];
@@ -532,6 +678,8 @@ export function reconcileResumeResponseInStore(
     spaceId,
     conversationId,
     entryId,
+    botId: existingLock?.botId ?? null,
+    botCompartmentId: existingLock?.botCompartmentId ?? null,
     state: settledLockState,
     approved: existingLock?.approved ?? response.status !== "rejected",
     sourceSurface: existingLock?.sourceSurface ?? null,
@@ -640,6 +788,7 @@ export function reconcileResumeResponseInStore(
   aux.twoLineReceipt = response.twoLineReceipt ?? aux.twoLineReceipt;
   aux.touchedNotes = mergeTouchedNotes(aux.touchedNotes, response.touchedNotes ?? []);
   if (response.effectState === "OutcomeUnknown") aux.effectState = "outcome_unknown";
+  else if (response.effectState === "Dispatched") aux.effectState = "dispatched";
   else if (response.status === "compensation_incomplete") aux.effectState = "compensation_incomplete";
   else if (response.status === "rolled_back") aux.effectState = "rolled_back";
   else if (response.status === "committed" || response.status === "confirmed") aux.effectState = "confirmed";
