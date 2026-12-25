@@ -34,6 +34,8 @@ import type { ModelTurnMessage } from "../../../../packages/ports/src/model/inde
 import type { OutputRedactor } from "../../../../packages/secrets/src/index.ts";
 import { computeSpaceMandateFingerprint } from "../services/trust-cells.ts";
 import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "../runtime/basis.ts";
+import { inspectExecutorOutputPayload } from "../security/sensitive-write-guard.ts";
+import type { ActiveWorkTouchedTarget } from "./active-work-store.ts";
 import { discoverSpaceMcpS2Tools } from "./mcp-plugin.ts";
 import { isS2FiberShredded } from "./saga-backend.ts";
 import type { RuntimeS2RunConfig } from "./space-instructions.ts";
@@ -553,8 +555,11 @@ export function persistS2TurnOutcome(params: {
   const turnMessages = scrubAndRepairPersistedHistory(
     persistedFull.filter((m) => m.isCurrentTurn !== false),
   ).messages;
-  const safeFinalText = redactOutboundWireText(stepResult.text, params.redactor, deps.redactor);
+  let safeFinalText = redactOutboundWireText(stepResult.text, params.redactor, deps.redactor);
   if (safeFinalText.trim().length > 0) {
+    const outFw = space ? deps.getLeakFirewallForSpace(space.id) : deps.leakFirewall;
+    const outCheck = inspectExecutorOutputPayload({ firewall: outFw, texts: [safeFinalText] });
+    if (outCheck.action === "block") safeFinalText = outCheck.scrubbedText;
     const last = turnMessages[turnMessages.length - 1];
     if (!last || last.role !== "assistant" || last.content !== safeFinalText) {
       turnMessages.push({
@@ -607,6 +612,42 @@ export function persistS2TurnOutcome(params: {
         newEntries: safeVaultEntries, nowMs,
       });
     } catch { /* isolated non-fatal persistence */ }
+  }
+  if (space !== null && deps.activeWorkStore && params.validateRunBasis().ok) {
+    try {
+      const addTouchedTargets: ActiveWorkTouchedTarget[] = [];
+      for (const tc of stepResult.s2Trace?.toolCalls ?? []) {
+        if (tc.toolName === "note_patch_blocks" && tc.status === "ok" && tc.noteId) {
+          addTouchedTargets.push({
+            kind: "note",
+            ref: tc.noteId,
+            ...(tc.noteRevision !== undefined ? { revision: tc.noteRevision } : {}),
+          });
+        }
+      }
+      for (const bid of stepResult.batchIds ?? []) {
+        addTouchedTargets.push({ kind: "artifact", ref: `batch:${bid}` });
+      }
+      const turnRecord = deps.store.getChatTurnById(space.id, params.turnId);
+      const rawGoal =
+        turnRecord?.userPrompt ||
+        turnMessages.find((m) => m.role === "user" && m.isCurrentTurn !== false)?.content ||
+        "";
+      const scrubbedGoalBase = redactOutboundWireText(rawGoal, params.redactor, deps.redactor).slice(0, 1000);
+      const goalGuard = scrubbedGoalBase
+        ? inspectExecutorOutputPayload({ firewall: deps.getLeakFirewallForSpace(space.id), texts: [scrubbedGoalBase] })
+        : null;
+      const safeGoal = goalGuard?.action === "block" ? goalGuard.scrubbedText.slice(0, 1000) : scrubbedGoalBase;
+      deps.activeWorkStore.mergeActiveWorkDelta({
+        spaceId: space.id,
+        conversationId: params.conversationId,
+        compartmentId: space.compartmentId,
+        ...(safeGoal.trim().length > 0 ? { currentGoal: safeGoal } : {}),
+        ...(addTouchedTargets.length > 0 ? { addTouchedTargets } : {}),
+        lastExecutor: "s2",
+        updatedAtMs: nowMs,
+      });
+    } catch { /* non-fatal active-work persistence */ }
   }
   if (stepResult.suspendedFiberId && space !== null && stepResult.s2PendingToolCallId) {
     try {

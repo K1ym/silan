@@ -26,6 +26,7 @@ import {
   revokeWorkspaceGrantsOnUnmount,
 } from "../services/workspace-grants.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
+import { buildCompartmentShredded410Body, buildCompartmentShreddedEventDraft } from "../stores/cursor-monotonic.ts";
 import { inspectRing0CompartmentRecords } from "../stores/ring0-inspect.ts";
 import {
   derivePersonalSpaceCompartmentId,
@@ -88,7 +89,16 @@ export function registerCoreRoutes(
     const allowedSpace = auth.spaceId ?? null;
     return c.json({
       ...batch,
-      events: batch.events.filter((e) => e.spaceId === allowedSpace && (auth.isHuman || !e.type.startsWith("isolated_run."))),
+      events: batch.events.filter((e) => {
+        if (!auth.isHuman && (e.type.startsWith("isolated_run.") || e.type.startsWith("s2.run_") || e.type.startsWith("outbox."))) {
+          return false;
+        }
+        if (e.type === "compartment.shredded" && e.spaceId === null) {
+          const shreddedSpaceId = typeof e.payload.shreddedSpaceId === "string" ? e.payload.shreddedSpaceId : null;
+          return shreddedSpaceId !== null && shreddedSpaceId === allowedSpace;
+        }
+        return e.spaceId === allowedSpace;
+      }),
     });
   });
 
@@ -181,7 +191,14 @@ export function registerCoreRoutes(
     const existing = deps.store.getSpace(targetId);
     if (!existing) return c.json({ error: "SpaceNotFound" }, 404);
     if (isSpaceCompartmentShredded(deps, existing)) {
-      return c.json({ error: `CompartmentShredded: space '${existing.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: existing.compartmentId,
+          shreddedSpaceId: existing.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     const parsed = await parseJsonBody(c.req.raw, UpdateSpaceInputSchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
@@ -230,6 +247,18 @@ export function registerCoreRoutes(
     }
     const deleted = deps.store.deleteSpace(targetId, deps.kernel.getAuthorityEpoch());
     if (!deleted) return c.json({ error: "SpaceNotFound" }, 404);
+    if (shredOutcome.status !== "ShredPending") {
+      const authorityEpoch = deps.kernel.getAuthorityEpoch();
+      deps.store.emitEvent({
+        ...buildCompartmentShreddedEventDraft({
+          compartmentId: existing.compartmentId,
+          shreddedSpaceId: existing.id,
+          shreddedAtMs: deps.nowMs(),
+          authorityEpoch,
+        }),
+        authorityEpoch,
+      });
+    }
     return c.json({ deleted: true, space: deleted, shred: shredOutcome });
   });
 
@@ -247,7 +276,14 @@ export function registerCoreRoutes(
     if (!targetSpace) return c.json({ error: "SpaceNotFound" }, 404);
     markSharedSpaceResponse(c, deps, targetSpace.id);
     if (isSpaceCompartmentShredded(deps, targetSpace)) {
-      return c.json({ error: `CompartmentShredded: compartment '${targetSpace.compartmentId}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: targetSpace.compartmentId,
+          shreddedSpaceId: targetSpace.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     try {
       const mandate = deps.store.createMandate(parsed.data, deps.kernel.getAuthorityEpoch());
@@ -320,7 +356,14 @@ export function registerCoreRoutes(
     if (!targetSpace) return c.json({ error: "SpaceNotFound" }, 404);
     markSharedSpaceResponse(c, deps, targetSpace.id);
     if (isSpaceCompartmentShredded(deps, targetSpace)) {
-      return c.json({ error: `CompartmentShredded: compartment '${targetSpace.compartmentId}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: targetSpace.compartmentId,
+          shreddedSpaceId: targetSpace.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     if (parsed.data.flipConditions.some((fc) => fc.triggered)) {
       return c.json({ error: "ValidationError: new deliberation flipConditions cannot be pre-triggered" }, 400);

@@ -25,7 +25,6 @@ import {
   MemoryValidationError,
   type ProjectedMemoryEntry,
 } from "../../../../packages/memory/src/index.ts";
-import { getPatternOnlyLeakFirewall, stripZeroWidthAndNormalize } from "../../../../packages/secrets/src/index.ts";
 import {
   isBotCompartmentShredded,
   isCompartmentShreddedAnywhere,
@@ -33,6 +32,10 @@ import {
 } from "../runtime/basis.ts";
 import { collectLiveMemoryExclusions, resolveMemoryReadAccess } from "../runtime/bot-turn.ts";
 import { getScannerForAuth } from "../runtime/tools.ts";
+import {
+  inspectSensitiveWritePayload,
+  resolveSensitiveWriteFirewall,
+} from "../security/sensitive-write-guard.ts";
 import {
   getSharedSpaceNonSpaceWriteError,
   getSharedSpaceStrictCompartment,
@@ -54,7 +57,14 @@ import type {
 type MemoryRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "nowMs"> &
   Pick<
     AuthSecurityDeps,
-    "kekManager" | "getRedactorForAuth" | "getRedactorForSpace" | "scanner" | "getScannerForSpace"
+    | "kekManager"
+    | "getRedactorForAuth"
+    | "getRedactorForSpace"
+    | "scanner"
+    | "getScannerForSpace"
+    | "leakFirewall"
+    | "getLeakFirewallForAuth"
+    | "getLeakFirewallForSpace"
   > &
   Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries">;
 import {
@@ -65,75 +75,19 @@ import {
   resolveAuthorizedSpaceId,
 } from "./helpers.ts";
 
-const MEMORY_NARROW_SK_RX =
-  /(?<![A-Za-z0-9_-])sk-([A-Za-z0-9]{1,16})[-_]([A-Za-z0-9][A-Za-z0-9_-]{14,238}[A-Za-z0-9])(?![A-Za-z0-9_-])/g;
-const DATE_SEG_RX =
-  /(?:^|[-_])(?:19|20)\d{2}(?:[-_](?:0[1-9]|1[0-2])[-_](?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))(?=$|[-_])/g;
-
-function isCredentialSegment(s: string): boolean {
-  if (s.length < 10) return false;
-  if (/[A-Za-z]/.test(s) && /[0-9]/.test(s)) {
-    return (s.match(/[A-Za-z][0-9]|[0-9][A-Za-z]/g)?.length ?? 0) >= 2 || (s.match(/[0-9]/g)?.length ?? 0) >= 6;
-  }
-  return (
-    s.length >= 16 &&
-    (s.match(/[a-z][A-Z]|[A-Z][a-z]/g)?.length ?? 0) >= 6 &&
-    !/^[A-Z]?[a-z]{2,}(?:[A-Z][a-z]{2,})+$/.test(s)
-  );
-}
-
-function hasNarrowSkPrefixedSecret(sample: string): boolean {
-  for (const m of stripZeroWidthAndNormalize(sample).matchAll(MEMORY_NARROW_SK_RX)) {
-    const token = m[0];
-    const tail = m[2] ?? "";
-    if (token.length < 27 || /^sk-(?:ant|proj|svcacct|None)-/.test(token) || tail.replace(/[-_]/g, "").length < 16) continue;
-    const segs = tail.split(/[-_]+/);
-    if (segs.some(isCredentialSegment)) return true;
-    const nonDate = tail.replace(DATE_SEG_RX, "");
-    const nonDateDigits = nonDate.match(/[0-9]/g)?.length ?? 0;
-    if (nonDateDigits < 8 || !/[A-Za-z]/.test(tail)) continue;
-    const digitSegs = nonDate.split(/[-_]+/).filter((s) => /[0-9]/.test(s)).length;
-    if (segs.every((s) => !/^[A-Z]?[a-z]+$/.test(s))) return true;
-    if (digitSegs >= 2 && (/[A-Z]{2}/.test(tail) || nonDateDigits >= 12 || segs.some((s) => s.length >= 6 && /[A-Za-z]/.test(s) && /[0-9]/.test(s)))) return true;
-  }
-  return false;
-}
-
-type MemorySecretFinding = {
-  kind: string;
-  maskedPreview: string;
-  start?: number;
-  end?: number;
-  secretName?: string;
-  ruleId?: string;
-  view?: string;
-};
-
 function scanMemoryWriteFields(
+  deps: MemoryRouteDeps,
+  auth: DaemonAuthContext,
+  space: { id: string; spaceKind?: string } | null | undefined,
   scanner: ReturnType<typeof getScannerForAuth>,
   fields: { title?: string; content?: string; evidenceQuote?: string; sourceRef?: string | null; tags?: readonly string[] },
-): { clean: true } | { clean: false; findings: MemorySecretFinding[] } {
-  const sample = [fields.title, fields.content, fields.evidenceQuote, fields.sourceRef, ...(fields.tags ?? [])]
-    .filter((v): v is string => Boolean(v))
-    .join("\n");
-  if (!sample) return { clean: true };
-
-  const scanRes = scanner.scan(sample);
-  const findings: MemorySecretFinding[] = scanRes.findings.map((f) => ({ ...f }));
-  const seen = new Set(findings.map((f) => `${f.kind}\0${f.maskedPreview}`));
-
-  for (const f of getPatternOnlyLeakFirewall().inspect(sample).findings) {
-    if (f.confidence !== "high" || f.entropy !== undefined) continue;
-    const dedupKey = `${f.kind}\0${f.maskedPreview}`;
-    if (seen.has(dedupKey)) continue;
-    seen.add(dedupKey);
-    findings.push({ kind: f.kind, maskedPreview: f.maskedPreview, ruleId: f.ruleId, view: f.view });
-  }
-  if (hasNarrowSkPrefixedSecret(sample) && !seen.has("sk_prefixed_secret\0sk-***")) {
-    findings.push({ kind: "sk_prefixed_secret", maskedPreview: "sk-***", ruleId: "memory-narrow-sk-credential" });
-  }
-
-  return findings.length > 0 ? { clean: false, findings } : { clean: true };
+) {
+  return inspectSensitiveWritePayload({
+    firewall: resolveSensitiveWriteFirewall(deps, auth, space),
+    scanner,
+    texts: [fields.title, fields.content, fields.evidenceQuote, fields.sourceRef, ...(fields.tags ?? [])],
+    sourceKind: "memory",
+  });
 }
 
 function authorizeMemoryOwnership(
@@ -431,11 +385,12 @@ export function registerMemoryRoutes(
     if (!ownerCheck.ok) return c.json({ error: ownerCheck.error }, ownerCheck.status);
     markSharedSpaceResponse(c, deps, existing.spaceId);
 
+    const existingSpace = existing.spaceId ? (deps.store.getSpace(existing.spaceId) ?? null) : null;
     const scannerToUse =
       existing.spaceId && getSharedSpaceStrictCompartment(deps, existing.spaceId) !== null
         ? deps.getScannerForSpace(existing.spaceId)
         : getScannerForAuth(deps, auth);
-    const scanRes = scanMemoryWriteFields(scannerToUse, body);
+    const scanRes = scanMemoryWriteFields(deps, auth, existingSpace, scannerToUse, body);
     if (!scanRes.clean) {
       deps.store.emitEvent({
         type: "secret.scan_blocked",
@@ -628,8 +583,9 @@ export function registerMemoryRoutes(
       return c.json({ error: `CompartmentShredded: compartment '${compartmentId}' was crypto-shredded` }, 410);
     }
 
+    const targetSpace = effectiveSpaceId ? (deps.store.getSpace(effectiveSpaceId) ?? null) : null;
     const scannerToUse = effectiveSpaceId && getSharedSpaceStrictCompartment(deps, effectiveSpaceId) ? deps.getScannerForSpace(effectiveSpaceId) : getScannerForAuth(deps, auth);
-    const scanRes = scanMemoryWriteFields(scannerToUse, body);
+    const scanRes = scanMemoryWriteFields(deps, auth, targetSpace, scannerToUse, body);
     if (!scanRes.clean) {
       deps.store.emitEvent({
         type: "secret.scan_blocked",

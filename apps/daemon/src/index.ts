@@ -18,14 +18,20 @@ import {
   createRedactorManager,
   createSharedSpaceStoreWithBootRecovery,
   initializeCognitionStores,
+  initializeContinuityAndOutboxStores,
   initializeSharedSpaceRuntime,
   registerDaemonPorts,
   sweepShreddedSharedRecordsOnStartup,
   type DaemonCognitionStores,
+  type DaemonContinuityAndOutboxStores,
 } from "./bootstrap-stores.ts";
 import type { SharedSpaceStore } from "./stores/shared-spaces.ts";
 import { abortCollaborationsForTarget, createWaveC1Runtime } from "./runtime/collaboration-bootstrap.ts";
-import { drainDetachedDaemonRuns, reconcileOrphanedS2AttemptsOnStartup } from "./runtime/detached-runs.ts";
+import {
+  drainDetachedDaemonRuns,
+  flushDueOutboxBatchesAndBroadcast,
+  reconcileOrphanedS2AttemptsOnStartup,
+} from "./runtime/detached-runs.ts";
 import { createS2AssetRegistry, type S2AssetRegistry } from "./s2/asset-loader.ts";
 import { abortAllActiveDaemonRuns, createS2AssetAuditLogger } from "./s2/space-instructions.ts";
 import { abortS2RunsForTarget, createDaemonS2Factories, recoverIncompleteS2BatchesOnStartup } from "./s2/tool-backend.ts";
@@ -105,6 +111,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let vault: CredentialVault | null = null;
   let store: DaemonStore | null = null;
   let cogStores: DaemonCognitionStores | null = null;
+  let continuityStores: DaemonContinuityAndOutboxStores | null = null;
   let imePairing: ImePairingService | null = null;
   let imeInbox: ImeEventInbox | null = null;
   let clipperPort: WebClipperPort | null = null;
@@ -134,6 +141,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     imeInbox?.close();
     imePairing?.close();
     cogStores?.close();
+    continuityStores?.detach();
     kekManager?.close();
     vault?.close();
     store?.close();
@@ -200,6 +208,12 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       initialBudget: config.spendBudget,
       enableDetachedRuns,
     });
+    continuityStores = initializeContinuityAndOutboxStores({
+      store,
+      nowMs,
+      enableDetachedRuns,
+    });
+    const { outboxDeliveryStore, brainExecutorSessions, activeWorkStore } = continuityStores;
     rehydrateExecutionNodePorts(kernel, store);
 
     const authorizationMode = S2AuthorizationModeSchema.parse(config.authorizationMode ?? "legacy_trust_cell");
@@ -425,6 +439,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     });
 
     wsHub = new WsHub({ store, authenticator, getRedactorForAuth, sessionManager, bindHost: host, ...originConfig });
+    wsHub.attachOutboxStore(outboxDeliveryStore);
     store.setEventListener((ev) => wsHub?.broadcast(ev));
 
     waveC2 = createWaveC2Runtime({
@@ -519,6 +534,9 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       s2AssetRegistry: activeS2Assets,
       authorizationMode,
       enableDetachedRuns,
+      outboxDeliveryStore,
+      brainExecutorSessions,
+      activeWorkStore,
       syncRedactor,
       nowMs,
     };
@@ -605,6 +623,23 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       browserPort: activeWaveC2.browserPort, mcpManager: activeWaveC2.mcpManager,
       nodeHub: activeNodeHub, sharedSpaces: waveE3.sharedSpaces, sharedSpaceHub: waveE3.sharedSpaceHub,
       s2AssetRegistry: activeS2Assets,
+      outboxDeliveryStore,
+      brainExecutorSessions,
+      activeWorkStore,
+      renewUnlockedKeks(params) {
+        return activeKekRef.renewUnlockedKeks({
+          ...params,
+          kernel: activeKernelRef,
+          nowMs: params.nowMs ?? nowMs,
+        });
+      },
+      flushDueOutboxBatches(opts) {
+        return flushDueOutboxBatchesAndBroadcast({
+          deps: routerDeps,
+          outbox: outboxDeliveryStore,
+          flushOptions: opts,
+        });
+      },
       createModelSpendStore() {
         return activeStoreRef.createSpendStore(() => activeKernelRef.getAuthorityEpoch());
       },

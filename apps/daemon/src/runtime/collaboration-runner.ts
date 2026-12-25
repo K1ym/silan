@@ -20,9 +20,20 @@ import { sanitizeExternalExecutorStepRequest, type ExecutorStepRequest, type Obs
 import { zeroBuffer, type OutputRedactor, type RuntimeCredentialLease } from "../../../../packages/secrets/src/index.ts";
 import { captureCollaborationBaseline, loadCollaborationRunBaseline, prepareCollaborationMcpBridge, settleCollaborationStepAttemptSpend } from "./collaboration-baseline.ts";
 import { verifyRoundEvidenceCandidates } from "./collaboration-evidence.ts";
+import {
+  assertDelegationDepthAllowed,
+  boundDelegationReturnPayload,
+  buildDelegatedPromptWithUserWords,
+  computeNextDelegationDepth,
+  DelegationDepthExceededError,
+  resolveDelegationModelPreset,
+  type BoundDelegationReturnResult,
+  type DelegationModelPresetConfig,
+} from "./delegation-guard.ts";
 import { EXTERNAL_CLI_HARNESSES, resolveCustomGatewayForProvider, resolveProviderEgressOrigins } from "./executor-failover-runner.ts";
 import { buildStaleRunBasisPayload, captureRunBasis, validateRunBasis, type RunBasisSnapshot } from "./basis.ts";
 import { acquireProviderCredentialLease, getCallerSpaceScanner, scrubSecretPatterns } from "./tools.ts";
+import { inspectExecutorOutputPayload, resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
 import type { CollaborationRunBundle } from "../stores/collaborations.ts";
 import type { CognitionRuntimeDeps, DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
 
@@ -183,11 +194,28 @@ function parseDisagreements(payload?: Record<string, unknown>): CollaborationDis
 }
 
 export type StepCollaborationOutcome =
-  | { ok: true; run: CollaborationRun; round: CollaborationRound; summary: CollaborationSummary }
+  | {
+      ok: true;
+      run: CollaborationRun;
+      round: CollaborationRound;
+      summary: CollaborationSummary;
+      delegationReturn?: BoundDelegationReturnResult;
+    }
   | { ok: false; status: 400 | 402 | 404 | 409 | 410 | 500; body: Record<string, unknown> };
+
+function clampSummaryWithTracePointer(bounded: BoundDelegationReturnResult, maxChars = 4000): string {
+  if (bounded.content.length <= maxChars) return bounded.content;
+  const pointer = `\n[Full Raw Trace Pointer: ${bounded.traceRef}]\n`;
+  const avail = Math.max(200, maxChars - pointer.length);
+  const headChars = Math.floor(avail / 2);
+  const tailChars = avail - headChars;
+  return `${bounded.content.slice(0, headChars)}${pointer}${bounded.content.slice(-tailChars)}`;
+}
 
 /**
  * Executes ONE deterministic, externally-grounded collaboration round under:
+ *  - Hard delegation depth cap (max depth = 1, depth >= 2 rejected at code boundary)
+ *  - Verbatim `user_words` tail attachment & >4k-token bounded return with explicit `traceRef`
  *  - Per-runId single-flight lock (`409 CollaborationStepInFlight`)
  *  - Captured RunBasisSnapshot validation before dispatch AND inside `BEGIN IMMEDIATE` before commit
  *  - Attenuated capCeiling & Ring-0 budget clamping
@@ -199,9 +227,31 @@ export async function executeCollaborationStep(params: {
   auth: DaemonAuthContext;
   runId: string;
   body: CollaborationStepBody;
+  delegationDepth?: number;
+  delegationModelPreset?: DelegationModelPresetConfig;
+  taskFanoutCount?: number;
+  conversationId?: string;
   onEvent?: (ev: ExecutorEvent) => void;
 }): Promise<StepCollaborationOutcome> {
   const { deps, auth, runId, body, onEvent } = params;
+  let nextDelegationDepth: number;
+  try {
+    nextDelegationDepth = assertDelegationDepthAllowed(computeNextDelegationDepth(params.delegationDepth ?? 0));
+  } catch (err) {
+    if (err instanceof DelegationDepthExceededError) {
+      return {
+        ok: false,
+        status: 400,
+        body: {
+          error: err.message,
+          code: err.code,
+          attemptedDepth: err.attemptedDepth,
+          maxDepth: err.maxDepth,
+        },
+      };
+    }
+    throw err;
+  }
   if (deps.activeCollaborationLocks.has(runId)) {
     return { ok: false, status: 409, body: { error: "CollaborationStepInFlight" } };
   }
@@ -362,9 +412,28 @@ export async function executeCollaborationStep(params: {
       "Ground every claim in verifiable external evidence (file_diff, note_diff, file_excerpt, browser_capture, tool_output, falsifiable_counterexample). Return JSON: { summary, claims[], evidence[], consensusSummary?, disagreements? }.",
     ].join("\n");
 
-    const prompt =
+    const presetDecision = resolveDelegationModelPreset({
+      enabled: params.delegationModelPreset?.enabled ?? false,
+      taskFanoutCount: params.taskFanoutCount ?? bundle.participants.length,
+      role: position === "synthesize" ? "coordinator" : "worker",
+      strongModel: params.delegationModelPreset?.strongModel ?? { provider: participant.provider, modelId: participant.modelId },
+      fastModel: params.delegationModelPreset?.fastModel ?? { provider: participant.provider, modelId: participant.modelId },
+    });
+    const effectiveProvider = presetDecision.applied ? presetDecision.selectedModel.provider : participant.provider;
+    const effectiveModelId = presetDecision.applied ? presetDecision.selectedModel.modelId : participant.modelId;
+
+    const coordinatorBrief =
       body.promptOverride ??
       `Round ${nextRoundIndex}/${bundle.run.maxRounds} (${position}) for goal: ${bundle.run.goal}`;
+    const activeWorkBlock =
+      params.conversationId && deps.activeWorkStore
+        ? deps.activeWorkStore.formatActiveWorkTailBlock(space.id, params.conversationId) || undefined
+        : undefined;
+    const prompt = buildDelegatedPromptWithUserWords({
+      coordinatorBrief,
+      userWords: bundle.run.goal,
+      activeWorkBlock,
+    });
 
     const stepBaseline = captureCollaborationBaseline(deps, space, runId);
     const runBaseline = loadCollaborationRunBaseline(deps, space, runId);
@@ -374,13 +443,15 @@ export async function executeCollaborationStep(params: {
       deps, auth, space, bot, participant, runId, redactor: activeRedactor, signal: abortController.signal,
       validateRunBasis: () => { const c = validateRunBasis(deps, runBasis); return c.ok ? { ok: true } : { ok: false, reason: c.reason }; },
     });
-    const egress = resolveProviderEgressOrigins(deps, participant.provider);
-    const customGateway = resolveCustomGatewayForProvider(deps, participant.provider);
+    const egress = resolveProviderEgressOrigins(deps, effectiveProvider);
+    const customGateway = resolveCustomGatewayForProvider(deps, effectiveProvider);
 
     const rawStepReq: ExecutorStepRequest = {
       runId, spaceId: space.id, compartmentId: space.compartmentId,
       botId: participant.botId, botCompartmentId: participant.botCompartmentId,
-      provider: participant.provider, modelId: participant.modelId,
+      delegationDepth: nextDelegationDepth,
+      ...(activeWorkBlock ? { activeWorkContextBlock: activeWorkBlock } : {}),
+      provider: effectiveProvider, modelId: effectiveModelId,
       staticSystemPrefix, dynamicContext, prompt,
       resumeSessionId:
         adapter.capabilities.supportsResume && epochAtDispatch === bundle.run.authorityEpochStart
@@ -460,11 +531,19 @@ export async function executeCollaborationStep(params: {
     });
 
     const payload = stepResult.structuredPayload;
-    const summaryText = redact(
+    const rawSummaryCandidate = redact(
       typeof payload?.summary === "string" && payload.summary.trim()
         ? payload.summary
         : stepResult.text || `Round ${nextRoundIndex} (${position})`,
-    ).slice(0, 4000);
+    );
+    const outFw = resolveSensitiveWriteFirewall(deps, auth, space);
+    const outGuard = inspectExecutorOutputPayload({ firewall: outFw, scanner: stepScanner, texts: [rawSummaryCandidate] });
+    const safeSummaryBase = outGuard.action === "block" ? outGuard.scrubbedText : rawSummaryCandidate;
+    const delegationReturn = boundDelegationReturnPayload({
+      content: safeSummaryBase,
+      traceRef: `collaboration:${runId}:round:${nextRoundIndex}`,
+    });
+    const summaryText = clampSummaryWithTracePointer(delegationReturn, 4000);
     const claims = Array.isArray(payload?.claims)
       ? payload.claims.filter((c): c is string => typeof c === "string" && c.trim().length > 0).map((c) => redact(c).slice(0, 1000)).slice(0, 32)
       : [];
@@ -547,6 +626,7 @@ export async function executeCollaborationStep(params: {
       run: refreshed.run,
       round: commitRes.round,
       summary: buildCollaborationSummary(refreshed),
+      delegationReturn,
     };
   } catch (err) {
     const settlement = settleAttemptSpend();

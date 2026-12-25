@@ -3,17 +3,26 @@ import {
   validateWorkspaceGrantTerm, type S2HistoryMessage,
 } from "../../../../packages/cognition/src/index.ts";
 import {
-  PyramidSummarySchema, TwoLineReceiptSchema, WORKSPACE_GRANT_MAX_FINITE_EXPIRES_AT_MS,
+  BatchCoEditManifestSchema, PyramidSummarySchema, S2TouchedNoteRefSchema, TwoLineReceiptSchema,
+  WORKSPACE_GRANT_MAX_FINITE_EXPIRES_AT_MS,
   WorkspaceGrantDecisionSchema, WorkspaceGrantProposalSchema, WorkspaceGrantRevokeProposalSchema,
   WorkspaceGrantScopeCandidateSchema, WorkspaceGrantTermSchema,
-  type ApprovalTimeHorizon, type DetachedPublicRunStatus, type DetachedRunEffectState,
+  type ApprovalTimeHorizon, type BatchCoEditManifest, type DetachedPublicRunStatus, type DetachedRunEffectState,
   type ObservedBatchEffect, type ObservedNoteEffect, type PyramidSummary,
-  type PyramidSummaryArtifactRef, type PyramidSummaryPendingDecision, type S2ResumeSnapshot,
-  type S2TouchedNoteRef, type TwoLineReceipt, type TwoLineReceiptPendingSuspension,
+  type PyramidSummaryArtifactRef, type PyramidSummaryPendingDecision, type S2ExecutionTrace,
+  type S2ResumeSnapshot, type S2SuspendedFiberState, type S2TouchedNoteRef, type Space,
+  type TwoLineReceipt, type TwoLineReceiptPendingSuspension,
   type WorkspaceGrantDecision, type WorkspaceGrantProposal, type WorkspaceGrantRevokeProposal,
   type WorkspaceGrantScopeCandidate, type WorkspaceGrantTerm, type WorkspaceGrantTermOverridePreset,
 } from "../../../../packages/contracts/src/index.ts";
 import type { Microkernel } from "../../../../packages/kernel/src/index.ts";
+import { redactOutboundWireUnknown } from "../../../../packages/ports/src/executor/index.ts";
+import type { OutputRedactor } from "../../../../packages/secrets/src/index.ts";
+import { buildStructured409Body } from "../stores/cursor-monotonic.ts";
+import { captureRunBasis } from "../runtime/basis.ts";
+import { schedulePostTurnMemoryDistill } from "../services/memory-wiki.ts";
+import type { DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
+import { createS2FolderPort } from "./saga-backend.ts";
 import { deleteS2ResumeSnapshot, loadS2ResumeSnapshot } from "./trajectory-store.ts";
 
 // --- 1. Deferred Resume Snapshot Consumption Coordinator ---
@@ -574,4 +583,328 @@ export function resolveInPlaceGrantDecision(input: ResolveInPlaceGrantDecisionIn
   }
 
   return failDecision("GrantProposalMissing", "GrantProposalMissing: no server-derived workspace grant proposal");
+}
+
+// --- 6. Resume Runner Cohesive Glue Helpers (keeps `resume-runner.ts` strictly < 1,000 LOC) ---
+
+export function buildResume409Response(params: {
+  readonly code: "wake_rejected" | "already_settled";
+  readonly fiberId: string;
+  readonly wakeState?: string;
+  readonly reason?: string;
+  readonly error?: string;
+  readonly currentStatus?: string;
+  readonly snapshotCursor?: number;
+}): { readonly httpStatus: 409; readonly body: Record<string, unknown> } {
+  const body = buildStructured409Body({
+    code: params.code,
+    status: params.code === "wake_rejected" ? "wake_rejected" : "already_settled",
+    fiberId: params.fiberId,
+    ...(params.wakeState !== undefined ? { wakeState: params.wakeState } : {}),
+    ...(params.reason !== undefined ? { reason: params.reason } : {}),
+    ...(params.code !== "wake_rejected" && params.error !== undefined ? { error: params.error } : {}),
+    ...(params.currentStatus !== undefined ? { currentStatus: params.currentStatus } : {}),
+    ...(params.snapshotCursor !== undefined ? { snapshotCursor: params.snapshotCursor } : {}),
+  });
+  return { httpStatus: 409, body: body as unknown as Record<string, unknown> };
+}
+
+export function validateInPlaceGrantPreResume(params: {
+  readonly fiber: S2SuspendedFiberState;
+  readonly manifest?: BatchCoEditManifest;
+  readonly approved: boolean;
+  readonly grantDecision: WorkspaceGrantDecision | undefined;
+  readonly authorizationMode?: RouteSafeDaemonDeps["authorizationMode"];
+  readonly ownerGrantEligible: boolean;
+  readonly nowMs: number;
+}):
+  | { readonly ok: true; readonly resolved: Extract<ResolvedInPlaceGrantDecision, { readonly ok: true }> }
+  | { readonly ok: false; readonly httpStatus: 400 | 403 | 409; readonly body: Record<string, unknown> } {
+  const { fiber, manifest, approved, grantDecision, authorizationMode, ownerGrantEligible, nowMs } = params;
+  if (!approved || (grantDecision === undefined && fiber.grantRevokeProposal == null)) {
+    return { ok: true, resolved: { ok: true, action: "none", createStandingGrant: false } };
+  }
+  if (
+    grantDecision !== undefined &&
+    fiber.approvalHorizon?.kind !== "irreversible_immediate" &&
+    fiber.kind !== "mcp_effect" &&
+    (authorizationMode !== "explicit_default_b" || !ownerGrantEligible)
+  ) {
+    return {
+      ok: false,
+      httpStatus: 403,
+      body: { error: "SovereignGateDenied: resolving a workspace grant requires verified owner authority in explicit_default_b mode" },
+    };
+  }
+  const resolved = resolveInPlaceGrantDecision({
+    decision: grantDecision,
+    nowMs,
+    fiberKind: fiber.kind,
+    approvalHorizon: fiber.approvalHorizon ?? null,
+    grantProposal: manifest?.grantProposal ?? fiber.grantProposal ?? null,
+    grantRevokeProposal: fiber.grantRevokeProposal ?? null,
+  });
+  if (!resolved.ok) {
+    if (resolved.code === "GrantOverrideTermExpired") {
+      return {
+        ok: false,
+        httpStatus: 409,
+        body: { error: `GrantProposalExpired: ${resolved.message}`, code: resolved.code },
+      };
+    }
+    if (resolved.code === "GrantProposalDigestMismatch") {
+      return { ok: false, httpStatus: 409, body: { error: resolved.message, code: resolved.code } };
+    }
+    return { ok: false, httpStatus: 400, body: { error: resolved.message, code: resolved.code } };
+  }
+  if (resolved.action !== "none") {
+    if (authorizationMode !== "explicit_default_b" || !ownerGrantEligible) {
+      return {
+        ok: false,
+        httpStatus: 403,
+        body: { error: "SovereignGateDenied: resolving a workspace grant requires verified owner authority in explicit_default_b mode" },
+      };
+    }
+  }
+  return { ok: true, resolved };
+}
+
+export function triggerResumePostTurnDistill(params: {
+  readonly deps: RouteSafeDaemonDeps;
+  readonly auth: DaemonAuthContext;
+  readonly space: Space;
+  readonly snapshot: S2ResumeSnapshot;
+  readonly assistantReply: string;
+  readonly isBot: boolean;
+}): void {
+  const { deps, auth, space, snapshot, assistantReply, isBot } = params;
+  if (!assistantReply.trim()) return;
+  try {
+    const turn = deps.store.getChatTurnById(space.id, snapshot.turnId);
+    const firstUserMsg = snapshot.history.find((m) => m.role === "user")?.content ?? "";
+    const userPrompt = (turn?.userPrompt || firstUserMsg).trim();
+    if (!userPrompt) return;
+    const runBasis = captureRunBasis(deps, space);
+    schedulePostTurnMemoryDistill(deps, {
+      spaceId: space.id,
+      compartmentId: space.compartmentId,
+      conversationId: snapshot.conversationId,
+      turnId: snapshot.turnId,
+      userPrompt,
+      assistantReply,
+      auth,
+      speakerKind: isBot ? "bot" : "silan",
+      runBasis,
+    });
+  } catch { /* best-effort post-resume distill */ }
+}
+
+export function collectResumeManualEditDelta(params: {
+  readonly deps: RouteSafeDaemonDeps;
+  readonly space: Space;
+  readonly fiber: S2SuspendedFiberState;
+  readonly snapshot: S2ResumeSnapshot;
+  readonly approved: boolean;
+  readonly phase1CommittedNoteIds?: ReadonlySet<string>;
+  readonly redact?: (text: string) => string;
+  readonly nowMs: number;
+}): ManualEditDeltaHintResult {
+  const { deps, space, fiber, snapshot, approved, phase1CommittedNoteIds, redact, nowMs } = params;
+  const noteBaselines: ManualEditNoteBaseline[] = [];
+  const seenNoteIds = new Set<string>();
+  const fileBaselines: ManualEditFileBaseline[] = [];
+  const manifest = fiber.batchId
+    ? (() => {
+        try {
+          const raw = deps.envelopeStore.loadCompartmentArtifact<unknown>(space.compartmentId, "sessions", `batch_${fiber.batchId}`);
+          const parsed = BatchCoEditManifestSchema.safeParse(raw);
+          return parsed.success ? parsed.data : undefined;
+        } catch {
+          return undefined;
+        }
+      })()
+    : undefined;
+
+  if (!approved && manifest) {
+    for (const n of manifest.notes) {
+      seenNoteIds.add(n.noteId);
+      noteBaselines.push({ noteId: n.noteId, title: n.title, preSuspendRevision: n.baseRevision });
+    }
+    for (const f of manifest.files) {
+      fileBaselines.push({
+        path: f.path,
+        preSuspendExisted: f.expectedPreState.existed,
+        preSuspendSha256: f.expectedPreState.sha256,
+      });
+    }
+  }
+
+  try {
+    for (const note of deps.noteStore.listNotes({ spaceId: space.id })) {
+      if (seenNoteIds.has(note.id)) continue;
+      if (note.updatedAtMs <= snapshot.createdAtMs) continue;
+      const hasUserBlockEdit = note.blocks.some((b) => b.author === "user" && b.attribution.updatedAtMs > snapshot.createdAtMs);
+      if (phase1CommittedNoteIds?.has(note.id) && !hasUserBlockEdit) continue;
+      seenNoteIds.add(note.id);
+      noteBaselines.push({
+        noteId: note.id,
+        title: note.title,
+        preSuspendRevision: Math.max(0, note.revision - 1),
+      });
+    }
+  } catch { /* best-effort note delta scan */ }
+
+  let folderPort: ReturnType<typeof createS2FolderPort> | null = null;
+  if (fileBaselines.length > 0 && space.mountedFolders.length > 0) {
+    try { folderPort = createS2FolderPort(deps, space); } catch { folderPort = null; }
+  }
+
+  return buildManualEditDeltaHint({
+    notes: noteBaselines,
+    files: fileBaselines,
+    getCurrentNote: (noteId) => {
+      try {
+        const cur = deps.noteStore.getNote(noteId);
+        if (!cur || cur.spaceId !== space.id) return null;
+        return { title: cur.title, revision: cur.revision, updatedAtMs: cur.updatedAtMs };
+      } catch {
+        return null;
+      }
+    },
+    getCurrentFile: folderPort
+      ? (filePath) => {
+          try {
+            const read = folderPort!.readFile(filePath);
+            return { existed: true, sha256: read.sha256 };
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : "";
+            const code = (err as NodeJS.ErrnoException | null)?.code;
+            if (msg.includes("FileNotFound") || code === "ENOENT") return { existed: false, sha256: null };
+            return null;
+          }
+        }
+      : undefined,
+    redact,
+    nowMs,
+  });
+}
+
+export function buildResumeResponseEnrichment(params: {
+  readonly deps: RouteSafeDaemonDeps;
+  readonly space: Space;
+  readonly resumeOutcome: Record<string, unknown>;
+  readonly approvalNoteApplied: boolean;
+  readonly continuationRequested: boolean;
+  readonly continuationCompleted?: boolean;
+  readonly continuationError?: string | null;
+  readonly replyText?: string | null;
+  readonly s2Trace?: S2ExecutionTrace;
+  readonly batchIds?: readonly string[];
+  readonly suspendedFiberId?: string | null;
+  readonly redactor?: OutputRedactor;
+}): {
+  readonly touchedNotes: S2TouchedNoteRef[];
+  readonly approvalNoteApplied: boolean;
+  readonly twoLineReceipt: TwoLineReceipt;
+  readonly pyramidSummary: PyramidSummary;
+  readonly snapshotCursor: number;
+} {
+  const { deps, space, resumeOutcome } = params;
+  const touchedMap = new Map<string, S2TouchedNoteRef>();
+  const recordNote = (noteId: string, source: S2TouchedNoteRef["source"], revisionHint?: number) => {
+    try {
+      const n = deps.noteStore.getNote(noteId);
+      if (!n || n.spaceId !== space.id) return;
+      touchedMap.set(n.id, S2TouchedNoteRefSchema.parse({ noteId: n.id, title: n.title, revision: revisionHint ?? n.revision, source }));
+    } catch { /* ignore */ }
+  };
+
+  const batches: Array<Pick<ObservedBatchEffect, "batchId" | "status" | "summary" | "filesCount" | "notesCount">> = [];
+  const seenBatches = new Set<string>();
+  const addBatch = (m: BatchCoEditManifest) => {
+    if (seenBatches.has(m.batchId)) return;
+    seenBatches.add(m.batchId);
+    batches.push({ batchId: m.batchId, status: m.status, summary: m.summary, filesCount: m.files.length, notesCount: m.notes.length });
+    if (m.status === "committed") {
+      for (const n of m.notes) recordNote(n.noteId, "batch_coedit");
+    }
+  };
+  const parsedManifest = BatchCoEditManifestSchema.safeParse(resumeOutcome.manifest);
+  if (parsedManifest.success) addBatch(parsedManifest.data);
+  for (const bid of params.batchIds ?? []) {
+    if (seenBatches.has(bid)) continue;
+    try {
+      const raw = deps.envelopeStore.loadCompartmentArtifact<unknown>(space.compartmentId, "sessions", `batch_${bid}`);
+      const p = BatchCoEditManifestSchema.safeParse(raw);
+      if (p.success) addBatch(p.data);
+    } catch { /* ignore */ }
+  }
+  for (const tc of params.s2Trace?.toolCalls ?? []) {
+    if (tc.noteId && tc.status === "ok") recordNote(tc.noteId, "note_patch_blocks", tc.noteRevision);
+  }
+
+  let pendingSuspension: TwoLineReceiptPendingSuspension | null = null;
+  if (params.suspendedFiberId) {
+    try {
+      const raw = deps.envelopeStore.loadCompartmentArtifact<unknown>(space.compartmentId, "sessions", `s2_fiber_${params.suspendedFiberId}`);
+      if (raw && typeof raw === "object") {
+        const f = raw as Partial<S2SuspendedFiberState>;
+        if (f.kind && typeof f.summary === "string") {
+          pendingSuspension = {
+            fiberId: params.suspendedFiberId,
+            kind: f.kind,
+            summary: f.summary,
+            batchId: f.batchId ?? null,
+            ...(f.approvalHorizon ? { approvalHorizon: f.approvalHorizon } : {}),
+          };
+        }
+      }
+    } catch { /* ignore */ }
+  }
+
+  const touchedNotes = [...touchedMap.values()].slice(0, 64);
+  const statusStr = typeof resumeOutcome.status === "string" ? resumeOutcome.status : undefined;
+  const resumeStatus = (
+    statusStr === "committed" || statusStr === "suspended" || statusStr === "rolled_back" ||
+    statusStr === "compensation_incomplete" || statusStr === "rejected" || statusStr === "confirmed" ||
+    statusStr === "dispatched" || statusStr === "wake_rejected"
+      ? statusStr
+      : undefined
+  );
+  const twoLineReceipt = buildTwoLineReceipt({
+    resumeStatus,
+    replayForbidden: resumeOutcome.replayForbidden === true,
+    batches,
+    touchedNotes,
+    continuationRequested: params.continuationRequested,
+    continuationCompleted: params.continuationCompleted,
+    continuationError: params.continuationError,
+    pendingSuspension,
+  });
+  const pyramidSummary = buildPyramidSummary({
+    replyText: params.replyText ?? null,
+    twoLineReceipt,
+    touchedNotes,
+    batches,
+    suspendedFiberId: params.suspendedFiberId ?? null,
+    pendingSuspension,
+  });
+  const snapshotCursor = deps.store.getLatestCursor();
+  return redactOutboundWireUnknown(
+    {
+      touchedNotes,
+      approvalNoteApplied: params.approvalNoteApplied,
+      twoLineReceipt,
+      pyramidSummary,
+      snapshotCursor,
+    },
+    params.redactor ?? deps.getRedactorForSpace(space.id),
+    deps.redactor,
+  ) as {
+    readonly touchedNotes: S2TouchedNoteRef[];
+    readonly approvalNoteApplied: boolean;
+    readonly twoLineReceipt: TwoLineReceipt;
+    readonly pyramidSummary: PyramidSummary;
+    readonly snapshotCursor: number;
+  };
 }

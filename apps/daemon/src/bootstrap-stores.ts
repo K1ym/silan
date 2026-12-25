@@ -39,6 +39,10 @@ import { registerAcpExecutorPort } from "./runtime/collaboration-bootstrap.ts";
 import type { PrimaryNodeHub } from "./connectors/node-hub.ts";
 import { SharedSpaceHub } from "./services/shared-space-hub.ts";
 import { purgeTombstonedSharedRecordProjections } from "./services/shared-space-ingest.ts";
+import { getDefaultShredParticipantRegistry } from "./services/shred-participants.ts";
+import { ActiveWorkStore } from "./s2/active-work-store.ts";
+import { BrainExecutorSessionStore } from "./stores/brain-executor-sessions.ts";
+import { OutboxDeliveryStore } from "./stores/outbox-delivery.ts";
 import { SharedSpaceStore } from "./stores/shared-spaces.ts";
 import type { CognitionPurgeCounters } from "./routes/helpers.ts";
 import { initPreferenceSampleSetsSchema, purgeCompartmentPreferenceSampleSetsInTx } from "./stores/preference-samples.ts";
@@ -440,6 +444,110 @@ export function initializeSharedSpaceRuntime(params: {
       for (const sp of sharedSpaces.listSharedSpaces()) {
         if (sp.status === "active" && sp.relayUrl) void sharedSpaceHub.ensureRelaySubscription(sp);
       }
+    },
+  };
+}
+
+export interface DaemonContinuityAndOutboxStores {
+  readonly outboxDeliveryStore: OutboxDeliveryStore;
+  readonly brainExecutorSessions: BrainExecutorSessionStore;
+  readonly activeWorkStore: ActiveWorkStore;
+  detach(): void;
+}
+
+const continuityStoresByDaemonStore = new WeakMap<
+  DaemonStore,
+  {
+    readonly outboxDeliveryStore: OutboxDeliveryStore;
+    readonly brainExecutorSessions: BrainExecutorSessionStore;
+    readonly activeWorkStore: ActiveWorkStore;
+  }
+>();
+
+function ensureContinuityShredParticipantsRegistered(): void {
+  const registry = getDefaultShredParticipantRegistry();
+  registry.register(
+    {
+      id: "brain-executor-sessions",
+      phase: "pre_store_purge",
+      priority: 40,
+      purge(ctx) {
+        const entry = continuityStoresByDaemonStore.get(ctx.store);
+        if (!entry) return;
+        const res = entry.brainExecutorSessions.purgeByCompartment(
+          ctx.compartmentId,
+          path.join(ctx.dataDir, "artifacts"),
+          { skipVacuum: true },
+        );
+        return {
+          deletedRows: res.deletedSlots,
+          deletedFiles: res.deletedFiles,
+          detail: { purgedSlotKeys: res.purgedSlotKeys },
+        };
+      },
+    },
+    { replace: true },
+  );
+  registry.register(
+    {
+      id: "outbox-delivery",
+      phase: "post_store_purge",
+      priority: 40,
+      purge(ctx) {
+        const entry = continuityStoresByDaemonStore.get(ctx.store);
+        if (!entry) return;
+        const res = entry.outboxDeliveryStore.purgeByCompartment(ctx.compartmentId, {
+          spaceId: ctx.spaceId,
+        });
+        return { deletedRows: res.deletedItems + res.deletedCursors };
+      },
+    },
+    { replace: true },
+  );
+  registry.register(
+    {
+      id: "active-work-store",
+      phase: "post_store_purge",
+      priority: 41,
+      purge(ctx) {
+        const entry = continuityStoresByDaemonStore.get(ctx.store);
+        if (!entry) return;
+        const res = entry.activeWorkStore.purgeByCompartment(ctx.compartmentId, { skipVacuum: true });
+        return { deletedRows: res.deleted };
+      },
+    },
+    { replace: true },
+  );
+}
+
+/**
+ * Instantiates `OutboxDeliveryStore` (gated by `enableDetachedRuns` — 0 DDL when disabled),
+ * `BrainExecutorSessionStore`, and `ActiveWorkStore`, and registers their compartment shred
+ * participants onto `getDefaultShredParticipantRegistry()` in a multi-daemon-safe manner.
+ */
+export function initializeContinuityAndOutboxStores(params: {
+  store: DaemonStore;
+  nowMs: () => number;
+  enableDetachedRuns: boolean;
+}): DaemonContinuityAndOutboxStores {
+  const db = params.store.getDatabase();
+  const outboxDeliveryStore = new OutboxDeliveryStore(db, params.nowMs, {
+    enableDetachedRuns: params.enableDetachedRuns,
+  });
+  const brainExecutorSessions = new BrainExecutorSessionStore(db, { nowMs: params.nowMs });
+  const activeWorkStore = new ActiveWorkStore(db, { nowMs: params.nowMs });
+  continuityStoresByDaemonStore.set(params.store, {
+    outboxDeliveryStore,
+    brainExecutorSessions,
+    activeWorkStore,
+  });
+  ensureContinuityShredParticipantsRegistered();
+  return {
+    outboxDeliveryStore,
+    brainExecutorSessions,
+    activeWorkStore,
+    detach() {
+      continuityStoresByDaemonStore.delete(params.store);
     },
   };
 }

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type { S2HistoryMessage, S2ToolDescriptor, S2ToolRegistry } from "../../../../packages/cognition/src/index.ts";
 import {
   S2_MAX_PERSISTED_VAULT_BYTES, S2_MAX_PERSISTED_VAULT_ENTRIES,
   S2_PERSISTED_TRAJECTORY_MAX_TOKENS, S2_PERSISTED_TRAJECTORY_MAX_TURNS,
@@ -454,4 +455,73 @@ export function purgeBotOwnedSpaceS2Artifacts(params: {
     params.store.setMetaFlags([...purgedFiberKeys], "1");
   }
   return { purgedCount: deleted, purgedEntityIds: [...purgedEntityIds] };
+}
+
+function pickPersistedToolMeta(m: {
+  toolCallId?: string;
+  toolName?: string;
+  isError?: boolean;
+  timestampMs?: number;
+  producerBotId?: string | null;
+  producerCompartmentId?: string | null;
+  contributingBotIds?: readonly string[];
+  contributingCompartmentIds?: readonly string[];
+  isCurrentTurn?: boolean;
+}) {
+  return {
+    ...(m.toolCallId !== undefined ? { toolCallId: m.toolCallId } : {}),
+    ...(m.toolName !== undefined ? { toolName: m.toolName } : {}),
+    ...(m.isError !== undefined ? { isError: m.isError } : {}),
+    ...(m.timestampMs !== undefined ? { timestampMs: m.timestampMs } : {}),
+    ...(m.producerBotId !== undefined ? { producerBotId: m.producerBotId } : {}),
+    ...(m.producerCompartmentId !== undefined ? { producerCompartmentId: m.producerCompartmentId } : {}),
+    ...(m.contributingBotIds?.length ? { contributingBotIds: [...m.contributingBotIds] } : {}),
+    ...(m.contributingCompartmentIds?.length ? { contributingCompartmentIds: [...m.contributingCompartmentIds] } : {}),
+    ...(m.isCurrentTurn !== undefined ? { isCurrentTurn: m.isCurrentTurn } : {}),
+  };
+}
+
+/** Rebuilds live `S2HistoryMessage[]` from a persisted `S2ResumeSnapshot` with settled pending tool output. */
+export function reconstructResumedHistory(
+  snapshot: S2ResumeSnapshot,
+  registry: S2ToolRegistry,
+  settledContent: string,
+  toolResultIsError: boolean,
+  toolsRemoved: readonly string[],
+  nowMs: number,
+): S2HistoryMessage[] | null {
+  const hasOriginatingCall = snapshot.history.some(
+    (m) => m.role === "assistant" && m.toolCalls?.some((tc) => tc.id === snapshot.pendingToolCallId),
+  );
+  if (!hasOriginatingCall) return null;
+  const out: S2HistoryMessage[] = [];
+  let replaced = false;
+  for (const m of snapshot.history) {
+    if (m.role === "toolResult" && m.toolCallId === snapshot.pendingToolCallId) {
+      replaced = true;
+      out.push({
+        role: "toolResult",
+        toolCallId: snapshot.pendingToolCallId,
+        toolName: m.toolName ?? snapshot.pendingToolName,
+        content: settledContent,
+        isError: toolResultIsError,
+        timestampMs: nowMs,
+        producerBotId: m.producerBotId !== undefined ? m.producerBotId : snapshot.botId,
+        producerCompartmentId: m.producerCompartmentId !== undefined ? m.producerCompartmentId : snapshot.botCompartmentId,
+        isCurrentTurn: true,
+      });
+      continue;
+    }
+    const toolsAdded = m.toolsAddedNames?.map((n) => registry.get(n)?.descriptor).filter((d): d is S2ToolDescriptor => Boolean(d));
+    out.push({
+      role: m.role, content: m.content, ...pickPersistedToolMeta(m), ...(m.sections ? { sections: { ...m.sections } } : {}),
+      ...(toolsAdded?.length ? { toolsAdded } : {}), ...(m.toolsRemovedNames?.length ? { toolsRemoved: m.toolsRemovedNames.map((name) => ({ name })) } : {}),
+      ...(m.toolCalls?.length ? { toolCalls: m.toolCalls.map((tc) => ({ id: tc.id, name: tc.name, arguments: tc.arguments })) } : {}),
+    });
+  }
+  if (!replaced) return null;
+  if (toolsRemoved.length > 0) {
+    out.push({ role: "system", content: "", toolsRemoved: toolsRemoved.map((name) => ({ name })), timestampMs: nowMs, isCurrentTurn: true });
+  }
+  return out;
 }

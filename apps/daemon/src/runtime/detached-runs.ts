@@ -15,6 +15,7 @@ import {
 } from "../../../../packages/contracts/src/index.ts";
 import type { z } from "zod";
 import { isUnrestrictedHuman } from "../routes/helpers.ts";
+import { buildDetachedRunStatus, type RunStatusReadDeps } from "../s2/run-status.ts";
 import {
   computeDetachedRequestDigest,
   type DetachedAttemptEffectSummary,
@@ -209,15 +210,86 @@ export async function drainDetachedDaemonRuns(
 
 /**
  * Startup orphan reconciliation helper (call right after `recoverIncompleteS2BatchesOnStartup` when `enableDetachedRuns === true`).
- * No-op with ZERO SQL when `enableDetachedRuns !== true`.
+ * No-op with ZERO SQL/DDL/writes when `enableDetachedRuns !== true`.
+ * When detached runs are enabled and `kernel` is available, emits `s2.run_settled` (`interrupted`)
+ * and enqueues reconciled orphans into `outboxDeliveryStore` so off-page clients receive honest receipts.
  */
 export function reconcileOrphanedS2AttemptsOnStartup(
-  deps: Pick<RouteSafeDaemonDeps, "store" | "enableDetachedRuns">,
+  deps: Pick<RouteSafeDaemonDeps, "store" | "enableDetachedRuns"> &
+    Partial<
+      Pick<
+        RouteSafeDaemonDeps,
+        "kernel" | "memoryStore" | "outboxDeliveryStore" | "dataDir" | "envelopeStore" | "noteStore" | "getRedactorForSpace" | "redactor"
+      >
+    >,
 ): ReconciledOrphanedAttempt[] {
   if (deps.enableDetachedRuns !== true || !deps.store.attempts.isDetachedStorageEnabled()) {
     return [];
   }
-  return deps.store.attempts.reconcileOrphanedRunningAttempts();
+  const reconciled = deps.store.attempts.reconcileOrphanedRunningAttempts();
+  if (reconciled.length === 0 || !deps.kernel) return reconciled;
+  const emitterDeps: DetachedRunEventEmitterDeps = {
+    store: deps.store,
+    kernel: deps.kernel,
+    memoryStore: deps.memoryStore,
+  };
+  for (const r of reconciled) {
+    if (!r.spaceId) continue;
+    const space = deps.store.getSpace(r.spaceId);
+    if (!space) continue;
+    if (deps.dataDir && deps.envelopeStore && deps.noteStore && deps.getRedactorForSpace && deps.redactor) {
+      publishDetachedRunSettlement(
+        {
+          dataDir: deps.dataDir,
+          kernel: deps.kernel,
+          store: deps.store,
+          memoryStore: deps.memoryStore,
+          envelopeStore: deps.envelopeStore,
+          noteStore: deps.noteStore,
+          getRedactorForSpace: deps.getRedactorForSpace,
+          redactor: deps.redactor,
+          enableDetachedRuns: deps.enableDetachedRuns,
+          outboxDeliveryStore: deps.outboxDeliveryStore,
+        },
+        { space, attemptId: r.attemptId },
+      );
+      continue;
+    }
+    const settledEv = emitS2RunSettledEvent(emitterDeps, {
+      spaceId: space.id,
+      runId: r.runId,
+      attemptId: r.attemptId,
+      conversationId: r.conversationId,
+      turnId: r.turnId,
+      runStatus: "interrupted",
+      stopReason: r.stopReason,
+      suspendedFiberId: null,
+      replayForbidden: true,
+    });
+    if (deps.outboxDeliveryStore?.isEnabled() && r.conversationId) {
+      try {
+        enqueueAndDispatchDetachedRunToOutbox({
+          deps: emitterDeps,
+          outbox: deps.outboxDeliveryStore,
+          item: {
+            runId: r.runId,
+            attemptId: r.attemptId,
+            spaceId: space.id,
+            compartmentId: space.compartmentId,
+            conversationId: r.conversationId,
+            turnId: r.turnId,
+            runStatus: "interrupted",
+            eventCursor: settledEv?.cursor ?? deps.store.getLatestCursor(),
+            suspendedFiberId: null,
+            replayForbidden: true,
+          },
+        });
+      } catch {
+        // Best-effort outbox enqueue during startup reconciliation
+      }
+    }
+  }
+  return reconciled;
 }
 
 /** Incremental non-prose tool/effect tracker for `executor_attempts.effect_summary_json` (zero prompt/reply plaintext). */
@@ -552,4 +624,104 @@ export function flushDueOutboxBatchesAndBroadcast(params: {
         ? emitOutboxBatchDeliveredEvent(params.deps, batch)
         : null,
   }));
+}
+
+export type DetachedRunPublishDeps = RunStatusReadDeps &
+  Pick<RouteSafeDaemonDeps, "enableDetachedRuns"> &
+  Partial<Pick<RouteSafeDaemonDeps, "memoryStore" | "outboxDeliveryStore">>;
+
+/** Thin lifecycle hook: emits `s2.run_started` strictly when `enableDetachedRuns === true` (0 writes when disabled). */
+export function publishDetachedRunStarted(
+  deps: DetachedRunEventEmitterDeps & Pick<RouteSafeDaemonDeps, "enableDetachedRuns">,
+  params: Parameters<typeof emitS2RunStartedEvent>[1],
+): DaemonEvent | null {
+  if (deps.enableDetachedRuns !== true) return null;
+  try {
+    return emitS2RunStartedEvent(deps, params);
+  } catch {
+    return null;
+  }
+}
+
+/** Thin lifecycle hook: emits `s2.run_updated` strictly when `enableDetachedRuns === true` (0 writes when disabled). */
+export function publishDetachedRunUpdated(
+  deps: DetachedRunEventEmitterDeps & Pick<RouteSafeDaemonDeps, "enableDetachedRuns">,
+  params: Parameters<typeof emitS2RunUpdatedEvent>[1],
+): DaemonEvent | null {
+  if (deps.enableDetachedRuns !== true) return null;
+  try {
+    return emitS2RunUpdatedEvent(deps, params);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Thin settlement hook called right after `settleDetachedAttempt(...)` transitions an attempt out of `running`.
+ * Emits `s2.run_settled` and dispatches into `OutboxDeliveryStore` (0ms bypass for `immediate_approval`,
+ * 60s coalescing window for normal completions). Strict no-op when `enableDetachedRuns !== true`.
+ */
+export function publishDetachedRunSettlement(
+  deps: DetachedRunPublishDeps,
+  params: {
+    readonly space: Space | null;
+    readonly attemptId: string;
+    readonly flushOptions?: FlushOutboxOptions;
+  },
+): { readonly settledEvent: DaemonEvent | null; readonly deliveredBatch: OutboxDeliveryBatch | null } | null {
+  if (deps.enableDetachedRuns !== true || !params.space || !deps.store.attempts.isDetachedStorageEnabled()) {
+    return null;
+  }
+  try {
+    const attempt = deps.store.attempts.getDetachedAttemptById(params.attemptId);
+    if (!attempt || attempt.status === "running") return null;
+    const view = buildDetachedRunStatus(deps, params.space, attempt);
+    if (view.runStatus === "running") return null;
+    const settledEvent = emitS2RunSettledEvent(deps, {
+      spaceId: params.space.id,
+      runId: view.runId,
+      attemptId: view.attemptId,
+      conversationId: view.conversationId,
+      turnId: view.turnId,
+      runStatus: view.runStatus,
+      stopReason: view.stopReason,
+      suspendedFiberId: view.suspendedFiberId,
+      replayForbidden: view.replayForbidden,
+      effectState: view.effectState,
+      costState: view.costState,
+      knownCostUsd: view.knownCostUsd,
+      hasCommittedTurn: view.hasCommittedTurn,
+      twoLineReceipt: view.twoLineReceipt,
+      pyramidSummary: view.pyramidSummary,
+      touchedNotes: view.touchedNotes,
+    });
+    let deliveredBatch: OutboxDeliveryBatch | null = null;
+    if (deps.outboxDeliveryStore?.isEnabled() && view.conversationId) {
+      const dispatch = enqueueAndDispatchDetachedRunToOutbox({
+        deps,
+        outbox: deps.outboxDeliveryStore,
+        item: {
+          runId: view.runId,
+          attemptId: view.attemptId,
+          spaceId: params.space.id,
+          compartmentId: params.space.compartmentId,
+          conversationId: view.conversationId,
+          turnId: view.turnId,
+          runStatus: view.runStatus,
+          eventCursor: settledEvent?.cursor ?? deps.store.getLatestCursor(),
+          suspendedFiberId: view.suspendedFiberId,
+          replayForbidden: view.replayForbidden,
+          twoLineReceipt: view.twoLineReceipt,
+          pyramidSummary: view.pyramidSummary,
+          touchedNotes: view.touchedNotes,
+          requiresImmediateApproval: view.runStatus === "suspended" && view.suspendedFiberId !== null,
+        },
+        flushOptions: params.flushOptions,
+      });
+      deliveredBatch = dispatch.deliveredBatch;
+    }
+    return { settledEvent, deliveredBatch };
+  } catch {
+    return null;
+  }
 }

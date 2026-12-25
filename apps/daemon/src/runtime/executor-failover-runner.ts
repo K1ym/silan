@@ -43,11 +43,19 @@ import {
   type RunBasisSnapshot,
 } from "./basis.ts";
 import { deriveActorId } from "../routes/helpers.ts";
+import { inspectExecutorOutputPayload, resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
+import {
+  buildBrainSessionSlotKey,
+  type BrainExecutorHarness,
+  type BrainExecutorSessionKey,
+  type BrainExecutorSessionSlot,
+} from "../stores/brain-executor-sessions.ts";
 import type {
   DetachedAttemptEffectSummary,
   DetachedAttemptStopReason,
   ObservedAttemptAbortReason,
 } from "../stores/attempts.ts";
+import { publishDetachedRunSettlement } from "./detached-runs.ts";
 import type { ActiveS2RunAbort, DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
 
 function mapAbortReasonToStopReason(reason: ObservedAttemptAbortReason | null): DetachedAttemptStopReason | null {
@@ -393,10 +401,41 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
     let sockDir: { dir: string; cleanup: () => void } | null = null;
     let bridgeHandle: Awaited<ReturnType<typeof startEphemeralMcpBridge>> | null = null;
     let worktreeHandle: ReturnType<typeof createEphemeralWorktree> | null = null;
+    const isBrainSlotHarness =
+      (cand.harness === "pi" || cand.harness === "codex") &&
+      space !== null &&
+      Boolean(deps.brainExecutorSessions) &&
+      typeof params.baseStepReq.conversationId === "string" &&
+      params.baseStepReq.conversationId.length > 0;
+    const brainActorScope = bot ? `bot:${bot.id}` : auth.isHuman ? "silan:brain" : `agent:${auth.principal?.trim() || "unknown"}`;
+    const brainSessionKey: BrainExecutorSessionKey | null = isBrainSlotHarness
+      ? {
+          spaceId: space!.id,
+          conversationId: params.baseStepReq.conversationId!,
+          harness: cand.harness as BrainExecutorHarness,
+          actorScope: brainActorScope,
+        }
+      : null;
+    const brainSessionCompartmentId = bot ? bot.compartmentId : (space?.compartmentId ?? compartmentId);
+    let brainSlotKey: string | undefined;
+    let existingBrainSlot: BrainExecutorSessionSlot | null = null;
 
     try {
       if (params.baseStepReq.signal?.aborted) {
         throw new Error("ExecutorAborted: run aborted before execution");
+      }
+      if (brainSessionKey && deps.brainExecutorSessions) {
+        brainSlotKey = buildBrainSessionSlotKey(brainSessionKey);
+        existingBrainSlot = deps.brainExecutorSessions.getSessionSlot(brainSessionKey);
+        if (existingBrainSlot) {
+          try {
+            deps.brainExecutorSessions.markSlotStatus({
+              ...brainSessionKey,
+              status: "running",
+              runId: params.baseStepReq.runId,
+            });
+          } catch { /* tolerate concurrent slot state */ }
+        }
       }
       params.setMutationHook?.(recordDispatched);
       if (isExternal && params.s2Backend && params.s2Cap) {
@@ -437,13 +476,26 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
 
       const egress = isExternal ? resolveProviderEgressOrigins(deps, cand.provider) : null;
       const customGateway = isExternal ? resolveCustomGatewayForProvider(deps, cand.provider) : undefined;
+      const effectiveDynamicContext =
+        !isExternal &&
+        params.baseStepReq.activeWorkContextBlock &&
+        !currentDynamicContext.includes(params.baseStepReq.activeWorkContextBlock)
+          ? [currentDynamicContext, params.baseStepReq.activeWorkContextBlock].filter(Boolean).join("\n\n")
+          : currentDynamicContext;
       const stepReq: ExecutorStepRequest = {
         ...params.baseStepReq,
         provider: cand.provider,
         modelId: cand.modelId,
-        dynamicContext: currentDynamicContext,
+        dynamicContext: effectiveDynamicContext,
         apiKey: attemptApiKey,
         redactor: attemptRedactor,
+        ...(brainSlotKey
+          ? {
+              nativeSessionCompartmentId: brainSessionCompartmentId,
+              nativeSessionSlotKey: brainSlotKey,
+              resumeSessionId: params.baseStepReq.resumeSessionId ?? existingBrainSlot?.nativeSessionId,
+            }
+          : {}),
         onDispatchedEffect: recordDispatched,
         ...(params.turnId ? { turnId: params.turnId } : {}),
         ...(reuseAcceptedAttempt || params.onBeforeProviderDispatch
@@ -491,6 +543,45 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
             text: fallbackKeyRedactor.redactText(stepRes.modelTurnResult.text),
             thinking: fallbackKeyRedactor.redactText(stepRes.modelTurnResult.thinking),
           };
+        }
+      }
+      if (brainSessionKey && brainSlotKey && deps.brainExecutorSessions && params.validateRunBasis().ok) {
+        const resolvedNativeId =
+          (typeof stepRes.sessionId === "string" && stepRes.sessionId.trim().length > 0 ? stepRes.sessionId.trim() : null) ??
+          existingBrainSlot?.nativeSessionId ??
+          `sess_${params.baseStepReq.runId}`;
+        try {
+          deps.brainExecutorSessions.upsertSessionSlot({
+            ...brainSessionKey,
+            compartmentId: brainSessionCompartmentId,
+            nativeSessionId: resolvedNativeId,
+            slotKey: brainSlotKey,
+            runId: params.baseStepReq.runId,
+            status: "settled",
+          });
+        } catch { /* best-effort session slot persistence */ }
+      }
+      if (stepRes.text) {
+        const outFw = resolveSensitiveWriteFirewall(deps, auth, space);
+        const outGuard = inspectExecutorOutputPayload({ firewall: outFw, scanner: params.scanner, texts: [stepRes.text] });
+        if (outGuard.action === "block") {
+          stepRes.text = outGuard.scrubbedText;
+          if (stepRes.modelTurnResult) {
+            stepRes.modelTurnResult = { ...stepRes.modelTurnResult, text: outGuard.scrubbedText };
+          }
+          try {
+            deps.store.emitEvent({
+              type: "secret.scan_blocked",
+              spaceId: space?.id ?? null,
+              authorityEpoch: deps.kernel.getAuthorityEpoch(),
+              payload: {
+                source: "executor_output",
+                harness: cand.harness,
+                findingCount: outGuard.findings.length,
+                kinds: outGuard.findings.map((f) => f.kind),
+              },
+            });
+          } catch { /* best-effort audit */ }
         }
       }
 
@@ -554,6 +645,15 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
         attemptId: attempt.attemptId,
       };
     } catch (err) {
+      if (brainSessionKey && existingBrainSlot && deps.brainExecutorSessions) {
+        try {
+          deps.brainExecutorSessions.markSlotStatus({
+            ...brainSessionKey,
+            expectedRunId: params.baseStepReq.runId,
+            status: "aborted",
+          });
+        } catch { /* ignore */ }
+      }
       const errMsg = err instanceof Error ? err.message : String(err ?? "");
       const activeRun = deps.activeS2RunAborts.get(params.baseStepReq.runId);
       const isOutcomeUnknown = /OutcomeUnknown|failed_dirty/i.test(errMsg);
@@ -577,11 +677,12 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
                 tools: rawSummary.tools.map((t) => (t.status === "running" ? { ...t, status: "error" as const } : t)),
               }
             : undefined;
-          deps.store.attempts.settleDetachedAttempt(attempt.attemptId, {
+          const settledErr = deps.store.attempts.settleDetachedAttempt(attempt.attemptId, {
             status: attemptStatus,
             stopReason: isAborted ? mapAbortReasonToStopReason(abortReason) : null,
             ...(terminalSummary ? { effectSummary: terminalSummary } : {}),
           });
+          if (settledErr) publishDetachedRunSettlement(deps, { space, attemptId: attempt.attemptId });
         } else {
           deps.store.attempts.settleAttempt(attempt.attemptId, attemptStatus);
         }

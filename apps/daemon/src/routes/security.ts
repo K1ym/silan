@@ -11,6 +11,7 @@ import { IncompletePurgeError } from "../../../../packages/memory/src/index.ts";
 import { resumeAfterIsolatedHoldRelease } from "../runtime/isolated-cascade.ts";
 import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { recordEffectCancelTrustOverturn } from "../services/trust-cells.ts";
+import { buildCompartmentShredded410Body, buildCompartmentShreddedEventDraft } from "../stores/cursor-monotonic.ts";
 import {
   inspectRing0CompartmentRecords,
   inspectRing0Hold,
@@ -353,7 +354,15 @@ export function registerSecurityRoutes(
       deps.store.isCompartmentShredded(compartmentId) ||
       deps.store.getPendingShredCompartment(compartmentId) !== null
     ) {
-      return c.json({ error: "CompartmentShredded" }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          error: "CompartmentShredded",
+          compartmentId,
+          shreddedSpaceId: deps.store.getSpaceByCompartment(compartmentId)?.id ?? null,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
 
     try {
@@ -430,16 +439,23 @@ export function registerSecurityRoutes(
     if (!parsedId.success) return c.json({ error: "InvalidCompartmentId" }, 400);
 
     const owningSpace = deps.store.getSpaceByCompartment(compartmentId);
+    const owningBot = owningSpace ? undefined : deps.store.bots.getBotByCompartment(compartmentId);
     try {
       if (!deps.shredCompartment) return c.json({ error: "CompartmentShredUnavailable" }, 500);
       const outcome = deps.shredCompartment(compartmentId);
-      deps.store.emitEvent({
-        type: "compartment.shredded",
-        spaceId: owningSpace?.id ?? null,
-        entityId: compartmentId,
-        authorityEpoch: deps.kernel.getAuthorityEpoch(),
-        payload: { compartmentId, ...outcome },
-      });
+      if (outcome.status !== "ShredPending") {
+        const authorityEpoch = deps.kernel.getAuthorityEpoch();
+        deps.store.emitEvent({
+          ...buildCompartmentShreddedEventDraft({
+            compartmentId,
+            shreddedSpaceId: owningSpace?.id ?? null,
+            ...(owningBot ? { shreddedBotId: owningBot.id } : {}),
+            shreddedAtMs: deps.nowMs(),
+            authorityEpoch,
+          }),
+          authorityEpoch,
+        });
+      }
       return c.json({ compartmentId, ...outcome });
     } catch (err) {
       if (isBusyPurgeError(err)) {

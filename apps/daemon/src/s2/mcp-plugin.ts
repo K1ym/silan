@@ -1,17 +1,22 @@
 import crypto from "node:crypto";
-import { DEFAULT_S2_SOFT_HARNESS_POLICY, type S2ToolDescriptor, type S2ToolInvocationContext } from "../../../../packages/cognition/src/index.ts";
-import type { S2ExecutableTool, S2ExecutableToolOutcome } from "../../../../packages/cognition/src/s2-middleware.ts";
+import { DEFAULT_S2_SOFT_HARNESS_POLICY, normalizeStaleReason, type S2ToolDescriptor, type S2ToolInvocationContext } from "../../../../packages/cognition/src/index.ts";
+import type { S2ExecutableTool, S2ExecutableToolOutcome, S2ToolRuntimeEnv } from "../../../../packages/cognition/src/s2-middleware.ts";
+import { toKernelTaintLabels } from "../../../../packages/cognition/src/s2-taint-lattice.ts";
 import {
-  S2_TOOL_NAMES, S2SuspendedFiberStateSchema,
+  S2_TOOL_NAMES, S2SuspendedFiberStateSchema, attenuateBotCapPreset,
   type Bot, type BotCapPreset, type McpConnectorConfig, type S2SoftHarnessPolicy, type S2SuspendedFiberState, type Space,
 } from "../../../../packages/contracts/src/index.ts";
+import type { CapToken } from "../../../../packages/kernel/src/index.ts";
 import { CompartmentEnvelopeStore, assertArtifactsDirIntegrity } from "../../../../packages/ports/src/effects/index.ts";
 import { redactOutboundWireText, redactOutboundWireUnknown } from "../../../../packages/ports/src/executor/index.ts";
 import { classifyMcpToolCall, McpPortError, type McpToolAnnotationsHint } from "../../../../packages/ports/src/mcp/index.ts";
 import type { OutputRedactor } from "../../../../packages/secrets/src/index.ts";
 import { computeSpaceMandateFingerprint } from "../services/trust-cells.ts";
-import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
-import type { DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
+import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "../runtime/basis.ts";
+import { HUMAN_PORT_ID, type DaemonAuthContext, type RouteSafeDaemonDeps } from "../types.ts";
+import { buildResume409Response } from "./resume-delta-context.ts";
+import { createS2BatchSagaBackend, withSpaceBatchMutex } from "./saga-backend.ts";
+import { deleteS2ResumeSnapshot } from "./trajectory-store.ts";
 
 const S2_TOOL_NAME_SET = new Set<string>(S2_TOOL_NAMES);
 const sha256Hex = (input: string): string => crypto.createHash("sha256").update(input, "utf8").digest("hex");
@@ -19,7 +24,8 @@ const sha256Hex = (input: string): string => crypto.createHash("sha256").update(
 export const S2_MCP_PROGRAM_HASH = sha256Hex("silan:s2:mcp-effect:v1");
 
 export interface S2McpExecutableTool extends S2ExecutableTool {
-  execute(args: unknown, invCtx: S2ToolInvocationContext, env?: unknown): Promise<S2ExecutableToolOutcome>;
+  readonly handlesTaintedExternal2PC: true;
+  execute(args: unknown, invCtx: S2ToolInvocationContext, env?: S2ToolRuntimeEnv): Promise<S2ExecutableToolOutcome>;
 }
 
 export interface DiscoverSpaceMcpS2ToolsParams {
@@ -140,12 +146,13 @@ function buildMcpExecutableTool(
 
   return {
     descriptor,
+    handlesTaintedExternal2PC: true,
     validateArgs(rawArgs) {
       if (rawArgs === undefined || rawArgs === null) return { ok: true, data: {} };
       if (typeof rawArgs === "object" && !Array.isArray(rawArgs)) return { ok: true, data: rawArgs };
       return { ok: false, error: `Invalid arguments for ${safeName}: expected JSON object` };
     },
-    async execute(args, invCtx) {
+    async execute(args, invCtx, env) {
       if (invCtx.signal.aborted) throw new Error("S2Aborted");
       if (isSpaceCompartmentShredded(deps, space)) {
         return { ok: false, deniedError: "CompartmentShredded: Space compartment was crypto-shredded" };
@@ -158,12 +165,16 @@ function buildMcpExecutableTool(
         // RT3-W3-B2: Record only scrubbed safeName (never raw connector.id/rawToolName) into plaintext executor_attempts!
         discoverParams.onBeforeMutatingEffect?.(`mcp:${safeName}`);
       }
+      const s2TaintState = env?.taintRef?.current;
+      const taintLabels = s2TaintState ? toKernelTaintLabels(s2TaintState) : undefined;
       let res: Record<string, unknown>;
       try {
         res = await deps.mcpManager.invokeTool({
           connector: live, spaceId: space.id, compartmentId: space.compartmentId,
           toolName: rawToolName, args: (args ?? {}) as Record<string, unknown>, capCeiling: discoverParams.capCeiling,
           redactor: authRedactor,
+          ...(s2TaintState ? { s2TaintState } : {}),
+          ...(taintLabels && taintLabels.length > 0 ? { taintLabels } : {}),
         });
       } catch (err) {
         const safeMsg = scrub(err instanceof Error ? err.message : String(err));
@@ -200,17 +211,27 @@ function buildMcpExecutableTool(
         new CompartmentEnvelopeStore({ dataDir: deps.dataDir, kernel: deps.kernel }).saveCompartmentArtifact(
           space.compartmentId, "sessions", `s2_fiber_${fiberId}`, fiberState, ts,
         );
+        const resTaintLabels = Array.isArray(res.taintLabels)
+          ? res.taintLabels.filter((l): l is string => typeof l === "string" && l.length > 0)
+          : undefined;
         deps.store.emitEvent({
           type: "s2.fiber_suspended", spaceId: space.id, entityId: fiberId, authorityEpoch: epoch,
           payload: {
             spaceId: space.id, fiberId, kind: "mcp_effect", effectId: res.effectId,
             connectorId: safeConnectorDisplayId, toolName: safeName, summary: fiberState.summary,
+            ...(typeof res.effectClass === "string" ? { effectClass: res.effectClass } : {}),
+            ...(resTaintLabels && resTaintLabels.length > 0 ? { taintLabels: resTaintLabels } : {}),
             ...(discoverParams.bot ? { botId: discoverParams.bot.id, botCompartmentId: discoverParams.bot.compartmentId } : {}),
           },
         });
         return {
           ok: true, suspendedFiberId: fiberId,
-          output: { status: "suspended", kind: "mcp_effect", fiberId, effectId: res.effectId, connectorId: safeConnectorDisplayId, toolName: safeName, summary: fiberState.summary },
+          output: {
+            status: "suspended", kind: "mcp_effect", fiberId, effectId: res.effectId,
+            connectorId: safeConnectorDisplayId, toolName: safeName, summary: fiberState.summary,
+            ...(typeof res.effectClass === "string" ? { effectClass: res.effectClass } : {}),
+            ...(resTaintLabels && resTaintLabels.length > 0 ? { taintLabels: resTaintLabels } : {}),
+          },
         };
       }
 
@@ -320,4 +341,135 @@ export async function discoverSpaceMcpS2Tools(params: DiscoverSpaceMcpS2ToolsPar
     }
   }
   return { bindings, executableTools: bindings.map((b) => b.executable), initialMountedNames, deferredNames, nameMap };
+}
+
+export type McpEffectFiberResumeOutcome =
+  | { readonly ok: true; readonly outcome: Record<string, unknown>; readonly haltReason?: string }
+  | { readonly ok: false; readonly resp: { readonly httpStatus: 200 | 202 | 400 | 403 | 404 | 409 | 410 | 422; readonly body: Record<string, unknown> } };
+
+/**
+ * Phase-1 atomic resume/reject handler for suspended `mcp_effect` Ring-0 2PC fibers.
+ * Cohesive counterpart to `buildMcpExecutableTool`'s `fib_mcp_*` suspension path.
+ */
+export async function executeMcpEffectFiberResume(params: {
+  readonly deps: RouteSafeDaemonDeps;
+  readonly space: Space;
+  readonly fiberId: string;
+  readonly approved: boolean;
+  readonly safeReason?: string;
+  readonly cap: CapToken;
+  readonly peekBackend: ReturnType<typeof createS2BatchSagaBackend>;
+  readonly activeRedactor: OutputRedactor;
+  readonly loadChecked: () => { ok: true; fiber: S2SuspendedFiberState } | { ok: false; resp: { readonly httpStatus: 200 | 202 | 400 | 403 | 404 | 409 | 410 | 422; readonly body: Record<string, unknown> } };
+  readonly mapError: (err: unknown) => { readonly httpStatus: 200 | 202 | 400 | 403 | 404 | 409 | 410 | 422; readonly body: Record<string, unknown> };
+  readonly now: () => number;
+}): Promise<McpEffectFiberResumeOutcome> {
+  const { deps, space, fiberId, approved, safeReason, cap, peekBackend, activeRedactor, now } = params;
+  const safeDelete = () => {
+    try { deleteS2ResumeSnapshot({ dataDir: deps.dataDir, compartmentId: space.compartmentId, fiberId }); } catch { /* ignore */ }
+  };
+  return withSpaceBatchMutex(space.id, async (): Promise<McpEffectFiberResumeOutcome> => {
+    const loaded = params.loadChecked();
+    if (!loaded.ok) {
+      if (loaded.resp.body.status === "wake_rejected") safeDelete();
+      return loaded;
+    }
+    const { fiber } = loaded;
+    const markStale = (wakeState: string, rejectReason: string): McpEffectFiberResumeOutcome => {
+      const safeRejectReason = redactOutboundWireText(rejectReason, activeRedactor, deps.redactor);
+      fiber.status = "stale";
+      fiber.staleReason = normalizeStaleReason(safeRejectReason);
+      fiber.updatedAtMs = now();
+      peekBackend.saveSuspendedFiber(fiber);
+      if (fiber.effectId) { try { deps.kernel.cancelEffect(fiber.effectId); } catch { /* best-effort */ } }
+      safeDelete();
+      return { ok: false, resp: buildResume409Response({ code: "wake_rejected", fiberId, wakeState, reason: safeRejectReason, snapshotCursor: deps.store.getLatestCursor() }) };
+    };
+    let origBot: Bot | null = null;
+    let origBotCap: BotCapPreset | null = null;
+    if (fiber.ownership.ownerBotId) {
+      const found = deps.store.bots.getBot(fiber.ownership.ownerBotId);
+      if (found && isBotCompartmentShredded(deps, found)) {
+        return { ok: false, resp: { httpStatus: 410, body: { error: `CompartmentShredded: bot '${found.id}' was crypto-shredded` } } };
+      }
+      const mount = found ? deps.store.bots.listSpaceBots(space.id).find((sb) => sb.botId === found.id && sb.status === "active") : undefined;
+      if (!found || found.lifecycleState === "archived" || !mount) {
+        return markStale("NeedsReauthorization", `OriginatingBotUnavailable:${fiber.ownership.ownerBotId}`);
+      }
+      origBot = found;
+      origBotCap = attenuateBotCapPreset(found.capPreset, mount.capCeiling);
+    }
+    const botMeta = origBot ? { botId: origBot.id, botCompartmentId: origBot.compartmentId } : {};
+    if (!approved) {
+      if (fiber.effectId) { try { deps.kernel.cancelEffect(fiber.effectId); } catch { /* best-effort */ } }
+      fiber.status = "rejected";
+      fiber.updatedAtMs = now();
+      peekBackend.saveSuspendedFiber(fiber);
+      peekBackend.emitDaemonEvent?.("s2.fiber_resumed", { spaceId: space.id, fiberId, kind: "mcp_effect", approved: false, effectId: fiber.effectId ?? null, reason: safeReason ?? "rejected_by_human", ...botMeta });
+      return { ok: true, outcome: { status: "rejected", fiberId, kind: "mcp_effect", effectId: fiber.effectId ?? null } };
+    }
+    if (!fiber.effectId || !fiber.connectorId) return markStale("NeedsReauthorization", "MissingMcpEffectMetadata");
+    const safeConnectorId = resolveSafeMcpConnectorDisplayId(fiber.connectorId, activeRedactor, deps.redactor, fiber.toolName);
+    const connector = deps.store.mcp.getConnector(fiber.connectorId);
+    if (!connector || connector.lifecycleState !== "active" || !connector.allowedSpaceIds.includes(space.id)) {
+      return markStale("NeedsReauthorization", "ConnectorUnavailable");
+    }
+    if (origBotCap && (!origBotCap.allowedRights.includes("Propose") || (!origBotCap.allowExternalEgress && (connector.transport === "streamable_http" || connector.trustTier === "third_party")))) {
+      return markStale("NeedsReauthorization", "CapCeilingDenied");
+    }
+    const wake = deps.kernel.claimAndValidateWake({ fiberId: fiber.fiberId, generation: fiber.generation, workerId: "daemon-human-resume", currentProgramHash: fiber.programHash, cap, kekId: space.compartmentId });
+    if (!wake.ok) return markStale(wake.state, wake.reason ?? "WakeRejected");
+    const basis = peekBackend.validateRunBasis();
+    if (!basis.ok || peekBackend.mandateFingerprint() !== fiber.mandateFingerprint) {
+      return markStale("NeedsReauthorization", !basis.ok ? basis.reason : "MandateFingerprintChanged");
+    }
+    const eff = deps.kernel.getEffect(fiber.effectId);
+    if (!eff) return markStale("NeedsReauthorization", "EffectNotFound");
+    if (eff.state === "Prepared") deps.kernel.authorizeEffect(fiber.effectId, HUMAN_PORT_ID);
+    else if (eff.state !== "Authorized") return markStale("NeedsReauthorization", `EffectStateInvalid:${String(eff.state)}`);
+    let disp: Awaited<ReturnType<typeof deps.mcpManager.dispatchStagedTool>>;
+    try {
+      disp = await deps.mcpManager.dispatchStagedTool({ connector, spaceId: space.id, compartmentId: space.compartmentId, effectId: fiber.effectId, redactor: activeRedactor });
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : "DispatchFailed";
+      const replacedMsg = rawMsg.split(fiber.connectorId).join(safeConnectorId);
+      const scrubbedErr =
+        safeConnectorId !== fiber.connectorId && rawMsg.includes(fiber.connectorId)
+          ? err instanceof McpPortError
+            ? new McpPortError(err.code, replacedMsg, err.status)
+            : new Error(replacedMsg)
+          : err;
+      markStale("NeedsReauthorization", redactOutboundWireText(scrubbedErr instanceof Error ? scrubbedErr.message : rawMsg, activeRedactor, deps.redactor));
+      return { ok: false, resp: params.mapError(scrubbedErr) };
+    }
+    const liveEffectState = deps.kernel.getEffect(fiber.effectId)?.state ?? disp.state;
+    const isUnknownOrDispatched =
+      disp.state === "OutcomeUnknown" || disp.state === "Dispatched" ||
+      liveEffectState === "OutcomeUnknown" || liveEffectState === "Dispatched";
+    const effectiveState = isUnknownOrDispatched
+      ? (liveEffectState === "OutcomeUnknown" || disp.state === "OutcomeUnknown" ? "OutcomeUnknown" : "Dispatched")
+      : disp.state;
+    fiber.status = "resumed";
+    fiber.updatedAtMs = now();
+    peekBackend.saveSuspendedFiber(fiber);
+    peekBackend.emitDaemonEvent?.("s2.fiber_resumed", {
+      spaceId: space.id, fiberId, kind: "mcp_effect", approved: true,
+      effectId: fiber.effectId, effectState: effectiveState, connectorId: safeConnectorId, ...botMeta,
+    });
+    return {
+      ok: true,
+      outcome: {
+        status: "dispatched",
+        effectState: effectiveState,
+        ...(isUnknownOrDispatched ? { replayForbidden: true } : {}),
+        fiberId, kind: "mcp_effect", effectId: fiber.effectId,
+        connectorId: safeConnectorId, toolName: fiber.toolName ?? null,
+        witnessSha256: disp.witnessSha256,
+        result: redactOutboundWireUnknown(disp.result, activeRedactor, deps.redactor),
+      },
+      ...(isUnknownOrDispatched
+        ? { haltReason: `${effectiveState}: MCP effect outcome is ${effectiveState}; continuation halted without replay` }
+        : {}),
+    };
+  });
 }

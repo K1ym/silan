@@ -41,11 +41,13 @@ import {
 } from "../../../../packages/ports/src/model/index.ts";
 import type { OutputRedactor, PreSendSecretScanner } from "../../../../packages/secrets/src/index.ts";
 import { executeStepWithSafeFailover, EXTERNAL_CLI_HARNESSES, type SafeFailoverRunResult } from "./executor-failover-runner.ts";
+import { publishDetachedRunSettlement } from "./detached-runs.ts";
 import {
   buildExplicitDirectoryGrantGuidelines,
   buildRuntimeS2RunConfig,
   type RuntimeS2RunConfig,
 } from "../s2/space-instructions.ts";
+import type { ActiveWorkTouchedTarget } from "../s2/active-work-store.ts";
 import {
   createS2ToolBackend,
   mintSpaceS2Cap,
@@ -53,6 +55,7 @@ import {
   scopeAuthToSpace,
 } from "../s2/tool-backend.ts";
 import { persistS2TurnOutcome, prepareS2TurnHydrationAndMcp } from "../s2/turn-persistence.ts";
+import { inspectExecutorOutputPayload, resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
 import { buildTurnRedactor, getCallerSpaceScanner, SILAN_TURN_TOOLS } from "./tools.ts";
 import { filterToolsForBot, filterToolsForPreparedSpeaker, type PreparedSpaceTurnSpeaker } from "./bot-turn.ts";
 import type { DetachedAttemptEffectSummary } from "../stores/attempts.ts";
@@ -477,12 +480,18 @@ export function startStandaloneExecutorTurn(params: {
       })
     : undefined;
 
+  const activeWorkContextBlock =
+    space && deps.activeWorkStore
+      ? deps.activeWorkStore.formatActiveWorkTailBlock(space.id, params.conversationId) || undefined
+      : undefined;
+
   const stepReq: ExecutorStepRequest = {
     runId,
     spaceId: space?.id ?? null,
     compartmentId,
     botId: bot?.id ?? null,
     botCompartmentId: bot?.compartmentId,
+    ...(activeWorkContextBlock ? { activeWorkContextBlock } : {}),
     provider: params.provider,
     modelId: params.modelId,
     staticSystemPrefix: s2RunConfig.promptBundle.systemPreamble || params.staticSystemPrefix,
@@ -583,7 +592,7 @@ export function startStandaloneExecutorTurn(params: {
       onBeforeProviderDispatch: params.onBeforeProviderDispatch,
       getEffectSummary: params.getEffectSummary,
     });
-    const persistDefaultOutcome = () =>
+    const persistDefaultOutcome = () => {
       persistS2TurnOutcome({
         deps, space, bot, compartmentId, conversationId: params.conversationId, turnId: params.turnId,
         runId, actorId: params.actorId, actorScope: effectiveActorScope, provider: outcome.stepResult.provider,
@@ -593,6 +602,32 @@ export function startStandaloneExecutorTurn(params: {
         s2RunConfig, stepResult: outcome.stepResult, redactor: effectiveRedactor,
         validateRunBasis: params.validateRunBasis,
       });
+      if (
+        space &&
+        deps.activeWorkStore &&
+        (outcome.executedHarness === "pi" || outcome.executedHarness === "codex") &&
+        params.validateRunBasis().ok
+      ) {
+        try {
+          const fw = resolveSensitiveWriteFirewall(deps, params.auth, space);
+          const goalCandidate = effectiveRedactor ? effectiveRedactor.redactText(params.prompt) : params.prompt;
+          const goalCheck = inspectExecutorOutputPayload({ firewall: fw, scanner: effectiveScanner, texts: [goalCandidate] });
+          const safeGoal = (goalCheck.action === "block" ? goalCheck.scrubbedText : goalCandidate).slice(0, 1000);
+          const addTouchedTargets: ActiveWorkTouchedTarget[] = [];
+          for (const bid of outcome.stepResult.batchIds ?? []) {
+            addTouchedTargets.push({ kind: "artifact", ref: `batch:${bid}` });
+          }
+          deps.activeWorkStore.mergeActiveWorkDelta({
+            spaceId: space.id,
+            conversationId: params.conversationId,
+            compartmentId: space.compartmentId,
+            ...(safeGoal.trim().length > 0 ? { currentGoal: safeGoal } : {}),
+            ...(addTouchedTargets.length > 0 ? { addTouchedTargets } : {}),
+            lastExecutor: outcome.executedHarness,
+          });
+        } catch { /* best-effort active-work persistence */ }
+      }
+    };
     stepResult = outcome.stepResult;
     finalExecutedHarness = outcome.executedHarness;
     finalHandoffIds = outcome.handoffIds;
@@ -617,10 +652,11 @@ export function startStandaloneExecutorTurn(params: {
       if (params.initialAttemptId && deps.store.attempts.isDetachedStorageEnabled()) {
         try {
           const isDirty = deps.store.attempts.hasDispatchedEffects(params.initialAttemptId);
-          deps.store.attempts.settleDetachedAttempt(params.initialAttemptId, {
+          const settled = deps.store.attempts.settleDetachedAttempt(params.initialAttemptId, {
             status: isDirty ? "failed_dirty" : "failed_clean",
             ...(params.getEffectSummary ? { effectSummary: params.getEffectSummary() } : {}),
           });
+          if (settled) publishDetachedRunSettlement(deps, { space, attemptId: params.initialAttemptId });
         } catch {
           // Ignore if already settled or DB closed after shutdown drain timeout
         }

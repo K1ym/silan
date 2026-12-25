@@ -1,4 +1,4 @@
-import { createBuiltinS2ToolRegistry, normalizeStaleReason, resumeSuspendedBatchCoEdit, S2MessageQueue, type S2HistoryMessage, type S2ToolDescriptor, type S2ToolRegistry } from "../../../../packages/cognition/src/index.ts";
+import { createBuiltinS2ToolRegistry, normalizeStaleReason, resumeSuspendedBatchCoEdit, S2MessageQueue } from "../../../../packages/cognition/src/index.ts";
 import { DEFAULT_BOT_CAP_PRESET, S2_HARD_KERNEL_CEILINGS, attenuateBotCapPreset, type Bot, type BotCapPreset, type S2ResumeSnapshot, type S2SuspendedFiberState, type Space, type WorkspaceGrantDecision, type WorkspaceGrantRef, type WorkspaceGrantRevokeOutcome } from "../../../../packages/contracts/src/index.ts";
 import type { Right } from "../../../../packages/kernel/src/index.ts";
 import { redactOutboundWireText, redactOutboundWireUnknown, type ExecutorEvent, type ExecutorStepRequest } from "../../../../packages/ports/src/executor/index.ts";
@@ -12,17 +12,29 @@ import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "../runtime
 import { createLinkedTurnAbort, resolveMemoryReadAccess } from "../runtime/bot-turn.ts";
 import {
   DetachedEffectSummaryCollector,
+  publishDetachedRunSettlement,
+  publishDetachedRunStarted,
   resolveDetachedStopReason,
   trackDetachedRunPromise,
 } from "../runtime/detached-runs.ts";
 import type { DetachedAttemptStatus, DetachedAttemptStopReason } from "../stores/attempts.ts";
 import { buildTurnRedactor, getCallerSpaceScanner, resolveProviderApiKey } from "../runtime/tools.ts";
-import { discoverSpaceMcpS2Tools, resolveSafeMcpConnectorDisplayId } from "./mcp-plugin.ts";
+import { discoverSpaceMcpS2Tools, executeMcpEffectFiberResume } from "./mcp-plugin.ts";
+import {
+  appendResumeDeltaContextToHistory,
+  buildResume409Response,
+  buildResumeResponseEnrichment,
+  collectResumeManualEditDelta,
+  openDeferredResumeSnapshot,
+  prepareApprovalNoteForContinuation,
+  triggerResumePostTurnDistill,
+  validateInPlaceGrantPreResume,
+} from "./resume-delta-context.ts";
 import { buildExplicitDirectoryGrantGuidelines, buildRuntimeS2RunConfig } from "./space-instructions.ts";
-import { createS2BatchSagaBackend, createS2ToolBackend, mintSpaceS2Cap, withSpaceBatchMutex } from "./tool-backend.ts";
-import { consumeS2ResumeSnapshot, deleteS2ResumeSnapshot, isPersistedOriginExcluded, scrubAndRepairPersistedHistory } from "./trajectory-store.ts";
+import { createS2BatchSagaBackend, createS2ToolBackend, mintSpaceS2Cap } from "./tool-backend.ts";
+import { deleteS2ResumeSnapshot, isPersistedOriginExcluded, reconstructResumedHistory, scrubAndRepairPersistedHistory } from "./trajectory-store.ts";
 import { collectShreddedExclusions, persistS2TurnOutcome } from "./turn-persistence.ts";
-import { HUMAN_PORT_ID, type DaemonAuthContext, type RouteSafeDaemonDeps } from "../types.ts";
+import type { DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
 
 export interface RunS2FiberResumeParams {
   deps: RouteSafeDaemonDeps; auth: DaemonAuthContext; space: Space; fiberId: string; approved: boolean;
@@ -67,6 +79,7 @@ function loadSuspendedFiberChecked(
   fiberId: string,
   authRed?: OutputRedactor,
   outRed?: OutputRedactor,
+  snapshotCursor?: number,
 ): { ok: true; fiber: S2SuspendedFiberState } | { ok: false; resp: RunS2FiberResumeOutcome } {
   const fiber = backend.loadSuspendedFiber(fiberId);
   if (!fiber || fiber.spaceId !== spaceId) {
@@ -74,82 +87,12 @@ function loadSuspendedFiberChecked(
   }
   if (fiber.status === "stale") {
     const rawReason = normalizeStaleReason(fiber.staleReason) ?? "FiberStale";
-    return {
-      ok: false,
-      resp: {
-        httpStatus: 409,
-        body: {
-          status: "wake_rejected",
-          fiberId,
-          wakeState: "NeedsReauthorization",
-          reason: redactOutboundWireText(rawReason, authRed, outRed),
-        },
-      },
-    };
+    return { ok: false, resp: buildResume409Response({ code: "wake_rejected", fiberId, wakeState: "NeedsReauthorization", reason: redactOutboundWireText(rawReason, authRed, outRed), snapshotCursor }) };
   }
-  if (fiber.status !== "suspended") return { ok: false, resp: { httpStatus: 409, body: { error: `FiberAlreadySettled: '${fiberId}' is '${fiber.status}'` } } };
+  if (fiber.status !== "suspended") {
+    return { ok: false, resp: buildResume409Response({ code: "already_settled", fiberId, error: `FiberAlreadySettled: '${fiberId}' is '${fiber.status}'`, currentStatus: fiber.status, snapshotCursor }) };
+  }
   return { ok: true, fiber };
-}
-
-function pickToolMeta(m: {
-  toolCallId?: string;
-  toolName?: string;
-  isError?: boolean;
-  timestampMs?: number;
-  producerBotId?: string | null;
-  producerCompartmentId?: string | null;
-  contributingBotIds?: readonly string[];
-  contributingCompartmentIds?: readonly string[];
-  isCurrentTurn?: boolean;
-}) {
-  return {
-    ...(m.toolCallId !== undefined ? { toolCallId: m.toolCallId } : {}),
-    ...(m.toolName !== undefined ? { toolName: m.toolName } : {}),
-    ...(m.isError !== undefined ? { isError: m.isError } : {}),
-    ...(m.timestampMs !== undefined ? { timestampMs: m.timestampMs } : {}),
-    ...(m.producerBotId !== undefined ? { producerBotId: m.producerBotId } : {}),
-    ...(m.producerCompartmentId !== undefined ? { producerCompartmentId: m.producerCompartmentId } : {}),
-    ...(m.contributingBotIds?.length ? { contributingBotIds: [...m.contributingBotIds] } : {}),
-    ...(m.contributingCompartmentIds?.length ? { contributingCompartmentIds: [...m.contributingCompartmentIds] } : {}),
-    ...(m.isCurrentTurn !== undefined ? { isCurrentTurn: m.isCurrentTurn } : {}),
-  };
-}
-
-function reconstructResumedHistory(
-  snapshot: S2ResumeSnapshot, registry: S2ToolRegistry, settledContent: string, toolResultIsError: boolean, toolsRemoved: readonly string[], nowMs: number,
-): S2HistoryMessage[] | null {
-  const hasOriginatingCall = snapshot.history.some(
-    (m) => m.role === "assistant" && m.toolCalls?.some((tc) => tc.id === snapshot.pendingToolCallId),
-  );
-  if (!hasOriginatingCall) return null;
-  const out: S2HistoryMessage[] = [];
-  let replaced = false;
-  for (const m of snapshot.history) {
-    if (m.role === "toolResult" && m.toolCallId === snapshot.pendingToolCallId) {
-      replaced = true;
-      out.push({
-        role: "toolResult",
-        toolCallId: snapshot.pendingToolCallId,
-        toolName: m.toolName ?? snapshot.pendingToolName,
-        content: settledContent,
-        isError: toolResultIsError,
-        timestampMs: nowMs,
-        producerBotId: m.producerBotId !== undefined ? m.producerBotId : snapshot.botId,
-        producerCompartmentId: m.producerCompartmentId !== undefined ? m.producerCompartmentId : snapshot.botCompartmentId,
-        isCurrentTurn: true,
-      });
-      continue;
-    }
-    const toolsAdded = m.toolsAddedNames?.map((n) => registry.get(n)?.descriptor).filter((d): d is S2ToolDescriptor => Boolean(d));
-    out.push({
-      role: m.role, content: m.content, ...pickToolMeta(m), ...(m.sections ? { sections: { ...m.sections } } : {}),
-      ...(toolsAdded?.length ? { toolsAdded } : {}), ...(m.toolsRemovedNames?.length ? { toolsRemoved: m.toolsRemovedNames.map((name) => ({ name })) } : {}),
-      ...(m.toolCalls?.length ? { toolCalls: m.toolCalls.map((tc) => ({ id: tc.id, name: tc.name, arguments: tc.arguments })) } : {}),
-    });
-  }
-  if (!replaced) return null;
-  if (toolsRemoved.length > 0) out.push({ role: "system", content: "", toolsRemoved: toolsRemoved.map((name) => ({ name })), timestampMs: nowMs, isCurrentTurn: true });
-  return out;
 }
 
 export async function executeS2FiberResume(params: RunS2FiberResumeParams): Promise<RunS2FiberResumeOutcome> {
@@ -180,21 +123,48 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
   let createdMountRoot: string | null = null;
   let isRevokeFiber = false;
   let revokeOutcomeStatus: WorkspaceGrantRevokeOutcome["status"] | null = null;
+  let loadedFiberForDelta: S2SuspendedFiberState;
+  const phase1CommittedNoteIds = new Set<string>();
   try {
-    const peekCheck = loadSuspendedFiberChecked(peekBackend, space.id, fiberId, activeRedactor, deps.redactor);
+    const peekCheck = loadSuspendedFiberChecked(peekBackend, space.id, fiberId, activeRedactor, deps.redactor, deps.store.getLatestCursor());
     if (!peekCheck.ok) {
       if (peekCheck.resp.body.status === "wake_rejected") {
         safeDeleteSnapshot(deps.dataDir, space.compartmentId, fiberId);
       }
       return peekCheck.resp;
     }
+    loadedFiberForDelta = peekCheck.fiber;
     isRevokeFiber = peekCheck.fiber.grantRevokeProposal != null;
+    const peekManifest = peekCheck.fiber.batchId ? peekBackend.loadBatchManifest(peekCheck.fiber.batchId) : undefined;
+    const grantPreCheck = validateInPlaceGrantPreResume({
+      fiber: peekCheck.fiber,
+      manifest: peekManifest,
+      approved,
+      grantDecision,
+      authorizationMode: deps.authorizationMode,
+      ownerGrantEligible,
+      nowMs: now(),
+    });
+    if (!grantPreCheck.ok) return grantPreCheck;
 
     if (peekCheck.fiber.kind === "batch_coedit" || peekCheck.fiber.kind === "confirmation") {
-      const outcome = await resumeSuspendedBatchCoEdit({ fiberId, approved, reason: safeReason, grantDecision, backend: peekBackend, kernel: deps.kernel, trustCellStore: deps.trustCellStore, cap, signal });
+      const promoteScopeCandidate =
+        grantPreCheck.resolved.action === "entrust" &&
+        grantPreCheck.resolved.sourceKind === "scope_candidate" &&
+        peekCheck.fiber.grantProposal == null;
+      const outcome = await resumeSuspendedBatchCoEdit({
+        fiberId, approved, reason: safeReason,
+        grantDecision: promoteScopeCandidate ? undefined : grantDecision,
+        backend: peekBackend, kernel: deps.kernel, trustCellStore: deps.trustCellStore, cap, signal,
+      });
       if (outcome.status === "wake_rejected") {
         safeDeleteSnapshot(deps.dataDir, space.compartmentId, fiberId);
-        return { httpStatus: 409, body: redactOutboundWireUnknown(outcome, activeRedactor, deps.redactor) as Record<string, unknown> };
+        return buildResume409Response({
+          code: "wake_rejected", fiberId,
+          wakeState: outcome.wakeState,
+          reason: outcome.reason ? redactOutboundWireText(outcome.reason, activeRedactor, deps.redactor) : undefined,
+          snapshotCursor: deps.store.getLatestCursor(),
+        });
       }
       let publicOutcome: Record<string, unknown>;
       if ("pendingRevokeProposal" in outcome && outcome.pendingRevokeProposal) {
@@ -253,6 +223,23 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
         }
         publicOutcome = outcome as unknown as Record<string, unknown>;
       }
+      if (
+        promoteScopeCandidate &&
+        grantPreCheck.resolved.action === "entrust" &&
+        (outcome.status === "committed" || outcome.status === "confirmed") &&
+        peekBackend.createWorkspaceGrantFromProposal
+      ) {
+        const promoted = peekBackend.createWorkspaceGrantFromProposal({
+          proposal: grantPreCheck.resolved.effectiveProposal,
+          sourceFiberId: fiberId,
+          sourceBatchId: peekCheck.fiber.batchId ?? null,
+        });
+        publicOutcome = { ...publicOutcome, grantOutcome: promoted };
+        if (promoted.status === "created") {
+          createdGrantRef = { grantId: promoted.grantId, grantVersion: promoted.grantVersion };
+          createdMountRoot = grantPreCheck.resolved.effectiveProposal.canonicalMountRoot;
+        }
+      }
       const safeOutcome = redactOutboundWireUnknown(publicOutcome, activeRedactor, deps.redactor) as Record<string, unknown>;
       if ("grantOutcome" in outcome && outcome.grantOutcome?.status === "created") {
         createdGrantRef = { grantId: outcome.grantOutcome.grantId, grantVersion: outcome.grantOutcome.grantVersion };
@@ -261,6 +248,9 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
           ("manifest" in outcome ? (outcome.manifest.grantProposal?.canonicalMountRoot ?? null) : null);
       }
       if ("manifest" in outcome) {
+        if (outcome.status === "committed") {
+          for (const n of outcome.manifest.notes) phase1CommittedNoteIds.add(n.noteId);
+        }
         const hasAmbiguous =
           outcome.manifest.ambiguousEffectIds.length > 0 ||
           outcome.manifest.files.some((f) => {
@@ -288,108 +278,10 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
         };
       }
       if (!isUnrestrictedHuman(auth)) return { httpStatus: 403, body: { error: "SovereignGateDenied: resuming an MCP effect fiber requires unrestricted human authority" } };
-      const mcpRes = await withSpaceBatchMutex(space.id, async (): Promise<{ ok: true; outcome: Record<string, unknown>; haltReason?: string } | { ok: false; resp: RunS2FiberResumeOutcome }> => {
-        const loaded = loadSuspendedFiberChecked(peekBackend, space.id, fiberId, activeRedactor, deps.redactor);
-        if (!loaded.ok) {
-          if (loaded.resp.body.status === "wake_rejected") {
-            safeDeleteSnapshot(deps.dataDir, space.compartmentId, fiberId);
-          }
-          return loaded;
-        }
-        const { fiber } = loaded;
-        const markStale = (wakeState: string, rejectReason: string): { ok: false; resp: RunS2FiberResumeOutcome } => {
-          const safeRejectReason = redactOutboundWireText(rejectReason, activeRedactor, deps.redactor);
-          fiber.status = "stale";
-          fiber.staleReason = normalizeStaleReason(safeRejectReason);
-          fiber.updatedAtMs = now();
-          peekBackend.saveSuspendedFiber(fiber);
-          if (fiber.effectId) { try { deps.kernel.cancelEffect(fiber.effectId); } catch { /* best-effort */ } }
-          safeDeleteSnapshot(deps.dataDir, space.compartmentId, fiberId);
-          return { ok: false, resp: { httpStatus: 409, body: { status: "wake_rejected", fiberId, wakeState, reason: safeRejectReason } } };
-        };
-        let origBot: Bot | null = null;
-        let origBotCap: BotCapPreset | null = null;
-        if (fiber.ownership.ownerBotId) {
-          const found = deps.store.bots.getBot(fiber.ownership.ownerBotId);
-          if (found && isBotCompartmentShredded(deps, found)) return { ok: false, resp: { httpStatus: 410, body: { error: `CompartmentShredded: bot '${found.id}' was crypto-shredded` } } };
-          const mount = found ? deps.store.bots.listSpaceBots(space.id).find((sb) => sb.botId === found.id && sb.status === "active") : undefined;
-          if (!found || found.lifecycleState === "archived" || !mount) return markStale("NeedsReauthorization", `OriginatingBotUnavailable:${fiber.ownership.ownerBotId}`);
-          origBot = found; origBotCap = attenuateBotCapPreset(found.capPreset, mount.capCeiling);
-        }
-        const botMeta = origBot ? { botId: origBot.id, botCompartmentId: origBot.compartmentId } : {};
-        if (!approved) {
-          if (fiber.effectId) { try { deps.kernel.cancelEffect(fiber.effectId); } catch { /* best-effort */ } }
-          fiber.status = "rejected"; fiber.updatedAtMs = now(); peekBackend.saveSuspendedFiber(fiber);
-          peekBackend.emitDaemonEvent?.("s2.fiber_resumed", { spaceId: space.id, fiberId, kind: "mcp_effect", approved: false, effectId: fiber.effectId ?? null, reason: safeReason ?? "rejected_by_human", ...botMeta });
-          return { ok: true, outcome: { status: "rejected", fiberId, kind: "mcp_effect", effectId: fiber.effectId ?? null } };
-        }
-        if (!fiber.effectId || !fiber.connectorId) return markStale("NeedsReauthorization", "MissingMcpEffectMetadata");
-        const safeConnectorId = resolveSafeMcpConnectorDisplayId(fiber.connectorId, activeRedactor, deps.redactor, fiber.toolName);
-        const connector = deps.store.mcp.getConnector(fiber.connectorId);
-        if (!connector || connector.lifecycleState !== "active" || !connector.allowedSpaceIds.includes(space.id)) return markStale("NeedsReauthorization", "ConnectorUnavailable");
-        if (origBotCap && (!origBotCap.allowedRights.includes("Propose") || (!origBotCap.allowExternalEgress && (connector.transport === "streamable_http" || connector.trustTier === "third_party")))) return markStale("NeedsReauthorization", "CapCeilingDenied");
-        const wake = deps.kernel.claimAndValidateWake({ fiberId: fiber.fiberId, generation: fiber.generation, workerId: "daemon-human-resume", currentProgramHash: fiber.programHash, cap, kekId: space.compartmentId });
-        if (!wake.ok) return markStale(wake.state, wake.reason ?? "WakeRejected");
-        const basis = peekBackend.validateRunBasis();
-        if (!basis.ok || peekBackend.mandateFingerprint() !== fiber.mandateFingerprint) return markStale("NeedsReauthorization", !basis.ok ? basis.reason : "MandateFingerprintChanged");
-        const eff = deps.kernel.getEffect(fiber.effectId);
-        if (!eff) return markStale("NeedsReauthorization", "EffectNotFound");
-        if (eff.state === "Prepared") deps.kernel.authorizeEffect(fiber.effectId, HUMAN_PORT_ID);
-        else if (eff.state !== "Authorized") return markStale("NeedsReauthorization", `EffectStateInvalid:${String(eff.state)}`);
-        let disp: Awaited<ReturnType<typeof deps.mcpManager.dispatchStagedTool>>;
-        try { disp = await deps.mcpManager.dispatchStagedTool({ connector, spaceId: space.id, compartmentId: space.compartmentId, effectId: fiber.effectId, redactor: activeRedactor }); }
-        catch (err) {
-          const rawMsg = err instanceof Error ? err.message : "DispatchFailed";
-          const replacedMsg = rawMsg.split(fiber.connectorId).join(safeConnectorId);
-          const scrubbedErr =
-            safeConnectorId !== fiber.connectorId && rawMsg.includes(fiber.connectorId)
-              ? err instanceof McpPortError
-                ? new McpPortError(err.code, replacedMsg, err.status)
-                : new Error(replacedMsg)
-              : err;
-          markStale("NeedsReauthorization", redactOutboundWireText(scrubbedErr instanceof Error ? scrubbedErr.message : rawMsg, activeRedactor, deps.redactor));
-          return { ok: false, resp: mapResumeError(scrubbedErr, activeRedactor, deps.redactor) };
-        }
-        const liveEffectState = deps.kernel.getEffect(fiber.effectId)?.state ?? disp.state;
-        const isUnknownOrDispatched =
-          disp.state === "OutcomeUnknown" ||
-          disp.state === "Dispatched" ||
-          liveEffectState === "OutcomeUnknown" ||
-          liveEffectState === "Dispatched";
-        const effectiveState = isUnknownOrDispatched
-          ? (liveEffectState === "OutcomeUnknown" || disp.state === "OutcomeUnknown" ? "OutcomeUnknown" : "Dispatched")
-          : disp.state;
-        fiber.status = "resumed"; fiber.updatedAtMs = now(); peekBackend.saveSuspendedFiber(fiber);
-        peekBackend.emitDaemonEvent?.("s2.fiber_resumed", {
-          spaceId: space.id,
-          fiberId,
-          kind: "mcp_effect",
-          approved: true,
-          effectId: fiber.effectId,
-          effectState: effectiveState,
-          connectorId: safeConnectorId,
-          ...botMeta,
-        });
-        return {
-          ok: true,
-          outcome: {
-            status: "dispatched",
-            effectState: effectiveState,
-            ...(isUnknownOrDispatched ? { replayForbidden: true } : {}),
-            fiberId,
-            kind: "mcp_effect",
-            effectId: fiber.effectId,
-            connectorId: safeConnectorId,
-            toolName: fiber.toolName ?? null,
-            witnessSha256: disp.witnessSha256,
-            result: redactOutboundWireUnknown(disp.result, activeRedactor, deps.redactor),
-          },
-          ...(isUnknownOrDispatched
-            ? {
-                haltReason: `${effectiveState}: MCP effect outcome is ${effectiveState}; continuation halted without replay`,
-              }
-            : {}),
-        };
+      const mcpRes = await executeMcpEffectFiberResume({
+        deps, space, fiberId, approved, safeReason, cap, peekBackend, activeRedactor, now,
+        loadChecked: () => loadSuspendedFiberChecked(peekBackend, space.id, fiberId, activeRedactor, deps.redactor, deps.store.getLatestCursor()),
+        mapError: (err) => mapResumeError(err, activeRedactor, deps.redactor),
       });
       if (!mcpRes.ok) return mcpRes.resp;
       resumeOutcome = mcpRes.outcome;
@@ -413,16 +305,53 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
   }
 
   const detachRequested = params.detachOnDisconnect === true;
-  if (continueRun !== true) { safeDeleteSnapshot(deps.dataDir, space.compartmentId, fiberId); return { httpStatus: 200, body: resumeOutcome }; }
-  const failContinuation = (err: string): RunS2FiberResumeOutcome => ({
-    httpStatus: 200,
-    body: {
-      ...resumeOutcome,
-      continuationCompleted: false,
-      ...(detachRequested ? { continuationDetached: false } : {}),
-      continuationError: redactOutboundWireText(err, activeRedactor, deps.redactor),
-    },
+  const preparedApprovalNote = prepareApprovalNoteForContinuation({
+    approved,
+    continueRun: continueRun === true,
+    reason: safeReason,
+    nowMs: now(),
   });
+  const enrichBody = (extra: {
+    continuationRequested: boolean;
+    continuationCompleted?: boolean;
+    continuationError?: string | null;
+    approvalNoteApplied?: boolean;
+    replyText?: string | null;
+    s2Trace?: import("../../../../packages/contracts/src/index.ts").S2ExecutionTrace;
+    batchIds?: readonly string[];
+    suspendedFiberId?: string | null;
+  }) =>
+    buildResumeResponseEnrichment({
+      deps,
+      space,
+      resumeOutcome,
+      approvalNoteApplied: extra.approvalNoteApplied ?? false,
+      continuationRequested: extra.continuationRequested,
+      continuationCompleted: extra.continuationCompleted,
+      continuationError: extra.continuationError,
+      replyText: extra.replyText,
+      s2Trace: extra.s2Trace,
+      batchIds: extra.batchIds,
+      suspendedFiberId: extra.suspendedFiberId,
+      redactor: activeRedactor,
+    });
+  if (continueRun !== true) {
+    safeDeleteSnapshot(deps.dataDir, space.compartmentId, fiberId);
+    return { httpStatus: 200, body: { ...resumeOutcome, ...enrichBody({ continuationRequested: false }) } };
+  }
+  const failContinuation = (err: string): RunS2FiberResumeOutcome => {
+    const safeErr = redactOutboundWireText(err, activeRedactor, deps.redactor);
+    return {
+      httpStatus: 200,
+      body: {
+        ...resumeOutcome,
+        continuationCompleted: false,
+        ...(detachRequested ? { continuationDetached: false } : {}),
+        continuationError: safeErr,
+        ...enrichBody({ continuationRequested: true, continuationCompleted: false, continuationError: safeErr }),
+      },
+    };
+  };
   if (haltContinuationReason) {
     safeDeleteSnapshot(deps.dataDir, space.compartmentId, fiberId);
     const halted = failContinuation(haltContinuationReason);
@@ -431,11 +360,13 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
   }
   if (detachRequested && (!approved || resumeOutcome.status === "rejected" || resumeOutcome.status === "rolled_back")) {
     safeDeleteSnapshot(deps.dataDir, space.compartmentId, fiberId);
+    const contErr = resumeOutcome.status === "rolled_back" ? "BatchRolledBack: continuation halted" : undefined;
     const stoppedBody: Record<string, unknown> = {
       ...resumeOutcome,
       continuationCompleted: false,
       continuationDetached: false,
-      ...(resumeOutcome.status === "rolled_back" ? { continuationError: "BatchRolledBack: continuation halted" } : {}),
+      ...(contErr ? { continuationError: contErr } : {}),
+      ...enrichBody({ continuationRequested: true, continuationCompleted: false, continuationError: contErr }),
     };
     params.onPhase1Settled?.(stoppedBody);
     return { httpStatus: 200, body: stoppedBody };
@@ -447,12 +378,13 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
   let registeredRunKey: string | null = null;
   let detachedHandedOff = false;
   try {
-    const snapshot = consumeS2ResumeSnapshot({ dataDir: deps.dataDir, kernel: deps.kernel, compartmentId: space.compartmentId, fiberId });
-    if (!snapshot) {
+    const snapshotHandle = openDeferredResumeSnapshot({ dataDir: deps.dataDir, kernel: deps.kernel, compartmentId: space.compartmentId, fiberId });
+    if (!snapshotHandle) {
       const res = failContinuation("ResumeSnapshotNotFound");
       params.onPhase1Settled?.(res.body);
       return res;
     }
+    const snapshot = snapshotHandle.snapshot;
     if (!peekBackend.validateRunBasis().ok || snapshot.spaceId !== space.id || snapshot.authorityEpoch !== deps.kernel.getAuthorityEpoch() || snapshot.mandateFingerprint !== computeSpaceMandateFingerprint(deps.store, space.id)) {
       const res = failContinuation("StaleResumeBasis");
       params.onPhase1Settled?.(res.body);
@@ -533,12 +465,27 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
 
     const settledContent = redactOutboundWireText(JSON.stringify(approved ? resumeOutcome : { ok: false, rejectedByHuman: true, reason: safeReason ?? "rejected_by_human" }), activeRedactor, deps.redactor);
     const toolResultIsError = !approved || resumeOutcome.status === "rolled_back" || revokeOutcomeStatus === "failed";
-    const resumedHistory = reconstructResumedHistory(safeSnapshot, registry, settledContent, toolResultIsError, toolsRemoved, now());
-    if (!resumedHistory) {
+    const baseResumedHistory = reconstructResumedHistory(safeSnapshot, registry, settledContent, toolResultIsError, toolsRemoved, now());
+    if (!baseResumedHistory) {
       const res = failContinuation("ResumeHistoryInconsistent: originating assistant toolCall unavailable");
       params.onPhase1Settled?.(res.body);
       return res;
     }
+    const manualEditDelta = collectResumeManualEditDelta({
+      deps, space, fiber: loadedFiberForDelta, snapshot: safeSnapshot, approved,
+      phase1CommittedNoteIds,
+      redact: (t) => redactOutboundWireText(t, activeRedactor, deps.redactor),
+      nowMs: now(),
+    });
+    const deltaCtx = appendResumeDeltaContextToHistory({
+      history: baseResumedHistory,
+      staticSystemPrefix: snapshot.staticSystemPrefix,
+      approvalNote: preparedApprovalNote,
+      manualEditDelta,
+      nowMs: now(),
+    });
+    const resumedHistory = deltaCtx.history;
+    const approvalNoteApplied = deltaCtx.approvalNoteApplied;
     const apiKey = await resolveProviderApiKey(deps, snapshot.provider, space.id, auth);
     turnRedactor = buildTurnRedactor(activeRedactor, apiKey);
     const s2Executor = deps.executorRegistry.getExact("s2");
@@ -618,6 +565,14 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
         { spaceId: space.id, runId: snapshot.runId, botId: null, ownerActorId: actorId },
         { clearAbortReason: true },
       );
+      publishDetachedRunStarted(deps, {
+        spaceId: space.id,
+        runId: snapshot.runId,
+        attemptId,
+        conversationId: snapshot.conversationId,
+        turnId: snapshot.turnId,
+        resumedFromFiberId: fiberId,
+      });
       deps.activeS2RunAborts.set(snapshot.runId, {
         spaceId: space.id,
         botId: null,
@@ -738,11 +693,13 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
               deps.store.attempts.latchAttemptCostUnsettled(attemptId);
             }
             const isDirty = deps.store.attempts.hasDispatchedEffects(attemptId);
-            deps.store.attempts.settleDetachedAttempt(attemptId, {
+            const settledAborted = deps.store.attempts.settleDetachedAttempt(attemptId, {
               status: "aborted",
               stopReason,
               effectSummary: effectCollector.snapshot({ settleRunningAsError: true }),
             });
+            snapshotHandle.commitCleanup({ kind: "terminal", reason: "aborted" });
+            if (settledAborted) publishDetachedRunSettlement(deps, { space, attemptId });
             emitDetachedResumeTerminalEvent({
               continuationCompleted: false,
               runStatus: mapDetachedTerminalRunStatus("aborted", stopReason),
@@ -760,11 +717,13 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
             const isDirty = deps.store.attempts.hasDispatchedEffects(attemptId);
             const terminalStatus: DetachedAttemptStatus = isRevoked ? "aborted" : isDirty ? "failed_dirty" : "failed_clean";
             const stopReason: DetachedAttemptStopReason | null = isRevoked ? "authority_revoked" : null;
-            deps.store.attempts.settleDetachedAttempt(attemptId, {
+            const settledBasis = deps.store.attempts.settleDetachedAttempt(attemptId, {
               status: terminalStatus,
               stopReason,
               effectSummary: effectCollector.snapshot({ settleRunningAsError: true }),
             });
+            if (isRevoked) snapshotHandle.commitCleanup({ kind: "terminal", reason: "revoked" });
+            if (settledBasis) publishDetachedRunSettlement(deps, { space, attemptId });
             emitDetachedResumeTerminalEvent({
               continuationCompleted: false,
               runStatus: mapDetachedTerminalRunStatus(terminalStatus, stopReason),
@@ -785,16 +744,23 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
           });
           if (!stepRes.suspendedFiberId && safeReply.trim().length > 0 && validateResumeBasis().ok) {
             try { deps.store.updateChatTurnReply(space.id, snapshot.turnId, safeReply); } catch { /* best-effort */ }
+            triggerResumePostTurnDistill({ deps, auth, space, snapshot, assistantReply: safeReply, isBot: false });
           }
+          snapshotHandle.commitCleanup(
+            stepRes.suspendedFiberId
+              ? { kind: "new_suspension", newSuspendedFiberId: stepRes.suspendedFiberId }
+              : { kind: "terminal", reason: "continuation_completed" },
+          );
           effectCollector.recordFinalMeta({
             batchIds: stepRes.batchIds,
             suspendedFiberId: stepRes.suspendedFiberId ?? null,
           });
-          deps.store.attempts.settleDetachedAttempt(attemptId, {
+          const settledDone = deps.store.attempts.settleDetachedAttempt(attemptId, {
             status: "completed",
             suspendedFiberId: stepRes.suspendedFiberId ?? null,
             effectSummary: effectCollector.snapshot(),
           });
+          if (settledDone) publishDetachedRunSettlement(deps, { space, attemptId });
           emitDetachedResumeTerminalEvent({
             continuationCompleted: true,
             runStatus: mapDetachedTerminalRunStatus("completed", null, stepRes.suspendedFiberId ?? null),
@@ -813,6 +779,15 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
               s2Trace: stepRes.s2Trace,
               batchIds: stepRes.batchIds ?? [],
               suspendedFiberId: stepRes.suspendedFiberId ?? null,
+              ...enrichBody({
+                continuationRequested: true,
+                continuationCompleted: true,
+                approvalNoteApplied,
+                replyText: safeReply,
+                s2Trace: stepRes.s2Trace,
+                batchIds: stepRes.batchIds ?? [],
+                suspendedFiberId: stepRes.suspendedFiberId ?? null,
+              }),
             },
           };
         } catch (err) {
@@ -841,11 +816,13 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
             settledReplayForbidden = isDirty;
             settledTerminalStatus = !isOutcomeUnknown && isAbortErr ? "aborted" : isDirty ? "failed_dirty" : "failed_clean";
             settledStopReason = settledTerminalStatus === "aborted" ? stopReason : null;
-            deps.store.attempts.settleDetachedAttempt(attemptId, {
+            const settledErr = deps.store.attempts.settleDetachedAttempt(attemptId, {
               status: settledTerminalStatus,
               stopReason: settledStopReason,
               effectSummary: effectCollector.snapshot({ settleRunningAsError: true }),
             });
+            if (isOutcomeUnknown || isAbortErr) snapshotHandle.commitCleanup({ kind: "terminal", reason: settledTerminalStatus });
+            if (settledErr) publishDetachedRunSettlement(deps, { space, attemptId });
           } catch {
             // Safe exit if DB already closed after bounded shutdown drain timeout
           }
@@ -885,6 +862,8 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
         turnId: snapshot.turnId,
         conversationId: snapshot.conversationId,
         streamCursor: deps.store.getLatestCursor(),
+        approvalNoteApplied,
+        snapshotCursor: deps.store.getLatestCursor(),
       };
       params.onDetachedReady?.({
         runId: snapshot.runId,
@@ -944,9 +923,35 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
     });
     if (!stepRes.suspendedFiberId && safeReply.trim().length > 0 && validateResumeBasis().ok) {
       try { deps.store.updateChatTurnReply(space.id, snapshot.turnId, safeReply); } catch { /* best-effort */ }
+      triggerResumePostTurnDistill({ deps, auth, space, snapshot, assistantReply: safeReply, isBot: Boolean(bot) });
     }
+    snapshotHandle.commitCleanup(
+      stepRes.suspendedFiberId
+        ? { kind: "new_suspension", newSuspendedFiberId: stepRes.suspendedFiberId }
+        : { kind: "terminal", reason: "continuation_completed" },
+    );
     deps.store.emitEvent({ type: "s2.fiber_resumed", spaceId: space.id, entityId: fiberId, authorityEpoch: deps.kernel.getAuthorityEpoch(), payload: { spaceId: space.id, fiberId, approved, continuationCompleted: true, ...(bot ? { botId: bot.id, botCompartmentId: bot.compartmentId } : {}) } });
-    return { httpStatus: 200, body: { ...resumeOutcome, continuationCompleted: true, replyText: safeReply, toolsRemoved, s2Trace: stepRes.s2Trace, batchIds: stepRes.batchIds ?? [], suspendedFiberId: stepRes.suspendedFiberId ?? null } };
+    return {
+      httpStatus: 200,
+      body: {
+        ...resumeOutcome,
+        continuationCompleted: true,
+        replyText: safeReply,
+        toolsRemoved,
+        s2Trace: stepRes.s2Trace,
+        batchIds: stepRes.batchIds ?? [],
+        suspendedFiberId: stepRes.suspendedFiberId ?? null,
+        ...enrichBody({
+          continuationRequested: true,
+          continuationCompleted: true,
+          approvalNoteApplied,
+          replyText: safeReply,
+          s2Trace: stepRes.s2Trace,
+          batchIds: stepRes.batchIds ?? [],
+          suspendedFiberId: stepRes.suspendedFiberId ?? null,
+        }),
+      },
+    };
   } catch (err) {
     return failContinuation(err instanceof Error ? err.message : String(err));
   } finally {

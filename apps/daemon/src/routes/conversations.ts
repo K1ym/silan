@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { Context, Hono } from "hono";
 import { IdSchema } from "../../../../packages/contracts/src/index.ts";
 import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "../runtime/basis.ts";
@@ -5,13 +6,25 @@ import { isIdentifiedHumanOwner } from "../runtime/detached-runs.ts";
 import { buildDetachedRunStatus } from "../s2/run-status.ts";
 import { purgeConversationS2Artifacts } from "../s2/trajectory-store.ts";
 import { mergeDetachedConversationSummaries } from "../stores/attempts.ts";
+import { buildCompartmentShredded410Body } from "../stores/cursor-monotonic.ts";
 import type { DaemonVariables, RouteMemoryWikiDeps, RouteSafeDaemonDeps } from "../types.ts";
 import { withTurnRecovery, type RecoveryDeps } from "../s2/turn-recovery.ts";
 import { deriveActorId, isUnrestrictedHuman, resolveAuthorizedSpaceId } from "./helpers.ts";
 
 type ConversationRouteDeps = RecoveryDeps &
   Pick<RouteMemoryWikiDeps, "memoryStore"> &
-  Partial<Pick<RouteSafeDaemonDeps, "enableDetachedRuns" | "noteStore" | "getRedactorForSpace" | "redactor">>;
+  Partial<
+    Pick<
+      RouteSafeDaemonDeps,
+      | "enableDetachedRuns"
+      | "noteStore"
+      | "getRedactorForSpace"
+      | "redactor"
+      | "outboxDeliveryStore"
+      | "brainExecutorSessions"
+      | "activeWorkStore"
+    >
+  >;
 
 function parseTurnsQuery(
   c: Context<{ Variables: DaemonVariables }>,
@@ -94,7 +107,14 @@ export function registerConversationRoutes(
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     const exclusions = collectSpaceHistoryExclusions(deps);
     const persisted = deps.store.listSpaceConversations(space.id, exclusions);
@@ -125,7 +145,14 @@ export function registerConversationRoutes(
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     const q = parseTurnsQuery(c);
     if (!q.ok) return c.json({ error: q.error }, 400);
@@ -178,6 +205,7 @@ export function registerConversationRoutes(
     return c.json({
       spaceId: space.id,
       conversationId: q.conversationId ?? null,
+      snapshotCursor: deps.store.getLatestCursor(),
       turns: recover && q.conversationId
         ? withTurnRecovery(deps, space, q.conversationId, actor, turns, exclusions)
         : turns,
@@ -196,7 +224,14 @@ export function registerConversationRoutes(
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     const convId = c.req.param("convId");
     if (!IdSchema.safeParse(convId).success) return c.json({ error: "InvalidConversationId" }, 400);
@@ -212,6 +247,9 @@ export function registerConversationRoutes(
     if (deps.enableDetachedRuns === true && deps.store.attempts.isDetachedStorageEnabled()) {
       deps.store.attempts.purgeByConversation(space.id, convId);
     }
+    deps.outboxDeliveryStore?.purgeByConversation(space.id, convId);
+    deps.brainExecutorSessions?.purgeByConversation(space.id, convId, path.join(deps.dataDir, "artifacts"));
+    deps.activeWorkStore?.purgeByConversation(space.id, convId);
     deps.store.emitEvent({
       type: "conversation.deleted",
       spaceId: space.id,
@@ -233,7 +271,14 @@ export function registerConversationRoutes(
     const bot = deps.store.bots.getBot(c.req.param("id"));
     if (!bot) return c.json({ error: "BotNotFound" }, 404);
     if (isBotCompartmentShredded(deps, bot)) {
-      return c.json({ error: `CompartmentShredded: bot '${bot.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: bot.compartmentId,
+          shreddedBotId: bot.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     const conversations = deps.store.listBotConversations(bot.id);
     return c.json({ botId: bot.id, conversations });
@@ -249,7 +294,14 @@ export function registerConversationRoutes(
     const bot = deps.store.bots.getBot(c.req.param("id"));
     if (!bot) return c.json({ error: "BotNotFound" }, 404);
     if (isBotCompartmentShredded(deps, bot)) {
-      return c.json({ error: `CompartmentShredded: bot '${bot.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: bot.compartmentId,
+          shreddedBotId: bot.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     const q = parseTurnsQuery(c);
     if (!q.ok) return c.json({ error: q.error }, 400);
@@ -277,7 +329,14 @@ export function registerConversationRoutes(
     const bot = deps.store.bots.getBot(c.req.param("id"));
     if (!bot) return c.json({ error: "BotNotFound" }, 404);
     if (isBotCompartmentShredded(deps, bot)) {
-      return c.json({ error: `CompartmentShredded: bot '${bot.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: bot.compartmentId,
+          shreddedBotId: bot.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     const convId = c.req.param("convId");
     if (!IdSchema.safeParse(convId).success) return c.json({ error: "InvalidConversationId" }, 400);

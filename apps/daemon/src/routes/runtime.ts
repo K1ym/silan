@@ -16,12 +16,17 @@ import { buildDeduplicatedDetachedSseResponse, buildDetachedRunStatus } from "..
 import {
   DetachedEffectSummaryCollector,
   isDetachedTurnRequested,
+  publishDetachedRunSettlement,
+  publishDetachedRunStarted,
+  publishDetachedRunUpdated,
   resolveDetachedStopReason,
   trackDetachedRunPromise,
   validateDetachedTurnAdmission,
 } from "../runtime/detached-runs.ts";
 import { schedulePostTurnMemoryDistill } from "../services/memory-wiki.ts";
+import { inspectExecutorOutputPayload, resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
 import { markSharedSpaceResponse } from "../security/shared-space-policy.ts";
+import { buildCompartmentShredded410Body } from "../stores/cursor-monotonic.ts";
 
 export { SILAN_TURN_TOOLS, STATIC_SILAN_SYSTEM_PREFIX };
 
@@ -113,7 +118,14 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     markSharedSpaceResponse(c, deps, space.id);
     if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json({ error: `CompartmentShredded: compartment '${space.compartmentId}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     if (space.lifecycleState === "archived") {
       return c.json({ error: `SpaceArchived: wake space '${space.id}' before starting new turns` }, 409);
@@ -191,12 +203,21 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         );
       }
       acceptedAttemptId = acceptRes.attempt.attemptId;
+      publishDetachedRunStarted(deps, {
+        spaceId: space.id,
+        runId: candidateRunId,
+        attemptId: acceptedAttemptId,
+        conversationId,
+        turnId,
+        clientRequestId: body.clientRequestId ?? null,
+      });
     }
 
     const settleAcceptedFailedClean = () => {
       if (!acceptedAttemptId) return;
       try {
-        deps.store.attempts.settleDetachedAttempt(acceptedAttemptId, { status: "failed_clean" });
+        const settled = deps.store.attempts.settleDetachedAttempt(acceptedAttemptId, { status: "failed_clean" });
+        if (settled) publishDetachedRunSettlement(deps, { space, attemptId: acceptedAttemptId });
       } catch {
         // Ignore if already settled or DB closed
       }
@@ -406,7 +427,15 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         return { ok: false as const, stalePayload: buildStaleRunBasisPayload(runBasis, check) };
       }
       const safePrompt = turnRedactor.redactText(body.prompt);
-      const safeReply = turnRedactor.redactText(replyText);
+      let safeReply = turnRedactor.redactText(replyText);
+      const replyGuard = inspectExecutorOutputPayload({
+        firewall: resolveSensitiveWriteFirewall(deps, auth, space),
+        scanner: scannerToUse,
+        texts: [safeReply],
+      });
+      if (replyGuard.action === "block") {
+        safeReply = replyGuard.scrubbedText;
+      }
       const safeCitations = turnRedactor.redactUnknown(memoryCitations);
       deps.store.recordChatTurn({
         id: turnId,
@@ -491,7 +520,8 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         return c.json(committed.stalePayload, 409);
       }
       if (acceptedAttemptId) {
-        deps.store.attempts.settleDetachedAttempt(acceptedAttemptId, { status: "completed" });
+        const settledLocal = deps.store.attempts.settleDetachedAttempt(acceptedAttemptId, { status: "completed" });
+        if (settledLocal) publishDetachedRunSettlement(deps, { space, attemptId: acceptedAttemptId });
       }
       const detachedLocalExtras = acceptedAttemptId
         ? {
@@ -592,11 +622,12 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       const settleStaleOrAbortedBeforeCommit = (attemptId: string, basisReason: string) => {
         const isRevoked = basisReason === "authority_epoch_advanced";
         const isDirty = deps.store.attempts.hasDispatchedEffects(attemptId);
-        deps.store.attempts.settleDetachedAttempt(attemptId, {
+        const settled = deps.store.attempts.settleDetachedAttempt(attemptId, {
           status: isRevoked ? "aborted" : isDirty ? "failed_dirty" : "failed_clean",
           stopReason: isRevoked ? "authority_flipped" : null,
           ...(effectCollector ? { effectSummary: effectCollector.snapshot() } : {}),
         });
+        if (settled) publishDetachedRunSettlement(deps, { space, attemptId });
       };
 
       const bridged = startStandaloneExecutorTurn({
@@ -618,7 +649,22 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
           ? {
               initialAttemptId: acceptedAttemptId,
               deferCompletedSettlement: true,
-              onExecutorEvent: (ev) => effectCollector?.observeExecutorEvent(ev),
+              onExecutorEvent: (ev) => {
+                effectCollector?.observeExecutorEvent(ev);
+                if (ev.type === "tool_start" || ev.type === "tool_end") {
+                  publishDetachedRunUpdated(deps, {
+                    spaceId: space.id,
+                    runId: candidateRunId,
+                    attemptId: acceptedAttemptId!,
+                    conversationId,
+                    turnId,
+                    runStatus: "running",
+                    phase: ev.type,
+                    toolName: ev.toolName,
+                    ...(ev.stepIndex !== undefined ? { stepIndex: ev.stepIndex } : {}),
+                  });
+                }
+              },
               onBeforeDispatchedEffect: (ref) => effectCollector?.observeDispatchedEffect(ref),
               getEffectSummary: () => effectCollector!.snapshot(),
               onDetachedCleanup: () => {
@@ -627,11 +673,12 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
               },
               onDetachedFinalize: async ({ stepResult, modelTurnResult, attemptId, persistDefaultOutcome }) => {
                 if (turnAbort.controller.signal.aborted) {
-                  deps.store.attempts.settleDetachedAttempt(attemptId, {
+                  const settledAborted = deps.store.attempts.settleDetachedAttempt(attemptId, {
                     status: "aborted",
                     stopReason: resolveDetachedStopReason(deps.activeS2RunAborts.get(candidateRunId), turnAbort.controller.signal),
                     effectSummary: effectCollector!.snapshot(),
                   });
+                  if (settledAborted) publishDetachedRunSettlement(deps, { space, attemptId });
                   throw new Error("S2Aborted: run aborted before commit");
                 }
                 const preBasis = validateRunBasis(deps, runBasis);
@@ -680,11 +727,12 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
                   throw new Error(`StaleRunBasis: ${!basisNow.ok ? basisNow.reason : "basis_invalid"}`);
                 }
                 if (turnAbort.controller.signal.aborted) {
-                  deps.store.attempts.settleDetachedAttempt(attemptId, {
+                  const settledAborted2 = deps.store.attempts.settleDetachedAttempt(attemptId, {
                     status: "aborted",
                     stopReason: resolveDetachedStopReason(deps.activeS2RunAborts.get(candidateRunId), turnAbort.controller.signal),
                     effectSummary: effectCollector!.snapshot(),
                   });
+                  if (settledAborted2) publishDetachedRunSettlement(deps, { space, attemptId });
                   throw new Error("S2Aborted: run aborted before commit");
                 }
                 const committed = commitTurnIfBasisValid("model", ensured.result.text);
@@ -697,11 +745,12 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
                   batchIds: stepResult.batchIds,
                   suspendedFiberId: stepResult.suspendedFiberId ?? null,
                 });
-                deps.store.attempts.settleDetachedAttempt(attemptId, {
+                const settledCompleted = deps.store.attempts.settleDetachedAttempt(attemptId, {
                   status: "completed",
                   suspendedFiberId: stepResult.suspendedFiberId ?? null,
                   effectSummary: effectCollector!.snapshot(),
                 });
+                if (settledCompleted) publishDetachedRunSettlement(deps, { space, attemptId });
                 return { finalResult: ensured.result };
               },
             }

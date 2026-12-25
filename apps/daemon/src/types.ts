@@ -16,6 +16,8 @@ import type {
   WorkspaceGrantStore,
 } from "../../../packages/cognition/src/index.ts";
 import type {
+  DaemonEvent,
+  OutboxDeliveryBatch,
   RuntimeModelSettings,
   S2AuthorizationMode,
   ScrubAccidentResult,
@@ -42,12 +44,17 @@ import type {
   OutboundLeakFirewall,
   OutputRedactor,
   PreSendSecretScanner,
+  RenewUnlockedKeksParams,
+  RenewUnlockedKeksResult,
 } from "../../../packages/secrets/src/index.ts";
 import type { CognitionPurgeCounters } from "./routes/helpers.ts";
 import type { BrowserSessionManager } from "./security/session-auth.ts";
+import type { ActiveWorkStore } from "./s2/active-work-store.ts";
 import type { S2AssetRegistry } from "./s2/asset-loader.ts";
+import type { BrainExecutorSessionStore } from "./stores/brain-executor-sessions.ts";
 import type { CognitionQueryStore } from "./stores/cognition-queries.ts";
 import type { DaemonStore } from "./stores/daemon-store.ts";
+import type { FlushOutboxOptions, OutboxDeliveryStore } from "./stores/outbox-delivery.ts";
 
 /** Store facades stripped of `.getDatabase()` so HTTP routes cannot touch raw SQLite handles at compile time. */
 export type RouteSafeDaemonStore = Omit<DaemonStore, "getDatabase">;
@@ -273,6 +280,15 @@ export interface DaemonHandle {
   readonly sharedSpaces: SharedSpaceStore;
   readonly sharedSpaceHub: SharedSpaceHub;
   readonly s2AssetRegistry: S2AssetRegistry;
+  readonly outboxDeliveryStore: OutboxDeliveryStore;
+  readonly brainExecutorSessions: BrainExecutorSessionStore;
+  readonly activeWorkStore: ActiveWorkStore;
+  /** Controlled KEK TTL renewal bound to an unlocked keychain and active user session (locks & zeroes KEKs on lock/idle). */
+  renewUnlockedKeks(params: Omit<RenewUnlockedKeksParams, "kernel">): RenewUnlockedKeksResult;
+  /** Deterministic clock-driven outbox flush & WS broadcast helper for detached runs. */
+  flushDueOutboxBatches(
+    opts?: FlushOutboxOptions,
+  ): Array<{ readonly batch: OutboxDeliveryBatch; readonly event: DaemonEvent | null }>;
   /** Returns a SpendPersistenceStore adapter wiring ModelPort directly to daemon.sqlite across restarts. */
   createModelSpendStore(): SpendPersistenceStore;
   close(): Promise<void>;
@@ -435,6 +451,9 @@ export interface S2Deps {
   s2AssetRegistry?: S2AssetRegistry;
   authorizationMode?: DaemonAuthorizationMode;
   enableDetachedRuns?: boolean;
+  outboxDeliveryStore?: OutboxDeliveryStore;
+  brainExecutorSessions?: BrainExecutorSessionStore;
+  activeWorkStore?: ActiveWorkStore;
 }
 
 /** Route-safe external ports & connectors slice (no raw `imePairing.getDatabase()` handle). */

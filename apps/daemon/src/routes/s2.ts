@@ -9,10 +9,10 @@ import {
   S2BatchFilePatchSchema,
   S2BatchNotePatchSchema,
   S2FollowUpRequestBodySchema,
+  S2ResumeRequestBodySchema,
   S2SoftHarnessPolicySchema,
   S2SteerRequestBodySchema,
   S2_MAX_COEDIT_TARGETS,
-  WorkspaceGrantDecisionSchema,
   WorkspaceGrantRequestedTermSchema,
   attenuateBotCapPreset,
 } from "../../../../packages/contracts/src/index.ts";
@@ -32,28 +32,9 @@ import {
 } from "../s2/tool-backend.ts";
 import { markSharedSpaceResponse } from "../security/shared-space-policy.ts";
 import { resolveFileWriteTrustActor } from "../services/trust-cells.ts";
+import { buildCompartmentShredded410Body } from "../stores/cursor-monotonic.ts";
 import type { DaemonVariables, RouteSafeDaemonDeps } from "../types.ts";
 import { deriveActorId, isUnrestrictedHuman, parseJsonBody, readRawJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
-
-const ResumeS2FiberBodySchema = z
-  .object({
-    approved: z.boolean(),
-    reason: z.string().trim().max(500).optional(),
-    continueRun: z.boolean().default(false),
-    stream: z.boolean().default(false),
-    grantDecision: WorkspaceGrantDecisionSchema.optional(),
-    detachOnDisconnect: z.boolean().optional(),
-  })
-  .strict()
-  .superRefine((v, ctx) => {
-    if (!v.approved && v.grantDecision !== undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["grantDecision"],
-        message: "grantDecision cannot be provided when approved is false",
-      });
-    }
-  });
 
 const StageS2BatchBodySchema = z
   .object({
@@ -138,7 +119,14 @@ export function registerS2Routes(
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     const spaceRed = deps.getRedactorForSpace(space.id);
     const backend = createS2BatchSagaBackend({
@@ -163,7 +151,14 @@ export function registerS2Routes(
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     const spaceRed = deps.getRedactorForSpace(space.id);
     const backend = createS2BatchSagaBackend({
@@ -190,7 +185,14 @@ export function registerS2Routes(
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     if (isS2FiberShredded(deps.store, space.id, fiberId)) {
       return c.json({ error: `CompartmentShredded: originating compartment for fiber '${fiberId}' was crypto-shredded` }, 410);
@@ -230,6 +232,7 @@ export function registerS2Routes(
             hasResumeSnapshot: Boolean(fiber.hasResumeSnapshot),
             ...(fiber.staleReason !== undefined ? { staleReason: fiber.staleReason } : {}),
             ...(fiber.explicitOnceEligible !== undefined ? { explicitOnceEligible: fiber.explicitOnceEligible } : {}),
+            ...(fiber.approvalHorizon !== undefined ? { approvalHorizon: fiber.approvalHorizon } : {}),
             ...(fiber.grantProposal !== undefined ? { grantProposal: fiber.grantProposal } : {}),
             ...(fiber.grantRevokeProposal !== undefined ? { grantRevokeProposal: fiber.grantRevokeProposal } : {}),
             ...(fiber.targetMountRoot !== undefined ? { targetMountRoot: fiber.targetMountRoot } : {}),
@@ -254,7 +257,14 @@ export function registerS2Routes(
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     if (space.lifecycleState === "archived") {
       return c.json({ error: `SpaceArchived: space '${space.id}' is archived` }, 409);
@@ -348,13 +358,20 @@ export function registerS2Routes(
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     if (space.lifecycleState === "archived") {
       return c.json({ error: `SpaceArchived: space '${space.id}' is archived` }, 409);
     }
 
-    const parsed = await parseJsonBody(c.req.raw, ResumeS2FiberBodySchema);
+    const parsed = await parseJsonBody(c.req.raw, S2ResumeRequestBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
 
     const callerActorId = deriveActorId(auth);
@@ -605,7 +622,14 @@ export function registerS2Routes(
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     if (space.lifecycleState === "archived") {
       return c.json({ error: `SpaceArchived: space '${space.id}' is archived` }, 409);
@@ -735,7 +759,14 @@ function registerS2ControlRoutes(
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     markSharedSpaceResponse(c, deps, space.id);
     if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     if (space.lifecycleState === "archived") {
       return c.json({ error: `SpaceArchived: wake space '${space.id}' before controlling S2 runs` }, 409);

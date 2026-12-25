@@ -46,6 +46,7 @@ import { BotStore } from "./bots.ts";
 import { CollaborationStore } from "./collaborations.ts";
 import { ConnectorStore } from "./connectors.ts";
 import { ContractDriftStore } from "./contracts.ts";
+import { getLatestMonotonicDaemonCursor } from "./cursor-monotonic.ts";
 import { IsolatedRunStore } from "./isolated.ts";
 import {
   insertSpendRecord,
@@ -444,8 +445,7 @@ export class DaemonStore {
   }
 
   getLatestCursor(): number {
-    const row = this.db.prepare(`SELECT COALESCE(MAX(cursor), 0) AS c FROM daemon_events`).get() as { c: number };
-    return Number(row.c);
+    return getLatestMonotonicDaemonCursor(this.db);
   }
 
   getEventsAfter(afterCursor: number, limit = 100): DaemonEventBatch {

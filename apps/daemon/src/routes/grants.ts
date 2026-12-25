@@ -6,6 +6,7 @@ import {
 import { redactOutboundWireUnknown } from "../../../../packages/ports/src/executor/index.ts";
 import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { revokeWorkspaceGrantThreeStep, type WorkspaceGrantServiceDeps } from "../services/workspace-grants.ts";
+import { buildCompartmentShredded410Body } from "../stores/cursor-monotonic.ts";
 import type { AuthSecurityDeps, DaemonVariables, RouteMemoryWikiDeps, S2Deps } from "../types.ts";
 import { deriveActorId, isUnrestrictedHuman, parseJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
 
@@ -44,7 +45,14 @@ export function registerWorkspaceGrantRoutes(
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
 
     const rawStatus = c.req.query("status");
@@ -65,6 +73,7 @@ export function registerWorkspaceGrantRoutes(
           spaceId: space.id,
           authorizationMode: deps.authorizationMode ?? "legacy_trust_cell",
           grants,
+          snapshotCursor: deps.store.getLatestCursor(),
         },
         spaceRed,
         deps.redactor,
@@ -87,7 +96,14 @@ export function registerWorkspaceGrantRoutes(
     const space = deps.store.getSpace(spaceId);
     if (!space) return c.json({ error: "SpaceNotFound" }, 404);
     if (isSpaceCompartmentShredded(deps, space)) {
-      return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: space.compartmentId,
+          shreddedSpaceId: space.id,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
 
     const rawText = await c.req.text();

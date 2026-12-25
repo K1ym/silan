@@ -31,6 +31,7 @@ import { zeroBuffer } from "../../../../packages/secrets/src/index.ts";
 import { isUnrestrictedHuman, parseJsonBody } from "./helpers.ts";
 import { isCompartmentShreddedAnywhere, isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { markSharedSpaceResponse, PRE_REDACTED_SENTINEL_SPACE_ID, redactBySpaceScope } from "../security/shared-space-policy.ts";
+import { buildCompartmentShredded410Body, buildCompartmentShreddedEventDraft } from "../stores/cursor-monotonic.ts";
 import type {
   AuthSecurityDeps,
   DaemonVariables,
@@ -71,7 +72,14 @@ export function registerSharedSpaceRoutes(
     const spaceId = body.spaceId ?? `shspc_${crypto.randomBytes(6).toString("hex")}`;
     const compartmentId = deriveSharedSpaceCompartmentId(spaceId);
     if (isCompartmentShreddedAnywhere(deps, compartmentId)) {
-      return c.json({ error: `CompartmentShredded: compartment '${compartmentId}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId,
+          shreddedSpaceId: spaceId,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     if (deps.store.getSpace(spaceId)) return c.json({ error: "SpaceAlreadyExists" }, 409);
 
@@ -201,12 +209,26 @@ export function registerSharedSpaceRoutes(
     }
     const compartmentId = deriveSharedSpaceCompartmentId(body.spaceId);
     if (isCompartmentShreddedAnywhere(deps, compartmentId)) {
-      return c.json({ error: `CompartmentShredded: compartment '${compartmentId}' was crypto-shredded` }, 410);
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId,
+          shreddedSpaceId: body.spaceId,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
     }
     const existingSpace = deps.store.getSpace(body.spaceId);
     if (existingSpace) {
       if (isSpaceCompartmentShredded(deps, existingSpace)) {
-        return c.json({ error: `CompartmentShredded: space '${existingSpace.id}' was crypto-shredded` }, 410);
+        return c.json(
+          buildCompartmentShredded410Body({
+            compartmentId: existingSpace.compartmentId,
+            shreddedSpaceId: existingSpace.id,
+            snapshotCursor: deps.store.getLatestCursor(),
+          }),
+          410,
+        );
       }
       if (existingSpace.spaceKind !== "shared" || existingSpace.compartmentId !== compartmentId) {
         return c.json({ error: `SpaceKindConflict: space '${body.spaceId}' already exists as a non-shared space` }, 409);
@@ -424,8 +446,21 @@ export function registerSharedSpaceRoutes(
 
     if (!deps.shredCompartment) return c.json({ error: "CompartmentShredUnavailable" }, 500);
     const shredOutcome = deps.shredCompartment(shared.compartmentId);
+    const tombstonedAtMs = deps.nowMs();
 
     const localPurgeStatus = shredOutcome.status === "ShredPending" ? "ShredPending" : "Shredded";
+    if (localPurgeStatus !== "ShredPending") {
+      const authorityEpoch = deps.kernel.getAuthorityEpoch();
+      deps.store.emitEvent({
+        ...buildCompartmentShreddedEventDraft({
+          compartmentId: shared.compartmentId,
+          shreddedSpaceId: spaceId,
+          shreddedAtMs: tombstonedAtMs,
+          authorityEpoch,
+        }),
+        authorityEpoch,
+      });
+    }
     const receipt = SharedSpaceForgetReceiptSchema.parse({
       spaceId,
       compartmentId: shared.compartmentId,
@@ -435,7 +470,7 @@ export function registerSharedSpaceRoutes(
       evictedWithoutRemoteRecall,
       honestForgetDisclosure:
         "Local Ring-0 KEK and projections purged honestly; online peers received signed tombstones, offline peers will process tombstones on reconnect, and evicted peers cannot be cryptographically recalled for historical copies.",
-      tombstonedAtMs: deps.nowMs(),
+      tombstonedAtMs,
     });
     return c.json({ receipt, shredOutcome });
   });
