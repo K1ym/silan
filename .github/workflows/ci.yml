@@ -5,9 +5,17 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,10 +24,83 @@ jobs:
           cache: "npm"
       - name: Install dependencies
         run: npm ci
-      - name: Install system sandbox, search, and browser dependencies
+      - name: Install system sandbox and search dependencies
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap ripgrep
+      - name: Compute Playwright Chromium cache key
+        id: playwright-key
         run: |
-          sudo apt-get update && sudo apt-get install -y bubblewrap ripgrep
-          npx playwright-core install chromium
+          PW_HASH="$(node --input-type=module -e '
+            import fs from "node:fs";
+            import crypto from "node:crypto";
+            const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+            const entry = lock.packages?.["node_modules/playwright-core"];
+            if (!entry || !entry.version) {
+              console.error("Missing node_modules/playwright-core entry in package-lock.json");
+              process.exit(1);
+            }
+            const fingerprint = JSON.stringify({
+              version: entry.version,
+              integrity: entry.integrity ?? "",
+              resolved: entry.resolved ?? "",
+            });
+            process.stdout.write(crypto.createHash("sha256").update(fingerprint).digest("hex").slice(0, 16));
+          ')"
+          echo "hash=${PW_HASH}" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-key.outputs.hash }}
+      - name: Install Playwright Chromium (cache miss)
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright-core install chromium
+      - name: Verify offline design prototypes
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          prototypes=(docs/design/prototypes/*.html)
+          if [ "${#prototypes[@]}" -eq 0 ]; then
+            echo "No offline design prototypes found under docs/design/prototypes/*.html; skipping."
+            exit 0
+          fi
+          CHROME_BIN="$(node --input-type=module -e 'import { chromium } from "playwright-core"; process.stdout.write(chromium.executablePath());')"
+          if [ ! -x "$CHROME_BIN" ]; then
+            echo "Playwright Chromium binary not found or not executable at: $CHROME_BIN" >&2
+            exit 1
+          fi
+          for f in "${prototypes[@]}"; do
+            echo "Verifying offline design prototype: $f"
+            SILAN_CHROME_BIN="$CHROME_BIN" node scripts/verify-prototype.mjs "$f"
+          done
+      - name: Audit production dependencies (high/critical advisory report)
+        # Measured on 2026-12-25: `npm audit --omit=dev --audit-level=high` reports 4 high / 0 critical
+        # from one upstream transitive chain: mailparser@3.15.6 -> html-to-text -> htmlparser2 -> domutils <=4.0.2
+        # (GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr; only suggested fix is breaking downgrade via `--force`).
+        # Kept explicit via continue-on-error + warning annotation + step summary (never silent, never fake red);
+        # remove `continue-on-error: true` to promote to a blocking gate once upstream resolves the chain.
+        continue-on-error: true
+        run: |
+          audit_file="$(mktemp)"
+          trap 'rm -f "$audit_file"' EXIT
+          set +e
+          npm audit --omit=dev --audit-level=high > "$audit_file" 2>&1
+          audit_rc=$?
+          set -e
+          cat "$audit_file"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### Production Dependency Audit (\`npm audit --omit=dev --audit-level=high\`)"
+              echo ""
+              echo '```text'
+              cat "$audit_file"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$audit_rc" -ne 0 ]; then
+            echo "::warning title=npm audit (high/critical)::Production dependency audit exited ${audit_rc}. Known upstream transitive chain: mailparser -> html-to-text -> htmlparser2 -> domutils <=4.0.2 (no non-breaking fix as of 2026-12-25). Inspect output/summary for any new advisories."
+          fi
+          exit "$audit_rc"
       - name: Typecheck workspace
         run: npx tsc --noEmit
       - name: Run full boundary, kernel, v0.2, and v0.3 test suites
@@ -29,6 +110,7 @@ jobs:
 
   verify-frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
