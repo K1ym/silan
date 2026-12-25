@@ -425,7 +425,9 @@ export class MarginNoteStore {
         .prepare(`SELECT id FROM margin_notes WHERE note_id = ? AND collision_fingerprint = ?`)
         .get(noteId, collision.fingerprint) as { id: string } | undefined;
       if (dup) {
-        const rem = Math.max(0, Number((idleCapUsd - this.getDailyMarginSpendUsd(dayKey)).toFixed(6)));
+        const rem = Number.isFinite(idleCapUsd)
+          ? Math.max(0, Number((idleCapUsd - this.getDailyMarginSpendUsd(dayKey)).toFixed(6)))
+          : 999_999;
         this.db.exec("ROLLBACK");
         return skippedResult("duplicate_collision", rem, collision);
       }

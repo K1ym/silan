@@ -639,6 +639,7 @@ export function initializeBackgroundCognitionServices(params: {
 
   const backgroundCognitionPort = new ControlledBackgroundCognitionPort({
     mode: "controlled_harness",
+    silanDataDir: params.dataDir,
     executorRegistry: params.executorRegistry,
     isolationLauncher: hardIsolationLauncher,
     modelPort: params.modelPort,
@@ -672,20 +673,32 @@ export function initializeBackgroundCognitionServices(params: {
       if (compartmentId !== PERSONAL_KNOWLEDGE_COMPARTMENT_ID) {
         return { allowed: false, reason: "UnscopedCompartmentDenied" };
       }
+      // R1-M7: Fail-closed whitelist for cmp_personal background inference (active non-shared Spaces or shareWithBrain active Bots only).
       for (const srcCmp of sourceCompartmentIds) {
         if (srcCmp === PERSONAL_KNOWLEDGE_COMPARTMENT_ID) continue;
         const ownerSp = store.getSpaceByCompartment(srcCmp);
-        if (ownerSp && (ownerSp.spaceKind === "shared" || ownerSp.status === "dropped" || ownerSp.lifecycleState !== "active")) {
+        if (ownerSp) {
+          if (ownerSp.spaceKind !== "shared" && ownerSp.status !== "dropped" && ownerSp.lifecycleState === "active") {
+            continue;
+          }
           return { allowed: false, reason: `CrossSpaceCompartmentDenied: '${srcCmp}' cannot enter personal wiki background inference` };
         }
+        const ownerBot = store.bots.getBotByCompartment(srcCmp);
+        if (ownerBot) {
+          if (ownerBot.disclosurePolicy.shareWithBrain === true && ownerBot.lifecycleState === "active") {
+            continue;
+          }
+          return { allowed: false, reason: `CrossSpaceCompartmentDenied: bot '${ownerBot.id}' cannot enter personal wiki background inference` };
+        }
+        return { allowed: false, reason: `CrossSpaceCompartmentDenied: unknown source compartment '${srcCmp}' denied fail-closed` };
       }
       return { allowed: true };
     },
-    evaluateBudget: ({ taskKind, estimatedCostUsd, nowMs: evalNow }) => {
+    evaluateBudget: ({ taskKind, estimatedCostUsd, isManualOnDemand, nowMs: evalNow }) => {
       const decision = backgroundCognitionBudgetStore.evaluateBudgetGate({
         taskKind,
         estimatedCostUsd,
-        isManualOnDemand: true,
+        isManualOnDemand: isManualOnDemand === true,
         nowMs: evalNow,
       });
       return decision.allowed

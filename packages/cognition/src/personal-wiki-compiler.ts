@@ -55,8 +55,24 @@ export interface PersonalWikiCompilerDeps {
   strictCompartmentIds?: readonly string[]; nowMs?: () => number;
   /** Optional user-owned `D3③` budget policy; omitted preserves legacy 5% daily cap compatibility. */
   budgetPolicy?: BackgroundCognitionBudgetPolicy;
+  /** Optional shared daily spend total (e.g. from `BackgroundCognitionBudgetStore`) so Wiki shares the global ledger. */
+  dailySpendUsd?: number;
   /** Optional monthly spend total used when enforcing `budgetPolicy.monthlyReminderLimitUsd`. */
   monthlySpendUsd?: number;
+  /** Optional shared budget gate callback (updates global `awaiting_threshold_decision` state atomically). */
+  evaluateBudgetGate?: (params: {
+    readonly taskKind: "wiki_compile";
+    readonly estimatedCostUsd: number;
+    readonly isManualOnDemand?: boolean;
+    readonly nowMs: number;
+  }) => {
+    readonly allowed: boolean;
+    readonly status: "allowed" | "skipped_budget_inquiry" | "skipped_paused";
+    readonly reason: string;
+    readonly exemptFromMeteredRatioCap?: boolean;
+  };
+  /** Marks whether this compile run was explicitly triggered on demand by the human user. */
+  isManualOnDemand?: boolean;
   /** Optional Rank-2 background cognition inference port (zero Rank-7 reverse deps in packages/cognition). */
   inferencePort?: BackgroundCognitionInferencePort;
   /** Optional harness security spec forwarded when `budgetPolicy.routeMode === "controlled_harness"`. */
@@ -411,10 +427,60 @@ function buildSeedClustersWithCjkGuard(
   return deduped;
 }
 
-function formatCompiledBlockContent(title: string, memories: readonly ProjectedMemoryEntry[]): string {
+const UNTRUSTED_SOURCE_TAG_RX =
+  /^(?:taint:external_untrusted|external_untrusted|untrusted|source:(?:web|clipper|external|untrusted))$/i;
+
+function isUntrustedWikiMemory(mem: ProjectedMemoryEntry): boolean {
+  if (mem.provenance === "peer") return true;
+  return mem.tags.some((t) => UNTRUSTED_SOURCE_TAG_RX.test(t.trim()));
+}
+
+function extractVerifiedCandidateInsights(
+  candidates: ReadonlyArray<Record<string, unknown>> | undefined,
+  clusterTitle: string,
+  allowedCompartmentIds: ReadonlySet<string>,
+): string[] {
+  if (!candidates || candidates.length === 0) return [];
+  const normTitle = normalizeText(clusterTitle);
+  const insights: string[] = [];
+  for (const raw of candidates.slice(0, 16)) {
+    if (!raw || typeof raw !== "object") continue;
+    const cmps = Array.isArray(raw.sourceCompartmentIds)
+      ? raw.sourceCompartmentIds.filter((c): c is string => typeof c === "string" && c.trim().length > 0)
+      : [];
+    if (cmps.length === 0 || cmps.some((c) => !allowedCompartmentIds.has(c))) continue;
+    const candTitle = typeof raw.title === "string" ? raw.title.trim() : "";
+    const textCandidate =
+      (typeof raw.summary === "string" && raw.summary.trim()) ||
+      (typeof raw.insight === "string" && raw.insight.trim()) ||
+      (typeof raw.content === "string" && raw.content.trim()) ||
+      "";
+    if (!textCandidate) continue;
+    const normCandTitle = normalizeText(candTitle);
+    const titleMatches =
+      !normCandTitle ||
+      normCandTitle.includes(normTitle) ||
+      normTitle.includes(normCandTitle) ||
+      candidates.length === 1;
+    if (!titleMatches) continue;
+    const clean = textCandidate.replace(/\s+/g, " ").trim().slice(0, 240);
+    if (clean && !insights.includes(clean)) insights.push(clean);
+    if (insights.length >= 2) break;
+  }
+  return insights;
+}
+
+function formatCompiledBlockContent(
+  title: string,
+  memories: readonly ProjectedMemoryEntry[],
+  candidateInsights: readonly string[] = [],
+): string {
   const lines = [`[Silan 自动整理 · ${title}]`];
   for (const m of memories.slice(0, 12)) {
     lines.push(`- ${m.title}：${m.content.replace(/\s+/g, " ").trim().slice(0, 240)}（来源 ${m.id}）`);
+  }
+  for (const insight of candidateInsights.slice(0, 2)) {
+    lines.push(`- [结构化提炼] ${insight}`);
   }
   return lines.join("\n");
 }
@@ -497,13 +563,15 @@ export async function compilePersonalWikiWithBudget(
   const excludedBotIds = [...new Set(deps.excludedBotIds ?? [])];
 
   const batchId = `wkb_${crypto.randomUUID().slice(0, 12)}`;
-  const spentBefore = getDailyWikiCompileSpendUsd(deps.db, spendDayKey);
-  const monthlySpentBefore = deps.monthlySpendUsd ?? spentBefore;
+  const localWikiSpentBefore = getDailyWikiCompileSpendUsd(deps.db, spendDayKey);
+  const spentBefore = Math.max(localWikiSpentBefore, deps.dailySpendUsd ?? 0);
+  const monthlySpentBefore = Math.max(spentBefore, deps.monthlySpendUsd ?? spentBefore);
   const createdNoteIds: string[] = [];
   const updatedSnapshots: StoredUpdatedSnapshot[] = [];
   const createdMarginNoteIds: string[] = [];
   const touchedCompartments = new Set<string>([targetCompartmentId]);
   let estimatedCostUsd = 0;
+  let inferenceCostUsd = 0;
   let stoppedReason: WikiCompileBatchSummary["stoppedReason"] = "completed";
   let budgetStatus: WikiCompileBudgetStatus = "completed";
   let decisionReason = "Completed Wiki compilation";
@@ -511,21 +579,44 @@ export async function compilePersonalWikiWithBudget(
 
   const canSpendNextPage = (): boolean => {
     if (exemptFromMeteredRatioCap) return true;
-    if (spentBefore + estimatedCostUsd + costPerPageUsd > dailyBudgetCapUsd + 1e-12) return false;
+    const totalProjected = estimatedCostUsd + inferenceCostUsd + costPerPageUsd;
+    if (spentBefore + totalProjected > dailyBudgetCapUsd + 1e-12) return false;
     if (
       policy &&
       policy.monthlyReminderLimitUsd !== null &&
-      monthlySpentBefore + estimatedCostUsd + costPerPageUsd > policy.monthlyReminderLimitUsd + 1e-12
+      monthlySpentBefore + totalProjected > policy.monthlyReminderLimitUsd + 1e-12
     ) {
       return false;
     }
     return true;
   };
+  const notifyThresholdReached = (): void => {
+    deps.evaluateBudgetGate?.({
+      taskKind: "wiki_compile",
+      estimatedCostUsd: Number((estimatedCostUsd + inferenceCostUsd + costPerPageUsd).toFixed(6)),
+      isManualOnDemand: deps.isManualOnDemand,
+      nowMs: now,
+    });
+  };
+
+  const preGate =
+    !deps.signal?.aborted && policy && deps.evaluateBudgetGate
+      ? deps.evaluateBudgetGate({
+          taskKind: "wiki_compile",
+          estimatedCostUsd: costPerPageUsd,
+          isManualOnDemand: deps.isManualOnDemand,
+          nowMs: now,
+        })
+      : null;
 
   if (deps.signal?.aborted) {
     stoppedReason = "nothing_to_compile";
     budgetStatus = "aborted";
     decisionReason = "Foreground activity active; Wiki compilation aborted before writes";
+  } else if (preGate && !preGate.allowed) {
+    stoppedReason = "budget_cap";
+    budgetStatus = preGate.status === "skipped_paused" ? "skipped_paused" : "skipped_budget_inquiry";
+    decisionReason = preGate.reason;
   } else if (policy && (policy.paused || policy.promptState === "paused_by_user")) {
     stoppedReason = "budget_cap";
     budgetStatus = "skipped_paused";
@@ -543,6 +634,7 @@ export async function compilePersonalWikiWithBudget(
   } else if (!canSpendNextPage()) {
     stoppedReason = "budget_cap";
     if (policy) {
+      notifyThresholdReached();
       budgetStatus = "skipped_budget_inquiry";
       decisionReason = "已触达用户自定义 Wiki 整理提醒阈值，已暂停并轻询问（0 静默扣费）";
     }
@@ -556,40 +648,54 @@ export async function compilePersonalWikiWithBudget(
       // Optional Rank-2 background cognition inference port check (structured candidates only, never mutates DB/FS directly)
       let blockedByInference = false;
       if (deps.inferencePort && policy && policy.routeMode !== "deterministic_only") {
-        const srcCmps = [...new Set(memories.map((m) => m.compartmentId))];
-        inferenceResult = await deps.inferencePort.infer(
-          {
-            requestId: `bg_wiki_${batchId.slice(4)}`,
-            taskKind: "wiki_compile",
-            spaceId: input.spaceId ?? null,
-            compartmentId: targetCompartmentId,
-            sourceCompartmentIds: srcCmps.length > 0 ? srcCmps : [targetCompartmentId],
-            routeMode: policy.routeMode,
-            budgetPolicy: policy,
-            ...(deps.harnessSecurity ? { harnessSecurity: deps.harnessSecurity } : {}),
-            systemPrompt: "Synthesize structured Personal Wiki topic candidates without modifying canonical user blocks.",
-            inputText: memories.slice(0, 24).map((m) => `${m.title}: ${m.content.slice(0, 300)}`).join("\n"),
-            taintState: deps.taintState ?? {
-              confidentiality: "space_private",
-              integrity: "trusted",
-              sources: ["memory_store"],
+        if (policy.routeMode === "controlled_harness" && !deps.harnessSecurity) {
+          // R1-M4: Degrade honestly to deterministic_only when controlled_harness is selected without a configured managed harness spec.
+          decisionReason = "ManagedHarnessUnconfigured: degraded cleanly to deterministic_only";
+        } else {
+          const trustedMemories = memories.filter((m) => !isUntrustedWikiMemory(m));
+          const hasOnlyUntrusted = trustedMemories.length === 0;
+          const modelMemories = hasOnlyUntrusted ? memories : trustedMemories;
+          const srcCmps = [...new Set(modelMemories.map((m) => m.compartmentId))];
+          const derivedTaintState: S2TaintState = deps.taintState ?? {
+            confidentiality: "space_private",
+            integrity: hasOnlyUntrusted ? "external_untrusted" : "trusted",
+            sources: hasOnlyUntrusted ? ["memory_store:untrusted"] : ["memory_store"],
+          };
+          inferenceResult = await deps.inferencePort.infer(
+            {
+              requestId: `bg_wiki_${batchId.slice(4)}`,
+              taskKind: "wiki_compile",
+              spaceId: input.spaceId ?? null,
+              compartmentId: targetCompartmentId,
+              sourceCompartmentIds: srcCmps.length > 0 ? srcCmps : [targetCompartmentId],
+              routeMode: policy.routeMode,
+              budgetPolicy: policy,
+              ...(policy.routeMode === "controlled_harness" && deps.harnessSecurity
+                ? { harnessSecurity: deps.harnessSecurity }
+                : {}),
+              systemPrompt: "Synthesize structured Personal Wiki topic candidates without modifying canonical user blocks.",
+              inputText: modelMemories.slice(0, 24).map((m) => `${m.title}: ${m.content.slice(0, 300)}`).join("\n"),
+              taintState: derivedTaintState,
+              maxOutputTokens: 2048,
+              timeoutMs: 30_000,
+              requestedAtMs: now,
             },
-            maxOutputTokens: 2048,
-            timeoutMs: 30_000,
-            requestedAtMs: now,
-          },
-          { signal: deps.signal },
-        );
-        if (
-          inferenceResult.status === "skipped_budget_inquiry" ||
-          inferenceResult.status === "skipped_paused" ||
-          inferenceResult.status === "blocked_security" ||
-          inferenceResult.status === "aborted"
-        ) {
-          blockedByInference = true;
-          budgetStatus = inferenceResult.status;
-          decisionReason = inferenceResult.reason ?? `Inference halted with status ${inferenceResult.status}`;
-          stoppedReason = inferenceResult.status === "aborted" ? "nothing_to_compile" : "budget_cap";
+            { signal: deps.signal, isManualOnDemand: deps.isManualOnDemand },
+          );
+          if (inferenceResult.status === "completed") {
+            inferenceCostUsd = Number((inferenceResult.usage?.estimatedCostUsd ?? 0).toFixed(6));
+          }
+          if (
+            inferenceResult.status === "skipped_budget_inquiry" ||
+            inferenceResult.status === "skipped_paused" ||
+            inferenceResult.status === "blocked_security" ||
+            inferenceResult.status === "aborted"
+          ) {
+            blockedByInference = true;
+            budgetStatus = inferenceResult.status;
+            decisionReason = inferenceResult.reason ?? `Inference halted with status ${inferenceResult.status}`;
+            stoppedReason = inferenceResult.status === "aborted" ? "nothing_to_compile" : "budget_cap";
+          }
         }
       }
 
@@ -627,6 +733,7 @@ export async function compilePersonalWikiWithBudget(
           if (!canSpendNextPage()) {
             stoppedReason = "budget_cap";
             if (policy) {
+              notifyThresholdReached();
               budgetStatus = "skipped_budget_inquiry";
               decisionReason = "已触达用户自定义提醒阈值，已暂停后续页面整理";
             }
@@ -668,7 +775,13 @@ export async function compilePersonalWikiWithBudget(
 
           const slug = doc.canonicalSlug ?? toCanonicalSlug(doc.title);
           const compiledSourceRef = `${WIKI_COMPILED_SOURCE_REF_PREFIX}${slug}`;
-          const compiledContent = formatCompiledBlockContent(doc.title, safeMems);
+          const safeSrcCmpsSet = new Set(safeMems.map((m) => m.compartmentId));
+          const updateInsights = extractVerifiedCandidateInsights(
+            inferenceResult?.structuredCandidates,
+            doc.title,
+            safeSrcCmpsSet,
+          );
+          const compiledContent = formatCompiledBlockContent(doc.title, safeMems, updateInsights);
           const existingManaged = doc.blocks.find((b) => b.author === "silan" && b.attribution.sourceRef === compiledSourceRef);
           if (existingManaged && existingManaged.content === compiledContent) continue;
 
@@ -708,6 +821,7 @@ export async function compilePersonalWikiWithBudget(
             if (!canSpendNextPage()) {
               stoppedReason = "budget_cap";
               if (policy) {
+                notifyThresholdReached();
                 budgetStatus = "skipped_budget_inquiry";
                 decisionReason = "已触达用户自定义提醒阈值，已暂停新建 Wiki 页面";
               }
@@ -721,6 +835,11 @@ export async function compilePersonalWikiWithBudget(
             const headingId = `blk_wh_${crypto.randomUUID().slice(0, 10)}`;
             const bodyId = `blk_wb_${crypto.randomUUID().slice(0, 10)}`;
             const sourceCompartmentIds = [...new Set(cluster.memories.map((m) => m.compartmentId))];
+            const seedInsights = extractVerifiedCandidateInsights(
+              inferenceResult?.structuredCandidates,
+              cluster.title,
+              new Set(sourceCompartmentIds),
+            );
             const created = deps.wikiStorage.createWikiPage({
               title: cluster.title, canonicalSlug: slug, compartmentId: targetCompartmentId, spaceId: targetSpaceId,
               ownershipMode: targetSpaceId === PERSONAL_KNOWLEDGE_SPACE_ID ? "personal_mountable" : "space_exclusive",
@@ -728,7 +847,7 @@ export async function compilePersonalWikiWithBudget(
               actorId: "silan:wiki_compiler", nowMs: now,
               blocks: [
                 { id: headingId, kind: "heading", headingLevel: 1, content: cluster.title, sourceRef: compiledSourceRef },
-                { id: bodyId, kind: "paragraph", content: formatCompiledBlockContent(cluster.title, cluster.memories), sourceRef: compiledSourceRef },
+                { id: bodyId, kind: "paragraph", content: formatCompiledBlockContent(cluster.title, cluster.memories, seedInsights), sourceRef: compiledSourceRef },
               ],
             });
             deps.wikiStorage.registerBlockSourceCompartments(created.id, headingId, sourceCompartmentIds);

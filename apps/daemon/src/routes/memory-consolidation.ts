@@ -78,8 +78,8 @@ export function registerMemoryConsolidationRoutes(
 
   app.get("/api/memory/background-budget", (c) => {
     const auth = c.get("auth");
-    if (!auth.isHuman) {
-      return c.json({ error: "SovereignGateDenied: reading background budget policy requires human authority" }, 403);
+    if (!isUnrestrictedHuman(auth)) {
+      return c.json({ error: "SovereignGateDenied: reading background budget policy requires unrestricted human authority" }, 403);
     }
     const budgetStore = getBudgetStore();
     return c.json({
@@ -92,8 +92,8 @@ export function registerMemoryConsolidationRoutes(
 
   const handleUpdateBackgroundBudget = async (c: Context<{ Variables: DaemonVariables }>) => {
     const auth = c.get("auth");
-    if (!auth.isHuman) {
-      return c.json({ error: "SovereignGateDenied: updating background budget policy requires human authority" }, 403);
+    if (!isUnrestrictedHuman(auth)) {
+      return c.json({ error: "SovereignGateDenied: updating background budget policy requires unrestricted human authority" }, 403);
     }
     const parsed = await parseJsonBody(c.req.raw, UpdateBackgroundBudgetBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
@@ -190,10 +190,32 @@ export function registerMemoryConsolidationRoutes(
     const budgetStore = getBudgetStore();
     const hasCustomBudgetPolicy = budgetStore.hasCustomPolicy();
     let activeUserPolicy = hasCustomBudgetPolicy ? budgetStore.getPolicy() : null;
-    let exemptFromMeteredRatioCap = false;
+    let exemptFromMeteredRatioCap = Boolean(
+      activeUserPolicy &&
+        activeUserPolicy.exemptMeteredRatioCapForSubscriptionOrLocal === true &&
+        (activeUserPolicy.billingSource === "subscription_harness" || activeUserPolicy.billingSource === "local_model"),
+    );
+
+    const legacyDailyCap = Math.min(
+      100,
+      Math.max(0.05, Number((deps.store.getSpendBudget().dailyLimitUsd * 0.05).toFixed(4))),
+    );
+    const resolveDailyCapDefault = (policy: typeof activeUserPolicy, exempt: boolean): number =>
+      policy
+        ? exempt
+          ? Math.min(100, policy.dailyReminderLimitUsd ?? 100)
+          : Math.min(100, Math.max(0.001, policy.dailyReminderLimitUsd ?? legacyDailyCap))
+        : legacyDailyCap;
+
+    let dailyCapDefault = resolveDailyCapDefault(activeUserPolicy, exemptFromMeteredRatioCap);
+    const requestedMaxItems = body.budget?.maxItemsPerRun ?? 50;
+    const requestedCostPerItem = body.budget?.costPerItemUsd ?? 0.0005;
+    const requestedMaxCost =
+      body.budget?.maxCostUsd ??
+      (exemptFromMeteredRatioCap ? dailyCapDefault : Math.min(0.05, dailyCapDefault));
 
     if (activeUserPolicy) {
-      const estimatedRunUsd = body.budget?.maxCostUsd ?? (body.budget?.costPerItemUsd ?? 0.0005);
+      const estimatedRunUsd = Number(Math.min(requestedMaxItems * requestedCostPerItem, requestedMaxCost).toFixed(6));
       const gate = budgetStore.evaluateBudgetGate({
         taskKind: "idle_consolidation",
         estimatedCostUsd: estimatedRunUsd,
@@ -213,23 +235,22 @@ export function registerMemoryConsolidationRoutes(
       }
       activeUserPolicy = gate.policy;
       exemptFromMeteredRatioCap = gate.exemptFromMeteredRatioCap;
+      dailyCapDefault = resolveDailyCapDefault(activeUserPolicy, exemptFromMeteredRatioCap);
     }
 
-    const legacyDailyCap = Math.min(
-      100,
-      Math.max(0.05, Number((deps.store.getSpendBudget().dailyLimitUsd * 0.05).toFixed(4))),
-    );
-    const dailyCapDefault = activeUserPolicy
-      ? exemptFromMeteredRatioCap
-        ? Math.min(100, activeUserPolicy.dailyReminderLimitUsd ?? 100)
-        : Math.min(100, Math.max(0.001, activeUserPolicy.dailyReminderLimitUsd ?? legacyDailyCap))
-      : legacyDailyCap;
-    const budget = ConsolidationBudgetSchema.parse({
-      maxCostUsd:
-        body.budget?.maxCostUsd ??
+    const clampedDailyCap =
+      body.budget?.dailyCostCapUsd !== undefined
+        ? Math.min(body.budget.dailyCostCapUsd, dailyCapDefault)
+        : dailyCapDefault;
+    const effectiveMaxCost = Math.min(
+      body.budget?.maxCostUsd ??
         (exemptFromMeteredRatioCap ? dailyCapDefault : Math.min(0.05, dailyCapDefault)),
-      dailyCostCapUsd: body.budget?.dailyCostCapUsd ?? dailyCapDefault,
-      maxItemsPerRun: body.budget?.maxItemsPerRun ?? 50,
+      clampedDailyCap,
+    );
+    const budget = ConsolidationBudgetSchema.parse({
+      maxCostUsd: effectiveMaxCost,
+      dailyCostCapUsd: clampedDailyCap,
+      maxItemsPerRun: requestedMaxItems,
       ...(body.budget?.costPerItemUsd !== undefined ? { costPerItemUsd: body.budget.costPerItemUsd } : {}),
       ...(body.budget?.summaryMinLength !== undefined ? { summaryMinLength: body.budget.summaryMinLength } : {}),
       ...(body.budget?.nearDuplicateThreshold !== undefined
@@ -237,7 +258,19 @@ export function registerMemoryConsolidationRoutes(
         : {}),
     });
 
+    const lease = budgetStore.beginBackgroundTask("idle_consolidation", undefined, {
+      spaceId: effectiveSpaceId ?? null,
+      compartmentId: effectiveCompartmentId ?? null,
+    });
     try {
+      if (lease.signal.aborted) {
+        return c.json({
+          skipped: true,
+          status: "aborted",
+          requiresInquiry: false,
+          reason: "Foreground activity preempted idle consolidation",
+        });
+      }
       const excl = collectLiveMemoryExclusions(deps);
       const result = deps.memoryStore.runIdleConsolidation({
         spaceId: effectiveSpaceId,
@@ -282,6 +315,8 @@ export function registerMemoryConsolidationRoutes(
     } catch (err) {
       if (err instanceof ConsolidationBatchError) return c.json({ error: err.message }, 409);
       return c.json({ error: err instanceof Error ? err.message : "ConsolidationFailed" }, 400);
+    } finally {
+      lease.finish();
     }
   });
 

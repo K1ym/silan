@@ -1,6 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import {
+  BackgroundCognitionHarnessSecuritySpecSchema,
   HybridMemorySearchInputSchema,
   IdSchema,
   MemCellDistillInputSchema,
@@ -47,6 +48,7 @@ type WikiRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "nowMs"> &
 
 const WikiCompileRequestBodySchema = WikiCompileInputSchema.extend({
   useUserBudgetPolicy: z.boolean().optional(),
+  harnessSecurity: BackgroundCognitionHarnessSecuritySpecSchema.optional(),
 }).strict();
 import {
   canAccessCompartment,
@@ -290,6 +292,7 @@ export function registerWikiRoutes(
           compartmentId: shredCheckCmp,
         });
         const signal = AbortSignal.any([lease.signal, c.req.raw.signal]);
+        const requestedHarnessSecurity = parsed.data.harnessSecurity;
         let compiled;
         try {
           compiled = await resolveCognitionQueries(deps).compilePersonalWikiWithBudget(
@@ -302,8 +305,12 @@ export function registerWikiRoutes(
               excludedBotIds: exclusions.excludedBotIds,
               strictCompartmentIds: listSharedSpaceCompartmentIds(deps),
               budgetPolicy: policy,
+              dailySpendUsd: spend.dailySpentUsd,
               monthlySpendUsd: spend.monthlySpentUsd,
+              isManualOnDemand: true,
+              evaluateBudgetGate: (gateReq) => budgetStore.evaluateBudgetGate(gateReq),
               inferencePort: deps.backgroundCognitionPort,
+              ...(requestedHarnessSecurity ? { harnessSecurity: requestedHarnessSecurity } : {}),
               signal,
               nowMs: deps.nowMs,
             },
@@ -313,11 +320,17 @@ export function registerWikiRoutes(
           lease.finish();
         }
         const { result } = compiled;
-        if (result.batch.estimatedCostUsd > 0) {
+        // R1-M4: Avoid double-counting inference spend already recorded by ControlledBackgroundCognitionPort.
+        const inferenceSpend =
+          compiled.inferenceResult?.status === "completed"
+            ? (compiled.inferenceResult.usage?.estimatedCostUsd ?? 0)
+            : 0;
+        const incrementalSpend = Number(Math.max(0, result.batch.estimatedCostUsd - inferenceSpend).toFixed(6));
+        if (incrementalSpend > 0) {
           budgetStore.recordSpend({
             taskKind: "wiki_compile",
             billingSource: policy.billingSource,
-            costUsd: result.batch.estimatedCostUsd,
+            costUsd: incrementalSpend,
             requestId: result.batch.batchId,
             spaceId: effectiveSpaceId ?? null,
             compartmentId: shredCheckCmp,

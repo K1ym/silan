@@ -51,6 +51,7 @@ export interface BackgroundCognitionBudgetCheckParams {
   readonly policy: BackgroundCognitionBudgetPolicy;
   readonly taskKind: BackgroundCognitionTaskKind;
   readonly estimatedCostUsd: number;
+  readonly isManualOnDemand?: boolean;
   readonly nowMs: number;
 }
 
@@ -62,6 +63,7 @@ export interface BackgroundCognitionBudgetCheckVerdict {
 
 export interface ControlledBackgroundCognitionPortOptions {
   readonly mode?: BackgroundCognitionRouteMode;
+  readonly silanDataDir?: string;
   readonly executorRegistry?: Pick<ExecutorRegistry, "getExact" | "resolve">;
   readonly isolationLauncher?: ExecutorIsolationLauncher;
   readonly modelPort?: Pick<ModelPort, "streamTurn">;
@@ -98,11 +100,24 @@ export interface ControlledBackgroundCognitionPortOptions {
 }
 
 const RESERVED_COMPARTMENT_PREFIXES = ["system:", "sys:", "cmp_isolated_", "cmp_review_"] as const;
-const HOME_FORBIDDEN_SUBDIRS = [".claude", ".codex", ".ssh", ".aws", ".gnupg"] as const;
+const HOME_FORBIDDEN_SUBDIRS = [".claude", ".codex", ".ssh", ".aws", ".gnupg", ".config"] as const;
 
 function isReservedCompartment(cmpId: string): boolean {
   const lower = cmpId.toLowerCase();
   return RESERVED_COMPARTMENT_PREFIXES.some((p) => lower.startsWith(p));
+}
+
+function canonicalizeIfExists(p: string): string {
+  const resolved = path.resolve(p);
+  try { return fs.realpathSync(resolved); } catch { return resolved; }
+}
+
+function isStrictlyInsideDir(child: string, parent: string): boolean {
+  const c = path.resolve(child);
+  const p = path.resolve(parent);
+  if (c === p) return false;
+  const prefix = p.endsWith(path.sep) ? p : `${p}${path.sep}`;
+  return c.startsWith(prefix);
 }
 
 function pathsOverlap(a: string, b: string): boolean {
@@ -114,23 +129,85 @@ function pathsOverlap(a: string, b: string): boolean {
   return pb.startsWith(ap) || pa.startsWith(bp);
 }
 
-/** Guardrail #5: Validates managed `0700` isolated auth profile directory (forbids host `~/.claude`, `~/.codex`, symlinks, hardlinks). */
-export function assertManagedAuthProfileDirIntegrity(authProfileDir: string): string {
-  const abs = path.resolve(authProfileDir);
+function assertManagedAuthPathBoundary(candidatePath: string, silanDataDir?: string): void {
+  const p = path.resolve(candidatePath);
   const homeLex = path.resolve(os.homedir());
-  let homeReal = homeLex;
-  try { homeReal = fs.realpathSync(homeLex); } catch { /* ignore */ }
-  const forbiddenRoots = [
+  const homeReal = canonicalizeIfExists(homeLex);
+  const forbiddenRoots = new Set<string>([
+    "/etc",
     ...HOME_FORBIDDEN_SUBDIRS.map((d) => path.join(homeLex, d)),
     ...HOME_FORBIDDEN_SUBDIRS.map((d) => path.join(homeReal, d)),
-  ];
-  const isForbiddenPath = (p: string) =>
-    p === "/" || p === homeLex || p === homeReal || forbiddenRoots.some((bad) => pathsOverlap(p, bad));
-  if (isForbiddenPath(abs)) {
+  ]);
+  if (
+    p === "/" ||
+    p === "/home" ||
+    p === homeLex ||
+    p === homeReal ||
+    [...forbiddenRoots].some((bad) => pathsOverlap(p, bad))
+  ) {
     throw new BackgroundCognitionAuthProfileError(
-      "AuthProfileIntegrityDenied: host ~/.claude, ~/.codex, and sensitive home roots are strictly forbidden",
+      "AuthProfileIntegrityDenied: host ~/.claude, ~/.codex, ~/.config, /etc, and sensitive home roots are strictly forbidden",
     );
   }
+  const dataRoots = new Set<string>([
+    path.resolve(path.join(homeLex, ".silan-data")),
+    canonicalizeIfExists(path.join(homeReal, ".silan-data")),
+    ...(silanDataDir ? [path.resolve(silanDataDir), canonicalizeIfExists(silanDataDir)] : []),
+  ]);
+  for (const dataRoot of dataRoots) {
+    const secretsRoot = path.join(dataRoot, "secrets");
+    if (pathsOverlap(p, secretsRoot)) {
+      throw new BackgroundCognitionAuthProfileError(
+        "AuthProfileIntegrityDenied: managed authProfileDir must never overlap Silan secrets directory",
+      );
+    }
+    if (pathsOverlap(p, dataRoot)) {
+      const runtimeAuthRoot = path.join(dataRoot, "runtime-auth");
+      const runtimeAuthReal = canonicalizeIfExists(runtimeAuthRoot);
+      const insideRuntimeAuth = isStrictlyInsideDir(p, runtimeAuthRoot) || isStrictlyInsideDir(p, runtimeAuthReal);
+      if (!insideRuntimeAuth) {
+        throw new BackgroundCognitionAuthProfileError(
+          "AuthProfileIntegrityDenied: authProfileDir inside silanDataDir must reside strictly under runtime-auth/<subdir>",
+        );
+      }
+    }
+  }
+}
+
+export function assertManagedAuthProfileMountTarget(mountTarget: string): string {
+  if (
+    typeof mountTarget !== "string" ||
+    mountTarget.length === 0 ||
+    /[\u0000-\u001f\u007f]/.test(mountTarget) ||
+    mountTarget.includes("\\") ||
+    !mountTarget.startsWith("/") ||
+    mountTarget.split("/").includes("..")
+  ) {
+    throw new BackgroundCognitionAuthProfileError("AuthProfileIntegrityDenied: invalid authProfileMountTarget");
+  }
+  const normalized = path.posix.resolve(mountTarget);
+  if (
+    !normalized.startsWith("/home/sandbox/") ||
+    normalized === "/home/sandbox" ||
+    pathsOverlap(normalized, "/run/silan") ||
+    pathsOverlap(normalized, "/etc") ||
+    pathsOverlap(normalized, "/proc") ||
+    pathsOverlap(normalized, "/dev")
+  ) {
+    throw new BackgroundCognitionAuthProfileError(
+      "AuthProfileIntegrityDenied: authProfileMountTarget must reside strictly under /home/sandbox/",
+    );
+  }
+  return normalized;
+}
+
+/** Guardrail #5: Validates managed `0700` isolated auth profile directory (forbids host `~/.claude`, `~/.codex`, `~/.config`, `/etc`, `<dataDir>/secrets`, symlinks, hardlinks). */
+export function assertManagedAuthProfileDirIntegrity(
+  authProfileDir: string,
+  opts?: { readonly silanDataDir?: string },
+): string {
+  const abs = path.resolve(authProfileDir);
+  assertManagedAuthPathBoundary(abs, opts?.silanDataDir);
 
   let rootSt: fs.Stats;
   try { rootSt = fs.lstatSync(abs); } catch {
@@ -143,9 +220,7 @@ export function assertManagedAuthProfileDirIntegrity(authProfileDir: string): st
     throw new BackgroundCognitionAuthProfileError("AuthProfileIntegrityDenied: authProfileDir must be owner-only (0700)");
   }
   const realRoot = fs.realpathSync(abs);
-  if (isForbiddenPath(realRoot)) {
-    throw new BackgroundCognitionAuthProfileError("AuthProfileIntegrityDenied: resolved authProfileDir overlaps forbidden host root");
-  }
+  assertManagedAuthPathBoundary(realRoot, opts?.silanDataDir);
 
   let visited = 0;
   const walk = (dir: string, depth: number): void => {
@@ -186,6 +261,25 @@ function parseAllowedEgressOrigins(origins: readonly string[]): Array<{ hostname
   return out;
 }
 
+function scrubStructuredLeavesWithFirewall(value: unknown, firewall: OutboundLeakFirewall, depth = 0): unknown {
+  if (depth > 12 || value === null || value === undefined) return value;
+  if (typeof value === "string") {
+    const verdict = firewall.inspect(value);
+    return verdict.action === "allow" ? value : verdict.scrubbedText;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => scrubStructuredLeavesWithFirewall(item, firewall, depth + 1));
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = scrubStructuredLeavesWithFirewall(v, firewall, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
 function extractStructuredCandidates(
   rawText: string,
   payload: Record<string, unknown> | undefined,
@@ -209,9 +303,10 @@ function extractStructuredCandidates(
   for (const item of rawList.slice(0, 128)) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const rec = item as Record<string, unknown>;
+    // R1-M6: Always stamp authoritative caller-verified sourceCompartmentIds; never trust model-forged provenance.
     out.push({
       ...rec,
-      sourceCompartmentIds: Array.isArray(rec.sourceCompartmentIds) ? rec.sourceCompartmentIds : [...sourceCompartmentIds],
+      sourceCompartmentIds: [...sourceCompartmentIds],
     });
   }
   return out;
@@ -291,10 +386,13 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
     const dualRedacted = redactOutboundWireText(turnRes.text, this.opts.redactor, this.opts.outboundRedactor);
     const outVerdict = firewall.inspect(dualRedacted);
     const finalText = (outVerdict.action === "allow" ? dualRedacted : outVerdict.scrubbedText).slice(0, 128_000);
-    const candidates = redactOutboundWireUnknown(
-      extractStructuredCandidates(finalText, parseStructuredPayload(finalText), req.sourceCompartmentIds),
-      this.opts.redactor,
-      this.opts.outboundRedactor,
+    const candidates = scrubStructuredLeavesWithFirewall(
+      redactOutboundWireUnknown(
+        extractStructuredCandidates(finalText, parseStructuredPayload(finalText), req.sourceCompartmentIds),
+        this.opts.redactor,
+        this.opts.outboundRedactor,
+      ),
+      firewall,
     ) as Array<Record<string, unknown>>;
 
     this.opts.onSpendRecorded?.({
@@ -334,7 +432,7 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
 
   async infer(
     rawRequest: BackgroundCognitionInferenceRequest,
-    opts?: { readonly signal?: AbortSignal },
+    opts?: { readonly signal?: AbortSignal; readonly isManualOnDemand?: boolean },
   ): Promise<BackgroundCognitionInferenceResult> {
     const requestId = typeof rawRequest?.requestId === "string" && rawRequest.requestId.trim() ? rawRequest.requestId.trim() : "req_bg_invalid";
     const rawRouteMode: BackgroundCognitionRouteMode =
@@ -364,7 +462,9 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
     if (req.routeMode !== "deterministic_only" && this.opts.evaluateBudget) {
       const verdict = this.opts.evaluateBudget({
         policy: req.budgetPolicy, taskKind: req.taskKind,
-        estimatedCostUsd: Math.min(0.05, req.budgetPolicy.dailyReminderLimitUsd ?? 0.01), nowMs: this.nowMs(),
+        estimatedCostUsd: Math.min(0.05, req.budgetPolicy.dailyReminderLimitUsd ?? 0.01),
+        isManualOnDemand: opts?.isManualOnDemand === true,
+        nowMs: this.nowMs(),
       });
       if (!verdict.allowed) {
         return this.halted(req.requestId, req.routeMode, verdict.status ?? "skipped_budget_inquiry", verdict.reason ?? "Budget gate paused for inquiry");
@@ -409,10 +509,16 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
 
       const harnessSpec: BackgroundCognitionHarnessSecuritySpec = req.harnessSecurity!;
 
-      // Guardrail #5: Managed 0700 authProfileDir boundary (never touch host ~/.claude or ~/.codex)
+      // Guardrail #5: Managed 0700 authProfileDir boundary (never touch host ~/.claude, ~/.codex, ~/.config, /etc, or <dataDir>/secrets)
       let validatedAuthProfileDir: string | undefined;
+      let validatedAuthMountTarget: string | undefined;
       if (harnessSpec.authProfileDir !== null) {
-        validatedAuthProfileDir = assertManagedAuthProfileDirIntegrity(harnessSpec.authProfileDir);
+        validatedAuthProfileDir = assertManagedAuthProfileDirIntegrity(harnessSpec.authProfileDir, {
+          silanDataDir: this.opts.silanDataDir,
+        });
+        if (harnessSpec.authProfileMountTarget) {
+          validatedAuthMountTarget = assertManagedAuthProfileMountTarget(harnessSpec.authProfileMountTarget);
+        }
       } else if (req.budgetPolicy.billingSource === "subscription_harness") {
         if (this.opts.modelPort && (this.opts.directModelFallback || (req.provider && req.modelId))) {
           return await this.runDirectModel(req, scrubbedSystem, scrubbedInput, activeFirewall, runController.signal, this.opts.directModelFallback);
@@ -448,6 +554,7 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
           scratchCwd: scratch.dir,
           allowedEgressOrigins,
           ...(validatedAuthProfileDir ? { authProfileDir: validatedAuthProfileDir } : {}),
+          ...(validatedAuthMountTarget ? { authProfileMountTarget: validatedAuthMountTarget } : {}),
           signal: runController.signal,
         });
         await preflightLaunch.cleanup().catch(() => {});
@@ -460,9 +567,10 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
           runId: `bg_${req.requestId}`, spaceId: req.spaceId, compartmentId: req.compartmentId, botId: null,
           provider: req.provider ?? harnessSpec.harness, modelId: req.modelId ?? `${harnessSpec.harness}-background`,
           staticSystemPrefix: scrubbedSystem, dynamicContext: "", prompt: scrubbedInput,
-          allowedTools: [], capCeiling, mountedFolders: [], worktreeDir: undefined, mcpBridge: undefined,
-          isolatedExecution: false, allowedEgressOrigins, isolationLauncher: hardLauncher,
-          ...(validatedAuthProfileDir ? { authProfileDir: validatedAuthProfileDir } : {}),
+          allowedTools: [], capCeiling, mountedFolders: [], worktreeDir: undefined, scratchCwd: scratch.dir,
+          mcpBridge: undefined, isolatedExecution: false, allowedEgressOrigins, isolationLauncher: hardLauncher,
+          authProfileDir: validatedAuthProfileDir ?? null,
+          ...(validatedAuthMountTarget ? { authProfileMountTarget: validatedAuthMountTarget } : {}),
           maxTokens: req.maxOutputTokens, maxCostUsd: capCeiling.maxSpendUsdPerTurn,
           redactor: this.opts.redactor, outboundRedactor: this.opts.outboundRedactor,
           scanner: this.opts.scanner, leakFirewall: activeFirewall, signal: runController.signal,
@@ -473,14 +581,25 @@ export class ControlledBackgroundCognitionPort implements BackgroundCognitionInf
           return this.halted(req.requestId, "controlled_harness", "aborted", "Aborted during controlled_harness", harnessSpec.harness);
         }
 
-        // Guardrail #4: Dual-layer output redaction + post-output firewall sweep
+        // Guardrail #4 + R1-M6: Dual-layer output redaction + post-output firewall sweep across text & structuredPayload leaves
         const dualRedacted = redactOutboundWireText(stepRes.text, this.opts.redactor, this.opts.outboundRedactor);
         const postVerdict = activeFirewall.inspect(dualRedacted);
         const finalText = (postVerdict.action === "allow" ? dualRedacted : postVerdict.scrubbedText).slice(0, 128_000);
-        const safeCandidates = redactOutboundWireUnknown(
-          extractStructuredCandidates(finalText, stepRes.structuredPayload, req.sourceCompartmentIds),
-          this.opts.redactor,
-          this.opts.outboundRedactor,
+        const cleanPayload = parseStructuredPayload(finalText) ?? (
+          stepRes.structuredPayload
+            ? (scrubStructuredLeavesWithFirewall(
+                redactOutboundWireUnknown(stepRes.structuredPayload, this.opts.redactor, this.opts.outboundRedactor),
+                activeFirewall,
+              ) as Record<string, unknown>)
+            : undefined
+        );
+        const safeCandidates = scrubStructuredLeavesWithFirewall(
+          redactOutboundWireUnknown(
+            extractStructuredCandidates(finalText, cleanPayload, req.sourceCompartmentIds),
+            this.opts.redactor,
+            this.opts.outboundRedactor,
+          ),
+          activeFirewall,
         ) as Array<Record<string, unknown>>;
 
         this.opts.onSpendRecorded?.({

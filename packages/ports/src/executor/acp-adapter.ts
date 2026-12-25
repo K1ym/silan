@@ -128,7 +128,9 @@ export class AcpExecutorAdapter implements ExecutorPort {
     const useWorktree = Boolean(req.worktreeDir && req.capCeiling.allowFileWrite);
     const isolatedCwd = useWorktree
       ? { cwd: req.worktreeDir!, isTemp: false, cleanup: () => {} }
-      : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
+      : req.scratchCwd
+        ? { cwd: req.scratchCwd, isTemp: false, cleanup: () => {} }
+        : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
     const isolatedHome = this.opts.targetFactory ? null : createIsolatedExecHome("silan-exec-home-");
     let launch: ExecutorIsolationLaunchResult | null = null;
     const pendingEffects = new Set<string>();
@@ -181,6 +183,14 @@ export class AcpExecutorAdapter implements ExecutorPort {
       } else {
         if (!this.opts.command) throw new Error("AcpUnavailable: no ACP command configured");
         if (req.isolationLauncher) {
+          const effectiveAuthProfileDir =
+            req.authProfileDir === null
+              ? undefined
+              : req.authProfileDir !== undefined
+                ? req.authProfileDir
+                : req.allowedTools.length === 0
+                  ? undefined
+                  : this.opts.authProfileDir;
           launch = await req.isolationLauncher.prepareLaunch({
             harness: this.capabilities.harness,
             commandArgv: [this.opts.command, ...(this.opts.args ?? [])],
@@ -189,7 +199,10 @@ export class AcpExecutorAdapter implements ExecutorPort {
             mcpSocketPath: req.mcpBridge?.socketPath,
             allowedEgressOrigins: req.allowedEgressOrigins,
             allowLocalGatewayOrigins: req.allowLocalGatewayOrigins,
-            authProfileDir: req.authProfileDir ?? this.opts.authProfileDir,
+            ...(effectiveAuthProfileDir ? { authProfileDir: effectiveAuthProfileDir } : {}),
+            ...(effectiveAuthProfileDir && req.authProfileMountTarget
+              ? { authProfileMountTarget: req.authProfileMountTarget }
+              : {}),
             signal: req.signal,
           });
           child = spawn(launch.command, launch.args, {

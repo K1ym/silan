@@ -220,7 +220,9 @@ export class CodexExecutorAdapter implements ExecutorPort {
     const useWorktree = Boolean(req.worktreeDir && req.capCeiling.allowFileWrite);
     const isolatedCwd = useWorktree
       ? { cwd: req.worktreeDir!, isTemp: false, cleanup: () => {} }
-      : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
+      : req.scratchCwd
+        ? { cwd: req.scratchCwd, isTemp: false, cleanup: () => {} }
+        : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
     const codexHome = path.join(isolatedHome.dir, "codex");
     fs.mkdirSync(codexHome, { recursive: true, mode: 0o700 });
 
@@ -295,6 +297,7 @@ export class CodexExecutorAdapter implements ExecutorPort {
           allowedEgressOrigins: req.allowedEgressOrigins,
           allowLocalGatewayOrigins: req.allowLocalGatewayOrigins,
           ...(req.authProfileDir ? { authProfileDir: req.authProfileDir } : {}),
+          ...(req.authProfileMountTarget ? { authProfileMountTarget: req.authProfileMountTarget } : {}),
           signal: req.signal,
         });
         effectiveCodexPath = writeCodexConfinementWrapper(isolatedHome.dir, launch);

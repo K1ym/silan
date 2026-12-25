@@ -255,6 +255,8 @@ export interface PreferenceRecorder<TCredentials = unknown> {
     sourceRef?: string;
     nowMs?: number;
   }): PromoteTrialPreferenceResult;
+  /** Evicts in-memory trial counters for a shredded space (0-byte Forget hygiene). */
+  purgeSpace(spaceId: string): number;
 }
 
 function sanitizeBoundaryList(values: readonly string[] | undefined): string[] {
@@ -528,8 +530,8 @@ export function createPreferenceRecorder<TCredentials = unknown>(
           : (input.choice.promotionMode ?? "trial");
       const promoted =
         requestedMode === "immediate" || recurrenceCount >= PREFERENCE_TRIAL_RECURRENCE_THRESHOLD;
-      const targetLayer: "L0" | "L1" =
-        promoted ? (input.layer ?? "L0") : (input.layer ?? "L1");
+      // R1-M5: Unpromoted trial choices stay strictly locked in L1 regardless of caller-supplied layer hint.
+      const targetLayer: "L0" | "L1" = promoted ? (input.layer ?? "L0") : "L1";
       const pinned = promoted;
 
       const excerpt = chosen.text.replace(/\s+/g, " ").trim().slice(0, 420);
@@ -630,6 +632,18 @@ export function createPreferenceRecorder<TCredentials = unknown>(
       );
       trialCounts.set(`pref_${spaceId}_${input.dimension}:${input.level.trim()}`, res.recurrenceCount);
       return res;
+    },
+
+    purgeSpace(spaceId: string): number {
+      const prefix = `pref_${spaceId}_`;
+      let removed = 0;
+      for (const key of [...trialCounts.keys()]) {
+        if (key.startsWith(prefix)) {
+          trialCounts.delete(key);
+          removed += 1;
+        }
+      }
+      return removed;
     },
   };
 }

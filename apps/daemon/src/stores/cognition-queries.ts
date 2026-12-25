@@ -37,6 +37,7 @@ import {
   getMemorySuppressionByIdInDb,
   getOutgoingEdgesForMemory,
   insertProvenanceEdgesInTx,
+  inspectHybridRetrievalAvailability,
   listExternalMemoryProposals,
   listProvenanceEdgesForMemory,
   listVisibleMemoriesPaginatedInDb,
@@ -442,6 +443,14 @@ export class CognitionQueryStore {
     } catch {
       return [];
     }
+  }
+
+  inspectHybridRetrievalAvailability(opts?: {
+    modelId?: string | null;
+    compartmentIds?: readonly string[];
+    spaceId?: string | null;
+  }) {
+    return inspectHybridRetrievalAvailability(this.db, opts);
   }
 }
 

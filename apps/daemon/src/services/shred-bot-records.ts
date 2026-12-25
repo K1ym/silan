@@ -124,6 +124,91 @@ export function collectBotShredTargets(params: {
     for (const c of cellRows) extraEntitySet.add(c.id);
   }
 
+  // R1-B3: Collect Ring-1 `runShadowTap` shadow audit record IDs linked to this Bot BEFORE PlaybookV2Store purges
+  // `playbook_proposal_shadow_gates`, so Ring-0 shreds them (while honoring Legal Holds) with 0-byte residue.
+  if (
+    cogDb.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'playbook_proposal_shadow_gates'`).get()
+  ) {
+    const impactedPbIds = new Set<string>();
+    const impactedPropIds = new Set<string>();
+    if (
+      cogDb.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'playbook_contributing_compartments'`).get()
+    ) {
+      const linked = cogDb
+        .prepare(
+          `SELECT DISTINCT entity_kind, entity_id FROM playbook_contributing_compartments WHERE compartment_id = ? OR bot_id = ?`,
+        )
+        .all(params.compartmentId, params.botId) as Array<{ entity_kind: string; entity_id: string }>;
+      for (const row of linked) {
+        if (row.entity_kind === "playbook") impactedPbIds.add(row.entity_id);
+        else if (row.entity_kind === "proposal") impactedPropIds.add(row.entity_id);
+      }
+    }
+    if (cogDb.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'playbooks'`).get()) {
+      const pbRows = cogDb
+        .prepare(
+          `SELECT id FROM playbooks
+           WHERE compartment_id = ?
+              OR EXISTS (SELECT 1 FROM json_each(contributor_bot_ids_json) WHERE value = ?)
+              OR (status != 'draft' AND EXISTS (SELECT 1 FROM json_each(json_extract(definition_json, '$.steps')) WHERE json_extract(value, '$.botId') = ?))`,
+        )
+        .all(params.compartmentId, params.botId, params.botId) as Array<{ id: string }>;
+      for (const r of pbRows) impactedPbIds.add(r.id);
+    }
+    if (
+      cogDb.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'playbook_evolution_proposals'`).get()
+    ) {
+      const propRows = cogDb
+        .prepare(
+          `SELECT id FROM playbook_evolution_proposals
+           WHERE compartment_id = ?
+              OR EXISTS (SELECT 1 FROM json_each(contributor_bot_ids_json) WHERE value = ?)`,
+        )
+        .all(params.compartmentId, params.botId) as Array<{ id: string }>;
+      for (const r of propRows) impactedPropIds.add(r.id);
+      for (const chunk of chunkArray([...impactedPbIds])) {
+        const ph = chunk.map(() => "?").join(", ");
+        const byPb = cogDb
+          .prepare(`SELECT id FROM playbook_evolution_proposals WHERE playbook_id IN (${ph})`)
+          .all(...chunk) as Array<{ id: string }>;
+        for (const r of byPb) impactedPropIds.add(r.id);
+      }
+    }
+
+    const collectShadowRow = (row: { shadow_record_id: string | null; compartment_id: string }) => {
+      if (!row.shadow_record_id) return;
+      extraEntitySet.add(row.shadow_record_id);
+      verifiedTruthCmpById.set(row.shadow_record_id, row.compartment_id);
+    };
+    const byCmp = cogDb
+      .prepare(
+        `SELECT shadow_record_id, compartment_id FROM playbook_proposal_shadow_gates
+         WHERE compartment_id = ? AND shadow_record_id IS NOT NULL`,
+      )
+      .all(params.compartmentId) as Array<{ shadow_record_id: string | null; compartment_id: string }>;
+    for (const r of byCmp) collectShadowRow(r);
+    for (const chunk of chunkArray([...impactedPropIds])) {
+      const ph = chunk.map(() => "?").join(", ");
+      const rows = cogDb
+        .prepare(
+          `SELECT shadow_record_id, compartment_id FROM playbook_proposal_shadow_gates
+           WHERE proposal_id IN (${ph}) AND shadow_record_id IS NOT NULL`,
+        )
+        .all(...chunk) as Array<{ shadow_record_id: string | null; compartment_id: string }>;
+      for (const r of rows) collectShadowRow(r);
+    }
+    for (const chunk of chunkArray([...impactedPbIds])) {
+      const ph = chunk.map(() => "?").join(", ");
+      const rows = cogDb
+        .prepare(
+          `SELECT shadow_record_id, compartment_id FROM playbook_proposal_shadow_gates
+           WHERE playbook_id IN (${ph}) AND shadow_record_id IS NOT NULL`,
+        )
+        .all(...chunk) as Array<{ shadow_record_id: string | null; compartment_id: string }>;
+      for (const r of rows) collectShadowRow(r);
+    }
+  }
+
   const persistedPendingIds = params.store.getPendingShredCompartment(params.compartmentId)?.pendingRecordIds ?? [];
   const persistedSet = new Set<string>(persistedPendingIds);
   const candidateExternalIds = [...new Set<string>([...verifiedTruthCmpById.keys(), ...persistedPendingIds])];

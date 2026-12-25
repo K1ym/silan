@@ -460,14 +460,21 @@ export class S2ExecutorAdapter implements ExecutorPort {
               signal,
             };
 
+            const redactedStep0User = redactOutboundWireText(userText, activeRedactor, outboundRedactor);
+            const step0UserText = scrubbedExternalConstraints
+              ? redactedStep0User
+                ? `${redactedStep0User}\n\n${scrubbedExternalConstraints}`
+                : scrubbedExternalConstraints
+              : redactedStep0User;
+
             handle =
-              stepIndex === 0 && !hasL2Checkpoint && !isResumedRun && !scrubbedExternalConstraints
+              stepIndex === 0 && !hasL2Checkpoint && !isResumedRun
                 ? this.opts.modelPort.streamTurn({
                     ...common,
                     dynamicContext: req.dynamicContext
                       ? redactOutboundWireText(req.dynamicContext, activeRedactor, outboundRedactor)
                       : undefined,
-                    userText: redactOutboundWireText(userText, activeRedactor, outboundRedactor),
+                    userText: step0UserText,
                     images: req.images,
                     history: redactModelHistoryForWire(req.history, activeRedactor, outboundRedactor),
                   })

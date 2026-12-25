@@ -143,6 +143,15 @@ export const BackgroundCognitionHarnessSecuritySpecSchema = z
     allowedEgressOrigins: z.array(SafeEgressOriginSchema).max(8).default([]),
     scratchCwdMode: z.literal("ephemeral_0700").default("ephemeral_0700"),
     authProfileDir: ManagedAuthProfileDirSchema.nullable().default(null),
+    authProfileMountTarget: z
+      .string()
+      .trim()
+      .min(1)
+      .max(512)
+      .refine((p) => !CONTROL_CHAR_RX.test(p), "authProfileMountTarget must not contain control characters")
+      .refine((p) => p.startsWith("/home/sandbox/") && p !== "/home/sandbox/", "authProfileMountTarget must reside strictly under /home/sandbox/")
+      .refine((p) => !/(?:^|[\\/])\.\.?(?:$|[\\/])/.test(p) && !p.includes("\\"), "authProfileMountTarget must not contain traversal segments")
+      .optional(),
     authProfileDirMode: z.literal("0700").default("0700"),
     enforceOutboundLeakFirewall: z.literal(true).default(true),
     enforceDualLayerRedaction: z.literal(true).default(true),
@@ -241,6 +250,6 @@ export interface BackgroundCognitionInferencePort {
   readonly mode: BackgroundCognitionRouteMode;
   infer(
     request: BackgroundCognitionInferenceRequest,
-    opts?: { readonly signal?: AbortSignal },
+    opts?: { readonly signal?: AbortSignal; readonly isManualOnDemand?: boolean },
   ): Promise<BackgroundCognitionInferenceResult>;
 }

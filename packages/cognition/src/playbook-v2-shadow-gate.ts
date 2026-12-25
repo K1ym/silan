@@ -164,13 +164,24 @@ function createDefaultShadowCap(kernel: Microkernel, compartmentId: string, spac
   };
 }
 
+function matchesBaselinePlaybookRun(
+  playbook: PlaybookDefinitionV2,
+  run: PlaybookRunV2,
+  allowedPlaybookIds?: ReadonlySet<string>,
+): boolean {
+  if (run.spaceId !== playbook.spaceId || run.compartmentId !== playbook.compartmentId) return false;
+  if (run.playbookId === playbook.id) return true;
+  return Boolean(allowedPlaybookIds && allowedPlaybookIds.has(run.playbookId));
+}
+
 function collectVerifiedTelemetryFromRuns(
   playbook: PlaybookDefinitionV2,
   runs: readonly PlaybookRunV2[],
+  allowedPlaybookIds?: ReadonlySet<string>,
 ): Map<string, PlaybookTelemetryEvent> {
   const map = new Map<string, PlaybookTelemetryEvent>();
   for (const run of runs) {
-    if (run.spaceId !== playbook.spaceId || run.compartmentId !== playbook.compartmentId) continue;
+    if (!matchesBaselinePlaybookRun(playbook, run, allowedPlaybookIds)) continue;
     for (const rawEv of run.telemetryEvents) {
       const parsed = PlaybookTelemetryEventSchema.safeParse(rawEv);
       if (parsed.success && !map.has(parsed.data.telemetryId)) {
@@ -262,10 +273,11 @@ function evaluateCasePair(
     };
   }
   const friction = replayCase.frictionEvents ?? [];
-  if (friction.length > 0 && replayCase.baselineHealthy !== true) {
+  if (replayCase.baselineHealthy === false || (friction.length > 0 && replayCase.baselineHealthy !== true)) {
     const candidatePassed =
       candidate !== null &&
       !hasStructuralCapabilityRegression(baseline, candidate, replayCase) &&
+      friction.length > 0 &&
       friction.every((ev) => isStepMitigatedByCandidate(baseline, candidate, ev));
     return {
       caseId: replayCase.caseId,
@@ -288,13 +300,9 @@ function evaluateCasePair(
 export function buildShadowReplayCasesFromRuns(
   playbook: PlaybookDefinitionV2,
   runs: readonly PlaybookRunV2[],
+  allowedPlaybookIds?: ReadonlySet<string>,
 ): PlaybookShadowReplayCase[] {
-  const matching = runs.filter(
-    (r) =>
-      r.spaceId === playbook.spaceId &&
-      r.compartmentId === playbook.compartmentId &&
-      (r.playbookId === playbook.id || r.playbookVersion <= playbook.version),
-  );
+  const matching = runs.filter((r) => matchesBaselinePlaybookRun(playbook, r, allowedPlaybookIds));
   const requiredPredicateIds = playbook.acceptancePredicates.filter((p) => p.required).map((p) => p.id);
   const cases: PlaybookShadowReplayCase[] = [];
   let hasHealthy = false;
@@ -369,6 +377,7 @@ export async function evaluatePlaybookEvolutionShadowGate(params: {
   readonly baselinePlaybook: PlaybookDefinitionV2;
   readonly proposal: PlaybookEvolutionProposal | PlaybookShadowProposalCandidate;
   readonly runs: readonly PlaybookRunV2[];
+  readonly allowedPlaybookIds?: ReadonlySet<string>;
   readonly regressionCases?: readonly PlaybookShadowReplayCase[];
   readonly shadowAudit?: PlaybookShadowAuditContext;
   readonly nowMs?: number;
@@ -376,9 +385,11 @@ export async function evaluatePlaybookEvolutionShadowGate(params: {
   const evaluatedAtMs = params.nowMs ?? Date.now();
   const violations: PlaybookOverfitViolation[] = [];
 
-  // Stage ①-1: Verify server-minted `telem_*` evidence against real runs (Class 3)
+  // Stage ①-1: Verify server-minted `telem_*` evidence against real runs (Class 3), deduplicating IDs
+  // so repeating a single telemetry ID cannot bypass single-point noise rejection.
   const rawEvidenceIds = Array.isArray(params.proposal.evidenceTelemetryIds) ? params.proposal.evidenceTelemetryIds : [];
   const formatValidIds = rawEvidenceIds.filter((id) => typeof id === "string" && SERVER_TELEMETRY_ID_RX.test(id));
+  const uniqueValidIds = [...new Set(formatValidIds)];
   if (rawEvidenceIds.length === 0 || formatValidIds.length !== rawEvidenceIds.length) {
     violations.push({
       category: "spurious_evidence_no_gain",
@@ -386,11 +397,15 @@ export async function evaluatePlaybookEvolutionShadowGate(params: {
       message: "Proposal lacks valid server-generated `telem_*` telemetry evidence IDs.",
     });
   }
-  const telemetryIndex = collectVerifiedTelemetryFromRuns(params.baselinePlaybook, params.runs);
+  const telemetryIndex = collectVerifiedTelemetryFromRuns(
+    params.baselinePlaybook,
+    params.runs,
+    params.allowedPlaybookIds,
+  );
   const verifiedEvents: PlaybookTelemetryEvent[] = [];
   const verifiedEvidenceTelemetryIds: string[] = [];
   let missingCount = 0;
-  for (const tid of formatValidIds) {
+  for (const tid of uniqueValidIds) {
     const ev = telemetryIndex.get(tid);
     if (ev) {
       verifiedEvidenceTelemetryIds.push(tid);
@@ -430,7 +445,7 @@ export async function evaluatePlaybookEvolutionShadowGate(params: {
 
   // Stage ①-3: Deterministic paired replay + Fixes/Breaks/NFR (Classes 2 & 3)
   const replayCases: PlaybookShadowReplayCase[] = [
-    ...buildShadowReplayCasesFromRuns(params.baselinePlaybook, params.runs),
+    ...buildShadowReplayCasesFromRuns(params.baselinePlaybook, params.runs, params.allowedPlaybookIds),
     ...(params.regressionCases ?? []),
   ];
   const pairedMetrics = computeSlicedPairedFlipMetrics(

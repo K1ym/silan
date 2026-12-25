@@ -107,7 +107,9 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
     const useWorktree = Boolean(req.worktreeDir && req.capCeiling.allowFileWrite);
     const isolatedCwd = useWorktree
       ? { cwd: req.worktreeDir!, isTemp: false, cleanup: () => {} }
-      : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
+      : req.scratchCwd
+        ? { cwd: req.scratchCwd, isTemp: false, cleanup: () => {} }
+        : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
     const isolatedHome = createIsolatedExecHome("silan-exec-home-");
     const keyBuf = resolveStepApiKeyBuffer(req);
 
@@ -165,6 +167,7 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
           allowedEgressOrigins: req.allowedEgressOrigins,
           allowLocalGatewayOrigins: req.allowLocalGatewayOrigins,
           ...(req.authProfileDir ? { authProfileDir: req.authProfileDir } : {}),
+          ...(req.authProfileMountTarget ? { authProfileMountTarget: req.authProfileMountTarget } : {}),
           signal: req.signal,
         });
         delete launchEnv.ANTHROPIC_API_KEY;

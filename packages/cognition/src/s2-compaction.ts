@@ -2,6 +2,7 @@ import type { S2PromptBundle, S2SoftHarnessPolicy } from "../../contracts/src/in
 import type { S2ChunkFolder } from "./s2-folding.ts";
 import {
   computeHysteresisCompactionPlan,
+  estimateS2MixedTokens,
   evaluateHysteresisCompactionOutcome,
   S2_COMPACTION_HISTORY_RECOVERY_HINT,
   type HysteresisCompactionDiagnostics,
@@ -36,14 +37,14 @@ export interface S2CompactionSummarizer {
 export const S2_CHECKPOINT_MARKER = "[S2 Working Checkpoint]";
 
 export function estimateS2MessageTokens(msg: S2HistoryMessage): number {
-  let chars = msg.content.length;
+  let tokens = estimateS2MixedTokens(msg.content);
   if (msg.toolCalls) {
     for (const tc of msg.toolCalls) {
-      chars += tc.name.length + JSON.stringify(tc.arguments).length + 24;
+      tokens += estimateS2MixedTokens(tc.name) + estimateS2MixedTokens(JSON.stringify(tc.arguments)) + 8;
     }
   }
-  if (msg.sections) chars += JSON.stringify(msg.sections).length;
-  return Math.ceil(chars / 4) + 8;
+  if (msg.sections) tokens += estimateS2MixedTokens(JSON.stringify(msg.sections));
+  return tokens + 8;
 }
 
 export function estimateS2HistoryTokens(history: readonly S2HistoryMessage[]): number {
@@ -443,9 +444,18 @@ export async function runL2ConversationCompaction(params: {
       plan.externalConstraintsTokens -
       retainedTokens -
       shellTokens;
-    const bodyTokens = Math.ceil(finalBody.length / 4);
+    const bodyTokens = estimateS2MixedTokens(finalBody);
     if (maxBodyTokens >= 32 && bodyTokens > maxBodyTokens) {
-      finalBody = `${sliceUtf16Safe(finalBody, Math.max(120, maxBodyTokens * 4 - 4)).trimEnd()}…`;
+      const chars = Array.from(finalBody);
+      let lo = 1;
+      let hi = chars.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if (estimateS2MixedTokens(`${chars.slice(0, mid).join("")}…`) <= maxBodyTokens) lo = mid;
+        else hi = mid - 1;
+      }
+      const trimmed = chars.slice(0, lo).join("");
+      finalBody = `${sliceUtf16Safe(trimmed, trimmed.length).trimEnd()}…`;
     }
   }
   const contribBotIds = new Set<string>();

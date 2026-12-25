@@ -430,6 +430,7 @@ export function toMemCellFactDrafts(plan: B2PostTurnDistillPlan, extraTags?: rea
     confidence: cand.confidence,
     tags: [...new Set([...cand.tags, ...(extraTags ?? [])])].slice(0, 16),
     validFromMs: cand.validFromMs,
+    validToMs: cand.validUntilMs,
   }));
 }
 
@@ -522,6 +523,25 @@ export function recordUserOverrideFeedback(
   input: UserOverrideFeedbackInput,
   opts?: { readonly scanSecret?: (text: string) => { clean: boolean } },
 ): { readonly stored: boolean; readonly entry: ProjectedMemoryEntry | null; readonly distilled: DistillUserOverrideResult } {
+  // R1-M9: Scan full untrimmed raw inputs BEFORE distillation truncation so secrets past 320 chars never bypass scanning.
+  const rawScanPayload = [
+    input.targetTitle,
+    input.previousContent,
+    input.overrideContent ?? "",
+    input.userReason ?? "",
+  ]
+    .filter((s) => s.length > 0)
+    .join("\n");
+  if (opts?.scanSecret && rawScanPayload.length > 0 && !opts.scanSecret(rawScanPayload).clean) {
+    const blockedDistilled = distillUserOverrideFeedback({
+      ...input,
+      targetTitle: "[redacted]",
+      previousContent: "[redacted]",
+      overrideContent: input.overrideContent ? "[redacted]" : undefined,
+      userReason: input.userReason ? "[redacted]" : undefined,
+    });
+    return { stored: false, entry: null, distilled: blockedDistilled };
+  }
   const distilled = distillUserOverrideFeedback(input);
   const cand = distilled.candidate;
   if (opts?.scanSecret) {

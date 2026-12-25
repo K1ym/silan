@@ -198,6 +198,7 @@ export function applyPlaybookPatchOps(params: {
   newId: string;
   nowMs: number;
   extraContributorBotIds?: readonly string[];
+  nextVersion?: number;
 }): PlaybookDefinitionV2 {
   const steps = params.base.steps.map((s) => ({ ...s, requiredInputs: [...s.requiredInputs], dependsOn: [...s.dependsOn] }));
   const predicates = params.base.acceptancePredicates.map((p) => ({ ...p }));
@@ -224,7 +225,7 @@ export function applyPlaybookPatchOps(params: {
   return PlaybookDefinitionV2Schema.parse({
     ...params.base,
     id: params.newId,
-    version: params.base.version + 1,
+    version: params.nextVersion ?? params.base.version + 1,
     status: "published",
     steps,
     acceptancePredicates: predicates,

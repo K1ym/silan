@@ -655,7 +655,7 @@ export function createS2AssetRegistry(params: {
             versionSeq: activeSnapshot.versionSeq,
             promptBundleHash: activeSnapshot.promptBundleHash,
             policyHash: activeSnapshot.policyHash,
-            error: `InvalidPolicySnapshotId: '${snapshotId}'`,
+            error: "InvalidPolicySnapshotId: snapshotId must match safe snapshot identifier format",
           };
         }
         const snapshots = readStoredPolicySnapshotsLocked();
@@ -689,6 +689,7 @@ export function createS2AssetRegistry(params: {
           throw new Error("AssetSizeLimitExceeded: policy snapshot exceeds ceiling");
         }
         assertNoSymlinkPathWithinRoot(params.dataDir, "harness-policy.json");
+        savePriorPolicySnapshotLocked();
         atomicWriteFile0600(params.dataDir, "harness-policy.json", serialized);
         const reloaded = doReloadLocked();
         return {

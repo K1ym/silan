@@ -284,15 +284,29 @@ export async function runS2ExecutionLoop(params: RunS2ExecutionLoopParams): Prom
             async (invCtx) => {
               assertActiveRun({ signal: rootSignal, validateRunBasis: params.validateRunBasis, ctx: invCtx });
               const stepHistory: readonly S2HistoryMessage[] = normalizedExternalConstraints
-                ? [
-                    ...state.history,
-                    {
-                      role: "user",
-                      content: normalizedExternalConstraints,
-                      timestampMs: now(),
-                      isCurrentTurn: true,
-                    },
-                  ]
+                ? (() => {
+                    const last = state.history[state.history.length - 1];
+                    if (last && last.role === "user") {
+                      return [
+                        ...state.history.slice(0, -1),
+                        {
+                          ...last,
+                          content: last.content
+                            ? `${last.content}\n\n${normalizedExternalConstraints}`
+                            : normalizedExternalConstraints,
+                        },
+                      ];
+                    }
+                    return [
+                      ...state.history,
+                      {
+                        role: "user",
+                        content: normalizedExternalConstraints,
+                        timestampMs: now(),
+                        isCurrentTurn: true,
+                      },
+                    ];
+                  })()
                 : state.history;
               let stepInput: S2ModelStepInput & { readonly externalActiveConstraintsBlock?: string } = {
                 stepIndex: iter,

@@ -187,13 +187,28 @@ export function searchNotesInDb(db: DatabaseSync, params: SearchNotesParams): No
     .slice(0, limit);
 }
 
-function rebuildSurvivingNoteAfterStripInTx(db: DatabaseSync, noteId: string, nowMs: number): void {
+function rebuildSurvivingNoteAfterStripInTx(db: DatabaseSync, noteId: string, nowMs: number): boolean {
   const row = db.prepare(`SELECT * FROM notes WHERE id = ?`).get(noteId) as NoteRow | undefined;
-  if (!row) return;
+  if (!row) return false;
 
   const remainingRows = db
     .prepare(`SELECT * FROM note_blocks WHERE note_id = ? ORDER BY position ASC`)
     .all(noteId) as unknown as NoteBlockRow[];
+  // R1-B4: When an AI-compiled Personal Wiki page (`page_kind = 'wiki'`) loses all blocks on compartment
+  // shred (zero human blocks retained), hard-delete its metadata/FTS/links/mounts/embeddings for 0-byte Forget.
+  if (remainingRows.length === 0 && row.page_kind === "wiki") {
+    db.prepare(`DELETE FROM note_fts WHERE note_id = ?`).run(row.id);
+    db.prepare(`DELETE FROM note_sections WHERE note_id = ?`).run(row.id);
+    db.prepare(`DELETE FROM note_space_mounts WHERE note_id = ?`).run(row.id);
+    db.prepare(`DELETE FROM note_wiki_links WHERE src_note_id = ? OR dst_note_id = ?`).run(row.id, row.id);
+    db.prepare(`DELETE FROM note_block_source_compartments WHERE note_id = ?`).run(row.id);
+    if (db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memory_embeddings'`).get()) {
+      db.prepare(`DELETE FROM memory_embeddings WHERE entity_kind = 'note' AND entity_id = ?`).run(row.id);
+    }
+    db.prepare(`DELETE FROM notes WHERE id = ?`).run(row.id);
+    return true;
+  }
+
   const nextUpdatedAt = Math.max(row.updated_at_ms, nowMs);
   db.prepare(`UPDATE notes SET revision = ?, updated_at_ms = ? WHERE id = ?`).run(row.revision + 1, nextUpdatedAt, row.id);
 
@@ -209,6 +224,7 @@ function rebuildSurvivingNoteAfterStripInTx(db: DatabaseSync, noteId: string, no
     updatedAtMs: nextUpdatedAt,
     clearExisting: true,
   });
+  return false;
 }
 
 /**
@@ -260,7 +276,12 @@ export function purgeCompartmentNotes(
     db.prepare(`DELETE FROM note_block_source_compartments WHERE source_compartment_id = ?`).run(validCompartment);
 
     const strippedNoteIds = [...affectedNoteIds].sort();
-    for (const noteId of strippedNoteIds) rebuildSurvivingNoteAfterStripInTx(db, noteId, nowMs);
+    let deletedEmptyWikiNotes = 0;
+    for (const noteId of strippedNoteIds) {
+      if (rebuildSurvivingNoteAfterStripInTx(db, noteId, nowMs)) {
+        deletedEmptyWikiNotes += 1;
+      }
+    }
 
     deletedWikiLinks += Number(
       db.prepare(`DELETE FROM note_wiki_links WHERE src_compartment_id = ? OR dst_compartment_id = ?`).run(validCompartment, validCompartment).changes,
@@ -269,7 +290,7 @@ export function purgeCompartmentNotes(
 
     return {
       compartmentId: validCompartment,
-      deletedNotes: Number(noteDel.changes),
+      deletedNotes: Number(noteDel.changes) + deletedEmptyWikiNotes,
       deletedBlocks: Number(blockDel.changes),
       deletedSections: Number(sectionDel.changes),
       deletedFtsRows: Number(ftsDel.changes),

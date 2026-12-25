@@ -11,7 +11,10 @@ import {
   type SynthesisLine,
 } from "../../../../packages/contracts/src/index.ts";
 import type { Microkernel } from "../../../../packages/kernel/src/index.ts";
-import type { MemoryProjectionStore } from "../../../../packages/memory/src/index.ts";
+import {
+  purgeConflictsAndBatchItemsForEntriesInTx,
+  type MemoryProjectionStore,
+} from "../../../../packages/memory/src/index.ts";
 import {
   mapCanvasDocument,
   rebuildCanvasFtsInTx,
@@ -375,12 +378,20 @@ function purgeCrossSpaceDerivedMemoryParticipant(): ShredParticipant {
             if (hasSqliteTable(db, "memory_fts")) {
               deletedRows += Number(db.prepare(`DELETE FROM memory_fts WHERE entry_id IN (${ph})`).run(...chunk).changes);
             }
-            const metaRows = db.prepare(`SELECT id, truth_verified FROM memory_entries WHERE id IN (${ph}) AND compartment_id != ?`).all(...chunk, ctx.compartmentId) as Array<{ id: string; truth_verified: number }>;
+            const metaRows = db.prepare(`SELECT id, lineage_id, truth_verified FROM memory_entries WHERE id IN (${ph}) AND compartment_id != ?`).all(...chunk, ctx.compartmentId) as Array<{ id: string; lineage_id: string; truth_verified: number }>;
             const unverifiedIds: string[] = [];
             const verifiedIds: string[] = [];
+            const affectedIds: string[] = [];
+            const affectedLineageIds: string[] = [];
             for (const row of metaRows) {
               (row.truth_verified === 1 ? verifiedIds : unverifiedIds).push(row.id);
+              affectedIds.push(row.id);
+              if (row.lineage_id) affectedLineageIds.push(row.lineage_id);
               ctx.extraEntityIds.add(row.id);
+            }
+            if (affectedIds.length > 0 && hasSqliteTable(db, "memory_consolidation_batch_items")) {
+              const cPurge = purgeConflictsAndBatchItemsForEntriesInTx(db, affectedIds, affectedLineageIds);
+              deletedRows += cPurge.deletedConflicts + cPurge.deletedBatchItems + cPurge.deletedUtilityPrunes;
             }
             if (unverifiedIds.length > 0) {
               const uPh = unverifiedIds.map(() => "?").join(", ");
@@ -593,6 +604,7 @@ function purgeCrossSpaceS2ArtifactsParticipant(): ShredParticipant {
 }
 
 const budgetStoreByDaemonStore = new WeakMap<DaemonStore, BackgroundCognitionBudgetStore>();
+const preferenceRecorderByDaemonStore = new WeakMap<DaemonStore, { purgeSpace(spaceId: string): number }>();
 
 /** Attaches a daemon's shared `BackgroundCognitionBudgetStore` for compartment shred abort + identifier scrubbing. */
 export function attachBackgroundCognitionBudgetStoreForShred(
@@ -603,6 +615,19 @@ export function attachBackgroundCognitionBudgetStoreForShred(
   return () => {
     if (budgetStoreByDaemonStore.get(store) === budgetStore) {
       budgetStoreByDaemonStore.delete(store);
+    }
+  };
+}
+
+/** Attaches a daemon's `PreferenceRecorder` so compartment shred evicts in-memory `trialCounts`. */
+export function attachPreferenceRecorderForShred(
+  store: DaemonStore,
+  recorder: { purgeSpace(spaceId: string): number },
+): () => void {
+  preferenceRecorderByDaemonStore.set(store, recorder);
+  return () => {
+    if (preferenceRecorderByDaemonStore.get(store) === recorder) {
+      preferenceRecorderByDaemonStore.delete(store);
     }
   };
 }
@@ -677,6 +702,21 @@ function purgeBackgroundCognitionBudgetParticipant(): ShredParticipant {
   };
 }
 
+function purgePreferenceTrialCacheParticipant(): ShredParticipant {
+  return {
+    id: "builtin:preference-trial-cache",
+    priority: 36,
+    phase: "post_store_purge",
+    purge(ctx) {
+      if (!ctx.spaceId) return { scrubbedItems: 0 };
+      const attached = preferenceRecorderByDaemonStore.get(ctx.store);
+      if (!attached) return { scrubbedItems: 0 };
+      const evicted = attached.purgeSpace(ctx.spaceId);
+      return { scrubbedItems: evicted, detail: { evictedTrialKeys: evicted } };
+    },
+  };
+}
+
 /** Returns built-in cross-space derived erasure participants executed automatically by `executeCompartmentShred`. */
 export function createBuiltinCrossSpaceShredParticipants(): ShredParticipant[] {
   return [
@@ -684,5 +724,6 @@ export function createBuiltinCrossSpaceShredParticipants(): ShredParticipant[] {
     purgeCrossSpaceCanvasDerivedTextParticipant(),
     purgeCrossSpaceS2ArtifactsParticipant(),
     purgeBackgroundCognitionBudgetParticipant(),
+    purgePreferenceTrialCacheParticipant(),
   ];
 }

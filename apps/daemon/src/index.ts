@@ -48,6 +48,7 @@ import { PrimaryNodeHub, rehydrateExecutionNodePorts } from "./connectors/node-h
 import { deriveActorId, executeCompartmentShred } from "./routes/helpers.ts";
 import { createDaemonRouter } from "./routes/index.ts";
 import { pausePlansOnAuthorityFlip } from "./services/plans.ts";
+import { attachPreferenceRecorderForShred } from "./services/shred-participants.ts";
 import { revokeTrustCellsOnFlip } from "./services/trust-cells.ts";
 import { revokeSpaceWorkspaceGrantsOnFlip } from "./services/workspace-grants.ts";
 import { executePostSendSecretScrub } from "./security/secret-scrub.ts";
@@ -126,6 +127,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let sharedSpaceHubClose: (() => void) | null = null;
   let outboxFlushScheduler: OutboxFlushSchedulerHandle | null = null;
   let unsubscribeSessionLockSignal: (() => void) | null = null;
+  let detachPreferenceRecorderShred: (() => void) | null = null;
   let closed = false;
   let s2AssetRegistry: S2AssetRegistry | null = null;
   let server: http.Server | null = null;
@@ -145,6 +147,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     unsubscribeSessionLockSignal = null;
     outboxFlushScheduler?.stop();
     outboxFlushScheduler = null;
+    detachPreferenceRecorderShred?.();
+    detachPreferenceRecorderShred = null;
     bgCognition?.close();
     bgCognition = null;
     s2AssetRegistry?.close();
@@ -354,6 +358,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       synthesisStore,
       nowMs,
     });
+    detachPreferenceRecorderShred = attachPreferenceRecorderForShred(store, preferenceRecorder);
 
     // silan-ime M5 Pairing + Tier-B Inbox, SSRF-Safe WebClipper & Pluggable AudioMemoPort
     imePairing = new ImePairingService({

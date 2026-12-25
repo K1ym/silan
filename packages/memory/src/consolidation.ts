@@ -466,7 +466,6 @@ export function runIdleConsolidationInTx(
     }
 
     const consumedIds = new Set<string>();
-    const clusterSizeByAnchor = new Map<string, number>();
     outer: for (const group of byGroup.values()) {
       const groupVectors = loadMemoryVectorsForIds(
         db,
@@ -528,11 +527,6 @@ export function runIdleConsolidationInTx(
           }
 
           if (left.entry.layer !== right.entry.layer || left.entry.worldScope !== right.entry.worldScope) continue;
-          const anchorSize = clusterSizeByAnchor.get(left.entry.id) ?? 1;
-          if (anchorSize >= maxClusterSize) {
-            skippedClusterCollapseCount += 1;
-            continue;
-          }
           const sim = jaccardSimilarity(
             tokenizeNormalized(`${left.entry.title} ${left.entry.content}`),
             tokenizeNormalized(`${right.entry.title} ${right.entry.content}`),
@@ -589,7 +583,6 @@ export function runIdleConsolidationInTx(
           pendingBatchItems.push({ compartmentId: survivor.compartmentId, actionKind: "merge", beforeRows: [survivorRow, dupRow], createdIds: [merged.id] });
           consumedIds.add(left.entry.id);
           consumedIds.add(right.entry.id);
-          clusterSizeByAnchor.set(left.entry.id, anchorSize + 1);
           mergedSurvivorIds.push(merged.id);
           supersededDuplicateIds.push(duplicate.id);
           mergedClusterCount += 1;

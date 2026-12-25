@@ -118,6 +118,11 @@ export function purgeCompartmentConsolidationInTx(db: DatabaseSync, compartmentI
   const valid = CompartmentIdSchema.parse(compartmentId);
   db.prepare(`DELETE FROM memory_conflict_candidates WHERE compartment_id = ?`).run(valid);
   db.prepare(`DELETE FROM memory_consolidation_batch_items WHERE compartment_id = ?`).run(valid);
+  if (
+    db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memory_consolidation_utility_prunes'`).get()
+  ) {
+    db.prepare(`DELETE FROM memory_consolidation_utility_prunes WHERE compartment_id = ?`).run(valid);
+  }
   db.prepare(`DELETE FROM memory_consolidation_batches WHERE compartment_id = ?`).run(valid);
   db.prepare(`INSERT OR REPLACE INTO memory_shredded_compartments(compartment_id, shredded_at_ms) VALUES (?, ?)`).run(
     valid,
@@ -135,13 +140,13 @@ export function purgeConflictsAndBatchItemsForEntriesInTx(
   revIds: readonly string[],
   lineageIds: readonly string[],
   opts?: { botId?: string; skipCompartmentId?: string },
-): { deletedConflicts: number; deletedBatchItems: number } {
+): { deletedConflicts: number; deletedBatchItems: number; deletedUtilityPrunes: number } {
   const uniqueRevIds = dedupeNonEmpty(revIds);
   const revIdSet = new Set(uniqueRevIds);
   const lineageIdSet = new Set(dedupeNonEmpty(lineageIds));
   const botId = opts?.botId ?? null;
   if (revIdSet.size === 0 && lineageIdSet.size === 0 && !botId) {
-    return { deletedConflicts: 0, deletedBatchItems: 0 };
+    return { deletedConflicts: 0, deletedBatchItems: 0, deletedUtilityPrunes: 0 };
   }
 
   const deletedConflictIds = new Set<string>();
@@ -213,7 +218,51 @@ export function purgeConflictsAndBatchItemsForEntriesInTx(
     }
   }
 
-  return { deletedConflicts, deletedBatchItems };
+  let deletedUtilityPrunes = 0;
+  if (
+    db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memory_consolidation_utility_prunes'`).get()
+  ) {
+    for (const chunk of chunkArray(uniqueRevIds)) {
+      const ph = chunk.map(() => "?").join(", ");
+      deletedUtilityPrunes += Number(
+        db.prepare(`DELETE FROM memory_consolidation_utility_prunes WHERE entry_id IN (${ph})`).run(...chunk).changes,
+      );
+    }
+    const pruneRows = (
+      opts?.skipCompartmentId
+        ? db
+            .prepare(
+              `SELECT id, entry_id, before_row_json FROM memory_consolidation_utility_prunes WHERE compartment_id != ?`,
+            )
+            .all(opts.skipCompartmentId)
+        : db.prepare(`SELECT id, entry_id, before_row_json FROM memory_consolidation_utility_prunes`).all()
+    ) as Array<{ id: number; entry_id: string; before_row_json: string }>;
+    const delPruneStmt = db.prepare(`DELETE FROM memory_consolidation_utility_prunes WHERE id = ?`);
+    for (const row of pruneRows) {
+      let touchesTarget = revIdSet.has(row.entry_id);
+      if (!touchesTarget) {
+        try {
+          const prev = JSON.parse(row.before_row_json) as { id?: unknown; lineage_id?: unknown; bot_id?: unknown };
+          if (
+            prev &&
+            typeof prev === "object" &&
+            ((botId !== null && prev.bot_id === botId) ||
+              (typeof prev.id === "string" && revIdSet.has(prev.id)) ||
+              (typeof prev.lineage_id === "string" && lineageIdSet.has(prev.lineage_id)))
+          ) {
+            touchesTarget = true;
+          }
+        } catch {
+          // Ignore malformed legacy utility-prune snapshot
+        }
+      }
+      if (touchesTarget) {
+        deletedUtilityPrunes += Number(delPruneStmt.run(row.id).changes);
+      }
+    }
+  }
+
+  return { deletedConflicts, deletedBatchItems, deletedUtilityPrunes };
 }
 
 export function restoreEntryRowInTx(db: DatabaseSync, prev: MemoryEntryRow): void {

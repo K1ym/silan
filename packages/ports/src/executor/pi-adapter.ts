@@ -249,6 +249,11 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
     if (!this.hasCustomSessionFactory && !this.configureModelRuntime && req.isolationLauncher) {
       return this.executeInConfinedWorker(req, sessionTarget, activeScanner, activeRedactor);
     }
+    if (req.isolationLauncher?.requireHardIsolation === true) {
+      throw new Error(
+        "HardSandboxUnavailable: Pi adapter cannot degrade to executeInProcess when requireHardIsolation is true",
+      );
+    }
     return this.executeInProcess(req, sessionTarget, activeScanner, activeRedactor);
   }
 
@@ -262,7 +267,9 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
     const useWorktree = Boolean(req.worktreeDir && req.capCeiling.allowFileWrite);
     const isolatedCwd = useWorktree
       ? { cwd: req.worktreeDir!, isTemp: false, cleanup: () => {} }
-      : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
+      : req.scratchCwd
+        ? { cwd: req.scratchCwd, isTemp: false, cleanup: () => {} }
+        : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
     const resumeSession = this.loadVerifiedResumeSession(req, sessionTarget);
     const historyContext = resumeSession
       ? formatResumedInterveningHistory(req.history, resumeSession.historyWatermark, req.prompt)
@@ -297,6 +304,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
         allowedEgressOrigins: req.allowedEgressOrigins,
         allowLocalGatewayOrigins: req.allowLocalGatewayOrigins,
         ...(req.authProfileDir ? { authProfileDir: req.authProfileDir } : {}),
+        ...(req.authProfileMountTarget ? { authProfileMountTarget: req.authProfileMountTarget } : {}),
         signal: req.signal,
       });
       delete launchEnv.SILAN_PI_API_KEY;

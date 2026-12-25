@@ -847,6 +847,29 @@ export function registerMemoryRoutes(
     });
   });
 
+  app.get("/api/memory/retrieval-availability", (c) => {
+    const auth = c.get("auth");
+    const requestedSpaceId = c.req.query("spaceId") || undefined;
+    const scope = resolveAuthorizedSpaceId(auth, requestedSpaceId);
+    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
+    let compartmentIds: string[] | undefined;
+    if (scope.spaceId) {
+      const space = deps.store.getSpace(scope.spaceId);
+      if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+      if (isSpaceCompartmentShredded(deps, space)) {
+        return c.json({ error: `CompartmentShredded: space '${space.id}' was crypto-shredded` }, 410);
+      }
+      compartmentIds = [space.compartmentId];
+    }
+    const modelId = c.req.query("modelId")?.trim() || null;
+    const availability = resolveCognitionQueries(deps).inspectHybridRetrievalAvailability({
+      modelId,
+      spaceId: scope.spaceId ?? null,
+      compartmentIds,
+    });
+    return c.json(availability);
+  });
+
   app.post("/api/memory/checkpoints", async (c) => {
     const auth = c.get("auth");
     const parsed = await parseJsonBody(c.req.raw, SaveCheckpointBodySchema);

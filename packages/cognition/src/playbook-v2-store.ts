@@ -633,24 +633,28 @@ export class PlaybookV2Store {
       const gateRow = this.db
         .prepare(`SELECT * FROM playbook_proposal_shadow_gates WHERE proposal_id = ? AND space_id = ?`)
         .get(proposal.id, params.spaceId) as ShadowGateRow | undefined;
-      if (gateRow && Number(gateRow.passed) !== 1) {
+      if (!gateRow || Number(gateRow.passed) !== 1) {
         throw new PlaybookShadowGateBlockedError(
-          `Proposal '${proposal.id}' failed shadow regression gate: ${gateRow.evidence_line}`,
+          gateRow
+            ? `Proposal '${proposal.id}' failed shadow regression gate: ${gateRow.evidence_line}`
+            : `Proposal '${proposal.id}' lacks a passing shadow regression gate evaluation`,
         );
       }
+      const active = this.getActivePlaybookBySlug(params.spaceId, targetPb.slug);
       const latest = this.getLatestPlaybookBySlug(params.spaceId, targetPb.slug);
-      if (!latest || latest.version !== proposal.baseVersion) {
+      if (!active || !latest || active.version !== proposal.baseVersion) {
         throw new PlaybookVersionConflictError(
-          `Expected baseVersion=${proposal.baseVersion}, current latest version is ${latest?.version ?? 0}`,
+          `Expected baseVersion=${proposal.baseVersion}, current active version is ${active?.version ?? 0}`,
         );
       }
 
       const nextPb = applyPlaybookPatchOps({
-        base: latest,
+        base: active,
         patchOps: proposal.patchOps,
         newId: `pbv2_${crypto.randomBytes(8).toString("hex")}`,
         nowMs: now,
         extraContributorBotIds: proposal.contributorBotIds,
+        nextVersion: latest.version + 1,
       });
       this.insertPlaybookInTx(nextPb, params.botCompartments);
 

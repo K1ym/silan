@@ -14,6 +14,7 @@ import { SandboxMountMaskOverflowError, type BwrapRoBindMount } from "./mount-ma
 
 export {
   assertAuthProfileDirIntegrity,
+  assertSafeAuthProfileMountTarget,
   assertSafeCliBindEntry,
   assertWorkspaceNotSensitive,
   AuthProfileIntegrityError,

@@ -692,7 +692,11 @@ export function registerPlaybookV2Routes(
     c: { get: (k: "auth") => DaemonVariables["auth"]; req: { param: (k: string) => string; raw: Request }; json: (b: unknown, s?: number) => Response },
     allowCustomCandidate: boolean,
   ) => {
-    const res = resolveActiveSpace(c.get("auth"), c.req.param("spaceId"));
+    const auth = c.get("auth");
+    if (allowCustomCandidate && !auth.isHuman) {
+      return c.json({ error: "SovereignGateDenied: proposing playbook evolution requires human authority" }, 403);
+    }
+    const res = resolveActiveSpace(auth, c.req.param("spaceId"));
     if (!res.ok) return c.json({ error: res.error }, res.status);
     const idOrSlug = c.req.param("id");
     const pb = deps.playbookStore.getPlaybook(idOrSlug) ?? deps.playbookStore.getActivePlaybookBySlug(res.space.id, idOrSlug);
@@ -709,6 +713,7 @@ export function registerPlaybookV2Routes(
     if (!reflectBotCheck.ok) return c.json({ error: reflectBotCheck.error }, reflectBotCheck.status);
 
     const runs = deps.playbookStore.listRuns(pb.id, res.space.id, body.maxRunsToAnalyze);
+    const allowedPlaybookIds = new Set(deps.playbookStore.listPlaybookVersions(res.space.id, pb.slug).map((v) => v.id));
     const now = deps.nowMs();
     const candidateProposal: PlaybookShadowProposalCandidate | null =
       allowCustomCandidate && body.candidatePatchOps
@@ -728,6 +733,7 @@ export function registerPlaybookV2Routes(
       baselinePlaybook: pb,
       proposal: candidateProposal,
       runs,
+      allowedPlaybookIds,
       regressionCases: allowCustomCandidate ? (body.regressionCases as PlaybookShadowReplayCase[] | undefined) : undefined,
       shadowAudit: { kernel: deps.kernel, compartmentId: res.space.compartmentId, sourceRecordId: resolveSpaceShadowRootRecordId(deps, res.space) },
       nowMs: now,
@@ -789,7 +795,22 @@ export function registerPlaybookV2Routes(
         botCompartments = botCheck.botCompartments;
         let storedGate = deps.playbookStore.getProposalShadowGate(existing.id, res.space.id);
         if (!storedGate) {
-          const onTheFly = await evaluatePlaybookEvolutionShadowGate({ baselinePlaybook: existingPb, proposal: existing, runs: deps.playbookStore.listRuns(existingPb.id, res.space.id, 30), nowMs: deps.nowMs() });
+          const slugPlaybookIds = new Set(deps.playbookStore.listPlaybookVersions(res.space.id, existingPb.slug).map((v) => v.id));
+          const onTheFly = await evaluatePlaybookEvolutionShadowGate({
+            baselinePlaybook: existingPb,
+            proposal: existing,
+            runs: deps.playbookStore.listRuns(existingPb.id, res.space.id, 30),
+            allowedPlaybookIds: slugPlaybookIds,
+            shadowAudit: {
+              kernel: deps.kernel,
+              compartmentId: res.space.compartmentId,
+              sourceRecordId: resolveSpaceShadowRootRecordId(deps, res.space),
+            },
+            nowMs: deps.nowMs(),
+          });
+          if (onTheFly.shadowRecordId) {
+            deps.store.trackCompartmentRecord(res.space.compartmentId, onTheFly.shadowRecordId);
+          }
           storedGate = deps.playbookStore.recordProposalShadowGate({
             proposalId: existing.id, playbookId: existingPb.id, spaceId: res.space.id, compartmentId: res.space.compartmentId,
             passed: onTheFly.passed, evidenceLine: onTheFly.evidenceLine, shadowRecordId: onTheFly.shadowRecordId,

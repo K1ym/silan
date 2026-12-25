@@ -228,13 +228,101 @@ export function buildHardenedBwrapSpec(params: {
   return { argv: args, env, workspaceReal, nodeRealPath };
 }
 
+function isStrictlyInsideDir(child: string, parent: string): boolean {
+  const c = path.resolve(child);
+  const p = path.resolve(parent);
+  if (c === p) return false;
+  const prefix = p.endsWith(path.sep) ? p : `${p}${path.sep}`;
+  return c.startsWith(prefix);
+}
+
+function assertAuthProfilePathBoundary(candidatePath: string, silanDataDir?: string): void {
+  const p = path.resolve(candidatePath);
+  const homeLex = path.resolve(os.homedir());
+  const homeReal = canonicalizeIfExists(homeLex);
+  const forbiddenSubdirs = [".claude", ".codex", ".ssh", ".aws", ".gnupg", ".config"];
+  const forbiddenRoots = new Set<string>([
+    "/etc",
+    ...forbiddenSubdirs.map((d) => path.join(homeLex, d)),
+    ...forbiddenSubdirs.map((d) => path.join(homeReal, d)),
+  ]);
+  if (
+    p === "/" ||
+    p === "/home" ||
+    p === homeLex ||
+    p === homeReal ||
+    [...forbiddenRoots].some((r) => pathsOverlap(p, r))
+  ) {
+    throw new AuthProfileIntegrityError(
+      "AuthProfileIntegrityDenied: auth profile directory overlaps forbidden host or home root",
+    );
+  }
+
+  const dataRoots = new Set<string>([
+    path.resolve(path.join(homeLex, ".silan-data")),
+    canonicalizeIfExists(path.join(homeReal, ".silan-data")),
+    ...(silanDataDir ? [path.resolve(silanDataDir), canonicalizeIfExists(silanDataDir)] : []),
+  ]);
+  for (const dataRoot of dataRoots) {
+    const secretsRoot = path.join(dataRoot, "secrets");
+    if (pathsOverlap(p, secretsRoot)) {
+      throw new AuthProfileIntegrityError(
+        "AuthProfileIntegrityDenied: auth profile directory must never overlap Silan secrets directory",
+      );
+    }
+    if (pathsOverlap(p, dataRoot)) {
+      const runtimeAuthRoot = path.join(dataRoot, "runtime-auth");
+      const runtimeAuthReal = canonicalizeIfExists(runtimeAuthRoot);
+      const insideRuntimeAuth = isStrictlyInsideDir(p, runtimeAuthRoot) || isStrictlyInsideDir(p, runtimeAuthReal);
+      if (!insideRuntimeAuth) {
+        throw new AuthProfileIntegrityError(
+          "AuthProfileIntegrityDenied: auth profile inside silanDataDir must reside strictly under runtime-auth/<subdir>",
+        );
+      }
+    }
+  }
+}
+
+export function assertSafeAuthProfileMountTarget(mountTarget: string): string {
+  if (
+    typeof mountTarget !== "string" ||
+    mountTarget.length === 0 ||
+    /[\u0000-\u001f\u007f]/.test(mountTarget) ||
+    mountTarget.includes("\\") ||
+    !mountTarget.startsWith("/") ||
+    mountTarget.split("/").includes("..")
+  ) {
+    throw new AuthProfileIntegrityError("AuthProfileIntegrityDenied: invalid authProfileMountTarget path");
+  }
+  const normalized = path.posix.resolve(mountTarget);
+  if (
+    !normalized.startsWith("/home/sandbox/") ||
+    normalized === "/home/sandbox" ||
+    pathsOverlap(normalized, "/run/silan") ||
+    pathsOverlap(normalized, "/etc") ||
+    pathsOverlap(normalized, "/proc") ||
+    pathsOverlap(normalized, "/dev")
+  ) {
+    throw new AuthProfileIntegrityError(
+      "AuthProfileIntegrityDenied: authProfileMountTarget must reside strictly inside /home/sandbox/",
+    );
+  }
+  return normalized;
+}
+
 /**
  * Separate directory vs file integrity validation for read-only CLI auth profile directories
  * (e.g. `~/.silan-data/runtime-auth/antigravity`): directories must be non-symlink & `0700`-compatible
  * (`mode & 0o077 === 0`); every nested file must be regular, non-symlink, `nlink === 1`, `mode & 0o077 === 0`.
+ * Rejects overlap with forbidden host roots (`~/.claude`, `~/.codex`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config`,
+ * `/etc`, `/`, `$HOME`) and Silan data/secrets roots outside `<silanDataDir>/runtime-auth/<subdir>`.
  */
-export function assertAuthProfileDirIntegrity(authProfileDir: string): string {
+export function assertAuthProfileDirIntegrity(
+  authProfileDir: string,
+  opts?: { readonly silanDataDir?: string },
+): string {
   const abs = path.resolve(authProfileDir);
+  assertAuthProfilePathBoundary(abs, opts?.silanDataDir);
   let rootSt: fs.Stats;
   try {
     rootSt = fs.lstatSync(abs);
@@ -248,6 +336,7 @@ export function assertAuthProfileDirIntegrity(authProfileDir: string): string {
     throw new AuthProfileIntegrityError("AuthProfileIntegrityDenied: auth profile directory must be owner-only (0700)");
   }
   const realRoot = fs.realpathSync(abs);
+  assertAuthProfilePathBoundary(realRoot, opts?.silanDataDir);
   let visited = 0;
   const walk = (dir: string, depth: number) => {
     if (depth > 8) throw new AuthProfileIntegrityError("AuthProfileIntegrityDenied: auth profile nesting too deep");
@@ -388,8 +477,10 @@ export function buildCliIsolationBwrapSpec(params: CliIsolationBwrapParams): Har
   }
 
   if (params.authProfileDir) {
-    const realAuth = assertAuthProfileDirIntegrity(params.authProfileDir);
-    const mountTarget = params.authProfileMountTarget ?? "/home/sandbox/.config/antigravity";
+    const realAuth = assertAuthProfileDirIntegrity(params.authProfileDir, { silanDataDir: params.silanDataDir });
+    const mountTarget = assertSafeAuthProfileMountTarget(
+      params.authProfileMountTarget ?? "/home/sandbox/.config/antigravity",
+    );
     args.push("--ro-bind", realAuth, mountTarget);
   }
 

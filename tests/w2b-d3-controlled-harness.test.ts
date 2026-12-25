@@ -438,12 +438,17 @@ test("D3-G6 & Budget: Unconfirmed/over-threshold pauses with skipped_budget_inqu
     createWikiPage(input) {
       const doc = noteStore.createNote({
         spaceId: input.spaceId, compartmentId: input.compartmentId, title: input.title, author: "silan", actorId: input.actorId,
-        tags: [...(input.tags ?? [])], nowMs: input.nowMs, blocks: input.blocks.map((b) => ({ ...b, author: "silan", actorId: input.actorId })),
+        tags: [...(input.tags ?? [])], nowMs: input.nowMs,
+        ownershipMode: input.ownershipMode, pageKind: "wiki", canonicalSlug: input.canonicalSlug, wikiStatus: input.wikiStatus,
+        blocks: input.blocks.map((b) => ({ ...b, author: "silan", actorId: input.actorId })),
       });
       wikiMeta.set(doc.id, { slug: input.canonicalSlug, status: input.wikiStatus });
-      return { ...doc, pageKind: "wiki", canonicalSlug: input.canonicalSlug, wikiStatus: input.wikiStatus };
+      return doc;
     },
-    registerBlockSourceCompartments(noteId, blockId, srcCmps) { blockSources.set(`${noteId}:${blockId}`, [...srcCmps]); },
+    registerBlockSourceCompartments(noteId, blockId, srcCmps) {
+      blockSources.set(`${noteId}:${blockId}`, [...srcCmps]);
+      noteStore.recordBlockSourceCompartments(noteId, blockId, srcCmps);
+    },
     listBacklinks(noteId) { return { noteId, incoming: [], outgoing: [], unresolvedTargets: [] }; },
     listAllWikiLinks() { return []; },
     deleteNoteIfUntouched(noteId, rev) { const d = noteStore.getNote(noteId); if (!d || d.revision !== rev) return false; noteStore.deleteNote(noteId, d.spaceId); wikiMeta.delete(noteId); return true; },
@@ -549,8 +554,11 @@ test("D3-G6 & Budget: Unconfirmed/over-threshold pauses with skipped_budget_inqu
     kernel.close();
     dStore.close();
 
-    // 6. 0-byte compartment shred wipes Wiki batches & memory entries derived from cmp_shred_bg
-    noteStore.deleteNote(createdWikiId, PERSONAL_KNOWLEDGE_SPACE_ID);
+    // 6. R1-B4: 0-byte compartment shred automatically hard-deletes empty AI-compiled Wiki seed page (no manual deleteNote!)
+    const notePurge = noteStore.purgeCompartmentNotes("cmp_shred_bg");
+    assert.equal(noteStore.getNote(createdWikiId), null, "Empty AI-compiled Wiki page must be hard-deleted on compartment shred");
+    assert.ok(notePurge.deletedNotes >= 1);
+    assert.ok(noteStore.getNote(humanNote.id), "Human-authored personal note must survive");
     purgeCompartmentWikiBatchesInTx(db, "cmp_shred_bg");
     memStore.purgeCompartmentProjection("cmp_shred_bg");
   } finally {

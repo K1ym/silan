@@ -29,6 +29,7 @@ export interface DistilledFactDraft {
   confidence?: number;
   tags?: string[];
   validFromMs?: number;
+  validToMs?: number | null;
 }
 
 export interface DistilledCommitmentDraft {
@@ -481,6 +482,7 @@ export async function distillMemCells(
           layer: draft.layer === "L1" ? "L1" : "L2",
           title, content,
           validFromMs: draft.validFromMs ?? item.createdAtMs ?? now,
+          ...(draft.validToMs !== undefined ? { validToMs: draft.validToMs } : {}),
           recordedAtMs: now,
           provenance: "inferred",
           worldScope: "real",

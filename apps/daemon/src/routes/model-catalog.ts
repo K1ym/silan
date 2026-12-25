@@ -8,6 +8,7 @@ import {
 import {
   GatewayUrlBlockedError,
   ModelCatalogFetchError,
+  resolveBestEmbeddingModelForGateway,
   validateGatewayBaseUrl,
 } from "../../../../packages/ports/src/model/index.ts";
 import {
@@ -72,6 +73,42 @@ export function registerModelCatalogRoutes(
       return c.json({ catalog: ports.catalogPort.getCatalog(parsedType.data) });
     }
     return c.json({ catalog: ports.catalogPort.getCatalog() });
+  });
+
+  app.get("/api/settings/model/best-embedding", (c) => {
+    if (!isUnrestrictedHuman(c.get("auth"))) {
+      return c.json(
+        { error: "SovereignGateDenied: resolving gateway embedding model requires unrestricted human authority" },
+        403,
+      );
+    }
+    const settings = deps.getRuntimeModelSettings();
+    const requestedProvider = c.req.query("provider")?.trim() || undefined;
+    const requestedGatewayId = c.req.query("gatewayId")?.trim() || undefined;
+    const requestedModelId = c.req.query("modelId")?.trim() || undefined;
+    const matchedGateway = requestedGatewayId
+      ? settings.customGateways.find((g) => g.id === requestedGatewayId || g.providerId === requestedGatewayId)
+      : requestedProvider
+        ? settings.customGateways.find((g) => g.providerId === requestedProvider)
+        : settings.customGateways.find((g) => g.providerId === settings.defaultProvider) ??
+          settings.customGateways.find((g) => g.enabled);
+    const providerHint = matchedGateway
+      ? {
+          providerId: matchedGateway.providerId,
+          baseUrl: matchedGateway.baseUrl,
+          apiFormat: matchedGateway.apiFormat,
+          configuredModelId: requestedModelId ?? null,
+          availableModelIds: matchedGateway.models.map((m) => m.id),
+        }
+      : requestedProvider || settings.defaultProvider
+        ? {
+            providerId: requestedProvider ?? settings.defaultProvider ?? undefined,
+            providerFamily: requestedProvider ?? settings.defaultProvider ?? undefined,
+            configuredModelId: requestedModelId ?? null,
+          }
+        : null;
+    const resolved = resolveBestEmbeddingModelForGateway(ports.catalogPort.getCatalog(), providerHint);
+    return c.json(resolved);
   });
 
   app.post("/api/settings/model/detect-embeddings", async (c) => {

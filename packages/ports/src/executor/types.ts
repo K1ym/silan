@@ -181,14 +181,18 @@ export interface ExecutorStepRequest {
   mcpBridge?: { socketPath: string; token: string };
   /** Wave E2: Disposable worktree dir mounted ONLY when human consented to `allowNativeCliWorktreeWrite`. */
   worktreeDir?: string;
+  /** Optional caller-provisioned 0700 empty scratch cwd reused by external CLI adapters without duplicating temp dirs. */
+  scratchCwd?: string;
   /** Wave E2: Unconditional `(hostname, port)` provider egress allowlist for confined CLIs. */
   allowedEgressOrigins?: ReadonlyArray<{ hostname: string; port: number }>;
   /** Wave E2: Optional loopback custom-gateway origins (never daemonPort) for confined CLIs. */
   allowLocalGatewayOrigins?: readonly string[];
   /** Wave E2: Optional Silan custom gateway config forwarded to confined Pi worker (`QA-E2-B1`). */
   customGateway?: OpenAiCompatibleConfig;
-  /** Wave E2: Read-only auth profile dir (e.g. Antigravity `--ro-bind`). */
-  authProfileDir?: string;
+  /** Wave E2: Read-only auth profile dir (e.g. Antigravity `--ro-bind`); pass `null` to explicitly suppress adapter defaults. */
+  authProfileDir?: string | null;
+  /** Optional sandbox mount target inside `/home/sandbox/` for `authProfileDir`. */
+  authProfileMountTarget?: string;
   /** Wave E2: Invoked BEFORE dispatching any external or file mutation effect for dirty-attempt tracking. */
   onDispatchedEffect?: (effectId: string) => void;
   /** Invoked strictly after local pre-flight & budget reserve pass, right before each real upstream provider dispatch. */

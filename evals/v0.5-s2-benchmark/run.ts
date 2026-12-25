@@ -61,7 +61,13 @@ const SINGLE_PERIOD_EXCEPTION_TASK_IDS = new Set([
 export function buildS2BenchmarkPairedFlipSummary(
   results: readonly BenchmarkTaskResult[],
   baselineOutcomes?: ReadonlyMap<string, boolean> | Readonly<Record<string, boolean>>,
-): SlicedPairedFlipSummary {
+): SlicedPairedFlipSummary & { readonly hasBaseline: boolean } {
+  const hasBaseline = Boolean(
+    baselineOutcomes &&
+      (baselineOutcomes instanceof Map
+        ? baselineOutcomes.size > 0
+        : Object.keys(baselineOutcomes).length > 0),
+  );
   const getBaseline = (id: string): boolean => {
     if (!baselineOutcomes) return false;
     if (baselineOutcomes instanceof Map) return baselineOutcomes.get(id) ?? false;
@@ -75,7 +81,37 @@ export function buildS2BenchmarkPairedFlipSummary(
     candidatePassed: r.passed,
     detail: r.detail,
   }));
-  return computeSlicedPairedFlipMetrics(cases, { label: "v0.5-s2-benchmark" });
+  const summary = computeSlicedPairedFlipMetrics(cases, { label: "v0.5-s2-benchmark" });
+  if (!hasBaseline) {
+    return {
+      ...summary,
+      hasBaseline: false,
+      oneLineSummary: `v0.5-s2-benchmark: NO_BASELINE (Pass=${summary.overall.candidatePassed}/${summary.overall.totalCases}; pass --baseline <path> to compute real Fixes/Breaks/NFR)`,
+    };
+  }
+  return { ...summary, hasBaseline: true };
+}
+
+function loadBaselineOutcomesFile(filePath: string): Record<string, boolean> {
+  const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    if (Array.isArray(obj.results)) {
+      const out: Record<string, boolean> = {};
+      for (const item of obj.results) {
+        if (item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string") {
+          out[(item as { id: string }).id] = Boolean((item as { passed?: unknown }).passed);
+        }
+      }
+      return out;
+    }
+    const out: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (typeof v === "boolean") out[k] = v;
+    }
+    return out;
+  }
+  throw new Error(`Invalid baseline JSON file: ${filePath}`);
 }
 
 export async function runS2ThreeDomainBenchmark(opts?: {
@@ -86,7 +122,7 @@ export async function runS2ThreeDomainBenchmark(opts?: {
   shopArithmeticPassRate: number;
   resiliencePassRate: number;
   passedGate: boolean;
-  pairedFlipSummary: SlicedPairedFlipSummary;
+  pairedFlipSummary: SlicedPairedFlipSummary & { readonly hasBaseline: boolean };
 }> {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-s2-bench-data-"));
   const writerDir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-s2-bench-writer-"));
@@ -441,12 +477,14 @@ function parseCliArgs(argv: readonly string[]): {
   modelId: string;
   maxCostUsd: number;
   baseUrl?: string;
+  baselinePath?: string;
 } {
   let live = false;
   let provider = "openai";
   let modelId = "gpt-4o-mini";
   let maxCostUsd = 2;
   let baseUrl: string | undefined;
+  let baselinePath: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "--live") {
@@ -467,9 +505,13 @@ function parseCliArgs(argv: readonly string[]): {
       baseUrl = argv[++i]!;
     } else if (arg.startsWith("--base-url=")) {
       baseUrl = arg.slice("--base-url=".length);
+    } else if (arg === "--baseline" && argv[i + 1]) {
+      baselinePath = argv[++i]!;
+    } else if (arg.startsWith("--baseline=")) {
+      baselinePath = arg.slice("--baseline=".length);
     }
   }
-  return { live, provider, modelId, maxCostUsd, baseUrl };
+  return { live, provider, modelId, maxCostUsd, baseUrl, baselinePath };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -485,7 +527,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     process.exit(liveRes.exitCode);
   }
 
-  const report = await runS2ThreeDomainBenchmark();
+  const baselineOutcomes = cli.baselinePath ? loadBaselineOutcomesFile(cli.baselinePath) : undefined;
+  const report = await runS2ThreeDomainBenchmark({ baselineOutcomes });
   const passedCount = report.results.filter((r) => r.passed).length;
   console.log("# Silan v0.5 Wave S2-W4 Zero-CLI 23-Task S2 Benchmark (`F-06.01` + `R1..R8`)\n");
   console.log("- **External CLIs (`codex`/`claude`/`pi`/`acp`)**: `0` active (all verified 501-blocked)");
