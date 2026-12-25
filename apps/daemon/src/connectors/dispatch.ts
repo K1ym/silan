@@ -1,7 +1,16 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { ConnectorAccount, ConnectorAccountConfig, StageConnectorDraftBody } from "../../../../packages/contracts/src/index.ts";
+import {
+  ApprovalTimeHorizonSchema,
+  IdSchema,
+  type ApprovalTimeHorizon,
+  type ConnectorAccount,
+  type ConnectorAccountConfig,
+  type OutboundLeakFinding,
+  type OutboundLeakVerdict,
+  type StageConnectorDraftBody,
+} from "../../../../packages/contracts/src/index.ts";
 import { sha256Hex, type CapToken } from "../../../../packages/kernel/src/index.ts";
 import {
   buildCalendarIcs,
@@ -18,8 +27,9 @@ import {
   SsrfBlockedError,
 } from "../../../../packages/ports/src/index.ts";
 import { acquireEnvLease, secureDeleteFile } from "../../../../packages/secrets/src/index.ts";
-import type { RouteSafeDaemonDeps } from "../types.ts";
-import type { DaemonAuthContext } from "../types.ts";
+import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
+import { resolveAuthorizedSpaceId } from "../routes/helpers.ts";
+import type { DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
 
 const CONNECTOR_STAGE_TTL_MS = 30 * 60_000;
 const inFlightDraftDispatches = new Set<string>();
@@ -95,8 +105,38 @@ function buildStagedExportCap(params: { compartmentId: string; sinkId: string; b
 }
 
 export interface ConnectorHandlerResult {
-  status: 200 | 202 | 400 | 403 | 404 | 409 | 422 | 500 | 502;
+  status: 200 | 202 | 400 | 402 | 403 | 404 | 409 | 410 | 422 | 500 | 502;
   body: Record<string, unknown>;
+}
+
+export interface StagedEmailDraftPreview {
+  readonly draftId: string;
+  readonly accountId: string;
+  readonly spaceId: string;
+  readonly draftKind: "email_send";
+  readonly status: string;
+  readonly from: string;
+  readonly to: string[];
+  readonly cc: string[];
+  readonly bcc: string[];
+  readonly recipients: string[];
+  readonly subject: string;
+  readonly bodyPreview: string;
+  readonly attachments: Array<{ readonly filename: string; readonly contentType: string; readonly byteLength: number }>;
+  readonly mimeSha256: string;
+  readonly payloadSha256: string;
+  readonly leakFirewall: {
+    readonly action: OutboundLeakVerdict["action"];
+    readonly safeToSend: boolean;
+    readonly findings: OutboundLeakFinding[];
+  };
+  readonly effectId: string | null;
+  readonly effectState: string | null;
+  readonly requestOut: boolean;
+  readonly authorityEpoch: number;
+  readonly epochMatches: boolean;
+  readonly approvalHorizon: ApprovalTimeHorizon;
+  readonly canDispatch: boolean;
 }
 
 /** Stages an outbound email or calendar write behind auth-scoped OutboundLeakFirewall + Space-KEK envelope + Ring-0 Prepared 2PC. */
@@ -160,9 +200,18 @@ export async function stageConnectorDraft(params: {
       envelopePayload = {
         draftKind,
         from: built.from,
+        to: [...input.email.to],
+        cc: [...input.email.cc],
+        bcc: [...input.email.bcc],
         recipients: built.recipients,
         mimeBase64: built.mimeBuffer.toString("base64"),
         subject: input.email.subject,
+        text: input.email.text,
+        attachments: input.email.attachments.map((a) => ({
+          filename: a.filename,
+          contentType: a.contentType ?? "application/octet-stream",
+          byteLength: Buffer.from(a.content, a.encoding).byteLength,
+        })),
       };
     } else {
       if (account.kind !== "calendar_caldav" || !input.calendar) {
@@ -365,6 +414,9 @@ async function executeSingleFlightDispatch(params: {
   if (draft.status === "dispatched") {
     return { status: 409, body: { error: "DraftAlreadyDispatched" } };
   }
+  if (draft.status === "cancelled") {
+    return { status: 409, body: { error: "DraftCancelled" } };
+  }
   const effect = deps.kernel.getEffect(effectId);
   if (!effect) return { status: 404, body: { error: "EffectNotFound" } };
   if (effect.state !== "Authorized") {
@@ -560,4 +612,254 @@ async function executeSingleFlightDispatch(params: {
   } catch (err) {
     return mapConnectorError(err);
   }
+}
+
+function parseAddressHeaderList(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function parseMimeHeadersAndTextFallback(mimeText: string): {
+  from: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  bodyText: string;
+} {
+  const splitIdx = mimeText.indexOf("\n\n");
+  const splitCrlfIdx = mimeText.indexOf("\r\n\r\n");
+  const sepIdx = splitCrlfIdx >= 0 && (splitIdx < 0 || splitCrlfIdx < splitIdx) ? splitCrlfIdx : splitIdx;
+  const headerPart = sepIdx >= 0 ? mimeText.slice(0, sepIdx) : mimeText;
+  const bodyPart = sepIdx >= 0 ? mimeText.slice(sepIdx + (mimeText[sepIdx] === "\r" ? 4 : 2)) : "";
+  const unfolded = headerPart.replace(/\r?\n[ \t]+/g, " ");
+  const headers = new Map<string, string>();
+  for (const line of unfolded.split(/\r?\n/)) {
+    const colon = line.indexOf(":");
+    if (colon <= 0) continue;
+    headers.set(line.slice(0, colon).trim().toLowerCase(), line.slice(colon + 1).trim());
+  }
+  return {
+    from: headers.get("from") ?? "",
+    to: parseAddressHeaderList(headers.get("to")),
+    cc: parseAddressHeaderList(headers.get("cc")),
+    subject: headers.get("subject") ?? "",
+    bodyText: bodyPart.trim(),
+  };
+}
+
+/**
+ * Produces a sovereign pre-send verification view for a staged email draft (`F-03.06`),
+ * re-checking canonical MIME SHA-256 integrity, real `OutboundLeakFirewall`, Ring-0 2PC
+ * effect state, and frozen `ApprovalTimeHorizonIrreversible` metadata before human dispatch.
+ */
+export async function verifyStagedEmailDraft(params: {
+  deps: RouteSafeDaemonDeps;
+  auth: DaemonAuthContext;
+  draftId: string;
+}): Promise<ConnectorHandlerResult> {
+  const { deps, auth, draftId } = params;
+  if (!auth.isHuman) {
+    return { status: 403, body: { error: "SovereignGateDenied: email draft pre-send preview requires human authority" } };
+  }
+  if (!IdSchema.safeParse(draftId).success) {
+    return { status: 400, body: { error: "InvalidDraftId" } };
+  }
+
+  const draft = deps.store.connectors.getDraft(draftId);
+  if (!draft) return { status: 404, body: { error: "ConnectorDraftNotFound" } };
+
+  const scope = resolveAuthorizedSpaceId(auth, draft.spaceId);
+  if (!scope.ok) return { status: scope.status, body: { error: scope.error } };
+  const space = deps.store.getSpace(draft.spaceId);
+  if (!space) return { status: 404, body: { error: "SpaceNotFound" } };
+  if (isSpaceCompartmentShredded(deps, space)) return { status: 410, body: { error: "CompartmentShredded" } };
+  const account = deps.store.connectors.getAccount(draft.accountId);
+  if (!account) return { status: 404, body: { error: "ConnectorAccountNotFound" } };
+  if (draft.draftKind !== "email_send") {
+    return { status: 400, body: { error: "UnsupportedDraftKind: preview currently supports email_send drafts" } };
+  }
+  if (draft.status === "cancelled") {
+    const eff = draft.kernelEffectId ? deps.kernel.getEffect(draft.kernelEffectId) : undefined;
+    return {
+      status: 409,
+      body: {
+        error: "DraftCancelled",
+        draftId: draft.id,
+        status: draft.status,
+        effectId: draft.kernelEffectId,
+        effectState: eff ? String(eff.state) : null,
+      },
+    };
+  }
+
+  let from = account.accountAddress;
+  let to: string[] = [];
+  let cc: string[] = [];
+  let bcc: string[] = [];
+  let recipients: string[] = [];
+  let subject = "";
+  let bodyText = "";
+  let mimeBuffer: Buffer;
+  let attachments: Array<{ readonly filename: string; readonly contentType: string; readonly byteLength: number }> = [];
+
+  if (draft.kernelEffectId) {
+    let envelope;
+    try {
+      envelope = deps.envelopeStore.loadEffectEnvelope(space.id, space.compartmentId, draft.kernelEffectId);
+    } catch {
+      return { status: 409, body: { error: "EnvelopeDecryptFailed" } };
+    }
+    const payload = envelope.payload;
+    mimeBuffer = Buffer.from(String(payload.mimeBase64 ?? ""), "base64");
+    const mimeText = mimeBuffer.toString("utf8");
+    const recomputedSha = sha256Hex(`${mimeText}\n${draft.draftKind}\n${draft.targetEtag ?? ""}`);
+    if (recomputedSha !== draft.payloadSha256 || recomputedSha !== envelope.witnessSha256) {
+      return { status: 409, body: { error: "CanonicalDigestMismatch" } };
+    }
+    const mimeFallback = parseMimeHeadersAndTextFallback(mimeText);
+    from = typeof payload.from === "string" && payload.from ? payload.from : mimeFallback.from || account.accountAddress;
+    to = Array.isArray(payload.to) ? payload.to.map(String) : mimeFallback.to;
+    cc = Array.isArray(payload.cc) ? payload.cc.map(String) : mimeFallback.cc;
+    bcc = Array.isArray(payload.bcc) ? payload.bcc.map(String) : [];
+    recipients = Array.isArray(payload.recipients)
+      ? payload.recipients.map(String)
+      : [...new Set([...to, ...cc, ...bcc])];
+    subject = typeof payload.subject === "string" ? payload.subject : mimeFallback.subject;
+    bodyText = typeof payload.text === "string" ? payload.text : mimeFallback.bodyText;
+    if (Array.isArray(payload.attachments)) {
+      attachments = payload.attachments
+        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === "object"))
+        .map((a) => ({
+          filename: String(a.filename ?? "attachment.bin"),
+          contentType: String(a.contentType ?? "application/octet-stream"),
+          byteLength: Number(a.byteLength ?? 0),
+        }));
+    }
+  } else {
+    const saved = deps.envelopeStore.loadCompartmentArtifact<StageConnectorDraftBody>(space.compartmentId, "connectors", draft.id);
+    if (!saved?.email) return { status: 404, body: { error: "DraftPayloadNotFound" } };
+    const built = await buildEmailMime({ fromAddress: account.accountAddress, draft: saved.email });
+    mimeBuffer = built.mimeBuffer;
+    from = built.from;
+    to = [...saved.email.to];
+    cc = [...saved.email.cc];
+    bcc = [...saved.email.bcc];
+    recipients = built.recipients;
+    subject = saved.email.subject;
+    bodyText = saved.email.text;
+    attachments = saved.email.attachments.map((a) => ({
+      filename: a.filename,
+      contentType: a.contentType ?? "application/octet-stream",
+      byteLength: Buffer.from(a.content, a.encoding).byteLength,
+    }));
+  }
+
+  const mimeText = mimeBuffer.toString("utf8");
+  const mimeSha256 = sha256Hex(mimeBuffer);
+  const firewall = deps.getLeakFirewallForAuth(auth);
+  const verdict = firewall.inspect([from, ...recipients, subject, bodyText, mimeText].join("\n"));
+  const bodyVerdict = firewall.inspect(bodyText);
+  const spaceRedactor = deps.getRedactorForSpace(space.id);
+  const bodyPreview = spaceRedactor.redactText(bodyVerdict.scrubbedText).slice(0, 600);
+
+  const effect = draft.kernelEffectId ? deps.kernel.getEffect(draft.kernelEffectId) : undefined;
+  const effectState = effect ? String(effect.state) : null;
+  const requestOut = effect ? Number(effect.request_out ?? 0) === 1 : false;
+  const currentEpoch = deps.kernel.getAuthorityEpoch();
+  const epochMatches = draft.authorityEpoch === currentEpoch;
+
+  const approvalHorizon = ApprovalTimeHorizonSchema.parse({
+    kind: "irreversible_immediate",
+    actionKind: "external_send",
+    revocable: false,
+    recipientOrTarget: (recipients.length > 0 ? recipients.join(", ") : account.accountAddress).slice(0, 300),
+  });
+
+  const preview: StagedEmailDraftPreview = {
+    draftId: draft.id,
+    accountId: draft.accountId,
+    spaceId: draft.spaceId,
+    draftKind: "email_send",
+    status: draft.status,
+    from,
+    to,
+    cc,
+    bcc,
+    recipients,
+    subject,
+    bodyPreview,
+    attachments,
+    mimeSha256,
+    payloadSha256: draft.payloadSha256,
+    leakFirewall: { action: verdict.action, safeToSend: verdict.action !== "block", findings: verdict.findings },
+    effectId: draft.kernelEffectId,
+    effectState,
+    requestOut,
+    authorityEpoch: draft.authorityEpoch,
+    epochMatches,
+    approvalHorizon,
+    canDispatch:
+      draft.status === "prepared" &&
+      effectState === "Authorized" &&
+      !requestOut &&
+      epochMatches &&
+      verdict.action !== "block",
+  };
+
+  return { status: 200, body: { preview } };
+}
+
+/** Rejects/cancels a staged connector draft, guaranteeing 0 external send and releasing the Ring-0 2PC effect. */
+export function cancelStagedConnectorDraft(params: {
+  deps: RouteSafeDaemonDeps;
+  auth: DaemonAuthContext;
+  draftId: string;
+}): ConnectorHandlerResult {
+  const { deps, auth, draftId } = params;
+  if (!auth.isHuman) {
+    return { status: 403, body: { error: "SovereignGateDenied: cancelling connector drafts requires human authority" } };
+  }
+  if (!IdSchema.safeParse(draftId).success) return { status: 400, body: { error: "InvalidDraftId" } };
+  const draft = deps.store.connectors.getDraft(draftId);
+  if (!draft) return { status: 404, body: { error: "ConnectorDraftNotFound" } };
+
+  const scope = resolveAuthorizedSpaceId(auth, draft.spaceId);
+  if (!scope.ok) return { status: scope.status, body: { error: scope.error } };
+  const space = deps.store.getSpace(draft.spaceId);
+  if (!space) return { status: 404, body: { error: "SpaceNotFound" } };
+  if (isSpaceCompartmentShredded(deps, space)) return { status: 410, body: { error: "CompartmentShredded" } };
+
+  if (draft.status === "dispatched") return { status: 409, body: { error: "DraftAlreadyDispatched" } };
+  if (draft.status === "cancelled") {
+    return { status: 200, body: { cancelled: true, alreadyCancelled: true, draft, effectReleased: false } };
+  }
+
+  let effectReleased = false;
+  let effectState: string | null = null;
+  if (draft.kernelEffectId) {
+    const cancelled = deps.kernel.cancelEffect(draft.kernelEffectId);
+    effectReleased = cancelled.released;
+    effectState = cancelled.state;
+    if (!cancelled.released && (cancelled.state === "Dispatched" || cancelled.state === "OutcomeUnknown" || cancelled.state === "Confirmed")) {
+      return { status: 409, body: { error: "EffectAlreadyDispatched", effectState: cancelled.state } };
+    }
+    const envPath = deps.envelopeStore.getEffectEnvelopePath(space.compartmentId, draft.kernelEffectId);
+    if (fs.existsSync(envPath)) secureDeleteFile(envPath);
+    deps.store.emitEvent({
+      type: "effect.cancelled",
+      spaceId: space.id,
+      entityId: draft.kernelEffectId,
+      authorityEpoch: deps.kernel.getAuthorityEpoch(),
+      payload: { released: cancelled.released, state: cancelled.state, reason: "HumanCancelledConnectorDraft" },
+    });
+  }
+
+  const updatedDraft = deps.store.connectors.updateDraftStatus(draft.id, "cancelled");
+  return {
+    status: 200,
+    body: { cancelled: true, draft: updatedDraft, effectId: draft.kernelEffectId, effectReleased, effectState },
+  };
 }
