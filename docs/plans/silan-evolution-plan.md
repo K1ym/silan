@@ -1,9 +1,9 @@
 # Silan 全能力整合与前后端演进实施计划
 
-> **文档状态：实施推进中（`origin/main @ c971557`）· G1 契约冻结（`b243fd7`）、Gate v2（`526b9ae`）、阶段 `1a–3` 定稿与 `FE-W1a + FE-W1b` 已合入 `main`（442/442 全绿）；`FE-W1c` / 阶段 4 / `BE-W1` 并行推进中**
+> **文档状态：Gate G1 已于 `origin/main @ d56f724` 正式收官 · `BE-W1`（L2 双签）+ `FE-W1a/b/c`（1:1 质感精修）+ 阶段 `1a–4` 全部定稿合入（前端 `46/46` + `28/28`、根目录 `480/480` 全绿）；当前并行推进 `BE-W2`、`FE-W1d`（`patterns` 实装）与阶段 5 主窗口设计**
 >
-> - **当前工作树基线（2026-12-25 · `origin/main @ c971557`）**：线上已部署 `fd0f6d0` 保持不动，生产策略未切（维持 `authorizationMode="legacy_trust_cell"`、`enableDetachedRuns=false`、零存量库迁移）；主干已合入 **G1 浏览器安全 `@silan/contracts`（`b243fd7`，`DAEMON_EVENT_TYPES = 122`、`tsconfig.contracts-browser.json` + `BOUNDARY-3`）**、**设计系统门禁 v2（`526b9ae`，`schemaVersion: 2`，`oxc-parser` + `postcss` AST，`assets = 6 / tokens = 216 / components = 23`）**、**前端选型 `AAAAA` 与阶段 `1a–3` 全部定稿**（7 项基础 + 阶段 2 [基础组件](../design/components/README.md) `AAAA` + 阶段 3 [智能体组件](../design/ai/README.md) `AAAA`：去 14 条硬转译表、源图标零写死无回退静默隐去、隐藏日常卡片模型运行费用、等宽一体 `LiveActivityBar` 并预留右侧栏停靠口）以及 **`FE-W1a`**（`apps/web` 9 规则纯 TS `ThreadStateLedger`，不覆盖 `apps/web/dist`）+ **`FE-W1b`**（`packages/ui` 基础 4 层 + `apps/ui-docs` Vite 8 Studio），CI `verify-frontend` 三端自动执行且 [scripts/deploy-staging.sh](../../scripts/deploy-staging.sh) 已落地；当前 **`FE-W1c`（`packages/ui/src/ai/`）、阶段 4（`patterns`）与后端独立主控 `BE-W1`** 并行推进。
-> - **执行与变更边界**：冻结 Ring-0/1（`packages/kernel` / `packages/vm`）保持零改动；Lev 已于 2026-12-25 批准 D1–D8 方向（含 D3③ 预算自主化与后台受控 Harness 路由修订），本统筹计划现已按 `c971557` 实况同步回 [路线图](../architecture/ROADMAP.md#direction-review)、[当前可用](../product/NOW.md) 与 [技术栈](../architecture/TECH_STACK.md)，生产策略切换仍待闸门 **G2** 验收后另行提请 Lev 批准。
+> - **当前工作树基线（2026-12-25 · `origin/main @ d56f724`）**：线上已部署 `fd0f6d0` 保持不动，生产策略未切（维持 `authorizationMode="legacy_trust_cell"`、`enableDetachedRuns=false`、零存量库迁移）；**Gate G1 全部交付已合入 `main`**：① **G1 浏览器安全 `@silan/contracts`（`b243fd7`，`DAEMON_EVENT_TYPES = 122`、`tsconfig.contracts-browser.json` + `BOUNDARY-3`）**；② **设计系统门禁 v2（`526b9ae`，`schemaVersion: 2`，`oxc-parser` + `postcss` AST，`assets = 6 / tokens = 231 / components = 35`）**；③ **前端选型 `AAAAA` 与阶段 `1a–4` 全部定稿**（7 项基础 + 阶段 2 [基础组件](../design/components/README.md) `AAAA` + 阶段 3 [智能体组件](../design/ai/README.md) `AAAA` + 阶段 4 [交互模式](../design/patterns/README.md) `#P1–#P4 = AAAA` 及 [patterns-core.html](../design/prototypes/patterns-core.html)）；④ **`FE-W1a/b/c` 全量合入**（`apps/web` 9 规则纯 TS `ThreadStateLedger` `28/28`，不覆盖 `apps/web/dist`；`packages/ui` 5 层 `231` Tokens / `35` 组件含 `ai` 12 组件与 `399eae5` 1:1 大厂 P0–P2 精修 `46/46`；`apps/ui-docs` Vite 8 Studio 全量展示），CI `verify-frontend` 三端自动执行且 [scripts/deploy-staging.sh](../../scripts/deploy-staging.sh) 已落地；⑤ **后端 `BE-W1` 全量合入并获独立代码与 L2 安全双签 `APPROVE`（0 改 Ring-0/1，根目录 `480/480` 全绿）**。当前 **后端 `BE-W2`、`FE-W1d`（`packages/ui/src/patterns/` 实装）与阶段 5 主窗口设计（左 Apple/Dia + 中 Codex 顶右双控与 Manus 底栏停靠右侧 + 右 Craft 3.7.4 多内容工作台）** 正并行推进。
+> - **执行与变更边界**：冻结 Ring-0/1（`packages/kernel` / `packages/vm`）保持零改动；Lev 已于 2026-12-25 批准 D1–D8 方向（含 D3③ 预算自主化与后台受控 Harness 路由修订），本统筹计划现已按 `d56f724` Gate G1 收官实况同步回 [路线图](../architecture/ROADMAP.md#direction-review)、[当前可用](../product/NOW.md) 与 [架构取舍](../architecture/ARCHITECTURE.md)，生产策略切换仍待闸门 **G2** 验收后另行提请 Lev 批准。
 
 活契约锚点：[产品方向](../PRODUCT_DIRECTION.md) · [用户旅程](../product/JOURNEYS.md) · [当前可用](../product/NOW.md) · [路线图](../architecture/ROADMAP.md#direction-review) · [架构取舍](../architecture/ARCHITECTURE.md) · [功能地图](../architecture/FEATURE_MAP.md) · [技术栈](../architecture/TECH_STACK.md) · [研发与验收](../DEV_WORKFLOW.md) · [品牌规范](../brand/BRAND_GUIDELINES.md) · [设计系统](../design/DESIGN_SYSTEM.md)
 
@@ -15,15 +15,15 @@
 
 本计划的唯一职责，是将 Silan **现有六份活契约、`ROADMAP.md` 与 `FEATURE_MAP.md`（`F-01`..`F-09`）** 同 **2026-12 三项外部标杆调研（CLS-RSI × MiniMax Bunny × Alma）及既有技术调研（执行与恢复、记忆 2.0 × 个人 Wiki、画布 × `SurfaceSpec`）** 融会贯通，产出一份严格区分 **前后端共享契约、后端分波次需求（Ring-1.5 / Ring-2）与前端分波次需求（设计系统七层生长）** 的统筹实施方案。
 
-为防止调研启发悄悄改写既有产品承诺，或把待评审改善与已冻结主线混为一谈，下表严格切分 **既有已批准主线** 与 **本次调研新增改善（Lev 2026-12-25 方向已批 · R1 评审清零待 R2 复审 `APPROVE`）**：
+为防止调研启发悄悄改写既有产品承诺，或把待评审改善与已冻结主线混为一谈，下表严格切分 **既有已批准主线** 与 **本次调研新增改善（Lev 2026-12-25 批准并已过 R2 计划评审，Gate G1 于 `d56f724` 收官）**：
 
-| 维度 | 既有已批准主线（来自活契约与 `ROADMAP.md`） | 本次 2026-12 调研新增改善（Lev 2026-12-25 方向已批 · R1 评审清零待 R2 复审） | 不可逆 / 须 Lev 显式批准闸门 |
+| 维度 | 既有已批准主线（来自活契约与 `ROADMAP.md`） | 本次 2026-12 调研新增改善（Lev 2026-12-25 已批 · Gate G1 收官后推进 `BE-W2`/`FE-W1d`/阶段 5） | 不可逆 / 须 Lev 显式批准闸门 |
 | :--- | :--- | :--- | :--- |
 | **共同工作现场与交接（A1–A4）** | 后端 `note.updated`、A2 单批恢复、A3-1 `explicit_default_b`/`until_revoked`/`finite` 与 C3 撤权、A3-2 离页/主动停/`SIGKILL` 对账、A4 后端单笔记原件引用（[NOW.md#L44-L55](../product/NOW.md#L44-L55)）；A4 正常界面闭环待新前端重建后验收 | ① **客户端纯 TS 状态对账器（9 规则 + 游标栅栏）** 作为新前端首条代码门禁（Alma PM-011）；<br>② **A3 Outbox 投递水位线 + 回合边界合批（人类确认暂停 `immediate_approval` 直通豁免）+ 协议级无结论静默收尾 + 简明三层金字塔结构（按内容自然表达、不设机械字数上限）+ 原件直达链接**（Bunny 机制一/四） | 生产默认策略切换（`legacy_trust_cell` → `explicit_default_b`、`enableDetachedRuns=false` → `true`）、存量零静默迁移口径与正式打标须 Lev 批准 |
 | **跨执行器与长程运行（B1）** | 授权内同一成果跨执行器接续（`S2 → Pi → Codex → Pi` 与 `Codex → Codex`）；有限历史本地定向 23 项已过（[b1-executor-history.test.ts](../../tests/b1-executor-history.test.ts)） | ① **Brain 轮次在当前 Space 舱室按 `(spaceId, conversationId, harness, actorScope)` 落盘 Pi/Codex 原生会话**（解耦 `botCompartmentId` 依赖，首期覆盖 `S2 ↔ Pi ↔ Codex`）；<br>② **跨 `S2 ↔ Pi ↔ Codex` 持久化领域中立 `active-work` 短块**（硬标识符零转述丢失，Alma PM-357）；<br>③ **代码锁死委派深度 1 + 原话直拼 `user_words` + >4k 回报首尾各 800 tokens 截断** + 可选 `@Bot` 90/10 配模（Bunny 机制三，单线 $K=1$ 禁用） | 执行底座继续优先扩展 S2（[execution-recovery.md#L3](../research/execution-recovery.md#L3)）；未来若正式引入上游执行底座须过退出成本复核与 Lev 批准 |
 | **长期判断与 Memory 2.0（B2）** | 换对话、换措辞、换模型找回依据、本期例外、下期恢复与草稿真实状态（`F-02.01`–`09`、`F-05.03`）；后端已有 `memory_embeddings`、`compilePersonalWiki` 与混合检索路由 | ① **S2 一次性滞回软线压缩（越 60%–70% 一次性压至 `<= 35%`）+ 置尾外置活跃约束短块**（Bunny 机制二，稳守 Prompt Cache `>= 70%`）；<br>② **配对负翻转率（NFR）门禁 + Playbook V2 双阶段影子回归（Ring-1.5 纯内存重放 + 单次冻结 Ring-1 `runShadowTap` 审计落盘，0 行改 `packages/vm`，零业务写盘/零外发/纳入 0 字节彻底遗忘）+ 激活版本回滚指针**（CLS-RSI）；<br>③ **偏好选样先局部试跑再升 `L0` + 睡眠期效用降权归档**（CLS-RSI）；<br>④ **中文聚类防塌缩护栏**（相对分位 + 簇上限 + FTS5 双验，坚持纯 SQLite BLOB 0 原生 `sqlite-vec` 依赖，Alma PM-024）；<br>⑤ **用户自主/超阈轻询问预算策略 + 后台整理支持路由至既有受控 Harness（`Codex / Claude CLI / Pi / ACP`，`packages/contracts` 纯接口 + `packages/ports` 适配器，零宿主挂载 + `0700` 空临时 `scratchCwd` 退出即销毁 + 六条硬安全护栏）**（Lev 2026-12-25 D3③ 修订） | D3 方向已获 Lev 批准；具体首次启用/超阈轻询问交互样张纳入 `FE-W0` 原型评审，生产默认行为变更须经独立评审与 Lev 放行 |
 | **多端中继与个人软件（B3 / C1）** | B3 两台真机真实产物与撤权（`F-06.06`）、轻待命中继（`F-04.06`）；C1 个人软件延续 Artifact 身份/数据/手改/版本且演化不扩权（复用 `SurfaceSpec` / `Playbook` / `Canvas`） | ① **零落盘出站 WSS 拓扑 + 严格单活 `primary_host` 显式 `replaced` 接管终态**（Alma PM-266），底层严格守住 Silan `X25519/Ed25519/XChaCha20-Poly1305` E2EE 并补齐节点持久 `fencingToken`/`authorityEpoch` 单调硬拦；<br>② **按错单成本分级触发既有的 `sealed_runs` 洁净室复核**（反制“每单必挑错”与“全量重审”，Bunny）；<br>③ **极简回归事故索引门禁**（`docs/architecture/REGRESSION_INDEX.md` + `tests/regression-index.test.ts`，Alma Postmortem 纪律） | 独立钱包连接器与预授权额度维持未批准候选；若未来需要受限 App 运行时或 L2 内核微调（分域版本号/持久披露计数），须上层失败复现 + 独立双签 + Lev 批准 |
-| **设计系统与新前端重建** | 遵守 [DESIGN_SYSTEM.md §8](../design/DESIGN_SYSTEM.md#8-建设节奏2026-12-24-确立2026-12-25-校准) 生长顺序（先基础→组件→模式→页面）、四区对标；**阶段 `1a–3` + 前端选型 `AAAAA` + Gate v2 + `FE-W1a`/`FE-W1b` 已全部定稿并合入 `main`（`c971557`）**，`FE-W1c` 与阶段 4 进行中 | **纯 TS 客户端状态对账器（`FE-W1a`）已合入**；阶段 3 已定稿简明三层金字塔回执、四级时间/有效期确认卡（隐藏日常模型运行费用）、零写死静默源图标与等宽一体 `LiveActivityBar`（预留右侧栏停靠口） | 阶段 4–5 模式/页面离线样张、后续专项库选型与生产视觉上线均由 Lev 批准 |
+| **设计系统与新前端重建** | 遵守 [DESIGN_SYSTEM.md §8](../design/DESIGN_SYSTEM.md#8-建设节奏2026-12-24-确立2026-12-25-校准) 生长顺序（先基础→组件→模式→页面）、四区对标；**阶段 `1a–4` + 前端选型 `AAAAA` + Gate v2 + `FE-W1a/b/c` 已全部定稿并合入 `main`（`d56f724`，`231` Tokens / `35` 组件 + `399eae5` 1:1 精修）**，`FE-W1d` 与阶段 5 已启动 | **纯 TS 客户端状态对账器（`FE-W1a`）与 `ai` 智能体组件（`FE-W1c`）已合入**；阶段 4（`patterns` `#P1–#P4 = AAAA`）已定稿共写冲突、四级托付与撤回、底栏显式点击停靠右侧与跨设备接续模式 | 阶段 5 主窗口原型、后续专项库选型与生产视觉上线均由 Lev 批准 |
 
 ---
 
@@ -33,13 +33,13 @@
 
 | 演进板块 | Roadmap 位置与现状 | 关联功能编号（`FEATURE_MAP.md`） | 外部标杆与既有技术调研落点 | 后端波次 | 前端波次 |
 | :--- | :--- | :--- | :--- | :---: | :---: |
-| **A4 · 共同工作日用闭环** | 后端单笔记原件引用事实保留（4/4）；正常界面闭环待新前端（`v0.5.5` 战役一核心出口） | `F-01.03`、`F-01.05`–`F-01.08`、`F-06.01` | **Alma PM-011**（纯 TS 9 规则客户端状态对账器）、**Bunny 机制一/四**（A3 Outbox 水位线 + 静默收尾 + 简明三层金字塔结构〔按内容自然表达、不设机械字数上限〕+ 原件直达链接）、[execution-recovery.md](../research/execution-recovery.md)（A3-2 解耦与重放禁令） | `BE-W1` | `FE-W1` → `FE-W2` |
-| **B1 · 跨执行器连续性** | 授权内 `S2 → Pi → Codex → Pi` 与 `Codex → Codex`；本地有限历史 23 项已过，缺 Brain 会话槽位与跨执行器工作块 | `F-05.03`、`F-06.01`、`F-06.03`、`F-06.05` | **Alma PM-357 / PM-363**（跨执行器持久化 `active-work` 硬标识符、Daemon 状态机防 `argv` 抖动）、**Bunny 机制三**（深度硬锁 1 + 原话直拼 + >4k 截断 + `@Bot` 可选 90/10 配模） | `BE-W1` | `FE-W2`（展示态映射零改 UI） |
-| **必要治理 · 安全与运行底座** | 进行中（`memory POST/PATCH` 3 项合成保护已补，非全局保证；`verify-frontend` 守退役边界） | `F-01.07`、`F-08.01`–`F-08.07`、`F-06.04`、`F-06.07` | **Silan 架构深审**（Ring-1.5 二维正交污点积格且冻结 Ring-1 `packages/vm` 0 改动、统一 `inspectSensitiveWritePayload` 全路径、KEK 24h `kek-manager` 续租与 `zeroAllKeks()`、跨 Space 派生彻底遗忘注册表、`bwrap` 孤儿核对）、**Alma 事故纪律**（`docs/architecture/REGRESSION_INDEX.md` + `tests/regression-index.test.ts`）、**CLS-RSI 安全红线**（污点闭合前禁外部轨迹自动提炼规则） | `BE-W1` | `FE-W1`（410 彻底遗忘清理）/ `FE-W3`（隐私与权限中心） |
+| **A4 · 共同工作日用闭环** | 后端 `BE-W1` 已双签合入（离页 `touchedNotes`/延迟快照/批准附言/手改增量/`C-3` 原位改期/Outbox 水位线）；正常界面闭环待 `FE-W2`（`v0.5.5` 战役一核心出口） | `F-01.03`、`F-01.05`–`F-01.08`、`F-06.01` | **Alma PM-011**（纯 TS 9 规则客户端状态对账器）、**Bunny 机制一/四**（A3 Outbox 水位线 + 静默收尾 + 简明三层金字塔结构〔按内容自然表达、不设机械字数上限〕+ 原件直达链接）、[execution-recovery.md](../research/execution-recovery.md)（A3-2 解耦与重放禁令） | `BE-W1`（已完成） | `FE-W1`（`W1a/b/c` 已合入 → `W1d`）→ `FE-W2` |
+| **B1 · 跨执行器连续性** | 授权内 `S2 → Pi → Codex → Pi` 与 `Codex → Codex`；`BE-W1` 确定性闭环已双签合入（Brain 会话槽位、`active-work` 持久化、委派硬边界），真模型续验归 `BE-W2` | `F-05.03`、`F-06.01`、`F-06.03`、`F-06.05` | **Alma PM-357 / PM-363**（跨执行器持久化 `active-work` 硬标识符、Daemon 状态机防 `argv` 抖动）、**Bunny 机制三**（深度硬锁 1 + 原话直拼 + >4k 截断 + `@Bot` 可选 90/10 配模） | `BE-W1`（已完成） | `FE-W2`（展示态映射零改 UI） |
+| **必要治理 · 安全与运行底座** | `BE-W1` 已获 L2 安全双签合入（二维正交污点、全路径 `OutboundLeakFirewall`、KEK 24h 续租与 RAM 清零、跨区彻底遗忘、`trust-cells` 单目录精准中止、`REGRESSION_INDEX.md`）；CI `verify-frontend` 守三端前端 | `F-01.07`、`F-08.01`–`F-08.07`、`F-06.04`、`F-06.07` | **Silan 架构深审**（Ring-1.5 二维正交污点积格且冻结 Ring-1 `packages/vm` 0 改动、统一 `inspectSensitiveWritePayload` 全路径、KEK 24h `kek-manager` 续租与 `zeroAllKeks()`、跨 Space 派生彻底遗忘注册表、`bwrap` 孤儿核对）、**Alma 事故纪律**（`docs/architecture/REGRESSION_INDEX.md` + `tests/regression-index.test.ts`）、**CLS-RSI 安全红线**（污点闭合前禁外部轨迹自动提炼规则） | `BE-W1`（已完成） | `FE-W1`（410 彻底遗忘清理已落地）/ `FE-W3`（隐私与权限中心） |
 | **B2 · 长期判断与 Memory 2.0** | 战役二核心：跨对话/换措辞/换模型找回依据与例外；后端已有向量表/Wiki 编译，首轮漏线索且对词敏感 | `F-02.01`–`F-02.09`、`F-05.01`–`F-05.07` | **Bunny 机制二**（S2 越 60%–70% 一次性滞回压至 `<= 35%` + 置尾活跃约束短块 + 原文检索）、**CLS-RSI**（NFR 门禁、Playbook V2 双阶段影子回归〔0 行改 `packages/vm`〕、`preference-samples` 局部缓冲、睡眠期主动归档剪枝）、**Alma PM-024 & 中文塌缩**（坚持纯 SQLite BLOB `Int8` + 中文聚类防塌缩护栏）、[memory-v2-personal-wiki-research.md](../research/memory-v2-personal-wiki-research.md) | `BE-W2` | `FE-W3`（Today / Wiki / 边注 / 复盘 / 偏好小样） |
 | **B3 · 两台真机与轻待命中继** | 战役二多端目标：默认节点仅回显 SHA-256 摘要、中继仅为内存信箱 | `F-04.06`、`F-06.06`、`F-04.05` | **Alma PM-266 & `alma-relay` 拓扑**（零落盘出站 WSS + 严格单活 `primary_host` 显式 `replaced` 接管态，**保留 Silan `X25519/Ed25519/XChaCha20-Poly1305` E2EE** 并补齐节点持久 `fencingToken`/`authorityEpoch` 单调硬拦）、[execution-recovery.md](../research/execution-recovery.md)（保持单授权真源与可退出性） | `BE-W3` | `FE-W3`（设备状态 / 远端派发 / 一键吊销 / 移动 PWA） |
 | **C1 · 个人软件成长与轻协作** | 战役三核心：App = 可运行可演进 Artifact；后端画布/`SurfaceSpec`/报价存储就绪，缺完整前端与演化闭环 | `F-01.06`、`F-03.01`、`F-03.06`–`F-03.07`、`F-07.01`–`F-07.03` | [v055-craft-canvas-surface-oss-research.md](../research/v055-craft-canvas-surface-oss-research.md)（JSON Canvas 1.0 + SQLite 节点变基 + 零 `eval` `SurfaceSpec`）、**CLS-RSI MVP-1**（Playbook V2 双阶段配对回归与版本回退）、**Bunny 持有成本公式**（按需加载控前缀税） | `BE-W3` | `FE-W3`（Canvas / `SurfaceSpec` 活卡片 / Today 钉选 / 共享空间） |
-| **设计系统与新前端重建** | Gate v2（`oxc-parser`+`postcss`）运行态、阶段 `1a–3` + 选型 `AAAAA` 全定稿、`FE-W1a`（`apps/web` `ThreadStateLedger`）+ `FE-W1b`（`packages/ui` 216 Tokens/23 组件 + `apps/ui-docs` Studio）已合入 `c971557`；`FE-W1c` 与阶段 4 进行中 | 贯穿 `F-01`–`F-08` 全部 Web 入口 | [DESIGN_SYSTEM.md](../design/DESIGN_SYSTEM.md) 七层架构 + 四区对标（左 Apple/Dia/Arc、中 Codex、右 Craft、等宽一体 Manus `LiveActivityBar`）+ **Alma PM-011**（状态对账器已落地）+ **Bunny**（简明三层金字塔结构离页回执，不设机械字数上限） | 契约零漂移（G1 `@silan/contracts` 已冻结） | `FE-W0/W1a/W1b` 已合入 → `FE-W1c`/阶段 4 → `FE-W2` → `FE-W3` |
+| **设计系统与新前端重建** | Gate G1 已于 `d56f724` 正式收官：Gate v2（`oxc-parser`+`postcss`）运行态、阶段 `1a–4` + 选型 `AAAAA` 全定稿、`FE-W1a/b/c`（`apps/web` `ThreadStateLedger` `28/28` + `packages/ui` `231` Tokens/`35` 组件含 `ai` 12 组件与 `399eae5` 1:1 精修 `46/46` + `apps/ui-docs` Studio）已合入；`FE-W1d` 与阶段 5 主窗口设计已启动 | 贯穿 `F-01`–`F-08` 全部 Web 入口 | [DESIGN_SYSTEM.md](../design/DESIGN_SYSTEM.md) 七层架构 + 四区对标（左 Apple/Dia/Arc、中 Codex 顶右双控、底栏 Manus 显式停靠右侧、右 Craft 3.7.4 多内容工作台）+ **Alma PM-011**（状态对账器已落地）+ **Bunny**（简明三层金字塔结构离页回执，不设机械字数上限） | 契约零漂移（G1 `@silan/contracts` 已冻结） | `FE-W0`+`W1a/b/c` 已合入 → `FE-W1d`/阶段 5 → `FE-W2` → `FE-W3` |
 | **`v0.6` · 14 天真实日用与桌面交付** | 日用出口里程碑（待 A4/B1/B2/B3/C1 走通后进入） | `F-01.01`–`F-01.04`、`F-03.02`–`F-03.05`、`F-04.01`–`F-04.05`、`F-09.01`、`F-09.03`–`F-09.04` | Electron 桌面薄壳（`<= 300` 行壳 + 托管本地 Daemon + 全局呼出）、`silan-ime` Android M5 真机联调、迁移前快照回退、全站双语与无障碍真机走查 | `BE-W3` 收口与打包快照 | `FE-W3` 收口与 14 天日用 |
 
 > **远期边界（不进入本轮施工，仅保留契约接口）**：`v0.7` 主动协助（Skydive 级按需跨应用桌面协同 `F-06.02` 升维、事件与日程触发、语音、可移植配方）、`v1.0` 跨用户联邦委托（`F-07.04`–`F-07.06`）与数据门控 `S3` 本机小决策模型（`F-09.05`，待脱敏回放集达标后通过 Ring-1 `runShadowTap` 评估）严格留在路线图对应里程碑与 [Parking Lot](../architecture/ROADMAP.md#3-parking-lot-out-of-scope-until-triggered)。
@@ -215,27 +215,27 @@
 
 ## 5. 前端需求与分波次实施计划（Frontend Track · 严格遵守 `DESIGN_SYSTEM.md` 生长顺序）
 
-> **设计系统生长铁律**：严格遵循 [DESIGN_SYSTEM.md §8](../design/DESIGN_SYSTEM.md#8-建设节奏2026-12-24-确立2026-12-25-校准) **「先基础 → 再组件 → 再模式 → 最后页面」** 与 **「上一步未获 Lev 确认，下一步不开工」** 纪律。截至 `origin/main @ c971557`，**阶段 `1a–3` 与前端技术栈 `AAAAA` 已全部定稿锁定**——7 项基础（`1a` B/B/A + `1b` A/A/A/A + `#5–#7 = A/A/A`）、阶段 2 [基础组件](../design/components/README.md)（`#C1–#C4 = AAAA`）、阶段 3 [智能体原生组件](../design/ai/README.md)（`#A1–#A4 = AAAA`：去 14 条硬转译表、源图标零写死无回退静默隐去、隐藏日常卡片模型运行费用、等宽一体 `LiveActivityBar` 预留右侧栏停靠口）；Gate v2（`526b9ae`）与 `FE-W1a`/`FE-W1b` 已合入 `main`，当前并行推进 `FE-W1c` 与阶段 4（`patterns`）；**严禁照搬已退役的 `fd0f6d0` 旧前端代码、旧 Token、旧原型或旧 `@silan/ui` 分类规范**。
+> **设计系统生长铁律**：严格遵循 [DESIGN_SYSTEM.md §8](../design/DESIGN_SYSTEM.md#8-建设节奏2026-12-24-确立2026-12-25-校准) **「先基础 → 再组件 → 再模式 → 最后页面」** 与 **「上一步未获 Lev 确认，下一步不开工」** 纪律。截至 `origin/main @ d56f724`（Gate G1 正式收官），**阶段 `1a–4` 与前端技术栈 `AAAAA` 已全部定稿锁定**——7 项基础（`1a` B/B/A 含 `399eae5` 色阶精修 + `1b` A/A/A/A + `#5–#7 = A/A/A`）、阶段 2 [基础组件](../design/components/README.md)（`#C1–#C4 = AAAA`）、阶段 3 [智能体原生组件](../design/ai/README.md)（`#A1–#A4 = AAAA`）、阶段 4 [跨组件交互模式](../design/patterns/README.md)（`#P1–#P4 = AAAA`）；Gate v2（`526b9ae`）与 `FE-W1a/b/c`（`231` Tokens / `35` 组件 + `399eae5` 1:1 精修）已全量合入 `main`，当前并行推进 `FE-W1d`（`patterns` 实装）与阶段 5 主窗口设计；**严禁照搬已退役的 `fd0f6d0` 旧前端代码、旧 Token、旧原型或旧 `@silan/ui` 分类规范**。
 
-### 5.1 `FE-W0` · 设计规范（阶段 `2–4`）与门禁 v1 → v2 升级（阶段 `2–3` 与 Gate v2 已完成，阶段 4 进行中）
+### 5.1 `FE-W0` · 设计规范（阶段 `2–4`）与门禁 v1 → v2 升级（已全部完成 · `d56f724`）
 
-- **当前状态（`c971557`）**：阶段 `1a + 1b` 全部 7 项基础、前端核心选型 `AAAAA`、Gate v2（`526b9ae`，`oxc-parser` + `postcss` AST）、阶段 `2` 基础组件（`AAAA`）与阶段 `3` 智能体原生组件（`AAAA`）均已定稿合入 `main`；当前仅剩**阶段 `4` 交互模式（`patterns`）规范与离线样张**进行中。
+- **当前状态（`d56f724`）**：`FE-W0` 已全部收官——阶段 `1a + 1b` 全部 7 项基础、前端核心选型 `AAAAA`、Gate v2（`526b9ae`，`oxc-parser` + `postcss` AST）、阶段 `2` 基础组件（`AAAA`）、阶段 `3` 智能体原生组件（`AAAA`）与阶段 `4` 交互模式（`#P1–#P4 = AAAA`）均已定稿合入 `main`；设计轨道现已转入**阶段 `5` 首个完整主窗口原型**。
 - **核心产出与范围**：
   1. **设计规范与离线样张**：
      - **阶段 `2` 基础组件规范与离线样张（已完成）**：[components/README.md](../design/components/README.md) + [components-core.html](../design/prototypes/components-core.html)（`#C1–#C4 = AAAA`，含全状态、键盘与 ARIA 契约）；
      - **阶段 `3` 智能体组件规范与离线样张（已完成）**：[ai/README.md](../design/ai/README.md) + [ai-components.html](../design/prototypes/ai-components.html)（`#A1–#A4 = AAAA`，开源节点时间轴模型直出步骤去 14 条硬转译表、源图标零写死无回退静默隐去、隐藏日常卡片模型运行费用、等宽一体 `LiveActivityBar` 预留右侧栏停靠口、简明三层金字塔离页汇报不设机械上限）；
-     - **阶段 `4` 交互模式规范与离线样张（进行中）**：回执直达原件、共写笔记顶栏与三方冲突条、四级托付与撤回联动、跨设备接续与中继接管状态。
-  2. **新前端 Build vs. Adopt 独立选型与评审（基础栈 `AAAAA` 已锁定落地）**：React 19 + 原生 CSS Variables/Modules/`@layer` + `@base-ui/react` + `lucide-react` + 按需 `motion` + Vite 8 Studio 已锁定落地 `FE-W1b`；富文本动态笔记编辑器、无边画布、表格/图表等重型库留待 `FE-W2/W3` 独立评审。
-  3. **代码门禁升级（v1 → v2 已完成并运行于真实代码）**：`scripts/generate-ui-manifest.ts`、`docs/design/ui-manifest.json`（`schemaVersion: 2`，`assets = 6 / tokens = 216 / components = 23`）与 [tests/design-system.test.ts](../../tests/design-system.test.ts)（`oxc-parser` + `postcss` AST）已合入并由根 `npm test` 自动执行。
+     - **阶段 `4` 交互模式规范与离线样张（已完成）**：[patterns/README.md](../design/patterns/README.md)、[patterns/coauthor-delegation.md](../design/patterns/coauthor-delegation.md)、[patterns/detached-cross-device.md](../design/patterns/detached-cross-device.md) + [patterns-core.html](../design/prototypes/patterns-core.html)（`#P1–#P4 = A / A / A / A`：回执直达原件、共写笔记顶栏与三方冲突条、四级托付与撤回联动、底栏显式停靠右侧与跨设备接续）。
+  2. **新前端 Build vs. Adopt 独立选型与评审（基础栈 `AAAAA` 已锁定落地）**：React 19 + 原生 CSS Variables/Modules/`@layer` + `@base-ui/react` + `lucide-react` + 按需 `motion` + Vite 8 Studio 已锁定落地 `FE-W1b/W1c`；富文本动态笔记编辑器、无边画布、表格/图表等重型库留待 `FE-W2/W3` 独立评审。
+  3. **代码门禁升级（v1 → v2 已完成并运行于真实代码）**：`scripts/generate-ui-manifest.ts`、`docs/design/ui-manifest.json`（`schemaVersion: 2`，`assets = 6 / tokens = 231 / components = 35`）与 [tests/design-system.test.ts](../../tests/design-system.test.ts)（`oxc-parser` + `postcss` AST）已合入并由根 `npm test` 自动执行。
 - **门禁与视觉红线**：
   - 离线样张必过 `node scripts/verify-prototype.mjs <prototype.html>`（`1280 / 728 / 390` 亮暗双态、零外链请求、零溢出、零控制台错误、静音可读）+ `node --test tests/brand-boundary.test.ts`；
   - 严禁在基础/组件阶段提前混入整页布局；严禁用 `backdrop-filter: blur()` 冒充 Liquid Glass；严禁在正文使用彩色竖线/色块标注归属；严禁暖黄纸色与四重红绿灯徽标。
 - **验收标准**：阶段 `1a + 1b` 全部 7 项已锁定；阶段 `2`、`3`、`4` 每步均获独立视觉评审 + Lev 明确批准；门禁 v2 测试正反用例全绿且仍保持 6 个独立 Logo 零退化。
 - **回退方式**：本波次零运行时前端代码落盘，若任意阶段样张未达标或选型被否，直接迭代文档/样张，零代码沉没成本。
 
-### 5.2 `FE-W1` · 纯 TS 状态对账器前置门禁 → 七层 `packages/ui` 与零业务 `apps/ui-docs` Studio（`W1a + W1b` 已合入 `c971557`，`W1c` 进行中）
+### 5.2 `FE-W1` · 纯 TS 状态对账器前置门禁 → 七层 `packages/ui` 与零业务 `apps/ui-docs` Studio（`W1a/b/c` 已全量合入 `d56f724` 收官 Gate G1，`W1d` 已启动）
 
-- **当前状态（`c971557`）**：**`FE-W1a`**（`apps/web` 零框架纯 TS 9 规则 `ThreadStateLedger` + G1 金标准竞态测试套，不覆盖 `apps/web/dist`）与 **`FE-W1b`**（`packages/ui` `foundation`/`brand`/`primitives`/`components` 216 Tokens / 23 真实 Base UI 组件 + `apps/ui-docs` Vite 8 Studio）已通过多轮独立评审合入 `main`（442/442 全绿，CI `verify-frontend` 三端自动执行）；当前并行推进 **`FE-W1c`**（`packages/ui/src/ai/` 7 组智能体原生组件落地与 Studio 展示）。
+- **当前状态（`d56f724`）**：**`FE-W1a`**（`apps/web` 零框架纯 TS 9 规则 `ThreadStateLedger` + G1 金标准竞态测试套 `28/28`，不覆盖 `apps/web/dist`）、**`FE-W1b`**（`packages/ui` `foundation`/`brand`/`primitives`/`components` + `apps/ui-docs` Vite 8 Studio）与 **`FE-W1c`**（`packages/ui/src/ai/` 12 个智能体原生组件 + `399eae5` 1:1 大厂 P0–P2 质感精修，合计 `231` Tokens / `35` 组件，`46/46` 全绿）已全部通过独立评审合入 `main`（根目录 `480/480` 全绿，CI `verify-frontend` 三端自动执行，**Gate G1 正式收官**）；当前已启动 **`FE-W1d`**（`packages/ui/src/patterns/` 实装与 Studio 展示）。
 - **核心产出与范围**：
   1. **首条客户端代码门禁 · 零框架纯 TS 状态对账器（对标 Alma PM-011）**：
      - 在编写任何页面或 UI 框架代码前，先落地零框架依赖的纯 TS `ThreadStateLedger`（直接消费 `packages/contracts` 浏览器安全导出与 `WsHub` 游标），机械锁定 **9 条对账规则**：① 单调 `cursor`/`requestedAt` 栅栏；② 过期 HTTP/SWR 快照拒绝覆写流式进行中回合；③ 墓碑（tombstone）与 `410 CompartmentShredded` 物理清缓存防复活；④ 同一 `suspendedFiberId` 跨入口单次决定防重复提交；⑤ `409 already_settled` 刷新终态 vs `409 wake_rejected` 清理失效卡严格分流；⑥ 离页/断连仅标记观察断开、绝不触发 `/stop`；⑦ 主动停止后丢弃迟到流片段；⑧ 离页 Outbox 终态合批幂等合并；⑨ 重启 `interrupted` 与 `replayForbidden: true` 锁定禁止盲重放。
@@ -256,7 +256,7 @@
 - **核心产出与范围**：
   1. **严格四区对标的主工作区（`apps/web` `application` 层，严禁串区混改）**：
      - **左侧边栏（Apple 原生 / Dia / Arc 方向）**：冷润微雾底 `#EFF2F5`（亮）/ `#111214`（暗）、`13px / 18px` 精密导航、中性激活胶囊，承载空间列表、协作者入口与今日入口，**严禁按 Codex 工业灰改造**。
-     - **中间对话流（2026-12 最新版 Codex / ChatGPT 桌面端）**：均质 `15px / 24px` 正文、已锁定的极淡霁蓝用户消息底（`#D7EBF8` / `#1D3446`，零描边）、完全无框无底色的工具调用行与折叠思考链、克制三段单层审批/托付确认卡（主确认按钮锁定唯一品牌色霁青蓝 `#1D689E` / `#226DA3` 单焦点）、双层贴合 Prompt Bar（运行中键入无缝切换为插话纠偏）。
+     - **中间对话流（2026-12 最新版 Codex / ChatGPT 桌面端）**：均质 `15px / 24px` 正文、顶右双控切换、已锁定的极淡霁蓝用户消息底（`#E6F2FC` / `#1B2E3D`，`399eae5` 质感精修、零描边）、完全无框无底色的工具调用行与折叠思考链、克制三段单层审批/托付确认卡（主确认按钮锁定唯一品牌色霁青蓝 `#1D689E` / `#226DA3` 单焦点）、双层贴合 Prompt Bar（运行中键入无缝切换为插话纠偏）。
      - **右侧边栏 / 成果区（2026-12 最新版 Craft 3.7.4）**：纯文字无底顶页签、宽裕留白动态笔记编辑面、洁白内嵌子卡片（`0.5px` 发丝边 + 轻投影）与 `--color-bg-subtle` 浅灰任务微容器，**严守冷润矿物中性色，绝不引入暖米壁纸**。
      - **弹出卡片与「正在干什么」实时状态（2026-09~11 最新版 Manus）**：紧贴 Prompt Bar 顶边的微缩预览实时状态唇条（单枚 6px 霁青蓝运行点或完成绿勾 + `tabular-nums` 计时），点击弹出高留白细边卡片；离页任务返回按 **简明三层金字塔结构（按内容自然表达、不设机械字数上限）+ 原件直达链接** 呈现。
   2. **承接并重验全部 A1–A4 硬门槛（杜绝历史断点复发）**：
@@ -297,20 +297,20 @@ flowchart LR
     end
 
     subgraph Backend["后端轨道 (Ring-1.5 / Ring-2 · 零 Ring-0/1 改动)"]
-        BEW1["BE-W1 (进行中): 三路并行 B-1/B-2/B-3 (Outbox · Brain 会话 · active-work · 二维污点 · KEK · 跨区遗忘)"]
-        BEW2["BE-W2: B2 长期判断 + Memory 2.0 (滞回软线压缩 · 双阶段 Playbook 影子门禁 · D3 六护栏 · 中文防塌缩)"]
+        BEW1["BE-W1 (已完成 · L2 双签): Outbox · Brain 会话 · active-work · 二维污点 · KEK · 跨区遗忘"]
+        BEW2["BE-W2 (进行中): B2 长期判断 + Memory 2.0 (滞回软线压缩 · 双阶段 Playbook 影子门禁 · D3 六护栏 · 中文防塌缩)"]
         BEW3["BE-W3: B3 轻待命中继与真机节点 (单活 WSS/replaced/持久单调硬拦 · 真实产物 · C1 后端)"]
     end
 
     subgraph Frontend["前端轨道 (严守 DESIGN_SYSTEM.md 七层生长顺序)"]
-        FEW0["FE-W0: 1a-3 + AAAAA + Gate v2 已完成 -> 阶段 4 patterns 进行中"]
-        FEW1["FE-W1: W1a(对账器)+W1b(216 Tokens/23组件/Studio) 已合入 -> W1c(ai层) 进行中"]
-        FEW2["FE-W2: 战役一 A4 核心工作面 (左 Apple/Dia · 中 Codex · 右 Craft · 弹出 Manus)"]
+        FEW0["FE-W0 (已完成): 1a-4 全部定稿 + AAAAA + Gate v2 -> 阶段 5 主窗口原型已启动"]
+        FEW1["FE-W1: W1a/b/c(231 Tokens/35组件/1:1精修) 已合入 -> W1d(patterns 实装) 已启动"]
+        FEW2["FE-W2: 战役一 A4 核心工作面 (左 Apple/Dia · 中 Codex/Manus 停靠 · 右 Craft 3.7.4)"]
         FEW3["FE-W3: 全能力接线 + PWA + v0.6 桌面薄壳 (Today · Wiki · Canvas · C1 · M5 · 14天日用)"]
     end
 
     subgraph Gates["前后端联调汇合闸门"]
-        G1(("G1 契约与对账汇合"))
+        G1(("G1 契约与对账汇合 · d56f724 收官"))
         G2(("G2 战役一 A4 闭环"))
         G3(("G3 战役二 B2 汇合"))
         G4(("G4 B3/C1 与 v0.6 日用"))
@@ -385,7 +385,7 @@ flowchart LR
 
 ## 8. Lev 决策总表（2026-12-25 裁决状态）
 
-以下合并记录了 [2026-12 标杆综合报告](../research/agentic-os-benchmarks-synthesis-2026-12.md#3-合并整理需-lev-裁决的-6-个关键决策点) 的 6 项核心决策点与本计划前后端并行排期及不可逆保留窗口。**Lev 已于 2026-12-25 对 `D1`–`D8` 给出明确裁决（`D1/D2/D4/D5/D6/D7/D8` 批准，`D3` 按③项修订后批准）；本 R2 修订版已清零 R1 独立评审全部 4 Blocker + 7 Major + 4 Minor，待 R2 复审 `APPROVE` 后同步回 `ROADMAP.md` 与拆波实施。**
+以下合并记录了 [2026-12 标杆综合报告](../research/agentic-os-benchmarks-synthesis-2026-12.md#3-合并整理需-lev-裁决的-6-个关键决策点) 的 6 项核心决策点与本计划前后端并行排期及不可逆保留窗口。**Lev 已于 2026-12-25 对 `D1`–`D8` 给出明确裁决（`D1/D2/D4/D5/D6/D7/D8` 批准，`D3` 按③项修订后批准）；本计划已通过 R2 复审 `APPROVE` 并同步回 `ROADMAP.md`，Gate G1 已于 `d56f724` 正式收官，现并行推进 `BE-W2`、`FE-W1d` 与阶段 5。**
 
 | 编号 | 裁决事项 | 决策性质 | 2026-12-25 Lev 裁决状态 | 已批准执行口径（含 D3 修订与 R2 精确落层） | 历史备选（未采纳） | 影响波次 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- |
@@ -402,6 +402,6 @@ flowchart LR
 
 ## 9. 独立评审与拆波执行清单（供主控使用）
 
-1. **G1 共享契约冻结、Gate v2 与 `FE-W1a + FE-W1b`（已完成 · `c971557`）**：`b243fd7`（浏览器安全 `@silan/contracts`、`DAEMON_EVENT_TYPES = 122`）、`526b9ae`（Gate v2 `oxc-parser` + `postcss` AST）、阶段 `1a–3` + `AAAAA` 选型定稿以及 `FE-W1a`（9 规则纯 TS `ThreadStateLedger`）+ `FE-W1b`（`packages/ui` 216 Tokens/23 组件 + `apps/ui-docs` Studio）已全部合入 `main`（442/442 全绿，CI `verify-frontend` 三端自动执行，`scripts/deploy-staging.sh` 已落地）。
-2. **当前并行推进**：前端并行执行 **`FE-W1c`**（`packages/ui/src/ai/` 7 组智能体原生组件落地）与 **阶段 4（`patterns` 交互模式规范与样张）**；后端独立主控在隔离 worktree 并行推进 **`BE-W1`**（`B-1` / `B-2` / `B-3` + 14 个共享热文件薄接线）。
-3. **下一汇合闸门（G1 → 阶段 5 & `FE-W2`）**：待 `FE-W1c`、阶段 4 与 `BE-W1` 在 G1 完成联调汇合后，进入阶段 5 页面原型评审与 `FE-W2` 生产 Web 主工作面重建（生产默认策略与已部署 `fd0f6d0` 维持不动直至 G2 验收后另行批准）。
+1. **Gate G1 正式收官（已完成 · `d56f724`）**：`b243fd7`（浏览器安全 `@silan/contracts`、`DAEMON_EVENT_TYPES = 122`）、`526b9ae`（Gate v2 `oxc-parser` + `postcss` AST）、阶段 `1a–4` + `AAAAA` 选型全定稿、`FE-W1a/b/c`（`apps/web` 9 规则纯 TS `ThreadStateLedger` `28/28` + `packages/ui` `231` Tokens/`35` 组件含 `ai` 12 组件与 `399eae5` 1:1 精修 `46/46` + `apps/ui-docs` Studio）以及后端 **`BE-W1`**（独立代码与 L2 安全双签 `APPROVE`，0 改 Ring-0/1，根目录 `npm test` `480/480` 全绿）已全部合入 `main`，CI `verify-frontend` 三端自动执行且 `scripts/deploy-staging.sh` 已落地。
+2. **当前并行推进（`d56f724` 之后）**：后端独立主控推进 **`BE-W2`**（B2 长期判断、60–70% 滞回软线压缩、Memory 2.0 中文防塌缩、D3③ 后台受控 Harness 与 CLS-RSI Playbook 影子回归）；前端并行推进 **`FE-W1d`**（`packages/ui/src/patterns/` 实装与 Studio 展示）与 **阶段 5 首个完整主窗口原型**（左 Apple/Dia + 中 Codex 顶右双控与 Manus 底栏停靠右侧 + 右 Craft 3.7.4 多内容工作台）。
+3. **下一汇合闸门（阶段 5 签字 → `FE-W2` & G2 验收）**：待 `FE-W1d` 与阶段 5 主窗口原型通过 `verify-prototype.mjs`、独立视觉评审与 Lev 批准后，启动 `FE-W2` 生产 Web 主工作面重建并推进闸门 **G2** 端到端闭环验收（生产默认策略与已部署 `fd0f6d0` 维持不动直至 G2 验收后另行批准）。

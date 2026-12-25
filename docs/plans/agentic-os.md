@@ -4,7 +4,7 @@
 
 **战役一的验收样例**　看清两份稿子改到了哪里，亲手纠正核对说明，把同一份说明交回给她。当前证据见[交接断点](../product/NOW.md#31-交接回执笔记保真与续跑断点)。本页给出复现与拟议验收条件，实施与视觉审批分别记录。
 
-> **2026-12-25 `c971557` 前端基建与设计系统同步**：在旧前端退役（保留 6 个独立 Logo）后，主干已合入 G1 浏览器安全 `@silan/contracts`（`122` 事件）、七层[设计系统](../design/DESIGN_SYSTEM.md) Gate v2（`assets = 6 / tokens = 216 / components = 23`）、阶段 `1a–3` 与 `AAAAA` 选型定稿以及 `FE-W1a`（`apps/web` 9 规则 `ThreadStateLedger`，不覆盖 `apps/web/dist`）+ `FE-W1b`（`packages/ui` 基础 4 层 + `apps/ui-docs` Vite 8 Studio），当前并行推进 `FE-W1c`（`ai` 层）、阶段 4（`patterns`）与 `BE-W1`（统筹路线见[演进实施计划](silan-evolution-plan.md)）；生产 Web 页面（`FE-W2`）尚未建，已部署 `fd0f6d0` 保持不动，下文旧 Web/UI 链接指向 `fd0f6d0` 历史快照，仅保留产品语义、审批决策、后端契约与验收门槛，不得将旧 Web 测试或原命令视为有效绿灯。
+> **2026-12-25 `d56f724` Gate G1 收官同步**：在旧前端退役（保留 6 个独立 Logo）后，主干已合入 G1 浏览器安全 `@silan/contracts`（`122` 事件）、七层[设计系统](../design/DESIGN_SYSTEM.md) Gate v2（`assets = 6 / tokens = 231 / components = 35`）、阶段 `1a–4`（含阶段 4 `patterns` `#P1–#P4 = AAAA`）与 `AAAAA` 选型定稿、`FE-W1a/b/c`（`apps/web` 9 规则 `ThreadStateLedger` `28/28`，不覆盖 `apps/web/dist`；`packages/ui` 5 层含 `ai` 12 组件与 `399eae5` 1:1 精修 `46/46`；`apps/ui-docs` Vite 8 Studio）以及 L2 双签后端 `BE-W1`（根目录 `480/480` 全绿），当前并行推进 `BE-W2`、`FE-W1d`（`patterns` 实装）与阶段 5 主窗口设计（统筹路线见[演进实施计划](silan-evolution-plan.md)）；生产 Web 页面（`FE-W2`）尚未建，已部署 `fd0f6d0` 保持不动，下文旧 Web/UI 链接指向 `fd0f6d0` 历史快照，仅保留产品语义、审批决策、后端契约与验收门槛，不得将旧 Web 测试或原命令视为有效绿灯。
 
 [W3-FE 的开发顺序](../architecture/ROADMAP.md#direction-review)从这次交接开始。后续的自主执行、长期理解和个性化工具都要沿用同一份工作，分别验证离开后能否继续、下次能否正确理解、再次使用时能否保留手改。
 

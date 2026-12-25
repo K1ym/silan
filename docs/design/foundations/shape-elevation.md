@@ -3,11 +3,11 @@
 [设计系统](../DESIGN_SYSTEM.md) · [颜色规范](color.md) · [字体规范](typography.md) · [间距与布局](spacing-layout.md) · [图标体系](iconography.md) · [产品方向](../../PRODUCT_DIRECTION.md) · [品牌规范](../../brand/BRAND_GUIDELINES.md)
 
 > **核心结论（置顶 · 2026-12-25 Lev 已锁定 A / A / A / A）**
-> 1. **6 档同心圆角阶梯 + 胶囊特例**：锁定 `4 / 6 / 8 / 12 / 16 / 20px` + `9999px`（含 `0px`），彻底取代旧规范自相矛盾的「硬卡 3 档」，使每层嵌套严格服从 **Apple 同心圆角定律 `R_inner = max(0, R_outer - padding)`**（如浮层菜单 `12 − 6 = 6px`、Prompt Bar `20 − 10 = 10px`、分段控件 `8 − 2 = 6px`、大浮层卡 `16 − 4 = 12px` / 内部卡片 `20 − 8 = 12px`）。
+> 1. **6 档同心圆角阶梯 + 气泡与胶囊特例**：锁定 `4 / 6 / 8 / 12 / 16 / 20px` + `9999px`（含 `0px`，并经 `399eae5` 补入 `--radius-bubble: 18px` 专供对话气泡），彻底取代旧规范自相矛盾的「硬卡 3 档」，使每层嵌套严格服从 **Apple 同心圆角定律 `R_inner = max(0, R_outer - padding)`**（如浮层菜单 `12 − 6 = 6px`、Prompt Bar `20 − 10 = 10px`、分段控件 `8 − 2 = 6px`、大浮层卡 `16 − 4 = 12px` / 内部卡片 `20 − 8 = 12px`）。
 > 2. **4 级层次模型（Level 0–3），亮暗物理同构**：拒绝扁平线框堆砌与重黑泥影，按「**表面明度差（阶段 `1a` OKLCH 阶梯） + 物理发丝边（`@2x` 真 `0.5px`） + 多层柔和环境影 + 暗态 `0.5px` 顶高光**」四维协同建立深度——亮色靠极柔环境微影与发丝边，暗色靠洁净明度跃迁（`#111214 → #17181B → #1E2024 → #26282D`）与 `0.5px` 顶部物理微高光。
 > 3. **物理发丝边铁律与零假玻璃红线**：所有结构分隔与卡片轮廓默认使用 `rgba` 半透发丝边（`--color-border-hairline`），在 2x Retina 屏以 `inset 0 0 0 0.5px` 实现真物理 `0.5px` 锐边；**全面禁用普通 CSS `backdrop-filter: blur()` 冒充 Apple Liquid Glass**，内容层与弹出卡全部保持纯净实底。
 > 4. **严格四区形态分工**：左侧栏（Apple/Dia/Arc 中性微胶囊）、中间对话流（Codex 无框思考链 + `16px` 三段审批卡配胶囊动作钮 + `20px` 双层 Prompt Bar）、右侧成果区（Craft `12px` 洁白内嵌子卡片 + 极柔投影 + `8px` 任务微容器）、弹出与实时状态（Manus `16px` 洁净浮层卡 + 同顶圆角底托唇条）。
-> 5. **范围边界**：本规范配套纯基础离线样张 [`foundations-layout-shape-icons.html`](../prototypes/foundations-layout-shape-icons.html)（含同心圆角实测、4 级阴影与发丝边样本、暗态顶高光对照、焦点环对比，**不含**整页三栏界面原型），暂不写入 `packages/ui` 代码。
+> 5. **范围与真源同步**：本规范配套纯基础离线样张 [`foundations-layout-shape-icons.html`](../prototypes/foundations-layout-shape-icons.html)；现全部圆角、物理发丝线与亮/暗阴影 Token 已于 `FE-W1b` / `FE-W1c`（含 `399eae5` 1:1 精修与双高光防叠暴晒收口）落地至单一机器真源 [`packages/ui/src/foundation/tokens.css`](../../../packages/ui/src/foundation/tokens.css) 并由 Gate v2（`postcss` AST）强校验。
 
 ---
 
@@ -19,7 +19,7 @@
 | :--- | :--- | :--- | :--- |
 | **同心圆角定律** | Apple HIG `05/06-apple-hig-popover`（外 `~24px` − 内距 `~10px` = 内卡 `~14px`）；Codex `23` Model Picker（外 `~14–16px` − 内距 `6px` = 选中项 `~8–10px`）；Craft `25` `RICH BLOCKS`（外 `~20px` − 内距 `~10–12px` = 瓷砖 `~10px`）；Radix `09-radix-themes-radius` | 内外两道弧线共享同一圆心时，转角处留白宽度处处相等，消除「外尖内圆」或「外圆内方」的廉价拼贴感 | 强制执行 **`R_inner = max(0, R_outer - padding)`**；用 6 档精密阶梯（`4 / 6 / 8 / 12 / 16 / 20px`）+ `9999px` 保证全站嵌套严丝合缝 |
 | **多层合成柔和环境影** | Radix Themes `shadow.css`（每级由「`0 0 0 1px` 细环 + 紧贴接触影 + 大半径低不透明扩散影」构成）；Linear `08`（`--shadow-tiny/low/medium/high`）；Manus `30` Flex 弹出卡；Craft `25` 内嵌卡片 | 单层硬阴影发灰显脏；由 **极轻接触影（短距小模糊）+ 柔和漫反射影（长距低透明）** 双层合成，卡片才像自然悬浮在采光室内 | 4 级阴影全部采用「发丝环 + 接触影 + 环境漫射影」复合写法；亮色阴影色锚定中性冷墨 `rgba(20, 22, 25, α)`，暗色提浓并叠加 `0.5px` 顶高光 |
-| **暗态 `0.5px` 顶部物理微高光** | Linear 2026 实拍 `08-linear-2026-ui-dark.png`（浮起窗口与按钮顶缘微亮切线）；Codex `22`（2026-12-19 暗色审批卡外轮廓与内抬升）；Apple HIG Dark Mode | 暗色画布上阴影吸收率高、层次易塌陷；顶缘一条 `0.5px` `rgba(255,255,255,0.08)` 镜面切边模拟顶光反射，瞬间给出精密硬件质感且毫无毛玻璃脏感 | 暗态 Level 1–3 卡片、审批卡、Prompt Bar 与主按钮顶部统一叠 `inset 0 var(--hairline) 0 0 var(--color-border-specular)` |
+| **暗态 `0.5px` 顶部物理微高光** | Linear 2026 实拍 `08-linear-2026-ui-dark.png`（浮起窗口与按钮顶缘微亮切线）；Codex `22`（2026-12-19 暗色审批卡外轮廓与内抬升）；Apple HIG Dark Mode | 暗色画布上阴影吸收率高、层次易塌陷；顶缘一条 `0.5px` 镜面切边模拟顶光反射，瞬间给出精密硬件质感且毫无毛玻璃脏感（`399eae5` 将暗态 `--color-border-specular` 由初版 `0.08` 收敛至 `rgba(255, 255, 255, 0.045)`，严防嵌套/相邻面双高光叠暴晒） | 暗态 Level 1–3 卡片、审批卡、Prompt Bar 与实心按钮顶部统一叠单源微高光（卡片/浮层用 `var(--color-border-specular)` `0.045`，实心按钮/分段滑块用 `0.05`；一体 Dock 拆分外投影与内高光环） |
 | **四区典型圆角实测** | Codex `22` 审批卡外圆角实测 **`15–16px`** + 内部 `30px` 高 **`9999px`** 胶囊动作钮；Codex `23` Prompt Bar 外 **`20px`** + `32px` 圆形发送钮；Craft `25` 子卡片 **`12px`**；Manus `28` 缩略预览卡 **`6px`**、底托唇条复用 Prompt Bar 顶圆角 **`20px`**、弹出卡 **`16px`** | 不同层级与容器面积匹配不同曲率：小标签利落、卡片温润、输入锚点友善亲和、确认动作胶囊一目了然 | 严格按容器角色分配圆角档位，不做全站一刀切同圆角，亦不随意发明临时像素值 |
 
 ---
@@ -35,7 +35,8 @@
 | `--radius-sm` | `6px` | 紧凑控件与菜单行（高 `24–32px`） | 侧栏激活项胶囊、下拉菜单选中行、分段控制内钮、Manus `44×30px` 微缩预览卡、小按钮（`sm`） |
 | `--radius-md` | `8px` | 标准控件与轻量分组容器 | 常规按钮（`md`）、单行输入框、分段控件外轨（`8 − 2 = 6px`）、Craft 任务微容器、右侧小瓷砖 |
 | `--radius-lg` | `12px` | 内嵌卡片与紧凑浮层（中容器） | **Craft 内嵌子页卡片**、下拉菜单/选择器外框（`12 − 6 = 6px`）、通用分组卡片、列表摘要卡 |
-| `--radius-xl` | `16px` | 核心决策与大浮层卡片 | **Codex 审批 / 确认卡片**、**Manus 弹出详情卡**、独立弹窗/模态卡片、对话用户消息气泡（多行 `16px` / 单行贴近 `18px`） |
+| `--radius-xl` | `16px` | 核心决策与大浮层卡片 | **Codex 审批 / 确认卡片**、**Manus 弹出详情卡**、独立弹窗/模态卡片 |
+| `--radius-bubble` | `18px` | 对话用户消息气泡（`399eae5` 新增） | 对话流用户消息气泡（`MessageTurn.UserBubble`，在 `16px` 卡片与 `20px` Prompt Bar 间取得圆润均衡） |
 | `--radius-2xl` | `20px` | 旗舰输入与交互锚点 | **底部双层 Prompt Bar 主输入卡**及同宽贴合的 **Manus 实时状态顶唇**（仅顶角 `20px 20px 0 0`） |
 | `--radius-full` | `9999px` | 圆形与完全胶囊控件 | **审批卡胶囊动作钮**（对齐 Codex `22`）、圆形发送/停止钮（`32×32px`）、状态微点（`6×6px`）、无填充细边状态小标（对齐 Manus `30` `Beta`） |
 
@@ -72,7 +73,11 @@ Silan 严格控制在 **4 级可见高度**（绝不造 10 级杂乱阴影）。
 | **Level 2 · 核心交互与决策面** | `--elevation-2` | `--color-bg-elevated`（`#FFFFFF` / `#26282D`） | `--hairline` 发丝边 + 柔和悬浮影（`--shadow-md`），聚焦态边加深至 `--color-border-strong`、影微扩 | `#26282D` + `--hairline` + **顶缘 `0.5px` 微高光** + 中等收拢影 | **Codex 审批 / 确认卡片**、**双层 Prompt Bar**、**Manus 实时状态底托**、悬停放大态卡片（`z: 10–20`） |
 | **Level 3 · 独立浮层与弹出卡** | `--elevation-3` | `--color-bg-elevated`（`#FFFFFF` / `#26282D`） | `--hairline` 发丝边 + 宽幅漫射环境影（`--shadow-lg`），**严禁加普通 CSS 毛玻璃** | `#26282D` + `--hairline` + **顶缘 `0.5px` 微高光** + 深邃环境影 | **Manus 弹出卡片**、下拉菜单、命令面板、模态确认对话框、移动端抽屉（`z: 40–60`） |
 
-### 3.2 精确阴影、发丝边与微高光 CSS Token
+### 3.2 精确阴影、发丝边与微高光 CSS Token（已对齐 `packages/ui/src/foundation/tokens.css` `399eae5` 精修真源）
+
+> **暗态双高光防叠暴晒收口纪律（`FE-W1c` `399eae5` 1:1 精修）**：
+> 1. **统一收束单源顶高光强度**：暗态 `--color-border-specular` 由初版 `0.08` 压细至 **`rgba(255, 255, 255, 0.045)`**（悬停强态 `--color-border-specular-strong` 由 `0.10` 收至 **`0.07`**），`--shadow-md-focus` 与 `--shadow-lg` 移除各自硬编码的 `0.12` / `0.10` 顶白边，全部收敛到单一 `var(--color-border-specular)`；实心按钮 `--shadow-button-solid` 与分段滑块 `--shadow-seg-thumb` / `--shadow-seg-floating-thumb` 顶高光同步压细至 **`rgba(255, 255, 255, 0.05)`**。
+> 2. **防嵌套/贴合双高光叠暴晒**：等宽一体 `LiveActivityBar` + `PromptBar` 将**外投影**（`--shadow-dock-drop-md/focus/lg`）与**内发丝高光环**（`--shadow-dock-ring/focus/expanded`）彻底拆分，保证整个咬合外壳只在最外层呈现一次顶高光与发丝边，杜绝子面板与主输入卡在贴合边叠出刺眼双白线；暗态次要控件 `--shadow-control-secondary` / `--shadow-control-secondary-hover` 仅保留纯发丝环（零顶高光）；暗态 `--shadow-input*` 全部从 `1px` 升级为物理 `--hairline`（常态 `inset 0 0 0 var(--hairline) rgba(242, 243, 246, 0.09)`），消除粗白边感。
 
 ```css
 /* ── Retina 物理发丝线基元（1x 屏 1px；2x+ 屏真物理 0.5px，零亚像素抖动） ── */
@@ -104,10 +109,36 @@ Silan 严格控制在 **4 级可见高度**（绝不造 10 级杂乱阴影）。
     0 2px 6px rgba(20, 22, 25, 0.055),
     0 12px 32px -4px rgba(20, 22, 25, 0.11);
 
-  /* 实心按钮物理微浮雕（主钮 / 品牌确认钮共用） */
+  /* 实心按钮物理微浮雕（399eae5 柔化高光与接触影） */
   --shadow-button-solid:
-    inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.18),
-    0 1px 2px rgba(20, 22, 25, 0.12);
+    inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.10),
+    0 1px 2px rgba(20, 22, 25, 0.10);
+
+  /* 次要按钮、卡片悬停、一体 Dock（拆分外投影与内环）、分段滑块与输入框 */
+  --shadow-control-secondary: var(--shadow-sm);
+  --shadow-control-secondary-hover: var(--shadow-secondary-hover);
+  --shadow-card-hover:
+    inset 0 var(--hairline) 0 0 var(--color-border-specular),
+    inset 0 0 0 var(--hairline) var(--color-border-strong),
+    0 2px 8px rgba(20, 22, 25, 0.05);
+  --shadow-dock-drop-md:
+    0 1px 2px rgba(20, 22, 25, 0.045),
+    0 4px 16px -2px rgba(20, 22, 25, 0.065);
+  --shadow-dock-drop-focus:
+    0 2px 4px rgba(20, 22, 25, 0.05),
+    0 6px 20px -2px rgba(20, 22, 25, 0.085);
+  --shadow-dock-drop-lg:
+    0 2px 6px rgba(20, 22, 25, 0.055),
+    0 12px 32px -4px rgba(20, 22, 25, 0.11);
+  --shadow-dock-ring: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  --shadow-dock-ring-focus: inset 0 0 0 var(--hairline) var(--color-border-strong);
+  --shadow-dock-ring-expanded: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  --shadow-seg-thumb: var(--shadow-sm);
+  --shadow-seg-floating: var(--shadow-sm);
+  --shadow-seg-floating-thumb: none;
+  --shadow-input:
+    inset 0 0 0 1px var(--color-border-strong),
+    0 1px 2px rgba(20, 22, 25, 0.03);
 
   /* 键盘焦点环（严格外偏 2px，不贴死实心按钮边缘） */
   --focus-ring-width: 2px;
@@ -119,33 +150,75 @@ Silan 严格控制在 **4 级可见高度**（绝不造 10 级杂乱阴影）。
 }
 
 [data-theme="dark"] {
-  /* 暗态全部叠加顶部 0.5px 物理微高光 --color-border-specular，零假玻璃模糊 */
+  /* 暗态统一收束至单源 0.5px 顶高光 --color-border-specular (0.045)，防双高光叠暴晒 */
   --shadow-sm:
     inset 0 var(--hairline) 0 0 var(--color-border-specular),
     inset 0 0 0 var(--hairline) var(--color-border-hairline),
-    0 1px 3px rgba(0, 0, 0, 0.28);
+    0 1px 3px rgba(0, 0, 0, 0.26);
 
   --shadow-md:
     inset 0 var(--hairline) 0 0 var(--color-border-specular),
     inset 0 0 0 var(--hairline) var(--color-border-hairline),
-    0 1px 2px rgba(0, 0, 0, 0.30),
-    0 8px 24px -4px rgba(0, 0, 0, 0.40);
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    0 8px 24px -4px rgba(0, 0, 0, 0.38);
 
   --shadow-md-focus:
-    inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.12),
+    inset 0 var(--hairline) 0 0 var(--color-border-specular),
     inset 0 0 0 var(--hairline) var(--color-border-strong),
-    0 2px 6px rgba(0, 0, 0, 0.34),
-    0 10px 28px -4px rgba(0, 0, 0, 0.48);
+    0 2px 6px rgba(0, 0, 0, 0.32),
+    0 10px 28px -4px rgba(0, 0, 0, 0.46);
 
   --shadow-lg:
-    inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.10),
+    inset 0 var(--hairline) 0 0 var(--color-border-specular),
     inset 0 0 0 var(--hairline) var(--color-border-hairline),
-    0 4px 10px rgba(0, 0, 0, 0.36),
-    0 18px 44px -6px rgba(0, 0, 0, 0.56);
+    0 4px 10px rgba(0, 0, 0, 0.34),
+    0 18px 44px -6px rgba(0, 0, 0, 0.54);
 
   --shadow-button-solid:
-    inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.14),
-    0 1px 3px rgba(0, 0, 0, 0.32);
+    inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.05),
+    0 1px 2px rgba(0, 0, 0, 0.22);
+
+  /* 次要按钮纯发丝环（零顶高光防双叠）、卡片悬停、等宽一体 Dock 拆分外影与内环 */
+  --shadow-control-secondary: inset 0 0 0 var(--hairline) var(--color-control-secondary-border);
+  --shadow-control-secondary-hover: inset 0 0 0 var(--hairline) var(--color-border-strong);
+  --shadow-card-hover:
+    inset 0 var(--hairline) 0 0 var(--color-border-specular-strong),
+    inset 0 0 0 var(--hairline) var(--color-border-strong),
+    0 2px 8px rgba(0, 0, 0, 0.34);
+  --shadow-dock-drop-md:
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    0 8px 24px -4px rgba(0, 0, 0, 0.38);
+  --shadow-dock-drop-focus:
+    0 2px 6px rgba(0, 0, 0, 0.32),
+    0 10px 28px -4px rgba(0, 0, 0, 0.46);
+  --shadow-dock-drop-lg:
+    0 4px 10px rgba(0, 0, 0, 0.34),
+    0 18px 44px -6px rgba(0, 0, 0, 0.54);
+  --shadow-dock-ring:
+    inset 0 var(--hairline) 0 0 var(--color-border-specular),
+    inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  --shadow-dock-ring-focus:
+    inset 0 var(--hairline) 0 0 var(--color-border-specular),
+    inset 0 0 0 var(--hairline) var(--color-border-strong);
+  --shadow-dock-ring-expanded:
+    inset 0 var(--hairline) 0 0 var(--color-border-specular),
+    inset 0 0 0 var(--hairline) var(--color-border-hairline);
+
+  /* 分段滑块与暗态物理发丝线输入框 */
+  --shadow-seg-thumb:
+    inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.05),
+    inset 0 0 0 var(--hairline) var(--color-border-hairline),
+    0 1px 3px rgba(0, 0, 0, 0.30);
+  --shadow-seg-floating:
+    inset 0 var(--hairline) 0 0 var(--color-border-specular),
+    inset 0 0 0 var(--hairline) var(--color-border-hairline),
+    0 1px 3px rgba(0, 0, 0, 0.26);
+  --shadow-seg-floating-thumb: inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.05);
+  --shadow-input: inset 0 0 0 var(--hairline) rgba(242, 243, 246, 0.09);
+  --shadow-input-hover: inset 0 0 0 var(--hairline) var(--color-control-border-hover);
+  --shadow-input-focus:
+    inset 0 0 0 var(--hairline) var(--color-control-border-focus),
+    0 0 0 3px var(--color-focus-glow);
 }
 ```
 
