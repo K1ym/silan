@@ -38,9 +38,9 @@ export interface ConversationStreamProps {
 }
 
 const STARTER_PROMPTS = [
-  "核对本周花材报价并更新核价单",
-  "明早冷链车几点到货？",
-  "整理今天需要跟进的事项",
+  "帮我整理今天需要跟进的事项与优先级",
+  "把几份参考资料汇总成一份清晰的对比笔记",
+  "提醒我明天上午的重要日程并列出准备清单",
 ] as const;
 
 export function ConversationStream({

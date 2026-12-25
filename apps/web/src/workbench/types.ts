@@ -337,6 +337,13 @@ export interface TaskCommitmentItem {
   readonly completed: boolean;
 }
 
+export interface FiberRevokeProposalMeta {
+  readonly grantId: string;
+  readonly canonicalMountRoot: string;
+  readonly term: { readonly kind: "until_revoked" } | { readonly kind: "finite"; readonly expiresAtMs: number };
+  readonly proposalDigestSha256: string;
+}
+
 export interface WorkbenchState {
   readonly connectionMode: ConnectionMode;
   readonly connectionMessage: string | null;
@@ -381,6 +388,7 @@ export interface WorkbenchState {
   readonly browser: WorkbenchBrowserModel;
   readonly liveActivity: WorkbenchLiveActivityState;
   readonly fiberDecisions: Readonly<Record<string, ApprovalDecisionState>>;
+  readonly fiberRevokeProposals?: Readonly<Record<string, FiberRevokeProposalMeta>>;
   readonly feedReceipts: readonly FeedReceiptItem[];
   readonly memories: readonly MemoryInsightItem[];
   readonly commitments: readonly TaskCommitmentItem[];

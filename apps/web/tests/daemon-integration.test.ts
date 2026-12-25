@@ -115,6 +115,75 @@ test("[B-1/B-2/B-3/B-4] WorkspaceController live hydration with real non-empty W
     assert.equal(verifiedServerNote.note.revision, 3);
     assert.equal(verifiedServerNote.note.blocks[0]?.content, "用户本地手改内容");
 
+    // [R2-B1] Real live submitPrompt E2E: user_turn MUST persist on every streaming frame & settle to EXACTLY 2 messages
+    const activeThreadId = controller.getSnapshot().activeThreadId;
+    const promptText = "请汇总当前本机空间状态";
+    const frameAudit: Array<{ hasUser: boolean; count: number }> = [];
+    const unsubPrompt = controller.subscribe(() => {
+      const th = controller.getSnapshot().threads.find((t) => t.id === activeThreadId);
+      if (!th || th.messages.length === 0) return;
+      frameAudit.push({
+        hasUser: th.messages.some((m) => m.kind === "user_turn" && m.text === promptText),
+        count: th.messages.length,
+      });
+    });
+    try {
+      await controller.submitPrompt(promptText);
+    } finally {
+      unsubPrompt();
+    }
+    assert.ok(frameAudit.length >= 1, "submitPrompt must emit reactive state updates");
+    for (const frame of frameAudit) {
+      assert.equal(frame.hasUser, true, `user_turn vanished during live streaming frame: ${JSON.stringify(frame)}`);
+    }
+    const settledThread = controller.getSnapshot().threads.find((t) => t.id === activeThreadId)!;
+    assert.equal(
+      settledThread.messages.length,
+      2,
+      `Settled live thread must contain EXACTLY 2 messages (1 user_turn + 1 assistant_deep), got ${settledThread.messages.length}`,
+    );
+    assert.equal(settledThread.messages[0]?.kind, "user_turn");
+    assert.equal(settledThread.messages[0]?.text, promptText);
+    assert.equal(settledThread.messages[1]?.kind, "assistant_deep");
+    assert.ok((settledThread.messages[1]?.text ?? "").length > 0);
+
+    // [R2-M1] Real committed note batch + controller.undoLastBatch() via GET /s2/batches (BatchCoEditManifest.status)
+    const batchNoteRes = await controller.client.createNote(SEEDED_GRANT_SPACE_ID, {
+      title: "批处理撤销测试笔记",
+      blocks: [{ id: "blk_undo_1", kind: "paragraph", content: "批处理前的原始段落" }],
+    });
+    const batchNoteId = batchNoteRes.note.id;
+    const stagedBatch = await controller.client.stageS2Batch(SEEDED_GRANT_SPACE_ID, {
+      summary: "批量追加测试笔记段落",
+      notes: [
+        {
+          noteId: batchNoteId,
+          baseRevision: 1,
+          operations: [{ op: "insert", afterBlockId: "blk_undo_1", kind: "paragraph", content: "批处理提交后新增的段落" }],
+        },
+      ],
+    });
+    if (stagedBatch.status === "suspended" && typeof stagedBatch.fiberId === "string") {
+      const resumed = await controller.client.resumeS2Fiber(SEEDED_GRANT_SPACE_ID, stagedBatch.fiberId, {
+        approved: true,
+        continueRun: false,
+      });
+      assert.equal(resumed.status, "committed");
+    } else {
+      assert.equal(stagedBatch.status, "committed");
+    }
+    const afterBatchNote = await controller.client.getNote(SEEDED_GRANT_SPACE_ID, batchNoteId);
+    assert.equal(afterBatchNote.note.blocks.length, 2);
+    assert.equal(afterBatchNote.note.blocks[1]?.content, "批处理提交后新增的段落");
+
+    // Ensure lastBatchId is unset so undoLastBatch MUST discover the committed BatchCoEditManifest via listS2Batches
+    assert.equal(controller.getSnapshot().lastBatchId, null);
+    const undoneOk = await controller.undoLastBatch();
+    assert.equal(undoneOk, true, "undoLastBatch must discover real committed BatchCoEditManifest and undo cleanly");
+    const restoredNote = await controller.client.getNote(SEEDED_GRANT_SPACE_ID, batchNoteId);
+    assert.equal(restoredNote.note.blocks.length, 1);
+    assert.equal(restoredNote.note.blocks[0]?.content, "批处理前的原始段落");
+
     // [B-2] Real 409 SpaceHasActiveLegalHold refusal MUST preserve space & never fake shred!
     const heldForgot = await controller.confirmForgetSpace(SEEDED_HELD_SPACE_ID);
     assert.equal(heldForgot, false);

@@ -9,6 +9,7 @@ import {
   IncrementalSseParser,
   mapDaemonGrants,
   presetToGrantDecision,
+  projectLedgerIntoWorkbenchState,
   SilanDaemonClient,
   WorkspaceController,
   type WsClientSocket,
@@ -417,4 +418,314 @@ test("WorkspaceController enforces #S1 default collapsed, #S2 MRU tab close fall
   assert.equal(controller.getSnapshot().leftListOpen, false);
 
   controller.dispose();
+});
+
+test("[R2-B1] & [R2-M2] Live SSE real Daemon events (tool_start/tool_update/tool_end/tool_call/s2_status) keep user_turn on every frame and settle to exact 2 messages without duplicate", async () => {
+  const spaceId = "sp_sse_1";
+  const convId = "conv_sse_1";
+  const threadId = makeThreadId(spaceId, convId);
+  const turnId = "turn_sse_real_1";
+  const runId = "run_turn_sse_real_1";
+
+  const baseState = createInitialWorkbenchState("http://127.0.0.1:4799");
+  const liveState = {
+    ...baseState,
+    connectionMode: "live" as const,
+    detachedRunsEnabled: false,
+    activeSpaceId: spaceId,
+    activeThreadId: threadId,
+    spaces: [
+      {
+        ...baseState.spaces[0]!,
+        id: spaceId,
+        compartmentId: "cmp_sp_sse_1",
+        kind: "personal" as const,
+      },
+    ],
+    threads: [
+      {
+        ...baseState.threads[0]!,
+        id: threadId,
+        spaceId,
+        conversationId: convId,
+        messages: [],
+      },
+    ],
+  };
+
+  const enc = new TextEncoder();
+  const sseChunks = [
+    `event: meta\ndata: ${JSON.stringify({ turnId, runId, spaceId, conversationId: convId })}\n\n`,
+    `event: s2_status\ndata: ${JSON.stringify({ kind: "planning", detail: "正在扫描目录资料", attempt: 1, maxAttempts: 3 })}\n\n`,
+    `event: tool_start\ndata: ${JSON.stringify({ callId: "call_1", toolName: "doc_search", stepIndex: 0 })}\n\n`,
+    `event: tool_update\ndata: ${JSON.stringify({ callId: "call_1", toolName: "doc_search", stream: "stdout", delta: "命中 3 份文档" })}\n\n`,
+    `event: tool_end\ndata: ${JSON.stringify({ callId: "call_1", toolName: "doc_search", status: "ok", durationMs: 42 })}\n\n`,
+    `event: tool_call\ndata: ${JSON.stringify({ toolCall: { id: "call_2", name: "note_patch_blocks" } })}\n\n`,
+    `event: thinking_delta\ndata: ${JSON.stringify({ delta: "先比对已有记录再汇总。" })}\n\n`,
+    `event: text_delta\ndata: ${JSON.stringify({ delta: "已为你完成本轮整理。" })}\n\n`,
+    `event: done\ndata: ${JSON.stringify({ turnId, runId, replyText: "已为你完成本轮整理。" })}\n\n`,
+  ];
+
+  const controller = new WorkspaceController({
+    baseUrl: "http://127.0.0.1:4799",
+    initialState: liveState,
+    autoConnect: false,
+    fetchImpl: async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/api/runtime/turn")) {
+        const stream = new ReadableStream<Uint8Array>({
+          async start(c) {
+            for (const chunk of sseChunks) {
+              c.enqueue(enc.encode(chunk));
+              await new Promise((r) => setTimeout(r, 2));
+            }
+            c.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+        });
+      }
+      if (url.includes(`/api/spaces/${spaceId}/turns`)) {
+        return new Response(
+          JSON.stringify({
+            spaceId,
+            conversationId: convId,
+            turns: [
+              {
+                id: turnId,
+                conversationId: convId,
+                turnWeight: "lightweight",
+                userPrompt: "帮我整理今天进展",
+                assistantReply: "已为你完成本轮整理。",
+                provider: null,
+                modelId: null,
+                speaker: null,
+                mode: "local_context_only",
+                citations: [],
+                createdAtMs: Date.now(),
+              },
+            ],
+            snapshotCursor: 5,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    },
+  });
+
+  const observedFrames: Array<{ count: number; hasUser: boolean; kinds: string[] }> = [];
+  const unsub = controller.subscribe(() => {
+    const th = controller.getSnapshot().threads.find((t) => t.id === threadId);
+    if (!th || th.messages.length === 0) return;
+    observedFrames.push({
+      count: th.messages.length,
+      hasUser: th.messages.some((m) => m.kind === "user_turn" && m.text === "帮我整理今天进展"),
+      kinds: th.messages.map((m) => m.kind),
+    });
+  });
+
+  try {
+    await controller.submitPrompt("帮我整理今天进展");
+    unsub();
+
+    assert.ok(observedFrames.length >= 2, "Should observe streaming frames");
+    for (const f of observedFrames) {
+      assert.equal(f.hasUser, true, `user_turn must never vanish during streaming: ${JSON.stringify(f)}`);
+    }
+
+    const snap = controller.getSnapshot();
+    const th = snap.threads.find((t) => t.id === threadId)!;
+    assert.equal(th.messages.length, 2, "Settled thread must have EXACTLY 2 messages (zero duplicate assistant bubble)");
+    assert.equal(th.messages[0]?.kind, "user_turn");
+    assert.equal(th.messages[1]?.kind, "assistant_deep");
+    assert.equal(th.messages[1]?.text, "已为你完成本轮整理。");
+    assert.ok(
+      th.messages[1]?.thinkingSteps?.some((s) => s.title === "doc_search" && s.status === "complete"),
+      "tool_start + tool_end must reconcile into complete tool step",
+    );
+    assert.ok(
+      th.messages[1]?.thinkingSteps?.some((s) => s.title === "note_patch_blocks"),
+      "tool_call must reconcile into tool step",
+    );
+    assert.ok(
+      snap.liveActivity.terminalLines.some((line) => line.includes("[doc_search] 命中 3 份文档")),
+      "tool_update must append terminal line",
+    );
+    assert.match(snap.liveActivity.stepLabel, /正在扫描目录资料/);
+  } finally {
+    unsub();
+    controller.dispose();
+  }
+});
+
+test("[R2-M3] offline_demo decideApproval settles through ThreadStateLedger lock and survives later ledger events", async () => {
+  const controller = new WorkspaceController({ autoConnect: false });
+  try {
+    const ok = await controller.decideApproval("fiber_shop_grant_01", true);
+    assert.equal(ok, true);
+    assert.equal(controller.getSnapshot().fiberDecisions["fiber_shop_grant_01"], "settled");
+    assert.equal(controller.ledger.getFiberLock("fiber_shop_grant_01")?.state, "settled");
+
+    // Trigger an unrelated ledger mutation (confirmForgetSpace on another space)
+    await controller.confirmForgetSpace("sp_family_album");
+    assert.equal(
+      controller.getSnapshot().fiberDecisions["fiber_shop_grant_01"],
+      "settled",
+      "Settled demo approval MUST NOT revert to pending after later ledger notifications",
+    );
+  } finally {
+    controller.dispose();
+  }
+});
+
+test("[R2-M4] ledger projection uses PyramidReportEvidenceBullet.lead and projects real C3 revoke proposal cards", () => {
+  const ledger = createThreadStateLedger();
+  const spaceId = "sp_proj_1";
+  const convId = "conv_proj_1";
+  const threadId = makeThreadId(spaceId, convId);
+  const digest = "d".repeat(64);
+
+  ledger.registerThread(spaceId, convId, { compartmentId: "cmp_sp_proj_1", initialCursor: 1 });
+  ledger.reconcileRunStatus(
+    {
+      runId: "run_c3_1",
+      attemptId: "att_c3_1",
+      attemptCount: 1,
+      spaceId,
+      conversationId: convId,
+      turnId: null,
+      clientRequestId: null,
+      attemptStatus: "running",
+      runStatus: "suspended",
+      stopReason: null,
+      suspendedFiberId: "fiber_revoke_real_1",
+      replayForbidden: false,
+      startedAtMs: 1000,
+      endedAtMs: null,
+      knownCostUsd: 0,
+      costState: "none",
+      effectState: "none",
+      dispatchedEffectIds: [],
+      unknownEffectIds: [],
+      batches: [],
+      notes: [],
+      touchedNotes: [],
+      tools: [],
+      hasCommittedTurn: false,
+      replyText: null,
+      turn: null,
+      pyramidSummary: {
+        headline: "离页分析已完成",
+        artifactRefs: [],
+        evidenceBullets: ["已完成第一份资料核对"],
+        pendingDecision: null,
+      },
+      snapshotCursor: 2,
+    },
+    2000,
+  );
+  ledger.registerApprovalCard(
+    spaceId,
+    convId,
+    {
+      fiberId: "fiber_revoke_real_1",
+      kind: "confirmation",
+      summary: "确认立即收回「进货单目录」的持续权限？",
+      approvalHorizon: { kind: "once_this_turn", promotesToStandingGrant: false },
+      targetMountRoot: "/tmp/workspace/进货单目录",
+    },
+    2100,
+  );
+
+  const base = createInitialWorkbenchState("http://127.0.0.1:4799");
+  const liveState = {
+    ...base,
+    connectionMode: "live" as const,
+    activeSpaceId: spaceId,
+    activeThreadId: threadId,
+    spaces: [{ ...base.spaces[0]!, id: spaceId, compartmentId: "cmp_sp_proj_1" }],
+    threads: [{ ...base.threads[0]!, id: threadId, spaceId, conversationId: convId, messages: [] }],
+    fiberRevokeProposals: {
+      fiber_revoke_real_1: {
+        grantId: "grant_real_c3_99",
+        canonicalMountRoot: "/tmp/workspace/进货单目录",
+        term: { kind: "until_revoked" as const },
+        proposalDigestSha256: digest,
+      },
+    },
+  };
+
+  const projected = projectLedgerIntoWorkbenchState(liveState, ledger.getSnapshot());
+  const th = projected.threads.find((t) => t.id === threadId)!;
+  const msg = th.messages.find((m) => m.approval?.fiberId === "fiber_revoke_real_1");
+  assert.ok(msg, "Projected message with suspended C3 revoke fiber must exist");
+  assert.equal(msg.awayReport?.evidenceBullets[0]?.lead, "依据 1");
+  assert.equal(msg.approval?.kind, "c3_revoke");
+  assert.equal(msg.approval?.grantId, "grant_real_c3_99");
+  assert.equal(msg.approval?.folderDisplayName, "进货单目录");
+  assert.equal(msg.approval?.proposalDigestSha256, digest);
+  assert.equal(msg.approval?.allowInPlaceTermOverride, false);
+});
+
+test("[R2-m1] cross-space workspace_grant WS event does not overwrite active space grants", async () => {
+  const activeSpaceId = "sp_active_A";
+  const otherSpaceId = "sp_other_B";
+  const base = createInitialWorkbenchState("http://127.0.0.1:4799");
+  const liveState = {
+    ...base,
+    connectionMode: "live" as const,
+    activeSpaceId,
+    grants: [
+      {
+        grantId: "grant_A_1",
+        spaceId: activeSpaceId,
+        scopeName: "目录A",
+        mountRoot: "/tmp/dirA",
+        termLabel: "持续有效 · 直到你撤销",
+        exclusionNote: "仅整理此目录，不含外发或付款",
+        status: "active" as const,
+      },
+    ],
+  };
+
+  let fetchedOtherSpaceGrants = false;
+  const controller = new WorkspaceController({
+    baseUrl: "http://127.0.0.1:4799",
+    initialState: liveState,
+    autoConnect: false,
+    fetchImpl: async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes(`/api/spaces/${otherSpaceId}/grants`)) {
+        fetchedOtherSpaceGrants = true;
+        return new Response(
+          JSON.stringify({ spaceId: otherSpaceId, authorizationMode: "explicit_default_b", grants: [] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    },
+  });
+
+  try {
+    // Directly invoke refreshGrantsFromDaemon via simulated cross-space WS event path
+    const { refreshGrantsFromDaemon } = await import("../src/transport/live-bootstrap.ts");
+    await refreshGrantsFromDaemon(
+      {
+        client: controller.client,
+        ledger: controller.ledger,
+        getState: () => controller.getSnapshot(),
+        replaceState: () => {},
+        patch: () => {},
+      },
+      otherSpaceId,
+    );
+    assert.equal(fetchedOtherSpaceGrants, false, "Cross-space grant event must not fetch/overwrite active space grants");
+    assert.equal(controller.getSnapshot().grants.length, 1);
+    assert.equal(controller.getSnapshot().grants[0]?.grantId, "grant_A_1");
+  } finally {
+    controller.dispose();
+  }
 });

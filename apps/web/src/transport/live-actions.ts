@@ -105,7 +105,15 @@ export async function executeLivePromptTurn(
 
   let seq = 0;
   let activeRunId: string | null = null;
+  let activeTurnId: string | null = null;
   let receivedAnyStreamEvent = false;
+
+  const mapSseToolStatus = (raw: unknown): "running" | "ok" | "error" | "blocked" | "suspended" => {
+    if (raw === "ok" || raw === "error" || raw === "blocked" || raw === "suspended" || raw === "running") {
+      return raw;
+    }
+    return "ok";
+  };
 
   try {
     const streamRes = await ctx.client.runTurnStream(
@@ -128,10 +136,26 @@ export async function executeLivePromptTurn(
         if (typeof payload.runId === "string") {
           activeRunId = payload.runId;
         }
+        if (typeof payload.turnId === "string") {
+          activeTurnId = payload.turnId;
+        }
         if (frame.event === "meta" || frame.event === "accepted") {
+          const curState = ctx.getState();
           ctx.patch({
+            threads: curState.threads.map((t) =>
+              t.id === thread.id
+                ? {
+                    ...t,
+                    messages: t.messages.map((m) =>
+                      m.id === `u_${localEntryId}`
+                        ? { ...m, runId: activeRunId ?? m.runId }
+                        : m,
+                    ),
+                  }
+                : t,
+            ),
             liveActivity: {
-              ...ctx.getState().liveActivity,
+              ...curState.liveActivity,
               visible: true,
               spaceId: thread.spaceId,
               conversationId: thread.conversationId,
@@ -151,6 +175,7 @@ export async function executeLivePromptTurn(
               kind: "text",
               entryId: localEntryId,
               runId: activeRunId,
+              turnId: activeTurnId,
               sequenceNo: seq,
               delta,
               receivedAtMs: Date.now(),
@@ -164,25 +189,104 @@ export async function executeLivePromptTurn(
               kind: "thinking",
               entryId: localEntryId,
               runId: activeRunId,
+              turnId: activeTurnId,
               sequenceNo: seq,
               delta,
               receivedAtMs: Date.now(),
             });
           }
+        } else if (frame.event === "tool_start" && typeof payload.toolName === "string") {
+          seq += 1;
+          ctx.ledger.applyStreamFragment(thread.spaceId, thread.conversationId, {
+            kind: "tool",
+            entryId: localEntryId,
+            runId: activeRunId,
+            turnId: activeTurnId,
+            sequenceNo: seq,
+            tool: {
+              callId: typeof payload.callId === "string" ? payload.callId : undefined,
+              toolName: payload.toolName,
+              status: "running",
+              ...(typeof payload.stepIndex === "number" ? { stepIndex: payload.stepIndex } : {}),
+            },
+            receivedAtMs: Date.now(),
+          });
+        } else if (frame.event === "tool_end" && typeof payload.toolName === "string") {
+          seq += 1;
+          ctx.ledger.applyStreamFragment(thread.spaceId, thread.conversationId, {
+            kind: "tool",
+            entryId: localEntryId,
+            runId: activeRunId,
+            turnId: activeTurnId,
+            sequenceNo: seq,
+            tool: {
+              callId: typeof payload.callId === "string" ? payload.callId : undefined,
+              toolName: payload.toolName,
+              status: mapSseToolStatus(payload.status),
+            },
+            receivedAtMs: Date.now(),
+          });
+        } else if (frame.event === "tool_call") {
+          const tc = payload.toolCall as Record<string, unknown> | undefined;
+          const toolName = typeof tc?.name === "string" ? tc.name : null;
+          if (toolName) {
+            seq += 1;
+            const callId =
+              typeof tc?.id === "string"
+                ? tc.id
+                : typeof tc?.callId === "string"
+                  ? tc.callId
+                  : undefined;
+            ctx.ledger.applyStreamFragment(thread.spaceId, thread.conversationId, {
+              kind: "tool",
+              entryId: localEntryId,
+              runId: activeRunId,
+              turnId: activeTurnId,
+              sequenceNo: seq,
+              tool: { callId, toolName, status: "running" },
+              receivedAtMs: Date.now(),
+            });
+          }
+        } else if (frame.event === "tool_update") {
+          const delta = typeof payload.delta === "string" ? payload.delta.trim() : "";
+          const toolName = typeof payload.toolName === "string" ? payload.toolName : "tool";
+          if (delta) {
+            const prevLive = ctx.getState().liveActivity;
+            const line = `[${toolName}] ${delta}`;
+            ctx.patch({
+              liveActivity: {
+                ...prevLive,
+                visible: true,
+                terminalLines: [...prevLive.terminalLines, line].slice(-120),
+              },
+            });
+          }
+        } else if (frame.event === "s2_status") {
+          const detail = typeof payload.detail === "string" ? payload.detail.trim() : "";
+          const attempt = typeof payload.attempt === "number" ? payload.attempt : null;
+          const maxAttempts = typeof payload.maxAttempts === "number" ? payload.maxAttempts : null;
+          const suffix = attempt !== null && maxAttempts !== null ? `（第 ${attempt}/${maxAttempts} 次）` : "";
+          const stepLabel = detail ? `${detail}${suffix}` : (suffix ? `处理进展同步中${suffix}` : "处理进展同步中…");
+          const prevLive = ctx.getState().liveActivity;
+          ctx.patch({
+            liveActivity: {
+              ...prevLive,
+              visible: true,
+              stepLabel,
+            },
+          });
         } else if (frame.event === "tool" && typeof payload.toolName === "string") {
           seq += 1;
           ctx.ledger.applyStreamFragment(thread.spaceId, thread.conversationId, {
             kind: "tool",
             entryId: localEntryId,
             runId: activeRunId,
+            turnId: activeTurnId,
             sequenceNo: seq,
             tool: {
               callId: typeof payload.callId === "string" ? payload.callId : undefined,
               toolName: payload.toolName,
-              status:
-                payload.status === "ok" || payload.status === "error" || payload.status === "blocked" || payload.status === "suspended"
-                  ? payload.status
-                  : "running",
+              status: mapSseToolStatus(payload.status),
             },
             receivedAtMs: Date.now(),
           });
@@ -219,6 +323,23 @@ export async function executeLivePromptTurn(
     }
     if (receivedAnyStreamEvent || fb) {
       await ctx.refreshThreadTurns(thread.spaceId, thread.conversationId);
+      // Clean up optimistic placeholder if the committed turn is already present in ledger
+      const snap = ctx.ledger.getThreadSnapshot(thread.id);
+      if (snap && (activeTurnId ? snap.turns.some((t) => t.id === activeTurnId) : snap.turns.length > 0)) {
+        const cur = ctx.getState();
+        const hasPendingOpt = cur.threads.some(
+          (t) => t.id === thread.id && t.messages.some((m) => m.id === `u_${localEntryId}`),
+        );
+        if (hasPendingOpt) {
+          ctx.patch({
+            threads: cur.threads.map((t) =>
+              t.id === thread.id
+                ? { ...t, messages: t.messages.filter((m) => m.id !== `u_${localEntryId}`) }
+                : t,
+            ),
+          });
+        }
+      }
     }
     return true;
   } catch (err) {
@@ -228,6 +349,52 @@ export async function executeLivePromptTurn(
     });
     ctx.showToast(describeDaemonError(err, "发送消息失败，请稍后重试"));
     return false;
+  }
+}
+
+export async function hydrateSuspendedFiberDetail(
+  ctx: LiveActionContext,
+  spaceId: string,
+  conversationId: string,
+  fiberId: string,
+): Promise<void> {
+  if (ctx.ledger.getSnapshot().shreddedSpaceIds.includes(spaceId)) return;
+  try {
+    const { fiber } = await ctx.client.getS2Fiber(spaceId, fiberId);
+    if (fiber.grantRevokeProposal) {
+      ctx.patch({
+        fiberRevokeProposals: {
+          ...(ctx.getState().fiberRevokeProposals ?? {}),
+          [fiber.fiberId]: {
+            grantId: fiber.grantRevokeProposal.grantId,
+            canonicalMountRoot: fiber.grantRevokeProposal.canonicalMountRoot,
+            term: fiber.grantRevokeProposal.term,
+            proposalDigestSha256: fiber.grantRevokeProposal.proposalDigestSha256,
+          },
+        },
+      });
+    }
+    ctx.ledger.registerApprovalCard(
+      spaceId,
+      conversationId,
+      {
+        fiberId: fiber.fiberId,
+        kind: fiber.kind,
+        summary: fiber.summary,
+        approvalHorizon: fiber.approvalHorizon ?? { kind: "once_this_turn", promotesToStandingGrant: false },
+        ...(fiber.targetMountRoot ? { targetMountRoot: fiber.targetMountRoot } : {}),
+        ...(fiber.batchId ? { batchId: fiber.batchId } : {}),
+        ...(fiber.grantProposal ? { grantProposal: fiber.grantProposal } : {}),
+        ...(fiber.allowInPlaceTermOverride ? { allowInPlaceTermOverride: true } : {}),
+        ...(fiber.allowedTermOverridePresets && fiber.allowedTermOverridePresets.length > 0
+          ? { allowedTermOverridePresets: [...fiber.allowedTermOverridePresets] }
+          : {}),
+        ...(fiber.entrustmentScopeCandidate ? { entrustmentScopeCandidate: fiber.entrustmentScopeCandidate } : {}),
+      },
+      Date.now(),
+    );
+  } catch (err) {
+    handleShred410IfPresent(ctx, err, spaceId);
   }
 }
 
@@ -243,6 +410,9 @@ export async function reconcileLiveRunStatus(
     const lastBatch = view.batches.at(-1)?.batchId ?? null;
     if (lastBatch) {
       ctx.patch({ lastBatchId: lastBatch });
+    }
+    if (view.suspendedFiberId && view.conversationId) {
+      await hydrateSuspendedFiberDetail(ctx, spaceId, view.conversationId, view.suspendedFiberId);
     }
     if (view.conversationId && view.hasCommittedTurn) {
       await ctx.refreshThreadTurns(spaceId, view.conversationId);

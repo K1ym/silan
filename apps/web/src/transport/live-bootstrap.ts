@@ -236,10 +236,13 @@ export async function refreshGrantsFromDaemon(
   spaceId: string,
 ): Promise<void> {
   if (host.getState().connectionMode !== "live") return;
+  if (host.getState().activeSpaceId !== spaceId) return;
   if (host.ledger.getSnapshot().shreddedSpaceIds.includes(spaceId)) return;
   try {
     const res = await host.client.listGrants(spaceId, { activeOnly: true });
-    host.patch({ grants: mapDaemonGrants(res.grants) });
+    if (host.getState().activeSpaceId !== spaceId) return;
+    const otherGrants = host.getState().grants.filter((g) => g.spaceId !== spaceId);
+    host.patch({ grants: [...otherGrants, ...mapDaemonGrants(res.grants)] });
   } catch (err) {
     if (err instanceof DaemonApiError && err.shredded410) {
       host.ledger.reconcileShredded410(err.shredded410, { spaceId });

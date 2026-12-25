@@ -13,6 +13,8 @@ import type {
   ThreadViewSnapshot,
 } from "../state/index.ts";
 import type {
+  FiberRevokeProposalMeta,
+  MessageApprovalModel,
   WorkbenchLiveActivityState,
   WorkbenchMessageItem,
   WorkbenchState,
@@ -58,18 +60,43 @@ export function findRealEntryIdForFiber(
   return match?.entry.entryId ?? null;
 }
 
+function extractMountDisplayName(mountRoot: string): string {
+  const leaf = mountRoot.split(/[\\/]/).filter(Boolean).pop();
+  return leaf || mountRoot || "已挂载目录";
+}
+
+function formatGrantTermSummary(term: FiberRevokeProposalMeta["term"]): string {
+  return term.kind === "until_revoked"
+    ? "持续有效 · 直到你撤销"
+    : `有限期 · 至 ${new Date(term.expiresAtMs).toLocaleDateString("zh-CN")}`;
+}
+
 function projectLedgerEntriesToMessages(
   threadSnap: ThreadViewSnapshot,
   fiberLocks: Readonly<Record<string, FiberLockRecord>>,
   existingMessages: readonly WorkbenchMessageItem[],
+  fiberRevokeProposals: Readonly<Record<string, FiberRevokeProposalMeta>> = {},
 ): WorkbenchMessageItem[] {
-  const existingApprovalsByFiber = new Map<string, NonNullable<WorkbenchMessageItem["approval"]>>();
+  const existingApprovalsByFiber = new Map<string, MessageApprovalModel>();
+  const existingUserByEntryId = new Map<string, WorkbenchMessageItem>();
+  const existingUserByRunId = new Map<string, WorkbenchMessageItem>();
+  const pendingOptimisticUsers: WorkbenchMessageItem[] = [];
+
   for (const m of existingMessages) {
     if (m.approval) {
       existingApprovalsByFiber.set(m.approval.fiberId, m.approval);
     }
+    if (m.kind === "user_turn") {
+      if (m.entryId) existingUserByEntryId.set(m.entryId, m);
+      if (m.runId) existingUserByRunId.set(m.runId, m);
+      if (m.id.startsWith("u_turn_pending_")) {
+        pendingOptimisticUsers.push(m);
+      }
+    }
   }
+
   const messages: WorkbenchMessageItem[] = [];
+  const turnAssistantIndexByTurnId = new Map<string, number>();
 
   for (const turn of threadSnap.turns) {
     const timeLabel = new Date(turn.createdAtMs).toLocaleTimeString("zh-CN", {
@@ -83,6 +110,7 @@ function projectLedgerEntriesToMessages(
       timestampLabel: timeLabel,
       text: turn.userPrompt,
     });
+    turnAssistantIndexByTurnId.set(turn.id, messages.length);
     messages.push({
       id: `${turn.id}_a`,
       entryId: turn.id,
@@ -99,11 +127,13 @@ function projectLedgerEntriesToMessages(
     });
   }
 
+  const consumedOptimisticUserIds = new Set<string>();
+
   for (const entryView of threadSnap.entries) {
     const entry = entryView.entry;
-    const alreadyInTurns = entry.turnId
-      ? threadSnap.turns.some((t) => t.id === entry.turnId)
-      : false;
+    const matchedTurnIdx =
+      entry.turnId !== null ? turnAssistantIndexByTurnId.get(entry.turnId) : undefined;
+    const alreadyInTurns = matchedTurnIdx !== undefined;
 
     const streamingText = entry.streamText;
     const streamingThinking = entryView.streamProgress.thinkingText;
@@ -152,7 +182,7 @@ function projectLedgerEntriesToMessages(
           headline: entryView.pyramidSummary.headline,
           evidenceBullets: entryView.pyramidSummary.evidenceBullets.map((text, idx) => ({
             id: `${entry.entryId}_ev_${idx}`,
-            label: `依据 ${idx + 1}`,
+            lead: `依据 ${idx + 1}`,
             text,
           })),
           immediateApprovalBypass:
@@ -170,57 +200,118 @@ function projectLedgerEntriesToMessages(
 
     const cardMeta = entry.suspendedFiberId ? (fiberLocks[entry.suspendedFiberId]?.cardMeta ?? null) : null;
     const prevApproval = entry.suspendedFiberId ? existingApprovalsByFiber.get(entry.suspendedFiberId) : undefined;
-    const approval =
-      cardMeta && entry.suspendedFiberId
-        ? {
-            fiberId: entry.suspendedFiberId,
-            entryId: entry.entryId,
-            kind: prevApproval?.kind ?? ("grant_or_action" as const),
-            horizon: prevApproval?.horizon ?? cardMeta.approvalHorizon,
-            allowInPlaceTermOverride:
-              prevApproval?.allowInPlaceTermOverride ?? Boolean(cardMeta.allowInPlaceTermOverride),
-            proposedPreset:
-              prevApproval?.proposedPreset ??
-              (cardMeta.approvalHorizon.kind === "until_revoked"
-                ? ("until_revoked" as const)
-                : cardMeta.approvalHorizon.kind === "finite"
-                  ? ("7d" as const)
-                  : ("once_this_turn" as const)),
-            selectedPreset:
-              prevApproval?.selectedPreset ??
-              (cardMeta.approvalHorizon.kind === "until_revoked"
-                ? ("until_revoked" as const)
-                : cardMeta.approvalHorizon.kind === "finite"
-                  ? ("7d" as const)
-                  : ("once_this_turn" as const)),
-            customExpiresAtMs: prevApproval?.customExpiresAtMs,
-            question: cardMeta.summary,
-            boundarySummary:
-              prevApproval?.boundarySummary ??
-              (cardMeta.targetMountRoot
-                ? `仅限目录 ${cardMeta.targetMountRoot}`
-                : "仅执行本次确认的范围内动作"),
-            detailsLines: prevApproval?.detailsLines ?? [cardMeta.summary],
-            proposalDigestSha256:
-              cardMeta.grantProposal?.proposalDigestSha256 ??
-              cardMeta.entrustmentScopeCandidate?.scopeDigestSha256 ??
-              prevApproval?.proposalDigestSha256,
-            grantId: prevApproval?.grantId,
-            folderDisplayName: prevApproval?.folderDisplayName,
-            currentTermSummary: prevApproval?.currentTermSummary,
-            activeRunCount: prevApproval?.activeRunCount,
-            isTermEdited: prevApproval?.isTermEdited,
-          }
-        : prevApproval;
+    const inlineRevokeProposal =
+      (cardMeta as { grantRevokeProposal?: FiberRevokeProposalMeta | null } | null)?.grantRevokeProposal ?? null;
+    const revokeProposal = entry.suspendedFiberId
+      ? (fiberRevokeProposals[entry.suspendedFiberId] ?? inlineRevokeProposal)
+      : null;
 
-    if (alreadyInTurns && !receipt && !awayReport && !approval && !streamingText) {
-      continue;
+    let approval: MessageApprovalModel | undefined = prevApproval;
+    if (entry.suspendedFiberId && (revokeProposal || cardMeta)) {
+      if (revokeProposal) {
+        const folderDisplayName = extractMountDisplayName(revokeProposal.canonicalMountRoot);
+        approval = {
+          fiberId: entry.suspendedFiberId,
+          entryId: entry.entryId,
+          kind: "c3_revoke",
+          horizon: cardMeta?.approvalHorizon ?? prevApproval?.horizon ?? { kind: "once_this_turn" },
+          allowInPlaceTermOverride: false,
+          proposedPreset: "once_this_turn",
+          selectedPreset: "once_this_turn",
+          question: cardMeta?.summary ?? prevApproval?.question ?? `确认立即收回「${folderDisplayName}」目录的持续权限？`,
+          boundarySummary: `仅限目录 ${revokeProposal.canonicalMountRoot}`,
+          detailsLines: prevApproval?.detailsLines ?? [cardMeta?.summary ?? `收回目录「${folderDisplayName}」的持续授权`],
+          proposalDigestSha256: revokeProposal.proposalDigestSha256,
+          grantId: revokeProposal.grantId,
+          folderDisplayName,
+          currentTermSummary: prevApproval?.currentTermSummary ?? formatGrantTermSummary(revokeProposal.term),
+          activeRunCount: prevApproval?.activeRunCount ?? 0,
+        };
+      } else if (cardMeta) {
+        approval = {
+          fiberId: entry.suspendedFiberId,
+          entryId: entry.entryId,
+          kind: prevApproval?.kind ?? "grant_or_action",
+          horizon: prevApproval?.horizon ?? cardMeta.approvalHorizon,
+          allowInPlaceTermOverride:
+            prevApproval?.allowInPlaceTermOverride ?? Boolean(cardMeta.allowInPlaceTermOverride),
+          proposedPreset:
+            prevApproval?.proposedPreset ??
+            (cardMeta.approvalHorizon.kind === "until_revoked"
+              ? "until_revoked"
+              : cardMeta.approvalHorizon.kind === "finite"
+                ? "7d"
+                : "once_this_turn"),
+          selectedPreset:
+            prevApproval?.selectedPreset ??
+            (cardMeta.approvalHorizon.kind === "until_revoked"
+              ? "until_revoked"
+              : cardMeta.approvalHorizon.kind === "finite"
+                ? "7d"
+                : "once_this_turn"),
+          customExpiresAtMs: prevApproval?.customExpiresAtMs,
+          question: cardMeta.summary,
+          boundarySummary:
+            prevApproval?.boundarySummary ??
+            (cardMeta.targetMountRoot
+              ? `仅限目录 ${cardMeta.targetMountRoot}`
+              : "仅执行本次确认的范围内动作"),
+          detailsLines: prevApproval?.detailsLines ?? [cardMeta.summary],
+          proposalDigestSha256:
+            cardMeta.grantProposal?.proposalDigestSha256 ??
+            cardMeta.entrustmentScopeCandidate?.scopeDigestSha256 ??
+            prevApproval?.proposalDigestSha256,
+          grantId: prevApproval?.grantId,
+          folderDisplayName: prevApproval?.folderDisplayName,
+          currentTermSummary: prevApproval?.currentTermSummary,
+          activeRunCount: prevApproval?.activeRunCount,
+          isTermEdited: prevApproval?.isTermEdited,
+        };
+      }
     }
 
     const isStreaming =
       entry.phase === "streaming" ||
       entry.phase === "detached_running" ||
       entry.phase === "stopping";
+    const thinkingSummary = streamingThinking
+      ? streamingThinking.slice(0, 60)
+      : toolSteps.length > 0
+        ? `已执行 ${toolSteps.length} 项步骤`
+        : undefined;
+
+    // [R2-B1]: When already committed in `threadSnap.turns`, NEVER emit a duplicate assistant bubble!
+    // Merge receipt / awayReport / approval / thinkingSteps onto the committed `${entry.turnId}_a` message.
+    if (alreadyInTurns) {
+      const matchedOptUser =
+        existingUserByEntryId.get(entry.entryId) ??
+        (entry.runId ? existingUserByRunId.get(entry.runId) : undefined);
+      if (matchedOptUser) consumedOptimisticUserIds.add(matchedOptUser.id);
+
+      const baseMsg = messages[matchedTurnIdx]!;
+      messages[matchedTurnIdx] = {
+        ...baseMsg,
+        runId: entry.runId ?? baseMsg.runId,
+        ...(thinkingSummary ? { thinkingStatus: "done" as const, thinkingSummary } : {}),
+        ...(toolSteps.length > 0 ? { thinkingSteps: toolSteps } : {}),
+        ...(receipt ? { receipt } : {}),
+        ...(awayReport ? { awayReport } : {}),
+        ...(approval ? { approval } : {}),
+      };
+      continue;
+    }
+
+    // [R2-B1]: While streaming / uncommitted, keep the matching optimistic user_turn right before the assistant stream!
+    const matchedUser =
+      existingUserByEntryId.get(entry.entryId) ??
+      (entry.runId ? existingUserByRunId.get(entry.runId) : undefined) ??
+      (isStreaming
+        ? pendingOptimisticUsers.find((u) => !consumedOptimisticUserIds.has(u.id))
+        : undefined);
+    if (matchedUser && !consumedOptimisticUserIds.has(matchedUser.id)) {
+      consumedOptimisticUserIds.add(matchedUser.id);
+      messages.push(matchedUser);
+    }
 
     messages.push({
       id: `ledger_${entry.entryId}`,
@@ -230,16 +321,22 @@ function projectLedgerEntriesToMessages(
       streaming: isStreaming,
       text: streamingText || (isStreaming ? "正在处理中…" : undefined),
       thinkingStatus: isStreaming ? "thinking" : "done",
-      thinkingSummary: streamingThinking
-        ? streamingThinking.slice(0, 60)
-        : toolSteps.length > 0
-          ? `已执行 ${toolSteps.length} 项步骤`
-          : undefined,
+      thinkingSummary,
       thinkingSteps: toolSteps.length > 0 ? toolSteps : undefined,
       receipt,
       awayReport,
       approval,
     });
+  }
+
+  // Keep any still-pending local user_turn that hasn't produced its first stream fragment or committed turn yet
+  for (const pendingUser of pendingOptimisticUsers) {
+    if (consumedOptimisticUserIds.has(pendingUser.id)) continue;
+    const alreadyCommittedByTurn =
+      pendingUser.entryId !== undefined && turnAssistantIndexByTurnId.has(pendingUser.entryId);
+    if (!alreadyCommittedByTurn) {
+      messages.push(pendingUser);
+    }
   }
 
   return messages;
@@ -298,7 +395,9 @@ function projectLiveActivityFromLedger(
               ? "已停止本轮处理 · 已保存成果完好保留"
               : ev.terminalOutcome === "completed"
                 ? "本轮处理已完成"
-                : ev.streamProgress.toolProgress.at(-1)?.toolName ?? prevLive.stepLabel ?? "正在整理本机上下文…",
+                : prevLive.stepLabel && prevLive.stepLabel !== "处理中 · 正在同步本机进展"
+                  ? prevLive.stepLabel
+                  : ev.streamProgress.toolProgress.at(-1)?.toolName ?? prevLive.stepLabel ?? "正在整理本机上下文…",
         steps: steps.length > 0 ? steps : prevLive.steps,
       };
     }
@@ -347,7 +446,12 @@ export function projectLedgerIntoWorkbenchState(
     if (ledgerThread?.tombstoned) continue;
 
     if (state.connectionMode === "live" && ledgerThread) {
-      const projectedMessages = projectLedgerEntriesToMessages(ledgerThread, ledgerSnap.fiberLocks, thread.messages);
+      const projectedMessages = projectLedgerEntriesToMessages(
+        ledgerThread,
+        ledgerSnap.fiberLocks,
+        thread.messages,
+        state.fiberRevokeProposals ?? {},
+      );
       const hasPending = ledgerThread.pendingApprovals.length > 0;
       const hasRunning = ledgerThread.entries.some(
         (e) =>

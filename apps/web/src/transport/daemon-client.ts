@@ -4,6 +4,7 @@ import {
   DetachedRunStatusViewSchema,
   S2RunStopResponseSchema,
   type ApiConflictError,
+  type BatchCoEditManifest,
   type CompartmentShreddedError,
   type ConversationTurnsResponse,
   type DaemonEvent,
@@ -33,6 +34,8 @@ import {
   type SpaceFileReadResponse,
   type SpaceFilesListResponse,
   type SseEventMessage,
+  type StageS2BatchRequestInput,
+  type SuspendedFiberDetail,
   type WsTicketResponse,
 } from "./types.ts";
 
@@ -380,7 +383,7 @@ export class SilanDaemonClient {
     return S2RunStopResponseSchema.parse(raw);
   }
 
-  getS2Fiber(spaceId: string, fiberId: string, signal?: AbortSignal): Promise<{ fiber: Record<string, unknown> }> {
+  getS2Fiber(spaceId: string, fiberId: string, signal?: AbortSignal): Promise<{ fiber: SuspendedFiberDetail }> {
     return this.requestJson(
       "GET",
       `/api/spaces/${encodeURIComponent(spaceId)}/s2/fibers/${encodeURIComponent(fiberId)}`,
@@ -401,8 +404,19 @@ export class SilanDaemonClient {
     );
   }
 
-  listS2Batches(spaceId: string, signal?: AbortSignal): Promise<{ batches: ReadonlyArray<Record<string, unknown>> }> {
+  listS2Batches(spaceId: string, signal?: AbortSignal): Promise<{ batches: readonly BatchCoEditManifest[] }> {
     return this.requestJson("GET", `/api/spaces/${encodeURIComponent(spaceId)}/s2/batches`, { signal });
+  }
+
+  stageS2Batch(
+    spaceId: string,
+    input: StageS2BatchRequestInput,
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", `/api/spaces/${encodeURIComponent(spaceId)}/s2/batches`, {
+      body: input,
+      signal,
+    });
   }
 
   undoS2Batch(spaceId: string, batchId: string, signal?: AbortSignal): Promise<Record<string, unknown>> {

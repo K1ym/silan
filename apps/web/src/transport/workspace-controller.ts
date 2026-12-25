@@ -15,7 +15,7 @@ import type {
 } from "../workbench/types.ts";
 import { SilanDaemonClient } from "./daemon-client.ts";
 import { mapDaemonNote, toContractApprovalHorizon } from "./daemon-hydration.ts";
-import { projectLedgerIntoWorkbenchState } from "./ledger-projection.ts";
+import { findRealEntryIdForFiber, projectLedgerIntoWorkbenchState } from "./ledger-projection.ts";
 import {
   describeDaemonError,
   executeLiveDecideApproval,
@@ -94,9 +94,9 @@ export class WorkspaceController {
         compartmentId: space?.compartmentId ?? null,
         initialCursor: 0,
       });
-      // Register demo approval cards into the real ThreadStateLedger so Rule 4 owns locks everywhere
+      // Register demo approval cards (grant_or_action & c3_revoke) into ThreadStateLedger so Rule 4 owns locks everywhere
       for (const msg of thread.messages) {
-        if (msg.approval && msg.approval.kind === "grant_or_action") {
+        if (msg.approval) {
           this.ledger.registerApprovalCard(
             thread.spaceId,
             thread.conversationId,
@@ -284,7 +284,7 @@ export class WorkspaceController {
         }
       },
       onGrantEvent: (ev) => {
-        if (ev.spaceId) {
+        if (ev.spaceId && ev.spaceId === this.state.activeSpaceId) {
           void refreshGrantsFromDaemon(this.bootstrapHost(), ev.spaceId);
         }
       },
@@ -605,16 +605,36 @@ export class WorkspaceController {
       return executeLiveDecideApproval(this.liveCtx(), thread, fiberId, approved, opts);
     }
 
-    const existing = this.state.fiberDecisions[fiberId] ?? "pending";
-    if (existing !== "pending") return false;
-    const settledState = approved ? "settled" : "rejected";
+    // [R2-M3]: Settle offline_demo approvals through ThreadStateLedger locks so later ledger events NEVER revert to pending
+    const ownerThread =
+      this.state.threads.find((t) => t.messages.some((m) => m.approval?.fiberId === fiberId)) ?? thread;
+    const now = Date.now();
+    const entryId = findRealEntryIdForFiber(this.ledger, ownerThread.id, fiberId) ?? `entry_${fiberId}`;
+    const beginRes = this.ledger.beginFiberDecision({
+      spaceId: ownerThread.spaceId,
+      conversationId: ownerThread.conversationId,
+      entryId,
+      fiberId,
+      approved,
+      occurredAtMs: now,
+      sourceSurface: "chat_card",
+    });
+    if (!beginRes.applied) return false;
+    this.ledger.reconcileResumeResponse(
+      ownerThread.spaceId,
+      ownerThread.conversationId,
+      entryId,
+      fiberId,
+      { status: approved ? "committed" : "rejected", fiberId },
+      now,
+    );
+
     const nextGrants =
       opts?.isRevoke && approved && opts.grantId
         ? this.state.grants.map((g) => (g.grantId === opts.grantId ? { ...g, status: "revoked" as const } : g))
         : this.state.grants;
 
     this.patch({
-      fiberDecisions: { ...this.state.fiberDecisions, [fiberId]: settledState },
       grants: nextGrants,
       threads: this.state.threads.map((t) =>
         t.messages.some((m) => m.approval?.fiberId === fiberId)
@@ -622,7 +642,7 @@ export class WorkspaceController {
           : t,
       ),
       feedReceipts: this.state.feedReceipts.map((r) =>
-        r.threadId === thread.id && r.status === "waiting" ? { ...r, status: "done" } : r,
+        r.threadId === ownerThread.id && r.status === "waiting" ? { ...r, status: "done" } : r,
       ),
     });
     this.showToast(
@@ -665,8 +685,11 @@ export class WorkspaceController {
       try {
         if (!batchId && spaceId) {
           const listed = await this.client.listS2Batches(spaceId);
-          const candidate = listed.batches.find((b) => typeof b.batchId === "string" && b.undoable === true);
-          batchId = typeof candidate?.batchId === "string" ? candidate.batchId : null;
+          const undoableStatuses = new Set<string>(["committed", "partially_applied"]);
+          const candidate = [...listed.batches]
+            .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+            .find((b) => undoableStatuses.has(b.status));
+          batchId = candidate?.batchId ?? null;
         }
         if (!spaceId || !batchId) {
           this.showToast("当前空间没有可撤回的批量修改记录。");

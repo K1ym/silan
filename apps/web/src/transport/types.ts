@@ -1,11 +1,15 @@
 import type {
   ApiConflictError,
+  ApprovalTimeHorizon,
+  BatchCoEditManifest,
   CompartmentShreddedError,
   ConversationTurnsResponse,
   DaemonEvent,
   DetachedRunStatusView,
   NoteDocument,
   RuntimeModelSettings,
+  S2BatchFilePatch,
+  S2BatchNotePatch,
   S2ResumeResponse,
   S2RunStopResponse,
   Space,
@@ -16,6 +20,10 @@ import type {
   WorkspaceGrant,
   WorkspaceGrantDecision,
   WorkspaceGrantListResponse,
+  WorkspaceGrantProposal,
+  WorkspaceGrantRevokeProposal,
+  WorkspaceGrantScopeCandidate,
+  WorkspaceGrantTermOverridePreset,
 } from "@silan/contracts";
 
 export interface AuthSessionResponse {
@@ -193,14 +201,44 @@ export interface DaemonClientOptions {
   readonly fetchImpl?: typeof fetch;
 }
 
+export interface SuspendedFiberDetail {
+  readonly fiberId: string;
+  readonly spaceId: string;
+  readonly kind: "batch_coedit" | "confirmation" | "mcp_effect";
+  readonly status: "suspended" | "resumed" | "rejected" | "stale";
+  readonly batchId: string | null;
+  readonly summary: string;
+  readonly approvalHorizon?: ApprovalTimeHorizon | null;
+  readonly grantProposal?: WorkspaceGrantProposal | null;
+  readonly grantRevokeProposal?: WorkspaceGrantRevokeProposal | null;
+  readonly entrustmentScopeCandidate?: WorkspaceGrantScopeCandidate | null;
+  readonly allowInPlaceTermOverride?: boolean;
+  readonly allowedTermOverridePresets?: readonly WorkspaceGrantTermOverridePreset[];
+  readonly targetMountRoot?: string | null;
+  readonly conversationId?: string | null;
+  readonly turnId?: string | null;
+  readonly toolName?: string | null;
+}
+
+export interface StageS2BatchRequestInput {
+  readonly summary: string;
+  readonly files?: readonly S2BatchFilePatch[];
+  readonly notes?: readonly S2BatchNotePatch[];
+  readonly forceAsk?: boolean;
+}
+
 export type {
   ApiConflictError,
+  ApprovalTimeHorizon,
+  BatchCoEditManifest,
   CompartmentShreddedError,
   ConversationTurnsResponse,
   DaemonEvent,
   DetachedRunStatusView,
   NoteDocument,
   RuntimeModelSettings,
+  S2BatchFilePatch,
+  S2BatchNotePatch,
   S2ResumeResponse,
   S2RunStopResponse,
   Space,
@@ -211,4 +249,8 @@ export type {
   WorkspaceGrant,
   WorkspaceGrantDecision,
   WorkspaceGrantListResponse,
+  WorkspaceGrantProposal,
+  WorkspaceGrantRevokeProposal,
+  WorkspaceGrantScopeCandidate,
+  WorkspaceGrantTermOverridePreset,
 };
