@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   DEEP_READ_RECALC_PLAYBOOK,
   listBuiltInPlaybooks,
+  PlaybookShadowGateBlockedError,
   PlaybookStoreError,
   PlaybookVersionConflictError,
   compilePlaybookV2ToPlanInput,
@@ -17,9 +18,16 @@ import {
   type RecalcRule,
 } from "../../../../packages/cognition/src/index.ts";
 import {
+  evaluatePlaybookEvolutionShadowGate,
+  summarizeShadowGateForStorage,
+  type PlaybookShadowProposalCandidate,
+  type PlaybookShadowReplayCase,
+} from "../../../../packages/cognition/src/playbook-v2-shadow-gate.ts";
+import {
   CreatePlaybookV2InputSchema,
   IdSchema,
   IsolationMaskConfigSchema,
+  PlaybookEvolutionProposalSchema,
   PlaybookRunV2Schema,
   PlaybookSourceBundleSchema,
   ReflectPlaybookInputSchema,
@@ -34,6 +42,7 @@ import { PlainFolderPort } from "../../../../packages/ports/src/fs/index.ts";
 import { computeHarnessClosureHash, runSandboxedScriptAsync } from "../../../../packages/sandbox/src/index.ts";
 import { captureRunBasis, isBotCompartmentShredded, isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { scrubIsolatedText } from "../runtime/isolated-runner.ts";
+import { inspectRing0CompartmentRecords } from "../stores/ring0-inspect.ts";
 import {
   DAEMON_PORT_ID,
   isIsolatedCompartmentId,
@@ -87,6 +96,59 @@ const RunDeepReadRecalcBodySchema = z
     toleranceRel: z.number().finite().nonnegative().optional(),
   })
   .strict();
+
+const RollbackPlaybookBodySchema = z.object({ targetVersion: z.number().int().min(1).optional() }).strict();
+
+const ShadowStepConstraintSchema = z
+  .object({
+    stepIndex: z.number().int().nonnegative().max(64),
+    forbiddenBindings: z.array(z.string().trim().min(1).max(40)).max(16).optional(),
+    requiredBindings: z.array(z.string().trim().min(1).max(40)).max(16).optional(),
+    incompatibleHintCodes: z.array(z.string().trim().min(1).max(80)).max(16).optional(),
+  })
+  .strict();
+
+const ProposeEvolutionBodySchema = z
+  .object({
+    maxRunsToAnalyze: z.number().int().min(1).max(30).default(10),
+    contributorBotIds: z.array(IdSchema).max(32).default([]),
+    candidatePatchOps: z.array(z.record(z.string(), z.unknown())).max(32).optional(),
+    evidenceTelemetryIds: z.array(z.string().max(128)).max(64).optional(),
+    rationale: z.string().trim().min(1).max(1000).optional(),
+    regressionCases: z
+      .array(
+        z
+          .object({
+            caseId: z.string().trim().min(1).max(128),
+            profile: z.string().trim().min(1).max(80).default("general"),
+            temporalSlice: z.string().trim().min(1).max(80).default("general"),
+            baselineHealthy: z.boolean().optional(),
+            requiredPredicateIds: z.array(IdSchema).max(32).optional(),
+            stepConstraints: z.array(ShadowStepConstraintSchema).max(32).optional(),
+          })
+          .strict(),
+      )
+      .max(64)
+      .optional(),
+  })
+  .strict();
+
+function resolveSpaceShadowRootRecordId(deps: PlaybookRouteDeps, space: Space): string {
+  for (const rid of deps.store.listCompartmentRecords(space.compartmentId)) {
+    if (deps.kernel.getHoldShredState(rid) === "Active") return rid;
+  }
+  const activeRing0 = inspectRing0CompartmentRecords(deps.kernel.dbPath, space.compartmentId).find((r) => r.holdShredState === "Active");
+  if (activeRing0) return activeRing0.id;
+  deps.kekManager.ensureCompartmentKek(deps.kernel, space.compartmentId);
+  const rootId = `rec_space_shadow_root_${space.id}_${crypto.randomBytes(4).toString("hex")}`;
+  deps.kernel.appendRecord({
+    id: rootId, compartment: space.compartmentId, worldScope: "real", modality: "Is", provenance: "stated",
+    portId: DAEMON_PORT_ID, plaintext: JSON.stringify({ kind: "space_shadow_root_anchor", spaceId: space.id }),
+    sensitive: true, indexInFts: false,
+  });
+  deps.store.trackCompartmentRecord(space.compartmentId, rootId);
+  return rootId;
+}
 
 export function validatePlaybookBots(
   deps: Pick<RouteStorageCoreDeps, "store"> & Pick<RouteMemoryWikiDeps, "memoryStore">,
@@ -227,7 +289,7 @@ export function registerPlaybookV2Routes(
     if (!auth.isHuman) return c.json({ error: "SovereignGateDenied" }, 403);
     const res = resolveActiveSpace(auth, c.req.param("spaceId"));
     if (!res.ok) return c.json({ error: res.error }, res.status);
-    const existing = deps.playbookStore.getLatestPlaybookBySlug(res.space.id, "deep-read-recalc-v1");
+    const existing = deps.playbookStore.getActivePlaybookBySlug(res.space.id, "deep-read-recalc-v1");
     if (existing) return c.json({ playbook: existing, alreadyUpcasted: true }, 200);
     const upcasted = upcastPlaybookV1ToV2(DEEP_READ_RECALC_PLAYBOOK, {
       spaceId: res.space.id,
@@ -246,11 +308,58 @@ export function registerPlaybookV2Routes(
     return c.json({ playbook: saved, alreadyUpcasted: false }, 201);
   });
 
+  app.get("/api/spaces/:spaceId/playbooks/v2/:slug/versions", (c) => {
+    const res = resolveActiveSpace(c.get("auth"), c.req.param("spaceId"));
+    if (!res.ok) return c.json({ error: res.error }, res.status);
+    const slugOrId = c.req.param("slug");
+    const byId = deps.playbookStore.getPlaybook(slugOrId);
+    const resolvedSlug = byId && byId.spaceId === res.space.id ? byId.slug : slugOrId;
+    const versions = deps.playbookStore.listPlaybookVersions(res.space.id, resolvedSlug);
+    if (versions.length === 0) return c.json({ error: "PlaybookNotFound" }, 404);
+    const activeVersion = versions.find((v) => v.isActive)?.version ?? versions[0]!.version;
+    return c.json({ slug: resolvedSlug, activeVersion, versions });
+  });
+
+  app.post("/api/spaces/:spaceId/playbooks/v2/:slug/rollback", async (c) => {
+    const auth = c.get("auth");
+    if (!auth.isHuman) return c.json({ error: "SovereignGateDenied: rolling back Playbook versions requires human authority" }, 403);
+    const res = resolveActiveSpace(auth, c.req.param("spaceId"));
+    if (!res.ok) return c.json({ error: res.error }, res.status);
+    const parsed = await parseJsonBody(c.req.raw, RollbackPlaybookBodySchema);
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    const slugOrId = c.req.param("slug");
+    const byId = deps.playbookStore.getPlaybook(slugOrId);
+    const resolvedSlug = byId && byId.spaceId === res.space.id ? byId.slug : slugOrId;
+    try {
+      const rolled = deps.playbookStore.rollbackPlaybookVersion(res.space.id, resolvedSlug, parsed.data.targetVersion);
+      deps.store.emitEvent({
+        type: "playbook.version_published",
+        spaceId: res.space.id,
+        entityId: rolled.playbook.id,
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+        payload: {
+          playbookId: rolled.playbook.id,
+          slug: rolled.slug,
+          version: rolled.activeVersion,
+          previousVersion: rolled.previousVersion,
+          action: "rollback",
+        },
+      });
+      return c.json(rolled);
+    } catch (err) {
+      if (err instanceof PlaybookStoreError) {
+        const status = err.code === "PlaybookRollbackUnavailable" ? 409 : 404;
+        return c.json({ error: err.message }, status);
+      }
+      return c.json({ error: err instanceof Error ? err.message : "PlaybookRollbackFailed" }, 400);
+    }
+  });
+
   app.get("/api/spaces/:spaceId/playbooks/v2/:id", (c) => {
     const res = resolveActiveSpace(c.get("auth"), c.req.param("spaceId"));
     if (!res.ok) return c.json({ error: res.error }, res.status);
     const idOrSlug = c.req.param("id");
-    const pb = deps.playbookStore.getPlaybook(idOrSlug) ?? deps.playbookStore.getLatestPlaybookBySlug(res.space.id, idOrSlug);
+    const pb = deps.playbookStore.getPlaybook(idOrSlug) ?? deps.playbookStore.getActivePlaybookBySlug(res.space.id, idOrSlug);
     if (!pb || pb.spaceId !== res.space.id) return c.json({ error: "PlaybookNotFound" }, 404);
     const runs = deps.playbookStore.listRuns(pb.id, res.space.id, 30);
     const proposals = deps.playbookStore.listProposals(res.space.id, pb.id);
@@ -261,7 +370,7 @@ export function registerPlaybookV2Routes(
     const res = resolveActiveSpace(c.get("auth"), c.req.param("spaceId"));
     if (!res.ok) return c.json({ error: res.error }, res.status);
     const idOrSlug = c.req.param("id");
-    const pb = deps.playbookStore.getPlaybook(idOrSlug) ?? deps.playbookStore.getLatestPlaybookBySlug(res.space.id, idOrSlug);
+    const pb = deps.playbookStore.getPlaybook(idOrSlug) ?? deps.playbookStore.getActivePlaybookBySlug(res.space.id, idOrSlug);
     if (!pb || pb.spaceId !== res.space.id) return c.json({ error: "PlaybookNotFound" }, 404);
     const rawLimit = Number(c.req.query("limit") ?? "30");
     const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, Math.floor(rawLimit))) : 30;
@@ -274,7 +383,7 @@ export function registerPlaybookV2Routes(
     const res = resolveActiveSpace(auth, c.req.param("spaceId"));
     if (!res.ok) return c.json({ error: res.error }, res.status);
     const idOrSlug = c.req.param("id");
-    const pb = deps.playbookStore.getPlaybook(idOrSlug) ?? deps.playbookStore.getLatestPlaybookBySlug(res.space.id, idOrSlug);
+    const pb = deps.playbookStore.getPlaybook(idOrSlug) ?? deps.playbookStore.getActivePlaybookBySlug(res.space.id, idOrSlug);
     if (!pb || pb.spaceId !== res.space.id) return c.json({ error: "PlaybookNotFound" }, 404);
     const parsed = await parseJsonBody(
       c.req.raw,
@@ -306,7 +415,7 @@ export function registerPlaybookV2Routes(
     if (!res.ok) return c.json({ error: res.error }, res.status);
     const idOrSlug = c.req.param("id");
     const pb: PlaybookDefinitionV2 | null =
-      deps.playbookStore.getPlaybook(idOrSlug) ?? deps.playbookStore.getLatestPlaybookBySlug(res.space.id, idOrSlug);
+      deps.playbookStore.getPlaybook(idOrSlug) ?? deps.playbookStore.getActivePlaybookBySlug(res.space.id, idOrSlug);
     if (!pb || pb.spaceId !== res.space.id) return c.json({ error: "PlaybookNotFound" }, 404);
 
     const parsed = await parseJsonBody(c.req.raw, RunPlaybookV2InputSchema);
@@ -579,42 +688,78 @@ export function registerPlaybookV2Routes(
     return c.json({ run, planRun: deps.planStore.getPlanRunBundle(planBundle.run.id) });
   });
 
-  app.post("/api/spaces/:spaceId/playbooks/v2/:id/reflect", async (c) => {
+  const handleProposeEvolution = async (
+    c: { get: (k: "auth") => DaemonVariables["auth"]; req: { param: (k: string) => string; raw: Request }; json: (b: unknown, s?: number) => Response },
+    allowCustomCandidate: boolean,
+  ) => {
     const res = resolveActiveSpace(c.get("auth"), c.req.param("spaceId"));
     if (!res.ok) return c.json({ error: res.error }, res.status);
     const idOrSlug = c.req.param("id");
-    const pb = deps.playbookStore.getPlaybook(idOrSlug) ?? deps.playbookStore.getLatestPlaybookBySlug(res.space.id, idOrSlug);
+    const pb = deps.playbookStore.getPlaybook(idOrSlug) ?? deps.playbookStore.getActivePlaybookBySlug(res.space.id, idOrSlug);
     if (!pb || pb.spaceId !== res.space.id) return c.json({ error: "PlaybookNotFound" }, 404);
-    const parsed = await parseJsonBody(c.req.raw, ReflectPlaybookInputSchema);
+
+    const parsed = allowCustomCandidate
+      ? await parseJsonBody(c.req.raw, ProposeEvolutionBodySchema)
+      : await parseJsonBody(c.req.raw, ReflectPlaybookInputSchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-    const reflectBotIds = [
-      ...new Set([
-        ...pb.contributorBotIds,
-        ...pb.steps.map((s) => s.botId).filter((b): b is string => Boolean(b)),
-        ...parsed.data.contributorBotIds,
-      ]),
-    ];
+    const body = parsed.data as z.infer<typeof ProposeEvolutionBodySchema>;
+
+    const reflectBotIds = [...new Set([...pb.contributorBotIds, ...pb.steps.map((s) => s.botId).filter((b): b is string => Boolean(b)), ...body.contributorBotIds])];
     const reflectBotCheck = validatePlaybookBots(deps, res.space, reflectBotIds);
     if (!reflectBotCheck.ok) return c.json({ error: reflectBotCheck.error }, reflectBotCheck.status);
 
-    const runs = deps.playbookStore.listRuns(pb.id, res.space.id, parsed.data.maxRunsToAnalyze);
-    const candidate = proposePlaybookEvolutionFromTelemetry({
-      playbook: pb,
+    const runs = deps.playbookStore.listRuns(pb.id, res.space.id, body.maxRunsToAnalyze);
+    const now = deps.nowMs();
+    const candidateProposal: PlaybookShadowProposalCandidate | null =
+      allowCustomCandidate && body.candidatePatchOps
+        ? {
+            id: `pbprop_${crypto.randomBytes(8).toString("hex")}`,
+            playbookId: pb.id,
+            baseVersion: pb.version,
+            evidenceTelemetryIds: body.evidenceTelemetryIds ?? [],
+            rationale: body.rationale ?? "Submitted candidate evolution patch for shadow regression evaluation.",
+            patchOps: body.candidatePatchOps,
+            contributorBotIds: body.contributorBotIds,
+          }
+        : proposePlaybookEvolutionFromTelemetry({ playbook: pb, runs, nowMs: now, contributorBotIds: body.contributorBotIds });
+    if (!candidateProposal) return c.json({ proposal: null, shadowGate: null, reason: "NoActionableTelemetryFriction" });
+
+    const shadowGate = await evaluatePlaybookEvolutionShadowGate({
+      baselinePlaybook: pb,
+      proposal: candidateProposal,
       runs,
-      nowMs: deps.nowMs(),
-      contributorBotIds: parsed.data.contributorBotIds,
+      regressionCases: allowCustomCandidate ? (body.regressionCases as PlaybookShadowReplayCase[] | undefined) : undefined,
+      shadowAudit: { kernel: deps.kernel, compartmentId: res.space.compartmentId, sourceRecordId: resolveSpaceShadowRootRecordId(deps, res.space) },
+      nowMs: now,
     });
-    if (!candidate) return c.json({ proposal: null, reason: "NoActionableTelemetryFriction" });
-    const saved = deps.playbookStore.createProposal(candidate, reflectBotCheck.botCompartments);
+    if (shadowGate.shadowRecordId) deps.store.trackCompartmentRecord(res.space.compartmentId, shadowGate.shadowRecordId);
+
+    const schemaParsed = PlaybookEvolutionProposalSchema.safeParse({
+      id: candidateProposal.id ?? `pbprop_${crypto.randomBytes(8).toString("hex")}`,
+      playbookId: pb.id, spaceId: res.space.id, compartmentId: res.space.compartmentId, baseVersion: pb.version, status: "pending",
+      evidenceTelemetryIds: candidateProposal.evidenceTelemetryIds,
+      rationale: candidateProposal.rationale ?? "Playbook evolution proposal",
+      patchOps: candidateProposal.patchOps,
+      contributorBotIds: [...new Set(candidateProposal.contributorBotIds ?? [])],
+      publishedVersion: null, createdAtMs: now, resolvedAtMs: null,
+    });
+    if (!schemaParsed.success) return c.json({ error: "PlaybookShadowGateBlocked", proposal: null, shadowGate }, 422);
+
+    const saved = deps.playbookStore.createProposal(schemaParsed.data, reflectBotCheck.botCompartments);
+    deps.playbookStore.recordProposalShadowGate({
+      proposalId: saved.id, playbookId: pb.id, spaceId: res.space.id, compartmentId: res.space.compartmentId,
+      passed: shadowGate.passed, evidenceLine: shadowGate.evidenceLine, shadowRecordId: shadowGate.shadowRecordId,
+      report: summarizeShadowGateForStorage(shadowGate), evaluatedAtMs: shadowGate.evaluatedAtMs,
+    });
     deps.store.emitEvent({
-      type: "playbook.proposal_created",
-      spaceId: res.space.id,
-      entityId: saved.id,
-      authorityEpoch: deps.kernel.getAuthorityEpoch(),
-      payload: { proposalId: saved.id, playbookId: pb.id, baseVersion: saved.baseVersion, opCount: saved.patchOps.length },
+      type: "playbook.proposal_created", spaceId: res.space.id, entityId: saved.id, authorityEpoch: deps.kernel.getAuthorityEpoch(),
+      payload: { proposalId: saved.id, playbookId: pb.id, baseVersion: saved.baseVersion, opCount: saved.patchOps.length, shadowGatePassed: shadowGate.passed, shadowRecordId: shadowGate.shadowRecordId },
     });
-    return c.json({ proposal: saved }, 201);
-  });
+    return c.json({ proposal: saved, shadowGate, ...(shadowGate.passed ? {} : { error: "PlaybookShadowGateBlocked" }) }, shadowGate.passed ? 201 : 422);
+  };
+
+  app.post("/api/spaces/:spaceId/playbooks/v2/:id/reflect", (c) => handleProposeEvolution(c as never, false));
+  app.post("/api/spaces/:spaceId/playbooks/v2/:id/propose-evolution", (c) => handleProposeEvolution(c as never, true));
 
   const handleResolveProposal = async (c: { get: (k: "auth") => DaemonVariables["auth"]; req: { param: (k: string) => string; raw: Request }; json: (b: unknown, s?: number) => Response }, forcedDecision?: "approve") => {
     const auth = c.get("auth");
@@ -630,48 +775,41 @@ export function registerPlaybookV2Routes(
     }
     try {
       const idOrSlug = c.req.param("id");
-      const targetPb = deps.playbookStore.getPlaybook(idOrSlug) ?? deps.playbookStore.getLatestPlaybookBySlug(res.space.id, idOrSlug);
+      const targetPb = deps.playbookStore.getPlaybook(idOrSlug) ?? deps.playbookStore.getActivePlaybookBySlug(res.space.id, idOrSlug);
       if (!targetPb || targetPb.spaceId !== res.space.id) return c.json({ error: "PlaybookNotFound" }, 404);
       const existing = deps.playbookStore.listProposals(res.space.id).find((p) => p.id === proposalId);
       const existingPb = existing ? deps.playbookStore.getPlaybook(existing.playbookId) : null;
-      if (!existing || !existingPb || existingPb.slug !== targetPb.slug) {
-        return c.json({ error: `PlaybookProposalNotFound: '${proposalId}'` }, 404);
-      }
+      if (!existing || !existingPb || existingPb.slug !== targetPb.slug) return c.json({ error: `PlaybookProposalNotFound: '${proposalId}'` }, 404);
       const latest = deps.playbookStore.getLatestPlaybookBySlug(res.space.id, targetPb.slug);
-      const botIds = [
-        ...new Set([
-          ...existing.contributorBotIds,
-          ...existingPb.contributorBotIds,
-          ...existingPb.steps.map((s) => s.botId).filter((b): b is string => Boolean(b)),
-          ...(latest?.contributorBotIds ?? []),
-          ...(latest?.steps.map((s) => s.botId).filter((b): b is string => Boolean(b)) ?? []),
-        ]),
-      ];
+      const botIds = [...new Set([...existing.contributorBotIds, ...existingPb.contributorBotIds, ...existingPb.steps.map((s) => s.botId).filter((b): b is string => Boolean(b)), ...(latest?.contributorBotIds ?? []), ...(latest?.steps.map((s) => s.botId).filter((b): b is string => Boolean(b)) ?? [])])];
       let botCompartments: ReadonlyMap<string, string>;
       if (decision === "approve") {
         const botCheck = validatePlaybookBots(deps, res.space, botIds);
         if (!botCheck.ok) return c.json({ error: botCheck.error }, botCheck.status);
         botCompartments = botCheck.botCompartments;
+        let storedGate = deps.playbookStore.getProposalShadowGate(existing.id, res.space.id);
+        if (!storedGate) {
+          const onTheFly = await evaluatePlaybookEvolutionShadowGate({ baselinePlaybook: existingPb, proposal: existing, runs: deps.playbookStore.listRuns(existingPb.id, res.space.id, 30), nowMs: deps.nowMs() });
+          storedGate = deps.playbookStore.recordProposalShadowGate({
+            proposalId: existing.id, playbookId: existingPb.id, spaceId: res.space.id, compartmentId: res.space.compartmentId,
+            passed: onTheFly.passed, evidenceLine: onTheFly.evidenceLine, shadowRecordId: onTheFly.shadowRecordId,
+            report: summarizeShadowGateForStorage(onTheFly), evaluatedAtMs: onTheFly.evaluatedAtMs,
+          });
+        }
+        if (!storedGate.passed) return c.json({ error: `PlaybookShadowGateBlocked: ${storedGate.evidenceLine}`, shadowGate: storedGate.report }, 422);
       } else {
         botCompartments = collectBotCompartments(deps, botIds);
       }
-      const out = deps.playbookStore.resolveProposalCas({
-        spaceId: res.space.id,
-        proposalId,
-        decision,
-        botCompartments,
-      });
+      const out = deps.playbookStore.resolveProposalCas({ spaceId: res.space.id, proposalId, decision, botCompartments });
       if (out.publishedPlaybook) {
         deps.store.emitEvent({
-          type: "playbook.version_published",
-          spaceId: res.space.id,
-          entityId: out.publishedPlaybook.id,
-          authorityEpoch: deps.kernel.getAuthorityEpoch(),
+          type: "playbook.version_published", spaceId: res.space.id, entityId: out.publishedPlaybook.id, authorityEpoch: deps.kernel.getAuthorityEpoch(),
           payload: { playbookId: out.publishedPlaybook.id, slug: out.publishedPlaybook.slug, version: out.publishedPlaybook.version, proposalId },
         });
       }
       return c.json(out);
     } catch (err) {
+      if (err instanceof PlaybookShadowGateBlockedError) return c.json({ error: err.message }, 422);
       if (err instanceof PlaybookVersionConflictError) return c.json({ error: err.message }, 409);
       if (err instanceof PlaybookStoreError) return c.json({ error: err.message }, 404);
       return c.json({ error: err instanceof Error ? err.message : "ProposalResolveFailed" }, 400);

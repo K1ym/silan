@@ -29,6 +29,46 @@ export class PlaybookStoreError extends Error {
   }
 }
 
+export class PlaybookShadowGateBlockedError extends Error {
+  readonly code = "PlaybookShadowGateBlocked";
+  constructor(message: string) {
+    super(`PlaybookShadowGateBlocked: ${message}`);
+    this.name = "PlaybookShadowGateBlockedError";
+  }
+}
+
+export interface PlaybookVersionInfo {
+  readonly id: string;
+  readonly slug: string;
+  readonly version: number;
+  readonly status: PlaybookDefinitionV2["status"];
+  readonly name: string;
+  readonly isActive: boolean;
+  readonly createdAtMs: number;
+  readonly updatedAtMs: number;
+  readonly playbook: PlaybookDefinitionV2;
+}
+
+export interface PlaybookRollbackResult {
+  readonly slug: string;
+  readonly previousVersion: number;
+  readonly activeVersion: number;
+  readonly playbook: PlaybookDefinitionV2;
+  readonly versions: readonly PlaybookVersionInfo[];
+}
+
+export interface PlaybookProposalShadowGateRecord {
+  readonly proposalId: string;
+  readonly playbookId: string;
+  readonly spaceId: string;
+  readonly compartmentId: string;
+  readonly passed: boolean;
+  readonly evidenceLine: string;
+  readonly shadowRecordId: string | null;
+  readonly report: Record<string, unknown>;
+  readonly evaluatedAtMs: number;
+}
+
 interface PlaybookRow { definition_json: string; }
 interface PlaybookRunRow {
   id: string; playbook_id: string; playbook_version: number; space_id: string; compartment_id: string;
@@ -42,6 +82,11 @@ interface ProposalRow {
   status: PlaybookEvolutionProposal["status"]; evidence_telemetry_ids_json: string; rationale: string;
   patch_ops_json: string; contributor_bot_ids_json: string; published_version: number | null;
   created_at_ms: number; resolved_at_ms: number | null;
+}
+interface ShadowGateRow {
+  proposal_id: string; playbook_id: string; space_id: string; compartment_id: string;
+  passed: number; evidence_line: string; shadow_record_id: string | null;
+  report_json: string; evaluated_at_ms: number;
 }
 
 function mapRunRow(r: PlaybookRunRow): PlaybookRunV2 {
@@ -149,6 +194,30 @@ export class PlaybookV2Store {
       );
       CREATE INDEX IF NOT EXISTS idx_pb_contrib_cmp ON playbook_contributing_compartments(compartment_id);
       CREATE INDEX IF NOT EXISTS idx_pb_contrib_bot ON playbook_contributing_compartments(bot_id);
+
+      CREATE TABLE IF NOT EXISTS playbook_active_versions (
+        space_id TEXT NOT NULL,
+        slug TEXT NOT NULL,
+        active_version INTEGER NOT NULL,
+        compartment_id TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (space_id, slug)
+      );
+      CREATE INDEX IF NOT EXISTS idx_pb_active_ver_cmp ON playbook_active_versions(compartment_id);
+
+      CREATE TABLE IF NOT EXISTS playbook_proposal_shadow_gates (
+        proposal_id TEXT PRIMARY KEY,
+        playbook_id TEXT NOT NULL,
+        space_id TEXT NOT NULL,
+        compartment_id TEXT NOT NULL,
+        passed INTEGER NOT NULL CHECK (passed IN (0, 1)),
+        evidence_line TEXT NOT NULL,
+        shadow_record_id TEXT,
+        report_json TEXT NOT NULL,
+        evaluated_at_ms INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_pb_shadow_gate_cmp ON playbook_proposal_shadow_gates(compartment_id);
+      CREATE INDEX IF NOT EXISTS idx_pb_shadow_gate_pb ON playbook_proposal_shadow_gates(playbook_id);
     `);
   }
 
@@ -182,6 +251,26 @@ export class PlaybookV2Store {
     }
   }
 
+  private setActiveVersionInTx(spaceId: string, slug: string, version: number, compartmentId: string, updatedAtMs: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO playbook_active_versions(space_id, slug, active_version, compartment_id, updated_at_ms)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(space_id, slug) DO UPDATE SET
+           active_version = excluded.active_version,
+           compartment_id = excluded.compartment_id,
+           updated_at_ms = excluded.updated_at_ms`,
+      )
+      .run(spaceId, slug, version, compartmentId, updatedAtMs);
+  }
+
+  private getActiveVersionPointer(spaceId: string, slug: string): number | null {
+    const row = this.db
+      .prepare(`SELECT active_version FROM playbook_active_versions WHERE space_id = ? AND slug = ?`)
+      .get(spaceId, slug) as { active_version: number } | undefined;
+    return row ? Number(row.active_version) : null;
+  }
+
   private insertPlaybookInTx(pb: PlaybookDefinitionV2, botCompartments?: ReadonlyMap<string, string>): PlaybookDefinitionV2 {
     this.db
       .prepare(
@@ -195,6 +284,10 @@ export class PlaybookV2Store {
         JSON.stringify(pb), JSON.stringify(pb.contributorBotIds), pb.createdAtMs, pb.updatedAtMs,
       );
     this.recordProvenanceInTx("playbook", pb.id, pb.compartmentId, pb.contributorBotIds, botCompartments);
+    const hasPointer = this.getActiveVersionPointer(pb.spaceId, pb.slug) !== null;
+    if (pb.status === "published" || !hasPointer) {
+      this.setActiveVersionInTx(pb.spaceId, pb.slug, pb.version, pb.compartmentId, pb.updatedAtMs);
+    }
     return pb;
   }
 
@@ -253,11 +346,22 @@ export class PlaybookV2Store {
       .all(spaceId) as unknown as PlaybookRow[];
     const all = rows.map((r) => PlaybookDefinitionV2Schema.parse(JSON.parse(r.definition_json)));
     if (opts?.allVersions) return all;
-    const latestBySlug = new Map<string, PlaybookDefinitionV2>();
-    for (const pb of all) {
-      if (!latestBySlug.has(pb.slug)) latestBySlug.set(pb.slug, pb);
+    const activeBySlug = new Map<string, number>();
+    for (const ptr of this.db
+      .prepare(`SELECT slug, active_version FROM playbook_active_versions WHERE space_id = ?`)
+      .all(spaceId) as Array<{ slug: string; active_version: number }>) {
+      activeBySlug.set(ptr.slug, Number(ptr.active_version));
     }
-    return [...latestBySlug.values()];
+    const selectedBySlug = new Map<string, PlaybookDefinitionV2>();
+    for (const pb of all) {
+      const targetVer = activeBySlug.get(pb.slug);
+      if (targetVer !== undefined && pb.version === targetVer) {
+        selectedBySlug.set(pb.slug, pb);
+      } else if (!selectedBySlug.has(pb.slug)) {
+        selectedBySlug.set(pb.slug, pb);
+      }
+    }
+    return [...selectedBySlug.values()];
   }
 
   getPlaybook(id: string): PlaybookDefinitionV2 | null {
@@ -270,6 +374,160 @@ export class PlaybookV2Store {
       .prepare(`SELECT definition_json FROM playbooks WHERE space_id = ? AND slug = ? ORDER BY version DESC LIMIT 1`)
       .get(spaceId, slug) as PlaybookRow | undefined;
     return row ? PlaybookDefinitionV2Schema.parse(JSON.parse(row.definition_json)) : null;
+  }
+
+  /**
+   * Returns the explicitly pinned active version for `(spaceId, slug)` when set,
+   * seamlessly falling back to `getLatestPlaybookBySlug` for 100% backward compatibility.
+   */
+  getActivePlaybookBySlug(spaceId: string, slug: string): PlaybookDefinitionV2 | null {
+    const activeVersion = this.getActiveVersionPointer(spaceId, slug);
+    if (activeVersion !== null) {
+      const row = this.db
+        .prepare(`SELECT definition_json FROM playbooks WHERE space_id = ? AND slug = ? AND version = ?`)
+        .get(spaceId, slug, activeVersion) as PlaybookRow | undefined;
+      if (row) return PlaybookDefinitionV2Schema.parse(JSON.parse(row.definition_json));
+    }
+    return this.getLatestPlaybookBySlug(spaceId, slug);
+  }
+
+  /** Lists all immutable versions for `(spaceId, slug)` newest-first with active-pointer indicator. */
+  listPlaybookVersions(spaceId: string, slug: string): PlaybookVersionInfo[] {
+    const rows = this.db
+      .prepare(`SELECT definition_json FROM playbooks WHERE space_id = ? AND slug = ? ORDER BY version DESC`)
+      .all(spaceId, slug) as unknown as PlaybookRow[];
+    if (rows.length === 0) return [];
+    const all = rows.map((r) => PlaybookDefinitionV2Schema.parse(JSON.parse(r.definition_json)));
+    const pointer = this.getActiveVersionPointer(spaceId, slug);
+    const effectiveActive =
+      pointer !== null && all.some((p) => p.version === pointer) ? pointer : all[0]!.version;
+    return all.map((pb) => ({
+      id: pb.id,
+      slug: pb.slug,
+      version: pb.version,
+      status: pb.status,
+      name: pb.name,
+      isActive: pb.version === effectiveActive,
+      createdAtMs: pb.createdAtMs,
+      updatedAtMs: pb.updatedAtMs,
+      playbook: pb,
+    }));
+  }
+
+  /**
+   * Atomically switches the active version pointer for `(spaceId, slug)` back to `targetVersion`
+   * (or the immediately preceding historical version when omitted) without deleting any versions or edits.
+   */
+  rollbackPlaybookVersion(spaceId: string, slug: string, targetVersion?: number): PlaybookRollbackResult {
+    const now = this.nowMs();
+    return this.runInTx(() => {
+      const versions = this.listPlaybookVersions(spaceId, slug);
+      if (versions.length === 0) {
+        throw new PlaybookStoreError("PlaybookNotFound", slug);
+      }
+      const currentActive = versions.find((v) => v.isActive) ?? versions[0]!;
+      let resolvedTarget: PlaybookVersionInfo | undefined;
+      if (targetVersion !== undefined) {
+        resolvedTarget = versions.find((v) => v.version === targetVersion);
+        if (!resolvedTarget) {
+          throw new PlaybookStoreError("PlaybookVersionNotFound", `${slug}@v${targetVersion}`);
+        }
+      } else {
+        resolvedTarget = versions.find((v) => v.version < currentActive.version);
+        if (!resolvedTarget) {
+          throw new PlaybookStoreError(
+            "PlaybookRollbackUnavailable",
+            `Playbook '${slug}' is already at its earliest version (v${currentActive.version})`,
+          );
+        }
+      }
+      this.setActiveVersionInTx(
+        spaceId,
+        slug,
+        resolvedTarget.version,
+        resolvedTarget.playbook.compartmentId,
+        now,
+      );
+      return {
+        slug,
+        previousVersion: currentActive.version,
+        activeVersion: resolvedTarget.version,
+        playbook: resolvedTarget.playbook,
+        versions: this.listPlaybookVersions(spaceId, slug),
+      };
+    });
+  }
+
+  recordProposalShadowGate(params: {
+    proposalId: string;
+    playbookId: string;
+    spaceId: string;
+    compartmentId: string;
+    passed: boolean;
+    evidenceLine: string;
+    shadowRecordId: string | null;
+    report: Record<string, unknown>;
+    evaluatedAtMs?: number;
+  }): PlaybookProposalShadowGateRecord {
+    const evaluatedAtMs = params.evaluatedAtMs ?? this.nowMs();
+    this.runInTx(() => {
+      this.db
+        .prepare(
+          `INSERT INTO playbook_proposal_shadow_gates(
+             proposal_id, playbook_id, space_id, compartment_id, passed, evidence_line,
+             shadow_record_id, report_json, evaluated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(proposal_id) DO UPDATE SET
+             passed = excluded.passed,
+             evidence_line = excluded.evidence_line,
+             shadow_record_id = excluded.shadow_record_id,
+             report_json = excluded.report_json,
+             evaluated_at_ms = excluded.evaluated_at_ms`,
+        )
+        .run(
+          params.proposalId,
+          params.playbookId,
+          params.spaceId,
+          params.compartmentId,
+          params.passed ? 1 : 0,
+          params.evidenceLine,
+          params.shadowRecordId,
+          JSON.stringify(params.report),
+          evaluatedAtMs,
+        );
+    });
+    return {
+      proposalId: params.proposalId,
+      playbookId: params.playbookId,
+      spaceId: params.spaceId,
+      compartmentId: params.compartmentId,
+      passed: params.passed,
+      evidenceLine: params.evidenceLine,
+      shadowRecordId: params.shadowRecordId,
+      report: params.report,
+      evaluatedAtMs,
+    };
+  }
+
+  private mapShadowGateRow(row: ShadowGateRow): PlaybookProposalShadowGateRecord {
+    return {
+      proposalId: row.proposal_id,
+      playbookId: row.playbook_id,
+      spaceId: row.space_id,
+      compartmentId: row.compartment_id,
+      passed: Number(row.passed) === 1,
+      evidenceLine: row.evidence_line,
+      shadowRecordId: row.shadow_record_id,
+      report: JSON.parse(row.report_json) as Record<string, unknown>,
+      evaluatedAtMs: row.evaluated_at_ms,
+    };
+  }
+
+  getProposalShadowGate(proposalId: string, spaceId: string): PlaybookProposalShadowGateRecord | null {
+    const row = this.db
+      .prepare(`SELECT * FROM playbook_proposal_shadow_gates WHERE proposal_id = ? AND space_id = ?`)
+      .get(proposalId, spaceId) as ShadowGateRow | undefined;
+    return row ? this.mapShadowGateRow(row) : null;
   }
 
   recordRun(run: PlaybookRunV2, botCompartments?: ReadonlyMap<string, string>): PlaybookRunV2 {
@@ -297,7 +555,10 @@ export class PlaybookV2Store {
   }
 
   listRuns(playbookIdOrSlug: string, spaceId: string, limit = 30): PlaybookRunV2[] {
-    const pb = this.getPlaybook(playbookIdOrSlug) ?? this.getLatestPlaybookBySlug(spaceId, playbookIdOrSlug);
+    const pb =
+      this.getPlaybook(playbookIdOrSlug) ??
+      this.getActivePlaybookBySlug(spaceId, playbookIdOrSlug) ??
+      this.getLatestPlaybookBySlug(spaceId, playbookIdOrSlug);
     if (!pb || pb.spaceId !== spaceId) return [];
     const rows = this.db
       .prepare(
@@ -368,6 +629,14 @@ export class PlaybookV2Store {
       const targetPb = this.getPlaybook(proposal.playbookId);
       if (!targetPb || targetPb.spaceId !== params.spaceId) {
         throw new PlaybookStoreError("PlaybookNotFound", proposal.playbookId);
+      }
+      const gateRow = this.db
+        .prepare(`SELECT * FROM playbook_proposal_shadow_gates WHERE proposal_id = ? AND space_id = ?`)
+        .get(proposal.id, params.spaceId) as ShadowGateRow | undefined;
+      if (gateRow && Number(gateRow.passed) !== 1) {
+        throw new PlaybookShadowGateBlockedError(
+          `Proposal '${proposal.id}' failed shadow regression gate: ${gateRow.evidence_line}`,
+        );
       }
       const latest = this.getLatestPlaybookBySlug(params.spaceId, targetPb.slug);
       if (!latest || latest.version !== proposal.baseVersion) {
@@ -542,12 +811,39 @@ export class PlaybookV2Store {
         }
       }
       for (const id of propIds) {
+        this.db.prepare(`DELETE FROM playbook_proposal_shadow_gates WHERE proposal_id = ?`).run(id);
         deletedProposals += Number(this.db.prepare(`DELETE FROM playbook_evolution_proposals WHERE id = ?`).run(id).changes);
         deletedProvenanceRows += Number(delProv.run("proposal", id).changes);
       }
+      const affectedSlugs = new Map<string, { spaceId: string; slug: string }>();
       for (const id of pbIds) {
+        const meta = this.db
+          .prepare(`SELECT space_id, slug FROM playbooks WHERE id = ?`)
+          .get(id) as { space_id: string; slug: string } | undefined;
+        if (meta) affectedSlugs.set(`${meta.space_id}\u0000${meta.slug}`, { spaceId: meta.space_id, slug: meta.slug });
+        this.db.prepare(`DELETE FROM playbook_proposal_shadow_gates WHERE playbook_id = ?`).run(id);
         deletedPlaybooks += Number(this.db.prepare(`DELETE FROM playbooks WHERE id = ?`).run(id).changes);
         deletedProvenanceRows += Number(delProv.run("playbook", id).changes);
+      }
+      this.db.prepare(`DELETE FROM playbook_proposal_shadow_gates WHERE compartment_id = ?`).run(compartmentId);
+      this.db.prepare(`DELETE FROM playbook_active_versions WHERE compartment_id = ?`).run(compartmentId);
+      for (const { spaceId, slug } of affectedSlugs.values()) {
+        const survivor = this.db
+          .prepare(`SELECT version, compartment_id, updated_at_ms FROM playbooks WHERE space_id = ? AND slug = ? ORDER BY version DESC LIMIT 1`)
+          .get(spaceId, slug) as { version: number; compartment_id: string; updated_at_ms: number } | undefined;
+        if (!survivor) {
+          this.db.prepare(`DELETE FROM playbook_active_versions WHERE space_id = ? AND slug = ?`).run(spaceId, slug);
+        } else {
+          const curPtr = this.getActiveVersionPointer(spaceId, slug);
+          if (curPtr !== null) {
+            const ptrExists = this.db
+              .prepare(`SELECT 1 AS ok FROM playbooks WHERE space_id = ? AND slug = ? AND version = ?`)
+              .get(spaceId, slug, curPtr);
+            if (!ptrExists) {
+              this.setActiveVersionInTx(spaceId, slug, Number(survivor.version), survivor.compartment_id, Number(survivor.updated_at_ms));
+            }
+          }
+        }
       }
       // Clean any remaining dangling provenance rows referencing compartmentId or botId directly
       deletedProvenanceRows += Number(

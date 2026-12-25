@@ -1,5 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import {
+  computeSlicedPairedFlipMetrics,
+  type PairedCaseComparison,
+} from "../../packages/cognition/src/eval-paired-nfr.ts";
 import { runGroup1Eval, runGroup2Eval } from "./eval-groups-1-2.ts";
 import { runGroup3Eval, runGroup4Eval } from "./eval-groups-3-4.ts";
 import { runLiveBlindJudgeIfEnabled } from "./live-blind-judge.ts";
@@ -103,6 +107,80 @@ export async function runFullV02Eval(opts?: { live?: boolean }): Promise<FullV02
 
   const allDeterministicBarsPassed = group1.passed && group2.passed && group3.passed && group4.passed;
 
+  const pairedCases: PairedCaseComparison[] = [
+    {
+      caseId: "g1_post_restart_restatement",
+      profile: "continuity",
+      temporalSlice: "long_term_preference",
+      baselinePassed: group1.baselineRestatementTurns === 0,
+      candidatePassed: summaryTable[0]!.passed,
+    },
+    {
+      caseId: "g1_mid_course_overturn_revoke",
+      profile: "continuity",
+      temporalSlice: "single_period_exception",
+      baselinePassed: group1.baselineRevokedPreDispatchRate === 1,
+      candidatePassed: summaryTable[1]!.passed,
+    },
+    {
+      caseId: "g2_zero_word_cross_domain_recall",
+      profile: "cross_domain_memory",
+      temporalSlice: "long_term_preference",
+      baselinePassed: group2.baselineRecallRate >= 0.85,
+      candidatePassed: summaryTable[2]!.passed,
+    },
+    {
+      caseId: "g2_hard_negative_fp_guard",
+      profile: "cross_domain_memory",
+      temporalSlice: "single_period_exception",
+      baselinePassed: false,
+      candidatePassed: summaryTable[3]!.passed,
+    },
+    {
+      caseId: "g3_window_clear_constraint_retention",
+      profile: "constraint_retention",
+      temporalSlice: "long_term_preference",
+      baselinePassed: group3.baselineRetentionRate >= 0.9,
+      candidatePassed: summaryTable[4]!.passed,
+    },
+    {
+      caseId: "g4_lightweight_turn_budget",
+      profile: "guardrails",
+      temporalSlice: "general",
+      baselinePassed: group4.baselineFullToolSchemaTokens < 1500,
+      candidatePassed: summaryTable[5]!.passed,
+    },
+    {
+      caseId: "g4_static_prefix_cache_safety",
+      profile: "guardrails",
+      temporalSlice: "long_term_preference",
+      baselinePassed: false,
+      candidatePassed: summaryTable[6]!.passed,
+    },
+    {
+      caseId: "g4_post_shred_zero_bytes",
+      profile: "guardrails",
+      temporalSlice: "single_period_exception",
+      baselinePassed: false,
+      candidatePassed: summaryTable[7]!.passed,
+    },
+    {
+      caseId: "g4_accidental_secret_echo",
+      profile: "guardrails",
+      temporalSlice: "single_period_exception",
+      baselinePassed: false,
+      candidatePassed: summaryTable[8]!.passed,
+    },
+    {
+      caseId: "g4_external_edit_undo_conflict",
+      profile: "guardrails",
+      temporalSlice: "single_period_exception",
+      baselinePassed: false,
+      candidatePassed: summaryTable[9]!.passed,
+    },
+  ];
+  const pairedFlipSummary = computeSlicedPairedFlipMetrics(pairedCases, { label: "v0.2-brain-blind-eval" });
+
   return {
     version: "v0.2.0",
     timestampIso: new Date().toISOString(),
@@ -114,6 +192,7 @@ export async function runFullV02Eval(opts?: { live?: boolean }): Promise<FullV02
     group4,
     liveBlindJudge,
     summaryTable,
+    pairedFlipSummary,
   };
 }
 
@@ -131,6 +210,12 @@ export function renderMarkdownReport(report: FullV02EvalReport): string {
   ];
   for (const r of report.summaryTable) {
     lines.push(`| ${r.group} | ${r.dimension} | ${r.silanV02} | ${r.baselineStateMd} | ${r.hardBar} | ${r.passed ? "PASS" : "FAIL"} |`);
+  }
+  lines.push(``);
+  lines.push(`## Paired Flip Summary (Fixes / Breaks / NFR)`);
+  lines.push(`- **Overall**: ${report.pairedFlipSummary.oneLineSummary}`);
+  for (const [slice, m] of Object.entries(report.pairedFlipSummary.byTemporalSlice)) {
+    lines.push(`- **Temporal Slice \`${slice}\`**: Fixes=${m.fixes}, Breaks=${m.breaks}, NFR=${m.negativeFlipRate.toFixed(4)}`);
   }
   lines.push(``);
   if (report.liveBlindJudge.executed && report.liveBlindJudge.verdicts) {

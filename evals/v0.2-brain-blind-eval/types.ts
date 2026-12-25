@@ -1,4 +1,5 @@
 import type { TensionPredicate } from "../../packages/contracts/src/index.ts";
+import type { SlicedPairedFlipSummary } from "../../packages/cognition/src/eval-paired-nfr.ts";
 
 export interface EvalMetricRow {
   group: string;
@@ -116,4 +117,5 @@ export interface FullV02EvalReport {
   group4: Group4Result;
   liveBlindJudge: LiveBlindJudgeResult;
   summaryTable: EvalMetricRow[];
+  pairedFlipSummary: SlicedPairedFlipSummary;
 }

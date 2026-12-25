@@ -9,6 +9,11 @@ import {
   saveS2ConversationVault,
   saveS2TurnTrajectory,
 } from "../../apps/daemon/src/s2/trajectory-store.ts";
+import {
+  computeSlicedPairedFlipMetrics,
+  type PairedCaseComparison,
+  type SlicedPairedFlipSummary,
+} from "../../packages/cognition/src/eval-paired-nfr.ts";
 import { S2DocSearchArgsSchema } from "../../packages/contracts/src/index.ts";
 import {
   estimateMemoryTokens,
@@ -47,12 +52,18 @@ export interface AblationModeMetrics {
   readonly avgContextTokens: number;
 }
 
+export interface HistoryAblationPairedFlipSummary extends SlicedPairedFlipSummary {
+  readonly vsMemCellOnly: SlicedPairedFlipSummary;
+  readonly vsHistoryOnly: SlicedPairedFlipSummary;
+}
+
 export interface HistoryAblationReport {
   readonly k: number;
   readonly queryCount: number;
   readonly zeroByteForgetVerified: boolean;
   readonly modes: readonly AblationModeMetrics[];
   readonly passedGate: boolean;
+  readonly pairedFlipSummary: HistoryAblationPairedFlipSummary;
 }
 
 const EMBEDDING_DIMS = 64;
@@ -837,9 +848,40 @@ export async function runHistoryAblationBenchmark(): Promise<HistoryAblationRepo
       };
     };
 
-    const metricsA = summarize("mode_a_memcell_only", "Mode A: MemCell + Hybrid Vector Only", await runMode("mode_a_memcell_only"));
-    const metricsB = summarize("mode_b_history_only", "Mode B: Lossless Raw History Only", await runMode("mode_b_history_only"));
-    const metricsC = summarize("mode_c_silan_3layer", "Mode C: Silan 3-Layer Combined", await runMode("mode_c_silan_3layer"));
+    const outcomesA = await runMode("mode_a_memcell_only");
+    const outcomesB = await runMode("mode_b_history_only");
+    const outcomesC = await runMode("mode_c_silan_3layer");
+
+    const metricsA = summarize("mode_a_memcell_only", "Mode A: MemCell + Hybrid Vector Only", outcomesA);
+    const metricsB = summarize("mode_b_history_only", "Mode B: Lossless Raw History Only", outcomesB);
+    const metricsC = summarize("mode_c_silan_3layer", "Mode C: Silan 3-Layer Combined", outcomesC);
+
+    const outcomePassed = (o: ModeQueryOutcome): boolean => o.hitExpected && !o.leakedForbidden;
+    const toPairedCases = (baseline: readonly ModeQueryOutcome[], candidate: readonly ModeQueryOutcome[]): PairedCaseComparison[] => {
+      const candById = new Map(candidate.map((o) => [o.queryId, o]));
+      return baseline.map((b) => {
+        const c = candById.get(b.queryId)!;
+        const q = queries.find((x) => x.id === b.queryId)!;
+        return {
+          caseId: b.queryId,
+          profile: `${q.category}:${q.lang}`,
+          temporalSlice: q.category === "stale_or_forgotten" ? "single_period_exception" : "long_term_preference",
+          baselinePassed: outcomePassed(b),
+          candidatePassed: outcomePassed(c),
+        };
+      });
+    };
+    const vsMemCellOnly = computeSlicedPairedFlipMetrics(toPairedCases(outcomesA, outcomesC), {
+      label: "Mode C vs Mode A (MemCell Only)",
+    });
+    const vsHistoryOnly = computeSlicedPairedFlipMetrics(toPairedCases(outcomesB, outcomesC), {
+      label: "Mode C vs Mode B (Raw History Only)",
+    });
+    const pairedFlipSummary: HistoryAblationPairedFlipSummary = {
+      ...vsMemCellOnly,
+      vsMemCellOnly,
+      vsHistoryOnly,
+    };
 
     const passedGate =
       zeroByteForgetVerified &&
@@ -851,7 +893,9 @@ export async function runHistoryAblationBenchmark(): Promise<HistoryAblationRepo
       metricsC.recallAtK > metricsB.recallAtK &&
       metricsC.buriedDetailHitRate > metricsA.buriedDetailHitRate &&
       metricsC.semanticRecall > metricsB.semanticRecall &&
-      metricsC.staleForgottenSafety > metricsB.staleForgottenSafety;
+      metricsC.staleForgottenSafety > metricsB.staleForgottenSafety &&
+      vsMemCellOnly.overall.passedZeroRegressionGate &&
+      vsHistoryOnly.overall.passedZeroRegressionGate;
 
     return {
       k: K,
@@ -859,6 +903,7 @@ export async function runHistoryAblationBenchmark(): Promise<HistoryAblationRepo
       zeroByteForgetVerified,
       modes: [metricsA, metricsB, metricsC],
       passedGate,
+      pairedFlipSummary,
     };
   } finally {
     await daemon.close();
@@ -887,6 +932,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
   console.log(`\n=== Silan v0.5.5-W2.5 Bitter Lesson 3-Way Ablation Benchmark (N=${report.queryCount}, K=${report.k}) ===\n`);
   console.log(formatAblationTable(report));
   console.log(`\n0-Byte Physical Forgetting Verified: ${report.zeroByteForgetVerified ? "PASS" : "FAIL"}`);
+  console.log(`Paired Flip (vs MemCell Only): ${report.pairedFlipSummary.vsMemCellOnly.oneLineSummary}`);
+  console.log(`Paired Flip (vs History Only): ${report.pairedFlipSummary.vsHistoryOnly.oneLineSummary}`);
   console.log(`Deterministic Gate Verdict: ${report.passedGate ? "PASS" : "FAIL"}\n`);
   assert.equal(report.passedGate, true, "Bitter Lesson 3-Way Ablation Benchmark failed deterministic gate");
 }

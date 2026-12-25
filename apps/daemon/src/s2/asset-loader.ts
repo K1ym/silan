@@ -35,6 +35,30 @@ export { readSafeAssetUtf8 };
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPO_S2_ASSETS_DIR = path.resolve(MODULE_DIR, "../../../../config/s2");
 const WATCH_DEBOUNCE_MS = 150;
+const POLICY_SNAPSHOTS_DIR_NAME = ".harness-policy-snapshots";
+const MAX_POLICY_SNAPSHOTS = 16;
+const POLICY_SNAPSHOT_ID_RX = /^polsnap_[0-9]{13,16}_[0-9]{4}_[a-f0-9]{8}$/;
+
+export interface S2PolicySnapshotMeta {
+  readonly snapshotId: string;
+  readonly policyHash: string;
+  readonly savedAtMs: number;
+  readonly byteLength: number;
+  readonly source: "override" | "default" | "fallback";
+}
+
+export interface S2PolicyRollbackOutcome extends S2AssetReloadOutcome {
+  readonly rolledBackToSnapshotId?: string;
+  readonly previousPolicyHash?: string;
+}
+
+interface StoredPolicySnapshotPayload {
+  readonly snapshotId: string;
+  readonly policyHash: string;
+  readonly savedAtMs: number;
+  readonly source: "override" | "default" | "fallback";
+  readonly policy: S2SoftHarnessPolicy;
+}
 
 export interface S2AssetSnapshot {
   readonly versionSeq: number;
@@ -60,6 +84,8 @@ export interface S2AssetRegistry {
   getSnapshot(): S2AssetSnapshot;
   reloadNow(): Promise<S2AssetReloadOutcome>;
   writeAndReloadPolicy(policy: S2SoftHarnessPolicy): Promise<S2AssetReloadOutcome>;
+  listPolicySnapshots(): S2PolicySnapshotMeta[];
+  rollbackPolicySnapshot(snapshotId?: string): Promise<S2PolicyRollbackOutcome>;
   close(): void;
 }
 
@@ -473,6 +499,132 @@ export function createS2AssetRegistry(params: {
     attachPromptSubdirWatchers();
   }
 
+  let snapshotSeq = 0;
+
+  const atomicWriteFile0600 = (dirPath: string, fileName: string, serialized: string): void => {
+    const targetPath = path.join(dirPath, fileName);
+    const tmpPath = path.join(dirPath, `.${fileName}.${crypto.randomBytes(6).toString("hex")}.tmp`);
+    const fd = fs.openSync(tmpPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
+    try {
+      fs.writeFileSync(fd, serialized, "utf8");
+      fs.fsyncSync(fd);
+    } catch (err) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+      try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+      throw err;
+    }
+    fs.closeSync(fd);
+    try {
+      fs.renameSync(tmpPath, targetPath);
+    } catch (err) {
+      try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+      throw err;
+    }
+  };
+
+  const ensurePolicySnapshotsDirSafe = (createIfMissing: boolean): string | null => {
+    const check = assertNoSymlinkPathWithinRoot(params.dataDir, POLICY_SNAPSHOTS_DIR_NAME);
+    if (!check.exists) {
+      if (!createIfMissing) return null;
+      fs.mkdirSync(check.fullPath, { recursive: false, mode: 0o700 });
+      if (process.platform !== "win32") {
+        try { fs.chmodSync(check.fullPath, 0o700); } catch { /* ignore */ }
+      }
+      return assertNoSymlinkPathWithinRoot(params.dataDir, POLICY_SNAPSHOTS_DIR_NAME).fullPath;
+    }
+    const st = fs.lstatSync(check.fullPath);
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new Error(`AssetSymlinkDenied: ${POLICY_SNAPSHOTS_DIR_NAME} must be a regular directory`);
+    }
+    if (process.platform !== "win32" && (st.mode & 0o077) !== 0) {
+      fs.chmodSync(check.fullPath, 0o700);
+    }
+    return check.fullPath;
+  };
+
+  const readStoredPolicySnapshotsLocked = (): Array<{ meta: S2PolicySnapshotMeta; policy: S2SoftHarnessPolicy }> => {
+    const dir = ensurePolicySnapshotsDirSafe(false);
+    if (!dir) return [];
+    const maxSnapBytes = S2_HARD_KERNEL_CEILINGS.absoluteMaxPolicyFileBytes + 4096;
+    const names = fs
+      .readdirSync(dir)
+      .filter((n) => n.endsWith(".json") && POLICY_SNAPSHOT_ID_RX.test(n.slice(0, -5)))
+      .sort()
+      .reverse();
+    const out: Array<{ meta: S2PolicySnapshotMeta; policy: S2SoftHarnessPolicy }> = [];
+    for (const fileName of names) {
+      const check = assertNoSymlinkPathWithinRoot(dir, fileName);
+      if (!check.exists) continue;
+      try {
+        const read = readSafeAssetUtf8(check.fullPath, maxSnapBytes);
+        const raw = parseAssetJson(read.text, `policy-snapshot:${fileName}`) as Partial<StoredPolicySnapshotPayload>;
+        const snapshotId = fileName.slice(0, -5);
+        const policy = validatePolicyAndScopedOverrides(raw.policy);
+        const policyHash = computePolicyHash(policy);
+        const source = raw.source === "override" || raw.source === "default" || raw.source === "fallback" ? raw.source : "override";
+        const savedAtMs = typeof raw.savedAtMs === "number" && Number.isFinite(raw.savedAtMs) ? raw.savedAtMs : 0;
+        out.push({
+          meta: { snapshotId, policyHash, savedAtMs, byteLength: read.byteLength, source },
+          policy,
+        });
+      } catch {
+        // Ignore corrupted/non-regular snapshot file cleanly
+      }
+    }
+    return out;
+  };
+
+  const savePriorPolicySnapshotLocked = (): S2PolicySnapshotMeta => {
+    const dir = ensurePolicySnapshotsDirSafe(true)!;
+    const maxPolicyBytes = S2_HARD_KERNEL_CEILINGS.absoluteMaxPolicyFileBytes;
+    let priorPolicy: S2SoftHarnessPolicy = activeSnapshot.policy;
+    let priorSource: "override" | "default" | "fallback" = activeSnapshot.slotSources.policy ?? "fallback";
+    const diskOverride = readOptionalSafeAsset(params.dataDir, "harness-policy.json", maxPolicyBytes);
+    if (diskOverride.found) {
+      try {
+        priorPolicy = validatePolicyAndScopedOverrides(parseAssetJson(diskOverride.text, "harness-policy.json"));
+        priorSource = "override";
+      } catch {
+        priorPolicy = activeSnapshot.policy;
+      }
+    }
+    const savedAtMs = now();
+    const seq = ++snapshotSeq;
+    const policyHash = computePolicyHash(priorPolicy);
+    const snapshotId = `polsnap_${String(Math.max(0, Math.floor(savedAtMs))).padStart(13, "0")}_${String(seq % 10000).padStart(4, "0")}_${policyHash.slice(0, 8)}`;
+    const payload: StoredPolicySnapshotPayload = {
+      snapshotId,
+      policyHash,
+      savedAtMs,
+      source: priorSource,
+      policy: priorPolicy,
+    };
+    const serialized = `${JSON.stringify(payload, null, 2)}\n`;
+    atomicWriteFile0600(dir, `${snapshotId}.json`, serialized);
+
+    // Prune oldest snapshots strictly beyond MAX_POLICY_SNAPSHOTS (16).
+    const allFiles = fs
+      .readdirSync(dir)
+      .filter((n) => n.endsWith(".json") && POLICY_SNAPSHOT_ID_RX.test(n.slice(0, -5)))
+      .sort()
+      .reverse();
+    for (const stale of allFiles.slice(MAX_POLICY_SNAPSHOTS)) {
+      try {
+        const staleCheck = assertNoSymlinkPathWithinRoot(dir, stale);
+        if (staleCheck.exists) fs.unlinkSync(staleCheck.fullPath);
+      } catch {
+        /* ignore prune error */
+      }
+    }
+    return {
+      snapshotId,
+      policyHash,
+      savedAtMs,
+      byteLength: Buffer.byteLength(serialized, "utf8"),
+      source: priorSource,
+    };
+  };
+
   return {
     getSnapshot: () => activeSnapshot,
     reloadNow: () =>
@@ -488,28 +640,62 @@ export function createS2AssetRegistry(params: {
         if (Buffer.byteLength(serialized, "utf8") > S2_HARD_KERNEL_CEILINGS.absoluteMaxPolicyFileBytes) {
           throw new Error("AssetSizeLimitExceeded: harness-policy.json exceeds ceiling");
         }
-        const targetPath = path.join(params.dataDir, "harness-policy.json");
-        const tmpPath = path.join(
-          params.dataDir,
-          `.harness-policy.${crypto.randomBytes(6).toString("hex")}.tmp`,
-        );
-        const fd = fs.openSync(tmpPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
-        try {
-          fs.writeFileSync(fd, serialized, "utf8");
-          fs.fsyncSync(fd);
-        } catch (err) {
-          try { fs.closeSync(fd); } catch { /* ignore */ }
-          try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
-          throw err;
-        }
-        fs.closeSync(fd);
-        try {
-          fs.renameSync(tmpPath, targetPath);
-        } catch (err) {
-          try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
-          throw err;
-        }
+        assertNoSymlinkPathWithinRoot(params.dataDir, "harness-policy.json");
+        savePriorPolicySnapshotLocked();
+        atomicWriteFile0600(params.dataDir, "harness-policy.json", serialized);
         return doReloadLocked();
+      }),
+    listPolicySnapshots: () => readStoredPolicySnapshotsLocked().map((entry) => entry.meta),
+    rollbackPolicySnapshot: (snapshotId?: string) =>
+      runSerialized((): S2PolicyRollbackOutcome => {
+        if (snapshotId !== undefined && !POLICY_SNAPSHOT_ID_RX.test(snapshotId)) {
+          return {
+            ok: false,
+            reloaded: false,
+            versionSeq: activeSnapshot.versionSeq,
+            promptBundleHash: activeSnapshot.promptBundleHash,
+            policyHash: activeSnapshot.policyHash,
+            error: `InvalidPolicySnapshotId: '${snapshotId}'`,
+          };
+        }
+        const snapshots = readStoredPolicySnapshotsLocked();
+        if (snapshots.length === 0) {
+          return {
+            ok: false,
+            reloaded: false,
+            versionSeq: activeSnapshot.versionSeq,
+            promptBundleHash: activeSnapshot.promptBundleHash,
+            policyHash: activeSnapshot.policyHash,
+            error: "PolicySnapshotUnavailable: no prior policy snapshots found",
+          };
+        }
+        const target =
+          snapshotId !== undefined
+            ? snapshots.find((s) => s.meta.snapshotId === snapshotId)
+            : (snapshots.find((s) => s.meta.policyHash !== activeSnapshot.policyHash) ?? snapshots[0]);
+        if (!target) {
+          return {
+            ok: false,
+            reloaded: false,
+            versionSeq: activeSnapshot.versionSeq,
+            promptBundleHash: activeSnapshot.promptBundleHash,
+            policyHash: activeSnapshot.policyHash,
+            error: `PolicySnapshotNotFound: '${snapshotId}'`,
+          };
+        }
+        const previousPolicyHash = activeSnapshot.policyHash;
+        const serialized = `${JSON.stringify(target.policy, null, 2)}\n`;
+        if (Buffer.byteLength(serialized, "utf8") > S2_HARD_KERNEL_CEILINGS.absoluteMaxPolicyFileBytes) {
+          throw new Error("AssetSizeLimitExceeded: policy snapshot exceeds ceiling");
+        }
+        assertNoSymlinkPathWithinRoot(params.dataDir, "harness-policy.json");
+        atomicWriteFile0600(params.dataDir, "harness-policy.json", serialized);
+        const reloaded = doReloadLocked();
+        return {
+          ...reloaded,
+          rolledBackToSnapshotId: target.meta.snapshotId,
+          previousPolicyHash,
+        };
       }),
     close() {
       closed = true;
