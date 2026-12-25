@@ -190,6 +190,19 @@ export class SilanDaemonClient {
     return data;
   }
 
+  /** Public authenticated JSON transport helper shared by modular feature clients (FE-W3a+). */
+  sendJson<T>(
+    method: string,
+    pathname: string,
+    opts?: {
+      query?: Record<string, string | number | boolean | undefined | null>;
+      body?: unknown;
+      signal?: AbortSignal;
+    },
+  ): Promise<T> {
+    return this.requestJson<T>(method, pathname, opts);
+  }
+
   // --- Health & Auth ---
 
   getHealth(signal?: AbortSignal): Promise<DaemonHealthResponse> {

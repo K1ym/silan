@@ -29,10 +29,12 @@ import {
   type LiveActionContext,
 } from "./live-actions.ts";
 import {
+  createPersonalSpaceViaHost,
   hydrateSpaceOnDemandFromDaemon,
   hydrateWorkspaceFromDaemon,
   refreshGrantsFromDaemon,
   refreshNoteFromDaemon,
+  refreshSpacesFromDaemon,
   refreshThreadTurnsFromDaemon,
   type LiveBootstrapHost,
 } from "./live-bootstrap.ts";
@@ -846,6 +848,26 @@ export class WorkspaceController {
 
   openForgetSpaceDialog(spaceId: string | null): void {
     this.patch({ forgetDialogSpaceId: spaceId });
+  }
+
+  async refreshSpaces(): Promise<void> {
+    if (this.state.connectionMode !== "live") return;
+    try {
+      await refreshSpacesFromDaemon(this.bootstrapHost());
+    } catch (err) {
+      this.showToast(describeDaemonError(err, "刷新空间列表失败"));
+    }
+  }
+
+  async createPersonalSpace(input: { name: string; description?: string }): Promise<boolean> {
+    try {
+      const ok = await createPersonalSpaceViaHost(this.bootstrapHost(), input);
+      if (ok) this.showToast(`已新建个人空间「${input.name.trim()}」。`);
+      return ok;
+    } catch (err) {
+      this.showToast(describeDaemonError(err, "新建个人空间失败"));
+      return false;
+    }
   }
 
   async archiveSpaceById(spaceId: string): Promise<boolean> {

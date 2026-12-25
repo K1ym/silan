@@ -35,6 +35,8 @@ export default defineConfig({
             { name: "lucide-vendor", test: /node_modules\/lucide-react\// },
             { name: "motion-vendor", test: /node_modules\/(motion|framer-motion)/ },
             { name: "zod-vendor", test: /node_modules\/zod\// },
+            { name: "silan-ui", test: /packages\/ui\/src\// },
+            { name: "silan-contracts", test: /packages\/contracts\/src\// },
           ],
         },
       },

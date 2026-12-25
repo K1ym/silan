@@ -11,9 +11,9 @@ export interface PrimaryNavDescriptor {
 
 export const PRIMARY_NAV_ITEMS: readonly PrimaryNavDescriptor[] = [
   { id: "chat", label: "对话", icon: "message-square", shortcut: "⌘1" },
-  { id: "feed", label: "动态回执", icon: "inbox", shortcut: "⌘2" },
-  { id: "memory", label: "灵感记忆", icon: "star", shortcut: "⌘3" },
-  { id: "tasks", label: "待办托付", icon: "check-circle", shortcut: "⌘4" },
+  { id: "feed", label: "今日与动态", icon: "inbox", shortcut: "⌘2" },
+  { id: "memory", label: "灵感与记忆", icon: "star", shortcut: "⌘3" },
+  { id: "tasks", label: "待办与治理", icon: "check-circle", shortcut: "⌘4" },
   { id: "spaces", label: "空间与协作者", icon: "layers", shortcut: "⌘5" },
 ];
 

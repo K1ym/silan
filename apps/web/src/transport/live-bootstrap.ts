@@ -360,3 +360,110 @@ export async function refreshGrantsFromDaemon(
     }
   }
 }
+
+export async function refreshSpacesFromDaemon(host: LiveBootstrapHost): Promise<void> {
+  if (host.getState().connectionMode !== "live") return;
+  const principal = host.getState().sessionPrincipal ?? "本机用户";
+  const [spacesRes, sharedRes] = await Promise.all([
+    host.client.listSpaces(true),
+    host.client
+      .sendJson<{
+        sharedSpaces: ReadonlyArray<{
+          spaceId: string;
+          status: string;
+          members: ReadonlyArray<{ pubId: string; displayName: string; role: string; status: string }>;
+        }>;
+      }>("GET", "/api/shared-spaces")
+      .catch(() => null),
+  ]);
+  const sharedById = new Map((sharedRes?.sharedSpaces ?? []).map((s) => [s.spaceId, s]));
+  const shredded = new Set(host.ledger.getSnapshot().shreddedSpaceIds);
+  const mapped = spacesRes.spaces
+    .filter((sp) => !shredded.has(sp.id))
+    .map((sp) => {
+      const shared = sharedById.get(sp.id);
+      const isShared = sp.spaceKind === "shared" || (shared !== undefined && shared.status !== "tombstoned");
+      const activeMembers = shared
+        ? shared.members
+            .filter((m) => m.status === "active")
+            .map((m) => ({
+              id: m.pubId,
+              displayName: m.displayName,
+              initial: m.displayName.slice(0, 1) || "协",
+              roleLabel: m.role === "host" ? "创建者" : "协作者",
+              online: true,
+            }))
+        : [
+            {
+              id: "u_owner",
+              displayName: principal,
+              initial: principal.slice(0, 1) || "我",
+              roleLabel: "空间所有者",
+              online: true,
+            },
+          ];
+      return {
+        id: sp.id,
+        name: sp.name,
+        description: sp.description ?? (isShared ? "3–5 人共享交付空间" : "本机个人隔离空间"),
+        compartmentId: sp.compartmentId,
+        kind: (isShared ? "shared" : "personal") as "personal" | "shared",
+        pinned: true,
+        archived: sp.status !== "active",
+        mountedFolders: sp.mountedFolders,
+        members: activeMembers,
+        isolationBoundaryNote: isShared
+          ? "仅共享约定交付物，你的个人记忆与私人底价默认隔离。"
+          : "本机私人空间，资料仅保存在你的设备内。",
+      };
+    });
+  const cur = host.getState();
+  const nextActiveSpaceId = mapped.some((s) => s.id === cur.activeSpaceId)
+    ? cur.activeSpaceId
+    : (mapped[0]?.id ?? "");
+  host.patch({ spaces: mapped, activeSpaceId: nextActiveSpaceId });
+}
+
+export async function createPersonalSpaceViaHost(
+  host: LiveBootstrapHost,
+  input: { name: string; description?: string },
+): Promise<boolean> {
+  const trimmed = input.name.trim();
+  if (!trimmed) return false;
+  const cur = host.getState();
+  if (cur.connectionMode === "live") {
+    await host.client.createSpace({
+      name: trimmed,
+      description: input.description?.trim() || undefined,
+    });
+    await refreshSpacesFromDaemon(host);
+    return true;
+  }
+  const id = `sp_personal_${Date.now()}`;
+  const principal = cur.sessionPrincipal ?? "本机用户";
+  host.patch({
+    spaces: [
+      {
+        id,
+        name: trimmed,
+        description: input.description?.trim() || "本机个人隔离空间",
+        compartmentId: `cmp_${id}`,
+        kind: "personal",
+        pinned: true,
+        mountedFolders: [],
+        members: [
+          {
+            id: "u_owner",
+            displayName: principal,
+            initial: principal.slice(0, 1) || "我",
+            roleLabel: "仅本机可见",
+            online: true,
+          },
+        ],
+        isolationBoundaryNote: "本机私人空间，不向任何外部协作者同步。",
+      },
+      ...cur.spaces,
+    ],
+  });
+  return true;
+}

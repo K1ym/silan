@@ -29,5 +29,7 @@ export type {
 } from "./types.ts";
 export { WorkspaceController } from "./workspace-controller.ts";
 export type { WorkspaceControllerOptions } from "./workspace-controller.ts";
+export { createW3aClient, SilanW3aClient } from "./w3a-client.ts";
+export type * from "./w3a-types.ts";
 export { DaemonWsClient } from "./ws-client.ts";
 export type { DaemonWsClientOptions, WsClientSocket } from "./ws-client.ts";

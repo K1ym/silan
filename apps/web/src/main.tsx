@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "@silan/ui/foundation/tokens.css";
 import "./workbench/workbench.css";
 import "./workbench/workbench-panels.css";
+import "./features/w3a-features.css";
 import { makeThreadId } from "./state/index.ts";
 import { WorkspaceController } from "./transport/workspace-controller.ts";
 import { SilanWorkbenchApp } from "./workbench/App.tsx";
@@ -55,6 +56,16 @@ function applyOptionalPreviewQuery(controller: WorkspaceController): boolean {
   }
   if (params.get("detach") === "1") {
     controller.simulateObserverDetachForPreview(true);
+  }
+  const primary = params.get("primary");
+  if (
+    primary === "chat" ||
+    primary === "feed" ||
+    primary === "memory" ||
+    primary === "tasks" ||
+    primary === "spaces"
+  ) {
+    controller.setPrimaryTab(primary);
   }
   return preview;
 }

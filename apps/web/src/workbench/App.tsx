@@ -174,9 +174,9 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
     state.connectionMessage !== null;
 
   const primaryTabTitle: Record<Exclude<PrimaryNavTabId, "chat">, string> = {
-    feed: "动态与回执",
+    feed: "今日与动态",
     memory: "灵感与记忆",
-    tasks: "待办与托付",
+    tasks: "待办与治理",
     spaces: "空间与协作者",
   };
 
@@ -323,23 +323,30 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
           ) : (
             <SecondaryViews
               tab={state.activePrimaryTab}
+              connectionMode={state.connectionMode}
+              daemonClient={controller.client}
               activeSpace={activeSpace}
               spaces={state.spaces}
               feedReceipts={state.feedReceipts}
               memories={state.memories}
               commitments={state.commitments}
               grants={state.grants}
+              notes={state.notes}
               liveRunning={state.liveActivity.status === "working" && !state.liveActivity.paused}
               onOpenReceipt={(threadId, tabId) => {
                 controller.selectThread(threadId);
                 if (tabId) controller.openRightTab(tabId);
               }}
+              onOpenRightTab={(tabId) => controller.openRightTab(tabId)}
               onToggleCommitment={(id) => controller.toggleCommitment(id)}
               onSelectSpace={(spaceId) => controller.selectSpace(spaceId)}
+              onCreatePersonalSpace={(input) => controller.createPersonalSpace(input)}
+              onRefreshSpaces={() => controller.refreshSpaces()}
               onRevokeGrant={(grantId) => void controller.revokeGrantDirectly(grantId)}
               onStopActiveRun={() => void controller.stopActiveRun()}
               onRequestUndoDemo={() => void controller.undoLastBatch()}
               onOpenForgetSpace={(spaceId) => controller.openForgetSpaceDialog(spaceId)}
+              onNotify={(message) => controller.showToast(message)}
               onReturnToChat={() => controller.setPrimaryTab("chat")}
             />
           )}

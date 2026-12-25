@@ -23,9 +23,9 @@ export interface CenterTopbarProps {
 
 const PRIMARY_TAB_TITLES: Readonly<Record<PrimaryNavTabId, string>> = {
   chat: "对话",
-  feed: "动态回执",
-  memory: "灵感记忆",
-  tasks: "待办托付",
+  feed: "今日与动态",
+  memory: "灵感与记忆",
+  tasks: "待办与治理",
   spaces: "空间与协作者",
 };
 
