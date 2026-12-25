@@ -203,7 +203,7 @@ flowchart TB
    - `memory_embeddings(entity_kind, entity_id, compartment_id, space_id, scope, bot_id, model_id, dims, quant_kind, vector_blob, norm_scale, content_hash, updated_at_ms)`（主真源表，普通 SQLite 表，`PRAGMA secure_delete = ON`）；
    - `entity_kind` 统一覆盖 `'memory' | 'note_section' | 'wiki_page' | 'clip' | 'deliberation'`，避免记忆搜索与知识库搜索各自维护两套向量；
    - 阶段 2 可选加速虚表 `vec_memory_idx USING vec0(embedding int8[512], compartment_id TEXT PARTITION KEY, entity_kind TEXT, +entity_id TEXT)`，严格从 `memory_embeddings` 派生并可随时重建。
-2. **动态笔记解耦单一空间 + 多空间挂载 + 个人 Wiki 一等实体（对齐 [`docs/design/DESIGN_PRINCIPLES.md`](../design/DESIGN_PRINCIPLES.md) §二.1 与 Lev 2026-12-21 决策）**：
+2. **动态笔记解耦单一空间 + 多空间挂载 + 个人 Wiki 一等实体（对齐 [`docs/design/DESIGN_PRINCIPLES.md`](../archive/design/DESIGN_PRINCIPLES.md) §二.1 与 Lev 2026-12-21 决策）**：
    - **解除「笔记死绑单一 Space」的现状限制**：当前 `packages/notes/src/schema.ts:67-76` 中 `notes.space_id` 为 `NOT NULL` 单值外键，需演进为「**知识真源归属（`ownership_mode`）与多空间挂载（`note_space_mounts`）解耦**」模型：
      - `notes` 演进列：`space_id TEXT`（向后兼容旧空间专属笔记；自由知识/个人 Wiki/`Today` 日记可为 `NULL`）、`compartment_id TEXT NOT NULL`（记录真源所有权舱室——自由个人知识/个人 Wiki/`Today` 归属个人知识舱室 `cmp_personal` 或按需独立舱室；保密/共享 Mode A 空间独占笔记仍归属 `cmp_space_*` / `cmp_shared_*`）、`ownership_mode TEXT NOT NULL DEFAULT 'space_exclusive'`（`'personal_mountable' | 'space_exclusive' | 'shared_snapshot'`）、`page_kind TEXT NOT NULL DEFAULT 'note'`（开放标识校验，内置标准值 `'note' | 'daily' | 'wiki_concept' | 'wiki_entity' | 'wiki_moc' | 'wiki_index'`）、`daily_date TEXT`（`YYYY-MM-DD`，配复合索引 `idx_notes_daily_date ON notes(page_kind, daily_date DESC, compartment_id)` 以支撑 `Today` 内置日历按月/按日毫秒级检索与历史日迹翻页）、`canonical_slug TEXT`、`aliases_json TEXT NOT NULL DEFAULT '[]'`、`wiki_status TEXT NOT NULL DEFAULT 'active'`（`'seed' | 'growing' | 'evergreen' | 'active' | 'archived'`）；
      - **新增多空间挂载关系表 `note_space_mounts(note_id, space_id, space_compartment_id, mount_scope, block_id, mounted_by, mounted_at_ms)`**：同一份自由动态笔记、个人 Wiki 概念页或 `Today` 随手记（支持整页挂载或按块拆出挂载）可**同时挂载到多个个人空间**，一处编辑多处同步可见，绝不产生重复拷贝；空间侧列表、搜索与协作者知识切片自动合并「本空间独占笔记 ∪ 本空间已挂载的自由笔记」；
@@ -219,7 +219,7 @@ flowchart TB
 
 ### 4.3 `Today` 主窗口（日常随手记）→ 情景记忆 → 个人 Wiki 的闭环流转（Lev 2026-12-21 核心需求）
 
-`Today` 是原「此刻」界面的进化形态，遵循 [`docs/design/DESIGN_PRINCIPLES.md`](../design/DESIGN_PRINCIPLES.md)「单屏单焦点、条件浮出、无事留白」原则，把**零摩擦日常捕获**与**长期个人 Wiki 生长**连成一条顺滑曲线：
+`Today` 是原「此刻」界面的进化形态，遵循 [`docs/design/DESIGN_PRINCIPLES.md`](../archive/design/DESIGN_PRINCIPLES.md)「单屏单焦点、条件浮出、无事留白」原则，把**零摩擦日常捕获**与**长期个人 Wiki 生长**连成一条顺滑曲线：
 
 #### 1. 日间阶段：零摩擦捕获、内置日历回溯与可钉选回顾小组件（`0` 分类焦虑，`0` 阻塞延迟）
 - **今日随手记（Daily Note）与内置日历视图**：每天打开 `Today`，系统按本地时区懒创建当日 `daily` 动态笔记（`daily_date = 'YYYY-MM-DD'`）。用户直接打字、贴链接、录语音、拖文件，或从手机端 `silan-ime` 发送随手记；默认全部落为 `author: 'user'` 块，**绝不强制用户选文件夹、填标签或选归属空间**。顶栏/侧边内置轻量**日历视图（Calendar）**，有记录的日期仅呈极细圆点线索（无记录日期留白），点击任意历史日期即可毫秒级翻看该日随手记与当日沉淀的日迹（记忆、Wiki 变更、判断快照），并随时 1 键回到「今天」。
@@ -271,7 +271,7 @@ flowchart TB
 
 ### 4.6 与「知识中枢 3 视角」、无边笔记画布及 `SurfaceSpec` 活卡片的无缝衔接
 
-- **与「知识」中枢 3 视角零摩擦合一（对齐 [`docs/design/DESIGN_PRINCIPLES.md`](../design/DESIGN_PRINCIPLES.md) §二.1）**：
+- **与「知识」中枢 3 视角零摩擦合一（对齐 [`docs/design/DESIGN_PRINCIPLES.md`](../archive/design/DESIGN_PRINCIPLES.md) §二.1）**：
   - `全部资产`：统一展示动态笔记、**个人 Wiki 概念/实体/目录页**、往日 `Today` 日记与无边画布（轻量筛选芯片：`全部 / Wiki 知识页 / 日记 / 动态笔记 / 画布`），点开任意 Wiki 页支持右侧安静抽屉看「反链与记忆引用」；
   - `阅读与摄取`：网页剪藏、语音纪要、`silan-ime` 捕获与本地文档的统一消化台，清晰标示「已沉淀至某 Wiki 页（可点击跳转）」或「待整理」；
   - `记忆与判断`：白盒呈现原子记忆、冲突候选与带翻案条件的判断史，并反向展示“该记忆正支撑哪几篇 Wiki 页面”。

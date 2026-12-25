@@ -4,6 +4,8 @@
 
 **战役一的验收样例**　看清两份稿子改到了哪里，亲手纠正核对说明，把同一份说明交回给她。当前证据见[交接断点](../product/NOW.md#31-交接回执笔记保真与续跑断点)。本页给出复现与拟议验收条件，实施与视觉审批分别记录。
 
+> **2026-12-24/25 前端源资产退役与设计基础同步**：工作树内旧 Web（`apps/web`）、Studio（`apps/ui-docs`）、`packages/ui` 与旧 HTML 原型已全部退役（仅保留 6 个独立 Logo），未提交的 Web 改动一并视为退役；已部署 `fd0f6d0` 保持不动，后端 A1–A4 与 B1 事实继续独立保留；代码门禁维持七层[设计系统](../design/DESIGN_SYSTEM.md) Logo-only v1（`components: []`），设计基础阶段 `1a`（[颜色](../design/foundations/color.md)/[字体](../design/foundations/typography.md)，B/B/A）与阶段 `1b` 前三项（[间距](../design/foundations/spacing-layout.md)/[形状](../design/foundations/shape-elevation.md)/[图标](../design/foundations/iconography.md)，A/A/A/A）已于 2026-12-25 经 Lev 定稿，动效与文案收尾中，UI 库选型与新前端实现仍待定（统筹路线见[演进实施计划](silan-evolution-plan.md)）。下文涉及旧 Web/UI 的链接已指向 `fd0f6d0` 历史快照，仅保留产品语义、审批决策、后端契约与验收门槛，不得将旧 Web/UI 测试或原命令视为有效绿灯。
+
 [W3-FE 的开发顺序](../architecture/ROADMAP.md#direction-review)从这次交接开始。后续的自主执行、长期理解和个性化工具都要沿用同一份工作，分别验证离开后能否继续、下次能否正确理解、再次使用时能否保留手改。
 
 ## 先试一次交接
@@ -13,7 +15,7 @@
 3. **我再交回去。** 只说「按最新的日期继续核对」。她能指出周一来自我的修正，保留那一段，在同一篇笔记补充下一步。如果她仍拿着旧版本，就先重读，不能把日期改回周五。
 4. **我检查。** 核对两份文件内容、笔记标识、前后版本和实际答复。若要手动搬运文本、重复交代日期、重做已提交动作，或重新生成另一份笔记，记录最先卡住的地方。
 
-**两种证据分开看。** [挂载文件](../../apps/web/src/components/workbench/FilePreviewStage.tsx#L28)在工作区只读预览，双文件批改检验落盘、确认和撤回。在外部编辑器里手改一份文件可测试撤回冲突。人能否在 Silan 内直接修改并交回，要走[动态笔记编辑器](../../apps/web/src/features/notes/DynamicNoteEditor.tsx#L178)。本轮不新建文件编辑器，也不放宽人工段落保护。
+**两种证据分开看。** [挂载文件](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/components/workbench/FilePreviewStage.tsx#L28)在工作区只读预览，双文件批改检验落盘、确认和撤回。在外部编辑器里手改一份文件可测试撤回冲突。人能否在 Silan 内直接修改并交回，要走[动态笔记编辑器](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/features/notes/DynamicNoteEditor.tsx#L178)。本轮不新建文件编辑器，也不放宽人工段落保护。
 
 **已验证到哪一步。** 在 `ba31cd5` 用内存 NoteStore 跑过四个版本。用户建笔记，脚本以 Silan 身份追加「周五打样」，用户改为「周一打样」。Silan 直接改回的请求被拒，随后追加新段落成功。[插入与人工段落保护](../../packages/notes/src/edits.ts#L95)及[已有测试](../../tests/v03-notes.test.ts#L192)支持该操作。[智能体编辑入口](../../apps/daemon/src/s2/tool-backend.ts#L389)要求指定笔记和基础版本。这次按脚本提供日期，只验证存储行为。Web 能否直接回到原件、模型能否自行读到周一均待实测。原型内的演示状态单独标记。
 
@@ -35,13 +37,13 @@
 
 原计划与测试见 `aff0815`，原计划第二轮复核见 `a8b3557`。后续补充笔记交接与执行实验。历史审批不覆盖新增范围。
 
-- **A1（数据/事件修复已落地，历史基线作回归对照）**　`930c732` 历史基线（[交接脚本](../research/handoff.mjs)、[验收基线](../architecture/ROADMAP.md#a1-验收基线)）复现的回执误报、`surface` 降级、并发误删与 `note.updated` 缺失已由工作区数据与事件层修复（[a1-receipts.test.ts](../../apps/web/tests/a1-receipts.test.ts)、[a1-note-integrity.test.ts](../../apps/web/tests/a1-note-integrity.test.ts)、[a1-note-events.test.ts](../../tests/a1-note-events.test.ts)）；浏览器直达原件、真实模型主动重读与独立交付复核待补。
-- **A2（个人单批恢复已过隔离验收）**　个人空间本人主智能体单 `batch_coedit` 暂停点的只读找回（`includeRecovery=1`）、一次确认提交与原地更新完整正文已过隔离 daemon 与真实浏览器验收（模拟模型，[a2-turn-recovery.test.ts](../../tests/a2-turn-recovery.test.ts)、[Web a2-turn-recovery.test.ts](../../apps/web/tests/a2-turn-recovery.test.ts)）；不含 `mcp_effect`/Bot/共享空间与跨标签未发起方正文实时推送。
+- **A1（数据/事件修复已落地，历史基线作回归对照）**　`930c732` 历史基线（[交接脚本](../research/handoff.mjs)、[验收基线](../architecture/ROADMAP.md#a1-验收基线)）复现的回执误报、`surface` 降级、并发误删与 `note.updated` 缺失已由工作区数据与事件层修复（[a1-receipts.test.ts](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/a1-receipts.test.ts)、[a1-note-integrity.test.ts](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/a1-note-integrity.test.ts)、[a1-note-events.test.ts](../../tests/a1-note-events.test.ts)）；浏览器直达原件、真实模型主动重读与独立交付复核待补。
+- **A2（个人单批恢复已过隔离验收）**　个人空间本人主智能体单 `batch_coedit` 暂停点的只读找回（`includeRecovery=1`）、一次确认提交与原地更新完整正文已过隔离 daemon 与真实浏览器验收（模拟模型，[a2-turn-recovery.test.ts](../../tests/a2-turn-recovery.test.ts)、[Web a2-turn-recovery.test.ts](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/a2-turn-recovery.test.ts)）；不含 `mcp_effect`/Bot/共享空间与跨标签未发起方正文实时推送。
 - **A3-1 / A3-2（隔离验收与独立复核已过，生产默认未改）**　`A3-1`（`explicit_default_b` 对话内确认/`until_revoked`/`finite` 优先、C1–C3，见[授权页](authorization-journey.md)）与 `A3-2a/2b/2c`（`enableDetachedRuns=true` 主动停/离页继续、审批后 `/resume` 脱离、双进程 `SIGKILL` 对账 `interrupted` 不自动继续、本地受限 `bwrap`/回环 MCP，见下文）已在临时测试配置下通过隔离实测与旧卡/撤权/切空间独立复核（完整证据与未测边界以[当前可用](../product/NOW.md#31-交接回执笔记保真与续跑断点)为准）；生产默认维持关闭且零存量迁移，[F-01.07](../architecture/FEATURE_MAP.md#L42) 保持 `[~]`。B、C 暂只补证据；三次完整产品验收均未完成。
 
 ### A1　看清结果，接手改，再交回（`A1-1` 取证与原型 → `A1-2` 最小交接闭环）
 
-核对两类组件、三处入口。时间线和对话下方的批改卡之外，[工作台](../../apps/web/src/components/workbench/S2WorkbenchSection.tsx#L66)也显示批改卡。用同一暂停点验证从任一处决定后，其他入口及时失效且能看到后续结果。保留拒绝、过期、回滚和旧服务行为。原型不改变生产默认续跑、授权、内核或任务生命周期。
+核对两类组件、三处入口。时间线和对话下方的批改卡之外，[工作台](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/components/workbench/S2WorkbenchSection.tsx#L66)也显示批改卡。用同一暂停点验证从任一处决定后，其他入口及时失效且能看到后续结果。保留拒绝、过期、回滚和旧服务行为。原型不改变生产默认续跑、授权、内核或任务生命周期。
 
 **回执分两行判断。** 第一行说已经发生的动作，第二行说剩余的任务。两行可以同时成立。核对[动作结果](../../apps/daemon/src/s2/resume-runner.ts#L137)、[是否续跑](../../apps/daemon/src/s2/resume-runner.ts#L210)和[后续响应](../../apps/daemon/src/s2/resume-runner.ts#L320)。
 
@@ -52,9 +54,9 @@
 | 后续结果缺失、旧服务降级、失败或预算耗尽 | 显示已知改动与撤回入口，说明未续跑、后续未知或未完成。没有结果时禁止自动重做 |
 | 续跑成功标记和新暂停点同时出现 | 优先呈现新决定，旧操作停用，首批仍可查。不能用成功标记推断任务完成 |
 | 无新暂停点 | 展示实际答复。零剩余步数、空答复或缺产物都不能单凭成功标记结案。对照两份文件、核对说明和第一行动作结果验收 |
-| 双端同时答复、权限或数据失效 | 区分[已处理或已彻底遗忘](../../apps/daemon/src/s2/resume-runner.ts#L51)与[唤醒被拒](../../apps/web/src/api/s2Api.ts#L100)。前者分别按 409 刷新已有结果、410 停止并清理失效展示。不要把所有冲突归作重复答复 |
+| 双端同时答复、权限或数据失效 | 区分[已处理或已彻底遗忘](../../apps/daemon/src/s2/resume-runner.ts#L51)与[唤醒被拒](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/api/s2Api.ts#L100)。前者分别按 409 刷新已有结果、410 停止并清理失效展示。不要把所有冲突归作重复答复 |
 
-**A1-2 范围**　[时间线](../../apps/web/src/ui/ai/S2ExecutionTimeline.tsx#L99)与[批改卡](../../apps/web/src/ui/ai/S2BatchConfirmCard.tsx#L27)共享结果判断。附言未传达时不能表示已采纳。核对[直写](../../apps/daemon/src/s2/tool-backend.ts#L389)和[批次](../../apps/daemon/src/s2/saga-backend.ts#L426)两条路径的 `note.updated` 与原件跳转。编辑相邻日期后重读 `surface` 的 ID、类型、参数、公式和归属。另一端同时加段落时检查[冲突重放](../../apps/web/src/features/notes/noteBlockDiff.ts#L75)，发现删除无关段落即停止，以免覆盖并发工作。
+**A1-2 范围**　[时间线](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/ui/ai/S2ExecutionTimeline.tsx#L99)与[批改卡](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/ui/ai/S2BatchConfirmCard.tsx#L27)共享结果判断。附言未传达时不能表示已采纳。核对[直写](../../apps/daemon/src/s2/tool-backend.ts#L389)和[批次](../../apps/daemon/src/s2/saga-backend.ts#L426)两条路径的 `note.updated` 与原件跳转。编辑相邻日期后重读 `surface` 的 ID、类型、参数、公式和归属。另一端同时加段落时检查[冲突重放](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/features/notes/noteBlockDiff.ts#L75)，发现删除无关段落即停止，以免覆盖并发工作。
 
 **A2 只读恢复契约已落地并过隔离验收（限个人单 `batch_coedit`）。** [快照标记](../../apps/daemon/src/s2/turn-persistence.ts#L406)属内部暂停状态，[批次清单](../../packages/contracts/src/v05-s2.ts#L288)不直接暴露；现由只读 `GET /api/spaces/:id/turns?includeRecovery=1` 经 [turn-recovery.ts#L60](../../apps/daemon/src/s2/turn-recovery.ts#L60) 校验归属与完整性并由正式 `/resume` 复验。独立批次、已消费/过期、共享/归档、Bot 与 `mcp_effect` 均排除。
 
@@ -90,19 +92,19 @@
 
 **未来交付时再试**　同一工具先算 12 × 20 = 240 元并留存，再断开模型算 12 × 30 = 360 元。恢复模型后请她加 15 元运费。工具的算法、用户手改的单价、每次留存的报价要分开核对。她只能提议，用户采用后对第二份生效。重启后第一份仍为 240 元，第二份为 375 元。拒绝时第二份仍为 360 元。整节点保存会保护全部手改，不能将覆盖该节点作为修改算法的前提。
 
-先检查[笔记编解码](../../apps/web/src/features/notes/noteBlockAdapter.ts#L68)与[保存差异](../../apps/web/src/features/notes/noteBlockDiff.ts#L36)。函数级复现中，未改过的 `surface` 经编辑器转换会生成改为 `paragraph` 的更新。尚未在浏览器证实落盘。若走笔记入口，先证明编辑相邻段落不会改变工具内容、类型和归属。画布路径也要验证重开、版本冲突和[人工节点保护](../../packages/notes/src/canvas-patch.ts#L94)。
+先检查[笔记编解码](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/features/notes/noteBlockAdapter.ts#L68)与[保存差异](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/features/notes/noteBlockDiff.ts#L36)。函数级复现中，未改过的 `surface` 经编辑器转换会生成改为 `paragraph` 的更新。尚未在浏览器证实落盘。若走笔记入口，先证明编辑相邻段落不会改变工具内容、类型和归属。画布路径也要验证重开、版本冲突和[人工节点保护](../../packages/notes/src/canvas-patch.ts#L94)。
 
 [参数计算](../../packages/contracts/src/v055-surface.ts#L565)与[静态表格](../../packages/contracts/src/v055-surface.ts#L76)能力不同。先用已有参数和独立保存的成果验证。允许她提议修改规则，由人预览并采用，期间若又有手改需重新核对。用户若反复使用一份普通可编辑成果就能满足需求，保留这个更简单的做法。
 
 ## 主控如何组织执行
 
-**集成责任**　主控核对[Web 类型](../../apps/web/src/lib/v05Contracts.ts#L79)、[对话状态](../../apps/web/src/hooks/useThreadStream.ts#L31)、[对话流](../../apps/web/src/components/ConversationStream.tsx#L84)与工作台入口，负责端到端交付。开工时按改动分配唯一写入人。遵守[局部门禁](../../apps/web/tests/wave-e4-stage2-s2-cli.test.ts#L325)，按领域组织逻辑。
+**集成责任**　主控核对[Web 类型](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/lib/v05Contracts.ts#L79)、[对话状态](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/hooks/useThreadStream.ts#L31)、[对话流](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/components/ConversationStream.tsx#L84)与工作台入口，负责端到端交付。开工时按改动分配唯一写入人。遵守[局部门禁](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/wave-e4-stage2-s2-cli.test.ts#L325)，按领域组织逻辑。
 
 | 核对面 | 受影响的文件与行为 |
 | --- | --- |
-| 数据与笔记 | [请求与兼容](../../apps/web/src/api/s2Api.ts#L66)、[已有摘要](../../apps/web/src/lib/s2TimelineSummary.ts)、笔记更新事件、缓存和[编解码](../../apps/web/src/features/notes/noteBlockAdapter.ts#L68) |
-| 交互与组件库 | [时间线适配](../../apps/web/src/ui/ai/S2ExecutionTimeline.tsx)、[批改适配](../../apps/web/src/ui/ai/S2BatchConfirmCard.tsx)、[纯时间线](../../packages/ui/src/ai/ExecutionTimeline.tsx#L13)、[纯批改卡](../../packages/ui/src/ai/BatchConfirmCard.tsx#L170)、[对应展示类型](../../packages/ui/src/lib/types.ts#L83)，并同步其直接下游：[AgentTurnBody](../../packages/ui/src/ai/AgentTurnBody.tsx#L14)、[@silan/ui/ai 导出](../../packages/ui/src/ai.ts#L31)、[ui-kit 测试](../../packages/ui/tests/ui-kit.test.ts#L168)、[S2 流程台](../../apps/ui-docs/src/flows/S2AndPrivacyFlows.tsx#L271)与[工作区故事](../../apps/ui-docs/src/stories/workspaceStories.tsx#L130)。视觉实现等原型通过 |
-| 场景测试 | [兼容与组件渲染测试](../../apps/web/tests/v055-s2-stream.test.ts#L277)、[回执与 LOC 门禁测试](../../apps/web/tests/wave-e4-stage2-s2-cli.test.ts#L294)、[笔记块回归测试](../../apps/web/tests/v055-notes-craft.test.ts)、[恢复用例](../../tests/s2-v2-wave3.test.ts#L830)与[笔记事件用例](../../tests/v03-notes.test.ts#L192)。交叉验证拒绝后仍续跑、回滚后有答复、再次暂停、双端同时处理、`note.updated` 广播与 `surface` 块保留 |
+| 数据与笔记 | [请求与兼容](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/api/s2Api.ts#L66)、[已有摘要](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/lib/s2TimelineSummary.ts)、笔记更新事件、缓存和[编解码](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/features/notes/noteBlockAdapter.ts#L68) |
+| 交互与组件库 | [时间线适配](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/ui/ai/S2ExecutionTimeline.tsx)、[批改适配](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/ui/ai/S2BatchConfirmCard.tsx)、[纯时间线](https://github.com/K1ym/silan/blob/fd0f6d0/packages/ui/src/ai/ExecutionTimeline.tsx#L13)、[纯批改卡](https://github.com/K1ym/silan/blob/fd0f6d0/packages/ui/src/ai/BatchConfirmCard.tsx#L170)、[对应展示类型](https://github.com/K1ym/silan/blob/fd0f6d0/packages/ui/src/lib/types.ts#L83)，并同步其直接下游：[AgentTurnBody](https://github.com/K1ym/silan/blob/fd0f6d0/packages/ui/src/ai/AgentTurnBody.tsx#L14)、[@silan/ui/ai 导出](https://github.com/K1ym/silan/blob/fd0f6d0/packages/ui/src/ai.ts#L31)、[ui-kit 测试](https://github.com/K1ym/silan/blob/fd0f6d0/packages/ui/tests/ui-kit.test.ts#L168)、[S2 流程台](https://github.com/K1ym/silan/blob/fd0f6d0/apps/ui-docs/src/flows/S2AndPrivacyFlows.tsx#L271)与[工作区故事](https://github.com/K1ym/silan/blob/fd0f6d0/apps/ui-docs/src/stories/workspaceStories.tsx#L130)。视觉实现等原型通过 |
+| 场景测试 | [兼容与组件渲染测试](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/v055-s2-stream.test.ts#L277)、[回执与 LOC 门禁测试](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/wave-e4-stage2-s2-cli.test.ts#L294)、[笔记块回归测试](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/v055-notes-craft.test.ts)、[恢复用例](../../tests/s2-v2-wave3.test.ts#L830)与[笔记事件用例](../../tests/v03-notes.test.ts#L192)。交叉验证拒绝后仍续跑、回滚后有答复、再次暂停、双端同时处理、`note.updated` 广播与 `surface` 块保留 |
 
 每轮用写作者、店主、开发者的等价任务复核，分别看稿件、价目表、项目文件。独立 QA 从默认入口重走，涉及权限和数据的改动保留独立安全审查。
 
@@ -112,10 +114,10 @@
 
 | 唯一写入范围 | 已落地行为与验证证据（均用模拟模型与临时隔离目录） |
 | --- | --- |
-| Web 回执 · `s2Api.ts`、`v05Contracts.ts`、`s2ResumeOutcome.ts`、`useS2Decision.ts`、两处 `ui/ai/S2*.tsx` 与 [a1-receipts.test.ts](../../apps/web/tests/a1-receipts.test.ts)（7/7） | 动作与后续两行分离，新暂停优先，拒绝/失败/未知单列且不伪称采纳附言；三入口共享 Query 单飞状态，409 刷新、410 清失效，旧服兼容不盲重试。 |
-| Web 笔记 · `features/notes/`（`noteBlockAdapter`、`noteBlockDiff`、`noteConflictReplay`、`noteSurfaceGuard`、`noteEditorActions`）与 [a1-note-integrity.test.ts](../../apps/web/tests/a1-note-integrity.test.ts)（6/6） | 三方冲突规划仅重放不冲突本地变更，远端新增与 `surface` 块保真；同块冲突或基线不全即停保双方。 |
+| Web 回执 · `s2Api.ts`、`v05Contracts.ts`、`s2ResumeOutcome.ts`、`useS2Decision.ts`、两处 `ui/ai/S2*.tsx` 与 [a1-receipts.test.ts](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/a1-receipts.test.ts)（7/7） | 动作与后续两行分离，新暂停优先，拒绝/失败/未知单列且不伪称采纳附言；三入口共享 Query 单飞状态，409 刷新、410 清失效，旧服兼容不盲重试。 |
+| Web 笔记 · `features/notes/`（`noteBlockAdapter`、`noteBlockDiff`、`noteConflictReplay`、`noteSurfaceGuard`、`noteEditorActions`）与 [a1-note-integrity.test.ts](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/a1-note-integrity.test.ts)（6/6） | 三方冲突规划仅重放不冲突本地变更，远端新增与 `surface` 块保真；同块冲突或基线不全即停保双方。 |
 | daemon 笔记 · `s2/{note-events,tool-backend,saga-backend}.ts` 与 [a1-note-events.test.ts](../../tests/a1-note-events.test.ts)（4/4） | 直写、批写与实际恢复后发出真实单调版本 `note.updated`；失败/未恢复静默；独立笔记不随稿件批次撤回。 |
-| A2 恢复 · `routes/conversations.ts`、`s2/turn-recovery.ts`、`useThreadStream.ts`、`useS2Decision.ts` 与 [a2-turn-recovery.test.ts](../../tests/a2-turn-recovery.test.ts)（4/4）+ [Web a2-turn-recovery.test.ts](../../apps/web/tests/a2-turn-recovery.test.ts)（5/5） | 隔离 daemon + 真实浏览器验通本人活跃个人空间主智能体单 `batch_coedit` 暂停点的只读找回、一次确认提交与原地更新完整正文（切视图与侧栏重进一致、旧按钮失效、重进 `recovery: null`）；排除 `mcp_effect`、Bot、共享/归档空间与跨标签未发起方正文实时推送。 |
+| A2 恢复 · `routes/conversations.ts`、`s2/turn-recovery.ts`、`useThreadStream.ts`、`useS2Decision.ts` 与 [a2-turn-recovery.test.ts](../../tests/a2-turn-recovery.test.ts)（4/4）+ [Web a2-turn-recovery.test.ts](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/a2-turn-recovery.test.ts)（5/5） | 隔离 daemon + 真实浏览器验通本人活跃个人空间主智能体单 `batch_coedit` 暂停点的只读找回、一次确认提交与原地更新完整正文（切视图与侧栏重进一致、旧按钮失效、重进 `recovery: null`）；排除 `mcp_effect`、Bot、共享/归档空间与跨标签未发起方正文实时推送。 |
 
 - **A2 只读约束（保持不变）**：[conversations.ts#L122](../../apps/daemon/src/routes/conversations.ts#L122) 仅在 `conversationId` 明确且 `includeRecovery=1` 时调用 [turn-recovery.ts#L60](../../apps/daemon/src/s2/turn-recovery.ts#L60) 核验 `suspended` + `staged` + `hasResumeSnapshot` + `manifestDigestSha256` + 授权/预算一致性，不跑模型、不消费唤醒、不靠客户端缓存补齐；权限失效、已消费、`OutcomeUnknown`、非本人或旧服均省略恢复对象，由正式 `/resume` 复验。
 
@@ -127,7 +129,7 @@
 #### 1. `A3-2a` 现状台账（已实装含真实 `SIGKILL` 验收，默认关闭）
 
 - **已实现并实测通过（仅 `enableDetachedRuns=true` + 临时数据 + 模拟模型生效）**：
-  - `A3-2a-0`：显式 `POST /api/spaces/:id/s2/runs/:runId/stop`（[s2-runs.ts#L219-L474](../../apps/daemon/src/routes/s2-runs.ts#L219-L474)）、`ActiveS2RunAbort.abortReason`、`aborted` 防覆写、Web [s2RunApi.ts#L282](../../apps/web/src/api/s2RunApi.ts#L282) 与 [useThreadStream.ts#L59](../../apps/web/src/hooks/useThreadStream.ts#L59) `detachStreamView`/`stopRun` 拆分（[a3-stop-run.test.ts](../../tests/a3-stop-run.test.ts)、[a3-detach-stop.test.ts](../../apps/web/tests/a3-detach-stop.test.ts)）。
+  - `A3-2a-0`：显式 `POST /api/spaces/:id/s2/runs/:runId/stop`（[s2-runs.ts#L219-L474](../../apps/daemon/src/routes/s2-runs.ts#L219-L474)）、`ActiveS2RunAbort.abortReason`、`aborted` 防覆写、Web [s2RunApi.ts#L282](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/api/s2RunApi.ts#L282) 与 [useThreadStream.ts#L59](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/hooks/useThreadStream.ts#L59) `detachStreamView`/`stopRun` 拆分（[a3-stop-run.test.ts](../../tests/a3-stop-run.test.ts)、[a3-detach-stop.test.ts](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/a3-detach-stop.test.ts)）。
   - `A3-2a-1`：普通个人空间主智能体 S2 回合受理防重（[attempts.ts#L541-L585](../../apps/daemon/src/stores/attempts.ts#L541-L585)、[detached-runs.ts#L73-L136](../../apps/daemon/src/runtime/detached-runs.ts#L73-L136)，关闭默认零 `ALTER TABLE`/零访问新列、传新字段返 `501`）；断 SSE 后台续跑、共享 `turnRedactor` 归后台 `.finally()` 清空、真正 committed 后才写唯一 `chat_turns`（停止/失败/中断零假对话）；只读实况 `GET /api/spaces/:id/s2/runs/:runId`（[s2-runs.ts#L148-L218](../../apps/daemon/src/routes/s2-runs.ts#L148-L218)）与 `GET /api/spaces/:id/turns?includeRunStatus=1` 顶层 `runs[]`（[conversations.ts#L125](../../apps/daemon/src/routes/conversations.ts#L125) → [run-status.ts#L131](../../apps/daemon/src/s2/run-status.ts#L131)）；费用真实派发前标 `cost_state='unsettled'` 与 `unavailable` 永久锁存（不改旧 `taskId` 预算语义）；`daemon.close()` 排水与启动孤儿对账（[detached-runs.ts#L192](../../apps/daemon/src/runtime/detached-runs.ts#L192)）；单测见 [a3-detached-attempts-store.test.ts](../../tests/a3-detached-attempts-store.test.ts)、[a3-spend.test.ts](../../tests/a3-spend.test.ts)、[a3-detached-runs.test.ts](../../tests/a3-detached-runs.test.ts)。
   - **真实双 OS 进程 `SIGKILL` 实测通过（模拟模型）**：隔离临时目录 Step 1 `note_patch_blocks` 落盘 `rev 1→2`（`$0.016` `reported`）、Step 2 在途收 `text_delta` 时 `SIGKILL` 子进程，同数据重启自动收敛为 **`interrupted(daemon_restart)`（绝不自动继续）**、`replayForbidden:true`、`knownCostUsd:0.016`、`costState:"unsettled"`、`turns:[]`（零假对话）、`rev 2` 完整保留、同 `clientRequestId` 重试零重放（`stream:false` `200 deduplicated:true`、`stream:true` 仅 `meta+error` 无 `done`、异参 `409`）、`/stop` 幂等 `200(interrupted)`、0 幽灵任务。
 - **仍未测项**：① `files_patch_batch` 多文件写盘中段双 OS 进程 `SIGKILL`；② `bwrap` 运行中直接对 daemon 发 `SIGKILL` 的宿主机孤儿核对；③ 真实外网、云端模型与计费、外部 CLI、`ManagedBrowserPort`/`WebClipperPort` 运行与生产默认切换。
@@ -144,9 +146,9 @@
 2. **运行中目录撤权、短期到期重验与多 attempt 聚合（已落地并通过上述 daemon E2E）**：
    - Phase 2 复用 [attempts.ts#L599](../../apps/daemon/src/stores/attempts.ts#L599)（`createFailoverAttempt`）+ `activeS2RunAborts`（登记 `activeGrantIds`/`activeMountRoots`）+ `turnRedactor.clear()` 归后台 `.finally()`；运行中目录撤权与 `finite` 到期重验仅中止目标目录并落 `aborted(authority_revoked)`，保已提交批与同空间他目录。
    - [run-status.ts#L131](../../apps/daemon/src/s2/run-status.ts#L131) 按 `runId` 聚合全部 attempt 效应与单调 `costState`（`unsettled > estimated > reported > none`），并将内核 `Dispatched` 与 `OutcomeUnknown` 一并计入 `unknownEffectIds` + `replayForbidden: true`。
-3. **Web 非视觉双门控、只读同步与时间线收口（隔离验收与独立复核已过，[a3-detach-stop.test.ts](../../apps/web/tests/a3-detach-stop.test.ts) + [a3-once-confirm.test.ts](../../apps/web/tests/a3-once-confirm.test.ts)）**：
-   - 前端镜像 [workspaceTypes.ts#L23](../../apps/web/src/api/workspaceTypes.ts#L23) 增 `detachedRunsEnabled?: boolean`；仅当客户端非视觉开关与 `health.detachedRunsEnabled === true` 双门控成立且限本人活跃个人空间主智能体普通回合时，[daemonTurnDispatch.ts#L229](../../apps/web/src/hooks/daemonTurnDispatch.ts#L229) 与 [s2Api.ts#L76](../../apps/web/src/api/s2Api.ts#L76) 才传 `detachOnDisconnect: true`（C3 撤权不传；旧服 `400` 最多仅剥离 `detachOnDisconnect`，严禁剥离 `grantDecision`）。
-   - 已修复首次渲染 `abort`、C2/C3 确认前重进可见、已提交卡重显与撤回角标状态；首帧 `meta` 即记 `conversationId`/`runId`，离页与 `deduplicated_running` 不回草稿；[s2RunApi.ts#L282](../../apps/web/src/api/s2RunApi.ts#L282)、[#L475](../../apps/web/src/api/s2RunApi.ts#L475) 兼容 `"interrupted"` 并在 `stopRun`/WS/重进/窗口聚焦时只读刷新 `runs[]` 与 `useS2Decision`（[useS2Decision.ts#L182](../../apps/web/src/hooks/useS2Decision.ts#L182) + [s2ResumeOutcome.ts#L677](../../apps/web/src/lib/s2ResumeOutcome.ts#L677) 表达 `running_detached` 并同步撤权旧卡状态，零伪成功、零空 `turns[]`）；[detachedRunSync.ts#L640-L658](../../apps/web/src/hooks/detachedRunSync.ts#L640-L658) 补修刷新/切空间期间丢终态通知（可控时序旧红新绿，未重跑整套浏览器）。
+3. **Web 非视觉双门控、只读同步与时间线收口（隔离验收与独立复核已过，[a3-detach-stop.test.ts](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/a3-detach-stop.test.ts) + [a3-once-confirm.test.ts](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/tests/a3-once-confirm.test.ts)）**：
+   - 前端镜像 [workspaceTypes.ts#L23](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/api/workspaceTypes.ts#L23) 增 `detachedRunsEnabled?: boolean`；仅当客户端非视觉开关与 `health.detachedRunsEnabled === true` 双门控成立且限本人活跃个人空间主智能体普通回合时，[daemonTurnDispatch.ts#L229](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/hooks/daemonTurnDispatch.ts#L229) 与 [s2Api.ts#L76](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/api/s2Api.ts#L76) 才传 `detachOnDisconnect: true`（C3 撤权不传；旧服 `400` 最多仅剥离 `detachOnDisconnect`，严禁剥离 `grantDecision`）。
+   - 已修复首次渲染 `abort`、C2/C3 确认前重进可见、已提交卡重显与撤回角标状态；首帧 `meta` 即记 `conversationId`/`runId`，离页与 `deduplicated_running` 不回草稿；[s2RunApi.ts#L282](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/api/s2RunApi.ts#L282)、[#L475](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/api/s2RunApi.ts#L475) 兼容 `"interrupted"` 并在 `stopRun`/WS/重进/窗口聚焦时只读刷新 `runs[]` 与 `useS2Decision`（[useS2Decision.ts#L182](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/hooks/useS2Decision.ts#L182) + [s2ResumeOutcome.ts#L677](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/lib/s2ResumeOutcome.ts#L677) 表达 `running_detached` 并同步撤权旧卡状态，零伪成功、零空 `turns[]`）；[detachedRunSync.ts#L640-L658](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/hooks/detachedRunSync.ts#L640-L658) 补修刷新/切空间期间丢终态通知（可控时序旧红新绿，未重跑整套浏览器）。
 
 #### 3. `A3-2c` 本地受限终端与联网边界（实测基线、已收口真值与硬限制）
 
@@ -168,32 +170,24 @@
 
 | 遇到的问题 | 首选复用与停止条件 |
 | --- | --- |
-| 回执、刷新、交互 | 沿用 S2、现有请求和事件流、[TanStack Query、Base UI](../architecture/TECH_STACK.md#L69) 与 `@silan/ui`。只补结果映射与 `note.updated` 事件对齐。不要另建任务状态库、缓存或审批服务 |
+| 回执、刷新、交互 | 沿用后端 S2、现有请求与 `note.updated` 事件流；旧前端 [TanStack Query、Base UI](../architecture/TECH_STACK.md#L69) 与 `@silan/ui` 已随 `fd0f6d0` 退役，新前端按[设计系统](../design/DESIGN_SYSTEM.md)分层（前后端只共享事实、应用层适配、通用 UI 不管 IO）另行选型。不要另建任务状态库、缓存或审批服务 |
 | 记忆与工具 | 先沿[记忆研究](../research/memory-v2-personal-wiki-research.md)核对来源和检索。复用 NoteStore、Canvas、SurfaceSpec、[已有编辑器和批准的候选组件](../research/v055-craft-canvas-surface-oss-research.md)。Playbook 只在重复流程需要时使用。复用[现有公式解析器](../../packages/contracts/src/v055-surface-formula.ts)，`jsep` 仅为历史候选 |
 | 执行、恢复与远程设备 | 沿[本地实验](../research/execution-recovery.md)补真实设备与成本证据，用同一任务、模型、预算和断线/重启故障对照 S2 与 `pi-durable` / `pi-env`。记录完成率、打断、重复副作用和接入维护成本。[移除候选后](authorization-journey.md#如何避免再次继承整套产品假设)仍能读成果、撤权、遗忘和切回原路径。否则停止。避免从整套上游产品分叉 |
 
 ### 复核命令
 
-以下命令验证已有基础与 `@silan/ui` / `ui-docs` 下游一致性。新场景还要提交失败前后的证据。仓库根目录执行。
+以下命令仅覆盖当前工作树独立保留的后端与架构边界核对（仓库根目录执行）；原 `docs/design/prototypes/*.html`、`packages/ui`、`apps/web` 与 `apps/ui-docs` 相关旧前端检查命令已随旧前端退役，**不得冒绿**。
 
 ```sh
-# A
-node scripts/verify-prototype.mjs docs/design/prototypes/agentic-os-handoff.html
-node --import ./apps/web/tests/register-tsx-hook.ts docs/research/handoff.mjs
-node --test tests/authorization-journey.test.ts tests/s2-v2-wave3.test.ts tests/v03-notes.test.ts
-(cd apps/web && node --import ./tests/register-tsx-hook.ts --test tests/wave-e4-stage2-s2-cli.test.ts tests/v055-s2-stream.test.ts)
-# B
+# A（后端与基线脚本；原 HTML 原型与 apps/web 套件已退役）
+node --test tests/authorization-journey.test.ts tests/s2-v2-wave3.test.ts tests/v03-notes.test.ts tests/a1-note-events.test.ts tests/a2-turn-recovery.test.ts
+# B（后端）
 node --test tests/decision-continuity.test.ts tests/v055-s2-history-search.test.ts tests/v055-today-wiki-routes.test.ts
-# C
+# C（后端）
 node --test tests/quote-tool-journey.test.ts tests/v055-canvas-surface-backend.test.ts tests/v05-waveE3-playbook.test.ts
-(cd apps/web && node --import ./tests/register-tsx-hook.ts --test tests/v055-notes-craft.test.ts tests/wave-e4-stage2-playbooks-v2.test.ts)
-# 组件库与共同检查
-npm --prefix packages/ui test
-node --test tests/documentation.test.ts tests/brand-boundary.test.ts tests/boundary.test.ts
+# 后端类型与边界检查
+node --test tests/boundary.test.ts
 npx tsc --noEmit
-(cd packages/ui && npm run typecheck)
-(cd apps/web && npm run typecheck)
-(cd apps/ui-docs && npm run typecheck)
 ```
 
 **每次交回一条可复核的记录**　基线提交和任务 → 默认入口、身份、权限与预算 → 人被迫介入的次数和原因 → 实际产物、手改与失败恢复 → 复现命令、通过和未测范围 → 建议继续、缩小或停止。主控把断点回填到[当前可用](../product/NOW.md)，改排期写路线图，交付证据写功能地图。无法指出改善了哪次真实接手的工作，先放入[候选清单](../architecture/ROADMAP.md#3-parking-lot-out-of-scope-until-triggered)。

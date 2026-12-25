@@ -1,9 +1,7 @@
+<h1 align="center">Silan</h1>
+
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/readme-banner-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="./docs/brand/readme-banner-light.svg" />
-    <img src="./docs/brand/readme-banner-light.svg" alt="Silan — Agentic OS · Memory · Judgement · Action" width="100%" />
-  </picture>
+  <strong>Agentic OS · Memory · Judgement · Action</strong>
 </p>
 
 <p align="center">
@@ -14,7 +12,6 @@
   <a href="https://github.com/K1ym/silan/actions/workflows/ci.yml"><img src="https://github.com/K1ym/silan/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-2F5FA8.svg?style=flat-square" alt="License: Apache-2.0" /></a>
   <img src="https://img.shields.io/badge/Node.js-%E2%89%A524-111113.svg?style=flat-square" alt="Node.js >= 24" />
-  <img src="https://img.shields.io/badge/UI-React_19_%2B_Base_UI-2F5FA8.svg?style=flat-square" alt="React 19 + Base UI" />
   <img src="https://img.shields.io/badge/Architecture-4--Ring_Microkernel-111113.svg?style=flat-square" alt="4-Ring Microkernel" />
   <a href="./docs/architecture/ROADMAP.md"><img src="https://img.shields.io/badge/Stage-v0.5.5_Active-376139.svg?style=flat-square" alt="Stage: v0.5.5 Active" /></a>
 </p>
@@ -38,8 +35,8 @@
 | **长期白盒记忆与遗忘** | 5 层披露边界记忆（`global / space / conversation / bot / botInSpace`）、`512d Int8` 混合向量 + 中文 FTS5 召回、无损历史原档检索、回合后无阻塞 `MemCell` 提炼与睡眠期**个人 Wiki** 编译（`≤ 5%` 日预算、安静**边注**）。**彻底遗忘**会销毁分区密钥。内核测试验证了 SQLite、WAL 与 FTS5 中的样本明文清理。[跨空间派生副本](docs/product/NOW.md)仍需验证，备份、导出与系统交换区另受[物理边界](docs/architecture/KERNEL_LIMITS.md)限制。 |
 | **放心放手、守住底线与零明文隐私** | 把人从频繁审批中解放出来：推动已授权范围内的可恢复改动低摩擦执行、诚实回执与冲突安全一键撤回；把真实花钱、扩大访问范围与不可逆外发守在 Ring-0 `2PC` **待确认**边界内，并配套零明文密钥库、Aho-Corasick 出站泄漏防火墙与 `bwrap --unshare-all` 沙箱。 |
 | **受控 `S2` 执行核与可替换执行生态** | 内置受控 `S2` 执行核（热更新 Markdown 提示词与 JSON 软策略 + 内核硬安全顶盖、KEK 加密轨迹与 True Resume、Space MCP 工具注册表），同时通过 `@earendil-works/pi-ai` 与可替换重型执行器端口原生调度 **Codex / Claude Code / Pi / Antigravity ACP**，拒绝整仓分叉绑定。 |
-| **纯组件库 `@silan/ui` 与活体体验台** | 基于成熟 React 19 无样式底座（`@base-ui/react`、`streamdown`、`motion`、`@tiptap`、`@daypicker/react`）以单一 CSS Token 面板统一换皮，零业务状态与 IO 耦合，并配套三页签 **Silan Design & UX Studio**（`apps/ui-docs`）支持确定性端到端体验调优。 |
-| **机械化 4 环闭合架构** | 由 **7 道自动化边界门禁**（`BOUNDARY-1..5`、`BOUNDARY-UI`、`BOUNDARY-ROUTE-NO-SQL`）守卫严格单向依赖：Ring-0 零业务名词、Ring-0/1 零外部 npm 依赖、HTTP 路由零裸 SQL、`@silan/ui` 零应用状态依赖。 |
+| **前端清空重来与设计系统（v1 门禁 + 阶段 `1a`/`1b` 前三项定稿）** | 工作树内旧前端源资产（`apps/web`、`apps/ui-docs`、`packages/ui`、旧 HTML 原型与非 Logo 横幅）已退役，仅保留 6 个独立 Logo 文件；七层[设计系统架构与 AI 工程约束](docs/design/DESIGN_SYSTEM.md)及 Logo-only v1 代码门禁（`docs/design/ui-manifest.json`，`components: []`，零新依赖）已生效，设计基础阶段 `1a`（[颜色](docs/design/foundations/color.md)/[字体](docs/design/foundations/typography.md)，B/B/A）与阶段 `1b` 前三项（[间距](docs/design/foundations/spacing-layout.md)/[形状](docs/design/foundations/shape-elevation.md)/[图标](docs/design/foundations/iconography.md)，A/A/A/A，未来图标库方向 Lucide 暂不装依赖）已于 2026-12-25 经 Lev 定稿，**动效与文案收尾中，UI 库选型与生产前端尚未实现**。后端（`apps/daemon`、`apps/cli`、`packages/*`）保持独立演进，已部署的 `fd0f6d0` 版本保持不动。 |
+| **机械化 4 环闭合架构** | 由自动化边界门禁（`BOUNDARY-1..5`、`BOUNDARY-ROUTE-NO-SQL`）守卫后端严格单向依赖：Ring-0 零业务名词、Ring-0/1 零外部 npm 依赖、HTTP 路由零裸 SQL。旧 Web/UI 测试与前端 CI 随旧前端退役，不得冒绿。 |
 
 ---
 
@@ -47,7 +44,7 @@
 
 ```mermaid
 flowchart TD
-    R2["Ring-2 · 轻薄端口与客户端<br/>apps/web · apps/ui-docs · apps/cli · apps/daemon (7 领域子目录) · packages/ui · packages/ports"]
+    R2["Ring-2 · 轻薄端口与客户端<br/>apps/daemon (7 领域子目录) · apps/cli · packages/ports ·（设计系统代码门禁 v1；阶段 1a 与 1b 间距/形状/图标定稿；新 Web 前端待定）"]
     R15["Ring-1.5 · 认知与知识引擎<br/>packages/cognition (S2 Harness / 流程 / 个人 Wiki / 提炼) · packages/memory · packages/notes · packages/secrets · packages/contracts"]
     R1["Ring-1 · 闭合编排演算 (零外部依赖)<br/>packages/vm (7+1 组合子 · 非阻塞影子分流 · LowView)"]
     R0["Ring-0 · 主权微内核 (零依赖 · 零业务名词)<br/>packages/kernel (V 证据 DAG 与彻底遗忘 · A 权限与 IFC · R 预算守恒 · E 2PC 副作用 · P TransducerPort ABI)"]
@@ -75,56 +72,46 @@ silan/
 │   ├── memory/         # 5 作用域记忆、512d Int8 混合检索与分区遗忘
 │   ├── notes/          # 动态笔记、多空间零拷贝挂载、Today 随手记与 Wiki 块
 │   ├── cognition/      # S2 Harness v2、MemCell 提炼器、睡眠期个人 Wiki 编译器、流程
-│   ├── ports/          # 多模型 pi-ai 路由、4-CLI 交接、邮件/日历/MCP、silan-ime M5
-│   └── ui/             # 纯 Props-Only @silan/ui 设计系统（Base UI + 单一 CSS Token 面板）
+│   └── ports/          # 多模型 pi-ai 路由、4-CLI 交接、邮件/日历/MCP、silan-ime M5
 ├── apps/
 │   ├── daemon/         # 单权威本地守护进程（routes/ stores/ services/ s2/ runtime/ security/ connectors/）
-│   ├── web/            # 响应式 React 19 Agentic OS 前端
-│   ├── ui-docs/        # 活体三页签 Silan Design & UX Studio
 │   └── cli/            # 无头 CLI 客户端
+│                       # （旧 apps/web、apps/ui-docs 与 packages/ui 已退役，仅保留 6 个独立 Logo；设计系统 v1 门禁与阶段 1a/1b 间距形状图标规范见 docs/design/，新 Web 客户端待定）
 ├── config/
 │   ├── s2/             # 可热更新 Markdown 提示词与 JSON 软策略资产
 │   └── models/         # 内置 chat / embedding / rerank / ASR 模型能力与价格目录
 ├── evals/              # 确定性认知与 S2 Harness 实战韧性评测基准
-├── tests/              # 集成、安全、模糊与边界测试。Web 测试在 apps/web/tests
-└── docs/               # 架构规范、品牌视觉指南、设计宪章与前沿调研归档
+├── tests/              # 后端集成、安全、模糊与边界测试（旧 Web/UI 测试已退役）
+└── docs/               # 产品方向、架构规范、品牌、设计系统及历史归档
 ```
 
 ---
 
 ## 快速验证与启动
 
-需要 **Node.js ≥ 24**（已在 CI 的 Node 24 与本地 Node 26 原生 TypeScript 和内置 `node:sqlite` 环境通过实测）。
+需要 **Node.js ≥ 24**（已在 CI 的 Node 24 与本地 Node 26 原生 TypeScript 和内置 `node:sqlite` 环境通过实测）。后端测试保持独立；旧 Web/UI 测试与前端 CI 已随旧前端退役，不得冒绿：
 
 ```bash
 # 1. 安装依赖
 npm install
 
-# 2. 类型检查 + 全部 7 道架构与品牌边界门禁
+# 2. 后端类型检查与架构边界门禁
 npx tsc --noEmit
-npm run test:boundary && node --test tests/brand-boundary.test.ts
+npm run test:boundary
 
-# 3. 全量后端、内核、组件库与前端单测
+# 3. 后端与内核测试套件
 npm test
-npm --prefix packages/ui test
-npm --prefix apps/web test
 
 # 4. 离线确定性 S2 Harness 韧性基准评测（23/23）
 node evals/v0.5-s2-benchmark/run.ts
 ```
 
-本地一键体验零后端 **Silan Design & UX Studio**：
-
-```bash
-npm --prefix apps/ui-docs run dev
-```
-
 ---
 
 ## 演进路线概览
-先看[当前可用与限制](docs/product/NOW.md)，按[用户旅程](docs/product/JOURNEYS.md)核对真实体验。[路线图](docs/architecture/ROADMAP.md#direction-review)从接回同一份工作开始。明确托付后默认高自主是产品方向，生产授权与撤权尚待验收。
+先看[当前可用与限制](docs/product/NOW.md)，按[用户旅程](docs/product/JOURNEYS.md)核对真实体验。[路线图](docs/architecture/ROADMAP.md#direction-review)从接回同一份工作开始。明确托付后默认高自主是产品方向，生产授权与撤权尚待验收；工作树旧前端源资产已退役（已部署 `fd0f6d0` 保持不动）。
 
-[冬季刊交接原型](docs/design/prototypes/agentic-os-handoff.html)用于交互评审。运行 `node scripts/verify-prototype.mjs docs/design/prototypes/agentic-os-handoff.html` 做预检，生产界面仍须独立评审和 Lev 批准。
+旧 HTML 原型（历史快照见 [`fd0f6d0`](https://github.com/K1ym/silan/blob/fd0f6d0/docs/design/prototypes/agentic-os-handoff.html)）已退役，不再约束未来视觉；现役七层架构、Logo-only v1 代码门禁与阶段 `1a`（[颜色](docs/design/foundations/color.md)/[字体](docs/design/foundations/typography.md)，B/B/A）及阶段 `1b` 间距/形状/图标规范（A/A/A/A；动效与文案收尾中）见[设计系统](docs/design/DESIGN_SYSTEM.md)，UI 库选型与生产界面仍须独立评审和 Lev 批准。最新统筹路线见[演进实施计划](docs/plans/silan-evolution-plan.md)与[2026-12 标杆综合报告](docs/research/agentic-os-benchmarks-synthesis-2026-12.md)（Lev 已批 D1–D8 方向含 D3 修订：用户自选预算 + 后台整理支持调用受控 Harness，待独立计划评审清零后按 `BE-W1..W3` 与 `FE-W0..W3` 并行落地；生产默认 `legacy_trust_cell` / `enableDetachedRuns=false` 与已部署 `fd0f6d0` 保持不动）。
 
 ---
 
@@ -134,11 +121,11 @@ npm --prefix apps/ui-docs run dev
 - [**AGENTS.md**](./AGENTS.md) — 永恒单页架构宪章、4 环闭合测试与「全局优雅」原则。
 - [**SECURITY.md**](./SECURITY.md) — 漏洞披露通道与安全边界说明。
 - [**docs/DEV_WORKFLOW.md**](./docs/DEV_WORKFLOW.md) — 全局优雅标准（深模块、VSync `60–240Hz`）与分层验收门禁。
-- [**docs/brand/BRAND_GUIDELINES.md**](./docs/brand/BRAND_GUIDELINES.md) — 品牌视觉锚点（Canon C-B 四分之一液态玻璃勿忘我）、色板与标准术语表。
-- [**docs/design/DESIGN_PRINCIPLES.md**](./docs/design/DESIGN_PRINCIPLES.md) — 设计宪章 v2.0（条件渐进披露、反手搓成熟底座、高级磨砂微质感与思考流规范）。
+- [**docs/brand/BRAND_GUIDELINES.md**](./docs/brand/BRAND_GUIDELINES.md) — 冻结的 Ring-0 Logo 几何规范（Canon C-B 四分之一勿忘我）与标准术语表；旧 UI Token 与非 Logo 资产已退役（`fd0f6d0` 历史）。
+- [**docs/design/DESIGN_SYSTEM.md**](./docs/design/DESIGN_SYSTEM.md) — 七层前端逻辑架构、AI 工程约束、Logo-only v1 代码门禁（`docs/design/ui-manifest.json`，`components: []`）与阶段 `1a`（[颜色](./docs/design/foundations/color.md)/[字体](./docs/design/foundations/typography.md)，B/B/A）及阶段 `1b` 前三项（[间距](./docs/design/foundations/spacing-layout.md)/[形状](./docs/design/foundations/shape-elevation.md)/[图标](./docs/design/foundations/iconography.md)，A/A/A/A；动效与文案收尾中，UI 库与生产 UI 待定）。
 - [**docs/architecture/ROADMAP.md**](./docs/architecture/ROADMAP.md) · [**FEATURE_MAP.md**](./docs/architecture/FEATURE_MAP.md) · [**ARCHITECTURE.md**](./docs/architecture/ARCHITECTURE.md)
 - [**docs/architecture/KERNEL_SPEC.md**](./docs/architecture/KERNEL_SPEC.md) · [**KERNEL_LIMITS.md**](./docs/architecture/KERNEL_LIMITS.md) · [**TECH_STACK.md**](./docs/architecture/TECH_STACK.md)
-- [执行与复现](docs/plans/) · [研究证据](docs/research/) · [历史索引](docs/archive/README.md)
+- [演进实施计划](docs/plans/silan-evolution-plan.md) · [2026-12 标杆综合报告](docs/research/agentic-os-benchmarks-synthesis-2026-12.md) · [执行与复现](docs/plans/) · [研究证据](docs/research/) · [历史索引](docs/archive/README.md)
 
 ---
 

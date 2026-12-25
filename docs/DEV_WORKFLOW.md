@@ -6,7 +6,7 @@ Lev 决定愿景与体验，工程团队负责结构、速度、长期维护和�
 
 从人要完成的事反推交互、状态和工程边界。拿同一份产物核对数据、契约、组件与真实操作中的名称、错误和恢复行为。优化系统总改动成本，由团队承担复杂度。保持通用能力和产品规模，避免把行业流程写入核心。
 
-- **界面**　高频、复用和体验关键组件放 `packages/ui`。只收数据与意图回调，不接应用状态或 I/O。悬停、选择、拖动和编辑可用局部状态。运动按 `requestAnimationFrame` 和真实时间计算，覆盖 60–240 Hz。低频表单在 `apps/web` 组合，`apps/ui-docs` 直接消费组件。
+- **界面**　旧前端源资产（`packages/ui`、`apps/web`、`apps/ui-docs` 与旧原型）已从工作树退役（仅保留 6 个独立 Logo），代码门禁维持七层[设计系统](design/DESIGN_SYSTEM.md) Logo-only v1 契约（`docs/design/ui-manifest.json`、`components: []`、零运行时 UI 与新依赖）；设计基础阶段 `1a`（[颜色](design/foundations/color.md)/[字体](design/foundations/typography.md)，B/B/A）与阶段 `1b` 前三项（[间距](design/foundations/spacing-layout.md)/[形状](design/foundations/shape-elevation.md)/[图标](design/foundations/iconography.md)，A/A/A/A，未来图标库方向 Lucide 暂不装依赖）已于 2026-12-25 经 Lev 定稿，⑥ 动效与 ⑦ 文案收尾中，**UI 库选型与生产 UI 仍未实现**。通用工程原则继续有效：界面原语不耦合应用状态或 I/O，运动按 `requestAnimationFrame` 和真实时间计算并覆盖 60–240 Hz，生产视觉须原型评审与 Lev 批准；新增首个组件前须先升级设计系统门禁，旧 Web/UI 测试与前端 CI 随旧前端退役，不得冒绿。
 - **后端**　领域包不接 HTTP、文件系统和 UI。SQL 归存储层，`apps/daemon/src/routes` 禁止原始 SQL。简单操作直连 Store，多存储、两阶段提交或流式编排才引入 Service。按领域聚合。
 - **可维护性**　遵守[分层和依赖门禁](../tests/boundary.test.ts)。文件超过 1,000 行按职责复核，确属单一概念时在 `COHESIVE_FILE_ALLOWLIST` 写明理由。保留更严格的局部门禁，禁止为行数机械拆文件。
 
@@ -20,9 +20,9 @@ Lev 决定愿景与体验，工程团队负责结构、速度、长期维护和�
 
 六份活契约各回答一个问题。[方向](PRODUCT_DIRECTION.md)定义为什么做，[旅程](product/JOURNEYS.md)定义人如何验收，[现状](product/NOW.md)说明今天能用到哪里，[路线图](architecture/ROADMAP.md#direction-review)决定先后，[架构](architecture/ARCHITECTURE.md)解释系统职责与取舍，本页约定如何交付。[功能地图](architecture/FEATURE_MAP.md)保留功能编号与核验证据。计划、研究、源码和试验记录按需引用，旧排期不自动续期。
 
-新接手先读方向和路线图的 Direction review。产品与设计按旅程找具体任务，研发按架构找责任边界，验收从现状追到功能编号、源码与复现命令。只加载相关章节和最近的目录规则。[历史索引](archive/README.md)用于追溯背景。
+新接手先读方向和路线图的 Direction review。产品与设计按旅程找具体任务，研发按架构找责任边界，涉及前端或设计资产先查[设计系统](design/DESIGN_SYSTEM.md)与 `docs/design/ui-manifest.json`，验收从现状追到功能编号、源码与复现命令。只加载相关章节和最近的目录规则。[历史索引](archive/README.md)用于追溯背景。
 
-每次交接写清基线、已验证到哪一步、第一处断点、未测项和下一项决定。变更只更新对应的权威页，其余页面链接过去。新证据先更新功能行和现状，排期变动再改路线图。归档前迁出有效约束与未结问题，检查入链、锚点和测试引用。运行 `node --test tests/documentation.test.ts tests/brand-boundary.test.ts`，另由新上下文从入口找出当前可用范围、下一步与审批条件。
+每次交接写清基线、已验证到哪一步、第一处断点、未测项和下一项决定。**每轮重大里程碑或核心决策定稿后，同步复查并刷新相关活契约与设计/状态文档（Lev 2026-12-25 常态纪律）**；变更只更新对应的权威页，其余页面链接过去。新证据先更新功能行和现状，排期变动再改路线图。归档前迁出有效约束与未结问题，检查入链、锚点和测试引用。运行 `node --test tests/documentation.test.ts tests/brand-boundary.test.ts tests/design-system.test.ts`，另由新上下文从入口找出当前可用范围、下一步与审批条件。
 
 ### 1 · 三行简报
 
@@ -45,7 +45,7 @@ Ring-0/1 保持零外部依赖。其他层优先用 MIT、Apache-2.0、BSD、ISC
 
 ### 4 · 隔离执行与集成
 
-默认用独立分支或工作树。批准的新依赖由一人先统一版本与锁文件，BOUNDARY-2 通过并按合并权限进入共同基线后再并行。复杂波次通常分 3–4 个互不重叠的执行范围，避免六组以上争用入口。一个文件一个写入人，主控最后接共享入口。禁止并行修改内核契约。范围外想法进[候选清单](architecture/ROADMAP.md#3-parking-lot-out-of-scope-until-triggered)。
+默认用独立分支或工作树；**每次合并入 `main` 后及时清理已合入的 `git worktree` 与本地分支，禁止历史 worktree 长期堆积；前后端共享契约前置冻结后，后端可设独立主控在隔离 worktree 中并行推进并按需向总主控汇报（Lev 2026-12-25 常态纪律）**。批准的新依赖由一人先统一版本与锁文件，BOUNDARY-2 通过并按合并权限进入共同基线后再并行。复杂波次通常分 3–4 个互不重叠的执行范围，避免六组以上争用入口。一个文件一个写入人，主控最后接共享入口。禁止并行修改内核契约。范围外想法进[候选清单](architecture/ROADMAP.md#3-parking-lot-out-of-scope-until-triggered)。
 
 ### 5 · 分级验证与独立签字
 
@@ -54,7 +54,7 @@ Ring-0/1 保持零外部依赖。其他层优先用 MIT、Apache-2.0、BSD、ISC
 | 级别 | 最低要求 |
 | --- | --- |
 | Tier-S | 至多两文件，无新依赖、模式、Ring-0 或公开契约变化。可省专门研究与正式计划评审，仍需简报、隔离修改、本地通过和一次独立跨模型评审 |
-| L1 · 认知、端口、界面 | 分层单测、`npm run test:boundary`、品牌检查、真实端到端验证与跨模型评审。仅纯视觉文档与 Craft Lab 迭代可用类型、构建、边界和 Lev 实看替代专项红队评审 |
+| L1 · 认知、端口、界面 | 分层单测、`npm run test:boundary`、品牌检查、设计系统门禁（`tests/design-system.test.ts`）、真实端到端验证与跨模型评审。仅纯视觉文档与原型迭代可用类型、构建、边界和 Lev 实看替代专项红队评审（旧 Web/UI 套件已退役，不得冒绿） |
 | L2 · 内核、VM、安全、遗忘、两阶段提交 | 完整 `npm test`，含故障注入、物理边界、十万次属性验证与 SQLite 模糊测试，独立双签。冻结内核另需上层失败复现 |
 | L3 · 冻结与打标 | 完整测试、三层端到端验收、独立评审与 QA、真实试用、[内核限制](architecture/KERNEL_LIMITS.md)核对 |
 

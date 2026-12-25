@@ -1,0 +1,1183 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Silan · 颜色与字体规范样张（Foundations 1a · 已锁定 B/B/A）</title>
+<style>
+  :root {
+    color-scheme: light;
+
+    /* ── Typography Stacks (docs/design/foundations/typography.md §3) ── */
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+      "Segoe UI Variable", "Segoe UI", "Inter Variable", "Inter",
+      "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+    --font-display: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+      "Segoe UI Variable", "Segoe UI", "Inter Display", "Inter Variable", "Inter",
+      "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono",
+      "Menlo", "Consolas", "Liberation Mono", monospace;
+
+    /* ── Weight Discipline (typography.md §4) ── */
+    --weight-regular: 400;
+    --weight-medium: 500;
+    --weight-semibold: 600;
+    --weight-bold: 700;
+
+    /* ── Retina Physical Hairline (1px @1x, true 0.5px @2x via inset box-shadow) ── */
+    --hairline: 1px;
+
+    /* ── 12-Step Mineral Neutral Scale — Light (color.md §4.1) ── */
+    --neutral-0: #FFFFFF;
+    --neutral-1: #F7F8FA;
+    --neutral-2: #EFF2F5;
+    --neutral-3: #E6E9EE;
+    --neutral-4: #D8DCE3;
+    --neutral-5: #C7CCD4;
+    --neutral-6: #B0B5BE;
+    --neutral-7: #8C919B;
+    --neutral-8: #6E737D;
+    --neutral-9: #525760;
+    --neutral-10: #272A30;
+    --neutral-11: #141619;
+
+    /* ── Semantic Surfaces, User Bubble, Alpha Fills, Borders & Inks — Light (color.md §4.2) ── */
+    --color-bg-app: #EFF2F5;
+    --color-bg-canvas: #FFFFFF;
+    --color-bg-subtle: #F7F8FA;
+    --color-bg-user-bubble: #D7EBF8; /* Lev 2026-12-25 决策 #1=B：极淡霁蓝 */
+    --color-bg-elevated: #FFFFFF;
+
+    --color-fill-hover: rgba(20, 22, 25, 0.045);
+    --color-fill-active: rgba(20, 22, 25, 0.085);
+
+    --color-border-hairline: rgba(20, 22, 25, 0.08);
+    --color-border-strong: rgba(20, 22, 25, 0.16);
+    --color-border-specular: rgba(255, 255, 255, 0.70);
+
+    --color-text-primary: #141619;
+    --color-text-secondary: #525760;
+    --color-text-tertiary: #6E737D;
+    --color-text-placeholder: #8C919B;
+    --color-text-disabled: #B0B5BE;
+
+    --color-control-primary-bg: #141619;
+    --color-control-primary-hover: #272A30;
+    --color-control-primary-fg: #FFFFFF;
+
+    /* ── Brand Accent — Option A: Silan Cerulean 霁青蓝 (color.md §4.3) ── */
+    --color-accent-solid: #1D689E;
+    --color-accent-solid-hover: #165583;
+    --color-accent-solid-active: #11466D;
+    --color-accent-on-solid: #FFFFFF;
+    --color-accent-text: #175B8C;
+    --color-accent-soft: #EAF3FA;
+    --color-accent-border: rgba(29, 104, 158, 0.30);
+
+
+    /* ── Semantic Functional Status — Light (color.md §4.3) ── */
+    --color-success-solid: #1C7C4D;
+    --color-success-text: #166840;
+    --color-success-soft: #EAF6F0;
+
+    --color-warning-solid: #A66000;
+    --color-warning-text: #8C5000;
+    --color-warning-soft: #FDF4E6;
+    --color-warning-on-solid: #FFFFFF;
+
+    --color-danger-solid: #C9353B;
+    --color-danger-solid-hover: #AD282E;
+    --color-danger-text: #B32B31;
+    --color-danger-soft: #FCECEE;
+
+    --shadow-elevated: 0 4px 16px rgba(20, 22, 25, 0.06), 0 1px 2px rgba(20, 22, 25, 0.04);
+    --shadow-popup: 0 12px 32px rgba(20, 22, 25, 0.11), 0 2px 6px rgba(20, 22, 25, 0.05);
+  }
+
+  @media (min-resolution: 2dppx) {
+    :root { --hairline: 0.5px; }
+  }
+
+  /* ── Dark Mode — Exact values from color.md §4.1–§4.3 ── */
+  [data-theme="dark"] {
+    color-scheme: dark;
+
+    --neutral-0: #111214;
+    --neutral-1: #17181B;
+    --neutral-2: #1E2024;
+    --neutral-3: #26282D;
+    --neutral-4: #31343A;
+    --neutral-5: #42464E;
+    --neutral-6: #5A5E68;
+    --neutral-7: #767B86;
+    --neutral-8: #9A9FA9;
+    --neutral-9: #C5C9D1;
+    --neutral-10: #E4E6EB;
+    --neutral-11: #F2F3F6;
+
+    --color-bg-app: #111214;
+    --color-bg-canvas: #17181B;
+    --color-bg-subtle: #1E2024;
+    --color-bg-user-bubble: #1D3446; /* Lev 2026-12-25 决策 #1=B：暗态极淡霁蓝 */
+    --color-bg-elevated: #26282D;
+
+    --color-fill-hover: rgba(242, 243, 246, 0.055);
+    --color-fill-active: rgba(242, 243, 246, 0.105);
+
+    --color-border-hairline: rgba(242, 243, 246, 0.08);
+    --color-border-strong: rgba(242, 243, 246, 0.16);
+    --color-border-specular: rgba(255, 255, 255, 0.08);
+
+    --color-text-primary: #F2F3F6;
+    --color-text-secondary: #9A9FA9;
+    --color-text-tertiary: #7D828D;
+    --color-text-placeholder: #6A6F7A;
+    --color-text-disabled: #525660;
+
+    --color-control-primary-bg: #E8EBF0;
+    --color-control-primary-hover: #FFFFFF;
+    --color-control-primary-fg: #111214;
+
+    --color-accent-solid: #226DA3;
+    --color-accent-solid-hover: #2B7BB4;
+    --color-accent-solid-active: #1B5B8A;
+    --color-accent-on-solid: #FFFFFF;
+    --color-accent-text: #6BB5EB;
+    --color-accent-soft: #182836;
+    --color-accent-border: rgba(107, 181, 235, 0.32);
+
+
+    --color-success-solid: #238052;
+    --color-success-text: #58CC8E;
+    --color-success-soft: #162A20;
+
+    --color-warning-solid: #D8982E;
+    --color-warning-text: #F0B454;
+    --color-warning-soft: #2C2214;
+    --color-warning-on-solid: #111214;
+
+    --color-danger-solid: #C2383E;
+    --color-danger-solid-hover: #D0454B;
+    --color-danger-text: #F47E82;
+    --color-danger-soft: #301A1D;
+
+    --shadow-elevated: 0 8px 24px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.24);
+    --shadow-popup: 0 16px 40px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.32);
+  }
+
+  /* ── Restrained Display P3 progressive enhancement for brand accent only (color.md §4.3) ── */
+  @supports (color: color(display-p3 1 1 1)) {
+    @media (color-gamut: p3) {
+      :root { --color-accent-solid: color(display-p3 0.14 0.41 0.62); }
+      [data-theme="dark"] { --color-accent-solid: color(display-p3 0.17 0.43 0.64); }
+    }
+  }
+
+  /* ── Global Typography Baseline (typography.md §3) ── */
+  *, *::before, *::after { box-sizing: border-box; }
+  html {
+    background: var(--color-bg-canvas);
+    color: var(--color-text-primary);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 24px;
+    font-optical-sizing: auto;
+    font-kerning: normal;
+    text-autospace: normal;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-variant-numeric: proportional-nums lining-nums;
+    text-size-adjust: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--color-bg-canvas);
+    color: var(--color-text-primary);
+  }
+  strong, b { font-weight: var(--weight-semibold); }
+  code, pre, .mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+  .tnum { font-variant-numeric: tabular-nums lining-nums; }
+  .pnum { font-variant-numeric: proportional-nums lining-nums; }
+
+  /* ── Top Bar (Minimal, zero blur, 0.5px Retina hairline) ── */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    background: var(--color-bg-canvas);
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
+  }
+  .topbar-inner {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 12px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .brand-lockup {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .brand-mark { width: 22px; height: 22px; flex: none; display: block; }
+  .brand-name {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: var(--weight-semibold);
+    letter-spacing: -0.008em;
+    color: var(--color-text-primary);
+  }
+  .brand-sep { color: var(--color-text-disabled); font-size: 13px; }
+  .brand-sub {
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: var(--weight-regular);
+    color: var(--color-text-secondary);
+  }
+  .topbar-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .segmented {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--color-bg-app);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .seg-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: var(--weight-medium);
+    padding: 5px 11px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .seg-btn:hover { color: var(--color-text-primary); }
+  .seg-btn[aria-pressed="true"] {
+    background: var(--color-bg-elevated);
+    color: var(--color-text-primary);
+    box-shadow:
+      inset 0 var(--hairline) 0 0 var(--color-border-specular),
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 1px 2px rgba(20, 22, 25, 0.06);
+  }
+  button:focus-visible, a:focus-visible {
+    outline: 2px solid var(--color-accent-solid);
+    outline-offset: 2px;
+  }
+
+  /* ── Main Layout ── */
+  .page {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 44px 24px 88px 24px;
+  }
+  .hero {
+    padding-bottom: 32px;
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
+    margin-bottom: 48px;
+  }
+  .hero-kicker {
+    font-size: 12px;
+    line-height: 17px;
+    font-weight: var(--weight-medium);
+    color: var(--color-text-tertiary);
+    margin-bottom: 8px;
+  }
+  .hero-title {
+    font-family: var(--font-display);
+    font-size: 26px;
+    line-height: 34px;
+    font-weight: var(--weight-semibold);
+    letter-spacing: -0.018em;
+    color: var(--color-text-primary);
+    margin: 0 0 12px 0;
+  }
+  .hero-desc {
+    max-width: 780px;
+    font-size: 15px;
+    line-height: 24px;
+    letter-spacing: -0.004em;
+    color: var(--color-text-secondary);
+    margin: 0 0 16px 0;
+  }
+  .env-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+    align-items: center;
+    padding: 9px 13px;
+    border-radius: 8px;
+    background: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    font-size: 12px;
+    line-height: 17px;
+    color: var(--color-text-secondary);
+  }
+  .env-pill {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--color-text-tertiary);
+  }
+
+  /* ── Section Header ── */
+  .section { margin-bottom: 64px; }
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding-bottom: 12px;
+    margin-bottom: 24px;
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
+  }
+  .section-title {
+    font-family: var(--font-display);
+    font-size: 20px;
+    line-height: 28px;
+    font-weight: var(--weight-semibold);
+    letter-spacing: -0.014em;
+    color: var(--color-text-primary);
+    margin: 0;
+  }
+  .section-meta {
+    font-size: 12px;
+    line-height: 17px;
+    color: var(--color-text-tertiary);
+  }
+  .sub-title {
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: var(--weight-semibold);
+    letter-spacing: -0.004em;
+    color: var(--color-text-secondary);
+    margin: 34px 0 14px 0;
+  }
+
+  /* ── 1. Color System: 12-Step Mineral Neutral Strip ── */
+  .neutral-strip {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-strong);
+  }
+  .n-cell { display: flex; flex-direction: column; background: var(--color-bg-canvas); }
+  .n-chip { height: 60px; box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline); }
+  .n-meta { padding: 7px 6px 8px 6px; display: flex; flex-direction: column; gap: 1px; }
+  .n-idx { font-family: var(--font-mono); font-size: 11px; line-height: 14px; font-weight: var(--weight-medium); color: var(--color-text-primary); }
+  .n-hex { font-family: var(--font-mono); font-size: 10px; line-height: 14px; color: var(--color-text-secondary); }
+  .n-oklch { font-family: var(--font-mono); font-size: 10px; line-height: 13px; color: var(--color-text-tertiary); }
+
+  /* ── Surface Nesting Elevation Demo ── */
+  .surface-nest-wrap { display: grid; grid-template-columns: 1.28fr 1fr; gap: 16px; }
+  .nest-app {
+    background: var(--color-bg-app);
+    border-radius: 12px;
+    padding: 14px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .nest-canvas {
+    background: var(--color-bg-canvas);
+    border-radius: 9px;
+    padding: 14px;
+    margin-top: 10px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .nest-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+  .nest-subtle {
+    background: var(--color-bg-subtle);
+    border-radius: 8px;
+    padding: 11px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .nest-user-bubble {
+    background: var(--color-bg-user-bubble);
+    border-radius: 8px;
+    padding: 11px;
+  }
+  .nest-elevated {
+    background: var(--color-bg-elevated);
+    border-radius: 8px;
+    padding: 11px;
+    box-shadow:
+      inset 0 var(--hairline) 0 0 var(--color-border-specular),
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      var(--shadow-elevated);
+  }
+  .nest-lbl {
+    font-size: 12px;
+    line-height: 17px;
+    font-weight: var(--weight-medium);
+    color: var(--color-text-primary);
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .nest-sub { font-size: 11px; line-height: 15px; color: var(--color-text-tertiary); margin-top: 3px; }
+  .alpha-panel {
+    background: var(--color-bg-canvas);
+    border-radius: 12px;
+    padding: 16px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .alpha-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 11px;
+    border-radius: 7px;
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  /* ── 5-Tier Text Ink Matrix ── */
+  .ink-matrix { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .ink-box {
+    border-radius: 10px;
+    padding: 16px 18px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .ink-box-head {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    line-height: 17px;
+    color: var(--color-text-tertiary);
+    margin-bottom: 10px;
+  }
+  .ink-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
+  }
+  .ink-row:last-child { box-shadow: none; }
+  .ink-sample { font-size: 14px; line-height: 20px; font-weight: var(--weight-medium); }
+  .ink-token { font-family: var(--font-mono); font-size: 11px; line-height: 15px; color: var(--color-text-tertiary); }
+  .ink-ratio { font-family: var(--font-mono); font-size: 11px; color: var(--color-text-tertiary); white-space: nowrap; }
+
+  /* ── Brand Color + Lev Decision Candidates + Semantic States ── */
+  .accent-panel { display: grid; grid-template-columns: 1.32fr 1fr; gap: 16px; margin-bottom: 16px; }
+  .accent-card {
+    border-radius: 10px;
+    padding: 18px;
+    background: var(--color-bg-canvas);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .accent-chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+  .a-chip-box {
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .a-chip-swatch {
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: var(--weight-medium);
+  }
+  .a-chip-meta {
+    padding: 6px 8px;
+    background: var(--color-bg-subtle);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    line-height: 14px;
+    color: var(--color-text-secondary);
+  }
+  .locked-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+  .locked-item {
+    background: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    border-radius: 8px;
+    padding: 10px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .locked-k { font-size: 13px; line-height: 18px; font-weight: var(--weight-medium); color: var(--color-text-primary); }
+  .locked-sub { font-size: 11px; line-height: 15px; color: var(--color-text-tertiary); margin-top: 2px; }
+  .locked-pill {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 15px;
+    font-weight: var(--weight-medium);
+    padding: 3px 8px;
+    border-radius: 5px;
+    background: var(--color-accent-soft);
+    color: var(--color-accent-text);
+    white-space: nowrap;
+  }
+  .frag-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 7px;
+    font-weight: var(--weight-medium);
+    white-space: nowrap;
+  }
+  .frag-btn-neutral {
+    background: var(--color-control-primary-bg);
+    color: var(--color-control-primary-fg);
+  }
+  .frag-btn-accent {
+    background: var(--color-accent-solid);
+    color: var(--color-accent-on-solid);
+  }
+
+  .semantic-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  .sem-card {
+    border-radius: 10px;
+    padding: 14px;
+    background: var(--color-bg-canvas);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .sem-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: var(--weight-medium);
+    margin-bottom: 10px;
+  }
+  .sem-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+  .sem-name { font-size: 13px; font-weight: var(--weight-medium); color: var(--color-text-primary); }
+  .sem-vals {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--color-text-tertiary);
+    margin-top: 3px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .sem-desc { font-size: 12px; line-height: 17px; color: var(--color-text-secondary); margin-top: 6px; }
+
+  /* ── 2. Typography Scale (Exact typography.md §5) ── */
+  .scale-list { display: flex; flex-direction: column; }
+  .scale-row {
+    display: grid;
+    grid-template-columns: 244px minmax(0, 1fr);
+    gap: 20px;
+    align-items: baseline;
+    padding: 16px 0;
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
+  }
+  .scale-row:last-child { box-shadow: none; }
+  .scale-name { font-size: 13px; line-height: 18px; font-weight: var(--weight-medium); color: var(--color-text-primary); }
+  .scale-spec { font-family: var(--font-mono); font-size: 11px; line-height: 16px; color: var(--color-text-tertiary); margin-top: 2px; }
+  .scale-sample { color: var(--color-text-primary); min-width: 0; overflow-wrap: break-word; line-break: strict; }
+
+  .t-title-lg { font-family: var(--font-display); font-size: 26px; line-height: 34px; font-weight: 600; letter-spacing: -0.018em; }
+  .t-title-md { font-family: var(--font-display); font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.014em; }
+  .t-title-sm { font-size: 17px; line-height: 24px; font-weight: 600; letter-spacing: -0.010em; }
+  .t-body     { font-size: 15px; line-height: 24px; font-weight: 400; letter-spacing: -0.004em; }
+  .t-body-sm  { font-size: 14px; line-height: 22px; font-weight: 400; letter-spacing: -0.004em; }
+  .t-ui       { font-size: 13px; line-height: 18px; font-weight: 500; letter-spacing: -0.004em; }
+  .t-caption  { font-size: 12px; line-height: 17px; font-weight: 400; letter-spacing: 0em; color: var(--color-text-secondary); }
+  .t-micro    { font-size: 11px; line-height: 15px; font-weight: 500; letter-spacing: 0.010em; color: var(--color-text-tertiary); }
+  .t-mono     { font-family: var(--font-mono); font-size: 13px; line-height: 20px; font-weight: 400; letter-spacing: 0em; }
+  .t-mono-sm  { font-family: var(--font-mono); font-size: 12px; line-height: 18px; font-weight: 400; letter-spacing: 0em; color: var(--color-text-secondary); }
+
+  .weights-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  .weight-card {
+    background: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .weight-top { display: flex; justify-content: space-between; font-size: 12px; color: var(--color-text-tertiary); margin-bottom: 10px; }
+  .weight-glyph { font-family: var(--font-display); font-size: 24px; line-height: 30px; letter-spacing: -0.016em; color: var(--color-text-primary); margin-bottom: 8px; }
+  .weight-note { font-size: 13px; line-height: 19px; color: var(--color-text-secondary); }
+
+  .dual-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .info-panel {
+    background: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+  .num-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    padding: 6px 0;
+    font-size: 14px;
+    line-height: 20px;
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
+  }
+  .num-row:last-child { box-shadow: none; }
+  .num-k { font-size: 12px; color: var(--color-text-secondary); }
+
+  /* ── Rendering Calibration Table ── */
+  .spec-table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }
+  .spec-table th, .spec-table td {
+    text-align: left;
+    vertical-align: top;
+    padding: 10px 12px 10px 0;
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
+  }
+  .spec-table th { font-size: 12px; font-weight: var(--weight-medium); color: var(--color-text-tertiary); }
+  .spec-table td:first-child { font-weight: var(--weight-medium); color: var(--color-text-primary); width: 176px; }
+  .spec-table td { color: var(--color-text-secondary); }
+
+  /* ── Responsive (1280 / 728 / 390 zero horizontal overflow) ── */
+  @media (max-width: 960px) {
+    .neutral-strip { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    .surface-nest-wrap, .accent-panel, .ink-matrix, .dual-grid { grid-template-columns: 1fr; }
+    .semantic-grid, .weights-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 600px) {
+    .page { padding: 28px 16px 64px 16px; }
+    .topbar-inner { padding: 10px 16px; }
+    .neutral-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .accent-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .semantic-grid, .weights-grid { grid-template-columns: 1fr; }
+    .scale-row { grid-template-columns: 1fr; gap: 4px; padding: 13px 0; }
+    .nest-row { grid-template-columns: 1fr; }
+    .spec-table td:first-child { width: auto; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand-lockup">
+      <!-- Ring-0 Canon C-B Logo (packages/ui/logo/silan-logo-cobalt.svg) -->
+      <svg class="brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Silan Logo">
+        <defs>
+          <clipPath id="sl-sq"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+          <linearGradient id="sl-bg" x1="0.10" y1="0" x2="0.88" y2="1">
+            <stop offset="0%" stop-color="#366DC2"/>
+            <stop offset="52%" stop-color="#2F5FA8"/>
+            <stop offset="100%" stop-color="#1B3E7A"/>
+          </linearGradient>
+          <radialGradient id="sl-caustic" cx="0.68" cy="0.68" r="0.50">
+            <stop offset="0%" stop-color="#88CAFF" stop-opacity="0.36"/>
+            <stop offset="100%" stop-color="#1B3E7A" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <g clip-path="url(#sl-sq)">
+          <rect width="1024" height="1024" fill="url(#sl-bg)"/>
+          <rect width="1024" height="1024" fill="url(#sl-caustic)"/>
+          <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+          <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+          <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.72"/>
+          <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.95"/>
+          <rect x="10" y="10" width="1004" height="1004" rx="216" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="14"/>
+        </g>
+      </svg>
+      <span class="brand-name">Silan</span>
+      <span class="brand-sep">/</span>
+      <span class="brand-sub">Foundations 1a · 颜色与字体规范样张</span>
+    </div>
+    <div class="topbar-controls">
+      <div class="segmented" role="group" aria-label="外观切换">
+        <button type="button" class="seg-btn" data-theme="light" aria-pressed="true">浅色 Light</button>
+        <button type="button" class="seg-btn" data-theme="dark" aria-pressed="false">深色 Dark</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="page">
+  <section class="hero">
+    <div class="hero-kicker">Foundation 1a Specimen · 纯颜色与字体规范样张（2026-12-25 Lev 已锁定 B / B / A）</div>
+    <h1 class="hero-title">明净、笃定、有呼吸感的字体与颜色体系</h1>
+    <p class="hero-desc">
+      本页仅呈现阶段 1a 已锁定的颜色与字体基础（12 档冷润矿物中性灰、表面明度层差、0.5px 物理发丝线、五级文字对比度、唯一品牌色「霁青蓝」与 B/B/A 决策取值、8 档字阶、字重与等宽数字纪律）。已移除多栏界面原型，界面与组件留待后续阶段逐级建设。
+    </p>
+    <div class="env-strip">
+      <span>离线单文件 · 零外部请求 · 零假毛玻璃 · 零彩色归属竖线</span>
+      <span class="env-pill">macOS 实机：SF Pro + PingFang SC</span>
+      <span class="env-pill">Linux 校准截图：Inter Variable + Noto Sans SC</span>
+    </div>
+  </section>
+
+  <!-- ══ 1. Color System (docs/design/foundations/color.md) ══ -->
+  <section class="section" aria-labelledby="sec-color">
+    <div class="section-head">
+      <h2 id="sec-color" class="section-title">颜色体系 · Color System</h2>
+      <span class="section-meta" id="color-mode-meta">当前：浅色模式 · 95 / 4 / 1 克制用色</span>
+    </div>
+
+    <h3 class="sub-title" style="margin-top:0">12 档矿物中性色阶（严格单调，表面色度 C ≤ 0.0096，零泛黄、零暖米壁纸）</h3>
+    <div class="neutral-strip" id="neutral-strip"></div>
+
+    <h3 class="sub-title">表面明度叠放、用户消息底色与透明交互态（ΔL 分层 + 0.5px 物理发丝线，暗态浮层带 0.5px 顶高光）</h3>
+    <div class="surface-nest-wrap">
+      <div class="nest-app">
+        <div class="nest-lbl">
+          <span>--color-bg-app · 窗口与左侧栏雾底（左不动）</span>
+          <span class="mono" id="val-bg-app">#EFF2F5</span>
+        </div>
+        <div class="nest-sub">与主画布 ΔL：亮 -0.040 / 暗 -0.027（沿用 Dia / Apple / Arc 层级）</div>
+        <div class="nest-canvas">
+          <div class="nest-lbl">
+            <span>--color-bg-canvas · 纯净主工作画布</span>
+            <span class="mono" id="val-bg-canvas">#FFFFFF</span>
+          </div>
+          <div class="nest-sub">主工作画布与文档阅读面，100% 零色偏</div>
+          <div class="nest-row">
+            <div class="nest-subtle">
+              <div class="nest-lbl"><span>--color-bg-subtle</span><span class="mono" id="val-bg-subtle">#F7F8FA</span></div>
+              <div class="nest-sub">分组浅底容器、任务列表底、上下文条与代码块底</div>
+            </div>
+            <div class="nest-user-bubble">
+              <div class="nest-lbl"><span>--color-bg-user-bubble</span><span class="mono" id="val-bg-bubble">#D7EBF8</span></div>
+              <div class="nest-sub">对话用户消息底色（已锁定 #1=B：极淡霁蓝，零描边）</div>
+            </div>
+            <div class="nest-elevated">
+              <div class="nest-lbl"><span>--color-bg-elevated</span><span class="mono" id="val-bg-elevated">#FFFFFF</span></div>
+              <div class="nest-sub">浮层菜单、确认卡片、抬升子卡片与输入容器</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="alpha-panel">
+        <div class="nest-lbl"><span>跨层透明叠加态与物理发丝线</span><span class="mono">0.5px @2x</span></div>
+        <div class="alpha-row" style="background:var(--color-fill-hover)">
+          <span>列表悬停 · --color-fill-hover</span>
+          <span class="mono" style="font-size:11px;color:var(--color-text-tertiary)" id="val-hover">ink 4.5%</span>
+        </div>
+        <div class="alpha-row" style="background:var(--color-fill-active)">
+          <span style="font-weight:500">轻激活态 · --color-fill-active</span>
+          <span class="mono" style="font-size:11px;color:var(--color-text-tertiary)" id="val-active">ink 8.5%</span>
+        </div>
+        <div style="padding:8px 0;box-shadow:inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);display:flex;justify-content:space-between;font-size:12px;color:var(--color-text-secondary)">
+          <span>常规发丝线（inset shadow）</span>
+          <span class="mono">--color-border-hairline (8%)</span>
+        </div>
+        <div style="padding:8px 0;box-shadow:inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-strong);display:flex;justify-content:space-between;font-size:12px;color:var(--color-text-secondary)">
+          <span>卡片/审批/输入强细边（inset shadow）</span>
+          <span class="mono">--color-border-strong (16%)</span>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:4px">
+          <span style="font-size:12px;color:var(--color-text-secondary)">常规主操作用中性墨黑 / 审批主确认用霁青蓝（#2=B）</span>
+          <span style="display:inline-flex;gap:6px"><span class="frag-btn frag-btn-neutral" style="padding:5px 11px;font-size:12px">保存</span><span class="frag-btn frag-btn-accent" style="padding:5px 11px;font-size:12px">本次允许</span></span>
+        </div>
+      </div>
+    </div>
+
+    <h3 class="sub-title">五级文字灰度与实时 WCAG 对比度校验（三级元信息严守 ≥ 4.5:1 AA）</h3>
+    <div class="ink-matrix" id="ink-matrix"></div>
+
+    <h3 class="sub-title">唯一品牌强调色（已锁定 B / B / A）与 3 组克制功能色</h3>
+    <div class="accent-panel">
+      <div class="accent-card">
+        <div class="nest-lbl">
+          <span>锁定主品牌色：霁青蓝 · Silan Cerulean</span>
+          <span class="mono">H≈245° · C≈0.111</span>
+        </div>
+        <div class="nest-sub">色度约为电光蓝的一半；全屏严格收敛于审批/托付主确认、成果链接、运行态微点、极淡霁蓝用户消息与键盘焦点。</div>
+        <div class="accent-chips" id="accent-chips"></div>
+      </div>
+      <div class="accent-card">
+        <div class="nest-lbl">
+          <span>2026-12-25 Lev 已锁定决策（B / B / A）</span>
+          <span class="mono">color.md §7</span>
+        </div>
+        <div class="locked-list">
+          <div class="locked-item">
+            <div>
+              <div class="locked-k">决策 #1 · 用户消息底色：极淡霁蓝</div>
+              <div class="locked-sub tnum">亮 #D7EBF8（深墨字 14.78:1） / 暗 #1D3446（珠白字 11.60:1），零描边</div>
+            </div>
+            <span class="locked-pill">锁定 B</span>
+          </div>
+          <div class="locked-item">
+            <div>
+              <div class="locked-k">决策 #2 · 审批卡主确认按钮：霁青蓝单焦点</div>
+              <div class="locked-sub tnum">--color-accent-solid（亮 #1D689E / 暗 #226DA3），常规按钮保持中性</div>
+            </div>
+            <span class="locked-pill">锁定 B</span>
+          </div>
+          <div class="locked-item">
+            <div>
+              <div class="locked-k">决策 #3 · 主品牌色：霁青蓝（Silan Cerulean）</div>
+              <div class="locked-sub tnum">松烟青玉 / 建筑岩板已退出候选；保留 Logo 几何不变</div>
+            </div>
+            <span class="locked-pill">锁定 A</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="semantic-grid" id="semantic-grid"></div>
+  </section>
+
+  <!-- ══ 2. Typography System (docs/design/foundations/typography.md) ══ -->
+  <section class="section" aria-labelledby="sec-type">
+    <div class="section-head">
+      <h2 id="sec-type" class="section-title">字体体系 · Typography System</h2>
+      <span class="section-meta">壳体 13px 精密 · 正文 15px/24px 均质舒展 · 核心 400/500/600</span>
+    </div>
+
+    <div class="scale-list">
+      <div class="scale-row">
+        <div>
+          <div class="scale-name">title-lg · 主视图大标题</div>
+          <div class="scale-spec">26px / 34px · 600/700 · -0.018em</div>
+        </div>
+        <div class="scale-sample t-title-lg">周末安吉短途行 · Weekend Trip 2026</div>
+      </div>
+
+      <div class="scale-row">
+        <div>
+          <div class="scale-name">title-md · 成果文档 H1（不用于对话开头）</div>
+          <div class="scale-spec">20px / 28px · 600 · -0.014em</div>
+        </div>
+        <div class="scale-sample t-title-md">妈妈年度体检复查与日常饮食安排</div>
+      </div>
+
+      <div class="scale-row">
+        <div>
+          <div class="scale-name">title-sm · 文档小节 H2</div>
+          <div class="scale-spec">17px / 24px · 600 · -0.010em</div>
+        </div>
+        <div class="scale-sample t-title-sm">建筑史第 12 讲 · 穹顶结构与采光笔记</div>
+      </div>
+
+      <div class="scale-row">
+        <div>
+          <div class="scale-name">body · 对话与文档主基准</div>
+          <div class="scale-spec">15px / 24px (1.60×) · 400/600 · -0.004em</div>
+        </div>
+        <div class="scale-sample t-body">这次出行以休整为主，两天只排一处竹海步行与一顿山野晚餐。对话回复全程保持这一均质舒展字号，需要分段时用同号 <strong>15px / 600 小节标</strong> 轻提层次，绝不抢戏。</div>
+      </div>
+
+      <div class="scale-row">
+        <div>
+          <div class="scale-name">body-sm · 弹出卡标题与紧凑正文</div>
+          <div class="scale-spec">14px / 22px (1.57×) · 400/600 · -0.004em</div>
+        </div>
+        <div class="scale-sample t-body-sm">英语口语练习计划：每周二、四晚各跟读 20 分钟播客片段，周末整理 10 条高频表达卡片。</div>
+      </div>
+
+      <div class="scale-row">
+        <div>
+          <div class="scale-name">ui · 侧栏、页签、工具调用与步骤</div>
+          <div class="scale-spec">13px / 18px (1.38×) · 400/500 · -0.004em</div>
+        </div>
+        <div class="scale-sample t-ui">周末安吉短途行 · 妈妈年度体检复查 · 建筑史读书笔记 · 客厅灯光整理</div>
+      </div>
+
+      <div class="scale-row">
+        <div>
+          <div class="scale-name">caption · 时间戳、审批上下文与折叠提示</div>
+          <div class="scale-spec">12px / 17px (1.42×) · 400/500 · 0em</div>
+        </div>
+        <div class="scale-sample t-caption tnum">已读取 2 篇行程笔记 · 思考了 6 秒 ⌄ · 今天 10:17</div>
+      </div>
+
+      <div class="scale-row">
+        <div>
+          <div class="scale-name">micro · 分组小标与细边状态标（底线）</div>
+          <div class="scale-spec">11px / 15px (1.36×) · 500 · +0.010em</div>
+        </div>
+        <div class="scale-sample t-micro">近期整理 · 行程卡片 · 进行中 · Esc · ↵</div>
+      </div>
+
+      <div class="scale-row">
+        <div>
+          <div class="scale-name">mono / mono-sm · 等宽与快捷键帽</div>
+          <div class="scale-spec">13px/20px · 12px/18px · ui-monospace</div>
+        </div>
+        <div class="scale-sample">
+          <div class="t-mono">--color-bg-elevated: #FFFFFF / #26282D; /* 审批卡 · 弹出卡 · 子卡片 */</div>
+          <div class="t-mono-sm">2026-12-25 10:17:08 · G7382 · 16:40 发车 · 备选 G7634 17:38</div>
+        </div>
+      </div>
+    </div>
+
+    <h3 class="sub-title">字重纪律（400 / 500 / 600 为核心，700 仅限 ≥ 22px 大标题；禁用 100–300 与 800–900）</h3>
+    <div class="weights-grid">
+      <div class="weight-card">
+        <div class="weight-top"><span>Regular</span><span class="mono">400</span></div>
+        <div class="weight-glyph" style="font-weight:400">清晰安静 Aa</div>
+        <div class="weight-note">对话正文、无框工具调用行、卡片副文与长文阅读。</div>
+      </div>
+      <div class="weight-card">
+        <div class="weight-top"><span>Medium</span><span class="mono">500</span></div>
+        <div class="weight-glyph" style="font-weight:500">清晰安静 Aa</div>
+        <div class="weight-note">侧栏激活项、Manus 实时唇条、审批按钮与思考耗时提示。</div>
+      </div>
+      <div class="weight-card">
+        <div class="weight-top"><span>Semibold</span><span class="mono">600</span></div>
+        <div class="weight-glyph" style="font-weight:600">清晰安静 Aa</div>
+        <div class="weight-note">审批问句、弹出卡与子卡片标题、Craft 激活页签与行内加粗。</div>
+      </div>
+      <div class="weight-card">
+        <div class="weight-top"><span>Bold（仅大标）</span><span class="mono">700</span></div>
+        <div class="weight-glyph" style="font-weight:700">清晰安静 Aa</div>
+        <div class="weight-note">严格限定 ≥ 22px 大视图标题，禁止用于正文、卡片与对话流。</div>
+      </div>
+    </div>
+
+    <h3 class="sub-title">表格等宽数字（tabular-nums）与四区核心垂直节奏标尺</h3>
+    <div class="dual-grid">
+      <div class="info-panel">
+        <div class="weight-top"><span>比例数字（叙述）vs 表格等宽数字（时间/金额/列表）</span><span class="mono">lining-nums</span></div>
+        <div class="num-row"><span class="num-k">比例数字（窄 1）</span><span class="pnum">11:11 · ¥1,111.00 · 111 KB</span></div>
+        <div class="num-row"><span class="num-k">比例数字（宽 8）</span><span class="pnum">88:88 · ¥8,888.00 · 888 KB</span></div>
+        <div class="num-row"><span class="num-k">等宽数字（锁定列宽）</span><span class="tnum">11:11 · ¥1,111.00 · 111 KB</span></div>
+        <div class="num-row"><span class="num-k">等宽数字（锁定列宽）</span><span class="tnum">88:88 · ¥8,888.00 · 888 KB</span></div>
+      </div>
+      <div class="info-panel">
+        <div class="weight-top"><span>四区核心间距阶梯（Codex + Craft + Manus 校准）</span><span class="mono">typography.md §6.1</span></div>
+        <div class="num-row"><span class="num-k">无框工具调用行距 / 展开步骤步间</span><span class="mono">7–8px / 6px</span></div>
+        <div class="num-row"><span class="num-k">思考链 → 正文 / 段落间距 / 审批卡上距</span><span class="mono">12px / 12px / 16px</span></div>
+        <div class="num-row"><span class="num-k">用户消息 → 助手区 / 回合间 / Manus 唇条高</span><span class="mono">22–24px / 28–32px / 38px</span></div>
+        <div class="num-row"><span class="num-k">Craft 子卡片内距 / 卡片间呼吸留白</span><span class="mono">13–15px / 10–18px</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══ 4. Rendering Calibration & Honest Linux vs macOS Notes ══ -->
+  <section class="section" aria-labelledby="sec-cal" style="margin-bottom:0">
+    <div class="section-head">
+      <h2 id="sec-cal" class="section-title">渲染校准与跨平台诚实说明</h2>
+      <span class="section-meta">对齐 typography.md §8 与 color.md §6</span>
+    </div>
+    <table class="spec-table">
+      <thead>
+        <tr>
+          <th>检查项</th>
+          <th>实测机制与跨平台差异</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>系统字体与光学尺寸</td>
+          <td><code class="mono">-apple-system, BlinkMacSystemFont</code> 置首保证 macOS 自动在 20px 触发 SF Pro Text ↔ Display 光学切换并回退 <code class="mono">PingFang SC</code>；<code class="mono">ui-monospace</code> 置首保证 Safari 解析 SF Mono。</td>
+        </tr>
+        <tr>
+          <td>Linux 无头 vs Mac 实机</td>
+          <td>本机 Linux 预装 <code class="mono">Noto Sans CJK SC</code> 缺少 600 字重（会跳 700 显黑重）。本机校准截图在 <code class="mono">/tmp</code> 临时通过 OFL 许可的 Inter v4.1 Variable + Noto Sans SC Variable 做近似预览（零入库文件），最终观感仍须以 macOS 实机 Retina（SF Pro + 苹方 + Display P3）为准。</td>
+        </tr>
+        <tr>
+          <td>0.5px 物理发丝线</td>
+          <td>2x DPR Chromium 逐像素实测证明 <code class="mono">border: 0.5px</code> 会取整为 1px（2 物理像素）；全页改用 <code class="mono">box-shadow: inset ... var(--hairline)</code> 实现精确 1 物理像素锐利发丝线，暗态审批卡、弹出卡与子卡片叠 0.5px <code class="mono">--color-border-specular</code> 顶高光。</td>
+        </tr>
+        <tr>
+          <td>视觉红线与阶段边界</td>
+          <td>本阶段（1a）只锁定颜色与字体，不含界面原型；严禁使用普通 CSS 平面模糊冒充 Apple Liquid Glass，严禁使用彩色竖线或底块标注内容归属，严禁引入暖纸/暖米壁纸。</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+(() => {
+  const NEUTRAL_OKLCH = {
+    light: [
+      ["1.000", "0.000"], ["0.979", "0.003"], ["0.960", "0.005"], ["0.933", "0.008"],
+      ["0.893", "0.011"], ["0.844", "0.012"], ["0.772", "0.014"], ["0.656", "0.016"],
+      ["0.555", "0.017"], ["0.456", "0.016"], ["0.284", "0.012"], ["0.199", "0.007"],
+    ],
+    dark: [
+      ["0.182", "0.004"], ["0.209", "0.006"], ["0.243", "0.008"], ["0.277", "0.010"],
+      ["0.324", "0.011"], ["0.393", "0.015"], ["0.482", "0.017"], ["0.582", "0.018"],
+      ["0.702", "0.016"], ["0.835", "0.012"], ["0.925", "0.007"], ["0.964", "0.004"],
+    ],
+  };
+
+  const INK_LIST = [
+    { token: "--color-text-primary", sample: "主标题与长文阅读正文（Primary）" },
+    { token: "--color-text-secondary", sample: "摘要说明、次级描述与辅助正文（Secondary）" },
+    { token: "--color-text-tertiary", sample: "10:17 · 时间戳、无框步骤提示与元数据（Tertiary · AA）" },
+    { token: "--color-text-placeholder", sample: "输入占位提示与 / 前缀（Placeholder）" },
+    { token: "--color-text-disabled", sample: "当前不可用操作标签（Disabled）" },
+  ];
+
+  const SEMANTIC_LIST = [
+    { name: "Accent · 霁青蓝（已锁定）", solid: "--color-accent-solid", text: "--color-accent-text", soft: "--color-accent-soft", tag: "审批确认 · 成果链接", desc: "唯一品牌色，严格保留给审批/托付主确认、成果链接、运行态微点、极淡霁蓝用户消息与键盘焦点。" },
+    { name: "Success · 已验证", solid: "--color-success-solid", text: "--color-success-text", soft: "--color-success-soft", tag: "已完成 · Done", desc: "仅用于已同步或通过核验的真实终态，常态静默。" },
+    { name: "Warning · 待确认", solid: "--color-warning-solid", text: "--color-warning-text", soft: "--color-warning-soft", tag: "等待确认 · Waiting", desc: "外部写入或前提变化时的平静停顿，绝不铺作大面积橙色按钮。" },
+    { name: "Danger · 中断与截止", solid: "--color-danger-solid", text: "--color-danger-text", soft: "--color-danger-soft", tag: "未完成 · 紧迫截止", desc: "不可逆危险确认、中断态与无硬框柔红截止日期微标。" },
+  ];
+
+  function parseRgb(str) {
+    const c = document.createElement("canvas");
+    c.width = c.height = 1;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#000000";
+    ctx.fillStyle = str;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+    return [r, g, b];
+  }
+  function rgbToHex([r, g, b]) {
+    return "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase();
+  }
+  function relLum([r, g, b]) {
+    const f = (c) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  }
+  function ratio(a, b) {
+    const l1 = relLum(a), l2 = relLum(b);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+  function grade(r) {
+    if (r >= 7) return "AAA";
+    if (r >= 4.5) return "AA";
+    if (r >= 3) return "Large";
+    return "Subtle";
+  }
+  function cssVar(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
+  function render() {
+    const theme = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    const meta = document.getElementById("color-mode-meta");
+    if (meta) {
+      meta.textContent = theme === "dark"
+        ? "当前：深色模式（Dark）· 净墨玄炭阶梯 + 0.5px 顶高光"
+        : "当前：浅色模式（Light）· 95 / 4 / 1 克制用色（已锁定 B / B / A）";
+    }
+
+    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    setTxt("val-bg-app", rgbToHex(parseRgb(cssVar("--color-bg-app"))));
+    setTxt("val-bg-canvas", rgbToHex(parseRgb(cssVar("--color-bg-canvas"))));
+    setTxt("val-bg-subtle", rgbToHex(parseRgb(cssVar("--color-bg-subtle"))));
+    setTxt("val-bg-bubble", rgbToHex(parseRgb(cssVar("--color-bg-user-bubble"))));
+    setTxt("val-bg-elevated", rgbToHex(parseRgb(cssVar("--color-bg-elevated"))));
+    setTxt("val-hover", theme === "dark" ? "white 5.5%" : "ink 4.5%");
+    setTxt("val-active", theme === "dark" ? "white 10.5%" : "ink 8.5%");
+
+    const nStrip = document.getElementById("neutral-strip");
+    if (nStrip) {
+      nStrip.innerHTML = Array.from({ length: 12 }, (_, i) => {
+        const hex = rgbToHex(parseRgb(cssVar(`--neutral-${i}`)));
+        const [l, c] = NEUTRAL_OKLCH[theme][i];
+        return `<div class="n-cell">
+          <div class="n-chip" style="background:var(--neutral-${i})"></div>
+          <div class="n-meta">
+            <span class="n-idx">n-${i}</span>
+            <span class="n-hex">${hex}</span>
+            <span class="n-oklch">L${l}</span>
+            <span class="n-oklch">C${c}</span>
+          </div>
+        </div>`;
+      }).join("");
+    }
+
+    const canvasRgb = parseRgb(cssVar("--color-bg-canvas"));
+    const appRgb = parseRgb(cssVar("--color-bg-app"));
+    const inkHost = document.getElementById("ink-matrix");
+    if (inkHost) {
+      const bgs = [
+        { title: "落在主画布 · --color-bg-canvas", token: "--color-bg-canvas", rgb: canvasRgb },
+        { title: "落在侧栏 · --color-bg-app", token: "--color-bg-app", rgb: appRgb },
+      ];
+      inkHost.innerHTML = bgs.map((bg) => {
+        const rows = INK_LIST.map((item) => {
+          const iRgb = parseRgb(cssVar(item.token));
+          const r = ratio(iRgb, bg.rgb);
+          return `<div class="ink-row">
+            <div>
+              <div class="ink-sample" style="color:var(${item.token})">${item.sample}</div>
+              <div class="ink-token">${item.token} · ${rgbToHex(iRgb)}</div>
+            </div>
+            <div class="ink-ratio tnum">${r.toFixed(2)}:1 · ${grade(r)}</div>
+          </div>`;
+        }).join("");
+        return `<div class="ink-box" style="background:var(${bg.token})">
+          <div class="ink-box-head"><span>${bg.title}</span><span class="mono">${rgbToHex(bg.rgb)}</span></div>
+          ${rows}
+        </div>`;
+      }).join("");
+    }
+
+    const aHost = document.getElementById("accent-chips");
+    if (aHost) {
+      const solidHex = rgbToHex(parseRgb(cssVar("--color-accent-solid")));
+      const textHex = rgbToHex(parseRgb(cssVar("--color-accent-text")));
+      const softHex = rgbToHex(parseRgb(cssVar("--color-accent-soft")));
+      const bubbleHex = rgbToHex(parseRgb(cssVar("--color-bg-user-bubble")));
+      const crSolid = ratio(parseRgb("#FFFFFF"), parseRgb(cssVar("--color-accent-solid")));
+      const crText = ratio(parseRgb(cssVar("--color-accent-text")), canvasRgb);
+      const crBubble = ratio(parseRgb(cssVar("--color-text-primary")), parseRgb(cssVar("--color-bg-user-bubble")));
+      const fgWord = theme === "dark" ? "珠白字" : "深墨字";
+      aHost.innerHTML = [
+        { lbl: "Solid 确认", bg: "var(--color-accent-solid)", fg: "#FFFFFF", hex: solidHex, sub: `白字 ${crSolid.toFixed(2)}:1` },
+        { lbl: "Link / Text", bg: "var(--color-bg-canvas)", fg: "var(--color-accent-text)", hex: textHex, sub: `对画布 ${crText.toFixed(2)}:1` },
+        { lbl: "Soft 轻底", bg: "var(--color-accent-soft)", fg: "var(--color-accent-text)", hex: softHex, sub: "筛选/焦点轻底" },
+        { lbl: "用户消息 · 极淡霁蓝", bg: "var(--color-bg-user-bubble)", fg: "var(--color-text-primary)", hex: bubbleHex, sub: `${fgWord} ${crBubble.toFixed(2)}:1` },
+      ].map((c) => `<div class="a-chip-box">
+        <div class="a-chip-swatch" style="background:${c.bg};color:${c.fg}">${c.lbl}</div>
+        <div class="a-chip-meta"><div>${c.hex}</div><div class="tnum">${c.sub}</div></div>
+      </div>`).join("");
+    }
+
+    const sHost = document.getElementById("semantic-grid");
+    if (sHost) {
+      sHost.innerHTML = SEMANTIC_LIST.map((s) => {
+        const solidHex = rgbToHex(parseRgb(cssVar(s.solid)));
+        const textHex = rgbToHex(parseRgb(cssVar(s.text)));
+        const cr = ratio(parseRgb(cssVar(s.text)), canvasRgb);
+        return `<div class="sem-card">
+          <div class="sem-badge" style="background:var(${s.soft});color:var(${s.text})">
+            <span class="sem-dot" style="background:var(${s.solid})"></span>
+            <span>${s.tag}</span>
+          </div>
+          <div class="sem-name">${s.name}</div>
+          <div class="sem-vals"><span>${solidHex} / ${textHex}</span><span class="tnum">${cr.toFixed(1)}:1</span></div>
+          <div class="sem-desc">${s.desc}</div>
+        </div>`;
+      }).join("");
+    }
+  }
+
+  function setTheme(theme) {
+    const next = theme === "dark" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", next);
+    document.querySelectorAll(".seg-btn[data-theme]").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.getAttribute("data-theme") === next));
+    });
+    render();
+  }
+
+  document.querySelectorAll(".seg-btn[data-theme]").forEach((b) => b.addEventListener("click", () => setTheme(b.getAttribute("data-theme"))));
+  setTheme(document.documentElement.getAttribute("data-theme") || "light");
+})();
+</script>
+</body>
+</html>

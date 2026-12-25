@@ -1,5 +1,7 @@
 # Silan `v0.5.5` 前端手感打磨、`Today` 主窗口、无边画布与动态 UI 开源选型调研报告
 
+> **2026-12-25 状态注记**：本报告中的前端 UI 库选型（`@tiptap/*`、`@base-ui/react`、`@daypicker/react`、`@xyflow/react`、`zundo` 等）已随 `fd0f6d0` 旧前端退役，不再约束新前端；未来进入组件阶段须按 [设计系统](../design/DESIGN_SYSTEM.md) 重新执行 Build vs. Adopt 选型与独立评审。后端无边画布开放格式（Obsidian JSON Canvas 1.0 + SQLite 节点变基）、`SurfaceSpec` 声明式协议、本地公式边界与开源许可证红线继续有效。
+
 > **调研基准日期**：2026-12-21（基于 `origin/main` `0a0bf36`：`v0.5` 全栈 + `S2-W1` 已合入基线；纯技术/开源选型调研，`0` 实现代码修改、`0` `package*.json` 修改、`0` HTML 原型、`0` 现网触碰）。
 > **同步产品决策（Lev 2026-12-21）**：
 > 1. 铁律：**先打磨好手感，再增强功能**；无边笔记（前后端）与前端组件均严禁盲目手搓，优先采纳宽松许可（`MIT` / `Apache-2.0` / `BSD` / `ISC`）成熟方案并纳入 Silan 统一治理边界（设计系统 Token、零外发信标、Ring-0 权限与 0 字节**彻底遗忘**）。
@@ -103,7 +105,7 @@
 ### 2.3 新增 `Today` 主窗口架构设计：内置日历/时间线 + 与 `SurfaceSpec` 同构的可定制小组件（Lev 2026-12-21 决策）
 
 #### 为什么现有「此刻」留存率偏低？
-审阅 [`NowWorkspace.tsx:105-162`](../../apps/web/src/features/now/NowWorkspace.tsx#L105-L162) 可见：当前「此刻」是纯粹的**被动告警收件箱**——只有在存在未审批外部效果、前提翻案、记忆冲突或未完承诺时才有内容；对于日常独处思考、写作或刚打开 Silan 的用户，80% 的早晨点进来只会看到一张空卡片（「此刻清净…」），缺少每天打开的“日常第一站”抓手。
+审阅 [`NowWorkspace.tsx:105-162`](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/features/now/NowWorkspace.tsx#L105-L162) 可见：当前「此刻」是纯粹的**被动告警收件箱**——只有在存在未审批外部效果、前提翻案、记忆冲突或未完承诺时才有内容；对于日常独处思考、写作或刚打开 Silan 的用户，80% 的早晨点进来只会看到一张空卡片（「此刻清净…」），缺少每天打开的“日常第一站”抓手。
 
 #### 开源/产品标杆调研对比（Reflect / Capacities / Tana）
 - **Reflect Notes**：以「每日笔记（Daily Note）」为唯一零摩擦入口，打开即写、自动挂载日历日程，极度克制高速，但缺少跨空间行动闭环与可定制动态卡片。
@@ -124,7 +126,7 @@
      - **日视图**：聚焦所选日期的「今日随手记」+ 当日到期的 **我来跟进 / 对方跟进**；
      - **周视图**：7 天紧凑横向日条（`date-fns` 计算），每日下方仅用极细 3px 圆点诚实标记（灰点=有随手记日迹，钴蓝点=有到期跟进，空日=零标记），点任意日期秒切历史回溯或未来规划；
      - **月视图**：`@daypicker/react` 月历网格（100% 吃透 `foundation.css` 变量），一眼浏览整月日迹与未来到期跟进分布。
-  2. **已连 CalDAV / 外部日历连接器（`F-03.06`）时**：自动读取既有 `listConnectorAccounts` + `listConnectorItems`（[`connectorsNodesApi.ts:50-87`](../../apps/web/src/api/connectorsNodesApi.ts#L50-L87)），在所选日期下**无缝叠加当日真实日程时间线**（克制细线列表，如 `09:30–10:15 供应商对账 · [记入随手记]`），未连接时 `0px` 占位不推销空框。
+  2. **已连 CalDAV / 外部日历连接器（`F-03.06`）时**：自动读取既有 `listConnectorAccounts` + `listConnectorItems`（[`connectorsNodesApi.ts:50-87`](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/api/connectorsNodesApi.ts#L50-L87)），在所选日期下**无缝叠加当日真实日程时间线**（克制细线列表，如 `09:30–10:15 供应商对账 · [记入随手记]`），未连接时 `0px` 占位不推销空框。
 
 #### 2. `Today` 可定制模块化布局与小组件选型（绝不另造第四套框架）
 
@@ -179,7 +181,7 @@
   1. 默认首屏仅启用「今日随手记 + 条件关注区 + 条件日历/跟进」，**无事时仍保持 `<= 2` 组视觉主角、0 个空框**；
   2. `Today` 钉选小组件硬性软上限提示（默认推荐 `<= 4` 张活跃卡，超额自动折叠至「更多小组件」抽屉，防止屏满发闷）；
   3. 仅提供 `1 栏宽（标准）` / `半宽（双列等宽）` 两种规整卡片形态，严禁任意像素自由拉伸导致排版碎裂，且在 `390px` 移动端自动优雅堆叠为单列流；
-  4. 彻底清零全站旧承诺方向文案（[`NowWorkspace.tsx:276,302`](../../apps/web/src/features/now/NowWorkspace.tsx#L276)、[`FolderWorkbench.tsx:213`](../../apps/web/src/features/space/FolderWorkbench.tsx#L213)、[`CommandPalette.tsx:134`](../../apps/web/src/components/CommandPalette.tsx#L134)），统一规范为 **「我来跟进 / 对方跟进」**。
+  4. 彻底清零全站旧承诺方向文案（[`NowWorkspace.tsx:276,302`](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/features/now/NowWorkspace.tsx#L276)、[`FolderWorkbench.tsx:213`](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/features/space/FolderWorkbench.tsx#L213)、[`CommandPalette.tsx:134`](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/components/CommandPalette.tsx#L134)），统一规范为 **「我来跟进 / 对方跟进」**。
 
 ---
 
@@ -253,7 +255,7 @@
 ### 3.4 受 Silan 治理的画布封装架构（`SilanCanvasPort`）
 
 1. **包体硬隔离（`0 KB` 常规路径负担）**：
-   - 统一经 `const LazyInfiniteCanvas = lazy(() => import("@/features/canvas/LazyInfiniteCanvas"))` 按需挂载（与已验证的 [`FolderWorkbench.tsx:4`](../../apps/web/src/features/space/FolderWorkbench.tsx#L4) `LazyCodeDiffSurface` 同模式）；在 `apps/web/vite.config.ts` 中配置 `manualChunks` 将 `@xyflow/react`、`zundo`、`@dagrejs/dagre`、`d3-hierarchy` 归入 `canvas-vendor` 异步块，并在构建检查中校验主入口 chunk 增量为 `0 KB`。
+   - 统一经 `const LazyInfiniteCanvas = lazy(() => import("@/features/canvas/LazyInfiniteCanvas"))` 按需挂载（与已验证的 [`FolderWorkbench.tsx:4`](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/features/space/FolderWorkbench.tsx#L4) `LazyCodeDiffSurface` 同模式）；在 `apps/web/vite.config.ts` 中配置 `manualChunks` 将 `@xyflow/react`、`zundo`、`@dagrejs/dagre`、`d3-hierarchy` 归入 `canvas-vendor` 异步块，并在构建检查中校验主入口 chunk 增量为 `0 KB`。
 2. **100% 吃透 `foundation.css` / `materials.css` 视觉体系**：
    - 不引入默认 React Flow 主题样式表 `style.css` 的重蓝阴影，改用精简 `base.css` + Silan 专属 `canvas-surface.css` 覆写全部变量：
      - 画布底色：`var(--page)`（浅色纯白 `#FFFFFF` / 深色黑曜石 `#0E0E0F`）；
@@ -261,7 +263,7 @@
      - 卡片容器：复用 `.mat-card` + `rounded-card` + `1px` `--line`；选中态切换 `border-line-accent` + `0 0 0 2px var(--ring-accent)`（勿忘我钴蓝 `#2F5FA8` / 深色 `#76B4FA`）；
      - 三次贝塞尔连线：默认 `stroke: var(--line-strong)`（1.5px），悬停/选中平滑切换 `var(--accent)`，标签采用 `.mat-glass-chrome` 微胶囊；
      - 浮动工具胶囊与缩放归位控件：统一使用 `.mat-glass-chrome` + `@phosphor-icons/react`（1.5px `regular` / 选中 `duotone` 钴蓝）。
-3. **四场景统一复用（严格兑现 [`DESIGN_PRINCIPLES.md:53`](../design/DESIGN_PRINCIPLES.md#L53)）**：
+3. **四场景统一复用（严格兑现 [`DESIGN_PRINCIPLES.md:53`](../archive/design/DESIGN_PRINCIPLES.md#L56)）**：
    - 通过单一 `<SilanInfiniteCanvas mode="space" | "evidence" | "compare" | "orchestration" nodeTypes={...} />` 复用同一套平移/缩放/吸附/连线/撤销/导出底座：
      - **`space`（空间无边笔记）**：支持自由 Markdown 卡片、内嵌动态笔记卡片（双击原地进入编辑模式，自动加 `.nodrag .nowheel` 防拖拽抢焦点）、本地文件卡、`SurfaceSpec` 活态卡片与空间分组框；
      - **`evidence`（证据板 / 导图）**：一键将某次深度对话的记忆引用、裁决、前提翻案铺开为可视证据图，支持 `d3-hierarchy` / `@dagrejs/dagre` 一键排版；
@@ -343,20 +345,20 @@ flowchart LR
 对照 [`docs/plans/s2-harness-v2-plan.md`](../archive/plans/s2-harness-v2-plan.md) §6 及已合入 `0a0bf36` 的 `S2-W1` 真实后端路由（`apps/daemon/src/runtime-single-turn-fallback.ts:320-352`（历史 `0a0bf36:apps/daemon/src/runtime-single-turn-fallback.ts#L320-L352`）、`apps/daemon/src/routes-s2-assets.ts:18-94`（历史 `0a0bf36:apps/daemon/src/routes-s2-assets.ts#L18-L94`）），在 Wave 1「先打磨手感」阶段即可用 **4 处极薄、零视觉噪音的增量接线** 顺滑承接 `S2-W1..W3` 全能力：
 
 1. **SSE 传输与流式缓冲薄扩展（纯数据层，零 DOM 改动）**：
-   - [`apps/web/src/api/sseStream.ts:10-58`](../../apps/web/src/api/sseStream.ts#L10-L58)：`DaemonSseEvent` 增量识别 `tool_start`、`tool_update`、`tool_end`、`s2_status` 四种新事件帧（向后 100% 兼容既有 `tool_call`）；
-   - [`apps/web/src/hooks/daemonTurnDispatch.ts:144-166`](../../apps/web/src/hooks/daemonTurnDispatch.ts#L144-L166)：从 `meta` 帧捕获 `runId`、`promptBundleHash`、`policyHash`，并将 `tool_start/update/end`、`s2_status` 同步推进 `useStreamStore`；
-   - [`apps/web/src/stores/useStreamStore.ts:9-36`](../../apps/web/src/stores/useStreamStore.ts#L9-L36)：`StreamingTurnState` 增补 `runId`、`s2Status`；`StreamingToolCall` 增补 `stepIndex`、`durationMs`、`startedAtMs` 与 `rAF` 合并的有界实时输出尾窗（`liveOutputTail <= 4 KiB`），确保高频 `sandbox_compute` / `doc_search` 进度流 `0` 掉帧且 `0` 无关组件重渲。
+   - [`apps/web/src/api/sseStream.ts:10-58`](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/api/sseStream.ts#L10-L58)：`DaemonSseEvent` 增量识别 `tool_start`、`tool_update`、`tool_end`、`s2_status` 四种新事件帧（向后 100% 兼容既有 `tool_call`）；
+   - [`apps/web/src/hooks/daemonTurnDispatch.ts:144-166`](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/hooks/daemonTurnDispatch.ts#L144-L166)：从 `meta` 帧捕获 `runId`、`promptBundleHash`、`policyHash`，并将 `tool_start/update/end`、`s2_status` 同步推进 `useStreamStore`；
+   - [`apps/web/src/stores/useStreamStore.ts:9-36`](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/stores/useStreamStore.ts#L9-L36)：`StreamingTurnState` 增补 `runId`、`s2Status`；`StreamingToolCall` 增补 `stepIndex`、`durationMs`、`startedAtMs` 与 `rAF` 合并的有界实时输出尾窗（`liveOutputTail <= 4 KiB`），确保高频 `sandbox_compute` / `doc_search` 进度流 `0` 掉帧且 `0` 无关组件重渲。
 2. **`S2ExecutionTimeline` 丝滑升级（保持 1 行默认收折克制形态）**：
    - `apps/web/src/ui/ai/S2ExecutionTimeline.tsx:113-179`（历史 `0a0bf36:apps/web/src/ui/ai/S2ExecutionTimeline.tsx#L113-L179`）：
      - 折叠态 1 行摘要在流式运行中平滑展示当前活跃步骤 + `IBM Plex Mono 400` 实时耗时（如 `沙箱确定性复算 · 1.9s`），`activate_tools` 静默归类为「按需展开授权工具」，不污染主摘要；
      - 收到 `s2_status` 时在标题行下方仅浮出 1 行极轻中性/琥珀提示条（`retry`：「通道暂忙，正在第 1/3 次原步重试，已保留前序成果」；`compaction`：「已自动摘要早期轨迹，保留文件与笔记清单」；`steering`：「已收到插话指示，将在下一步生效」；`followup`：「正在衔接后续追问」），状态结束自动消隐；
      - 展开态每步展示真实 `durationMs` + 极细耗时比例条，点开「实时输出」可流式查看已脱敏的 `tool_update` 尾窗。
 3. **运行中软插话（Steering）与审批原地续跑（True Resume）无侵入融入 `PromptBar`**：
-   - **现状痛点**：`PromptBar.tsx:292-298`（历史 `0a0bf36:apps/web/src/components/PromptBar.tsx#L292-L298`） 与 [`useThreadStream.ts:83`](../../apps/web/src/hooks/useThreadStream.ts#L83) 在 `busy === true` 时锁定发送，用户纠偏只能按 `Stop` 硬中断重来。
+   - **现状痛点**：`PromptBar.tsx:292-298`（历史 `0a0bf36:apps/web/src/components/PromptBar.tsx#L292-L298`） 与 [`useThreadStream.ts:83`](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/hooks/useThreadStream.ts#L83) 在 `busy === true` 时锁定发送，用户纠偏只能按 `Stop` 硬中断重来。
    - **无侵入升级**：当 `activeStream.runId` 存在且正在运行 `S2` 时，**保持 `PromptBar` 输入框可自由打字**：
      - 输入框为空时：右侧保持现有 `Stop` 按钮（`0` 视觉变化）；
      - 用户键入纠偏指令时：按钮区优雅浮出主动作 **`插话纠偏 ⏎`**（调用 `POST /api/spaces/:id/s2/runs/:runId/steer` 或 `/api/bots/:id/s2/runs/:runId/steer`）+ 轻副动作 **`结束后追问`**（`follow-up`），同时保留 `Stop` 按钮；排队成功后在 `TuckedTray` 闪现安静计数回执（`已排入 1 条纠偏指示`），绝不抢占主屏。
-   - **审批后原地续跑（`S2-W3`）**：[`S2BatchConfirmCard.tsx:78`](../../apps/web/src/ui/ai/S2BatchConfirmCard.tsx#L78) 与 [`S2ExecutionTimeline.tsx:98`](../../apps/web/src/ui/ai/S2ExecutionTimeline.tsx#L98) 调用 `resumeS2Fiber` 时，当挂起项存在续跑快照（`hasResumeSnapshot`）默认传 `{ approved, continueRun: true }`，用户点击「批准并执行」后自动衔接执行 `verify_recipe` 并回填终态回复。
+   - **审批后原地续跑（`S2-W3`）**：[`S2BatchConfirmCard.tsx:78`](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/ui/ai/S2BatchConfirmCard.tsx#L78) 与 [`S2ExecutionTimeline.tsx:98`](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/ui/ai/S2ExecutionTimeline.tsx#L98) 调用 `resumeS2Fiber` 时，当挂起项存在续跑快照（`hasResumeSnapshot`）默认传 `{ approved, continueRun: true }`，用户点击「批准并执行」后自动衔接执行 `verify_recipe` 并回填终态回复。
 4. **Prompt / Policy 热更新高级治理入口（默认折叠，零日常噪音）**：
    - 在 `SettingsModal` → **`模型`** 标签页底部新增默认收折的 `@base-ui/react/collapsible` 区域 **`「执行策略与提示资产（高级）」`**（仅当 `GET /api/settings/s2-assets` 返回 `200` 时渲染，兼容旧宿主自动隐藏）：
      - 展示当前 `versionSeq`、`promptBundleHash` / `policyHash` 短指纹（`IBM Plex Mono 400`）与 `lastReloadError`（校验失败自动回滚上一有效快照的诚实提示）；

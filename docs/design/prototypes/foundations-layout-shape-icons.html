@@ -1,0 +1,2449 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-radius-mode="balanced" data-stroke-mode="150" data-layout-mode="A">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Silan · 间距、形状与图标规范样张（Foundations 1b）</title>
+<style>
+  :root {
+    color-scheme: light;
+
+    /* ── Stage 1a Locked Typography Stacks (typography.md §3) ── */
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+      "Segoe UI Variable", "Segoe UI", "Inter Variable", "Inter",
+      "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+    --font-display: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+      "Segoe UI Variable", "Segoe UI", "Inter Display", "Inter Variable", "Inter",
+      "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono",
+      "Menlo", "Consolas", "Liberation Mono", monospace;
+
+    --weight-regular: 400;
+    --weight-medium: 500;
+    --weight-semibold: 600;
+    --weight-bold: 700;
+
+    /* ── Retina Physical Hairline (1px @1x, true 0.5px @2x via inset box-shadow) ── */
+    --hairline: 1px;
+
+    /* ── Stage 1a Locked Color Tokens — Light (color.md B/B/A) ── */
+    --neutral-3: #E6E9EE;
+    --neutral-9: #525760;
+    --neutral-10: #272A30;
+    --color-bg-app: #EFF2F5;
+    --color-bg-canvas: #FFFFFF;
+    --color-bg-subtle: #F7F8FA;
+    --color-bg-user-bubble: #D7EBF8;
+    --color-bg-elevated: #FFFFFF;
+
+    --color-fill-hover: rgba(20, 22, 25, 0.045);
+    --color-fill-active: rgba(20, 22, 25, 0.085);
+
+    --color-border-hairline: rgba(20, 22, 25, 0.08);
+    --color-border-strong: rgba(20, 22, 25, 0.16);
+    --color-border-specular: rgba(255, 255, 255, 0.70);
+
+    --color-text-primary: #141619;
+    --color-text-secondary: #525760;
+    --color-text-tertiary: #6E737D;
+    --color-text-placeholder: #8C919B;
+    --color-text-disabled: #B0B5BE;
+
+    --color-control-primary-bg: #141619;
+    --color-control-primary-hover: #272A30;
+    --color-control-primary-fg: #FFFFFF;
+
+    --color-accent-solid: #1D689E;
+    --color-accent-solid-hover: #165583;
+    --color-accent-on-solid: #FFFFFF;
+    --color-accent-text: #175B8C;
+    --color-accent-soft: #EAF3FA;
+    --color-accent-border: rgba(29, 104, 158, 0.30);
+
+    --color-success-solid: #1C7C4D;
+    --color-success-text: #166840;
+    --color-success-soft: #EAF6F0;
+
+    --color-warning-solid: #A66000;
+    --color-warning-text: #8C5000;
+    --color-warning-soft: #FDF4E6;
+
+    --color-danger-solid: #C9353B;
+    --color-danger-text: #B32B31;
+    --color-danger-soft: #FCECEE;
+
+    /* ── Stage 1b Spacing Primitives (spacing-layout.md §2.1) ── */
+    --space-0: 0px;
+    --space-0-5: 2px;
+    --space-1: 4px;
+    --space-1-5: 6px;
+    --space-2: 8px;
+    --space-2-5: 10px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+    --space-8: 32px;
+    --space-10: 40px;
+    --space-12: 48px;
+    --space-16: 64px;
+
+    /* ── Stage 1b Radius Scale — Option A Balanced (shape-elevation.md §2.1) ── */
+    --radius-none: 0px;
+    --radius-xs: 4px;
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
+    --radius-xl: 16px;
+    --radius-2xl: 20px;
+    --radius-full: 9999px;
+
+    /* ── Stage 1b 4-Level Elevation & Focus Tokens (shape-elevation.md §3.2) ── */
+    --shadow-none: none;
+    --shadow-sm:
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 1px 2px rgba(20, 22, 25, 0.04),
+      0 2px 6px rgba(20, 22, 25, 0.025);
+    --shadow-md:
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 1px 2px rgba(20, 22, 25, 0.045),
+      0 4px 16px -2px rgba(20, 22, 25, 0.065);
+    --shadow-md-focus:
+      inset 0 0 0 var(--hairline) var(--color-border-strong),
+      0 2px 4px rgba(20, 22, 25, 0.05),
+      0 6px 20px -2px rgba(20, 22, 25, 0.085);
+    --shadow-lg:
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 2px 6px rgba(20, 22, 25, 0.055),
+      0 12px 32px -4px rgba(20, 22, 25, 0.11);
+    --shadow-button-solid:
+      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.18),
+      0 1px 2px rgba(20, 22, 25, 0.12);
+
+    --focus-ring-width: 2px;
+    --focus-ring-offset: 2px;
+
+    /* ── Stage 1b Z-Index Scale (shape-elevation.md §3.3) ── */
+    --z-base: 0;
+    --z-sticky: 20;
+    --z-drawer: 40;
+    --z-popover: 50;
+    --z-modal: 60;
+    --z-toast: 70;
+
+    /* ── Specimen Measurement Tints (95/4/1 Mineral Neutral Default + Restrained Accent) ── */
+    --pad-band-bg: #EFF2F5;
+    --pad-band-border: rgba(20, 22, 25, 0.22);
+    --ruler-fill: rgba(20, 22, 25, 0.05);
+    --ruler-stroke: rgba(20, 22, 25, 0.22);
+    --ruler-accent-fill: rgba(29, 104, 158, 0.11);
+    --ruler-accent-stroke: rgba(29, 104, 158, 0.42);
+    --ruler-warn-fill: rgba(201, 53, 59, 0.10);
+    --ruler-warn-stroke: rgba(201, 53, 59, 0.45);
+    --space-bar-neutral: #272A30;
+  }
+
+  @media (min-resolution: 2dppx) {
+    :root { --hairline: 0.5px; }
+  }
+
+  /* ── Decision #2 Alternative: macOS Tahoe 26 Generous Radii (6–24px) ── */
+  [data-radius-mode="tahoe"] {
+    --radius-xs: 6px;
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --radius-xl: 20px;
+    --radius-2xl: 24px;
+  }
+
+  /* ── Dark Mode (Exact Stage 1a color.md & Stage 1b shape-elevation.md) ── */
+  [data-theme="dark"] {
+    color-scheme: dark;
+
+    --neutral-3: #26282D;
+    --neutral-9: #C5C9D1;
+    --neutral-10: #E4E6EB;
+    --color-bg-app: #111214;
+    --color-bg-canvas: #17181B;
+    --color-bg-subtle: #1E2024;
+    --color-bg-user-bubble: #1D3446;
+    --color-bg-elevated: #26282D;
+
+    --color-fill-hover: rgba(242, 243, 246, 0.055);
+    --color-fill-active: rgba(242, 243, 246, 0.105);
+
+    --color-border-hairline: rgba(242, 243, 246, 0.08);
+    --color-border-strong: rgba(242, 243, 246, 0.16);
+    --color-border-specular: rgba(255, 255, 255, 0.08);
+
+    --color-text-primary: #F2F3F6;
+    --color-text-secondary: #9A9FA9;
+    --color-text-tertiary: #7D828D;
+    --color-text-placeholder: #6A6F7A;
+    --color-text-disabled: #525660;
+
+    --color-control-primary-bg: #E8EBF0;
+    --color-control-primary-hover: #FFFFFF;
+    --color-control-primary-fg: #111214;
+
+    --color-accent-solid: #226DA3;
+    --color-accent-solid-hover: #2B7BB4;
+    --color-accent-on-solid: #FFFFFF;
+    --color-accent-text: #6BB5EB;
+    --color-accent-soft: #182836;
+    --color-accent-border: rgba(107, 181, 235, 0.32);
+
+    --color-success-solid: #238052;
+    --color-success-text: #58CC8E;
+    --color-success-soft: #162A20;
+
+    --color-warning-solid: #D8982E;
+    --color-warning-text: #F0B454;
+    --color-warning-soft: #2C2214;
+
+    --color-danger-solid: #C2383E;
+    --color-danger-text: #F47E82;
+    --color-danger-soft: #301A1D;
+
+    --shadow-sm:
+      inset 0 var(--hairline) 0 0 var(--color-border-specular),
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 1px 3px rgba(0, 0, 0, 0.28);
+    --shadow-md:
+      inset 0 var(--hairline) 0 0 var(--color-border-specular),
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 1px 2px rgba(0, 0, 0, 0.30),
+      0 8px 24px -4px rgba(0, 0, 0, 0.40);
+    --shadow-md-focus:
+      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.12),
+      inset 0 0 0 var(--hairline) var(--color-border-strong),
+      0 2px 6px rgba(0, 0, 0, 0.34),
+      0 10px 28px -4px rgba(0, 0, 0, 0.48);
+    --shadow-lg:
+      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.10),
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 4px 10px rgba(0, 0, 0, 0.36),
+      0 18px 44px -6px rgba(0, 0, 0, 0.56);
+    --shadow-button-solid:
+      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.14),
+      0 1px 3px rgba(0, 0, 0, 0.32);
+
+    --pad-band-bg: #26282D;
+    --pad-band-border: rgba(242, 243, 246, 0.22);
+    --ruler-fill: rgba(242, 243, 246, 0.06);
+    --ruler-stroke: rgba(242, 243, 246, 0.24);
+    --ruler-accent-fill: rgba(107, 181, 235, 0.14);
+    --ruler-accent-stroke: rgba(107, 181, 235, 0.48);
+    --ruler-warn-fill: rgba(244, 126, 130, 0.14);
+    --ruler-warn-stroke: rgba(244, 126, 130, 0.48);
+    --space-bar-neutral: #C5C9D1;
+  }
+
+  /* ── Global Baseline (typography.md §3, zero vh units) ── */
+  *, *::before, *::after { box-sizing: border-box; }
+  html {
+    background: var(--color-bg-canvas);
+    color: var(--color-text-primary);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 24px;
+    font-optical-sizing: auto;
+    font-kerning: normal;
+    text-autospace: normal;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-variant-numeric: proportional-nums lining-nums;
+    text-size-adjust: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--color-bg-canvas);
+    color: var(--color-text-primary);
+  }
+  strong, b { font-weight: var(--weight-semibold); }
+  code, pre, .mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+  .tnum { font-variant-numeric: tabular-nums lining-nums; }
+  .icon {
+    display: inline-block;
+    flex: none;
+    vertical-align: middle;
+    color: currentColor;
+  }
+  button:focus-visible, a:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-accent-solid);
+    outline-offset: var(--focus-ring-offset);
+  }
+
+  /* ── Sticky Top Bar (Zero blur, 0.5px Retina hairline, concentric segmented controls) ── */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-sticky);
+    background: var(--color-bg-canvas);
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
+  }
+  .topbar-inner {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 10px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    flex-wrap: wrap;
+  }
+  .brand-lockup {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .brand-mark { width: 22px; height: 22px; flex: none; display: block; }
+  .brand-name {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: var(--weight-semibold);
+    letter-spacing: -0.008em;
+    color: var(--color-text-primary);
+  }
+  .brand-sep { color: var(--color-text-disabled); font-size: 13px; }
+  .brand-sub {
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: var(--weight-regular);
+    color: var(--color-text-secondary);
+  }
+  .topbar-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .ctrl-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+  }
+  .ctrl-lbl {
+    font-size: 11px;
+    line-height: 15px;
+    font-weight: var(--weight-medium);
+    color: var(--color-text-tertiary);
+    white-space: nowrap;
+  }
+  .segmented {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--color-bg-app);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    max-width: 100%;
+  }
+  .seg-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--color-text-secondary);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: var(--weight-medium);
+    padding: 5px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .seg-btn:hover { color: var(--color-text-primary); }
+  .seg-btn[aria-pressed="true"] {
+    background: var(--color-bg-elevated);
+    color: var(--color-text-primary);
+    box-shadow:
+      inset 0 var(--hairline) 0 0 var(--color-border-specular),
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 1px 2px rgba(20, 22, 25, 0.06);
+  }
+
+  /* ── Page Container & Editorial Sections ── */
+  .page {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 40px 24px 80px 24px;
+  }
+  .hero {
+    padding-bottom: 28px;
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
+    margin-bottom: 44px;
+  }
+  .hero-kicker {
+    font-size: 12px;
+    line-height: 17px;
+    font-weight: var(--weight-medium);
+    color: var(--color-text-tertiary);
+    margin-bottom: 8px;
+  }
+  .hero-title {
+    font-family: var(--font-display);
+    font-size: 26px;
+    line-height: 34px;
+    font-weight: var(--weight-semibold);
+    letter-spacing: -0.018em;
+    color: var(--color-text-primary);
+    margin: 0 0 10px 0;
+  }
+  .hero-desc {
+    max-width: 800px;
+    font-size: 15px;
+    line-height: 24px;
+    letter-spacing: -0.004em;
+    color: var(--color-text-secondary);
+    margin: 0 0 16px 0;
+  }
+  .env-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    align-items: center;
+    padding: 9px 13px;
+    border-radius: 8px;
+    background: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    font-size: 12px;
+    line-height: 17px;
+    color: var(--color-text-secondary);
+  }
+  .env-pill {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--color-text-tertiary);
+  }
+
+  .section { margin-bottom: 64px; }
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px 16px;
+    flex-wrap: wrap;
+    padding-bottom: 12px;
+    margin-bottom: 24px;
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
+  }
+  .section-title {
+    font-family: var(--font-display);
+    font-size: 20px;
+    line-height: 28px;
+    font-weight: var(--weight-semibold);
+    letter-spacing: -0.014em;
+    color: var(--color-text-primary);
+    margin: 0;
+  }
+  .section-meta {
+    font-size: 12px;
+    line-height: 17px;
+    color: var(--color-text-tertiary);
+  }
+  .sub-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 34px 0 14px 0;
+  }
+  .sub-title {
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: var(--weight-semibold);
+    letter-spacing: -0.004em;
+    color: var(--color-text-secondary);
+    margin: 34px 0 14px 0;
+  }
+  .sub-head .sub-title { margin: 0; }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 15px;
+    font-weight: var(--weight-medium);
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--color-bg-subtle);
+    color: var(--color-text-secondary);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    white-space: nowrap;
+  }
+  .badge-accent { background: var(--color-accent-soft); color: var(--color-accent-text); box-shadow: none; }
+  .badge-success { background: var(--color-success-soft); color: var(--color-success-text); box-shadow: none; }
+  .badge-warning { background: var(--color-warning-soft); color: var(--color-warning-text); box-shadow: none; }
+  .badge-danger { background: var(--color-danger-soft); color: var(--color-danger-text); box-shadow: none; }
+  .badge-hairline {
+    border-radius: 9999px;
+    background: transparent;
+    color: var(--color-text-tertiary);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-strong);
+  }
+
+  .card {
+    background: var(--color-bg-canvas);
+    border-radius: 12px;
+    padding: 18px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .card-subtle {
+    background: var(--color-bg-subtle);
+    border-radius: 12px;
+    padding: 18px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .card-lbl {
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: var(--weight-semibold);
+    color: var(--color-text-primary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
+  }
+  .card-sub {
+    font-size: 12px;
+    line-height: 17px;
+    color: var(--color-text-tertiary);
+    margin-bottom: 14px;
+  }
+  .dual-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .tri-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .quad-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+
+  /* ════════════════════════════════════════════════════════════════
+     SECTION 01 · SPACING SCALE & LAYOUT GRID
+  ════════════════════════════════════════════════════════════════ */
+  .space-table {
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--color-bg-canvas);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .space-row {
+    display: grid;
+    grid-template-columns: 124px 58px 52px 84px minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+    padding: 8px 16px;
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
+  }
+  .space-row:last-child { box-shadow: none; }
+  .space-row.is-head {
+    background: var(--color-bg-subtle);
+    font-size: 11px;
+    font-weight: var(--weight-medium);
+    color: var(--color-text-tertiary);
+    padding: 7px 16px;
+  }
+  .space-row.is-nudge { background: rgba(29, 104, 158, 0.025); }
+  [data-theme="dark"] .space-row.is-nudge { background: rgba(107, 181, 235, 0.04); }
+  .sp-tok { font-family: var(--font-mono); font-size: 12px; font-weight: var(--weight-medium); color: var(--color-text-primary); }
+  .sp-px { font-family: var(--font-mono); font-size: 12px; color: var(--color-text-primary); }
+  .sp-mult { font-family: var(--font-mono); font-size: 11px; color: var(--color-text-tertiary); }
+  .sp-bar-track {
+    height: 16px;
+    display: flex;
+    align-items: center;
+    background-image: repeating-linear-gradient(
+      to right,
+      var(--color-border-hairline) 0,
+      var(--color-border-hairline) 1px,
+      transparent 1px,
+      transparent 8px
+    );
+  }
+  .sp-bar {
+    height: 10px;
+    border-radius: 2px;
+    background: var(--space-bar-neutral);
+    opacity: 0.88;
+    min-width: 1px;
+  }
+  .sp-bar.is-nudge-bar {
+    background: var(--color-accent-solid);
+    opacity: 1;
+  }
+  .sp-bar.is-zero { background: var(--color-border-strong); width: 2px; height: 14px; opacity: 0.7; }
+  .sp-use { font-size: 12px; line-height: 17px; color: var(--color-text-secondary); min-width: 0; }
+
+  /* 1.2 Vertical Rhythm & Padding Anatomy (Pure Abstract Diagrams, Zero Chat UI) */
+  .rhythm-diagram {
+    display: flex;
+    flex-direction: column;
+    background: var(--color-bg-subtle);
+    border-radius: 10px;
+    padding: 14px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .r-block {
+    background: var(--color-bg-canvas);
+    border-radius: 6px;
+    padding: 7px 11px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--color-text-primary);
+    font-weight: var(--weight-medium);
+  }
+  .r-block.is-bubble { background: var(--color-bg-user-bubble); box-shadow: none; width: 64%; margin-left: auto; }
+  .r-block.is-muted { background: transparent; box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline); color: var(--color-text-tertiary); font-weight: 400; }
+  .r-block.is-elev { background: var(--color-bg-elevated); box-shadow: var(--shadow-sm); }
+  .r-gap {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    background: var(--ruler-fill);
+    box-shadow: inset 0 var(--hairline) 0 0 var(--ruler-stroke), inset 0 calc(-1 * var(--hairline)) 0 0 var(--ruler-stroke);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--color-text-secondary);
+  }
+  .r-gap.is-key {
+    background: var(--ruler-accent-fill);
+    box-shadow: inset 0 var(--hairline) 0 0 var(--ruler-accent-stroke), inset 0 calc(-1 * var(--hairline)) 0 0 var(--ruler-accent-stroke);
+    color: var(--color-accent-text);
+  }
+  .r-gap-line {
+    flex: 1;
+    height: 1px;
+    border-top: 1px dashed var(--ruler-stroke);
+    margin: 0 8px;
+  }
+  .r-gap.is-key .r-gap-line { border-top-color: var(--ruler-accent-stroke); }
+
+  .pad-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .pad-demo {
+    background: var(--color-bg-subtle);
+    border-radius: 10px;
+    padding: 12px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .pad-outer {
+    position: relative;
+    background: var(--pad-band-bg);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-strong);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .pad-outer.is-user-bubble {
+    background: var(--color-bg-user-bubble);
+    box-shadow: none;
+  }
+  .pad-inner {
+    width: 100%;
+    background: var(--color-bg-canvas);
+    border: 1px dashed var(--pad-band-border);
+    border-radius: 4px;
+    padding: 8px 10px;
+    font-size: 11.5px;
+    line-height: 16px;
+    color: var(--color-text-primary);
+    text-align: center;
+  }
+  .pad-outer.is-user-bubble .pad-inner {
+    border-color: var(--ruler-accent-stroke);
+  }
+  .pad-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 6px;
+    font-size: 11.5px;
+  }
+  .pad-name { font-weight: var(--weight-medium); color: var(--color-text-primary); }
+  .pad-val { font-family: var(--font-mono); font-size: 11px; color: var(--color-text-secondary); }
+
+  /* 1.3 Responsive Abstract Wireframe Diagrams (Zero App Mockup) */
+  .bp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .bp-card {
+    background: var(--color-bg-canvas);
+    border-radius: 12px;
+    padding: 16px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .bp-frame {
+    background: var(--color-bg-app);
+    border-radius: 10px;
+    padding: 8px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-strong);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .bp-topbar {
+    height: 18px;
+    border-radius: 5px;
+    background: var(--color-bg-canvas);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--color-text-tertiary);
+  }
+  .bp-cols {
+    display: flex;
+    gap: 6px;
+    height: 118px;
+    position: relative;
+  }
+  .bp-col {
+    border-radius: 6px;
+    padding: 7px 6px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .bp-col-left {
+    background: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .bp-col-mid {
+    background: var(--color-bg-canvas);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    align-items: center;
+  }
+  .bp-col-right {
+    background: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .bp-col-title { font-size: 10.5px; font-weight: var(--weight-semibold); color: var(--color-text-primary); line-height: 14px; }
+  .bp-col-dim { font-family: var(--font-mono); font-size: 10px; color: var(--color-text-secondary); line-height: 13px; }
+  .bp-col-note { font-size: 10px; color: var(--color-text-tertiary); line-height: 13px; }
+  .bp-measure-band {
+    width: 84%;
+    border: 1px dashed var(--pad-band-border);
+    background: var(--color-bg-subtle);
+    border-radius: 4px;
+    padding: 4px 6px;
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--color-text-secondary);
+  }
+  .bp-measure-band.is-key {
+    border-color: var(--ruler-accent-stroke);
+    background: var(--ruler-accent-fill);
+    color: var(--color-accent-text);
+  }
+  .bp-tray-wire {
+    width: 84%;
+    height: 14px;
+    border-radius: 4px;
+    background: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-strong);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--color-text-tertiary);
+  }
+  .bp-drawer-overlay {
+    flex: 0 0 24%;
+    background: var(--color-bg-elevated);
+    border-radius: 6px;
+    box-shadow: var(--shadow-md);
+    padding: 7px 6px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border-left: 2px solid var(--color-accent-solid);
+  }
+  .bp-float-overlay {
+    flex: 0 0 29%;
+    background: var(--color-bg-elevated);
+    border-radius: 6px;
+    box-shadow: var(--shadow-lg);
+    padding: 7px 6px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 1px dashed var(--ruler-stroke);
+  }
+  .bp-mobile-shell {
+    width: 228px;
+    max-width: 100%;
+    margin: 0 auto;
+    background: var(--color-bg-canvas);
+    border-radius: 14px;
+    padding: 7px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-strong);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .bp-touch-target {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    border: 1px dashed var(--ruler-accent-stroke);
+    background: var(--ruler-accent-fill);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-size: 8.5px;
+    line-height: 1;
+    color: var(--color-accent-text);
+    flex: none;
+  }
+  .bp-specs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .rule-strip {
+    margin-top: 14px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .rule-pill {
+    background: var(--color-bg-subtle);
+    border-radius: 8px;
+    padding: 10px 12px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    font-size: 12px;
+    line-height: 17px;
+    color: var(--color-text-secondary);
+  }
+  .rule-pill strong { display: block; color: var(--color-text-primary); margin-bottom: 2px; font-size: 12.5px; }
+
+  /* ════════════════════════════════════════════════════════════════
+     SECTION 02 · SHAPE, CONCENTRIC RADII & 4-LEVEL ELEVATION
+  ════════════════════════════════════════════════════════════════ */
+  .radius-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .rad-card {
+    background: var(--color-bg-subtle);
+    border-radius: 10px;
+    padding: 14px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .rad-stage {
+    height: 64px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--color-bg-canvas);
+    border-radius: 8px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    padding: 10px;
+  }
+  .rad-sample {
+    width: 100%;
+    height: 40px;
+    background: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 1px var(--color-border-strong);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: var(--weight-medium);
+    color: var(--color-text-primary);
+    transition: border-radius 180ms ease;
+  }
+  .rad-sample.is-pill { width: 96px; height: 30px; }
+  .rad-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+  .rad-tok { font-family: var(--font-mono); font-size: 11.5px; font-weight: var(--weight-medium); color: var(--color-text-primary); }
+  .rad-px { font-family: var(--font-mono); font-size: 11.5px; color: var(--color-text-secondary); }
+  .rad-desc { font-size: 11.5px; line-height: 16px; color: var(--color-text-secondary); }
+
+  /* 2.2 Concentric Geometry Dissection */
+  .conc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .conc-card {
+    background: var(--color-bg-canvas);
+    border-radius: 12px;
+    padding: 16px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .conc-stage {
+    background: var(--color-bg-subtle);
+    border-radius: 10px;
+    padding: 18px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 124px;
+  }
+  .conc-outer {
+    background: var(--color-bg-elevated);
+    box-shadow: var(--shadow-md);
+    position: relative;
+    transition: border-radius 180ms ease;
+  }
+  .conc-inner {
+    background: var(--color-bg-canvas);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-strong);
+    color: var(--color-text-primary);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: var(--weight-medium);
+    transition: border-radius 180ms ease;
+  }
+  .conc-inner.is-selected {
+    background: var(--color-accent-soft);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-accent-border);
+    color: var(--color-accent-text);
+  }
+  .conc-formula {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--color-text-secondary);
+  }
+  .inline-ok {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--color-success-text);
+    vertical-align: middle;
+  }
+  .dodont-wrap {
+    margin-top: 14px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .dodont-card {
+    border-radius: 12px;
+    padding: 16px;
+    background: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .corner-zoom {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+  }
+  .corner-box {
+    position: relative;
+    width: 92px;
+    height: 92px;
+    flex: none;
+    background: var(--color-bg-elevated);
+    box-shadow: inset 0 0 0 1px var(--color-border-strong), var(--shadow-sm);
+    display: flex;
+    align-items: stretch;
+  }
+  .corner-box-inner {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: var(--weight-medium);
+  }
+  .corner-diag-svg {
+    position: absolute;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+    overflow: visible;
+  }
+
+  /* 2.3 Elevation Level 0–3 Showcase (Pure Canvas Mat for Realistic Ambient Shadows) */
+  .elev-mat {
+    background: var(--color-bg-canvas);
+    border-radius: 14px;
+    padding: 28px 20px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .l0-strip {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-radius: 6px;
+    overflow: hidden;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-strong);
+    margin-top: 8px;
+  }
+  .l0-cell {
+    padding: 5px 4px;
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    line-height: 12px;
+    color: var(--color-text-secondary);
+  }
+  .elev-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+  .elev-card {
+    border-radius: var(--radius-lg);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 174px;
+    transition: border-radius 180ms ease;
+  }
+  .elev-0 { background: var(--color-bg-canvas); box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline); }
+  .elev-1 { background: var(--color-bg-elevated); box-shadow: var(--shadow-sm); }
+  .elev-2 { background: var(--color-bg-elevated); box-shadow: var(--shadow-md); }
+  .elev-3 { background: var(--color-bg-elevated); box-shadow: var(--shadow-lg); }
+  .elev-focus-pill {
+    margin-top: 6px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: var(--color-bg-elevated);
+    box-shadow: var(--shadow-md-focus);
+    font-size: 11px;
+    line-height: 15px;
+    color: var(--color-text-secondary);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  /* Micro-Material Trio (Hairline / Dark Specular / Focus Ring) */
+  .material-grid { margin-top: 16px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .mat-card {
+    background: var(--color-bg-canvas);
+    border-radius: 12px;
+    padding: 16px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .hair-demo-row {
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--color-bg-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .hair-1px { height: 1px; background: var(--color-border-strong); }
+  .hair-half { height: 1px; box-shadow: inset 0 var(--hairline) 0 0 var(--color-border-strong); }
+  .dark-sim-box {
+    background: #17181B;
+    border-radius: 10px;
+    padding: 12px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .dark-sim-card {
+    background: #26282D;
+    border-radius: 8px;
+    padding: 10px;
+    color: #F2F3F6;
+    font-size: 11px;
+    line-height: 15px;
+  }
+  .dark-sim-on {
+    box-shadow:
+      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.12),
+      inset 0 0 0 var(--hairline) rgba(242, 243, 246, 0.08),
+      0 6px 18px rgba(0, 0, 0, 0.45);
+  }
+  .dark-sim-off {
+    box-shadow:
+      inset 0 0 0 var(--hairline) rgba(242, 243, 246, 0.05),
+      0 6px 18px rgba(0, 0, 0, 0.45);
+  }
+  .focus-demo-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    gap: 12px;
+    padding: 14px 10px;
+    border-radius: 9px;
+    background: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .demo-btn {
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: var(--weight-medium);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+  }
+  .demo-btn-accent {
+    background: var(--color-accent-solid);
+    color: var(--color-accent-on-solid);
+    box-shadow: var(--shadow-button-solid);
+  }
+  .focus-good { outline: 2px solid var(--color-accent-solid); outline-offset: 2px; }
+  .focus-bad { outline: 2px solid var(--color-accent-solid); outline-offset: 0px; }
+
+  .z-strip {
+    margin-top: 14px;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .z-chip {
+    background: var(--color-bg-subtle);
+    border-radius: 8px;
+    padding: 8px 10px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .z-val { font-family: var(--font-mono); font-size: 12px; font-weight: var(--weight-semibold); color: var(--color-text-primary); }
+  .z-name { font-family: var(--font-mono); font-size: 10.5px; color: var(--color-accent-text); margin-top: 1px; }
+  .z-desc { font-size: 11px; line-height: 15px; color: var(--color-text-tertiary); margin-top: 2px; }
+
+  /* ════════════════════════════════════════════════════════════════
+     SECTION 03 · ICONOGRAPHY & OPTICAL CALIBRATION
+  ════════════════════════════════════════════════════════════════ */
+  .stroke-table {
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--color-bg-canvas);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  }
+  .stroke-row {
+    display: grid;
+    grid-template-columns: 224px 206px 228px minmax(0, 1fr);
+    align-items: center;
+    gap: 14px;
+    padding: 11px 16px;
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
+  }
+  .stroke-row:last-child { box-shadow: none; }
+  .stroke-row.is-active { background: var(--color-accent-soft); }
+  .stroke-row.is-head {
+    background: var(--color-bg-subtle);
+    font-size: 11px;
+    font-weight: var(--weight-medium);
+    color: var(--color-text-tertiary);
+    padding: 8px 16px;
+  }
+  .icon-row-set { display: inline-flex; align-items: center; gap: 12px; color: var(--color-text-primary); }
+  .icon-text-pair {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--color-text-primary);
+    font-weight: var(--weight-medium);
+    white-space: nowrap;
+  }
+
+  /* 3.3 Optical Padding & Keyline */
+  .opt-btn-stage {
+    background: var(--color-bg-subtle);
+    border-radius: 10px;
+    padding: 16px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .opt-btn-case {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .measured-btn {
+    position: relative;
+    height: 36px;
+    border-radius: 8px;
+    background: var(--color-bg-elevated);
+    box-shadow: var(--shadow-sm);
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: var(--weight-medium);
+    color: var(--color-text-primary);
+    overflow: hidden;
+  }
+  .pad-zone-l, .pad-zone-r {
+    position: absolute;
+    top: 0; bottom: 0;
+    pointer-events: none;
+  }
+  .opt-measured-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .opt-dim-tag {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    line-height: 14px;
+    padding: 2px 5px;
+    border-radius: 4px;
+    background: var(--color-bg-canvas);
+    color: var(--color-text-secondary);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    white-space: nowrap;
+  }
+  .opt-dim-tag.is-warn { background: var(--color-danger-soft); color: var(--color-danger-text); box-shadow: none; }
+  .opt-dim-tag.is-ok { background: var(--color-success-soft); color: var(--color-success-text); box-shadow: none; }
+  .pad-zone-l { left: 0; background: var(--ruler-accent-fill); border-right: 1px dashed var(--ruler-accent-stroke); }
+  .pad-zone-r { right: 0; background: var(--ruler-accent-fill); border-left: 1px dashed var(--ruler-accent-stroke); }
+  .pad-zone-warn { background: var(--ruler-warn-fill); border-color: var(--ruler-warn-stroke); }
+  .icon-box-guide {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: inset 0 0 0 1px var(--ruler-accent-stroke);
+    border-radius: 2px;
+  }
+  .keyline-wrap {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    flex-wrap: wrap;
+  }
+  .keyline-canvas {
+    width: 168px;
+    height: 168px;
+    flex: none;
+    border-radius: 10px;
+    background: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .keyline-legend { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 7px; font-size: 12px; line-height: 17px; color: var(--color-text-secondary); }
+  .kl-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .kl-swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; margin-right: 6px; vertical-align: middle; }
+
+  /* 3.4 Outline vs Solid State Matrix */
+  .state-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .state-card {
+    background: var(--color-bg-canvas);
+    border-radius: 10px;
+    padding: 14px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .state-demo {
+    min-height: 44px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--color-bg-subtle);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .state-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: var(--weight-medium);
+    padding: 5px 8px;
+    border-radius: 6px;
+  }
+  .circle-action {
+    width: 32px;
+    height: 32px;
+    border-radius: 9999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--color-control-primary-bg);
+    color: var(--color-control-primary-fg);
+    box-shadow: var(--shadow-button-solid);
+  }
+  .circle-action-accent {
+    background: var(--color-accent-solid);
+    color: var(--color-accent-on-solid);
+  }
+
+  /* 3.5 Open-Source Library Comparison */
+  .lib-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .lib-card {
+    background: var(--color-bg-canvas);
+    border-radius: 12px;
+    padding: 16px;
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .lib-card.is-rec {
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-accent-border), var(--shadow-sm);
+  }
+  .lib-sample-box {
+    background: var(--color-bg-subtle);
+    border-radius: 8px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .lib-sample-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 8px;
+    flex-wrap: wrap;
+  }
+  .lib-meta-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    line-height: 17px;
+    color: var(--color-text-secondary);
+  }
+  .exclude-strip {
+    margin-top: 12px;
+    padding: 11px 14px;
+    border-radius: 9px;
+    background: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--color-text-secondary);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 20px;
+  }
+
+  /* ── Spec Table (Decisions + Honest Boundaries) ── */
+  .spec-table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }
+  .spec-table th, .spec-table td {
+    text-align: left;
+    vertical-align: top;
+    padding: 10px 12px 10px 0;
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
+  }
+  .spec-table th { font-size: 12px; font-weight: var(--weight-medium); color: var(--color-text-tertiary); }
+  .spec-table td:first-child { font-weight: var(--weight-medium); color: var(--color-text-primary); width: 184px; }
+  .spec-table td { color: var(--color-text-secondary); }
+
+  /* ── Responsive (1280 / 728 / 390 Zero Horizontal Overflow) ── */
+  @media (max-width: 960px) {
+    .quad-grid, .radius-grid, .elev-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tri-grid, .material-grid, .state-grid, .lib-grid, .rule-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .bp-grid, .dual-grid, .conc-grid, .dodont-wrap { grid-template-columns: 1fr; }
+    .z-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .stroke-row { grid-template-columns: 196px 176px minmax(0, 1fr); }
+    .stroke-col-note { display: none; }
+  }
+  @media (max-width: 600px) {
+    .page { padding: 24px 16px 64px 16px; }
+    .topbar-inner { padding: 10px 16px; }
+    .brand-sub { display: none; }
+    .segmented { flex-wrap: wrap; }
+    .seg-btn { padding: 5px 8px; font-size: 11px; white-space: normal; text-align: center; }
+    .ctrl-lbl { display: none; }
+    .quad-grid, .radius-grid, .elev-grid, .tri-grid, .material-grid, .state-grid, .lib-grid, .rule-strip, .pad-grid { grid-template-columns: 1fr; }
+    .z-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .space-row { grid-template-columns: 96px 46px 70px minmax(0, 1fr); gap: 8px; padding: 8px 12px; }
+    .sp-mult { display: none; }
+    .stroke-row { grid-template-columns: 1fr; gap: 6px; padding: 10px 12px; }
+    .stroke-row.is-head { display: none; }
+    .stroke-col-note { display: block; }
+    .dark-sim-box { grid-template-columns: 1fr; }
+    .spec-table td:first-child { width: auto; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand-lockup">
+      <!-- Frozen Ring-0 Canon C-B Logo (packages/ui/logo/silan-logo-cobalt.svg) -->
+      <svg class="brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Silan Logo">
+        <defs>
+          <clipPath id="sl-sq"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+          <linearGradient id="sl-bg" x1="0.10" y1="0" x2="0.88" y2="1">
+            <stop offset="0%" stop-color="#366DC2"/>
+            <stop offset="52%" stop-color="#2F5FA8"/>
+            <stop offset="100%" stop-color="#1B3E7A"/>
+          </linearGradient>
+          <radialGradient id="sl-caustic" cx="0.68" cy="0.68" r="0.50">
+            <stop offset="0%" stop-color="#88CAFF" stop-opacity="0.36"/>
+            <stop offset="100%" stop-color="#1B3E7A" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <g clip-path="url(#sl-sq)">
+          <rect width="1024" height="1024" fill="url(#sl-bg)"/>
+          <rect width="1024" height="1024" fill="url(#sl-caustic)"/>
+          <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+          <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+          <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.72"/>
+          <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.95"/>
+          <rect x="10" y="10" width="1004" height="1004" rx="216" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="14"/>
+        </g>
+      </svg>
+      <span class="brand-name">Silan</span>
+      <span class="brand-sep">/</span>
+      <span class="brand-sub">Foundations 1b · 间距、形状与图标规范样张</span>
+    </div>
+
+    <div class="topbar-controls">
+      <div class="ctrl-group">
+        <span class="ctrl-lbl">圆角</span>
+        <div class="segmented" role="group" aria-label="圆角气质试看">
+          <button type="button" class="seg-btn" data-radius-pick="balanced" aria-pressed="true">精密平衡 4–20px</button>
+          <button type="button" class="seg-btn" data-radius-pick="tahoe" aria-pressed="false">Tahoe 6–24px</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <span class="ctrl-lbl">16px 线宽</span>
+        <div class="segmented" role="group" aria-label="16px 图标线宽试看">
+          <button type="button" class="seg-btn" data-stroke-pick="150" aria-pressed="true">1.50px</button>
+          <button type="button" class="seg-btn" data-stroke-pick="165" aria-pressed="false">1.65px</button>
+        </div>
+      </div>
+      <div class="segmented" role="group" aria-label="外观切换">
+        <button type="button" class="seg-btn" data-theme="light" aria-pressed="true">浅色</button>
+        <button type="button" class="seg-btn" data-theme="dark" aria-pressed="false">深色</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="page">
+  <section class="hero">
+    <div class="hero-kicker">Foundation 1b Specimen · 纯基础标尺与几何解剖样张（承接 1a 已锁定 B / B / A）</div>
+    <h1 class="hero-title">间距与布局栅格 · 同心形状层次 · 图标光学体系</h1>
+    <p class="hero-desc">
+      本页仅包含阶段 1b 三项设计基础的标尺、抽象骨架与几何校准样本：① 14 档 4px 基准间距与三端断点比例框线；② 8 档同心圆角嵌套、4 级阴影、0.5px 物理发丝边与暗态顶高光；③ 5 档光学线宽补偿图标、Keyline 守恒与开源库实样对照。本阶段不画整页三栏界面原型。
+    </p>
+    <div class="env-strip">
+      <span>离线单文件 · 零外链 CDN · 零假毛玻璃 · 零三栏界面原型</span>
+      <span class="env-pill">0.5px Retina inset hairline</span>
+      <span class="env-pill">全部图标纯内联真实 SVG 路径</span>
+    </div>
+  </section>
+
+  <!-- ════════════════════════════════════════════════════════════════
+       01 · SPACING & LAYOUT GRID (spacing-layout.md)
+  ════════════════════════════════════════════════════════════════ -->
+  <section class="section" aria-labelledby="sec-spacing">
+    <div class="section-head">
+      <h2 id="sec-spacing" class="section-title">01 · 间距阶梯与布局栅格（Spacing &amp; Layout Grid）</h2>
+      <span class="section-meta">4px 主格 + 2/6/10px 光学微步 · 1440 / 1280 / 728 / 390 四档断点</span>
+    </div>
+
+    <h3 class="sub-title" style="margin-top:0">1.1 · 14 档基础间距标尺（常规 4px 阶梯用沉稳中性墨灰，仅 2 / 6 / 10px 光学微步标尺以霁青蓝标示）</h3>
+    <div class="space-table">
+      <div class="space-row is-head">
+        <span>Token</span><span>数值</span><span>倍律</span><span>1:1 标尺</span><span>典型语义落点</span>
+      </div>
+      <div class="space-row"><span class="sp-tok">--space-0</span><span class="sp-px tnum">0px</span><span class="sp-mult tnum">0×</span><div class="sp-bar-track"><div class="sp-bar is-zero"></div></div><span class="sp-use">零间距、去缩进复位、通栏边界</span></div>
+      <div class="space-row is-nudge"><span class="sp-tok">--space-0-5</span><span class="sp-px tnum">2px</span><span class="sp-mult tnum">0.5×</span><div class="sp-bar-track"><div class="sp-bar is-nudge-bar" style="width:2px"></div></div><span class="sp-use"><span class="badge badge-accent" style="margin-right:6px">光学微步</span>分段控件轨道内距（外 8 − 2 = 6px 同心）、焦点环外偏 2px</span></div>
+      <div class="space-row"><span class="sp-tok">--space-1</span><span class="sp-px tnum">4px</span><span class="sp-mult tnum">1×</span><div class="sp-bar-track"><div class="sp-bar" style="width:4px"></div></div><span class="sp-use">主/副行紧密关联、按钮内键帽端距、微瓷砖内图文间距</span></div>
+      <div class="space-row is-nudge"><span class="sp-tok">--space-1-5</span><span class="sp-px tnum">6px</span><span class="sp-mult tnum">1.5×</span><div class="sp-bar-track"><div class="sp-bar is-nudge-bar" style="width:6px"></div></div><span class="sp-use"><span class="badge badge-accent" style="margin-right:6px">光学微步</span>列表项呼吸、展开步骤间距、小节标下距、浮层菜单内距（12 − 6 = 6px）</span></div>
+      <div class="space-row"><span class="sp-tok">--space-2</span><span class="sp-px tnum">8px</span><span class="sp-mult tnum">2×</span><div class="sp-bar-track"><div class="sp-bar" style="width:8px"></div></div><span class="sp-use">侧栏外边距、16–18px 图标与字默认间距、工具调用行距、检视网格间距</span></div>
+      <div class="space-row is-nudge"><span class="sp-tok">--space-2-5</span><span class="sp-px tnum">10px</span><span class="sp-mult tnum">2.5×</span><div class="sp-bar-track"><div class="sp-bar is-nudge-bar" style="width:10px"></div></div><span class="sp-use"><span class="badge badge-accent" style="margin-right:6px">光学微步</span>用户消息垂直内距、Prompt Bar 底角均等角距（20 − 10 = 10px）、侧栏项水平内距</span></div>
+      <div class="space-row"><span class="sp-tok">--space-3</span><span class="sp-px tnum">12px</span><span class="sp-mult tnum">3×</span><div class="sp-bar-track"><div class="sp-bar" style="width:12px"></div></div><span class="sp-use">正文段落间距、思考折叠行至正文距离、Craft 浮层外距（20 − 12 = 8px）</span></div>
+      <div class="space-row"><span class="sp-tok">--space-4</span><span class="sp-px tnum">16px</span><span class="sp-mult tnum">4×</span><div class="sp-bar-track"><div class="sp-bar" style="width:16px"></div></div><span class="sp-use">标准卡片内距（审批卡 / 弹出卡 / 子卡片）、移动端水平页边距、卡片网格距</span></div>
+      <div class="space-row"><span class="sp-tok">--space-5</span><span class="sp-px tnum">20px</span><span class="sp-mult tnum">5×</span><div class="sp-bar-track"><div class="sp-bar" style="width:20px"></div></div><span class="sp-use">大浮层对话框内距、平板端水平呼吸边距、分组大区块间距</span></div>
+      <div class="space-row"><span class="sp-tok">--space-6</span><span class="sp-px tnum">24px</span><span class="sp-mult tnum">6×</span><div class="sp-bar-track"><div class="sp-bar" style="width:24px"></div></div><span class="sp-use"><strong>节奏标杆</strong>：用户消息 → 回复首行、右侧成果纸面水平内距、笔记 H2 上距</span></div>
+      <div class="space-row"><span class="sp-tok">--space-8</span><span class="sp-px tnum">32px</span><span class="sp-mult tnum">8×</span><div class="sp-bar-track"><div class="sp-bar" style="width:32px"></div></div><span class="sp-use"><strong>回合主停顿</strong>：多轮对话回合间隔（大于一切内部间距）、大区块顶底分隔</span></div>
+      <div class="space-row"><span class="sp-tok">--space-10</span><span class="sp-px tnum">40px</span><span class="sp-mult tnum">10×</span><div class="sp-bar-track"><div class="sp-bar" style="width:40px"></div></div><span class="sp-use">实时状态底托唇条基准高（40px）、独立文档章节大分隔</span></div>
+      <div class="space-row"><span class="sp-tok">--space-12</span><span class="sp-px tnum">48px</span><span class="sp-mult tnum">12×</span><div class="sp-bar-track"><div class="sp-bar" style="width:48px"></div></div><span class="sp-use">桌面三栏统一顶栏高度基线（48px）、空状态上下大呼吸</span></div>
+      <div class="space-row"><span class="sp-tok">--space-16</span><span class="sp-px tnum">64px</span><span class="sp-mult tnum">16×</span><div class="sp-bar-track"><div class="sp-bar" style="width:64px"></div></div><span class="sp-use">页面滚底安全呼吸（避免底置输入锚点遮挡末行内容）</span></div>
+    </div>
+
+    <h3 class="sub-title">1.2 · 垂直节奏层级与核心容器内距解剖（纯抽象标尺与盒模型，零界面原型）</h3>
+    <div class="dual-grid">
+      <div class="card">
+        <div class="card-lbl">
+          <span>垂直节奏比例尺（近亲原则严格递进）</span>
+          <span class="badge badge-accent">6 &lt; 12 &lt; 18 &lt; 24 &lt; 32px</span>
+        </div>
+        <div class="card-sub">关联越紧密间距越小；回合大停顿（32px）大于一切内部间距，无需边框即分清节奏。</div>
+        <div class="rhythm-diagram">
+          <div class="r-block is-bubble"><span>用户消息块（右对齐 · max 72% ≤ 480px）</span><span class="mono" style="font-size:10px">10×14</span></div>
+          <div class="r-gap" style="height:24px"><span>--gap-turn-inner</span><span class="r-gap-line"></span><span class="tnum">24px</span></div>
+          <div class="r-block is-muted"><span>过程 / 思考折叠行（无框落画布）</span><span class="mono" style="font-size:10px">13px</span></div>
+          <div class="r-gap" style="height:12px"><span>思考行 → 正文</span><span class="r-gap-line"></span><span class="tnum">12px</span></div>
+          <div class="r-block"><span>正文段落块 A（max-width 680px）</span><span class="mono" style="font-size:10px">15/24</span></div>
+          <div class="r-gap" style="height:18px"><span>小节标上距（16 + 2px）</span><span class="r-gap-line"></span><span class="tnum">18px</span></div>
+          <div class="r-block"><span>同号小节标（15px / 600）</span><span class="mono" style="font-size:10px;color:var(--color-accent-text)">↓ 6px 列表/下距</span></div>
+          <div style="height:6px;background:var(--ruler-fill);box-shadow:inset 0 var(--hairline) 0 0 var(--ruler-stroke), inset 0 calc(-1 * var(--hairline)) 0 0 var(--ruler-stroke)" aria-label="6px gap"></div>
+          <div class="r-block"><span>列表项 / 段落块 B</span><span class="mono" style="font-size:10px">15/24</span></div>
+          <div class="r-gap" style="height:16px"><span>审批卡上距</span><span class="r-gap-line"></span><span class="tnum">16px</span></div>
+          <div class="r-block is-elev"><span>决策 / 确认卡片（Level 2）</span><span class="mono" style="font-size:10px">16×18</span></div>
+          <div class="r-gap is-key" style="height:32px"><span>--gap-turn-outer（回合大停顿）</span><span class="r-gap-line"></span><span class="tnum">32px</span></div>
+          <div class="r-block is-bubble"><span>下一回合起点</span><span class="mono" style="font-size:10px">Turn N+1</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-lbl">
+          <span>四类容器内距盒模型剖面</span>
+          <span class="badge">spacing-layout.md §2.2</span>
+        </div>
+        <div class="card-sub">padding 阴影带采用冷润矿物中性灰，仅用户消息胶囊保留真实极淡霁蓝（--color-bg-user-bubble）。</div>
+        <div class="pad-grid">
+          <div class="pad-demo">
+            <div class="pad-meta"><span class="pad-name">用户消息胶囊</span><span class="pad-val" style="color:var(--color-accent-text)">10px 14px</span></div>
+            <div class="pad-outer is-user-bubble" style="padding:10px 14px;border-radius:16px">
+              <div class="pad-inner">--pad-bubble<br><span class="mono" style="font-size:10px;color:var(--color-text-tertiary)">零描边 · 极淡霁蓝</span></div>
+            </div>
+          </div>
+
+          <div class="pad-demo">
+            <div class="pad-meta"><span class="pad-name">Craft 内嵌子卡片</span><span class="pad-val">14px 16px</span></div>
+            <div class="pad-outer" style="padding:14px 16px;border-radius:12px">
+              <div class="pad-inner">--pad-card-sm<br><span class="mono" style="font-size:10px;color:var(--color-text-tertiary)">R12 · Level 1</span></div>
+            </div>
+          </div>
+
+          <div class="pad-demo">
+            <div class="pad-meta"><span class="pad-name">审批卡 / Manus 弹出卡</span><span class="pad-val">16px 18px</span></div>
+            <div class="pad-outer" style="padding:16px 18px;border-radius:16px">
+              <div class="pad-inner">--pad-card-md<br><span class="mono" style="font-size:10px;color:var(--color-text-tertiary)">R16 · Level 2/3</span></div>
+            </div>
+          </div>
+
+          <div class="pad-demo">
+            <div class="pad-meta"><span class="pad-name">底部 Prompt Bar</span><span class="pad-val">12 / 14 / 10 / 14</span></div>
+            <div class="pad-outer" style="padding:12px 14px 10px 14px;border-radius:20px">
+              <div class="pad-inner">--pad-composer<br><span class="mono" style="font-size:10px;color:var(--color-text-tertiary)">底角 10px 贴合 32px 圆钮</span></div>
+            </div>
+          </div>
+        </div>
+        <div style="margin-top:12px;padding:10px 12px;border-radius:8px;background:var(--color-bg-subtle);box-shadow:inset 0 0 0 var(--hairline) var(--color-border-hairline);font-size:12px;line-height:17px;color:var(--color-text-secondary)">
+          <strong>下拉选单与分段控件</strong>：菜单内距 <code class="mono">--pad-menu: 6px</code>（配合 <code class="mono">R12</code> 严格同心得 <code class="mono">R6</code> 选中行）；分段控件轨道内距 <code class="mono">2px</code>（<code class="mono">R8 − 2 = R6</code>）。
+        </div>
+      </div>
+    </div>
+
+    <div class="sub-head">
+      <h3 class="sub-title">1.3 · 三端断点抽象骨架比例图（1440+ / 1280 / 728 / 390 · 纯几何框线）</h3>
+      <div class="ctrl-group">
+        <span class="ctrl-lbl">决策 #1（1280px 三栏配比）</span>
+        <div class="segmented" role="group" aria-label="1280px 三栏默认配比试看">
+          <button type="button" class="seg-btn" data-layout-pick="A" aria-pressed="true">选项 A · 240/640/400（推荐）</button>
+          <button type="button" class="seg-btn" data-layout-pick="B" aria-pressed="false">选项 B · 220/620/440（成果优先）</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="bp-grid">
+      <!-- 1440+ Wide -->
+      <div class="bp-card">
+        <div class="card-lbl">
+          <span>Desktop Wide · ≥ 1440px</span>
+          <span class="badge">宽屏舒展 · 基准 1440×900</span>
+        </div>
+        <div class="bp-frame">
+          <div class="bp-topbar"><span>--topbar-height: 48px（滚离顶显发丝底线）</span><span>pad-x: 24px</span></div>
+          <div class="bp-cols">
+            <div class="bp-col bp-col-left" style="flex:0 0 18%">
+              <div class="bp-col-title">左侧栏</div>
+              <div class="bp-col-dim">240–260px</div>
+              <div class="bp-col-note">Apple / Dia<br>可收折 0px</div>
+            </div>
+            <div class="bp-col bp-col-mid" style="flex:1 1 50%">
+              <div class="bp-col-title">中间对话流（1fr ≥ 720px）</div>
+              <div class="bp-measure-band" id="bp-wide-max">阅读列居中锁 max 680px</div>
+              <div class="bp-tray-wire">实时唇条 40px + Prompt Bar 同宽</div>
+            </div>
+            <div class="bp-col bp-col-right" style="flex:0 0 32%">
+              <div class="bp-col-title">右侧成果区</div>
+              <div class="bp-col-dim">440–520px</div>
+              <div class="bp-col-note">Craft 纸面<br>pad-x 24px</div>
+            </div>
+          </div>
+        </div>
+        <div class="bp-specs">
+          <span class="badge">阅读行宽不无限拉宽</span>
+          <span class="badge">弹出卡 ≤ 420px</span>
+          <span class="badge">零 34px 头像缩进</span>
+        </div>
+      </div>
+
+      <!-- 1280 Standard (Reactive to Decision #1) -->
+      <div class="bp-card">
+        <div class="card-lbl">
+          <span>Desktop Standard · 1024–1439px</span>
+          <span class="badge badge-accent" id="bp-1280-badge">1280×800 · 选项 A（推荐）</span>
+        </div>
+        <div class="bp-frame">
+          <div class="bp-topbar"><span>三栏共轴顶栏 48px</span><span id="bp-1280-sum">240 + 640 + 400 = 1280px</span></div>
+          <div class="bp-cols">
+            <div class="bp-col bp-col-left" id="bp-1280-left" style="flex:0 0 18.75%">
+              <div class="bp-col-title">左侧栏</div>
+              <div class="bp-col-dim" id="bp-1280-left-dim">240px</div>
+              <div class="bp-col-note">200–280<br>护底自动收折</div>
+            </div>
+            <div class="bp-col bp-col-mid" id="bp-1280-mid" style="flex:1 1 50%">
+              <div class="bp-col-title" id="bp-1280-mid-title">中栏 640px（1fr）</div>
+              <div class="bp-measure-band is-key" id="bp-1280-net">净正文 592px（硬底线 ≥ 520px）</div>
+              <div class="bp-tray-wire">唇条 40px · 告别 351px 夹缝</div>
+            </div>
+            <div class="bp-col bp-col-right" id="bp-1280-right" style="flex:0 0 31.25%">
+              <div class="bp-col-title">右侧成果区</div>
+              <div class="bp-col-dim" id="bp-1280-right-dim">400px</div>
+              <div class="bp-col-note">320–560 可调<br>单栏可扩 720</div>
+            </div>
+          </div>
+        </div>
+        <div class="bp-specs">
+          <span class="badge badge-accent" id="bp-1280-cap">阅读上限 680px</span>
+          <span class="badge">拖宽右栏触发左栏自动收折</span>
+          <span class="badge">距视口 ≥ 12px</span>
+        </div>
+      </div>
+
+      <!-- 728 Tablet -->
+      <div class="bp-card">
+        <div class="card-lbl">
+          <span>Tablet / Split · 600–1023px</span>
+          <span class="badge">验证基准 728×780 · 禁三栏硬挤</span>
+        </div>
+        <div class="bp-frame">
+          <div class="bp-topbar"><span>顶栏 48px · 左抽屉键 / 右成果键</span><span>pad-x: 20px</span></div>
+          <div class="bp-cols">
+            <div class="bp-drawer-overlay">
+              <div class="bp-col-title">左抽屉</div>
+              <div class="bp-col-dim">260px · z:40</div>
+              <div class="bp-col-note">滑入覆盖<br>不挤画布</div>
+            </div>
+            <div class="bp-col bp-col-mid" style="flex:1">
+              <div class="bp-col-title">中栏主舞台（1fr）</div>
+              <div class="bp-measure-band" style="width:90%">max 680px 居中</div>
+              <div class="bp-tray-wire" style="width:90%">唇条单行完整</div>
+            </div>
+            <div class="bp-float-overlay">
+              <div class="bp-col-title">右浮层面板</div>
+              <div class="bp-col-dim">420px · z:40</div>
+              <div class="bp-col-note">--z-drawer 抽屉层<br>≥ 840px 可选 50/50</div>
+            </div>
+          </div>
+        </div>
+        <div class="bp-specs">
+          <span class="badge">左抽屉与右浮层统一 z:40（暗幕 z:39）</span>
+          <span class="badge">弹出卡 z:50 · 距边 ≥ 16px</span>
+        </div>
+      </div>
+
+      <!-- 390 Mobile -->
+      <div class="bp-card">
+        <div class="card-lbl">
+          <span>Mobile · &lt; 600px</span>
+          <span class="badge">验证基准 390×844 · 单栏专注</span>
+        </div>
+        <div class="bp-frame" style="padding:10px">
+          <div class="bp-mobile-shell">
+            <div class="bp-topbar" style="height:28px;padding:0 3px 0 8px">
+              <span>顶栏 52px · pad 16</span>
+              <span class="bp-touch-target" title="≥ 44×44px 触控热区">44</span>
+            </div>
+            <div style="height:50px;border-radius:6px;background:var(--color-bg-subtle);box-shadow:inset 0 0 0 var(--hairline) var(--color-border-hairline);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10px;color:var(--color-text-secondary)">
+              <strong>单栏对话 100%（净宽 358px）</strong>
+              <span class="mono" style="font-size:9.5px;color:var(--color-text-tertiary)">右上虚线格示 ≥ 44×44px 触控热区</span>
+            </div>
+            <div style="padding:5px 6px;border-radius:6px;background:var(--color-bg-subtle);box-shadow:inset 0 0 0 var(--hairline) var(--color-border-strong);text-align:center;font-family:var(--font-mono);font-size:9.5px;line-height:13px;color:var(--color-text-secondary)">
+              Bottom Sheet · safe-area-inset
+            </div>
+          </div>
+        </div>
+        <div class="bp-specs">
+          <span class="badge">左全高抽屉 min(82%, 300px)</span>
+          <span class="badge">右成果全屏 / 92% 底抽屉</span>
+          <span class="badge">禁用视口高度单位（vh / dvh）</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="rule-strip">
+      <div class="rule-pill"><strong>严格单轴垂直对齐</strong>同列页眉、正文、无框思考行、审批卡与 Prompt Bar 共用同一左阅读轴（零 4px 错位与 34px 头像缩进）。</div>
+      <div class="rule-pill"><strong>隐藏元操作零占位</strong>非悬停态操作栏不得占高 30px 撑出空洞，确保真实视觉间距稳定等于 24 / 32px。</div>
+      <div class="rule-pill"><strong>视口与触控硬红线</strong>零 <code class="mono">vh/dvh/svh/lvh</code>；<code class="mono">scrollWidth ≤ clientWidth</code>；粗指针触控目标强制 <code class="mono">≥ 44×44px</code>。</div>
+    </div>
+  </section>
+
+  <!-- ════════════════════════════════════════════════════════════════
+       02 · SHAPE, RADIUS & ELEVATION (shape-elevation.md)
+  ════════════════════════════════════════════════════════════════ -->
+  <section class="section" aria-labelledby="sec-shape">
+    <div class="section-head">
+      <h2 id="sec-shape" class="section-title">02 · 形状、同心圆角与四级层次（Shape, Radius &amp; Elevation）</h2>
+      <span class="section-meta" id="radius-mode-meta">当前：精密平衡 4–20px（推荐 A）· R_inner = max(0, R_outer − padding)</span>
+    </div>
+
+    <h3 class="sub-title" style="margin-top:0">2.1 · 8 档圆角梯度样片（随顶栏「圆角气质」开关实时联动决策 #2）</h3>
+    <div class="radius-grid" id="radius-grid">
+      <div class="rad-card">
+        <div class="rad-stage"><div class="rad-sample" style="border-radius:var(--radius-none)">0px</div></div>
+        <div class="rad-meta"><span class="rad-tok">--radius-none</span><span class="rad-px tnum" data-rad-val="none">0px</span></div>
+        <div class="rad-desc">全宽通栏画布、贴边分割线与窗口硬边。</div>
+      </div>
+      <div class="rad-card">
+        <div class="rad-stage"><div class="rad-sample" style="border-radius:var(--radius-xs)" data-rad-box="xs">4px</div></div>
+        <div class="rad-meta"><span class="rad-tok">--radius-xs</span><span class="rad-px tnum" data-rad-val="xs">4px</span></div>
+        <div class="rad-desc">快捷键帽（Esc / ⌘K）、极小微标签、紧嵌套件。</div>
+      </div>
+      <div class="rad-card">
+        <div class="rad-stage"><div class="rad-sample" style="border-radius:var(--radius-sm)" data-rad-box="sm">6px</div></div>
+        <div class="rad-meta"><span class="rad-tok">--radius-sm</span><span class="rad-px tnum" data-rad-val="sm">6px</span></div>
+        <div class="rad-desc">侧栏激活项、菜单选中行、分段内钮、Manus 微缩预览卡。</div>
+      </div>
+      <div class="rad-card">
+        <div class="rad-stage"><div class="rad-sample" style="border-radius:var(--radius-md)" data-rad-box="md">8px</div></div>
+        <div class="rad-meta"><span class="rad-tok">--radius-md</span><span class="rad-px tnum" data-rad-val="md">8px</span></div>
+        <div class="rad-desc">常规按钮、输入框、分段外轨、Craft 任务微容器与小瓷砖。</div>
+      </div>
+      <div class="rad-card">
+        <div class="rad-stage"><div class="rad-sample" style="border-radius:var(--radius-lg)" data-rad-box="lg">12px</div></div>
+        <div class="rad-meta"><span class="rad-tok">--radius-lg</span><span class="rad-px tnum" data-rad-val="lg">12px</span></div>
+        <div class="rad-desc">Craft 内嵌子卡片、下拉选择器外框、分组摘要卡片。</div>
+      </div>
+      <div class="rad-card">
+        <div class="rad-stage"><div class="rad-sample" style="border-radius:var(--radius-xl)" data-rad-box="xl">16px</div></div>
+        <div class="rad-meta"><span class="rad-tok">--radius-xl</span><span class="rad-px tnum" data-rad-val="xl">16px</span></div>
+        <div class="rad-desc">Codex 审批/确认卡片、Manus 弹出详情卡、用户消息气泡。</div>
+      </div>
+      <div class="rad-card">
+        <div class="rad-stage"><div class="rad-sample" style="border-radius:var(--radius-2xl)" data-rad-box="2xl">20px</div></div>
+        <div class="rad-meta"><span class="rad-tok">--radius-2xl</span><span class="rad-px tnum" data-rad-val="2xl">20px</span></div>
+        <div class="rad-desc">底部双层 Prompt Bar 与同顶圆角 Manus 实时状态唇条。</div>
+      </div>
+      <div class="rad-card">
+        <div class="rad-stage"><div class="rad-sample is-pill" style="border-radius:9999px">9999px</div></div>
+        <div class="rad-meta"><span class="rad-tok">--radius-full</span><span class="rad-px tnum">9999px</span></div>
+        <div class="rad-desc">审批卡胶囊动作钮、32px 圆形发送钮、6px 状态点、无填细边微标。</div>
+      </div>
+    </div>
+
+    <h3 class="sub-title">2.2 · 同心圆角几何实测（R_inner = R_outer − padding）与正误对照</h3>
+    <div class="conc-grid">
+      <!-- 1. Segmented Control -->
+      <div class="conc-card">
+        <div class="card-lbl"><span>分段控件 · Segmented Control</span><span class="badge tnum" id="conc-f-1">8 − 2 = 6px</span></div>
+        <div class="conc-stage">
+          <div class="conc-outer" style="border-radius:var(--radius-md);padding:2px;display:inline-flex;gap:2px;background:var(--color-bg-app);box-shadow:inset 0 0 0 var(--hairline) var(--color-border-hairline)">
+            <div class="conc-inner is-selected" style="border-radius:calc(var(--radius-md) - 2px);padding:6px 14px">已选 R_in</div>
+            <div style="padding:6px 14px;font-size:11px;color:var(--color-text-tertiary)">常规项</div>
+          </div>
+        </div>
+        <div class="conc-formula"><span>外轨 <code class="mono">--radius-md</code> · 内距 <code class="mono">2px</code></span><span class="mono">角距处处等于 2px <span class="inline-ok"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.31" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span></span></div>
+      </div>
+
+      <!-- 2. Popover Menu -->
+      <div class="conc-card">
+        <div class="card-lbl"><span>浮层菜单 / 选择器 · Popover Menu</span><span class="badge tnum" id="conc-f-2">12 − 6 = 6px</span></div>
+        <div class="conc-stage">
+          <div class="conc-outer" style="border-radius:var(--radius-lg);padding:6px;width:236px;box-shadow:var(--shadow-lg)">
+            <div class="conc-inner is-selected" style="border-radius:calc(var(--radius-lg) - 6px);padding:7px 10px;display:flex;justify-content:space-between;align-items:center">
+              <span>激活行 · R_in</span>
+              <svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.31" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
+            </div>
+            <div style="padding:6px 10px;font-size:11.5px;color:var(--color-text-tertiary)">次级选项 · pad 6px 均等包边</div>
+          </div>
+        </div>
+        <div class="conc-formula"><span>外框 <code class="mono">--radius-lg</code> · 内距 <code class="mono">6px</code></span><span class="mono">四向转角严丝合缝 <span class="inline-ok"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.31" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span></span></div>
+      </div>
+
+      <!-- 3. Craft Rich Blocks -->
+      <div class="conc-card">
+        <div class="card-lbl"><span>Craft 浮层网格 · Rich Blocks</span><span class="badge tnum" id="conc-f-3">20 − 12 = 8px</span></div>
+        <div class="conc-stage">
+          <div class="conc-outer" style="border-radius:var(--radius-2xl);padding:12px;width:256px;background:var(--color-bg-app);box-shadow:var(--shadow-lg)">
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+              <div class="conc-inner" style="border-radius:calc(var(--radius-2xl) - 12px);height:44px;display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow-sm)">R_in</div>
+              <div class="conc-inner" style="border-radius:calc(var(--radius-2xl) - 12px);height:44px;display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow-sm)">R_in</div>
+              <div class="conc-inner" style="border-radius:calc(var(--radius-2xl) - 12px);height:44px;display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow-sm)">R_in</div>
+            </div>
+          </div>
+        </div>
+        <div class="conc-formula"><span>外面板 <code class="mono">--radius-2xl</code> · 内距 <code class="mono">12px</code></span><span class="mono">瓷砖角与外角共圆心 <span class="inline-ok"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.31" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span></span></div>
+      </div>
+
+      <!-- 4. Prompt Bar Corner (Realistic 2-Line Height Proportion) -->
+      <div class="conc-card">
+        <div class="card-lbl"><span>Prompt Bar 双行比例底角与圆形发送钮</span><span class="badge tnum" id="conc-f-4">20 − 10 = 10px + Ø32</span></div>
+        <div class="conc-stage">
+          <div class="conc-outer" style="border-radius:var(--radius-2xl);padding:12px 10px 10px 14px;width:276px;min-height:80px;display:flex;flex-direction:column;justify-content:space-between;gap:12px;box-shadow:var(--shadow-md)">
+            <div style="font-size:12px;line-height:17px;color:var(--color-text-placeholder)">输入问题或拖入本地笔记…</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <div class="conc-inner" style="border-radius:calc(var(--radius-2xl) - 10px);padding:4px 9px;font-size:10.5px;color:var(--color-text-secondary);background:var(--color-bg-subtle);box-shadow:inset 0 0 0 var(--hairline) var(--color-border-hairline)">底角均等 pad 10px</div>
+              <div style="position:relative;display:inline-flex">
+                <div class="circle-action" style="width:32px;height:32px;flex:none"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.625" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 7-7 7 7" /> <path d="M12 19V5" /></svg></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="conc-formula"><span>外框 <code class="mono">--radius-2xl</code> · 双行高 ≥ 78px · 底右均等 <code class="mono">10px</code></span><span class="mono">32px 圆钮圆心重合 <span class="inline-ok"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.31" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span></span></div>
+      </div>
+    </div>
+
+    <div class="dodont-wrap">
+      <div class="dodont-card">
+        <div class="card-lbl"><span>✓ 正例（Do · 严格遵守同心公式）</span><span class="badge badge-success">R16 − pad 8 = R8</span></div>
+        <div class="corner-zoom">
+          <div class="corner-box" style="border-radius:16px;padding:8px">
+            <div class="corner-box-inner" style="border-radius:8px;background:var(--color-success-soft);color:var(--color-success-text);box-shadow:inset 0 0 0 1px var(--color-success-solid)">76×76 · R8</div>
+            <svg class="corner-diag-svg" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+              <line x1="4.7" y1="4.7" x2="10.3" y2="10.3" stroke="#1C7C4D" stroke-width="1.2" stroke-dasharray="2 1.5"/>
+              <circle cx="4.7" cy="4.7" r="1.4" fill="#1C7C4D"/>
+              <circle cx="10.3" cy="10.3" r="1.4" fill="#1C7C4D"/>
+            </svg>
+          </div>
+          <div style="font-size:12px;line-height:18px;color:var(--color-text-secondary)">
+            内外圆弧共享同一圆心；左上 <strong>45° 对角虚线标尺</strong>长度严格等于水平与垂直边宽（<code class="mono">8px</code>），转角呈现精密硬件切割感。
+          </div>
+        </div>
+      </div>
+
+      <div class="dodont-card">
+        <div class="card-lbl"><span>✕ 反例（Don't · 违背同心导致斜角失衡）</span><span class="badge badge-danger">R12 内强塞 R12 + pad 10</span></div>
+        <div class="corner-zoom">
+          <div class="corner-box" style="border-radius:12px;padding:10px">
+            <div class="corner-box-inner" style="border-radius:12px;background:var(--color-danger-soft);color:var(--color-danger-text);box-shadow:inset 0 0 0 1px var(--color-danger-solid)">R12 ✕</div>
+            <svg class="corner-diag-svg" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+              <line x1="3.5" y1="3.5" x2="13.5" y2="13.5" stroke="#C9353B" stroke-width="1.2" stroke-dasharray="2 1.5"/>
+              <circle cx="3.5" cy="3.5" r="1.4" fill="#C9353B"/>
+              <circle cx="13.5" cy="13.5" r="1.4" fill="#C9353B"/>
+            </svg>
+          </div>
+          <div style="font-size:12px;line-height:18px;color:var(--color-text-secondary)">
+            外角 <code class="mono">12px</code> + 内距 <code class="mono">10px</code> 却强塞 <code class="mono">R12</code> 内框（理论应收敛至 <code class="mono">2px</code>），左上 <strong>45° 对角标尺暴涨至 14.1px</strong>，斜角鼓出明显死白。
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <h3 class="sub-title">2.3 · 四级层次（Level 0–3）、物理发丝边、暗态 0.5px 顶高光与焦点环</h3>
+    <div class="elev-mat">
+      <div class="elev-grid">
+        <div class="elev-card elev-0">
+          <div>
+            <div class="card-lbl"><span>Level 0 · 基准落纸面</span><span class="badge">z: 0</span></div>
+            <div style="font-size:12px;line-height:18px;color:var(--color-text-secondary);margin-top:6px">零阴影，纯靠 OKLCH 三阶明度差与 <code class="mono">--hairline</code> 建立分区：</div>
+            <div class="l0-strip">
+              <div class="l0-cell" style="background:var(--color-bg-app)" id="l0-hex-app">#EFF2F5</div>
+              <div class="l0-cell" style="background:var(--color-bg-canvas)" id="l0-hex-canvas">#FFFFFF</div>
+              <div class="l0-cell" style="background:var(--color-bg-subtle)" id="l0-hex-subtle">#F7F8FA</div>
+            </div>
+          </div>
+          <div style="font-family:var(--font-mono);font-size:10.5px;color:var(--color-text-tertiary)">--shadow-none<br>侧栏 / 对话画布 / 无框思考行</div>
+        </div>
+
+        <div class="elev-card elev-1">
+          <div>
+            <div class="card-lbl"><span>Level 1 · 轻抬内容卡</span><span class="badge">z: 1</span></div>
+            <div style="font-size:12px;line-height:18px;color:var(--color-text-secondary);margin-top:6px">Craft 内嵌子卡片与轻量微抬面；发丝环 + 极淡贴纸接触影。</div>
+          </div>
+          <div style="font-family:var(--font-mono);font-size:10.5px;color:var(--color-text-tertiary)">--shadow-sm<br>暗态叠 0.5px 顶高光</div>
+        </div>
+
+        <div class="elev-card elev-2">
+          <div>
+            <div class="card-lbl"><span>Level 2 · 决策与锚点</span><span class="badge badge-accent">z: 10–20</span></div>
+            <div style="font-size:12px;line-height:18px;color:var(--color-text-secondary);margin-top:6px">Codex 审批卡、双层 Prompt Bar 与 Manus 底托唇条。</div>
+            <div class="elev-focus-pill"><span style="color:var(--color-text-primary);font-weight:500">鼠标聚焦态（零蓝框）</span><span class="mono" style="font-size:10px;color:var(--color-text-tertiary)">--shadow-md-focus</span></div>
+          </div>
+          <div style="font-family:var(--font-mono);font-size:10.5px;color:var(--color-text-tertiary)">--shadow-md / focus<br>边深影扩 · 零大蓝框</div>
+        </div>
+
+        <div class="elev-card elev-3">
+          <div>
+            <div class="card-lbl"><span>Level 3 · 独立浮层卡</span><span class="badge">z: 40–60</span></div>
+            <div style="font-size:12px;line-height:18px;color:var(--color-text-secondary);margin-top:6px">Manus 弹出卡、下拉菜单、模态确认与抽屉；纯净实底，严禁毛玻璃。</div>
+          </div>
+          <div style="font-family:var(--font-mono);font-size:10.5px;color:var(--color-text-tertiary)">--shadow-lg<br>双层漫射环境影 · 零 blur</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="material-grid">
+      <!-- Hairline comparison -->
+      <div class="mat-card">
+        <div class="card-lbl"><span>物理发丝边 · 1px vs @2x 0.5px</span><span class="badge">inset shadow</span></div>
+        <div class="hair-demo-row">
+          <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--color-text-tertiary)"><span>传统 border: 1px（@2x 占 2 物理像素）</span><span class="mono">1px</span></div>
+          <div class="hair-1px"></div>
+          <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--color-accent-text);font-weight:500"><span>✓ Silan inset shadow（@2x 真 1 物理像素）</span><span class="mono">0.5px</span></div>
+          <div class="hair-half"></div>
+        </div>
+        <div style="font-size:11.5px;line-height:17px;color:var(--color-text-secondary)">
+          用 <code class="mono">inset 0 0 0 var(--hairline)</code> 替代 <code class="mono">border: 0.5px</code>，避免取整消失或不占盒尺寸。
+        </div>
+      </div>
+
+      <!-- Dark Specular Highlight (always rendered on true dark #17181B canvas for crystal comparison in both themes!) -->
+      <div class="mat-card">
+        <div class="card-lbl"><span>暗态 0.5px 顶高光 · 物理切边</span><span class="badge">零假毛玻璃</span></div>
+        <div class="dark-sim-box">
+          <div class="dark-sim-card dark-sim-on">
+            <div style="font-weight:600;color:#F2F3F6;margin-bottom:3px">✓ 有 0.5px 顶高光</div>
+            <div style="color:#9A9FA9;font-size:10.5px">顶部 <code class="mono">rgba(255,255,255,0.08~0.12)</code> 锐利切光，暗色不塌陷。</div>
+          </div>
+          <div class="dark-sim-card dark-sim-off">
+            <div style="font-weight:600;color:#C5C9D1;margin-bottom:3px">✕ 无顶高光反例</div>
+            <div style="color:#7D828D;font-size:10.5px">仅靠暗影易沉底粘连，缺乏精密硬件立体边缘。</div>
+          </div>
+        </div>
+        <div style="font-size:11.5px;line-height:17px;color:var(--color-text-secondary)">
+          全面禁用普通 CSS 平面毛玻璃模糊冒充 Apple Liquid Glass。
+        </div>
+      </div>
+
+      <!-- Focus Ring -->
+      <div class="mat-card">
+        <div class="card-lbl"><span>键盘焦点环 · :focus-visible</span><span class="badge badge-accent">2px + 2px offset</span></div>
+        <div class="focus-demo-row">
+          <div style="text-align:center">
+            <div class="demo-btn demo-btn-accent focus-good">本次允许</div>
+            <div style="font-size:10.5px;color:var(--color-success-text);margin-top:8px;font-weight:500">✓ 外偏 2px 清晰透气</div>
+          </div>
+          <div style="text-align:center">
+            <div class="demo-btn demo-btn-accent focus-bad">本次允许</div>
+            <div style="font-size:10.5px;color:var(--color-danger-text);margin-top:8px;font-weight:500">✕ 贴边 0px 闷住轮廓</div>
+          </div>
+        </div>
+        <div style="font-size:11.5px;line-height:17px;color:var(--color-text-secondary)">
+          鼠标聚焦输入框仅用 <code class="mono">--shadow-md-focus</code>，键盘导航才显示外偏 2px 霁青蓝焦点环。
+        </div>
+      </div>
+    </div>
+
+    <div class="z-strip">
+      <div class="z-chip"><div class="z-val tnum">z: 0</div><div class="z-name">--z-base</div><div class="z-desc">主画布与常规文档流</div></div>
+      <div class="z-chip"><div class="z-val tnum">z: 20</div><div class="z-name">--z-sticky</div><div class="z-desc">吸顶页眉与底置输入</div></div>
+      <div class="z-chip"><div class="z-val tnum">z: 40</div><div class="z-name">--z-drawer</div><div class="z-desc">滑入抽屉（暗幕 39）</div></div>
+      <div class="z-chip"><div class="z-val tnum">z: 50</div><div class="z-name">--z-popover</div><div class="z-desc">弹出卡 / 菜单（不级联）</div></div>
+      <div class="z-chip"><div class="z-val tnum">z: 60</div><div class="z-name">--z-modal</div><div class="z-desc">模态确认对话框</div></div>
+      <div class="z-chip"><div class="z-val tnum">z: 70</div><div class="z-name">--z-toast</div><div class="z-desc">系统级轻量提示</div></div>
+    </div>
+  </section>
+
+  <!-- ════════════════════════════════════════════════════════════════
+       03 · ICONOGRAPHY & OPTICAL CALIBRATION (iconography.md)
+  ════════════════════════════════════════════════════════════════ -->
+  <section class="section" aria-labelledby="sec-icons">
+    <div class="section-head">
+      <h2 id="sec-icons" class="section-title">03 · 图标体系与光学校准（Iconography）</h2>
+      <span class="section-meta" id="stroke-mode-meta">当前 16px 主力线宽：1.50px（sw=2.25 · 推荐 A）· round 端帽 · 零外链</span>
+    </div>
+
+    <h3 class="sub-title" style="margin-top:0">3.1 · 历史 P0 缺陷修复与 16px 实绘线宽梯度实测（公式：sw_viewBox = targetPx × 24 / sizePx）</h3>
+    <div class="stroke-table" id="stroke-compare-table">
+      <div class="stroke-row is-head">
+        <span>16px 实绘线宽档位</span>
+        <span>6 枚代表性图标（Lucide 真实路径）</span>
+        <span>紧邻 13px / 500 中英混排</span>
+        <span class="stroke-col-note">1x / 2x 实测评定</span>
+      </div>
+      <div class="stroke-row" data-sw-row="100">
+        <div>
+          <div style="font-size:13px;font-weight:500">16px @ 1.00px <span class="badge badge-danger">旧缺陷 · 废止</span></div>
+          <div class="mono" style="font-size:11px;color:var(--color-text-tertiary)">viewBox 24×24 硬写 sw=1.50</div>
+        </div>
+        <div class="icon-row-set"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v3" /> <path d="M16 2v3" /> <rect x="3" y="3" width="18" height="18" rx="2" /> <path d="M3 9h18" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H3" /> <path d="M12 19H3" /> <path d="M14 3v4" /> <path d="M16 17v4" /> <path d="M21 12h-9" /> <path d="M21 19h-5" /> <path d="M21 5h-7" /> <path d="M8 10v4" /> <path d="M8 12H3" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M15 3v18" /></svg></div>
+        <div class="icon-text-pair" style="font-size:13px;line-height:18px"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></svg><span>动态笔记 · Notes</span></div>
+        <div class="stroke-col-note" style="font-size:12px;color:var(--color-text-secondary)">笔画明显发虚灰弱，在 1x 屏与中文 13px/500 脱节。</div>
+      </div>
+      <div class="stroke-row" data-sw-row="140">
+        <div>
+          <div style="font-size:13px;font-weight:500">16px @ 1.40px <span class="badge">微轻备选</span></div>
+          <div class="mono" style="font-size:11px;color:var(--color-text-tertiary)">补偿 sw=2.10</div>
+        </div>
+        <div class="icon-row-set"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v3" /> <path d="M16 2v3" /> <rect x="3" y="3" width="18" height="18" rx="2" /> <path d="M3 9h18" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H3" /> <path d="M12 19H3" /> <path d="M14 3v4" /> <path d="M16 17v4" /> <path d="M21 12h-9" /> <path d="M21 19h-5" /> <path d="M21 5h-7" /> <path d="M8 10v4" /> <path d="M8 12H3" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M15 3v18" /></svg></div>
+        <div class="icon-text-pair" style="font-size:13px;line-height:18px"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></svg><span>动态笔记 · Notes</span></div>
+        <div class="stroke-col-note" style="font-size:12px;color:var(--color-text-secondary)">略纤秀，适合纯浏览信息，但略轻于 500 字重按钮。</div>
+      </div>
+      <div class="stroke-row is-active" data-sw-row="150">
+        <div>
+          <div style="font-size:13px;font-weight:600">16px @ 1.50px <span class="badge badge-accent">推荐锁定 A</span></div>
+          <div class="mono" style="font-size:11px;color:var(--color-accent-text)">补偿 sw=2.25</div>
+        </div>
+        <div class="icon-row-set"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v3" /> <path d="M16 2v3" /> <rect x="3" y="3" width="18" height="18" rx="2" /> <path d="M3 9h18" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H3" /> <path d="M12 19H3" /> <path d="M14 3v4" /> <path d="M16 17v4" /> <path d="M21 12h-9" /> <path d="M21 19h-5" /> <path d="M21 5h-7" /> <path d="M8 10v4" /> <path d="M8 12H3" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M15 3v18" /></svg></div>
+        <div class="icon-text-pair" style="font-size:13px;line-height:18px"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></svg><span>动态笔记 · Notes</span></div>
+        <div class="stroke-col-note" style="font-size:12px;color:var(--color-text-primary)"><strong>最均衡</strong>：1x/2x 亮暗均与中英文齐平，暗态无溢光、零黏连。</div>
+      </div>
+      <div class="stroke-row" data-sw-row="165">
+        <div>
+          <div style="font-size:13px;font-weight:500">16px @ 1.65px <span class="badge">备选 B</span></div>
+          <div class="mono" style="font-size:11px;color:var(--color-text-tertiary)">补偿 sw=2.48</div>
+        </div>
+        <div class="icon-row-set"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.475" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.475" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.475" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.475" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v3" /> <path d="M16 2v3" /> <rect x="3" y="3" width="18" height="18" rx="2" /> <path d="M3 9h18" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.475" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H3" /> <path d="M12 19H3" /> <path d="M14 3v4" /> <path d="M16 17v4" /> <path d="M21 12h-9" /> <path d="M21 19h-5" /> <path d="M21 5h-7" /> <path d="M8 10v4" /> <path d="M8 12H3" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.475" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M15 3v18" /></svg></div>
+        <div class="icon-text-pair" style="font-size:13px;line-height:18px"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.475" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></svg><span>动态笔记 · Notes</span></div>
+        <div class="stroke-col-note" style="font-size:12px;color:var(--color-text-secondary)">1x 屏更硬朗醒目，但 <code class="mono">file-text</code> 内隙略紧，略压过 400 正文。</div>
+      </div>
+      <div class="stroke-row" data-sw-row="175">
+        <div>
+          <div style="font-size:13px;font-weight:500">16px @ 1.75px <span class="badge badge-danger">过粗反例</span></div>
+          <div class="mono" style="font-size:11px;color:var(--color-text-tertiary)">补偿 sw=2.625</div>
+        </div>
+        <div class="icon-row-set"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.625" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.625" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.625" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.625" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v3" /> <path d="M16 2v3" /> <rect x="3" y="3" width="18" height="18" rx="2" /> <path d="M3 9h18" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.625" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H3" /> <path d="M12 19H3" /> <path d="M14 3v4" /> <path d="M16 17v4" /> <path d="M21 12h-9" /> <path d="M21 19h-5" /> <path d="M21 5h-7" /> <path d="M8 10v4" /> <path d="M8 12H3" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.625" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M15 3v18" /></svg></div>
+        <div class="icon-text-pair" style="font-size:13px;line-height:18px"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.625" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></svg><span>动态笔记 · Notes</span></div>
+        <div class="stroke-col-note" style="font-size:12px;color:var(--color-text-secondary)">细密图标拥挤结块、暗态显笨重，禁止用于 16px。</div>
+      </div>
+    </div>
+
+    <h3 class="sub-title">3.2 · 五档尺寸格与全阶光学线宽标尺（随顶栏「16px 线宽」开关实时联动选项 A / B）</h3>
+    <div class="stroke-table" id="icon-size-scale"></div>
+
+    <h3 class="sub-title">3.3 · 光学对齐法则（按钮非对称内边距）与 24×24 Keyline 体量守恒</h3>
+    <div class="dual-grid">
+      <div class="card">
+        <div class="card-lbl">
+          <span>前置图标按钮光学内边距补偿</span>
+          <span class="badge badge-accent">左收 3px 抵消图标网格留白</span>
+        </div>
+        <div class="card-sub">24×24 图标四周自带 2px 安全区；左右对称写死 14px 会导致图标与文字整体视觉右偏。</div>
+        <div class="opt-btn-stage">
+          <div class="opt-btn-case">
+            <div>
+              <div style="font-size:12px;font-weight:600;color:var(--color-danger-text)">✕ 反例 · 左右对称 14px / 14px</div>
+              <div style="font-size:11px;color:var(--color-text-tertiary)">左侧视觉留白 16px &gt; 右侧 14px（明显右偏）</div>
+            </div>
+            <div class="opt-measured-wrap">
+              <span class="opt-dim-tag is-warn tnum">14+2=16</span>
+              <div class="measured-btn" style="padding:0 14px 0 14px">
+                <span class="pad-zone-l pad-zone-warn" style="width:14px"></span>
+                <span class="pad-zone-r pad-zone-warn" style="width:14px"></span>
+                <span class="icon-box-guide"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /> <path d="M12 5v14" /></svg></span>
+                <span>新建空间</span>
+              </div>
+              <span class="opt-dim-tag tnum">14</span>
+            </div>
+          </div>
+          <div style="height:1px;box-shadow:inset 0 var(--hairline) 0 0 var(--color-border-hairline)"></div>
+          <div class="opt-btn-case">
+            <div>
+              <div style="font-size:12px;font-weight:600;color:var(--color-success-text)">✓ 正例 · 光学补偿 11px / 14px</div>
+              <div style="font-size:11px;color:var(--color-text-tertiary)">左收 3px 后视觉留白 13px ≈ 14px，重心居中</div>
+            </div>
+            <div class="opt-measured-wrap">
+              <span class="opt-dim-tag is-ok tnum">11+2=13</span>
+              <div class="measured-btn" style="padding:0 14px 0 11px">
+                <span class="pad-zone-l" style="width:11px"></span>
+                <span class="pad-zone-r" style="width:14px"></span>
+                <span class="icon-box-guide"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14" /> <path d="M12 5v14" /></svg></span>
+                <span>新建空间</span>
+              </div>
+              <span class="opt-dim-tag is-ok tnum">14</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-lbl">
+          <span>24×24 Keyline 几何守恒图</span>
+          <span class="badge">安全绘制区 20×20（外留 2px）</span>
+        </div>
+        <div class="card-sub">不同外轮廓按 Keyline 控制墨量，使圆、方、竖、横图标在侧栏排成一列时视觉等重。</div>
+        <div class="keyline-wrap">
+          <div class="keyline-canvas">
+            <svg width="144" height="144" viewBox="0 0 24 24" aria-label="24x24 Keyline Grid">
+              <defs>
+                <pattern id="kl-grid" width="2" height="2" patternUnits="userSpaceOnUse">
+                  <path d="M 2 0 L 0 0 0 2" fill="none" stroke="currentColor" stroke-opacity="0.09" stroke-width="0.12"/>
+                </pattern>
+              </defs>
+              <rect width="24" height="24" fill="url(#kl-grid)"/>
+              <rect x="0.1" y="0.1" width="23.8" height="23.8" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="0.18"/>
+              <!-- Safe area 20x20 -->
+              <rect x="2" y="2" width="20" height="20" fill="none" stroke="#8C919B" stroke-dasharray="0.6 0.5" stroke-width="0.22"/>
+              <!-- Circle Ø20 -->
+              <circle cx="12" cy="12" r="10" fill="none" stroke="#1D689E" stroke-width="0.34"/>
+              <!-- Square 18x18 -->
+              <rect x="3" y="3" width="18" height="18" rx="2" fill="none" stroke="#1C7C4D" stroke-width="0.34"/>
+              <!-- Portrait 16x20 -->
+              <rect x="4" y="2" width="16" height="20" rx="1.5" fill="none" stroke="#A66000" stroke-width="0.28" stroke-dasharray="0.9 0.45"/>
+              <!-- Landscape 20x16 -->
+              <rect x="2" y="4" width="20" height="16" rx="1.5" fill="none" stroke="#C9353B" stroke-width="0.28" stroke-dasharray="0.9 0.45"/>
+            </svg>
+          </div>
+          <div class="keyline-legend">
+            <div class="kl-row"><span><span class="kl-swatch" style="background:#8C919B"></span>安全绘制区（外留 2px）</span><span class="mono">20 × 20</span></div>
+            <div class="kl-row"><span><span class="kl-swatch" style="background:#1D689E"></span>圆形（光学外溢 +1px）</span><span class="mono">Ø 20</span></div>
+            <div class="kl-row"><span><span class="kl-swatch" style="background:#1C7C4D"></span>正方形</span><span class="mono">18 × 18</span></div>
+            <div class="kl-row"><span><span class="kl-swatch" style="background:#A66000"></span>竖矩形（文档类）</span><span class="mono">16 × 20</span></div>
+            <div class="kl-row"><span><span class="kl-swatch" style="background:#C9353B"></span>横矩形（文件夹类）</span><span class="mono">20 × 16</span></div>
+            <div style="margin-top:4px;padding-top:6px;box-shadow:inset 0 var(--hairline) 0 0 var(--color-border-hairline);display:flex;align-items:center;gap:12px;color:var(--color-text-primary)">
+              <span style="font-size:11px;color:var(--color-text-tertiary)">等重检验</span>
+              <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" /></svg>
+              <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <path d="m16 9-5.5 5.5L8 12" /></svg>
+              <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></svg>
+              <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <h3 class="sub-title">3.4 · 线框（Outline）vs 实心（Solid）语义状态矩阵</h3>
+    <div class="state-grid">
+      <div class="state-card">
+        <div class="card-lbl"><span>常态 · 未选中 / 过程行</span><span class="badge">Outline</span></div>
+        <div class="state-demo" style="color:var(--color-text-secondary)">
+          <span class="state-item"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg> 空间列表</span>
+          <span class="state-item" style="color:var(--color-text-tertiary)"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.31" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /> <path d="M12 6v6l4 2" /></svg> 耗时 6 秒</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--color-text-tertiary)">常规操作与无框步骤行一律线框，退居次级灰。</div>
+      </div>
+
+      <div class="state-card">
+        <div class="card-lbl"><span>悬停态 · Hover 提亮</span><span class="badge">Outline</span></div>
+        <div class="state-demo">
+          <span class="state-item" style="background:var(--color-fill-hover);color:var(--color-text-primary)"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></svg> 动态笔记</span>
+          <span class="state-item" style="background:var(--color-fill-hover);color:var(--color-text-primary)"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v3" /> <path d="M16 2v3" /> <rect x="3" y="3" width="18" height="18" rx="2" /> <path d="M3 9h18" /></svg> 旅行清单</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--color-text-tertiary)">文字与图标同步升至主墨色，叠加中性透明微底。</div>
+      </div>
+
+      <div class="state-card">
+        <div class="card-lbl"><span>激活态 / 收藏固定</span><span class="badge badge-accent">Solid</span></div>
+        <div class="state-demo">
+          <span class="state-item" style="background:var(--color-fill-active);color:var(--color-text-primary)"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l.117 .007a1 1 0 0 1 .876 .876l.007 .117v4l.005 .15a2 2 0 0 0 1.838 1.844l.157 .006h4l.117 .007a1 1 0 0 1 .876 .876l.007 .117v9a3 3 0 0 1 -2.824 2.995l-.176 .005h-10a3 3 0 0 1 -2.995 -2.824l-.005 -.176v-14a3 3 0 0 1 2.824 -2.995l.176 -.005zm3 14h-6a1 1 0 0 0 0 2h6a1 1 0 0 0 0 -2m0 -4h-6a1 1 0 0 0 0 2h6a1 1 0 0 0 0 -2m-5 -4h-1a1 1 0 1 0 0 2h1a1 1 0 0 0 0 -2" /> <path d="M19 7h-4l-.001 -4.001z" /></svg> 动态笔记</span>
+          <span class="state-item" style="color:var(--color-accent-text)"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8.243 7.34l-6.38 .925l-.113 .023a1 1 0 0 0 -.44 1.684l4.622 4.499l-1.09 6.355l-.013 .11a1 1 0 0 0 1.464 .944l5.706 -3l5.693 3l.1 .046a1 1 0 0 0 1.352 -1.1l-1.091 -6.355l4.624 -4.5l.078 -.085a1 1 0 0 0 -.633 -1.62l-6.38 -.926l-2.852 -5.78a1 1 0 0 0 -1.794 0l-2.853 5.78z" /></svg> 已收藏</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--color-text-tertiary)">仅在当前导航、已固定或已收藏状态切入实心，克制不黑重。</div>
+      </div>
+
+      <div class="state-card">
+        <div class="card-lbl"><span>语义终态与提醒（成对文字）</span><span class="badge">Solid / Circle</span></div>
+        <div class="state-demo" style="gap:8px">
+          <span class="badge badge-warning"><svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1.67c.955 0 1.845 .467 2.39 1.247l.105 .16l8.114 13.548a2.914 2.914 0 0 1 -2.307 4.363l-.195 .008h-16.225a2.914 2.914 0 0 1 -2.582 -4.2l.099 -.185l8.11 -13.538a2.914 2.914 0 0 1 2.491 -1.403zm.01 13.33l-.127 .007a1 1 0 0 0 0 1.986l.117 .007l.127 -.007a1 1 0 0 0 0 -1.986l-.117 -.007zm-.01 -7a1 1 0 0 0 -.993 .883l-.007 .117v4l.007 .117a1 1 0 0 0 1.986 0l.007 -.117v-4l-.007 -.117a1 1 0 0 0 -.993 -.883z" /></svg> 待确认</span>
+          <span class="badge badge-success"><svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17 3.34a10 10 0 1 1 -14.995 8.984l-.005 -.324l.005 -.324a10 10 0 0 1 14.995 -8.336zm-1.293 5.953a1 1 0 0 0 -1.32 -.083l-.094 .083l-3.293 3.292l-1.293 -1.292l-.094 -.083a1 1 0 0 0 -1.403 1.403l.083 .094l2 2l.094 .083a1 1 0 0 0 1.226 0l.094 -.083l4 -4l.083 -.094a1 1 0 0 0 -.083 -1.32z" /></svg> 已完成</span>
+          <span class="badge badge-danger"><svg class="icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1.67c.955 0 1.845 .467 2.39 1.247l.105 .16l8.114 13.548a2.914 2.914 0 0 1 -2.307 4.363l-.195 .008h-16.225a2.914 2.914 0 0 1 -2.582 -4.2l.099 -.185l8.11 -13.538a2.914 2.914 0 0 1 2.491 -1.403zm.01 13.33l-.127 .007a1 1 0 0 0 0 1.986l.117 .007l.127 -.007a1 1 0 0 0 0 -1.986l-.117 -.007zm-.01 -7a1 1 0 0 0 -.993 .883l-.007 .117v4l.007 .117a1 1 0 0 0 1.986 0l.007 -.117v-4l-.007 -.117a1 1 0 0 0 -.993 -.883z" /></svg> 未完成</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--color-text-tertiary)">始终与可读文字标签成对出现，遵循无障碍冗余信号。</div>
+      </div>
+
+      <div class="state-card">
+        <div class="card-lbl"><span>主发送 / 停止圆形钮</span><span class="badge">单焦点 vs 中性</span></div>
+        <div class="state-demo" style="gap:14px">
+          <span style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--color-text-primary)">
+            <span class="circle-action circle-action-accent" aria-label="发送"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.625" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 7-7 7 7" /> <path d="M12 19V5" /></svg></span> 发送
+          </span>
+          <span style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--color-text-primary)">
+            <span class="circle-action" aria-label="停止"><svg class="icon" width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="2"/></svg></span> 停止
+          </span>
+        </div>
+        <div style="font-size:11.5px;color:var(--color-text-tertiary)">正向发送可落霁青蓝单焦点（箭头 1.75px 增强）；停止严守中性墨黑/珠白（对齐 Manus #28）。</div>
+      </div>
+
+      <div class="state-card">
+        <div class="card-lbl"><span>禁用态 &amp; Logo 边界红线</span><span class="badge">Disabled</span></div>
+        <div class="state-demo" style="color:var(--color-text-disabled)">
+          <span class="state-item"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /> <path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg> 不可用</span>
+          <span class="badge badge-hairline">Logo ≥ 20px 完整方圆</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--color-text-tertiary)">禁用降至 <code class="mono">--color-text-disabled</code>；严禁将裸勿忘我剪影塞入 14–16px 图标位。</div>
+      </div>
+    </div>
+
+    <h3 class="sub-title">3.5 · 开源图标库 Build vs. Adopt 2026 实样对比（全内联真实上游 SVG 路径，仅规范评估、零依赖安装）</h3>
+    <div class="lib-grid">
+      <!-- Lucide -->
+      <div class="lib-card is-rec">
+        <div class="card-lbl"><span>Lucide Icons</span><span class="badge badge-accent">推荐主力 · 选项 A</span></div>
+        <div class="lib-sample-box">
+          <div class="lib-sample-row">
+            <span class="mono" style="font-size:10.5px;color:var(--color-text-tertiary)">16px → 1.50px</span>
+            <span class="icon-row-set" style="gap:10px"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v3" /> <path d="M16 2v3" /> <rect x="3" y="3" width="18" height="18" rx="2" /> <path d="M3 9h18" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H3" /> <path d="M12 19H3" /> <path d="M14 3v4" /> <path d="M16 17v4" /> <path d="M21 12h-9" /> <path d="M21 19h-5" /> <path d="M21 5h-7" /> <path d="M8 10v4" /> <path d="M8 12H3" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M15 3v18" /></svg></span>
+          </div>
+          <div class="lib-sample-row">
+            <span class="mono" style="font-size:10.5px;color:var(--color-text-tertiary)">20px → 1.65px</span>
+            <span class="icon-row-set" style="gap:10px"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.98" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.98" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /> <path d="M14 2v5a1 1 0 0 0 1 1h5" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></svg><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.98" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></svg><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.98" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v3" /> <path d="M16 2v3" /> <rect x="3" y="3" width="18" height="18" rx="2" /> <path d="M3 9h18" /></svg><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.98" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 5H3" /> <path d="M12 19H3" /> <path d="M14 3v4" /> <path d="M16 17v4" /> <path d="M21 12h-9" /> <path d="M21 19h-5" /> <path d="M21 5h-7" /> <path d="M8 10v4" /> <path d="M8 12H3" /></svg></span>
+          </div>
+          <div class="icon-text-pair" style="font-size:13px;padding-top:4px;box-shadow:inset 0 var(--hairline) 0 0 var(--color-border-hairline)">
+            <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg><span>动态笔记 · Notes（纯 stroke 精准齐平）</span>
+          </div>
+        </div>
+        <div class="lib-meta-list">
+          <div><strong>许可与体量</strong>：ISC / MIT <span class="inline-ok"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.31" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span> · v1.96.0 · 2,212 枚</div>
+          <div><strong>优势</strong>：24×24 纯 stroke 原生支持 <code class="mono">absoluteStrokeWidth</code>，圆润一致度行业标杆。</div>
+          <div><strong>落地</strong>：薄端口封装 + 补齐 ~15–20 枚高频实心态与 ≤12 枚专属符。</div>
+        </div>
+      </div>
+
+      <!-- Tabler -->
+      <div class="lib-card">
+        <div class="card-lbl"><span>Tabler Icons</span><span class="badge">强备选 · 选项 B</span></div>
+        <div class="lib-sample-box">
+          <div class="lib-sample-row">
+            <span class="mono" style="font-size:10.5px;color:var(--color-text-tertiary)">16px 线框</span>
+            <span class="icon-row-set" style="gap:10px"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3v4a1 1 0 0 0 1 1h4" /> <path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2" /> <path d="M9 9l1 0" /> <path d="M9 13l6 0" /> <path d="M9 17l6 0" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0" /> <path d="M21 21l-6 -6" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-12" /> <path d="M16 3v4" /> <path d="M8 3v4" /> <path d="M4 11h16" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" /> <path d="M4 6l8 0" /> <path d="M16 6l4 0" /> <path d="M6 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" /> <path d="M4 12l2 0" /> <path d="M10 12l10 0" /> <path d="M15 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" /> <path d="M4 18l11 0" /> <path d="M19 18l1 0" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -12" /> <path d="M15 4l0 16" /></svg></span>
+          </div>
+          <div class="lib-sample-row">
+            <span class="mono" style="font-size:10.5px;color:var(--color-text-tertiary)">16px 实心</span>
+            <span class="icon-row-set" style="gap:10px"><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 3a1 1 0 0 1 .608 .206l.1 .087l2.706 2.707h6.586a3 3 0 0 1 2.995 2.824l.005 .176v8a3 3 0 0 1 -2.824 2.995l-.176 .005h-14a3 3 0 0 1 -2.995 -2.824l-.005 -.176v-11a3 3 0 0 1 2.824 -2.995l.176 -.005h4z" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l.117 .007a1 1 0 0 1 .876 .876l.007 .117v4l.005 .15a2 2 0 0 0 1.838 1.844l.157 .006h4l.117 .007a1 1 0 0 1 .876 .876l.007 .117v9a3 3 0 0 1 -2.824 2.995l-.176 .005h-10a3 3 0 0 1 -2.995 -2.824l-.005 -.176v-14a3 3 0 0 1 2.824 -2.995l.176 -.005zm3 14h-6a1 1 0 0 0 0 2h6a1 1 0 0 0 0 -2m0 -4h-6a1 1 0 0 0 0 2h6a1 1 0 0 0 0 -2m-5 -4h-1a1 1 0 1 0 0 2h1a1 1 0 0 0 0 -2" /> <path d="M19 7h-4l-.001 -4.001z" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8.243 7.34l-6.38 .925l-.113 .023a1 1 0 0 0 -.44 1.684l4.622 4.499l-1.09 6.355l-.013 .11a1 1 0 0 0 1.464 .944l5.706 -3l5.693 3l.1 .046a1 1 0 0 0 1.352 -1.1l-1.091 -6.355l4.624 -4.5l.078 -.085a1 1 0 0 0 -.633 -1.62l-6.38 -.926l-2.852 -5.78a1 1 0 0 0 -1.794 0l-2.853 5.78z" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M14 2a5 5 0 0 1 5 5v14a1 1 0 0 1 -1.555 .832l-5.445 -3.63l-5.444 3.63a1 1 0 0 1 -1.55 -.72l-.006 -.112v-14a5 5 0 0 1 5 -5h4z" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 3a1 1 0 0 1 .117 1.993l-.117 .007v4.764l1.894 3.789a1 1 0 0 1 .1 .331l.006 .116v2a1 1 0 0 1 -.883 .993l-.117 .007h-4v4a1 1 0 0 1 -1.993 .117l-.007 -.117v-4h-4a1 1 0 0 1 -.993 -.883l-.007 -.117v-2a1 1 0 0 1 .06 -.34l.046 -.107l1.894 -3.791v-4.762a1 1 0 0 1 -.117 -1.993l.117 -.007h8z" /></svg><svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17 3.34a10 10 0 1 1 -14.995 8.984l-.005 -.324l.005 -.324a10 10 0 0 1 14.995 -8.336zm-1.293 5.953a1 1 0 0 0 -1.32 -.083l-.094 .083l-3.293 3.292l-1.293 -1.292l-.094 -.083a1 1 0 0 0 -1.403 1.403l.083 .094l2 2l.094 .083a1 1 0 0 0 1.226 0l.094 -.083l4 -4l.083 -.094a1 1 0 0 0 -.083 -1.32z" /></svg></span>
+          </div>
+          <div class="icon-text-pair" style="font-size:13px;padding-top:4px;box-shadow:inset 0 var(--hairline) 0 0 var(--color-border-hairline)">
+            <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 3a1 1 0 0 1 .608 .206l.1 .087l2.706 2.707h6.586a3 3 0 0 1 2.995 2.824l.005 .176v8a3 3 0 0 1 -2.824 2.995l-.176 .005h-14a3 3 0 0 1 -2.995 -2.824l-.005 -.176v-11a3 3 0 0 1 2.824 -2.995l.176 -.005h4z" /></svg><span>激活实心 · Active（原生双态免补绘）</span>
+          </div>
+        </div>
+        <div class="lib-meta-list">
+          <div><strong>许可与体量</strong>：MIT <span class="inline-ok"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.31" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span> · v3.62.0 · 5,681 线框 + 1,375 实心</div>
+          <div><strong>优势</strong>：同样纯 stroke 可控且原生自带同源实心目录。</div>
+          <div><strong>权衡</strong>：7,000+ 超大词表中长尾精雕一致性略逊于 Lucide。</div>
+        </div>
+      </div>
+
+      <!-- Phosphor -->
+      <div class="lib-card">
+        <div class="card-lbl"><span>Phosphor Icons</span><span class="badge">次选 · 选项 C</span></div>
+        <div class="lib-sample-box">
+          <div class="lib-sample-row">
+            <span class="mono" style="font-size:10.5px;color:var(--color-danger-text)">Regular · 1.00px</span>
+            <span class="icon-row-set" style="gap:10px"><svg class="icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.62A15.4,15.4,0,0,0,39.38,216H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72ZM40,56H92.69l16,16H40ZM216,200H40V88H216Z"/></svg><svg class="icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Zm-32-80a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,136Zm0,32a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,168Z"/></svg><svg class="icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z"/></svg><svg class="icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM72,48v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24V80H48V48ZM208,208H48V96H208V208Z"/></svg><svg class="icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M40,88H73a32,32,0,0,0,62,0h81a8,8,0,0,0,0-16H135a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16Zm64-24A16,16,0,1,1,88,80,16,16,0,0,1,104,64ZM216,168H199a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16h97a32,32,0,0,0,62,0h17a8,8,0,0,0,0-16Zm-48,24a16,16,0,1,1,16-16A16,16,0,0,1,168,192Z"/></svg><svg class="icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200Z"/></svg></span>
+          </div>
+          <div class="lib-sample-row">
+            <span class="mono" style="font-size:10.5px;color:var(--color-accent-text)">Bold · 1.50px</span>
+            <span class="icon-row-set" style="gap:10px"><svg class="icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,68H133.39l-26-29.29a20,20,0,0,0-15-6.71H40A20,20,0,0,0,20,52V200.62A19.41,19.41,0,0,0,39.38,220H216.89A19.13,19.13,0,0,0,236,200.89V88A20,20,0,0,0,216,68ZM44,56H90.61l10.67,12H44ZM212,196H44V92H212Z"/></svg><svg class="icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216.49,79.52l-56-56A12,12,0,0,0,152,20H56A20,20,0,0,0,36,40V216a20,20,0,0,0,20,20H200a20,20,0,0,0,20-20V88A12,12,0,0,0,216.49,79.52ZM160,57l23,23H160ZM60,212V44h76V92a12,12,0,0,0,12,12h48V212Zm112-80a12,12,0,0,1-12,12H96a12,12,0,0,1,0-24h64A12,12,0,0,1,172,132Zm0,40a12,12,0,0,1-12,12H96a12,12,0,0,1,0-24h64A12,12,0,0,1,172,172Z"/></svg><svg class="icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.49,215.51,185,168a92.12,92.12,0,1,0-17,17l47.53,47.54a12,12,0,0,0,17-17ZM44,112a68,68,0,1,1,68,68A68.07,68.07,0,0,1,44,112Z"/></svg><svg class="icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M208,28H188V24a12,12,0,0,0-24,0v4H92V24a12,12,0,0,0-24,0v4H48A20,20,0,0,0,28,48V208a20,20,0,0,0,20,20H208a20,20,0,0,0,20-20V48A20,20,0,0,0,208,28ZM68,52a12,12,0,0,0,24,0h72a12,12,0,0,0,24,0h16V76H52V52ZM52,204V100H204V204Z"/></svg><svg class="icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M40,92H70.06a36,36,0,0,0,67.88,0H216a12,12,0,0,0,0-24H137.94a36,36,0,0,0-67.88,0H40a12,12,0,0,0,0,24Zm64-24A12,12,0,1,1,92,80,12,12,0,0,1,104,68Zm112,96H201.94a36,36,0,0,0-67.88,0H40a12,12,0,0,0,0,24h94.06a36,36,0,0,0,67.88,0H216a12,12,0,0,0,0-24Zm-48,24a12,12,0,1,1,12-12A12,12,0,0,1,168,188Z"/></svg><svg class="icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,36H40A20,20,0,0,0,20,56V200a20,20,0,0,0,20,20H216a20,20,0,0,0,20-20V56A20,20,0,0,0,216,36ZM44,60H76V196H44ZM212,196H100V60H212Z"/></svg></span>
+          </div>
+          <div class="icon-text-pair" style="font-size:13px;padding-top:4px;box-shadow:inset 0 var(--hairline) 0 0 var(--color-border-hairline)">
+            <svg class="icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,72H131.31L104,44.69A15.88,15.88,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.62A15.41,15.41,0,0,0,39.39,216h177.5A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72ZM40,56H92.69l16,16H40Z"/></svg><span>固化路径 · 16px 须切 Bold 避发虚</span>
+          </div>
+        </div>
+        <div class="lib-meta-list">
+          <div><strong>许可与体量</strong>：MIT <span class="inline-ok"><svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.31" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg></span> · v2.1.1 · 1,512 × 6 字重</div>
+          <div><strong>优势</strong>：人文品味出众，自带 Fill / Duotone。</div>
+          <div><strong>权衡</strong>：256×256 固化路径不可动态调线宽，须跨尺寸硬切字重。</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="exclude-strip">
+      <span><strong>Heroicons（MIT）</strong>：仅 324 基础枚，词表不足以覆盖个人 OS 全场景。</span>
+      <span><strong>Remix Icon（已淘汰）</strong>：2026-01 起改为非 OSI 自定义协议 <code class="mono">Remix Icon License v1.0</code>（含独立分发/竞品限制）。</span>
+      <span><strong>Apple SF Symbols（严禁搬运）</strong>：专有许可，仅吸收光学规律，严禁打包入跨平台 Web/应用。</span>
+    </div>
+  </section>
+
+  <!-- ════════════════════════════════════════════════════════════════
+       04 · DECISIONS SUMMARY & HONEST CALIBRATION NOTES
+  ════════════════════════════════════════════════════════════════ -->
+  <section class="section" aria-labelledby="sec-cal" style="margin-bottom:0">
+    <div class="section-head">
+      <h2 id="sec-cal" class="section-title">04 · 待确认决策点（#1–#4）与诚实环境边界</h2>
+      <span class="section-meta">规范草案阶段 · 不触碰 packages/ui 与 package.json</span>
+    </div>
+    <table class="spec-table">
+      <thead>
+        <tr>
+          <th>项目</th>
+          <th>推荐默认（选项 A）与备选对比 / 实机验证边界</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>决策 #1 · 1280 三栏默认配比</td>
+          <td><strong>推荐 A（舒适平衡）</strong>：左 <code class="mono">240px</code> + 中 <code class="mono">640px</code>（阅读上限 <code class="mono">680px</code>，护底 <code class="mono">≥ 520px</code>）+ 右 <code class="mono">400px</code>；<strong>备选 B（成果优先）</strong>：左 <code class="mono">220px</code> + 中 <code class="mono">620px</code>（上限 <code class="mono">640px</code>）+ 右 <code class="mono">440px</code>。</td>
+        </tr>
+        <tr>
+          <td>决策 #2 · 全站圆角气质</td>
+          <td><strong>推荐 A（精密平衡）</strong>：<code class="mono">4 / 6 / 8 / 12 / 16 / 20px + 9999px</code>；<strong>备选 B（Tahoe 丰盈）</strong>：<code class="mono">6 / 8 / 12 / 16 / 20 / 24px + 9999px</code>（可通过顶栏开关实时预览全板块联动）。</td>
+        </tr>
+        <tr>
+          <td>决策 #3 · 16px 主力线宽</td>
+          <td><strong>推荐 A（1.50px 光学平衡）</strong>：<code class="mono">14→1.35 / 16→1.50 / 18→1.55 / 20→1.65 / 24→1.75px</code>；<strong>备选 B（1.65px 起步）</strong>：<code class="mono">16→1.65 / 18–20→1.75 / 24→1.85px</code>（可通过顶栏开关实时预览）。</td>
+        </tr>
+        <tr>
+          <td>决策 #4 · 开源图标库方向</td>
+          <td><strong>推荐 A（Lucide ISC/MIT 主库 + 薄端口 + 少量实心/专属补齐）</strong>；备选 B 为 <strong>Tabler（MIT 原生双态）</strong>、备选 C 为 <strong>Phosphor（MIT 固化多字重）</strong>。当前仅锁定规范，零依赖写入。</td>
+        </tr>
+        <tr>
+          <td>跨平台实机校准边界</td>
+          <td>本机 Linux Chromium 1x / 2x 已实测验证 <code class="mono">0.5px</code> 发丝边、暗态顶高光、零横向溢出与线宽梯度；macOS Retina 下 <code class="mono">PingFang SC</code> 与 16px 图标终核、Apple CoreAnimation 原生 G2 连续曲率（Squircle）以及 iOS 动态安全区须在进入阶段 2 前于真机目视复核。</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+(() => {
+  const LUCIDE_PATHS = {"folder":"<path d=\"M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z\" />","file-text":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\" /> <path d=\"M14 2v5a1 1 0 0 0 1 1h5\" /> <path d=\"M10 9H8\" /> <path d=\"M16 13H8\" /> <path d=\"M16 17H8\" />","search":"<path d=\"m21 21-4.34-4.34\" /> <circle cx=\"11\" cy=\"11\" r=\"8\" />","calendar":"<path d=\"M8 2v3\" /> <path d=\"M16 2v3\" /> <rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\" /> <path d=\"M3 9h18\" />","sliders-horizontal":"<path d=\"M10 5H3\" /> <path d=\"M12 19H3\" /> <path d=\"M14 3v4\" /> <path d=\"M16 17v4\" /> <path d=\"M21 12h-9\" /> <path d=\"M21 19h-5\" /> <path d=\"M21 5h-7\" /> <path d=\"M8 10v4\" /> <path d=\"M8 12H3\" />","panel-right":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" /> <path d=\"M15 3v18\" />","plus":"<path d=\"M5 12h14\" /> <path d=\"M12 5v14\" />","star":"<path d=\"M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z\" />","bookmark":"<path d=\"M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z\" />","pin":"<path d=\"M12 17v5\" /> <path d=\"M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z\" />","circle-check":"<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"m16 9-5.5 5.5L8 12\" />","lock":"<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\" /> <path d=\"M7 11V7a5 5 0 0 1 10 0v4\" />","arrow-up":"<path d=\"m5 12 7-7 7 7\" /> <path d=\"M12 19V5\" />","square":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" />","chevron-down":"<path d=\"m6 9 6 6 6-6\" />","clock":"<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"M12 6v6l4 2\" />"};
+  const SIX_NAMES = ["folder", "file-text", "search", "calendar", "sliders-horizontal", "panel-right"];
+
+  function renderLucide(name, size, sw) {
+    return '<svg class="icon" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + sw + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + LUCIDE_PATHS[name] + '</svg>';
+  }
+
+  const RADIUS_MODES = {
+    balanced: {
+      meta: "当前：精密平衡 4–20px（推荐 A）· R_inner = max(0, R_outer − padding)",
+      vals: { none: "0px", xs: "4px", sm: "6px", md: "8px", lg: "12px", xl: "16px", "2xl": "20px" },
+      conc: ["8 − 2 = 6px", "12 − 6 = 6px", "20 − 12 = 8px", "20 − 10 = 10px + Ø32"],
+    },
+    tahoe: {
+      meta: "当前：Tahoe 丰盈 6–24px（备选 B）· R_inner = max(0, R_outer − padding)",
+      vals: { none: "0px", xs: "6px", sm: "8px", md: "12px", lg: "16px", xl: "20px", "2xl": "24px" },
+      conc: ["12 − 2 = 10px", "16 − 6 = 10px", "24 − 12 = 12px", "24 − 10 = 14px + Ø32"],
+    },
+  };
+
+  const STROKE_MODES = {
+    "150": {
+      meta: "当前 16px 主力线宽：1.50px（sw=2.25 · 推荐 A）· round 端帽 · 零外链",
+      scale: [
+        { tok: "--icon-xs", size: 14, target: "1.35px", sw: 2.314, swLbl: "2.31", textPx: 12, textLh: 17, gap: 6, pair: "12px caption · 耗时与次级操作" },
+        { tok: "--icon-sm", size: 16, target: "1.50px", sw: 2.25,  swLbl: "2.25", textPx: 13, textLh: 18, gap: 8, pair: "13px ui · 侧栏 / 按钮 / 工具行", active: true },
+        { tok: "--icon-md", size: 18, target: "1.55px", sw: 2.067, swLbl: "2.07", textPx: 15, textLh: 24, gap: 8, pair: "15px body · 输入辅助 / 行内锚点" },
+        { tok: "--icon-lg", size: 20, target: "1.65px", sw: 1.98,  swLbl: "1.98", textPx: 17, textLh: 24, gap: 10, pair: "17px title-sm · 顶栏主操作 / 卡片标" },
+        { tok: "--icon-xl", size: 24, target: "1.75px", sw: 1.75,  swLbl: "1.75", textPx: 20, textLh: 28, gap: 12, pair: "20px title-md · 空状态 / 详情卡徽标" },
+      ],
+    },
+    "165": {
+      meta: "当前 16px 主力线宽：1.65px（sw=2.48 · 备选 B 硬朗档）· round 端帽 · 零外链",
+      scale: [
+        { tok: "--icon-xs", size: 14, target: "1.45px", sw: 2.486, swLbl: "2.49", textPx: 12, textLh: 17, gap: 6, pair: "12px caption · 耗时与次级操作" },
+        { tok: "--icon-sm", size: 16, target: "1.65px", sw: 2.475, swLbl: "2.48", textPx: 13, textLh: 18, gap: 8, pair: "13px ui · 侧栏 / 按钮 / 工具行", active: true },
+        { tok: "--icon-md", size: 18, target: "1.75px", sw: 2.333, swLbl: "2.33", textPx: 15, textLh: 24, gap: 8, pair: "15px body · 输入辅助 / 行内锚点" },
+        { tok: "--icon-lg", size: 20, target: "1.75px", sw: 2.10,  swLbl: "2.10", textPx: 17, textLh: 24, gap: 10, pair: "17px title-sm · 顶栏主操作 / 卡片标" },
+        { tok: "--icon-xl", size: 24, target: "1.85px", sw: 1.85,  swLbl: "1.85", textPx: 20, textLh: 28, gap: 12, pair: "20px title-md · 空状态 / 详情卡徽标" },
+      ],
+    },
+  };
+
+  function setTheme(theme) {
+    const next = theme === "dark" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", next);
+    document.querySelectorAll('.seg-btn[data-theme]').forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.getAttribute("data-theme") === next));
+    });
+    const isDark = next === "dark";
+    const setHex = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    setHex("l0-hex-app", isDark ? "#111214" : "#EFF2F5");
+    setHex("l0-hex-canvas", isDark ? "#17181B" : "#FFFFFF");
+    setHex("l0-hex-subtle", isDark ? "#1E2024" : "#F7F8FA");
+  }
+
+  function setRadiusMode(mode) {
+    const next = mode === "tahoe" ? "tahoe" : "balanced";
+    document.documentElement.setAttribute("data-radius-mode", next);
+    document.querySelectorAll('.seg-btn[data-radius-pick]').forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.getAttribute("data-radius-pick") === next));
+    });
+    const cfg = RADIUS_MODES[next];
+    const meta = document.getElementById("radius-mode-meta");
+    if (meta) meta.textContent = cfg.meta;
+    Object.entries(cfg.vals).forEach(([k, v]) => {
+      document.querySelectorAll('[data-rad-val="' + k + '"]').forEach((el) => { el.textContent = v; });
+      document.querySelectorAll('[data-rad-box="' + k + '"]').forEach((el) => { el.textContent = v; });
+    });
+    cfg.conc.forEach((txt, idx) => {
+      const el = document.getElementById("conc-f-" + (idx + 1));
+      if (el) el.textContent = txt;
+    });
+  }
+
+  function setStrokeMode(mode) {
+    const next = mode === "165" ? "165" : "150";
+    document.documentElement.setAttribute("data-stroke-mode", next);
+    document.querySelectorAll('.seg-btn[data-stroke-pick]').forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.getAttribute("data-stroke-pick") === next));
+    });
+    const cfg = STROKE_MODES[next];
+    const meta = document.getElementById("stroke-mode-meta");
+    if (meta) meta.textContent = cfg.meta;
+
+    document.querySelectorAll('#stroke-compare-table [data-sw-row]').forEach((row) => {
+      row.classList.toggle("is-active", row.getAttribute("data-sw-row") === next);
+    });
+
+    const host = document.getElementById("icon-size-scale");
+    if (host) {
+      const head = '<div class="stroke-row is-head"><span>尺寸 Token 与补偿线宽</span><span>五档实绘尺寸格</span><span>配套字阶光学对齐</span><span class="stroke-col-note">图标-文字间距与场景</span></div>';
+      const rows = cfg.scale.map((s) => {
+        const iconsHtml = SIX_NAMES.map((n) => renderLucide(n, s.size, s.sw)).join("");
+        const pairIcon = renderLucide("file-text", s.size, s.sw);
+        return '<div class="stroke-row' + (s.active ? ' is-active' : '') + '">'
+          + '<div><div style="font-size:13px;font-weight:600" class="tnum">' + s.tok + ' · ' + s.size + 'px @ ' + s.target + '</div>'
+          + '<div class="mono" style="font-size:11px;color:var(--color-text-tertiary)">viewBox sw=' + s.swLbl + ' · gap ' + s.gap + 'px</div></div>'
+          + '<div class="icon-row-set">' + iconsHtml + '</div>'
+          + '<div class="icon-text-pair" style="font-size:' + s.textPx + 'px;line-height:' + s.textLh + 'px;gap:' + s.gap + 'px">' + pairIcon + '<span>动态笔记 · Notes</span></div>'
+          + '<div class="stroke-col-note" style="font-size:12px;color:var(--color-text-secondary)">' + s.pair + '</div>'
+          + '</div>';
+      }).join("");
+      host.innerHTML = head + rows;
+    }
+  }
+
+  function setLayoutMode(mode) {
+    const next = mode === "B" ? "B" : "A";
+    document.documentElement.setAttribute("data-layout-mode", next);
+    document.querySelectorAll('.seg-btn[data-layout-pick]').forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.getAttribute("data-layout-pick") === next));
+    });
+    const isB = next === "B";
+    const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+    setTxt("bp-1280-badge", isB ? "1280×800 · 选项 B（成果优先）" : "1280×800 · 选项 A（推荐）");
+    setTxt("bp-1280-sum", isB ? "220 + 620 + 440 = 1280px" : "240 + 640 + 400 = 1280px");
+    setTxt("bp-1280-left-dim", isB ? "220px" : "240px");
+    setTxt("bp-1280-mid-title", isB ? "中栏 620px（1fr）" : "中栏 640px（1fr）");
+    setTxt("bp-1280-net", isB ? "净正文 572px（硬底线 ≥ 520px）" : "净正文 592px（硬底线 ≥ 520px）");
+    setTxt("bp-1280-right-dim", isB ? "440px" : "400px");
+    setTxt("bp-1280-cap", isB ? "阅读上限 640px" : "阅读上限 680px");
+    setTxt("bp-wide-max", isB ? "阅读列居中锁 max 640px" : "阅读列居中锁 max 680px");
+    const lCol = document.getElementById("bp-1280-left");
+    const rCol = document.getElementById("bp-1280-right");
+    if (lCol) lCol.style.flexBasis = isB ? "17.2%" : "18.75%";
+    if (rCol) rCol.style.flexBasis = isB ? "34.4%" : "31.25%";
+  }
+
+  document.querySelectorAll('.seg-btn[data-theme]').forEach((b) => b.addEventListener("click", () => setTheme(b.getAttribute("data-theme"))));
+  document.querySelectorAll('.seg-btn[data-radius-pick]').forEach((b) => b.addEventListener("click", () => setRadiusMode(b.getAttribute("data-radius-pick"))));
+  document.querySelectorAll('.seg-btn[data-stroke-pick]').forEach((b) => b.addEventListener("click", () => setStrokeMode(b.getAttribute("data-stroke-pick"))));
+  document.querySelectorAll('.seg-btn[data-layout-pick]').forEach((b) => b.addEventListener("click", () => setLayoutMode(b.getAttribute("data-layout-pick"))));
+
+  setTheme("light");
+  setRadiusMode("balanced");
+  setStrokeMode("150");
+  setLayoutMode("A");
+})();
+</script>
+</body>
+</html>

@@ -2,11 +2,11 @@
 
 [产品方向](../PRODUCT_DIRECTION.md) · [用户旅程](../product/JOURNEYS.md) · [当前可用](../product/NOW.md) · [路线图](ROADMAP.md#direction-review) · [研发与验收](../DEV_WORKFLOW.md)
 
-配套规范：[内核规范](KERNEL_SPEC.md) · [内核边界](KERNEL_LIMITS.md) · [技术栈](TECH_STACK.md) · [工作流与记忆演进](WORKSTREAMS_AND_MEMORY_EVOLUTION.md) · [功能地图](FEATURE_MAP.md)
+配套规范：[内核规范](KERNEL_SPEC.md) · [内核边界](KERNEL_LIMITS.md) · [技术栈](TECH_STACK.md) · [工作流与记忆演进](WORKSTREAMS_AND_MEMORY_EVOLUTION.md) · [功能地图](FEATURE_MAP.md) · [设计系统](../design/DESIGN_SYSTEM.md) · [演进实施计划](../plans/silan-evolution-plan.md) · [2026-12 标杆综合报告](../research/agentic-os-benchmarks-synthesis-2026-12.md)
 
 本文是 Silan 六份活契约之一，回答**系统职责边界、现状断层、保留/合并/替换判断与分阶段演进路径**。本轮实现遵守[四环约束](../../AGENTS.md)与 `kernel-v0.1.1` 冻结；作为独立架构审计，本文同时保留对未来取舍的质疑，并为每项判断注明**可推翻该建议的条件**。交互体验与工程架构共同设计，复杂度由团队吸收。
 
-**区分现状、提案与验收**（对齐[研发与验收](../DEV_WORKFLOW.md#2-six-step-task-loop)）：文中**现状**除另有注明外，均基于基线 `930c732` 及当前工作区代码的 **源码推断**；**提案**为未落地的架构建议，`A1-2` 仍待评审；**验收**严格区分原型、确定性测试、真实运行与未测。[F-01.07](FEATURE_MAP.md) 在显式授权与撤权完整验收前保持部分交付 `[~]`。主线检验真实持续托付，以 Lev 的日常复杂研究、普通人生活事务与成果演进相互校验（冬季刊仅为其中一个具体用例）。
+**区分现状、提案与验收**（对齐[研发与验收](../DEV_WORKFLOW.md#2-six-step-task-loop)）：文中后端**现状**基于 `930c732`–`fd0f6d0` 源码与后续隔离实测核对；**2026-12-24/25 前端清空重来、设计基础阶段 `1a`/`1b` 前三项定稿与演进统筹**：工作树内旧前端源资产（`apps/web`、`apps/ui-docs`、`packages/ui`、旧 HTML 原型）已退役（仅保留 6 个独立 Logo；代码门禁维持七层[设计系统](../design/DESIGN_SYSTEM.md) Logo-only v1 契约、`components: []`、零新依赖，UI 库选型与生产前端未实现；设计基础阶段 `1a` [颜色](../design/foundations/color.md)/[字体](../design/foundations/typography.md)（B/B/A）与阶段 `1b` 前三项[间距](../design/foundations/spacing-layout.md)/[形状](../design/foundations/shape-elevation.md)/[图标](../design/foundations/iconography.md)（A/A/A/A，未来图标库方向 Lucide 暂不装依赖）已于 2026-12-25 经 Lev 定稿，动效与文案收尾中；基于[2026-12 标杆综合报告](../research/agentic-os-benchmarks-synthesis-2026-12.md)形成的[演进实施计划](../plans/silan-evolution-plan.md)已获 Lev 批准 D1–D8 方向含 D3 修订，待独立计划评审清零后按 `BE-W1..W3`（独立后端主控 + worktree）与 `FE-W0..W3` 并行落地；已部署 `fd0f6d0` 与生产默认 `legacy_trust_cell`/`enableDetachedRuns=false` 保持不动，后端 Ring-0/1/1.5/2 守护进程与 CLI 继续独立），文中涉及旧 Web/UI 的路径仅作 `fd0f6d0` 历史审计依据，不再指导照搬；[F-01.07](FEATURE_MAP.md#L42) 在显式授权与撤权完整验收前保持部分交付 `[~]`。主线检验真实持续托付，以 Lev 的日常复杂研究、普通人生活事务与成果演进相互校验（冬季刊仅为其中一个具体用例）。
 
 ---
 
@@ -18,7 +18,7 @@
 | --- | --- | --- | --- |
 | **Space** | 长期工作的隔离边界、授权范围与记忆容器 | `daemon.sqlite`（`spaces`、挂载目录、`capabilities`、`mandates`、`deliberations`）+ Ring-0 `compartment_id` + `cognition.sqlite`（`living_synthesis`、`deliberation_search_docs`） | 权限与边界分散在 `capabilities`、`TrustCell` 与短期票据中，尚未收敛为显式工作区托付记录；**挂载目录本身不是授权** |
 | **Agent** | Silan 原生智能体与 Space 挂载 Bot；有理解、判断与可见范围，人格不等于权限 | `daemon.sqlite`（`bots`、`space_bots`）+ `cognition.sqlite` 记忆与检索视图 + `ExecutorPort` | 运行态依赖内存映射与流式请求周期，缺少持久化的任务归属对象 |
-| **Artifact（含 App）** | 人机共事的可读、可改、可撤回成果；App 延续 Artifact 身份、数据、手改与版本，演化不扩权 | `cognition.sqlite`（`notes`、`note_blocks`、`canvases`、`playbooks` / `playbook_runs`）+ 挂载文件夹（`PlainFolderPort`）+ `SurfaceSpec` | 笔记存在直写与批次两条不对称写链；前端编辑器保存相邻段落会降级 `surface` 块；App 现阶段优先复用 `SurfaceSpec` / `Playbook`，不另建第二套对象或插件协议 |
+| **Artifact（含 App）** | 人机共事的可读、可改、可撤回成果；App 延续 Artifact 身份、数据、手改与版本，演化不扩权 | `cognition.sqlite`（`notes`、`note_blocks`、`canvases`、`playbooks` / `playbook_runs`）+ 挂载文件夹（`PlainFolderPort`）+ `SurfaceSpec` | 笔记存在直写与批次两条不对称写链（两条后端链均已补发 `note.updated`）；旧前端已退役，新前端须延续保存相邻段落不降级 `surface` 块的门槛；App 现阶段优先复用 `SurfaceSpec` / `Playbook`，不另建第二套对象或插件协议 |
 
 ### 1.2 四环边界与机械门禁实际检查范围（现状）
 
@@ -27,8 +27,8 @@
 - **Ring-0（内核，冻结 `v0.1.1`）**：`packages/kernel`，`BOUNDARY-2/3` 强制零业务词表、零外部 npm 依赖（仅允许 `node:*` 内置模块）；负责加密记录、保全/遗忘、本地文件与外部效果的两阶段提交状态机、任务挂起/唤醒与资源账本。
 - **Ring-1（编排，冻结）**：`packages/vm`，`BOUNDARY-3` 强制仅依赖 `packages/kernel` 且零外部 npm 依赖；提供薄异步组合子控制流。
 - **Ring-1.5（契约、密钥与认知领域）**：单向分层依赖 `contracts → secrets → memory → notes → cognition`。按 `BOUNDARY-3/4` 实际检查：`packages/contracts` 独立且仅允许依赖 `zod`、禁硬编码开发工具命令；`packages/cognition` 与 `packages/memory` 禁止直接导入 `node:(fs|http|https|net|dgram|child_process)`；`packages/notes` 源码亦无 `node:fs`/`node:http` 导入；而 **`packages/secrets` 的 [fs-atomic.ts](../../packages/secrets/src/fs-atomic.ts)、[kek-manager.ts](../../packages/secrets/src/kek-manager.ts) 与 [credential-vault.ts](../../packages/secrets/src/credential-vault.ts) 实际使用 `node:fs`**（用于密钥与凭证的原子落盘，不在 `BOUNDARY-3` 禁 `node:fs` 列表内）。
-- **Ring-2（端口、守护进程与前端）**：`packages/ports`、`packages/sandbox`、`packages/ui`、`apps/{daemon,cli,web,ui-docs}`。
-  - `BOUNDARY-UI` 强制 `packages/ui` 不依赖 Node 内置模块、应用状态库（`zustand` / `@tanstack/react-query`）、服务接口或 `apps/web`，即**零应用状态与业务 I/O**；但交互原语（如 [EditableText.tsx#L41-L42](../../packages/ui/src/primitives/EditableText.tsx#L41-L42)）保留组件局部状态。
+- **Ring-2（端口、守护进程与客户端）**：当前工作树独立保留 `packages/ports`、`packages/sandbox`、`apps/{daemon,cli}`；旧前端 `packages/ui`、`apps/{web,ui-docs}` 已退役（仅保留 6 个独立 Logo；代码门禁维持七层[设计系统](../design/DESIGN_SYSTEM.md) Logo-only v1，设计基础阶段 `1a` 与 `1b` 间距/形状/图标已定稿、动效与文案收尾中，UI 库与新 Web 客户端未实现）。
+  - 保留 `BOUNDARY-UI` 约束未来 `packages/ui/src` 零应用状态与业务 I/O（`fd0f6d0` 历史参考：[EditableText.tsx#L41-L42（`fd0f6d0`）](https://github.com/K1ym/silan/blob/fd0f6d0/packages/ui/src/primitives/EditableText.tsx#L41-L42)），与 Logo-only v1 清单门禁（`docs/design/ui-manifest.json`、`tests/design-system.test.ts`）共同守卫七层单向边界并阻断未升级门禁即写入源码。
   - `BOUNDARY-ROUTE-NO-SQL` 强制 `apps/daemon/src/routes/**` 零原生 SQL 与零原始数据库句柄，普通路由不引入原始存储切片。
   - `BOUNDARY-1` 对超过 1,000 行的源文件要求内聚复核或显式白名单登记。
 - **本地存储现状**：单机当前使用多个 SQLite 库（`kernel.sqlite`、`daemon.sqlite`、`cognition.sqlite`、`ime.sqlite`、`clipper.sqlite`、`vault-meta.sqlite`、`daemon.lock.sqlite`）加三类加密产物目录（`preimages/`、`artifacts/<cmp>/`、`secrets/`）。本文**不预设分库或合库**，按事务一致性与遗忘成本逐项判断。
@@ -47,7 +47,7 @@
 | **4. 执行器替换 (`ExecutorPort`)** | **保留抽象、瘦身请求参数、优先验证 S2**（不预设换引擎） | [executor/types.ts#L228-L234](../../packages/ports/src/executor/types.ts#L228-L234) 与 [failover.ts](../../packages/ports/src/executor/failover.ts)（有未清副作用时禁止切换）边界清晰，可插拔 S2、单轮模型与外部 CLI；但 `ExecutorStepRequest`（[types.ts#L92-L188](../../packages/ports/src/executor/types.ts#L92-L188)）混入大量 S2 内部装配字段。远端节点默认执行器（[node-worker.ts#L57](../../packages/ports/src/nodes/node-worker.ts#L57)）目前仅回显输入摘要。 | [本地实验](../research/execution-recovery.md)未证明替换能降低总体成本。建议把 S2 专用依赖收回适配器内部；远端节点落地真实产物执行后再验 `F-06.06`。 | 若候选引擎产生第二套无法与内核核对的权限/效果状态，或移除依赖后无法取回成果与遗忘，直接否决接入；若扩展 S2 维护代价明显高于局部组件，则局部替换。 |
 | **5. 授权体系** | **合并收敛（归入 A3/后续提案，不改当前生产策略）** | 现状权限分散于 `capabilities`、`TrustCell`（默认单批限 1 项且混计文件与笔记）、`BotCapPreset`、临时票据与 MCP 策略；`note_patch_blocks` 绕开 `TrustCell`；[routes/trust-cells.ts#L51-L91](../../apps/daemon/src/routes/trust-cells.ts#L51-L91) 冻结/撤权未中止在跑任务。尚未落地 Default B 显式托付对象。 | **提案**：引入单一显式托付契约（记录主体、范围、预算、期限与退出方式），范围内默认高自主 Default B；**明确历史点击、登录、目录/笔记挂载与外来内容均不授权**；将 `TrustCell` 收敛为下属风控计数器。硬守五类边界确认（首次扩权、真实付款/提预算、对外不可逆承诺、受不可信输入污染后外发、越界）与**停止 / 撤权 / 撤回 / 遗忘**四分控制。**候选方案（未批准）**：评估独立钱包连接器与可选事先限额，但必须计入浏览器/终端/MCP 等其他花钱渠道的独立拦截，不把限额视为已开通。 | 若显式托付对象在“未授权对照 → 托付后单/双文件各六批 → 撤权重试”中仍出现误弹确认或越权漏拦，则调整范围粒度与默认阈值。 |
 | **6. 任务与效果归属** | **先统一任务查询（A2/A3 备选）** | 现状无持久化的统一任务实体：运行中止句柄仅在内存；`chat_turns`（[stores/settings.ts#L294](../../apps/daemon/src/stores/settings.ts#L294)）不关联 `batchIds` 或 `suspendedFiberId`；费用与配额分散在 `daemon.sqlite`、`kernel.sqlite` 与 `cognition.sqlite` 四张表。 | A2/A3 先从现有记录组装只读视图，缺少持久关联时再评估 `runs` 与递增游标事件日志，按 `runId` 关联对话、主体、授权、批次、暂停点、外部效果、费用与成果版本，先提供只读查询契约再支持续跑。 | 若 `P0-PoC` 选定的底座自带可核对、可遗忘的事件日志，可直接映射为只读归属视图，避免重复落盘。 |
-| **7. 前后端协同** | **保留 `@silan/ui` 与 `WsHub`；A1-2 先修保真与回执，A2/后续再收敛契约源** | `@silan/ui` 保持零应用状态/业务 I/O，[ws-hub.ts](../../apps/daemon/src/runtime/ws-hub.ts) 游标补齐机制成熟。现状四处断层：1) [v05Contracts.ts#L12-L84](../../apps/web/src/lib/v05Contracts.ts#L12-L84) 手工镜像类型已漂移（缺 `activate_tools`、`mcp_effect`、`continueRun` 与续跑返回字段），迫使 [s2Api.ts#L76](../../apps/web/src/api/s2Api.ts#L76) 临时兼容；2) [S2ExecutionTimeline.tsx#L136](../../apps/web/src/ui/ai/S2ExecutionTimeline.tsx#L136) 与 [S2BatchConfirmCard.tsx#L39](../../apps/web/src/ui/ai/S2BatchConfirmCard.tsx#L39) 对失败/未续跑/再暂停状态呈现失真；3) [noteBlockAdapter.ts#L68-L96](../../apps/web/src/features/notes/noteBlockAdapter.ts#L68-L96) 缺 `surface` 块分支，保存相邻段落会降级为 `paragraph`；4) [v05WsInvalidationMap.ts#L20-L31](../../apps/web/src/lib/v05WsInvalidationMap.ts#L20-L31) 与 [wsQueryPatcher.ts#L14](../../apps/web/src/lib/wsQueryPatcher.ts#L14) 覆盖批次与空间快照，但 S2 写笔记不发 `note.updated`。 | **A1-2 最小范围**：只做诚实回执（动作与后续任务分开显示）、`note.updated` 广播、原笔记直达跳转与 `surface` 块保护。**后续提案（非 A1-2）**：用 `packages/contracts` 浏览器安全导出或自动生成类型取代 Web 手工镜像并加漂移门禁。 | 若浏览器构建无法直接消费 `packages/contracts`，则改为脚本从 Zod 自动生成只读类型并加 CI 差异检查，仍禁手工维护两份定义。 |
+| **7. 前后端协同** | **保留 `WsHub` 与契约真源约束；旧 `@silan/ui` / `apps/web` 已退役（设计系统代码门禁 v1 + 阶段 `1a`/`1b` 前三项定稿，新 Web 未实现）** | [ws-hub.ts](../../apps/daemon/src/runtime/ws-hub.ts) 游标补齐机制与后端 `note.updated` 广播保持独立有效。以下为 `fd0f6d0` 旧 Web 历史教训（已退役，避免新前端重蹈）：1) [v05Contracts.ts（`fd0f6d0`）](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/lib/v05Contracts.ts#L12-L84) 手工镜像类型曾漂移迫使 [s2Api.ts（`fd0f6d0`）](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/api/s2Api.ts#L76) 兼容；2) [S2ExecutionTimeline.tsx（`fd0f6d0`）](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/ui/ai/S2ExecutionTimeline.tsx#L136) 与 [S2BatchConfirmCard.tsx（`fd0f6d0`）](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/ui/ai/S2BatchConfirmCard.tsx#L39) 曾失真呈现续跑态；3) [noteBlockAdapter.ts（`fd0f6d0`）](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/features/notes/noteBlockAdapter.ts#L68-L96) 曾缺 `surface` 分支；4) [v05WsInvalidationMap.ts（`fd0f6d0`）](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/lib/v05WsInvalidationMap.ts#L20-L31) 与 [wsQueryPatcher.ts（`fd0f6d0`）](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/lib/wsQueryPatcher.ts#L14) 曾缺笔记事件对齐。 | **未来新前端硬门槛**：诚实两行回执、原笔记直达、`surface` 块保护与三方并发安全；直接消费 `packages/contracts` 浏览器安全导出或自动生成类型，禁手工双份维护；前后端只共享事实、应用层适配、通用 UI 六层不管业务 I/O，详见[设计系统](../design/DESIGN_SYSTEM.md)（阶段 `1a` 与 `1b` 间距/形状/图标已定稿，动效与文案收尾中，UI 库与组件实现待推进）。 | 若浏览器构建无法直接消费 `packages/contracts`，则改为脚本从 Zod 自动生成只读类型并加 CI 差异检查，仍禁手工维护两份定义。 |
 
 ---
 
@@ -59,10 +59,10 @@
   - **直写链 `note_patch_blocks`**（[s2-aci.ts#L288-L306](../../packages/cognition/src/s2-aci.ts#L288-L306) → [tool-backend.ts#L420-L465](../../apps/daemon/src/s2/tool-backend.ts#L420-L465)）：校验写入权限、防泄密防火墙、`baseRevision` 版本锁与人工段落保护后直调 `noteStore.applyEdits`。
   - **批次链 `files_patch_batch`**（[tool-backend.ts#L467-L488](../../apps/daemon/src/s2/tool-backend.ts#L467-L488) → [s2-coedit-saga.ts](../../packages/cognition/src/s2-coedit-saga.ts) → [saga-backend.ts#L731-L760](../../apps/daemon/src/s2/saga-backend.ts#L731-L760)）：加密暂存清单 → 过 `TrustCell` → 事务提交笔记并保存改前快照 → 经内核两阶段提交写文件，支持回滚与冲突安全撤回。
 - **发现的断层**：
-  1. **事件缺口（A1-2 范围内）**：直写链（[tool-backend.ts#L444-L464](../../apps/daemon/src/s2/tool-backend.ts#L444-L464)）与批次链（[saga-backend.ts#L731-L754](../../apps/daemon/src/s2/saga-backend.ts#L731-L754)）均未发出 `note.updated`（仅人工路由 [routes/notes.ts#L416-L422](../../apps/daemon/src/routes/notes.ts#L416-L422) 发出），界面无法直接感知智能体改稿刷新。
-  2. **治理与撤回不对称（A2/A3 备选）**：同一篇笔记走直写可绕开 `TrustCell` 且无撤回快照，走批次则计入单批上限。
+  1. **事件广播已由后端补齐（UI 刷新与重读留待新前端验收）**：原 `930c732` 缺口已由 [note-events.ts#L45](../../apps/daemon/src/s2/note-events.ts#L45) 闭合，直写链（[tool-backend.ts#L453](../../apps/daemon/src/s2/tool-backend.ts#L453)）与批次链应用/恢复（[saga-backend.ts#L747](../../apps/daemon/src/s2/saga-backend.ts#L747)、[#L763](../../apps/daemon/src/s2/saga-backend.ts#L763)）均在落盘后发出与人工路由（[routes/notes.ts#L416-L422](../../apps/daemon/src/routes/notes.ts#L416-L422)）一致的真实单调版本 `note.updated`（[a1-note-events.test.ts](../../tests/a1-note-events.test.ts) 4/4）；旧 Web 已退役，已打开编辑器自动刷新、直达原笔记入口与真实模型主动重读留待新前端建立后验收。
+  2. **治理与撤回不对称（仍存断层，待后续收口）**：同一篇笔记走直写可绕开 `TrustCell` 且无撤回快照，走批次则计入单批上限。
   3. **多空间挂载笔记不可见（后续按需修复）**：[tool-backend.ts#L423](../../apps/daemon/src/s2/tool-backend.ts#L423) 硬检 `existing.spaceId !== space.id`，阻断了已挂载到当前 Space 的个人笔记；未来放开时须校验**显式读写授权（挂载本身不等于授权）**。
-- **提案与证伪条件**：**A1-2** 仅补发 `note.updated` 并区分“批次撤回”与“单独保存的笔记”；**A2/A3 备选**再合并统一风控与笔记直写撤回快照。若合并管线引入明显延迟或破坏 `baseRevision` 冲突语义，则保持独立入口、抽取共享后置钩子。
+- **提案与证伪条件**：后端 `note.updated` 广播与“批次撤回不误套独立保存笔记”已落地保留；后续再按需评估合并统一风控与笔记直写撤回快照。若合并管线引入明显延迟或破坏 `baseRevision` 冲突语义，则保持独立入口、抽取共享后置钩子。
 
 ### 3.2 MCP 读取与云模型外发
 
@@ -77,7 +77,7 @@
 
 - **现状（源码推断）**：
   - [routes/runtime.ts#L450](../../apps/daemon/src/routes/runtime.ts#L450)、[routes/bot-turn.ts#L326](../../apps/daemon/src/routes/bot-turn.ts#L326)、[routes/s2.ts#L488-L575](../../apps/daemon/src/routes/s2.ts#L488-L575) 与 [single-turn-fallback.ts#L449-L455](../../apps/daemon/src/runtime/single-turn-fallback.ts#L449-L455) 均把当前请求的 `AbortController` 绑定到 HTTP 请求中止信号与 SSE `ReadableStream.cancel()`。
-  - 前端 [useThreadStream.ts#L54-L58](../../apps/web/src/hooks/useThreadStream.ts#L54-L58) 在切换会话、组件卸载与点击停止时调用同一 `clearActiveStream()` 主动中止请求；后端暂无独立的 `POST .../stop` 接口。
+  - `fd0f6d0` 旧前端 [useThreadStream.ts#L54-L58（`fd0f6d0` 历史）](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/hooks/useThreadStream.ts#L54-L58) 曾在切换会话、组件卸载与点击停止时调用同一 `clearActiveStream()` 主动中止请求（现旧 Web 已退役，后端 A3-2 已独立补齐显式 `/stop` 接口）。
 - **严格区分（避免夸大）**：按源码推断，**当连接真正断开或组件卸载触发主动 abort 时**，当前流式任务会被中止；但 **Daemon 进程本身仍存活**，此前已提交到磁盘/数据库的成果并不会消失；而浏览器切标签页、退后台与不同页面跳转是否必然断连，**尚未经真实浏览器复现**。此外，若在流式续跑期间连接断开，由于快照在续跑前已被消费（见 3.4），存在已提交批次但后续步骤丢失的风险。
 - **提案（归入 P0-PoC / A3）与证伪条件**：将任务执行生命周期从 HTTP 流中解耦，由 Daemon 托管任务并写入可重连的递增事件流（复用 [ws-hub.ts](../../apps/daemon/src/runtime/ws-hub.ts) 游标协议），前端切页/断连只断开订阅不发中止；新增独立 `stop` 接口区分“主动停止”与“连接关闭”；进程重启后将未完任务标记为中断，先核对内核未决效果、禁自动重放。若 `P0-PoC` 实测纯文本单轮问答走持久日志导致首字延迟明显恶化，可为无副作用纯问答保留轻量直通路径，仅对含工具/续跑任务启用托管运行。
 
@@ -123,13 +123,13 @@
 
 ---
 
-## 4. 分阶段演进路径（按拟议范围评审，不预设换引擎 / 分库 / 删 VM）
+## 4. 分阶段演进路径（现状对齐路线图，不预设换引擎 / 分库 / 删 VM）
 
-| 阶段 | 对齐路线图 | 范围边界 | 冻结约束 |
+| 阶段 | 对齐路线图 | 范围边界与当前状态 | 冻结约束 |
 | --- | --- | --- | --- |
-| **近期 · 最小交接闭环** | **A1-2**（拟议范围，待评审） | **四项拟议改动**　① 回执（区分已发生动作与后续任务，杜绝误报成功）；② 事件（`note_patch_blocks` 等补发 `note.updated`）；③ 跳转（同一暂停点一次决定，可回原笔记按新版本继续）；④ 块保护（`noteBlockAdapter` 保留 `surface` 块）。另须核对[并发重放](ROADMAP.md#a1-验收基线)，不得删除另一端新增的段落。**不改默认续跑、不改授权策略、不加撤销快照或新任务契约。** | 严守 Ring-0/1 冻结 |
+| **近期 · 最小交接闭环** | **A1-2**（后端事件层保留，旧 Web 层已退役） | 后端 `note.updated` 广播已落地并保留（[a1-note-events.test.ts](../../tests/a1-note-events.test.ts) 4/4）；`fd0f6d0` 旧 Web 层两行诚实回执、`surface` 块保真与三方[并发重放](ROADMAP.md#a1-验收基线)保护已随旧 Web 退役，其验收门槛留待新前端延续。**默认 `continueRun: false`、人工段落保护与冻结内核不变。** | 严守 Ring-0/1 冻结 |
 | 执行底座 · 本机对照已完成 | P0-PoC | [实验记录](../research/execution-recovery.md)支持先验证扩展 S2，暂缓引入两项 Pi 组件。仍需实测真实跨机、费用核对与跨来源遗忘 | 不改变当前依赖或内核 |
-| **中期 · 恢复、托付与解耦** | **A2 / A3 备选** | 待评审的方向：A2 只读恢复查询、双端单次生效、续跑生命周期与上下文保鲜、Web 单一契约来源；A3 显式 Default B 托付（含笔记直写与批次统一风控及撤销快照评估）、SSE 与任务解耦及显式 `stop`、KEK 受控续租与撤权即停、S2 污点传播与跨区遗忘补缺。 | 严守 Ring-0/1 冻结 |
+| **中期 · 恢复、托付与解耦** | **A2 / A3 + 演进统筹**（后端隔离验收落地，生产默认未切，旧 Web 已退役） | 后端隔离验收已覆盖：A2 个人单批只读恢复（[a2-turn-recovery.test.ts](../../tests/a2-turn-recovery.test.ts) 4/4）、A3-1 显式 Default B 单目录托付/`until_revoked`/三步撤权与对话撤权（仅 `explicit_default_b` 隔离配置）及 A3-2 后台离页执行/显式 `stop`/双进程 `SIGKILL` 对账（仅 `enableDetachedRuns=true` 隔离配置）；**生产默认维持 `legacy_trust_cell` 与 `enableDetachedRuns=false`、零存量迁移**；[演进实施计划](../plans/silan-evolution-plan.md) D1–D8 方向已获 Lev 批准（含 D3 修订：用户自选预算 + 后台整理支持调用受控 Harness），待独立计划评审清零后按 `BE-W1..W3`（独立后端主控 + worktree）与 `FE-W0..W3` 并行补齐三态污点、KEK 24h 受控续租、跨区遗忘清理、真实云模型/两台真机与 `A4` 新前端闭环。 | 严守 Ring-0/1 冻结 |
 | **远期 · 证据驱动微调** | **v0.6 日用 → v1.0** | 仅在上层出现具体失败复现且经独立双签与 Lev 批准后，才评估 L2 内核微调（分域版本号、持久披露计数、外部效果查证闭环）、远端节点真实执行与基于 `SurfaceSpec`/`Playbook` 的个人 App 演进。 | 须上层复现 + 双签 + Lev 批准 |
 
 ---
@@ -151,8 +151,8 @@
 
 | 证据级别 | 已核验内容 | 边界与说明 |
 | --- | --- | --- |
-| 原型 | [冬季刊交接](../design/prototypes/agentic-os-handoff.html) | 验证信息呈现与操作流，不代替生产浏览器验收 |
+| 原型（历史） | [冬季刊交接（`fd0f6d0` 已退役）](https://github.com/K1ym/silan/blob/fd0f6d0/docs/design/prototypes/agentic-os-handoff.html) | 旧原型已从工作树退役，不约束未来视觉，也不代替新前端验收 |
 | 确定性测试 | [架构门禁](../../tests/boundary.test.ts)与[交接复现](ROADMAP.md#a1-验收基线) | 脚本安排了模型调用，不能证明自主判断 |
 | **源码推断** | 本文 §1–§3 的链路剖析（含 SSE 连接中止机制、KEK 24h 无续租、MCP/云模型双向污点断链、跨 Space 遗忘缺口等），均已核对对应源码路径与行号。 | 静态分析不等于已实测复现，不得替代真实验收。 |
 | 真实运行 | [执行实验](../research/execution-recovery.md)在隔离目录运行本地进程并注入故障 | 浏览器切页、真实云模型、长驻授权过期与跨设备实机联调待验收 |
-| 未测 | 显式托付、同范围重用和撤权，双端接管，短期授权续租，跨空间清理索引与派生副本 | 逐项核对原件、事件与权限。[F-01.07](FEATURE_MAP.md) 保持部分交付 |
+| 未测 | 生产默认开启显式托付/离页执行、真模型与新前端端到端交接、双端实机接管、KEK 24h 续租、跨空间派生遗忘清理 | 隔离后端单测不代替生产默认与真实验用，逐项核对原件、事件与权限。[F-01.07](FEATURE_MAP.md) 保持部分交付 |
