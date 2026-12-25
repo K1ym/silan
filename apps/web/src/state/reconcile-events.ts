@@ -46,7 +46,7 @@ export function applyTombstonePurge(
     ? dedupeAppend(state.shreddedCompartmentIds, [params.compartmentId])
     : [...state.shreddedCompartmentIds];
 
-  const isBotOnlyShred = params.shreddedSpaceId === null && isNonNullString(params.shreddedBotId);
+  const isBotOnlyShred = !isNonNullString(params.shreddedSpaceId) && isNonNullString(params.shreddedBotId);
   const affectsThisSpace =
     params.affectsCurrentThread !== undefined
       ? params.affectsCurrentThread
@@ -568,7 +568,8 @@ function reconcileS2LifecycleWsEvent(
 
   if (
     existingStoppedForSameRun &&
-    ((daemonEv.type === "s2.run_updated" && (runStatus === "running" || runStatus === undefined)) ||
+    ((daemonEv.type === "s2.run_updated" &&
+      (runStatus === "running" || runStatus === "suspended" || runStatus === undefined)) ||
       daemonEv.type === "s2.fiber_suspended")
   ) {
     return {

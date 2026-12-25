@@ -291,7 +291,7 @@ export function purgeShreddedCompartmentAcrossStore(
 ): Set<ThreadId> {
   const dirtyThreads = new Set<ThreadId>();
   const botOnly =
-    params.isBotOnly === true || (params.shreddedSpaceId === null && isNonNullString(params.shreddedBotId));
+    params.isBotOnly === true || (!isNonNullString(params.shreddedSpaceId) && isNonNullString(params.shreddedBotId));
 
   if (isNonNullString(params.compartmentId)) store.shreddedCompartmentIds.add(params.compartmentId);
   if (isNonNullString(params.shreddedBotId)) store.shreddedBotIds.add(params.shreddedBotId);

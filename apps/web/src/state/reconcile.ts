@@ -302,8 +302,8 @@ function handleShredded410Event(
   state: ThreadLedgerSnapshot,
   event: Extract<ThreadLedgerEvent, { kind: "shredded_410" }>,
 ): ThreadLedgerReconcileResult {
-  // B3: Bot-only 410 (`shreddedSpaceId: null` + `shreddedBotId`) MUST NOT tombstone the personal space.
-  const isBotOnly = event.error.shreddedSpaceId === null && isNonNullString(event.error.shreddedBotId);
+  // B3 / R2-M1: Bot-only 410 (shreddedSpaceId omitted or null + shreddedBotId) MUST NOT tombstone the personal space.
+  const isBotOnly = !isNonNullString(event.error.shreddedSpaceId) && isNonNullString(event.error.shreddedBotId);
   const affectsCurrent =
     !isBotOnly && (!isNonNullString(event.error.shreddedSpaceId) || event.error.shreddedSpaceId === state.spaceId);
   return applyTombstonePurge(state, {

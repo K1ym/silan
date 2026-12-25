@@ -144,11 +144,11 @@ export function createThreadStateLedger(options: CreateThreadStateLedgerOptions 
     },
 
     registerThread(spaceId: string, conversationId: string, opts?: RegisterThreadOptions): ThreadViewSnapshot {
-      const { thread, created, purgedThreads } = getOrEnsureThread(store, spaceId, conversationId, opts);
-      // M4: Commit whenever thread is created OR attaching an already-shredded compartmentId triggers a purge.
-      if (created || purgedThreads.size > 0) {
+      const { thread, created, updated, purgedThreads } = getOrEnsureThread(store, spaceId, conversationId, opts);
+      // M4 / R2-m2: Commit whenever thread is created, compartmentId is newly attached, or shred purge triggers.
+      if (created || updated || purgedThreads.size > 0) {
         const dirty = new Set<ThreadId>(purgedThreads);
-        if (created) dirty.add(thread.threadId);
+        if (created || updated) dirty.add(thread.threadId);
         commitStoreChanges(store, dirty);
       }
       return buildThreadViewSnapshot(store, thread);
@@ -445,7 +445,7 @@ export function createThreadStateLedger(options: CreateThreadStateLedgerOptions 
     // B3: Top-level HTTP 410 CompartmentShredded handler (works even with zero registered threads or bot-only 410).
     reconcileShredded410(rawError: CompartmentShreddedError, context?: Shredded410Context): LedgerMutationOutcome {
       const error = CompartmentShreddedErrorSchema.parse(rawError);
-      const isBotOnly = error.shreddedSpaceId === null && isNonNullString(error.shreddedBotId);
+      const isBotOnly = !isNonNullString(error.shreddedSpaceId) && isNonNullString(error.shreddedBotId);
       const targetSpaceId = isBotOnly
         ? null
         : (error.shreddedSpaceId ?? context?.spaceId ?? null);

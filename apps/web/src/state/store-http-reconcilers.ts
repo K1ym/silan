@@ -64,15 +64,32 @@ function applySingleRunViewToThread(
 
   const isTerminalOrSuspended = view.runStatus !== "running";
   const sameRun = local !== null && (local.runId === null || local.runId === view.runId);
+  const existingAux = local ? thread.entryMeta.get(local.entryId) ?? null : null;
+  const hasExplicitTerminalOutcome =
+    local !== null &&
+    (local.stopRequested ||
+      local.stopReason !== null ||
+      (existingAux !== null && existingAux.terminalOutcome !== null));
 
-  // B5: Terminal monotonicity — an already-settled run NEVER regresses back to non-terminal `running`.
-  if (local && sameRun && isTerminalPhase(local.phase) && !isTerminalOrSuspended) {
-    return {
-      applied: false,
-      rules: ["R1_MONOTONIC_CURSOR_FENCE", "R2_REJECT_STALE_HTTP_SNAPSHOT"],
-      actions: ["none"],
-      rejectedReason: `Rejected non-terminal run status '${view.runStatus}' over already-settled run '${view.runId}'`,
-    };
+  // B5 / R2-M2: Terminal monotonicity — an already-settled run NEVER regresses back to `running`,
+  // nor to `suspended` once an explicit terminal outcome exists (still permits Phase-1 chained pause when null).
+  if (local && sameRun && isTerminalPhase(local.phase)) {
+    if (view.runStatus === "running") {
+      return {
+        applied: false,
+        rules: ["R1_MONOTONIC_CURSOR_FENCE", "R2_REJECT_STALE_HTTP_SNAPSHOT"],
+        actions: ["none"],
+        rejectedReason: `Rejected non-terminal run status '${view.runStatus}' over already-settled run '${view.runId}'`,
+      };
+    }
+    if (view.runStatus === "suspended" && hasExplicitTerminalOutcome) {
+      return {
+        applied: false,
+        rules: ["R1_MONOTONIC_CURSOR_FENCE", "R2_REJECT_STALE_HTTP_SNAPSHOT"],
+        actions: ["none"],
+        rejectedReason: `Rejected stale 'suspended' run status over terminally settled run '${view.runId}'`,
+      };
+    }
   }
 
   // B5: Without an explicit cursor, reject stale snapshots older than local entry timestamp.
@@ -726,7 +743,8 @@ export function reconcileResumeResponseInStore(
     }
   }
 
-  const nextCursor = Math.max(thread.ledger.localAppliedCursor, extractSnapshotCursor(response) ?? 0);
+  const responseCursor = extractSnapshotCursor(response);
+  const nextCursor = Math.max(thread.ledger.localAppliedCursor, responseCursor ?? 0);
   const idx = findEntryIndex(thread.ledger.entries, {
     entryId,
     fiberId,
@@ -734,6 +752,7 @@ export function reconcileResumeResponseInStore(
   });
   const existing = idx !== -1 ? thread.ledger.entries[idx]! : null;
   const resolvedEntryId = existing?.entryId ?? entryId;
+  const existingAux = existing ? thread.entryMeta.get(existing.entryId) ?? null : null;
 
   const hasNewPause = isNonNullString(response.suspendedFiberId) && response.suspendedFiberId !== fiberId;
   const lockReplay = hasHardReplayLockSignal({
@@ -747,12 +766,32 @@ export function reconcileResumeResponseInStore(
     actions.push("disable_replay_control");
   }
 
-  const nextPhase = hasNewPause
-    ? "suspended"
-    : response.continuationDetached && response.continuationCompleted !== true && response.continuationStatus === "running"
-      ? "detached_running"
-      : "settled";
+  // R2-M2: When an entry is already terminally settled (e.g. WS settled ahead of HTTP 202 /resume),
+  // NEVER regress `phase` or overwrite `aux.terminalOutcome` on detached `running` or stale-cursor responses.
+  const existingHasTerminal =
+    existing !== null &&
+    isTerminalPhase(existing.phase) &&
+    (existing.stopRequested ||
+      existing.stopReason !== null ||
+      (existingAux !== null && existingAux.terminalOutcome !== null));
+  const incomingIsNonTerminalDetached =
+    !hasNewPause &&
+    response.continuationDetached === true &&
+    response.continuationCompleted !== true &&
+    (response.continuationStatus === "running" || response.continuationStatus === undefined);
+  const incomingCursorStale =
+    existing !== null && responseCursor !== undefined && responseCursor < existing.lastAppliedCursor;
+  const preserveSettledTerminal = existingHasTerminal && (incomingIsNonTerminalDetached || incomingCursorStale);
 
+  const nextPhase = preserveSettledTerminal
+    ? existing!.phase
+    : hasNewPause
+      ? "suspended"
+      : response.continuationDetached && response.continuationCompleted !== true && response.continuationStatus === "running"
+        ? "detached_running"
+        : "settled";
+
+  const effectiveNewPause = !preserveSettledTerminal && hasNewPause;
   const nextEntry: ThreadLedgerEntry = {
     entryId: resolvedEntryId,
     spaceId,
@@ -763,9 +802,15 @@ export function reconcileResumeResponseInStore(
     observerConnected: existing?.observerConnected ?? store.connectionState === "connected",
     stopRequested: existing?.stopRequested ?? false,
     replayForbidden: (existing?.replayForbidden ?? false) || lockReplay,
-    suspendedFiberId: hasNewPause ? response.suspendedFiberId! : null,
-    fiberDecisionState: hasNewPause ? "pending" : settledLockState,
-    streamText: response.replyText ?? existing?.streamText ?? "",
+    suspendedFiberId: effectiveNewPause ? response.suspendedFiberId! : (preserveSettledTerminal ? existing!.suspendedFiberId : null),
+    fiberDecisionState: effectiveNewPause
+      ? "pending"
+      : preserveSettledTerminal
+        ? (existing!.fiberDecisionState ?? settledLockState)
+        : settledLockState,
+    streamText: preserveSettledTerminal
+      ? (existing!.streamText || response.replyText || "")
+      : (response.replyText ?? existing?.streamText ?? ""),
     lastAppliedCursor: Math.max(existing?.lastAppliedCursor ?? 0, nextCursor),
     lastUpdatedAtMs: Math.max(existing?.lastUpdatedAtMs ?? 0, occurredAtMs),
     stopReason: existing?.stopReason ?? null,
@@ -773,7 +818,7 @@ export function reconcileResumeResponseInStore(
   };
   upsertEntryInThread(thread, nextEntry, idx);
 
-  if (hasNewPause && response.suspendedFiberId) {
+  if (effectiveNewPause && response.suspendedFiberId) {
     ensurePendingFiberLock(store, {
       fiberId: response.suspendedFiberId,
       spaceId,
@@ -785,31 +830,37 @@ export function reconcileResumeResponseInStore(
 
   const aux = getOrCreateEntryAuxMeta(thread, resolvedEntryId);
   aux.approvalNoteApplied = response.approvalNoteApplied ?? aux.approvalNoteApplied;
-  aux.twoLineReceipt = response.twoLineReceipt ?? aux.twoLineReceipt;
+  aux.twoLineReceipt = preserveSettledTerminal
+    ? (aux.twoLineReceipt ?? response.twoLineReceipt ?? null)
+    : (response.twoLineReceipt ?? aux.twoLineReceipt);
   aux.touchedNotes = mergeTouchedNotes(aux.touchedNotes, response.touchedNotes ?? []);
   if (response.effectState === "OutcomeUnknown") aux.effectState = "outcome_unknown";
   else if (response.effectState === "Dispatched") aux.effectState = "dispatched";
   else if (response.status === "compensation_incomplete") aux.effectState = "compensation_incomplete";
-  else if (response.status === "rolled_back") aux.effectState = "rolled_back";
-  else if (response.status === "committed" || response.status === "confirmed") aux.effectState = "confirmed";
+  else if (!preserveSettledTerminal) {
+    if (response.status === "rolled_back") aux.effectState = "rolled_back";
+    else if (response.status === "committed" || response.status === "confirmed") aux.effectState = "confirmed";
+  }
 
-  const inferredRunStatus =
-    response.continuationStatus ??
-    (response.continuationCompleted === true && (response.status === "committed" || response.status === "confirmed")
-      ? "completed"
-      : null);
-  aux.runStatus = inferredRunStatus ?? aux.runStatus;
-  aux.terminalOutcome =
-    nextPhase === "settled"
-      ? resolveHonestTerminalOutcome({
-          runStatus: inferredRunStatus,
-          effectState: aux.effectState,
-          replayForbidden: nextEntry.replayForbidden,
-          resumeStatus: response.status,
-          continuationCompleted: response.continuationCompleted,
-          continuationError: response.continuationError,
-        })
-      : null;
+  if (!preserveSettledTerminal) {
+    const inferredRunStatus =
+      response.continuationStatus ??
+      (response.continuationCompleted === true && (response.status === "committed" || response.status === "confirmed")
+        ? "completed"
+        : null);
+    aux.runStatus = inferredRunStatus ?? aux.runStatus;
+    aux.terminalOutcome =
+      nextPhase === "settled"
+        ? resolveHonestTerminalOutcome({
+            runStatus: inferredRunStatus,
+            effectState: aux.effectState,
+            replayForbidden: nextEntry.replayForbidden,
+            resumeStatus: response.status,
+            continuationCompleted: response.continuationCompleted,
+            continuationError: response.continuationError,
+          })
+        : null;
+  }
 
   thread.ledger = { ...thread.ledger, localAppliedCursor: nextCursor };
   store.highWaterCursor = Math.max(store.highWaterCursor, nextCursor);

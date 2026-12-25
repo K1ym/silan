@@ -68,13 +68,15 @@ export function getOrEnsureThread(
   spaceId: string,
   conversationId: string,
   options?: RegisterThreadOptions,
-): { thread: InternalThreadState; created: boolean; purgedThreads: Set<ThreadId> } {
+): { thread: InternalThreadState; created: boolean; updated: boolean; purgedThreads: Set<ThreadId> } {
   const threadId = makeThreadId(spaceId, conversationId);
   const existing = store.threads.get(threadId);
   if (existing) {
+    let updated = false;
     let purgedThreads = new Set<ThreadId>();
     if (options?.compartmentId && !existing.compartmentId) {
       existing.compartmentId = options.compartmentId;
+      updated = true;
       if (isSpaceOrCompartmentShredded(store, spaceId, options.compartmentId)) {
         purgedThreads = purgeShreddedCompartmentAcrossStore(store, {
           compartmentId: options.compartmentId,
@@ -82,7 +84,7 @@ export function getOrEnsureThread(
         });
       }
     }
-    return { thread: existing, created: false, purgedThreads };
+    return { thread: existing, created: false, updated, purgedThreads };
   }
 
   const compartmentId = options?.compartmentId ?? null;
@@ -142,7 +144,7 @@ export function getOrEnsureThread(
   if (!thread.ledger.tombstoned) {
     syncFiberLocksFromEntries(store, thread);
   }
-  return { thread, created: true, purgedThreads: new Set() };
+  return { thread, created: true, updated: false, purgedThreads: new Set() };
 }
 
 export function recordStopLatches(thread: InternalThreadState, runId?: string | null, turnId?: string | null): void {
@@ -270,7 +272,7 @@ export function dispatchThreadEventInternal(
 
   // B3: Ensure compartment-matched shreds & bot-only shreds stay 100% consistent between store and return value.
   if (event.kind === "shredded_410") {
-    const isBotOnly = event.error.shreddedSpaceId === null && isNonNullString(event.error.shreddedBotId);
+    const isBotOnly = !isNonNullString(event.error.shreddedSpaceId) && isNonNullString(event.error.shreddedBotId);
     const baseResult = reconcileThreadLedger(thread.ledger, event);
     const purged = purgeShreddedCompartmentAcrossStore(store, {
       compartmentId: event.error.compartmentId ?? (isBotOnly ? null : thread.compartmentId),
@@ -296,7 +298,7 @@ export function dispatchThreadEventInternal(
     const compId = isNonNullString(payload.compartmentId) ? payload.compartmentId : event.event.entityId ?? null;
     const spaceId = isNonNullString(payload.shreddedSpaceId) ? payload.shreddedSpaceId : event.event.spaceId;
     const botId = isNonNullString(payload.shreddedBotId) ? payload.shreddedBotId : null;
-    const isBotOnly = spaceId === null && isNonNullString(botId);
+    const isBotOnly = !isNonNullString(spaceId) && isNonNullString(botId);
     const purged = purgeShreddedCompartmentAcrossStore(store, {
       compartmentId: compId,
       shreddedSpaceId: spaceId,
@@ -681,7 +683,7 @@ export function applyWsHubFrameToStore(
     const compId = isNonNullString(payload.compartmentId) ? payload.compartmentId : daemonEv.entityId ?? null;
     const spaceId = isNonNullString(payload.shreddedSpaceId) ? payload.shreddedSpaceId : daemonEv.spaceId;
     const botId = isNonNullString(payload.shreddedBotId) ? payload.shreddedBotId : null;
-    const isBotOnly = spaceId === null && isNonNullString(botId);
+    const isBotOnly = !isNonNullString(spaceId) && isNonNullString(botId);
     const purged = purgeShreddedCompartmentAcrossStore(store, {
       compartmentId: compId,
       shreddedSpaceId: spaceId,
