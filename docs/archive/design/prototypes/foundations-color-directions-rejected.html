@@ -1,0 +1,3232 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-dir="cobalt" data-mode="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Silan 基础规范 ① · 颜色方向探索（2026 AI-Native）</title>
+  <style>
+    :root {
+      --font-sans: -apple-system, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+      --radius-xs: 6px;
+      --radius-sm: 10px;
+      --radius-md: 14px;
+      --radius-lg: 20px;
+      --radius-xl: 26px;
+      --radius-pill: 9999px;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.03);
+      --shadow-md: 0 8px 24px -6px rgba(15, 23, 42, 0.08), 0 2px 8px -2px rgba(15, 23, 42, 0.04);
+      --shadow-lg: 0 20px 50px -14px rgba(15, 23, 42, 0.14), 0 6px 18px -6px rgba(15, 23, 42, 0.06);
+      --shadow-glass: 0 12px 36px -10px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.04);
+      --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+      /* Default semantic variables (overwritten dynamically by OKLCH engine) */
+      --color-bg-sunken: #F1F3F7;
+      --color-bg-canvas: #FFFFFF;
+      --color-bg-surface: #F7F8FA;
+      --color-bg-floating: #FFFFFF;
+      --color-bg-user-bubble: #F1F3F7;
+      --color-bg-inverse: #11131A;
+      --color-text-primary: #11131A;
+      --color-text-secondary: #525866;
+      --color-text-placeholder: #858C9A;
+      --color-text-disabled: #A8AFBD;
+      --color-text-inverse: #FFFFFF;
+      --color-border-subtle: rgba(17, 19, 26, 0.07);
+      --color-border-default: rgba(17, 19, 26, 0.12);
+      --color-border-strong: rgba(17, 19, 26, 0.22);
+      --color-border-control: rgba(17, 19, 26, 0.44);
+      --color-border-focus: #275AF5;
+      --color-interactive-subtle: rgba(17, 19, 26, 0.035);
+      --color-interactive-hover: rgba(17, 19, 26, 0.065);
+      --color-interactive-active: rgba(17, 19, 26, 0.10);
+      --color-interactive-selected: rgba(17, 19, 26, 0.075);
+      --color-action-primary-bg: #11131A;
+      --color-action-primary-bg-hover: #242836;
+      --color-action-primary-fg: #FFFFFF;
+      --color-action-secondary-bg: #FFFFFF;
+      --color-action-secondary-bg-hover: #F4F6FA;
+      --color-accent-solid: #275AF5;
+      --color-accent-solid-hover: #1E4BDF;
+      --color-accent-on-solid: #FFFFFF;
+      --color-accent-text: #1740CC;
+      --color-accent-bg: rgba(39, 90, 245, 0.08);
+      --color-accent-bg-hover: rgba(39, 90, 245, 0.13);
+      --color-accent-border: rgba(39, 90, 245, 0.26);
+      --color-glass-bg: rgba(255, 255, 255, 0.78);
+      --color-glass-nav: rgba(255, 255, 255, 0.76);
+      --color-glass-border: rgba(255, 255, 255, 0.72);
+      --color-glass-outer: rgba(17, 19, 26, 0.09);
+      --color-glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+      --color-aura-1: rgba(39, 90, 245, 0.13);
+      --color-aura-2: rgba(56, 189, 248, 0.10);
+      --color-aura-ring: rgba(39, 90, 245, 0.22);
+      --color-shimmer-a: rgba(39, 90, 245, 0.05);
+      --color-shimmer-b: rgba(39, 90, 245, 0.16);
+      --color-status-info-text: #005E80;
+      --color-status-info-solid: #007BA7;
+      --color-status-info-on-solid: #FFFFFF;
+      --color-status-info-bg: rgba(0, 123, 167, 0.09);
+      --color-status-warning-text: #785200;
+      --color-status-warning-solid: #E39F00;
+      --color-status-warning-on-solid: #11131A;
+      --color-status-warning-bg: rgba(227, 159, 0, 0.12);
+      --color-status-danger-text: #A40014;
+      --color-status-danger-solid: #CE1924;
+      --color-status-danger-on-solid: #FFFFFF;
+      --color-status-danger-bg: rgba(206, 25, 36, 0.09);
+      --color-status-success-text: #006739;
+      --color-status-success-solid: #0E854C;
+      --color-status-success-on-solid: #FFFFFF;
+      --color-status-success-bg: rgba(14, 133, 76, 0.09);
+    }
+
+    html[data-mode="dark"] {
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+      --shadow-md: 0 10px 28px -8px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      --shadow-lg: 0 24px 60px -16px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      --shadow-glass: 0 16px 42px -12px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    }
+    html[data-mode="dark"] .glass-composer {
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.015)), var(--color-glass-bg);
+    }
+    html[data-mode="dark"] .home-emblem {
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.02)), var(--color-glass-bg);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html {
+      scroll-behavior: smooth;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.6;
+      color: var(--color-text-primary);
+      background: var(--color-bg-canvas);
+      transition: background-color 220ms var(--ease-out), color 220ms var(--ease-out);
+    }
+    button, input, textarea {
+      font-family: inherit;
+      color: inherit;
+    }
+    button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
+      outline: 2px solid var(--color-border-focus);
+      outline-offset: 2px;
+    }
+
+    /* Sticky Liquid Glass Top Navigation Bar */
+    .top-nav {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: var(--color-glass-nav);
+      backdrop-filter: blur(22px) saturate(185%);
+      -webkit-backdrop-filter: blur(22px) saturate(185%);
+      border-bottom: 1px solid var(--color-border-subtle);
+      box-shadow: var(--color-glass-specular);
+    }
+    .top-nav-inner {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 10px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 210px;
+    }
+    .brand-lockup-title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--color-text-primary);
+    }
+    .brand-lockup-sub {
+      font-size: 11px;
+      color: var(--color-text-secondary);
+      display: block;
+      line-height: 1.2;
+    }
+
+    .dir-switcher {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: var(--radius-pill);
+      background: var(--color-interactive-subtle);
+      border: 1px solid var(--color-border-subtle);
+      flex-wrap: wrap;
+    }
+    .dir-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      padding: 6px 13px;
+      border-radius: var(--radius-pill);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--color-text-secondary);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: all 160ms var(--ease-out);
+      white-space: nowrap;
+    }
+    .dir-btn:hover {
+      color: var(--color-text-primary);
+      background: var(--color-interactive-hover);
+    }
+    .dir-btn[aria-pressed="true"] {
+      background: var(--color-bg-floating);
+      color: var(--color-text-primary);
+      border-color: var(--color-border-default);
+      box-shadow: var(--shadow-sm);
+      font-weight: 600;
+    }
+    .dir-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+    }
+    .rec-pill {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: var(--radius-pill);
+      background: var(--color-accent-bg);
+      color: var(--color-accent-text);
+      letter-spacing: 0.01em;
+    }
+
+    .nav-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .mode-switcher {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: var(--radius-pill);
+      background: var(--color-interactive-subtle);
+      border: 1px solid var(--color-border-subtle);
+      gap: 2px;
+    }
+    .mode-btn {
+      appearance: none;
+      border: none;
+      background: transparent;
+      padding: 5px 11px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--color-text-secondary);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 150ms var(--ease-out);
+    }
+    .mode-btn[aria-pressed="true"] {
+      background: var(--color-bg-floating);
+      color: var(--color-text-primary);
+      box-shadow: var(--shadow-sm);
+      font-weight: 600;
+    }
+    .quick-links {
+      display: flex;
+      gap: 4px;
+    }
+    .quick-link {
+      font-size: 12px;
+      color: var(--color-text-secondary);
+      text-decoration: none;
+      padding: 5px 9px;
+      border-radius: var(--radius-xs);
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .quick-link:hover {
+      background: var(--color-interactive-hover);
+      color: var(--color-text-primary);
+    }
+
+    /* Main Container */
+    .page-shell {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 28px 24px 80px;
+    }
+    .section {
+      margin-top: 44px;
+      scroll-margin-top: 84px;
+    }
+    .section:first-child {
+      margin-top: 0;
+    }
+    .section-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .section-kicker {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--color-accent-text);
+      margin-bottom: 4px;
+    }
+    .section-title {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 650;
+      letter-spacing: -0.025em;
+      color: var(--color-text-primary);
+    }
+    .section-desc {
+      margin: 6px 0 0;
+      font-size: 14px;
+      color: var(--color-text-secondary);
+      max-width: 760px;
+    }
+
+    /* Active Direction Hero */
+    .dir-hero {
+      position: relative;
+      overflow: hidden;
+      border-radius: var(--radius-xl);
+      border: 1px solid var(--color-border-subtle);
+      background: var(--color-bg-surface);
+      padding: 32px;
+      box-shadow: var(--shadow-sm);
+    }
+    .dir-hero-aura {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(640px 260px at 18% -10%, var(--color-aura-1), transparent 70%),
+        radial-gradient(520px 240px at 78% 0%, var(--color-aura-2), transparent 68%);
+      transition: background 300ms var(--ease-out);
+    }
+    .dir-hero-grid {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 28px;
+      align-items: center;
+    }
+    .hero-badges {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 3px 10px;
+      border-radius: var(--radius-pill);
+      background: var(--color-bg-floating);
+      border: 1px solid var(--color-border-subtle);
+      color: var(--color-text-secondary);
+    }
+    .chip-accent {
+      background: var(--color-accent-bg);
+      border-color: var(--color-accent-border);
+      color: var(--color-accent-text);
+      font-weight: 600;
+    }
+    .hero-title {
+      margin: 0;
+      font-size: 32px;
+      line-height: 1.18;
+      letter-spacing: -0.03em;
+      font-weight: 700;
+    }
+    .hero-en {
+      font-weight: 500;
+      color: var(--color-text-secondary);
+      font-size: 19px;
+      margin-left: 8px;
+    }
+    .hero-vibe {
+      margin: 10px 0 18px;
+      font-size: 15px;
+      color: var(--color-text-secondary);
+      line-height: 1.65;
+      max-width: 640px;
+    }
+    .hero-metrics {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .metric-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--color-bg-floating);
+      border: 1px solid var(--color-border-subtle);
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color 140ms ease, transform 140ms ease;
+    }
+    .metric-pill:hover {
+      border-color: var(--color-border-strong);
+      transform: translateY(-1px);
+    }
+    .metric-swatch {
+      width: 14px;
+      height: 14px;
+      border-radius: 4px;
+      border: 1px solid rgba(0, 0, 0, 0.12);
+    }
+    .metric-label {
+      color: var(--color-text-secondary);
+    }
+    .metric-val {
+      font-family: var(--font-mono);
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+    .hero-diff {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid var(--color-border-subtle);
+      font-size: 13px;
+      color: var(--color-text-secondary);
+    }
+    .hero-diff strong {
+      color: var(--color-text-primary);
+      font-weight: 600;
+    }
+
+    /* Logo Showcase inside Hero */
+    .logo-trio {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+    .logo-tile {
+      border-radius: var(--radius-md);
+      border: 1px solid var(--color-border-subtle);
+      background: var(--color-bg-floating);
+      padding: 18px 12px 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      box-shadow: var(--shadow-sm);
+    }
+    .logo-tile.glass-stage {
+      position: relative;
+      overflow: hidden;
+    }
+    .logo-tile.glass-stage::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at 50% 42%, var(--color-aura-1), transparent 70%);
+      pointer-events: none;
+    }
+    .logo-tile-art {
+      position: relative;
+      z-index: 1;
+      width: 64px;
+      height: 64px;
+      display: grid;
+      place-items: center;
+    }
+    .logo-tile-label {
+      position: relative;
+      z-index: 1;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--color-text-secondary);
+      text-align: center;
+      white-space: nowrap;
+    }
+
+    /* 4-Way Quick Comparison Strip */
+    .compare-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-top: 16px;
+    }
+    .compare-card {
+      appearance: none;
+      text-align: left;
+      border: 1px solid var(--color-border-subtle);
+      background: var(--color-bg-canvas);
+      border-radius: var(--radius-md);
+      padding: 14px 15px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out), transform 160ms var(--ease-out);
+    }
+    .compare-card:hover {
+      border-color: var(--color-border-strong);
+      transform: translateY(-1px);
+    }
+    .compare-card[data-active="true"] {
+      border-color: var(--color-accent-solid);
+      box-shadow: 0 0 0 3px var(--color-accent-bg);
+    }
+    .compare-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .compare-card-id {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .compare-card-name {
+      font-size: 14px;
+      font-weight: 650;
+      color: var(--color-text-primary);
+    }
+    .compare-card-hex {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--color-text-secondary);
+    }
+    .compare-card-line {
+      font-size: 12px;
+      color: var(--color-text-secondary);
+      line-height: 1.45;
+    }
+    .mini-bar {
+      display: flex;
+      height: 6px;
+      border-radius: var(--radius-pill);
+      overflow: hidden;
+      gap: 2px;
+    }
+    .mini-bar span {
+      flex: 1;
+      border-radius: 2px;
+    }
+
+    /* ============================================================
+       AI-NATIVE INTERFACE SNIPPETS (CORE EVALUATION STAGE)
+       ============================================================ */
+    .snippet-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+    .snippet-wrap {
+      border-radius: var(--radius-xl);
+      border: 1px solid var(--color-border-default);
+      background: var(--color-bg-canvas);
+      box-shadow: var(--shadow-lg);
+      overflow: hidden;
+      scroll-margin-top: 84px;
+    }
+    .window-chrome {
+      height: 40px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--color-bg-sunken);
+      border-bottom: 1px solid var(--color-border-subtle);
+      font-size: 12px;
+      color: var(--color-text-secondary);
+    }
+    .window-dots {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .window-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--color-border-default);
+    }
+    .window-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 500;
+      color: var(--color-text-secondary);
+    }
+    .window-badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: var(--radius-pill);
+      background: var(--color-interactive-subtle);
+      color: var(--color-text-secondary);
+    }
+
+    /* Snippet 1: New Chat Home */
+    .home-stage {
+      display: grid;
+      grid-template-columns: 244px 1fr;
+      min-height: 620px;
+      background: var(--color-bg-canvas);
+    }
+    .app-sidebar {
+      background: var(--color-bg-sunken);
+      border-right: 1px solid var(--color-border-subtle);
+      padding: 16px 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .sb-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 8px 12px;
+    }
+    .sb-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 650;
+      letter-spacing: -0.015em;
+    }
+    .sb-new-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--color-border-subtle);
+      background: var(--color-bg-floating);
+      color: var(--color-text-secondary);
+      display: grid;
+      place-items: center;
+      cursor: default;
+    }
+    .sb-group-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--color-text-placeholder);
+      padding: 8px 10px 4px;
+      letter-spacing: 0.02em;
+    }
+    .sb-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 10px;
+      border-radius: 9px;
+      font-size: 13px;
+      color: var(--color-text-secondary);
+      margin-bottom: 2px;
+    }
+    .sb-item.active {
+      background: var(--color-interactive-selected);
+      color: var(--color-text-primary);
+      font-weight: 550;
+    }
+    .space-glyph {
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 650;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .sb-recent-item {
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      color: var(--color-text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sb-footer {
+      padding: 10px 8px 2px;
+      border-top: 1px solid var(--color-border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--color-text-secondary);
+    }
+    .user-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .user-avatar {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--color-action-primary-bg);
+      color: var(--color-action-primary-fg);
+      font-size: 11px;
+      font-weight: 600;
+      display: grid;
+      place-items: center;
+    }
+
+    .home-canvas {
+      position: relative;
+      overflow: hidden;
+      background: var(--color-bg-canvas);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 56px 40px 48px;
+    }
+    /* Signature Optical Greeting Aura — controlled, airy, unmistakable */
+    .home-halo {
+      position: absolute;
+      top: -90px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 780px;
+      height: 360px;
+      pointer-events: none;
+      background:
+        radial-gradient(ellipse 56% 62% at 50% 42%, var(--color-aura-1), transparent 72%),
+        radial-gradient(ellipse 38% 48% at 62% 36%, var(--color-aura-2), transparent 70%);
+      filter: blur(18px);
+      transition: background 280ms var(--ease-out);
+    }
+    .home-center {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      max-width: 680px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .home-emblem {
+      width: 58px;
+      height: 58px;
+      display: grid;
+      place-items: center;
+      margin-bottom: 18px;
+      border-radius: 18px;
+      background: var(--color-glass-bg);
+      border: 1px solid var(--color-glass-outer);
+      box-shadow: var(--shadow-glass), var(--color-glass-specular), 0 0 36px var(--color-aura-1);
+      backdrop-filter: blur(16px) saturate(180%);
+      -webkit-backdrop-filter: blur(16px) saturate(180%);
+    }
+    .home-greeting {
+      margin: 0;
+      font-size: 28px;
+      font-weight: 650;
+      letter-spacing: -0.028em;
+      text-align: center;
+      color: var(--color-text-primary);
+    }
+    .home-sub {
+      margin: 8px 0 28px;
+      font-size: 14px;
+      color: var(--color-text-secondary);
+      text-align: center;
+    }
+
+    /* Floating Liquid Glass Composer */
+    .glass-composer {
+      width: 100%;
+      border-radius: var(--radius-lg);
+      background: var(--color-glass-bg);
+      backdrop-filter: blur(22px) saturate(185%);
+      -webkit-backdrop-filter: blur(22px) saturate(185%);
+      border: 1px solid var(--color-glass-outer);
+      box-shadow: var(--shadow-glass), var(--color-glass-specular), 0 0 0 1px var(--color-aura-ring);
+      padding: 16px 16px 12px 18px;
+      transition: box-shadow 180ms var(--ease-out), border-color 180ms var(--ease-out);
+    }
+    .composer-placeholder {
+      font-size: 15px;
+      color: var(--color-text-placeholder);
+      min-height: 44px;
+      display: flex;
+      align-items: flex-start;
+    }
+    .composer-caret {
+      display: inline-block;
+      width: 2px;
+      height: 18px;
+      border-radius: 1px;
+      background: var(--color-accent-solid);
+      margin-right: 6px;
+      margin-top: 3px;
+    }
+    .composer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 10px;
+      padding-top: 8px;
+    }
+    .composer-tools {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .ghost-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border-radius: var(--radius-pill);
+      font-size: 12px;
+      color: var(--color-text-secondary);
+      background: var(--color-interactive-subtle);
+      border: 1px solid var(--color-border-subtle);
+    }
+    .composer-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .send-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: var(--radius-pill);
+      border: none;
+      background: var(--color-accent-solid);
+      color: var(--color-accent-on-solid);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      box-shadow: 0 6px 18px -4px var(--color-aura-ring);
+      transition: background-color 140ms ease, transform 140ms ease;
+    }
+    .send-btn:hover {
+      background: var(--color-accent-solid-hover);
+      transform: translateY(-1px);
+    }
+
+    .suggestions-grid {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-top: 18px;
+    }
+    .suggestion-card {
+      text-align: left;
+      padding: 13px 15px;
+      border-radius: var(--radius-md);
+      background: var(--color-bg-surface);
+      border: 1px solid var(--color-border-subtle);
+      transition: border-color 150ms ease, background 150ms ease;
+    }
+    .suggestion-card:hover {
+      border-color: var(--color-border-default);
+      background: var(--color-bg-floating);
+    }
+    .suggestion-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 3px;
+    }
+    .suggestion-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+    .suggestion-tag {
+      font-size: 11px;
+      font-weight: 550;
+      padding: 1px 7px;
+      border-radius: var(--radius-pill);
+    }
+    .suggestion-desc {
+      font-size: 12px;
+      color: var(--color-text-secondary);
+    }
+
+    /* Snippet 2: Conversation + Shared Artifact */
+    .chat-stage {
+      display: grid;
+      grid-template-columns: 1.08fr 0.92fr;
+      min-height: 670px;
+      background: var(--color-bg-canvas);
+    }
+    .chat-pane {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background: var(--color-bg-canvas);
+      border-right: 1px solid var(--color-border-subtle);
+    }
+    .pane-header {
+      height: 48px;
+      padding: 0 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--color-border-subtle);
+      background: var(--color-bg-canvas);
+    }
+    .pane-header-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+    .pane-meta {
+      font-size: 12px;
+      color: var(--color-text-placeholder);
+    }
+    .chat-stream {
+      padding: 22px 24px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      flex: 1;
+    }
+    .msg-user-row {
+      display: flex;
+      justify-content: flex-end;
+    }
+    .msg-user {
+      max-width: 82%;
+      padding: 11px 15px;
+      border-radius: 16px 16px 4px 16px;
+      background: var(--color-bg-user-bubble);
+      color: var(--color-text-primary);
+      font-size: 14px;
+      line-height: 1.6;
+    }
+
+    /* Luminous Thinking Strip (Brand Light Moment) */
+    .thinking-pill {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 13px;
+      border-radius: var(--radius-sm);
+      background: linear-gradient(90deg, var(--color-shimmer-a), var(--color-shimmer-b), var(--color-shimmer-a));
+      border: 1px solid var(--color-accent-border);
+      font-size: 12.5px;
+      color: var(--color-text-secondary);
+    }
+    .thinking-orb {
+      width: 22px;
+      height: 22px;
+      border-radius: 7px;
+      background: var(--color-bg-floating);
+      box-shadow: 0 0 14px var(--color-aura-ring);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .thinking-state {
+      font-weight: 650;
+      color: var(--color-accent-text);
+      margin-right: 4px;
+      white-space: nowrap;
+    }
+
+    /* Silan Reply: Strictly pure solid canvas, NO vertical bar or tinted box */
+    .msg-assistant {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .assistant-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+    .assistant-prose {
+      font-size: 14px;
+      line-height: 1.72;
+      color: var(--color-text-primary);
+    }
+    .assistant-prose p {
+      margin: 0 0 10px;
+    }
+    .assistant-prose p:last-child {
+      margin-bottom: 0;
+    }
+    .inline-link {
+      color: var(--color-accent-text);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      text-decoration-thickness: 1px;
+      font-weight: 550;
+    }
+    .assistant-foot {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 2px;
+    }
+    .cite-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      padding: 3px 9px;
+      border-radius: var(--radius-pill);
+      background: var(--color-interactive-subtle);
+      color: var(--color-text-secondary);
+      border: 1px solid var(--color-border-subtle);
+    }
+
+    /* Confirmation Card: STRICTLY 100% SOLID OPAQUE */
+    .confirm-card {
+      border-radius: var(--radius-md);
+      background: var(--color-bg-floating);
+      border: 1px solid var(--color-border-default);
+      padding: 14px 16px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .confirm-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: var(--radius-pill);
+    }
+    .status-badge.info { background: var(--color-status-info-bg); color: var(--color-status-info-text); }
+    .status-badge.warning { background: var(--color-status-warning-bg); color: var(--color-status-warning-text); }
+    .status-badge.danger { background: var(--color-status-danger-bg); color: var(--color-status-danger-text); }
+    .status-badge.success { background: var(--color-status-success-bg); color: var(--color-status-success-text); }
+    .confirm-receipt {
+      font-size: 12.5px;
+      color: var(--color-text-secondary);
+      line-height: 1.55;
+    }
+    .confirm-question {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+    .confirm-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .btn {
+      appearance: none;
+      border-radius: 9px;
+      padding: 7px 14px;
+      font-size: 13px;
+      font-weight: 550;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid transparent;
+      transition: all 140ms ease;
+    }
+    .btn-secondary {
+      background: var(--color-action-secondary-bg);
+      border-color: var(--color-border-default);
+      color: var(--color-text-primary);
+    }
+    .btn-secondary:hover {
+      background: var(--color-action-secondary-bg-hover);
+    }
+    .btn-neutral-primary {
+      background: var(--color-action-primary-bg);
+      color: var(--color-action-primary-fg);
+    }
+    .btn-neutral-primary:hover {
+      background: var(--color-action-primary-bg-hover);
+    }
+    .btn-brand {
+      background: var(--color-accent-solid);
+      color: var(--color-accent-on-solid);
+    }
+    .btn-brand:hover {
+      background: var(--color-accent-solid-hover);
+    }
+
+    /* Compact Docked Liquid Glass Composer inside Chat */
+    .chat-dock {
+      padding: 12px 20px 16px;
+      background: linear-gradient(to top, var(--color-bg-canvas) 65%, transparent);
+    }
+    .glass-composer.compact {
+      padding: 10px 12px 10px 15px;
+      border-radius: 15px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      box-shadow: var(--shadow-md), var(--color-glass-specular);
+    }
+    .compact-input {
+      font-size: 13.5px;
+      color: var(--color-text-placeholder);
+    }
+
+    /* Right Shared Artifact Pane: STRICTLY 100% SOLID bg.surface */
+    .artifact-pane {
+      background: var(--color-bg-surface);
+      display: flex;
+      flex-direction: column;
+    }
+    .artifact-header {
+      height: 48px;
+      padding: 0 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--color-border-subtle);
+      background: var(--color-bg-surface);
+    }
+    .artifact-body {
+      padding: 22px 24px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      flex: 1;
+    }
+    .artifact-title-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .artifact-title {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 680;
+      letter-spacing: -0.02em;
+    }
+    .artifact-tags {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 8px;
+      flex-wrap: wrap;
+    }
+    .artifact-stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .stat-box {
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--color-bg-canvas);
+      border: 1px solid var(--color-border-subtle);
+    }
+    .stat-k {
+      font-size: 11px;
+      color: var(--color-text-placeholder);
+    }
+    .stat-v {
+      font-size: 15px;
+      font-weight: 650;
+      color: var(--color-text-primary);
+      margin-top: 2px;
+    }
+    .day-block {
+      border-radius: var(--radius-md);
+      background: var(--color-bg-canvas);
+      border: 1px solid var(--color-border-subtle);
+      padding: 14px 16px;
+    }
+    .day-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      gap: 8px;
+    }
+    .day-title {
+      font-size: 13.5px;
+      font-weight: 650;
+      color: var(--color-text-primary);
+    }
+    .day-note-badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: var(--radius-pill);
+      background: var(--color-interactive-subtle);
+      color: var(--color-text-secondary);
+      border: 1px solid var(--color-border-subtle);
+    }
+    .schedule-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .schedule-row {
+      display: grid;
+      grid-template-columns: 52px 1fr;
+      gap: 10px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .schedule-time {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--color-text-placeholder);
+      padding-top: 1px;
+    }
+    .schedule-text {
+      color: var(--color-text-primary);
+    }
+    .schedule-sub {
+      color: var(--color-text-secondary);
+      font-size: 12px;
+    }
+    .info-callout {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 11px 13px;
+      border-radius: var(--radius-sm);
+      background: var(--color-status-info-bg);
+      color: var(--color-status-info-text);
+      font-size: 12.5px;
+      line-height: 1.55;
+    }
+
+    /* ============================================================
+       SCALES, MATERIALITY, EXTENDED, STATUS & ACCESSIBILITY
+       ============================================================ */
+    .panel {
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--color-border-subtle);
+      background: var(--color-bg-surface);
+      padding: 22px 24px;
+    }
+    .panel-title {
+      margin: 0 0 4px;
+      font-size: 15px;
+      font-weight: 650;
+    }
+    .panel-sub {
+      margin: 0 0 16px;
+      font-size: 12.5px;
+      color: var(--color-text-secondary);
+    }
+
+    /* 12-Step Scale Grid */
+    .scale-block {
+      margin-bottom: 20px;
+    }
+    .scale-block:last-child { margin-bottom: 0; }
+    .scale-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+    .scale-name {
+      font-size: 13.5px;
+      font-weight: 650;
+    }
+    .scale-formula {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--color-text-secondary);
+    }
+    .scale-groups {
+      display: grid;
+      grid-template-columns: 2fr 3fr 3fr 2fr 2fr;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    .scale-group-tag {
+      font-size: 10.5px;
+      color: var(--color-text-placeholder);
+      border-bottom: 1px solid var(--color-border-subtle);
+      padding-bottom: 3px;
+      text-align: center;
+    }
+    .scale-row {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 6px;
+    }
+    .swatch {
+      appearance: none;
+      border: 1px solid var(--color-border-subtle);
+      border-radius: 10px;
+      padding: 0;
+      overflow: hidden;
+      background: var(--color-bg-canvas);
+      cursor: pointer;
+      text-align: left;
+      transition: transform 130ms ease, border-color 130ms ease;
+    }
+    .swatch:hover {
+      transform: translateY(-2px);
+      border-color: var(--color-border-strong);
+    }
+    .swatch-fill {
+      height: 46px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      padding: 6px 7px;
+      font-size: 10.5px;
+      font-weight: 650;
+    }
+    .swatch-info {
+      padding: 5px 6px 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--color-text-secondary);
+      line-height: 1.3;
+    }
+    .swatch-l {
+      display: block;
+      color: var(--color-text-placeholder);
+      font-size: 9.5px;
+    }
+
+    /* Surface Ladder */
+    .surface-ladder {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-top: 16px;
+    }
+    .surface-card {
+      border-radius: var(--radius-md);
+      border: 1px solid var(--color-border-default);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .surface-token {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .surface-hex {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--color-text-secondary);
+    }
+    .surface-use {
+      font-size: 12px;
+      color: var(--color-text-secondary);
+      margin-top: 4px;
+    }
+
+    /* Materiality Showcase */
+    .mat-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 0.65fr;
+      gap: 16px;
+    }
+    .mat-cards {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+    }
+    .mat-demo {
+      border-radius: var(--radius-md);
+      border: 1px solid var(--color-border-subtle);
+      background: var(--color-bg-canvas);
+      padding: 16px;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 146px;
+    }
+    .mat-demo.aura-bg {
+      background:
+        radial-gradient(240px 120px at 50% 0%, var(--color-aura-1), transparent 72%),
+        radial-gradient(200px 100px at 80% 10%, var(--color-aura-2), transparent 70%),
+        var(--color-bg-canvas);
+    }
+    .mat-demo.glass-bg {
+      background:
+        radial-gradient(circle at 22% 30%, var(--color-aura-1), transparent 55%),
+        radial-gradient(circle at 80% 75%, var(--color-aura-2), transparent 55%),
+        var(--color-bg-sunken);
+    }
+    .mat-glass-pill {
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--color-glass-bg);
+      backdrop-filter: blur(18px) saturate(180%);
+      -webkit-backdrop-filter: blur(18px) saturate(180%);
+      border: 1px solid var(--color-glass-outer);
+      box-shadow: var(--shadow-sm), var(--color-glass-specular);
+      font-size: 12.5px;
+      font-weight: 550;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .mat-label {
+      font-size: 12.5px;
+      font-weight: 650;
+    }
+    .mat-note {
+      font-size: 12px;
+      color: var(--color-text-secondary);
+      line-height: 1.5;
+    }
+    .solid-guard {
+      border-radius: var(--radius-md);
+      border: 1px solid var(--color-border-default);
+      background: var(--color-bg-canvas);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .solid-guard-item {
+      padding: 12px 13px;
+      border-radius: var(--radius-sm);
+      background: var(--color-bg-surface);
+      border: 1px solid var(--color-border-subtle);
+    }
+
+    /* Extended 8 Colors Grid */
+    .ext-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+    .ext-card {
+      border-radius: var(--radius-md);
+      border: 1px solid var(--color-border-subtle);
+      background: var(--color-bg-canvas);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .ext-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .ext-name {
+      font-size: 13.5px;
+      font-weight: 650;
+    }
+    .ext-pool-tag {
+      font-size: 10.5px;
+      padding: 1px 7px;
+      border-radius: var(--radius-pill);
+      background: var(--color-interactive-subtle);
+      color: var(--color-text-secondary);
+    }
+    .ext-strip {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 3px;
+    }
+    .ext-chip-cell {
+      height: 22px;
+      border-radius: 5px;
+      border: 1px solid rgba(0, 0, 0, 0.05);
+    }
+    .ext-samples {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .ext-pill {
+      font-size: 12px;
+      font-weight: 550;
+      padding: 3px 10px;
+      border-radius: var(--radius-pill);
+    }
+    .ext-avatar {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      font-size: 11px;
+      font-weight: 650;
+      display: grid;
+      place-items: center;
+    }
+    .ext-hex {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--color-text-placeholder);
+    }
+
+    /* Functional Status Row */
+    .status-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+    .status-card {
+      border-radius: var(--radius-md);
+      border: 1px solid var(--color-border-subtle);
+      background: var(--color-bg-canvas);
+      padding: 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .status-card-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--color-text-secondary);
+    }
+    .status-solid-demo {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .status-copy-strip {
+      margin-top: 14px;
+      padding: 12px 15px;
+      border-radius: var(--radius-sm);
+      background: var(--color-bg-canvas);
+      border: 1px solid var(--color-border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--color-text-secondary);
+    }
+
+    /* Research & Hue Wheel */
+    .research-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 0.75fr;
+      gap: 18px;
+      align-items: stretch;
+    }
+    .table-wrap {
+      overflow-x: auto;
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--color-border-subtle);
+      background: var(--color-bg-canvas);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    th, td {
+      padding: 10px 13px;
+      text-align: left;
+      border-bottom: 1px solid var(--color-border-subtle);
+      vertical-align: middle;
+    }
+    th {
+      font-size: 11.5px;
+      font-weight: 650;
+      color: var(--color-text-secondary);
+      background: var(--color-bg-surface);
+      white-space: nowrap;
+    }
+    tr:last-child td { border-bottom: none; }
+    .dot-inline {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      margin-right: 6px;
+      vertical-align: middle;
+      border: 1px solid rgba(0, 0, 0, 0.14);
+    }
+    .wheel-card {
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--color-border-subtle);
+      background: var(--color-bg-surface);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .wheel-legend {
+      width: 100%;
+      display: flex;
+      justify-content: center;
+      gap: 16px;
+      font-size: 11.5px;
+      color: var(--color-text-secondary);
+      flex-wrap: wrap;
+    }
+    .mono { font-family: var(--font-mono); }
+    .pass-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: var(--radius-pill);
+      font-size: 11px;
+      font-weight: 650;
+      background: var(--color-status-success-bg);
+      color: var(--color-status-success-text);
+    }
+
+    /* Recommendation Box */
+    .rec-box {
+      border-radius: var(--radius-xl);
+      border: 1px solid var(--color-accent-border);
+      background:
+        radial-gradient(560px 220px at 0% 0%, var(--color-aura-1), transparent 70%),
+        var(--color-bg-surface);
+      padding: 28px 30px;
+    }
+    .rec-grid {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 24px;
+      margin-top: 16px;
+    }
+    .rec-list {
+      margin: 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      font-size: 13.5px;
+      color: var(--color-text-secondary);
+    }
+    .rec-list strong { color: var(--color-text-primary); }
+    .rec-alt {
+      border-radius: var(--radius-md);
+      background: var(--color-bg-canvas);
+      border: 1px solid var(--color-border-subtle);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--color-text-secondary);
+    }
+    .rec-alt strong { color: var(--color-text-primary); }
+
+    /* Copy Toast */
+    .toast {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      z-index: 80;
+      padding: 9px 15px;
+      border-radius: var(--radius-pill);
+      background: var(--color-bg-inverse);
+      color: var(--color-text-inverse);
+      font-size: 12.5px;
+      font-weight: 550;
+      box-shadow: var(--shadow-md);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 180ms ease, transform 180ms ease;
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @media (max-width: 1040px) {
+      .dir-hero-grid, .research-grid, .mat-grid, .rec-grid, .chat-stage {
+        grid-template-columns: 1fr;
+      }
+      .home-stage { grid-template-columns: 1fr; }
+      .app-sidebar { border-right: none; border-bottom: 1px solid var(--color-border-subtle); }
+      .compare-strip, .ext-grid, .status-grid, .surface-ladder {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .scale-row { grid-template-columns: repeat(6, 1fr); }
+      .scale-groups { display: none; }
+      .quick-links { display: none; }
+    }
+    @media (max-width: 640px) {
+      .compare-strip, .ext-grid, .status-grid, .surface-ladder, .suggestions-grid, .mat-cards, .logo-trio {
+        grid-template-columns: 1fr;
+      }
+      .scale-row { grid-template-columns: repeat(4, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <!-- Sticky Liquid Glass Switcher -->
+  <header class="top-nav">
+    <div class="top-nav-inner">
+      <div class="brand-lockup">
+        <div id="nav-logo" aria-hidden="true"></div>
+        <div>
+          <span class="brand-lockup-title">Silan · 颜色方向探索</span>
+          <span class="brand-lockup-sub">基础规范 ① · 2026 AI-Native 候选体系</span>
+        </div>
+      </div>
+
+      <div class="dir-switcher" role="group" aria-label="切换品牌色方向">
+        <button class="dir-btn" data-dir-btn="cobalt" aria-pressed="true">
+          <span class="dir-dot" style="background:#275AF5"></span>
+          <span>澄光钴蓝</span>
+          <span class="rec-pill">推荐</span>
+        </button>
+        <button class="dir-btn" data-dir-btn="azure" aria-pressed="false">
+          <span class="dir-dot" style="background:#0077BA"></span>
+          <span>冰川晴蓝</span>
+        </button>
+        <button class="dir-btn" data-dir-btn="viridian" aria-pressed="false">
+          <span class="dir-dot" style="background:#008458"></span>
+          <span>翠曜翡翠</span>
+        </button>
+        <button class="dir-btn" data-dir-btn="camellia" aria-pressed="false">
+          <span class="dir-dot" style="background:#CD155E"></span>
+          <span>绯晶山茶</span>
+        </button>
+      </div>
+
+      <div class="nav-right">
+        <nav class="quick-links" aria-label="页面导航">
+          <a class="quick-link" href="#snippets">界面片段</a>
+          <a class="quick-link" href="#scales">色阶</a>
+          <a class="quick-link" href="#materiality">光与玻璃</a>
+          <a class="quick-link" href="#research">竞品研究</a>
+          <a class="quick-link" href="#recommendation">推荐</a>
+        </nav>
+        <div class="mode-switcher" role="group" aria-label="明暗模式切换">
+          <button class="mode-btn" data-mode-btn="light" aria-pressed="true">亮色</button>
+          <button class="mode-btn" data-mode-btn="dark" aria-pressed="false">暗色</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-shell">
+    <!-- 1. Active Direction Hero + Quick 4-Way Strip -->
+    <section class="section" id="overview">
+      <div class="dir-hero">
+        <div class="dir-hero-aura" aria-hidden="true"></div>
+        <div class="dir-hero-grid">
+          <div>
+            <div class="hero-badges" id="hero-badges"></div>
+            <h1 class="hero-title" id="hero-title"></h1>
+            <p class="hero-vibe" id="hero-vibe"></p>
+            <div class="hero-metrics" id="hero-metrics"></div>
+            <div class="hero-diff" id="hero-diff"></div>
+          </div>
+          <div class="logo-trio" id="hero-logos" aria-label="Silan Ring-0 Logo 颜色变体"></div>
+        </div>
+      </div>
+
+      <div class="compare-strip" id="compare-strip" aria-label="四方向快速对比切换"></div>
+    </section>
+
+    <!-- 2. Two AI-Native UI Snippets (Immediate Real-Product Feel) -->
+    <section class="section" id="snippets">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">AI-Native Interface Evaluation</div>
+          <h2 class="section-title">核心界面片段：新对话首页 × 对话与右侧共享成果</h2>
+          <p class="section-desc">
+            严格保持 ≥ 90% 纯净中性画布，仅在问候氛围光、悬浮输入玻璃、思考中光晕、发送键与关键确认处释放品牌亮点；阅读正文、共同成果与托付确认卡全程保持 100% 实底，绝不用竖线或底色标注 Silan 撰写的内容。
+          </p>
+        </div>
+      </div>
+
+      <div class="snippet-stack">
+        <!-- Snippet 1: New Chat Home -->
+        <article class="snippet-wrap" id="snippet-home">
+          <div class="window-chrome">
+            <div class="window-dots" aria-hidden="true">
+              <span class="window-dot"></span><span class="window-dot"></span><span class="window-dot"></span>
+            </div>
+            <div class="window-title">
+              <span>片段 ① · 新对话首页</span>
+              <span class="window-badge" id="home-win-badge">澄光钴蓝 · 亮色</span>
+            </div>
+            <span class="pane-meta">首页问候光晕 + 液态玻璃输入区</span>
+          </div>
+
+          <div class="home-stage">
+            <aside class="app-sidebar">
+              <div>
+                <div class="sb-head">
+                  <div class="sb-brand">
+                    <span id="sb-logo-home" aria-hidden="true"></span>
+                    <span>Silan</span>
+                  </div>
+                  <div class="sb-new-btn" aria-label="新建对话">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                  </div>
+                </div>
+
+                <div class="sb-group-label">空间</div>
+                <div id="home-spaces"></div>
+
+                <div class="sb-group-label" style="margin-top:10px">最近继续</div>
+                <div class="sb-recent-item">周三下午京都行程放宽方案</div>
+                <div class="sb-recent-item">日语 N2 敬语易错题复盘</div>
+                <div class="sb-recent-item">客厅南阳台植物秋季换盆</div>
+              </div>
+
+              <div class="sb-footer">
+                <div class="user-pill">
+                  <span class="user-avatar">林</span>
+                  <span>林夕 · 本地优先</span>
+                </div>
+                <span>设置</span>
+              </div>
+            </aside>
+
+            <div class="home-canvas">
+              <div class="home-halo" aria-hidden="true"></div>
+              <div class="home-center">
+                <div class="home-emblem" id="home-emblem"></div>
+                <h3 class="home-greeting">晚上好，林夕。今天想一起推进哪件事？</h3>
+                <p class="home-sub">你的空间、笔记与常用偏好都已就绪，可以从任意一项日常事务继续。</p>
+
+                <div class="glass-composer">
+                  <div class="composer-placeholder">
+                    <span class="composer-caret" aria-hidden="true"></span>
+                    <span>继续整理京都五日家庭行程，或者聊聊今天的新想法…</span>
+                  </div>
+                  <div class="composer-bar">
+                    <div class="composer-tools">
+                      <span class="ghost-chip">
+                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                        添加资料
+                      </span>
+                      <span class="ghost-chip">空间：京都秋日家庭行</span>
+                    </div>
+                    <div class="composer-right">
+                      <span class="pane-meta">模型路由 · 自动</span>
+                      <button class="send-btn" type="button" aria-label="发送消息">
+                        <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 12.5V3.5M4.2 7.2L8 3.4l3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="suggestions-grid" id="home-suggestions"></div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Snippet 2: Conversation + Right Shared Artifact -->
+        <article class="snippet-wrap" id="snippet-chat">
+          <div class="window-chrome">
+            <div class="window-dots" aria-hidden="true">
+              <span class="window-dot"></span><span class="window-dot"></span><span class="window-dot"></span>
+            </div>
+            <div class="window-title">
+              <span>片段 ② · 对话工作面与右侧共享成果</span>
+              <span class="window-badge" id="chat-win-badge">澄光钴蓝 · 亮色</span>
+            </div>
+            <span class="pane-meta">思考光感 · 实底阅读 · 实底确认卡</span>
+          </div>
+
+          <div class="chat-stage">
+            <!-- Left/Center Conversation Column (100% Solid Canvas) -->
+            <div class="chat-pane">
+              <div class="pane-header">
+                <div class="pane-header-left">
+                  <span class="space-glyph" id="chat-space-glyph">旅</span>
+                  <span>京都秋日家庭行</span>
+                </div>
+                <span class="pane-meta">共同工作现场 · 已连携 1 份成果</span>
+              </div>
+
+              <div class="chat-stream">
+                <div class="msg-user-row">
+                  <div class="msg-user">
+                    帮我把京都行程里周三下午的安排调宽松一点，父母走太多路会累，顺便更新右侧的行程单。
+                  </div>
+                </div>
+
+                <!-- Thinking State (Luminous Brand Highlight) -->
+                <div class="thinking-pill">
+                  <span class="thinking-orb" id="chat-thinking-logo" aria-hidden="true"></span>
+                  <div>
+                    <span class="thinking-state">思考中</span>
+                    <span>已对照「父母每日步行上限 8,000 步」偏好并核实周三宇治茶室截单时间…</span>
+                  </div>
+                </div>
+
+                <!-- Assistant Reply on Pure Solid Canvas (NO vertical attribution line, NO tinted background) -->
+                <div class="msg-assistant">
+                  <div class="assistant-head">
+                    <span id="chat-reply-logo" aria-hidden="true"></span>
+                    <span>Silan</span>
+                    <span class="pane-meta">刚刚</span>
+                  </div>
+                  <div class="assistant-prose">
+                    <p>
+                      已把周三下午的伏见稻荷大社登山改为宇治川畔慢走与抹茶体验，总步行距离从 11,400 步降到约 6,200 步，并同步更新了右侧行程单的周三段落。
+                    </p>
+                    <p>
+                      另外核对到一个时间前提：平等院表参道茶室周三 16:30 停止入座，因此把午休后的出发时间提前了 30 分钟；你上午手改的「周二清水寺乘出租车直达」已原样保留。
+                      <a href="#snippet-chat" class="inline-link" onclick="return false;">定位到右侧周三段落 ↗</a>
+                    </p>
+                  </div>
+                  <div class="assistant-foot">
+                    <span class="cite-chip">记忆引用 · 每日步行 ≤ 8,000 步</span>
+                    <span class="cite-chip">手改保留 · 周二交通</span>
+                  </div>
+                </div>
+
+                <!-- Solid Confirmation Card (Never Glass) -->
+                <div class="confirm-card">
+                  <div class="confirm-head">
+                    <span class="status-badge warning">
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 2.2L14.2 13H1.8L8 2.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6.3v3.1M8 11.2h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                      等待确认
+                    </span>
+                    <span class="pane-meta">实底确认卡 · 仅 1 处品牌主按钮</span>
+                  </div>
+                  <div class="confirm-receipt">
+                    行程单本地草稿已更新（周三下午），尚未推送到家庭共享日历。
+                  </div>
+                  <div class="confirm-question">
+                    是否将新版周三时间表同步至「家庭日历」并向同行家人发送提醒？
+                  </div>
+                  <div class="confirm-actions">
+                    <button class="btn btn-secondary" type="button">先看修改</button>
+                    <button class="btn btn-brand" type="button">确认同步</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Docked Compact Liquid Glass Composer -->
+              <div class="chat-dock">
+                <div class="glass-composer compact">
+                  <span class="compact-input">继续调整周四行程，或问问行李与交通建议…</span>
+                  <button class="send-btn" type="button" aria-label="发送回复" style="width:30px;height:30px;">
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M8 12.5V3.5M4.2 7.2L8 3.4l3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Shared Artifact Column (100% Solid bg.surface) -->
+            <div class="artifact-pane">
+              <div class="artifact-header">
+                <div class="pane-header-left">
+                  <span>动态笔记</span>
+                  <span class="window-badge">双方共同可编辑</span>
+                </div>
+                <span class="pane-meta">已保存 · 2 分钟前</span>
+              </div>
+
+              <div class="artifact-body">
+                <div class="artifact-title-row">
+                  <div>
+                    <h3 class="artifact-title">京都五日家庭行程单</h3>
+                    <div class="artifact-tags" id="artifact-tags"></div>
+                  </div>
+                  <button class="btn btn-neutral-primary" type="button" style="padding:6px 12px;font-size:12px;">导出 PDF</button>
+                </div>
+
+                <div class="artifact-stats">
+                  <div class="stat-box">
+                    <div class="stat-k">行程天数</div>
+                    <div class="stat-v">5 天 4 晚</div>
+                  </div>
+                  <div class="stat-box">
+                    <div class="stat-k">周三预估步数</div>
+                    <div class="stat-v">6,200 步</div>
+                  </div>
+                  <div class="stat-box">
+                    <div class="stat-k">同行人数</div>
+                    <div class="stat-v">4 人（含父母）</div>
+                  </div>
+                </div>
+
+                <div class="day-block">
+                  <div class="day-head">
+                    <span class="day-title">周二 · 东山与清水寺</span>
+                    <span class="day-note-badge">保留你的手改</span>
+                  </div>
+                  <div class="schedule-list">
+                    <div class="schedule-row">
+                      <span class="schedule-time">09:30</span>
+                      <div class="schedule-text">乘出租车直达清水坂入口 <span class="schedule-sub">（避开早高峰坡道步行）</span></div>
+                    </div>
+                    <div class="schedule-row">
+                      <span class="schedule-time">14:00</span>
+                      <div class="schedule-text">哲学之道慢行与沿河咖啡馆小憩</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="day-block">
+                  <div class="day-head">
+                    <span class="day-title">周三 · 岚山庭院与宇治慢游</span>
+                    <span class="day-note-badge">本次已调宽松</span>
+                  </div>
+                  <div class="schedule-list">
+                    <div class="schedule-row">
+                      <span class="schedule-time">09:30</span>
+                      <div class="schedule-text">天龙寺平路曹源池庭院 <span class="schedule-sub">（全程无台阶，约 2,400 步）</span></div>
+                    </div>
+                    <div class="schedule-row">
+                      <span class="schedule-time">12:15</span>
+                      <div class="schedule-text">岚山豆腐料理午餐，饭后回休息区午歇</div>
+                    </div>
+                    <div class="schedule-row">
+                      <span class="schedule-time">14:30</span>
+                      <div class="schedule-text">乘车前往宇治川畔散步 <span class="schedule-sub">（比原计划提前 30 分钟出发）</span></div>
+                    </div>
+                    <div class="schedule-row">
+                      <span class="schedule-time">15:30</span>
+                      <div class="schedule-text">平等院表参道茶室抹茶甜点 <span class="schedule-sub">（16:30 停止入座前入席）</span></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="info-callout">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style="flex-shrink:0;margin-top:2px;"><circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.5"/><path d="M8 7.2v3.6M8 5.2h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                  <span><strong>出行提醒（信息态独立于品牌色）：</strong>周三 17:00 后宇治河畔降温至 11°C，建议随身带轻薄防风外套。</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 3. Brand 12-Step & Neutral 12-Step Scales -->
+    <section class="section" id="scales">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">Tier 1 Primitive → Tier 2 Semantic</div>
+          <h2 class="section-title">品牌色阶与纯净中性色阶（OKLCH 12 档单调生成）</h2>
+          <p class="section-desc">
+            沿用「原始色板 → 语义角色 → 组件 Token」三层体系与 12 档统一用途分工；彻底告别暖纸怀旧底色，改为纯净中性或极微冷白画布与通透暗曜石基底。点击任意色块可复制 Hex。
+          </p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="scale-block" id="brand-scale-container"></div>
+        <div class="scale-block" id="neutral-scale-container"></div>
+        <div class="surface-ladder" id="surface-ladder"></div>
+      </div>
+    </section>
+
+    <!-- 4. Light, Glow & Liquid Glass Materiality -->
+    <section class="section" id="materiality">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">Optical Materiality · Liquid Glass Discipline</div>
+          <h2 class="section-title">光感、渐变与液态玻璃边界</h2>
+          <p class="section-desc">
+            吸收 Apple Liquid Glass「导航/悬浮层用玻璃，内容层严守实底」与 Dia 极简问候氛围光理念：界面有呼吸感与现代光学亮点，同时零妥协守护长文阅读与关键确认清晰度。
+          </p>
+        </div>
+      </div>
+
+      <div class="mat-grid">
+        <div class="mat-cards">
+          <div class="mat-demo aura-bg">
+            <div>
+              <div class="mat-label">① 首页问候氛围光（Greeting Aura）</div>
+              <div class="mat-note">仅出现在新对话空白页顶部，峰值不透明度 ≤ 13%，双色光学径向漫射，随滚动自然退隐。</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <span id="mat-logo-sample" aria-hidden="true"></span>
+              <span class="mono" style="font-size:11.5px;color:var(--color-text-secondary)" id="mat-aura-token"></span>
+            </div>
+          </div>
+
+          <div class="mat-demo glass-bg">
+            <div>
+              <div class="mat-label">② 悬浮输入区与浮层（Liquid Glass）</div>
+              <div class="mat-note">半透毛玻璃（blur 20px + saturate 185%）配 1px 顶部镜面高光边，用于顶部导航、悬浮输入框与指令浮层。</div>
+            </div>
+            <div class="mat-glass-pill">
+              <span>悬浮命令菜单 · 折射高光</span>
+              <span class="mono" style="font-size:11px;color:var(--color-accent-text)">⌘K</span>
+            </div>
+          </div>
+
+          <div class="mat-demo">
+            <div>
+              <div class="mat-label">③ 思考中光脉冲（Thinking Shimmer）</div>
+              <div class="mat-note">智能体推进任务时的轻盈品牌光带与 Logo 微光，给出生命感而不抢夺正文注意力。</div>
+            </div>
+            <div class="thinking-pill" style="padding:8px 11px;">
+              <span class="thinking-state" style="margin-right:0">思考中</span>
+              <span style="font-size:12px;">正在核对宇治川交通班次…</span>
+            </div>
+          </div>
+
+          <div class="mat-demo">
+            <div>
+              <div class="mat-label">④ 品牌关键时刻（≤ 2% 焦点预算）</div>
+              <div class="mat-note">常规操作按钮退回深墨中性色；品牌实色严守发送键、托付确认、焦点环与激活开关，一眼认出。</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-neutral-primary" type="button" style="padding:6px 12px;font-size:12px;">常规：保存笔记</button>
+              <button class="btn btn-brand" type="button" style="padding:6px 12px;font-size:12px;">关键：确认托付</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="solid-guard">
+          <div>
+            <div class="section-kicker" style="margin-bottom:4px;">NON-NEGOTIABLE SOLID LAYER</div>
+            <div class="mat-label" style="font-size:15px;margin-bottom:4px;">严守实底可读的区域</div>
+            <div class="mat-note">禁止「玻璃叠玻璃」，正文与决策边界永远 100% 不透明实底。</div>
+          </div>
+
+          <div class="solid-guard-item">
+            <div class="mat-label" style="margin-bottom:4px;">对话正文与共同成果区</div>
+            <div class="mat-note">纯白 / 极轻冷灰实底，AAA 级正文对比度（≥ 14:1），长时间阅读、写作、整理零疲劳。</div>
+          </div>
+
+          <div class="solid-guard-item">
+            <div class="mat-label" style="margin-bottom:4px;">托付授权与危险确认卡</div>
+            <div class="mat-note">100% 实底卡片 + 清晰图标与两行诚实回执，无背景透色干扰，确保每一次同意都清清楚楚。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Extended Modern Palette & Functional Status & Contrast Table -->
+    <section class="section" id="extended">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">Clean, Luminous Extended &amp; Functional Scales</div>
+          <h2 class="section-title">现代扩展色（8 色）× 功能状态色（4 态）× 实时对比度核验</h2>
+          <p class="section-desc">
+            参照 Linear / Vercel Geist / Radix 的通透明快感重构扩展色：彻底淘汰陶土、苔绿、绛梅等灰暗大地色，保持清晰色度（C = 0.105–0.215）且远离廉价糖果荧光；状态色常态静默，出现时必配独立几何图标与规范状态词。
+          </p>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-bottom:18px;">
+        <h3 class="panel-title">8 组现代清透扩展色（空间标识 · 标签 · 日历 · 头像 · 图表）</h3>
+        <p class="panel-sub" id="ext-pool-desc"></p>
+        <div class="ext-grid" id="ext-grid"></div>
+      </div>
+
+      <div class="panel" style="margin-bottom:18px;">
+        <h3 class="panel-title">4 组功能状态色（去硬边框红绿灯，色觉障碍友好）</h3>
+        <p class="panel-sub">状态永远不只靠颜色表达：统一搭配差异化几何图标与品牌规范 §5 状态词。</p>
+        <div class="status-grid" id="status-grid"></div>
+        <div class="status-copy-strip">
+          <span><strong>规范实时状态词（品牌规范 §5）：</strong></span>
+          <span>思考中（Thinking） · 处理中（Running） · 等待确认（Waiting） · 已完成（Done） · 未完成（Interrupted）</span>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>语义配对（前景 / 背景）</th>
+              <th>当前模式实测色值</th>
+              <th>WCAG 2.1</th>
+              <th>APCA Lc</th>
+              <th>达标状态</th>
+            </tr>
+          </thead>
+          <tbody id="contrast-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 6. 2025-2026 AI-Native Research & Competitor Map -->
+    <section class="section" id="research">
+      <div class="section-head">
+        <div>
+          <div class="section-kicker">2025–2026 Benchmark Research</div>
+          <h2 class="section-title">AI 原生产品与前沿工具色彩拆解及避撞地图</h2>
+          <p class="section-desc">
+            拆解主流 AI 产品与设计系统如何做到「极简 + 一眼认出」，标出已被占用的品牌色带与 AI 泛滥紫区，确保 Silan 在 360° OKLCH 色环上占据干净、高辨识度的独立位置。
+          </p>
+        </div>
+      </div>
+
+      <div class="research-grid">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>产品 / 系统</th>
+                <th>品牌占位色</th>
+                <th>中性基底</th>
+                <th>品牌出现位置与用量</th>
+                <th>光感 / 扩展策略</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Claude</strong></td>
+                <td><span class="dot-inline" style="background:#D97757"></span>陶土橙 <span class="mono">#D97757</span></td>
+                <td>暖米纸 / 暖炭</td>
+                <td>Logo、发送键、少量高亮（≤ 2%）</td>
+                <td>无玻璃；人文书刊感，与旧版 Silan 易混</td>
+              </tr>
+              <tr>
+                <td><strong>ChatGPT</strong></td>
+                <td><span class="dot-inline" style="background:#111111"></span>纯黑白（退绿）</td>
+                <td>纯白 / 中性灰黑</td>
+                <td>界面几乎零彩色；仅语音球蓝光</td>
+                <td>把色彩全部收束进实时 AI 光球时刻</td>
+              </tr>
+              <tr>
+                <td><strong>Perplexity</strong></td>
+                <td><span class="dot-inline" style="background:#20808D"></span>深青绿 <span class="mono">#20808D</span></td>
+                <td>极淡白 / 深青黑</td>
+                <td>Logo、焦点环、提交钮、引用徽标</td>
+                <td>低饱和学术隐形框架，208° 青带已占位</td>
+              </tr>
+              <tr>
+                <td><strong>Gemini</strong></td>
+                <td><span class="dot-inline" style="background:#1A73E8"></span>谷歌蓝 + 四色光</td>
+                <td>浅蓝灰 <span class="mono">#F0F4F9</span></td>
+                <td>Logo、思考加载与输入框流光</td>
+                <td>多色渐变识别度高，但易显消费级/喧闹</td>
+              </tr>
+              <tr>
+                <td><strong>Linear</strong></td>
+                <td><span class="dot-inline" style="background:#5E6AD2"></span>靛蓝紫 <span class="mono">#5E6AD2</span></td>
+                <td>微冷炭黑 / 冷白</td>
+                <td>LCH 参数引擎；焦点、激活项、微标</td>
+                <td>1px 半透细线 + 明快状态色，275° 已占位</td>
+              </tr>
+              <tr>
+                <td><strong>Vercel Geist</strong></td>
+                <td><span class="dot-inline" style="background:#0070F3"></span>黑白主 + 亮功能色</td>
+                <td>绝对纯黑白 + Alpha</td>
+                <td>结构全黑白，交互蓝与 10 组 P3 色阶</td>
+                <td>证明纯中性画布配高纯清透扩展色最显先进</td>
+              </tr>
+              <tr>
+                <td><strong>Raycast</strong></td>
+                <td><span class="dot-inline" style="background:#FF6363"></span>信号珊瑚红 <span class="mono">#FF6363</span></td>
+                <td>蓝黑 <span class="mono">#07080A</span></td>
+                <td>Logo、顶部氛围光条、激活高亮</td>
+                <td>桌面磨砂面板 + 顶部柔光，23° 珊瑚红已占位</td>
+              </tr>
+              <tr>
+                <td><strong>Arc / Dia</strong></td>
+                <td><span class="dot-inline" style="background:#38BDF8"></span>纯白极简 + 极光晕</td>
+                <td>杂志纯白 <span class="mono">#F8F8F8</span></td>
+                <td>新标签页氛围光、悬浮卡片微光</td>
+                <td>用极克制的环境光替代满屏色块，极简且有记忆点</td>
+              </tr>
+              <tr>
+                <td><strong>Apple Liquid Glass</strong></td>
+                <td>系统自适应高光</td>
+                <td>动态清透 / 实底分层</td>
+                <td>仅导航栏、悬浮控制岛与浮层</td>
+                <td>铁律：内容层严禁毛玻璃，保证正文零失真</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="wheel-card">
+          <div style="text-align:center;">
+            <div class="panel-title">OKLCH 360° 品牌色避撞色环</div>
+            <div class="panel-sub" style="margin-bottom:0;">点击 Silan 候选圆点可直接切换方向</div>
+          </div>
+          <div id="hue-wheel-slot"></div>
+          <div class="wheel-legend">
+            <span><strong>● 大圆：</strong>Silan 4 候选方向</span>
+            <span><strong>○ 灰标：</strong>竞品已占 / 泛滥 AI 紫（293°）避让</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. Designer Recommendation -->
+    <section class="section" id="recommendation">
+      <div class="rec-box">
+        <div class="section-kicker">Designer Recommendation</div>
+        <h2 class="section-title">推荐方向：方向 1 · 澄光钴蓝（Electric Cobalt · <span class="mono">#275AF5</span>）</h2>
+        <div class="rec-grid">
+          <ul class="rec-list">
+            <li><strong>最自然的「先进感」跃迁：</strong>把旧版沉闷暗学院钴蓝（<span class="mono">#2F5FA9</span>，C=0.130）升级为高透光学电光钴蓝（<span class="mono">#275AF5</span>，H=265° / C=0.238），纯度近乎翻倍、明度提亮，并配冰青微折射光晕与纯净雪白基底——一眼就是 2026 AI 原生操作系统，毫无怀旧纸感。</li>
+            <li><strong>与 Ring-0 花瓣 Logo 天生契合：</strong>勿忘我双瓣玻璃几何本来就是为清澈光学蓝设计的，在液态玻璃高光与深色暗曜石底上呈现宝石折射质感，无需强行解释品牌故事。</li>
+            <li><strong>清晰避开所有头部竞品：</strong>比 Linear（275° 灰靛紫）更纯蓝清透、色度高出 50%；比 Perplexity（208° 暗青）更明快有力；去掉 Gemini 的四色彩虹；远离泛滥的 AI 紫（293°）与 Claude 陶土橙（39°）。</li>
+            <li><strong>适合三年长期共事：</strong>高辨识度但零视觉攻击性；搭配 90%+ 纯白/极微冷灰中性界面与 8 组清透扩展色，写作者、家长、学习者、店主和开发者每天打开 8 小时依然耐看。</li>
+          </ul>
+          <div class="rec-alt">
+            <div><strong>什么时候考虑另外三个方向？</strong></div>
+            <div><strong>选「绯晶山茶」<span class="mono">#CD155E</span>：</strong>如果 Lev 希望彻底告别科技蓝、追求全 AI 赛道零撞色的先锋人文标识，冷白极简 + 一抹琉璃山茶极具旗舰雕塑感（需接受品牌色与危险红同属暖红冷粉大区的严格分轨纪律）。</div>
+            <div><strong>选「翠曜翡翠」<span class="mono">#008458</span>：</strong>如果更偏爱生命力、松弛感与「长期生长」气质，翡翠玻璃在纯白和暗曜石上都非常清透耐看，且远离 Perplexity 深青与微信草绿。</div>
+            <div><strong>选「冰川晴蓝」<span class="mono">#0077BA</span>：</strong>如果觉得电光钴蓝能量偏强，希望整体更轻盈、更接近 Apple 晴空液态玻璃的克制空气感，冰川晴蓝是最稳妥的柔和蓝色备选。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* ==============================================================
+         1. Exact OKLCH -> sRGB GamutFit + WCAG 2.1 + APCA W3 0.0.98G
+         ============================================================== */
+      function oklchToLinearSrgb(L, C, Hdeg) {
+        var h = (Hdeg * Math.PI) / 180;
+        var a = C * Math.cos(h);
+        var b = C * Math.sin(h);
+        var l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+        var m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+        var s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+        var l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+        return [
+          +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+          -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+          -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+        ];
+      }
+      function inGamut(rgb) {
+        return rgb[0] >= -1e-6 && rgb[0] <= 1 + 1e-6 &&
+               rgb[1] >= -1e-6 && rgb[1] <= 1 + 1e-6 &&
+               rgb[2] >= -1e-6 && rgb[2] <= 1 + 1e-6;
+      }
+      function linearToByte(v) {
+        v = Math.max(0, Math.min(1, v));
+        var s = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+        return Math.round(Math.max(0, Math.min(1, s)) * 255);
+      }
+      function oklchFit(L, C, H) {
+        var rgb = oklchToLinearSrgb(L, C, H);
+        if (!inGamut(rgb)) {
+          var lo = 0, hi = C;
+          for (var i = 0; i < 26; i++) {
+            var mid = (lo + hi) / 2;
+            if (inGamut(oklchToLinearSrgb(L, mid, H))) lo = mid; else hi = mid;
+          }
+          rgb = oklchToLinearSrgb(L, lo, H);
+        }
+        var bytes = [linearToByte(rgb[0]), linearToByte(rgb[1]), linearToByte(rgb[2])];
+        var hex = "#" + bytes.map(function (b) { return b.toString(16).padStart(2, "0"); }).join("").toUpperCase();
+        return { hex: hex, rgb: bytes, L: L };
+      }
+      function hexToRgb(hex) {
+        var n = parseInt(hex.slice(1), 16);
+        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      }
+      function rgbaStr(rgb, a) {
+        return "rgba(" + rgb[0] + ", " + rgb[1] + ", " + rgb[2] + ", " + a + ")";
+      }
+      function compositeRgb(fg, alpha, bg) {
+        return [
+          Math.round(fg[0] * alpha + bg[0] * (1 - alpha)),
+          Math.round(fg[1] * alpha + bg[1] * (1 - alpha)),
+          Math.round(fg[2] * alpha + bg[2] * (1 - alpha))
+        ];
+      }
+      function rgbToHex(rgb) {
+        return "#" + rgb.map(function (b) { return b.toString(16).padStart(2, "0"); }).join("").toUpperCase();
+      }
+      function relLum(rgb) {
+        function f(v) { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+        return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
+      }
+      function wcagRatio(a, b) {
+        var l1 = relLum(a), l2 = relLum(b);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      }
+      function apcaLc(txtRgb, bgRgb) {
+        function y(c) {
+          return 0.2126729 * Math.pow(c[0] / 255, 2.4) +
+                 0.7151522 * Math.pow(c[1] / 255, 2.4) +
+                 0.0721750 * Math.pow(c[2] / 255, 2.4);
+        }
+        var Yt = y(txtRgb), Yb = y(bgRgb);
+        if (Yt < 0.022) Yt += Math.pow(0.022 - Yt, 1.414);
+        if (Yb < 0.022) Yb += Math.pow(0.022 - Yb, 1.414);
+        if (Math.abs(Yb - Yt) < 0.0005) return 0;
+        var sapc, out;
+        if (Yb > Yt) {
+          sapc = (Math.pow(Yb, 0.56) - Math.pow(Yt, 0.57)) * 1.14;
+          out = sapc < 0.1 ? 0 : (sapc - 0.027) * 100;
+        } else {
+          sapc = (Math.pow(Yb, 0.65) - Math.pow(Yt, 0.62)) * 1.14;
+          out = sapc > -0.1 ? 0 : (sapc + 0.027) * 100;
+        }
+        return out;
+      }
+
+      /* ==============================================================
+         2. Parametric 12-Step OKLCH Generators
+         ============================================================== */
+      var STD_L_LIGHT = [0.990, 0.968, 0.938, 0.898, 0.850, 0.790, 0.715, 0.625, 0.542, 0.488, 0.448, 0.265];
+      var STD_K_LIGHT = [0.055, 0.145, 0.265, 0.390, 0.520, 0.640, 0.770, 0.890, 1.000, 0.960, 0.920, 0.580];
+      var STD_L_DARK  = [0.160, 0.194, 0.234, 0.278, 0.324, 0.376, 0.432, 0.480, 0.512, 0.542, 0.808, 0.920];
+      var STD_K_DARK  = [0.155, 0.260, 0.385, 0.500, 0.600, 0.690, 0.780, 0.870, 1.000, 0.960, 0.740, 0.280];
+
+      var BRT_L_LIGHT = [0.992, 0.974, 0.946, 0.912, 0.874, 0.832, 0.792, 0.765, 0.748, 0.692, 0.468, 0.285];
+      var BRT_K_LIGHT = [0.070, 0.165, 0.300, 0.450, 0.590, 0.720, 0.840, 0.940, 1.000, 0.970, 0.840, 0.550];
+      var BRT_L_DARK  = [0.168, 0.202, 0.244, 0.290, 0.340, 0.400, 0.474, 0.568, 0.755, 0.800, 0.848, 0.930];
+      var BRT_K_DARK  = [0.160, 0.270, 0.400, 0.520, 0.630, 0.730, 0.830, 0.920, 0.960, 0.920, 0.780, 0.320];
+
+      var NEU_L_LIGHT = [1.000, 0.980, 0.960, 0.935, 0.900, 0.855, 0.798, 0.735, 0.625, 0.545, 0.458, 0.185];
+      var NEU_K_LIGHT = [0.000, 0.550, 0.800, 0.920, 1.000, 1.000, 1.000, 1.000, 0.950, 0.950, 0.950, 0.720];
+      var NEU_L_DARK  = [0.155, 0.188, 0.222, 0.262, 0.308, 0.360, 0.422, 0.488, 0.585, 0.668, 0.778, 0.960];
+      var NEU_K_DARK  = [0.850, 0.950, 1.000, 1.000, 1.000, 0.950, 0.920, 0.880, 0.820, 0.760, 0.650, 0.400];
+
+      function generateColorScale(spec, mode) {
+        var isDark = mode === "dark";
+        var isBrt = spec.curve === "brt";
+        var Ls = (isBrt ? (isDark ? BRT_L_DARK : BRT_L_LIGHT) : (isDark ? STD_L_DARK : STD_L_LIGHT)).slice();
+        var Ks = isBrt ? (isDark ? BRT_K_DARK : BRT_K_LIGHT) : (isDark ? STD_K_DARK : STD_K_LIGHT);
+        if (!isBrt) {
+          if (!isDark) {
+            Ls[8] = spec.L9L;
+            Ls[9] = spec.L9L - 0.048;
+            Ls[10] = Math.min(0.452, spec.L9L - 0.088);
+          } else {
+            Ls[8] = spec.L9D;
+            Ls[9] = spec.L9D + 0.030;
+          }
+        }
+        var alphaMode = isDark ? 0.96 : 1.0;
+        return Ls.map(function (L, idx) {
+          return oklchFit(L, spec.C * Ks[idx] * alphaMode, spec.H);
+        });
+      }
+
+      function generateNeutralScale(H, C_light, C_dark, mode) {
+        var isDark = mode === "dark";
+        var Ls = isDark ? NEU_L_DARK : NEU_L_LIGHT;
+        var Ks = isDark ? NEU_K_DARK : NEU_K_LIGHT;
+        var Cmax = isDark ? C_dark : C_light;
+        return Ls.map(function (L, idx) {
+          return oklchFit(L, Cmax * Ks[idx], H);
+        });
+      }
+
+      /* ==============================================================
+         3. Shared Modern Extended & Status Definitions
+         ============================================================== */
+      var EXT_DEFS = [
+        { id: "sky",     zh: "晴空蓝", en: "Sky",     H: 232, C: 0.125, curve: "std", L9L: 0.548, L9D: 0.516, sample: "旅行" },
+        { id: "iris",    zh: "电靛蓝", en: "Iris",    H: 277, C: 0.205, curve: "std", L9L: 0.538, L9D: 0.520, sample: "研究" },
+        { id: "violet",  zh: "晶兰紫", en: "Violet",  H: 304, C: 0.215, curve: "std", L9L: 0.534, L9D: 0.518, sample: "阅读" },
+        { id: "rose",    zh: "莓光粉", en: "Rose",    H:   6, C: 0.212, curve: "std", L9L: 0.550, L9D: 0.522, sample: "家庭" },
+        { id: "coral",   zh: "日光橘", en: "Coral",   H:  40, C: 0.175, curve: "std", L9L: 0.568, L9D: 0.534, sample: "餐饮" },
+        { id: "amber",   zh: "曜琥金", en: "Amber",   H:  78, C: 0.168, curve: "brt",                          sample: "备忘" },
+        { id: "emerald", zh: "清翠绿", en: "Emerald", H: 155, C: 0.130, curve: "std", L9L: 0.542, L9D: 0.514, sample: "植物" },
+        { id: "cyan",    zh: "海盐青", en: "Cyan",    H: 202, C: 0.105, curve: "std", L9L: 0.545, L9D: 0.516, sample: "语言" }
+      ];
+      var DANGER_DEF = { id: "crimson", zh: "朱绯红", en: "Crimson", H: 26, C: 0.210, curve: "std", L9L: 0.545, L9D: 0.522 };
+
+      /* ==============================================================
+         4. Four Complete Brand Color Directions
+         ============================================================== */
+      var DIRECTIONS = {
+        cobalt: {
+          id: "cobalt",
+          zh: "澄光钴蓝",
+          en: "Electric Cobalt",
+          recommended: true,
+          tag: "现代电光钴蓝进化 · 首选推荐",
+          oneLiner: "清澈、理性、光学折射感极强的 2026 电光钴蓝：彻底告别旧版暗学院蓝与暖纸怀旧，让 Silan 勿忘我玻璃花瓣在纯白与深曜石上真正发光。",
+          diffHtml: "<strong>与竞品及旧版区分：</strong>相比旧版 Silan <span class='mono'>#2F5FA9</span>（C=0.130）色度提升近倍、明度更高；比 Linear 靛紫（275°）更纯蓝清透且色度高 50%；远离 Perplexity 深青（208°）、Claude 陶土橙（39°）与泛滥 AI 紫（293°）；比 ChatGPT 纯黑白多一道极具辨识度的光学品牌锚点。",
+          brand: { id: "cobalt", zh: "澄光钴蓝", H: 265, C: 0.238, curve: "std", L9L: 0.538, L9D: 0.520 },
+          neutral: { name: "冷瓷白 / 曜石青灰", H: 258, C_light: 0.0046, C_dark: 0.0068 },
+          auraLight: ["rgba(39, 90, 245, 0.14)", "rgba(56, 189, 248, 0.12)"],
+          auraDark:  ["rgba(64, 118, 255, 0.24)", "rgba(56, 189, 248, 0.16)"],
+          auraDesc: "Cobalt 265° × Ice Cyan 215° 光学漫射",
+          infoId: "sky",
+          successId: "emerald",
+          excludeAutoPool: ["iris", "amber"],
+          spaceHues: ["sky", "cyan", "emerald"],
+          logo: {
+            sqBg: ["#3E7BFF", "#275AF5", "#1438B8"],
+            sqCaustic: "#8CD8FF",
+            sqSide: "#DCEBFF",
+            qgS: ["#5A96FF", "#275AF5", "#1840BF"],
+            qgT: ["#7CC2FF", "#346BFF", "#1D4BD4"],
+            qgSpecMid: "#D8EEFF",
+            qgSpecEnd: "#1E4AC7",
+            qgEye: "#9EE7FF"
+          }
+        },
+        azure: {
+          id: "azure",
+          zh: "冰川晴蓝",
+          en: "Glacier Azure",
+          recommended: false,
+          tag: "轻盈通透蓝 · 空气与液态玻璃感",
+          oneLiner: "像晴空穿透冰川玻璃的清澈晴蓝：比电光钴蓝更轻盈克制，零视觉压迫，用极淡晴空微光与冷霜白基底营造开放、通透的个人空间。",
+          diffHtml: "<strong>与竞品及旧版区分：</strong>位于 244° 晴空蓝带，比 Perplexity 暗青（208°）明显更蓝更亮（拉开 36°）；比 Linear（275°）零紫感；比旧版沉闷钴蓝轻盈通透，视觉张力比电光钴蓝更克制，贴近 Apple 液态玻璃的清澈空气感。",
+          brand: { id: "azure", zh: "冰川晴蓝", H: 244, C: 0.145, curve: "std", L9L: 0.550, L9D: 0.518 },
+          neutral: { name: "冰霜净白 / 深夜海岩", H: 235, C_light: 0.0042, C_dark: 0.0060 },
+          auraLight: ["rgba(0, 148, 232, 0.13)", "rgba(103, 232, 249, 0.12)"],
+          auraDark:  ["rgba(14, 165, 233, 0.22)", "rgba(56, 189, 248, 0.15)"],
+          auraDesc: "Glacier 244° × Frost Aqua 200° 晴空漫射",
+          infoId: "iris",
+          successId: "emerald",
+          excludeAutoPool: ["sky", "amber"],
+          spaceHues: ["coral", "violet", "emerald"],
+          logo: {
+            sqBg: ["#19A0E8", "#0077BA", "#004D82"],
+            sqCaustic: "#A3F0FF",
+            sqSide: "#D9F5FF",
+            qgS: ["#32B2F5", "#0077BA", "#00558E"],
+            qgT: ["#68D3FF", "#0A8AD1", "#0064A3"],
+            qgSpecMid: "#D8F6FF",
+            qgSpecEnd: "#005B94",
+            qgEye: "#B5F7FF"
+          }
+        },
+        viridian: {
+          id: "viridian",
+          zh: "翠曜翡翠",
+          en: "Luminous Viridian",
+          recommended: false,
+          tag: "非蓝方向 ① · 鲜活宝石翡翠玻璃",
+          oneLiner: "如日光穿过切面翡翠的清澄宝石绿：既有持久生长的生命力与松弛专注感，又保持纯净冷白画布的现代克制，毫无旧版苔绿的灰暗怀旧。",
+          diffHtml: "<strong>与竞品及旧版区分：</strong>位于 161° 宝石翡翠区，比 Perplexity 暗蓝青（208°）拉开整整 47°；比微信亮草绿（151°、L=0.71）更深邃高透，像光学玉石而非社交荧光绿；与 Claude 橙、Linear 靛紫、ChatGPT 黑白完全错开。",
+          brand: { id: "viridian", zh: "翠曜翡翠", H: 161, C: 0.122, curve: "std", L9L: 0.542, L9D: 0.514 },
+          neutral: { name: "矿物纯白 / 暗曜玉炭", H: 170, C_light: 0.0026, C_dark: 0.0044 },
+          auraLight: ["rgba(16, 185, 129, 0.13)", "rgba(45, 212, 191, 0.11)"],
+          auraDark:  ["rgba(16, 185, 129, 0.22)", "rgba(45, 212, 191, 0.15)"],
+          auraDesc: "Viridian 161° × Aurora Mint 176° 翡翠折射",
+          infoId: "sky",
+          successId: "emerald",
+          excludeAutoPool: ["emerald", "amber"],
+          spaceHues: ["sky", "coral", "iris"],
+          logo: {
+            sqBg: ["#1BB07B", "#008458", "#00563A"],
+            sqCaustic: "#8FFFD8",
+            sqSide: "#D9FFF0",
+            qgS: ["#2EC28C", "#008458", "#006141"],
+            qgT: ["#5CE0AD", "#0C9968", "#00704B"],
+            qgSpecMid: "#D8FFEF",
+            qgSpecEnd: "#006644",
+            qgEye: "#9EFFDC"
+          }
+        },
+        camellia: {
+          id: "camellia",
+          zh: "绯晶山茶",
+          en: "Optical Camellia",
+          recommended: false,
+          tag: "非蓝方向 ② · 建筑冷白 × 绯晶人文亮点",
+          oneLiner: "极简建筑冷白画布上的一枚琉璃绯红山茶：零暖纸怀旧，用极克制的宝石玫红点亮 Logo、发送键与微光，在冷静与温度之间建立过目不忘的张力。",
+          diffHtml: "<strong>与竞品及旧版区分：</strong>独占 6° 宝石山茶带——2026 头部 AI 产品全线空白！距 Claude 陶土橙（39°）33°、距 Raycast 暖番茄红（23°）17°、距危险朱红（26°）20° 且气质偏向清冷水晶玫，绝不滑向复古暖调或廉价糖果粉。",
+          brand: { id: "camellia", zh: "绯晶山茶", H: 6, C: 0.212, curve: "std", L9L: 0.550, L9D: 0.522 },
+          neutral: { name: "建筑纯白 / 纯粹暗曜", H: 265, C_light: 0.0018, C_dark: 0.0030 },
+          auraLight: ["rgba(214, 28, 103, 0.11)", "rgba(192, 132, 252, 0.10)"],
+          auraDark:  ["rgba(236, 72, 153, 0.22)", "rgba(192, 132, 252, 0.14)"],
+          auraDesc: "Camellia 6° × Soft Prism 315° 晶透微光",
+          infoId: "sky",
+          successId: "emerald",
+          excludeAutoPool: ["rose", "amber"],
+          spaceHues: ["sky", "emerald", "iris"],
+          logo: {
+            sqBg: ["#F23B82", "#CD155E", "#8E083E"],
+            sqCaustic: "#FFB3D1",
+            sqSide: "#FFE0EC",
+            qgS: ["#FA5293", "#CD155E", "#990B44"],
+            qgT: ["#FF7FB0", "#DE226C", "#AD0F4F"],
+            qgSpecMid: "#FFE0ED",
+            qgSpecEnd: "#A30E4B",
+            qgEye: "#FFC4DC"
+          }
+        }
+      };
+
+      /* ==============================================================
+         5. Ring-0 Exact Geometry Logo Renderers (NEVER modify paths)
+         ============================================================== */
+      function renderLogoSquircle(uid, p, size) {
+        return (
+          '<svg xmlns="http://www.w3.org/2000/svg" width="' + size + '" height="' + size + '" viewBox="0 0 1024 1024" role="img" aria-label="Silan App Icon">' +
+          '<defs>' +
+            '<clipPath id="' + uid + '-sq"><rect width="1024" height="1024" rx="225.28"/></clipPath>' +
+            '<linearGradient id="' + uid + '-bg" x1="0.10" y1="0" x2="0.88" y2="1">' +
+              '<stop offset="0%" stop-color="' + p.sqBg[0] + '"/>' +
+              '<stop offset="52%" stop-color="' + p.sqBg[1] + '"/>' +
+              '<stop offset="100%" stop-color="' + p.sqBg[2] + '"/>' +
+            '</linearGradient>' +
+            '<radialGradient id="' + uid + '-cs" cx="0.68" cy="0.68" r="0.50">' +
+              '<stop offset="0%" stop-color="' + p.sqCaustic + '" stop-opacity="0.42"/>' +
+              '<stop offset="100%" stop-color="' + p.sqBg[2] + '" stop-opacity="0"/>' +
+            '</radialGradient>' +
+          '</defs>' +
+          '<g clip-path="url(#' + uid + '-sq)">' +
+            '<rect width="1024" height="1024" fill="url(#' + uid + '-bg)"/>' +
+            '<rect width="1024" height="1024" fill="url(#' + uid + '-cs)"/>' +
+            '<path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="' + p.sqSide + '" fill-opacity="0.62"/>' +
+            '<path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.95"/>' +
+            '<path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.72"/>' +
+            '<path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.95"/>' +
+            '<rect x="10" y="10" width="1004" height="1004" rx="216" fill="none" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="14"/>' +
+          '</g></svg>'
+        );
+      }
+
+      function renderLogoQuarterGlass(uid, p, size) {
+        return (
+          '<svg xmlns="http://www.w3.org/2000/svg" width="' + size + '" height="' + size + '" viewBox="220 220 710 710" role="img" aria-label="Silan Quarter Glass Logo">' +
+          '<defs>' +
+            '<clipPath id="' + uid + '-qd"><rect width="896" height="896"/></clipPath>' +
+            '<clipPath id="' + uid + '-cp"><path d="M0 -550.4A115.2 115.2 0 0 1 -47.71 -560.74A169.92 169.92 0 0 0 -248.43 -297.08L-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31L248.43 -297.08A169.92 169.92 0 0 0 47.71 -560.74A115.2 115.2 0 0 1 0 -550.4Z"/></clipPath>' +
+            '<linearGradient id="' + uid + '-gs" x1="0.15" y1="0" x2="0.85" y2="1">' +
+              '<stop offset="0%" stop-color="' + p.qgS[0] + '" stop-opacity="0.82"/>' +
+              '<stop offset="52%" stop-color="' + p.qgS[1] + '" stop-opacity="0.90"/>' +
+              '<stop offset="100%" stop-color="' + p.qgS[2] + '" stop-opacity="0.86"/>' +
+            '</linearGradient>' +
+            '<linearGradient id="' + uid + '-gt" x1="0.10" y1="0" x2="0.90" y2="1">' +
+              '<stop offset="0%" stop-color="' + p.qgT[0] + '" stop-opacity="0.85"/>' +
+              '<stop offset="52%" stop-color="' + p.qgT[1] + '" stop-opacity="0.90"/>' +
+              '<stop offset="100%" stop-color="' + p.qgT[2] + '" stop-opacity="0.86"/>' +
+            '</linearGradient>' +
+            '<linearGradient id="' + uid + '-ss" x1="0.15" y1="0" x2="0.85" y2="1">' +
+              '<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>' +
+              '<stop offset="50%" stop-color="' + p.qgSpecMid + '" stop-opacity="0.64"/>' +
+              '<stop offset="100%" stop-color="' + p.qgSpecEnd + '" stop-opacity="0.65"/>' +
+            '</linearGradient>' +
+            '<linearGradient id="' + uid + '-st" x1="0.15" y1="0" x2="0.85" y2="1">' +
+              '<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>' +
+              '<stop offset="50%" stop-color="' + p.qgSpecMid + '" stop-opacity="0.70"/>' +
+              '<stop offset="100%" stop-color="' + p.qgSpecEnd + '" stop-opacity="0.72"/>' +
+            '</linearGradient>' +
+            '<linearGradient id="' + uid + '-ey" x1="0" y1="1" x2="1" y2="0">' +
+              '<stop offset="0%" stop-color="' + p.qgEye + '" stop-opacity="0.68"/>' +
+              '<stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.98"/>' +
+              '<stop offset="100%" stop-color="' + p.qgEye + '" stop-opacity="0.68"/>' +
+            '</linearGradient>' +
+          '</defs>' +
+          '<g clip-path="url(#' + uid + '-qd)"><g transform="translate(896 896)">' +
+            '<g transform="rotate(-72)"><g clip-path="url(#' + uid + '-cp)">' +
+              '<path d="M0 -550.4A115.2 115.2 0 0 1 -47.71 -560.74A169.92 169.92 0 0 0 -248.43 -297.08L-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31L248.43 -297.08A169.92 169.92 0 0 0 47.71 -560.74A115.2 115.2 0 0 1 0 -550.4Z" fill="url(#' + uid + '-gs)"/>' +
+              '<path d="M-87.23 -104.31L-248.43 -297.08A169.92 169.92 0 0 1 -47.71 -560.74A115.2 115.2 0 0 0 0 -550.4A115.2 115.2 0 0 0 47.71 -560.74A169.92 169.92 0 0 1 248.43 -297.08L87.23 -104.31" fill="none" stroke="url(#' + uid + '-ss)" stroke-width="22" opacity="0.22"/>' +
+              '<path d="M-87.23 -104.31L-248.43 -297.08A169.92 169.92 0 0 1 -47.71 -560.74A115.2 115.2 0 0 0 0 -550.4A115.2 115.2 0 0 0 47.71 -560.74A169.92 169.92 0 0 1 248.43 -297.08L87.23 -104.31" fill="none" stroke="url(#' + uid + '-ss)" stroke-width="10"/>' +
+              '<path d="M-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31" fill="none" stroke="url(#' + uid + '-ey)" stroke-width="11"/>' +
+            '</g></g>' +
+            '<g clip-path="url(#' + uid + '-cp)">' +
+              '<path d="M0 -550.4A115.2 115.2 0 0 1 -47.71 -560.74A169.92 169.92 0 0 0 -248.43 -297.08L-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31L248.43 -297.08A169.92 169.92 0 0 0 47.71 -560.74A115.2 115.2 0 0 1 0 -550.4Z" fill="url(#' + uid + '-gt)"/>' +
+              '<path d="M-87.23 -104.31L-248.43 -297.08A169.92 169.92 0 0 1 -47.71 -560.74A115.2 115.2 0 0 0 0 -550.4A115.2 115.2 0 0 0 47.71 -560.74A169.92 169.92 0 0 1 248.43 -297.08L87.23 -104.31" fill="none" stroke="url(#' + uid + '-st)" stroke-width="24" opacity="0.24"/>' +
+              '<path d="M-87.23 -104.31L-248.43 -297.08A169.92 169.92 0 0 1 -47.71 -560.74A115.2 115.2 0 0 0 0 -550.4A115.2 115.2 0 0 0 47.71 -560.74A169.92 169.92 0 0 1 248.43 -297.08L87.23 -104.31" fill="none" stroke="url(#' + uid + '-st)" stroke-width="11"/>' +
+              '<path d="M-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31" fill="none" stroke="url(#' + uid + '-ey)" stroke-width="11"/>' +
+            '</g>' +
+          '</g></g></svg>'
+        );
+      }
+
+      function renderLogoMono(size, color) {
+        return (
+          '<svg xmlns="http://www.w3.org/2000/svg" width="' + size + '" height="' + Math.round(size * 580 / 608) + '" viewBox="296 324 608 580" role="img" aria-label="Silan Monochrome Logo" style="color:' + color + ';display:block;">' +
+            '<path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="currentColor" fill-opacity="0.62"/>' +
+            '<path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="currentColor"/>' +
+          '</svg>'
+        );
+      }
+
+      /* ==============================================================
+         6. OKLCH 360° Competitor Hue Map SVG
+         ============================================================== */
+      function renderHueWheel(activeDirId) {
+        var cx = 172, cy = 158, rRing = 96;
+        var svg = '<svg width="344" height="316" viewBox="0 0 344 316" role="img" aria-label="OKLCH 品牌色相避撞环" style="max-width:100%;height:auto;">';
+        // Smooth ring built from 72 segments in OKLCH
+        for (var deg = 0; deg < 360; deg += 5) {
+          var a1 = ((deg - 90) * Math.PI) / 180;
+          var a2 = ((deg + 6 - 90) * Math.PI) / 180;
+          var x1 = cx + rRing * Math.cos(a1), y1 = cy + rRing * Math.sin(a1);
+          var x2 = cx + rRing * Math.cos(a2), y2 = cy + rRing * Math.sin(a2);
+          var col = oklchFit(0.68, 0.145, deg).hex;
+          svg += '<line x1="' + x1.toFixed(1) + '" y1="' + y1.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '" stroke="' + col + '" stroke-width="11" stroke-linecap="round" opacity="0.34"/>';
+        }
+        // Center ChatGPT monochrome note
+        svg += '<circle cx="' + cx + '" cy="' + cy + '" r="34" fill="var(--color-bg-canvas)" stroke="var(--color-border-subtle)" stroke-width="1"/>';
+        svg += '<text x="' + cx + '" y="' + (cy - 4) + '" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--color-text-secondary)">ChatGPT</text>';
+        svg += '<text x="' + cx + '" y="' + (cy + 10) + '" text-anchor="middle" font-size="9.5" fill="var(--color-text-placeholder)">纯黑白 (C=0)</text>';
+
+        var competitors = [
+          { name: "Raycast", H: 23, hex: "#FF6363", lx: cx + 28, ly: cy - 66 },
+          { name: "Claude", H: 39, hex: "#D97757", lx: cx + 56, ly: cy - 42 },
+          { name: "Perplexity", H: 209, hex: "#20808D", lx: cx - 34, ly: cy + 62 },
+          { name: "Linear", H: 275, hex: "#5E6AD2", lx: cx - 64, ly: cy + 4 },
+          { name: "AI紫区", H: 295, hex: "#7C3AED", lx: cx - 58, ly: cy - 28 }
+        ];
+        competitors.forEach(function (c) {
+          var rad = ((c.H - 90) * Math.PI) / 180;
+          var px = cx + rRing * Math.cos(rad), py = cy + rRing * Math.sin(rad);
+          svg += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="4.5" fill="' + c.hex + '" stroke="var(--color-bg-canvas)" stroke-width="1.5" opacity="0.88"/>';
+          svg += '<text x="' + c.lx.toFixed(1) + '" y="' + c.ly.toFixed(1) + '" text-anchor="middle" font-size="9.5" fill="var(--color-text-placeholder)">' + c.name + '</text>';
+        });
+
+        var silanLabelPos = {
+          cobalt:   { dx: -136, dy: 8,   anchor: "middle" },
+          azure:    { dx: -120, dy: 52,  anchor: "middle" },
+          viridian: { dx: 44,   dy: 118, anchor: "middle" },
+          camellia: { dx: 14,   dy: -116, anchor: "middle" }
+        };
+        Object.keys(DIRECTIONS).forEach(function (key) {
+          var d = DIRECTIONS[key];
+          var hex = generateColorScale(d.brand, "light")[8].hex;
+          var rad = ((d.brand.H - 90) * Math.PI) / 180;
+          var px = cx + rRing * Math.cos(rad), py = cy + rRing * Math.sin(rad);
+          var pos = silanLabelPos[key];
+          var lx = cx + pos.dx, ly = cy + pos.dy;
+          var isAct = key === activeDirId;
+          svg += '<g style="cursor:pointer" data-wheel-dir="' + key + '">';
+          if (isAct) {
+            svg += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="14" fill="' + hex + '" opacity="0.22"/>';
+          }
+          svg += '<circle cx="' + px.toFixed(1) + '" cy="' + py.toFixed(1) + '" r="' + (isAct ? 8.5 : 6.5) + '" fill="' + hex + '" stroke="#FFFFFF" stroke-width="2"/>';
+          svg += '<text x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '" text-anchor="' + pos.anchor + '" font-size="' + (isAct ? 11 : 10) + '" font-weight="' + (isAct ? 700 : 550) + '" fill="' + (isAct ? "var(--color-text-primary)" : "var(--color-text-secondary)") + '">' + d.zh + '</text>';
+          svg += '</g>';
+        });
+        svg += "</svg>";
+        return svg;
+      }
+
+      /* ==============================================================
+         7. State, Token Application & Full UI Rendering
+         ============================================================== */
+      var state = { dir: "cobalt", mode: "light" };
+
+      function applyParamsFromUrl() {
+        var params = new URLSearchParams(window.location.search);
+        var d = params.get("dir");
+        var m = params.get("mode");
+        if (d && DIRECTIONS[d]) state.dir = d;
+        if (m === "light" || m === "dark") state.mode = m;
+      }
+
+      function showToast(msg) {
+        var el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(function () { el.classList.remove("show"); }, 1600);
+      }
+
+      function copyHex(hex, label) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(hex).catch(function () {});
+        }
+        showToast("已复制 " + (label ? label + " " : "") + hex);
+      }
+
+      function renderScaleHTML(title, formula, scale, mode) {
+        var steps = scale.map(function (s, i) {
+          var num = i + 1;
+          var txtColor = (mode === "light" ? (i >= 7 ? "#FFFFFF" : "#11131A") : (i >= 7 ? "#11131A" : "#F2F4F8"));
+          // Ensure step 9/10 text inside swatch itself is always readable
+          if (wcagRatio(s.rgb, hexToRgb(txtColor)) < 4.2) {
+            txtColor = wcagRatio(s.rgb, [255, 255, 255]) >= wcagRatio(s.rgb, [17, 19, 26]) ? "#FFFFFF" : "#11131A";
+          }
+          return (
+            '<button type="button" class="swatch" data-copy-hex="' + s.hex + '" data-copy-label="' + title + ' ' + num + '">' +
+              '<div class="swatch-fill" style="background:' + s.hex + ';color:' + txtColor + ';">' +
+                '<span>' + num + '</span>' +
+              '</div>' +
+              '<div class="swatch-info">' +
+                '<span>' + s.hex + '</span>' +
+                '<span class="swatch-l">L ' + s.L.toFixed(3) + '</span>' +
+              '</div>' +
+            '</button>'
+          );
+        }).join("");
+
+        return (
+          '<div class="scale-meta">' +
+            '<span class="scale-name">' + title + '</span>' +
+            '<span class="scale-formula">' + formula + ' · 明度 L 严格单调</span>' +
+          '</div>' +
+          '<div class="scale-groups">' +
+            '<div class="scale-group-tag">1–2 画布与极浅底</div>' +
+            '<div class="scale-group-tag">3–5 交互组件面</div>' +
+            '<div class="scale-group-tag">6–8 边框与退场</div>' +
+            '<div class="scale-group-tag">9–10 实色与悬停</div>' +
+            '<div class="scale-group-tag">11–12 文字层级</div>' +
+          '</div>' +
+          '<div class="scale-row">' + steps + '</div>'
+        );
+      }
+
+      function renderAll() {
+        var d = DIRECTIONS[state.dir];
+        var mode = state.mode;
+        var isDark = mode === "dark";
+        var root = document.documentElement;
+        root.setAttribute("data-dir", d.id);
+        root.setAttribute("data-mode", mode);
+
+        // Compute scales for active direction & mode
+        var brandScale = generateColorScale(d.brand, mode);
+        var brandLight = generateColorScale(d.brand, "light");
+        var brandDark  = generateColorScale(d.brand, "dark");
+        var neuScale = generateNeutralScale(d.neutral.H, d.neutral.C_light, d.neutral.C_dark, mode);
+
+        var extMap = {};
+        EXT_DEFS.forEach(function (ed) {
+          extMap[ed.id] = generateColorScale(ed, mode);
+        });
+        var dangerScale = generateColorScale(DANGER_DEF, mode);
+        var infoScale = extMap[d.infoId];
+        var warnScale = extMap["amber"];
+        var succScale = extMap[d.successId];
+
+        // Semantic surface mapping
+        var bgSunken   = isDark ? neuScale[0] : neuScale[2];
+        var bgCanvas   = isDark ? neuScale[1] : neuScale[0];
+        var bgSurface  = isDark ? neuScale[2] : neuScale[1];
+        var bgFloating = isDark ? neuScale[3] : neuScale[0];
+        var inkBase    = isDark ? [246, 248, 255] : neuScale[11].rgb;
+        var accentAlphaBase = isDark ? brandScale[10].rgb : brandScale[8].rgb;
+        var auraPair = isDark ? d.auraDark : d.auraLight;
+
+        var vars = {
+          "--color-bg-sunken": bgSunken.hex,
+          "--color-bg-canvas": bgCanvas.hex,
+          "--color-bg-surface": bgSurface.hex,
+          "--color-bg-floating": bgFloating.hex,
+          "--color-bg-user-bubble": isDark ? rgbaStr(inkBase, 0.08) : neuScale[2].hex,
+          "--color-bg-inverse": neuScale[11].hex,
+          "--color-text-primary": neuScale[11].hex,
+          "--color-text-secondary": neuScale[10].hex,
+          "--color-text-placeholder": neuScale[8].hex,
+          "--color-text-disabled": neuScale[7].hex,
+          "--color-text-inverse": isDark ? neuScale[0].hex : "#FFFFFF",
+          "--color-border-subtle": rgbaStr(inkBase, isDark ? 0.08 : 0.075),
+          "--color-border-default": rgbaStr(inkBase, isDark ? 0.14 : 0.13),
+          "--color-border-strong": rgbaStr(inkBase, isDark ? 0.25 : 0.24),
+          "--color-border-control": rgbaStr(inkBase, isDark ? 0.44 : 0.46),
+          "--color-border-focus": isDark ? brandScale[10].hex : brandScale[8].hex,
+          "--color-interactive-subtle": rgbaStr(inkBase, isDark ? 0.05 : 0.036),
+          "--color-interactive-hover": rgbaStr(inkBase, isDark ? 0.09 : 0.068),
+          "--color-interactive-active": rgbaStr(inkBase, isDark ? 0.14 : 0.11),
+          "--color-interactive-selected": rgbaStr(inkBase, isDark ? 0.11 : 0.075),
+          "--color-action-primary-bg": neuScale[11].hex,
+          "--color-action-primary-bg-hover": isDark ? "#FFFFFF" : oklchFit(0.27, d.neutral.C_light, d.neutral.H).hex,
+          "--color-action-primary-fg": isDark ? neuScale[0].hex : "#FFFFFF",
+          "--color-action-secondary-bg": isDark ? rgbaStr(inkBase, 0.06) : "#FFFFFF",
+          "--color-action-secondary-bg-hover": isDark ? rgbaStr(inkBase, 0.11) : neuScale[1].hex,
+          "--color-accent-solid": brandScale[8].hex,
+          "--color-accent-solid-hover": brandScale[9].hex,
+          "--color-accent-on-solid": "#FFFFFF",
+          "--color-accent-text": brandScale[10].hex,
+          "--color-accent-bg": rgbaStr(accentAlphaBase, isDark ? 0.14 : 0.085),
+          "--color-accent-bg-hover": rgbaStr(accentAlphaBase, isDark ? 0.21 : 0.14),
+          "--color-accent-border": rgbaStr(accentAlphaBase, isDark ? 0.34 : 0.26),
+          "--color-glass-bg": isDark ? rgbaStr(bgFloating.rgb, 0.72) : "rgba(255, 255, 255, 0.78)",
+          "--color-glass-nav": isDark ? rgbaStr(bgCanvas.rgb, 0.78) : "rgba(255, 255, 255, 0.78)",
+          "--color-glass-outer": isDark ? "rgba(255, 255, 255, 0.13)" : "rgba(17, 19, 26, 0.09)",
+          "--color-glass-specular": isDark ? "inset 0 1px 0 rgba(255, 255, 255, 0.14)" : "inset 0 1px 0 rgba(255, 255, 255, 0.90)",
+          "--color-aura-1": auraPair[0],
+          "--color-aura-2": auraPair[1],
+          "--color-aura-ring": rgbaStr(accentAlphaBase, isDark ? 0.30 : 0.18),
+          "--color-shimmer-a": rgbaStr(accentAlphaBase, isDark ? 0.07 : 0.045),
+          "--color-shimmer-b": rgbaStr(accentAlphaBase, isDark ? 0.17 : 0.11),
+          "--color-status-info-text": infoScale[10].hex,
+          "--color-status-info-solid": infoScale[8].hex,
+          "--color-status-info-on-solid": "#FFFFFF",
+          "--color-status-info-bg": rgbaStr(isDark ? infoScale[10].rgb : infoScale[8].rgb, isDark ? 0.14 : 0.09),
+          "--color-status-warning-text": warnScale[10].hex,
+          "--color-status-warning-solid": warnScale[8].hex,
+          "--color-status-warning-on-solid": "#11131A",
+          "--color-status-warning-bg": rgbaStr(isDark ? warnScale[10].rgb : warnScale[8].rgb, isDark ? 0.15 : 0.12),
+          "--color-status-danger-text": dangerScale[10].hex,
+          "--color-status-danger-solid": dangerScale[8].hex,
+          "--color-status-danger-on-solid": "#FFFFFF",
+          "--color-status-danger-bg": rgbaStr(isDark ? dangerScale[10].rgb : dangerScale[8].rgb, isDark ? 0.15 : 0.09),
+          "--color-status-success-text": succScale[10].hex,
+          "--color-status-success-solid": succScale[8].hex,
+          "--color-status-success-on-solid": "#FFFFFF",
+          "--color-status-success-bg": rgbaStr(isDark ? succScale[10].rgb : succScale[8].rgb, isDark ? 0.14 : 0.09)
+        };
+        Object.keys(vars).forEach(function (k) { root.style.setProperty(k, vars[k]); });
+
+        // Update top nav buttons & logos
+        document.querySelectorAll("[data-dir-btn]").forEach(function (btn) {
+          btn.setAttribute("aria-pressed", btn.getAttribute("data-dir-btn") === d.id ? "true" : "false");
+        });
+        document.querySelectorAll("[data-mode-btn]").forEach(function (btn) {
+          btn.setAttribute("aria-pressed", btn.getAttribute("data-mode-btn") === mode ? "true" : "false");
+        });
+
+        document.getElementById("nav-logo").innerHTML = renderLogoQuarterGlass("nav-qg", d.logo, 26);
+
+        // Hero content
+        document.getElementById("hero-badges").innerHTML =
+          '<span class="chip chip-accent">' + d.tag + '</span>' +
+          '<span class="chip">OKLCH H = ' + d.brand.H + '° · C = ' + d.brand.C.toFixed(3) + '</span>' +
+          '<span class="chip">基底：' + d.neutral.name + '</span>';
+
+        document.getElementById("hero-title").innerHTML = d.zh + '<span class="hero-en">' + d.en + '</span>';
+        document.getElementById("hero-vibe").textContent = d.oneLiner;
+        document.getElementById("hero-diff").innerHTML = d.diffHtml;
+
+        document.getElementById("hero-metrics").innerHTML = [
+          { label: "亮色实色 Step 9", hex: brandLight[8].hex },
+          { label: "暗色实色 Step 9", hex: brandDark[8].hex },
+          { label: "暗色高光文字 Step 11", hex: brandDark[10].hex },
+          { label: isDark ? "暗画布 Canvas" : "亮画布 Canvas", hex: bgCanvas.hex },
+          { label: isDark ? "暗成果 Surface" : "亮侧栏 Sunken", hex: isDark ? bgSurface.hex : bgSunken.hex }
+        ].map(function (m) {
+          return (
+            '<button type="button" class="metric-pill" data-copy-hex="' + m.hex + '" data-copy-label="' + m.label + '">' +
+              '<span class="metric-swatch" style="background:' + m.hex + '"></span>' +
+              '<span class="metric-label">' + m.label + '</span>' +
+              '<span class="metric-val">' + m.hex + '</span>' +
+            '</button>'
+          );
+        }).join("");
+
+        document.getElementById("hero-logos").innerHTML =
+          '<div class="logo-tile"><div class="logo-tile-art">' + renderLogoSquircle("hero-sq", d.logo, 58) + '</div><div class="logo-tile-label">应用图标 · Squircle</div></div>' +
+          '<div class="logo-tile glass-stage"><div class="logo-tile-art">' + renderLogoQuarterGlass("hero-qg", d.logo, 60) + '</div><div class="logo-tile-label">光学玻璃 · Glass</div></div>' +
+          '<div class="logo-tile"><div class="logo-tile-art">' + renderLogoMono(52, neuScale[11].hex) + '</div><div class="logo-tile-label">单色标 · Mono</div></div>';
+
+        // 4-Way Quick Comparison Strip
+        document.getElementById("compare-strip").innerHTML = Object.keys(DIRECTIONS).map(function (k) {
+          var item = DIRECTIONS[k];
+          var scL = generateColorScale(item.brand, "light");
+          var nL = generateNeutralScale(item.neutral.H, item.neutral.C_light, item.neutral.C_dark, mode);
+          return (
+            '<button type="button" class="compare-card" data-quick-dir="' + k + '" data-active="' + (k === d.id ? "true" : "false") + '">' +
+              '<div class="compare-card-top">' +
+                '<div class="compare-card-id">' +
+                  renderLogoQuarterGlass("cmp-" + k, item.logo, 22) +
+                  '<span class="compare-card-name">' + item.zh + '</span>' +
+                '</div>' +
+                '<span class="compare-card-hex">' + scL[8].hex + '</span>' +
+              '</div>' +
+              '<div class="compare-card-line">' + item.tag + '</div>' +
+              '<div class="mini-bar">' +
+                '<span style="background:' + scL[2].hex + '"></span>' +
+                '<span style="background:' + scL[5].hex + '"></span>' +
+                '<span style="background:' + scL[8].hex + '"></span>' +
+                '<span style="background:' + nL[2].hex + '"></span>' +
+                '<span style="background:' + nL[11].hex + '"></span>' +
+              '</div>' +
+            '</button>'
+          );
+        }).join("");
+
+        // Snippets Logos & Dynamic Space/Tag Colors
+        var modeZh = isDark ? "暗色" : "亮色";
+        document.getElementById("home-win-badge").textContent = d.zh + " · " + modeZh;
+        document.getElementById("chat-win-badge").textContent = d.zh + " · " + modeZh;
+        document.getElementById("sb-logo-home").innerHTML = renderLogoQuarterGlass("sb-home-qg", d.logo, 20);
+        document.getElementById("home-emblem").innerHTML = renderLogoQuarterGlass("home-emblem-qg", d.logo, 36);
+        document.getElementById("chat-thinking-logo").innerHTML = renderLogoQuarterGlass("chat-th-qg", d.logo, 15);
+        document.getElementById("chat-reply-logo").innerHTML = renderLogoQuarterGlass("chat-re-qg", d.logo, 18);
+        document.getElementById("mat-logo-sample").innerHTML = renderLogoQuarterGlass("mat-qg", d.logo, 28);
+        document.getElementById("mat-aura-token").textContent = d.auraDesc;
+
+        // Sidebar spaces & suggestions using clean modern extended colors
+        var spaces = [
+          { glyph: "旅", name: "京都秋日家庭行", hue: d.spaceHues[0], active: true },
+          { glyph: "学", name: "日语 N2 备考笔记", hue: d.spaceHues[1], active: false },
+          { glyph: "家", name: "四季居家与植物养护", hue: d.spaceHues[2], active: false }
+        ];
+        document.getElementById("home-spaces").innerHTML = spaces.map(function (sp) {
+          var sc = extMap[sp.hue];
+          return (
+            '<div class="sb-item' + (sp.active ? ' active' : '') + '">' +
+              '<span class="space-glyph" style="background:' + sc[2].hex + ';color:' + sc[10].hex + ';">' + sp.glyph + '</span>' +
+              '<span>' + sp.name + '</span>' +
+            '</div>'
+          );
+        }).join("");
+
+        var sp0 = extMap[d.spaceHues[0]];
+        var chatGlyph = document.getElementById("chat-space-glyph");
+        chatGlyph.style.background = sp0[2].hex;
+        chatGlyph.style.color = sp0[10].hex;
+
+        var suggestions = [
+          { title: "规划京都五日亲子行程", desc: "兼顾父母步行节奏与红叶季错峰", tag: "旅行", hue: d.spaceHues[0] },
+          { title: "整理本周日语 N2 错题", desc: "归类高频语法并生成 5 道情景练习", tag: "学习", hue: d.spaceHues[1] },
+          { title: "核对周末家庭聚餐菜单", desc: "统计 8 人份采买清单与时间安排", tag: "家庭", hue: "coral" },
+          { title: "生成阳台绿植秋季养护表", desc: "结合朝南光照记录标注浇水周期", tag: "居家", hue: d.spaceHues[2] }
+        ];
+        document.getElementById("home-suggestions").innerHTML = suggestions.map(function (sg) {
+          var sc = extMap[sg.hue];
+          return (
+            '<div class="suggestion-card">' +
+              '<div class="suggestion-top">' +
+                '<span class="suggestion-title">' + sg.title + '</span>' +
+                '<span class="suggestion-tag" style="background:' + sc[2].hex + ';color:' + sc[10].hex + ';">' + sg.tag + '</span>' +
+              '</div>' +
+              '<div class="suggestion-desc">' + sg.desc + '</div>' +
+            '</div>'
+          );
+        }).join("");
+
+        var tagHueA = extMap[d.spaceHues[0]];
+        var tagHueB = extMap["coral"];
+        document.getElementById("artifact-tags").innerHTML =
+          '<span class="ext-pill" style="background:' + tagHueA[2].hex + ';color:' + tagHueA[10].hex + ';">旅行规划</span>' +
+          '<span class="ext-pill" style="background:' + tagHueB[2].hex + ';color:' + tagHueB[10].hex + ';">家庭出行</span>' +
+          '<span class="window-badge">11 月 12 日 – 16 日</span>';
+
+        // Brand & Neutral 12-Step Scales
+        document.getElementById("brand-scale-container").innerHTML = renderScaleHTML(
+          "品牌主色 · " + d.zh + " (" + d.brand.id + ")",
+          "OKLCH H=" + d.brand.H + "° · C_peak=" + d.brand.C.toFixed(3),
+          brandScale,
+          mode
+        );
+        document.getElementById("neutral-scale-container").innerHTML = renderScaleHTML(
+          "中性色阶 · " + d.neutral.name,
+          "OKLCH H=" + d.neutral.H + "° · C_max=" + (isDark ? d.neutral.C_dark : d.neutral.C_light).toFixed(4),
+          neuScale,
+          mode
+        );
+
+        document.getElementById("surface-ladder").innerHTML = [
+          { token: "--color-bg-sunken", s: bgSunken, use: "Layer 0：左侧栏与导航轨道" },
+          { token: "--color-bg-canvas", s: bgCanvas, use: "Layer 1：对话主画布与纯白首页" },
+          { token: "--color-bg-surface", s: bgSurface, use: "Layer 2：右侧共同成果与分组面" },
+          { token: "--color-bg-floating", s: bgFloating, use: "Layer 3：确认卡、菜单与浮层底" }
+        ].map(function (sf) {
+          return (
+            '<div class="surface-card" style="background:' + sf.s.hex + ';">' +
+              '<span class="surface-token">' + sf.token + '</span>' +
+              '<span class="surface-hex">' + sf.s.hex + ' · L=' + sf.s.L.toFixed(3) + '</span>' +
+              '<span class="surface-use">' + sf.use + '</span>' +
+            '</div>'
+          );
+        }).join("");
+
+        // Extended 8 Colors Grid
+        var excludedNames = d.excludeAutoPool.map(function (id) {
+          var f = EXT_DEFS.find(function (x) { return x.id === id; });
+          return f ? f.zh : id;
+        });
+        document.getElementById("ext-pool-desc").textContent =
+          "8 组现代清透色阶均通过 OKLCH 统一曲线生成（Step 11 落在 Step 3 浅底上全系达到 AA+ / AAA）。自动轮换池刻意排除「" +
+          excludedNames.join("、") + "」与危险朱红，保护品牌色与告警语义不被稀释。";
+
+        document.getElementById("ext-grid").innerHTML = EXT_DEFS.map(function (ed) {
+          var sc = extMap[ed.id];
+          var inPool = d.excludeAutoPool.indexOf(ed.id) === -1;
+          var onSolid = ed.curve === "brt" ? "#11131A" : "#FFFFFF";
+          var miniSteps = [1, 2, 4, 6, 8, 10].map(function (idx) {
+            return '<span class="ext-chip-cell" style="background:' + sc[idx].hex + ';" title="Step ' + (idx + 1) + ' ' + sc[idx].hex + '"></span>';
+          }).join("");
+          return (
+            '<div class="ext-card">' +
+              '<div class="ext-top">' +
+                '<span class="ext-name">' + ed.zh + ' <span style="font-weight:400;color:var(--color-text-secondary);font-size:12px;">' + ed.en + '</span></span>' +
+                '<span class="ext-pool-tag">' + (inPool ? "自动轮换池" : "手动可选") + '</span>' +
+              '</div>' +
+              '<div class="ext-strip">' + miniSteps + '</div>' +
+              '<div class="ext-samples">' +
+                '<span class="ext-pill" style="background:' + sc[2].hex + ';color:' + sc[10].hex + ';">' + ed.sample + '</span>' +
+                '<span class="ext-avatar" style="background:' + sc[8].hex + ';color:' + onSolid + ';">' + ed.sample.slice(0, 1) + '</span>' +
+                '<span class="ext-hex">9: ' + sc[8].hex + '</span>' +
+              '</div>' +
+            '</div>'
+          );
+        }).join("");
+
+        // Functional Status 4 Cards
+        var statusSpecs = [
+          {
+            cls: "info", title: "信息（Info）", copy: "前提更新", scale: infoScale, onSolid: "#FFFFFF",
+            note: "客观提醒与同步说明，与品牌色分轨。",
+            icon: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5"/><path d="M8 7.2v3.6M8 5.2h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'
+          },
+          {
+            cls: "warning", title: "需要注意（Warning）", copy: "等待确认", scale: warnScale, onSolid: "#11131A",
+            note: "实底必配深墨字 #11131A，清晰醒目不发泥。",
+            icon: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 2.2L14.2 13H1.8L8 2.2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6.3v3.1M8 11.2h.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'
+          },
+          {
+            cls: "danger", title: "出错或未完成（Danger）", copy: "未完成", scale: dangerScale, onSolid: "#FFFFFF",
+            note: "任务中断、校验失败与不可逆危险动作。",
+            icon: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5"/><path d="M5.7 5.7l4.6 4.6M10.3 5.7l-4.6 4.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
+          },
+          {
+            cls: "success", title: "完成（Success）", copy: "已完成", scale: succScale, onSolid: "#FFFFFF",
+            note: "仅瞬态回执使用，严禁常驻刷绿点。",
+            icon: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5"/><path d="M5.2 8.2l1.9 1.9 3.7-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+          }
+        ];
+        document.getElementById("status-grid").innerHTML = statusSpecs.map(function (st) {
+          return (
+            '<div class="status-card">' +
+              '<div class="status-card-meta"><strong>' + st.title + '</strong><span class="mono">' + st.scale[8].hex + '</span></div>' +
+              '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                '<span class="status-badge ' + st.cls + '">' + st.icon + st.copy + '</span>' +
+                '<span class="status-solid-demo" style="background:' + st.scale[8].hex + ';color:' + st.onSolid + ';">' + st.icon + '实底态</span>' +
+              '</div>' +
+              '<div class="mat-note">' + st.note + '</div>' +
+            '</div>'
+          );
+        }).join("");
+
+        // Real-time WCAG 2.1 + APCA Contrast Verification Table
+        var accentBgComp = compositeRgb(accentAlphaBase, isDark ? 0.14 : 0.085, bgCanvas.rgb);
+        var infoBgComp   = compositeRgb(isDark ? infoScale[10].rgb : infoScale[8].rgb, isDark ? 0.14 : 0.09, bgCanvas.rgb);
+        var warnBgComp   = compositeRgb(isDark ? warnScale[10].rgb : warnScale[8].rgb, isDark ? 0.15 : 0.12, bgCanvas.rgb);
+        var dangBgComp   = compositeRgb(isDark ? dangerScale[10].rgb : dangerScale[8].rgb, isDark ? 0.15 : 0.09, bgCanvas.rgb);
+        var succBgComp   = compositeRgb(isDark ? succScale[10].rgb : succScale[8].rgb, isDark ? 0.14 : 0.09, bgCanvas.rgb);
+
+        var pairs = [
+          { name: "正文主文字 text.primary / bg.canvas", fg: neuScale[11].rgb, bg: bgCanvas.rgb, min: 7.0 },
+          { name: "成果面主文字 text.primary / bg.surface", fg: neuScale[11].rgb, bg: bgSurface.rgb, min: 7.0 },
+          { name: "次级文字 text.secondary / bg.canvas", fg: neuScale[10].rgb, bg: bgCanvas.rgb, min: 4.5 },
+          { name: "常规主按钮 action.primary fg / bg", fg: isDark ? neuScale[0].rgb : [255,255,255], bg: neuScale[11].rgb, min: 7.0 },
+          { name: "品牌实色按钮 accent.on-solid / solid", fg: [255,255,255], bg: brandScale[8].rgb, min: 4.5 },
+          { name: "品牌实色悬停 accent.on-solid / solid-hover", fg: [255,255,255], bg: brandScale[9].rgb, min: 4.5 },
+          { name: "品牌链接与引文 accent.text / bg.canvas", fg: brandScale[10].rgb, bg: bgCanvas.rgb, min: 4.5 },
+          { name: "品牌浅底徽标 accent.text / accent.bg（合成）", fg: brandScale[10].rgb, bg: accentBgComp, min: 4.5 },
+          { name: "状态 · 信息 info.text / info.bg（合成）", fg: infoScale[10].rgb, bg: infoBgComp, min: 4.5 },
+          { name: "状态 · 需要注意 warning.text / bg（合成）", fg: warnScale[10].rgb, bg: warnBgComp, min: 4.5 },
+          { name: "状态 · 需要注意实底 warning.on-solid / solid", fg: [17,19,26], bg: warnScale[8].rgb, min: 4.5 },
+          { name: "状态 · 未完成 danger.text / bg（合成）", fg: dangerScale[10].rgb, bg: dangBgComp, min: 4.5 },
+          { name: "状态 · 已完成 success.text / bg（合成）", fg: succScale[10].rgb, bg: succBgComp, min: 4.5 },
+          { name: "扩展色最弱配对（8 色 Step 11 / Step 3 最小值）", fg: null, bg: null, isExtMin: true }
+        ];
+
+        document.getElementById("contrast-tbody").innerHTML = pairs.map(function (p) {
+          var ratio, lc, fgHex, bgHex;
+          if (p.isExtMin) {
+            var worst = { r: 99, lc: 0, fg: "", bg: "", id: "" };
+            EXT_DEFS.forEach(function (ed) {
+              var sc = extMap[ed.id];
+              var r = wcagRatio(sc[10].rgb, sc[2].rgb);
+              if (r < worst.r) {
+                worst = { r: r, lc: apcaLc(sc[10].rgb, sc[2].rgb), fg: sc[10].hex, bg: sc[2].hex, id: ed.zh };
+              }
+            });
+            ratio = worst.r; lc = worst.lc; fgHex = worst.fg + " (" + worst.id + ")"; bgHex = worst.bg;
+          } else {
+            ratio = wcagRatio(p.fg, p.bg);
+            lc = apcaLc(p.fg, p.bg);
+            fgHex = rgbToHex(p.fg);
+            bgHex = rgbToHex(p.bg);
+          }
+          var badge = ratio >= 7.0 ? "AAA 达标" : (ratio >= 4.5 ? "AA 达标" : "需核查");
+          return (
+            '<tr>' +
+              '<td>' + p.name + '</td>' +
+              '<td class="mono">' + fgHex + ' / ' + bgHex + '</td>' +
+              '<td class="mono"><strong>' + ratio.toFixed(2) + ':1</strong></td>' +
+              '<td class="mono">Lc ' + lc.toFixed(1) + '</td>' +
+              '<td><span class="pass-tag">' + badge + '</span></td>' +
+            '</tr>'
+          );
+        }).join("");
+
+        // Hue Wheel
+        document.getElementById("hue-wheel-slot").innerHTML = renderHueWheel(d.id);
+        document.querySelectorAll("[data-wheel-dir]").forEach(function (g) {
+          g.addEventListener("click", function () {
+            state.dir = g.getAttribute("data-wheel-dir");
+            renderAll();
+          });
+        });
+
+        // Bind quick cards and copyable swatches
+        document.querySelectorAll("[data-quick-dir]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            state.dir = btn.getAttribute("data-quick-dir");
+            renderAll();
+          });
+        });
+        document.querySelectorAll("[data-copy-hex]").forEach(function (el) {
+          el.addEventListener("click", function () {
+            copyHex(el.getAttribute("data-copy-hex"), el.getAttribute("data-copy-label"));
+          });
+        });
+      }
+
+      // Bind static switcher controls
+      document.querySelectorAll("[data-dir-btn]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          state.dir = btn.getAttribute("data-dir-btn");
+          renderAll();
+        });
+      });
+      document.querySelectorAll("[data-mode-btn]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          state.mode = btn.getAttribute("data-mode-btn");
+          renderAll();
+        });
+      });
+
+      applyParamsFromUrl();
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

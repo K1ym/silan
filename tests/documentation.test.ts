@@ -7,8 +7,9 @@ const root = path.resolve(import.meta.dirname, "..");
 const read = (name: string) => fs.readFileSync(path.join(root, name), "utf8");
 const contents = (name: string) => read(name).replace(/^```[^\n]*\n[\s\S]*?^```\s*$/gm, "");
 const entryPoints = [
-  "AGENTS.md", "README.md", "README.zh-CN.md", "apps/web/README.md",
+  "AGENTS.md", "README.md", "README.zh-CN.md",
   "docs/PRODUCT_DIRECTION.md", "docs/DEV_WORKFLOW.md",
+  "docs/brand/BRAND_GUIDELINES.md", "docs/design/DESIGN_SYSTEM.md",
   "docs/product/JOURNEYS.md", "docs/product/NOW.md",
   "docs/architecture/ROADMAP.md", "docs/architecture/ARCHITECTURE.md",
   "docs/plans/agentic-os.md", "docs/plans/authorization-journey.md",
@@ -36,6 +37,7 @@ function hasTarget(name: string, fragment: string): boolean {
 
 test("Documentation entry points, local Markdown links and archive index resolve", () => {
   const docs = new Set(entryPoints);
+  if (fs.existsSync(path.join(root, "apps/web/README.md"))) docs.add("apps/web/README.md");
   for (const dir of ["architecture", "archive", "brand", "design", "plans", "product"]) {
     for (const file of fs.readdirSync(path.join(root, "docs", dir), { recursive: true, encoding: "utf8" })) {
       if (file.endsWith(".md")) docs.add(path.posix.join("docs", dir, file));

@@ -1,0 +1,4753 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-white="ivory">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Silan · 设计基础规范（Foundation Specimen v2）</title>
+  <style>
+    /* ==========================================================================
+       Silan Foundation Tokens · v2
+       - 4 calibrated Light "White" candidates (paper / ivory [recommended] / porcelain / pure)
+         + 1 low-chroma Clean Dark Charcoal (C <= 0.006, strictly monotonic 1–12)
+       - Independent Alpha tokens for borders & subtle surfaces (zero layer inversion)
+       - Neutral Ink primary actions; Silan Cobalt strictly reserved for Send, Delegation & Focus
+       - Strict 6-step type scale, 3 weights (400/500/600, strong locked to 600)
+       - Concentric radii (6 / 12 / 16px + derived inner 4px / 9999px)
+       - Zero external assets, zero viewport-height units
+       ========================================================================== */
+
+    :root {
+      /* Typography (Upgraded with BlinkMacSystemFont + Segoe UI + crisp Mono stack) */
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Menlo", "Cascadia Mono", "Consolas", monospace;
+
+      /* Type Scale (Strict 6 Steps, Tightened Conversation Leading & Relaxed CJK Heading Tracking) */
+      --text-xs: 12px;
+      --leading-xs: 18px;
+      --tracking-xs: 0.01em;
+
+      --text-sm: 13px;
+      --leading-sm: 20px;
+      --tracking-sm: 0.005em;
+
+      --text-base: 14px;
+      --leading-base: 22px;
+      --tracking-base: 0em;
+
+      --text-md: 16px;
+      --leading-md: 26px;
+      --tracking-md: 0em;
+
+      --text-lg: 20px;
+      --leading-lg: 28px;
+      --tracking-lg: -0.01em;
+
+      --text-xl: 28px;
+      --leading-xl: 36px;
+      --tracking-xl: -0.015em;
+
+      /* Font Weights (Strict 3 Weights: 400 / 500 / 600) */
+      --weight-regular: 400;
+      --weight-medium: 500;
+      --weight-semibold: 600;
+
+      /* Spacing Scale (4px Base) */
+      --space-4: 4px;
+      --space-8: 8px;
+      --space-12: 12px;
+      --space-16: 16px;
+      --space-20: 20px;
+      --space-24: 24px;
+      --space-32: 32px;
+      --space-40: 40px;
+      --space-48: 48px;
+      --space-64: 64px;
+
+      /* Layout Dimensions */
+      --layout-sidebar: 232px;
+      --layout-sidebar-full: 260px;
+      --layout-reading-max: 720px;
+      --layout-panel-min: 300px;
+      --layout-panel-default: 360px;
+      --layout-panel-max: 480px;
+
+      /* Border Radii (3 Primary Tiers + Concentric Derived 4px & 9999px) */
+      --radius-xs: 4px;
+      --radius-sm: 6px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --radius-full: 9999px;
+
+      /* Motion (2 Primary Durations + Crisp 90ms Press Micro-Feedback, 1 Ease-Out Curve) */
+      --duration-press: 90ms;
+      --duration-fast: 150ms;
+      --duration-slow: 250ms;
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+      /* ======================================================================
+         Default Light Candidate B · 极淡暖白 (Ivory Mist — Recommended)
+         Strictly Monotonic 1–12 Neutral Scale (OKLCH L: 0.976 -> 0.222)
+         ====================================================================== */
+      --neutral-1: #F8F7F5;
+      --neutral-2: #F0EFEC;
+      --neutral-3: #E8E7E3;
+      --neutral-4: #DFDED9;
+      --neutral-5: #D5D4CE;
+      --neutral-6: #C9C8C2;
+      --neutral-7: #B9B8B1;
+      --neutral-8: #A3A29B;
+      --neutral-9: #8B8A84;
+      --neutral-10: #74736D;
+      --neutral-11: #5C5B56;
+      --neutral-12: #1B1B19;
+
+      /* Semantic Surfaces (Layer 0 -> Layer 1 -> Layer 2 -> Layer 3, ΔL >= 0.024) */
+      --bg-sunken: #F0EFEC;
+      --bg-canvas: #F8F7F5;
+      --bg-surface: #FFFFFF;
+      --bg-composer: #FFFFFF;
+      --bg-floating: #FFFFFF;
+      --bg-user-bubble: #ECEBE7;
+
+      /* Independent Alpha Surfaces (Safe Across Every Layer, Zero Inversion) */
+      --bg-subtle: rgba(27, 27, 25, 0.045);
+      --bg-subtle-hover: rgba(27, 27, 25, 0.075);
+      --bg-subtle-active: rgba(27, 27, 25, 0.115);
+
+      /* Independent Alpha Borders */
+      --border-hairline: rgba(27, 27, 25, 0.07);
+      --border-default: rgba(27, 27, 25, 0.12);
+      --border-hover: rgba(27, 27, 25, 0.22);
+
+      /* 4-Tier Text Contrast Ladder (~16:1 -> ~6.4:1 -> ~3.4:1 -> ~2.2:1) */
+      --text-primary: #1B1B19;
+      --text-secondary: #5C5B56;
+      --text-placeholder: #878680;
+      --text-disabled: #ABA9A3;
+
+      /* Neutral Ink Primary Button (Regular Actions — Claude / Linear Restraint) */
+      --btn-ink-bg: #1D1D1B;
+      --btn-ink-hover: #30302C;
+      --btn-ink-active: #121210;
+      --btn-ink-fg: #FFFFFF;
+      --btn-ink-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 2px rgba(20, 20, 18, 0.12);
+
+      /* Secondary Button Micro-Material */
+      --btn-sec-bg: #FFFFFF;
+      --btn-sec-hover: #F5F4F1;
+      --btn-sec-active: #ECEBE7;
+      --btn-sec-shadow: 0 1px 2px rgba(20, 20, 18, 0.04);
+
+      /* Composer Elevation (Calm Soft Shadow, No Harsh Blue Box on Focus) */
+      --composer-shadow: 0 2px 10px rgba(20, 20, 18, 0.04), 0 1px 2px rgba(20, 20, 18, 0.03);
+      --composer-shadow-focus: 0 4px 16px rgba(20, 20, 18, 0.065), 0 1px 3px rgba(20, 20, 18, 0.04);
+      --composer-border-focus: rgba(27, 27, 25, 0.25);
+
+      /* Single Scarce Accent — Silan Cobalt (Send, Delegation, Focus Only) */
+      --accent-subtle: #EFF3F8;
+      --accent-muted: #E2EAF4;
+      --accent-border: #C0D1E8;
+      --accent-solid: #2B5CA6;
+      --accent-solid-hover: #224C8C;
+      --accent-solid-active: #1A3D75;
+      --accent-text: #245096;
+      --accent-on-solid: #FFFFFF;
+      --accent-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20), 0 1px 2px rgba(27, 62, 122, 0.18);
+
+      /* Restrained Status Colors (Borderless Alpha Wash + 6px Dot, Zero Traffic-Light Box) */
+      --status-warning-bg: rgba(194, 122, 20, 0.09);
+      --status-warning-dot: #C27A14;
+      --status-warning-text: #8C5409;
+
+      --status-danger-bg: rgba(192, 59, 51, 0.085);
+      --status-danger-solid: #C03B33;
+      --status-danger-solid-hover: #A62F28;
+      --status-danger-solid-active: #8E251F;
+      --status-danger-text: #A83029;
+      --status-danger-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(168, 48, 41, 0.16);
+
+      --status-success-bg: rgba(38, 128, 87, 0.085);
+      --status-success-dot: #268057;
+      --status-success-text: #1D6644;
+
+      /* Floating Shadows */
+      --shadow-floating: 0 8px 24px -6px rgba(20, 20, 18, 0.09), 0 2px 6px -1px rgba(20, 20, 18, 0.05), 0 0 0 1px rgba(27, 27, 25, 0.07);
+      --shadow-window: 0 14px 40px -14px rgba(20, 20, 18, 0.09), 0 0 0 1px var(--border-hairline);
+
+      /* Sole Permitted Light Effect: Frameless On-Canvas Thinking Shimmer */
+      --shimmer-base: #767570;
+      --shimmer-peak: #2B5CA6;
+      --shimmer-arc-back: rgba(43, 92, 166, 0.34);
+      --shimmer-arc-front: #2B5CA6;
+    }
+
+    /* ========================================================================
+       Light Candidate A · 温润纸白 (Warm Paper — Benchmark: Claude / Radix Sand)
+       ======================================================================== */
+    [data-theme="light"][data-white="paper"] {
+      --neutral-1: #F7F6F1;
+      --neutral-2: #EFECE6;
+      --neutral-3: #E8E4DC;
+      --neutral-4: #DFDBD1;
+      --neutral-5: #D5D0C5;
+      --neutral-6: #C9C4B8;
+      --neutral-7: #B8B3A7;
+      --neutral-8: #A29D91;
+      --neutral-9: #8A857B;
+      --neutral-10: #736E65;
+      --neutral-11: #5C5850;
+      --neutral-12: #1D1C19;
+
+      --bg-sunken: #EFECE6;
+      --bg-canvas: #F7F6F1;
+      --bg-surface: #FFFFFF;
+      --bg-composer: #FFFFFF;
+      --bg-floating: #FFFFFF;
+      --bg-user-bubble: #EAE6DD;
+
+      --bg-subtle: rgba(29, 28, 25, 0.045);
+      --bg-subtle-hover: rgba(29, 28, 25, 0.08);
+      --bg-subtle-active: rgba(29, 28, 25, 0.12);
+
+      --border-hairline: rgba(29, 28, 25, 0.075);
+      --border-default: rgba(29, 28, 25, 0.13);
+      --border-hover: rgba(29, 28, 25, 0.24);
+      --composer-border-focus: rgba(29, 28, 25, 0.26);
+
+      --text-primary: #1D1C19;
+      --text-secondary: #5C5850;
+      --text-placeholder: #878278;
+      --text-disabled: #AAA59B;
+
+      --btn-ink-bg: #1D1C19;
+      --btn-ink-hover: #312F2A;
+      --btn-ink-active: #12110F;
+      --btn-sec-hover: #F5F3EE;
+      --btn-sec-active: #EAE6DD;
+      --shimmer-base: #767168;
+    }
+
+    /* ========================================================================
+       Light Candidate C · 中性素瓷 (Porcelain — Benchmark: Linear / Apple macOS / Things)
+       ======================================================================== */
+    [data-theme="light"][data-white="porcelain"] {
+      --neutral-1: #F7F7F8;
+      --neutral-2: #EFEFF1;
+      --neutral-3: #E7E7EA;
+      --neutral-4: #DFDFE3;
+      --neutral-5: #D5D5DA;
+      --neutral-6: #C9C9CF;
+      --neutral-7: #B8B8C0;
+      --neutral-8: #A2A2AA;
+      --neutral-9: #8B8B93;
+      --neutral-10: #73737B;
+      --neutral-11: #5B5B62;
+      --neutral-12: #18181B;
+
+      --bg-sunken: #EFEFF1;
+      --bg-canvas: #F7F7F8;
+      --bg-surface: #FFFFFF;
+      --bg-composer: #FFFFFF;
+      --bg-floating: #FFFFFF;
+      --bg-user-bubble: #EAEAEF;
+
+      --bg-subtle: rgba(24, 24, 27, 0.045);
+      --bg-subtle-hover: rgba(24, 24, 27, 0.075);
+      --bg-subtle-active: rgba(24, 24, 27, 0.115);
+
+      --border-hairline: rgba(24, 24, 27, 0.075);
+      --border-default: rgba(24, 24, 27, 0.125);
+      --border-hover: rgba(24, 24, 27, 0.23);
+      --composer-border-focus: rgba(24, 24, 27, 0.26);
+
+      --text-primary: #18181B;
+      --text-secondary: #5B5B62;
+      --text-placeholder: #85858D;
+      --text-disabled: #A9A9B0;
+
+      --btn-ink-bg: #18181B;
+      --btn-ink-hover: #2C2C31;
+      --btn-ink-active: #0F0F12;
+      --btn-sec-hover: #F4F4F6;
+      --btn-sec-active: #EAEAEF;
+      --shimmer-base: #73737B;
+    }
+
+    /* ========================================================================
+       Light Candidate D · 纯白画布 + 暖灰侧栏 (Pure Canvas — Benchmark: Notion / Apple Notes)
+       ======================================================================== */
+    [data-theme="light"][data-white="pure"] {
+      --neutral-1: #FFFFFF;
+      --neutral-2: #F8F7F4;
+      --neutral-3: #F2F1ED;
+      --neutral-4: #EAE9E4;
+      --neutral-5: #DFDED8;
+      --neutral-6: #D1D0CA;
+      --neutral-7: #BEBEB7;
+      --neutral-8: #A6A59E;
+      --neutral-9: #8C8B84;
+      --neutral-10: #74736D;
+      --neutral-11: #5C5B55;
+      --neutral-12: #1A1A18;
+
+      --bg-sunken: #F2F1ED;
+      --bg-canvas: #FFFFFF;
+      --bg-surface: #F8F7F4;
+      --bg-composer: #FFFFFF;
+      --bg-floating: #FFFFFF;
+      --bg-user-bubble: #F3F2EE;
+
+      --bg-subtle: rgba(26, 26, 24, 0.045);
+      --bg-subtle-hover: rgba(26, 26, 24, 0.075);
+      --bg-subtle-active: rgba(26, 26, 24, 0.115);
+
+      --border-hairline: rgba(26, 26, 24, 0.08);
+      --border-default: rgba(26, 26, 24, 0.13);
+      --border-hover: rgba(26, 26, 24, 0.24);
+      --composer-border-focus: rgba(26, 26, 24, 0.26);
+
+      --text-primary: #1A1A18;
+      --text-secondary: #5C5B55;
+      --text-placeholder: #888781;
+      --text-disabled: #ACABA4;
+
+      --btn-ink-bg: #1A1A18;
+      --btn-ink-hover: #2E2E2B;
+      --btn-ink-active: #10100E;
+      --btn-sec-hover: #F5F4F1;
+      --btn-sec-active: #ECEBE7;
+      --shimmer-base: #74736D;
+    }
+
+    /* ========================================================================
+       Single Clean Dark Mode · 干净暗炭 (Clean Charcoal — Low Chroma C <= 0.0059)
+       Strictly Monotonic 1–12 Scale, Completely Decoupled Surface vs Subtle Alpha
+       ======================================================================== */
+    [data-theme="dark"] {
+      --neutral-1: #121211;
+      --neutral-2: #191918;
+      --neutral-3: #212120;
+      --neutral-4: #2A2A28;
+      --neutral-5: #333331;
+      --neutral-6: #3E3E3C;
+      --neutral-7: #4D4D4A;
+      --neutral-8: #61615E;
+      --neutral-9: #767673;
+      --neutral-10: #8A8A86;
+      --neutral-11: #A3A29E;
+      --neutral-12: #ECEBE9;
+
+      /* Dark Surfaces: Elevated Surfaces Step Up Cleanly in Luminance */
+      --bg-sunken: #121211;
+      --bg-canvas: #191918;
+      --bg-surface: #212120;
+      --bg-composer: #212120;
+      --bg-floating: #2A2A28;
+      --bg-user-bubble: #272725;
+
+      /* Independent Translucent Overlays (Works on #121211, #191918, #212120, #2A2A28!) */
+      --bg-subtle: rgba(255, 254, 250, 0.055);
+      --bg-subtle-hover: rgba(255, 254, 250, 0.095);
+      --bg-subtle-active: rgba(255, 254, 250, 0.14);
+
+      --border-hairline: rgba(255, 254, 250, 0.07);
+      --border-default: rgba(255, 254, 250, 0.125);
+      --border-hover: rgba(255, 254, 250, 0.23);
+
+      /* 4-Tier Dark Text Ladder (14.77 -> 6.89 -> 3.86 -> 2.43) */
+      --text-primary: #ECEBE9;
+      --text-secondary: #A3A29E;
+      --text-placeholder: #767673;
+      --text-disabled: #575754;
+
+      /* Neutral Ink Primary Button in Dark (High-Contrast Ivory, Linear / Claude Style) */
+      --btn-ink-bg: #ECEBE9;
+      --btn-ink-hover: #FFFFFF;
+      --btn-ink-active: #D7D6D2;
+      --btn-ink-fg: #151514;
+      --btn-ink-shadow: 0 1px 2px rgba(0, 0, 0, 0.36);
+
+      /* Dark Secondary Button (Translucent Hardware Key with Top Specular Highlight) */
+      --btn-sec-bg: rgba(255, 254, 250, 0.055);
+      --btn-sec-hover: rgba(255, 254, 250, 0.105);
+      --btn-sec-active: rgba(255, 254, 250, 0.15);
+      --btn-sec-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055), 0 1px 2px rgba(0, 0, 0, 0.24);
+
+      /* Dark Composer Elevation */
+      --composer-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 2px 10px rgba(0, 0, 0, 0.24);
+      --composer-shadow-focus: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 6px 20px rgba(0, 0, 0, 0.34);
+      --composer-border-focus: rgba(255, 254, 250, 0.24);
+
+      /* Dark Cobalt (ΔL = +0.048 Hover Lift, Both Solid & Hover >= 4.58:1 AA with White) */
+      --accent-subtle: rgba(130, 178, 245, 0.11);
+      --accent-muted: rgba(130, 178, 245, 0.18);
+      --accent-border: rgba(130, 178, 245, 0.34);
+      --accent-solid: #3567B4;
+      --accent-solid-hover: #4175C6;
+      --accent-solid-active: #2C589D;
+      --accent-text: #82B2F5;
+      --accent-on-solid: #FFFFFF;
+      --accent-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 3px rgba(0, 0, 0, 0.34);
+
+      /* Dark Status Colors (ΔL = +0.045 Danger Hover, >= 4.57:1 AA with White) */
+      --status-warning-bg: rgba(221, 161, 72, 0.12);
+      --status-warning-dot: #DDA148;
+      --status-warning-text: #E5B060;
+
+      --status-danger-bg: rgba(224, 107, 99, 0.12);
+      --status-danger-solid: #BC3B33;
+      --status-danger-solid-hover: #CD483F;
+      --status-danger-solid-active: #A4312A;
+      --status-danger-text: #ED8981;
+      --status-danger-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 3px rgba(0, 0, 0, 0.34);
+
+      --status-success-bg: rgba(79, 182, 133, 0.12);
+      --status-success-dot: #4FB685;
+      --status-success-text: #6FC89D;
+
+      /* Dark Shadows */
+      --shadow-floating: 0 12px 28px -6px rgba(0, 0, 0, 0.56), 0 3px 8px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 254, 250, 0.07), 0 0 0 1px rgba(255, 254, 250, 0.08);
+      --shadow-window: 0 20px 52px -12px rgba(0, 0, 0, 0.58), 0 0 0 1px var(--border-hairline);
+
+      /* Dark Frameless Thinking Shimmer */
+      --shimmer-base: #8A8A86;
+      --shimmer-peak: #DCEBFF;
+      --shimmer-arc-back: rgba(130, 178, 245, 0.36);
+      --shimmer-arc-front: #82B2F5;
+    }
+
+    /* ==========================================================================
+       Base Reset & Typographic Discipline (Lock strong/b to 600!)
+       ========================================================================== */
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: var(--text-base);
+      line-height: var(--leading-base);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      text-rendering: optimizeLegibility;
+    }
+
+    body {
+      margin: 0;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      transition: background-color var(--duration-slow) var(--ease-out), color var(--duration-slow) var(--ease-out);
+    }
+
+    strong, b {
+      font-weight: var(--weight-semibold);
+    }
+
+    button, input, textarea {
+      font: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+    }
+
+    /* Optically Compensated Icons on 24x24 ViewBox:
+       14px -> stroke-width 2.05 (~1.20px rendered)
+       16px -> stroke-width 1.90 (~1.27px rendered)
+       20px -> stroke-width 1.70 (~1.42px rendered) */
+    svg.icon {
+      display: inline-block;
+      flex-shrink: 0;
+      vertical-align: middle;
+      fill: none;
+      stroke: currentColor;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .icon-14 { width: 14px; height: 14px; stroke-width: 2.05; }
+    .icon-16 { width: 16px; height: 16px; stroke-width: 1.9; }
+    .icon-20 { width: 20px; height: 20px; stroke-width: 1.7; }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ==========================================================================
+       Top Navigation & 4-White + Dark Switcher
+       ========================================================================== */
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background-color: var(--bg-canvas);
+      border-bottom: 1px solid var(--border-hairline);
+      transition: background-color var(--duration-slow) var(--ease-out), border-color var(--duration-slow) var(--ease-out);
+    }
+
+    .topbar-inner {
+      max-width: 1160px;
+      margin: 0 auto;
+      padding: 0 var(--space-32);
+      height: 52px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-16);
+    }
+
+    .brand-lockup {
+      display: flex;
+      align-items: center;
+      gap: var(--space-8);
+      text-decoration: none;
+      color: var(--text-primary);
+      flex-shrink: 0;
+    }
+
+    .brand-wordmark {
+      font-size: var(--text-base);
+      line-height: var(--leading-base);
+      font-weight: var(--weight-semibold);
+      letter-spacing: -0.01em;
+    }
+
+    .brand-divider {
+      color: var(--text-disabled);
+      font-size: var(--text-sm);
+    }
+
+    .brand-sub {
+      font-size: var(--text-sm);
+      color: var(--text-secondary);
+      font-weight: var(--weight-regular);
+    }
+
+    .top-nav {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .top-nav a {
+      text-decoration: none;
+      color: var(--text-secondary);
+      font-size: var(--text-sm);
+      line-height: var(--leading-sm);
+      padding: var(--space-4) var(--space-8);
+      border-radius: var(--radius-sm);
+      transition: color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
+    }
+
+    .top-nav a:hover {
+      color: var(--text-primary);
+      background-color: var(--bg-subtle);
+    }
+
+    .top-controls {
+      display: flex;
+      align-items: center;
+      gap: var(--space-8);
+      flex-shrink: 0;
+    }
+
+    /* Concentric Segmented Control: outer 6px, padding 2px -> inner 4px */
+    .segmented {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      background-color: var(--bg-sunken);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-sm);
+      gap: 2px;
+      transition: opacity var(--duration-fast) var(--ease-out);
+    }
+
+    [data-theme="dark"] .segmented-whites {
+      opacity: 0.56;
+    }
+    [data-theme="dark"] .segmented-whites:hover {
+      opacity: 0.92;
+    }
+
+    .segmented button {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      font-weight: var(--weight-medium);
+      padding: 3px var(--space-8);
+      border-radius: var(--radius-xs);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+    }
+
+    .segmented button:hover {
+      color: var(--text-primary);
+    }
+
+    .segmented button[aria-pressed="true"] {
+      background-color: var(--bg-surface);
+      color: var(--text-primary);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    }
+
+    [data-theme="light"][data-white="pure"] .segmented button[aria-pressed="true"] {
+      background-color: #FFFFFF;
+    }
+
+    .segmented button:focus-visible {
+      outline: 2px solid var(--accent-solid);
+      outline-offset: 2px;
+    }
+
+    .white-dot-swatch {
+      width: 9px;
+      height: 9px;
+      border-radius: var(--radius-full);
+      border: 1px solid rgba(0, 0, 0, 0.16);
+      flex-shrink: 0;
+    }
+
+    /* ==========================================================================
+       Page Shell & Editorial Sections
+       ========================================================================== */
+
+    .page {
+      max-width: 1160px;
+      margin: 0 auto;
+      padding: var(--space-64) var(--space-32) var(--space-64);
+    }
+
+    .hero {
+      padding-bottom: var(--space-48);
+    }
+
+    .hero-overline {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      letter-spacing: 0.06em;
+      color: var(--text-secondary);
+      font-weight: var(--weight-medium);
+      margin: 0 0 var(--space-12);
+    }
+
+    .hero-title {
+      font-size: var(--text-xl);
+      line-height: var(--leading-xl);
+      letter-spacing: var(--tracking-xl);
+      font-weight: var(--weight-semibold);
+      margin: 0 0 var(--space-12);
+      color: var(--text-primary);
+    }
+
+    .hero-lead {
+      font-size: var(--text-md);
+      line-height: var(--leading-md);
+      color: var(--text-secondary);
+      max-width: 680px;
+      margin: 0;
+    }
+
+    /* Information Density Principles (Unboxed Quiet Triad — Neutral Ink Index) */
+    .principles-grid {
+      margin-top: var(--space-40);
+      padding-top: var(--space-24);
+      border-top: 1px solid var(--border-hairline);
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--space-32);
+    }
+
+    .principle-item-num {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+      font-weight: var(--weight-medium);
+      margin-bottom: var(--space-8);
+    }
+
+    .principle-item-title {
+      font-size: var(--text-base);
+      line-height: var(--leading-base);
+      font-weight: var(--weight-semibold);
+      color: var(--text-primary);
+      margin: 0 0 var(--space-4);
+    }
+
+    .principle-item-desc {
+      font-size: var(--text-sm);
+      line-height: var(--leading-sm);
+      color: var(--text-secondary);
+      margin: 0;
+    }
+
+    /* Section Anatomy */
+    .section {
+      padding-top: var(--space-64);
+      scroll-margin-top: 64px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: var(--space-24);
+      padding-bottom: var(--space-24);
+      border-bottom: 1px solid var(--border-hairline);
+      margin-bottom: var(--space-32);
+      flex-wrap: wrap;
+    }
+
+    .section-head-main {
+      max-width: 720px;
+    }
+
+    .section-kicker {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+      margin: 0 0 var(--space-4);
+      letter-spacing: 0.04em;
+    }
+
+    .section-title {
+      font-size: var(--text-lg);
+      line-height: var(--leading-lg);
+      letter-spacing: var(--tracking-lg);
+      font-weight: var(--weight-semibold);
+      margin: 0 0 var(--space-8);
+      color: var(--text-primary);
+    }
+
+    .section-desc {
+      font-size: var(--text-base);
+      line-height: var(--leading-base);
+      color: var(--text-secondary);
+      margin: 0;
+    }
+
+    .section-meta-badge {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+    }
+
+    .subsection {
+      margin-top: var(--space-40);
+    }
+
+    .subsection:first-of-type {
+      margin-top: 0;
+    }
+
+    .subsection-title {
+      font-size: var(--text-base);
+      line-height: var(--leading-base);
+      font-weight: var(--weight-semibold);
+      color: var(--text-primary);
+      margin: 0 0 var(--space-4);
+    }
+
+    .subsection-note {
+      font-size: var(--text-sm);
+      line-height: var(--leading-sm);
+      color: var(--text-secondary);
+      margin: 0 0 var(--space-20);
+    }
+
+    /* ==========================================================================
+       Section 01 · Typography
+       ========================================================================== */
+
+    .type-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .type-row {
+      display: grid;
+      grid-template-columns: 248px minmax(0, 1fr);
+      gap: var(--space-24);
+      align-items: baseline;
+      padding: var(--space-20) 0;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .type-row:first-child {
+      padding-top: 0;
+    }
+
+    .type-meta {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-4);
+    }
+
+    .type-token {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-primary);
+      font-weight: var(--weight-medium);
+    }
+
+    .type-specs {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+    }
+
+    .type-role {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+    }
+
+    .sample-xl {
+      font-size: var(--text-xl);
+      line-height: var(--leading-xl);
+      letter-spacing: var(--tracking-xl);
+      font-weight: var(--weight-semibold);
+    }
+
+    .sample-lg {
+      font-size: var(--text-lg);
+      line-height: var(--leading-lg);
+      letter-spacing: var(--tracking-lg);
+      font-weight: var(--weight-semibold);
+    }
+
+    .sample-md {
+      font-size: var(--text-md);
+      line-height: var(--leading-md);
+      letter-spacing: var(--tracking-md);
+      font-weight: var(--weight-regular);
+      max-width: var(--layout-reading-max);
+    }
+
+    .sample-base {
+      font-size: var(--text-base);
+      line-height: var(--leading-base);
+      letter-spacing: var(--tracking-base);
+      font-weight: var(--weight-regular);
+    }
+
+    .sample-sm {
+      font-size: var(--text-sm);
+      line-height: var(--leading-sm);
+      letter-spacing: var(--tracking-sm);
+      font-weight: var(--weight-regular);
+    }
+
+    .sample-xs {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      letter-spacing: var(--tracking-xs);
+      font-weight: var(--weight-regular);
+      color: var(--text-secondary);
+    }
+
+    .weight-strip {
+      margin-top: var(--space-24);
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--space-24);
+      padding: var(--space-20) var(--space-24);
+      background-color: var(--bg-sunken);
+      border-radius: var(--radius-md);
+    }
+
+    .weight-item-label {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+      margin-bottom: var(--space-8);
+    }
+
+    .weight-item-sample {
+      font-size: var(--text-md);
+      line-height: var(--leading-md);
+      color: var(--text-primary);
+    }
+
+    /* ==========================================================================
+       Section 02 · Colors, 4-White Comparison & Clean Dark Charcoal
+       ========================================================================== */
+
+    .whites-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-16);
+      margin-bottom: var(--space-20);
+    }
+
+    .white-card {
+      text-align: left;
+      padding: var(--space-16) var(--space-20);
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-hairline);
+      background-color: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-12);
+      transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+    }
+
+    .white-card:hover {
+      border-color: var(--border-hover);
+    }
+
+    .white-card[aria-pressed="true"] {
+      border-color: var(--text-primary);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+    }
+
+    .white-card:focus-visible {
+      outline: 2px solid var(--accent-solid);
+      outline-offset: 2px;
+    }
+
+    .white-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-8);
+    }
+
+    .white-card-name {
+      font-size: var(--text-base);
+      line-height: var(--leading-base);
+      font-weight: var(--weight-semibold);
+      color: var(--text-primary);
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-8);
+    }
+
+    .rec-badge {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      font-weight: var(--weight-medium);
+      color: var(--accent-text);
+      background-color: var(--accent-subtle);
+      padding: 1px 7px;
+      border-radius: var(--radius-xs);
+    }
+
+    .white-active-tag {
+      font-size: var(--text-xs);
+      color: var(--text-secondary);
+      font-weight: var(--weight-medium);
+      opacity: 0;
+      transition: opacity var(--duration-fast) var(--ease-out);
+    }
+
+    .white-card[aria-pressed="true"] .white-active-tag {
+      opacity: 1;
+      color: var(--text-primary);
+    }
+
+    .white-card-desc {
+      font-size: var(--text-sm);
+      line-height: var(--leading-sm);
+      color: var(--text-secondary);
+      margin: 0;
+    }
+
+    /* Direct Touching 3-Layer Luminance Strip (See Layer Step Immediately) */
+    .white-layer-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      height: 36px;
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+      border: 1px solid rgba(20, 20, 18, 0.10);
+    }
+
+    .white-layer-seg {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: var(--text-xs);
+      color: #5C5B56;
+    }
+
+    .white-card-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+    }
+
+    .white-rationale {
+      padding: var(--space-16) var(--space-20);
+      background-color: var(--bg-sunken);
+      border-radius: var(--radius-md);
+      font-size: var(--text-sm);
+      line-height: var(--leading-sm);
+      color: var(--text-secondary);
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: var(--space-20);
+      flex-wrap: wrap;
+    }
+
+    .white-rationale strong {
+      color: var(--text-primary);
+    }
+
+    .radix-groups {
+      display: grid;
+      grid-template-columns: 2fr 3fr 3fr 2fr 2fr;
+      gap: var(--space-8);
+      margin-bottom: var(--space-8);
+    }
+
+    .radix-group-label {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+      padding-bottom: var(--space-4);
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .neutral-scale {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: var(--space-8);
+    }
+
+    .swatch-cell {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-4);
+      min-width: 0;
+    }
+
+    .swatch-box {
+      height: 46px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-start;
+      padding: var(--space-4) 6px;
+      font-size: var(--text-xs);
+      line-height: 1;
+      font-weight: var(--weight-medium);
+    }
+
+    .swatch-hex {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+    }
+
+    .swatch-step-name {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+      white-space: nowrap;
+      letter-spacing: -0.035em;
+    }
+
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+    }
+
+    .token-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: var(--space-24);
+      font-size: var(--text-sm);
+      line-height: var(--leading-sm);
+    }
+
+    .token-table th {
+      text-align: left;
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      font-weight: var(--weight-medium);
+      color: var(--text-secondary);
+      padding: var(--space-8) var(--space-12) var(--space-8) 0;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .token-table td {
+      padding: var(--space-12) var(--space-12) var(--space-12) 0;
+      border-bottom: 1px solid var(--border-hairline);
+      vertical-align: middle;
+    }
+
+    .token-dot {
+      display: inline-block;
+      width: 16px;
+      height: 16px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--border-default);
+      vertical-align: middle;
+      margin-right: var(--space-8);
+    }
+
+    .accent-scale {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: var(--space-8);
+    }
+
+    .accent-header {
+      display: flex;
+      align-items: center;
+      gap: var(--space-12);
+      margin-bottom: var(--space-16);
+    }
+
+    .status-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--space-16);
+    }
+
+    .status-card {
+      padding: var(--space-16) var(--space-20);
+      border-radius: var(--radius-md);
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-12);
+    }
+
+    /* Restrained Status Badge: Borderless Alpha Wash + 6px Dot (No Admin Box) */
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-8);
+      padding: 3px 10px;
+      border-radius: var(--radius-sm);
+      font-size: var(--text-sm);
+      line-height: var(--leading-sm);
+      font-weight: var(--weight-medium);
+      width: fit-content;
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: var(--radius-full);
+      flex-shrink: 0;
+    }
+
+    .status-pill-warning {
+      background-color: var(--status-warning-bg);
+      color: var(--status-warning-text);
+    }
+
+    .status-pill-danger {
+      background-color: var(--status-danger-bg);
+      color: var(--status-danger-text);
+    }
+
+    .status-pill-success {
+      background-color: var(--status-success-bg);
+      color: var(--status-success-text);
+    }
+
+    .status-tokens-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+    }
+
+    /* ==========================================================================
+       Section 03 · Spacing, Concentric Radii & Surface Hierarchy
+       ========================================================================== */
+
+    .space-layout-split {
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+      gap: var(--space-40);
+      align-items: start;
+    }
+
+    .spacing-bars {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-8);
+    }
+
+    .spacing-row {
+      display: grid;
+      grid-template-columns: 96px 44px minmax(0, 1fr);
+      align-items: center;
+      gap: var(--space-12);
+    }
+
+    .spacing-token {
+      font-size: var(--text-xs);
+      color: var(--text-secondary);
+    }
+
+    .spacing-val {
+      font-size: var(--text-xs);
+      color: var(--text-primary);
+      text-align: right;
+    }
+
+    .spacing-bar-track {
+      height: 16px;
+      display: flex;
+      align-items: center;
+    }
+
+    /* Neutral Graphite Bar (No Decorative Cobalt Spam) */
+    .spacing-bar {
+      height: 10px;
+      border-radius: 3px;
+      background-color: var(--neutral-8);
+    }
+
+    .layout-dims {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-12);
+      padding: var(--space-20);
+      background-color: var(--bg-sunken);
+      border-radius: var(--radius-md);
+    }
+
+    .layout-dim-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: var(--space-16);
+      padding-bottom: var(--space-12);
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .layout-dim-row:last-child {
+      padding-bottom: 0;
+      border-bottom: none;
+    }
+
+    .radii-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--space-20);
+    }
+
+    .radius-card {
+      padding: var(--space-24);
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-8);
+    }
+
+    .radius-card-sm { border-radius: var(--radius-sm); }
+    .radius-card-md { border-radius: var(--radius-md); }
+    .radius-card-lg { border-radius: var(--radius-lg); }
+
+    .radius-preview-corner {
+      width: 36px;
+      height: 36px;
+      border-top: 2px solid var(--text-primary);
+      border-left: 2px solid var(--text-primary);
+      margin-bottom: var(--space-4);
+    }
+
+    /* 3-Layer Elevation Diagram + Strictly Concentric Floating Menu (12px outer, 6px pad, 6px item) */
+    .elevation-stage {
+      background-color: var(--bg-sunken);
+      border-radius: var(--radius-lg);
+      padding: var(--space-24);
+      border: 1px solid var(--border-hairline);
+    }
+
+    .elevation-label {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+      margin-bottom: var(--space-12);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-12);
+    }
+
+    .elevation-canvas {
+      background-color: var(--bg-canvas);
+      border-radius: var(--radius-md);
+      padding: var(--space-24);
+    }
+
+    .elevation-surface-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 236px;
+      gap: var(--space-24);
+      align-items: center;
+    }
+
+    .elevation-surface {
+      background-color: var(--bg-surface);
+      border-radius: var(--radius-md);
+      padding: var(--space-20);
+      border: 1px solid var(--border-hairline);
+    }
+
+    .elevation-floating {
+      background-color: var(--bg-floating);
+      border-radius: var(--radius-md);
+      padding: 6px;
+      box-shadow: var(--shadow-floating);
+    }
+
+    .floating-menu-head {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+      padding: 4px 8px 6px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .floating-menu-item {
+      display: flex;
+      align-items: center;
+      gap: var(--space-8);
+      padding: 6px 8px;
+      border-radius: var(--radius-sm);
+      font-size: var(--text-sm);
+      color: var(--text-primary);
+      transition: background-color var(--duration-fast) var(--ease-out);
+    }
+
+    .floating-menu-item:hover {
+      background-color: var(--bg-subtle);
+    }
+
+    /* ==========================================================================
+       Section 04 · Icons (Optical Stroke Compensation across 14 / 16 / 20px)
+       ========================================================================== */
+
+    .icon-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: var(--space-12);
+    }
+
+    .icon-tile {
+      padding: var(--space-16);
+      border-radius: var(--radius-md);
+      background-color: var(--bg-sunken);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-12);
+      transition: background-color var(--duration-fast) var(--ease-out);
+    }
+
+    .icon-tile:hover {
+      background-color: var(--bg-subtle-hover);
+    }
+
+    .icon-pair {
+      display: flex;
+      align-items: flex-end;
+      gap: var(--space-12);
+      color: var(--text-primary);
+    }
+
+    .icon-size-slot {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: var(--space-4);
+    }
+
+    .icon-size-cap {
+      font-size: var(--text-xs);
+      line-height: 14px;
+      color: var(--text-secondary);
+    }
+
+    .icon-meta-name {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-primary);
+      font-weight: var(--weight-medium);
+    }
+
+    .icon-meta-sub {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+    }
+
+    /* ==========================================================================
+       Section 05 · Motion & Frameless On-Canvas Thinking Shimmer
+       ========================================================================== */
+
+    .motion-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-16);
+      margin-bottom: var(--space-20);
+      flex-wrap: wrap;
+    }
+
+    .motion-tokens-inline {
+      display: flex;
+      align-items: center;
+      gap: var(--space-16);
+      flex-wrap: wrap;
+      font-size: var(--text-xs);
+      color: var(--text-secondary);
+    }
+
+    .reduced-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-8);
+      font-size: var(--text-sm);
+      color: var(--text-secondary);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .reduced-toggle input {
+      accent-color: var(--accent-solid);
+      width: 14px;
+      height: 14px;
+      margin: 0;
+    }
+
+    .motion-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--space-16);
+    }
+
+    .motion-card {
+      padding: var(--space-20);
+      border-radius: var(--radius-md);
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: var(--space-20);
+    }
+
+    .motion-demo-area {
+      min-height: 84px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: var(--bg-canvas);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-sm);
+      padding: var(--space-16);
+    }
+
+    .fast-track {
+      width: 100%;
+      max-width: 220px;
+      height: 32px;
+      border-radius: var(--radius-sm);
+      background-color: var(--bg-sunken);
+      border: 1px solid var(--border-hairline);
+      padding: 2px;
+      position: relative;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .fast-thumb {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: calc(50% - 2px);
+      height: 26px;
+      border-radius: var(--radius-xs);
+      background-color: var(--bg-surface);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+      transform: translateX(0);
+      transition: transform var(--duration-fast) var(--ease-out);
+    }
+
+    .fast-track.is-toggled .fast-thumb {
+      transform: translateX(100%);
+    }
+
+    .fast-track-label {
+      position: relative;
+      z-index: 1;
+      font-size: var(--text-xs);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-secondary);
+      pointer-events: none;
+    }
+
+    /* Zero-Reflow Grid Panel Demo */
+    .slow-drawer-wrap {
+      width: 100%;
+      max-width: 244px;
+      height: 52px;
+      border-radius: var(--radius-sm);
+      background-color: var(--bg-sunken);
+      border: 1px solid var(--border-hairline);
+      overflow: hidden;
+      display: grid;
+      grid-template-columns: 1fr 104px;
+      transition: grid-template-columns var(--duration-slow) var(--ease-out);
+    }
+
+    .slow-drawer-wrap.is-collapsed {
+      grid-template-columns: 1fr 0px;
+    }
+
+    .slow-drawer-main {
+      padding: var(--space-8) var(--space-12);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .skeleton-line {
+      height: 6px;
+      border-radius: 3px;
+      background-color: var(--bg-subtle-hover);
+    }
+
+    .slow-drawer-panel {
+      background-color: var(--bg-surface);
+      border-left: 1px solid var(--border-hairline);
+      overflow: hidden;
+      opacity: 1;
+      transition: opacity var(--duration-slow) var(--ease-out);
+    }
+
+    .slow-drawer-panel-inner {
+      width: 104px;
+      height: 100%;
+      padding: var(--space-8);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    .slow-drawer-wrap.is-collapsed .slow-drawer-panel {
+      opacity: 0;
+      border-left-color: transparent;
+    }
+
+    /* Frameless On-Canvas Thinking Shimmer (No Pill Box, No Border, No Fake Blur) */
+    @keyframes silan-shimmer {
+      0% { background-position: 145% 50%; }
+      100% { background-position: -45% 50%; }
+    }
+
+    @keyframes silan-arc-pulse {
+      0%, 100% { opacity: 0.45; transform: scale(0.96); }
+      50% { opacity: 1; transform: scale(1.03); }
+    }
+
+    .thinking-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-8);
+      padding: 2px 0;
+    }
+
+    .thinking-glyph {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      display: inline-block;
+    }
+
+    .thinking-glyph .arc-back {
+      stroke: var(--shimmer-arc-back);
+      transform-origin: center;
+      animation: silan-arc-pulse 2.4s var(--ease-out) infinite;
+    }
+
+    .thinking-glyph .arc-front {
+      stroke: var(--shimmer-arc-front);
+      transform-origin: center;
+      animation: silan-arc-pulse 2.4s var(--ease-out) 0.5s infinite;
+    }
+
+    .thinking-text {
+      font-size: var(--text-base);
+      line-height: var(--leading-base);
+      font-weight: var(--weight-medium);
+      background-image: linear-gradient(
+        105deg,
+        var(--shimmer-base) 0%,
+        var(--shimmer-base) 38%,
+        var(--shimmer-peak) 50%,
+        var(--shimmer-base) 62%,
+        var(--shimmer-base) 100%
+      );
+      background-size: 240% 100%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      animation: silan-shimmer 2.4s linear infinite;
+    }
+
+    .thinking-inline.is-paused .arc-back,
+    .thinking-inline.is-paused .arc-front,
+    .thinking-inline.is-paused .thinking-text {
+      animation: none;
+    }
+
+    .thinking-inline.is-paused .thinking-text {
+      background-image: none;
+      color: var(--text-secondary);
+    }
+
+    /* Reduced Motion (OS Media Query + Interactive Specimen Toggle) */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+      .thinking-text {
+        background-image: none !important;
+        color: var(--accent-text) !important;
+      }
+    }
+
+    [data-reduced-motion="true"] *,
+    [data-reduced-motion="true"] *::before,
+    [data-reduced-motion="true"] *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+
+    [data-reduced-motion="true"] .thinking-text {
+      background-image: none !important;
+      color: var(--accent-text) !important;
+    }
+
+    /* ==========================================================================
+       Section 06 · 5 Core Components (Tactile Micro-Material + Offset Focus Ring)
+       ========================================================================== */
+
+    .component-block {
+      padding-top: var(--space-40);
+      margin-top: var(--space-40);
+      border-top: 1px solid var(--border-hairline);
+    }
+
+    .component-block:first-of-type {
+      padding-top: 0;
+      margin-top: 0;
+      border-top: none;
+    }
+
+    /* --- 6.1 Button --- */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      font-weight: var(--weight-medium);
+      white-space: nowrap;
+      user-select: none;
+      text-decoration: none;
+      transition: background-color var(--duration-fast) var(--ease-out),
+                  border-color var(--duration-fast) var(--ease-out),
+                  color var(--duration-fast) var(--ease-out),
+                  box-shadow var(--duration-fast) var(--ease-out),
+                  transform var(--duration-press) var(--ease-out);
+    }
+
+    /* Offset Keyboard Focus Ring (Clearly Separated from Solid Buttons!) */
+    .btn:focus-visible,
+    .btn.is-focus {
+      outline: 2px solid var(--accent-solid);
+      outline-offset: 2px;
+    }
+
+    .btn:disabled,
+    .btn.is-disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+      pointer-events: none;
+    }
+
+    /* Sizes (Refined Proportions + Optical Left Compensation for Leading Icons) */
+    .btn-sm {
+      height: 28px;
+      padding: 0 10px;
+      font-size: var(--text-sm);
+      line-height: var(--leading-sm);
+    }
+    .btn-sm.btn-has-icon {
+      padding-left: 8px;
+      padding-right: 11px;
+    }
+
+    .btn-md {
+      height: 34px;
+      padding: 0 15px;
+      font-size: var(--text-base);
+      line-height: var(--leading-base);
+    }
+    .btn-md.btn-has-icon {
+      padding-left: 11px;
+      padding-right: 15px;
+    }
+
+    .btn-lg {
+      height: 40px;
+      padding: 0 20px;
+      font-size: var(--text-base);
+      line-height: var(--leading-base);
+    }
+    .btn-lg.btn-has-icon {
+      padding-left: 15px;
+      padding-right: 20px;
+    }
+
+    .btn-icon.btn-sm { width: 28px; padding: 0; }
+    .btn-icon.btn-md { width: 34px; padding: 0; }
+    .btn-icon.btn-lg { width: 40px; padding: 0; }
+
+    /* Variant 1: Neutral Ink Primary (Default Regular Primary Action) */
+    .btn-primary {
+      background-color: var(--btn-ink-bg);
+      color: var(--btn-ink-fg);
+      box-shadow: var(--btn-ink-shadow);
+    }
+    .btn-primary:hover, .btn-primary.is-hover {
+      background-color: var(--btn-ink-hover);
+    }
+    .btn-primary:active, .btn-primary.is-active {
+      background-color: var(--btn-ink-active);
+      transform: scale(0.98);
+    }
+
+    /* Variant 2: Scarce Silan Cobalt (Send / Delegate / Collaborative Commitment) */
+    .btn-accent {
+      background-color: var(--accent-solid);
+      color: var(--accent-on-solid);
+      box-shadow: var(--accent-shadow);
+    }
+    .btn-accent:hover, .btn-accent.is-hover {
+      background-color: var(--accent-solid-hover);
+    }
+    .btn-accent:active, .btn-accent.is-active {
+      background-color: var(--accent-solid-active);
+      transform: scale(0.98);
+    }
+
+    /* Variant 3: Secondary (Light Micro-Shadow / Dark Translucent Specular Key) */
+    .btn-secondary {
+      background-color: var(--btn-sec-bg);
+      color: var(--text-primary);
+      border-color: var(--border-default);
+      box-shadow: var(--btn-sec-shadow);
+    }
+    .btn-secondary:hover, .btn-secondary.is-hover {
+      background-color: var(--btn-sec-hover);
+      border-color: var(--border-hover);
+    }
+    .btn-secondary:active, .btn-secondary.is-active {
+      background-color: var(--btn-sec-active);
+      transform: scale(0.98);
+    }
+
+    /* Variant 4: Ghost */
+    .btn-ghost {
+      background-color: transparent;
+      color: var(--text-secondary);
+    }
+    .btn-ghost:hover, .btn-ghost.is-hover {
+      background-color: var(--bg-subtle);
+      color: var(--text-primary);
+    }
+    .btn-ghost:active, .btn-ghost.is-active {
+      background-color: var(--bg-subtle-hover);
+      color: var(--text-primary);
+      transform: scale(0.98);
+    }
+
+    /* Variant 5: Danger */
+    .btn-danger {
+      background-color: var(--status-danger-solid);
+      color: #FFFFFF;
+      box-shadow: var(--status-danger-shadow);
+    }
+    .btn-danger:hover, .btn-danger.is-hover {
+      background-color: var(--status-danger-solid-hover);
+    }
+    .btn-danger:active, .btn-danger.is-active {
+      background-color: var(--status-danger-solid-active);
+      transform: scale(0.98);
+    }
+    .btn-danger:focus-visible, .btn-danger.is-focus {
+      outline-color: var(--status-danger-solid);
+    }
+
+    .matrix-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    .matrix-table th {
+      text-align: left;
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      font-weight: var(--weight-medium);
+      color: var(--text-secondary);
+      padding: 0 var(--space-12) var(--space-12) 0;
+    }
+
+    .matrix-table td {
+      padding: var(--space-8) var(--space-12) var(--space-8) 0;
+      vertical-align: middle;
+    }
+
+    .matrix-row-label {
+      font-size: var(--text-xs);
+      color: var(--text-secondary);
+      width: 160px;
+    }
+
+    .button-extras {
+      margin-top: var(--space-24);
+      padding-top: var(--space-20);
+      border-top: 1px solid var(--border-hairline);
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-24);
+    }
+
+    .button-size-rows {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-8);
+    }
+
+    .inline-row {
+      display: flex;
+      align-items: center;
+      gap: var(--space-12);
+      flex-wrap: wrap;
+    }
+
+    /* --- 6.2 Single Input & Concentric Soft-Elevation Composer --- */
+    .input-states-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--space-16);
+      margin-bottom: var(--space-32);
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field-label {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+      font-weight: var(--weight-medium);
+    }
+
+    .input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .input-wrap .input-leading-icon {
+      position: absolute;
+      left: 10px;
+      color: var(--text-placeholder);
+      pointer-events: none;
+    }
+
+    .input {
+      width: 100%;
+      height: 36px;
+      padding: 0 var(--space-12);
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-default);
+      background-color: var(--bg-composer);
+      color: var(--text-primary);
+      font-size: var(--text-base);
+      line-height: var(--leading-base);
+      transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+    }
+
+    .input.has-leading {
+      padding-left: 32px;
+    }
+
+    .input::placeholder {
+      color: var(--text-placeholder);
+    }
+
+    .input:hover, .input.is-hover {
+      border-color: var(--border-hover);
+    }
+
+    .input:focus, .input.is-focus {
+      outline: 2px solid var(--accent-solid);
+      outline-offset: 2px;
+      border-color: var(--border-hover);
+    }
+
+    .input.is-error {
+      border-color: var(--status-danger-solid);
+    }
+    .input.is-error:focus {
+      outline-color: var(--status-danger-solid);
+    }
+
+    .input:disabled {
+      background-color: var(--bg-sunken);
+      color: var(--text-disabled);
+      border-color: var(--border-hairline);
+      cursor: not-allowed;
+    }
+
+    .field-error {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--status-danger-text);
+    }
+
+    /* Claude-Caliber Conversation Composer:
+       Concentric: outer 16px (--radius-lg), corner padding 10px, inner 32x32 send key 6px (--radius-sm) -> 16 - 10 = 6px
+       Calm focus: deepens border & soft shadow, NO glaring blue border ring! */
+    .composer-showcase {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-24);
+    }
+
+    .composer {
+      background-color: var(--bg-composer);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-lg);
+      padding: 12px 10px 10px 14px;
+      box-shadow: var(--composer-shadow);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-8);
+      transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+    }
+
+    .composer:hover {
+      border-color: var(--border-hover);
+    }
+
+    .composer:focus-within,
+    .composer.is-focus {
+      border-color: var(--composer-border-focus);
+      box-shadow: var(--composer-shadow-focus);
+    }
+
+    .composer-textarea {
+      width: 100%;
+      border: none;
+      background: transparent;
+      resize: none;
+      outline: none;
+      font-size: var(--text-md);
+      line-height: 24px;
+      color: var(--text-primary);
+      padding: 2px 4px 0 0;
+      min-height: 44px;
+    }
+
+    .composer-textarea::placeholder {
+      color: var(--text-placeholder);
+    }
+
+    .composer-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-8);
+    }
+
+    .composer-hint {
+      font-size: var(--text-xs);
+      color: var(--text-placeholder);
+    }
+
+    /* 32x32 Concentric Send Button (Muted Neutral When Empty -> Silan Cobalt When Ready) */
+    .composer-send {
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      border-radius: var(--radius-sm);
+      background-color: var(--accent-solid);
+      color: var(--accent-on-solid);
+      box-shadow: var(--accent-shadow);
+    }
+
+    .composer-send:hover {
+      background-color: var(--accent-solid-hover);
+    }
+
+    .composer-send:active {
+      background-color: var(--accent-solid-active);
+      transform: scale(0.96);
+    }
+
+    .composer-send:disabled {
+      opacity: 1;
+      background-color: var(--bg-subtle-hover);
+      color: var(--text-placeholder);
+      box-shadow: none;
+      cursor: not-allowed;
+      pointer-events: none;
+    }
+
+    /* --- 6.3 Message (Zero Left Avatar Squeeze, Tight Balanced Turn Spacing) --- */
+    .message-stage-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: var(--space-16);
+      gap: var(--space-12);
+      flex-wrap: wrap;
+    }
+
+    .message-canvas {
+      max-width: var(--layout-reading-max);
+      padding: var(--space-24);
+      border-radius: var(--radius-lg);
+      background-color: var(--bg-canvas);
+      border: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-20);
+    }
+
+    .msg {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .msg-user {
+      align-items: flex-end;
+    }
+
+    .msg-user-bubble {
+      max-width: 82%;
+      background-color: var(--bg-user-bubble);
+      color: var(--text-primary);
+      border-radius: var(--radius-md);
+      padding: 10px 14px;
+      font-size: var(--text-md);
+      line-height: var(--leading-md);
+      text-wrap: pretty;
+    }
+
+    .msg-assistant {
+      align-items: flex-start;
+    }
+
+    .msg-prose {
+      width: 100%;
+      font-size: var(--text-md);
+      line-height: var(--leading-md);
+      color: var(--text-primary);
+    }
+
+    .msg-prose p {
+      margin: 0 0 10px;
+    }
+
+    .msg-prose p:last-child {
+      margin-bottom: 0;
+    }
+
+    .msg-prose ul {
+      margin: 0 0 10px;
+      padding-left: var(--space-20);
+    }
+
+    .msg-prose li {
+      margin-bottom: var(--space-4);
+    }
+
+    .msg-prose li::marker {
+      color: var(--text-placeholder);
+    }
+
+    .msg-prose blockquote {
+      margin: 10px 0;
+      padding: var(--space-4) 0 var(--space-4) var(--space-16);
+      border-left: 2px solid var(--border-default);
+      color: var(--text-secondary);
+      font-size: var(--text-base);
+      line-height: var(--leading-base);
+    }
+
+    /* Compact Hover-Revealed Metadata Bar (Zero Giant Dead Gap Between Turns) */
+    .msg-meta-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-8);
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+      opacity: 0;
+      height: 20px;
+      transition: opacity var(--duration-fast) var(--ease-out);
+    }
+
+    .msg:hover .msg-meta-bar,
+    .msg:focus-within .msg-meta-bar,
+    .show-hover-meta .msg-meta-bar {
+      opacity: 1;
+    }
+
+    .msg-meta-action {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border-radius: var(--radius-xs);
+      font-size: var(--text-xs);
+      transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+    }
+
+    .msg-meta-action:hover {
+      background-color: var(--bg-subtle);
+      color: var(--text-primary);
+    }
+
+    /* --- 6.4 Sidebar List Item (Concentric 12px Shell / 6px Padding / 6px Item) --- */
+    .list-showcase {
+      display: grid;
+      grid-template-columns: 248px minmax(0, 1fr);
+      gap: var(--space-32);
+      align-items: start;
+    }
+
+    .sidebar-specimen-shell {
+      width: var(--layout-sidebar);
+      background-color: var(--bg-sunken);
+      border-radius: var(--radius-md);
+      padding: 6px;
+      border: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .sidebar-group-label {
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-placeholder);
+      font-weight: var(--weight-medium);
+      padding: 6px 8px 4px;
+    }
+
+    .list-item {
+      width: 100%;
+      height: 30px;
+      padding: 0 8px;
+      border: none;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: var(--text-sm);
+      line-height: var(--leading-sm);
+      font-weight: var(--weight-regular);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-8);
+      text-align: left;
+      transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+    }
+
+    .list-item-main {
+      display: flex;
+      align-items: center;
+      gap: var(--space-8);
+      min-width: 0;
+      flex: 1;
+    }
+
+    .list-item-title {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .list-item-trailing {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .list-item-more {
+      opacity: 0;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      transition: opacity var(--duration-fast) var(--ease-out);
+    }
+
+    .list-item:hover,
+    .list-item.is-hover {
+      background-color: var(--bg-subtle);
+      color: var(--text-primary);
+    }
+
+    .list-item:hover .list-item-more,
+    .list-item.is-hover .list-item-more {
+      opacity: 1;
+    }
+
+    .list-item.is-selected,
+    .list-item[aria-current="true"] {
+      background-color: var(--bg-subtle-hover);
+      color: var(--text-primary);
+      font-weight: var(--weight-medium);
+    }
+
+    .list-item:focus-visible {
+      outline: 2px solid var(--accent-solid);
+      outline-offset: -2px;
+    }
+
+    .list-item:disabled,
+    .list-item.is-disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+      pointer-events: none;
+    }
+
+    .attention-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: var(--radius-full);
+      background-color: var(--status-warning-dot);
+      flex-shrink: 0;
+    }
+
+    .attention-cue {
+      font-size: var(--text-xs);
+      color: var(--status-warning-text);
+      font-weight: var(--weight-medium);
+    }
+
+    .list-notes {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-12);
+      padding-top: var(--space-4);
+    }
+
+    .list-note-row {
+      display: grid;
+      grid-template-columns: 112px minmax(0, 1fr);
+      gap: var(--space-12);
+      font-size: var(--text-sm);
+      line-height: var(--leading-sm);
+      padding-bottom: var(--space-12);
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .list-note-row:last-child {
+      border-bottom: none;
+    }
+
+    .list-note-key {
+      color: var(--text-primary);
+      font-weight: var(--weight-medium);
+    }
+
+    .list-note-val {
+      color: var(--text-secondary);
+    }
+
+    /* --- 6.5 Artifact Panel Container (Aligned 24px Axis + Distinct 16px H2 + Rotating Chevron) --- */
+    .panel-showcase {
+      display: grid;
+      grid-template-columns: 440px minmax(0, 1fr);
+      gap: var(--space-32);
+      align-items: start;
+    }
+
+    .artifact-panel-shell {
+      max-width: 440px;
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .panel-header {
+      height: 48px;
+      padding: 0 var(--space-16) 0 var(--space-24);
+      border-bottom: 1px solid transparent;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-12);
+      flex-shrink: 0;
+      transition: border-color var(--duration-fast) var(--ease-out);
+    }
+
+    .panel-header.is-scrolled {
+      border-bottom-color: var(--border-hairline);
+    }
+
+    .panel-header-title {
+      display: flex;
+      align-items: center;
+      gap: var(--space-8);
+      font-size: var(--text-sm);
+      line-height: var(--leading-sm);
+      font-weight: var(--weight-medium);
+      color: var(--text-secondary);
+      min-width: 0;
+    }
+
+    .panel-header-title span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .panel-header-actions {
+      display: flex;
+      align-items: center;
+      gap: var(--space-4);
+    }
+
+    .panel-body {
+      padding: var(--space-8) var(--space-24) var(--space-24);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-16);
+    }
+
+    .panel-doc-h1 {
+      font-size: var(--text-lg);
+      line-height: var(--leading-lg);
+      letter-spacing: var(--tracking-lg);
+      font-weight: var(--weight-semibold);
+      margin: 0;
+      color: var(--text-primary);
+    }
+
+    .panel-doc-lead {
+      font-size: var(--text-base);
+      line-height: var(--leading-base);
+      color: var(--text-secondary);
+      margin: 0;
+    }
+
+    /* Upgraded Panel H2: 16px / 24px / 600 — Clear Hierarchy Over 14px Body! */
+    .panel-doc-h2 {
+      font-size: var(--text-md);
+      line-height: 24px;
+      font-weight: var(--weight-semibold);
+      color: var(--text-primary);
+      margin: var(--space-4) 0 0;
+    }
+
+    .panel-doc-p {
+      font-size: var(--text-base);
+      line-height: var(--leading-base);
+      color: var(--text-primary);
+      margin: 0;
+    }
+
+    .panel-doc-list {
+      margin: 0;
+      padding-left: var(--space-20);
+      font-size: var(--text-base);
+      line-height: var(--leading-base);
+      color: var(--text-primary);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .panel-doc-list li::marker {
+      color: var(--text-placeholder);
+    }
+
+    .time-stamp {
+      font-weight: var(--weight-medium);
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+      margin-right: 4px;
+    }
+
+    .panel-disclosure {
+      margin-top: var(--space-8);
+      padding-top: var(--space-12);
+      border-top: 1px solid var(--border-hairline);
+    }
+
+    .panel-disclosure summary {
+      list-style: none;
+      cursor: pointer;
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      user-select: none;
+    }
+
+    .panel-disclosure summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .panel-disclosure summary:hover {
+      color: var(--text-primary);
+    }
+
+    .disclosure-chevron {
+      transition: transform var(--duration-fast) var(--ease-out);
+    }
+
+    .panel-disclosure[open] .disclosure-chevron {
+      transform: rotate(90deg);
+    }
+
+    .panel-disclosure-body {
+      margin-top: var(--space-8);
+      padding-left: 18px;
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    /* ==========================================================================
+       Section 07 · Minimal Composition Slice (Spacious 3-Column Grid, Unified Axis)
+       ========================================================================== */
+
+    .comp-quick-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-12);
+      margin-bottom: var(--space-16);
+      flex-wrap: wrap;
+    }
+
+    .comp-quick-note {
+      font-size: var(--text-xs);
+      color: var(--text-secondary);
+    }
+
+    .composition-frame {
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      box-shadow: var(--shadow-window);
+      background-color: var(--bg-canvas);
+      display: grid;
+      grid-template-columns: var(--comp-sidebar-w, 232px) minmax(0, 1fr) 1px var(--comp-panel-w, 360px);
+      height: 660px;
+      position: relative;
+      transition: grid-template-columns var(--duration-slow) var(--ease-out);
+    }
+
+    .composition-frame.is-resizing {
+      transition: none;
+    }
+
+    .composition-frame.sidebar-collapsed {
+      --comp-sidebar-w: 0px;
+    }
+
+    .composition-frame.panel-closed {
+      --comp-panel-w: 0px;
+    }
+
+    /* Left Sidebar (232px, Sunken Layer 0, Collapsible) */
+    .comp-sidebar {
+      background-color: var(--bg-sunken);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      min-width: 0;
+      border-right: 1px solid var(--border-hairline);
+      transition: opacity var(--duration-slow) var(--ease-out), border-color var(--duration-slow) var(--ease-out);
+    }
+
+    .composition-frame.sidebar-collapsed .comp-sidebar {
+      opacity: 0;
+      border-right-color: transparent;
+    }
+
+    .comp-sidebar-inner {
+      width: 232px;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      padding: 0 8px 12px;
+    }
+
+    .comp-sidebar-head {
+      height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 2px 0 8px;
+      flex-shrink: 0;
+    }
+
+    .comp-brand {
+      display: flex;
+      align-items: center;
+      gap: var(--space-8);
+      font-size: var(--text-base);
+      font-weight: var(--weight-semibold);
+      color: var(--text-primary);
+    }
+
+    .comp-sidebar-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex: 1;
+      overflow-y: auto;
+      padding-top: var(--space-4);
+    }
+
+    /* Center Conversation Area (Spacious >= 500px Reading Column, Unified 24px Axis) */
+    .comp-main {
+      min-width: 0;
+      background-color: var(--bg-canvas);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .comp-main-head {
+      height: 48px;
+      padding: 0 var(--space-16) 0 var(--space-24);
+      border-bottom: 1px solid transparent;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-8);
+      flex-shrink: 0;
+      transition: border-color var(--duration-fast) var(--ease-out);
+    }
+
+    .comp-main-head.is-scrolled {
+      border-bottom-color: var(--border-hairline);
+    }
+
+    .comp-main-head-left {
+      display: flex;
+      align-items: center;
+      gap: var(--space-8);
+      min-width: 0;
+    }
+
+    .comp-main-head-left .btn-icon {
+      margin-left: -6px;
+    }
+
+    .comp-main-title {
+      font-size: var(--text-base);
+      line-height: var(--leading-base);
+      font-weight: var(--weight-medium);
+      color: var(--text-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .comp-thread {
+      flex: 1;
+      overflow-y: auto;
+      padding: var(--space-12) var(--space-24) var(--space-20);
+    }
+
+    .comp-thread-inner {
+      max-width: var(--layout-reading-max);
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-20);
+    }
+
+    .comp-composer-area {
+      padding: var(--space-8) var(--space-24) var(--space-20);
+      flex-shrink: 0;
+    }
+
+    .comp-composer-inner {
+      max-width: var(--layout-reading-max);
+      margin: 0 auto;
+    }
+
+    /* Symmetrical Quiet Hairline Resizer */
+    .comp-resizer {
+      width: 1px;
+      background-color: var(--border-hairline);
+      position: relative;
+      cursor: col-resize;
+      transition: background-color var(--duration-fast) var(--ease-out);
+    }
+
+    .comp-resizer::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: -4px;
+      right: -4px;
+    }
+
+    .comp-resizer:hover,
+    .comp-resizer.is-dragging {
+      background-color: var(--accent-solid);
+    }
+
+    .composition-frame.panel-closed .comp-resizer {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .comp-width-indicator {
+      position: absolute;
+      top: var(--space-12);
+      right: var(--space-12);
+      background-color: var(--bg-floating);
+      color: var(--text-secondary);
+      font-size: var(--text-xs);
+      padding: 2px var(--space-8);
+      border-radius: var(--radius-xs);
+      box-shadow: var(--shadow-floating);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity var(--duration-fast) var(--ease-out);
+      z-index: 5;
+    }
+
+    .comp-width-indicator.is-visible {
+      opacity: 1;
+    }
+
+    /* Right Artifact Panel (Layer 2 Surface, Aligned 24px Left Axis) */
+    .comp-panel {
+      background-color: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      min-width: 0;
+      transition: opacity var(--duration-slow) var(--ease-out);
+    }
+
+    .composition-frame.panel-closed .comp-panel {
+      opacity: 0;
+    }
+
+    .comp-panel-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: var(--space-8) var(--space-24) var(--space-24);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-16);
+    }
+
+    .comp-panel-foot {
+      margin-top: auto;
+      padding-top: var(--space-12);
+      font-size: var(--text-xs);
+      color: var(--text-secondary);
+      opacity: 0;
+      transition: opacity var(--duration-fast) var(--ease-out);
+    }
+
+    .comp-panel:hover .comp-panel-foot,
+    .comp-panel:focus-within .comp-panel-foot {
+      opacity: 1;
+    }
+
+    /* Page Footer */
+    .specimen-footer {
+      margin-top: var(--space-64);
+      padding-top: var(--space-24);
+      border-top: 1px solid var(--border-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-16);
+      flex-wrap: wrap;
+      font-size: var(--text-xs);
+      line-height: var(--leading-xs);
+      color: var(--text-secondary);
+    }
+
+    /* ==========================================================================
+       Responsive Safeguards (Desktop-First, Graceful Narrow Collapse)
+       ========================================================================== */
+
+    @media (max-width: 1020px) {
+      .top-nav {
+        display: none;
+      }
+      .principles-grid,
+      .status-grid,
+      .motion-grid,
+      .input-states-grid,
+      .composer-showcase,
+      .button-extras,
+      .radii-grid,
+      .whites-grid {
+        grid-template-columns: 1fr;
+      }
+      .space-layout-split,
+      .elevation-surface-grid,
+      .list-showcase,
+      .panel-showcase {
+        grid-template-columns: 1fr;
+      }
+      .type-row {
+        grid-template-columns: 1fr;
+        gap: var(--space-8);
+      }
+      .weight-strip {
+        grid-template-columns: 1fr;
+      }
+      .neutral-scale {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+      }
+      .radix-groups {
+        display: none;
+      }
+      .accent-scale {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+      .icon-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .composition-frame {
+        display: flex;
+        flex-direction: column;
+        height: auto;
+      }
+      .comp-sidebar {
+        border-right: none;
+        border-bottom: 1px solid var(--border-hairline);
+      }
+      .comp-sidebar-inner {
+        width: 100%;
+      }
+      .comp-resizer {
+        display: none;
+      }
+      .comp-panel {
+        border-top: 1px solid var(--border-hairline);
+      }
+      .composition-frame.sidebar-collapsed .comp-sidebar,
+      .composition-frame.panel-closed .comp-panel {
+        display: none;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .topbar-inner {
+        padding: 0 var(--space-12);
+        gap: var(--space-8);
+      }
+      .brand-divider, .brand-sub, .brand-wordmark {
+        display: none;
+      }
+      .segmented button {
+        padding: 3px 6px;
+      }
+      .white-dot-swatch {
+        display: none;
+      }
+      .page {
+        padding: var(--space-32) var(--space-16) var(--space-48);
+      }
+      .neutral-scale {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+      .icon-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .sidebar-specimen-shell,
+      .artifact-panel-shell {
+        width: 100%;
+        max-width: 100%;
+      }
+      .matrix-wrap {
+        overflow-x: auto;
+      }
+      .comp-thread,
+      .comp-composer-area,
+      .comp-main-head {
+        padding-left: var(--space-16);
+        padding-right: var(--space-16);
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!--
+    @license lucide-static v1.96.0 - ISC License
+    Copyright (c) 2026 Lucide Icons and Contributors
+    Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee
+    is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+    Feather-derived icons (arrow-up, check, chevron-right, copy, folder, moon, paperclip, plus, search, sun, trash-2, x):
+    MIT License, Copyright (c) 2013-present Cole Bemis.
+    All icons stay on 24x24 viewBox with optically compensated stroke-width by rendered size (14px: 2.05, 16px: 1.9, 20px: 1.7).
+  -->
+  <svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+    <defs>
+      <symbol id="ic-plus" viewBox="0 0 24 24">
+        <path d="M5 12h14"/><path d="M12 5v14"/>
+      </symbol>
+      <symbol id="ic-arrow-up" viewBox="0 0 24 24">
+        <path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>
+      </symbol>
+      <symbol id="ic-paperclip" viewBox="0 0 24 24">
+        <path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>
+      </symbol>
+      <symbol id="ic-search" viewBox="0 0 24 24">
+        <path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>
+      </symbol>
+      <symbol id="ic-panel-left" viewBox="0 0 24 24">
+        <rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>
+      </symbol>
+      <symbol id="ic-panel-right" viewBox="0 0 24 24">
+        <rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>
+      </symbol>
+      <symbol id="ic-file-text" viewBox="0 0 24 24">
+        <path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/>
+        <path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>
+      </symbol>
+      <symbol id="ic-folder" viewBox="0 0 24 24">
+        <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
+      </symbol>
+      <symbol id="ic-check" viewBox="0 0 24 24">
+        <path d="M20 6 9 17l-5-5"/>
+      </symbol>
+      <symbol id="ic-circle-alert" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>
+      </symbol>
+      <symbol id="ic-copy" viewBox="0 0 24 24">
+        <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+      </symbol>
+      <symbol id="ic-ellipsis" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>
+      </symbol>
+      <symbol id="ic-x" viewBox="0 0 24 24">
+        <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+      </symbol>
+      <symbol id="ic-chevron-right" viewBox="0 0 24 24">
+        <path d="m9 18 6-6-6-6"/>
+      </symbol>
+      <symbol id="ic-sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+      </symbol>
+      <symbol id="ic-moon" viewBox="0 0 24 24">
+        <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/>
+      </symbol>
+      <symbol id="ic-square-pen" viewBox="0 0 24 24">
+        <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+        <path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/>
+      </symbol>
+      <symbol id="ic-trash-2" viewBox="0 0 24 24">
+        <path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <!-- Sticky Opaque Top Bar (Zero Blur Glass Outside Thinking Shimmer) -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-lockup" href="#top" aria-label="Silan 设计基础规范">
+        <!-- Official Silan Cobalt Logo (Ring-0 Canon C-B Geometry inside rx=22% Squircle) -->
+        <svg width="24" height="24" viewBox="0 0 1024 1024" role="img" aria-label="Silan Logo">
+          <defs>
+            <clipPath id="sl-sq-nav"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+            <linearGradient id="sl-bg-nav" x1="0.10" y1="0" x2="0.88" y2="1">
+              <stop offset="0%" stop-color="#366DC2"/>
+              <stop offset="52%" stop-color="#2F5FA8"/>
+              <stop offset="100%" stop-color="#1B3E7A"/>
+            </linearGradient>
+            <radialGradient id="sl-caustic-nav" cx="0.68" cy="0.68" r="0.50">
+              <stop offset="0%" stop-color="#88CAFF" stop-opacity="0.36"/>
+              <stop offset="100%" stop-color="#1B3E7A" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+          <g clip-path="url(#sl-sq-nav)">
+            <rect width="1024" height="1024" fill="url(#sl-bg-nav)"/>
+            <rect width="1024" height="1024" fill="url(#sl-caustic-nav)"/>
+            <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+            <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+            <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.72"/>
+            <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.95"/>
+            <rect x="10" y="10" width="1004" height="1004" rx="216" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="14"/>
+          </g>
+        </svg>
+        <span class="brand-wordmark">Silan</span>
+        <span class="brand-divider">/</span>
+        <span class="brand-sub">Foundation Specimen</span>
+      </a>
+
+      <nav class="top-nav" aria-label="章节导航">
+        <a href="#typography">字体</a>
+        <a href="#colors">白色与色彩</a>
+        <a href="#space">空间</a>
+        <a href="#icons">图标</a>
+        <a href="#motion">动效</a>
+        <a href="#components">组件</a>
+        <a href="#composition">组合</a>
+      </nav>
+
+      <div class="top-controls">
+        <div class="segmented segmented-whites" role="group" aria-label="亮色白色候选">
+          <button type="button" data-set-white="paper" aria-pressed="false" title="温润纸白 · 对标 Claude">
+            <span class="white-dot-swatch" style="background:#F7F6F1"></span><span>纸白</span>
+          </button>
+          <button type="button" data-set-white="ivory" aria-pressed="true" title="极淡暖白（推荐）· 对标 Radix Sand × Apple">
+            <span class="white-dot-swatch" style="background:#F8F7F5"></span><span>淡暖白</span>
+          </button>
+          <button type="button" data-set-white="porcelain" aria-pressed="false" title="中性素瓷 · 对标 Linear × macOS">
+            <span class="white-dot-swatch" style="background:#F7F7F8"></span><span>素瓷</span>
+          </button>
+          <button type="button" data-set-white="pure" aria-pressed="false" title="纯白画布 + 暖灰侧栏 · 对标 Notion × Notes">
+            <span class="white-dot-swatch" style="background:#FFFFFF"></span><span>纯白</span>
+          </button>
+        </div>
+
+        <div class="segmented" role="group" aria-label="明暗模式">
+          <button type="button" data-set-theme="light" aria-pressed="true" aria-label="亮色模式">
+            <svg class="icon icon-14"><use href="#ic-sun"/></svg>
+            <span>亮</span>
+          </button>
+          <button type="button" data-set-theme="dark" aria-pressed="false" aria-label="暗炭模式">
+            <svg class="icon icon-14"><use href="#ic-moon"/></svg>
+            <span>暗炭</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="top" class="page">
+
+    <!-- Hero & Core Information Density Principles -->
+    <section class="hero">
+      <p class="hero-overline mono">SILAN FOUNDATION · SPECIMEN v2</p>
+      <h1 class="hero-title">设计基础规范</h1>
+      <p class="hero-lead">
+        对话体验对标 Claude 的从容与阅读舒适，结构精度对标 Linear 的克制，细节质感对标 Apple 的自然分寸。本版重点对比四套亮色「白」层级、收敛单一干净暗炭色，并试行「深墨常规主钮 × 稀缺钴蓝关键动作」。
+      </p>
+
+      <div class="principles-grid" aria-label="信息密度原则">
+        <div>
+          <div class="principle-item-num mono">01 · 当下优先</div>
+          <h2 class="principle-item-title">默认只显示当前要做的事</h2>
+          <p class="principle-item-desc">界面不把所有功能堆进同一屏。阅读与共写占据视觉主位，辅助工具退回边缘。</p>
+        </div>
+        <div>
+          <div class="principle-item-num mono">02 · 静默常态</div>
+          <h2 class="principle-item-title">状态只在需要介入时出现</h2>
+          <p class="principle-item-desc">正常推进保持安静，不刷绿点与装饰徽章；仅在需你确认、提醒或未完成时浮现状态色。</p>
+        </div>
+        <div>
+          <div class="principle-item-num mono">03 · 延迟元数据</div>
+          <h2 class="principle-item-title">元数据悬停或展开才显示</h2>
+          <p class="principle-item-desc">时间、版本、设备与快捷操作默认隐去，在悬停或主动展开时安静显现，不打断注意力。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         01 · Typography
+         ====================================================================== -->
+    <section id="typography" class="section">
+      <div class="section-head">
+        <div class="section-head-main">
+          <p class="section-kicker mono">01 · TYPOGRAPHY</p>
+          <h2 class="section-title">字体与字阶体系</h2>
+          <p class="section-desc">
+            单一系统无衬线栈补齐 Windows 拉丁字形（<span class="mono" style="font-size:var(--text-xs)">-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif</span>）。严格锁定 6 档字号与 3 档字重（400 / 500 / 600，全局 <span class="mono" style="font-size:var(--text-xs)">strong</span> 收束为 600 防 700 泄漏）。
+          </p>
+        </div>
+        <span class="section-meta-badge mono">6 Sizes · 3 Weights · Strong = 600</span>
+      </div>
+
+      <div class="type-list">
+        <div class="type-row">
+          <div class="type-meta">
+            <span class="type-token mono">--text-xl</span>
+            <span class="type-specs mono">28 / 36 · -0.015em · 600</span>
+            <span class="type-role">页面主标题、空间封面标题</span>
+          </div>
+          <div class="sample-xl">秋季出行与阅读整理 · Silan Workspace</div>
+        </div>
+
+        <div class="type-row">
+          <div class="type-meta">
+            <span class="type-token mono">--text-lg</span>
+            <span class="type-specs mono">20 / 28 · -0.01em · 600</span>
+            <span class="type-role">成果主标题、规范章节标题</span>
+          </div>
+          <div class="sample-lg">周末安吉短途行程草案</div>
+        </div>
+
+        <div class="type-row">
+          <div class="type-meta">
+            <span class="type-token mono">--text-md</span>
+            <span class="type-specs mono">16 / 26 (1.625×) · 0em · 400 / 600</span>
+            <span class="type-role">对话阅读正文（400）与成果小节 H2（16/24/600）</span>
+          </div>
+          <div class="sample-md">上次你提到不太喜欢频繁换乘，我按高铁 1.5 小时以内重新整理了两处安静去处，并在右侧写出了车次时段与住处备选。你打开草案就能直接改，不必重新交代背景。</div>
+        </div>
+
+        <div class="type-row">
+          <div class="type-meta">
+            <span class="type-token mono">--text-base</span>
+            <span class="type-specs mono">14 / 22 · 0em · 400 / 500</span>
+            <span class="type-role">界面默认正文、按钮文字、单行输入、成果正文</span>
+          </div>
+          <div class="sample-base">界面默认采用 14px / 22px，在中文阅读清晰度与桌面工作区的精确密度之间取得平衡。</div>
+        </div>
+
+        <div class="type-row">
+          <div class="type-meta">
+            <span class="type-token mono">--text-sm</span>
+            <span class="type-specs mono">13 / 20 · +0.005em · 400 / 500</span>
+            <span class="type-role">侧栏条目、小号控件、面板页眉</span>
+          </div>
+          <div class="sample-sm">周末安吉短途行 · 侧栏条目默认不附带时间与计数，仅保留标题本身。</div>
+        </div>
+
+        <div class="type-row">
+          <div class="type-meta">
+            <span class="type-token mono">--text-xs</span>
+            <span class="type-specs mono">12 / 18 · +0.01em · 400 / 500</span>
+            <span class="type-role">悬停元数据、分组微标、语义 Token 标注</span>
+          </div>
+          <div class="sample-xs">今天 10:15 · 悬停或展开后才呈现的辅助信息 · tabular-nums 09:30 / 14:22</div>
+        </div>
+      </div>
+
+      <div class="weight-strip" aria-label="字重对照">
+        <div>
+          <div class="weight-item-label mono">--weight-regular · 400</div>
+          <div class="weight-item-sample" style="font-weight:var(--weight-regular)">有理解力、有主见、有分寸 · Regular</div>
+        </div>
+        <div>
+          <div class="weight-item-label mono">--weight-medium · 500</div>
+          <div class="weight-item-sample" style="font-weight:var(--weight-medium)">有理解力、有主见、有分寸 · Medium</div>
+        </div>
+        <div>
+          <div class="weight-item-label mono">--weight-semibold · 600 (strong 上限)</div>
+          <div class="weight-item-sample" style="font-weight:var(--weight-semibold)">有理解力、有主见、有分寸 · Semibold</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         02 · Whites Study, Colors & Semantic Tokens
+         ====================================================================== -->
+    <section id="colors" class="section">
+      <div class="section-head">
+        <div class="section-head-main">
+          <p class="section-kicker mono">02 · WHITES &amp; COLOR SYSTEM</p>
+          <h2 class="section-title">白色四方案对比、单一暗炭与语义 Token</h2>
+          <p class="section-desc">
+            亮色给出 4 套完整「白」层级（侧栏 / 画布 / 浮起面 / 浮层 / 半透细线），每层确保 ΔL &ge; 0.024（约 1.07:1+）的可感知明度差，告别 1.03:1 失效；暗色收敛为唯一低色度「干净暗炭」（OKLCH C &le; 0.0059），所有 12 档色阶严格单调且悬停/边框改用独立 Alpha Token。
+          </p>
+        </div>
+        <span class="section-meta-badge mono" id="active-mode-label">当前：亮色 · 极淡暖白</span>
+      </div>
+
+      <!-- 4 White Candidates Matrix -->
+      <div class="subsection">
+        <h3 class="subsection-title">四套亮色「白」候选（点击即时切换全页与底部组合切片）</h3>
+        <p class="subsection-note">每张色条无边框直拼「侧栏 → 画布 → 浮起面」，可直接检验层与层之间的真实明度差。</p>
+
+        <div class="whites-grid">
+          <!-- Candidate A: Warm Paper -->
+          <button type="button" class="white-card" data-set-white="paper" aria-pressed="false">
+            <div class="white-card-head">
+              <span class="white-card-name">A. 温润纸白 · Warm Paper</span>
+              <span class="white-active-tag">当前生效</span>
+            </div>
+            <p class="white-card-desc">带明显手工棉纸暖意与低眩光书房感，长文阅读最松弛，但暖黄基调与清冷钴蓝的反差也最明显。</p>
+            <div class="white-layer-strip" aria-hidden="true">
+              <span class="white-layer-seg mono" style="background:#EFECE6">侧栏</span>
+              <span class="white-layer-seg mono" style="background:#F7F6F1">画布</span>
+              <span class="white-layer-seg mono" style="background:#FFFFFF">浮起面</span>
+            </div>
+            <div class="white-card-meta">
+              <span class="mono">侧栏 #EFECE6 · 画布 #F7F6F1 · 浮起/浮层 #FFFFFF · 细线 rgba(29,28,25,.075)</span>
+              <span>层差：侧栏→画布 ΔL 0.029 (1.09:1) · 画布→浮起 ΔL 0.027 (1.08:1) · <strong>对标：Claude、Radix Sand</strong></span>
+            </div>
+          </button>
+
+          <!-- Candidate B: Ivory Mist (Recommended) -->
+          <button type="button" class="white-card" data-set-white="ivory" aria-pressed="true">
+            <div class="white-card-head">
+              <span class="white-card-name">
+                <span>B. 极淡暖白 · Ivory Mist</span>
+                <span class="rec-badge">推荐</span>
+              </span>
+              <span class="white-active-tag">当前生效</span>
+            </div>
+            <p class="white-card-desc">只留极轻日光暖意（C &asymp; 0.003），既有纸感又不偏黄；和 Silan 钴蓝清澄相融，且三层明度阶差均匀克制。</p>
+            <div class="white-layer-strip" aria-hidden="true">
+              <span class="white-layer-seg mono" style="background:#F0EFEC">侧栏</span>
+              <span class="white-layer-seg mono" style="background:#F8F7F5">画布</span>
+              <span class="white-layer-seg mono" style="background:#FFFFFF">浮起面</span>
+            </div>
+            <div class="white-card-meta">
+              <span class="mono">侧栏 #F0EFEC · 画布 #F8F7F5 · 浮起/浮层 #FFFFFF · 细线 rgba(27,27,25,.07)</span>
+              <span>层差：侧栏→画布 ΔL 0.024 (1.07:1) · 画布→浮起 ΔL 0.024 (1.07:1) · <strong>对标：Claude 轻暖版 × Apple 柔白</strong></span>
+            </div>
+          </button>
+
+          <!-- Candidate C: Porcelain -->
+          <button type="button" class="white-card" data-set-white="porcelain" aria-pressed="false">
+            <div class="white-card-head">
+              <span class="white-card-name">C. 中性素瓷 · Porcelain</span>
+              <span class="white-active-tag">当前生效</span>
+            </div>
+            <p class="white-card-desc">近乎无色的矿石素瓷（C &le; 0.0027），冷峻精准、像原生桌面工具仪器；重调了明度阶差，不再糊成一片。</p>
+            <div class="white-layer-strip" aria-hidden="true">
+              <span class="white-layer-seg mono" style="background:#EFEFF1">侧栏</span>
+              <span class="white-layer-seg mono" style="background:#F7F7F8">画布</span>
+              <span class="white-layer-seg mono" style="background:#FFFFFF">浮起面</span>
+            </div>
+            <div class="white-card-meta">
+              <span class="mono">侧栏 #EFEFF1 · 画布 #F7F7F8 · 浮起/浮层 #FFFFFF · 细线 rgba(24,24,27,.075)</span>
+              <span>层差：侧栏→画布 ΔL 0.024 (1.07:1) · 画布→浮起 ΔL 0.024 (1.07:1) · <strong>对标：Linear 亮色、Apple macOS、Things</strong></span>
+            </div>
+          </button>
+
+          <!-- Candidate D: Pure Canvas + Warm Gray Sidebar -->
+          <button type="button" class="white-card" data-set-white="pure" aria-pressed="false">
+            <div class="white-card-head">
+              <span class="white-card-name">D. 纯白画布 + 暖灰侧栏 · Pure Canvas</span>
+              <span class="white-active-tag">当前生效</span>
+            </div>
+            <p class="white-card-desc">主对话画布回归纯粹 #FFFFFF，侧栏退入暖灰、右侧成果面板落于极轻暖白纸面，输入区凭柔影浮起。</p>
+            <div class="white-layer-strip" aria-hidden="true">
+              <span class="white-layer-seg mono" style="background:#F2F1ED">侧栏</span>
+              <span class="white-layer-seg mono" style="background:#FFFFFF">纯白画布</span>
+              <span class="white-layer-seg mono" style="background:#F8F7F4">成果面</span>
+            </div>
+            <div class="white-card-meta">
+              <span class="mono">侧栏 #F2F1ED · 画布/输入/浮层 #FFFFFF · 成果面 #F8F7F4 · 细线 rgba(26,26,24,.08)</span>
+              <span>层差：侧栏→画布 ΔL 0.042 (1.13:1) · 画布→成果 ΔL 0.024 (1.07:1) · <strong>对标：Notion、Apple Notes、Linear 主画布</strong></span>
+            </div>
+          </button>
+        </div>
+
+        <div class="white-rationale">
+          <div>
+            <strong>为什么推荐 B. 极淡暖白（Ivory Mist）？</strong>
+            它同时化解了「A 纸白略黄撞钴蓝」与「旧素瓷 1.03:1 无分层」两个痛点：把暖色度收束到 C &asymp; 0.003 后，长时间看文字依然温和不刺眼，钴蓝关键操作落在其上清澄不打架，且 #F0EFEC → #F8F7F5 → #FFFFFF 的等距 ΔL 0.024 阶差让三栏不靠硬线也能清晰透气。
+          </div>
+          <div class="mono" style="font-size:var(--text-xs)">唯一暗色：干净暗炭 #121211 → #191918 → #212120 (C &le; 0.0059)</div>
+        </div>
+      </div>
+
+      <!-- 12-Step Strictly Monotonic Neutral Scale -->
+      <div class="subsection">
+        <h3 class="subsection-title">中性色 12 档（严格 OKLCH 明度单调）</h3>
+        <p class="subsection-note">修复旧版第 6 档反转断层；悬停底色与细线解绑为独立 Alpha Token，跨层叠加方向永不反转。</p>
+
+        <div class="radix-groups" aria-hidden="true">
+          <div class="radix-group-label">1–2 画布与侧栏</div>
+          <div class="radix-group-label">3–5 渐进中性面</div>
+          <div class="radix-group-label">6–8 实色边框参考</div>
+          <div class="radix-group-label">9–10 弱实色与占位</div>
+          <div class="radix-group-label">11–12 次级与主文字</div>
+        </div>
+
+        <div class="neutral-scale" id="neutral-scale-grid">
+          <div class="swatch-cell" data-token="--neutral-1">
+            <div class="swatch-box" style="background:var(--neutral-1);color:var(--neutral-11)">1</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name">一阶面</span>
+          </div>
+          <div class="swatch-cell" data-token="--neutral-2">
+            <div class="swatch-box" style="background:var(--neutral-2);color:var(--neutral-11)">2</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name">二阶面</span>
+          </div>
+          <div class="swatch-cell" data-token="--neutral-3">
+            <div class="swatch-box" style="background:var(--neutral-3);color:var(--neutral-11)">3</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name">三阶面</span>
+          </div>
+          <div class="swatch-cell" data-token="--neutral-4">
+            <div class="swatch-box" style="background:var(--neutral-4);color:var(--neutral-12)">4</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name">轻交互面</span>
+          </div>
+          <div class="swatch-cell" data-token="--neutral-5">
+            <div class="swatch-box" style="background:var(--neutral-5);color:var(--neutral-12)">5</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name">深交互面</span>
+          </div>
+          <div class="swatch-cell" data-token="--neutral-6">
+            <div class="swatch-box" style="background:var(--neutral-6);color:var(--neutral-12)">6</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name">柔和边</span>
+          </div>
+          <div class="swatch-cell" data-token="--neutral-7">
+            <div class="swatch-box" style="background:var(--neutral-7);color:var(--neutral-12)">7</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name">标准边</span>
+          </div>
+          <div class="swatch-cell" data-token="--neutral-8">
+            <div class="swatch-box" style="background:var(--neutral-8);color:var(--neutral-12)">8</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name">强化边</span>
+          </div>
+          <div class="swatch-cell" data-token="--neutral-9">
+            <div class="swatch-box" style="background:var(--neutral-9);color:#FFFFFF">9</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name">弱实色</span>
+          </div>
+          <div class="swatch-cell" data-token="--neutral-10">
+            <div class="swatch-box" style="background:var(--neutral-10);color:#FFFFFF">10</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name">过渡灰</span>
+          </div>
+          <div class="swatch-cell" data-token="--neutral-11">
+            <div class="swatch-box" style="background:var(--neutral-11);color:var(--bg-canvas)">11</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name">次级文字</span>
+          </div>
+          <div class="swatch-cell" data-token="--neutral-12">
+            <div class="swatch-box" style="background:var(--neutral-12);color:var(--bg-canvas)">12</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name">主文字</span>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+        <table class="token-table" aria-label="核心中性与半透语义 Token">
+          <thead>
+            <tr>
+              <th>语义 Token</th>
+              <th>当前生效值</th>
+              <th>用途说明</th>
+              <th>层级 / 对比度</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="mono"><span class="token-dot" style="background:var(--bg-sunken)"></span>--bg-sunken</td>
+              <td class="mono" data-live-token="--bg-sunken"></td>
+              <td>Layer 0 底层：侧栏与轨道</td>
+              <td style="color:var(--text-secondary)">基底</td>
+            </tr>
+            <tr>
+              <td class="mono"><span class="token-dot" style="background:var(--bg-canvas)"></span>--bg-canvas</td>
+              <td class="mono" data-live-token="--bg-canvas"></td>
+              <td>Layer 1 主画布：对话正文阅读区</td>
+              <td style="color:var(--text-secondary)">ΔL &ge; 0.024</td>
+            </tr>
+            <tr>
+              <td class="mono"><span class="token-dot" style="background:var(--bg-surface)"></span>--bg-surface</td>
+              <td class="mono" data-live-token="--bg-surface"></td>
+              <td>Layer 2 浮起内容面：成果面板、卡片</td>
+              <td style="color:var(--text-secondary)">ΔL &ge; 0.024</td>
+            </tr>
+            <tr>
+              <td class="mono"><span class="token-dot" style="background:var(--bg-subtle)"></span>--bg-subtle / hover</td>
+              <td class="mono" data-live-token="--bg-subtle"></td>
+              <td>独立半透交互叠层：幽灵/列表悬停、选中、暗色禁用键</td>
+              <td style="color:var(--text-secondary)">跨层不反转</td>
+            </tr>
+            <tr>
+              <td class="mono"><span class="token-dot" style="background:var(--border-hairline)"></span>--border-hairline</td>
+              <td class="mono" data-live-token="--border-hairline"></td>
+              <td>半透极细边（7–8% Alpha），滚动或分栏时柔和分隔</td>
+              <td style="color:var(--text-secondary)">半透融底</td>
+            </tr>
+            <tr>
+              <td class="mono"><span class="token-dot" style="background:var(--text-primary)"></span>--text-primary</td>
+              <td class="mono" data-live-token="--text-primary"></td>
+              <td>主标题、正文、常规主按钮（深墨）</td>
+              <td style="color:var(--text-secondary)">14.8–17.4:1</td>
+            </tr>
+            <tr>
+              <td class="mono"><span class="token-dot" style="background:var(--text-secondary)"></span>--text-secondary</td>
+              <td class="mono" data-live-token="--text-secondary"></td>
+              <td>次级说明、辅助图标、悬停元数据</td>
+              <td style="color:var(--text-secondary)">6.3–6.9:1 (AA)</td>
+            </tr>
+            <tr>
+              <td class="mono"><span class="token-dot" style="background:var(--text-placeholder)"></span>--text-placeholder</td>
+              <td class="mono" data-live-token="--text-placeholder"></td>
+              <td>输入框占位提示语（清晰轻于次级正文）</td>
+              <td style="color:var(--text-secondary)">3.4–3.9:1</td>
+            </tr>
+            <tr>
+              <td class="mono"><span class="token-dot" style="background:var(--text-disabled)"></span>--text-disabled</td>
+              <td class="mono" data-live-token="--text-disabled"></td>
+              <td>不可用文字与退居幕后的占位元素</td>
+              <td style="color:var(--text-secondary)">2.2–2.4:1</td>
+            </tr>
+          </tbody>
+        </table>
+        </div>
+      </div>
+
+      <!-- Scarce Single Accent Color (Cobalt) -->
+      <div class="subsection">
+        <div class="accent-header">
+          <svg width="28" height="28" viewBox="0 0 1024 1024" role="img" aria-label="Silan Cobalt Logo">
+            <defs>
+              <clipPath id="sl-sq-acc"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+              <linearGradient id="sl-bg-acc" x1="0.10" y1="0" x2="0.88" y2="1">
+                <stop offset="0%" stop-color="#366DC2"/>
+                <stop offset="52%" stop-color="#2F5FA8"/>
+                <stop offset="100%" stop-color="#1B3E7A"/>
+              </linearGradient>
+            </defs>
+            <g clip-path="url(#sl-sq-acc)">
+              <rect width="1024" height="1024" fill="url(#sl-bg-acc)"/>
+              <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+              <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+            </g>
+          </svg>
+          <div>
+            <h3 class="subsection-title" style="margin-bottom:2px">稀缺强调色：Silan 钴蓝（Cobalt · 收敛至关键时刻）</h3>
+            <p class="subsection-note" style="margin-bottom:0">
+              常规主按钮退回深墨色；钴蓝严格留给「发送、托付/授权、共写联动、键盘焦点」。调低浅底冷度（#EFF3F8）以自然融于暖白与素瓷；暗色悬停增幅 ΔL +0.048（#3567B4 → #4175C6）且双态均达 WCAG AA。
+            </p>
+          </div>
+        </div>
+
+        <div class="accent-scale">
+          <div class="swatch-cell" data-token="--accent-subtle">
+            <div class="swatch-box" style="background:var(--accent-subtle);color:var(--accent-text)">浅底</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name mono">--accent-subtle</span>
+          </div>
+          <div class="swatch-cell" data-token="--accent-muted">
+            <div class="swatch-box" style="background:var(--accent-muted);color:var(--accent-text)">浅悬停</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name mono">--accent-muted</span>
+          </div>
+          <div class="swatch-cell" data-token="--accent-border">
+            <div class="swatch-box" style="background:var(--accent-border);color:var(--neutral-12)">边框</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name mono">--accent-border</span>
+          </div>
+          <div class="swatch-cell" data-token="--accent-solid">
+            <div class="swatch-box" style="background:var(--accent-solid);color:#FFFFFF">主色</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name mono">--accent-solid</span>
+          </div>
+          <div class="swatch-cell" data-token="--accent-solid-hover">
+            <div class="swatch-box" style="background:var(--accent-solid-hover);color:#FFFFFF">悬停</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name mono">--accent-solid-hover</span>
+          </div>
+          <div class="swatch-cell" data-token="--accent-solid-active">
+            <div class="swatch-box" style="background:var(--accent-solid-active);color:#FFFFFF">按下</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name mono">--accent-solid-active</span>
+          </div>
+          <div class="swatch-cell" data-token="--accent-text">
+            <div class="swatch-box" style="background:var(--accent-text);color:var(--bg-canvas)">文字</div>
+            <span class="swatch-hex mono"></span>
+            <span class="swatch-step-name mono">--accent-text</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3 Restrained Status Colors (Borderless Alpha Wash) -->
+      <div class="subsection">
+        <h3 class="subsection-title">三种状态色（去硬边框，异常或需介入时才出现）</h3>
+        <p class="subsection-note">去掉后台红绿灯式的 1px 有色框，改用无边框 8–12% 半透微底 + 6px 圆点 + 克制文字；常态全部静默。</p>
+
+        <div class="status-grid">
+          <div class="status-card">
+            <div class="status-pill status-pill-warning">
+              <span class="status-dot" style="background:var(--status-warning-dot)"></span>
+              <span>需要注意 · 等待确认</span>
+            </div>
+            <p class="subsection-note" style="margin:0">需要你做决定、补充前提或核对外部变化时轻声提示。</p>
+            <div class="status-tokens-list mono">
+              <span>--status-warning-text (<span data-live-token="--status-warning-text"></span>)</span>
+              <span>--status-warning-dot (<span data-live-token="--status-warning-dot"></span>)</span>
+              <span>--status-warning-bg (<span data-live-token="--status-warning-bg"></span>)</span>
+            </div>
+          </div>
+
+          <div class="status-card">
+            <div class="status-pill status-pill-danger">
+              <span class="status-dot" style="background:var(--status-danger-solid)"></span>
+              <span>出错或未完成 · 危险操作</span>
+            </div>
+            <p class="subsection-note" style="margin:0">任务中断、校验失败或不可逆删除动作时如实呈现。</p>
+            <div class="status-tokens-list mono">
+              <span>--status-danger-text (<span data-live-token="--status-danger-text"></span>)</span>
+              <span>--status-danger-solid (<span data-live-token="--status-danger-solid"></span>)</span>
+              <span>--status-danger-bg (<span data-live-token="--status-danger-bg"></span>)</span>
+            </div>
+          </div>
+
+          <div class="status-card">
+            <div class="status-pill status-pill-success">
+              <span class="status-dot" style="background:var(--status-success-dot)"></span>
+              <span>已完成 · 校验通过</span>
+            </div>
+            <p class="subsection-note" style="margin:0">仅在需要明确反馈完成或已复制时短暂出现，不常驻刷屏。</p>
+            <div class="status-tokens-list mono">
+              <span>--status-success-text (<span data-live-token="--status-success-text"></span>)</span>
+              <span>--status-success-dot (<span data-live-token="--status-success-dot"></span>)</span>
+              <span>--status-success-bg (<span data-live-token="--status-success-bg"></span>)</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         03 · Spacing, Concentric Radii & Surface Hierarchy
+         ====================================================================== -->
+    <section id="space" class="section">
+      <div class="section-head">
+        <div class="section-head-main">
+          <p class="section-kicker mono">03 · SPACING, CONCENTRIC RADII &amp; ELEVATION</p>
+          <h2 class="section-title">间距、同心圆角与明度层次</h2>
+          <p class="section-desc">
+            4px 基准 10 档间距；主圆角收束为 6 / 12 / 16px，并严格遵守同心公式 R_inner = R_outer - Padding（派生微圆角 4px 与 9999px）；三层明度阶差优先于分割线，仅浮层与输入区带极淡微影。
+          </p>
+        </div>
+        <span class="section-meta-badge mono">4px Grid · Concentric Radii · 3 Layers</span>
+      </div>
+
+      <div class="subsection">
+        <h3 class="subsection-title">间距阶梯与关键布局尺寸</h3>
+        <p class="subsection-note">三栏并开时侧栏收至 232px 并支持一键折叠，确保对话阅读列宽始终宽敞舒适。</p>
+
+        <div class="space-layout-split">
+          <div class="spacing-bars">
+            <div class="spacing-row"><span class="spacing-token mono">--space-4</span><span class="spacing-val mono">4px</span><div class="spacing-bar-track"><div class="spacing-bar" style="width:4px"></div></div></div>
+            <div class="spacing-row"><span class="spacing-token mono">--space-8</span><span class="spacing-val mono">8px</span><div class="spacing-bar-track"><div class="spacing-bar" style="width:8px"></div></div></div>
+            <div class="spacing-row"><span class="spacing-token mono">--space-12</span><span class="spacing-val mono">12px</span><div class="spacing-bar-track"><div class="spacing-bar" style="width:12px"></div></div></div>
+            <div class="spacing-row"><span class="spacing-token mono">--space-16</span><span class="spacing-val mono">16px</span><div class="spacing-bar-track"><div class="spacing-bar" style="width:16px"></div></div></div>
+            <div class="spacing-row"><span class="spacing-token mono">--space-20</span><span class="spacing-val mono">20px</span><div class="spacing-bar-track"><div class="spacing-bar" style="width:20px"></div></div></div>
+            <div class="spacing-row"><span class="spacing-token mono">--space-24</span><span class="spacing-val mono">24px</span><div class="spacing-bar-track"><div class="spacing-bar" style="width:24px"></div></div></div>
+            <div class="spacing-row"><span class="spacing-token mono">--space-32</span><span class="spacing-val mono">32px</span><div class="spacing-bar-track"><div class="spacing-bar" style="width:32px"></div></div></div>
+            <div class="spacing-row"><span class="spacing-token mono">--space-40</span><span class="spacing-val mono">40px</span><div class="spacing-bar-track"><div class="spacing-bar" style="width:40px"></div></div></div>
+            <div class="spacing-row"><span class="spacing-token mono">--space-48</span><span class="spacing-val mono">48px</span><div class="spacing-bar-track"><div class="spacing-bar" style="width:48px"></div></div></div>
+            <div class="spacing-row"><span class="spacing-token mono">--space-64</span><span class="spacing-val mono">64px</span><div class="spacing-bar-track"><div class="spacing-bar" style="width:64px"></div></div></div>
+          </div>
+
+          <div class="layout-dims">
+            <div class="layout-dim-row">
+              <div>
+                <div style="font-size:var(--text-sm);font-weight:var(--weight-medium)">侧栏宽度（可折叠）</div>
+                <div class="mono" style="font-size:var(--text-xs);color:var(--text-secondary)">--layout-sidebar (全宽 260px)</div>
+              </div>
+              <div class="mono" style="font-size:var(--text-base);font-weight:var(--weight-medium)">232px / 0px</div>
+            </div>
+            <div class="layout-dim-row">
+              <div>
+                <div style="font-size:var(--text-sm);font-weight:var(--weight-medium)">对话正文最大宽度</div>
+                <div class="mono" style="font-size:var(--text-xs);color:var(--text-secondary)">--layout-reading-max</div>
+              </div>
+              <div class="mono" style="font-size:var(--text-base);font-weight:var(--weight-medium)">720px</div>
+            </div>
+            <div class="layout-dim-row">
+              <div>
+                <div style="font-size:var(--text-sm);font-weight:var(--weight-medium)">右侧成果面板（可拖拽调宽）</div>
+                <div class="mono" style="font-size:var(--text-xs);color:var(--text-secondary)">--layout-panel-min / default / max</div>
+              </div>
+              <div class="mono" style="font-size:var(--text-base);font-weight:var(--weight-medium)">300–480px</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="subsection">
+        <h3 class="subsection-title">圆角三档与同心几何</h3>
+        <p class="subsection-note">严格执行 R_inner = R_outer - Padding：如输入区外 16px - 角距 10px = 内发送键 6px；浮层外 12px - 内距 6px = 菜单项 6px；分段器外 6px - 内距 2px = 派生 4px。</p>
+        <div class="radii-grid">
+          <div class="radius-card radius-card-sm">
+            <div class="radius-preview-corner" style="border-top-left-radius:6px"></div>
+            <div style="font-weight:var(--weight-semibold)">6px · 小控件</div>
+            <div class="mono" style="font-size:var(--text-xs);color:var(--text-secondary)">--radius-sm (+ 派生内嵌 4px)</div>
+            <div style="font-size:var(--text-sm);color:var(--text-secondary)">按钮、发送键、单行输入框、侧栏与菜单项。</div>
+          </div>
+          <div class="radius-card radius-card-md">
+            <div class="radius-preview-corner" style="border-top-left-radius:12px"></div>
+            <div style="font-weight:var(--weight-semibold)">12px · 卡片与浮层菜单</div>
+            <div class="mono" style="font-size:var(--text-xs);color:var(--text-secondary)">--radius-md (配 6px 内距)</div>
+            <div style="font-size:var(--text-sm);color:var(--text-secondary)">浮层弹出菜单、内容卡片、用户消息块、侧栏容器。</div>
+          </div>
+          <div class="radius-card radius-card-lg">
+            <div class="radius-preview-corner" style="border-top-left-radius:16px"></div>
+            <div style="font-weight:var(--weight-semibold)">16px · 对话输入区与大容器</div>
+            <div class="mono" style="font-size:var(--text-xs);color:var(--text-secondary)">--radius-lg (配 10px 角距)</div>
+            <div style="font-size:var(--text-sm);color:var(--text-secondary)">对话输入区、成果容器外框、窗口框架。</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="subsection">
+        <h3 class="subsection-title">三层背景明度与浮层阴影</h3>
+        <p class="subsection-note">切换顶部 4 套「白」或「暗炭」，观察三层明度阶差与同心浮层菜单的真实表现。</p>
+
+        <div class="elevation-stage">
+          <div class="elevation-label">
+            <span>Layer 0 · 底层衬底（侧栏）</span>
+            <span class="mono">--bg-sunken</span>
+          </div>
+
+          <div class="elevation-canvas">
+            <div class="elevation-label">
+              <span>Layer 1 · 主阅读画布（对话正文区）</span>
+              <span class="mono">--bg-canvas</span>
+            </div>
+
+            <div class="elevation-surface-grid">
+              <div class="elevation-surface">
+                <div class="elevation-label" style="margin-bottom:var(--space-8)">
+                  <span>Layer 2 · 浮起内容面（成果面板 / 卡片）</span>
+                  <span class="mono">--bg-surface</span>
+                </div>
+                <p style="margin:0;font-size:var(--text-sm);color:var(--text-secondary)">
+                  不靠厚边框强行切割，凭借清晰的明度阶差（ΔL &ge; 0.024）与主画布自然区分。
+                </p>
+              </div>
+
+              <div class="elevation-floating">
+                <div class="floating-menu-head">
+                  <span>Layer 3 · 浮层</span>
+                  <span class="mono">12 - 6 = 6px</span>
+                </div>
+                <div class="floating-menu-item">
+                  <svg class="icon icon-16"><use href="#ic-copy"/></svg>
+                  <span>复制内容</span>
+                </div>
+                <div class="floating-menu-item">
+                  <svg class="icon icon-16"><use href="#ic-panel-right"/></svg>
+                  <span>在右侧打开</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         04 · Icons (Optically Compensated Stroke Width)
+         ====================================================================== -->
+    <section id="icons" class="section">
+      <div class="section-head">
+        <div class="section-head-main">
+          <p class="section-kicker mono">04 · ICONOGRAPHY</p>
+          <h2 class="section-title">线性图标与小尺寸线宽光学补偿</h2>
+          <p class="section-desc">
+            内联官方 Lucide v1.96.0 源码（ISC License，24×24 网格）。按目标尺寸补偿 viewBox 线宽（14px 用 2.05 → 实绘 1.20px、16px 用 1.9 → 实绘 1.27px、20px 用 1.7 → 实绘 1.42px），消除 16px 图标缩细至 1.0px 发虚的问题。
+          </p>
+        </div>
+        <span class="section-meta-badge mono">14 / 16 / 20px · Optical Stroke</span>
+      </div>
+
+      <div class="icon-grid">
+        <div class="icon-tile">
+          <div class="icon-pair">
+            <div class="icon-size-slot"><svg class="icon icon-14"><use href="#ic-plus"/></svg><span class="icon-size-cap mono">14</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-16"><use href="#ic-plus"/></svg><span class="icon-size-cap mono">16</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-20"><use href="#ic-plus"/></svg><span class="icon-size-cap mono">20</span></div>
+          </div>
+          <div><div class="icon-meta-name">新建</div><div class="icon-meta-sub mono">plus</div></div>
+        </div>
+
+        <div class="icon-tile">
+          <div class="icon-pair">
+            <div class="icon-size-slot"><svg class="icon icon-14"><use href="#ic-arrow-up"/></svg><span class="icon-size-cap mono">14</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-16"><use href="#ic-arrow-up"/></svg><span class="icon-size-cap mono">16</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-20"><use href="#ic-arrow-up"/></svg><span class="icon-size-cap mono">20</span></div>
+          </div>
+          <div><div class="icon-meta-name">发送</div><div class="icon-meta-sub mono">arrow-up</div></div>
+        </div>
+
+        <div class="icon-tile">
+          <div class="icon-pair">
+            <div class="icon-size-slot"><svg class="icon icon-14"><use href="#ic-paperclip"/></svg><span class="icon-size-cap mono">14</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-16"><use href="#ic-paperclip"/></svg><span class="icon-size-cap mono">16</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-20"><use href="#ic-paperclip"/></svg><span class="icon-size-cap mono">20</span></div>
+          </div>
+          <div><div class="icon-meta-name">添加资料</div><div class="icon-meta-sub mono">paperclip</div></div>
+        </div>
+
+        <div class="icon-tile">
+          <div class="icon-pair">
+            <div class="icon-size-slot"><svg class="icon icon-14"><use href="#ic-search"/></svg><span class="icon-size-cap mono">14</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-16"><use href="#ic-search"/></svg><span class="icon-size-cap mono">16</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-20"><use href="#ic-search"/></svg><span class="icon-size-cap mono">20</span></div>
+          </div>
+          <div><div class="icon-meta-name">搜索</div><div class="icon-meta-sub mono">search</div></div>
+        </div>
+
+        <div class="icon-tile">
+          <div class="icon-pair">
+            <div class="icon-size-slot"><svg class="icon icon-14"><use href="#ic-panel-left"/></svg><span class="icon-size-cap mono">14</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-16"><use href="#ic-panel-left"/></svg><span class="icon-size-cap mono">16</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-20"><use href="#ic-panel-left"/></svg><span class="icon-size-cap mono">20</span></div>
+          </div>
+          <div><div class="icon-meta-name">侧栏收展</div><div class="icon-meta-sub mono">panel-left</div></div>
+        </div>
+
+        <div class="icon-tile">
+          <div class="icon-pair">
+            <div class="icon-size-slot"><svg class="icon icon-14"><use href="#ic-panel-right"/></svg><span class="icon-size-cap mono">14</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-16"><use href="#ic-panel-right"/></svg><span class="icon-size-cap mono">16</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-20"><use href="#ic-panel-right"/></svg><span class="icon-size-cap mono">20</span></div>
+          </div>
+          <div><div class="icon-meta-name">成果面板</div><div class="icon-meta-sub mono">panel-right</div></div>
+        </div>
+
+        <div class="icon-tile">
+          <div class="icon-pair">
+            <div class="icon-size-slot"><svg class="icon icon-14"><use href="#ic-file-text"/></svg><span class="icon-size-cap mono">14</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-16"><use href="#ic-file-text"/></svg><span class="icon-size-cap mono">16</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-20"><use href="#ic-file-text"/></svg><span class="icon-size-cap mono">20</span></div>
+          </div>
+          <div><div class="icon-meta-name">动态笔记</div><div class="icon-meta-sub mono">file-text</div></div>
+        </div>
+
+        <div class="icon-tile">
+          <div class="icon-pair">
+            <div class="icon-size-slot"><svg class="icon icon-14"><use href="#ic-check"/></svg><span class="icon-size-cap mono">14</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-16"><use href="#ic-check"/></svg><span class="icon-size-cap mono">16</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-20"><use href="#ic-check"/></svg><span class="icon-size-cap mono">20</span></div>
+          </div>
+          <div><div class="icon-meta-name">完成</div><div class="icon-meta-sub mono">check</div></div>
+        </div>
+
+        <div class="icon-tile">
+          <div class="icon-pair">
+            <div class="icon-size-slot"><svg class="icon icon-14"><use href="#ic-circle-alert"/></svg><span class="icon-size-cap mono">14</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-16"><use href="#ic-circle-alert"/></svg><span class="icon-size-cap mono">16</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-20"><use href="#ic-circle-alert"/></svg><span class="icon-size-cap mono">20</span></div>
+          </div>
+          <div><div class="icon-meta-name">需留意</div><div class="icon-meta-sub mono">circle-alert</div></div>
+        </div>
+
+        <div class="icon-tile">
+          <div class="icon-pair">
+            <div class="icon-size-slot"><svg class="icon icon-14"><use href="#ic-copy"/></svg><span class="icon-size-cap mono">14</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-16"><use href="#ic-copy"/></svg><span class="icon-size-cap mono">16</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-20"><use href="#ic-copy"/></svg><span class="icon-size-cap mono">20</span></div>
+          </div>
+          <div><div class="icon-meta-name">复制</div><div class="icon-meta-sub mono">copy</div></div>
+        </div>
+
+        <div class="icon-tile">
+          <div class="icon-pair">
+            <div class="icon-size-slot"><svg class="icon icon-14"><use href="#ic-ellipsis"/></svg><span class="icon-size-cap mono">14</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-16"><use href="#ic-ellipsis"/></svg><span class="icon-size-cap mono">16</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-20"><use href="#ic-ellipsis"/></svg><span class="icon-size-cap mono">20</span></div>
+          </div>
+          <div><div class="icon-meta-name">更多</div><div class="icon-meta-sub mono">ellipsis</div></div>
+        </div>
+
+        <div class="icon-tile">
+          <div class="icon-pair">
+            <div class="icon-size-slot"><svg class="icon icon-14"><use href="#ic-x"/></svg><span class="icon-size-cap mono">14</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-16"><use href="#ic-x"/></svg><span class="icon-size-cap mono">16</span></div>
+            <div class="icon-size-slot"><svg class="icon icon-20"><use href="#ic-x"/></svg><span class="icon-size-cap mono">20</span></div>
+          </div>
+          <div><div class="icon-meta-name">关闭</div><div class="icon-meta-sub mono">x</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         05 · Motion & Frameless Thinking Shimmer
+         ====================================================================== -->
+    <section id="motion" class="section">
+      <div class="section-head">
+        <div class="section-head-main">
+          <p class="section-kicker mono">05 · MOTION &amp; SHIMMER</p>
+          <h2 class="section-title">动效节奏与无框「思考中」微光</h2>
+          <p class="section-desc">
+            两档核心时长（150ms 瞬时切换、250ms 结构展开）配 90ms 干脆按压反馈与唯一缓出曲线，尊重 prefers-reduced-motion。「思考中」微光去掉蓝灰边框药丸，直接轻落画布。
+          </p>
+        </div>
+        <span class="section-meta-badge mono">90ms Press · 150ms / 250ms · 1 Curve</span>
+      </div>
+
+      <div class="motion-toolbar">
+        <div class="motion-tokens-inline mono">
+          <span>--duration-press: 90ms</span>
+          <span>--duration-fast: 150ms</span>
+          <span>--duration-slow: 250ms</span>
+          <span>--ease-out: cubic-bezier(0.22, 1, 0.36, 1)</span>
+        </div>
+        <label class="reduced-toggle">
+          <input type="checkbox" id="toggle-reduced-motion" />
+          <span>模拟 prefers-reduced-motion</span>
+        </label>
+      </div>
+
+      <div class="motion-grid">
+        <div class="motion-card">
+          <div>
+            <div class="subsection-title">快 · 150ms（按压 90ms）</div>
+            <p class="subsection-note" style="margin-bottom:0">用于悬停、选项切换与瞬时反馈；按键按压缩放收快至 90ms 更干脆。</p>
+          </div>
+          <div class="motion-demo-area">
+            <div class="fast-track" id="demo-fast-track">
+              <div class="fast-thumb"></div>
+              <span class="fast-track-label">对话</span>
+              <span class="fast-track-label">草案</span>
+            </div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-trigger-fast">触发 150ms 切换</button>
+        </div>
+
+        <div class="motion-card">
+          <div>
+            <div class="subsection-title">慢 · 250ms（Grid 轨道过渡）</div>
+            <p class="subsection-note" style="margin-bottom:0">用于侧栏与右侧成果面板收展，避免 padding 逐帧跳动。</p>
+          </div>
+          <div class="motion-demo-area">
+            <div class="slow-drawer-wrap" id="demo-slow-drawer">
+              <div class="slow-drawer-main">
+                <div class="skeleton-line" style="width:76%"></div>
+                <div class="skeleton-line" style="width:54%"></div>
+              </div>
+              <div class="slow-drawer-panel">
+                <div class="slow-drawer-panel-inner">
+                  <div class="skeleton-line" style="width:82%;background:var(--accent-border)"></div>
+                  <div class="skeleton-line" style="width:60%"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-trigger-slow">触发 250ms 面板收展</button>
+        </div>
+
+        <div class="motion-card">
+          <div>
+            <div class="subsection-title">无框「思考中」微光</div>
+            <p class="subsection-note" style="margin-bottom:0">全站唯一光感特例：无底色、无边框，双弧轻呼吸配文字缓慢扫光，直接对齐正文。</p>
+          </div>
+          <div class="motion-demo-area">
+            <div class="thinking-inline" id="demo-thinking-inline">
+              <svg class="thinking-glyph" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path class="arc-back" d="M3 12.2C3 7.8 6.1 4.8 10.5 4.8" stroke-width="1.6" stroke-linecap="round"/>
+                <path class="arc-front" d="M6.2 13C6.2 7.6 9.3 3.4 13 3.4" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+              <span class="thinking-text">思考中 · 正在核对车次</span>
+            </div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-shimmer">暂停微光</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         06 · 5 Core Components
+         ====================================================================== -->
+    <section id="components" class="section">
+      <div class="section-head">
+        <div class="section-head-main">
+          <p class="section-kicker mono">06 · CORE COMPONENTS</p>
+          <h2 class="section-title">五个基础组件</h2>
+          <p class="section-desc">
+            常规主按钮试行深墨色、钴蓝留给关键协作动作；焦点环统一 2px 外偏；按钮补微材质、输入区去蓝框改为柔和抬升；列表与组合切片保持完全一致的克制语法。
+          </p>
+        </div>
+        <span class="section-meta-badge mono">5 Primitives · Full States</span>
+      </div>
+
+      <!-- 6.1 Button -->
+      <div class="component-block">
+        <h3 class="subsection-title">1. 按钮（Button）</h3>
+        <p class="subsection-note">常规主要动作采用深墨中性色（亮 #1D1D1B / 暗 #ECEBE9）；钴蓝（Accent）仅用于发送、托付等关键时刻；键盘焦点环外偏 2px 清晰可见。</p>
+
+        <div class="matrix-wrap">
+          <table class="matrix-table" aria-label="按钮全态矩阵">
+            <thead>
+              <tr>
+                <th>变体</th>
+                <th>默认 Default</th>
+                <th>悬停 Hover</th>
+                <th>按下 Active (90ms)</th>
+                <th>键盘焦点 Focus (+2px)</th>
+                <th>禁用 Disabled</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="matrix-row-label">主要（深墨）Primary</td>
+                <td><button type="button" class="btn btn-primary btn-md">保存更改</button></td>
+                <td><button type="button" class="btn btn-primary btn-md is-hover">保存更改</button></td>
+                <td><button type="button" class="btn btn-primary btn-md is-active">保存更改</button></td>
+                <td><button type="button" class="btn btn-primary btn-md is-focus">保存更改</button></td>
+                <td><button type="button" class="btn btn-primary btn-md" disabled>保存更改</button></td>
+              </tr>
+              <tr>
+                <td class="matrix-row-label">关键动作（钴蓝）Accent</td>
+                <td><button type="button" class="btn btn-accent btn-md">交给 Silan</button></td>
+                <td><button type="button" class="btn btn-accent btn-md is-hover">交给 Silan</button></td>
+                <td><button type="button" class="btn btn-accent btn-md is-active">交给 Silan</button></td>
+                <td><button type="button" class="btn btn-accent btn-md is-focus">交给 Silan</button></td>
+                <td><button type="button" class="btn btn-accent btn-md" disabled>交给 Silan</button></td>
+              </tr>
+              <tr>
+                <td class="matrix-row-label">次要 Secondary</td>
+                <td><button type="button" class="btn btn-secondary btn-md">打开草案</button></td>
+                <td><button type="button" class="btn btn-secondary btn-md is-hover">打开草案</button></td>
+                <td><button type="button" class="btn btn-secondary btn-md is-active">打开草案</button></td>
+                <td><button type="button" class="btn btn-secondary btn-md is-focus">打开草案</button></td>
+                <td><button type="button" class="btn btn-secondary btn-md" disabled>打开草案</button></td>
+              </tr>
+              <tr>
+                <td class="matrix-row-label">幽灵 Ghost</td>
+                <td><button type="button" class="btn btn-ghost btn-md">稍后处理</button></td>
+                <td><button type="button" class="btn btn-ghost btn-md is-hover">稍后处理</button></td>
+                <td><button type="button" class="btn btn-ghost btn-md is-active">稍后处理</button></td>
+                <td><button type="button" class="btn btn-ghost btn-md is-focus">稍后处理</button></td>
+                <td><button type="button" class="btn btn-ghost btn-md" disabled>稍后处理</button></td>
+              </tr>
+              <tr>
+                <td class="matrix-row-label">危险 Danger</td>
+                <td><button type="button" class="btn btn-danger btn-md">彻底遗忘</button></td>
+                <td><button type="button" class="btn btn-danger btn-md is-hover">彻底遗忘</button></td>
+                <td><button type="button" class="btn btn-danger btn-md is-active">彻底遗忘</button></td>
+                <td><button type="button" class="btn btn-danger btn-md is-focus">彻底遗忘</button></td>
+                <td><button type="button" class="btn btn-danger btn-md" disabled>彻底遗忘</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="button-extras">
+          <div>
+            <div class="field-label" style="margin-bottom:var(--space-12)">三档尺寸（sm 28/px10 · md 34/px15 · lg 40/px20）</div>
+            <div class="button-size-rows">
+              <div class="inline-row">
+                <button type="button" class="btn btn-primary btn-sm">小号按钮</button>
+                <button type="button" class="btn btn-primary btn-md">中号按钮</button>
+                <button type="button" class="btn btn-primary btn-lg">大号按钮</button>
+              </div>
+              <div class="inline-row">
+                <button type="button" class="btn btn-secondary btn-sm">次要小</button>
+                <button type="button" class="btn btn-secondary btn-md">次要中</button>
+                <button type="button" class="btn btn-secondary btn-lg">次要大</button>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="field-label" style="margin-bottom:var(--space-12)">带图标（左侧光学减边距）与仅图标按钮</div>
+            <div class="inline-row">
+              <button type="button" class="btn btn-primary btn-md btn-has-icon">
+                <svg class="icon icon-16"><use href="#ic-plus"/></svg>
+                <span>新建空间</span>
+              </button>
+              <button type="button" class="btn btn-secondary btn-md btn-has-icon">
+                <svg class="icon icon-16"><use href="#ic-copy"/></svg>
+                <span>复制全文</span>
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="添加资料">
+                <svg class="icon icon-16"><use href="#ic-paperclip"/></svg>
+              </button>
+              <button type="button" class="btn btn-ghost btn-md btn-icon" aria-label="切换右侧面板">
+                <svg class="icon icon-20"><use href="#ic-panel-right"/></svg>
+              </button>
+              <button type="button" class="btn btn-secondary btn-md btn-icon" aria-label="更多操作">
+                <svg class="icon icon-16"><use href="#ic-ellipsis"/></svg>
+              </button>
+              <button type="button" class="btn btn-danger btn-md btn-icon" aria-label="删除">
+                <svg class="icon icon-16"><use href="#ic-trash-2"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 6.2 Input & Conversation Composer -->
+      <div class="component-block">
+        <h3 class="subsection-title">2. 输入框与对话输入区（Input &amp; Composer）</h3>
+        <p class="subsection-note">占位文字收轻至 ~3.5:1 与次级文字拉开阶差；对话输入区采用外 16px / 角距 10px / 发送键 6px 同心几何，聚焦仅柔和加深边框与阴影，不套刺眼蓝框。</p>
+
+        <div class="input-states-grid">
+          <div class="field-group">
+            <label class="field-label" for="inp-default">默认 Default（可试输）</label>
+            <div class="input-wrap">
+              <svg class="icon icon-16 input-leading-icon"><use href="#ic-search"/></svg>
+              <input id="inp-default" class="input has-leading" type="text" placeholder="搜索空间或笔记名称" />
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="inp-hover">悬停 Hover</label>
+            <input id="inp-hover" class="input is-hover" type="text" placeholder="输入空间名称" />
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="inp-focus">键盘焦点 Focus (+2px)</label>
+            <input id="inp-focus" class="input is-focus" type="text" value="周末安吉短途行" />
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="inp-filled">已填写 Filled</label>
+            <input id="inp-filled" class="input" type="text" value="杭州东站 · 周六上午" />
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="inp-error">错误 Error</label>
+            <input id="inp-error" class="input is-error" type="text" value="预算上限：-200" aria-invalid="true" />
+            <span class="field-error">请输入大于 0 的金额</span>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="inp-disabled">禁用 Disabled</label>
+            <input id="inp-disabled" class="input" type="text" value="只读归档名称" disabled />
+          </div>
+        </div>
+
+        <div class="composer-showcase">
+          <div class="field-group">
+            <span class="field-label">对话输入区 · 空置默认态（键入文字即亮起钴蓝发送键）</span>
+            <div class="composer">
+              <textarea class="composer-textarea" id="specimen-composer-input" rows="2" placeholder="说说你正在忙的事，或把草稿交给 Silan…"></textarea>
+              <div class="composer-footer">
+                <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="添加资料">
+                  <svg class="icon icon-16"><use href="#ic-paperclip"/></svg>
+                </button>
+                <button type="button" class="btn composer-send" id="specimen-composer-send" aria-label="发送消息" disabled>
+                  <svg class="icon icon-16"><use href="#ic-arrow-up"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <span class="field-label">对话输入区 · 聚焦与可发送态（柔和加深边影，无刺眼蓝框）</span>
+            <div class="composer is-focus">
+              <textarea class="composer-textarea" rows="2">周六上午九点后再出发比较宽松，帮我顺便看两家离茶山近一点的住处。</textarea>
+              <div class="composer-footer">
+                <div class="inline-row" style="gap:var(--space-8)">
+                  <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="添加资料">
+                    <svg class="icon icon-16"><use href="#ic-paperclip"/></svg>
+                  </button>
+                  <span class="composer-hint">Enter 发送 · Shift+Enter 换行</span>
+                </div>
+                <button type="button" class="btn composer-send" aria-label="发送消息">
+                  <svg class="icon icon-16"><use href="#ic-arrow-up"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 6.3 Message -->
+      <div class="component-block">
+        <div class="message-stage-head">
+          <div>
+            <h3 class="subsection-title">3. 一条消息（Message）</h3>
+            <p class="subsection-note" style="margin-bottom:0">
+              去掉侵占 34px 宽度的左侧头像列，Silan 回复与思考态严格左缘齐平 0px、收紧行高至 16/26px（1.625×）；元数据悬停才浮现且配 14px 微图标。
+            </p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-msg-meta" aria-pressed="false">预览悬停元数据</button>
+        </div>
+
+        <div class="message-canvas" id="specimen-message-canvas">
+          <!-- User Message -->
+          <article class="msg msg-user">
+            <div class="msg-user-bubble">
+              上次那家茶园附近的民宿离高铁站远吗？这回带父母一起，尽量不想折腾换车。
+            </div>
+            <div class="msg-meta-bar">
+              <span class="tabular">14:22</span>
+              <button type="button" class="msg-meta-action" data-copy-text="上次那家茶园附近的民宿离高铁站远吗？这回带父母一起，尽量不想折腾换车。">
+                <svg class="icon icon-14"><use href="#ic-copy"/></svg>
+                <span>复制</span>
+              </button>
+            </div>
+          </article>
+
+          <!-- Silan Reply (Full Column Width, Flush 0px Left Edge) -->
+          <article class="msg msg-assistant">
+            <div class="msg-prose">
+              <p>从安吉站打车过去大约 25 分钟，不需要再换公交，带父母走这条线会轻松很多。结合上次你提到的安静偏好，我挑了两项重点供你参考：</p>
+              <ul>
+                <li><strong>上午出发更从容</strong>：九点半左右的高铁到达后刚好办入住、吃午饭，不必早起赶车。</li>
+                <li><strong>下午只排一处散步</strong>：茶山步道平缓有树荫，走一小时左右就可以回院子喝茶歇脚。</li>
+              </ul>
+              <blockquote>
+                若周六傍晚下小雨，可以把茶山散步挪到周日上午，院子里本来就有室内茶室，行程不用重排。
+              </blockquote>
+              <p>具体的车次时间与两处备选住处已经放进右侧草案，你可以直接删改。</p>
+            </div>
+            <div class="msg-meta-bar">
+              <span class="tabular">14:23</span>
+              <button type="button" class="msg-meta-action" data-copy-text="从安吉站打车过去大约 25 分钟，不需要再换公交。">
+                <svg class="icon icon-14"><use href="#ic-copy"/></svg>
+                <span>复制</span>
+              </button>
+            </div>
+          </article>
+
+          <!-- Frameless On-Canvas Thinking State (Flush 0px with Prose Above) -->
+          <article class="msg msg-assistant" aria-label="Silan 思考中状态">
+            <div class="thinking-inline">
+              <svg class="thinking-glyph" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path class="arc-back" d="M3 12.2C3 7.8 6.1 4.8 10.5 4.8" stroke-width="1.6" stroke-linecap="round"/>
+                <path class="arc-front" d="M6.2 13C6.2 7.6 9.3 3.4 13 3.4" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+              <span class="thinking-text">思考中</span>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <!-- 6.4 Sidebar List Item (100% Consistent with Composition Slice) -->
+      <div class="component-block">
+        <h3 class="subsection-title">4. 一个列表项（Sidebar List Item）</h3>
+        <p class="subsection-note">与组合切片严格一致：30px 行高、无冗余重复图标、半透选态（跨亮暗层不发厚）；仅需你处理时出现 6px 琥珀圆点。</p>
+
+        <div class="list-showcase">
+          <div class="sidebar-specimen-shell" role="list" aria-label="列表项全态演示">
+            <div class="sidebar-group-label">全部状态</div>
+
+            <button type="button" class="list-item" role="listitem">
+              <span class="list-item-main">
+                <span class="list-item-title">秋季书单与笔记</span>
+              </span>
+              <span class="list-item-trailing">
+                <span class="list-item-more"><svg class="icon icon-14"><use href="#ic-ellipsis"/></svg></span>
+              </span>
+            </button>
+
+            <button type="button" class="list-item is-hover" role="listitem">
+              <span class="list-item-main">
+                <span class="list-item-title">客厅灯光改造（悬停态）</span>
+              </span>
+              <span class="list-item-trailing">
+                <span class="list-item-more"><svg class="icon icon-14"><use href="#ic-ellipsis"/></svg></span>
+              </span>
+            </button>
+
+            <button type="button" class="list-item is-selected" role="listitem" aria-current="true">
+              <span class="list-item-main">
+                <span class="list-item-title">周末安吉短途行（选中态）</span>
+              </span>
+              <span class="list-item-trailing">
+                <span class="list-item-more"><svg class="icon icon-14"><use href="#ic-ellipsis"/></svg></span>
+              </span>
+            </button>
+
+            <button type="button" class="list-item" role="listitem" style="color:var(--text-primary)">
+              <span class="list-item-main">
+                <span class="list-item-title">妈妈的体检复查</span>
+              </span>
+              <span class="list-item-trailing">
+                <span class="attention-cue">待确认</span>
+                <span class="attention-dot" aria-hidden="true"></span>
+              </span>
+            </button>
+
+            <button type="button" class="list-item" role="listitem" disabled>
+              <span class="list-item-main">
+                <span class="list-item-title">已归档空间（禁用态）</span>
+              </span>
+            </button>
+          </div>
+
+          <div class="list-notes">
+            <div class="list-note-row">
+              <span class="list-note-key">默认态</span>
+              <span class="list-note-val">干净纯文字 30px 行高，零重复文件夹图标、零未读角标与时间戳，保持视线静谧。</span>
+            </div>
+            <div class="list-note-row">
+              <span class="list-note-key">悬停态</span>
+              <span class="list-note-val">采用半透 <span class="mono">--bg-subtle</span> 轻抬，右侧 14px「更多」图标才渐显（150ms）。</span>
+            </div>
+            <div class="list-note-row">
+              <span class="list-note-key">选中态</span>
+              <span class="list-note-val">采用 <span class="mono">--bg-subtle-hover</span> 与 500 字重，在亮色四套白与暗炭下皆通透自然。</span>
+            </div>
+            <div class="list-note-row">
+              <span class="list-note-key">需要你处理</span>
+              <span class="list-note-val">6px 琥珀圆点（侧栏紧凑列可仅留圆点，展开状态可配轻声「待确认」提示），绝不做成刺眼红绿灯胶囊。</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 6.5 Artifact Panel Container -->
+      <div class="component-block">
+        <h3 class="subsection-title">5. 一个面板（Artifact Panel Container）</h3>
+        <p class="subsection-note">页眉与正文严格共轴 24px；默认无割裂底线（仅滚动后渐显）；小节标题升至 16/24/600 拉开与 14px 正文层级；折叠项配 14px 旋转箭头。</p>
+
+        <div class="panel-showcase">
+          <div class="artifact-panel-shell">
+            <header class="panel-header">
+              <div class="panel-header-title">
+                <svg class="icon icon-16"><use href="#ic-file-text"/></svg>
+                <span>动态笔记</span>
+              </div>
+              <div class="panel-header-actions">
+                <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="复制内容" data-copy-text="周末安吉行程草案">
+                  <svg class="icon icon-16"><use href="#ic-copy"/></svg>
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="关闭面板">
+                  <svg class="icon icon-16"><use href="#ic-x"/></svg>
+                </button>
+              </div>
+            </header>
+
+            <div class="panel-body">
+              <div>
+                <h4 class="panel-doc-h1">成果主标题（20px / 600）</h4>
+                <p class="panel-doc-lead" style="margin-top:6px">副说明使用 14px 次级文字，安静交代范围而不套卡片。</p>
+              </div>
+
+              <div>
+                <h5 class="panel-doc-h2">小节标题（16px / 24px / 600）</h5>
+                <p class="panel-doc-p" style="margin-top:6px">正文采用 14px / 22px，与 16px 小节标题拉开清晰阶差，数字时间使用 500 字重与等宽数字 <span class="time-stamp">09:30</span>。</p>
+              </div>
+
+              <details class="panel-disclosure">
+                <summary>
+                  <svg class="icon icon-14 disclosure-chevron"><use href="#ic-chevron-right"/></svg>
+                  <span>展开查看元信息（默认收起）</span>
+                </summary>
+                <div class="panel-disclosure-body mono">
+                  <span>最后更新：今天 10:15</span>
+                  <span>来源：本地工作区 · 可直接编辑与导出</span>
+                </div>
+              </details>
+            </div>
+          </div>
+
+          <div class="list-notes">
+            <div class="list-note-row">
+              <span class="list-note-key">容器表面</span>
+              <span class="list-note-val">采用 <span class="mono">--bg-surface</span> 与主画布拉开明度差；在「纯白画布」方案中则温和落于 <span class="mono">#F8F7F4</span> 纸面。</span>
+            </div>
+            <div class="list-note-row">
+              <span class="list-note-key">共轴页眉</span>
+              <span class="list-note-val">48px 高度、左距 24px 与正文严格对齐；默认无断头底线，正文向上滚动时自动浮现极淡细线。</span>
+            </div>
+            <div class="list-note-row">
+              <span class="list-note-key">三级排版</span>
+              <span class="list-note-val">H1 20px / 600 → H2 16px / 600 → 正文 14px / 400（时间 500 tabular-nums），零 700 黑块。</span>
+            </div>
+            <div class="list-note-row">
+              <span class="list-note-key">折叠元数据</span>
+              <span class="list-note-val">更新时间与来源默认收起，带 14px 旋转 chevron 指示展开态。</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         07 · Minimal Composition Slice (Live 4-White & Dark Switchable!)
+         ====================================================================== -->
+    <section id="composition" class="section">
+      <div class="section-head">
+        <div class="section-head-main">
+          <p class="section-kicker mono">07 · COMPOSITION SLICE</p>
+          <h2 class="section-title">最小组合切片</h2>
+          <p class="section-desc">
+            仅用上方五个基础组件拼出「232px 可折侧栏 + 宽敞无头像对话区 + 360px 可调成果面板」。三栏顶栏默认无割裂底线（滚动时各自渐显），对话列宽在 1160px 容器下保持充裕呼吸感。
+          </p>
+        </div>
+        <span class="section-meta-badge mono" id="comp-mode-badge">亮色 · 极淡暖白</span>
+      </div>
+
+      <!-- Inline Synchronized Switcher for Effortless White Comparison Right Above the Slice -->
+      <div class="comp-quick-bar">
+        <span class="comp-quick-note">在这里直接切换四套白色或暗炭，观察三栏层次与阅读体感：</span>
+        <div style="display:flex;align-items:center;gap:var(--space-8);flex-wrap:wrap">
+          <div class="segmented segmented-whites" role="group" aria-label="切片白色切换">
+            <button type="button" data-set-white="paper" aria-pressed="false">纸白</button>
+            <button type="button" data-set-white="ivory" aria-pressed="true">淡暖白（推荐）</button>
+            <button type="button" data-set-white="porcelain" aria-pressed="false">素瓷</button>
+            <button type="button" data-set-white="pure" aria-pressed="false">纯白</button>
+          </div>
+          <div class="segmented" role="group" aria-label="切片明暗切换">
+            <button type="button" data-set-theme="light" aria-pressed="true">亮</button>
+            <button type="button" data-set-theme="dark" aria-pressed="false">暗炭</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="composition-frame" id="composition-frame">
+        <!-- Left Sidebar (232px, Collapsible) -->
+        <aside class="comp-sidebar" aria-label="空间列表">
+          <div class="comp-sidebar-inner">
+            <div class="comp-sidebar-head">
+              <div class="comp-brand">
+                <svg width="20" height="20" viewBox="0 0 1024 1024" aria-hidden="true">
+                  <defs>
+                    <clipPath id="sl-sq-comp"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+                    <linearGradient id="sl-bg-comp" x1="0.10" y1="0" x2="0.88" y2="1">
+                      <stop offset="0%" stop-color="#366DC2"/>
+                      <stop offset="52%" stop-color="#2F5FA8"/>
+                      <stop offset="100%" stop-color="#1B3E7A"/>
+                    </linearGradient>
+                  </defs>
+                  <g clip-path="url(#sl-sq-comp)">
+                    <rect width="1024" height="1024" fill="url(#sl-bg-comp)"/>
+                    <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+                    <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+                  </g>
+                </svg>
+                <span>Silan</span>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="新建对话">
+                <svg class="icon icon-16"><use href="#ic-square-pen"/></svg>
+              </button>
+            </div>
+
+            <div class="comp-sidebar-nav" id="comp-sidebar-nav">
+              <div class="sidebar-group-label">空间</div>
+              <button type="button" class="list-item is-selected" data-space="周末安吉短途行" aria-current="true">
+                <span class="list-item-main"><span class="list-item-title">周末安吉短途行</span></span>
+                <span class="list-item-trailing"><span class="list-item-more"><svg class="icon icon-14"><use href="#ic-ellipsis"/></svg></span></span>
+              </button>
+              <button type="button" class="list-item" data-space="秋季书单与笔记">
+                <span class="list-item-main"><span class="list-item-title">秋季书单与笔记</span></span>
+                <span class="list-item-trailing"><span class="list-item-more"><svg class="icon icon-14"><use href="#ic-ellipsis"/></svg></span></span>
+              </button>
+              <button type="button" class="list-item" data-space="妈妈的体检复查">
+                <span class="list-item-main"><span class="list-item-title">妈妈的体检复查</span></span>
+                <span class="list-item-trailing"><span class="attention-dot" title="需要你处理" aria-label="需要你处理"></span></span>
+              </button>
+              <button type="button" class="list-item" data-space="客厅灯光改造">
+                <span class="list-item-main"><span class="list-item-title">客厅灯光改造</span></span>
+                <span class="list-item-trailing"><span class="list-item-more"><svg class="icon icon-14"><use href="#ic-ellipsis"/></svg></span></span>
+              </button>
+              <button type="button" class="list-item" data-space="家里的小账本">
+                <span class="list-item-main"><span class="list-item-title">家里的小账本</span></span>
+                <span class="list-item-trailing"><span class="list-item-more"><svg class="icon icon-14"><use href="#ic-ellipsis"/></svg></span></span>
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Center Conversation Area (Full Width Prose, No 34px Left Avatar) -->
+        <div class="comp-main">
+          <header class="comp-main-head" id="comp-main-head">
+            <div class="comp-main-head-left">
+              <button type="button" class="btn btn-ghost btn-sm btn-icon" id="comp-toggle-sidebar" aria-label="收起或展开侧栏" aria-expanded="true">
+                <svg class="icon icon-16"><use href="#ic-panel-left"/></svg>
+              </button>
+              <span class="comp-main-title" id="comp-active-title">周末安吉短途行</span>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm btn-icon" id="comp-toggle-panel" aria-label="收起或展开右侧成果面板" aria-expanded="true">
+              <svg class="icon icon-16"><use href="#ic-panel-right"/></svg>
+            </button>
+          </header>
+
+          <div class="comp-thread" id="comp-thread">
+            <div class="comp-thread-inner" id="comp-thread-inner">
+              <article class="msg msg-user">
+                <div class="msg-user-bubble">
+                  这周末想带家人去安吉住一晚，尽量高铁直达、附近能散步喝茶，帮我整理一版宽松点的行程？
+                </div>
+                <div class="msg-meta-bar">
+                  <span class="tabular">10:14</span>
+                  <button type="button" class="msg-meta-action" data-copy-text="这周末想带家人去安吉住一晚，尽量高铁直达、附近能散步喝茶，帮我整理一版宽松点的行程？">
+                    <svg class="icon icon-14"><use href="#ic-copy"/></svg>
+                    <span>复制</span>
+                  </button>
+                </div>
+              </article>
+
+              <article class="msg msg-assistant">
+                <div class="msg-prose">
+                  <p>按两天一夜、少换乘的节奏，选了直达安吉站后打车半小时内的茶山片区：</p>
+                  <ul>
+                    <li><strong>周六</strong>：九点半左右出发，午后到店安顿，傍晚去茶园步道散步喝茶。</li>
+                    <li><strong>周日</strong>：睡到自然醒，村口吃顿清淡午饭，下午早些返程避开晚高峰。</li>
+                  </ul>
+                  <p>具体时段和行前小清单已经放在右侧草案里，你可以直接微调。</p>
+                </div>
+                <div class="msg-meta-bar">
+                  <span class="tabular">10:15</span>
+                  <button type="button" class="msg-meta-action" data-copy-text="按两天一夜、少换乘的节奏，选了直达安吉站后打车半小时内的茶山片区。">
+                    <svg class="icon icon-14"><use href="#ic-copy"/></svg>
+                    <span>复制</span>
+                  </button>
+                </div>
+              </article>
+            </div>
+          </div>
+
+          <div class="comp-composer-area">
+            <div class="comp-composer-inner">
+              <div class="composer">
+                <textarea class="composer-textarea" id="comp-input" rows="1" placeholder="继续聊，或补充你的想法…"></textarea>
+                <div class="composer-footer">
+                  <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="添加资料">
+                    <svg class="icon icon-16"><use href="#ic-paperclip"/></svg>
+                  </button>
+                  <button type="button" class="btn composer-send" id="comp-send" aria-label="发送消息" disabled>
+                    <svg class="icon icon-16"><use href="#ic-arrow-up"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Symmetrical Quiet Hairline Resizer -->
+        <div class="comp-resizer" id="comp-resizer" role="separator" aria-orientation="vertical" aria-label="调整右侧成果面板宽度"></div>
+
+        <!-- Right Artifact Panel (Aligned 24px Axis, Distinct 16px H2, 500 Tabular Time) -->
+        <aside class="comp-panel" id="comp-panel" aria-label="成果面板">
+          <header class="panel-header" id="comp-panel-head">
+            <div class="panel-header-title">
+              <svg class="icon icon-16"><use href="#ic-file-text"/></svg>
+              <span>周末安吉行程草案</span>
+            </div>
+            <div class="panel-header-actions">
+              <button type="button" class="btn btn-ghost btn-sm btn-icon" aria-label="复制草案" data-copy-text="周末安吉两天一夜行程草案：周六 09:30 出发，午后茶山散步；周日自然醒后返程。">
+                <svg class="icon icon-16"><use href="#ic-copy"/></svg>
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm btn-icon" id="comp-close-panel" aria-label="关闭成果面板">
+                <svg class="icon icon-16"><use href="#ic-x"/></svg>
+              </button>
+            </div>
+          </header>
+
+          <div class="comp-panel-body" id="comp-panel-body">
+            <div>
+              <h3 class="panel-doc-h1">安吉两天一夜 · 慢节奏</h3>
+              <p class="panel-doc-lead" style="margin-top:6px">高铁直达安吉站，全程只住一处，不赶景点。</p>
+            </div>
+
+            <div>
+              <h4 class="panel-doc-h2">周六 · 到达与茶山散步</h4>
+              <ul class="panel-doc-list" style="margin-top:8px">
+                <li><span class="time-stamp">09:30</span>乘高铁出发，约 11:00 抵达安吉站。</li>
+                <li><span class="time-stamp">12:00</span>在民宿附近吃家常午饭，稍作午休。</li>
+                <li><span class="time-stamp">15:30</span>沿茶园平缓步道散步，回来在院里喝杯白茶。</li>
+              </ul>
+            </div>
+
+            <div>
+              <h4 class="panel-doc-h2">周日 · 自然醒与返程</h4>
+              <ul class="panel-doc-list" style="margin-top:8px">
+                <li><span class="time-stamp">09:30</span>睡到自然醒，慢慢吃早餐、在院子晒太阳。</li>
+                <li><span class="time-stamp">12:30</span>退房前在村口吃一顿清淡午饭。</li>
+                <li><span class="time-stamp">14:30</span>出发去高铁站，傍晚前从容回到家。</li>
+              </ul>
+            </div>
+
+            <div>
+              <h4 class="panel-doc-h2">行前小清单</h4>
+              <p class="panel-doc-p" style="margin-top:6px;color:var(--text-secondary)">薄外套两件、好走的平底鞋、晴雨伞与常用保温杯。</p>
+            </div>
+
+            <div class="comp-panel-foot tabular">草案 · 更新于 10:15</div>
+          </div>
+        </aside>
+
+        <div class="comp-width-indicator mono" id="comp-width-indicator">360px</div>
+      </div>
+    </section>
+
+    <footer class="specimen-footer">
+      <span>Silan Design Foundation Specimen v2 · 纯离线单文件探索</span>
+      <span class="mono">Icons: Lucide v1.96.0 (ISC) · Brand Geometry: Ring-0 Canon C-B</span>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      const root = document.documentElement;
+      const whiteLabels = {
+        paper: "温润纸白",
+        ivory: "极淡暖白",
+        porcelain: "中性素瓷",
+        pure: "纯白画布"
+      };
+
+      function formatColorVal(raw) {
+        if (!raw) return "";
+        const val = raw.trim();
+        if (val.startsWith("#")) return val.toUpperCase();
+        if (val.startsWith("rgba(")) return val;
+        const match = val.match(/^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/);
+        if (!match) return val;
+        const hex = [match[1], match[2], match[3]]
+          .map((n) => Number(n).toString(16).padStart(2, "0"))
+          .join("");
+        return "#" + hex.toUpperCase();
+      }
+
+      function refreshLiveTokenReadouts() {
+        const cs = getComputedStyle(root);
+        document.querySelectorAll("[data-token]").forEach((el) => {
+          const token = el.getAttribute("data-token");
+          const out = el.querySelector(".swatch-hex");
+          if (out && token) out.textContent = formatColorVal(cs.getPropertyValue(token));
+        });
+        document.querySelectorAll("[data-live-token]").forEach((el) => {
+          const token = el.getAttribute("data-live-token");
+          if (token) el.textContent = formatColorVal(cs.getPropertyValue(token));
+        });
+
+        const isDark = root.getAttribute("data-theme") === "dark";
+        const whiteKey = root.getAttribute("data-white") || "ivory";
+        const label = isDark ? "暗色 · 干净暗炭" : ("亮色 · " + (whiteLabels[whiteKey] || whiteKey));
+        const modeLabel = document.getElementById("active-mode-label");
+        const compBadge = document.getElementById("comp-mode-badge");
+        if (modeLabel) modeLabel.textContent = "当前：" + label;
+        if (compBadge) compBadge.textContent = label;
+      }
+
+      function syncButtons() {
+        const theme = root.getAttribute("data-theme") || "light";
+        const whiteKey = root.getAttribute("data-white") || "ivory";
+        document.querySelectorAll("[data-set-theme]").forEach((btn) => {
+          btn.setAttribute("aria-pressed", String(btn.getAttribute("data-set-theme") === theme));
+        });
+        document.querySelectorAll("[data-set-white]").forEach((btn) => {
+          const active = theme === "light" && btn.getAttribute("data-set-white") === whiteKey;
+          btn.setAttribute("aria-pressed", String(active));
+        });
+      }
+
+      function setTheme(theme) {
+        root.setAttribute("data-theme", theme);
+        syncButtons();
+        refreshLiveTokenReadouts();
+      }
+
+      function setWhite(whiteKey) {
+        root.setAttribute("data-white", whiteKey);
+        if (root.getAttribute("data-theme") === "dark") {
+          root.setAttribute("data-theme", "light");
+        }
+        syncButtons();
+        refreshLiveTokenReadouts();
+      }
+
+      document.querySelectorAll("[data-set-theme]").forEach((btn) => {
+        btn.addEventListener("click", () => setTheme(btn.getAttribute("data-set-theme")));
+      });
+
+      document.querySelectorAll("[data-set-white]").forEach((btn) => {
+        btn.addEventListener("click", () => setWhite(btn.getAttribute("data-set-white")));
+      });
+
+      // Motion Demos
+      const fastTrack = document.getElementById("demo-fast-track");
+      const btnFast = document.getElementById("btn-trigger-fast");
+      if (btnFast && fastTrack) {
+        btnFast.addEventListener("click", () => fastTrack.classList.toggle("is-toggled"));
+      }
+
+      const slowDrawer = document.getElementById("demo-slow-drawer");
+      const btnSlow = document.getElementById("btn-trigger-slow");
+      if (btnSlow && slowDrawer) {
+        btnSlow.addEventListener("click", () => slowDrawer.classList.toggle("is-collapsed"));
+      }
+
+      const thinkingInline = document.getElementById("demo-thinking-inline");
+      const btnShimmer = document.getElementById("btn-toggle-shimmer");
+      if (btnShimmer && thinkingInline) {
+        btnShimmer.addEventListener("click", () => {
+          const paused = thinkingInline.classList.toggle("is-paused");
+          btnShimmer.textContent = paused ? "恢复微光" : "暂停微光";
+        });
+      }
+
+      const reducedToggle = document.getElementById("toggle-reduced-motion");
+      if (reducedToggle) {
+        reducedToggle.addEventListener("change", () => {
+          root.setAttribute("data-reduced-motion", reducedToggle.checked ? "true" : "false");
+        });
+      }
+
+      // Specimen Composer Interactive Send Enable
+      const specInput = document.getElementById("specimen-composer-input");
+      const specSend = document.getElementById("specimen-composer-send");
+      if (specInput && specSend) {
+        specInput.addEventListener("input", () => {
+          specSend.disabled = specInput.value.trim().length === 0;
+        });
+        specSend.addEventListener("click", () => {
+          specInput.value = "";
+          specSend.disabled = true;
+          specInput.focus();
+        });
+      }
+
+      // Toggle Hover Metadata Preview in Message Specimen
+      const btnMsgMeta = document.getElementById("btn-toggle-msg-meta");
+      const msgCanvas = document.getElementById("specimen-message-canvas");
+      if (btnMsgMeta && msgCanvas) {
+        btnMsgMeta.addEventListener("click", () => {
+          const active = msgCanvas.classList.toggle("show-hover-meta");
+          btnMsgMeta.setAttribute("aria-pressed", String(active));
+          btnMsgMeta.textContent = active ? "恢复默认隐藏" : "预览悬停元数据";
+        });
+      }
+
+      // Copy Feedback
+      document.querySelectorAll("[data-copy-text]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const text = btn.getAttribute("data-copy-text") || "";
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).catch(() => {});
+          }
+          const useEl = btn.querySelector("use");
+          const labelEl = btn.querySelector("span");
+          const prevHref = useEl ? useEl.getAttribute("href") : null;
+          const prevText = labelEl ? labelEl.textContent : null;
+          if (useEl) useEl.setAttribute("href", "#ic-check");
+          if (labelEl) labelEl.textContent = "已复制";
+          setTimeout(() => {
+            if (useEl && prevHref) useEl.setAttribute("href", prevHref);
+            if (labelEl && prevText) labelEl.textContent = prevText;
+          }, 1400);
+        });
+      });
+
+      // Composition Sidebar Selection & Collapse + Scroll Hairline Reveal
+      const compFrame = document.getElementById("composition-frame");
+      const compNav = document.getElementById("comp-sidebar-nav");
+      const compTitle = document.getElementById("comp-active-title");
+      const btnToggleSidebar = document.getElementById("comp-toggle-sidebar");
+      const btnTogglePanel = document.getElementById("comp-toggle-panel");
+      const btnClosePanel = document.getElementById("comp-close-panel");
+      const compResizer = document.getElementById("comp-resizer");
+      const widthIndicator = document.getElementById("comp-width-indicator");
+
+      if (compNav && compTitle) {
+        compNav.querySelectorAll(".list-item").forEach((item) => {
+          item.addEventListener("click", () => {
+            compNav.querySelectorAll(".list-item").forEach((el) => {
+              el.classList.remove("is-selected");
+              el.removeAttribute("aria-current");
+            });
+            item.classList.add("is-selected");
+            item.setAttribute("aria-current", "true");
+            compTitle.textContent = item.getAttribute("data-space") || "";
+          });
+        });
+      }
+
+      if (btnToggleSidebar && compFrame) {
+        btnToggleSidebar.addEventListener("click", () => {
+          const collapsed = compFrame.classList.toggle("sidebar-collapsed");
+          btnToggleSidebar.setAttribute("aria-expanded", String(!collapsed));
+        });
+      }
+
+      function setPanelOpen(open) {
+        if (!compFrame || !btnTogglePanel) return;
+        compFrame.classList.toggle("panel-closed", !open);
+        btnTogglePanel.setAttribute("aria-expanded", String(open));
+      }
+
+      if (btnTogglePanel && compFrame) {
+        btnTogglePanel.addEventListener("click", () => {
+          setPanelOpen(compFrame.classList.contains("panel-closed"));
+        });
+      }
+      if (btnClosePanel) {
+        btnClosePanel.addEventListener("click", () => setPanelOpen(false));
+      }
+
+      // Dynamic Scroll Hairline on Center & Panel Headers (Zero Cut Line at Rest!)
+      const compThread = document.getElementById("comp-thread");
+      const compMainHead = document.getElementById("comp-main-head");
+      const compPanelBody = document.getElementById("comp-panel-body");
+      const compPanelHead = document.getElementById("comp-panel-head");
+
+      if (compThread && compMainHead) {
+        compThread.addEventListener("scroll", () => {
+          compMainHead.classList.toggle("is-scrolled", compThread.scrollTop > 4);
+        });
+      }
+      if (compPanelBody && compPanelHead) {
+        compPanelBody.addEventListener("scroll", () => {
+          compPanelHead.classList.toggle("is-scrolled", compPanelBody.scrollTop > 4);
+        });
+      }
+
+      // Draggable Split Panel Resize via CSS Grid Variable (Zero Layout Thrash)
+      if (compResizer && compFrame && widthIndicator) {
+        let dragging = false;
+        compResizer.addEventListener("pointerdown", (e) => {
+          dragging = true;
+          compResizer.classList.add("is-dragging");
+          compFrame.classList.add("is-resizing");
+          widthIndicator.classList.add("is-visible");
+          compResizer.setPointerCapture(e.pointerId);
+        });
+
+        compResizer.addEventListener("pointermove", (e) => {
+          if (!dragging) return;
+          const rect = compFrame.getBoundingClientRect();
+          const rawWidth = Math.round(rect.right - e.clientX);
+          const clamped = Math.max(300, Math.min(480, rawWidth));
+          compFrame.style.setProperty("--comp-panel-w", clamped + "px");
+          widthIndicator.textContent = clamped + "px";
+        });
+
+        const endDrag = () => {
+          if (!dragging) return;
+          dragging = false;
+          compResizer.classList.remove("is-dragging");
+          compFrame.classList.remove("is-resizing");
+          widthIndicator.classList.remove("is-visible");
+        };
+
+        compResizer.addEventListener("pointerup", endDrag);
+        compResizer.addEventListener("pointercancel", endDrag);
+      }
+
+      // Composition Live Composer Demo
+      const compInput = document.getElementById("comp-input");
+      const compSend = document.getElementById("comp-send");
+      const compThreadInner = document.getElementById("comp-thread-inner");
+
+      function submitCompMessage() {
+        if (!compInput || !compSend || !compThreadInner || !compThread) return;
+        const text = compInput.value.trim();
+        if (!text) return;
+
+        const now = new Date();
+        const hhmm = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+
+        const userMsg = document.createElement("article");
+        userMsg.className = "msg msg-user";
+        const bubble = document.createElement("div");
+        bubble.className = "msg-user-bubble";
+        bubble.textContent = text;
+        const meta = document.createElement("div");
+        meta.className = "msg-meta-bar";
+        meta.innerHTML = '<span class="tabular">' + hhmm + '</span>';
+        userMsg.appendChild(bubble);
+        userMsg.appendChild(meta);
+        compThreadInner.appendChild(userMsg);
+
+        compInput.value = "";
+        compSend.disabled = true;
+
+        const thinkingMsg = document.createElement("article");
+        thinkingMsg.className = "msg msg-assistant";
+        thinkingMsg.innerHTML =
+          '<div class="thinking-inline">' +
+            '<svg class="thinking-glyph" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+              '<path class="arc-back" d="M3 12.2C3 7.8 6.1 4.8 10.5 4.8" stroke-width="1.6" stroke-linecap="round"/>' +
+              '<path class="arc-front" d="M6.2 13C6.2 7.6 9.3 3.4 13 3.4" stroke-width="1.6" stroke-linecap="round"/>' +
+            '</svg>' +
+            '<span class="thinking-text">思考中</span>' +
+          '</div>';
+        compThreadInner.appendChild(thinkingMsg);
+        compThread.scrollTop = compThread.scrollHeight;
+
+        setTimeout(() => {
+          thinkingMsg.innerHTML =
+            '<div class="msg-prose"><p>记下了，这项偏好我会同步放进右侧的行程草案里，方便你随时继续调整。</p></div>' +
+            '<div class="msg-meta-bar"><span class="tabular">' + hhmm + '</span></div>';
+          compThread.scrollTop = compThread.scrollHeight;
+        }, 1200);
+      }
+
+      if (compInput && compSend) {
+        compInput.addEventListener("input", () => {
+          compSend.disabled = compInput.value.trim().length === 0;
+        });
+        compInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            submitCompMessage();
+          }
+        });
+        compSend.addEventListener("click", submitCompMessage);
+      }
+
+      syncButtons();
+      refreshLiveTokenReadouts();
+    })();
+  </script>
+</body>
+</html>

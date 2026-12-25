@@ -1,0 +1,2507 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Silan · 颜色规范样张（Color Foundation）</title>
+  <style>
+    /* ==========================================================================
+       Silan Color Foundation Specimen · Stage 1 ①
+       - 3-Tier Architecture: Primitive (--color-raw-*) -> Semantic (--color-*) -> Component
+       - 12 x 12 OKLCH-generated scales (strictly monotonic L) + Independent Alpha
+       - Light: Scheme D (Pure Canvas #FFFFFF + Warm Stone Sidebar #F2F1ED + Warm Surface #F8F7F4)
+       - Dark:  Clean Charcoal (#121211 -> #191918 -> #212120 -> #2A2A28, C <= 0.0052)
+       - Zero external requests, zero viewport-height units (vh/dvh/svh/lvh)
+       ========================================================================== */
+
+    :root,
+    [data-theme="light"] {
+      /* Typography & Geometry (aligned with Foundation Specimen) */
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Menlo", "Cascadia Mono", "Consolas", monospace;
+      --radius-xs: 4px;
+      --radius-sm: 6px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --radius-full: 9999px;
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+      /* Tier 1 · Primitive Scales (Light · Scheme D + OKLCH Mineral Scales) */
+      --color-raw-neutral-1: #FFFFFF; --color-raw-neutral-2: #F8F7F4; --color-raw-neutral-3: #F2F1ED; --color-raw-neutral-4: #EAE9E4; --color-raw-neutral-5: #DFDED8; --color-raw-neutral-6: #D1D0CA; --color-raw-neutral-7: #BFBEB7; --color-raw-neutral-8: #ABAAA3; --color-raw-neutral-9: #87867F; --color-raw-neutral-10: #706F69; --color-raw-neutral-11: #5C5B55; --color-raw-neutral-12: #1A1A18;
+      --color-raw-cobalt-1: #F8FBFE; --color-raw-cobalt-2: #EDF4FE; --color-raw-cobalt-3: #DDE9FC; --color-raw-cobalt-4: #CADDF9; --color-raw-cobalt-5: #B5CEF4; --color-raw-cobalt-6: #9FBCEA; --color-raw-cobalt-7: #82A5DC; --color-raw-cobalt-8: #5F87C7; --color-raw-cobalt-9: #2F5FA9; --color-raw-cobalt-10: #245196; --color-raw-cobalt-11: #1F4989; --color-raw-cobalt-12: #0F264A;
+      --color-raw-cerulean-1: #F8FBFD; --color-raw-cerulean-2: #ECF5F9; --color-raw-cerulean-3: #DCEBF3; --color-raw-cerulean-4: #C7E0EC; --color-raw-cerulean-5: #B1D2E2; --color-raw-cerulean-6: #99C2D4; --color-raw-cerulean-7: #7BACC2; --color-raw-cerulean-8: #5490AA; --color-raw-cerulean-9: #136A89; --color-raw-cerulean-10: #015C78; --color-raw-cerulean-11: #00536D; --color-raw-cerulean-12: #032B3A;
+      --color-raw-amber-1: #FEFAF6; --color-raw-amber-2: #FCF3E8; --color-raw-amber-3: #F9E8D3; --color-raw-amber-4: #F4DABB; --color-raw-amber-5: #EDCBA2; --color-raw-amber-6: #E5BB88; --color-raw-amber-7: #DCAB6E; --color-raw-amber-8: #D79F56; --color-raw-amber-9: #D29239; --color-raw-amber-10: #BE832C; --color-raw-amber-11: #7A4E00; --color-raw-amber-12: #412700;
+      --color-raw-crimson-1: #FFF9F8; --color-raw-crimson-2: #FEEFED; --color-raw-crimson-3: #FEE1DD; --color-raw-crimson-4: #FBD0CA; --color-raw-crimson-5: #F6BCB6; --color-raw-crimson-6: #EBA79F; --color-raw-crimson-7: #DB8B83; --color-raw-crimson-8: #C56860; --color-raw-crimson-9: #A43632; --color-raw-crimson-10: #902927; --color-raw-crimson-11: #842322; --color-raw-crimson-12: #471210;
+      --color-raw-jade-1: #F8FBF9; --color-raw-jade-2: #EEF5F0; --color-raw-jade-3: #DEEDE3; --color-raw-jade-4: #CBE2D4; --color-raw-jade-5: #B6D5C2; --color-raw-jade-6: #A0C5AE; --color-raw-jade-7: #83B095; --color-raw-jade-8: #5E9575; --color-raw-jade-9: #2A714D; --color-raw-jade-10: #1D6140; --color-raw-jade-11: #185839; --color-raw-jade-12: #0C2E1D;
+      --color-raw-terracotta-1: #FEF9F7; --color-raw-terracotta-2: #FCF1EC; --color-raw-terracotta-3: #F9E4DA; --color-raw-terracotta-4: #F4D4C5; --color-raw-terracotta-5: #ECC2AF; --color-raw-terracotta-6: #E0AE97; --color-raw-terracotta-7: #CF9479; --color-raw-terracotta-8: #B87352; --color-raw-terracotta-9: #96471C; --color-raw-terracotta-10: #843A0F; --color-raw-terracotta-11: #78340B; --color-raw-terracotta-12: #411A06;
+      --color-raw-olive-1: #FAFBF8; --color-raw-olive-2: #F2F4ED; --color-raw-olive-3: #E7EBDC; --color-raw-olive-4: #D8DFC9; --color-raw-olive-5: #C9D1B4; --color-raw-olive-6: #B6C09D; --color-raw-olive-7: #9FAA80; --color-raw-olive-8: #818D5B; --color-raw-olive-9: #5B682A; --color-raw-olive-10: #4D5A1E; --color-raw-olive-11: #45511A; --color-raw-olive-12: #242A0C;
+      --color-raw-teal-1: #F8FBFB; --color-raw-teal-2: #ECF5F5; --color-raw-teal-3: #DCEDEC; --color-raw-teal-4: #C7E2E1; --color-raw-teal-5: #B1D5D4; --color-raw-teal-6: #99C4C3; --color-raw-teal-7: #7AAFAE; --color-raw-teal-8: #529493; --color-raw-teal-9: #096F6F; --color-raw-teal-10: #00605F; --color-raw-teal-11: #005756; --color-raw-teal-12: #012E2D;
+      --color-raw-indigo-1: #FAFAFE; --color-raw-indigo-2: #F2F2FC; --color-raw-indigo-3: #E7E6F9; --color-raw-indigo-4: #D8D8F5; --color-raw-indigo-5: #C9C8EF; --color-raw-indigo-6: #B6B5E3; --color-raw-indigo-7: #9F9DD4; --color-raw-indigo-8: #827EBE; --color-raw-indigo-9: #5C559F; --color-raw-indigo-10: #4F478D; --color-raw-indigo-11: #474080; --color-raw-indigo-12: #252145;
+      --color-raw-plum-1: #FCF9FC; --color-raw-plum-2: #F7F0F8; --color-raw-plum-3: #F1E3F3; --color-raw-plum-4: #E8D4EB; --color-raw-plum-5: #DDC2E1; --color-raw-plum-6: #CEAED3; --color-raw-plum-7: #BB94C1; --color-raw-plum-8: #A174A8; --color-raw-plum-9: #7E4986; --color-raw-plum-10: #6E3D76; --color-raw-plum-11: #64366B; --color-raw-plum-12: #351B39;
+      --color-raw-rose-1: #FEF9FA; --color-raw-rose-2: #FBF0F3; --color-raw-rose-3: #F8E2E9; --color-raw-rose-4: #F2D1DD; --color-raw-rose-5: #EBBECE; --color-raw-rose-6: #DEA9BD; --color-raw-rose-7: #CD8FA6; --color-raw-rose-8: #B56D8A; --color-raw-rose-9: #934064; --color-raw-rose-10: #813456; --color-raw-rose-11: #752E4E; --color-raw-rose-12: #3F1728;
+      --color-raw-neutral-a1: rgba(26, 26, 24, 0.02); --color-raw-neutral-a2: rgba(26, 26, 24, 0.045); --color-raw-neutral-a3: rgba(26, 26, 24, 0.075); --color-raw-neutral-a4: rgba(26, 26, 24, 0.12); --color-raw-neutral-a5: rgba(26, 26, 24, 0.17); --color-raw-neutral-a6: rgba(26, 26, 24, 0.25); --color-raw-neutral-a7: rgba(26, 26, 24, 0.34); --color-raw-neutral-a8: rgba(26, 26, 24, 0.45); --color-raw-neutral-a9: rgba(26, 26, 24, 0.56); --color-raw-neutral-a10: rgba(26, 26, 24, 0.67); --color-raw-neutral-a11: rgba(26, 26, 24, 0.78); --color-raw-neutral-a12: rgba(26, 26, 24, 0.92);
+
+      /* Tier 2 · Semantic Roles (Light · Scheme D) */
+      --color-bg-sunken: var(--color-raw-neutral-3);
+      --color-bg-canvas: var(--color-raw-neutral-1);
+      --color-bg-surface: var(--color-raw-neutral-2);
+      --color-bg-composer: var(--color-raw-neutral-1);
+      --color-bg-floating: var(--color-raw-neutral-1);
+      --color-bg-user-bubble: var(--color-raw-neutral-3);
+      --color-bg-scrim: rgba(26, 26, 24, 0.32);
+      --color-bg-inverse: var(--color-raw-neutral-12);
+
+      --color-text-primary: var(--color-raw-neutral-12);
+      --color-text-secondary: var(--color-raw-neutral-11);
+      --color-text-placeholder: var(--color-raw-neutral-9);
+      --color-text-disabled: var(--color-raw-neutral-8);
+      --color-text-inverse: #FFFFFF;
+
+      --color-border-subtle: rgba(26, 26, 24, 0.08);
+      --color-border-default: rgba(26, 26, 24, 0.14);
+      --color-border-strong: rgba(26, 26, 24, 0.26);
+      --color-border-control: rgba(26, 26, 24, 0.48);
+      --color-border-focus: var(--color-raw-cobalt-9);
+
+      --color-interactive-subtle: rgba(26, 26, 24, 0.045);
+      --color-interactive-hover: rgba(26, 26, 24, 0.075);
+      --color-interactive-active: rgba(26, 26, 24, 0.12);
+      --color-interactive-selected: rgba(26, 26, 24, 0.085);
+      --color-interactive-disabled-bg: rgba(26, 26, 24, 0.045);
+
+      --color-action-primary-bg: var(--color-raw-neutral-12);
+      --color-action-primary-bg-hover: #2F2F2B;
+      --color-action-primary-bg-active: #10100E;
+      --color-action-primary-fg: #FFFFFF;
+
+      --color-action-secondary-bg: #FFFFFF;
+      --color-action-secondary-bg-hover: #F6F5F1;
+      --color-action-secondary-bg-active: #ECEBE6;
+
+      --color-accent-solid: var(--color-raw-cobalt-9);
+      --color-accent-solid-hover: var(--color-raw-cobalt-10);
+      --color-accent-solid-active: var(--color-raw-cobalt-11);
+      --color-accent-on-solid: #FFFFFF;
+      --color-accent-text: var(--color-raw-cobalt-11);
+      --color-accent-bg: rgba(47, 95, 169, 0.08);
+      --color-accent-bg-hover: rgba(47, 95, 169, 0.13);
+      --color-accent-border: rgba(47, 95, 169, 0.28);
+
+      --color-status-info-text: var(--color-raw-cerulean-11);
+      --color-status-info-solid: var(--color-raw-cerulean-9);
+      --color-status-info-solid-hover: var(--color-raw-cerulean-10);
+      --color-status-info-on-solid: #FFFFFF;
+      --color-status-info-bg: rgba(19, 106, 137, 0.09);
+      --color-status-info-border: rgba(19, 106, 137, 0.26);
+
+      --color-status-warning-text: var(--color-raw-amber-11);
+      --color-status-warning-solid: var(--color-raw-amber-9);
+      --color-status-warning-solid-hover: var(--color-raw-amber-10);
+      --color-status-warning-on-solid: #1A1A18;
+      --color-status-warning-bg: rgba(210, 146, 57, 0.11);
+      --color-status-warning-border: rgba(210, 146, 57, 0.30);
+
+      --color-status-danger-text: var(--color-raw-crimson-11);
+      --color-status-danger-solid: var(--color-raw-crimson-9);
+      --color-status-danger-solid-hover: var(--color-raw-crimson-10);
+      --color-status-danger-on-solid: #FFFFFF;
+      --color-status-danger-bg: rgba(164, 54, 50, 0.09);
+      --color-status-danger-border: rgba(164, 54, 50, 0.28);
+
+      --color-status-success-text: var(--color-raw-jade-11);
+      --color-status-success-solid: var(--color-raw-jade-9);
+      --color-status-success-solid-hover: var(--color-raw-jade-10);
+      --color-status-success-on-solid: #FFFFFF;
+      --color-status-success-bg: rgba(42, 113, 77, 0.09);
+      --color-status-success-border: rgba(42, 113, 77, 0.26);
+
+      --color-selection-bg: rgba(47, 95, 169, 0.16);
+      --color-selection-text: var(--color-raw-neutral-12);
+      --color-link-default: var(--color-raw-cobalt-11);
+      --color-link-hover: var(--color-raw-cobalt-12);
+      --color-link-visited: var(--color-raw-indigo-11);
+      --color-code-bg: var(--color-raw-neutral-2);
+      --color-code-border: var(--color-border-subtle);
+      --color-code-text: var(--color-raw-neutral-12);
+      --color-quote-bg: var(--color-raw-neutral-2);
+      --color-quote-border: var(--color-raw-neutral-6);
+      --color-quote-text: var(--color-raw-neutral-11);
+
+      /* Data Visualization Semantic Tokens (Light: darker = higher) */
+      --color-viz-seq-1: var(--color-raw-cobalt-2);
+      --color-viz-seq-2: var(--color-raw-cobalt-4);
+      --color-viz-seq-3: var(--color-raw-cobalt-6);
+      --color-viz-seq-4: var(--color-raw-cobalt-8);
+      --color-viz-seq-5: var(--color-raw-cobalt-10);
+
+      --color-viz-seq-alt-1: var(--color-raw-teal-2);
+      --color-viz-seq-alt-2: var(--color-raw-teal-4);
+      --color-viz-seq-alt-3: var(--color-raw-teal-6);
+      --color-viz-seq-alt-4: var(--color-raw-teal-8);
+      --color-viz-seq-alt-5: var(--color-raw-teal-10);
+
+      --color-viz-cat-1: var(--color-raw-cobalt-9);
+      --color-viz-cat-2: var(--color-raw-rose-9);
+      --color-viz-cat-3: var(--color-raw-amber-9);
+      --color-viz-cat-4: var(--color-raw-teal-9);
+      --color-viz-cat-5: var(--color-raw-olive-9);
+      --color-viz-cat-6: var(--color-raw-cerulean-9);
+      --color-viz-cat-7: var(--color-raw-terracotta-9);
+      --color-viz-cat-8: var(--color-raw-plum-9);
+
+      --shadow-composer: 0 2px 10px rgba(26, 26, 24, 0.045), 0 1px 2px rgba(26, 26, 24, 0.03);
+      --shadow-floating: 0 10px 28px -6px rgba(26, 26, 24, 0.10), 0 2px 6px rgba(26, 26, 24, 0.05), 0 0 0 1px rgba(26, 26, 24, 0.08);
+      --shadow-ink-btn: inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 1px 2px rgba(26, 26, 24, 0.12);
+      --shadow-accent-btn: inset 0 1px 0 rgba(255, 255, 255, 0.20), 0 1px 2px rgba(27, 62, 122, 0.18);
+      --shadow-sec-btn: 0 1px 2px rgba(26, 26, 24, 0.04);
+      --checker-a: #F4F3EF;
+      --checker-b: #FFFFFF;
+    }
+
+    [data-theme="dark"] {
+      /* Tier 1 · Primitive Scales (Dark · Clean Charcoal + Attenuated OKLCH Scales) */
+      --color-raw-neutral-1: #121211; --color-raw-neutral-2: #191918; --color-raw-neutral-3: #212120; --color-raw-neutral-4: #2A2A28; --color-raw-neutral-5: #343331; --color-raw-neutral-6: #3F3E3C; --color-raw-neutral-7: #4D4D4A; --color-raw-neutral-8: #5F5E5B; --color-raw-neutral-9: #7A7A77; --color-raw-neutral-10: #93928F; --color-raw-neutral-11: #B3B2AF; --color-raw-neutral-12: #ECECEA;
+      --color-raw-cobalt-1: #10151C; --color-raw-cobalt-2: #141C29; --color-raw-cobalt-3: #182539; --color-raw-cobalt-4: #1D2E49; --color-raw-cobalt-5: #23395B; --color-raw-cobalt-6: #2C466E; --color-raw-cobalt-7: #365482; --color-raw-cobalt-8: #3D6096; --color-raw-cobalt-9: #3966AC; --color-raw-cobalt-10: #4873B7; --color-raw-cobalt-11: #9BBCF0; --color-raw-cobalt-12: #D5E2F6;
+      --color-raw-cerulean-1: #0F1619; --color-raw-cerulean-2: #121D23; --color-raw-cerulean-3: #152730; --color-raw-cerulean-4: #18323D; --color-raw-cerulean-5: #1D3E4C; --color-raw-cerulean-6: #244B5C; --color-raw-cerulean-7: #2D5A6D; --color-raw-cerulean-8: #33677E; --color-raw-cerulean-9: #26708D; --color-raw-cerulean-10: #397C98; --color-raw-cerulean-11: #94C2D8; --color-raw-cerulean-12: #D3E4EC;
+      --color-raw-amber-1: #1A140C; --color-raw-amber-2: #251A0C; --color-raw-amber-3: #32220B; --color-raw-amber-4: #422B0B; --color-raw-amber-5: #52350C; --color-raw-amber-6: #654311; --color-raw-amber-7: #7C5419; --color-raw-amber-8: #996A27; --color-raw-amber-9: #D0984C; --color-raw-amber-10: #DDA760; --color-raw-amber-11: #E9BC83; --color-raw-amber-12: #F4E1CA;
+      --color-raw-crimson-1: #1C1110; --color-raw-crimson-2: #291614; --color-raw-crimson-3: #381B18; --color-raw-crimson-4: #48211E; --color-raw-crimson-5: #592824; --color-raw-crimson-6: #6C312D; --color-raw-crimson-7: #803C37; --color-raw-crimson-8: #93443F; --color-raw-crimson-9: #A8413B; --color-raw-crimson-10: #B35049; --color-raw-crimson-11: #F0A49C; --color-raw-crimson-12: #F7D8D5;
+      --color-raw-jade-1: #101613; --color-raw-jade-2: #141E18; --color-raw-jade-3: #18291F; --color-raw-jade-4: #1D3427; --color-raw-jade-5: #234030; --color-raw-jade-6: #2B4E3B; --color-raw-jade-7: #355E47; --color-raw-jade-8: #3C6C51; --color-raw-jade-9: #367654; --color-raw-jade-10: #468261; --color-raw-jade-11: #9CC6AC; --color-raw-jade-12: #D5E5DB;
+      --color-raw-terracotta-1: #1B130F; --color-raw-terracotta-2: #261811; --color-raw-terracotta-3: #341E14; --color-raw-terracotta-4: #432618; --color-raw-terracotta-5: #532E1C; --color-raw-terracotta-6: #643924; --color-raw-terracotta-7: #77452C; --color-raw-terracotta-8: #894F32; --color-raw-terracotta-9: #9B5029; --color-raw-terracotta-10: #A65D3A; --color-raw-terracotta-11: #E5AC92; --color-raw-terracotta-12: #F2DBD1;
+      --color-raw-olive-1: #141510; --color-raw-olive-2: #1A1D13; --color-raw-olive-3: #232717; --color-raw-olive-4: #2C311C; --color-raw-olive-5: #363C21; --color-raw-olive-6: #424A2A; --color-raw-olive-7: #4F5833; --color-raw-olive-8: #5B653A; --color-raw-olive-9: #616E35; --color-raw-olive-10: #6D7A44; --color-raw-olive-11: #B6C098; --color-raw-olive-12: #DEE3D4;
+      --color-raw-teal-1: #0F1616; --color-raw-teal-2: #121E1E; --color-raw-teal-3: #142928; --color-raw-teal-4: #173433; --color-raw-teal-5: #1C403F; --color-raw-teal-6: #234E4D; --color-raw-teal-7: #2B5D5C; --color-raw-teal-8: #316B6A; --color-raw-teal-9: #227574; --color-raw-teal-10: #368180; --color-raw-teal-11: #94C6C4; --color-raw-teal-12: #D3E5E4;
+      --color-raw-indigo-1: #14141B; --color-raw-indigo-2: #1A1A27; --color-raw-indigo-3: #232236; --color-raw-indigo-4: #2C2A46; --color-raw-indigo-5: #363456; --color-raw-indigo-6: #434068; --color-raw-indigo-7: #504D7C; --color-raw-indigo-8: #5C588E; --color-raw-indigo-9: #635CA2; --color-raw-indigo-10: #6E69AD; --color-raw-indigo-11: #B6B4E8; --color-raw-indigo-12: #DEDEF3;
+      --color-raw-plum-1: #181319; --color-raw-plum-2: #211822; --color-raw-plum-3: #2D1F2F; --color-raw-plum-4: #39263C; --color-raw-plum-5: #472F4A; --color-raw-plum-6: #56395A; --color-raw-plum-7: #67466C; --color-raw-plum-8: #764F7C; --color-raw-plum-9: #83518B; --color-raw-plum-10: #8F5F96; --color-raw-plum-11: #D1ACD6; --color-raw-plum-12: #E9DBEB;
+      --color-raw-rose-1: #1A1215; --color-raw-rose-2: #25171C; --color-raw-rose-3: #331C25; --color-raw-rose-4: #422330; --color-raw-rose-5: #512B3A; --color-raw-rose-6: #623547; --color-raw-rose-7: #754156; --color-raw-rose-8: #864A62; --color-raw-rose-9: #97496A; --color-raw-rose-10: #A35776; --color-raw-rose-11: #E2A7BD; --color-raw-rose-12: #F1D9E1;
+      --color-raw-neutral-a1: rgba(255, 254, 250, 0.025); --color-raw-neutral-a2: rgba(255, 254, 250, 0.055); --color-raw-neutral-a3: rgba(255, 254, 250, 0.095); --color-raw-neutral-a4: rgba(255, 254, 250, 0.145); --color-raw-neutral-a5: rgba(255, 254, 250, 0.2); --color-raw-neutral-a6: rgba(255, 254, 250, 0.26); --color-raw-neutral-a7: rgba(255, 254, 250, 0.34); --color-raw-neutral-a8: rgba(255, 254, 250, 0.44); --color-raw-neutral-a9: rgba(255, 254, 250, 0.55); --color-raw-neutral-a10: rgba(255, 254, 250, 0.67); --color-raw-neutral-a11: rgba(255, 254, 250, 0.79); --color-raw-neutral-a12: rgba(255, 254, 250, 0.93);
+
+      /* Tier 2 · Semantic Roles (Dark · Clean Charcoal) */
+      --color-bg-sunken: var(--color-raw-neutral-1);
+      --color-bg-canvas: var(--color-raw-neutral-2);
+      --color-bg-surface: var(--color-raw-neutral-3);
+      --color-bg-composer: var(--color-raw-neutral-3);
+      --color-bg-floating: var(--color-raw-neutral-4);
+      --color-bg-user-bubble: rgba(255, 254, 250, 0.08);
+      --color-bg-scrim: rgba(0, 0, 0, 0.62);
+      --color-bg-inverse: var(--color-raw-neutral-12);
+
+      --color-text-primary: var(--color-raw-neutral-12);
+      --color-text-secondary: var(--color-raw-neutral-11);
+      --color-text-placeholder: var(--color-raw-neutral-9);
+      --color-text-disabled: var(--color-raw-neutral-8);
+      --color-text-inverse: var(--color-raw-neutral-1);
+
+      --color-border-subtle: rgba(255, 254, 250, 0.08);
+      --color-border-default: rgba(255, 254, 250, 0.14);
+      --color-border-strong: rgba(255, 254, 250, 0.26);
+      --color-border-control: rgba(255, 254, 250, 0.42);
+      --color-border-focus: var(--color-raw-cobalt-11);
+
+      --color-interactive-subtle: rgba(255, 254, 250, 0.055);
+      --color-interactive-hover: rgba(255, 254, 250, 0.095);
+      --color-interactive-active: rgba(255, 254, 250, 0.145);
+      --color-interactive-selected: rgba(255, 254, 250, 0.11);
+      --color-interactive-disabled-bg: rgba(255, 254, 250, 0.055);
+
+      --color-action-primary-bg: var(--color-raw-neutral-12);
+      --color-action-primary-bg-hover: #FFFFFF;
+      --color-action-primary-bg-active: #D7D7D3;
+      --color-action-primary-fg: var(--color-raw-neutral-1);
+
+      --color-action-secondary-bg: rgba(255, 254, 250, 0.06);
+      --color-action-secondary-bg-hover: rgba(255, 254, 250, 0.11);
+      --color-action-secondary-bg-active: rgba(255, 254, 250, 0.155);
+
+      --color-accent-solid: var(--color-raw-cobalt-9);
+      --color-accent-solid-hover: var(--color-raw-cobalt-10);
+      --color-accent-solid-active: var(--color-raw-cobalt-8);
+      --color-accent-on-solid: #FFFFFF;
+      --color-accent-text: var(--color-raw-cobalt-11);
+      --color-accent-bg: rgba(155, 188, 240, 0.14);
+      --color-accent-bg-hover: rgba(155, 188, 240, 0.20);
+      --color-accent-border: rgba(155, 188, 240, 0.36);
+
+      --color-status-info-text: var(--color-raw-cerulean-11);
+      --color-status-info-solid: var(--color-raw-cerulean-9);
+      --color-status-info-solid-hover: var(--color-raw-cerulean-10);
+      --color-status-info-on-solid: #FFFFFF;
+      --color-status-info-bg: rgba(148, 194, 216, 0.14);
+      --color-status-info-border: rgba(148, 194, 216, 0.32);
+
+      --color-status-warning-text: var(--color-raw-amber-11);
+      --color-status-warning-solid: var(--color-raw-amber-9);
+      --color-status-warning-solid-hover: var(--color-raw-amber-10);
+      --color-status-warning-on-solid: #1A1A18;
+      --color-status-warning-bg: rgba(233, 188, 131, 0.14);
+      --color-status-warning-border: rgba(233, 188, 131, 0.32);
+
+      --color-status-danger-text: var(--color-raw-crimson-11);
+      --color-status-danger-solid: var(--color-raw-crimson-9);
+      --color-status-danger-solid-hover: var(--color-raw-crimson-10);
+      --color-status-danger-on-solid: #FFFFFF;
+      --color-status-danger-bg: rgba(240, 164, 156, 0.14);
+      --color-status-danger-border: rgba(240, 164, 156, 0.32);
+
+      --color-status-success-text: var(--color-raw-jade-11);
+      --color-status-success-solid: var(--color-raw-jade-9);
+      --color-status-success-solid-hover: var(--color-raw-jade-10);
+      --color-status-success-on-solid: #FFFFFF;
+      --color-status-success-bg: rgba(156, 198, 172, 0.14);
+      --color-status-success-border: rgba(156, 198, 172, 0.32);
+
+      --color-selection-bg: rgba(155, 188, 240, 0.28);
+      --color-selection-text: var(--color-raw-neutral-12);
+      --color-link-default: var(--color-raw-cobalt-11);
+      --color-link-hover: var(--color-raw-cobalt-12);
+      --color-link-visited: var(--color-raw-indigo-11);
+      --color-code-bg: var(--color-raw-neutral-1);
+      --color-code-border: var(--color-border-subtle);
+      --color-code-text: var(--color-raw-neutral-12);
+      --color-quote-bg: rgba(255, 254, 250, 0.035);
+      --color-quote-border: var(--color-raw-neutral-6);
+      --color-quote-text: var(--color-raw-neutral-11);
+
+      /* Data Visualization Semantic Tokens (Dark: brighter = higher) */
+      --color-viz-seq-1: var(--color-raw-cobalt-3);
+      --color-viz-seq-2: var(--color-raw-cobalt-5);
+      --color-viz-seq-3: var(--color-raw-cobalt-7);
+      --color-viz-seq-4: var(--color-raw-cobalt-9);
+      --color-viz-seq-5: var(--color-raw-cobalt-11);
+
+      --color-viz-seq-alt-1: var(--color-raw-teal-3);
+      --color-viz-seq-alt-2: var(--color-raw-teal-5);
+      --color-viz-seq-alt-3: var(--color-raw-teal-7);
+      --color-viz-seq-alt-4: var(--color-raw-teal-9);
+      --color-viz-seq-alt-5: var(--color-raw-teal-11);
+
+      --color-viz-cat-1: var(--color-raw-cobalt-10);
+      --color-viz-cat-2: var(--color-raw-rose-10);
+      --color-viz-cat-3: var(--color-raw-amber-10);
+      --color-viz-cat-4: var(--color-raw-teal-10);
+      --color-viz-cat-5: var(--color-raw-olive-10);
+      --color-viz-cat-6: var(--color-raw-cerulean-10);
+      --color-viz-cat-7: var(--color-raw-terracotta-10);
+      --color-viz-cat-8: var(--color-raw-plum-10);
+
+      --shadow-composer: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 2px 10px rgba(0, 0, 0, 0.24);
+      --shadow-floating: 0 12px 30px -6px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 254, 250, 0.07), 0 0 0 1px rgba(255, 254, 250, 0.09);
+      --shadow-ink-btn: 0 1px 2px rgba(0, 0, 0, 0.36);
+      --shadow-accent-btn: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 3px rgba(0, 0, 0, 0.34);
+      --shadow-sec-btn: inset 0 1px 0 rgba(255, 255, 255, 0.055), 0 1px 2px rgba(0, 0, 0, 0.24);
+      --checker-a: #1F1F1D;
+      --checker-b: #161615;
+    }
+
+    /* ==========================================================================
+       Base Reset & Quiet Editorial Typography
+       ========================================================================== */
+    *, *::before, *::after { box-sizing: border-box; }
+    ::selection { background-color: var(--color-selection-bg); color: var(--color-selection-text); }
+
+    html {
+      scroll-behavior: smooth;
+      background-color: var(--color-bg-canvas);
+      color: var(--color-text-primary);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 22px;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    body {
+      margin: 0;
+      background-color: var(--color-bg-canvas);
+      color: var(--color-text-primary);
+      transition: background-color 220ms var(--ease-out), color 220ms var(--ease-out);
+    }
+
+    strong, b { font-weight: 600; }
+    button { font: inherit; color: inherit; cursor: pointer; }
+    a { color: var(--color-link-default); }
+    a:hover { color: var(--color-link-hover); }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    svg.ic {
+      display: inline-block;
+      flex-shrink: 0;
+      fill: none;
+      stroke: currentColor;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      vertical-align: middle;
+    }
+    .ic-14 { width: 14px; height: 14px; stroke-width: 2.05; }
+    .ic-16 { width: 16px; height: 16px; stroke-width: 1.9; }
+
+    /* ==========================================================================
+       Sticky Top Navigation Bar
+       ========================================================================== */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background-color: var(--color-bg-canvas);
+      border-bottom: 1px solid var(--color-border-subtle);
+    }
+    .topbar-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 0 32px;
+      height: 52px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand-lockup {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      text-decoration: none;
+      color: var(--color-text-primary);
+      flex-shrink: 0;
+    }
+    .brand-lockup:hover { color: var(--color-text-primary); }
+    .brand-wordmark { font-weight: 600; font-size: 14px; letter-spacing: -0.01em; }
+    .brand-sep { color: var(--color-text-disabled); font-size: 13px; }
+    .brand-sub { color: var(--color-text-secondary); font-size: 13px; }
+
+    .top-nav {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+    .top-nav a {
+      text-decoration: none;
+      color: var(--color-text-secondary);
+      font-size: 13px;
+      padding: 4px 8px;
+      border-radius: var(--radius-sm);
+      transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+    }
+    .top-nav a:hover {
+      background-color: var(--color-interactive-hover);
+      color: var(--color-text-primary);
+    }
+
+    .top-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .seg {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      border-radius: var(--radius-sm);
+      background-color: var(--color-bg-sunken);
+      border: 1px solid var(--color-border-subtle);
+      gap: 2px;
+    }
+    .seg button {
+      border: none;
+      background: transparent;
+      color: var(--color-text-secondary);
+      font-size: 12px;
+      line-height: 18px;
+      font-weight: 500;
+      padding: 3px 9px;
+      border-radius: var(--radius-xs);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+    }
+    .seg button:hover { color: var(--color-text-primary); }
+    .seg button[aria-pressed="true"] {
+      background-color: var(--color-bg-floating);
+      color: var(--color-text-primary);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+    .seg button:focus-visible,
+    .filter-tab:focus-visible,
+    .swatch-btn:focus-visible,
+    .copy-pill:focus-visible,
+    .btn:focus-visible {
+      outline: 2px solid var(--color-border-focus);
+      outline-offset: 2px;
+    }
+
+    /* ==========================================================================
+       Page Shell & Editorial Sections
+       ========================================================================== */
+    .page {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 52px 32px 80px;
+    }
+
+    .hero {
+      padding-bottom: 44px;
+      border-bottom: 1px solid var(--color-border-subtle);
+    }
+    .hero-kicker {
+      font-size: 12px;
+      letter-spacing: 0.06em;
+      color: var(--color-text-secondary);
+      font-weight: 500;
+      margin: 0 0 10px;
+    }
+    .hero-title {
+      font-size: 28px;
+      line-height: 36px;
+      letter-spacing: -0.015em;
+      font-weight: 600;
+      margin: 0 0 12px;
+    }
+    .hero-lead {
+      font-size: 15px;
+      line-height: 25px;
+      color: var(--color-text-secondary);
+      max-width: 760px;
+      margin: 0;
+    }
+
+    .hero-metrics {
+      margin-top: 28px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .metric-card {
+      padding: 14px 16px;
+      border-radius: var(--radius-md);
+      background-color: var(--color-bg-surface);
+      border: 1px solid var(--color-border-subtle);
+    }
+    .metric-label {
+      font-size: 12px;
+      color: var(--color-text-secondary);
+      margin-bottom: 4px;
+    }
+    .metric-value {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+    .metric-sub {
+      font-size: 12px;
+      color: var(--color-text-secondary);
+      margin-top: 3px;
+    }
+
+    /* Direct-touching 4-layer surface preview bar */
+    .surface-strip-wrap {
+      margin-top: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .surface-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      border: 1px solid var(--color-border-default);
+    }
+    .surface-seg {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      border-right: 1px solid var(--color-border-subtle);
+    }
+    .surface-seg:last-child { border-right: none; }
+    .surface-seg-name { font-size: 13px; font-weight: 600; color: var(--color-text-primary); }
+    .surface-seg-meta { font-size: 12px; color: var(--color-text-secondary); }
+
+    /* Budget Bar (90 / 8 / 2) */
+    .budget-bar {
+      margin-top: 16px;
+      display: flex;
+      height: 10px;
+      border-radius: var(--radius-full);
+      overflow: hidden;
+      border: 1px solid var(--color-border-subtle);
+      background: var(--color-bg-sunken);
+    }
+    .budget-90 { width: 90%; background: var(--color-bg-surface); border-right: 1px solid var(--color-border-default); }
+    .budget-8 { width: 8%; background: var(--color-raw-teal-4); }
+    .budget-2 { width: 2%; background: var(--color-accent-solid); }
+    .budget-legend {
+      display: flex;
+      gap: 20px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--color-text-secondary);
+      margin-top: 6px;
+    }
+    .budget-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 9999px;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+
+    /* Section Header */
+    .section {
+      padding-top: 56px;
+      scroll-margin-top: 64px;
+    }
+    .section-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 20px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--color-border-subtle);
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+    }
+    .section-kicker {
+      font-size: 12px;
+      color: var(--color-text-secondary);
+      letter-spacing: 0.05em;
+      margin: 0 0 4px;
+    }
+    .section-title {
+      font-size: 20px;
+      line-height: 28px;
+      letter-spacing: -0.01em;
+      font-weight: 600;
+      margin: 0 0 6px;
+    }
+    .section-desc {
+      font-size: 14px;
+      line-height: 22px;
+      color: var(--color-text-secondary);
+      max-width: 740px;
+      margin: 0;
+    }
+
+    .subsection { margin-top: 36px; }
+    .subsection:first-of-type { margin-top: 0; }
+    .sub-title {
+      font-size: 15px;
+      font-weight: 600;
+      margin: 0 0 4px;
+    }
+    .sub-note {
+      font-size: 13px;
+      color: var(--color-text-secondary);
+      margin: 0 0 16px;
+    }
+
+    /* ==========================================================================
+       Section 01 · Primitive 12-Step Scales Matrix (Radix-Style Quiet Grid)
+       ========================================================================== */
+    .scale-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    .filter-tabs {
+      display: inline-flex;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .filter-tab {
+      border: 1px solid var(--color-border-subtle);
+      background: transparent;
+      color: var(--color-text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 10px;
+      border-radius: var(--radius-sm);
+      transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+    }
+    .filter-tab:hover {
+      background-color: var(--color-interactive-hover);
+      color: var(--color-text-primary);
+    }
+    .filter-tab[aria-pressed="true"] {
+      background-color: var(--color-action-primary-bg);
+      color: var(--color-action-primary-fg);
+      border-color: transparent;
+    }
+
+    /* Live Swatch Inspector Strip */
+    .inspector-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding: 12px 16px;
+      border-radius: var(--radius-md);
+      background-color: var(--color-bg-surface);
+      border: 1px solid var(--color-border-subtle);
+      margin-bottom: 20px;
+    }
+    .inspector-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .inspector-chip {
+      width: 32px;
+      height: 32px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--color-border-default);
+      flex-shrink: 0;
+    }
+    .inspector-token {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--color-text-primary);
+    }
+    .inspector-sub {
+      font-size: 12px;
+      color: var(--color-text-secondary);
+    }
+    .inspector-metrics {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--color-text-secondary);
+    }
+    .inspector-metrics strong { color: var(--color-text-primary); }
+
+    .matrix-scroll { overflow-x: auto; padding-bottom: 4px; }
+    .scale-matrix { min-width: 920px; }
+
+    .step-group-header {
+      display: grid;
+      grid-template-columns: 128px repeat(12, minmax(0, 1fr));
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+    .step-group-span {
+      font-size: 11px;
+      color: var(--color-text-secondary);
+      border-bottom: 1px solid var(--color-border-subtle);
+      padding-bottom: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .step-num-header {
+      display: grid;
+      grid-template-columns: 128px repeat(12, minmax(0, 1fr));
+      gap: 6px;
+      margin-bottom: 8px;
+      font-size: 11px;
+      color: var(--color-text-placeholder);
+      text-align: center;
+    }
+    .step-num-header span:first-child { text-align: left; }
+
+    .scale-row {
+      display: grid;
+      grid-template-columns: 128px repeat(12, minmax(0, 1fr));
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .scale-row[hidden] { display: none; }
+    .scale-label {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      padding-right: 6px;
+    }
+    .scale-label-top {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--color-text-primary);
+    }
+    .scale-tag {
+      font-size: 10px;
+      line-height: 15px;
+      padding: 0 5px;
+      border-radius: 3px;
+      background-color: var(--color-interactive-subtle);
+      color: var(--color-text-secondary);
+      font-weight: 500;
+    }
+    .scale-tag.is-brand {
+      background-color: var(--color-accent-bg);
+      color: var(--color-accent-text);
+    }
+    .scale-label-meta {
+      font-size: 11px;
+      color: var(--color-text-placeholder);
+    }
+
+    .swatch-btn {
+      appearance: none;
+      border: 1px solid var(--color-border-subtle);
+      border-radius: var(--radius-sm);
+      height: 44px;
+      padding: 4px 5px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: flex-end;
+      text-align: left;
+      position: relative;
+      transition: transform 90ms var(--ease-out), border-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
+    }
+    .swatch-btn:hover {
+      transform: translateY(-1px);
+      border-color: var(--color-border-strong);
+      z-index: 2;
+    }
+    .swatch-btn:active { transform: scale(0.97); }
+    .swatch-btn.is-selected {
+      box-shadow: 0 0 0 2px var(--color-bg-canvas), 0 0 0 4px var(--color-border-focus);
+      z-index: 3;
+    }
+    .swatch-hex-mini {
+      font-size: 10px;
+      line-height: 12px;
+      letter-spacing: -0.02em;
+      opacity: 0.92;
+      pointer-events: none;
+    }
+
+    /* Alpha Scale Demo */
+    .alpha-grid {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .alpha-cell {
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+      border: 1px solid var(--color-border-subtle);
+      background-image: linear-gradient(45deg, var(--checker-a) 25%, transparent 25%),
+        linear-gradient(-45deg, var(--checker-a) 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, var(--checker-a) 75%),
+        linear-gradient(-45deg, transparent 75%, var(--checker-a) 75%);
+      background-size: 10px 10px;
+      background-position: 0 0, 0 5px, 5px -5px, -5px 0;
+      background-color: var(--checker-b);
+    }
+    .alpha-fill {
+      height: 36px;
+      width: 100%;
+      border: none;
+      display: flex;
+      align-items: flex-end;
+      padding: 4px 5px;
+      font-size: 10px;
+    }
+    .alpha-cap {
+      font-size: 11px;
+      color: var(--color-text-secondary);
+      padding: 4px 5px;
+      background: var(--color-bg-surface);
+      border-top: 1px solid var(--color-border-subtle);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    /* Cross-layer Alpha invariance test strip */
+    .alpha-layer-demo {
+      margin-top: 14px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .alpha-layer-box {
+      padding: 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--color-border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .alpha-layer-item {
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      color: var(--color-text-primary);
+      display: flex;
+      justify-content: space-between;
+      transition: background-color 140ms var(--ease-out);
+    }
+    .alpha-layer-item.is-hover { background-color: var(--color-interactive-hover); }
+    .alpha-layer-item.is-active { background-color: var(--color-interactive-active); }
+
+    /* ==========================================================================
+       Section 02 · Semantic Roles
+       ========================================================================== */
+    .semantic-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+    }
+    .card {
+      padding: 20px;
+      border-radius: var(--radius-md);
+      background-color: var(--color-bg-surface);
+      border: 1px solid var(--color-border-subtle);
+    }
+    .card-on-canvas {
+      padding: 20px;
+      border-radius: var(--radius-md);
+      background-color: var(--color-bg-floating);
+      border: 1px solid var(--color-border-subtle);
+    }
+
+    /* Text Ladder */
+    .text-ladder { display: flex; flex-direction: column; gap: 12px; }
+    .text-tier-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--color-border-subtle);
+    }
+    .text-tier-row:last-child { padding-bottom: 0; border-bottom: none; }
+    .text-tier-sample { font-size: 15px; }
+    .text-tier-meta { font-size: 12px; color: var(--color-text-secondary); white-space: nowrap; }
+
+    /* Border Samples */
+    .border-list { display: flex; flex-direction: column; gap: 10px; }
+    .border-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 12px;
+      border-radius: var(--radius-sm);
+      background-color: var(--color-bg-canvas);
+    }
+
+    /* Interactive Action Buttons */
+    .btn-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .btn {
+      height: 34px;
+      padding: 0 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      font-size: 13px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background-color 120ms var(--ease-out), border-color 120ms var(--ease-out), transform 90ms var(--ease-out);
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-ink {
+      background-color: var(--color-action-primary-bg);
+      color: var(--color-action-primary-fg);
+      box-shadow: var(--shadow-ink-btn);
+    }
+    .btn-ink:hover { background-color: var(--color-action-primary-bg-hover); }
+    .btn-ink:active { background-color: var(--color-action-primary-bg-active); }
+
+    .btn-accent {
+      background-color: var(--color-accent-solid);
+      color: var(--color-accent-on-solid);
+      box-shadow: var(--shadow-accent-btn);
+    }
+    .btn-accent:hover { background-color: var(--color-accent-solid-hover); }
+    .btn-accent:active { background-color: var(--color-accent-solid-active); }
+
+    .btn-sec {
+      background-color: var(--color-action-secondary-bg);
+      color: var(--color-text-primary);
+      border-color: var(--color-border-default);
+      box-shadow: var(--shadow-sec-btn);
+    }
+    .btn-sec:hover {
+      background-color: var(--color-action-secondary-bg-hover);
+      border-color: var(--color-border-strong);
+    }
+    .btn-sec:active { background-color: var(--color-action-secondary-bg-active); }
+
+    .btn-ghost {
+      background: transparent;
+      color: var(--color-text-secondary);
+    }
+    .btn-ghost:hover {
+      background-color: var(--color-interactive-hover);
+      color: var(--color-text-primary);
+    }
+
+    .btn-danger {
+      background-color: var(--color-status-danger-solid);
+      color: var(--color-status-danger-on-solid);
+    }
+    .btn-danger:hover { background-color: var(--color-status-danger-solid-hover); }
+
+    .btn-disabled {
+      background-color: var(--color-interactive-disabled-bg);
+      color: var(--color-text-disabled);
+      cursor: not-allowed;
+    }
+
+    /* Status Cards */
+    .status-grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .status-card {
+      padding: 16px;
+      border-radius: var(--radius-md);
+      background-color: var(--color-bg-surface);
+      border: 1px solid var(--color-border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 500;
+      width: fit-content;
+    }
+    .status-solid-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: var(--radius-xs);
+      font-size: 12px;
+      font-weight: 500;
+      width: fit-content;
+    }
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      flex-shrink: 0;
+    }
+    .status-meta-list {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      font-size: 11px;
+      color: var(--color-text-secondary);
+    }
+
+    /* Copyable token chip */
+    .copy-pill {
+      border: none;
+      background: transparent;
+      padding: 1px 4px;
+      margin: -1px -4px;
+      border-radius: var(--radius-xs);
+      color: inherit;
+      text-align: left;
+      font-family: var(--font-mono);
+      font-size: inherit;
+    }
+    .copy-pill:hover {
+      background-color: var(--color-interactive-hover);
+      color: var(--color-text-primary);
+    }
+
+    /* Content Roles (Selection, Link, Code, Quote, Co-edit Margin Note) */
+    .prose-sample {
+      padding: 18px 20px;
+      border-radius: var(--radius-md);
+      background-color: var(--color-bg-canvas);
+      border: 1px solid var(--color-border-subtle);
+      font-size: 14px;
+      line-height: 24px;
+    }
+    .prose-sample p { margin: 0 0 12px; }
+    .prose-sample p:last-child { margin-bottom: 0; }
+    .fake-selection {
+      background-color: var(--color-selection-bg);
+      color: var(--color-selection-text);
+      padding: 1px 3px;
+      border-radius: 3px;
+    }
+    .inline-code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      background-color: var(--color-code-bg);
+      border: 1px solid var(--color-code-border);
+      padding: 1px 5px;
+      border-radius: var(--radius-xs);
+      color: var(--color-code-text);
+    }
+    .sample-quote {
+      margin: 12px 0 0;
+      padding: 8px 14px;
+      background-color: var(--color-quote-bg);
+      border-left: 2px solid var(--color-quote-border);
+      color: var(--color-quote-text);
+      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+      font-size: 13px;
+    }
+
+    /* Extended Category Grid */
+    .category-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .cat-card {
+      padding: 14px;
+      border-radius: var(--radius-md);
+      background-color: var(--color-bg-surface);
+      border: 1px solid var(--color-border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .cat-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .cat-avatar {
+      width: 26px;
+      height: 26px;
+      border-radius: var(--radius-sm);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 600;
+      color: #FFFFFF;
+    }
+    .cat-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      font-weight: 500;
+      width: fit-content;
+    }
+    .cat-event {
+      padding: 6px 8px;
+      border-radius: var(--radius-xs);
+      border-left: 3px solid transparent;
+      font-size: 12px;
+      line-height: 17px;
+    }
+
+    /* ==========================================================================
+       Section 03 · Data Visualization
+       ========================================================================== */
+    .viz-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+    .seq-strip {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .seq-box {
+      height: 44px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--color-border-subtle);
+      display: flex;
+      align-items: flex-end;
+      padding: 5px 7px;
+      font-size: 11px;
+    }
+    .cat-viz-bars {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      gap: 8px;
+      align-items: end;
+      height: 120px;
+      margin-top: 14px;
+      padding-top: 10px;
+      border-bottom: 1px solid var(--color-border-subtle);
+    }
+    .cat-viz-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      height: 100%;
+      justify-content: flex-end;
+    }
+    .cat-viz-bar {
+      width: 100%;
+      border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+      transition: background-color 180ms var(--ease-out);
+    }
+    .cat-viz-lbl {
+      font-size: 11px;
+      color: var(--color-text-secondary);
+      padding-bottom: 4px;
+    }
+    .div-strip {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 4px;
+      margin-top: 10px;
+    }
+    .div-cell {
+      height: 30px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--color-border-subtle);
+    }
+
+    /* ==========================================================================
+       Section 04 · Contrast Audit Table
+       ========================================================================== */
+    .table-wrap { overflow-x: auto; }
+    .audit-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    .audit-table th {
+      text-align: left;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--color-text-secondary);
+      padding: 8px 10px 8px 0;
+      border-bottom: 1px solid var(--color-border-default);
+      white-space: nowrap;
+    }
+    .audit-table td {
+      padding: 9px 10px 9px 0;
+      border-bottom: 1px solid var(--color-border-subtle);
+      vertical-align: middle;
+    }
+    .pair-preview {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 44px;
+      height: 24px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--color-border-subtle);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .badge-pass {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: var(--radius-xs);
+      font-size: 11px;
+      font-weight: 500;
+      background-color: var(--color-status-success-bg);
+      color: var(--color-status-success-text);
+    }
+    .badge-note {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: var(--radius-xs);
+      font-size: 11px;
+      font-weight: 500;
+      background-color: var(--color-interactive-subtle);
+      color: var(--color-text-secondary);
+    }
+
+    /* ==========================================================================
+       Section 05 · Real UI Color Slices (Color Proof Only, No New Components)
+       ========================================================================== */
+    .slice-frame {
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--color-border-default);
+      overflow: hidden;
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1.15fr) minmax(0, 0.95fr);
+      background-color: var(--color-bg-canvas);
+      box-shadow: var(--shadow-composer);
+    }
+    .slice-sidebar {
+      background-color: var(--color-bg-sunken);
+      padding: 14px 10px;
+      border-right: 1px solid var(--color-border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .slice-sb-group {
+      font-size: 11px;
+      color: var(--color-text-placeholder);
+      font-weight: 500;
+      padding: 6px 8px 4px;
+    }
+    .slice-sb-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      color: var(--color-text-secondary);
+    }
+    .slice-sb-item.is-selected {
+      background-color: var(--color-interactive-selected);
+      color: var(--color-text-primary);
+      font-weight: 500;
+    }
+    .slice-sb-item-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .space-mark {
+      width: 18px;
+      height: 18px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    .slice-canvas {
+      background-color: var(--color-bg-canvas);
+      padding: 18px 22px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .slice-bubble-user {
+      align-self: flex-end;
+      max-width: 85%;
+      background-color: var(--color-bg-user-bubble);
+      color: var(--color-text-primary);
+      padding: 9px 13px;
+      border-radius: var(--radius-md);
+      font-size: 13.5px;
+      line-height: 21px;
+    }
+    .slice-assistant {
+      font-size: 13.5px;
+      line-height: 22px;
+      color: var(--color-text-primary);
+    }
+    .slice-receipt {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background-color: var(--color-bg-surface);
+      border: 1px solid var(--color-border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12px;
+    }
+    .slice-composer {
+      background-color: var(--color-bg-composer);
+      border: 1px solid var(--color-border-default);
+      border-radius: var(--radius-md);
+      padding: 10px 10px 10px 12px;
+      box-shadow: var(--shadow-composer);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .slice-send {
+      width: 30px;
+      height: 30px;
+      border-radius: var(--radius-sm);
+      border: none;
+      background-color: var(--color-accent-solid);
+      color: var(--color-accent-on-solid);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: var(--shadow-accent-btn);
+    }
+    .slice-send:hover { background-color: var(--color-accent-solid-hover); }
+
+    .slice-artifact {
+      background-color: var(--color-bg-surface);
+      border-left: 1px solid var(--color-border-subtle);
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .slice-art-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--color-text-secondary);
+    }
+    .slice-art-title {
+      font-size: 16px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .slices-bottom-grid {
+      margin-top: 18px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+
+    /* ==========================================================================
+       Section 06 · Do / Don't & Naming Reference
+       ========================================================================== */
+    .dodont-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .dodont-card {
+      padding: 18px;
+      border-radius: var(--radius-md);
+      background-color: var(--color-bg-surface);
+      border: 1px solid var(--color-border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .dodont-tag-do {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--color-status-success-text);
+    }
+    .dodont-tag-dont {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--color-status-danger-text);
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      right: 24px;
+      bottom: 24px;
+      z-index: 60;
+      padding: 9px 14px;
+      border-radius: var(--radius-sm);
+      background-color: var(--color-bg-inverse);
+      color: var(--color-text-inverse);
+      font-size: 12.5px;
+      box-shadow: var(--shadow-floating);
+      opacity: 0;
+      transform: translateY(6px);
+      pointer-events: none;
+      transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out);
+    }
+    .toast.is-visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Responsive */
+    @media (max-width: 980px) {
+      .hero-metrics, .surface-strip, .status-grid-4, .category-grid, .alpha-layer-demo {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .semantic-grid-2, .viz-grid, .slices-bottom-grid, .dodont-grid {
+        grid-template-columns: 1fr;
+      }
+      .slice-frame { grid-template-columns: 1fr; }
+      .slice-sidebar { border-right: none; border-bottom: 1px solid var(--color-border-subtle); }
+      .slice-artifact { border-left: none; border-top: 1px solid var(--color-border-subtle); }
+      .top-nav { display: none; }
+    }
+    @media (max-width: 640px) {
+      .page { padding: 28px 16px 56px; }
+      .topbar-inner { padding: 0 14px; }
+      .alpha-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Inline Lucide-style 24x24 icons (zero external requests) -->
+  <svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+    <defs>
+      <symbol id="ic-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+      <symbol id="ic-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></symbol>
+      <symbol id="ic-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+      <symbol id="ic-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+      <symbol id="ic-xcircle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></symbol>
+      <symbol id="ic-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+      <symbol id="ic-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+      <symbol id="ic-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- Sticky Top Bar -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-lockup" href="#top" aria-label="Silan 颜色规范">
+        <!-- Ring-0 Canon C-B Official Silan Cobalt Logo -->
+        <svg width="24" height="24" viewBox="0 0 1024 1024" role="img" aria-label="Silan Logo">
+          <defs>
+            <clipPath id="sl-sq-top"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+            <linearGradient id="sl-bg-top" x1="0.10" y1="0" x2="0.88" y2="1">
+              <stop offset="0%" stop-color="#366DC2"/>
+              <stop offset="52%" stop-color="#2F5FA8"/>
+              <stop offset="100%" stop-color="#1B3E7A"/>
+            </linearGradient>
+          </defs>
+          <g clip-path="url(#sl-sq-top)">
+            <rect width="1024" height="1024" fill="url(#sl-bg-top)"/>
+            <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+            <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+          </g>
+        </svg>
+        <span class="brand-wordmark">Silan</span>
+        <span class="brand-sep">/</span>
+        <span class="brand-sub">Foundations · 01 颜色</span>
+      </a>
+
+      <nav class="top-nav" aria-label="章节导航">
+        <a href="#primitives">原始色板</a>
+        <a href="#semantics">语义角色</a>
+        <a href="#dataviz">数据可视化</a>
+        <a href="#contrast">对比度</a>
+        <a href="#slices">界面示意</a>
+        <a href="#principles">用色原则</a>
+      </nav>
+
+      <div class="top-controls">
+        <div class="seg" role="group" aria-label="点击复制格式">
+          <button type="button" data-copy-fmt="hex" aria-pressed="true" title="点击色块复制 HEX">HEX</button>
+          <button type="button" data-copy-fmt="oklch" aria-pressed="false" title="点击色块复制 OKLCH">OKLCH</button>
+          <button type="button" data-copy-fmt="token" aria-pressed="false" title="点击色块复制 CSS Token">Token</button>
+        </div>
+        <div class="seg" role="group" aria-label="明暗主题">
+          <button type="button" data-set-theme="light" aria-pressed="true">
+            <svg class="ic ic-14"><use href="#ic-sun"/></svg><span>亮 · 方案 D</span>
+          </button>
+          <button type="button" data-set-theme="dark" aria-pressed="false">
+            <svg class="ic ic-14"><use href="#ic-moon"/></svg><span>暗炭</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="top" class="page">
+
+    <!-- Hero & Architecture Overview -->
+    <section class="hero">
+      <p class="hero-kicker mono">SILAN DESIGN SYSTEM · STAGE 1 FOUNDATION 01</p>
+      <h1 class="hero-title">颜色规范样张</h1>
+      <p class="hero-lead">
+        以方案 D（纯白画布 + 暖灰侧栏 + 极淡暖白成果面）为亮色基底、低色度干净暗炭为暗色基底，采用 <strong>OKLCH</strong> 感知均匀色彩空间统一参数生成 <strong>12 组 × 12 档</strong> 原始色阶与独立半透 Alpha 色阶。点击任意色块或语义 Token 即可复制色值。
+      </p>
+
+      <div class="hero-metrics">
+        <div class="metric-card">
+          <div class="metric-label">架构层级</div>
+          <div class="metric-value">三层解耦体系</div>
+          <div class="metric-sub">原始色板 → 语义角色 → 组件 Token</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">原始色阶规模</div>
+          <div class="metric-value tabular">12 组 × 12 档 + Alpha</div>
+          <div class="metric-sub">1 中性 · 1 钴蓝 · 4 状态 · 6 纯扩展</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">算法生成约束</div>
+          <div class="metric-value mono">OKLCH · C ≤ 0.146</div>
+          <div class="metric-sub">1–12 档严格单调 · 零糖果过饱和</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">无障碍底线</div>
+          <div class="metric-value tabular">WCAG AA+ &amp; APCA</div>
+          <div class="metric-sub">正文 AAA · 全状态与悬停均过 AA</div>
+        </div>
+      </div>
+
+      <!-- Direct-touching 4 Surface Elevation Strip -->
+      <div class="surface-strip-wrap">
+        <div class="surface-strip" aria-label="四级表面明度直拼对比">
+          <div class="surface-seg" style="background:var(--color-bg-sunken)">
+            <span class="surface-seg-name">Layer 0 · 底层侧栏</span>
+            <span class="surface-seg-meta mono" data-live-var="--color-bg-sunken">--color-bg-sunken</span>
+          </div>
+          <div class="surface-seg" style="background:var(--color-bg-canvas)">
+            <span class="surface-seg-name">Layer 1 · 主画布</span>
+            <span class="surface-seg-meta mono" data-live-var="--color-bg-canvas">--color-bg-canvas</span>
+          </div>
+          <div class="surface-seg" style="background:var(--color-bg-surface)">
+            <span class="surface-seg-name">Layer 2 · 成果纸面</span>
+            <span class="surface-seg-meta mono" data-live-var="--color-bg-surface">--color-bg-surface</span>
+          </div>
+          <div class="surface-seg" style="background:var(--color-bg-floating)">
+            <span class="surface-seg-name">Layer 3 · 浮层菜单</span>
+            <span class="surface-seg-meta mono" data-live-var="--color-bg-floating">--color-bg-floating</span>
+          </div>
+        </div>
+        <div class="budget-bar" aria-hidden="true">
+          <div class="budget-90"></div>
+          <div class="budget-8"></div>
+          <div class="budget-2"></div>
+        </div>
+        <div class="budget-legend">
+          <span><span class="budget-dot" style="background:var(--color-raw-neutral-5)"></span>≥ 90% 中性画布与墨字</span>
+          <span><span class="budget-dot" style="background:var(--color-raw-teal-7)"></span>≤ 8% 轻语义微底、代码与扩展分类</span>
+          <span><span class="budget-dot" style="background:var(--color-accent-solid)"></span>≤ 2% 稀缺钴蓝发送/托付或关键状态实色（单屏 ≤ 1–2 处）</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         01 · Primitive 12-Step Scales & Alpha
+         ====================================================================== -->
+    <section id="primitives" class="section">
+      <div class="section-head">
+        <div>
+          <p class="section-kicker mono">01 · TIER 1 PRIMITIVE SCALES</p>
+          <h2 class="section-title">原始色板（12 组 × 12 档 OKLCH 严格单调）</h2>
+          <p class="section-desc">
+            参照 Radix Colors 12 档功能契约与 Linear 参数生成思想，在 OKLCH 中统一生成全部色阶。仅作语义层真源，组件与页面禁直用。点击任意色块复制并查看实测 OKLCH 与对比度。
+          </p>
+        </div>
+        <span class="mono" style="font-size:12px;color:var(--color-text-secondary)" id="active-theme-tag">当前：亮色 · 方案 D</span>
+      </div>
+
+      <div class="scale-toolbar">
+        <div class="filter-tabs" role="group" aria-label="筛选色板分组">
+          <button type="button" class="filter-tab" data-filter="all" aria-pressed="true">全部 12 组</button>
+          <button type="button" class="filter-tab" data-filter="core" aria-pressed="false">中性 + 品牌钴蓝 (2)</button>
+          <button type="button" class="filter-tab" data-filter="status" aria-pressed="false">状态色阶 (4)</button>
+          <button type="button" class="filter-tab" data-filter="extended" aria-pressed="false">扩展分类池 (8)</button>
+        </div>
+        <span style="font-size:12px;color:var(--color-text-secondary)">点击色块复制：<strong id="copy-fmt-hint">HEX</strong></span>
+      </div>
+
+      <!-- Live Inspector -->
+      <div class="inspector-bar" id="inspector-bar" aria-live="polite">
+        <div class="inspector-left">
+          <div class="inspector-chip" id="insp-chip"></div>
+          <div>
+            <div class="inspector-token mono" id="insp-token">--color-raw-cobalt-9</div>
+            <div class="inspector-sub" id="insp-desc">品牌主色 · 实色填充 / 发送与托付主钮</div>
+          </div>
+        </div>
+        <div class="inspector-metrics mono">
+          <span>HEX <strong id="insp-hex">#2F5FA9</strong></span>
+          <span>OKLCH <strong id="insp-oklch">0.492 / 0.130 / 259°</strong></span>
+          <span>对画布 <strong id="insp-canvas-cr">6.31:1 (Lc 81)</strong></span>
+          <span>配白字 <strong id="insp-white-cr">6.31:1 (Lc -86)</strong></span>
+          <span>配墨字 <strong id="insp-ink-cr">2.76:1</strong></span>
+        </div>
+      </div>
+
+      <div class="matrix-scroll">
+        <div class="scale-matrix">
+          <div class="step-group-header" aria-hidden="true">
+            <div class="step-group-span" style="border:none">色系 / 参数</div>
+            <div class="step-group-span" style="grid-column:span 2">1–2 画布与浅底</div>
+            <div class="step-group-span" style="grid-column:span 3">3–5 交互组件面</div>
+            <div class="step-group-span" style="grid-column:span 3">6–8 边框与退场</div>
+            <div class="step-group-span" style="grid-column:span 2">9–10 实色/悬停</div>
+            <div class="step-group-span" style="grid-column:span 2">11–12 文字层级</div>
+          </div>
+          <div class="step-num-header mono" aria-hidden="true">
+            <span>Scale</span>
+            <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span>
+            <span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span>
+          </div>
+          <div id="scale-matrix-rows"></div>
+        </div>
+      </div>
+
+      <!-- Independent Neutral Alpha -->
+      <div class="subsection">
+        <h3 class="sub-title">独立半透中性色阶（neutral-a1 .. a12）</h3>
+        <p class="sub-note">所有细边框与轻交互叠层均使用半透 Alpha，确保落在侧栏、画布、成果面或浮层任意一层之上方向永不反转。</p>
+        <div class="alpha-grid" id="alpha-scale-grid"></div>
+
+        <div class="alpha-layer-demo" aria-label="半透悬停跨四层不反转验证">
+          <div class="alpha-layer-box" style="background:var(--color-bg-sunken)">
+            <span class="mono" style="font-size:11px;color:var(--color-text-secondary)">落在 bg.sunken</span>
+            <div class="alpha-layer-item is-hover"><span>悬停叠层</span><span class="mono">hover</span></div>
+            <div class="alpha-layer-item is-active"><span>按下叠层</span><span class="mono">active</span></div>
+          </div>
+          <div class="alpha-layer-box" style="background:var(--color-bg-canvas)">
+            <span class="mono" style="font-size:11px;color:var(--color-text-secondary)">落在 bg.canvas</span>
+            <div class="alpha-layer-item is-hover"><span>悬停叠层</span><span class="mono">hover</span></div>
+            <div class="alpha-layer-item is-active"><span>按下叠层</span><span class="mono">active</span></div>
+          </div>
+          <div class="alpha-layer-box" style="background:var(--color-bg-surface)">
+            <span class="mono" style="font-size:11px;color:var(--color-text-secondary)">落在 bg.surface</span>
+            <div class="alpha-layer-item is-hover"><span>悬停叠层</span><span class="mono">hover</span></div>
+            <div class="alpha-layer-item is-active"><span>按下叠层</span><span class="mono">active</span></div>
+          </div>
+          <div class="alpha-layer-box" style="background:var(--color-bg-floating);box-shadow:var(--shadow-floating)">
+            <span class="mono" style="font-size:11px;color:var(--color-text-secondary)">落在 bg.floating</span>
+            <div class="alpha-layer-item is-hover"><span>悬停叠层</span><span class="mono">hover</span></div>
+            <div class="alpha-layer-item is-active"><span>按下叠层</span><span class="mono">active</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         02 · Tier 2 Semantic Roles
+         ====================================================================== -->
+    <section id="semantics" class="section">
+      <div class="section-head">
+        <div>
+          <p class="section-kicker mono">02 · TIER 2 SEMANTIC ROLES</p>
+          <h2 class="section-title">语义角色体系</h2>
+          <p class="section-desc">
+            组件与页面只消费语义角色。切换右上角亮/暗模式，所有文字阶梯、半透边框、深墨常规按钮、稀缺钴蓝、四态微标、内容高亮与 8 色分类池同步自动重映射。
+          </p>
+        </div>
+      </div>
+
+      <!-- Text 4 Tiers + Borders -->
+      <div class="semantic-grid-2">
+        <div class="card">
+          <h3 class="sub-title">文字四级阶梯（亮/暗严格 1:1 映射 12 / 11 / 9 / 8 档）</h3>
+          <p class="sub-note">消除占位语过黑粘连次级正文的问题；点击变量名复制。</p>
+          <div class="text-ladder">
+            <div class="text-tier-row">
+              <span class="text-tier-sample" style="color:var(--color-text-primary);font-weight:500">主文字 · 共同工作现场与成果正文</span>
+              <span class="text-tier-meta"><button class="copy-pill" data-copy="--color-text-primary">--color-text-primary</button></span>
+            </div>
+            <div class="text-tier-row">
+              <span class="text-tier-sample" style="color:var(--color-text-secondary)">次文字 · 副标题、说明文案、悬停元数据</span>
+              <span class="text-tier-meta"><button class="copy-pill" data-copy="--color-text-secondary">--color-text-secondary</button></span>
+            </div>
+            <div class="text-tier-row">
+              <span class="text-tier-sample" style="color:var(--color-text-placeholder)">占位文字 · 输入你想继续处理的事情…</span>
+              <span class="text-tier-meta"><button class="copy-pill" data-copy="--color-text-placeholder">--color-text-placeholder</button></span>
+            </div>
+            <div class="text-tier-row">
+              <span class="text-tier-sample" style="color:var(--color-text-disabled)">禁用文字 · 当前状态下不可操作</span>
+              <span class="text-tier-meta"><button class="copy-pill" data-copy="--color-text-disabled">--color-text-disabled</button></span>
+            </div>
+            <div class="text-tier-row">
+              <span class="text-tier-sample" style="background:var(--color-bg-inverse);color:var(--color-text-inverse);padding:2px 8px;border-radius:4px;font-size:13px">反色文字 · Tooltip 与深墨主按钮</span>
+              <span class="text-tier-meta"><button class="copy-pill" data-copy="--color-text-inverse">--color-text-inverse</button></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="sub-title">边框五级与键盘焦点环</h3>
+          <p class="sub-note">柔和结构线走 Alpha，独立勾选框用 3:1 控制边，暗色焦点环切至亮钴保障跨层可读。</p>
+          <div class="border-list">
+            <div class="border-row" style="border:1px solid var(--color-border-subtle)">
+              <span>极细边 · 滚动底线与卡片微边界</span>
+              <button class="copy-pill mono" style="font-size:12px;color:var(--color-text-secondary)" data-copy="--color-border-subtle">--color-border-subtle</button>
+            </div>
+            <div class="border-row" style="border:1px solid var(--color-border-default)">
+              <span>标准边 · 输入框与次要按钮边界</span>
+              <button class="copy-pill mono" style="font-size:12px;color:var(--color-text-secondary)" data-copy="--color-border-default">--color-border-default</button>
+            </div>
+            <div class="border-row" style="border:1px solid var(--color-border-strong)">
+              <span>强化边 · 悬停与输入区聚焦边框</span>
+              <button class="copy-pill mono" style="font-size:12px;color:var(--color-text-secondary)" data-copy="--color-border-strong">--color-border-strong</button>
+            </div>
+            <div class="border-row" style="border:1.5px solid var(--color-border-control)">
+              <span>控件边 · 复选框/单选框（≥ 3:1）</span>
+              <button class="copy-pill mono" style="font-size:12px;color:var(--color-text-secondary)" data-copy="--color-border-control">--color-border-control</button>
+            </div>
+            <div class="border-row" style="border:1px solid var(--color-border-default);outline:2px solid var(--color-border-focus);outline-offset:2px">
+              <span>键盘焦点环 · 2px 外偏不贴边</span>
+              <button class="copy-pill mono" style="font-size:12px;color:var(--color-accent-text)" data-copy="--color-border-focus">--color-border-focus</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Actions & Scarce Cobalt -->
+      <div class="subsection">
+        <div class="card">
+          <h3 class="sub-title">常规深墨操作 vs 稀缺 Silan 钴蓝（可悬停/点击验证交互态）</h3>
+          <p class="sub-note">常规「保存/新建」退回深墨中性色；钴蓝严守「发送、托付/授权确认、激活开关、键盘焦点」关键时刻，单屏强实色不超过 1–2 处。</p>
+          <div class="btn-row">
+            <button type="button" class="btn btn-ink" data-copy="--color-action-primary-bg">保存草案（深墨主钮）</button>
+            <button type="button" class="btn btn-accent" data-copy="--color-accent-solid">确认托付给 Silan（稀缺钴蓝）</button>
+            <button type="button" class="btn btn-sec" data-copy="--color-action-secondary-bg">稍后决定（次要）</button>
+            <button type="button" class="btn btn-ghost" data-copy="--color-interactive-hover">查看历史（幽灵）</button>
+            <button type="button" class="btn btn-danger" data-copy="--color-status-danger-solid">撤权并停止（危险）</button>
+            <button type="button" class="btn btn-disabled" disabled>不可用</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4 Status Roles -->
+      <div class="subsection">
+        <h3 class="sub-title">四种状态角色（常态静默，需介入时才出现）</h3>
+        <p class="sub-note">去硬边框红绿灯感：无框半透浅底 + 独立图形轮廓 + 高对比文字。注意 <code>warning</code> 实底必须配深墨反字 <code>#1A1A18</code>。</p>
+        <div class="status-grid-4">
+          <div class="status-card">
+            <div class="status-pill" style="background:var(--color-status-info-bg);color:var(--color-status-info-text)">
+              <svg class="ic ic-14"><use href="#ic-info"/></svg><span>信息 · 前提已更新</span>
+            </div>
+            <div class="status-solid-chip" style="background:var(--color-status-info-solid);color:var(--color-status-info-on-solid)">实底白字 · info.solid</div>
+            <p style="margin:0;font-size:12.5px;color:var(--color-text-secondary)">映射瓷青 <code>cerulean</code>（228°），与品牌钴蓝分轨，不稀释托付信号。</p>
+            <div class="status-meta-list mono">
+              <button class="copy-pill" data-copy="--color-status-info-text">--color-status-info-text</button>
+              <button class="copy-pill" data-copy="--color-status-info-solid">--color-status-info-solid</button>
+              <button class="copy-pill" data-copy="--color-status-info-bg">--color-status-info-bg</button>
+            </div>
+          </div>
+
+          <div class="status-card">
+            <div class="status-pill" style="background:var(--color-status-warning-bg);color:var(--color-status-warning-text)">
+              <svg class="ic ic-14"><use href="#ic-alert"/></svg><span>需要注意 · 等待确认</span>
+            </div>
+            <div class="status-solid-chip" style="background:var(--color-status-warning-solid);color:var(--color-status-warning-on-solid)">实底深墨 · warning.solid</div>
+            <p style="margin:0;font-size:12.5px;color:var(--color-text-secondary)">映射琥珀 <code>amber</code>（72°），用于待确认、前提变化与未知结果提示。</p>
+            <div class="status-meta-list mono">
+              <button class="copy-pill" data-copy="--color-status-warning-text">--color-status-warning-text</button>
+              <button class="copy-pill" data-copy="--color-status-warning-solid">--color-status-warning-solid</button>
+              <button class="copy-pill" data-copy="--color-status-warning-bg">--color-status-warning-bg</button>
+            </div>
+          </div>
+
+          <div class="status-card">
+            <div class="status-pill" style="background:var(--color-status-danger-bg);color:var(--color-status-danger-text)">
+              <svg class="ic ic-14"><use href="#ic-xcircle"/></svg><span>出错或未完成</span>
+            </div>
+            <div class="status-solid-chip" style="background:var(--color-status-danger-solid);color:var(--color-status-danger-on-solid)">实底白字 · danger.solid</div>
+            <p style="margin:0;font-size:12.5px;color:var(--color-text-secondary)">映射朱砂 <code>crimson</code>（26°），用于任务中断、校验失败与不可逆操作。</p>
+            <div class="status-meta-list mono">
+              <button class="copy-pill" data-copy="--color-status-danger-text">--color-status-danger-text</button>
+              <button class="copy-pill" data-copy="--color-status-danger-solid">--color-status-danger-solid</button>
+              <button class="copy-pill" data-copy="--color-status-danger-bg">--color-status-danger-bg</button>
+            </div>
+          </div>
+
+          <div class="status-card">
+            <div class="status-pill" style="background:var(--color-status-success-bg);color:var(--color-status-success-text)">
+              <svg class="ic ic-14"><use href="#ic-check"/></svg><span>已完成 · 校验通过</span>
+            </div>
+            <div class="status-solid-chip" style="background:var(--color-status-success-solid);color:var(--color-status-success-on-solid)">实底白字 · success.solid</div>
+            <p style="margin:0;font-size:12.5px;color:var(--color-text-secondary)">映射松绿 <code>jade</code>（158°），仅瞬态确认反馈，严禁常态常驻刷绿点。</p>
+            <div class="status-meta-list mono">
+              <button class="copy-pill" data-copy="--color-status-success-text">--color-status-success-text</button>
+              <button class="copy-pill" data-copy="--color-status-success-solid">--color-status-success-solid</button>
+              <button class="copy-pill" data-copy="--color-status-success-bg">--color-status-success-bg</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Content Roles -->
+      <div class="subsection">
+        <h3 class="sub-title">文本内容角色（选中文本、链接、代码与引用）</h3>
+        <p class="sub-note">定义拖选高亮、链接与已访问链接、行内代码与中性摘录引用；内容归属表现留待后续交互模式阶段，不在颜色规范中用彩色竖线或底色标注。</p>
+        <div class="prose-sample">
+          <p>
+            你可以像编辑普通文档一样拖选文字（示例：<span class="fake-selection">选中文本在亮暗模式下均保持 ≥ 7.9:1 高可读性</span>），点击记忆引用链接如
+            <a href="#semantics" style="text-decoration:underline;text-underline-offset:3px">周末安吉两日路线笔记</a>
+            或已访问参考 <a href="#top" style="color:var(--color-link-visited);text-decoration:underline;text-underline-offset:3px">高铁班次与住宿备选</a>，并在行内保留等宽标识 <span class="inline-code">G7385 · 16:05</span>。
+          </p>
+          <div class="sample-quote">
+            普通摘录引用（<code>--color-quote-border</code>）：“这次带爸妈出门，每天最多安排两处景点，午饭后留两小时在民宿休息。”
+          </div>
+        </div>
+      </div>
+
+      <!-- Extended Category Palette -->
+      <div class="subsection">
+        <h3 class="sub-title">扩展分类角色（8 色默认轮换池 · 用于标签、Space、头像、日历）</h3>
+        <p class="sub-note">自动分配池排除品牌 <code>cobalt</code>、危险 <code>crimson</code> 与警示 <code>amber</code>。全部 8 色在 Step 3 浅底配 Step 11 文字均达 WCAG 6.95–8.08:1。</p>
+        <div class="category-grid" id="category-grid"></div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         03 · Data Visualization
+         ====================================================================== -->
+    <section id="dataviz" class="section">
+      <div class="section-head">
+        <div>
+          <p class="section-kicker mono">03 · DATA VISUALIZATION</p>
+          <h2 class="section-title">数据可视化色板（顺序色 · 分类色 · 发散色）</h2>
+          <p class="section-desc">
+            顺序色在亮暗模式自动翻转极性（亮越深越大、暗越亮越大）；8 色分类序列经红/绿/蓝三种色盲矩阵寻优；可切换下方色弱模拟实时检验。
+          </p>
+        </div>
+        <div class="seg" role="group" aria-label="图表色弱模拟视角">
+          <button type="button" data-cvd="normal" aria-pressed="true">正常视力</button>
+          <button type="button" data-cvd="protan" aria-pressed="false">红盲 Protan</button>
+          <button type="button" data-cvd="deutan" aria-pressed="false">绿盲 Deutan</button>
+          <button type="button" data-cvd="tritan" aria-pressed="false">蓝盲 Tritan</button>
+        </div>
+      </div>
+
+      <div class="viz-grid">
+        <div class="card">
+          <h3 class="sub-title">顺序色（Sequential · 5 档）与发散色（Diverging）</h3>
+          <p class="sub-note">用于热力图、活跃度、时间投入密度；发散色采用陶土 ↔ 中性 ↔ 青黛避开红绿对撞。</p>
+
+          <div style="font-size:12px;color:var(--color-text-secondary);margin-top:8px">主顺序色 · Cobalt（数值由小到大 →）</div>
+          <div class="seq-strip" id="viz-seq-primary"></div>
+
+          <div style="font-size:12px;color:var(--color-text-secondary);margin-top:14px">辅助顺序色 · Teal（数值由小到大 →）</div>
+          <div class="seq-strip" id="viz-seq-alt"></div>
+
+          <div style="font-size:12px;color:var(--color-text-secondary);margin-top:14px">发散色 · 支出 / 零值 / 结余（红绿色弱安全）</div>
+          <div class="div-strip" id="viz-diverging"></div>
+        </div>
+
+        <div class="card">
+          <h3 class="sub-title">分类色（Categorical · 8 档色弱寻优固定序）</h3>
+          <p class="sub-note" id="cvd-status-note">按固定优先序取色，相邻系列在正常与三种色盲视域下 OKLab ΔE ≥ 0.083。</p>
+          <div class="cat-viz-bars" id="viz-cat-bars"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         04 · Contrast & Accessibility Matrix
+         ====================================================================== -->
+    <section id="contrast" class="section">
+      <div class="section-head">
+        <div>
+          <p class="section-kicker mono">04 · ACCESSIBILITY &amp; CONTRAST AUDIT</p>
+          <h2 class="section-title">关键配对对比度实测（WCAG 2.1 + APCA）</h2>
+          <p class="section-desc">
+            下方全部数值与当前生效主题（亮色方案 D / 暗色暗炭）实时对应，半透背景已按真实底色合成计算。
+          </p>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="audit-table" aria-label="语义配色对比度实测表">
+          <thead>
+            <tr>
+              <th>示例</th>
+              <th>语义配对（前景 / 背景）</th>
+              <th>当前色值</th>
+              <th>WCAG 2.1</th>
+              <th>APCA Lc</th>
+              <th>规范说明</th>
+            </tr>
+          </thead>
+          <tbody id="contrast-table-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         05 · Real UI Color Slices
+         ====================================================================== -->
+    <section id="slices" class="section">
+      <div class="section-head">
+        <div>
+          <p class="section-kicker mono">05 · COLORS IN CONTEXT</p>
+          <h2 class="section-title">真实界面片段着色示意</h2>
+          <p class="section-desc">
+            仅用于检验方案 D 三层明度、深墨与钴蓝稀缺分工、无框状态微标与扩展分类色在日常工作画面里的真实观感（不作新组件或整页设计）。
+          </p>
+        </div>
+      </div>
+
+      <!-- Slice A: Scheme D Three-Layer Harmony -->
+      <div class="slice-frame" aria-label="方案 D 三层着色示意">
+        <div class="slice-sidebar">
+          <div class="slice-sb-group">进行中的空间</div>
+          <div class="slice-sb-item is-selected">
+            <span class="slice-sb-item-left">
+              <span class="space-mark" style="background:var(--color-raw-terracotta-3);color:var(--color-raw-terracotta-11)">旅</span>
+              <span>周末安吉短途行</span>
+            </span>
+          </div>
+          <div class="slice-sb-item">
+            <span class="slice-sb-item-left">
+              <span class="space-mark" style="background:var(--color-raw-teal-3);color:var(--color-raw-teal-11)">家</span>
+              <span>周日家庭聚餐安排</span>
+            </span>
+            <span class="status-dot" style="background:var(--color-status-warning-solid)" title="等待确认"></span>
+          </div>
+          <div class="slice-sb-item">
+            <span class="slice-sb-item-left">
+              <span class="space-mark" style="background:var(--color-raw-indigo-3);color:var(--color-raw-indigo-11)">学</span>
+              <span>日语 N3 学习计划</span>
+            </span>
+          </div>
+          <div class="slice-sb-item">
+            <span class="slice-sb-item-left">
+              <span class="space-mark" style="background:var(--color-raw-olive-3);color:var(--color-raw-olive-11)">健</span>
+              <span>妈妈体检复查</span>
+            </span>
+          </div>
+        </div>
+
+        <div class="slice-canvas">
+          <div style="display:flex;flex-direction:column;gap:12px">
+            <div class="slice-bubble-user">周日返程改到下午四点那班高铁吧，午饭前不用赶时间；民宿延迟退房的邮件先帮我拟好，别直接发。</div>
+            <div class="slice-assistant">
+              <p style="margin:0 0 8px">好的，已按<strong>周日 16:05</strong> 返程顺延右侧行程里的午间安排，也拟好了给民宿的延迟退房邮件。</p>
+              <div class="slice-receipt">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                  <span style="color:var(--color-status-success-text);font-weight:500">· 动态笔记已更新（周日行程）</span>
+                  <span class="mono" style="color:var(--color-text-placeholder)">10:17</span>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                  <span style="color:var(--color-status-warning-text);font-weight:500">· 延迟退房邮件仍在草稿 · 等待确认外发</span>
+                  <span style="color:var(--color-accent-text);font-weight:500">打开草稿 →</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="slice-composer">
+            <span style="font-size:13px;color:var(--color-text-placeholder)">继续补充，或交代 Silan 下一步…</span>
+            <button type="button" class="slice-send" aria-label="发送（稀缺钴蓝）" data-copy="--color-accent-solid">
+              <svg class="ic ic-16"><use href="#ic-arrow-up"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="slice-artifact">
+          <div class="slice-art-head">
+            <span>动态笔记 · 行程草案</span>
+            <span class="mono" style="color:var(--color-text-placeholder)">v4</span>
+          </div>
+          <h4 class="slice-art-title">周末安吉两日行程</h4>
+          <div style="display:flex;flex-direction:column;gap:8px;font-size:13px;color:var(--color-text-secondary)">
+            <p style="margin:0"><strong style="color:var(--color-text-primary)" class="mono">周六 09:30</strong> · 杭州东站出发，中午抵竹林民宿休整</p>
+            <p style="margin:0"><strong style="color:var(--color-text-primary)" class="mono">周日 11:30</strong> · 农家午饭后在院子喝茶，预留 2 小时放松</p>
+            <p style="margin:0"><strong style="color:var(--color-text-primary)" class="mono">周日 16:05</strong> · 乘高铁返程（已更新为下午班次）</p>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:auto;padding-top:6px">
+            <button type="button" class="btn btn-ink" style="height:30px;padding:0 12px;font-size:12.5px">保存修改</button>
+            <button type="button" class="btn btn-sec" style="height:30px;padding:0 12px;font-size:12.5px">恢复上版</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Slice B & Slice C -->
+      <div class="slices-bottom-grid">
+        <div class="card">
+          <h3 class="sub-title">示意 B · 稀缺托付确认与诚实中断态</h3>
+          <p class="sub-note">确认托付使用稀缺钴蓝；发生中断时如实呈现已落盘与未完成，不隐藏、不虚报。</p>
+          <div style="display:flex;flex-direction:column;gap:12px">
+            <div class="card-on-canvas" style="padding:14px">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+                <strong style="font-size:13.5px">发送民宿延迟退房邮件</strong>
+                <span class="status-pill" style="background:var(--color-status-warning-bg);color:var(--color-status-warning-text);padding:2px 8px;font-size:12px">
+                  <svg class="ic ic-14"><use href="#ic-alert"/></svg>等待确认
+                </span>
+              </div>
+              <p style="margin:0 0 12px;font-size:12.5px;color:var(--color-text-secondary)">对外发信属不可逆动作，需要你本次明确同意。权限仅限此封邮件，不扩展至其他联系人。</p>
+              <div class="btn-row">
+                <button type="button" class="btn btn-accent" style="height:30px;padding:0 12px;font-size:12.5px">确认发送</button>
+                <button type="button" class="btn btn-sec" style="height:30px;padding:0 12px;font-size:12.5px">暂不发送</button>
+              </div>
+            </div>
+
+            <div class="card-on-canvas" style="padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <div style="display:flex;align-items:center;gap:8px;font-size:12.5px">
+                <span class="status-pill" style="background:var(--color-status-danger-bg);color:var(--color-status-danger-text);padding:2px 8px;font-size:12px">
+                  <svg class="ic ic-14"><use href="#ic-xcircle"/></svg>未完成
+                </span>
+                <span style="color:var(--color-text-secondary)">路线清单已保存，景区预约查询因网络断开未继续</span>
+              </div>
+              <button type="button" class="btn btn-sec" style="height:28px;padding:0 10px;font-size:12px">查看详情</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="sub-title">示意 C · 扩展色在日常日程里的克制落位</h3>
+          <p class="sub-note">高密度日常信息靠浅底（Step 3）+ 3px 色条（Step 9）+ 11 档文字区隔，温和不刺眼。</p>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <div class="cat-event" style="background:var(--color-raw-terracotta-3);border-left-color:var(--color-raw-terracotta-9);color:var(--color-raw-terracotta-11)">
+              <strong>09:30 整理安吉随行物品清单</strong> · 周末安吉短途行
+            </div>
+            <div class="cat-event" style="background:var(--color-raw-teal-3);border-left-color:var(--color-raw-teal-9);color:var(--color-raw-teal-11)">
+              <strong>12:00 确认周日家庭聚餐菜单</strong> · 周日家庭聚餐安排
+            </div>
+            <div class="cat-event" style="background:var(--color-raw-indigo-3);border-left-color:var(--color-raw-indigo-9);color:var(--color-raw-indigo-11)">
+              <strong>19:30 完成第 6 课听力复盘</strong> · 日语 N3 学习计划
+            </div>
+            <div class="cat-event" style="background:var(--color-raw-olive-3);border-left-color:var(--color-raw-olive-9);color:var(--color-raw-olive-11)">
+              <strong>周三 08:30 陪同体检复查</strong> · 妈妈体检复查
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         06 · Color Principles (Do / Don't)
+         ====================================================================== -->
+    <section id="principles" class="section">
+      <div class="section-head">
+        <div>
+          <p class="section-kicker mono">06 · USAGE PRINCIPLES</p>
+          <h2 class="section-title">用色原则与正反例</h2>
+          <p class="section-desc">
+            颜色服务于「默认只显示当前要做的事」。限制每屏强强调数量，让用户的注意力始终留在内容本体而非五颜六色的界面壳子。
+          </p>
+        </div>
+      </div>
+
+      <div class="dodont-grid">
+        <div class="dodont-card">
+          <span class="dodont-tag-do">✅ 正确 · 深墨常规 × 一滴稀缺钴蓝</span>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sec" style="height:30px;padding:0 12px;font-size:12.5px">导出 PDF</button>
+            <button type="button" class="btn btn-ink" style="height:30px;padding:0 12px;font-size:12.5px">保存草案</button>
+            <button type="button" class="btn btn-accent" style="height:30px;padding:0 12px;font-size:12.5px">交回 Silan 复核</button>
+          </div>
+          <p style="margin:0;font-size:12.5px;color:var(--color-text-secondary)">常规本地操作用深墨，一眼锁定唯一的钴蓝人机协作关键动作。</p>
+        </div>
+
+        <div class="dodont-card">
+          <span class="dodont-tag-dont">❌ 禁止 · 全屏涂满钴蓝稀释焦点</span>
+          <div class="btn-row">
+            <button type="button" class="btn btn-accent" style="height:30px;padding:0 12px;font-size:12.5px">导出 PDF</button>
+            <button type="button" class="btn btn-accent" style="height:30px;padding:0 12px;font-size:12.5px">保存草案</button>
+            <button type="button" class="btn btn-accent" style="height:30px;padding:0 12px;font-size:12.5px">交回 Silan 复核</button>
+          </div>
+          <p style="margin:0;font-size:12.5px;color:var(--color-text-secondary)">三个并排实心蓝钮让用户看不出哪一步涉及托付，界面退化为通用后台模板。</p>
+        </div>
+
+        <div class="dodont-card">
+          <span class="dodont-tag-do">✅ 正确 · 无框半透状态微标 + 琥珀配深墨</span>
+          <div class="btn-row">
+            <span class="status-pill" style="background:var(--color-status-warning-bg);color:var(--color-status-warning-text)"><svg class="ic ic-14"><use href="#ic-alert"/></svg>等待确认</span>
+            <span class="status-solid-chip" style="background:var(--color-status-warning-solid);color:var(--color-status-warning-on-solid)">实底配深墨（6.57:1）</span>
+          </div>
+          <p style="margin:0;font-size:12.5px;color:var(--color-text-secondary)">仅在需介入时轻声浮现，图形与文案同步表意，色弱视角下零误读。</p>
+        </div>
+
+        <div class="dodont-card">
+          <span class="dodont-tag-dont">❌ 禁止 · 后台红绿灯硬框 + 琥珀配白字</span>
+          <div class="btn-row">
+            <span class="status-pill" style="background:var(--color-status-warning-bg);color:var(--color-status-warning-text);border:1.5px solid var(--color-status-warning-solid)">等待确认</span>
+            <span class="status-solid-chip" style="background:var(--color-status-warning-solid);color:#FFFFFF">实底强配白字（低对比）</span>
+          </div>
+          <p style="margin:0;font-size:12.5px;color:var(--color-text-secondary)">硬框造成视觉噪点；亮琥珀配白字对比度仅 ~2.9:1，直接不达 WCAG AA。</p>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <div class="toast mono" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      const PALETTE_DATA = {"meta":{"neutralHLight":98,"neutralHDark":100,"chromaticHues":[{"id":"cobalt","zh":"钴蓝","en":"Cobalt","group":"brand","H":259,"Cpeak":0.13,"curve":"standard","note":"品牌主强调色（源自 Logo #2F5FA8），仅用于发送、托付/授权确认、激活开关与键盘焦点"},{"id":"cerulean","zh":"瓷青","en":"Cerulean","group":"status+ext","H":228,"Cpeak":0.09,"curve":"standard","note":"系统信息提示（info）与冷静矿物蓝标签，与钴蓝保持 31° 色相差"},{"id":"amber","zh":"琥珀","en":"Amber","group":"status","H":72,"Cpeak":0.128,"curve":"bright","note":"需要注意 / 等待确认（warning）与图表高亮，亮锚定配深墨反字"},{"id":"crimson","zh":"朱砂","en":"Crimson","group":"status","H":26,"Cpeak":0.146,"curve":"standard","note":"出错 / 未完成 / 不可逆危险操作（danger），禁止用于普通自动标签"},{"id":"jade","zh":"松绿","en":"Jade","group":"status+ext","H":158,"Cpeak":0.092,"curve":"standard","note":"已完成 / 校验通过（success）与草木系 Space/日历分类"},{"id":"terracotta","zh":"陶土","en":"Terracotta","group":"extended","H":46,"Cpeak":0.12,"curve":"standard","note":"扩展色：手工赤陶暖橘，用于 Space、头像、日历与图表对比"},{"id":"olive","zh":"苔绿","en":"Olive","group":"extended","H":120,"Cpeak":0.088,"curve":"standard","note":"扩展色：沉静橄榄苔绿，替代刺眼荧光黄绿"},{"id":"teal","zh":"青黛","en":"Teal","group":"extended","H":194,"Cpeak":0.082,"curve":"standard","note":"扩展色：青瓷矿物绿，与暖石底和钴蓝天然和谐"},{"id":"indigo","zh":"靛青","en":"Indigo","group":"extended","H":286,"Cpeak":0.116,"curve":"standard","note":"扩展色：沉静蓝紫，用于分类、已访问链接与专业研究 Space"},{"id":"plum","zh":"绛梅","en":"Plum","group":"extended","H":322,"Cpeak":0.112,"curve":"standard","note":"扩展色：浆果梅紫，克制高级，避开糖果粉紫"},{"id":"rose","zh":"茜粉","en":"Rose","group":"extended","H":355,"Cpeak":0.118,"curve":"standard","note":"扩展色：矿物玫瑰茜红，与朱砂危险红清晰区分"}],"neutralAlphaLight":[0.02,0.045,0.075,0.12,0.17,0.25,0.34,0.45,0.56,0.67,0.78,0.92],"neutralAlphaDark":[0.025,0.055,0.095,0.145,0.2,0.26,0.34,0.44,0.55,0.67,0.79,0.93],"categoricalOrder":["cobalt","rose","amber","teal","olive","cerulean","terracotta","plum"],"categoricalMinAdjacentCvdDeltaE":0.0826},"scales":{"light":{"neutral":[{"step":1,"hex":"#FFFFFF","L":1,"C":0,"H":89.9},{"step":2,"hex":"#F8F7F4","L":0.9761,"C":0.0041,"H":91.4},{"step":3,"hex":"#F2F1ED","L":0.9578,"C":0.0054,"H":95.1},{"step":4,"hex":"#EAE9E4","L":0.9334,"C":0.0068,"H":97.4},{"step":5,"hex":"#DFDED8","L":0.8997,"C":0.0082,"H":98.9},{"step":6,"hex":"#D1D0CA","L":0.8567,"C":0.0083,"H":98.9},{"step":7,"hex":"#BFBEB7","L":0.8003,"C":0.0098,"H":100},{"step":8,"hex":"#ABAAA3","L":0.7368,"C":0.01,"H":100},{"step":9,"hex":"#87867F","L":0.6188,"C":0.0104,"H":100.1},{"step":10,"hex":"#706F69","L":0.5407,"C":0.0092,"H":99},{"step":11,"hex":"#5C5B55","L":0.4702,"C":0.0096,"H":99},{"step":12,"hex":"#1A1A18","L":0.217,"C":0.0038,"H":106.7}],"cobalt":[{"step":1,"hex":"#F8FBFE","L":0.9867,"C":0.0051,"H":247.9},{"step":2,"hex":"#EDF4FE","L":0.9648,"C":0.0154,"H":257.2},{"step":3,"hex":"#DDE9FC","L":0.9307,"C":0.0289,"H":259.6},{"step":4,"hex":"#CADDF9","L":0.8922,"C":0.0437,"H":258},{"step":5,"hex":"#B5CEF4","L":0.8455,"C":0.0598,"H":258.7},{"step":6,"hex":"#9FBCEA","L":0.7899,"C":0.0731,"H":259.5},{"step":7,"hex":"#82A5DC","L":0.7171,"C":0.0896,"H":259.3},{"step":8,"hex":"#5F87C7","L":0.6216,"C":0.1073,"H":259.5},{"step":9,"hex":"#2F5FA9","L":0.4913,"C":0.1297,"H":258.9},{"step":10,"hex":"#245196","L":0.442,"C":0.1236,"H":258.9},{"step":11,"hex":"#1F4989","L":0.4122,"C":0.1167,"H":258.8},{"step":12,"hex":"#0F264A","L":0.2723,"C":0.0729,"H":259.1}],"cerulean":[{"step":1,"hex":"#F8FBFD","L":0.9864,"C":0.0042,"H":236.5},{"step":2,"hex":"#ECF5F9","L":0.9645,"C":0.011,"H":226},{"step":3,"hex":"#DCEBF3","L":0.9312,"C":0.0193,"H":230.7},{"step":4,"hex":"#C7E0EC","L":0.892,"C":0.0313,"H":228.2},{"step":5,"hex":"#B1D2E2","L":0.8448,"C":0.0416,"H":228.7},{"step":6,"hex":"#99C2D4","L":0.7906,"C":0.0505,"H":226.5},{"step":7,"hex":"#7BACC2","L":0.7176,"C":0.0611,"H":227.6},{"step":8,"hex":"#5490AA","L":0.6228,"C":0.0737,"H":227.8},{"step":9,"hex":"#136A89","L":0.4912,"C":0.0903,"H":228.3},{"step":10,"hex":"#015C78","L":0.4431,"C":0.0855,"H":227.4},{"step":11,"hex":"#00536D","L":0.4128,"C":0.0802,"H":227.7},{"step":12,"hex":"#032B3A","L":0.2708,"C":0.0504,"H":228.5}],"amber":[{"step":1,"hex":"#FEFAF6","L":0.9871,"C":0.0068,"H":67.7},{"step":2,"hex":"#FCF3E8","L":0.9682,"C":0.0175,"H":73.1},{"step":3,"hex":"#F9E8D3","L":0.9391,"C":0.0334,"H":73.2},{"step":4,"hex":"#F4DABB","L":0.9019,"C":0.0501,"H":72},{"step":5,"hex":"#EDCBA2","L":0.8611,"C":0.0663,"H":72},{"step":6,"hex":"#E5BB88","L":0.8174,"C":0.0823,"H":71.7},{"step":7,"hex":"#DCAB6E","L":0.7729,"C":0.0971,"H":71.7},{"step":8,"hex":"#D79F56","L":0.7411,"C":0.1122,"H":71.8},{"step":9,"hex":"#D29239","L":0.7077,"C":0.1282,"H":71.5},{"step":10,"hex":"#BE832C","L":0.6548,"C":0.1227,"H":72.4},{"step":11,"hex":"#7A4E00","L":0.4624,"C":0.0989,"H":72.2},{"step":12,"hex":"#412700","L":0.2985,"C":0.0641,"H":71.4}],"crimson":[{"step":1,"hex":"#FFF9F8","L":0.9865,"C":0.0066,"H":28.8},{"step":2,"hex":"#FEEFED","L":0.9634,"C":0.0165,"H":26.6},{"step":3,"hex":"#FEE1DD","L":0.9324,"C":0.0326,"H":27.1},{"step":4,"hex":"#FBD0CA","L":0.8928,"C":0.0494,"H":27.4},{"step":5,"hex":"#F6BCB6","L":0.846,"C":0.0679,"H":25.4},{"step":6,"hex":"#EBA79F","L":0.791,"C":0.0818,"H":26.6},{"step":7,"hex":"#DB8B83","L":0.7171,"C":0.0993,"H":26},{"step":8,"hex":"#C56860","L":0.623,"C":0.1199,"H":26.2},{"step":9,"hex":"#A43632","L":0.493,"C":0.1459,"H":26.1},{"step":10,"hex":"#902927","L":0.4413,"C":0.1387,"H":25.8},{"step":11,"hex":"#842322","L":0.4121,"C":0.1322,"H":25.6},{"step":12,"hex":"#471210","L":0.2722,"C":0.0814,"H":26.2}],"jade":[{"step":1,"hex":"#F8FBF9","L":0.9853,"C":0.0041,"H":157.2},{"step":2,"hex":"#EEF5F0","L":0.9635,"C":0.0099,"H":155.1},{"step":3,"hex":"#DEEDE3","L":0.9321,"C":0.0208,"H":156.8},{"step":4,"hex":"#CBE2D4","L":0.8918,"C":0.0309,"H":159},{"step":5,"hex":"#B6D5C2","L":0.8449,"C":0.0422,"H":158.5},{"step":6,"hex":"#A0C5AE","L":0.7899,"C":0.0512,"H":157.7},{"step":7,"hex":"#83B095","L":0.7171,"C":0.0622,"H":158.1},{"step":8,"hex":"#5E9575","L":0.6222,"C":0.0762,"H":157.7},{"step":9,"hex":"#2A714D","L":0.4936,"C":0.0921,"H":158.1},{"step":10,"hex":"#1D6140","L":0.4408,"C":0.0872,"H":158.2},{"step":11,"hex":"#185839","L":0.4113,"C":0.0829,"H":158},{"step":12,"hex":"#0C2E1D","L":0.2708,"C":0.0508,"H":158.3}],"terracotta":[{"step":1,"hex":"#FEF9F7","L":0.9854,"C":0.006,"H":43.3},{"step":2,"hex":"#FCF1EC","L":0.9654,"C":0.0137,"H":46.2},{"step":3,"hex":"#F9E4DA","L":0.9331,"C":0.0268,"H":47.2},{"step":4,"hex":"#F4D4C5","L":0.8927,"C":0.0413,"H":46.7},{"step":5,"hex":"#ECC2AF","L":0.8458,"C":0.0549,"H":45.7},{"step":6,"hex":"#E0AE97","L":0.7906,"C":0.0669,"H":45.9},{"step":7,"hex":"#CF9479","L":0.7173,"C":0.0812,"H":45.5},{"step":8,"hex":"#B87352","L":0.6221,"C":0.0992,"H":46},{"step":9,"hex":"#96471C","L":0.4916,"C":0.1194,"H":46},{"step":10,"hex":"#843A0F","L":0.4413,"C":0.1144,"H":45.9},{"step":11,"hex":"#78340B","L":0.4118,"C":0.1073,"H":46.3},{"step":12,"hex":"#411A06","L":0.2723,"C":0.0678,"H":45.2}],"olive":[{"step":1,"hex":"#FAFBF8","L":0.9865,"C":0.0041,"H":121.6},{"step":2,"hex":"#F2F4ED","L":0.9637,"C":0.0095,"H":119.6},{"step":3,"hex":"#E7EBDC","L":0.9329,"C":0.0204,"H":118.9},{"step":4,"hex":"#D8DFC9","L":0.8923,"C":0.0304,"H":121.4},{"step":5,"hex":"#C9D1B4","L":0.8467,"C":0.0402,"H":119.8},{"step":6,"hex":"#B6C09D","L":0.7907,"C":0.0492,"H":120.5},{"step":7,"hex":"#9FAA80","L":0.7183,"C":0.0596,"H":119.8},{"step":8,"hex":"#818D5B","L":0.6209,"C":0.0719,"H":119.5},{"step":9,"hex":"#5B682A","L":0.492,"C":0.0876,"H":119.6},{"step":10,"hex":"#4D5A1E","L":0.4428,"C":0.0851,"H":120.4},{"step":11,"hex":"#45511A","L":0.4117,"C":0.0794,"H":120.5},{"step":12,"hex":"#242A0C","L":0.2712,"C":0.0489,"H":119.3}],"teal":[{"step":1,"hex":"#F8FBFB","L":0.9858,"C":0.0032,"H":197.1},{"step":2,"hex":"#ECF5F5","L":0.9634,"C":0.0095,"H":197},{"step":3,"hex":"#DCEDEC","L":0.9332,"C":0.0181,"H":192.6},{"step":4,"hex":"#C7E2E1","L":0.8927,"C":0.0286,"H":193.9},{"step":5,"hex":"#B1D5D4","L":0.8467,"C":0.0381,"H":194.4},{"step":6,"hex":"#99C4C3","L":0.7893,"C":0.0455,"H":194.5},{"step":7,"hex":"#7AAFAE","L":0.7168,"C":0.0557,"H":194.5},{"step":8,"hex":"#529493","L":0.6226,"C":0.0676,"H":194.3},{"step":9,"hex":"#096F6F","L":0.4915,"C":0.0818,"H":194.8},{"step":10,"hex":"#00605F","L":0.4424,"C":0.0757,"H":193.5},{"step":11,"hex":"#005756","L":0.4132,"C":0.0707,"H":193.4},{"step":12,"hex":"#012E2D","L":0.2726,"C":0.046,"H":192.5}],"indigo":[{"step":1,"hex":"#FAFAFE","L":0.9862,"C":0.0053,"H":286.3},{"step":2,"hex":"#F2F2FC","L":0.964,"C":0.0133,"H":286.1},{"step":3,"hex":"#E7E6F9","L":0.9314,"C":0.0256,"H":288.3},{"step":4,"hex":"#D8D8F5","L":0.8912,"C":0.0396,"H":285.6},{"step":5,"hex":"#C9C8EF","L":0.8462,"C":0.054,"H":286.4},{"step":6,"hex":"#B6B5E3","L":0.7895,"C":0.0649,"H":285.8},{"step":7,"hex":"#9F9DD4","L":0.7177,"C":0.0795,"H":285.9},{"step":8,"hex":"#827EBE","L":0.6223,"C":0.0956,"H":286.1},{"step":9,"hex":"#5C559F","L":0.4918,"C":0.1156,"H":285.6},{"step":10,"hex":"#4F478D","L":0.4413,"C":0.1119,"H":286.1},{"step":11,"hex":"#474080","L":0.4115,"C":0.1041,"H":285.9},{"step":12,"hex":"#252145","L":0.2724,"C":0.0651,"H":286.3}],"plum":[{"step":1,"hex":"#FCF9FC","L":0.9853,"C":0.0051,"H":325.6},{"step":2,"hex":"#F7F0F8","L":0.9628,"C":0.0129,"H":321.9},{"step":3,"hex":"#F1E3F3","L":0.9316,"C":0.026,"H":321.9},{"step":4,"hex":"#E8D4EB","L":0.8931,"C":0.0377,"H":321.8},{"step":5,"hex":"#DDC2E1","L":0.8463,"C":0.0515,"H":321.9},{"step":6,"hex":"#CEAED3","L":0.7905,"C":0.0623,"H":321.7},{"step":7,"hex":"#BB94C1","L":0.7175,"C":0.0774,"H":321.9},{"step":8,"hex":"#A174A8","L":0.6224,"C":0.092,"H":321.9},{"step":9,"hex":"#7E4986","L":0.4915,"C":0.112,"H":322.2},{"step":10,"hex":"#6E3D76","L":0.443,"C":0.1065,"H":321.8},{"step":11,"hex":"#64366B","L":0.4124,"C":0.1009,"H":322.2},{"step":12,"hex":"#351B39","L":0.2715,"C":0.0637,"H":322.1}],"rose":[{"step":1,"hex":"#FEF9FA","L":0.9862,"C":0.0055,"H":3.3},{"step":2,"hex":"#FBF0F3","L":0.9646,"C":0.0125,"H":358.8},{"step":3,"hex":"#F8E2E9","L":0.9325,"C":0.0257,"H":356.3},{"step":4,"hex":"#F2D1DD","L":0.8918,"C":0.04,"H":354},{"step":5,"hex":"#EBBECE","L":0.8456,"C":0.0554,"H":355},{"step":6,"hex":"#DEA9BD","L":0.7893,"C":0.0672,"H":354.3},{"step":7,"hex":"#CD8FA6","L":0.7176,"C":0.0805,"H":355.4},{"step":8,"hex":"#B56D8A","L":0.6218,"C":0.0981,"H":354.6},{"step":9,"hex":"#934064","L":0.4916,"C":0.1189,"H":355.2},{"step":10,"hex":"#813456","L":0.4419,"C":0.1129,"H":355.1},{"step":11,"hex":"#752E4E","L":0.4115,"C":0.1062,"H":354.6},{"step":12,"hex":"#3F1728","L":0.2718,"C":0.0662,"H":355.8}]},"dark":{"neutral":[{"step":1,"hex":"#121211","L":0.1818,"C":0.002,"H":106.6},{"step":2,"hex":"#191918","L":0.213,"C":0.0019,"H":106.6},{"step":3,"hex":"#212120","L":0.2474,"C":0.0019,"H":106.5},{"step":4,"hex":"#2A2A28","L":0.2843,"C":0.0036,"H":106.6},{"step":5,"hex":"#343331","L":0.3214,"C":0.0038,"H":84.6},{"step":6,"hex":"#3F3E3C","L":0.3641,"C":0.0037,"H":84.6},{"step":7,"hex":"#4D4D4A","L":0.4192,"C":0.0049,"H":106.6},{"step":8,"hex":"#5F5E5B","L":0.4819,"C":0.0049,"H":91.5},{"step":9,"hex":"#7A7A77","L":0.5786,"C":0.0045,"H":106.5},{"step":10,"hex":"#93928F","L":0.6599,"C":0.0045,"H":91.5},{"step":11,"hex":"#B3B2AF","L":0.7635,"C":0.0044,"H":91.5},{"step":12,"hex":"#ECECEA","L":0.9425,"C":0.0027,"H":106.5}],"cobalt":[{"step":1,"hex":"#10151C","L":0.1939,"C":0.0162,"H":256.8},{"step":2,"hex":"#141C29","L":0.2252,"C":0.0281,"H":259.9},{"step":3,"hex":"#182539","L":0.263,"C":0.0419,"H":258.8},{"step":4,"hex":"#1D2E49","L":0.3005,"C":0.0543,"H":259.3},{"step":5,"hex":"#23395B","L":0.3439,"C":0.0662,"H":258.8},{"step":6,"hex":"#2C466E","L":0.3933,"C":0.0754,"H":258.7},{"step":7,"hex":"#365482","L":0.4446,"C":0.0842,"H":258.7},{"step":8,"hex":"#3D6096","L":0.4883,"C":0.0963,"H":258.8},{"step":9,"hex":"#3966AC","L":0.5133,"C":0.1221,"H":258.9},{"step":10,"hex":"#4873B7","L":0.5563,"C":0.1167,"H":259.2},{"step":11,"hex":"#9BBCF0","L":0.7897,"C":0.0827,"H":259.4},{"step":12,"hex":"#D5E2F6","L":0.9091,"C":0.0308,"H":258.9}],"cerulean":[{"step":1,"hex":"#0F1619","L":0.1944,"C":0.0122,"H":225.9},{"step":2,"hex":"#121D23","L":0.2231,"C":0.0196,"H":232.6},{"step":3,"hex":"#152730","L":0.2614,"C":0.0292,"H":231.1},{"step":4,"hex":"#18323D","L":0.3016,"C":0.0376,"H":227.5},{"step":5,"hex":"#1D3E4C","L":0.3454,"C":0.0457,"H":227.9},{"step":6,"hex":"#244B5C","L":0.392,"C":0.0527,"H":228.7},{"step":7,"hex":"#2D5A6D","L":0.4438,"C":0.0585,"H":227.8},{"step":8,"hex":"#33677E","L":0.4878,"C":0.0666,"H":229.1},{"step":9,"hex":"#26708D","L":0.513,"C":0.0844,"H":228.1},{"step":10,"hex":"#397C98","L":0.5547,"C":0.0802,"H":228.2},{"step":11,"hex":"#94C2D8","L":0.7889,"C":0.0577,"H":228.9},{"step":12,"hex":"#D3E4EC","L":0.9086,"C":0.0212,"H":227.5}],"amber":[{"step":1,"hex":"#1A140C","L":0.196,"C":0.018,"H":74.4},{"step":2,"hex":"#251A0C","L":0.2275,"C":0.0298,"H":72.1},{"step":3,"hex":"#32220B","L":0.266,"C":0.0433,"H":73.8},{"step":4,"hex":"#422B0B","L":0.3102,"C":0.0565,"H":71.4},{"step":5,"hex":"#52350C","L":0.3554,"C":0.068,"H":70.9},{"step":6,"hex":"#654311","L":0.4122,"C":0.0786,"H":72},{"step":7,"hex":"#7C5419","L":0.4788,"C":0.0899,"H":72.4},{"step":8,"hex":"#996A27","L":0.561,"C":0.1013,"H":72.2},{"step":9,"hex":"#D0984C","L":0.7188,"C":0.1146,"H":72.5},{"step":10,"hex":"#DDA760","L":0.7642,"C":0.1091,"H":72.5},{"step":11,"hex":"#E9BC83","L":0.8223,"C":0.0899,"H":72.6},{"step":12,"hex":"#F4E1CA","L":0.9191,"C":0.037,"H":72.6}],"crimson":[{"step":1,"hex":"#1C1110","L":0.1921,"C":0.0187,"H":24.8},{"step":2,"hex":"#291614","L":0.2257,"C":0.0315,"H":26.4},{"step":3,"hex":"#381B18","L":0.2619,"C":0.0465,"H":26.9},{"step":4,"hex":"#48211E","L":0.3016,"C":0.0602,"H":25.8},{"step":5,"hex":"#592824","L":0.3437,"C":0.0732,"H":26.4},{"step":6,"hex":"#6C312D","L":0.3919,"C":0.0851,"H":25.7},{"step":7,"hex":"#803C37","L":0.4437,"C":0.0952,"H":25.9},{"step":8,"hex":"#93443F","L":0.4873,"C":0.1078,"H":25.5},{"step":9,"hex":"#A8413B","L":0.5151,"C":0.1372,"H":26.3},{"step":10,"hex":"#B35049","L":0.5558,"C":0.1306,"H":26.2},{"step":11,"hex":"#F0A49C","L":0.7904,"C":0.0916,"H":26},{"step":12,"hex":"#F7D8D5","L":0.9071,"C":0.0349,"H":24.4}],"jade":[{"step":1,"hex":"#101613","L":0.1927,"C":0.011,"H":163.6},{"step":2,"hex":"#141E18","L":0.223,"C":0.0186,"H":158.2},{"step":3,"hex":"#18291F","L":0.2623,"C":0.0296,"H":157.8},{"step":4,"hex":"#1D3427","L":0.3014,"C":0.0377,"H":158.3},{"step":5,"hex":"#234030","L":0.3432,"C":0.0453,"H":158.7},{"step":6,"hex":"#2B4E3B","L":0.3911,"C":0.0524,"H":159},{"step":7,"hex":"#355E47","L":0.4445,"C":0.0603,"H":158.1},{"step":8,"hex":"#3C6C51","L":0.4888,"C":0.0687,"H":157.9},{"step":9,"hex":"#367654","L":0.5137,"C":0.086,"H":158.1},{"step":10,"hex":"#468261","L":0.5562,"C":0.0819,"H":158.2},{"step":11,"hex":"#9CC6AC","L":0.789,"C":0.0578,"H":157.6},{"step":12,"hex":"#D5E5DB","L":0.9071,"C":0.0217,"H":158.6}],"terracotta":[{"step":1,"hex":"#1B130F","L":0.1955,"C":0.0155,"H":47.9},{"step":2,"hex":"#261811","L":0.225,"C":0.0262,"H":47.5},{"step":3,"hex":"#341E14","L":0.2611,"C":0.039,"H":45},{"step":4,"hex":"#432618","L":0.3025,"C":0.05,"H":46.1},{"step":5,"hex":"#532E1C","L":0.3441,"C":0.0617,"H":46},{"step":6,"hex":"#643924","L":0.3926,"C":0.0694,"H":46.1},{"step":7,"hex":"#77452C","L":0.4443,"C":0.0786,"H":46.6},{"step":8,"hex":"#894F32","L":0.4892,"C":0.0889,"H":46.5},{"step":9,"hex":"#9B5029","L":0.5154,"C":0.1128,"H":46.2},{"step":10,"hex":"#A65D3A","L":0.5556,"C":0.1073,"H":45.4},{"step":11,"hex":"#E5AC92","L":0.7909,"C":0.0763,"H":45.6},{"step":12,"hex":"#F2DBD1","L":0.9075,"C":0.029,"H":45}],"olive":[{"step":1,"hex":"#141510","L":0.1927,"C":0.0099,"H":116.5},{"step":2,"hex":"#1A1D13","L":0.2241,"C":0.0191,"H":121.5},{"step":3,"hex":"#232717","L":0.2636,"C":0.0287,"H":119.8},{"step":4,"hex":"#2C311C","L":0.3019,"C":0.0361,"H":119.5},{"step":5,"hex":"#363C21","L":0.3428,"C":0.0444,"H":119},{"step":6,"hex":"#424A2A","L":0.393,"C":0.0512,"H":120.3},{"step":7,"hex":"#4F5833","L":0.4425,"C":0.0574,"H":120},{"step":8,"hex":"#5B653A","L":0.4869,"C":0.0647,"H":119.6},{"step":9,"hex":"#616E35","L":0.5136,"C":0.0822,"H":120},{"step":10,"hex":"#6D7A44","L":0.5553,"C":0.0783,"H":120.1},{"step":11,"hex":"#B6C098","L":0.7895,"C":0.0557,"H":119.1},{"step":12,"hex":"#DEE3D4","L":0.9079,"C":0.0208,"H":121.9}],"teal":[{"step":1,"hex":"#0F1616","L":0.193,"C":0.0106,"H":196.3},{"step":2,"hex":"#121E1E","L":0.2238,"C":0.0169,"H":196},{"step":3,"hex":"#142928","L":0.263,"C":0.0271,"H":191.7},{"step":4,"hex":"#173433","L":0.3022,"C":0.035,"H":192.5},{"step":5,"hex":"#1C403F","L":0.3447,"C":0.0415,"H":193},{"step":6,"hex":"#234E4D","L":0.3931,"C":0.0478,"H":193.4},{"step":7,"hex":"#2B5D5C","L":0.4437,"C":0.0539,"H":193.6},{"step":8,"hex":"#316B6A","L":0.4889,"C":0.0606,"H":193.8},{"step":9,"hex":"#227574","L":0.5142,"C":0.0769,"H":193.9},{"step":10,"hex":"#368180","L":0.5564,"C":0.0737,"H":194},{"step":11,"hex":"#94C6C4","L":0.791,"C":0.0523,"H":193.1},{"step":12,"hex":"#D3E5E4","L":0.9082,"C":0.0192,"H":192.8}],"indigo":[{"step":1,"hex":"#14141B","L":0.1946,"C":0.014,"H":285},{"step":2,"hex":"#1A1A27","L":0.2242,"C":0.0252,"H":284.2},{"step":3,"hex":"#232236","L":0.2628,"C":0.0371,"H":285.8},{"step":4,"hex":"#2C2A46","L":0.3009,"C":0.0501,"H":286.2},{"step":5,"hex":"#363456","L":0.3434,"C":0.0588,"H":285.5},{"step":6,"hex":"#434068","L":0.3929,"C":0.0669,"H":286.3},{"step":7,"hex":"#504D7C","L":0.4442,"C":0.0762,"H":285.8},{"step":8,"hex":"#5C588E","L":0.488,"C":0.0855,"H":286.2},{"step":9,"hex":"#635CA2","L":0.5135,"C":0.1087,"H":286.5},{"step":10,"hex":"#6E69AD","L":0.555,"C":0.1041,"H":285.8},{"step":11,"hex":"#B6B4E8","L":0.7895,"C":0.0734,"H":286.3},{"step":12,"hex":"#DEDEF3","L":0.9069,"C":0.0285,"H":285.8}],"plum":[{"step":1,"hex":"#181319","L":0.1956,"C":0.0142,"H":320.6},{"step":2,"hex":"#211822","L":0.2245,"C":0.0233,"H":323},{"step":3,"hex":"#2D1F2F","L":0.2634,"C":0.0353,"H":322.2},{"step":4,"hex":"#39263C","L":0.301,"C":0.0466,"H":321.9},{"step":5,"hex":"#472F4A","L":0.3447,"C":0.0557,"H":322.8},{"step":6,"hex":"#56395A","L":0.3912,"C":0.0656,"H":322.5},{"step":7,"hex":"#67466C","L":0.4455,"C":0.0729,"H":322.1},{"step":8,"hex":"#764F7C","L":0.4875,"C":0.0842,"H":322},{"step":9,"hex":"#83518B","L":0.5136,"C":0.1058,"H":321.9},{"step":10,"hex":"#8F5F96","L":0.5571,"C":0.0996,"H":322.3},{"step":11,"hex":"#D1ACD6","L":0.7905,"C":0.0711,"H":322.3},{"step":12,"hex":"#E9DBEB","L":0.9073,"C":0.0262,"H":321.9}],"rose":[{"step":1,"hex":"#1A1215","L":0.1937,"C":0.0144,"H":354.1},{"step":2,"hex":"#25171C","L":0.2248,"C":0.0242,"H":356.1},{"step":3,"hex":"#331C25","L":0.2605,"C":0.0388,"H":355.1},{"step":4,"hex":"#422330","L":0.3018,"C":0.0508,"H":353.9},{"step":5,"hex":"#512B3A","L":0.3434,"C":0.0598,"H":355.6},{"step":6,"hex":"#623547","L":0.3914,"C":0.0686,"H":355.3},{"step":7,"hex":"#754156","L":0.445,"C":0.0769,"H":355},{"step":8,"hex":"#864A62","L":0.4882,"C":0.0865,"H":355.4},{"step":9,"hex":"#97496A","L":0.5129,"C":0.1111,"H":355.1},{"step":10,"hex":"#A35776","L":0.5557,"C":0.1062,"H":355.3},{"step":11,"hex":"#E2A7BD","L":0.7898,"C":0.0747,"H":354.8},{"step":12,"hex":"#F1D9E1","L":0.9072,"C":0.0285,"H":355.5}]}},"audit":{"light":[{"cat":"正文与层级","name":"text.primary / bg.canvas","fg":"#1A1A18","bg":"#FFFFFF","req":"正文 AAA / APCA ≥ 90","wcag":17.43,"apca":104.3},{"cat":"正文与层级","name":"text.primary / bg.surface","fg":"#1A1A18","bg":"#F8F7F4","req":"正文 AAA / APCA ≥ 90","wcag":16.27,"apca":99.5},{"cat":"正文与层级","name":"text.primary / bg.sunken","fg":"#1A1A18","bg":"#F2F1ED","req":"侧栏主文 AAA","wcag":15.42,"apca":95.9},{"cat":"正文与层级","name":"text.secondary / bg.canvas","fg":"#5C5B55","bg":"#FFFFFF","req":"次级正文 AA (≥4.5:1) / APCA ≥ 60","wcag":6.81,"apca":83.5},{"cat":"正文与层级","name":"text.secondary / bg.surface","fg":"#5C5B55","bg":"#F8F7F4","req":"次级正文 AA (≥4.5:1) / APCA ≥ 58","wcag":6.36,"apca":78.8},{"cat":"正文与层级","name":"text.secondary / bg.sunken","fg":"#5C5B55","bg":"#F2F1ED","req":"侧栏次文 AA (≥4.5:1)","wcag":6.03,"apca":75.2},{"cat":"正文与层级","name":"text.placeholder / bg.canvas","fg":"#87867F","bg":"#FFFFFF","req":"占位提示（非正文，清晰弱于次文）","wcag":3.65,"apca":64.2},{"cat":"正文与层级","name":"text.disabled / bg.canvas","fg":"#ABAAA3","bg":"#FFFFFF","req":"禁用豁免（WCAG 1.4.3 豁免）","wcag":2.33,"apca":46},{"cat":"常规与强调动作","name":"action.primary.fg / action.primary.bg","fg":"#FFFFFF","bg":"#1A1A18","req":"常规主按钮 AAA","wcag":17.43,"apca":-106.6},{"cat":"常规与强调动作","name":"accent.on-solid / accent.solid","fg":"#FFFFFF","bg":"#2F5FA9","req":"发送/托付按钮 AA (≥4.5:1)","wcag":6.31,"apca":-86.2},{"cat":"常规与强调动作","name":"accent.on-solid / accent.solid-hover","fg":"#FFFFFF","bg":"#245196","req":"发送/托付悬停 AA (≥4.5:1)","wcag":7.8,"apca":-91.5},{"cat":"常规与强调动作","name":"accent.text / bg.canvas","fg":"#1F4989","bg":"#FFFFFF","req":"强调文/链接 AA+ (≥4.5:1)","wcag":8.85,"apca":89.9},{"cat":"常规与强调动作","name":"accent.text / accent.bg (合成)","fg":"#1F4989","bg":"#EEF2F8","req":"浅底强调文 AA+ (≥4.5:1)","wcag":7.88,"apca":81.9},{"cat":"链接与选中","name":"link.default / bg.canvas","fg":"#1F4989","bg":"#FFFFFF","req":"正文链接 AA+","wcag":8.85,"apca":89.9},{"cat":"链接与选中","name":"link.visited / bg.canvas","fg":"#474080","bg":"#FFFFFF","req":"已访问链接 AA+","wcag":9.08,"apca":90.7},{"cat":"链接与选中","name":"selection.text / selection.bg (合成)","fg":"#1A1A18","bg":"#DEE5F1","req":"选中文本 AA+","wcag":13.76,"apca":88.6},{"cat":"状态色","name":"status.info.text / status.info.bg (合成)","fg":"#00536D","bg":"#EAF2F4","req":"信息状态微标 AA (≥4.5:1)","wcag":7.53,"apca":80.2},{"cat":"状态色","name":"status.info.on-solid / status.info.solid","fg":"#FFFFFF","bg":"#136A89","req":"信息实底 AA (≥4.5:1)","wcag":6.09,"apca":-85.2},{"cat":"状态色","name":"status.warning.text / status.warning.bg (合成)","fg":"#7A4E00","bg":"#FAF3E9","req":"待确认微标 AA (≥4.5:1)","wcag":6.53,"apca":78},{"cat":"状态色","name":"status.warning.on-solid / status.warning.solid","fg":"#1A1A18","bg":"#D29239","req":"警示实底配深墨 AA (≥4.5:1)","wcag":6.57,"apca":50.8},{"cat":"状态色","name":"status.danger.text / status.danger.bg (合成)","fg":"#842322","bg":"#F7EDED","req":"出错/未完成微标 AA (≥4.5:1)","wcag":8.15,"apca":81.1},{"cat":"状态色","name":"status.danger.on-solid / status.danger.solid","fg":"#FFFFFF","bg":"#A43632","req":"危险按钮 AA (≥4.5:1)","wcag":6.66,"apca":-87.1},{"cat":"状态色","name":"status.danger.on-solid / status.danger.solid-hover","fg":"#FFFFFF","bg":"#902927","req":"危险按钮悬停 AA (≥4.5:1)","wcag":8.29,"apca":-92.3},{"cat":"状态色","name":"status.success.text / status.success.bg (合成)","fg":"#185839","bg":"#ECF2EF","req":"完成微标 AA (≥4.5:1)","wcag":7.42,"apca":80.1},{"cat":"状态色","name":"status.success.on-solid / status.success.solid","fg":"#FFFFFF","bg":"#2A714D","req":"完成实底 AA (≥4.5:1)","wcag":5.89,"apca":-84.4},{"cat":"边框与焦点","name":"border.focus / bg.canvas","fg":"#2F5FA9","bg":"#FFFFFF","req":"键盘焦点环 ≥ 3:1 (WCAG 1.4.11)","wcag":6.31,"apca":81.1},{"cat":"边框与焦点","name":"border.focus / bg.floating","fg":"#2F5FA9","bg":"#FFFFFF","req":"浮层内焦点环 ≥ 3:1 (WCAG 1.4.11)","wcag":6.31,"apca":81.1},{"cat":"边框与焦点","name":"border.control (合成) / bg.canvas","fg":"#919190","bg":"#FFFFFF","req":"独立勾选框/单选框边界 ≥ 3:1 (WCAG 1.4.11)","wcag":3.15,"apca":58.7},{"cat":"边框与焦点","name":"border.strong (合成) / bg.canvas","fg":"#C3C3C3","bg":"#FFFFFF","req":"控件悬停/聚焦柔边（辅以阴影）","wcag":1.76,"apca":32.3},{"cat":"边框与焦点","name":"border.default (合成) / bg.canvas","fg":"#DFDFDF","bg":"#FFFFFF","req":"结构柔边（非唯一识别线索）","wcag":1.33,"apca":16.4},{"cat":"边框与焦点","name":"code.text / code.bg","fg":"#1A1A18","bg":"#F8F7F4","req":"代码阅读 AAA","wcag":16.27,"apca":99.5}],"dark":[{"cat":"正文与层级","name":"text.primary / bg.canvas","fg":"#ECECEA","bg":"#191918","req":"正文 AAA / APCA ≥ 90","wcag":14.87,"apca":-94.2},{"cat":"正文与层级","name":"text.primary / bg.surface","fg":"#ECECEA","bg":"#212120","req":"正文 AAA / APCA ≥ 90","wcag":13.62,"apca":-93.1},{"cat":"正文与层级","name":"text.primary / bg.sunken","fg":"#ECECEA","bg":"#121211","req":"侧栏主文 AAA","wcag":15.85,"apca":-94.8},{"cat":"正文与层级","name":"text.secondary / bg.canvas","fg":"#B3B2AF","bg":"#191918","req":"次级正文 AA (≥4.5:1) / APCA ≥ 60","wcag":8.3,"apca":-59.4},{"cat":"正文与层级","name":"text.secondary / bg.surface","fg":"#B3B2AF","bg":"#212120","req":"次级正文 AA (≥4.5:1) / APCA ≥ 58","wcag":7.6,"apca":-58.4},{"cat":"正文与层级","name":"text.secondary / bg.sunken","fg":"#B3B2AF","bg":"#121211","req":"侧栏次文 AA (≥4.5:1)","wcag":8.84,"apca":-60.1},{"cat":"正文与层级","name":"text.placeholder / bg.canvas","fg":"#7A7A77","bg":"#191918","req":"占位提示（非正文，清晰弱于次文）","wcag":4.09,"apca":-30.6},{"cat":"正文与层级","name":"text.disabled / bg.canvas","fg":"#5F5E5B","bg":"#191918","req":"禁用豁免（WCAG 1.4.3 豁免）","wcag":2.71,"apca":-18.5},{"cat":"常规与强调动作","name":"action.primary.fg / action.primary.bg","fg":"#121211","bg":"#ECECEA","req":"常规主按钮 AAA","wcag":15.85,"apca":93.9},{"cat":"常规与强调动作","name":"accent.on-solid / accent.solid","fg":"#FFFFFF","bg":"#3966AC","req":"发送/托付按钮 AA (≥4.5:1)","wcag":5.72,"apca":-83.6},{"cat":"常规与强调动作","name":"accent.on-solid / accent.solid-hover","fg":"#FFFFFF","bg":"#4873B7","req":"发送/托付悬停 AA (≥4.5:1)","wcag":4.76,"apca":-78.3},{"cat":"常规与强调动作","name":"accent.text / bg.canvas","fg":"#9BBCF0","bg":"#191918","req":"强调文/链接 AA+ (≥4.5:1)","wcag":9.09,"apca":-64.1},{"cat":"常规与强调动作","name":"accent.text / accent.bg (合成)","fg":"#9BBCF0","bg":"#2B3036","req":"浅底强调文 AA+ (≥4.5:1)","wcag":6.87,"apca":-60.4},{"cat":"链接与选中","name":"link.default / bg.canvas","fg":"#9BBCF0","bg":"#191918","req":"正文链接 AA+","wcag":9.09,"apca":-64.1},{"cat":"链接与选中","name":"link.visited / bg.canvas","fg":"#B6B4E8","bg":"#191918","req":"已访问链接 AA+","wcag":8.95,"apca":-63.3},{"cat":"链接与选中","name":"selection.text / selection.bg (合成)","fg":"#ECECEA","bg":"#3D4754","req":"选中文本 AA+","wcag":7.97,"apca":-83.6},{"cat":"状态色","name":"status.info.text / status.info.bg (合成)","fg":"#94C2D8","bg":"#2A3133","req":"信息状态微标 AA (≥4.5:1)","wcag":6.92,"apca":-60.9},{"cat":"状态色","name":"status.info.on-solid / status.info.solid","fg":"#FFFFFF","bg":"#26708D","req":"信息实底 AA (≥4.5:1)","wcag":5.55,"apca":-82.7},{"cat":"状态色","name":"status.warning.text / status.warning.bg (合成)","fg":"#E9BC83","bg":"#363027","req":"待确认微标 AA (≥4.5:1)","wcag":7.45,"apca":-65.5},{"cat":"状态色","name":"status.warning.on-solid / status.warning.solid","fg":"#1A1A18","bg":"#D0984C","req":"警示实底配深墨 AA (≥4.5:1)","wcag":6.87,"apca":52.7},{"cat":"状态色","name":"status.danger.text / status.danger.bg (合成)","fg":"#F0A49C","bg":"#372C2A","req":"出错/未完成微标 AA (≥4.5:1)","wcag":6.74,"apca":-59},{"cat":"状态色","name":"status.danger.on-solid / status.danger.solid","fg":"#FFFFFF","bg":"#A8413B","req":"危险按钮 AA (≥4.5:1)","wcag":6.03,"apca":-84.6},{"cat":"状态色","name":"status.danger.on-solid / status.danger.solid-hover","fg":"#FFFFFF","bg":"#B35049","req":"危险按钮悬停 AA (≥4.5:1)","wcag":5.05,"apca":-79.7},{"cat":"状态色","name":"status.success.text / status.success.bg (合成)","fg":"#9CC6AC","bg":"#2B312D","req":"完成微标 AA (≥4.5:1)","wcag":7.02,"apca":-61.5},{"cat":"状态色","name":"status.success.on-solid / status.success.solid","fg":"#FFFFFF","bg":"#367654","req":"完成实底 AA (≥4.5:1)","wcag":5.42,"apca":-82.2},{"cat":"边框与焦点","name":"border.focus / bg.canvas","fg":"#9BBCF0","bg":"#191918","req":"键盘焦点环 ≥ 3:1 (WCAG 1.4.11)","wcag":9.09,"apca":-64.1},{"cat":"边框与焦点","name":"border.focus / bg.floating","fg":"#9BBCF0","bg":"#2A2A28","req":"浮层内焦点环 ≥ 3:1 (WCAG 1.4.11)","wcag":7.43,"apca":-61.5},{"cat":"边框与焦点","name":"border.control (合成) / bg.canvas","fg":"#7A7977","bg":"#191918","req":"独立勾选框/单选框边界 ≥ 3:1 (WCAG 1.4.11)","wcag":4.05,"apca":-30.3},{"cat":"边框与焦点","name":"border.strong (合成) / bg.canvas","fg":"#555553","bg":"#191918","req":"控件悬停/聚焦柔边（辅以阴影）","wcag":2.35,"apca":-14.8},{"cat":"边框与焦点","name":"border.default (合成) / bg.canvas","fg":"#393938","bg":"#191918","req":"结构柔边（非唯一识别线索）","wcag":1.52,"apca":0},{"cat":"边框与焦点","name":"code.text / code.bg","fg":"#ECECEA","bg":"#121211","req":"代码阅读 AAA","wcag":15.85,"apca":-94.8}]}};
+
+      const SCALE_META = [
+        { id: 'neutral',    zh: '中性石',   badge: '基底', filter: ['all', 'core'],     H: '98°/100°', C: '≤0.0096', desc: '方案 D 暖石中性灰 / 干净暗炭' },
+        { id: 'cobalt',     zh: '钴蓝',     badge: '品牌', filter: ['all', 'core'],     H: '259°',     C: '0.130',   desc: '品牌主强调色（源自 Logo #2F5FA8）', isBrand: true },
+        { id: 'cerulean',   zh: '瓷青',     badge: '信息', filter: ['all', 'status', 'extended'], H: '228°', C: '0.090', desc: '状态 info + 扩展分类' },
+        { id: 'amber',      zh: '琥珀',     badge: '注意', filter: ['all', 'status'],   H: '72°',      C: '0.128',   desc: '状态 warning（亮锚配深墨字）' },
+        { id: 'crimson',    zh: '朱砂',     badge: '出错', filter: ['all', 'status'],   H: '26°',      C: '0.146',   desc: '状态 danger（禁用于自动标签）' },
+        { id: 'jade',       zh: '松绿',     badge: '完成', filter: ['all', 'status', 'extended'], H: '158°', C: '0.092', desc: '状态 success + 扩展分类' },
+        { id: 'terracotta', zh: '陶土',     badge: '扩展', filter: ['all', 'extended'], H: '46°',      C: '0.120',   desc: '扩展分类 · 暖赤陶' },
+        { id: 'olive',      zh: '苔绿',     badge: '扩展', filter: ['all', 'extended'], H: '120°',     C: '0.088',   desc: '扩展分类 · 草木苔绿' },
+        { id: 'teal',       zh: '青黛',     badge: '扩展', filter: ['all', 'extended'], H: '194°',     C: '0.082',   desc: '扩展分类 · 青瓷矿物绿' },
+        { id: 'indigo',     zh: '靛青',     badge: '扩展', filter: ['all', 'extended'], H: '286°',     C: '0.116',   desc: '扩展分类 + 已访问链接' },
+        { id: 'plum',       zh: '绛梅',     badge: '扩展', filter: ['all', 'extended'], H: '322°',     C: '0.112',   desc: '扩展分类 · 浆果梅紫' },
+        { id: 'rose',       zh: '茜粉',     badge: '扩展', filter: ['all', 'extended'], H: '355°',     C: '0.118',   desc: '扩展分类 · 矿物玫瑰粉' },
+      ];
+
+      const STEP_ROLE_NAMES = [
+        '1 档 · 一阶画布 / 极浅润底',
+        '2 档 · 二阶面 / 卡片浅底',
+        '3 档 · 三阶面 / 标签与侧栏底',
+        '4 档 · 轻交互悬停面',
+        '5 档 · 按下 / 选中面',
+        '6 档 · 柔和边框参考',
+        '7 档 · 标准边框参考',
+        '8 档 · 强化边 / 禁用字',
+        '9 档 · 实色填充 / 主圆标 / 占位字',
+        '10 档 · 实色悬停态',
+        '11 档 · 次级文字 / 链接 / 状态文',
+        '12 档 · 主墨文字 / 高对比文',
+      ];
+
+      const EXT_POOL = [
+        { id: 'terracotta', zh: '陶土', sample: '周末短途行', mark: '旅', event: '09:30 整理随行物品清单' },
+        { id: 'teal',       zh: '青黛', sample: '家庭聚餐',   mark: '家', event: '12:00 确认周日聚餐菜单' },
+        { id: 'indigo',     zh: '靛青', sample: '学习计划',   mark: '学', event: '19:30 第 6 课听力复盘' },
+        { id: 'olive',      zh: '苔绿', sample: '健康与复查', mark: '健', event: '周三 08:30 陪同体检复查' },
+        { id: 'plum',       zh: '绛梅', sample: '书房读书会', mark: '读', event: '周六 书单与笔记整理' },
+        { id: 'cerulean',   zh: '瓷青', sample: '家居改造',   mark: '居', event: '客厅灯光色温比选' },
+        { id: 'rose',       zh: '茜粉', sample: '礼物与纪念', mark: '礼', event: '父母结婚纪念日安排' },
+        { id: 'jade',       zh: '松绿', sample: '户外与运动', mark: '步', event: '周日晨跑路线记录' },
+      ];
+
+      const state = {
+        theme: 'light',
+        copyFmt: 'hex',
+        filter: 'all',
+        cvd: 'normal',
+        selected: { scale: 'cobalt', step: 9 },
+      };
+
+      // Color Math Helpers (WCAG 2.1, APCA 0.0.98G-4g, Machado CVD)
+      function hexToRgb(hex) {
+        const h = hex.replace('#', '');
+        return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+      }
+      function rgbToHex(rgb) {
+        return '#' + rgb.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('').toUpperCase();
+      }
+      function srgbToLin(c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+      function linToSrgb(c) { const x = Math.max(0, Math.min(1, c)); return x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055; }
+      function wcag(h1, h2) {
+        const lum = h => { const [r, g, b] = hexToRgb(h).map(v => srgbToLin(v / 255)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+        const a = lum(h1), b = lum(h2);
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      }
+      function apca(txt, bg) {
+        const y = h => {
+          const [r, g, b] = hexToRgb(h);
+          const v = Math.pow(r / 255, 2.4) * 0.2126729 + Math.pow(g / 255, 2.4) * 0.7151522 + Math.pow(b / 255, 2.4) * 0.0721750;
+          return v > 0.022 ? v : v + Math.pow(0.022 - v, 1.414);
+        };
+        const yt = y(txt), yb = y(bg);
+        if (Math.abs(yb - yt) < 0.0005) return 0;
+        if (yb > yt) {
+          const s = (Math.pow(yb, 0.56) - Math.pow(yt, 0.57)) * 1.14;
+          return s < 0.1 ? 0 : (s - 0.027) * 100;
+        }
+        const s = (Math.pow(yb, 0.65) - Math.pow(yt, 0.62)) * 1.14;
+        return s > -0.1 ? 0 : (s + 0.027) * 100;
+      }
+      function simCvd(hex, mode) {
+        if (mode === 'normal') return hex;
+        const [r, g, b] = hexToRgb(hex).map(v => srgbToLin(v / 255));
+        const M = {
+          protan: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+          deutan: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]],
+          tritan: [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.303900]],
+        }[mode];
+        const lin = M.map(row => row[0] * r + row[1] * g + row[2] * b);
+        return rgbToHex(lin.map(c => linToSrgb(c) * 255));
+      }
+
+      // Toast & Clipboard
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.classList.add('is-visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove('is-visible'), 1800);
+      }
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).catch(() => {});
+        }
+        showToast('已复制：' + text);
+      }
+
+      function renderLiveVars() {
+        const cs = getComputedStyle(document.documentElement);
+        document.querySelectorAll('[data-live-var]').forEach(el => {
+          const v = el.getAttribute('data-live-var');
+          el.textContent = v + ' · ' + cs.getPropertyValue(v).trim();
+        });
+        document.getElementById('active-theme-tag').textContent =
+          state.theme === 'light' ? '当前：亮色 · 方案 D（纯白画布 + 暖灰侧栏）' : '当前：暗色 · 干净暗炭（C ≤ 0.0052）';
+      }
+
+      function renderInspector() {
+        const { scale, step } = state.selected;
+        const item = PALETTE_DATA.scales[state.theme][scale][step - 1];
+        const meta = SCALE_META.find(m => m.id === scale);
+        const canvas = state.theme === 'light'
+          ? PALETTE_DATA.scales.light.neutral[0].hex
+          : PALETTE_DATA.scales.dark.neutral[1].hex;
+
+        document.getElementById('insp-chip').style.background = item.hex;
+        document.getElementById('insp-token').textContent = '--color-raw-' + scale + '-' + step;
+        document.getElementById('insp-desc').textContent = meta.zh + ' · ' + STEP_ROLE_NAMES[step - 1];
+        document.getElementById('insp-hex').textContent = item.hex;
+        document.getElementById('insp-oklch').textContent =
+          'oklch(' + item.L.toFixed(3) + ' ' + item.C.toFixed(4) + ' ' + item.H.toFixed(1) + ')';
+        document.getElementById('insp-canvas-cr').textContent =
+          wcag(item.hex, canvas).toFixed(2) + ':1 (Lc ' + apca(item.hex, canvas).toFixed(0) + ')';
+        document.getElementById('insp-white-cr').textContent =
+          wcag('#FFFFFF', item.hex).toFixed(2) + ':1 (Lc ' + apca('#FFFFFF', item.hex).toFixed(0) + ')';
+        document.getElementById('insp-ink-cr').textContent =
+          wcag('#1A1A18', item.hex).toFixed(2) + ':1 (Lc ' + apca('#1A1A18', item.hex).toFixed(0) + ')';
+      }
+
+      function renderScaleMatrix() {
+        const container = document.getElementById('scale-matrix-rows');
+        container.innerHTML = '';
+        const modeScales = PALETTE_DATA.scales[state.theme];
+
+        for (const meta of SCALE_META) {
+          const row = document.createElement('div');
+          row.className = 'scale-row';
+          row.hidden = !meta.filter.includes(state.filter);
+
+          const label = document.createElement('div');
+          label.className = 'scale-label';
+          label.innerHTML =
+            '<div class="scale-label-top"><span>' + meta.zh + '</span>' +
+            '<span class="scale-tag' + (meta.isBrand ? ' is-brand' : '') + '">' + meta.badge + '</span></div>' +
+            '<div class="scale-label-meta mono">' + meta.id + ' · ' + meta.H + '</div>';
+          row.appendChild(label);
+
+          const arr = modeScales[meta.id];
+          arr.forEach(item => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'swatch-btn' + (state.selected.scale === meta.id && state.selected.step === item.step ? ' is-selected' : '');
+            btn.style.backgroundColor = item.hex;
+            const inkText = wcag('#FFFFFF', item.hex) >= wcag('#1A1A18', item.hex) ? '#FFFFFF' : '#1A1A18';
+            btn.style.color = inkText;
+            btn.title = '--color-raw-' + meta.id + '-' + item.step + ' · ' + item.hex + ' · oklch(' + item.L + ' ' + item.C + ' ' + item.H + ')';
+            btn.innerHTML = '<span class="swatch-hex-mini mono">' + item.hex.slice(1) + '</span>';
+            btn.addEventListener('click', () => {
+              state.selected = { scale: meta.id, step: item.step };
+              document.querySelectorAll('.swatch-btn.is-selected').forEach(el => el.classList.remove('is-selected'));
+              btn.classList.add('is-selected');
+              renderInspector();
+              const payload = state.copyFmt === 'hex'
+                ? item.hex
+                : state.copyFmt === 'oklch'
+                  ? 'oklch(' + item.L.toFixed(3) + ' ' + item.C.toFixed(4) + ' ' + item.H.toFixed(1) + ')'
+                  : 'var(--color-raw-' + meta.id + '-' + item.step + ')';
+              copyText(payload);
+            });
+            row.appendChild(btn);
+          });
+
+          container.appendChild(row);
+        }
+      }
+
+      function renderAlphaScale() {
+        const grid = document.getElementById('alpha-scale-grid');
+        grid.innerHTML = '';
+        const alphas = state.theme === 'light' ? PALETTE_DATA.meta.neutralAlphaLight : PALETTE_DATA.meta.neutralAlphaDark;
+        const rgb = state.theme === 'light' ? '26, 26, 24' : '255, 254, 250';
+        alphas.forEach((a, i) => {
+          const val = 'rgba(' + rgb + ', ' + a + ')';
+          const tok = '--color-raw-neutral-a' + (i + 1);
+          const cell = document.createElement('div');
+          cell.className = 'alpha-cell';
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'alpha-fill';
+          btn.style.backgroundColor = val;
+          btn.title = tok + ' · ' + val;
+          btn.addEventListener('click', () => copyText(state.copyFmt === 'token' ? 'var(' + tok + ')' : val));
+          const cap = document.createElement('div');
+          cap.className = 'alpha-cap mono';
+          cap.innerHTML = '<span>a' + (i + 1) + '</span><span>' + Math.round(a * 100) + '%</span>';
+          cell.appendChild(btn);
+          cell.appendChild(cap);
+          grid.appendChild(cell);
+        });
+      }
+
+      function renderCategoryPool() {
+        const grid = document.getElementById('category-grid');
+        grid.innerHTML = '';
+        const modeScales = PALETTE_DATA.scales[state.theme];
+        EXT_POOL.forEach(item => {
+          const s = modeScales[item.id];
+          const card = document.createElement('div');
+          card.className = 'cat-card';
+          card.innerHTML =
+            '<div class="cat-top">' +
+              '<div style="display:flex;align-items:center;gap:8px">' +
+                '<span class="cat-avatar" style="background:' + s[8].hex + '">' + item.mark + '</span>' +
+                '<div><div style="font-size:13px;font-weight:600">' + item.zh + '</div>' +
+                '<div class="mono" style="font-size:11px;color:var(--color-text-secondary)">' + item.id + '</div></div>' +
+              '</div>' +
+              '<span class="mono" style="font-size:11px;color:var(--color-text-secondary)">' + wcag(s[10].hex, s[2].hex).toFixed(1) + ':1</span>' +
+            '</div>' +
+            '<span class="cat-tag" style="background:' + s[2].hex + ';color:' + s[10].hex + '">' +
+              '<span class="status-dot" style="background:' + s[8].hex + '"></span>' + item.sample +
+            '</span>' +
+            '<div class="cat-event" style="background:' + s[2].hex + ';border-left-color:' + s[8].hex + ';color:' + s[10].hex + '">' + item.event + '</div>';
+          grid.appendChild(card);
+        });
+      }
+
+      function renderDataViz() {
+        const s = PALETTE_DATA.scales[state.theme];
+        const isL = state.theme === 'light';
+        const seqIdxs = isL ? [1, 3, 5, 7, 9] : [2, 4, 6, 8, 10];
+
+        const renderSeq = (targetId, scaleId) => {
+          const el = document.getElementById(targetId);
+          el.innerHTML = '';
+          seqIdxs.forEach((idx, i) => {
+            const rawHex = s[scaleId][idx].hex;
+            const shown = simCvd(rawHex, state.cvd);
+            const txt = wcag('#FFFFFF', shown) >= wcag('#1A1A18', shown) ? '#FFFFFF' : '#1A1A18';
+            const box = document.createElement('div');
+            box.className = 'seq-box mono';
+            box.style.backgroundColor = shown;
+            box.style.color = txt;
+            box.textContent = (i + 1) + ' · ' + rawHex.slice(1);
+            el.appendChild(box);
+          });
+        };
+        renderSeq('viz-seq-primary', 'cobalt');
+        renderSeq('viz-seq-alt', 'teal');
+
+        // Diverging: Terracotta (neg) <-> Neutral 4 <-> Teal (pos)
+        const divHexes = isL
+          ? [s.terracotta[9].hex, s.terracotta[6].hex, s.terracotta[3].hex, s.neutral[3].hex, s.teal[3].hex, s.teal[6].hex, s.teal[9].hex]
+          : [s.terracotta[10].hex, s.terracotta[8].hex, s.terracotta[5].hex, s.neutral[4].hex, s.teal[5].hex, s.teal[8].hex, s.teal[10].hex];
+        const divEl = document.getElementById('viz-diverging');
+        divEl.innerHTML = '';
+        divHexes.forEach(h => {
+          const cell = document.createElement('div');
+          cell.className = 'div-cell';
+          cell.style.backgroundColor = simCvd(h, state.cvd);
+          divEl.appendChild(cell);
+        });
+
+        // Categorical 8-series bar chart
+        const catOrder = PALETTE_DATA.meta.categoricalOrder;
+        const heights = [84, 62, 92, 54, 72, 46, 68, 58];
+        const barsEl = document.getElementById('viz-cat-bars');
+        barsEl.innerHTML = '';
+        const stepIdx = isL ? 8 : 9;
+        catOrder.forEach((id, i) => {
+          const rawHex = s[id][stepIdx].hex;
+          const shown = simCvd(rawHex, state.cvd);
+          const zh = SCALE_META.find(m => m.id === id).zh;
+          const col = document.createElement('div');
+          col.className = 'cat-viz-col';
+          col.innerHTML =
+            '<div class="cat-viz-bar" style="height:' + heights[i] + '%;background:' + shown + '" title="' + (i + 1) + '. ' + zh + ' ' + rawHex + '"></div>' +
+            '<span class="cat-viz-lbl">' + (i + 1) + ' ' + zh + '</span>';
+          barsEl.appendChild(col);
+        });
+
+        const cvdLabels = {
+          normal: '正常视力：固定优先序，相邻色相在 OKLab 中保持均衡距离。',
+          protan: '红盲（Protanopia）模拟：全部 8 系列仍保持清晰相邻明度/色相分离（最小 ΔE ≥ 0.083）。',
+          deutan: '绿盲（Deuteranopia）模拟：发散图陶土↔青黛与分类序均避免红绿混淆。',
+          tritan: '蓝盲（Tritanopia）模拟：蓝色系与暖色/梅紫仍具明确边界，配合图例零误读。',
+        };
+        document.getElementById('cvd-status-note').textContent = cvdLabels[state.cvd];
+      }
+
+      function renderContrastTable() {
+        const tbody = document.getElementById('contrast-table-body');
+        tbody.innerHTML = '';
+        const rows = PALETTE_DATA.audit[state.theme];
+        rows.forEach(r => {
+          const isExempt = r.name.includes('placeholder') || r.name.includes('disabled') || r.name.includes('border.default') || r.name.includes('border.strong');
+          const badgeClass = isExempt ? 'badge-note' : 'badge-pass';
+          const level = r.wcag >= 7 ? 'AAA' : r.wcag >= 4.5 ? 'AA' : r.wcag >= 3 && r.name.includes('border') ? 'UI 3:1' : '说明';
+          const tr = document.createElement('tr');
+          tr.innerHTML =
+            '<td><span class="pair-preview" style="background:' + r.bg + ';color:' + r.fg + '">Aa</span></td>' +
+            '<td><div class="mono" style="font-size:12.5px">' + r.name + '</div><div style="font-size:11.5px;color:var(--color-text-secondary)">' + r.cat + '</div></td>' +
+            '<td class="mono" style="font-size:12px;color:var(--color-text-secondary)">' + r.fg + ' / ' + r.bg + '</td>' +
+            '<td class="mono"><strong>' + r.wcag.toFixed(2) + ':1</strong> <span class="' + badgeClass + '">' + level + '</span></td>' +
+            '<td class="mono">Lc ' + r.apca.toFixed(1) + '</td>' +
+            '<td style="font-size:12px;color:var(--color-text-secondary)">' + r.req + '</td>';
+          tbody.appendChild(tr);
+        });
+      }
+
+      function renderAll() {
+        renderLiveVars();
+        renderScaleMatrix();
+        renderInspector();
+        renderAlphaScale();
+        renderCategoryPool();
+        renderDataViz();
+        renderContrastTable();
+      }
+
+      // Wire Controls
+      document.querySelectorAll('[data-set-theme]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.theme = btn.getAttribute('data-set-theme');
+          document.documentElement.setAttribute('data-theme', state.theme);
+          document.querySelectorAll('[data-set-theme]').forEach(b =>
+            b.setAttribute('aria-pressed', String(b.getAttribute('data-set-theme') === state.theme))
+          );
+          renderAll();
+        });
+      });
+
+      document.querySelectorAll('[data-copy-fmt]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.copyFmt = btn.getAttribute('data-copy-fmt');
+          document.querySelectorAll('[data-copy-fmt]').forEach(b =>
+            b.setAttribute('aria-pressed', String(b.getAttribute('data-copy-fmt') === state.copyFmt))
+          );
+          const names = { hex: 'HEX', oklch: 'OKLCH', token: 'CSS Token' };
+          document.getElementById('copy-fmt-hint').textContent = names[state.copyFmt];
+        });
+      });
+
+      document.querySelectorAll('[data-filter]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.filter = btn.getAttribute('data-filter');
+          document.querySelectorAll('[data-filter]').forEach(b =>
+            b.setAttribute('aria-pressed', String(b.getAttribute('data-filter') === state.filter))
+          );
+          renderScaleMatrix();
+        });
+      });
+
+      document.querySelectorAll('[data-cvd]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.cvd = btn.getAttribute('data-cvd');
+          document.querySelectorAll('[data-cvd]').forEach(b =>
+            b.setAttribute('aria-pressed', String(b.getAttribute('data-cvd') === state.cvd))
+          );
+          renderDataViz();
+        });
+      });
+
+      document.querySelectorAll('[data-copy]').forEach(el => {
+        el.addEventListener('click', () => {
+          const tok = el.getAttribute('data-copy');
+          const val = getComputedStyle(document.documentElement).getPropertyValue(tok).trim();
+          copyText(state.copyFmt === 'token' ? 'var(' + tok + ')' : (val || tok));
+        });
+      });
+
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

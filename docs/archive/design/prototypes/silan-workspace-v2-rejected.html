@@ -1,0 +1,3608 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-surface="paper" data-accent="cobalt" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Silan — 共同工作面</title>
+  <style>
+    /* =========================================================================
+       FOUNDATION · Semantic Design Tokens
+       Surfaces: paper (暖纸) | porcelain (素瓷)
+       Accent:   cobalt (焦点与智能体) | mono (近单色，仅保留功能状态微色)
+       Theme:    light (浅色) | dark (深色)
+       Zero external resources · 100% flex/grid height · Solid work surfaces
+       ========================================================================= */
+    :root {
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+      --font-display: -apple-system, BlinkMacSystemFont, "PingFang SC", "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+
+      --text-2xs: 11px;
+      --text-xs: 12px;
+      --text-sm: 13px;
+      --text-base: 14.5px;
+      --text-doc: 15px;
+      --text-lg: 17px;
+      --text-xl: 20px;
+
+      --radius-xs: 4px;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --radius-pill: 999px;
+
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+      --dur-fast: 140ms;
+      --dur-med: 240ms;
+
+      /* Functional states (light default) */
+      --state-running: #2F5FA8;
+      --state-done: #2B6B4F;
+      --state-wait: #9E5E16;
+      --state-wait-soft: rgba(158, 94, 22, 0.08);
+      --state-incomplete: #A64434;
+      --state-incomplete-soft: rgba(166, 68, 52, 0.075);
+
+      /* Glass thinking micro-shimmer (strictly limited to thinking state) */
+      --glass-beam: linear-gradient(90deg, transparent 0%, rgba(118, 180, 250, 0.45) 36%, rgba(255, 255, 255, 0.92) 50%, rgba(47, 95, 168, 0.42) 64%, transparent 100%);
+      --glass-glow: rgba(91, 152, 238, 0.16);
+    }
+
+    /* ---- Surface: Warm Paper (Light) ---- */
+    html[data-surface="paper"][data-theme="light"] {
+      --bg-rail: #F3F0E9;
+      --bg-canvas: #FAF8F3;
+      --bg-artifact: #FDFCF9;
+      --bg-elevated: #FFFFFF;
+      --bg-subtle: #EFECE3;
+      --bg-hover: rgba(29, 27, 24, 0.042);
+      --bg-active: #E8E4DA;
+      --ink-primary: #1D1B18;
+      --ink-secondary: #5E584F;
+      --ink-muted: #8A8378;
+      --ink-faint: #B0A99D;
+      --line-hairline: rgba(29, 27, 24, 0.082);
+      --line-strong: rgba(29, 27, 24, 0.165);
+      --scrim: rgba(22, 20, 17, 0.24);
+      --shadow-sheet: 0 14px 36px rgba(29, 27, 24, 0.09), 0 1px 3px rgba(29, 27, 24, 0.05);
+      --shadow-composer: 0 2px 10px rgba(29, 27, 24, 0.035);
+    }
+
+    /* ---- Surface: Porcelain White (Light) ---- */
+    html[data-surface="porcelain"][data-theme="light"] {
+      --bg-rail: #F4F5F6;
+      --bg-canvas: #FBFBFB;
+      --bg-artifact: #FFFFFF;
+      --bg-elevated: #FFFFFF;
+      --bg-subtle: #F0F1F2;
+      --bg-hover: rgba(20, 22, 26, 0.04);
+      --bg-active: #E7E9EC;
+      --ink-primary: #16181A;
+      --ink-secondary: #585D65;
+      --ink-muted: #868B94;
+      --ink-faint: #AEB3BC;
+      --line-hairline: rgba(22, 24, 26, 0.078);
+      --line-strong: rgba(22, 24, 26, 0.155);
+      --scrim: rgba(16, 18, 22, 0.24);
+      --shadow-sheet: 0 14px 36px rgba(20, 22, 26, 0.08), 0 1px 3px rgba(20, 22, 26, 0.04);
+      --shadow-composer: 0 2px 10px rgba(20, 22, 26, 0.03);
+    }
+
+    /* ---- Surface: Warm Paper (Dark) ---- */
+    html[data-surface="paper"][data-theme="dark"] {
+      --bg-rail: #141311;
+      --bg-canvas: #191815;
+      --bg-artifact: #1E1D1A;
+      --bg-elevated: #25231F;
+      --bg-subtle: #23211D;
+      --bg-hover: rgba(238, 234, 226, 0.052);
+      --bg-active: #2C2924;
+      --ink-primary: #ECE8E0;
+      --ink-secondary: #A9A297;
+      --ink-muted: #767067;
+      --ink-faint: #524D46;
+      --line-hairline: rgba(236, 232, 224, 0.088);
+      --line-strong: rgba(236, 232, 224, 0.175);
+      --scrim: rgba(0, 0, 0, 0.54);
+      --shadow-sheet: 0 18px 44px rgba(0, 0, 0, 0.50), 0 1px 3px rgba(0, 0, 0, 0.32);
+      --shadow-composer: 0 2px 12px rgba(0, 0, 0, 0.22);
+    }
+
+    /* ---- Surface: Porcelain (Dark) ---- */
+    html[data-surface="porcelain"][data-theme="dark"] {
+      --bg-rail: #121315;
+      --bg-canvas: #17181B;
+      --bg-artifact: #1C1E22;
+      --bg-elevated: #23252A;
+      --bg-subtle: #212328;
+      --bg-hover: rgba(236, 239, 244, 0.05);
+      --bg-active: #2A2D33;
+      --ink-primary: #ECEEF2;
+      --ink-secondary: #9FA5AF;
+      --ink-muted: #6F747F;
+      --ink-faint: #4C505A;
+      --line-hairline: rgba(236, 238, 242, 0.085);
+      --line-strong: rgba(236, 238, 242, 0.168);
+      --scrim: rgba(0, 0, 0, 0.56);
+      --shadow-sheet: 0 18px 44px rgba(0, 0, 0, 0.52), 0 1px 3px rgba(0, 0, 0, 0.34);
+      --shadow-composer: 0 2px 12px rgba(0, 0, 0, 0.24);
+    }
+
+    /* ---- Functional states (Dark) ---- */
+    html[data-theme="dark"] {
+      --state-running: #70A4EE;
+      --state-done: #6CB892;
+      --state-wait: #E0A658;
+      --state-wait-soft: rgba(224, 166, 88, 0.11);
+      --state-incomplete: #E07D6C;
+      --state-incomplete-soft: rgba(224, 125, 108, 0.11);
+      --glass-beam: linear-gradient(90deg, transparent 0%, rgba(91, 152, 238, 0.40) 34%, rgba(214, 235, 255, 0.82) 50%, rgba(54, 109, 194, 0.40) 66%, transparent 100%);
+      --glass-glow: rgba(118, 180, 250, 0.22);
+    }
+
+    /* ---- Accent (a): Cobalt as focus & Agent presence ---- */
+    html[data-accent="cobalt"][data-theme="light"] {
+      --accent: #2F5FA8;
+      --accent-hover: #244C8A;
+      --accent-soft: rgba(47, 95, 168, 0.085);
+      --accent-ink: #FFFFFF;
+      --agent-color: #2F5FA8;
+      --focus-ring: rgba(47, 95, 168, 0.26);
+      --link-color: #2B599E;
+    }
+
+    html[data-accent="cobalt"][data-theme="dark"] {
+      --accent: #6E9FE8;
+      --accent-hover: #86B3F4;
+      --accent-soft: rgba(110, 159, 232, 0.14);
+      --accent-ink: #0D1726;
+      --agent-color: #74A7F0;
+      --focus-ring: rgba(116, 167, 240, 0.32);
+      --link-color: #82B1F2;
+    }
+
+    /* ---- Accent (b): Near-monochrome surface; color only for functional states ---- */
+    html[data-accent="mono"][data-theme="light"] {
+      --accent: #1D1B18;
+      --accent-hover: #35322D;
+      --accent-soft: rgba(29, 27, 24, 0.062);
+      --accent-ink: #FAF8F3;
+      --agent-color: #36332E;
+      --focus-ring: rgba(29, 27, 24, 0.20);
+      --link-color: #2C2925;
+    }
+
+    html[data-accent="mono"][data-theme="dark"] {
+      --accent: #ECE8E0;
+      --accent-hover: #FFFFFF;
+      --accent-soft: rgba(236, 232, 224, 0.10);
+      --accent-ink: #171614;
+      --agent-color: #C7C2B9;
+      --focus-ring: rgba(236, 232, 224, 0.24);
+      --link-color: #DDD9D0;
+    }
+
+    /* =========================================================================
+       BASE RESET & SHELL GEOMETRY (100% height, zero viewport-height units)
+       ========================================================================= */
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      font-family: var(--font-sans);
+      font-size: var(--text-base);
+      line-height: 1.65;
+      color: var(--ink-primary);
+      background: var(--bg-canvas);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      text-rendering: optimizeLegibility;
+    }
+
+    button, input, textarea {
+      font-family: inherit;
+      font-size: inherit;
+      color: inherit;
+    }
+
+    button {
+      background: none;
+      border: none;
+      padding: 0;
+      cursor: pointer;
+    }
+
+    button:focus-visible, input:focus-visible, textarea:focus-visible, [contenteditable]:focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    /* Three-column macro workspace */
+    .workspace {
+      display: grid;
+      grid-template-columns: 248px minmax(420px, 1fr) 464px;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: var(--bg-canvas);
+    }
+
+    @media (min-width: 1380px) {
+      .workspace {
+        grid-template-columns: 256px minmax(460px, 1fr) 496px;
+      }
+    }
+
+    @media (max-width: 1140px) and (min-width: 901px) {
+      .workspace {
+        grid-template-columns: 224px minmax(360px, 1fr) 392px;
+      }
+    }
+
+    /* =========================================================================
+       LEFT RAIL · Spaces + Background Continuity + Quiet Appearance Controls
+       ========================================================================= */
+    .rail {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 0;
+      background: var(--bg-rail);
+      border-right: 1px solid var(--line-hairline);
+      user-select: none;
+    }
+
+    .rail-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 54px;
+      padding: 0 18px 0 20px;
+      flex-shrink: 0;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--ink-primary);
+    }
+
+    .brand-logo {
+      width: 21px;
+      height: 21px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .brand-logo svg {
+      width: 21px;
+      height: 21px;
+      display: block;
+    }
+
+    .brand-name {
+      font-family: var(--font-display);
+      font-size: 15px;
+      font-weight: 560;
+      letter-spacing: -0.015em;
+    }
+
+    .device-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 8px;
+      border-radius: var(--radius-sm);
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+      transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+    }
+
+    .device-trigger:hover {
+      background: var(--bg-hover);
+      color: var(--ink-primary);
+    }
+
+    .dot-online {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--state-done);
+      flex-shrink: 0;
+    }
+
+    .rail-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 8px 12px 20px;
+    }
+
+    .rail-section {
+      margin-bottom: 24px;
+    }
+
+    .rail-label {
+      padding: 0 10px 7px;
+      font-size: var(--text-2xs);
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      color: var(--ink-muted);
+    }
+
+    .space-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .space-item {
+      width: 100%;
+      text-align: left;
+      padding: 9px 10px;
+      border-radius: var(--radius-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      position: relative;
+      transition: background var(--dur-fast) var(--ease-out);
+    }
+
+    .space-item:hover {
+      background: var(--bg-hover);
+    }
+
+    .space-item.is-active {
+      background: var(--bg-active);
+    }
+
+    .space-item-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .space-item-name {
+      font-size: var(--text-sm);
+      font-weight: 500;
+      color: var(--ink-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .space-item.is-active .space-item-name {
+      font-weight: 560;
+    }
+
+    .space-item-meta {
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+      line-height: 1.4;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .space-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    /* Continuity tray (Background & cross-device work) */
+    .tray-list {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .tray-item {
+      width: 100%;
+      text-align: left;
+      padding: 9px 10px;
+      border-radius: var(--radius-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      transition: background var(--dur-fast) var(--ease-out);
+    }
+
+    .tray-item:hover {
+      background: var(--bg-hover);
+    }
+
+    .tray-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .tray-title {
+      font-size: var(--text-sm);
+      color: var(--ink-primary);
+      line-height: 1.38;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tray-sub {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+    }
+
+    .tray-stop {
+      font-size: var(--text-2xs);
+      color: var(--ink-secondary);
+      padding: 1px 6px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--line-hairline);
+      transition: border-color var(--dur-fast), color var(--dur-fast), background var(--dur-fast);
+    }
+
+    .tray-stop:hover {
+      border-color: var(--line-strong);
+      color: var(--ink-primary);
+      background: var(--bg-elevated);
+    }
+
+    /* Status dots & labels — strictly limited to 5 canonical words */
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: var(--text-2xs);
+      font-weight: 500;
+      line-height: 1.2;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .status-running { color: var(--state-running); }
+    .status-running .status-dot {
+      background: var(--state-running);
+      animation: pulse-quiet 2.2s ease-in-out infinite;
+    }
+
+    .status-wait { color: var(--state-wait); }
+    .status-wait .status-dot {
+      background: transparent;
+      border: 1.5px solid var(--state-wait);
+    }
+
+    .status-incomplete { color: var(--state-incomplete); }
+    .status-incomplete .status-dot {
+      background: var(--state-incomplete);
+    }
+
+    .status-done { color: var(--state-done); }
+    .status-done .status-dot {
+      background: var(--state-done);
+    }
+
+    @keyframes pulse-quiet {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.42; transform: scale(0.86); }
+    }
+
+    /* Bottom Prototype Controls (quiet, 1-click semantic token toggles) */
+    .rail-foot {
+      flex-shrink: 0;
+      padding: 12px 16px 14px;
+      border-top: 1px solid var(--line-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .pref-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: var(--text-2xs);
+      color: var(--ink-muted);
+    }
+
+    .seg {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg-subtle);
+      border-radius: var(--radius-sm);
+      padding: 2px;
+      gap: 1px;
+    }
+
+    .seg-btn {
+      padding: 2px 8px;
+      border-radius: var(--radius-xs);
+      font-size: var(--text-2xs);
+      color: var(--ink-muted);
+      transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+      white-space: nowrap;
+    }
+
+    .seg-btn:hover {
+      color: var(--ink-primary);
+    }
+
+    .seg-btn.is-on {
+      background: var(--bg-elevated);
+      color: var(--ink-primary);
+      font-weight: 500;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    }
+
+    /* =========================================================================
+       CENTER STREAM · Editorial Collaboration & High-Stakes Decisions
+       ========================================================================= */
+    .center {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 0;
+      min-width: 0;
+      background: var(--bg-canvas);
+      position: relative;
+    }
+
+    .top-bar {
+      height: 54px;
+      flex-shrink: 0;
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      border-bottom: 1px solid var(--line-hairline);
+      background: var(--bg-canvas);
+    }
+
+    .top-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .mobile-btn {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      height: 30px;
+      padding: 0 9px;
+      border-radius: var(--radius-sm);
+      font-size: var(--text-xs);
+      color: var(--ink-secondary);
+      border: 1px solid var(--line-hairline);
+      flex-shrink: 0;
+    }
+
+    .space-heading {
+      font-family: var(--font-display);
+      font-size: 15px;
+      font-weight: 560;
+      letter-spacing: -0.01em;
+      color: var(--ink-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .space-sub-sep {
+      color: var(--ink-faint);
+      font-size: var(--text-xs);
+    }
+
+    .space-boundary-btn {
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+      padding: 3px 7px;
+      border-radius: var(--radius-xs);
+      transition: background var(--dur-fast), color var(--dur-fast);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .space-boundary-btn:hover {
+      background: var(--bg-hover);
+      color: var(--ink-primary);
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .quiet-btn {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--radius-sm);
+      font-size: var(--text-xs);
+      color: var(--ink-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+
+    .quiet-btn:hover {
+      background: var(--bg-hover);
+      color: var(--ink-primary);
+    }
+
+    .stream-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 20px 28px 24px;
+      scroll-behavior: smooth;
+    }
+
+    .stream-inner {
+      max-width: 620px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* Component 1: Return Continuity Strip (replaces scrolling old chat) */
+    .return-brief {
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--line-hairline);
+      font-size: var(--text-sm);
+      line-height: 1.58;
+      color: var(--ink-secondary);
+    }
+
+    .return-brief strong {
+      font-weight: 540;
+      color: var(--ink-primary);
+    }
+
+    .return-kicker {
+      font-size: var(--text-2xs);
+      color: var(--ink-muted);
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Component 2: Collaborator Turn (distinct, quiet, honest about external boundary) */
+    .collab-turn {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .turn-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+    }
+
+    .turn-author {
+      font-weight: 540;
+      color: var(--ink-primary);
+    }
+
+    .collab-avatar {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--bg-subtle);
+      border: 1px solid var(--line-hairline);
+      font-size: 10px;
+      font-weight: 560;
+      color: var(--ink-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .collab-body {
+      padding-left: 26px;
+      color: var(--ink-primary);
+      font-size: var(--text-base);
+      line-height: 1.68;
+    }
+
+    /* User Turn — whisper-quiet, right-aligned solid surface */
+    .user-turn {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+    }
+
+    .user-bubble {
+      max-width: 82%;
+      padding: 10px 15px;
+      border-radius: var(--radius-lg);
+      background: var(--bg-subtle);
+      color: var(--ink-primary);
+      font-size: var(--text-base);
+      line-height: 1.6;
+    }
+
+    .user-meta {
+      font-size: var(--text-2xs);
+      color: var(--ink-muted);
+      padding-right: 4px;
+    }
+
+    /* Component 3: Editorial Agent Turn — direct on canvas, zero bubble/box/blue stripe */
+    .agent-turn {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .agent-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+    }
+
+    .agent-mark {
+      width: 16px;
+      height: 16px;
+      color: var(--agent-color);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .agent-mark svg {
+      width: 15px;
+      height: 15px;
+      display: block;
+    }
+
+    .agent-body {
+      padding-left: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      color: var(--ink-primary);
+      line-height: 1.72;
+    }
+
+    .agent-body p {
+      margin: 0;
+    }
+
+    /* Inline Memory Provenance trigger & quiet expandable sheet */
+    .provenance-trigger {
+      display: inline;
+      margin-left: 7px;
+      padding: 0 1px 1px;
+      font-size: var(--text-xs);
+      color: var(--link-color);
+      border-bottom: 1px solid var(--line-strong);
+      transition: border-color var(--dur-fast), opacity var(--dur-fast);
+    }
+
+    .provenance-trigger:hover {
+      border-bottom-color: var(--link-color);
+      opacity: 0.85;
+    }
+
+    .provenance-panel {
+      display: none;
+      margin-top: 2px;
+      padding: 12px 0 4px;
+      border-top: 1px solid var(--line-hairline);
+      border-bottom: 1px solid var(--line-hairline);
+    }
+
+    .provenance-panel.is-open {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .mem-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      padding-bottom: 10px;
+    }
+
+    .mem-row + .mem-row {
+      border-top: 1px solid var(--line-hairline);
+      padding-top: 10px;
+    }
+
+    .mem-content {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .mem-kind {
+      font-size: var(--text-2xs);
+      color: var(--ink-muted);
+    }
+
+    .mem-text {
+      font-size: var(--text-sm);
+      color: var(--ink-primary);
+      line-height: 1.55;
+    }
+
+    .mem-edit-input {
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius-xs);
+      background: var(--bg-elevated);
+      font-size: var(--text-sm);
+      line-height: 1.5;
+    }
+
+    .mem-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+      padding-top: 2px;
+    }
+
+    .text-action {
+      font-size: var(--text-xs);
+      color: var(--ink-secondary);
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: color var(--dur-fast);
+    }
+
+    .text-action:hover {
+      color: var(--ink-primary);
+    }
+
+    .text-action.is-accent {
+      color: var(--link-color);
+    }
+
+    .text-action.is-danger:hover {
+      color: var(--state-incomplete);
+    }
+
+    /* Component 4: Artifact Sync Ledger (replaces heavy receipt cards) */
+    .sync-ledger {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 9px 0;
+      border-top: 1px solid var(--line-hairline);
+      border-bottom: 1px solid var(--line-hairline);
+      font-size: var(--text-sm);
+    }
+
+    .sync-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+      color: var(--ink-secondary);
+    }
+
+    .sync-title {
+      color: var(--ink-primary);
+      font-weight: 500;
+    }
+
+    .sync-actions {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-shrink: 0;
+    }
+
+    /* Component 5: Honest Unknown Outcome (plain editorial note, zero accent stripe) */
+    .honest-notice {
+      padding: 4px 0 2px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .honest-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: var(--text-sm);
+      font-weight: 540;
+      color: var(--ink-primary);
+    }
+
+    .honest-copy {
+      margin: 0;
+      font-size: var(--text-sm);
+      line-height: 1.58;
+      color: var(--ink-secondary);
+    }
+
+    .honest-actions {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-top: 2px;
+    }
+
+    /* Component 6: High-Stakes Lightweight Confirmation (calm, solid, hairline) */
+    .decision-block {
+      margin-left: 24px;
+      padding: 15px 18px;
+      border-radius: var(--radius-md);
+      background: var(--bg-elevated);
+      border: 1px solid var(--line-strong);
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .decision-block.is-resolved {
+      border-color: var(--line-hairline);
+      background: var(--bg-canvas);
+      padding: 13px 16px;
+    }
+
+    .decision-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .decision-title {
+      font-size: var(--text-base);
+      font-weight: 560;
+      color: var(--ink-primary);
+      letter-spacing: -0.01em;
+    }
+
+    .decision-facts {
+      display: grid;
+      grid-template-columns: 76px 1fr;
+      row-gap: 6px;
+      column-gap: 12px;
+      font-size: var(--text-sm);
+      line-height: 1.5;
+    }
+
+    .fact-k {
+      color: var(--ink-muted);
+    }
+
+    .fact-v {
+      color: var(--ink-primary);
+    }
+
+    .decision-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding-top: 12px;
+      border-top: 1px solid var(--line-hairline);
+    }
+
+    .decision-scope {
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+    }
+
+    .btn-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      height: 32px;
+      padding: 0 14px;
+      border-radius: var(--radius-sm);
+      font-size: var(--text-sm);
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast), opacity var(--dur-fast);
+      white-space: nowrap;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+    }
+
+    .btn-secondary {
+      background: transparent;
+      color: var(--ink-primary);
+      border: 1px solid var(--line-strong);
+    }
+
+    .btn-secondary:hover {
+      background: var(--bg-hover);
+    }
+
+    .btn-ghost {
+      color: var(--ink-secondary);
+      padding: 0 10px;
+    }
+
+    .btn-ghost:hover {
+      color: var(--ink-primary);
+      background: var(--bg-hover);
+    }
+
+    /* Rare glass micro-shimmer — ONLY for 思考中 */
+    .thinking-line {
+      display: none;
+      margin-left: 24px;
+      padding: 10px 0 12px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .thinking-line.is-active {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .thinking-gem {
+      width: 18px;
+      height: 18px;
+      border-radius: 5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 0 14px var(--glass-glow);
+      animation: gem-breathe 2.4s ease-in-out infinite;
+    }
+
+    .thinking-gem svg {
+      width: 17px;
+      height: 17px;
+      display: block;
+    }
+
+    .thinking-label {
+      font-size: var(--text-sm);
+      color: var(--ink-secondary);
+    }
+
+    .thinking-beam {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 1.5px;
+      background: var(--line-hairline);
+      overflow: hidden;
+    }
+
+    .thinking-beam::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: var(--glass-beam);
+      transform: translateX(-100%);
+      animation: glass-sweep 1.8s var(--ease-out) infinite;
+    }
+
+    @keyframes glass-sweep {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(100%); }
+    }
+
+    @keyframes gem-breathe {
+      0%, 100% { opacity: 0.96; transform: scale(1); }
+      50% { opacity: 0.72; transform: scale(0.95); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .status-running .status-dot,
+      .thinking-gem,
+      .thinking-beam::after {
+        animation: none !important;
+      }
+      .thinking-beam::after {
+        transform: none;
+        opacity: 0.55;
+      }
+    }
+
+    /* Composer Area */
+    .composer-wrap {
+      flex-shrink: 0;
+      padding: 0 28px 16px;
+      background: var(--bg-canvas);
+    }
+
+    .composer-inner {
+      max-width: 620px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .presence-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 0 4px;
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+      min-height: 20px;
+    }
+
+    .presence-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .composer-box {
+      background: var(--bg-elevated);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius-md);
+      padding: 11px 14px 10px;
+      box-shadow: var(--shadow-composer);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color var(--dur-fast);
+    }
+
+    .composer-box:focus-within {
+      border-color: var(--accent);
+    }
+
+    .composer-input {
+      width: 100%;
+      border: none;
+      background: transparent;
+      resize: none;
+      min-height: 24px;
+      max-height: 110px;
+      line-height: 1.55;
+      font-size: var(--text-base);
+      color: var(--ink-primary);
+      outline: none;
+    }
+
+    .composer-input::placeholder {
+      color: var(--ink-muted);
+    }
+
+    .composer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .composer-context {
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .composer-send {
+      height: 28px;
+      padding: 0 12px;
+      border-radius: var(--radius-sm);
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-size: var(--text-xs);
+      font-weight: 500;
+      transition: background var(--dur-fast), opacity var(--dur-fast);
+    }
+
+    .composer-send:hover {
+      background: var(--accent-hover);
+    }
+
+    /* =========================================================================
+       RIGHT ARTIFACT PANEL · Serene Shared Object (Living, Editable, Spacious)
+       ========================================================================= */
+    .artifact {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 0;
+      background: var(--bg-artifact);
+      border-left: 1px solid var(--line-hairline);
+      position: relative;
+    }
+
+    .artifact-head {
+      height: 54px;
+      flex-shrink: 0;
+      padding: 0 24px 0 30px;
+      border-bottom: 1px solid var(--line-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .artifact-head-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .artifact-kind {
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+      white-space: nowrap;
+    }
+
+    .version-btn {
+      font-size: var(--text-xs);
+      color: var(--ink-secondary);
+      padding: 3px 8px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--line-hairline);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
+    }
+
+    .version-btn:hover {
+      background: var(--bg-hover);
+      border-color: var(--line-strong);
+      color: var(--ink-primary);
+    }
+
+    .source-toggle {
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+      padding: 3px 8px;
+      border-radius: var(--radius-xs);
+      transition: background var(--dur-fast), color var(--dur-fast);
+    }
+
+    .source-toggle:hover {
+      background: var(--bg-hover);
+      color: var(--ink-primary);
+    }
+
+    .source-toggle.is-on {
+      color: var(--ink-primary);
+      background: var(--bg-subtle);
+    }
+
+    .artifact-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 26px 32px 32px;
+      scroll-behavior: smooth;
+    }
+
+    .doc-title {
+      margin: 0 0 5px;
+      font-family: var(--font-display);
+      font-size: var(--text-xl);
+      font-weight: 560;
+      letter-spacing: -0.02em;
+      line-height: 1.3;
+      color: var(--ink-primary);
+    }
+
+    .doc-subtitle {
+      margin: 0 0 22px;
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* Key Editable Lines — zero boxes, click-to-edit directly on the page */
+    .doc-section {
+      margin-bottom: 24px;
+    }
+
+    .doc-section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .doc-section-title {
+      font-size: var(--text-xs);
+      font-weight: 500;
+      letter-spacing: 0.03em;
+      color: var(--ink-muted);
+    }
+
+    .fact-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .doc-row {
+      display: grid;
+      grid-template-columns: 74px 1fr auto;
+      align-items: baseline;
+      gap: 12px;
+      padding: 9px 0;
+      border-bottom: 1px solid var(--line-hairline);
+      position: relative;
+      transition: background var(--dur-med) var(--ease-out);
+    }
+
+    .doc-row:first-child {
+      border-top: 1px solid var(--line-hairline);
+    }
+
+    .doc-row-k {
+      font-size: var(--text-sm);
+      color: var(--ink-muted);
+    }
+
+    .doc-row-v {
+      font-size: var(--text-doc);
+      color: var(--ink-primary);
+      line-height: 1.55;
+      min-width: 0;
+    }
+
+    .editable-inline {
+      border-radius: var(--radius-xs);
+      padding: 1px 4px;
+      margin: -1px -4px;
+      cursor: text;
+      transition: background var(--dur-fast);
+    }
+
+    .editable-inline:hover {
+      background: var(--bg-hover);
+    }
+
+    .editable-inline:focus {
+      background: var(--bg-elevated);
+      outline: 1.5px solid var(--focus-ring);
+      outline-offset: 1px;
+    }
+
+    /* Quiet right-margin authorship cue — NO blue bars, NO tinted backgrounds */
+    .margin-cue {
+      font-size: var(--text-2xs);
+      color: var(--ink-muted);
+      white-space: nowrap;
+      opacity: 0;
+      transition: opacity var(--dur-fast) var(--ease-out);
+    }
+
+    .artifact.show-sources .margin-cue,
+    .doc-row:hover .margin-cue,
+    .calc-row:hover .margin-cue,
+    .note-line:hover .margin-cue,
+    .margin-cue.is-pinned {
+      opacity: 1;
+    }
+
+    .margin-cue.is-human {
+      color: var(--ink-secondary);
+      font-weight: 500;
+    }
+
+    /* Gentle focus flash when jumped from conversation — thin hairline underline, NO blue box */
+    .sync-focus {
+      animation: quiet-focus 1.9s var(--ease-out);
+    }
+
+    @keyframes quiet-focus {
+      0% { box-shadow: inset 0 -1.5px 0 var(--accent); }
+      65% { box-shadow: inset 0 -1.5px 0 var(--accent); }
+      100% { box-shadow: inset 0 -1.5px 0 transparent; }
+    }
+
+    /* Living Runnable Calculator — seamlessly integrated into the Artifact flow */
+    .calc-options {
+      display: flex;
+      flex-direction: column;
+      border-top: 1px solid var(--line-hairline);
+    }
+
+    .calc-row {
+      display: grid;
+      grid-template-columns: 20px 1fr auto auto;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 0;
+      border-bottom: 1px solid var(--line-hairline);
+      cursor: pointer;
+      transition: opacity var(--dur-fast);
+    }
+
+    .calc-radio {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 1.5px solid var(--line-strong);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: border-color var(--dur-fast);
+    }
+
+    .calc-row.is-selected .calc-radio {
+      border-color: var(--accent);
+    }
+
+    .calc-row.is-selected .calc-radio::after {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    .calc-check {
+      width: 14px;
+      height: 14px;
+      border-radius: 3.5px;
+      border: 1.5px solid var(--line-strong);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      color: var(--accent-ink);
+      transition: background var(--dur-fast), border-color var(--dur-fast);
+    }
+
+    .calc-row.is-checked .calc-check {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .calc-label {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+    }
+
+    .calc-name {
+      font-size: var(--text-sm);
+      color: var(--ink-primary);
+    }
+
+    .calc-desc {
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+    }
+
+    .calc-price {
+      font-size: var(--text-sm);
+      color: var(--ink-primary);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-left: 8px;
+    }
+
+    .step-btn {
+      width: 20px;
+      height: 20px;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--line-hairline);
+      color: var(--ink-secondary);
+      font-size: 12px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .step-btn:hover {
+      border-color: var(--line-strong);
+      color: var(--ink-primary);
+    }
+
+    .calc-summary {
+      padding-top: 16px;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .calc-total-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+
+    .calc-total-label {
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+    }
+
+    .calc-total {
+      font-family: var(--font-display);
+      font-size: 22px;
+      font-weight: 560;
+      letter-spacing: -0.02em;
+      color: var(--ink-primary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .calc-budget {
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .calc-snapshots {
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+    }
+
+    .snap-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .snap-btn {
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+      padding-bottom: 1px;
+      border-bottom: 1px solid transparent;
+    }
+
+    .snap-btn.is-active {
+      color: var(--ink-primary);
+      border-bottom-color: var(--ink-primary);
+    }
+
+    /* Editorial Note Lines (minimal checklist/notes) */
+    .note-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .note-line {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: var(--text-doc);
+      line-height: 1.65;
+      color: var(--ink-primary);
+    }
+
+    .note-bullet {
+      color: var(--ink-faint);
+      margin-right: 8px;
+      user-select: none;
+    }
+
+    .note-text-wrap {
+      flex: 1;
+      min-width: 0;
+    }
+
+    /* Contextual Handback Bar — appears silently only when human edits */
+    .handback-bar {
+      display: none;
+      flex-shrink: 0;
+      padding: 12px 24px;
+      border-top: 1px solid var(--line-strong);
+      background: var(--bg-elevated);
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .handback-bar.is-visible {
+      display: flex;
+    }
+
+    .handback-info {
+      font-size: var(--text-xs);
+      color: var(--ink-secondary);
+      line-height: 1.45;
+    }
+
+    .handback-info strong {
+      color: var(--ink-primary);
+      font-weight: 540;
+    }
+
+    /* =========================================================================
+       CONTEXTUAL SOLID POPOVERS / SHEETS (On-demand, never always-on audit wall)
+       ========================================================================= */
+    .sheet-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: var(--scrim);
+      z-index: 40;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .sheet-backdrop.is-open {
+      display: flex;
+    }
+
+    .sheet {
+      width: 100%;
+      max-width: 460px;
+      max-height: 88%;
+      overflow-y: auto;
+      background: var(--bg-elevated);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sheet);
+      padding: 22px 24px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .sheet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .sheet-title {
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 560;
+      color: var(--ink-primary);
+    }
+
+    .sheet-close {
+      font-size: var(--text-xs);
+      color: var(--ink-muted);
+      padding: 4px 8px;
+      border-radius: var(--radius-xs);
+    }
+
+    .sheet-close:hover {
+      background: var(--bg-hover);
+      color: var(--ink-primary);
+    }
+
+    .sheet-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .sheet-row {
+      padding: 13px 0;
+      border-top: 1px solid var(--line-hairline);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .sheet-row:last-child {
+      padding-bottom: 2px;
+    }
+
+    .sheet-row-text {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .sheet-row-title {
+      font-size: var(--text-sm);
+      font-weight: 540;
+      color: var(--ink-primary);
+    }
+
+    .sheet-row-desc {
+      font-size: var(--text-xs);
+      color: var(--ink-secondary);
+      line-height: 1.55;
+    }
+
+    .sheet-row-action {
+      flex-shrink: 0;
+      padding-top: 1px;
+    }
+
+    /* Version Drawer anchored quietly under Artifact header */
+    .version-popover {
+      display: none;
+      position: absolute;
+      top: 54px;
+      left: 24px;
+      right: 24px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--line-strong);
+      border-top: none;
+      border-radius: 0 0 var(--radius-md) var(--radius-md);
+      box-shadow: var(--shadow-sheet);
+      padding: 8px 18px 14px;
+      z-index: 20;
+    }
+
+    .version-popover.is-open {
+      display: block;
+    }
+
+    .ver-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--line-hairline);
+      font-size: var(--text-xs);
+    }
+
+    .ver-row:last-child {
+      border-bottom: none;
+    }
+
+    .ver-main {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .ver-head {
+      color: var(--ink-primary);
+      font-weight: 540;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .ver-note {
+      color: var(--ink-secondary);
+      line-height: 1.45;
+    }
+
+    /* Quiet inline toast for honest feedback */
+    .toast {
+      position: fixed;
+      left: 50%;
+      top: 66px;
+      transform: translate(-50%, -6px);
+      opacity: 0;
+      pointer-events: none;
+      background: var(--ink-primary);
+      color: var(--bg-elevated);
+      padding: 8px 16px;
+      border-radius: var(--radius-pill);
+      font-size: var(--text-xs);
+      box-shadow: var(--shadow-sheet);
+      z-index: 60;
+      transition: opacity var(--dur-med) var(--ease-out), transform var(--dur-med) var(--ease-out);
+      max-width: 90%;
+      text-align: center;
+    }
+
+    .toast.is-shown {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+
+    /* =========================================================================
+       MOBILE RESPONSIVE (<= 900px: single center column + solid slide drawers)
+       ========================================================================= */
+    .drawer-scrim {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: var(--scrim);
+      z-index: 25;
+    }
+
+    .drawer-scrim.is-open {
+      display: block;
+    }
+
+    @media (max-width: 900px) {
+      .workspace {
+        grid-template-columns: 1fr;
+      }
+
+      .mobile-btn {
+        display: inline-flex;
+      }
+
+      .top-bar {
+        padding: 0 14px;
+      }
+
+      .space-sub-sep,
+      .space-boundary-btn {
+        display: none;
+      }
+
+      .stream-scroll {
+        padding: 20px 16px 28px;
+      }
+
+      .composer-wrap {
+        padding: 0 14px 14px;
+      }
+
+      .decision-block {
+        margin-left: 0;
+      }
+
+      .rail {
+        position: fixed;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 276px;
+        max-width: 84%;
+        z-index: 30;
+        transform: translateX(-100%);
+        transition: transform var(--dur-med) var(--ease-out);
+        box-shadow: var(--shadow-sheet);
+      }
+
+      .rail.is-mobile-open {
+        transform: translateX(0);
+      }
+
+      .artifact {
+        position: fixed;
+        top: 0;
+        bottom: 0;
+        right: 0;
+        width: 420px;
+        max-width: 92%;
+        z-index: 30;
+        transform: translateX(100%);
+        transition: transform var(--dur-med) var(--ease-out);
+        box-shadow: var(--shadow-sheet);
+      }
+
+      .artifact.is-mobile-open {
+        transform: translateX(0);
+      }
+
+      .artifact-scroll {
+        padding: 22px 20px 36px;
+      }
+    }
+
+    /* Subtle custom scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--line-hairline); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--line-strong); }
+  </style>
+</head>
+<body>
+  <div class="workspace" id="workspace">
+    <!-- =====================================================================
+         COLUMN 1 · LEFT RAIL (Spaces + Background Continuity + Theme Controls)
+         ===================================================================== -->
+    <aside class="rail" id="rail" aria-label="空间与后台工作">
+      <div class="rail-head">
+        <div class="brand">
+          <span class="brand-logo" id="brandLogo" aria-hidden="true"></span>
+          <span class="brand-name">Silan</span>
+        </div>
+        <button class="device-trigger" id="deviceBtn" type="button" title="查看跨设备与权限">
+          <span class="dot-online"></span>
+          <span>2 台设备</span>
+        </button>
+      </div>
+
+      <div class="rail-scroll">
+        <div class="rail-section">
+          <div class="rail-label">空间</div>
+          <div class="space-list" id="spaceList"></div>
+        </div>
+
+        <div class="rail-section">
+          <div class="rail-label">后台与接续</div>
+          <div class="tray-list" id="trayList"></div>
+        </div>
+      </div>
+
+      <div class="rail-foot" aria-label="外观切换">
+        <div class="pref-row">
+          <span>底色</span>
+          <div class="seg" role="group" aria-label="底色选择">
+            <button class="seg-btn is-on" type="button" data-pref="surface" data-val="paper">暖纸</button>
+            <button class="seg-btn" type="button" data-pref="surface" data-val="porcelain">素瓷</button>
+          </div>
+        </div>
+        <div class="pref-row">
+          <span>钴蓝</span>
+          <div class="seg" role="group" aria-label="钴蓝角色">
+            <button class="seg-btn is-on" type="button" data-pref="accent" data-val="cobalt">焦点</button>
+            <button class="seg-btn" type="button" data-pref="accent" data-val="mono">近单色</button>
+          </div>
+        </div>
+        <div class="pref-row">
+          <span>明暗</span>
+          <div class="seg" role="group" aria-label="明暗模式">
+            <button class="seg-btn is-on" type="button" data-pref="theme" data-val="light">浅色</button>
+            <button class="seg-btn" type="button" data-pref="theme" data-val="dark">深色</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- =====================================================================
+         COLUMN 2 · CENTER STREAM (Continuity, Judgment, Decisions, Composer)
+         ===================================================================== -->
+    <main class="center" aria-label="共事流">
+      <header class="top-bar">
+        <div class="top-left">
+          <button class="mobile-btn" id="openRailBtn" type="button">空间</button>
+          <span class="space-heading" id="spaceHeading">搬进新居</span>
+          <span class="space-sub-sep">·</span>
+          <button class="space-boundary-btn" id="boundaryBtn" type="button">与林岚共享 · 私人记忆隔离</button>
+        </div>
+        <div class="top-actions">
+          <button class="quiet-btn" id="governanceBtn" type="button">权限与控制</button>
+          <button class="mobile-btn" id="openArtifactBtn" type="button">成果</button>
+        </div>
+      </header>
+
+      <div class="stream-scroll" id="streamScroll">
+        <div class="stream-inner" id="streamInner"></div>
+      </div>
+
+      <div class="composer-wrap">
+        <div class="composer-inner">
+          <div class="presence-strip" id="presenceStrip"></div>
+          <div class="composer-box">
+            <textarea
+              id="composerInput"
+              class="composer-input"
+              rows="1"
+              placeholder="接着交代 Silan，或直接修改右侧成果……"
+              aria-label="输入消息"
+            ></textarea>
+            <div class="composer-bar">
+              <div class="composer-context">
+                <span id="composerTarget">关联：搬家总控与费用清单 v4</span>
+                <button class="text-action is-accent" id="previewThinkingBtn" type="button">试看「思考中」</button>
+              </div>
+              <button class="composer-send" id="sendBtn" type="button">发送</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- =====================================================================
+         COLUMN 3 · RIGHT ARTIFACT PANEL (Editable, Runnable, Versioned)
+         ===================================================================== -->
+    <section class="artifact" id="artifactPanel" aria-label="共同成果">
+      <header class="artifact-head">
+        <div class="artifact-head-left">
+          <span class="artifact-kind" id="artifactKind">可运行成果 · 离线可用</span>
+          <button class="version-btn" id="versionBtn" type="button">v4 · 刚才 ▾</button>
+        </div>
+        <div class="top-actions">
+          <button class="source-toggle" id="sourceToggleBtn" type="button" aria-pressed="false">修订来源</button>
+          <button class="mobile-btn" id="closeArtifactBtn" type="button">收起</button>
+        </div>
+      </header>
+
+      <div class="version-popover" id="versionPopover" role="dialog" aria-label="版本演进"></div>
+
+      <div class="artifact-scroll" id="artifactScroll"></div>
+
+      <div class="handback-bar" id="handbackBar">
+        <div class="handback-info" id="handbackInfo">
+          <strong>已保存你的修改</strong> · 手改已受保护
+        </div>
+        <div class="btn-group">
+          <button class="btn btn-ghost" id="keepLocalBtn" type="button">先留本地</button>
+          <button class="btn btn-primary" id="handbackBtn" type="button">让 Silan 接着处理</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Mobile drawer scrim -->
+  <div class="drawer-scrim" id="drawerScrim"></div>
+
+  <!-- Contextual Solid Sheet (Permissions / Devices / Space lifecycle) -->
+  <div class="sheet-backdrop" id="sheetBackdrop" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="sheet">
+      <div class="sheet-head">
+        <span class="sheet-title" id="sheetTitle">空间权限与设备</span>
+        <button class="sheet-close" id="sheetCloseBtn" type="button">关闭</button>
+      </div>
+      <div id="sheetBody"></div>
+    </div>
+  </div>
+
+  <!-- Quiet Feedback Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      /* =====================================================================
+         IMMUTABLE LOGO SVGS (exact geometry from packages/ui/logo/)
+         ===================================================================== */
+      const LOGO_QUARTER_GLASS = `
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="220 220 710 710" role="img" aria-label="Silan Logo Quarter Glass">
+          <defs>
+            <clipPath id="smf-quad"><rect width="896" height="896"/></clipPath>
+            <clipPath id="smf-cp"><path d="M0 -550.4A115.2 115.2 0 0 1 -47.71 -560.74A169.92 169.92 0 0 0 -248.43 -297.08L-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31L248.43 -297.08A169.92 169.92 0 0 0 47.71 -560.74A115.2 115.2 0 0 1 0 -550.4Z"/></clipPath>
+            <linearGradient id="smf-gs" x1="0.15" y1="0" x2="0.85" y2="1"><stop offset="0%" stop-color="#5B98EE" stop-opacity="0.80"/><stop offset="52%" stop-color="#2F5FA8" stop-opacity="0.88"/><stop offset="100%" stop-color="#1D4487" stop-opacity="0.84"/></linearGradient>
+            <linearGradient id="smf-gt" x1="0.10" y1="0" x2="0.90" y2="1"><stop offset="0%" stop-color="#76B4FA" stop-opacity="0.82"/><stop offset="52%" stop-color="#366FC4" stop-opacity="0.88"/><stop offset="100%" stop-color="#224D94" stop-opacity="0.84"/></linearGradient>
+            <linearGradient id="smf-spec-s" x1="0.15" y1="0" x2="0.85" y2="1"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/><stop offset="50%" stop-color="#D4ECFF" stop-opacity="0.62"/><stop offset="100%" stop-color="#234F96" stop-opacity="0.65"/></linearGradient>
+            <linearGradient id="smf-spec-t" x1="0.15" y1="0" x2="0.85" y2="1"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/><stop offset="50%" stop-color="#D4ECFF" stop-opacity="0.68"/><stop offset="100%" stop-color="#234F96" stop-opacity="0.72"/></linearGradient>
+            <linearGradient id="smf-eye" x1="0" y1="1" x2="1" y2="0"><stop offset="0%" stop-color="#A0E4FF" stop-opacity="0.64"/><stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.98"/><stop offset="100%" stop-color="#A0E4FF" stop-opacity="0.64"/></linearGradient>
+          </defs>
+          <g clip-path="url(#smf-quad)"><g transform="translate(896 896)">
+            <g transform="rotate(-72)"><g clip-path="url(#smf-cp)">
+              <path d="M0 -550.4A115.2 115.2 0 0 1 -47.71 -560.74A169.92 169.92 0 0 0 -248.43 -297.08L-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31L248.43 -297.08A169.92 169.92 0 0 0 47.71 -560.74A115.2 115.2 0 0 1 0 -550.4Z" fill="url(#smf-gs)"/>
+              <path d="M-87.23 -104.31L-248.43 -297.08A169.92 169.92 0 0 1 -47.71 -560.74A115.2 115.2 0 0 0 0 -550.4A115.2 115.2 0 0 0 47.71 -560.74A169.92 169.92 0 0 1 248.43 -297.08L87.23 -104.31" fill="none" stroke="url(#smf-spec-s)" stroke-width="22" opacity="0.22"/>
+              <path d="M-87.23 -104.31L-248.43 -297.08A169.92 169.92 0 0 1 -47.71 -560.74A115.2 115.2 0 0 0 0 -550.4A115.2 115.2 0 0 0 47.71 -560.74A169.92 169.92 0 0 1 248.43 -297.08L87.23 -104.31" fill="none" stroke="url(#smf-spec-s)" stroke-width="10"/>
+              <path d="M-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31" fill="none" stroke="url(#smf-eye)" stroke-width="11"/>
+            </g></g>
+            <g clip-path="url(#smf-cp)">
+              <path d="M0 -550.4A115.2 115.2 0 0 1 -47.71 -560.74A169.92 169.92 0 0 0 -248.43 -297.08L-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31L248.43 -297.08A169.92 169.92 0 0 0 47.71 -560.74A115.2 115.2 0 0 1 0 -550.4Z" fill="url(#smf-gt)"/>
+              <path d="M-87.23 -104.31L-248.43 -297.08A169.92 169.92 0 0 1 -47.71 -560.74A115.2 115.2 0 0 0 0 -550.4A115.2 115.2 0 0 0 47.71 -560.74A169.92 169.92 0 0 1 248.43 -297.08L87.23 -104.31" fill="none" stroke="url(#smf-spec-t)" stroke-width="24" opacity="0.24"/>
+              <path d="M-87.23 -104.31L-248.43 -297.08A169.92 169.92 0 0 1 -47.71 -560.74A115.2 115.2 0 0 0 0 -550.4A115.2 115.2 0 0 0 47.71 -560.74A169.92 169.92 0 0 1 248.43 -297.08L87.23 -104.31" fill="none" stroke="url(#smf-spec-t)" stroke-width="11"/>
+              <path d="M-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31" fill="none" stroke="url(#smf-eye)" stroke-width="11"/>
+            </g>
+          </g></g>
+        </svg>`;
+
+      const LOGO_THINKING_GLASS = LOGO_QUARTER_GLASS
+        .replaceAll('smf-', 'smf2-');
+
+      const LOGO_MONO = `
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="296 324 608 580" role="img" aria-label="Silan Logo Monochrome">
+          <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="currentColor" fill-opacity="0.62"/>
+          <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="currentColor"/>
+        </svg>`;
+
+      /* =====================================================================
+         APPLICATION STATE (Rich Everyday Scenarios)
+         ===================================================================== */
+      const state = {
+        activeSpace: 'move',
+        showSources: false,
+        versionPopoverOpen: false,
+        provenanceOpen: false,
+        editingMemoryId: null,
+        thinking: false,
+        thinkingText: '正在按你的要求核对右侧清单……',
+
+        // Delegation & Devices state (living across interactions)
+        delegationActive: true,
+        macMiniGranted: true,
+        partnerShared: true,
+
+        // Background tasks (only canonical runtime status: 思考中 / 处理中 / 等待确认 / 已完成 / 未完成)
+        bgPhotoTask: {
+          status: '处理中',
+          done: 29,
+          total: 42,
+          device: '书房 Mac mini',
+          note: '按房间归类量房照片'
+        },
+
+        // Unknown external outcome (honest, never faked as 已完成)
+        elevatorStatus: '未完成', // '未完成' | '已完成' | 'manual'
+
+        // High-stakes confirmation
+        bookingStatus: '等待确认', // '等待确认' | '已完成' | 'draft' | 'cancelled'
+
+        // Memories cited by Silan
+        memories: [
+          {
+            id: 'm1',
+            kind: '长期偏好 · 10 个月前「日常习惯」',
+            text: '体力密集的家务优先省心可靠，不为了省小钱折腾周末。'
+          },
+          {
+            id: 'm2',
+            kind: '本次例外 · 昨晚本空间',
+            text: '旧书房的松木书柜本次保留并拆装搬走，不列入断舍离。'
+          }
+        ],
+
+        // Space 1: Moving Home Artifact state
+        moveArtifact: {
+          version: 'v4',
+          reverted: false,
+          snapshot: 'current', // 'current' | 'lastweek'
+          date: '1 月 11 日（周六）09:00',
+          dateSource: '我 · 3 周前',
+          dateHumanEdited: false,
+          bookshelfNote: '旧书房松木书柜高 2.18m，超电梯限高 3cm，需拆门板与顶盖入梯',
+          bookshelfSource: 'Silan · 14:12',
+          bookshelfHumanEdited: false,
+          provider: 'shunan', // 'shunan' | 'anxin' | 'kuaiyun'
+          includeBookshelf: true,
+          includeCleaning: false,
+          boxCount: 24,
+          budget: 3500,
+          depositPaid: 0,
+          pendingEdits: [],
+          versions: [
+            { id: 'v4', who: 'Silan', time: '今天 14:12', note: '补齐 3 家搬家报价，按松木书柜尺寸加入拆装项' },
+            { id: 'v3', who: '我与 Silan', time: '3 天前', note: '加入离线费用试算，演进为可运行成果（未扩大权限）' },
+            { id: 'v2', who: '林岚', time: '昨晚 21:40', note: '补充主卧与书房实测尺寸，标记保留松木书柜' },
+            { id: 'v1', who: '我', time: '3 周前', note: '新建搬家事项清单' }
+          ]
+        },
+
+        // Space 2: Weekend Baking Artifact state (quiet personal runnable app)
+        bakeArtifact: {
+          version: 'v6',
+          batches: 2,
+          includeGiftBox: true,
+          butterPrice: 46,
+          note: '周六上午烤完给楼下邻居带两盒，少放 10% 糖。',
+          noteHumanEdited: false,
+          pendingEdits: [],
+          versions: [
+            { id: 'v6', who: '我', time: '上周日', note: '调低黄油曲奇糖量，保留原配方计算' },
+            { id: 'v5', who: 'Silan', time: '上个月', note: '增加包装盒单价与多炉份量换算' },
+            { id: 'v1', who: '我', time: '半年前', note: '记下第一次家庭烘焙原料清单' }
+          ]
+        },
+
+        // Extra appended dialogue turns
+        extraTurns: {
+          move: [],
+          bake: []
+        }
+      };
+
+      const SPACES = [
+        { id: 'move', name: '搬进新居', interactive: true },
+        { id: 'bake', name: '周末烘焙小账', interactive: true },
+        { id: 'parents', name: '爸妈年度体检', meta: '私人 · 上周更新', interactive: false },
+        { id: 'kyoto', name: '秋季旅行备忘', meta: '私人 · 已整理', interactive: false }
+      ];
+
+      const PROVIDERS = [
+        { id: 'shunan', name: '顺安搬家 · 全屋打包', desc: '4.2m 厢车，含拆装保护与保险', price: 2480, source: 'Silan · 14:12' },
+        { id: 'anxin', name: '安心家搬 · 半打包', desc: '仅大件保护，衣物杂物自行装箱', price: 1680, source: 'Silan · 14:12' },
+        { id: 'kuaiyun', name: '快捷货运 · 仅运输', desc: '不含搬运上楼，需自行装卸', price: 920, source: 'Silan · 14:12' }
+      ];
+
+      /* =====================================================================
+         DOM REFERENCES
+         ===================================================================== */
+      const htmlEl = document.documentElement;
+      const brandLogoEl = document.getElementById('brandLogo');
+      const spaceListEl = document.getElementById('spaceList');
+      const trayListEl = document.getElementById('trayList');
+      const spaceHeadingEl = document.getElementById('spaceHeading');
+      const boundaryBtnEl = document.getElementById('boundaryBtn');
+      const streamInnerEl = document.getElementById('streamInner');
+      const streamScrollEl = document.getElementById('streamScroll');
+      const presenceStripEl = document.getElementById('presenceStrip');
+      const composerInputEl = document.getElementById('composerInput');
+      const composerTargetEl = document.getElementById('composerTarget');
+      const artifactPanelEl = document.getElementById('artifactPanel');
+      const artifactKindEl = document.getElementById('artifactKind');
+      const versionBtnEl = document.getElementById('versionBtn');
+      const versionPopoverEl = document.getElementById('versionPopover');
+      const sourceToggleBtnEl = document.getElementById('sourceToggleBtn');
+      const artifactScrollEl = document.getElementById('artifactScroll');
+      const handbackBarEl = document.getElementById('handbackBar');
+      const handbackInfoEl = document.getElementById('handbackInfo');
+      const sheetBackdropEl = document.getElementById('sheetBackdrop');
+      const sheetTitleEl = document.getElementById('sheetTitle');
+      const sheetBodyEl = document.getElementById('sheetBody');
+      const railEl = document.getElementById('rail');
+      const drawerScrimEl = document.getElementById('drawerScrim');
+      const toastEl = document.getElementById('toast');
+
+      let toastTimer = null;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('is-shown');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('is-shown'), 2600);
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function statusHtml(label) {
+        const clsMap = {
+          '处理中': 'status-running',
+          '思考中': 'status-running',
+          '等待确认': 'status-wait',
+          '已完成': 'status-done',
+          '未完成': 'status-incomplete'
+        };
+        const cls = clsMap[label] || 'status-done';
+        return `<span class="status-chip ${cls}"><span class="status-dot"></span><span>${label}</span></span>`;
+      }
+
+      function calcMoveTotal() {
+        if (state.moveArtifact.snapshot === 'lastweek') return 2150;
+        const p = PROVIDERS.find(x => x.id === state.moveArtifact.provider) || PROVIDERS[0];
+        let sum = p.price;
+        if (state.moveArtifact.includeBookshelf && !state.moveArtifact.reverted) sum += 260;
+        if (state.moveArtifact.includeCleaning) sum += 480;
+        sum += state.moveArtifact.boxCount * 8;
+        return sum;
+      }
+
+      /* =====================================================================
+         RENDER · LEFT RAIL
+         ===================================================================== */
+      function renderBrandLogo() {
+        const accent = htmlEl.dataset.accent;
+        // Brand logo keeps glass mark in cobalt mode, quiet mono mark in mono mode
+        brandLogoEl.innerHTML = accent === 'cobalt' ? LOGO_QUARTER_GLASS : LOGO_MONO;
+      }
+
+      function renderSpaces() {
+        const moveSub = [];
+        if (state.partnerShared) moveSub.push('与林岚共享');
+        else moveSub.push('仅自己可见');
+        if (state.bookingStatus === '等待确认') moveSub.push('等待确认');
+        else if (state.bgPhotoTask.status === '处理中') moveSub.push('处理中');
+        else moveSub.push('已完成');
+
+        spaceListEl.innerHTML = SPACES.map(s => {
+          const isActive = s.id === state.activeSpace;
+          let meta = s.meta || '';
+          let dot = '';
+          if (s.id === 'move') {
+            meta = moveSub.join(' · ');
+            if (state.bookingStatus === '等待确认') {
+              dot = `<span class="status-dot" style="background:transparent;border:1.5px solid var(--state-wait);"></span>`;
+            } else if (state.bgPhotoTask.status === '处理中') {
+              dot = `<span class="status-dot" style="background:var(--state-running);"></span>`;
+            }
+          } else if (s.id === 'bake') {
+            meta = '私人 · 可运行成果';
+          }
+          return `
+            <button class="space-item ${isActive ? 'is-active' : ''}" type="button" data-space="${s.id}">
+              <div class="space-item-top">
+                <span class="space-item-name">${s.name}</span>
+                <span class="space-indicator">${dot}</span>
+              </div>
+              <span class="space-item-meta">${meta}</span>
+            </button>
+          `;
+        }).join('');
+      }
+
+      function renderTray() {
+        const items = [];
+
+        // 1. Cross-device background task
+        items.push(`
+          <div class="tray-item" data-tray="photo">
+            <div class="tray-top">
+              <span class="tray-title">整理量房照片 (${state.bgPhotoTask.done}/${state.bgPhotoTask.total})</span>
+              ${statusHtml(state.bgPhotoTask.status)}
+            </div>
+            <div class="tray-sub">
+              <span>${state.bgPhotoTask.device}</span>
+              ${state.bgPhotoTask.status === '处理中'
+                ? `<button class="tray-stop" type="button" data-action="stop-photo">停止</button>`
+                : `<span>已保留 29 张</span>`}
+            </div>
+          </div>
+        `);
+
+        // 2. Pending booking confirmation (if still waiting)
+        if (state.bookingStatus === '等待确认') {
+          items.push(`
+            <button class="tray-item" type="button" data-jump="decision">
+              <div class="tray-top">
+                <span class="tray-title">预订顺安搬家并付定金</span>
+                ${statusHtml('等待确认')}
+              </div>
+              <div class="tray-sub"><span>搬进新居 · ¥500</span><span>去确认</span></div>
+            </button>
+          `);
+        }
+
+        // 3. Unknown outcome elevator item (if still 未完成)
+        if (state.elevatorStatus === '未完成') {
+          items.push(`
+            <button class="tray-item" type="button" data-jump="elevator">
+              <div class="tray-top">
+                <span class="tray-title">物业货运电梯预约</span>
+                ${statusHtml('未完成')}
+              </div>
+              <div class="tray-sub"><span>提交结果未知</span><span>去核实</span></div>
+            </button>
+          `);
+        }
+
+        trayListEl.innerHTML = items.join('');
+      }
+
+      /* =====================================================================
+         RENDER · CENTER STREAM
+         ===================================================================== */
+      function renderHeader() {
+        if (state.activeSpace === 'move') {
+          spaceHeadingEl.textContent = '搬进新居';
+          boundaryBtnEl.textContent = state.partnerShared
+            ? '与林岚共享 · 私人记忆隔离'
+            : '仅自己可见 · 已停止共享';
+          composerTargetEl.textContent = `关联：搬家总控与费用清单 ${state.moveArtifact.version}`;
+        } else {
+          spaceHeadingEl.textContent = '周末烘焙小账';
+          boundaryBtnEl.textContent = '私人空间 · 离线可用';
+          composerTargetEl.textContent = `关联：配方成本与份量换算 ${state.bakeArtifact.version}`;
+        }
+      }
+
+      function renderPresence() {
+        if (state.activeSpace === 'move' && state.bgPhotoTask.status === '处理中') {
+          presenceStripEl.innerHTML = `
+            <div class="presence-left">
+              ${statusHtml('处理中')}
+              <span>书房 Mac mini 正在归类量房照片 (${state.bgPhotoTask.done}/${state.bgPhotoTask.total}) · 离页不中断</span>
+            </div>
+            <button class="text-action" type="button" data-action="stop-photo">停止</button>
+          `;
+        } else if (state.activeSpace === 'move' && !state.delegationActive) {
+          presenceStripEl.innerHTML = `
+            <div class="presence-left">
+              <span>本空间持续托付已收回 · 后续修改需逐次确认</span>
+            </div>
+          `;
+        } else {
+          presenceStripEl.innerHTML = `
+            <div class="presence-left">
+              <span>本地优先 · 成果可随时直接编辑与带走</span>
+            </div>
+          `;
+        }
+      }
+
+      function renderMoveStream() {
+        const total = calcMoveTotal().toLocaleString('zh-CN');
+
+        // Build Memory Provenance rows
+        const memRows = state.memories.length
+          ? state.memories.map(m => {
+              const isEditing = state.editingMemoryId === m.id;
+              return `
+                <div class="mem-row" data-mem-id="${m.id}">
+                  <div class="mem-content">
+                    <span class="mem-kind">${escapeHtml(m.kind)}</span>
+                    ${isEditing
+                      ? `<input class="mem-edit-input" id="memInput-${m.id}" value="${escapeHtml(m.text)}" />`
+                      : `<span class="mem-text">${escapeHtml(m.text)}</span>`}
+                  </div>
+                  <div class="mem-actions">
+                    ${isEditing
+                      ? `<button class="text-action is-accent" type="button" data-mem-save="${m.id}">保存</button>
+                         <button class="text-action" type="button" data-mem-cancel="1">取消</button>`
+                      : `<button class="text-action" type="button" data-mem-edit="${m.id}">纠正</button>
+                         <button class="text-action is-danger" type="button" data-mem-forget="${m.id}">遗忘</button>`}
+                  </div>
+                </div>
+              `;
+            }).join('')
+          : `<div class="mem-row"><span class="mem-kind">相关记忆已遗忘，后续将不再依据旧偏好推荐。</span></div>`;
+
+        // Unknown Outcome block (honest, calm, prose-first)
+        let elevatorHtml = '';
+        if (state.elevatorStatus === '未完成') {
+          elevatorHtml = `
+            <div class="honest-notice" id="elevatorBlock">
+              <div class="honest-head">
+                <span>物业货运电梯预约</span>
+                ${statusHtml('未完成')}
+              </div>
+              <p class="honest-copy">
+                我已在右侧清单记下 1 月 11 日 09:00–11:00 的建议时段；但提交物业预约时网络断开，目前无法确认对方是否已受理。为避免重复占档，我没有自动重试。
+              </p>
+              <div class="honest-actions">
+                <button class="text-action is-accent" type="button" data-action="confirm-elevator">我收到物业短信了，记为已预约</button>
+                <button class="text-action" type="button" data-action="manual-elevator">先由我直接联系物业</button>
+              </div>
+            </div>
+          `;
+        } else if (state.elevatorStatus === '已完成') {
+          elevatorHtml = `
+            <div class="sync-ledger" id="elevatorBlock">
+              <div class="sync-left">
+                ${statusHtml('已完成')}
+                <span>你已核实物业短信，1 月 11 日货运电梯时段已确认。</span>
+              </div>
+            </div>
+          `;
+        } else {
+          elevatorHtml = `
+            <div class="sync-ledger" id="elevatorBlock">
+              <div class="sync-left">
+                ${statusHtml('未完成')}
+                <span>货运电梯预约已交回你亲自联系物业，Silan 不再提交。</span>
+              </div>
+            </div>
+          `;
+        }
+
+        // High-stakes confirmation block
+        let decisionHtml = '';
+        if (state.bookingStatus === '等待确认') {
+          decisionHtml = `
+            <div class="decision-block" id="decisionBlock">
+              <div class="decision-top">
+                <span class="decision-title">预订顺安搬家档期并支付定金</span>
+                ${statusHtml('等待确认')}
+              </div>
+              <div class="decision-facts">
+                <span class="fact-k">对外承诺</span>
+                <span class="fact-v">向顺安搬家发送 1 月 11 日（周六）正式预订确认，发出后不可撤回</span>
+                <span class="fact-k">真实付款</span>
+                <span class="fact-v tabular">收款方：顺安搬家服务有限公司 · <strong>¥500</strong>（单次定金，无续费）</span>
+              </div>
+              <div class="decision-foot">
+                <span class="decision-scope">仅限本次确认，不会扩大后续付款或外发权限</span>
+                <div class="btn-group">
+                  <button class="btn btn-ghost" type="button" data-action="cancel-booking">暂不</button>
+                  <button class="btn btn-secondary" type="button" data-action="draft-booking">先存草稿</button>
+                  <button class="btn btn-primary" type="button" data-action="confirm-booking">确认并支付 ¥500</button>
+                </div>
+              </div>
+            </div>
+          `;
+        } else if (state.bookingStatus === '已完成') {
+          decisionHtml = `
+            <div class="decision-block is-resolved" id="decisionBlock">
+              <div class="decision-top">
+                <span class="decision-title">已向顺安搬家发送档期确认并支付定金 ¥500</span>
+                ${statusHtml('已完成')}
+              </div>
+              <span class="decision-scope">单号 SA-20260111 · 已计入右侧费用汇总，本次授权随之结束。</span>
+            </div>
+          `;
+        } else if (state.bookingStatus === 'draft') {
+          decisionHtml = `
+            <div class="decision-block is-resolved" id="decisionBlock">
+              <div class="decision-top">
+                <span class="decision-title">顺安搬家预订函已留作草稿</span>
+                ${statusHtml('未完成')}
+              </div>
+              <div class="decision-foot" style="padding-top:8px;border-top:none;">
+                <span class="decision-scope">未对外发送，未扣款。随时可重新确认。</span>
+                <button class="text-action is-accent" type="button" data-action="reopen-booking">重新打开确认</button>
+              </div>
+            </div>
+          `;
+        } else {
+          decisionHtml = `
+            <div class="decision-block is-resolved" id="decisionBlock">
+              <div class="decision-top">
+                <span class="decision-title">已取消本次预订确认</span>
+                ${statusHtml('未完成')}
+              </div>
+              <div class="decision-foot" style="padding-top:8px;border-top:none;">
+                <span class="decision-scope">零外发、零扣款。</span>
+                <button class="text-action is-accent" type="button" data-action="reopen-booking">重新考虑</button>
+              </div>
+            </div>
+          `;
+        }
+
+        // Extra appended turns from user chat / handback
+        const extraHtml = state.extraTurns.move.map(t => {
+          if (t.role === 'user') {
+            return `
+              <div class="user-turn">
+                <div class="user-bubble">${escapeHtml(t.text)}</div>
+                <span class="user-meta">${escapeHtml(t.time)}</span>
+              </div>
+            `;
+          }
+          return `
+            <div class="agent-turn">
+              <div class="agent-head">
+                <span class="agent-mark">${LOGO_MONO}</span>
+                <span class="turn-author">Silan</span>
+                <span>${escapeHtml(t.time)}</span>
+              </div>
+              <div class="agent-body"><p>${escapeHtml(t.text)}</p></div>
+            </div>
+          `;
+        }).join('');
+
+        streamInnerEl.innerHTML = `
+          <div class="return-brief">
+            <div class="return-kicker">
+              <span>承接昨晚 22:18 手机端交代</span>
+              <span>·</span>
+              <span>你离开期间后台保持推进</span>
+            </div>
+            Silan 已完成 3 家搬家公司比价并更新右侧清单（${state.moveArtifact.version}）；<strong>书房 Mac mini</strong> ${state.bgPhotoTask.status === '处理中' ? `正在整理量房照片（${state.bgPhotoTask.done}/${state.bgPhotoTask.total}）` : '的整理任务已停止并保留 29 张'}；另有 ${state.bookingStatus === '等待确认' ? '1 项需你确认' : '0 项待确认'}。
+          </div>
+
+          ${state.partnerShared ? `
+          <div class="collab-turn">
+            <div class="turn-meta">
+              <span class="collab-avatar">岚</span>
+              <span class="turn-author">林岚</span>
+              <span>昨晚 21:40 · 协作者留言</span>
+            </div>
+            <div class="collab-body">
+              我把新家主卧和书房的实测尺寸填进右侧清单了。旧书房那个松木书柜我还是想带走，别扔。
+            </div>
+          </div>` : ''}
+
+          <div class="agent-turn">
+            <div class="agent-head">
+              <span class="agent-mark">${LOGO_MONO}</span>
+              <span class="turn-author">Silan</span>
+              <span>今天 14:12</span>
+            </div>
+            <div class="agent-body">
+              <p>
+                我按你们的搬家日期与新家尺寸比完了三家报价，建议选<strong>顺安搬家全屋打包</strong>（当前试算合计 ¥${total}，仍在 ¥3,500 预算内），并为旧松木书柜加了拆装保护——它比新家货运电梯限高多出 3 厘米，拆下门板与顶盖即可平稳入梯。<button class="provenance-trigger" type="button" id="toggleProvenanceBtn">依据 · ${state.memories.length}</button>
+              </p>
+
+              <div class="provenance-panel ${state.provenanceOpen ? 'is-open' : ''}" id="provenancePanel">
+                ${memRows}
+              </div>
+
+              <div class="sync-ledger">
+                <div class="sync-left">
+                  ${statusHtml(state.moveArtifact.reverted ? '未完成' : '已完成')}
+                  <span>${state.moveArtifact.reverted
+                    ? '已撤回 Silan 的 v4 改动（保留你与林岚的手改）'
+                    : `更新<span class="sync-title">「搬家总控与费用清单」</span>至 ${state.moveArtifact.version}`}</span>
+                </div>
+                <div class="sync-actions">
+                  <button class="text-action is-accent" type="button" data-action="focus-artifact">对照右侧改动 →</button>
+                  ${state.moveArtifact.reverted
+                    ? `<button class="text-action" type="button" data-action="redo-v4">恢复 v4</button>`
+                    : `<button class="text-action" type="button" data-action="undo-v4">撤回此次改动</button>`}
+                </div>
+              </div>
+
+              ${elevatorHtml}
+            </div>
+          </div>
+
+          ${decisionHtml}
+
+          ${extraHtml}
+
+          <div class="thinking-line ${state.thinking ? 'is-active' : ''}" id="thinkingLine">
+            <span class="thinking-gem">${LOGO_THINKING_GLASS}</span>
+            <span class="thinking-label">思考中 · ${escapeHtml(state.thinkingText)}</span>
+            <span class="thinking-beam"></span>
+          </div>
+        `;
+      }
+
+      function renderBakeStream() {
+        const extraHtml = state.extraTurns.bake.map(t => {
+          if (t.role === 'user') {
+            return `
+              <div class="user-turn">
+                <div class="user-bubble">${escapeHtml(t.text)}</div>
+                <span class="user-meta">${escapeHtml(t.time)}</span>
+              </div>
+            `;
+          }
+          return `
+            <div class="agent-turn">
+              <div class="agent-head">
+                <span class="agent-mark">${LOGO_MONO}</span>
+                <span class="turn-author">Silan</span>
+                <span>${escapeHtml(t.time)}</span>
+              </div>
+              <div class="agent-body"><p>${escapeHtml(t.text)}</p></div>
+            </div>
+          `;
+        }).join('');
+
+        streamInnerEl.innerHTML = `
+          <div class="return-brief">
+            <div class="return-kicker">
+              <span>私人空间</span>
+              <span>·</span>
+              <span>当前无后台任务</span>
+            </div>
+            右侧《配方成本与份量换算》已演进为离线可运行成果（v6）。不打开对话也能直接调整炉数与原料成本。
+          </div>
+
+          <div class="agent-turn">
+            <div class="agent-head">
+              <span class="agent-mark">${LOGO_MONO}</span>
+              <span class="turn-author">Silan</span>
+              <span>上周日 16:05</span>
+            </div>
+            <div class="agent-body">
+              <p>已按你手改的减糖比例保留配方，没有改动历史烘烤记录。如果你这周末要多烤一炉给邻居，直接在右侧切到「2 炉」就能算出需要买的黄油和低粉。</p>
+              <div class="sync-ledger">
+                <div class="sync-left">
+                  ${statusHtml('已完成')}
+                  <span><span class="sync-title">「配方成本与份量换算」</span>v6 已就绪</span>
+                </div>
+                <div class="sync-actions">
+                  <button class="text-action is-accent" type="button" data-action="focus-bake">查看右侧工具 →</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          ${extraHtml}
+
+          <div class="thinking-line ${state.thinking ? 'is-active' : ''}" id="thinkingLine">
+            <span class="thinking-gem">${LOGO_THINKING_GLASS}</span>
+            <span class="thinking-label">思考中 · ${escapeHtml(state.thinkingText)}</span>
+            <span class="thinking-beam"></span>
+          </div>
+        `;
+      }
+
+      function renderStream() {
+        if (state.activeSpace === 'move') renderMoveStream();
+        else renderBakeStream();
+      }
+
+      /* =====================================================================
+         RENDER · RIGHT ARTIFACT PANEL (Spacious, Serene, Editable & Runnable)
+         ===================================================================== */
+      function renderVersionPopover() {
+        const versions = state.activeSpace === 'move' ? state.moveArtifact.versions : state.bakeArtifact.versions;
+        const currentVer = state.activeSpace === 'move' ? state.moveArtifact.version : state.bakeArtifact.version;
+        versionPopoverEl.classList.toggle('is-open', state.versionPopoverOpen);
+        versionPopoverEl.innerHTML = versions.map(v => `
+          <div class="ver-row">
+            <div class="ver-main">
+              <div class="ver-head">
+                <span>${v.id}</span>
+                <span style="font-weight:400;color:var(--ink-muted)">${v.who} · ${v.time}</span>
+              </div>
+              <div class="ver-note">${v.note}</div>
+            </div>
+            ${v.id === currentVer
+              ? `<span style="color:var(--ink-muted)">当前</span>`
+              : (state.activeSpace === 'move' && v.id === 'v3' && !state.moveArtifact.reverted
+                ? `<button class="text-action is-accent" type="button" data-action="undo-v4">撤回至此</button>`
+                : '')}
+          </div>
+        `).join('');
+      }
+
+      function renderMoveArtifact() {
+        const a = state.moveArtifact;
+        artifactKindEl.textContent = '可运行成果 · 离线可用';
+        versionBtnEl.textContent = `${a.version} · ${a.reverted ? '已撤回至 v3' : '刚才'} ▾`;
+
+        const total = calcMoveTotal();
+        const remain = a.budget - total;
+        const isLastWeek = a.snapshot === 'lastweek';
+
+        const providerRows = PROVIDERS.map(p => {
+          const selected = a.provider === p.id && !isLastWeek;
+          return `
+            <div class="calc-row ${selected ? 'is-selected' : ''}" data-provider="${p.id}" role="radio" aria-checked="${selected}" tabindex="0">
+              <span class="calc-radio"></span>
+              <span class="calc-label">
+                <span class="calc-name">${p.name}</span>
+                <span class="calc-desc">${p.desc}</span>
+              </span>
+              <span class="margin-cue">${p.source}</span>
+              <span class="calc-price">¥${p.price.toLocaleString('zh-CN')}</span>
+            </div>
+          `;
+        }).join('');
+
+        artifactScrollEl.innerHTML = `
+          <h1 class="doc-title">搬家总控与费用清单</h1>
+          <p class="doc-subtitle">
+            <span>由普通清单演进而来 · 离线可直接重算</span>
+            <span>·</span>
+            <span>点击正文可直接手改</span>
+          </p>
+
+          <section class="doc-section" id="artFacts">
+            <div class="doc-section-head">
+              <span class="doc-section-title">关键安排</span>
+            </div>
+            <div class="fact-list">
+              <div class="doc-row" id="artRowDate">
+                <span class="doc-row-k">搬家日期</span>
+                <div class="doc-row-v">
+                  <span class="editable-inline" contenteditable="true" data-edit-field="date" spellcheck="false">${escapeHtml(a.date)}</span>
+                </div>
+                <span class="margin-cue ${a.dateHumanEdited ? 'is-human is-pinned' : ''}">${a.dateSource}</span>
+              </div>
+
+              <div class="doc-row" id="artRowElevator">
+                <span class="doc-row-k">货运电梯</span>
+                <div class="doc-row-v">
+                  限高 2.15m · 09:00–11:00
+                  <span style="margin-left:8px;">${statusHtml(state.elevatorStatus === '已完成' ? '已完成' : '未完成')}</span>
+                </div>
+                <span class="margin-cue">林岚 · 昨晚</span>
+              </div>
+
+              <div class="doc-row" id="artRowBookshelf">
+                <span class="doc-row-k">特别保留</span>
+                <div class="doc-row-v">
+                  <span class="editable-inline" contenteditable="true" data-edit-field="bookshelfNote" spellcheck="false">${escapeHtml(a.bookshelfNote)}</span>
+                </div>
+                <span class="margin-cue ${a.bookshelfHumanEdited ? 'is-human is-pinned' : ''}">${a.bookshelfSource}</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="doc-section" id="artCalc">
+            <div class="doc-section-head">
+              <span class="doc-section-title">搬家费用试算</span>
+              <span class="snap-switch">
+                <button class="snap-btn ${!isLastWeek ? 'is-active' : ''}" type="button" data-snap="current">当前方案</button>
+                <button class="snap-btn ${isLastWeek ? 'is-active' : ''}" type="button" data-snap="lastweek">上周初版</button>
+              </span>
+            </div>
+
+            ${isLastWeek ? `
+              <div class="fact-list">
+                <div class="doc-row">
+                  <span class="doc-row-k">留存记录</span>
+                  <div class="doc-row-v">上周初步估算（半打包方案 + 20 纸箱，未含书柜拆装）</div>
+                  <span class="margin-cue is-pinned">v1 留存</span>
+                </div>
+              </div>
+            ` : `
+              <div class="calc-options" role="radiogroup" aria-label="搬家方案">
+                ${providerRows}
+              </div>
+
+              <div class="calc-options" style="border-top:none;">
+                ${!a.reverted ? `
+                <div class="calc-row ${a.includeBookshelf ? 'is-checked' : ''}" id="artRowAddon" data-toggle="includeBookshelf" role="checkbox" aria-checked="${a.includeBookshelf}" tabindex="0">
+                  <span class="calc-check">${a.includeBookshelf ? '✓' : ''}</span>
+                  <span class="calc-label">
+                    <span class="calc-name">松木书柜拆装与护角</span>
+                    <span class="calc-desc">按林岚留言与电梯限高补入</span>
+                  </span>
+                  <span class="margin-cue">Silan · 14:12</span>
+                  <span class="calc-price">+¥260</span>
+                </div>` : ''}
+
+                <div class="calc-row is-checked" style="cursor:default;">
+                  <span class="calc-check">✓</span>
+                  <span class="calc-label">
+                    <span class="calc-name">
+                      纸箱与气泡膜
+                      <span class="stepper">
+                        <button class="step-btn" type="button" data-box="-2" aria-label="减少纸箱">−</button>
+                        <span class="tabular">${a.boxCount} 个</span>
+                        <button class="step-btn" type="button" data-box="2" aria-label="增加纸箱">+</button>
+                      </span>
+                    </span>
+                    <span class="calc-desc">每个 ¥8，离线实时重算</span>
+                  </span>
+                  <span class="margin-cue">我 · 3 天前</span>
+                  <span class="calc-price">+¥${a.boxCount * 8}</span>
+                </div>
+              </div>
+            `}
+
+            <div class="calc-summary">
+              <div class="calc-total-wrap">
+                <span class="calc-total-label">预计合计</span>
+                <span class="calc-total">¥${total.toLocaleString('zh-CN')}</span>
+              </div>
+              <span class="calc-budget">
+                预算 ¥${a.budget.toLocaleString('zh-CN')} · ${remain >= 0 ? `余 ¥${remain}` : `超 ¥${Math.abs(remain)}`}${a.depositPaid ? ` · 已付定金 ¥${a.depositPaid}` : ''}
+              </span>
+            </div>
+          </section>
+
+          <section class="doc-section" style="margin-bottom:8px;">
+            <div class="doc-section-head">
+              <span class="doc-section-title">行前提醒</span>
+            </div>
+            <div class="note-list">
+              <div class="note-line">
+                <span class="note-text-wrap"><span class="note-bullet">·</span>新家主卧门宽 88cm，1.8m 床垫可斜入，无需拆床箱。</span>
+                <span class="margin-cue">林岚 · 昨晚</span>
+              </div>
+              <div class="note-line">
+                <span class="note-text-wrap"><span class="note-bullet">·</span>旧址水电燃气表拍照留底，退租交接当日核对。</span>
+                <span class="margin-cue">我 · 3 周前</span>
+              </div>
+            </div>
+          </section>
+        `;
+
+        // Handback bar visibility
+        if (a.pendingEdits.length > 0) {
+          handbackInfoEl.innerHTML = `<strong>已保存你的修改</strong>（${a.pendingEdits.length} 处）· 手改已受保护`;
+          handbackBarEl.classList.add('is-visible');
+        } else {
+          handbackBarEl.classList.remove('is-visible');
+        }
+      }
+
+      function renderBakeArtifact() {
+        const b = state.bakeArtifact;
+        artifactKindEl.textContent = '可运行成果 · 离线可用';
+        versionBtnEl.textContent = `${b.version} · 上周日 ▾`;
+
+        const flour = 250 * b.batches;
+        const butter = 140 * b.batches;
+        const sugar = 72 * b.batches;
+        const cost = Math.round((butter / 250) * b.butterPrice + (flour / 500) * 9 + (b.includeGiftBox ? 6 * b.batches : 0));
+
+        artifactScrollEl.innerHTML = `
+          <h1 class="doc-title">配方成本与份量换算</h1>
+          <p class="doc-subtitle">
+            <span>黄油曲奇（减糖版）· 无网无模型照常使用</span>
+          </p>
+
+          <section class="doc-section" id="bakeCalc">
+            <div class="doc-section-head">
+              <span class="doc-section-title">烘烤份量</span>
+              <div class="seg">
+                ${[1, 2, 3].map(n => `<button class="seg-btn ${b.batches === n ? 'is-on' : ''}" type="button" data-batch="${n}">${n} 炉</button>`).join('')}
+              </div>
+            </div>
+
+            <div class="fact-list">
+              <div class="doc-row">
+                <span class="doc-row-k">低筋面粉</span>
+                <div class="doc-row-v tabular">${flour} g</div>
+                <span class="margin-cue">我 · 半年前</span>
+              </div>
+              <div class="doc-row">
+                <span class="doc-row-k">发酵黄油</span>
+                <div class="doc-row-v tabular">${butter} g（按 ¥${b.butterPrice}/250g）</div>
+                <span class="margin-cue">Silan · 上个月</span>
+              </div>
+              <div class="doc-row">
+                <span class="doc-row-k">细砂糖</span>
+                <div class="doc-row-v tabular">${sugar} g（已减糖 10%）</div>
+                <span class="margin-cue is-human">我 · 上周日</span>
+              </div>
+            </div>
+
+            <div class="calc-options" style="border-top:none;">
+              <div class="calc-row ${b.includeGiftBox ? 'is-checked' : ''}" data-bake-box="1" role="checkbox" aria-checked="${b.includeGiftBox}" tabindex="0">
+                <span class="calc-check">${b.includeGiftBox ? '✓' : ''}</span>
+                <span class="calc-label">
+                  <span class="calc-name">伴手礼铁盒与油纸</span>
+                  <span class="calc-desc">每炉 ¥6</span>
+                </span>
+                <span class="margin-cue">Silan · 上个月</span>
+                <span class="calc-price">+¥${6 * b.batches}</span>
+              </div>
+            </div>
+
+            <div class="calc-summary">
+              <div class="calc-total-wrap">
+                <span class="calc-total-label">原料与包装估算</span>
+                <span class="calc-total">¥${cost}</span>
+              </div>
+              <span class="calc-budget">约出 ${b.batches * 28} 块 · 单炉 ¥${Math.round(cost / b.batches)}</span>
+            </div>
+          </section>
+
+          <section class="doc-section">
+            <div class="doc-section-head">
+              <span class="doc-section-title">个人备注</span>
+            </div>
+            <div class="note-list">
+              <div class="note-line">
+                <span class="note-text-wrap editable-inline" contenteditable="true" data-bake-note="1" spellcheck="false">${escapeHtml(b.note)}</span>
+                <span class="margin-cue ${b.noteHumanEdited ? 'is-human is-pinned' : ''}">${b.noteHumanEdited ? '我 · 刚改' : '我 · 上周日'}</span>
+              </div>
+            </div>
+          </section>
+        `;
+
+        if (b.pendingEdits.length > 0) {
+          handbackInfoEl.innerHTML = `<strong>已保存你的备注修改</strong> · 手改已受保护`;
+          handbackBarEl.classList.add('is-visible');
+        } else {
+          handbackBarEl.classList.remove('is-visible');
+        }
+      }
+
+      function renderArtifact() {
+        artifactPanelEl.classList.toggle('show-sources', state.showSources);
+        sourceToggleBtnEl.classList.toggle('is-on', state.showSources);
+        sourceToggleBtnEl.setAttribute('aria-pressed', String(state.showSources));
+        if (state.activeSpace === 'move') renderMoveArtifact();
+        else renderBakeArtifact();
+        renderVersionPopover();
+      }
+
+      /* =====================================================================
+         CONTEXTUAL SHEETS (Permissions, Devices, Sharing, Forget Space)
+         ===================================================================== */
+      function openSheet(mode) {
+        if (mode === 'devices') {
+          sheetTitleEl.textContent = '已连接设备与数据去向';
+          sheetBodyEl.innerHTML = `
+            <div class="sheet-list">
+              <div class="sheet-row">
+                <div class="sheet-row-text">
+                  <span class="sheet-row-title">当前电脑（本机）</span>
+                  <span class="sheet-row-desc">保存本空间成果与完整版本历史，离线可直接打开和编辑。</span>
+                </div>
+                <span class="sheet-row-action" style="font-size:var(--text-xs);color:var(--state-done);">当前使用</span>
+              </div>
+              <div class="sheet-row">
+                <div class="sheet-row-text">
+                  <span class="sheet-row-title">书房 Mac mini</span>
+                  <span class="sheet-row-desc">${state.macMiniGranted
+                    ? '获授权读取本地「量房照片」目录，原始照片留在家里电脑，仅回传尺寸与归类摘要。'
+                    : '权限已收回，无法继续读取目录或续跑旧任务。'}</span>
+                </div>
+                <div class="sheet-row-action">
+                  ${state.macMiniGranted
+                    ? `<button class="btn btn-secondary" type="button" data-sheet-action="revoke-mac">撤权</button>`
+                    : `<button class="btn btn-ghost" type="button" data-sheet-action="grant-mac">重新授权</button>`}
+                </div>
+              </div>
+              <div class="sheet-row">
+                <div class="sheet-row-text">
+                  <span class="sheet-row-title">手机端</span>
+                  <span class="sheet-row-desc">用于外出时查看进度、交代任务与处理确认，昨晚 22:18 曾同步本空间。</span>
+                </div>
+                <span class="sheet-row-action" style="font-size:var(--text-xs);color:var(--ink-muted);">已连接</span>
+              </div>
+            </div>
+          `;
+        } else {
+          sheetTitleEl.textContent = '「搬进新居」权限与控制';
+          sheetBodyEl.innerHTML = `
+            <div class="sheet-list">
+              <div class="sheet-row">
+                <div class="sheet-row-text">
+                  <span class="sheet-row-title">持续托付范围</span>
+                  <span class="sheet-row-desc">${state.delegationActive
+                    ? '允许 Silan 在本空间自主整理资料、更新清单草稿与比价（持续有效，直到你收回）。对外发送与真实付款始终须本人确认。'
+                    : '持续托付已收回。Silan 不可再自主写入或续跑旧任务；已落盘内容保留不动。'}</span>
+                </div>
+                <div class="sheet-row-action">
+                  ${state.delegationActive
+                    ? `<button class="btn btn-secondary" type="button" data-sheet-action="revoke-space">收回托付</button>`
+                    : `<button class="btn btn-ghost" type="button" data-sheet-action="restore-space">重新托付</button>`}
+                </div>
+              </div>
+
+              <div class="sheet-row">
+                <div class="sheet-row-text">
+                  <span class="sheet-row-title">共享给林岚</span>
+                  <span class="sheet-row-desc">${state.partnerShared
+                    ? '仅共享本空间成果与留言；你的其他空间、个人财务与私人记忆完全隔离。协作者留言不会直接触发本地写入。'
+                    : '已停止共享。后续更新不再同步给对方；此前已发出的历史摘录不在本地撤回范围内。'}</span>
+                </div>
+                <div class="sheet-row-action">
+                  ${state.partnerShared
+                    ? `<button class="btn btn-secondary" type="button" data-sheet-action="revoke-share">停止共享</button>`
+                    : `<button class="btn btn-ghost" type="button" data-sheet-action="restore-share">恢复共享</button>`}
+                </div>
+              </div>
+
+              <div class="sheet-row">
+                <div class="sheet-row-text">
+                  <span class="sheet-row-title">当前后台任务</span>
+                  <span class="sheet-row-desc">${state.bgPhotoTask.status === '处理中'
+                    ? `书房 Mac mini 正在整理量房照片（${state.bgPhotoTask.done}/${state.bgPhotoTask.total}）。停止仅中止后续步骤，已整理的 29 张保留。`
+                    : '后台整理已停止（未完成），已整理的 29 张保留在本地。'}</span>
+                </div>
+                <div class="sheet-row-action">
+                  ${state.bgPhotoTask.status === '处理中'
+                    ? `<button class="btn btn-secondary" type="button" data-sheet-action="stop-photo">停止</button>`
+                    : `<span style="font-size:var(--text-xs);color:var(--ink-muted);">已停止</span>`}
+                </div>
+              </div>
+
+              <div class="sheet-row">
+                <div class="sheet-row-text">
+                  <span class="sheet-row-title">归档或彻底遗忘</span>
+                  <span class="sheet-row-desc">归档可随时重新唤醒；彻底遗忘会清除受控范围内的原件、索引与派生记忆（已发送给外部或导出副本无法替你收回）。</span>
+                </div>
+                <div class="sheet-row-action">
+                  <button class="text-action is-danger" type="button" data-sheet-action="forget-hint">了解遗忘</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+        sheetBackdropEl.classList.add('is-open');
+      }
+
+      function closeSheet() {
+        sheetBackdropEl.classList.remove('is-open');
+      }
+
+      function closeMobileDrawers() {
+        railEl.classList.remove('is-mobile-open');
+        artifactPanelEl.classList.remove('is-mobile-open');
+        drawerScrimEl.classList.remove('is-open');
+      }
+
+      /* =====================================================================
+         INTERACTIVE BEHAVIORS
+         ===================================================================== */
+      function triggerThinking(label, onDone) {
+        state.thinking = true;
+        state.thinkingText = label;
+        renderPresence();
+        renderStream();
+        streamScrollEl.scrollTop = streamScrollEl.scrollHeight;
+        setTimeout(() => {
+          state.thinking = false;
+          if (onDone) onDone();
+          renderAll();
+          streamScrollEl.scrollTop = streamScrollEl.scrollHeight;
+        }, 1250);
+      }
+
+      function focusArtifactTarget(id) {
+        if (window.innerWidth <= 900) {
+          artifactPanelEl.classList.add('is-mobile-open');
+          drawerScrimEl.classList.add('is-open');
+        }
+        state.showSources = true;
+        renderArtifact();
+        const el = document.getElementById(id);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.classList.remove('sync-focus');
+          void el.offsetWidth;
+          el.classList.add('sync-focus');
+        }
+      }
+
+      function handleStopPhoto() {
+        if (state.bgPhotoTask.status !== '处理中') return;
+        state.bgPhotoTask.status = '未完成';
+        renderAll();
+        showToast('已停止后续步骤，已整理的 29 张保留在本地');
+      }
+
+      function handleUndoV4() {
+        if (state.moveArtifact.reverted) return;
+        state.moveArtifact.reverted = true;
+        state.moveArtifact.version = 'v3';
+        if (!state.moveArtifact.bookshelfHumanEdited) {
+          state.moveArtifact.bookshelfNote = '旧书房松木书柜需要带走（待量入梯尺寸）';
+          state.moveArtifact.bookshelfSource = '林岚 · 昨晚';
+        }
+        state.versionPopoverOpen = false;
+        renderAll();
+        const preserved = state.moveArtifact.dateHumanEdited || state.moveArtifact.bookshelfHumanEdited;
+        showToast(preserved
+          ? '已撤回 Silan 的 v4 修改，并完整保留了你的手改'
+          : '已撤回 Silan 的 v4 本地改动（不涉及外部动作）');
+      }
+
+      function handleSendMessage(text) {
+        const clean = text.trim();
+        if (!clean) return;
+        const space = state.activeSpace;
+        state.extraTurns[space].push({ role: 'user', text: clean, time: '刚才' });
+        composerInputEl.value = '';
+        composerInputEl.style.height = 'auto';
+
+        triggerThinking('正在结合当前成果与历史依据整理回复……', () => {
+          if (space === 'move') {
+            state.extraTurns.move.push({
+              role: 'agent',
+              text: `收到。我已对照《搬家总控与费用清单》${state.moveArtifact.version} 记下「${clean}」；当前方案预计 ¥${calcMoveTotal().toLocaleString('zh-CN')}，你的手改内容均保持原样，未触发任何对外发送。`,
+              time: '刚才'
+            });
+          } else {
+            state.extraTurns.bake.push({
+              role: 'agent',
+              text: `好的，我已参考你当前的 ${state.bakeArtifact.batches} 炉配方记下「${clean}」，原有份量换算和减糖手改都原样保留。`,
+              time: '刚才'
+            });
+          }
+        });
+      }
+
+      function renderAll() {
+        renderBrandLogo();
+        renderSpaces();
+        renderTray();
+        renderHeader();
+        renderPresence();
+        renderStream();
+        renderArtifact();
+      }
+
+      /* =====================================================================
+         EVENT WIRING
+         ===================================================================== */
+      // Appearance switches (Semantic Tokens only)
+      document.querySelectorAll('[data-pref]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const pref = btn.dataset.pref;
+          const val = btn.dataset.val;
+          htmlEl.dataset[pref] = val;
+          document.querySelectorAll(`[data-pref="${pref}"]`).forEach(b => {
+            b.classList.toggle('is-on', b.dataset.val === val);
+          });
+          if (pref === 'accent') renderBrandLogo();
+        });
+      });
+
+      // Space switching
+      spaceListEl.addEventListener('click', e => {
+        const btn = e.target.closest('[data-space]');
+        if (!btn) return;
+        const id = btn.dataset.space;
+        const sp = SPACES.find(x => x.id === id);
+        if (!sp.interactive) {
+          showToast(`「${sp.name}」为空闲私人空间，本原型重点展示前两个空间`);
+          return;
+        }
+        state.activeSpace = id;
+        state.versionPopoverOpen = false;
+        closeMobileDrawers();
+        renderAll();
+      });
+
+      // Continuity tray interactions
+      trayListEl.addEventListener('click', e => {
+        const stopBtn = e.target.closest('[data-action="stop-photo"]');
+        if (stopBtn) {
+          e.stopPropagation();
+          handleStopPhoto();
+          return;
+        }
+        const jump = e.target.closest('[data-jump]');
+        if (jump) {
+          state.activeSpace = 'move';
+          closeMobileDrawers();
+          renderAll();
+          const targetId = jump.dataset.jump === 'decision' ? 'decisionBlock' : 'elevatorBlock';
+          const el = document.getElementById(targetId);
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      });
+
+      // Center stream interactions
+      streamInnerEl.addEventListener('click', e => {
+        const target = e.target;
+
+        if (target.closest('#toggleProvenanceBtn')) {
+          state.provenanceOpen = !state.provenanceOpen;
+          renderStream();
+          return;
+        }
+
+        const memEdit = target.closest('[data-mem-edit]');
+        if (memEdit) {
+          state.editingMemoryId = memEdit.dataset.memEdit;
+          renderStream();
+          const inp = document.getElementById(`memInput-${state.editingMemoryId}`);
+          if (inp) { inp.focus(); inp.select(); }
+          return;
+        }
+
+        const memSave = target.closest('[data-mem-save]');
+        if (memSave) {
+          const id = memSave.dataset.memSave;
+          const inp = document.getElementById(`memInput-${id}`);
+          const m = state.memories.find(x => x.id === id);
+          if (m && inp && inp.value.trim()) {
+            m.text = inp.value.trim();
+            showToast('已纠正该条记忆，后续判断将直接沿用');
+          }
+          state.editingMemoryId = null;
+          renderStream();
+          return;
+        }
+
+        if (target.closest('[data-mem-cancel]')) {
+          state.editingMemoryId = null;
+          renderStream();
+          return;
+        }
+
+        const memForget = target.closest('[data-mem-forget]');
+        if (memForget) {
+          const id = memForget.dataset.memForget;
+          state.memories = state.memories.filter(x => x.id !== id);
+          renderStream();
+          showToast('已从受控记忆与索引中遗忘该条目');
+          return;
+        }
+
+        const actEl = target.closest('[data-action]');
+        if (!actEl) return;
+        const action = actEl.dataset.action;
+
+        if (action === 'focus-artifact') focusArtifactTarget('artRowAddon');
+        if (action === 'focus-bake') focusArtifactTarget('bakeCalc');
+        if (action === 'undo-v4') handleUndoV4();
+        if (action === 'redo-v4') {
+          state.moveArtifact.reverted = false;
+          state.moveArtifact.version = 'v4';
+          if (!state.moveArtifact.bookshelfHumanEdited) {
+            state.moveArtifact.bookshelfNote = '旧书房松木书柜高 2.18m，超电梯限高 3cm，需拆门板与顶盖入梯';
+            state.moveArtifact.bookshelfSource = 'Silan · 14:12';
+          }
+          renderAll();
+          showToast('已恢复 v4 修改');
+        }
+        if (action === 'confirm-elevator') {
+          state.elevatorStatus = '已完成';
+          renderAll();
+          showToast('已按你的核实更新货运电梯预约状态');
+        }
+        if (action === 'manual-elevator') {
+          state.elevatorStatus = 'manual';
+          renderAll();
+          showToast('已交回你手动联系物业，Silan 不再提交');
+        }
+        if (action === 'confirm-booking') {
+          triggerThinking('正在向顺安搬家发送正式档期确认并完成定金支付……', () => {
+            state.bookingStatus = '已完成';
+            state.moveArtifact.depositPaid = 500;
+            showToast('已完成预订与定金 ¥500 支付');
+          });
+        }
+        if (action === 'draft-booking') {
+          state.bookingStatus = 'draft';
+          renderAll();
+          showToast('已留作草稿，未外发、未扣款');
+        }
+        if (action === 'cancel-booking') {
+          state.bookingStatus = 'cancelled';
+          renderAll();
+          showToast('已取消，零外发、零扣款');
+        }
+        if (action === 'reopen-booking') {
+          state.bookingStatus = '等待确认';
+          renderAll();
+        }
+      });
+
+      // Presence strip stop action
+      presenceStripEl.addEventListener('click', e => {
+        if (e.target.closest('[data-action="stop-photo"]')) handleStopPhoto();
+      });
+
+      // Right Artifact Panel interactions
+      artifactScrollEl.addEventListener('click', e => {
+        const snapBtn = e.target.closest('[data-snap]');
+        if (snapBtn) {
+          state.moveArtifact.snapshot = snapBtn.dataset.snap;
+          renderArtifact();
+          return;
+        }
+
+        const boxBtn = e.target.closest('[data-box]');
+        if (boxBtn) {
+          e.stopPropagation();
+          const delta = Number(boxBtn.dataset.box);
+          state.moveArtifact.boxCount = Math.max(4, state.moveArtifact.boxCount + delta);
+          renderArtifact();
+          return;
+        }
+
+        const providerRow = e.target.closest('[data-provider]');
+        if (providerRow) {
+          state.moveArtifact.provider = providerRow.dataset.provider;
+          renderArtifact();
+          renderStream();
+          return;
+        }
+
+        const toggleRow = e.target.closest('[data-toggle]');
+        if (toggleRow) {
+          const key = toggleRow.dataset.toggle;
+          state.moveArtifact[key] = !state.moveArtifact[key];
+          renderArtifact();
+          renderStream();
+          return;
+        }
+
+        const batchBtn = e.target.closest('[data-batch]');
+        if (batchBtn) {
+          state.bakeArtifact.batches = Number(batchBtn.dataset.batch);
+          renderArtifact();
+          return;
+        }
+
+        const bakeBox = e.target.closest('[data-bake-box]');
+        if (bakeBox) {
+          state.bakeArtifact.includeGiftBox = !state.bakeArtifact.includeGiftBox;
+          renderArtifact();
+        }
+      });
+
+      // Direct inline human editing inside Artifact (with handback bar)
+      artifactScrollEl.addEventListener('input', e => {
+        const field = e.target.dataset.editField;
+        if (field) {
+          const val = e.target.textContent.trim();
+          state.moveArtifact[field] = val;
+          if (field === 'date') {
+            state.moveArtifact.dateHumanEdited = true;
+            state.moveArtifact.dateSource = '我 · 刚改';
+          } else if (field === 'bookshelfNote') {
+            state.moveArtifact.bookshelfHumanEdited = true;
+            state.moveArtifact.bookshelfSource = '我 · 刚改';
+          }
+          if (!state.moveArtifact.pendingEdits.includes(field)) {
+            state.moveArtifact.pendingEdits.push(field);
+          }
+          handbackInfoEl.innerHTML = `<strong>已保存你的修改</strong>（${state.moveArtifact.pendingEdits.length} 处）· 手改已受保护`;
+          handbackBarEl.classList.add('is-visible');
+        }
+
+        if (e.target.dataset.bakeNote) {
+          state.bakeArtifact.note = e.target.textContent.trim();
+          state.bakeArtifact.noteHumanEdited = true;
+          if (!state.bakeArtifact.pendingEdits.includes('note')) {
+            state.bakeArtifact.pendingEdits.push('note');
+          }
+          handbackInfoEl.innerHTML = `<strong>已保存你的备注修改</strong> · 手改已受保护`;
+          handbackBarEl.classList.add('is-visible');
+        }
+      });
+
+      // Handback bar actions
+      document.getElementById('keepLocalBtn').addEventListener('click', () => {
+        if (state.activeSpace === 'move') state.moveArtifact.pendingEdits = [];
+        else state.bakeArtifact.pendingEdits = [];
+        renderArtifact();
+        showToast('已保留在本地成果中');
+      });
+
+      document.getElementById('handbackBtn').addEventListener('click', () => {
+        if (state.activeSpace === 'move') {
+          const editedSummary = state.moveArtifact.pendingEdits.includes('date')
+            ? `我把搬家日期改成了「${state.moveArtifact.date}」，请按最新日期帮我重核档期与电梯时段`
+            : `我刚在右侧修订了「${state.moveArtifact.bookshelfNote}」，请按我的改动接着核对`;
+          state.moveArtifact.pendingEdits = [];
+          renderArtifact();
+          state.extraTurns.move.push({ role: 'user', text: editedSummary, time: '刚才' });
+          triggerThinking('正在重读你刚保存的成果版本……', () => {
+            state.extraTurns.move.push({
+              role: 'agent',
+              text: `已读取你刚保存的最新版本，完整保留了你的手改。顺安搬家与物业电梯的建议日程均已按「${state.moveArtifact.date}」同步重核，未自动外发，等你确认。`,
+              time: '刚才'
+            });
+          });
+        } else {
+          const noteText = state.bakeArtifact.note;
+          state.bakeArtifact.pendingEdits = [];
+          renderArtifact();
+          state.extraTurns.bake.push({ role: 'user', text: `按我刚改的备注帮我核一下：${noteText}`, time: '刚才' });
+          triggerThinking('正在重读你的最新配方备注……', () => {
+            state.extraTurns.bake.push({
+              role: 'agent',
+              text: `已读到你的最新备注，手改内容原样保留。按当前 ${state.bakeArtifact.batches} 炉配置，原料份量无需额外调整。`,
+              time: '刚才'
+            });
+          });
+        }
+      });
+
+      // Header & popover controls
+      versionBtnEl.addEventListener('click', e => {
+        e.stopPropagation();
+        state.versionPopoverOpen = !state.versionPopoverOpen;
+        renderVersionPopover();
+      });
+
+      versionPopoverEl.addEventListener('click', e => {
+        if (e.target.closest('[data-action="undo-v4"]')) handleUndoV4();
+      });
+
+      sourceToggleBtnEl.addEventListener('click', () => {
+        state.showSources = !state.showSources;
+        renderArtifact();
+      });
+
+      document.getElementById('deviceBtn').addEventListener('click', () => openSheet('devices'));
+      document.getElementById('boundaryBtn').addEventListener('click', () => openSheet('governance'));
+      document.getElementById('governanceBtn').addEventListener('click', () => openSheet('governance'));
+      document.getElementById('sheetCloseBtn').addEventListener('click', closeSheet);
+      sheetBackdropEl.addEventListener('click', e => {
+        if (e.target === sheetBackdropEl) closeSheet();
+      });
+
+      sheetBodyEl.addEventListener('click', e => {
+        const btn = e.target.closest('[data-sheet-action]');
+        if (!btn) return;
+        const act = btn.dataset.sheetAction;
+        if (act === 'revoke-mac') {
+          state.macMiniGranted = false;
+          if (state.bgPhotoTask.status === '处理中') state.bgPhotoTask.status = '未完成';
+          openSheet('devices');
+          renderAll();
+          showToast('已撤回书房 Mac mini 权限，在跑任务已中止');
+        } else if (act === 'grant-mac') {
+          state.macMiniGranted = true;
+          openSheet('devices');
+          renderAll();
+          showToast('已恢复书房 Mac mini 目录授权');
+        } else if (act === 'revoke-space') {
+          state.delegationActive = false;
+          if (state.bgPhotoTask.status === '处理中') state.bgPhotoTask.status = '未完成';
+          openSheet('governance');
+          renderAll();
+          showToast('已收回持续托付，在跑任务已中止，已落盘内容不受影响');
+        } else if (act === 'restore-space') {
+          state.delegationActive = true;
+          openSheet('governance');
+          renderAll();
+          showToast('已重新启用本空间持续托付');
+        } else if (act === 'revoke-share') {
+          state.partnerShared = false;
+          openSheet('governance');
+          renderAll();
+          showToast('已停止对林岚共享，后续更新不再同步');
+        } else if (act === 'restore-share') {
+          state.partnerShared = true;
+          openSheet('governance');
+          renderAll();
+          showToast('已恢复与林岚共享本空间');
+        } else if (act === 'stop-photo') {
+          handleStopPhoto();
+          openSheet('governance');
+        } else if (act === 'forget-hint') {
+          closeSheet();
+          showToast('单条记忆可在对话「依据」中逐条遗忘；整空间遗忘会同步清理索引与快照');
+        }
+      });
+
+      // Composer events
+      document.getElementById('sendBtn').addEventListener('click', () => handleSendMessage(composerInputEl.value));
+      composerInputEl.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          handleSendMessage(composerInputEl.value);
+        }
+      });
+      composerInputEl.addEventListener('input', () => {
+        composerInputEl.style.height = 'auto';
+        composerInputEl.style.height = Math.min(110, composerInputEl.scrollHeight) + 'px';
+      });
+
+      document.getElementById('previewThinkingBtn').addEventListener('click', () => {
+        if (state.thinking) return;
+        triggerThinking('正在核对新家尺寸与备选档期……', () => {
+          showToast('已预览「思考中」玻璃微光状态');
+        });
+      });
+
+      // Mobile drawer toggles
+      document.getElementById('openRailBtn').addEventListener('click', () => {
+        railEl.classList.add('is-mobile-open');
+        drawerScrimEl.classList.add('is-open');
+      });
+      document.getElementById('openArtifactBtn').addEventListener('click', () => {
+        artifactPanelEl.classList.add('is-mobile-open');
+        drawerScrimEl.classList.add('is-open');
+      });
+      document.getElementById('closeArtifactBtn').addEventListener('click', closeMobileDrawers);
+      drawerScrimEl.addEventListener('click', closeMobileDrawers);
+
+      // Dismiss version popover on outside click / Escape
+      document.addEventListener('click', e => {
+        if (state.versionPopoverOpen && !e.target.closest('#versionPopover') && !e.target.closest('#versionBtn')) {
+          state.versionPopoverOpen = false;
+          renderVersionPopover();
+        }
+      });
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+          closeSheet();
+          closeMobileDrawers();
+          if (state.versionPopoverOpen) {
+            state.versionPopoverOpen = false;
+            renderVersionPopover();
+          }
+        }
+      });
+
+      // Initial render
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

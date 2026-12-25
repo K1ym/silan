@@ -1,0 +1,4168 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-mode="light" data-cobalt="full" data-direction="B" data-screen="1">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Silan 视觉方向探索原型 · A 瓷光澄序 / B 器物格律 / C 素纸仪序</title>
+<style>
+/* ==========================================================================
+   SILAN FOUNDATION SEMANTIC TOKEN ARCHITECTURE (Exploration Prototype)
+   Switching A / B / C only swaps semantic CSS custom property values —
+   ZERO DOM swap. All workspace surfaces are 100% solid matte; Liquid Glass
+   is strictly contained to the Logo, Brand Launch visual, and the single
+   "思考中" optical shimmer.
+   ========================================================================== */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  background: #141518;
+  color: #181A1F;
+  line-height: 1.6;
+}
+
+/* --------------------------------------------------------------------------
+   0. PROTOTYPE CONTROL CHROME (Compact, explicitly non-product utility bar)
+   -------------------------------------------------------------------------- */
+.proto-bar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: #131417;
+  color: #ECEEF2;
+  border-bottom: 1px solid #282B33;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.proto-bar-inner {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 7px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.proto-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: #AEB5C2;
+  padding: 3px 7px;
+  border: 1px dashed #3A3F4B;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.proto-flag-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #D98B2B;
+  flex-shrink: 0;
+}
+
+.proto-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.proto-group-label {
+  font-size: 11px;
+  color: #8890A0;
+  white-space: nowrap;
+}
+
+.proto-seg {
+  display: inline-flex;
+  background: #1C1F25;
+  border: 1px solid #2C303A;
+  border-radius: 5px;
+  padding: 2px;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+
+.proto-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #C2C7D3;
+  font: inherit;
+  font-size: 11.5px;
+  padding: 3px 8px;
+  border-radius: 3.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.proto-btn:hover {
+  color: #FFFFFF;
+  background: #272B34;
+}
+
+.proto-btn:focus-visible {
+  outline: 2px solid #7AB4FA;
+  outline-offset: 1px;
+}
+
+.proto-btn[aria-pressed="true"] {
+  background: #F2F4F8;
+  color: #131417;
+  font-weight: 600;
+}
+
+.proto-btn-blind {
+  margin-left: auto;
+  border: 1px solid #353A46;
+  background: #1C1F25;
+  color: #D2D7E2;
+}
+
+.proto-btn-blind[aria-pressed="true"] {
+  background: #D98B2B;
+  color: #131417;
+  border-color: #D98B2B;
+}
+
+.proto-brief {
+  background: #191B20;
+  border-top: 1px solid #24272F;
+  padding: 5px 14px;
+}
+
+.proto-brief-inner {
+  max-width: 1440px;
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 14px;
+}
+
+.proto-brief-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 11.5px;
+  color: #D3D8E2;
+}
+
+.proto-brief-name {
+  font-weight: 650;
+  color: #FFFFFF;
+}
+
+.proto-brief-refs {
+  color: #939AA8;
+  font-size: 11px;
+}
+
+.proto-brief-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  color: #A5ADBC;
+}
+
+.proto-token-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1.5px 6px;
+  background: #22252D;
+  border: 1px solid #303541;
+  border-radius: 3px;
+}
+
+.proto-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  flex-shrink: 0;
+}
+
+
+/* --------------------------------------------------------------------------
+   1. SHARED SEMANTIC TOKEN CONTRACT (Foundation Layer)
+   Every visual nuance across A / B / C is driven purely by these tokens.
+   -------------------------------------------------------------------------- */
+
+/* ==========================================================================
+   DIRECTION A · 瓷光澄序 (Porcelain Calm & Optical Accent)
+   Virtually colorless daylight porcelain; balanced modern sans; smooth 12px
+   ceramic cards with whisper elevation; optical shimmer strictly contained.
+   ========================================================================== */
+[data-direction="A"] {
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-meta: var(--font-body);
+
+  --weight-heading: 580;
+  --weight-h2: 580;
+  --tracking-heading: -0.015em;
+  --tracking-meta: 0.01em;
+  --kicker-transform: none;
+  --size-body: 15px;
+  --leading-body: 1.75;
+  --size-h1: 23px;
+  --size-h2: 16.5px;
+  --size-meta: 12px;
+  --measure-reading: 64ch;
+
+  --radius-sheet: 14px;
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --radius-btn: 8px;
+  --radius-badge: 999px;
+  --radius-dot: 999px;
+
+  --space-page: 26px;
+  --space-section: 20px;
+  --space-para: 14px;
+  --pad-card: 18px 20px;
+  --pad-doc: 28px 34px;
+  --sidebar-w: 238px;
+  --companion-w: 364px;
+
+  /* Structural Surface Grammar */
+  --card-rule-height: 0px;
+  --card-head-bg: transparent;
+  --card-head-pad-x: 0px;
+  --card-head-pad-y: 0px;
+  --card-head-border-w: 0px;
+  --doc-border-style: solid;
+  --doc-shadow-enable: var(--shadow-card);
+  --agent-bar-w: 2.5px;
+  --agent-bar-style: solid;
+  --agent-pad-y: 12px;
+  --agent-pad-x: 16px;
+  --btn-detent-y: 0px;
+  --hero-grid-opacity: 0;
+  --hero-corner-opacity: 0;
+  --total-plate-border-w: 1px;
+
+  --motion-dur: 220ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-mode="light"][data-direction="A"],
+[data-mode="light"] [data-direction="A"] {
+  --surface-canvas: #FBFBFC;
+  --surface-elevated: #FFFFFF;
+  --surface-sidebar: #F4F5F7;
+  --surface-subtle: #F2F3F6;
+  --surface-inset: #EAECEF;
+  --surface-doc: #FFFFFF;
+  --surface-agent-wash: #F5F7FB;
+  --surface-readout: #F4F5F8;
+
+  --ink-primary: #17191E;
+  --ink-secondary: #434955;
+  --ink-muted: #5A606D;
+  --ink-agent: #425066;
+  --ink-on-solid: #FFFFFF;
+
+  --border-subtle: #E6E8ED;
+  --border-strong: #C9CED8;
+  --border-doc: #E7E9EE;
+  --border-boundary: #C8CDD8;
+
+  --shadow-card: 0 1px 2px rgba(20, 24, 34, 0.04), 0 6px 18px rgba(20, 24, 34, 0.028);
+  --shadow-elevated: 0 2px 6px rgba(20, 24, 34, 0.055), 0 14px 30px rgba(20, 24, 34, 0.045);
+  --shadow-btn: 0 1px 2px rgba(20, 24, 34, 0.05);
+
+  --brand-cobalt: #2556A4;
+  --brand-cobalt-soft: #EDF3FC;
+  --brand-cobalt-border: #BDD2F2;
+
+  --signal-pending-ink: #845000;
+  --signal-pending-dot: #C98515;
+  --signal-pending-bg: #FDF5E6;
+  --signal-pending-border: #E8CEA0;
+
+  --signal-error-ink: #A32E23;
+  --signal-error-dot: #C74134;
+  --signal-error-bg: #FDF0EE;
+  --signal-error-border: #E8BDB7;
+
+  --signal-done-ink: #1F603A;
+  --signal-done-dot: #338152;
+  --signal-done-bg: #ECF7F0;
+  --signal-done-border: #B6DBC3;
+
+  --glass-think-cobalt-bg: rgba(244, 248, 255, 0.94);
+  --glass-think-mono-bg: rgba(255, 255, 255, 0.96);
+  --glass-think-border: rgba(47, 95, 168, 0.25);
+  --glass-think-sheen: rgba(118, 180, 250, 0.26);
+
+  --hero-bg: linear-gradient(150deg, #FFFFFF 0%, #F7F9FD 62%, #EEF3FB 100%);
+  --hero-border: #E1E6EF;
+  --hero-caustic: radial-gradient(circle at 86% 84%, rgba(118, 180, 250, 0.22) 0%, rgba(47, 95, 168, 0.05) 36%, transparent 64%);
+  --hero-lens-bg: rgba(255, 255, 255, 0.78);
+  --hero-lens-border: rgba(47, 95, 168, 0.18);
+}
+
+[data-mode="dark"][data-direction="A"],
+[data-mode="dark"] [data-direction="A"] {
+  --surface-canvas: #111317;
+  --surface-elevated: #181B21;
+  --surface-sidebar: #14171C;
+  --surface-subtle: #1E222A;
+  --surface-inset: #252A34;
+  --surface-doc: #171A20;
+  --surface-agent-wash: #1B2029;
+  --surface-readout: #14171D;
+
+  --ink-primary: #EFF1F5;
+  --ink-secondary: #B7BDC9;
+  --ink-muted: #939BA9;
+  --ink-agent: #ABBAD2;
+  --ink-on-solid: #111317;
+
+  --border-subtle: #262B35;
+  --border-strong: #3C4352;
+  --border-doc: #252A34;
+  --border-boundary: #3D4554;
+
+  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 6px 20px rgba(0, 0, 0, 0.28);
+  --shadow-elevated: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 14px 32px rgba(0, 0, 0, 0.42);
+  --shadow-btn: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+
+  --brand-cobalt: #7DB6FA;
+  --brand-cobalt-soft: #1A2538;
+  --brand-cobalt-border: #2D466E;
+
+  --signal-pending-ink: #F1C26C;
+  --signal-pending-dot: #E3A73F;
+  --signal-pending-bg: #292113;
+  --signal-pending-border: #594420;
+
+  --signal-error-ink: #F5968B;
+  --signal-error-dot: #E2675A;
+  --signal-error-bg: #2C1917;
+  --signal-error-border: #61312C;
+
+  --signal-done-ink: #82D39F;
+  --signal-done-dot: #57B47B;
+  --signal-done-bg: #15271C;
+  --signal-done-border: #2A543A;
+
+  --glass-think-cobalt-bg: rgba(24, 33, 48, 0.94);
+  --glass-think-mono-bg: rgba(26, 29, 36, 0.96);
+  --glass-think-border: rgba(125, 182, 250, 0.30);
+  --glass-think-sheen: rgba(125, 182, 250, 0.22);
+
+  --hero-bg: linear-gradient(150deg, #161A21 0%, #131822 58%, #162238 100%);
+  --hero-border: #2B3444;
+  --hero-caustic: radial-gradient(circle at 86% 84%, rgba(125, 182, 250, 0.22) 0%, rgba(47, 95, 168, 0.08) 38%, transparent 66%);
+  --hero-lens-bg: rgba(24, 30, 41, 0.78);
+  --hero-lens-border: rgba(125, 182, 250, 0.24);
+}
+
+
+/* ==========================================================================
+   DIRECTION B · 器物格律（暖底版）(Instrument Cadence — Warm Ceramic Chassis)
+   Braun / Teenage Engineering / Nothing authorial precision on crisp warm
+   alabaster-ivory ceramic (ZERO cool industrial gray). Exposed module headers,
+   calibrated vernier top rule, 2-3px machined chamfers, tactile keycap detents,
+   square LED signal pips, monospace silkscreen index metadata.
+   ========================================================================== */
+[data-direction="B"] {
+  --font-display: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --font-body: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --font-meta: var(--font-mono);
+
+  --weight-heading: 700;
+  --weight-h2: 650;
+  --tracking-heading: -0.028em;
+  --tracking-meta: 0.055em;
+  --kicker-transform: uppercase;
+  --size-body: 14.3px;
+  --leading-body: 1.66;
+  --size-h1: 21px;
+  --size-h2: 15px;
+  --size-meta: 11px;
+  --measure-reading: 62ch;
+
+  /* Machined Braun/TE 2-3px chamfered geometry */
+  --radius-sheet: 3px;
+  --radius-card: 3px;
+  --radius-control: 2px;
+  --radius-btn: 2px;
+  --radius-badge: 2px;
+  --radius-dot: 1px;
+
+  --space-page: 20px;
+  --space-section: 14px;
+  --space-para: 11px;
+  --pad-card: 14px 16px;
+  --pad-doc: 22px 26px;
+  --sidebar-w: 228px;
+  --companion-w: 358px;
+
+  /* Signature Braun / TE Instrument Module Grammar */
+  --card-rule-height: 5px;
+  --card-head-bg: var(--surface-subtle);
+  --card-head-pad-x: 14px;
+  --card-head-pad-y: 9px;
+  --card-head-border-w: 1px;
+  --doc-border-style: solid;
+  --doc-shadow-enable: none;
+  --agent-bar-w: 3px;
+  --agent-bar-style: solid;
+  --agent-pad-y: 11px;
+  --agent-pad-x: 14px;
+  --btn-detent-y: 1px;
+  --hero-grid-opacity: 1;
+  --hero-corner-opacity: 1;
+  --total-plate-border-w: 1.5px;
+
+  /* Crisp mechanical switch snap */
+  --motion-dur: 120ms;
+  --motion-ease: cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+
+[data-mode="light"][data-direction="B"],
+[data-mode="light"] [data-direction="B"] {
+  /* Crisp Dieter Rams warm ivory-alabaster ceramic (distinctly brighter/cleaner than C's warm book paper) */
+  --surface-canvas: #F3F1EC;
+  --surface-elevated: #FDFCFA;
+  --surface-sidebar: #ECE9E2;
+  --surface-subtle: #EAE6DE;
+  --surface-inset: #DFDBD0;
+  --surface-doc: #FDFCFA;
+  --surface-agent-wash: #F4F1EA;
+  --surface-readout: #F0EDE5;
+
+  --ink-primary: #171614;
+  --ink-secondary: #413F39;
+  --ink-muted: #58554D;
+  --ink-agent: #3B4657;
+  --ink-on-solid: #FDFCFA;
+
+  --border-subtle: #D5D0C4;
+  --border-strong: #969083;
+  --border-doc: #B9B3A5;
+  --border-boundary: #8C8678;
+
+  /* Zero blurry shadows; physical mechanical keycap step */
+  --shadow-card: none;
+  --shadow-elevated: 0 2px 0 rgba(23, 22, 20, 0.11);
+  --shadow-btn: 0 2px 0 rgba(23, 22, 20, 0.14);
+
+  --brand-cobalt: #1F4E9A;
+  --brand-cobalt-soft: #E8EFF8;
+  --brand-cobalt-border: #86A9DB;
+
+  /* Braun ET66 / TE high-clarity machined signal colors */
+  --signal-pending-ink: #854B00;
+  --signal-pending-dot: #DC7F00;
+  --signal-pending-bg: #F9EEDB;
+  --signal-pending-border: #C99B50;
+
+  --signal-error-ink: #A32216;
+  --signal-error-dot: #DB3020;
+  --signal-error-bg: #F9E6E3;
+  --signal-error-border: #CF8A82;
+
+  --signal-done-ink: #175C39;
+  --signal-done-dot: #1E8551;
+  --signal-done-bg: #E5F2EB;
+  --signal-done-border: #82BD9E;
+
+  --glass-think-cobalt-bg: rgba(247, 249, 253, 0.96);
+  --glass-think-mono-bg: rgba(253, 252, 250, 0.97);
+  --glass-think-border: rgba(31, 78, 154, 0.38);
+  --glass-think-sheen: rgba(91, 152, 238, 0.24);
+
+  --hero-bg: linear-gradient(155deg, #FDFCFA 0%, #F3F1EC 66%, #EAE6DC 100%);
+  --hero-border: #A8A294;
+  --hero-caustic: radial-gradient(circle at 87% 85%, rgba(91, 152, 238, 0.20) 0%, rgba(47, 95, 168, 0.05) 36%, transparent 62%);
+  --hero-lens-bg: rgba(253, 252, 250, 0.82);
+  --hero-lens-border: #969083;
+}
+
+[data-mode="dark"][data-direction="B"],
+[data-mode="dark"] [data-direction="B"] {
+  /* Warm matte anodized Braun / Leica charcoal instrument */
+  --surface-canvas: #151412;
+  --surface-elevated: #1E1D1A;
+  --surface-sidebar: #181715;
+  --surface-subtle: #262420;
+  --surface-inset: #302D28;
+  --surface-doc: #1D1C19;
+  --surface-agent-wash: #23211E;
+  --surface-readout: #171614;
+
+  --ink-primary: #F3EFE6;
+  --ink-secondary: #C3BDB2;
+  --ink-muted: #9E988B;
+  --ink-agent: #B4C3D6;
+  --ink-on-solid: #151412;
+
+  --border-subtle: #37342E;
+  --border-strong: #625D52;
+  --border-doc: #47433B;
+  --border-boundary: #6D675B;
+
+  --shadow-card: none;
+  --shadow-elevated: 0 2px 0 rgba(0, 0, 0, 0.50);
+  --shadow-btn: 0 2px 0 rgba(0, 0, 0, 0.55);
+
+  --brand-cobalt: #7AB4FA;
+  --brand-cobalt-soft: #1A2538;
+  --brand-cobalt-border: #3B5B8C;
+
+  --signal-pending-ink: #F5BE58;
+  --signal-pending-dot: #F2A41E;
+  --signal-pending-bg: #2E2312;
+  --signal-pending-border: #7C5C24;
+
+  --signal-error-ink: #FF8F82;
+  --signal-error-dot: #F24F40;
+  --signal-error-bg: #311816;
+  --signal-error-border: #823A34;
+
+  --signal-done-ink: #74D8A1;
+  --signal-done-dot: #3BB876;
+  --signal-done-bg: #142A1E;
+  --signal-done-border: #2F6B4B;
+
+  --glass-think-cobalt-bg: rgba(28, 32, 39, 0.95);
+  --glass-think-mono-bg: rgba(31, 29, 26, 0.97);
+  --glass-think-border: rgba(122, 180, 250, 0.38);
+  --glass-think-sheen: rgba(122, 180, 250, 0.22);
+
+  --hero-bg: linear-gradient(155deg, #1E1D1A 0%, #161513 64%, #1A1F28 100%);
+  --hero-border: #555046;
+  --hero-caustic: radial-gradient(circle at 87% 85%, rgba(122, 180, 250, 0.20) 0%, rgba(47, 95, 168, 0.08) 38%, transparent 64%);
+  --hero-lens-bg: rgba(30, 29, 26, 0.82);
+  --hero-lens-border: #625D52;
+}
+
+
+/* ==========================================================================
+   DIRECTION C · 素纸仪序 (Still Paper & Instrument Clarity)
+   Sunlit unbleached book-page paper (MUJI × Claude × 微信读书 × Granola).
+   Borderless open-folio reading sanctuary with refined serif / editorial
+   rhythm and pure dark-ink vs muted-ink stratification; permissions & receipts
+   deliberately keep crisp instrument-grade boundaries.
+   ========================================================================== */
+[data-direction="C"] {
+  --font-display: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "AR PL SungtiL GB", Georgia, "Times New Roman", serif;
+  --font-body: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-meta: var(--font-body);
+
+  /* Lighter, graceful literary display weight + wider editorial tracking */
+  --weight-heading: 500;
+  --weight-h2: 550;
+  --tracking-heading: 0.03em;
+  --tracking-meta: 0.02em;
+  --kicker-transform: none;
+  --size-body: 15.6px;
+  --leading-body: 1.90;
+  --size-h1: 27px;
+  --size-h2: 18px;
+  --size-meta: 12px;
+  --measure-reading: 58ch;
+
+  --radius-sheet: 6px;
+  --radius-card: 10px;
+  --radius-control: 8px;
+  --radius-btn: 999px;
+  --radius-badge: 999px;
+  --radius-dot: 999px;
+
+  --space-page: 34px;
+  --space-section: 26px;
+  --space-para: 18px;
+  --pad-card: 20px 22px;
+  --pad-doc: 16px 12px 32px;
+  --sidebar-w: 244px;
+  --companion-w: 374px;
+
+  /* Borderless open book paper for prose; crisp archival edges for receipts/boundaries */
+  --card-rule-height: 0px;
+  --card-head-bg: transparent;
+  --card-head-pad-x: 0px;
+  --card-head-pad-y: 0px;
+  --card-head-border-w: 0px;
+  --doc-border-style: none;
+  --doc-shadow-enable: none;
+  --agent-bar-w: 1.5px;
+  --agent-bar-style: dotted;
+  --agent-pad-y: 2px;
+  --agent-pad-x: 18px;
+  --btn-detent-y: 0px;
+  --hero-grid-opacity: 0;
+  --hero-corner-opacity: 0;
+  --total-plate-border-w: 1px;
+
+  --motion-dur: 290ms;
+  --motion-ease: cubic-bezier(0.25, 0.82, 0.35, 1);
+}
+
+[data-mode="light"][data-direction="C"],
+[data-mode="light"] [data-direction="C"] {
+  /* Distinct warm sunlit Japanese unbleached book-page paper */
+  --surface-canvas: #F5EDE0;
+  --surface-elevated: #FCF8F0;
+  --surface-sidebar: #ECE2D0;
+  --surface-subtle: #EFE6D5;
+  --surface-inset: #E5D9C4;
+  /* Open paper sanctuary merges smoothly with the warm folio canvas */
+  --surface-doc: transparent;
+  /* Granola-inspired open paper: agent text sits directly on paper, stratified by ink */
+  --surface-agent-wash: transparent;
+  --surface-readout: #F3EAD9;
+
+  --ink-primary: #231C15;
+  --ink-secondary: #53473B;
+  --ink-muted: #66584A;
+  /* Noticeably softer archival sepia-ink vs human deep sumi #231C15, still > 5.7:1 AA */
+  --ink-agent: #64584C;
+  --ink-on-solid: #FCF8F0;
+
+  --border-subtle: #DFD3BE;
+  --border-strong: #BEAE94;
+  --border-doc: transparent;
+  /* Permissions & receipts retain crisp instrument-grade edge */
+  --border-boundary: #B09F84;
+
+  --shadow-card: 0 1px 3px rgba(52, 36, 18, 0.045), 0 8px 24px rgba(52, 36, 18, 0.03);
+  --shadow-elevated: 0 2px 8px rgba(52, 36, 18, 0.06), 0 14px 30px rgba(52, 36, 18, 0.045);
+  --shadow-btn: 0 1px 2px rgba(52, 36, 18, 0.05);
+
+  --brand-cobalt: #275398;
+  --brand-cobalt-soft: #EBEFF7;
+  --brand-cobalt-border: #B4C5E2;
+
+  --signal-pending-ink: #844D06;
+  --signal-pending-dot: #C27714;
+  --signal-pending-bg: #F9EED9;
+  --signal-pending-border: #DBBD8A;
+
+  --signal-error-ink: #9E2E23;
+  --signal-error-dot: #BE4033;
+  --signal-error-bg: #FAEBE8;
+  --signal-error-border: #DFB2AA;
+
+  --signal-done-ink: #245C3C;
+  --signal-done-dot: #3B7C55;
+  --signal-done-bg: #EAF4ED;
+  --signal-done-border: #AED1BB;
+
+  --glass-think-cobalt-bg: rgba(252, 248, 240, 0.94);
+  --glass-think-mono-bg: rgba(252, 248, 240, 0.96);
+  --glass-think-border: rgba(39, 83, 152, 0.24);
+  --glass-think-sheen: rgba(118, 180, 250, 0.20);
+
+  --hero-bg: linear-gradient(155deg, #FAF5EA 0%, #F4EBDB 64%, #EDE2CE 100%);
+  --hero-border: #D8CAAF;
+  --hero-caustic: radial-gradient(circle at 86% 84%, rgba(118, 180, 250, 0.18) 0%, rgba(47, 95, 168, 0.04) 36%, transparent 62%);
+  --hero-lens-bg: rgba(252, 248, 240, 0.80);
+  --hero-lens-border: #CBBBA0;
+}
+
+[data-mode="dark"][data-direction="C"],
+[data-mode="dark"] [data-direction="C"] {
+  /* Warm evening lamp-lit walnut study desk */
+  --surface-canvas: #191511;
+  --surface-elevated: #221D17;
+  --surface-sidebar: #1D1813;
+  --surface-subtle: #2A241D;
+  --surface-inset: #342D24;
+  --surface-doc: transparent;
+  --surface-agent-wash: transparent;
+  --surface-readout: #1E1914;
+
+  --ink-primary: #F2EAE0;
+  --ink-secondary: #CBBFB1;
+  --ink-muted: #A79A8B;
+  --ink-agent: #B2A699;
+  --ink-on-solid: #191511;
+
+  --border-subtle: #362F26;
+  --border-strong: #574D40;
+  --border-doc: transparent;
+  --border-boundary: #635748;
+
+  --shadow-card: inset 0 1px 0 rgba(255, 245, 230, 0.04), 0 8px 24px rgba(0, 0, 0, 0.30);
+  --shadow-elevated: inset 0 1px 0 rgba(255, 245, 230, 0.06), 0 14px 32px rgba(0, 0, 0, 0.42);
+  --shadow-btn: inset 0 1px 0 rgba(255, 245, 230, 0.05);
+
+  --brand-cobalt: #82B6F5;
+  --brand-cobalt-soft: #1F2836;
+  --brand-cobalt-border: #364F73;
+
+  --signal-pending-ink: #F1BF6A;
+  --signal-pending-dot: #DF9E3B;
+  --signal-pending-bg: #2E2314;
+  --signal-pending-border: #634A24;
+
+  --signal-error-ink: #F29085;
+  --signal-error-dot: #DF685B;
+  --signal-error-bg: #301A17;
+  --signal-error-border: #68352F;
+
+  --signal-done-ink: #82D0A0;
+  --signal-done-dot: #5AB07C;
+  --signal-done-bg: #16281D;
+  --signal-done-border: #2E573E;
+
+  --glass-think-cobalt-bg: rgba(36, 31, 25, 0.94);
+  --glass-think-mono-bg: rgba(36, 31, 25, 0.96);
+  --glass-think-border: rgba(130, 182, 245, 0.28);
+  --glass-think-sheen: rgba(130, 182, 245, 0.18);
+
+  --hero-bg: linear-gradient(155deg, #221D17 0%, #1C1813 64%, #1E2027 100%);
+  --hero-border: #40382E;
+  --hero-caustic: radial-gradient(circle at 86% 84%, rgba(130, 182, 245, 0.18) 0%, rgba(47, 95, 168, 0.06) 36%, transparent 64%);
+  --hero-lens-bg: rgba(34, 29, 23, 0.80);
+  --hero-lens-border: #5E5243;
+}
+
+
+/* --------------------------------------------------------------------------
+   2. COBALT ROLE SWITCH (Independent axis: a=full vs b=restrained)
+   -------------------------------------------------------------------------- */
+[data-cobalt="full"] [data-direction],
+[data-cobalt="full"][data-direction] {
+  --accent-primary: var(--brand-cobalt);
+  --accent-primary-bg: var(--brand-cobalt-soft);
+  --accent-primary-border: var(--brand-cobalt-border);
+  --accent-solid-bg: #2557A6;
+  --accent-solid-ink: #FFFFFF;
+  --accent-focus-ring: var(--brand-cobalt);
+  --accent-agent-ink: var(--brand-cobalt);
+  --accent-agent-bar: var(--brand-cobalt);
+  --accent-agent-chip-bg: var(--brand-cobalt-soft);
+  --accent-agent-chip-border: var(--brand-cobalt-border);
+  --think-bg: var(--glass-think-cobalt-bg);
+  --think-border: var(--glass-think-border);
+  --think-sheen: var(--glass-think-sheen);
+  --think-dot: var(--brand-cobalt);
+}
+
+[data-mode="dark"][data-cobalt="full"] [data-direction],
+[data-mode="dark"][data-cobalt="full"][data-direction] {
+  --accent-solid-bg: #2D63B8;
+  --accent-solid-ink: #FFFFFF;
+}
+
+/* (b) Restrained: ZERO blue tint in the workspace! Cobalt lives ONLY in Logo & Hero.
+   Chromatic color in workspace speaks exclusively for Waiting / Interrupted / Verified. */
+[data-cobalt="restrained"] [data-direction],
+[data-cobalt="restrained"][data-direction] {
+  --accent-primary: var(--ink-primary);
+  --accent-primary-bg: var(--surface-subtle);
+  --accent-primary-border: var(--border-strong);
+  --accent-solid-bg: var(--ink-primary);
+  --accent-solid-ink: var(--ink-on-solid);
+  --accent-focus-ring: var(--ink-primary);
+  --accent-agent-ink: var(--ink-secondary);
+  --accent-agent-bar: var(--border-strong);
+  --accent-agent-chip-bg: var(--surface-subtle);
+  --accent-agent-chip-border: var(--border-subtle);
+  --think-bg: var(--glass-think-mono-bg);
+  --think-border: var(--border-strong);
+  --think-sheen: rgba(135, 130, 122, 0.22);
+  --think-dot: var(--ink-primary);
+}
+
+[data-mode="dark"][data-cobalt="restrained"] [data-direction],
+[data-mode="dark"][data-cobalt="restrained"][data-direction] {
+  --think-sheen: rgba(255, 250, 240, 0.14);
+}
+
+
+/* --------------------------------------------------------------------------
+   3. STAGE SHELL & BLIND-TEST MODE
+   -------------------------------------------------------------------------- */
+.stage-root {
+  background: var(--surface-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-body);
+  font-size: var(--size-body);
+  line-height: var(--leading-body);
+  min-height: 760px;
+  transition: background var(--motion-dur) var(--motion-ease),
+              color var(--motion-dur) var(--motion-ease);
+}
+
+.stage-root button,
+.stage-root input,
+.stage-root textarea {
+  font-family: inherit;
+}
+
+.stage-root :focus-visible {
+  outline: 2px solid var(--accent-focus-ring);
+  outline-offset: 2px;
+}
+
+html[data-blind="true"] .brand-mark-wrap {
+  visibility: hidden;
+  opacity: 0;
+}
+
+.screen-panel {
+  display: none;
+}
+
+html[data-screen="1"] #screen-1,
+html[data-screen="2"] #screen-2,
+html[data-screen="3"] #screen-3,
+html[data-screen="compare"] #screen-compare {
+  display: block;
+}
+
+
+/* --------------------------------------------------------------------------
+   4. SHARED SEMANTIC PRIMITIVES (Pure token consumers)
+   -------------------------------------------------------------------------- */
+.meta-label {
+  font-family: var(--font-meta);
+  font-size: var(--size-meta);
+  letter-spacing: var(--tracking-meta);
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+.kicker-meta {
+  font-family: var(--font-meta);
+  font-size: var(--size-meta);
+  letter-spacing: var(--tracking-meta);
+  text-transform: var(--kicker-transform);
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Precision vernier micro-ruler: 5px calibrated bar with left notch in B, 0px in A & C */
+.instrument-ruler {
+  position: relative;
+  height: var(--card-rule-height);
+  width: 100%;
+  background-color: var(--surface-subtle);
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--border-strong) 0,
+    var(--border-strong) 1px,
+    transparent 1px,
+    transparent 10px
+  );
+  border-bottom: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+[data-direction="A"] .instrument-ruler,
+[data-direction="C"] .instrument-ruler {
+  border-bottom: none;
+  background: none;
+}
+
+.instrument-ruler::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 28px;
+  background: var(--accent-primary);
+  opacity: 0.85;
+}
+
+/* Semantic Status Pills (§5 canonical terms: 思考中 / 处理中 / 等待确认 / 已完成 / 未完成) */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: var(--radius-badge);
+  font-family: var(--font-meta);
+  font-size: var(--size-meta);
+  font-weight: 600;
+  letter-spacing: var(--tracking-meta);
+  line-height: 1.48;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-dot);
+  flex-shrink: 0;
+}
+
+.status-pill.is-pending {
+  color: var(--signal-pending-ink);
+  background: var(--signal-pending-bg);
+  border-color: var(--signal-pending-border);
+}
+.status-pill.is-pending .status-dot { background: var(--signal-pending-dot); }
+
+.status-pill.is-error {
+  color: var(--signal-error-ink);
+  background: var(--signal-error-bg);
+  border-color: var(--signal-error-border);
+}
+.status-pill.is-error .status-dot { background: var(--signal-error-dot); }
+
+.status-pill.is-done {
+  color: var(--signal-done-ink);
+  background: var(--signal-done-bg);
+  border-color: var(--signal-done-border);
+}
+.status-pill.is-done .status-dot { background: var(--signal-done-dot); }
+
+.status-pill.is-thinking {
+  color: var(--accent-agent-ink);
+  background: var(--accent-agent-chip-bg);
+  border-color: var(--accent-agent-chip-border);
+}
+.status-pill.is-thinking .status-dot { background: var(--think-dot); }
+
+/* Buttons */
+.btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 13px;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.3;
+  border-radius: var(--radius-btn);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-btn);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--motion-dur) var(--motion-ease),
+              border-color var(--motion-dur) var(--motion-ease),
+              transform var(--motion-dur) var(--motion-ease),
+              color var(--motion-dur) var(--motion-ease);
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--surface-subtle);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(var(--btn-detent-y));
+  box-shadow: none;
+}
+
+.btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--accent-solid-bg);
+  color: var(--accent-solid-ink);
+  border-color: var(--accent-solid-bg);
+}
+
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  background: var(--accent-solid-bg);
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--ink-secondary);
+  padding: 5px 9px;
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  color: var(--ink-primary);
+}
+
+.btn-danger {
+  color: var(--signal-error-ink);
+  border-color: var(--signal-error-border);
+  background: var(--signal-error-bg);
+}
+
+.btn-sm {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.link-btn {
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  opacity: 0.80;
+}
+
+
+/* --------------------------------------------------------------------------
+   5. SCREEN 1 · 安静工作面 (Quiet Workspace: Winter Issue Co-editing)
+   -------------------------------------------------------------------------- */
+.workspace-shell {
+  max-width: 1440px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--companion-w);
+  min-height: 760px;
+  position: relative;
+}
+
+.mobile-topbar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  background: var(--surface-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mobile-menu-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--ink-primary);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+.sidebar-scrim {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 12, 16, 0.48);
+  z-index: 110;
+}
+
+.sidebar-scrim.open {
+  display: block;
+}
+
+/* Left Sidebar */
+.sidebar {
+  background: var(--surface-sidebar);
+  border-right: 1px solid var(--border-subtle);
+  padding: 16px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px;
+}
+
+.brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--ink-primary);
+}
+
+.wordmark {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: 0.015em;
+  line-height: 1;
+}
+
+.sidebar-close-btn {
+  display: none;
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-secondary);
+  border-radius: var(--radius-control);
+  padding: 4px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.nav-section-title {
+  padding: 0 8px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-item-btn {
+  width: 100%;
+  appearance: none;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  padding: 7px 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  color: var(--ink-secondary);
+  font-size: 13.5px;
+  cursor: pointer;
+  transition: background var(--motion-dur) var(--motion-ease),
+              color var(--motion-dur) var(--motion-ease),
+              border-color var(--motion-dur) var(--motion-ease);
+}
+
+.nav-item-btn:hover {
+  background: var(--surface-subtle);
+  color: var(--ink-primary);
+}
+
+.nav-item-btn.is-active {
+  background: var(--accent-primary-bg);
+  border-color: var(--accent-primary-border);
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.nav-sub-list {
+  list-style: none;
+  margin: 4px 0 6px 10px;
+  padding: 0 0 0 9px;
+  border-left: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-sub-btn {
+  width: 100%;
+  appearance: none;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-control);
+  padding: 5px 7px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  text-align: left;
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.nav-sub-btn:hover {
+  background: var(--surface-subtle);
+  color: var(--ink-primary);
+}
+
+.nav-sub-btn.is-current {
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+
+.nav-sub-tag {
+  font-family: var(--font-meta);
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.nav-running-row {
+  margin-top: 4px;
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.8px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.nav-running-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-footer {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.scent-btn {
+  appearance: none;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  padding: 6px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+  cursor: pointer;
+  text-align: left;
+}
+
+.scent-btn:hover {
+  background: var(--surface-subtle);
+  color: var(--ink-primary);
+}
+
+/* Center Quiet Editorial Canvas (100% solid matte) */
+.doc-stage {
+  padding: var(--space-page);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+
+.doc-sheet {
+  width: 100%;
+  max-width: 710px;
+  background: var(--surface-doc);
+  border-width: 1px;
+  border-style: var(--doc-border-style);
+  border-color: var(--border-doc);
+  border-radius: var(--radius-sheet);
+  box-shadow: var(--doc-shadow-enable);
+  overflow: hidden;
+  transition: background var(--motion-dur) var(--motion-ease),
+              border-color var(--motion-dur) var(--motion-ease),
+              border-radius var(--motion-dur) var(--motion-ease);
+}
+
+/* Signature recessed header band in B, transparent open header in A & C */
+.doc-header-band {
+  background: var(--card-head-bg);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 18px 26px 15px;
+}
+
+[data-direction="A"] .doc-header-band {
+  padding: 26px 34px 16px;
+}
+
+[data-direction="C"] .doc-header-band {
+  padding: 6px 12px 20px;
+}
+
+.doc-body {
+  padding: var(--pad-doc);
+}
+
+[data-direction="A"] .doc-body {
+  padding-top: 20px;
+}
+
+[data-direction="B"] .doc-body {
+  padding-top: 18px;
+}
+
+.doc-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.doc-crumb {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+}
+
+.doc-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--size-h1);
+  font-weight: var(--weight-heading);
+  letter-spacing: var(--tracking-heading);
+  line-height: 1.3;
+  color: var(--ink-primary);
+}
+
+.doc-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 8px;
+}
+
+.margin-note-trigger {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-badge);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.margin-note-trigger:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.margin-note-popover {
+  display: none;
+  margin-bottom: 16px;
+  padding: 12px 15px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-boundary);
+  background: var(--surface-elevated);
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.margin-note-popover.open {
+  display: block;
+}
+
+/* Manual Edit Update Banner ("原稿有更新") */
+.update-banner {
+  margin-bottom: var(--space-section);
+  padding: 12px 15px;
+  border-radius: var(--radius-card);
+  background: var(--signal-pending-bg);
+  border: 1px solid var(--signal-pending-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.update-banner.is-synced {
+  background: var(--signal-done-bg);
+  border-color: var(--signal-done-border);
+}
+
+.update-banner-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.update-banner-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--signal-pending-ink);
+}
+
+.update-banner.is-synced .update-banner-title {
+  color: var(--signal-done-ink);
+}
+
+.update-banner-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-primary);
+}
+
+.update-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.diff-inline-box {
+  display: none;
+  padding: 8px 11px;
+  border-radius: var(--radius-control);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.diff-inline-box.open {
+  display: block;
+}
+
+.diff-del {
+  text-decoration: line-through;
+  color: var(--signal-error-ink);
+  padding: 0 3px;
+}
+
+.diff-ins {
+  font-weight: 650;
+  color: var(--signal-done-ink);
+  background: var(--signal-done-bg);
+  padding: 1px 4px;
+  border-radius: 2px;
+}
+
+/* Human vs Agent Co-authored Blocks */
+.note-article {
+  max-width: var(--measure-reading);
+}
+
+.note-block {
+  margin-bottom: var(--space-section);
+  position: relative;
+}
+
+.note-block:last-child {
+  margin-bottom: 0;
+}
+
+.note-block.is-pulsed {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 6px;
+  border-radius: var(--radius-control);
+}
+
+.block-kicker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.author-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-meta);
+  font-size: var(--size-meta);
+  letter-spacing: var(--tracking-meta);
+  text-transform: var(--kicker-transform);
+  color: var(--ink-muted);
+}
+
+.author-tag.is-human {
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+.author-tag.is-agent {
+  color: var(--accent-agent-ink);
+  font-weight: 600;
+}
+
+.note-h2 {
+  margin: 0 0 9px;
+  font-family: var(--font-display);
+  font-size: var(--size-h2);
+  font-weight: var(--weight-h2);
+  letter-spacing: var(--tracking-heading);
+  color: var(--ink-primary);
+  line-height: 1.42;
+}
+
+.note-p {
+  margin: 0 0 var(--space-para);
+  color: var(--ink-primary);
+}
+
+.note-p:last-child {
+  margin-bottom: 0;
+}
+
+.edited-span {
+  font-weight: 650;
+  padding: 1px 5px;
+  border-radius: var(--radius-control);
+  background: var(--signal-pending-bg);
+  border-bottom: 1.5px solid var(--signal-pending-dot);
+  color: var(--ink-primary);
+}
+
+/* Agent-contributed paragraph block: stratified ink + left structural boundary */
+.note-block.is-agent {
+  padding: var(--agent-pad-y) var(--agent-pad-x);
+  background: var(--surface-agent-wash);
+  border-left-width: var(--agent-bar-w);
+  border-left-style: var(--agent-bar-style);
+  border-left-color: var(--accent-agent-bar);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  transition: background var(--motion-dur) var(--motion-ease),
+              border-color var(--motion-dur) var(--motion-ease);
+}
+
+.note-block.is-agent .note-h2 {
+  color: var(--ink-agent);
+}
+
+.note-block.is-agent .note-p,
+.note-block.is-agent li {
+  color: var(--ink-agent);
+}
+
+.note-block.is-agent.is-converted {
+  background: transparent;
+  border-left-color: transparent;
+  padding: 0;
+}
+
+.note-block.is-agent.is-converted .note-h2,
+.note-block.is-agent.is-converted .note-p,
+.note-block.is-agent.is-converted li {
+  color: var(--ink-primary);
+}
+
+.agent-options {
+  margin: 0 0 11px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-citation-row {
+  margin-top: 11px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+/* Right Companion Column: Thinking Shimmer + Two-line Honest Receipt */
+.companion-pane {
+  background: var(--surface-canvas);
+  border-left: 1px solid var(--border-subtle);
+  padding: 16px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  min-width: 0;
+}
+
+.companion-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.companion-title {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: var(--weight-heading);
+  color: var(--ink-primary);
+}
+
+/* THE SINGLE WORKSPACE ELEMENT ALLOWED SUBTLE OPTICAL SHIMMER: "思考中" */
+.thinking-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--think-border);
+  background: var(--think-bg);
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.thinking-shimmer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    112deg,
+    transparent 24%,
+    var(--think-sheen) 50%,
+    transparent 76%
+  );
+  transform: translate3d(var(--shimmer-x, -30%), 0, 0);
+  opacity: var(--shimmer-opacity, 0.55);
+  will-change: transform, opacity;
+}
+
+.thinking-card > *:not(.thinking-shimmer) {
+  position: relative;
+  z-index: 1;
+}
+
+.thinking-card.is-stopped {
+  background: var(--surface-elevated);
+  border-color: var(--signal-error-border);
+}
+
+.thinking-card.is-stopped .thinking-shimmer {
+  display: none;
+}
+
+.thinking-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.thinking-body {
+  margin: 0;
+  font-size: 12.8px;
+  line-height: 1.58;
+  color: var(--ink-primary);
+}
+
+.thinking-trace {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Two-Line Honest Receipt Card (100% Solid Matte; crisp boundary in ALL 3 directions) */
+.receipt-card {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-boundary);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.module-head-band {
+  background: var(--card-head-bg);
+  border-bottom-width: var(--card-head-border-w);
+  border-bottom-style: solid;
+  border-bottom-color: var(--border-subtle);
+  padding: var(--card-head-pad-y) var(--card-head-pad-x);
+}
+
+[data-direction="A"] .module-head-band,
+[data-direction="C"] .module-head-band {
+  padding: 15px 18px 0;
+}
+
+.receipt-inner {
+  padding: var(--pad-card);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+[data-direction="A"] .receipt-inner,
+[data-direction="C"] .receipt-inner {
+  padding-top: 11px;
+}
+
+.receipt-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.receipt-doc-link {
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.receipt-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.receipt-line {
+  padding: 9px 11px;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.receipt-line-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.receipt-line-text {
+  margin: 0;
+  font-size: 12.6px;
+  line-height: 1.56;
+  color: var(--ink-primary);
+}
+
+.receipt-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Calm bottom composer */
+.composer-box {
+  margin-top: auto;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.composer-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  resize: none;
+  outline: none;
+  min-height: 40px;
+}
+
+.composer-input::placeholder {
+  color: var(--ink-muted);
+}
+
+.composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+
+/* --------------------------------------------------------------------------
+   6. SCREEN 2 · 复杂成果 (Shopkeeper Quotation App + Default B + Unknown Outcome)
+   -------------------------------------------------------------------------- */
+.artifact-page {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: var(--space-page);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-section);
+}
+
+.artifact-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.artifact-title {
+  margin: 4px 0 6px;
+  font-family: var(--font-display);
+  font-size: var(--size-h1);
+  font-weight: var(--weight-heading);
+  letter-spacing: var(--tracking-heading);
+  color: var(--ink-primary);
+  line-height: 1.28;
+}
+
+.version-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  padding: 3px;
+}
+
+.version-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  padding: 5px 11px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+.version-tab[aria-selected="true"] {
+  background: var(--surface-elevated);
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.artifact-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr);
+  gap: var(--space-section);
+  align-items: start;
+}
+
+.surface-card {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  transition: background var(--motion-dur) var(--motion-ease),
+              border-color var(--motion-dur) var(--motion-ease),
+              border-radius var(--motion-dur) var(--motion-ease);
+}
+
+.surface-card.is-boundary {
+  border-color: var(--border-boundary);
+}
+
+.card-inner {
+  padding: var(--pad-card);
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.card-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--size-h2);
+  font-weight: var(--weight-heading);
+  letter-spacing: var(--tracking-heading);
+  color: var(--ink-primary);
+}
+
+/* Rule evolution proposal banner */
+.proposal-strip {
+  padding: 11px 13px;
+  border-radius: var(--radius-control);
+  background: var(--accent-primary-bg);
+  border: 1px solid var(--accent-primary-border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.proposal-text {
+  color: var(--ink-primary);
+  flex: 1 1 240px;
+}
+
+/* Runnable Quote Table */
+.table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+}
+
+.quote-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  min-width: 440px;
+}
+
+.quote-table th {
+  text-align: left;
+  padding: 9px 11px;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--border-strong);
+  font-family: var(--font-meta);
+  font-size: var(--size-meta);
+  font-weight: 600;
+  letter-spacing: var(--tracking-meta);
+  color: var(--ink-secondary);
+}
+
+.quote-table td {
+  padding: 10px 11px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--ink-primary);
+  vertical-align: middle;
+}
+
+.quote-table tr:last-child td {
+  border-bottom: none;
+}
+
+.quote-table th.is-num,
+.quote-table td.is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.quote-row-added {
+  background: var(--surface-agent-wash);
+}
+
+.qty-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-elevated);
+  padding: 2px 4px;
+}
+
+.qty-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.qty-btn:hover:not(:disabled) {
+  background: var(--surface-subtle);
+}
+
+.qty-val {
+  min-width: 22px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.hand-lock-tag {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 6px;
+  font-family: var(--font-meta);
+  font-size: 10.5px;
+  border-radius: var(--radius-badge);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-secondary);
+}
+
+.quote-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 15px;
+  border-radius: var(--radius-control);
+  background: var(--surface-readout);
+  border: var(--total-plate-border-w) solid var(--border-strong);
+}
+
+.quote-total-plate {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+
+.quote-total-val {
+  font-family: var(--font-mono);
+  font-size: 25px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--ink-primary);
+  line-height: 1.15;
+}
+
+/* Right Stack: Default B Auth Card + Unknown Outcome */
+.boundary-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-section);
+}
+
+.grant-card {
+  border-color: var(--signal-pending-border);
+}
+
+.grant-mode-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.grant-option {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 11px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
+  cursor: pointer;
+  text-align: left;
+}
+
+.grant-option.is-selected {
+  background: var(--surface-elevated);
+  border-color: var(--accent-primary);
+  box-shadow: inset 0 0 0 1px var(--accent-primary);
+}
+
+.grant-option-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.grant-option-desc {
+  font-size: 11.8px;
+  color: var(--ink-muted);
+  line-height: 1.45;
+}
+
+.spec-dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  gap: 7px 12px;
+  font-size: 12.8px;
+  padding: 11px 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.spec-dl dt {
+  font-family: var(--font-meta);
+  font-size: var(--size-meta);
+  color: var(--ink-muted);
+  padding-top: 2px;
+}
+
+.spec-dl dd {
+  margin: 0;
+  color: var(--ink-primary);
+}
+
+/* Unknown Outcome Alert */
+.unknown-card {
+  border-color: var(--signal-error-border);
+  background: var(--signal-error-bg);
+}
+
+.unknown-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.62;
+  color: var(--ink-primary);
+}
+
+/* Action History & Undo Log */
+.action-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.action-item {
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.action-item.is-undone {
+  opacity: 0.70;
+  border-style: dashed;
+}
+
+.action-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.action-title {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink-primary);
+}
+
+.action-meta {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.four-control-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-boundary);
+  border-radius: var(--radius-card);
+}
+
+.control-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+
+/* --------------------------------------------------------------------------
+   7. SCREEN 3 · 品牌发布 (Brand Launch — Liquid Glass Permitted Here!)
+   -------------------------------------------------------------------------- */
+.launch-page {
+  max-width: 1220px;
+  margin: 0 auto;
+  padding: var(--space-page);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-section);
+}
+
+.launch-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-sheet);
+  border: 1px solid var(--hero-border);
+  background: var(--hero-bg);
+  box-shadow: var(--shadow-elevated);
+  display: flex;
+  flex-direction: column;
+}
+
+.hero-stage {
+  position: relative;
+  overflow: hidden;
+  min-height: 390px;
+  display: flex;
+  align-items: center;
+}
+
+/* Architectural coordinate grid + corner registration visible ONLY in Direction B */
+.hero-grid-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: var(--hero-grid-opacity);
+  background-image:
+    linear-gradient(to right, var(--border-subtle) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--border-subtle) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: linear-gradient(135deg, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.14) 64%, rgba(0,0,0,0.48) 100%);
+  -webkit-mask-image: linear-gradient(135deg, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.14) 64%, rgba(0,0,0,0.48) 100%);
+}
+
+.hero-caustic-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--hero-caustic);
+}
+
+.hero-corner-spec {
+  position: absolute;
+  top: 18px;
+  right: 22px;
+  z-index: 2;
+  opacity: var(--hero-corner-opacity);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.10em;
+  color: var(--ink-muted);
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  border-radius: 2px;
+}
+
+/* Ring-0 Quarter-Crop Liquid Glass Forget-Me-Not resting cleanly at Bottom-Right of Hero Stage */
+.hero-quarter-art {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 330px;
+  height: 330px;
+  pointer-events: none;
+  transform: translate3d(0, var(--hero-float-y, 0px), 0);
+  will-change: transform;
+}
+
+.hero-content {
+  position: relative;
+  z-index: 2;
+  padding: 38px 42px;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  gap: 17px;
+}
+
+.hero-top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.hero-app-icon {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 8px 18px rgba(27, 62, 122, 0.24));
+}
+
+.hero-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.12em;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+}
+
+.hero-headline {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(28px, 3.3vw, 40px);
+  font-weight: var(--weight-heading);
+  letter-spacing: var(--tracking-heading);
+  line-height: 1.28;
+  color: var(--ink-primary);
+}
+
+.hero-subline {
+  margin: 0;
+  font-size: 15.5px;
+  line-height: 1.78;
+  color: var(--ink-secondary);
+  max-width: 50ch;
+}
+
+.hero-lens-quote {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 440px;
+  padding: 13px 16px;
+  border-radius: var(--radius-card);
+  background: var(--hero-lens-bg);
+  border: 1px solid var(--hero-lens-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-size: 14px;
+  color: var(--ink-primary);
+}
+
+.hero-footer-strip {
+  position: relative;
+  z-index: 2;
+  padding: 12px 42px;
+  background: var(--surface-elevated);
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 18px;
+}
+
+.capability-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.cap-card {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.cap-inner {
+  padding: var(--pad-card);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
+
+.cap-index {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+
+.cap-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: var(--weight-heading);
+  letter-spacing: var(--tracking-heading);
+  color: var(--ink-primary);
+}
+
+.cap-desc {
+  margin: 0;
+  font-size: 13.8px;
+  line-height: 1.72;
+  color: var(--ink-secondary);
+}
+
+.cap-proof {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-family: var(--font-meta);
+  font-size: var(--size-meta);
+  color: var(--ink-muted);
+}
+
+
+/* --------------------------------------------------------------------------
+   8. SIDE-BY-SIDE COMPARE VIEW (Same slice rendered simultaneously in A / B / C)
+   -------------------------------------------------------------------------- */
+.compare-page {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 18px 16px 32px;
+  background: #1B1D22;
+}
+
+[data-mode="light"] .compare-page {
+  background: #E4E6EC;
+}
+
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 15px;
+  align-items: start;
+}
+
+.compare-col {
+  background: var(--surface-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-body);
+  font-size: var(--size-body);
+  line-height: var(--leading-body);
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.compare-col-head {
+  padding: 12px 15px;
+  background: var(--surface-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.compare-col-title {
+  font-family: var(--font-display);
+  font-size: 15.5px;
+  font-weight: var(--weight-heading);
+  letter-spacing: var(--tracking-heading);
+  color: var(--ink-primary);
+}
+
+.compare-col-body {
+  padding: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.compare-mini-doc {
+  background: var(--surface-doc);
+  border-width: 1px;
+  border-style: var(--doc-border-style);
+  border-color: var(--border-doc);
+  border-radius: var(--radius-card);
+  box-shadow: var(--doc-shadow-enable);
+  overflow: hidden;
+}
+
+.compare-mini-doc-inner {
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+[data-direction="C"] .compare-mini-doc-inner {
+  padding: 6px 4px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.compare-mini-h {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 16.5px;
+  font-weight: var(--weight-heading);
+  letter-spacing: var(--tracking-heading);
+  color: var(--ink-primary);
+}
+
+.compare-mini-p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: var(--leading-body);
+}
+
+.compare-mini-agent {
+  padding: 8px 11px;
+  background: var(--surface-agent-wash);
+  border-left-width: var(--agent-bar-w);
+  border-left-style: var(--agent-bar-style);
+  border-left-color: var(--accent-agent-bar);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  font-size: 12.8px;
+  color: var(--ink-agent);
+}
+
+.compare-launch-strip {
+  padding: 11px 13px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--hero-border);
+  background: var(--hero-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.compare-launch-h {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: var(--weight-heading);
+  letter-spacing: var(--tracking-heading);
+  color: var(--ink-primary);
+}
+
+.compare-swatch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+/* Toast notification */
+.toast-region {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 90;
+  max-width: 340px;
+  pointer-events: none;
+}
+
+.toast-msg {
+  pointer-events: auto;
+  background: var(--surface-elevated);
+  color: var(--ink-primary);
+  border: 1px solid var(--border-boundary);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-elevated);
+  padding: 10px 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.toast-msg.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+
+/* --------------------------------------------------------------------------
+   9. RESPONSIVE BREAKPOINTS (1280 / 728 / 390 — Zero Horizontal Overflow)
+   -------------------------------------------------------------------------- */
+@media (max-width: 1120px) {
+  .workspace-shell {
+    grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  }
+  .companion-pane {
+    grid-column: 2;
+    border-left: none;
+    border-top: 1px solid var(--border-subtle);
+  }
+  .artifact-grid {
+    grid-template-columns: 1fr;
+  }
+  .compare-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 900px) {
+  .mobile-topbar {
+    display: flex;
+  }
+  .workspace-shell {
+    grid-template-columns: 1fr;
+    min-height: 620px;
+  }
+  .companion-pane {
+    grid-column: 1;
+  }
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 280px;
+    max-width: 84%;
+    z-index: 120;
+    transform: translateX(-106%);
+    transition: transform 180ms var(--motion-ease);
+    box-shadow: 4px 0 28px rgba(0, 0, 0, 0.28);
+    overflow-y: auto;
+  }
+  .sidebar.open {
+    transform: translateX(0);
+  }
+  .sidebar-close-btn {
+    display: inline-flex;
+  }
+  .capability-grid {
+    grid-template-columns: 1fr;
+  }
+  .hero-quarter-art {
+    width: 220px;
+    height: 220px;
+    opacity: 0.72;
+  }
+  .hero-corner-spec {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .proto-bar {
+    position: static;
+  }
+  .proto-bar-inner {
+    padding: 7px 10px;
+    gap: 5px 7px;
+  }
+  .proto-brief {
+    padding: 5px 10px;
+  }
+  .proto-brief-refs,
+  .proto-brief-tokens {
+    display: none;
+  }
+  .proto-btn {
+    padding: 3px 6.5px;
+    font-size: 11px;
+  }
+  .doc-stage,
+  .artifact-page,
+  .launch-page {
+    padding: 12px 12px;
+  }
+  .doc-header-band {
+    padding: 14px 16px 12px;
+  }
+  .doc-body {
+    padding: 16px 16px;
+  }
+  [data-direction="C"] .doc-header-band,
+  [data-direction="C"] .doc-body {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+  .hero-content {
+    padding: 24px 20px 80px;
+  }
+  .hero-footer-strip {
+    padding: 11px 20px;
+  }
+  .hero-quarter-art {
+    width: 156px;
+    height: 156px;
+    opacity: 0.62;
+  }
+  .grant-mode-list {
+    grid-template-columns: 1fr;
+  }
+  .spec-dl {
+    grid-template-columns: 74px minmax(0, 1fr);
+  }
+}
+
+/* Respect prefers-reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+  .thinking-shimmer {
+    transform: translate3d(0, 0, 0) !important;
+    opacity: 0.24 !important;
+  }
+  .hero-quarter-art {
+    transform: none !important;
+  }
+}
+</style>
+</head>
+<body>
+
+<!-- ========================================================================
+     PROTOTYPE DEMO CONTROL BAR (Compact, clearly marked: NOT product UI)
+     ======================================================================== -->
+<header class="proto-bar" role="region" aria-label="视觉方向探索原型控制栏">
+  <div class="proto-bar-inner">
+    <span class="proto-flag"><span class="proto-flag-dot" aria-hidden="true"></span>原型对照 · 非产品界面</span>
+
+    <div class="proto-group" role="group" aria-label="视觉气质方向">
+      <span class="proto-group-label">方向</span>
+      <div class="proto-seg">
+        <button type="button" class="proto-btn" data-set-dir="A" aria-pressed="false">A 瓷光澄序</button>
+        <button type="button" class="proto-btn" data-set-dir="B" aria-pressed="true">B 器物格律（暖底）</button>
+        <button type="button" class="proto-btn" data-set-dir="C" aria-pressed="false">C 素纸仪序</button>
+      </div>
+    </div>
+
+    <div class="proto-group" role="group" aria-label="钴蓝角色">
+      <span class="proto-group-label">钴蓝</span>
+      <div class="proto-seg">
+        <button type="button" class="proto-btn" data-set-cobalt="full" aria-pressed="true">a 全站工作色</button>
+        <button type="button" class="proto-btn" data-set-cobalt="restrained" aria-pressed="false">b 仅 Logo/发布</button>
+      </div>
+    </div>
+
+    <div class="proto-group" role="group" aria-label="亮暗主题">
+      <div class="proto-seg">
+        <button type="button" class="proto-btn" data-theme="light" aria-pressed="true">亮色</button>
+        <button type="button" class="proto-btn" data-theme="dark" aria-pressed="false">暗色</button>
+      </div>
+    </div>
+
+    <div class="proto-group" role="group" aria-label="画面切换">
+      <div class="proto-seg">
+        <button type="button" class="proto-btn" data-set-screen="1" aria-pressed="true">1 工作面</button>
+        <button type="button" class="proto-btn" data-set-screen="2" aria-pressed="false">2 复杂成果</button>
+        <button type="button" class="proto-btn" data-set-screen="3" aria-pressed="false">3 品牌发布</button>
+        <button type="button" class="proto-btn" data-set-screen="compare" aria-pressed="false">并排对比</button>
+      </div>
+    </div>
+
+    <button type="button" class="proto-btn proto-btn-blind" id="blindLogoBtn" aria-pressed="false">隐藏标志盲测</button>
+  </div>
+
+  <div class="proto-brief">
+    <div class="proto-brief-inner">
+      <div class="proto-brief-copy">
+        <span class="proto-brief-name" id="briefName">B · 器物格律（暖底版）</span>
+        <span id="briefDesc">Braun / TE 式精密器物——暖象牙瓷底配刻度标尺、铭牌页眉与方形信号灯，权限与动作一目了然。</span>
+        <span class="proto-brief-refs" id="briefRefs">参考：Dieter Rams/Braun × Teenage Engineering × Nothing × Perplexity</span>
+      </div>
+      <div class="proto-brief-tokens" id="briefTokens" aria-label="当前语义 Token 速览"></div>
+    </div>
+  </div>
+</header>
+
+<!-- ========================================================================
+     MAIN PRODUCT STAGE (Single DOM — Foundation Tokens swap cleanly via attrs)
+     ======================================================================== -->
+<main class="stage-root" id="stageRoot">
+
+  <!-- ======================================================================
+       SCREEN 1 · 安静工作面 (J2: 冬季刊编辑与 Silan 同稿共事)
+       ====================================================================== -->
+  <section class="screen-panel" id="screen-1" aria-label="画面一：安静工作面">
+    <div class="mobile-topbar">
+      <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-expanded="false" aria-controls="workspaceSidebar">
+        <span aria-hidden="true">☰</span> 空间与笔记
+      </button>
+      <span class="meta-label">冬季刊筹备 · 冬季刊核对说明</span>
+    </div>
+
+    <div class="sidebar-scrim" id="sidebarScrim" aria-hidden="true"></div>
+
+    <div class="workspace-shell">
+      <!-- Left Sidebar -->
+      <aside class="sidebar" id="workspaceSidebar" aria-label="空间与笔记导航">
+        <div class="sidebar-brand">
+          <div class="brand-lockup">
+            <span class="brand-mark-wrap" aria-hidden="true">
+              <!-- Ring-0 Canon C-B Exact Geometry (packages/ui/logo/silan-logo-cobalt.svg) -->
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 1024 1024" role="img" aria-label="Silan Logo">
+                <defs>
+                  <clipPath id="sl-sb-sq"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+                  <linearGradient id="sl-sb-bg" x1="0.10" y1="0" x2="0.88" y2="1">
+                    <stop offset="0%" stop-color="#366DC2"/><stop offset="52%" stop-color="#2F5FA8"/><stop offset="100%" stop-color="#1B3E7A"/>
+                  </linearGradient>
+                  <radialGradient id="sl-sb-caustic" cx="0.68" cy="0.68" r="0.50">
+                    <stop offset="0%" stop-color="#88CAFF" stop-opacity="0.36"/><stop offset="100%" stop-color="#1B3E7A" stop-opacity="0"/>
+                  </radialGradient>
+                </defs>
+                <g clip-path="url(#sl-sb-sq)">
+                  <rect width="1024" height="1024" fill="url(#sl-sb-bg)"/>
+                  <rect width="1024" height="1024" fill="url(#sl-sb-caustic)"/>
+                  <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+                  <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+                  <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.72"/>
+                  <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.95"/>
+                  <rect x="10" y="10" width="1004" height="1004" rx="216" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="14"/>
+                </g>
+              </svg>
+            </span>
+            <span class="wordmark">Silan</span>
+          </div>
+          <button type="button" class="sidebar-close-btn" id="sidebarCloseBtn">收起</button>
+        </div>
+
+        <nav aria-label="核心工作入口">
+          <ul class="nav-list">
+            <li>
+              <button type="button" class="nav-item-btn" data-toast="今日无逾期事项，保持留白。">
+                <span>Today</span>
+                <span class="meta-label">安静</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-item-btn" data-toast="知识中枢：全部资产 · 阅读与摄取 · 记忆与判断。">
+                <span>知识</span>
+                <span class="meta-label num">42</span>
+              </button>
+            </li>
+          </ul>
+        </nav>
+
+        <div>
+          <div class="nav-section-title">
+            <span class="kicker-meta">空间 · Spaces</span>
+            <span class="meta-label num">3</span>
+          </div>
+          <ul class="nav-list">
+            <li>
+              <button type="button" class="nav-item-btn is-active" data-select-space="winter">
+                <span>冬季刊筹备</span>
+                <span class="meta-label">处理中</span>
+              </button>
+              <ul class="nav-sub-list" aria-label="冬季刊筹备内的成果">
+                <li>
+                  <button type="button" class="nav-sub-btn is-current" data-focus-block="block-human-1">
+                    <span>冬季刊核对说明</span>
+                    <span class="nav-sub-tag num">v7</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="nav-sub-btn" data-toast="「封面与印厂备忘.md」为挂载只读文件，可预览并引用。">
+                    <span>封面与印厂备忘.md</span>
+                    <span class="nav-sub-tag">只读</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="nav-sub-btn" data-toast="「冬日茶事专访_终校.docx」已统一标题字阶与页码。">
+                    <span>冬日茶事专访_终校</span>
+                    <span class="nav-sub-tag">已改</span>
+                  </button>
+                </li>
+                <li>
+                  <div class="nav-running-row">
+                    <span class="nav-running-left">
+                      <span class="status-dot" style="background:var(--think-dot);" aria-hidden="true"></span>
+                      <span>核对纸样排期</span>
+                    </span>
+                    <span class="nav-sub-tag">思考中</span>
+                  </div>
+                </li>
+              </ul>
+            </li>
+            <li>
+              <button type="button" class="nav-item-btn" data-select-space="shop">
+                <span>小店进货与报价</span>
+                <span class="meta-label">等待确认</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-item-btn" data-select-space="home">
+                <span>家庭书房改造</span>
+                <span class="meta-label">静默</span>
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <div class="sidebar-footer">
+          <button type="button" class="scent-btn" data-toast="本空间沉淀 18 条记忆，可逐条查看来源、归档暂停或彻底遗忘。">
+            <span>记忆与判断</span>
+            <span class="meta-label num">18 条记忆</span>
+          </button>
+          <button type="button" class="scent-btn" data-toast="当前仅授予冬季刊目录单次改稿权限，外发邮件须本人确认。">
+            <span>隐私与权限</span>
+            <span class="meta-label">本地优先</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Center: Quiet Editorial Document (100% solid matte) -->
+      <div class="doc-stage">
+        <article class="doc-sheet" aria-labelledby="noteTitle">
+          <div class="instrument-ruler" aria-hidden="true"></div>
+          <div class="doc-header-band">
+            <header class="doc-header">
+              <div>
+                <div class="doc-crumb">
+                  <span class="kicker-meta">冬季刊筹备</span>
+                  <span class="meta-label">/</span>
+                  <span class="kicker-meta">动态笔记</span>
+                </div>
+                <h1 class="doc-title" id="noteTitle">冬季刊核对说明</h1>
+                <div class="doc-meta-row">
+                  <span class="meta-label num">第 7 版 · 14:22 本地已保存</span>
+                  <span class="meta-label">·</span>
+                  <span class="meta-label">离线可读写</span>
+                  <span class="meta-label">·</span>
+                  <span class="meta-label">记忆引用 2</span>
+                </div>
+              </div>
+              <button type="button" class="margin-note-trigger" id="marginNoteBtn" aria-expanded="false">
+                <span class="status-dot" style="background:var(--accent-primary);" aria-hidden="true"></span>
+                <span>1 条边注</span>
+              </button>
+            </header>
+          </div>
+
+          <div class="doc-body">
+            <!-- Conditionally revealed Margin Note -->
+            <div class="margin-note-popover" id="marginNoteBox" role="note">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+                <span class="kicker-meta">边注 · 锚定于「方案甲」</span>
+                <button type="button" class="btn btn-sm btn-ghost" id="closeMarginBtn">收起</button>
+              </div>
+              <p style="margin:0 0 8px;color:var(--ink-primary);">若选用「细纹微涂纸」，建议同时提醒印厂保留上期的封脊折痕压线深度，微涂纸克重相同但纤维偏紧。</p>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm" id="adoptMarginBtn">并入原稿备注</button>
+                <button type="button" class="btn btn-sm btn-ghost" id="dismissMarginBtn">忽略（忽略 2 次自动归档）</button>
+              </div>
+            </div>
+
+            <!-- Honest "原稿有更新" Banner after human manual edit -->
+            <div class="update-banner" id="updateBanner" role="status">
+              <div class="update-banner-head">
+                <span class="update-banner-title" id="updateBannerTitle">
+                  <span class="status-dot" style="background:var(--signal-pending-dot);" aria-hidden="true"></span>
+                  原稿有更新 · 等待同步重核
+                </span>
+                <span class="kicker-meta num">人工修订 v6 → v7</span>
+              </div>
+              <p class="update-banner-text" id="updateBannerText">
+                你于 14:22 将打样日期从「周五打样」手改为「周一打样」。原稿已落盘保存，Silan 尚未依据新版日期重核封二与目录校对排期。
+              </p>
+              <div class="diff-inline-box" id="diffInlineBox">
+                第 1 节改动：<span class="diff-del">原定周五打样</span> → <span class="diff-ins">周一打样</span>（手改段落受保护，后续重核不会覆盖）
+              </div>
+              <div class="update-banner-actions">
+                <button type="button" class="btn btn-primary btn-sm" id="syncEditBtn">请 Silan 按最新版继续核对</button>
+                <button type="button" class="btn btn-sm" id="toggleDiffBtn" aria-expanded="false">查看改前对照</button>
+              </div>
+            </div>
+
+            <!-- Co-authored Editorial Body: Human vs Agent clearly stratified -->
+            <div class="note-article">
+              <section class="note-block" id="block-human-1">
+                <div class="block-kicker">
+                  <span class="author-tag is-human">我写的 · 手稿原段</span>
+                  <span class="meta-label num">修订于 14:22</span>
+                </div>
+                <h2 class="note-h2">一、封面用纸与打样排期</h2>
+                <p class="note-p">
+                  本期冬季刊封面原先沿用十月复盘后确定的 250g 哑光特种纸——上一期在书店暖光射灯下反光太重，封面封底也容易留指印。今天上午印厂来电确认，这批哑光纸清关延误三天。我已把核对节点亲手调整为 <span class="edited-span" id="editedDateSpan">周一打样</span>，优先守住下周三正式下厂的最终截稿线，不压缩内文终校时间。
+                </p>
+              </section>
+
+              <section class="note-block is-agent" id="block-agent-1">
+                <div class="block-kicker">
+                  <span class="author-tag is-agent" id="agentBlockTag">Silan 补写 · 建议草稿</span>
+                  <span class="meta-label">基于 2 条记忆引用 · 可随时接管或撤回</span>
+                </div>
+                <h2 class="note-h2">二、按原截稿线整理的两种替代方案（待你选用）</h2>
+                <ol class="agent-options">
+                  <li>
+                    <strong>方案甲（换纸保期）</strong>：改用同克重「细纹微涂纸」，印厂现有库存充足，<strong>周一上午 10:00</strong> 可出数码打样。实测反光率低于亮光铜版纸，但手感比哑光纸略顺滑；如采用，建议标为<strong>本期例外</strong>，春季刊仍恢复哑光纸偏好。
+                  </li>
+                  <li>
+                    <strong>方案乙（等纸压校）</strong>：继续等待原定哑光纸周一到货，当天 16:00 紧急上机打样；需将封二折页与目录终校提前到周日晚间收口。
+                  </li>
+                </ol>
+                <p class="note-p" id="agentAdoptedExtra" style="display:none;">
+                  补充提醒（已采纳边注）：若选细纹微涂纸，通知印厂保留上期封脊折痕压线深度。
+                </p>
+                <div class="agent-citation-row">
+                  <span>记忆引用：10 月复盘「上期灯下反光」 · 今日 09:40 印厂来电纪要</span>
+                  <button type="button" class="btn btn-sm btn-ghost" id="adoptAgentBlockBtn">转为我写</button>
+                </div>
+              </section>
+
+              <section class="note-block" id="block-human-2">
+                <div class="block-kicker">
+                  <span class="author-tag is-human">我写的 · 外发边界</span>
+                  <span class="meta-label">受保护段落</span>
+                </div>
+                <h2 class="note-h2">三、给印厂的回信边界</h2>
+                <p class="note-p">
+                  下午快递送到微涂纸实样后，我再最终决定走方案甲还是方案乙。给印厂的改期确认信先留在草稿箱，<strong>未经我本人确认前不要发出</strong>；四篇内文专访的页码与标题字阶可以继续按既定样式统一。
+                </p>
+              </section>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <!-- Right Companion Stream: Thinking Shimmer + Two-Line Honest Receipt -->
+      <aside class="companion-pane" aria-label="Silan 协作进展与诚实回执">
+        <div class="companion-head">
+          <span class="companion-title">当前协作 · Silan</span>
+          <span class="kicker-meta">按需展开</span>
+        </div>
+
+        <!-- THE ONLY WORKSPACE ELEMENT WITH SUBTLE OPTICAL SHIMMER -->
+        <div class="thinking-card" id="thinkingCard" aria-live="polite">
+          <div class="thinking-shimmer" id="thinkingShimmer" aria-hidden="true"></div>
+          <div class="thinking-head">
+            <span class="status-pill is-thinking" id="thinkingPill">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="thinkingPillText">思考中</span>
+            </span>
+            <button type="button" class="btn btn-sm" id="stopThinkingBtn">停止</button>
+          </div>
+          <p class="thinking-body" id="thinkingBody">
+            正在对照「冬季刊核对说明」中的纸样方案，核算周一打样与周三下厂之间的装订缓冲时间…
+          </p>
+          <div class="thinking-trace">
+            <span id="thinkingTraceText">已读取：印厂来电纪要 · 上期复盘记忆</span>
+            <span class="mono num" id="thinkingClock">00:04</span>
+          </div>
+        </div>
+
+        <!-- Two-Line Honest Receipt (100% Solid Matte) -->
+        <section class="receipt-card" aria-label="两行诚实回执">
+          <div class="instrument-ruler" aria-hidden="true"></div>
+          <div class="module-head-band">
+            <div class="receipt-head">
+              <div>
+                <div class="kicker-meta">协作回执 · 14:19</div>
+                <button type="button" class="link-btn receipt-doc-link" id="openSourceDocBtn">冬季刊核对说明（第 7 版）↗</button>
+              </div>
+              <span class="status-pill is-pending">
+                <span class="status-dot" aria-hidden="true"></span>等待确认
+              </span>
+            </div>
+          </div>
+
+          <div class="receipt-inner">
+            <div class="receipt-lines">
+              <div class="receipt-line">
+                <div class="receipt-line-top">
+                  <span class="kicker-meta">已发生的动作</span>
+                  <span class="status-pill is-done"><span class="status-dot" aria-hidden="true"></span>已完成</span>
+                </div>
+                <p class="receipt-line-text">
+                  已统一 2 篇内文稿件的标题字阶与页码格式，并在原稿第 2 节补写替代纸样方案。
+                </p>
+              </div>
+
+              <div class="receipt-line">
+                <div class="receipt-line-top">
+                  <span class="kicker-meta">剩余待办</span>
+                  <span class="status-pill is-pending"><span class="status-dot" aria-hidden="true"></span>等待确认</span>
+                </div>
+                <p class="receipt-line-text">
+                  给印厂的改期回信仍停留在草稿箱（未发出）；待你看实样选定方案，并决定是否按「周一打样」重核排期。
+                </p>
+              </div>
+            </div>
+
+            <div class="receipt-footer">
+              <button type="button" class="btn btn-sm" id="jumpToDocBtn">定位到原稿改动</button>
+              <button type="button" class="btn btn-sm btn-ghost" id="undoAgentWriteBtn">撤回刚才补写</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Quiet bottom input -->
+        <div class="composer-box">
+          <label for="quietInput" class="kicker-meta">直接对当前稿件交代下一步</label>
+          <textarea id="quietInput" class="composer-input" placeholder="例如：下午三点我看完实样后，帮我起草给印厂的正式确认函…"></textarea>
+          <div class="composer-foot">
+            <span class="meta-label">作用范围：冬季刊筹备</span>
+            <button type="button" class="btn btn-primary btn-sm" id="sendQuickBtn">交代给 Silan</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+
+  <!-- ======================================================================
+       SCREEN 2 · 复杂成果 (J3 店主报价单 + Default B 授权卡 + 未知结果 + 四分控制)
+       ====================================================================== -->
+  <section class="screen-panel" id="screen-2" aria-label="画面二：复杂成果与诚实边界">
+    <div class="artifact-page">
+      <header class="artifact-header">
+        <div>
+          <div class="kicker-meta">小店进货与报价 / 可运行成果（离线可直接重算）</div>
+          <h1 class="artifact-title">冬季礼盒供货商报价单</h1>
+          <div class="doc-meta-row">
+            <span class="meta-label num" id="quoteVersionMeta">第 4 版 · 2026-12-24 14:13</span>
+            <span class="meta-label">·</span>
+            <span class="meta-label">无模型也可离线打开计算</span>
+            <span class="meta-label">·</span>
+            <span class="meta-label">手改单价已锁定</span>
+          </div>
+        </div>
+
+        <div class="version-tabs" role="tablist" aria-label="历史版本切换">
+          <button type="button" class="version-tab" role="tab" data-quote-ver="v4" aria-selected="true">本次 · 第 4 版（实时）</button>
+          <button type="button" class="version-tab" role="tab" data-quote-ver="v3" aria-selected="false">历史留存 · 第 3 版（¥240.00）</button>
+        </div>
+      </header>
+
+      <div class="artifact-grid">
+        <!-- Left Main Column: Runnable Quotation Artifact -->
+        <div class="surface-card">
+          <div class="instrument-ruler" aria-hidden="true"></div>
+          <div class="module-head-band">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title" id="quoteCardHeading">礼盒包材核价明细 · 当前 12 套</h2>
+                <span class="meta-label" id="quoteCardSub">修改套数即时重算；历史第 3 版（¥240.00）独立留存不被覆盖</span>
+              </div>
+              <span class="status-pill is-done"><span class="status-dot" aria-hidden="true"></span>离线可用</span>
+            </div>
+          </div>
+
+          <div class="card-inner">
+            <!-- Rule Evolution Proposal -->
+            <div class="proposal-strip" id="shippingProposal">
+              <div class="proposal-text">
+                <strong>Silan 规则提议</strong>：为本次报价增加「同城专车运费 ¥15.00」固定项。仅作用于第 4 版，保留第 3 版历史与你手改的单价，<strong>不扩大任何目录或外发权限</strong>。
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary btn-sm" id="toggleShippingBtn">采纳（+¥15.00）</button>
+              </div>
+            </div>
+
+            <div class="table-scroll">
+              <table class="quote-table" aria-label="供货商报价单明细表">
+                <thead>
+                  <tr>
+                    <th>品项</th>
+                    <th>规格</th>
+                    <th class="is-num">数量</th>
+                    <th class="is-num">单价</th>
+                    <th class="is-num">小计</th>
+                  </tr>
+                </thead>
+                <tbody id="quoteTableBody"></tbody>
+              </table>
+            </div>
+
+            <div class="quote-summary">
+              <div>
+                <div class="meta-label" id="quoteFormulaLabel">合计公式：12 套 × ¥30.00/套（未含运费）</div>
+                <div style="font-size:12.5px;color:var(--ink-secondary);margin-top:3px;">
+                  店主备注：外盒单价 ¥18.00 为周二电话谈妥的熟客价，已锁定保护。
+                </div>
+              </div>
+              <div class="quote-total-plate">
+                <span class="kicker-meta">合计金额</span>
+                <div class="quote-total-val num" id="quoteTotalDisplay">¥360.00</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Boundary Column: Default B Auth Card + Unknown Outcome -->
+        <div class="boundary-stack">
+          <section class="surface-card is-boundary grant-card" aria-labelledby="grantCardTitle">
+            <div class="instrument-ruler" aria-hidden="true"></div>
+            <div class="module-head-band">
+              <div class="card-head">
+                <h2 class="card-title" id="grantCardTitle">确认目录托付范围</h2>
+                <span class="status-pill is-pending" id="grantStatusPill">
+                  <span class="status-dot" aria-hidden="true"></span>等待确认
+                </span>
+              </div>
+            </div>
+
+            <div class="card-inner">
+              <div class="grant-mode-list" role="radiogroup" aria-label="选择一次或持续托付">
+                <button type="button" class="grant-option is-selected" role="radio" aria-checked="true" data-grant-mode="once">
+                  <span class="grant-option-title">仅本次处理（默认）</span>
+                  <span class="grant-option-desc">完成本次核价归档后失效，不自动升级长期权限</span>
+                </button>
+                <button type="button" class="grant-option" role="radio" aria-checked="false" data-grant-mode="ongoing">
+                  <span class="grant-option-title">持续托付此目录</span>
+                  <span class="grant-option-desc">范围内直接推进，免重复弹窗，随时可一键撤权</span>
+                </button>
+              </div>
+
+              <dl class="spec-dl">
+                <dt>目录范围</dt>
+                <dd>小店进货与报价 / 供货商报价单（不含私人进货底价与账本）</dd>
+                <dt>生效期限</dt>
+                <dd id="grantDurationVal">仅本次任务有效，结束后自动失效</dd>
+                <dt>硬限制</dt>
+                <dd>预算上限 ¥2.00；<strong>真实下单、外发邮件与付款均须另行确认</strong></dd>
+                <dt>撤权入口</dt>
+                <dd>空间顶栏与本卡底部随时可撤权，立即阻断在跑任务</dd>
+              </dl>
+
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-primary btn-sm" id="confirmGrantBtn">确认并继续核价</button>
+                  <button type="button" class="btn btn-sm" id="cancelGrantBtn">暂不授权</button>
+                </div>
+                <button type="button" class="btn btn-sm btn-ghost" id="revokeGrantBtn">撤销此目录权限</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="surface-card is-boundary unknown-card" aria-labelledby="unknownTitle">
+            <div class="card-inner">
+              <div class="card-head">
+                <h2 class="card-title" id="unknownTitle">外部动作结果未知</h2>
+                <span class="status-pill is-error"><span class="status-dot" aria-hidden="true"></span>未完成</span>
+              </div>
+              <p class="unknown-body">
+                <strong>14:16 · 同步「明远包装厂」订货确认草稿至邮箱</strong>——派发中途网络断开，系统无法确认外部邮箱是否已落存该草稿。为防止重复发送订货单，已禁止自动重放。
+              </p>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                <button type="button" class="btn btn-sm" data-toast="正在打开邮箱发件箱核实记录，核实前不会重复派发。">先核实发送记录</button>
+                <button type="button" class="btn btn-sm btn-danger" data-toast="已转交人工接手，系统不会自动重跑此外部动作。">由我亲自接手</button>
+                <button type="button" class="btn btn-sm" disabled title="外部结果未知时禁止盲目重放">禁止盲目重发</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- Executed Actions List + Honest Undo -->
+      <section class="surface-card is-boundary" aria-labelledby="actionLogTitle">
+        <div class="instrument-ruler" aria-hidden="true"></div>
+        <div class="module-head-band">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title" id="actionLogTitle">已发生动作与边界记录</h2>
+              <span class="meta-label">本地改动可撤回并保留手改；未确认或结果未知的外部动作如实分开列示</span>
+            </div>
+            <span class="kicker-meta num">4 条系统记录</span>
+          </div>
+        </div>
+
+        <div class="card-inner">
+          <ul class="action-list">
+            <li class="action-item" id="act-1">
+              <div class="action-main">
+                <span class="action-title">读取 3 份供货商 PDF 报价并整理成对比明细</span>
+                <span class="action-meta num">14:08 · 已发生本地动作 · 消耗 ¥0.18</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="status-pill is-done"><span class="status-dot" aria-hidden="true"></span>已完成</span>
+                <button type="button" class="btn btn-sm" data-undo-action="act-1">撤回</button>
+              </div>
+            </li>
+            <li class="action-item" id="act-2">
+              <div class="action-main">
+                <span class="action-title">写入「冬季礼盒供货商报价单（第 4 版）」基础规格与单价</span>
+                <span class="action-meta num">14:11 · 检测到你于 14:13 手改外盒单价，撤回时将完整保留你的手改</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="status-pill is-done"><span class="status-dot" aria-hidden="true"></span>已完成</span>
+                <button type="button" class="btn btn-sm" data-undo-action="act-2">撤回（保留手改）</button>
+              </div>
+            </li>
+            <li class="action-item">
+              <div class="action-main">
+                <span class="action-title">向「明远包装厂」发送正式订货确认函（金额 ¥360.00）</span>
+                <span class="action-meta">14:15 · 不可逆对外承诺 · 停在发送前，尚未发出</span>
+              </div>
+              <span class="status-pill is-pending"><span class="status-dot" aria-hidden="true"></span>等待确认</span>
+            </li>
+            <li class="action-item">
+              <div class="action-main">
+                <span class="action-title">同步订货确认草稿至邮箱发件箱</span>
+                <span class="action-meta">14:16 · 网络中断 · 结果未知 · 不可自动撤回亦禁止盲目重放</span>
+              </div>
+              <span class="status-pill is-error"><span class="status-dot" aria-hidden="true"></span>未完成</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- Four-Way Control Footer -->
+      <div class="four-control-bar" aria-label="四分控制边界">
+        <span class="kicker-meta">四分控制各自生效 · 互不混淆</span>
+        <div class="control-group">
+          <button type="button" class="btn btn-sm" data-toast="停止：仅中止后续步骤，已落盘的第 4 版报价与历史记录完整保留。">停止任务</button>
+          <button type="button" class="btn btn-sm" data-toast="撤权：目录授权立即失效，同步阻断在跑任务与旧权限续跑。">一键撤权</button>
+          <button type="button" class="btn btn-sm" data-toast="撤回：仅补偿可恢复的本地批次改动，保留你的手改单价。">撤回本地批次</button>
+          <button type="button" class="btn btn-sm btn-ghost" data-toast="彻底遗忘：按受控范围清理原件、索引与派生记忆（对已外发副本如实说明边界）。">彻底遗忘…</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+
+  <!-- ======================================================================
+       SCREEN 3 · 品牌发布 (Brand Launch — Liquid Glass Permitted Here!)
+       ====================================================================== -->
+  <section class="screen-panel" id="screen-3" aria-label="画面三：品牌发布主视觉">
+    <div class="launch-page">
+      <section class="launch-hero" aria-labelledby="launchHeadline">
+        <div class="instrument-ruler" aria-hidden="true"></div>
+
+        <div class="hero-stage">
+          <div class="hero-grid-overlay" aria-hidden="true"></div>
+          <div class="hero-caustic-overlay" aria-hidden="true"></div>
+          <div class="hero-corner-spec" aria-hidden="true">SPEC 00 // CANON C-B // 7/8 ANCHOR</div>
+
+          <!-- Ring-0 Canon C-B Quarter Glass cleanly anchored inside Bottom-Right of Hero Stage -->
+          <div class="hero-quarter-art brand-mark-wrap" id="heroQuarterArt" aria-hidden="true">
+            <svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="220 220 710 710" role="img" aria-label="Silan Logo Quarter Glass">
+              <defs>
+                <clipPath id="smf-h-quad"><rect width="896" height="896"/></clipPath>
+                <clipPath id="smf-h-cp">
+                  <path d="M0 -550.4A115.2 115.2 0 0 1 -47.71 -560.74A169.92 169.92 0 0 0 -248.43 -297.08L-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31L248.43 -297.08A169.92 169.92 0 0 0 47.71 -560.74A115.2 115.2 0 0 1 0 -550.4Z"/>
+                </clipPath>
+                <linearGradient id="smf-h-gs" x1="0.15" y1="0" x2="0.85" y2="1">
+                  <stop offset="0%" stop-color="#5B98EE" stop-opacity="0.80"/>
+                  <stop offset="52%" stop-color="#2F5FA8" stop-opacity="0.88"/>
+                  <stop offset="100%" stop-color="#1D4487" stop-opacity="0.84"/>
+                </linearGradient>
+                <linearGradient id="smf-h-gt" x1="0.10" y1="0" x2="0.90" y2="1">
+                  <stop offset="0%" stop-color="#76B4FA" stop-opacity="0.82"/>
+                  <stop offset="52%" stop-color="#366FC4" stop-opacity="0.88"/>
+                  <stop offset="100%" stop-color="#224D94" stop-opacity="0.84"/>
+                </linearGradient>
+                <linearGradient id="smf-h-spec-s" x1="0.15" y1="0" x2="0.85" y2="1">
+                  <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+                  <stop offset="50%" stop-color="#D4ECFF" stop-opacity="0.62"/>
+                  <stop offset="100%" stop-color="#234F96" stop-opacity="0.65"/>
+                </linearGradient>
+                <linearGradient id="smf-h-spec-t" x1="0.15" y1="0" x2="0.85" y2="1">
+                  <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
+                  <stop offset="50%" stop-color="#D4ECFF" stop-opacity="0.68"/>
+                  <stop offset="100%" stop-color="#234F96" stop-opacity="0.72"/>
+                </linearGradient>
+                <linearGradient id="smf-h-eye" x1="0" y1="1" x2="1" y2="0">
+                  <stop offset="0%" stop-color="#A0E4FF" stop-opacity="0.64"/>
+                  <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.98"/>
+                  <stop offset="100%" stop-color="#A0E4FF" stop-opacity="0.64"/>
+                </linearGradient>
+              </defs>
+              <g clip-path="url(#smf-h-quad)">
+                <g transform="translate(896 896)">
+                  <g transform="rotate(-72)">
+                    <g clip-path="url(#smf-h-cp)">
+                      <path d="M0 -550.4A115.2 115.2 0 0 1 -47.71 -560.74A169.92 169.92 0 0 0 -248.43 -297.08L-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31L248.43 -297.08A169.92 169.92 0 0 0 47.71 -560.74A115.2 115.2 0 0 1 0 -550.4Z" fill="url(#smf-h-gs)"/>
+                      <path d="M-87.23 -104.31L-248.43 -297.08A169.92 169.92 0 0 1 -47.71 -560.74A115.2 115.2 0 0 0 0 -550.4A115.2 115.2 0 0 0 47.71 -560.74A169.92 169.92 0 0 1 248.43 -297.08L87.23 -104.31" fill="none" stroke="url(#smf-h-spec-s)" stroke-width="22" opacity="0.22"/>
+                      <path d="M-87.23 -104.31L-248.43 -297.08A169.92 169.92 0 0 1 -47.71 -560.74A115.2 115.2 0 0 0 0 -550.4A115.2 115.2 0 0 0 47.71 -560.74A169.92 169.92 0 0 1 248.43 -297.08L87.23 -104.31" fill="none" stroke="url(#smf-h-spec-s)" stroke-width="10"/>
+                      <path d="M-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31" fill="none" stroke="url(#smf-h-eye)" stroke-width="11"/>
+                    </g>
+                  </g>
+                  <g clip-path="url(#smf-h-cp)">
+                    <path d="M0 -550.4A115.2 115.2 0 0 1 -47.71 -560.74A169.92 169.92 0 0 0 -248.43 -297.08L-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31L248.43 -297.08A169.92 169.92 0 0 0 47.71 -560.74A115.2 115.2 0 0 1 0 -550.4Z" fill="url(#smf-h-gt)"/>
+                    <path d="M-87.23 -104.31L-248.43 -297.08A169.92 169.92 0 0 1 -47.71 -560.74A115.2 115.2 0 0 0 0 -550.4A115.2 115.2 0 0 0 47.71 -560.74A169.92 169.92 0 0 1 248.43 -297.08L87.23 -104.31" fill="none" stroke="url(#smf-h-spec-t)" stroke-width="24" opacity="0.24"/>
+                    <path d="M-87.23 -104.31L-248.43 -297.08A169.92 169.92 0 0 1 -47.71 -560.74A115.2 115.2 0 0 0 0 -550.4A115.2 115.2 0 0 0 47.71 -560.74A169.92 169.92 0 0 1 248.43 -297.08L87.23 -104.31" fill="none" stroke="url(#smf-h-spec-t)" stroke-width="11"/>
+                    <path d="M-87.23 -104.31A135.98 135.98 0 0 1 87.23 -104.31" fill="none" stroke="url(#smf-h-eye)" stroke-width="11"/>
+                  </g>
+                </g>
+              </g>
+            </svg>
+          </div>
+
+          <div class="hero-content">
+            <div class="hero-top-row">
+              <span class="hero-app-icon brand-mark-wrap">
+                <svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 1024 1024" role="img" aria-label="Silan App Icon">
+                  <defs>
+                    <clipPath id="sl-hr-sq"><rect width="1024" height="1024" rx="225.28"/></clipPath>
+                    <linearGradient id="sl-hr-bg" x1="0.10" y1="0" x2="0.88" y2="1">
+                      <stop offset="0%" stop-color="#366DC2"/><stop offset="52%" stop-color="#2F5FA8"/><stop offset="100%" stop-color="#1B3E7A"/>
+                    </linearGradient>
+                    <radialGradient id="sl-hr-caustic" cx="0.68" cy="0.68" r="0.50">
+                      <stop offset="0%" stop-color="#88CAFF" stop-opacity="0.36"/><stop offset="100%" stop-color="#1B3E7A" stop-opacity="0"/>
+                    </radialGradient>
+                  </defs>
+                  <g clip-path="url(#sl-hr-sq)">
+                    <rect width="1024" height="1024" fill="url(#sl-hr-bg)"/>
+                    <rect width="1024" height="1024" fill="url(#sl-hr-caustic)"/>
+                    <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="#D6EBFF" fill-opacity="0.60"/>
+                    <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="#FFFFFF" fill-opacity="0.94"/>
+                    <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.72"/>
+                    <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-opacity="0.95"/>
+                    <rect x="10" y="10" width="1004" height="1004" rx="216" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="14"/>
+                  </g>
+                </svg>
+              </span>
+              <div>
+                <div class="hero-eyebrow">SILAN · AGENTIC OS · MEMORY · JUDGEMENT · ACTION</div>
+                <div class="meta-label">本地优先 · 与你长期相处的智能体操作系统</div>
+              </div>
+            </div>
+
+            <h1 class="hero-headline" id="launchHeadline">与你维持值得延续的<br>理解、经历和事情。</h1>
+            <p class="hero-subline">
+              她的记忆承接过去，判断回应当下，行动参与未来。无论是编辑稿件、经营小店，还是跨周整理一份重要决定——你做主角时她安静退场，托付边界时系统如实作证。
+            </p>
+
+            <div class="hero-lens-quote">
+              <span>「我在 Silan 里做这件事。我让 Silan 去做这件事。」</span>
+              <span class="meta-label">同一份原稿与工具 · 离线可读写 · 随时接回</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-footer-strip">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span class="brand-mark-wrap" style="display:inline-flex;color:var(--ink-secondary);" aria-hidden="true">
+              <!-- Ring-0 Canon C-B Exact Monochrome Geometry (packages/ui/logo/silan-logo-mono.svg) -->
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="17" viewBox="296 324 608 580" role="img" aria-label="Silan Logo Monochrome">
+                <path d="M303.9 896A169.92 169.92 0 0 1 347.96 768.09A115.2 115.2 0 0 0 377.44 677.35A169.92 169.92 0 0 1 690.23 567.93L823.75 780.81A135.98 135.98 0 0 0 760.02 896Z" fill="currentColor" fill-opacity="0.62"/>
+                <path d="M896 345.6A115.2 115.2 0 0 1 848.29 335.26A169.92 169.92 0 0 0 647.57 598.92L808.77 791.69A135.98 135.98 0 0 1 896 760.02Z" fill="currentColor"/>
+              </svg>
+            </span>
+            <span class="meta-label">Silan，暂且这么叫你。</span>
+          </div>
+          <span class="meta-label mono">CANON C-B · 7/8 CORNER ANCHOR · LOCAL-FIRST</span>
+        </div>
+      </section>
+
+      <!-- Three Capability Cards -->
+      <section class="capability-grid" aria-label="三项核心能力">
+        <article class="cap-card">
+          <div class="instrument-ruler" aria-hidden="true"></div>
+          <div class="cap-inner">
+            <span class="cap-index">01 · SHARED WORKBENCH</span>
+            <h2 class="cap-title">共同工作现场</h2>
+            <p class="cap-desc">
+              不必在旧聊天里翻找定稿。稿件笔记、报价工具与研究脉络都以可读、可改的原件留在空间里；你亲手改完保存，她读回最新版接着做，绝不静默覆盖你的笔迹。
+            </p>
+            <div class="cap-proof">离线可重开 · 保留人工段落与历史版本</div>
+          </div>
+        </article>
+
+        <article class="cap-card">
+          <div class="instrument-ruler" aria-hidden="true"></div>
+          <div class="cap-inner">
+            <span class="cap-index">02 · MEMORY &amp; JUDGEMENT</span>
+            <h2 class="cap-title">有依据的记忆与判断</h2>
+            <p class="cap-desc">
+              记得你上次为何放弃亮光纸，也分得清「本期例外」与「长期偏好」。每条引用都可追溯原出处，前提被新消息推翻时主动提醒；不再需要的记录支持彻底遗忘。
+            </p>
+            <div class="cap-proof">白盒记忆引用 · 区分建议、决定与系统事实</div>
+          </div>
+        </article>
+
+        <article class="cap-card">
+          <div class="instrument-ruler" aria-hidden="true"></div>
+          <div class="cap-inner">
+            <span class="cap-index">03 · HONEST CONTROL</span>
+            <h2 class="cap-title">诚实边界与随时接回</h2>
+            <p class="cap-desc">
+              明确托付后范围内顺畅推进；真实付款、对外发信与扩权必停在眼前由你确认。停止、撤权、撤回与彻底遗忘各自独立生效，结果未知从不虚报为已完成。
+            </p>
+            <div class="cap-proof">两行诚实回执 · 四分控制 · 零静默扩权</div>
+          </div>
+        </article>
+      </section>
+    </div>
+  </section>
+
+
+  <!-- ======================================================================
+       SCREEN 4 · 并排对比 (Wide-screen side-by-side comparison of A / B / C)
+       ====================================================================== -->
+  <section class="screen-panel" id="screen-compare" aria-label="并排对比：三个视觉方向同屏检验">
+    <div class="compare-page">
+      <div class="compare-grid" id="compareGrid"></div>
+    </div>
+  </section>
+
+</main>
+
+<div class="toast-region" aria-live="polite" aria-atomic="true">
+  <div class="toast-msg" id="toastMsg"></div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const root = document.documentElement;
+
+  const DIR_META = {
+    A: {
+      name: "A · 瓷光澄序",
+      subtitle: "Porcelain Calm",
+      desc: "几乎无色的素瓷白底，平衡克制，光学质感严格收束于标志与思考瞬态。三者中最稳妥的系统基准。",
+      refs: "参考：Things 3 × 飞书文档 × Dieter Rams/Braun × Linear（LCH 层级）",
+      tokens: {
+        light: { bg: "#FBFBFC", elevated: "#FFFFFF", ink: "#17191E", radius: "12px 柔瓷", font: "系统无衬线", motion: "220ms 瓷滑" },
+        dark:  { bg: "#111317", elevated: "#181B21", ink: "#EFF1F5", radius: "12px 柔瓷", font: "系统无衬线", motion: "220ms 瓷滑" },
+      },
+    },
+    B: {
+      name: "B · 器物格律（暖底版）",
+      subtitle: "Instrument Cadence",
+      desc: "Braun / TE 式精密器物——暖象牙瓷底替代工业灰，外露刻度标尺、铭牌页眉、机械键帽与方形信号灯，作者辨识度最高。",
+      refs: "参考：Dieter Rams/Braun × Teenage Engineering × Nothing（信号纪律）× Perplexity",
+      tokens: {
+        light: { bg: "#F3F1EC", elevated: "#FDFCFA", ink: "#171614", radius: "3px 倒角", font: "紧致粗标 + 等宽丝印", motion: "120ms 机械卡扣" },
+        dark:  { bg: "#151412", elevated: "#1E1D1A", ink: "#F3EFE6", radius: "3px 倒角", font: "紧致粗标 + 等宽丝印", motion: "120ms 机械卡扣" },
+      },
+    },
+    C: {
+      name: "C · 素纸仪序",
+      subtitle: "Still Paper & Clarity",
+      desc: "暖书页素纸、无框书房写作面与考究中文长文排版（人写深墨 / 补写浅墨自然分层），权限与回执保留仪器级清晰。",
+      refs: "参考：Claude × Granola × MUJI × 微信读书 × W3C CLReq",
+      tokens: {
+        light: { bg: "#F5EDE0", elevated: "#FCF8F0", ink: "#231C15", radius: "无框纸面 / 10px", font: "纤细衬线 + 宽行正文", motion: "290ms 纸页舒缓" },
+        dark:  { bg: "#191511", elevated: "#221D17", ink: "#F2EAE0", radius: "无框纸面 / 10px", font: "纤细衬线 + 宽行正文", motion: "290ms 纸页舒缓" },
+      },
+    },
+  };
+
+  const state = {
+    dir: "B",
+    cobalt: "full",
+    mode: "light",
+    screen: "1",
+    blind: false,
+    docSynced: false,
+    thinkingStopped: false,
+    quoteVer: "v4",
+    quoteQty: 12,
+    includeShipping: false,
+    grantMode: "once",
+  };
+
+  function renderBriefStrip() {
+    const meta = DIR_META[state.dir];
+    const t = meta.tokens[state.mode];
+    const cobaltNote = state.cobalt === "full"
+      ? "钴蓝(a)：全站焦点与工作色"
+      : "钴蓝(b)：仅 Logo 与发布页，工作面近单色、色彩只表功能状态";
+    document.getElementById("briefName").textContent = meta.name;
+    document.getElementById("briefDesc").textContent = `${meta.desc} · ${cobaltNote}`;
+    document.getElementById("briefRefs").textContent = meta.refs;
+    document.getElementById("briefTokens").innerHTML =
+      `<span class="proto-token-chip"><span class="proto-swatch" style="background:${t.bg}"></span>底 ${t.bg}</span>` +
+      `<span class="proto-token-chip"><span class="proto-swatch" style="background:${t.elevated}"></span>面 ${t.elevated}</span>` +
+      `<span class="proto-token-chip">字 ${t.font}</span>` +
+      `<span class="proto-token-chip">形 ${t.radius}</span>` +
+      `<span class="proto-token-chip">动 ${t.motion}</span>`;
+  }
+
+  function applyRootAttrs() {
+    root.setAttribute("data-direction", state.dir);
+    root.setAttribute("data-cobalt", state.cobalt);
+    root.setAttribute("data-mode", state.mode);
+    root.setAttribute("data-screen", state.screen);
+    root.setAttribute("data-blind", state.blind ? "true" : "false");
+
+    document.querySelectorAll("[data-set-dir]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", btn.dataset.setDir === state.dir ? "true" : "false");
+    });
+    document.querySelectorAll("[data-set-cobalt]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", btn.dataset.setCobalt === state.cobalt ? "true" : "false");
+    });
+    document.querySelectorAll("[data-theme]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", btn.dataset.theme === state.mode ? "true" : "false");
+    });
+    document.querySelectorAll("[data-set-screen]").forEach((btn) => {
+      btn.setAttribute("aria-pressed", btn.dataset.setScreen === state.screen ? "true" : "false");
+    });
+    const blindBtn = document.getElementById("blindLogoBtn");
+    blindBtn.setAttribute("aria-pressed", state.blind ? "true" : "false");
+    blindBtn.textContent = state.blind ? "已隐藏标志" : "隐藏标志盲测";
+
+    renderBriefStrip();
+  }
+
+  document.querySelectorAll("[data-set-dir]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.dir = btn.dataset.setDir;
+      if (state.screen === "compare") state.screen = "1";
+      applyRootAttrs();
+    });
+  });
+
+  document.querySelectorAll("[data-set-cobalt]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.cobalt = btn.dataset.setCobalt;
+      applyRootAttrs();
+    });
+  });
+
+  document.querySelectorAll("[data-theme]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.mode = btn.dataset.theme;
+      applyRootAttrs();
+    });
+  });
+
+  document.querySelectorAll("[data-set-screen]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.screen = btn.dataset.setScreen;
+      closeMobileDrawer();
+      applyRootAttrs();
+    });
+  });
+
+  document.getElementById("blindLogoBtn").addEventListener("click", () => {
+    state.blind = !state.blind;
+    applyRootAttrs();
+    showToast(state.blind ? "已隐藏全部标志：可检验三类画面在无 Logo 时是否仍有家族辨识度。" : "已恢复显示 Silan 标志。");
+  });
+
+  /* Toast */
+  let toastTimer = null;
+  const toastEl = document.getElementById("toastMsg");
+  function showToast(text) {
+    toastEl.textContent = text;
+    toastEl.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 3400);
+  }
+  document.querySelectorAll("[data-toast]").forEach((el) => {
+    el.addEventListener("click", () => showToast(el.dataset.toast));
+  });
+
+  /* Mobile Sidebar Drawer */
+  const sidebarEl = document.getElementById("workspaceSidebar");
+  const scrimEl = document.getElementById("sidebarScrim");
+  const mobileMenuBtn = document.getElementById("mobileMenuBtn");
+  const sidebarCloseBtn = document.getElementById("sidebarCloseBtn");
+
+  function openMobileDrawer() {
+    sidebarEl.classList.add("open");
+    scrimEl.classList.add("open");
+    mobileMenuBtn.setAttribute("aria-expanded", "true");
+  }
+  function closeMobileDrawer() {
+    sidebarEl.classList.remove("open");
+    scrimEl.classList.remove("open");
+    mobileMenuBtn.setAttribute("aria-expanded", "false");
+  }
+  mobileMenuBtn.addEventListener("click", () => {
+    if (sidebarEl.classList.contains("open")) closeMobileDrawer();
+    else openMobileDrawer();
+  });
+  sidebarCloseBtn.addEventListener("click", closeMobileDrawer);
+  scrimEl.addEventListener("click", closeMobileDrawer);
+
+  document.querySelectorAll("[data-select-space]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sp = btn.dataset.selectSpace;
+      closeMobileDrawer();
+      if (sp === "shop") {
+        state.screen = "2";
+        applyRootAttrs();
+        showToast("已切换至「小店进货与报价」空间成果。");
+      } else if (sp === "winter") {
+        state.screen = "1";
+        applyRootAttrs();
+        showToast("当前位于「冬季刊筹备 · 冬季刊核对说明」。");
+      } else {
+        showToast("「家庭书房改造」当前无运行中任务，保持安静留白。");
+      }
+    });
+  });
+
+  /* Screen 1 Interactive Flow */
+  const marginBtn = document.getElementById("marginNoteBtn");
+  const marginBox = document.getElementById("marginNoteBox");
+  marginBtn.addEventListener("click", () => {
+    const open = marginBox.classList.toggle("open");
+    marginBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  document.getElementById("closeMarginBtn").addEventListener("click", () => {
+    marginBox.classList.remove("open");
+    marginBtn.setAttribute("aria-expanded", "false");
+  });
+  document.getElementById("adoptMarginBtn").addEventListener("click", () => {
+    document.getElementById("agentAdoptedExtra").style.display = "block";
+    marginBox.classList.remove("open");
+    marginBtn.textContent = "边注已并入";
+    marginBtn.setAttribute("aria-expanded", "false");
+    showToast("已将边注并入原稿第 2 节备注，未修改你的手稿段落。");
+  });
+  document.getElementById("dismissMarginBtn").addEventListener("click", () => {
+    marginBox.classList.remove("open");
+    marginBtn.setAttribute("aria-expanded", "false");
+    showToast("已忽略此边注（忽略 2 次后自动归档消隐）。");
+  });
+
+  const toggleDiffBtn = document.getElementById("toggleDiffBtn");
+  const diffBox = document.getElementById("diffInlineBox");
+  toggleDiffBtn.addEventListener("click", () => {
+    const open = diffBox.classList.toggle("open");
+    toggleDiffBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    toggleDiffBtn.textContent = open ? "收起改前对照" : "查看改前对照";
+  });
+
+  document.getElementById("syncEditBtn").addEventListener("click", () => {
+    state.docSynced = !state.docSynced;
+    const banner = document.getElementById("updateBanner");
+    const title = document.getElementById("updateBannerTitle");
+    const text = document.getElementById("updateBannerText");
+    const btn = document.getElementById("syncEditBtn");
+    if (state.docSynced) {
+      banner.classList.add("is-synced");
+      title.innerHTML = `<span class="status-dot" style="background:var(--signal-done-dot);" aria-hidden="true"></span>已按第 7 版「周一打样」重读原稿`;
+      text.textContent = "Silan 已读回你保存的最新版本（v7），完整保留你的手改段落，正在按周一打样窗口复核后续排期。";
+      btn.textContent = "恢复未同步提示（演示）";
+      showToast("已交回最新第 7 版，Silan 按「周一打样」继续核对。");
+    } else {
+      banner.classList.remove("is-synced");
+      title.innerHTML = `<span class="status-dot" style="background:var(--signal-pending-dot);" aria-hidden="true"></span>原稿有更新 · 等待同步重核`;
+      text.textContent = "你于 14:22 将打样日期从「周五打样」手改为「周一打样」。原稿已落盘保存，Silan 尚未依据新版日期重核封二与目录校对排期。";
+      btn.textContent = "请 Silan 按最新版继续核对";
+    }
+  });
+
+  document.getElementById("adoptAgentBlockBtn").addEventListener("click", () => {
+    const blk = document.getElementById("block-agent-1");
+    const isConv = blk.classList.toggle("is-converted");
+    document.getElementById("agentBlockTag").textContent = isConv ? "我写的 · 已接管为本人正文" : "Silan 补写 · 建议草稿";
+    document.getElementById("adoptAgentBlockBtn").textContent = isConv ? "恢复补写标记" : "转为我写";
+    showToast(isConv ? "已将该段落转为本人正文，后续 Silan 不会擅自改动。" : "已恢复为 Silan 补写分层标记。");
+  });
+
+  function pulseSourceDoc() {
+    const blk = document.getElementById("block-human-1");
+    blk.scrollIntoView({ behavior: "smooth", block: "center" });
+    blk.classList.add("is-pulsed");
+    setTimeout(() => blk.classList.remove("is-pulsed"), 1400);
+  }
+  document.getElementById("openSourceDocBtn").addEventListener("click", pulseSourceDoc);
+  document.getElementById("jumpToDocBtn").addEventListener("click", pulseSourceDoc);
+
+  document.getElementById("undoAgentWriteBtn").addEventListener("click", () => {
+    showToast("撤回预览：将仅撤回第 2 节补写，完整保留你的第 1 节「周一打样」手改与第 3 节外发边界。");
+  });
+
+  document.getElementById("stopThinkingBtn").addEventListener("click", () => {
+    state.thinkingStopped = !state.thinkingStopped;
+    const card = document.getElementById("thinkingCard");
+    const pill = document.getElementById("thinkingPill");
+    const pillText = document.getElementById("thinkingPillText");
+    const body = document.getElementById("thinkingBody");
+    const stopBtn = document.getElementById("stopThinkingBtn");
+    if (state.thinkingStopped) {
+      card.classList.add("is-stopped");
+      pill.className = "status-pill is-error";
+      pillText.textContent = "未完成";
+      body.textContent = "已按你的指令停止后续排期核算。已落盘的「冬季刊核对说明（第 7 版）」与全部手改完整保留。";
+      stopBtn.textContent = "继续核对";
+      showToast("已停止当前任务，未完成状态已如实保留。");
+    } else {
+      card.classList.remove("is-stopped");
+      pill.className = "status-pill is-thinking";
+      pillText.textContent = "思考中";
+      body.textContent = "正在对照「冬季刊核对说明」中的纸样方案，核算周一打样与周三下厂之间的装订缓冲时间…";
+      stopBtn.textContent = "停止";
+    }
+  });
+
+  document.getElementById("sendQuickBtn").addEventListener("click", () => {
+    const input = document.getElementById("quietInput");
+    const val = input.value.trim();
+    if (!val) {
+      showToast("先输入一句话，或点击上方交互按钮体验各状态变化。");
+      return;
+    }
+    input.value = "";
+    showToast(`已收到补充说明：「${val.slice(0, 26)}${val.length > 26 ? "…" : ""}」（演示原型不发外部请求）`);
+  });
+
+  /* Screen 2 Interactive Flow */
+  const QUOTE_V4_ITEMS = [
+    { name: "冬季礼盒外盒（哑光白卡）", spec: "240×180 mm", unit: 18.0, handEdited: true },
+    { name: "手工牛皮提袋", spec: "300 g 原浆", unit: 7.5, handEdited: false },
+    { name: "封口棉绳与吊牌", spec: "组合装", unit: 4.5, handEdited: false },
+  ];
+  const QUOTE_V3_ITEMS = [
+    { name: "常规礼盒外盒（牛皮原色）", spec: "220×160 mm", qty: 12, unit: 12.0 },
+    { name: "基础提袋与封口贴", spec: "250 g 标准装", qty: 12, unit: 8.0 },
+  ];
+
+  function renderQuoteTable() {
+    const tbody = document.getElementById("quoteTableBody");
+    const totalEl = document.getElementById("quoteTotalDisplay");
+    const formulaEl = document.getElementById("quoteFormulaLabel");
+    const headingEl = document.getElementById("quoteCardHeading");
+    const subEl = document.getElementById("quoteCardSub");
+    const proposalEl = document.getElementById("shippingProposal");
+    const verMetaEl = document.getElementById("quoteVersionMeta");
+    const shipBtn = document.getElementById("toggleShippingBtn");
+
+    document.querySelectorAll("[data-quote-ver]").forEach((tab) => {
+      tab.setAttribute("aria-selected", tab.dataset.quoteVer === state.quoteVer ? "true" : "false");
+    });
+
+    if (state.quoteVer === "v3") {
+      proposalEl.style.display = "none";
+      headingEl.textContent = "历史留存报价 · 第 3 版（只读快照）";
+      subEl.textContent = "上次 12 月 10 日留存记录，新建或演化第 4 版规则时不会覆盖此版本";
+      verMetaEl.textContent = "第 3 版（历史留存） · 2026-12-10 16:40";
+      tbody.innerHTML = QUOTE_V3_ITEMS.map((item) => {
+        const sub = item.qty * item.unit;
+        return `<tr>
+          <td>${item.name}</td>
+          <td class="meta-label">${item.spec}</td>
+          <td class="is-num mono">${item.qty} 套</td>
+          <td class="is-num mono">¥${item.unit.toFixed(2)}</td>
+          <td class="is-num mono"><strong>¥${sub.toFixed(2)}</strong></td>
+        </tr>`;
+      }).join("");
+      formulaEl.textContent = "历史归档公式：12 套 × ¥20.00/套（保持原值，不受第 4 版运费规则影响）";
+      totalEl.textContent = "¥240.00";
+      return;
+    }
+
+    proposalEl.style.display = "flex";
+    verMetaEl.textContent = "第 4 版 · 2026-12-24 14:13";
+    headingEl.textContent = `礼盒包材核价明细 · 当前 ${state.quoteQty} 套`;
+    subEl.textContent = "修改套数即时重算；历史第 3 版（¥240.00）独立留存不被覆盖";
+    shipBtn.textContent = state.includeShipping ? `撤回运费项（恢复 ¥${(state.quoteQty * 30).toFixed(0)}）` : "采纳（+¥15.00）";
+
+    const rows = QUOTE_V4_ITEMS.map((item, idx) => {
+      const sub = state.quoteQty * item.unit;
+      const qtyCell = idx === 0
+        ? `<div class="qty-control">
+            <button type="button" class="qty-btn" data-qty-delta="-1" aria-label="减少套数">−</button>
+            <span class="qty-val">${state.quoteQty}</span>
+            <button type="button" class="qty-btn" data-qty-delta="1" aria-label="增加套数">+</button>
+          </div>`
+        : `<span class="mono">${state.quoteQty} 套</span>`;
+      const handTag = item.handEdited ? `<span class="hand-lock-tag">手改锁定</span>` : "";
+      return `<tr>
+        <td>${item.name}</td>
+        <td class="meta-label">${item.spec}</td>
+        <td class="is-num">${qtyCell}</td>
+        <td class="is-num mono">¥${item.unit.toFixed(2)}${handTag}</td>
+        <td class="is-num mono"><strong>¥${sub.toFixed(2)}</strong></td>
+      </tr>`;
+    });
+
+    if (state.includeShipping) {
+      rows.push(`<tr class="quote-row-added">
+        <td>同城专车运费 <span class="hand-lock-tag">规则提议已采纳</span></td>
+        <td class="meta-label">单趟固定</td>
+        <td class="is-num mono">1 趟</td>
+        <td class="is-num mono">¥15.00</td>
+        <td class="is-num mono"><strong>¥15.00</strong></td>
+      </tr>`);
+    }
+
+    tbody.innerHTML = rows.join("");
+    const subtotal = state.quoteQty * 30;
+    const grand = subtotal + (state.includeShipping ? 15 : 0);
+    formulaEl.textContent = state.includeShipping
+      ? `合计公式：${state.quoteQty} 套 × ¥30.00/套 + 固定运费 ¥15.00`
+      : `合计公式：${state.quoteQty} 套 × ¥30.00/套（未含运费）`;
+    totalEl.textContent = `¥${grand.toFixed(2)}`;
+
+    tbody.querySelectorAll("[data-qty-delta]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const next = state.quoteQty + Number(btn.dataset.qtyDelta);
+        if (next >= 1 && next <= 200) {
+          state.quoteQty = next;
+          renderQuoteTable();
+        }
+      });
+    });
+  }
+
+  document.querySelectorAll("[data-quote-ver]").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      state.quoteVer = tab.dataset.quoteVer;
+      renderQuoteTable();
+    });
+  });
+
+  document.getElementById("toggleShippingBtn").addEventListener("click", () => {
+    state.includeShipping = !state.includeShipping;
+    renderQuoteTable();
+    showToast(state.includeShipping
+      ? "已采纳「运费 +¥15.00」规则提议：第 4 版合计已重算，第 3 版历史仍保持 ¥240.00。"
+      : "已取消运费项，恢复原计算规则。");
+  });
+
+  function updateGrantCard() {
+    document.querySelectorAll("[data-grant-mode]").forEach((btn) => {
+      const sel = btn.dataset.grantMode === state.grantMode;
+      btn.classList.toggle("is-selected", sel);
+      btn.setAttribute("aria-checked", sel ? "true" : "false");
+    });
+    const durEl = document.getElementById("grantDurationVal");
+    durEl.textContent = state.grantMode === "once"
+      ? "仅本次任务有效，结束后自动失效"
+      : "持续有效，直到你撤销（亦可在确认前改为 30 天有限期）";
+  }
+
+  document.querySelectorAll("[data-grant-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.grantMode = btn.dataset.grantMode;
+      updateGrantCard();
+    });
+  });
+
+  document.getElementById("confirmGrantBtn").addEventListener("click", () => {
+    const pill = document.getElementById("grantStatusPill");
+    pill.className = "status-pill is-done";
+    pill.innerHTML = `<span class="status-dot" aria-hidden="true"></span>已完成`;
+    showToast(state.grantMode === "once"
+      ? "已确认单次目录处理；对外发单与真实付款仍须另行确认。"
+      : "已建立「供货商报价单」目录持续托付；随时可一键撤权，真实付款与外发仍受硬限制。");
+  });
+
+  document.getElementById("cancelGrantBtn").addEventListener("click", () => {
+    const pill = document.getElementById("grantStatusPill");
+    pill.className = "status-pill is-pending";
+    pill.innerHTML = `<span class="status-dot" aria-hidden="true"></span>等待确认`;
+    showToast("已暂缓本次目录授权，未执行后续自动整理。");
+  });
+
+  document.getElementById("revokeGrantBtn").addEventListener("click", () => {
+    const pill = document.getElementById("grantStatusPill");
+    pill.className = "status-pill is-error";
+    pill.innerHTML = `<span class="status-dot" aria-hidden="true"></span>未完成`;
+    showToast("已撤销该目录授权：在跑任务已阻断，旧凭证立即失效（不影响已保存的本地报价单）。");
+  });
+
+  document.querySelectorAll("[data-undo-action]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const row = document.getElementById(btn.dataset.undoAction);
+      const undone = row.classList.toggle("is-undone");
+      btn.textContent = undone ? "已撤回（点此恢复）" : (btn.dataset.undoAction === "act-2" ? "撤回（保留手改）" : "撤回");
+      showToast(undone ? "已撤回该步本地写入，你的手改单价完整保留。" : "已恢复该步演示状态。");
+    });
+  });
+
+  /* Screen 4: Side-by-Side Compare Builder (100% Identical DOM across A / B / C) */
+  function buildCompareColumns() {
+    const grid = document.getElementById("compareGrid");
+    grid.innerHTML = ["A", "B", "C"].map((d) => {
+      const m = DIR_META[d];
+      return `
+      <section class="compare-col" data-direction="${d}" aria-label="${m.name}对比列">
+        <div class="instrument-ruler" aria-hidden="true"></div>
+        <div class="compare-col-head">
+          <div>
+            <div class="compare-col-title">${m.name}</div>
+            <div class="kicker-meta">${m.subtitle}</div>
+          </div>
+          <button type="button" class="btn btn-sm" data-jump-dir="${d}">全屏查看</button>
+        </div>
+
+        <div class="compare-col-body">
+          <div class="compare-mini-doc">
+            <div class="instrument-ruler" aria-hidden="true"></div>
+            <div class="compare-mini-doc-inner">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                <span class="kicker-meta">冬季刊核对说明 · v7</span>
+                <span class="status-pill is-pending"><span class="status-dot" aria-hidden="true"></span>原稿有更新</span>
+              </div>
+              <h3 class="compare-mini-h">封面用纸与打样排期</h3>
+              <p class="compare-mini-p">
+                我已把核对节点亲手调整为 <span class="edited-span">周一打样</span>，守住下周三下厂截稿线。
+              </p>
+              <div class="compare-mini-agent">
+                <div class="kicker-meta" style="color:var(--accent-agent-ink);margin-bottom:3px;">Silan 补写 · 记忆引用 2</div>
+                方案甲改用细纹微涂纸，周一 10:00 可出打样；建议标为本期例外，春季刊仍恢复哑光纸。
+              </div>
+            </div>
+          </div>
+
+          <div class="thinking-card">
+            <div class="thinking-shimmer" aria-hidden="true"></div>
+            <div class="thinking-head">
+              <span class="status-pill is-thinking"><span class="status-dot" aria-hidden="true"></span>思考中</span>
+              <span class="meta-label mono">00:04</span>
+            </div>
+            <p class="thinking-body" style="font-size:12.4px;">正在对照「周一打样」节点重算装订窗口…</p>
+          </div>
+
+          <div class="receipt-card">
+            <div class="instrument-ruler" aria-hidden="true"></div>
+            <div class="module-head-band">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                <span class="kicker-meta">边界与两行回执</span>
+                <span class="status-pill is-error"><span class="status-dot" aria-hidden="true"></span>未完成</span>
+              </div>
+            </div>
+            <div class="receipt-inner" style="padding:12px 13px;gap:8px;">
+              <div class="receipt-line">
+                <div class="receipt-line-top">
+                  <span class="kicker-meta">已发生动作</span>
+                  <span class="status-pill is-done"><span class="status-dot" aria-hidden="true"></span>已完成</span>
+                </div>
+                <p class="receipt-line-text" style="font-size:12.2px;">已更新 2 篇内文稿件格式并写入第 4 版报价明细（¥360.00）。</p>
+              </div>
+              <div class="receipt-line">
+                <div class="receipt-line-top">
+                  <span class="kicker-meta">等待确认 / 未知结果</span>
+                  <span class="status-pill is-pending"><span class="status-dot" aria-hidden="true"></span>等待确认</span>
+                </div>
+                <p class="receipt-line-text" style="font-size:12.2px;">给供货商的确认函尚未发出；邮箱同步中断，禁止盲目重放。</p>
+              </div>
+              <div style="display:flex;gap:7px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary btn-sm" data-jump-dir="${d}">确认并继续</button>
+                <button type="button" class="btn btn-sm" data-jump-dir="${d}">撤回（保留手改）</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="compare-launch-strip">
+            <span class="kicker-meta">发布页语气预览</span>
+            <p class="compare-launch-h">与你维持值得延续的理解、经历和事情。</p>
+          </div>
+
+          <div class="compare-swatch-row">
+            <span>${m.tokens.light.bg}</span>
+            <span>·</span>
+            <span>${m.tokens.light.radius}</span>
+            <span>·</span>
+            <span>${m.tokens.light.motion}</span>
+          </div>
+        </div>
+      </section>`;
+    }).join("");
+
+    grid.querySelectorAll("[data-jump-dir]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.dir = btn.dataset.jumpDir;
+        state.screen = "1";
+        applyRootAttrs();
+      });
+    });
+  }
+
+  /* Real-time rAF Motion Loop (host 60–240Hz VSync, real elapsed time) */
+  const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let rafId = null;
+  let startTs = null;
+  const clockEl = document.getElementById("thinkingClock");
+  const heroArt = document.getElementById("heroQuarterArt");
+
+  function tickMotion(now) {
+    if (motionQuery.matches) {
+      rafId = null;
+      return;
+    }
+    if (startTs === null) startTs = now;
+    const elapsedSec = (now - startTs) / 1000;
+
+    const sweepCycle = (elapsedSec % 3.6) / 3.6;
+    root.style.setProperty("--shimmer-x", (-90 + sweepCycle * 180).toFixed(2) + "%");
+    root.style.setProperty("--shimmer-opacity", (0.30 + 0.34 * Math.sin(sweepCycle * Math.PI)).toFixed(3));
+
+    if (!state.thinkingStopped && clockEl) {
+      const s = 4 + Math.floor(elapsedSec % 55);
+      clockEl.textContent = `00:${String(s).padStart(2, "0")}`;
+    }
+
+    if (state.screen === "3" && heroArt) {
+      heroArt.style.setProperty("--hero-float-y", (Math.sin(elapsedSec * 0.85) * 3.5).toFixed(2) + "px");
+    }
+
+    rafId = requestAnimationFrame(tickMotion);
+  }
+
+  function syncMotionPreference() {
+    if (motionQuery.matches) {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      root.style.setProperty("--shimmer-x", "0%");
+      root.style.setProperty("--shimmer-opacity", "0.24");
+      if (heroArt) heroArt.style.setProperty("--hero-float-y", "0px");
+    } else if (rafId === null) {
+      startTs = null;
+      rafId = requestAnimationFrame(tickMotion);
+    }
+  }
+
+  if (typeof motionQuery.addEventListener === "function") {
+    motionQuery.addEventListener("change", syncMotionPreference);
+  }
+
+  document.addEventListener("keydown", (e) => {
+    const tag = (e.target && e.target.tagName) || "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === "a" || k === "b" || k === "c") {
+      state.dir = k.toUpperCase();
+      applyRootAttrs();
+    } else if (k === "1" || k === "2" || k === "3") {
+      state.screen = k;
+      applyRootAttrs();
+    }
+  });
+
+  buildCompareColumns();
+  renderQuoteTable();
+  updateGrantCard();
+  applyRootAttrs();
+  syncMotionPreference();
+})();
+</script>
+</body>
+</html>

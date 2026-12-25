@@ -12,7 +12,7 @@ Silan 是智能体操作系统（Agentic OS），原生智能体也叫 Silan。�
 
 | 编辑要做什么 | 已有依据 | 待验证 |
 | --- | --- | --- |
-| 直接打开核对说明，改一处日期 | [动态笔记](../../../apps/web/src/components/workbench/DocumentSurface.tsx#L153)有编辑入口。挂载文件在这个工作区走[只读预览](../../../apps/web/src/components/workbench/FilePreviewStage.tsx#L28) | 从工作结果回到原笔记，手改后保存、重开，仍能找到这份说明 |
+| 直接打开核对说明，改一处日期 | [动态笔记](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/components/workbench/DocumentSurface.tsx#L153)有编辑入口。挂载文件在这个工作区走[只读预览](https://github.com/K1ym/silan/blob/fd0f6d0/apps/web/src/components/workbench/FilePreviewStage.tsx#L28) | 从工作结果回到原笔记，手改后保存、重开，仍能找到这份说明 |
 | 让 Silan 继续检查 | [笔记共写](../../../tests/v03-notes.test.ts#L192)允许她追加建议，保护人写的段落。[双文件测试](../../../tests/authorization-journey.test.ts)验证批改、撤回和冲突保护 | 她读到手改后的日期，继续核对并指出还缺什么。核对失败时仍能看见已发生的改动 |
 | 第二天换个对话继续 | [接续测试](../../../tests/decision-continuity.test.ts)中，脚本指定检索历史后能找到选纸依据、本期例外和未发草稿的说法 | 不提示检索方法也能找回依据，分清惯例和例外。邮件状态要查实际记录，记录不足时说明未知 |
 | 下期自己再算一次报价 | [存储测试](../../../tests/quote-tool-journey.test.ts)能重开同一工具的数据并重新计算，能拒绝覆盖人工修改 | 从空间再次打开工具，断开模型仍可使用。按新规则算第二份报价，原报价和用户改价都保留 |
@@ -66,4 +66,4 @@ Silan 是智能体操作系统（Agentic OS），原生智能体也叫 Silan。�
 | 我能选择在哪里做 | 本地、远程机器和共享空间分别验证访问边界、结果与撤权 | F-04.02–04、F-05.07、F-06.06、F-07.03–06 |
 | 我的资料仍由我掌握 | 归档后的可见性、彻底遗忘、凭据保护和换机恢复分别验证 | F-02.06、F-08.02–04、F-08.07 |
 
-交互文案遵循[品牌规范](../../brand/BRAND_GUIDELINES.md)。独立评审[视觉质量](../../design/DESIGN_PRINCIPLES.md)和真实操作过程，分别保留结论。
+交互文案遵循[品牌规范](../../brand/BRAND_GUIDELINES.md)。独立评审[视觉质量](../design/DESIGN_PRINCIPLES.md)和真实操作过程，分别保留结论。

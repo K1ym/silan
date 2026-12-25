@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "layers": {
+    "foundation": [],
+    "brand": ["foundation"],
+    "primitives": ["foundation"],
+    "components": ["foundation", "brand", "primitives"],
+    "ai": ["foundation", "brand", "primitives", "components"],
+    "patterns": ["foundation", "brand", "primitives", "components", "ai"],
+    "application": ["foundation", "brand", "components", "ai", "patterns"]
+  },
+  "assets": [
+    "packages/ui/logo/silan-logo-cobalt.svg",
+    "packages/ui/logo/silan-logo-quarter-glass.svg",
+    "packages/ui/logo/silan-logo-mono.svg",
+    "apps/web/public/favicon.svg",
+    "apps/web/public/favicon.ico",
+    "apps/web/public/apple-touch-icon.png"
+  ],
+  "components": []
+}
