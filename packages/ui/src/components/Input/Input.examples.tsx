@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Kbd } from "../Button/Button.tsx";
+import { Kbd } from "../Button/Kbd.tsx";
 import { Icon } from "../Icon/Icon.tsx";
 import { Field } from "./Field.tsx";
 import { Input } from "./Input.tsx";

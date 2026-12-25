@@ -29,9 +29,11 @@ import {
   EyeOff,
   File,
   FileText,
+  Flag,
   Folder,
   FolderOpen,
   Hash,
+  Heart,
   Home,
   Inbox,
   Info,
@@ -42,6 +44,7 @@ import {
   List,
   ListFilter,
   Lock,
+  MessageSquare,
   Mic,
   Minus,
   Monitor,
@@ -75,7 +78,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import type { SVGProps } from "react";
+import type { Ref, SVGProps } from "react";
 import { ICON_OPTICAL_SPEC, type IconSizeToken, cx } from "../foundation/index.ts";
 
 const LUCIDE_ICON_MAP = {
@@ -109,9 +112,11 @@ const LUCIDE_ICON_MAP = {
   "eye-off": EyeOff,
   file: File,
   "file-text": FileText,
+  flag: Flag,
   folder: Folder,
   "folder-open": FolderOpen,
   hash: Hash,
+  heart: Heart,
   home: Home,
   inbox: Inbox,
   info: Info,
@@ -122,6 +127,7 @@ const LUCIDE_ICON_MAP = {
   list: List,
   filter: ListFilter,
   lock: Lock,
+  "message-square": MessageSquare,
   mic: Mic,
   minus: Minus,
   monitor: Monitor,
@@ -155,12 +161,32 @@ const LUCIDE_ICON_MAP = {
   x: X,
 } as const satisfies Record<string, LucideIcon>;
 
-const SOLID_FILL_ICONS = new Set<IconName>(["star", "pin", "bookmark", "folder", "home", "square"]);
+// High-frequency active navigation & pinned/favorite solid-contour set (iconography.md §4.2)
+const SOLID_FILL_ICONS = new Set<IconName>([
+  "archive",
+  "bell",
+  "bookmark",
+  "flag",
+  "folder",
+  "grid",
+  "heart",
+  "home",
+  "layers",
+  "message-square",
+  "moon",
+  "pin",
+  "shield",
+  "square",
+  "star",
+  "sun",
+  "tag",
+]);
 
 export type IconName = keyof typeof LUCIDE_ICON_MAP;
 export type IconWeight = "outline" | "solid";
 
 export interface IconPrimitiveProps extends Omit<SVGProps<SVGSVGElement>, "width" | "height" | "strokeWidth"> {
+  ref?: Ref<SVGSVGElement>;
   name: IconName;
   size?: IconSizeToken;
   weight?: IconWeight;
@@ -171,6 +197,7 @@ export interface IconPrimitiveProps extends Omit<SVGProps<SVGSVGElement>, "width
 export const ICON_NAMES = Object.keys(LUCIDE_ICON_MAP) as readonly IconName[];
 
 export function IconPrimitive({
+  ref,
   name,
   size = "sm",
   weight = "outline",
@@ -187,6 +214,7 @@ export function IconPrimitive({
 
   return (
     <Component
+      ref={ref}
       width={metric.px}
       height={metric.px}
       strokeWidth={metric.viewBoxStrokeWidth}

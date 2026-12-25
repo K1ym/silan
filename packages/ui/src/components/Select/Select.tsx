@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode, Ref } from "react";
 import { type ControlSize, cx } from "../../foundation/index.ts";
 import { SelectPrimitive } from "../../primitives/index.ts";
 import { Icon } from "../Icon/Icon.tsx";
+import { useFieldContext } from "../Input/Field.tsx";
 import styles from "./Select.module.css";
 
 export type SelectTriggerVariant = "field" | "inline-ghost";
@@ -20,45 +21,45 @@ export interface SelectProps {
   children: ReactNode;
 }
 
-export interface SelectTriggerProps {
+export interface SelectTriggerProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> {
+  ref?: Ref<HTMLButtonElement>;
   triggerVariant?: SelectTriggerVariant;
   size?: ControlSize;
   tone?: SelectTriggerTone;
+  invalid?: boolean;
   leading?: ReactNode;
-  "aria-label"?: string;
-  className?: string;
   children: ReactNode;
 }
 
-export interface SelectValueProps {
+export interface SelectValueProps extends HTMLAttributes<HTMLSpanElement> {
+  ref?: Ref<HTMLSpanElement>;
   placeholder?: string;
-  className?: string;
 }
 
-export interface SelectContentProps {
+export interface SelectContentProps extends HTMLAttributes<HTMLDivElement> {
+  ref?: Ref<HTMLDivElement>;
   side?: "top" | "bottom" | "left" | "right";
   align?: "start" | "center" | "end";
   sideOffset?: number;
-  className?: string;
   children: ReactNode;
 }
 
-export interface SelectGroupProps {
-  className?: string;
+export interface SelectGroupProps extends HTMLAttributes<HTMLDivElement> {
+  ref?: Ref<HTMLDivElement>;
   children: ReactNode;
 }
 
-export interface SelectGroupLabelProps {
-  className?: string;
+export interface SelectGroupLabelProps extends HTMLAttributes<HTMLDivElement> {
+  ref?: Ref<HTMLDivElement>;
   children: ReactNode;
 }
 
-export interface SelectItemProps {
+export interface SelectItemProps extends HTMLAttributes<HTMLElement> {
+  ref?: Ref<HTMLElement>;
   value: string;
   label?: string;
   description?: ReactNode;
   disabled?: boolean;
-  className?: string;
   children: ReactNode;
 }
 
@@ -94,18 +95,39 @@ function SelectRoot({
 }
 
 function SelectTrigger({
+  ref,
   triggerVariant = "field",
   size = "md",
   tone = "neutral",
+  invalid: invalidProp,
+  disabled: disabledProp,
+  id: idProp,
+  "aria-describedby": ariaDescribedByProp,
   leading,
-  "aria-label": ariaLabel,
   className,
   children,
+  ...rest
 }: SelectTriggerProps) {
+  const field = useFieldContext();
   const isInline = triggerVariant === "inline-ghost";
+  const invalid = invalidProp ?? field?.invalid ?? false;
+  const disabled = disabledProp ?? field?.disabled;
+  const id = idProp ?? field?.controlId;
+  const describedByParts = [
+    ariaDescribedByProp,
+    field?.hasError ? field.errorId : undefined,
+    field?.hasHelper ? field.helperId : undefined,
+  ].filter(Boolean);
+  const ariaDescribedBy = describedByParts.length > 0 ? describedByParts.join(" ") : undefined;
+
   return (
     <SelectPrimitive.Trigger
-      aria-label={ariaLabel}
+      ref={ref}
+      id={id}
+      disabled={disabled}
+      aria-invalid={invalid || undefined}
+      aria-describedby={ariaDescribedBy}
+      data-invalid={invalid ? "true" : undefined}
       data-trigger-variant={triggerVariant}
       className={cx(
         isInline ? styles.triggerInlineGhost : styles.triggerField,
@@ -116,6 +138,7 @@ function SelectTrigger({
         isInline && tone === "primary" && styles.tonePrimary,
         className,
       )}
+      {...rest}
     >
       <span className={styles.triggerInner}>
         {leading}
@@ -128,8 +151,8 @@ function SelectTrigger({
   );
 }
 
-function SelectValue({ placeholder, className }: SelectValueProps) {
-  return <SelectPrimitive.Value placeholder={placeholder} className={className} />;
+function SelectValue({ ref, placeholder, className, ...rest }: SelectValueProps) {
+  return <SelectPrimitive.Value ref={ref} placeholder={placeholder} className={className} {...rest} />;
 }
 
 function SelectPortal({ children }: { children: ReactNode }) {
@@ -137,11 +160,13 @@ function SelectPortal({ children }: { children: ReactNode }) {
 }
 
 function SelectContent({
+  ref,
   side = "bottom",
   align = "start",
   sideOffset = 6,
   className,
   children,
+  ...rest
 }: SelectContentProps) {
   return (
     <>
@@ -154,7 +179,7 @@ function SelectContent({
         collisionPadding={12}
         className={styles.positioner}
       >
-        <SelectPrimitive.Popup className={cx(styles.popup, className)}>
+        <SelectPrimitive.Popup ref={ref} className={cx(styles.popup, className)} {...rest}>
           <SelectPrimitive.List>{children}</SelectPrimitive.List>
         </SelectPrimitive.Popup>
       </SelectPrimitive.Positioner>
@@ -162,25 +187,40 @@ function SelectContent({
   );
 }
 
-function SelectGroup({ className, children }: SelectGroupProps) {
-  return <SelectPrimitive.Group className={className}>{children}</SelectPrimitive.Group>;
+function SelectGroup({ ref, className, children, ...rest }: SelectGroupProps) {
+  return (
+    <SelectPrimitive.Group ref={ref} className={className} {...rest}>
+      {children}
+    </SelectPrimitive.Group>
+  );
 }
 
-function SelectGroupLabel({ className, children }: SelectGroupLabelProps) {
+function SelectGroupLabel({ ref, className, children, ...rest }: SelectGroupLabelProps) {
   return (
-    <SelectPrimitive.GroupLabel className={cx(styles.groupLabel, className)}>
+    <SelectPrimitive.GroupLabel ref={ref} className={cx(styles.groupLabel, className)} {...rest}>
       {children}
     </SelectPrimitive.GroupLabel>
   );
 }
 
-function SelectItem({ value, label, description, disabled = false, className, children }: SelectItemProps) {
+function SelectItem({
+  ref,
+  value,
+  label,
+  description,
+  disabled = false,
+  className,
+  children,
+  ...rest
+}: SelectItemProps) {
   return (
     <SelectPrimitive.Item
+      ref={ref}
       value={value}
       label={label}
       disabled={disabled}
       className={cx(styles.item, className)}
+      {...rest}
     >
       <span className={styles.itemTextWrap}>
         <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
@@ -193,8 +233,8 @@ function SelectItem({ value, label, description, disabled = false, className, ch
   );
 }
 
-function SelectSeparator({ className }: { className?: string }) {
-  return <SelectPrimitive.Separator className={cx(styles.separator, className)} />;
+function SelectSeparator({ ref, className, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement> }) {
+  return <SelectPrimitive.Separator ref={ref} className={cx(styles.separator, className)} {...rest} />;
 }
 
 export const Select = {

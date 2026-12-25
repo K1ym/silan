@@ -2,18 +2,10 @@ import type { ButtonHTMLAttributes, KeyboardEvent, MouseEvent, ReactNode, Ref } 
 import { type ControlSize, cx } from "../../foundation/index.ts";
 import { ButtonPrimitive } from "../../primitives/index.ts";
 import styles from "./Button.module.css";
+import { Kbd } from "./Kbd.tsx";
 
 export type ButtonVariant = "primary" | "accent" | "secondary" | "ghost" | "danger" | "danger-ghost";
 export type ButtonShape = "default" | "pill";
-
-export interface KbdProps {
-  children: ReactNode;
-  className?: string;
-}
-
-export function Kbd({ children, className }: KbdProps) {
-  return <kbd className={cx(styles.kbd, className)}>{children}</kbd>;
-}
 
 export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type"> {
   ref?: Ref<HTMLButtonElement>;
@@ -49,6 +41,7 @@ export function Button({
   loading = false,
   loadingLabel,
   disabled = false,
+  "aria-disabled": ariaDisabledProp,
   type = "button",
   className,
   onClick,
@@ -56,7 +49,8 @@ export function Button({
   children,
   ...rest
 }: ButtonProps) {
-  const isBlocked = disabled || loading;
+  const isAriaDisabled = ariaDisabledProp === true || ariaDisabledProp === "true";
+  const isBlocked = disabled || loading || isAriaDisabled;
 
   const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
     if (isBlocked) {
@@ -68,7 +62,7 @@ export function Button({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (loading && (event.key === "Enter" || event.key === " ")) {
+    if (isBlocked && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -88,9 +82,9 @@ export function Button({
       ref={ref}
       type={type}
       disabled={disabled}
-      focusableWhenDisabled={loading}
+      focusableWhenDisabled={loading || isAriaDisabled}
       aria-busy={loading || undefined}
-      aria-disabled={isBlocked || undefined}
+      aria-disabled={isBlocked ? "true" : undefined}
       data-loading={loading ? "true" : undefined}
       data-variant={variant}
       data-size={size}

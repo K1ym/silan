@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Icon } from "../Icon/Icon.tsx";
-import { Button, Kbd } from "./Button.tsx";
+import { Button } from "./Button.tsx";
+import { Kbd } from "./Kbd.tsx";
 
 export function AllVariants() {
   return (

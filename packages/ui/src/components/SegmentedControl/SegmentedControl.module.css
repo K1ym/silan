@@ -94,7 +94,7 @@
   }
 
   @media (hover: hover) {
-    .item:hover:not(:disabled) {
+    .item:hover:not([data-disabled]):not([aria-disabled="true"]) {
       color: var(--color-text-primary);
       transition-duration: 0ms;
     }
@@ -114,7 +114,8 @@
     box-shadow: var(--shadow-seg-floating-thumb);
   }
 
-  .item:disabled {
+  .item[data-disabled],
+  .item[aria-disabled="true"] {
     color: var(--color-text-disabled);
     cursor: not-allowed;
   }
@@ -125,7 +126,7 @@
     transition: none;
   }
 
-  @media (pointer: coarse), (max-width: 600px) {
+  @media (pointer: coarse), (max-width: 599px) {
     .root {
       height: 36px;
     }

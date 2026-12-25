@@ -70,8 +70,8 @@
     box-shadow: var(--shadow-input-focus);
   }
 
-  /* Keyboard focus-visible: exact 2px Cerulean offset ring (0ms whitelist #4) */
-  .wrap:has(:focus-visible) {
+  /* Keyboard focus-visible on the text control only (never pointer click, never double-ring on clearBtn) */
+  .wrap:not([data-focus-mode="pointer"]):has(.control:focus-visible) {
     outline: var(--focus-ring-width) solid var(--color-accent-solid);
     outline-offset: var(--focus-ring-offset);
     transition: none;
@@ -137,6 +137,7 @@
   }
 
   .clearBtn {
+    position: relative;
     width: 22px;
     height: 22px;
     border-radius: var(--radius-full);
@@ -220,12 +221,17 @@
     font-weight: var(--weight-medium);
   }
 
-  @media (pointer: coarse), (max-width: 600px) {
+  @media (pointer: coarse), (max-width: 599px) {
     .wrap:not(.sm):not(.textareaWrap) {
       min-height: 44px;
     }
     .control {
       font-size: 16px;
+    }
+    .clearBtn::after {
+      content: "";
+      position: absolute;
+      inset: -11px;
     }
   }
 }

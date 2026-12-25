@@ -1,11 +1,24 @@
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode, Ref } from "react";
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useState } from "react";
 import { cx } from "../../foundation/index.ts";
 import styles from "./ListRow.module.css";
 
 export type ListRowDensity = "compact" | "comfortable";
 export type ListRowSurface = "plain" | "card";
 
-export interface ListRowProps {
+interface ListRowCtx {
+  defaultTitleId: string;
+  hasSwapTrail: boolean;
+  registerTitle: (id: string) => () => void;
+  registerMeta: () => () => void;
+  registerActions: () => () => void;
+}
+
+const ListRowContext = createContext<ListRowCtx | null>(null);
+const TrailContext = createContext(false);
+
+export interface ListRowProps extends Omit<HTMLAttributes<HTMLDivElement>, "onSelect"> {
+  ref?: Ref<HTMLDivElement>;
   /** compact (32px nav/list) or comfortable (52px two-line item). */
   density?: ListRowDensity;
   /** plain (default) or Craft 3.7.4 embedded light doc row card. */
@@ -20,16 +33,21 @@ export interface ListRowProps {
   leading?: ReactNode;
   meta?: ReactNode;
   actions?: ReactNode;
-  className?: string;
   children?: ReactNode;
 }
 
-export interface ListRowSlotProps {
-  className?: string;
+export interface ListRowSlotProps extends HTMLAttributes<HTMLDivElement> {
+  ref?: Ref<HTMLDivElement>;
+  children: ReactNode;
+}
+
+export interface ListRowSpanSlotProps extends HTMLAttributes<HTMLSpanElement> {
+  ref?: Ref<HTMLSpanElement>;
   children: ReactNode;
 }
 
 function ListRowRoot({
+  ref,
   density = "compact",
   surface = "plain",
   selected = false,
@@ -44,95 +62,197 @@ function ListRowRoot({
   actions,
   className,
   children,
+  ...rest
 }: ListRowProps) {
+  const autoId = useId();
+  const defaultTitleId = `silan-row-title-${autoId}`;
+  const [mountedTitleId, setMountedTitleId] = useState<string | undefined>(undefined);
+  const [metaCount, setMetaCount] = useState(0);
+  const [actionsCount, setActionsCount] = useState(0);
+
+  const registerTitle = useCallback((id: string) => {
+    setMountedTitleId(id);
+    return () => setMountedTitleId((prev) => (prev === id ? undefined : prev));
+  }, []);
+
+  const registerMeta = useCallback(() => {
+    setMetaCount((c) => c + 1);
+    return () => setMetaCount((c) => Math.max(0, c - 1));
+  }, []);
+
+  const registerActions = useCallback(() => {
+    setActionsCount((c) => c + 1);
+    return () => setActionsCount((c) => Math.max(0, c - 1));
+  }, []);
+
   const isInteractive = interactive || Boolean(onSelect) || Boolean(href);
-  const hasSwapTrail = Boolean(meta) && Boolean(actions);
+  const hasSwapTrail = (Boolean(meta) || metaCount > 0) && (Boolean(actions) || actionsCount > 0);
   const isSelected = selected || current;
 
+  const ctxValue = useMemo<ListRowCtx>(
+    () => ({
+      defaultTitleId,
+      hasSwapTrail,
+      registerTitle,
+      registerMeta,
+      registerActions,
+    }),
+    [defaultTitleId, hasSwapTrail, registerTitle, registerMeta, registerActions],
+  );
+
+  const overlayLabelProps = actionLabel
+    ? { "aria-label": actionLabel }
+    : mountedTitleId
+      ? { "aria-labelledby": mountedTitleId }
+      : {};
+
   return (
-    <div
-      data-density={density}
-      data-surface={surface}
-      data-selected={isSelected ? "true" : undefined}
-      data-menu-open={menuOpen ? "true" : undefined}
-      className={cx(
-        styles.row,
-        surface === "card"
-          ? styles.card
-          : density === "comfortable"
-            ? styles.comfortable
-            : styles.compact,
-        isInteractive && styles.interactive,
-        isSelected && styles.selected,
-        className,
-      )}
-    >
-      {href ? (
-        <a
-          href={href}
-          aria-current={current ? "page" : undefined}
-          aria-label={actionLabel}
-          className={styles.hitOverlay}
-          onClick={onSelect}
-        />
-      ) : onSelect ? (
-        <button
-          type="button"
-          aria-current={current ? "page" : undefined}
-          aria-pressed={!current ? selected || undefined : undefined}
-          aria-label={actionLabel}
-          className={styles.hitOverlay}
-          onClick={onSelect}
-        />
-      ) : null}
+    <ListRowContext.Provider value={ctxValue}>
+      <div
+        ref={ref}
+        data-density={density}
+        data-surface={surface}
+        data-selected={isSelected ? "true" : undefined}
+        data-menu-open={menuOpen ? "true" : undefined}
+        className={cx(
+          styles.row,
+          surface === "card"
+            ? styles.card
+            : density === "comfortable"
+              ? styles.comfortable
+              : styles.compact,
+          isInteractive && styles.interactive,
+          isSelected && styles.selected,
+          className,
+        )}
+        {...rest}
+      >
+        {href ? (
+          <a
+            href={href}
+            aria-current={current ? "page" : undefined}
+            className={styles.hitOverlay}
+            onClick={onSelect}
+            {...overlayLabelProps}
+          />
+        ) : onSelect ? (
+          <button
+            type="button"
+            aria-current={current ? "page" : undefined}
+            aria-pressed={!current ? selected || undefined : undefined}
+            className={styles.hitOverlay}
+            onClick={onSelect}
+            {...overlayLabelProps}
+          />
+        ) : null}
 
-      {leading ? <span className={styles.leading}>{leading}</span> : null}
+        {leading ? <span className={styles.leading}>{leading}</span> : null}
+        {children}
+
+        {meta || actions ? (
+          <div className={cx(styles.trail, hasSwapTrail && styles.trailSwap)}>
+            {meta ? (
+              <div className={cx(styles.meta, hasSwapTrail && styles.metaSwappable)}>{meta}</div>
+            ) : null}
+            {actions ? (
+              <div className={cx(styles.actions, hasSwapTrail && styles.actionsOverlay)}>{actions}</div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </ListRowContext.Provider>
+  );
+}
+
+function ListRowLeading({ ref, className, children, ...rest }: ListRowSpanSlotProps) {
+  return (
+    <span ref={ref} className={cx(styles.leading, className)} {...rest}>
       {children}
+    </span>
+  );
+}
 
-      {meta || actions ? (
-        <div className={cx(styles.trail, hasSwapTrail && styles.trailSwap)}>
-          {meta ? (
-            <div className={cx(styles.meta, hasSwapTrail && styles.metaSwappable)}>{meta}</div>
-          ) : null}
-          {actions ? (
-            <div className={cx(styles.actions, hasSwapTrail && styles.actionsOverlay)}>{actions}</div>
-          ) : null}
-        </div>
-      ) : null}
+function ListRowThumb({ ref, className, children, ...rest }: ListRowSpanSlotProps) {
+  return (
+    <span ref={ref} className={cx(styles.thumb, className)} {...rest}>
+      {children}
+    </span>
+  );
+}
+
+function ListRowContent({ ref, className, children, ...rest }: ListRowSlotProps) {
+  return (
+    <div ref={ref} className={cx(styles.content, className)} {...rest}>
+      {children}
     </div>
   );
 }
 
-function ListRowLeading({ className, children }: ListRowSlotProps) {
-  return <span className={cx(styles.leading, className)}>{children}</span>;
+function ListRowTitle({ ref, id, className, children, ...rest }: ListRowSlotProps) {
+  const ctx = useContext(ListRowContext);
+  const resolvedId = id ?? ctx?.defaultTitleId;
+  useLayoutEffect(() => {
+    if (!ctx || !resolvedId) return;
+    return ctx.registerTitle(resolvedId);
+  }, [ctx?.registerTitle, resolvedId]);
+
+  return (
+    <div ref={ref} id={resolvedId} className={cx(styles.title, className)} {...rest}>
+      {children}
+    </div>
+  );
 }
 
-function ListRowThumb({ className, children }: ListRowSlotProps) {
-  return <span className={cx(styles.thumb, className)}>{children}</span>;
+function ListRowSubtitle({ ref, className, children, ...rest }: ListRowSlotProps) {
+  return (
+    <div ref={ref} className={cx(styles.subtitle, className)} {...rest}>
+      {children}
+    </div>
+  );
 }
 
-function ListRowContent({ className, children }: ListRowSlotProps) {
-  return <div className={cx(styles.content, className)}>{children}</div>;
+function ListRowTrail({ ref, className, children, ...rest }: ListRowSlotProps) {
+  const ctx = useContext(ListRowContext);
+  return (
+    <TrailContext.Provider value={true}>
+      <div ref={ref} className={cx(styles.trail, ctx?.hasSwapTrail && styles.trailSwap, className)} {...rest}>
+        {children}
+      </div>
+    </TrailContext.Provider>
+  );
 }
 
-function ListRowTitle({ className, children }: ListRowSlotProps) {
-  return <div className={cx(styles.title, className)}>{children}</div>;
+function ListRowMeta({ ref, className, children, ...rest }: ListRowSlotProps) {
+  const ctx = useContext(ListRowContext);
+  useLayoutEffect(() => ctx?.registerMeta(), [ctx?.registerMeta]);
+  return (
+    <div ref={ref} className={cx(styles.meta, ctx?.hasSwapTrail && styles.metaSwappable, className)} {...rest}>
+      {children}
+    </div>
+  );
 }
 
-function ListRowSubtitle({ className, children }: ListRowSlotProps) {
-  return <div className={cx(styles.subtitle, className)}>{children}</div>;
+function ListRowActions({ ref, className, children, ...rest }: ListRowSlotProps) {
+  const ctx = useContext(ListRowContext);
+  const inTrail = useContext(TrailContext);
+  useLayoutEffect(() => ctx?.registerActions(), [ctx?.registerActions]);
+  return (
+    <div
+      ref={ref}
+      className={cx(
+        styles.actions,
+        ctx?.hasSwapTrail && (inTrail ? styles.actionsOverlay : styles.actionsRowOverlay),
+        className,
+      )}
+      {...rest}
+    >
+      {children}
+    </div>
+  );
 }
 
-function ListRowMeta({ className, children }: ListRowSlotProps) {
-  return <div className={cx(styles.meta, className)}>{children}</div>;
-}
-
-function ListRowActions({ className, children }: ListRowSlotProps) {
-  return <div className={cx(styles.actions, className)}>{children}</div>;
-}
-
-function ListRowInsetSeparator({ className }: { className?: string }) {
-  return <div className={cx(styles.insetSep, className)} role="separator" />;
+function ListRowInsetSeparator({ ref, className, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement> }) {
+  return <div ref={ref} className={cx(styles.insetSep, className)} role="separator" {...rest} />;
 }
 
 export const ListRow = Object.assign(ListRowRoot, {
@@ -142,6 +262,7 @@ export const ListRow = Object.assign(ListRowRoot, {
   Content: ListRowContent,
   Title: ListRowTitle,
   Subtitle: ListRowSubtitle,
+  Trail: ListRowTrail,
   Meta: ListRowMeta,
   Actions: ListRowActions,
   InsetSeparator: ListRowInsetSeparator,

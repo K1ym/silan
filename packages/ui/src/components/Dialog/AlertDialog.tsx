@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactElement, ReactNode, RefObject } from "react";
+import type { HTMLAttributes, KeyboardEvent, ReactElement, ReactNode, Ref, RefObject } from "react";
 import { createContext, useContext, useRef } from "react";
 import { cx } from "../../foundation/index.ts";
 import { AlertDialogPrimitive } from "../../primitives/index.ts";
@@ -18,28 +18,28 @@ export interface AlertDialogProps {
   children: ReactNode;
 }
 
-export interface AlertDialogTriggerProps {
+export interface AlertDialogTriggerProps extends HTMLAttributes<HTMLButtonElement> {
+  ref?: Ref<HTMLButtonElement>;
   render?: ReactElement;
-  className?: string;
   children?: ReactNode;
 }
 
-export interface AlertDialogContentProps {
+export interface AlertDialogContentProps extends HTMLAttributes<HTMLDivElement> {
+  ref?: Ref<HTMLDivElement>;
   finalFocus?: boolean | RefObject<HTMLElement | null>;
-  className?: string;
   children: ReactNode;
 }
 
-export interface AlertDialogEyebrowProps {
+export interface AlertDialogEyebrowProps extends HTMLAttributes<HTMLDivElement> {
+  ref?: Ref<HTMLDivElement>;
   tone?: "danger" | "warning" | "neutral";
   leading?: ReactNode;
-  className?: string;
   children: ReactNode;
 }
 
-export interface AlertDialogFooterProps {
+export interface AlertDialogFooterProps extends HTMLAttributes<HTMLDivElement> {
+  ref?: Ref<HTMLDivElement>;
   split?: boolean;
-  className?: string;
   children: ReactNode;
 }
 
@@ -58,9 +58,9 @@ function AlertDialogRoot({ open, defaultOpen, onOpenChange, children }: AlertDia
   );
 }
 
-function AlertDialogTrigger({ render, className, children }: AlertDialogTriggerProps) {
+function AlertDialogTrigger({ ref, render, className, children, ...rest }: AlertDialogTriggerProps) {
   return (
-    <AlertDialogPrimitive.Trigger render={render} className={className}>
+    <AlertDialogPrimitive.Trigger ref={ref} render={render} className={className} {...rest}>
       {children}
     </AlertDialogPrimitive.Trigger>
   );
@@ -70,20 +70,22 @@ function AlertDialogPortal({ children }: { children: ReactNode }) {
   return <AlertDialogPrimitive.Portal>{children}</AlertDialogPrimitive.Portal>;
 }
 
-function AlertDialogBackdrop({ className }: { className?: string }) {
-  return <AlertDialogPrimitive.Backdrop className={cx(styles.backdrop, className)} />;
+function AlertDialogBackdrop({ ref, className, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement> }) {
+  return <AlertDialogPrimitive.Backdrop ref={ref} className={cx(styles.backdrop, className)} {...rest} />;
 }
 
-function AlertDialogContent({ finalFocus, className, children }: AlertDialogContentProps) {
+function AlertDialogContent({ ref, finalFocus, className, onKeyDown, children, ...rest }: AlertDialogContentProps) {
   const ctx = useContext(AlertDialogContext);
 
   // Prevent accidental Enter key from firing a destructive red action unless explicitly focused on it.
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Enter") return;
-    const target = event.target as HTMLElement | null;
-    if (!target || target.tagName !== "BUTTON") {
-      event.preventDefault();
+    if (event.key === "Enter") {
+      const target = event.target as HTMLElement | null;
+      if (!target || target.tagName !== "BUTTON") {
+        event.preventDefault();
+      }
     }
+    onKeyDown?.(event);
   };
 
   return (
@@ -91,10 +93,12 @@ function AlertDialogContent({ finalFocus, className, children }: AlertDialogCont
       <AlertDialogBackdrop />
       <AlertDialogPrimitive.Viewport className={styles.viewport}>
         <AlertDialogPrimitive.Popup
+          ref={ref}
           initialFocus={ctx?.safeCancelRef}
           finalFocus={finalFocus}
           onKeyDown={handleKeyDown}
           className={cx(styles.popup, styles.alertPopup, className)}
+          {...rest}
         >
           {children}
         </AlertDialogPrimitive.Popup>
@@ -104,10 +108,12 @@ function AlertDialogContent({ finalFocus, className, children }: AlertDialogCont
 }
 
 function AlertDialogEyebrow({
+  ref,
   tone = "danger",
   leading,
   className,
   children,
+  ...rest
 }: AlertDialogEyebrowProps) {
   const defaultIcon =
     tone === "danger" ? (
@@ -118,6 +124,7 @@ function AlertDialogEyebrow({
 
   return (
     <div
+      ref={ref}
       data-tone={tone}
       className={cx(
         styles.eyebrow,
@@ -126,6 +133,7 @@ function AlertDialogEyebrow({
         tone === "neutral" && styles.eyebrowNeutral,
         className,
       )}
+      {...rest}
     >
       {leading ?? defaultIcon}
       <span>{children}</span>
@@ -133,37 +141,53 @@ function AlertDialogEyebrow({
   );
 }
 
-function AlertDialogTitle({ className, children }: { className?: string; children: ReactNode }) {
-  return <AlertDialogPrimitive.Title className={cx(styles.title, className)}>{children}</AlertDialogPrimitive.Title>;
+function AlertDialogTitle({ ref, className, children, ...rest }: HTMLAttributes<HTMLHeadingElement> & { ref?: Ref<HTMLHeadingElement>; children: ReactNode }) {
+  return (
+    <AlertDialogPrimitive.Title ref={ref} className={cx(styles.title, className)} {...rest}>
+      {children}
+    </AlertDialogPrimitive.Title>
+  );
 }
 
-function AlertDialogDescription({ className, children }: { className?: string; children: ReactNode }) {
+function AlertDialogDescription({ ref, className, children, ...rest }: HTMLAttributes<HTMLParagraphElement> & { ref?: Ref<HTMLParagraphElement>; children: ReactNode }) {
   return (
-    <AlertDialogPrimitive.Description className={cx(styles.description, className)}>
+    <AlertDialogPrimitive.Description ref={ref} className={cx(styles.description, className)} {...rest}>
       {children}
     </AlertDialogPrimitive.Description>
   );
 }
 
-function AlertDialogFooter({ split = false, className, children }: AlertDialogFooterProps) {
-  return <div className={cx(styles.footer, split && styles.footerSplit, className)}>{children}</div>;
+function AlertDialogFooter({ ref, split = false, className, children, ...rest }: AlertDialogFooterProps) {
+  return (
+    <div ref={ref} className={cx(styles.footer, split && styles.footerSplit, className)} {...rest}>
+      {children}
+    </div>
+  );
 }
 
 function AlertDialogCancel({
+  ref,
   render,
   className,
   children,
-}: {
+  ...rest
+}: HTMLAttributes<HTMLButtonElement> & {
+  ref?: Ref<HTMLButtonElement>;
   render?: ReactElement;
-  className?: string;
   children?: ReactNode;
 }) {
   const ctx = useContext(AlertDialogContext);
+  const assignCancelRef = (node: HTMLButtonElement | null) => {
+    if (ctx) ctx.safeCancelRef.current = node;
+    if (typeof ref === "function") ref(node);
+    else if (ref && "current" in ref) ref.current = node;
+  };
   return (
     <AlertDialogPrimitive.Close
-      ref={ctx?.safeCancelRef}
+      ref={assignCancelRef}
       render={render}
       className={className}
+      {...rest}
     >
       {children}
     </AlertDialogPrimitive.Close>
@@ -171,16 +195,18 @@ function AlertDialogCancel({
 }
 
 function AlertDialogAction({
+  ref,
   render,
   className,
   children,
-}: {
+  ...rest
+}: HTMLAttributes<HTMLButtonElement> & {
+  ref?: Ref<HTMLButtonElement>;
   render?: ReactElement;
-  className?: string;
   children?: ReactNode;
 }) {
   return (
-    <AlertDialogPrimitive.Close render={render} className={className}>
+    <AlertDialogPrimitive.Close ref={ref} render={render} className={className} {...rest}>
       {children}
     </AlertDialogPrimitive.Close>
   );

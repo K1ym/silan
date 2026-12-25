@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, HTMLAttributes, Ref } from "react";
 import cobaltLogoUrl from "../../logo/silan-logo-cobalt.svg?url";
 import monoLogoUrl from "../../logo/silan-logo-mono.svg?url";
 import quarterGlassLogoUrl from "../../logo/silan-logo-quarter-glass.svg?url";
@@ -7,7 +7,8 @@ import styles from "./SilanLogo.module.css";
 
 export type SilanLogoVariant = "cobalt" | "quarter-glass" | "mono";
 
-export interface SilanLogoProps {
+export interface SilanLogoProps extends HTMLAttributes<HTMLSpanElement> {
+  ref?: Ref<HTMLSpanElement>;
   /** Ring-2 visual variant wrapping the frozen Ring-0 Canon C-B SVG assets. */
   variant?: SilanLogoVariant;
   /** Rendered square size in CSS px (minimum 20px per iconography.md §5). */
@@ -16,20 +17,22 @@ export interface SilanLogoProps {
   label?: string;
   /** Marks the logo decorative (aria-hidden) when paired beside visible Silan text. */
   decorative?: boolean;
-  className?: string;
 }
 
 const MIN_LOGO_SIZE_PX = 20;
 
 export function SilanLogo({
+  ref,
   variant = "cobalt",
   size = 28,
   label = "Silan",
   decorative = false,
   className,
+  style,
+  ...rest
 }: SilanLogoProps) {
   const safeSize = Math.max(MIN_LOGO_SIZE_PX, Math.round(size));
-  const boxStyle: CSSProperties = { width: safeSize, height: safeSize };
+  const boxStyle: CSSProperties = { ...style, width: safeSize, height: safeSize };
 
   if (variant === "mono") {
     const maskValue = `url("${monoLogoUrl}")`;
@@ -39,12 +42,14 @@ export function SilanLogo({
     };
     return (
       <span
+        ref={ref}
         className={cx(styles.root, className)}
         style={boxStyle}
         data-logo-variant="mono"
         role={decorative ? undefined : "img"}
         aria-label={decorative ? undefined : label}
         aria-hidden={decorative || undefined}
+        {...rest}
       >
         <span className={styles.monoMask} style={maskStyle} aria-hidden="true" />
       </span>
@@ -55,9 +60,11 @@ export function SilanLogo({
 
   return (
     <span
+      ref={ref}
       className={cx(styles.root, className)}
       style={boxStyle}
       data-logo-variant={variant}
+      {...rest}
     >
       <img
         src={src}

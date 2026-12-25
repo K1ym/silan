@@ -10,7 +10,7 @@
 
   /* Level 3 Pure Solid Popover (Zero backdrop-filter blur, zero arrow #C3 = A) */
   .popup {
-    width: min(352px, calc(100% - 24px));
+    width: min(352px, var(--available-width, 352px));
     padding: 16px 18px;
     border-radius: var(--radius-xl);
     background-color: var(--color-bg-elevated);
@@ -26,7 +26,7 @@
   }
 
   .sm {
-    width: min(276px, calc(100% - 24px));
+    width: min(276px, var(--available-width, 276px));
     padding: 14px 16px;
     border-radius: var(--radius-lg);
   }

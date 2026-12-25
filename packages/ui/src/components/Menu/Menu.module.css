@@ -10,7 +10,7 @@
 
   .popup {
     min-width: 184px;
-    max-width: min(280px, calc(100% - 24px));
+    max-width: min(280px, var(--available-width, 280px));
     padding: var(--pad-menu);
     border-radius: var(--radius-lg);
     background-color: var(--color-bg-elevated);

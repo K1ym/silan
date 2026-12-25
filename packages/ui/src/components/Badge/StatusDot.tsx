@@ -1,19 +1,18 @@
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode, Ref } from "react";
 import { type SemanticTone, cx } from "../../foundation/index.ts";
 import { Icon } from "../Icon/Icon.tsx";
 import styles from "./Badge.module.css";
 
 export type LiveExecutionStatus = "thinking" | "working" | "waiting" | "done" | "error";
 
-export interface StatusDotProps {
+export interface StatusDotProps extends HTMLAttributes<HTMLSpanElement> {
+  ref?: Ref<HTMLSpanElement>;
   /** Canonical 5-state live execution copy (voice-copy.md §2.2). */
   status?: LiveExecutionStatus;
   tone?: SemanticTone;
   pulse?: boolean;
   label?: ReactNode;
   showLabel?: boolean;
-  "aria-label"?: string;
-  className?: string;
 }
 
 const DEFAULT_STATUS_LABELS: Readonly<Record<LiveExecutionStatus, string>> = {
@@ -33,13 +32,16 @@ const DOT_TONE_CLASS: Readonly<Record<SemanticTone, string>> = {
 };
 
 export function StatusDot({
+  ref,
   status,
   tone = "neutral",
   pulse,
   label,
   showLabel = true,
   "aria-label": ariaLabel,
+  role: roleProp,
   className,
+  ...rest
 }: StatusDotProps) {
   const effectiveLabel = label ?? (status ? DEFAULT_STATUS_LABELS[status] : undefined);
   const shouldPulse = pulse ?? (status === "thinking" || status === "working");
@@ -54,13 +56,14 @@ export function StatusDot({
             ? "danger"
             : tone;
 
-  const accessibleName = !showLabel ? (ariaLabel ?? (typeof effectiveLabel === "string" ? effectiveLabel : undefined)) : undefined;
+  const accessibleName = !showLabel ? (ariaLabel ?? (typeof effectiveLabel === "string" ? effectiveLabel : undefined)) : ariaLabel;
 
   return (
     <span
+      ref={ref}
       data-status={status}
       data-tone={effectiveTone}
-      role={accessibleName ? "status" : undefined}
+      role={roleProp ?? (!showLabel && accessibleName ? "status" : undefined)}
       aria-label={accessibleName}
       className={cx(
         styles.statusWrap,
@@ -69,6 +72,7 @@ export function StatusDot({
         status === "waiting" && styles.statusWaiting,
         className,
       )}
+      {...rest}
     >
       {status === "done" ? (
         <Icon name="check" size="xs" />

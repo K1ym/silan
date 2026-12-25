@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode, Ref } from "react";
 import { useId } from "react";
 import { cx } from "../../foundation/index.ts";
 import { CheckboxPrimitive } from "../../primitives/index.ts";
@@ -9,7 +9,8 @@ export type CheckboxSize = "md" | "lg";
 export type CheckboxShape = "default" | "circle";
 export type CheckboxTone = "accent" | "neutral";
 
-export interface CheckboxProps {
+export interface CheckboxProps extends Omit<HTMLAttributes<HTMLElement>, "onChange" | "defaultChecked"> {
+  ref?: Ref<HTMLElement>;
   checked?: boolean;
   defaultChecked?: boolean;
   indeterminate?: boolean;
@@ -28,20 +29,20 @@ export interface CheckboxProps {
   indent?: boolean;
   label?: ReactNode;
   "aria-label"?: string;
-  className?: string;
 }
 
-export interface CheckboxGroupProps {
+export interface CheckboxGroupProps extends Omit<HTMLAttributes<HTMLDivElement>, "defaultValue"> {
+  ref?: Ref<HTMLDivElement>;
   value?: string[];
   defaultValue?: string[];
   onValueChange?: (value: string[]) => void;
   allValues?: string[];
   disabled?: boolean;
-  className?: string;
   children: ReactNode;
 }
 
 function CheckboxRoot({
+  ref,
   checked,
   defaultChecked,
   indeterminate = false,
@@ -61,6 +62,7 @@ function CheckboxRoot({
   label,
   "aria-label": ariaLabel,
   className,
+  ...rest
 }: CheckboxProps) {
   const autoId = useId();
   const controlId = id ?? `silan-checkbox-${autoId}`;
@@ -68,6 +70,7 @@ function CheckboxRoot({
 
   const control = (
     <CheckboxPrimitive.Root
+      ref={ref}
       id={controlId}
       name={name}
       value={value}
@@ -90,6 +93,7 @@ function CheckboxRoot({
         tone === "neutral" && styles.neutral,
         !label && className,
       )}
+      {...rest}
     >
       <CheckboxPrimitive.Indicator
         className={styles.indicator}
@@ -119,6 +123,7 @@ function CheckboxRoot({
 }
 
 function CheckboxGroup({
+  ref,
   value,
   defaultValue,
   onValueChange,
@@ -126,15 +131,18 @@ function CheckboxGroup({
   disabled = false,
   className,
   children,
+  ...rest
 }: CheckboxGroupProps) {
   return (
     <CheckboxPrimitive.Group
+      ref={ref}
       value={value}
       defaultValue={defaultValue}
       allValues={allValues}
       disabled={disabled}
       onValueChange={(next) => onValueChange?.(next)}
       className={cx(styles.group, className)}
+      {...rest}
     >
       {children}
     </CheckboxPrimitive.Group>

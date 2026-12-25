@@ -1,4 +1,13 @@
-import type { ChangeEvent, InputHTMLAttributes, ReactNode, Ref } from "react";
+import type {
+  ChangeEvent,
+  FocusEvent,
+  HTMLAttributes,
+  InputHTMLAttributes,
+  KeyboardEvent,
+  PointerEvent,
+  ReactNode,
+  Ref,
+} from "react";
 import { useRef, useState } from "react";
 import { type ControlSize, cx } from "../../foundation/index.ts";
 import { Icon } from "../Icon/Icon.tsx";
@@ -20,37 +29,84 @@ export interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 
   onValueChange?: (value: string) => void;
 }
 
-export interface InputRootProps {
+export interface InputRootProps extends HTMLAttributes<HTMLDivElement> {
+  ref?: Ref<HTMLDivElement>;
   size?: ControlSize;
   variant?: InputVariant;
   invalid?: boolean;
   disabled?: boolean;
   readOnly?: boolean;
-  className?: string;
   children: ReactNode;
 }
 
-export interface InputSlotProps {
-  className?: string;
+export interface InputSlotProps extends HTMLAttributes<HTMLSpanElement> {
+  ref?: Ref<HTMLSpanElement>;
   children: ReactNode;
 }
 
 function InputRoot({
+  ref,
   size = "md",
   variant = "outline",
   invalid = false,
   disabled = false,
   readOnly = false,
   className,
+  onPointerDownCapture,
+  onKeyDownCapture,
+  onFocusCapture,
+  onBlurCapture,
   children,
+  ...rest
 }: InputRootProps) {
+  const [focusMode, setFocusMode] = useState<"keyboard" | "pointer">("keyboard");
+  const pointerDownRef = useRef(false);
+
+  const handlePointerDownCapture = (event: PointerEvent<HTMLDivElement>) => {
+    pointerDownRef.current = true;
+    setFocusMode("pointer");
+    onPointerDownCapture?.(event);
+  };
+
+  const handleKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Tab") {
+      pointerDownRef.current = false;
+      setFocusMode("keyboard");
+    }
+    onKeyDownCapture?.(event);
+  };
+
+  const handleFocusCapture = (event: FocusEvent<HTMLDivElement>) => {
+    if (pointerDownRef.current) {
+      setFocusMode("pointer");
+      pointerDownRef.current = false;
+    } else if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setFocusMode("keyboard");
+    }
+    onFocusCapture?.(event);
+  };
+
+  const handleBlurCapture = (event: FocusEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      pointerDownRef.current = false;
+      setFocusMode("keyboard");
+    }
+    onBlurCapture?.(event);
+  };
+
   return (
     <div
+      ref={ref}
       data-size={size}
       data-variant={variant}
+      data-focus-mode={focusMode}
       data-invalid={invalid ? "true" : undefined}
       data-disabled={disabled ? "true" : undefined}
       data-readonly={readOnly ? "true" : undefined}
+      onPointerDownCapture={handlePointerDownCapture}
+      onKeyDownCapture={handleKeyDownCapture}
+      onFocusCapture={handleFocusCapture}
+      onBlurCapture={handleBlurCapture}
       className={cx(
         styles.wrap,
         size === "sm" && styles.sm,
@@ -58,14 +114,19 @@ function InputRoot({
         variant === "subtle" && styles.subtle,
         className,
       )}
+      {...rest}
     >
       {children}
     </div>
   );
 }
 
-function InputSlot({ className, children }: InputSlotProps) {
-  return <span className={cx(styles.slot, className)}>{children}</span>;
+function InputSlot({ ref, className, children, ...rest }: InputSlotProps) {
+  return (
+    <span ref={ref} className={cx(styles.slot, className)} {...rest}>
+      {children}
+    </span>
+  );
 }
 
 function InputControl({
@@ -112,7 +173,8 @@ function InputComponent({
 
   const describedByParts = [
     ariaDescribedByProp,
-    invalid ? field?.errorId : field?.helperId,
+    field?.hasError ? field.errorId : undefined,
+    field?.hasHelper ? field.helperId : undefined,
   ].filter(Boolean);
   const ariaDescribedBy = describedByParts.length > 0 ? describedByParts.join(" ") : undefined;
 

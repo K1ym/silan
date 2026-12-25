@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from "react";
+import type { HTMLAttributes, ReactElement, ReactNode, Ref } from "react";
 import { cx } from "../../foundation/index.ts";
 import { TooltipPrimitive } from "../../primitives/index.ts";
 import styles from "./Tooltip.module.css";
@@ -11,14 +11,15 @@ export interface TooltipProviderProps {
   children?: ReactNode;
 }
 
-export interface TooltipProps {
+export interface TooltipProps extends Omit<HTMLAttributes<HTMLDivElement>, "content"> {
+  ref?: Ref<HTMLDivElement>;
   content: ReactNode;
   shortcut?: string;
   side?: "top" | "bottom" | "left" | "right";
   sideOffset?: number;
+  /** Optional per-trigger override; omit to inherit Tooltip.Provider delay & warmup window. */
   delay?: number;
   disabled?: boolean;
-  className?: string;
   children: ReactElement;
 }
 
@@ -31,14 +32,16 @@ function TooltipProvider({ delay = 450, timeout = 300, children }: TooltipProvid
 }
 
 function TooltipRoot({
+  ref,
   content,
   shortcut,
   side = "top",
   sideOffset = 6,
-  delay = 450,
+  delay,
   disabled = false,
   className,
   children,
+  ...rest
 }: TooltipProps) {
   if (disabled) {
     return children;
@@ -54,7 +57,7 @@ function TooltipRoot({
           collisionPadding={12}
           className={styles.positioner}
         >
-          <TooltipPrimitive.Popup className={cx(styles.popup, className)}>
+          <TooltipPrimitive.Popup ref={ref} className={cx(styles.popup, className)} {...rest}>
             <span>{content}</span>
             {shortcut ? <kbd className={styles.kbd}>{shortcut}</kbd> : null}
           </TooltipPrimitive.Popup>

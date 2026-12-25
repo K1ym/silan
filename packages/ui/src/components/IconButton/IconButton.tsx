@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
+import type { ButtonHTMLAttributes, KeyboardEvent, MouseEvent, ReactNode, Ref } from "react";
 import { type ControlSize, cx } from "../../foundation/index.ts";
 import { ButtonPrimitive } from "../../primitives/index.ts";
 import { Tooltip } from "../Tooltip/Tooltip.tsx";
@@ -34,6 +34,7 @@ const VARIANT_MAP: Readonly<Record<IconButtonVariant, string>> = {
 export function IconButton({
   ref,
   "aria-label": ariaLabel,
+  "aria-disabled": ariaDisabledProp,
   variant = "ghost",
   size = "md",
   shape = "default",
@@ -45,15 +46,40 @@ export function IconButton({
   type = "button",
   disabled = false,
   className,
+  onClick,
+  onKeyDown,
   children,
   ...rest
 }: IconButtonProps) {
+  const isAriaDisabled = ariaDisabledProp === true || ariaDisabledProp === "true";
+  const isBlocked = disabled || isAriaDisabled;
+
+  const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
+    if (isBlocked) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    onClick?.(event);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (isBlocked && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    onKeyDown?.(event);
+  };
+
   const buttonEl = (
     <ButtonPrimitive
       ref={ref}
       type={type}
       disabled={disabled}
+      focusableWhenDisabled={isAriaDisabled}
       aria-label={ariaLabel}
+      aria-disabled={isBlocked ? "true" : undefined}
       aria-pressed={pressed}
       data-size={size}
       data-variant={variant}
@@ -66,6 +92,8 @@ export function IconButton({
         accentToggle && styles.accentToggle,
         className,
       )}
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
       {...rest}
     >
       {children}

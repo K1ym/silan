@@ -103,7 +103,7 @@
     height: 100%;
   }
 
-  @media (pointer: coarse), (max-width: 600px) {
+  @media (pointer: coarse), (max-width: 599px) {
     .box::after {
       content: "";
       position: absolute;

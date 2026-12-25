@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode, Ref } from "react";
 import { useId } from "react";
 import { cx } from "../../foundation/index.ts";
 import { SwitchPrimitive } from "../../primitives/index.ts";
@@ -6,7 +6,8 @@ import styles from "./Switch.module.css";
 
 export type SwitchSize = "sm" | "md";
 
-export interface SwitchProps {
+export interface SwitchProps extends Omit<HTMLAttributes<HTMLElement>, "onChange" | "defaultChecked"> {
+  ref?: Ref<HTMLElement>;
   checked?: boolean;
   defaultChecked?: boolean;
   onCheckedChange?: (checked: boolean) => void;
@@ -19,10 +20,10 @@ export interface SwitchProps {
   label?: ReactNode;
   description?: ReactNode;
   "aria-label"?: string;
-  className?: string;
 }
 
 export function Switch({
+  ref,
   checked,
   defaultChecked,
   onCheckedChange,
@@ -36,6 +37,7 @@ export function Switch({
   description,
   "aria-label": ariaLabel,
   className,
+  ...rest
 }: SwitchProps) {
   const autoId = useId();
   const controlId = id ?? `silan-switch-${autoId}`;
@@ -43,6 +45,7 @@ export function Switch({
 
   const control = (
     <SwitchPrimitive.Root
+      ref={ref}
       id={controlId}
       name={name}
       checked={checked}
@@ -54,6 +57,7 @@ export function Switch({
       aria-labelledby={labelId}
       onCheckedChange={(next) => onCheckedChange?.(next)}
       className={cx(styles.root, size === "sm" && styles.sm, !label && className)}
+      {...rest}
     >
       <SwitchPrimitive.Thumb className={styles.thumb} />
     </SwitchPrimitive.Root>

@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SilanLogo } from "../src/brand/index.ts";
-import { Icon, SplitPane, computeSplitPaneLayout } from "../src/components/index.ts";
+import { Icon, Kbd, SplitPane, computeSplitPaneLayout } from "../src/components/index.ts";
 import {
   ICON_OPTICAL_SPEC,
   clampDeltaSeconds,
@@ -38,11 +39,15 @@ describe("Foundation math & invariants", () => {
 });
 
 describe("SilanLogo (Ring-0 Canon C-B invariants)", () => {
-  it("renders cobalt, quarter-glass, and mono variants and enforces minimum 20px size", () => {
-    const { rerender } = render(<SilanLogo variant="cobalt" size={12} label="Silan 徽标" />);
+  it("renders cobalt, quarter-glass, and mono variants, enforces minimum 20px size, and forwards ref/rest", () => {
+    const logoRef = createRef<HTMLSpanElement>();
+    const { rerender } = render(
+      <SilanLogo ref={logoRef} variant="cobalt" size={12} label="Silan 徽标" data-testid="logo-box" />,
+    );
     const img = screen.getByRole("img", { name: "Silan 徽标" });
     expect(img.getAttribute("width")).toBe("20");
     expect(img.getAttribute("height")).toBe("20");
+    expect(logoRef.current).toBe(screen.getByTestId("logo-box"));
 
     rerender(<SilanLogo variant="quarter-glass" size={32} decorative />);
     expect(screen.queryByRole("img")).toBeNull();
@@ -53,16 +58,27 @@ describe("SilanLogo (Ring-0 Canon C-B invariants)", () => {
   });
 });
 
-describe("Icon optical wrapper", () => {
-  it("applies locked optical stroke width and aria-hidden defaults", () => {
-    const { container, rerender } = render(<Icon name="folder" size="sm" />);
+describe("Icon optical wrapper & Kbd", () => {
+  it("applies locked optical stroke width, expanded solid icon set, aria-hidden defaults, and ref/rest", () => {
+    const iconRef = createRef<SVGSVGElement>();
+    const kbdRef = createRef<HTMLElement>();
+    const { container, rerender } = render(
+      <>
+        <Icon ref={iconRef} name="folder" size="sm" data-testid="ic" />
+        <Kbd ref={kbdRef} data-testid="kbd-chip">
+          ⌘K
+        </Kbd>
+      </>,
+    );
     const svg = container.querySelector("svg")!;
     expect(svg.getAttribute("width")).toBe("16");
     expect(svg.getAttribute("stroke-width")).toBe("2.25");
     expect(svg.getAttribute("aria-hidden")).toBe("true");
+    expect(iconRef.current).toBe(svg);
+    expect(kbdRef.current).toBe(screen.getByTestId("kbd-chip"));
 
-    rerender(<Icon name="star" size="xs" weight="solid" label="已收藏" />);
-    const labeled = screen.getByRole("img", { name: "已收藏" });
+    rerender(<Icon name="bell" size="xs" weight="solid" label="已开启提醒" />);
+    const labeled = screen.getByRole("img", { name: "已开启提醒" });
     expect(labeled.getAttribute("width")).toBe("14");
     expect(labeled.getAttribute("stroke-width")).toBe("2.31");
     expect(labeled.getAttribute("fill")).toBe("currentColor");
@@ -92,24 +108,56 @@ describe("SplitPane 3-pane conservation (240 / min 520 / 400px)", () => {
     expect(res.streamWidth).toBe(520);
   });
 
-  it("supports WAI-ARIA role=separator keyboard resizing", () => {
+  it("supports WAI-ARIA role=separator keyboard resizing, ref/rest, and rAF drag flush/cleanup", () => {
     const onResize = vi.fn();
-    render(
-      <SplitPane label="调整侧栏" value={240} min={200} max={280} direction="start" onResize={onResize} />,
+    const sepRef = createRef<HTMLDivElement>();
+    const caf = vi.spyOn(window, "cancelAnimationFrame");
+    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 42);
+
+    const { unmount } = render(
+      <SplitPane
+        ref={sepRef}
+        label="调整侧栏"
+        value={240}
+        min={200}
+        max={280}
+        direction="start"
+        data-testid="split-sep"
+        onResize={onResize}
+      />,
     );
     const sep = screen.getByRole("separator", { name: "调整侧栏" });
+    expect(sepRef.current).toBe(sep);
+    expect(sep.getAttribute("data-testid")).toBe("split-sep");
     expect(sep.getAttribute("aria-valuenow")).toBe("240");
 
     fireEvent.keyDown(sep, { key: "ArrowRight" });
     expect(onResize).toHaveBeenLastCalledWith(252);
-
     fireEvent.keyDown(sep, { key: "ArrowLeft", shiftKey: true });
     expect(onResize).toHaveBeenLastCalledWith(200);
-
     fireEvent.keyDown(sep, { key: "End" });
     expect(onResize).toHaveBeenLastCalledWith(280);
-
     fireEvent.keyDown(sep, { key: "Home" });
     expect(onResize).toHaveBeenLastCalledWith(200);
+
+    // Pointer drag flush on pointerUp
+    let captured = false;
+    sep.setPointerCapture = () => { captured = true; };
+    sep.hasPointerCapture = () => captured;
+    sep.releasePointerCapture = () => { captured = false; };
+    fireEvent.pointerDown(sep, { pointerId: 1, clientX: 100 });
+    fireEvent.pointerMove(sep, { pointerId: 1, clientX: 125 });
+    fireEvent.pointerUp(sep, { pointerId: 1, clientX: 125 });
+    expect(onResize).toHaveBeenLastCalledWith(265);
+    expect(caf).toHaveBeenCalledWith(42);
+
+    // Pending drag canceled cleanly on unmount
+    fireEvent.pointerDown(sep, { pointerId: 2, clientX: 100 });
+    fireEvent.pointerMove(sep, { pointerId: 2, clientX: 110 });
+    unmount();
+    expect(caf).toHaveBeenCalledWith(42);
+
+    raf.mockRestore();
+    caf.mockRestore();
   });
 });

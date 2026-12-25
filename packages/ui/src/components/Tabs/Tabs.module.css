@@ -21,7 +21,7 @@
     border: 0;
     background-color: transparent;
     padding: var(--space-1-5) 0;
-    min-height: 32px;
+    min-height: var(--ctrl-h-md);
     font-family: var(--font-sans);
     font-size: var(--type-ui-size);
     line-height: var(--type-ui-lh);
@@ -66,7 +66,7 @@
     appearance: none;
     border: 0;
     background-color: transparent;
-    height: 34px;
+    min-height: var(--ctrl-h-md);
     padding: 0 var(--space-0-5);
     font-family: var(--font-sans);
     font-size: var(--type-ui-size);
@@ -91,19 +91,18 @@
     color: var(--color-text-primary);
   }
 
+  /* GPU compositor-only indicator (motion.md §3.2: zero width animation) */
   .indicator {
     position: absolute;
     left: 0;
     bottom: 0;
+    width: 1px;
     height: 2px;
-    width: var(--active-tab-width, 0px);
-    transform: translateX(var(--active-tab-left, 0px));
-    border-radius: var(--radius-full);
+    transform-origin: left center;
     background-color: var(--color-text-primary);
     pointer-events: none;
-    transition:
-      transform var(--duration-fast) var(--ease-standard),
-      width var(--duration-fast) var(--ease-standard);
+    will-change: transform;
+    transition: transform var(--duration-fast) var(--ease-standard);
   }
 
   .indicatorAccent {
@@ -129,7 +128,7 @@
     appearance: none;
     border: 0;
     background-color: transparent;
-    height: 30px;
+    min-height: var(--ctrl-h-md);
     padding: 0 var(--space-3);
     border-radius: var(--radius-full);
     font-family: var(--font-sans);
@@ -190,5 +189,13 @@
 
   .panel[hidden] {
     display: none;
+  }
+
+  @media (pointer: coarse), (max-width: 599px) {
+    .tabPlain,
+    .tabUnderline,
+    .tabPill {
+      min-height: 44px;
+    }
   }
 }

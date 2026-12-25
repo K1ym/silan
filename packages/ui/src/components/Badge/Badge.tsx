@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode, Ref } from "react";
 import { type SemanticTone, cx } from "../../foundation/index.ts";
 import styles from "./Badge.module.css";
 
@@ -6,7 +6,8 @@ export type BadgeVariant = "plain" | "soft" | "outline";
 export type BadgeSize = "sm" | "md";
 export type BadgeRadius = "pill" | "tag";
 
-export interface BadgeProps {
+export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
+  ref?: Ref<HTMLSpanElement>;
   /** Preferred default is "plain" (pure-text semantic eyebrow, zero traffic-light pill). */
   variant?: BadgeVariant;
   tone?: SemanticTone;
@@ -14,7 +15,6 @@ export interface BadgeProps {
   radius?: BadgeRadius;
   leading?: ReactNode;
   trailing?: ReactNode;
-  className?: string;
   children: ReactNode;
 }
 
@@ -27,6 +27,7 @@ const TONE_CLASS: Readonly<Record<SemanticTone, string>> = {
 };
 
 export function Badge({
+  ref,
   variant = "plain",
   tone = "neutral",
   size = "sm",
@@ -35,9 +36,11 @@ export function Badge({
   trailing,
   className,
   children,
+  ...rest
 }: BadgeProps) {
   return (
     <span
+      ref={ref}
       data-variant={variant}
       data-tone={tone}
       className={cx(
@@ -50,6 +53,7 @@ export function Badge({
         radius === "tag" && styles.tag,
         className,
       )}
+      {...rest}
     >
       {leading}
       <span>{children}</span>

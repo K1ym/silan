@@ -125,11 +125,15 @@
     }
   }
 
-  @media (pointer: coarse), (max-width: 600px) {
+  @media (pointer: coarse), (max-width: 599px) {
     .root::after {
       content: "";
       position: absolute;
       inset: -12px -4px;
+    }
+
+    .sm::after {
+      inset: -13px -6px;
     }
   }
 }

@@ -58,6 +58,26 @@ for (const [globPath, mod] of Object.entries(rawExampleModules)) {
 const manifestComponents = manifest.components as readonly ManifestComponent[];
 const manifestTokens = manifest.tokens as readonly string[];
 
+function readInitialQuery(): {
+  preview: boolean;
+  theme: ThemeMode;
+  motion: MotionMode;
+  selected: ViewSelection;
+  query: string;
+} {
+  const params = new URLSearchParams(document.location.search);
+  const preview = params.get("preview") === "1";
+  const rawTheme = params.get("theme");
+  const rawMotion = params.get("motion");
+  return {
+    preview,
+    theme: rawTheme === "dark" ? "dark" : "light",
+    motion: rawMotion === "reduced" ? "reduced" : "full",
+    selected: params.get("selected") ?? "all",
+    query: params.get("q") ?? "",
+  };
+}
+
 function ComponentSpecimen({
   component,
   compact,
@@ -148,12 +168,94 @@ function ComponentSpecimen({
   );
 }
 
+function StageContent({
+  selected,
+  activeComponent,
+  filteredComponents,
+  filteredTokens,
+  onInspectComponent,
+}: {
+  selected: ViewSelection;
+  activeComponent: ManifestComponent | null;
+  filteredComponents: readonly ManifestComponent[];
+  filteredTokens: readonly string[];
+  onInspectComponent?: (id: string) => void;
+}) {
+  if (selected === "tokens") {
+    return (
+      <section className={styles.card} aria-label="语义 Token 清单">
+        <div className={styles.cardHead}>
+          <div className={styles.cardTitleRow}>
+            <h1 className={styles.cardTitle}>语义 Token 清单</h1>
+            <Badge variant="outline">
+              {filteredTokens.length} / {manifestTokens.length}
+            </Badge>
+          </div>
+          <span className={styles.mono}>packages/ui/src/foundation/tokens.css</span>
+        </div>
+        <div className={styles.tokenGrid}>
+          {filteredTokens.map((token) => (
+            <div key={token} className={styles.tokenRow}>
+              {token.startsWith("--color-") ? (
+                <span
+                  className={styles.swatch}
+                  style={{ backgroundColor: `var(${token})` }}
+                  aria-hidden="true"
+                />
+              ) : null}
+              <span className={styles.tokenName}>{token}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  if (activeComponent) {
+    return <ComponentSpecimen component={activeComponent} compact={false} />;
+  }
+
+  return (
+    <>
+      <section className={styles.hero}>
+        <div className={styles.heroKicker}>
+          Silan Design System · Manifest v{manifest.schemaVersion}
+        </div>
+        <h1 className={styles.heroTitle}>阶段 2 核心基础组件工作台</h1>
+        <p className={styles.heroDesc}>
+          纯白画布与冷润矿物中性阶梯、唯一单焦点霁青蓝、严格同心圆角、Level 0–3 纯实底阴影与暗态 0.5px 顶高光。零业务状态、零 daemon I/O，直接由 ui-manifest.json 驱动发现。
+        </p>
+        <div className={styles.metaStrip}>
+          <span className={styles.metaItem}>纯实底零假毛玻璃</span>
+          <span className={styles.metaItem}>16px @ 1.50px 光学线宽</span>
+          <span className={styles.metaItem}>桌面 32px / 移动 ≥ 44px 热区</span>
+          <span className={cx(styles.metaItem, styles.mono)}>
+            assets={manifest.assets.length} tokens={manifestTokens.length} components={manifestComponents.length}
+          </span>
+        </div>
+      </section>
+
+      <div className={styles.sectionList}>
+        {filteredComponents.map((comp) => (
+          <ComponentSpecimen
+            key={comp.id}
+            component={comp}
+            compact
+            onInspect={onInspectComponent ? () => onInspectComponent(comp.id) : undefined}
+          />
+        ))}
+      </div>
+    </>
+  );
+}
+
 export function App() {
-  const [theme, setTheme] = useState<ThemeMode>("light");
-  const [motion, setMotion] = useState<MotionMode>("full");
+  const initial = useMemo(() => readInitialQuery(), []);
+  const [theme, setTheme] = useState<ThemeMode>(initial.theme);
+  const [motion, setMotion] = useState<MotionMode>(initial.motion);
   const [viewport, setViewport] = useState<ViewportMode>("desktop");
-  const [selected, setSelected] = useState<ViewSelection>("all");
-  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<ViewSelection>(initial.selected);
+  const [query, setQuery] = useState(initial.query);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -184,6 +286,24 @@ export function App() {
     () => manifestComponents.find((c) => c.id === selected) ?? null,
     [selected],
   );
+
+  if (initial.preview) {
+    return (
+      <Tooltip.Provider delay={450} timeout={300}>
+        <div className={styles.previewShell} data-theme={theme} data-motion={motion}>
+          <StageContent
+            selected={selected}
+            activeComponent={activeComponent}
+            filteredComponents={filteredComponents}
+            filteredTokens={filteredTokens}
+            onInspectComponent={(id) => setSelected(id)}
+          />
+        </div>
+      </Tooltip.Provider>
+    );
+  }
+
+  const previewSrc = `?preview=1&theme=${encodeURIComponent(theme)}&motion=${encodeURIComponent(motion)}&selected=${encodeURIComponent(selected)}&q=${encodeURIComponent(query)}`;
 
   return (
     <Tooltip.Provider delay={450} timeout={300}>
@@ -337,75 +457,37 @@ export function App() {
           </aside>
 
           <main className={styles.main}>
-            <div
-              className={cx(
-                styles.stage,
-                viewport === "tablet" && styles.stageTablet,
-                viewport === "mobile" && styles.stageMobile,
-              )}
-            >
-              {selected === "tokens" ? (
-                <section className={styles.card} aria-label="语义 Token 清单">
-                  <div className={styles.cardHead}>
-                    <div className={styles.cardTitleRow}>
-                      <h1 className={styles.cardTitle}>语义 Token 清单</h1>
-                      <Badge variant="outline">{filteredTokens.length} / {manifestTokens.length}</Badge>
-                    </div>
-                    <span className={styles.mono}>packages/ui/src/foundation/tokens.css</span>
-                  </div>
-                  <div className={styles.tokenGrid}>
-                    {filteredTokens.map((token) => (
-                      <div key={token} className={styles.tokenRow}>
-                        {token.startsWith("--color-") ? (
-                          <span
-                            className={styles.swatch}
-                            style={{ backgroundColor: `var(${token})` }}
-                            aria-hidden="true"
-                          />
-                        ) : null}
-                        <span className={styles.tokenName}>{token}</span>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              ) : activeComponent ? (
-                <ComponentSpecimen component={activeComponent} compact={false} />
-              ) : (
-                <>
-                  <section className={styles.hero}>
-                    <div className={styles.heroKicker}>
-                      Silan Design System · Manifest v{manifest.schemaVersion}
-                    </div>
-                    <h1 className={styles.heroTitle}>阶段 2 核心基础组件工作台</h1>
-                    <p className={styles.heroDesc}>
-                      纯白画布与冷润矿物中性阶梯、唯一单焦点霁青蓝、严格同心圆角、Level 0–3 纯实底阴影与暗态 0.5px 顶高光。零业务状态、零 daemon I/O，直接由 ui-manifest.json 驱动发现。
-                    </p>
-                    <div className={styles.metaStrip}>
-                      <span>纯实底零假毛玻璃</span>
-                      <span>·</span>
-                      <span>16px @ 1.50px 光学线宽</span>
-                      <span>·</span>
-                      <span>桌面 32px / 移动 ≥ 44px 热区</span>
-                      <span>·</span>
-                      <span className={styles.mono}>
-                        assets={manifest.assets.length} tokens={manifestTokens.length} components={manifestComponents.length}
-                      </span>
-                    </div>
-                  </section>
-
-                  <div className={styles.sectionList}>
-                    {filteredComponents.map((comp) => (
-                      <ComponentSpecimen
-                        key={comp.id}
-                        component={comp}
-                        compact
-                        onInspect={() => setSelected(comp.id)}
-                      />
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
+            {viewport === "desktop" ? (
+              <div className={styles.stage}>
+                <StageContent
+                  selected={selected}
+                  activeComponent={activeComponent}
+                  filteredComponents={filteredComponents}
+                  filteredTokens={filteredTokens}
+                  onInspectComponent={(id) => setSelected(id)}
+                />
+              </div>
+            ) : (
+              <div
+                className={cx(
+                  styles.viewportFrameWrap,
+                  viewport === "tablet" ? styles.frameTablet : styles.frameMobile,
+                )}
+              >
+                <div className={styles.viewportRuler}>
+                  <span className={styles.mono}>
+                    {viewport === "tablet"
+                      ? "728px · 平板独立视口（真实 @media 媒体查询）"
+                      : "390px · 移动独立视口（真实 max-width: 599px 底抽屉与 ≥ 44px 热区）"}
+                  </span>
+                </div>
+                <iframe
+                  title={viewport === "tablet" ? "728px 平板视口预览" : "390px 移动视口预览"}
+                  src={previewSrc}
+                  className={styles.viewportFrame}
+                />
+              </div>
+            )}
           </main>
         </div>
       </div>

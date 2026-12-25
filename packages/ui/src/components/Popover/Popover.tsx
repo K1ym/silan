@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from "react";
+import type { HTMLAttributes, ReactElement, ReactNode, Ref } from "react";
 import { cx } from "../../foundation/index.ts";
 import { PopoverPrimitive } from "../../primitives/index.ts";
 import styles from "./Popover.module.css";
@@ -12,25 +12,30 @@ export interface PopoverProps {
   children: ReactNode;
 }
 
-export interface PopoverTriggerProps {
+export interface PopoverTriggerProps extends HTMLAttributes<HTMLButtonElement> {
+  ref?: Ref<HTMLButtonElement>;
   render?: ReactElement;
-  className?: string;
   children?: ReactNode;
 }
 
-export interface PopoverContentProps {
+export interface PopoverContentProps extends HTMLAttributes<HTMLDivElement> {
+  ref?: Ref<HTMLDivElement>;
   size?: PopoverSize;
   side?: "top" | "bottom" | "left" | "right";
   align?: "start" | "center" | "end";
   sideOffset?: number;
-  className?: string;
   children: ReactNode;
 }
 
-export interface PopoverCloseProps {
+export interface PopoverCloseProps extends HTMLAttributes<HTMLButtonElement> {
+  ref?: Ref<HTMLButtonElement>;
   render?: ReactElement;
-  className?: string;
   children?: ReactNode;
+}
+
+export interface PopoverBarProps extends HTMLAttributes<HTMLDivElement> {
+  ref?: Ref<HTMLDivElement>;
+  children: ReactNode;
 }
 
 function PopoverRoot({ open, defaultOpen, onOpenChange, children }: PopoverProps) {
@@ -45,9 +50,9 @@ function PopoverRoot({ open, defaultOpen, onOpenChange, children }: PopoverProps
   );
 }
 
-function PopoverTrigger({ render, className, children }: PopoverTriggerProps) {
+function PopoverTrigger({ ref, render, className, children, ...rest }: PopoverTriggerProps) {
   return (
-    <PopoverPrimitive.Trigger render={render} className={className}>
+    <PopoverPrimitive.Trigger ref={ref} render={render} className={className} {...rest}>
       {children}
     </PopoverPrimitive.Trigger>
   );
@@ -58,12 +63,14 @@ function PopoverPortal({ children }: { children: ReactNode }) {
 }
 
 function PopoverContent({
+  ref,
   size = "md",
   side = "bottom",
   align = "start",
   sideOffset = 6,
   className,
   children,
+  ...rest
 }: PopoverContentProps) {
   const isBar = size === "bar";
   return (
@@ -77,6 +84,7 @@ function PopoverContent({
         className={cx(styles.positioner, !isBar && styles.sheetPositioner)}
       >
         <PopoverPrimitive.Popup
+          ref={ref}
           data-size={size}
           className={cx(
             styles.popup,
@@ -85,6 +93,7 @@ function PopoverContent({
             !isBar && styles.sheetPopup,
             className,
           )}
+          {...rest}
         >
           {children}
         </PopoverPrimitive.Popup>
@@ -93,36 +102,48 @@ function PopoverContent({
   );
 }
 
-function PopoverHeader({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cx(styles.header, className)}>{children}</div>;
-}
-
-function PopoverTitle({ className, children }: { className?: string; children: ReactNode }) {
-  return <PopoverPrimitive.Title className={cx(styles.title, className)}>{children}</PopoverPrimitive.Title>;
-}
-
-function PopoverDescription({ className, children }: { className?: string; children: ReactNode }) {
+function PopoverHeader({ ref, className, children, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement>; children: ReactNode }) {
   return (
-    <PopoverPrimitive.Description className={cx(styles.description, className)}>
+    <div ref={ref} className={cx(styles.header, className)} {...rest}>
+      {children}
+    </div>
+  );
+}
+
+function PopoverTitle({ ref, className, children, ...rest }: HTMLAttributes<HTMLHeadingElement> & { ref?: Ref<HTMLHeadingElement>; children: ReactNode }) {
+  return (
+    <PopoverPrimitive.Title ref={ref} className={cx(styles.title, className)} {...rest}>
+      {children}
+    </PopoverPrimitive.Title>
+  );
+}
+
+function PopoverDescription({ ref, className, children, ...rest }: HTMLAttributes<HTMLParagraphElement> & { ref?: Ref<HTMLParagraphElement>; children: ReactNode }) {
+  return (
+    <PopoverPrimitive.Description ref={ref} className={cx(styles.description, className)} {...rest}>
       {children}
     </PopoverPrimitive.Description>
   );
 }
 
-function PopoverClose({ render, className, children }: PopoverCloseProps) {
+function PopoverClose({ ref, render, className, children, ...rest }: PopoverCloseProps) {
   return (
-    <PopoverPrimitive.Close render={render} className={className}>
+    <PopoverPrimitive.Close ref={ref} render={render} className={className} {...rest}>
       {children}
     </PopoverPrimitive.Close>
   );
 }
 
-function PopoverBar({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cx(styles.barSurface, className)}>{children}</div>;
+function PopoverBar({ ref, role = "toolbar", className, children, ...rest }: PopoverBarProps) {
+  return (
+    <div ref={ref} role={role} className={cx(styles.barSurface, className)} {...rest}>
+      {children}
+    </div>
+  );
 }
 
-function PopoverBarSeparator({ className }: { className?: string }) {
-  return <span className={cx(styles.barSeparator, className)} aria-hidden="true" />;
+function PopoverBarSeparator({ ref, className, ...rest }: HTMLAttributes<HTMLSpanElement> & { ref?: Ref<HTMLSpanElement> }) {
+  return <span ref={ref} className={cx(styles.barSeparator, className)} aria-hidden="true" {...rest} />;
 }
 
 export const Popover = {

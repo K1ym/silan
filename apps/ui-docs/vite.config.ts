@@ -21,6 +21,20 @@ export default defineConfig({
       "react-dom": path.resolve(__dirname, "node_modules/react-dom"),
     },
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "react-vendor", test: /node_modules\/(react|react-dom|scheduler)\// },
+            { name: "base-ui-vendor", test: /node_modules\/@base-ui\// },
+            { name: "lucide-vendor", test: /node_modules\/lucide-react\// },
+            { name: "motion-vendor", test: /node_modules\/(motion|framer-motion)/ },
+          ],
+        },
+      },
+    },
+  },
   server: {
     fs: {
       allow: [repoRoot],

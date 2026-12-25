@@ -40,7 +40,7 @@
   .soft {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: var(--space-1-5);
     height: 20px;
     padding: 0 7px;
     border-radius: var(--radius-full);
@@ -121,7 +121,7 @@
   .statusWrap {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: var(--space-1-5);
     font-family: var(--font-sans);
     font-size: var(--type-caption-size);
     line-height: var(--type-ui-lh);

@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode, RefObject } from "react";
+import type { HTMLAttributes, ReactElement, ReactNode, Ref, RefObject } from "react";
 import { cx } from "../../foundation/index.ts";
 import { DialogPrimitive } from "../../primitives/index.ts";
 import styles from "./Dialog.module.css";
@@ -10,22 +10,22 @@ export interface DialogProps {
   children: ReactNode;
 }
 
-export interface DialogTriggerProps {
+export interface DialogTriggerProps extends HTMLAttributes<HTMLButtonElement> {
+  ref?: Ref<HTMLButtonElement>;
   render?: ReactElement;
-  className?: string;
   children?: ReactNode;
 }
 
-export interface DialogContentProps {
+export interface DialogContentProps extends HTMLAttributes<HTMLDivElement> {
+  ref?: Ref<HTMLDivElement>;
   initialFocus?: boolean | RefObject<HTMLElement | null>;
   finalFocus?: boolean | RefObject<HTMLElement | null>;
-  className?: string;
   children: ReactNode;
 }
 
-export interface DialogFooterProps {
+export interface DialogFooterProps extends HTMLAttributes<HTMLDivElement> {
+  ref?: Ref<HTMLDivElement>;
   split?: boolean;
-  className?: string;
   children: ReactNode;
 }
 
@@ -41,9 +41,9 @@ function DialogRoot({ open, defaultOpen, onOpenChange, children }: DialogProps) 
   );
 }
 
-function DialogTrigger({ render, className, children }: DialogTriggerProps) {
+function DialogTrigger({ ref, render, className, children, ...rest }: DialogTriggerProps) {
   return (
-    <DialogPrimitive.Trigger render={render} className={className}>
+    <DialogPrimitive.Trigger ref={ref} render={render} className={className} {...rest}>
       {children}
     </DialogPrimitive.Trigger>
   );
@@ -53,19 +53,21 @@ function DialogPortal({ children }: { children: ReactNode }) {
   return <DialogPrimitive.Portal>{children}</DialogPrimitive.Portal>;
 }
 
-function DialogBackdrop({ className }: { className?: string }) {
-  return <DialogPrimitive.Backdrop className={cx(styles.backdrop, className)} />;
+function DialogBackdrop({ ref, className, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement> }) {
+  return <DialogPrimitive.Backdrop ref={ref} className={cx(styles.backdrop, className)} {...rest} />;
 }
 
-function DialogContent({ initialFocus, finalFocus, className, children }: DialogContentProps) {
+function DialogContent({ ref, initialFocus, finalFocus, className, children, ...rest }: DialogContentProps) {
   return (
     <>
       <DialogBackdrop />
       <DialogPrimitive.Viewport className={styles.viewport}>
         <DialogPrimitive.Popup
+          ref={ref}
           initialFocus={initialFocus}
           finalFocus={finalFocus}
           className={cx(styles.popup, className)}
+          {...rest}
         >
           {children}
         </DialogPrimitive.Popup>
@@ -74,41 +76,59 @@ function DialogContent({ initialFocus, finalFocus, className, children }: Dialog
   );
 }
 
-function DialogHeader({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cx(styles.header, className)}>{children}</div>;
-}
-
-function DialogTitle({ className, children }: { className?: string; children: ReactNode }) {
-  return <DialogPrimitive.Title className={cx(styles.title, className)}>{children}</DialogPrimitive.Title>;
-}
-
-function DialogDescription({ className, children }: { className?: string; children: ReactNode }) {
+function DialogHeader({ ref, className, children, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement>; children: ReactNode }) {
   return (
-    <DialogPrimitive.Description className={cx(styles.description, className)}>
+    <div ref={ref} className={cx(styles.header, className)} {...rest}>
+      {children}
+    </div>
+  );
+}
+
+function DialogTitle({ ref, className, children, ...rest }: HTMLAttributes<HTMLHeadingElement> & { ref?: Ref<HTMLHeadingElement>; children: ReactNode }) {
+  return (
+    <DialogPrimitive.Title ref={ref} className={cx(styles.title, className)} {...rest}>
+      {children}
+    </DialogPrimitive.Title>
+  );
+}
+
+function DialogDescription({ ref, className, children, ...rest }: HTMLAttributes<HTMLParagraphElement> & { ref?: Ref<HTMLParagraphElement>; children: ReactNode }) {
+  return (
+    <DialogPrimitive.Description ref={ref} className={cx(styles.description, className)} {...rest}>
       {children}
     </DialogPrimitive.Description>
   );
 }
 
-function DialogBody({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cx(styles.body, className)}>{children}</div>;
+function DialogBody({ ref, className, children, ...rest }: HTMLAttributes<HTMLDivElement> & { ref?: Ref<HTMLDivElement>; children: ReactNode }) {
+  return (
+    <div ref={ref} className={cx(styles.body, className)} {...rest}>
+      {children}
+    </div>
+  );
 }
 
-function DialogFooter({ split = false, className, children }: DialogFooterProps) {
-  return <div className={cx(styles.footer, split && styles.footerSplit, className)}>{children}</div>;
+function DialogFooter({ ref, split = false, className, children, ...rest }: DialogFooterProps) {
+  return (
+    <div ref={ref} className={cx(styles.footer, split && styles.footerSplit, className)} {...rest}>
+      {children}
+    </div>
+  );
 }
 
 function DialogClose({
+  ref,
   render,
   className,
   children,
-}: {
+  ...rest
+}: HTMLAttributes<HTMLButtonElement> & {
+  ref?: Ref<HTMLButtonElement>;
   render?: ReactElement;
-  className?: string;
   children?: ReactNode;
 }) {
   return (
-    <DialogPrimitive.Close render={render} className={className}>
+    <DialogPrimitive.Close ref={ref} render={render} className={className} {...rest}>
       {children}
     </DialogPrimitive.Close>
   );

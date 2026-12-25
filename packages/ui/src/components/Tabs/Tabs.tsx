@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode, Ref } from "react";
 import { createContext, useContext } from "react";
 import { cx } from "../../foundation/index.ts";
 import { TabsPrimitive } from "../../primitives/index.ts";
@@ -6,7 +6,8 @@ import styles from "./Tabs.module.css";
 
 export type TabsVariant = "plain" | "underline" | "pill";
 
-export interface TabsProps {
+export interface TabsProps extends Omit<HTMLAttributes<HTMLDivElement>, "defaultValue"> {
+  ref?: Ref<HTMLDivElement>;
   /** Craft pure-text (zero jitter), underline (2px indicator), or soft neutral pill. */
   variant?: TabsVariant;
   accentIndicator?: boolean;
@@ -14,29 +15,27 @@ export interface TabsProps {
   defaultValue?: string;
   onValueChange?: (value: string) => void;
   activationMode?: "automatic" | "manual";
-  className?: string;
   children: ReactNode;
 }
 
-export interface TabsListProps {
-  "aria-label"?: string;
-  className?: string;
+export interface TabsListProps extends HTMLAttributes<HTMLDivElement> {
+  ref?: Ref<HTMLDivElement>;
   children: ReactNode;
 }
 
-export interface TabsTabProps {
+export interface TabsTabProps extends HTMLAttributes<HTMLElement> {
+  ref?: Ref<HTMLElement>;
   value: string;
   label?: string;
   count?: number;
   disabled?: boolean;
-  className?: string;
   children: ReactNode;
 }
 
-export interface TabsContentProps {
+export interface TabsContentProps extends HTMLAttributes<HTMLDivElement> {
+  ref?: Ref<HTMLDivElement>;
   value: string;
   keepMounted?: boolean;
-  className?: string;
   children: ReactNode;
 }
 
@@ -53,6 +52,7 @@ const TabsContext = createContext<TabsCtx>({
 });
 
 function TabsRoot({
+  ref,
   variant = "plain",
   accentIndicator = false,
   value,
@@ -61,12 +61,14 @@ function TabsRoot({
   activationMode = "automatic",
   className,
   children,
+  ...rest
 }: TabsProps) {
   return (
     <TabsContext.Provider
       value={{ variant, accentIndicator, activateOnFocus: activationMode === "automatic" }}
     >
       <TabsPrimitive.Root
+        ref={ref}
         value={value}
         defaultValue={defaultValue}
         onValueChange={(next) => {
@@ -74,6 +76,7 @@ function TabsRoot({
         }}
         data-variant={variant}
         className={className}
+        {...rest}
       >
         {children}
       </TabsPrimitive.Root>
@@ -81,11 +84,11 @@ function TabsRoot({
   );
 }
 
-function TabsList({ "aria-label": ariaLabel, className, children }: TabsListProps) {
+function TabsList({ ref, className, children, ...rest }: TabsListProps) {
   const { variant, accentIndicator, activateOnFocus } = useContext(TabsContext);
   return (
     <TabsPrimitive.List
-      aria-label={ariaLabel}
+      ref={ref}
       activateOnFocus={activateOnFocus}
       className={cx(
         styles.list,
@@ -94,10 +97,25 @@ function TabsList({ "aria-label": ariaLabel, className, children }: TabsListProp
         variant === "pill" && styles.listPill,
         className,
       )}
+      {...rest}
     >
       {children}
       {variant === "underline" ? (
         <TabsPrimitive.Indicator
+          render={(props, state) => {
+            const left = state.activeTabPosition?.left ?? 0;
+            const width = state.activeTabSize?.width ?? 0;
+            return (
+              <span
+                {...props}
+                style={{
+                  ...props.style,
+                  transform: `translate3d(${left}px, 0, 0) scaleX(${width})`,
+                  opacity: width > 0 ? 1 : 0,
+                }}
+              />
+            );
+          }}
           className={cx(styles.indicator, accentIndicator && styles.indicatorAccent)}
         />
       ) : null}
@@ -105,12 +123,13 @@ function TabsList({ "aria-label": ariaLabel, className, children }: TabsListProp
   );
 }
 
-function TabsTab({ value, label, count, disabled = false, className, children }: TabsTabProps) {
+function TabsTab({ ref, value, label, count, disabled = false, className, children, ...rest }: TabsTabProps) {
   const { variant } = useContext(TabsContext);
   const reserveLabel = label ?? (typeof children === "string" ? children : undefined);
 
   return (
     <TabsPrimitive.Tab
+      ref={ref}
       value={value}
       disabled={disabled}
       data-label={variant === "plain" ? reserveLabel : undefined}
@@ -120,6 +139,7 @@ function TabsTab({ value, label, count, disabled = false, className, children }:
         variant === "pill" && styles.tabPill,
         className,
       )}
+      {...rest}
     >
       <span>{children}</span>
       {count !== undefined ? <span className={styles.count}>{count}</span> : null}
@@ -127,9 +147,15 @@ function TabsTab({ value, label, count, disabled = false, className, children }:
   );
 }
 
-function TabsContent({ value, keepMounted = false, className, children }: TabsContentProps) {
+function TabsContent({ ref, value, keepMounted = false, className, children, ...rest }: TabsContentProps) {
   return (
-    <TabsPrimitive.Panel value={value} keepMounted={keepMounted} className={cx(styles.panel, className)}>
+    <TabsPrimitive.Panel
+      ref={ref}
+      value={value}
+      keepMounted={keepMounted}
+      className={cx(styles.panel, className)}
+      {...rest}
+    >
       {children}
     </TabsPrimitive.Panel>
   );

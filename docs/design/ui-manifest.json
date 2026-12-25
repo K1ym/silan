@@ -82,6 +82,7 @@
     "--anchor-width",
     "--artifact-width",
     "--available-height",
+    "--available-width",
     "--color-accent-border",
     "--color-accent-on-solid",
     "--color-accent-soft",
@@ -303,11 +304,6 @@
       "exportName": "SilanLogo",
       "props": [
         {
-          "name": "className",
-          "type": "string",
-          "required": false
-        },
-        {
           "name": "decorative",
           "type": "boolean",
           "required": false
@@ -315,6 +311,11 @@
         {
           "name": "label",
           "type": "string",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLSpanElement>",
           "required": false
         },
         {
@@ -396,11 +397,6 @@
           "required": true
         },
         {
-          "name": "className",
-          "type": "string",
-          "required": false
-        },
-        {
           "name": "leading",
           "type": "ReactNode",
           "required": false
@@ -408,6 +404,11 @@
         {
           "name": "radius",
           "type": "BadgeRadius",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLSpanElement>",
           "required": false
         },
         {
@@ -551,11 +552,6 @@
           "required": false
         },
         {
-          "name": "className",
-          "type": "string",
-          "required": false
-        },
-        {
           "name": "defaultChecked",
           "type": "boolean",
           "required": false
@@ -608,6 +604,11 @@
         {
           "name": "readOnly",
           "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLElement>",
           "required": false
         },
         {
@@ -741,11 +742,6 @@
           "required": true
         },
         {
-          "name": "className",
-          "type": "string",
-          "required": false
-        },
-        {
           "name": "disabled",
           "type": "boolean",
           "required": false
@@ -763,6 +759,11 @@
         {
           "name": "readOnly",
           "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
           "required": false
         },
         {
@@ -799,6 +800,11 @@
           "name": "name",
           "type": "IconName",
           "required": true
+        },
+        {
+          "name": "ref",
+          "type": "Ref<SVGSVGElement>",
+          "required": false
         },
         {
           "name": "size",
@@ -980,7 +986,7 @@
       "id": "components/Kbd",
       "name": "Kbd",
       "layer": "components",
-      "entry": "packages/ui/src/components/Button/Button.tsx",
+      "entry": "packages/ui/src/components/Button/Kbd.tsx",
       "barrel": "packages/ui/src/components/index.ts",
       "exportName": "Kbd",
       "props": [
@@ -990,8 +996,8 @@
           "required": true
         },
         {
-          "name": "className",
-          "type": "string",
+          "name": "ref",
+          "type": "Ref<HTMLElement>",
           "required": false
         }
       ],
@@ -1000,19 +1006,9 @@
       ],
       "examples": [
         {
-          "name": "AllVariants",
-          "file": "packages/ui/src/components/Button/Button.examples.tsx",
-          "exportName": "AllVariants"
-        },
-        {
-          "name": "PillWithShortcutsAndLoading",
-          "file": "packages/ui/src/components/Button/Button.examples.tsx",
-          "exportName": "PillWithShortcutsAndLoading"
-        },
-        {
-          "name": "SizesAndOpticalPadding",
-          "file": "packages/ui/src/components/Button/Button.examples.tsx",
-          "exportName": "SizesAndOpticalPadding"
+          "name": "KeycapVariants",
+          "file": "packages/ui/src/components/Button/Kbd.examples.tsx",
+          "exportName": "KeycapVariants"
         }
       ]
     },
@@ -1037,11 +1033,6 @@
         {
           "name": "children",
           "type": "ReactNode",
-          "required": false
-        },
-        {
-          "name": "className",
-          "type": "string",
           "required": false
         },
         {
@@ -1082,6 +1073,11 @@
         {
           "name": "onSelect",
           "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
           "required": false
         },
         {
@@ -1208,13 +1204,13 @@
           "required": true
         },
         {
-          "name": "className",
+          "name": "defaultValue",
           "type": "string",
           "required": false
         },
         {
-          "name": "defaultValue",
-          "type": "string",
+          "name": "disabled",
+          "type": "boolean",
           "required": false
         },
         {
@@ -1223,8 +1219,23 @@
           "required": false
         },
         {
+          "name": "name",
+          "type": "string",
+          "required": false
+        },
+        {
           "name": "onValueChange",
           "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "readOnly",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
           "required": false
         },
         {
@@ -1331,7 +1342,43 @@
       "entry": "packages/ui/src/components/SplitPane/SplitPane.tsx",
       "barrel": "packages/ui/src/components/index.ts",
       "exportName": "SplitPane",
-      "props": [],
+      "props": [
+        {
+          "name": "direction",
+          "type": "\"start\" | \"end\"",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "max",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "min",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "onResize",
+          "type": "(nextValue: number) => void",
+          "required": true
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "number",
+          "required": true
+        }
+      ],
       "slots": [],
       "examples": [
         {
@@ -1350,16 +1397,6 @@
       "exportName": "StatusDot",
       "props": [
         {
-          "name": "aria-label",
-          "type": "string",
-          "required": false
-        },
-        {
-          "name": "className",
-          "type": "string",
-          "required": false
-        },
-        {
           "name": "label",
           "type": "ReactNode",
           "required": false
@@ -1367,6 +1404,11 @@
         {
           "name": "pulse",
           "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLSpanElement>",
           "required": false
         },
         {
@@ -1415,11 +1457,6 @@
           "required": false
         },
         {
-          "name": "className",
-          "type": "string",
-          "required": false
-        },
-        {
           "name": "defaultChecked",
           "type": "boolean",
           "required": false
@@ -1457,6 +1494,11 @@
         {
           "name": "readOnly",
           "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLElement>",
           "required": false
         },
         {
@@ -1506,11 +1548,6 @@
           "required": true
         },
         {
-          "name": "className",
-          "type": "string",
-          "required": false
-        },
-        {
           "name": "defaultValue",
           "type": "string",
           "required": false
@@ -1518,6 +1555,11 @@
         {
           "name": "onValueChange",
           "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
           "required": false
         },
         {
@@ -1609,11 +1651,6 @@
           "required": true
         },
         {
-          "name": "className",
-          "type": "string",
-          "required": false
-        },
-        {
           "name": "content",
           "type": "ReactNode",
           "required": true
@@ -1626,6 +1663,11 @@
         {
           "name": "disabled",
           "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
           "required": false
         },
         {

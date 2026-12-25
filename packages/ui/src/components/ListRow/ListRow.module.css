@@ -186,6 +186,20 @@
     z-index: 2;
   }
 
+  .actionsRowOverlay {
+    position: absolute;
+    right: var(--space-2-5);
+    top: 50%;
+    transform: translateY(-50%);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .card .actionsRowOverlay {
+    right: var(--space-3);
+  }
+
   .row:focus-within .metaSwappable,
   .row[data-menu-open="true"] .metaSwappable {
     opacity: 0;
@@ -193,7 +207,9 @@
   }
 
   .row:focus-within .actionsOverlay,
-  .row[data-menu-open="true"] .actionsOverlay {
+  .row[data-menu-open="true"] .actionsOverlay,
+  .row:focus-within .actionsRowOverlay,
+  .row[data-menu-open="true"] .actionsRowOverlay {
     opacity: 1;
     pointer-events: auto;
   }
@@ -204,7 +220,8 @@
       pointer-events: none;
     }
 
-    .row:hover .actionsOverlay {
+    .row:hover .actionsOverlay,
+    .row:hover .actionsRowOverlay {
       opacity: 1;
       pointer-events: auto;
     }
@@ -216,14 +233,15 @@
     margin: var(--space-0-5) var(--space-2-5) var(--space-0-5) var(--space-12);
   }
 
-  @media (pointer: coarse), (max-width: 600px) {
+  @media (pointer: coarse), (max-width: 599px) {
     .compact {
       min-height: 44px;
     }
   }
 
   @media (hover: none) and (pointer: coarse) {
-    .actionsOverlay {
+    .actionsOverlay,
+    .actionsRowOverlay {
       position: static;
       transform: none;
       opacity: 1;
