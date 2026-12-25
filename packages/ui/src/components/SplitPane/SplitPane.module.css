@@ -1,0 +1,47 @@
+@layer components {
+  .handle {
+    position: relative;
+    width: 9px;
+    margin: 0 -4px;
+    cursor: col-resize;
+    flex: none;
+    touch-action: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2;
+  }
+
+  .handle::before {
+    content: "";
+    width: var(--hairline);
+    height: 100%;
+    background-color: var(--color-border-hairline);
+    transition: background-color var(--duration-hover-out) var(--ease-out);
+  }
+
+  .handle::after {
+    content: "";
+    position: absolute;
+    width: 2px;
+    height: 28px;
+    border-radius: var(--radius-full);
+    background-color: transparent;
+    transition: background-color var(--duration-micro) var(--ease-out);
+  }
+
+  @media (hover: hover) {
+    .handle:hover::after {
+      background-color: var(--color-border-strong);
+    }
+  }
+
+  .handle:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-accent-solid);
+    outline-offset: -2px;
+  }
+
+  .handle:focus-visible::after {
+    background-color: var(--color-accent-solid);
+  }
+}

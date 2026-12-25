@@ -4,7 +4,7 @@
 
 **战役一的验收样例**　看清两份稿子改到了哪里，亲手纠正核对说明，把同一份说明交回给她。当前证据见[交接断点](../product/NOW.md#31-交接回执笔记保真与续跑断点)。本页给出复现与拟议验收条件，实施与视觉审批分别记录。
 
-> **2026-12-24/25 前端源资产退役与设计基础同步**：工作树内旧 Web（`apps/web`）、Studio（`apps/ui-docs`）、`packages/ui` 与旧 HTML 原型已全部退役（仅保留 6 个独立 Logo），未提交的 Web 改动一并视为退役；已部署 `fd0f6d0` 保持不动，后端 A1–A4 与 B1 事实继续独立保留；代码门禁维持七层[设计系统](../design/DESIGN_SYSTEM.md) Logo-only v1（`components: []`），**设计基础阶段 `1a + 1b` 全部 7 项已于 2026-12-25 经 Lev 定稿锁定**（[颜色](../design/foundations/color.md)/[字体](../design/foundations/typography.md) B/B/A，[间距](../design/foundations/spacing-layout.md)/[形状](../design/foundations/shape-elevation.md)/[图标](../design/foundations/iconography.md) A/A/A/A，[动效](../design/foundations/motion.md)/[文案](../design/foundations/voice-copy.md) `#5–#7 = A/A/A`），下一步进入阶段 2 基础组件与选型（统筹路线见[演进实施计划](silan-evolution-plan.md)）。下文涉及旧 Web/UI 的链接已指向 `fd0f6d0` 历史快照，仅保留产品语义、审批决策、后端契约与验收门槛，不得将旧 Web/UI 测试或原命令视为有效绿灯。
+> **2026-12-25 `c971557` 前端基建与设计系统同步**：在旧前端退役（保留 6 个独立 Logo）后，主干已合入 G1 浏览器安全 `@silan/contracts`（`122` 事件）、七层[设计系统](../design/DESIGN_SYSTEM.md) Gate v2（`assets = 6 / tokens = 216 / components = 23`）、阶段 `1a–3` 与 `AAAAA` 选型定稿以及 `FE-W1a`（`apps/web` 9 规则 `ThreadStateLedger`，不覆盖 `apps/web/dist`）+ `FE-W1b`（`packages/ui` 基础 4 层 + `apps/ui-docs` Vite 8 Studio），当前并行推进 `FE-W1c`（`ai` 层）、阶段 4（`patterns`）与 `BE-W1`（统筹路线见[演进实施计划](silan-evolution-plan.md)）；生产 Web 页面（`FE-W2`）尚未建，已部署 `fd0f6d0` 保持不动，下文旧 Web/UI 链接指向 `fd0f6d0` 历史快照，仅保留产品语义、审批决策、后端契约与验收门槛，不得将旧 Web 测试或原命令视为有效绿灯。
 
 [W3-FE 的开发顺序](../architecture/ROADMAP.md#direction-review)从这次交接开始。后续的自主执行、长期理解和个性化工具都要沿用同一份工作，分别验证离开后能否继续、下次能否正确理解、再次使用时能否保留手改。
 

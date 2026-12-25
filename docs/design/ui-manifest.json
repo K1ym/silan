@@ -76,6 +76,1627 @@
     "apps/web/public/favicon.ico",
     "apps/web/public/apple-touch-icon.png"
   ],
-  "tokens": [],
-  "components": []
+  "tokens": [
+    "--active-tab-left",
+    "--active-tab-width",
+    "--anchor-width",
+    "--artifact-width",
+    "--available-height",
+    "--available-width",
+    "--color-accent-border",
+    "--color-accent-on-solid",
+    "--color-accent-soft",
+    "--color-accent-solid",
+    "--color-accent-solid-active",
+    "--color-accent-solid-hover",
+    "--color-accent-text",
+    "--color-bg-app",
+    "--color-bg-canvas",
+    "--color-bg-elevated",
+    "--color-bg-input",
+    "--color-bg-subtle",
+    "--color-bg-user-bubble",
+    "--color-border-hairline",
+    "--color-border-specular",
+    "--color-border-specular-strong",
+    "--color-border-strong",
+    "--color-control-border-focus",
+    "--color-control-border-hover",
+    "--color-control-edge",
+    "--color-control-edge-hover",
+    "--color-control-primary-active",
+    "--color-control-primary-bg",
+    "--color-control-primary-fg",
+    "--color-control-primary-hover",
+    "--color-danger-ghost-active",
+    "--color-danger-glow",
+    "--color-danger-on-solid",
+    "--color-danger-soft",
+    "--color-danger-solid",
+    "--color-danger-solid-active",
+    "--color-danger-solid-hover",
+    "--color-danger-text",
+    "--color-fill-active",
+    "--color-fill-hover",
+    "--color-focus-glow",
+    "--color-kbd-bg",
+    "--color-kbd-fg",
+    "--color-kbd-on-primary-bg",
+    "--color-kbd-on-primary-fg",
+    "--color-kbd-on-solid-bg",
+    "--color-kbd-on-solid-fg",
+    "--color-neutral-0",
+    "--color-neutral-1",
+    "--color-neutral-10",
+    "--color-neutral-11",
+    "--color-neutral-2",
+    "--color-neutral-3",
+    "--color-neutral-4",
+    "--color-neutral-5",
+    "--color-neutral-6",
+    "--color-neutral-7",
+    "--color-neutral-8",
+    "--color-neutral-9",
+    "--color-scrim",
+    "--color-secondary-active-bg",
+    "--color-secondary-hover-bg",
+    "--color-seg-floating-thumb",
+    "--color-seg-floating-track",
+    "--color-seg-thumb",
+    "--color-seg-track",
+    "--color-success-soft",
+    "--color-success-solid",
+    "--color-success-text",
+    "--color-switch-disabled-on",
+    "--color-switch-thumb",
+    "--color-switch-thumb-disabled",
+    "--color-switch-thumb-disabled-on",
+    "--color-switch-thumb-on",
+    "--color-switch-track",
+    "--color-text-disabled",
+    "--color-text-placeholder",
+    "--color-text-primary",
+    "--color-text-secondary",
+    "--color-text-tertiary",
+    "--color-tooltip-bg",
+    "--color-tooltip-fg",
+    "--color-tooltip-kbd-bg",
+    "--color-warning-soft",
+    "--color-warning-solid",
+    "--color-warning-text",
+    "--ctrl-h-lg",
+    "--ctrl-h-md",
+    "--ctrl-h-sm",
+    "--duration-base",
+    "--duration-exit-base",
+    "--duration-exit-fast",
+    "--duration-fast",
+    "--duration-hover-out",
+    "--duration-instant",
+    "--duration-micro",
+    "--duration-popover-in",
+    "--duration-press",
+    "--duration-pulse",
+    "--duration-slow",
+    "--ease-in",
+    "--ease-linear",
+    "--ease-out",
+    "--ease-spring-subtle",
+    "--ease-standard",
+    "--focus-ring-offset",
+    "--focus-ring-width",
+    "--font-display",
+    "--font-mono",
+    "--font-sans",
+    "--gap-inline-icon",
+    "--gap-inline-tight",
+    "--gap-stack-item",
+    "--gap-stack-para",
+    "--gap-turn-inner",
+    "--gap-turn-outer",
+    "--hairline",
+    "--hit-target-min",
+    "--icon-lg",
+    "--icon-md",
+    "--icon-sm",
+    "--icon-stroke-14",
+    "--icon-stroke-16",
+    "--icon-stroke-18",
+    "--icon-stroke-20",
+    "--icon-stroke-24",
+    "--icon-xl",
+    "--icon-xs",
+    "--live-tray-height",
+    "--pad-card-md",
+    "--pad-card-sm",
+    "--pad-menu",
+    "--pad-pane-x",
+    "--popover-width-md",
+    "--popover-width-sm",
+    "--radius-2xl",
+    "--radius-full",
+    "--radius-lg",
+    "--radius-md",
+    "--radius-none",
+    "--radius-sm",
+    "--radius-xl",
+    "--radius-xs",
+    "--shadow-active-row",
+    "--shadow-button-solid",
+    "--shadow-card-hover",
+    "--shadow-dark-focus-accent",
+    "--shadow-input",
+    "--shadow-input-focus",
+    "--shadow-input-hover",
+    "--shadow-input-invalid",
+    "--shadow-input-invalid-focus",
+    "--shadow-lg",
+    "--shadow-md",
+    "--shadow-md-focus",
+    "--shadow-none",
+    "--shadow-secondary-hover",
+    "--shadow-seg-floating",
+    "--shadow-seg-floating-thumb",
+    "--shadow-seg-thumb",
+    "--shadow-sm",
+    "--shadow-switch-thumb",
+    "--shadow-tooltip",
+    "--sidebar-width",
+    "--space-0",
+    "--space-0-5",
+    "--space-1",
+    "--space-1-5",
+    "--space-10",
+    "--space-12",
+    "--space-16",
+    "--space-2",
+    "--space-2-5",
+    "--space-3",
+    "--space-4",
+    "--space-5",
+    "--space-6",
+    "--space-8",
+    "--stream-max-width",
+    "--stream-min-width",
+    "--topbar-height",
+    "--transform-origin",
+    "--type-body-lh",
+    "--type-body-size",
+    "--type-body-sm-lh",
+    "--type-body-sm-size",
+    "--type-caption-lh",
+    "--type-caption-size",
+    "--type-micro-lh",
+    "--type-micro-size",
+    "--type-mono-lh",
+    "--type-mono-size",
+    "--type-mono-sm-lh",
+    "--type-mono-sm-size",
+    "--type-title-lg-lh",
+    "--type-title-lg-size",
+    "--type-title-md-lh",
+    "--type-title-md-size",
+    "--type-title-sm-lh",
+    "--type-title-sm-size",
+    "--type-ui-lh",
+    "--type-ui-size",
+    "--weight-bold",
+    "--weight-medium",
+    "--weight-regular",
+    "--weight-semibold",
+    "--z-base",
+    "--z-drawer",
+    "--z-drawer-scrim",
+    "--z-modal",
+    "--z-popover",
+    "--z-popover-scrim",
+    "--z-scrim",
+    "--z-sticky",
+    "--z-toast"
+  ],
+  "components": [
+    {
+      "id": "brand/SilanLogo",
+      "name": "SilanLogo",
+      "layer": "brand",
+      "entry": "packages/ui/src/brand/SilanLogo.tsx",
+      "barrel": "packages/ui/src/brand/index.ts",
+      "exportName": "SilanLogo",
+      "props": [
+        {
+          "name": "decorative",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLSpanElement>",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "SilanLogoVariant",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "AllVariants",
+          "file": "packages/ui/src/brand/SilanLogo.examples.tsx",
+          "exportName": "AllVariants"
+        },
+        {
+          "name": "SizeLadder",
+          "file": "packages/ui/src/brand/SilanLogo.examples.tsx",
+          "exportName": "SizeLadder"
+        }
+      ]
+    },
+    {
+      "id": "components/AlertDialog",
+      "name": "AlertDialog",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Dialog/AlertDialog.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "AlertDialog",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "IrreversibleForgetConfirmation",
+          "file": "packages/ui/src/components/Dialog/AlertDialog.examples.tsx",
+          "exportName": "IrreversibleForgetConfirmation"
+        }
+      ]
+    },
+    {
+      "id": "components/Badge",
+      "name": "Badge",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Badge/Badge.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Badge",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "leading",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "radius",
+          "type": "BadgeRadius",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLSpanElement>",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "BadgeSize",
+          "required": false
+        },
+        {
+          "name": "tone",
+          "type": "SemanticTone",
+          "required": false
+        },
+        {
+          "name": "trailing",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "BadgeVariant",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children",
+        "leading",
+        "trailing"
+      ],
+      "examples": [
+        {
+          "name": "PureTextEyebrowsAndRestrainedTags",
+          "file": "packages/ui/src/components/Badge/Badge.examples.tsx",
+          "exportName": "PureTextEyebrowsAndRestrainedTags"
+        }
+      ]
+    },
+    {
+      "id": "components/Button",
+      "name": "Button",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Button/Button.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Button",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "leading",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "loading",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "loadingLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLButtonElement>",
+          "required": false
+        },
+        {
+          "name": "shape",
+          "type": "ButtonShape",
+          "required": false
+        },
+        {
+          "name": "shortcut",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "ControlSize",
+          "required": false
+        },
+        {
+          "name": "trailing",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "type",
+          "type": "\"button\" | \"submit\" | \"reset\"",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "ButtonVariant",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children",
+        "leading",
+        "shortcut",
+        "trailing"
+      ],
+      "examples": [
+        {
+          "name": "AllVariants",
+          "file": "packages/ui/src/components/Button/Button.examples.tsx",
+          "exportName": "AllVariants"
+        },
+        {
+          "name": "PillWithShortcutsAndLoading",
+          "file": "packages/ui/src/components/Button/Button.examples.tsx",
+          "exportName": "PillWithShortcutsAndLoading"
+        },
+        {
+          "name": "SizesAndOpticalPadding",
+          "file": "packages/ui/src/components/Button/Button.examples.tsx",
+          "exportName": "SizesAndOpticalPadding"
+        }
+      ]
+    },
+    {
+      "id": "components/Checkbox",
+      "name": "Checkbox",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Checkbox/Checkbox.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Checkbox",
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "checked",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "defaultChecked",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "indent",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "indeterminate",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "invalid",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onCheckedChange",
+          "type": "(checked: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "parent",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "readOnly",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLElement>",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "shape",
+          "type": "CheckboxShape",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "CheckboxSize",
+          "required": false
+        },
+        {
+          "name": "tone",
+          "type": "CheckboxTone",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "label"
+      ],
+      "examples": [
+        {
+          "name": "IndeterminateParentAndChildren",
+          "file": "packages/ui/src/components/Checkbox/Checkbox.examples.tsx",
+          "exportName": "IndeterminateParentAndChildren"
+        }
+      ]
+    },
+    {
+      "id": "components/ContextMenu",
+      "name": "ContextMenu",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Menu/ContextMenu.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ContextMenu",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "RightClickTargetZone",
+          "file": "packages/ui/src/components/Menu/ContextMenu.examples.tsx",
+          "exportName": "RightClickTargetZone"
+        }
+      ]
+    },
+    {
+      "id": "components/Dialog",
+      "name": "Dialog",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Dialog/Dialog.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Dialog",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "RenameSpaceDialog",
+          "file": "packages/ui/src/components/Dialog/Dialog.examples.tsx",
+          "exportName": "RenameSpaceDialog"
+        }
+      ]
+    },
+    {
+      "id": "components/Field",
+      "name": "Field",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Input/Field.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Field",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "invalid",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "readOnly",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "LabelHelperErrorAndCounter",
+          "file": "packages/ui/src/components/Input/Field.examples.tsx",
+          "exportName": "LabelHelperErrorAndCounter"
+        }
+      ]
+    },
+    {
+      "id": "components/Icon",
+      "name": "Icon",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Icon/Icon.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Icon",
+      "props": [
+        {
+          "name": "label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "name",
+          "type": "IconName",
+          "required": true
+        },
+        {
+          "name": "ref",
+          "type": "Ref<SVGSVGElement>",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "IconSizeToken",
+          "required": false
+        },
+        {
+          "name": "weight",
+          "type": "IconWeight",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "OpticalSizeLadder",
+          "file": "packages/ui/src/components/Icon/Icon.examples.tsx",
+          "exportName": "OpticalSizeLadder"
+        },
+        {
+          "name": "OutlineAndSolidPairs",
+          "file": "packages/ui/src/components/Icon/Icon.examples.tsx",
+          "exportName": "OutlineAndSolidPairs"
+        }
+      ]
+    },
+    {
+      "id": "components/IconButton",
+      "name": "IconButton",
+      "layer": "components",
+      "entry": "packages/ui/src/components/IconButton/IconButton.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "IconButton",
+      "props": [
+        {
+          "name": "accentToggle",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "pressed",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLButtonElement>",
+          "required": false
+        },
+        {
+          "name": "shape",
+          "type": "IconButtonShape",
+          "required": false
+        },
+        {
+          "name": "shortcut",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "ControlSize",
+          "required": false
+        },
+        {
+          "name": "tooltip",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "tooltipSide",
+          "type": "\"top\" | \"bottom\" | \"left\" | \"right\"",
+          "required": false
+        },
+        {
+          "name": "type",
+          "type": "\"button\" | \"submit\" | \"reset\"",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "IconButtonVariant",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "SizesAndVariants",
+          "file": "packages/ui/src/components/IconButton/IconButton.examples.tsx",
+          "exportName": "SizesAndVariants"
+        }
+      ]
+    },
+    {
+      "id": "components/Input",
+      "name": "Input",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Input/Input.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Input",
+      "props": [
+        {
+          "name": "clearable",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "clearLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "invalid",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "leading",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "onClear",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "ControlSize",
+          "required": false
+        },
+        {
+          "name": "trailing",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "InputVariant",
+          "required": false
+        }
+      ],
+      "slots": [
+        "leading",
+        "trailing"
+      ],
+      "examples": [
+        {
+          "name": "VariantsAndStates",
+          "file": "packages/ui/src/components/Input/Input.examples.tsx",
+          "exportName": "VariantsAndStates"
+        }
+      ]
+    },
+    {
+      "id": "components/Kbd",
+      "name": "Kbd",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Button/Kbd.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Kbd",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLElement>",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "KeycapVariants",
+          "file": "packages/ui/src/components/Button/Kbd.examples.tsx",
+          "exportName": "KeycapVariants"
+        }
+      ]
+    },
+    {
+      "id": "components/ListRow",
+      "name": "ListRow",
+      "layer": "components",
+      "entry": "packages/ui/src/components/ListRow/ListRow.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "ListRow",
+      "props": [
+        {
+          "name": "actionLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "actions",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "current",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "density",
+          "type": "ListRowDensity",
+          "required": false
+        },
+        {
+          "name": "href",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "interactive",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "leading",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "menuOpen",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "meta",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "onSelect",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "selected",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "surface",
+          "type": "ListRowSurface",
+          "required": false
+        }
+      ],
+      "slots": [
+        "actions",
+        "children",
+        "leading",
+        "meta"
+      ],
+      "examples": [
+        {
+          "name": "CompactNavComfortableSwapAndCraftCard",
+          "file": "packages/ui/src/components/ListRow/ListRow.examples.tsx",
+          "exportName": "CompactNavComfortableSwapAndCraftCard"
+        }
+      ]
+    },
+    {
+      "id": "components/Menu",
+      "name": "Menu",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Menu/Menu.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Menu",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "CommandsSubmenuAndDangerIsolation",
+          "file": "packages/ui/src/components/Menu/Menu.examples.tsx",
+          "exportName": "CommandsSubmenuAndDangerIsolation"
+        }
+      ]
+    },
+    {
+      "id": "components/Popover",
+      "name": "Popover",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Popover/Popover.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Popover",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "SolidCardAndCraftMicroBar",
+          "file": "packages/ui/src/components/Popover/Popover.examples.tsx",
+          "exportName": "SolidCardAndCraftMicroBar"
+        }
+      ]
+    },
+    {
+      "id": "components/SegmentedControl",
+      "name": "SegmentedControl",
+      "layer": "components",
+      "entry": "packages/ui/src/components/SegmentedControl/SegmentedControl.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SegmentedControl",
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "defaultValue",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "fullWidth",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "readOnly",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "SegmentedControlSize",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "SegmentedControlVariant",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "FloatingAndRecessed",
+          "file": "packages/ui/src/components/SegmentedControl/SegmentedControl.examples.tsx",
+          "exportName": "FloatingAndRecessed"
+        }
+      ]
+    },
+    {
+      "id": "components/Select",
+      "name": "Select",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Select/Select.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Select",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "ReadonlyArray<{ value: string; label: string }> | Record<string, string>",
+          "required": false
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "FieldAndInlineGhost",
+          "file": "packages/ui/src/components/Select/Select.examples.tsx",
+          "exportName": "FieldAndInlineGhost"
+        }
+      ]
+    },
+    {
+      "id": "components/SplitPane",
+      "name": "SplitPane",
+      "layer": "components",
+      "entry": "packages/ui/src/components/SplitPane/SplitPane.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "SplitPane",
+      "props": [
+        {
+          "name": "direction",
+          "type": "\"start\" | \"end\"",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "max",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "min",
+          "type": "number",
+          "required": true
+        },
+        {
+          "name": "onResize",
+          "type": "(nextValue: number) => void",
+          "required": true
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "number",
+          "required": true
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "ThreePaneConservation",
+          "file": "packages/ui/src/components/SplitPane/SplitPane.examples.tsx",
+          "exportName": "ThreePaneConservation"
+        }
+      ]
+    },
+    {
+      "id": "components/StatusDot",
+      "name": "StatusDot",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Badge/StatusDot.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "StatusDot",
+      "props": [
+        {
+          "name": "label",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "pulse",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLSpanElement>",
+          "required": false
+        },
+        {
+          "name": "showLabel",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "status",
+          "type": "LiveExecutionStatus",
+          "required": false
+        },
+        {
+          "name": "tone",
+          "type": "SemanticTone",
+          "required": false
+        }
+      ],
+      "slots": [
+        "label"
+      ],
+      "examples": [
+        {
+          "name": "FiveLiveExecutionStates",
+          "file": "packages/ui/src/components/Badge/StatusDot.examples.tsx",
+          "exportName": "FiveLiveExecutionStates"
+        }
+      ]
+    },
+    {
+      "id": "components/Switch",
+      "name": "Switch",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Switch/Switch.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Switch",
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "checked",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "defaultChecked",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "description",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onCheckedChange",
+          "type": "(checked: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "readOnly",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLElement>",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "SwitchSize",
+          "required": false
+        }
+      ],
+      "slots": [
+        "description",
+        "label"
+      ],
+      "examples": [
+        {
+          "name": "StatesAndSizes",
+          "file": "packages/ui/src/components/Switch/Switch.examples.tsx",
+          "exportName": "StatesAndSizes"
+        }
+      ]
+    },
+    {
+      "id": "components/Tabs",
+      "name": "Tabs",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Tabs/Tabs.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Tabs",
+      "props": [
+        {
+          "name": "accentIndicator",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "activationMode",
+          "type": "\"automatic\" | \"manual\"",
+          "required": false
+        },
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "defaultValue",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "TabsVariant",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "AllThreeVariants",
+          "file": "packages/ui/src/components/Tabs/Tabs.examples.tsx",
+          "exportName": "AllThreeVariants"
+        }
+      ]
+    },
+    {
+      "id": "components/Textarea",
+      "name": "Textarea",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Input/Textarea.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Textarea",
+      "props": [
+        {
+          "name": "autoResize",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "invalid",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "maxRows",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLTextAreaElement>",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "\"md\" | \"lg\"",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "\"outline\" | \"subtle\"",
+          "required": false
+        }
+      ],
+      "slots": [],
+      "examples": [
+        {
+          "name": "AutoResizeWithCounter",
+          "file": "packages/ui/src/components/Input/Textarea.examples.tsx",
+          "exportName": "AutoResizeWithCounter"
+        }
+      ]
+    },
+    {
+      "id": "components/Tooltip",
+      "name": "Tooltip",
+      "layer": "components",
+      "entry": "packages/ui/src/components/Tooltip/Tooltip.tsx",
+      "barrel": "packages/ui/src/components/index.ts",
+      "exportName": "Tooltip",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactElement",
+          "required": true
+        },
+        {
+          "name": "content",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "delay",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "shortcut",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "side",
+          "type": "\"top\" | \"bottom\" | \"left\" | \"right\"",
+          "required": false
+        },
+        {
+          "name": "sideOffset",
+          "type": "number",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children",
+        "content"
+      ],
+      "examples": [
+        {
+          "name": "WarmupGroup",
+          "file": "packages/ui/src/components/Tooltip/Tooltip.examples.tsx",
+          "exportName": "WarmupGroup"
+        }
+      ]
+    }
+  ]
 }

@@ -1,0 +1,8 @@
+@layer components {
+  .icon {
+    display: inline-block;
+    flex: none;
+    vertical-align: middle;
+    color: currentColor;
+  }
+}

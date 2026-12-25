@@ -2,11 +2,11 @@
 
 [产品方向](../PRODUCT_DIRECTION.md) · [品牌规范](../brand/BRAND_GUIDELINES.md) · [用户旅程](../product/JOURNEYS.md) · [研发与验收](../DEV_WORKFLOW.md) · [架构取舍](../architecture/ARCHITECTURE.md)
 
-> **当前阶段：代码门禁 v2 已就绪 + 设计基础阶段 `1a + 1b` 全部 7 项已定稿锁定（2026-12-25），工作树仍维持 6 Logo / `components: []` 零组件现实**
+> **当前阶段：门禁 v2（`schemaVersion: 2`，`oxc-parser` + `postcss` AST）已运行于真实 `FE-W1` 代码库 + 阶段 `1a–3` 全部定稿锁定（2026-12-25 · `c971557`），阶段 4（`patterns`）与 `FE-W1c`（`ai` 层代码）并行推进中**
 >
-> - **机器门禁与架构底座（v2 已就绪）**：七层逻辑架构、本规范文档、AI 工程约束、单一清单生成器与校验器（`scripts/generate-ui-manifest.ts` + `docs/design/ui-manifest.json` `schemaVersion: 2` + `tests/design-system.test.ts`，由根 `npm test` 自动执行）。采用纯 MIT 开发依赖 `oxc-parser`（TS/TSX 真实导出 + 确定性示例 + 七层静态导入图 + JSX 内联样式校验）与 `postcss`（CSS AST 防硬编码漂移校验），零 TypeScript 7 不稳定内部 API 耦合。
-> - **当前代码与资产真实状态**：工作树内前端根目录仍仅存在 **6 个独立静态 Logo 文件**，**零运行时 UI 入口、零公共组件（`components: []`）、零 CSS Token 代码（`tokens: []`）、零前端运行时 UI 依赖**。后端、内核、权限与已部署 `fd0f6d0` 均不变。
-> - **设计基础已全部定稿锁定（阶段 `1a + 1b` 全部 7 项，2026-12-25 Lev 锁定）**：阶段 `1a` [颜色规范](foundations/color.md)与[字体规范](foundations/typography.md)锁定 **B / B / A**（纯白画布 + 冷润矿物灰、用户消息极淡霁蓝 `#D7EBF8` / `#1D3446`、审批主确认单焦点霁青蓝 `#1D689E` / `#226DA3`，纯色板字阶样张见 [foundations-type-color.html](prototypes/foundations-type-color.html)）；阶段 `1b` 前三项[间距与布局栅格](foundations/spacing-layout.md)、[形状、圆角与层次](foundations/shape-elevation.md)、[图标体系](foundations/iconography.md)及纯基础标尺样张 [foundations-layout-shape-icons.html](prototypes/foundations-layout-shape-icons.html) 锁定 **A / A / A / A**（`240/1fr(max 680)/400px`、同心圆角 `4–20px`、`16px @ 1.50px`、未来图标库方向 Lucide 暂不装依赖）；最后两项[动效规范](foundations/motion.md)与[文案与语气](foundations/voice-copy.md)及样张 [foundations-motion-copy.html](prototypes/foundations-motion-copy.html) 锁定 **`#5–#7 = A / A / A`**（85% 原生 CSS/WAAPI + 按需 `motion` 薄端口暂不装依赖、沉静直达默认零寒暄、取消离页汇报 450 字机械上限、强化审批卡四级时间/有效期区分）。门禁 v2 已就绪（仅根 `devDependencies`，0 运行时 UI 依赖、0 组件），下一步进入**阶段 2 · 基础组件（按已锁定的 Build vs. Adopt 技术栈推进组件规范与实现）**。
+> - **机器门禁 v2 与架构底座（已运行于真实代码）**：七层逻辑架构、本规范文档、AI 工程约束、单一清单生成器与校验器（`scripts/generate-ui-manifest.ts` + `docs/design/ui-manifest.json` `schemaVersion: 2` + `tests/design-system.test.ts`，由根 `npm test` 自动执行）。采用纯 MIT 开发依赖 `oxc-parser`（TS/TSX 真实导出 + 确定性示例 + 七层静态导入图 + JSX 内联样式校验）与 `postcss`（CSS AST 防硬编码漂移校验），零 TypeScript 7 不稳定内部 API 耦合。
+> - **当前代码与资产真实状态（`c971557`）**：机器清单登记 **`assets = 6`**（6 个独立静态 Logo）、**`tokens = 216`**（`packages/ui/src/foundation/tokens.css`）、**`components = 23`**（`brand: SilanLogo` + 22 个阶段 2 基础组件真实导出）；已合入 **`FE-W1a`**（`apps/web` 零框架纯 TS 9 规则 `ThreadStateLedger`，构建至临时目录不覆盖 `apps/web/dist`）与 **`FE-W1b`**（`packages/ui` 的 `foundation`/`brand`/`primitives`/`components` + `apps/ui-docs` Vite 8 零业务 Studio），前端三端已接入 CI `verify-frontend` 且 442/442 全绿。`packages/ui/src/ai/`（`FE-W1c`）、`patterns`（阶段 4）与生产 Web 页面（`FE-W2`）仍在推进中；后端、内核、权限与已部署 `fd0f6d0` 均不变。
+> - **设计规范与技术栈进展（阶段 `1a–3` + 前端选型 `AAAAA` 全部定稿锁定，阶段 4 进行中）**：阶段 `1a` [颜色规范](foundations/color.md)/[字体规范](foundations/typography.md)（**B / B / A**）与阶段 `1b` [间距与布局栅格](foundations/spacing-layout.md)/[形状、圆角与层次](foundations/shape-elevation.md)/[图标体系](foundations/iconography.md)（**A / A / A / A**）+[动效规范](foundations/motion.md)/[文案与语气](foundations/voice-copy.md)（**`#5–#7 = A / A / A`**）全部定稿；前端 Build vs. Adopt 选型锁定 **`AAAAA`**（React 19 + 原生 CSS Variables/CSS Modules/`@layer` + `@base-ui/react` + `lucide-react` + 按需 `motion` + Vite 8 Studio）；阶段 2 [基础组件](components/README.md)（12 组，**`#C1–#C4 = AAAA`**）与阶段 3 [智能体原生组件](ai/README.md)（7 组，**`#A1–#A4 = AAAA`**：开源节点时间轴模型直出步骤去 14 条硬转译表、源图标零写死无回退静默隐去、隐藏日常卡片模型运行费用、等宽一体 `LiveActivityBar` 展开面板并预留右侧栏停靠口）均已定稿锁定；阶段 4（`patterns` 交互模式）进行中。
 > - **决定权归属**：视觉方向、体验品质、不可逆契约与发布决定权由 **Lev** 保留。
 
 ---
@@ -18,18 +18,18 @@
 - `schemaVersion: 2`：清单版本。
 - `generator`：清单生成与校验脚本路径（`"scripts/generate-ui-manifest.ts"`）。
 - `layers`：七个英文逻辑层名到「允许直接依赖层」数组的映射。**精确的层间允许依赖矩阵只维护在 `docs/design/ui-manifest.json`，本文档不重复抄写第二份真源。**
-- `primitivesAdapterPackages`：仅允许在 `packages/ui/src/primitives/**` 薄端口内导入的底层无头/图标/动效适配包白名单（含 `"@base-ui/react"`），严禁 `application`、Studio 或其他共享 UI 层直接裸导。
+- `primitivesAdapterPackages`：仅允许在 `packages/ui/src/primitives/**` 薄端口内导入的底层无头/图标/动效适配包白名单（`"@base-ui/react"`、`"lucide-react"`、`"motion"`），严禁 `application`、Studio 或其他共享 UI 层直接裸导。
 - `cssPolicy`：CSS AST 防硬编码漂移策略（`foundation/tokens.css` 真源白名单、禁硬编码颜色、禁硬编码圆角、禁 `backdrop-filter: blur(...)` 与 `filter: blur(...)`、禁 `vh/dvh/svh/lvh`、禁越界 `font-weight` `100/200/300/800/900`）。
-- `assets`：仓库内真实存在的静态品牌资产路径数组（当前固定为 6 个独立 Logo 文件）。
-- `tokens`：从 `packages/ui/src/foundation/tokens.css` 自动提取的合法 CSS 自定义属性白名单（当前工作树无前端源码，为 `[]`）。
-- `components`：当前真实可导入的公共组件列表（含层属、真实源码入口、公开出口、Props/Slots 与确定性示例索引；**当前工作树仍为 0 组件，保持空数组 `[]`**，禁止手工伪造）。
+- `assets`：仓库内真实存在的静态品牌资产路径数组（当前固定为 **6 个独立 Logo 文件**）。
+- `tokens`：从 `packages/ui/src/foundation/tokens.css` 自动提取的合法 CSS 自定义属性白名单（当前已落地 **`216` 个真实 Token**）。
+- `components`：当前真实可导入的公共组件列表（含层属、真实源码入口、公开出口、Props/Slots 与确定性示例索引；当前已落地 **`23` 个真实导出组件**：`brand: SilanLogo` + 22 个阶段 2 基础组件，禁止手工伪造）。
 
-| 类别 | 当前工作树真实状态（门禁 v2 就绪 · 仍零组件） | 未来路径约定（**当前不存在运行时入口，禁止导入**） |
+| 类别 | 当前工作树真实状态（Gate v2 运行态 · `c971557`） | 路径约定与演进边界 |
 | :--- | :--- | :--- |
-| **静态品牌资产** | 已存在且独立可用：[silan-logo-cobalt.svg](../../packages/ui/logo/silan-logo-cobalt.svg) · [silan-logo-quarter-glass.svg](../../packages/ui/logo/silan-logo-quarter-glass.svg) · [silan-logo-mono.svg](../../packages/ui/logo/silan-logo-mono.svg) · [favicon.svg](../../apps/web/public/favicon.svg) · [favicon.ico](../../apps/web/public/favicon.ico) · [apple-touch-icon.png](../../apps/web/public/apple-touch-icon.png) | 继续保持零依赖独立静态资产，遵守 [品牌规范](../brand/BRAND_GUIDELINES.md) §2 Ring-0 Canon C-B 几何不变量 |
-| **共享 UI 六层** | **不存在实现，零组件**（空目录不算实现） | 未来统一落在单包多出口 `packages/ui/src/<foundation\|brand\|primitives\|components\|ai\|patterns>/` |
-| **应用消费者层** | **不存在前端实现**（已部署 `fd0f6d0` 保持不动） | 未来落在 `apps/web/src/`（应用逻辑不下沉进 `packages/ui`） |
-| **旁路文档工作台（Studio）** | **不存在实现** | 未来落在 `apps/ui-docs/src/`；仅作旁路文档消费者展示各层公开契约与确定性示例，**零应用业务接线、零真实 daemon I/O** |
+| **静态品牌资产** | 已存在且独立可用（`assets = 6`）：[silan-logo-cobalt.svg](../../packages/ui/logo/silan-logo-cobalt.svg) · [silan-logo-quarter-glass.svg](../../packages/ui/logo/silan-logo-quarter-glass.svg) · [silan-logo-mono.svg](../../packages/ui/logo/silan-logo-mono.svg) · [favicon.svg](../../apps/web/public/favicon.svg) · [favicon.ico](../../apps/web/public/favicon.ico) · [apple-touch-icon.png](../../apps/web/public/apple-touch-icon.png) | 继续保持零依赖独立静态资产，同时由 `packages/ui/src/brand/` 导出纯呈现组件 `SilanLogo`，遵守 [品牌规范](../brand/BRAND_GUIDELINES.md) §2 Ring-0 Canon C-B 几何不变量 |
+| **共享 UI 六层** | **`FE-W1b` 已真实落地 4 层**：`foundation`（216 Tokens）、`brand`（1 组件）、`primitives`（3 适配包薄端口）、`components`（22 导出组件），共 23 个真实导出；`ai`（`FE-W1c`）实现中，`patterns`（阶段 4）规范推进中 | 统一落在单包多出口 `packages/ui/src/<foundation\|brand\|primitives\|components\|ai\|patterns>/`（当前公开出口 `.`、`./foundation`、`./foundation/tokens.css`、`./brand`、`./components`） |
+| **应用消费者层** | **`FE-W1a` 已真实落地**：`apps/web/src/state/`（零框架纯 TS 9 规则 `ThreadStateLedger` 与响应式 Store，直接消费浏览器安全 `@silan/contracts`，构建至临时目录不覆盖已部署 `fd0f6d0` 的 `apps/web/dist`）；生产 Web 页面（`FE-W2`）待建 | 落在 `apps/web/src/`（应用逻辑与对账状态不下沉进 `packages/ui`，仅消费 `@silan/ui` 公开出口，严禁直连 `primitives`） |
+| **旁路文档工作台（Studio）** | **`FE-W1b` 已真实落地**：`apps/ui-docs`（Vite 8 + React 19，端口 `4175`）展示全部已导出组件、亮暗态与交互示例，**零应用业务接线、零真实 daemon I/O** | 落在 `apps/ui-docs/src/`；仅作旁路文档消费者，随 `FE-W1c` / 阶段 4 同步增补 `ai` 与 `patterns` 展示 |
 
 ---
 
@@ -39,13 +39,13 @@
 
 | 逻辑层 | 职责边界 | 严禁越界 |
 | :--- | :--- | :--- |
-| `foundation` | 语义 Token 契约（界面角色、状态语义、间距/圆角/层级尺度、60–240 Hz VSync 与 `prefers-reduced-motion` 动效规则、无障碍对比度与文案/术语约定）；门禁 v2 已就绪（仅根 `devDependencies`，0 运行时 UI 依赖、0 组件），规范层已全部定稿锁定阶段 `1a + 1b` 7 项基础（[颜色](foundations/color.md)/[字体](foundations/typography.md)/[间距](foundations/spacing-layout.md)/[形状](foundations/shape-elevation.md)/[图标](foundations/iconography.md)/[动效](foundations/motion.md)/[文案](foundations/voice-copy.md)） | 依赖上层组件、硬编码业务概念或耦合特定后端字段 |
-| `brand` | 冻结的 Ring-0 Canon C-B 勿忘我 Logo 静态资产与未来品牌标识包装，严守 [品牌规范](../brand/BRAND_GUIDELINES.md) §2 & §5 | 引入应用状态、业务 I/O 或偏离规范术语 |
-| `primitives` | 领域中立的底层无障碍交互原语（焦点陷阱与归还、键盘导航、浮层定位、ARIA 语义、Slot 组合接口），作为成熟无头原语的薄端口 | 渗入 Silan 业务词表、固定视觉皮肤或网络/存储访问 |
-| `components` | 领域中立的可复用通用组件（输入、卡片、列表、抽屉、差异对比、状态微标等），消费语义 Token 与插槽 | 直接持有应用 Store、发起请求或决定业务流转 |
-| `ai` | 智能体原生交互组件（思考/工具进展、两行诚实回执、一次与持续托付确认卡、中断/未知结果警示、人工接管提示），纯 Props + 回调插槽 | 自行判定授权资格、推断永久期限、发起 `/resume` 或伪造已完成态 |
-| `patterns` | 跨组件组合模式（如共写笔记顶栏与人工块/冲突提示组合、回执直达原件布局、空间成果与旁侧对照工作面），纯组合 Props | 读取应用路由/Store、直接订阅 WS/SSE 或执行持久化 |
-| `application` | 消费者壳层（未来 `apps/web` 与桌面薄壳），负责路由、daemon HTTP/WS/SSE 传输、`packages/contracts` 类型适配、缓存与状态编排；**仅消费共享 UI 公开出口，禁止直连低层 `primitives`**（缺口先封装进 `components` / `ai` / `patterns` 再导出；一次性页面直接组合这些公开层，不另造透传壳） | 将业务状态/I/O 下沉进 `packages/ui`，或在 UI 层手工维护漂移的第二套后端契约 |
+| `foundation` | 语义 Token 契约（界面角色、状态语义、间距/圆角/层级尺度、60–240 Hz VSync 与 `prefers-reduced-motion` 动效规则、无障碍对比度与文案/术语约定）；阶段 `1a + 1b` 7 项基础规范全部定稿，**已在 `packages/ui/src/foundation/tokens.css` 真实落地 `216` 个 Token** | 依赖上层组件、硬编码业务概念或耦合特定后端字段 |
+| `brand` | 冻结的 Ring-0 Canon C-B 勿忘我 Logo 静态资产与品牌标识组件（**已在 `packages/ui/src/brand/` 真实落地 `SilanLogo`**），严守 [品牌规范](../brand/BRAND_GUIDELINES.md) §2 & §5 | 引入应用状态、业务 I/O 或偏离规范术语 |
+| `primitives` | 领域中立的底层无障碍交互原语（焦点陷阱与归还、键盘导航、浮层定位、ARIA 语义、Slot 组合接口），**已在 `packages/ui/src/primitives/` 真实落地 `@base-ui/react`、`lucide-react` 与按需 `motion` 薄端口** | 渗入 Silan 业务词表、固定视觉皮肤或网络/存储访问 |
+| `components` | 领域中立的可复用通用组件（输入、卡片、列表、抽屉、浮层、页签、状态微标等），消费语义 Token 与插槽；阶段 2 规范已定稿（`AAAA`），**已在 `packages/ui/src/components/` 真实落地 22 个公开导出组件** | 直接持有应用 Store、发起请求或决定业务流转 |
+| `ai` | 智能体原生交互组件（开源节点时间轴思考/工具进展〔模型直出步骤、去 14 条硬转译表〕、两行诚实回执与不设字数上限金字塔汇报、四级时间/有效期确认卡〔隐藏日常模型运行费用〕、等宽一体 `LiveActivityBar`、零写死静默源图标插槽、人工接管提示），纯 Props + 回调插槽；**阶段 3 规范已定稿（`AAAA`），`FE-W1c` 实现中** | 自行判定授权资格、推断永久期限、发起 `/resume` 或伪造已完成态 |
+| `patterns` | 跨组件组合模式（如共写笔记顶栏与人工块/冲突提示组合、回执直达原件布局、空间成果与旁侧对照工作面），纯组合 Props；**阶段 4 规范与样张进行中** | 读取应用路由/Store、直接订阅 WS/SSE 或执行持久化 |
+| `application` | 消费者壳层（`apps/web` 与未来桌面薄壳），负责路由、daemon HTTP/WS/SSE 传输、`@silan/contracts` 浏览器安全契约适配、纯 TS 状态对账与状态编排（**`FE-W1a` 9 规则 `ThreadStateLedger` 已落地 `apps/web/src/state/`，生产页面 `FE-W2` 待建**）；**仅消费共享 UI 公开出口，禁止直连低层 `primitives`**（缺口先封装进 `components` / `ai` / `patterns` 再导出；一次性页面直接组合这些公开层，不另造透传壳） | 将业务状态/I/O 下沉进 `packages/ui`，或在 UI 层手工维护漂移的第二套后端契约 |
 
 **前后端协作铁律**：前后端只通过后端接口与 `packages/contracts` **共享系统事实**；由 `application` 层完成协议适配、事件同步与动作派发；共享 UI 六层（`foundation`–`patterns`）**只管呈现与局部交互，不管业务 I/O、不持有权限真相、不做业务决策**。
 
@@ -80,15 +80,15 @@
 | **Carbon** | 语义 Token 体系（`foundation`） | 以语义意图解耦具体视觉方案，为 Lev 后续视觉探索留白 |
 | **Storybook** | 清单驱动发现与示例驱动文档 | 未来 Studio 与 API 文档由真实导出与可运行示例产生，杜绝口头造 API |
 
-**Build vs. Adopt（门禁 v2 升级）**：
+**Build vs. Adopt（Gate v2 + 前端技术栈 `AAAAA` 已锁定并落地 `FE-W1`）**：
 
 | 需求 | 决策 | 依据与边界 |
 | :--- | :--- | :--- |
-| 清单校验、文件扫描与测试运行 | **Adopt**：现有 Node.js ≥ 24 内置 `node:test`、`node:fs`、`JSON` | 零运行时依赖，复用根 `npm test` |
+| 清单校验、文件扫描与测试运行 | **Adopt**：现有 Node.js ≥ 24 内置 `node:test`、`node:fs`、`JSON` + `vitest`（`packages/ui`） | 复用根 `npm test` 与 CI `verify-frontend` |
 | TS/TSX AST 导出与七层静态导入解析 | **Adopt（仅根 `devDependencies`）**：`oxc-parser`（MIT） | 零 TypeScript 7 不稳定内部 API 依赖；一次解析同时校验真实公开导出、确定性示例 I/O、七层静态导入图与 JSX 内联样式 |
 | CSS AST 防硬编码漂移与 Token 提取 | **Adopt（仅根 `devDependencies`）**：`postcss`（MIT） | 纯 MIT CSS AST 解析，精准拦截硬编码颜色、圆角、`backdrop-filter: blur(...)`、`vh/dvh/svh/lvh` 与越界字重 |
 | Silan 七层契约、清单生成器与 Gate v2 规则 | **Build**：`scripts/generate-ui-manifest.ts` + `docs/design/ui-manifest.json`（v2）+ `tests/design-system.test.ts` | 属 Silan 专属架构不变量，复用现有 `tests/boundary.test.ts`（`BOUNDARY-UI`）与 `tests/brand-boundary.test.ts`（`BOUNDARY-5` / `BOUNDARY-FRONTEND-RESET`），不重复造门禁 |
-| 前端运行时 UI 原语、样式工程与 Studio 代码 | **门禁 v2 阶段仍保持 0 组件、0 运行时 UI 依赖** | 本分支仅完成门禁 v1 → v2 前置升级；`packages/ui`、`apps/web`、`apps/ui-docs` 仍保持仅 6 个独立 Logo 与 `components: []`，待进入阶段 2 组件建设后再按经 Lev 锁定的技术栈落盘 |
+| 前端运行时 UI 原语、样式工程与 Studio（`F-D1..F-D5 = AAAAA` 已锁定并落地 `FE-W1b`） | **Adopt（经 `primitives` 薄端口封装）**：React 19 + 原生 CSS Variables / CSS Modules / `@layer` + `@base-ui/react`（MIT）+ `lucide-react`（ISC）+ 按需 `motion`（MIT）+ Vite 8 轻量 `apps/ui-docs` Studio（`apps/web` `FE-W1a` 为零框架纯 TS） | 零 Tailwind 绑定、零 Storybook 重量级构建链；`packages/ui` 已落地 216 Tokens / 23 真实组件，`apps/web` 已落地 9 规则纯 TS `ThreadStateLedger`（不覆盖 `apps/web/dist`）；富文本/画布等 `FE-W2/W3` 专项库待对应波次确认 |
 
 ---
 
@@ -96,11 +96,11 @@
 
 ### AI 必查步骤（涉及任何前端、界面或设计资产前必须按序执行）
 
-1. **先查清单**：读取 `docs/design/ui-manifest.json`，核对 `assets`、`components` 与 `layers` 允许依赖。
-2. **核对真实导出与示例**：确认目标能力是否已有真实导出与验证示例（**当前工作树 `components` 仍为 `[]` 且无运行时 UI 源码，不可导入任何尚未落盘的共享 UI 组件**）。
-3. **优先复用**：存在已登记能力时直接复用并遵守 `layers` 单向依赖；`application` 禁止绕过 `components` 直连 `primitives` 或裸导 `primitivesAdapterPackages`（如 `@base-ui/react`），由 Gate v2 静态硬禁止，无例外。
+1. **先查清单**：读取 `docs/design/ui-manifest.json`（`schemaVersion: 2`），核对 `assets`（6）、`tokens`（216）、`components`（23）、`layers` 允许依赖、`primitivesAdapterPackages` 与 `cssPolicy`。
+2. **核对真实导出与示例**：确认目标能力是否已在 `@silan/ui` 公开出口与 `apps/ui-docs` Studio 具备真实导出和确定性示例（当前已落地 `foundation`/`brand`/`primitives`/`components`，`ai` 正由 `FE-W1c` 推进，`patterns` 处于阶段 4 规范期，不可导入尚未落盘的导出）。
+3. **优先复用**：存在已登记能力时直接复用并遵守 `layers` 单向依赖；`application` 禁止绕过 `components` 直连 `primitives` 或裸导 `primitivesAdapterPackages`（`@base-ui/react`、`lucide-react`、`motion`），由 Gate v2 静态硬禁止，无例外。
 4. **缺口先提契约**：确有缺口时，先提出契约（归属层、职责、Props/Slots、无障碍与失败态、对应用户旅程验收），**不直接发明未导出 API**。
-5. **通过生成器同步清单并过 Gate v2**：未来向 `packages/ui`、`apps/web` 或 `apps/ui-docs` 落盘组件时，必须通过 `node scripts/generate-ui-manifest.ts` 同步 `docs/design/ui-manifest.json`，并确保 `node scripts/generate-ui-manifest.ts --check` 与 `node --test tests/design-system.test.ts` 全绿；同时仍须按 [研发与验收](../DEV_WORKFLOW.md) 完成组件规范、高保真原型评审与 Lev 批准。
+5. **通过生成器同步清单并过 Gate v2**：向 `packages/ui`、`apps/web` 或 `apps/ui-docs` 新增或修改公开导出/Token 后，必须运行 `node scripts/generate-ui-manifest.ts` 同步 `docs/design/ui-manifest.json`，并确保 `node scripts/generate-ui-manifest.ts --check`、`node --test tests/design-system.test.ts` 及三端前端包验证全绿；跨阶段进入新层前仍须按 [研发与验收](../DEV_WORKFLOW.md) 完成对应规范、高保真原型评审与 Lev 批准。
 
 ### 如何登记复用与扩展（v2+ 组件建设阶段）
 
@@ -124,7 +124,7 @@
 
 | 类别 | 检查项 | 真实执行方式 / 责任人 |
 | :--- | :--- | :--- |
-| **机器门禁（真实执行 · Gate v2）** | 清单结构（`schemaVersion: 2`）与零手工漂移锁、6 个真实 Logo 资产存在与字节完整性、当前仓库 `components: []` / 零组件现实、`oxc-parser` 真实公开导出与确定性示例（零 daemon/网络/存储 I/O）双向校验、七层单向静态导入图（含禁 `application → primitives`/`@base-ui/react`、禁 `packages/ui` 逆向/`node:*`/I/O、禁 Studio 业务状态/I/O）、`postcss` CSS AST 与 JSX 内联样式防硬编码漂移（颜色/圆角/`backdrop-filter: blur`/`vh`/`font-weight`/幽灵 Token）、目录/扩展名/软链白名单与品牌术语卫生 | `node scripts/generate-ui-manifest.ts --check` 与 `node --test tests/design-system.test.ts`（含真实 `/tmp/` 正反例全套夹具，已由根 `npm test` 及 CI `verify` job 自动执行） |
+| **机器门禁（真实执行 · Gate v2 运行于 `FE-W1` 真实代码）** | 清单结构（`schemaVersion: 2`）与零手工漂移锁、6 个真实 Logo 资产字节完整性、真实 `tokens = 216` 与 `components = 23` 核验、`oxc-parser` 真实公开导出与确定性示例（零 daemon/网络/存储 I/O）双向校验、七层单向静态导入图（含禁 `application → primitives`、禁跨层裸导 `@base-ui/react`/`lucide-react`/`motion`、禁 `packages/ui` 逆向/`node:*`/I/O、禁 Studio 业务状态/I/O）、`postcss` CSS AST 与 JSX 内联样式防硬编码漂移（颜色/圆角/`backdrop-filter: blur`/`vh`/`font-weight`/幽灵 Token）、目录/扩展名/软链白名单与品牌术语卫生 | `node scripts/generate-ui-manifest.ts --check` 与 `node --test tests/design-system.test.ts`（已由根 `npm test` 及 CI `verify` job 自动执行）；前端三端（`packages/ui`、`apps/web`、`apps/ui-docs`）typecheck/test/build 由 CI `verify-frontend` 自动执行 |
 | **机器门禁（复用既有）** | 文档入口与本地链接/锚点、`FEATURE_MAP.md` 完整性 | `node --test tests/documentation.test.ts` |
 | **机器门禁（复用既有）** | 活跃文档/SVG 品牌禁词（`BOUNDARY-5`）、6 个保留 Logo 独立零依赖完整与退役前端资产边界（`BOUNDARY-FRONTEND-RESET`） | `node --test tests/brand-boundary.test.ts` |
 | **机器门禁（复用既有）** | 四环单向依赖与未来 `packages/ui/src` 纯 UI 零应用状态/I/O（`BOUNDARY-1..4`、`BOUNDARY-UI`、`BOUNDARY-ROUTE-NO-SQL`） | `npm run test:boundary`（即 [tests/boundary.test.ts](../../tests/boundary.test.ts)） |
@@ -144,21 +144,27 @@ node --test tests/documentation.test.ts tests/brand-boundary.test.ts
 # 架构四环与 BOUNDARY-UI 门禁
 npm run test:boundary
 
-# 设计系统清单零漂移与 Gate v2 门禁（已由根 npm test 与 CI 自动执行）
+# 设计系统清单零漂移与 Gate v2 门禁（已运行于真实 FE-W1 代码，由根 npm test 与 CI 自动执行）
 node scripts/generate-ui-manifest.ts --check
 node --test tests/design-system.test.ts
 
-# 后端与门禁脚本类型检查（不含尚未创建的运行时前端）
+# 后端、门禁脚本与浏览器安全共享契约类型检查
 npx tsc --noEmit
+npm run typecheck:contracts-browser
+
+# 前端三端包独立验证（CI verify-frontend 同步自动执行）
+npm --prefix packages/ui run typecheck && npm --prefix packages/ui test
+npm --prefix apps/web run typecheck && npm --prefix apps/web test && npm --prefix apps/web run build
+npm --prefix apps/ui-docs run typecheck && npm --prefix apps/ui-docs run build
 ```
 
-> **诚实边界**：Gate v2 的 `oxc-parser`（TS/TSX 静态导入与导出/示例）与 `postcss`（CSS AST 防漂移）引擎均已在真实 `/tmp/` 正反例夹具上实测通过；但当前仓库工作树仍保持 **6 Logo / `components: []` 零组件状态**，尚无前端构建工程与浏览器组件渲染测试——上述缺口在进入阶段 2 组件落地前**不得报绿**。
+> **诚实边界**：Gate v2（`oxc-parser` + `postcss` AST）已正式运行于真实 `FE-W1` 代码库（`c971557`：`assets = 6`、`tokens = 216`、`components = 23`，`FE-W1a` 9 规则纯 TS `ThreadStateLedger` + `FE-W1b` `packages/ui` 基础 4 层 + `apps/ui-docs` Vite 8 Studio 全部合入且 442/442 全绿）；但 `packages/ui/src/ai/`（`FE-W1c`）、`patterns`（阶段 4）与生产 Web 页面（`FE-W2`）尚未完成，`apps/web/dist` 仍维持已部署 `fd0f6d0` 不动——上述未建项与生产 Web A4 体验**不得报绿**。
 
 ### 下一步（按建设节奏推进）
 
-1. **第一批独立复核**：已完成（2026-12-24，零阻塞）。
-2. **门禁升级（v1 → v2）**：已完成（`scripts/generate-ui-manifest.ts` + `docs/design/ui-manifest.json` `schemaVersion: 2` + `tests/design-system.test.ts` 正反例全套验证；工作树继续保持 6 Logo / `components: []`）。
-3. **按第 8 节节奏逐级建设**，不跳级直接设计主窗口或业务页面。
+1. **`FE-W1c`（进行中）**：按阶段 3 已定稿规范在 `packages/ui/src/ai/` 落地 7 组智能体原生组件，并同步更新 `ui-manifest.json` 与 `apps/ui-docs` Studio 示例。
+2. **阶段 4 交互模式（进行中）**：产出 `patterns` 规范与离线样张，通过 `verify-prototype.mjs`、独立视觉评审与 Lev 批准。
+3. **G1 汇合 → 阶段 5 与 `FE-W2`**：`FE-W1` 全量与后端独立主控 `BE-W1` 在 G1 汇合后，按第 8 节节奏推进阶段 5 页面原型评审与 `FE-W2` 生产 Web 主工作面重建。
 
 ---
 
@@ -180,9 +186,9 @@ npx tsc --noEmit
 | 0 · 基础总览 | 9 项基础决定与前期视觉探索 | [对标评审（已归档）](../archive/research/foundation-specimen-critique.md)、[旧视觉方向调研（已归档）](../archive/research/visual-direction-references.md)；早期样张与两版颜色探索已[归档](../archive/README.md) | 已归档，由阶段 `1a` 接替 |
 | 1a · 颜色与字体 | 只确定颜色、字体及其渲染质感（已移除过早的三栏界面原型） | [颜色规范](foundations/color.md)、[字体规范](foundations/typography.md) + 纯色板字阶样张 [foundations-type-color.html](prototypes/foundations-type-color.html) | **已锁定核心决策（Lev：B / B / A）** |
 | 1b · 其余基础（已定稿） | ③ 间距与布局栅格、④ 形状与层次、⑤ 图标、⑥ 动效、⑦ 文案与语气 | [间距与布局栅格](foundations/spacing-layout.md)、[形状、圆角与层次](foundations/shape-elevation.md)、[图标体系](foundations/iconography.md) + [foundations-layout-shape-icons.html](prototypes/foundations-layout-shape-icons.html)；[动效规范](foundations/motion.md)、[文案与语气](foundations/voice-copy.md) + [foundations-motion-copy.html](prototypes/foundations-motion-copy.html) | **已全部定稿锁定（Lev：前三项 A/A/A/A，后两项 `#5–#7 = A/A/A`：取消离页汇报 450 字机械上限、强化审批卡四级时间/有效期区分；未来 Lucide 与按需 `motion` 暂不装依赖）** |
-| 2 · 基础组件 | 按依赖顺序逐个建设（按钮、输入、选择、菜单、对话框、列表、标签页……），每个含结构、尺寸、全部状态、无障碍与用法（门禁 v2 已就绪，聚焦组件规范与选型落地） | 组件规范 + 样张 + Build vs. Adopt 选型（门禁 v2 已就绪） | **下一待启动阶段**（门禁 v2 已就绪，仅根 `devDependencies`，0 运行时 UI 依赖、0 组件，`components: []`） |
-| 3 · 智能体组件 | 消息、输入区、思考中、工具进展、确认、成果引用等 | 同上 | 未开始 |
-| 4 · 交互模式 | 人机交接、成果审阅与手改、托付与撤回、跨设备接续等 | 模式规范 + 样张 | 未开始 |
-| 5 · 页面 | 主窗口与各工作面，由前面各层组合而成 | 页面原型 → 生产实现 | 未开始 |
+| 2 · 基础组件 | 12 组领域中立基础组件规范与样张 + 前端技术栈 Build vs. Adopt 选型（`AAAAA`）+ Gate v2 升级 + `FE-W1b` 代码落地 | [基础组件总纲](components/README.md)、[操作与输入](components/actions-inputs.md)、[浮层、导航与列表](components/overlays-navigation.md) + [components-core.html](prototypes/components-core.html)；代码已落地 `packages/ui`（216 Tokens / 23 导出）与 `apps/ui-docs` Vite 8 Studio | **已定稿锁定并落地 `FE-W1b`（Lev：组件 `#C1–#C4 = AAAA`，技术栈 `F-D1..F-D5 = AAAAA`，Gate v2 运行态）** |
+| 3 · 智能体组件 | 对话流、开源节点时间轴思考/工具进展（模型直出步骤去 14 条硬转译表）、双层指令栏、两行诚实回执与不设上限金字塔汇报、四级时间/有效期确认卡（隐藏日常模型运行费用）、等宽一体 `LiveActivityBar`（预留右侧栏停靠口）、零写死静默源图标插槽与人工接管条 | [智能体组件总纲](ai/README.md)、[对话流、思考工具与指令栏](ai/stream-tools-prompt.md)、[诚实回执、审批卡、实时态与原件接管](ai/receipts-approval-live.md) + [ai-components.html](prototypes/ai-components.html) | **规范已定稿锁定（Lev：`#A1–#A4 = AAAA`）；`FE-W1c`（`packages/ui/src/ai/`）代码实现进行中** |
+| 4 · 交互模式 | 人机交接、原件审阅与手改冲突、四级托付与撤回联动、跨设备接续等 | 模式规范 + 纯模式离线样张 | **进行中** |
+| 5 · 页面 | 主窗口与各工作面，由前面各层组合而成 | 页面原型 → 生产实现（`FE-W2`） | 未开始（待阶段 4 与 G1 汇合） |
 
-规范在阶段 1–4 以文档与离线样张形式存在。语义 Token 与组件进入 `packages/ui` 代码前，必须先完成门禁升级与 Build vs. Adopt 选型。
+阶段 `1a–3` 规范已全部锁定，Gate v2（`oxc-parser` + `postcss`）与 `FE-W1a`/`FE-W1b` 已合入 `main`（`c971557`）；`FE-W1c`（`ai` 层代码）、阶段 `4` 模式与阶段 `5` 页面继续严格按「先规范与离线样张 + Lev 批准，再进代码」节奏逐级推进。

@@ -1,0 +1,575 @@
+@layer reset, tokens, base, components;
+
+@layer tokens {
+  :root {
+    color-scheme: light;
+
+    /* ── Stage 1a Typography Stacks (typography.md §3) ── */
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+      "Segoe UI Variable", "Segoe UI", "Inter Variable", "Inter",
+      "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+    --font-display: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+      "Segoe UI Variable", "Segoe UI", "Inter Display", "Inter Variable", "Inter",
+      "Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", system-ui, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono",
+      "Menlo", "Consolas", "Liberation Mono", monospace;
+
+    /* ── Weight Discipline (400 / 500 / 600 + large-title 700) ── */
+    --weight-regular: 400;
+    --weight-medium: 500;
+    --weight-semibold: 600;
+    --weight-bold: 700;
+
+    /* ── Type Scale (typography.md §5) ── */
+    --type-micro-size: 11px;
+    --type-micro-lh: 15px;
+    --type-caption-size: 12px;
+    --type-caption-lh: 17px;
+    --type-ui-size: 13px;
+    --type-ui-lh: 18px;
+    --type-body-sm-size: 14px;
+    --type-body-sm-lh: 22px;
+    --type-body-size: 15px;
+    --type-body-lh: 24px;
+    --type-title-sm-size: 17px;
+    --type-title-sm-lh: 24px;
+    --type-title-md-size: 20px;
+    --type-title-md-lh: 28px;
+    --type-title-lg-size: 26px;
+    --type-title-lg-lh: 34px;
+    --type-mono-sm-size: 12px;
+    --type-mono-sm-lh: 18px;
+    --type-mono-size: 13px;
+    --type-mono-lh: 20px;
+
+    /* ── Retina Physical Hairline (1px @1x, true 0.5px @2x via inset shadow) ── */
+    --hairline: 1px;
+
+    /* ── 12-Step Cool Mineral Neutral Ramp — Light (color.md §4.1) ── */
+    --color-neutral-0: #FFFFFF;
+    --color-neutral-1: #F7F8FA;
+    --color-neutral-2: #EFF2F5;
+    --color-neutral-3: #E6E9EE;
+    --color-neutral-4: #D8DCE3;
+    --color-neutral-5: #C7CCD4;
+    --color-neutral-6: #B0B5BE;
+    --color-neutral-7: #8C919B;
+    --color-neutral-8: #6E737D;
+    --color-neutral-9: #525760;
+    --color-neutral-10: #272A30;
+    --color-neutral-11: #141619;
+
+    /* ── Semantic Surfaces, Overlays & Borders — Light (color.md §4.2) ── */
+    --color-bg-app: #EFF2F5;
+    --color-bg-canvas: #FFFFFF;
+    --color-bg-subtle: #F7F8FA;
+    --color-bg-user-bubble: #D7EBF8;
+    --color-bg-elevated: #FFFFFF;
+    --color-bg-input: #FFFFFF;
+
+    --color-fill-hover: rgba(20, 22, 25, 0.045);
+    --color-fill-active: rgba(20, 22, 25, 0.085);
+
+    --color-border-hairline: rgba(20, 22, 25, 0.08);
+    --color-border-strong: rgba(20, 22, 25, 0.16);
+    --color-border-specular: rgba(255, 255, 255, 0.70);
+    --color-border-specular-strong: rgba(255, 255, 255, 0.85);
+
+    --color-text-primary: #141619;
+    --color-text-secondary: #525760;
+    --color-text-tertiary: #6E737D;
+    --color-text-placeholder: #8C919B;
+    --color-text-disabled: #B0B5BE;
+
+    --color-control-primary-bg: #141619;
+    --color-control-primary-hover: #272A30;
+    --color-control-primary-active: #0D0F12;
+    --color-control-primary-fg: #FFFFFF;
+
+    --color-control-border-hover: #B0B5BE;
+    --color-control-border-focus: #6E737D;
+    --color-control-edge: #8C919B;
+    --color-control-edge-hover: #525760;
+
+    /* ── Single Brand Accent: Silan Cerulean (#1D689E / #226DA3) ── */
+    --color-accent-solid: #1D689E;
+    --color-accent-solid-hover: #165583;
+    --color-accent-solid-active: #11466D;
+    --color-accent-on-solid: #FFFFFF;
+    --color-accent-text: #175B8C;
+    --color-accent-soft: #EAF3FA;
+    --color-accent-border: rgba(29, 104, 158, 0.30);
+
+    /* ── Functional Semantic Colors (WCAG AA across light & dark) ── */
+    --color-success-solid: #1C7C4D;
+    --color-success-text: #166840;
+    --color-success-soft: #EAF6F0;
+
+    --color-warning-solid: #A66000;
+    --color-warning-text: #8C5000;
+    --color-warning-soft: #FDF4E6;
+
+    --color-danger-solid: #C9353B;
+    --color-danger-solid-hover: #AD282E;
+    --color-danger-solid-active: #962026;
+    --color-danger-on-solid: #FFFFFF;
+    --color-danger-text: #B32B31;
+    --color-danger-soft: #FCECEE;
+    --color-danger-ghost-active: rgba(201, 53, 59, 0.14);
+
+    /* ── Component Semantic Surface & Detail Tokens ── */
+    --color-scrim: rgba(20, 22, 25, 0.28);
+    --color-tooltip-bg: #141619;
+    --color-tooltip-fg: #FFFFFF;
+    --color-tooltip-kbd-bg: rgba(255, 255, 255, 0.16);
+
+    --color-kbd-bg: rgba(20, 22, 25, 0.06);
+    --color-kbd-fg: #6E737D;
+    --color-kbd-on-solid-bg: rgba(255, 255, 255, 0.18);
+    --color-kbd-on-solid-fg: #FFFFFF;
+    --color-kbd-on-primary-bg: rgba(255, 255, 255, 0.18);
+    --color-kbd-on-primary-fg: #FFFFFF;
+
+    --color-switch-track: #E6E9EE;
+    --color-switch-thumb: #FFFFFF;
+    --color-switch-thumb-on: #FFFFFF;
+    --color-switch-disabled-on: #9BBCD4;
+    --color-switch-thumb-disabled: #B0B5BE;
+    --color-switch-thumb-disabled-on: rgba(255, 255, 255, 0.78);
+
+    --color-secondary-hover-bg: #F7F8FA;
+    --color-secondary-active-bg: rgba(20, 22, 25, 0.085);
+
+    --color-seg-track: #EFF2F5;
+    --color-seg-thumb: #FFFFFF;
+    --color-seg-floating-track: #FFFFFF;
+    --color-seg-floating-thumb: #EFF2F5;
+
+    --color-focus-glow: rgba(20, 22, 25, 0.06);
+    --color-danger-glow: rgba(201, 53, 59, 0.12);
+
+    /* ── Spacing Scale (4px base + 2/6/10px optical steps, spacing-layout.md §2) ── */
+    --space-0: 0px;
+    --space-0-5: 2px;
+    --space-1: 4px;
+    --space-1-5: 6px;
+    --space-2: 8px;
+    --space-2-5: 10px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+    --space-8: 32px;
+    --space-10: 40px;
+    --space-12: 48px;
+    --space-16: 64px;
+
+    /* ── Semantic Rhythm & Workspace Constraints (spacing-layout.md §2.2 & §3) ── */
+    --gap-inline-tight: var(--space-1);
+    --gap-inline-icon: var(--space-1-5);
+    --gap-stack-item: var(--space-1-5);
+    --gap-stack-para: var(--space-3);
+    --gap-turn-inner: var(--space-6);
+    --gap-turn-outer: var(--space-8);
+    --pad-menu: var(--space-1-5);
+    --pad-card-sm: 14px 16px;
+    --pad-card-md: 16px 18px;
+    --pad-pane-x: var(--space-6);
+
+    --topbar-height: 48px;
+    --sidebar-width: 240px;
+    --stream-max-width: 680px;
+    --stream-min-width: 520px;
+    --artifact-width: 400px;
+    --live-tray-height: 40px;
+    --popover-width-sm: 260px;
+    --popover-width-md: 360px;
+    --hit-target-min: 32px;
+
+    /* ── Unified Desktop Control Heights (#C1 = A: 28 / 32 / 40px) ── */
+    --ctrl-h-sm: 28px;
+    --ctrl-h-md: 32px;
+    --ctrl-h-lg: 40px;
+
+    /* ── Concentric Border Radius Scale (shape-elevation.md §2) ── */
+    --radius-none: 0px;
+    --radius-xs: 4px;
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
+    --radius-xl: 16px;
+    --radius-2xl: 20px;
+    --radius-full: 9999px;
+
+    /* ── 4-Level Pure Solid Elevation Shadows (Zero Fake Blur, shape-elevation.md §3) ── */
+    --shadow-none: none;
+    --shadow-sm:
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 1px 2px rgba(20, 22, 25, 0.04),
+      0 2px 6px rgba(20, 22, 25, 0.025);
+    --shadow-md:
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 1px 2px rgba(20, 22, 25, 0.045),
+      0 4px 16px -2px rgba(20, 22, 25, 0.065);
+    --shadow-md-focus:
+      inset 0 0 0 var(--hairline) var(--color-border-strong),
+      0 2px 4px rgba(20, 22, 25, 0.05),
+      0 6px 20px -2px rgba(20, 22, 25, 0.085);
+    --shadow-lg:
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 2px 6px rgba(20, 22, 25, 0.055),
+      0 12px 32px -4px rgba(20, 22, 25, 0.11);
+    --shadow-button-solid:
+      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.18),
+      0 1px 2px rgba(20, 22, 25, 0.12);
+    --shadow-secondary-hover:
+      inset 0 var(--hairline) 0 0 var(--color-border-specular),
+      inset 0 0 0 var(--hairline) var(--color-border-strong),
+      0 1px 2px rgba(20, 22, 25, 0.04);
+    --shadow-card-hover:
+      inset 0 var(--hairline) 0 0 var(--color-border-specular),
+      inset 0 0 0 var(--hairline) var(--color-border-strong),
+      0 2px 8px rgba(20, 22, 25, 0.05);
+    --shadow-tooltip: 0 6px 18px rgba(20, 22, 25, 0.18);
+    --shadow-switch-thumb:
+      0 1px 2px rgba(20, 22, 25, 0.20),
+      0 0 0 var(--hairline) rgba(20, 22, 25, 0.08);
+    --shadow-seg-thumb: var(--shadow-sm);
+    --shadow-seg-floating: var(--shadow-sm);
+    --shadow-seg-floating-thumb: none;
+    --shadow-active-row: none;
+    --shadow-input:
+      inset 0 0 0 1px var(--color-border-strong),
+      0 1px 2px rgba(20, 22, 25, 0.03);
+    --shadow-input-hover:
+      inset 0 0 0 1px var(--color-control-border-hover),
+      0 1px 2px rgba(20, 22, 25, 0.03);
+    --shadow-input-focus:
+      inset 0 0 0 1px var(--color-control-border-focus),
+      0 0 0 3px var(--color-focus-glow);
+    --shadow-input-invalid: inset 0 0 0 1px var(--color-danger-solid);
+    --shadow-input-invalid-focus:
+      inset 0 0 0 1px var(--color-danger-solid),
+      0 0 0 3px var(--color-danger-glow);
+    --shadow-dark-focus-accent: var(--shadow-sm);
+
+    /* ── Focus Ring & Z-Index Scale ── */
+    --focus-ring-width: 2px;
+    --focus-ring-offset: 2px;
+
+    --z-base: 0;
+    --z-sticky: 20;
+    --z-drawer-scrim: 39;
+    --z-drawer: 40;
+    --z-popover-scrim: 49;
+    --z-popover: 50;
+    --z-scrim: 59;
+    --z-modal: 60;
+    --z-toast: 70;
+
+    /* ── Icon Optical Sizes & Stroke Compensation (iconography.md §2.1) ── */
+    --icon-xs: 14px;
+    --icon-sm: 16px;
+    --icon-md: 18px;
+    --icon-lg: 20px;
+    --icon-xl: 24px;
+    --icon-stroke-14: 2.31;
+    --icon-stroke-16: 2.25;
+    --icon-stroke-18: 2.07;
+    --icon-stroke-20: 1.98;
+    --icon-stroke-24: 1.75;
+
+    /* ── Motion Duration & Easing Scale (motion.md §2, #5 = A critically damped) ── */
+    --duration-instant: 0ms;
+    --duration-press: 80ms;
+    --duration-micro: 100ms;
+    --duration-hover-out: 120ms;
+    --duration-fast: 160ms;
+    --duration-popover-in: 180ms;
+    --duration-exit-fast: 120ms;
+    --duration-base: 240ms;
+    --duration-exit-base: 180ms;
+    --duration-slow: 320ms;
+    --duration-pulse: 2200ms;
+
+    --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-in: cubic-bezier(0.4, 0, 1, 1);
+    --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --ease-spring-subtle: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-linear: linear;
+
+    /* ── Headless Primitive Dynamic Geometry Defaults (overridden inline at runtime) ── */
+    --anchor-width: 180px;
+    --available-width: 360px;
+    --available-height: 320px;
+    --transform-origin: top left;
+    --active-tab-width: 0px;
+    --active-tab-left: 0px;
+  }
+
+  @media (min-resolution: 2dppx) {
+    :root {
+      --hairline: 0.5px;
+    }
+  }
+
+  @media (pointer: coarse) {
+    :root {
+      --hit-target-min: 44px;
+    }
+  }
+
+  /* ── Dark Mode Tokens (color.md §4 + shape-elevation.md §3.2) ── */
+  [data-theme="dark"] {
+    color-scheme: dark;
+
+    --color-neutral-0: #111214;
+    --color-neutral-1: #17181B;
+    --color-neutral-2: #1E2024;
+    --color-neutral-3: #26282D;
+    --color-neutral-4: #31343A;
+    --color-neutral-5: #42464E;
+    --color-neutral-6: #5A5E68;
+    --color-neutral-7: #767B86;
+    --color-neutral-8: #9A9FA9;
+    --color-neutral-9: #C5C9D1;
+    --color-neutral-10: #E4E6EB;
+    --color-neutral-11: #F2F3F6;
+
+    --color-bg-app: #111214;
+    --color-bg-canvas: #17181B;
+    --color-bg-subtle: #1E2024;
+    --color-bg-user-bubble: #1D3446;
+    --color-bg-elevated: #26282D;
+    --color-bg-input: #111214;
+
+    --color-fill-hover: rgba(242, 243, 246, 0.055);
+    --color-fill-active: rgba(242, 243, 246, 0.105);
+
+    --color-border-hairline: rgba(242, 243, 246, 0.08);
+    --color-border-strong: rgba(242, 243, 246, 0.16);
+    --color-border-specular: rgba(255, 255, 255, 0.08);
+    --color-border-specular-strong: rgba(255, 255, 255, 0.10);
+
+    --color-text-primary: #F2F3F6;
+    --color-text-secondary: #9A9FA9;
+    --color-text-tertiary: #7D828D;
+    --color-text-placeholder: #6A6F7A;
+    --color-text-disabled: #525660;
+
+    --color-control-primary-bg: #E8EBF0;
+    --color-control-primary-hover: #FFFFFF;
+    --color-control-primary-active: #D5DAE2;
+    --color-control-primary-fg: #111214;
+
+    --color-control-border-hover: #5A5E68;
+    --color-control-border-focus: #767B86;
+    --color-control-edge: #767B86;
+    --color-control-edge-hover: #C5C9D1;
+
+    --color-accent-solid: #226DA3;
+    --color-accent-solid-hover: #2B7BB4;
+    --color-accent-solid-active: #1B5B8A;
+    --color-accent-on-solid: #FFFFFF;
+    --color-accent-text: #6BB5EB;
+    --color-accent-soft: #182836;
+    --color-accent-border: rgba(107, 181, 235, 0.32);
+
+    --color-success-solid: #238052;
+    --color-success-text: #58CC8E;
+    --color-success-soft: #162A20;
+
+    --color-warning-solid: #D8982E;
+    --color-warning-text: #F0B454;
+    --color-warning-soft: #2C2214;
+
+    --color-danger-solid: #C2383E;
+    --color-danger-solid-hover: #D0454B;
+    --color-danger-solid-active: #B12F35;
+    --color-danger-on-solid: #FFFFFF;
+    --color-danger-text: #F47E82;
+    --color-danger-soft: #301A1D;
+    --color-danger-ghost-active: rgba(244, 126, 130, 0.16);
+
+    --color-scrim: rgba(0, 0, 0, 0.56);
+    --color-tooltip-bg: #E8EBF0;
+    --color-tooltip-fg: #111214;
+    --color-tooltip-kbd-bg: rgba(17, 18, 20, 0.14);
+
+    --color-kbd-bg: rgba(242, 243, 246, 0.10);
+    --color-kbd-fg: #9A9FA9;
+    --color-kbd-on-solid-bg: rgba(255, 255, 255, 0.18);
+    --color-kbd-on-solid-fg: #FFFFFF;
+    --color-kbd-on-primary-bg: rgba(17, 18, 20, 0.14);
+    --color-kbd-on-primary-fg: #111214;
+
+    --color-switch-track: #26282D;
+    --color-switch-thumb: #F2F3F6;
+    --color-switch-thumb-on: #FFFFFF;
+    --color-switch-disabled-on: #1D3B52;
+    --color-switch-thumb-disabled: #5A5E68;
+    --color-switch-thumb-disabled-on: rgba(255, 255, 255, 0.72);
+
+    --color-secondary-hover-bg: #2E3138;
+    --color-secondary-active-bg: #23252A;
+
+    --color-seg-track: #1E2024;
+    --color-seg-thumb: #31343A;
+    --color-seg-floating-track: #1E2024;
+    --color-seg-floating-thumb: #31343A;
+
+    --color-focus-glow: rgba(242, 243, 246, 0.08);
+    --color-danger-glow: rgba(244, 126, 130, 0.16);
+
+    --shadow-sm:
+      inset 0 var(--hairline) 0 0 var(--color-border-specular),
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 1px 3px rgba(0, 0, 0, 0.28);
+    --shadow-md:
+      inset 0 var(--hairline) 0 0 var(--color-border-specular),
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 1px 2px rgba(0, 0, 0, 0.30),
+      0 8px 24px -4px rgba(0, 0, 0, 0.40);
+    --shadow-md-focus:
+      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.12),
+      inset 0 0 0 var(--hairline) var(--color-border-strong),
+      0 2px 6px rgba(0, 0, 0, 0.34),
+      0 10px 28px -4px rgba(0, 0, 0, 0.48);
+    --shadow-lg:
+      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.10),
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 4px 10px rgba(0, 0, 0, 0.36),
+      0 18px 44px -6px rgba(0, 0, 0, 0.56);
+    --shadow-button-solid:
+      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.14),
+      0 1px 3px rgba(0, 0, 0, 0.32);
+    --shadow-secondary-hover:
+      inset 0 var(--hairline) 0 0 var(--color-border-specular-strong),
+      inset 0 0 0 var(--hairline) var(--color-border-strong),
+      0 1px 3px rgba(0, 0, 0, 0.32);
+    --shadow-card-hover:
+      inset 0 var(--hairline) 0 0 var(--color-border-specular-strong),
+      inset 0 0 0 var(--hairline) var(--color-border-strong),
+      0 2px 8px rgba(0, 0, 0, 0.36);
+    --shadow-tooltip: 0 6px 20px rgba(0, 0, 0, 0.42);
+    --shadow-switch-thumb: 0 1px 2px rgba(0, 0, 0, 0.36);
+    --shadow-seg-thumb:
+      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.10),
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 1px 3px rgba(0, 0, 0, 0.32);
+    --shadow-seg-floating:
+      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.08),
+      inset 0 0 0 var(--hairline) var(--color-border-hairline),
+      0 1px 3px rgba(0, 0, 0, 0.28);
+    --shadow-seg-floating-thumb:
+      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.10);
+    --shadow-active-row:
+      inset 0 var(--hairline) 0 0 rgba(255, 255, 255, 0.10),
+      inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    --shadow-input: inset 0 0 0 1px var(--color-border-strong);
+    --shadow-input-hover: inset 0 0 0 1px var(--color-control-border-hover);
+    --shadow-dark-focus-accent:
+      var(--shadow-sm),
+      0 0 0 1px var(--color-accent-border);
+  }
+
+  /* ── Display P3 Progressive Enhancement (brand accent only, color.md §4.3) ── */
+  @media (color-gamut: p3) {
+    :root {
+      --color-accent-solid: color(display-p3 0.155 0.405 0.605);
+    }
+    [data-theme="dark"] {
+      --color-accent-solid: color(display-p3 0.180 0.425 0.628);
+    }
+  }
+
+  /* ── High-Contrast Preference Reinforcement ── */
+  @media (prefers-contrast: more) {
+    :root {
+      --color-border-strong: var(--color-neutral-7);
+    }
+  }
+
+  /* ── Dual-Track Reduced Motion Degradation (motion.md §5) ── */
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-motion="full"]) {
+      --duration-press: 0ms;
+      --duration-micro: 0ms;
+      --duration-hover-out: 0ms;
+      --duration-fast: 0ms;
+      --duration-popover-in: 80ms;
+      --duration-exit-fast: 0ms;
+      --duration-base: 100ms;
+      --duration-exit-base: 80ms;
+      --duration-slow: 100ms;
+      --duration-pulse: 0ms;
+    }
+  }
+
+  [data-motion="reduced"] {
+    --duration-press: 0ms;
+    --duration-micro: 0ms;
+    --duration-hover-out: 0ms;
+    --duration-fast: 0ms;
+    --duration-popover-in: 80ms;
+    --duration-exit-fast: 0ms;
+    --duration-base: 100ms;
+    --duration-exit-base: 80ms;
+    --duration-slow: 100ms;
+    --duration-pulse: 0ms;
+  }
+}
+
+@layer reset {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+}
+
+@layer base {
+  html {
+    height: 100%;
+    background-color: var(--color-bg-canvas);
+    color: var(--color-text-primary);
+    font-family: var(--font-sans);
+    font-size: var(--type-body-size);
+    line-height: var(--type-body-lh);
+    font-optical-sizing: auto;
+    font-kerning: normal;
+    text-autospace: normal;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-variant-numeric: proportional-nums lining-nums;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    height: 100%;
+    background-color: var(--color-bg-canvas);
+    color: var(--color-text-primary);
+  }
+
+  strong,
+  b {
+    font-weight: var(--weight-semibold);
+  }
+
+  code,
+  pre {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  @keyframes silanPulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
+  }
+}

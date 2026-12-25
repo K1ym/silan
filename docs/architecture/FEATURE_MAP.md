@@ -2,7 +2,7 @@
 
 > **交付记录**　9 个产品域，63 项功能。2026-12-22 复核共同工作现场、记忆、执行与授权、跨设备接续、画布和工具的证据。保留原编号与版本归属。先查[本轮顺序](ROADMAP.md#direction-review)，再用[交接任务](../plans/agentic-os.md#先试一次交接)核对实际体验。
 >
-> 以下状态只描述对应行的能力和入口（**2026-12-25 同步**：工作树旧 Web/UI/Studio 已退役，仅保留 6 个独立 Logo，代码门禁维持七层[设计系统](../design/DESIGN_SYSTEM.md) Logo-only v1（`components: []`），**设计基础阶段 `1a + 1b` 全部 7 项已定稿锁定**（[颜色](../design/foundations/color.md)/[字体](../design/foundations/typography.md) B/B/A，[间距](../design/foundations/spacing-layout.md)/[形状](../design/foundations/shape-elevation.md)/[图标](../design/foundations/iconography.md) A/A/A/A，[动效](../design/foundations/motion.md)/[文案](../design/foundations/voice-copy.md) `#5–#7 = A/A/A`），下一步进入阶段 2 基础组件与选型，新 Web 客户端仍未实现；[演进实施计划](../plans/silan-evolution-plan.md) D1–D8 方向已获批待独立计划评审清零；表中 Web 路径与“全栈交付”均指向已部署且保持不动的 `fd0f6d0` 历史交付面，当前工作树仅后端/CLI 独立有效，旧 Web 测试与回归不得冒绿）。版本发布、接口存在或局部测试通过，都不能单独证明跨入口的完整旅程。已证实的限制与尚未实测的范围分开记录。
+> 以下状态只描述对应行的能力和入口（**2026-12-25 同步 · `c971557`**：在旧前端退役后，主干已合入 G1 浏览器安全 `@silan/contracts`（`122` 事件）、七层[设计系统](../design/DESIGN_SYSTEM.md) Gate v2（`schemaVersion: 2`，`assets = 6 / tokens = 216 / components = 23`）、阶段 `1a–3` 与 `AAAAA` 前端选型定稿以及 `FE-W1a`（`apps/web` 纯 TS 9 规则 `ThreadStateLedger`，不覆盖 `apps/web/dist`）+ `FE-W1b`（`packages/ui` 基础 4 层 + `apps/ui-docs` Vite 8 Studio），`FE-W1c`（`ai` 层）、阶段 4（`patterns`）与 `BE-W1` 并行推进中；生产 Web 页面 `FE-W2` 仍待建，表中 Web 路径与“全栈交付”仍指向已部署且保持不动的 `fd0f6d0` 历史交付面，旧 Web 测试与回归不得冒绿）。版本发布、接口存在或局部测试通过，都不能单独证明跨入口的完整旅程。已证实的限制与尚未实测的范围分开记录。
 >
 > 主理人按编号调整版本和优先级，设计与研发按同一编号核对交互、关联 PR 和验收用例。
 > **状态图例**：`[x]` 已按当前范围交付 · `[~]` 部分交付或用户旅程未验收（范围与缺口见对应行） · `[ ]` 规划待建 · `[⏸]` 数据门控长期任务

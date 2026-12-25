@@ -1,0 +1,156 @@
+@layer components {
+  .backdrop {
+    display: none;
+  }
+
+  .positioner {
+    z-index: var(--z-popover);
+    outline: none;
+  }
+
+  /* Level 3 Pure Solid Popover (Zero backdrop-filter blur, zero arrow #C3 = A) */
+  .popup {
+    width: min(352px, var(--available-width, 352px));
+    padding: 16px 18px;
+    border-radius: var(--radius-xl);
+    background-color: var(--color-bg-elevated);
+    box-shadow: var(--shadow-lg);
+    color: var(--color-text-primary);
+    outline: none;
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    transform-origin: var(--transform-origin, top left);
+    transition:
+      opacity var(--duration-popover-in) var(--ease-out),
+      transform var(--duration-popover-in) var(--ease-out);
+  }
+
+  .sm {
+    width: min(276px, var(--available-width, 276px));
+    padding: 14px 16px;
+    border-radius: var(--radius-lg);
+  }
+
+  /* Craft 3.7.3 Floating Micro Action Bar (Popover size="bar") */
+  .bar {
+    width: auto;
+    height: 36px;
+    padding: var(--space-1);
+    border-radius: var(--radius-lg);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-0-5);
+  }
+
+  .popup[data-starting-style] {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+
+  .popup[data-ending-style] {
+    opacity: 0;
+    transform: translateY(2px) scale(0.98);
+    transition:
+      opacity var(--duration-exit-fast) var(--ease-in),
+      transform var(--duration-exit-fast) var(--ease-in);
+  }
+
+  [data-motion="reduced"] .popup {
+    transform: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-motion="full"]) .popup {
+      transform: none;
+    }
+  }
+
+  .header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-bottom: var(--space-2);
+  }
+
+  .title {
+    margin: 0;
+    font-size: var(--type-body-sm-size);
+    line-height: 20px;
+    font-weight: var(--weight-semibold);
+    color: var(--color-text-primary);
+  }
+
+  .description {
+    margin: var(--space-1) 0 0 0;
+    font-size: var(--type-caption-size);
+    line-height: 18px;
+    color: var(--color-text-secondary);
+  }
+
+  .barSurface {
+    height: 36px;
+    padding: var(--space-1);
+    border-radius: var(--radius-lg);
+    background-color: var(--color-bg-elevated);
+    box-shadow: var(--shadow-lg);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-0-5);
+  }
+
+  .barSeparator {
+    width: var(--hairline);
+    height: 14px;
+    background-color: var(--color-border-hairline);
+    margin: 0 3px;
+    flex: none;
+  }
+
+  @media (max-width: 599px) {
+    .backdrop {
+      display: block;
+      position: fixed;
+      inset: 0;
+      z-index: var(--z-popover-scrim);
+      background-color: var(--color-scrim);
+      opacity: 1;
+      transition: opacity var(--duration-fast) var(--ease-out);
+    }
+
+    .backdrop[data-starting-style],
+    .backdrop[data-ending-style] {
+      opacity: 0;
+    }
+
+    .sheetPositioner {
+      position: fixed !important;
+      inset: auto 0 0 0 !important;
+      transform: none !important;
+      width: 100% !important;
+    }
+
+    .sheetPopup {
+      width: 100%;
+      max-width: 100%;
+      border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+      padding: var(--space-2-5) var(--space-4) calc(22px + env(safe-area-inset-bottom, 0px)) var(--space-4);
+      transform-origin: bottom center;
+    }
+
+    .sheetPopup::before {
+      content: "";
+      display: block;
+      width: 36px;
+      height: 4px;
+      border-radius: var(--radius-full);
+      background-color: var(--color-border-strong);
+      margin: 0 auto var(--space-3) auto;
+    }
+
+    .sheetPopup[data-starting-style],
+    .sheetPopup[data-ending-style] {
+      transform: translateY(16px);
+    }
+  }
+}
