@@ -1,6 +1,7 @@
 import type { HTMLAttributes, ReactElement, ReactNode, Ref } from "react";
 import { cx } from "../../foundation/index.ts";
 import { TooltipPrimitive } from "../../primitives/index.ts";
+import { Kbd } from "../Button/Kbd.tsx";
 import styles from "./Tooltip.module.css";
 
 export interface TooltipProviderProps {
@@ -59,7 +60,7 @@ function TooltipRoot({
         >
           <TooltipPrimitive.Popup ref={ref} className={cx(styles.popup, className)} {...rest}>
             <span>{content}</span>
-            {shortcut ? <kbd className={styles.kbd}>{shortcut}</kbd> : null}
+            {shortcut ? <Kbd className={styles.kbd}>{shortcut}</Kbd> : null}
           </TooltipPrimitive.Popup>
         </TooltipPrimitive.Positioner>
       </TooltipPrimitive.Portal>

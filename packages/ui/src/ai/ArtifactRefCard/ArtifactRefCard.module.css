@@ -1,0 +1,187 @@
+@layer components {
+  /* Craft 3.7.4 cold-mineral ArtifactRefCard (zero warm paper tint) */
+  .compact {
+    appearance: none;
+    border: 0;
+    width: 100%;
+    max-width: var(--stream-max-width);
+    text-align: left;
+    font-family: var(--font-sans);
+    font-size: inherit;
+    color: inherit;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2-5);
+    padding: var(--space-2) var(--space-2-5);
+    min-height: 46px;
+    border-radius: var(--radius-md);
+    background-color: var(--color-bg-elevated);
+    box-shadow: var(--shadow-sm);
+    cursor: pointer;
+    transition:
+      background-color var(--duration-hover-out) var(--ease-out),
+      box-shadow var(--duration-hover-out) var(--ease-out);
+  }
+
+  .compactNoThumb {
+    padding: 9px var(--space-3);
+  }
+
+  .preview {
+    appearance: none;
+    border: 0;
+    width: 100%;
+    max-width: var(--stream-max-width);
+    text-align: left;
+    font-family: var(--font-sans);
+    font-size: inherit;
+    color: inherit;
+    border-radius: var(--radius-lg);
+    background-color: var(--color-bg-elevated);
+    box-shadow: var(--shadow-sm);
+    padding: var(--space-4) 18px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    cursor: pointer;
+    transition: box-shadow var(--duration-hover-out) var(--ease-out);
+  }
+
+  .compact:focus-visible,
+  .preview:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-accent-solid);
+    outline-offset: var(--focus-ring-offset);
+    transition: none;
+  }
+
+  @media (hover: hover) {
+    .compact:hover,
+    .preview:hover {
+      box-shadow: var(--shadow-card-hover);
+    }
+  }
+
+  .thumb {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-sm);
+    background-color: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--color-text-secondary);
+    flex: none;
+    overflow: hidden;
+  }
+
+  .mid {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .title {
+    font-size: var(--type-body-sm-size);
+    line-height: 19px;
+    font-weight: var(--weight-medium);
+    color: var(--color-text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .meta {
+    font-size: var(--type-caption-size);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums lining-nums;
+    color: var(--color-text-tertiary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .compactChevron {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-0-5);
+    flex: none;
+    color: var(--color-text-tertiary);
+    white-space: nowrap;
+    transition: color var(--duration-hover-out) var(--ease-out);
+  }
+
+  .compactOpenLabel {
+    font-size: var(--type-caption-size);
+    line-height: var(--type-caption-lh);
+    font-weight: var(--weight-medium);
+  }
+
+  .openLink {
+    font-size: var(--type-caption-size);
+    line-height: var(--type-caption-lh);
+    font-weight: var(--weight-medium);
+    color: var(--color-text-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-0-5);
+    flex: none;
+    white-space: nowrap;
+    transition: color var(--duration-hover-out) var(--ease-out);
+  }
+
+  @media (hover: hover) {
+    .compact:hover .compactChevron {
+      color: var(--color-text-secondary);
+    }
+
+    .preview:hover .openLink {
+      color: var(--color-accent-text);
+    }
+  }
+
+  .previewHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    font-size: var(--type-caption-size);
+    line-height: 16px;
+    color: var(--color-text-tertiary);
+  }
+
+  .previewKindWrap {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    min-width: 0;
+  }
+
+  .previewTitle {
+    font-size: var(--type-body-size);
+    line-height: 21px;
+    font-weight: var(--weight-semibold);
+    color: var(--color-text-primary);
+  }
+
+  .previewExcerpt {
+    font-size: var(--type-ui-size);
+    line-height: 19px;
+    color: var(--color-text-secondary);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .previewFoot {
+    margin-top: var(--space-0-5);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    font-size: var(--type-caption-size);
+    line-height: var(--type-caption-lh);
+    font-variant-numeric: tabular-nums lining-nums;
+    color: var(--color-text-tertiary);
+  }
+}

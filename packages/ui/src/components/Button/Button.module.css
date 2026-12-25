@@ -76,18 +76,27 @@
   .pill {
     border-radius: var(--radius-full);
     height: var(--ctrl-h-md);
+    padding-inline: var(--space-4);
   }
 
   .pill.sm {
     height: var(--ctrl-h-sm);
+    padding-inline: var(--space-3);
   }
 
   .pill.lg {
     height: var(--ctrl-h-lg);
+    padding-inline: var(--space-5);
   }
 
   .pill.hasKbd {
-    padding-inline-end: 6px;
+    padding-inline: 15px 7px;
+    gap: 7px;
+  }
+
+  .pill.sm.hasKbd {
+    padding-inline: 11px 5px;
+    gap: var(--space-1-5);
   }
 
   .button:active:not(:disabled):not([aria-disabled="true"]) {
@@ -138,15 +147,15 @@
   }
 
   .secondary {
-    background-color: var(--color-bg-elevated);
+    background-color: var(--color-control-secondary-bg);
     color: var(--color-text-primary);
-    box-shadow: var(--shadow-sm);
+    box-shadow: var(--shadow-control-secondary);
   }
 
   @media (hover: hover) {
     .secondary:hover:not(:disabled):not([aria-disabled="true"]) {
-      background-color: var(--color-secondary-hover-bg);
-      box-shadow: var(--shadow-secondary-hover);
+      background-color: var(--color-control-secondary-hover);
+      box-shadow: var(--shadow-control-secondary-hover);
     }
   }
 
@@ -291,6 +300,8 @@
 
   .pill .kbd {
     border-radius: var(--radius-full);
+    min-width: 24px;
+    height: 20px;
     padding: 0 6px;
   }
 

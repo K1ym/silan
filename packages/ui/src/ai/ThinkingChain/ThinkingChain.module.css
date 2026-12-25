@@ -1,0 +1,612 @@
+@layer components {
+  .root {
+    width: 100%;
+    max-width: var(--stream-max-width);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .trigger {
+    appearance: none;
+    border: 0;
+    background-color: transparent;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    padding: 3px var(--space-1-5);
+    margin-left: -6px;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-sans);
+    font-size: var(--type-ui-size);
+    line-height: var(--type-ui-lh);
+    font-weight: var(--weight-regular);
+    color: var(--color-text-tertiary);
+    cursor: pointer;
+    text-align: left;
+    align-self: flex-start;
+    max-width: 100%;
+    transition:
+      background-color var(--duration-hover-out) var(--ease-out),
+      color var(--duration-hover-out) var(--ease-out);
+  }
+
+  .trigger:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-accent-solid);
+    outline-offset: var(--focus-ring-offset);
+    transition: none;
+  }
+
+  @media (hover: hover) {
+    .trigger:hover {
+      background-color: var(--color-fill-hover);
+      color: var(--color-text-secondary);
+      transition-duration: 0ms;
+    }
+  }
+
+  .triggerLabel {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .triggerElapsed {
+    font-variant-numeric: tabular-nums lining-nums;
+    color: var(--color-text-tertiary);
+    flex: none;
+  }
+
+  .triggerChev {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    transition: transform var(--duration-fast) var(--ease-standard);
+  }
+
+  .trigger[aria-expanded="true"] .triggerChev {
+    transform: rotate(180deg);
+  }
+
+  [data-motion="reduced"] .triggerChev {
+    transition: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-motion="full"]) .triggerChev {
+      transition: none;
+    }
+  }
+
+  /* Zero-reflow CSS Grid collapsible container + visibility guard for keyboard focus */
+  .collapse {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      grid-template-rows var(--duration-fast) var(--ease-standard),
+      opacity var(--duration-fast) var(--ease-standard),
+      visibility 0ms linear var(--duration-fast);
+  }
+
+  .collapseOpen {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    visibility: visible;
+    transition:
+      grid-template-rows var(--duration-fast) var(--ease-standard),
+      opacity var(--duration-fast) var(--ease-standard),
+      visibility 0ms linear 0ms;
+  }
+
+  .collapseInner {
+    overflow: hidden;
+    min-height: 0;
+  }
+
+  /* Node-Axis Frameless Timeline (prompt-kit / ai-elements / assistant-ui synthesis) */
+  .timeline {
+    width: 100%;
+    max-width: var(--stream-max-width);
+    margin-top: var(--space-2);
+    display: flex;
+    flex-direction: column;
+    list-style: none;
+    padding: 0;
+    margin-bottom: 0;
+  }
+
+  .step {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    column-gap: var(--space-2-5);
+    padding-bottom: var(--space-2-5);
+  }
+
+  .step[data-last="true"] {
+    padding-bottom: 0;
+  }
+
+  .railCol {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .node {
+    position: relative;
+    width: 16px;
+    height: 18px;
+    margin-top: 1px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    color: var(--color-text-tertiary);
+  }
+
+  .node[data-node-kind="dot"] {
+    height: 12px;
+    margin-top: 4px;
+  }
+
+  .nodeOk {
+    color: var(--color-success-text);
+  }
+
+  .nodeErr {
+    color: var(--color-danger-text);
+  }
+
+  .nodeWarn {
+    color: var(--color-warning-text);
+  }
+
+  .railLine {
+    width: var(--hairline);
+    flex: 1;
+    min-height: 8px;
+    margin-top: 2px;
+    margin-bottom: -1px;
+    background-color: var(--color-border-hairline);
+  }
+
+  .node[data-node-kind="dot"] + .railLine {
+    margin-top: 1px;
+  }
+
+  .step:has(+ .step [data-node-kind="dot"]) .railLine {
+    margin-bottom: -3px;
+  }
+
+  .step[data-last="true"] .railLine {
+    display: none;
+  }
+
+  .pendingRing {
+    width: 5px;
+    height: 5px;
+    border-radius: var(--radius-full);
+    box-shadow: inset 0 0 0 1px var(--color-text-tertiary);
+    display: inline-block;
+  }
+
+  .activeDot {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--radius-full);
+    background-color: var(--color-accent-solid);
+    display: inline-block;
+    animation: silanPulse var(--duration-pulse) ease-in-out infinite;
+  }
+
+  .warnDot {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--radius-full);
+    background-color: var(--color-warning-solid);
+    display: inline-block;
+  }
+
+  [data-motion="reduced"] .activeDot {
+    animation: none;
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-motion="full"]) .activeDot {
+      animation: none;
+      opacity: 1;
+    }
+  }
+
+  /* swapIconOnHover: clean source/status icon at rest, 14px chevron on hover/focus */
+  .nodeInteractive {
+    cursor: pointer;
+  }
+
+  .swapPrimary,
+  .swapChev {
+    position: absolute;
+    inset: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition:
+      opacity var(--duration-micro) var(--ease-out),
+      transform var(--duration-fast) var(--ease-standard);
+  }
+
+  .swapChev {
+    opacity: 0;
+    color: var(--color-text-secondary);
+  }
+
+  .step[data-swap-hover="true"]:hover .swapPrimary,
+  .step[data-swap-hover="true"]:focus-within .swapPrimary {
+    opacity: 0;
+  }
+
+  .step[data-swap-hover="true"]:hover .swapChev,
+  .step[data-swap-hover="true"]:focus-within .swapChev {
+    opacity: 1;
+  }
+
+  .step[data-detail-open="true"] .swapChev {
+    transform: rotate(180deg);
+  }
+
+  [data-motion="reduced"] .swapPrimary,
+  [data-motion="reduced"] .swapChev {
+    transition: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-motion="full"]) .swapPrimary,
+    :root:not([data-motion="full"]) .swapChev {
+      transition: none;
+    }
+  }
+
+  .main {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .headRow {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .headBtn {
+    appearance: none;
+    border: 0;
+    background-color: transparent;
+    padding: 0;
+    margin: 0;
+    text-align: left;
+    font-family: var(--font-sans);
+    cursor: pointer;
+    flex: 1;
+    min-width: 0;
+    border-radius: var(--radius-xs);
+  }
+
+  .headBtn:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-accent-solid);
+    outline-offset: var(--focus-ring-offset);
+    transition: none;
+  }
+
+  .headLine {
+    font-size: var(--type-ui-size);
+    line-height: 20px;
+    color: var(--color-text-secondary);
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0 var(--space-1-5);
+  }
+
+  .step[data-status="active"] .headLine {
+    color: var(--color-text-primary);
+    font-weight: var(--weight-medium);
+  }
+
+  .step[data-status="pending"] .headLine {
+    color: var(--color-text-tertiary);
+  }
+
+  .step[data-status="blocked"] .headLine,
+  .step[data-status="suspended"] .headLine {
+    color: var(--color-warning-text);
+  }
+
+  .duration {
+    font-size: var(--type-caption-size);
+    color: var(--color-text-tertiary);
+    font-weight: var(--weight-regular);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  .detailAffordance {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-0-5);
+    color: var(--color-text-tertiary);
+    align-self: center;
+  }
+
+  .detailToggleHint {
+    font-size: var(--type-caption-size);
+    line-height: var(--type-caption-lh);
+    font-weight: var(--weight-regular);
+    color: var(--color-text-tertiary);
+    opacity: 0;
+    max-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    transition:
+      opacity var(--duration-hover-out) var(--ease-out),
+      max-width var(--duration-fast) var(--ease-standard);
+  }
+
+  .detailToggleChev {
+    width: 12px;
+    height: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.48;
+    transition:
+      opacity var(--duration-hover-out) var(--ease-out),
+      color var(--duration-hover-out) var(--ease-out),
+      transform var(--duration-fast) var(--ease-standard);
+  }
+
+  .detailToggleChev svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .step[data-detail-open="true"] .detailToggleChev {
+    transform: rotate(180deg);
+  }
+
+  @media (hover: hover) {
+    .step:hover .detailToggleChev {
+      opacity: 0.9;
+      color: var(--color-text-secondary);
+    }
+
+    .step:hover .detailToggleHint {
+      opacity: 1;
+      max-width: 48px;
+    }
+  }
+
+  .headBtn:focus-visible .detailToggleChev {
+    opacity: 0.9;
+    color: var(--color-text-secondary);
+  }
+
+  .headBtn:focus-visible .detailToggleHint {
+    opacity: 1;
+    max-width: 48px;
+  }
+
+  [data-motion="reduced"] .detailToggleHint,
+  [data-motion="reduced"] .detailToggleChev {
+    transition: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-motion="full"]) .detailToggleHint,
+    :root:not([data-motion="full"]) .detailToggleChev {
+      transition: none;
+    }
+  }
+
+  .description {
+    margin-top: var(--space-0-5);
+    font-size: var(--type-caption-size);
+    line-height: 18px;
+    color: var(--color-text-secondary);
+  }
+
+  .errorLine {
+    margin-top: 3px;
+    display: flex;
+    align-items: flex-start;
+    gap: 5px;
+    font-size: var(--type-caption-size);
+    line-height: 18px;
+    color: var(--color-text-secondary);
+  }
+
+  .errorIcon {
+    color: var(--color-danger-text);
+    display: inline-flex;
+    margin-top: 2px;
+    flex: none;
+  }
+
+  .errorLead {
+    color: var(--color-danger-text);
+    font-weight: var(--weight-medium);
+  }
+
+  /* Nested R6 light source chips */
+  .chips {
+    margin-top: var(--space-1-5);
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1-5);
+  }
+
+  .chip {
+    appearance: none;
+    border: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 23px;
+    padding: 0 7px;
+    border-radius: var(--radius-sm);
+    background-color: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    font-family: var(--font-sans);
+    font-size: var(--type-caption-size);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums lining-nums;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    transition:
+      background-color var(--duration-hover-out) var(--ease-out),
+      color var(--duration-hover-out) var(--ease-out);
+  }
+
+  .chipStatic {
+    cursor: default;
+  }
+
+  .chip:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-accent-solid);
+    outline-offset: var(--focus-ring-offset);
+    transition: none;
+  }
+
+  @media (hover: hover) {
+    .chip:not(.chipStatic):hover {
+      background-color: var(--color-fill-hover);
+      color: var(--color-text-primary);
+      transition-duration: 0ms;
+    }
+  }
+
+  /* Collapsible structured detail fold */
+  .detailFold {
+    margin-top: var(--space-1-5);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-sm);
+    background-color: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    font-size: var(--type-caption-size);
+    line-height: 18px;
+    color: var(--color-text-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .detailRow {
+    display: flex;
+    gap: var(--space-1-5);
+  }
+
+  .detailKey {
+    color: var(--color-text-tertiary);
+    font-weight: var(--weight-medium);
+    flex: none;
+  }
+
+  /* Dual-track continuous Reasoning trace (zero card box, left hairline rail) */
+  .reasoningTrace {
+    margin-top: 7px;
+    padding-left: var(--space-3);
+    box-shadow: inset var(--hairline) 0 0 0 var(--color-border-hairline);
+    font-size: var(--type-ui-size);
+    line-height: 20px;
+    color: var(--color-text-secondary);
+    max-height: 240px;
+    overflow-y: auto;
+  }
+
+  .reasoningTrace p {
+    margin: 0;
+  }
+
+  .reasoningTrace p + p {
+    margin-top: var(--space-1-5);
+  }
+
+  /* Inline 0ms StopAction pill */
+  .stopBtn {
+    appearance: none;
+    border: 0;
+    background-color: transparent;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    font-family: var(--font-sans);
+    font-size: var(--type-caption-size);
+    line-height: var(--type-caption-lh);
+    font-weight: var(--weight-medium);
+    color: var(--color-text-secondary);
+    padding: var(--space-0-5) 9px;
+    border-radius: var(--radius-full);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-strong);
+    cursor: pointer;
+    flex: none;
+    transition: none;
+  }
+
+  .stopBtn:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-accent-solid);
+    outline-offset: var(--focus-ring-offset);
+  }
+
+  @media (hover: hover) {
+    .stopBtn:hover:not(:disabled):not([aria-disabled="true"]) {
+      background-color: var(--color-fill-hover);
+      color: var(--color-text-primary);
+    }
+  }
+
+  .stopBtn:disabled,
+  .stopBtn[aria-disabled="true"] {
+    color: var(--color-text-tertiary);
+    background-color: var(--color-bg-subtle);
+    cursor: not-allowed;
+  }
+
+  @media (pointer: coarse), (max-width: 599px) {
+    .trigger {
+      min-height: 44px;
+    }
+
+    .headBtn {
+      position: relative;
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+    }
+
+    .stopBtn {
+      position: relative;
+    }
+
+    .stopBtn::after {
+      content: "";
+      position: absolute;
+      inset: -10px -4px;
+    }
+
+    .chip:not(.chipStatic) {
+      position: relative;
+    }
+
+    .chip:not(.chipStatic)::after {
+      content: "";
+      position: absolute;
+      inset: -10px -2px;
+    }
+  }
+}

@@ -28,6 +28,10 @@
     box-shadow: var(--shadow-seg-floating);
   }
 
+  .floating.sm {
+    padding: var(--space-0-5);
+  }
+
   .thumb {
     position: absolute;
     top: 2px;
@@ -49,6 +53,12 @@
     border-radius: var(--radius-full);
     background-color: var(--color-seg-floating-thumb);
     box-shadow: var(--shadow-seg-floating-thumb);
+  }
+
+  .floating.sm .thumb {
+    top: 2px;
+    left: 2px;
+    bottom: 2px;
   }
 
   [data-motion="reduced"] .thumb {

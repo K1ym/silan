@@ -1,0 +1,426 @@
+@layer components {
+  /* ── RemoteExecutionAttributionBar (Apple Tahoe Handoff, Level 1 pure solid, zero blur) ── */
+  .handoffCard {
+    width: 100%;
+    max-width: var(--stream-max-width);
+    background-color: var(--color-bg-elevated);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    padding: var(--pad-card-sm);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2-5);
+    min-width: 0;
+  }
+
+  .handoffTop {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .deviceChip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--type-body-sm-size);
+    line-height: 20px;
+    font-weight: var(--weight-semibold);
+    color: var(--color-text-primary);
+    min-width: 0;
+  }
+
+  .deviceChipIcon {
+    color: var(--color-text-secondary);
+    display: inline-flex;
+    flex: none;
+  }
+
+  .handoffMeta {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex: none;
+  }
+
+  .elapsed {
+    font-family: var(--font-mono);
+    font-size: var(--type-micro-size);
+    line-height: var(--type-micro-lh);
+    font-variant-numeric: tabular-nums lining-nums;
+    color: var(--color-text-tertiary);
+  }
+
+  .handoffBody {
+    margin: 0;
+    font-size: var(--type-ui-size);
+    line-height: 20px;
+    color: var(--color-text-secondary);
+  }
+
+  .handoffFoot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+    padding-top: var(--space-2);
+    box-shadow: inset 0 var(--hairline) 0 0 var(--color-border-hairline);
+  }
+
+  .localityNote {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    font-size: var(--type-micro-size);
+    line-height: 16px;
+    color: var(--color-text-tertiary);
+    min-width: 0;
+  }
+
+  .actionRow {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    flex-wrap: wrap;
+    margin-left: auto;
+  }
+
+  /* ── StandbyOfflineQueueCard (lid-closed encrypted standby honesty card) ── */
+  .standbyCard {
+    width: 100%;
+    max-width: var(--stream-max-width);
+    background-color: var(--color-bg-subtle);
+    border-radius: var(--radius-lg);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    padding: var(--pad-card-sm);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2-5);
+    min-width: 0;
+  }
+
+  .queueList {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .queueItem {
+    background-color: var(--color-bg-elevated);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
+    padding: var(--space-2) var(--space-3);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .queueItemLeft {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    flex: 1;
+  }
+
+  .queueItemIcon {
+    color: var(--color-text-tertiary);
+    display: inline-flex;
+    flex: none;
+  }
+
+  .queueItemText {
+    font-size: var(--type-caption-size);
+    line-height: 18px;
+    font-weight: var(--weight-medium);
+    color: var(--color-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .queueItemTime {
+    font-family: var(--font-mono);
+    font-size: var(--type-micro-size);
+    line-height: var(--type-micro-lh);
+    font-variant-numeric: tabular-nums lining-nums;
+    color: var(--color-text-tertiary);
+    flex: none;
+  }
+
+  .queueEmpty {
+    margin: 0;
+    font-size: var(--type-caption-size);
+    line-height: 18px;
+    color: var(--color-text-tertiary);
+    padding: var(--space-1) var(--space-0-5);
+  }
+
+  .standbyFoot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  /* ── RelayTakeoverNoticeCard (Locked #P4 = A non-blocking honest notice, Level 2) ── */
+  .takeoverCard {
+    width: 100%;
+    max-width: var(--stream-max-width);
+    background-color: var(--color-bg-elevated);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-md);
+    padding: var(--pad-card-md);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+
+  .takeoverCardReadOnly {
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .takeoverTitle {
+    margin: 0;
+    font-size: var(--type-body-size);
+    line-height: 22px;
+    font-weight: var(--weight-semibold);
+    letter-spacing: -0.008em;
+    color: var(--color-text-primary);
+  }
+
+  .takeoverDesc {
+    margin: 0;
+    font-size: var(--type-ui-size);
+    line-height: 20px;
+    color: var(--color-text-secondary);
+  }
+
+  .takeoverFoot {
+    margin-top: var(--space-1);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .takeoverMeta {
+    font-family: var(--font-mono);
+    font-size: var(--type-micro-size);
+    line-height: var(--type-micro-lh);
+    font-variant-numeric: tabular-nums lining-nums;
+    color: var(--color-text-tertiary);
+  }
+
+  /* ── AuthorizedDeviceListPanel (Apple macOS 27 grouped list + 52px inset hairline) ── */
+  .devicesCard {
+    width: 100%;
+    max-width: var(--stream-max-width);
+    background-color: var(--color-bg-elevated);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+    min-width: 0;
+  }
+
+  .devicesHead {
+    padding: var(--space-3) var(--space-4);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
+  }
+
+  .devicesTitle {
+    margin: 0;
+    font-size: var(--type-ui-size);
+    line-height: var(--type-ui-lh);
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums lining-nums;
+    color: var(--color-text-primary);
+  }
+
+  .devicesTitle:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-accent-solid);
+    outline-offset: var(--focus-ring-offset);
+    border-radius: var(--radius-xs);
+  }
+
+  .devicesCaption {
+    font-size: var(--type-micro-size);
+    line-height: var(--type-micro-lh);
+    color: var(--color-text-tertiary);
+  }
+
+  .deviceList {
+    display: flex;
+    flex-direction: column;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .deviceRow {
+    position: relative;
+    padding: 11px var(--space-4);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2-5);
+    min-width: 0;
+  }
+
+  /* Apple macOS 27 exact 52px inset hairline between device rows */
+  .deviceRow + .deviceRow::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 52px;
+    right: 16px;
+    height: var(--hairline);
+    background-color: var(--color-border-hairline);
+  }
+
+  .deviceRowLeft {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2-5);
+    min-width: 0;
+    flex: 1;
+  }
+
+  .deviceIconBox {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-sm);
+    background-color: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--color-text-secondary);
+    flex: none;
+  }
+
+  .deviceInfo {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .deviceNameRow {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .deviceName {
+    font-size: var(--type-ui-size);
+    line-height: 19px;
+    font-weight: var(--weight-medium);
+    color: var(--color-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
+  }
+
+  .deviceDetail {
+    font-size: var(--type-caption-size);
+    line-height: var(--type-caption-lh);
+    font-variant-numeric: tabular-nums lining-nums;
+    color: var(--color-text-tertiary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .deviceTrail {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .revokedReceipt {
+    margin: var(--space-0-5) var(--space-3) var(--space-3) var(--space-3);
+    padding: var(--space-2-5) var(--space-3);
+    border-radius: var(--radius-md);
+    background-color: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    font-size: var(--type-caption-size);
+    line-height: 18px;
+    color: var(--color-text-secondary);
+  }
+
+  .revokedReceiptIcon {
+    color: var(--color-danger-text);
+    display: inline-flex;
+    margin-top: 2px;
+    flex: none;
+  }
+
+  .revokedReceiptLead {
+    color: var(--color-text-primary);
+    font-weight: var(--weight-semibold);
+  }
+
+  .dialogActionGroup {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  @media (pointer: coarse), (max-width: 599px) {
+    .deviceRow {
+      min-height: 52px;
+      padding: var(--space-2-5) var(--space-3);
+    }
+
+    .deviceRow + .deviceRow::before {
+      left: 52px;
+      right: 12px;
+    }
+
+    .takeoverCard {
+      padding: var(--space-4);
+    }
+
+    .takeoverFoot .actionRow {
+      width: 100%;
+    }
+
+    .takeoverFoot .actionRow > * {
+      flex: 1 1 auto;
+    }
+
+    .queueItem {
+      flex-wrap: wrap;
+    }
+
+    .dialogActionGroup {
+      width: 100%;
+    }
+
+    .dialogActionGroup > * {
+      flex: 1 1 auto;
+    }
+  }
+}

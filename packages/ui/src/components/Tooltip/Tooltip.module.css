@@ -36,12 +36,17 @@
     transform: translateY(-3px);
   }
 
-  .kbd {
+  .popup .kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 18px;
+    min-width: 18px;
     font-family: var(--font-mono);
     font-size: var(--type-micro-size);
     line-height: 14px;
     font-variant-numeric: tabular-nums lining-nums;
-    padding: 1px 4px;
+    padding: 0 4px;
     border-radius: var(--radius-xs);
     background-color: var(--color-tooltip-kbd-bg);
     color: inherit;
