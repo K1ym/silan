@@ -8,16 +8,32 @@
     "node": ">=24.0.0"
   },
   "scripts": {
+    "dev": "vite --port 4176",
+    "preview": "vite preview --port 4176",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
-    "test": "node --test tests/*.test.ts",
-    "build": "node --input-type=module -e 'import { execFileSync } from \"node:child_process\"; import fs from \"node:fs\"; import os from \"node:os\"; import path from \"node:path\"; const outDir = fs.mkdtempSync(path.join(os.tmpdir(), \"silan-web-build-\")); try { execFileSync(process.execPath, [path.resolve(\"node_modules/typescript/bin/tsc\"), \"-p\", \"tsconfig.json\", \"--noEmit\", \"false\", \"--outDir\", outDir], { stdio: \"inherit\" }); } finally { fs.rmSync(outDir, { recursive: true, force: true }); }'"
+    "test:ledger": "node --test tests/ledger-*.test.ts tests/transport.test.ts",
+    "test:ui": "vitest run",
+    "test:daemon": "node --input-type=module -e 'import { spawn } from \"node:child_process\"; import fs from \"node:fs\"; import os from \"node:os\"; import path from \"node:path\"; import { pathToFileURL } from \"node:url\"; const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), \"silan-web-e2e-\")); const dataDir = path.join(tmpRoot, \"data\"); const mountDir = path.join(tmpRoot, \"mount\"); fs.mkdirSync(mountDir, { recursive: true }); fs.writeFileSync(path.join(mountDir, \"pricing-list.txt\"), \"青禾花艺：白玫瑰 ¥240 / 扎\\n云栖园艺：白玫瑰 ¥255 / 扎\\n\", \"utf8\"); const token = \"silan_fe_w2a_test_token_\" + Date.now(); const daemonMod = await import(pathToFileURL(path.resolve(\"../daemon/src/index.ts\")).href); const daemon = await daemonMod.createDaemon({ host: \"127.0.0.1\", port: 0, dataDir, authToken: token, authorizationMode: \"explicit_default_b\", enableDetachedRuns: true, disableExternalHarnesses: true }); const baseUrl = `http://127.0.0.1:${daemon.port}`; try { const code = await new Promise((resolve, reject) => { const child = spawn(process.execPath, [\"--test\", \"tests/daemon-integration.test.ts\"], { stdio: \"inherit\", env: { ...process.env, SILAN_TEST_DAEMON_URL: baseUrl, SILAN_TEST_DAEMON_TOKEN: token, SILAN_TEST_MOUNT_DIR: mountDir } }); child.on(\"error\", reject); child.on(\"exit\", (c) => resolve(c ?? 1)); }); process.exitCode = code; } finally { await daemon.close(); fs.rmSync(tmpRoot, { recursive: true, force: true }); }'",
+    "test": "npm run test:ledger && npm run test:ui && npm run test:daemon",
+    "build": "vite build"
   },
   "dependencies": {
     "@silan/contracts": "file:../../packages/contracts",
+    "@silan/ui": "file:../../packages/ui",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.1",
     "@types/node": "^26.6.12",
-    "typescript": "^7.0.2"
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "jsdom": "^26.1.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
   }
 }
