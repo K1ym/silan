@@ -1,6 +1,6 @@
 import type { HTMLAttributes, KeyboardEvent, ReactNode, Ref } from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Badge, Button, Icon, Select, type IconName, type SelectTriggerTone } from "../../components/index.ts";
+import { Badge, Button, Icon, Kbd, Select, type IconName, type SelectTriggerTone } from "../../components/index.ts";
 import { cx } from "../../foundation/index.ts";
 import { AiSourceIcon, type AiSourceIconSpec } from "../SourceIcon/AiSourceIcon.tsx";
 import styles from "./ApprovalCard.module.css";
@@ -262,6 +262,27 @@ function defaultSettledCopy(state: ApprovalDecisionState, isIrreversible: boolea
     return isIrreversible ? "已保留草稿，未执行外部发送。" : "已取消本次请求，未修改目录或开启权限。";
   }
   return "已确认并交由后台处理。";
+}
+
+function ReturnKeyGlyph() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+      data-kbd-icon="corner-down-left"
+    >
+      <path d="M9 10 4 15l5 5" />
+      <path d="M20 4v7a4 4 0 0 1-4 4H4" />
+    </svg>
+  );
 }
 
 /**
@@ -628,46 +649,48 @@ export function ApprovalCard({
       {/* Row 3: Boundary & facts (zero model runtime quota; Card 4 preserves real transaction facts without dangling dots) */}
       {isIrreversible ? (
         <p className={styles.irrevFacts}>
-          {(() => {
-            const segments: ReactNode[] = [];
-            if (horizon.recipientOrTarget) {
-              segments.push(
-                <span key="recipient" className={styles.irrevVia}>
-                  <AiSourceIcon spec={sourceIcon} size={16} />
-                  <span>
-                    {horizon.serviceLabel ? `经由 ${horizon.serviceLabel} 发给 ` : "发给 "}
-                    <strong>{horizon.recipientOrTarget}</strong>
-                  </span>
-                </span>,
-              );
-            }
-            if (horizon.amountDisplay) {
-              const recText = formatRecurrenceCopy(horizon.recurrence, horizon.recurrenceLabel);
-              segments.push(
-                <span key="amount" className={styles.irrevSegment}>
-                  涉及 <strong className={styles.tabular}>{horizon.amountDisplay}</strong>
-                  {recText ? `（${recText}）` : null}
-                </span>,
-              );
-            }
-            if (horizon.taintedByExternalInput) {
-              segments.push(
-                <span key="tainted" className={styles.irrevSegment}>
-                  {horizon.taintedNote ?? "正文含外部网页引用。"}
-                </span>,
-              );
-            }
-            return segments.map((seg, idx) => (
-              <span key={idx} className={styles.irrevSegment}>
-                {idx > 0 ? (
-                  <span className={styles.irrevSep} aria-hidden="true">
-                    ·
-                  </span>
-                ) : null}
-                {seg}
-              </span>
-            ));
-          })()}
+          <span className={styles.irrevFactsCopy}>
+            {(() => {
+              const segments: ReactNode[] = [];
+              if (horizon.recipientOrTarget) {
+                segments.push(
+                  <span key="recipient" className={styles.irrevVia}>
+                    <AiSourceIcon spec={sourceIcon} size={16} />
+                    <span>
+                      {horizon.serviceLabel ? `经由 ${horizon.serviceLabel} 发给 ` : "发给 "}
+                      <strong>{horizon.recipientOrTarget}</strong>
+                    </span>
+                  </span>,
+                );
+              }
+              if (horizon.amountDisplay) {
+                const recText = formatRecurrenceCopy(horizon.recurrence, horizon.recurrenceLabel);
+                segments.push(
+                  <span key="amount" className={styles.irrevSegment}>
+                    涉及 <strong className={styles.tabular}>{horizon.amountDisplay}</strong>
+                    {recText ? `（${recText}）` : null}
+                  </span>,
+                );
+              }
+              if (horizon.taintedByExternalInput) {
+                segments.push(
+                  <span key="tainted" className={styles.irrevSegment}>
+                    {horizon.taintedNote ?? "正文含外部网页引用。"}
+                  </span>,
+                );
+              }
+              return segments.map((seg, idx) => (
+                <span key={idx} className={styles.irrevSegment}>
+                  {idx > 0 ? (
+                    <span className={styles.irrevSep} aria-hidden="true">
+                      ·
+                    </span>
+                  ) : null}
+                  {seg}
+                </span>
+              ));
+            })()}
+          </span>
 
           {detailsSlot ? (
             <button
@@ -748,7 +771,13 @@ export function ApprovalCard({
                   variant="accent"
                   shape="pill"
                   size="md"
-                  shortcut={showConfirmShortcut ? "↵" : undefined}
+                  shortcut={
+                    showConfirmShortcut ? (
+                      <Kbd aria-hidden="true">
+                        <ReturnKeyGlyph />
+                      </Kbd>
+                    ) : undefined
+                  }
                   loading={approveLoading}
                   aria-disabled={isInFlight && !approveLoading ? "true" : undefined}
                   data-approval-action="approve"

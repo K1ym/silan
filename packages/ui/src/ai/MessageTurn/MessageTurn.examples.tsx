@@ -65,7 +65,7 @@ export function ConversationTurnExample() {
             </AgentProse>
           }
           actionsSlot={
-            <MessageTurn.Actions>
+            <MessageTurn.Actions compactIcons>
               <MessageTurn.ActionButton
                 icon="copy"
                 copied={copiedTurn}
@@ -74,7 +74,7 @@ export function ConversationTurnExample() {
                 {copiedTurn ? "已复制" : "复制"}
               </MessageTurn.ActionButton>
               <MessageTurn.ActionButton icon="external-link">打开原件</MessageTurn.ActionButton>
-              <MessageTurn.ActionButton icon="bookmark">来源 3</MessageTurn.ActionButton>
+              <MessageTurn.ActionButton icon="bookmark">查看来源（3）</MessageTurn.ActionButton>
             </MessageTurn.Actions>
           }
         />

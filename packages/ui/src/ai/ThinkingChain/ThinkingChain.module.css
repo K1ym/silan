@@ -139,12 +139,18 @@
   .node {
     position: relative;
     width: 16px;
-    height: 20px;
+    height: 18px;
+    margin-top: 1px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex: none;
     color: var(--color-text-tertiary);
+  }
+
+  .node[data-node-kind="dot"] {
+    height: 12px;
+    margin-top: 4px;
   }
 
   .nodeOk {
@@ -162,9 +168,18 @@
   .railLine {
     width: var(--hairline);
     flex: 1;
-    min-height: 10px;
-    margin-top: 3px;
+    min-height: 8px;
+    margin-top: 2px;
+    margin-bottom: -1px;
     background-color: var(--color-border-hairline);
+  }
+
+  .node[data-node-kind="dot"] + .railLine {
+    margin-top: 1px;
+  }
+
+  .step:has(+ .step [data-node-kind="dot"]) .railLine {
+    margin-bottom: -3px;
   }
 
   .step[data-last="true"] .railLine {
@@ -321,14 +336,82 @@
     font-variant-numeric: tabular-nums lining-nums;
   }
 
+  .detailAffordance {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-0-5);
+    color: var(--color-text-tertiary);
+    align-self: center;
+  }
+
   .detailToggleHint {
     font-size: var(--type-caption-size);
     line-height: var(--type-caption-lh);
-    font-weight: var(--weight-medium);
+    font-weight: var(--weight-regular);
     color: var(--color-text-tertiary);
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 3px;
+    opacity: 0;
+    max-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    transition:
+      opacity var(--duration-hover-out) var(--ease-out),
+      max-width var(--duration-fast) var(--ease-standard);
+  }
+
+  .detailToggleChev {
+    width: 12px;
+    height: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.48;
+    transition:
+      opacity var(--duration-hover-out) var(--ease-out),
+      color var(--duration-hover-out) var(--ease-out),
+      transform var(--duration-fast) var(--ease-standard);
+  }
+
+  .detailToggleChev svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .step[data-detail-open="true"] .detailToggleChev {
+    transform: rotate(180deg);
+  }
+
+  @media (hover: hover) {
+    .step:hover .detailToggleChev {
+      opacity: 0.9;
+      color: var(--color-text-secondary);
+    }
+
+    .step:hover .detailToggleHint {
+      opacity: 1;
+      max-width: 48px;
+    }
+  }
+
+  .headBtn:focus-visible .detailToggleChev {
+    opacity: 0.9;
+    color: var(--color-text-secondary);
+  }
+
+  .headBtn:focus-visible .detailToggleHint {
+    opacity: 1;
+    max-width: 48px;
+  }
+
+  [data-motion="reduced"] .detailToggleHint,
+  [data-motion="reduced"] .detailToggleChev {
+    transition: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-motion="full"]) .detailToggleHint,
+    :root:not([data-motion="full"]) .detailToggleChev {
+      transition: none;
+    }
   }
 
   .description {
@@ -362,7 +445,7 @@
 
   /* Nested R6 light source chips */
   .chips {
-    margin-top: 5px;
+    margin-top: var(--space-1-5);
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-1-5);
@@ -408,10 +491,10 @@
     }
   }
 
-  /* Collapsible structured detail fold: exact margin-top: 3px + AA+ dark secondary text */
+  /* Collapsible structured detail fold */
   .detailFold {
-    margin-top: 3px;
-    padding: 7px var(--space-2-5);
+    margin-top: var(--space-1-5);
+    padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-sm);
     background-color: var(--color-bg-subtle);
     box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);

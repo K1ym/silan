@@ -7,6 +7,8 @@
     max-width: var(--stream-max-width);
     text-align: left;
     font-family: var(--font-sans);
+    font-size: inherit;
+    color: inherit;
     display: flex;
     align-items: center;
     gap: var(--space-2-5);
@@ -16,7 +18,9 @@
     background-color: var(--color-bg-elevated);
     box-shadow: var(--shadow-sm);
     cursor: pointer;
-    transition: box-shadow var(--duration-hover-out) var(--ease-out);
+    transition:
+      background-color var(--duration-hover-out) var(--ease-out),
+      box-shadow var(--duration-hover-out) var(--ease-out);
   }
 
   .compactNoThumb {
@@ -30,13 +34,15 @@
     max-width: var(--stream-max-width);
     text-align: left;
     font-family: var(--font-sans);
+    font-size: inherit;
+    color: inherit;
     border-radius: var(--radius-lg);
     background-color: var(--color-bg-elevated);
     box-shadow: var(--shadow-sm);
-    padding: 13px 15px;
+    padding: var(--space-4) 18px;
     display: flex;
     flex-direction: column;
-    gap: var(--space-1-5);
+    gap: var(--space-2);
     cursor: pointer;
     transition: box-shadow var(--duration-hover-out) var(--ease-out);
   }
@@ -94,16 +100,43 @@
     text-overflow: ellipsis;
   }
 
+  .compactChevron {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-0-5);
+    flex: none;
+    color: var(--color-text-tertiary);
+    white-space: nowrap;
+    transition: color var(--duration-hover-out) var(--ease-out);
+  }
+
+  .compactOpenLabel {
+    font-size: var(--type-caption-size);
+    line-height: var(--type-caption-lh);
+    font-weight: var(--weight-medium);
+  }
+
   .openLink {
     font-size: var(--type-caption-size);
     line-height: var(--type-caption-lh);
     font-weight: var(--weight-medium);
-    color: var(--color-accent-text);
+    color: var(--color-text-secondary);
     display: inline-flex;
     align-items: center;
     gap: var(--space-0-5);
     flex: none;
     white-space: nowrap;
+    transition: color var(--duration-hover-out) var(--ease-out);
+  }
+
+  @media (hover: hover) {
+    .compact:hover .compactChevron {
+      color: var(--color-text-secondary);
+    }
+
+    .preview:hover .openLink {
+      color: var(--color-accent-text);
+    }
   }
 
   .previewHead {

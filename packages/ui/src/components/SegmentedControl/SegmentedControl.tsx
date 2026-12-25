@@ -69,12 +69,12 @@ function SegmentedControlRoot({
       setThumbRect(null);
       return;
     }
-    const pad = variant === "floating" ? 3 : 2;
+    const pad = variant === "floating" && size !== "sm" ? 3 : 2;
     setThumbRect({
       x: Math.max(0, active.offsetLeft - pad),
       w: active.offsetWidth,
     });
-  }, [variant]);
+  }, [variant, size]);
 
   useLayoutEffect(() => {
     measureThumb();

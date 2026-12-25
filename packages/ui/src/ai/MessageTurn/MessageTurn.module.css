@@ -47,8 +47,8 @@
     max-width: min(72%, 480px);
     background-color: var(--color-bg-user-bubble);
     color: var(--color-text-primary);
-    padding: var(--space-2-5) 14px;
-    border-radius: var(--radius-xl);
+    padding: 11px var(--space-4);
+    border-radius: var(--radius-bubble);
     font-family: var(--font-sans);
     font-size: var(--type-body-size);
     line-height: var(--type-body-lh);
@@ -71,7 +71,7 @@
     width: 100%;
     display: flex;
     flex-direction: column;
-    gap: var(--space-3);
+    gap: 14px;
     min-width: 0;
   }
 
@@ -131,7 +131,7 @@
     font-variant-numeric: tabular-nums lining-nums;
   }
 
-  /* Inline memory citation trigger & Level 3 solid Popover body */
+  /* Inline memory citation trigger: quiet neutral at rest, Cerulean highlight on hover/open */
   .citationTrigger {
     position: relative;
     appearance: none;
@@ -143,14 +143,18 @@
     font-size: var(--type-caption-size);
     line-height: 18px;
     font-weight: var(--weight-medium);
-    color: var(--color-accent-text);
-    background-color: var(--color-accent-soft);
+    color: var(--color-text-secondary);
+    background-color: var(--color-bg-subtle);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
     padding: 1px var(--space-1-5);
     margin: 0 var(--space-0-5);
     border-radius: var(--radius-xs);
     vertical-align: 1px;
     cursor: pointer;
-    transition: box-shadow var(--duration-micro) var(--ease-out);
+    transition:
+      background-color var(--duration-micro) var(--ease-out),
+      color var(--duration-micro) var(--ease-out),
+      box-shadow var(--duration-micro) var(--ease-out);
   }
 
   .citationTrigger:focus-visible {
@@ -161,8 +165,17 @@
 
   @media (hover: hover) {
     .citationTrigger:hover {
+      background-color: var(--color-accent-soft);
+      color: var(--color-accent-text);
       box-shadow: inset 0 0 0 var(--hairline) var(--color-accent-border);
     }
+  }
+
+  .citationTrigger[data-popup-open],
+  .citationTrigger[aria-expanded="true"] {
+    background-color: var(--color-accent-soft);
+    color: var(--color-accent-text);
+    box-shadow: inset 0 0 0 var(--hairline) var(--color-accent-border);
   }
 
   .citationScope {
@@ -218,23 +231,26 @@
     font-size: var(--type-caption-size);
     line-height: var(--type-caption-lh);
     color: var(--color-text-tertiary);
-    padding: 7px var(--space-2-5);
-    background-color: var(--color-bg-subtle);
-    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
-  }
-
-  .tableWrap th:first-child {
-    border-radius: var(--radius-sm) 0 0 0;
-  }
-
-  .tableWrap th:last-child {
-    border-radius: 0 var(--radius-sm) 0 0;
+    padding: var(--space-2-5) var(--space-3);
+    border-radius: 0;
+    background-color: var(--color-table-header-bg);
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-strong);
   }
 
   .tableWrap td {
-    padding: var(--space-2) var(--space-2-5);
+    padding: var(--space-2-5) var(--space-3);
     color: var(--color-text-primary);
     box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
+  }
+
+  .tableWrap th:first-child,
+  .tableWrap td:first-child {
+    padding-inline-start: 0;
+  }
+
+  .tableWrap th:last-child,
+  .tableWrap td:last-child {
+    padding-inline-end: 0;
   }
 
   .tableWrap [data-numeric="true"] {
@@ -376,7 +392,12 @@
     align-items: center;
     flex-wrap: wrap;
     gap: var(--space-1);
-    min-height: 26px;
+    min-height: 28px;
+  }
+
+  .actionsCompact {
+    gap: var(--space-0-5);
+    margin-left: -6px;
   }
 
   .actionBtn {
@@ -385,6 +406,7 @@
     background-color: transparent;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 5px;
     height: 26px;
     padding: 0 var(--space-2);
@@ -398,6 +420,12 @@
     transition:
       background-color var(--duration-hover-out) var(--ease-out),
       color var(--duration-hover-out) var(--ease-out);
+  }
+
+  .actionBtnIconOnly {
+    width: 28px;
+    height: 28px;
+    padding: 0;
   }
 
   .actionBtn:focus-visible {
@@ -429,6 +457,10 @@
     .actionBtn,
     .codeCopyBtn {
       min-height: 44px;
+    }
+
+    .actionBtnIconOnly {
+      min-width: 44px;
     }
 
     .citationTrigger::after {

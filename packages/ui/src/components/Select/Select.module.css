@@ -86,7 +86,7 @@
     color: var(--color-text-secondary);
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: var(--space-1-5);
     cursor: pointer;
     white-space: nowrap;
     max-width: 100%;
@@ -253,7 +253,7 @@
   }
 
   .item[data-selected] {
-    background-color: var(--color-fill-active);
+    background-color: var(--color-fill-hover);
     font-weight: var(--weight-medium);
   }
 

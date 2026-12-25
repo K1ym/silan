@@ -484,6 +484,7 @@ describe("ApprovalCard (6-preset 0ms override, Card 4 locks, #A2 = A Cerulean, 0
     const confirmBtn = screen.getByRole("button", { name: "立即发送" });
     expect(confirmBtn.getAttribute("data-variant")).toBe("accent");
     expect(confirmBtn.textContent).not.toContain("↵");
+    expect(confirmBtn.querySelector('[data-kbd-icon="corner-down-left"]')).toBeNull();
 
     // Pressing Enter on Card 4 MUST NOT trigger approve
     fireEvent.keyDown(cardRef.current!, { key: "Enter" });
@@ -931,6 +932,96 @@ describe("R1 Audit Regressions (B1, M3-M5, m2-m7)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "关闭已完成状态条" }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("[P0-P2 Craft Polish] enforces single-row PromptBar, docked LiveActivityBar attribute, vector return keycap on Card 1, quiet compact ArtifactRefCard chevron, and compactIcons MessageTurn.Actions", () => {
+    const onCopy = vi.fn();
+    const { container, rerender } = render(
+      <>
+        <LiveActivityBar.Dock>
+          <LiveActivityBar status="working" docked defaultExpanded={false} stepLabel="处理中 · 整理报价单">
+            <LiveActivityBar.Panel />
+          </LiveActivityBar>
+          <PromptBar dockedTop>
+            <PromptBar.Input />
+            <PromptBar.Toolbar trailingSlot={<PromptBar.SubmitOrStopButton />} />
+          </PromptBar>
+        </LiveActivityBar.Dock>
+
+        <ApprovalCard
+          fiberId="fiber-c1-kbd"
+          decisionState="pending"
+          horizon={{ kind: "once_this_turn" }}
+          question="允许本次整理草稿？"
+          onApprove={() => {}}
+          onReject={() => {}}
+        />
+
+        <ArtifactRefCard
+          kind="note"
+          title="厨房报价对比"
+          metaLabel="动态笔记 · 第 4 版"
+          onOpen={() => {}}
+        />
+
+        <MessageTurn role="assistant" turnId="a-compact">
+          <MessageTurn.AssistantBody
+            actionsSlot={
+              <MessageTurn.Actions compactIcons>
+                <MessageTurn.ActionButton icon="copy" onClick={onCopy}>
+                  复制回复
+                </MessageTurn.ActionButton>
+              </MessageTurn.Actions>
+            }
+          />
+        </MessageTurn>
+      </>,
+    );
+
+    // #1: PromptBar defaults to compact single-row textarea and LiveActivityBar exposes data-docked="true"
+    const textarea = screen.getByLabelText("给 Silan 的指令输入") as HTMLTextAreaElement;
+    expect(textarea.getAttribute("rows")).toBe("1");
+    expect(container.querySelector('[data-live-activity-bar]')?.getAttribute("data-docked")).toBe("true");
+    expect(container.querySelector('[data-prompt-bar]')?.getAttribute("data-docked-top")).toBe("true");
+
+    // #3: Card 1 confirm button uses 12px vector return glyph inside <kbd> (no sunken monospace "↵")
+    const approveOnceBtn = screen.getByRole("button", { name: "同意本次" });
+    expect(approveOnceBtn.textContent).not.toContain("↵");
+    expect(approveOnceBtn.querySelector('kbd [data-kbd-icon="corner-down-left"]')).toBeTruthy();
+
+    // #9: Compact ArtifactRefCard defaults to quiet chevron without repeated blue "打开原件" label
+    const compactCard = screen.getByRole("button", { name: /厨房报价对比/ });
+    expect(compactCard.textContent).not.toContain("打开原件");
+    expect(compactCard.querySelector('[data-icon-name="chevron-right"]')).toBeTruthy();
+
+    // #11: MessageTurn.Actions compactIcons renders icon-only button with preserved accessible name
+    const copyAction = screen.getByRole("button", { name: "复制回复" });
+    expect(copyAction.getAttribute("data-icon-only")).toBe("true");
+    expect(copyAction.textContent).toBe("");
+    fireEvent.click(copyAction);
+    expect(onCopy).toHaveBeenCalledTimes(1);
+
+    // Explicit openLabel on compact & default openLabel on preview still work cleanly
+    rerender(
+      <>
+        <ArtifactRefCard
+          kind="note"
+          title="自定义标签行卡"
+          metaLabel="动态笔记"
+          openLabel="查看原件"
+          onOpen={() => {}}
+        />
+        <ArtifactRefCard
+          variant="preview"
+          kind="surface"
+          title="花材进货核价表"
+          metaLabel="今天 14:20"
+          onOpen={() => {}}
+        />
+      </>,
+    );
+    expect(screen.getByRole("button", { name: /自定义标签行卡/ }).textContent).toContain("查看原件");
+    expect(screen.getByRole("button", { name: /花材进货核价表/ }).textContent).toContain("打开原件");
   });
 });
 

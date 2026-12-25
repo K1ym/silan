@@ -54,7 +54,7 @@ export function ArtifactRefCard({
   updatedLabel,
   offlineAvailable = false,
   thumbnailSlot,
-  openLabel = "打开原件",
+  openLabel,
   onOpen,
   className,
   ...rest
@@ -98,8 +98,8 @@ export function ArtifactRefCard({
           </span>
         </span>
 
-        <span className={styles.openLink}>
-          <span>{openLabel}</span>
+        <span className={styles.compactChevron}>
+          {openLabel ? <span className={styles.compactOpenLabel}>{openLabel}</span> : null}
           <Icon name="chevron-right" size="xs" />
         </span>
       </button>
@@ -108,6 +108,7 @@ export function ArtifactRefCard({
 
   const resolvedKindLabel = kindLabel ?? DEFAULT_KIND_LABEL[kind];
   const rightMeta = badgeLabel ?? (offlineAvailable ? "离线可用" : undefined);
+  const resolvedPreviewOpenLabel = openLabel ?? "打开原件";
 
   return (
     <button
@@ -141,7 +142,7 @@ export function ArtifactRefCard({
       <span className={styles.previewFoot}>
         <span>{updatedLabel ?? metaLabel}</span>
         <span className={styles.openLink}>
-          <span>{openLabel}</span>
+          <span>{resolvedPreviewOpenLabel}</span>
           <Icon name="chevron-right" size="xs" />
         </span>
       </span>

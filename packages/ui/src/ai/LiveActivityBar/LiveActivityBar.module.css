@@ -1,14 +1,48 @@
 @layer components {
-  /* Same-width dock wrapper ensuring mathematically identical width between LiveActivityBar and PromptBar */
+  /* Same-width dock wrapper: single unified R20 outer silhouette & elevation across LiveActivityBar + PromptBar */
   .dock {
+    position: relative;
     width: 100%;
     max-width: var(--stream-max-width);
     display: flex;
     flex-direction: column;
     min-width: 0;
+    border-radius: var(--radius-2xl);
+    transition: box-shadow var(--duration-popover-in) var(--ease-out);
   }
 
-  /* Single continuous shell: collapsed 40px lip -> in-place seamless upward expansion, 100% width */
+  .dock:has(> [data-live-activity-bar][data-docked="true"]) {
+    box-shadow: var(--shadow-dock-drop-md);
+  }
+
+  .dock:has(> [data-live-activity-bar][data-docked="true"]):focus-within {
+    box-shadow: var(--shadow-dock-drop-focus);
+  }
+
+  .dock:has(> [data-live-activity-bar][data-docked="true"][data-expanded="true"]) {
+    box-shadow: var(--shadow-dock-drop-lg);
+  }
+
+  .dock:has(> [data-live-activity-bar][data-docked="true"])::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: 3;
+    box-shadow: var(--shadow-dock-ring);
+    transition: box-shadow var(--duration-micro) var(--ease-out);
+  }
+
+  .dock:has(> [data-live-activity-bar][data-docked="true"]):focus-within::after {
+    box-shadow: var(--shadow-dock-ring-focus);
+  }
+
+  .dock:has(> [data-live-activity-bar][data-docked="true"][data-expanded="true"])::after {
+    box-shadow: var(--shadow-dock-ring-expanded);
+  }
+
+  /* Single continuous shell: collapsed compact lip -> in-place seamless upward expansion, 100% width */
   .shell {
     position: relative;
     z-index: 1;
@@ -26,8 +60,11 @@
   }
 
   .shellDocked {
-    margin-bottom: -14px;
-    padding-bottom: 14px;
+    border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+  }
+
+  .dock > .shellDocked {
+    box-shadow: none;
   }
 
   .shellStandalone {
@@ -35,15 +72,19 @@
     box-shadow: var(--shadow-sm);
   }
 
-  /* Level 3 pure solid elevated surface (includes dark 0.5px specular top highlight, ZERO backdrop-filter) */
+  /* Level 3 pure solid elevated surface (ZERO backdrop-filter; docked uses unified .dock elevation) */
   .shellExpanded {
     background-color: var(--color-bg-elevated);
     box-shadow: var(--shadow-lg);
   }
 
+  .dock > .shellDocked.shellExpanded {
+    box-shadow: none;
+  }
+
   .headRow {
-    min-height: var(--live-tray-height);
-    padding: 5px 14px 5px var(--space-3);
+    min-height: 38px;
+    padding: 5px var(--space-3);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -268,7 +309,8 @@
 
   .stepNode {
     width: 16px;
-    height: 20px;
+    height: 18px;
+    margin-top: 1px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -288,7 +330,7 @@
     width: var(--hairline);
     flex: 1;
     min-height: 8px;
-    margin-top: 3px;
+    margin-top: 2px;
     background-color: var(--color-border-hairline);
   }
 

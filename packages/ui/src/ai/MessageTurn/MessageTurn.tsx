@@ -1,7 +1,10 @@
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode, Ref } from "react";
+import { createContext, useContext } from "react";
+import { Icon, Tooltip, type IconName } from "../../components/index.ts";
 import { cx } from "../../foundation/index.ts";
-import { Icon, type IconName } from "../../components/index.ts";
 import styles from "./MessageTurn.module.css";
+
+const MessageTurnActionsContext = createContext<{ compactIcons: boolean }>({ compactIcons: false });
 
 export type MessageTurnRole = "user" | "assistant";
 
@@ -35,6 +38,8 @@ export interface MessageTurnAssistantBodyProps extends HTMLAttributes<HTMLDivEle
 
 export interface MessageTurnActionsProps extends HTMLAttributes<HTMLDivElement> {
   ref?: Ref<HTMLDivElement>;
+  /** Renders icon-only ghost buttons with hover tooltips for ultra-quiet Codex-style turn actions. */
+  compactIcons?: boolean;
   children: ReactNode;
 }
 
@@ -122,11 +127,26 @@ function MessageTurnAssistantBody({
   );
 }
 
-function MessageTurnActions({ ref, className, children, ...rest }: MessageTurnActionsProps) {
+function MessageTurnActions({
+  ref,
+  compactIcons = false,
+  className,
+  children,
+  ...rest
+}: MessageTurnActionsProps) {
   return (
-    <div ref={ref} role="toolbar" aria-label="回复操作" className={cx(styles.actions, className)} {...rest}>
-      {children}
-    </div>
+    <MessageTurnActionsContext.Provider value={{ compactIcons }}>
+      <div
+        ref={ref}
+        role="toolbar"
+        aria-label="回复操作"
+        data-compact-icons={compactIcons ? "true" : undefined}
+        className={cx(styles.actions, compactIcons && styles.actionsCompact, className)}
+        {...rest}
+      >
+        {compactIcons ? <Tooltip.Provider>{children}</Tooltip.Provider> : children}
+      </div>
+    </MessageTurnActionsContext.Provider>
   );
 }
 
@@ -137,21 +157,39 @@ function MessageTurnActionButton({
   type = "button",
   className,
   children,
+  "aria-label": ariaLabelProp,
   ...rest
 }: MessageTurnActionButtonProps) {
+  const { compactIcons } = useContext(MessageTurnActionsContext);
   const effectiveIcon = copied ? "check" : icon;
-  return (
+  const isIconOnly = compactIcons && Boolean(effectiveIcon);
+  const derivedLabel = typeof children === "string" ? children : undefined;
+  const resolvedAriaLabel = ariaLabelProp ?? (isIconOnly ? derivedLabel : undefined);
+
+  const buttonEl = (
     <button
       ref={ref}
       type={type}
+      aria-label={resolvedAriaLabel}
       data-copied={copied ? "true" : undefined}
-      className={cx(styles.actionBtn, copied && styles.copied, className)}
+      data-icon-only={isIconOnly ? "true" : undefined}
+      className={cx(
+        styles.actionBtn,
+        isIconOnly && styles.actionBtnIconOnly,
+        copied && styles.copied,
+        className,
+      )}
       {...rest}
     >
       {effectiveIcon ? <Icon name={effectiveIcon} size="xs" /> : null}
-      <span>{children}</span>
+      {isIconOnly ? null : <span>{children}</span>}
     </button>
   );
+
+  if (isIconOnly && (derivedLabel || children)) {
+    return <Tooltip content={children}>{buttonEl}</Tooltip>;
+  }
+  return buttonEl;
 }
 
 export const MessageTurn = Object.assign(MessageTurnRoot, {

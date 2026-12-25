@@ -490,7 +490,7 @@ function PromptBarInput({
   return (
     <textarea
       ref={assignRef}
-      rows={2}
+      rows={1}
       value={value}
       disabled={isDisabled}
       placeholder={placeholder}

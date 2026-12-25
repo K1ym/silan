@@ -220,6 +220,7 @@ function LiveActivityBarRoot({
         aria-label={rest["aria-label"] ?? "实时执行状态栏"}
         data-live-activity-bar=""
         data-status={status}
+        data-docked={docked ? "true" : "false"}
         data-expanded={expanded ? "true" : "false"}
         data-dock-mode={dockMode}
         className={cx(

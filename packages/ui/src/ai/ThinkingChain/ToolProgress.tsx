@@ -227,6 +227,9 @@ function ToolProgressStep({
   };
 
   const fallback = renderStatusFallbackNode(status);
+  const isDotNode =
+    !showSourceNode &&
+    (status === "active" || status === "pending" || status === "blocked" || status === "suspended");
   const primaryNode = showSourceNode ? (
     <AiSourceIcon
       spec={sourceIcon}
@@ -254,6 +257,7 @@ function ToolProgressStep({
       <div className={styles.railCol}>
         <span
           aria-hidden={hasDetailContent || undefined}
+          data-node-kind={isDotNode ? "dot" : "icon"}
           className={cx(
             styles.node,
             hasDetailContent && styles.nodeInteractive,
@@ -284,7 +288,12 @@ function ToolProgressStep({
               <span className={styles.headLine}>
                 <span>{title}</span>
                 {durationLabel ? <span className={styles.duration}>{durationLabel}</span> : null}
-                <span className={styles.detailToggleHint}>{detailOpen ? "收起详情" : "查看详情"}</span>
+                <span className={styles.detailAffordance} aria-hidden="true">
+                  <span className={styles.detailToggleHint}>{detailOpen ? "收起" : "详情"}</span>
+                  <span className={styles.detailToggleChev}>
+                    <Icon name="chevron-down" size="xs" />
+                  </span>
+                </span>
               </span>
             </button>
           ) : (
