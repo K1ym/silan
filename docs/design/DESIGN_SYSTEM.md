@@ -180,7 +180,7 @@ npx tsc --noEmit
 | 0 · 基础总览 | 9 项基础决定与前期视觉探索 | [对标评审（已归档）](../archive/research/foundation-specimen-critique.md)、[旧视觉方向调研（已归档）](../archive/research/visual-direction-references.md)；早期样张与两版颜色探索已[归档](../archive/README.md) | 已归档，由阶段 `1a` 接替 |
 | 1a · 颜色与字体 | 只确定颜色、字体及其渲染质感（已移除过早的三栏界面原型） | [颜色规范](foundations/color.md)、[字体规范](foundations/typography.md) + 纯色板字阶样张 [foundations-type-color.html](prototypes/foundations-type-color.html) | **已锁定核心决策（Lev：B / B / A）** |
 | 1b · 其余基础（已定稿） | ③ 间距与布局栅格、④ 形状与层次、⑤ 图标、⑥ 动效、⑦ 文案与语气 | [间距与布局栅格](foundations/spacing-layout.md)、[形状、圆角与层次](foundations/shape-elevation.md)、[图标体系](foundations/iconography.md) + [foundations-layout-shape-icons.html](prototypes/foundations-layout-shape-icons.html)；[动效规范](foundations/motion.md)、[文案与语气](foundations/voice-copy.md) + [foundations-motion-copy.html](prototypes/foundations-motion-copy.html) | **已全部定稿锁定（Lev：前三项 A/A/A/A，后两项 `#5–#7 = A/A/A`：取消离页汇报 450 字机械上限、强化审批卡四级时间/有效期区分；未来 Lucide 与按需 `motion` 暂不装依赖）** |
-| 2 · 基础组件 | 按依赖顺序逐个建设（按钮、输入、选择、菜单、对话框、列表、标签页……），每个含结构、尺寸、全部状态、无障碍与用法；同步推进开源原语/组件库 Build vs. Adopt 选型与门禁 v1 → v2 前置升级 | 组件规范 + 样张 + Build vs. Adopt 选型 + 门禁 v1 → v2 | **下一待启动阶段**（门禁 v2 已就绪，仅根 `devDependencies`，0 运行时 UI 依赖、0 组件，`components: []`） |
+| 2 · 基础组件 | 按依赖顺序逐个建设（按钮、输入、选择、菜单、对话框、列表、标签页……），每个含结构、尺寸、全部状态、无障碍与用法（门禁 v2 已就绪，聚焦组件规范与选型落地） | 组件规范 + 样张 + Build vs. Adopt 选型（门禁 v2 已就绪） | **下一待启动阶段**（门禁 v2 已就绪，仅根 `devDependencies`，0 运行时 UI 依赖、0 组件，`components: []`） |
 | 3 · 智能体组件 | 消息、输入区、思考中、工具进展、确认、成果引用等 | 同上 | 未开始 |
 | 4 · 交互模式 | 人机交接、成果审阅与手改、托付与撤回、跨设备接续等 | 模式规范 + 样张 | 未开始 |
 | 5 · 页面 | 主窗口与各工作面，由前面各层组合而成 | 页面原型 → 生产实现 | 未开始 |

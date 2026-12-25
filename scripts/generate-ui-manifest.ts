@@ -10,6 +10,7 @@ import {
   findExampleFilesForComponent,
   getParsedCached,
   scanForbiddenRuntimeIo,
+  validateUiRootBarrel,
 } from "./design-system/ast-guard.ts";
 import {
   extractFoundationTokens,
@@ -19,6 +20,7 @@ import {
 import { isFrontendTestFile, scanFrontendRoots } from "./design-system/fs-guard.ts";
 import {
   detectSourceScope,
+  validateGlobPatternEdge,
   validateImportEdge,
 } from "./design-system/import-graph.ts";
 import {
@@ -64,9 +66,11 @@ function validateDeclaredComponents(
     return;
   }
 
+  let uiPkgExists = false;
   let uiPkgExports: Record<string, unknown> | null = null;
   const uiPkgPath = path.join(rootDir, "packages/ui/package.json");
   if (fs.existsSync(uiPkgPath)) {
+    uiPkgExists = true;
     try {
       const pkg = JSON.parse(fs.readFileSync(uiPkgPath, "utf8")) as { exports?: unknown };
       if (isPlainObject(pkg.exports)) uiPkgExports = pkg.exports;
@@ -75,6 +79,7 @@ function validateDeclaredComponents(
     }
   }
 
+  let hasPublicComponent = false;
   const seenIds = new Set<string>();
   for (const item of rawComponents) {
     if (!isPlainObject(item)) {
@@ -98,8 +103,8 @@ function validateDeclaredComponents(
       );
       continue;
     }
-    if (typeof entry !== "string" || !isSafeRepoRelativePosixPath(entry) || !entry.startsWith(`packages/ui/src/${layer}/`)) {
-      errors.push(`Component '${id}' has invalid entry path '${String(entry)}' (must reside under packages/ui/src/${layer}/)`);
+    if (typeof entry !== "string" || !isSafeRepoRelativePosixPath(entry) || !entry.startsWith(`packages/ui/src/${layer}/`) || isFrontendTestFile(entry)) {
+      errors.push(`Component '${id}' has invalid entry path '${String(entry)}' (must be a non-test file under packages/ui/src/${layer}/)`);
       continue;
     }
     if (
@@ -150,9 +155,12 @@ function validateDeclaredComponents(
       }
     }
 
-    // m3: Require package.json exports subpath only for PUBLIC_COMPONENT_LAYERS (packages/ui may intentionally hide ./primitives)
-    if (uiPkgExports && isPublicComponentLayer(layer) && !Object.hasOwn(uiPkgExports, `./${layer}`)) {
-      errors.push(`packages/ui/package.json exports is missing public subpath './${layer}' required by component '${id}'`);
+    // m3 & R2-m2: Require package.json exports subpath for PUBLIC_COMPONENT_LAYERS (and require "exports" field itself when package.json exists)
+    if (isPublicComponentLayer(layer)) {
+      hasPublicComponent = true;
+      if (uiPkgExports && !Object.hasOwn(uiPkgExports, `./${layer}`)) {
+        errors.push(`packages/ui/package.json exports is missing public subpath './${layer}' required by component '${id}'`);
+      }
     }
 
     if (!Array.isArray(examples) || examples.length === 0) {
@@ -182,6 +190,10 @@ function validateDeclaredComponents(
         errors.push(`Component '${id}' example file '${ex.file}' does not export '${ex.exportName}'`);
       }
     }
+  }
+
+  if (uiPkgExists && hasPublicComponent && !uiPkgExports) {
+    errors.push(`packages/ui/package.json must declare an "exports" map exposing public component layers`);
   }
 }
 
@@ -378,20 +390,40 @@ export function validateDesignSystem(rootDir: string): DesignSystemValidationRes
 
     scanBannedBrandTermsInText(rel, entry.src, undefined, errors);
 
+    // R2-B1: Enforce packages/ui/src/index.ts as a pure public-layer barrel re-exporter only
+    if (rel === "packages/ui/src/index.ts") {
+      validateUiRootBarrel(rootDir, rel, effectiveLayers.application, parseCache, errors);
+    }
+
     const specifiers = extractAllSpecifiers(entry, rel, errors);
     for (const s of specifiers) {
-      validateImportEdge(
-        rootDir,
-        rel,
-        scope,
-        s.specifier,
-        s.line,
-        effectiveLayers,
-        primitivesAdapterPackages,
-        declaredAssets,
-        tsconfigCache,
-        errors,
-      );
+      if (s.kind === "import-meta-glob") {
+        validateGlobPatternEdge(
+          rootDir,
+          rel,
+          scope,
+          s.specifier,
+          s.line,
+          effectiveLayers,
+          primitivesAdapterPackages,
+          declaredAssets,
+          tsconfigCache,
+          errors,
+        );
+      } else {
+        validateImportEdge(
+          rootDir,
+          rel,
+          scope,
+          s.specifier,
+          s.line,
+          effectiveLayers,
+          primitivesAdapterPackages,
+          declaredAssets,
+          tsconfigCache,
+          errors,
+        );
+      }
     }
 
     const isExample = rel.endsWith(".examples.tsx");
@@ -418,6 +450,45 @@ export function validateDesignSystem(rootDir: string): DesignSystemValidationRes
     scanBannedBrandTermsInText(rel, entry.src, undefined, errors);
     const specifiers = extractAllSpecifiers(entry, rel, errors);
     for (const s of specifiers) {
+      if (s.kind === "import-meta-glob") {
+        validateGlobPatternEdge(
+          rootDir,
+          rel,
+          scope,
+          s.specifier,
+          s.line,
+          effectiveLayers,
+          primitivesAdapterPackages,
+          declaredAssets,
+          tsconfigCache,
+          errors,
+        );
+      } else {
+        validateImportEdge(
+          rootDir,
+          rel,
+          scope,
+          s.specifier,
+          s.line,
+          effectiveLayers,
+          primitivesAdapterPackages,
+          declaredAssets,
+          tsconfigCache,
+          errors,
+        );
+      }
+    }
+  }
+
+  // R2-M3: Ambient declaration files (*.d.ts): brand hygiene, syntax, AND specifier/import-graph guard!
+  for (const rel of inventory.declarationFiles) {
+    const entry = getParsedCached(rootDir, rel, parseCache, errors);
+    if (!entry) continue;
+    scanBannedBrandTermsInText(rel, entry.src, undefined, errors);
+    const scope = detectSourceScope(rel, false);
+    if (!scope) continue;
+    const specifiers = extractAllSpecifiers(entry, rel, errors);
+    for (const s of specifiers) {
       validateImportEdge(
         rootDir,
         rel,
@@ -431,13 +502,6 @@ export function validateDesignSystem(rootDir: string): DesignSystemValidationRes
         errors,
       );
     }
-  }
-
-  // Ambient declaration files (*.d.ts): brand hygiene & syntax check
-  for (const rel of inventory.declarationFiles) {
-    const entry = getParsedCached(rootDir, rel, parseCache, errors);
-    if (!entry) continue;
-    scanBannedBrandTermsInText(rel, entry.src, undefined, errors);
   }
 
   // CSS AST policy + @import layer check

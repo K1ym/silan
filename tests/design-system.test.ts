@@ -1285,7 +1285,7 @@ test("DESIGN-SYSTEM-V2 (R1 negative B1): Rejects cross-layer forwarding, externa
         `export { Button } from "./Button.tsx";\nexport * as Prim from "../primitives/index.ts";\n`,
       );
     },
-    /forbids cross-layer namespace re-export 'export \* as Prim/,
+    /forbids namespace re-export 'export \* as Prim/,
   );
 
   assert7LayerFails(
@@ -1325,7 +1325,7 @@ test("DESIGN-SYSTEM-V2 (R1 negative B1): Rejects cross-layer forwarding, externa
       );
       writeFixtureFile(d, "packages/ui/src/components/index.ts", `export * from "./Button.tsx";\n`);
     },
-    /cannot transitively re-export 'ButtonBase' originating outside layer 'components'/,
+    /cannot forward exports from outside layer 'components'.*via 'packages\/ui\/src\/components\/Button\.tsx'/,
   );
 });
 
@@ -1486,5 +1486,366 @@ test("DESIGN-SYSTEM-V2 (R1 negative B3, M1, M3): Rejects @silan/ui traversal, TS
       (d) => writeFixtureFile(d, "apps/web/src/App.tsx", `import x from "${badPkg}";\nexport const App = () => x;\n`),
       /imported forbidden\/excluded package/,
     );
+  }
+});
+
+test("DESIGN-SYSTEM-V2 (R2 positive): Nested CSS var() fallbacks, local `const fetch = onPress`, clean root barrel packages/ui/src/index.ts, Studio import.meta.glob, and exact tsconfig paths pass", (t) => {
+  const tmpRoot = createValid7LayerFixture(t);
+
+  // R2-M1: Legal nested var() fallbacks in CSS (must NOT false-positive!)
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/components/Button.module.css",
+    `.root {
+  background-color: var(--color-accent-solid, var(--color-text-primary));
+  color: var(--color-accent-on-solid, var(--color-bg-canvas));
+  border-radius: var(--radius-md, var(--radius-lg));
+  font-weight: var(--weight-medium);
+  padding: var(--space-2) var(--space-3);
+}
+
+.nestedCalc {
+  border-radius: calc(var(--radius-lg, var(--radius-md)) - var(--space-1-5));
+}
+`,
+  );
+
+  // R2-m1: Local variable shadowing `const fetch = onPress` must NOT false-positive!
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/components/Button.tsx",
+    `import type { ReactNode } from "react";
+import { ButtonBase } from "../primitives/index.ts";
+import styles from "./Button.module.css";
+
+export interface ButtonProps {
+  label: string;
+  icon?: ReactNode;
+  children?: ReactNode;
+  onPress?: () => void;
+}
+
+export function Button({ label, icon, children, onPress }: ButtonProps) {
+  const fetch = onPress;
+  const trigger = () => {
+    fetch?.();
+  };
+  return (
+    <ButtonBase className={styles.root} onClick={trigger}>
+      {icon}
+      {label}
+      {children}
+    </ButtonBase>
+  );
+}
+`,
+  );
+
+  // R2-B1: Clean root barrel re-exporting ONLY public application-allowed layer barrels
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/index.ts",
+    `export * from "./components/index.ts";
+export * from "./ai/index.ts";
+`,
+  );
+
+  // R2-M3: Studio legitimately using import.meta.glob for *.examples.tsx
+  writeFixtureFile(
+    tmpRoot,
+    "apps/ui-docs/src/App.tsx",
+    `import "../../../packages/ui/src/foundation/tokens.css";
+import styles from "./Studio.module.css";
+
+export const exampleModules = import.meta.glob([
+  "../../../packages/ui/src/**/*.examples.tsx",
+  "./examples/**/*.examples.tsx",
+]);
+
+export function StudioApp() {
+  return <main className={styles.shell}>{Object.keys(exampleModules).length}</main>;
+}
+`,
+  );
+
+  // R2-m3: Exact (non-wildcard) tsconfig path matches exact key only (not prefix collision!)
+  writeFixtureFile(
+    tmpRoot,
+    "apps/web/tsconfig.json",
+    `${JSON.stringify({ compilerOptions: { paths: { "@config": ["./src/config.ts"] } } }, null, 2)}\n`,
+  );
+  writeFixtureFile(tmpRoot, "apps/web/src/config.ts", `export const appName = "Silan";\n`);
+  writeFixtureFile(
+    tmpRoot,
+    "apps/web/src/App.tsx",
+    `import "@silan/ui/foundation/tokens.css";
+import { Button } from "@silan/ui";
+import { appName } from "@config";
+import styles from "./App.module.css";
+
+export function App() {
+  return <div className={styles.viewport}><Button label={appName} /></div>;
+}
+`,
+  );
+
+  regenerateManifestInFixture(tmpRoot);
+  const result = validateDesignSystem(tmpRoot);
+  assert.deepStrictEqual(result.errors, [], `R2 positive fixture unexpectedly failed:\n${result.errors.join("\n")}`);
+});
+
+test("DESIGN-SYSTEM-V2 (R2 negative B1): Rejects two-hop non-relative/namespace barrel smuggling and impure packages/ui/src/index.ts root barrel", (t) => {
+  assert7LayerFails(
+    t,
+    "two-hop non-relative re-export via helper (components -> @silan/ui/primitives)",
+    (d) => {
+      writeFixtureFile(d, "packages/ui/src/components/reexport.ts", `export { ButtonBase } from "@silan/ui/primitives";\n`);
+      writeFixtureFile(d, "packages/ui/src/components/index.ts", `export { Button } from "./Button.tsx";\nexport * from "./reexport.ts";\n`);
+    },
+    /cannot re-export external module '@silan\/ui\/primitives'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "two-hop primitives re-exporting @base-ui/react via helper",
+    (d) => {
+      writeFixtureFile(d, "packages/ui/src/primitives/reexport.ts", `export { Button } from "@base-ui/react/button";\n`);
+      writeFixtureFile(d, "packages/ui/src/primitives/index.ts", `export { ButtonBase } from "./ButtonBase.tsx";\nexport * from "./reexport.ts";\n`);
+    },
+    /cannot re-export external module '@base-ui\/react\/button'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "same-layer barrel namespace re-export hiding stealth component (export * as LocalNs)",
+    (d) => {
+      writeFixtureFile(d, "packages/ui/src/components/Stealth.tsx", `export function Stealth() { return <div />; }\n`);
+      writeFixtureFile(d, "packages/ui/src/components/index.ts", `export { Button } from "./Button.tsx";\nexport * as LocalNs from "./Stealth.tsx";\n`);
+    },
+    /forbids namespace re-export 'export \* as LocalNs/,
+  );
+
+  assert7LayerFails(
+    t,
+    "root barrel packages/ui/src/index.ts local declaration",
+    (d) => writeFixtureFile(d, "packages/ui/src/index.ts", `export function RootSneak() { return null; }\n`),
+    /root barrel '@silan\/ui' cannot define local declarations/,
+  );
+
+  assert7LayerFails(
+    t,
+    "root barrel packages/ui/src/index.ts export default",
+    (d) => writeFixtureFile(d, "packages/ui/src/index.ts", `export default function BadRoot() { return null; }\n`),
+    /root barrel '@silan\/ui' forbids 'export default'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "root barrel packages/ui/src/index.ts pointing to internal non-barrel file",
+    (d) => writeFixtureFile(d, "packages/ui/src/index.ts", `export { Button } from "./components/Button.tsx";\n`),
+    /root barrel '@silan\/ui' may only re-export public layer barrels/,
+  );
+
+  assert7LayerFails(
+    t,
+    "root barrel packages/ui/src/index.ts external re-export",
+    (d) => writeFixtureFile(d, "packages/ui/src/index.ts", `export { Button } from "@base-ui/react/button";\n`),
+    /root barrel '@silan\/ui' cannot re-export external module '@base-ui\/react\/button'/,
+  );
+});
+
+test("DESIGN-SYSTEM-V2 (R2 negative B2, B3, m2, m3): Rejects runtime importing tests, multi-target tsconfig fallback escape, array extends, #subpath, bare ?query bypass, exact path non-prefix, and omitted package.json exports", (t) => {
+  // R2-B2: Non-test runtime importing test files (with & without extension) + barrel exporting test file
+  assert7LayerFails(
+    t,
+    "apps/web runtime importing extensionless ../tests/leak.test",
+    (d) => {
+      writeFixtureFile(d, "apps/web/tests/leak.test.ts", `export const leaked = 1;\n`);
+      writeFixtureFile(d, "apps/web/src/App.tsx", `import { leaked } from "../tests/leak.test";\nexport const App = () => leaked;\n`);
+    },
+    /non-test runtime source cannot import test file/,
+  );
+  assert7LayerFails(
+    t,
+    "packages/ui component importing colocated ./evil.test",
+    (d) => {
+      writeFixtureFile(d, "packages/ui/src/components/evil.test.ts", `export const evil = 1;\n`);
+      writeFixtureFile(d, "packages/ui/src/components/Button.tsx", `import { evil } from "./evil.test";\nexport function Button({ label }: { label: string }) { return <button>{label}{evil}</button>; }\n`);
+    },
+    /non-test runtime source cannot import test file/,
+  );
+  assert7LayerFails(
+    t,
+    "layer barrel re-exporting test file",
+    (d) => {
+      writeFixtureFile(d, "packages/ui/src/components/evil.test.ts", `export const Evil = () => null;\n`);
+      writeFixtureFile(d, "packages/ui/src/components/index.ts", `export { Button } from "./Button.tsx";\nexport { Evil } from "./evil.test.ts";\n`);
+    },
+    /cannot re-export test file/,
+  );
+
+  // R2-B3: Multi-target tsconfig paths fallback escape
+  assert7LayerFails(
+    t,
+    "tsconfig multi-target paths with second candidate escaping to primitives",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "apps/web/tsconfig.json",
+        `${JSON.stringify({ compilerOptions: { paths: { "@safe/*": ["./src/*", "../../packages/ui/src/primitives/*"] } } }, null, 2)}\n`,
+      );
+      writeFixtureFile(d, "apps/web/src/App.tsx", `import { ButtonBase } from "@safe/index.ts";\nexport const App = () => ButtonBase;\n`);
+    },
+    /forbidden bypass dependency: 'application' cannot import 'primitives' directly/,
+  );
+
+  // R2-B3: TS 5+ array `extends`
+  assert7LayerFails(
+    t,
+    "tsconfig array extends pointing to primitives",
+    (d) => {
+      writeFixtureFile(d, "apps/web/tsconfig.base-a.json", `${JSON.stringify({ compilerOptions: { paths: { "@prim/*": ["../../packages/ui/src/primitives/*"] } } }, null, 2)}\n`);
+      writeFixtureFile(d, "apps/web/tsconfig.base-b.json", `${JSON.stringify({ compilerOptions: { paths: { "@local/*": ["./src/*"] } } }, null, 2)}\n`);
+      writeFixtureFile(d, "apps/web/tsconfig.json", `${JSON.stringify({ extends: ["./tsconfig.base-a.json", "./tsconfig.base-b.json"] }, null, 2)}\n`);
+      writeFixtureFile(d, "apps/web/src/App.tsx", `import { ButtonBase } from "@prim/index.ts";\nexport const App = () => ButtonBase;\n`);
+    },
+    /forbidden bypass dependency: 'application' cannot import 'primitives' directly/,
+  );
+
+  // R2-B3: Unresolved `#*` subpath import fail-closed
+  assert7LayerFails(
+    t,
+    "unresolved #primitives subpath import",
+    (d) => writeFixtureFile(d, "apps/web/src/App.tsx", `import { ButtonBase } from "#primitives/button";\nexport const App = () => ButtonBase;\n`),
+    /unresolved path alias '#primitives\/button'/,
+  );
+
+  // R2-B3: Bare package `?query` suffix bypass (`@base-ui/react?url`, `tldraw?import`, `node:fs?raw`)
+  assert7LayerFails(
+    t,
+    "bare @base-ui/react?url query bypass",
+    (d) => writeFixtureFile(d, "apps/web/src/App.tsx", `import x from "@base-ui/react?url";\nexport const App = () => x;\n`),
+    /directly imported primitives adapter package '@base-ui\/react\?url'/,
+  );
+  assert7LayerFails(
+    t,
+    "bare tldraw?import query bypass",
+    (d) => writeFixtureFile(d, "apps/web/src/App.tsx", `import x from "tldraw?import";\nexport const App = () => x;\n`),
+    /imported forbidden\/excluded package 'tldraw\?import'/,
+  );
+  assert7LayerFails(
+    t,
+    "bare node:fs?raw query bypass",
+    (d) => writeFixtureFile(d, "apps/web/src/App.tsx", `import x from "node:fs?raw";\nexport const App = () => x;\n`),
+    /forbidden Node builtin 'node:fs\?raw'/,
+  );
+
+  // R2-m2: packages/ui/package.json omitting "exports" when public components exist
+  assert7LayerFails(
+    t,
+    "packages/ui/package.json omitting exports map",
+    (d) => writeFixtureFile(d, "packages/ui/package.json", `${JSON.stringify({ name: "@silan/ui", version: "0.0.0", type: "module" }, null, 2)}\n`),
+    /packages\/ui\/package\.json must declare an "exports" map/,
+  );
+
+  // R2-m3: Exact (non-wildcard) tsconfig path must NOT match longer prefix `@base-ui/react`
+  assert7LayerFails(
+    t,
+    "non-wildcard tsconfig key '@base' must not swallow '@base-ui/react'",
+    (d) => {
+      writeFixtureFile(d, "apps/web/tsconfig.json", `${JSON.stringify({ compilerOptions: { paths: { "@base": ["./src/safe.ts"] } } }, null, 2)}\n`);
+      writeFixtureFile(d, "apps/web/src/App.tsx", `import { Button } from "@base-ui/react/button";\nexport const App = () => Button;\n`);
+    },
+    /directly imported primitives adapter package '@base-ui\/react\/button'/,
+  );
+});
+
+test("DESIGN-SYSTEM-V2 (R2 negative M1, M2, M3): Rejects @IMPORT/comments, nested bad var fallbacks, filter drop-shadow, @property, let/var/spread/identifier JSX styles, TSImportEquals, bad import.meta.glob, .d.ts leaks, and document/navigator/top/eval I/O", (t) => {
+  // R2-M1: CSS @IMPORT uppercase + comment, nested bad var fallbacks, filter drop-shadow, @property
+  const cssCases: ReadonlyArray<readonly [string, string, RegExp]> = [
+    ["uppercase @IMPORT with leading comment", `@IMPORT /* sneaky */ url(../ai/ApprovalCard.module.css);\n.root { color: var(--color-text-primary); }\n`, /reverse layer dependency forbidden/],
+    ["nested var() with raw hex fallback", `.root { color: var(--color-text-primary, #ff0000); }\n`, /hardcoded color '#ff0000'/],
+    ["nested var() with raw radius fallback", `.root { border-radius: var(--radius-md, 14px); }\n`, /hardcoded border-radius value '14px'/],
+    ["filter drop-shadow named color", `.root { filter: drop-shadow(0 2px 4px red); }\n`, /hardcoded named color 'red' in 'filter'/],
+    ["@property declaring reserved --color-*", `@property --color-sneak { syntax: "<color>"; inherits: false; initial-value: transparent; }\n`, /cannot declare reserved @property '--color-sneak'/],
+    ["@property with hardcoded initial-value color", `@property --btn-glow { syntax: "<color>"; inherits: false; initial-value: #2563EB; }\n`, /@property initial-value hardcoded color '#2563EB'/],
+  ];
+  for (const [label, css, expected] of cssCases) {
+    assert7LayerFails(t, label, (d) => writeFixtureFile(d, "packages/ui/src/components/Button.module.css", css), expected);
+  }
+
+  // R2-M2: JSX inline styles — let/var, duplicate-name shadowing, identifier prop values, JSXSpreadAttribute, reserved --color-*
+  {
+    const tmpRoot = createValid7LayerFixture(t);
+    writeFixtureFile(
+      tmpRoot,
+      "packages/ui/src/components/Button.tsx",
+      `let dynStyle = { color: "#2563EB" };
+const c = "#112233";
+const r = 14;
+export function Button({ label }: { label: string }) {
+  const s = { backgroundColor: "red" };
+  return (
+    <>
+      <button style={dynStyle}>{label}</button>
+      <div style={{ color: c, borderRadius: r, ["--color-hack" as string]: "var(--color-accent-solid)" }} />
+      <span {...{ style: { backdropFilter: "blur(12px)" } }} />
+      <p style={s} />
+    </>
+  );
+}
+export function Other() {
+  const s = { backgroundColor: "var(--color-bg-canvas)" };
+  return <p style={s} />;
+}
+`,
+    );
+    const result = validateDesignSystem(tmpRoot);
+    assert.ok(result.errors.some((e) => /JSX inline style hardcoded color '#2563EB'/.test(e)));
+    assert.ok(result.errors.some((e) => /JSX inline style hardcoded color '#112233'/.test(e)));
+    assert.ok(result.errors.some((e) => /JSX inline style 'borderRadius: 14'/.test(e)));
+    assert.ok(result.errors.some((e) => /JSX inline style cannot declare reserved design token '--color-hack'/.test(e)));
+    assert.ok(result.errors.some((e) => /JSX inline style 'backdropFilter' forbids blur/.test(e)));
+    assert.ok(result.errors.some((e) => /JSX inline style hardcoded named color 'red'/.test(e)));
+  }
+
+  // R2-M3: TSImportEqualsDeclaration, import.meta.glob escapes, ambient .d.ts leaks, host handles & eval/Function
+  assert7LayerFails(
+    t,
+    "TSImportEqualsDeclaration importing @base-ui/react",
+    (d) => writeFixtureFile(d, "apps/web/src/App.tsx", `import base = require("@base-ui/react");\nexport const App = () => base;\n`),
+    /directly imported primitives adapter package '@base-ui\/react'/,
+  );
+  assert7LayerFails(
+    t,
+    "apps/web import.meta.glob targeting primitives",
+    (d) => writeFixtureFile(d, "apps/web/src/App.tsx", `export const mods = import.meta.glob("../../../packages/ui/src/primitives/*.tsx");\n`),
+    /forbidden bypass dependency: 'application' cannot import 'primitives' directly/,
+  );
+  assert7LayerFails(
+    t,
+    "apps/web non-literal import.meta.glob",
+    (d) => writeFixtureFile(d, "apps/web/src/App.tsx", `const p = "./*.tsx";\nexport const mods = import.meta.glob(p);\n`),
+    /non-literal import\.meta\.glob\(\)/,
+  );
+  assert7LayerFails(
+    t,
+    "ambient apps/web/src/ambient.d.ts importing tldraw and @base-ui/react",
+    (d) => writeFixtureFile(d, "apps/web/src/ambient.d.ts", `export type Bad1 = import("tldraw").Editor;\nexport type Bad2 = import("@base-ui/react").ButtonProps;\n`),
+    /imported forbidden\/excluded package 'tldraw'/,
+  );
+
+  const ioCases: ReadonlyArray<readonly [string, string, RegExp]> = [
+    ["document.defaultView", `export function Button({ label }: { label: string }) { const v = document.defaultView; return <button>{label}{String(Boolean(v))}</button>; }\n`, /forbids sensitive host access 'document\.defaultView'/],
+    ["aliasing document handle", `export function Button({ label }: { label: string }) { const d = document; return <button>{label}{String(Boolean(d))}</button>; }\n`, /forbids aliasing or passing host handle 'document'/],
+    ["destructuring navigator.sendBeacon", `export function Button({ label }: { label: string }) { const { sendBeacon } = navigator; return <button onClick={() => void sendBeacon("/x")}>{label}</button>; }\n`, /forbids destructuring sensitive member 'navigator\.sendBeacon'/],
+    ["top.fetch escape", `export function Button({ label }: { label: string }) { void top.fetch("/api"); return <button>{label}</button>; }\n`, /forbids runtime network\/storage I\/O 'top\.fetch'/],
+    ["parent handle escape", `export function Button({ label }: { label: string }) { const p = parent; return <button>{label}{String(Boolean(p))}</button>; }\n`, /forbids referencing or passing global handle 'parent'/],
+    ["frames handle escape", `export function Button({ label }: { label: string }) { const f = frames; return <button>{label}{String(Boolean(f))}</button>; }\n`, /forbids referencing or passing global handle 'frames'/],
+    ["eval() call", `export function Button({ label }: { label: string }) { eval("1+1"); return <button>{label}</button>; }\n`, /forbids runtime network\/storage I\/O 'eval'/],
+    ["new Function() call", `export function Button({ label }: { label: string }) { const fn = new Function("return 1"); return <button>{label}{String(fn())}</button>; }\n`, /forbids runtime network\/storage I\/O 'Function'/],
+  ];
+  for (const [label, src, expected] of ioCases) {
+    assert7LayerFails(t, label, (d) => writeFixtureFile(d, "packages/ui/src/components/Button.tsx", src), expected);
   }
 });

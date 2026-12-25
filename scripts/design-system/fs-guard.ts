@@ -25,6 +25,7 @@ const ALLOWED_TEST_EXTENSIONS = new Set([".ts", ".tsx"]);
 const PARSABLE_SCRIPT_EXTENSIONS = new Set([".ts", ".tsx"]);
 const TSCONFIG_FILE_RX = /^tsconfig(?:\.[A-Za-z0-9_-]+)?\.json$/;
 const TEST_FILE_RX = /\.test\.tsx?$/;
+const TEST_SPECIFIER_RX = /(?:^|\/)tests\/|\.test(?:\.[A-Za-z0-9]+)?$/;
 
 const UI_PACKAGE_ROOT_ALLOWED_FILES = new Set([
   "package.json",
@@ -58,6 +59,11 @@ export function isFrontendTestFile(rel: string): boolean {
     rel.startsWith("apps/ui-docs/tests/") ||
     TEST_FILE_RX.test(rel)
   );
+}
+
+// Matches both full paths (foo.test.ts) and extensionless import targets (./evil.test, ../tests/leak)
+export function isFrontendTestSpecifier(rel: string): boolean {
+  return isFrontendTestFile(rel) || TEST_SPECIFIER_RX.test(rel);
 }
 
 export function scanFrontendRoots(

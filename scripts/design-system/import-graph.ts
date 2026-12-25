@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { builtinModules } from "node:module";
 import path from "node:path";
+import { isFrontendTestSpecifier } from "./fs-guard.ts";
 import {
   LAYER_RANK,
   MANIFEST_REL_PATH,
@@ -17,7 +18,6 @@ const NODE_BUILTINS = new Set([
   ...builtinModules.map((m) => (m.startsWith("node:") ? m.slice(5) : `node:${m}`)),
 ]);
 
-// Test-only Node builtins allowed in *.test.ts(x) and */tests/** (never in runtime browser code)
 const TEST_ALLOWED_NODE_BUILTINS = new Set([
   "node:test",
   "node:assert",
@@ -80,10 +80,12 @@ export type ResolvedImportTarget =
   | { kind: "outside"; targetRel: string }
   | { kind: "external"; specifier: string };
 
-interface TsconfigPathRule {
+export interface TsconfigPathRule {
+  pattern: string;
+  hasWildcard: boolean;
   prefix: string;
   suffix: string;
-  targets: Array<{ baseDir: string; prefix: string; suffix: string }>;
+  targets: Array<{ baseDir: string; hasWildcard: boolean; prefix: string; suffix: string }>;
 }
 
 const isNodeBuiltin = (spec: string): boolean => {
@@ -95,8 +97,18 @@ const isNodeBuiltin = (spec: string): boolean => {
 const matchesPackage = (spec: string, pkgName: string): boolean =>
   spec === pkgName || spec.startsWith(`${pkgName}/`);
 
+// Strips `?query` and trailing `#hash` while preserving leading `#` for Node subpath imports (`#foo`)
+function stripQueryAndTrailingHash(spec: string): string {
+  const q = spec.indexOf("?");
+  const h = spec.indexOf("#", 1);
+  const cut = q === -1 ? h : h === -1 ? q : Math.min(q, h);
+  return cut === -1 ? spec : spec.slice(0, cut);
+}
+
 export function detectSourceScope(relPath: string, isTest: boolean = false): SourceScope | null {
-  if (relPath === "packages/ui/src/index.ts") return { kind: "ui-root", isTest };
+  if (relPath === "packages/ui/src/index.ts" || (relPath.startsWith("packages/ui/src/") && !relPath.slice("packages/ui/src/".length).includes("/"))) {
+    return { kind: "ui-root", isTest };
+  }
   if (relPath.startsWith("packages/ui/src/")) {
     const layer = relPath.slice("packages/ui/src/".length).split("/")[0];
     if (layer && isUiPackageLayer(layer)) return { kind: "ui", layer, isTest };
@@ -113,7 +125,6 @@ export function detectSourceScope(relPath: string, isTest: boolean = false): Sou
 }
 
 function stripJsoncCommentsAndTrailingCommas(raw: string): string {
-  // Strip // and /* */ comments outside string literals, then trailing commas
   let out = "";
   let inStr = false;
   let escape = false;
@@ -152,6 +163,7 @@ function getPackageRootForFile(relPath: string): string {
   return "";
 }
 
+// R2-B3 & R2-m3: Supports array `extends`, exact non-wildcard matching (`hasWildcard`), and all fallback targets
 export function loadTsconfigPathRules(
   rootDir: string,
   pkgRootRel: string,
@@ -160,15 +172,12 @@ export function loadTsconfigPathRules(
   if (cache.has(pkgRootRel)) return cache.get(pkgRootRel)!;
   const rules: TsconfigPathRule[] = [];
   const candidateFiles = pkgRootRel
-    ? [
-        path.join(rootDir, pkgRootRel, "tsconfig.app.json"),
-        path.join(rootDir, pkgRootRel, "tsconfig.json"),
-      ]
+    ? [path.join(rootDir, pkgRootRel, "tsconfig.app.json"), path.join(rootDir, pkgRootRel, "tsconfig.json")]
     : [path.join(rootDir, "tsconfig.json")];
 
   const seenPatterns = new Set<string>();
   const readConfig = (cfgPath: string, depth: number): void => {
-    if (depth > 4 || !fs.existsSync(cfgPath)) return;
+    if (depth > 5 || !fs.existsSync(cfgPath)) return;
     try {
       const parsed = JSON.parse(stripJsoncCommentsAndTrailingCommas(fs.readFileSync(cfgPath, "utf8")));
       if (!isPlainObject(parsed)) return;
@@ -180,33 +189,45 @@ export function loadTsconfigPathRules(
           if (seenPatterns.has(pattern) || !Array.isArray(rawTargets)) continue;
           seenPatterns.add(pattern);
           const starIdx = pattern.indexOf("*");
-          const prefix = starIdx === -1 ? pattern : pattern.slice(0, starIdx);
-          const suffix = starIdx === -1 ? "" : pattern.slice(starIdx + 1);
+          const hasWildcard = starIdx !== -1;
+          const prefix = hasWildcard ? pattern.slice(0, starIdx) : pattern;
+          const suffix = hasWildcard ? pattern.slice(starIdx + 1) : "";
           const targets: TsconfigPathRule["targets"] = [];
           for (const t of rawTargets) {
             if (typeof t !== "string") continue;
             const tStar = t.indexOf("*");
             targets.push({
               baseDir,
+              hasWildcard: tStar !== -1,
               prefix: tStar === -1 ? t : t.slice(0, tStar),
               suffix: tStar === -1 ? "" : t.slice(tStar + 1),
             });
           }
-          if (targets.length > 0) rules.push({ prefix, suffix, targets });
+          if (targets.length > 0) rules.push({ pattern, hasWildcard, prefix, suffix, targets });
         }
       }
-      if (typeof parsed.extends === "string" && parsed.extends.startsWith(".")) {
-        const nextPath = path.resolve(cfgDir, parsed.extends.endsWith(".json") ? parsed.extends : `${parsed.extends}.json`);
-        readConfig(nextPath, depth + 1);
+      const extendsList =
+        typeof parsed.extends === "string"
+          ? [parsed.extends]
+          : Array.isArray(parsed.extends)
+            ? parsed.extends.filter((e): e is string => typeof e === "string")
+            : [];
+      for (const ext of [...extendsList].reverse()) {
+        if (ext.startsWith(".")) {
+          const nextPath = path.resolve(cfgDir, ext.endsWith(".json") ? ext : `${ext}.json`);
+          readConfig(nextPath, depth + 1);
+        }
       }
     } catch {
-      // Ignore unparseable optional tsconfig files
+      // Ignore malformed optional tsconfig files
     }
   };
 
   for (const cand of candidateFiles) readConfig(cand, 0);
-  // Most-specific pattern first (matches TypeScript `paths` resolution semantics)
-  rules.sort((a, b) => (b.prefix.length + b.suffix.length) - (a.prefix.length + a.suffix.length));
+  rules.sort((a, b) => {
+    if (a.hasWildcard !== b.hasWildcard) return a.hasWildcard ? 1 : -1;
+    return b.prefix.length + b.suffix.length - (a.prefix.length + a.suffix.length);
+  });
   cache.set(pkgRootRel, rules);
   return rules;
 }
@@ -231,15 +252,9 @@ function classifyWorkspacePath(relTarget: string, declaredAssets: ReadonlySet<st
     }
     return { kind: "workspace-other", packageDir: "packages/ui", targetRel: clean };
   }
-  if (clean === "apps/web" || clean.startsWith("apps/web/")) {
-    return { kind: "application", targetRel: clean };
-  }
-  if (clean === "apps/ui-docs" || clean.startsWith("apps/ui-docs/")) {
-    return { kind: "studio", targetRel: clean };
-  }
-  if (clean === "packages/contracts" || clean.startsWith("packages/contracts/")) {
-    return { kind: "contracts", targetRel: clean };
-  }
+  if (clean === "apps/web" || clean.startsWith("apps/web/")) return { kind: "application", targetRel: clean };
+  if (clean === "apps/ui-docs" || clean.startsWith("apps/ui-docs/")) return { kind: "studio", targetRel: clean };
+  if (clean === "packages/contracts" || clean.startsWith("packages/contracts/")) return { kind: "contracts", targetRel: clean };
   const parts = clean.split("/");
   if (parts.length >= 2 && (parts[0] === "packages" || parts[0] === "apps")) {
     return { kind: "workspace-other", packageDir: `${parts[0]}/${parts[1]}`, targetRel: clean };
@@ -247,15 +262,15 @@ function classifyWorkspacePath(relTarget: string, declaredAssets: ReadonlySet<st
   return { kind: "outside", targetRel: clean };
 }
 
-export function resolveImportTarget(
+export function resolveImportTargets(
   rootDir: string,
   fromRel: string,
   spec: string,
   declaredAssets: ReadonlySet<string>,
   tsconfigCache: Map<string, TsconfigPathRule[]>,
-): ResolvedImportTarget {
-  // B3: Strictly validate `@silan/ui/` specifiers (reject .., ., empty segments, query/hash spoofing)
-  if (spec === "@silan/ui") return { kind: "ui-root" };
+): ResolvedImportTarget[] {
+  // B3: Strict `@silan/ui/` check (reject .., ., empty segments, query/hash spoofing)
+  if (spec === "@silan/ui") return [{ kind: "ui-root" }];
   if (spec.startsWith("@silan/ui/")) {
     const sub = spec.slice("@silan/ui/".length);
     if (
@@ -266,10 +281,10 @@ export function resolveImportTarget(
       sub.split("/").some((seg) => seg === "" || seg === "." || seg === "..") ||
       path.posix.normalize(sub) !== sub
     ) {
-      return { kind: "invalid-ui-specifier", specifier: spec };
+      return [{ kind: "invalid-ui-specifier", specifier: spec }];
     }
     if (declaredAssets.has(`packages/ui/${sub}`)) {
-      return { kind: "retained-asset", targetRel: `packages/ui/${sub}` };
+      return [{ kind: "retained-asset", targetRel: `packages/ui/${sub}` }];
     }
     const segs = sub.split("/");
     const layer = segs[0] ?? "";
@@ -278,47 +293,115 @@ export function resolveImportTarget(
       const isPublicBarrel = tail === "" || tail === "index" || tail === "index.ts" || tail === "index.tsx";
       const isTokenCss = layer === "foundation" && tail === "tokens.css";
       const isExample = sub.endsWith(".examples.tsx") || sub.endsWith(".examples");
-      return { kind: "ui-layer", layer, isPublicBarrel, isTokenCss, isExample, targetRel: `packages/ui/src/${sub}` };
+      return [{ kind: "ui-layer", layer, isPublicBarrel, isTokenCss, isExample, targetRel: `packages/ui/src/${sub}` }];
     }
-    return { kind: "invalid-ui-specifier", specifier: spec };
+    return [{ kind: "invalid-ui-specifier", specifier: spec }];
   }
 
-  if (spec === "@silan/contracts" || spec.startsWith("@silan/contracts/")) {
-    return { kind: "contracts", targetRel: spec };
+  const strippedSpec = stripQueryAndTrailingHash(spec);
+  if (strippedSpec === "@silan/contracts" || strippedSpec.startsWith("@silan/contracts/")) {
+    return [{ kind: "contracts", targetRel: strippedSpec }];
   }
 
-  // Relative specifiers (strip Vite query suffixes like `?url` or `?raw` only when targeting retained assets)
   if (spec.startsWith(".")) {
-    const queryIdx = spec.search(/[?#]/);
-    const cleanSpec = queryIdx === -1 ? spec : spec.slice(0, queryIdx);
-    const resolvedAbs = path.resolve(path.dirname(path.join(rootDir, fromRel)), cleanSpec);
+    const resolvedAbs = path.resolve(path.dirname(path.join(rootDir, fromRel)), strippedSpec);
     const rel = toPosix(path.relative(rootDir, resolvedAbs));
     if (rel === "" || rel === ".." || rel.startsWith("../") || path.isAbsolute(rel)) {
-      return { kind: "outside", targetRel: rel };
+      return [{ kind: "outside", targetRel: rel }];
     }
-    return classifyWorkspacePath(rel, declaredAssets);
+    return [classifyWorkspacePath(rel, declaredAssets)];
   }
 
-  // M1: Resolve package tsconfig.json `paths` aliases; fail-closed on unknown `@/` or `~/` aliases
+  // R2-B3 & R2-m3: Resolve ALL fallback targets of matched tsconfig `paths` rule
   const pkgRoot = getPackageRootForFile(fromRel);
   const pathRules = loadTsconfigPathRules(rootDir, pkgRoot, tsconfigCache);
   for (const rule of pathRules) {
-    if (spec.startsWith(rule.prefix) && spec.endsWith(rule.suffix) && spec.length >= rule.prefix.length + rule.suffix.length) {
-      const matched = spec.slice(rule.prefix.length, spec.length - rule.suffix.length);
-      const firstTarget = rule.targets[0]!;
-      const resolvedAbs = path.resolve(firstTarget.baseDir, `${firstTarget.prefix}${matched}${firstTarget.suffix}`);
+    const matches = rule.hasWildcard
+      ? strippedSpec.startsWith(rule.prefix) &&
+        strippedSpec.endsWith(rule.suffix) &&
+        strippedSpec.length >= rule.prefix.length + rule.suffix.length
+      : strippedSpec === rule.pattern;
+    if (!matches) continue;
+
+    const matched = rule.hasWildcard
+      ? strippedSpec.slice(rule.prefix.length, strippedSpec.length - rule.suffix.length)
+      : "";
+    return rule.targets.map((t) => {
+      const targetStr = t.hasWildcard ? `${t.prefix}${matched}${t.suffix}` : t.prefix;
+      const resolvedAbs = path.resolve(t.baseDir, targetStr);
       const rel = toPosix(path.relative(rootDir, resolvedAbs));
       if (rel === "" || rel === ".." || rel.startsWith("../") || path.isAbsolute(rel)) {
-        return { kind: "outside", targetRel: rel };
+        return { kind: "outside", targetRel: rel } satisfies ResolvedImportTarget;
       }
       return classifyWorkspacePath(rel, declaredAssets);
-    }
-  }
-  if (spec.startsWith("@/") || spec.startsWith("~/")) {
-    return { kind: "unresolved-alias", specifier: spec };
+    });
   }
 
-  return { kind: "external", specifier: spec };
+  // R2-B3: Unresolved `@/`, `~/`, and `#*` subpath imports fail closed
+  if (strippedSpec.startsWith("@/") || strippedSpec.startsWith("~/") || strippedSpec.startsWith("#")) {
+    return [{ kind: "unresolved-alias", specifier: spec }];
+  }
+
+  return [{ kind: "external", specifier: strippedSpec }];
+}
+
+// R2-M3: Validate Vite `import.meta.glob(...)` static pattern strings against 7-layer & test boundaries
+export function validateGlobPatternEdge(
+  rootDir: string,
+  fromRel: string,
+  scope: SourceScope,
+  rawPattern: string,
+  line: number,
+  layerMatrix: Readonly<Record<LayerName, readonly LayerName[]>>,
+  primitivesAdapterPackages: readonly string[],
+  declaredAssets: ReadonlySet<string>,
+  tsconfigCache: Map<string, TsconfigPathRule[]>,
+  errors: string[],
+): void {
+  const pat = rawPattern.startsWith("!") ? rawPattern.slice(1) : rawPattern;
+  if (!pat.startsWith(".")) {
+    errors.push(`${fromRel}:${line} import.meta.glob('${rawPattern}') must use a relative path inside allowed boundaries`);
+    return;
+  }
+  const globIdx = pat.search(/[*?[{]/);
+  const staticPrefix = globIdx === -1 ? pat : pat.slice(0, globIdx).replace(/\/+$/, "") || ".";
+  const resolvedBaseAbs = path.resolve(path.dirname(path.join(rootDir, fromRel)), staticPrefix);
+  const baseRel = toPosix(path.relative(rootDir, resolvedBaseAbs));
+
+  if (baseRel === "" || baseRel === ".." || baseRel.startsWith("../") || path.isAbsolute(baseRel)) {
+    errors.push(`${fromRel}:${line} import.meta.glob('${rawPattern}') resolves outside repository root`);
+    return;
+  }
+  if (!scope.isTest && (isFrontendTestSpecifier(baseRel) || /(?:^|\/)tests(?:\/|$)|\.test\./.test(pat))) {
+    errors.push(`${fromRel}:${line} non-test source cannot import.meta.glob test files ('${rawPattern}')`);
+    return;
+  }
+  const targetsExamplesOnly = pat.endsWith(".examples.tsx");
+
+  // Glob rooted at `packages/ui/src` spans ALL layers (including `primitives` & internal files)
+  if (baseRel === "packages/ui/src" || baseRel === "packages/ui") {
+    if (scope.kind === "studio" && targetsExamplesOnly) return;
+    errors.push(
+      `${fromRel}:${line} import.meta.glob('${rawPattern}') spans protected packages/ui internals/primitives (only Studio may glob '*.examples.tsx')`,
+    );
+    return;
+  }
+
+  // Delegate concrete representative target to validateImportEdge
+  const syntheticSuffix = targetsExamplesOnly ? "/Example.examples.tsx" : "/__glob__.ts";
+  const syntheticSpec = globIdx === -1 ? pat : `${staticPrefix}${syntheticSuffix}`;
+  validateImportEdge(
+    rootDir,
+    fromRel,
+    scope,
+    syntheticSpec,
+    line,
+    layerMatrix,
+    primitivesAdapterPackages,
+    declaredAssets,
+    tsconfigCache,
+    errors,
+  );
 }
 
 export function validateImportEdge(
@@ -334,24 +417,23 @@ export function validateImportEdge(
   errors: string[],
 ): void {
   const isExampleFile = fromRel.endsWith(".examples.tsx");
+  // R2-B3: Strip `?query` / trailing `#hash` on bare non-@silan/ui/ specifiers BEFORE package matching
+  const bareSpec = spec.startsWith("@silan/ui/") || spec.startsWith(".") ? spec : stripQueryAndTrailingHash(spec);
 
-  // Globally forbidden packages per TECH_STACK.md §3.2 (M3)
-  if (isForbiddenWorkspacePackage(spec)) {
+  if (isForbiddenWorkspacePackage(bareSpec)) {
     errors.push(`${fromRel}:${line} imported forbidden/excluded package '${spec}'`);
     return;
   }
 
-  // Node builtins forbidden in browser-pure frontend code; test files only allow node:test & node:assert
-  if (isNodeBuiltin(spec)) {
-    if (!(scope.isTest && TEST_ALLOWED_NODE_BUILTINS.has(spec))) {
+  if (isNodeBuiltin(bareSpec)) {
+    if (!(scope.isTest && TEST_ALLOWED_NODE_BUILTINS.has(bareSpec))) {
       errors.push(`${fromRel}:${line} must remain browser-pure (forbidden Node builtin '${spec}')`);
       return;
     }
     return;
   }
 
-  // Primitives adapter packages (@base-ui/react, lucide-react, motion) are ONLY allowed inside packages/ui/src/primitives/**
-  const matchedAdapter = primitivesAdapterPackages.find((pkg) => matchesPackage(spec, pkg));
+  const matchedAdapter = primitivesAdapterPackages.find((pkg) => matchesPackage(bareSpec, pkg));
   if (matchedAdapter) {
     if (scope.kind !== "ui" || scope.layer !== "primitives") {
       errors.push(
@@ -361,19 +443,31 @@ export function validateImportEdge(
     }
   }
 
-  // App state / backend / transport packages & fragments forbidden in packages/ui, *.examples.tsx, and apps/ui-docs
   if (scope.kind === "ui" || scope.kind === "ui-root" || scope.kind === "ui-test" || scope.kind === "studio" || isExampleFile) {
     if (
-      [...FORBIDDEN_UI_AND_STUDIO_PACKAGES].some((pkg) => matchesPackage(spec, pkg)) ||
-      FORBIDDEN_UI_AND_STUDIO_PATH_FRAGMENTS.some((frag) => spec.includes(frag))
+      [...FORBIDDEN_UI_AND_STUDIO_PACKAGES].some((pkg) => matchesPackage(bareSpec, pkg)) ||
+      FORBIDDEN_UI_AND_STUDIO_PATH_FRAGMENTS.some((frag) => bareSpec.includes(frag))
     ) {
       errors.push(`${fromRel}:${line} imported forbidden app/state/daemon dependency '${spec}'`);
       return;
     }
   }
 
-  const target = resolveImportTarget(rootDir, fromRel, spec, declaredAssets, tsconfigCache);
+  const targets = resolveImportTargets(rootDir, fromRel, spec, declaredAssets, tsconfigCache);
+  for (const target of targets) {
+    validateResolvedTarget(fromRel, scope, spec, target, line, layerMatrix, errors);
+  }
+}
 
+function validateResolvedTarget(
+  fromRel: string,
+  scope: SourceScope,
+  spec: string,
+  target: ResolvedImportTarget,
+  line: number,
+  layerMatrix: Readonly<Record<LayerName, readonly LayerName[]>>,
+  errors: string[],
+): void {
   if (target.kind === "invalid-ui-specifier") {
     errors.push(`${fromRel}:${line} uses invalid or path-traversing '@silan/ui/' specifier '${target.specifier}'`);
     return;
@@ -386,6 +480,17 @@ export function validateImportEdge(
     errors.push(`${fromRel}:${line} resolved import outside repository/workspace via '${spec}'`);
     return;
   }
+
+  // R2-B2: Non-test runtime code may NEVER import test files
+  if (
+    !scope.isTest &&
+    (target.kind === "ui-layer" || target.kind === "application" || target.kind === "studio" || target.kind === "workspace-other") &&
+    isFrontendTestSpecifier(target.targetRel)
+  ) {
+    errors.push(`${fromRel}:${line} non-test runtime source cannot import test file '${target.targetRel}' via '${spec}'`);
+    return;
+  }
+
   if (target.kind === "workspace-other") {
     if (FORBIDDEN_BACKEND_RINGS.has(target.packageDir)) {
       errors.push(`${fromRel}:${line} imported forbidden backend/kernel ring '${target.packageDir}' via '${spec}'`);
@@ -395,7 +500,6 @@ export function validateImportEdge(
     return;
   }
 
-  // B3: Retained Logo assets may be imported by brand, application, studio, and ui tests
   if (target.kind === "retained-asset") {
     const allowedLogoConsumer =
       (scope.kind === "ui" && scope.layer === "brand") ||
@@ -410,7 +514,6 @@ export function validateImportEdge(
     return;
   }
 
-  // Enforce packages/ui purity (6 layers + root barrel + ui tests)
   if (scope.kind === "ui" || scope.kind === "ui-root" || scope.kind === "ui-test") {
     if (target.kind === "application") {
       errors.push(`${fromRel}:${line} (packages/ui) cannot import application layer '${target.targetRel}' via '${spec}'`);
@@ -444,16 +547,13 @@ export function validateImportEdge(
             `${fromRel}:${line} reverse layer dependency forbidden: '${scope.layer}' (rank ${LAYER_RANK[scope.layer]}) cannot import higher layer '${target.layer}' (rank ${LAYER_RANK[target.layer]}) via '${spec}'`,
           );
         } else {
-          errors.push(
-            `${fromRel}:${line} forbidden cross-layer dependency: '${scope.layer}' cannot import '${target.layer}' via '${spec}'`,
-          );
+          errors.push(`${fromRel}:${line} forbidden cross-layer dependency: '${scope.layer}' cannot import '${target.layer}' via '${spec}'`);
         }
       }
     }
     return;
   }
 
-  // Enforce application (apps/web/src & apps/web/tests) boundaries
   if (scope.kind === "application") {
     if (target.kind === "studio") {
       errors.push(`${fromRel}:${line} (application) cannot import Studio 'apps/ui-docs' via '${spec}'`);
@@ -480,7 +580,6 @@ export function validateImportEdge(
     return;
   }
 
-  // Enforce Studio (apps/ui-docs/src & apps/ui-docs/tests) boundaries
   if (scope.kind === "studio") {
     if (target.kind === "application") {
       errors.push(`${fromRel}:${line} (apps/ui-docs Studio) cannot import application shell 'apps/web' via '${spec}'`);
