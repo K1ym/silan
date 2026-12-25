@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { makeThreadId } from "../src/state/index.ts";
 import { WorkspaceController } from "../src/transport/workspace-controller.ts";
@@ -189,11 +189,11 @@ describe("Silan Main Workbench React 19 UI (Stage 5 #S1–#S4 = AAAA + Muse)", (
 
     // Open Cmd+K via sidebar button -> verify compliant role="list"
     await user.click(screen.getByText("快速跳转与指令"));
-    const palette = document.querySelector("[data-command-palette]")!;
+    const palette = await screen.findByLabelText("快捷指令与跳转");
     expect(palette.querySelector('[role="list"]')).toBeTruthy();
     expect(palette.querySelector('[role="listbox"]')).toBeNull();
     expect(palette.textContent).not.toContain("409");
-    await user.click(within(palette as HTMLElement).getByRole("button", { name: "关闭" }));
+    await user.click(await within(palette).findByRole("button", { name: "关闭" }));
 
     await user.click(container.querySelector<HTMLElement>('[data-rail-tab="tasks"]')!);
     expect(container.querySelector('[data-secondary-view="tasks"]')).toBeTruthy();
@@ -201,16 +201,20 @@ describe("Silan Main Workbench React 19 UI (Stage 5 #S1–#S4 = AAAA + Muse)", (
 
     await user.click(container.querySelector<HTMLElement>('[data-rail-tab="spaces"]')!);
     await user.click(container.querySelector<HTMLElement>(`[data-space-forget-trigger="${DEMO_SPACE_HOME}"]`)!);
-    expect(document.querySelector("[data-irreversible-forget-dialog]")).toBeTruthy();
+    await waitFor(() => {
+      expect(document.querySelector("[data-irreversible-forget-dialog]")).toBeTruthy();
+    });
     await user.click(document.querySelector<HTMLElement>('[data-forget-action="archive"]')!);
     expect(controller.getSnapshot().spaces.find((s) => s.id === DEMO_SPACE_HOME)?.archived).toBe(true);
 
     await user.click(container.querySelector<HTMLElement>('[data-rail-action="settings"]')!);
-    expect(document.querySelector("[data-settings-dialog]")).toBeTruthy();
+    await screen.findByLabelText("偏好设置与已授权设备");
     expect(document.querySelector("[data-authorized-device-panel]")).toBeTruthy();
 
     await user.click(document.querySelector<HTMLElement>('[data-revoke-device="dev_ipad_shop"]')!);
-    expect(document.querySelector("[data-device-revoke-dialog]")).toBeTruthy();
+    await waitFor(() => {
+      expect(document.querySelector("[data-device-revoke-dialog]")).toBeTruthy();
+    });
     await user.click(document.querySelector<HTMLElement>('[data-device-revoke-action="confirm"]')!);
     expect(controller.getSnapshot().devices.some((d) => d.deviceId === "dev_ipad_shop")).toBe(false);
 
@@ -283,7 +287,7 @@ describe("Silan Main Workbench React 19 UI (Stage 5 #S1–#S4 = AAAA + Muse)", (
 
     // Add & switch to a second note tab -> RightNoteView remounts cleanly with zero stale draft from note A
     await user.click(container.querySelector<HTMLElement>("[data-wb-add-tab]")!);
-    await user.click(screen.getByRole("menuitem", { name: "新建动态笔记" }));
+    await user.click(await screen.findByRole("menuitem", { name: "新建动态笔记" }));
 
     expect(screen.queryByLabelText("编辑动态笔记段落")).toBeNull();
     expect(container.querySelector("[data-note-body]")?.textContent).not.toContain("笔记A未保存草稿");
