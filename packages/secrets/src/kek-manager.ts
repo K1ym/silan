@@ -50,6 +50,39 @@ export interface KekManagerOptions {
   nowMs?: () => number;
 }
 
+export interface KekLeaseInfo {
+  readonly kekId: string;
+  readonly registeredAtMs: number;
+  readonly expiresAtMs: number;
+  readonly ttlMs: number;
+  readonly bootExpiresAtMs?: number;
+}
+
+export interface RenewUnlockedKeksParams {
+  readonly sessionUnlocked: boolean;
+  readonly screenLocked: boolean;
+  readonly idleExpired: boolean;
+  readonly nowMs?: () => number;
+  readonly ttlMs?: number;
+  readonly kernel?: Microkernel;
+}
+
+export interface RenewUnlockedKeksResult {
+  readonly renewed: boolean;
+  readonly locked: boolean;
+  readonly reason:
+    | "renewed"
+    | "screen_locked"
+    | "idle_expired"
+    | "session_not_unlocked"
+    | "keychain_locked"
+    | "no_attached_kernel";
+  readonly renewedKekIds: string[];
+  readonly renewedAtMs: number;
+  readonly expiresAtMs?: number;
+  readonly ttlMs?: number;
+}
+
 function assertValidKekId(kekId: string): void {
   if (!kekId || kekId.length > 128 || CONTROL_CHAR_RX.test(kekId) || FORBIDDEN_PROTO_KEYS.has(kekId)) {
     throw new Error("InvalidKekId: kekId must be 1..128 safe chars with no control/prototype keys");
@@ -152,6 +185,7 @@ export class KekManager {
   private masterKey: Buffer | null = null;
   private envelopeData: KekEnvelopeFile | null = null;
   private attachedKernels = new Set<Microkernel>();
+  private leaseInfoByKekId = new Map<string, KekLeaseInfo>();
   private locked = true;
   private closed = false;
 
@@ -382,16 +416,19 @@ export class KekManager {
 
   /**
    * Unlocks all persisted compartment KEKs and registers them into Ring-0 EvidenceStore.
+   * Supports optional controllable clock injection (`opts.nowMs`) for deterministic 24h TTL testing.
    */
   unlockIntoKernel(
     kernel: Microkernel,
-    opts?: { ttlMs?: number; ensureCompartments?: readonly string[] },
+    opts?: { ttlMs?: number; ensureCompartments?: readonly string[]; nowMs?: () => number },
   ): { unlockedKekIds: string[] } {
     this.assertNotClosed();
     if (kernel.isClockTrapped()) {
       throw new Error("ClockRollbackTrap: refusing to unlock KEKs into clock-trapped kernel");
     }
     const ttlMs = opts?.ttlMs ?? this.defaultTtlMs;
+    const clockNow = opts?.nowMs ?? this.nowMs;
+    const registeredAtMs = clockNow();
     const { masterKey } = this.ensureUnlockedMasterKey();
     const fresh = this.loadEnvelopeFileIfExists() ?? this.envelopeData!;
     verifyKeyCheckValue(masterKey, fresh.kcv);
@@ -404,6 +441,13 @@ export class KekManager {
       const raw = unwrapKekWithAad(masterKey, kekId, wrapped);
       try {
         kernel.registerKek(kekId, raw, ttlMs);
+        this.leaseInfoByKekId.set(kekId, {
+          kekId,
+          registeredAtMs,
+          expiresAtMs: registeredAtMs + ttlMs,
+          ttlMs,
+          bootExpiresAtMs: kernel.clock.bootNowMs() + ttlMs,
+        });
         unlocked.push(kekId);
       } finally {
         zeroBuffer(raw);
@@ -413,12 +457,135 @@ export class KekManager {
     if (opts?.ensureCompartments) {
       for (const kekId of opts.ensureCompartments) {
         if (!Object.hasOwn(fresh.envelopes, kekId)) {
-          this.ensureCompartmentKek(kernel, kekId, ttlMs);
+          this.ensureCompartmentKek(kernel, kekId, ttlMs, { nowMs: clockNow });
           if (!unlocked.includes(kekId)) unlocked.push(kekId);
         }
       }
     }
     return { unlockedKekIds: unlocked };
+  }
+
+  /**
+   * Controlled KEK TTL renewal bound to an unlocked keychain and active user session (`B-3`):
+   * - If `screenLocked === true` or `idleExpired === true`, NEVER silently renews; immediately calls
+   *   `lock()` -> `kernel.zeroAllKeks()` and zeroes local masterKey Buffer so 0 KEK bytes remain in RAM.
+   * - Refuses silent renewal if keychain is already locked or `sessionUnlocked !== true`.
+   * - Re-registers KEKs via Ring-0 `kernel.registerKek` only when unlocked, active, and clock-safe.
+   */
+  renewUnlockedKeks(params: RenewUnlockedKeksParams): RenewUnlockedKeksResult {
+    this.assertNotClosed();
+    const clockNow = params.nowMs ?? this.nowMs;
+    const nowTs = clockNow();
+
+    if (params.screenLocked === true || params.idleExpired === true) {
+      if (params.kernel) {
+        this.attachedKernels.add(params.kernel);
+      }
+      this.lock();
+      return {
+        renewed: false,
+        locked: true,
+        reason: params.screenLocked ? "screen_locked" : "idle_expired",
+        renewedKekIds: [],
+        renewedAtMs: nowTs,
+      };
+    }
+
+    if (params.sessionUnlocked !== true) {
+      return {
+        renewed: false,
+        locked: this.locked,
+        reason: "session_not_unlocked",
+        renewedKekIds: [],
+        renewedAtMs: nowTs,
+      };
+    }
+
+    if (this.locked || !this.masterKey) {
+      return {
+        renewed: false,
+        locked: true,
+        reason: "keychain_locked",
+        renewedKekIds: [],
+        renewedAtMs: nowTs,
+      };
+    }
+
+    const targetKernels = params.kernel ? [params.kernel] : [...this.attachedKernels];
+    if (targetKernels.length === 0) {
+      return {
+        renewed: false,
+        locked: false,
+        reason: "no_attached_kernel",
+        renewedKekIds: [],
+        renewedAtMs: nowTs,
+      };
+    }
+
+    for (const k of targetKernels) {
+      if (k.isClockTrapped()) {
+        this.attachedKernels.add(k);
+        this.lock();
+        throw new Error("ClockRollbackTrap: refusing to renew KEKs into clock-trapped kernel");
+      }
+    }
+
+    const ttlMs = params.ttlMs ?? this.defaultTtlMs;
+    const fresh = this.loadEnvelopeFileIfExists() ?? this.envelopeData;
+    if (!fresh) {
+      return {
+        renewed: true,
+        locked: false,
+        reason: "renewed",
+        renewedKekIds: [],
+        renewedAtMs: nowTs,
+        expiresAtMs: nowTs + ttlMs,
+        ttlMs,
+      };
+    }
+    verifyKeyCheckValue(this.masterKey, fresh.kcv);
+    this.envelopeData = fresh;
+
+    const renewedKekIds: string[] = [];
+    for (const kekId of Object.keys(fresh.envelopes)) {
+      const wrapped = fresh.envelopes[kekId];
+      const raw = unwrapKekWithAad(this.masterKey, kekId, wrapped);
+      try {
+        for (const k of targetKernels) {
+          this.attachedKernels.add(k);
+          k.registerKek(kekId, raw, ttlMs);
+        }
+        const primaryKernel = targetKernels[0]!;
+        this.leaseInfoByKekId.set(kekId, {
+          kekId,
+          registeredAtMs: nowTs,
+          expiresAtMs: nowTs + ttlMs,
+          ttlMs,
+          bootExpiresAtMs: primaryKernel.clock.bootNowMs() + ttlMs,
+        });
+        renewedKekIds.push(kekId);
+      } finally {
+        zeroBuffer(raw);
+      }
+    }
+
+    return {
+      renewed: true,
+      locked: false,
+      reason: "renewed",
+      renewedKekIds,
+      renewedAtMs: nowTs,
+      expiresAtMs: nowTs + ttlMs,
+      ttlMs,
+    };
+  }
+
+  getLeaseInfo(kekId?: string): KekLeaseInfo[] {
+    if (kekId !== undefined) {
+      const hit = this.leaseInfoByKekId.get(kekId);
+      return hit ? [hit] : [];
+    }
+    return [...this.leaseInfoByKekId.values()].sort((a, b) => a.kekId.localeCompare(b.kekId));
   }
 
   /**
@@ -429,6 +596,7 @@ export class KekManager {
     kernel: Microkernel,
     kekId: string,
     ttlMs?: number,
+    opts?: { nowMs?: () => number },
   ): { created: boolean; registeredBuffer: Uint8Array } {
     this.assertNotClosed();
     assertValidKekId(kekId);
@@ -436,17 +604,26 @@ export class KekManager {
       throw new Error("ClockRollbackTrap: refusing to register KEK into clock-trapped kernel");
     }
     const effectiveTtl = ttlMs ?? this.defaultTtlMs;
+    const clockNow = opts?.nowMs ?? this.nowMs;
     const { masterKey } = this.ensureUnlockedMasterKey();
     this.attachedKernels.add(kernel);
 
     return withSecretFileLock(this.lockPath, () => {
       const latest = this.loadEnvelopeFileIfExists() ?? this.envelopeData!;
       verifyKeyCheckValue(masterKey, latest.kcv);
+      const registeredAtMs = clockNow();
       if (Object.hasOwn(latest.envelopes, kekId)) {
         this.envelopeData = latest;
         const raw = unwrapKekWithAad(masterKey, kekId, latest.envelopes[kekId]);
         try {
           const registeredBuffer = kernel.registerKek(kekId, raw, effectiveTtl);
+          this.leaseInfoByKekId.set(kekId, {
+            kekId,
+            registeredAtMs,
+            expiresAtMs: registeredAtMs + effectiveTtl,
+            ttlMs: effectiveTtl,
+            bootExpiresAtMs: kernel.clock.bootNowMs() + effectiveTtl,
+          });
           return { created: false, registeredBuffer };
         } finally {
           zeroBuffer(raw);
@@ -456,13 +633,20 @@ export class KekManager {
       const raw = crypto.randomBytes(32);
       try {
         const wrapped = wrapKekWithAad(masterKey, kekId, raw);
-        wrapped.createdAtMs = this.nowMs();
+        wrapped.createdAtMs = registeredAtMs;
         const nextEnvelopes = createEnvelopeMap(latest.envelopes);
         nextEnvelopes[kekId] = wrapped;
         const next: KekEnvelopeFile = { ...latest, envelopes: nextEnvelopes };
         this.persistEnvelopeFile(next);
         this.envelopeData = next;
         const registeredBuffer = kernel.registerKek(kekId, raw, effectiveTtl);
+        this.leaseInfoByKekId.set(kekId, {
+          kekId,
+          registeredAtMs,
+          expiresAtMs: registeredAtMs + effectiveTtl,
+          ttlMs: effectiveTtl,
+          bootExpiresAtMs: kernel.clock.bootNowMs() + effectiveTtl,
+        });
         return { created: true, registeredBuffer };
       } finally {
         zeroBuffer(raw);
@@ -544,6 +728,7 @@ export class KekManager {
     for (const k of this.attachedKernels) {
       k.zeroAllKeks();
     }
+    this.leaseInfoByKekId.clear();
     this.locked = true;
   }
 

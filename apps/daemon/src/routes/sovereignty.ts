@@ -39,6 +39,7 @@ import type {
 
 type SovereigntyRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "nowMs"> &
   Pick<AuthSecurityDeps, "getRedactorForAuth" | "getRedactorForSpace" | "getScannerForSpace" | "scanner" | "vault"> &
+  Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">> &
   Pick<RouteMemoryWikiDeps, "memoryStore"> &
   Pick<RouteNotesDeps, "noteStore"> &
   Pick<CognitionRuntimeDeps, "defaultModel" | "modelPort" | "getRuntimeModelSettings" | "hasInjectedModels"> &
@@ -47,6 +48,11 @@ type SovereigntyRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "now
 import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { collectLiveMemoryExclusions, createLinkedTurnAbort } from "../runtime/bot-turn.ts";
 import { createQuickSummonSseResponse } from "../runtime/single-turn-fallback.ts";
+import {
+  assertControlledGatewayIsolationPolicy,
+  inspectSensitiveWritePayload,
+  resolveSensitiveWriteFirewall,
+} from "../security/sensitive-write-guard.ts";
 import { markSharedSpaceResponse } from "../security/shared-space-policy.ts";
 import {
   buildTurnRedactor,
@@ -170,8 +176,20 @@ export function registerSovereigntyRoutes(
           .filter((s) => !s.revoked)
           .map((s) => s.name.toLowerCase()),
       );
+      const probeFirewall = resolveSensitiveWriteFirewall(deps, auth, null);
       customGateways = modelSettings.customGateways.map((gw) => {
         const probeStatus = gw.enabled ? statusByProvider.get(gw.providerId.toLowerCase()) : undefined;
+        const gwPolicy = assertControlledGatewayIsolationPolicy({
+          gateway: gw,
+          firewall: probeFirewall,
+        });
+        const safeBaseUrl = gwPolicy.ok
+          ? gw.baseUrl
+          : inspectSensitiveWritePayload({
+              firewall: probeFirewall,
+              texts: [gw.baseUrl],
+              sourceKind: "export",
+            }).scrubbedText;
         const configured =
           gw.secretName === null
             ? gw.enabled
@@ -184,7 +202,7 @@ export function registerSovereigntyRoutes(
           id: gw.id,
           providerId: gw.providerId,
           label: gw.label,
-          baseUrl: gw.baseUrl,
+          baseUrl: safeBaseUrl,
           apiFormat: gw.apiFormat,
           secretName: gw.secretName,
           configured,
@@ -217,7 +235,13 @@ export function registerSovereigntyRoutes(
     try {
       const bundle = await parseRuntimeAttachments(parsed.data.attachments);
       const scanner = getScannerForAuth(deps, auth);
-      const scanRes = scanner.scan(bundle.scannableTexts.join("\n"));
+      const firewall = resolveSensitiveWriteFirewall(deps, auth, null);
+      const scanRes = inspectSensitiveWritePayload({
+        firewall,
+        scanner,
+        texts: bundle.scannableTexts,
+        sourceKind: "note",
+      });
       if (!scanRes.clean) {
         return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
       }
@@ -246,10 +270,22 @@ export function registerSovereigntyRoutes(
     const parsed = await parseJsonBody(c.req.raw, ClipSpaceBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
 
-    // Block secret exfiltration via outbound clipper URLs (NB-6).
-    const urlScanner = getScannerForAuth(deps, auth);
-    const urlScan = urlScanner.scan(parsed.data.url);
+    // Block secret exfiltration via outbound clipper URLs and sensitive clipped content (NB-6 + B-3).
+    const urlScanner = space.spaceKind === "shared" ? deps.getScannerForSpace(space.id) : getScannerForAuth(deps, auth);
+    const clipFirewall = resolveSensitiveWriteFirewall(deps, auth, space);
+    const urlScan = inspectSensitiveWritePayload({
+      firewall: clipFirewall,
+      scanner: urlScanner,
+      texts: [parsed.data.url],
+      sourceKind: "clipper",
+    });
     if (!urlScan.clean) {
+      deps.store.emitEvent({
+        type: "secret.scan_blocked",
+        spaceId: space.id,
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+        payload: { source: "clipper.url", findingCount: urlScan.findings.length, kinds: urlScan.findings.map((f) => f.kind) },
+      });
       return c.json({ error: "SecretUrlBlocked", clean: false, findings: urlScan.findings }, 400);
     }
 
@@ -265,6 +301,38 @@ export function registerSovereigntyRoutes(
         },
         { signal: c.req.raw.signal },
       );
+      const contentCheck = inspectSensitiveWritePayload({
+        firewall: clipFirewall,
+        scanner: urlScanner,
+        texts: [
+          record.title,
+          record.excerpt,
+          record.markdown,
+          record.textContent,
+          record.finalUrl,
+          record.canonicalUrl,
+        ],
+        sourceKind: "clipper",
+      });
+      if (!contentCheck.clean) {
+        deps.store.emitEvent({
+          type: "secret.scan_blocked",
+          spaceId: space.id,
+          authorityEpoch: deps.kernel.getAuthorityEpoch(),
+          payload: {
+            source: "clipper.ingest",
+            findingCount: contentCheck.findings.length,
+            kinds: contentCheck.findings.map((f) => f.kind),
+          },
+        });
+        if (!record.deduplicated) {
+          const existingClips = deps.clipperPort.listClippedSources(space.id);
+          if (existingClips.length === 1 && existingClips[0]?.id === record.id) {
+            deps.clipperPort.purgeCompartmentSources(space.compartmentId);
+          }
+        }
+        return c.json({ error: "SecretPasteBlocked", clean: false, findings: contentCheck.findings }, 400);
+      }
       if (!record.deduplicated) {
         deps.store.emitEvent({
           type: "clip.created",
@@ -293,11 +361,28 @@ export function registerSovereigntyRoutes(
   });
 
   app.get("/api/spaces/:spaceId/clips", (c) => {
+    const auth = c.get("auth");
     const spaceId = c.req.param("spaceId");
-    const scope = resolveAuthorizedSpaceId(c.get("auth"), spaceId);
+    const scope = resolveAuthorizedSpaceId(auth, spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-    if (!deps.store.getSpace(spaceId)) return c.json({ error: "SpaceNotFound" }, 404);
-    const clips = deps.clipperPort.listClippedSources(spaceId);
+    const space = deps.store.getSpace(spaceId);
+    if (!space) return c.json({ error: "SpaceNotFound" }, 404);
+    const exportFirewall = resolveSensitiveWriteFirewall(deps, auth, space);
+    const scrubField = (value: string): string => {
+      const check = inspectSensitiveWritePayload({
+        firewall: exportFirewall,
+        texts: [value],
+        sourceKind: "export",
+      });
+      return check.clean ? value : check.scrubbedText;
+    };
+    const clips = deps.clipperPort.listClippedSources(spaceId).map((clip) => ({
+      ...clip,
+      title: scrubField(clip.title),
+      excerpt: scrubField(clip.excerpt),
+      markdown: scrubField(clip.markdown),
+      textContent: scrubField(clip.textContent),
+    }));
     return c.json({ clips });
   });
 
@@ -353,7 +438,13 @@ export function registerSovereigntyRoutes(
 
     const effectiveLocale = detectPreferredLocale(`${body.instruction ?? ""}\n${body.text}`, body.locale);
     const scanner = targetSpace?.spaceKind === "shared" ? deps.getScannerForSpace(targetSpace.id) : getScannerForAuth(deps, auth);
-    const scanRes = scanner.scan(`${body.title ?? ""}\n${body.instruction ?? ""}\n${body.text}`);
+    const summonFirewall = resolveSensitiveWriteFirewall(deps, auth, targetSpace ?? null);
+    const scanRes = inspectSensitiveWritePayload({
+      firewall: summonFirewall,
+      scanner,
+      texts: [body.title, body.instruction, body.text],
+      sourceKind: body.mode === "clip_to_space" ? "clipper" : "note",
+    });
     if (!scanRes.clean) {
       deps.store.emitEvent({
         type: "secret.scan_blocked",

@@ -1,6 +1,6 @@
 import { capAllows, type ActionDescriptor, type Right } from "../../kernel/src/index.ts";
 import { invoke, type Program } from "../../vm/src/index.ts";
-import { IdSchema, type S2FilesPatchBatchInput, type S2NoteEditOp, type S2SoftHarnessPolicy, type S2ToolName } from "../../contracts/src/index.ts";
+import { IdSchema, type S2FilesPatchBatchInput, type S2NoteEditOp, type S2SoftHarnessPolicy, type S2TaintState, type S2ToolName } from "../../contracts/src/index.ts";
 import {
   getS2ToolDescriptors, validateS2ToolArgs,
   type S2ActivateToolsArgs, type S2DocCatalogArgs, type S2DocReadWindowArgs, type S2DocSearchArgs,
@@ -14,6 +14,14 @@ import {
   sha256Text, S2ExecutionAbortError, type RunS2KernelResult, type S2HistoryMessage,
   type S2LifecycleEvent, type S2ModelStepInput, type S2ToolCallInput, type SingleToolExecOutcome,
 } from "./s2-kernel-helpers.ts";
+import {
+  classifyS2ToolOutputTaint,
+  createCleanS2Taint,
+  evaluateS2TaintBeforeEffect,
+  foldS2TaintToVmLevel,
+  joinS2Taint,
+  toKernelTaintLabels,
+} from "./s2-taint-lattice.ts";
 
 export const S2_SAFE_TOOL_NAME_RX = /^[a-zA-Z0-9_-]{1,64}$/;
 
@@ -44,16 +52,21 @@ export interface S2ToolRuntimeEnv {
   readonly backend: S2ToolBackend; readonly folder: S2ChunkFolder;
   readonly mountedToolMap: Map<string, S2ToolDescriptor>; readonly mountedTools: S2ToolDescriptor[];
   readonly authorizedToolMap: ReadonlyMap<string, S2ToolDescriptor>; readonly policyTools?: S2SoftHarnessPolicy["tools"];
+  readonly taintRef?: { current: S2TaintState };
 }
 
 export interface S2ExecutableTool {
   readonly descriptor: S2ToolDescriptor;
+  /** True only for adapters that enforce Ring-0 2PC (`prepareExternalEffect` with `taintLabels`) before any dispatch. */
+  readonly handlesTaintedExternal2PC?: boolean;
   validateArgs(rawArgs: unknown, policyTools?: S2SoftHarnessPolicy["tools"]): { readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly error: string };
   execute(args: unknown, invCtx: S2ToolInvocationContext, env: S2ToolRuntimeEnv): Promise<S2ExecutableToolOutcome>;
 }
 
 export interface S2MiddlewareContext {
   readonly runId: string; readonly spaceId: string | null; readonly compartmentId: string; readonly stepIndex: number;
+  readonly s2TaintState?: S2TaintState;
+  readonly taintLabels?: readonly string[];
 }
 
 type S2BeforeToolDecision =
@@ -171,12 +184,13 @@ export function runS2ToolCall(params: {
     right: activeDesc ? activeDesc.requiredRight : "ReadPlain",
     target: params.targetResource, purpose: `s2_tool:${call.name}`, worldScope: "real",
   };
-  const finish = (outcome: SingleToolExecOutcome) => {
+  const currentTaint = (): S2TaintState => env.taintRef?.current ?? createCleanS2Taint();
+  const finish = (outcome: SingleToolExecOutcome, taintState?: S2TaintState) => {
     params.onLifecycleEvent?.({
       type: "tool_end", stepIndex, callId: outcome.callId, toolName: outcome.toolName,
       status: outcome.trace.status, durationMs: outcome.trace.durationMs, outputSha256: sha256Text(outcome.content),
     });
-    return { value: outcome, taint: "L_public" as const };
+    return { value: outcome, taint: foldS2TaintToVmLevel(taintState ?? currentTaint()) };
   };
   const failOutcome = (toolName: string, effectClass: S2ToolEffectClass, status: "error" | "blocked", error: string, started: number) =>
     makeToolFailure({ stepIndex, callId: call.id, toolName, effectClass, status, durationMs: nowMs() - started, error });
@@ -193,7 +207,15 @@ export function runS2ToolCall(params: {
       return finish(failOutcome(call.name, knownDesc?.effectClass ?? "pure_read", "blocked", error, started));
     }
 
-    const mwCtx: S2MiddlewareContext = { runId: params.runId, spaceId: params.spaceId, compartmentId: params.compartmentId, stepIndex };
+    const preTaint = currentTaint();
+    const mwCtx: S2MiddlewareContext = {
+      runId: params.runId,
+      spaceId: params.spaceId,
+      compartmentId: params.compartmentId,
+      stepIndex,
+      s2TaintState: preTaint,
+      taintLabels: toKernelTaintLabels(preTaint),
+    };
     const middlewares = params.middlewares ?? [];
     let effectiveCall: S2ToolCallInput = call;
     for (const mw of middlewares) {
@@ -221,6 +243,7 @@ export function runS2ToolCall(params: {
 
     let acceptingUpdates = true;
     let outcome: SingleToolExecOutcome;
+    let postTaint = preTaint;
     try {
       const invCtx: S2ToolInvocationContext = {
         signal: params.callSignal, stepIndex, callId: call.id, cap: ctx.cap,
@@ -231,26 +254,94 @@ export function runS2ToolCall(params: {
           }
         },
       };
-      const dispatched = await executable.execute(validated.data, invCtx, env);
-      if (!dispatched.ok) {
-        outcome = failOutcome(activeDesc.name, activeDesc.effectClass, "blocked", dispatched.deniedError, started);
-      } else {
-        const { output, batchId, activatedTools } = dispatched;
-        const suspendedFiberId = dispatched.suspendedFiberId ?? null;
-        const statusVal = typeof output === "object" && output !== null && "status" in output ? (output as { status?: string }).status : undefined;
-        const isError = statusVal === "rolled_back" || statusVal === "compensation_incomplete";
-        const traceStatus = suspendedFiberId ? "suspended" : isError ? "error" : "ok";
-        const committedNote = extractCommittedNotePatchTrace(activeDesc.name, traceStatus, output);
-        outcome = {
-          callId: call.id, toolName: activeDesc.name, content: formatToolPayload(output), isError, suspendedFiberId, batchId, activatedTools,
-          trace: {
-            stepIndex, callId: call.id, toolName: activeDesc.name, effectClass: activeDesc.effectClass,
-            status: traceStatus,
-            durationMs: Math.max(0, nowMs() - started), compacted: false,
-            ...(batchId ? { batchId } : {}), ...(suspendedFiberId ? { fiberId: suspendedFiberId } : {}),
-            ...(committedNote ? { noteId: committedNote.noteId, ...(committedNote.noteRevision !== undefined ? { noteRevision: committedNote.noteRevision } : {}) } : {}),
+      const taintGate = evaluateS2TaintBeforeEffect({
+        taintState: preTaint,
+        toolName: activeDesc.name,
+        meta: { descriptor: activeDesc, arguments: effectiveCall.arguments, spaceId: params.spaceId },
+      });
+      const delegatedToKernelMcp2PC =
+        executable.handlesTaintedExternal2PC === true ||
+        (activeDesc.source === "mcp" && activeDesc.effectClass !== "pure_read");
+      if (taintGate.requiresConfirmation && !delegatedToKernelMcp2PC) {
+        const conf = await env.backend.requestConfirmation(
+          {
+            summary: `需要确认：当前回合已接触外部不可信内容（${taintGate.taintLabels.join(", ")}），即将执行 ${activeDesc.name}`,
+            details: JSON.stringify({
+              toolName: activeDesc.name,
+              reason: taintGate.reason,
+              taintLabels: taintGate.taintLabels,
+              s2TaintState: taintGate.s2TaintState,
+            }),
           },
-        };
+          invCtx,
+        );
+        if (conf.suspended && conf.fiberId) {
+          outcome = {
+            callId: call.id,
+            toolName: activeDesc.name,
+            content: JSON.stringify({
+              status: "suspended",
+              kind: "taint_confirmation",
+              fiberId: conf.fiberId,
+              toolName: activeDesc.name,
+              reason: taintGate.reason,
+              taintLabels: taintGate.taintLabels,
+              s2TaintState: taintGate.s2TaintState,
+              summary: conf.summary,
+            }),
+            isError: false,
+            suspendedFiberId: conf.fiberId,
+            trace: {
+              stepIndex,
+              callId: call.id,
+              toolName: clampS2TraceToolName(activeDesc.name),
+              effectClass: "irreversible",
+              status: "suspended",
+              durationMs: Math.max(0, nowMs() - started),
+              compacted: false,
+              fiberId: conf.fiberId,
+            },
+          };
+        } else {
+          outcome = failOutcome(
+            activeDesc.name,
+            "irreversible",
+            "blocked",
+            `TaintConfirmationRequired:${taintGate.reason}:${taintGate.taintLabels.join(",")}`,
+            started,
+          );
+        }
+      } else {
+        const dispatched = await executable.execute(validated.data, invCtx, env);
+        if (!dispatched.ok) {
+          outcome = failOutcome(activeDesc.name, activeDesc.effectClass, "blocked", dispatched.deniedError, started);
+        } else {
+          const { output, batchId, activatedTools } = dispatched;
+          const suspendedFiberId = dispatched.suspendedFiberId ?? null;
+          const statusVal = typeof output === "object" && output !== null && "status" in output ? (output as { status?: string }).status : undefined;
+          const isError = statusVal === "rolled_back" || statusVal === "compensation_incomplete";
+          const traceStatus = suspendedFiberId ? "suspended" : isError ? "error" : "ok";
+          const committedNote = extractCommittedNotePatchTrace(activeDesc.name, traceStatus, output);
+          if (traceStatus === "ok") {
+            const producedTaint = classifyS2ToolOutputTaint(activeDesc.name, {
+              descriptor: activeDesc,
+              arguments: effectiveCall.arguments,
+              spaceId: params.spaceId,
+            });
+            postTaint = joinS2Taint(currentTaint(), producedTaint);
+            if (env.taintRef) env.taintRef.current = postTaint;
+          }
+          outcome = {
+            callId: call.id, toolName: activeDesc.name, content: formatToolPayload(output), isError, suspendedFiberId, batchId, activatedTools,
+            trace: {
+              stepIndex, callId: call.id, toolName: activeDesc.name, effectClass: activeDesc.effectClass,
+              status: traceStatus,
+              durationMs: Math.max(0, nowMs() - started), compacted: false,
+              ...(batchId ? { batchId } : {}), ...(suspendedFiberId ? { fiberId: suspendedFiberId } : {}),
+              ...(committedNote ? { noteId: committedNote.noteId, ...(committedNote.noteRevision !== undefined ? { noteRevision: committedNote.noteRevision } : {}) } : {}),
+            },
+          };
+        }
       }
     } catch (err) {
       if (isFatalControlError(err)) throw err;
@@ -259,10 +350,15 @@ export function runS2ToolCall(params: {
       acceptingUpdates = false;
     }
 
+    const postMwCtx: S2MiddlewareContext = {
+      ...mwCtx,
+      s2TaintState: postTaint,
+      taintLabels: toKernelTaintLabels(postTaint),
+    };
     for (const mw of middlewares) {
       if (!mw.afterToolCall) continue;
       try {
-        outcome = await mw.afterToolCall({ ctx: mwCtx, call: effectiveCall, descriptor: activeDesc, outcome });
+        outcome = await mw.afterToolCall({ ctx: postMwCtx, call: effectiveCall, descriptor: activeDesc, outcome });
       } catch (err) {
         if (isFatalControlError(err)) throw err;
         outcome = failOutcome(activeDesc.name, activeDesc.effectClass, "error", err instanceof Error ? err.message : String(err), started);
@@ -273,6 +369,6 @@ export function runS2ToolCall(params: {
       const { noteId: _dropNoteId, noteRevision: _dropNoteRev, ...cleanTrace } = outcome.trace;
       outcome = { ...outcome, trace: cleanTrace };
     }
-    return finish(outcome);
+    return finish(outcome, postTaint);
   });
 }
