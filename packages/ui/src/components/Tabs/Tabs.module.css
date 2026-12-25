@@ -1,0 +1,194 @@
+@layer components {
+  .list {
+    position: relative;
+    display: flex;
+    align-items: center;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .list::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* ① Craft 3.7.4 plain: zero bg, zero border, zero underline, ::after reserves 600 width */
+  .listPlain {
+    gap: 18px;
+  }
+
+  .tabPlain {
+    appearance: none;
+    border: 0;
+    background-color: transparent;
+    padding: var(--space-1-5) 0;
+    min-height: 32px;
+    font-family: var(--font-sans);
+    font-size: var(--type-ui-size);
+    line-height: var(--type-ui-lh);
+    font-weight: var(--weight-regular);
+    color: var(--color-text-tertiary);
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .tabPlain::after {
+    content: attr(data-label);
+    font-weight: var(--weight-semibold);
+    height: 0;
+    visibility: hidden;
+    overflow: hidden;
+    user-select: none;
+    pointer-events: none;
+  }
+
+  @media (hover: hover) {
+    .tabPlain:hover:not([data-disabled]) {
+      color: var(--color-text-secondary);
+    }
+  }
+
+  .tabPlain[aria-selected="true"] {
+    font-weight: var(--weight-semibold);
+    color: var(--color-text-primary);
+  }
+
+  /* ② underline: hairline bottom rail + smooth 2px sliding indicator */
+  .listUnderline {
+    gap: 18px;
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 0 var(--color-border-hairline);
+  }
+
+  .tabUnderline {
+    appearance: none;
+    border: 0;
+    background-color: transparent;
+    height: 34px;
+    padding: 0 var(--space-0-5);
+    font-family: var(--font-sans);
+    font-size: var(--type-ui-size);
+    line-height: var(--type-ui-lh);
+    font-weight: var(--weight-regular);
+    color: var(--color-text-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  @media (hover: hover) {
+    .tabUnderline:hover:not([data-disabled]) {
+      color: var(--color-text-primary);
+    }
+  }
+
+  .tabUnderline[aria-selected="true"] {
+    font-weight: var(--weight-medium);
+    color: var(--color-text-primary);
+  }
+
+  .indicator {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 2px;
+    width: var(--active-tab-width, 0px);
+    transform: translateX(var(--active-tab-left, 0px));
+    border-radius: var(--radius-full);
+    background-color: var(--color-text-primary);
+    pointer-events: none;
+    transition:
+      transform var(--duration-fast) var(--ease-standard),
+      width var(--duration-fast) var(--ease-standard);
+  }
+
+  .indicatorAccent {
+    background-color: var(--color-accent-solid);
+  }
+
+  [data-motion="reduced"] .indicator {
+    transition: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-motion="full"]) .indicator {
+      transition: none;
+    }
+  }
+
+  /* ③ pill: soft neutral capsule */
+  .listPill {
+    gap: var(--space-1);
+  }
+
+  .tabPill {
+    appearance: none;
+    border: 0;
+    background-color: transparent;
+    height: 30px;
+    padding: 0 var(--space-3);
+    border-radius: var(--radius-full);
+    font-family: var(--font-sans);
+    font-size: var(--type-ui-size);
+    line-height: var(--type-ui-lh);
+    font-weight: var(--weight-regular);
+    color: var(--color-text-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition:
+      background-color var(--duration-hover-out) var(--ease-out),
+      color var(--duration-hover-out) var(--ease-out);
+  }
+
+  @media (hover: hover) {
+    .tabPill:hover:not([data-disabled]) {
+      background-color: var(--color-fill-hover);
+      color: var(--color-text-primary);
+      transition-duration: 0ms;
+    }
+  }
+
+  .tabPill[aria-selected="true"] {
+    background-color: var(--color-fill-active);
+    color: var(--color-text-primary);
+    font-weight: var(--weight-medium);
+  }
+
+  .tabPlain:focus-visible,
+  .tabUnderline:focus-visible,
+  .tabPill:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-accent-solid);
+    outline-offset: var(--focus-ring-offset);
+    transition: none;
+  }
+
+  .tabPlain[data-disabled],
+  .tabUnderline[data-disabled],
+  .tabPill[data-disabled] {
+    color: var(--color-text-disabled);
+    cursor: not-allowed;
+  }
+
+  .count {
+    font-size: var(--type-caption-size);
+    color: var(--color-text-tertiary);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  /* 0ms instant content switch (motion.md §2.2 whitelist #3) */
+  .panel {
+    margin-top: var(--space-3);
+    outline: none;
+  }
+
+  .panel[hidden] {
+    display: none;
+  }
+}

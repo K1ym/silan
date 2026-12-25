@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "resolveJsonModule": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@studio/ui-manifest": ["../../docs/design/ui-manifest.json"],
+      "@silan/ui": ["../../packages/ui/src/index.ts"],
+      "@silan/ui/foundation": ["../../packages/ui/src/foundation/index.ts"],
+      "@silan/ui/foundation/tokens.css": ["../../packages/ui/src/foundation/tokens.css"],
+      "@silan/ui/brand": ["../../packages/ui/src/brand/index.ts"],
+      "@silan/ui/components": ["../../packages/ui/src/components/index.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
+}
