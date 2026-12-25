@@ -22,6 +22,7 @@ import { scrubSecretPatterns } from "../../../../packages/secrets/src/index.ts";
 import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { createLinkedTurnAbort } from "../runtime/bot-turn.ts";
 import { getCallerSpaceScanner } from "../runtime/tools.ts";
+import { deriveFiberEntrustmentScopeCandidate } from "../s2/resume-delta-context.ts";
 import { executeS2FiberResume } from "../s2/resume-runner.ts";
 import { isS2FiberShredded } from "../s2/saga-backend.ts";
 import {
@@ -216,6 +217,23 @@ export function registerS2Routes(
         return c.json({ error: `CompartmentShredded: bot '${bot.id}' was crypto-shredded` }, 410);
       }
     }
+    const actorId = deriveActorId(auth);
+    const ownerGrantEligible = resolveSpaceOwnerGrantEligible({
+      deps,
+      auth,
+      space,
+      actorId,
+      bot: null,
+    });
+    const manifest = fiber.batchId ? backend.loadBatchManifest(fiber.batchId) : undefined;
+    const inPlaceMeta = deriveFiberEntrustmentScopeCandidate({
+      fiber,
+      manifest,
+      space,
+      authorizationMode: deps.authorizationMode,
+      ownerGrantEligible,
+      actorId,
+    });
     return c.json(
       redactOutboundWireUnknown(
         {
@@ -235,6 +253,17 @@ export function registerS2Routes(
             ...(fiber.approvalHorizon !== undefined ? { approvalHorizon: fiber.approvalHorizon } : {}),
             ...(fiber.grantProposal !== undefined ? { grantProposal: fiber.grantProposal } : {}),
             ...(fiber.grantRevokeProposal !== undefined ? { grantRevokeProposal: fiber.grantRevokeProposal } : {}),
+            ...(inPlaceMeta.entrustmentScopeCandidate !== null
+              ? { entrustmentScopeCandidate: inPlaceMeta.entrustmentScopeCandidate }
+              : {}),
+            ...(inPlaceMeta.allowInPlaceTermOverride
+              ? {
+                  allowInPlaceTermOverride: true,
+                  ...(inPlaceMeta.allowedTermOverridePresets
+                    ? { allowedTermOverridePresets: inPlaceMeta.allowedTermOverridePresets }
+                    : {}),
+                }
+              : {}),
             ...(fiber.targetMountRoot !== undefined ? { targetMountRoot: fiber.targetMountRoot } : {}),
             ...(fiber.conversationId !== undefined ? { conversationId: fiber.conversationId } : {}),
             ...(fiber.turnId !== undefined ? { turnId: fiber.turnId } : {}),

@@ -25,6 +25,7 @@ import {
 import {
   DetachedRunStatusViewSchema,
   PyramidSummarySchema,
+  S2ResumeResponseSchema,
   S2SuspendedFiberStateSchema,
   TwoLineReceiptSchema,
   WORKSPACE_GRANT_MAX_FINITE_EXPIRES_AT_MS,
@@ -563,6 +564,11 @@ test("A4-Resume-5: live E2E C-3 in-place overrides (7d->30d, until_revoked->toda
     approved: true, continueRun: true, detachOnDisconnect: true,
   });
   assert.ok(resumed.status === 200 || resumed.status === 202);
+  // [B-1] HTTP 200/202 /resume MUST strictly match frozen S2ResumeResponseSchema (.strict())
+  S2ResumeResponseSchema.parse(resumed.json);
+  assert.equal("pyramidSummary" in resumed.json, false, "/resume must never emit non-contract pyramidSummary");
+  S2ResumeResponseSchema.parse(ok30d.json);
+  S2ResumeResponseSchema.parse(okOnce.json);
   await waitRun();
 
   const finalView = DetachedRunStatusViewSchema.parse((await api("GET", `/api/spaces/winter/s2/runs/${runId}`)).json);
@@ -575,4 +581,123 @@ test("A4-Resume-5: live E2E C-3 in-place overrides (7d->30d, until_revoked->toda
   );
   assert.ok(finalView.pyramidSummary?.artifactRefs.some((r) => r.kind === "note" && r.id === note1.id));
   assert.ok(finalView.pyramidSummary?.artifactRefs.some((r) => r.kind === "note" && r.id === note2.id));
+});
+
+test("A4-Resume-6: R1 regressions — Card-1 once_this_turn->7d in-place promotion, non-completed pyramidSummary headline honesty, and OriginatingActorUnavailable phase1 callback", async (t) => {
+  // [R1-m2] Non-completed pyramidSummary headline MUST use honest twoLineReceipt.actionLine, never replyText
+  for (const runStatus of ["suspended", "interrupted", "failed_clean", "stopped"] as const) {
+    const receipt = buildTwoLineReceipt({ runStatus });
+    const summary = buildPyramidSummary({
+      runStatus,
+      replyText: "看似已完成的模型草稿文本",
+      twoLineReceipt: receipt,
+    });
+    assert.equal(summary.headline, receipt.actionLine, `${runStatus} headline must use actionLine`);
+    assert.equal(summary.headline.includes("看似已完成"), false);
+  }
+
+  // [R1-M3] Real HTTP GET /s2/fibers/:fiberId exposes entrustmentScopeCandidate & POST /resume promotes Card-1 once_this_turn -> 7d
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-a4-r1-"));
+  const mountCard1 = path.join(dir, "card1-mount");
+  fs.mkdirSync(mountCard1, { recursive: true });
+  fs.writeFileSync(path.join(mountCard1, "plan.md"), "plan-v0", "utf8");
+  const clockCtrl = createManualClock();
+  const faux = fauxProvider({ api: "openai-responses", provider: "faux-a4-r1" });
+  const models = createModels();
+  models.setProvider(faux.provider);
+
+  const daemon = await createDaemon({
+    dataDir: path.join(dir, "data"),
+    port: 0,
+    clock: clockCtrl.clock,
+    models,
+    disableExternalHarnesses: true,
+    watchS2Assets: false,
+    authorizationMode: "explicit_default_b",
+    enableDetachedRuns: true,
+    defaultModel: { provider: faux.provider.id, modelId: faux.models[0]!.id },
+    authenticator({ authorization }): DaemonAuthContext {
+      return authorization === "Bearer owner" ? { ok: true, principal: "editor", isHuman: true } : { ok: false };
+    },
+  });
+  t.after(async () => {
+    try { await daemon.close(); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+  const api = async (method: "GET" | "POST", route: string, body?: unknown) => {
+    const res = await fetch(daemon.url + route, {
+      method,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      headers: { authorization: "Bearer owner", "content-type": "application/json" },
+    });
+    return { status: res.status, json: (await res.json()) as Record<string, unknown> };
+  };
+
+  assert.equal((await api("POST", "/api/spaces", { id: "sp_card1", name: "Card1 Space", mountedFolders: [mountCard1] })).status, 201);
+  // Stage personal single-folder once_this_turn batch (NO proposeDirectoryGrant!)
+  const stageRes = await api("POST", "/api/spaces/sp_card1/s2/batches", {
+    summary: "Card-1 single-folder batch",
+    files: [{ path: path.join(mountCard1, "plan.md"), newContent: "plan-v1", expectedPreState: { existed: true, sha256: sha256("plan-v0") } }],
+  });
+  assert.equal(stageRes.status, 202);
+  const fibId = String(stageRes.json.fiberId);
+
+  const fibDetail = await api("GET", `/api/spaces/sp_card1/s2/fibers/${fibId}`);
+  assert.equal(fibDetail.status, 200);
+  const fibObj = fibDetail.json.fiber as {
+    allowInPlaceTermOverride?: boolean;
+    entrustmentScopeCandidate?: WorkspaceGrantScopeCandidate | null;
+  };
+  assert.equal(fibObj.allowInPlaceTermOverride, true);
+  const candidate = fibObj.entrustmentScopeCandidate ?? null;
+  assert.ok(candidate?.scopeDigestSha256, "GET /s2/fibers/:fiberId must expose entrustmentScopeCandidate");
+  assert.equal(candidate.canonicalMountRoot, fs.realpathSync(mountCard1));
+
+  const DAY = 24 * 3_600_000;
+  const expires7d = clockCtrl.wallMs + 7 * DAY;
+  const promoted = await api("POST", `/api/spaces/sp_card1/s2/fibers/${fibId}/resume`, {
+    approved: true,
+    grantDecision: {
+      mode: "entrust",
+      proposalDigestSha256: candidate.scopeDigestSha256,
+      overrideTerm: { kind: "finite", expiresAtMs: expires7d },
+      selectedPreset: "7d",
+    },
+  });
+  assert.equal(promoted.status, 200, JSON.stringify(promoted.json));
+  const parsedPromoted = S2ResumeResponseSchema.parse(promoted.json);
+  assert.equal(parsedPromoted.status, "committed");
+  assert.equal(parsedPromoted.grantOutcome?.status, "created");
+  assert.deepEqual(daemon.workspaceGrantStore.findActiveGrant({ spaceId: "sp_card1", canonicalMountRoot: fs.realpathSync(mountCard1) })?.term, {
+    kind: "finite",
+    expiresAtMs: expires7d,
+  });
+  assert.equal(fs.readFileSync(path.join(mountCard1, "plan.md"), "utf8"), "plan-v1");
+
+  // [R1-m1] SSE /resume on phase-2 OriginatingActorUnavailable MUST emit `event: action_settled` via onPhase1Settled!
+  faux.setResponses([
+    () => fauxAssistantMessage([fauxToolCall("request_confirmation", { summary: "Confirm personal step" }, { id: "tc_m1_phase2" })], { stopReason: "toolUse" }),
+  ]);
+  const m1Turn = await api("POST", "/api/runtime/turn", {
+    spaceId: "sp_card1", conversationId: "conv_m1_phase2", prompt: "pause before phase2", explicitWeight: "heavyweight",
+  });
+  assert.equal(m1Turn.status, 200);
+  const m1FibId = String(m1Turn.json.suspendedFiberId);
+  assert.ok(m1FibId && m1FibId !== "undefined");
+  // Simulate originating bot disappearing between Phase 1 and Phase 2 continuation
+  const snapBefore = loadS2ResumeSnapshot({ dataDir: path.join(dir, "data"), kernel: daemon.kernel, compartmentId: "cmp_sp_card1", fiberId: m1FibId });
+  assert.ok(snapBefore);
+  saveS2ResumeSnapshot({
+    dataDir: path.join(dir, "data"),
+    kernel: daemon.kernel,
+    snapshot: { ...snapBefore, botId: "bot_disappeared_mid_resume" },
+  });
+  const sseRes = await fetch(`${daemon.url}/api/spaces/sp_card1/s2/fibers/${m1FibId}/resume`, {
+    method: "POST",
+    headers: { authorization: "Bearer owner", "content-type": "application/json" },
+    body: JSON.stringify({ approved: true, continueRun: true, stream: true }),
+  });
+  assert.equal(sseRes.status, 200);
+  const sseText = await sseRes.text();
+  assert.ok(sseText.includes("event: action_settled"), `[R1-m1] SSE must emit action_settled on OriginatingActorUnavailable, got: ${sseText}`);
+  assert.ok(sseText.includes("OriginatingActorUnavailable"));
 });

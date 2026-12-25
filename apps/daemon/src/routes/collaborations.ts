@@ -1,10 +1,12 @@
 import type { Hono } from "hono";
+import { z } from "zod";
 import { evaluateHeterogeneity } from "../../../../packages/cognition/src/index.ts";
 import {
   attenuateBotCapPreset,
   attenuateBotDisclosurePolicy,
   CollaborationCreateBodySchema,
   CollaborationStepBodySchema,
+  IdSchema,
   normalizeBotHarness,
 } from "../../../../packages/contracts/src/index.ts";
 import { saveCollaborationRunBaseline } from "../runtime/collaboration-baseline.ts";
@@ -51,6 +53,58 @@ function isBundleShreddedOrPending(
     }
   }
   return false;
+}
+
+const DelegationModelRefRouteSchema = z
+  .object({
+    provider: z.string().trim().min(1).max(64),
+    modelId: z.string().trim().min(1).max(128),
+  })
+  .strict();
+
+const DelegationModelPresetRouteSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    strongModel: DelegationModelRefRouteSchema,
+    fastModel: DelegationModelRefRouteSchema,
+  })
+  .strict();
+
+const RouteCollaborationStepExtrasSchema = z
+  .object({
+    conversationId: IdSchema.optional(),
+    delegationDepth: z.number().int().min(0).max(16).optional(),
+    delegationModelPreset: DelegationModelPresetRouteSchema.optional(),
+    taskFanoutCount: z.number().int().min(1).max(64).optional(),
+  })
+  .strict();
+
+function parseRouteCollaborationStepBody(raw: unknown):
+  | {
+      ok: true;
+      stepBody: z.infer<typeof CollaborationStepBodySchema>;
+      extras: z.infer<typeof RouteCollaborationStepExtrasSchema>;
+    }
+  | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "ValidationError: expected JSON object" };
+  }
+  const obj = raw as Record<string, unknown>;
+  const { conversationId, delegationDepth, delegationModelPreset, taskFanoutCount, ...core } = obj;
+  const parsedCore = CollaborationStepBodySchema.safeParse(core);
+  if (!parsedCore.success) {
+    return { ok: false, error: `ValidationError: ${parsedCore.error.issues[0]?.message ?? "invalid body"}` };
+  }
+  const parsedExtras = RouteCollaborationStepExtrasSchema.safeParse({
+    ...(conversationId !== undefined ? { conversationId } : {}),
+    ...(delegationDepth !== undefined ? { delegationDepth } : {}),
+    ...(delegationModelPreset !== undefined ? { delegationModelPreset } : {}),
+    ...(taskFanoutCount !== undefined ? { taskFanoutCount } : {}),
+  });
+  if (!parsedExtras.success) {
+    return { ok: false, error: `ValidationError: ${parsedExtras.error.issues[0]?.message ?? "invalid delegation options"}` };
+  }
+  return { ok: true, stepBody: parsedCore.data, extras: parsedExtras.data };
 }
 
 export function registerCollaborationRoutes(
@@ -273,9 +327,9 @@ export function registerCollaborationRoutes(
         return c.json({ error: "InvalidJsonBody" }, 400);
       }
     }
-    const parsed = CollaborationStepBodySchema.safeParse(bodyObj);
-    if (!parsed.success) {
-      return c.json({ error: `ValidationError: ${parsed.error.issues[0]?.message ?? "invalid body"}` }, 400);
+    const parsed = parseRouteCollaborationStepBody(bodyObj);
+    if (!parsed.ok) {
+      return c.json({ error: parsed.error }, 400);
     }
 
     const events: unknown[] = [];
@@ -283,11 +337,21 @@ export function registerCollaborationRoutes(
       deps,
       auth,
       runId,
-      body: parsed.data,
+      body: parsed.stepBody,
+      conversationId: parsed.extras.conversationId,
+      delegationDepth: parsed.extras.delegationDepth,
+      delegationModelPreset: parsed.extras.delegationModelPreset,
+      taskFanoutCount: parsed.extras.taskFanoutCount,
       onEvent: (ev) => events.push(ev),
     });
     if (!res.ok) return c.json(res.body, res.status);
-    return c.json({ run: res.run, round: res.round, summary: res.summary, events });
+    return c.json({
+      run: res.run,
+      round: res.round,
+      summary: res.summary,
+      ...(res.delegationReturn ? { delegationReturn: res.delegationReturn } : {}),
+      events,
+    });
   });
 
   app.post("/api/collaborations/:runId/run", async (c) => {
@@ -302,6 +366,22 @@ export function registerCollaborationRoutes(
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     if (isBundleShreddedOrPending(deps, existing.run.compartmentId, existing.participants, existing.runBasisJson)) {
       return c.json({ error: "CompartmentShredded" }, 410);
+    }
+
+    let runExtras: z.infer<typeof RouteCollaborationStepExtrasSchema> = {};
+    const rawRunBody = await c.req.text();
+    if (rawRunBody.trim()) {
+      let parsedRaw: unknown;
+      try {
+        parsedRaw = JSON.parse(rawRunBody);
+      } catch {
+        return c.json({ error: "InvalidJsonBody" }, 400);
+      }
+      const checked = RouteCollaborationStepExtrasSchema.safeParse(parsedRaw);
+      if (!checked.success) {
+        return c.json({ error: `ValidationError: ${checked.error.issues[0]?.message ?? "invalid body"}` }, 400);
+      }
+      runExtras = checked.data;
     }
 
     const enc = new TextEncoder();
@@ -345,6 +425,10 @@ export function registerCollaborationRoutes(
               auth,
               runId,
               body: { synthesize: false },
+              conversationId: runExtras.conversationId,
+              delegationDepth: runExtras.delegationDepth,
+              delegationModelPreset: runExtras.delegationModelPreset,
+              taskFanoutCount: runExtras.taskFanoutCount,
               onEvent: (ev) => safeSend("executor", ev),
             });
             if (disconnected || reqSignal.aborted) break;

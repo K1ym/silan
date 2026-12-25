@@ -31,6 +31,8 @@ import {
   drainDetachedDaemonRuns,
   flushDueOutboxBatchesAndBroadcast,
   reconcileOrphanedS2AttemptsOnStartup,
+  startDetachedOutboxFlushScheduler,
+  type OutboxFlushSchedulerHandle,
 } from "./runtime/detached-runs.ts";
 import { createS2AssetRegistry, type S2AssetRegistry } from "./s2/asset-loader.ts";
 import { abortAllActiveDaemonRuns, createS2AssetAuditLogger } from "./s2/space-instructions.ts";
@@ -119,6 +121,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let waveC2: WaveC2Runtime | null = null;
   let nodeHub: PrimaryNodeHub | null = null;
   let sharedSpaceHubClose: (() => void) | null = null;
+  let outboxFlushScheduler: OutboxFlushSchedulerHandle | null = null;
+  let unsubscribeSessionLockSignal: (() => void) | null = null;
   let s2AssetRegistry: S2AssetRegistry | null = null;
   let server: http.Server | null = null;
   const activeIsolatedRunAborts = new Map<string, AbortController>();
@@ -132,6 +136,10 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   const { redactor, leakFirewall, syncRedactor, getRedactorForAuth, getRedactorForSpace, getLeakFirewallForAuth, getLeakFirewallForSpace, getScannerForSpace } = redactorMgr;
 
   const closeAllStores = () => {
+    unsubscribeSessionLockSignal?.();
+    unsubscribeSessionLockSignal = null;
+    outboxFlushScheduler?.stop();
+    outboxFlushScheduler = null;
     s2AssetRegistry?.close();
     redactorMgr.clearAll();
     leakFirewall.clearKnownSecrets();
@@ -150,6 +158,10 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   };
 
   const cleanupOnAbort = async () => {
+    unsubscribeSessionLockSignal?.();
+    unsubscribeSessionLockSignal = null;
+    outboxFlushScheduler?.stop();
+    outboxFlushScheduler = null;
     abortAllActiveDaemonRuns({ activeIsolatedRunAborts, activeCollaborationAborts, activeS2RunAborts, activeConnectorAborts });
     sharedSpaceHubClose?.();
     if (nodeHub) await nodeHub.closeAll().catch(() => {});
@@ -583,6 +595,24 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
           }
           activeNodeHub.rehydrateRelaySubscriptions();
           waveE3.rehydrateRelays();
+          if (enableDetachedRuns && outboxDeliveryStore.isEnabled()) {
+            outboxFlushScheduler = startDetachedOutboxFlushScheduler({
+              deps: routerDeps,
+              outbox: outboxDeliveryStore,
+            });
+          }
+          if (config.onSessionLockSignal) {
+            const unsub = config.onSessionLockSignal((signal) => {
+              activeKekRef.renewUnlockedKeks({
+                sessionUnlocked: signal.sessionUnlocked === true,
+                screenLocked: signal.screenLocked === true,
+                idleExpired: signal.idleExpired === true,
+                kernel: activeKernelRef,
+                nowMs: signal.nowMs ?? nowMs,
+              });
+            });
+            unsubscribeSessionLockSignal = typeof unsub === "function" ? unsub : null;
+          }
           resolve();
         } catch (err) {
           reject(err);
@@ -646,6 +676,10 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       async close(): Promise<void> {
         if (closed) return;
         closed = true;
+        unsubscribeSessionLockSignal?.();
+        unsubscribeSessionLockSignal = null;
+        outboxFlushScheduler?.stop();
+        outboxFlushScheduler = null;
         for (const entry of activeS2RunAborts.values()) {
           if (entry.abortReason === undefined) entry.abortReason = "shutdown";
         }

@@ -59,6 +59,18 @@ export interface WebClipperPortOptions {
  * - Extracts clean title, canonical URL, Markdown & text (stripping script/style/nav)
  * - Deduplicates clipped content per Space via SHA-256 and records read-only source ledger metadata
  */
+export interface ClipperPrePersistPayload {
+  readonly requestedUrl: string;
+  readonly finalUrl: string;
+  readonly canonicalUrl: string;
+  readonly title: string;
+  readonly excerpt: string;
+  readonly markdown: string;
+  readonly textContent: string;
+  readonly contentType: string;
+  readonly byteLength: number;
+}
+
 export class WebClipperPort {
   private readonly db: DatabaseSync;
   private readonly ownsDb: boolean;
@@ -112,7 +124,13 @@ export class WebClipperPort {
     if (this.closed) throw new Error("WebClipperPortClosed");
   }
 
-  async clipUrl(rawReq: ClipWebRequest, opts?: { signal?: AbortSignal }): Promise<ClippedSourceRecord> {
+  async clipUrl(
+    rawReq: ClipWebRequest,
+    opts?: {
+      signal?: AbortSignal;
+      beforePersist?: (payload: ClipperPrePersistPayload) => void | Promise<void>;
+    },
+  ): Promise<ClippedSourceRecord> {
     this.assertOpen();
     const req = ClipWebRequestSchema.parse(rawReq);
 
@@ -132,6 +150,20 @@ export class WebClipperPort {
       contentType: fetched.contentType,
       finalUrl: fetched.finalUrl,
     });
+
+    if (opts?.beforePersist) {
+      await opts.beforePersist({
+        requestedUrl: fetched.requestedUrl,
+        finalUrl: fetched.finalUrl,
+        canonicalUrl: extracted.canonicalUrl,
+        title: extracted.title,
+        excerpt: extracted.excerpt,
+        markdown: extracted.markdown,
+        textContent: extracted.textContent,
+        contentType: fetched.contentType,
+        byteLength: fetched.body.byteLength,
+      });
+    }
 
     const contentSha256 = crypto
       .createHash("sha256")
@@ -193,6 +225,17 @@ export class WebClipperPort {
       .prepare(`SELECT * FROM clipped_sources WHERE space_id = ? ORDER BY clipped_at_ms DESC LIMIT ?`)
       .all(spaceId, safeLimit) as unknown as ClippedSourceRow[];
     return rows.map((r) => mapSourceRow(r, false));
+  }
+
+  deleteClippedSource(id: string): boolean {
+    this.assertOpen();
+    try { this.db.exec("PRAGMA secure_delete = ON;"); } catch { /* ignore */ }
+    const res = this.db.prepare(`DELETE FROM clipped_sources WHERE id = ?`).run(id);
+    const deleted = Number(res.changes ?? 0) > 0;
+    if (deleted) {
+      try { this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);"); } catch { /* ignore */ }
+    }
+    return deleted;
   }
 
   purgeCompartmentSources(compartmentId: string): number {

@@ -499,7 +499,22 @@ function ensureContinuityShredParticipantsRegistered(): void {
         const res = entry.outboxDeliveryStore.purgeByCompartment(ctx.compartmentId, {
           spaceId: ctx.spaceId,
         });
-        return { deletedRows: res.deletedItems + res.deletedCursors };
+        const forgottenIds = new Set<string>([
+          ctx.compartmentId,
+          ...(ctx.spaceId ? [ctx.spaceId] : []),
+          ...ctx.sourceSnapshot.sourceMemoryIds,
+          ...ctx.sourceSnapshot.sourceNoteIds,
+          ...ctx.sourceSnapshot.derivedMemoryIds,
+        ]);
+        const snippets = [...ctx.sourceSnapshot.sourceNoteSnippets, ...ctx.sourceSnapshot.sourceEvidenceQuotes];
+        const derived = entry.outboxDeliveryStore.purgeDerivedBySnapshot({
+          compartmentId: ctx.compartmentId,
+          derivedConversationIds: ctx.botId === null ? ctx.sourceSnapshot.derivedConversationIds : undefined,
+          derivedTurnIds: ctx.sourceSnapshot.derivedTurnIds,
+          forgottenIds,
+          snippets,
+        });
+        return { deletedRows: res.deletedItems + res.deletedCursors + derived.deletedItems + derived.deletedCursors };
       },
     },
     { replace: true },
@@ -513,7 +528,22 @@ function ensureContinuityShredParticipantsRegistered(): void {
         const entry = continuityStoresByDaemonStore.get(ctx.store);
         if (!entry) return;
         const res = entry.activeWorkStore.purgeByCompartment(ctx.compartmentId, { skipVacuum: true });
-        return { deletedRows: res.deleted };
+        const forgottenIds = new Set<string>([
+          ctx.compartmentId,
+          ...(ctx.spaceId ? [ctx.spaceId] : []),
+          ...ctx.sourceSnapshot.sourceMemoryIds,
+          ...ctx.sourceSnapshot.sourceNoteIds,
+          ...ctx.sourceSnapshot.derivedMemoryIds,
+        ]);
+        const snippets = [...ctx.sourceSnapshot.sourceNoteSnippets, ...ctx.sourceSnapshot.sourceEvidenceQuotes];
+        const derived = entry.activeWorkStore.purgeDerivedBySnapshot({
+          compartmentId: ctx.compartmentId,
+          derivedConversationIds: ctx.botId === null ? ctx.sourceSnapshot.derivedConversationIds : undefined,
+          forgottenIds,
+          snippets,
+          skipVacuum: true,
+        });
+        return { deletedRows: res.deleted + derived.deleted };
       },
     },
     { replace: true },

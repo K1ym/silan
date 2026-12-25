@@ -530,3 +530,200 @@ test("B1-B2-4: Conversation delete & Space compartment Forget achieve 0-byte res
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("B1-B2-5: R1 regressions — Pi & Codex exact history watermark switch-back (short prompts & >12-turn slideout) and active-work short continuation goal preservation", async () => {
+  const tmpDir = makeTempDir("silan-b1-r1-wm-");
+  const db = new DatabaseSync(":memory:");
+  const kernel = new Microkernel({ dir: tmpDir, ballastBytes: 0 });
+  try {
+    const cmp = "cmp_r1_wm";
+    kernel.registerKek(cmp, crypto.randomBytes(32), 60_000);
+    const envStore = new CompartmentEnvelopeStore({ dataDir: tmpDir, kernel });
+    let now = 1_767_000_000_000;
+
+    // 1. Codex switch-back: short prompt "OK"/"继续" + pair anchoring + >12-turn slideout fallback
+    const codexSeen: Array<{ resumed: boolean; threadId: string; input: string }> = [];
+    const codexSlot = buildBrainSessionSlotKey({ spaceId: "sp_wm", conversationId: "conv_wm", harness: "codex", actorScope: "silan:brain" });
+    const codex = new CodexExecutorAdapter({
+      envelopeStore: envStore,
+      nowMs: () => now,
+      codexFactory: () => {
+        const mk = (id: string, resumed: boolean) => ({
+          id,
+          async runStreamed(input: string) {
+            codexSeen.push({ resumed, threadId: id, input });
+            return {
+              events: (async function* () {
+                yield { type: "thread.started" as const, thread_id: id };
+                yield { type: "item.completed" as const, item: { id: "m1", type: "agent_message" as const, text: "CODEX_TURN1_REPLY_OK" } };
+                yield { type: "turn.completed" as const, usage: { input_tokens: 10, output_tokens: 5, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 0 } };
+              })(),
+            };
+          },
+        });
+        return { startThread: () => mk("thr_wm_1", false), resumeThread: (id) => mk(id, true) };
+      },
+    });
+
+    const t1 = await codex.executeStep(makeBaseReq({
+      spaceId: "sp_wm",
+      compartmentId: cmp,
+      nativeSessionCompartmentId: cmp,
+      nativeSessionSlotKey: codexSlot,
+      history: [
+        { role: "user", content: "PRE_CODEX_PROMPT_100", timestampMs: now - 20_000 },
+        { role: "assistant", content: "PRE_CODEX_REPLY_100", timestampMs: now - 19_000 },
+      ],
+      prompt: "CODEX_TURN1_PROMPT_OK",
+    }));
+    assert.equal(t1.sessionId, "thr_wm_1");
+
+    // Case A: Intervening turns after Codex turn 1 include short utterances "OK" and "继续"
+    now += 10_000;
+    await codex.executeStep(makeBaseReq({
+      spaceId: "sp_wm",
+      compartmentId: cmp,
+      nativeSessionCompartmentId: cmp,
+      nativeSessionSlotKey: codexSlot,
+      resumeSessionId: t1.sessionId,
+      history: [
+        { role: "user", content: "PRE_CODEX_PROMPT_100", timestampMs: now - 30_000 },
+        { role: "assistant", content: "PRE_CODEX_REPLY_100", timestampMs: now - 29_000 },
+        { role: "user", content: "CODEX_TURN1_PROMPT_OK", timestampMs: now - 10_000 },
+        { role: "assistant", content: "CODEX_TURN1_REPLY_OK", timestampMs: now - 10_000 },
+        { role: "user", content: "OK", timestampMs: now - 5_000 },
+        { role: "assistant", content: "S2_AFTER_OK_SHORT_MARKER_201", timestampMs: now - 4_500 },
+        { role: "user", content: "继续", timestampMs: now - 3_000 },
+        { role: "assistant", content: "S2_AFTER_JIXU_MARKER_202", timestampMs: now - 2_500 },
+      ],
+      prompt: "Now switch back to Codex",
+    }));
+    assert.equal(codexSeen[1]?.resumed, true);
+    const resumeInputA = codexSeen[1]!.input;
+    assert.equal(resumeInputA.includes("PRE_CODEX_PROMPT_100"), false, "pre-watermark history must NOT be re-injected");
+    assert.equal(resumeInputA.includes("CODEX_TURN1_REPLY_OK"), false, "covered turn itself must NOT be re-injected");
+    assert.ok(resumeInputA.includes("S2_AFTER_OK_SHORT_MARKER_201"), "intervening short 'OK' turn MUST be injected");
+    assert.ok(resumeInputA.includes("S2_AFTER_JIXU_MARKER_202"), "intervening short '继续' turn MUST be injected");
+
+    // Case B: >12 turns elapsed so covered anchor slid out of bounded window -> timestamp fallback injects only strictly newer turns
+    const slideoutHistory: Array<{ role: "user" | "assistant"; content: string; timestampMs: number }> = [];
+    for (let i = 1; i <= 14; i += 1) {
+      slideoutHistory.push(
+        { role: "user", content: `SLIDEOUT_USER_${i}`, timestampMs: now + i * 1_000 },
+        { role: "assistant", content: `SLIDEOUT_ASSISTANT_${i}`, timestampMs: now + i * 1_000 + 200 },
+      );
+    }
+    now += 20_000;
+    await codex.executeStep(makeBaseReq({
+      spaceId: "sp_wm",
+      compartmentId: cmp,
+      nativeSessionCompartmentId: cmp,
+      nativeSessionSlotKey: codexSlot,
+      resumeSessionId: t1.sessionId,
+      history: slideoutHistory,
+      prompt: "Codex slideout resume",
+    }));
+    assert.ok(codexSeen[2]!.input.includes("SLIDEOUT_ASSISTANT_14"), "slideout fallback must inject newer turns");
+
+    // 2. Pi switch-back: exact watermark anchoring (zero substring false positives on short "OK")
+    const piCaptured: Array<{ prompt: string; resumedEntries: number }> = [];
+    const piSlot = buildBrainSessionSlotKey({ spaceId: "sp_wm", conversationId: "conv_wm", harness: "pi", actorScope: "silan:brain" });
+    const pi = new PiCodingExecutorAdapter({
+      envelopeStore: envStore,
+      nowMs: () => now,
+      configureModelRuntime(rt) {
+        const fp = fauxProvider({
+          provider: "faux-b1-r1-pi",
+          tokensPerSecond: 1_000_000,
+          models: [{ id: "m-pi", name: "m-pi", contextWindow: 64_000, maxTokens: 2048, reasoning: false, cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } }],
+        });
+        rt.registerNativeProvider(fp.provider);
+      },
+      createSessionFn: async (sessionOpts) => {
+        const resumedEntries = sessionOpts.sessionManager?.getEntries?.().length ?? 0;
+        const sid = sessionOpts.sessionManager?.getSessionId?.() || "pi_wm_sess_1";
+        return {
+          session: {
+            sessionId: sid,
+            messages: [{ role: "assistant", content: "PI_TURN1_REPLY_OK", stopReason: "stop" }],
+            subscribe: () => () => {},
+            async prompt(text: string) {
+              piCaptured.push({ prompt: text, resumedEntries });
+              sessionOpts.sessionManager?.appendMessage?.({ role: "user", content: text, timestamp: now } as never);
+            },
+            async abort() {},
+            dispose() {},
+          } as never,
+        };
+      },
+    });
+
+    const p1 = await pi.executeStep(makeBaseReq({
+      spaceId: "sp_wm",
+      compartmentId: cmp,
+      provider: "faux-b1-r1-pi",
+      modelId: "m-pi",
+      nativeSessionCompartmentId: cmp,
+      nativeSessionSlotKey: piSlot,
+      history: [
+        { role: "user", content: "PRE_PI_OLD_TURN_1", timestampMs: now - 5_000 },
+        { role: "assistant", content: "PRE_PI_OLD_REPLY_1", timestampMs: now - 4_000 },
+      ],
+      prompt: "PI_INITIAL_TASK_WITH_OK_SUBSTRING",
+    }));
+    now += 5_000;
+    await pi.executeStep(makeBaseReq({
+      spaceId: "sp_wm",
+      compartmentId: cmp,
+      provider: "faux-b1-r1-pi",
+      modelId: "m-pi",
+      nativeSessionCompartmentId: cmp,
+      nativeSessionSlotKey: piSlot,
+      resumeSessionId: p1.sessionId,
+      history: [
+        { role: "user", content: "PRE_PI_OLD_TURN_1", timestampMs: now - 10_000 },
+        { role: "assistant", content: "PRE_PI_OLD_REPLY_1", timestampMs: now - 9_000 },
+        { role: "user", content: "PI_INITIAL_TASK_WITH_OK_SUBSTRING", timestampMs: now - 5_000 },
+        { role: "assistant", content: "PI_TURN1_REPLY_OK", timestampMs: now - 5_000 },
+        { role: "user", content: "OK", timestampMs: now - 2_000 },
+        { role: "assistant", content: "CODEX_INTERVENING_AFTER_OK_303", timestampMs: now - 1_500 },
+      ],
+      prompt: "Pi resumed step",
+    }));
+    assert.ok(piCaptured[1]!.resumedEntries >= 1);
+    assert.equal(piCaptured[1]!.prompt.includes("PRE_PI_OLD_TURN_1"), false, "Pi resume must not re-inject pre-watermark turns");
+    assert.ok(piCaptured[1]!.prompt.includes("CODEX_INTERVENING_AFTER_OK_303"), "Pi resume must inject intervening short-'OK' turn without substring collision");
+
+    // 3. [R1-m3] Short continuation phrases must NOT overwrite substantive active-work currentGoal
+    const awStore = new ActiveWorkStore(db);
+    awStore.mergeActiveWorkDelta({
+      spaceId: "sp_wm",
+      conversationId: "conv_goal",
+      compartmentId: cmp,
+      currentGoal: "整理冬季刊三份目录稿件并同步编号 ID-4209",
+      lastExecutor: "s2",
+    });
+    for (const shortPhrase of ["继续", "OK", "ok.", "Pi continue", "好的！", "continue"]) {
+      const merged = awStore.mergeActiveWorkDelta({
+        spaceId: "sp_wm",
+        conversationId: "conv_goal",
+        compartmentId: cmp,
+        currentGoal: shortPhrase,
+        lastExecutor: "pi",
+      });
+      assert.equal(merged.currentGoal, "整理冬季刊三份目录稿件并同步编号 ID-4209", `short phrase '${shortPhrase}' must not overwrite currentGoal`);
+    }
+    const updatedGoal = awStore.mergeActiveWorkDelta({
+      spaceId: "sp_wm",
+      conversationId: "conv_goal",
+      compartmentId: cmp,
+      currentGoal: "切换到春季刊封面排期与印刷校验清单",
+      lastExecutor: "codex",
+    });
+    assert.equal(updatedGoal.currentGoal, "切换到春季刊封面排期与印刷校验清单");
+  } finally {
+    db.close();
+    kernel.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -314,7 +314,7 @@ export function registerNoteRoutes(
     const scanRes = scanText(auth, space.id, "note.create", [
       body.title,
       body.markdown,
-      ...(body.blocks?.map((b) => b.content) ?? []),
+      ...(body.blocks?.flatMap((b) => [b.content, b.sourceRef]) ?? []),
       ...(body.tags ?? []),
     ]);
     if (!scanRes.clean) {
@@ -416,7 +416,10 @@ export function registerNoteRoutes(
 
     const scanRes = scanText(auth, resolved.spaceId, "note.edit", [
       parsed.data.title,
-      ...parsed.data.operations.map((op) => ("content" in op ? op.content : undefined)),
+      ...parsed.data.operations.flatMap((op) => [
+        "content" in op ? op.content : undefined,
+        "sourceRef" in op ? op.sourceRef : undefined,
+      ]),
       ...(parsed.data.tags ?? []),
     ]);
     if (!scanRes.clean) {

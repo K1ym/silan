@@ -26,6 +26,7 @@ import {
   type OutboundLeakFirewall,
   type OutputRedactor,
 } from "../../../../packages/secrets/src/index.ts";
+import { inspectSensitiveWritePayload } from "../security/sensitive-write-guard.ts";
 import { computeSpaceMandateFingerprint } from "../services/trust-cells.ts";
 import { proposeDirectoryGrantOrRevokeConfirmation } from "../services/workspace-grants.ts";
 import { resolveMemoryReadAccess } from "../runtime/bot-turn.ts";
@@ -421,24 +422,20 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
       if (!space) throw new Error("SpaceRequiredForEffectClass: note_patch_blocks requires a Space");
       const existing = deps.noteStore.getNote(args.noteId);
       if (!existing || existing.spaceId !== space.id) throw new NoteNotFoundError(args.noteId);
-      const leakSample = [
-        args.title ?? "",
+      const leakTexts = [
+        args.title,
         ...(args.tags ?? []),
         ...args.operations.flatMap((op) => [
-          "id" in op && typeof op.id === "string" ? op.id : "",
-          "content" in op && typeof op.content === "string" ? op.content : "",
-          "sourceRef" in op && typeof op.sourceRef === "string" ? op.sourceRef : "",
+          "id" in op && typeof op.id === "string" ? op.id : undefined,
+          "content" in op && typeof op.content === "string" ? op.content : undefined,
+          "sourceRef" in op && typeof op.sourceRef === "string" ? op.sourceRef : undefined,
         ]),
-      ]
-        .filter((s) => s.length > 0)
-        .join("\n");
-      if (leakSample.length > 0) {
-        const verdict = firewall.inspect(leakSample);
-        if (verdict.action === "block") {
-          throw new Error(
-            `SecretLeakBlocked: ${verdict.findings.map((f) => f.kind).join(",") || "secret detected in note_patch_blocks"}`,
-          );
-        }
+      ];
+      const verdict = inspectSensitiveWritePayload({ firewall, texts: leakTexts, sourceKind: "note" });
+      if (verdict.action !== "allow") {
+        throw new Error(
+          `SecretLeakBlocked: ${verdict.findings.map((f) => f.kind).join(",") || "secret detected in note_patch_blocks"}`,
+        );
       }
       params.onBeforeMutatingEffect?.(`note:${args.noteId}`);
       const updated = deps.noteStore.applyEdits(args.noteId, {
@@ -543,11 +540,12 @@ export function createS2ToolBackend(params: CreateS2BackendParams): S2ToolBacken
       if (!space || !sagaBackend) {
         throw new Error("SpaceRequiredForConfirmation: request_confirmation requires a Space");
       }
-      const leakSample = [args.summary, args.details ?? "", args.entrustmentTargetPath ?? ""]
-        .filter((s) => s.length > 0)
-        .join("\n");
-      const verdict = firewall.inspect(leakSample);
-      if (verdict.action === "block") {
+      const verdict = inspectSensitiveWritePayload({
+        firewall,
+        texts: [args.summary, args.details, args.entrustmentTargetPath],
+        sourceKind: "note",
+      });
+      if (verdict.action !== "allow") {
         throw new Error(
           `SecretLeakBlocked: ${verdict.findings.map((f) => f.kind).join(",") || "secret detected in request_confirmation"}`,
         );

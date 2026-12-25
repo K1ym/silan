@@ -20,6 +20,10 @@ import {
 } from "../../../../packages/secrets/src/index.ts";
 import { isUnrestrictedHuman, parseJsonBody } from "./helpers.ts";
 import { acquireProviderCredentialLease } from "../runtime/tools.ts";
+import {
+  assertControlledGatewayIsolationPolicy,
+  resolveSensitiveWriteFirewall,
+} from "../security/sensitive-write-guard.ts";
 import { collectBuiltinProviderIds } from "../stores/settings.ts";
 import type {
   AuthSecurityDeps,
@@ -32,6 +36,7 @@ import type {
 
 type SettingsRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "daemonHost" | "getDaemonPort" | "nowMs"> &
   Pick<AuthSecurityDeps, "vault" | "getRedactorForAuth"> &
+  Partial<Pick<AuthSecurityDeps, "leakFirewall" | "getLeakFirewallForAuth" | "getLeakFirewallForSpace">> &
   Pick<
     CognitionRuntimeDeps,
     "modelPort" | "defaultModel" | "initialDefaultModel" | "hasInjectedModels" | "getRuntimeModelSettings"
@@ -121,6 +126,31 @@ export function registerSettingsRoutes(
         return c.json({ error: `DuplicateGatewayProviderId: providerId '${gw.providerId}' is duplicated` }, 400);
       }
       seenProviders.add(lowerProvider);
+
+      const gwPolicy = assertControlledGatewayIsolationPolicy({
+        gateway: gw,
+        firewall: resolveSensitiveWriteFirewall(deps, auth, null),
+      });
+      if (!gwPolicy.ok) {
+        deps.store.emitEvent({
+          type: "secret.scan_blocked",
+          spaceId: null,
+          authorityEpoch: deps.kernel.getAuthorityEpoch(),
+          payload: {
+            source: "settings.custom_gateway",
+            findingCount: gwPolicy.findings?.length ?? 1,
+            kinds: (gwPolicy.findings ?? []).map((f) => f.kind),
+          },
+        });
+        return c.json(
+          {
+            error: gwPolicy.code ?? "GatewaySecretInUrlBlocked",
+            code: gwPolicy.code ?? "GatewaySecretInUrlBlocked",
+            message: scrubSettingsError(deps, auth, gwPolicy.reason ?? "Gateway configuration blocked by secret policy"),
+          },
+          400,
+        );
+      }
 
       let normalizedUrl: string;
       try {

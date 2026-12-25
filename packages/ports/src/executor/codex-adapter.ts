@@ -7,10 +7,13 @@ import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../.
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
 import {
   buildNativeSessionArtifactId,
+  buildNativeSessionHistoryWatermark,
   formatExternalActiveWorkTailBlock,
   formatExternalExecutorHistory,
+  formatResumedInterveningHistory,
   resolveNativeSessionStorageTarget,
   sanitizeExternalExecutorStepRequest,
+  type NativeSessionHistoryWatermark,
 } from "./s2-adapter-helpers.ts";
 import {
   buildWhitelistedEnv,
@@ -223,6 +226,7 @@ export class CodexExecutorAdapter implements ExecutorPort {
 
     const canPersistSession = Boolean(this.envelopeStore && sessionTarget);
     let restoredForResume = false;
+    let savedHistoryWatermark: NativeSessionHistoryWatermark | undefined;
     if (canPersistSession && req.resumeSessionId) {
       const artifactId = buildNativeSessionArtifactId("codex", req.resumeSessionId, sessionTarget!.normalizedSlotKey);
       const saved = this.envelopeStore!.loadCompartmentArtifact<{
@@ -233,6 +237,7 @@ export class CodexExecutorAdapter implements ExecutorPort {
           slotKey?: string;
         };
         files?: Record<string, string>;
+        historyWatermark?: NativeSessionHistoryWatermark;
       }>(sessionTarget!.compartmentId, "sessions", artifactId);
       const expectedSpaceId = req.spaceId ?? null;
       const expectedOwnerBotId = req.botId ?? "brain";
@@ -249,6 +254,7 @@ export class CodexExecutorAdapter implements ExecutorPort {
       if (saved?.files && ownershipValid) {
         restoreSessionFiles(codexHome, saved.files);
         restoredForResume = true;
+        savedHistoryWatermark = saved.historyWatermark;
       }
     }
 
@@ -334,7 +340,7 @@ export class CodexExecutorAdapter implements ExecutorPort {
         : client.startThread(threadOpts);
 
       const historyBlock = isResumingSession
-        ? ""
+        ? formatResumedInterveningHistory(req.history, savedHistoryWatermark, req.prompt)
         : formatExternalExecutorHistory(req.history, { currentPrompt: req.prompt });
       const activeWorkTailBlock = formatExternalActiveWorkTailBlock(req.activeWorkContextBlock, {
         scanner: activeScanner,
@@ -431,9 +437,17 @@ export class CodexExecutorAdapter implements ExecutorPort {
       const tail = streamRedactors.flushAll();
       if (tail.deltaTail) chunks.push(tail.deltaTail);
       if (req.signal.aborted) throw new Error("ExecutorAborted: codex aborted");
+      const finalText = redactExecutorText(chunks.join("").trim(), activeRedactor);
       threadId = threadId ?? thread.id ?? undefined;
       if (canPersistSession && threadId) {
         const files = collectSessionFiles(codexHome);
+        const now = this.nowMs();
+        const historyWatermark = buildNativeSessionHistoryWatermark({
+          history: req.history,
+          prompt: req.prompt,
+          assistantReply: finalText,
+          nowMs: now,
+        });
         const artifactId = buildNativeSessionArtifactId("codex", threadId, sessionTarget!.normalizedSlotKey);
         this.envelopeStore!.saveCompartmentArtifact(
           sessionTarget!.compartmentId,
@@ -448,12 +462,12 @@ export class CodexExecutorAdapter implements ExecutorPort {
             },
             threadId,
             files,
+            historyWatermark,
           },
-          this.nowMs(),
+          now,
         );
       }
 
-      const finalText = redactExecutorText(chunks.join("").trim(), activeRedactor);
       const structuredPayload = parseStructuredPayload(finalText);
       const priced = estimateCodexCostUsd(req.provider, req.modelId, {
         input: inputTokens,

@@ -15,6 +15,7 @@ import { buildRuntimeS2RunConfig } from "../s2/space-instructions.ts";
 import { buildDeduplicatedDetachedSseResponse, buildDetachedRunStatus } from "../s2/run-status.ts";
 import {
   DetachedEffectSummaryCollector,
+  flushConversationOutboxAtTurnBoundary,
   isDetachedTurnRequested,
   publishDetachedRunSettlement,
   publishDetachedRunStarted,
@@ -433,8 +434,21 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         scanner: scannerToUse,
         texts: [safeReply],
       });
-      if (replyGuard.action === "block") {
+      if (replyGuard.action !== "allow") {
         safeReply = replyGuard.scrubbedText;
+        try {
+          deps.store.emitEvent({
+            type: "secret.scan_blocked",
+            spaceId: space.id,
+            authorityEpoch: runBasis.authorityEpoch,
+            payload: {
+              source: "executor_output",
+              harness: mode,
+              findingCount: replyGuard.findings.length,
+              kinds: replyGuard.findings.map((f) => f.kind),
+            },
+          });
+        } catch { /* best-effort audit */ }
       }
       const safeCitations = turnRedactor.redactUnknown(memoryCitations);
       deps.store.recordChatTurn({
@@ -468,7 +482,15 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         },
       });
       schedulePostTurnMemoryDistill(deps, { spaceId: space.id, compartmentId: space.compartmentId, conversationId, turnId, userPrompt: safePrompt, assistantReply: safeReply, auth, speakerKind: prepared.kind, runBasis });
-      return { ok: true as const };
+      if (acceptedAttemptId === null) {
+        flushConversationOutboxAtTurnBoundary({
+          deps,
+          outbox: deps.outboxDeliveryStore,
+          spaceId: space.id,
+          conversationId,
+        });
+      }
+      return { ok: true as const, safeReply };
     };
 
     const meta = {
@@ -535,12 +557,13 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
             streamCursor: deps.store.getLatestCursor(),
           }
         : {};
+      const safeLocalReply = committed.safeReply;
       const payload = turnRedactor.redactUnknown({
         ...meta,
         ...detachedLocalExtras,
         mode: "local_context_only" as const,
         modelResult: null,
-        replyText,
+        replyText: safeLocalReply,
       });
       turnRedactor.clear();
       if (body.stream) {
@@ -548,7 +571,7 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
             controller.enqueue(enc.encode(formatSseFrame("meta", payload)));
-            controller.enqueue(enc.encode(formatSseFrame("text_delta", { delta: replyText })));
+            controller.enqueue(enc.encode(formatSseFrame("text_delta", { delta: safeLocalReply })));
             controller.enqueue(enc.encode(formatSseFrame("done", payload)));
             controller.close();
           },
@@ -870,7 +893,9 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
       const committed = commitTurnIfBasisValid("model", safeResult.text);
       releaseTurnResources();
       if (!committed.ok) return c.json(committed.stalePayload, 409);
-      return c.json({ ...safeMeta, ...attachS2Meta(), mode: "model" as const, modelResult: safeResult, replyText: safeResult.text });
+      const finalSafeResult =
+        committed.safeReply === safeResult.text ? safeResult : { ...safeResult, text: committed.safeReply };
+      return c.json({ ...safeMeta, ...attachS2Meta(), mode: "model" as const, modelResult: finalSafeResult, replyText: committed.safeReply });
     } catch (err) {
       settleAcceptedFailedClean();
       turnAbort.cleanup();

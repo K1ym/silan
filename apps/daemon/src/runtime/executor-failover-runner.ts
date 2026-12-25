@@ -564,7 +564,7 @@ export async function executeStepWithSafeFailover(params: SafeFailoverRunParams)
       if (stepRes.text) {
         const outFw = resolveSensitiveWriteFirewall(deps, auth, space);
         const outGuard = inspectExecutorOutputPayload({ firewall: outFw, scanner: params.scanner, texts: [stepRes.text] });
-        if (outGuard.action === "block") {
+        if (outGuard.action !== "allow") {
           stepRes.text = outGuard.scrubbedText;
           if (stepRes.modelTurnResult) {
             stepRes.modelTurnResult = { ...stepRes.modelTurnResult, text: outGuard.scrubbedText };

@@ -27,6 +27,7 @@ import {
   collectResumeManualEditDelta,
   openDeferredResumeSnapshot,
   prepareApprovalNoteForContinuation,
+  scrubResumeContinuationReply,
   triggerResumePostTurnDistill,
   validateInPlaceGrantPreResume,
 } from "./resume-delta-context.ts";
@@ -139,6 +140,8 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
     const grantPreCheck = validateInPlaceGrantPreResume({
       fiber: peekCheck.fiber,
       manifest: peekManifest,
+      space,
+      actorId,
       approved,
       grantDecision,
       authorizationMode: deps.authorizationMode,
@@ -316,7 +319,6 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
     continuationCompleted?: boolean;
     continuationError?: string | null;
     approvalNoteApplied?: boolean;
-    replyText?: string | null;
     s2Trace?: import("../../../../packages/contracts/src/index.ts").S2ExecutionTrace;
     batchIds?: readonly string[];
     suspendedFiberId?: string | null;
@@ -329,7 +331,6 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
       continuationRequested: extra.continuationRequested,
       continuationCompleted: extra.continuationCompleted,
       continuationError: extra.continuationError,
-      replyText: extra.replyText,
       s2Trace: extra.s2Trace,
       batchIds: extra.batchIds,
       suspendedFiberId: extra.suspendedFiberId,
@@ -407,7 +408,9 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
       const foundBot = deps.store.bots.getBot(snapshot.botId);
       const mount = deps.store.bots.listSpaceBots(space.id).find((sb) => sb.botId === snapshot.botId && sb.status === "active");
       if (!foundBot || isBotCompartmentShredded(deps, foundBot) || (snapshot.botCompartmentId && foundBot.compartmentId !== snapshot.botCompartmentId) || foundBot.lifecycleState === "archived" || !mount) {
-        return failContinuation("OriginatingActorUnavailable");
+        const res = failContinuation("OriginatingActorUnavailable");
+        params.onPhase1Settled?.(res.body);
+        return res;
       }
       bot = foundBot;
       liveCap = attenuateBotCapPreset(foundBot.capPreset, mount.capCeiling);
@@ -732,7 +735,10 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
             });
             return failContinuation(`StaleResumeBasis: ${finalBasis.reason}`);
           }
-          const safeReply = redactOutboundWireText(stepRes.text, detachedRedactor.executorRedactor, deps.redactor);
+          const safeReply = scrubResumeContinuationReply({
+            deps, auth, space, scanner: callerScanner,
+            replyText: redactOutboundWireText(stepRes.text, detachedRedactor.executorRedactor, deps.redactor),
+          });
           persistS2TurnOutcome({
             deps, space, bot: null, compartmentId: space.compartmentId, conversationId: snapshot.conversationId, turnId: snapshot.turnId,
             runId: snapshot.runId, actorId: snapshot.actorId, actorScope: snapshot.actorScope, provider: snapshot.provider, modelId: snapshot.modelId,
@@ -783,7 +789,6 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
                 continuationRequested: true,
                 continuationCompleted: true,
                 approvalNoteApplied,
-                replyText: safeReply,
                 s2Trace: stepRes.s2Trace,
                 batchIds: stepRes.batchIds ?? [],
                 suspendedFiberId: stepRes.suspendedFiberId ?? null,
@@ -911,7 +916,10 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
       onEvent: params.onExecutorEvent, onModelStreamEvent: params.onModelStreamEvent, signal: linkedAbort.controller.signal,
     };
     const stepRes = await s2Executor.executeStep(stepReq);
-    const safeReply = redactOutboundWireText(stepRes.text, turnRedactor.executorRedactor, deps.redactor);
+    const safeReply = scrubResumeContinuationReply({
+      deps, auth, space, scanner: callerScanner,
+      replyText: redactOutboundWireText(stepRes.text, turnRedactor.executorRedactor, deps.redactor),
+    });
     persistS2TurnOutcome({
       deps, space, bot, compartmentId: space.compartmentId, conversationId: snapshot.conversationId, turnId: snapshot.turnId,
       runId: snapshot.runId, actorId: snapshot.actorId, actorScope: snapshot.actorScope, provider: snapshot.provider, modelId: snapshot.modelId,
@@ -945,7 +953,6 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
           continuationRequested: true,
           continuationCompleted: true,
           approvalNoteApplied,
-          replyText: safeReply,
           s2Trace: stepRes.s2Trace,
           batchIds: stepRes.batchIds ?? [],
           suspendedFiberId: stepRes.suspendedFiberId ?? null,

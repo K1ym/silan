@@ -612,7 +612,7 @@ export function startStandaloneExecutorTurn(params: {
           const fw = resolveSensitiveWriteFirewall(deps, params.auth, space);
           const goalCandidate = effectiveRedactor ? effectiveRedactor.redactText(params.prompt) : params.prompt;
           const goalCheck = inspectExecutorOutputPayload({ firewall: fw, scanner: effectiveScanner, texts: [goalCandidate] });
-          const safeGoal = (goalCheck.action === "block" ? goalCheck.scrubbedText : goalCandidate).slice(0, 1000);
+          const safeGoal = (goalCheck.action !== "allow" ? goalCheck.scrubbedText : goalCandidate).slice(0, 1000);
           const addTouchedTargets: ActiveWorkTouchedTarget[] = [];
           for (const bid of outcome.stepResult.batchIds ?? []) {
             addTouchedTargets.push({ kind: "artifact", ref: `batch:${bid}` });

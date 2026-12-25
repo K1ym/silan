@@ -203,13 +203,40 @@ export type StepCollaborationOutcome =
     }
   | { ok: false; status: 400 | 402 | 404 | 409 | 410 | 500; body: Record<string, unknown> };
 
+function sliceUtf16Head(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  let end = Math.max(0, maxLen);
+  if (end > 0) {
+    const code = text.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  }
+  return text.slice(0, end);
+}
+
+function sliceUtf16Tail(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  let start = Math.max(0, text.length - maxLen);
+  if (start < text.length) {
+    const code = text.charCodeAt(start);
+    if (code >= 0xdc00 && code <= 0xdfff) start += 1;
+  }
+  return text.slice(start);
+}
+
 function clampSummaryWithTracePointer(bounded: BoundDelegationReturnResult, maxChars = 4000): string {
   if (bounded.content.length <= maxChars) return bounded.content;
-  const pointer = `\n[Full Raw Trace Pointer: ${bounded.traceRef}]\n`;
+  const marker = `[Full Raw Trace Pointer: ${bounded.traceRef}]`;
+  const markerIdx = bounded.content.indexOf(marker);
+  const pointer = `\n${marker}\n`;
   const avail = Math.max(200, maxChars - pointer.length);
   const headChars = Math.floor(avail / 2);
   const tailChars = avail - headChars;
-  return `${bounded.content.slice(0, headChars)}${pointer}${bounded.content.slice(-tailChars)}`;
+  if (markerIdx !== -1) {
+    const existingHead = bounded.content.slice(0, markerIdx).trimEnd();
+    const existingTail = bounded.content.slice(markerIdx + marker.length).trimStart();
+    return `${sliceUtf16Head(existingHead, headChars)}${pointer}${sliceUtf16Tail(existingTail, tailChars)}`;
+  }
+  return `${sliceUtf16Head(bounded.content, headChars)}${pointer}${sliceUtf16Tail(bounded.content, tailChars)}`;
 }
 
 /**
@@ -336,6 +363,21 @@ export async function executeCollaborationStep(params: {
     controller: abortController,
   });
 
+  const presetDecision = resolveDelegationModelPreset({
+    enabled: params.delegationModelPreset?.enabled ?? false,
+    taskFanoutCount: params.taskFanoutCount ?? bundle.participants.length,
+    role: position === "synthesize" ? "coordinator" : "worker",
+    strongModel: params.delegationModelPreset?.strongModel ?? { provider: participant.provider, modelId: participant.modelId },
+    fastModel: params.delegationModelPreset?.fastModel ?? { provider: participant.provider, modelId: participant.modelId },
+  });
+  const effectiveProvider = presetDecision.applied ? presetDecision.selectedModel.provider : participant.provider;
+  const effectiveModelId = presetDecision.applied ? presetDecision.selectedModel.modelId : participant.modelId;
+  const effectiveParticipant: CollaborationParticipant = {
+    ...participant,
+    provider: effectiveProvider,
+    modelId: effectiveModelId,
+  };
+
   let stepRedactor: OutputRedactor | null = null;
   let leasedCred: { lease: RuntimeCredentialLease; secretName: string } | null = null;
   let collabBridge: Awaited<ReturnType<typeof prepareCollaborationMcpBridge>> = null;
@@ -349,7 +391,7 @@ export async function executeCollaborationStep(params: {
       attemptId,
       runId,
       spaceId: space.id,
-      participant,
+      participant: effectiveParticipant,
       fallbackSpentUsd: bundle.run.spentUsd,
       fallbackStatus: bundle.run.status,
       usage: finalUsage ?? latestObservedUsage,
@@ -370,7 +412,7 @@ export async function executeCollaborationStep(params: {
     const stepLeakFirewall = deps.getLeakFirewallForAuth(auth);
     leasedCred = await acquireProviderCredentialLease({
       deps,
-      provider: participant.provider,
+      provider: effectiveProvider,
       spaceId: space.id,
       auth,
       purpose: "collaboration_step",
@@ -411,16 +453,6 @@ export async function executeCollaborationStep(params: {
       `Position for this round: ${position}.`,
       "Ground every claim in verifiable external evidence (file_diff, note_diff, file_excerpt, browser_capture, tool_output, falsifiable_counterexample). Return JSON: { summary, claims[], evidence[], consensusSummary?, disagreements? }.",
     ].join("\n");
-
-    const presetDecision = resolveDelegationModelPreset({
-      enabled: params.delegationModelPreset?.enabled ?? false,
-      taskFanoutCount: params.taskFanoutCount ?? bundle.participants.length,
-      role: position === "synthesize" ? "coordinator" : "worker",
-      strongModel: params.delegationModelPreset?.strongModel ?? { provider: participant.provider, modelId: participant.modelId },
-      fastModel: params.delegationModelPreset?.fastModel ?? { provider: participant.provider, modelId: participant.modelId },
-    });
-    const effectiveProvider = presetDecision.applied ? presetDecision.selectedModel.provider : participant.provider;
-    const effectiveModelId = presetDecision.applied ? presetDecision.selectedModel.modelId : participant.modelId;
 
     const coordinatorBrief =
       body.promptOverride ??
@@ -538,7 +570,7 @@ export async function executeCollaborationStep(params: {
     );
     const outFw = resolveSensitiveWriteFirewall(deps, auth, space);
     const outGuard = inspectExecutorOutputPayload({ firewall: outFw, scanner: stepScanner, texts: [rawSummaryCandidate] });
-    const safeSummaryBase = outGuard.action === "block" ? outGuard.scrubbedText : rawSummaryCandidate;
+    const safeSummaryBase = outGuard.action !== "allow" ? outGuard.scrubbedText : rawSummaryCandidate;
     const delegationReturn = boundDelegationReturnPayload({
       content: safeSummaryBase,
       traceRef: `collaboration:${runId}:round:${nextRoundIndex}`,
@@ -574,13 +606,13 @@ export async function executeCollaborationStep(params: {
         botId: bot.id,
         botName: bot.name,
         botHandle: bot.handle,
-        provider: participant.provider,
-        model: participant.modelId,
+        provider: effectiveProvider,
+        model: effectiveModelId,
         harness: participant.harness,
       },
       harness: participant.harness,
-      provider: participant.provider,
-      modelId: participant.modelId,
+      provider: effectiveProvider,
+      modelId: effectiveModelId,
       adapterSessionId: stepResult.sessionId,
       position,
       summary: summaryText,

@@ -1,29 +1,39 @@
+import crypto from "node:crypto";
 import {
   computeWorkspaceGrantProposalDigest, computeWorkspaceGrantRevokeProposalDigest,
   validateWorkspaceGrantTerm, type S2HistoryMessage,
 } from "../../../../packages/cognition/src/index.ts";
 import {
-  BatchCoEditManifestSchema, PyramidSummarySchema, S2TouchedNoteRefSchema, TwoLineReceiptSchema,
+  BatchCoEditManifestSchema,
+  WORKSPACE_GRANT_EFFECT_CLASS,
+  WORKSPACE_GRANT_FILES_PATCH_BATCH_ACTION_CLASS,
+  WORKSPACE_GRANT_MAIN_AGENT_ACTOR_SCOPE,
   WORKSPACE_GRANT_MAX_FINITE_EXPIRES_AT_MS,
-  WorkspaceGrantDecisionSchema, WorkspaceGrantProposalSchema, WorkspaceGrantRevokeProposalSchema,
+  WORKSPACE_GRANT_TERM_OVERRIDE_PRESETS,
+  WorkspaceGrantDecisionSchema, WorkspaceGrantMountRootSchema, WorkspaceGrantOwnerActorIdSchema,
+  WorkspaceGrantProposalSchema, WorkspaceGrantRevokeProposalSchema,
   WorkspaceGrantScopeCandidateSchema, WorkspaceGrantTermSchema,
-  type ApprovalTimeHorizon, type BatchCoEditManifest, type DetachedPublicRunStatus, type DetachedRunEffectState,
-  type ObservedBatchEffect, type ObservedNoteEffect, type PyramidSummary,
-  type PyramidSummaryArtifactRef, type PyramidSummaryPendingDecision, type S2ExecutionTrace,
-  type S2ResumeSnapshot, type S2SuspendedFiberState, type S2TouchedNoteRef, type Space,
-  type TwoLineReceipt, type TwoLineReceiptPendingSuspension,
+  type ApprovalTimeHorizon, type BatchCoEditManifest,
+  type S2ResumeSnapshot, type S2SuspendedFiberState, type Space,
   type WorkspaceGrantDecision, type WorkspaceGrantProposal, type WorkspaceGrantRevokeProposal,
   type WorkspaceGrantScopeCandidate, type WorkspaceGrantTerm, type WorkspaceGrantTermOverridePreset,
 } from "../../../../packages/contracts/src/index.ts";
 import type { Microkernel } from "../../../../packages/kernel/src/index.ts";
-import { redactOutboundWireUnknown } from "../../../../packages/ports/src/executor/index.ts";
-import type { OutputRedactor } from "../../../../packages/secrets/src/index.ts";
 import { buildStructured409Body } from "../stores/cursor-monotonic.ts";
 import { captureRunBasis } from "../runtime/basis.ts";
+import { inspectExecutorOutputPayload, resolveSensitiveWriteFirewall } from "../security/sensitive-write-guard.ts";
 import { schedulePostTurnMemoryDistill } from "../services/memory-wiki.ts";
 import type { DaemonAuthContext, RouteSafeDaemonDeps } from "../types.ts";
 import { createS2FolderPort } from "./saga-backend.ts";
 import { deleteS2ResumeSnapshot, loadS2ResumeSnapshot } from "./trajectory-store.ts";
+
+export {
+  buildPyramidSummary,
+  buildResumeResponseEnrichment,
+  buildTwoLineReceipt,
+  type BuildPyramidSummaryInput,
+  type BuildTwoLineReceiptInput,
+} from "./receipt-builder.ts";
 
 // --- 1. Deferred Resume Snapshot Consumption Coordinator ---
 
@@ -234,171 +244,7 @@ export function appendResumeDeltaContextToHistory(params: {
   return { history: nextHistory, staticSystemPrefix: params.staticSystemPrefix, approvalNoteApplied, manualEditDeltaApplied };
 }
 
-// --- 4. Honest Two-Line Receipt & Complexity-Scaled Three-Layer Pyramid Summary ---
-
-export interface BuildTwoLineReceiptInput {
-  readonly runStatus?: DetachedPublicRunStatus;
-  readonly resumeStatus?: "committed" | "suspended" | "rolled_back" | "compensation_incomplete" | "rejected" | "confirmed" | "dispatched" | "wake_rejected";
-  readonly stopReason?: string | null;
-  readonly effectState?: DetachedRunEffectState;
-  readonly replayForbidden?: boolean;
-  readonly unknownEffectIds?: readonly string[];
-  readonly batches?: readonly Pick<ObservedBatchEffect, "batchId" | "status" | "summary" | "filesCount" | "notesCount">[];
-  readonly touchedNotes?: readonly S2TouchedNoteRef[];
-  readonly notes?: readonly Pick<ObservedNoteEffect, "noteId" | "title" | "revision">[];
-  readonly continuationRequested?: boolean;
-  readonly continuationCompleted?: boolean;
-  readonly continuationError?: string | null;
-  readonly pendingSuspension?: TwoLineReceiptPendingSuspension | null;
-}
-
-const clampText = (text: string, maxLen: number): string => {
-  const trimmed = text.trim();
-  return trimmed.length <= maxLen ? trimmed : trimmed.slice(0, maxLen);
-};
-
-function summarizeCommittedArtifacts(input: BuildTwoLineReceiptInput): string {
-  const filesCount = (input.batches ?? []).filter((b) => b.status === "committed").reduce((sum, b) => sum + b.filesCount, 0);
-  const noteTitles = new Map<string, string>();
-  for (const n of input.touchedNotes ?? []) noteTitles.set(n.noteId, n.title ? `「${n.title}」` : n.noteId);
-  for (const n of input.notes ?? []) if (!noteTitles.has(n.noteId)) noteTitles.set(n.noteId, n.title ? `「${n.title}」` : n.noteId);
-  const parts: string[] = [];
-  if (filesCount > 0) parts.push(`${filesCount} 份文件`);
-  if (noteTitles.size > 0) {
-    const names = [...noteTitles.values()].slice(0, 3).join("、");
-    parts.push(noteTitles.size > 3 ? `${names}等 ${noteTitles.size} 份笔记` : `${names}（${noteTitles.size} 份笔记）`);
-  }
-  return parts.join("与");
-}
-
-/** Builds an honest two-line receipt: `pendingSuspension` takes priority; rejections/failures/restarts/unknown never collapse to completed. */
-export function buildTwoLineReceipt(input: BuildTwoLineReceiptInput): TwoLineReceipt {
-  const unknownCount = input.unknownEffectIds?.length ?? 0;
-  const isUnknown = unknownCount > 0 || input.effectState === "outcome_unknown" || input.runStatus === "failed_dirty";
-  const committed = summarizeCommittedArtifacts(input);
-  const pendingSuspension = input.pendingSuspension ?? null;
-
-  let actionLine: string;
-  let remainingLine: string;
-  if (pendingSuspension) {
-    actionLine = committed ? `已保存：更新 ${committed}；后续变更已暂存，尚未写入。` : `已暂存待确认操作：${pendingSuspension.summary}，尚未落盘执行。`;
-    remainingLine = `等待确认：请决定是否继续「${pendingSuspension.summary}」。`;
-  } else if (isUnknown) {
-    const refHint = unknownCount > 0 ? `（${unknownCount} 项结果尚未确认）` : "";
-    actionLine = committed
-      ? `已中断：此前已更新 ${committed}，但后续操作结果未知${refHint}，已停用自动重试。`
-      : `操作中途断开：存在结果未知的外部变更${refHint}，已停用自动重试。`;
-    remainingLine = "未完成：请先核对原件与目标实际状态，再决定是否重新发起。";
-  } else if (input.resumeStatus === "compensation_incomplete" || input.effectState === "compensation_incomplete") {
-    actionLine = "部分回滚未完成：本次批量修改未能全部恢复原状，已停用自动重试。";
-    remainingLine = "未完成：请核对受影响原件状态后再决定下一步处理。";
-  } else if (input.resumeStatus === "rolled_back" || input.effectState === "rolled_back") {
-    actionLine = "本次批量修改已回滚，未保留该批次更改。";
-    remainingLine = "剩余步骤已停止，未自动续跑。";
-  } else if (input.resumeStatus === "rejected") {
-    actionLine = committed ? `已保留此前已更新的 ${committed}；按你的决定，未执行本次待确认修改。` : "按你的决定，未执行本次待确认修改。";
-    remainingLine = input.continuationCompleted === true ? "已按拒绝结果收尾，本次未执行该项变更。" : "未执行剩余步骤，内容保留在原状。";
-  } else if (input.runStatus === "interrupted") {
-    const isRestart = input.stopReason === "daemon_restart";
-    actionLine = committed
-      ? `已中断${isRestart ? "（应用重启）" : ""}：此前已保存 ${committed}。`
-      : `已中断${isRestart ? "（应用重启）" : ""}：任务停在中断处，未确认完成。`;
-    remainingLine = isRestart ? "未完成：应用重启后已停在中断处，不会自动续跑。" : "未完成：剩余步骤已暂停，请确认当前状态后再决定是否继续。";
-  } else if (input.runStatus === "stopped") {
-    actionLine = committed ? `已按你的要求停止继续处理，此前已保存的 ${committed} 仍保留。` : "已按你的要求停止当前任务，未继续后续步骤。";
-    remainingLine = "未完成：剩余步骤已中止，不会自动重试。";
-  } else if (input.runStatus === "revoked") {
-    actionLine = committed ? `权限已收回并中止继续处理，此前已保存的 ${committed} 保持不变。` : "权限已收回，当前任务已立即中止。";
-    remainingLine = "未完成：后续步骤已停止，如需继续请重新确认权限。";
-  } else if (input.runStatus === "failed_clean") {
-    actionLine = committed ? `处理未完成：此前已保存 ${committed}，但后续步骤失败。` : "处理未完成：本次任务在写入前失败，原件未受损。";
-    remainingLine = input.continuationError ? `未完成：${input.continuationError}` : "未完成：剩余步骤未执行，请查看详情后再决定下一步。";
-  } else if (input.continuationCompleted === false || input.continuationError) {
-    actionLine = committed ? `已保存：更新 ${committed}。` : "本次确认动作已落盘。";
-    remainingLine = input.continuationError ? `但后续续跑未完成（${input.continuationError}），未自动重试。` : "剩余续跑步骤未完成，请核对后决定是否继续。";
-  } else if (input.resumeStatus === "committed" && input.continuationRequested === false) {
-    actionLine = committed ? `已落盘：更新 ${committed}。` : "已落盘：本次确认的修改已保存。";
-    remainingLine = "未继续执行后续对话步骤（仅提交本次确认内容）。";
-  } else if (input.runStatus === "running") {
-    actionLine = committed ? `处理中：已保存 ${committed}，其余步骤仍在进行。` : "处理中：后台任务正在执行，切页不会中断。";
-    remainingLine = "剩余步骤尚未完成，完成后会保留在原件与回执中。";
-  } else {
-    actionLine = committed ? `已落盘：更新 ${committed}。` : "已完成当前整理，未产生额外写入。";
-    remainingLine = "剩余任务：无未完成步骤，可直接打开原件核对。";
-  }
-
-  return TwoLineReceiptSchema.parse({ actionLine: clampText(actionLine, 1_000), remainingLine: clampText(remainingLine, 1_000), pendingSuspension });
-}
-
-export interface BuildPyramidSummaryInput {
-  readonly headline?: string | null;
-  readonly replyText?: string | null;
-  readonly runStatus?: DetachedPublicRunStatus;
-  readonly twoLineReceipt?: TwoLineReceipt;
-  readonly touchedNotes?: readonly S2TouchedNoteRef[];
-  readonly notes?: readonly Pick<ObservedNoteEffect, "noteId" | "title" | "revision">[];
-  readonly batches?: readonly Pick<ObservedBatchEffect, "batchId" | "status" | "summary">[];
-  readonly extraArtifactRefs?: readonly PyramidSummaryArtifactRef[];
-  readonly evidenceBullets?: readonly string[];
-  readonly pendingDecision?: PyramidSummaryPendingDecision | null;
-  readonly suspendedFiberId?: string | null;
-  readonly pendingSuspension?: TwoLineReceiptPendingSuspension | null;
-}
-
-/** Builds a complexity-scaled three-layer pyramid summary with ZERO artificial 450-char truncation. */
-export function buildPyramidSummary(input: BuildPyramidSummaryInput): PyramidSummary {
-  const rawHeadline =
-    (typeof input.headline === "string" && input.headline.trim().length > 0 ? input.headline.trim() : null) ??
-    (typeof input.replyText === "string" && input.replyText.trim().length > 0 ? input.replyText.trim() : null) ??
-    input.twoLineReceipt?.actionLine ??
-    "后台整理已更新当前状态。";
-
-  const artifactRefs: PyramidSummaryArtifactRef[] = [];
-  const seenRefs = new Set<string>();
-  const pushRef = (ref: PyramidSummaryArtifactRef) => {
-    const key = `${ref.kind}:${ref.id}`;
-    if (artifactRefs.length >= 32 || seenRefs.has(key)) return;
-    seenRefs.add(key);
-    artifactRefs.push({ kind: ref.kind, id: clampText(ref.id, 512), label: clampText(ref.label || ref.id, 240), ...(ref.revision !== undefined ? { revision: ref.revision } : {}) });
-  };
-
-  for (const n of input.touchedNotes ?? []) pushRef({ kind: "note", id: n.noteId, label: n.title || n.noteId, ...(n.revision !== undefined ? { revision: n.revision } : {}) });
-  for (const n of input.notes ?? []) pushRef({ kind: "note", id: n.noteId, label: n.title || n.noteId, revision: n.revision });
-  for (const b of input.batches ?? []) {
-    if (b.status === "committed" || b.status === "undone" || b.status === "undo_partial_conflict") {
-      pushRef({ kind: "batch", id: b.batchId, label: b.summary || b.batchId });
-    }
-  }
-  for (const extra of input.extraArtifactRefs ?? []) pushRef(extra);
-
-  const evidenceBullets: string[] = [];
-  for (const b of input.evidenceBullets ?? []) {
-    const t = b.trim();
-    if (t.length > 0 && evidenceBullets.length < 12) evidenceBullets.push(clampText(t, 2_000));
-  }
-  if (evidenceBullets.length === 0 && input.twoLineReceipt) {
-    evidenceBullets.push(clampText(input.twoLineReceipt.actionLine, 2_000));
-    if (input.twoLineReceipt.remainingLine !== input.twoLineReceipt.actionLine) {
-      evidenceBullets.push(clampText(input.twoLineReceipt.remainingLine, 2_000));
-    }
-  }
-
-  let pendingDecision: PyramidSummaryPendingDecision | null = input.pendingDecision ?? null;
-  if (pendingDecision === null && input.pendingSuspension) {
-    pendingDecision = {
-      fiberId: input.pendingSuspension.fiberId,
-      prompt: clampText(input.pendingSuspension.summary, 2_000),
-      urgency: "immediate_approval",
-      ...(input.pendingSuspension.approvalHorizon ? { approvalHorizon: input.pendingSuspension.approvalHorizon } : {}),
-    };
-  } else if (pendingDecision === null && input.suspendedFiberId) {
-    pendingDecision = { fiberId: input.suspendedFiberId, prompt: "有一项待确认操作等待你的决定。", urgency: "immediate_approval" };
-  }
-
-  return PyramidSummarySchema.parse({ headline: clampText(rawHeadline, 2_000), artifactRefs, evidenceBullets, pendingDecision });
-}
-
-// --- 5. C-3 In-Place Term Override Server Verification Helper ---
+// --- 4. C-3 In-Place Term Override Server Verification Helper ---
 
 export interface ResolveInPlaceGrantDecisionInput {
   readonly decision: WorkspaceGrantDecision | undefined;
@@ -557,8 +403,11 @@ export function resolveInPlaceGrantDecision(input: ResolveInPlaceGrantDecisionIn
 
   if (input.entrustmentScopeCandidate != null) {
     const parsedCand = WorkspaceGrantScopeCandidateSchema.safeParse(input.entrustmentScopeCandidate);
-    if (!parsedCand.success || decision.proposalDigestSha256 !== parsedCand.data.scopeDigestSha256) {
-      return failDecision("GrantProposalDigestMismatch", "GrantProposalDigestMismatch: digest does not match entrustmentScopeCandidate");
+    const matchesCandidate = parsedCand.success && decision.proposalDigestSha256 === parsedCand.data.scopeDigestSha256;
+    if (!matchesCandidate) {
+      return decision.overrideTerm === undefined
+        ? failDecision("GrantProposalMissing", "GrantProposalMissing: no server-derived workspace grant proposal")
+        : failDecision("GrantProposalDigestMismatch", "GrantProposalDigestMismatch: digest does not match entrustmentScopeCandidate");
     }
     if (decision.overrideTerm === undefined) {
       return failDecision("GrantOverrideTermInvalid", "GrantOverrideTermInvalid: promoting a once scope candidate requires an explicit overrideTerm");
@@ -609,9 +458,101 @@ export function buildResume409Response(params: {
   return { httpStatus: 409, body: body as unknown as Record<string, unknown> };
 }
 
+export interface DerivedFiberInPlaceMeta {
+  readonly entrustmentScopeCandidate: WorkspaceGrantScopeCandidate | null;
+  readonly allowInPlaceTermOverride: boolean;
+  readonly allowedTermOverridePresets?: readonly WorkspaceGrantTermOverridePreset[];
+}
+
+/**
+ * Single authoritative derivation of C-3 in-place term override & `once_this_turn` promotion metadata
+ * shared by `GET /api/spaces/:id/s2/fibers/:fiberId` and `POST /api/spaces/:id/s2/fibers/:fiberId/resume` (`R1-M3`).
+ * Strictly fail-closed on `irreversible_immediate`, `mcp_effect`, C3 revoke, bot-owned fibers, and non-`explicit_default_b` mode.
+ */
+export function deriveFiberEntrustmentScopeCandidate(params: {
+  readonly fiber: S2SuspendedFiberState;
+  readonly manifest?: BatchCoEditManifest;
+  readonly space: Space;
+  readonly authorizationMode?: RouteSafeDaemonDeps["authorizationMode"];
+  readonly ownerGrantEligible: boolean;
+  readonly actorId: string;
+}): DerivedFiberInPlaceMeta {
+  const { fiber, manifest, space, authorizationMode, ownerGrantEligible, actorId } = params;
+  if (
+    fiber.kind === "mcp_effect" ||
+    fiber.approvalHorizon?.kind === "irreversible_immediate" ||
+    fiber.grantRevokeProposal != null
+  ) {
+    return { entrustmentScopeCandidate: null, allowInPlaceTermOverride: false };
+  }
+  const hasGrantProposal = (manifest?.grantProposal ?? fiber.grantProposal) != null;
+  if (hasGrantProposal) {
+    return {
+      entrustmentScopeCandidate: null,
+      allowInPlaceTermOverride: authorizationMode === "explicit_default_b" && ownerGrantEligible,
+      ...(authorizationMode === "explicit_default_b" && ownerGrantEligible
+        ? { allowedTermOverridePresets: [...WORKSPACE_GRANT_TERM_OVERRIDE_PRESETS] }
+        : {}),
+    };
+  }
+  if (
+    authorizationMode !== "explicit_default_b" ||
+    !ownerGrantEligible ||
+    space.spaceKind !== "personal" ||
+    fiber.kind !== "batch_coedit" ||
+    fiber.ownership.ownerBotId != null ||
+    fiber.explicitOnceEligible !== true ||
+    (fiber.approvalHorizon != null && fiber.approvalHorizon.kind !== "once_this_turn")
+  ) {
+    return { entrustmentScopeCandidate: null, allowInPlaceTermOverride: false };
+  }
+  const mountParsed = WorkspaceGrantMountRootSchema.safeParse(fiber.targetMountRoot ?? "");
+  const ownerParsed = WorkspaceGrantOwnerActorIdSchema.safeParse(actorId);
+  if (!mountParsed.success || !ownerParsed.success) {
+    return { entrustmentScopeCandidate: null, allowInPlaceTermOverride: false };
+  }
+  const canonicalMountRoot = mountParsed.data;
+  const ownerActorId = ownerParsed.data;
+  const scopeDigestSha256 = crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify({
+        version: 1,
+        mode: "scope_candidate",
+        spaceId: fiber.spaceId,
+        ownerActorId,
+        actorScope: WORKSPACE_GRANT_MAIN_AGENT_ACTOR_SCOPE,
+        actionClass: WORKSPACE_GRANT_FILES_PATCH_BATCH_ACTION_CLASS,
+        effectClass: WORKSPACE_GRANT_EFFECT_CLASS,
+        canonicalMountRoot,
+        authorityEpoch: fiber.authorityEpoch,
+        mandateFingerprint: fiber.mandateFingerprint,
+      }),
+    )
+    .digest("hex");
+  const candidate = WorkspaceGrantScopeCandidateSchema.parse({
+    spaceId: fiber.spaceId,
+    ownerActorId,
+    actorScope: WORKSPACE_GRANT_MAIN_AGENT_ACTOR_SCOPE,
+    actionClass: WORKSPACE_GRANT_FILES_PATCH_BATCH_ACTION_CLASS,
+    effectClass: WORKSPACE_GRANT_EFFECT_CLASS,
+    canonicalMountRoot,
+    authorityEpoch: fiber.authorityEpoch,
+    mandateFingerprint: fiber.mandateFingerprint,
+    scopeDigestSha256,
+  });
+  return {
+    entrustmentScopeCandidate: candidate,
+    allowInPlaceTermOverride: true,
+    allowedTermOverridePresets: [...WORKSPACE_GRANT_TERM_OVERRIDE_PRESETS],
+  };
+}
+
 export function validateInPlaceGrantPreResume(params: {
   readonly fiber: S2SuspendedFiberState;
   readonly manifest?: BatchCoEditManifest;
+  readonly space: Space;
+  readonly actorId: string;
   readonly approved: boolean;
   readonly grantDecision: WorkspaceGrantDecision | undefined;
   readonly authorizationMode?: RouteSafeDaemonDeps["authorizationMode"];
@@ -620,7 +561,7 @@ export function validateInPlaceGrantPreResume(params: {
 }):
   | { readonly ok: true; readonly resolved: Extract<ResolvedInPlaceGrantDecision, { readonly ok: true }> }
   | { readonly ok: false; readonly httpStatus: 400 | 403 | 409; readonly body: Record<string, unknown> } {
-  const { fiber, manifest, approved, grantDecision, authorizationMode, ownerGrantEligible, nowMs } = params;
+  const { fiber, manifest, space, actorId, approved, grantDecision, authorizationMode, ownerGrantEligible, nowMs } = params;
   if (!approved || (grantDecision === undefined && fiber.grantRevokeProposal == null)) {
     return { ok: true, resolved: { ok: true, action: "none", createStandingGrant: false } };
   }
@@ -636,6 +577,14 @@ export function validateInPlaceGrantPreResume(params: {
       body: { error: "SovereignGateDenied: resolving a workspace grant requires verified owner authority in explicit_default_b mode" },
     };
   }
+  const inPlaceMeta = deriveFiberEntrustmentScopeCandidate({
+    fiber,
+    manifest,
+    space,
+    authorizationMode,
+    ownerGrantEligible,
+    actorId,
+  });
   const resolved = resolveInPlaceGrantDecision({
     decision: grantDecision,
     nowMs,
@@ -643,6 +592,9 @@ export function validateInPlaceGrantPreResume(params: {
     approvalHorizon: fiber.approvalHorizon ?? null,
     grantProposal: manifest?.grantProposal ?? fiber.grantProposal ?? null,
     grantRevokeProposal: fiber.grantRevokeProposal ?? null,
+    entrustmentScopeCandidate: inPlaceMeta.entrustmentScopeCandidate,
+    allowInPlaceTermOverride: inPlaceMeta.allowInPlaceTermOverride,
+    allowedTermOverridePresets: inPlaceMeta.allowedTermOverridePresets,
   });
   if (!resolved.ok) {
     if (resolved.code === "GrantOverrideTermExpired") {
@@ -789,122 +741,37 @@ export function collectResumeManualEditDelta(params: {
   });
 }
 
-export function buildResumeResponseEnrichment(params: {
+/**
+ * Scrubs an S2 `/resume` continuation reply through `inspectExecutorOutputPayload` (blocking/redacting
+ * high-risk secrets and entropy findings before `chat_turns`, memory distillation, or HTTP response) (`B-7`).
+ */
+export function scrubResumeContinuationReply(params: {
   readonly deps: RouteSafeDaemonDeps;
+  readonly auth: DaemonAuthContext;
   readonly space: Space;
-  readonly resumeOutcome: Record<string, unknown>;
-  readonly approvalNoteApplied: boolean;
-  readonly continuationRequested: boolean;
-  readonly continuationCompleted?: boolean;
-  readonly continuationError?: string | null;
-  readonly replyText?: string | null;
-  readonly s2Trace?: S2ExecutionTrace;
-  readonly batchIds?: readonly string[];
-  readonly suspendedFiberId?: string | null;
-  readonly redactor?: OutputRedactor;
-}): {
-  readonly touchedNotes: S2TouchedNoteRef[];
-  readonly approvalNoteApplied: boolean;
-  readonly twoLineReceipt: TwoLineReceipt;
-  readonly pyramidSummary: PyramidSummary;
-  readonly snapshotCursor: number;
-} {
-  const { deps, space, resumeOutcome } = params;
-  const touchedMap = new Map<string, S2TouchedNoteRef>();
-  const recordNote = (noteId: string, source: S2TouchedNoteRef["source"], revisionHint?: number) => {
-    try {
-      const n = deps.noteStore.getNote(noteId);
-      if (!n || n.spaceId !== space.id) return;
-      touchedMap.set(n.id, S2TouchedNoteRefSchema.parse({ noteId: n.id, title: n.title, revision: revisionHint ?? n.revision, source }));
-    } catch { /* ignore */ }
-  };
-
-  const batches: Array<Pick<ObservedBatchEffect, "batchId" | "status" | "summary" | "filesCount" | "notesCount">> = [];
-  const seenBatches = new Set<string>();
-  const addBatch = (m: BatchCoEditManifest) => {
-    if (seenBatches.has(m.batchId)) return;
-    seenBatches.add(m.batchId);
-    batches.push({ batchId: m.batchId, status: m.status, summary: m.summary, filesCount: m.files.length, notesCount: m.notes.length });
-    if (m.status === "committed") {
-      for (const n of m.notes) recordNote(n.noteId, "batch_coedit");
-    }
-  };
-  const parsedManifest = BatchCoEditManifestSchema.safeParse(resumeOutcome.manifest);
-  if (parsedManifest.success) addBatch(parsedManifest.data);
-  for (const bid of params.batchIds ?? []) {
-    if (seenBatches.has(bid)) continue;
-    try {
-      const raw = deps.envelopeStore.loadCompartmentArtifact<unknown>(space.compartmentId, "sessions", `batch_${bid}`);
-      const p = BatchCoEditManifestSchema.safeParse(raw);
-      if (p.success) addBatch(p.data);
-    } catch { /* ignore */ }
-  }
-  for (const tc of params.s2Trace?.toolCalls ?? []) {
-    if (tc.noteId && tc.status === "ok") recordNote(tc.noteId, "note_patch_blocks", tc.noteRevision);
-  }
-
-  let pendingSuspension: TwoLineReceiptPendingSuspension | null = null;
-  if (params.suspendedFiberId) {
-    try {
-      const raw = deps.envelopeStore.loadCompartmentArtifact<unknown>(space.compartmentId, "sessions", `s2_fiber_${params.suspendedFiberId}`);
-      if (raw && typeof raw === "object") {
-        const f = raw as Partial<S2SuspendedFiberState>;
-        if (f.kind && typeof f.summary === "string") {
-          pendingSuspension = {
-            fiberId: params.suspendedFiberId,
-            kind: f.kind,
-            summary: f.summary,
-            batchId: f.batchId ?? null,
-            ...(f.approvalHorizon ? { approvalHorizon: f.approvalHorizon } : {}),
-          };
-        }
-      }
-    } catch { /* ignore */ }
-  }
-
-  const touchedNotes = [...touchedMap.values()].slice(0, 64);
-  const statusStr = typeof resumeOutcome.status === "string" ? resumeOutcome.status : undefined;
-  const resumeStatus = (
-    statusStr === "committed" || statusStr === "suspended" || statusStr === "rolled_back" ||
-    statusStr === "compensation_incomplete" || statusStr === "rejected" || statusStr === "confirmed" ||
-    statusStr === "dispatched" || statusStr === "wake_rejected"
-      ? statusStr
-      : undefined
-  );
-  const twoLineReceipt = buildTwoLineReceipt({
-    resumeStatus,
-    replayForbidden: resumeOutcome.replayForbidden === true,
-    batches,
-    touchedNotes,
-    continuationRequested: params.continuationRequested,
-    continuationCompleted: params.continuationCompleted,
-    continuationError: params.continuationError,
-    pendingSuspension,
+  readonly scanner?: import("../../../../packages/secrets/src/index.ts").PreSendSecretScanner;
+  readonly replyText: string;
+}): string {
+  if (!params.replyText) return params.replyText;
+  const fw = resolveSensitiveWriteFirewall(params.deps, params.auth, params.space);
+  const guard = inspectExecutorOutputPayload({
+    firewall: fw,
+    scanner: params.scanner,
+    texts: [params.replyText],
   });
-  const pyramidSummary = buildPyramidSummary({
-    replyText: params.replyText ?? null,
-    twoLineReceipt,
-    touchedNotes,
-    batches,
-    suspendedFiberId: params.suspendedFiberId ?? null,
-    pendingSuspension,
-  });
-  const snapshotCursor = deps.store.getLatestCursor();
-  return redactOutboundWireUnknown(
-    {
-      touchedNotes,
-      approvalNoteApplied: params.approvalNoteApplied,
-      twoLineReceipt,
-      pyramidSummary,
-      snapshotCursor,
-    },
-    params.redactor ?? deps.getRedactorForSpace(space.id),
-    deps.redactor,
-  ) as {
-    readonly touchedNotes: S2TouchedNoteRef[];
-    readonly approvalNoteApplied: boolean;
-    readonly twoLineReceipt: TwoLineReceipt;
-    readonly pyramidSummary: PyramidSummary;
-    readonly snapshotCursor: number;
-  };
+  if (guard.action === "allow") return params.replyText;
+  try {
+    params.deps.store.emitEvent({
+      type: "secret.scan_blocked",
+      spaceId: params.space.id,
+      authorityEpoch: params.deps.kernel.getAuthorityEpoch(),
+      payload: {
+        source: "executor_output",
+        harness: "s2_resume",
+        findingCount: guard.findings.length,
+        kinds: guard.findings.map((f) => f.kind),
+      },
+    });
+  } catch { /* best-effort audit */ }
+  return guard.scrubbedText;
 }

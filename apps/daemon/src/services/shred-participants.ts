@@ -524,7 +524,10 @@ function purgeCrossSpaceS2ArtifactsParticipant(): ShredParticipant {
           const parsed = S2PersistedTurnTrajectorySchema.safeParse(safeLoad(id));
           if (!parsed.success) continue;
           const traj = parsed.data;
-          const dropWhole = derivedTurnIds.has(traj.turnId) || derivedConversationIds.has(traj.conversationId) || traj.botCompartmentId === ctx.compartmentId;
+          const dropWhole =
+            (ctx.botId === null && (derivedTurnIds.has(traj.turnId) || derivedConversationIds.has(traj.conversationId))) ||
+            traj.botCompartmentId === ctx.compartmentId ||
+            (ctx.botId !== null && traj.botId === ctx.botId);
           if (dropWhole) { if (secureDeleteSessionFile(ctx.dataDir, cmp, id)) deletedFiles += 1; continue; }
           if (!traj.messages.some((m) => isMsgTainted(m as unknown as Record<string, unknown>))) continue;
           const kept = traj.messages.filter((m) => !isMsgTainted(m as unknown as Record<string, unknown>));
@@ -540,7 +543,11 @@ function purgeCrossSpaceS2ArtifactsParticipant(): ShredParticipant {
           const parsed = S2ResumeSnapshotSchema.safeParse(safeLoad(id));
           if (!parsed.success) continue;
           const snap = parsed.data;
-          const dropWhole = derivedTurnIds.has(snap.turnId) || derivedConversationIds.has(snap.conversationId) || snap.botCompartmentId === ctx.compartmentId || textIsTainted(snap.dynamicContext);
+          const dropWhole =
+            (ctx.botId === null && (derivedTurnIds.has(snap.turnId) || derivedConversationIds.has(snap.conversationId))) ||
+            snap.botCompartmentId === ctx.compartmentId ||
+            (ctx.botId !== null && snap.botId === ctx.botId) ||
+            textIsTainted(snap.dynamicContext);
           const hasTaintedMsg = snap.history.some((m) => isMsgTainted(m as unknown as Record<string, unknown>));
           const hasTaintedVault = snap.vaultSnapshot.some(isVaultEntryTainted);
           if (!dropWhole && !hasTaintedMsg && !hasTaintedVault) continue;
@@ -564,7 +571,9 @@ function purgeCrossSpaceS2ArtifactsParticipant(): ShredParticipant {
           const parsed = S2PersistedVaultSnapshotSchema.safeParse(safeLoad(id));
           if (!parsed.success) continue;
           const snap = parsed.data;
-          const dropWhole = derivedConversationIds.has(snap.conversationId);
+          const dropWhole =
+            (ctx.botId === null && derivedConversationIds.has(snap.conversationId)) ||
+            (ctx.botId !== null && snap.botId === ctx.botId);
           if (!dropWhole && !snap.entries.some(isVaultEntryTainted)) continue;
           if (secureDeleteSessionFile(ctx.dataDir, cmp, id)) deletedFiles += 1;
           if (!dropWhole) {

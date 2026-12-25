@@ -289,6 +289,14 @@ export function registerSovereigntyRoutes(
       return c.json({ error: "SecretUrlBlocked", clean: false, findings: urlScan.findings }, 400);
     }
 
+    class ClipSecretBlockedError extends Error {
+      readonly findings: ReturnType<typeof inspectSensitiveWritePayload>["findings"];
+      constructor(findings: ReturnType<typeof inspectSensitiveWritePayload>["findings"]) {
+        super("SecretPasteBlocked");
+        this.findings = findings;
+      }
+    }
+
     try {
       const record = await deps.clipperPort.clipUrl(
         {
@@ -299,40 +307,29 @@ export function registerSovereigntyRoutes(
           timeoutMs: parsed.data.timeoutMs,
           maxRedirects: parsed.data.maxRedirects,
         },
-        { signal: c.req.raw.signal },
-      );
-      const contentCheck = inspectSensitiveWritePayload({
-        firewall: clipFirewall,
-        scanner: urlScanner,
-        texts: [
-          record.title,
-          record.excerpt,
-          record.markdown,
-          record.textContent,
-          record.finalUrl,
-          record.canonicalUrl,
-        ],
-        sourceKind: "clipper",
-      });
-      if (!contentCheck.clean) {
-        deps.store.emitEvent({
-          type: "secret.scan_blocked",
-          spaceId: space.id,
-          authorityEpoch: deps.kernel.getAuthorityEpoch(),
-          payload: {
-            source: "clipper.ingest",
-            findingCount: contentCheck.findings.length,
-            kinds: contentCheck.findings.map((f) => f.kind),
+        {
+          signal: c.req.raw.signal,
+          beforePersist: (extracted) => {
+            const contentCheck = inspectSensitiveWritePayload({
+              firewall: clipFirewall,
+              scanner: urlScanner,
+              texts: [
+                extracted.title,
+                extracted.excerpt,
+                extracted.markdown,
+                extracted.textContent,
+                extracted.requestedUrl,
+                extracted.finalUrl,
+                extracted.canonicalUrl,
+              ],
+              sourceKind: "clipper",
+            });
+            if (!contentCheck.clean) {
+              throw new ClipSecretBlockedError(contentCheck.findings);
+            }
           },
-        });
-        if (!record.deduplicated) {
-          const existingClips = deps.clipperPort.listClippedSources(space.id);
-          if (existingClips.length === 1 && existingClips[0]?.id === record.id) {
-            deps.clipperPort.purgeCompartmentSources(space.compartmentId);
-          }
-        }
-        return c.json({ error: "SecretPasteBlocked", clean: false, findings: contentCheck.findings }, 400);
-      }
+        },
+      );
       if (!record.deduplicated) {
         deps.store.emitEvent({
           type: "clip.created",
@@ -344,6 +341,19 @@ export function registerSovereigntyRoutes(
       }
       return c.json({ clip: record }, record.deduplicated ? 200 : 201);
     } catch (err) {
+      if (err instanceof ClipSecretBlockedError) {
+        deps.store.emitEvent({
+          type: "secret.scan_blocked",
+          spaceId: space.id,
+          authorityEpoch: deps.kernel.getAuthorityEpoch(),
+          payload: {
+            source: "clipper.ingest",
+            findingCount: err.findings.length,
+            kinds: err.findings.map((f) => f.kind),
+          },
+        });
+        return c.json({ error: "SecretPasteBlocked", clean: false, findings: err.findings }, 400);
+      }
       if (err instanceof ClipperSsrfBlockedError) {
         return c.json({ error: err.code, code: err.code, target: err.target, message: err.message }, 403);
       }
@@ -378,6 +388,9 @@ export function registerSovereigntyRoutes(
     };
     const clips = deps.clipperPort.listClippedSources(spaceId).map((clip) => ({
       ...clip,
+      requestedUrl: scrubField(clip.requestedUrl),
+      finalUrl: scrubField(clip.finalUrl),
+      canonicalUrl: scrubField(clip.canonicalUrl),
       title: scrubField(clip.title),
       excerpt: scrubField(clip.excerpt),
       markdown: scrubField(clip.markdown),

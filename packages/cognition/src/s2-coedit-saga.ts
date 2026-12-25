@@ -233,10 +233,10 @@ export async function stageOrExecuteCoEditBatch(params: {
     let grantProposal: WorkspaceGrantProposal | null = null;
     const evalNow = now();
 
+    if (singleMountRoot) {
+      backend.noteActiveRunGrantScope?.({ canonicalMountRoot: singleMountRoot });
+    }
     if (isExplicitDefaultB) {
-      if (singleMountRoot) {
-        backend.noteActiveRunGrantScope?.({ canonicalMountRoot: singleMountRoot });
-      }
       const evalCtx = backend.getWorkspaceGrantEvalContext?.();
       const candidateGrant =
         singleMountRoot && backend.findActiveWorkspaceGrant

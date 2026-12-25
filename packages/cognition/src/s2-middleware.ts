@@ -16,6 +16,7 @@ import {
 } from "./s2-kernel-helpers.ts";
 import {
   classifyS2ToolOutputTaint,
+  computeS2TaintCallApprovalKey,
   createCleanS2Taint,
   evaluateS2TaintBeforeEffect,
   foldS2TaintToVmLevel,
@@ -53,6 +54,7 @@ export interface S2ToolRuntimeEnv {
   readonly mountedToolMap: Map<string, S2ToolDescriptor>; readonly mountedTools: S2ToolDescriptor[];
   readonly authorizedToolMap: ReadonlyMap<string, S2ToolDescriptor>; readonly policyTools?: S2SoftHarnessPolicy["tools"];
   readonly taintRef?: { current: S2TaintState };
+  readonly approvedTaintCallKeys?: Set<string>;
 }
 
 export interface S2ExecutableTool {
@@ -262,15 +264,22 @@ export function runS2ToolCall(params: {
       const delegatedToKernelMcp2PC =
         executable.handlesTaintedExternal2PC === true ||
         (activeDesc.source === "mcp" && activeDesc.effectClass !== "pure_read");
-      if (taintGate.requiresConfirmation && !delegatedToKernelMcp2PC) {
+      const taintCallApprovalKey =
+        taintGate.requiresConfirmation && !delegatedToKernelMcp2PC
+          ? computeS2TaintCallApprovalKey(activeDesc.name, validated.data)
+          : null;
+      const alreadyHumanApproved =
+        taintCallApprovalKey !== null && Boolean(env.approvedTaintCallKeys?.delete(taintCallApprovalKey));
+      if (taintGate.requiresConfirmation && !delegatedToKernelMcp2PC && !alreadyHumanApproved) {
         const conf = await env.backend.requestConfirmation(
           {
-            summary: `需要确认：当前回合已接触外部不可信内容（${taintGate.taintLabels.join(", ")}），即将执行 ${activeDesc.name}`,
+            summary: `需要确认：当前回合已接触受保护或外部不可信内容（${taintGate.taintLabels.join(", ")}），即将执行 ${activeDesc.name}`,
             details: JSON.stringify({
               toolName: activeDesc.name,
               reason: taintGate.reason,
               taintLabels: taintGate.taintLabels,
               s2TaintState: taintGate.s2TaintState,
+              approvedCallKey: taintCallApprovalKey,
             }),
           },
           invCtx,
@@ -287,6 +296,7 @@ export function runS2ToolCall(params: {
               reason: taintGate.reason,
               taintLabels: taintGate.taintLabels,
               s2TaintState: taintGate.s2TaintState,
+              approvedCallKey: taintCallApprovalKey,
               summary: conf.summary,
             }),
             isError: false,
@@ -312,8 +322,24 @@ export function runS2ToolCall(params: {
           );
         }
       } else {
+        const joinErrorChannelExternalTaint = () => {
+          const producedErr = classifyS2ToolOutputTaint(activeDesc.name, {
+            descriptor: activeDesc,
+            arguments: effectiveCall.arguments,
+            spaceId: params.spaceId,
+          });
+          if (producedErr.integrity === "external_untrusted") {
+            postTaint = joinS2Taint(currentTaint(), {
+              confidentiality: "public",
+              integrity: "external_untrusted",
+              sources: producedErr.sources,
+            });
+            if (env.taintRef) env.taintRef.current = postTaint;
+          }
+        };
         const dispatched = await executable.execute(validated.data, invCtx, env);
         if (!dispatched.ok) {
+          joinErrorChannelExternalTaint();
           outcome = failOutcome(activeDesc.name, activeDesc.effectClass, "blocked", dispatched.deniedError, started);
         } else {
           const { output, batchId, activatedTools } = dispatched;
@@ -330,6 +356,8 @@ export function runS2ToolCall(params: {
             });
             postTaint = joinS2Taint(currentTaint(), producedTaint);
             if (env.taintRef) env.taintRef.current = postTaint;
+          } else if (traceStatus === "error") {
+            joinErrorChannelExternalTaint();
           }
           outcome = {
             callId: call.id, toolName: activeDesc.name, content: formatToolPayload(output), isError, suspendedFiberId, batchId, activatedTools,
@@ -345,6 +373,19 @@ export function runS2ToolCall(params: {
       }
     } catch (err) {
       if (isFatalControlError(err)) throw err;
+      const producedCatch = classifyS2ToolOutputTaint(activeDesc.name, {
+        descriptor: activeDesc,
+        arguments: effectiveCall.arguments,
+        spaceId: params.spaceId,
+      });
+      if (producedCatch.integrity === "external_untrusted") {
+        postTaint = joinS2Taint(currentTaint(), {
+          confidentiality: "public",
+          integrity: "external_untrusted",
+          sources: producedCatch.sources,
+        });
+        if (env.taintRef) env.taintRef.current = postTaint;
+      }
       outcome = failOutcome(activeDesc.name, activeDesc.effectClass, "error", err instanceof Error ? err.message : String(err), started);
     } finally {
       acceptingUpdates = false;

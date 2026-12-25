@@ -16,6 +16,7 @@ import {
 } from "../../../../packages/ports/src/backup/index.ts";
 import { ImePairingError } from "../../../../packages/ports/src/ime/index.ts";
 import { OutputRedactor, secureDeleteFile } from "../../../../packages/secrets/src/index.ts";
+import { buildCompartmentShreddedEventDraft } from "../stores/cursor-monotonic.ts";
 import { inspectRing0AuditSummary } from "../stores/ring0-inspect.ts";
 import {
   isBusyPurgeError,
@@ -242,7 +243,16 @@ export function registerPrivacyAndBackupRoutes(
       let shredOutcome = null;
       if (opts.shredCompartment) {
         if (!deps.shredCompartment) return c.json({ error: "CompartmentShredUnavailable" }, 500);
+        const owningSpaceId = deps.store.getSpaceByCompartment(revoked.compartmentId)?.id ?? null;
         shredOutcome = deps.shredCompartment(revoked.compartmentId, { teardownSpace: false });
+        if (shredOutcome.status !== "ShredPending" && !shredOutcome.pendingShredRecorded) {
+          const tomb = buildCompartmentShreddedEventDraft({
+            compartmentId: revoked.compartmentId,
+            shreddedSpaceId: owningSpaceId,
+            shreddedAtMs: deps.nowMs(),
+          });
+          deps.store.emitEvent({ ...tomb, authorityEpoch: deps.kernel.getAuthorityEpoch() });
+        }
       }
       deps.store.emitEvent({
         type: "ime.device_revoked",

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import {
   S2TaintStateSchema,
   type S2TaintConfidentiality,
@@ -41,7 +42,7 @@ const EXTERNAL_UNTRUSTED_TOOL_RX =
 const EXTERNAL_EGRESS_OR_WRITE_TOOL_RX =
   /(?:^|[_:-])(?:send|post|publish|upload|export|webhook|email|mail|smtp|slack|discord|telegram|http|fetch|transfer|pay|dispatch)(?:$|[_:-])/i;
 
-const CROSS_BOUNDARY_WRITE_TOOLS = new Set(["files_patch_batch", "write_mounted_file"]);
+const CROSS_BOUNDARY_WRITE_TOOLS = new Set(["files_patch_batch", "write_mounted_file", "note_patch_blocks"]);
 
 export interface S2ToolTaintMeta {
   readonly descriptor?: Pick<
@@ -60,7 +61,7 @@ export interface S2ToolTaintMeta {
 
 export interface S2TaintGateDecision {
   readonly requiresConfirmation: boolean;
-  readonly reason: "clean" | "external_untrusted_egress" | "taint_superposition_egress";
+  readonly reason: "clean" | "external_untrusted_egress" | "taint_superposition_egress" | "space_private_egress";
   readonly pcTaint: TaintLevel;
   readonly taintLabels: string[];
   readonly s2TaintState: S2TaintState;
@@ -228,8 +229,9 @@ export function isS2ExternalOrCrossBoundaryTool(toolName: string, meta?: S2ToolT
 
 /**
  * Pre-effect Ring-1.5 taint gate evaluated before external egress or cross-boundary writes:
- * forces lightweight human confirmation and emits `taintLabels` whenever `integrity === "external_untrusted"`
- * (alone or superposed with `confidentiality === "space_private"`).
+ * - Forces confirmation whenever `integrity === "external_untrusted"` crosses any external/write boundary (`B-4` Vector A).
+ * - Forces confirmation whenever `confidentiality === "space_private"` invokes an external egress tool (including
+ *   remote `streamable_http` / `third_party` MCP tools even if self-declared `readOnlyHint: true`) (`B-4` Vector B).
  */
 export function evaluateS2TaintBeforeEffect(params: {
   readonly taintState: S2TaintState;
@@ -239,36 +241,114 @@ export function evaluateS2TaintBeforeEffect(params: {
   const taintLabels = toKernelTaintLabels(params.taintState);
   const pcTaint = foldS2TaintToVmLevel(params.taintState);
   const crossBoundary = isS2ExternalOrCrossBoundaryTool(params.toolName, params.meta);
-  if (!crossBoundary || params.taintState.integrity !== "external_untrusted") {
+  if (crossBoundary && params.taintState.integrity === "external_untrusted") {
     return {
-      requiresConfirmation: false,
-      reason: "clean",
+      requiresConfirmation: true,
+      reason: isS2TaintSuperposed(params.taintState)
+        ? "taint_superposition_egress"
+        : "external_untrusted_egress",
+      pcTaint,
+      taintLabels,
+      s2TaintState: params.taintState,
+    };
+  }
+  const cleanName = params.toolName.trim();
+  const isExternalEgressFrontier =
+    !CONTROL_ONLY_TOOLS.has(cleanName) &&
+    (params.meta?.isExternalEgress === true ||
+      params.meta?.transport === "streamable_http" ||
+      params.meta?.trustTier === "third_party" ||
+      params.meta?.descriptor?.source === "mcp" ||
+      params.meta?.descriptor?.requiredRight === "Export" ||
+      cleanName.startsWith("mcp__") ||
+      EXTERNAL_EGRESS_OR_WRITE_TOOL_RX.test(cleanName) ||
+      Boolean(params.meta?.descriptor?.rawToolName && EXTERNAL_EGRESS_OR_WRITE_TOOL_RX.test(params.meta.descriptor.rawToolName)));
+  if (params.taintState.confidentiality === "space_private" && isExternalEgressFrontier) {
+    return {
+      requiresConfirmation: true,
+      reason: "space_private_egress",
       pcTaint,
       taintLabels,
       s2TaintState: params.taintState,
     };
   }
   return {
-    requiresConfirmation: true,
-    reason: isS2TaintSuperposed(params.taintState)
-      ? "taint_superposition_egress"
-      : "external_untrusted_egress",
+    requiresConfirmation: false,
+    reason: "clean",
     pcTaint,
     taintLabels,
     s2TaintState: params.taintState,
   };
 }
 
+function canonicalizeForApprovalDigest(val: unknown): unknown {
+  if (val === null || typeof val !== "object") return val;
+  if (Array.isArray(val)) return val.map(canonicalizeForApprovalDigest);
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(val as Record<string, unknown>).sort()) {
+    out[k] = canonicalizeForApprovalDigest((val as Record<string, unknown>)[k]);
+  }
+  return out;
+}
+
+/** Deterministic approval key binding `(toolName, canonicalArgs)` for one-time `taint_confirmation` resume (`R2-M6`). */
+export function computeS2TaintCallApprovalKey(toolName: string, args: unknown): string {
+  const payload = JSON.stringify({ toolName: toolName.trim(), args: canonicalizeForApprovalDigest(args ?? {}) });
+  return crypto.createHash("sha256").update(payload, "utf8").digest("hex");
+}
+
+/**
+ * Extracts one-time approved `(toolName, canonicalArgs)` keys from confirmed current-turn `toolResult` messages
+ * so a human-approved `taint_confirmation` continuation executes once without looping back into confirmation (`R2-M6`).
+ */
+export function deriveApprovedTaintCallKeysFromHistory(history: readonly S2HistoryMessage[]): Set<string> {
+  const callById = new Map<string, { name: string; arguments: Record<string, unknown> }>();
+  for (const msg of history) {
+    if (msg.role !== "assistant" || msg.isCurrentTurn === false || !msg.toolCalls) continue;
+    for (const tc of msg.toolCalls) {
+      callById.set(tc.id, { name: tc.name, arguments: tc.arguments });
+    }
+  }
+  const approved = new Set<string>();
+  for (const msg of history) {
+    if (msg.role !== "toolResult" || msg.isCurrentTurn === false || msg.isError === true || !msg.toolCallId) continue;
+    try {
+      const parsed = JSON.parse(msg.content) as { status?: unknown; approvedCallKey?: unknown };
+      if (parsed?.status !== "confirmed") continue;
+      if (typeof parsed.approvedCallKey === "string" && parsed.approvedCallKey.length === 64) {
+        approved.add(parsed.approvedCallKey);
+      }
+      const orig = callById.get(msg.toolCallId);
+      if (orig && !CONTROL_ONLY_TOOLS.has(orig.name)) {
+        approved.add(computeS2TaintCallApprovalKey(orig.name, orig.arguments));
+      }
+    } catch { /* non-JSON tool result */ }
+  }
+  return approved;
+}
+
 /**
  * Reconstructs in-turn 2D taint state from current-turn `toolResult` messages (e.g. across suspension/resume).
+ * Preserves `external_untrusted` taint even on `isError: true` outcomes from external/untrusted tools (`B-4` Vector A).
  */
 export function deriveInitialS2TaintFromHistory(history: readonly S2HistoryMessage[]): S2TaintState {
   let state = createCleanS2Taint();
   for (const msg of history) {
-    if (msg.role !== "toolResult" || msg.isCurrentTurn === false || msg.isError === true || !msg.toolName) {
+    if (msg.role !== "toolResult" || msg.isCurrentTurn === false || !msg.toolName) {
       continue;
     }
-    state = joinS2Taint(state, classifyS2ToolOutputTaint(msg.toolName));
+    const classified = classifyS2ToolOutputTaint(msg.toolName);
+    if (msg.isError === true) {
+      if (classified.integrity === "external_untrusted") {
+        state = joinS2Taint(state, {
+          confidentiality: "public",
+          integrity: "external_untrusted",
+          sources: classified.sources,
+        });
+      }
+      continue;
+    }
+    state = joinS2Taint(state, classified);
   }
   return state;
 }

@@ -307,7 +307,7 @@ export interface ControlledGatewayIsolationCheckResult {
  * `bwrap` hard isolation or `OutboundLeakFirewall`, and never embed plaintext secrets in `baseUrl`.
  */
 export function assertControlledGatewayIsolationPolicy(params: {
-  readonly gateway?: Pick<ModelGatewayConfig, "id" | "providerId" | "baseUrl" | "secretName" | "enabled"> | null;
+  readonly gateway?: Pick<ModelGatewayConfig, "id" | "providerId" | "baseUrl" | "secretName" | "enabled"> & { readonly label?: string } | null;
   readonly requireHardIsolation?: boolean;
   readonly requireOutboundLeakFirewall?: boolean;
   readonly firewall?: OutboundLeakFirewall | null;
@@ -326,10 +326,10 @@ export function assertControlledGatewayIsolationPolicy(params: {
       reason: "Controlled gateway configuration cannot disable OutboundLeakFirewall",
     };
   }
-  if (params.gateway?.baseUrl) {
+  if (params.gateway?.baseUrl || params.gateway?.label) {
     const urlCheck = inspectSensitiveWritePayload({
       firewall: params.firewall ?? getPatternOnlyLeakFirewall(),
-      texts: [params.gateway.baseUrl],
+      texts: [params.gateway.baseUrl, params.gateway.label],
       sourceKind: "export",
       includeEntropyFindings: true,
     });
@@ -337,7 +337,7 @@ export function assertControlledGatewayIsolationPolicy(params: {
       return {
         ok: false,
         code: "GatewaySecretInUrlBlocked",
-        reason: `Controlled gateway '${params.gateway.providerId}' baseUrl must not embed credentials`,
+        reason: `Controlled gateway '${params.gateway.providerId}' configuration must not embed credentials`,
         findings: urlCheck.findings,
       };
     }

@@ -273,10 +273,13 @@ export class McpConnectorManager {
       }
     }
     const effectiveTaintLabels = explicitTaintLabels.length > 0 ? explicitTaintLabels : ["space_context"];
+    const isRemoteOrThirdParty = connector.transport === "streamable_http" || connector.trustTier === "third_party";
+    const hasSpacePrivateTaint =
+      s2TaintState?.confidentiality === "space_private" || explicitTaintLabels.includes("space_private");
     const requiresTainted2PC =
       s2TaintState?.integrity === "external_untrusted" ||
       explicitTaintLabels.includes("external_untrusted") ||
-      (explicitTaintLabels.includes("space_private") && explicitTaintLabels.includes("external_untrusted"));
+      (isRemoteOrThirdParty && hasSpacePrivateTaint);
 
     if (decision.requires2PC || requiresTainted2PC) {
       const witnessSha256 = computeMcpArgsWitnessSha256({ connectorId: connector.id, spaceId, toolName, args, targetDigest });

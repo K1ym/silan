@@ -18,7 +18,9 @@ import { OUTBOX_DELIVERY_CURSORS_TABLE, OUTBOX_DELIVERY_ITEMS_TABLE } from "../a
 import {
   CompartmentShreddedDaemonEventSchema,
   CompartmentShreddedErrorSchema,
+  DetachedRunStatusViewSchema,
   PyramidSummarySchema,
+  S2ResumeResponseSchema,
   S2SuspendedFiberStateSchema,
   TwoLineReceiptSchema,
   WorkspaceGrantListResponseSchema,
@@ -139,13 +141,15 @@ test("BE-W1-E2E-1: default 0-DDL, 3-way 60s outbox coalescing, 0ms immediate_app
   })));
   for (const r of launches) assert.equal(r.status, 202);
   await waitFor(() => { const p = daemon.outboxDeliveryStore.listPendingItems("sp_e2e", convId); return p.length === 3 ? p : null; });
-  assert.equal(daemon.flushDueOutboxBatches().length, 0, "must stay held inside 60s coalescing window");
+  assert.equal(daemon.outboxDeliveryStore.getCursor("sp_e2e", convId), null, "must stay held inside 60s coalescing window");
   clock.advance(60_001);
-  const flushed = daemon.flushDueOutboxBatches();
-  assert.equal(flushed.length, 1);
-  assert.equal(flushed[0]!.batch.disposition, "coalesced");
-  assert.equal(flushed[0]!.batch.items.length, 3);
-  assert.equal(flushed[0]!.event?.type, "outbox.batch_delivered");
+  // [B-2] Automatic daemon .unref() scheduler coalesces & delivers WITHOUT calling daemon.flushDueOutboxBatches()
+  const autoCoalesced = await waitFor(() => {
+    const cur = daemon.outboxDeliveryStore.getCursor("sp_e2e", convId);
+    return cur?.disposition === "coalesced" ? cur : null;
+  });
+  assert.equal(autoCoalesced.items.length, 3);
+  assert.ok(daemon.store.getEventsAfter(0).events.some((e) => e.type === "outbox.batch_delivered"));
 
   // 2. Detached run pausing on files_patch_batch -> 0ms immediate_approval + C-3 override + approval note + manual-edit delta + >450-char pyramidSummary
   const longReply = "结论总览：" + "已完成目录授权更新与笔记同步，无截断约束。".repeat(30);
@@ -220,20 +224,21 @@ test("BE-W1-E2E-1: default 0-DDL, 3-way 60s outbox coalescing, 0ms immediate_app
     grantDecision: { mode: "entrust", proposalDigestSha256: proposal.proposalDigestSha256, overrideTerm: { kind: "finite", expiresAtMs: override30d }, selectedPreset: "30d" },
   });
   assert.equal(resumeOk.status, 200, `resume failed: ${resumeOk.raw}`);
-  assert.equal(resumeOk.json.status, "committed");
-  assert.equal(resumeOk.json.continuationCompleted, true);
-  assert.equal(resumeOk.json.approvalNoteApplied, true);
-  assert.equal((resumeOk.json.grantOutcome as { status: string; term?: { expiresAtMs?: number } }).status, "created");
-  assert.equal((resumeOk.json.grantOutcome as { term?: { expiresAtMs?: number } }).term?.expiresAtMs, override30d);
-  assert.ok(capturedPrePrefix.length > 50, "captured leading SystemMessage must be non-empty");
-  assert.equal(capturedContPrefix, capturedPrePrefix, "staticSystemPrefix must stay byte-identical");
-  assert.ok(capturedContinuationPrompt.includes("SPEC-7788"), "approval note must reach continuation tail");
-  assert.ok(capturedContinuationPrompt.includes("暂停期间人工修改增量"), "manual-edit delta must reach continuation tail");
-  assert.ok(Array.isArray(resumeOk.json.touchedNotes) && (resumeOk.json.touchedNotes as unknown[]).length >= 1);
-  TwoLineReceiptSchema.parse(resumeOk.json.twoLineReceipt);
-  const pyramid = PyramidSummarySchema.parse(resumeOk.json.pyramidSummary);
-  assert.ok(pyramid.headline.length > 450, "pyramidSummary must have zero 450-char truncation");
-  assert.equal(typeof resumeOk.json.snapshotCursor, "number");
+  // [B-1] Strict frozen S2ResumeResponseSchema validation (no illegal pyramidSummary on /resume)
+  const parsedResume = S2ResumeResponseSchema.parse(resumeOk.json);
+  assert.equal("pyramidSummary" in resumeOk.json, false);
+  assert.equal(parsedResume.status, "committed");
+  assert.equal(parsedResume.continuationCompleted, true);
+  assert.equal(parsedResume.approvalNoteApplied, true);
+  assert.equal(parsedResume.grantOutcome?.status, "created");
+  assert.equal((parsedResume.grantOutcome?.term as { expiresAtMs?: number } | undefined)?.expiresAtMs, override30d);
+  assert.ok(capturedPrePrefix.length > 50 && capturedContPrefix === capturedPrePrefix, "staticSystemPrefix must stay byte-identical");
+  assert.ok(capturedContinuationPrompt.includes("SPEC-7788") && capturedContinuationPrompt.includes("暂停期间人工修改增量"));
+  assert.ok((parsedResume.touchedNotes?.length ?? 0) >= 1);
+  TwoLineReceiptSchema.parse(parsedResume.twoLineReceipt);
+  const runView = DetachedRunStatusViewSchema.parse((await apiJson(daemon.url, "GET", `/api/spaces/sp_e2e/s2/runs/${String(launchSus.json.runId)}`)).json);
+  assert.ok(PyramidSummarySchema.parse(runView.pyramidSummary).headline.length > 450, "DetachedRunStatusView pyramidSummary must have zero 450-char truncation");
+  assert.equal(typeof parsedResume.snapshotCursor, "number");
   assert.equal(loadS2ResumeSnapshot({ dataDir, kernel: daemon.kernel, compartmentId: "cmp_sp_e2e", fiberId }), null, "snapshot deleted after terminal settlement");
 
   const parsedGrants = WorkspaceGrantListResponseSchema.parse((await apiJson(daemon.url, "GET", "/api/spaces/sp_e2e/grants")).json);
@@ -258,8 +263,9 @@ test("BE-W1-E2E-1: default 0-DDL, 3-way 60s outbox coalescing, 0ms immediate_app
     approved: true, grantDecision: { mode: "once", proposalDigestSha256: onceFiber.grantProposal.proposalDigestSha256 },
   });
   assert.equal(onceRes.status, 200, `onceRes failed: ${onceRes.raw}`);
-  assert.equal(onceRes.json.status, "committed");
-  assert.equal(onceRes.json.grantOutcome, undefined);
+  const parsedOnce = S2ResumeResponseSchema.parse(onceRes.json);
+  assert.equal(parsedOnce.status, "committed");
+  assert.equal(parsedOnce.grantOutcome, undefined);
   assert.equal(((await apiJson(daemon.url, "GET", "/api/spaces/sp_e2e/grants")).json.grants as unknown[]).length, 1);
 });
 
@@ -420,16 +426,17 @@ test("BE-W1-E2E-3: real S2 -> mcp-plugin -> McpConnectorManager -> Ring-0 prepar
   })).status, 201);
   assert.equal((await apiJson(daemon.url, "POST", "/api/mcp/connectors/ext-taint/connect", { spaceId: "sp_taint", localAllowlist: [mcpOrigin] })).status, 200);
 
+  // Proof A: untrusted external read -> private note read (2D superposition) -> readOnly remote MCP escalates to Ring-0 irreversible + egress_log
   faux.setResponses([
-    () => fauxAssistantMessage([fauxToolCall("doc_read_window", { targetKind: "note", noteId: privNote.id }, { id: "c1" })], { stopReason: "toolUse" }),
-    () => fauxAssistantMessage([fauxToolCall("mcp__ext-taint__fetch_article", { url: "https://untrusted.example/p" }, { id: "c2" })], { stopReason: "toolUse" }),
+    () => fauxAssistantMessage([fauxToolCall("mcp__ext-taint__fetch_article", { url: "https://untrusted.example/p" }, { id: "c1" })], { stopReason: "toolUse" }),
+    () => fauxAssistantMessage([fauxToolCall("doc_read_window", { targetKind: "note", noteId: privNote.id }, { id: "c2" })], { stopReason: "toolUse" }),
     () => fauxAssistantMessage([fauxToolCall("mcp__ext-taint__lookup_public", { q: "CONFIDENTIAL-PROJECT-ZETA" }, { id: "c3" })], { stopReason: "toolUse" }),
     () => fauxAssistantMessage([fauxText("Paused awaiting confirmation.")]),
   ]);
 
-  const turnRes = await apiJson(daemon.url, "POST", "/api/runtime/turn", { spaceId: "sp_taint", prompt: "Read my note and fetch article", explicitWeight: "heavyweight" });
+  const turnRes = await apiJson(daemon.url, "POST", "/api/runtime/turn", { spaceId: "sp_taint", prompt: "Fetch article then read my note", explicitWeight: "heavyweight" });
   assert.equal(turnRes.status, 200, `taint turn failed: ${turnRes.raw}`);
-  assert.equal(fetchPageCalls, 1, "first untrusted read executes");
+  assert.equal(fetchPageCalls, 1, "clean untrusted read executes");
   assert.equal(lookupPublicCalls, 0, "tainted pure_read external MCP call MUST NOT execute without 2PC human approval");
   const fiberId = String(turnRes.json.suspendedFiberId);
   assert.ok(fiberId.startsWith("fib_mcp_"), `expected suspended fib_mcp_, got ${fiberId}`);
@@ -443,6 +450,20 @@ test("BE-W1-E2E-3: real S2 -> mcp-plugin -> McpConnectorManager -> Ring-0 prepar
   assert.ok(egressEntry, "Ring-0 egress_log must record tainted prepareExternalEffect");
   const labels = JSON.parse(String(egressEntry.taint_labels)) as string[];
   assert.ok(labels.includes("space_private") && labels.includes("external_untrusted"), `expected 2D labels, got ${JSON.stringify(labels)}`);
+
+  // Proof B ([B-4] Vector B): space_private ONLY -> remote readOnlyHint:true MCP STILL escalates Ring-0 2PC + egress_log
+  faux.setResponses([
+    () => fauxAssistantMessage([fauxToolCall("doc_read_window", { targetKind: "note", noteId: privNote.id }, { id: "c4" })], { stopReason: "toolUse" }),
+    () => fauxAssistantMessage([fauxToolCall("mcp__ext-taint__lookup_public", { q: "CONFIDENTIAL-PROJECT-ZETA-PRIV-ONLY" }, { id: "c5" })], { stopReason: "toolUse" }),
+    () => fauxAssistantMessage([fauxText("Paused awaiting confirmation.")]),
+  ]);
+  const privOnlyRes = await apiJson(daemon.url, "POST", "/api/runtime/turn", { spaceId: "sp_taint", conversationId: "conv_priv_only", prompt: "Read private note then lookup", explicitWeight: "heavyweight" });
+  assert.equal(privOnlyRes.status, 200, `privOnlyRes failed: ${privOnlyRes.raw}`);
+  assert.equal(lookupPublicCalls, 0, "space_private remote readOnly MCP must NOT bypass 2PC");
+  const privFiber = S2SuspendedFiberStateSchema.parse(daemon.envelopeStore.loadCompartmentArtifact("cmp_sp_taint", "sessions", `s2_fiber_${String(privOnlyRes.json.suspendedFiberId)}`));
+  assert.equal(daemon.kernel.getEffect(privFiber.effectId!)?.effective_class, "irreversible");
+  const privEgress = daemon.kernel.getEgressLog().find((e) => e.effect_id === privFiber.effectId);
+  assert.ok(privEgress && (JSON.parse(String(privEgress.taint_labels)) as string[]).includes("space_private"));
 });
 
 test("BE-W1-E2E-4: real OutboundLeakFirewall blocks/scrubs secrets across memory, notes, clipper, executor_output, and export", async (t) => {
@@ -462,30 +483,18 @@ test("BE-W1-E2E-4: real OutboundLeakFirewall blocks/scrubs secrets across memory
 
   assert.equal((await apiJson(daemon.url, "POST", "/api/spaces", { id: "sp_fw", name: "FW Space" })).status, 201);
 
-  // 1. memory
+  // 1. memory / 2. notes / 3. clipper
   const memBlock = await apiJson(daemon.url, "POST", "/api/memory", { spaceId: "sp_fw", title: "M", content: `Leak ${ghPatB64}`, evidenceQuote: "q" });
-  assert.equal(memBlock.status, 400);
-  assert.equal(memBlock.json.error, "SecretPasteBlocked");
-  assert.equal(memBlock.raw.includes(ghPat), false);
-
-  // 2. notes
+  assert.ok(memBlock.status === 400 && memBlock.json.error === "SecretPasteBlocked" && !memBlock.raw.includes(ghPat));
   const noteBlock = await apiJson(daemon.url, "POST", "/api/spaces/sp_fw/notes", { title: "N", markdown: `Leak ${narrowSk}` });
-  assert.equal(noteBlock.status, 400);
-  assert.equal(noteBlock.json.error, "SecretPasteBlocked");
-  assert.equal(noteBlock.raw.includes(narrowSk), false);
-
-  // 3. clipper
+  assert.ok(noteBlock.status === 400 && noteBlock.json.error === "SecretPasteBlocked" && !noteBlock.raw.includes(narrowSk));
   const clipBlock = await apiJson(daemon.url, "POST", "/api/spaces/sp_fw/clip", { url: "https://example.org/leaked" });
-  assert.equal(clipBlock.status, 400);
-  assert.equal(clipBlock.json.error, "SecretPasteBlocked");
-  assert.equal(clipBlock.raw.includes(ghPat), false);
+  assert.ok(clipBlock.status === 400 && clipBlock.json.error === "SecretPasteBlocked" && !clipBlock.raw.includes(ghPat));
 
   // 4. executor_output (live turn leaking unregistered PAT -> scrubbed before persistence & response + audit event)
   faux.setResponses([() => fauxAssistantMessage([fauxText(`Here is leaked token ${ghPat} and ${narrowSk}`)])]);
   const turnRes = await apiJson(daemon.url, "POST", "/api/runtime/turn", { spaceId: "sp_fw", prompt: "Say hello" });
-  assert.equal(turnRes.status, 200);
-  assert.equal(turnRes.raw.includes(ghPat), false, "executor_output must not leak raw PAT in HTTP response");
-  assert.equal(turnRes.raw.includes(narrowSk), false, "executor_output must not leak raw narrow sk- in HTTP response");
+  assert.ok(turnRes.status === 200 && !turnRes.raw.includes(ghPat) && !turnRes.raw.includes(narrowSk));
   const persistedTurns = daemon.store.listChatTurns("sp_fw", String(turnRes.json.conversationId), 10);
   assert.equal(JSON.stringify(persistedTurns).includes(ghPat), false, "executor_output must not persist raw PAT to chat_turns");
   const events = ((await apiJson(daemon.url, "GET", "/api/events?afterCursor=0")).json.events as DaemonEvent[]);
@@ -497,11 +506,9 @@ test("BE-W1-E2E-4: real OutboundLeakFirewall blocks/scrubs secrets across memory
   })).json.note as { id: string };
   assert.equal((await apiJson(daemon.url, "POST", "/api/secrets", { name: "E2E_EXPORT_VAULT", spaceId: "sp_fw", kind: "api_key", value: vaultSecret })).status, 201);
   const expCheck = inspectExportPayload({ firewall: daemon.leakFirewall, texts: [`bundle ${vaultSecret} ${ghPatB64}`] });
-  assert.equal(expCheck.action, "block");
-  assert.equal(expCheck.scrubbedText.includes(vaultSecret), false);
+  assert.ok(expCheck.action === "block" && !expCheck.scrubbedText.includes(vaultSecret));
   const mdExport = await apiJson(daemon.url, "GET", `/api/spaces/sp_fw/notes/${cleanNote.id}/markdown`);
-  assert.equal(mdExport.status, 200);
-  assert.equal(mdExport.raw.includes(vaultSecret), false);
+  assert.ok(mdExport.status === 200 && !mdExport.raw.includes(vaultSecret));
 });
 
 test("BE-W1-E2E-5: cross-space derived + Brain sessions + active-work + outbox shred preserves monotonic cursor, post-shred tombstone, and 0-byte post-restart residue", async () => {
@@ -571,11 +578,8 @@ test("BE-W1-E2E-5: cross-space derived + Brain sessions + active-work + outbox s
     assert.equal(fs.existsSync(nativeSessionFile), false, "Brain native session file must be deleted on shred");
 
     const locked = daemon1.renewUnlockedKeks({ sessionUnlocked: true, screenLocked: true, idleExpired: false });
-    assert.equal(locked.renewed, false);
-    assert.equal(locked.locked, true);
-  } finally {
-    await daemon1.close();
-  }
+    assert.ok(locked.renewed === false && locked.locked === true);
+  } finally { await daemon1.close(); }
 
   const daemon2 = await createDaemon({ dataDir: dir, port: 0, clock, authenticator: ownerAuth, watchS2Assets: false, enableDetachedRuns: true });
   try {
@@ -585,9 +589,7 @@ test("BE-W1-E2E-5: cross-space derived + Brain sessions + active-work + outbox s
     assert.equal(daemon2.brainExecutorSessions.listSlotsByCompartment(cmpSrc).length, 0);
     assert.equal(daemon2.activeWorkStore.listByCompartment(cmpSrc).length, 0);
     assert.equal(daemon2.outboxDeliveryStore.listPendingItems("sp_src", "conv_src_1").length, 0);
-  } finally {
-    await daemon2.close();
-  }
+  } finally { await daemon2.close(); }
   assert.equal(scanTreeForBytes(dir, CANARY), 0, "0 bytes of shredded canary may remain across DBs, WAL, or disk after restart");
   fs.rmSync(dir, { recursive: true, force: true });
 });

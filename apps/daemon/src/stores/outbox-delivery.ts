@@ -392,14 +392,15 @@ export class OutboxDeliveryStore {
     return rows.map(mapOutboxItemRow);
   }
 
-  /** Lists distinct `(spaceId, conversationId)` pairs that currently hold undelivered outbox items. */
+  /** Lists distinct `(spaceId, conversationId)` pairs that currently hold undelivered outbox items (urgent `immediate_approval` first). */
   listPendingConversations(): Array<{ spaceId: string; conversationId: string }> {
     if (!this.enableDetachedRuns || !this.hasSchema()) return [];
     const rows = this.db
       .prepare(
         `SELECT space_id, conversation_id FROM ${OUTBOX_DELIVERY_ITEMS_TABLE}
          WHERE delivered_at_ms IS NULL GROUP BY space_id, conversation_id
-         ORDER BY MIN(enqueued_at_ms) ASC, space_id ASC, conversation_id ASC`,
+         ORDER BY MAX(CASE WHEN disposition = 'immediate_approval' AND suspended_fiber_id IS NOT NULL THEN 1 ELSE 0 END) DESC,
+                  MIN(enqueued_at_ms) ASC, space_id ASC, conversation_id ASC`,
       )
       .all() as Array<{ space_id: string; conversation_id: string }>;
     return rows.map((r) => ({ spaceId: r.space_id, conversationId: r.conversation_id }));
@@ -407,7 +408,7 @@ export class OutboxDeliveryStore {
 
   /**
    * Flushes pending outbox items for one conversation:
-   * - `immediate_approval`: 0ms bypass (`coalesceWindowMs: 0`, non-null `suspendedFiberId`).
+   * - `immediate_approval`: 0ms bypass (`coalesceWindowMs: 0`, non-null `suspendedFiberId`), prioritized ahead of >64 normal backlog (`R1-m4`).
    * - All `suppressed_no_new_finding`: silently advances audit watermark with `items: []`.
    * - Normal items: coalesces within `coalesceWindowMs` (default 60s), emitting 1 batch strictly once.
    */
@@ -416,13 +417,25 @@ export class OutboxDeliveryStore {
     const now = opts?.nowMs ?? this.nowMs();
 
     return this.runInTx(() => {
-      const pendingRows = this.db
+      const immediateRows = this.db
         .prepare(
           `SELECT * FROM ${OUTBOX_DELIVERY_ITEMS_TABLE}
            WHERE space_id = ? AND conversation_id = ? AND delivered_at_ms IS NULL
+             AND disposition = 'immediate_approval' AND suspended_fiber_id IS NOT NULL
            ORDER BY event_cursor ASC, rowid ASC LIMIT ${MAX_OUTBOX_BATCH_ITEMS}`,
         )
         .all(spaceId, conversationId) as unknown as OutboxItemRow[];
+      const pendingRows =
+        immediateRows.length > 0
+          ? immediateRows
+          : (this.db
+              .prepare(
+                `SELECT * FROM ${OUTBOX_DELIVERY_ITEMS_TABLE}
+                 WHERE space_id = ? AND conversation_id = ? AND delivered_at_ms IS NULL
+                   AND NOT (disposition = 'immediate_approval' AND suspended_fiber_id IS NOT NULL)
+                 ORDER BY event_cursor ASC, rowid ASC LIMIT ${MAX_OUTBOX_BATCH_ITEMS}`,
+              )
+              .all(spaceId, conversationId) as unknown as OutboxItemRow[]);
       if (pendingRows.length === 0) return null;
 
       const cursorRow = this.getCursorRow(spaceId, conversationId);
@@ -522,10 +535,13 @@ export class OutboxDeliveryStore {
     return batches;
   }
 
-  /** Deletes all outbox items & cursor state for one conversation (no-op with zero DDL when disabled). */
+  /** Deletes all outbox items & cursor state for one conversation with `secure_delete` (no-op with zero DDL when disabled). */
   purgeByConversation(spaceId: string, conversationId: string, opts?: { readonly inExistingTx?: boolean }): OutboxPurgeResult {
     if (!this.hasSchema()) return { deletedItems: 0, deletedCursors: 0 };
-    return this.runInTx(() => {
+    if (!opts?.inExistingTx) {
+      try { this.db.exec("PRAGMA secure_delete = ON;"); } catch { /* ignore */ }
+    }
+    const res = this.runInTx(() => {
       const itemsRes = this.db
         .prepare(`DELETE FROM ${OUTBOX_DELIVERY_ITEMS_TABLE} WHERE space_id = ? AND conversation_id = ?`)
         .run(spaceId, conversationId);
@@ -534,6 +550,10 @@ export class OutboxDeliveryStore {
         .run(spaceId, conversationId);
       return { deletedItems: Number(itemsRes.changes ?? 0), deletedCursors: Number(cursorsRes.changes ?? 0) };
     }, opts?.inExistingTx);
+    if (!opts?.inExistingTx && res.deletedItems + res.deletedCursors > 0) {
+      try { this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);"); } catch { /* ignore */ }
+    }
+    return res;
   }
 
   /** Compartment Forget registry entry: physically deletes all outbox rows for `compartmentId` (zero DDL when disabled). */
@@ -544,6 +564,9 @@ export class OutboxDeliveryStore {
     if (!this.hasSchema()) return { deletedItems: 0, deletedCursors: 0 };
     const cleanCmp = IdSchema.parse(compartmentId);
     const spaceId = opts?.spaceId ?? null;
+    if (!opts?.inExistingTx) {
+      try { this.db.exec("PRAGMA secure_delete = ON;"); } catch { /* ignore */ }
+    }
     return this.runInTx(() => {
       const where = spaceId ? `compartment_id = ? OR space_id = ?` : `compartment_id = ?`;
       const args = spaceId ? [cleanCmp, spaceId] : [cleanCmp];
@@ -551,5 +574,79 @@ export class OutboxDeliveryStore {
       const cursorsRes = this.db.prepare(`DELETE FROM ${OUTBOX_DELIVERY_CURSORS_TABLE} WHERE ${where}`).run(...args);
       return { deletedItems: Number(itemsRes.changes ?? 0), deletedCursors: Number(cursorsRes.changes ?? 0) };
     }, opts?.inExistingTx);
+  }
+
+  /**
+   * Purges cross-space derived outbox items/cursors in surviving compartments referencing a forgotten
+   * compartment's conversations, turns, IDs, or source snippets (`R2-M2`; zero DDL when disabled).
+   */
+  purgeDerivedBySnapshot(params: {
+    readonly compartmentId: string;
+    readonly derivedConversationIds?: ReadonlySet<string>;
+    readonly derivedTurnIds?: ReadonlySet<string>;
+    readonly forgottenIds?: ReadonlySet<string>;
+    readonly snippets?: readonly string[];
+    readonly inExistingTx?: boolean;
+  }): OutboxPurgeResult {
+    if (!this.hasSchema()) return { deletedItems: 0, deletedCursors: 0 };
+    const rows = this.db
+      .prepare(
+        `SELECT item_id, space_id, conversation_id, turn_id, two_line_receipt_json, pyramid_summary_json, touched_notes_json
+         FROM ${OUTBOX_DELIVERY_ITEMS_TABLE} WHERE compartment_id != ?`,
+      )
+      .all(params.compartmentId) as Array<{
+      item_id: string;
+      space_id: string;
+      conversation_id: string;
+      turn_id: string | null;
+      two_line_receipt_json: string | null;
+      pyramid_summary_json: string | null;
+      touched_notes_json: string;
+    }>;
+    const snippets = (params.snippets ?? []).filter((s) => s.length >= 6);
+    const ids = params.forgottenIds ? [...params.forgottenIds].filter((id) => id.length >= 4) : [];
+    const matchesText = (blob: string): boolean => {
+      for (const s of snippets) if (blob.includes(s)) return true;
+      for (const id of ids) {
+        for (let pos = 0; (pos = blob.indexOf(id, pos)) !== -1; pos += id.length) {
+          const before = pos > 0 ? blob[pos - 1] : undefined;
+          const after = blob[pos + id.length];
+          if ((before === undefined || !/[A-Za-z0-9_-]/.test(before)) && (after === undefined || !/[A-Za-z0-9_-]/.test(after))) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+    if (!params.inExistingTx) {
+      try { this.db.exec("PRAGMA secure_delete = ON;"); } catch { /* ignore */ }
+    }
+    return this.runInTx(() => {
+      const delItem = this.db.prepare(`DELETE FROM ${OUTBOX_DELIVERY_ITEMS_TABLE} WHERE item_id = ?`);
+      const delCur = this.db.prepare(`DELETE FROM ${OUTBOX_DELIVERY_CURSORS_TABLE} WHERE space_id = ? AND conversation_id = ?`);
+      let deletedItems = 0;
+      let deletedCursors = 0;
+      const purgedConvs = new Set<string>();
+      for (const r of rows) {
+        const hitConv = Boolean(params.derivedConversationIds?.has(r.conversation_id));
+        const hitTurn = Boolean(r.turn_id && params.derivedTurnIds?.has(r.turn_id));
+        const blob = `${r.two_line_receipt_json ?? ""}\n${r.pyramid_summary_json ?? ""}\n${r.touched_notes_json}`;
+        if (hitConv || hitTurn || matchesText(blob)) {
+          deletedItems += Number(delItem.run(r.item_id).changes ?? 0);
+          if (hitConv) purgedConvs.add(`${r.space_id}\0${r.conversation_id}`);
+        }
+      }
+      for (const convId of params.derivedConversationIds ?? []) {
+        const curRows = this.db
+          .prepare(`SELECT space_id, conversation_id FROM ${OUTBOX_DELIVERY_CURSORS_TABLE} WHERE compartment_id != ? AND conversation_id = ?`)
+          .all(params.compartmentId, convId) as Array<{ space_id: string; conversation_id: string }>;
+        for (const cr of curRows) purgedConvs.add(`${cr.space_id}\0${cr.conversation_id}`);
+      }
+      for (const key of purgedConvs) {
+        const [spId, convId] = key.split("\0");
+        deletedCursors += Number(delCur.run(spId!, convId!).changes ?? 0);
+      }
+      return { deletedItems, deletedCursors };
+    }, params.inExistingTx);
   }
 }

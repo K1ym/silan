@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { createDaemon, type DaemonAuthContext } from "../apps/daemon/src/index.ts";
 import {
   assertDelegationDepthAllowed,
   boundDelegationReturnPayload,
@@ -17,6 +21,7 @@ import {
   MAX_DELEGATION_DEPTH,
   resolveDelegationModelPreset,
 } from "../apps/daemon/src/runtime/delegation-guard.ts";
+import type { ExecutorPort, ExecutorStepRequest, ExecutorStepResult } from "../packages/ports/src/executor/index.ts";
 
 function hasLoneSurrogate(text: string): boolean {
   for (let i = 0; i < text.length; i += 1) {
@@ -253,4 +258,143 @@ test("B1-GUARD-4: Optional @Bot 90/10 model preset defaults to disabled, forces 
     role: "worker",
     selectedModel: fastModel,
   });
+});
+
+test("B1-GUARD-5: R1 regression [R1-M2] — real HTTP /api/collaborations/:runId/step forwards delegation controls, applies 90/10 effective model before lease/spend/round CAS, and keeps single UTF-16-safe traceRef", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-b1-guard5-"));
+  const seenReqs: Array<{ req: ExecutorStepRequest; observedKey: string | undefined }> = [];
+  const emojiLongPayload =
+    "HEAD_SURROGATE_MARKER_🚀 " +
+    "中文字段与表情符号📄✨ ".repeat(3_500) +
+    " TAIL_SURROGATE_MARKER_🎯";
+
+  const mockExec: ExecutorPort = {
+    capabilities: { harness: "model", supportsStreaming: false, supportsResume: false, supportsToolCalls: false, supportsStructuredOutput: true, requiresExternalBinary: false },
+    async isAvailable() { return { available: true }; },
+    async executeStep(req): Promise<ExecutorStepResult> {
+      const secretName = req.provider === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
+      const observedKey = req.apiKey ?? (req.credentialLease ? Buffer.from(req.credentialLease.getBuffer(secretName)).toString("utf8") : undefined);
+      seenReqs.push({ req, observedKey });
+      return {
+        text: emojiLongPayload,
+        structuredPayload: { summary: emojiLongPayload, claims: ["c1"], evidence: [] },
+        toolTranscripts: [],
+        harness: "model",
+        provider: req.provider,
+        modelId: req.modelId,
+        usage: { inputTokens: 100, outputTokens: 5_000, costUsd: 0.02, durationMs: 8 },
+      };
+    },
+  };
+
+  const token = "silan_guard5_owner_token_0123456789";
+  const daemon = await createDaemon({
+    dataDir: dir,
+    port: 0,
+    watchS2Assets: false,
+    disableExternalHarnesses: true,
+    extraExecutors: [mockExec],
+    authenticator({ authorization }): DaemonAuthContext {
+      return authorization === `Bearer ${token}` ? { ok: true, principal: "owner", isHuman: true } : { ok: false };
+    },
+  });
+  t.after(async () => {
+    try { await daemon.close(); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  const api = async (method: "GET" | "POST", route: string, body?: unknown) => {
+    const res = await fetch(daemon.url + route, {
+      method,
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: res.status, json: (await res.json()) as Record<string, unknown> };
+  };
+
+  assert.equal((await api("POST", "/api/spaces", { id: "sp_g5", name: "Guard5 Space" })).status, 201);
+  // Register vault credentials ONLY for the fast worker provider to prove credential lease uses effectiveProvider (90/10) BEFORE dispatch!
+  assert.equal((await api("POST", "/api/secrets", { name: "OPENAI_API_KEY", spaceId: "sp_g5", kind: "api_key", value: "sk-proj-fastworker1234567890abcdef" })).status, 201);
+  assert.equal((await api("POST", "/api/secrets", { name: "ANTHROPIC_API_KEY", spaceId: "sp_g5", kind: "api_key", value: "sk-ant-strongcoord1234567890abcdef" })).status, 201);
+
+  for (const [id, handle, defaultModel] of [
+    ["bot_coord", "coord", "claude-opus-4-6"],
+    ["bot_worker", "worker", "claude-sonnet-4-5"],
+  ] as const) {
+    assert.equal((await api("POST", "/api/bots", {
+      id, name: id, handle, personaPrompt: `Specialist ${id}`,
+      defaultHarness: "model", defaultProvider: "anthropic", defaultModel,
+    })).status, 201);
+    assert.equal((await api("POST", "/api/spaces/sp_g5/bots", { botId: id })).status, 201);
+  }
+
+  const created = await api("POST", "/api/spaces/sp_g5/collaborations", {
+    goal: "EXACT_VERBATIM_GOAL_7711",
+    participants: [
+      { botId: "bot_coord", roleLabel: "Coordinator" },
+      { botId: "bot_worker", roleLabel: "Worker" },
+    ],
+  });
+  assert.equal(created.status, 201);
+  const runId = (created.json.run as { id: string }).id;
+
+  // 1. Real HTTP depth-2 rejection via route passthrough
+  const depth2Res = await api("POST", `/api/collaborations/${runId}/step`, {
+    synthesize: false,
+    delegationDepth: 1,
+    conversationId: "conv_g5",
+  });
+  assert.equal(depth2Res.status, 400);
+  assert.equal(depth2Res.json.code, "DELEGATION_DEPTH_EXCEEDED");
+  assert.equal(seenReqs.length, 0);
+
+  // 2. Round 1 (Worker propose -> 90/10 fast model BEFORE lease/spend/round CAS) & Round 2 (Coordinator synthesize -> strong model)
+  const preset = {
+    enabled: true,
+    strongModel: { provider: "anthropic", modelId: "claude-opus-4-6" },
+    fastModel: { provider: "openai", modelId: "gpt-4o-mini" },
+  };
+  const step1 = await api("POST", `/api/collaborations/${runId}/step`, {
+    synthesize: false,
+    delegationDepth: 0,
+    conversationId: "conv_g5",
+    taskFanoutCount: 3,
+    delegationModelPreset: preset,
+  });
+  assert.equal(step1.status, 200, JSON.stringify(step1.json));
+  // Effective worker provider/model MUST be applied BEFORE credential lease, spend settlement, and round CAS!
+  assert.equal(seenReqs[0]!.req.provider, "openai");
+  assert.equal(seenReqs[0]!.req.modelId, "gpt-4o-mini");
+  assert.equal(seenReqs[0]!.observedKey, "sk-proj-fastworker1234567890abcdef", "credential lease must resolve against effectiveProvider (openai), not bot default (anthropic)");
+  const round1 = step1.json.round as { provider: string; modelId: string; summary: string };
+  assert.equal(round1.provider, "openai");
+  assert.equal(round1.modelId, "gpt-4o-mini");
+
+  // Single non-duplicated trace pointer & zero lone surrogates!
+  const ptr = `[Full Raw Trace Pointer: collaboration:${runId}:round:1]`;
+  assert.equal(round1.summary.split(ptr).length - 1, 1, "trace pointer must appear exactly once");
+  assert.ok(round1.summary.includes("HEAD_SURROGATE_MARKER_🚀"));
+  assert.ok(round1.summary.includes("TAIL_SURROGATE_MARKER_🎯"));
+  assert.equal(hasLoneSurrogate(round1.summary), false, "clamped summary must never split UTF-16 surrogate pairs");
+
+  // Round 2 (position="synthesize" -> coordinator role uses strong model)
+  const step2 = await api("POST", `/api/collaborations/${runId}/step`, {
+    synthesize: true,
+    position: "synthesize",
+    delegationDepth: 0,
+    conversationId: "conv_g5",
+    taskFanoutCount: 3,
+    delegationModelPreset: preset,
+  });
+  assert.equal(step2.status, 200, JSON.stringify(step2.json));
+  assert.equal(seenReqs[1]!.req.provider, "anthropic");
+  assert.equal(seenReqs[1]!.req.modelId, "claude-opus-4-6");
+  assert.equal(seenReqs[1]!.observedKey, "sk-ant-strongcoord1234567890abcdef");
+  const round2 = step2.json.round as { provider: string; modelId: string };
+  assert.equal(round2.provider, "anthropic");
+  assert.equal(round2.modelId, "claude-opus-4-6");
+
+  // Spend ledger MUST record BOTH fast worker model and strong coordinator model!
+  const spendEvents = daemon.store.getEventsAfter(0).events.filter((e) => e.type === "spend.recorded");
+  assert.ok(spendEvents.some((e) => e.payload.provider === "openai" && e.payload.model === "gpt-4o-mini"), `expected fast model spend event, got ${JSON.stringify(spendEvents)}`);
+  assert.ok(spendEvents.some((e) => e.payload.provider === "anthropic" && e.payload.model === "claude-opus-4-6"), `expected strong model spend event, got ${JSON.stringify(spendEvents)}`);
 });

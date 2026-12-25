@@ -33,6 +33,7 @@ import {
 } from "./s2-recovery.ts";
 import { injectQueuedMessages } from "./s2-steering.ts";
 import {
+  deriveApprovedTaintCallKeysFromHistory,
   deriveInitialS2TaintFromHistory,
   foldS2TaintToVmLevel,
   toKernelTaintLabels,
@@ -151,6 +152,7 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
 
   const initialS2Taint = deriveInitialS2TaintFromHistory(params.initialHistory);
   const taintRef: { current: S2TaintState } = { current: initialS2Taint };
+  const approvedTaintCallKeys = deriveApprovedTaintCallKeysFromHistory(params.initialHistory);
 
   const vmFuel = computeS2VmFuel(Math.max(1, maxToolSteps), policy.loop.maxFollowUpTurns);
   const execCtx = createExecContext(params.kernel, params.cap, vmFuel);
@@ -164,6 +166,7 @@ export async function runS2ExecutionLoop(params: RunS2KernelParams): Promise<Run
     authorizedToolMap,
     policyTools: policy.tools,
     taintRef,
+    approvedTaintCallKeys,
   };
 
   const executeSingleTool = (call: S2ToolCallInput, stepIndex: number, callSignal: AbortSignal) =>

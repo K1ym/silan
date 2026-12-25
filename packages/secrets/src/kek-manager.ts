@@ -65,6 +65,8 @@ export interface RenewUnlockedKeksParams {
   readonly nowMs?: () => number;
   readonly ttlMs?: number;
   readonly kernel?: Microkernel;
+  /** Optional monotonic lockEpoch captured before async/timer renewal; rejects stale renewals after lock() (`R2-M7`). */
+  readonly expectedLockEpoch?: number;
 }
 
 export interface RenewUnlockedKeksResult {
@@ -76,6 +78,7 @@ export interface RenewUnlockedKeksResult {
     | "idle_expired"
     | "session_not_unlocked"
     | "keychain_locked"
+    | "lock_epoch_stale"
     | "no_attached_kernel";
   readonly renewedKekIds: string[];
   readonly renewedAtMs: number;
@@ -185,7 +188,9 @@ export class KekManager {
   private masterKey: Buffer | null = null;
   private envelopeData: KekEnvelopeFile | null = null;
   private attachedKernels = new Set<Microkernel>();
+  private readonly registeredBuffersByKernel = new WeakMap<Microkernel, Map<string, Uint8Array>>();
   private leaseInfoByKekId = new Map<string, KekLeaseInfo>();
+  private lockEpoch = 0;
   private locked = true;
   private closed = false;
 
@@ -216,6 +221,34 @@ export class KekManager {
 
   private assertNotClosed(): void {
     if (this.closed) throw new Error("KekManagerClosed: instance has been closed and zeroed");
+  }
+
+  /** Registers a KEK into Ring-0 while zeroing any superseded plaintext RAM buffer for `(kernel, kekId)` (`B-5`). */
+  private registerKekTracked(kernel: Microkernel, kekId: string, raw: Uint8Array, ttlMs: number): Uint8Array {
+    let map = this.registeredBuffersByKernel.get(kernel);
+    if (!map) {
+      map = new Map<string, Uint8Array>();
+      this.registeredBuffersByKernel.set(kernel, map);
+    }
+    const prev = map.get(kekId);
+    const nextBuf = kernel.registerKek(kekId, raw, ttlMs);
+    if (prev && prev !== nextBuf) {
+      zeroBuffer(prev);
+    }
+    map.set(kekId, nextBuf);
+    return nextBuf;
+  }
+
+  private zeroTrackedBuffersForKernel(kernel: Microkernel): void {
+    const map = this.registeredBuffersByKernel.get(kernel);
+    if (!map) return;
+    for (const buf of map.values()) zeroBuffer(buf);
+    map.clear();
+  }
+
+  /** Monotonic epoch incremented on every `lock()` to prevent stale scheduled renewals from reviving KEKs (`R2-M7`). */
+  getLockEpoch(): number {
+    return this.lockEpoch;
   }
 
   private loadEnvelopeFileIfExists(): KekEnvelopeFile | null {
@@ -440,7 +473,7 @@ export class KekManager {
       const wrapped = fresh.envelopes[kekId];
       const raw = unwrapKekWithAad(masterKey, kekId, wrapped);
       try {
-        kernel.registerKek(kekId, raw, ttlMs);
+        this.registerKekTracked(kernel, kekId, raw, ttlMs);
         this.leaseInfoByKekId.set(kekId, {
           kekId,
           registeredAtMs,
@@ -477,7 +510,7 @@ export class KekManager {
     const clockNow = params.nowMs ?? this.nowMs;
     const nowTs = clockNow();
 
-    if (params.screenLocked === true || params.idleExpired === true) {
+    if (params.screenLocked === true || params.idleExpired === true || params.sessionUnlocked !== true) {
       if (params.kernel) {
         this.attachedKernels.add(params.kernel);
       }
@@ -485,17 +518,11 @@ export class KekManager {
       return {
         renewed: false,
         locked: true,
-        reason: params.screenLocked ? "screen_locked" : "idle_expired",
-        renewedKekIds: [],
-        renewedAtMs: nowTs,
-      };
-    }
-
-    if (params.sessionUnlocked !== true) {
-      return {
-        renewed: false,
-        locked: this.locked,
-        reason: "session_not_unlocked",
+        reason: params.screenLocked
+          ? "screen_locked"
+          : params.idleExpired
+            ? "idle_expired"
+            : "session_not_unlocked",
         renewedKekIds: [],
         renewedAtMs: nowTs,
       };
@@ -510,6 +537,16 @@ export class KekManager {
         renewedAtMs: nowTs,
       };
     }
+    if (params.expectedLockEpoch !== undefined && params.expectedLockEpoch !== this.lockEpoch) {
+      return {
+        renewed: false,
+        locked: false,
+        reason: "lock_epoch_stale",
+        renewedKekIds: [],
+        renewedAtMs: nowTs,
+      };
+    }
+    const startEpoch = this.lockEpoch;
 
     const targetKernels = params.kernel ? [params.kernel] : [...this.attachedKernels];
     if (targetKernels.length === 0) {
@@ -548,12 +585,30 @@ export class KekManager {
 
     const renewedKekIds: string[] = [];
     for (const kekId of Object.keys(fresh.envelopes)) {
+      if (this.locked || !this.masterKey || this.lockEpoch !== startEpoch) {
+        return {
+          renewed: false,
+          locked: true,
+          reason: "keychain_locked",
+          renewedKekIds: [],
+          renewedAtMs: nowTs,
+        };
+      }
       const wrapped = fresh.envelopes[kekId];
       const raw = unwrapKekWithAad(this.masterKey, kekId, wrapped);
       try {
+        if (this.locked || this.lockEpoch !== startEpoch) {
+          return {
+            renewed: false,
+            locked: true,
+            reason: "keychain_locked",
+            renewedKekIds: [],
+            renewedAtMs: nowTs,
+          };
+        }
         for (const k of targetKernels) {
           this.attachedKernels.add(k);
-          k.registerKek(kekId, raw, ttlMs);
+          this.registerKekTracked(k, kekId, raw, ttlMs);
         }
         const primaryKernel = targetKernels[0]!;
         this.leaseInfoByKekId.set(kekId, {
@@ -616,7 +671,7 @@ export class KekManager {
         this.envelopeData = latest;
         const raw = unwrapKekWithAad(masterKey, kekId, latest.envelopes[kekId]);
         try {
-          const registeredBuffer = kernel.registerKek(kekId, raw, effectiveTtl);
+          const registeredBuffer = this.registerKekTracked(kernel, kekId, raw, effectiveTtl);
           this.leaseInfoByKekId.set(kekId, {
             kekId,
             registeredAtMs,
@@ -639,7 +694,7 @@ export class KekManager {
         const next: KekEnvelopeFile = { ...latest, envelopes: nextEnvelopes };
         this.persistEnvelopeFile(next);
         this.envelopeData = next;
-        const registeredBuffer = kernel.registerKek(kekId, raw, effectiveTtl);
+        const registeredBuffer = this.registerKekTracked(kernel, kekId, raw, effectiveTtl);
         this.leaseInfoByKekId.set(kekId, {
           kekId,
           registeredAtMs,
@@ -682,6 +737,7 @@ export class KekManager {
     if (kernel) kernelsToRefresh.add(kernel);
     for (const k of kernelsToRefresh) {
       k.zeroAllKeks();
+      this.zeroTrackedBuffersForKernel(k);
       if (!k.isClockTrapped()) {
         this.unlockIntoKernel(k, { ttlMs: remainingTtlMs ?? this.defaultTtlMs });
       }
@@ -718,6 +774,7 @@ export class KekManager {
 
   /** Physically zeroes master key bytes in RAM, clears passphrase reference, and clears Ring-0 KEK buffers. */
   lock(): void {
+    this.lockEpoch += 1;
     if (this.masterKey) {
       zeroBuffer(this.masterKey);
       this.masterKey = null;
@@ -727,6 +784,7 @@ export class KekManager {
     }
     for (const k of this.attachedKernels) {
       k.zeroAllKeks();
+      this.zeroTrackedBuffersForKernel(k);
     }
     this.leaseInfoByKekId.clear();
     this.locked = true;

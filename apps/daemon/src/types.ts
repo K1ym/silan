@@ -101,6 +101,14 @@ export interface DaemonDefaultModelConfig {
   modelId: string;
 }
 
+export interface DaemonSessionLockSignal {
+  /** Whether the local human session is currently unlocked (default `false` => fail-closed lock). */
+  sessionUnlocked?: boolean;
+  screenLocked?: boolean;
+  idleExpired?: boolean;
+  nowMs?: () => number;
+}
+
 export interface DaemonConfig {
   dataDir: string;
   /** Defaults to "127.0.0.1". Non-loopback binds require allowNonLoopback: true. */
@@ -164,6 +172,8 @@ export interface DaemonConfig {
   authorizationMode?: DaemonAuthorizationMode;
   /** Optional A3-2a-1 detached run storage/execution gate; defaults to `false` (zero schema changes when disabled). */
   enableDetachedRuns?: boolean;
+  /** Optional OS/desktop screen-lock or idle hook wired to `kekManager.renewUnlockedKeks(...)` (fail-closed lock on lock/idle). */
+  onSessionLockSignal?: (notify: (signal: DaemonSessionLockSignal) => void) => (() => void) | void;
   onStartupPhase?: (phase: StartupPhase) => void;
 }
 

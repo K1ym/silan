@@ -24,10 +24,13 @@ import { createOpenAiCompatibleProvider } from "../model/openai-compatible.ts";
 import { BudgetExceededError } from "../model/spend-tracker.ts";
 import {
   buildNativeSessionArtifactId,
+  buildNativeSessionHistoryWatermark,
   formatExternalActiveWorkTailBlock,
   formatExternalExecutorHistory,
+  formatResumedInterveningHistory,
   resolveNativeSessionStorageTarget,
   sanitizeExternalExecutorStepRequest,
+  type NativeSessionHistoryWatermark,
   type ResolvedNativeSessionTarget,
 } from "./s2-adapter-helpers.ts";
 import {
@@ -112,70 +115,6 @@ function extractLastAssistantText(session: Pick<AgentSession, "messages">): stri
   return "";
 }
 
-function extractSessionEntryText(entry: SessionEntry): string {
-  const raw = entry as unknown as { type?: string; message?: { content?: unknown } };
-  if (raw.type !== "message" || !raw.message) return "";
-  const content = raw.message.content;
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .filter((b): b is { type?: string; text?: string } => Boolean(b && typeof b === "object"))
-      .filter((b) => typeof b.text === "string")
-      .map((b) => b.text!)
-      .join("");
-  }
-  return "";
-}
-
-function extractHistoryMessageText(msg: ExecutorStepRequest["history"] extends ReadonlyArray<infer T> | undefined ? T : never): string {
-  const content = (msg as { content?: unknown }).content;
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .filter((b): b is { type?: string; text?: string } => Boolean(b && typeof b === "object"))
-      .filter((b) => b.type === "text" && typeof b.text === "string")
-      .map((b) => b.text!)
-      .join("");
-  }
-  return "";
-}
-
-/**
- * When resuming a Pi native session after intervening turns executed by another harness
- * (e.g. `S2 -> Pi -> Codex -> Pi`), returns ONLY the delta history messages newer than
- * Pi's saved session entries so Pi stays aware of cross-executor turns without duplicating
- * turns already stored inside `resumeSession.entries`.
- */
-function buildResumedPiHistoryContext(
-  history: ExecutorStepRequest["history"],
-  resumeSession: { entries: SessionEntry[] } | undefined,
-  currentPrompt: string,
-): string {
-  if (!resumeSession) {
-    return formatExternalExecutorHistory(history, { currentPrompt });
-  }
-  if (!history || history.length === 0) return "";
-  const entryTexts = resumeSession.entries.map(extractSessionEntryText).filter((t) => t.trim().length > 0);
-  if (entryTexts.length === 0) {
-    return formatExternalExecutorHistory(history, { currentPrompt });
-  }
-  let lastCoveredIdx = -1;
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    const m = history[i]!;
-    if (m.role !== "user" && m.role !== "assistant") continue;
-    const text = extractHistoryMessageText(m).trim();
-    if (!text) continue;
-    const needle = text.length > 160 ? text.slice(0, 160) : text;
-    if (entryTexts.some((et) => et.includes(needle))) {
-      lastCoveredIdx = i;
-      break;
-    }
-  }
-  if (lastCoveredIdx === -1) return "";
-  const intervening = history.slice(lastCoveredIdx + 1);
-  return intervening.length > 0 ? formatExternalExecutorHistory(intervening, { currentPrompt }) : "";
-}
-
 interface StoredPiSession {
   ownership?: {
     ownerSpaceId?: string | null;
@@ -186,6 +125,7 @@ interface StoredPiSession {
   sessionId?: string;
   header?: SessionHeader | null;
   entries?: SessionEntry[];
+  historyWatermark?: NativeSessionHistoryWatermark;
 }
 
 /**
@@ -231,7 +171,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
   private loadVerifiedResumeSession(
     req: ExecutorStepRequest,
     sessionTarget: ResolvedNativeSessionTarget | null,
-  ): { sessionId: string; header?: SessionHeader | null; entries: SessionEntry[] } | undefined {
+  ): { sessionId: string; header?: SessionHeader | null; entries: SessionEntry[]; historyWatermark?: NativeSessionHistoryWatermark } | undefined {
     if (!this.envelopeStore || !sessionTarget || !req.resumeSessionId) return undefined;
     const artifactId = buildNativeSessionArtifactId("pi", req.resumeSessionId, sessionTarget.normalizedSlotKey);
     const saved = this.envelopeStore.loadCompartmentArtifact<StoredPiSession>(
@@ -252,7 +192,12 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
         ? (own.ownerBotId ?? "brain") === expectedOwnerBotId && (own.ownerSpaceId ?? null) === expectedSpaceId
         : expectedSpaceId === null);
     if (saved && ownershipValid && Array.isArray(saved.entries) && saved.entries.length > 0) {
-      return { sessionId: saved.sessionId ?? req.resumeSessionId, header: saved.header ?? null, entries: saved.entries };
+      return {
+        sessionId: saved.sessionId ?? req.resumeSessionId,
+        header: saved.header ?? null,
+        entries: saved.entries,
+        ...(saved.historyWatermark ? { historyWatermark: saved.historyWatermark } : {}),
+      };
     }
     return undefined;
   }
@@ -263,8 +208,16 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
     sessionId: string,
     header: SessionHeader | null,
     entries: SessionEntry[],
+    assistantReply: string,
   ): void {
     if (!this.envelopeStore || !sessionTarget || !sessionId) return;
+    const now = this.nowMs();
+    const historyWatermark = buildNativeSessionHistoryWatermark({
+      history: req.history,
+      prompt: req.prompt,
+      assistantReply,
+      nowMs: now,
+    });
     const artifactId = buildNativeSessionArtifactId("pi", sessionId, sessionTarget.normalizedSlotKey);
     this.envelopeStore.saveCompartmentArtifact(
       sessionTarget.compartmentId,
@@ -280,8 +233,9 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
         sessionId,
         header,
         entries,
+        historyWatermark,
       },
-      this.nowMs(),
+      now,
     );
   }
 
@@ -310,7 +264,9 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       ? { cwd: req.worktreeDir!, isTemp: false, cleanup: () => {} }
       : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
     const resumeSession = this.loadVerifiedResumeSession(req, sessionTarget);
-    const historyContext = buildResumedPiHistoryContext(req.history, resumeSession, req.prompt);
+    const historyContext = resumeSession
+      ? formatResumedInterveningHistory(req.history, resumeSession.historyWatermark, req.prompt)
+      : formatExternalExecutorHistory(req.history, { currentPrompt: req.prompt });
     const activeWorkTailBlock = formatExternalActiveWorkTailBlock(req.activeWorkContextBlock, {
       scanner: activeScanner,
       redactor: activeRedactor,
@@ -376,6 +332,8 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       let costUsd = 0;
       let hasReportedUsage = false;
       let capturedSid: string | undefined;
+      let capturedHeader: SessionHeader | null = null;
+      let capturedEntries: SessionEntry[] | null = null;
 
       child.stderr!.on("data", (d: Buffer) => {
         if (stderrText.length < 16_384) stderrText += d.toString("utf8");
@@ -430,7 +388,8 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
             req.onUsageObserved?.({ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd: Number(costUsd.toFixed(6)), usageOrigin: "reported" });
           } else if (ev.type === "session_snapshot" && typeof ev.sessionId === "string") {
             capturedSid = ev.sessionId;
-            this.saveSessionSnapshot(req, sessionTarget, ev.sessionId, (ev.header as SessionHeader | null) ?? null, (ev.entries as SessionEntry[]) ?? []);
+            capturedHeader = (ev.header as SessionHeader | null) ?? null;
+            capturedEntries = (ev.entries as SessionEntry[]) ?? [];
           } else if (ev.type === "error" && typeof ev.message === "string") {
             workerError = ev.message;
           }
@@ -451,6 +410,9 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       }
 
       const safeText = redactExecutorText(deltaChunks.join("").trim(), activeRedactor);
+      if (capturedSid && capturedEntries) {
+        this.saveSessionSnapshot(req, sessionTarget, capturedSid, capturedHeader, capturedEntries, safeText);
+      }
       const structuredPayload = parseStructuredPayload(safeText);
       const actualCost = Number(Math.max(0, costUsd).toFixed(6));
       if (!hasReportedUsage) req.onUsageObserved?.({ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd: actualCost, usageOrigin: "unavailable" });
@@ -488,7 +450,9 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
     const agentDir = createIsolatedTempDir("silan-pi-agent-");
     const filteredCustomTools = filterPiCustomTools(this.customTools, req.allowedTools, req.capCeiling);
     const resumeSession = this.loadVerifiedResumeSession(req, sessionTarget);
-    const historyContext = buildResumedPiHistoryContext(req.history, resumeSession, req.prompt);
+    const historyContext = resumeSession
+      ? formatResumedInterveningHistory(req.history, resumeSession.historyWatermark, req.prompt)
+      : formatExternalExecutorHistory(req.history, { currentPrompt: req.prompt });
     const activeWorkTailBlock = formatExternalActiveWorkTailBlock(req.activeWorkContextBlock, {
       scanner: activeScanner,
       redactor: activeRedactor,
@@ -657,7 +621,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       const safeText = redactExecutorText(finalRaw.trim(), activeRedactor);
       const structuredPayload = parseStructuredPayload(safeText);
       const sid = session.sessionId;
-      if (sid) this.saveSessionSnapshot(req, sessionTarget, sid, sessionManager.getHeader?.() ?? null, sessionManager.getEntries?.() ?? []);
+      if (sid) this.saveSessionSnapshot(req, sessionTarget, sid, sessionManager.getHeader?.() ?? null, sessionManager.getEntries?.() ?? [], safeText);
 
       const actualCost = Number(Math.max(0, costUsd).toFixed(6));
       if (!hasReportedUsage) req.onUsageObserved?.({ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd: actualCost, usageOrigin: "unavailable" });

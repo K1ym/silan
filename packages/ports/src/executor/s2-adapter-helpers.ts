@@ -800,3 +800,107 @@ export function stampVaultEntriesWithOrigin(
     };
   });
 }
+
+/**
+ * Durable cross-executor history watermark persisted inside encrypted Pi/Codex native session envelopes (`R1-M1`).
+ * Replaces fragile substring matching with exact `(userPrompt, assistantReply)` SHA-256 turn-pair anchoring
+ * plus monotonic `lastCoveredTimestampMs` fallback when the anchored turn slides out of the recent-12 window.
+ */
+export interface NativeSessionHistoryWatermark {
+  readonly lastCoveredTimestampMs: number;
+  readonly lastUserPromptSha256?: string;
+  readonly lastAssistantReplySha256?: string;
+}
+
+function extractModelTurnMessagePlainText(msg: ModelTurnMessage): string {
+  const content = (msg as { content?: unknown }).content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((b): b is { type?: string; text?: string } => Boolean(b && typeof b === "object"))
+      .filter((b) => b.type === "text" && typeof b.text === "string")
+      .map((b) => b.text!)
+      .join("");
+  }
+  return "";
+}
+
+export function buildNativeSessionHistoryWatermark(params: {
+  readonly history?: readonly ModelTurnMessage[];
+  readonly prompt: string;
+  readonly assistantReply: string;
+  readonly nowMs: number;
+}): NativeSessionHistoryWatermark {
+  let maxHistoryTs = 0;
+  for (const m of params.history ?? []) {
+    if (typeof m.timestampMs === "number" && Number.isFinite(m.timestampMs) && m.timestampMs > maxHistoryTs) {
+      maxHistoryTs = m.timestampMs;
+    }
+  }
+  const cleanPrompt = params.prompt.trim();
+  const cleanReply = params.assistantReply.trim();
+  return {
+    lastCoveredTimestampMs: Math.max(maxHistoryTs, params.nowMs),
+    ...(cleanPrompt ? { lastUserPromptSha256: sha256Text(cleanPrompt) } : {}),
+    ...(cleanReply ? { lastAssistantReplySha256: sha256Text(cleanReply) } : {}),
+  };
+}
+
+/**
+ * Selects ONLY intervening cross-executor turns strictly newer than a resumed Pi/Codex session's
+ * durable `NativeSessionHistoryWatermark`, suppressing duplicate or unanchored history (`R1-M1`).
+ */
+export function formatResumedInterveningHistory(
+  history: readonly ModelTurnMessage[] | undefined,
+  watermark: NativeSessionHistoryWatermark | undefined,
+  currentPrompt: string,
+): string {
+  if (!watermark || !history || history.length === 0) return "";
+  const wantUser = watermark.lastUserPromptSha256;
+  const wantAssistant = watermark.lastAssistantReplySha256;
+
+  if (wantUser || wantAssistant) {
+    let matchedEndIdx = -1;
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const m = history[i]!;
+      if (wantAssistant && m.role === "assistant") {
+        const replyText = extractModelTurnMessagePlainText(m).trim();
+        if (replyText && sha256Text(replyText) === wantAssistant) {
+          if (!wantUser) {
+            matchedEndIdx = i;
+            break;
+          }
+          const prev = i > 0 ? history[i - 1] : undefined;
+          if (prev && prev.role === "user") {
+            const promptText = extractModelTurnMessagePlainText(prev).trim();
+            if (promptText && sha256Text(promptText) === wantUser) {
+              matchedEndIdx = i;
+              break;
+            }
+          }
+        }
+      } else if (!wantAssistant && wantUser && m.role === "user") {
+        const promptText = extractModelTurnMessagePlainText(m).trim();
+        if (promptText && sha256Text(promptText) === wantUser) {
+          matchedEndIdx = i;
+          break;
+        }
+      }
+    }
+    if (matchedEndIdx !== -1) {
+      const intervening = history.slice(matchedEndIdx + 1);
+      return intervening.length > 0 ? formatExternalExecutorHistory(intervening, { currentPrompt }) : "";
+    }
+  }
+
+  // Slide-out fallback: anchored turn left the recent-12 window; include turns strictly newer by timestampMs.
+  if (watermark.lastCoveredTimestampMs > 0) {
+    const newer = history.filter(
+      (m) => typeof m.timestampMs === "number" && Number.isFinite(m.timestampMs) && m.timestampMs > watermark.lastCoveredTimestampMs,
+    );
+    if (newer.length > 0) {
+      return formatExternalExecutorHistory(newer, { currentPrompt });
+    }
+  }
+  return "";
+}

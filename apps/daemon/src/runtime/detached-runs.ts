@@ -626,6 +626,68 @@ export function flushDueOutboxBatchesAndBroadcast(params: {
   }));
 }
 
+/** Flushes pending outbox items for a single conversation at a turn-completion boundary (`B-2`). */
+export function flushConversationOutboxAtTurnBoundary(params: {
+  readonly deps: DetachedRunEventEmitterDeps & Pick<RouteSafeDaemonDeps, "enableDetachedRuns">;
+  readonly outbox?: OutboxDeliveryStore;
+  readonly spaceId: string;
+  readonly conversationId: string;
+}): { readonly batch: OutboxDeliveryBatch; readonly event: DaemonEvent | null } | null {
+  if (params.deps.enableDetachedRuns !== true || !params.outbox?.isEnabled()) return null;
+  try {
+    const batch = params.outbox.flushConversation(params.spaceId, params.conversationId, {
+      atTurnBoundary: true,
+      snapshotCursor: params.deps.store.getLatestCursor(),
+    });
+    if (!batch) return null;
+    const event =
+      batch.disposition !== "suppressed_no_new_finding"
+        ? emitOutboxBatchDeliveredEvent(params.deps, batch)
+        : null;
+    return { batch, event };
+  } catch {
+    return null;
+  }
+}
+
+export interface OutboxFlushSchedulerHandle {
+  stop(): void;
+}
+
+/**
+ * Starts a `.unref()` periodic outbox flush scheduler strictly when `enableDetachedRuns === true` (`B-2`).
+ * Uses `outbox`'s injected `nowMs()` clock so `ManualClock` tests advance deterministically without calling
+ * `flushDueOutboxBatches()` manually; always stopped in `daemon.close()` / `cleanupOnAbort()`.
+ */
+export function startDetachedOutboxFlushScheduler(params: {
+  readonly deps: DetachedRunEventEmitterDeps;
+  readonly outbox: OutboxDeliveryStore;
+  readonly intervalMs?: number;
+}): OutboxFlushSchedulerHandle {
+  const intervalMs = Math.max(50, Math.floor(params.intervalMs ?? 250));
+  let stopped = false;
+  let running = false;
+  const timer = setInterval(() => {
+    if (stopped || running || !params.outbox.isEnabled()) return;
+    running = true;
+    try {
+      flushDueOutboxBatchesAndBroadcast({ deps: params.deps, outbox: params.outbox });
+    } catch {
+      // Best-effort background sweep; closed DB or transient lock retries on next tick.
+    } finally {
+      running = false;
+    }
+  }, intervalMs);
+  timer.unref?.();
+  return {
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(timer);
+    },
+  };
+}
+
 export type DetachedRunPublishDeps = RunStatusReadDeps &
   Pick<RouteSafeDaemonDeps, "enableDetachedRuns"> &
   Partial<Pick<RouteSafeDaemonDeps, "memoryStore" | "outboxDeliveryStore">>;

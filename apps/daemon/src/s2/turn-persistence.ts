@@ -560,7 +560,7 @@ export function persistS2TurnOutcome(params: {
   if (safeFinalText.trim().length > 0) {
     const outFw = space ? deps.getLeakFirewallForSpace(space.id) : deps.leakFirewall;
     const outCheck = inspectExecutorOutputPayload({ firewall: outFw, texts: [safeFinalText] });
-    if (outCheck.action === "block") safeFinalText = outCheck.scrubbedText;
+    if (outCheck.action !== "allow") safeFinalText = outCheck.scrubbedText;
     const last = turnMessages[turnMessages.length - 1];
     if (!last || last.role !== "assistant" || last.content !== safeFinalText) {
       turnMessages.push({
@@ -635,7 +635,7 @@ export function persistS2TurnOutcome(params: {
       const goalGuard = scrubbedGoalBase
         ? inspectExecutorOutputPayload({ firewall: deps.getLeakFirewallForSpace(space.id), texts: [scrubbedGoalBase] })
         : null;
-      const safeGoal = goalGuard?.action === "block" ? goalGuard.scrubbedText.slice(0, 1000) : scrubbedGoalBase;
+      const safeGoal = goalGuard && goalGuard.action !== "allow" ? goalGuard.scrubbedText.slice(0, 1000) : scrubbedGoalBase;
       deps.activeWorkStore.mergeActiveWorkDelta({
         spaceId: space.id,
         conversationId: params.conversationId,

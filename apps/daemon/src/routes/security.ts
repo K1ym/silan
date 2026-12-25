@@ -528,7 +528,19 @@ export function registerSecurityRoutes(
       let parentShredOutcome: unknown = null;
 
       if (!deps.shredCompartment) return c.json({ error: "CompartmentShredUnavailable" }, 500);
-      const runCompartmentShred = (targetCmpId: string) => deps.shredCompartment!(targetCmpId);
+      const runCompartmentShred = (targetCmpId: string) => {
+        const owningSpaceId = deps.store.getSpaceByCompartment(targetCmpId)?.id ?? null;
+        const out = deps.shredCompartment!(targetCmpId);
+        if (out && out.status !== "ShredPending" && !out.pendingShredRecorded) {
+          const tomb = buildCompartmentShreddedEventDraft({
+            compartmentId: targetCmpId,
+            shreddedSpaceId: owningSpaceId,
+            shreddedAtMs: deps.nowMs(),
+          });
+          deps.store.emitEvent({ ...tomb, authorityEpoch: deps.kernel.getAuthorityEpoch() });
+        }
+        return out;
+      };
 
       const isoResume = resumeAfterIsolatedHoldRelease(
         {

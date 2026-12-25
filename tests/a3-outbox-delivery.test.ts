@@ -549,3 +549,122 @@ test("A3-Outbox-5: live Daemon + WsHub streams s2.run_* & outbox.* in cursor ord
   assert.equal(parsedStop.alreadyTerminal, true);
   assert.equal(typeof parsedStop.snapshotCursor, "number");
 });
+
+test("A3-Outbox-6: R1 regressions — immediate_approval jumps >64 normal backlog at 0ms, purgeByConversation wipes DB/WAL 0 bytes, and turn-boundary flush delivers held batch", async (t) => {
+  // [R1-m4] & [R2-m3] File-backed SQLite + WAL test
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-a3-r1-outbox-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dbPath = path.join(dir, "outbox.sqlite");
+  const db = new DatabaseSync(dbPath);
+  db.exec("PRAGMA journal_mode = WAL;");
+  let now = 1_766_900_000_000;
+  const outbox = new OutboxDeliveryStore(db, () => now, { enableDetachedRuns: true });
+
+  const backlogSentinel = "OUTBOX_PURGE_SENTINEL_774411";
+  for (let i = 1; i <= 70; i += 1) {
+    outbox.enqueueItem({
+      itemId: `ob_norm_${i}`,
+      runId: `run_norm_${i}`,
+      spaceId: "sp_q",
+      compartmentId: "cmp_sp_q",
+      conversationId: "conv_q",
+      runStatus: "completed",
+      eventCursor: i,
+      enqueuedAtMs: now,
+      pyramidSummary: { headline: `${backlogSentinel} item ${i}`, artifactRefs: [], evidenceBullets: [] },
+    });
+  }
+  outbox.enqueueItem({
+    itemId: "ob_urgent_71",
+    runId: "run_urgent_71",
+    spaceId: "sp_q",
+    compartmentId: "cmp_sp_q",
+    conversationId: "conv_q",
+    runStatus: "suspended",
+    suspendedFiberId: "fib_urgent_71",
+    eventCursor: 71,
+    enqueuedAtMs: now,
+  });
+
+  // At 0ms, urgent item #71 MUST bypass the 70-item (>64) normal pending backlog!
+  const urgentBatch = outbox.flushConversation("sp_q", "conv_q", { nowMs: now });
+  assert.ok(urgentBatch, "urgent item must deliver at 0ms even behind 70 normal items");
+  assert.equal(urgentBatch.disposition, "immediate_approval");
+  assert.deepEqual(urgentBatch.items.map((x) => x.itemId), ["ob_urgent_71"]);
+  const remainingNormal = Number(
+    (db.prepare(`SELECT COUNT(*) AS cnt FROM ${OUTBOX_DELIVERY_ITEMS_TABLE} WHERE space_id = ? AND conversation_id = ? AND delivered_at_ms IS NULL`).get("sp_q", "conv_q") as { cnt: number }).cnt,
+  );
+  assert.equal(remainingNormal, 70, "70 normal items remain held in 60s window");
+
+  // [R2-m3] purgeByConversation wipes DB + WAL to 0 residual sentinel bytes
+  const purged = outbox.purgeByConversation("sp_q", "conv_q");
+  assert.equal(purged.deletedItems, 71);
+  assert.equal(purged.deletedCursors, 1);
+  db.close();
+  const rawBytes = Buffer.concat(
+    [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]
+      .filter((p) => fs.existsSync(p))
+      .map((p) => fs.readFileSync(p)),
+  );
+  assert.equal(rawBytes.includes(Buffer.from(backlogSentinel, "utf8")), false, "purgeByConversation must leave 0 residual sentinel bytes in DB/WAL");
+
+  // [B-2] Interactive turn-boundary flush delivers held outbox items immediately when user sends a new turn
+  const daemonDir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-a3-boundary-"));
+  let wallMs = 1_766_950_000_000;
+  const clock = { wallNowMs: () => wallMs, bootNowMs: () => 10_000, monoNowMs: () => 10_000 };
+  const faux = fauxProvider({ api: "openai-responses", provider: "faux-a3-boundary" });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const daemon = await createDaemon({
+    dataDir: daemonDir,
+    port: 0,
+    clock,
+    models,
+    disableExternalHarnesses: true,
+    watchS2Assets: false,
+    enableDetachedRuns: true,
+    defaultModel: { provider: faux.provider.id, modelId: faux.models[0]!.id },
+    authenticator({ authorization }): DaemonAuthContext {
+      return authorization === "Bearer owner" ? { ok: true, principal: "owner", isHuman: true } : { ok: false };
+    },
+  });
+  t.after(async () => {
+    try { await daemon.close(); } finally { fs.rmSync(daemonDir, { recursive: true, force: true }); }
+  });
+  const api = async (method: "GET" | "POST", route: string, body?: unknown) => {
+    const res = await fetch(daemon.url + route, {
+      method,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      headers: { authorization: "Bearer owner", "content-type": "application/json" },
+    });
+    return { status: res.status, json: (await res.json()) as Record<string, unknown> };
+  };
+
+  assert.equal((await api("POST", "/api/spaces", { id: "sp_tb", name: "Turn Boundary" })).status, 201);
+  faux.setResponses([
+    () => fauxAssistantMessage([fauxText("Detached task settled before turn boundary.")]),
+    () => fauxAssistantMessage([fauxText("Interactive turn completed.")]),
+  ]);
+  const det = await api("POST", "/api/runtime/turn", {
+    spaceId: "sp_tb", conversationId: "conv_tb", prompt: "Off-page work",
+    detachOnDisconnect: true, clientRequestId: "creq_tb_1", stream: false,
+  });
+  assert.equal(det.status, 202);
+  const waitPendingEnd = Date.now() + 4_000;
+  while (Date.now() < waitPendingEnd && daemon.outboxDeliveryStore.listPendingItems("sp_tb", "conv_tb").length === 0) {
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  assert.equal(daemon.outboxDeliveryStore.listPendingItems("sp_tb", "conv_tb").length, 1);
+  assert.equal(daemon.outboxDeliveryStore.getCursor("sp_tb", "conv_tb"), null, "held before 60s window expires");
+
+  // Send an interactive turn at t+5s (well inside 60s window!) -> turn-boundary flush delivers the held item!
+  wallMs += 5_000;
+  const interactive = await api("POST", "/api/runtime/turn", {
+    spaceId: "sp_tb", conversationId: "conv_tb", prompt: "Interactive follow-up", stream: false,
+  });
+  assert.equal(interactive.status, 200);
+  const deliveredCursor = daemon.outboxDeliveryStore.getCursor("sp_tb", "conv_tb");
+  assert.ok(deliveredCursor, "interactive turn boundary must flush held outbox items");
+  assert.equal(deliveredCursor.items.length, 1);
+  assert.equal(daemon.outboxDeliveryStore.listPendingItems("sp_tb", "conv_tb").length, 0);
+});

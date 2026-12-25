@@ -456,9 +456,15 @@ export class ActiveWorkStore {
       400,
     );
 
+    const incomingGoal = delta.currentGoal !== undefined ? normalizeSingleLine(delta.currentGoal) : "";
+    const isShortContinuation =
+      incomingGoal.length <= 24 &&
+      /^(?:ok|okay|yes|yep|go|continue|next|proceed|go on|keep going|carry on|pi continue|codex continue|s2 continue|继续|好的|好|行|嗯|收到|接着|下一步|确认|可以|同意|没问题)[.!?。！？…\s]*$/i.test(
+        incomingGoal,
+      );
     const nextGoal =
-      delta.currentGoal !== undefined && normalizeSingleLine(delta.currentGoal).length > 0
-        ? delta.currentGoal
+      incomingGoal.length > 0 && !(isShortContinuation && existing?.currentGoal)
+        ? delta.currentGoal!
         : (existing?.currentGoal ?? "");
 
     return this.upsertActiveWork({
@@ -505,6 +511,59 @@ export class ActiveWorkStore {
     const deleted = Number(res.changes ?? 0);
     if (opts?.skipVacuum !== true) {
       runStrictWalTruncateAndVacuum(this.db, `active_work_cmp:${compartmentId}`);
+    }
+    return { deleted };
+  }
+
+  /**
+   * Purges cross-space derived `active_work_states` in surviving compartments that reference a forgotten
+   * compartment's conversations, IDs, or source snippets (`R2-M2`).
+   */
+  purgeDerivedBySnapshot(params: {
+    readonly compartmentId: string;
+    readonly derivedConversationIds?: ReadonlySet<string>;
+    readonly forgottenIds?: ReadonlySet<string>;
+    readonly snippets?: readonly string[];
+    readonly skipVacuum?: boolean;
+  }): { deleted: number } {
+    const rows = this.db
+      .prepare(`SELECT space_id, conversation_id, current_goal, touched_targets_json, active_constraints_json, open_questions_json FROM active_work_states WHERE compartment_id != ?`)
+      .all(params.compartmentId) as Array<{
+      space_id: string;
+      conversation_id: string;
+      current_goal: string;
+      touched_targets_json: string;
+      active_constraints_json: string;
+      open_questions_json: string;
+    }>;
+    if (rows.length === 0) return { deleted: 0 };
+    const snippets = (params.snippets ?? []).filter((s) => s.length >= 6);
+    const ids = params.forgottenIds ? [...params.forgottenIds].filter((id) => id.length >= 4) : [];
+    const matchesText = (blob: string): boolean => {
+      for (const s of snippets) if (blob.includes(s)) return true;
+      for (const id of ids) {
+        for (let pos = 0; (pos = blob.indexOf(id, pos)) !== -1; pos += id.length) {
+          const before = pos > 0 ? blob[pos - 1] : undefined;
+          const after = blob[pos + id.length];
+          if ((before === undefined || !/[A-Za-z0-9_-]/.test(before)) && (after === undefined || !/[A-Za-z0-9_-]/.test(after))) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+    this.db.exec("PRAGMA secure_delete = ON;");
+    const delStmt = this.db.prepare(`DELETE FROM active_work_states WHERE space_id = ? AND conversation_id = ?`);
+    let deleted = 0;
+    for (const r of rows) {
+      const hitConv = Boolean(params.derivedConversationIds?.has(r.conversation_id));
+      const blob = `${r.current_goal}\n${r.touched_targets_json}\n${r.active_constraints_json}\n${r.open_questions_json}`;
+      if (hitConv || matchesText(blob)) {
+        deleted += Number(delStmt.run(r.space_id, r.conversation_id).changes ?? 0);
+      }
+    }
+    if (deleted > 0 && params.skipVacuum !== true) {
+      runStrictWalTruncateAndVacuum(this.db, `active_work_derived:${params.compartmentId}`);
     }
     return { deleted };
   }
