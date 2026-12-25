@@ -586,15 +586,33 @@ test("A3-Outbox-6: R1 regressions — immediate_approval jumps >64 normal backlo
     enqueuedAtMs: now,
   });
 
-  // At 0ms, urgent item #71 MUST bypass the 70-item (>64) normal pending backlog!
+  // At 0ms, urgent item #71 MUST bypass the 70-item (>64) normal pending backlog WITHOUT advancing deliveredThroughCursor past undelivered items (`R2-B1`)!
   const urgentBatch = outbox.flushConversation("sp_q", "conv_q", { nowMs: now });
   assert.ok(urgentBatch, "urgent item must deliver at 0ms even behind 70 normal items");
   assert.equal(urgentBatch.disposition, "immediate_approval");
   assert.deepEqual(urgentBatch.items.map((x) => x.itemId), ["ob_urgent_71"]);
+  assert.equal(urgentBatch.deliveredThroughCursor, 0, "[R2-B1] urgent preempt MUST NOT leap deliveredThroughCursor past undelivered items 1..70");
+  assert.equal(outbox.getCursor("sp_q", "conv_q")?.deliveredThroughCursor, 0);
   const remainingNormal = Number(
     (db.prepare(`SELECT COUNT(*) AS cnt FROM ${OUTBOX_DELIVERY_ITEMS_TABLE} WHERE space_id = ? AND conversation_id = ? AND delivered_at_ms IS NULL`).get("sp_q", "conv_q") as { cnt: number }).cnt,
   );
   assert.equal(remainingNormal, 70, "70 normal items remain held in 60s window");
+
+  // After 60s, first 64 normal items (1..64) deliver -> contiguous watermark advances strictly to 64
+  const batch64 = outbox.flushConversation("sp_q", "conv_q", { nowMs: now + 60_000 });
+  assert.ok(batch64);
+  assert.equal(batch64.disposition, "coalesced");
+  assert.equal(batch64.items.length, 64);
+  assert.equal(batch64.deliveredThroughCursor, 64, "[R2-B1] watermark must advance to contiguous delivered prefix 64");
+
+  // After another 60s, remaining 6 normal items (65..70) deliver -> contiguous watermark advances cleanly to 71 (zero lost items)
+  const batchTail = outbox.flushConversation("sp_q", "conv_q", { nowMs: now + 120_000 });
+  assert.ok(batchTail);
+  assert.equal(batchTail.disposition, "coalesced");
+  assert.equal(batchTail.items.length, 6);
+  assert.equal(batchTail.deliveredThroughCursor, 71, "[R2-B1] once all items 1..70 deliver, watermark advances strictly to 71");
+  assert.equal(outbox.getCursor("sp_q", "conv_q")?.deliveredThroughCursor, 71);
+  assert.equal(outbox.listPendingItems("sp_q", "conv_q").length, 0);
 
   // [R2-m3] purgeByConversation wipes DB + WAL to 0 residual sentinel bytes
   const purged = outbox.purgeByConversation("sp_q", "conv_q");

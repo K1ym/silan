@@ -774,7 +774,12 @@ export function registerRuntimeRoutes(app: Hono<{ Variables: DaemonVariables }>,
                   effectSummary: effectCollector!.snapshot(),
                 });
                 if (settledCompleted) publishDetachedRunSettlement(deps, { space, attemptId });
-                return { finalResult: ensured.result };
+                return {
+                  finalResult:
+                    committed.safeReply === ensured.result.text
+                      ? ensured.result
+                      : { ...ensured.result, text: committed.safeReply },
+                };
               },
             }
           : {}),

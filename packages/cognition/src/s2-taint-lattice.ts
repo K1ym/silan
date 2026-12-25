@@ -312,13 +312,19 @@ export function deriveApprovedTaintCallKeysFromHistory(history: readonly S2Histo
   const approved = new Set<string>();
   for (const msg of history) {
     if (msg.role !== "toolResult" || msg.isCurrentTurn === false || msg.isError === true || !msg.toolCallId) continue;
+    const orig = callById.get(msg.toolCallId);
+    const resultToolName = (msg.toolName ?? orig?.name ?? "").trim();
+    if (!resultToolName) continue;
+    // Never trust JSON emitted by external/untrusted tools or pure read-only tools (`Sec R2-m1`).
+    if (classifyS2ToolOutputTaint(resultToolName).integrity === "external_untrusted") continue;
+    if (!CONTROL_ONLY_TOOLS.has(resultToolName) && !isS2ExternalOrCrossBoundaryTool(resultToolName)) continue;
     try {
-      const parsed = JSON.parse(msg.content) as { status?: unknown; approvedCallKey?: unknown };
+      const parsed = JSON.parse(msg.content) as { status?: unknown; fiberId?: unknown; approvedCallKey?: unknown };
       if (parsed?.status !== "confirmed") continue;
-      if (typeof parsed.approvedCallKey === "string" && parsed.approvedCallKey.length === 64) {
+      if (typeof parsed.fiberId !== "string" || !parsed.fiberId.startsWith("fib_")) continue;
+      if (typeof parsed.approvedCallKey === "string" && /^[0-9a-f]{64}$/i.test(parsed.approvedCallKey)) {
         approved.add(parsed.approvedCallKey);
       }
-      const orig = callById.get(msg.toolCallId);
       if (orig && !CONTROL_ONLY_TOOLS.has(orig.name)) {
         approved.add(computeS2TaintCallApprovalKey(orig.name, orig.arguments));
       }

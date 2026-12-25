@@ -264,12 +264,25 @@ export function runS2ToolCall(params: {
       const delegatedToKernelMcp2PC =
         executable.handlesTaintedExternal2PC === true ||
         (activeDesc.source === "mcp" && activeDesc.effectClass !== "pure_read");
-      const taintCallApprovalKey =
+      const validatedKey =
         taintGate.requiresConfirmation && !delegatedToKernelMcp2PC
           ? computeS2TaintCallApprovalKey(activeDesc.name, validated.data)
           : null;
-      const alreadyHumanApproved =
-        taintCallApprovalKey !== null && Boolean(env.approvedTaintCallKeys?.delete(taintCallApprovalKey));
+      const rawKey =
+        taintGate.requiresConfirmation && !delegatedToKernelMcp2PC
+          ? computeS2TaintCallApprovalKey(activeDesc.name, effectiveCall.arguments)
+          : null;
+      const taintCallApprovalKey = validatedKey;
+      const approvedSet = env.approvedTaintCallKeys;
+      const alreadyHumanApproved = Boolean(
+        approvedSet &&
+          ((validatedKey !== null && approvedSet.has(validatedKey)) ||
+            (rawKey !== null && approvedSet.has(rawKey))),
+      );
+      if (alreadyHumanApproved && approvedSet) {
+        if (validatedKey !== null) approvedSet.delete(validatedKey);
+        if (rawKey !== null) approvedSet.delete(rawKey);
+      }
       if (taintGate.requiresConfirmation && !delegatedToKernelMcp2PC && !alreadyHumanApproved) {
         const conf = await env.backend.requestConfirmation(
           {

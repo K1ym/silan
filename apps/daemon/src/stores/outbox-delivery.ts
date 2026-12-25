@@ -466,7 +466,6 @@ export class OutboxDeliveryStore {
             ? "coalesced"
             : "delivered";
       const effectiveWindowMs = batchDisposition === "immediate_approval" ? 0 : configuredWindowMs;
-      const maxCursor = pendingRows.reduce((max, r) => Math.max(max, r.event_cursor), prevCursor);
       const compartmentId = cursorRow?.compartment_id ?? pendingRows[0]!.compartment_id;
       const deliveredItems: OutboxDeliveryItem[] = [];
 
@@ -491,6 +490,30 @@ export class OutboxDeliveryStore {
         }
       }
 
+      // Contiguous delivered prefix watermark (`R2-B1`): never advance past undelivered normal items
+      const minPendingRow = this.db
+        .prepare(
+          `SELECT MIN(event_cursor) AS min_pending FROM ${OUTBOX_DELIVERY_ITEMS_TABLE}
+           WHERE space_id = ? AND conversation_id = ? AND delivered_at_ms IS NULL`,
+        )
+        .get(spaceId, conversationId) as { min_pending: number | null } | undefined;
+      const minPending = minPendingRow?.min_pending ?? null;
+      const contiguousMaxRow =
+        minPending === null
+          ? (this.db
+              .prepare(
+                `SELECT COALESCE(MAX(event_cursor), 0) AS max_cur FROM ${OUTBOX_DELIVERY_ITEMS_TABLE}
+                 WHERE space_id = ? AND conversation_id = ? AND delivered_at_ms IS NOT NULL`,
+              )
+              .get(spaceId, conversationId) as { max_cur: number } | undefined)
+          : (this.db
+              .prepare(
+                `SELECT COALESCE(MAX(event_cursor), 0) AS max_cur FROM ${OUTBOX_DELIVERY_ITEMS_TABLE}
+                 WHERE space_id = ? AND conversation_id = ? AND delivered_at_ms IS NOT NULL AND event_cursor < ?`,
+              )
+              .get(spaceId, conversationId, minPending) as { max_cur: number } | undefined);
+      const nextWatermark = Math.max(prevCursor, Number(contiguousMaxRow?.max_cur ?? 0));
+
       const nextUserNotifiedAtMs = batchDisposition === "suppressed_no_new_finding" ? (cursorRow?.last_user_notified_at_ms ?? null) : now;
       this.db
         .prepare(
@@ -510,14 +533,14 @@ export class OutboxDeliveryStore {
              updated_at_ms = excluded.updated_at_ms`,
         )
         .run(
-          spaceId, conversationId, compartmentId, maxCursor, now, nextUserNotifiedAtMs,
+          spaceId, conversationId, compartmentId, nextWatermark, now, nextUserNotifiedAtMs,
           configuredWindowMs, effectiveWindowMs, batchDisposition, batchId, now,
         );
 
       const snapshotCursor =
-        opts?.snapshotCursor !== undefined ? Math.max(MonotonicCursorSchema.parse(opts.snapshotCursor), maxCursor) : undefined;
+        opts?.snapshotCursor !== undefined ? Math.max(MonotonicCursorSchema.parse(opts.snapshotCursor), nextWatermark) : undefined;
       return OutboxDeliveryBatchSchema.parse({
-        batchId, spaceId, conversationId, deliveredThroughCursor: maxCursor, lastBatchDeliveredAtMs: now,
+        batchId, spaceId, conversationId, deliveredThroughCursor: nextWatermark, lastBatchDeliveredAtMs: now,
         coalesceWindowMs: effectiveWindowMs, disposition: batchDisposition, items: deliveredItems,
         ...(snapshotCursor !== undefined ? { snapshotCursor } : {}),
       });

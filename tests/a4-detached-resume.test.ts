@@ -599,8 +599,11 @@ test("A4-Resume-6: R1 regressions — Card-1 once_this_turn->7d in-place promoti
   // [R1-M3] Real HTTP GET /s2/fibers/:fiberId exposes entrustmentScopeCandidate & POST /resume promotes Card-1 once_this_turn -> 7d
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-a4-r1-"));
   const mountCard1 = path.join(dir, "card1-mount");
+  const mountCard1Once = path.join(dir, "card1-once-mount");
   fs.mkdirSync(mountCard1, { recursive: true });
+  fs.mkdirSync(mountCard1Once, { recursive: true });
   fs.writeFileSync(path.join(mountCard1, "plan.md"), "plan-v0", "utf8");
+  fs.writeFileSync(path.join(mountCard1Once, "once.md"), "once-v0", "utf8");
   const clockCtrl = createManualClock();
   const faux = fauxProvider({ api: "openai-responses", provider: "faux-a4-r1" });
   const models = createModels();
@@ -632,7 +635,7 @@ test("A4-Resume-6: R1 regressions — Card-1 once_this_turn->7d in-place promoti
     return { status: res.status, json: (await res.json()) as Record<string, unknown> };
   };
 
-  assert.equal((await api("POST", "/api/spaces", { id: "sp_card1", name: "Card1 Space", mountedFolders: [mountCard1] })).status, 201);
+  assert.equal((await api("POST", "/api/spaces", { id: "sp_card1", name: "Card1 Space", mountedFolders: [mountCard1, mountCard1Once] })).status, 201);
   // Stage personal single-folder once_this_turn batch (NO proposeDirectoryGrant!)
   const stageRes = await api("POST", "/api/spaces/sp_card1/s2/batches", {
     summary: "Card-1 single-folder batch",
@@ -672,6 +675,29 @@ test("A4-Resume-6: R1 regressions — Card-1 once_this_turn->7d in-place promoti
     expiresAtMs: expires7d,
   });
   assert.equal(fs.readFileSync(path.join(mountCard1, "plan.md"), "utf8"), "plan-v1");
+
+  // [R2-M1] Card-1 once_this_turn submitted with grantDecision: { mode: "once", proposalDigestSha256: candidate.scopeDigestSha256 }
+  // MUST commit cleanly (HTTP 200, S2ResumeResponseSchema valid) with ZERO standing grant created!
+  const stageOnceCard1 = await api("POST", "/api/spaces/sp_card1/s2/batches", {
+    summary: "Card-1 once_this_turn explicit mode:once",
+    files: [{ path: path.join(mountCard1Once, "once.md"), newContent: "once-v1", expectedPreState: { existed: true, sha256: sha256("once-v0") } }],
+  });
+  assert.equal(stageOnceCard1.status, 202);
+  const onceFibId = String(stageOnceCard1.json.fiberId);
+  const onceDetail = await api("GET", `/api/spaces/sp_card1/s2/fibers/${onceFibId}`);
+  assert.equal(onceDetail.status, 200);
+  const candOnce = (onceDetail.json.fiber as { entrustmentScopeCandidate?: WorkspaceGrantScopeCandidate | null }).entrustmentScopeCandidate ?? null;
+  assert.ok(candOnce?.scopeDigestSha256);
+  const onceCommitted = await api("POST", `/api/spaces/sp_card1/s2/fibers/${onceFibId}/resume`, {
+    approved: true,
+    grantDecision: { mode: "once", proposalDigestSha256: candOnce.scopeDigestSha256 },
+  });
+  assert.equal(onceCommitted.status, 200, JSON.stringify(onceCommitted.json));
+  const parsedOnceCard1 = S2ResumeResponseSchema.parse(onceCommitted.json);
+  assert.equal(parsedOnceCard1.status, "committed");
+  assert.equal(parsedOnceCard1.grantOutcome, undefined);
+  assert.equal(fs.readFileSync(path.join(mountCard1Once, "once.md"), "utf8"), "once-v1");
+  assert.equal(daemon.workspaceGrantStore.findActiveGrant({ spaceId: "sp_card1", canonicalMountRoot: fs.realpathSync(mountCard1Once) }), undefined);
 
   // [R1-m1] SSE /resume on phase-2 OriginatingActorUnavailable MUST emit `event: action_settled` via onPhase1Settled!
   faux.setResponses([

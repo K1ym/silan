@@ -155,9 +155,13 @@ export async function executeS2FiberResume(params: RunS2FiberResumeParams): Prom
         grantPreCheck.resolved.action === "entrust" &&
         grantPreCheck.resolved.sourceKind === "scope_candidate" &&
         peekCheck.fiber.grantProposal == null;
+      const scopeCandidateOnce =
+        grantPreCheck.resolved.action === "once_only" &&
+        peekCheck.fiber.grantProposal == null &&
+        peekManifest?.grantProposal == null;
       const outcome = await resumeSuspendedBatchCoEdit({
         fiberId, approved, reason: safeReason,
-        grantDecision: promoteScopeCandidate ? undefined : grantDecision,
+        grantDecision: promoteScopeCandidate || scopeCandidateOnce ? undefined : grantDecision,
         backend: peekBackend, kernel: deps.kernel, trustCellStore: deps.trustCellStore, cap, signal,
       });
       if (outcome.status === "wake_rejected") {

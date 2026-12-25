@@ -123,6 +123,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let sharedSpaceHubClose: (() => void) | null = null;
   let outboxFlushScheduler: OutboxFlushSchedulerHandle | null = null;
   let unsubscribeSessionLockSignal: (() => void) | null = null;
+  let closed = false;
   let s2AssetRegistry: S2AssetRegistry | null = null;
   let server: http.Server | null = null;
   const activeIsolatedRunAborts = new Map<string, AbortController>();
@@ -136,6 +137,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   const { redactor, leakFirewall, syncRedactor, getRedactorForAuth, getRedactorForSpace, getLeakFirewallForAuth, getLeakFirewallForSpace, getScannerForSpace } = redactorMgr;
 
   const closeAllStores = () => {
+    closed = true;
     unsubscribeSessionLockSignal?.();
     unsubscribeSessionLockSignal = null;
     outboxFlushScheduler?.stop();
@@ -158,6 +160,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   };
 
   const cleanupOnAbort = async () => {
+    closed = true;
     unsubscribeSessionLockSignal?.();
     unsubscribeSessionLockSignal = null;
     outboxFlushScheduler?.stop();
@@ -603,6 +606,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
           }
           if (config.onSessionLockSignal) {
             const unsub = config.onSessionLockSignal((signal) => {
+              if (closed) return;
               activeKekRef.renewUnlockedKeks({
                 sessionUnlocked: signal.sessionUnlocked === true,
                 screenLocked: signal.screenLocked === true,
@@ -624,7 +628,6 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     const url = `http://${urlHost}:${boundPort}`;
     const wsUrl = `ws://${urlHost}:${boundPort}/ws`;
 
-    let closed = false;
     const activeWs = wsHub;
     const activeServer = server;
 
