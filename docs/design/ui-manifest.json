@@ -1,13 +1,72 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
+  "generator": "scripts/generate-ui-manifest.ts",
   "layers": {
     "foundation": [],
-    "brand": ["foundation"],
-    "primitives": ["foundation"],
-    "components": ["foundation", "brand", "primitives"],
-    "ai": ["foundation", "brand", "primitives", "components"],
-    "patterns": ["foundation", "brand", "primitives", "components", "ai"],
-    "application": ["foundation", "brand", "components", "ai", "patterns"]
+    "brand": [
+      "foundation"
+    ],
+    "primitives": [
+      "foundation"
+    ],
+    "components": [
+      "foundation",
+      "brand",
+      "primitives"
+    ],
+    "ai": [
+      "foundation",
+      "brand",
+      "primitives",
+      "components"
+    ],
+    "patterns": [
+      "foundation",
+      "brand",
+      "primitives",
+      "components",
+      "ai"
+    ],
+    "application": [
+      "foundation",
+      "brand",
+      "components",
+      "ai",
+      "patterns"
+    ]
+  },
+  "primitivesAdapterPackages": [
+    "@base-ui/react",
+    "lucide-react",
+    "motion"
+  ],
+  "cssPolicy": {
+    "tokenSourceAllowlist": [
+      "packages/ui/src/foundation/tokens.css"
+    ],
+    "forbidRawColors": true,
+    "forbidRawBorderRadius": true,
+    "allowedRawBorderRadiusValues": [
+      "0",
+      "0px",
+      "50%",
+      "9999px"
+    ],
+    "forbidBackdropBlur": true,
+    "forbidFilterBlur": true,
+    "forbidViewportHeightUnits": [
+      "vh",
+      "dvh",
+      "svh",
+      "lvh"
+    ],
+    "forbiddenFontWeights": [
+      100,
+      200,
+      300,
+      800,
+      900
+    ]
   },
   "assets": [
     "packages/ui/logo/silan-logo-cobalt.svg",
@@ -17,5 +76,6 @@
     "apps/web/public/favicon.ico",
     "apps/web/public/apple-touch-icon.png"
   ],
+  "tokens": [],
   "components": []
 }

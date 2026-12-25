@@ -1,425 +1,330 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { BANNED_BRAND_TERMS } from "../scripts/brand-terms.ts";
+import {
+  CANONICAL_ASSETS,
+  CANONICAL_CSS_POLICY,
+  CANONICAL_LAYERS,
+  CANONICAL_PRIMITIVES_ADAPTER_PACKAGES,
+  GENERATOR_REL_PATH,
+  MANIFEST_REL_PATH,
+  generateUiManifest,
+  validateDesignSystem,
+} from "../scripts/generate-ui-manifest.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const MANIFEST_REL_PATH = "docs/design/ui-manifest.json";
 const IGNORED_NAMES = new Set(["node_modules", "dist", "coverage", ".silan", ".DS_Store"]);
-const REQUIRED_TOP_LEVEL_KEYS = ["schemaVersion", "layers", "assets", "components"] as const;
 
-const CANONICAL_LAYER_DEPS = {
-  foundation: [],
-  brand: ["foundation"],
-  primitives: ["foundation"],
-  components: ["foundation", "brand", "primitives"],
-  ai: ["foundation", "brand", "primitives", "components"],
-  patterns: ["foundation", "brand", "primitives", "components", "ai"],
-  application: ["foundation", "brand", "components", "ai", "patterns"],
-} as const satisfies Record<string, readonly string[]>;
-
-type LayerName = keyof typeof CANONICAL_LAYER_DEPS;
-
-const CANONICAL_LAYERS = Object.keys(CANONICAL_LAYER_DEPS) as LayerName[];
-const LAYER_RANK: Readonly<Record<LayerName, number>> = {
-  foundation: 0,
-  brand: 1,
-  primitives: 1,
-  components: 2,
-  ai: 3,
-  patterns: 4,
-  application: 5,
-};
-
-const RETAINED_LOGO_DIRS = ["packages/ui/logo", "apps/web/public"] as const;
-const LOGO_EXTENSIONS = new Set([".svg", ".ico", ".png"]);
-const LOGO_BIN_MAGIC: Readonly<Record<string, string>> = {
-  ".ico": "00000100",
-  ".png": "89504e470d0a1a0a",
-};
-const STANDALONE_SVG_FORBIDDEN_RX = /<script|\bimport\s+["']|from\s+["']react|var\(--/i;
-
-// v1 is fail-closed over whole frontend roots: apart from registered logo assets and ignored
-// build/install outputs, ANY file (regardless of directory or extension) counts as an implementation.
-const V1_GUARDED_FRONTEND_ROOTS = ["packages/ui", "apps/web", "apps/ui-docs"] as const;
-const CANONICAL_ASSETS = [
-  "packages/ui/logo/silan-logo-cobalt.svg",
-  "packages/ui/logo/silan-logo-quarter-glass.svg",
-  "packages/ui/logo/silan-logo-mono.svg",
-  "apps/web/public/favicon.svg",
-  "apps/web/public/favicon.ico",
-  "apps/web/public/apple-touch-icon.png",
-] as const;
-const BANNED_BRAND_RX = new RegExp(BANNED_BRAND_TERMS.join("|"), "g");
-const UPGRADE_GUIDANCE =
-  "Do not treat v1 as TS import-checked; upgrade docs/design/ui-manifest.json and tests/design-system.test.ts with real export, example, and layer-dependency verification before entering component implementation.";
-
-interface UiManifestV1 {
-  schemaVersion: 1;
-  layers: Record<LayerName, string[]>;
-  assets: string[];
-  components: [];
+function writeFixtureFile(rootDir: string, relPath: string, content: string): void {
+  const full = path.join(rootDir, relPath);
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, content, "utf8");
 }
 
-interface ValidationResult {
-  errors: string[];
-  manifest: UiManifestV1 | null;
-}
-
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-
-const isIgnoredEntry = (name: string): boolean =>
-  IGNORED_NAMES.has(name) || name === ".env" || name.startsWith(".env.");
-
-const isCanonicalLayer = (name: string): name is LayerName =>
-  Object.hasOwn(CANONICAL_LAYER_DEPS, name);
-
-function isSafeRepoRelativePosixPath(rel: string): boolean {
-  if (rel.length === 0 || rel !== rel.trim() || rel.includes("\0") || rel.includes("\\")) return false;
-  if (path.posix.isAbsolute(rel) || /^[A-Za-z]:/.test(rel)) return false;
-  return rel.split("/").every((seg) => seg !== "" && seg !== "." && seg !== ".." && !isIgnoredEntry(seg));
-}
-
-function scanBannedBrandTerms(rawJson: string, parsed: unknown, errors: string[]): void {
-  const matchedOnLines = new Set<string>();
-  rawJson.split("\n").forEach((line, idx) => {
-    const hits = line.match(BANNED_BRAND_RX);
-    if (!hits) return;
-    const unique = [...new Set(hits)];
-    unique.forEach((term) => matchedOnLines.add(term));
-    errors.push(`${MANIFEST_REL_PATH}:${idx + 1} contains banned legacy brand term(s) [${unique.join(", ")}]`);
-  });
-  if (parsed === undefined) return;
-  const decodedHits = JSON.stringify(parsed).match(BANNED_BRAND_RX);
-  const escapedOnly = decodedHits ? [...new Set(decodedHits)].filter((t) => !matchedOnLines.has(t)) : [];
-  if (escapedOnly.length > 0) {
-    errors.push(`${MANIFEST_REL_PATH} contains escaped banned legacy brand term(s) [${escapedOnly.join(", ")}]`);
-  }
-}
-
-function validateLayers(rawLayers: unknown, errors: string[]): void {
-  if (!isPlainObject(rawLayers)) {
-    errors.push("manifest.layers must be a plain object mapping the 7 canonical layers to allowed dependency arrays");
-    return;
-  }
-  for (const layer of CANONICAL_LAYERS) {
-    if (!Object.hasOwn(rawLayers, layer)) errors.push(`Missing required layer '${layer}' in manifest.layers`);
-  }
-  for (const key of Object.keys(rawLayers)) {
-    if (!isCanonicalLayer(key)) errors.push(`Unknown layer '${key}' in manifest.layers`);
-  }
-
-  const graph = new Map<string, string[]>();
-  for (const [layer, rawDeps] of Object.entries(rawLayers)) {
-    if (!Array.isArray(rawDeps)) {
-      errors.push(`manifest.layers.${layer} must be an array of layer names`);
-      continue;
-    }
-    const seen = new Set<string>();
-    const validDeps: string[] = [];
-    for (const dep of rawDeps) {
-      if (typeof dep !== "string") {
-        errors.push(`manifest.layers.${layer} contains non-string dependency`);
-        continue;
-      }
-      if (seen.has(dep)) {
-        errors.push(`Duplicate dependency '${dep}' in manifest.layers.${layer}`);
-        continue;
-      }
-      seen.add(dep);
-      if (!isCanonicalLayer(dep)) {
-        errors.push(`Unknown target layer '${dep}' in manifest.layers.${layer}`);
-        continue;
-      }
-      if (dep === layer) {
-        errors.push(`Self-dependency is forbidden in manifest.layers.${layer}`);
-        continue;
-      }
-      validDeps.push(dep);
-      if (!isCanonicalLayer(layer)) continue;
-      const allowed: readonly string[] = CANONICAL_LAYER_DEPS[layer];
-      if (!allowed.includes(dep)) {
-        if (layer === "application" && dep === "primitives") {
-          errors.push("Forbidden bypass dependency: 'application' must consume public exports and cannot depend directly on 'primitives'");
-        } else if (LAYER_RANK[dep] > LAYER_RANK[layer]) {
-          errors.push(`Reverse dependency forbidden: '${layer}' (rank ${LAYER_RANK[layer]}) cannot depend on higher layer '${dep}' (rank ${LAYER_RANK[dep]})`);
-        } else {
-          errors.push(`Forbidden cross-layer dependency: '${layer}' cannot depend on '${dep}'`);
-        }
-      }
-    }
-    graph.set(layer, validDeps);
-    if (isCanonicalLayer(layer)) {
-      for (const expectedDep of CANONICAL_LAYER_DEPS[layer]) {
-        if (!seen.has(expectedDep)) errors.push(`Missing canonical dependency '${expectedDep}' in manifest.layers.${layer}`);
-      }
-    }
-  }
-
-  const visitState = new Map<string, 1 | 2>();
-  const stack: string[] = [];
-  const reportedCycles = new Set<string>();
-  const dfs = (node: string): void => {
-    visitState.set(node, 1);
-    stack.push(node);
-    for (const next of graph.get(node) ?? []) {
-      const state = visitState.get(next);
-      if (state === 1) {
-        const cycle = [...stack.slice(stack.indexOf(next)), next].join(" -> ");
-        if (!reportedCycles.has(cycle)) {
-          reportedCycles.add(cycle);
-          errors.push(`Cycle detected in manifest.layers: ${cycle}`);
-        }
-      } else if (state === undefined && graph.has(next)) {
-        dfs(next);
-      }
-    }
-    stack.pop();
-    visitState.set(node, 2);
-  };
-  for (const node of graph.keys()) {
-    if (visitState.get(node) === undefined) dfs(node);
-  }
-}
-
-function walkRetainedLogoDir(rootDir: string, dirRel: string, found: string[], errors: string[]): void {
-  const dirAbs = path.join(rootDir, dirRel);
-  let dirStat: fs.Stats;
-  try {
-    dirStat = fs.lstatSync(dirAbs);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw err;
-  }
-  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
-    errors.push(`Retained logo directory must be a real directory (not a symlink): ${dirRel}`);
-    return;
-  }
-  const walk = (absDir: string): void => {
-    for (const name of fs.readdirSync(absDir).sort()) {
-      if (isIgnoredEntry(name)) continue;
-      const full = path.join(absDir, name);
-      const rel = path.relative(rootDir, full).split(path.sep).join("/");
-      const st = fs.lstatSync(full);
-      if (st.isSymbolicLink()) errors.push(`Unexpected symlink in retained logo directory: ${rel}`);
-      else if (st.isDirectory()) walk(full);
-      else if (st.isFile()) found.push(rel);
-    }
-  };
-  walk(dirAbs);
-}
-
-function validateLogoFileIntegrity(absPath: string, rel: string, errors: string[]): void {
-  const ext = path.posix.extname(rel).toLowerCase();
-  if (ext === ".svg") {
-    const svg = fs.readFileSync(absPath, "utf8");
-    if (!svg.includes("<svg") || !svg.includes("</svg>")) errors.push(`Malformed SVG logo asset: ${rel}`);
-    else if (STANDALONE_SVG_FORBIDDEN_RX.test(svg)) errors.push(`Retained SVG logo must remain standalone zero-dep asset: ${rel}`);
-    return;
-  }
-  const expectedHex = LOGO_BIN_MAGIC[ext];
-  if (expectedHex) {
-    const head = fs.readFileSync(absPath).subarray(0, expectedHex.length / 2).toString("hex");
-    if (head !== expectedHex) errors.push(`Invalid ${ext.slice(1).toUpperCase()} binary signature for logo asset: ${rel}`);
-  }
-}
-
-function validateAssets(rawAssets: unknown, rootDir: string, realRoot: string, errors: string[]): void {
-  if (!Array.isArray(rawAssets)) {
-    errors.push("manifest.assets must be an array of repository-relative logo file paths");
-    return;
-  }
-  if (rawAssets.length === 0) errors.push("manifest.assets must register the retained logo assets and cannot be empty");
-
-  const declaredAssets = new Set<string>();
-  for (const item of rawAssets) {
-    if (typeof item !== "string") {
-      errors.push("manifest.assets contains a non-string entry");
-      continue;
-    }
-    if (!isSafeRepoRelativePosixPath(item)) {
-      errors.push(`Invalid or escaping asset path in manifest.assets: '${item}'`);
-      continue;
-    }
-    if (declaredAssets.has(item)) {
-      errors.push(`Duplicate asset entry in manifest.assets: '${item}'`);
-      continue;
-    }
-    declaredAssets.add(item);
-
-    const ext = path.posix.extname(item).toLowerCase();
-    if (!RETAINED_LOGO_DIRS.some((dir) => item.startsWith(`${dir}/`)) || !LOGO_EXTENSIONS.has(ext)) {
-      errors.push(`Asset '${item}' is not a valid retained logo file (must reside under ${RETAINED_LOGO_DIRS.join(" or ")} with .svg/.ico/.png extension)`);
-      continue;
-    }
-    const abs = path.resolve(rootDir, item);
-    const checkRel = path.relative(rootDir, abs);
-    if (checkRel === "" || checkRel === ".." || checkRel.startsWith(`..${path.sep}`) || path.isAbsolute(checkRel)) {
-      errors.push(`Asset path escapes repository root: '${item}'`);
-      continue;
-    }
-    let st: fs.Stats;
-    try {
-      st = fs.lstatSync(abs);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-        errors.push(`Declared logo asset does not exist: '${item}'`);
-        continue;
-      }
-      throw err;
-    }
-    if (st.isSymbolicLink()) {
-      errors.push(`Declared logo asset must not be a symlink: '${item}'`);
-      continue;
-    }
-    if (!st.isFile() || st.size === 0) {
-      errors.push(`Declared logo asset must be a non-empty regular file: '${item}'`);
-      continue;
-    }
-    const realAbs = fs.realpathSync(abs);
-    const expectedRealAbs = path.join(realRoot, ...item.split("/"));
-    if (!realAbs.startsWith(`${realRoot}${path.sep}`) || realAbs !== expectedRealAbs) {
-      errors.push(`Declared logo asset resolves through a symlink or outside repository root: '${item}'`);
-      continue;
-    }
-    validateLogoFileIntegrity(abs, item, errors);
-  }
-
-  const actualLogos: string[] = [];
-  for (const dirRel of RETAINED_LOGO_DIRS) walkRetainedLogoDir(rootDir, dirRel, actualLogos, errors);
-  if (actualLogos.length === 0) errors.push(`No retained logo files found under ${RETAINED_LOGO_DIRS.join(", ")}`);
-  for (const actual of actualLogos) {
-    if (!declaredAssets.has(actual)) errors.push(`Retained logo file on disk is unregistered in manifest.assets: '${actual}'`);
-  }
-}
-
-function allowedLogoAssets(rawAssets: unknown): Set<string> {
-  if (!Array.isArray(rawAssets)) return new Set();
-  return new Set(
-    rawAssets.filter(
-      (item): item is string =>
-        typeof item === "string" &&
-        isSafeRepoRelativePosixPath(item) &&
-        RETAINED_LOGO_DIRS.some((dir) => item.startsWith(`${dir}/`)) &&
-        LOGO_EXTENSIONS.has(path.posix.extname(item).toLowerCase()),
-    ),
-  );
-}
-
-function validateV1SourceAbsence(rootDir: string, allowedFiles: ReadonlySet<string>, errors: string[]): void {
-  for (const srcRel of V1_GUARDED_FRONTEND_ROOTS) {
-    const srcAbs = path.join(rootDir, srcRel);
-    let rootStat: fs.Stats;
-    try {
-      rootStat = fs.lstatSync(srcAbs);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
-      throw err;
-    }
-    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-      errors.push(`v1 Logo-only stage forbids unguarded runtime/source entry at ${srcRel}. ${UPGRADE_GUIDANCE}`);
-      continue;
-    }
-    const foundImpls: string[] = [];
-    const walk = (absDir: string): void => {
-      for (const name of fs.readdirSync(absDir).sort()) {
-        if (isIgnoredEntry(name)) continue;
-        const full = path.join(absDir, name);
-        const rel = path.relative(rootDir, full).split(path.sep).join("/");
-        const st = fs.lstatSync(full);
-        if (st.isSymbolicLink()) foundImpls.push(`${rel} (symlink)`);
-        else if (st.isDirectory()) walk(full); // Empty directories do not count as runtime implementation.
-        else if (!allowedFiles.has(rel)) foundImpls.push(rel); // Any non-logo file, whatever its extension.
-      }
-    };
-    walk(srcAbs);
-    if (foundImpls.length > 0) {
-      errors.push(`v1 Logo-only stage forbids unguarded TS/TSX or runtime source implementation (any non-logo file) under ${srcRel} (found: ${foundImpls.join(", ")}). ${UPGRADE_GUIDANCE}`);
-    }
-  }
-}
-
-function validateDesignSystem(rootDir: string): ValidationResult {
-  const errors: string[] = [];
-  const realRoot = fs.realpathSync(rootDir);
-  const manifestAbs = path.join(rootDir, MANIFEST_REL_PATH);
-
-  let manifestStat: fs.Stats;
-  try {
-    manifestStat = fs.lstatSync(manifestAbs);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-      return { errors: [`Missing design system manifest: ${MANIFEST_REL_PATH}`], manifest: null };
-    }
-    throw err;
-  }
-  if (manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
-    return { errors: [`Design system manifest must be a regular non-symlink file: ${MANIFEST_REL_PATH}`], manifest: null };
-  }
-  const realManifestAbs = fs.realpathSync(manifestAbs);
-  const expectedRealManifestAbs = path.join(realRoot, ...MANIFEST_REL_PATH.split("/"));
-  if (!realManifestAbs.startsWith(`${realRoot}${path.sep}`) || realManifestAbs !== expectedRealManifestAbs) {
-    return { errors: [`Design system manifest escapes repository root or traverses a symlink: ${MANIFEST_REL_PATH}`], manifest: null };
-  }
-
-  const rawJson = fs.readFileSync(manifestAbs, "utf8");
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawJson);
-  } catch (err) {
-    scanBannedBrandTerms(rawJson, undefined, errors);
-    errors.push(`Invalid JSON in ${MANIFEST_REL_PATH}: ${(err as Error).message}`);
-    return { errors, manifest: null };
-  }
-
-  scanBannedBrandTerms(rawJson, parsed, errors);
-  if (!isPlainObject(parsed)) {
-    errors.push(`${MANIFEST_REL_PATH} root must be a JSON object`);
-    validateV1SourceAbsence(rootDir, new Set(), errors);
-    return { errors, manifest: null };
-  }
-
-  const allowedKeys = new Set<string>(REQUIRED_TOP_LEVEL_KEYS);
-  for (const key of REQUIRED_TOP_LEVEL_KEYS) {
-    if (!Object.hasOwn(parsed, key)) errors.push(`Missing required top-level key '${key}' in ${MANIFEST_REL_PATH}`);
-  }
-  for (const key of Object.keys(parsed)) {
-    if (!allowedKeys.has(key)) errors.push(`Unknown top-level key '${key}' in ${MANIFEST_REL_PATH}`);
-  }
-  if (parsed.schemaVersion !== 1) {
-    errors.push(`manifest.schemaVersion must be 1 (got ${JSON.stringify(parsed.schemaVersion)})`);
-  }
-
-  validateLayers(parsed.layers, errors);
-  validateAssets(parsed.assets, rootDir, realRoot, errors);
-
-  if (!Array.isArray(parsed.components)) {
-    errors.push("manifest.components must be an array");
-  } else if (parsed.components.length > 0) {
-    errors.push(
-      `v1 Logo-only stage requires manifest.components to be empty (found ${parsed.components.length}). Do not fabricate component declarations. ${UPGRADE_GUIDANCE}`,
-    );
-  }
-
-  validateV1SourceAbsence(rootDir, allowedLogoAssets(parsed.assets), errors);
-  return { errors, manifest: errors.length === 0 ? (parsed as unknown as UiManifestV1) : null };
-}
-
-function createFixtureFromRepo(t: TestContext): string {
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "silan-design-system-"));
+function createLogoOnlyFixture(t: TestContext): string {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "silan-design-system-v2-"));
   t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
   const manifestDest = path.join(tmpRoot, MANIFEST_REL_PATH);
   fs.mkdirSync(path.dirname(manifestDest), { recursive: true });
   fs.copyFileSync(path.join(ROOT, MANIFEST_REL_PATH), manifestDest);
-  const manifest = JSON.parse(fs.readFileSync(manifestDest, "utf8")) as { assets: string[] };
-  for (const rel of manifest.assets) {
+  for (const rel of CANONICAL_ASSETS) {
     const dest = path.join(tmpRoot, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(path.join(ROOT, rel), dest);
   }
+  return tmpRoot;
+}
+
+function regenerateManifestInFixture(rootDir: string): void {
+  const { manifest, errors } = generateUiManifest(rootDir);
+  assert.deepStrictEqual(errors, [], `Expected clean manifest generation, got:\n${errors.join("\n")}`);
+  writeFixtureFile(rootDir, MANIFEST_REL_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
+function createValid7LayerFixture(t: TestContext): string {
+  const tmpRoot = createLogoOnlyFixture(t);
+
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/package.json",
+    `${JSON.stringify(
+      {
+        name: "@silan/ui",
+        version: "0.0.0",
+        type: "module",
+        exports: {
+          "./foundation": "./src/foundation/tokens.css",
+          "./brand": "./src/brand/index.ts",
+          "./primitives": "./src/primitives/index.ts",
+          "./components": "./src/components/index.ts",
+          "./ai": "./src/ai/index.ts",
+          "./patterns": "./src/patterns/index.ts",
+        },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+
+  // Layer 0: foundation/tokens.css (sole source of raw color/radius values)
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/foundation/tokens.css",
+    `:root {
+  --color-bg-canvas: #FFFFFF;
+  --color-bg-elevated: #FFFFFF;
+  --color-text-primary: #141619;
+  --color-border-hairline: rgba(20, 22, 25, 0.08);
+  --color-accent-solid: #1D689E;
+  --color-accent-on-solid: #FFFFFF;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+}
+
+[data-theme="dark"] {
+  --color-bg-canvas: #17181B;
+  --color-bg-elevated: #26282D;
+  --color-text-primary: #F2F3F6;
+  --color-accent-solid: #226DA3;
+}
+
+strong, b {
+  font-weight: var(--weight-semibold);
+}
+`,
+  );
+
+  // Layer 1: primitives (sole layer allowed to wrap @base-ui/react)
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/primitives/ButtonBase.tsx",
+    `import type { ReactNode } from "react";
+import { Button as BaseButton } from "@base-ui/react/button";
+
+export interface ButtonBaseProps {
+  className?: string;
+  disabled?: boolean;
+  onClick?: () => void;
+  children?: ReactNode;
+}
+
+export function ButtonBase({ className, disabled, onClick, children }: ButtonBaseProps) {
+  return (
+    <BaseButton className={className} disabled={disabled} onClick={onClick}>
+      {children}
+    </BaseButton>
+  );
+}
+`,
+  );
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/primitives/index.ts",
+    `export { ButtonBase } from "./ButtonBase.tsx";
+export type { ButtonBaseProps } from "./ButtonBase.tsx";
+`,
+  );
+
+  // Layer 2: components (consumes primitives + semantic CSS variables)
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/components/Button.module.css",
+    `.root {
+  background-color: var(--color-accent-solid);
+  color: var(--color-accent-on-solid);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  font-weight: var(--weight-medium);
+  padding: var(--space-2) var(--space-3);
+}
+
+.inner {
+  border-radius: calc(var(--radius-lg) - var(--space-1-5));
+}
+
+.pill {
+  border-radius: 9999px;
+}
+
+.circle {
+  border-radius: 50%;
+}
+
+.square {
+  border-radius: 0;
+}
+`,
+  );
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/components/Button.tsx",
+    `import type { ReactNode } from "react";
+import { ButtonBase } from "../primitives/index.ts";
+import styles from "./Button.module.css";
+
+export interface ButtonProps {
+  label: string;
+  icon?: ReactNode;
+  children?: ReactNode;
+  onPress?: () => void;
+}
+
+export function Button({ label, icon, children, onPress }: ButtonProps) {
+  return (
+    <ButtonBase className={styles.root} onClick={onPress}>
+      {icon}
+      {label}
+      {children}
+    </ButtonBase>
+  );
+}
+`,
+  );
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/components/Button.examples.tsx",
+    `import { Button } from "./Button.tsx";
+
+export function PrimaryAction() {
+  return <Button label="Confirm" />;
+}
+`,
+  );
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/components/index.ts",
+    `export { Button } from "./Button.tsx";
+export type { ButtonProps } from "./Button.tsx";
+`,
+  );
+
+  // Layer 3: ai (consumes components; example hosted in Studio)
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/ai/ApprovalCard.module.css",
+    `.card {
+  background-color: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+  border-radius: var(--radius-xl);
+  padding: var(--space-4);
+  font-weight: 600;
+}
+`,
+  );
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/ai/ApprovalCard.tsx",
+    `import { Button } from "../components/index.ts";
+import styles from "./ApprovalCard.module.css";
+
+export interface ApprovalCardProps {
+  question: string;
+  confirmLabel: string;
+  onConfirm?: () => void;
+}
+
+export function ApprovalCard({ question, confirmLabel, onConfirm }: ApprovalCardProps) {
+  return (
+    <section className={styles.card}>
+      <p>{question}</p>
+      <Button label={confirmLabel} onPress={onConfirm} />
+    </section>
+  );
+}
+`,
+  );
+  writeFixtureFile(
+    tmpRoot,
+    "packages/ui/src/ai/index.ts",
+    `export { ApprovalCard } from "./ApprovalCard.tsx";
+export type { ApprovalCardProps } from "./ApprovalCard.tsx";
+`,
+  );
+
+  // Studio-hosted deterministic example for ai/ApprovalCard
+  writeFixtureFile(
+    tmpRoot,
+    "apps/ui-docs/src/examples/ai/ApprovalCard.examples.tsx",
+    `import { ApprovalCard } from "../../../../../packages/ui/src/ai/index.ts";
+
+export function SingleShotApproval() {
+  return <ApprovalCard question="Update draft title?" confirmLabel="Approve once" />;
+}
+`,
+  );
+  writeFixtureFile(
+    tmpRoot,
+    "apps/ui-docs/src/Studio.module.css",
+    `.shell {
+  background-color: var(--color-bg-canvas);
+  color: var(--color-text-primary);
+  height: 100%;
+}
+`,
+  );
+  writeFixtureFile(
+    tmpRoot,
+    "apps/ui-docs/src/App.tsx",
+    `import "../../../packages/ui/src/foundation/tokens.css";
+import { PrimaryAction } from "../../../packages/ui/src/components/Button.examples.tsx";
+import { SingleShotApproval } from "./examples/ai/ApprovalCard.examples.tsx";
+import styles from "./Studio.module.css";
+
+export function StudioApp() {
+  return (
+    <main className={styles.shell}>
+      <PrimaryAction />
+      <SingleShotApproval />
+    </main>
+  );
+}
+`,
+  );
+
+  // Layer 5: application (consumes ONLY public exports of components / ai / foundation tokens)
+  writeFixtureFile(
+    tmpRoot,
+    "apps/web/src/App.module.css",
+    `.viewport {
+  background-color: var(--color-bg-canvas);
+  color: var(--color-text-primary);
+  height: 100%;
+}
+`,
+  );
+  writeFixtureFile(
+    tmpRoot,
+    "apps/web/src/App.tsx",
+    `import "@silan/ui/foundation/tokens.css";
+import { Button } from "@silan/ui/components";
+import { ApprovalCard } from "../../../packages/ui/src/ai/index.ts";
+import styles from "./App.module.css";
+
+export function App() {
+  return (
+    <div className={styles.viewport}>
+      <Button label="Save" />
+      <ApprovalCard question="Send summary?" confirmLabel="Approve once" />
+    </div>
+  );
+}
+`,
+  );
+
+  regenerateManifestInFixture(tmpRoot);
   return tmpRoot;
 }
 
@@ -430,8 +335,8 @@ function mutateManifest(rootDir: string, fn: (manifest: Record<string, unknown>)
   fs.writeFileSync(dest, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 }
 
-function assertFixtureFails(t: TestContext, label: string, mutate: (dir: string) => void, expected: RegExp): void {
-  const tmpRoot = createFixtureFromRepo(t);
+function assertLogoOnlyFails(t: TestContext, label: string, mutate: (dir: string) => void, expected: RegExp): void {
+  const tmpRoot = createLogoOnlyFixture(t);
   mutate(tmpRoot);
   const result = validateDesignSystem(tmpRoot);
   assert.ok(
@@ -440,18 +345,64 @@ function assertFixtureFails(t: TestContext, label: string, mutate: (dir: string)
   );
 }
 
-test("DESIGN-SYSTEM-V1: Repository manifest, 7-layer contract, 6 real retained logos, empty components, brand hygiene, and Logo-only source guard pass", () => {
+function assert7LayerFails(t: TestContext, label: string, mutate: (dir: string) => void, expected: RegExp): void {
+  const tmpRoot = createValid7LayerFixture(t);
+  mutate(tmpRoot);
+  const result = validateDesignSystem(tmpRoot);
+  assert.ok(
+    result.errors.some((err) => expected.test(err)),
+    `Case '${label}' expected error matching ${expected}, got: ${JSON.stringify(result.errors)}`,
+  );
+}
+
+function listNonIgnoredFilesUnder(rootDir: string, relDir: string): string[] {
+  const absDir = path.join(rootDir, relDir);
+  if (!fs.existsSync(absDir)) return [];
+  const out: string[] = [];
+  const walk = (dir: string): void => {
+    for (const name of fs.readdirSync(dir).sort()) {
+      if (IGNORED_NAMES.has(name) || name === ".env" || name.startsWith(".env.")) continue;
+      const full = path.join(dir, name);
+      const st = fs.lstatSync(full);
+      if (st.isDirectory()) walk(full);
+      else out.push(path.relative(rootDir, full).split(path.sep).join("/"));
+    }
+  };
+  walk(absDir);
+  return out;
+}
+
+test("DESIGN-SYSTEM-V2: Repository manifest v2, 7-layer contract, 6 retained logos, 0 components reality, and CLI --check pass", () => {
   const result = validateDesignSystem(ROOT);
-  assert.deepStrictEqual(result.errors, [], `Design system v1 gate failed:\n${result.errors.join("\n")}`);
+  assert.deepStrictEqual(result.errors, [], `Design system v2 gate failed:\n${result.errors.join("\n")}`);
   assert.ok(result.manifest !== null);
-  assert.equal(result.manifest.schemaVersion, 1);
+  assert.equal(result.manifest.schemaVersion, 2);
+  assert.equal(result.manifest.generator, GENERATOR_REL_PATH);
   assert.deepStrictEqual(Object.keys(result.manifest.layers), CANONICAL_LAYERS);
+  assert.deepStrictEqual(result.manifest.primitivesAdapterPackages, [...CANONICAL_PRIMITIVES_ADAPTER_PACKAGES]);
+  assert.deepStrictEqual(result.manifest.cssPolicy, CANONICAL_CSS_POLICY);
   assert.deepStrictEqual([...result.manifest.assets].sort(), [...CANONICAL_ASSETS].sort());
+  assert.deepStrictEqual(result.manifest.tokens, []);
   assert.deepStrictEqual(result.manifest.components, []);
+
+  // Guard Stage 2 precondition: workspace currently retains ONLY the 6 standalone logos (0 components)
+  const actualFrontendFiles = [
+    ...listNonIgnoredFilesUnder(ROOT, "packages/ui"),
+    ...listNonIgnoredFilesUnder(ROOT, "apps/web"),
+    ...listNonIgnoredFilesUnder(ROOT, "apps/ui-docs"),
+  ].sort();
+  assert.deepStrictEqual(actualFrontendFiles, [...CANONICAL_ASSETS].sort());
+
+  // Verify generator CLI --check passes directly
+  const stdout = execFileSync(process.execPath, [path.join(ROOT, GENERATOR_REL_PATH), "--check"], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  assert.match(stdout, /Design System Gate v2 check PASSED/);
 });
 
-test("DESIGN-SYSTEM-V1: Empty future source directories under packages/ui/src, apps/web/src, and apps/ui-docs/src are allowed", (t) => {
-  const tmpRoot = createFixtureFromRepo(t);
+test("DESIGN-SYSTEM-V2 (positive): Empty future source directories under packages/ui/src, apps/web/src, and apps/ui-docs/src pass", (t) => {
+  const tmpRoot = createLogoOnlyFixture(t);
   for (const layer of ["foundation", "brand", "primitives", "components", "ai", "patterns"]) {
     fs.mkdirSync(path.join(tmpRoot, "packages/ui/src", layer), { recursive: true });
   }
@@ -461,78 +412,676 @@ test("DESIGN-SYSTEM-V1: Empty future source directories under packages/ui/src, a
   assert.deepStrictEqual(validateDesignSystem(tmpRoot).errors, []);
 });
 
-test("DESIGN-SYSTEM-V1 (negative): Rejects malformed manifest, schema drift, unknown/missing layers, reverse deps, cycles, and application->primitives bypass", (t) => {
-  assertFixtureFails(t, "malformed JSON", (d) => fs.writeFileSync(path.join(d, MANIFEST_REL_PATH), "{ broken", "utf8"), /Invalid JSON/);
-  assertFixtureFails(t, "wrong schemaVersion", (d) => mutateManifest(d, (m) => { m.schemaVersion = 2; }), /schemaVersion must be 1/);
-  assertFixtureFails(t, "unknown top-level key", (d) => mutateManifest(d, (m) => { m.themePreset = "cobalt"; }), /Unknown top-level key 'themePreset'/);
-  assertFixtureFails(t, "missing layer", (d) => mutateManifest(d, (m) => { delete (m.layers as Record<string, string[]>).patterns; }), /Missing required layer 'patterns'/);
-  assertFixtureFails(t, "unknown layer", (d) => mutateManifest(d, (m) => { (m.layers as Record<string, string[]>).legacy = []; }), /Unknown layer 'legacy'/);
-  assertFixtureFails(t, "reverse dep (foundation -> brand)", (d) => mutateManifest(d, (m) => { (m.layers as Record<string, string[]>).foundation = ["brand"]; }), /Reverse dependency forbidden: 'foundation'/);
-  assertFixtureFails(t, "cycle detection", (d) => mutateManifest(d, (m) => { (m.layers as Record<string, string[]>).foundation = ["brand"]; }), /Cycle detected in manifest\.layers/);
-  assertFixtureFails(t, "reverse dep (patterns -> application)", (d) => mutateManifest(d, (m) => { (m.layers as Record<string, string[]>).patterns.push("application"); }), /Reverse dependency forbidden: 'patterns'/);
-  assertFixtureFails(t, "sibling cross-dep (brand -> primitives)", (d) => mutateManifest(d, (m) => { (m.layers as Record<string, string[]>).brand.push("primitives"); }), /Forbidden cross-layer dependency: 'brand' cannot depend on 'primitives'/);
-  assertFixtureFails(t, "application -> primitives bypass", (d) => mutateManifest(d, (m) => { (m.layers as Record<string, string[]>).application.push("primitives"); }), /cannot depend directly on 'primitives'/);
-  assertFixtureFails(t, "self-dependency", (d) => mutateManifest(d, (m) => { (m.layers as Record<string, string[]>).components.push("components"); }), /Self-dependency is forbidden/);
-  assertFixtureFails(t, "dropped canonical edge", (d) => mutateManifest(d, (m) => { (m.layers as Record<string, string[]>).brand = []; }), /Missing canonical dependency 'foundation'/);
+test("DESIGN-SYSTEM-V2 (positive): Valid 7-layer micro-fixture (tokens.css + primitives/@base-ui + components + ai + Studio examples + apps/web) passes real oxc-parser + postcss gate", (t) => {
+  const tmpRoot = createValid7LayerFixture(t);
+  const result = validateDesignSystem(tmpRoot);
+  assert.deepStrictEqual(result.errors, [], `Valid 7-layer fixture unexpectedly failed:\n${result.errors.join("\n")}`);
+  assert.ok(result.manifest !== null);
+  assert.equal(result.manifest.schemaVersion, 2);
+  assert.ok(result.manifest.tokens.includes("--color-accent-solid"));
+  assert.ok(result.manifest.tokens.includes("--radius-md"));
+  assert.ok(result.manifest.tokens.includes("--weight-medium"));
+
+  const byId = new Map(result.manifest.components.map((c) => [c.id, c]));
+  assert.deepStrictEqual([...byId.keys()].sort(), ["ai/ApprovalCard", "components/Button"]);
+
+  const btn = byId.get("components/Button")!;
+  assert.equal(btn.layer, "components");
+  assert.equal(btn.entry, "packages/ui/src/components/Button.tsx");
+  assert.equal(btn.barrel, "packages/ui/src/components/index.ts");
+  assert.deepStrictEqual(btn.slots, ["children", "icon"]);
+  assert.ok(btn.props.some((p) => p.name === "label" && p.required === true));
+  assert.deepStrictEqual(btn.examples, [
+    { name: "PrimaryAction", file: "packages/ui/src/components/Button.examples.tsx", exportName: "PrimaryAction" },
+  ]);
+
+  const card = byId.get("ai/ApprovalCard")!;
+  assert.deepStrictEqual(card.examples, [
+    { name: "SingleShotApproval", file: "apps/ui-docs/src/examples/ai/ApprovalCard.examples.tsx", exportName: "SingleShotApproval" },
+  ]);
+
+  // Verify CLI --check passes against the populated 7-layer fixture
+  const cliOut = execFileSync(
+    process.execPath,
+    [path.join(ROOT, GENERATOR_REL_PATH), "--check", "--root", tmpRoot],
+    { cwd: ROOT, encoding: "utf8" },
+  );
+  assert.match(cliOut, /Design System Gate v2 check PASSED.*components=2/);
 });
 
-test("DESIGN-SYSTEM-V1 (negative): Rejects asset path escapes, ignored dirs, symlinks, non-logo/corrupt/missing assets, and unregistered logos", (t) => {
+test("DESIGN-SYSTEM-V2 (negative): Rejects malformed manifest, schema/policy drift, layer DAG violations, and brand terms", (t) => {
+  assertLogoOnlyFails(t, "malformed JSON", (d) => writeFixtureFile(d, MANIFEST_REL_PATH, "{ broken"), /Invalid JSON/);
+  assertLogoOnlyFails(t, "v1 schemaVersion", (d) => mutateManifest(d, (m) => { m.schemaVersion = 1; }), /schemaVersion must be 2/);
+  assertLogoOnlyFails(t, "wrong generator", (d) => mutateManifest(d, (m) => { m.generator = "scripts/fake.ts"; }), /manifest\.generator must be/);
+  assertLogoOnlyFails(t, "unknown top-level key", (d) => mutateManifest(d, (m) => { m.themePreset = "cobalt"; }), /Unknown top-level key 'themePreset'/);
+  assertLogoOnlyFails(t, "missing layer", (d) => mutateManifest(d, (m) => { delete (m.layers as Record<string, string[]>).patterns; }), /Missing required layer 'patterns'/);
+  assertLogoOnlyFails(t, "unknown layer", (d) => mutateManifest(d, (m) => { (m.layers as Record<string, string[]>).legacy = []; }), /Unknown layer 'legacy'/);
+  assertLogoOnlyFails(t, "reverse dep (foundation -> brand)", (d) => mutateManifest(d, (m) => { (m.layers as Record<string, string[]>).foundation = ["brand"]; }), /Reverse dependency forbidden: 'foundation'/);
+  assertLogoOnlyFails(t, "cycle detection", (d) => mutateManifest(d, (m) => { (m.layers as Record<string, string[]>).foundation = ["brand"]; }), /Cycle detected in manifest\.layers/);
+  assertLogoOnlyFails(t, "sibling cross-dep (brand -> primitives)", (d) => mutateManifest(d, (m) => { (m.layers as Record<string, string[]>).brand.push("primitives"); }), /Forbidden cross-layer dependency: 'brand' cannot depend on 'primitives'/);
+  assertLogoOnlyFails(t, "application -> primitives in manifest", (d) => mutateManifest(d, (m) => { (m.layers as Record<string, string[]>).application.push("primitives"); }), /cannot depend directly on 'primitives'/);
+  assertLogoOnlyFails(t, "self-dependency", (d) => mutateManifest(d, (m) => { (m.layers as Record<string, string[]>).components.push("components"); }), /Self-dependency is forbidden/);
+  assertLogoOnlyFails(t, "dropped canonical edge", (d) => mutateManifest(d, (m) => { (m.layers as Record<string, string[]>).brand = []; }), /Missing canonical dependency 'foundation'/);
+  assertLogoOnlyFails(t, "weakened cssPolicy", (d) => mutateManifest(d, (m) => { (m.cssPolicy as Record<string, unknown>).forbidBackdropBlur = false; }), /manifest\.cssPolicy drifted/);
+  assertLogoOnlyFails(t, "removed @base-ui/react adapter guard", (d) => mutateManifest(d, (m) => { m.primitivesAdapterPackages = []; }), /primitivesAdapterPackages must match/);
+
+  const sampleTerm = BANNED_BRAND_TERMS[0];
+  assert.ok(sampleTerm);
+  assertLogoOnlyFails(t, "raw banned brand term in manifest", (d) => mutateManifest(d, (m) => { (m.assets as string[]).push(`packages/ui/logo/${sampleTerm}.svg`); }), /banned legacy brand term/);
+  const escaped = [...sampleTerm].map((ch) => `\\u${ch.codePointAt(0)!.toString(16).padStart(4, "0")}`).join("");
+  assertLogoOnlyFails(t, "escaped banned brand term in manifest", (d) => {
+    const manifestPath = path.join(d, MANIFEST_REL_PATH);
+    fs.writeFileSync(manifestPath, fs.readFileSync(manifestPath, "utf8").replace('"tokens": []', `"tokens": ["--${escaped}"]`), "utf8");
+  }, /escaped banned legacy brand term/);
+});
+
+test("DESIGN-SYSTEM-V2 (negative): Rejects asset path escapes, symlinks, corrupt/missing logos, and unregistered logos", (t) => {
   const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-ds-outside-"));
   t.after(() => fs.rmSync(outsideDir, { recursive: true, force: true }));
   const outsideSvg = path.join(outsideDir, "escape.svg");
   fs.writeFileSync(outsideSvg, "<svg></svg>\n", "utf8");
 
-  assertFixtureFails(t, "parent traversal", (d) => mutateManifest(d, (m) => { (m.assets as string[]).push("../escape.svg"); }), /Invalid or escaping asset path/);
-  assertFixtureFails(t, "nested traversal", (d) => mutateManifest(d, (m) => { (m.assets as string[]).push("packages/ui/logo/../../../etc/passwd"); }), /Invalid or escaping asset path/);
-  assertFixtureFails(t, "absolute path", (d) => mutateManifest(d, (m) => { (m.assets as string[]).push(outsideSvg); }), /Invalid or escaping asset path/);
-  assertFixtureFails(t, "ignored dir segment", (d) => mutateManifest(d, (m) => { (m.assets as string[]).push("packages/ui/logo/dist/fake.svg"); }), /Invalid or escaping asset path/);
-  assertFixtureFails(t, "non-logo repo file", (d) => {
-    fs.writeFileSync(path.join(d, "README.md"), "# Silan\n", "utf8");
+  assertLogoOnlyFails(t, "parent traversal", (d) => mutateManifest(d, (m) => { (m.assets as string[]).push("../escape.svg"); }), /Invalid or escaping asset path/);
+  assertLogoOnlyFails(t, "absolute path", (d) => mutateManifest(d, (m) => { (m.assets as string[]).push(outsideSvg); }), /Invalid or escaping asset path/);
+  assertLogoOnlyFails(t, "ignored dir segment", (d) => mutateManifest(d, (m) => { (m.assets as string[]).push("packages/ui/logo/dist/fake.svg"); }), /Invalid or escaping asset path/);
+  assertLogoOnlyFails(t, "non-logo repo file", (d) => {
+    writeFixtureFile(d, "README.md", "# Silan\n");
     mutateManifest(d, (m) => { (m.assets as string[]).push("README.md"); });
   }, /not a valid retained logo file/);
-  assertFixtureFails(t, "nonexistent logo", (d) => mutateManifest(d, (m) => { (m.assets as string[]).push("packages/ui/logo/silan-logo-ghost.svg"); }), /Declared logo asset does not exist/);
-  assertFixtureFails(t, "symlink logo escape", (d) => {
+  assertLogoOnlyFails(t, "nonexistent logo", (d) => mutateManifest(d, (m) => { (m.assets as string[]).push("packages/ui/logo/silan-logo-ghost.svg"); }), /Declared logo asset does not exist/);
+  assertLogoOnlyFails(t, "symlink logo escape", (d) => {
     fs.symlinkSync(outsideSvg, path.join(d, "packages/ui/logo/silan-logo-link.svg"));
     mutateManifest(d, (m) => { (m.assets as string[]).push("packages/ui/logo/silan-logo-link.svg"); });
   }, /must not be a symlink/);
-  assertFixtureFails(t, "corrupt ICO header", (d) => fs.writeFileSync(path.join(d, "apps/web/public/favicon.ico"), "not-a-real-ico", "utf8"), /Invalid ICO binary signature/);
-  assertFixtureFails(t, "omitted retained logo", (d) => mutateManifest(d, (m) => { m.assets = (m.assets as string[]).slice(0, -1); }), /unregistered in manifest\.assets/);
+  assertLogoOnlyFails(t, "corrupt ICO header", (d) => writeFixtureFile(d, "apps/web/public/favicon.ico", "not-a-real-ico"), /Invalid ICO binary signature/);
+  assertLogoOnlyFails(t, "omitted retained logo", (d) => mutateManifest(d, (m) => { m.assets = (m.assets as string[]).slice(0, -1); }), /unregistered in manifest\.assets/);
 });
 
-test("DESIGN-SYSTEM-V1 (negative): Rejects fabricated components and unguarded runtime source implementations", (t) => {
-  assertFixtureFails(
+test("DESIGN-SYSTEM-V2 (negative 1): Rejects fabricated components, fake/type-only exports, missing barrel export, and manifest drift", (t) => {
+  assertLogoOnlyFails(
     t,
-    "fabricated component declaration",
-    (d) => mutateManifest(d, (m) => { m.components = [{ name: "ApprovalCard", layer: "ai", path: "packages/ui/src/ai/ApprovalCard.tsx" }]; }),
-    /requires manifest\.components to be empty[\s\S]*upgrade docs\/design\/ui-manifest\.json and tests\/design-system\.test\.ts with real export, example, and layer-dependency verification/,
+    "fabricated nonexistent component",
+    (d) =>
+      mutateManifest(d, (m) => {
+        m.components = [
+          {
+            id: "ai/GhostCard",
+            name: "GhostCard",
+            layer: "ai",
+            entry: "packages/ui/src/ai/GhostCard.tsx",
+            barrel: "packages/ui/src/ai/index.ts",
+            exportName: "GhostCard",
+            props: [],
+            slots: [],
+            examples: [{ name: "Default", file: "packages/ui/src/ai/GhostCard.examples.tsx", exportName: "Default" }],
+          },
+        ];
+      }),
+    /entry file does not exist \(fabricated declaration\)/,
   );
-  for (const [label, relPath, content] of [
-    ["packages/ui/src TSX", "packages/ui/src/components/Button.tsx", "export const Button = () => null;\n"],
-    ["apps/web/src TSX", "apps/web/src/App.tsx", "export function App() { return null; }\n"],
-    ["apps/ui-docs/src TS", "apps/ui-docs/src/main.ts", "export {};\n"],
-    ["packages/ui outside src", "packages/ui/components/Button.tsx", "export const Button = () => null;\n"],
-    ["apps/web root HTML", "apps/web/index.html", "<!doctype html>\n"],
-    ["apps/web package manifest", "apps/web/package.json", "{}\n"],
-    ["unlisted framework extension", "packages/ui/src/components/Card.vue", "<template></template>\n"],
-    ["unlisted doc extension", "apps/ui-docs/src/button.mdx", "# Button\n"],
-    ["extensionless script", "packages/ui/src/nested/script", "#!/bin/sh\n"],
-    ["non-logo file beside logos", "apps/web/public/extra.svg", "<svg></svg>\n"],
-  ] as const) {
-    assertFixtureFails(t, label, (d) => {
-      const full = path.join(d, relPath);
-      fs.mkdirSync(path.dirname(full), { recursive: true });
-      fs.writeFileSync(full, content, "utf8");
-    }, /v1 Logo-only stage forbids unguarded TS\/TSX or runtime source implementation[\s\S]*upgrade docs\/design\/ui-manifest\.json and tests\/design-system\.test\.ts with real export, example, and layer-dependency verification/);
+
+  assert7LayerFails(
+    t,
+    "type-only fake export declared as component",
+    (d) => {
+      writeFixtureFile(d, "packages/ui/src/components/Ghost.tsx", "export type Ghost = { id: string };\n");
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/index.ts",
+        `export { Button } from "./Button.tsx";\nexport type { Ghost } from "./Ghost.tsx";\n`,
+      );
+      mutateManifest(d, (m) => {
+        (m.components as unknown[]).push({
+          id: "components/Ghost",
+          name: "Ghost",
+          layer: "components",
+          entry: "packages/ui/src/components/Ghost.tsx",
+          barrel: "packages/ui/src/components/index.ts",
+          exportName: "Ghost",
+          props: [],
+          slots: [],
+          examples: [{ name: "PrimaryAction", file: "packages/ui/src/components/Button.examples.tsx", exportName: "PrimaryAction" }],
+        });
+      });
+    },
+    /does not have a real non-type-only export 'Ghost'/,
+  );
+
+  assertLogoOnlyFails(
+    t,
+    "illegal component layer 'application'",
+    (d) =>
+      mutateManifest(d, (m) => {
+        m.components = [
+          {
+            id: "application/AppShell",
+            name: "AppShell",
+            layer: "application",
+            entry: "apps/web/src/App.tsx",
+            barrel: "apps/web/src/index.ts",
+            exportName: "AppShell",
+            props: [],
+            slots: [],
+            examples: [{ name: "Default", file: "apps/ui-docs/src/examples/AppShell.examples.tsx", exportName: "Default" }],
+          },
+        ];
+      }),
+    /has invalid layer 'application'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "stealth component exported from barrel without updating manifest",
+    (d) => {
+      writeFixtureFile(d, "packages/ui/src/components/Badge.tsx", `export function Badge({ text }: { text: string }) { return <span>{text}</span>; }\n`);
+      writeFixtureFile(d, "packages/ui/src/components/Badge.examples.tsx", `import { Badge } from "./Badge.tsx";\nexport function Default() { return <Badge text="New" />; }\n`);
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/index.ts",
+        `export { Button } from "./Button.tsx";\nexport { Badge } from "./Badge.tsx";\n`,
+      );
+    },
+    /out of sync with generated manifest/,
+  );
+});
+
+test("DESIGN-SYSTEM-V2 (negative 2): Rejects missing deterministic examples and examples/Studio leaking fetch, daemon, WebSocket, or storage I/O", (t) => {
+  assert7LayerFails(
+    t,
+    "component missing deterministic example file",
+    (d) => {
+      fs.rmSync(path.join(d, "packages/ui/src/components/Button.examples.tsx"));
+    },
+    /missing a deterministic \*\.examples\.tsx file/,
+  );
+
+  assert7LayerFails(
+    t,
+    "empty example file with zero exports",
+    (d) => {
+      writeFixtureFile(d, "packages/ui/src/components/Button.examples.tsx", "export {};\n");
+    },
+    /missing a deterministic \*\.examples\.tsx file with at least one exported example/,
+  );
+
+  assert7LayerFails(
+    t,
+    "example calling fetch()",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.examples.tsx",
+        `import { Button } from "./Button.tsx";
+export function PrimaryAction() {
+  void fetch("/api/notes");
+  return <Button label="Confirm" />;
+}
+`,
+      );
+    },
+    /deterministic component example.*forbids runtime network\/storage I\/O 'fetch'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "example destructuring globalThis.fetch",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.examples.tsx",
+        `import { Button } from "./Button.tsx";
+export function PrimaryAction() {
+  const { fetch: run } = globalThis;
+  void run("/api/notes");
+  return <Button label="Confirm" />;
+}
+`,
+      );
+    },
+    /forbids destructuring network\/storage I\/O 'globalThis\.fetch'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "example reading localStorage",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.examples.tsx",
+        `import { Button } from "./Button.tsx";
+export function PrimaryAction() {
+  const label = localStorage.getItem("btn") ?? "Confirm";
+  return <Button label={label} />;
+}
+`,
+      );
+    },
+    /deterministic component example.*forbids runtime network\/storage I\/O 'localStorage'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "example importing apps/daemon",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.examples.tsx",
+        `import { daemon } from "../../../../apps/daemon/src/index.ts";
+import { Button } from "./Button.tsx";
+export function PrimaryAction() {
+  return <Button label={String(daemon)} />;
+}
+`,
+      );
+    },
+    /imported forbidden app\/state\/daemon dependency/,
+  );
+
+  assert7LayerFails(
+    t,
+    "Studio app calling fetch()",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "apps/ui-docs/src/App.tsx",
+        `export function StudioApp() {
+  void fetch("http://localhost:4731/health");
+  return <main />;
+}
+`,
+      );
+    },
+    /apps\/ui-docs Studio.*forbids runtime network\/storage I\/O 'fetch'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "Studio app importing zustand / daemon client",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "apps/ui-docs/src/App.tsx",
+        `import { create } from "zustand";
+export const useStore = create(() => ({ ok: true }));
+`,
+      );
+    },
+    /imported forbidden app\/state\/daemon dependency 'zustand'/,
+  );
+});
+
+test("DESIGN-SYSTEM-V2 (negative 3): Rejects application bypassing components to import primitives or @base-ui/react / adapter packages", (t) => {
+  assert7LayerFails(
+    t,
+    "apps/web relative import to primitives",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "apps/web/src/App.tsx",
+        `import { ButtonBase } from "../../../packages/ui/src/primitives/index.ts";
+export function App() { return <ButtonBase>Raw</ButtonBase>; }
+`,
+      );
+    },
+    /forbidden bypass dependency: 'application' cannot import 'primitives' directly/,
+  );
+
+  assert7LayerFails(
+    t,
+    "apps/web bare @silan/ui/primitives import",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "apps/web/src/App.tsx",
+        `import { ButtonBase } from "@silan/ui/primitives";
+export function App() { return <ButtonBase>Raw</ButtonBase>; }
+`,
+      );
+    },
+    /forbidden bypass dependency: 'application' cannot import 'primitives' directly/,
+  );
+
+  assert7LayerFails(
+    t,
+    "apps/web direct @base-ui/react import",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "apps/web/src/App.tsx",
+        `import { Button } from "@base-ui/react/button";
+export function App() { return <Button>Bypass</Button>; }
+`,
+      );
+    },
+    /directly imported primitives adapter package '@base-ui\/react\/button'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "apps/web dynamic import('@base-ui/react/dialog')",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "apps/web/src/App.tsx",
+        `export const load = () => import("@base-ui/react/dialog");
+`,
+      );
+    },
+    /directly imported primitives adapter package '@base-ui\/react\/dialog'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "apps/web reaching into internal non-barrel component file",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "apps/web/src/App.tsx",
+        `import { Button } from "../../../packages/ui/src/components/Button.tsx";
+export function App() { return <Button label="Bypass" />; }
+`,
+      );
+    },
+    /must consume public layer exports/,
+  );
+
+  assert7LayerFails(
+    t,
+    "packages/ui root index.ts re-exporting primitives (application bypass attempt)",
+    (d) => {
+      writeFixtureFile(d, "packages/ui/src/index.ts", `export { ButtonBase } from "./primitives/index.ts";\n`);
+    },
+    /root barrel '@silan\/ui' cannot re-export layer 'primitives'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "components bypassing primitives to import @base-ui/react directly",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.tsx",
+        `import { Button as BaseButton } from "@base-ui/react/button";
+export function Button({ label }: { label: string }) { return <BaseButton>{label}</BaseButton>; }
+`,
+      );
+    },
+    /directly imported primitives adapter package '@base-ui\/react\/button'/,
+  );
+});
+
+test("DESIGN-SYSTEM-V2 (negative 4): Rejects reverse/cross-layer imports inside packages/ui, node:* builtins, backend rings, stores, and network I/O", (t) => {
+  assert7LayerFails(
+    t,
+    "reverse layer import (components -> ai)",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.tsx",
+        `import { ApprovalCard } from "../ai/index.ts";
+export function Button({ label }: { label: string }) {
+  return <ApprovalCard question={label} confirmLabel={label} />;
+}
+`,
+      );
+    },
+    /reverse layer dependency forbidden: 'components' \(rank 2\) cannot import higher layer 'ai' \(rank 3\)/,
+  );
+
+  assert7LayerFails(
+    t,
+    "CSS @import reverse layer bypass (components -> ai)",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.module.css",
+        `@import "../ai/ApprovalCard.module.css";
+.root { color: var(--color-text-primary); }
+`,
+      );
+    },
+    /reverse layer dependency forbidden: 'components' \(rank 2\) cannot import higher layer 'ai' \(rank 3\)/,
+  );
+
+  assert7LayerFails(
+    t,
+    "sibling cross-layer import (brand -> primitives)",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "packages/ui/src/brand/Mark.tsx",
+        `import { ButtonBase } from "../primitives/index.ts";
+export function Mark() { return <ButtonBase>Silan</ButtonBase>; }
+`,
+      );
+      writeFixtureFile(d, "packages/ui/src/brand/Mark.examples.tsx", `import { Mark } from "./Mark.tsx";\nexport function Default() { return <Mark />; }\n`);
+      writeFixtureFile(d, "packages/ui/src/brand/index.ts", `export { Mark } from "./Mark.tsx";\n`);
+    },
+    /forbidden cross-layer dependency: 'brand' cannot import 'primitives'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "packages/ui importing node:fs",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.tsx",
+        `import fs from "node:fs";
+export function Button({ label }: { label: string }) { return <button>{label}{String(Boolean(fs))}</button>; }
+`,
+      );
+    },
+    /forbidden Node builtin 'node:fs'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "packages/ui importing packages/kernel",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.tsx",
+        `import { kernel } from "../../../kernel/src/index.ts";
+export function Button({ label }: { label: string }) { return <button>{label}{String(kernel)}</button>; }
+`,
+      );
+    },
+    /imported forbidden backend\/kernel ring 'packages\/kernel'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "packages/ui importing packages/vm",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.tsx",
+        `import { vm } from "../../../vm/src/index.ts";
+export function Button({ label }: { label: string }) { return <button>{label}{String(vm)}</button>; }
+`,
+      );
+    },
+    /imported forbidden backend\/kernel ring 'packages\/vm'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "packages/ui importing apps/daemon",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.tsx",
+        `import { daemon } from "../../../../apps/daemon/src/index.ts";
+export function Button({ label }: { label: string }) { return <button>{label}{String(daemon)}</button>; }
+`,
+      );
+    },
+    /imported forbidden app\/state\/daemon dependency/,
+  );
+
+  assert7LayerFails(
+    t,
+    "packages/ui calling fetch()",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.tsx",
+        `export function Button({ label }: { label: string }) {
+  return <button onClick={() => void fetch("/api/run")}>{label}</button>;
+}
+`,
+      );
+    },
+    /packages\/ui pure UI layer.*forbids runtime network\/storage I\/O 'fetch'/,
+  );
+
+  {
+    const tmpRoot = createValid7LayerFixture(t);
+    writeFixtureFile(
+      tmpRoot,
+      "packages/ui/src/components/Button.tsx",
+      `export function Button({ label }: { label: string }) {
+  const open = () => {
+    new WebSocket("ws://localhost:4731/ws");
+    new EventSource("/events");
+  };
+  return <button onClick={open}>{label}</button>;
+}
+`,
+    );
+    const result = validateDesignSystem(tmpRoot);
+    assert.ok(result.errors.some((e) => /forbids runtime network\/storage I\/O 'WebSocket'/.test(e)));
+    assert.ok(result.errors.some((e) => /forbids runtime network\/storage I\/O 'EventSource'/.test(e)));
+  }
+
+  assert7LayerFails(
+    t,
+    "packages/ui importing zustand store",
+    (d) => {
+      writeFixtureFile(
+        d,
+        "packages/ui/src/components/Button.tsx",
+        `import { useStore } from "zustand";
+export function Button({ label }: { label: string }) { return <button>{label}{String(Boolean(useStore))}</button>; }
+`,
+      );
+    },
+    /imported forbidden app\/state\/daemon dependency 'zustand'/,
+  );
+});
+
+test("DESIGN-SYSTEM-V2 (negative 5): CSS AST & JSX inline style guard catches hardcoded colors, border-radius, backdrop blur, vh/dvh/svh/lvh, out-of-range font-weight, and ghost tokens", (t) => {
+  const cssCases: ReadonlyArray<readonly [string, string, RegExp]> = [
+    ["hardcoded hex #2563EB", `.root { background: #2563EB; }\n`, /hardcoded color '#2563EB'/],
+    ["hardcoded rgb()", `.root { color: rgb(20, 22, 25); }\n`, /hardcoded color 'rgb\('/],
+    ["hardcoded hsl()", `.root { color: hsl(210, 50%, 50%); }\n`, /hardcoded color 'hsl\('/],
+    ["hardcoded oklch()", `.root { color: oklch(0.5 0.11 245); }\n`, /hardcoded color 'oklch\('/],
+    ["hardcoded named color", `.root { color: red; }\n`, /hardcoded named color 'red'/],
+    ["hardcoded border-radius: 14px", `.root { border-radius: 14px; }\n`, /hardcoded border-radius value '14px'/],
+    ["hardcoded raw px inside calc border-radius", `.root { border-radius: calc(var(--radius-lg) - 4px); }\n`, /hardcoded border-radius value '4px'/],
+    ["backdrop-filter: blur(12px)", `.root { backdrop-filter: blur(12px); }\n`, /forbids 'backdrop-filter: blur\(12px\)'/],
+    ["-webkit-backdrop-filter: blur(8px)", `.root { -webkit-backdrop-filter: saturate(180%) blur(8px); }\n`, /forbids '-webkit-backdrop-filter:/],
+    ["filter: blur(4px)", `.root { filter: blur(4px); }\n`, /forbids 'filter: blur\(4px\)'/],
+    ["height: 100vh", `.root { height: 100vh; }\n`, /forbids viewport height unit '100vh'/],
+    ["min-height: 100dvh", `.root { min-height: 100dvh; }\n`, /forbids viewport height unit '100dvh'/],
+    ["max-height: 90svh", `.root { max-height: 90svh; }\n`, /forbids viewport height unit '90svh'/],
+    ["height: calc(100lvh - 48px)", `.root { height: calc(100lvh - 48px); }\n`, /forbids viewport height unit '100lvh'/],
+    ["font-weight: 100", `.root { font-weight: 100; }\n`, /out-of-range font-weight '100'/],
+    ["font-weight: 200", `.root { font-weight: 200; }\n`, /out-of-range font-weight '200'/],
+    ["font-weight: 300", `.root { font-weight: 300; }\n`, /out-of-range font-weight '300'/],
+    ["font-weight: 800", `.root { font-weight: 800; }\n`, /out-of-range font-weight '800'/],
+    ["font-weight: 900", `.root { font-weight: 900; }\n`, /out-of-range font-weight '900'/],
+    ["ghost undeclared CSS token", `.root { color: var(--color-nonexistent); }\n`, /undeclared CSS token '--color-nonexistent'/],
+  ];
+
+  for (const [label, css, expected] of cssCases) {
+    assert7LayerFails(
+      t,
+      `CSS (${label})`,
+      (d) => writeFixtureFile(d, "packages/ui/src/components/Button.module.css", css),
+      expected,
+    );
+  }
+
+  // Also ensure apps/web CSS and foundation/tokens.css enforce forbidden viewport height & blur rules
+  assert7LayerFails(
+    t,
+    "apps/web CSS hardcoded #2563EB",
+    (d) => writeFixtureFile(d, "apps/web/src/App.module.css", `.viewport { background: #2563EB; }\n`),
+    /hardcoded color '#2563EB'/,
+  );
+  assert7LayerFails(
+    t,
+    "foundation/tokens.css smuggling 100vh",
+    (d) => {
+      const p = path.join(d, "packages/ui/src/foundation/tokens.css");
+      fs.appendFileSync(p, "\n:root { --bad-height: 100vh; }\n", "utf8");
+    },
+    /forbids viewport height unit '100vh'/,
+  );
+
+  assert7LayerFails(
+    t,
+    "foundation/tokens.css smuggling blur(12px) in custom property",
+    (d) => {
+      const p = path.join(d, "packages/ui/src/foundation/tokens.css");
+      fs.appendFileSync(p, "\n:root { --glass-blur: blur(12px); }\n", "utf8");
+    },
+    /forbids blur\(\.\.\.\) inside custom property '--glass-blur:/,
+  );
+
+  // JSX inline style anti-bypass check: assert ALL 5 drift classes are individually caught
+  {
+    const tmpRoot = createValid7LayerFixture(t);
+    writeFixtureFile(
+      tmpRoot,
+      "packages/ui/src/components/Button.tsx",
+      `export function Button({ label }: { label: string }) {
+  return (
+    <button style={{ backgroundColor: "#2563EB", borderRadius: 14, backdropFilter: "blur(12px)", height: "100vh", fontWeight: 300 }}>
+      {label}
+    </button>
+  );
+}
+`,
+    );
+    const result = validateDesignSystem(tmpRoot);
+    assert.ok(result.errors.some((e) => /JSX inline style hardcoded color '#2563EB'/.test(e)));
+    assert.ok(result.errors.some((e) => /JSX inline style 'borderRadius: 14' forbids hardcoded numeric border-radius/.test(e)));
+    assert.ok(result.errors.some((e) => /JSX inline style 'backdropFilter' forbids blur/.test(e)));
+    assert.ok(result.errors.some((e) => /JSX inline style 'height' forbids viewport height unit/.test(e)));
+    assert.ok(result.errors.some((e) => /JSX inline style out-of-range font-weight '300'/.test(e)));
   }
 });
 
-test("DESIGN-SYSTEM-V1 (negative): Rejects banned legacy brand terms in ui-manifest.json (raw and Unicode-escaped)", (t) => {
-  const sampleTerm = BANNED_BRAND_TERMS[0];
-  assert.ok(sampleTerm, "Expected canonical BANNED_BRAND_TERMS from scripts/brand-terms.ts");
-  assertFixtureFails(t, "raw banned term", (d) => mutateManifest(d, (m) => { (m.assets as string[]).push(`packages/ui/logo/${sampleTerm}.svg`); }), /banned legacy brand term/);
-  const escaped = [...sampleTerm].map((ch) => `\\u${ch.codePointAt(0)!.toString(16).padStart(4, "0")}`).join("");
-  assertFixtureFails(t, "escaped banned term", (d) => {
-    const manifestPath = path.join(d, MANIFEST_REL_PATH);
-    fs.writeFileSync(manifestPath, fs.readFileSync(manifestPath, "utf8").replace('"components": []', `"components": ["${escaped}"]`), "utf8");
-  }, /escaped banned legacy brand term/);
+test("DESIGN-SYSTEM-V2 (negative 6): Rejects unauthorized directories, extensions, stray files, and symlinks under packages/ui, apps/web, and apps/ui-docs", (t) => {
+  for (const [label, relPath, content, expected] of [
+    ["packages/ui outside src/logo", "packages/ui/components/Button.tsx", "export const Button = () => null;\n", /Unauthorized directory under packages\/ui/],
+    ["unknown layer dir under packages/ui/src", "packages/ui/src/nested/script", "#!/bin/sh\n", /Unauthorized layer directory 'nested'/],
+    ["unlisted .vue extension", "packages/ui/src/components/Card.vue", "<template></template>\n", /Unauthorized file extension '\.vue'/],
+    ["unlisted .mdx extension in Studio", "apps/ui-docs/src/button.mdx", "# Button\n", /Unauthorized file extension '\.mdx'/],
+    ["stray root file under packages/ui/src", "packages/ui/src/stray.ts", "export const x = 1;\n", /Unauthorized file directly under packages\/ui\/src/],
+    ["stray file at packages/ui root", "packages/ui/hack.sh", "#!/bin/sh\n", /Unauthorized file at packages\/ui root/],
+    ["unregistered logo beside retained logos", "apps/web/public/extra.svg", "<svg></svg>\n", /unregistered in manifest\.assets/],
+  ] as const) {
+    assert7LayerFails(
+      t,
+      label,
+      (d) => writeFixtureFile(d, relPath, content),
+      expected,
+    );
+  }
+
+  assert7LayerFails(
+    t,
+    "symlink inside packages/ui/src/components",
+    (d) => {
+      fs.symlinkSync(
+        path.join(d, "packages/ui/src/components/Button.tsx"),
+        path.join(d, "packages/ui/src/components/LinkButton.tsx"),
+      );
+    },
+    /Unauthorized symlink in frontend root 'packages\/ui'/,
+  );
 });

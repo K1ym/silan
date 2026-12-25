@@ -49,6 +49,8 @@
     "@types/node": "^26.6.12",
     "@types/nodemailer": "^8.0.2",
     "@types/ws": "^8.18.2",
+    "oxc-parser": "^0.164.0",
+    "postcss": "^8.5.35",
     "typescript": "^7.0.2"
   }
 }
