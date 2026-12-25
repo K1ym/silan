@@ -300,6 +300,52 @@ export function buildWhitelistedEnv(extra: Record<string, string | undefined> = 
   return env;
 }
 
+export const EXTERNAL_EXECUTOR_HISTORY_MAX_MESSAGES = 12;
+export const EXTERNAL_EXECUTOR_HISTORY_MAX_CHARS = 8_000;
+
+export interface SelectedExternalHistoryEntry {
+  readonly role: "user" | "assistant";
+  readonly text: string;
+}
+
+function extractModelTurnMessageText(content: ModelTurnMessage["content"]): string {
+  if (typeof content === "string") return content;
+  return content
+    .filter((b): b is { type: "text"; text: string } => Boolean(b && b.type === "text" && typeof b.text === "string"))
+    .map((b) => b.text)
+    .join("\n");
+}
+
+/**
+ * Selects bounded prior `user`/`assistant` plain-text entries from caller-authorized `req.history`.
+ * Strips `system`, `toolResult`, `toolCalls`, `isCurrentTurn`, empty text, and a trailing `user` duplicate of `currentPrompt`.
+ */
+export function selectExternalExecutorHistoryEntries(
+  history: readonly ModelTurnMessage[] | undefined,
+  currentPrompt?: string,
+  maxMessages = EXTERNAL_EXECUTOR_HISTORY_MAX_MESSAGES,
+): SelectedExternalHistoryEntry[] {
+  if (!history || history.length === 0 || maxMessages <= 0) return [];
+  const eligible: SelectedExternalHistoryEntry[] = [];
+  for (const msg of history) {
+    if (msg.isCurrentTurn === true) continue;
+    if (msg.role !== "user" && msg.role !== "assistant") continue;
+    const text = extractModelTurnMessageText(msg.content).trim();
+    if (!text) continue;
+    eligible.push({ role: msg.role, text });
+  }
+  const normalizedPrompt = (currentPrompt ?? "").trim();
+  if (
+    normalizedPrompt.length > 0 &&
+    eligible.length > 0 &&
+    eligible[eligible.length - 1]!.role === "user" &&
+    eligible[eligible.length - 1]!.text === normalizedPrompt
+  ) {
+    eligible.pop();
+  }
+  return eligible.length > maxMessages ? eligible.slice(-maxMessages) : eligible;
+}
+
 export function assertOutboundPromptClean(
   scanner: PreSendSecretScanner | undefined,
   req: Partial<
@@ -313,10 +359,12 @@ export function assertOutboundPromptClean(
       | "s2PromptBundle"
       | "dynamicContext"
       | "prompt"
+      | "history"
     >
   >,
 ): void {
   const active = scanner ?? getPatternOnlySecretScanner();
+  const selectedHistory = selectExternalExecutorHistoryEntries(req.history, req.prompt);
   const segments: Array<string | undefined> = [
     req.staticSystemPrefix,
     ...(req.staticSystemSections ? Object.values(req.staticSystemSections) : []),
@@ -325,6 +373,7 @@ export function assertOutboundPromptClean(
     ...(req.s2WorkspaceSummary?.capabilitiesSummary ?? []),
     ...(req.s2ExtraGuidelines ?? []),
     req.dynamicContext,
+    ...selectedHistory.map((e) => e.text),
     req.prompt,
   ];
   if (req.s2PromptBundle) {

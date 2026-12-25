@@ -26,3 +26,52 @@ jobs:
         run: npm test
       - name: Run deterministic v0.2 blind eval stop-loss gate
         run: npm run eval:v02
+
+  verify-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: |
+            package-lock.json
+            packages/*/package-lock.json
+            apps/*/package-lock.json
+      - name: Verify retained Silan logos and retired frontend asset boundary
+        run: node --test tests/brand-boundary.test.ts
+      - name: Install root dependencies for cross-package test imports
+        if: hashFiles('apps/web/package.json') != ''
+        run: npm ci
+      - name: Install packages/ui dependencies
+        if: hashFiles('packages/ui/package.json') != ''
+        working-directory: packages/ui
+        run: npm ci
+      - name: Typecheck and test packages/ui
+        if: hashFiles('packages/ui/package.json') != ''
+        working-directory: packages/ui
+        run: |
+          npm run typecheck
+          npm test
+      - name: Install apps/web dependencies
+        if: hashFiles('apps/web/package.json') != ''
+        working-directory: apps/web
+        run: npm ci
+      - name: Typecheck, test, and build apps/web
+        if: hashFiles('apps/web/package.json') != ''
+        working-directory: apps/web
+        run: |
+          npm run typecheck
+          npm test
+          npm run build
+      - name: Install apps/ui-docs dependencies
+        if: hashFiles('apps/ui-docs/package.json') != ''
+        working-directory: apps/ui-docs
+        run: npm ci
+      - name: Typecheck and build apps/ui-docs
+        if: hashFiles('apps/ui-docs/package.json') != ''
+        working-directory: apps/ui-docs
+        run: |
+          npm run typecheck
+          npm run build

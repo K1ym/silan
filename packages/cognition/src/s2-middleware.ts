@@ -1,6 +1,6 @@
 import { capAllows, type ActionDescriptor, type Right } from "../../kernel/src/index.ts";
 import { invoke, type Program } from "../../vm/src/index.ts";
-import type { S2FilesPatchBatchInput, S2NoteEditOp, S2SoftHarnessPolicy, S2ToolName } from "../../contracts/src/index.ts";
+import { IdSchema, type S2FilesPatchBatchInput, type S2NoteEditOp, type S2SoftHarnessPolicy, type S2ToolName } from "../../contracts/src/index.ts";
 import {
   getS2ToolDescriptors, validateS2ToolArgs,
   type S2ActivateToolsArgs, type S2DocCatalogArgs, type S2DocReadWindowArgs, type S2DocSearchArgs,
@@ -16,6 +16,25 @@ import {
 } from "./s2-kernel-helpers.ts";
 
 export const S2_SAFE_TOOL_NAME_RX = /^[a-zA-Z0-9_-]{1,64}$/;
+
+function extractCommittedNotePatchTrace(
+  toolName: string,
+  traceStatus: "ok" | "error" | "blocked" | "suspended",
+  output: unknown,
+): { noteId: string; noteRevision?: number } | null {
+  if (toolName !== "note_patch_blocks" || traceStatus !== "ok") return null;
+  if (!output || typeof output !== "object" || Array.isArray(output)) return null;
+  const obj = output as Record<string, unknown>;
+  if (obj.ok === false || Boolean(obj.error)) return null;
+  if (typeof obj.status === "string" && obj.status !== "ok" && obj.status !== "committed") return null;
+  const parsedId = IdSchema.safeParse(obj.noteId);
+  if (!parsedId.success) return null;
+  if (obj.revision !== undefined) {
+    if (typeof obj.revision !== "number" || !Number.isSafeInteger(obj.revision) || obj.revision < 1) return null;
+    return { noteId: parsedId.data, noteRevision: obj.revision };
+  }
+  return { noteId: parsedId.data };
+}
 
 export type S2ExecutableToolOutcome =
   | { readonly ok: true; readonly output: unknown; readonly suspendedFiberId?: string | null; readonly batchId?: string; readonly activatedTools?: readonly S2ToolDescriptor[] }
@@ -220,13 +239,16 @@ export function runS2ToolCall(params: {
         const suspendedFiberId = dispatched.suspendedFiberId ?? null;
         const statusVal = typeof output === "object" && output !== null && "status" in output ? (output as { status?: string }).status : undefined;
         const isError = statusVal === "rolled_back" || statusVal === "compensation_incomplete";
+        const traceStatus = suspendedFiberId ? "suspended" : isError ? "error" : "ok";
+        const committedNote = extractCommittedNotePatchTrace(activeDesc.name, traceStatus, output);
         outcome = {
           callId: call.id, toolName: activeDesc.name, content: formatToolPayload(output), isError, suspendedFiberId, batchId, activatedTools,
           trace: {
             stepIndex, callId: call.id, toolName: activeDesc.name, effectClass: activeDesc.effectClass,
-            status: suspendedFiberId ? "suspended" : isError ? "error" : "ok",
+            status: traceStatus,
             durationMs: Math.max(0, nowMs() - started), compacted: false,
             ...(batchId ? { batchId } : {}), ...(suspendedFiberId ? { fiberId: suspendedFiberId } : {}),
+            ...(committedNote ? { noteId: committedNote.noteId, ...(committedNote.noteRevision !== undefined ? { noteRevision: committedNote.noteRevision } : {}) } : {}),
           },
         };
       }
@@ -246,6 +268,10 @@ export function runS2ToolCall(params: {
         outcome = failOutcome(activeDesc.name, activeDesc.effectClass, "error", err instanceof Error ? err.message : String(err), started);
         break;
       }
+    }
+    if (outcome.trace.status !== "ok" && (outcome.trace.noteId !== undefined || outcome.trace.noteRevision !== undefined)) {
+      const { noteId: _dropNoteId, noteRevision: _dropNoteRev, ...cleanTrace } = outcome.trace;
+      outcome = { ...outcome, trace: cleanTrace };
     }
     return finish(outcome);
   });

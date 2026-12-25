@@ -22,7 +22,7 @@ import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../.
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
 import { createOpenAiCompatibleProvider } from "../model/openai-compatible.ts";
 import { BudgetExceededError } from "../model/spend-tracker.ts";
-import { sanitizeExternalExecutorStepRequest } from "./s2-adapter-helpers.ts";
+import { formatExternalExecutorHistory, sanitizeExternalExecutorStepRequest } from "./s2-adapter-helpers.ts";
 import {
   createExecutorStreamRedactors,
   createIsolatedTempDir,
@@ -204,6 +204,9 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       ? { cwd: req.worktreeDir!, isTemp: false, cleanup: () => {} }
       : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
     const resumeSession = this.loadVerifiedResumeSession(req);
+    const historyContext = resumeSession
+      ? ""
+      : formatExternalExecutorHistory(req.history, { currentPrompt: req.prompt });
     const keyBuf = resolveStepApiKeyBuffer(req);
     const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor);
     let launch: ExecutorIsolationLaunchResult | null = null;
@@ -274,6 +277,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
         ...(req.customGateway ? { customGateway: { ...req.customGateway, apiKey: undefined } } : {}),
         staticSystemPrefix: req.staticSystemPrefix,
         dynamicContext: req.dynamicContext,
+        ...(historyContext ? { historyContext } : {}),
         prompt: req.prompt,
         cwd: isolatedCwd.cwd,
         agentDir: "/tmp/silan-pi-agent",
@@ -369,6 +373,9 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
     const agentDir = createIsolatedTempDir("silan-pi-agent-");
     const filteredCustomTools = filterPiCustomTools(this.customTools, req.allowedTools, req.capCeiling);
     const resumeSession = this.loadVerifiedResumeSession(req);
+    const historyContext = resumeSession
+      ? ""
+      : formatExternalExecutorHistory(req.history, { currentPrompt: req.prompt });
     let sessionManager = SessionManager.inMemory(isolatedCwd.cwd);
     if (resumeSession) {
       const fileEntries: FileEntry[] = resumeSession.header ? [resumeSession.header, ...resumeSession.entries] : resumeSession.entries;
@@ -504,6 +511,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       const schemaNote = req.outputSchema ? `\n[Output JSON Schema]\n${JSON.stringify(req.outputSchema)}` : "";
       const fullPrompt = [
         req.dynamicContext ? `[Context Manifest]\n${req.dynamicContext}` : "",
+        historyContext,
         `[Task]\n${req.prompt}${schemaNote}`,
       ].filter(Boolean).join("\n\n");
 

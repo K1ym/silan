@@ -1,20 +1,26 @@
 import type { ToolCall } from "@earendil-works/pi-ai";
 import {
+  computeCoEditManifestDigest,
   createBuiltinS2ToolRegistry,
   type S2HistoryMessage,
   type S2ToolRegistry,
 } from "../../../../packages/cognition/src/index.ts";
 import {
+  BatchCoEditManifestSchema,
+  S2PersistedTurnTrajectorySchema,
   S2SuspendedFiberStateSchema,
   type Bot,
   type BotCapPreset,
+  type S2ExecutionTrace,
   type S2PersistedHistoryMessage,
   type S2PersistedVaultEntry,
   type S2SoftHarnessPolicy,
+  type S2ToolCallTrace,
   type Space,
   type ThinkingEffort,
   type TurnWeight,
 } from "../../../../packages/contracts/src/index.ts";
+import { NoteBoundaryError } from "../../../../packages/notes/src/index.ts";
 import {
   CompartmentEnvelopeStore,
   assertArtifactsDirIntegrity,
@@ -29,8 +35,11 @@ import type { OutputRedactor } from "../../../../packages/secrets/src/index.ts";
 import { computeSpaceMandateFingerprint } from "../services/trust-cells.ts";
 import { isBotCompartmentShredded, isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { discoverSpaceMcpS2Tools } from "./mcp-plugin.ts";
+import { isS2FiberShredded } from "./saga-backend.ts";
 import type { RuntimeS2RunConfig } from "./space-instructions.ts";
 import {
+  buildTraceArtifactId,
+  isPersistedOriginExcluded,
   loadRecentS2Trajectories,
   loadS2ConversationVault,
   saveS2ConversationVault,
@@ -286,6 +295,228 @@ export async function prepareS2TurnHydrationAndMcp(params: {
   return { s2ToolRegistry: registry, authorizedTools, initialMountedTools, enrichedHistory, initialVaultEntries };
 }
 
+const COMMITTED_CONTINUATION_BATCH_STATUSES = new Set<string>([
+  "committed",
+  "undone",
+  "undo_partial_conflict",
+]);
+
+/**
+ * On a verified same-(space, conversation, turn, run, actor) continuation (`priorStepsOffset !== undefined`),
+ * carries forward ONLY verified committed direct note writes and verifiable committed note-bearing batch refs
+ * from the prior `s2_trace_<turnId>` without resurrecting old suspended fibers, approvals, staged/rejected/
+ * ambiguous batches, raw text, or purged/excluded origins.
+ */
+function mergePriorContinuationTrace(params: {
+  deps: RouteSafeDaemonDeps;
+  space: Space | null;
+  bot: Bot | null;
+  compartmentId: string;
+  conversationId: string;
+  turnId: string;
+  runId: string;
+  actorId: string;
+  priorStepsOffset?: number;
+  nextTrace: S2ExecutionTrace;
+}): S2ExecutionTrace {
+  const { deps, space, bot, compartmentId, conversationId, turnId, runId, actorId, nextTrace } = params;
+  if (
+    params.priorStepsOffset === undefined ||
+    space === null ||
+    bot !== null ||
+    space.spaceKind !== "personal" ||
+    space.status !== "active" ||
+    space.lifecycleState !== "active" ||
+    space.archivedAtMs !== null ||
+    space.compartmentId !== compartmentId ||
+    deps.kernel.isClockTrapped()
+  ) {
+    return nextTrace;
+  }
+
+  const { excludedBotIds, excludedCompartmentIds } = collectShreddedExclusions(deps);
+  if (excludedCompartmentIds.has(compartmentId)) return nextTrace;
+
+  let envStore: CompartmentEnvelopeStore;
+  let rawPrior: unknown;
+  try {
+    assertArtifactsDirIntegrity(deps.dataDir, compartmentId);
+    envStore = new CompartmentEnvelopeStore({ dataDir: deps.dataDir, kernel: deps.kernel });
+    rawPrior = envStore.loadCompartmentArtifact<unknown>(compartmentId, "sessions", buildTraceArtifactId(turnId));
+  } catch {
+    return nextTrace;
+  }
+  if (!rawPrior) return nextTrace;
+
+  const parsedPrior = S2PersistedTurnTrajectorySchema.safeParse(rawPrior);
+  if (!parsedPrior.success) return nextTrace;
+  const prior = parsedPrior.data;
+  if (
+    prior.turnId !== turnId ||
+    prior.runId !== runId ||
+    prior.trace.runId !== runId ||
+    prior.conversationId !== conversationId ||
+    prior.spaceId !== space.id ||
+    prior.compartmentId !== compartmentId ||
+    prior.actorId !== actorId ||
+    prior.botId !== null ||
+    prior.botCompartmentId !== null ||
+    prior.messages.some((m) => isPersistedOriginExcluded(m, excludedBotIds, excludedCompartmentIds))
+  ) {
+    return nextTrace;
+  }
+
+  const isLiveOwnedNote = (noteId: string): boolean => {
+    try {
+      const note = deps.noteStore.getNote(noteId, { spaceId: space.id });
+      return Boolean(
+        note &&
+          note.id === noteId &&
+          note.spaceId === space.id &&
+          note.compartmentId === compartmentId &&
+          note.wikiStatus !== "archived" &&
+          !excludedCompartmentIds.has(note.compartmentId),
+      );
+    } catch (err) {
+      if (err instanceof NoteBoundaryError) return false;
+      return false;
+    }
+  };
+
+  const isVerifiedCommittedNoteBatch = (batchId: string): boolean => {
+    let rawBatch: unknown;
+    try {
+      rawBatch = envStore.loadCompartmentArtifact<unknown>(compartmentId, "sessions", `batch_${batchId}`);
+    } catch {
+      return false;
+    }
+    if (!rawBatch) return false;
+    const parsedBatch = BatchCoEditManifestSchema.safeParse(rawBatch);
+    if (!parsedBatch.success) return false;
+    const batch = parsedBatch.data;
+    if (
+      !COMMITTED_CONTINUATION_BATCH_STATUSES.has(batch.status) ||
+      batch.batchId !== batchId ||
+      batch.spaceId !== space.id ||
+      batch.compartmentId !== compartmentId ||
+      batch.botId !== null ||
+      batch.botCompartmentId !== null ||
+      batch.actorId !== actorId ||
+      batch.actorScope !== "silan:brain" ||
+      batch.ownership.ownerSpaceId !== space.id ||
+      batch.ownership.ownerBotId !== null ||
+      batch.ownership.runId !== runId ||
+      (batch.fiberId !== null && isS2FiberShredded(deps.store, space.id, batch.fiberId)) ||
+      batch.ambiguousEffectIds.length > 0 ||
+      batch.notes.length === 0 ||
+      batch.priorNoteSnapshots.length === 0 ||
+      computeCoEditManifestDigest(batch) !== batch.manifestDigestSha256
+    ) {
+      return false;
+    }
+    const hasAmbiguousFile = batch.files.some((f) => {
+      if (f.commitState === "outcome_unknown") return true;
+      try {
+        const st = deps.kernel.getEffect(f.preassignedEffectId)?.state;
+        return st === "OutcomeUnknown" || st === "Dispatched";
+      } catch {
+        return true;
+      }
+    });
+    if (hasAmbiguousFile) return false;
+    const snapIds = new Set(batch.priorNoteSnapshots.map((s) => s.noteId));
+    return batch.notes.some((n) => snapIds.has(n.noteId) && isLiveOwnedNote(n.noteId));
+  };
+
+  const carriedCalls: S2ToolCallTrace[] = [];
+  const noteCallIdx = new Map<string, number>();
+  const carriedBatchIds: string[] = [];
+  const seenBatchIds = new Set<string>(nextTrace.batchIds);
+  for (const c of nextTrace.toolCalls) {
+    if (c.batchId) seenBatchIds.add(c.batchId);
+  }
+
+  for (const call of prior.trace.toolCalls) {
+    if (call.toolName === "note_patch_blocks" && call.status === "ok" && call.noteId) {
+      if (!isLiveOwnedNote(call.noteId)) continue;
+      const sanitized: S2ToolCallTrace = {
+        stepIndex: call.stepIndex,
+        callId: call.callId,
+        toolName: "note_patch_blocks",
+        effectClass: "reversible",
+        status: "ok",
+        durationMs: call.durationMs,
+        compacted: false,
+        noteId: call.noteId,
+        ...(call.noteRevision !== undefined ? { noteRevision: call.noteRevision } : {}),
+      };
+      const prevIdx = noteCallIdx.get(call.noteId);
+      if (prevIdx === undefined) {
+        noteCallIdx.set(call.noteId, carriedCalls.length);
+        carriedCalls.push(sanitized);
+      } else {
+        const prev = carriedCalls[prevIdx]!;
+        if (
+          sanitized.noteRevision !== undefined &&
+          (prev.noteRevision === undefined || sanitized.noteRevision >= prev.noteRevision)
+        ) {
+          carriedCalls[prevIdx] = sanitized;
+        }
+      }
+    } else if (
+      call.toolName === "files_patch_batch" &&
+      call.batchId &&
+      (call.status === "ok" || call.status === "suspended") &&
+      !seenBatchIds.has(call.batchId) &&
+      isVerifiedCommittedNoteBatch(call.batchId)
+    ) {
+      seenBatchIds.add(call.batchId);
+      carriedBatchIds.push(call.batchId);
+      carriedCalls.push({
+        stepIndex: call.stepIndex,
+        callId: call.callId,
+        toolName: "files_patch_batch",
+        effectClass: "reversible",
+        status: "ok",
+        durationMs: call.durationMs,
+        compacted: false,
+        batchId: call.batchId,
+      });
+    }
+  }
+
+  for (const batchId of prior.trace.batchIds) {
+    if (!batchId || seenBatchIds.has(batchId) || !isVerifiedCommittedNoteBatch(batchId)) continue;
+    seenBatchIds.add(batchId);
+    carriedBatchIds.push(batchId);
+    carriedCalls.push({
+      stepIndex: 0,
+      callId: `prior_batch_${batchId}`.slice(0, 128),
+      toolName: "files_patch_batch",
+      effectClass: "reversible",
+      status: "ok",
+      durationMs: 0,
+      compacted: false,
+      batchId,
+    });
+  }
+
+  if (carriedCalls.length === 0 && carriedBatchIds.length === 0) return nextTrace;
+
+  // Preserve `batchIds` strictly as the new trace's batchIds while a new suspension is live (A2 `batchIds.length === 1` invariant);
+  // carried prior committed batches remain in `toolCalls` with `status: "ok"` (never `"suspended"`, zero old `fiberId`).
+  const mergedBatchIds = nextTrace.suspendedFiberId
+    ? [...nextTrace.batchIds]
+    : [...carriedBatchIds, ...nextTrace.batchIds];
+
+  return {
+    ...nextTrace,
+    suspendedFiberId: nextTrace.suspendedFiberId,
+    batchIds: mergedBatchIds,
+    toolCalls: [...carriedCalls, ...nextTrace.toolCalls],
+  };
+}
+
 export function persistS2TurnOutcome(params: {
   deps: RouteSafeDaemonDeps;
   space: Space | null;
@@ -342,16 +573,28 @@ export function persistS2TurnOutcome(params: {
 
   if (stepResult.s2Trace) {
     try {
+      const mergedTrace = mergePriorContinuationTrace({
+        deps,
+        space,
+        bot,
+        compartmentId,
+        conversationId: params.conversationId,
+        turnId: params.turnId,
+        runId: params.runId,
+        actorId: params.actorId,
+        priorStepsOffset: params.priorStepsOffset,
+        nextTrace: stepResult.s2Trace,
+      });
       saveS2TurnTrajectory({
         dataDir: deps.dataDir, kernel: deps.kernel,
         trajectory: {
           version: 1, turnId: params.turnId, runId: params.runId, conversationId: params.conversationId,
           spaceId: space?.id ?? null, botId: bot?.id ?? null, botCompartmentId: bot?.compartmentId ?? null,
           compartmentId, actorId: params.actorId,
-          promptBundleHash: stepResult.s2Trace.promptBundleHash ?? params.s2RunConfig.promptBundleHash,
-          policyHash: stepResult.s2Trace.policyHash ?? params.s2RunConfig.policyHash,
+          promptBundleHash: mergedTrace.promptBundleHash ?? params.s2RunConfig.promptBundleHash,
+          policyHash: mergedTrace.policyHash ?? params.s2RunConfig.policyHash,
           messages: turnMessages,
-          trace: stepResult.s2Trace, createdAtMs: nowMs,
+          trace: mergedTrace, createdAtMs: nowMs,
         },
       });
     } catch { /* isolated non-fatal persistence */ }

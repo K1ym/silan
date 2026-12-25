@@ -5,27 +5,39 @@ import {
 import {
   BatchCoEditManifestSchema, DEFAULT_BOT_CAP_PRESET, S2_HARD_KERNEL_CEILINGS,
   S2_PERSISTED_TRAJECTORY_MAX_TURNS, S2PersistedTurnTrajectorySchema, S2SuspendedFiberStateSchema,
-  type Space,
+  type S2PersistedTurnTrajectory, type S2TouchedNoteRef, type S2TouchedNoteSource, type Space,
 } from "../../../../packages/contracts/src/index.ts";
+import { NoteBoundaryError } from "../../../../packages/notes/src/index.ts";
 import { assertArtifactsDirIntegrity } from "../../../../packages/ports/src/effects/index.ts";
+import { redactOutboundWireText } from "../../../../packages/ports/src/executor/index.ts";
 import { computeSpaceMandateFingerprint } from "../services/trust-cells.ts";
-import type { CognitionRuntimeDeps, RouteStorageCoreDeps, S2Deps } from "../types.ts";
+import type {
+  AuthSecurityDeps, CognitionRuntimeDeps, RouteNotesDeps, RouteStorageCoreDeps, S2Deps,
+} from "../types.ts";
 import { isS2FiberShredded } from "./saga-backend.ts";
 import { buildTraceArtifactId, isPersistedOriginExcluded, loadS2ResumeSnapshot } from "./trajectory-store.ts";
 
 export type RecoveryDeps = Pick<RouteStorageCoreDeps, "dataDir" | "kernel" | "store" | "envelopeStore"> &
   Pick<S2Deps, "s2AssetRegistry"> &
-  Partial<Pick<CognitionRuntimeDeps, "workspaceGrantStore">>;
+  Partial<Pick<CognitionRuntimeDeps, "workspaceGrantStore">> &
+  Partial<Pick<RouteNotesDeps, "noteStore">> &
+  Partial<Pick<AuthSecurityDeps, "getRedactorForSpace" | "redactor">>;
 type Turn = ReturnType<RecoveryDeps["store"]["listSpaceTurnsPaginated"]>[number];
 type Exclusions = { excludedBotIds: Set<string>; excludedCompartmentIds: Set<string> };
 type RecoveryHint = { batchId: string; suspendedFiberId: string };
+
+const COMMITTED_TOUCHED_BATCH_STATUSES = new Set<string>([
+  "committed",
+  "undone",
+  "undo_partial_conflict",
+]);
 
 // Read only artifacts addressed by already-visible turns. Never enumerate sessions, mint a cap,
 // claim a wake, or run the execution setup (which can read files and discover remote tools).
 export function withTurnRecovery(
   deps: RecoveryDeps, space: Space, conversationId: string, actorId: string,
   turns: Turn[], exclusions: Exclusions,
-): (Turn & { recovery?: RecoveryHint })[] {
+): (Turn & { recovery?: RecoveryHint; touchedNotes?: S2TouchedNoteRef[] })[] {
   const cmp = space.compartmentId;
   if (space.spaceKind !== "personal" || space.status !== "active" || space.lifecycleState !== "active" ||
       space.archivedAtMs !== null || exclusions.excludedCompartmentIds.has(cmp) ||
@@ -37,18 +49,33 @@ export function withTurnRecovery(
   const excluded = (src: Parameters<typeof isPersistedOriginExcluded>[0]) =>
     isPersistedOriginExcluded(src, exclusions.excludedBotIds, exclusions.excludedCompartmentIds);
 
-  function inspect(turn: Turn): RecoveryHint | undefined {
-    if (turn.conversationId !== conversationId || turn.speaker?.kind === "bot" || turn.speaker?.botId) return;
+  function loadVerifiedTrajectory(turn: Turn): S2PersistedTurnTrajectory | null {
+    if (turn.conversationId !== conversationId || turn.speaker?.kind === "bot" || turn.speaker?.botId) return null;
     const raw = load(buildTraceArtifactId(turn.id));
-    if (!raw) return;
-    const trajectory = S2PersistedTurnTrajectorySchema.parse(raw);
+    if (!raw) return null;
+    const parsed = S2PersistedTurnTrajectorySchema.safeParse(raw);
+    if (!parsed.success) return null;
+    const trajectory = parsed.data;
+    if (
+      trajectory.trace.runId !== trajectory.runId ||
+      trajectory.turnId !== turn.id ||
+      trajectory.conversationId !== conversationId ||
+      trajectory.spaceId !== space.id ||
+      trajectory.compartmentId !== cmp ||
+      trajectory.actorId !== actorId ||
+      trajectory.botId ||
+      trajectory.botCompartmentId ||
+      trajectory.messages.some(excluded)
+    ) {
+      return null;
+    }
+    return trajectory;
+  }
+
+  function inspectRecovery(turn: Turn, trajectory: S2PersistedTurnTrajectory): RecoveryHint | undefined {
     const { trace, runId } = trajectory;
     const fiberId = trace.suspendedFiberId;
-    if (!fiberId || trace.batchIds.length !== 1 || trace.runId !== runId ||
-        trajectory.turnId !== turn.id || trajectory.conversationId !== conversationId ||
-        trajectory.spaceId !== space.id || trajectory.compartmentId !== cmp ||
-        trajectory.actorId !== actorId || trajectory.botId || trajectory.botCompartmentId ||
-        trajectory.messages.some(excluded)) return;
+    if (!fiberId || trace.batchIds.length !== 1) return;
     const [batchId] = trace.batchIds;
     const pending = trace.toolCalls.filter(call => call.status === "suspended");
     const [call] = pending;
@@ -111,16 +138,164 @@ export function withTurnRecovery(
     return { batchId, suspendedFiberId: fiberId };
   }
 
-  // This is a hint, never an authorization. POST /resume revalidates the live kernel wake.
+  function collectVerifiedTouchedNotes(trajectory: S2PersistedTurnTrajectory): S2TouchedNoteRef[] | undefined {
+    const noteStore = deps.noteStore;
+    if (!noteStore) return undefined;
+    const { trace, runId } = trajectory;
+    const candidates = new Map<string, { noteId: string; revision?: number; source: S2TouchedNoteSource }>();
+    const seenBatchIds = new Set<string>();
+
+    const recordCandidate = (noteId: string, revision: number | undefined, source: S2TouchedNoteSource) => {
+      const prev = candidates.get(noteId);
+      if (!prev) {
+        candidates.set(noteId, { noteId, ...(revision !== undefined ? { revision } : {}), source });
+        return;
+      }
+      if (revision !== undefined) {
+        if (prev.revision === undefined || revision >= prev.revision) {
+          prev.revision = revision;
+          prev.source = source;
+        }
+      } else if (prev.revision === undefined) {
+        prev.source = source;
+      }
+    };
+
+    const collectCommittedBatchNotes = (batchId: string) => {
+      if (!batchId || seenBatchIds.has(batchId)) return;
+      seenBatchIds.add(batchId);
+      let rawBatch: unknown;
+      try {
+        rawBatch = load("batch_" + batchId);
+      } catch {
+        return;
+      }
+      if (!rawBatch) return;
+      const parsedBatch = BatchCoEditManifestSchema.safeParse(rawBatch);
+      if (!parsedBatch.success) return;
+      const batch = parsedBatch.data;
+      if (
+        !COMMITTED_TOUCHED_BATCH_STATUSES.has(batch.status) ||
+        batch.batchId !== batchId ||
+        batch.spaceId !== space.id ||
+        batch.compartmentId !== cmp ||
+        batch.botId !== null ||
+        batch.botCompartmentId !== null ||
+        batch.actorId !== actorId ||
+        batch.actorScope !== "silan:brain" ||
+        !sameOwner(batch.ownership, runId) ||
+        (batch.fiberId !== null && isS2FiberShredded(deps.store, space.id, batch.fiberId)) ||
+        batch.ambiguousEffectIds.length > 0 ||
+        batch.notes.length === 0 ||
+        batch.priorNoteSnapshots.length === 0 ||
+        computeCoEditManifestDigest(batch) !== batch.manifestDigestSha256
+      ) {
+        return;
+      }
+      const hasAmbiguousFile = batch.files.some((f) => {
+        if (f.commitState === "outcome_unknown") return true;
+        try {
+          const st = deps.kernel.getEffect(f.preassignedEffectId)?.state;
+          return st === "OutcomeUnknown" || st === "Dispatched";
+        } catch {
+          return true;
+        }
+      });
+      if (hasAmbiguousFile) return;
+
+      const snapByNoteId = new Map(batch.priorNoteSnapshots.map((s) => [s.noteId, s]));
+      const isRestoredUndo =
+        batch.notesRestored && (batch.status === "undone" || batch.status === "undo_partial_conflict");
+      for (const noteRec of batch.notes) {
+        const snap = snapByNoteId.get(noteRec.noteId);
+        if (!snap) continue;
+        const writtenRevision = isRestoredUndo ? snap.newRevision + 1 : snap.newRevision;
+        recordCandidate(noteRec.noteId, writtenRevision, "batch_coedit");
+      }
+    };
+
+    for (const call of trace.toolCalls) {
+      if (call.toolName === "note_patch_blocks" && call.status === "ok" && call.noteId) {
+        recordCandidate(call.noteId, call.noteRevision, "note_patch_blocks");
+      } else if (
+        call.toolName === "files_patch_batch" &&
+        call.batchId &&
+        (call.status === "ok" || call.status === "suspended")
+      ) {
+        collectCommittedBatchNotes(call.batchId);
+      }
+    }
+    for (const batchId of trace.batchIds) {
+      collectCommittedBatchNotes(batchId);
+    }
+
+    if (candidates.size === 0) return undefined;
+
+    const spaceRedactor = deps.getRedactorForSpace?.(space.id);
+    const verified: S2TouchedNoteRef[] = [];
+    for (const candidate of candidates.values()) {
+      let note;
+      try {
+        note = noteStore.getNote(candidate.noteId, { spaceId: space.id });
+      } catch (err) {
+        if (err instanceof NoteBoundaryError) continue;
+        continue;
+      }
+      if (!note) continue;
+      if (
+        note.id !== candidate.noteId ||
+        note.spaceId !== space.id ||
+        note.compartmentId !== cmp ||
+        note.wikiStatus === "archived" ||
+        exclusions.excludedCompartmentIds.has(note.compartmentId)
+      ) {
+        continue;
+      }
+      const rawTitle = note.title.trim();
+      const safeTitle =
+        rawTitle.length > 0 && (spaceRedactor || deps.redactor)
+          ? redactOutboundWireText(rawTitle, spaceRedactor, deps.redactor).trim()
+          : rawTitle;
+      verified.push({
+        noteId: note.id,
+        ...(safeTitle ? { title: safeTitle } : {}),
+        ...(candidate.revision !== undefined ? { revision: candidate.revision } : {}),
+        source: candidate.source,
+      });
+    }
+    return verified.length > 0 ? verified : undefined;
+  }
+
+  // `recovery` is a read-only hint, never an authorization (POST /resume revalidates the live kernel wake).
+  // `touchedNotes` only exposes verified committed same-space active notes; unverified/invisible notes are omitted.
   const start = Math.max(0, turns.length - S2_PERSISTED_TRAJECTORY_MAX_TURNS);
   return turns.map((turn, i) => {
-    if (i < start) return turn;
     try {
       assertArtifactsDirIntegrity(deps.dataDir, cmp);
-      const recovery = inspect(turn);
-      return recovery ? { ...turn, recovery } : turn;
+      const trajectory = loadVerifiedTrajectory(turn);
+      if (!trajectory) return turn;
+      let recovery: RecoveryHint | undefined;
+      if (i >= start) {
+        try {
+          recovery = inspectRecovery(turn, trajectory);
+        } catch {
+          recovery = undefined;
+        }
+      }
+      let touchedNotes: S2TouchedNoteRef[] | undefined;
+      try {
+        touchedNotes = collectVerifiedTouchedNotes(trajectory);
+      } catch {
+        touchedNotes = undefined;
+      }
+      if (!recovery && !touchedNotes) return turn;
+      return {
+        ...turn,
+        ...(recovery ? { recovery } : {}),
+        ...(touchedNotes ? { touchedNotes } : {}),
+      };
     } catch {
-      // Missing, invalid or unreadable evidence never activates an old approval.
+      // Missing, invalid or unreadable evidence never activates an old approval or exposes note refs.
       return turn;
     }
   });

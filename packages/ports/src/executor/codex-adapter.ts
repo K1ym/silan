@@ -5,7 +5,7 @@ import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { Codex, type CodexOptions, type ThreadEvent, type ThreadOptions } from "@openai/codex-sdk";
 import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
-import { sanitizeExternalExecutorStepRequest } from "./s2-adapter-helpers.ts";
+import { formatExternalExecutorHistory, sanitizeExternalExecutorStepRequest } from "./s2-adapter-helpers.ts";
 import {
   buildWhitelistedEnv,
   createExecutorStreamRedactors,
@@ -310,14 +310,18 @@ export class CodexExecutorAdapter implements ExecutorPort {
         webSearchEnabled: req.capCeiling.allowExternalEgress,
         approvalPolicy: "never",
       };
-      const thread =
-        restoredForResume && req.resumeSessionId
-          ? client.resumeThread(req.resumeSessionId, threadOpts)
-          : client.startThread(threadOpts);
+      const isResumingSession = Boolean(restoredForResume && req.resumeSessionId);
+      const thread = isResumingSession
+        ? client.resumeThread(req.resumeSessionId!, threadOpts)
+        : client.startThread(threadOpts);
 
+      const historyBlock = isResumingSession
+        ? ""
+        : formatExternalExecutorHistory(req.history, { currentPrompt: req.prompt });
       const combinedPrompt = [
         req.staticSystemPrefix,
         req.dynamicContext ? `\n[Context Manifest]\n${req.dynamicContext}` : "",
+        ...(historyBlock ? [`\n${historyBlock}`] : []),
         `\n[Task]\n${req.prompt}`,
       ].join("\n");
 

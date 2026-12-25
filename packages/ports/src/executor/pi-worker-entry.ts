@@ -22,6 +22,7 @@ interface PiWorkerRequest {
   customGateway?: OpenAiCompatibleConfig;
   staticSystemPrefix: string;
   dynamicContext: string;
+  historyContext?: string;
   prompt: string;
   cwd: string;
   agentDir: string;
@@ -147,7 +148,8 @@ async function main(): Promise<void> {
     ? await loadMcpBridgeTools(req.mcpSocketPath, mcpToken, new Set(req.allowedTools))
     : [];
   let sessionManager = SessionManager.inMemory(req.cwd);
-  if (req.resumeSession && req.resumeSession.entries.length > 0) {
+  const hasResumeSession = Boolean(req.resumeSession && req.resumeSession.entries.length > 0);
+  if (hasResumeSession && req.resumeSession) {
     const fileEntries: FileEntry[] = req.resumeSession.header
       ? [req.resumeSession.header, ...req.resumeSession.entries]
       : req.resumeSession.entries;
@@ -209,7 +211,12 @@ async function main(): Promise<void> {
 
   try {
     const schemaNote = req.outputSchema ? `\n[Output JSON Schema]\n${JSON.stringify(req.outputSchema)}` : "";
-    const promptBody = [req.dynamicContext ? `[Context Manifest]\n${req.dynamicContext}` : "", `[Task]\n${req.prompt}${schemaNote}`].filter(Boolean).join("\n\n");
+    const historyBlock = !hasResumeSession && typeof req.historyContext === "string" ? req.historyContext.trim() : "";
+    const promptBody = [
+      req.dynamicContext ? `[Context Manifest]\n${req.dynamicContext}` : "",
+      historyBlock,
+      `[Task]\n${req.prompt}${schemaNote}`,
+    ].filter(Boolean).join("\n\n");
     await session.prompt(promptBody);
     if (budgetExceeded) throw new Error(`BudgetExceededError: pi worker exceeded maxCostUsd (${totalCostUsd.toFixed(6)} > ${req.maxCostUsd})`);
     const msgs = (session.messages ?? []) as Array<{ role?: string; stopReason?: string; errorMessage?: string }>;

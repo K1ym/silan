@@ -395,9 +395,24 @@ export const S2ToolCallTraceSchema = z
     compacted: z.boolean().default(false),
     batchId: IdSchema.optional(),
     fiberId: IdSchema.optional(),
+    noteId: IdSchema.optional(),
+    noteRevision: z.number().int().min(1).optional(),
   })
   .strict();
 export type S2ToolCallTrace = z.infer<typeof S2ToolCallTraceSchema>;
+
+export const S2TouchedNoteSourceSchema = z.enum(["note_patch_blocks", "batch_coedit"]);
+export type S2TouchedNoteSource = z.infer<typeof S2TouchedNoteSourceSchema>;
+
+export const S2TouchedNoteRefSchema = z
+  .object({
+    noteId: IdSchema,
+    title: z.string().trim().min(1).max(300).optional(),
+    revision: z.number().int().min(1).optional(),
+    source: S2TouchedNoteSourceSchema,
+  })
+  .strict();
+export type S2TouchedNoteRef = z.infer<typeof S2TouchedNoteRefSchema>;
 
 export const S2ExecutionTraceSchema = z
   .object({
