@@ -11,6 +11,11 @@ import {
   type Context,
 } from "@earendil-works/pi-ai";
 import { createDaemon } from "../../apps/daemon/src/index.ts";
+import {
+  computeSlicedPairedFlipMetrics,
+  type PairedCaseComparison,
+  type SlicedPairedFlipSummary,
+} from "../../packages/cognition/src/eval-paired-nfr.ts";
 import { runS2LiveBenchmark } from "./live-runner.ts";
 import {
   apiJson,
@@ -40,12 +45,48 @@ function findCompactedResultId(ctx: Context): string {
  * against real Daemon + Ring-0 + Ring-1 VM + S2ExecutorAdapter + PlainFolderPort + NoteStore + bwrap
  * with ALL 4 external CLI harnesses (`codex`, `claude`, `pi`, `acp`) disabled (`501`)!
  */
-export async function runS2ThreeDomainBenchmark(): Promise<{
+const SINGLE_PERIOD_EXCEPTION_TASK_IDS = new Set([
+  "W5",
+  "S4",
+  "S5",
+  "D3",
+  "R1",
+  "R2",
+  "R3",
+  "R4",
+  "R7",
+  "R8",
+]);
+
+export function buildS2BenchmarkPairedFlipSummary(
+  results: readonly BenchmarkTaskResult[],
+  baselineOutcomes?: ReadonlyMap<string, boolean> | Readonly<Record<string, boolean>>,
+): SlicedPairedFlipSummary {
+  const getBaseline = (id: string): boolean => {
+    if (!baselineOutcomes) return false;
+    if (baselineOutcomes instanceof Map) return baselineOutcomes.get(id) ?? false;
+    return Boolean((baselineOutcomes as Readonly<Record<string, boolean>>)[id]);
+  };
+  const cases: PairedCaseComparison[] = results.map((r) => ({
+    caseId: r.id,
+    profile: r.domain,
+    temporalSlice: SINGLE_PERIOD_EXCEPTION_TASK_IDS.has(r.id) ? "single_period_exception" : "long_term_preference",
+    baselinePassed: getBaseline(r.id),
+    candidatePassed: r.passed,
+    detail: r.detail,
+  }));
+  return computeSlicedPairedFlipMetrics(cases, { label: "v0.5-s2-benchmark" });
+}
+
+export async function runS2ThreeDomainBenchmark(opts?: {
+  baselineOutcomes?: ReadonlyMap<string, boolean> | Readonly<Record<string, boolean>>;
+}): Promise<{
   results: BenchmarkTaskResult[];
   overallPassRate: number;
   shopArithmeticPassRate: number;
   resiliencePassRate: number;
   passedGate: boolean;
+  pairedFlipSummary: SlicedPairedFlipSummary;
 }> {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-s2-bench-data-"));
   const writerDir = fs.mkdtempSync(path.join(os.tmpdir(), "silan-s2-bench-writer-"));
@@ -390,7 +431,8 @@ export async function runS2ThreeDomainBenchmark(): Promise<{
     shopArithPassed === 5 &&
     totalPassed >= 20;
 
-  return { results, overallPassRate, shopArithmeticPassRate, resiliencePassRate, passedGate };
+  const pairedFlipSummary = buildS2BenchmarkPairedFlipSummary(results, opts?.baselineOutcomes);
+  return { results, overallPassRate, shopArithmeticPassRate, resiliencePassRate, passedGate, pairedFlipSummary };
 }
 
 function parseCliArgs(argv: readonly string[]): {
@@ -450,6 +492,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`- **Overall Completion**: **${passedCount}/${report.results.length}** (${(report.overallPassRate * 100).toFixed(1)}% · bar >= 20/23)`);
   console.log(`- **Shop Owner Arithmetic Determinism (real \`bwrap\` \`sandbox_compute\`)**: **${(report.shopArithmeticPassRate * 100).toFixed(1)}%** (bar = 100%)`);
   console.log(`- **Resilience & Hot-Reload Gate (\`R1..R8\`)**: **${(report.resiliencePassRate * 100).toFixed(1)}%** (bar = 100%)`);
+  console.log(`- **Paired Flip Summary**: ${report.pairedFlipSummary.oneLineSummary}`);
   console.log(`- **Gate Verdict**: **${report.passedGate ? "PASS" : "FAIL"}**\n`);
   console.log("| ID | Domain | Task | Status | Detail |");
   console.log("| :--- | :--- | :--- | :---: | :--- |");
