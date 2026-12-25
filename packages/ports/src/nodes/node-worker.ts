@@ -387,7 +387,7 @@ export class ExecutionNodeWorker {
     if (envelope.msgType === "REVOKE_LEASE") {
       const targetLeaseId = envelope.leaseId ?? (typeof payload.leaseId === "string" ? payload.leaseId : null);
       if (targetLeaseId) {
-        this.revokedLeaseIds.push(targetLeaseId);
+        if (!this.revokedLeaseIds.includes(targetLeaseId)) this.revokedLeaseIds.push(targetLeaseId);
         this.completedLeaseFrames.delete(targetLeaseId);
         const active = this.activeLeases.get(targetLeaseId);
         if (active) {
@@ -451,6 +451,7 @@ export class ExecutionNodeWorker {
   private async executeDispatchedTask(envelope: E2eeEnvelopeV1, task: NodeTaskDispatchPayload): Promise<void> {
     if (task.effectClass !== "pure_read" && task.effectClass !== "reversible") return;
     const leaseId = envelope.leaseId!;
+    if (this.revokedLeaseIds.includes(leaseId)) return;
     const controller = new AbortController();
     const timeoutMs = Math.max(1_000, Math.min(600_000, task.maxRuntimeMs || 60_000));
     const timer = setTimeout(() => controller.abort(new Error("NodeTaskTimeout")), timeoutMs);

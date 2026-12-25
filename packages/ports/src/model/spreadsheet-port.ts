@@ -10,6 +10,7 @@ export const DEFAULT_MAX_XLSX_COMPRESSION_RATIO = 100;
 export const DEFAULT_MAX_XLSX_PREVIEW_ROWS = 50;
 const MAX_SHEET_COLUMNS = 16_384;
 const MAX_SHEET_ROWS = 200_000;
+const MAX_DENSE_CELLS = 500_000;
 
 export type XlsxCellValue = string | number | boolean | Date | null;
 export type XlsxParsedCellValue = string | number | boolean | null;
@@ -361,17 +362,20 @@ function parseWorksheetXml(params: {
   let maxCol = -1;
   let autoRow = 0;
 
-  const rowRx = /<row\b([^>]*)>([\s\S]*?)<\/row>/g;
+  const rowRx = /<row\b([^>]*)(?:\/>|>([\s\S]*?)<\/row>)/g;
   for (let rMatch = rowRx.exec(params.xml); rMatch !== null; rMatch = rowRx.exec(params.xml)) {
     const rAttrs = parseXmlAttrs(rMatch[1]!);
     const rowIdx = rAttrs.r && /^\d+$/.test(rAttrs.r) ? Number(rAttrs.r) - 1 : autoRow;
     autoRow = rowIdx + 1;
     if (rowIdx < 0 || rowIdx >= MAX_SHEET_ROWS) throw new Error(`XlsxRowLimitExceeded: row ${rowIdx + 1} exceeds cap`);
 
+    const rowInner = rMatch[2];
+    if (!rowInner) continue;
+
     let autoCol = 0;
     const cellMap = sparseRows.get(rowIdx) ?? new Map<number, XlsxParsedCellValue>();
     const cellRx = /<c\b([^>]*)(?:\/>|>([\s\S]*?)<\/c>)/g;
-    for (let cMatch = cellRx.exec(rMatch[2]!); cMatch !== null; cMatch = cellRx.exec(rMatch[2]!)) {
+    for (let cMatch = cellRx.exec(rowInner); cMatch !== null; cMatch = cellRx.exec(rowInner)) {
       const cAttrs = parseXmlAttrs(cMatch[1]!);
       const inner = cMatch[2] ?? "";
       let colIdx = autoCol;
@@ -414,6 +418,11 @@ function parseWorksheetXml(params: {
   const colCount = maxCol + 1;
   if (sparseRows.size === 0 || colCount <= 0) {
     return { name: params.name, sheetPath: params.sheetPath, headers: [], rawRows: [], rows: [], rowCount: 0, columnCount: 0, columnTypes: {}, previewRows: [], truncatedRows: 0, markdownPreview: `### ${params.name}\n(empty sheet)` };
+  }
+  if (sparseRows.size * colCount > MAX_DENSE_CELLS) {
+    throw new Error(
+      `XlsxCellLimitExceeded: dense cell grid (${sparseRows.size} x ${colCount} = ${sparseRows.size * colCount}) exceeds cap ${MAX_DENSE_CELLS}`,
+    );
   }
   const rawRows: XlsxParsedCellValue[][] = [...sparseRows.keys()].sort((a, b) => a - b).map((rIdx) => {
     const dense: XlsxParsedCellValue[] = new Array(colCount).fill(null);

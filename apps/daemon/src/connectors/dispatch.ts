@@ -382,6 +382,7 @@ export async function stageConnectorDraft(params: {
 /** Witness-verified dispatch: pre-flight ETag re-fetch BEFORE Ring-0 dispatch + in-flight `If-Match` / SMTP strictly inside `dispatchExternalEffect`. */
 export async function dispatchConnectorDraft(params: {
   deps: RouteSafeDaemonDeps;
+  auth?: DaemonAuthContext;
   space: { id: string; compartmentId: string };
   account: ConnectorAccount;
   draftId: string;
@@ -401,6 +402,7 @@ export async function dispatchConnectorDraft(params: {
 
 async function executeSingleFlightDispatch(params: {
   deps: RouteSafeDaemonDeps;
+  auth?: DaemonAuthContext;
   space: { id: string; compartmentId: string };
   account: ConnectorAccount;
   draftId: string;
@@ -443,6 +445,46 @@ async function executeSingleFlightDispatch(params: {
   const recomputedSha = sha256Hex(`${finalPayloadText}\n${draft.draftKind}\n${draft.targetEtag ?? ""}`);
   if (recomputedSha !== draft.payloadSha256 || recomputedSha !== envelope.witnessSha256) {
     return { status: 409, body: { error: "CanonicalDigestMismatch" } };
+  }
+
+  // Re-run real OutboundLeakFirewall right before dispatch (catches Vault secrets added after staging).
+  const attachmentFilenames = Array.isArray(payload.attachments)
+    ? payload.attachments
+        .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === "object"))
+        .map((a) => String(a.filename ?? ""))
+    : [];
+  const liveInspectSample = [
+    finalPayloadText,
+    typeof payload.subject === "string" ? payload.subject : "",
+    typeof payload.text === "string" ? payload.text : "",
+    ...attachmentFilenames,
+  ].join("\n");
+  const spaceFwVerdict = deps.getLeakFirewallForSpace(space.id).inspect(liveInspectSample);
+  const authFirewall = params.auth ? deps.getLeakFirewallForAuth(params.auth) : deps.leakFirewall;
+  const preDispatchVerdict = spaceFwVerdict.action === "block" ? spaceFwVerdict : authFirewall.inspect(liveInspectSample);
+  if (preDispatchVerdict.action === "block") {
+    const cancelled = deps.kernel.cancelEffect(effectId);
+    if (cancelled.released) {
+      deps.store.connectors.updateDraftStatus(draft.id, "cancelled");
+      const envPath = deps.envelopeStore.getEffectEnvelopePath(space.compartmentId, effectId);
+      if (fs.existsSync(envPath)) secureDeleteFile(envPath);
+      deps.store.emitEvent({
+        type: "effect.cancelled",
+        spaceId: space.id,
+        entityId: effectId,
+        authorityEpoch: currentEpoch,
+        payload: { released: cancelled.released, state: cancelled.state, reason: "SecretLeakBlocked" },
+      });
+    }
+    return {
+      status: 422,
+      body: {
+        error: "SecretLeakBlocked",
+        message: "Connector draft blocked by OutboundLeakFirewall prior to dispatch",
+        findings: preDispatchVerdict.findings,
+        cancelled,
+      },
+    };
   }
 
   const secretName = secretNameForAccount(account);
@@ -760,10 +802,13 @@ export async function verifyStagedEmailDraft(params: {
   const mimeText = mimeBuffer.toString("utf8");
   const mimeSha256 = sha256Hex(mimeBuffer);
   const firewall = deps.getLeakFirewallForAuth(auth);
-  const verdict = firewall.inspect([from, ...recipients, subject, bodyText, mimeText].join("\n"));
-  const bodyVerdict = firewall.inspect(bodyText);
+  const attachmentNames = attachments.map((a) => a.filename);
+  const verdict = firewall.inspect([from, ...recipients, subject, ...attachmentNames, bodyText, mimeText].join("\n"));
   const spaceRedactor = deps.getRedactorForSpace(space.id);
-  const bodyPreview = spaceRedactor.redactText(bodyVerdict.scrubbedText).slice(0, 600);
+  const redactField = (value: string): string => spaceRedactor.redactText(firewall.inspect(value).scrubbedText);
+  const redactedSubject = redactField(subject);
+  const redactedAttachments = attachments.map((a) => ({ ...a, filename: redactField(a.filename) }));
+  const bodyPreview = redactField(bodyText).slice(0, 600);
 
   const effect = draft.kernelEffectId ? deps.kernel.getEffect(draft.kernelEffectId) : undefined;
   const effectState = effect ? String(effect.state) : null;
@@ -789,9 +834,9 @@ export async function verifyStagedEmailDraft(params: {
     cc,
     bcc,
     recipients,
-    subject,
+    subject: redactedSubject,
     bodyPreview,
-    attachments,
+    attachments: redactedAttachments,
     mimeSha256,
     payloadSha256: draft.payloadSha256,
     leakFirewall: { action: verdict.action, safeToSend: verdict.action !== "block", findings: verdict.findings },

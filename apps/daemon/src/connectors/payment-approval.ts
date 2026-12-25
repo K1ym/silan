@@ -7,7 +7,6 @@ import { sha256Hex, type CapToken, type Microkernel } from "../../../../packages
 import { runStrictWalTruncateAndVacuum } from "../../../../packages/memory/src/index.ts";
 import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import { deriveActorId, isUnrestrictedHuman, resolveAuthorizedSpaceId } from "../routes/helpers.ts";
-import { getDefaultShredParticipantRegistry } from "../services/shred-participants.ts";
 import { HUMAN_PORT_ID, type DaemonAuthContext, type RouteSafeDaemonDeps } from "../types.ts";
 import type { ConnectorHandlerResult } from "./dispatch.ts";
 
@@ -155,6 +154,19 @@ export function ensurePaymentApprovalPortRegistered(kernel: Microkernel): void {
       physicalCeiling: "irreversible", allowedProvenance: ["stated", "verified", "claimed", "inferred"],
     });
   }
+}
+
+function cancelUndispatchedKernelEffect(
+  kernel: Microkernel,
+  effectId: string,
+): { released: boolean; state: string } | null {
+  try {
+    const eff = kernel.getEffect(effectId);
+    if (eff && (eff.state === "Prepared" || eff.state === "Authorized") && Number(eff.request_out ?? 0) === 0) {
+      return kernel.cancelEffect(effectId);
+    }
+  } catch { /* ignore */ }
+  return null;
 }
 
 export function cancelPendingPaymentEffectsForCompartmentInDb(
@@ -374,7 +386,11 @@ export class PaymentApprovalStore {
         const check = this.checkBudgetSufficient(req.spaceId, req.amountUsd, nowMs);
         if (!check.ok) { this.db.exec("ROLLBACK"); return { ok: false, code: "BudgetExhausted", request: req, budget: check.budget, reason: check.reason }; }
       }
-      const upd = this.db.prepare(`UPDATE payment_approval_requests SET status = 'settling', updated_at_ms = ? WHERE id = ? AND status = 'prepared'`).run(nowMs, id);
+      const upd = this.db
+        .prepare(
+          `UPDATE payment_approval_requests SET status = 'settling', utc_day = ?, utc_month = ?, updated_at_ms = ? WHERE id = ? AND status = 'prepared'`,
+        )
+        .run(toUtcDay(nowMs), toUtcMonth(nowMs), nowMs, id);
       if (Number(upd.changes) !== 1) { this.db.exec("ROLLBACK"); return { ok: false, code: "AlreadySettled", request: req }; }
       const claimed = this.db.prepare(`SELECT * FROM payment_approval_requests WHERE id = ?`).get(id) as unknown as PaymentRow;
       this.db.exec("COMMIT");
@@ -410,6 +426,14 @@ export class PaymentApprovalStore {
     return mapPaymentRow(this.db.prepare(`SELECT * FROM payment_approval_requests WHERE id = ?`).get(params.id) as unknown as PaymentRow);
   }
 
+  markFailedFromPrepared(params: { id: string; resolvedBy: string; resolutionNote?: string | null; nowMs?: number }): PaymentApprovalRequest | undefined {
+    this.db
+      .prepare(`UPDATE payment_approval_requests SET status = 'failed', resolved_by = ?, resolution_note = ?, updated_at_ms = ? WHERE id = ? AND status = 'prepared'`)
+      .run(params.resolvedBy, params.resolutionNote ?? null, params.nowMs ?? this.nowMs(), params.id);
+    const row = this.db.prepare(`SELECT * FROM payment_approval_requests WHERE id = ?`).get(params.id) as PaymentRow | undefined;
+    return row ? mapPaymentRow(row) : undefined;
+  }
+
   markRejected(params: { id: string; resolvedBy: string; resolutionNote?: string | null; nowMs?: number }):
     | { ok: true; request: PaymentApprovalRequest }
     | { ok: false; code: "NotFound" | "AlreadySettled" | "AlreadyRejected"; request?: PaymentApprovalRequest } {
@@ -436,25 +460,12 @@ export class PaymentApprovalStore {
 
 const storesByDaemonStore = new WeakMap<object, PaymentApprovalStore>();
 const executorsByDaemonStore = new WeakMap<object, PaymentGatewayExecutor>();
-let shredParticipantRegistered = false;
 
-export function ensurePaymentShredParticipantRegistered(): void {
-  if (shredParticipantRegistered) return;
-  shredParticipantRegistered = true;
-  getDefaultShredParticipantRegistry().register(
-    {
-      id: "payment-approval-requests", phase: "post_store_purge", priority: 42,
-      purge(ctx) {
-        const db = ctx.store.getDatabase();
-        // Cancel all undispatched Ring-0 Prepared/Authorized 2PC payment effects BEFORE deleting rows.
-        cancelPendingPaymentEffectsForCompartmentInDb(db, ctx.kernel, ctx.compartmentId, ctx.spaceId);
-        const res = purgePaymentApprovalsByCompartmentInDb(db, ctx.compartmentId, { spaceId: ctx.spaceId, skipVacuum: true });
-        return { deletedRows: res.deletedRows, extraEntityIds: [...res.deletedIds, ...res.effectIds] };
-      },
-    },
-    { replace: true },
-  );
-}
+/**
+ * Payment approval erasure (compartment + Bot Forget + Ring-0 2PC cancellation) is registered
+ * canonically via built-in `builtin:payment-approval-requests` in `shred-participants.ts`.
+ */
+export function ensurePaymentShredParticipantRegistered(): void {}
 
 /** Explicitly constructs & attaches a shared `PaymentApprovalStore` during Daemon boot (eager shred wiring). */
 export function createAttachedPaymentApprovalStore(params: {
@@ -525,6 +536,12 @@ export function proposePaymentApproval(params: {
   deps: RouteSafeDaemonDeps; auth: DaemonAuthContext; space: { id: string; compartmentId: string }; input: ProposePaymentApprovalBody;
 }): ConnectorHandlerResult {
   const { deps, auth, space, input } = params;
+  if (input.actionKind === "budget_increase" && input.budgetScope === "global" && !isUnrestrictedHuman(auth)) {
+    return {
+      status: 403,
+      body: { error: "SovereignGateDenied: proposing a global budget increase strictly requires unrestricted human authority" },
+    };
+  }
   const verdict = deps.getLeakFirewallForAuth(auth).inspect([input.recipientOrTarget, input.amountDisplay, input.memo].join("\n"));
   if (verdict.action === "block") {
     return { status: 422, body: { error: "SecretLeakBlocked", message: "Payment proposal blocked by OutboundLeakFirewall", findings: verdict.findings } };
@@ -576,7 +593,9 @@ export async function resolvePaymentApproval(params: {
   deps: RouteSafeDaemonDeps; auth: DaemonAuthContext; requestId: string; input: ResolvePaymentApprovalBody;
 }): Promise<ConnectorHandlerResult> {
   const { deps, auth, requestId, input } = params;
-  if (!auth.isHuman) return { status: 403, body: { error: "SovereignGateDenied: resolving payment or budget proposals strictly requires human confirmation" } };
+  if (!isUnrestrictedHuman(auth)) {
+    return { status: 403, body: { error: "SovereignGateDenied: resolving payment or budget proposals strictly requires unrestricted human confirmation" } };
+  }
   if (!IdSchema.safeParse(requestId).success) return { status: 400, body: { error: "InvalidPaymentRequestId" } };
 
   const payStore = resolvePaymentApprovalStore(deps);
@@ -584,7 +603,6 @@ export async function resolvePaymentApproval(params: {
   if (!existing) return { status: 404, body: { error: "PaymentRequestNotFound" } };
   const scope = resolveAuthorizedSpaceId(auth, existing.spaceId);
   if (!scope.ok) return { status: scope.status, body: { error: scope.error } };
-  if (!isUnrestrictedHuman(auth) && scope.spaceId !== existing.spaceId) return { status: 403, body: { error: "CrossSpacePaymentDenied" } };
   const space = deps.store.getSpace(existing.spaceId);
   if (!space) return { status: 404, body: { error: "SpaceNotFound" } };
   if (isSpaceCompartmentShredded(deps, space)) return { status: 410, body: { error: "CompartmentShredded" } };
@@ -604,7 +622,34 @@ export async function resolvePaymentApproval(params: {
   }
   const claimed = payStore.claimForSettlement(existing.id, deps.nowMs());
   if (!claimed.ok) {
-    if (claimed.code === "BudgetExhausted") return { status: 402, body: { error: "BudgetExhausted", message: claimed.reason, budget: claimed.budget } };
+    if (claimed.code === "BudgetExhausted") {
+      const effectCancelled = cancelUndispatchedKernelEffect(deps.kernel, existing.kernelEffectId);
+      const failed = payStore.markFailedFromPrepared({
+        id: existing.id,
+        resolvedBy: actorId,
+        resolutionNote: claimed.reason ?? "BudgetExhausted",
+        nowMs: deps.nowMs(),
+      });
+      if (effectCancelled?.released) {
+        deps.store.emitEvent({
+          type: "effect.cancelled",
+          spaceId: existing.spaceId,
+          entityId: existing.kernelEffectId,
+          authorityEpoch: currentEpoch,
+          payload: { released: effectCancelled.released, state: effectCancelled.state, reason: "BudgetExhausted" },
+        });
+      }
+      return {
+        status: 402,
+        body: {
+          error: "BudgetExhausted",
+          message: claimed.reason,
+          budget: claimed.budget,
+          request: failed ?? claimed.request,
+          effectCancelled,
+        },
+      };
+    }
     if (claimed.code === "NotFound") return { status: 404, body: { error: "PaymentRequestNotFound" } };
     return { status: 409, body: { error: claimed.code, request: claimed.request } };
   }
@@ -638,7 +683,22 @@ export async function resolvePaymentApproval(params: {
       },
     };
   } catch (err) {
-    const failed = payStore.finalizeFailed({ id: req.id, resolvedBy: actorId, resolutionNote: err instanceof Error ? err.message : "PaymentExecutionException", nowMs: deps.nowMs() });
-    return { status: 502, body: { error: "PaymentExecutionFailed", request: failed } };
+    const effectCancelled = cancelUndispatchedKernelEffect(deps.kernel, req.kernelEffectId);
+    if (effectCancelled?.released) {
+      deps.store.emitEvent({
+        type: "effect.cancelled",
+        spaceId: req.spaceId,
+        entityId: req.kernelEffectId,
+        authorityEpoch: currentEpoch,
+        payload: { released: effectCancelled.released, state: effectCancelled.state, reason: "PaymentExecutionException" },
+      });
+    }
+    const failed = payStore.finalizeFailed({
+      id: req.id,
+      resolvedBy: actorId,
+      resolutionNote: err instanceof Error ? err.message : "PaymentExecutionException",
+      nowMs: deps.nowMs(),
+    });
+    return { status: 502, body: { error: "PaymentExecutionFailed", request: failed, effectCancelled } };
   }
 }

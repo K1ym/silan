@@ -346,6 +346,7 @@ export function registerSharedSpaceRoutes(
     try {
       deps.sharedSpaces.saveSpaceKey(shared.compartmentId, nextEpoch, spaceKey);
       updated = deps.sharedSpaces.replaceMembersAndRotateEpoch(spaceId, { keyEpoch: nextEpoch, members: nextMembers });
+      deps.sharedSpaceHub.disconnectPeer(spaceId, parsed.data.pubId, "MemberEvicted");
       dist = await deps.sharedSpaceHub.distributeRotatedKey(updated, spaceKey, parsed.data.reason ?? "member_evicted");
     } finally {
       zeroBuffer(spaceKey);
@@ -534,6 +535,9 @@ export function registerSharedSpaceRoutes(
         deps.sharedSpaces.markTombstoned(spaceId);
         deps.sharedSpaceHub.disconnectSpace(spaceId);
       } else {
+        for (const revokedPubId of revokedMemberPubIds) {
+          deps.sharedSpaceHub.disconnectPeer(spaceId, revokedPubId, "ShareWithdrawn");
+        }
         await deps.sharedSpaceHub.distributeRotatedKey(updated, freshSpaceKey, body.reason ?? "share_withdrawn");
       }
     } finally {

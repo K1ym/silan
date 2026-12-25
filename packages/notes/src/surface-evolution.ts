@@ -163,10 +163,11 @@ function loadSurfaceNodeContext(db: DatabaseSync, canvasId: string, nodeId: stri
     : undefined;
   const metaOverrides = metaRow ? sanitizeParamMap(JSON.parse(metaRow.manual_overrides_json)) : {};
   const stateOverrides = nodeRow.author === "user" && spec.state ? sanitizeParamMap(spec.state) : {};
-  const manualOverrides: PersonalSoftwareParamMap =
-    nodeRow.author === "user" && nodeRow.updated_at_ms >= (metaRow?.updated_at_ms ?? 0)
+  const manualOverrides: PersonalSoftwareParamMap = metaRow
+    ? nodeRow.author === "user" && nodeRow.updated_at_ms > metaRow.updated_at_ms
       ? { ...metaOverrides, ...stateOverrides }
-      : { ...stateOverrides, ...metaOverrides };
+      : metaOverrides
+    : stateOverrides;
   return { canvasRow, nodeRow, spec, metaRow, ruleVersion: metaRow?.rule_version ?? 1, manualOverrides };
 }
 
@@ -174,6 +175,7 @@ function evaluateParameterTuner(
   spec: SurfaceSpecV1,
   manualOverrides: Readonly<PersonalSoftwareParamMap>,
   extraOverrides?: Readonly<PersonalSoftwareParamMap>,
+  opts?: { manualOverridesWin?: boolean },
 ): { inputsSnapshot: PersonalSoftwareParamMap; derivedOutputs: Record<string, number | null> } {
   if (spec.primitive.kind !== "parameter_tuner") {
     throw new NoteValidationError(`Surface '${spec.id}' must use 'parameter_tuner' primitive for formula evaluation`);
@@ -184,8 +186,13 @@ function evaluateParameterTuner(
     let val = inp.value;
     const clampVal = (c: unknown) => typeof c === "number" && Number.isFinite(c) ? Math.min(inp.max, Math.max(inp.min, c)) : val;
     if (spec.state && Object.prototype.hasOwnProperty.call(spec.state, inp.id)) val = clampVal(spec.state[inp.id]);
-    if (Object.prototype.hasOwnProperty.call(manualOverrides, inp.id)) val = clampVal(manualOverrides[inp.id]);
-    if (extraOverrides && Object.prototype.hasOwnProperty.call(extraOverrides, inp.id)) val = clampVal(extraOverrides[inp.id]);
+    if (opts?.manualOverridesWin) {
+      if (extraOverrides && Object.prototype.hasOwnProperty.call(extraOverrides, inp.id)) val = clampVal(extraOverrides[inp.id]);
+      if (Object.prototype.hasOwnProperty.call(manualOverrides, inp.id)) val = clampVal(manualOverrides[inp.id]);
+    } else {
+      if (Object.prototype.hasOwnProperty.call(manualOverrides, inp.id)) val = clampVal(manualOverrides[inp.id]);
+      if (extraOverrides && Object.prototype.hasOwnProperty.call(extraOverrides, inp.id)) val = clampVal(extraOverrides[inp.id]);
+    }
     numericVars[inp.id] = val;
     inputsSnapshot[inp.id] = val;
   }
@@ -329,9 +336,9 @@ export function previewRuleEvolutionInDb(db: DatabaseSync, input: PreviewRuleEvo
   const proposal = SurfaceRuleEvolutionProposalSchema.parse(input.proposal);
   const ctx = loadSurfaceNodeContext(db, input.canvasId, input.nodeId, input.spaceId);
   const historicalRecords = listPersonalAppRecordsInDb(db, input.canvasId, input.nodeId, { spaceId: input.spaceId });
-  const beforeEval = evaluateParameterTuner(ctx.spec, ctx.manualOverrides, input.activeInputValues);
+  const beforeEval = evaluateParameterTuner(ctx.spec, ctx.manualOverrides, input.activeInputValues, { manualOverridesWin: true });
   const previewSpec = buildProposedSurfaceSpec(ctx.spec, proposal, ctx.manualOverrides, input.activeInputValues);
-  const afterEval = evaluateParameterTuner(previewSpec, ctx.manualOverrides, input.activeInputValues);
+  const afterEval = evaluateParameterTuner(previewSpec, ctx.manualOverrides, input.activeInputValues, { manualOverridesWin: true });
   const proposedRuleVersion = ctx.ruleVersion + 1;
 
   return SurfaceRuleEvolutionPreviewSchema.parse({
@@ -409,11 +416,14 @@ export function resolveRuleEvolutionInDb(db: DatabaseSync, input: ResolveRuleEvo
     const edgeRows = db.prepare(`SELECT * FROM canvas_edges WHERE canvas_id = ? ORDER BY id ASC`).all(ctx.canvasRow.id) as unknown as CanvasEdgeRow[];
     rebuildCanvasFtsInTx(db, mapCanvasDocument(updatedCanvasRow, nodeRows, edgeRows));
 
+    const effectiveRecordOverrides = input.activeInputValues
+      ? { ...input.activeInputValues, ...ctx.manualOverrides }
+      : undefined;
     const savedActiveRecord =
       input.applyToActiveRecord !== false && input.activeRecordLabel
         ? savePersonalAppRecordInDb(db, {
             canvasId: ctx.canvasRow.id, nodeId: ctx.nodeRow.id, spaceId: ctx.canvasRow.space_id,
-            label: input.activeRecordLabel, inputOverrides: input.activeInputValues, actorId, isHuman: true, nowMs: nextUpdatedAt,
+            label: input.activeRecordLabel, inputOverrides: effectiveRecordOverrides, actorId, isHuman: true, nowMs: nextUpdatedAt,
           }, nowMs)
         : null;
 

@@ -524,6 +524,7 @@ export function registerConnectorRoutes(
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
     const res = await dispatchConnectorDraft({
       deps,
+      auth: c.get("auth"),
       space: ctx.space,
       account: ctx.account,
       draftId: parsed.data.draftId,
@@ -548,6 +549,12 @@ export function registerConnectorRoutes(
     const auth = c.get("auth");
     const parsed = await parseJsonBody(c.req.raw, ProposePaymentApprovalBodySchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    if (parsed.data.actionKind === "budget_increase" && parsed.data.budgetScope === "global" && !isUnrestrictedHuman(auth)) {
+      return c.json(
+        { error: "SovereignGateDenied: proposing a global budget increase strictly requires unrestricted human authority" },
+        403,
+      );
+    }
     const scope = resolveAuthorizedSpaceId(auth, parsed.data.spaceId);
     if (!scope.ok) return c.json({ error: scope.error }, scope.status);
     const space = deps.store.getSpace(parsed.data.spaceId);
@@ -588,9 +595,9 @@ export function registerConnectorRoutes(
 
   app.post("/api/connectors/payments/:id/resolve", async (c) => {
     const auth = c.get("auth");
-    if (!auth.isHuman) {
+    if (!isUnrestrictedHuman(auth)) {
       return c.json(
-        { error: "SovereignGateDenied: resolving payment or budget proposals strictly requires human confirmation" },
+        { error: "SovereignGateDenied: resolving payment or budget proposals strictly requires unrestricted human confirmation" },
         403,
       );
     }

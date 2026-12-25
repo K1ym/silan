@@ -39,6 +39,29 @@ const GLOBAL_OPTS = {
   help: { type: "boolean" as const, short: "h" as const },
 };
 
+/** Normalizes a `--relay` HTTP(S)/WS(S) URL to its `/ws/relay` WebSocket endpoint without duplicating `/ws/relay`. */
+export function normalizeRelayWsUrl(rawRelay: string): string {
+  const parsed = new URL(rawRelay);
+  if (parsed.protocol === "http:") parsed.protocol = "ws:";
+  else if (parsed.protocol === "https:") parsed.protocol = "wss:";
+  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  parsed.pathname = cleanPath.endsWith("/ws/relay") ? cleanPath : `${cleanPath}/ws/relay`;
+  parsed.search = "";
+  parsed.hash = "";
+  return parsed.toString();
+}
+
+function buildDirectNodesWsUrl(rawBaseUrl: string): string {
+  const parsed = new URL(rawBaseUrl);
+  if (parsed.protocol === "http:") parsed.protocol = "ws:";
+  else if (parsed.protocol === "https:") parsed.protocol = "wss:";
+  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  parsed.pathname = cleanPath.endsWith("/ws/nodes") ? cleanPath : `${cleanPath}/ws/nodes`;
+  parsed.search = "";
+  parsed.hash = "";
+  return parsed.toString();
+}
+
 /** Handles `silan node pair-token|start|list|status|dispatch|revoke|forget` strictly via `node:util` `parseArgs`. */
 export async function handleNodeCommand(ctx: CommandContext, rawAfter: readonly string[]): Promise<CommandOutput> {
   let parsed;
@@ -134,14 +157,14 @@ export async function handleNodeCommand(ctx: CommandContext, rawAfter: readonly 
         ...(values.relay ? { relayUrl: values.relay } : {}),
       },
     );
-    const baseWs = ctx.globalOpts.url.replace(/^http/i, "ws").replace(/\/$/, "");
-    const relayWs = values.relay ? values.relay.replace(/^http/i, "ws").replace(/\/$/, "") + "/ws/relay" : undefined;
+    const directWsUrl = buildDirectNodesWsUrl(ctx.globalOpts.url);
+    const relayWs = values.relay ? normalizeRelayWsUrl(values.relay) : undefined;
     const worker = new ExecutionNodeWorker({
       nodeId: pairRes.node.id,
       identity,
       primaryIdentity: pairRes.primaryIdentity,
       transportMode: mode,
-      directWsUrl: `${baseWs}/ws/nodes`,
+      directWsUrl,
       relayWsUrl: relayWs,
       allowedRoots,
       stateFilePath,

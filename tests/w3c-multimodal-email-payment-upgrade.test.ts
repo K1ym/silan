@@ -387,7 +387,12 @@ test("W3C-4: Payment/subscription/budget-increase human gate, reject=0 charge, T
     assert.equal(replay.data.error, "AlreadySettled");
     assert.equal(payeeInvocations.length, 1);
 
-    const incProp = await apiJson(daemon.url, botToken, "POST", "/api/connectors/payments/propose", {
+    const botGlobalInc = await apiJson(daemon.url, botToken, "POST", "/api/connectors/payments/propose", {
+      spaceId: "sp_pay", actionKind: "budget_increase", recipientOrTarget: "global", amountUsd: 200,
+      amountDisplay: "Raise global daily cap to $200", recurrence: "none", budgetScope: "global", targetDailyLimitUsd: 200,
+    });
+    assert.equal(botGlobalInc.status, 403);
+    const incProp = await apiJson(daemon.url, humanToken, "POST", "/api/connectors/payments/propose", {
       spaceId: "sp_pay", actionKind: "budget_increase", recipientOrTarget: "global", amountUsd: 200,
       amountDisplay: "Raise global daily cap to $200", recurrence: "none", budgetScope: "global", targetDailyLimitUsd: 200,
     });

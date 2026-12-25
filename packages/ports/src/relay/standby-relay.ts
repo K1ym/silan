@@ -134,6 +134,16 @@ export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): 
   const primaryHostSlots = new Map<string, PrimaryHostSlot>();
   const primaryFencingByPubId = new Map<string, number>();
   const primaryEpochByPubId = new Map<string, number>();
+  const MAX_TRACKED_PRIMARY_HISTORIES = 4_096;
+  const evictPrimaryHistoryIfNeeded = () => {
+    if (primaryFencingByPubId.size <= MAX_TRACKED_PRIMARY_HISTORIES) return;
+    for (const candidatePubId of primaryFencingByPubId.keys()) {
+      if (primaryFencingByPubId.size <= MAX_TRACKED_PRIMARY_HISTORIES) break;
+      if (primaryHostSlots.has(candidatePubId)) continue;
+      primaryFencingByPubId.delete(candidatePubId);
+      primaryEpochByPubId.delete(candidatePubId);
+    }
+  };
   const subscriberTokenHashes = new WeakMap<WebSocket, string>();
   const replacedSockets = new WeakSet<WebSocket>();
   let globalCursor = 0;
@@ -393,11 +403,14 @@ export async function createStandbyRelayServer(opts: StandbyRelayOptions = {}): 
       if (role === "primary_host") {
         const prevFencing = primaryFencingByPubId.get(pubId) ?? 0;
         const newFencingToken = Math.max(prevFencing + 1, requestedFencingToken ?? 1);
+        primaryFencingByPubId.delete(pubId);
         primaryFencingByPubId.set(pubId, newFencingToken);
 
         const prevEpoch = primaryEpochByPubId.get(pubId) ?? 1;
         const effectiveEpoch = Math.max(prevEpoch, requestedAuthorityEpoch ?? 1);
+        primaryEpochByPubId.delete(pubId);
         primaryEpochByPubId.set(pubId, effectiveEpoch);
+        evictPrimaryHistoryIfNeeded();
 
         const sessionId = `rsess_${crypto.randomBytes(10).toString("hex")}`;
         const issuedAtMs = nowMs();

@@ -37,6 +37,7 @@ export type ShredParticipantPhase = "pre_store_purge" | "post_store_purge";
 export interface ShredSourceSnapshot {
   readonly sourceMemoryIds: ReadonlySet<string>;
   readonly sourceNoteIds: ReadonlySet<string>;
+  readonly sourceCanvasIds: ReadonlySet<string>;
   readonly sourceNoteSnippets: readonly string[];
   readonly sourceEvidenceQuotes: readonly string[];
   readonly derivedConversationIds: ReadonlySet<string>;
@@ -230,6 +231,7 @@ export function collectPrePurgeSourceSnapshot(params: {
   const { cognitionDb, daemonDb, compartmentId, spaceId, botId } = params;
   const sourceMemoryIds = new Set<string>();
   const sourceNoteIds = new Set<string>();
+  const sourceCanvasIds = new Set<string>();
   const sourceNoteSnippets = new Set<string>();
   const sourceEvidenceQuotes = new Set<string>();
   const derivedConversationIds = new Set<string>();
@@ -260,6 +262,13 @@ export function collectPrePurgeSourceSnapshot(params: {
         addSnippet(sourceNoteSnippets, b.content);
       }
     }
+  }
+
+  if (hasSqliteTable(cognitionDb, "canvases")) {
+    const canvasRows = (spaceId
+      ? cognitionDb.prepare(`SELECT id FROM canvases WHERE compartment_id = ? OR space_id = ?`).all(compartmentId, spaceId)
+      : cognitionDb.prepare(`SELECT id FROM canvases WHERE compartment_id = ?`).all(compartmentId)) as Array<{ id: string }>;
+    for (const c of canvasRows) sourceCanvasIds.add(c.id);
   }
 
   if (hasSqliteTable(cognitionDb, "checkpoint_compartments")) {
@@ -345,6 +354,7 @@ export function collectPrePurgeSourceSnapshot(params: {
   return {
     sourceMemoryIds,
     sourceNoteIds,
+    sourceCanvasIds,
     sourceNoteSnippets: [...sourceNoteSnippets],
     sourceEvidenceQuotes: [...sourceEvidenceQuotes],
     derivedConversationIds,
@@ -734,6 +744,9 @@ function purgePreferenceTrialCacheParticipant(): ShredParticipant {
   };
 }
 
+const matchesBotActorId = (actor: string | null | undefined, botId: string | null): boolean =>
+  Boolean(actor && botId && (actor === botId || containsBoundedIdentifier(actor, botId)));
+
 function purgePersonalSoftwareTablesParticipant(): ShredParticipant {
   return {
     id: "builtin:personal-software-tables",
@@ -742,18 +755,40 @@ function purgePersonalSoftwareTablesParticipant(): ShredParticipant {
     purge(ctx) {
       const db = ctx.memoryStore.getDatabase();
       let deletedRows = 0;
+      const extraEntityIds: string[] = [];
       withSecureTx(db, () => {
         if (hasSqliteTable(db, "surface_app_records")) {
           const r = ctx.spaceId
             ? db.prepare(`DELETE FROM surface_app_records WHERE compartment_id = ? OR space_id = ?`).run(ctx.compartmentId, ctx.spaceId)
             : db.prepare(`DELETE FROM surface_app_records WHERE compartment_id = ?`).run(ctx.compartmentId);
           deletedRows += Number(r.changes);
+          if (ctx.botId) {
+            const botRecs = (db.prepare(`SELECT record_id, saved_by_actor_id FROM surface_app_records`).all() as Array<{ record_id: string; saved_by_actor_id: string }>)
+              .filter((row) => matchesBotActorId(row.saved_by_actor_id, ctx.botId));
+            for (let i = 0; i < botRecs.length; i += 400) {
+              const chunk = botRecs.slice(i, i + 400).map((row) => row.record_id);
+              const ph = chunk.map(() => "?").join(", ");
+              deletedRows += Number(db.prepare(`DELETE FROM surface_app_records WHERE record_id IN (${ph})`).run(...chunk).changes);
+              extraEntityIds.push(...chunk);
+            }
+          }
         }
         if (hasSqliteTable(db, "surface_app_meta")) {
           const r = ctx.spaceId
             ? db.prepare(`DELETE FROM surface_app_meta WHERE compartment_id = ? OR space_id = ?`).run(ctx.compartmentId, ctx.spaceId)
             : db.prepare(`DELETE FROM surface_app_meta WHERE compartment_id = ?`).run(ctx.compartmentId);
           deletedRows += Number(r.changes);
+          if (ctx.botId) {
+            const metaRows = db
+              .prepare(`SELECT canvas_id, node_id, locked_by_actor_id FROM surface_app_meta WHERE locked_by_actor_id IS NOT NULL`)
+              .all() as Array<{ canvas_id: string; node_id: string; locked_by_actor_id: string }>;
+            const scrubStmt = db.prepare(`UPDATE surface_app_meta SET locked_by_actor_id = NULL WHERE canvas_id = ? AND node_id = ?`);
+            for (const m of metaRows) {
+              if (matchesBotActorId(m.locked_by_actor_id, ctx.botId)) {
+                scrubStmt.run(m.canvas_id, m.node_id);
+              }
+            }
+          }
         }
         if (hasSqliteTable(db, "today_pinned_widgets")) {
           const r = ctx.spaceId
@@ -772,9 +807,28 @@ function purgePersonalSoftwareTablesParticipant(): ShredParticipant {
               deletedRows += Number(db.prepare(`DELETE FROM today_pinned_widgets WHERE note_id IN (${ph})`).run(...chunk).changes);
             }
           }
+          if (ctx.sourceSnapshot.sourceCanvasIds.size > 0) {
+            const canvasIds = [...ctx.sourceSnapshot.sourceCanvasIds];
+            for (let i = 0; i < canvasIds.length; i += 400) {
+              const chunk = canvasIds.slice(i, i + 400);
+              const ph = chunk.map(() => "?").join(", ");
+              deletedRows += Number(db.prepare(`DELETE FROM today_pinned_widgets WHERE canvas_id IN (${ph})`).run(...chunk).changes);
+            }
+          }
+          if (ctx.botId) {
+            const widgetRows = db
+              .prepare(`SELECT id, pinned_by_actor_id FROM today_pinned_widgets WHERE pinned_by_actor_id IS NOT NULL`)
+              .all() as Array<{ id: string; pinned_by_actor_id: string }>;
+            const botWidgetIds = widgetRows.filter((w) => matchesBotActorId(w.pinned_by_actor_id, ctx.botId)).map((w) => w.id);
+            for (let i = 0; i < botWidgetIds.length; i += 400) {
+              const chunk = botWidgetIds.slice(i, i + 400);
+              const ph = chunk.map(() => "?").join(", ");
+              deletedRows += Number(db.prepare(`DELETE FROM today_pinned_widgets WHERE id IN (${ph})`).run(...chunk).changes);
+            }
+          }
         }
       });
-      return { deletedRows };
+      return { deletedRows, ...(extraEntityIds.length > 0 ? { extraEntityIds } : {}) };
     },
   };
 }
@@ -787,9 +841,22 @@ function purgePaymentApprovalRequestsParticipant(): ShredParticipant {
     purge(ctx) {
       const db = ctx.store.getDatabase();
       if (!hasSqliteTable(db, "payment_approval_requests")) return { deletedRows: 0 };
-      const rows = (ctx.spaceId
+      const matched = new Map<string, { id: string; kernel_effect_id: string }>();
+      const cmpRows = (ctx.spaceId
         ? db.prepare(`SELECT id, kernel_effect_id FROM payment_approval_requests WHERE compartment_id = ? OR space_id = ?`).all(ctx.compartmentId, ctx.spaceId)
         : db.prepare(`SELECT id, kernel_effect_id FROM payment_approval_requests WHERE compartment_id = ?`).all(ctx.compartmentId)) as Array<{ id: string; kernel_effect_id: string }>;
+      for (const row of cmpRows) matched.set(row.id, row);
+      if (ctx.botId) {
+        const allRows = db
+          .prepare(`SELECT id, kernel_effect_id, proposed_by FROM payment_approval_requests`)
+          .all() as Array<{ id: string; kernel_effect_id: string; proposed_by: string }>;
+        for (const row of allRows) {
+          if (matchesBotActorId(row.proposed_by, ctx.botId)) {
+            matched.set(row.id, { id: row.id, kernel_effect_id: row.kernel_effect_id });
+          }
+        }
+      }
+      const rows = [...matched.values()];
       // Cancel all undispatched Ring-0 Prepared/Authorized payment 2PC effects BEFORE deleting rows.
       for (const row of rows) {
         try {
@@ -801,11 +868,12 @@ function purgePaymentApprovalRequestsParticipant(): ShredParticipant {
       }
       let deletedRows = 0;
       withSecureTx(db, () => {
-        deletedRows = Number(
-          (ctx.spaceId
-            ? db.prepare(`DELETE FROM payment_approval_requests WHERE compartment_id = ? OR space_id = ?`).run(ctx.compartmentId, ctx.spaceId)
-            : db.prepare(`DELETE FROM payment_approval_requests WHERE compartment_id = ?`).run(ctx.compartmentId)).changes,
-        );
+        const ids = rows.map((r) => r.id);
+        for (let i = 0; i < ids.length; i += 400) {
+          const chunk = ids.slice(i, i + 400);
+          const ph = chunk.map(() => "?").join(", ");
+          deletedRows += Number(db.prepare(`DELETE FROM payment_approval_requests WHERE id IN (${ph})`).run(...chunk).changes);
+        }
         if (ctx.spaceId && hasSqliteTable(db, "payment_budget_limits")) {
           deletedRows += Number(db.prepare(`DELETE FROM payment_budget_limits WHERE scope_key = ?`).run(`space:${ctx.spaceId}`).changes);
         }

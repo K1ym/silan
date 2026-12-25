@@ -22,6 +22,7 @@ import {
 } from "../../../../packages/ports/src/index.ts";
 import { secureDeleteFile, type OutputRedactor } from "../../../../packages/secrets/src/index.ts";
 import { registerExecutionNodePort } from "../connectors/node-hub.ts";
+import { STANDBY_INBOX_PERSISTENCE } from "../connectors/node-standby-inbox.ts";
 import { isUnrestrictedHuman, parseJsonBody, resolveAuthorizedSpaceId } from "./helpers.ts";
 import { isSpaceCompartmentShredded } from "../runtime/basis.ts";
 import type {
@@ -512,6 +513,6 @@ export function registerNodeRoutes(
     const items = deps.nodeHub
       .listStandbyInbox({ spaceId: rawSpaceId, limit })
       .map((item) => redactJsonValue(item, deps.getRedactorForAuth(auth)));
-    return c.json({ ok: true, items });
+    return c.json({ ok: true, persistence: STANDBY_INBOX_PERSISTENCE, items });
   });
 }

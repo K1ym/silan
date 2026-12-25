@@ -9,6 +9,7 @@ import {
   BackupAuthenticationError,
   BackupIntegrityError,
   BackupValidationError,
+  checkpointDataDirSqlites,
   createEncryptedBackup,
   createPreUpgradeSnapshot,
   exportOpenArchive,
@@ -529,8 +530,13 @@ export function registerPrivacyAndBackupRoutes(
       return c.json({ error: "InvalidSnapshotId" }, 400);
     }
     try {
+      try { checkpointDataDirSqlites(deps.dataDir); } catch { /* best-effort before rollback */ }
       const rollback = rollbackToPreUpgradeSnapshot({ dataDir: deps.dataDir, snapshotId: rawId });
-      return c.json({ rollback });
+      return c.json({
+        rollback,
+        restartRequired: true,
+        notice: "Pre-upgrade rollback restored SQLite and secret files on disk; restart the daemon immediately to reload restored handles.",
+      });
     } catch (err) {
       if (err instanceof UpgradeSnapshotError) {
         if (err.code === "invalid_snapshot_id") return c.json({ error: "InvalidSnapshotId" }, 400);

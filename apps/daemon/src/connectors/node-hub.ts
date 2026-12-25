@@ -634,16 +634,23 @@ export class PrimaryNodeHub {
 
   async pushRevokeLease(node: ExecutionNode, lease: StoredNodeTaskLease, newEpoch: number, reason: string): Promise<void> {
     const recipient = nodeToPublicIdentity(node);
+    const revokeFencingToken = this.kernel.nextFencingToken();
     const envelope = sealE2eeEnvelope({
       sender: this.primaryIdentity,
       recipient,
       msgType: "REVOKE_LEASE",
       leaseId: lease.leaseId,
-      fencingToken: lease.fencingToken,
+      fencingToken: revokeFencingToken,
       authorityEpoch: newEpoch,
       seqNo: this.nextLeaseSeq(node.id, lease.leaseId),
       expiresAtMs: this.nowMs() + 60_000,
-      payload: { leaseId: lease.leaseId, fencingToken: lease.fencingToken, newEpoch, reason },
+      payload: {
+        leaseId: lease.leaseId,
+        fencingToken: lease.fencingToken,
+        revokedLeaseFencingToken: lease.fencingToken,
+        newEpoch,
+        reason,
+      },
     });
     await this.deliverEnvelope(node, envelope).catch(() => {});
   }

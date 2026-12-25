@@ -431,6 +431,48 @@ export function verifyPreUpgradeSnapshot(opts: { readonly dataDir: string; reado
   }
 }
 
+function removeSqliteSidecarsStrict(destPath: string): number {
+  let removed = 0;
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    const sidecar = `${destPath}${suffix}`;
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(sidecar);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw err;
+    }
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw new UpgradeSnapshotError("symlink_blocked", `Refusing rollback: SQLite sidecar '${path.basename(sidecar)}' is a symlink or non-regular file`);
+    }
+    fs.unlinkSync(sidecar);
+    removed += 1;
+  }
+  return removed;
+}
+
+/** Best-effort WAL truncate checkpoint for active SQLite databases prior to online rollback. */
+export function checkpointDataDirSqlites(dataDir: string): number {
+  const canonicalDataDir = assertSafeDataDir(dataDir);
+  let checkpointed = 0;
+  for (const target of walkSnapshotTargets(canonicalDataDir)) {
+    if (target.kind !== "sqlite") continue;
+    const dbPath = assertNoSymlinkSegments(canonicalDataDir, target.relPosix);
+    let db: DatabaseSync | null = null;
+    try {
+      db = new DatabaseSync(dbPath);
+      db.exec("PRAGMA busy_timeout = 2000;");
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+      checkpointed += 1;
+    } catch {
+      // Best-effort: DB may already be corrupted before rollback restores it.
+    } finally {
+      try { db?.close(); } catch { /* ignore */ }
+    }
+  }
+  return checkpointed;
+}
+
 /** Atomically restores all SQLite DBs (clearing stale `-wal`/`-shm`/`-journal`) and `secrets/` from a verified snapshot. */
 export function rollbackToPreUpgradeSnapshot(opts: { readonly dataDir: string; readonly snapshotId: string }): RollbackPreUpgradeSnapshotResult {
   if (!isValidUpgradeSnapshotId(opts.snapshotId)) throw new UpgradeSnapshotError("invalid_snapshot_id", "Invalid upgrade snapshot ID");
@@ -460,17 +502,15 @@ export function rollbackToPreUpgradeSnapshot(opts: { readonly dataDir: string; r
     const destPath = assertNoSymlinkSegments(canonicalDataDir, entry.relativePath);
     if (isSecretPath(entry)) ensureSecureDir0700(path.dirname(destPath));
     else fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    if (entry.kind === "sqlite") {
+      cleanedWalFiles += removeSqliteSidecarsStrict(destPath);
+      fsyncDir(path.dirname(destPath));
+    }
     const bytes = readRegularFileNoFollow(srcPath);
     try { atomicWriteFile0600(destPath, bytes); } finally { if (isSecretPath(entry)) zeroBuffer(bytes); }
 
     if (entry.kind === "sqlite") {
-      for (const suffix of ["-wal", "-shm", "-journal"]) {
-        const sidecar = `${destPath}${suffix}`;
-        try {
-          const st = fs.lstatSync(sidecar);
-          if (st.isFile() && !st.isSymbolicLink()) { fs.unlinkSync(sidecar); cleanedWalFiles += 1; }
-        } catch (err) { if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err; }
-      }
+      cleanedWalFiles += removeSqliteSidecarsStrict(destPath);
       fsyncDir(path.dirname(destPath));
     }
   }

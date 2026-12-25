@@ -483,6 +483,15 @@ export class SharedSpaceHub {
     );
   }
 
+  disconnectPeer(spaceId: string, pubId: string, reason = "PeerRevoked"): boolean {
+    const key = `${spaceId}:${pubId}`;
+    const ws = this.peerSockets.get(key);
+    if (!ws) return false;
+    this.peerSockets.delete(key);
+    try { ws.close(1000, reason); } catch { ws.terminate(); }
+    return true;
+  }
+
   disconnectSpace(spaceId: string): void {
     const prefix = `${spaceId}:`;
     for (const [key, ws] of this.peerSockets.entries()) {

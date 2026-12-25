@@ -408,8 +408,11 @@ export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandle
       ctx.emitChunk({ stage: "csv_parsed", relativePath: resolved.relativePath, headers, rowCount: dataRows.length });
       await yieldAndCheckAbort(ctx.signal);
 
+      const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+      const isSafeKey = (k: string): boolean => Boolean(k) && !FORBIDDEN_KEYS.has(k);
       const colAcc = new Map<string, { nonEmptyCount: number; numericCount: number; sum: number; min: number; max: number }>();
       for (const h of headers) {
+        if (!isSafeKey(h)) continue;
         if (!explicitNum || explicitNum.includes(h)) colAcc.set(h, { nonEmptyCount: 0, numericCount: 0, sum: 0, min: Infinity, max: -Infinity });
       }
       const groupIdx = groupByCol ? headers.indexOf(groupByCol) : -1;
@@ -422,14 +425,19 @@ export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandle
           await yieldAndCheckAbort(ctx.signal);
         }
         const cells = dataRows[r]!;
-        const rowObj: Record<string, string> = {};
-        const gKey = groupIdx >= 0 ? (cells[groupIdx] ?? "").trim() || "(empty)" : null;
+        const rowObj: Record<string, string> = Object.create(null) as Record<string, string>;
+        const rawGroupKey = groupIdx >= 0 ? (cells[groupIdx] ?? "").trim() || "(empty)" : null;
+        const gKey = rawGroupKey !== null && isSafeKey(rawGroupKey) ? rawGroupKey : null;
         let grp = gKey !== null ? groups.get(gKey) : undefined;
-        if (gKey !== null && !grp) { grp = { rowCount: 0, sums: {} }; groups.set(gKey, grp); }
+        if (gKey !== null && !grp) {
+          grp = { rowCount: 0, sums: Object.create(null) as Record<string, number> };
+          groups.set(gKey, grp);
+        }
         if (grp) grp.rowCount += 1;
 
         for (let c = 0; c < headers.length; c++) {
           const col = headers[c]!;
+          if (!isSafeKey(col)) continue;
           const raw = (cells[c] ?? "").trim();
           rowObj[col] = raw;
           const acc = colAcc.get(col);
@@ -447,14 +455,20 @@ export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandle
         if (sampleRows.length < maxSamples) sampleRows.push(rowObj);
       }
 
-      const columnStats: Record<string, { nonEmptyCount: number; numericCount: number; sum: number; min: number; max: number; mean: number }> = {};
+      const columnStats: Record<string, { nonEmptyCount: number; numericCount: number; sum: number; min: number; max: number; mean: number }> =
+        Object.create(null) as Record<string, { nonEmptyCount: number; numericCount: number; sum: number; min: number; max: number; mean: number }>;
       for (const [col, a] of colAcc.entries()) {
-        if (a.numericCount > 0) {
+        if (a.numericCount > 0 && isSafeKey(col)) {
           columnStats[col] = {
             nonEmptyCount: a.nonEmptyCount, numericCount: a.numericCount,
             sum: roundStat(a.sum), min: roundStat(a.min), max: roundStat(a.max), mean: roundStat(a.sum / a.numericCount),
           };
         }
+      }
+      const safeGroups: Record<string, { rowCount: number; sums: Record<string, number> }> =
+        Object.create(null) as Record<string, { rowCount: number; sums: Record<string, number> }>;
+      for (const [gk, gv] of groups.entries()) {
+        if (isSafeKey(gk)) safeGroups[gk] = gv;
       }
       ctx.emitChunk({ stage: "csv_aggregated", relativePath: resolved.relativePath, rowCount: dataRows.length, numericColumns: Object.keys(columnStats) });
       await yieldAndCheckAbort(ctx.signal);
@@ -464,7 +478,7 @@ export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandle
         headers,
         rowCount: dataRows.length,
         columnStats,
-        ...(groupByCol ? { groupByColumn: groupByCol, groups: Object.fromEntries(groups.entries()) } : {}),
+        ...(groupByCol ? { groupByColumn: groupByCol, groups: safeGroups } : {}),
         sampleRows,
       }, false);
     }
@@ -518,7 +532,8 @@ export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandle
     const dirRes = resolveConfinedPath(rawDir, roots, blockedRoots, { allowRootItself: true, expectDirectory: true });
     const entries: Array<{ relativePath: string; bytes: number; extension: string; sha256?: string }> = [];
     const sourceFiles: ArtifactSourceFileRef[] = [];
-    const byExtension: Record<string, { count: number; bytes: number }> = {};
+    const byExtension: Record<string, { count: number; bytes: number }> =
+      Object.create(null) as Record<string, { count: number; bytes: number }>;
     let totalBytes = 0;
     let skippedSymlinksCount = 0;
     let skippedSensitiveCount = 0;
@@ -529,12 +544,20 @@ export function createSandboxedArtifactTaskHandler(opts: SandboxedArtifactHandle
     while (queue.length > 0) {
       await yieldAndCheckAbort(ctx.signal);
       const { absDir, depth } = queue.shift()!;
-      for (const item of fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      let curDirRes: ReturnType<typeof resolveConfinedPath>;
+      try {
+        curDirRes = resolveConfinedPath(absDir, roots, blockedRoots, { allowRootItself: true, expectDirectory: true });
+      } catch (err) {
+        if (err instanceof SandboxedArtifactError && err.code === "SymlinkEscapeDenied") { skippedSymlinksCount += 1; continue; }
+        if (err instanceof SandboxedArtifactError && err.code === "SensitivePathDenied") { skippedSensitiveCount += 1; continue; }
+        throw err;
+      }
+      for (const item of fs.readdirSync(curDirRes.canonicalTarget, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
         if (ctx.signal.aborted) throw new SandboxedArtifactError("LeaseAborted", "Artifact task aborted during inventory");
         const lower = item.name.toLowerCase();
         if (SENSITIVE_SEGMENTS.has(lower) || lower.startsWith(".silan-tmp-")) { skippedSensitiveCount += 1; continue; }
         if (item.isSymbolicLink()) { skippedSymlinksCount += 1; continue; }
-        const fullChild = path.join(absDir, item.name);
+        const fullChild = path.join(curDirRes.canonicalTarget, item.name);
         if (item.isDirectory()) { if (depth < maxDepth) queue.push({ absDir: fullChild, depth: depth + 1 }); continue; }
         if (!item.isFile()) continue;
         const ext = path.extname(item.name).toLowerCase() || "(none)";

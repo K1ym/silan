@@ -326,6 +326,7 @@ export function parseTextAttachment(params: {
 }
 
 const STRICT_UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const UTF16BE_DECODER = new TextDecoder("utf-16be");
 const STREAM_MARKER = Buffer.from("stream", "ascii");
 const ENDSTREAM_MARKER = Buffer.from("endstream", "ascii");
 
@@ -345,11 +346,9 @@ function isPdfDelimiterOrSpace(code: number | undefined): boolean {
 
 function decodeUtf16BeBytes(bytes: Buffer): string {
   const start = bytes.byteLength >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff ? 2 : 0;
-  const units: number[] = [];
-  for (let i = start; i + 1 < bytes.byteLength; i += 2) {
-    units.push((bytes[i]! << 8) | bytes[i + 1]!);
-  }
-  return String.fromCharCode(...units);
+  const evenLen = Math.floor((bytes.byteLength - start) / 2) * 2;
+  if (evenLen <= 0) return "";
+  return UTF16BE_DECODER.decode(bytes.subarray(start, start + evenLen));
 }
 
 function decodePdfBytesToText(bytes: Buffer): string {
@@ -372,16 +371,43 @@ function decodePdfHexString(rawHex: string): string {
   return decodePdfBytesToText(bytes);
 }
 
-function readPdfLiteralString(latin: string, startIdx: number): { value: string; nextIdx: number } | null {
+interface PdfScanGuards {
+  noClosingParen: boolean;
+  unmatchedOpenParens: Set<number>;
+  noClosingAngle: boolean;
+  noClosingBracket: boolean;
+}
+
+function isPdfHexOrWsCode(code: number): boolean {
+  return (
+    (code >= 0x30 && code <= 0x39) ||
+    (code >= 0x41 && code <= 0x46) ||
+    (code >= 0x61 && code <= 0x66) ||
+    code === 0x20 ||
+    code === 0x09 ||
+    code === 0x0a ||
+    code === 0x0d ||
+    code === 0x0c ||
+    code === 0x00
+  );
+}
+
+function readPdfLiteralString(
+  latin: string,
+  startIdx: number,
+  guards?: PdfScanGuards,
+): { value: string; nextIdx: number } | null {
   if (latin[startIdx] !== "(") return null;
+  if (guards && (guards.noClosingParen || guards.unmatchedOpenParens.has(startIdx))) return null;
   const bytes: number[] = [];
-  let depth = 1;
+  const openStack: number[] = [startIdx];
+  let sawClose = false;
   let j = startIdx + 1;
-  while (j < latin.length && depth > 0) {
+  while (j < latin.length && openStack.length > 0) {
     const ch = latin[j]!;
     if (ch === "\\") {
       const next = latin[j + 1];
-      if (next === undefined) return null;
+      if (next === undefined) break;
       if (next === "\r") {
         j += latin[j + 2] === "\n" ? 3 : 2;
         continue;
@@ -415,31 +441,49 @@ function readPdfLiteralString(latin: string, startIdx: number): { value: string;
       continue;
     }
     if (ch === "(") {
-      depth += 1;
+      openStack.push(j);
       bytes.push(0x28);
       j += 1;
       continue;
     }
     if (ch === ")") {
-      depth -= 1;
+      sawClose = true;
+      openStack.pop();
       j += 1;
-      if (depth > 0) bytes.push(0x29);
+      if (openStack.length > 0) bytes.push(0x29);
       continue;
     }
     bytes.push(ch.charCodeAt(0) & 0xff);
     j += 1;
   }
-  if (depth !== 0) return null;
+  if (openStack.length !== 0) {
+    if (guards) {
+      if (!sawClose) guards.noClosingParen = true;
+      else for (const idx of openStack) guards.unmatchedOpenParens.add(idx);
+    }
+    return null;
+  }
   return { value: decodePdfBytesToText(Buffer.from(bytes)), nextIdx: j };
 }
 
-function readPdfHexToken(latin: string, startIdx: number): { value: string; nextIdx: number } | null {
+function readPdfHexToken(
+  latin: string,
+  startIdx: number,
+  guards?: PdfScanGuards,
+): { value: string; nextIdx: number } | null {
+  if (guards?.noClosingAngle) return null;
   if (latin[startIdx] !== "<" || latin[startIdx + 1] === "<") return null;
-  const end = latin.indexOf(">", startIdx + 1);
-  if (end < 0) return null;
-  const inner = latin.slice(startIdx + 1, end);
-  if (inner.trim().length > 0 && !/^[0-9a-fA-F\s]+$/.test(inner)) return null;
-  return { value: decodePdfHexString(inner), nextIdx: end + 1 };
+  let j = startIdx + 1;
+  while (j < latin.length) {
+    const code = latin.charCodeAt(j);
+    if (code === 0x3e) {
+      return { value: decodePdfHexString(latin.slice(startIdx + 1, j)), nextIdx: j + 1 };
+    }
+    if (!isPdfHexOrWsCode(code)) return null;
+    j += 1;
+  }
+  if (guards) guards.noClosingAngle = true;
+  return null;
 }
 
 function skipPdfWs(latin: string, idx: number): number {
@@ -475,6 +519,12 @@ function matchTextShowOperator(latin: string, idx: number): number {
 function extractPdfTextOperators(buf: Buffer): string {
   const latin = buf.toString("latin1");
   const chunks: string[] = [];
+  const guards: PdfScanGuards = {
+    noClosingParen: false,
+    unmatchedOpenParens: new Set<number>(),
+    noClosingAngle: false,
+    noClosingBracket: false,
+  };
   let i = 0;
 
   while (i < latin.length) {
@@ -484,8 +534,8 @@ function extractPdfTextOperators(buf: Buffer): string {
       continue;
     }
 
-    if (ch === "(") {
-      const lit = readPdfLiteralString(latin, i);
+    if (ch === "(" && !guards.noClosingParen) {
+      const lit = readPdfLiteralString(latin, i, guards);
       if (lit) {
         const afterOp = matchTextShowOperator(latin, lit.nextIdx);
         if (afterOp >= 0) {
@@ -496,8 +546,8 @@ function extractPdfTextOperators(buf: Buffer): string {
         i = lit.nextIdx;
         continue;
       }
-    } else if (ch === "<" && latin[i + 1] !== "<") {
-      const hex = readPdfHexToken(latin, i);
+    } else if (ch === "<" && latin[i + 1] !== "<" && !guards.noClosingAngle) {
+      const hex = readPdfHexToken(latin, i, guards);
       if (hex) {
         const afterOp = matchTextShowOperator(latin, hex.nextIdx);
         if (afterOp >= 0) {
@@ -508,26 +558,29 @@ function extractPdfTextOperators(buf: Buffer): string {
         i = hex.nextIdx;
         continue;
       }
-    } else if (ch === "[") {
+    } else if (ch === "[" && !guards.noClosingBracket) {
       let j = i + 1;
       let combined = "";
       let closed = false;
       while (j < latin.length) {
         j = skipPdfWs(latin, j);
         const cur = latin[j];
-        if (cur === undefined) break;
+        if (cur === undefined) {
+          guards.noClosingBracket = true;
+          break;
+        }
         if (cur === "]") {
           closed = true;
           j += 1;
           break;
         }
         if (cur === "(") {
-          const lit = readPdfLiteralString(latin, j);
+          const lit = readPdfLiteralString(latin, j, guards);
           if (!lit) break;
           combined += lit.value;
           j = lit.nextIdx;
         } else if (cur === "<" && latin[j + 1] !== "<") {
-          const hex = readPdfHexToken(latin, j);
+          const hex = readPdfHexToken(latin, j, guards);
           if (!hex) break;
           combined += hex.value;
           j = hex.nextIdx;

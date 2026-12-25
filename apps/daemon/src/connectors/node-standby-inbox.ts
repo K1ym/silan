@@ -37,6 +37,7 @@ export type StandbyIngestResult =
   | { ok: false; status: 400 | 403 | 409 | 410; code: string; error: string };
 
 const MAX_STANDBY_INBOX_ITEMS = 256;
+export const STANDBY_INBOX_PERSISTENCE = "in_memory_ephemeral" as const;
 
 const isIdWordChar = (ch: string | undefined): boolean => ch !== undefined && /[A-Za-z0-9_-]/.test(ch);
 
@@ -201,8 +202,15 @@ export class StandbyInboxBuffer {
     }
 
     const spaceId = typeof payload.spaceId === "string" && payload.spaceId.trim() ? payload.spaceId.trim() : null;
-    if (spaceId && allowedSpaceIds && allowedSpaceIds.length > 0 && !allowedSpaceIds.includes(spaceId)) {
-      return { ok: false, status: 403, code: "SpaceNotAuthorizedForStandbySender", error: `Standby sender is not authorized for space '${spaceId}'` };
+    if (allowedSpaceIds !== undefined && (!spaceId || !allowedSpaceIds.includes(spaceId))) {
+      return {
+        ok: false,
+        status: 403,
+        code: "SpaceNotAuthorizedForStandbySender",
+        error: spaceId
+          ? `Standby sender is not authorized for space '${spaceId}'`
+          : "Standby sender is space-restricted and must specify an authorized spaceId",
+      };
     }
     if (spaceId && this.isSpaceShredded(spaceId)) {
       return { ok: false, status: 410, code: "CompartmentShredded", error: `Target space '${spaceId}' compartment was crypto-shredded` };

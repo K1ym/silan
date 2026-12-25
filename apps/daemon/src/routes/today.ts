@@ -341,6 +341,33 @@ export function registerTodayAndMountRoutes(
       sourceCompartmentId = srcSpace.compartmentId;
     }
 
+    if (body.binding?.spaceId !== undefined && body.binding.spaceId !== body.spaceId) {
+      return c.json({ error: "CrossSpaceBindingDenied: widget binding.spaceId must match spaceId" }, 403);
+    }
+    if (body.surfaceSpec.binding?.spaceId !== undefined && body.surfaceSpec.binding.spaceId !== body.spaceId) {
+      return c.json({ error: "CrossSpaceBindingDenied: surfaceSpec.binding.spaceId must match spaceId" }, 403);
+    }
+    if (body.canvasId) {
+      try {
+        const canvas = deps.noteStore.getCanvas(body.canvasId, { spaceId: body.spaceId });
+        if (!canvas) return c.json({ error: `CanvasNotFound: '${body.canvasId}'` }, 404);
+      } catch (err) {
+        return mapRouteNoteError(c, err);
+      }
+    }
+    const referencedNoteIds = new Set<string>();
+    if (body.noteId) referencedNoteIds.add(body.noteId);
+    if (body.binding?.noteId) referencedNoteIds.add(body.binding.noteId);
+    if (body.surfaceSpec.binding?.noteId) referencedNoteIds.add(body.surfaceSpec.binding.noteId);
+    for (const noteId of referencedNoteIds) {
+      try {
+        const note = deps.noteStore.getNote(noteId, { spaceId: body.spaceId });
+        if (!note) return c.json({ error: `NoteNotFound: '${noteId}'` }, 404);
+      } catch (err) {
+        return mapRouteNoteError(c, err);
+      }
+    }
+
     const scanSample = [
       surfaceSpecToCleanMarkdown(body.surfaceSpec),
       ...collectWidgetSecretScanStrings({ title: body.title, surfaceSpec: body.surfaceSpec, binding: body.binding }),
