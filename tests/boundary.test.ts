@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { builtinModules } from "node:module";
 import path from "node:path";
 import test from "node:test";
+import { isForbiddenWorkspacePackage } from "../scripts/design-system/schema.ts";
 
 const NODE_BUILTINS = new Set([
   ...builtinModules,
@@ -112,45 +113,7 @@ test(`BOUNDARY-1: Source files above ${REVIEWED_LOC_THRESHOLD} LOC require expli
   assert.deepStrictEqual(offenders, [], `Unreviewed oversized source files:\n${offenders.join("\n")}`);
 });
 
-const FORBIDDEN_PACKAGE_EXACT = new Set([
-  "@anthropic-ai/claude-agent-sdk",
-  "arctic",
-  "ical.js",
-  "trufflehog",
-  "vaul",
-  "tldraw",
-  "yjs",
-  "expr-eval",
-  "filtrex",
-  "mathjs",
-  "elkjs",
-  "react-grid-layout",
-  "sqlite-vec",
-]);
-const FORBIDDEN_PACKAGE_PREFIXES = [
-  "@t3tools/",
-  "@blocknote/",
-  "@blocksuite/",
-  "@tldraw/",
-  "@anthropic-ai/claude-agent-sdk/",
-  "arctic/",
-  "ical.js/",
-  "trufflehog/",
-  "vaul/",
-  "tldraw/",
-  "yjs/",
-  "expr-eval/",
-  "filtrex/",
-  "mathjs/",
-  "elkjs/",
-  "react-grid-layout/",
-  "sqlite-vec/",
-] as const;
-
-function isForbiddenPackage(spec: string): boolean {
-  if (FORBIDDEN_PACKAGE_EXACT.has(spec)) return true;
-  return FORBIDDEN_PACKAGE_PREFIXES.some((prefix) => spec.startsWith(prefix));
-}
+const isForbiddenPackage = isForbiddenWorkspacePackage;
 
 const REGEX_PRECEDING_KEYWORDS = new Set([
   "return",

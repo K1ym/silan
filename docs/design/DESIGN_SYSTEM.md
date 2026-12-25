@@ -2,25 +2,29 @@
 
 [产品方向](../PRODUCT_DIRECTION.md) · [品牌规范](../brand/BRAND_GUIDELINES.md) · [用户旅程](../product/JOURNEYS.md) · [研发与验收](../DEV_WORKFLOW.md) · [架构取舍](../architecture/ARCHITECTURE.md)
 
-> **当前阶段：代码门禁 v1（Logo-only）+ 设计基础阶段 `1a + 1b` 全部 7 项已定稿锁定（2026-12-25），下一步进入阶段 2 基础组件与选型**
+> **当前阶段：代码门禁 v2 已就绪 + 设计基础阶段 `1a + 1b` 全部 7 项已定稿锁定（2026-12-25），工作树仍维持 6 Logo / `components: []` 零组件现实**
 >
-> - **机器门禁与架构底座（v1 已完成）**：七层逻辑架构、本规范文档、AI 工程约束与机器清单契约（`docs/design/ui-manifest.json` + `tests/design-system.test.ts`，由根 `npm test` 自动执行）。
-> - **当前代码与资产真实状态**：工作树内仅存在 **6 个独立静态 Logo 文件**，**零运行时 UI 入口、零公共组件（`components: []`）、零 UI 库选型、零新增依赖**。后端、内核、权限与已部署 `fd0f6d0` 均不变。
-> - **设计基础已全部定稿锁定（阶段 `1a + 1b` 全部 7 项，2026-12-25 Lev 锁定）**：阶段 `1a` [颜色规范](foundations/color.md)与[字体规范](foundations/typography.md)锁定 **B / B / A**（纯白画布 + 冷润矿物灰、用户消息极淡霁蓝 `#D7EBF8` / `#1D3446`、审批主确认单焦点霁青蓝 `#1D689E` / `#226DA3`，纯色板字阶样张见 [foundations-type-color.html](prototypes/foundations-type-color.html)）；阶段 `1b` 前三项[间距与布局栅格](foundations/spacing-layout.md)、[形状、圆角与层次](foundations/shape-elevation.md)、[图标体系](foundations/iconography.md)及纯基础标尺样张 [foundations-layout-shape-icons.html](prototypes/foundations-layout-shape-icons.html) 锁定 **A / A / A / A**（`240/1fr(max 680)/400px`、同心圆角 `4–20px`、`16px @ 1.50px`、未来图标库方向 Lucide 暂不装依赖）；最后两项[动效规范](foundations/motion.md)与[文案与语气](foundations/voice-copy.md)及样张 [foundations-motion-copy.html](prototypes/foundations-motion-copy.html) 锁定 **`#5–#7 = A / A / A`**（85% 原生 CSS/WAAPI + 按需 `motion` 薄端口暂不装依赖、沉静直达默认零寒暄、取消离页汇报 450 字机械上限、强化审批卡四级时间/有效期区分）。下一步进入**阶段 2 · 基础组件（含开源原语/组件库 Build vs. Adopt 选型与门禁 v1 → v2 前置）**。
+> - **机器门禁与架构底座（v2 已就绪）**：七层逻辑架构、本规范文档、AI 工程约束、单一清单生成器与校验器（`scripts/generate-ui-manifest.ts` + `docs/design/ui-manifest.json` `schemaVersion: 2` + `tests/design-system.test.ts`，由根 `npm test` 自动执行）。采用纯 MIT 开发依赖 `oxc-parser`（TS/TSX 真实导出 + 确定性示例 + 七层静态导入图 + JSX 内联样式校验）与 `postcss`（CSS AST 防硬编码漂移校验），零 TypeScript 7 不稳定内部 API 耦合。
+> - **当前代码与资产真实状态**：工作树内前端根目录仍仅存在 **6 个独立静态 Logo 文件**，**零运行时 UI 入口、零公共组件（`components: []`）、零 CSS Token 代码（`tokens: []`）、零前端运行时 UI 依赖**。后端、内核、权限与已部署 `fd0f6d0` 均不变。
+> - **设计基础已全部定稿锁定（阶段 `1a + 1b` 全部 7 项，2026-12-25 Lev 锁定）**：阶段 `1a` [颜色规范](foundations/color.md)与[字体规范](foundations/typography.md)锁定 **B / B / A**（纯白画布 + 冷润矿物灰、用户消息极淡霁蓝 `#D7EBF8` / `#1D3446`、审批主确认单焦点霁青蓝 `#1D689E` / `#226DA3`，纯色板字阶样张见 [foundations-type-color.html](prototypes/foundations-type-color.html)）；阶段 `1b` 前三项[间距与布局栅格](foundations/spacing-layout.md)、[形状、圆角与层次](foundations/shape-elevation.md)、[图标体系](foundations/iconography.md)及纯基础标尺样张 [foundations-layout-shape-icons.html](prototypes/foundations-layout-shape-icons.html) 锁定 **A / A / A / A**（`240/1fr(max 680)/400px`、同心圆角 `4–20px`、`16px @ 1.50px`、未来图标库方向 Lucide 暂不装依赖）；最后两项[动效规范](foundations/motion.md)与[文案与语气](foundations/voice-copy.md)及样张 [foundations-motion-copy.html](prototypes/foundations-motion-copy.html) 锁定 **`#5–#7 = A / A / A`**（85% 原生 CSS/WAAPI + 按需 `motion` 薄端口暂不装依赖、沉静直达默认零寒暄、取消离页汇报 450 字机械上限、强化审批卡四级时间/有效期区分）。门禁 v2 已就绪（仅根 `devDependencies`，0 运行时 UI 依赖、0 组件），下一步进入**阶段 2 · 基础组件（按已锁定的 Build vs. Adopt 技术栈推进组件规范与实现）**。
 > - **决定权归属**：视觉方向、体验品质、不可逆契约与发布决定权由 **Lev** 保留。
 
 ---
 
 ## 1. 单一机器真源：区分「未来路径约定」与「当前可导入事实」
 
-[`docs/design/ui-manifest.json`](ui-manifest.json) 是设计系统机器可校验契约的**唯一真源**，包含四个顶层字段：
+[`docs/design/ui-manifest.json`](ui-manifest.json) 是设计系统机器可校验契约的**唯一真源**，由 [`scripts/generate-ui-manifest.ts`](../../scripts/generate-ui-manifest.ts) 确定性生成并经 `--check` 校验零手工漂移，包含八个顶层字段：
 
-- `schemaVersion: 1`：清单版本。
+- `schemaVersion: 2`：清单版本。
+- `generator`：清单生成与校验脚本路径（`"scripts/generate-ui-manifest.ts"`）。
 - `layers`：七个英文逻辑层名到「允许直接依赖层」数组的映射。**精确的层间允许依赖矩阵只维护在 `docs/design/ui-manifest.json`，本文档不重复抄写第二份真源。**
+- `primitivesAdapterPackages`：仅允许在 `packages/ui/src/primitives/**` 薄端口内导入的底层无头/图标/动效适配包白名单（含 `"@base-ui/react"`），严禁 `application`、Studio 或其他共享 UI 层直接裸导。
+- `cssPolicy`：CSS AST 防硬编码漂移策略（`foundation/tokens.css` 真源白名单、禁硬编码颜色、禁硬编码圆角、禁 `backdrop-filter: blur(...)` 与 `filter: blur(...)`、禁 `vh/dvh/svh/lvh`、禁越界 `font-weight` `100/200/300/800/900`）。
 - `assets`：仓库内真实存在的静态品牌资产路径数组（当前固定为 6 个独立 Logo 文件）。
-- `components`：当前真实可导入的公共组件列表（**v1 必须为空数组 `[]`**，禁止提前登记或伪造）。
+- `tokens`：从 `packages/ui/src/foundation/tokens.css` 自动提取的合法 CSS 自定义属性白名单（当前工作树无前端源码，为 `[]`）。
+- `components`：当前真实可导入的公共组件列表（含层属、真实源码入口、公开出口、Props/Slots 与确定性示例索引；**当前工作树仍为 0 组件，保持空数组 `[]`**，禁止手工伪造）。
 
-| 类别 | 当前工作树真实状态（v1） | 未来路径约定（**当前不存在运行时入口，禁止导入**） |
+| 类别 | 当前工作树真实状态（门禁 v2 就绪 · 仍零组件） | 未来路径约定（**当前不存在运行时入口，禁止导入**） |
 | :--- | :--- | :--- |
 | **静态品牌资产** | 已存在且独立可用：[silan-logo-cobalt.svg](../../packages/ui/logo/silan-logo-cobalt.svg) · [silan-logo-quarter-glass.svg](../../packages/ui/logo/silan-logo-quarter-glass.svg) · [silan-logo-mono.svg](../../packages/ui/logo/silan-logo-mono.svg) · [favicon.svg](../../apps/web/public/favicon.svg) · [favicon.ico](../../apps/web/public/favicon.ico) · [apple-touch-icon.png](../../apps/web/public/apple-touch-icon.png) | 继续保持零依赖独立静态资产，遵守 [品牌规范](../brand/BRAND_GUIDELINES.md) §2 Ring-0 Canon C-B 几何不变量 |
 | **共享 UI 六层** | **不存在实现，零组件**（空目录不算实现） | 未来统一落在单包多出口 `packages/ui/src/<foundation\|brand\|primitives\|components\|ai\|patterns>/` |
@@ -35,7 +39,7 @@
 
 | 逻辑层 | 职责边界 | 严禁越界 |
 | :--- | :--- | :--- |
-| `foundation` | 语义 Token 契约（界面角色、状态语义、间距/圆角/层级尺度、60–240 Hz VSync 与 `prefers-reduced-motion` 动效规则、无障碍对比度与文案/术语约定）；代码门禁 v1 尚无运行时代码，规范层已全部定稿锁定阶段 `1a + 1b` 7 项基础（[颜色](foundations/color.md)/[字体](foundations/typography.md)/[间距](foundations/spacing-layout.md)/[形状](foundations/shape-elevation.md)/[图标](foundations/iconography.md)/[动效](foundations/motion.md)/[文案](foundations/voice-copy.md)） | 依赖上层组件、硬编码业务概念或耦合特定后端字段 |
+| `foundation` | 语义 Token 契约（界面角色、状态语义、间距/圆角/层级尺度、60–240 Hz VSync 与 `prefers-reduced-motion` 动效规则、无障碍对比度与文案/术语约定）；门禁 v2 已就绪（仅根 `devDependencies`，0 运行时 UI 依赖、0 组件），规范层已全部定稿锁定阶段 `1a + 1b` 7 项基础（[颜色](foundations/color.md)/[字体](foundations/typography.md)/[间距](foundations/spacing-layout.md)/[形状](foundations/shape-elevation.md)/[图标](foundations/iconography.md)/[动效](foundations/motion.md)/[文案](foundations/voice-copy.md)） | 依赖上层组件、硬编码业务概念或耦合特定后端字段 |
 | `brand` | 冻结的 Ring-0 Canon C-B 勿忘我 Logo 静态资产与未来品牌标识包装，严守 [品牌规范](../brand/BRAND_GUIDELINES.md) §2 & §5 | 引入应用状态、业务 I/O 或偏离规范术语 |
 | `primitives` | 领域中立的底层无障碍交互原语（焦点陷阱与归还、键盘导航、浮层定位、ARIA 语义、Slot 组合接口），作为成熟无头原语的薄端口 | 渗入 Silan 业务词表、固定视觉皮肤或网络/存储访问 |
 | `components` | 领域中立的可复用通用组件（输入、卡片、列表、抽屉、差异对比、状态微标等），消费语义 Token 与插槽 | 直接持有应用 Store、发起请求或决定业务流转 |
@@ -76,14 +80,15 @@
 | **Carbon** | 语义 Token 体系（`foundation`） | 以语义意图解耦具体视觉方案，为 Lev 后续视觉探索留白 |
 | **Storybook** | 清单驱动发现与示例驱动文档 | 未来 Studio 与 API 文档由真实导出与可运行示例产生，杜绝口头造 API |
 
-**Build vs. Adopt（第一批 · Logo-only v1）**：
+**Build vs. Adopt（门禁 v2 升级）**：
 
 | 需求 | 决策 | 依据与边界 |
 | :--- | :--- | :--- |
-| 清单校验、文件扫描与测试运行 | **Adopt**：现有 Node.js ≥ 24 内置 `node:test`、`node:fs`、`JSON` | 零新增依赖，复用根 `npm test` |
-| Silan 七层契约、资产登记与 v1 源码防偷跑门禁 | **Build**（极简）：`docs/design/ui-manifest.json` + `tests/design-system.test.ts` | 属 Silan 专属架构不变量，复用现有 `tests/boundary.test.ts`（`BOUNDARY-UI`）与 `tests/brand-boundary.test.ts`（`BOUNDARY-5` / `BOUNDARY-FRONTEND-RESET`），不重复造门禁 |
-| TS AST / 词法导入解析器 | **本批取消（不自造）** | 避免依赖 TypeScript 7 非稳定内部 API 或手写脆弱解析器；v1 以显式源码路径 fail-closed 禁写守住 Logo-only 阶段，进入组件建设前再升级为真实导出 + 示例 + 依赖校验 |
-| UI 组件库、样式方案、图标与 Studio 脚手架 | **代码门禁 v1 暂不选型、不安装** | 遵守第一批代码门禁范围：零组件引入、零新依赖；设计基础规范已按 §8 全部定稿锁定阶段 `1a + 1b` 7 项（`1a` B/B/A、`1b` 前三项 A/A/A/A 与后两项 `#5–#7 = A/A/A`，未来图标库方向 Lucide、动效按需薄封装 `motion` 均暂不装依赖），下一步在阶段 2 独立开展开源原语/组件库 Build vs. Adopt 选型与门禁 v1 → v2 升级并提请 Lev 批准 |
+| 清单校验、文件扫描与测试运行 | **Adopt**：现有 Node.js ≥ 24 内置 `node:test`、`node:fs`、`JSON` | 零运行时依赖，复用根 `npm test` |
+| TS/TSX AST 导出与七层静态导入解析 | **Adopt（仅根 `devDependencies`）**：`oxc-parser`（MIT） | 零 TypeScript 7 不稳定内部 API 依赖；一次解析同时校验真实公开导出、确定性示例 I/O、七层静态导入图与 JSX 内联样式 |
+| CSS AST 防硬编码漂移与 Token 提取 | **Adopt（仅根 `devDependencies`）**：`postcss`（MIT） | 纯 MIT CSS AST 解析，精准拦截硬编码颜色、圆角、`backdrop-filter: blur(...)`、`vh/dvh/svh/lvh` 与越界字重 |
+| Silan 七层契约、清单生成器与 Gate v2 规则 | **Build**：`scripts/generate-ui-manifest.ts` + `docs/design/ui-manifest.json`（v2）+ `tests/design-system.test.ts` | 属 Silan 专属架构不变量，复用现有 `tests/boundary.test.ts`（`BOUNDARY-UI`）与 `tests/brand-boundary.test.ts`（`BOUNDARY-5` / `BOUNDARY-FRONTEND-RESET`），不重复造门禁 |
+| 前端运行时 UI 原语、样式工程与 Studio 代码 | **门禁 v2 阶段仍保持 0 组件、0 运行时 UI 依赖** | 本分支仅完成门禁 v1 → v2 前置升级；`packages/ui`、`apps/web`、`apps/ui-docs` 仍保持仅 6 个独立 Logo 与 `components: []`，待进入阶段 2 组件建设后再按经 Lev 锁定的技术栈落盘 |
 
 ---
 
@@ -92,23 +97,24 @@
 ### AI 必查步骤（涉及任何前端、界面或设计资产前必须按序执行）
 
 1. **先查清单**：读取 `docs/design/ui-manifest.json`，核对 `assets`、`components` 与 `layers` 允许依赖。
-2. **核对真实导出与示例**：确认目标能力是否已有真实导出与验证示例（**v1 阶段 `components` 为 `[]` 且无运行时 UI 源码，因此不可导入任何共享 UI 组件**）。
-3. **优先复用**：存在已登记能力时直接复用并遵守 `layers` 单向依赖；`application` 禁止绕过 `components` 直连 `primitives`（清单与门禁为硬禁止，无例外）。
+2. **核对真实导出与示例**：确认目标能力是否已有真实导出与验证示例（**当前工作树 `components` 仍为 `[]` 且无运行时 UI 源码，不可导入任何尚未落盘的共享 UI 组件**）。
+3. **优先复用**：存在已登记能力时直接复用并遵守 `layers` 单向依赖；`application` 禁止绕过 `components` 直连 `primitives` 或裸导 `primitivesAdapterPackages`（如 `@base-ui/react`），由 Gate v2 静态硬禁止，无例外。
 4. **缺口先提契约**：确有缺口时，先提出契约（归属层、职责、Props/Slots、无障碍与失败态、对应用户旅程验收），**不直接发明未导出 API**。
-5. **进入组件阶段前先升级门禁**：在向 `packages/ui`、`apps/web` 或 `apps/ui-docs` 落盘**首个**非 Logo 文件（源码、样式、`package.json`、HTML 等）前，必须先将设计系统门禁从 v1 Logo-only 升级为「真实导出 + 示例 + 层级依赖校验」，并按 [研发与验收](../DEV_WORKFLOW.md) 完成 Build vs. Adopt 选型、高保真原型评审与 Lev 批准。
+5. **通过生成器同步清单并过 Gate v2**：未来向 `packages/ui`、`apps/web` 或 `apps/ui-docs` 落盘组件时，必须通过 `node scripts/generate-ui-manifest.ts` 同步 `docs/design/ui-manifest.json`，并确保 `node scripts/generate-ui-manifest.ts --check` 与 `node --test tests/design-system.test.ts` 全绿；同时仍须按 [研发与验收](../DEV_WORKFLOW.md) 完成组件规范、高保真原型评审与 Lev 批准。
 
-### 如何登记复用与扩展（未来 v2+ 组件建设阶段）
+### 如何登记复用与扩展（v2+ 组件建设阶段）
 
-- **真实导出驱动登记**：组件必须先在对应层具备真实公开导出与确定性示例，再登记进 `docs/design/ui-manifest.json`；未来 API 文档由真实导出与示例生成，禁止手写脱离代码的清单项。
+- **真实导出驱动登记**：组件必须先在对应层具备真实非 type-only 公开导出（`packages/ui/src/<layer>/index.ts`）与零 I/O 确定性示例（同层或 Studio `*.examples.tsx`），再由 `scripts/generate-ui-manifest.ts` 自动生成 `docs/design/ui-manifest.json`，禁止手写脱离代码的清单项。
 - **不向核心写死行业流程**：保持 `foundation`–`patterns` 领域中立，写作者、店主、开发者等专业流程通过空间配方与模板组合呈现（遵循 [AGENTS.md](../../AGENTS.md)）。
 
 ### 明确禁止项
 
-- 禁止在清单或代码中伪造不存在的组件名、导出路径或运行时入口。
+- 禁止在清单或代码中伪造不存在的组件名、导出路径、type-only 假导出或运行时入口。
 - 禁止照抄已退役的 `fd0f6d0` 旧前端组件、CSS Token、色板、旧原型或旧 `@silan/ui` 分类规范。
-- 禁止在 v1 门禁未升级前向 `packages/ui`、`apps/web`、`apps/ui-docs` 任一位置写入除已登记 Logo 外的任何文件（不论目录、扩展名，含 `package.json`、`index.html`、`.vue`/`.mdx`/无扩展名脚本；空目录与 `node_modules`/`dist` 等忽略项不算实现）。
-- 禁止在 `packages/ui` 六层内引入应用 Store、daemon 客户端、权限裁决、`node:*` 内置模块或反向/跨层依赖；禁止在未来 Studio（`apps/ui-docs`）接入真实业务状态或 daemon I/O。
-- 禁止将未运行的 TS 导入解析、已退役的旧 Web 测试或未执行的构建报告为通过。
+- 禁止向 `packages/ui`、`apps/web`、`apps/ui-docs` 混入未授权目录、未授权扩展名（仅允许 `.ts`/`.tsx`/`.css` 与白名单包根文件、已登记 Logo）或软链。
+- 禁止在 `packages/ui` 六层内引入应用 Store、daemon 客户端、权限裁决、`node:*` 内置模块、网络/存储 I/O（`fetch`/`WebSocket`/`EventSource`/`localStorage` 等）或反向/跨层依赖；禁止 `application` 绕过 `components` 直连 `primitives` 或裸导 `@base-ui/react`；禁止在 Studio（`apps/ui-docs`）或确定性示例接入真实业务状态或 daemon/网络 I/O。
+- 禁止在非 `foundation/tokens.css` 样式中硬编码颜色值、圆角像素（除 `0`/`50%`/`9999px`）、`backdrop-filter: blur(...)`、`filter: blur(...)`、`vh/dvh/svh/lvh` 或越界字重（`100/200/300/800/900`）。
+- 禁止将未运行的构建或尚未存在的组件渲染测试报告为通过。
 
 ---
 
@@ -118,7 +124,7 @@
 
 | 类别 | 检查项 | 真实执行方式 / 责任人 |
 | :--- | :--- | :--- |
-| **机器门禁（真实执行）** | 清单结构（`schemaVersion: 1`）、6 个真实 Logo 资产存在、`components: []` 禁伪造、七层依赖图无逆向/环/越界、清单术语零禁词、v1 前端根目录（`packages/ui`、`apps/web`、`apps/ui-docs`）fail-closed：除已登记 Logo 外任何文件均拦截 | `node --test tests/design-system.test.ts`（已由根 `npm test` 及 CI `verify` job 自动执行；**v1 不做 TS AST/词法解析，亦不假装已做**） |
+| **机器门禁（真实执行 · Gate v2）** | 清单结构（`schemaVersion: 2`）与零手工漂移锁、6 个真实 Logo 资产存在与字节完整性、当前仓库 `components: []` / 零组件现实、`oxc-parser` 真实公开导出与确定性示例（零 daemon/网络/存储 I/O）双向校验、七层单向静态导入图（含禁 `application → primitives`/`@base-ui/react`、禁 `packages/ui` 逆向/`node:*`/I/O、禁 Studio 业务状态/I/O）、`postcss` CSS AST 与 JSX 内联样式防硬编码漂移（颜色/圆角/`backdrop-filter: blur`/`vh`/`font-weight`/幽灵 Token）、目录/扩展名/软链白名单与品牌术语卫生 | `node scripts/generate-ui-manifest.ts --check` 与 `node --test tests/design-system.test.ts`（含真实 `/tmp/` 正反例全套夹具，已由根 `npm test` 及 CI `verify` job 自动执行） |
 | **机器门禁（复用既有）** | 文档入口与本地链接/锚点、`FEATURE_MAP.md` 完整性 | `node --test tests/documentation.test.ts` |
 | **机器门禁（复用既有）** | 活跃文档/SVG 品牌禁词（`BOUNDARY-5`）、6 个保留 Logo 独立零依赖完整与退役前端资产边界（`BOUNDARY-FRONTEND-RESET`） | `node --test tests/brand-boundary.test.ts` |
 | **机器门禁（复用既有）** | 四环单向依赖与未来 `packages/ui/src` 纯 UI 零应用状态/I/O（`BOUNDARY-1..4`、`BOUNDARY-UI`、`BOUNDARY-ROUTE-NO-SQL`） | `npm run test:boundary`（即 [tests/boundary.test.ts](../../tests/boundary.test.ts)） |
@@ -138,19 +144,20 @@ node --test tests/documentation.test.ts tests/brand-boundary.test.ts
 # 架构四环与 BOUNDARY-UI 门禁
 npm run test:boundary
 
-# 设计系统清单与 Logo-only v1 门禁（已由根 npm test 与 CI 自动执行）
+# 设计系统清单零漂移与 Gate v2 门禁（已由根 npm test 与 CI 自动执行）
+node scripts/generate-ui-manifest.ts --check
 node --test tests/design-system.test.ts
 
-# 后端类型检查（不含已退役前端）
+# 后端与门禁脚本类型检查（不含尚未创建的运行时前端）
 npx tsc --noEmit
 ```
 
-> **诚实边界**：当前仓库无前端工程、无前端构建、无组件渲染测试、无 TS/TSX 静态导入解析门禁；上述缺口在 v1 为有意留白，**不得报绿**。
+> **诚实边界**：Gate v2 的 `oxc-parser`（TS/TSX 静态导入与导出/示例）与 `postcss`（CSS AST 防漂移）引擎均已在真实 `/tmp/` 正反例夹具上实测通过；但当前仓库工作树仍保持 **6 Logo / `components: []` 零组件状态**，尚无前端构建工程与浏览器组件渲染测试——上述缺口在进入阶段 2 组件落地前**不得报绿**。
 
-### 下一步（进入组件建设前的硬前提）
+### 下一步（按建设节奏推进）
 
-1. **第一批独立复核**：已完成（2026-12-24，零阻塞；复核发现的门禁绕过已改为前端根目录 fail-closed）。
-2. **门禁升级（v1 → v2）**：在引入首个组件之前，先将 `tests/design-system.test.ts` 升级为校验真实导出、可运行示例与层间真实导入，再放开 `components` 登记。
+1. **第一批独立复核**：已完成（2026-12-24，零阻塞）。
+2. **门禁升级（v1 → v2）**：已完成（`scripts/generate-ui-manifest.ts` + `docs/design/ui-manifest.json` `schemaVersion: 2` + `tests/design-system.test.ts` 正反例全套验证；工作树继续保持 6 Logo / `components: []`）。
 3. **按第 8 节节奏逐级建设**，不跳级直接设计主窗口或业务页面。
 
 ---
@@ -173,7 +180,7 @@ npx tsc --noEmit
 | 0 · 基础总览 | 9 项基础决定与前期视觉探索 | [对标评审（已归档）](../archive/research/foundation-specimen-critique.md)、[旧视觉方向调研（已归档）](../archive/research/visual-direction-references.md)；早期样张与两版颜色探索已[归档](../archive/README.md) | 已归档，由阶段 `1a` 接替 |
 | 1a · 颜色与字体 | 只确定颜色、字体及其渲染质感（已移除过早的三栏界面原型） | [颜色规范](foundations/color.md)、[字体规范](foundations/typography.md) + 纯色板字阶样张 [foundations-type-color.html](prototypes/foundations-type-color.html) | **已锁定核心决策（Lev：B / B / A）** |
 | 1b · 其余基础（已定稿） | ③ 间距与布局栅格、④ 形状与层次、⑤ 图标、⑥ 动效、⑦ 文案与语气 | [间距与布局栅格](foundations/spacing-layout.md)、[形状、圆角与层次](foundations/shape-elevation.md)、[图标体系](foundations/iconography.md) + [foundations-layout-shape-icons.html](prototypes/foundations-layout-shape-icons.html)；[动效规范](foundations/motion.md)、[文案与语气](foundations/voice-copy.md) + [foundations-motion-copy.html](prototypes/foundations-motion-copy.html) | **已全部定稿锁定（Lev：前三项 A/A/A/A，后两项 `#5–#7 = A/A/A`：取消离页汇报 450 字机械上限、强化审批卡四级时间/有效期区分；未来 Lucide 与按需 `motion` 暂不装依赖）** |
-| 2 · 基础组件 | 按依赖顺序逐个建设（按钮、输入、选择、菜单、对话框、列表、标签页……），每个含结构、尺寸、全部状态、无障碍与用法；同步推进开源原语/组件库 Build vs. Adopt 选型与门禁 v1 → v2 前置升级 | 组件规范 + 样张 + Build vs. Adopt 选型 + 门禁 v1 → v2 | **下一待启动阶段**（代码门禁仍维持 Logo-only v1，`components: []`，零新依赖） |
+| 2 · 基础组件 | 按依赖顺序逐个建设（按钮、输入、选择、菜单、对话框、列表、标签页……），每个含结构、尺寸、全部状态、无障碍与用法（门禁 v2 已就绪，聚焦组件规范与选型落地） | 组件规范 + 样张 + Build vs. Adopt 选型（门禁 v2 已就绪） | **下一待启动阶段**（门禁 v2 已就绪，仅根 `devDependencies`，0 运行时 UI 依赖、0 组件，`components: []`） |
 | 3 · 智能体组件 | 消息、输入区、思考中、工具进展、确认、成果引用等 | 同上 | 未开始 |
 | 4 · 交互模式 | 人机交接、成果审阅与手改、托付与撤回、跨设备接续等 | 模式规范 + 样张 | 未开始 |
 | 5 · 页面 | 主窗口与各工作面，由前面各层组合而成 | 页面原型 → 生产实现 | 未开始 |
