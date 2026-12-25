@@ -37,6 +37,7 @@ export function reduceAddRightTab(
     files: "文件",
     browser: "外部网页",
     live_view: "实况",
+    canvas: "无边画布",
   };
   const id = `tab_${kind}_${Date.now()}`;
   let nextNotes = state.notes;

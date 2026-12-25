@@ -1,14 +1,66 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
 const devDaemonTarget = process.env.SILAN_DEV_DAEMON_URL ?? "http://127.0.0.1:4799";
 
+const SILAN_PWA_MANIFEST = JSON.stringify(
+  {
+    name: "Silan · 个人协同工作台",
+    short_name: "Silan",
+    description: "本机优先的个人协同与长期记忆工作台",
+    lang: "zh-CN",
+    start_url: "/",
+    scope: "/",
+    display: "standalone",
+    orientation: "any",
+    background_color: "#FFFFFF",
+    theme_color: "#1D689E",
+    icons: [
+      {
+        src: "/favicon.svg",
+        sizes: "any",
+        type: "image/svg+xml",
+        purpose: "any",
+      },
+      {
+        src: "/apple-touch-icon.png",
+        sizes: "180x180",
+        type: "image/png",
+        purpose: "any maskable",
+      },
+    ],
+  },
+  null,
+  2,
+);
+
+function silanPwaManifestPlugin(): Plugin {
+  return {
+    name: "silan-pwa-manifest",
+    configureServer(server) {
+      server.middlewares.use("/manifest.webmanifest", (_req, res) => {
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/manifest+json; charset=utf-8");
+        res.setHeader("cache-control", "no-cache");
+        res.end(SILAN_PWA_MANIFEST);
+      });
+    },
+    generateBundle() {
+      this.emitFile({
+        type: "asset",
+        fileName: "manifest.webmanifest",
+        source: `${SILAN_PWA_MANIFEST}\n`,
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), silanPwaManifestPlugin()],
   resolve: {
     dedupe: ["react", "react-dom"],
     alias: {
@@ -27,6 +79,16 @@ export default defineConfig({
     outDir: ".silan/dist-next",
     emptyOutDir: true,
     rolldownOptions: {
+      onwarn(warning, defaultHandler) {
+        if (
+          warning.code === "MODULE_LEVEL_DIRECTIVE" &&
+          typeof warning.id === "string" &&
+          warning.id.includes("node_modules/react-compiler-runtime")
+        ) {
+          return;
+        }
+        defaultHandler(warning);
+      },
       output: {
         codeSplitting: {
           groups: [
@@ -35,6 +97,7 @@ export default defineConfig({
             { name: "lucide-vendor", test: /node_modules\/lucide-react\// },
             { name: "motion-vendor", test: /node_modules\/(motion|framer-motion)/ },
             { name: "zod-vendor", test: /node_modules\/zod\// },
+            { name: "xyflow-canvas-vendor", test: /node_modules\/(@xyflow|d3-|zustand|classcat)\// },
             { name: "silan-ui", test: /packages\/ui\/src\// },
             { name: "silan-contracts", test: /packages\/contracts\/src\// },
           ],
