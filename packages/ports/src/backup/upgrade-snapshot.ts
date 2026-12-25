@@ -431,8 +431,7 @@ export function verifyPreUpgradeSnapshot(opts: { readonly dataDir: string; reado
   }
 }
 
-function removeSqliteSidecarsStrict(destPath: string): number {
-  let removed = 0;
+function assertSqliteSidecarsSafe(destPath: string): void {
   for (const suffix of ["-wal", "-shm", "-journal"]) {
     const sidecar = `${destPath}${suffix}`;
     let st: fs.Stats;
@@ -445,8 +444,20 @@ function removeSqliteSidecarsStrict(destPath: string): number {
     if (st.isSymbolicLink() || !st.isFile()) {
       throw new UpgradeSnapshotError("symlink_blocked", `Refusing rollback: SQLite sidecar '${path.basename(sidecar)}' is a symlink or non-regular file`);
     }
-    fs.unlinkSync(sidecar);
-    removed += 1;
+  }
+}
+
+function removeSqliteSidecarsStrict(destPath: string): number {
+  assertSqliteSidecarsSafe(destPath);
+  let removed = 0;
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    const sidecar = `${destPath}${suffix}`;
+    try {
+      fs.unlinkSync(sidecar);
+      removed += 1;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
   }
   return removed;
 }
@@ -497,9 +508,28 @@ export function rollbackToPreUpgradeSnapshot(opts: { readonly dataDir: string; r
   const filesRoot = path.join(snapDir, "files");
   let cleanedWalFiles = 0;
 
+  // Read-only pre-flight across ALL entries & SQLite sidecars before ANY disk mutation (prevents partial rollback).
+  const plannedEntries: Array<{
+    readonly entry: (typeof manifest.entries)[number];
+    readonly srcPath: string;
+    readonly destPath: string;
+  }> = [];
   for (const entry of manifest.entries) {
     const srcPath = assertNoSymlinkSegments(filesRoot, entry.relativePath);
     const destPath = assertNoSymlinkSegments(canonicalDataDir, entry.relativePath);
+    try {
+      const destStat = fs.lstatSync(destPath);
+      if (destStat.isSymbolicLink() || !destStat.isFile()) {
+        throw new UpgradeSnapshotError("symlink_blocked", `Refusing rollback: target '${entry.relativePath}' is a symlink or non-regular file`);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+    if (entry.kind === "sqlite") assertSqliteSidecarsSafe(destPath);
+    plannedEntries.push({ entry, srcPath, destPath });
+  }
+
+  for (const { entry, srcPath, destPath } of plannedEntries) {
     if (isSecretPath(entry)) ensureSecureDir0700(path.dirname(destPath));
     else fs.mkdirSync(path.dirname(destPath), { recursive: true });
     if (entry.kind === "sqlite") {

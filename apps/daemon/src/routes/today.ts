@@ -433,6 +433,23 @@ export function registerTodayAndMountRoutes(
       const issue = parsed.error.issues[0];
       return c.json({ error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
     }
+    if (parsed.data.binding?.spaceId !== undefined && parsed.data.binding.spaceId !== existing.spaceId) {
+      return c.json({ error: "CrossSpaceBindingDenied: widget binding.spaceId must match widget spaceId" }, 403);
+    }
+    if (parsed.data.surfaceSpec?.binding?.spaceId !== undefined && parsed.data.surfaceSpec.binding.spaceId !== existing.spaceId) {
+      return c.json({ error: "CrossSpaceBindingDenied: surfaceSpec.binding.spaceId must match widget spaceId" }, 403);
+    }
+    const referencedNoteIds = new Set<string>();
+    if (parsed.data.binding?.noteId) referencedNoteIds.add(parsed.data.binding.noteId);
+    if (parsed.data.surfaceSpec?.binding?.noteId) referencedNoteIds.add(parsed.data.surfaceSpec.binding.noteId);
+    for (const noteId of referencedNoteIds) {
+      try {
+        const note = deps.noteStore.getNote(noteId, { spaceId: existing.spaceId });
+        if (!note) return c.json({ error: `NoteNotFound: '${noteId}'` }, 404);
+      } catch (err) {
+        return mapRouteNoteError(c, err);
+      }
+    }
     if (parsed.data.title !== undefined || parsed.data.surfaceSpec !== undefined || parsed.data.binding !== undefined) {
       const scanSample = [
         parsed.data.surfaceSpec ? surfaceSpecToCleanMarkdown(parsed.data.surfaceSpec) : "",

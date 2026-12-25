@@ -30,6 +30,7 @@ import {
 } from "../packages/ports/src/index.ts";
 import {
   createPreUpgradeSnapshot,
+  listPreUpgradeSnapshots,
   rollbackToPreUpgradeSnapshot,
   UpgradeSnapshotError,
 } from "../packages/ports/src/backup/index.ts";
@@ -358,12 +359,18 @@ test("R1-B2 & Minors 1/5/6: pushRevokeLease fresh fencingToken aborts Lease1 aft
 //                  <row/> + CSV Prototype-Pollution Safety
 // ============================================================================
 test("R1-M1 & Minor 3: PDF O(N) DoS & >70k UTF-16BE, .xlsx XlsxCellLimitExceeded & self-closing <row/>, CSV __proto__ guard", async (t) => {
-  // Unclosed '(' DoS finishes in milliseconds AND still extracts valid trailing text
+  // Unclosed '(' DoS & escaped '\(' DoS finish in milliseconds AND still extract valid trailing text
   const dosPdf = Buffer.from(`%PDF-1.7\n${"(".repeat(80_000)}(LinearScanSurvived) Tj\n${"<".repeat(40_000)}${"[".repeat(40_000)}\n%%EOF`, "latin1");
   const t0 = Date.now();
   const dosParsed = await parsePdfAttachment({ data: dosPdf, maxChars: 200_000 });
   assert.ok(Date.now() - t0 < 500, "Unclosed PDF tokens must execute in O(N) milliseconds");
   assert.ok(dosParsed.text.includes("LinearScanSurvived"));
+
+  const escapedParenPdf = Buffer.from(`%PDF-1.7\n${"\\(".repeat(30_000)}(x) Tj\n%%EOF`, "latin1");
+  const tEsc = Date.now();
+  const escParsed = await parsePdfAttachment({ data: escapedParenPdf, maxChars: 200_000 });
+  assert.ok(Date.now() - tEsc < 500, `Escaped '\\(' PDF took ${Date.now() - tEsc}ms (must be < 500ms)`);
+  assert.ok(escParsed.text.includes("x"));
 
   // >70,000 UTF-16BE chars (would overflow String.fromCharCode(...units))
   const bigHex = `FEFF${"0041".repeat(72_000)}`;
@@ -397,6 +404,31 @@ test("R1-M1 & Minor 3: PDF O(N) DoS & >70k UTF-16BE, .xlsx XlsxCellLimitExceeded
   ]);
   const scParsed = parseXlsxAttachment({ data: selfCloseZip });
   assert.deepEqual(scParsed.sheets[0]!.rows, [["RowTwo"], ["RowFour"]]);
+
+  // R2-M1: Unclosed repeated <row>, <c>, and <si> tags must finish in strictly linear O(N) time (< 500ms)
+  const unclosedRowZip = buildRawZip([
+    { name: "xl/workbook.xml", data: wbXml },
+    { name: "xl/_rels/workbook.xml.rels", data: relsXml },
+    { name: "xl/worksheets/sheet1.xml", data: Buffer.from(`<worksheet><sheetData>${"<row>".repeat(30_000)}</sheetData></worksheet>`) },
+  ]);
+  const unclosedCellZip = buildRawZip([
+    { name: "xl/workbook.xml", data: wbXml },
+    { name: "xl/_rels/workbook.xml.rels", data: relsXml },
+    { name: "xl/worksheets/sheet1.xml", data: Buffer.from(`<worksheet><sheetData><row>${"<c>".repeat(30_000)}</row></sheetData></worksheet>`) },
+  ]);
+  const unclosedSiZip = buildRawZip([
+    { name: "xl/workbook.xml", data: wbXml },
+    { name: "xl/_rels/workbook.xml.rels", data: relsXml },
+    { name: "xl/sharedStrings.xml", data: Buffer.from(`<sst>${"<si>".repeat(30_000)}</sst>`) },
+    { name: "xl/worksheets/sheet1.xml", data: Buffer.from(`<worksheet><sheetData/></worksheet>`) },
+  ]);
+  for (const [label, zipBuf] of [["unclosed <row>", unclosedRowZip], ["unclosed <c>", unclosedCellZip], ["unclosed <si>", unclosedSiZip]] as const) {
+    const ts = Date.now();
+    const out = parseXlsxAttachment({ data: zipBuf });
+    const elapsed = Date.now() - ts;
+    assert.ok(elapsed < 500, `XLSX ${label} took ${elapsed}ms (must be < 500ms O(N))`);
+    assert.equal(out.sheets[0]!.rowCount, 0);
+  }
 
   // Minor 3: sandboxed-artifact-handler CSV with __proto__/constructor headers safe
   const tmpDir = makeTempDir("silan-r1-csv-");
@@ -534,9 +566,10 @@ test("R1-M3: Bot Forget erases payment_approval_requests & surface_app_records i
   const cnvOther = (await apiJson<{ canvas: { id: string } }>(daemon.url, ADMIN_TOK, "POST", `/api/spaces/${spOther.id}/canvases`, {
     title: "Other Canvas", nodes: [{ id: "n2", type: "text", x: 0, y: 0, width: 200, height: 150, text: "", silan: { surfaceSpec: spec } }], edges: [],
   })).data.canvas;
+  const OTHER_NOTE_CANARY = "R2M2_OTHER_SPACE_NOTE_SECRET_4433";
   const noteOther = daemon.noteStore.createNote({
-    spaceId: spOther.id, compartmentId: spOther.compartmentId, title: "Other Note", author: "user", actorId: "human:owner",
-    blocks: [{ kind: "paragraph", content: "private" }],
+    spaceId: spOther.id, compartmentId: spOther.compartmentId, title: OTHER_NOTE_CANARY, author: "user", actorId: "human:owner",
+    blocks: [{ kind: "paragraph", content: OTHER_NOTE_CANARY }],
   });
 
   // Cross-space canvasId / noteId / binding.noteId rejected on Today pin
@@ -544,6 +577,17 @@ test("R1-M3: Bot Forget erases payment_approval_requests & surface_app_records i
   assert.equal((await apiJson(daemon.url, ADMIN_TOK, "POST", "/api/today/widgets", { spaceId: spKeep.id, noteId: noteOther.id, title: "CrossNote", surfaceSpec: spec })).status, 403);
   assert.equal((await apiJson(daemon.url, ADMIN_TOK, "POST", "/api/today/widgets", { spaceId: spKeep.id, binding: { source: "note_table", noteId: noteOther.id }, title: "CrossBind", surfaceSpec: spec })).status, 403);
   assert.equal((await apiJson(daemon.url, ADMIN_TOK, "POST", "/api/today/widgets", { spaceId: spKeep.id, canvasId: "cnv_missing_999", title: "MissingCnv", surfaceSpec: spec })).status, 404);
+
+  // R2-M2: PATCH /api/today/widgets/:widgetId rejects cross-space binding.spaceId / surfaceSpec.binding.spaceId / noteId
+  const pinKeep = await apiJson<{ widget: { id: string } }>(daemon.url, ADMIN_TOK, "POST", "/api/today/widgets", {
+    spaceId: spKeep.id, canvasId: cnvKeep.id, title: "Keep Widget", surfaceSpec: spec,
+  });
+  assert.equal(pinKeep.status, 201);
+  assert.equal((await apiJson(daemon.url, ADMIN_TOK, "PATCH", `/api/today/widgets/${pinKeep.data.widget.id}`, { binding: { source: "note_table", noteId: noteOther.id } })).status, 403);
+  assert.equal((await apiJson(daemon.url, ADMIN_TOK, "PATCH", `/api/today/widgets/${pinKeep.data.widget.id}`, { surfaceSpec: { ...spec, binding: { source: "note_table", noteId: noteOther.id } } })).status, 403);
+  assert.equal((await apiJson(daemon.url, ADMIN_TOK, "PATCH", `/api/today/widgets/${pinKeep.data.widget.id}`, { binding: { source: "space_notes", spaceId: spOther.id } })).status, 403);
+  assert.equal((await apiJson(daemon.url, ADMIN_TOK, "PATCH", `/api/today/widgets/${pinKeep.data.widget.id}`, { surfaceSpec: { ...spec, binding: { source: "space_notes", spaceId: spOther.id } } })).status, 403);
+  assert.equal((await apiJson(daemon.url, ADMIN_TOK, "PATCH", `/api/today/widgets/${pinKeep.data.widget.id}`, { binding: { source: "note_table", noteId: "note_missing_r2m2" } })).status, 404);
 
   // Pin widget referencing cnvOther in spOther, then shred spOther -> cleaned via sourceCanvasIds
   const pinOther = await apiJson<{ widget: { id: string } }>(daemon.url, ADMIN_TOK, "POST", "/api/today/widgets", {
@@ -577,6 +621,8 @@ test("R1-M3: Bot Forget erases payment_approval_requests & surface_app_records i
   assert.equal(scanSqliteFamily(dataDir, "daemon.sqlite", PAY_CANARY), 0);
   assert.equal(scanSqliteFamily(dataDir, "cognition.sqlite", REC_CANARY), 0);
   assert.equal(scanSqliteFamily(dataDir, "cognition.sqlite", "CANVAS_SHRED_WIDGET_9988"), 0);
+  assert.equal(scanSqliteFamily(dataDir, "cognition.sqlite", OTHER_NOTE_CANARY), 0);
+  assert.equal(scanSqliteFamily(dataDir, "cognition.sqlite", noteOther.id), 0);
 });
 
 // ============================================================================
@@ -624,15 +670,25 @@ test("R1-M4: Sidecar symlink fails closed (symlink_blocked); HTTP rollback retur
   try { assert.equal(lease.getBuffer("rb_secret_m4").toString("utf8"), "RB_SECRET_VAL_M4_12345"); } finally { lease.dispose(); }
   await daemon.close();
 
-  // Offline sidecar symlink fail-closed check (must refuse & NOT delete symlink target)
+  // Offline sidecar symlink fail-closed + R2-m1 pre-flight zero-partial-rollback check:
+  // entries[0] is mutated to sentinel while a later SQLite entry's -wal is a symlink -> rollback fails closed
+  // BEFORE touching entries[0] (entries[0] stays untouched & symlink target is NOT deleted).
   createPreUpgradeSnapshot({ dataDir, fromVersion: "0.5.6", toVersion: "0.6.1", snapshotId: "r1_m4_sym_snap" });
-  const walSidecar = path.join(dataDir, "daemon.sqlite-wal");
+  const symSnap = listPreUpgradeSnapshots({ dataDir }).find((s) => s.snapshotId === "r1_m4_sym_snap")!;
+  assert.ok(symSnap.manifest.entries.length >= 2);
+  const firstEntry = symSnap.manifest.entries[0]!;
+  const laterSqliteEntry = symSnap.manifest.entries.slice(1).find((e) => e.kind === "sqlite") ?? symSnap.manifest.entries[1]!;
+  const firstEntryPath = path.join(dataDir, ...firstEntry.relativePath.split("/"));
+  const sentinelBytes = Buffer.from("PREFLIGHT_UNTOUCHED_SENTINEL_R2M1");
+  fs.writeFileSync(firstEntryPath, sentinelBytes);
+  const walSidecar = `${path.join(dataDir, ...laterSqliteEntry.relativePath.split("/"))}-wal`;
   if (fs.existsSync(walSidecar)) fs.unlinkSync(walSidecar);
   fs.symlinkSync(outsideFile, walSidecar);
   assert.throws(
     () => rollbackToPreUpgradeSnapshot({ dataDir, snapshotId: "r1_m4_sym_snap" }),
     (err: unknown) => err instanceof UpgradeSnapshotError && err.code === "symlink_blocked",
   );
+  assert.deepEqual(fs.readFileSync(firstEntryPath), sentinelBytes, "Pre-flight must prevent partial rollback of earlier entries");
   assert.equal(fs.readFileSync(outsideFile, "utf8"), "DO_NOT_DELETE");
 });
 

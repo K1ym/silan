@@ -257,18 +257,84 @@ function parseXmlAttrs(attrRaw: string): Record<string, string> {
   return attrs;
 }
 
+function isXmlTagNameBoundary(ch: string | undefined): boolean {
+  return ch === undefined || ch === ">" || ch === "/" || ch === " " || ch === "\t" || ch === "\r" || ch === "\n";
+}
+
+/**
+ * Strict O(N) cursor scanner for XML elements (`<tag .../>` or `<tag ...>...</tag>`).
+ * Prevents O(N^2) regex backtracking on unclosed repeated tags (e.g. `"<row>".repeat(30_000)`).
+ */
+function forEachXmlElement(
+  xml: string,
+  tagName: string,
+  onElement: (attrsRaw: string, inner: string | null) => void,
+): void {
+  const openPrefix = `<${tagName}`;
+  const closeTag = `</${tagName}>`;
+  let pos = 0;
+  while (pos < xml.length) {
+    const openIdx = xml.indexOf(openPrefix, pos);
+    if (openIdx < 0) break;
+    const afterNameIdx = openIdx + openPrefix.length;
+    if (!isXmlTagNameBoundary(xml[afterNameIdx])) {
+      pos = afterNameIdx;
+      continue;
+    }
+    const gtIdx = xml.indexOf(">", afterNameIdx);
+    if (gtIdx < 0) break;
+    const selfClosing = gtIdx > afterNameIdx && xml[gtIdx - 1] === "/";
+    const attrsRaw = xml.slice(afterNameIdx, selfClosing ? gtIdx - 1 : gtIdx);
+    if (selfClosing) {
+      onElement(attrsRaw, null);
+      pos = gtIdx + 1;
+      continue;
+    }
+    const closeIdx = xml.indexOf(closeTag, gtIdx + 1);
+    if (closeIdx < 0) break;
+    onElement(attrsRaw, xml.slice(gtIdx + 1, closeIdx));
+    pos = closeIdx + closeTag.length;
+  }
+}
+
+function extractFirstXmlTagText(xml: string, tagName: string): string | null {
+  let found: string | null = null;
+  const openPrefix = `<${tagName}`;
+  const closeTag = `</${tagName}>`;
+  let pos = 0;
+  while (pos < xml.length) {
+    const openIdx = xml.indexOf(openPrefix, pos);
+    if (openIdx < 0) break;
+    const afterNameIdx = openIdx + openPrefix.length;
+    if (!isXmlTagNameBoundary(xml[afterNameIdx])) {
+      pos = afterNameIdx;
+      continue;
+    }
+    const gtIdx = xml.indexOf(">", afterNameIdx);
+    if (gtIdx < 0) break;
+    if (gtIdx > afterNameIdx && xml[gtIdx - 1] === "/") return "";
+    const closeIdx = xml.indexOf(closeTag, gtIdx + 1);
+    if (closeIdx < 0) break;
+    found = decodeXmlEntities(xml.slice(gtIdx + 1, closeIdx));
+    break;
+  }
+  return found;
+}
+
 function extractTagTextConcat(xml: string, tagName: string): string {
   const parts: string[] = [];
-  const rx = new RegExp(`<${tagName}\\b[^>]*>([\\s\\S]*?)<\\/${tagName}>`, "g");
-  for (let m = rx.exec(xml); m !== null; m = rx.exec(xml)) parts.push(decodeXmlEntities(m[1]!));
+  forEachXmlElement(xml, tagName, (_attrsRaw, inner) => {
+    if (inner !== null) parts.push(decodeXmlEntities(inner));
+  });
   return parts.join("");
 }
 
 function parseSharedStringsXml(xml: string): string[] {
   assertSafeXml(xml, "xl/sharedStrings.xml");
   const out: string[] = [];
-  const siRx = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
-  for (let m = siRx.exec(xml); m !== null; m = siRx.exec(xml)) out.push(extractTagTextConcat(m[1]!, "t"));
+  forEachXmlElement(xml, "si", (_attrsRaw, inner) => {
+    if (inner !== null) out.push(extractTagTextConcat(inner, "t"));
+  });
   return out;
 }
 
@@ -283,15 +349,17 @@ function parseDateStyleIndices(xml: string | undefined): Set<number> {
     const id = Number(attrs.numFmtId);
     if (Number.isInteger(id) && /[ymd]/i.test((attrs.formatCode ?? "").replace(/"[^"]*"|\[[^\]]*\]/g, ""))) customDateFmtIds.add(id);
   }
-  const xfsMatch = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(xml);
-  if (!xfsMatch) return dateStyles;
-  const xfRx = /<xf\b([^>]*)(?:\/>|>[\s\S]*?<\/xf>)/g;
+  let cellXfsInner: string | null = null;
+  forEachXmlElement(xml, "cellXfs", (_attrsRaw, inner) => {
+    if (cellXfsInner === null && inner !== null) cellXfsInner = inner;
+  });
+  if (!cellXfsInner) return dateStyles;
   let idx = 0;
-  for (let xf = xfRx.exec(xfsMatch[1]!); xf !== null; xf = xfRx.exec(xfsMatch[1]!)) {
-    const numFmtId = Number(parseXmlAttrs(xf[1]!).numFmtId ?? "-1");
+  forEachXmlElement(cellXfsInner, "xf", (attrsRaw) => {
+    const numFmtId = Number(parseXmlAttrs(attrsRaw).numFmtId ?? "-1");
     if (BUILTIN_DATE_FMT_IDS.has(numFmtId) || customDateFmtIds.has(numFmtId)) dateStyles.add(idx);
     idx += 1;
-  }
+  });
   return dateStyles;
 }
 
@@ -362,22 +430,19 @@ function parseWorksheetXml(params: {
   let maxCol = -1;
   let autoRow = 0;
 
-  const rowRx = /<row\b([^>]*)(?:\/>|>([\s\S]*?)<\/row>)/g;
-  for (let rMatch = rowRx.exec(params.xml); rMatch !== null; rMatch = rowRx.exec(params.xml)) {
-    const rAttrs = parseXmlAttrs(rMatch[1]!);
+  forEachXmlElement(params.xml, "row", (rowAttrsRaw, rowInner) => {
+    const rAttrs = parseXmlAttrs(rowAttrsRaw);
     const rowIdx = rAttrs.r && /^\d+$/.test(rAttrs.r) ? Number(rAttrs.r) - 1 : autoRow;
     autoRow = rowIdx + 1;
     if (rowIdx < 0 || rowIdx >= MAX_SHEET_ROWS) throw new Error(`XlsxRowLimitExceeded: row ${rowIdx + 1} exceeds cap`);
 
-    const rowInner = rMatch[2];
-    if (!rowInner) continue;
+    if (!rowInner) return;
 
     let autoCol = 0;
     const cellMap = sparseRows.get(rowIdx) ?? new Map<number, XlsxParsedCellValue>();
-    const cellRx = /<c\b([^>]*)(?:\/>|>([\s\S]*?)<\/c>)/g;
-    for (let cMatch = cellRx.exec(rowInner); cMatch !== null; cMatch = cellRx.exec(rowInner)) {
-      const cAttrs = parseXmlAttrs(cMatch[1]!);
-      const inner = cMatch[2] ?? "";
+    forEachXmlElement(rowInner, "c", (cellAttrsRaw, cellInner) => {
+      const cAttrs = parseXmlAttrs(cellAttrsRaw);
+      const inner = cellInner ?? "";
       let colIdx = autoCol;
       if (cAttrs.r) {
         const refMatch = /^([A-Za-z]{1,4})(\d+)$/.exec(cAttrs.r);
@@ -393,8 +458,7 @@ function parseWorksheetXml(params: {
       if (cellType === "inlineStr") {
         val = extractTagTextConcat(inner, "t");
       } else {
-        const vMatch = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(inner);
-        const rawV = vMatch ? decodeXmlEntities(vMatch[1]!) : "";
+        const rawV = extractFirstXmlTagText(inner, "v") ?? "";
         if (cellType === "s") {
           const sIdx = Number(rawV);
           val = Number.isInteger(sIdx) && sIdx >= 0 && sIdx < params.sharedStrings.length ? params.sharedStrings[sIdx]! : "";
@@ -411,9 +475,9 @@ function parseWorksheetXml(params: {
         cellMap.set(colIdx, val);
         if (colIdx > maxCol) maxCol = colIdx;
       }
-    }
+    });
     if (cellMap.size > 0) sparseRows.set(rowIdx, cellMap);
-  }
+  });
 
   const colCount = maxCol + 1;
   if (sparseRows.size === 0 || colCount <= 0) {

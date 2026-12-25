@@ -374,6 +374,8 @@ function decodePdfHexString(rawHex: string): string {
 interface PdfScanGuards {
   noClosingParen: boolean;
   unmatchedOpenParens: Set<number>;
+  remainingLiteralScanSteps: number;
+  remainingArrayScanSteps: number;
   noClosingAngle: boolean;
   noClosingBracket: boolean;
 }
@@ -398,16 +400,33 @@ function readPdfLiteralString(
   guards?: PdfScanGuards,
 ): { value: string; nextIdx: number } | null {
   if (latin[startIdx] !== "(") return null;
-  if (guards && (guards.noClosingParen || guards.unmatchedOpenParens.has(startIdx))) return null;
+  if (
+    guards &&
+    (guards.noClosingParen || guards.remainingLiteralScanSteps <= 0 || guards.unmatchedOpenParens.has(startIdx))
+  ) {
+    return null;
+  }
   const bytes: number[] = [];
   const openStack: number[] = [startIdx];
+  const escapedOpensAtDepth1: number[] = [];
   let sawClose = false;
+  let stepBudgetExhausted = false;
   let j = startIdx + 1;
   while (j < latin.length && openStack.length > 0) {
+    if (guards) {
+      if (guards.remainingLiteralScanSteps <= 0) {
+        stepBudgetExhausted = true;
+        break;
+      }
+      guards.remainingLiteralScanSteps -= 1;
+    }
     const ch = latin[j]!;
     if (ch === "\\") {
       const next = latin[j + 1];
       if (next === undefined) break;
+      if (next === "(" && openStack.length === 1) {
+        escapedOpensAtDepth1.push(j + 1);
+      }
       if (next === "\r") {
         j += latin[j + 2] === "\n" ? 3 : 2;
         continue;
@@ -457,9 +476,13 @@ function readPdfLiteralString(
     j += 1;
   }
   if (openStack.length !== 0) {
-    if (guards) {
-      if (!sawClose) guards.noClosingParen = true;
-      else for (const idx of openStack) guards.unmatchedOpenParens.add(idx);
+    if (guards && !stepBudgetExhausted) {
+      if (!sawClose) {
+        guards.noClosingParen = true;
+      } else {
+        for (const idx of openStack) guards.unmatchedOpenParens.add(idx);
+        for (const idx of escapedOpensAtDepth1) guards.unmatchedOpenParens.add(idx);
+      }
     }
     return null;
   }
@@ -519,9 +542,12 @@ function matchTextShowOperator(latin: string, idx: number): number {
 function extractPdfTextOperators(buf: Buffer): string {
   const latin = buf.toString("latin1");
   const chunks: string[] = [];
+  const scanStepBudget = Math.max(8_192, latin.length * 4);
   const guards: PdfScanGuards = {
     noClosingParen: false,
     unmatchedOpenParens: new Set<number>(),
+    remainingLiteralScanSteps: scanStepBudget,
+    remainingArrayScanSteps: scanStepBudget,
     noClosingAngle: false,
     noClosingBracket: false,
   };
@@ -534,7 +560,7 @@ function extractPdfTextOperators(buf: Buffer): string {
       continue;
     }
 
-    if (ch === "(" && !guards.noClosingParen) {
+    if (ch === "(" && !guards.noClosingParen && guards.remainingLiteralScanSteps > 0) {
       const lit = readPdfLiteralString(latin, i, guards);
       if (lit) {
         const afterOp = matchTextShowOperator(latin, lit.nextIdx);
@@ -558,11 +584,13 @@ function extractPdfTextOperators(buf: Buffer): string {
         i = hex.nextIdx;
         continue;
       }
-    } else if (ch === "[" && !guards.noClosingBracket) {
+    } else if (ch === "[" && !guards.noClosingBracket && guards.remainingArrayScanSteps > 0) {
       let j = i + 1;
       let combined = "";
       let closed = false;
       while (j < latin.length) {
+        if (guards.remainingArrayScanSteps <= 0) break;
+        guards.remainingArrayScanSteps -= 1;
         j = skipPdfWs(latin, j);
         const cur = latin[j];
         if (cur === undefined) {
