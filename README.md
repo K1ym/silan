@@ -35,8 +35,8 @@ Chat windows forget. Separate tools split your work from your agents. Unbounded 
 | **Long-Term Memory and Forgetting** | 5-scope disclosure memory (`global / space / conversation / bot / botInSpace`), `512d Int8` hybrid vector + CJK FTS5 recall, lossless history search, post-turn `MemCell` distillation, and sleep-time **Personal Wiki** compilation (`≤ 5%` daily budget, quiet **Margin Notes**). **Forget** destroys compartment keys. Kernel tests verify removal of plaintext samples from SQLite, WAL and FTS5. [Cross-space derivatives](docs/product/NOW.md) still need verification. [Physical limits](docs/architecture/KERNEL_LIMITS.md) apply to backups, exports and swap. |
 | **Calm Autonomy, Clear Boundaries & Zero-Plaintext Secrets** | Built so you can delegate freely and take back control anytime: moving routine reversible edits toward low-friction execution with honest receipts and conflict-safe 1-click undo, while guarding consequential boundaries (real spend, scope expansion, irreversible external actions) behind Ring-0 `2PC` **Needs Confirmation**, zero-plaintext secret vaulting, Aho-Corasick leak firewall, and `bwrap --unshare-all` sandboxing. |
 | **Governed `S2` Core & Replaceable Execution Ecosystem** | Built-in `S2` governed core (hot-reloadable prompts/policies bounded by immutable kernel ceilings, KEK-encrypted trajectory & True Resume, MCP tool registry) paired with `@earendil-works/pi-ai` and replaceable heavy executors (**Codex / Claude Code / Pi / Antigravity ACP**) under `--unshare-all` confinement — avoiding monolithic upstream forks. |
-| **Frontend Clean-Slate Reset & Design System (`v1` Gate + Stage `1a+1b` Finalized)** | Legacy working-tree frontend source assets (`apps/web`, `apps/ui-docs`, `packages/ui`, legacy HTML prototypes, and non-logo README banners) are retired — retaining only 6 standalone Logo files. The 7-layer [Design System architecture & AI constraints](docs/design/DESIGN_SYSTEM.md) and manifest code gate (`docs/design/ui-manifest.json`, Logo-only v1, `components: []`, zero new deps) are active; **all 7 Design Foundations across Stage `1a + 1b` are finalized and locked by Lev (2026-12-25)**: [color](docs/design/foundations/color.md)/[typography](docs/design/foundations/typography.md) (B/B/A), [spacing-layout](docs/design/foundations/spacing-layout.md)/[shape-elevation](docs/design/foundations/shape-elevation.md)/[iconography](docs/design/foundations/iconography.md) (A/A/A/A, future Lucide direction uninstalled), and [motion](docs/design/foundations/motion.md)/[voice-copy](docs/design/foundations/voice-copy.md) (`#5–#7 = A/A/A`, future on-demand `motion` direction uninstalled). **Next up is Stage 2 base components & UI library Build vs. Adopt selection** (production UI remains unimplemented). The backend (`apps/daemon`, `apps/cli`, `packages/*`) remains independent, and the deployed `fd0f6d0` build stays untouched. |
-| **Mechanized 4-Ring Closure** | Strict one-way backend DAG verified by automated architectural boundary gates (`BOUNDARY-1..5`, `BOUNDARY-ROUTE-NO-SQL`): zero business nouns in Ring-0, zero external npm dependencies in Ring-0/1, and zero raw SQL in HTTP routes. Legacy Web/UI test suites and frontend CI are retired and must not be reported green. |
+| **7-Layer Design System (`Gate v2` + `FE-W1a/W1b` Landed)** | Legacy `fd0f6d0` frontend assets were retired cleanly (retaining 6 standalone Logos) and rebuilt from first principles at `c971557`: **Gate v2** (`docs/design/ui-manifest.json` `schemaVersion: 2`, `oxc-parser` + `postcss` AST, `assets = 6 / tokens = 216 / components = 23`), **Stages `1a–3` & `AAAAA` stack finalized** (7 foundations + Stage 2 [core components](docs/design/components/README.md) `AAAA` + Stage 3 [AI-native components](docs/design/ai/README.md) `AAAA`: React 19 + native CSS Variables/Modules/`@layer` + `@base-ui/react` + `lucide-react` + on-demand `motion` + Vite 8 Studio), and **`FE-W1a`** (`apps/web` zero-framework pure TS 9-rule `ThreadStateLedger` over browser-safe `@silan/contracts`, without overwriting `apps/web/dist`) + **`FE-W1b`** (`packages/ui` 4 layers + `apps/ui-docs` Studio) merged at 442/442 green. `FE-W1c` (`ai` layer), Stage 4 (`patterns`), and `BE-W1` run in parallel; `FE-W2` production Web pages remain pending and deployed `fd0f6d0` stays untouched. |
+| **Mechanized 4-Ring Closure & CI** | Strict one-way DAG verified by automated architectural gates (`BOUNDARY-1..5`, `BOUNDARY-UI`, `BOUNDARY-ROUTE-NO-SQL`, `tsconfig.contracts-browser.json`, and Design System Gate v2): zero business nouns in Ring-0, zero external npm deps in Ring-0/1, zero raw SQL in HTTP routes, and automated CI `verify-frontend` across `packages/ui`, `apps/web`, and `apps/ui-docs` plus zero-cloud-secret [staging deploy](scripts/deploy-staging.sh). |
 
 ---
 
@@ -44,7 +44,7 @@ Chat windows forget. Separate tools split your work from your agents. Unbounded 
 
 ```mermaid
 flowchart TD
-    R2["Ring-2 · Thin Ports & Clients<br/>apps/daemon (7 domain dirs) · apps/cli · packages/ports · (Design System code gate v1 Logo-only; Stage 1a+1b all 7 foundations finalized; Stage 2 components & new Web UI TBD)"]
+    R2["Ring-2 · Thin Ports & Clients<br/>apps/daemon (7 domain dirs) · apps/cli · packages/ports · packages/ui (216 tokens / 23 components) · apps/web (ThreadStateLedger) · apps/ui-docs (Vite 8 Studio)"]
     R15["Ring-1.5 · Cognition & Knowledge<br/>packages/cognition (S2 Harness, Playbooks, Wiki, Distillation) · packages/memory · packages/notes · packages/secrets · packages/contracts"]
     R1["Ring-1 · Closed Orchestration (Zero Deps)<br/>packages/vm (7+1 Combinators, Non-Blocking Shadow Taps, LowView)"]
     R0["Ring-0 · Sovereign Microkernel (Zero Deps, Zero Business Nouns)<br/>packages/kernel (V Evidence DAG & Crypto Erasure · A Authority & IFC · R Conserved Budgets · E 2PC Effects · P TransducerPort ABI)"]
@@ -67,7 +67,7 @@ silan/
 │   ├── kernel/         # Ring-0: V/A/R/E/P microkernel (zero external deps, zero business nouns)
 │   ├── vm/             # Ring-1: closed 7+1 orchestration calculus (zero external deps)
 │   ├── sandbox/        # Linux bwrap --unshare-all isolated runner & fail-closed mount masking
-│   ├── contracts/      # Domain-neutral Zod contracts & immutable S2 kernel ceilings
+│   ├── contracts/      # Browser-safe @silan/contracts (Zod v4, 122 WS events, tsconfig.contracts-browser.json)
 │   ├── secrets/        # Zero-plaintext credential vault & Aho-Corasick outbound leak firewall
 │   ├── memory/         # 5-scope disclosure memory, 512d Int8 hybrid recall and scoped deletion
 │   ├── notes/          # Dynamic Notes, multi-space zero-copy mounts, Today daily notes & Wiki blocks
@@ -76,12 +76,12 @@ silan/
 ├── apps/
 │   ├── daemon/         # Single-authoritative local daemon (routes/ stores/ services/ s2/ runtime/ security/ connectors/)
 │   └── cli/            # Headless CLI client
-│                       # (Legacy apps/web, apps/ui-docs & packages/ui retired; 6 standalone Logo files retained; Design System v1 gate + Stage 1a+1b all 7 foundations in docs/design/, Stage 2 components & new Web UI TBD)
+│                       # (+ FE-W1a/W1b landed at c971557: packages/ui [216 tokens / 23 components], apps/web [pure TS ThreadStateLedger, apps/web/dist untouched], apps/ui-docs [Vite 8 Studio]; FE-W1c ai & FE-W2 pages in progress)
 ├── config/
 │   ├── s2/             # Hot-reloadable Markdown prompts & JSON soft harness policies
 │   └── models/         # Built-in chat / embedding / rerank / ASR capability & pricing catalog
 ├── evals/              # Deterministic cognitive & S2 harness resilience benchmarks
-├── tests/              # Backend integration, security, fuzz and boundary tests (legacy Web/UI suites retired)
+├── tests/              # Backend, kernel, security, fuzz, boundary & Design System Gate v2 test suites
 └── docs/               # Product direction, architecture specs, brand, design system & historical archive
 ```
 
@@ -89,7 +89,7 @@ silan/
 
 ## Quick Start & Verification
 
-Requires **Node.js ≥ 24** (verified in CI on Node 24 and locally on Node 26 with native TypeScript execution and built-in `node:sqlite`). Backend verification remains independent while legacy Web/UI suites and frontend CI are retired (do not treat retired Web checks as green):
+Requires **Node.js ≥ 24** (verified in CI on Node 24 and locally on Node 26 with native TypeScript execution and built-in `node:sqlite`). CI runs both `verify` (backend, kernel, offline prototypes, Gate v2) and `verify-frontend` (`packages/ui`, `apps/web`, `apps/ui-docs`; `FE-W2` production pages remain pending and deployed `fd0f6d0` stays untouched):
 
 ```bash
 # 1. Install dependencies
@@ -111,7 +111,7 @@ node evals/v0.5-s2-benchmark/run.ts
 ## Roadmap Snapshot
 Check [current capabilities and limits](docs/product/NOW.md) against [user journeys](docs/product/JOURNEYS.md). The [roadmap](docs/architecture/ROADMAP.md#direction-review) starts with handing back the same work. High autonomy after explicit delegation is the goal; production grants and revocation still need verification, and deployed `fd0f6d0` remains unchanged while legacy working-tree frontend assets are retired.
 
-Legacy HTML prototypes (historical snapshot at [`fd0f6d0`](https://github.com/K1ym/silan/blob/fd0f6d0/docs/design/prototypes/agentic-os-handoff.html)) are retired and do not constrain future visuals. See [Design System](docs/design/DESIGN_SYSTEM.md) for the active 7-layer v1 (Logo-only) code gate and all 7 finalized Stage `1a + 1b` foundations ([color](docs/design/foundations/color.md)/[typography](docs/design/foundations/typography.md) B/B/A, [spacing-layout](docs/design/foundations/spacing-layout.md)/[shape-elevation](docs/design/foundations/shape-elevation.md)/[iconography](docs/design/foundations/iconography.md) A/A/A/A, [motion](docs/design/foundations/motion.md)/[voice-copy](docs/design/foundations/voice-copy.md) `#5–#7 = A/A/A`); next up is Stage 2 base components & UI library Build vs. Adopt selection (requiring independent review and Lev’s approval). For the upcoming parallel execution tracks, see [Evolution Plan](docs/plans/silan-evolution-plan.md) and [2026-12 Benchmarks Synthesis](docs/research/agentic-os-benchmarks-synthesis-2026-12.md) (D1–D8 directions incl. D3 revision approved, pending independent plan review before `BE-W1..W3` and `FE-W0..W3`; production defaults `legacy_trust_cell` / `enableDetachedRuns=false` and deployed `fd0f6d0` stay unchanged).
+Legacy HTML prototypes (historical snapshot at [`fd0f6d0`](https://github.com/K1ym/silan/blob/fd0f6d0/docs/design/prototypes/agentic-os-handoff.html)) are retired and do not constrain future visuals. At `origin/main @ c971557`, see [Design System](docs/design/DESIGN_SYSTEM.md) for active **Gate v2** (`schemaVersion: 2`, `oxc-parser` + `postcss` AST, `assets = 6 / tokens = 216 / components = 23`), finalized Stages `1a–3` ([Stage 2 components](docs/design/components/README.md) `AAAA`, [Stage 3 AI components](docs/design/ai/README.md) `AAAA`, `AAAAA` stack), and merged **`FE-W1a` + `FE-W1b`** (`apps/web` `ThreadStateLedger` + `packages/ui` + `apps/ui-docs` Vite 8 Studio, 442/442 green). `FE-W1c` (`ai` layer), Stage 4 (`patterns`), and `BE-W1` run in parallel per [Evolution Plan](docs/plans/silan-evolution-plan.md) and [2026-12 Benchmarks Synthesis](docs/research/agentic-os-benchmarks-synthesis-2026-12.md); production defaults (`legacy_trust_cell` / `enableDetachedRuns=false`) and deployed `fd0f6d0` stay unchanged.
 
 ---
 
@@ -122,10 +122,10 @@ Legacy HTML prototypes (historical snapshot at [`fd0f6d0`](https://github.com/K1
 - [**SECURITY.md**](./SECURITY.md) — Vulnerability disclosure policy and security boundary scope.
 - [**docs/DEV_WORKFLOW.md**](./docs/DEV_WORKFLOW.md) — Deep modules, VSync `60–240Hz` discipline, and verification gates.
 - [**docs/brand/BRAND_GUIDELINES.md**](./docs/brand/BRAND_GUIDELINES.md) — Frozen Ring-0 Logo geometry (Canon C-B Quarter Forget-Me-Not) and canonical terminology; legacy UI tokens/assets retired (`fd0f6d0` historical).
-- [**docs/design/DESIGN_SYSTEM.md**](./docs/design/DESIGN_SYSTEM.md) — 7-layer UI architecture, AI constraints, Logo-only v1 code gate (`docs/design/ui-manifest.json`, `components: []`), and all 7 finalized Stage `1a + 1b` foundations ([color](./docs/design/foundations/color.md)/[typography](./docs/design/foundations/typography.md)/[spacing-layout](./docs/design/foundations/spacing-layout.md)/[shape-elevation](./docs/design/foundations/shape-elevation.md)/[iconography](./docs/design/foundations/iconography.md)/[motion](./docs/design/foundations/motion.md)/[voice-copy](./docs/design/foundations/voice-copy.md); next: Stage 2 base components & UI library selection).
+- [**docs/design/DESIGN_SYSTEM.md**](./docs/design/DESIGN_SYSTEM.md) — 7-layer UI architecture, AI constraints, Gate v2 (`oxc-parser` + `postcss`, `assets = 6 / tokens = 216 / components = 23`), finalized Stages `1a–3` ([foundations](./docs/design/foundations/color.md)/[components](./docs/design/components/README.md)/[AI](./docs/design/ai/README.md)), `FE-W1a/W1b` landed, Stage 4 & `FE-W1c` in progress.
 - [**docs/architecture/ROADMAP.md**](./docs/architecture/ROADMAP.md) · [**FEATURE_MAP.md**](./docs/architecture/FEATURE_MAP.md) · [**ARCHITECTURE.md**](./docs/architecture/ARCHITECTURE.md)
 - [**docs/architecture/KERNEL_SPEC.md**](./docs/architecture/KERNEL_SPEC.md) · [**KERNEL_LIMITS.md**](./docs/architecture/KERNEL_LIMITS.md) · [**TECH_STACK.md**](./docs/architecture/TECH_STACK.md)
-- [Evolution plan](docs/plans/silan-evolution-plan.md) · [2026-12 benchmarks synthesis](docs/research/agentic-os-benchmarks-synthesis-2026-12.md) · [Active plans](docs/plans/) · [Research](docs/research/) · [Historical index](docs/archive/README.md)
+- [Evolution plan](docs/plans/silan-evolution-plan.md) · [2026-12 benchmarks synthesis](docs/research/agentic-os-benchmarks-synthesis-2026-12.md) · [Release & Staging](docs/RELEASE.md) · [Active plans](docs/plans/) · [Research](docs/research/) · [Historical index](docs/archive/README.md)
 
 ---
 
