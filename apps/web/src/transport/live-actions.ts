@@ -709,19 +709,28 @@ export async function executeLiveUndoLastBatch(ctx: LiveActionContext): Promise<
       ctx.showToast("当前空间没有可撤回的批量修改记录。");
       return false;
     }
-    await ctx.client.undoS2Batch(spaceId, batchId);
+    const undoRes = await ctx.client.undoS2Batch(spaceId, batchId);
+    const isPartialConflict = undoRes?.status === "undo_partial_conflict";
+    const conflictCount = Array.isArray(undoRes?.conflictPaths) ? undoRes.conflictPaths.length : 0;
     const refreshedNotes = await ctx.client.listNotes(spaceId).catch(() => null);
     const curNotes = ctx.getState().notes;
+    const updatedLabel = isPartialConflict ? "已部分撤回并保留人工改动" : "已撤回并同步";
     const nextNotes = refreshedNotes
       ? {
           ...curNotes,
           ...Object.fromEntries(
-            refreshedNotes.notes.map((n) => [n.id, mapDaemonNote(n, curNotes[n.id], "已撤回并同步")]),
+            refreshedNotes.notes.map((n) => [n.id, mapDaemonNote(n, curNotes[n.id], updatedLabel)]),
           ),
         }
       : curNotes;
     ctx.patch({ lastBatchId: null, notes: nextNotes });
-    ctx.showToast("已按份核验文件摘要并撤回上一轮批量修改。");
+    ctx.showToast(
+      isPartialConflict
+        ? conflictCount > 0
+          ? `已保留 ${conflictCount} 项含人工改动的条目，其余批处理变更已安全撤回。`
+          : "已保留含人工改动的冲突条目，其余批处理变更已安全撤回。"
+        : "已按份核验文件摘要并撤回上一轮批量修改。",
+    );
     return true;
   } catch (err) {
     if (handleShred410IfPresent(ctx, err, spaceId)) return false;

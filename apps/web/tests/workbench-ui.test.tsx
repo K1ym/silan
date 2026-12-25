@@ -269,4 +269,25 @@ describe("Silan Main Workbench React 19 UI (Stage 5 #S1–#S4 = AAAA + Muse)", (
 
     controller.dispose();
   });
+
+  it("[Minor-1] resets RightNoteView local edit draft when switching between notes", async () => {
+    const user = userEvent.setup();
+    const { controller, container } = mountApp(1280);
+
+    // Open right workbench on note 1 and start editing paragraph with unsaved draft
+    await user.click(container.querySelector<HTMLElement>("[data-right-toggle]")!);
+    await user.click(container.querySelector<HTMLElement>("[data-edit-note-btn]")!);
+    const editor = screen.getByLabelText("编辑动态笔记段落");
+    await user.clear(editor);
+    await user.type(editor, "笔记A未保存草稿");
+
+    // Add & switch to a second note tab -> RightNoteView remounts cleanly with zero stale draft from note A
+    await user.click(container.querySelector<HTMLElement>("[data-wb-add-tab]")!);
+    await user.click(screen.getByRole("menuitem", { name: "新建动态笔记" }));
+
+    expect(screen.queryByLabelText("编辑动态笔记段落")).toBeNull();
+    expect(container.querySelector("[data-note-body]")?.textContent).not.toContain("笔记A未保存草稿");
+
+    controller.dispose();
+  });
 });

@@ -8,6 +8,7 @@ import type {
 import type {
   FiberLockRecord,
   LedgerStoreSnapshot,
+  ReplayLockedReason,
   TerminalRunOutcome,
   ThreadEntryView,
   ThreadStateLedger,
@@ -186,6 +187,18 @@ function projectLedgerEntriesToMessages(
       continuation_incomplete: "后续步骤待续",
     };
 
+    const replayLockedReasonLabelMap: Readonly<Record<ReplayLockedReason, string>> = {
+      interrupted_daemon_restart: "服务重启中断了本轮执行，已锁定禁止自动重放，请先人工核对结果。",
+      interrupted_daemon_shutdown: "本机服务关闭中断了本轮执行，已锁定禁止自动重放，请先人工核对结果。",
+      interrupted_run: "本轮任务已中断，已锁定禁止自动重放，请先核对已有成果。",
+      outcome_unknown: "外部操作结果尚未确认，已锁定禁止自动重放，避免重复执行。",
+      compensation_incomplete: "部分回退尚未完全确认，已锁定禁止自动重放，请先人工核对。",
+      failed_dirty: "本轮已产生部分写入后失败，已锁定禁止自动重放，请先核对已写入内容。",
+      replay_forbidden_by_server: "服务端已标记本轮含不可重复副作用，已锁定禁止自动重放。",
+      run_in_progress: "任务仍在执行中，暂不可重复提交。",
+      compartment_shredded: "该空间已彻底遗忘并物理清理，无法重放历史操作。",
+    };
+
     const hasPendingSuspension = Boolean(entryView.twoLineReceipt?.pendingSuspension);
     const isNonTrivialOutcome =
       Boolean(entryView.terminalOutcome && entryView.terminalOutcome !== "completed") ||
@@ -207,7 +220,9 @@ function projectLedgerEntriesToMessages(
             entryView.twoLineReceipt?.remainingLine ??
             (!entryView.canReplay ? "需由你人工核对结果后再决定下一步。" : "无未完成遗留项。"),
           replayForbidden: !entryView.canReplay,
-          replayForbiddenReason: entryView.replayLockedReason ?? undefined,
+          replayForbiddenReason: entryView.replayLockedReason
+            ? replayLockedReasonLabelMap[entryView.replayLockedReason]
+            : undefined,
           statusTag: entryView.terminalOutcome
             ? (terminalStatusTagMap[entryView.terminalOutcome] ?? "已结算")
             : undefined,

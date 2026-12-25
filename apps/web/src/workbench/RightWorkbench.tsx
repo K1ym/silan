@@ -320,6 +320,7 @@ export function RightWorkbench({
         <div className="wb-right-body">
           {activeTab?.kind === "note" && activeNote ? (
             <RightNoteView
+              key={activeNote.id}
               note={activeNote}
               isOfflineDemo={isOfflineDemo}
               onTabChange={(t) => onNoteSubTabChange(activeNote.id, t)}

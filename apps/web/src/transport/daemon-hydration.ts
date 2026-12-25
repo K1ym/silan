@@ -260,18 +260,22 @@ function parseDaemonSurfaceMeta(
       const formulaSummary =
         typeof parsed.formulaSummary === "string" && parsed.formulaSummary.trim().length > 0
           ? parsed.formulaSummary.trim()
-          : typeof parsed.summary === "string" && parsed.summary.trim().length > 0
-            ? parsed.summary.trim()
-            : typeof parsed.description === "string" && parsed.description.trim().length > 0
-              ? parsed.description.trim()
-              : (existingMeta?.formulaSummary ?? trimmed);
+          : typeof parsed.formula === "string" && parsed.formula.trim().length > 0
+            ? parsed.formula.trim()
+            : typeof parsed.summary === "string" && parsed.summary.trim().length > 0
+              ? parsed.summary.trim()
+              : typeof parsed.description === "string" && parsed.description.trim().length > 0
+                ? parsed.description.trim()
+                : (existingMeta?.formulaSummary ?? trimmed);
       const unitPrice = typeof parsed.unitPrice === "number" && Number.isFinite(parsed.unitPrice) ? parsed.unitPrice : 0;
       const quantity = typeof parsed.quantity === "number" && Number.isFinite(parsed.quantity) ? parsed.quantity : 0;
+      const multiplier =
+        typeof parsed.lossRate === "number" && Number.isFinite(parsed.lossRate) ? 1 + parsed.lossRate : 1;
       const totalLabel =
         typeof parsed.totalLabel === "string"
           ? parsed.totalLabel
           : unitPrice > 0 && quantity > 0
-            ? `¥${(unitPrice * quantity * 1.03).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+            ? `¥${(unitPrice * quantity * multiplier).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
             : "";
       return {
         title,

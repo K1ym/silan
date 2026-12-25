@@ -274,9 +274,16 @@ export class WorkspaceController {
           void reconcileLiveRunStatus(this.liveCtx(), ev.spaceId, ev.payload.runId);
         } else if (ev.type === "s2.fiber_suspended" && ev.spaceId) {
           const fiberId = typeof ev.payload.fiberId === "string" ? ev.payload.fiberId : ev.entityId;
-          const convId =
-            this.state.threads.find((t) => t.spaceId === ev.spaceId)?.conversationId ??
-            this.getActiveThread()?.conversationId;
+          const payloadConvId =
+            typeof ev.payload.conversationId === "string" && ev.payload.conversationId.length > 0
+              ? ev.payload.conversationId
+              : null;
+          const activeThread = this.getActiveThread();
+          const sameSpaceFallbackConvId =
+            activeThread?.spaceId === ev.spaceId
+              ? activeThread.conversationId
+              : this.state.threads.find((t) => t.spaceId === ev.spaceId)?.conversationId;
+          const convId = payloadConvId ?? sameSpaceFallbackConvId ?? null;
           if (fiberId && convId) {
             void hydrateSuspendedFiberDetail(this.liveCtx(), ev.spaceId, convId, fiberId);
           }

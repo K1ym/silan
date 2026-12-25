@@ -778,8 +778,39 @@ test("[FE-W2b] mapDaemonNote hydrates surfaceMeta cleanly and preserves conflict
     ],
   });
   assert.equal(mapped.blocks[1]?.surfaceMeta?.title, "测算模块");
+  assert.equal(mapped.blocks[1]?.surfaceMeta?.formulaSummary, "单价 × 数量");
   assert.equal(mapped.blocks[1]?.surfaceMeta?.unitPrice, 120);
   assert.equal(mapped.blocks[1]?.surfaceMeta?.quantity, 5);
+  assert.equal(mapped.blocks[1]?.surfaceMeta?.totalLabel, "¥630.00", "Explicit lossRate multiplies by 1 + lossRate");
+
+  // [Minor-2]: Without explicit lossRate, domain-neutral surface total uses multiplier 1 (zero hardcoded 1.03)
+  const neutralSurface = mapDaemonNote({
+    id: "note_neutral_surf",
+    spaceId: "sp_1",
+    compartmentId: "cmp_sp_1",
+    title: "通用预算单",
+    revision: 1,
+    sections: [],
+    tags: [],
+    createdAtMs: now,
+    updatedAtMs: now,
+    blocks: [
+      {
+        id: "b_neutral",
+        noteId: "note_neutral_surf",
+        sectionId: null,
+        position: 0,
+        kind: "surface",
+        headingLevel: null,
+        content: JSON.stringify({ title: "通用测算", formula: "单价 × 份数", unitPrice: 100, quantity: 4 }),
+        contentHash: "h_n",
+        author: "persona",
+        attribution: { author: "persona", actorId: "silan:brain", createdAtMs: now, updatedAtMs: now, revision: 1 },
+      },
+    ],
+  });
+  assert.equal(neutralSurface.blocks[0]?.surfaceMeta?.formulaSummary, "单价 × 份数");
+  assert.equal(neutralSurface.blocks[0]?.surfaceMeta?.totalLabel, "¥400.00");
 
   // Preserve manual_edit_unread on same-revision self-echo and preserve active conflict409
   const withConflict = {
@@ -952,6 +983,10 @@ test("[FE-W2b] projectLedgerIntoWorkbenchState ignores stale demo threads in liv
   assert.equal(cleanAssistant.receipt, undefined, "Clean completed turn must not render noisy TwoLineReceipt");
   assert.equal(cleanAssistant.awayReport, undefined, "Redundant pyramidSummary identical to reply must be suppressed");
   assert.equal(stoppedAssistant.receipt?.statusTag, "已中断", "Non-trivial receipt statusTag must be localized Chinese");
+  // [Minor-4a]: ReplayLockedReason must be localized Chinese with zero raw English snake_case enum leak
+  assert.ok(stoppedAssistant.receipt?.replayForbiddenReason, "Interrupted run must surface localized replay lock reason");
+  assert.doesNotMatch(stoppedAssistant.receipt.replayForbiddenReason, /^[a-z0-9_]+$/);
+  assert.match(stoppedAssistant.receipt.replayForbiddenReason, /禁止自动重放/);
 });
 
 test("[FE-W2b] undoLastBatch always discovers newest undoable batch in activeSpaceId over stale lastBatchId", async () => {
@@ -1054,4 +1089,167 @@ test("[FE-W2b] deriveFiberApprovalHorizon derives valid horizon from grantPropos
     },
   });
   assert.equal(finite.kind, "finite");
+});
+
+test("[Minor-3] undoLastBatch surfaces differentiated honest Chinese toast on undo_partial_conflict", async () => {
+  const spaceId = "sp_partial_undo";
+  const base = createInitialWorkbenchState("http://127.0.0.1:4799");
+  const liveState = {
+    ...base,
+    connectionMode: "live" as const,
+    activeSpaceId: spaceId,
+    spaces: [{ ...base.spaces[0]!, id: spaceId, compartmentId: "cmp_partial" }],
+    threads: [{ ...base.threads[0]!, id: makeThreadId(spaceId, "conv_1"), spaceId, conversationId: "conv_1" }],
+    notes: {},
+  };
+
+  const controller = new WorkspaceController({
+    baseUrl: "http://127.0.0.1:4799",
+    initialState: liveState,
+    autoConnect: false,
+    fetchImpl: async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith(`/api/spaces/${spaceId}/s2/batches`)) {
+        return new Response(
+          JSON.stringify({
+            batches: [{ batchId: "batch_partial_1", status: "committed", createdAtMs: 1000, updatedAtMs: 1500 }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/undo")) {
+        return new Response(
+          JSON.stringify({
+            status: "undo_partial_conflict",
+            alreadyUndone: false,
+            batchId: "batch_partial_1",
+            conflictPaths: ["pricing.txt", "notes/plan"],
+            revokedCellIds: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith(`/api/spaces/${spaceId}/notes`)) {
+        return new Response(JSON.stringify({ notes: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 404 });
+    },
+  });
+
+  try {
+    const ok = await controller.undoLastBatch();
+    assert.equal(ok, true);
+    assert.match(
+      controller.getSnapshot().toastMessage ?? "",
+      /已保留 2 项含人工改动的条目/,
+      "Partial conflict undo must honestly report preserved human-edited conflicts",
+    );
+  } finally {
+    controller.dispose();
+  }
+});
+
+test("[Minor-4] s2.fiber_suspended prefers payload.conversationId and never cross-attaches to another space", async () => {
+  const spaceA = "sp_ws_A";
+  const spaceB = "sp_ws_B";
+  const convA = "conv_A_main";
+  const convA2 = "conv_A_side";
+  const base = createInitialWorkbenchState("http://127.0.0.1:4799");
+  const liveState = {
+    ...base,
+    connectionMode: "live" as const,
+    activeSpaceId: spaceA,
+    activeThreadId: makeThreadId(spaceA, convA),
+    spaces: [{ ...base.spaces[0]!, id: spaceA, compartmentId: "cmp_ws_A" }],
+    threads: [
+      { ...base.threads[0]!, id: makeThreadId(spaceA, convA), spaceId: spaceA, conversationId: convA, messages: [] },
+      { ...base.threads[0]!, id: makeThreadId(spaceA, convA2), spaceId: spaceA, conversationId: convA2, messages: [] },
+    ],
+  };
+
+  const fetchedFiberIds: string[] = [];
+  const sockets: FakeSocket[] = [];
+  const controller = new WorkspaceController({
+    baseUrl: "http://127.0.0.1:4799",
+    initialState: liveState,
+    autoConnect: false,
+    createWebSocket: () => {
+      const sock = new FakeSocket();
+      sockets.push(sock);
+      return sock;
+    },
+    fetchImpl: async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/api/ws/ticket")) {
+        return new Response(JSON.stringify({ ticket: "tk_minor4" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      const fibMatch = url.match(/\/api\/spaces\/([^/]+)\/s2\/fibers\/([^/?]+)$/);
+      if (fibMatch) {
+        fetchedFiberIds.push(`${fibMatch[1]}:${fibMatch[2]}`);
+        return new Response(
+          JSON.stringify({
+            fiber: {
+              fiberId: fibMatch[2],
+              spaceId: fibMatch[1],
+              kind: "confirmation",
+              status: "suspended",
+              batchId: null,
+              summary: "同空间侧支线挂起确认",
+              approvalHorizon: { kind: "once_this_turn", promotesToStandingGrant: false },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    },
+  });
+
+  try {
+    (controller as unknown as { startWsLoop: () => void }).startWsLoop();
+    await new Promise((r) => setTimeout(r, 20));
+    const sock = sockets[0];
+    assert.ok(sock, "WS socket should connect");
+    sock.open();
+
+    // 1. Cross-space s2.fiber_suspended without payload.conversationId and without any thread in spaceB -> MUST be ignored!
+    sock.receiveJson({
+      type: "event",
+      event: {
+        cursor: 10,
+        type: "s2.fiber_suspended",
+        spaceId: spaceB,
+        entityId: "fib_cross_space",
+        authorityEpoch: 1,
+        payload: { fiberId: "fib_cross_space" },
+        timestampMs: 1000,
+      },
+    });
+
+    // 2. Same-space s2.fiber_suspended WITH payload.conversationId=convA2 -> MUST hydrate onto convA2, NOT active convA!
+    sock.receiveJson({
+      type: "event",
+      event: {
+        cursor: 11,
+        type: "s2.fiber_suspended",
+        spaceId: spaceA,
+        entityId: "fib_side_A2",
+        authorityEpoch: 1,
+        payload: { fiberId: "fib_side_A2", conversationId: convA2 },
+        timestampMs: 1001,
+      },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.deepEqual(fetchedFiberIds, [`${spaceA}:fib_side_A2`], "Must ignore cross-space event without matching space thread");
+    const sideThreadSnap = controller.ledger.getThreadSnapshot(makeThreadId(spaceA, convA2));
+    const mainThreadSnap = controller.ledger.getThreadSnapshot(makeThreadId(spaceA, convA));
+    assert.equal(sideThreadSnap?.pendingApprovals.some((a) => a.fiberId === "fib_side_A2"), true);
+    assert.equal(mainThreadSnap?.pendingApprovals.some((a) => a.fiberId === "fib_side_A2"), false);
+  } finally {
+    controller.dispose();
+  }
 });
