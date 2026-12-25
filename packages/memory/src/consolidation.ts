@@ -6,10 +6,18 @@ import {
   assertConflictUndoNotExcluded,
   assertUndoRowsNotExcluded,
   buildConsolidationExclusionSql,
-  purgeCompartmentConsolidationInTx,
+  purgeCompartmentConsolidationInTx as purgeCompartmentConsolidationBaseInTx,
   restoreEntryRowInTx,
   type ConsolidationExclusionOpts,
 } from "./consolidation-guards.ts";
+import {
+  calibrateBatchVectors,
+  DEFAULT_CJK_MAX_CLUSTER_SIZE,
+  extractCjkTrigramsAndTokens,
+  loadMemoryVectorsForIds,
+  verifyCjkClusterPair,
+  type CjkClusterItem,
+} from "./cjk-clustering-guard.ts";
 import { upsertMemoryEntryInTx } from "./mutations.ts";
 import { findMatchingSuppression, normalizeForMatch } from "./query.ts";
 import { mapConflictCandidateRow, mapConsolidationBatchRow, mapMemoryEntryRow } from "./schema.ts";
@@ -41,7 +49,12 @@ export function toUtcDayKey(nowMs: number): string {
 function tokenizeNormalized(text: string): Set<string> {
   const raw = normalizeForMatch(text).match(/[\p{L}\p{N}_]{2,}/gu) ?? [];
   const out = new Set<string>();
-  for (const t of raw) if (!TOKEN_STOPWORDS.has(t)) out.add(t);
+  for (const t of raw) {
+    if (!TOKEN_STOPWORDS.has(t) && !/[\u3400-\u9fff]/.test(t)) out.add(t);
+  }
+  for (const tok of extractCjkTrigramsAndTokens(text)) {
+    if (!TOKEN_STOPWORDS.has(tok)) out.add(tok);
+  }
   return out;
 }
 
@@ -220,7 +233,80 @@ export function listConsolidationBatches(
   return rows.map(mapConsolidationBatchRow);
 }
 
-export { purgeCompartmentConsolidationInTx };
+const MANUAL_LOCK_TAG_RX = /^(?:locked|manual_lock|user_locked|do_not_archive|pinned:manual)$/i;
+const MS_PER_DAY = 86_400_000;
+
+export interface SleepTimeUtilityPruningOptions {
+  /** Enable sleep-time low-utility demotion/archival inside consolidation (default `true`). */
+  readonly enabled?: boolean;
+  /** Entries with `confidence * decayScore <= archiveUtilityThreshold` and age >= `minAgeDays` are archived. */
+  readonly archiveUtilityThreshold?: number;
+  /** Entries with `confidence * decayScore <= demoteUtilityThreshold` and age >= `minAgeDays` are demoted. */
+  readonly demoteUtilityThreshold?: number;
+  /** Minimum age in days before sleep-time low-utility pruning considers an entry (default `30`). */
+  readonly minAgeDays?: number;
+  /** Demotion multiplier applied to `decayScore` when demoting (default `0.5`). */
+  readonly demoteDecayMultiplier?: number;
+  /** Archive weight floor applied to `decayScore` when archiving (default `0.05`). */
+  readonly archiveDecayFloor?: number;
+  /** Maximum entries demoted or archived in one pass (default `25`). */
+  readonly maxPruneItems?: number;
+}
+
+export interface RunIdleConsolidationExtendedInput extends RunIdleConsolidationInput {
+  /** Guardrail #2: Hard max cluster size during near-duplicate consolidation (default `8`). */
+  readonly maxClusterSize?: number;
+  /** Sleep-time low-utility demotion/archival options (always skips `pinned` & manually locked entries). */
+  readonly utilityPruning?: SleepTimeUtilityPruningOptions;
+}
+
+export interface IdleConsolidationExtendedResult extends IdleConsolidationResult {
+  readonly demotedEntryIds: string[];
+  readonly archivedEntryIds: string[];
+  readonly skippedClusterCollapseCount: number;
+}
+
+interface UtilityPruneRow {
+  id: number;
+  batch_id: string;
+  compartment_id: string;
+  entry_id: string;
+  action_kind: "demote" | "archive";
+  before_row_json: string;
+  created_at_ms: number;
+}
+
+function ensureUtilityPruningSchema(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS memory_consolidation_utility_prunes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      batch_id TEXT NOT NULL REFERENCES memory_consolidation_batches(batch_id) ON DELETE CASCADE,
+      compartment_id TEXT NOT NULL,
+      entry_id TEXT NOT NULL,
+      action_kind TEXT NOT NULL CHECK(action_kind IN ('demote', 'archive')),
+      before_row_json TEXT NOT NULL,
+      created_at_ms INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_consolidation_utility_prunes_batch
+      ON memory_consolidation_utility_prunes(batch_id);
+    CREATE INDEX IF NOT EXISTS idx_consolidation_utility_prunes_cmp
+      ON memory_consolidation_utility_prunes(compartment_id);
+  `);
+}
+
+function isManuallyLockedEntry(entry: ProjectedMemoryEntry): boolean {
+  if (entry.pinned) return true;
+  if (entry.layer === "L0") return true;
+  return entry.tags.some((t) => MANUAL_LOCK_TAG_RX.test(t.trim()));
+}
+
+export function purgeCompartmentConsolidationInTx(db: DatabaseSync, compartmentId: string, now: number): void {
+  ensureUtilityPruningSchema(db);
+  db.prepare(`DELETE FROM memory_consolidation_utility_prunes WHERE compartment_id = ?`).run(
+    CompartmentIdSchema.parse(compartmentId),
+  );
+  purgeCompartmentConsolidationBaseInTx(db, compartmentId, now);
+}
 
 function queryActiveConsolidationRows(
   db: DatabaseSync,
@@ -261,10 +347,12 @@ function queryActiveConsolidationRows(
  */
 export function runIdleConsolidationInTx(
   db: DatabaseSync,
-  input: RunIdleConsolidationInput,
+  input: RunIdleConsolidationExtendedInput,
   now: number,
-): IdleConsolidationResult {
+): IdleConsolidationExtendedResult {
+  ensureUtilityPruningSchema(db);
   const budget = ConsolidationBudgetSchema.parse(input.budget);
+  const maxClusterSize = Math.max(2, Math.floor(input.maxClusterSize ?? DEFAULT_CJK_MAX_CLUSTER_SIZE));
   const strictCmps = input.strictCompartmentIds ? new Set(input.strictCompartmentIds) : undefined;
   const compartmentFilter = input.compartmentId ? CompartmentIdSchema.parse(input.compartmentId) : undefined;
   const spaceFilter = input.spaceId ? IdSchema.parse(input.spaceId) : undefined;
@@ -278,17 +366,26 @@ export function runIdleConsolidationInTx(
   let mergedClusterCount = 0;
   let conflictCandidateCount = 0;
   let skippedSuppressedCount = 0;
+  let skippedClusterCollapseCount = 0;
   let stoppedReason: ConsolidationStoppedReason = "completed";
 
   const summarizedEntryIds: string[] = [];
   const mergedSurvivorIds: string[] = [];
   const supersededDuplicateIds: string[] = [];
+  const demotedEntryIds: string[] = [];
+  const archivedEntryIds: string[] = [];
   const conflictCandidates: MemoryConflictCandidate[] = [];
   const pendingBatchItems: Array<{
     compartmentId: string;
     actionKind: "summarize" | "merge" | "conflict";
     beforeRows: MemoryEntryRow[];
     createdIds: string[];
+  }> = [];
+  const pendingUtilityPrunes: Array<{
+    compartmentId: string;
+    entryId: string;
+    actionKind: "demote" | "archive";
+    beforeRow: MemoryEntryRow;
   }> = [];
 
   const checkBudget = (nextItemCost: number): boolean => {
@@ -369,7 +466,34 @@ export function runIdleConsolidationInTx(
     }
 
     const consumedIds = new Set<string>();
+    const clusterSizeByAnchor = new Map<string, number>();
     outer: for (const group of byGroup.values()) {
+      const groupVectors = loadMemoryVectorsForIds(
+        db,
+        "memory",
+        group.map((g) => g.entry.id),
+      );
+      const clusterItems = new Map<string, CjkClusterItem>();
+      for (const item of group) {
+        const vec = groupVectors.get(item.entry.id);
+        clusterItems.set(item.entry.id, {
+          id: item.entry.id,
+          title: item.entry.title,
+          content: item.entry.content,
+          tags: item.entry.tags,
+          ...(vec
+            ? {
+                vectorBlob: vec.vectorBlob,
+                quantKind: vec.quantKind,
+                normScale: vec.normScale,
+                dims: vec.dims,
+                modelId: vec.modelId,
+              }
+            : {}),
+        });
+      }
+      const batchCalibration = calibrateBatchVectors([...clusterItems.values()]);
+
       for (let i = 0; i < group.length; i++) {
         const left = group[i];
         if (consumedIds.has(left.entry.id)) continue;
@@ -404,11 +528,37 @@ export function runIdleConsolidationInTx(
           }
 
           if (left.entry.layer !== right.entry.layer || left.entry.worldScope !== right.entry.worldScope) continue;
+          const anchorSize = clusterSizeByAnchor.get(left.entry.id) ?? 1;
+          if (anchorSize >= maxClusterSize) {
+            skippedClusterCollapseCount += 1;
+            continue;
+          }
           const sim = jaccardSimilarity(
             tokenizeNormalized(`${left.entry.title} ${left.entry.content}`),
             tokenizeNormalized(`${right.entry.title} ${right.entry.content}`),
           );
-          if (sim < budget.nearDuplicateThreshold) continue;
+          const leftItem = clusterItems.get(left.entry.id)!;
+          const rightItem = clusterItems.get(right.entry.id)!;
+          const hasVectors =
+            batchCalibration.unitVectors.has(left.entry.id) && batchCalibration.unitVectors.has(right.entry.id);
+          let eligibleMerge = sim >= budget.nearDuplicateThreshold;
+          if (hasVectors) {
+            const pairCheck = verifyCjkClusterPair(leftItem, rightItem, batchCalibration);
+            if (!pairCheck.canCluster) {
+              if (!eligibleMerge) {
+                skippedClusterCollapseCount += 1;
+                continue;
+              }
+              // Even if surface tokens overlap, reject if anisotropic vectors disagree strongly unless exact/near-identical text
+              if (sim < 0.9) {
+                skippedClusterCollapseCount += 1;
+                continue;
+              }
+            } else {
+              eligibleMerge = true;
+            }
+          }
+          if (!eligibleMerge) continue;
           if (!checkBudget(budget.costPerItemUsd)) break outer;
 
           const { survivor, duplicate } = pickCanonicalSurvivor(left.entry, right.entry);
@@ -439,12 +589,84 @@ export function runIdleConsolidationInTx(
           pendingBatchItems.push({ compartmentId: survivor.compartmentId, actionKind: "merge", beforeRows: [survivorRow, dupRow], createdIds: [merged.id] });
           consumedIds.add(left.entry.id);
           consumedIds.add(right.entry.id);
+          clusterSizeByAnchor.set(left.entry.id, anchorSize + 1);
           mergedSurvivorIds.push(merged.id);
           supersededDuplicateIds.push(duplicate.id);
           mergedClusterCount += 1;
           processedItems += 1;
           runCostUsd += budget.costPerItemUsd;
           break;
+        }
+      }
+    }
+
+    // Pass 3: Sleep-time low-utility demotion & archival (always undoable; skips pinned / L0 / manually locked)
+    const pruneCfg = input.utilityPruning;
+    if (stoppedReason === "completed" && pruneCfg?.enabled !== false) {
+      const minAgeDays = Math.max(0, pruneCfg?.minAgeDays ?? 30);
+      const archiveThreshold = Math.min(0.95, Math.max(0.01, pruneCfg?.archiveUtilityThreshold ?? 0.2));
+      const demoteThreshold = Math.min(0.99, Math.max(archiveThreshold, pruneCfg?.demoteUtilityThreshold ?? 0.4));
+      const demoteMultiplier = Math.min(0.95, Math.max(0.1, pruneCfg?.demoteDecayMultiplier ?? 0.5));
+      const archiveDecayFloor = Math.min(0.5, Math.max(0.01, pruneCfg?.archiveDecayFloor ?? 0.05));
+      const maxPruneItems = Math.max(0, Math.floor(pruneCfg?.maxPruneItems ?? 25));
+
+      if (maxPruneItems > 0) {
+        const pruneRows = queryActiveConsolidationRows(db, now, {
+          compartmentId: compartmentFilter,
+          spaceId: spaceFilter,
+          excludedCompartmentIds: input.excludedCompartmentIds,
+          excludedBotIds: input.excludedBotIds,
+        });
+        let prunedCount = 0;
+        for (const row of pruneRows) {
+          if (prunedCount >= maxPruneItems) break;
+          if (consumedIds.has(row.id)) continue;
+          const entry = mapMemoryEntryRow(row);
+          if (isManuallyLockedEntry(entry)) continue;
+          if (findMatchingSuppression(db, entry, strictCmps) !== null) continue;
+
+          const ageDays = Math.max(0, (now - entry.recordedAtMs) / MS_PER_DAY);
+          if (ageDays < minAgeDays) continue;
+          const utilityScore = Number((entry.confidence * entry.decayScore).toFixed(6));
+          if (utilityScore > demoteThreshold) continue;
+          if (!checkBudget(0)) break;
+
+          if (utilityScore <= archiveThreshold) {
+            db.prepare(
+              `UPDATE memory_entries
+               SET lifecycle_state = 'archived',
+                   archived_at_ms = COALESCE(archived_at_ms, ?),
+                   pre_archive_decay_score = COALESCE(pre_archive_decay_score, decay_score),
+                   decay_score = MIN(decay_score, ?)
+               WHERE id = ?`,
+            ).run(now, archiveDecayFloor, entry.id);
+            pendingUtilityPrunes.push({
+              compartmentId: entry.compartmentId,
+              entryId: entry.id,
+              actionKind: "archive",
+              beforeRow: row,
+            });
+            archivedEntryIds.push(entry.id);
+            processedItems += 1;
+            prunedCount += 1;
+          } else if (!entry.tags.includes("consolidated:demoted")) {
+            const nextDecay = Math.max(0.05, Number((entry.decayScore * demoteMultiplier).toFixed(4)));
+            const nextTags = [...new Set([...entry.tags, "consolidated:demoted"])].slice(0, 32);
+            db.prepare(`UPDATE memory_entries SET decay_score = ?, tags_json = ? WHERE id = ?`).run(
+              nextDecay,
+              JSON.stringify(nextTags),
+              entry.id,
+            );
+            pendingUtilityPrunes.push({
+              compartmentId: entry.compartmentId,
+              entryId: entry.id,
+              actionKind: "demote",
+              beforeRow: row,
+            });
+            demotedEntryIds.push(entry.id);
+            processedItems += 1;
+            prunedCount += 1;
+          }
         }
       }
     }
@@ -474,12 +696,25 @@ export function runIdleConsolidationInTx(
     insertItem.run(batchId, item.compartmentId, item.actionKind, JSON.stringify(item.beforeRows), JSON.stringify(item.createdIds));
   }
 
+  if (pendingUtilityPrunes.length > 0) {
+    const insertPrune = db.prepare(
+      `INSERT INTO memory_consolidation_utility_prunes(batch_id, compartment_id, entry_id, action_kind, before_row_json, created_at_ms)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+    for (const prune of pendingUtilityPrunes) {
+      insertPrune.run(batchId, prune.compartmentId, prune.entryId, prune.actionKind, JSON.stringify(prune.beforeRow), now);
+    }
+  }
+
   const batchRow = db.prepare(`SELECT * FROM memory_consolidation_batches WHERE batch_id = ?`).get(batchId) as unknown as ConsolidationBatchRow;
   return {
     batch: mapConsolidationBatchRow(batchRow),
     summarizedEntryIds,
     mergedSurvivorIds,
     supersededDuplicateIds,
+    demotedEntryIds,
+    archivedEntryIds,
+    skippedClusterCollapseCount,
     conflictCandidates,
     dailySpendUsdAfterRun: Number((dailySpendBefore + roundedRunCost).toFixed(6)),
   };
@@ -592,6 +827,29 @@ export function undoConsolidationBatchInTx(
       restoreEntryRowInTx(db, prev);
       restoredEntryIds.push(prev.id);
     }
+  }
+
+  ensureUtilityPruningSchema(db);
+  const utilityPrunes = db
+    .prepare(`SELECT * FROM memory_consolidation_utility_prunes WHERE batch_id = ? ORDER BY id DESC`)
+    .all(validBatchId) as unknown as UtilityPruneRow[];
+  for (const prune of utilityPrunes) {
+    if (isCompartmentShredded(db, prune.compartment_id)) {
+      throw new ConsolidationBatchError(validBatchId, `Compartment '${prune.compartment_id}' was shredded`);
+    }
+    const prev = JSON.parse(prune.before_row_json) as MemoryEntryRow;
+    assertUndoRowsNotExcluded(validBatchId, prune.compartment_id, [prev], opts);
+    const curRow = db.prepare(`SELECT id FROM memory_entries WHERE id = ?`).get(prev.id) as { id: string } | undefined;
+    if (!curRow) {
+      throw new ConsolidationBatchError(validBatchId, `Pruned entry '${prev.id}' was deleted; undo aborted to prevent resurrection`);
+    }
+    if (findMatchingSuppression(db, mapMemoryEntryRow(prev), strictCmps) !== null) {
+      skippedSuppressedIds.push(prev.id);
+      continue;
+    }
+    restoreEntryRowInTx(db, prev);
+    db.prepare(`UPDATE memory_entries SET tags_json = ? WHERE id = ?`).run(prev.tags_json, prev.id);
+    restoredEntryIds.push(prev.id);
   }
 
   db.prepare(`UPDATE memory_consolidation_batches SET status = 'undone', undone_at_ms = ? WHERE batch_id = ?`).run(now, validBatchId);

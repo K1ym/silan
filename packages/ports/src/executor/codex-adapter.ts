@@ -23,7 +23,7 @@ import {
   parseStructuredPayload,
   prepareIsolatedCwd,
   probeExecutableAvailable,
-  redactExecutorText,
+  redactOutboundWireText,
   resolveStepApiKeyBuffer,
   sha256Text,
   type ExecutorCapabilities,
@@ -258,12 +258,14 @@ export class CodexExecutorAdapter implements ExecutorPort {
       }
     }
 
-    const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor);
+    const outRed = req.outboundRedactor;
+    const scrubText = (s: string) => redactOutboundWireText(s, activeRedactor, outRed);
+    const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor, outRed);
     const keyBuf = resolveStepApiKeyBuffer(req);
     let launch: ExecutorIsolationLaunchResult | null = null;
     let threadId: string | undefined;
     try {
-      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" });
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" }, outRed);
       let effectiveCodexPath = this.codexPathOverride;
       let mcpConfig: CodexOptions["config"] | undefined;
       const extraEnv: Record<string, string> = {
@@ -292,6 +294,7 @@ export class CodexExecutorAdapter implements ExecutorPort {
           mcpSocketPath: req.mcpBridge?.socketPath,
           allowedEgressOrigins: req.allowedEgressOrigins,
           allowLocalGatewayOrigins: req.allowLocalGatewayOrigins,
+          ...(req.authProfileDir ? { authProfileDir: req.authProfileDir } : {}),
           signal: req.signal,
         });
         effectiveCodexPath = writeCodexConfinementWrapper(isolatedHome.dir, launch);
@@ -324,14 +327,15 @@ export class CodexExecutorAdapter implements ExecutorPort {
         ...(mcpConfig ? { config: mcpConfig } : {}),
       });
       if (keyBuf) zeroBuffer(keyBuf);
+      const allowExternalEgress = req.capCeiling.allowExternalEgress === true;
       const threadOpts: ThreadOptions = {
         model: req.modelId,
         workingDirectory: isolatedCwd.cwd,
         skipGitRepoCheck: true,
         sandboxMode: useWorktree ? "workspace-write" : "read-only",
-        networkAccessEnabled: req.capCeiling.allowExternalEgress,
-        webSearchMode: req.capCeiling.allowExternalEgress ? "cached" : "disabled",
-        webSearchEnabled: req.capCeiling.allowExternalEgress,
+        networkAccessEnabled: allowExternalEgress,
+        webSearchMode: allowExternalEgress ? "cached" : "disabled",
+        webSearchEnabled: allowExternalEgress,
         approvalPolicy: "never",
       };
       const isResumingSession = Boolean(restoredForResume && req.resumeSessionId);
@@ -400,11 +404,11 @@ export class CodexExecutorAdapter implements ExecutorPort {
             emitIncrementalItemText(item.id, "thinking", item.text);
           } else if (item.type === "command_execution" || item.type === "mcp_tool_call" || item.type === "file_change") {
             const toolName = item.type === "mcp_tool_call" ? item.tool : item.type;
-            const excerpt = redactExecutorText(JSON.stringify(item), activeRedactor).slice(0, 400);
+            const excerpt = scrubText(JSON.stringify(item)).slice(0, 400);
             const outputSha256 = sha256Text(excerpt);
             const status = item.status === "failed" ? "error" : "ok";
-            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_start", toolName, callId: item.id });
-            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName, callId: item.id, status, outputSha256 });
+            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_start", toolName, callId: item.id }, outRed);
+            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName, callId: item.id, status, outputSha256 }, outRed);
             toolTranscripts.push({ toolName, status, outputSha256, excerpt });
           }
         } else if (ev.type === "turn.completed") {
@@ -428,16 +432,16 @@ export class CodexExecutorAdapter implements ExecutorPort {
             usageOrigin: priced.origin,
           });
         } else if (ev.type === "turn.failed") {
-          throw new Error(`CodexTurnFailed: ${redactExecutorText(ev.error.message, activeRedactor)}`);
+          throw new Error(`CodexTurnFailed: ${scrubText(ev.error.message)}`);
         } else if (ev.type === "error") {
-          throw new Error(`CodexStreamError: ${redactExecutorText(ev.message, activeRedactor)}`);
+          throw new Error(`CodexStreamError: ${scrubText(ev.message)}`);
         }
       }
 
       const tail = streamRedactors.flushAll();
       if (tail.deltaTail) chunks.push(tail.deltaTail);
       if (req.signal.aborted) throw new Error("ExecutorAborted: codex aborted");
-      const finalText = redactExecutorText(chunks.join("").trim(), activeRedactor);
+      const finalText = scrubText(chunks.join("").trim());
       threadId = threadId ?? thread.id ?? undefined;
       if (canPersistSession && threadId) {
         const files = collectSessionFiles(codexHome);
@@ -485,8 +489,8 @@ export class CodexExecutorAdapter implements ExecutorPort {
           usageOrigin: "unavailable",
         });
       }
-      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "usage", inputTokens, outputTokens, costUsd: priced.costUsd });
-      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "done" });
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "usage", inputTokens, outputTokens, costUsd: priced.costUsd }, outRed);
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "done" }, outRed);
 
       return {
         text: finalText,
