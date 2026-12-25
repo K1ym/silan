@@ -9,6 +9,7 @@ import {
 import { NoteBlockKindSchema, NoteBlockSchema } from "./v03-cognition.ts";
 import { S2_HARD_KERNEL_CEILINGS } from "./v05-s2-policy.ts";
 import {
+  ApprovalTimeHorizonSchema,
   WorkspaceGrantMountRootSchema,
   WorkspaceGrantProposalSchema,
   WorkspaceGrantRequestedTermSchema,
@@ -359,6 +360,7 @@ export const S2SuspendedFiberStateSchema = z
     grantVersion: z.number().int().min(1).nullable().optional(),
     grantProposal: WorkspaceGrantProposalSchema.nullable().optional(),
     grantRevokeProposal: WorkspaceGrantRevokeProposalSchema.nullable().optional(),
+    approvalHorizon: ApprovalTimeHorizonSchema.nullable().optional(),
     targetMountRoot: WorkspaceGrantMountRootSchema.nullable().optional(),
     ownership: BatchCoEditOwnershipSchema,
     createdAtMs: NonNegativeEpochMsSchema,
@@ -414,6 +416,28 @@ export const S2TouchedNoteRefSchema = z
   .strict();
 export type S2TouchedNoteRef = z.infer<typeof S2TouchedNoteRefSchema>;
 
+export const S2_TAINT_CONFIDENTIALITY_LEVELS = ["public", "space_private"] as const;
+export const S2TaintConfidentialitySchema = z.enum(S2_TAINT_CONFIDENTIALITY_LEVELS);
+export type S2TaintConfidentiality = z.infer<typeof S2TaintConfidentialitySchema>;
+
+export const S2_TAINT_INTEGRITY_LEVELS = ["trusted", "external_untrusted"] as const;
+export const S2TaintIntegritySchema = z.enum(S2_TAINT_INTEGRITY_LEVELS);
+export type S2TaintIntegrity = z.infer<typeof S2TaintIntegritySchema>;
+
+/**
+ * Ring-1.5 2D orthogonal taint lattice state (`B-02`):
+ * cleanly represents simultaneous `space_private` + `external_untrusted` superposition while
+ * preserving frozen Ring-1 two-state `pcTaint` (`L_public` | `L_secret`).
+ */
+export const S2TaintStateSchema = z
+  .object({
+    confidentiality: S2TaintConfidentialitySchema,
+    integrity: S2TaintIntegritySchema,
+    sources: z.array(z.string().trim().min(1).max(256)).max(128).default([]),
+  })
+  .strict();
+export type S2TaintState = z.infer<typeof S2TaintStateSchema>;
+
 export const S2ExecutionTraceSchema = z
   .object({
     runId: IdSchema,
@@ -425,6 +449,7 @@ export const S2ExecutionTraceSchema = z
     batchIds: z.array(IdSchema).default([]),
     toolCalls: z.array(S2ToolCallTraceSchema).default([]),
     pcTaint: z.enum(["L_public", "L_secret"]).default("L_public"),
+    s2TaintState: S2TaintStateSchema.optional(),
     remainingFuel: z.number().int().nonnegative(),
     promptBundleHash: Sha256HexSchema.optional(),
     policyHash: Sha256HexSchema.optional(),
@@ -439,13 +464,13 @@ export type S2ExecutionTrace = z.infer<typeof S2ExecutionTraceSchema>;
 
 export const S2_CONTROL_MESSAGE_MAX_BYTES = 32 * 1024;
 
-const S2ControlMessageTextSchema = z
+export const S2ControlMessageTextSchema = z
   .string()
   .trim()
   .min(1)
   .max(S2_CONTROL_MESSAGE_MAX_BYTES)
   .refine(
-    (s) => Buffer.byteLength(s, "utf8") <= S2_CONTROL_MESSAGE_MAX_BYTES,
+    (s) => S2_CONTRACT_UTF8_ENCODER.encode(s).byteLength <= S2_CONTROL_MESSAGE_MAX_BYTES,
     `Message exceeds maximum UTF-8 byte ceiling (${S2_CONTROL_MESSAGE_MAX_BYTES} bytes)`,
   );
 

@@ -26,3 +26,7 @@ export * from "./v055-memory-wiki.ts";
 export * from "./v055-surface.ts";
 export * from "./v055-canvas.ts";
 export * from "./v055-workspace-grants.ts";
+export * from "./v056-reconcile.ts";
+export * from "./v056-detached-outbox.ts";
+export * from "./v056-background-cognition.ts";
+export * from "./v056-draft-placeholders.ts";

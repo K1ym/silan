@@ -100,6 +100,81 @@ export const WorkspaceGrantRefSchema = z
   .strict();
 export type WorkspaceGrantRef = z.infer<typeof WorkspaceGrantRefSchema>;
 
+/**
+ * Four-tier approval time horizon & reversibility semantics (`C-3`, aligned with
+ * `docs/design/foundations/voice-copy.md`) for rendering effective-horizon bars and
+ * explicit duration action controls without altering existing `WorkspaceGrantTermSchema`.
+ */
+export const APPROVAL_HORIZON_TIERS = [
+  "once_this_turn",
+  "finite",
+  "until_revoked",
+  "irreversible_immediate",
+] as const;
+export const ApprovalHorizonTierSchema = z.enum(APPROVAL_HORIZON_TIERS);
+export type ApprovalHorizonTier = z.infer<typeof ApprovalHorizonTierSchema>;
+
+export const IRREVERSIBLE_IMMEDIATE_ACTION_KINDS = [
+  "external_send",
+  "payment",
+  "subscription",
+  "budget_increase",
+  "public_publish",
+  "irreversible_other",
+] as const;
+export const IrreversibleImmediateActionKindSchema = z.enum(IRREVERSIBLE_IMMEDIATE_ACTION_KINDS);
+export type IrreversibleImmediateActionKind = z.infer<typeof IrreversibleImmediateActionKindSchema>;
+
+const ApprovalTimeHorizonOnceSchema = z
+  .object({
+    kind: z.literal("once_this_turn"),
+    scopeLabel: z.string().trim().min(1).max(300).optional(),
+    targetCount: z.number().int().positive().max(10_000).optional(),
+    promotesToStandingGrant: z.literal(false).default(false),
+  })
+  .strict();
+
+const ApprovalTimeHorizonFiniteSchema = z
+  .object({
+    kind: z.literal("finite"),
+    expiresAtMs: FinitePositiveEpochMsSchema,
+    durationMs: NonNegativeEpochMsSchema.refine(
+      (v) => v > 0 && v <= WORKSPACE_GRANT_MAX_FINITE_EXPIRES_AT_MS,
+      `durationMs must be a positive integer <= ${WORKSPACE_GRANT_MAX_FINITE_EXPIRES_AT_MS}`,
+    ).optional(),
+    budgetCapDisplay: z.string().trim().min(1).max(160).optional(),
+    revocable: z.literal(true).default(true),
+  })
+  .strict();
+
+const ApprovalTimeHorizonUntilRevokedSchema = z
+  .object({
+    kind: z.literal("until_revoked"),
+    budgetCapDisplay: z.string().trim().min(1).max(160).optional(),
+    excludesExternalAndPayment: z.literal(true).default(true),
+    revocable: z.literal(true).default(true),
+  })
+  .strict();
+
+const ApprovalTimeHorizonIrreversibleSchema = z
+  .object({
+    kind: z.literal("irreversible_immediate"),
+    actionKind: IrreversibleImmediateActionKindSchema,
+    recipientOrTarget: z.string().trim().min(1).max(300).optional(),
+    amountDisplay: z.string().trim().min(1).max(160).optional(),
+    recurrence: z.enum(["one_time", "recurring", "none"]).optional(),
+    taintedByExternalInput: z.boolean().optional(),
+  })
+  .strict();
+
+export const ApprovalTimeHorizonSchema = z.discriminatedUnion("kind", [
+  ApprovalTimeHorizonOnceSchema,
+  ApprovalTimeHorizonFiniteSchema,
+  ApprovalTimeHorizonUntilRevokedSchema,
+  ApprovalTimeHorizonIrreversibleSchema,
+]);
+export type ApprovalTimeHorizon = z.infer<typeof ApprovalTimeHorizonSchema>;
+
 const GrantScopeFields = {
   spaceId: SpaceIdSchema,
   ownerActorId: WorkspaceGrantOwnerActorIdSchema,
@@ -174,10 +249,25 @@ export const WorkspaceGrantProposalSchema = z
   .object({
     ...GrantScopeFields,
     term: WorkspaceGrantTermSchema,
+    approvalHorizon: ApprovalTimeHorizonSchema.optional(),
     proposalDigestSha256: Sha256HexSchema,
   })
   .strict();
 export type WorkspaceGrantProposal = z.infer<typeof WorkspaceGrantProposalSchema>;
+
+/** Unified read-only confirmation card metadata exposing four-tier `approvalHorizon` to clients. */
+export const ApprovalConfirmationCardMetaSchema = z
+  .object({
+    fiberId: IdSchema,
+    kind: z.enum(["batch_coedit", "confirmation", "mcp_effect"]),
+    summary: z.string().trim().min(1).max(1000),
+    approvalHorizon: ApprovalTimeHorizonSchema,
+    targetMountRoot: WorkspaceGrantMountRootSchema.nullable().optional(),
+    batchId: IdSchema.nullable().optional(),
+    grantProposal: WorkspaceGrantProposalSchema.nullable().optional(),
+  })
+  .strict();
+export type ApprovalConfirmationCardMeta = z.infer<typeof ApprovalConfirmationCardMetaSchema>;
 
 /** Server-derived read-only standing grant revocation proposal attached to a suspended C3 confirmation card. */
 export const WorkspaceGrantRevokeProposalSchema = z
@@ -282,6 +372,17 @@ export interface WorkspaceGrantRevokedEventPayload extends Record<string, unknow
   readonly reason: string;
   readonly revokedTrustCellIds?: string[];
 }
+
+export const WorkspaceGrantListResponseSchema = z
+  .object({
+    spaceId: SpaceIdSchema,
+    authorizationMode: z.enum(["legacy_trust_cell", "explicit_default_b"]),
+    grants: z.array(WorkspaceGrantSchema),
+    snapshotCursor: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+    cursor: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  })
+  .strict();
+export type WorkspaceGrantListResponse = z.infer<typeof WorkspaceGrantListResponseSchema>;
 
 /** Reusable `daemon_events` draft compatible with `DaemonStore.emitEvent(...)`. */
 export type WorkspaceGrantEventDraft =

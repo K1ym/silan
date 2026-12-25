@@ -75,6 +75,7 @@ const LAYER_RANK: Readonly<Record<string, number>> = {
 
 function resolveBareWorkspaceLayer(spec: string): string | null {
   if (spec === "@silan/ui" || spec.startsWith("@silan/ui/")) return "packages/ui";
+  if (spec === "@silan/contracts" || spec.startsWith("@silan/contracts/")) return "packages/contracts";
   return null;
 }
 
@@ -117,20 +118,246 @@ const FORBIDDEN_PACKAGE_EXACT = new Set([
   "ical.js",
   "trufflehog",
   "vaul",
+  "tldraw",
+  "yjs",
+  "expr-eval",
+  "filtrex",
+  "mathjs",
+  "elkjs",
+  "react-grid-layout",
+  "sqlite-vec",
 ]);
 const FORBIDDEN_PACKAGE_PREFIXES = [
   "@t3tools/",
   "@blocknote/",
+  "@blocksuite/",
   "@anthropic-ai/claude-agent-sdk/",
   "arctic/",
   "ical.js/",
   "trufflehog/",
   "vaul/",
+  "tldraw/",
+  "yjs/",
+  "expr-eval/",
+  "filtrex/",
+  "mathjs/",
+  "elkjs/",
+  "react-grid-layout/",
+  "sqlite-vec/",
 ] as const;
 
 function isForbiddenPackage(spec: string): boolean {
   if (FORBIDDEN_PACKAGE_EXACT.has(spec)) return true;
   return FORBIDDEN_PACKAGE_PREFIXES.some((prefix) => spec.startsWith(prefix));
+}
+
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  "return",
+  "case",
+  "throw",
+  "in",
+  "of",
+  "typeof",
+  "void",
+  "delete",
+  "else",
+  "do",
+  "yield",
+  "await",
+  "new",
+]);
+
+/**
+ * Strips JS/TS comments and string/template static text (preserving line numbers and keeping
+ * `${ ... }` template interpolation expressions as live code) for static global-identifier checks.
+ */
+function stripCommentsAndStringLiterals(src: string): string {
+  const out: string[] = [];
+  const templateBraceDepths: number[] = [];
+  let braceDepth = 0;
+  let i = 0;
+  let prevSigToken = "";
+  let prevSigChar = "";
+
+  const canStartRegex = (): boolean => {
+    if (!prevSigChar) return true;
+    if ("([{:;,=!?&|+-*%^~<>".includes(prevSigChar)) return true;
+    return REGEX_PRECEDING_KEYWORDS.has(prevSigToken);
+  };
+
+  const pushSpace = (ch: string) => {
+    out.push(ch === "\n" ? "\n" : " ");
+  };
+
+  while (i < src.length) {
+    const ch = src[i]!;
+    const next = src[i + 1] ?? "";
+
+    // Line comment
+    if (ch === "/" && next === "/") {
+      out.push(" ", " ");
+      i += 2;
+      while (i < src.length && src[i] !== "\n") {
+        out.push(" ");
+        i++;
+      }
+      continue;
+    }
+
+    // Block comment
+    if (ch === "/" && next === "*") {
+      out.push(" ", " ");
+      i += 2;
+      while (i < src.length) {
+        if (src[i] === "*" && src[i + 1] === "/") {
+          out.push(" ", " ");
+          i += 2;
+          break;
+        }
+        pushSpace(src[i]!);
+        i++;
+      }
+      continue;
+    }
+
+    // Regex literal
+    if (ch === "/" && canStartRegex()) {
+      out.push(" ");
+      i++;
+      let inClass = false;
+      while (i < src.length) {
+        const rc = src[i]!;
+        if (rc === "\\") {
+          pushSpace(rc);
+          if (i + 1 < src.length) pushSpace(src[i + 1]!);
+          i += 2;
+          continue;
+        }
+        if (rc === "[") inClass = true;
+        else if (rc === "]") inClass = false;
+        else if (rc === "/" && !inClass) {
+          out.push(" ");
+          i++;
+          while (i < src.length && /[a-z]/i.test(src[i]!)) {
+            out.push(" ");
+            i++;
+          }
+          break;
+        } else if (rc === "\n") {
+          out.push("\n");
+          i++;
+          break;
+        }
+        pushSpace(rc);
+        i++;
+      }
+      prevSigChar = "/";
+      prevSigToken = "";
+      continue;
+    }
+
+    // Single- or double-quoted string literal
+    if (ch === "'" || ch === '"') {
+      const quote = ch;
+      out.push(" ");
+      i++;
+      while (i < src.length) {
+        const sc = src[i]!;
+        if (sc === "\\") {
+          pushSpace(sc);
+          if (i + 1 < src.length) pushSpace(src[i + 1]!);
+          i += 2;
+          continue;
+        }
+        pushSpace(sc);
+        i++;
+        if (sc === quote) break;
+      }
+      prevSigChar = quote;
+      prevSigToken = "";
+      continue;
+    }
+
+    // Template literal start or continuation after `${ ... }`
+    const resumeTemplate =
+      ch === "}" &&
+      templateBraceDepths.length > 0 &&
+      braceDepth === templateBraceDepths[templateBraceDepths.length - 1];
+    if (ch === "`" || resumeTemplate) {
+      if (resumeTemplate) {
+        templateBraceDepths.pop();
+        braceDepth--;
+        out.push("}");
+      } else {
+        out.push(" ");
+      }
+      i++;
+      while (i < src.length) {
+        const tc = src[i]!;
+        if (tc === "\\") {
+          pushSpace(tc);
+          if (i + 1 < src.length) pushSpace(src[i + 1]!);
+          i += 2;
+          continue;
+        }
+        if (tc === "$" && src[i + 1] === "{") {
+          out.push(" ", "{");
+          i += 2;
+          braceDepth++;
+          templateBraceDepths.push(braceDepth);
+          prevSigChar = "{";
+          prevSigToken = "";
+          break;
+        }
+        pushSpace(tc);
+        i++;
+        if (tc === "`") {
+          prevSigChar = "`";
+          prevSigToken = "";
+          break;
+        }
+      }
+      continue;
+    }
+
+    if (ch === "{") braceDepth++;
+    else if (ch === "}" && braceDepth > 0) braceDepth--;
+
+    if (/[A-Za-z0-9_$]/.test(ch)) {
+      const start = i;
+      while (i < src.length && /[A-Za-z0-9_$]/.test(src[i]!)) {
+        out.push(src[i]!);
+        i++;
+      }
+      const ident = src.slice(start, i);
+      prevSigToken = ident;
+      prevSigChar = ident[ident.length - 1] ?? "";
+      continue;
+    }
+
+    out.push(ch);
+    if (!/\s/.test(ch)) {
+      prevSigChar = ch;
+      prevSigToken = "";
+    }
+    i++;
+  }
+
+  return out.join("");
+}
+
+const FORBIDDEN_CONTRACTS_NODE_GLOBALS_RX = /\b(?:Buffer|process|global|require|__dirname|__filename)\b/g;
+
+function findForbiddenContractsNodeGlobals(src: string, relFile: string): string[] {
+  const stripped = stripCommentsAndStringLiterals(src);
+  const hits: string[] = [];
+  stripped.split("\n").forEach((line, idx) => {
+    const matches = line.match(FORBIDDEN_CONTRACTS_NODE_GLOBALS_RX);
+    if (matches) {
+      hits.push(`${relFile}:${idx + 1} referenced forbidden Node global(s): ${[...new Set(matches)].join(", ")}`);
+    }
+  });
+  return hits;
 }
 
 test("BOUNDARY-2: Ring-0 (packages/kernel/src) contains ZERO business-domain vocabulary and workspace has ZERO legacy/prohibited deps", () => {
@@ -163,6 +390,7 @@ test("BOUNDARY-2: Ring-0 (packages/kernel/src) contains ZERO business-domain voc
 
   const pkgManifests = [
     path.join(ROOT, "package.json"),
+    path.join(ROOT, "packages", "contracts", "package.json"),
     path.join(ROOT, "packages", "ui", "package.json"),
     path.join(ROOT, "apps", "web", "package.json"),
     path.join(ROOT, "apps", "ui-docs", "package.json"),
@@ -186,6 +414,27 @@ test("BOUNDARY-2: Ring-0 (packages/kernel/src) contains ZERO business-domain voc
       assert.equal(isForbiddenPackage(dep), false, `Forbidden/excluded dependency in ${relPkg} per TECH_STACK.md §3.2: ${dep}`);
     }
   }
+
+  // Negative self-test: newly mechanized G1 excluded packages must fail closed.
+  for (const forbidden of [
+    "tldraw",
+    "tldraw/editor",
+    "yjs",
+    "yjs/dist",
+    "expr-eval",
+    "filtrex",
+    "mathjs",
+    "elkjs",
+    "react-grid-layout",
+    "@blocksuite/store",
+    "sqlite-vec",
+    "@anthropic-ai/claude-agent-sdk",
+    "@blocknote/core",
+  ]) {
+    assert.equal(isForbiddenPackage(forbidden), true, `BOUNDARY-2 must reject forbidden package '${forbidden}'`);
+  }
+  assert.equal(isForbiddenPackage("zod"), false);
+  assert.equal(isForbiddenPackage("@silan/contracts"), false);
 });
 
 test("BOUNDARY-3: Strict one-way DAG (kernel -> vm -> contracts -> secrets -> memory -> notes -> cognition -> ports -> apps/daemon) & Ring-0/1 zero npm deps", () => {
@@ -265,7 +514,40 @@ test("BOUNDARY-3: Strict one-way DAG (kernel -> vm -> contracts -> secrets -> me
         }
       }
     }
+
+    if (sourceLayer === "packages/contracts") {
+      violations.push(...findForbiddenContractsNodeGlobals(src, relFile));
+    }
   }
+
+  // Negative & positive self-tests for packages/contracts browser-safety Node-global check
+  for (const badSnippet of [
+    `export const n = (s: string) => Buffer.byteLength(s, "utf8");`,
+    `export const env = process.env;`,
+    `export const g = global;`,
+    `export const m = require("node:fs");`,
+    `export const d = __dirname;`,
+    `export const f = __filename;`,
+    "export const t = `${Buffer.byteLength('abc')}`;",
+    `const rx = /["'\`]/; export const b = Buffer.from("x");`,
+  ]) {
+    assert.ok(
+      findForbiddenContractsNodeGlobals(badSnippet, "probe.ts").length > 0,
+      `BOUNDARY-3 must reject Node global in snippet: ${badSnippet}`,
+    );
+  }
+  const safeSnippet = [
+    `// Buffer process global require __dirname __filename`,
+    `/* Buffer.byteLength process.env global */`,
+    `export const ALLOWLIST = ["Buffer", "process", "global", "require", "__dirname", "__filename"] as const;`,
+    `export const TPL = \`plain Buffer process text\`;`,
+    `export const DIV = (a: number, b: number) => a / b + ("Buffer".length);`,
+  ].join("\n");
+  assert.deepStrictEqual(
+    findForbiddenContractsNodeGlobals(safeSnippet, "safe.ts"),
+    [],
+    "BOUNDARY-3 must allow Node-global words inside comments and string literals",
+  );
 
   assert.deepStrictEqual(violations, [], `Architecture boundary violations detected:\n${violations.join("\n")}`);
 });
