@@ -41,7 +41,7 @@ import {
   killChildBounded,
   parseStructuredPayload,
   prepareIsolatedCwd,
-  redactExecutorText,
+  redactOutboundWireText,
   resolveStepApiKeyBuffer,
   sha256Text,
   type ExecutorCapabilities,
@@ -273,13 +273,15 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       outboundRedactor: req.outboundRedactor,
     });
     const workerPrompt = activeWorkTailBlock ? `${req.prompt}\n\n${activeWorkTailBlock}` : req.prompt;
+    const outRed = req.outboundRedactor;
+    const scrubText = (s: string) => redactOutboundWireText(s, activeRedactor, outRed);
     const keyBuf = resolveStepApiKeyBuffer(req);
-    const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor);
+    const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor, outRed);
     let launch: ExecutorIsolationLaunchResult | null = null;
     let child: ReturnType<typeof spawn> | null = null;
 
     try {
-      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" });
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" }, outRed);
       const workerRel = "packages/ports/src/executor/pi-worker-entry.ts";
       const launchEnv: Record<string, string | undefined> = {
         ...(keyBuf ? { SILAN_PI_API_KEY: keyBuf.toString("utf8") } : {}),
@@ -294,6 +296,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
         mcpSocketPath: req.mcpBridge?.socketPath,
         allowedEgressOrigins: req.allowedEgressOrigins,
         allowLocalGatewayOrigins: req.allowLocalGatewayOrigins,
+        ...(req.authProfileDir ? { authProfileDir: req.authProfileDir } : {}),
         signal: req.signal,
       });
       delete launchEnv.SILAN_PI_API_KEY;
@@ -370,13 +373,13 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
           } else if (ev.type === "thinking" && typeof ev.text === "string") {
             streamRedactors.pushThinking(ev.text);
           } else if (ev.type === "tool_start") {
-            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_start", toolName: String(ev.toolName ?? ""), callId: String(ev.callId ?? "") });
+            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_start", toolName: String(ev.toolName ?? ""), callId: String(ev.callId ?? "") }, outRed);
           } else if (ev.type === "tool_end") {
-            const excerpt = redactExecutorText(JSON.stringify(ev.result ?? ""), activeRedactor).slice(0, 400);
+            const excerpt = scrubText(JSON.stringify(ev.result ?? "")).slice(0, 400);
             const outputSha256 = sha256Text(excerpt);
             const status = ev.isError ? "error" : "ok";
             const toolName = String(ev.toolName ?? "");
-            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName, callId: String(ev.callId ?? ""), status, outputSha256 });
+            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName, callId: String(ev.callId ?? ""), status, outputSha256 }, outRed);
             toolTranscripts.push({ toolName, status, outputSha256, excerpt });
           } else if (ev.type === "usage") {
             inputTokens += Number(ev.input ?? 0);
@@ -405,19 +408,19 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       if (req.signal.aborted) throw new Error("ExecutorAborted: pi worker aborted");
       if (workerError.includes("BudgetExceededError")) throw new BudgetExceededError("task", costUsd, req.maxCostUsd);
       if (exitCode !== 0 || workerError) {
-        const msg = redactExecutorText(workerError || stderrText.trim() || `exit=${exitCode}`, activeRedactor).slice(0, 300);
+        const msg = scrubText(workerError || stderrText.trim() || `exit=${exitCode}`).slice(0, 300);
         throw new Error(`PiWorkerFailed: ${msg}`);
       }
 
-      const safeText = redactExecutorText(deltaChunks.join("").trim(), activeRedactor);
+      const safeText = scrubText(deltaChunks.join("").trim());
       if (capturedSid && capturedEntries) {
         this.saveSessionSnapshot(req, sessionTarget, capturedSid, capturedHeader, capturedEntries, safeText);
       }
       const structuredPayload = parseStructuredPayload(safeText);
       const actualCost = Number(Math.max(0, costUsd).toFixed(6));
       if (!hasReportedUsage) req.onUsageObserved?.({ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd: actualCost, usageOrigin: "unavailable" });
-      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "usage", inputTokens, outputTokens, costUsd: actualCost });
-      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "done" });
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "usage", inputTokens, outputTokens, costUsd: actualCost }, outRed);
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "done" }, outRed);
 
       return {
         text: safeText,
@@ -464,7 +467,9 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       sessionManager = SessionManager.inMemory(isolatedCwd.cwd, { id: resumeSession.sessionId }, fileEntries);
     }
 
-    const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor);
+    const outRed = req.outboundRedactor;
+    const scrubText = (s: string) => redactOutboundWireText(s, activeRedactor, outRed);
+    const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor, outRed);
     const keyBuf = resolveStepApiKeyBuffer(req);
     let modelRuntime: ModelRuntime | null = null;
     let runtimeApiKeySet = false;
@@ -474,7 +479,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
     req.signal.addEventListener("abort", onAbort, { once: true });
 
     try {
-      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" });
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" }, outRed);
       const settingsManager = SettingsManager.inMemory();
       const resourceLoader = new DefaultResourceLoader({
         cwd: isolatedCwd.cwd,
@@ -552,13 +557,13 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
           }
         } else if (ev.type === "tool_execution_start") {
           const e = ev as { toolName: string; toolCallId: string };
-          emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_start", toolName: e.toolName, callId: e.toolCallId });
+          emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_start", toolName: e.toolName, callId: e.toolCallId }, outRed);
         } else if (ev.type === "tool_execution_end") {
           const e = ev as { toolName: string; toolCallId: string; result?: unknown; isError?: boolean };
-          const excerpt = redactExecutorText(JSON.stringify(e.result ?? ""), activeRedactor).slice(0, 400);
+          const excerpt = scrubText(JSON.stringify(e.result ?? "")).slice(0, 400);
           const outputSha256 = sha256Text(excerpt);
           const status = e.isError ? "error" : "ok";
-          emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName: e.toolName, callId: e.toolCallId, status, outputSha256 });
+          emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName: e.toolName, callId: e.toolCallId, status, outputSha256 }, outRed);
           toolTranscripts.push({ toolName: e.toolName, status, outputSha256, excerpt });
         } else if (ev.type === "message_end") {
           const msg = (ev as {
@@ -611,22 +616,22 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       const termStop = termMsg?.stopReason ?? lastAssistantStopReason;
       const termErr = termMsg?.errorMessage ?? lastAssistantError;
       if (termStop === "error") {
-        throw new Error(`PiModelError: ${redactExecutorText(termErr || "model provider request failed", activeRedactor)}`);
+        throw new Error(`PiModelError: ${scrubText(termErr || "model provider request failed")}`);
       }
       if (termStop === "aborted") {
-        throw new Error(`ExecutorAborted: ${redactExecutorText(termErr || "pi session aborted", activeRedactor)}`);
+        throw new Error(`ExecutorAborted: ${scrubText(termErr || "pi session aborted")}`);
       }
 
       const finalRaw = deltaChunks.length > 0 ? deltaChunks.join("") : extractLastAssistantText(session);
-      const safeText = redactExecutorText(finalRaw.trim(), activeRedactor);
+      const safeText = scrubText(finalRaw.trim());
       const structuredPayload = parseStructuredPayload(safeText);
       const sid = session.sessionId;
       if (sid) this.saveSessionSnapshot(req, sessionTarget, sid, sessionManager.getHeader?.() ?? null, sessionManager.getEntries?.() ?? [], safeText);
 
       const actualCost = Number(Math.max(0, costUsd).toFixed(6));
       if (!hasReportedUsage) req.onUsageObserved?.({ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd: actualCost, usageOrigin: "unavailable" });
-      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "usage", inputTokens, outputTokens, costUsd: actualCost });
-      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "done" });
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "usage", inputTokens, outputTokens, costUsd: actualCost }, outRed);
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "done" }, outRed);
 
       return {
         text: safeText,

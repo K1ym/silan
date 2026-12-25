@@ -245,6 +245,93 @@ function runVectorRoute(
   return { hits, resolvedModelId };
 }
 
+function hasNonZeroVectorMagnitude(vec: readonly number[] | undefined): boolean {
+  if (!vec || vec.length === 0) return false;
+  let sumSq = 0;
+  for (let i = 0; i < vec.length; i++) {
+    const v = vec[i]!;
+    if (!Number.isFinite(v)) return false;
+    sumSq += v * v;
+  }
+  return sumSq > 1e-18;
+}
+
+export interface HybridRetrievalAvailability {
+  readonly retrievalMode: "hybrid" | "lexical_only";
+  readonly modelId: string | null;
+  readonly availableModelIds: string[];
+  readonly vectorCount: number;
+  readonly reason: string;
+}
+
+/**
+ * Honestly inspects whether usable SQLite BLOB embeddings exist for the requested model/scope.
+ * Never claims `"hybrid"` when no embeddings are indexed or configured (`retrievalMode: "lexical_only"`).
+ */
+export function inspectHybridRetrievalAvailability(
+  db: DatabaseSync,
+  opts?: { modelId?: string | null; compartmentIds?: readonly string[]; spaceId?: string | null },
+): HybridRetrievalAvailability {
+  const hasTable = db
+    .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memory_embeddings'`)
+    .get();
+  if (!hasTable) {
+    return {
+      retrievalMode: "lexical_only",
+      modelId: null,
+      availableModelIds: [],
+      vectorCount: 0,
+      reason: "memory_embeddings table not initialized; using lexical_only",
+    };
+  }
+  const where: string[] = [`entity_kind = 'memory'`];
+  const params: Array<string> = [];
+  const requestedModel = opts?.modelId?.trim() || null;
+  if (requestedModel) {
+    where.push(`model_id = ?`);
+    params.push(requestedModel);
+  }
+  if (opts?.spaceId) {
+    where.push(`space_id = ?`);
+    params.push(opts.spaceId);
+  }
+  if (opts?.compartmentIds && opts.compartmentIds.length > 0) {
+    where.push(`compartment_id IN (${opts.compartmentIds.map(() => "?").join(", ")})`);
+    params.push(...opts.compartmentIds);
+  }
+  const rows = db
+    .prepare(
+      `SELECT model_id, COUNT(*) AS cnt
+       FROM memory_embeddings
+       WHERE ${where.join(" AND ")}
+       GROUP BY model_id
+       ORDER BY cnt DESC, model_id ASC`,
+    )
+    .all(...params) as Array<{ model_id: string; cnt: number }>;
+
+  if (rows.length === 0) {
+    return {
+      retrievalMode: "lexical_only",
+      modelId: null,
+      availableModelIds: [],
+      vectorCount: 0,
+      reason: requestedModel
+        ? `No stored embeddings found for model '${requestedModel}'; falling back honestly to lexical_only`
+        : "No stored embeddings found; falling back honestly to lexical_only",
+    };
+  }
+  const total = rows.reduce((sum, r) => sum + Number(r.cnt), 0);
+  const availableModelIds = rows.map((r) => r.model_id);
+  const resolved = requestedModel ?? availableModelIds[0]!;
+  return {
+    retrievalMode: "hybrid",
+    modelId: resolved,
+    availableModelIds,
+    vectorCount: total,
+    reason: `Found ${total} SQLite BLOB embeddings for model '${resolved}'`,
+  };
+}
+
 /**
  * Executes 4-Route Weighted RRF Hybrid Memory Search (Lexical + Semantic Vector + Temporal/Provenance + 1-Hop Links)
  * under fail-closed SQL visibility pre-filtering and NFKC suppression enforcement.
@@ -305,12 +392,13 @@ export function executeHybridMemorySearchWithEntries(
   }
 
   // Route B: Semantic Vector (SQL visibility-prefiltered Int8/Float32 cosine Top-K)
+  // Honestly stays `"lexical_only"` with `modelId: null` if queryVector is missing, degenerate zero-norm, or unmatched.
   let retrievalMode: "hybrid" | "lexical_only" = "lexical_only";
   let resolvedModelId: string | null = null;
-  if (parsed.queryVector && parsed.queryVector.length > 0) {
+  if (hasNonZeroVectorMagnitude(parsed.queryVector)) {
     const vecRoute = runVectorRoute(
       db,
-      parsed.queryVector,
+      parsed.queryVector!,
       parsed.modelId,
       whereSql,
       visParams,
@@ -319,7 +407,7 @@ export function executeHybridMemorySearchWithEntries(
       entryCache,
       routeLimit,
     );
-    if (vecRoute.hits.length > 0) {
+    if (vecRoute.hits.length > 0 && vecRoute.resolvedModelId !== null) {
       retrievalMode = "hybrid";
       resolvedModelId = vecRoute.resolvedModelId;
       for (let i = 0; i < vecRoute.hits.length; i++) {

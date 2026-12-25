@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { CompartmentIdSchema, IdSchema, SpaceIdSchema } from "../../contracts/src/common.ts";
 import { MarginNoteSchema, MarginNoteTriggerSchema } from "../../contracts/src/v03-cognition.ts";
 import type { MarginNote, MarginNoteStatus, MarginNoteTrigger } from "../../contracts/src/v03-cognition.ts";
+import type { BackgroundCognitionBudgetPolicy } from "../../contracts/src/v056-background-cognition.ts";
 import { runStrictWalTruncateAndVacuum, toUtcDayKey } from "../../memory/src/index.ts";
 import { NoteBoundaryError } from "../../notes/src/index.ts";
 import type { NoteDocument, ReadNoteSectionResult } from "../../notes/src/index.ts";
@@ -63,6 +64,12 @@ export interface EvaluateMarginNoteInput {
   dailyBudgetUsd?: number;
   estimatedCostUsd?: number;
   nowMs?: number;
+  /** Optional user-owned `D3③` budget policy; omitted preserves legacy <= 5% daily idle cap. */
+  budgetPolicy?: BackgroundCognitionBudgetPolicy;
+  /** Optional monthly spend total used when enforcing `budgetPolicy.monthlyReminderLimitUsd`. */
+  monthlySpendUsd?: number;
+  /** Optional foreground-active AbortSignal for immediate yield with zero DB writes. */
+  signal?: AbortSignal;
   generateDraft?: (ctx: {
     targetText: string;
     triggerSummary: string;
@@ -74,7 +81,15 @@ export interface EvaluateMarginNoteInput {
 export interface EvaluateMarginNoteResult {
   created: boolean;
   marginNote: MarginNote | null;
-  reason: "created" | "no_local_collision" | "duplicate_collision" | "idle_quota_exceeded" | "target_not_found";
+  reason:
+    | "created"
+    | "no_local_collision"
+    | "duplicate_collision"
+    | "idle_quota_exceeded"
+    | "target_not_found"
+    | "skipped_budget_inquiry"
+    | "skipped_paused"
+    | "aborted";
   llmCalls: number;
   spentCostUsd: number;
   remainingIdleBudgetUsd: number;
@@ -316,18 +331,59 @@ export class MarginNoteStore {
     if (input.dailyBudgetUsd !== undefined && (!Number.isFinite(input.dailyBudgetUsd) || input.dailyBudgetUsd <= 0)) {
       throw new MarginNoteValidationError("dailyBudgetUsd must be a positive finite number");
     }
-    // Caller may only tighten (lower) the daily budget, NEVER raise above store's configured cap.
+    // Caller may only tighten (lower) the daily budget, NEVER raise above store's configured cap (legacy mode).
     const storeDailyBudget = this.resolveConfiguredDailyBudgetUsd();
     const effectiveDailyBudget =
       input.dailyBudgetUsd !== undefined ? Math.min(storeDailyBudget, input.dailyBudgetUsd) : storeDailyBudget;
-    const idleCapUsd = effectiveDailyBudget * this.idleQuotaRatio;
+    const policy = input.budgetPolicy;
+    const exemptFromMeteredRatioCap = Boolean(
+      policy &&
+        policy.exemptMeteredRatioCapForSubscriptionOrLocal === true &&
+        (policy.billingSource === "subscription_harness" || policy.billingSource === "local_model"),
+    );
+    const idleCapUsd = policy
+      ? exemptFromMeteredRatioCap
+        ? Number.POSITIVE_INFINITY
+        : (policy.dailyReminderLimitUsd ?? effectiveDailyBudget * this.idleQuotaRatio)
+      : effectiveDailyBudget * this.idleQuotaRatio;
 
     const rawEstimated = input.estimatedCostUsd ?? 0.005;
     if (!Number.isFinite(rawEstimated) || rawEstimated < 0) {
       throw new MarginNoteValidationError("estimatedCostUsd must be non-negative and finite");
     }
     const reserveCost = input.generateDraft ? Math.max(rawEstimated, MIN_GENERATOR_RESERVE_USD) : rawEstimated;
-    const remainingBefore = Math.max(0, Number((idleCapUsd - this.getDailyMarginSpendUsd(dayKey)).toFixed(6)));
+    const spentBeforeDay = this.getDailyMarginSpendUsd(dayKey);
+    const remainingBefore = Number.isFinite(idleCapUsd)
+      ? Math.max(0, Number((idleCapUsd - spentBeforeDay).toFixed(6)))
+      : 999_999;
+
+    if (input.signal?.aborted) {
+      return skippedResult("aborted", remainingBefore);
+    }
+
+    if (policy) {
+      if (policy.paused || policy.promptState === "paused_by_user") {
+        return skippedResult("skipped_paused", remainingBefore);
+      }
+      const incursCost = Boolean(input.generateDraft) || rawEstimated > 0;
+      if (
+        incursCost &&
+        (!policy.enabled ||
+          policy.promptState === "unprompted" ||
+          policy.promptState === "awaiting_first_enable" ||
+          policy.promptState === "awaiting_threshold_decision")
+      ) {
+        return skippedResult("skipped_budget_inquiry", remainingBefore);
+      }
+      if (
+        !exemptFromMeteredRatioCap &&
+        incursCost &&
+        policy.monthlyReminderLimitUsd !== null &&
+        (input.monthlySpendUsd ?? spentBeforeDay) + reserveCost > policy.monthlyReminderLimitUsd + 1e-12
+      ) {
+        return skippedResult("skipped_budget_inquiry", remainingBefore);
+      }
+    }
 
     // Strictly READ-ONLY inspection of target canonical note (catch boundary error to avoid cross-space oracle)
     let doc: NoteDocument | null = null;
@@ -375,10 +431,10 @@ export class MarginNoteStore {
       }
 
       const committedAndReserved = this.getDailyMarginSpendUsd(dayKey);
-      if (committedAndReserved + reserveCost > idleCapUsd + 1e-12) {
+      if (Number.isFinite(idleCapUsd) && committedAndReserved + reserveCost > idleCapUsd + 1e-12) {
         const rem = Math.max(0, Number((idleCapUsd - committedAndReserved).toFixed(6)));
         this.db.exec("ROLLBACK");
-        return skippedResult("idle_quota_exceeded", rem, collision);
+        return skippedResult(policy ? "skipped_budget_inquiry" : "idle_quota_exceeded", rem, collision);
       }
 
       const resInsert = this.db
@@ -417,16 +473,29 @@ export class MarginNoteStore {
       throw new MarginNoteValidationError(`Invalid negative/non-finite actualCostUsd: ${String(actualCost)}`);
     }
 
-    // Step 4: ALWAYS settle actual cost in ledger; only insert margin note if within cap and non-duplicate
+    // Step 4: ALWAYS settle actual cost in ledger; only insert margin note if within cap, non-aborted, and non-duplicate
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.settleReservation(reservationId, actualCost);
       const totalAfter = this.getDailyMarginSpendUsd(dayKey);
-      const remainingAfter = Math.max(0, Number((idleCapUsd - totalAfter).toFixed(6)));
+      const remainingAfter = Number.isFinite(idleCapUsd)
+        ? Math.max(0, Number((idleCapUsd - totalAfter).toFixed(6)))
+        : 999_999;
 
-      if (totalAfter > idleCapUsd + 1e-12) {
+      if (input.signal?.aborted) {
         this.db.exec("COMMIT");
-        return skippedResult("idle_quota_exceeded", remainingAfter, collision, llmCalls, Number(actualCost.toFixed(6)));
+        return skippedResult("aborted", remainingAfter, collision, llmCalls, Number(actualCost.toFixed(6)));
+      }
+
+      if (Number.isFinite(idleCapUsd) && totalAfter > idleCapUsd + 1e-12) {
+        this.db.exec("COMMIT");
+        return skippedResult(
+          policy ? "skipped_budget_inquiry" : "idle_quota_exceeded",
+          remainingAfter,
+          collision,
+          llmCalls,
+          Number(actualCost.toFixed(6)),
+        );
       }
 
       const dupNow = this.db

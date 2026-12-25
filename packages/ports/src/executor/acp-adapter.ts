@@ -27,7 +27,7 @@ import {
   parseStructuredPayload,
   prepareIsolatedCwd,
   probeExecutableAvailable,
-  redactExecutorText,
+  redactOutboundWireText,
   sha256Text,
   type ExecutorCapabilities,
   type ExecutorIsolationLaunchResult,
@@ -117,6 +117,8 @@ export class AcpExecutorAdapter implements ExecutorPort {
 
   async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {
     const activeRedactor = req.redactor ?? this.opts.redactor;
+    const outRed = req.outboundRedactor;
+    const scrubText = (s: string) => redactOutboundWireText(s, activeRedactor, outRed);
     const activeScanner = req.scanner ?? this.opts.scanner;
     req = sanitizeExternalExecutorStepRequest(req, activeScanner, activeRedactor);
     if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before ACP dispatch");
@@ -134,7 +136,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
     const inflightDispatches: Array<Promise<void>> = [];
     const toolTranscripts: ExecutorToolTranscript[] = [];
     const chunks: string[] = [];
-    const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor);
+    const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor, outRed);
     let inputTokens = 0;
     let outputTokens = 0;
     let costUsd = 0;
@@ -172,7 +174,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
     req.signal.addEventListener("abort", onAbort, { once: true });
 
     try {
-      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" });
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" }, outRed);
       let target: Stream | AgentApp;
       if (this.opts.targetFactory) {
         target = this.opts.targetFactory(req, isolatedCwd.cwd);
@@ -254,13 +256,13 @@ export class AcpExecutorAdapter implements ExecutorPort {
               type: "tool_start",
               toolName: u.name ?? u.title ?? u.kind ?? "tool",
               callId: u.toolCallId,
-            });
+            }, outRed);
           } else if (u.sessionUpdate === "tool_call_update" && (u.status === "completed" || u.status === "failed")) {
-            const excerpt = redactExecutorText(JSON.stringify(u.rawOutput ?? u.title ?? ""), activeRedactor).slice(0, 400);
+            const excerpt = scrubText(JSON.stringify(u.rawOutput ?? u.title ?? "")).slice(0, 400);
             const outputSha256 = sha256Text(excerpt);
             const status = u.status === "failed" ? "error" : "ok";
             const toolName = u.name ?? u.title ?? u.kind ?? "tool";
-            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName, callId: u.toolCallId, status, outputSha256 });
+            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName, callId: u.toolCallId, status, outputSha256 }, outRed);
             toolTranscripts.push({ toolName, status, outputSha256, excerpt });
             const inflight = inflightCompletions.get(u.toolCallId);
             if (inflight) {
@@ -301,7 +303,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
       });
       await (child ? Promise.race([connectPromise, spawnErrorPromise]) : connectPromise);
       if (spawnError) {
-        const stderrPreview = redactExecutorText(stderrRing.toString("utf8").trim(), activeRedactor).slice(0, 200);
+        const stderrPreview = scrubText(stderrRing.toString("utf8").trim()).slice(0, 200);
         throw new Error(`AcpSpawnFailed: ${(spawnError as Error).message}${stderrPreview ? ` (${stderrPreview})` : ""}`);
       }
 
@@ -312,11 +314,11 @@ export class AcpExecutorAdapter implements ExecutorPort {
       const tail = streamRedactors.flushAll();
       if (tail.deltaTail) chunks.push(tail.deltaTail);
       if (req.signal.aborted) throw new Error("ExecutorAborted: ACP session aborted");
-      const finalText = redactExecutorText(chunks.join("").trim(), activeRedactor);
+      const finalText = scrubText(chunks.join("").trim());
       const structuredPayload = parseStructuredPayload(finalText);
       const actualCost = Number(Math.max(0, costUsd).toFixed(6));
       req.onUsageObserved?.({ inputTokens, outputTokens, costUsd: actualCost, usageOrigin: hasReportedUsage ? "reported" : "unavailable" });
-      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "done" });
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "done" }, outRed);
 
       return {
         text: finalText,
@@ -350,6 +352,14 @@ export class AcpExecutorAdapter implements ExecutorPort {
     inflightDispatches: Array<Promise<void>>,
     activeRedactor: OutputRedactor | undefined,
   ): Promise<RequestPermissionResponse> {
+    // Hard lock (D3③ Guardrail #2): when allowedTools is empty and isolatedExecution is not enabled,
+    // ACP may ONLY perform pure `think` actions — zero host read/search/write/execute/fetch tools allowed.
+    if (req.allowedTools.length === 0 && req.isolatedExecution !== true) {
+      const kind = params.toolCall.kind ?? "other";
+      if (kind !== "think") {
+        return { outcome: { outcome: "cancelled" } };
+      }
+    }
     const check = checkAcpPermissionAgainstCapCeiling(params.toolCall, req.capCeiling, req.mountedFolders ?? [], sessionCwd, {
       leakFirewall: req.leakFirewall,
       isolatedExecution: req.isolatedExecution,
@@ -383,7 +393,7 @@ export class AcpExecutorAdapter implements ExecutorPort {
         type: "status",
         state: "error",
         detail: "SpaceRequiredForEffectClass: staged ACP external effect is forbidden in Bot Home (spaceId=null)",
-      });
+      }, req.outboundRedactor);
       return { outcome: { outcome: "cancelled" } };
     }
     const spaceId = req.spaceId;
@@ -406,9 +416,10 @@ export class AcpExecutorAdapter implements ExecutorPort {
     });
     pendingEffects.add(effectId);
 
-    const summary = redactExecutorText(
+    const summary = redactOutboundWireText(
       `ACP permission requested: ${params.toolCall.title ?? params.toolCall.name ?? params.toolCall.kind ?? "action"}`,
       activeRedactor,
+      req.outboundRedactor,
     ).slice(0, 400);
 
     this.opts.envelopeStore.saveEffectEnvelope({
@@ -425,12 +436,12 @@ export class AcpExecutorAdapter implements ExecutorPort {
         toolCallId: params.toolCall.toolCallId,
         kind: params.toolCall.kind ?? "other",
         name: params.toolCall.name ?? null,
-        title: redactExecutorText(params.toolCall.title ?? "", activeRedactor),
+        title: redactOutboundWireText(params.toolCall.title ?? "", activeRedactor, req.outboundRedactor),
       },
       createdAtMs: this.nowMs(),
     });
     this.opts.onEffectPrepared?.({ effectId, spaceId, portId: ACP_EXECUTOR_PORT_ID, sinkId, witnessSha256 });
-    emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "permission_staged", effectId, summary });
+    emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "permission_staged", effectId, summary }, req.outboundRedactor);
 
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {

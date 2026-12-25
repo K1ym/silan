@@ -1,13 +1,21 @@
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { z } from "zod";
 import {
+  BackgroundCognitionBillingSourceSchema,
+  BackgroundCognitionPromptStateSchema,
+  BackgroundCognitionRouteModeSchema,
   CompartmentIdSchema,
   ConsolidationBudgetSchema,
   IdSchema,
   MemoryConflictCandidateStatusSchema,
+  NonNegativeEpochMsSchema,
   SpaceIdSchema,
 } from "../../../../packages/contracts/src/index.ts";
 import { ConsolidationBatchError } from "../../../../packages/memory/src/index.ts";
+import {
+  resolveBackgroundCognitionBudgetStore,
+  type BackgroundCognitionBudgetStore,
+} from "../stores/background-cognition-budget.ts";
 import { resolveCognitionQueries } from "../stores/cognition-queries.ts";
 import {
   canAccessCompartment,
@@ -23,7 +31,26 @@ import type { AuthSecurityDeps, DaemonVariables, RouteMemoryWikiDeps, RouteStora
 
 type MemoryConsolidationRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "nowMs"> &
   Pick<AuthSecurityDeps, "getRedactorForAuth" | "getRedactorForSpace"> &
-  Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries">;
+  Pick<RouteMemoryWikiDeps, "memoryStore" | "cognitionQueries"> & {
+    backgroundCognitionBudgetStore?: BackgroundCognitionBudgetStore;
+  };
+
+const UpdateBackgroundBudgetBodySchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    paused: z.boolean().optional(),
+    runSchedule: z.enum(["idle_auto", "on_demand_only"]).optional(),
+    routeMode: BackgroundCognitionRouteModeSchema.optional(),
+    dailyReminderLimitUsd: z.number().finite().positive().max(10_000).nullable().optional(),
+    monthlyReminderLimitUsd: z.number().finite().positive().max(100_000).nullable().optional(),
+    exemptMeteredRatioCapForSubscriptionOrLocal: z.boolean().optional(),
+    billingSource: BackgroundCognitionBillingSourceSchema.optional(),
+    promptState: BackgroundCognitionPromptStateSchema.optional(),
+    lastThresholdInquiryAtMs: NonNegativeEpochMsSchema.nullable().optional(),
+    allowSilentOverThresholdSpend: z.literal(false).optional(),
+    action: z.enum(["update", "confirm_enable", "pause", "resume", "acknowledge_threshold"]).optional(),
+  })
+  .strict();
 
 const ConsolidateBodySchema = z
   .object({
@@ -47,6 +74,75 @@ export function registerMemoryConsolidationRoutes(
   app: Hono<{ Variables: DaemonVariables }>,
   deps: MemoryConsolidationRouteDeps,
 ): void {
+  const getBudgetStore = () => resolveBackgroundCognitionBudgetStore(deps);
+
+  app.get("/api/memory/background-budget", (c) => {
+    const auth = c.get("auth");
+    if (!auth.isHuman) {
+      return c.json({ error: "SovereignGateDenied: reading background budget policy requires human authority" }, 403);
+    }
+    const budgetStore = getBudgetStore();
+    return c.json({
+      policy: budgetStore.getPolicy(),
+      customized: budgetStore.hasCustomPolicy(),
+      spend: budgetStore.getSpendSnapshot(deps.nowMs()),
+      activeBackgroundTasks: budgetStore.getActiveTaskCount(),
+    });
+  });
+
+  const handleUpdateBackgroundBudget = async (c: Context<{ Variables: DaemonVariables }>) => {
+    const auth = c.get("auth");
+    if (!auth.isHuman) {
+      return c.json({ error: "SovereignGateDenied: updating background budget policy requires human authority" }, 403);
+    }
+    const parsed = await parseJsonBody(c.req.raw, UpdateBackgroundBudgetBodySchema);
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    const { action, ...patch } = parsed.data;
+    const budgetStore = getBudgetStore();
+    const now = deps.nowMs();
+    try {
+      let policy;
+      if (action === "confirm_enable") {
+        policy = budgetStore.confirmEnable(
+          {
+            runSchedule: patch.runSchedule,
+            routeMode: patch.routeMode,
+            billingSource: patch.billingSource,
+            dailyReminderLimitUsd: patch.dailyReminderLimitUsd,
+            monthlyReminderLimitUsd: patch.monthlyReminderLimitUsd,
+            exemptMeteredRatioCapForSubscriptionOrLocal: patch.exemptMeteredRatioCapForSubscriptionOrLocal,
+          },
+          now,
+        );
+      } else if (action === "pause") {
+        policy = budgetStore.pauseByUser(now);
+      } else if (action === "resume") {
+        policy = budgetStore.resumeByUser(now);
+      } else if (action === "acknowledge_threshold") {
+        policy = budgetStore.acknowledgeThresholdDecision(
+          {
+            pause: patch.paused === true,
+            dailyReminderLimitUsd: patch.dailyReminderLimitUsd,
+            monthlyReminderLimitUsd: patch.monthlyReminderLimitUsd,
+          },
+          now,
+        );
+      } else {
+        policy = budgetStore.updatePolicy(patch, now);
+      }
+      return c.json({
+        policy,
+        customized: budgetStore.hasCustomPolicy(),
+        spend: budgetStore.getSpendSnapshot(now),
+      });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : "InvalidBackgroundBudgetPolicy" }, 400);
+    }
+  };
+
+  app.put("/api/memory/background-budget", handleUpdateBackgroundBudget);
+  app.patch("/api/memory/background-budget", handleUpdateBackgroundBudget);
+
   app.post("/api/memory/consolidate", async (c) => {
     const auth = c.get("auth");
     if (!auth.isHuman) {
@@ -91,12 +187,47 @@ export function registerMemoryConsolidationRoutes(
     }
     markSharedSpaceResponse(c, deps, effectiveSpaceId);
 
-    const dailyCapDefault = Math.min(
+    const budgetStore = getBudgetStore();
+    const hasCustomBudgetPolicy = budgetStore.hasCustomPolicy();
+    let activeUserPolicy = hasCustomBudgetPolicy ? budgetStore.getPolicy() : null;
+    let exemptFromMeteredRatioCap = false;
+
+    if (activeUserPolicy) {
+      const estimatedRunUsd = body.budget?.maxCostUsd ?? (body.budget?.costPerItemUsd ?? 0.0005);
+      const gate = budgetStore.evaluateBudgetGate({
+        taskKind: "idle_consolidation",
+        estimatedCostUsd: estimatedRunUsd,
+        isManualOnDemand: true,
+        nowMs: deps.nowMs(),
+      });
+      if (!gate.allowed) {
+        return c.json({
+          skipped: true,
+          status: gate.status,
+          requiresInquiry: gate.requiresInquiry,
+          ...(gate.inquiryKind ? { inquiryKind: gate.inquiryKind } : {}),
+          reason: gate.reason,
+          policy: gate.policy,
+          spend: gate.spend,
+        });
+      }
+      activeUserPolicy = gate.policy;
+      exemptFromMeteredRatioCap = gate.exemptFromMeteredRatioCap;
+    }
+
+    const legacyDailyCap = Math.min(
       100,
       Math.max(0.05, Number((deps.store.getSpendBudget().dailyLimitUsd * 0.05).toFixed(4))),
     );
+    const dailyCapDefault = activeUserPolicy
+      ? exemptFromMeteredRatioCap
+        ? Math.min(100, activeUserPolicy.dailyReminderLimitUsd ?? 100)
+        : Math.min(100, Math.max(0.001, activeUserPolicy.dailyReminderLimitUsd ?? legacyDailyCap))
+      : legacyDailyCap;
     const budget = ConsolidationBudgetSchema.parse({
-      maxCostUsd: body.budget?.maxCostUsd ?? Math.min(0.05, dailyCapDefault),
+      maxCostUsd:
+        body.budget?.maxCostUsd ??
+        (exemptFromMeteredRatioCap ? dailyCapDefault : Math.min(0.05, dailyCapDefault)),
       dailyCostCapUsd: body.budget?.dailyCostCapUsd ?? dailyCapDefault,
       maxItemsPerRun: body.budget?.maxItemsPerRun ?? 50,
       ...(body.budget?.costPerItemUsd !== undefined ? { costPerItemUsd: body.budget.costPerItemUsd } : {}),
@@ -115,6 +246,15 @@ export function registerMemoryConsolidationRoutes(
         excludedBotIds: excl.excludedBotIds,
         budget,
       });
+      if (activeUserPolicy) {
+        budgetStore.recordSpend({
+          taskKind: "idle_consolidation",
+          billingSource: activeUserPolicy.billingSource,
+          costUsd: result.batch.estimatedCostUsd,
+          requestId: result.batch.batchId,
+          nowMs: deps.nowMs(),
+        });
+      }
       deps.store.emitEvent({
         type: "memory.consolidated",
         spaceId: effectiveSpaceId ?? null,

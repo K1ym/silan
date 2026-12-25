@@ -4,18 +4,48 @@ import {
   CompartmentIdSchema, IdSchema, PERSONAL_KNOWLEDGE_COMPARTMENT_ID, PERSONAL_KNOWLEDGE_SPACE_ID,
   WIKI_COMPILED_SOURCE_REF_PREFIX, WikiCompileBatchSummarySchema, WikiCompileInputSchema,
   WikiCompileResultSchema, WikiLintReportSchema, WikiUndoResultSchema,
-  type NoteBlock, type NoteDocument, type WikiCompileBatchSummary, type WikiCompileInput,
-  type WikiCompileResult, type WikiLintIssue, type WikiLintReport, type WikiNoteStoragePort, type WikiUndoResult,
+  type BackgroundCognitionBudgetPolicy, type BackgroundCognitionHarnessSecuritySpec,
+  type BackgroundCognitionInferencePort, type BackgroundCognitionInferenceResult,
+  type NoteBlock, type NoteDocument, type S2TaintState, type WikiCompileBatchSummary,
+  type WikiCompileInput, type WikiCompileResult, type WikiLintIssue, type WikiLintReport,
+  type WikiNoteStoragePort, type WikiUndoResult,
 } from "../../contracts/src/index.ts";
 import {
   loadCompiledSuppressions, mapMemoryEntryRow, matchesCompiledSuppression, toUtcDayKey,
   type MemoryEntryRow, type MemoryProjectionStore, type ProjectedMemoryEntry,
 } from "../../memory/src/index.ts";
+import {
+  clusterWithCjkAntiCollapseGuard, DEFAULT_CJK_MAX_CLUSTER_SIZE, enforceClusterSizeCap,
+  isSystemMemoryTag, loadMemoryVectorsForIds, type CjkClusterItem,
+} from "../../memory/src/cjk-clustering-guard.ts";
 import type { BatchNoteSnapshotRestoreItem, NoteStore } from "../../notes/src/index.ts";
 import { tokenizeBilingualWords } from "./bilingual-tokens.ts";
 import { MarginNoteNotFoundError, MarginNoteValidationError, type MarginNoteStore } from "./margin-notes.ts";
 
 export const MAX_WIKI_COMPILE_DAILY_RATIO = 0.05;
+export const DEFAULT_MAX_WIKI_BLOCKS_PER_PAGE = 64;
+
+export type WikiCompileBudgetStatus =
+  | "completed"
+  | "skipped_budget_inquiry"
+  | "skipped_paused"
+  | "aborted"
+  | "blocked_security";
+
+export interface WikiCompileBudgetDecision {
+  readonly status: WikiCompileBudgetStatus;
+  readonly exemptFromMeteredRatioCap: boolean;
+  readonly reason: string;
+  readonly inferenceResult?: BackgroundCognitionInferenceResult;
+}
+
+export interface WikiCompileWithBudgetResult {
+  readonly result: WikiCompileResult;
+  readonly budgetStatus: WikiCompileBudgetStatus;
+  readonly exemptFromMeteredRatioCap: boolean;
+  readonly reason: string;
+  readonly inferenceResult?: BackgroundCognitionInferenceResult;
+}
 
 export interface PersonalWikiCompilerDeps {
   db: DatabaseSync; noteStore: NoteStore; memoryStore: MemoryProjectionStore;
@@ -23,6 +53,24 @@ export interface PersonalWikiCompilerDeps {
   defaultDailyBudgetUsd?: number; minClusterEvidence?: number; costPerPageUsd?: number;
   excludedCompartmentIds?: readonly string[]; excludedBotIds?: readonly string[];
   strictCompartmentIds?: readonly string[]; nowMs?: () => number;
+  /** Optional user-owned `D3③` budget policy; omitted preserves legacy 5% daily cap compatibility. */
+  budgetPolicy?: BackgroundCognitionBudgetPolicy;
+  /** Optional monthly spend total used when enforcing `budgetPolicy.monthlyReminderLimitUsd`. */
+  monthlySpendUsd?: number;
+  /** Optional Rank-2 background cognition inference port (zero Rank-7 reverse deps in packages/cognition). */
+  inferencePort?: BackgroundCognitionInferencePort;
+  /** Optional harness security spec forwarded when `budgetPolicy.routeMode === "controlled_harness"`. */
+  harnessSecurity?: BackgroundCognitionHarnessSecuritySpec;
+  /** Optional 2D taint state of source inputs (defaults to space_private + trusted). */
+  taintState?: S2TaintState;
+  /** Optional foreground-active abort signal for immediate yield with zero half-written state. */
+  signal?: AbortSignal;
+  /** Optional Guardrail #2 cluster cap per Wiki topic page (default 8). */
+  maxClusterSize?: number;
+  /** Optional Wiki page role boundary block limit (default 64). */
+  maxBlocksPerWikiPage?: number;
+  /** Optional observer receiving structured budget/security/abort decision status alongside contract result. */
+  onBudgetDecision?: (decision: WikiCompileBudgetDecision) => void;
 }
 
 interface StoredUpdatedSnapshot {
@@ -264,11 +312,103 @@ function matchExistingWikiPage(mem: ProjectedMemoryEntry, pages: readonly NoteDo
 }
 
 function pickSeedClusterKey(mem: ProjectedMemoryEntry): { key: string; title: string; tags: string[] } {
-  const userTag = mem.tags.find((t) => !t.startsWith("src:") && !t.startsWith("daily:") && !t.startsWith("turn:") && t !== "wiki");
+  const userTag = mem.tags.find((t) => !isSystemMemoryTag(t));
   if (userTag) return { key: normalizeText(userTag), title: userTag.trim(), tags: [userTag.trim()] };
   const toks = [...topicTokens(mem.title)];
   if (toks.length > 0) return { key: toks.slice(0, 2).sort().join("_"), title: mem.title.trim().slice(0, 120), tags: toks.slice(0, 3) };
   return { key: normalizeText(mem.title) || mem.id, title: mem.title.trim().slice(0, 120), tags: [] };
+}
+
+function hasWikiRoleOverlap(aTitle: string, bTitle: string, aTags: readonly string[], bTags: readonly string[]): boolean {
+  const tokA = topicTokens(`${aTitle} ${aTags.filter((t) => !isSystemMemoryTag(t)).join(" ")}`);
+  const tokB = topicTokens(`${bTitle} ${bTags.filter((t) => !isSystemMemoryTag(t)).join(" ")}`);
+  if (tokA.size === 0 || tokB.size === 0) return false;
+  let shared = 0;
+  for (const t of tokA) if (tokB.has(t)) shared += 1;
+  return (2 * shared) / (tokA.size + tokB.size) >= 0.75;
+}
+
+function buildSeedClustersWithCjkGuard(
+  db: DatabaseSync,
+  unmatched: readonly ProjectedMemoryEntry[],
+  maxClusterSize: number,
+): Array<{ title: string; tags: string[]; memories: ProjectedMemoryEntry[] }> {
+  if (unmatched.length === 0) return [];
+  const loadedVectors = loadMemoryVectorsForIds(db, "memory", unmatched.map((m) => m.id));
+  const withVectors: Array<CjkClusterItem & { mem: ProjectedMemoryEntry }> = [];
+  const withoutVectors: ProjectedMemoryEntry[] = [];
+
+  for (const mem of unmatched) {
+    const vec = loadedVectors.get(mem.id);
+    if (vec) {
+      withVectors.push({
+        id: mem.id,
+        title: mem.title,
+        content: mem.content,
+        tags: mem.tags,
+        vectorBlob: vec.vectorBlob,
+        quantKind: vec.quantKind,
+        normScale: vec.normScale,
+        dims: vec.dims,
+        modelId: vec.modelId,
+        mem,
+      });
+    } else {
+      withoutVectors.push(mem);
+    }
+  }
+
+  const out: Array<{ title: string; tags: string[]; memories: ProjectedMemoryEntry[] }> = [];
+  if (withVectors.length > 0) {
+    const guarded = clusterWithCjkAntiCollapseGuard(withVectors, { maxClusterSize });
+    for (const grp of guarded.clusters) {
+      const mems = grp.members.map((m) => m.mem);
+      const sk = pickSeedClusterKey(mems[0]!);
+      out.push({ title: sk.title, tags: [...sk.tags], memories: mems });
+    }
+  }
+
+  if (withoutVectors.length > 0) {
+    const byKey = new Map<string, { title: string; tags: string[]; memories: ProjectedMemoryEntry[] }>();
+    for (const mem of withoutVectors) {
+      const sk = pickSeedClusterKey(mem);
+      const entry = byKey.get(sk.key) ?? { title: sk.title, tags: [...sk.tags], memories: [] };
+      entry.memories.push(mem);
+      byKey.set(sk.key, entry);
+    }
+    for (const cluster of byKey.values()) {
+      const items = cluster.memories.map((mem) => ({
+        id: mem.id,
+        title: mem.title,
+        content: mem.content,
+        tags: mem.tags,
+        mem,
+      }));
+      const splitBuckets = enforceClusterSizeCap(items, maxClusterSize);
+      splitBuckets.forEach((bucket, idx) => {
+        const mems = bucket.map((b) => b.mem);
+        const suffix = splitBuckets.length > 1 ? ` (${idx + 1})` : "";
+        out.push({ title: `${cluster.title}${suffix}`.slice(0, 120), tags: [...cluster.tags], memories: mems });
+      });
+    }
+  }
+
+  // Enforce Wiki page role boundary: prevent duplicate overlapping seed pages in the same pass
+  const deduped: Array<{ title: string; tags: string[]; memories: ProjectedMemoryEntry[] }> = [];
+  for (const cand of out) {
+    const existingRole = deduped.find(
+      (prev) =>
+        prev.memories.length + cand.memories.length <= maxClusterSize &&
+        hasWikiRoleOverlap(prev.title, cand.title, prev.tags, cand.tags),
+    );
+    if (existingRole) {
+      existingRole.memories.push(...cand.memories);
+      existingRole.tags = [...new Set([...existingRole.tags, ...cand.tags])].slice(0, 12);
+    } else {
+      deduped.push(cand);
+    }
+  }
+  return deduped;
 }
 
 function formatCompiledBlockContent(title: string, memories: readonly ProjectedMemoryEntry[]): string {
@@ -317,11 +457,11 @@ function persistBatchRecord(
   });
 }
 
-/** Sleep-time Personal Wiki Compiler: <= 5% daily cap, 0 touches on human blocks, contradictions -> quiet 边注, 1-click undo. */
-export async function compilePersonalWiki(
+/** Sleep-time Personal Wiki Compiler: honors legacy <= 5% cap or user-owned `D3③` budget policy, CJK anti-collapse guard, 0 touches on human blocks, contradictions -> quiet 边注, 1-click undo. */
+export async function compilePersonalWikiWithBudget(
   deps: PersonalWikiCompilerDeps,
   rawInput: Partial<WikiCompileInput> = {},
-): Promise<WikiCompileResult> {
+): Promise<WikiCompileWithBudgetResult> {
   initPersonalWikiCompilerSchema(deps.db);
   const input = WikiCompileInputSchema.parse(rawInput);
   const now = deps.nowMs?.() ?? Date.now();
@@ -330,11 +470,24 @@ export async function compilePersonalWiki(
   const configuredDailyBudget = deps.defaultDailyBudgetUsd ?? 1.0;
   const effectiveDailyBudget =
     input.dailyBudgetUsd !== undefined ? Math.min(configuredDailyBudget, input.dailyBudgetUsd) : configuredDailyBudget;
-  const dailyBudgetCapUsd = Number((effectiveDailyBudget * MAX_WIKI_COMPILE_DAILY_RATIO).toFixed(6));
   const costPerPageUsd = Math.max(0, deps.costPerPageUsd ?? 0.005);
   const minClusterEvidence = Math.max(1, deps.minClusterEvidence ?? 2);
+  const maxClusterSize = Math.max(2, Math.floor(deps.maxClusterSize ?? DEFAULT_CJK_MAX_CLUSTER_SIZE));
+  const maxBlocksPerWikiPage = Math.max(4, Math.floor(deps.maxBlocksPerWikiPage ?? DEFAULT_MAX_WIKI_BLOCKS_PER_PAGE));
   const targetCompartmentId = input.compartmentId ?? PERSONAL_KNOWLEDGE_COMPARTMENT_ID;
   const targetSpaceId = input.spaceId ?? PERSONAL_KNOWLEDGE_SPACE_ID;
+
+  const policy = deps.budgetPolicy;
+  const exemptFromMeteredRatioCap = Boolean(
+    policy &&
+      policy.exemptMeteredRatioCapForSubscriptionOrLocal === true &&
+      (policy.billingSource === "subscription_harness" || policy.billingSource === "local_model"),
+  );
+  const dailyBudgetCapUsd = policy
+    ? exemptFromMeteredRatioCap
+      ? Number((policy.dailyReminderLimitUsd ?? Math.max(effectiveDailyBudget, 100)).toFixed(6))
+      : Number((policy.dailyReminderLimitUsd ?? effectiveDailyBudget * MAX_WIKI_COMPILE_DAILY_RATIO).toFixed(6))
+    : Number((effectiveDailyBudget * MAX_WIKI_COMPILE_DAILY_RATIO).toFixed(6));
 
   const excludedSet = new Set<string>(deps.excludedCompartmentIds ?? []);
   for (const strictCmp of deps.strictCompartmentIds ?? []) {
@@ -345,15 +498,54 @@ export async function compilePersonalWiki(
 
   const batchId = `wkb_${crypto.randomUUID().slice(0, 12)}`;
   const spentBefore = getDailyWikiCompileSpendUsd(deps.db, spendDayKey);
+  const monthlySpentBefore = deps.monthlySpendUsd ?? spentBefore;
   const createdNoteIds: string[] = [];
   const updatedSnapshots: StoredUpdatedSnapshot[] = [];
   const createdMarginNoteIds: string[] = [];
   const touchedCompartments = new Set<string>([targetCompartmentId]);
   let estimatedCostUsd = 0;
   let stoppedReason: WikiCompileBatchSummary["stoppedReason"] = "completed";
+  let budgetStatus: WikiCompileBudgetStatus = "completed";
+  let decisionReason = "Completed Wiki compilation";
+  let inferenceResult: BackgroundCognitionInferenceResult | undefined;
 
-  if (spentBefore + costPerPageUsd > dailyBudgetCapUsd + 1e-12) {
+  const canSpendNextPage = (): boolean => {
+    if (exemptFromMeteredRatioCap) return true;
+    if (spentBefore + estimatedCostUsd + costPerPageUsd > dailyBudgetCapUsd + 1e-12) return false;
+    if (
+      policy &&
+      policy.monthlyReminderLimitUsd !== null &&
+      monthlySpentBefore + estimatedCostUsd + costPerPageUsd > policy.monthlyReminderLimitUsd + 1e-12
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  if (deps.signal?.aborted) {
+    stoppedReason = "nothing_to_compile";
+    budgetStatus = "aborted";
+    decisionReason = "Foreground activity active; Wiki compilation aborted before writes";
+  } else if (policy && (policy.paused || policy.promptState === "paused_by_user")) {
     stoppedReason = "budget_cap";
+    budgetStatus = "skipped_paused";
+    decisionReason = "后台 Wiki 整理已由用户暂停";
+  } else if (
+    policy &&
+    (!policy.enabled ||
+      policy.promptState === "unprompted" ||
+      policy.promptState === "awaiting_first_enable" ||
+      policy.promptState === "awaiting_threshold_decision")
+  ) {
+    stoppedReason = "budget_cap";
+    budgetStatus = "skipped_budget_inquiry";
+    decisionReason = `后台 Wiki 整理等待用户轻量确认（promptState=${policy.promptState}），0 静默扣费`;
+  } else if (!canSpendNextPage()) {
+    stoppedReason = "budget_cap";
+    if (policy) {
+      budgetStatus = "skipped_budget_inquiry";
+      decisionReason = "已触达用户自定义 Wiki 整理提醒阈值，已暂停并轻询问（0 静默扣费）";
+    }
   } else {
     const memories = loadCandidateMemories(deps, {
       spaceId: input.spaceId, compartmentId: input.compartmentId, excludedCompartmentIds, excludedBotIds, maxItems: input.maxItems,
@@ -361,130 +553,240 @@ export async function compilePersonalWiki(
     if (memories.length === 0) {
       stoppedReason = "nothing_to_compile";
     } else {
-      const existingPages = deps.wikiStorage.listWikiPages({ compartmentId: targetCompartmentId, excludedCompartmentIds });
-      const matchedClusters = new Map<string, { doc: NoteDocument; memories: ProjectedMemoryEntry[] }>();
-      const seedClusters = new Map<string, { title: string; tags: string[]; memories: ProjectedMemoryEntry[] }>();
-
-      for (const mem of memories) {
-        const matched = matchExistingWikiPage(mem, existingPages);
-        if (matched) {
-          const entry = matchedClusters.get(matched.id) ?? { doc: matched, memories: [] };
-          entry.memories.push(mem);
-          matchedClusters.set(matched.id, entry);
-        } else {
-          const sk = pickSeedClusterKey(mem);
-          const entry = seedClusters.get(sk.key) ?? { title: sk.title, tags: [...sk.tags], memories: [] };
-          entry.memories.push(mem);
-          seedClusters.set(sk.key, entry);
+      // Optional Rank-2 background cognition inference port check (structured candidates only, never mutates DB/FS directly)
+      let blockedByInference = false;
+      if (deps.inferencePort && policy && policy.routeMode !== "deterministic_only") {
+        const srcCmps = [...new Set(memories.map((m) => m.compartmentId))];
+        inferenceResult = await deps.inferencePort.infer(
+          {
+            requestId: `bg_wiki_${batchId.slice(4)}`,
+            taskKind: "wiki_compile",
+            spaceId: input.spaceId ?? null,
+            compartmentId: targetCompartmentId,
+            sourceCompartmentIds: srcCmps.length > 0 ? srcCmps : [targetCompartmentId],
+            routeMode: policy.routeMode,
+            budgetPolicy: policy,
+            ...(deps.harnessSecurity ? { harnessSecurity: deps.harnessSecurity } : {}),
+            systemPrompt: "Synthesize structured Personal Wiki topic candidates without modifying canonical user blocks.",
+            inputText: memories.slice(0, 24).map((m) => `${m.title}: ${m.content.slice(0, 300)}`).join("\n"),
+            taintState: deps.taintState ?? {
+              confidentiality: "space_private",
+              integrity: "trusted",
+              sources: ["memory_store"],
+            },
+            maxOutputTokens: 2048,
+            timeoutMs: 30_000,
+            requestedAtMs: now,
+          },
+          { signal: deps.signal },
+        );
+        if (
+          inferenceResult.status === "skipped_budget_inquiry" ||
+          inferenceResult.status === "skipped_paused" ||
+          inferenceResult.status === "blocked_security" ||
+          inferenceResult.status === "aborted"
+        ) {
+          blockedByInference = true;
+          budgetStatus = inferenceResult.status;
+          decisionReason = inferenceResult.reason ?? `Inference halted with status ${inferenceResult.status}`;
+          stoppedReason = inferenceResult.status === "aborted" ? "nothing_to_compile" : "budget_cap";
         }
       }
 
-      for (const { doc, memories: clusterMems } of matchedClusters.values()) {
-        if (spentBefore + estimatedCostUsd + costPerPageUsd > dailyBudgetCapUsd + 1e-12) { stoppedReason = "budget_cap"; break; }
-        const sourceCompartmentIds = [...new Set(clusterMems.map((m) => m.compartmentId))];
-        const userBlocks = doc.blocks.filter((b) => b.author === "user");
-        const conflictingMemIds = new Set<string>();
+      if (!blockedByInference) {
+        const existingPages = deps.wikiStorage.listWikiPages({ compartmentId: targetCompartmentId, excludedCompartmentIds });
+        const matchedClusters = new Map<string, { doc: NoteDocument; memories: ProjectedMemoryEntry[] }>();
+        const unmatchedMemories: ProjectedMemoryEntry[] = [];
 
-        for (const mem of clusterMems) {
-          for (const userBlock of userBlocks) {
-            if (!hasContradictionWithUserBlock(userBlock.content, mem)) continue;
-            conflictingMemIds.add(mem.id);
-            const triggerRes = await deps.marginNoteStore.evaluateTrigger({
-              spaceId: doc.spaceId, compartmentId: doc.compartmentId, sourceCompartmentIds,
-              noteId: doc.id, blockId: userBlock.id, trigger: "folder_new_material",
-              triggerSummary: `Wiki 自动整理发现差异：${mem.title}`, triggerText: `${mem.title} ${mem.content}`,
-              noteReader: deps.noteStore, estimatedCostUsd: 0, nowMs: now,
-            });
-            if (triggerRes.created && triggerRes.marginNote) createdMarginNoteIds.push(triggerRes.marginNote.id);
-            for (const cmp of sourceCompartmentIds) touchedCompartments.add(cmp);
-            touchedCompartments.add(doc.compartmentId);
+        for (const mem of memories) {
+          const matched = matchExistingWikiPage(mem, existingPages);
+          if (matched) {
+            const entry = matchedClusters.get(matched.id) ?? { doc: matched, memories: [] };
+            // Enforce Guardrail #2 cluster cap & page role boundary on existing pages
+            if (entry.memories.length < maxClusterSize && matched.blocks.length < maxBlocksPerWikiPage) {
+              entry.memories.push(mem);
+              matchedClusters.set(matched.id, entry);
+            }
+          } else {
+            unmatchedMemories.push(mem);
           }
         }
 
-        const safeMems = clusterMems.filter((m) => !conflictingMemIds.has(m.id));
-        if (safeMems.length === 0) {
-          if (conflictingMemIds.size > 0) estimatedCostUsd = Number((estimatedCostUsd + costPerPageUsd).toFixed(6));
-          continue;
-        }
+        const seedClusters = buildSeedClustersWithCjkGuard(
+          deps.memoryStore.getDatabase(),
+          unmatchedMemories,
+          maxClusterSize,
+        );
 
-        const slug = doc.canonicalSlug ?? toCanonicalSlug(doc.title);
-        const compiledSourceRef = `${WIKI_COMPILED_SOURCE_REF_PREFIX}${slug}`;
-        const compiledContent = formatCompiledBlockContent(doc.title, safeMems);
-        const existingManaged = doc.blocks.find((b) => b.author === "silan" && b.attribution.sourceRef === compiledSourceRef);
-        if (existingManaged && existingManaged.content === compiledContent) continue;
+        for (const { doc, memories: clusterMems } of matchedClusters.values()) {
+          if (deps.signal?.aborted) {
+            budgetStatus = "aborted";
+            decisionReason = "Foreground activity triggered AbortSignal during Wiki update";
+            break;
+          }
+          if (!canSpendNextPage()) {
+            stoppedReason = "budget_cap";
+            if (policy) {
+              budgetStatus = "skipped_budget_inquiry";
+              decisionReason = "已触达用户自定义提醒阈值，已暂停后续页面整理";
+            }
+            break;
+          }
+          const sourceCompartmentIds = [...new Set(clusterMems.map((m) => m.compartmentId))];
+          const userBlocks = doc.blocks.filter((b) => b.author === "user");
+          const conflictingMemIds = new Set<string>();
 
-        const targetBlockId = existingManaged ? existingManaged.id : `blk_wiki_${crypto.randomUUID().slice(0, 10)}`;
-        const lastBlockId = doc.blocks.length > 0 ? doc.blocks[doc.blocks.length - 1].id : null;
-        const [outcome] = deps.noteStore.applyBatchEdits([
-          {
-            noteId: doc.id,
-            input: {
-              baseRevision: doc.revision, author: "silan", actorId: "silan:wiki_compiler", spaceId: doc.spaceId, nowMs: now,
-              operations: [
-                existingManaged
-                  ? { op: "update", blockId: existingManaged.id, content: compiledContent, sourceRef: compiledSourceRef }
-                  : { op: "insert", id: targetBlockId, afterBlockId: lastBlockId, kind: "paragraph", content: compiledContent, sourceRef: compiledSourceRef },
-              ],
-            },
-          },
-        ]);
-        if (outcome) {
-          const safeSrcCmps = [...new Set(safeMems.map((m) => m.compartmentId))];
-          deps.wikiStorage.registerBlockSourceCompartments(doc.id, targetBlockId, safeSrcCmps);
-          updatedSnapshots.push({ ...outcome.priorSnapshot, spaceId: doc.spaceId });
-          for (const cmp of safeSrcCmps) touchedCompartments.add(cmp);
-          touchedCompartments.add(doc.compartmentId);
-          estimatedCostUsd = Number((estimatedCostUsd + costPerPageUsd).toFixed(6));
-        }
-      }
+          for (const mem of clusterMems) {
+            for (const userBlock of userBlocks) {
+              if (!hasContradictionWithUserBlock(userBlock.content, mem)) continue;
+              conflictingMemIds.add(mem.id);
+              const triggerRes = await deps.marginNoteStore.evaluateTrigger({
+                spaceId: doc.spaceId, compartmentId: doc.compartmentId, sourceCompartmentIds,
+                noteId: doc.id, blockId: userBlock.id, trigger: "folder_new_material",
+                triggerSummary: `Wiki 自动整理发现差异：${mem.title}`, triggerText: `${mem.title} ${mem.content}`,
+                noteReader: deps.noteStore, estimatedCostUsd: 0, nowMs: now,
+                ...(policy ? { budgetPolicy: policy } : {}),
+                ...(deps.signal ? { signal: deps.signal } : {}),
+              });
+              if (triggerRes.created && triggerRes.marginNote) createdMarginNoteIds.push(triggerRes.marginNote.id);
+              for (const cmp of sourceCompartmentIds) touchedCompartments.add(cmp);
+              touchedCompartments.add(doc.compartmentId);
+            }
+          }
 
-      if (stoppedReason !== "budget_cap") {
-        for (const cluster of seedClusters.values()) {
-          if (cluster.memories.length < minClusterEvidence) continue;
-          if (spentBefore + estimatedCostUsd + costPerPageUsd > dailyBudgetCapUsd + 1e-12) { stoppedReason = "budget_cap"; break; }
-          const slug = toCanonicalSlug(cluster.title);
-          if (deps.wikiStorage.findWikiPageBySlug(slug, { compartmentId: targetCompartmentId })) continue;
+          if (deps.signal?.aborted) {
+            budgetStatus = "aborted";
+            decisionReason = "Foreground activity triggered AbortSignal before writing Wiki block";
+            break;
+          }
 
+          const safeMems = clusterMems.filter((m) => !conflictingMemIds.has(m.id));
+          if (safeMems.length === 0) {
+            if (conflictingMemIds.size > 0) estimatedCostUsd = Number((estimatedCostUsd + costPerPageUsd).toFixed(6));
+            continue;
+          }
+
+          const slug = doc.canonicalSlug ?? toCanonicalSlug(doc.title);
           const compiledSourceRef = `${WIKI_COMPILED_SOURCE_REF_PREFIX}${slug}`;
-          const headingId = `blk_wh_${crypto.randomUUID().slice(0, 10)}`;
-          const bodyId = `blk_wb_${crypto.randomUUID().slice(0, 10)}`;
-          const sourceCompartmentIds = [...new Set(cluster.memories.map((m) => m.compartmentId))];
-          const created = deps.wikiStorage.createWikiPage({
-            title: cluster.title, canonicalSlug: slug, compartmentId: targetCompartmentId, spaceId: targetSpaceId,
-            ownershipMode: targetSpaceId === PERSONAL_KNOWLEDGE_SPACE_ID ? "personal_mountable" : "space_exclusive",
-            wikiStatus: "seed", tags: [...new Set(["wiki", ...cluster.tags])].slice(0, 16),
-            actorId: "silan:wiki_compiler", nowMs: now,
-            blocks: [
-              { id: headingId, kind: "heading", headingLevel: 1, content: cluster.title, sourceRef: compiledSourceRef },
-              { id: bodyId, kind: "paragraph", content: formatCompiledBlockContent(cluster.title, cluster.memories), sourceRef: compiledSourceRef },
-            ],
-          });
-          deps.wikiStorage.registerBlockSourceCompartments(created.id, headingId, sourceCompartmentIds);
-          deps.wikiStorage.registerBlockSourceCompartments(created.id, bodyId, sourceCompartmentIds);
-          createdNoteIds.push(created.id);
-          for (const cmp of sourceCompartmentIds) touchedCompartments.add(cmp);
-          touchedCompartments.add(created.compartmentId);
-          estimatedCostUsd = Number((estimatedCostUsd + costPerPageUsd).toFixed(6));
-        }
-      }
+          const compiledContent = formatCompiledBlockContent(doc.title, safeMems);
+          const existingManaged = doc.blocks.find((b) => b.author === "silan" && b.attribution.sourceRef === compiledSourceRef);
+          if (existingManaged && existingManaged.content === compiledContent) continue;
 
-      if (stoppedReason === "completed" && createdNoteIds.length === 0 && updatedSnapshots.length === 0 && createdMarginNoteIds.length === 0) {
-        stoppedReason = "nothing_to_compile";
+          const targetBlockId = existingManaged ? existingManaged.id : `blk_wiki_${crypto.randomUUID().slice(0, 10)}`;
+          const lastBlockId = doc.blocks.length > 0 ? doc.blocks[doc.blocks.length - 1].id : null;
+          const [outcome] = deps.noteStore.applyBatchEdits([
+            {
+              noteId: doc.id,
+              input: {
+                baseRevision: doc.revision, author: "silan", actorId: "silan:wiki_compiler", spaceId: doc.spaceId, nowMs: now,
+                operations: [
+                  existingManaged
+                    ? { op: "update", blockId: existingManaged.id, content: compiledContent, sourceRef: compiledSourceRef }
+                    : { op: "insert", id: targetBlockId, afterBlockId: lastBlockId, kind: "paragraph", content: compiledContent, sourceRef: compiledSourceRef },
+                ],
+              },
+            },
+          ]);
+          if (outcome) {
+            const safeSrcCmps = [...new Set(safeMems.map((m) => m.compartmentId))];
+            deps.wikiStorage.registerBlockSourceCompartments(doc.id, targetBlockId, safeSrcCmps);
+            updatedSnapshots.push({ ...outcome.priorSnapshot, spaceId: doc.spaceId });
+            for (const cmp of safeSrcCmps) touchedCompartments.add(cmp);
+            touchedCompartments.add(doc.compartmentId);
+            estimatedCostUsd = Number((estimatedCostUsd + costPerPageUsd).toFixed(6));
+          }
+        }
+
+        if (stoppedReason !== "budget_cap" && budgetStatus !== "aborted") {
+          for (const cluster of seedClusters) {
+            if (deps.signal?.aborted) {
+              budgetStatus = "aborted";
+              decisionReason = "Foreground activity triggered AbortSignal before creating seed page";
+              break;
+            }
+            if (cluster.memories.length < minClusterEvidence) continue;
+            if (!canSpendNextPage()) {
+              stoppedReason = "budget_cap";
+              if (policy) {
+                budgetStatus = "skipped_budget_inquiry";
+                decisionReason = "已触达用户自定义提醒阈值，已暂停新建 Wiki 页面";
+              }
+              break;
+            }
+            const slug = toCanonicalSlug(cluster.title);
+            if (deps.wikiStorage.findWikiPageBySlug(slug, { compartmentId: targetCompartmentId })) continue;
+            if (existingPages.some((p) => hasWikiRoleOverlap(p.title, cluster.title, p.tags, cluster.tags))) continue;
+
+            const compiledSourceRef = `${WIKI_COMPILED_SOURCE_REF_PREFIX}${slug}`;
+            const headingId = `blk_wh_${crypto.randomUUID().slice(0, 10)}`;
+            const bodyId = `blk_wb_${crypto.randomUUID().slice(0, 10)}`;
+            const sourceCompartmentIds = [...new Set(cluster.memories.map((m) => m.compartmentId))];
+            const created = deps.wikiStorage.createWikiPage({
+              title: cluster.title, canonicalSlug: slug, compartmentId: targetCompartmentId, spaceId: targetSpaceId,
+              ownershipMode: targetSpaceId === PERSONAL_KNOWLEDGE_SPACE_ID ? "personal_mountable" : "space_exclusive",
+              wikiStatus: "seed", tags: [...new Set(["wiki", ...cluster.tags])].slice(0, 16),
+              actorId: "silan:wiki_compiler", nowMs: now,
+              blocks: [
+                { id: headingId, kind: "heading", headingLevel: 1, content: cluster.title, sourceRef: compiledSourceRef },
+                { id: bodyId, kind: "paragraph", content: formatCompiledBlockContent(cluster.title, cluster.memories), sourceRef: compiledSourceRef },
+              ],
+            });
+            deps.wikiStorage.registerBlockSourceCompartments(created.id, headingId, sourceCompartmentIds);
+            deps.wikiStorage.registerBlockSourceCompartments(created.id, bodyId, sourceCompartmentIds);
+            createdNoteIds.push(created.id);
+            for (const cmp of sourceCompartmentIds) touchedCompartments.add(cmp);
+            touchedCompartments.add(created.compartmentId);
+            estimatedCostUsd = Number((estimatedCostUsd + costPerPageUsd).toFixed(6));
+          }
+        }
+
+        if (stoppedReason === "completed" && createdNoteIds.length === 0 && updatedSnapshots.length === 0 && createdMarginNoteIds.length === 0) {
+          stoppedReason = "nothing_to_compile";
+        }
       }
     }
   }
 
   const receiptSummary =
-    stoppedReason === "budget_cap"
-      ? `达到每日 5% 整理预算上限（$${dailyBudgetCapUsd.toFixed(4)}），已安全停止；新建 ${createdNoteIds.length} 页、更新 ${updatedSnapshots.length} 页、边注 ${createdMarginNoteIds.length} 条。`
-      : `本次整理新建 ${createdNoteIds.length} 页、更新 ${updatedSnapshots.length} 页、生成边注 ${createdMarginNoteIds.length} 条（0 人工块触碰）。`;
+    budgetStatus === "skipped_budget_inquiry"
+      ? `[skipped_budget_inquiry] ${decisionReason}；新建 ${createdNoteIds.length} 页、更新 ${updatedSnapshots.length} 页、边注 ${createdMarginNoteIds.length} 条。`
+      : budgetStatus === "skipped_paused"
+        ? `[skipped_paused] ${decisionReason}。`
+        : budgetStatus === "aborted"
+          ? `[aborted] 前台活跃，后台整理已立即让路（新建 ${createdNoteIds.length} 页、更新 ${updatedSnapshots.length} 页）。`
+          : budgetStatus === "blocked_security"
+            ? `[blocked_security] ${decisionReason}。`
+            : stoppedReason === "budget_cap"
+              ? `达到每日 5% 整理预算上限（$${dailyBudgetCapUsd.toFixed(4)}），已安全停止；新建 ${createdNoteIds.length} 页、更新 ${updatedSnapshots.length} 页、边注 ${createdMarginNoteIds.length} 条。`
+              : `本次整理新建 ${createdNoteIds.length} 页、更新 ${updatedSnapshots.length} 页、生成边注 ${createdMarginNoteIds.length} 条（0 人工块触碰）。`;
 
   const batch = persistBatchRecord(deps.db, {
     batchId, compartmentId: targetCompartmentId, dayKey, spendDayKey, dailyBudgetCapUsd, estimatedCostUsd,
-    createdNoteIds, updatedSnapshots, createdMarginNoteIds, touchedCompartments, receiptSummary, stoppedReason, nowMs: now,
+    createdNoteIds, updatedSnapshots, createdMarginNoteIds, touchedCompartments, receiptSummary: receiptSummary.slice(0, 600), stoppedReason, nowMs: now,
   });
   const lint = lintPersonalWiki(deps.wikiStorage, { compartmentId: input.compartmentId, spaceId: input.spaceId, excludedCompartmentIds, memoryStore: deps.memoryStore });
-  return WikiCompileResultSchema.parse({ batch, lint });
+  const result = WikiCompileResultSchema.parse({ batch, lint });
+  deps.onBudgetDecision?.({
+    status: budgetStatus,
+    exemptFromMeteredRatioCap,
+    reason: decisionReason,
+    ...(inferenceResult ? { inferenceResult } : {}),
+  });
+  return {
+    result,
+    budgetStatus,
+    exemptFromMeteredRatioCap,
+    reason: decisionReason,
+    ...(inferenceResult ? { inferenceResult } : {}),
+  };
+}
+
+/** Sleep-time Personal Wiki Compiler: backward-compatible wrapper returning contract-strict `WikiCompileResult`. */
+export async function compilePersonalWiki(
+  deps: PersonalWikiCompilerDeps,
+  rawInput: Partial<WikiCompileInput> = {},
+): Promise<WikiCompileResult> {
+  return (await compilePersonalWikiWithBudget(deps, rawInput)).result;
 }
 
 /** 1-click atomic undo: restores snapshots (preserving concurrent human edits), deletes untouched seeds, dismisses 边注. */

@@ -14,7 +14,7 @@ import {
   parseStructuredPayload,
   prepareIsolatedCwd,
   probeExecutableAvailable,
-  redactExecutorText,
+  redactOutboundWireText,
   resolveStepApiKeyBuffer,
   sha256Text,
   type ExecutorCapabilities,
@@ -97,6 +97,8 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
 
   async executeStep(req: ExecutorStepRequest): Promise<ExecutorStepResult> {
     const activeRedactor = req.redactor ?? this.redactor;
+    const outRed = req.outboundRedactor;
+    const scrubText = (s: string) => redactOutboundWireText(s, activeRedactor, outRed);
     const activeScanner = req.scanner ?? this.scanner;
     req = sanitizeExternalExecutorStepRequest(req, activeScanner, activeRedactor);
     if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before claude CLI");
@@ -147,7 +149,7 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
         jsonSchema: req.outputSchema,
       });
 
-      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" });
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "thinking" }, outRed);
       if (req.isolationLauncher) {
         const launchEnv: Record<string, string | undefined> = {
           ...(keyBuf ? { ANTHROPIC_API_KEY: keyBuf.toString("utf8") } : {}),
@@ -162,6 +164,7 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
           mcpSocketPath: req.mcpBridge?.socketPath,
           allowedEgressOrigins: req.allowedEgressOrigins,
           allowLocalGatewayOrigins: req.allowLocalGatewayOrigins,
+          ...(req.authProfileDir ? { authProfileDir: req.authProfileDir } : {}),
           signal: req.signal,
         });
         delete launchEnv.ANTHROPIC_API_KEY;
@@ -205,7 +208,7 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
     const onAbort = () => killChildBounded(child!);
     req.signal.addEventListener("abort", onAbort, { once: true });
 
-    const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor);
+    const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor, outRed);
     const chunks: string[] = [];
     let streamedDeltaCount = 0;
     let stderrRing = Buffer.alloc(0);
@@ -273,10 +276,10 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
             } else if (blk.type === "tool_use" && blk.name) {
               const callId = blk.id ?? `cl_${sha256Text(blk.name).slice(0, 10)}`;
               activeToolNames.set(callId, blk.name);
-              emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_start", toolName: blk.name, callId });
+              emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_start", toolName: blk.name, callId }, outRed);
               if (!req.mcpBridge) {
                 const emptyHash = sha256Text("");
-                emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName: blk.name, callId, status: "blocked", outputSha256: emptyHash });
+                emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName: blk.name, callId, status: "blocked", outputSha256: emptyHash }, outRed);
                 toolTranscripts.push({ toolName: blk.name, status: "blocked", outputSha256: emptyHash, excerpt: "tool_disabled" });
               }
             }
@@ -289,10 +292,10 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
             const callId = String(blk.tool_use_id ?? blk.id ?? "cl_tool");
             const toolName = activeToolNames.get(callId) ?? String(blk.tool_name ?? "mcp_tool");
             const isError = Boolean(blk.is_error);
-            const excerpt = redactExecutorText(JSON.stringify(blk.content ?? ""), activeRedactor).slice(0, 400);
+            const excerpt = scrubText(JSON.stringify(blk.content ?? "")).slice(0, 400);
             const outputSha256 = sha256Text(excerpt);
             const status = isError ? "error" : "ok";
-            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName, callId, status, outputSha256 });
+            emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "tool_end", toolName, callId, status, outputSha256 }, outRed);
             toolTranscripts.push({ toolName, status, outputSha256, excerpt });
           }
         } else if (evType === "result") {
@@ -319,16 +322,16 @@ export class ClaudeCliExecutorAdapter implements ExecutorPort {
       if (spawnError) throw new Error(`ClaudeCliSpawnFailed: ${(spawnError as Error).message}`);
       if (req.signal.aborted) throw new Error("ExecutorAborted: claude CLI aborted");
       if (exitCode !== 0) {
-        const errPreview = redactExecutorText(stderrRing.toString("utf8").trim(), activeRedactor).slice(0, 300);
+        const errPreview = scrubText(stderrRing.toString("utf8").trim()).slice(0, 300);
         throw new Error(`ClaudeCliFailed (exit=${exitCode}): ${errPreview || "nonzero exit"}`);
       }
 
-      const finalText = redactExecutorText((finalResultText || chunks.join("")).trim(), activeRedactor);
+      const finalText = scrubText((finalResultText || chunks.join("")).trim());
       const structuredPayload = parseStructuredPayload(finalText);
       const actualCost = Number(Math.max(0, costUsd).toFixed(6));
       if (!hasReportedUsage) notifyUsage();
-      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "usage", inputTokens, outputTokens, costUsd: actualCost });
-      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "done" });
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "usage", inputTokens, outputTokens, costUsd: actualCost }, outRed);
+      emitRedactedExecutorEvent(req.onEvent, activeRedactor, { type: "status", state: "done" }, outRed);
 
       return {
         text: finalText,

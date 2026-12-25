@@ -382,3 +382,211 @@ export async function detectGatewayEmbeddings(params: DetectGatewayEmbeddingsPar
     fetchedAtMs: fetched.fetchedAtMs,
   });
 }
+
+export interface GatewayEmbeddingProviderHint {
+  readonly providerId?: string | null;
+  readonly providerFamily?: string | null;
+  readonly gatewayModels?: readonly (string | { id: string; name?: string })[];
+  readonly configuredModelId?: string | null;
+  readonly preferLocal?: boolean;
+}
+
+export interface ResolvedGatewayEmbeddingModel {
+  readonly retrievalMode: "hybrid" | "lexical_only";
+  readonly modelId: string | null;
+  readonly entry: ModelCatalogEntry | null;
+  readonly candidate: DetectedEmbeddingCandidate | null;
+  readonly providerMatched: string | null;
+  readonly reason: string;
+}
+
+const PROVIDER_FAMILY_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  openai: ["openai"],
+  "openai-compatible": ["openai", "qwen", "baai", "dashscope", "google"],
+  google: ["google"],
+  gemini: ["google"],
+  dashscope: ["dashscope", "qwen"],
+  aliyun: ["dashscope", "qwen"],
+  qwen: ["qwen", "dashscope"],
+  siliconflow: ["qwen", "baai"],
+  baai: ["baai"],
+  jina: ["jina"],
+  jinaai: ["jina"],
+  voyage: ["voyage"],
+  voyageai: ["voyage"],
+  cohere: ["cohere"],
+  ollama: ["ollama"],
+  local: ["ollama"],
+};
+
+function normalizeProviderFamilies(rawProvider: string | null | undefined): string[] {
+  const clean = (rawProvider ?? "").trim().toLowerCase();
+  if (!clean) return [];
+  const mapped = PROVIDER_FAMILY_ALIASES[clean];
+  if (mapped) return [...mapped];
+  return [clean];
+}
+
+function catalogEntryToDetectedCandidate(
+  entry: ModelCatalogEntry,
+  matchedBy: DetectedEmbeddingCandidate["matchedBy"],
+  gatewayModelId = entry.id,
+): DetectedEmbeddingCandidate {
+  const defaultDims = entry.defaultDims ?? null;
+  const recommendedDims = entry.recommendedDims ?? (defaultDims !== null ? Math.min(4096, defaultDims) : 512);
+  const zhTier = entry.zhRetrievalTier ?? "unknown";
+  return {
+    gatewayModelId,
+    matchedCatalogId: entry.id,
+    matchedBy,
+    displayName: entry.displayName,
+    providerFamily: entry.providerFamily,
+    defaultDims,
+    recommendedDims,
+    supportsMrl: entry.supportsMrl,
+    pricePerMillionInputUsd: entry.pricePerMillionInputUsd,
+    zhRetrievalTier: zhTier,
+    recommendedScore: computeRecommendedScore({
+      zhRetrievalTier: zhTier,
+      multilingualTier: entry.multilingualTier,
+      supportsMrl: entry.supportsMrl,
+      recommendedDims,
+      pricePerMillionInputUsd: entry.pricePerMillionInputUsd,
+      matchedBy,
+    }),
+    recommendedRank: 1,
+    reason: buildCatalogReason(entry, recommendedDims),
+  };
+}
+
+/**
+ * Resolves the highest-ranked available Embedding model for a bound gateway or provider
+ * using the built-in capability catalog. Honestly returns `retrievalMode: "lexical_only"`
+ * with `modelId: null` whenever no usable embedding model is configured or exposed.
+ */
+export function resolveBestEmbeddingModelForGateway(
+  catalog: ModelCatalogDocument | null | undefined,
+  provider: string | GatewayEmbeddingProviderHint | null | undefined,
+): ResolvedGatewayEmbeddingModel {
+  const activeCatalog = catalog ?? loadBuiltinModelCatalog();
+  if (!provider) {
+    return {
+      retrievalMode: "lexical_only",
+      modelId: null,
+      entry: null,
+      candidate: null,
+      providerMatched: null,
+      reason: "未配置已绑定模型中转站或向量模型，诚实回退为 lexical_only 词面检索",
+    };
+  }
+
+  const hint: GatewayEmbeddingProviderHint =
+    typeof provider === "string" ? { providerFamily: provider, providerId: provider } : provider;
+
+  if (hint.configuredModelId && hint.configuredModelId.trim().length > 0) {
+    const rawConfigured = hint.configuredModelId.trim();
+    const matched = matchGatewayModelsAgainstCatalog([rawConfigured], activeCatalog)[0] ?? null;
+    if (matched) {
+      const entry = matched.matchedCatalogId
+        ? findCatalogModelEntry(matched.matchedCatalogId, activeCatalog, "embedding")
+        : null;
+      return {
+        retrievalMode: "hybrid",
+        modelId: matched.gatewayModelId,
+        entry,
+        candidate: matched,
+        providerMatched: matched.providerFamily,
+        reason: matched.reason,
+      };
+    }
+    return {
+      retrievalMode: "lexical_only",
+      modelId: null,
+      entry: null,
+      candidate: null,
+      providerMatched: hint.providerFamily ?? hint.providerId ?? null,
+      reason: `指定模型 '${rawConfigured}' 不是可用向量模型，诚实回退为 lexical_only`,
+    };
+  }
+
+  if (hint.gatewayModels !== undefined) {
+    const candidates = matchGatewayModelsAgainstCatalog(hint.gatewayModels, activeCatalog);
+    if (candidates.length === 0) {
+      return {
+        retrievalMode: "lexical_only",
+        modelId: null,
+        entry: null,
+        candidate: null,
+        providerMatched: hint.providerFamily ?? hint.providerId ?? null,
+        reason: "已绑定中转站未暴露可用 Embedding 模型，诚实回退为 lexical_only",
+      };
+    }
+    const families = normalizeProviderFamilies(hint.providerFamily ?? hint.providerId);
+    const preferred =
+      families.length > 0
+        ? (candidates.find((c) => families.includes(c.providerFamily.toLowerCase())) ?? candidates[0]!)
+        : candidates[0]!;
+    const entry = preferred.matchedCatalogId
+      ? findCatalogModelEntry(preferred.matchedCatalogId, activeCatalog, "embedding")
+      : null;
+    return {
+      retrievalMode: "hybrid",
+      modelId: preferred.gatewayModelId,
+      entry,
+      candidate: preferred,
+      providerMatched: preferred.providerFamily,
+      reason: preferred.reason,
+    };
+  }
+
+  const families = normalizeProviderFamilies(hint.providerFamily ?? hint.providerId);
+  if (families.length === 0 && !hint.preferLocal) {
+    return {
+      retrievalMode: "lexical_only",
+      modelId: null,
+      entry: null,
+      candidate: null,
+      providerMatched: null,
+      reason: "未指定可用的向量提供方，诚实回退为 lexical_only",
+    };
+  }
+
+  const embeddingEntries = activeCatalog.entries.filter((e) => {
+    if (e.modelType !== "embedding") return false;
+    if (hint.preferLocal && e.localOnly) return true;
+    const fam = e.providerFamily.toLowerCase();
+    if (families.includes("ollama") && e.localOnly) return true;
+    return families.includes(fam);
+  });
+
+  if (embeddingEntries.length === 0) {
+    const label = hint.providerFamily ?? hint.providerId ?? "unknown";
+    return {
+      retrievalMode: "lexical_only",
+      modelId: null,
+      entry: null,
+      candidate: null,
+      providerMatched: null,
+      reason: `提供方 '${label}' 无可用 Embedding 模型，诚实回退为 lexical_only`,
+    };
+  }
+
+  const ranked = embeddingEntries
+    .map((entry) => ({ entry, candidate: catalogEntryToDetectedCandidate(entry, "exact") }))
+    .sort((a, b) => {
+      if (b.candidate.recommendedScore !== a.candidate.recommendedScore) {
+        return b.candidate.recommendedScore - a.candidate.recommendedScore;
+      }
+      return a.entry.pricePerMillionInputUsd - b.entry.pricePerMillionInputUsd || a.entry.id.localeCompare(b.entry.id);
+    });
+
+  const best = ranked[0]!;
+  return {
+    retrievalMode: "hybrid",
+    modelId: best.entry.id,
+    entry: best.entry,
+    candidate: best.candidate,
+    providerMatched: best.entry.providerFamily,
+    reason: best.candidate.reason,
+  };
+}
