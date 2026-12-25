@@ -23,6 +23,7 @@ import {
 } from "../../../cognition/src/index.ts";
 import type { CapToken, Microkernel, Right } from "../../../kernel/src/index.ts";
 import type { OutputRedactor, PreSendSecretScanner } from "../../../secrets/src/index.ts";
+import { assertSafeArtifactSegment } from "../effects/artifact-purge.ts";
 import {
   BudgetExceededError,
   createStreamingChunkRedactor,
@@ -40,6 +41,7 @@ import {
   redactOutboundWireText,
   redactOutboundWireUnknown,
   selectExternalExecutorHistoryEntries,
+  sha256Text,
   type ExecutorEvent,
   type ExecutorStepRequest,
 } from "./types.ts";
@@ -330,6 +332,138 @@ export function formatExternalExecutorHistory(
   return `${EXTERNAL_HISTORY_FENCE_HEADER}\n${keptReversed.join("\n")}\n${EXTERNAL_HISTORY_FENCE_FOOTER}`;
 }
 
+export const EXTERNAL_ACTIVE_WORK_MAX_CHARS = 2_400;
+
+const NATIVE_SESSION_SLOT_KEY_RX = /^[A-Za-z0-9][A-Za-z0-9._:+-]{0,127}$/;
+
+const ACTIVE_WORK_FENCE_HEADER = [
+  "[Active Work State — Authoritative Tail Reference]",
+  '<active_work_state authority="context_only">',
+].join("\n");
+
+const ACTIVE_WORK_FENCE_FOOTER = [
+  "</active_work_state>",
+  "[/Active Work State]",
+].join("\n");
+
+/**
+ * Strictly validates an external executor native session slot key (`B1`).
+ * Rejects path traversal (`..`, `/`, `\`), null/control chars, hidden leading dots, empty strings, and >128 chars.
+ */
+export function normalizeNativeSessionSlotKey(rawKey: string): string {
+  if (typeof rawKey !== "string" || rawKey.length === 0) {
+    throw new Error("InvalidNativeSessionSlotKey: slot key must be a non-empty string");
+  }
+  if (
+    rawKey.includes("..") ||
+    rawKey.includes("/") ||
+    rawKey.includes("\\") ||
+    rawKey.includes("\0") ||
+    !NATIVE_SESSION_SLOT_KEY_RX.test(rawKey)
+  ) {
+    throw new Error("InvalidNativeSessionSlotKey: must be 1..128 safe chars without path traversal");
+  }
+  return rawKey;
+}
+
+export interface ResolvedNativeSessionTarget {
+  readonly compartmentId: string;
+  readonly normalizedSlotKey?: string;
+}
+
+/**
+ * Resolves native session storage target for Pi / Codex adapters (`B1`, S2 <-> Pi <-> Codex scope).
+ * Prefers `req.nativeSessionCompartmentId ?? req.botCompartmentId` so Brain turns persist native sessions
+ * inside their Space compartment while keeping legacy `botCompartmentId` calls 100% compatible.
+ * Always validates `nativeSessionSlotKey` and `compartmentId` fail-closed against path traversal.
+ */
+export function resolveNativeSessionStorageTarget(
+  req: Pick<ExecutorStepRequest, "nativeSessionCompartmentId" | "botCompartmentId" | "nativeSessionSlotKey">,
+): ResolvedNativeSessionTarget | null {
+  const normalizedSlotKey =
+    req.nativeSessionSlotKey !== undefined ? normalizeNativeSessionSlotKey(req.nativeSessionSlotKey) : undefined;
+  const rawCompartment =
+    req.nativeSessionCompartmentId !== undefined ? req.nativeSessionCompartmentId : req.botCompartmentId;
+  if (rawCompartment === undefined) return null;
+  assertSafeArtifactSegment(rawCompartment, "NativeSessionCompartmentId");
+  return {
+    compartmentId: rawCompartment,
+    ...(normalizedSlotKey !== undefined ? { normalizedSlotKey } : {}),
+  };
+}
+
+/**
+ * Deterministic artifact ID for Pi / Codex native session envelopes inside `<compartmentId>/sessions/`.
+ * Omits slot prefix when `normalizedSlotKey` is absent to preserve legacy `<harness>_<hash24>` compatibility.
+ */
+export function buildNativeSessionArtifactId(
+  harness: "pi" | "codex",
+  sessionId: string,
+  normalizedSlotKey?: string,
+): string {
+  const sessionDigest = sha256Text(sessionId);
+  if (normalizedSlotKey !== undefined) {
+    const cleanSlot = normalizeNativeSessionSlotKey(normalizedSlotKey);
+    return `${harness}_slot_${sha256Text(cleanSlot).slice(0, 16)}_${sessionDigest.slice(0, 16)}`;
+  }
+  return `${harness}_${sessionDigest.slice(0, 24)}`;
+}
+
+export function buildNativeSessionSlotArtifactPrefix(
+  harness: "pi" | "codex",
+  normalizedSlotKey: string,
+): string {
+  const cleanSlot = normalizeNativeSessionSlotKey(normalizedSlotKey);
+  return `${harness}_slot_${sha256Text(cleanSlot).slice(0, 16)}_`;
+}
+
+function neutralizeActiveWorkText(text: string): string {
+  return text
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+    .replace(
+      /\[(\s*\/?\s*(?:task|context\s+manifest|output\s+json\s+schema|prior\s+session\s+(?:context|transcript|history)|active\s+work\s+state)[^\]]*)\]/gi,
+      (_match, inner: string) => `(quoted ${inner.trim()})`,
+    )
+    .replace(
+      /<(\s*\/?\s*(?:prior_session_context|active_work_state)\b[^>]*)>/gi,
+      (_match, inner: string) => `(quoted ${inner.trim()})`,
+    );
+}
+
+/**
+ * Sanitizes and formats `activeWorkContextBlock` into a bounded tail reference block for external executors
+ * (`pi` / `codex`). Runs `PreSendSecretScanner` and outbound wire redaction, neutralizes spoofed fences,
+ * returns `""` on empty/whitespace input, and is deterministically placed at the prompt tail to preserve static prefix caching.
+ */
+export function formatExternalActiveWorkTailBlock(
+  rawBlock: string | undefined,
+  opts?: {
+    scanner?: PreSendSecretScanner;
+    redactor?: OutputRedactor;
+    outboundRedactor?: OutputRedactor;
+    maxChars?: number;
+  },
+): string {
+  if (typeof rawBlock !== "string") return "";
+  const trimmed = rawBlock.trim();
+  if (!trimmed) return "";
+  assertOutboundPromptClean(opts?.scanner, { activeWorkContextBlock: trimmed });
+  const scrubbed = redactOutboundWireText(trimmed, opts?.redactor, opts?.outboundRedactor).trim();
+  if (!scrubbed) return "";
+  const neutralized = neutralizeActiveWorkText(scrubbed).trim();
+  if (!neutralized) return "";
+
+  const maxChars = Math.max(0, Math.floor(opts?.maxChars ?? EXTERNAL_ACTIVE_WORK_MAX_CHARS));
+  const overhead = ACTIVE_WORK_FENCE_HEADER.length + ACTIVE_WORK_FENCE_FOOTER.length + 2;
+  const bodyBudget = maxChars - overhead;
+  if (bodyBudget <= 0) return "";
+  const boundedBody =
+    neutralized.length <= bodyBudget
+      ? neutralized
+      : `${trimSafePrefix(neutralized, Math.max(0, bodyBudget - 1))}…`;
+  return `${ACTIVE_WORK_FENCE_HEADER}\n${boundedBody}\n${ACTIVE_WORK_FENCE_FOOTER}`;
+}
+
 /**
  * Pre-dispatch outbound gate for external CLI adapters (`pi`/`claude`/`codex`/`acp`):
  * runs caller-authorized `assertOutboundPromptClean` FIRST, then silently scrubs any remaining
@@ -350,6 +484,9 @@ export function sanitizeExternalExecutorStepRequest(
       ? { staticSystemSections: redactSectionsForWire(req.staticSystemSections, red, outRed) }
       : {}),
     dynamicContext: req.dynamicContext ? redactOutboundWireText(req.dynamicContext, red, outRed) : req.dynamicContext,
+    ...(req.activeWorkContextBlock !== undefined
+      ? { activeWorkContextBlock: redactOutboundWireText(req.activeWorkContextBlock, red, outRed) }
+      : {}),
     prompt: redactOutboundWireText(req.prompt, red, outRed),
     ...(req.history ? { history: redactModelHistoryForWire(req.history, red, outRed) } : {}),
   };

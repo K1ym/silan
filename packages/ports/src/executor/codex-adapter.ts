@@ -5,7 +5,13 @@ import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { Codex, type CodexOptions, type ThreadEvent, type ThreadOptions } from "@openai/codex-sdk";
 import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../../../secrets/src/index.ts";
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
-import { formatExternalExecutorHistory, sanitizeExternalExecutorStepRequest } from "./s2-adapter-helpers.ts";
+import {
+  buildNativeSessionArtifactId,
+  formatExternalActiveWorkTailBlock,
+  formatExternalExecutorHistory,
+  resolveNativeSessionStorageTarget,
+  sanitizeExternalExecutorStepRequest,
+} from "./s2-adapter-helpers.ts";
 import {
   buildWhitelistedEnv,
   createExecutorStreamRedactors,
@@ -161,7 +167,8 @@ child.on("error", () => process.exit(127));
  * Production ExecutorPort over @openai/codex-sdk (Apache-2.0, Wave E2 `--unshare-all` parity).
  * Enforces scratch cwd (or consented disposable worktree), Rank-8 `ExecutorIsolationLauncher`,
  * `config.mcp_servers` -> `/run/silan/mcp.sock`, incremental `item.updated` streaming deduped
- * against `item.completed`, `@earendil-works/pi-ai` `calculateCost`, and Bot-KEK sessions.
+ * against `item.completed`, `@earendil-works/pi-ai` `calculateCost`, and Space/Bot-KEK sessions
+ * (B1 phase-1 continuity scope: `S2 <-> Pi <-> Codex`).
  */
 export class CodexExecutorAdapter implements ExecutorPort {
   readonly recordsSpendDirectly = false;
@@ -203,6 +210,7 @@ export class CodexExecutorAdapter implements ExecutorPort {
     const activeScanner = req.scanner ?? this.scanner;
     req = sanitizeExternalExecutorStepRequest(req, activeScanner, activeRedactor);
     if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before codex dispatch");
+    const sessionTarget = resolveNativeSessionStorageTarget(req);
 
     const startMs = this.nowMs();
     const isolatedHome = createIsolatedTempDir("silan-codex-home-");
@@ -213,21 +221,31 @@ export class CodexExecutorAdapter implements ExecutorPort {
     const codexHome = path.join(isolatedHome.dir, "codex");
     fs.mkdirSync(codexHome, { recursive: true, mode: 0o700 });
 
-    const botCmp = req.botCompartmentId;
-    const canPersistSession = Boolean(this.envelopeStore && botCmp);
+    const canPersistSession = Boolean(this.envelopeStore && sessionTarget);
     let restoredForResume = false;
     if (canPersistSession && req.resumeSessionId) {
-      const artifactId = `codex_${sha256Text(req.resumeSessionId).slice(0, 24)}`;
+      const artifactId = buildNativeSessionArtifactId("codex", req.resumeSessionId, sessionTarget!.normalizedSlotKey);
       const saved = this.envelopeStore!.loadCompartmentArtifact<{
-        ownership?: { ownerSpaceId?: string | null; ownerBotId?: string; runId?: string | null };
+        ownership?: {
+          ownerSpaceId?: string | null;
+          ownerBotId?: string | null;
+          runId?: string | null;
+          slotKey?: string;
+        };
         files?: Record<string, string>;
-      }>(botCmp!, "sessions", artifactId);
+      }>(sessionTarget!.compartmentId, "sessions", artifactId);
       const expectedSpaceId = req.spaceId ?? null;
+      const expectedOwnerBotId = req.botId ?? "brain";
       const own = saved?.ownership;
+      const slotMatches =
+        sessionTarget!.normalizedSlotKey !== undefined
+          ? own?.slotKey === sessionTarget!.normalizedSlotKey
+          : own?.slotKey === undefined;
       const ownershipValid =
-        own && typeof own === "object"
-          ? own.ownerBotId === req.botId && (own.ownerSpaceId ?? null) === expectedSpaceId
-          : expectedSpaceId === null;
+        slotMatches &&
+        (own && typeof own === "object"
+          ? (own.ownerBotId ?? "brain") === expectedOwnerBotId && (own.ownerSpaceId ?? null) === expectedSpaceId
+          : expectedSpaceId === null);
       if (saved?.files && ownershipValid) {
         restoreSessionFiles(codexHome, saved.files);
         restoredForResume = true;
@@ -318,11 +336,17 @@ export class CodexExecutorAdapter implements ExecutorPort {
       const historyBlock = isResumingSession
         ? ""
         : formatExternalExecutorHistory(req.history, { currentPrompt: req.prompt });
+      const activeWorkTailBlock = formatExternalActiveWorkTailBlock(req.activeWorkContextBlock, {
+        scanner: activeScanner,
+        redactor: activeRedactor,
+        outboundRedactor: req.outboundRedactor,
+      });
       const combinedPrompt = [
         req.staticSystemPrefix,
         req.dynamicContext ? `\n[Context Manifest]\n${req.dynamicContext}` : "",
         ...(historyBlock ? [`\n${historyBlock}`] : []),
         `\n[Task]\n${req.prompt}`,
+        ...(activeWorkTailBlock ? [`\n${activeWorkTailBlock}`] : []),
       ].join("\n");
 
       const streamed = await thread.runStreamed(combinedPrompt, {
@@ -410,9 +434,9 @@ export class CodexExecutorAdapter implements ExecutorPort {
       threadId = threadId ?? thread.id ?? undefined;
       if (canPersistSession && threadId) {
         const files = collectSessionFiles(codexHome);
-        const artifactId = `codex_${sha256Text(threadId).slice(0, 24)}`;
+        const artifactId = buildNativeSessionArtifactId("codex", threadId, sessionTarget!.normalizedSlotKey);
         this.envelopeStore!.saveCompartmentArtifact(
-          botCmp!,
+          sessionTarget!.compartmentId,
           "sessions",
           artifactId,
           {
@@ -420,6 +444,7 @@ export class CodexExecutorAdapter implements ExecutorPort {
               ownerSpaceId: req.spaceId ?? null,
               ownerBotId: req.botId ?? "brain",
               runId: req.runId ?? null,
+              ...(sessionTarget!.normalizedSlotKey !== undefined ? { slotKey: sessionTarget!.normalizedSlotKey } : {}),
             },
             threadId,
             files,

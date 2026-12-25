@@ -94,6 +94,14 @@ export interface ExecutorStepRequest {
   compartmentId: string;
   botId: string | null;
   botCompartmentId?: string;
+  /** Optional compartment ID for native external executor session persistence (defaults to `botCompartmentId`). */
+  nativeSessionCompartmentId?: string;
+  /** Optional safe slot key scoping native external executor sessions inside `nativeSessionCompartmentId`. */
+  nativeSessionSlotKey?: string;
+  /** Optional domain-neutral active-work tail context block appended deterministically at the prompt tail. */
+  activeWorkContextBlock?: string;
+  /** Optional delegation nesting depth (0 = root turn, 1 = direct child delegation; >=2 rejected by guard). */
+  delegationDepth?: number;
   provider: string;
   modelId: string;
   staticSystemPrefix: string;
@@ -358,6 +366,7 @@ export function assertOutboundPromptClean(
       | "s2ExtraGuidelines"
       | "s2PromptBundle"
       | "dynamicContext"
+      | "activeWorkContextBlock"
       | "prompt"
       | "history"
     >
@@ -373,6 +382,7 @@ export function assertOutboundPromptClean(
     ...(req.s2WorkspaceSummary?.capabilitiesSummary ?? []),
     ...(req.s2ExtraGuidelines ?? []),
     req.dynamicContext,
+    req.activeWorkContextBlock,
     ...selectedHistory.map((e) => e.text),
     req.prompt,
   ];

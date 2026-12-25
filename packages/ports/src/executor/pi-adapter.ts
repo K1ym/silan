@@ -22,7 +22,14 @@ import { zeroBuffer, type OutputRedactor, type PreSendSecretScanner } from "../.
 import type { CompartmentEnvelopeStore } from "../effects/envelope-store.ts";
 import { createOpenAiCompatibleProvider } from "../model/openai-compatible.ts";
 import { BudgetExceededError } from "../model/spend-tracker.ts";
-import { formatExternalExecutorHistory, sanitizeExternalExecutorStepRequest } from "./s2-adapter-helpers.ts";
+import {
+  buildNativeSessionArtifactId,
+  formatExternalActiveWorkTailBlock,
+  formatExternalExecutorHistory,
+  resolveNativeSessionStorageTarget,
+  sanitizeExternalExecutorStepRequest,
+  type ResolvedNativeSessionTarget,
+} from "./s2-adapter-helpers.ts";
 import {
   createExecutorStreamRedactors,
   createIsolatedTempDir,
@@ -106,7 +113,12 @@ function extractLastAssistantText(session: Pick<AgentSession, "messages">): stri
 }
 
 interface StoredPiSession {
-  ownership?: { ownerSpaceId?: string | null; ownerBotId?: string; runId?: string | null };
+  ownership?: {
+    ownerSpaceId?: string | null;
+    ownerBotId?: string | null;
+    runId?: string | null;
+    slotKey?: string;
+  };
   sessionId?: string;
   header?: SessionHeader | null;
   entries?: SessionEntry[];
@@ -152,31 +164,55 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
     return { available: true };
   }
 
-  private loadVerifiedResumeSession(req: ExecutorStepRequest): { sessionId: string; header?: SessionHeader | null; entries: SessionEntry[] } | undefined {
-    if (!this.envelopeStore || !req.botCompartmentId || !req.resumeSessionId) return undefined;
-    const artifactId = `pi_${sha256Text(req.resumeSessionId).slice(0, 24)}`;
-    const saved = this.envelopeStore.loadCompartmentArtifact<StoredPiSession>(req.botCompartmentId, "sessions", artifactId);
+  private loadVerifiedResumeSession(
+    req: ExecutorStepRequest,
+    sessionTarget: ResolvedNativeSessionTarget | null,
+  ): { sessionId: string; header?: SessionHeader | null; entries: SessionEntry[] } | undefined {
+    if (!this.envelopeStore || !sessionTarget || !req.resumeSessionId) return undefined;
+    const artifactId = buildNativeSessionArtifactId("pi", req.resumeSessionId, sessionTarget.normalizedSlotKey);
+    const saved = this.envelopeStore.loadCompartmentArtifact<StoredPiSession>(
+      sessionTarget.compartmentId,
+      "sessions",
+      artifactId,
+    );
     const expectedSpaceId = req.spaceId ?? null;
+    const expectedOwnerBotId = req.botId ?? "brain";
     const own = saved?.ownership;
+    const slotMatches =
+      sessionTarget.normalizedSlotKey !== undefined
+        ? own?.slotKey === sessionTarget.normalizedSlotKey
+        : own?.slotKey === undefined;
     const ownershipValid =
-      own && typeof own === "object"
-        ? own.ownerBotId === req.botId && (own.ownerSpaceId ?? null) === expectedSpaceId
-        : expectedSpaceId === null;
+      slotMatches &&
+      (own && typeof own === "object"
+        ? (own.ownerBotId ?? "brain") === expectedOwnerBotId && (own.ownerSpaceId ?? null) === expectedSpaceId
+        : expectedSpaceId === null);
     if (saved && ownershipValid && Array.isArray(saved.entries) && saved.entries.length > 0) {
       return { sessionId: saved.sessionId ?? req.resumeSessionId, header: saved.header ?? null, entries: saved.entries };
     }
     return undefined;
   }
 
-  private saveSessionSnapshot(req: ExecutorStepRequest, sessionId: string, header: SessionHeader | null, entries: SessionEntry[]): void {
-    if (!this.envelopeStore || !req.botCompartmentId || !sessionId) return;
-    const artifactId = `pi_${sha256Text(sessionId).slice(0, 24)}`;
+  private saveSessionSnapshot(
+    req: ExecutorStepRequest,
+    sessionTarget: ResolvedNativeSessionTarget | null,
+    sessionId: string,
+    header: SessionHeader | null,
+    entries: SessionEntry[],
+  ): void {
+    if (!this.envelopeStore || !sessionTarget || !sessionId) return;
+    const artifactId = buildNativeSessionArtifactId("pi", sessionId, sessionTarget.normalizedSlotKey);
     this.envelopeStore.saveCompartmentArtifact(
-      req.botCompartmentId,
+      sessionTarget.compartmentId,
       "sessions",
       artifactId,
       {
-        ownership: { ownerSpaceId: req.spaceId ?? null, ownerBotId: req.botId ?? "brain", runId: req.runId ?? null },
+        ownership: {
+          ownerSpaceId: req.spaceId ?? null,
+          ownerBotId: req.botId ?? "brain",
+          runId: req.runId ?? null,
+          ...(sessionTarget.normalizedSlotKey !== undefined ? { slotKey: sessionTarget.normalizedSlotKey } : {}),
+        },
         sessionId,
         header,
         entries,
@@ -190,23 +226,35 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
     const activeScanner = req.scanner ?? this.scanner;
     req = sanitizeExternalExecutorStepRequest(req, activeScanner, activeRedactor);
     if (req.signal.aborted) throw new Error("ExecutorAborted: signal already aborted before pi session");
+    const sessionTarget = resolveNativeSessionStorageTarget(req);
 
     if (!this.hasCustomSessionFactory && !this.configureModelRuntime && req.isolationLauncher) {
-      return this.executeInConfinedWorker(req, activeRedactor);
+      return this.executeInConfinedWorker(req, sessionTarget, activeScanner, activeRedactor);
     }
-    return this.executeInProcess(req, activeRedactor);
+    return this.executeInProcess(req, sessionTarget, activeScanner, activeRedactor);
   }
 
-  private async executeInConfinedWorker(req: ExecutorStepRequest, activeRedactor?: OutputRedactor): Promise<ExecutorStepResult> {
+  private async executeInConfinedWorker(
+    req: ExecutorStepRequest,
+    sessionTarget: ResolvedNativeSessionTarget | null,
+    activeScanner?: PreSendSecretScanner,
+    activeRedactor?: OutputRedactor,
+  ): Promise<ExecutorStepResult> {
     const startMs = this.nowMs();
     const useWorktree = Boolean(req.worktreeDir && req.capCeiling.allowFileWrite);
     const isolatedCwd = useWorktree
       ? { cwd: req.worktreeDir!, isTemp: false, cleanup: () => {} }
       : prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
-    const resumeSession = this.loadVerifiedResumeSession(req);
+    const resumeSession = this.loadVerifiedResumeSession(req, sessionTarget);
     const historyContext = resumeSession
       ? ""
       : formatExternalExecutorHistory(req.history, { currentPrompt: req.prompt });
+    const activeWorkTailBlock = formatExternalActiveWorkTailBlock(req.activeWorkContextBlock, {
+      scanner: activeScanner,
+      redactor: activeRedactor,
+      outboundRedactor: req.outboundRedactor,
+    });
+    const workerPrompt = activeWorkTailBlock ? `${req.prompt}\n\n${activeWorkTailBlock}` : req.prompt;
     const keyBuf = resolveStepApiKeyBuffer(req);
     const streamRedactors = createExecutorStreamRedactors(req.onEvent, activeRedactor);
     let launch: ExecutorIsolationLaunchResult | null = null;
@@ -278,7 +326,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
         staticSystemPrefix: req.staticSystemPrefix,
         dynamicContext: req.dynamicContext,
         ...(historyContext ? { historyContext } : {}),
-        prompt: req.prompt,
+        prompt: workerPrompt,
         cwd: isolatedCwd.cwd,
         agentDir: "/tmp/silan-pi-agent",
         maxCostUsd: Math.min(req.maxCostUsd, req.capCeiling.maxSpendUsdPerTurn),
@@ -320,7 +368,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
             req.onUsageObserved?.({ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd: Number(costUsd.toFixed(6)), usageOrigin: "reported" });
           } else if (ev.type === "session_snapshot" && typeof ev.sessionId === "string") {
             capturedSid = ev.sessionId;
-            this.saveSessionSnapshot(req, ev.sessionId, (ev.header as SessionHeader | null) ?? null, (ev.entries as SessionEntry[]) ?? []);
+            this.saveSessionSnapshot(req, sessionTarget, ev.sessionId, (ev.header as SessionHeader | null) ?? null, (ev.entries as SessionEntry[]) ?? []);
           } else if (ev.type === "error" && typeof ev.message === "string") {
             workerError = ev.message;
           }
@@ -350,7 +398,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       return {
         text: safeText,
         ...(structuredPayload ? { structuredPayload } : {}),
-        ...(this.envelopeStore && req.botCompartmentId && capturedSid ? { sessionId: capturedSid } : {}),
+        ...(this.envelopeStore && sessionTarget && capturedSid ? { sessionId: capturedSid } : {}),
         toolTranscripts,
         usage: { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd: actualCost, durationMs: Math.max(0, this.nowMs() - startMs) },
         usageOrigin: hasReportedUsage ? "reported" : "unavailable",
@@ -367,15 +415,25 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
     }
   }
 
-  private async executeInProcess(req: ExecutorStepRequest, activeRedactor?: OutputRedactor): Promise<ExecutorStepResult> {
+  private async executeInProcess(
+    req: ExecutorStepRequest,
+    sessionTarget: ResolvedNativeSessionTarget | null,
+    activeScanner?: PreSendSecretScanner,
+    activeRedactor?: OutputRedactor,
+  ): Promise<ExecutorStepResult> {
     const startMs = this.nowMs();
     const isolatedCwd = prepareIsolatedCwd(req.mountedFolders, { forceScratchCwd: true });
     const agentDir = createIsolatedTempDir("silan-pi-agent-");
     const filteredCustomTools = filterPiCustomTools(this.customTools, req.allowedTools, req.capCeiling);
-    const resumeSession = this.loadVerifiedResumeSession(req);
+    const resumeSession = this.loadVerifiedResumeSession(req, sessionTarget);
     const historyContext = resumeSession
       ? ""
       : formatExternalExecutorHistory(req.history, { currentPrompt: req.prompt });
+    const activeWorkTailBlock = formatExternalActiveWorkTailBlock(req.activeWorkContextBlock, {
+      scanner: activeScanner,
+      redactor: activeRedactor,
+      outboundRedactor: req.outboundRedactor,
+    });
     let sessionManager = SessionManager.inMemory(isolatedCwd.cwd);
     if (resumeSession) {
       const fileEntries: FileEntry[] = resumeSession.header ? [resumeSession.header, ...resumeSession.entries] : resumeSession.entries;
@@ -513,6 +571,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
         req.dynamicContext ? `[Context Manifest]\n${req.dynamicContext}` : "",
         historyContext,
         `[Task]\n${req.prompt}${schemaNote}`,
+        activeWorkTailBlock,
       ].filter(Boolean).join("\n\n");
 
       await session.prompt(fullPrompt);
@@ -538,7 +597,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       const safeText = redactExecutorText(finalRaw.trim(), activeRedactor);
       const structuredPayload = parseStructuredPayload(safeText);
       const sid = session.sessionId;
-      if (sid) this.saveSessionSnapshot(req, sid, sessionManager.getHeader?.() ?? null, sessionManager.getEntries?.() ?? []);
+      if (sid) this.saveSessionSnapshot(req, sessionTarget, sid, sessionManager.getHeader?.() ?? null, sessionManager.getEntries?.() ?? []);
 
       const actualCost = Number(Math.max(0, costUsd).toFixed(6));
       if (!hasReportedUsage) req.onUsageObserved?.({ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd: actualCost, usageOrigin: "unavailable" });
@@ -548,7 +607,7 @@ export class PiCodingExecutorAdapter implements ExecutorPort {
       return {
         text: safeText,
         ...(structuredPayload ? { structuredPayload } : {}),
-        ...(this.envelopeStore && req.botCompartmentId && sid ? { sessionId: sid } : {}),
+        ...(this.envelopeStore && sessionTarget && sid ? { sessionId: sid } : {}),
         toolTranscripts,
         usage: { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd: actualCost, durationMs: Math.max(0, this.nowMs() - startMs) },
         usageOrigin: hasReportedUsage ? "reported" : "unavailable",
