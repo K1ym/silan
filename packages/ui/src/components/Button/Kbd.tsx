@@ -30,8 +30,12 @@ function ReturnKeyGlyph() {
 
 export function Kbd({ ref, children, className, ...rest }: KbdProps) {
   const isReturnGlyph = typeof children === "string" && children.trim() === "↵";
+  const isDecorative = rest["aria-hidden"] === true || rest["aria-hidden"] === "true";
+  const ariaLabel =
+    isReturnGlyph && !isDecorative && !rest["aria-label"] ? "回车" : rest["aria-label"];
+
   return (
-    <kbd ref={ref} className={cx(styles.kbd, className)} {...rest}>
+    <kbd ref={ref} className={cx(styles.kbd, className)} {...rest} aria-label={ariaLabel}>
       {isReturnGlyph ? <ReturnKeyGlyph /> : children}
     </kbd>
   );

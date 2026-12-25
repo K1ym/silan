@@ -368,7 +368,7 @@
   }
 
   @media (max-width: 1023px) {
-    .dockTriggerBtn,
+    .dockControlStrip,
     .dockedRightPane {
       display: none;
     }

@@ -72,7 +72,7 @@ export function Button({
 
   const shortcutNode =
     shortcut === undefined || shortcut === null ? null : typeof shortcut === "string" ? (
-      <Kbd>{shortcut}</Kbd>
+      <Kbd aria-hidden="true">{shortcut}</Kbd>
     ) : (
       shortcut
     );

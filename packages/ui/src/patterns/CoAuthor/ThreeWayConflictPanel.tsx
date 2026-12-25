@@ -1,4 +1,5 @@
 import type { HTMLAttributes, ReactNode, Ref } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Badge, Button, Icon } from "../../components/index.ts";
 import { cx } from "../../foundation/index.ts";
 import styles from "./CoAuthor.module.css";
@@ -78,6 +79,13 @@ function resolutionLabel(state: ThreeWayConflictResolutionState): string {
   return "";
 }
 
+function resolutionAnnouncementPrefix(state: ThreeWayConflictResolutionState): string {
+  if (state === "kept_human") return "已保留你的版本。";
+  if (state === "accepted_agent") return "已采纳 Silan 提议版本。";
+  if (state === "merged_manually") return "已手动合并两版文字。";
+  return "";
+}
+
 /**
  * Pattern 1C: Inline embedded two-column 409 three-way conflict resolution panel
  * (docs/design/patterns/coauthor-delegation.md §1, locked #P1 = A, C-1 revision_conflict + C-4 NoteBlockConflictDiff).
@@ -110,6 +118,58 @@ export function ThreeWayConflictPanel({
     conflicts.length <= 1
       ? "这段文字有两处同时改动，已为你保留两个版本"
       : `有 ${conflicts.length} 处段落同时改动，已为你保留双方版本`;
+
+  const resolvedRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const firstActionRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const prevStatesRef = useRef<Map<string, ThreeWayConflictResolutionState> | null>(null);
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
+
+  useEffect(() => {
+    const prev = prevStatesRef.current;
+    const nextMap = new Map<string, ThreeWayConflictResolutionState>();
+    for (const item of conflicts) {
+      nextMap.set(item.blockId, item.resolutionState);
+    }
+
+    if (prev === null) {
+      prevStatesRef.current = nextMap;
+      return;
+    }
+
+    let newlyResolvedIndex = -1;
+    let newlyResolvedItem: ThreeWayConflictBlockItem | null = null;
+    for (let i = 0; i < conflicts.length; i += 1) {
+      const item = conflicts[i]!;
+      const prevState = prev.get(item.blockId);
+      if (prevState === "unresolved" && item.resolutionState !== "unresolved") {
+        newlyResolvedIndex = i;
+        newlyResolvedItem = item;
+        break;
+      }
+    }
+
+    prevStatesRef.current = nextMap;
+
+    if (!newlyResolvedItem) {
+      if (resolvedCount === 0) {
+        setLiveAnnouncement("");
+      }
+      return;
+    }
+
+    const nextUnresolved =
+      conflicts.slice(newlyResolvedIndex + 1).find((c) => c.resolutionState === "unresolved") ??
+      conflicts.slice(0, newlyResolvedIndex).find((c) => c.resolutionState === "unresolved");
+
+    if (nextUnresolved) {
+      firstActionRefs.current.get(nextUnresolved.blockId)?.focus();
+    } else {
+      resolvedRowRefs.current.get(newlyResolvedItem.blockId)?.focus();
+    }
+
+    const prefix = resolutionAnnouncementPrefix(newlyResolvedItem.resolutionState);
+    setLiveAnnouncement(`${prefix}已解决 ${resolvedCount} 处冲突，剩余 ${unresolvedCount} 处。`);
+  }, [conflicts, resolvedCount, unresolvedCount]);
 
   return (
     <section
@@ -157,6 +217,14 @@ export function ThreeWayConflictPanel({
             return (
               <div
                 key={item.blockId}
+                ref={(node) => {
+                  if (node) {
+                    resolvedRowRefs.current.set(item.blockId, node);
+                  } else {
+                    resolvedRowRefs.current.delete(item.blockId);
+                  }
+                }}
+                tabIndex={-1}
                 data-conflict-block={item.blockId}
                 data-resolution-state={item.resolutionState}
                 className={styles.resolvedRow}
@@ -196,6 +264,13 @@ export function ThreeWayConflictPanel({
                   </div>
 
                   <Button
+                    ref={(node) => {
+                      if (node) {
+                        firstActionRefs.current.set(item.blockId, node);
+                      } else {
+                        firstActionRefs.current.delete(item.blockId);
+                      }
+                    }}
                     size="sm"
                     variant="primary"
                     className={styles.paneAction}
@@ -252,8 +327,9 @@ export function ThreeWayConflictPanel({
 
       {manualMergeSlot ? <div className={styles.manualMergeWrap}>{manualMergeSlot}</div> : null}
 
-      <div className={styles.srOnly} aria-live="polite">
-        {resolvedCount > 0 ? `已解决 ${resolvedCount} 处冲突，剩余 ${unresolvedCount} 处。` : ""}
+      <div className={styles.srOnly} aria-live="polite" data-conflict-live-region="">
+        {liveAnnouncement ||
+          (resolvedCount > 0 ? `已解决 ${resolvedCount} 处冲突，剩余 ${unresolvedCount} 处。` : "")}
       </div>
     </section>
   );

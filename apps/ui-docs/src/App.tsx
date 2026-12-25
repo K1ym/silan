@@ -71,6 +71,7 @@ function readInitialQuery(): {
   theme: ThemeMode;
   motion: MotionMode;
   srcMode: SourceIconPreviewMode;
+  viewport: ViewportMode;
   selected: ViewSelection;
   query: string;
 } {
@@ -79,11 +80,13 @@ function readInitialQuery(): {
   const rawTheme = params.get("theme");
   const rawMotion = params.get("motion");
   const rawSrc = params.get("src");
+  const rawVp = params.get("vp");
   return {
     preview,
     theme: rawTheme === "dark" ? "dark" : "light",
     motion: rawMotion === "reduced" ? "reduced" : "full",
     srcMode: rawSrc === "silent" ? "silent" : "cached",
+    viewport: rawVp === "mobile" || rawVp === "tablet" ? rawVp : "desktop",
     selected: params.get("selected") ?? "all",
     query: params.get("q") ?? "",
   };
@@ -185,6 +188,7 @@ function StageContent({
   filteredComponents,
   filteredTokens,
   sourceIconMode,
+  canDockRight,
   onSourceIconModeChange,
   onInspectComponent,
 }: {
@@ -193,15 +197,16 @@ function StageContent({
   filteredComponents: readonly ManifestComponent[];
   filteredTokens: readonly string[];
   sourceIconMode: SourceIconPreviewMode;
+  canDockRight: boolean;
   onSourceIconModeChange: (mode: SourceIconPreviewMode) => void;
   onInspectComponent?: (id: string) => void;
 }) {
   if (selected === "tokens") {
     return (
-      <section className={styles.card} aria-label="语义 Token 清单">
+      <section className={styles.card} aria-label="语义变量清单">
         <div className={styles.cardHead}>
           <div className={styles.cardTitleRow}>
-            <h1 className={styles.cardTitle}>语义 Token 清单</h1>
+            <h1 className={styles.cardTitle}>语义变量清单</h1>
             <Badge variant="outline">
               {filteredTokens.length} / {manifestTokens.length}
             </Badge>
@@ -271,6 +276,7 @@ function StageContent({
       {isPatternsLayerView ? (
         <PatternsLab
           sourceIconMode={sourceIconMode}
+          canDockRight={canDockRight}
           onSourceIconModeChange={onSourceIconModeChange}
         />
       ) : null}
@@ -294,7 +300,7 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>(initial.theme);
   const [motion, setMotion] = useState<MotionMode>(initial.motion);
   const [sourceIconMode, setSourceIconMode] = useState<SourceIconPreviewMode>(initial.srcMode);
-  const [viewport, setViewport] = useState<ViewportMode>("desktop");
+  const [viewport, setViewport] = useState<ViewportMode>(initial.viewport);
   const [selected, setSelected] = useState<ViewSelection>(initial.selected);
   const [query, setQuery] = useState(initial.query);
 
@@ -338,6 +344,7 @@ export function App() {
             filteredComponents={filteredComponents}
             filteredTokens={filteredTokens}
             sourceIconMode={sourceIconMode}
+            canDockRight={viewport === "desktop"}
             onSourceIconModeChange={setSourceIconMode}
             onInspectComponent={(id) => setSelected(id)}
           />
@@ -346,7 +353,7 @@ export function App() {
     );
   }
 
-  const previewSrc = `?preview=1&theme=${encodeURIComponent(theme)}&motion=${encodeURIComponent(motion)}&src=${encodeURIComponent(sourceIconMode)}&selected=${encodeURIComponent(selected)}&q=${encodeURIComponent(query)}`;
+  const previewSrc = `?preview=1&theme=${encodeURIComponent(theme)}&motion=${encodeURIComponent(motion)}&src=${encodeURIComponent(sourceIconMode)}&vp=${encodeURIComponent(viewport)}&selected=${encodeURIComponent(selected)}&q=${encodeURIComponent(query)}`;
 
   return (
     <Tooltip.Provider delay={450} timeout={300}>
@@ -358,7 +365,7 @@ export function App() {
             <span className={styles.brandSep}>/</span>
             <span className={styles.brandSub}>UI Studio</span>
             <Badge variant="outline">
-              {manifestComponents.length} 组件 · {manifestTokens.length} Tokens
+              {manifestComponents.length} 组件 · {manifestTokens.length} 语义变量
             </Badge>
           </div>
 
@@ -454,12 +461,12 @@ export function App() {
             <Input
               variant="subtle"
               size="sm"
-              aria-label="筛选组件或 Token"
+              aria-label="筛选组件或语义变量"
               leading={<Icon name="search" size="xs" />}
               clearable
               value={query}
               onValueChange={setQuery}
-              placeholder="筛选组件或 Token…"
+              placeholder="筛选组件或语义变量…"
             />
 
             <div className={styles.navSection}>
@@ -546,6 +553,7 @@ export function App() {
                   filteredComponents={filteredComponents}
                   filteredTokens={filteredTokens}
                   sourceIconMode={sourceIconMode}
+                  canDockRight
                   onSourceIconModeChange={setSourceIconMode}
                   onInspectComponent={(id) => setSelected(id)}
                 />

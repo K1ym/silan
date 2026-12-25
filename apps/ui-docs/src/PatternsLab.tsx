@@ -135,9 +135,12 @@ const INITIAL_CONFLICT: ThreeWayConflictBlockItem = {
 
 export function PatternsLab({
   sourceIconMode,
+  canDockRight = true,
   onSourceIconModeChange,
 }: {
   sourceIconMode: SourceIconPreviewMode;
+  /** Upper layout shell passes false below 1024px (CSS also hides strip + right pane below 1024px). */
+  canDockRight?: boolean;
   onSourceIconModeChange: (mode: SourceIconPreviewMode) => void;
 }) {
   const noteIcon: AiSourceIconSpec | null =
@@ -169,7 +172,9 @@ export function PatternsLab({
     "四分控制就绪：点击任一控制卡片，或打开不可逆「彻底遗忘」安全确认框（初始焦点强锁取消）。",
   );
   const [p2ForgetOpen, setP2ForgetOpen] = useState(false);
-  const forgetTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const headerForgetTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const cardForgetTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const activeForgetTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   // Pattern 3 state
   const [p3Conn, setP3Conn] = useState<ObserverConnectionState>("reconnecting");
@@ -430,11 +435,14 @@ export function PatternsLab({
             </p>
           </div>
           <Button
-            ref={forgetTriggerRef}
+            ref={headerForgetTriggerRef}
             size="sm"
             variant="danger-ghost"
             leading={<Icon name="trash-2" size="xs" />}
-            onClick={() => setP2ForgetOpen(true)}
+            onClick={() => {
+              activeForgetTriggerRef.current = headerForgetTriggerRef.current;
+              setP2ForgetOpen(true);
+            }}
           >
             唤起「彻底遗忘」确认框
           </Button>
@@ -543,7 +551,11 @@ export function PatternsLab({
                   boundaryNote: "边界：区分「归档」，不含已外发副本。",
                   triggerLabel: "打开确认框",
                   enabled: true,
-                  onTrigger: () => setP2ForgetOpen(true),
+                  triggerRef: cardForgetTriggerRef,
+                  onTrigger: () => {
+                    activeForgetTriggerRef.current = cardForgetTriggerRef.current;
+                    setP2ForgetOpen(true);
+                  },
                 },
               ]}
               feedbackSlot={<div className={styles.feedbackBox}>{p2Feedback}</div>}
@@ -555,7 +567,7 @@ export function PatternsLab({
           open={p2ForgetOpen}
           targetName="个人体检记录"
           externalCopyBoundaryNote="此前已发送给他人或导出到其他位置的副本不受影响。"
-          returnFocusRef={forgetTriggerRef}
+          returnFocusRef={activeForgetTriggerRef}
           onArchiveInstead={() => {
             setP2ForgetOpen(false);
             setP2Feedback("已改为「归档」收纳「个人体检记录」，随时可重新唤醒。");
@@ -693,7 +705,7 @@ export function PatternsLab({
 
           <DockableLiveActivityShell
             dockMode={p3DockMode}
-            canDockRight
+            canDockRight={canDockRight}
             onDockModeChange={setP3DockMode}
             liveBarSlot={
               <LiveActivityBar
@@ -701,9 +713,12 @@ export function PatternsLab({
                 docked
                 paused={p3Paused}
                 expanded={p3DockMode === "inline_expanded"}
-                onExpandedChange={(open) => setP3DockMode(open ? "inline_expanded" : "collapsed")}
+                onExpandedChange={(open) =>
+                  // Expanding the collapsed bar while docked_right restores inline_expanded cleanly
+                  setP3DockMode(open ? "inline_expanded" : "collapsed")
+                }
                 stepLabel={
-                  p3DockMode === "docked_right"
+                  canDockRight && p3DockMode === "docked_right"
                     ? "已在右侧槽位持续展示「客厅装修」进展"
                     : "正在整理「客厅装修」3 份报价单"
                 }

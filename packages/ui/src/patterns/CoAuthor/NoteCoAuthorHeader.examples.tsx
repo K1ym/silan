@@ -11,7 +11,7 @@ export function ColdPaperCoAuthorHeader() {
   const [syncState, setSyncState] = useState<NoteCoAuthorSyncState>({
     kind: "manual_edit_unread",
     savedRevision: 5,
-    savedAtLabel: "14:21 ",
+    savedAtLabel: "14:21",
   });
 
   return (
@@ -28,7 +28,7 @@ export function ColdPaperCoAuthorHeader() {
           size="sm"
           variant={syncState.kind === "manual_edit_unread" ? "primary" : "secondary"}
           onClick={() =>
-            setSyncState({ kind: "manual_edit_unread", savedRevision: 5, savedAtLabel: "14:21 " })
+            setSyncState({ kind: "manual_edit_unread", savedRevision: 5, savedAtLabel: "14:21" })
           }
         >
           手改未重读

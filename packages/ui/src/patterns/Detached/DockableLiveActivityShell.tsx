@@ -12,7 +12,10 @@ export interface DockableLiveActivityShellProps extends HTMLAttributes<HTMLEleme
   dockMode: DockableLiveActivityMode;
   /** Locked #P3 = A: explicit manual click only (auto-dock option B is retired). */
   dockPolicy?: "manual_only";
-  /** Wide desktop (>= 1024px) enables right-dock trigger; narrow viewports stay 100% inline. */
+  /**
+   * Wide desktop (>= 1024px) enables right-dock trigger; upper shells pass `canDockRight={false}`
+   * below 1024px (and CSS `@media (max-width: 1023px)` hides `.dockControlStrip` + `.dockedRightPane`).
+   */
   canDockRight?: boolean;
   onDockModeChange: (next: DockableLiveActivityMode) => void;
   dockRightLabel?: string;
@@ -38,6 +41,9 @@ function dockAnnouncement(mode: DockableLiveActivityMode): string {
  * (docs/design/patterns/detached-cross-device.md §1, locked #P3 = A).
  * - Guarantees 0px width difference between LiveActivityBar and PromptBar inside LiveActivityBar.Dock.
  * - Never auto-docks on long runs; only switches to `docked_right` when user explicitly clicks "停靠右侧".
+ * - Below 1024px, upper shells pass `canDockRight={false}` and CSS hides `.dockControlStrip` + `.dockedRightPane`;
+ *   if narrowed while `dockMode === "docked_right"`, expanding the collapsed bar via `onExpandedChange(true)`
+ *   gracefully restores `inline_expanded` through `onDockModeChange` so recovery is never locked out.
  * - Exposes `dockedSlot` cleanly for Stage 5 right sidebar mounting without pre-building a 3-column workbench.
  */
 export function DockableLiveActivityShell({

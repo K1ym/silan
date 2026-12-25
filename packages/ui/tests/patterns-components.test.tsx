@@ -51,10 +51,12 @@ describe("P2 Craft Polish (Shared Kbd return glyph & LiveActivityBar dot rail)",
 
     const kbd = screen.getByTestId("standalone-return");
     expect(kbd.textContent).toBe("");
+    expect(kbd.getAttribute("aria-label")).toBe("回车");
     expect(kbd.querySelector('[data-kbd-icon="corner-down-left"]')).toBeTruthy();
 
     const btn = screen.getByRole("button", { name: "确认执行" });
     expect(btn.textContent).not.toContain("↵");
+    expect(btn.querySelector("kbd")?.getAttribute("aria-label")).toBeNull();
     expect(btn.querySelector('kbd [data-kbd-icon="corner-down-left"]')).toBeTruthy();
     expect(container.querySelectorAll('[data-kbd-icon="corner-down-left"]').length).toBe(2);
   });
@@ -168,7 +170,7 @@ describe("Pattern 1 · Co-Author Handover & 409 Three-Way Conflict (#P1 = A)", (
             setTab(next);
             onTabChange(next);
           }}
-          syncState={{ kind: "manual_edit_unread", savedRevision: 5, savedAtLabel: "14:21 " }}
+          syncState={{ kind: "manual_edit_unread", savedRevision: 5, savedAtLabel: "14:21" }}
           onContinueWithLatest={onContinue}
           onKeepWritingAlone={onKeepWriting}
           onJumpToConflict={onJump}
@@ -183,6 +185,7 @@ describe("Pattern 1 · Co-Author Handover & 409 Three-Way Conflict (#P1 = A)", (
     expect(container.querySelector("[data-ai-source-icon]")).toBeNull();
     expect(screen.getByText("第 5 版")).toBeTruthy();
     expect(screen.getByText(/你刚手动保存了第 5 版/)).toBeTruthy();
+    expect(screen.getByText(/14:21 保存/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "先自己写" }));
     fireEvent.click(screen.getByRole("button", { name: "按最新版让 Silan 继续" }));
@@ -216,6 +219,20 @@ describe("Pattern 1 · Co-Author Handover & 409 Three-Way Conflict (#P1 = A)", (
     expect(screen.getByText(/有 2 处段落同时改动/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "前往逐段对照" }));
     expect(onJump).toHaveBeenCalledTimes(1);
+
+    // Omitted callbacks disable primary buttons to prevent silent no-op clicks
+    rerender(
+      <NoteCoAuthorHeader
+        title="花材进货核价单"
+        revision={6}
+        activeTab="body"
+        onTabChange={onTabChange}
+        syncState={{ kind: "manual_edit_unread", savedRevision: 6, savedAtLabel: "14:25" }}
+      />,
+    );
+    expect(
+      (screen.getByRole("button", { name: "按最新版让 Silan 继续" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 
   it("ThreeWayConflictPanel enforces locked #P1 = A inline two-column diff, adjacent surface intact badge, and 3 resolution actions", () => {
@@ -283,8 +300,88 @@ describe("Pattern 1 · Co-Author Handover & 409 Three-Way Conflict (#P1 = A)", (
         onOpenManualMerge={onOpenManualMerge}
       />,
     );
-    expect(screen.getByText(/已保留你的版本/)).toBeTruthy();
+    expect(screen.getByText(/已保留你的版本，另一版保留在历史快照中/)).toBeTruthy();
     expect(screen.getByText(/全部并发冲突已处理完成/)).toBeTruthy();
+    // [Major-3] Single resolved block receives focus on .resolvedRow and announces exact verdict
+    const resolvedRow = container.querySelector('[data-conflict-block="blk-1"]');
+    expect(resolvedRow?.getAttribute("tabindex")).toBe("-1");
+    expect(document.activeElement).toBe(resolvedRow);
+    expect(container.querySelector("[data-conflict-live-region]")?.textContent).toBe(
+      "已保留你的版本。已解决 1 处冲突，剩余 0 处。",
+    );
+  });
+
+  it("ThreeWayConflictPanel transfers keyboard focus to next unresolved block then final resolvedRow with exact semantic live announcements", () => {
+    const conflictA: ThreeWayConflictBlockItem = {
+      blockId: "blk-a",
+      conflictKind: "human_protected",
+      humanVersion: { text: "段落 A 人工手改版", savedAtLabel: "14:21 保存" },
+      agentProposal: { text: "段落 A 提议版", baseRevision: 4 },
+      resolutionState: "unresolved",
+    };
+    const conflictB: ThreeWayConflictBlockItem = {
+      blockId: "blk-b",
+      conflictKind: "modified",
+      humanVersion: { text: "段落 B 人工手改版", savedAtLabel: "14:22 保存" },
+      agentProposal: { text: "段落 B 提议版", baseRevision: 4 },
+      resolutionState: "unresolved",
+    };
+
+    const { container, rerender } = render(
+      <ThreeWayConflictPanel
+        baseRevision={4}
+        currentRevision={5}
+        preservedCleanBlockCount={4}
+        adjacentSurfaceIntact
+        conflicts={[conflictA, conflictB]}
+        onKeepHuman={() => {}}
+        onAcceptAgent={() => {}}
+        onOpenManualMerge={() => {}}
+      />,
+    );
+
+    // Resolving blk-a via accepted_agent moves focus to blk-b's first action button
+    rerender(
+      <ThreeWayConflictPanel
+        baseRevision={4}
+        currentRevision={6}
+        preservedCleanBlockCount={4}
+        adjacentSurfaceIntact
+        conflicts={[{ ...conflictA, resolutionState: "accepted_agent" }, conflictB]}
+        onKeepHuman={() => {}}
+        onAcceptAgent={() => {}}
+        onOpenManualMerge={() => {}}
+      />,
+    );
+    const nextActionBtn = container.querySelector(
+      '[data-conflict-block="blk-b"] [data-conflict-action="keep-human"]',
+    );
+    expect(document.activeElement).toBe(nextActionBtn);
+    expect(container.querySelector("[data-conflict-live-region]")?.textContent).toBe(
+      "已采纳 Silan 提议版本。已解决 1 处冲突，剩余 1 处。",
+    );
+
+    // Resolving final blk-b via merged_manually moves focus to blk-b's resolvedRow
+    rerender(
+      <ThreeWayConflictPanel
+        baseRevision={4}
+        currentRevision={7}
+        preservedCleanBlockCount={4}
+        adjacentSurfaceIntact
+        conflicts={[
+          { ...conflictA, resolutionState: "accepted_agent" },
+          { ...conflictB, resolutionState: "merged_manually" },
+        ]}
+        onKeepHuman={() => {}}
+        onAcceptAgent={() => {}}
+        onOpenManualMerge={() => {}}
+      />,
+    );
+    const finalResolvedRow = container.querySelector('[data-conflict-block="blk-b"]');
+    expect(document.activeElement).toBe(finalResolvedRow);
+    expect(container.querySelector("[data-conflict-live-region]")?.textContent).toBe(
+      "已手动合并两版文字。已解决 2 处冲突，剩余 0 处。",
+    );
   });
 });
 

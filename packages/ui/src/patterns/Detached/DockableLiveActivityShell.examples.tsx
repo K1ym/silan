@@ -31,11 +31,12 @@ export function DockableSameWidthActivityShell() {
   const [promptValue, setPromptValue] = useState("");
 
   const isInlineExpanded = dockMode === "inline_expanded";
+  const canDockRight = true; // Upper layout shells pass false below 1024px
 
   return (
     <DockableLiveActivityShell
       dockMode={dockMode}
-      canDockRight
+      canDockRight={canDockRight}
       onDockModeChange={setDockMode}
       liveBarSlot={
         <LiveActivityBar
@@ -43,9 +44,12 @@ export function DockableSameWidthActivityShell() {
           docked
           paused={paused}
           expanded={isInlineExpanded}
-          onExpandedChange={(open) => setDockMode(open ? "inline_expanded" : "collapsed")}
+          onExpandedChange={(open) =>
+            // Clicking the collapsed bar while docked_right restores inline_expanded gracefully
+            setDockMode(open ? "inline_expanded" : "collapsed")
+          }
           stepLabel={
-            dockMode === "docked_right"
+            canDockRight && dockMode === "docked_right"
               ? "已在右侧槽位持续展示「客厅装修」进展"
               : "正在整理「客厅装修」3 份报价单"
           }

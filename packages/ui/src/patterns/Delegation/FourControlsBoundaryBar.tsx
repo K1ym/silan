@@ -16,6 +16,7 @@ export interface FourControlActionDescriptor {
   readonly triggerLabel?: string;
   readonly enabled: boolean;
   readonly disabledReason?: string;
+  readonly triggerRef?: Ref<HTMLButtonElement>;
   readonly onTrigger: () => void;
 }
 
@@ -85,6 +86,7 @@ export function FourControlsBoundaryBar({
               <div className={styles.controlFoot}>
                 <span className={styles.controlMeta}>{action.footerMeta ?? meta.defaultMeta}</span>
                 <Button
+                  ref={action.triggerRef}
                   size="sm"
                   variant={isForget ? "danger-ghost" : "secondary"}
                   aria-disabled={!action.enabled ? "true" : undefined}

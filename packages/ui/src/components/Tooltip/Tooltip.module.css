@@ -36,7 +36,7 @@
     transform: translateY(-3px);
   }
 
-  .kbd {
+  .popup .kbd {
     display: inline-flex;
     align-items: center;
     justify-content: center;

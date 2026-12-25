@@ -124,6 +124,7 @@
 
   /* ── ThreeWayConflictPanel (Locked #P1 = A inline two-column diff, Level 2 elevated) ── */
   .conflictCard {
+    container-type: inline-size;
     background-color: var(--color-bg-elevated);
     border-radius: var(--radius-xl);
     box-shadow: var(--shadow-md);
@@ -271,6 +272,11 @@
     color: var(--color-text-secondary);
   }
 
+  .resolvedRow:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-accent-solid);
+    outline-offset: var(--focus-ring-offset);
+  }
+
   .resolvedLeft {
     display: inline-flex;
     align-items: center;
@@ -302,6 +308,12 @@
     clip-path: inset(50%);
     white-space: nowrap;
     border: 0;
+  }
+
+  @container (max-width: 599px) {
+    .conflictGrid {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   @media (max-width: 599px) {

@@ -113,7 +113,7 @@ export function NoteCoAuthorHeader({
               <TakeoverBanner
                 mode="manual_edit_unread"
                 title={`你刚手动保存了第 ${syncState.savedRevision} 版`}
-                description={`${syncState.savedAtLabel}保存 · Silan 尚未重读最新版本，不会覆盖你的手改段落。`}
+                description={`${syncState.savedAtLabel.trim()} 保存 · Silan 尚未重读最新版本，不会覆盖你的手改段落。`}
                 secondaryAction={
                   onKeepWritingAlone
                     ? { label: keepWritingAloneLabel, variant: "ghost", onClick: onKeepWritingAlone }
@@ -122,6 +122,7 @@ export function NoteCoAuthorHeader({
                 primaryAction={{
                   label: continueWithLatestLabel,
                   variant: "primary",
+                  disabled: !onContinueWithLatest,
                   onClick: () => onContinueWithLatest?.(),
                 }}
               />
@@ -141,6 +142,7 @@ export function NoteCoAuthorHeader({
                 primaryAction={{
                   label: jumpToConflictLabel,
                   variant: "secondary",
+                  disabled: !onJumpToConflict,
                   onClick: () => onJumpToConflict?.(),
                 }}
               />
