@@ -1,17 +1,26 @@
 {
   "compilerOptions": {
     "target": "ES2024",
-    "lib": ["ES2024", "DOM"],
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
     "strict": true,
-    "rootDir": "./src",
     "noEmit": true,
     "erasableSyntaxOnly": true,
-    "rewriteRelativeImportExtensions": true,
     "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true,
-    "types": []
+    "types": ["vite/client"],
+    "paths": {
+      "@silan/ui": ["../../packages/ui/src/index.ts"],
+      "@silan/ui/foundation": ["../../packages/ui/src/foundation/index.ts"],
+      "@silan/ui/foundation/tokens.css": ["../../packages/ui/src/foundation/tokens.css"],
+      "@silan/ui/brand": ["../../packages/ui/src/brand/index.ts"],
+      "@silan/ui/components": ["../../packages/ui/src/components/index.ts"],
+      "@silan/ui/ai": ["../../packages/ui/src/ai/index.ts"],
+      "@silan/ui/patterns": ["../../packages/ui/src/patterns/index.ts"]
+    }
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx"]
 }

@@ -1,0 +1,33 @@
+export { SilanDaemonClient } from "./daemon-client.ts";
+export {
+  buildRevokeGrantDecision,
+  buildSample409ConflictBlock,
+  mapDaemonGrants,
+  presetToGrantDecision,
+} from "./daemon-hydration.ts";
+export { findRealEntryIdForFiber, projectLedgerIntoWorkbenchState } from "./ledger-projection.ts";
+export { consumeSseStream, IncrementalSseParser } from "./sse-parser.ts";
+export { DaemonApiError } from "./types.ts";
+export type {
+  AuthSessionResponse,
+  DaemonClientOptions,
+  DaemonHealthResponse,
+  FiberResumeRequestInput,
+  NoteEditOperationInput,
+  PrivacyAuditDevice,
+  PrivacyAuditResponse,
+  RuntimeTurnJsonResult,
+  RuntimeTurnRequestInput,
+  SharedSpaceMemberView,
+  SharedSpacesListResponse,
+  SharedSpaceSummaryView,
+  SpaceFileEntry,
+  SpaceFileReadResponse,
+  SpaceFilesListResponse,
+  SseEventMessage,
+  WsTicketResponse,
+} from "./types.ts";
+export { WorkspaceController } from "./workspace-controller.ts";
+export type { WorkspaceControllerOptions } from "./workspace-controller.ts";
+export { DaemonWsClient } from "./ws-client.ts";
+export type { DaemonWsClientOptions, WsClientSocket } from "./ws-client.ts";
