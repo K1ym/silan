@@ -296,6 +296,908 @@
   ],
   "components": [
     {
+      "id": "ai/AgentProse",
+      "name": "AgentProse",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/MessageTurn/AgentProse.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "AgentProse",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "completedAnnouncement",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "reducedMotion",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "streamCharsPerSec",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "streaming",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "streamText",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "StreamingCodeAndCitation",
+          "file": "packages/ui/src/ai/MessageTurn/AgentProse.examples.tsx",
+          "exportName": "StreamingCodeAndCitation"
+        }
+      ]
+    },
+    {
+      "id": "ai/AiSourceIcon",
+      "name": "AiSourceIcon",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/SourceIcon/AiSourceIcon.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "AiSourceIcon",
+      "props": [
+        {
+          "name": "alt",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "decorative",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "iconNode",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "onLoadError",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onPresenceChange",
+          "type": "(visible: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLSpanElement>",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "AiSourceIconSize",
+          "required": false
+        },
+        {
+          "name": "spec",
+          "type": "AiSourceIconSpec | null",
+          "required": false
+        },
+        {
+          "name": "src",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "iconNode"
+      ],
+      "examples": [
+        {
+          "name": "DataDrivenAndSilentHide",
+          "file": "packages/ui/src/ai/SourceIcon/AiSourceIcon.examples.tsx",
+          "exportName": "DataDrivenAndSilentHide"
+        }
+      ]
+    },
+    {
+      "id": "ai/ApprovalCard",
+      "name": "ApprovalCard",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/ApprovalCard/ApprovalCard.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ApprovalCard",
+      "props": [
+        {
+          "name": "allowedTermOverridePresets",
+          "type": "readonly ApprovalTermOverridePreset[]",
+          "required": false
+        },
+        {
+          "name": "allowInPlaceTermOverride",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "approveOnceLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "boundarySummary",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "cancelLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "collapseDetailsLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "confirmLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "customExpiresAtMs",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "decisionState",
+          "type": "ApprovalDecisionState",
+          "required": true
+        },
+        {
+          "name": "detailsLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "detailsSlot",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "fiberId",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "horizon",
+          "type": "ApprovalTimeHorizon",
+          "required": true
+        },
+        {
+          "name": "isTermEdited",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onApprove",
+          "type": "() => void",
+          "required": true
+        },
+        {
+          "name": "onApproveOnceFallback",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onReject",
+          "type": "() => void",
+          "required": true
+        },
+        {
+          "name": "onTermOverrideChange",
+          "type": "(preset: ApprovalTermOverridePreset, customExpiresAtMs?: number) => void",
+          "required": false
+        },
+        {
+          "name": "proposedPreset",
+          "type": "ApprovalTermOverridePreset",
+          "required": false
+        },
+        {
+          "name": "question",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLElement>",
+          "required": false
+        },
+        {
+          "name": "referenceDateIso",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "selectedPreset",
+          "type": "ApprovalTermOverridePreset",
+          "required": false
+        },
+        {
+          "name": "settledSummary",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "sourceIcon",
+          "type": "AiSourceIconSpec | null",
+          "required": false
+        },
+        {
+          "name": "tierMetaLabel",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "detailsSlot"
+      ],
+      "examples": [
+        {
+          "name": "FourTierApprovalMatrix",
+          "file": "packages/ui/src/ai/ApprovalCard/ApprovalCard.examples.tsx",
+          "exportName": "FourTierApprovalMatrix"
+        }
+      ]
+    },
+    {
+      "id": "ai/ArtifactRefCard",
+      "name": "ArtifactRefCard",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/ArtifactRefCard/ArtifactRefCard.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ArtifactRefCard",
+      "props": [
+        {
+          "name": "badgeLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "excerpt",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "kind",
+          "type": "ArtifactRefKind",
+          "required": true
+        },
+        {
+          "name": "kindLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "metaLabel",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "offlineAvailable",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onOpen",
+          "type": "() => void",
+          "required": true
+        },
+        {
+          "name": "openLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLButtonElement>",
+          "required": false
+        },
+        {
+          "name": "sourceIcon",
+          "type": "AiSourceIconSpec | null",
+          "required": false
+        },
+        {
+          "name": "thumbnailSlot",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "updatedLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "ArtifactRefCardVariant",
+          "required": false
+        }
+      ],
+      "slots": [
+        "thumbnailSlot"
+      ],
+      "examples": [
+        {
+          "name": "CompactAndPreviewVariants",
+          "file": "packages/ui/src/ai/ArtifactRefCard/ArtifactRefCard.examples.tsx",
+          "exportName": "CompactAndPreviewVariants"
+        }
+      ]
+    },
+    {
+      "id": "ai/HonestReceipt",
+      "name": "HonestReceipt",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/HonestReceipt/HonestReceipt.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "HonestReceipt",
+      "props": [
+        {
+          "name": "artifactAction",
+          "type": "HonestReceiptArtifactAction",
+          "required": false
+        },
+        {
+          "name": "committedLine",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "committedSourceIcon",
+          "type": "AiSourceIconSpec | null",
+          "required": false
+        },
+        {
+          "name": "pendingSuspensionSlot",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "receiptKind",
+          "type": "HonestReceiptKind",
+          "required": true
+        },
+        {
+          "name": "recoveryActions",
+          "type": "readonly HonestReceiptRecoveryAction[]",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLElement>",
+          "required": false
+        },
+        {
+          "name": "remainingLine",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "remainingSourceIcon",
+          "type": "AiSourceIconSpec | null",
+          "required": false
+        },
+        {
+          "name": "replayForbidden",
+          "type": "boolean",
+          "required": true
+        },
+        {
+          "name": "replayForbiddenLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "replayForbiddenReason",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "statusTag",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "pendingSuspensionSlot"
+      ],
+      "examples": [
+        {
+          "name": "AllFourHonestStates",
+          "file": "packages/ui/src/ai/HonestReceipt/HonestReceipt.examples.tsx",
+          "exportName": "AllFourHonestStates"
+        }
+      ]
+    },
+    {
+      "id": "ai/LiveActivityBar",
+      "name": "LiveActivityBar",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/LiveActivityBar/LiveActivityBar.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "LiveActivityBar",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "defaultExpanded",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "docked",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "dockMode",
+          "type": "LiveActivityDockMode",
+          "required": false
+        },
+        {
+          "name": "elapsedLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "expanded",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "expandedTitle",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onDismiss",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onDockModeChange",
+          "type": "(mode: LiveActivityDockMode) => void",
+          "required": false
+        },
+        {
+          "name": "onExpandedChange",
+          "type": "(expanded: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "paused",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "quickAction",
+          "type": "LiveActivityQuickAction",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLElement>",
+          "required": false
+        },
+        {
+          "name": "scopeLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "status",
+          "type": "LiveActivityStatus",
+          "required": true
+        },
+        {
+          "name": "stepLabel",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "thumbnailSlot",
+          "type": "ReactNode",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children",
+        "thumbnailSlot"
+      ],
+      "examples": [
+        {
+          "name": "UnifiedSameWidthDockedBar",
+          "file": "packages/ui/src/ai/LiveActivityBar/LiveActivityBar.examples.tsx",
+          "exportName": "UnifiedSameWidthDockedBar"
+        }
+      ]
+    },
+    {
+      "id": "ai/MessageTurn",
+      "name": "MessageTurn",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/MessageTurn/MessageTurn.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "MessageTurn",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLElement>",
+          "required": false
+        },
+        {
+          "name": "role",
+          "type": "MessageTurnRole",
+          "required": true
+        },
+        {
+          "name": "speakerPrefix",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "streaming",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "timestampLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "turnId",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "ConversationTurnExample",
+          "file": "packages/ui/src/ai/MessageTurn/MessageTurn.examples.tsx",
+          "exportName": "ConversationTurnExample"
+        }
+      ]
+    },
+    {
+      "id": "ai/PromptBar",
+      "name": "PromptBar",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/PromptBar/PromptBar.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "PromptBar",
+      "props": [
+        {
+          "name": "canSubmit",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "dockedTop",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "onSlashCommandSelect",
+          "type": "(command: PromptBarSlashCommand) => void",
+          "required": false
+        },
+        {
+          "name": "onSlashOpenChange",
+          "type": "(open: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "onStop",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onSubmit",
+          "type": "(payload: PromptBarSubmitPayload) => void",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "phase",
+          "type": "PromptBarPhase",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "slashCommands",
+          "type": "readonly PromptBarSlashCommand[]",
+          "required": false
+        },
+        {
+          "name": "slashOpen",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "InteractivePromptBar",
+          "file": "packages/ui/src/ai/PromptBar/PromptBar.examples.tsx",
+          "exportName": "InteractivePromptBar"
+        }
+      ]
+    },
+    {
+      "id": "ai/PyramidReport",
+      "name": "PyramidReport",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/HonestReceipt/PyramidReport.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "PyramidReport",
+      "props": [
+        {
+          "name": "artifactRefsSlot",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "evidenceBullets",
+          "type": "readonly PyramidReportEvidenceBullet[]",
+          "required": true
+        },
+        {
+          "name": "eyebrowMeta",
+          "type": "PyramidReportEyebrowMeta",
+          "required": false
+        },
+        {
+          "name": "headline",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "pendingDecision",
+          "type": "PyramidReportPendingDecision | null",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLElement>",
+          "required": false
+        }
+      ],
+      "slots": [
+        "artifactRefsSlot",
+        "headline"
+      ],
+      "examples": [
+        {
+          "name": "OffPagePyramidSummary",
+          "file": "packages/ui/src/ai/HonestReceipt/PyramidReport.examples.tsx",
+          "exportName": "OffPagePyramidSummary"
+        }
+      ]
+    },
+    {
+      "id": "ai/TakeoverBanner",
+      "name": "TakeoverBanner",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/TakeoverBanner/TakeoverBanner.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "TakeoverBanner",
+      "props": [
+        {
+          "name": "compareSlot",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "mode",
+          "type": "TakeoverBannerMode",
+          "required": true
+        },
+        {
+          "name": "primaryAction",
+          "type": "TakeoverBannerAction",
+          "required": true
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLElement>",
+          "required": false
+        },
+        {
+          "name": "secondaryAction",
+          "type": "TakeoverBannerAction",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [
+        "compareSlot"
+      ],
+      "examples": [
+        {
+          "name": "ThreeHonestTakeoverStates",
+          "file": "packages/ui/src/ai/TakeoverBanner/TakeoverBanner.examples.tsx",
+          "exportName": "ThreeHonestTakeoverStates"
+        }
+      ]
+    },
+    {
+      "id": "ai/ThinkingChain",
+      "name": "ThinkingChain",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/ThinkingChain/ThinkingChain.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ThinkingChain",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": false
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "elapsedLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "hasFailures",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "mode",
+          "type": "ThinkingChainMode",
+          "required": false
+        },
+        {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        },
+        {
+          "name": "status",
+          "type": "ThinkingChainStatus",
+          "required": true
+        },
+        {
+          "name": "summaryLabel",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "LockedA1CleanCollapseAndReasoning",
+          "file": "packages/ui/src/ai/ThinkingChain/ThinkingChain.examples.tsx",
+          "exportName": "LockedA1CleanCollapseAndReasoning"
+        }
+      ]
+    },
+    {
+      "id": "ai/ToolProgress",
+      "name": "ToolProgress",
+      "layer": "ai",
+      "entry": "packages/ui/src/ai/ThinkingChain/ToolProgress.tsx",
+      "barrel": "packages/ui/src/ai/index.ts",
+      "exportName": "ToolProgress",
+      "props": [
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "required": true
+        },
+        {
+          "name": "ref",
+          "type": "Ref<HTMLDivElement>",
+          "required": false
+        }
+      ],
+      "slots": [
+        "children"
+      ],
+      "examples": [
+        {
+          "name": "FramelessStepTimeline",
+          "file": "packages/ui/src/ai/ThinkingChain/ToolProgress.examples.tsx",
+          "exportName": "FramelessStepTimeline"
+        }
+      ]
+    },
+    {
       "id": "brand/SilanLogo",
       "name": "SilanLogo",
       "layer": "brand",

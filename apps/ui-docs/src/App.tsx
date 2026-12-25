@@ -41,8 +41,15 @@ interface ManifestComponent {
 }
 
 type ViewportMode = "desktop" | "tablet" | "mobile";
-type ViewSelection = "all" | "tokens" | string;
+type ViewSelection = "all" | "tokens" | "layer:ai" | string;
 type ExampleModule = Record<string, ComponentType | undefined>;
+
+const LAYER_LABELS: Readonly<Record<string, string>> = {
+  brand: "Brand · 品牌",
+  components: "Components · 阶段 2 基础组件",
+  ai: "AI · 阶段 3 智能体原生组件",
+  patterns: "Patterns · 复合模式",
+};
 
 const rawExampleModules = import.meta.glob<ExampleModule>(
   "../../../packages/ui/src/**/*.examples.tsx",
@@ -215,15 +222,24 @@ function StageContent({
     return <ComponentSpecimen component={activeComponent} compact={false} />;
   }
 
+  const isAiLayerView = selected === "layer:ai";
+  const visibleComponents = isAiLayerView
+    ? filteredComponents.filter((c) => c.layer === "ai")
+    : filteredComponents;
+
   return (
     <>
       <section className={styles.hero}>
         <div className={styles.heroKicker}>
           Silan Design System · Manifest v{manifest.schemaVersion}
         </div>
-        <h1 className={styles.heroTitle}>阶段 2 核心基础组件工作台</h1>
+        <h1 className={styles.heroTitle}>
+          {isAiLayerView ? "阶段 3 智能体原生组件工作台（ai Layer）" : "基础组件与智能体原生组件工作台"}
+        </h1>
         <p className={styles.heroDesc}>
-          纯白画布与冷润矿物中性阶梯、唯一单焦点霁青蓝、严格同心圆角、Level 0–3 纯实底阴影与暗态 0.5px 顶高光。零业务状态、零 daemon I/O，直接由 ui-manifest.json 驱动发现。
+          {isAiLayerView
+            ? "覆盖对话流、无框思考时间轴、指令栏、诚实回执与金字塔汇报、四级审批卡、100% 等宽一体实时唇条、原件引用与诚实接管条；零业务状态、零 daemon I/O、零模型运行费用打扰。"
+            : "纯白画布与冷润矿物中性阶梯、唯一单焦点霁青蓝、严格同心圆角、Level 0–3 纯实底阴影与暗态 0.5px 顶高光。零业务状态、零 daemon I/O，直接由 ui-manifest.json 驱动发现。"}
         </p>
         <div className={styles.metaStrip}>
           <span className={styles.metaItem}>纯实底零假毛玻璃</span>
@@ -236,7 +252,7 @@ function StageContent({
       </section>
 
       <div className={styles.sectionList}>
-        {filteredComponents.map((comp) => (
+        {visibleComponents.map((comp) => (
           <ComponentSpecimen
             key={comp.id}
             component={comp}
@@ -375,6 +391,13 @@ export function App() {
           </Button>
           <Button
             size="sm"
+            variant={selected === "layer:ai" ? "primary" : "secondary"}
+            onClick={() => setSelected("layer:ai")}
+          >
+            AI 原生组件 ({manifestComponents.filter((c) => c.layer === "ai").length})
+          </Button>
+          <Button
+            size="sm"
             variant={selected === "tokens" ? "primary" : "secondary"}
             onClick={() => setSelected("tokens")}
           >
@@ -421,6 +444,18 @@ export function App() {
               </ListRow>
               <ListRow
                 density="compact"
+                current={selected === "layer:ai"}
+                actionLabel="查看 AI 智能体原生组件"
+                onSelect={() => setSelected("layer:ai")}
+                leading={<Icon name="layers" size="sm" />}
+                meta={String(manifestComponents.filter((c) => c.layer === "ai").length)}
+              >
+                <ListRow.Content>
+                  <ListRow.Title>AI 智能体原生组件</ListRow.Title>
+                </ListRow.Content>
+              </ListRow>
+              <ListRow
+                density="compact"
                 current={selected === "tokens"}
                 actionLabel="查看设计基础 Tokens"
                 onSelect={() => setSelected("tokens")}
@@ -435,7 +470,7 @@ export function App() {
 
             {layers.map((layer) => (
               <div key={layer} className={styles.navSection}>
-                <div className={styles.navHeading}>{layer}</div>
+                <div className={styles.navHeading}>{LAYER_LABELS[layer] ?? layer}</div>
                 {filteredComponents
                   .filter((c) => c.layer === layer)
                   .map((comp) => (
