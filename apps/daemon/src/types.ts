@@ -43,6 +43,7 @@ import type {
 } from "../../../packages/ports/src/index.ts";
 import type { ModelPort, SpendPersistenceStore } from "../../../packages/ports/src/model/index.ts";
 import type { PrimaryNodeHub } from "./connectors/node-hub.ts";
+import type { PaymentApprovalStore } from "./connectors/payment-approval.ts";
 import type { SharedSpaceHub } from "./services/shared-space-hub.ts";
 import type { SharedSpaceStore } from "./stores/shared-spaces.ts";
 import type {
@@ -295,6 +296,7 @@ export interface DaemonHandle {
   readonly browserPort: ManagedBrowserPort;
   readonly mcpManager: McpConnectorManager;
   readonly nodeHub: PrimaryNodeHub;
+  readonly paymentApprovalStore: PaymentApprovalStore;
   readonly sharedSpaces: SharedSpaceStore;
   readonly sharedSpaceHub: SharedSpaceHub;
   readonly s2AssetRegistry: S2AssetRegistry;
@@ -489,12 +491,14 @@ export interface RouteConnectorsDeps {
   connectorOAuth: ConnectorOAuthManager;
   activeConnectorAborts: Map<string, { spaceId: string; accountId: string; controller: AbortController }>;
   nodeHub: PrimaryNodeHub;
+  paymentApprovalStore?: PaymentApprovalStore;
   netDnsLookup?: NetDnsLookupFn;
 }
 
 /** Full external ports & connectors slice (adds raw `ImePairingService` for bootstrap). */
 export interface ConnectorsDeps extends RouteConnectorsDeps {
   imePairing: ImePairingService;
+  paymentApprovalStore: PaymentApprovalStore;
 }
 
 /** Route-safe composition of all daemon domain slices (zero raw SQLite `.getDatabase()` handles exposed). */

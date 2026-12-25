@@ -296,7 +296,14 @@ export function createPreUpgradeSnapshot(opts: CreatePreUpgradeSnapshotOptions):
 
   const snapshotsRoot = getSnapshotsRoot(canonicalDataDir, true);
   const finalDir = path.join(snapshotsRoot, snapshotId);
-  if (fs.existsSync(finalDir)) throw new UpgradeSnapshotError("snapshot_already_exists", "Upgrade snapshot ID already exists");
+  try {
+    const existingSt = fs.lstatSync(finalDir);
+    if (existingSt.isSymbolicLink()) throw new UpgradeSnapshotError("symlink_blocked", "Snapshot target path is a symlink");
+    throw new UpgradeSnapshotError("snapshot_already_exists", "Upgrade snapshot ID already exists");
+  } catch (err) {
+    if (err instanceof UpgradeSnapshotError) throw err;
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
 
   const stagingDir = path.join(snapshotsRoot, `.tmp-stage-${process.pid}-${crypto.randomBytes(6).toString("hex")}`);
   const filesRoot = path.join(stagingDir, "files");
@@ -379,12 +386,19 @@ export function verifyPreUpgradeSnapshot(opts: { readonly dataDir: string; reado
   }
   const canonicalDataDir = assertSafeDataDir(opts.dataDir);
   const snapDir = path.join(getSnapshotsRoot(canonicalDataDir, false), opts.snapshotId);
-  if (!fs.existsSync(snapDir)) {
-    return { valid: false, snapshotId: opts.snapshotId, checkedFiles: 0, sqliteChecked: 0, errors: ["Snapshot not found"] };
+  let snapStat: fs.Stats;
+  try {
+    snapStat = fs.lstatSync(snapDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return { valid: false, snapshotId: opts.snapshotId, checkedFiles: 0, sqliteChecked: 0, errors: ["Snapshot not found"] };
+    }
+    return { valid: false, snapshotId: opts.snapshotId, checkedFiles: 0, sqliteChecked: 0, errors: [err instanceof Error ? err.message : "Snapshot inaccessible"] };
+  }
+  if (snapStat.isSymbolicLink() || !snapStat.isDirectory()) {
+    return { valid: false, snapshotId: opts.snapshotId, checkedFiles: 0, sqliteChecked: 0, errors: ["Snapshot dir is invalid or a symlink"] };
   }
   try {
-    const st = fs.lstatSync(snapDir);
-    if (st.isSymbolicLink() || !st.isDirectory()) return { valid: false, snapshotId: opts.snapshotId, checkedFiles: 0, sqliteChecked: 0, errors: ["Snapshot dir is invalid"] };
     const manifest = loadManifestChecked(snapDir, opts.snapshotId);
     const filesRoot = path.join(snapDir, "files");
     const errors: string[] = [];
@@ -422,7 +436,16 @@ export function rollbackToPreUpgradeSnapshot(opts: { readonly dataDir: string; r
   if (!isValidUpgradeSnapshotId(opts.snapshotId)) throw new UpgradeSnapshotError("invalid_snapshot_id", "Invalid upgrade snapshot ID");
   const canonicalDataDir = assertSafeDataDir(opts.dataDir);
   const snapDir = path.join(getSnapshotsRoot(canonicalDataDir, false), opts.snapshotId);
-  if (!fs.existsSync(snapDir)) throw new UpgradeSnapshotError("not_found", "Upgrade snapshot not found");
+  let snapStat: fs.Stats;
+  try {
+    snapStat = fs.lstatSync(snapDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new UpgradeSnapshotError("not_found", "Upgrade snapshot not found");
+    throw err;
+  }
+  if (snapStat.isSymbolicLink() || !snapStat.isDirectory()) {
+    throw new UpgradeSnapshotError("symlink_blocked", "Upgrade snapshot directory is invalid or a symlink");
+  }
 
   const verification = verifyPreUpgradeSnapshot({ dataDir: canonicalDataDir, snapshotId: opts.snapshotId });
   if (!verification.valid || !verification.manifest) {

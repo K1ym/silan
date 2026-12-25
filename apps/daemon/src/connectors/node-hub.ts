@@ -31,6 +31,9 @@ import {
 } from "../../../../packages/ports/src/index.ts";
 import type { DaemonStore } from "../stores/daemon-store.ts";
 import type { StoredNodeTaskLease } from "../stores/nodes.ts";
+import { StandbyInboxBuffer, type StandbyInboxItem } from "./node-standby-inbox.ts";
+
+export type { StandbyInboxItem };
 
 export interface RelayTakeoverState {
   relayOrigin: string;
@@ -47,31 +50,12 @@ export interface RelayTakeoverState {
   updatedAtMs: number;
 }
 
-export interface StandbyInboxItem {
-  id: string;
-  msgType: "STANDBY_MESSAGE" | "STANDBY_STOP";
-  senderPubId: string;
-  senderLabel?: string;
-  spaceId: string | null;
-  leaseId: string | null;
-  fencingToken: number;
-  authorityEpoch: number;
-  seqNo: number;
-  payload: Record<string, unknown>;
-  receivedAtMs: number;
-  ackedAtMs: number | null;
-  ackEnvelopeId: string | null;
-  status: "received" | "acked";
-}
-
 export interface RelaySubscriptionOptions {
   forceReclaim?: boolean;
   deviceLabel?: string;
   requestedFencingToken?: number;
   waitForControlMs?: number;
 }
-
-const MAX_STANDBY_INBOX_ITEMS = 256;
 
 export function nodePortId(nodeId: string): string {
   return `node:${nodeId}`;
@@ -134,11 +118,8 @@ export class PrimaryNodeHub {
   private readonly relayPolicies = new Map<string, { relayUrl: string; allowPrivateLan: boolean; localAllowlist: string[] }>();
   private readonly relayLastCursor = new Map<string, number>();
   private readonly relayControlWaiters = new Map<string, Array<(state: RelayTakeoverState) => void>>();
-  private readonly standbyClients = new Map<string, { identity: NodePublicIdentity; label?: string; allowedSpaceIds?: string[] }>();
-  private readonly standbyInbox: StandbyInboxItem[] = [];
-  private readonly standbyInboxIds = new Set<string>();
-  private readonly standbyAckSeqByPeer = new Map<string, number>();
   private readonly replayGuard = new E2eeReplayGuard();
+  private readonly standbyInboxBuffer: StandbyInboxBuffer;
   private readonly outSeqByScope = new Map<string, number>();
   private closed = false;
 
@@ -161,6 +142,21 @@ export class PrimaryNodeHub {
     this.dnsLookup = params.dnsLookup;
     this.nowMs = params.nowMs;
     this.wss = new WebSocketServer({ noServer: true, maxPayload: MAX_NODE_WS_PAYLOAD });
+    this.standbyInboxBuffer = new StandbyInboxBuffer({
+      primaryIdentity: this.primaryIdentity,
+      replayGuard: this.replayGuard,
+      nowMs: this.nowMs,
+      getAuthorityEpoch: () => this.kernel.getAuthorityEpoch(),
+      findPairedNodeByPubId: (pubId) =>
+        this.store.nodes.listNodes({ includeRevoked: true }).find((n) => nodeToPublicIdentity(n).pubId === pubId),
+      nodeToPublicIdentity,
+      isSpaceShredded: (spaceId) => {
+        const sp = this.store.getSpace(spaceId);
+        return Boolean(
+          sp && (this.store.isCompartmentShredded(sp.compartmentId) || this.store.getPendingShredCompartment(sp.compartmentId)),
+        );
+      },
+    });
   }
 
   getPublicIdentity(): NodePublicIdentity {
@@ -194,15 +190,11 @@ export class PrimaryNodeHub {
     identity: NodePublicIdentity,
     opts?: { label?: string; allowedSpaceIds?: readonly string[] },
   ): void {
-    this.standbyClients.set(identity.pubId, {
-      identity: { ...identity },
-      ...(opts?.label ? { label: opts.label } : {}),
-      ...(opts?.allowedSpaceIds ? { allowedSpaceIds: [...opts.allowedSpaceIds] } : {}),
-    });
+    this.standbyInboxBuffer.registerClient(identity, opts);
   }
 
   unregisterStandbyClient(pubId: string): void {
-    this.standbyClients.delete(pubId);
+    this.standbyInboxBuffer.unregisterClient(pubId);
   }
 
   getKnownRelayPolicy(relayUrl: string): { allowPrivateLan: boolean; localAllowlist: string[] } | null {
@@ -236,17 +228,14 @@ export class PrimaryNodeHub {
   }
 
   listStandbyInbox(opts?: { spaceId?: string; limit?: number }): StandbyInboxItem[] {
-    const filtered = opts?.spaceId
-      ? this.standbyInbox.filter((item) => item.spaceId === opts.spaceId)
-      : this.standbyInbox;
-    const limit = opts?.limit && opts.limit > 0 ? Math.min(MAX_STANDBY_INBOX_ITEMS, opts.limit) : filtered.length;
-    return filtered.slice(-limit).map((item) => ({ ...item, payload: { ...item.payload } }));
+    return this.standbyInboxBuffer.list(opts);
   }
 
-  private nextStandbyAckSeq(peerPubId: string): number {
-    const next = (this.standbyAckSeqByPeer.get(peerPubId) ?? 0) + 1;
-    this.standbyAckSeqByPeer.set(peerPubId, next);
-    return next;
+  purgeStandbyInboxForSpace(
+    spaceId: string | null,
+    opts?: { compartmentId?: string; forgottenIds?: ReadonlySet<string> },
+  ): number {
+    return this.standbyInboxBuffer.purgeSpace(spaceId, opts);
   }
 
   private resolveControlWaiters(origin: string, state: RelayTakeoverState): void {
@@ -344,12 +333,6 @@ export class PrimaryNodeHub {
       return;
     }
 
-    this.relayPolicies.set(norm, {
-      relayUrl,
-      allowPrivateLan: policy.allowPrivateLan,
-      localAllowlist: [...policy.localAllowlist],
-    });
-
     const existing = this.relaySockets.get(norm);
     if (!opts?.forceReclaim && existing && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) {
       return;
@@ -368,6 +351,12 @@ export class PrimaryNodeHub {
         dnsLookup: this.dnsLookup,
       });
       if (this.closed) return;
+
+      this.relayPolicies.set(norm, {
+        relayUrl,
+        allowPrivateLan: policy.allowPrivateLan,
+        localAllowlist: [...policy.localAllowlist],
+      });
 
       if (opts?.forceReclaim && existing) {
         this.relaySockets.delete(norm);
@@ -684,120 +673,11 @@ export class PrimaryNodeHub {
     rawEnvelope: unknown,
     transport?: { relayWs?: WebSocket; relayOrigin?: string },
   ): IngestEnvelopeResult {
-    const envObj = rawEnvelope as Partial<E2eeEnvelopeV1> | null;
-    if (!envObj || typeof envObj !== "object" || typeof envObj.senderPubId !== "string") {
-      return { ok: false, status: 400, code: "InvalidEnvelope", error: "Malformed E2EE standby envelope" };
-    }
-
-    let senderIdentity: NodePublicIdentity | null = null;
-    let senderLabel: string | undefined;
-    const registeredClient = this.standbyClients.get(envObj.senderPubId);
-    if (registeredClient) {
-      senderIdentity = registeredClient.identity;
-      senderLabel = registeredClient.label;
-    } else {
-      const pairedNode = this.store.nodes
-        .listNodes({ includeRevoked: true })
-        .find((n) => nodeToPublicIdentity(n).pubId === envObj.senderPubId);
-      if (!pairedNode) {
-        return { ok: false, status: 403, code: "UnknownStandbySender", error: "Standby sender identity not paired or registered" };
-      }
-      if (pairedNode.status !== "active") {
-        return { ok: false, status: 409, code: "StaleFencingToken", error: "Standby sender node is revoked or inactive" };
-      }
-      senderIdentity = nodeToPublicIdentity(pairedNode);
-      senderLabel = pairedNode.name;
-    }
-
-    let opened: { envelope: E2eeEnvelopeV1; payload: Record<string, unknown> };
-    try {
-      opened = openE2eeEnvelope<Record<string, unknown>>(rawEnvelope, {
-        recipient: this.primaryIdentity,
-        expectedSender: senderIdentity,
-        replayGuard: this.replayGuard,
-        nowMs: this.nowMs(),
-        deferReplayCommit: true,
-      });
-    } catch (err) {
-      const code = err instanceof E2eeEnvelopeError ? err.code : "EnvelopeVerificationFailed";
-      return { ok: false, status: 403, code, error: err instanceof Error ? err.message : code };
-    }
-
-    const { envelope, payload } = opened;
-    if (envelope.msgType !== "STANDBY_MESSAGE" && envelope.msgType !== "STANDBY_STOP") {
-      return { ok: false, status: 400, code: "UnexpectedStandbyMsgType", error: `Unsupported standby message type '${envelope.msgType}'` };
-    }
-
-    const now = this.nowMs();
-    this.replayGuard.recordAccepted(
-      envelope.senderPubId,
-      envelope.leaseId,
-      envelope.nonceB64,
-      envelope.seqNo,
-      envelope.expiresAtMs,
-    );
-
-    const spaceId = typeof payload.spaceId === "string" && payload.spaceId.trim() ? payload.spaceId.trim() : null;
-    const item: StandbyInboxItem = {
-      id: envelope.envelopeId,
-      msgType: envelope.msgType,
-      senderPubId: envelope.senderPubId,
-      ...(senderLabel ? { senderLabel } : {}),
-      spaceId,
-      leaseId: envelope.leaseId,
-      fencingToken: envelope.fencingToken,
-      authorityEpoch: envelope.authorityEpoch,
-      seqNo: envelope.seqNo,
-      payload,
-      receivedAtMs: now,
-      ackedAtMs: null,
-      ackEnvelopeId: null,
-      status: "received",
-    };
-
-    if (!this.standbyInboxIds.has(item.id)) {
-      this.standbyInboxIds.add(item.id);
-      this.standbyInbox.push(item);
-      while (this.standbyInbox.length > MAX_STANDBY_INBOX_ITEMS) {
-        const evicted = this.standbyInbox.shift();
-        if (evicted) this.standbyInboxIds.delete(evicted.id);
-      }
-    }
-
     const relayState = transport?.relayOrigin ? this.relayStates.get(transport.relayOrigin) : undefined;
-    const ackEnv = sealE2eeEnvelope({
-      sender: this.primaryIdentity,
-      recipient: senderIdentity,
-      msgType: "STANDBY_ACK",
-      leaseId: envelope.leaseId,
-      fencingToken: Math.max(1, relayState?.fencingToken ?? envelope.fencingToken),
-      authorityEpoch: this.kernel.getAuthorityEpoch(),
-      seqNo: this.nextStandbyAckSeq(senderIdentity.pubId),
-      expiresAtMs: now + 300_000,
-      payload: {
-        ackedEnvelopeId: envelope.envelopeId,
-        ackedMsgType: envelope.msgType,
-        spaceId,
-        status: "accepted",
-        receivedAtMs: now,
-        primaryPubId: this.primaryIdentity.pubId,
-      },
+    return this.standbyInboxBuffer.ingest(rawEnvelope, {
+      relayWs: transport?.relayWs,
+      relayFencingToken: relayState?.fencingToken,
     });
-    if (transport?.relayWs && transport.relayWs.readyState === WebSocket.OPEN) {
-      transport.relayWs.send(
-        JSON.stringify({
-          type: "push",
-          envelope: ackEnv,
-          senderEd25519PubB64: this.primaryIdentity.ed25519PubB64,
-          senderX25519PubB64: this.primaryIdentity.x25519PubB64,
-        }),
-      );
-      item.ackedAtMs = now;
-      item.ackEnvelopeId = ackEnv.envelopeId;
-      item.status = "acked";
-    }
-
-    return { ok: true, leaseId: envelope.leaseId, status: item.status === "acked" ? "standby_acked" : "standby_received", cursorSeq: envelope.seqNo };
   }
 
   /**
@@ -945,7 +825,7 @@ export class PrimaryNodeHub {
       connectedDirectNodes: [...this.directSockets.keys()],
       primaryPubId: this.primaryIdentity.pubId,
       relaySessions,
-      standbyInboxCount: this.standbyInbox.length,
+      standbyInboxCount: this.standbyInboxBuffer.count(),
       anyAutoReconnectStopped: relaySessions.some((s) => s.autoReconnectStopped),
     };
   }

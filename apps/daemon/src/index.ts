@@ -20,6 +20,7 @@ import {
   initializeBackgroundCognitionServices,
   initializeCognitionStores,
   initializeContinuityAndOutboxStores,
+  initializePaymentApprovalStore,
   initializeSharedSpaceRuntime,
   registerDaemonPorts,
   sweepShreddedSharedRecordsOnStartup,
@@ -48,7 +49,7 @@ import { PrimaryNodeHub, rehydrateExecutionNodePorts } from "./connectors/node-h
 import { deriveActorId, executeCompartmentShred } from "./routes/helpers.ts";
 import { createDaemonRouter } from "./routes/index.ts";
 import { pausePlansOnAuthorityFlip } from "./services/plans.ts";
-import { attachPreferenceRecorderForShred } from "./services/shred-participants.ts";
+import { attachNodeHubForShred, attachPreferenceRecorderForShred } from "./services/shred-participants.ts";
 import { revokeTrustCellsOnFlip } from "./services/trust-cells.ts";
 import { revokeSpaceWorkspaceGrantsOnFlip } from "./services/workspace-grants.ts";
 import { executePostSendSecretScrub } from "./security/secret-scrub.ts";
@@ -128,6 +129,8 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
   let outboxFlushScheduler: OutboxFlushSchedulerHandle | null = null;
   let unsubscribeSessionLockSignal: (() => void) | null = null;
   let detachPreferenceRecorderShred: (() => void) | null = null;
+  let detachNodeHubShred: (() => void) | null = null;
+  let detachPaymentApprovalStore: (() => void) | null = null;
   let closed = false;
   let s2AssetRegistry: S2AssetRegistry | null = null;
   let server: http.Server | null = null;
@@ -149,6 +152,10 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
     outboxFlushScheduler = null;
     detachPreferenceRecorderShred?.();
     detachPreferenceRecorderShred = null;
+    detachNodeHubShred?.();
+    detachNodeHubShred = null;
+    detachPaymentApprovalStore?.();
+    detachPaymentApprovalStore = null;
     bgCognition?.close();
     bgCognition = null;
     s2AssetRegistry?.close();
@@ -239,6 +246,9 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       enableDetachedRuns,
     });
     const { outboxDeliveryStore, brainExecutorSessions, activeWorkStore } = continuityStores;
+    const paymentApprovalInit = initializePaymentApprovalStore({ store, nowMs });
+    detachPaymentApprovalStore = paymentApprovalInit.detach;
+    const { paymentApprovalStore } = paymentApprovalInit;
     rehydrateExecutionNodePorts(kernel, store);
 
     const authorizationMode = S2AuthorizationModeSchema.parse(config.authorizationMode ?? "legacy_trust_cell");
@@ -401,6 +411,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
         }
       }
       nodeHub?.fenceSpaceLeases(sid, activeKernelRef.getAuthorityEpoch(), "SpaceTeardownOrForget");
+      nodeHub?.purgeStandbyInboxForSpace(sid);
       void waveC2?.teardownSpace(sid);
     };
     const runShredForCompartment = (cmpId: string, opts?: { teardownSpace?: boolean }) =>
@@ -501,6 +512,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       nowMs,
     });
     const activeNodeHub = nodeHub;
+    detachNodeHubShred = attachNodeHubForShred(store, activeNodeHub);
     const waveE3 = initializeSharedSpaceRuntime({
       kernel, store, memoryStore, envelopeStore: waveC1.envelopeStore, existingSharedSpaces: sharedSpacesRef, selfIdentity: activeNodeHub.primaryIdentity,
       getDaemonHost: () => host, getDaemonPort: () => boundPort, dnsLookup: config.netDnsLookup, onWholeSpaceShred: runShredForCompartment, nowMs,
@@ -542,7 +554,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       executorIsolationLauncher: waveC1.executorIsolationLauncher,
       disableExternalHarnesses: Boolean(config.disableExternalHarnesses),
       browserPort: activeWaveC2.browserPort, mcpManager: activeWaveC2.mcpManager,
-      connectorOAuth, activeConnectorAborts, nodeHub: activeNodeHub,
+      connectorOAuth, activeConnectorAborts, nodeHub: activeNodeHub, paymentApprovalStore,
       sharedSpaces: waveE3.sharedSpaces, sharedSpaceHub: waveE3.sharedSpaceHub,
       netDnsLookup: config.netDnsLookup, teardownSpaceExternalPorts: teardownSpaceAll,
       shredCompartment: runShredForCompartment,
@@ -683,7 +695,7 @@ export async function createDaemon(config: DaemonConfig): Promise<DaemonHandle> 
       imePairing, imeInbox, clipperPort, audioPort, modelPort,
       envelopeStore: waveC1.envelopeStore, executorRegistry: waveC1.executorRegistry,
       browserPort: activeWaveC2.browserPort, mcpManager: activeWaveC2.mcpManager,
-      nodeHub: activeNodeHub, sharedSpaces: waveE3.sharedSpaces, sharedSpaceHub: waveE3.sharedSpaceHub,
+      nodeHub: activeNodeHub, paymentApprovalStore, sharedSpaces: waveE3.sharedSpaces, sharedSpaceHub: waveE3.sharedSpaceHub,
       s2AssetRegistry: activeS2Assets,
       outboxDeliveryStore,
       brainExecutorSessions,

@@ -2,19 +2,17 @@ import type { Context, Hono } from "hono";
 import {
   ApplyCanvasPatchHttpBodySchema,
   CreateCanvasHttpBodySchema,
+  EvaluateSurfaceBindingBodySchema,
   ImportJsonCanvasHttpBodySchema,
   JsonCanvas10FileSchema,
+  PreviewSurfaceRuleEvolutionBodySchema,
+  ResolveSurfaceRuleEvolutionBodySchema,
+  SavePersonalAppRecordBodySchema,
   SurfaceSpecV1Schema,
   surfaceSpecToCleanMarkdown,
   type CanvasDocument,
   type Space,
 } from "../../../../packages/contracts/src/index.ts";
-import {
-  EvaluateSurfaceBindingBodySchema,
-  PreviewSurfaceRuleEvolutionBodySchema,
-  ResolveSurfaceRuleEvolutionBodySchema,
-  SavePersonalAppRecordBodySchema,
-} from "../../../../packages/contracts/src/v056-personal-software.ts";
 import {
   HumanBlockProtectedError,
   NoteBoundaryError,
@@ -663,6 +661,13 @@ export function registerCanvasRoutes(
 
     const rawRead = await readRawJsonBody(c.req.raw);
     if (!rawRead.ok) return c.json({ error: rawRead.error }, 400);
+    const forged = hasForbiddenEnvelopeKey(rawRead.raw);
+    if (forged) {
+      return c.json(
+        { error: `SovereignGateDenied: client-supplied '${forged}' is forbidden; rule evolution authorship is server-derived` },
+        403,
+      );
+    }
     const parsed = ResolveSurfaceRuleEvolutionBodySchema.safeParse(rawRead.raw);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];

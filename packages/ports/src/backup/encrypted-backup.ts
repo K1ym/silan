@@ -58,6 +58,7 @@ function isEphemeralCleanRoomKekId(name: string): boolean {
 
 function isEphemeralOrSkippedFile(relPosix: string): boolean {
   const lower = relPosix.toLowerCase();
+  if (lower === ".upgrade-snapshots" || lower.startsWith(".upgrade-snapshots/")) return true;
   const base = path.posix.basename(lower);
   if (base === "ballast.bin") return true;
   if (base.startsWith(".tmp-")) return true;

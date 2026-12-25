@@ -118,6 +118,7 @@ export class SharedSpaceHub {
     };
     const space = spaceId ? this.sharedSpaces.getSharedSpace(spaceId) : undefined;
     if (!space) return reject(404, "SharedSpaceNotFound");
+    if (space.status === "tombstoned") return reject(403, "ShareWithdrawn");
     const member = space.members.find((m) => m.pubId === pubId && m.status === "active");
     if (!member) return reject(403, "SharedSpaceMemberRequired");
 
@@ -207,7 +208,7 @@ export class SharedSpaceHub {
 
   async pullFromRelay(spaceId: string): Promise<{ pulled: number; ingested: number; errors: string[] }> {
     const space = this.sharedSpaces.getSharedSpace(spaceId);
-    if (!space?.relayUrl) return { pulled: 0, ingested: 0, errors: [] };
+    if (!space?.relayUrl || space.status === "tombstoned") return { pulled: 0, ingested: 0, errors: [] };
     await this.ensureRelaySubscription(space);
     const ssrfFetch = this.buildFetch({ allowPrivateLan: space.allowPrivateLan, localAllowlist: space.localAllowlist });
     const getUrl = new URL(`/v1/mailbox/${encodeURIComponent(this.selfIdentity.pubId)}`, space.relayUrl).toString();
@@ -323,6 +324,9 @@ export class SharedSpaceHub {
     space: SharedSpace,
     params: { recordId: string; spaceSeq: number; kind: SharedDeltaPlainPayload["kind"]; title: string; body: string },
   ): Promise<{ record: SharedSpaceSyncRecord; deliveries: Record<string, string> }> {
+    if (space.status === "tombstoned") {
+      throw new SharedSpaceCryptoError("ShareWithdrawn", `Shared space '${space.spaceId}' share was withdrawn`);
+    }
     const spaceKey = this.sharedSpaces.loadSpaceKey(space.compartmentId, space.keyEpoch);
     if (!spaceKey) throw new SharedSpaceCryptoError("KeyEpochUnavailable", `Missing SharedSpaceKey epoch ${space.keyEpoch}`);
     const createdAtMs = this.nowMs();
@@ -410,6 +414,7 @@ export class SharedSpaceHub {
   async sendResumeRequest(spaceId: string, lastAckedSeq: number, opts?: { needKeySync?: boolean }): Promise<string> {
     const space = this.sharedSpaces.getSharedSpace(spaceId);
     if (!space) return "not_found";
+    if (space.status === "tombstoned") return "share_withdrawn";
     const host = space.members.find((m) => m.pubId === space.hostPubId && m.status === "active");
     if (!host || host.pubId === this.selfIdentity.pubId) return "self_host";
     const env = sealE2eeEnvelope({
@@ -476,6 +481,16 @@ export class SharedSpaceHub {
       },
       rawEnvelope,
     );
+  }
+
+  disconnectSpace(spaceId: string): void {
+    const prefix = `${spaceId}:`;
+    for (const [key, ws] of this.peerSockets.entries()) {
+      if (key.startsWith(prefix)) {
+        this.peerSockets.delete(key);
+        try { ws.close(1000, "ShareWithdrawn"); } catch { ws.terminate(); }
+      }
+    }
   }
 
   close(): void {

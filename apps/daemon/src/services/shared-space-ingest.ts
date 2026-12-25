@@ -168,6 +168,9 @@ export function ingestSharedSpaceEnvelope(deps: SharedIngestDeps, rawEnvelope: u
   if (!spaceId) return { ok: false, status: 400, code: "MissingSpaceId", error: "Envelope leaseId must carry spaceId" };
   const space = deps.sharedSpaces.getSharedSpace(spaceId);
   if (!space) return { ok: false, status: 404, code: "SharedSpaceNotFound", error: `Unknown shared space '${spaceId}'` };
+  if (space.status === "tombstoned" && env.msgType !== "SPACE_TOMBSTONE") {
+    return { ok: false, status: 403, code: "ShareWithdrawn", error: `Shared space '${spaceId}' share was withdrawn` };
+  }
 
   const sender = space.members.find((m) => m.pubId === env.senderPubId);
   if (!sender || sender.status !== "active") {

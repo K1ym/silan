@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { CompartmentIdSchema } from "../../contracts/src/common.ts";
 import {
   buildTokenLikeFilter,
+  deleteNoteEmbeddingsInTx,
   parseSearchQuery,
   quoteFtsTerm,
   runStrictWalTruncateAndVacuum,
@@ -203,7 +204,7 @@ function rebuildSurvivingNoteAfterStripInTx(db: DatabaseSync, noteId: string, no
     db.prepare(`DELETE FROM note_wiki_links WHERE src_note_id = ? OR dst_note_id = ?`).run(row.id, row.id);
     db.prepare(`DELETE FROM note_block_source_compartments WHERE note_id = ?`).run(row.id);
     if (db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memory_embeddings'`).get()) {
-      db.prepare(`DELETE FROM memory_embeddings WHERE entity_kind = 'note' AND entity_id = ?`).run(row.id);
+      deleteNoteEmbeddingsInTx(db, [row.id]);
     }
     db.prepare(`DELETE FROM notes WHERE id = ?`).run(row.id);
     return true;
@@ -250,6 +251,9 @@ export function purgeCompartmentNotes(
       db.prepare(`DELETE FROM note_wiki_links WHERE src_compartment_id = ? OR dst_compartment_id = ?`).run(validCompartment, validCompartment).changes,
     );
 
+    const ownedNoteIds = (
+      db.prepare(`SELECT id FROM notes WHERE compartment_id = ?`).all(validCompartment) as Array<{ id: string }>
+    ).map((r) => r.id);
     const ftsDel = db.prepare(`DELETE FROM note_fts WHERE compartment_id = ?`).run(validCompartment);
     const blockDel = db.prepare(`DELETE FROM note_blocks WHERE compartment_id = ?`).run(validCompartment);
     const sectionDel = db.prepare(`DELETE FROM note_sections WHERE compartment_id = ?`).run(validCompartment);
@@ -281,6 +285,14 @@ export function purgeCompartmentNotes(
       if (rebuildSurvivingNoteAfterStripInTx(db, noteId, nowMs)) {
         deletedEmptyWikiNotes += 1;
       }
+    }
+
+    const noteIdsForEmbeddings = [...new Set([...ownedNoteIds, ...strippedNoteIds])];
+    if (
+      noteIdsForEmbeddings.length > 0 &&
+      db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memory_embeddings'`).get()
+    ) {
+      deleteNoteEmbeddingsInTx(db, noteIdsForEmbeddings);
     }
 
     deletedWikiLinks += Number(

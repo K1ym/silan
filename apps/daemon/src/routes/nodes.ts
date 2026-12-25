@@ -445,15 +445,15 @@ export function registerNodeRoutes(
   });
 
   app.get("/api/relay/status", (c) => {
-    if (!c.get("auth").isHuman) {
-      return c.json({ error: "SovereignGateDenied: relay status requires human authority" }, 403);
+    if (!isUnrestrictedHuman(c.get("auth"))) {
+      return c.json({ error: "SovereignGateDenied: relay status requires unrestricted human authority" }, 403);
     }
     return c.json({ ok: true, ...deps.nodeHub.getRelayStatusSummary() });
   });
 
   app.get("/api/nodes/relay-status", (c) => {
-    if (!c.get("auth").isHuman) {
-      return c.json({ error: "SovereignGateDenied: relay status requires human authority" }, 403);
+    if (!isUnrestrictedHuman(c.get("auth"))) {
+      return c.json({ error: "SovereignGateDenied: relay status requires unrestricted human authority" }, 403);
     }
     return c.json({ ok: true, ...deps.nodeHub.getRelayStatusSummary() });
   });
@@ -502,21 +502,15 @@ export function registerNodeRoutes(
 
   app.get("/api/nodes/standby-inbox", (c) => {
     const auth = c.get("auth");
+    if (!isUnrestrictedHuman(auth)) {
+      return c.json({ error: "SovereignGateDenied: standby inbox requires unrestricted human authority" }, 403);
+    }
     const rawSpaceId = c.req.query("spaceId") || undefined;
     const rawLimit = Number(c.req.query("limit") ?? "50");
     const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(256, rawLimit) : 50;
-    if (isUnrestrictedHuman(auth)) {
-      c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
-      const items = deps.nodeHub
-        .listStandbyInbox({ spaceId: rawSpaceId, limit })
-        .map((item) => redactJsonValue(item, deps.getRedactorForAuth(auth)));
-      return c.json({ ok: true, items });
-    }
-    const scope = resolveAuthorizedSpaceId(auth, rawSpaceId);
-    if (!scope.ok) return c.json({ error: scope.error }, scope.status);
-    if (!scope.spaceId) return c.json({ ok: true, items: [] });
+    c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
     const items = deps.nodeHub
-      .listStandbyInbox({ spaceId: scope.spaceId, limit })
+      .listStandbyInbox({ spaceId: rawSpaceId, limit })
       .map((item) => redactJsonValue(item, deps.getRedactorForAuth(auth)));
     return c.json({ ok: true, items });
   });

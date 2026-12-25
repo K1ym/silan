@@ -8,15 +8,13 @@ import {
   NOTE_BLOCK_KINDS,
   PERSONAL_KNOWLEDGE_COMPARTMENT_ID,
   PERSONAL_KNOWLEDGE_SPACE_ID,
+  PinTodayWidgetBodySchema,
   ReplaceNoteMountsInputSchema,
   surfaceSpecToCleanMarkdown,
+  UpdateTodayWidgetBodySchema,
   type NoteMountRoutePort,
   type TodayNoteRoutePort,
 } from "../../../../packages/contracts/src/index.ts";
-import {
-  PinTodayWidgetBodySchema,
-  UpdateTodayWidgetBodySchema,
-} from "../../../../packages/contracts/src/v056-personal-software.ts";
 import {
   HumanBlockProtectedError,
   NoteBoundaryError,
@@ -97,6 +95,25 @@ function findForgedTopLevelWidgetField(raw: unknown): string | null {
     if (FORBIDDEN_WIDGET_ENVELOPE_FIELDS.has(k)) return k;
   }
   return null;
+}
+
+function collectWidgetSecretScanStrings(value: unknown, out: string[] = [], depth = 0): string[] {
+  if (depth > 16 || value === null || value === undefined) return out;
+  if (typeof value === "string") {
+    if (value.length > 0) out.push(value);
+    return out;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectWidgetSecretScanStrings(item, out, depth + 1);
+    return out;
+  }
+  if (typeof value === "object") {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (k.length > 0) out.push(k);
+      collectWidgetSecretScanStrings(v, out, depth + 1);
+    }
+  }
+  return out;
 }
 
 function findForgedAuthorField(value: unknown, depth = 0): string | null {
@@ -324,7 +341,10 @@ export function registerTodayAndMountRoutes(
       sourceCompartmentId = srcSpace.compartmentId;
     }
 
-    const scanSample = [body.title ?? "", surfaceSpecToCleanMarkdown(body.surfaceSpec)].join("\n");
+    const scanSample = [
+      surfaceSpecToCleanMarkdown(body.surfaceSpec),
+      ...collectWidgetSecretScanStrings({ title: body.title, surfaceSpec: body.surfaceSpec, binding: body.binding }),
+    ].join("\n");
     const scanRes = getScannerForAuth(deps, auth).scan(scanSample);
     if (!scanRes.clean) {
       deps.store.emitEvent({
@@ -386,13 +406,23 @@ export function registerTodayAndMountRoutes(
       const issue = parsed.error.issues[0];
       return c.json({ error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
     }
-    if (parsed.data.title !== undefined || parsed.data.surfaceSpec !== undefined) {
+    if (parsed.data.title !== undefined || parsed.data.surfaceSpec !== undefined || parsed.data.binding !== undefined) {
       const scanSample = [
-        parsed.data.title ?? "",
         parsed.data.surfaceSpec ? surfaceSpecToCleanMarkdown(parsed.data.surfaceSpec) : "",
+        ...collectWidgetSecretScanStrings({
+          title: parsed.data.title,
+          surfaceSpec: parsed.data.surfaceSpec,
+          binding: parsed.data.binding,
+        }),
       ].join("\n");
       const scanRes = getScannerForAuth(deps, auth).scan(scanSample);
       if (!scanRes.clean) {
+        deps.store.emitEvent({
+          type: "secret.scan_blocked",
+          spaceId: existing.spaceId,
+          authorityEpoch: deps.kernel.getAuthorityEpoch(),
+          payload: { source: "today.widget.update", findingCount: scanRes.findings.length, kinds: scanRes.findings.map((f) => f.kind) },
+        });
         return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
       }
     }

@@ -232,6 +232,7 @@ export function registerSharedSpaceModeBRoutes(
     if (!shared) return c.json({ error: "SharedSpaceNotFound" }, 404);
     const sp = deps.store.getSpace(spaceId);
     if (sp && isSpaceCompartmentShredded(deps, sp)) return c.json({ error: "CompartmentShredded" }, 410);
+    if (shared.status === "tombstoned") return c.json({ error: "SharedSpaceTombstoned" }, 409);
 
     const parsed = await parseJsonBody(c.req.raw, CreateSharedSpaceModeBDraftInputSchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);

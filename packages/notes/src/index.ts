@@ -11,5 +11,6 @@ export * from "./mounts.ts";
 export * from "./schema.ts";
 export * from "./search.ts";
 export * from "./store.ts";
+export * from "./surface-evolution.ts";
 export * from "./types.ts";
 export * from "./wiki-links.ts";

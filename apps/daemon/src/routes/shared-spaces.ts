@@ -8,12 +8,10 @@ import {
   JoinSharedSpaceInputSchema,
   PromoteSharedSpaceHostInputSchema,
   SharedSpaceForgetReceiptSchema,
-  type SharedSpaceMember,
-} from "../../../../packages/contracts/src/index.ts";
-import {
   SharedSpaceWithdrawalReceiptSchema,
   WithdrawSharedSpaceBodySchema,
-} from "../../../../packages/contracts/src/v056-personal-software.ts";
+  type SharedSpaceMember,
+} from "../../../../packages/contracts/src/index.ts";
 import {
   deriveSharedSpaceCompartmentId,
   E2eeEnvelopeError,
@@ -534,6 +532,7 @@ export function registerSharedSpaceRoutes(
       updated = deps.sharedSpaces.replaceMembersAndRotateEpoch(spaceId, { keyEpoch: nextEpoch, members: nextMembers });
       if (wholeSpaceWithdrawn) {
         deps.sharedSpaces.markTombstoned(spaceId);
+        deps.sharedSpaceHub.disconnectSpace(spaceId);
       } else {
         await deps.sharedSpaceHub.distributeRotatedKey(updated, freshSpaceKey, body.reason ?? "share_withdrawn");
       }

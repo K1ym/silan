@@ -256,7 +256,17 @@ export function parseTabularAttachment(params: {
 
   const columnTypes: Record<string, "number" | "boolean" | "string" | "empty"> = {};
   headers.forEach((h, idx) => {
-    columnTypes[h || `col_${idx + 1}`] = inferColumnType(dataRows.map((r) => r[idx] ?? ""));
+    const rawKey = h || `col_${idx + 1}`;
+    const safeKey =
+      rawKey === "__proto__" || rawKey === "constructor" || rawKey === "prototype"
+        ? `col_${idx + 1}`
+        : rawKey;
+    Object.defineProperty(columnTypes, safeKey, {
+      value: inferColumnType(dataRows.map((r) => r[idx] ?? "")),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   });
 
   const previewRows = dataRows.slice(0, maxPreview);

@@ -30,3 +30,4 @@ export * from "./v056-reconcile.ts";
 export * from "./v056-detached-outbox.ts";
 export * from "./v056-background-cognition.ts";
 export * from "./v056-draft-placeholders.ts";
+export * from "./v056-personal-software.ts";

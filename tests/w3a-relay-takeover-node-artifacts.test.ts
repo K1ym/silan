@@ -225,7 +225,9 @@ test("W3A-2: Lid-closed blind standby mailbox (STANDBY_MESSAGE + STANDBY_STOP ->
         : null,
     );
 
-    const inboxRes = await apiJson(daemon.url, scopedToken, "GET", "/api/nodes/standby-inbox");
+    const scopedDenied = await apiJson(daemon.url, scopedToken, "GET", "/api/nodes/standby-inbox");
+    assert.equal(scopedDenied.status, 403);
+    const inboxRes = await apiJson(daemon.url, adminToken, "GET", "/api/nodes/standby-inbox?spaceId=sp_standby");
     assert.equal(inboxRes.status, 200);
     const items = inboxRes.data.items as Array<{
       id: string; msgType: string; status: string; ackEnvelopeId: string | null; payload: Record<string, unknown>;

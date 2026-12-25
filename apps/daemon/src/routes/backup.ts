@@ -10,17 +10,15 @@ import {
   BackupIntegrityError,
   BackupValidationError,
   createEncryptedBackup,
-  exportOpenArchive,
-  restoreEncryptedBackup,
-  RestoreTargetNotEmptyError,
-} from "../../../../packages/ports/src/backup/index.ts";
-import {
   createPreUpgradeSnapshot,
+  exportOpenArchive,
   isValidUpgradeSnapshotId,
   listPreUpgradeSnapshots,
+  restoreEncryptedBackup,
+  RestoreTargetNotEmptyError,
   rollbackToPreUpgradeSnapshot,
   UpgradeSnapshotError,
-} from "../../../../packages/ports/src/backup/upgrade-snapshot.ts";
+} from "../../../../packages/ports/src/backup/index.ts";
 import { ImePairingError } from "../../../../packages/ports/src/ime/index.ts";
 import { OutputRedactor, secureDeleteFile } from "../../../../packages/secrets/src/index.ts";
 import { buildCompartmentShreddedEventDraft } from "../stores/cursor-monotonic.ts";

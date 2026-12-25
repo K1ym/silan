@@ -44,6 +44,11 @@ import {
 import { registerAcpExecutorPort } from "./runtime/collaboration-bootstrap.ts";
 import { DaemonExecutorIsolationLauncher } from "./runtime/executor-isolation-launcher.ts";
 import type { PrimaryNodeHub } from "./connectors/node-hub.ts";
+import {
+  createAttachedPaymentApprovalStore,
+  ensurePaymentApprovalPortRegistered,
+  type PaymentApprovalStore,
+} from "./connectors/payment-approval.ts";
 import { SharedSpaceHub } from "./services/shared-space-hub.ts";
 import { purgeTombstonedSharedRecordProjections } from "./services/shared-space-ingest.ts";
 import {
@@ -100,6 +105,15 @@ export function registerDaemonPorts(kernel: Microkernel): void {
     physicalCeiling: "irreversible",
     allowedProvenance: ["peer", "claimed", "inferred"],
   });
+  ensurePaymentApprovalPortRegistered(kernel);
+}
+
+/** Explicitly initializes the shared `PaymentApprovalStore` on `daemon.sqlite` and registers Forget wiring. */
+export function initializePaymentApprovalStore(params: {
+  store: DaemonStore;
+  nowMs: () => number;
+}): { readonly paymentApprovalStore: PaymentApprovalStore; detach(): void } {
+  return createAttachedPaymentApprovalStore(params);
 }
 
 export function createInitialPurgeCounters(): CognitionPurgeCounters {

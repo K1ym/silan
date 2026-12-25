@@ -311,6 +311,9 @@ function resolveWorkbookSheets(entries: Map<string, Buffer>): Array<{ name: stri
     for (let m = relRx.exec(relsXml); m !== null; m = relRx.exec(relsXml)) {
       const attrs = parseXmlAttrs(m[1]!);
       if (!attrs.Id || !attrs.Target) continue;
+      if (attrs.Target.includes("\u0000") || attrs.Target.includes("\\") || attrs.Target.split("/").some((seg) => seg === "..")) {
+        throw new Error(`XlsxPathTraversalDenied: traversal segment in workbook relationship '${attrs.Target}'`);
+      }
       relsById.set(
         attrs.Id,
         attrs.Target.startsWith("/") ? assertSafeZipEntryName(attrs.Target.slice(1)) : assertSafeZipEntryName(path.posix.join("xl", attrs.Target)),
@@ -421,7 +424,16 @@ function parseWorksheetXml(params: {
   const dataRawRows = rawRows.slice(1);
   const rows = dataRawRows.map((r) => r.map((v) => (v === null ? "" : String(v))));
   const columnTypes: Record<string, XlsxColumnType> = {};
-  headers.forEach((h, idx) => { columnTypes[h] = inferXlsxColumnType(dataRawRows.map((r) => r[idx] ?? null)); });
+  headers.forEach((h, idx) => {
+    const safeKey =
+      h === "__proto__" || h === "constructor" || h === "prototype" ? `col_${idx + 1}` : h;
+    Object.defineProperty(columnTypes, safeKey, {
+      value: inferXlsxColumnType(dataRawRows.map((r) => r[idx] ?? null)),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  });
   const previewRows = rows.slice(0, params.maxPreviewRows);
   const truncatedRows = Math.max(0, rows.length - previewRows.length);
   const fmtMd = (c: string) => c.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");

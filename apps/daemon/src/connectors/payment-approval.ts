@@ -157,6 +157,30 @@ export function ensurePaymentApprovalPortRegistered(kernel: Microkernel): void {
   }
 }
 
+export function cancelPendingPaymentEffectsForCompartmentInDb(
+  db: DatabaseSync,
+  kernel: Microkernel,
+  compartmentId: string,
+  spaceId?: string | null,
+): string[] {
+  if (!hasSqliteTable(db, "payment_approval_requests")) return [];
+  const rows = (spaceId
+    ? db.prepare(`SELECT kernel_effect_id FROM payment_approval_requests WHERE compartment_id = ? OR space_id = ?`).all(compartmentId, spaceId)
+    : db.prepare(`SELECT kernel_effect_id FROM payment_approval_requests WHERE compartment_id = ?`).all(compartmentId)) as Array<{ kernel_effect_id: string }>;
+  const cancelledIds: string[] = [];
+  for (const row of rows) {
+    const eid = row.kernel_effect_id;
+    try {
+      const eff = kernel.getEffect(eid);
+      if (eff && (eff.state === "Prepared" || eff.state === "Authorized") && Number(eff.request_out ?? 0) === 0) {
+        kernel.cancelEffect(eid);
+        cancelledIds.push(eid);
+      }
+    } catch { /* ignore */ }
+  }
+  return cancelledIds;
+}
+
 export function purgePaymentApprovalsByCompartmentInDb(
   db: DatabaseSync,
   compartmentId: string,
@@ -414,20 +438,17 @@ const storesByDaemonStore = new WeakMap<object, PaymentApprovalStore>();
 const executorsByDaemonStore = new WeakMap<object, PaymentGatewayExecutor>();
 let shredParticipantRegistered = false;
 
-function ensurePaymentShredParticipantRegistered(): void {
+export function ensurePaymentShredParticipantRegistered(): void {
   if (shredParticipantRegistered) return;
   shredParticipantRegistered = true;
   getDefaultShredParticipantRegistry().register(
     {
       id: "payment-approval-requests", phase: "post_store_purge", priority: 42,
       purge(ctx) {
-        const res = purgePaymentApprovalsByCompartmentInDb(ctx.store.getDatabase(), ctx.compartmentId, { spaceId: ctx.spaceId, skipVacuum: true });
-        for (const eid of res.effectIds) {
-          try {
-            const eff = ctx.kernel.getEffect(eid);
-            if (eff && (eff.state === "Prepared" || eff.state === "Authorized") && Number(eff.request_out ?? 0) === 0) ctx.kernel.cancelEffect(eid);
-          } catch { /* ignore */ }
-        }
+        const db = ctx.store.getDatabase();
+        // Cancel all undispatched Ring-0 Prepared/Authorized 2PC payment effects BEFORE deleting rows.
+        cancelPendingPaymentEffectsForCompartmentInDb(db, ctx.kernel, ctx.compartmentId, ctx.spaceId);
+        const res = purgePaymentApprovalsByCompartmentInDb(db, ctx.compartmentId, { spaceId: ctx.spaceId, skipVacuum: true });
         return { deletedRows: res.deletedRows, extraEntityIds: [...res.deletedIds, ...res.effectIds] };
       },
     },
@@ -435,10 +456,40 @@ function ensurePaymentShredParticipantRegistered(): void {
   );
 }
 
+/** Explicitly constructs & attaches a shared `PaymentApprovalStore` during Daemon boot (eager shred wiring). */
+export function createAttachedPaymentApprovalStore(params: {
+  store: { getDatabase(): DatabaseSync };
+  nowMs?: () => number;
+}): { paymentApprovalStore: PaymentApprovalStore; detach(): void } {
+  ensurePaymentShredParticipantRegistered();
+  const key = params.store as object;
+  const paymentApprovalStore = new PaymentApprovalStore({
+    db: params.store.getDatabase(),
+    nowMs: params.nowMs,
+    executor: executorsByDaemonStore.get(key),
+  });
+  storesByDaemonStore.set(key, paymentApprovalStore);
+  return {
+    paymentApprovalStore,
+    detach() {
+      if (storesByDaemonStore.get(key) === paymentApprovalStore) {
+        storesByDaemonStore.delete(key);
+      }
+    },
+  };
+}
+
 /** Resolves the shared `PaymentApprovalStore` bound to a daemon's `daemon.sqlite` handle and ensures Forget wiring. */
 export function resolvePaymentApprovalStore(deps: RouteSafeDaemonDeps): PaymentApprovalStore {
   ensurePaymentShredParticipantRegistered();
   const key = deps.store as object;
+  if (deps.paymentApprovalStore) {
+    const pendingExec = executorsByDaemonStore.get(key);
+    if (pendingExec && deps.paymentApprovalStore.getExecutor() !== pendingExec) {
+      deps.paymentApprovalStore.setExecutor(pendingExec);
+    }
+    return deps.paymentApprovalStore;
+  }
   let existing = storesByDaemonStore.get(key);
   if (!existing) {
     const maybeDb = (deps.store as unknown as { getDatabase?: () => DatabaseSync }).getDatabase?.();
@@ -451,9 +502,13 @@ export function resolvePaymentApprovalStore(deps: RouteSafeDaemonDeps): PaymentA
 }
 
 /** Binds a simulated payee callback or controlled payment gateway executor to a daemon/store instance. */
-export function setPaymentGatewayExecutor(target: Pick<RouteSafeDaemonDeps, "store"> | PaymentApprovalStore, executor: PaymentGatewayExecutor): void {
+export function setPaymentGatewayExecutor(
+  target: (Pick<RouteSafeDaemonDeps, "store"> & { paymentApprovalStore?: PaymentApprovalStore }) | PaymentApprovalStore,
+  executor: PaymentGatewayExecutor,
+): void {
   if (target instanceof PaymentApprovalStore) { target.setExecutor(executor); return; }
   executorsByDaemonStore.set(target.store as object, executor);
+  target.paymentApprovalStore?.setExecutor(executor);
   storesByDaemonStore.get(target.store as object)?.setExecutor(executor);
 }
 

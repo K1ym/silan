@@ -605,6 +605,10 @@ function purgeCrossSpaceS2ArtifactsParticipant(): ShredParticipant {
 
 const budgetStoreByDaemonStore = new WeakMap<DaemonStore, BackgroundCognitionBudgetStore>();
 const preferenceRecorderByDaemonStore = new WeakMap<DaemonStore, { purgeSpace(spaceId: string): number }>();
+const nodeHubByDaemonStore = new WeakMap<
+  DaemonStore,
+  { purgeStandbyInboxForSpace(spaceId: string | null, opts?: { compartmentId?: string; forgottenIds?: ReadonlySet<string> }): number }
+>();
 
 /** Attaches a daemon's shared `BackgroundCognitionBudgetStore` for compartment shred abort + identifier scrubbing. */
 export function attachBackgroundCognitionBudgetStoreForShred(
@@ -628,6 +632,19 @@ export function attachPreferenceRecorderForShred(
   return () => {
     if (preferenceRecorderByDaemonStore.get(store) === recorder) {
       preferenceRecorderByDaemonStore.delete(store);
+    }
+  };
+}
+
+/** Attaches a daemon's `PrimaryNodeHub` so compartment shred evicts cached `standbyInbox` entries. */
+export function attachNodeHubForShred(
+  store: DaemonStore,
+  nodeHub: { purgeStandbyInboxForSpace(spaceId: string | null, opts?: { compartmentId?: string; forgottenIds?: ReadonlySet<string> }): number },
+): () => void {
+  nodeHubByDaemonStore.set(store, nodeHub);
+  return () => {
+    if (nodeHubByDaemonStore.get(store) === nodeHub) {
+      nodeHubByDaemonStore.delete(store);
     }
   };
 }
@@ -717,13 +734,118 @@ function purgePreferenceTrialCacheParticipant(): ShredParticipant {
   };
 }
 
+function purgePersonalSoftwareTablesParticipant(): ShredParticipant {
+  return {
+    id: "builtin:personal-software-tables",
+    priority: 25,
+    phase: "pre_store_purge",
+    purge(ctx) {
+      const db = ctx.memoryStore.getDatabase();
+      let deletedRows = 0;
+      withSecureTx(db, () => {
+        if (hasSqliteTable(db, "surface_app_records")) {
+          const r = ctx.spaceId
+            ? db.prepare(`DELETE FROM surface_app_records WHERE compartment_id = ? OR space_id = ?`).run(ctx.compartmentId, ctx.spaceId)
+            : db.prepare(`DELETE FROM surface_app_records WHERE compartment_id = ?`).run(ctx.compartmentId);
+          deletedRows += Number(r.changes);
+        }
+        if (hasSqliteTable(db, "surface_app_meta")) {
+          const r = ctx.spaceId
+            ? db.prepare(`DELETE FROM surface_app_meta WHERE compartment_id = ? OR space_id = ?`).run(ctx.compartmentId, ctx.spaceId)
+            : db.prepare(`DELETE FROM surface_app_meta WHERE compartment_id = ?`).run(ctx.compartmentId);
+          deletedRows += Number(r.changes);
+        }
+        if (hasSqliteTable(db, "today_pinned_widgets")) {
+          const r = ctx.spaceId
+            ? db
+                .prepare(`DELETE FROM today_pinned_widgets WHERE compartment_id = ? OR source_compartment_id = ? OR space_id = ?`)
+                .run(ctx.compartmentId, ctx.compartmentId, ctx.spaceId)
+            : db
+                .prepare(`DELETE FROM today_pinned_widgets WHERE compartment_id = ? OR source_compartment_id = ?`)
+                .run(ctx.compartmentId, ctx.compartmentId);
+          deletedRows += Number(r.changes);
+          if (ctx.sourceSnapshot.sourceNoteIds.size > 0) {
+            const noteIds = [...ctx.sourceSnapshot.sourceNoteIds];
+            for (let i = 0; i < noteIds.length; i += 400) {
+              const chunk = noteIds.slice(i, i + 400);
+              const ph = chunk.map(() => "?").join(", ");
+              deletedRows += Number(db.prepare(`DELETE FROM today_pinned_widgets WHERE note_id IN (${ph})`).run(...chunk).changes);
+            }
+          }
+        }
+      });
+      return { deletedRows };
+    },
+  };
+}
+
+function purgePaymentApprovalRequestsParticipant(): ShredParticipant {
+  return {
+    id: "builtin:payment-approval-requests",
+    priority: 42,
+    phase: "post_store_purge",
+    purge(ctx) {
+      const db = ctx.store.getDatabase();
+      if (!hasSqliteTable(db, "payment_approval_requests")) return { deletedRows: 0 };
+      const rows = (ctx.spaceId
+        ? db.prepare(`SELECT id, kernel_effect_id FROM payment_approval_requests WHERE compartment_id = ? OR space_id = ?`).all(ctx.compartmentId, ctx.spaceId)
+        : db.prepare(`SELECT id, kernel_effect_id FROM payment_approval_requests WHERE compartment_id = ?`).all(ctx.compartmentId)) as Array<{ id: string; kernel_effect_id: string }>;
+      // Cancel all undispatched Ring-0 Prepared/Authorized payment 2PC effects BEFORE deleting rows.
+      for (const row of rows) {
+        try {
+          const eff = ctx.kernel.getEffect(row.kernel_effect_id);
+          if (eff && (eff.state === "Prepared" || eff.state === "Authorized") && Number(eff.request_out ?? 0) === 0) {
+            ctx.kernel.cancelEffect(row.kernel_effect_id);
+          }
+        } catch { /* ignore */ }
+      }
+      let deletedRows = 0;
+      withSecureTx(db, () => {
+        deletedRows = Number(
+          (ctx.spaceId
+            ? db.prepare(`DELETE FROM payment_approval_requests WHERE compartment_id = ? OR space_id = ?`).run(ctx.compartmentId, ctx.spaceId)
+            : db.prepare(`DELETE FROM payment_approval_requests WHERE compartment_id = ?`).run(ctx.compartmentId)).changes,
+        );
+        if (ctx.spaceId && hasSqliteTable(db, "payment_budget_limits")) {
+          deletedRows += Number(db.prepare(`DELETE FROM payment_budget_limits WHERE scope_key = ?`).run(`space:${ctx.spaceId}`).changes);
+        }
+      });
+      return {
+        deletedRows,
+        extraEntityIds: [...rows.map((r) => r.id), ...rows.map((r) => r.kernel_effect_id)],
+      };
+    },
+  };
+}
+
+function purgeNodeStandbyInboxParticipant(): ShredParticipant {
+  return {
+    id: "builtin:node-standby-inbox",
+    priority: 37,
+    phase: "post_store_purge",
+    purge(ctx) {
+      const attached = nodeHubByDaemonStore.get(ctx.store);
+      if (!attached) return { scrubbedItems: 0 };
+      const forgottenIds = collectForgottenIdSet(ctx.compartmentId, ctx.spaceId, ctx.sourceSnapshot);
+      const evicted = attached.purgeStandbyInboxForSpace(ctx.spaceId, {
+        compartmentId: ctx.compartmentId,
+        forgottenIds,
+      });
+      return { scrubbedItems: evicted, detail: { evictedStandbyInboxItems: evicted } };
+    },
+  };
+}
+
 /** Returns built-in cross-space derived erasure participants executed automatically by `executeCompartmentShred`. */
 export function createBuiltinCrossSpaceShredParticipants(): ShredParticipant[] {
   return [
     purgeCrossSpaceDerivedMemoryParticipant(),
     purgeCrossSpaceCanvasDerivedTextParticipant(),
+    purgePersonalSoftwareTablesParticipant(),
     purgeCrossSpaceS2ArtifactsParticipant(),
     purgeBackgroundCognitionBudgetParticipant(),
     purgePreferenceTrialCacheParticipant(),
+    purgeNodeStandbyInboxParticipant(),
+    purgePaymentApprovalRequestsParticipant(),
   ];
 }
