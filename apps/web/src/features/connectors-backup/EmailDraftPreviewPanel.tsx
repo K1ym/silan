@@ -71,7 +71,9 @@ export function EmailDraftPreviewPanel({
           if (draft.draftKind !== "email_send" || draft.status === "cancelled" || draft.status === "dispatched") {
             continue;
           }
-          const prevRes = await w3bClient.previewEmailDraft(draft.id);
+          const prevRes = await w3bClient.previewEmailDraft(draft.id, undefined, {
+            spaceId: account.spaceId,
+          });
           loaded.push(prevRes.preview);
         }
       }
@@ -99,7 +101,9 @@ export function EmailDraftPreviewPanel({
         return;
       }
 
-      const res = await w3bClient.cancelConnectorDraft(preview.draftId);
+      const res = await w3bClient.cancelConnectorDraft(preview.draftId, undefined, {
+        spaceId: preview.spaceId,
+      });
       setPreviews((prev) => prev.filter((item) => item.draftId !== preview.draftId));
       setCancelledNotice(
         `已取消邮件草稿「${preview.subject}」${res.effectReleased ? "并释放待发锁" : ""}，确认零外发。`,
@@ -187,6 +191,12 @@ export function EmailDraftPreviewPanel({
                   <div className="w3b-kv-row">
                     <span className="w3b-kv-key">抄送</span>
                     <span className="w3b-kv-val">{draft.cc.join("、")}</span>
+                  </div>
+                ) : null}
+                {draft.bcc.length > 0 ? (
+                  <div className="w3b-kv-row" data-email-bcc-row={draft.draftId}>
+                    <span className="w3b-kv-key">密送</span>
+                    <span className="w3b-kv-val">{draft.bcc.join("、")}</span>
                   </div>
                 ) : null}
               </div>

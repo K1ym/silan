@@ -61,6 +61,13 @@ export function describeDaemonError(err: unknown, fallback: string): string {
       return "目标记录不存在或已被移除。";
     }
     if (err.status === 402) {
+      const body =
+        err.body && typeof err.body === "object" && !Array.isArray(err.body)
+          ? (err.body as { readonly error?: unknown })
+          : null;
+      if (body?.error === "BudgetExhausted" || err.message === "BudgetExhausted") {
+        return "本次付款超出单日或月度安全限额，请先调整消费限额或降低金额后再试。";
+      }
       return "当前模型用量已达上限，请在设置中调整预算。";
     }
     return `${fallback}（${err.message}）`;

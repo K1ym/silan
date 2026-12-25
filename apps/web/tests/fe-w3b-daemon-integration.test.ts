@@ -117,7 +117,7 @@ test("[FE-W3b · Infinite Canvas & C1 Personal Software] creates/patches canvas,
 
   const validRes = await w3b.validateSurfaceSpec(initialSpec);
   assert.equal(validRes.valid, true);
-  assert.ok(validRes.markdown && validRes.markdown.includes("鲜花冷链补货核价器"));
+  assert.ok(validRes.markdown && validRes.markdown.includes("通用成本测算器"));
 
   const created = await w3b.createCanvas(spaceId, {
     title: "冷链采购排期画布",

@@ -30,6 +30,37 @@ const IMAGE_MIMES = new Set<AllowedAttachmentImageMime>([
   "image/gif",
 ]);
 
+const IMAGE_EXT_TO_MIME: Readonly<Record<string, AllowedAttachmentImageMime>> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+};
+
+const TEXT_EXTENSIONS = [".txt", ".md", ".markdown", ".json", ".log"] as const;
+const MAX_PDF_BYTES = 25 * 1024 * 1024;
+const MAX_TABLE_BYTES = 10 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_TEXT_BYTES = 500 * 1024;
+
+function resolveAllowedImageMime(file: File, lowerName: string): AllowedAttachmentImageMime | null {
+  if (IMAGE_MIMES.has(file.type as AllowedAttachmentImageMime)) {
+    return file.type as AllowedAttachmentImageMime;
+  }
+  for (const [ext, mime] of Object.entries(IMAGE_EXT_TO_MIME)) {
+    if (lowerName.endsWith(ext)) return mime;
+  }
+  return null;
+}
+
+function isAllowedTextFile(file: File, lowerName: string): boolean {
+  if (file.type === "text/plain" || file.type === "text/markdown" || file.type === "application/json") {
+    return true;
+  }
+  return TEXT_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
+}
+
 function simulateOfflineParse(input: RuntimeAttachmentInputView): ParseAttachmentsResponseView {
   if (input.kind === "table") {
     const lines = input.text.trim().split(/\r?\n/).filter(Boolean);
@@ -180,6 +211,12 @@ export function MultimodalUploadDialog({
     }
 
     if (lower.endsWith(".pdf") || file.type === "application/pdf") {
+      if (file.size > MAX_PDF_BYTES) {
+        setErrorMsg(
+          `PDF 文件超出 25 MB 上限（当前 ${formatBytesCompact(file.size)}），请拆分或压缩后再上传。`,
+        );
+        return;
+      }
       const buf = await file.arrayBuffer();
       await runParsePayload(
         { kind: "pdf", dataBase64: arrayBufferToBase64(buf), filename: file.name },
@@ -188,7 +225,18 @@ export function MultimodalUploadDialog({
       return;
     }
 
-    if (lower.endsWith(".csv") || lower.endsWith(".tsv") || file.type === "text/csv") {
+    if (
+      lower.endsWith(".csv") ||
+      lower.endsWith(".tsv") ||
+      file.type === "text/csv" ||
+      file.type === "text/tab-separated-values"
+    ) {
+      if (file.size > MAX_TABLE_BYTES) {
+        setErrorMsg(
+          `表格文件超出 10 MB 上限（当前 ${formatBytesCompact(file.size)}），请精简或分批上传。`,
+        );
+        return;
+      }
       const text = await file.text();
       await runParsePayload(
         {
@@ -202,12 +250,19 @@ export function MultimodalUploadDialog({
       return;
     }
 
-    if (IMAGE_MIMES.has(file.type as AllowedAttachmentImageMime)) {
+    const imageMime = resolveAllowedImageMime(file, lower);
+    if (imageMime) {
+      if (file.size > MAX_IMAGE_BYTES) {
+        setErrorMsg(
+          `图片文件超出 10 MB 上限（当前 ${formatBytesCompact(file.size)}），请压缩后再上传。`,
+        );
+        return;
+      }
       const buf = await file.arrayBuffer();
       await runParsePayload(
         {
           kind: "image",
-          mimeType: file.type as AllowedAttachmentImageMime,
+          mimeType: imageMime,
           dataBase64: arrayBufferToBase64(buf),
           filename: file.name,
         },
@@ -216,11 +271,25 @@ export function MultimodalUploadDialog({
       return;
     }
 
+    if (!isAllowedTextFile(file, lower)) {
+      setErrorMsg(
+        `暂不支持「${file.name}」格式；当前仅支持 PDF、CSV/TSV 表格、PNG/JPG/WebP/GIF 图片以及纯文本 / Markdown 文件。`,
+      );
+      return;
+    }
+
+    if (file.size > MAX_TEXT_BYTES) {
+      setErrorMsg(
+        `文本文件超出 500 KB 上限（当前 ${formatBytesCompact(file.size)}），请分段上传。`,
+      );
+      return;
+    }
+
     const text = await file.text();
     await runParsePayload(
       {
         kind: "text",
-        format: lower.endsWith(".md") ? "markdown" : "text",
+        format: lower.endsWith(".md") || lower.endsWith(".markdown") ? "markdown" : "text",
         text,
         filename: file.name,
       },
@@ -231,6 +300,11 @@ export function MultimodalUploadDialog({
   const handleParsePastedTable = async () => {
     const trimmed = pasteCsvDraft.trim();
     if (!trimmed || parsing) return;
+    const byteLength = new TextEncoder().encode(trimmed).byteLength;
+    if (byteLength > MAX_TABLE_BYTES) {
+      setErrorMsg(`粘贴的表格内容超出 10 MB 上限（当前 ${formatBytesCompact(byteLength)}），请精简后再解析。`);
+      return;
+    }
     const isTsv = trimmed.includes("\t");
     await runParsePayload(
       {
@@ -314,7 +388,7 @@ export function MultimodalUploadDialog({
                   value={pasteCsvDraft}
                   onValueChange={setPasteCsvDraft}
                   rows={3}
-                  placeholder={"品类,供应商,单价,扎数\n白玫瑰,青禾花艺,240,12"}
+                  placeholder={"项目,分类,单价,数量\n办公用品,采购,120,5"}
                   data-paste-table-textarea=""
                 />
               </div>

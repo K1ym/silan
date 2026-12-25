@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { Badge, Button, Dialog, Icon, IconButton, Input } from "@silan/ui";
 import { describeDaemonError } from "../../transport/live-actions.ts";
 import type { SilanW3bClient } from "../../transport/w3b-client.ts";
@@ -50,9 +50,12 @@ export function TodayPinnedWidgetsSection({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [pinDialogOpen, setPinDialogOpen] = useState(false);
-  const [newTitle, setNewTitle] = useState("花材冷链补货核价器");
-  const [newSummary, setNewSummary] = useState("单价 × 扎数 × (1 + 冷链损耗)，随时在今日页查看");
+  const [newTitle, setNewTitle] = useState(() => (isLive ? "" : "通用成本测算器"));
+  const [newSummary, setNewSummary] = useState(() =>
+    isLive ? "" : "单价 × 数量 × (1 + 浮动比例)，随时在今日页查看",
+  );
   const [pinning, setPinning] = useState(false);
+  const liveLoadSeqRef = useRef(0);
 
   const [evolutionTarget, setEvolutionTarget] = useState<{
     readonly spaceId: string;
@@ -71,30 +74,38 @@ export function TodayPinnedWidgetsSection({
     [spaces],
   );
 
-  const loadWidgets = useCallback(async () => {
-    if (!isLive) {
-      setWidgets(createDemoPersistedTodayWidgets(activeSpace?.id ?? "sp_flower_shop"));
-      setSoftCapHint(null);
-      setErrorMsg(null);
-      setLoading(false);
-      return;
-    }
+  const loadLiveWidgets = useCallback(async () => {
+    const seq = ++liveLoadSeqRef.current;
     setLoading(true);
     setErrorMsg(null);
     try {
       const res = await w3bClient.listTodayWidgets();
+      if (seq !== liveLoadSeqRef.current) return;
       setWidgets(Array.isArray(res.widgets) ? res.widgets : []);
       setSoftCapHint(res.softCapHint ?? null);
     } catch (err) {
+      if (seq !== liveLoadSeqRef.current) return;
       setErrorMsg(describeDaemonError(err, "读取今日钉选小组件失败"));
     } finally {
-      setLoading(false);
+      if (seq === liveLoadSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [activeSpace?.id, isLive, w3bClient]);
+  }, [w3bClient]);
+
+  // [m-1] Live `/api/today/widgets` is global across spaces — decoupled from activeSpace?.id with sequence guard.
+  useEffect(() => {
+    if (!isLive) return;
+    void loadLiveWidgets();
+  }, [isLive, loadLiveWidgets]);
 
   useEffect(() => {
-    void loadWidgets();
-  }, [loadWidgets]);
+    if (isLive) return;
+    setWidgets(createDemoPersistedTodayWidgets(activeSpace?.id ?? "sp_flower_shop"));
+    setSoftCapHint(null);
+    setErrorMsg(null);
+    setLoading(false);
+  }, [activeSpace?.id, isLive]);
 
   const handlePinWidget = async () => {
     const title = newTitle.trim();
@@ -118,7 +129,14 @@ export function TodayPinnedWidgetsSection({
       return;
     }
 
-    const targetSpaceId = targetPersonalSpace?.id ?? "personal";
+    if (isLive && !targetPersonalSpace?.id) {
+      const msg = "请先创建或选择一个个人空间后再钉选小组件。";
+      setErrorMsg(msg);
+      onNotify(msg);
+      return;
+    }
+
+    const targetSpaceId = targetPersonalSpace?.id ?? "sp_flower_shop";
     const spec = {
       ...buildDefaultPricingSurfaceSpec(`surf_pin_${Date.now().toString(36)}`),
       title,
@@ -187,7 +205,12 @@ export function TodayPinnedWidgetsSection({
         return;
       }
 
-      await w3bClient.updateTodayWidget(widget.id, { position: nextIdx });
+      await w3bClient.updateTodayWidget(
+        widget.id,
+        { position: nextIdx },
+        undefined,
+        { spaceId: widget.spaceId },
+      );
       const refreshed = await w3bClient.listTodayWidgets();
       setWidgets(refreshed.widgets);
       setSoftCapHint(refreshed.softCapHint);
@@ -211,7 +234,7 @@ export function TodayPinnedWidgetsSection({
         onNotify(`已从今日页取消钉选「${widget.title}」。`);
         return;
       }
-      await w3bClient.unpinTodayWidget(widget.id);
+      await w3bClient.unpinTodayWidget(widget.id, undefined, { spaceId: widget.spaceId });
       setWidgets((prev) => prev.filter((item) => item.id !== widget.id));
       onNotify(`已从今日页移除「${widget.title}」。`);
     } catch (err) {
@@ -242,7 +265,13 @@ export function TodayPinnedWidgetsSection({
               variant="secondary"
               disabled={widgets.length >= TODAY_WIDGET_SOFT_CAP}
               data-today-add-widget-btn=""
-              onClick={() => setPinDialogOpen(true)}
+              onClick={() => {
+                if (isLive) {
+                  setNewTitle("");
+                  setNewSummary("");
+                }
+                setPinDialogOpen(true);
+              }}
             >
               钉选小工具
             </Button>
@@ -274,7 +303,7 @@ export function TodayPinnedWidgetsSection({
           <div className="w3a-empty-box">正在读取已钉选的小组件…</div>
         ) : widgets.length === 0 ? (
           <div className="w3a-empty-box" data-today-widgets-empty="">
-            <span>尚未钉选小组件；点击右上角「钉选小工具」可将当前空间的核价计算器固定在这里。</span>
+            <span>尚未钉选小组件；点击右上角「钉选小工具」可将当前空间的声明式小工具固定在这里。</span>
           </div>
         ) : (
           <div className="w3a-grid-2">
@@ -329,7 +358,7 @@ export function TodayPinnedWidgetsSection({
                       </span>
                     </span>
                     <div className="w3b-action-group">
-                      {summary.isEvolvable ? (
+                      {summary.isEvolvable && widget.canvasId && widget.nodeId ? (
                         <Button
                           size="sm"
                           variant="ghost"
@@ -346,6 +375,10 @@ export function TodayPinnedWidgetsSection({
                         >
                           规则演进
                         </Button>
+                      ) : summary.isEvolvable ? (
+                        <Badge variant="outline" data-standalone-widget-badge={widget.id}>
+                          独立测算卡
+                        </Badge>
                       ) : null}
                       {widget.noteId ? (
                         <Button
@@ -388,7 +421,7 @@ export function TodayPinnedWidgetsSection({
                     size="sm"
                     value={newTitle}
                     onValueChange={setNewTitle}
-                    placeholder="例如：冷链核价测算器"
+                    placeholder="例如：通用成本测算器"
                     data-pin-widget-title-input=""
                   />
                 </div>
@@ -444,9 +477,16 @@ export function TodayPinnedWidgetsSection({
                 prev.map((w) => (w.id === targetWidgetId ? { ...w, surfaceSpec: updatedSpec } : w)),
               );
               if (isLive) {
-                void w3bClient.updateTodayWidget(targetWidgetId, { surfaceSpec: updatedSpec }).catch((err) => {
-                  onNotify(describeDaemonError(err, "同步今日小组件最新公式失败"));
-                });
+                void w3bClient
+                  .updateTodayWidget(
+                    targetWidgetId,
+                    { surfaceSpec: updatedSpec },
+                    undefined,
+                    { spaceId: evolutionTarget.spaceId },
+                  )
+                  .catch((err) => {
+                    onNotify(describeDaemonError(err, "同步今日小组件最新公式失败"));
+                  });
               }
             }}
           />

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Badge, Button, Dialog, Icon, Input } from "@silan/ui";
+import { evaluateSafeSurfaceFormula } from "@silan/contracts";
+import { Badge, Button, Dialog, Icon, IconButton, Input } from "@silan/ui";
 import type { SilanDaemonClient } from "../../transport/daemon-client.ts";
 import { describeDaemonError } from "../../transport/live-actions.ts";
 import { createW3bClient, type SilanW3bClient, type W3bShredded410Handler } from "../../transport/w3b-client.ts";
 import type {
   PersonalSoftwareArtifactLayers,
+  PersonalSoftwareParamMap,
   SurfaceRuleEvolutionPreview,
   SurfaceSpecV1,
 } from "../../transport/w3b-types.ts";
@@ -76,10 +78,31 @@ export function PersonalSoftwareEvolutionPanel({
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [manualPriceDraft, setManualPriceDraft] = useState("235");
-  const [recordLabelDraft, setRecordLabelDraft] = useState("本周补货手改核价");
-  const [freightDraft, setFreightDraft] = useState("68");
+  const [selectedInputId, setSelectedInputId] = useState<string>("");
+  const [manualValueDraft, setManualValueDraft] = useState("");
+  const [recordLabelDraft, setRecordLabelDraft] = useState("");
+  const [extraFeeDraft, setExtraFeeDraft] = useState("50");
   const [lastDecisionNote, setLastDecisionNote] = useState<string | null>(null);
+
+  const tunerInputs = useMemo(
+    () => (spec?.primitive.kind === "parameter_tuner" ? spec.primitive.inputs : []),
+    [spec],
+  );
+  const activeInput = useMemo(
+    () => tunerInputs.find((i) => i.id === selectedInputId) ?? tunerInputs[0] ?? null,
+    [selectedInputId, tunerInputs],
+  );
+
+  const syncFormForSpec = useCallback(
+    (nextSpec: SurfaceSpecV1, overrides: PersonalSoftwareParamMap) => {
+      if (nextSpec.primitive.kind !== "parameter_tuner" || nextSpec.primitive.inputs.length === 0) return;
+      const firstInput = nextSpec.primitive.inputs[0]!;
+      setSelectedInputId(firstInput.id);
+      const lockedVal = overrides[firstInput.id];
+      setManualValueDraft(String(typeof lockedVal === "number" ? lockedVal : firstInput.value));
+    },
+    [],
+  );
 
   const loadPersonalSoftwareTarget = useCallback(async () => {
     if (!open) return;
@@ -93,8 +116,9 @@ export function PersonalSoftwareEvolutionPanel({
       setNodeId(demo.layers.nodeId ?? "node_surface_calc");
       setSpec(demo.spec);
       setLayers(demo.layers);
-      const lockedPrice = demo.layers.humanOverrideLayer.manualOverrides.unit_price;
-      if (typeof lockedPrice === "number") setManualPriceDraft(String(lockedPrice));
+      syncFormForSpec(demo.spec, demo.layers.humanOverrideLayer.manualOverrides);
+      setRecordLabelDraft("本周手动调价记录");
+      setExtraFeeDraft("68");
       return;
     }
 
@@ -103,6 +127,8 @@ export function PersonalSoftwareEvolutionPanel({
       return;
     }
 
+    setRecordLabelDraft("");
+    setExtraFeeDraft("50");
     setLoading(true);
     try {
       let targetCanvasId = initialCanvasId ?? null;
@@ -146,14 +172,13 @@ export function PersonalSoftwareEvolutionPanel({
       setNodeId(targetNodeId);
       setSpec(loadedSpec);
       setLayers(recRes.layers);
-      const lockedPrice = recRes.manualOverrides.unit_price;
-      if (typeof lockedPrice === "number") setManualPriceDraft(String(lockedPrice));
+      syncFormForSpec(loadedSpec, recRes.manualOverrides);
     } catch (err) {
       setErrorMsg(describeDaemonError(err, "读取个人小工具规则与历史记录失败"));
     } finally {
       setLoading(false);
     }
-  }, [initialCanvasId, initialNodeId, isLive, open, spaceId, w3bClient]);
+  }, [initialCanvasId, initialNodeId, isLive, open, spaceId, syncFormForSpec, w3bClient]);
 
   useEffect(() => {
     void loadPersonalSoftwareTarget();
@@ -183,9 +208,15 @@ export function PersonalSoftwareEvolutionPanel({
         ],
         edges: [],
       });
+      const initialOverrides: Record<string, number> = {};
+      if (initialSpec.primitive.kind === "parameter_tuner") {
+        for (const inp of initialSpec.primitive.inputs) {
+          initialOverrides[inp.id] = inp.value;
+        }
+      }
       await w3bClient.savePersonalAppRecord(spaceId, created.canvas.id, newNodeId, {
-        label: "初始核价留存记录",
-        inputOverrides: { unit_price: 240, qty: 12, loss_rate: 0.03 },
+        label: "初始测算留存记录",
+        inputOverrides: initialOverrides,
         lockManualOverrides: false,
         note: "按 v1 初始公式计算并冻结保存。",
       });
@@ -194,7 +225,8 @@ export function PersonalSoftwareEvolutionPanel({
       setNodeId(newNodeId);
       setSpec(initialSpec);
       setLayers(recRes.layers);
-      onNotify("已在当前空间创建可演进的个人核价小工具。");
+      syncFormForSpec(initialSpec, recRes.manualOverrides);
+      onNotify("已在当前空间创建可演进的个人测算小工具。");
     } catch (err) {
       const msg = describeDaemonError(err, "创建个人小工具失败");
       setErrorMsg(msg);
@@ -205,11 +237,13 @@ export function PersonalSoftwareEvolutionPanel({
   };
 
   const handleSaveRecordAndLockOverride = async () => {
-    if (!layers || !spec || busy) return;
-    const parsedPrice = Number(manualPriceDraft);
-    const label = recordLabelDraft.trim() || "人工覆盖核价记录";
-    if (!Number.isFinite(parsedPrice) || parsedPrice < 10 || parsedPrice > 2000) {
-      setErrorMsg("手改单价需为 10 到 2000 之间的数字。");
+    if (!layers || !spec || !activeInput || busy) return;
+    const parsedValue = Number(manualValueDraft);
+    const label = recordLabelDraft.trim() || `人工覆盖「${activeInput.label}」记录`;
+    const minBound = activeInput.min;
+    const maxBound = activeInput.max;
+    if (!Number.isFinite(parsedValue) || parsedValue < minBound || parsedValue > maxBound) {
+      setErrorMsg(`「${activeInput.label}」需为 ${minBound} 到 ${maxBound} 之间的数字。`);
       return;
     }
 
@@ -217,15 +251,29 @@ export function PersonalSoftwareEvolutionPanel({
     setErrorMsg(null);
     try {
       if (!isLive) {
+        const nextManualOverrides = {
+          ...layers.humanOverrideLayer.manualOverrides,
+          [activeInput.id]: parsedValue,
+        };
+        const snapshotVars: Record<string, number> = {};
+        for (const inp of tunerInputs) {
+          const overrideVal = nextManualOverrides[inp.id];
+          snapshotVars[inp.id] = typeof overrideVal === "number" ? overrideVal : inp.value;
+        }
+        const computedOutputs: Record<string, number> = {};
+        for (const der of layers.ruleLayer.derivedFormulas) {
+          const val = evaluateSafeSurfaceFormula(der.formula, snapshotVars);
+          if (val !== null) computedOutputs[der.id] = Number(val.toFixed(der.precision ?? 2));
+        }
         const nextRec = {
           recordId: `rec_demo_${Date.now()}`,
           label,
           ruleVersionUsed: layers.ruleLayer.ruleVersion,
-          inputsSnapshot: { unit_price: parsedPrice, qty: 12, loss_rate: 0.03 },
-          derivedOutputs: { subtotal: Number((parsedPrice * 12 * 1.03).toFixed(2)) },
-          manualOverridesSnapshot: { ...layers.humanOverrideLayer.manualOverrides, unit_price: parsedPrice },
+          inputsSnapshot: snapshotVars,
+          derivedOutputs: computedOutputs,
+          manualOverridesSnapshot: nextManualOverrides,
           immutable: true as const,
-          note: "你已锁定该单价，后续新规则不会覆盖手改单价。",
+          note: `你已锁定「${activeInput.label}」为 ${parsedValue}，后续新规则不会覆盖该参数。`,
           savedByActorId: "human:local",
           savedAtMs: Date.now(),
         };
@@ -233,26 +281,26 @@ export function PersonalSoftwareEvolutionPanel({
           ...layers,
           humanOverrideLayer: {
             ...layers.humanOverrideLayer,
-            manualOverrides: { ...layers.humanOverrideLayer.manualOverrides, unit_price: parsedPrice },
+            manualOverrides: nextManualOverrides,
             lockedAtMs: Date.now(),
           },
           historicalRecordsLayer: { records: [...layers.historicalRecordsLayer.records, nextRec] },
         });
-        onNotify(`已锁定手改单价 ¥${parsedPrice} 并留存历史记录。`);
+        onNotify(`已锁定手改参数「${activeInput.label} = ${parsedValue}」并留存历史记录。`);
         return;
       }
 
       if (!canvasId || !nodeId) return;
       await w3bClient.savePersonalAppRecord(spaceId, canvasId, nodeId, {
         label,
-        inputOverrides: { unit_price: parsedPrice },
+        inputOverrides: { [activeInput.id]: parsedValue },
         lockManualOverrides: true,
-        note: `人类手动锁定单价 ¥${parsedPrice}，演进规则时恒优先保留。`,
+        note: `人类手动锁定「${activeInput.label}」为 ${parsedValue}，演进规则时恒优先保留。`,
       });
       const refreshed = await w3bClient.getPersonalAppRecords(spaceId, canvasId, nodeId);
       setLayers(refreshed.layers);
       setPreview(null);
-      onNotify(`已保存不可变历史记录，并锁定人工覆盖单价 ¥${parsedPrice}。`);
+      onNotify(`已保存不可变历史记录，并锁定人工覆盖「${activeInput.label} = ${parsedValue}」。`);
     } catch (err) {
       const msg = describeDaemonError(err, "保存历史记录与人工覆盖失败");
       setErrorMsg(msg);
@@ -264,12 +312,12 @@ export function PersonalSoftwareEvolutionPanel({
 
   const handlePreviewEvolution = async () => {
     if (!layers || !spec || busy) return;
-    const freightVal = Number(freightDraft);
-    if (!Number.isFinite(freightVal) || freightVal < 0 || freightVal > 500) {
-      setErrorMsg("冷链运费需为 0 到 500 之间的数字。");
+    const feeVal = Number(extraFeeDraft);
+    if (!Number.isFinite(feeVal) || feeVal < 0 || feeVal > 100000) {
+      setErrorMsg("新增附加费用需为 0 到 100000 之间的数字。");
       return;
     }
-    const proposal = buildFreightTierEvolutionProposal(freightVal);
+    const proposal = buildFreightTierEvolutionProposal(feeVal, spec);
     setBusy(true);
     setErrorMsg(null);
     setLastDecisionNote(null);
@@ -292,8 +340,8 @@ export function PersonalSoftwareEvolutionPanel({
 
   const handleResolveEvolution = async (decision: "adopt" | "reject") => {
     if (!layers || !spec || !preview || busy) return;
-    const freightVal = Number(freightDraft);
-    const proposal = buildFreightTierEvolutionProposal(Number.isFinite(freightVal) ? freightVal : 68);
+    const feeVal = Number(extraFeeDraft);
+    const proposal = buildFreightTierEvolutionProposal(Number.isFinite(feeVal) ? feeVal : 50, spec);
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -319,10 +367,10 @@ export function PersonalSoftwareEvolutionPanel({
           setLayers(nextLayers);
           setPreview(null);
           setLastDecisionNote(
-            `已采纳 v${preview.proposedRuleVersion} 新规则：${layers.historicalRecordsLayer.records.length} 条历史记录原样保留，手改单价恒优先。`,
+            `已采纳 v${preview.proposedRuleVersion} 新规则：${layers.historicalRecordsLayer.records.length} 条历史记录原样保留，人工覆盖项恒优先。`,
           );
           onEvolved?.(preview.previewSpec, preview.proposedRuleVersion);
-          onNotify("已采纳新规则，历史记录与手改单价完好保留。");
+          onNotify("已采纳新规则，历史记录与手改参数完好保留。");
         } else {
           setPreview(null);
           setLastDecisionNote(`已拒绝演进提案，继续保留 v${layers.ruleLayer.ruleVersion} 原版规则。`);
@@ -376,16 +424,19 @@ export function PersonalSoftwareEvolutionPanel({
           aria-label="个人小工具三层分离与规则演进"
           data-personal-software-dialog=""
         >
-          <Dialog.Header>
+          <Dialog.Header className="w3b-c1-dialog-header">
             <div>
               <Dialog.Title>个人小工具 · 三层分离与规则演进</Dialog.Title>
               <Dialog.Description>
                 规则公式、人工覆盖项与历史留存记录彼此独立；演进新规则绝不新增目录或外发权限，也不改写过去记录。
               </Dialog.Description>
             </div>
+            <IconButton size="sm" aria-label="关闭弹窗" data-c1-header-close-btn="" onClick={onClose}>
+              <Icon name="x" size="sm" />
+            </IconButton>
           </Dialog.Header>
 
-          <Dialog.Body>
+          <Dialog.Body className="w3b-c1-dialog-body">
             <div className="w3b-panel-stack">
               {errorMsg ? (
                 <div className="w3a-banner w3a-banner-danger" role="alert" data-c1-error="">
@@ -419,7 +470,7 @@ export function PersonalSoftwareEvolutionPanel({
                       data-c1-bootstrap-btn=""
                       onClick={() => void handleBootstrapLiveTool()}
                     >
-                      在当前空间建立核价小工具
+                      在当前空间建立测算小工具
                     </Button>
                   ) : null}
                 </div>
@@ -457,7 +508,7 @@ export function PersonalSoftwareEvolutionPanel({
                         <div className="w3b-kv-list">
                           {manualEntries.map(([k, v]) => (
                             <div key={k} className="w3b-kv-row" data-c1-override-item={k}>
-                              <span className="w3b-kv-key">{formatFormulaParamLabel(k)}</span>
+                              <span className="w3b-kv-key">{formatFormulaParamLabel(k, spec)}</span>
                               <span className="w3b-kv-val-accent">{String(v)}</span>
                             </div>
                           ))}
@@ -486,56 +537,84 @@ export function PersonalSoftwareEvolutionPanel({
                     </section>
                   </div>
 
-                  {/* Lock a Human Override & Freeze Record */}
-                  <div className="w3b-subcard" data-c1-lock-form="">
-                    <div className="w3a-row">
-                      <span className="w3a-card-title">锁定人工覆盖单价并留存一条冻结记录</span>
-                      <span className="w3a-muted">验证手改单价在规则演进中不被冲掉</span>
-                    </div>
-                    <div className="w3b-form-grid">
-                      <div className="w3b-field-col">
-                        <label className="w3b-field-label" htmlFor="c1-manual-price">
-                          手改单价（元/扎）
-                        </label>
-                        <Input
-                          id="c1-manual-price"
-                          size="sm"
-                          value={manualPriceDraft}
-                          onValueChange={setManualPriceDraft}
-                          aria-label="手改单价"
-                        />
+                  {/* Lock a Human Override & Freeze Record (Dynamic over spec.primitive.inputs) */}
+                  {activeInput ? (
+                    <div className="w3b-subcard" data-c1-lock-form="">
+                      <div className="w3a-row">
+                        <span className="w3a-card-title">锁定人工覆盖参数并留存一条冻结记录</span>
+                        <span className="w3a-muted">验证手改参数在规则演进中不被冲掉</span>
                       </div>
-                      <div className="w3b-field-col">
-                        <label className="w3b-field-label" htmlFor="c1-record-label">
-                          留存记录标题
-                        </label>
-                        <Input
-                          id="c1-record-label"
+                      {tunerInputs.length > 1 ? (
+                        <div className="w3b-pill-strip" role="radiogroup" aria-label="选择要锁定的人工覆盖参数">
+                          {tunerInputs.map((inp) => (
+                            <button
+                              key={inp.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={activeInput.id === inp.id}
+                              className={`w3b-param-chip${activeInput.id === inp.id ? " is-active" : ""}`}
+                              data-c1-param-choice={inp.id}
+                              onClick={() => {
+                                setSelectedInputId(inp.id);
+                                const existingOverride = layers.humanOverrideLayer.manualOverrides[inp.id];
+                                setManualValueDraft(
+                                  String(typeof existingOverride === "number" ? existingOverride : inp.value),
+                                );
+                              }}
+                            >
+                              {inp.label}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                      <div className="w3b-form-grid">
+                        <div className="w3b-field-col">
+                          <label className="w3b-field-label" htmlFor="c1-manual-value">
+                            手改{activeInput.label}
+                            {activeInput.unit ? `（${activeInput.unit}）` : ""}
+                          </label>
+                          <Input
+                            id="c1-manual-value"
+                            size="sm"
+                            value={manualValueDraft}
+                            onValueChange={setManualValueDraft}
+                            aria-label={`手改${activeInput.label}`}
+                            data-c1-manual-value-input=""
+                          />
+                        </div>
+                        <div className="w3b-field-col">
+                          <label className="w3b-field-label" htmlFor="c1-record-label">
+                            留存记录标题
+                          </label>
+                          <Input
+                            id="c1-record-label"
+                            size="sm"
+                            value={recordLabelDraft}
+                            onValueChange={setRecordLabelDraft}
+                            placeholder="例如：阶段手动调价记录"
+                            aria-label="留存记录标题"
+                          />
+                        </div>
+                      </div>
+                      <div className="w3b-action-group">
+                        <Button
                           size="sm"
-                          value={recordLabelDraft}
-                          onValueChange={setRecordLabelDraft}
-                          aria-label="留存记录标题"
-                        />
+                          variant="secondary"
+                          loading={busy}
+                          data-c1-save-override-btn=""
+                          onClick={() => void handleSaveRecordAndLockOverride()}
+                        >
+                          保存记录并锁定手改参数
+                        </Button>
                       </div>
                     </div>
-                    <div className="w3b-action-group">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        loading={busy}
-                        data-c1-save-override-btn=""
-                        onClick={() => void handleSaveRecordAndLockOverride()}
-                      >
-                        保存记录并锁定手改单价
-                      </Button>
-                    </div>
-                  </div>
+                  ) : null}
 
                   {/* Rule Evolution Preview & Adopt/Reject */}
                   <div className="w3b-elevated-card" data-c1-evolution-card="">
                     <div className="w3a-row">
                       <div>
-                        <div className="w3a-card-title">规则演进提案 · 新增冷链运费公式</div>
+                        <div className="w3a-card-title">规则演进提案 · 新增附加费用公式</div>
                         <div className="w3a-card-sub">
                           仅升级纯声明式公式；不请求新增目录授权、不请求外部网络外发、不执行脚本。
                         </div>
@@ -545,25 +624,32 @@ export function PersonalSoftwareEvolutionPanel({
                       </Badge>
                     </div>
 
-                    <div className="w3a-inline-form">
-                      <div className="w3a-inline-form-grow">
-                        <Input
+                    <div className="w3b-field-col">
+                      <label className="w3b-field-label" htmlFor="c1-extra-fee-input">
+                        新增附加费用默认值（元）
+                      </label>
+                      <div className="w3a-inline-form">
+                        <div className="w3a-inline-form-grow">
+                          <Input
+                            id="c1-extra-fee-input"
+                            size="sm"
+                            value={extraFeeDraft}
+                            onValueChange={setExtraFeeDraft}
+                            placeholder="例如：50"
+                            aria-label="新增附加费用默认值（元）"
+                            data-c1-extra-fee-input=""
+                          />
+                        </div>
+                        <Button
                           size="sm"
-                          value={freightDraft}
-                          onValueChange={setFreightDraft}
-                          placeholder="默认冷链运费（元）"
-                          aria-label="默认冷链运费"
-                        />
+                          variant="secondary"
+                          loading={busy}
+                          data-c1-preview-btn=""
+                          onClick={() => void handlePreviewEvolution()}
+                        >
+                          预览规则差异
+                        </Button>
                       </div>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        loading={busy}
-                        data-c1-preview-btn=""
-                        onClick={() => void handlePreviewEvolution()}
-                      >
-                        预览规则差异
-                      </Button>
                     </div>
 
                     {preview ? (
@@ -574,7 +660,7 @@ export function PersonalSoftwareEvolutionPanel({
                             <div className="w3b-kv-list">
                               {Object.entries(preview.activeBeforeOutputs).map(([k, v]) => (
                                 <div key={k} className="w3b-kv-row">
-                                  <span className="w3b-kv-key">{formatFormulaParamLabel(k)}</span>
+                                  <span className="w3b-kv-key">{formatFormulaParamLabel(k, spec)}</span>
                                   <span className="w3b-kv-val">{v === null ? "—" : `¥${v}`}</span>
                                 </div>
                               ))}
@@ -586,7 +672,7 @@ export function PersonalSoftwareEvolutionPanel({
                             <div className="w3b-kv-list">
                               {Object.entries(preview.activeAfterOutputs).map(([k, v]) => (
                                 <div key={k} className="w3b-kv-row">
-                                  <span className="w3b-kv-key">{formatFormulaParamLabel(k)}</span>
+                                  <span className="w3b-kv-key">{formatFormulaParamLabel(k, preview.previewSpec)}</span>
                                   <span className="w3b-kv-val-accent">{v === null ? "—" : `¥${v}`}</span>
                                 </div>
                               ))}
@@ -601,27 +687,6 @@ export function PersonalSoftwareEvolutionPanel({
                             {Object.keys(preview.preservedHumanOverrides).length} 项手改覆盖，权限增量：无。
                           </span>
                         </div>
-
-                        <div className="w3b-action-group">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            disabled={busy}
-                            data-c1-reject-btn=""
-                            onClick={() => void handleResolveEvolution("reject")}
-                          >
-                            拒绝并保留原版
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="accent"
-                            loading={busy}
-                            data-c1-adopt-btn=""
-                            onClick={() => void handleResolveEvolution("adopt")}
-                          >
-                            采纳新规则（保留历史记录与手改单价）
-                          </Button>
-                        </div>
                       </div>
                     ) : null}
                   </div>
@@ -630,10 +695,32 @@ export function PersonalSoftwareEvolutionPanel({
             </div>
           </Dialog.Body>
 
-          <Dialog.Footer>
+          <Dialog.Footer split className="w3b-c1-dialog-footer" data-c1-sticky-footer="">
             <Button variant="secondary" onClick={onClose}>
               关闭
             </Button>
+            {preview ? (
+              <div className="w3b-action-group">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  data-c1-reject-btn=""
+                  onClick={() => void handleResolveEvolution("reject")}
+                >
+                  拒绝并保留原版
+                </Button>
+                <Button
+                  size="sm"
+                  variant="accent"
+                  loading={busy}
+                  data-c1-adopt-btn=""
+                  onClick={() => void handleResolveEvolution("adopt")}
+                >
+                  采纳新规则（保留历史记录与手改参数）
+                </Button>
+              </div>
+            ) : null}
           </Dialog.Footer>
         </Dialog.Content>
       </Dialog.Portal>

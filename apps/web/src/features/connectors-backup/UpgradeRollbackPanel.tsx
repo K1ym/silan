@@ -188,26 +188,32 @@ export function UpgradeRollbackPanel({
         </div>
       ) : null}
 
-      <div className="w3a-inline-form">
-        <div className="w3a-inline-form-grow">
-          <Input
+      <div className="w3b-field-col">
+        <label className="w3b-field-label" htmlFor="w3b-upgrade-target-version">
+          拟升级目标版本
+        </label>
+        <div className="w3a-inline-form">
+          <div className="w3a-inline-form-grow">
+            <Input
+              id="w3b-upgrade-target-version"
+              size="sm"
+              value={targetVersionDraft}
+              onValueChange={setTargetVersionDraft}
+              placeholder="例如 0.5.7"
+              aria-label="拟升级目标版本号"
+              data-upgrade-target-version-input=""
+            />
+          </div>
+          <Button
             size="sm"
-            value={targetVersionDraft}
-            onValueChange={setTargetVersionDraft}
-            placeholder="拟升级版本号，例如 0.5.7"
-            aria-label="拟升级目标版本号"
-            data-upgrade-target-version-input=""
-          />
+            variant="primary"
+            loading={creating}
+            data-create-upgrade-snapshot-btn=""
+            onClick={() => void handleCreateSnapshot()}
+          >
+            创建升级前快照
+          </Button>
         </div>
-        <Button
-          size="sm"
-          variant="primary"
-          loading={creating}
-          data-create-upgrade-snapshot-btn=""
-          onClick={() => void handleCreateSnapshot()}
-        >
-          创建升级前快照
-        </Button>
       </div>
 
       {loading && snapshots.length === 0 ? (

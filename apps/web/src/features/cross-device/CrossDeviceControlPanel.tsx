@@ -138,9 +138,15 @@ export function CrossDeviceControlPanel({
     [relayStatus?.relaySessions],
   );
 
+  const standbyTargetName =
+    nodes.find((n) => n.status === "offline")?.name ?? nodes[0]?.name ?? "另一台个人电脑";
+
   const queuedItems: readonly StandbyQueuedItem[] = useMemo(
-    () => (isLive ? mapStandbyInboxToQueuedItems(liveStandbyItems, false) : demoStandbyItems),
-    [demoStandbyItems, isLive, liveStandbyItems],
+    () =>
+      isLive
+        ? mapStandbyInboxToQueuedItems(liveStandbyItems, false, standbyTargetName)
+        : demoStandbyItems,
+    [demoStandbyItems, isLive, liveStandbyItems, standbyTargetName],
   );
 
   const liveRunningLease = useMemo(() => summarizeRunningLease(leases, nodes), [leases, nodes]);
@@ -236,9 +242,6 @@ export function CrossDeviceControlPanel({
       setRevokingNodeId(null);
     }
   };
-
-  const standbyTargetName =
-    nodes.find((n) => n.status === "offline")?.name ?? nodes[0]?.name ?? "另一台个人电脑";
 
   return (
     <section

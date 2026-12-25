@@ -1,11 +1,11 @@
 import "@xyflow/react/dist/base.css";
 import "./canvas.css";
+import { JsonCanvas10FileSchema } from "@silan/contracts";
 import {
   Background,
   BackgroundVariant,
   Controls,
   MiniMap,
-  Panel,
   ReactFlow,
   addEdge,
   useEdgesState,
@@ -101,11 +101,12 @@ export function InfiniteCanvasView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [newCanvasOpen, setNewCanvasOpen] = useState(false);
-  const [newCanvasTitle, setNewCanvasTitle] = useState("思路与资料梳理画布");
+  const [newCanvasTitle, setNewCanvasTitle] = useState(() => (isLive ? "" : "思路与资料梳理画布"));
   const [importOpen, setImportOpen] = useState(false);
   const [importJsonDraft, setImportJsonDraft] = useState("");
   const [evolutionNodeId, setEvolutionNodeId] = useState<string | null>(null);
   const importFileInputRef = useRef<HTMLInputElement | null>(null);
+  const demoDocsByIdRef = useRef<Record<string, CanvasDocument>>({});
 
   const handleOpenRefNote = useCallback(
     (noteId: string) => {
@@ -116,6 +117,13 @@ export function InfiniteCanvasView({
 
   const activeDocRef = useRef<CanvasDocument | null>(null);
   activeDocRef.current = activeDoc;
+  const refNotesRef = useRef<Readonly<Record<string, ResolvedRefNoteSummaryView>>>({});
+  refNotesRef.current = refNotes;
+
+  const commitDemoDoc = useCallback((doc: CanvasDocument) => {
+    demoDocsByIdRef.current[doc.id] = doc;
+    setActiveDoc(doc);
+  }, []);
 
   const handleDeleteNode = useCallback(
     async (nodeId: string) => {
@@ -129,7 +137,7 @@ export function InfiniteCanvasView({
           nodes: current.nodes.filter((n) => n.id !== nodeId),
           edges: current.edges.filter((e) => e.fromNode !== nodeId && e.toNode !== nodeId),
         };
-        setActiveDoc(nextDoc);
+        commitDemoDoc(nextDoc);
         onNotify("已移除画布卡片。");
         return;
       }
@@ -149,27 +157,37 @@ export function InfiniteCanvasView({
         setBusy(false);
       }
     },
-    [isLive, onNotify, spaceId, w3bClient],
+    [commitDemoDoc, isLive, onNotify, spaceId, w3bClient],
+  );
+
+  const projectCanonicalDocToFlow = useCallback(
+    (
+      doc: CanvasDocument | null,
+      notesMap: Readonly<Record<string, ResolvedRefNoteSummaryView>>,
+    ) => {
+      if (!doc) {
+        setNodes([]);
+        setEdges([]);
+        return;
+      }
+      setNodes(
+        doc.nodes.map((node) =>
+          canvasNodeToFlowNode(node, notesMap, {
+            onOpenEvolution: (nid) => setEvolutionNodeId(nid),
+            onOpenRefNote: handleOpenRefNote,
+            onDeleteNode: (nid) => void handleDeleteNode(nid),
+          }),
+        ),
+      );
+      setEdges(doc.edges.map(canvasEdgeToFlowEdge));
+    },
+    [handleDeleteNode, handleOpenRefNote, setEdges, setNodes],
   );
 
   // Project canonical CanvasDocument into @xyflow/react nodes & edges
   useEffect(() => {
-    if (!activeDoc) {
-      setNodes([]);
-      setEdges([]);
-      return;
-    }
-    setNodes(
-      activeDoc.nodes.map((node) =>
-        canvasNodeToFlowNode(node, refNotes, {
-          onOpenEvolution: (nid) => setEvolutionNodeId(nid),
-          onOpenRefNote: handleOpenRefNote,
-          onDeleteNode: (nid) => void handleDeleteNode(nid),
-        }),
-      ),
-    );
-    setEdges(activeDoc.edges.map(canvasEdgeToFlowEdge));
-  }, [activeDoc, handleDeleteNode, handleOpenRefNote, refNotes, setEdges, setNodes]);
+    projectCanonicalDocToFlow(activeDoc, refNotes);
+  }, [activeDoc, projectCanonicalDocToFlow, refNotes]);
 
   const loadCanvasById = useCallback(
     async (targetCanvasId: string) => {
@@ -207,6 +225,7 @@ export function InfiniteCanvasView({
           updatedAtMs: demo.canvas.updatedAtMs,
         },
       ]);
+      demoDocsByIdRef.current = { [demo.canvas.id]: demo.canvas };
       setActiveDoc(demo.canvas);
       setRefNotes(demo.refNotes);
       setErrorMsg(null);
@@ -295,7 +314,7 @@ export function InfiniteCanvasView({
           },
           ...prev,
         ]);
-        setActiveDoc(doc);
+        commitDemoDoc(doc);
         setNewCanvasOpen(false);
         onNotify(`已新建画布「${title}」。`);
         return;
@@ -362,7 +381,7 @@ export function InfiniteCanvasView({
             y,
             width: 300,
             height: 190,
-            text: "个人核价测算小工具",
+            text: "通用成本测算器",
             silan: { surfaceSpec: buildDefaultPricingSurfaceSpec(`surf_${Date.now().toString(36)}`) },
           }
         : mode === "note" && firstNote
@@ -387,7 +406,7 @@ export function InfiniteCanvasView({
             };
 
     if (!isLive) {
-      setActiveDoc({
+      commitDemoDoc({
         ...activeDoc,
         revision: activeDoc.revision + 1,
         nodes: [...activeDoc.nodes, newNode],
@@ -424,7 +443,7 @@ export function InfiniteCanvasView({
       const y = Math.round(draggedNode.position.y);
 
       if (!isLive) {
-        setActiveDoc({
+        commitDemoDoc({
           ...current,
           revision: current.revision + 1,
           nodes: current.nodes.map((n) => (n.id === draggedNode.id ? { ...n, x, y } : n)),
@@ -439,10 +458,14 @@ export function InfiniteCanvasView({
         });
         setActiveDoc(patched.canvas);
       } catch (err) {
-        setErrorMsg(describeDaemonError(err, "保存节点拖拽位置失败"));
+        // [M-5] Roll back ReactFlow coordinates to canonical persisted document on PATCH failure
+        projectCanonicalDocToFlow(activeDocRef.current, refNotesRef.current);
+        const msg = describeDaemonError(err, "保存节点拖拽位置失败，已恢复原位置");
+        setErrorMsg(msg);
+        onNotify(msg);
       }
     },
-    [isLive, spaceId, w3bClient],
+    [commitDemoDoc, isLive, onNotify, projectCanonicalDocToFlow, spaceId, w3bClient],
   );
 
   const handleConnect = useCallback(
@@ -460,7 +483,7 @@ export function InfiniteCanvasView({
       };
 
       if (!isLive) {
-        setActiveDoc({
+        commitDemoDoc({
           ...current,
           revision: current.revision + 1,
           edges: [...current.edges, newEdge],
@@ -477,12 +500,14 @@ export function InfiniteCanvasView({
         setActiveDoc(patched.canvas);
         onNotify("已保存节点连线到本机画布。");
       } catch (err) {
-        const msg = describeDaemonError(err, "保存画布连线失败");
+        // [M-5] Roll back speculative edge in ReactFlow when PATCH fails
+        projectCanonicalDocToFlow(activeDocRef.current, refNotesRef.current);
+        const msg = describeDaemonError(err, "保存画布连线失败，已撤销未落盘连线");
         setErrorMsg(msg);
         onNotify(msg);
       }
     },
-    [isLive, onNotify, setEdges, spaceId, w3bClient],
+    [commitDemoDoc, isLive, onNotify, projectCanonicalDocToFlow, setEdges, spaceId, w3bClient],
   );
 
   const handleExportObsidianCanvas = async () => {
@@ -524,26 +549,34 @@ export function InfiniteCanvasView({
       return;
     }
 
+    const validated = JsonCanvas10FileSchema.safeParse(parsedJson);
+    if (!validated.success) {
+      setErrorMsg("导入内容不符合 JSON Canvas 1.0 结构规范，请检查 nodes / edges 字段是否完整合法。");
+      return;
+    }
+
+    const sourceTitle = validated.data.silan?.title?.trim() || undefined;
+    const resolvedTitle = sourceTitle ?? "导入的 Obsidian 画布";
+
     setBusy(true);
     setErrorMsg(null);
     try {
       if (!isLive) {
-        const obj = parsedJson as { nodes?: CanvasDocument["nodes"]; edges?: CanvasDocument["edges"] };
         const now = Date.now();
         const imported: CanvasDocument = {
           id: `cnv_imp_${now}`,
           spaceId: spaceId || "sp_flower_shop",
           compartmentId: activeSpace?.compartmentId ?? "cmp_flower_shop",
-          title: "导入的 Obsidian 画布",
-          kind: "freeform",
+          title: resolvedTitle,
+          kind: validated.data.silan?.kind ?? "freeform",
           revision: 1,
-          tags: ["imported"],
-          nodes: Array.isArray(obj.nodes) ? obj.nodes : [],
-          edges: Array.isArray(obj.edges) ? obj.edges : [],
+          tags: validated.data.silan?.tags ?? ["imported"],
+          nodes: validated.data.nodes,
+          edges: validated.data.edges,
           createdAtMs: now,
           updatedAtMs: now,
         };
-        setActiveDoc(imported);
+        commitDemoDoc(imported);
         setCanvases((prev) => [
           {
             id: imported.id,
@@ -562,7 +595,7 @@ export function InfiniteCanvasView({
         ]);
         setImportOpen(false);
         setImportJsonDraft("");
-        onNotify(`已导入 .canvas 画布（${imported.nodes.length} 个节点）。`);
+        onNotify(`已导入「${imported.title}」（${imported.nodes.length} 个节点）。`);
         return;
       }
 
@@ -570,10 +603,12 @@ export function InfiniteCanvasView({
         setErrorMsg("请先选择一个有效空间后再导入画布。");
         return;
       }
-      const res = await w3bClient.importJsonCanvas(spaceId, {
-        title: "导入的 Obsidian 画布",
-        canvas: parsedJson as CanvasDocument,
-      });
+      const res = await w3bClient.importJsonCanvas(
+        spaceId,
+        sourceTitle
+          ? { canvas: validated.data }
+          : { title: resolvedTitle, canvas: validated.data },
+      );
       setActiveDoc(res.canvas);
       const listRes = await w3bClient.listCanvases(spaceId);
       setCanvases(listRes.canvases);
@@ -660,7 +695,10 @@ export function InfiniteCanvasView({
             variant="primary"
             disabled={busy}
             data-canvas-new-btn=""
-            onClick={() => setNewCanvasOpen(true)}
+            onClick={() => {
+              if (isLive) setNewCanvasTitle("");
+              setNewCanvasOpen(true);
+            }}
           >
             新建画布
           </Button>
@@ -678,7 +716,12 @@ export function InfiniteCanvasView({
               className={`w3b-canvas-tab-btn${activeDoc?.id === item.id ? " is-active" : ""}`}
               data-canvas-tab={item.id}
               onClick={() => {
-                if (isLive) void loadCanvasById(item.id);
+                if (isLive) {
+                  void loadCanvasById(item.id);
+                } else {
+                  const found = demoDocsByIdRef.current[item.id];
+                  if (found) setActiveDoc(found);
+                }
               }}
             >
               {item.title}
@@ -707,31 +750,34 @@ export function InfiniteCanvasView({
           <span>当前空间尚未建立无边画布；点击「新建画布」或导入 Obsidian `.canvas` 即可开始。</span>
         </div>
       ) : (
-        <div className="w3b-canvas-stage" data-canvas-stage={activeDoc.id}>
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={NODE_TYPES}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onNodeDragStop={handleNodeDragStop}
-            onConnect={handleConnect}
-            defaultViewport={flowDefaultViewport}
-            proOptions={{ hideAttribution: true }}
-            fitView
-            fitViewOptions={{ padding: 0.22 }}
-          >
-            <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
-            <Controls showInteractive={false} />
-            {!compact ? (
-              <MiniMap position="top-right" className="w3b-canvas-minimap" pannable zoomable />
-            ) : null}
-            <Panel position="bottom-right">
-              <div className="w3b-canvas-attribution" data-xyflow-attribution="">
-                画布引擎：@xyflow/react (MIT) · 兼容 JSON Canvas 1.0
-              </div>
-            </Panel>
-          </ReactFlow>
+        <div className="w3b-canvas-frame">
+          <div className="w3b-canvas-stage" data-canvas-stage={activeDoc.id}>
+            <ReactFlow
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={NODE_TYPES}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onNodeDragStop={handleNodeDragStop}
+              onConnect={handleConnect}
+              defaultViewport={flowDefaultViewport}
+              proOptions={{ hideAttribution: true }}
+              fitView
+              fitViewOptions={{ padding: 0.28 }}
+            >
+              <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
+              <Controls className="w3b-canvas-controls" showInteractive={false} />
+              {!compact ? (
+                <MiniMap position="top-right" className="w3b-canvas-minimap" pannable zoomable />
+              ) : null}
+            </ReactFlow>
+          </div>
+          <div className="w3b-canvas-footer-bar">
+            <span className="w3b-canvas-footer-hint">拖拽卡片整理思路，拖动圆点建立关联连线</span>
+            <span className="w3b-canvas-attribution" data-xyflow-attribution="">
+              画布引擎：@xyflow/react (MIT) · 兼容 JSON Canvas 1.0
+            </span>
+          </div>
         </div>
       )}
 
@@ -757,7 +803,7 @@ export function InfiniteCanvasView({
                   size="sm"
                   value={newCanvasTitle}
                   onValueChange={setNewCanvasTitle}
-                  placeholder="例如：春季新品筹备看板"
+                  placeholder="例如：项目思路与资料看板"
                   data-new-canvas-title-input=""
                 />
               </div>
@@ -800,10 +846,17 @@ export function InfiniteCanvasView({
                   accept=".canvas,.json,application/json"
                   className="w3b-dropzone-input"
                   onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    const text = await file.text();
-                    setImportJsonDraft(text);
+                    const inputEl = e.currentTarget;
+                    const file = inputEl.files?.[0];
+                    try {
+                      if (!file) return;
+                      const text = await file.text();
+                      setImportJsonDraft(text);
+                    } catch {
+                      setErrorMsg("读取本地 .canvas 文件失败，请检查文件权限后重试。");
+                    } finally {
+                      inputEl.value = "";
+                    }
                   }}
                 />
                 <Button

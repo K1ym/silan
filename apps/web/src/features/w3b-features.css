@@ -43,6 +43,52 @@
 .w3b-c1-dialog {
   width: min(740px, calc(100% - 32px));
   max-width: 740px;
+  max-height: min(calc(100% - 32px), 760px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.w3b-c1-dialog-header {
+  flex-shrink: 0;
+}
+
+.w3b-c1-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: var(--space-1);
+}
+
+.w3b-c1-dialog-footer {
+  flex-shrink: 0;
+  padding-top: var(--space-3);
+  border-top: var(--hairline) solid var(--color-border-hairline);
+}
+
+.w3b-param-chip {
+  border: 0;
+  padding: var(--space-0-5) var(--space-2);
+  border-radius: var(--radius-full);
+  background-color: var(--color-bg-canvas);
+  box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  cursor: pointer;
+}
+
+.w3b-param-chip:hover {
+  background-color: var(--color-fill-hover);
+  color: var(--color-text-primary);
+}
+
+.w3b-param-chip.is-active {
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  font-weight: var(--weight-medium);
+  box-shadow: inset 0 0 0 var(--hairline) var(--color-accent-border);
 }
 
 .w3b-formula-row {

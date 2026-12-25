@@ -7,7 +7,10 @@ import type {
   ResolvedRefNoteSummaryView,
   SurfaceSpecV1,
 } from "../../transport/w3b-types.ts";
-import { buildDefaultPricingSurfaceSpec, summarizeSurfaceSpecForWidget } from "../personal-software/personal-software-helpers.ts";
+import {
+  createDemoPricingSurfaceSpec,
+  summarizeSurfaceSpecForWidget,
+} from "../personal-software/personal-software-helpers.ts";
 
 export interface SilanFlowNodeData extends Record<string, unknown> {
   readonly nodeId: string;
@@ -139,7 +142,7 @@ export function createDemoCanvasDocument(spaceId = "sp_flower_shop"): {
   readonly refNotes: Readonly<Record<string, ResolvedRefNoteSummaryView>>;
 } {
   const now = Date.now();
-  const calcSpec = buildDefaultPricingSurfaceSpec("surf_canvas_demo_calc");
+  const calcSpec = createDemoPricingSurfaceSpec("surf_canvas_demo_calc");
   const canvas: CanvasDocument = {
     id: "cnv_demo_shop",
     spaceId,
@@ -185,7 +188,7 @@ export function createDemoCanvasDocument(spaceId = "sp_flower_shop"): {
         id: "node_cold_chain",
         type: "text",
         x: 40,
-        y: 265,
+        y: 300,
         width: 280,
         height: 135,
         text: "冷库醒花排期\n预留二号冷库位 4℃，早高峰 08:30 前完成 45 分钟醒花。",
@@ -199,7 +202,7 @@ export function createDemoCanvasDocument(spaceId = "sp_flower_shop"): {
         id: "node_supplier_cmp",
         type: "text",
         x: 380,
-        y: 275,
+        y: 305,
         width: 300,
         height: 130,
         text: "备选供应商核对\n森屿园艺洋桔梗损耗 2.1%，若次日冷链档期稳定可纳入常规单。",

@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore 
 import type { CompartmentShreddedError } from "@silan/contracts";
 import { Button, Tooltip, cx } from "@silan/ui";
 import { describeDaemonError } from "../transport/live-actions.ts";
+import { DaemonApiError } from "../transport/types.ts";
 import { WorkspaceController } from "../transport/workspace-controller.ts";
 import { BottomCommandDock } from "./BottomCommandDock.tsx";
 import { CenterTopbar } from "./CenterTopbar.tsx";
@@ -208,6 +209,9 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
           });
           controller.showToast(`已将「${title}」解析摘要写入空间新笔记。`);
         } catch (err) {
+          if (err instanceof DaemonApiError && err.shredded410) {
+            handleShredded410(err.shredded410, { spaceId: activeSpace.id });
+          }
           controller.showToast(describeDaemonError(err, "写入动态笔记失败"));
         }
         return;
@@ -226,7 +230,7 @@ export function SilanWorkbenchApp({ controller }: SilanWorkbenchAppProps) {
         controller.showToast(`已整理「${title}」摘要，随时可写入动态笔记。`);
       }
     },
-    [activeSpace, controller, state.connectionMode, state.notes],
+    [activeSpace, controller, handleShredded410, state.connectionMode, state.notes],
   );
 
   const showScrim = !canDockRight && (mobileLeftOpen || state.rightWorkbenchOpen);

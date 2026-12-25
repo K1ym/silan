@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Dialog, Icon, Input } from "@silan/ui";
 import type { SilanDaemonClient } from "../../transport/daemon-client.ts";
 import { describeDaemonError } from "../../transport/live-actions.ts";
+import { DaemonApiError } from "../../transport/types.ts";
 import { createW3bClient, type SilanW3bClient, type W3bShredded410Handler } from "../../transport/w3b-client.ts";
 import type {
   PaymentApprovalRequestView,
@@ -62,12 +63,28 @@ export function PaymentApprovalPanel({
 
   const [proposeOpen, setProposeOpen] = useState(false);
   const [proposeKind, setProposeKind] = useState<"payment" | "budget_increase">("payment");
-  const [recipientDraft, setRecipientDraft] = useState("青禾冷链物流");
-  const [amountDraft, setAmountDraft] = useState("15");
-  const [memoDraft, setMemoDraft] = useState("早班冷链配送费");
-  const [dailyCapDraft, setDailyCapDraft] = useState("80");
-  const [monthlyCapDraft, setMonthlyCapDraft] = useState("1800");
+  const [recipientDraft, setRecipientDraft] = useState(() => (isLive ? "" : "示例合作方服务"));
+  const [amountDraft, setAmountDraft] = useState(() => (isLive ? "" : "15"));
+  const [memoDraft, setMemoDraft] = useState(() => (isLive ? "" : "日常配送与杂项费用"));
+  const [dailyCapDraft, setDailyCapDraft] = useState(() => (isLive ? "" : "80"));
+  const [monthlyCapDraft, setMonthlyCapDraft] = useState(() => (isLive ? "" : "1800"));
   const [submitting, setSubmitting] = useState(false);
+
+  const syncBudgetErrorPayload = (err: unknown) => {
+    if (!(err instanceof DaemonApiError) || err.status !== 402) return;
+    if (!err.body || typeof err.body !== "object" || Array.isArray(err.body)) return;
+    const body = err.body as {
+      readonly budget?: PaymentBudgetSnapshotView;
+      readonly request?: PaymentApprovalRequestView;
+    };
+    if (body.budget && typeof body.budget.globalDailyLimitUsd === "number") {
+      setBudget(body.budget);
+    }
+    if (body.request && typeof body.request.id === "string") {
+      const updatedReq = body.request;
+      setPayments((prev) => prev.map((item) => (item.id === updatedReq.id ? updatedReq : item)));
+    }
+  };
 
   const loadPayments = useCallback(async () => {
     if (!isLive) {
@@ -146,7 +163,12 @@ export function PaymentApprovalPanel({
         return;
       }
 
-      const res = await w3bClient.resolvePayment(req.id, { decision });
+      const res = await w3bClient.resolvePayment(
+        req.id,
+        { decision },
+        undefined,
+        { spaceId: req.spaceId },
+      );
       setPayments((prev) => prev.map((item) => (item.id === res.request.id ? res.request : item)));
       if (res.budget) setBudget(res.budget);
       const msg =
@@ -156,6 +178,7 @@ export function PaymentApprovalPanel({
       setReceiptBanner(msg);
       onNotify(msg);
     } catch (err) {
+      syncBudgetErrorPayload(err);
       const msg = describeDaemonError(err, decision === "approve" ? "确认付款失败" : "拒绝付款失败");
       setErrorMsg(msg);
       onNotify(msg);
@@ -166,7 +189,15 @@ export function PaymentApprovalPanel({
 
   const handlePropose = async () => {
     if (submitting) return;
+    if (isLive && !activeSpaceId) {
+      setErrorMsg("请先选择一个有效空间后再发起付款或限额提案。");
+      return;
+    }
     const targetSpaceId = activeSpaceId || "sp_flower_shop";
+    if (proposeKind === "payment" && !recipientDraft.trim()) {
+      setErrorMsg("请填写收款方名称。");
+      return;
+    }
     const parsedAmount = Number(proposeKind === "budget_increase" ? dailyCapDraft : amountDraft);
     const parsedMonthly = Number(monthlyCapDraft);
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
@@ -254,6 +285,7 @@ export function PaymentApprovalPanel({
       setProposeOpen(false);
       onNotify("已生成待确认提案，未确认前不会发生任何扣款。");
     } catch (err) {
+      syncBudgetErrorPayload(err);
       const msg = describeDaemonError(err, "发起付款或限额提案失败");
       setErrorMsg(msg);
       onNotify(msg);
@@ -289,6 +321,11 @@ export function PaymentApprovalPanel({
             data-payment-propose-open=""
             onClick={() => {
               setProposeKind("payment");
+              if (isLive) {
+                setRecipientDraft("");
+                setAmountDraft("");
+                setMemoDraft("");
+              }
               setProposeOpen(true);
             }}
           >
@@ -300,6 +337,10 @@ export function PaymentApprovalPanel({
             data-payment-budget-open=""
             onClick={() => {
               setProposeKind("budget_increase");
+              if (isLive) {
+                setDailyCapDraft(budget ? String(budget.spaceDailyLimitUsd ?? budget.globalDailyLimitUsd) : "");
+                setMonthlyCapDraft(budget ? String(budget.spaceMonthlyLimitUsd ?? budget.globalMonthlyLimitUsd) : "");
+              }
               setProposeOpen(true);
             }}
           >
@@ -485,6 +526,7 @@ export function PaymentApprovalPanel({
                         size="sm"
                         value={dailyCapDraft}
                         onValueChange={setDailyCapDraft}
+                        placeholder="例如：50"
                       />
                     </div>
                     <div className="w3b-field-col">
@@ -496,6 +538,7 @@ export function PaymentApprovalPanel({
                         size="sm"
                         value={monthlyCapDraft}
                         onValueChange={setMonthlyCapDraft}
+                        placeholder="例如：500"
                       />
                     </div>
                   </div>
@@ -510,6 +553,7 @@ export function PaymentApprovalPanel({
                         size="sm"
                         value={recipientDraft}
                         onValueChange={setRecipientDraft}
+                        placeholder="例如：云存储服务 / 合作方名称"
                       />
                     </div>
                     <div className="w3b-form-grid">
@@ -522,6 +566,7 @@ export function PaymentApprovalPanel({
                           size="sm"
                           value={amountDraft}
                           onValueChange={setAmountDraft}
+                          placeholder="例如：15.00"
                         />
                       </div>
                       <div className="w3b-field-col">
@@ -533,6 +578,7 @@ export function PaymentApprovalPanel({
                           size="sm"
                           value={memoDraft}
                           onValueChange={setMemoDraft}
+                          placeholder="说明用途，便于核对"
                         />
                       </div>
                     </div>

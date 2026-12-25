@@ -12,8 +12,48 @@ import type {
 
 export const TODAY_WIDGET_SOFT_CAP = 4;
 
-/** Creates a declarative, zero-JS SurfaceSpecV1 parameter_tuner for C1 personal software pricing/calculation. */
-export function buildDefaultPricingSurfaceSpec(id = "surf_restock_calc"): SurfaceSpecV1 {
+/** Creates a domain-neutral, declarative, zero-JS SurfaceSpecV1 parameter_tuner for live C1 personal software. */
+export function buildDefaultPricingSurfaceSpec(id = "surf_cost_calc"): SurfaceSpecV1 {
+  return {
+    version: 1,
+    id,
+    title: "通用成本测算器",
+    summary: "单价 × 数量 × (1 + 浮动比例)，全部规则在本地声明式计算。",
+    primitive: {
+      kind: "parameter_tuner",
+      inputs: [
+        { id: "unit_price", label: "单价", value: 120, min: 1, max: 100000, step: 5, unit: "元" },
+        { id: "qty", label: "数量", value: 10, min: 1, max: 10000, step: 1, unit: "份" },
+        { id: "loss_rate", label: "浮动比例", value: 0.05, min: 0, max: 1, step: 0.01 },
+      ],
+      derived: [
+        {
+          id: "subtotal",
+          label: "基础总价",
+          formula: "round(unit_price * qty * (1 + loss_rate), 2)",
+          unit: "元",
+          precision: 2,
+        },
+        {
+          id: "effective_unit",
+          label: "折合单份成本",
+          formula: "round(unit_price * (1 + loss_rate), 2)",
+          unit: "元/份",
+          precision: 2,
+        },
+      ],
+    },
+    state: {
+      unit_price: 120,
+      qty: 10,
+      loss_rate: 0.05,
+    },
+    pinnedToToday: true,
+  };
+}
+
+/** Demo-only offline experience fixture for the flower-shop sample space. */
+export function createDemoPricingSurfaceSpec(id = "surf_demo_pricing"): SurfaceSpecV1 {
   return {
     version: 1,
     id,
@@ -52,46 +92,101 @@ export function buildDefaultPricingSurfaceSpec(id = "surf_restock_calc"): Surfac
   };
 }
 
-/** Builds a safe zero-privilege-escalation rule evolution proposal adding tiered cold-chain freight fee. */
-export function buildFreightTierEvolutionProposal(freightDefault = 68): SurfaceRuleEvolutionProposal {
-  return {
-    proposalId: "prop_cold_freight_tier",
-    title: "加入冷链配送阶梯运费",
-    summary: "新增「冷链运费」参数，总成本自动叠加运费；历史账单与手改单价保持原样不变。",
-    addInputs: [
-      {
-        id: "freight",
-        label: "冷链运费",
-        value: freightDefault,
-        min: 0,
-        max: 500,
-        step: 2,
-        unit: "元",
-      },
-    ],
-    updateDerived: [
+/**
+ * Builds a domain-neutral, zero-privilege-escalation rule evolution proposal adding an extra-fee parameter.
+ * Dynamically inspects `baseSpec.primitive.inputs` & `derived` when provided so arbitrary parameter_tuner
+ * schemas can evolve cleanly without hardcoding `unit_price`/`qty`/`loss_rate`.
+ */
+export function buildFreightTierEvolutionProposal(
+  extraFeeDefault = 50,
+  baseSpec?: SurfaceSpecV1,
+): SurfaceRuleEvolutionProposal {
+  const tuner = baseSpec?.primitive.kind === "parameter_tuner" ? baseSpec.primitive : null;
+  const existingInputs = tuner?.inputs ?? [];
+  const existingDerived = tuner?.derived ?? [];
+  const hasStdTriple =
+    !tuner ||
+    (existingInputs.some((i) => i.id === "unit_price") &&
+      existingInputs.some((i) => i.id === "qty") &&
+      existingInputs.some((i) => i.id === "loss_rate"));
+
+  const feeId = existingInputs.some((i) => i.id === "extra_fee") ? "extra_fee_v2" : "extra_fee";
+  const addInputs = [
+    {
+      id: feeId,
+      label: "附加费用",
+      value: extraFeeDefault,
+      min: 0,
+      max: 100000,
+      step: 1,
+      unit: "元",
+    },
+  ];
+
+  let updateDerived: SurfaceRuleEvolutionProposal["updateDerived"];
+  if (hasStdTriple) {
+    const baseSubLabel = existingDerived.find((d) => d.id === "subtotal")?.label ?? "基础总价";
+    const unitSuffix = existingInputs.find((i) => i.id === "qty")?.unit ?? "份";
+    updateDerived = [
       {
         id: "subtotal",
-        label: "含损货款",
+        label: baseSubLabel,
         formula: "round(unit_price * qty * (1 + loss_rate), 2)",
         unit: "元",
         precision: 2,
       },
       {
         id: "grand_total",
-        label: "含运费总成本",
-        formula: "round(unit_price * qty * (1 + loss_rate) + freight, 2)",
+        label: "含附加费总成本",
+        formula: `round(unit_price * qty * (1 + loss_rate) + ${feeId}, 2)`,
         unit: "元",
         precision: 2,
       },
       {
         id: "effective_unit",
-        label: "摊薄单扎成本",
-        formula: "round((unit_price * qty * (1 + loss_rate) + freight) / qty, 2)",
-        unit: "元/扎",
+        label: `摊薄单${unitSuffix}成本`,
+        formula: `round((unit_price * qty * (1 + loss_rate) + ${feeId}) / qty, 2)`,
+        unit: `元/${unitSuffix}`,
         precision: 2,
       },
-    ],
+    ];
+  } else {
+    const primaryDerived = existingDerived[0];
+    const baseExpr = primaryDerived
+      ? `(${primaryDerived.formula})`
+      : existingInputs.length > 0
+        ? existingInputs.map((i) => i.id).join(" + ")
+        : "0";
+    const denomInput = existingInputs.find((i) => i.id === "qty" || i.id === "count") ?? existingInputs[1];
+    updateDerived = [
+      ...existingDerived.filter((d) => d.id !== "grand_total"),
+      {
+        id: "grand_total",
+        label: "含附加费总计",
+        formula: `round(${baseExpr} + ${feeId}, 2)`,
+        unit: primaryDerived?.unit ?? "元",
+        precision: primaryDerived?.precision ?? 2,
+      },
+      ...(denomInput
+        ? [
+            {
+              id: "effective_unit",
+              label: "摊薄单位值",
+              formula: `round((${baseExpr} + ${feeId}) / ${denomInput.id}, 2)`,
+              unit: primaryDerived?.unit ?? "元",
+              precision: 2,
+            },
+          ]
+        : []),
+    ];
+  }
+
+  return {
+    proposalId: `prop_extra_fee_${feeId}`,
+    title: "新增附加费用公式",
+    summary: "新增「附加费用」参数，总成本自动叠加附加费用；历史留存记录与人工覆盖参数保持原样不变。",
+    addInputs,
+    updateDerived,
     privilegeDelta: "none",
     grantedNewCapabilities: [],
     requestsDirectoryAccess: false,
@@ -164,7 +259,7 @@ export function createDemoPersonalSoftwareLayers(spaceId = "sp_flower_shop"): {
   readonly layers: PersonalSoftwareArtifactLayers;
 } {
   const now = Date.now();
-  const baseSpec = buildDefaultPricingSurfaceSpec("surf_demo_pricing");
+  const baseSpec = createDemoPricingSurfaceSpec("surf_demo_pricing");
   const manualOverrides: PersonalSoftwareParamMap = { unit_price: 235 };
   const records: PersonalSoftwareHistoricalRecord[] = [
     {
@@ -290,7 +385,7 @@ export function createDemoPersistedTodayWidgets(spaceId = "sp_flower_shop"): Tod
       canvasId: "cnv_demo_shop",
       noteId: "note_pricing_01",
       nodeId: "node_surface_calc",
-      surfaceSpec: buildDefaultPricingSurfaceSpec("surf_demo_pricing"),
+      surfaceSpec: createDemoPricingSurfaceSpec("surf_demo_pricing"),
       binding: null,
       pinnedByActorId: "human:local",
       createdAtMs: now - 86_400_000,
@@ -349,15 +444,23 @@ export function createDemoPersistedTodayWidgets(spaceId = "sp_flower_shop"): Tod
   ];
 }
 
-export function formatFormulaParamLabel(key: string): string {
+export function formatFormulaParamLabel(key: string, spec?: SurfaceSpecV1 | null): string {
+  if (spec?.primitive.kind === "parameter_tuner") {
+    const inp = spec.primitive.inputs.find((i) => i.id === key);
+    if (inp) return inp.label;
+    const der = spec.primitive.derived.find((d) => d.id === key);
+    if (der) return der.label;
+  }
   const map: Readonly<Record<string, string>> = {
     unit_price: "单价",
-    qty: "扎数",
-    loss_rate: "冷链损耗率",
-    freight: "冷链运费",
-    subtotal: "含损货款",
-    grand_total: "含运费总成本",
-    effective_unit: "摊薄单扎成本",
+    qty: "数量",
+    loss_rate: "浮动比例",
+    extra_fee: "附加费用",
+    extra_fee_v2: "新增附加费用",
+    freight: "附加费用",
+    subtotal: "基础总价",
+    grand_total: "含附加费总成本",
+    effective_unit: "摊薄单份成本",
   };
   return map[key] ?? key;
 }

@@ -69,11 +69,19 @@
   box-shadow: inset 0 0 0 var(--hairline) var(--color-accent-border);
 }
 
+.w3b-canvas-frame {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  width: 100%;
+  min-width: 0;
+}
+
 .w3b-canvas-stage {
   position: relative;
   width: 100%;
-  height: 416px;
-  min-height: 416px;
+  height: 396px;
+  min-height: 396px;
   border-radius: var(--radius-xl);
   overflow: hidden;
   background-color: var(--color-bg-subtle);
@@ -231,12 +239,23 @@
   background-color: var(--color-accent-solid);
 }
 
-/* Restrained MIT Attribution (F-D4 = A) */
+/* Restrained static MIT Attribution Footer Bar (F-D4 = A · Zero canvas card overlap) */
+.w3b-canvas-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: 0 var(--space-1);
+}
+
+.w3b-canvas-footer-hint {
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  color: var(--color-text-tertiary);
+}
+
 .w3b-canvas-attribution {
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-  background-color: var(--color-bg-elevated);
-  box-shadow: inset 0 0 0 var(--hairline) var(--color-border-hairline);
   font-size: var(--type-micro-size);
   line-height: var(--type-micro-lh);
   color: var(--color-text-tertiary);
@@ -258,8 +277,20 @@
 
 @media (max-width: 599px) {
   .w3b-canvas-stage {
-    height: 360px;
-    min-height: 360px;
+    height: 356px;
+    min-height: 356px;
+  }
+
+  .w3b-canvas-stage .w3b-canvas-controls {
+    flex-direction: row;
+    top: var(--space-2);
+    bottom: auto;
+    left: var(--space-2);
+    margin: 0;
+  }
+
+  .w3b-canvas-footer-hint {
+    display: none;
   }
 
   .w3b-canvas-node {

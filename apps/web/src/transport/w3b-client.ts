@@ -51,9 +51,14 @@ import type {
   UpgradeSnapshotSummaryView,
 } from "./w3b-types.ts";
 
+export interface W3bShredded410Hint {
+  readonly spaceId?: string;
+  readonly compartmentId?: string;
+}
+
 export type W3bShredded410Handler = (
   shredded: CompartmentShreddedError,
-  hint?: { readonly spaceId?: string; readonly compartmentId?: string },
+  hint?: W3bShredded410Hint,
 ) => void;
 
 export interface SilanW3bClientOptions {
@@ -120,19 +125,26 @@ export class SilanW3bClient {
     widgetId: string,
     input: UpdateTodayWidgetBody,
     signal?: AbortSignal,
+    hint?: W3bShredded410Hint,
   ): Promise<{ widget: TodayPinnedWidget }> {
     return this.request<{ widget: TodayPinnedWidget }>(
       "PATCH",
       `/api/today/widgets/${encodeURIComponent(widgetId)}`,
       { body: input, signal },
+      hint,
     );
   }
 
-  unpinTodayWidget(widgetId: string, signal?: AbortSignal): Promise<UnpinTodayWidgetResponseView> {
+  unpinTodayWidget(
+    widgetId: string,
+    signal?: AbortSignal,
+    hint?: W3bShredded410Hint,
+  ): Promise<UnpinTodayWidgetResponseView> {
     return this.request<UnpinTodayWidgetResponseView>(
       "DELETE",
       `/api/today/widgets/${encodeURIComponent(widgetId)}`,
       { signal },
+      hint,
     );
   }
 
@@ -439,22 +451,26 @@ export class SilanW3bClient {
   previewEmailDraft(
     draftId: string,
     signal?: AbortSignal,
+    hint?: W3bShredded410Hint,
   ): Promise<{ preview: StagedEmailDraftPreviewView }> {
     return this.request(
       "GET",
       `/api/connectors/drafts/${encodeURIComponent(draftId)}/preview`,
       { signal },
+      hint,
     );
   }
 
   cancelConnectorDraft(
     draftId: string,
     signal?: AbortSignal,
+    hint?: W3bShredded410Hint,
   ): Promise<CancelConnectorDraftResponseView> {
     return this.request<CancelConnectorDraftResponseView>(
       "POST",
       `/api/connectors/drafts/${encodeURIComponent(draftId)}/cancel`,
       { body: {}, signal },
+      hint,
     );
   }
 
@@ -491,11 +507,13 @@ export class SilanW3bClient {
     requestId: string,
     input: { readonly decision: "approve" | "reject"; readonly note?: string },
     signal?: AbortSignal,
+    hint?: W3bShredded410Hint,
   ): Promise<ResolvePaymentResponseView> {
     return this.request<ResolvePaymentResponseView>(
       "POST",
       `/api/connectors/payments/${encodeURIComponent(requestId)}/resolve`,
       { body: input, signal },
+      hint,
     );
   }
 

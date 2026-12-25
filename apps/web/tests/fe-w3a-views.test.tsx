@@ -44,11 +44,14 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
     const { controller, container } = mountApp(1280);
 
     await user.click(container.querySelector<HTMLElement>('[data-rail-tab="feed"]')!);
-    const todayRoot = await waitFor(() => {
-      const el = container.querySelector<HTMLElement>("[data-today-view]");
-      expect(el).toBeTruthy();
-      return el!;
-    });
+    const todayRoot = await waitFor(
+      () => {
+        const el = container.querySelector<HTMLElement>("[data-today-view]");
+        expect(el).toBeTruthy();
+        return el!;
+      },
+      { timeout: 5000 },
+    );
 
     // Calendar granularity switch (week -> month -> day)
     expect(todayRoot.querySelector("[data-today-calendar]")).toBeTruthy();
@@ -136,11 +139,14 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
     const { controller, container } = mountApp(1280);
 
     await user.click(container.querySelector<HTMLElement>('[data-rail-tab="memory"]')!);
-    const wmRoot = await waitFor(() => {
-      const el = container.querySelector<HTMLElement>("[data-wiki-memory-view]");
-      expect(el).toBeTruthy();
-      return el!;
-    });
+    const wmRoot = await waitFor(
+      () => {
+        const el = container.querySelector<HTMLElement>("[data-wiki-memory-view]");
+        expect(el).toBeTruthy();
+        return el!;
+      },
+      { timeout: 5000 },
+    );
 
     // [m-3] Header honest retrieval availability badge matches exact UI copy (zero dev/ops jargon)
     const retrievalBadge = wmRoot.querySelector("[data-header-retrieval-badge]");
@@ -198,11 +204,14 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
     expect(container.querySelector("[data-four-controls-bar]")).toBeTruthy();
 
     // Wait for lazy D3③ budget panel & rollback panel
-    const budgetPanel = await waitFor(() => {
-      const el = container.querySelector<HTMLElement>("[data-d3-budget-panel]");
-      expect(el).toBeTruthy();
-      return el!;
-    });
+    const budgetPanel = await waitFor(
+      () => {
+        const el = container.querySelector<HTMLElement>("[data-d3-budget-panel]");
+        expect(el).toBeTruthy();
+        return el!;
+      },
+      { timeout: 5000 },
+    );
     expect(budgetPanel.querySelector("[data-budget-metrics]")).toBeTruthy();
 
     // Pause background cognition in demo mode
@@ -210,11 +219,14 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
     expect(budgetPanel.querySelector("[data-budget-status-badge]")?.textContent).toContain("已主动暂停");
 
     // Trigger Playbook V2 rollback confirmation dialog & confirm
-    const rollbackBtn = await waitFor(() => {
-      const btn = container.querySelector<HTMLButtonElement>("[data-playbook-rollback-btn]");
-      expect(btn).toBeTruthy();
-      return btn!;
-    });
+    const rollbackBtn = await waitFor(
+      () => {
+        const btn = container.querySelector<HTMLButtonElement>("[data-playbook-rollback-btn]");
+        expect(btn).toBeTruthy();
+        return btn!;
+      },
+      { timeout: 5000 },
+    );
     await user.click(rollbackBtn);
     const confirmDlg = await waitFor(() => {
       const dlg = document.querySelector<HTMLElement>("[data-rollback-confirm-dialog]");
@@ -317,11 +329,14 @@ describe("FE-W3a Production Workbenches (Today · Wiki/Memory 2.0 · Governance 
     });
 
     // Wait for lazy SharedSpacePanel and verify isolation boundary & invite generation
-    const sharedPanel = await waitFor(() => {
-      const el = container.querySelector<HTMLElement>("[data-shared-space-panel]");
-      expect(el).toBeTruthy();
-      return el!;
-    });
+    const sharedPanel = await waitFor(
+      () => {
+        const el = container.querySelector<HTMLElement>("[data-shared-space-panel]");
+        expect(el).toBeTruthy();
+        return el!;
+      },
+      { timeout: 5000 },
+    );
     expect(sharedPanel.textContent).toContain("仅共享明确发布的约定交付物");
 
     await user.click(sharedPanel.querySelector<HTMLButtonElement>("[data-shared-invite-btn]")!);

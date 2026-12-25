@@ -90,7 +90,9 @@ export function mapExecutionNodesToAuthorizedDevices(
 export function mapStandbyInboxToQueuedItems(
   items: readonly StandbyInboxItemView[],
   canCancel: boolean,
+  targetDeviceName?: string,
 ): StandbyQueuedItem[] {
+  const normalizedTarget = targetDeviceName?.trim().toLowerCase() ?? "";
   return items.map((item) => {
     const rawText =
       typeof item.payload.text === "string"
@@ -100,7 +102,9 @@ export function mapStandbyInboxToQueuedItems(
           : item.msgType === "STANDBY_STOP"
             ? "合盖期间发出的停止任务指令"
             : "离线期间发来的加密待办请求";
-    const senderPrefix = item.senderLabel ? `${item.senderLabel} · ` : "";
+    const sender = item.senderLabel?.trim() ?? "";
+    const isSameAsCardDevice = Boolean(sender && normalizedTarget && sender.toLowerCase() === normalizedTarget);
+    const senderPrefix = sender && !isSameAsCardDevice ? `${sender} · ` : "";
     const timeLabel = new Date(item.receivedAtMs).toLocaleTimeString("zh-CN", {
       hour: "2-digit",
       minute: "2-digit",
@@ -207,13 +211,13 @@ export function createDemoCrossDeviceState(): CrossDeviceDemoState {
     standbyItems: [
       {
         id: "stby_demo_1",
-        summary: "随身 iPhone · 整理明早冷链到货清单并核对白玫瑰扎数",
+        summary: "整理明早冷链到货清单并核对白玫瑰扎数",
         queuedAtLabel: "07:12 暂存",
         canCancel: true,
       },
       {
         id: "stby_demo_2",
-        summary: "随身 iPhone · 把青禾新报价记入今日随手记",
+        summary: "把青禾新报价记入今日随手记",
         queuedAtLabel: "07:18 暂存",
         canCancel: true,
       },
