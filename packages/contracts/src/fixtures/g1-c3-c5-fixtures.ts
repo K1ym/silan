@@ -19,8 +19,10 @@ import type {
   WorkspaceGrant,
   WorkspaceGrantDecision,
   WorkspaceGrantListResponse,
+  WorkspaceGrantScopeCandidate,
+  WorkspaceGrantTermOverridePreset,
 } from "../index.ts";
-import { G1_FIXTURE_T0 } from "./g1-c1-c2-fixtures.ts";
+import { G1_FIXTURE_T0 } from "./g1-c1-reconcile-fixtures.ts";
 
 // ============================================================================
 // Silan G1 Deterministic Fixtures: C-3 Grants & 4-Tier Horizons, C-4 Notes,
@@ -60,6 +62,7 @@ const C3_HORIZON_UNTIL_REVOKED: ApprovalTimeHorizon = {
 const C3_HORIZON_IRREVERSIBLE: ApprovalTimeHorizon = {
   kind: "irreversible_immediate",
   actionKind: "payment",
+  revocable: false,
   recipientOrTarget: "晨光印务 · 冬季刊打样订金",
   amountDisplay: "¥1,200.00",
   recurrence: "one_time",
@@ -107,6 +110,27 @@ const C3_GRANT_LIST_RESPONSE: WorkspaceGrantListResponse = {
   snapshotCursor: 75,
 };
 
+const C3_ALL_TERM_OVERRIDE_PRESETS: readonly WorkspaceGrantTermOverridePreset[] = [
+  "once_this_turn",
+  "today",
+  "7d",
+  "30d",
+  "custom_date",
+  "until_revoked",
+];
+
+const C3_ONCE_SCOPE_CANDIDATE: WorkspaceGrantScopeCandidate = {
+  spaceId: "sp_winter_issue",
+  ownerActorId: "human:editor_lin",
+  actorScope: "silan:brain",
+  actionClass: "s2.files_patch_batch",
+  effectClass: "reversible",
+  canonicalMountRoot: "/workspace/winter-issue",
+  authorityEpoch: 3,
+  mandateFingerprint: HASH_A,
+  scopeDigestSha256: HASH_D,
+};
+
 const C3_CONFIRMATION_CARDS: readonly ApprovalConfirmationCardMeta[] = [
   {
     fiberId: "fiber_once_01",
@@ -115,6 +139,9 @@ const C3_CONFIRMATION_CARDS: readonly ApprovalConfirmationCardMeta[] = [
     approvalHorizon: C3_HORIZON_ONCE,
     targetMountRoot: "/workspace/winter-issue",
     batchId: "batch_once_01",
+    allowInPlaceTermOverride: true,
+    allowedTermOverridePresets: [...C3_ALL_TERM_OVERRIDE_PRESETS],
+    entrustmentScopeCandidate: C3_ONCE_SCOPE_CANDIDATE,
   },
   {
     fiberId: "fiber_finite_01",
@@ -123,6 +150,8 @@ const C3_CONFIRMATION_CARDS: readonly ApprovalConfirmationCardMeta[] = [
     approvalHorizon: C3_HORIZON_FINITE,
     targetMountRoot: "/workspace/shop-quotes",
     batchId: "batch_quote_02",
+    allowInPlaceTermOverride: true,
+    allowedTermOverridePresets: [...C3_ALL_TERM_OVERRIDE_PRESETS],
   },
   {
     fiberId: "fiber_standing_01",
@@ -131,6 +160,8 @@ const C3_CONFIRMATION_CARDS: readonly ApprovalConfirmationCardMeta[] = [
     approvalHorizon: C3_HORIZON_UNTIL_REVOKED,
     targetMountRoot: "/workspace/winter-issue",
     batchId: "batch_winter_01",
+    allowInPlaceTermOverride: true,
+    allowedTermOverridePresets: [...C3_ALL_TERM_OVERRIDE_PRESETS],
   },
   {
     fiberId: "fiber_payment_01",
@@ -138,8 +169,46 @@ const C3_CONFIRMATION_CARDS: readonly ApprovalConfirmationCardMeta[] = [
     summary: "向晨光印务支付冬季刊打样订金 ¥1,200.00（点击即生效，无法撤回）",
     approvalHorizon: C3_HORIZON_IRREVERSIBLE,
     batchId: null,
+    allowInPlaceTermOverride: false,
   },
 ];
+
+const C3_IN_PLACE_OVERRIDE_DECISIONS: Readonly<Record<string, WorkspaceGrantDecision>> = {
+  card1PromoteTo7d: {
+    mode: "entrust",
+    proposalDigestSha256: HASH_D,
+    overrideTerm: { kind: "finite", expiresAtMs: T0 + 7 * 24 * 3_600_000 },
+    selectedPreset: "7d",
+  },
+  card1PromoteToCustomDate: {
+    mode: "entrust",
+    proposalDigestSha256: HASH_D,
+    overrideTerm: { kind: "finite", expiresAtMs: T0 + 14 * 24 * 3_600_000 },
+    selectedPreset: "custom_date",
+  },
+  card1PromoteToUntilRevoked: {
+    mode: "entrust",
+    proposalDigestSha256: HASH_D,
+    overrideTerm: { kind: "until_revoked" },
+    selectedPreset: "until_revoked",
+  },
+  card2Extend7dTo30d: {
+    mode: "entrust",
+    proposalDigestSha256: HASH_C,
+    overrideTerm: { kind: "finite", expiresAtMs: T0 + 30 * 24 * 3_600_000 },
+    selectedPreset: "30d",
+  },
+  card3NarrowUntilRevokedToToday: {
+    mode: "entrust",
+    proposalDigestSha256: HASH_B,
+    overrideTerm: { kind: "finite", expiresAtMs: T0 + 12 * 3_600_000 },
+    selectedPreset: "today",
+  },
+  card2Downgrade7dToOnce: {
+    mode: "once",
+    proposalDigestSha256: HASH_C,
+  },
+};
 
 const C3_ONCE_RESUME_REQUEST: S2ResumeRequestBody = {
   approved: true,
@@ -205,7 +274,6 @@ const C3_REVOKE_RESUME_RESPONSE: S2ResumeResponse = {
 
 const C3_STALE_OLD_CARD_409: ApiConflictError = {
   code: "wake_rejected",
-  error: "GrantRevoked: standing directory grant was revoked",
   status: "wake_rejected",
   spaceId: "sp_winter_issue",
   fiberId: "fiber_old_card_01",
@@ -222,6 +290,8 @@ export const G1_C3_WORKSPACE_GRANTS_FIXTURES = {
     irreversibleImmediate: C3_HORIZON_IRREVERSIBLE,
   },
   confirmationCards: C3_CONFIRMATION_CARDS,
+  onceScopeCandidate: C3_ONCE_SCOPE_CANDIDATE,
+  inPlaceOverrideDecisions: C3_IN_PLACE_OVERRIDE_DECISIONS,
   untilRevokedGrant: C3_UNTIL_REVOKED_GRANT,
   finiteGrant: C3_FINITE_GRANT,
   grantListResponse: C3_GRANT_LIST_RESPONSE,
@@ -313,11 +383,19 @@ const C4_NOTE_UPDATED_EVENT: DaemonEvent = {
 const C4_BASE_REVISION_CONFLICT_409: ApiConflictError = {
   code: "revision_conflict",
   error: "NoteRevisionConflict: expected revision 3, actual revision 4",
-  status: "conflict",
-  spaceId: "sp_winter_issue",
   noteId: "note_winter_01",
   expectedRevision: 3,
   actualRevision: 4,
+  conflicts: [
+    {
+      blockId: "blk_date_01",
+      kind: "modified",
+      currentAuthor: "user",
+      currentContent: "打样日期已手改为周一上午 10:00。",
+      attemptedContent: "打样日期拟定周五下午。",
+      reason: "Concurrent human edit on blk_date_01",
+    },
+  ],
   snapshotCursor: 63,
 };
 

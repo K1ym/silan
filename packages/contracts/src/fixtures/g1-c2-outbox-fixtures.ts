@@ -1,221 +1,19 @@
 import type {
-  ApiConflictError,
-  CompartmentShreddedDaemonEvent,
-  CompartmentShreddedError,
   ConversationTurnsResponse,
-  DaemonEvent,
   DetachedRunStatusView,
   OutboxDeliveryBatch,
   OutboxDeliveryCursor,
   PyramidSummary,
   S2ResumeResponse,
-  S2RunStopResponse,
-  ThreadLedgerEvent,
-  ThreadLedgerReconcileResult,
-  ThreadLedgerSnapshot,
 } from "../index.ts";
+import { G1_FIXTURE_T0 } from "./g1-c1-reconcile-fixtures.ts";
 
 // ============================================================================
-// Silan G1 Deterministic Fixtures: C-1 Reconciliation & C-2 Detached/Outbox
+// Silan G1 Deterministic Fixtures: C-2 Detached Runs, Two-Line/Pyramid
+// Receipts, Resume & Outbox Watermark Modes
 // ============================================================================
 
-export const G1_FIXTURE_T0 = 1_766_600_000_000;
 const T0 = G1_FIXTURE_T0;
-
-const C1_ACTIVE_STREAM_SNAPSHOT: ThreadLedgerSnapshot = {
-  spaceId: "sp_winter_issue",
-  conversationId: "conv_editorial_01",
-  localAppliedCursor: 42,
-  shreddedCompartmentIds: [],
-  shreddedSpaceIds: [],
-  deliveredOutboxThroughCursor: 35,
-  tombstoned: false,
-  entries: [
-    {
-      entryId: "entry_turn_01",
-      spaceId: "sp_winter_issue",
-      conversationId: "conv_editorial_01",
-      turnId: "turn_01",
-      runId: "run_turn_01",
-      phase: "streaming",
-      observerConnected: true,
-      stopRequested: false,
-      replayForbidden: false,
-      suspendedFiberId: null,
-      streamText: "正在核对冬季刊两篇稿件的打样日期",
-      lastAppliedCursor: 42,
-      lastUpdatedAtMs: T0 + 1_000,
-      stopReason: null,
-      appliedOutboxItemIds: [],
-    },
-  ],
-};
-
-const C1_STALE_HTTP_SNAPSHOT_EVENT: ThreadLedgerEvent = {
-  kind: "http_snapshot",
-  spaceId: "sp_winter_issue",
-  conversationId: "conv_editorial_01",
-  snapshotCursor: 38,
-  requestedAtMs: T0 + 200,
-  entries: [
-    {
-      entryId: "entry_turn_01",
-      spaceId: "sp_winter_issue",
-      conversationId: "conv_editorial_01",
-      turnId: "turn_01",
-      runId: "run_turn_01",
-      phase: "idle",
-      observerConnected: true,
-      stopRequested: false,
-      replayForbidden: false,
-      suspendedFiberId: null,
-      streamText: "",
-      lastAppliedCursor: 38,
-      lastUpdatedAtMs: T0 + 200,
-      stopReason: null,
-      appliedOutboxItemIds: [],
-    },
-  ],
-};
-
-const C1_STALE_HTTP_REJECTED_RESULT: ThreadLedgerReconcileResult = {
-  nextState: C1_ACTIVE_STREAM_SNAPSHOT,
-  applied: false,
-  triggeredRules: ["R1_MONOTONIC_CURSOR_FENCE", "R2_REJECT_STALE_HTTP_SNAPSHOT"],
-  rejectedReason: "snapshotCursor (38) < localAppliedCursor (42) over active streaming turn",
-  actions: ["none"],
-};
-
-const C1_WS_OUT_OF_ORDER_STALE: DaemonEvent = {
-  cursor: 41,
-  type: "s2.run_updated",
-  spaceId: "sp_winter_issue",
-  entityId: "run_turn_01",
-  authorityEpoch: 3,
-  timestampMs: T0 + 900,
-  payload: { runId: "run_turn_01", runStatus: "running", phase: "tool_read" },
-};
-
-const C1_WS_CATCHUP_VALID: DaemonEvent = {
-  cursor: 43,
-  type: "s2.run_updated",
-  spaceId: "sp_winter_issue",
-  entityId: "run_turn_01",
-  authorityEpoch: 3,
-  timestampMs: T0 + 1_400,
-  payload: { runId: "run_turn_01", runStatus: "suspended", suspendedFiberId: "fiber_batch_01" },
-};
-
-const C1_CONFLICT_409_ALREADY_SETTLED: ApiConflictError = {
-  code: "already_settled",
-  error: "FiberAlreadySettled: 'fiber_batch_01' is 'resumed'",
-  status: "already_settled",
-  spaceId: "sp_winter_issue",
-  runId: "run_turn_01",
-  fiberId: "fiber_batch_01",
-  currentStatus: "resumed",
-  snapshotCursor: 45,
-};
-
-const C1_CONFLICT_409_WAKE_REJECTED: ApiConflictError = {
-  code: "wake_rejected",
-  error: "WakeRejected: MandateFingerprintChanged",
-  status: "wake_rejected",
-  spaceId: "sp_winter_issue",
-  runId: "run_turn_01",
-  fiberId: "fiber_batch_01",
-  wakeState: "NeedsReauthorization",
-  reason: "MandateFingerprintChanged",
-  snapshotCursor: 46,
-};
-
-const C1_SHREDDED_410_ERROR: CompartmentShreddedError = {
-  code: "compartment_shredded",
-  error: "CompartmentShredded: space 'sp_winter_issue' was crypto-shredded",
-  compartmentId: "cmp_winter_issue",
-  shreddedSpaceId: "sp_winter_issue",
-  shreddedAtMs: T0 + 5_000,
-  snapshotCursor: 50,
-};
-
-const C1_SHREDDED_POST_EVENT: CompartmentShreddedDaemonEvent = {
-  cursor: 50,
-  type: "compartment.shredded",
-  spaceId: null,
-  entityId: "cmp_winter_issue",
-  authorityEpoch: 4,
-  timestampMs: T0 + 5_000,
-  payload: {
-    compartmentId: "cmp_winter_issue",
-    shreddedSpaceId: "sp_winter_issue",
-    shreddedAtMs: T0 + 5_000,
-    reason: "user_forget_space",
-  },
-};
-
-const C1_SHREDDED_PURGE_RESULT: ThreadLedgerReconcileResult = {
-  nextState: {
-    spaceId: "sp_winter_issue",
-    conversationId: "conv_editorial_01",
-    localAppliedCursor: 50,
-    shreddedCompartmentIds: ["cmp_winter_issue"],
-    shreddedSpaceIds: ["sp_winter_issue"],
-    entries: [],
-    deliveredOutboxThroughCursor: 50,
-    tombstoned: true,
-  },
-  applied: true,
-  triggeredRules: ["R3_TOMBSTONE_PURGE_ON_410"],
-  actions: ["purge_local_cache"],
-};
-
-const C1_EXPLICIT_STOP_RESPONSE: S2RunStopResponse = {
-  ok: true,
-  runId: "run_turn_01",
-  spaceId: "sp_winter_issue",
-  state: "stop_requested",
-  stopRequested: true,
-  alreadyTerminal: false,
-  attemptStatus: "running",
-  abortReason: "user_stop",
-  snapshotCursor: 47,
-};
-
-const C1_LATE_STREAM_CHUNK_EVENT: ThreadLedgerEvent = {
-  kind: "stream_chunk",
-  entryId: "entry_turn_01",
-  runId: "run_turn_01",
-  turnId: "turn_01",
-  cursor: 47,
-  sequenceNo: 19,
-  delta: "（停止后迟到的流式尾部片段，必须丢弃）",
-  receivedAtMs: T0 + 3_200,
-};
-
-const C1_OBSERVER_DETACH_EVENT: ThreadLedgerEvent = {
-  kind: "observer_detached",
-  entryId: "entry_turn_01",
-  reason: "tab_hidden",
-  occurredAtMs: T0 + 1_800,
-};
-
-export const G1_C1_RECONCILE_FIXTURES = {
-  activeStreamSnapshot: C1_ACTIVE_STREAM_SNAPSHOT,
-  staleHttpSnapshotEvent: C1_STALE_HTTP_SNAPSHOT_EVENT,
-  staleHttpRejectedResult: C1_STALE_HTTP_REJECTED_RESULT,
-  wsOutOfOrderStaleEvent: C1_WS_OUT_OF_ORDER_STALE,
-  wsCatchUpValidEvent: C1_WS_CATCHUP_VALID,
-  conflict409AlreadySettled: C1_CONFLICT_409_ALREADY_SETTLED,
-  conflict409WakeRejected: C1_CONFLICT_409_WAKE_REJECTED,
-  shredded410Error: C1_SHREDDED_410_ERROR,
-  shreddedPostEvent: C1_SHREDDED_POST_EVENT,
-  shreddedPurgeResult: C1_SHREDDED_PURGE_RESULT,
-  explicitStopResponse: C1_EXPLICIT_STOP_RESPONSE,
-  lateStreamChunkEvent: C1_LATE_STREAM_CHUNK_EVENT,
-  observerDetachEvent: C1_OBSERVER_DETACH_EVENT,
-} as const;
-
-// --- C-2: Two-Line Honest Receipt, Complexity-Scaled Pyramid Summary, Outbox Modes & Restart ---
 
 const C2_COMPLEX_PYRAMID_SUMMARY: PyramidSummary = {
   headline:
@@ -379,6 +177,7 @@ const C2_OUTBOX_IMMEDIATE_APPROVAL_BATCH: OutboxDeliveryBatch = {
           approvalHorizon: {
             kind: "irreversible_immediate",
             actionKind: "external_send",
+            revocable: false,
             recipientOrTarget: "proof@printshop.example",
             recurrence: "one_time",
             taintedByExternalInput: false,

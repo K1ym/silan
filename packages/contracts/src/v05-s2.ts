@@ -14,6 +14,7 @@ import {
   WorkspaceGrantProposalSchema,
   WorkspaceGrantRequestedTermSchema,
   WorkspaceGrantRevokeProposalSchema,
+  validateApprovalHorizonWithGrantTerm,
 } from "./v055-workspace-grants.ts";
 
 export const S2NoteEditOpSchema = z.discriminatedUnion("op", [
@@ -381,6 +382,9 @@ export const S2SuspendedFiberStateSchema = z
         path: ["grantRevokeProposal"],
         message: "grantRevokeProposal is only valid on confirmation fibers with batchId === null",
       });
+    }
+    if (v.approvalHorizon != null && v.grantProposal != null) {
+      validateApprovalHorizonWithGrantTerm(v.approvalHorizon, v.grantProposal.term, ctx, ["approvalHorizon"]);
     }
   });
 export type S2SuspendedFiberState = z.infer<typeof S2SuspendedFiberStateSchema>;

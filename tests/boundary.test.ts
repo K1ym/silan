@@ -131,6 +131,7 @@ const FORBIDDEN_PACKAGE_PREFIXES = [
   "@t3tools/",
   "@blocknote/",
   "@blocksuite/",
+  "@tldraw/",
   "@anthropic-ai/claude-agent-sdk/",
   "arctic/",
   "ical.js/",
@@ -180,8 +181,8 @@ function stripCommentsAndStringLiterals(src: string): string {
   let prevSigChar = "";
 
   const canStartRegex = (): boolean => {
-    if (!prevSigChar) return true;
-    if ("([{:;,=!?&|+-*%^~<>".includes(prevSigChar)) return true;
+    if (!prevSigChar && !prevSigToken) return true;
+    if (prevSigChar !== "" && "([{:;,=!?&|+-*%^~<>".includes(prevSigChar)) return true;
     return REGEX_PRECEDING_KEYWORDS.has(prevSigToken);
   };
 
@@ -320,6 +321,15 @@ function stripCommentsAndStringLiterals(src: string): string {
       continue;
     }
 
+    // Postfix/prefix `++` and `--` can never legally precede a regex literal (following `/` is division).
+    if ((ch === "+" && next === "+") || (ch === "-" && next === "-")) {
+      out.push(ch, next);
+      prevSigToken = `${ch}${next}`;
+      prevSigChar = "";
+      i += 2;
+      continue;
+    }
+
     if (ch === "{") braceDepth++;
     else if (ch === "}" && braceDepth > 0) braceDepth--;
 
@@ -419,6 +429,8 @@ test("BOUNDARY-2: Ring-0 (packages/kernel/src) contains ZERO business-domain voc
   for (const forbidden of [
     "tldraw",
     "tldraw/editor",
+    "@tldraw/editor",
+    "@tldraw/tldraw",
     "yjs",
     "yjs/dist",
     "expr-eval",
@@ -530,6 +542,8 @@ test("BOUNDARY-3: Strict one-way DAG (kernel -> vm -> contracts -> secrets -> me
     `export const f = __filename;`,
     "export const t = `${Buffer.byteLength('abc')}`;",
     `const rx = /["'\`]/; export const b = Buffer.from("x");`,
+    `export const inc = (a: number, b: number) => { const q = a++ / b; return Buffer.from(String(q)); };`,
+    `export const dec = (a: number, b: number) => { const q = a-- / b; return process.env; };`,
   ]) {
     assert.ok(
       findForbiddenContractsNodeGlobals(badSnippet, "probe.ts").length > 0,

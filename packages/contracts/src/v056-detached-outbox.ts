@@ -204,7 +204,7 @@ export const DetachedRunStatusViewSchema = z
     knownCostUsd: z.number().finite().nonnegative(),
     costState: DetachedRunCostStateSchema,
     effectState: DetachedRunEffectStateSchema.optional(),
-    dispatchedEffectIds: z.array(z.string().trim().min(1).max(512)),
+    dispatchedEffectIds: z.array(z.string().trim().min(1).max(2048)),
     unknownEffectIds: z.array(z.string().trim().min(1).max(256)),
     batches: z.array(ObservedBatchEffectSchema),
     notes: z.array(ObservedNoteEffectSchema),
@@ -227,6 +227,11 @@ export type DetachedRunStatusView = z.infer<typeof DetachedRunStatusViewSchema>;
 export const S2ResumeRequestBodySchema = z
   .object({
     approved: z.boolean(),
+    /**
+     * Single canonical human note field (zero duplicate `approvalNote` alias):
+     * - When `approved: true`, carries the optional approval note forwarded to continuation (mirrored by `S2ResumeResponse.approvalNoteApplied`).
+     * - When `approved: false`, carries the optional human rejection reason.
+     */
     reason: z.string().trim().max(500).optional(),
     continueRun: z.boolean().default(false),
     stream: z.boolean().default(false),

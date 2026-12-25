@@ -224,7 +224,16 @@ export const BackgroundCognitionInferenceResultSchema = z
     reason: z.string().trim().min(1).max(500).optional(),
     completedAtMs: NonNegativeEpochMsSchema,
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.routeModeUsed === "controlled_harness" && v.status === "completed" && v.redacted === false) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["redacted"],
+        message: "Completed controlled_harness inference results must pass dual-layer redaction (redacted: true)",
+      });
+    }
+  });
 export type BackgroundCognitionInferenceResult = z.infer<typeof BackgroundCognitionInferenceResultSchema>;
 
 /** Pure rank-2 cross-lane inference port implemented in `packages/ports` (rank 7) and wired in `apps/daemon` (rank 8). */

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CompartmentIdSchema, IdSchema, NonNegativeEpochMsSchema, SpaceIdSchema } from "./common.ts";
 import { DaemonEventSchema } from "./runtime.ts";
+import { NoteBlockConflictDiffSchema } from "./v03-cognition.ts";
 
 // ============================================================================
 // Silan G1 Freeze (C-1): Monotonic Cursors, Structured 409/410 Errors &
@@ -36,11 +37,21 @@ export const API_CONFLICT_ERROR_CODES = [
 export const ApiConflictErrorCodeSchema = z.enum(API_CONFLICT_ERROR_CODES);
 export type ApiConflictErrorCode = z.infer<typeof ApiConflictErrorCodeSchema>;
 
+export const CapturedRunBasisSchema = z
+  .object({
+    spaceId: SpaceIdSchema,
+    compartmentId: CompartmentIdSchema,
+    authorityEpoch: z.number().int().min(1),
+    compartmentGeneration: z.number().int().nonnegative(),
+  })
+  .strict();
+export type CapturedRunBasis = z.infer<typeof CapturedRunBasisSchema>;
+
 /** Structured HTTP 409 Conflict payload for deterministic client reconciliation routing. */
 export const ApiConflictErrorSchema = z
   .object({
     code: ApiConflictErrorCodeSchema,
-    error: z.string().trim().min(1).max(1000),
+    error: z.string().trim().min(1).max(1000).optional(),
     message: z.string().trim().min(1).max(1000).optional(),
     status: z.enum(["already_settled", "wake_rejected", "conflict"]).optional(),
     spaceId: SpaceIdSchema.nullable().optional(),
@@ -48,23 +59,47 @@ export const ApiConflictErrorSchema = z
     fiberId: IdSchema.nullable().optional(),
     batchId: IdSchema.nullable().optional(),
     noteId: IdSchema.nullable().optional(),
+    canvasId: IdSchema.nullable().optional(),
     wakeState: z.string().trim().min(1).max(128).optional(),
     reason: z.string().trim().min(1).max(500).optional(),
     currentStatus: z.string().trim().min(1).max(64).optional(),
     expectedRevision: z.number().int().min(1).optional(),
     actualRevision: z.number().int().min(1).optional(),
+    currentRevision: z.number().int().min(1).optional(),
+    conflictingIds: z.array(IdSchema).max(256).optional(),
+    conflicts: z.array(NoteBlockConflictDiffSchema).max(256).optional(),
+    stale: z.boolean().optional(),
+    compartmentShredded: z.boolean().optional(),
+    capturedBasis: CapturedRunBasisSchema.optional(),
+    currentAuthorityEpoch: z.number().int().min(1).optional(),
     existingRunId: IdSchema.optional(),
     existingAttemptId: IdSchema.optional(),
     snapshotCursor: MonotonicCursorSchema.optional(),
   })
   .strict()
   .superRefine((v, ctx) => {
-    if (v.code === "revision_conflict" && v.expectedRevision !== undefined && v.actualRevision !== undefined) {
-      if (v.actualRevision === v.expectedRevision) {
+    const isWakeRejectedWithDetail =
+      v.code === "wake_rejected" && (v.reason !== undefined || v.wakeState !== undefined);
+    if (!isWakeRejectedWithDetail && (v.error === undefined || v.error.trim().length === 0)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["error"],
+        message: "Non-empty 'error' is required for all 409 conflicts except wake_rejected with reason or wakeState",
+      });
+    }
+    if (v.code === "revision_conflict" && v.expectedRevision !== undefined) {
+      if (v.actualRevision !== undefined && v.actualRevision === v.expectedRevision) {
         ctx.addIssue({
           code: "custom",
           path: ["actualRevision"],
           message: "revision_conflict actualRevision must differ from expectedRevision",
+        });
+      }
+      if (v.currentRevision !== undefined && v.currentRevision === v.expectedRevision) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["currentRevision"],
+          message: "revision_conflict currentRevision must differ from expectedRevision",
         });
       }
     }

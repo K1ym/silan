@@ -114,6 +114,28 @@ export const APPROVAL_HORIZON_TIERS = [
 export const ApprovalHorizonTierSchema = z.enum(APPROVAL_HORIZON_TIERS);
 export type ApprovalHorizonTier = z.infer<typeof ApprovalHorizonTierSchema>;
 
+/** Six-tier in-place term override presets for reversible confirmation cards (`voice-copy.md` Scenario 4). */
+export const WORKSPACE_GRANT_TERM_OVERRIDE_PRESETS = [
+  "once_this_turn",
+  "today",
+  "7d",
+  "30d",
+  "custom_date",
+  "until_revoked",
+] as const;
+export const WorkspaceGrantTermOverridePresetSchema = z.enum(WORKSPACE_GRANT_TERM_OVERRIDE_PRESETS);
+export type WorkspaceGrantTermOverridePreset = z.infer<typeof WorkspaceGrantTermOverridePresetSchema>;
+
+export const WORKSPACE_GRANT_ENTRUST_OVERRIDE_PRESETS = [
+  "today",
+  "7d",
+  "30d",
+  "custom_date",
+  "until_revoked",
+] as const;
+export const WorkspaceGrantEntrustOverridePresetSchema = z.enum(WORKSPACE_GRANT_ENTRUST_OVERRIDE_PRESETS);
+export type WorkspaceGrantEntrustOverridePreset = z.infer<typeof WorkspaceGrantEntrustOverridePresetSchema>;
+
 export const IRREVERSIBLE_IMMEDIATE_ACTION_KINDS = [
   "external_send",
   "payment",
@@ -156,16 +178,55 @@ const ApprovalTimeHorizonUntilRevokedSchema = z
   })
   .strict();
 
+const IRREVERSIBLE_TARGET_REQUIRED_KINDS: ReadonlySet<IrreversibleImmediateActionKind> = new Set([
+  "external_send",
+  "payment",
+  "subscription",
+  "public_publish",
+]);
+
+const IRREVERSIBLE_MONEY_REQUIRED_KINDS: ReadonlySet<IrreversibleImmediateActionKind> = new Set([
+  "payment",
+  "subscription",
+  "budget_increase",
+]);
+
 const ApprovalTimeHorizonIrreversibleSchema = z
   .object({
     kind: z.literal("irreversible_immediate"),
     actionKind: IrreversibleImmediateActionKindSchema,
+    revocable: z.literal(false).default(false),
     recipientOrTarget: z.string().trim().min(1).max(300).optional(),
     amountDisplay: z.string().trim().min(1).max(160).optional(),
     recurrence: z.enum(["one_time", "recurring", "none"]).optional(),
     taintedByExternalInput: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    if (IRREVERSIBLE_TARGET_REQUIRED_KINDS.has(v.actionKind) && !v.recipientOrTarget) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["recipientOrTarget"],
+        message: `irreversible_immediate actionKind '${v.actionKind}' requires non-empty recipientOrTarget`,
+      });
+    }
+    if (IRREVERSIBLE_MONEY_REQUIRED_KINDS.has(v.actionKind)) {
+      if (!v.amountDisplay) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["amountDisplay"],
+          message: `irreversible_immediate actionKind '${v.actionKind}' requires non-empty amountDisplay`,
+        });
+      }
+      if (v.recurrence === undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["recurrence"],
+          message: `irreversible_immediate actionKind '${v.actionKind}' requires explicit recurrence`,
+        });
+      }
+    }
+  });
 
 export const ApprovalTimeHorizonSchema = z.discriminatedUnion("kind", [
   ApprovalTimeHorizonOnceSchema,
@@ -174,6 +235,46 @@ export const ApprovalTimeHorizonSchema = z.discriminatedUnion("kind", [
   ApprovalTimeHorizonIrreversibleSchema,
 ]);
 export type ApprovalTimeHorizon = z.infer<typeof ApprovalTimeHorizonSchema>;
+
+/** Shared cross-consistency guard between a confirmation's `approvalHorizon` and a standing `grantProposal`. */
+export function validateApprovalHorizonWithGrantTerm(
+  horizon: ApprovalTimeHorizon,
+  term: WorkspaceGrantTerm,
+  ctx: z.RefinementCtx,
+  horizonPath: readonly string[] = ["approvalHorizon"],
+): void {
+  if (horizon.kind === "irreversible_immediate") {
+    ctx.addIssue({
+      code: "custom",
+      path: [...horizonPath, "kind"],
+      message: "irreversible_immediate approvalHorizon cannot carry a standing grantProposal",
+    });
+    return;
+  }
+  if (horizon.kind === "once_this_turn") {
+    ctx.addIssue({
+      code: "custom",
+      path: [...horizonPath, "kind"],
+      message: "once_this_turn approvalHorizon cannot carry a conflicting standing grantProposal",
+    });
+    return;
+  }
+  if (horizon.kind !== term.kind) {
+    ctx.addIssue({
+      code: "custom",
+      path: [...horizonPath, "kind"],
+      message: `approvalHorizon.kind '${horizon.kind}' must match grantProposal.term.kind '${term.kind}'`,
+    });
+    return;
+  }
+  if (horizon.kind === "finite" && term.kind === "finite" && horizon.expiresAtMs !== term.expiresAtMs) {
+    ctx.addIssue({
+      code: "custom",
+      path: [...horizonPath, "expiresAtMs"],
+      message: "finite approvalHorizon.expiresAtMs must exactly equal grantProposal.term.expiresAtMs",
+    });
+  }
+}
 
 const GrantScopeFields = {
   spaceId: SpaceIdSchema,
@@ -252,10 +353,27 @@ export const WorkspaceGrantProposalSchema = z
     approvalHorizon: ApprovalTimeHorizonSchema.optional(),
     proposalDigestSha256: Sha256HexSchema,
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.approvalHorizon !== undefined) {
+      validateApprovalHorizonWithGrantTerm(v.approvalHorizon, v.term, ctx, ["approvalHorizon"]);
+    }
+  });
 export type WorkspaceGrantProposal = z.infer<typeof WorkspaceGrantProposalSchema>;
 
-/** Unified read-only confirmation card metadata exposing four-tier `approvalHorizon` to clients. */
+/**
+ * Read-only directory scope candidate attached to a `once_this_turn` card so the human can
+ * optionally promote it in place via explicit `overrideTerm` (default remains once-only, zero auto-promotion).
+ */
+export const WorkspaceGrantScopeCandidateSchema = z
+  .object({
+    ...GrantScopeFields,
+    scopeDigestSha256: Sha256HexSchema,
+  })
+  .strict();
+export type WorkspaceGrantScopeCandidate = z.infer<typeof WorkspaceGrantScopeCandidateSchema>;
+
+/** Unified read-only confirmation card metadata exposing four-tier `approvalHorizon` & in-place term override rules. */
 export const ApprovalConfirmationCardMetaSchema = z
   .object({
     fiberId: IdSchema,
@@ -265,8 +383,78 @@ export const ApprovalConfirmationCardMetaSchema = z
     targetMountRoot: WorkspaceGrantMountRootSchema.nullable().optional(),
     batchId: IdSchema.nullable().optional(),
     grantProposal: WorkspaceGrantProposalSchema.nullable().optional(),
+    allowInPlaceTermOverride: z.boolean().optional(),
+    allowedTermOverridePresets: z.array(WorkspaceGrantTermOverridePresetSchema).min(1).max(6).optional(),
+    entrustmentScopeCandidate: WorkspaceGrantScopeCandidateSchema.nullable().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.grantProposal != null) {
+      validateApprovalHorizonWithGrantTerm(v.approvalHorizon, v.grantProposal.term, ctx, ["approvalHorizon"]);
+    }
+    if (v.approvalHorizon.kind === "irreversible_immediate") {
+      if (v.allowInPlaceTermOverride === true) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["allowInPlaceTermOverride"],
+          message: "irreversible_immediate confirmation cards forbid in-place term overrides",
+        });
+      }
+      if (v.allowedTermOverridePresets !== undefined && v.allowedTermOverridePresets.length > 0) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["allowedTermOverridePresets"],
+          message: "irreversible_immediate confirmation cards forbid allowedTermOverridePresets",
+        });
+      }
+      if (v.entrustmentScopeCandidate != null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["entrustmentScopeCandidate"],
+          message: "irreversible_immediate confirmation cards forbid entrustmentScopeCandidate",
+        });
+      }
+    }
+    if (v.allowedTermOverridePresets !== undefined) {
+      if (v.allowInPlaceTermOverride !== true) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["allowedTermOverridePresets"],
+          message: "allowedTermOverridePresets requires allowInPlaceTermOverride === true",
+        });
+      }
+      if (new Set(v.allowedTermOverridePresets).size !== v.allowedTermOverridePresets.length) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["allowedTermOverridePresets"],
+          message: "allowedTermOverridePresets must not contain duplicate presets",
+        });
+      }
+    }
+    if (v.entrustmentScopeCandidate != null) {
+      if (v.approvalHorizon.kind !== "once_this_turn") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["entrustmentScopeCandidate"],
+          message: "entrustmentScopeCandidate is only valid when approvalHorizon.kind === 'once_this_turn'",
+        });
+      }
+      if (v.allowInPlaceTermOverride !== true) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["allowInPlaceTermOverride"],
+          message: "entrustmentScopeCandidate requires allowInPlaceTermOverride === true",
+        });
+      }
+      if (v.grantProposal != null) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["entrustmentScopeCandidate"],
+          message: "entrustmentScopeCandidate cannot coexist with grantProposal",
+        });
+      }
+    }
+  });
 export type ApprovalConfirmationCardMeta = z.infer<typeof ApprovalConfirmationCardMetaSchema>;
 
 /** Server-derived read-only standing grant revocation proposal attached to a suspended C3 confirmation card. */
@@ -281,21 +469,59 @@ export const WorkspaceGrantRevokeProposalSchema = z
   .strict();
 export type WorkspaceGrantRevokeProposal = z.infer<typeof WorkspaceGrantRevokeProposalSchema>;
 
-/** Explicit human confirmation decision bound to a server-derived entrustment or revocation proposal digest. */
-export const WorkspaceGrantDecisionSchema = z.discriminatedUnion("mode", [
-  z
-    .object({
-      mode: z.literal("entrust"),
-      proposalDigestSha256: Sha256HexSchema,
-    })
-    .strict(),
-  z
-    .object({
-      mode: z.literal("revoke"),
-      proposalDigestSha256: Sha256HexSchema,
-    })
-    .strict(),
-]);
+/**
+ * Explicit human confirmation decision bound to a server-derived proposal/scope digest:
+ * - `entrust`: approve standing grant (optionally overriding the proposed term in place via explicit `overrideTerm`)
+ * - `once`: explicitly downgrade a proposed standing/finite grant in place to once-this-turn (zero standing grant created)
+ * - `revoke`: confirm C3 standing grant revocation
+ */
+export const WorkspaceGrantDecisionSchema = z
+  .discriminatedUnion("mode", [
+    z
+      .object({
+        mode: z.literal("entrust"),
+        proposalDigestSha256: Sha256HexSchema,
+        overrideTerm: WorkspaceGrantTermSchema.optional(),
+        selectedPreset: WorkspaceGrantEntrustOverridePresetSchema.optional(),
+      })
+      .strict(),
+    z
+      .object({
+        mode: z.literal("once"),
+        proposalDigestSha256: Sha256HexSchema,
+      })
+      .strict(),
+    z
+      .object({
+        mode: z.literal("revoke"),
+        proposalDigestSha256: Sha256HexSchema,
+      })
+      .strict(),
+  ])
+  .superRefine((v, ctx) => {
+    if (v.mode !== "entrust" || v.selectedPreset === undefined) return;
+    if (v.overrideTerm === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["overrideTerm"],
+        message: "selectedPreset requires an explicit matching overrideTerm",
+      });
+      return;
+    }
+    if (v.selectedPreset === "until_revoked" && v.overrideTerm.kind !== "until_revoked") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["overrideTerm", "kind"],
+        message: "selectedPreset 'until_revoked' requires overrideTerm.kind === 'until_revoked'",
+      });
+    } else if (v.selectedPreset !== "until_revoked" && v.overrideTerm.kind !== "finite") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["overrideTerm", "kind"],
+        message: `selectedPreset '${v.selectedPreset}' requires overrideTerm.kind === 'finite'`,
+      });
+    }
+  });
 export type WorkspaceGrantDecision = z.infer<typeof WorkspaceGrantDecisionSchema>;
 
 /** Explicit optional `/resume` grant-creation outcome separating batch commit from standing grant persistence. */
