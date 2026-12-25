@@ -42,6 +42,7 @@ import {
   type PurgeCompartmentCanvasesResult,
   type SearchCanvasesParams,
 } from "./canvas-search.ts";
+import { deleteCanvasPersonalSoftwareInTx } from "./surface-evolution.ts";
 import { normalizeNoteTags } from "./edits.ts";
 import { NoteBoundaryError, NoteNotFoundError, NoteValidationError } from "./types.ts";
 
@@ -509,6 +510,7 @@ export function deleteCanvasInDb(
       throw new NoteBoundaryError(validCanvasId, spaceId, row.space_id);
     }
 
+    deleteCanvasPersonalSoftwareInTx(db, validCanvasId);
     db.prepare(`DELETE FROM canvas_fts WHERE canvas_id = ?`).run(validCanvasId);
     db.exec(`INSERT INTO canvas_fts(canvas_fts) VALUES('optimize')`);
     db.prepare(`DELETE FROM canvas_op_log WHERE canvas_id = ?`).run(validCanvasId);

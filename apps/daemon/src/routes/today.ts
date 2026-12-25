@@ -6,11 +6,17 @@ import {
   DailyMonthKeySchema,
   IdSchema,
   NOTE_BLOCK_KINDS,
+  PERSONAL_KNOWLEDGE_COMPARTMENT_ID,
   PERSONAL_KNOWLEDGE_SPACE_ID,
   ReplaceNoteMountsInputSchema,
+  surfaceSpecToCleanMarkdown,
   type NoteMountRoutePort,
   type TodayNoteRoutePort,
 } from "../../../../packages/contracts/src/index.ts";
+import {
+  PinTodayWidgetBodySchema,
+  UpdateTodayWidgetBodySchema,
+} from "../../../../packages/contracts/src/v056-personal-software.ts";
 import {
   HumanBlockProtectedError,
   NoteBoundaryError,
@@ -20,6 +26,7 @@ import {
 } from "../../../../packages/notes/src/index.ts";
 import {
   deriveActorId,
+  isIsolatedCompartmentId,
   isUnrestrictedHuman,
   parseJsonBody,
   readRawJsonBody,
@@ -75,6 +82,22 @@ const UpsertDailyNoteBodySchema = z
 
 const RecommendMountsBodySchema = z.object({ limit: z.number().int().min(1).max(20).optional() }).strict();
 const FORBIDDEN_AUTHOR_FIELDS = new Set(["author", "actorId", "attribution"]);
+const FORBIDDEN_WIDGET_ENVELOPE_FIELDS = new Set([
+  "author",
+  "actorId",
+  "attribution",
+  "pinnedByActorId",
+  "compartmentId",
+  "sourceCompartmentId",
+]);
+
+function findForgedTopLevelWidgetField(raw: unknown): string | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  for (const k of Object.keys(raw as Record<string, unknown>)) {
+    if (FORBIDDEN_WIDGET_ENVELOPE_FIELDS.has(k)) return k;
+  }
+  return null;
+}
 
 function findForgedAuthorField(value: unknown, depth = 0): string | null {
   if (depth > 8 || value === null || typeof value !== "object") return null;
@@ -235,6 +258,163 @@ export function registerTodayAndMountRoutes(
         payload: { title: note.title, revision: note.revision, blockCount: note.blocks.length },
       });
       return c.json({ note });
+    } catch (err) {
+      return mapRouteNoteError(c, err);
+    }
+  });
+
+  app.get("/api/today/widgets", (c) => {
+    if (!isUnrestrictedHuman(c.get("auth"))) {
+      return c.json({ error: "SovereignGateDenied: Today widgets require unrestricted human authority" }, 403);
+    }
+    if (isCompartmentShreddedAnywhere(deps, DAILY_COMPARTMENT_ID)) {
+      return c.json({ error: `CompartmentShredded: compartment '${DAILY_COMPARTMENT_ID}' was crypto-shredded` }, 410);
+    }
+    const exclusions = collectTodayExclusions(deps);
+    return c.json(deps.noteStore.listPinnedTodayWidgets({ excludedCompartmentIds: exclusions.excludedCompartmentIds }));
+  });
+
+  app.post("/api/today/widgets", async (c) => {
+    const auth = c.get("auth");
+    if (!isUnrestrictedHuman(auth)) {
+      return c.json({ error: "SovereignGateDenied: pinning Today widgets requires unrestricted human authority" }, 403);
+    }
+    if (isCompartmentShreddedAnywhere(deps, DAILY_COMPARTMENT_ID)) {
+      return c.json({ error: `CompartmentShredded: compartment '${DAILY_COMPARTMENT_ID}' was crypto-shredded` }, 410);
+    }
+    const rawRead = await readRawJsonBody(c.req.raw);
+    if (!rawRead.ok) return c.json({ error: rawRead.error }, 400);
+    const forged = findForgedTopLevelWidgetField(rawRead.raw);
+    if (forged) {
+      return c.json(
+        { error: `SovereignGateDenied: client-supplied '${forged}' is forbidden; widget provenance is server-derived` },
+        403,
+      );
+    }
+    const parsed = PinTodayWidgetBodySchema.safeParse(rawRead.raw);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return c.json({ error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
+    }
+    const body = parsed.data;
+    let sourceCompartmentId: string;
+    if (body.spaceId === PERSONAL_KNOWLEDGE_SPACE_ID) {
+      if (isCompartmentShreddedAnywhere(deps, PERSONAL_KNOWLEDGE_COMPARTMENT_ID)) {
+        return c.json({ error: `CompartmentShredded: compartment '${PERSONAL_KNOWLEDGE_COMPARTMENT_ID}' was crypto-shredded` }, 410);
+      }
+      sourceCompartmentId = PERSONAL_KNOWLEDGE_COMPARTMENT_ID;
+    } else {
+      const srcSpace = deps.store.getSpace(body.spaceId);
+      if (!srcSpace) return c.json({ error: `SpaceNotFound: '${body.spaceId}'` }, 404);
+      if (isIsolatedCompartmentId(srcSpace.compartmentId)) {
+        return c.json({ error: "IsolatedCompartmentDenied" }, 403);
+      }
+      if (isSpaceCompartmentShredded(deps, srcSpace)) {
+        return c.json({ error: `CompartmentShredded: compartment '${srcSpace.compartmentId}' was crypto-shredded` }, 410);
+      }
+      if (srcSpace.spaceKind === "shared" || getSharedSpaceStrictCompartment(deps, srcSpace.id) !== null) {
+        return c.json(
+          { error: "SharedSpaceTodayWidgetBlocked: Mode A Shared Space surfaces cannot be pinned to personal Today" },
+          403,
+        );
+      }
+      if (srcSpace.lifecycleState === "archived" || srcSpace.status === "dropped") {
+        return c.json({ error: `SpaceArchived: wake space '${srcSpace.id}' first` }, 409);
+      }
+      sourceCompartmentId = srcSpace.compartmentId;
+    }
+
+    const scanSample = [body.title ?? "", surfaceSpecToCleanMarkdown(body.surfaceSpec)].join("\n");
+    const scanRes = getScannerForAuth(deps, auth).scan(scanSample);
+    if (!scanRes.clean) {
+      deps.store.emitEvent({
+        type: "secret.scan_blocked",
+        spaceId: body.spaceId,
+        authorityEpoch: deps.kernel.getAuthorityEpoch(),
+        payload: { source: "today.widget.pin", findingCount: scanRes.findings.length, kinds: scanRes.findings.map((f) => f.kind) },
+      });
+      return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
+    }
+
+    const exclusions = collectTodayExclusions(deps);
+    try {
+      const pinned = deps.noteStore.pinTodayWidget({
+        ...body,
+        compartmentId: DAILY_COMPARTMENT_ID,
+        sourceCompartmentId,
+        pinnedByActorId: deriveActorId(auth),
+        excludedCompartmentIds: exclusions.excludedCompartmentIds,
+        nowMs: deps.nowMs(),
+      });
+      return c.json(pinned, 201);
+    } catch (err) {
+      return mapRouteNoteError(c, err);
+    }
+  });
+
+  app.patch("/api/today/widgets/:widgetId", async (c) => {
+    const auth = c.get("auth");
+    if (!isUnrestrictedHuman(auth)) {
+      return c.json({ error: "SovereignGateDenied: updating Today widgets requires unrestricted human authority" }, 403);
+    }
+    if (isCompartmentShreddedAnywhere(deps, DAILY_COMPARTMENT_ID)) {
+      return c.json({ error: `CompartmentShredded: compartment '${DAILY_COMPARTMENT_ID}' was crypto-shredded` }, 410);
+    }
+    const idParsed = IdSchema.safeParse(c.req.param("widgetId"));
+    if (!idParsed.success) return c.json({ error: "InvalidWidgetId" }, 400);
+    const existing = deps.noteStore.getPinnedTodayWidget(idParsed.data);
+    if (!existing) return c.json({ error: "TodayWidgetNotFound" }, 404);
+    if (isCompartmentShreddedAnywhere(deps, existing.sourceCompartmentId)) {
+      return c.json({ error: `CompartmentShredded: compartment '${existing.sourceCompartmentId}' was crypto-shredded` }, 410);
+    }
+    const exclusions = collectTodayExclusions(deps);
+    if (exclusions.excludedCompartmentIds.includes(existing.sourceCompartmentId)) {
+      return c.json({ error: "TodayWidgetNotFound" }, 404);
+    }
+
+    const rawRead = await readRawJsonBody(c.req.raw);
+    if (!rawRead.ok) return c.json({ error: rawRead.error }, 400);
+    const forged = findForgedTopLevelWidgetField(rawRead.raw);
+    if (forged) {
+      return c.json(
+        { error: `SovereignGateDenied: client-supplied '${forged}' is forbidden; widget provenance is server-derived` },
+        403,
+      );
+    }
+    const parsed = UpdateTodayWidgetBodySchema.safeParse(rawRead.raw);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return c.json({ error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
+    }
+    if (parsed.data.title !== undefined || parsed.data.surfaceSpec !== undefined) {
+      const scanSample = [
+        parsed.data.title ?? "",
+        parsed.data.surfaceSpec ? surfaceSpecToCleanMarkdown(parsed.data.surfaceSpec) : "",
+      ].join("\n");
+      const scanRes = getScannerForAuth(deps, auth).scan(scanSample);
+      if (!scanRes.clean) {
+        return c.json({ error: "SecretPasteBlocked", clean: false, findings: scanRes.findings }, 400);
+      }
+    }
+    try {
+      const widget = deps.noteStore.updatePinnedTodayWidget(idParsed.data, { ...parsed.data, nowMs: deps.nowMs() });
+      return c.json({ widget });
+    } catch (err) {
+      return mapRouteNoteError(c, err);
+    }
+  });
+
+  app.delete("/api/today/widgets/:widgetId", (c) => {
+    if (!isUnrestrictedHuman(c.get("auth"))) {
+      return c.json({ error: "SovereignGateDenied: unpinning Today widgets requires unrestricted human authority" }, 403);
+    }
+    if (isCompartmentShreddedAnywhere(deps, DAILY_COMPARTMENT_ID)) {
+      return c.json({ error: `CompartmentShredded: compartment '${DAILY_COMPARTMENT_ID}' was crypto-shredded` }, 410);
+    }
+    const idParsed = IdSchema.safeParse(c.req.param("widgetId"));
+    if (!idParsed.success) return c.json({ error: "InvalidWidgetId" }, 400);
+    try {
+      return c.json(deps.noteStore.unpinTodayWidget(idParsed.data));
     } catch (err) {
       return mapRouteNoteError(c, err);
     }

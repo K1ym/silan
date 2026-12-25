@@ -11,6 +11,10 @@ import {
   type SharedSpaceMember,
 } from "../../../../packages/contracts/src/index.ts";
 import {
+  SharedSpaceWithdrawalReceiptSchema,
+  WithdrawSharedSpaceBodySchema,
+} from "../../../../packages/contracts/src/v056-personal-software.ts";
+import {
   deriveSharedSpaceCompartmentId,
   E2eeEnvelopeError,
   generateSharedSpaceKey,
@@ -45,7 +49,17 @@ type SharedSpaceRouteDeps = Pick<RouteStorageCoreDeps, "kernel" | "store" | "env
   Pick<SpaceConversationDeps, "sharedSpaces" | "sharedSpaceHub" | "shredCompartment"> &
   Pick<RouteMemoryWikiDeps, "memoryStore">;
 
-/** Registers 3–5 person Shared Space lifecycle, sync, host promotion, and honest Forget routes (`F-07.03`). */
+function shareWithdrawnBody(spaceId: string, code: "share_withdrawn" | "share_already_withdrawn" = "share_withdrawn") {
+  return {
+    error: `ShareWithdrawn: incremental sync and shared access are blocked for '${spaceId}' after share withdrawal`,
+    code,
+    shareWithdrawn: true,
+    incrementalSyncBlocked: true,
+    previouslyDisclosedCannotBeRecalled: true,
+  };
+}
+
+/** Registers 3–5 person Shared Space lifecycle, sync, host promotion, share withdrawal, and honest Forget routes (`F-07.03`). */
 export function registerSharedSpaceRoutes(
   app: Hono<{ Variables: DaemonVariables }>,
   deps: SharedSpaceRouteDeps,
@@ -126,6 +140,19 @@ export function registerSharedSpaceRoutes(
     const spaceId = c.req.param("id");
     const sharedSpace = deps.sharedSpaces.getSharedSpace(spaceId);
     if (!sharedSpace) return c.json({ error: "SharedSpaceNotFound" }, 404);
+    if (isCompartmentShreddedAnywhere(deps, sharedSpace.compartmentId)) {
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: sharedSpace.compartmentId,
+          shreddedSpaceId: spaceId,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
+    }
+    if (sharedSpace.status === "tombstoned") {
+      return c.json(shareWithdrawnBody(spaceId), 409);
+    }
     c.set("sharedSpaceId", PRE_REDACTED_SENTINEL_SPACE_ID);
     return c.json({
       sharedSpace: redactBySpaceScope(deps, auth, sharedSpace, spaceId),
@@ -140,6 +167,7 @@ export function registerSharedSpaceRoutes(
     const spaceId = c.req.param("id");
     const shared = deps.sharedSpaces.getSharedSpace(spaceId);
     if (!shared) return c.json({ error: "SharedSpaceNotFound" }, 404);
+    if (shared.status === "tombstoned") return c.json(shareWithdrawnBody(spaceId), 409);
     if (shared.hostPubId !== deps.sharedSpaceHub.selfIdentity.pubId) {
       return c.json({ error: "HostAuthorityRequired: only the current Host can issue invites" }, 403);
     }
@@ -154,6 +182,7 @@ export function registerSharedSpaceRoutes(
     const spaceId = c.req.param("id");
     const shared = deps.sharedSpaces.getSharedSpace(spaceId);
     if (!shared) return c.json({ error: "SharedSpaceNotFound" }, 404);
+    if (shared.status === "tombstoned") return c.json(shareWithdrawnBody(spaceId), 409);
     if (shared.hostPubId !== deps.sharedSpaceHub.selfIdentity.pubId) return c.json({ error: "HostAuthorityRequired" }, 403);
     const parsed = await parseJsonBody(c.req.raw, JoinSharedSpaceInputSchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
@@ -301,6 +330,7 @@ export function registerSharedSpaceRoutes(
     const spaceId = c.req.param("id");
     const shared = deps.sharedSpaces.getSharedSpace(spaceId);
     if (!shared) return c.json({ error: "SharedSpaceNotFound" }, 404);
+    if (shared.status === "tombstoned") return c.json(shareWithdrawnBody(spaceId), 409);
     if (shared.hostPubId !== deps.sharedSpaceHub.selfIdentity.pubId) return c.json({ error: "HostAuthorityRequired" }, 403);
     const parsed = await parseJsonBody(c.req.raw, EvictSharedSpaceMemberInputSchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
@@ -346,6 +376,7 @@ export function registerSharedSpaceRoutes(
     const spaceId = c.req.param("id");
     const shared = deps.sharedSpaces.getSharedSpace(spaceId);
     if (!shared) return c.json({ error: "SharedSpaceNotFound" }, 404);
+    if (shared.status === "tombstoned") return c.json(shareWithdrawnBody(spaceId), 409);
     const parsed = await parseJsonBody(c.req.raw, PromoteSharedSpaceHostInputSchema);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
     const newHostPubId = parsed.data.newHostPubId ?? deps.sharedSpaceHub.selfIdentity.pubId;
@@ -389,7 +420,19 @@ export function registerSharedSpaceRoutes(
   app.post("/api/shared-spaces/:id/sync/pull", async (c) => {
     if (!isUnrestrictedHuman(c.get("auth"))) return c.json({ error: "SovereignGateDenied" }, 403);
     const spaceId = c.req.param("id");
-    if (!deps.sharedSpaces.getSharedSpace(spaceId)) return c.json({ error: "SharedSpaceNotFound" }, 404);
+    const shared = deps.sharedSpaces.getSharedSpace(spaceId);
+    if (!shared) return c.json({ error: "SharedSpaceNotFound" }, 404);
+    if (isCompartmentShreddedAnywhere(deps, shared.compartmentId)) {
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: shared.compartmentId,
+          shreddedSpaceId: spaceId,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
+    }
+    if (shared.status === "tombstoned") return c.json(shareWithdrawnBody(spaceId), 409);
     const pulled = await deps.sharedSpaceHub.pullFromRelay(spaceId);
     const records = deps.sharedSpaces.listSyncRecords(spaceId);
     const lastSeq = records.reduce((mx, r) => Math.max(mx, r.spaceSeq), 0);
@@ -400,6 +443,10 @@ export function registerSharedSpaceRoutes(
   app.post("/api/shared-spaces/:id/sync/ingest", async (c) => {
     if (!isUnrestrictedHuman(c.get("auth"))) return c.json({ error: "SovereignGateDenied" }, 403);
     const spaceId = c.req.param("id");
+    const shared = deps.sharedSpaces.getSharedSpace(spaceId);
+    if (shared?.status === "tombstoned") {
+      return c.json(shareWithdrawnBody(spaceId), 403);
+    }
     const raw = await c.req.json().catch(() => null);
     if (!raw || typeof raw !== "object") return c.json({ error: "InvalidJson" }, 400);
     if ((raw as { leaseId?: unknown }).leaseId !== spaceId) {
@@ -408,6 +455,119 @@ export function registerSharedSpaceRoutes(
     const res = deps.sharedSpaceHub.ingestEnvelope(raw);
     if (!res.ok) return c.json({ error: res.error, code: res.code }, res.status);
     return c.json(res);
+  });
+
+  app.post("/api/shared-spaces/:id/withdraw-share", async (c) => {
+    if (!isUnrestrictedHuman(c.get("auth"))) {
+      return c.json({ error: "SovereignGateDenied: withdrawing shared space requires unrestricted human authority" }, 403);
+    }
+    const spaceId = c.req.param("id");
+    const shared = deps.sharedSpaces.getSharedSpace(spaceId);
+    if (!shared) return c.json({ error: "SharedSpaceNotFound" }, 404);
+    if (isCompartmentShreddedAnywhere(deps, shared.compartmentId)) {
+      return c.json(
+        buildCompartmentShredded410Body({
+          compartmentId: shared.compartmentId,
+          shreddedSpaceId: spaceId,
+          snapshotCursor: deps.store.getLatestCursor(),
+        }),
+        410,
+      );
+    }
+    if (shared.status === "tombstoned") {
+      return c.json(shareWithdrawnBody(spaceId, "share_already_withdrawn"), 409);
+    }
+
+    let rawBody: unknown = {};
+    const rawText = await c.req.raw.text();
+    if (rawText.trim().length > 0) {
+      try {
+        rawBody = JSON.parse(rawText);
+      } catch {
+        return c.json({ error: "InvalidJsonBody" }, 400);
+      }
+    }
+    const parsed = WithdrawSharedSpaceBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return c.json({ error: `ValidationError: ${issue?.path.join(".") || "body"} ${issue?.message ?? "invalid"}` }, 400);
+    }
+    const body = parsed.data;
+    const selfPubId = deps.sharedSpaceHub.selfIdentity.pubId;
+    if (body.targetPubId !== undefined) {
+      if (shared.hostPubId !== selfPubId) {
+        return c.json({ error: "HostAuthorityRequired: only the Host can withdraw a specific member's share" }, 403);
+      }
+      if (body.targetPubId === shared.hostPubId) return c.json({ error: "CannotWithdrawHostAsTarget" }, 400);
+      if (!shared.members.some((m) => m.pubId === body.targetPubId)) return c.json({ error: "MemberNotFound" }, 404);
+    }
+
+    const now = deps.nowMs();
+    const nextEpoch = shared.keyEpoch + 1;
+    let wholeSpaceWithdrawn = body.targetPubId === undefined || body.withdrawWholeSpace === true;
+    let revokedMemberPubIds: string[] = [];
+    let nextMembers: SharedSpaceMember[];
+
+    if (!wholeSpaceWithdrawn && body.targetPubId !== undefined) {
+      nextMembers = shared.members.map((m) =>
+        m.pubId === body.targetPubId ? { ...m, status: "evicted" as const, evictedAtMs: now } : m,
+      );
+      revokedMemberPubIds = [body.targetPubId];
+      const remainingActivePeers = nextMembers.filter((m) => m.status === "active" && m.pubId !== selfPubId);
+      if (remainingActivePeers.length === 0) wholeSpaceWithdrawn = true;
+    } else {
+      revokedMemberPubIds = shared.members
+        .filter((m) => m.pubId !== selfPubId && m.status === "active")
+        .map((m) => m.pubId);
+      nextMembers = shared.members.map((m) => {
+        if (m.pubId === selfPubId) {
+          return m.pubId === shared.hostPubId ? m : { ...m, status: "left" as const, evictedAtMs: m.evictedAtMs ?? now };
+        }
+        return { ...m, status: "evicted" as const, evictedAtMs: m.evictedAtMs ?? now };
+      });
+    }
+
+    const freshSpaceKey = generateSharedSpaceKey();
+    let updated: typeof shared;
+    try {
+      deps.sharedSpaces.saveSpaceKey(shared.compartmentId, nextEpoch, freshSpaceKey);
+      updated = deps.sharedSpaces.replaceMembersAndRotateEpoch(spaceId, { keyEpoch: nextEpoch, members: nextMembers });
+      if (wholeSpaceWithdrawn) {
+        deps.sharedSpaces.markTombstoned(spaceId);
+      } else {
+        await deps.sharedSpaceHub.distributeRotatedKey(updated, freshSpaceKey, body.reason ?? "share_withdrawn");
+      }
+    } finally {
+      zeroBuffer(freshSpaceKey);
+    }
+
+    deps.store.emitEvent({
+      type: "shared_space.member_updated",
+      spaceId,
+      authorityEpoch: deps.kernel.getAuthorityEpoch(),
+      payload: { action: "share_withdrawn", wholeSpaceWithdrawn, revokedMemberPubIds, keyEpoch: nextEpoch },
+    });
+    deps.store.emitEvent({
+      type: "shared_space.key_rotated",
+      spaceId,
+      authorityEpoch: deps.kernel.getAuthorityEpoch(),
+      payload: { keyEpoch: nextEpoch, reason: body.reason ?? "share_withdrawn" },
+    });
+
+    const receipt = SharedSpaceWithdrawalReceiptSchema.parse({
+      spaceId,
+      compartmentId: shared.compartmentId,
+      shareWithdrawn: true,
+      wholeSpaceWithdrawn,
+      newKeyEpoch: nextEpoch,
+      revokedMemberPubIds,
+      incrementalSyncBlocked: true,
+      revokedMemberOrShareAtMs: now,
+      previouslyDisclosedCannotBeRecalled: true,
+      honestBoundaryNote:
+        "Sharing withdrawn and keyEpoch rotated: all future incremental sync, pulls, and delta deliveries are blocked. Historical copies already disclosed to former peers prior to withdrawal cannot be remotely recalled or erased.",
+    });
+    return c.json({ receipt, sharedSpace: deps.sharedSpaces.getSharedSpace(spaceId) ?? updated });
   });
 
   app.post("/api/shared-spaces/:id/forget", async (c) => {
