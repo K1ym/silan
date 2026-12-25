@@ -1849,3 +1849,135 @@ export function Other() {
     assert7LayerFails(t, label, (d) => writeFixtureFile(d, "packages/ui/src/components/Button.tsx", src), expected);
   }
 });
+
+test("DESIGN-SYSTEM-V2 (R3 positive & negative): Safe local `{ top, left }` / `parent` / `frames` bindings pass; R3-B1, R3-M2, R3-M3, R3-m1 all fail closed", (t) => {
+  // R3-M1 positive: FE-W1 DOM geometry & local bindings (`{ top, left } = el.getBoundingClientRect()`, `parent = el.parentElement`, `frames = [1, 2, 3]`)
+  {
+    const tmpRoot = createValid7LayerFixture(t);
+    writeFixtureFile(
+      tmpRoot,
+      "packages/ui/src/components/Button.tsx",
+      `import type { ReactNode } from "react";
+import { ButtonBase } from "../primitives/index.ts";
+import styles from "./Button.module.css";
+
+export interface ButtonProps {
+  label: string;
+  icon?: ReactNode;
+  children?: ReactNode;
+  onPress?: () => void;
+}
+
+export function measureAnchor(el: { getBoundingClientRect: () => { top: number; left: number }; parentElement: { tagName: string } | null }) {
+  const { top, left } = el.getBoundingClientRect();
+  const parent = el.parentElement;
+  const frames = [1, 2, 3];
+  return top + left + frames.length + (parent ? parent.tagName.length : 0);
+}
+
+export function Button({ label, icon, children, onPress }: ButtonProps) {
+  return (
+    <ButtonBase className={styles.root} onClick={onPress}>
+      {icon}
+      {label}
+      {children}
+    </ButtonBase>
+  );
+}
+`,
+    );
+    const result = validateDesignSystem(tmpRoot);
+    assert.deepStrictEqual(result.errors, [], `R3-M1 positive fixture failed:\n${result.errors.join("\n")}`);
+  }
+
+  // R3-M1 negative: tainted initializers for `top` still fail closed!
+  assert7LayerFails(
+    t,
+    "R3-M1 tainted const top = window.top",
+    (d) => writeFixtureFile(d, "packages/ui/src/components/Button.tsx", `export function Button({ label }: { label: string }) { const top = window.top; return <button>{label}{String(Boolean(top))}</button>; }\n`),
+    /forbids accessing or casting global handle 'window\.top'/,
+  );
+  assert7LayerFails(
+    t,
+    "R3-M1 tainted const top = top",
+    (d) => writeFixtureFile(d, "packages/ui/src/components/Button.tsx", `export function Button({ label }: { label: string }) { const top = top; return <button>{label}{String(Boolean(top))}</button>; }\n`),
+    /forbids referencing or passing global handle 'top'/,
+  );
+  assert7LayerFails(
+    t,
+    "R3-M1 tainted const top = document.defaultView",
+    (d) => writeFixtureFile(d, "packages/ui/src/components/Button.tsx", `export function Button({ label }: { label: string }) { const top = document.defaultView; return <button>{label}{String(Boolean(top))}</button>; }\n`),
+    /forbids sensitive host access 'document\.defaultView'/,
+  );
+
+  // R3-B1: packages/ui internal layer importing root barrel `@silan/ui` or `../index.ts`
+  assert7LayerFails(
+    t,
+    "R3-B1 components importing @silan/ui root barrel",
+    (d) => {
+      writeFixtureFile(d, "packages/ui/src/index.ts", `export * from "./ai/index.ts";\n`);
+      writeFixtureFile(d, "packages/ui/src/components/Button.tsx", `import { ApprovalCard } from "@silan/ui";\nexport function Button({ label }: { label: string }) { return <ApprovalCard question={label} confirmLabel={label} />; }\n`);
+    },
+    /cannot import root barrel '@silan\/ui'/,
+  );
+  assert7LayerFails(
+    t,
+    "R3-B1 primitives importing ../index.ts root barrel",
+    (d) => {
+      writeFixtureFile(d, "packages/ui/src/index.ts", `export * from "./components/index.ts";\n`);
+      writeFixtureFile(d, "packages/ui/src/primitives/ButtonBase.tsx", `import { Button } from "../index.ts";\nexport function ButtonBase() { return <Button label="loop" />; }\n`);
+    },
+    /cannot import root barrel '@silan\/ui'/,
+  );
+
+  // R3-M2: import.meta.glob post-wildcard `..`, package root glob covering tests/, brace expansion `{tests,src}`
+  assert7LayerFails(
+    t,
+    "R3-M2 import.meta.glob post-wildcard .. traversal",
+    (d) => writeFixtureFile(d, "apps/web/src/App.tsx", `export const mods = import.meta.glob("./*/../../../packages/ui/src/primitives/*.tsx");\n`),
+    /forbids '\.\.' traversal after wildcard segment/,
+  );
+  assert7LayerFails(
+    t,
+    "R3-M2 import.meta.glob package root covering apps/web/tests/",
+    (d) => writeFixtureFile(d, "apps/web/src/App.tsx", `export const mods = import.meta.glob("../**/*.ts");\n`),
+    /non-test source cannot import\.meta\.glob package root or test files/,
+  );
+  assert7LayerFails(
+    t,
+    "R3-M2 import.meta.glob brace expansion {tests,src}",
+    (d) => writeFixtureFile(d, "apps/web/src/App.tsx", `export const mods = import.meta.glob("../{tests,src}/*.ts");\n`),
+    /non-test source cannot import\.meta\.glob package root or test files/,
+  );
+
+  // R3-M3: Non-test source importing `../tests` directory barrel
+  assert7LayerFails(
+    t,
+    "R3-M3 non-test source importing ../tests directory barrel",
+    (d) => {
+      writeFixtureFile(d, "apps/web/tests/index.ts", `export const testOnly = 1;\n`);
+      writeFixtureFile(d, "apps/web/src/App.tsx", `import { testOnly } from "../tests";\nexport const App = () => testOnly;\n`);
+    },
+    /non-test runtime source cannot import test file/,
+  );
+
+  // R3-m1: uppercase VAR(--color-ghost) & @silan/ui?url / @silan/ui#frag
+  assert7LayerFails(
+    t,
+    "R3-m1 uppercase VAR(--color-ghost)",
+    (d) => writeFixtureFile(d, "packages/ui/src/components/Button.module.css", `.root { color: VAR(--color-ghost); }\n`),
+    /undeclared CSS token '--color-ghost'/,
+  );
+  assert7LayerFails(
+    t,
+    "R3-m1 @silan/ui?url query spoofing",
+    (d) => writeFixtureFile(d, "apps/web/src/App.tsx", `import x from "@silan/ui?url";\nexport const App = () => x;\n`),
+    /invalid or path-traversing '@silan\/ui\/' specifier '@silan\/ui\?url'/,
+  );
+  assert7LayerFails(
+    t,
+    "R3-m1 @silan/ui#frag hash spoofing",
+    (d) => writeFixtureFile(d, "apps/web/src/App.tsx", `import x from "@silan/ui#frag";\nexport const App = () => x;\n`),
+    /invalid or path-traversing '@silan\/ui\/' specifier '@silan\/ui#frag'/,
+  );
+});

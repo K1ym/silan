@@ -465,7 +465,7 @@ export function validateCssFile(
     }
 
     if (!isTokenSource && declaredFoundationTokens.size > 0) {
-      for (const m of cleanVal.matchAll(/var\(\s*(--[A-Za-z0-9_-]+)/g)) {
+      for (const m of cleanVal.matchAll(/var\(\s*(--[A-Za-z0-9_-]+)/gi)) {
         const ref = m[1]!;
         if (!declaredFoundationTokens.has(ref) && !localCustomProps.has(ref)) {
           errors.push(

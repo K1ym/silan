@@ -269,8 +269,9 @@ export function resolveImportTargets(
   declaredAssets: ReadonlySet<string>,
   tsconfigCache: Map<string, TsconfigPathRule[]>,
 ): ResolvedImportTarget[] {
-  // B3: Strict `@silan/ui/` check (reject .., ., empty segments, query/hash spoofing)
+  // B3 & R3-m1: Strict `@silan/ui` / `@silan/ui/` check (reject .., ., empty segments, query/hash spoofing)
   if (spec === "@silan/ui") return [{ kind: "ui-root" }];
+  if (/^@silan\/ui[?#]/.test(spec)) return [{ kind: "invalid-ui-specifier", specifier: spec }];
   if (spec.startsWith("@silan/ui/")) {
     const sub = spec.slice("@silan/ui/".length);
     if (
@@ -364,6 +365,11 @@ export function validateGlobPatternEdge(
     return;
   }
   const globIdx = pat.search(/[*?[{]/);
+  // R3-M2: Reject `..` traversal after wildcard segments (e.g. `./*/../../../packages/ui/src/primitives/*.tsx`)
+  if (globIdx !== -1 && /(?:^|\/)\.\.(?:\/|$)/.test(pat.slice(globIdx))) {
+    errors.push(`${fromRel}:${line} import.meta.glob('${rawPattern}') forbids '..' traversal after wildcard segment`);
+    return;
+  }
   const staticPrefix = globIdx === -1 ? pat : pat.slice(0, globIdx).replace(/\/+$/, "") || ".";
   const resolvedBaseAbs = path.resolve(path.dirname(path.join(rootDir, fromRel)), staticPrefix);
   const baseRel = toPosix(path.relative(rootDir, resolvedBaseAbs));
@@ -372,8 +378,14 @@ export function validateGlobPatternEdge(
     errors.push(`${fromRel}:${line} import.meta.glob('${rawPattern}') resolves outside repository root`);
     return;
   }
-  if (!scope.isTest && (isFrontendTestSpecifier(baseRel) || /(?:^|\/)tests(?:\/|$)|\.test\./.test(pat))) {
-    errors.push(`${fromRel}:${line} non-test source cannot import.meta.glob test files ('${rawPattern}')`);
+  // R3-M2: Non-test source cannot glob package roots (covering tests/) or test paths (including brace expansion)
+  if (
+    !scope.isTest &&
+    (isFrontendTestSpecifier(baseRel) ||
+      /(?:^|[\/,{])tests(?:[\/,}]|$)|\.test\./.test(pat) ||
+      (globIdx !== -1 && (baseRel === "apps/web" || baseRel === "apps/ui-docs" || baseRel === "packages/ui")))
+  ) {
+    errors.push(`${fromRel}:${line} non-test source cannot import.meta.glob package root or test files ('${rawPattern}')`);
     return;
   }
   const targetsExamplesOnly = pat.endsWith(".examples.tsx");
@@ -417,8 +429,8 @@ export function validateImportEdge(
   errors: string[],
 ): void {
   const isExampleFile = fromRel.endsWith(".examples.tsx");
-  // R2-B3: Strip `?query` / trailing `#hash` on bare non-@silan/ui/ specifiers BEFORE package matching
-  const bareSpec = spec.startsWith("@silan/ui/") || spec.startsWith(".") ? spec : stripQueryAndTrailingHash(spec);
+  // R2-B3 & R3-m1: Strip `?query` / trailing `#hash` on bare non-@silan/ui specifiers BEFORE package matching
+  const bareSpec = /^@silan\/ui(?:\/|[?#])/.test(spec) || spec.startsWith(".") ? spec : stripQueryAndTrailingHash(spec);
 
   if (isForbiddenWorkspacePackage(bareSpec)) {
     errors.push(`${fromRel}:${line} imported forbidden/excluded package '${spec}'`);
@@ -515,6 +527,13 @@ function validateResolvedTarget(
   }
 
   if (scope.kind === "ui" || scope.kind === "ui-root" || scope.kind === "ui-test") {
+    // R3-B1: Internal packages/ui layers & root barrel cannot import root barrel `@silan/ui` / `../index.ts`
+    if ((scope.kind === "ui" || scope.kind === "ui-root") && target.kind === "ui-root") {
+      errors.push(
+        `${fromRel}:${line} (packages/ui internal layer) cannot import root barrel '@silan/ui' via '${spec}' (would bypass 7-layer unidirectional DAG)`,
+      );
+      return;
+    }
     if (target.kind === "application") {
       errors.push(`${fromRel}:${line} (packages/ui) cannot import application layer '${target.targetRel}' via '${spec}'`);
       return;

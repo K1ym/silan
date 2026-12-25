@@ -753,14 +753,13 @@ export function scanForbiddenRuntimeIo(
             checkDestructuredHandle(d.id, initId, line);
           }
           visitPattern(d.id, scope);
+          const errsBefore = errors.length;
           visitExpr(d.init, scope);
-          // R2-m1: Shadow safe local variable bindings (e.g. `const fetch = onPress`) without masking global/host aliases
-          if (!initIsForbiddenHandle) {
+          // R2-m1 & R3-M1: Shadow all safe local variable bindings (incl. `{ top, left } = el.getBoundingClientRect()`, `parent = el.parentElement`, `fetch = onPress`)
+          if (!initIsForbiddenHandle && errors.length === errsBefore) {
             const bound = new Set<string>();
             collectPatternNames(d.id, bound);
-            for (const name of bound) {
-              if (!GLOBAL_OBJECT_HANDLES.has(name) && !SENSITIVE_HOST_HANDLES.has(name)) scope.add(name);
-            }
+            for (const name of bound) scope.add(name);
           }
         }
         continue;
