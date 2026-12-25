@@ -419,6 +419,9 @@ export interface IdleConsolidationResult {
   summarizedEntryIds: string[];
   mergedSurvivorIds: string[];
   supersededDuplicateIds: string[];
+  demotedEntryIds?: string[];
+  archivedEntryIds?: string[];
+  skippedClusterCollapseCount?: number;
   conflictCandidates: MemoryConflictCandidate[];
   dailySpendUsdAfterRun: number;
 }

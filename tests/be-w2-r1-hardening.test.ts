@@ -27,6 +27,7 @@ import {
 } from "../packages/cognition/src/index.ts";
 import {
   BackgroundCognitionBudgetPolicySchema,
+  ConsolidationBudgetSchema,
   DEFAULT_BOT_CAP_PRESET,
   PERSONAL_KNOWLEDGE_COMPARTMENT_ID,
   PERSONAL_KNOWLEDGE_SPACE_ID,
@@ -37,6 +38,7 @@ import {
 import { Microkernel } from "../packages/kernel/src/index.ts";
 import { MemoryProjectionStore } from "../packages/memory/src/index.ts";
 import { NoteStore } from "../packages/notes/src/index.ts";
+import { CompartmentEnvelopeStore } from "../packages/ports/src/effects/index.ts";
 import {
   AcpExecutorAdapter,
   assertManagedAuthProfileDirIntegrity,
@@ -166,7 +168,10 @@ test("R1-B2/B3/B4: 0-byte Forget across utility_prunes (single/bot/cross-space),
   const dataDir = makeTempDir("silan-r1-forget-");
   const T0 = 1_780_000_000_000;
   const OLD_MS = T0 - 90 * 86_400_000;
-  const daemon = await createDaemon({ dataDir, host: "127.0.0.1", port: 0, authToken: "tok_r1_forget_998877", nowMs: () => T0 });
+  const daemon = await createDaemon({
+    dataDir, host: "127.0.0.1", port: 0, authToken: "tok_r1_forget_998877",
+    clock: { wallNowMs: () => T0, bootNowMs: () => 10_000, monoNowMs: () => 10_000 },
+  });
   const tok = daemon.authToken!;
 
   const SINGLE_CANARY = "R1_B2_SINGLE_DELETE_PRUNE_CANARY_1101";
@@ -211,7 +216,7 @@ test("R1-B2/B3/B4: 0-byte Forget across utility_prunes (single/bot/cross-space),
 
     const cons = daemon.memoryStore.runIdleConsolidation({
       compartmentId: spMain.compartmentId,
-      budget: { maxCostUsd: 1, dailyCostCapUsd: 1, maxItemsPerRun: 50 },
+      budget: ConsolidationBudgetSchema.parse({ maxCostUsd: 1, dailyCostCapUsd: 1, maxItemsPerRun: 50 }),
       utilityPruning: { enabled: true, minAgeDays: 10, demoteUtilityThreshold: 0.9, archiveUtilityThreshold: 0.85, maxPruneItems: 20 },
     });
     assert.ok((cons.demotedEntryIds?.length ?? 0) + (cons.archivedEntryIds?.length ?? 0) >= 3);
@@ -453,7 +458,8 @@ test("R1-M1..M9 & Minors: Temporal validToMs, Playbook rollback->v3, CJK hystere
     );
     let capturedAcpAuth: string | undefined = "sentinel";
     const acpKernel = new Microkernel({ dir: path.join(dir, "k_acp") });
-    const acp = new AcpExecutorAdapter({ kernel: acpKernel, command: "/bin/true", authProfileDir: "/tmp/should-not-inherit" });
+    const acpEnv = new CompartmentEnvelopeStore({ kernel: acpKernel, dataDir: path.join(dir, "k_acp") });
+    const acp = new AcpExecutorAdapter({ kernel: acpKernel, envelopeStore: acpEnv, command: "/bin/true", authProfileDir: "/tmp/should-not-inherit" });
     await assert.rejects(
       () => acp.executeStep({
         runId: "r_acp", spaceId: "sp", compartmentId: "cmp", botId: null, provider: "acp", modelId: "m1",
@@ -504,7 +510,7 @@ test("R1-M1..M9 & Minors: Temporal validToMs, Playbook rollback->v3, CJK hystere
         if (h === `Bearer ${botTok}`) return { ok: true, principal: "bot:ext", isHuman: false, spaceId: scopedSpaceId };
         return { ok: false, reason: "unknown" };
       },
-      nowMs: () => T0,
+      clock: { wallNowMs: () => T0, bootNowMs: () => 10_000, monoNowMs: () => 10_000 },
     });
     const adminTok = "tok_admin_r1_123456";
     try {

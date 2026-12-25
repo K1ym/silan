@@ -22,6 +22,8 @@ import {
   resolveConflictCandidate,
   runIdleConsolidationInTx,
   undoConsolidationBatchInTx,
+  type IdleConsolidationExtendedResult,
+  type RunIdleConsolidationExtendedInput,
 } from "./consolidation.ts";
 import {
   archiveCompartmentMemoriesInTx,
@@ -510,7 +512,7 @@ export class MemoryProjectionStore {
     return queryAccessLogRows(this.db, opts);
   }
 
-  runIdleConsolidation(input: RunIdleConsolidationInput): IdleConsolidationResult {
+  runIdleConsolidation(input: RunIdleConsolidationExtendedInput): IdleConsolidationExtendedResult {
     const now = input.nowMs ?? this.nowMs();
     const strictCompartmentIds = input.strictCompartmentIds ?? this.listStrictCmps?.();
     return this.runInTx(() => runIdleConsolidationInTx(this.db, { ...input, strictCompartmentIds }, now));
