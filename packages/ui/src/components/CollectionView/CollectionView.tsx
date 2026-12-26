@@ -150,7 +150,7 @@ export function CollectionView({
   ...rest
 }: CollectionViewProps) {
   const [activeTabId, setActiveTabId] = useState(defaultTabId);
-  const [extraDoneTab, setExtraDoneTab] = useState(false);
+  const [extraTabs, setExtraTabs] = useState<CollectionFilterTab[]>([]);
   const [sortCol, setSortCol] = useState<"title" | "topic" | "groupId" | "creator" | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [internalLayout, setInternalLayout] = useState<CollectionLayoutMode>(defaultLayout);
@@ -179,12 +179,18 @@ export function CollectionView({
   }, [groups]);
 
   const effectiveTabs = useMemo(() => {
-    if (!extraDoneTab) return filterTabs;
-    return [
-      ...filterTabs,
-      { id: "__done__", label: "已整理", groupByType: false, statusFilter: "done" as const },
-    ];
-  }, [filterTabs, extraDoneTab]);
+    if (extraTabs.length === 0) return filterTabs;
+    return [...filterTabs, ...extraTabs];
+  }, [filterTabs, extraTabs]);
+
+  const BUILTIN_EXTRA_VIEWS: readonly CollectionFilterTab[] = [
+    { id: "__done__", label: "已整理", groupByType: false, statusFilter: "done" },
+    { id: "__in_progress__", label: "进行中", groupByType: false, statusFilter: "in_progress" },
+  ];
+  const nextBuiltinExtra = BUILTIN_EXTRA_VIEWS.find(
+    (candidate) => !effectiveTabs.some((t) => t.id === candidate.id),
+  );
+  const showAddViewBtn = Boolean(nextBuiltinExtra) || Boolean(onCreateView);
 
   const activeTab = useMemo(
     () => effectiveTabs.find((t) => t.id === activeTabId) ?? effectiveTabs[0]!,
@@ -431,7 +437,11 @@ export function CollectionView({
         >
           {effectiveTabs.map((tab) => {
             const active = tab.id === activeTab?.id;
-            const isExtra = tab.id === "__done__";
+            const isExtra = extraTabs.some((t) => t.id === tab.id);
+            const removeExtra = () => {
+              setExtraTabs((prev) => prev.filter((t) => t.id !== tab.id));
+              if (activeTabId === tab.id) setActiveTabId(defaultTabId);
+            };
             return (
               <span key={tab.id} className="inline-flex items-center">
                 <button
@@ -451,18 +461,16 @@ export function CollectionView({
                     <span
                       role="button"
                       tabIndex={0}
-                      aria-label="移除已整理视图"
+                      aria-label={`移除${tab.label}视图`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        setExtraDoneTab(false);
-                        if (activeTabId === "__done__") setActiveTabId(defaultTabId);
+                        removeExtra();
                       }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
                           e.stopPropagation();
-                          setExtraDoneTab(false);
-                          if (activeTabId === "__done__") setActiveTabId(defaultTabId);
+                          removeExtra();
                         }
                       }}
                       className="inline-flex size-4 items-center justify-center rounded text-muted-foreground/80 hover:text-foreground"
@@ -474,14 +482,16 @@ export function CollectionView({
               </span>
             );
           })}
-          {!extraDoneTab ? (
+          {showAddViewBtn ? (
             <button
               type="button"
-              aria-label="新建已整理筛选视图"
-              title="新增「已整理」筛选视图"
+              aria-label={nextBuiltinExtra ? `新建${nextBuiltinExtra.label}筛选视图` : "新建筛选视图"}
+              title={nextBuiltinExtra ? `新增「${nextBuiltinExtra.label}」筛选视图` : "新建筛选视图"}
               onClick={() => {
-                setExtraDoneTab(true);
-                setActiveTabId("__done__");
+                if (nextBuiltinExtra) {
+                  setExtraTabs((prev) => [...prev, nextBuiltinExtra]);
+                  setActiveTabId(nextBuiltinExtra.id);
+                }
                 onCreateView?.();
               }}
               className="inline-flex size-7 cursor-pointer items-center justify-center rounded-[6px] text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
@@ -627,36 +637,80 @@ export function CollectionView({
         </div>
       ) : null}
 
-      {/* Layout 2: Craft Paper Gallery (3px ultra-delicate rim ContentCard) */}
+      {/* Layout 2: Craft Paper Gallery (3px ultra-delicate rim ContentCard, respects groupByType) */}
       {layout === "gallery" ? (
         <div
           data-collection-surface="gallery"
-          className="grid gap-3.5 rounded-[14px] border border-border/55 bg-card-tray p-3.5 sm:grid-cols-2 lg:grid-cols-3"
+          className="flex flex-col gap-4 rounded-[14px] border border-border/55 bg-card-tray p-3.5"
         >
-          {visibleItems.map((item) => {
-            const grp = groupMap.get(item.groupId);
-            return (
-              <ContentCard
-                key={item.id}
-                tone={grp ? TAG_TO_CARD_TONE[grp.tone] : "none"}
-                title={item.title}
-                meta={`${item.topic} · ${item.creator}`}
-                badge={grp ? <CollectionTag tone={grp.tone}>{grp.label}</CollectionTag> : undefined}
-                onClick={() => onItemSelect?.(item)}
-                preview={
-                  <p className="m-0 line-clamp-3 text-[12px] leading-[1.65] text-muted-foreground">
-                    {item.summary ?? `${item.topic} 方向核心资料，来自 ${item.creator}，已收录至本机结构化合集。`}
-                  </p>
-                }
-                footer={
-                  <>
-                    <span>{item.status ? STATUS_LABEL[item.status] : "已收录"}</span>
-                    <span>{item.updatedLabel ?? "本机索引"}</span>
-                  </>
-                }
-              />
-            );
-          })}
+          {activeTab?.groupByType ? (
+            groups.map((grp) => {
+              const groupItems = visibleItems.filter((item) => item.groupId === grp.id);
+              if (groupItems.length === 0) return null;
+              return (
+                <div key={grp.id} data-collection-gallery-group={grp.id} className="flex flex-col gap-2.5">
+                  <div className="flex items-center gap-2 px-0.5">
+                    <CollectionTag tone={grp.tone}>{grp.label}</CollectionTag>
+                    <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                      {groupItems.length}
+                    </span>
+                  </div>
+                  <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {groupItems.map((item) => (
+                      <ContentCard
+                        key={item.id}
+                        tone={TAG_TO_CARD_TONE[grp.tone]}
+                        title={item.title}
+                        meta={`${item.topic} · ${item.creator}`}
+                        badge={<CollectionTag tone={grp.tone}>{grp.label}</CollectionTag>}
+                        onClick={() => onItemSelect?.(item)}
+                        preview={
+                          <p className="m-0 line-clamp-3 text-[12px] leading-[1.65] text-muted-foreground">
+                            {item.summary ??
+                              `${item.topic} 方向核心资料，来自 ${item.creator}，已收录至本机结构化合集。`}
+                          </p>
+                        }
+                        footer={
+                          <>
+                            <span>{item.status ? STATUS_LABEL[item.status] : "已收录"}</span>
+                            <span>{item.updatedLabel ?? "本机索引"}</span>
+                          </>
+                        }
+                      />
+                    ))}
+                  </div>
+                </div>
+              );
+            })
+          ) : (
+            <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+              {visibleItems.map((item) => {
+                const grp = groupMap.get(item.groupId);
+                return (
+                  <ContentCard
+                    key={item.id}
+                    tone={grp ? TAG_TO_CARD_TONE[grp.tone] : "none"}
+                    title={item.title}
+                    meta={`${item.topic} · ${item.creator}`}
+                    badge={grp ? <CollectionTag tone={grp.tone}>{grp.label}</CollectionTag> : undefined}
+                    onClick={() => onItemSelect?.(item)}
+                    preview={
+                      <p className="m-0 line-clamp-3 text-[12px] leading-[1.65] text-muted-foreground">
+                        {item.summary ??
+                          `${item.topic} 方向核心资料，来自 ${item.creator}，已收录至本机结构化合集。`}
+                      </p>
+                    }
+                    footer={
+                      <>
+                        <span>{item.status ? STATUS_LABEL[item.status] : "已收录"}</span>
+                        <span>{item.updatedLabel ?? "本机索引"}</span>
+                      </>
+                    }
+                  />
+                );
+              })}
+            </div>
+          )}
         </div>
       ) : null}
 

@@ -87,11 +87,19 @@ export function AtomsFormSettingsView({ route, theme }: Props) {
         <div className="flex w-full max-w-xl flex-col gap-5">
           <div className="flex flex-col gap-2">
             <span className="text-xs font-medium text-muted-foreground">单日选择（带快捷预设）</span>
-            <DatePicker value={singleDate} onValueChange={setSingleDate} />
+            <DatePicker
+              referenceDate={new Date(2026, 11, 26)}
+              value={singleDate}
+              onValueChange={setSingleDate}
+            />
           </div>
           <div className="flex flex-col gap-2">
             <span className="text-xs font-medium text-muted-foreground">区间选择（今天 / 近 7 天 / 本月）</span>
-            <DateRangePicker value={dateRange} onValueChange={setDateRange} />
+            <DateRangePicker
+              referenceDate={new Date(2026, 11, 26)}
+              value={dateRange}
+              onValueChange={setDateRange}
+            />
           </div>
         </div>
       </AtomicDocStage>
@@ -323,7 +331,7 @@ export function AtomsFormSettingsView({ route, theme }: Props) {
           percent={32}
           segments={[
             { id: "notes", label: "文档与笔记", percent: 14, valueLabel: "2.8 GB", tone: "primary" },
-            { id: "media", label: "原件与附件", percent: 12, valueLabel: "2.4 GB", tone: "brand" },
+            { id: "media", label: "原件与附件", percent: 12, valueLabel: "2.4 GB", tone: "secondary" },
             { id: "snap", label: "加密快照", percent: 6, valueLabel: "1.2 GB", tone: "neutral" },
           ]}
         />

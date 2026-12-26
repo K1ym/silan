@@ -39,10 +39,20 @@ export function DiffPreview({
 
   const addedCount = hunks.reduce((sum, h) => sum + h.afterLines.length, 0);
   const removedCount = hunks.reduce((sum, h) => sum + h.beforeLines.length, 0);
+  const pendingHunks = hunks.filter((h) => (decisions[h.id] ?? h.status ?? "pending") === "pending");
 
   const decide = (id: string, next: DiffHunkDecision) => {
     setDecisions((prev) => ({ ...prev, [id]: next }));
     if (next === "accepted" || next === "kept") onDecision?.(id, next);
+  };
+
+  const acceptAllPending = () => {
+    setDecisions((prev) => {
+      const next = { ...prev };
+      for (const h of pendingHunks) next[h.id] = "accepted";
+      return next;
+    });
+    for (const h of pendingHunks) onDecision?.(h.id, "accepted");
   };
 
   return (
@@ -56,19 +66,39 @@ export function DiffPreview({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 bg-card-footer px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="truncate text-[13.5px] font-semibold text-foreground">{title}</span>
-          <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-            {metaLabel ?? `+${addedCount} / −${removedCount}`}
-          </span>
+          {metaLabel ? (
+            <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+              {metaLabel}
+            </span>
+          ) : (
+            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-xs tabular-nums">
+              <span className="silan-diff-add-gutter font-medium">+{addedCount}</span>
+              <span className="text-muted-foreground/55">/</span>
+              <span className="silan-diff-del-gutter font-medium">−{removedCount}</span>
+            </span>
+          )}
         </div>
-        <SegmentedControl
-          size="sm"
-          aria-label="对比视图切换"
-          value={viewMode}
-          onValueChange={(v) => setViewMode(v === "split" ? "split" : "inline")}
-        >
-          <SegmentedControl.Item value="inline">行内</SegmentedControl.Item>
-          <SegmentedControl.Item value="split">双栏</SegmentedControl.Item>
-        </SegmentedControl>
+        <div className="flex items-center gap-2">
+          {hunks.length > 1 && pendingHunks.length > 0 ? (
+            <button
+              type="button"
+              onClick={acceptAllPending}
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-[7px] bg-keycap-primary px-2.5 text-xs font-medium text-primary-foreground shadow-keycap-primary transition-opacity hover:opacity-92"
+            >
+              <Check className="size-3" aria-hidden="true" />
+              <span>全部采纳</span>
+            </button>
+          ) : null}
+          <SegmentedControl
+            size="sm"
+            aria-label="对比视图切换"
+            value={viewMode}
+            onValueChange={(v) => setViewMode(v === "split" ? "split" : "inline")}
+          >
+            <SegmentedControl.Item value="inline">行内</SegmentedControl.Item>
+            <SegmentedControl.Item value="split">双栏</SegmentedControl.Item>
+          </SegmentedControl>
+        </div>
       </div>
 
       <div className="flex flex-col divide-y divide-border/70">
@@ -94,9 +124,9 @@ export function DiffPreview({
                       <button
                         type="button"
                         onClick={() => decide(hunk.id, "accepted")}
-                        className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-[6px] bg-keycap-primary px-2 text-xs font-medium text-primary-foreground shadow-keycap-primary transition-opacity hover:opacity-92"
+                        className="silan-diff-add inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-[6px] border border-border/75 px-2 text-xs font-medium shadow-xs transition-opacity hover:opacity-85"
                       >
-                        <Check className="size-3" aria-hidden="true" />
+                        <Check className="silan-diff-add-gutter size-3" aria-hidden="true" />
                         <span>采纳修改</span>
                       </button>
                     </>

@@ -1,7 +1,14 @@
 import type { HTMLAttributes } from "react";
 import { cn } from "../../lib/utils.ts";
 
-export type QuotaSegmentTone = "primary" | "neutral" | "brand" | "success" | "warning" | "danger";
+export type QuotaSegmentTone =
+  | "primary"
+  | "secondary"
+  | "neutral"
+  | "brand"
+  | "success"
+  | "warning"
+  | "danger";
 
 export interface QuotaSegment {
   readonly id: string;
@@ -23,7 +30,8 @@ export interface QuotaMeterProps extends HTMLAttributes<HTMLDivElement> {
 
 const TONE_BAR_CLASS: Readonly<Record<QuotaSegmentTone, string>> = {
   primary: "bg-foreground/85",
-  neutral: "bg-muted-foreground/45",
+  secondary: "bg-foreground/45",
+  neutral: "bg-foreground/20",
   brand: "bg-brand",
   success: "bg-success",
   warning: "bg-warning",

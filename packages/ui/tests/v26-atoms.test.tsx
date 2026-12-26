@@ -138,7 +138,7 @@ describe("v2.6 Form & Settings Atoms", () => {
         percent={82}
         segments={[
           { id: "a", label: "常规检索", percent: 50, valueLabel: "50%", tone: "primary" },
-          { id: "b", label: "长文整理", percent: 32, valueLabel: "32%", tone: "warning" },
+          { id: "b", label: "长文整理", percent: 32, valueLabel: "32%", tone: "secondary" },
         ]}
       />,
     );
@@ -329,8 +329,14 @@ describe("v2.6 AI Native Atoms & CollectionView Upgrades", () => {
     expect(onItemsChange).toHaveBeenCalledTimes(1);
     const updated = onItemsChange.mock.calls[0]?.[0] as Array<{ id: string; groupId: string }>;
     expect(updated.some((item) => item.groupId === "book")).toBe(true);
-    // Add custom '+' view tab ("已整理")
+    // Add custom '+' view tabs ("已整理" then "进行中")
     fireEvent.click(screen.getByRole("button", { name: "新建已整理筛选视图" }));
     expect(screen.getByText("已整理")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "新建进行中筛选视图" }));
+    expect(screen.getByText("进行中")).toBeTruthy();
+    // Switch back to grouped tab and verify Gallery renders grouped sections
+    fireEvent.click(screen.getByRole("tab", { name: "按类型分组" }));
+    fireEvent.click(screen.getByRole("radio", { name: "画廊" }));
+    expect(document.querySelectorAll("[data-collection-gallery-group]").length).toBeGreaterThan(0);
   });
 });

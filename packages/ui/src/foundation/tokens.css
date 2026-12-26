@@ -1,4 +1,4 @@
-@layer reset, tokens, base, components;
+@layer reset, theme, tokens, base, components, utilities;
 
 @font-face {
   font-family: "Inter Variable";

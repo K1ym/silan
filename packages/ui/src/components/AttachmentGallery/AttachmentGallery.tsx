@@ -97,7 +97,7 @@ function AttachmentVisual({ item, large = false }: { item: AttachmentItem; large
         </div>
       ) : item.kind === "sheet" ? (
         <div className={cn("w-full max-w-48 overflow-hidden rounded-lg border border-border/70 bg-card shadow-xs", large && "max-w-md")}>
-          <div className="grid grid-cols-3 border-b border-border/60 bg-card-footer px-2 py-1 text-[10px] font-medium text-muted-foreground">
+          <div className="grid grid-cols-3 gap-1.5 border-b border-border/60 bg-card-footer px-2 py-1 text-[10px] font-medium text-muted-foreground">
             <span>项目</span>
             <span>分类</span>
             <span className="text-right">数值</span>
@@ -105,7 +105,7 @@ function AttachmentVisual({ item, large = false }: { item: AttachmentItem; large
           {(item.previewLines ?? ["机票预订 · 交通 · ¥3,420", "町屋住宿 · 住宿 · ¥2,680"]).slice(0, large ? 4 : 2).map((line, i) => {
             const cols = line.split("·").map((s) => s.trim());
             return (
-              <div key={i} className="grid grid-cols-3 border-b border-border/40 px-2 py-1 text-[10px] text-foreground last:border-b-0">
+              <div key={i} className="grid grid-cols-3 gap-1.5 border-b border-border/40 px-2 py-1 text-[10px] text-foreground last:border-b-0">
                 <span className="truncate">{cols[0] ?? line}</span>
                 <span className="truncate text-muted-foreground">{cols[1] ?? "—"}</span>
                 <span className="truncate text-right font-mono tabular-nums">{cols[2] ?? "—"}</span>

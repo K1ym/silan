@@ -2195,3 +2195,32 @@ export function Button({ label, icon, children, onPress }: ButtonProps) {
     /imported unapproved external package/,
   );
 });
+
+test("DESIGN-SYSTEM-V2 (B1 CSS cascade order): HTML entrypoints and tokens.css lock @layer order against Vite/Rolldown chunk reordering", () => {
+  const expectedLayerOrder = "@layer reset, theme, tokens, base, components, utilities;";
+  for (const rel of ["apps/ui-docs/index.html", "apps/web/index.html"]) {
+    const html = fs.readFileSync(path.join(ROOT, rel), "utf8");
+    const styleIdx = html.indexOf(`<style>${expectedLayerOrder}</style>`);
+    const headIdx = html.indexOf("<head>");
+    const headCloseIdx = html.indexOf("</head>");
+    assert.ok(
+      headIdx !== -1 && styleIdx > headIdx && styleIdx < headCloseIdx,
+      `${rel} must declare <style>${expectedLayerOrder}</style> inside <head> to prevent production @layer components < base inversion`,
+    );
+    const firstLinkIdx = html.indexOf("<link");
+    if (firstLinkIdx !== -1) {
+      assert.ok(
+        styleIdx < firstLinkIdx,
+        `${rel} must declare @layer order <style> before any <link> tag`,
+      );
+    }
+  }
+  const tokensCss = fs.readFileSync(
+    path.join(ROOT, "packages/ui/src/foundation/tokens.css"),
+    "utf8",
+  );
+  assert.ok(
+    tokensCss.startsWith(expectedLayerOrder),
+    `packages/ui/src/foundation/tokens.css must start with '${expectedLayerOrder}'`,
+  );
+});

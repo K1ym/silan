@@ -140,8 +140,8 @@ const CRAFT_DOC_OUTLINE = [
   { id: "doc-title", label: "京都秋季 5 日慢逛手册", level: 1 as const },
   { id: "doc-check", label: "出发前核对清单", level: 2 as const },
   { id: "doc-tip", label: "岚山错峰步行建议", level: 3 as const },
-  { id: "sub-arashiyama", label: "岚山清晨步行路线", level: 2 as const, kind: "subpage" as const, meta: "子页" },
-  { id: "sub-budget", label: "5 日交通与餐宿预算", level: 2 as const, kind: "subpage" as const, meta: "子页" },
+  { id: "sub-arashiyama", label: "岚山清晨步行路线", level: 2 as const, kind: "subpage" as const },
+  { id: "sub-budget", label: "5 日交通与餐宿预算", level: 2 as const, kind: "subpage" as const },
 ] as const;
 
 export function ComposedDemosView({ route }: Props) {
@@ -667,7 +667,7 @@ function WorkbenchAndCraftView({
         {docOutlineOpen ? (
           <aside
             aria-label="左侧文档大纲"
-            className="hidden w-52 shrink-0 flex-col border-r border-border/75 bg-surface-subtle/75 p-3 lg:flex"
+            className="hidden w-[228px] shrink-0 flex-col border-r border-border/75 bg-surface-subtle/75 p-3 lg:flex"
           >
             <div className="mb-3 flex flex-col gap-0.5 px-2 pt-0.5">
               <span className="truncate text-[13px] font-semibold text-foreground">

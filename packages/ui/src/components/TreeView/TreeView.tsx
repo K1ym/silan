@@ -112,13 +112,20 @@ export function TreeView({
               </button>
 
               {node.badge ? (
-                <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground group-hover/tree:hidden">
+                <span
+                  data-slot="tree-badge"
+                  className={cn(
+                    "shrink-0 pr-1 font-mono text-[11px] tabular-nums text-muted-foreground",
+                    (onAddChild || onMoreAction) &&
+                      "group-hover/tree:hidden group-focus-within/tree:hidden",
+                  )}
+                >
                   {node.badge}
                 </span>
               ) : null}
 
               {onAddChild || onMoreAction ? (
-                <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/tree:opacity-100 focus-within:opacity-100">
+                <div className="hidden shrink-0 items-center gap-0.5 group-hover/tree:flex group-focus-within/tree:flex">
                   {onAddChild ? (
                     <button
                       type="button"

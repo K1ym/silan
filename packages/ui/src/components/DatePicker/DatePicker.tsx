@@ -49,7 +49,7 @@ export function DatePicker({
   const [uncontrolled, setUncontrolled] = useState<Date | undefined>(defaultValue);
   const [open, setOpen] = useState(false);
   const current = controlled !== undefined ? controlled : uncontrolled;
-  const anchorToday = referenceDate ?? new Date(2026, 11, 26);
+  const anchorToday = referenceDate ?? new Date();
 
   const selectDate = (next: Date | undefined) => {
     if (controlled === undefined) setUncontrolled(next);
@@ -126,7 +126,7 @@ export function DateRangePicker({
   const [uncontrolled, setUncontrolled] = useState<DateRangeValue | undefined>(defaultValue);
   const [open, setOpen] = useState(false);
   const current = controlled !== undefined ? controlled : uncontrolled;
-  const anchorToday = referenceDate ?? new Date(2026, 11, 26);
+  const anchorToday = referenceDate ?? new Date();
 
   const selectRange = (next: DateRangeValue | undefined) => {
     if (controlled === undefined) setUncontrolled(next);

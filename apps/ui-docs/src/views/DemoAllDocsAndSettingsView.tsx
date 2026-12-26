@@ -227,7 +227,7 @@ export function DemoAllDocsAndSettingsView({ route }: Props) {
               { id: "space", label: "我的空间" },
               { id: "all", label: "全部文档" },
             ]}
-            searchPlaceholder="Open · 搜索文档、合集或标签…"
+            searchPlaceholder="搜索文档、合集或标签…"
             onSearchClick={() => toastManager.add({ title: "打开文档快速检索", type: "info" })}
             right={
               <div className="flex items-center gap-2">
@@ -270,7 +270,7 @@ export function DemoAllDocsAndSettingsView({ route }: Props) {
             </div>
 
             {docView === "gallery" ? (
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {visibleDocs.map((doc) => {
                   const selected = selectedDocIds.includes(doc.id);
                   return (
@@ -289,17 +289,21 @@ export function DemoAllDocsAndSettingsView({ route }: Props) {
                               </p>
                             ))}
                             {doc.checklist ? (
-                              <div className="flex flex-col gap-1 pt-0.5">
+                              <div className="flex flex-col gap-1.5 pt-0.5">
                                 {doc.checklist.map((item, i) => (
                                   <div key={i} className="flex items-center gap-1.5 text-[11px]">
                                     <span
                                       aria-hidden="true"
-                                      className={`inline-block size-2.5 shrink-0 rounded-[3px] border ${
+                                      className={`inline-flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border ${
                                         item.done
-                                          ? "border-foreground/70 bg-foreground/75"
+                                          ? "border-primary bg-primary text-primary-foreground"
                                           : "border-border-strong bg-transparent"
                                       }`}
-                                    />
+                                    >
+                                      {item.done ? (
+                                        <Icon name="check" size="xs" className="size-2.5 text-primary-foreground" />
+                                      ) : null}
+                                    </span>
                                     <span
                                       className={`truncate ${
                                         item.done ? "line-through opacity-65" : "text-foreground/85"
@@ -431,10 +435,13 @@ export function DemoAllDocsAndSettingsView({ route }: Props) {
 
       <section
         data-demo-settings=""
-        className="grid min-h-[620px] overflow-hidden rounded-xl border border-border bg-background shadow-xs md:grid-cols-[224px_1fr]"
+        className="grid overflow-hidden rounded-xl border border-border bg-background shadow-xs md:h-[680px] md:grid-cols-[224px_1fr]"
       >
         {/* Left Compact Settings Nav */}
-        <aside className="flex flex-col gap-1 border-b border-border/75 bg-surface-subtle/65 p-3 md:border-r md:border-b-0">
+        <aside
+          data-demo-settings-aside=""
+          className="flex min-h-0 flex-col gap-1 border-b border-border/75 bg-surface-subtle/65 p-3 md:border-r md:border-b-0"
+        >
           <div className="px-2 pb-2 pt-1 text-[11px] font-medium text-muted-foreground">
             个人设置与安全隐私
           </div>
@@ -471,7 +478,7 @@ export function DemoAllDocsAndSettingsView({ route }: Props) {
         </aside>
 
         {/* Right High-Density Settings Canvas */}
-        <div className="flex flex-col gap-5 bg-card-tray/65 p-6">
+        <div className="flex min-h-0 flex-col gap-5 overflow-y-auto bg-card-tray/65 p-6">
           {settingsCat === "budget-snapshots" ? (
             <>
               <Frame>
@@ -489,7 +496,7 @@ export function DemoAllDocsAndSettingsView({ route }: Props) {
                     percent={32}
                     segments={[
                       { id: "docs", label: "文档与笔记", percent: 14, valueLabel: "2.8 GB", tone: "primary" },
-                      { id: "media", label: "原件附件", percent: 12, valueLabel: "2.4 GB", tone: "brand" },
+                      { id: "media", label: "原件附件", percent: 12, valueLabel: "2.4 GB", tone: "secondary" },
                       { id: "snap", label: "加密快照", percent: 6, valueLabel: "1.2 GB", tone: "neutral" },
                     ]}
                   />

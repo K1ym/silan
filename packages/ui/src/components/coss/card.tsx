@@ -346,7 +346,7 @@ export function ContentCard({
       >
         <div className="flex flex-col gap-0.5 px-3.5 pt-3.5 pb-2.5">
           <div className="flex items-start justify-between gap-2">
-            <span className="truncate text-[14px] font-semibold leading-snug tracking-[-0.01em] text-foreground">
+            <span className="line-clamp-2 text-[14px] font-semibold leading-snug tracking-[-0.01em] text-foreground">
               {title}
             </span>
             {badge ? (

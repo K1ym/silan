@@ -181,7 +181,13 @@ export function QuotaMeterExample() {
       percent={32}
       segments={[
         { id: "docs", label: "文档笔记", percent: 14, valueLabel: "2.8 GB" },
-        { id: "media", label: "原件附件", percent: 12, valueLabel: "2.4 GB", tone: "brand" },
+        {
+          id: "media",
+          label: "原件附件",
+          percent: 12,
+          valueLabel: "2.4 GB",
+          tone: "secondary",
+        },
         { id: "snap", label: "加密快照", percent: 6, valueLabel: "1.2 GB", tone: "neutral" },
       ]}
     />
